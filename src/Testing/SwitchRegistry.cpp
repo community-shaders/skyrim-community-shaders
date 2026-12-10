@@ -202,6 +202,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_VK_DRIVER_TRACE", .kind = Diagnostic, .description = "1: hooks the driver's memory calls and logs, every five seconds, the present rate and the device memory each module holds (walks the stack on every allocation)" },
 			{ .name = "CS_VK_PRIORITY" },
 			{ .name = "CS_VK_SPILL" },
+			{ .name = "CS_VRAM_BUDGET_MIB", .key = "cs.vram_budget_mib", .type = Int, .defaultValue = "0", .kind = Test, .description = "<MiB>: VRAM Budget measures VRAM use against this budget instead of the driver's, so a 1080p run reaches its threshold" },
 			{ .name = "CS_VRAM_DEBUG", .key = "cs.vram_debug", .type = Bool, .description = "1: the VRAM attribution's debug mode: creation call sites and ORG's allocation ledger" },
 			{ .name = "CS_WRITER_OBSERVE", .key = "cs.writer_observe", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: every value writer publishes beside today's reads, and the sampling job compares each due mover's live row and bone world transforms with its newest publish; the log's [DCLF] writer publish lines count every mismatch by writer and name what mismatched (WriterPublish.h)" },
 			{ .name = "DXVK_CONFIG" },

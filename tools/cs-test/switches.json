@@ -2090,6 +2090,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_VRAM_BUDGET_MIB",
+			"key": "cs.vram_budget_mib",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "<MiB>: VRAM Budget measures VRAM use against this budget instead of the driver's, so a 1080p run reaches its threshold"
+		},
+		{
 			"name": "CS_VRAM_DEBUG",
 			"key": "cs.vram_debug",
 			"type": "bool",

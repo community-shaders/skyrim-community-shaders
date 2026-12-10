@@ -7,6 +7,7 @@
 #include "Globals.h"
 #include "Menu.h"
 #include "RenderGraph/Engine/MainTick.h"
+#include "Utils/Switches.h"
 #include "Utils/UI.h"
 
 #define I18N_KEY_PREFIX "feature.vram_budget."
@@ -133,6 +134,9 @@ namespace
 	constexpr double kMarginPercent = 2.0;  // a step aims this far under the threshold, so the next one is not one tick away
 	constexpr std::uint32_t kMaxCellsPerStep = 16;
 	constexpr double kMiB = 1024.0 * 1024.0;
+	constexpr auto kWatch = 60s;  // how long an unloaded exterior cell is watched for being loaded again
+	constexpr float kCellUnits = 4096.0f;
+	constexpr float kMovingUnitsPerSecond = 100.0f;  // below this the player has no heading
 
 	/** @brief The cell's spin-lock count: non-zero while some code holds the cell (the engine's purges skip those). */
 	std::uint32_t LockCount(const RE::TESObjectCELL* a_cell)
@@ -169,6 +173,7 @@ void VRAMBudget::DrawSettings()
 
 	ImGui::Text(T(TKEY("usage"), "VRAM use: %.0f of %.0f MiB"), usage.load() / kMiB, budget.load() / kMiB);
 	ImGui::Text(T(TKEY("unloaded"), "Cells unloaded: %u in %u steps (last step %.1f ms, %.0f MiB a cell)"), cellsUnloaded.load(), steps.load(), lastStepMs.load(), mibPerCellShown.load());
+	ImGui::Text(T(TKEY("returned"), "Unloaded cells loaded again within a minute: %u (%u by the grid)"), cellsReturned.load(), cellsReturnedByGrid.load());
 	if (exhausted)
 		ImGui::Text("%s", T(TKEY("exhausted"), "Over the threshold with no cached cells left to unload."));
 }
@@ -211,9 +216,13 @@ void VRAMBudget::PostPostLoad()
 void VRAMBudget::OnFrameJobsDone()
 {
 	const std::int64_t now = Now();
+	if (!unloadedCells.empty())
+		TrackReturns(CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton()), now);
+	lastFrame = now;
 	if (now < nextTick)
 		return;
 	nextTick = now + Ticks(kTickInterval);
+	TrackPlayer(now);
 
 	if (!threadLogged) {
 		threadLogged = true;
@@ -234,7 +243,74 @@ bool VRAMBudget::Sample()
 	// A streaming budget above the driver's is room to use, not a reason to unload cells.
 	const std::uint64_t streaming = TextureStreaming::Active() ? std::uint64_t(TextureStreaming::GetSettings().budgetMB) << 20 : 0;
 	budget = std::max<std::uint64_t>(info.Budget, streaming);
+	// A test's budget, to put the threshold where a 1080p run's use reaches it.
+	if (static const std::uint64_t testBudget = Switches::Number("CS_VRAM_BUDGET_MIB"); testBudget)
+		budget = testBudget << 20;
 	return true;
+}
+
+void VRAMBudget::TrackPlayer(std::int64_t a_now)
+{
+	const auto player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
+	if (!player)
+		return;
+	const auto position = player->GetPosition();
+	const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::duration(a_now - playerAt)).count();
+	if (playerAt && seconds > 0.0f) {
+		// A jump of more than a few cells is a teleport or a load: the heading starts again.
+		if (std::hypot(position.x - playerX, position.y - playerY) > 4.0f * kCellUnits) {
+			velocityX = velocityY = 0.0f;
+		} else {
+			velocityX = 0.5f * velocityX + 0.5f * (position.x - playerX) / seconds;
+			velocityY = 0.5f * velocityY + 0.5f * (position.y - playerY) / seconds;
+		}
+	}
+	playerX = position.x;
+	playerY = position.y;
+	playerAt = a_now;
+}
+
+void VRAMBudget::TrackReturns(const RE::TES* a_tes, std::int64_t a_now)
+{
+	if (!a_tes || !a_tes->exteriorBuffer)
+		return;
+	const auto grid = a_tes->gridCells;
+	const std::uint32_t gridSlots = grid && grid->cells ? grid->length * grid->length : 0;
+	RE::TESObjectCELL* const* buffer = a_tes->exteriorBuffer;
+	RE::TESObjectCELL* const* bufferEnd = buffer + ExteriorBufferSize();
+	const double frameMs = lastFrame ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::duration(a_now - lastFrame)).count() : 0.0;
+	std::erase_if(unloadedCells, [&](const Unloaded& a_cell) {
+		const auto found = std::find_if(buffer, bufferEnd, [&](const RE::TESObjectCELL* a_buffered) { return a_buffered && a_buffered->GetFormID() == a_cell.id; });
+		if (found == bufferEnd)
+			return a_now - a_cell.at > Ticks(kWatch);
+		// This runs every frame after the grid update, so a cell first seen in the grid was loaded by the grid on the main
+		// thread this frame; one the cell loader preloaded shows up outside the grid first.
+		const bool inGrid = gridSlots && std::find(grid->cells, grid->cells + gridSlots, *found) != grid->cells + gridSlots;
+		++cellsReturned;
+		if (inGrid)
+			++cellsReturnedByGrid;
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::duration(a_now - a_cell.at)).count();
+		logger::info("[VRAM Budget] cell {} unloaded {:.1f} s ago is loaded again, {}, {}; the frame took {:.1f} ms", Describe(*found), seconds,
+			inGrid ? "by the grid" : "preloaded", Where(*found), frameMs);
+		return true;
+	});
+}
+
+std::string VRAMBudget::Where(const RE::TESObjectCELL* a_cell) const
+{
+	const auto* coordinates = a_cell->IsExteriorCell() ? const_cast<RE::TESObjectCELL*>(a_cell)->GetCoordinates() : nullptr;  // GetCoordinates is not const
+	if (!coordinates)
+		return "interior";
+	const int dx = coordinates->cellX - static_cast<int>(std::floor(playerX / kCellUnits));
+	const int dy = coordinates->cellY - static_cast<int>(std::floor(playerY / kCellUnits));
+	const float distance = std::hypot(static_cast<float>(dx), static_cast<float>(dy));
+	const float speed = std::hypot(velocityX, velocityY);
+	std::string heading = "no heading";
+	if (speed >= kMovingUnitsPerSecond && distance > 0.0f) {
+		const float cosine = std::clamp((dx * velocityX + dy * velocityY) / (distance * speed), -1.0f, 1.0f);
+		heading = std::format("{:.0f} deg off the heading", std::acos(cosine) * 180.0f / std::numbers::pi_v<float>);
+	}
+	return std::format("{:+},{:+} from the player ({:.1f} cells, {})", dx, dy, distance, heading);
 }
 
 void VRAMBudget::Purge()
@@ -410,12 +486,15 @@ std::uint32_t VRAMBudget::Unload(RE::TES* a_tes, std::uint32_t a_cells, std::str
 	} else {
 		// Picked again with IO paused: the cell loader tasks write the buffers from IO threads.
 		std::string names;
+		const std::int64_t now = Now();
 		for (auto* cell : PickVictims(a_tes, a_cells)) {
-			names += (count++ ? ", " : "") + Describe(cell);
-			if (cell->IsInteriorCell())
+			names += std::format("{}{} {}", count++ ? "; " : "", Describe(cell), Where(cell));
+			if (cell->IsInteriorCell()) {
 				RemoveInteriorFromBuffer(a_tes, cell);
-			else
+			} else {
+				unloadedCells.push_back({ cell->GetFormID(), now });
 				RemoveExteriorFromBuffer(a_tes, cell);
+			}
 		}
 		o_what = std::format("unloaded {} cells: {}", count, names.empty() ? "none (taken meanwhile)" : names);
 	}

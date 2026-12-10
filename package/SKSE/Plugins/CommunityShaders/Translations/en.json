@@ -4734,6 +4734,7 @@
     "feature.vram_budget.key_feature_2": "Never touches the cells around the player or the current interior",
     "feature.vram_budget.key_feature_3": "In interiors, also unloads the invisible distant land once the exterior cells are gone",
     "feature.vram_budget.name": "VRAM Budget",
+    "feature.vram_budget.returned": "Unloaded cells loaded again within a minute: %u (%u by the grid)",
     "feature.vram_budget.threshold": "Threshold",
     "feature.vram_budget.threshold_tooltip": "Share of the GPU's VRAM budget above which the oldest cached cells are unloaded. 100% leaves the game's own cell caching alone. Above it, DXVK also stops keeping free space in its memory blocks.",
     "feature.vram_budget.unloaded": "Cells unloaded: %u in %u steps (last step %.1f ms, %.0f MiB a cell)",

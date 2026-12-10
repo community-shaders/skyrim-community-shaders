@@ -70,6 +70,31 @@ private:
 	/** @brief Main thread: pcb's purge (garbage, the model DB, then the texture DB), with IO paused. */
 	void Purge();
 
+	/** @brief Each tick: the player's position and its smoothed horizontal velocity, from the change since the last tick. */
+	void TrackPlayer(std::int64_t a_now);
+
+	/** @brief Each frame: logs the unloaded exterior cells that are loaded again, and whether the grid loaded them itself. */
+	void TrackReturns(const RE::TES* a_tes, std::int64_t a_now);
+
+	/** @brief The cell's offset from the player's cell, its distance and its angle off the player's heading, for the log. */
+	std::string Where(const RE::TESObjectCELL* a_cell) const;
+
+	// The player's motion (main thread).
+	float playerX = 0.0f;
+	float playerY = 0.0f;
+	float velocityX = 0.0f;  // units a second, smoothed over the ticks
+	float velocityY = 0.0f;
+	std::int64_t playerAt = 0;  // steady_clock ticks of the last sample; 0 before the first
+
+	/** @brief An exterior cell this feature unloaded, watched until it is loaded again or a while has passed. */
+	struct Unloaded
+	{
+		RE::FormID id;
+		std::int64_t at;  // steady_clock ticks
+	};
+	std::vector<Unloaded> unloadedCells;
+	std::int64_t lastFrame = 0;
+
 	// The controller (main thread).
 	std::int64_t nextTick = 0;  // steady_clock ticks
 	bool threadLogged = false;
@@ -92,6 +117,8 @@ private:
 	std::atomic<std::uint64_t> budget = 0;
 	std::atomic<std::uint32_t> cellsUnloaded = 0;
 	std::atomic<std::uint32_t> steps = 0;
+	std::atomic<std::uint32_t> cellsReturned = 0;        // unloaded cells loaded again within kWatch
+	std::atomic<std::uint32_t> cellsReturnedByGrid = 0;  // of those, the ones first seen already in the grid
 	std::atomic<float> lastStepMs = 0.0f;
 	std::atomic<float> mibPerCellShown = 64.0f;
 	std::atomic<bool> exhausted = false;  // over budget with nothing left to unload
