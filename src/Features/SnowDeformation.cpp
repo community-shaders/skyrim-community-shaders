@@ -769,7 +769,13 @@ void SnowDeformation::PrepassSimulation()
 
 	GatherStamps(perFrameData);
 	stampGatherFrame = globals::state->frameCount;
-	DrawContactCapture(context);
+	const bool contactStatic = ContactInputsStatic();
+	// Recapture on every pass clock tick so held bodies keep their PassState fresh (kPassGap).
+	const bool contactRefresh = perFrameData.PassClock != contactHeldPassClock;
+	if (!contactStatic || contactRefresh) {
+		DrawContactCapture(context);
+		HoldContactInputs(perFrameData.PassClock);
+	}
 	perFrameData.ContactCenter = contactCenter;
 	perFrameData.ContactHalfExtent = kContactHalfExtent;
 	perFrameData.ContactDim = (contactDrawsLast > 0 || contactSkinDrawsLast > 0 || contactCarriedLast > 0) ? float(kContactDim) : 0.0f;
@@ -824,9 +830,10 @@ void SnowDeformation::PrepassSimulation()
 		stampsQuiet &&
 		perFrameData.RefillAmount <= 0.0f &&
 		!clearMap &&
-		perFrameData.ContactDim < 0.5f;
+		(perFrameData.ContactDim < 0.5f || contactStatic);
 	const bool mapQuiet = !deformFlagActive && deformFlagSeq > deformLastNonIdleSeq;
-	deformIdleSkipped = inputsIdle && mapQuiet && !tileGridsNeedInit;
+	const bool contactPassDue = contactRefresh && perFrameData.ContactDim > 0.5f;
+	deformIdleSkipped = inputsIdle && mapQuiet && !tileGridsNeedInit && !contactPassDue;
 
 	if (deformIdleSkipped) {
 		globals::profiler->MarkPassSkipped("SnowDeformation::Trails - Map Update");

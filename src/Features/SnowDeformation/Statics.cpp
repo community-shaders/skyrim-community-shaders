@@ -1782,9 +1782,55 @@ bool SnowDeformation::EnsureContactResources()
 	return true;
 }
 
+bool SnowDeformation::ContactInputsStatic()
+{
+	contactProbeHandles.clear();
+	contactProbePoints.clear();
+	auto& points = contactProbePoints;
+	auto pushPoint = [&](const RE::NiPoint3& a_point) { points.insert(points.end(), { a_point.x, a_point.y, a_point.z }); };
+	points.insert(points.end(), { contactCenter.x, contactCenter.y });
+	for (const auto* list : { &contactProps, &contactActors }) {
+		for (const auto& entry : *list) {
+			contactProbeHandles.push_back(entry.ref.native_handle());
+			auto ref = entry.ref.get();
+			auto* root = ref ? ref->Get3D(false) : nullptr;
+			if (!root)
+				continue;
+			const float radius = root->worldBound.radius;
+			pushPoint(root->world.translate);
+			pushPoint(root->worldBound.center);
+			points.push_back(radius);
+			// Rows scaled by the bound radius, so rotation drift reads in world units at the bound's edge.
+			for (const auto& row : root->world.rotate.entry)
+				points.insert(points.end(), { row[0] * radius, row[1] * radius, row[2] * radius });
+			if (const auto bones = stampBoneCache.find(ref->formID); bones != stampBoneCache.end()) {
+				for (const auto& foot : bones->second.feet)
+					for (const auto* node : { foot.node.get(), foot.toe.get() })
+						if (node)
+							pushPoint(node->world.translate);
+				for (const auto& limb : bones->second.limbs)
+					for (const auto* node : { limb.a.get(), limb.b.get() })
+						if (node)
+							pushPoint(node->world.translate);
+			}
+		}
+	}
+	return contactProbeHandles == contactHeldHandles &&
+	       std::ranges::equal(contactProbePoints, contactHeldPoints, [](float a_now, float a_held) { return std::abs(a_now - a_held) <= kContactHeldTolerance; });
+}
+
+void SnowDeformation::HoldContactInputs(uint32_t a_passClock)
+{
+	contactHeldHandles.swap(contactProbeHandles);
+	contactHeldPoints.swap(contactProbePoints);
+	contactHeldPassClock = a_passClock;
+}
+
 void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_coatOnly)
 {
 	contactDrawsLast = 0;
+	contactSkinDrawsLast = 0;
+	contactCarriedLast = 0;
 	const bool coatFall = false;
 	if ((contactProps.empty() && contactActors.empty() && !coatFall) || !EnsureContactResources())
 		return;
@@ -1890,8 +1936,6 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 	}
 	globals::profiler->EndPass();
 
-	contactSkinDrawsLast = 0;
-	contactCarriedLast = 0;
 	if (contactSkinIndexing.size() > 1024)
 		contactSkinIndexing.clear();
 	contactSweepFrame++;
