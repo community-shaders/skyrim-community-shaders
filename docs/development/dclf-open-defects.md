@@ -13,6 +13,19 @@ wait on shader compiles after a settings change, which the cache design intends.
 
 These fixes are merged. Each still needs the check named.
 
+-   **Native Vulkan: dev fatal "uncovered epoch" tap error, the shadow epoch with "recording none"** (2026-12-03 on
+    `diag/shadow-trace`, and 2026-12-09 on `feat/render-camera`). A restage of every DCLF graph (here the profiler going idle:
+    "recording timestamps switched") froze the attached graphs while the snapshot builder still worked from inputs naming them.
+    The shadow shape changes nearly every frame, so its new recording was asked on the frozen build and dropped. The remake
+    from the same inputs found the drop kept (`AfterDrop::KeepUntilNewKey`) and sealed a revision without the shadow recording;
+    the frame adopted it with the old builds and the shadow epoch was uncovered. `AssembleRevision` now waits while the inputs
+    name a build other than the one the host records on (`StaleInputBuild`). See "Revision assembly waits on the frame's graph
+    builds" under "Timing windows". **Check:** toggle the profiler or a DCLF capture on and off while moving in a lit exterior
+    (the shadow shape must change each frame), native Vulkan with `CS_ORG_MISMATCH_FATAL` on: no fatal. A
+    `waits for new inputs: they name the ... segment's build` line shows the window was hit. A
+    `sealed without the ... epoch's recording` warning means a drop still reached a seal by another path. If an uncovered tap
+    fires again, its `recording none, none at its seal: ...` text names why.
+
 -   **Effect particles as DCLF scene objects** (`plans/particleshader.md`). Detect Life's particles and a fire hit's flames are
     main-scene members drawn by the forward epoch in every graph mode. Checked in `membranes` (fire shot) in guest, native-vulkan
     and native-d3d12. **Check:** the forward pipelines' second target for write mode 1 against the engine's (the TAA mask): a
@@ -297,9 +310,6 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     checkpoints: `command list end` and `copy Engine::kPLAYER_FACEGEN_TINT to Native::Texture2D`. The same build passed the
     config before and after. **Next:** on a repeat, check the facegen tint copy's destination extent and lifetime.
 
--   **Native Vulkan: dev fatal "uncovered epoch" tap error.** Once, 2026-12-03, about 160 s into a user play run on
-    `diag/shadow-trace` (`CS_ORG_MISMATCH_FATAL` on). Later runs set the switch off. **Next:** on a repeat, read which epoch
-    the tap named and which writer it lacked.
 -   **Access violations at exit.** Twice, 2026-12-03, user runs on `diag/shadow-trace` crashed while the game closed, on
     worker threads in engine code (`plans/shadowslots.md`). It looked like a shutdown race; not verified. **Next:** on a repeat,
     check whether a CS or DCLF thread still ran while the engine tore down.
@@ -382,6 +392,17 @@ DCLF fixes do not wait a number of frames or seconds; each wait ends on an event
     (`native-vulkan+guestfault-cocs`, `guest+lane-tour`) and compare the hold lengths in the `load hold: ... settled` lines.
     The 5 s and 30 s stall limits in the same file stay: they are a watchdog that releases a stuck hold and logs what still
     waits, not a fix.
+-   **Revision assembly waits on the frame's graph builds** (`AssembleRevision` in `Core/Render/Revision/Assemble.cpp`). Two
+    waits make the snapshot builder seal nothing until the render thread posts new inputs at its next build point:
+    `producer.buildWanted`, when the requirement pass asked the frame for a graph build (`Requirements.cpp`), and
+    `StaleInputBuild`, when the inputs name a build that a staging since replaced. While either holds, the frame keeps the
+    previous revision, so new scene changes reach the drawn scene at least one frame later, and every DCLF epoch's revision lags
+    at a restage. Both are counted in the `scene buffers: ... makes sealed no revision` report line. The second wait is also
+    logged as `waits for new inputs`. **Fix:** assembly should not depend on the render thread. Two directions: record on the
+    host's builds as the builder reads them (`GraphHost::BuildsOf`) instead of the posted `epochBuilds`, so a staging cannot
+    leave the inputs stale; and have the builder ask for and receive the builds it needs without waiting for the frame's build
+    point. Either must keep the invariant the waits protect: a revision is only sealed with recordings made on the builds it
+    names, and those builds attach with it.
 
 ## Accepted differences
 

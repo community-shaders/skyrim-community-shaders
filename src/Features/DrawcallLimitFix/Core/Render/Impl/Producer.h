@@ -4,6 +4,9 @@
 
 #include "RenderGraph/Frame/EpochRecordings.h"
 
+#include <mutex>
+#include <string>
+
 namespace DCLF
 {
 	struct ImplProducer
@@ -74,6 +77,9 @@ namespace DCLF
 			std::uint64_t frameVersions = ~0ull;
 			std::uint64_t growthWaits = 0;  // makes whose set was pending on a growth, since the last report
 			std::uint64_t buildWaits = 0;  // makes that sealed nothing while waiting for a graph build
+			// Makes that sealed nothing because their inputs name a build the host no longer records on (StaleInputBuild), since the
+			// last report, and in all (which paces their log lines).
+			std::uint64_t staleBuildWaits = 0, staleBuildWaitsTotal = 0;
 			std::uint64_t seals = 0, versionSets = 0, sealFailures = 0;
 			// What the last sealed revision names, which its snapshot's draws embed.
 			std::shared_ptr<const NamedVersions> revisionVersions;
@@ -83,8 +89,22 @@ namespace DCLF
 				std::uint64_t changed = 0, requested = 0, refused = 0;
 				// Written by completions on ORG's host thread.
 				std::atomic<std::uint64_t> recorded = 0, failed = 0, dropped = 0, shapes = 0;
+				// Drops in all, which paces their log lines. Written by completions on ORG's host thread.
+				std::atomic<std::uint64_t> droppedTotal = 0;
+				// Seals left without a recording by a kept drop, in all. The builder's.
+				std::uint64_t keptDrops = 0;
 			};
 			std::array<EpochStats, kMaxEpochs> epochs;
+			/** @brief Why a sealed revision names no recording for an epoch: the revision's sequence and the reason. */
+			struct EmptyRecording
+			{
+				std::uint64_t sequence = 0;
+				std::string why;  // empty when that revision names a recording
+			};
+			// Per epoch, as of the builder's last seal. The builder writes them, and the frame reads them when it names an uncovered
+			// epoch (CoverageState).
+			mutable std::mutex emptyMutex;
+			std::array<EmptyRecording, kMaxEpochs> emptyRecordings;
 			std::atomic<std::uint32_t> failuresLogged = 0;
 			// The frame owns everything from here on.
 			org::async::RevisionAssembler::Lease active;

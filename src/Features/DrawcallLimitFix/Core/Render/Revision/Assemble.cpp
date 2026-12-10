@@ -12,6 +12,8 @@
 
 #include <ORGModuleServices/ComposedVersions.h>
 
+#include <optional>
+
 namespace DCLF
 {
 	using org::async::RevisionFragment;
@@ -101,6 +103,39 @@ namespace DCLF
 			}
 		}
 
+		/** @brief A DCLF segment whose build the inputs name is not the one its epoch records on now. */
+		struct StaleBuild
+		{
+			RenderGraphRuntime::Segment segment{};
+			std::uint64_t named = 0;   // the build the inputs name
+			org::GraphHost::Builds builds;  // the host's attached and staged builds
+		};
+
+		/**
+		 * @brief The first DCLF segment for which a_inputs name another build than the one the host records its epoch on now: the
+		 * staged build while one is staged, else the attached one. Such inputs were posted before a staging (or a staged graph's
+		 * retirement). A recording asked on the attached graph is dropped once another is staged, because the staging froze it.
+		 */
+		std::optional<StaleBuild> StaleInputBuild(const org::GraphHost& a_host, const RevisionInputs& a_inputs)
+		{
+			for (std::size_t segment = 0; segment < a_inputs.epochBuilds.size(); ++segment) {
+				const auto kind = static_cast<RenderGraphRuntime::Segment>(segment);
+				if (!DCLF::IsDclfSegment(kind))
+					continue;
+				const auto builds = a_host.BuildsOf(RenderGraphRuntime::EpochOf(kind));
+				const std::uint64_t recordsOn = builds.staged ? builds.staged : builds.attached;
+				if (a_inputs.epochBuilds[segment] != recordsOn)
+					return StaleBuild{ kind, a_inputs.epochBuilds[segment], builds };
+			}
+			return std::nullopt;
+		}
+
+		/** @brief Whether the n-th occurrence (from 1) of something logged at a pace is logged: the first few, then every 100th. */
+		constexpr bool LoggedAtPace(std::uint64_t a_count, std::uint64_t a_first = 4)
+		{
+			return a_count <= a_first || a_count % 100 == 0;
+		}
+
 		/**
 		 * @brief Request an epoch's recordings from ORG's host thread, as a new entry of its recording cache for a_key.
 		 * a_inputs is the versions, the shape, then each hosted shape. Returns the fragment they resolve, or null when async epochs
@@ -173,7 +208,8 @@ namespace DCLF
 			// Once every request settled, on ORG's host thread. A drop, or a recording on another graph build, is not an error. The
 			// fragment still fails so nothing waits on it, and the cache keeps the drop until the inputs change. A real error already
 			// stopped the game in the service.
-			auto settled = [fragment, hosted, &stats, &a_outstanding](const RecordingCache::Status& a_status) {
+			auto what = fmt::format("DCLF's {} epoch", traits.name);
+			auto settled = [fragment, hosted, &stats, &a_outstanding, what, buildGeneration, a_use](const RecordingCache::Status& a_status) {
 				if (a_status.Ready()) {
 					++stats.recorded;
 					stats.shapes += a_status.recordings.size();
@@ -182,14 +218,18 @@ namespace DCLF
 					recordings->hosted = hosted;
 					(void)fragment->Resolve(std::shared_ptr<const RevisionRecordings>(std::move(recordings)));
 				} else {
-					if (a_status.dropped)
+					if (a_status.dropped) {
 						++stats.dropped;
+						// The revision naming it fails, and a remake with the same inputs finds the drop kept (AssembleRevision).
+						if (const auto count = stats.droppedTotal.fetch_add(1, std::memory_order_relaxed) + 1; LoggedAtPace(count))
+							logger::info("[DCLF] {}: the recording asked on graph build {} for the revision of frame {} was dropped: {} ({} drops in all)", what,
+								buildGeneration, a_use, a_status.error, count);
+					}
 					(void)fragment->Fail(std::make_exception_ptr(std::runtime_error(a_status.error)));
 				}
 				a_outstanding.fetch_sub(1, std::memory_order_acq_rel);
 			};
-			if (cache.Post(a_host, entry, epoch, std::move(requests), buildGeneration, org::RunRef::kNoCopy, fmt::format("DCLF's {} epoch", traits.name),
-					std::move(settled)) == ::RenderGraph::Frame::EpochRecordings::Posting::Refused) {
+			if (cache.Post(a_host, entry, epoch, std::move(requests), buildGeneration, org::RunRef::kNoCopy, std::move(what), std::move(settled)) == ::RenderGraph::Frame::EpochRecordings::Posting::Refused) {
 				// Async epochs stopped. The entry goes, so the next make asks again. What was posted still settles the fragment,
 				// which this revision does not name.
 				cache.EraseIf([&](const RecordingCache::Entry& a_kept) { return &a_kept == entry.get(); });
@@ -209,6 +249,20 @@ namespace DCLF
 			++rv.buildWaits;
 			return;
 		}
+		// Wait while the inputs name a build the host no longer records on. A staging since they were posted froze the attached graph,
+		// so the host drops a request for it, and the cache keeps the drop until the inputs change (KeepUntilNewKey): a remake from the
+		// same inputs would seal a revision without that epoch's recording, which the frame could adopt with the old builds and leave
+		// the epoch uncovered. The render thread posts inputs naming the staged builds right after staging them, which wakes the builder.
+		if (const auto* host = RenderGraphRuntime::Get().Host())
+			if (const auto stale = StaleInputBuild(*host, producer.inputs)) {
+				++rv.staleBuildWaits;
+				if (LoggedAtPace(++rv.staleBuildWaitsTotal, 8))
+					logger::info("[DCLF] the revision of frame {} waits for new inputs: they name the {} segment's build {}, and the host records it on "
+								 "build {} now (attached {}, staged {}); the inputs posted after the staging wake the builder ({} such waits in all)",
+						a_frame, RenderGraphRuntime::SegmentName(stale->segment), stale->named, stale->builds.staged ? stale->builds.staged : stale->builds.attached,
+						stale->builds.attached, stale->builds.staged, rv.staleBuildWaitsTotal);
+				return;
+			}
 		producer.buildWanted = 0;
 		auto draft = rv.assembler.Begin();
 		// Keep the versions fragment while nothing changed, so every recording stays valid.
@@ -242,6 +296,8 @@ namespace DCLF
 		auto* host = RenderGraphRuntime::Get().Host();
 		const bool recordable = host && producer.inputs.asyncEpochs;
 		std::vector<std::shared_ptr<const RevisionFragment>> inputs;
+		// Per epoch, why this revision names no recording for it (empty when it names one). Published with the seal for CoverageState.
+		std::array<std::string, kMaxEpochs> whyEmpty{};
 		for (std::uint32_t e = 0, epochs = EpochCount(); e < epochs; ++e) {
 			const std::uint32_t slot = R::kRecordingSlot + e;
 			const auto& traits = EpochTraitsOf(e);
@@ -257,6 +313,11 @@ namespace DCLF
 					}
 			// With the CPU pipeline, epochs without CPU pipeline passes have nothing to record. Nor has a dormant epoch.
 			if (!recordable || !shapeFragment || traits.hostedBy != kNoEpoch || traits.dormant || (producer.inputs.cpuPipeline && !CpuPipelineRecords(e))) {
+				whyEmpty[e] = !recordable              ? "nothing records: no host, or no async epochs" :
+				              !shapeFragment           ? "it has no shape" :
+				              traits.hostedBy != kNoEpoch ? "it is recorded in its host's" :
+				              traits.dormant           ? "it is dormant" :
+				                                         "it has no CPU pipeline passes to record";
 				draft.Set(slot, nullptr);
 				continue;
 			}
@@ -265,9 +326,15 @@ namespace DCLF
 			const auto kept = cache.Find(
 				key, a_frame, [](const RecordingCache::Status&) { return false; }, [&] { return fmt::format("DCLF's {} epoch", traits.name); });
 			if (kept) {
-				if (cache.Read(*kept).dropped)
+				if (const auto status = cache.Read(*kept); status.dropped) {
+					// The drop is kept until the inputs change, so this revision names no recording for the epoch. A frame that adopts it
+					// while DCLF draws leaves the epoch uncovered: a tap error when the epoch needs a recording.
+					whyEmpty[e] = fmt::format("its recording for these inputs was dropped ({}) and is not asked again until they change", status.error);
+					if (LoggedAtPace(++rv.epochs[e].keptDrops))
+						logger::warn("[DCLF] the revision of frame {} is sealed without the {} epoch's recording: {} ({} such seals in all)", a_frame,
+							traits.name, whyEmpty[e], rv.epochs[e].keptDrops);
 					draft.Set(slot, nullptr);
-				else if (current != kept->payload)
+				} else if (current != kept->payload)
 					draft.Set(slot, kept->payload);
 				continue;
 			}
@@ -275,6 +342,7 @@ namespace DCLF
 			if (!fragment) {
 				// Async epochs stopped. Anything already asked for still settles the fragment, which this revision does not name.
 				++rv.epochs[e].refused;
+				whyEmpty[e] = "the host refused its request: async epochs stopped";
 				draft.Set(slot, nullptr);
 				continue;
 			}
@@ -283,7 +351,12 @@ namespace DCLF
 		}
 
 		try {
-			(void)rv.assembler.Seal(std::move(draft));
+			const std::uint64_t sequence = rv.assembler.Seal(std::move(draft));
+			{
+				const std::lock_guard lock(rv.emptyMutex);
+				for (std::uint32_t e = 0, epochs = EpochCount(); e < epochs; ++e)
+					rv.emptyRecordings[e] = { sequence, std::move(whyEmpty[e]) };
+			}
 			rv.revisionVersions = versions;
 			rv.revisionLayout = rv.layout;
 			++rv.seals;

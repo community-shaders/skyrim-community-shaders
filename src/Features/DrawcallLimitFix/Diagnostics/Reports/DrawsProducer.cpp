@@ -118,9 +118,11 @@ namespace DCLF
 			rv.seals, rv.versionSets, rv.assembler.Pending(), assembled.published, assembled.failed, assembled.superseded, assembled.abandoned, epochs,
 			rv.sealFailures ? fmt::format(" <- {} NOT SEALED", rv.sealFailures) : std::string());
 		rv.seals = rv.versionSets = 0;
-		if (!growths.empty() || rv.growthWaits || rv.buildWaits)
-			text += fmt::format("[DCLF] scene buffers: {}; {} makes sealed no revision for a pending growth, {} for a graph build asked of the frame\n",
-				growths.empty() ? std::string("no seal") : growths, std::exchange(rv.growthWaits, 0), std::exchange(rv.buildWaits, 0));
+		if (!growths.empty() || rv.growthWaits || rv.buildWaits || rv.staleBuildWaits)
+			text += fmt::format("[DCLF] scene buffers: {}; {} makes sealed no revision for a pending growth, {} for a graph build asked of the frame, {} for "
+								"inputs that name a build older than a staged one\n",
+				growths.empty() ? std::string("no seal") : growths, std::exchange(rv.growthWaits, 0), std::exchange(rv.buildWaits, 0),
+				std::exchange(rv.staleBuildWaits, 0));
 		if (auto& bound = producer.drawBound; bound.updates) {
 			auto& parity = Diagnostics::DrawsState::Get().kept.drawBound;
 			text += fmt::format("[DCLF] scene draw bound: {} updates, {:.1f} slots changed an update, {} draws over {} slots, {} resyncs; parity {} checked, {} differ{}\n",

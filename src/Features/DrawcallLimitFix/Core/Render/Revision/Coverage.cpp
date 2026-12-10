@@ -246,7 +246,16 @@ namespace DCLF
 				const bool recorded = recordings && !recordings->recordings.empty() && recordings->recordings.front();
 				const char* recording = !recorded ? "none" : host && host->EpochRecordingCurrent(*recordings->recordings.front()) ? "current" :
 				                                                                                                                    "stale";
-				inputs = fmt::format(" [shape {}, recording {}]", active->Fragment(R::kShapeSlot + e) != nullptr, recording);
+				// Why no recording: the reason the builder gave when it sealed this revision, or else its last one's.
+				std::string why;
+				if (!recorded) {
+					const std::lock_guard lock(s.revisions.emptyMutex);
+					if (const auto& empty = s.revisions.emptyRecordings[owner]; !empty.why.empty())
+						why = empty.sequence == active->Sequence() ?
+						          fmt::format(", none at its seal: {}", empty.why) :
+						          fmt::format(", none at the builder's last seal (revision {}, this one {}): {}", empty.sequence, active->Sequence(), empty.why);
+				}
+				inputs = fmt::format(" [shape {}, recording {}{}]", active->Fragment(R::kShapeSlot + e) != nullptr, recording, why);
 			}
 			epochs += fmt::format("{}{} {}{}{}", e ? ", " : "", EpochTraitsOf(e).name,
 				s.revisions.covered[e]                     ? std::string("covered") :
