@@ -113,7 +113,7 @@ struct RealRain : Feature
 	struct Settings
 	{
 		bool Enable = false;
-		float MotionStretch = 1.0f;
+		float MotionStretch = 0.9f;
 		float MotionTransparency = 0.0f;
 		bool Layers = false;                ///< Draw the rain shells, which hold the drops beyond the engine's rain volume. GPU intensive
 		bool Gusts = false;                 ///< Gather rain into sheets that sweep past; costs GPU time in the shells
