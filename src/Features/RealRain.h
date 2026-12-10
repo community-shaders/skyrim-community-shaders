@@ -62,6 +62,9 @@ struct RealRain : Feature
 
 	// Gusts and curtains
 	static constexpr float kMaxWindGusts = 2.0f;
+	/** @brief Range of the multiplier on how far the wind drives the rain sideways. */
+	static constexpr float kMinWindSensitivity = 0.25f;
+	static constexpr float kMaxWindSensitivity = 4.0f;
 	/** @brief Share of gust squares that hold a curtain, at Curtain Amount 1: a few distinct shafts in view. */
 	static constexpr float kCurtainChance = 0.08f;
 	static constexpr float kMinCurtainAmount = 0.25f;
@@ -124,6 +127,7 @@ struct RealRain : Feature
 		float ShellDensity = 0.5f;          ///< Share of real rain's drop count the shells draw
 		int ShellQuality = 2;               ///< 0 low, 1 medium, 2 high: how many streaks a shell pixel tests per drop size
 		float WindGusts = 1.0f;             ///< Gust strength; scaled by the weather's wind
+		float WindSensitivity = 1.0f;       ///< Multiplies how far the wind and gusts drive the rain sideways
 		float CurtainAmount = 1.0f;         ///< Number of curtains relative to the default
 		float CurtainStrength = 10.0f;      ///< Times the weather's rain a curtain's core holds
 	} settings;

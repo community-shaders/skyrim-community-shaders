@@ -33,6 +33,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShellDensity,
 	ShellQuality,
 	WindGusts,
+	WindSensitivity,
 	CurtainAmount,
 	CurtainStrength)
 
@@ -154,6 +155,11 @@ void RealRain::DrawSettings()
 		ImGui::Text("%s", T(TKEY("drop_density_tooltip"), "How many times the game's nearby drops are drawn in heavy rain; lighter rain draws fewer.\n1 keeps the game's own drop count. Each extra copy costs a little GPU time."));
 	}
 
+	ImGui::SliderFloat(T(TKEY("wind_sensitivity"), "Wind Sensitivity"), &settings.WindSensitivity, kMinWindSensitivity, kMaxWindSensitivity, "x%.2f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_sensitivity_tooltip"), "How far the wind drives the rain sideways, gusts included. Higher slants the rain more in the same wind."));
+	}
+
 	ImGui::Checkbox(T(TKEY("gusts"), "Wind Gusts"), &settings.Gusts);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("gusts_tooltip"), "Gusts gather the rain into sheets: when one passes, the rain bursts heavier and is driven sideways,\nthen eases into a lull before returning to normal. Storms gust hard, steady rain barely at all. Costs some GPU time."));
@@ -248,6 +254,7 @@ void RealRain::LoadSettings(json& o_json)
 	settings.DropDensity = std::clamp(settings.DropDensity, 1, kMaxDropDensity);
 	settings.ShellQuality = std::clamp(settings.ShellQuality, 0, 2);
 	settings.WindGusts = clampOr(settings.WindGusts, 0.0f, kMaxWindGusts, defaults.WindGusts);
+	settings.WindSensitivity = clampOr(settings.WindSensitivity, kMinWindSensitivity, kMaxWindSensitivity, defaults.WindSensitivity);
 }
 
 void RealRain::SaveSettings(json& o_json)
@@ -535,13 +542,13 @@ void RealRain::UpdateGusts(const Wind& a_wind, float a_gustiness)
 	if (!std::isfinite(cameraGust))
 		cameraGust = 1.0f;
 
-	// Push = what the engine's drift lacks of kWindDriftShare of the wind, plus the gust over the camera. Wraps over the
-	// rain volume, which the shaders' wrap hides
+	// Push = what the engine's drift lacks of kWindDriftShare of the wind, plus the gust over the camera, both scaled by
+	// Wind Sensitivity. Wraps over the rain volume, which the shaders' wrap hides
 	const float engineDrift = dropVelocity.w > 0.0f ? std::sqrt(dropVelocity.x * dropVelocity.x + dropVelocity.y * dropVelocity.y) * Util::Units::GAME_UNIT_TO_M : 0.0f;
-	const float steadyDrift = std::max(kWindDriftShare * a_wind.speed - engineDrift, 0.0f);
+	const float steadyDrift = std::max(settings.WindSensitivity * kWindDriftShare * a_wind.speed - engineDrift, 0.0f);
 	if (std::isfinite(sheets))
 		pushedSheets += (std::min(sheets, 1.0f) - pushedSheets) * (1.0f - std::exp(-seconds / kGustPushResponse));
-	const float sheetDrift = kGustPushSpeed * a_gustiness * pushedSheets;
+	const float sheetDrift = settings.WindSensitivity * kGustPushSpeed * a_gustiness * pushedSheets;
 	const float push = std::isfinite(steadyDrift + sheetDrift) ? (steadyDrift + sheetDrift) / Util::Units::GAME_UNIT_TO_M : 0.0f;
 	gustPushVelocity = { a_wind.direction.x * push, a_wind.direction.y * push };
 	if (rainCubeSize > 0.0f) {
