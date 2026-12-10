@@ -35,6 +35,12 @@ public:
 	*/
 	void Setup();
 
+	/**
+	* @brief Effects11's ClearShaderCache, before it counts the clear. Resolves the programs' defines again, so the build the clear
+	* starts takes CS's common defines as they are now. Outside graph mode it does nothing.
+	*/
+	void ResolveDefines();
+
 	/** @brief kMAIN's half-res texture size, and the half-res and full dynamic resolution areas. */
 	struct Sizes
 	{

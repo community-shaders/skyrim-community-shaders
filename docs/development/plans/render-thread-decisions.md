@@ -3988,3 +3988,14 @@ pushes until the user is back.
      menu scenes do, 446), in every sky view and mode. Other refusals of a face cloud group still hand it to the engine.
      Check: guest+tree-sway 2/2 with Cloud Shadows on, native-vulkan+tree-sway, guest+cloud-shadows with its reference
      shots, guest quick.
+500. **Effects11 settles its preset before any graph program resolves its defines** (lead e11sky, `fix/e11-sky`,
+     [e11-sky.md](e11-sky.md)). Linear Lighting drops `ENABLE_LL` while an Effects11 preset is active, but Effects11
+     settled `presetActive` in its SetupResources, after the engine setup and most features had resolved their graph
+     programs' common defines. The graph-mode volumetric rays kept `ENABLE_LL` and took the horizon colour through the
+     sRGB EOTF: +37/49/63 on kMAIN's sky against D3D11's +10/11/10 (about 40 other programs resolved it too).
+     `Effects11::SetupPreset` runs in `State::Setup` right after the render graph initialises, and the rays re-resolve
+     their descriptions at each Effects11 shader cache clear. Feature common defines that read runtime state still
+     freeze in programs resolved at setup; only State's defines revision rebuilds them. Check: NAT 3.1.1C kMAIN sky
+     69.6/89.0/135.0 native-vulkan, 69.6/88.9/134.8 native-d3d12, 69.8/89.1/134.6 guest against D3D11's 69.2/88.3/131.9
+     (93.0/121.4/179.0 before); final R/B 0.503-0.506 against 0.522 (0.611 against 0.489 before). About +3 B remains,
+     rays on or off, open.
