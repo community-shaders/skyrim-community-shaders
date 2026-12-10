@@ -67,14 +67,14 @@ void RegisterShaderBytecode(void* Shader, const void* Bytecode, size_t BytecodeL
 	// Grab a copy since the pointer isn't going to be valid forever
 	auto codeCopy = std::make_shared<ShaderBytecode>(BytecodeLength);
 	memcpy(codeCopy->data(), Bytecode, BytecodeLength);
-	logger::debug(fmt::runtime("Saving shader at index {:x} with {} bytes:\t{:x}"), (std::uintptr_t)Shader, BytecodeLength, (std::uintptr_t)Bytecode);
+	logger::debug("Saving shader at index {:x} with {} bytes:\t{:x}", (std::uintptr_t)Shader, BytecodeLength, (std::uintptr_t)Bytecode);
 	std::scoped_lock lock(ShaderBytecodeMutex);
 	ShaderBytecodeMap.insert_or_assign(Shader, std::move(codeCopy));
 }
 
 std::shared_ptr<const ShaderBytecode> GetShaderBytecode(void* Shader)
 {
-	logger::debug(fmt::runtime("Loading shader at index {:x}"), (std::uintptr_t)Shader);
+	logger::debug("Loading shader at index {:x}", (std::uintptr_t)Shader);
 	std::scoped_lock lock(ShaderBytecodeMutex);
 	const auto entry = ShaderBytecodeMap.find(Shader);
 	return entry == ShaderBytecodeMap.end() ? nullptr : entry->second;
