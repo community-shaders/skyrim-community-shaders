@@ -416,7 +416,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     repeat the forced flight.
 -   **Native exits silently at a load start with 2 CPUs** (run `1210-140238-guestmenu-native-vulkan-quick-gm-nvk-quick-aff2`).
     The process ended at load start with no crash log, after the startup loading screen. The run still loaded RTSS's
-    layer (before f0eb579485). **Next:** repeat with the layers left out before treating it as CS's.
+    layer (before f0eb579485). A native D3D12 flight (`fc2-d3b`) also vanished at a load start with no fault recorded. **Next:** repeat with the layers left out before treating it as CS's.
+-   **Guest crash in the Sky update under Improved Camera** (run `fc2-gv3b`, once, 5 frames after world-ready).
+    ImprovedCameraSE's SkyUpdate -> CS SkySync -> AE 26229/26236 -> `NiLookAtInterpolator` with a null target. Not
+    chased. **Next:** check whether SkySync's call into the sky update can run before the look-at target exists.
 
 ## Parity checks and tooling
 
