@@ -445,21 +445,26 @@ namespace
 			return { (h[0] >> 8) / 16777216.0f, (h[1] >> 8) / 16777216.0f, (h[2] >> 8) / 16777216.0f };
 		}
 
-		float Noise(float a_x, float a_y, float a_z, std::uint32_t a_seed)
+		/** @brief Two independent smooth noises in [-1, 1] from one hash per corner. Mirrors Raindrop::GustNoise2. */
+		std::array<float, 2> Noise2(float a_x, float a_y, float a_z, std::uint32_t a_seed)
 		{
 			const float lx = std::floor(a_x), ly = std::floor(a_y), lz = std::floor(a_z);
 			const auto fade = [](float f) { return f * f * (3.0f - 2.0f * f); };
 			const float ux = fade(a_x - lx), uy = fade(a_y - ly), uz = fade(a_z - lz);
-			float corners[8];
+			std::array<float, 8> cornersX{}, cornersY{};
 			for (std::uint32_t k = 0; k < 8; ++k) {
 				const auto cx = static_cast<std::uint32_t>(static_cast<int>(lx) + static_cast<int>(k & 1));
 				const auto cy = static_cast<std::uint32_t>(static_cast<int>(ly) + static_cast<int>((k >> 1) & 1));
 				const auto cz = static_cast<std::uint32_t>(static_cast<int>(lz) + static_cast<int>((k >> 2) & 1));
-				corners[k] = (Pcg3d(cx ^ a_seed, cy ^ a_seed, cz ^ a_seed)[0] >> 8) / 8388608.0f - 1.0f;
+				const auto h = Pcg3d(cx ^ a_seed, cy ^ a_seed, cz ^ a_seed);
+				cornersX[k] = (h[0] >> 8) / 8388608.0f - 1.0f;
+				cornersY[k] = (h[1] >> 8) / 8388608.0f - 1.0f;
 			}
 			const auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
-			return mix(mix(mix(corners[0], corners[1], ux), mix(corners[2], corners[3], ux), uy),
-				mix(mix(corners[4], corners[5], ux), mix(corners[6], corners[7], ux), uy), uz);
+			const auto trilinear = [&](const std::array<float, 8>& c) {
+				return mix(mix(mix(c[0], c[1], ux), mix(c[2], c[3], ux), uy), mix(mix(c[4], c[5], ux), mix(c[6], c[7], ux), uy), uz);
+			};
+			return { trilinear(cornersX), trilinear(cornersY) };
 		}
 
 		/** @brief Rain gathered by the sheets and removed by their wakes. Mirrors Raindrop::GustSheets. */
@@ -535,8 +540,7 @@ void RealRain::UpdateGusts(const Wind& a_wind, float a_gustiness)
 	float airY = eye.y * Util::Units::GAME_UNIT_TO_M - static_cast<float>(gustDrift[1]);
 	const float time = static_cast<float>(gustTime);
 	const float bendZ = time / GustField::kLifetime * 0.5f;
-	const float bendX = GustField::Noise(airX / GustField::kBendScale, airY / GustField::kBendScale, bendZ, 0x2C9277B5u);
-	const float bendY = GustField::Noise(airX / GustField::kBendScale, airY / GustField::kBendScale, bendZ, 0x9E3779B9u);
+	const auto [bendX, bendY] = GustField::Noise2(airX / GustField::kBendScale, airY / GustField::kBendScale, bendZ, 0x2C9277B5u);
 	airX += GustField::kBend * bendX;
 	airY += GustField::kBend * bendY;
 	const auto [sheets, wake] = a_gustiness > 0.0f ? GustField::Sheets(airX, airY, a_wind, time) : std::array<float, 2>{};
