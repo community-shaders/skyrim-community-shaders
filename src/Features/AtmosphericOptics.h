@@ -21,7 +21,7 @@ public:
 				T("feature.atmospheric_optics.key_feature_4", "Moon halos and coronas that follow the phases of Masser and Secunda") } };
 	}
 
-	/** @brief The sky shader draws the halos for the vanilla sky; Physical Sky draws its own. */
+	/** @brief The sky shader draws the halos on the vanilla sky; they stay off under Physical Sky. */
 	virtual bool HasShaderDefine(RE::BSShader::Type shaderType) override
 	{
 		return shaderType == RE::BSShader::Type::Sky;
@@ -109,4 +109,7 @@ private:
 	std::chrono::steady_clock::time_point lastUpdate{};
 	const RE::TESObjectCELL* coldnessCell = nullptr;  // only compared, never read
 	float coldness = 0.0f;
+	float lastDays = 0.0f;                               // days passed at the last update, to spot time skips
+	const RE::TESWorldSpace* realmWorldspace = nullptr;  // only compared, never read
+	bool inOtherRealm = false;
 };

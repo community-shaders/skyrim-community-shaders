@@ -880,7 +880,7 @@
     "feature.atmospheric_optics.moon_brightness_tooltip": "Halos round Masser and Secunda. 0 turns them off.",
     "feature.atmospheric_optics.name": "Atmospheric Optics",
     "feature.atmospheric_optics.off": "Off",
-    "feature.atmospheric_optics.physical_sky_note": "Physical Sky draws its own halos, so these apply to the vanilla sky.",
+    "feature.atmospheric_optics.physical_sky_note": "Halos are off while Physical Sky renders the sky.",
     "feature.atmospheric_optics.pillar_brightness": "Light Pillars",
     "feature.atmospheric_optics.pillar_brightness_tooltip": "Columns of light above the low sun and moons. 0 turns them off.",
     "feature.atmospheric_optics.rare_display_chance": "How Often It's the Full Show",

@@ -2,12 +2,13 @@
 
 // Ice crystal halos: 22° halo, tangent arcs, sun dogs, circumzenithal arc, parhelic circle and light pillar
 #include "Common/ColorManagement.hlsli"
+#include "Common/Math.hlsli"
 
 // Same stages as the colour management it relies on
 #if defined(PSHADER) || defined(CSHADER) || defined(COMPUTESHADER)
 namespace AtmosphericOptics
 {
-	static const float Deg = 0.0174532925;
+	static const float Deg = Math::PI / 180.0;
 
 	// Gains are relative to the sky behind them, so they hold at any exposure
 	static const float AureoleIntensity = 0.3;
@@ -27,13 +28,18 @@ namespace AtmosphericOptics
 	static const float SunDogGlowMax = 3.0;
 	static const float SunDogAsymmetry = 0.25;  // how unequal the left and right sun dogs can get
 	static const float Parhelia120Intensity = 0.25;
-	static const float SunDogDriftSpeed = 0.002;  // how fast each sun dog drifts in size and brightness
+	static const float SunDogDriftSpeed = 0.002;    // how fast each sun dog drifts in size and brightness
+	static const float SunDogFadeEnd = 58.0 * Deg;  // sun height where the sun dogs are gone
+	static const float SunDogReach = 20.0 * Deg;    // how far past the outer sun dog its glow can reach
 	static const float CzaIntensity = 0.45;
 	static const float ParhelicIntensity = 0.2;
 	static const float ParhelicReach = 100.0;  // degrees from the sun where the arcs fade out
 	static const float PillarIntensity = 2.2;
-	static const float MoonPillarGain = 2.5;    // moonlight is dim, so its pillar needs a lift to read like the sun's
+	static const float MoonPillarGain = 2.5;          // moonlight is dim, so its pillar needs a lift to read like the sun's
+	static const float PillarFadeStart = 16.0 * Deg;  // pillars fade out over this height, before the 40° early-out
+	static const float PillarFadeEnd = 36.0 * Deg;
 	static const float SparkleIntensity = 4.0;  // diamond dust glints near the light
+	static const float SparkleDensity = 700.0;  // glint cells across the sky
 	static const float Patchiness = 0.4;
 	static const float MasserHaloScale = 1.0;
 	static const float SecundaHaloScale = 0.7;
@@ -51,26 +57,33 @@ namespace AtmosphericOptics
 	static const float CzaSaturation = 1.0;
 
 	static const float RealSunRadius = 0.2666 * Deg;
-	static const float SkySunRadius = 0.53 * Deg;    // Physical Sky's default disc, so both skies match
-	static const float SkyMasserRadius = 8.0 * Deg;  // vanilla moon discs, also the fallback for Physical Sky
+	static const float SkySunRadius = 0.53 * Deg;    // the sun disc as the sky draws it
+	static const float SkyMasserRadius = 8.0 * Deg;  // vanilla moon discs
 	static const float SkySecundaRadius = 4.0 * Deg;
 	static const float3 IceIndex = float3(1.3072, 1.3104, 1.3164);  // red, green, blue
 
 	// Seven wavelengths from violet to red, with ice's index and their share of each RGB channel
 	static const uint SpectrumSamples = 7;
 	static const float SpectrumIndex[7] = { 1.3195, 1.3170, 1.3133, 1.3110, 1.3098, 1.3082, 1.3070 };
+	static const float3 SpectrumSum = float3(3.65, 3.05, 2.6);  // each channel's total below, so white light sums to 1
 	static const float3 SpectrumColor[7] = {
-		float3(0.35, 0.0, 1.0) / float3(3.65, 3.05, 2.6),
-		float3(0.0, 0.1, 1.0) / float3(3.65, 3.05, 2.6),
-		float3(0.0, 0.8, 0.6) / float3(3.65, 3.05, 2.6),
-		float3(0.3, 1.0, 0.0) / float3(3.65, 3.05, 2.6),
-		float3(1.0, 0.8, 0.0) / float3(3.65, 3.05, 2.6),
-		float3(1.0, 0.35, 0.0) / float3(3.65, 3.05, 2.6),
-		float3(1.0, 0.0, 0.0) / float3(3.65, 3.05, 2.6)
+		float3(0.35, 0.0, 1.0) / SpectrumSum,
+		float3(0.0, 0.1, 1.0) / SpectrumSum,
+		float3(0.0, 0.8, 0.6) / SpectrumSum,
+		float3(0.3, 1.0, 0.0) / SpectrumSum,
+		float3(1.0, 0.8, 0.0) / SpectrumSum,
+		float3(1.0, 0.35, 0.0) / SpectrumSum,
+		float3(1.0, 0.0, 0.0) / SpectrumSum
 	};
+	// Rec. 709 luma: halo colours are built in linear sRGB and only go to working space in ApplyOptics
 	static const float3 Luma = float3(0.2126, 0.7152, 0.0722);
 
-	// Which crystals are in the air, each 0 to 1; the day's display comes from the CPU
+	// Early-out gates: cos 40°, sin 50°, sin 32.5°
+	static const float NearLightCos = 0.766;
+	static const float ZenithViewSin = 0.766;
+	static const float CzaMaxSunSin = 0.537;
+
+	/** @brief Which crystals are in the air, each 0 to 1; the day's display comes from the CPU. */
 	struct Display
 	{
 		float ring;      // randomly oriented columns: 22° and 46° halos
@@ -86,13 +99,26 @@ namespace AtmosphericOptics
 
 	float3 Saturate(float3 c, float s) { return lerp(dot(c, Luma).xxx, c, s); }
 
-	// Minimum deviation through an ice prism, per colour channel
+	/** @brief The light's hue at unit luma, blended toward white by 1 - share; no usable colour gives white. */
+	float3 LightTint(float3 color, float share)
+	{
+		const float luma = dot(max(color, 0.0), Luma);
+		return lerp(1.0, luma > 1e-6 ? max(color, 0.0) / luma : 1.0, share);
+	}
+
+	/** @brief Minimum deviation through an ice prism. */
+	float MinDeviation(float n, float prismAngle)
+	{
+		return 2.0 * asin(saturate(n * sin(0.5 * prismAngle))) - prismAngle;
+	}
+
+	/** @brief Minimum deviation through an ice prism, per colour channel. */
 	float3 MinDeviation(float3 n, float prismAngle)
 	{
 		return 2.0 * asin(saturate(n * sin(0.5 * prismAngle))) - prismAngle;
 	}
 
-	// Sharp edge at the minimum deviation, then a bright core and a soft tail away from the light
+	/** @brief Sharp edge at the minimum deviation, then a bright core and a soft tail away from the light. */
 	float RingProfile(float x, float edge, float edgeWidth, float coreTail, float softTail, float softShare)
 	{
 		float d = x - edge;
@@ -102,26 +128,25 @@ namespace AtmosphericOptics
 		return rise * lerp(exp(-o / coreTail), exp(-o / softTail), softShare);
 	}
 
-	// Ring around the light from randomly oriented prisms, summed over the spectrum
+	/** @brief Ring around the light from randomly oriented prisms, summed over the spectrum. */
 	float3 HaloSpectrum(float theta, float prismAngle, float edgeWidth, float coreTail, float softTail)
 	{
 		float3 result = 0.0;
 		[unroll] for (uint i = 0; i < SpectrumSamples; i++)
 		{
-			float edge = 2.0 * asin(saturate(SpectrumIndex[i] * sin(0.5 * prismAngle))) - prismAngle;
-			result += SpectrumColor[i] * RingProfile(theta, edge, edgeWidth, coreTail, softTail, 0.06);
+			result += SpectrumColor[i] * RingProfile(theta, MinDeviation(SpectrumIndex[i], prismAngle), edgeWidth, coreTail, softTail, 0.06);
 		}
 		return result;
 	}
 
-	// Sun dog offset along the parhelic circle for plates at this light elevation
+	/** @brief Sun dog offset along the parhelic circle for plates at this light elevation. */
 	float SunDogAzimuth(float n, float sinH, float cosH)
 	{
 		float nEff = sqrt(max(Sq(n) - sinH * sinH, 0.0)) / cosH;
 		return 2.0 * asin(saturate(0.5 * nEff)) - 60.0 * Deg;
 	}
 
-	// Only red and violet are solved exactly; the colours between are spaced linearly, which is close enough
+	/** @brief Sun dog colours; only red and violet are solved exactly, the ones between are spaced linearly. */
 	float3 SunDogSpectrum(float azimuth, float sinH, float cosH, float edgeWidth, float coreTail)
 	{
 		float redAz = SunDogAzimuth(SpectrumIndex[6], sinH, cosH);
@@ -136,7 +161,7 @@ namespace AtmosphericOptics
 		return result;
 	}
 
-	// Circumzenithal arc band over the spectrum
+	/** @brief Circumzenithal arc band over the spectrum. */
 	float3 CzaSpectrum(float viewElev, float cosH, float width)
 	{
 		float3 arg = Sq(IceIndex) - cosH * cosH;
@@ -144,14 +169,13 @@ namespace AtmosphericOptics
 		return (arg <= 1.0 ? 1.0 : 0.0) * exp(-Sq((viewElev - arcElev) / width));
 	}
 
-	// Tangent arc wing: dist runs outward from the light along the arc's normal
+	/** @brief Tangent arc wing: dist runs outward from the light along the arc's normal. */
 	float3 TangentSpectrum(float dist, float edgeWidth)
 	{
 		float3 result = 0.0;
 		[unroll] for (uint i = 0; i < SpectrumSamples; i++)
 		{
-			float edge = 2.0 * asin(saturate(SpectrumIndex[i] * 0.5)) - 60.0 * Deg;
-			result += SpectrumColor[i] * RingProfile(dist, edge, edgeWidth, 0.6 * Deg, 2.5 * Deg, 0.2);
+			result += SpectrumColor[i] * RingProfile(dist, MinDeviation(SpectrumIndex[i], 60.0 * Deg), edgeWidth, 0.6 * Deg, 2.5 * Deg, 0.2);
 		}
 		return result;
 	}
@@ -163,7 +187,7 @@ namespace AtmosphericOptics
 		return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
 	}
 
-	// Smooth noise along time only, two hashes instead of eight
+	/** @brief Smooth noise along time only, two hashes instead of eight. */
 	float TimeNoise(float t, float seed)
 	{
 		float i = floor(t);
@@ -182,7 +206,7 @@ namespace AtmosphericOptics
 			lerp(lerp(Hash(i + float3(0, 0, 1)), Hash(i + float3(1, 0, 1)), f.x), lerp(Hash(i + float3(0, 1, 1)), Hash(i + float3(1, 1, 1)), f.x), f.y), f.z);
 	}
 
-	// Cirrus is streaky, so the ice haze is stretched along the wind and drifts slowly
+	/** @brief Cirrus is streaky, so the ice haze is stretched along the wind and drifts slowly. */
 	float Patches(float3 dir, float time)
 	{
 		float3 s = float3(dir.x * 2.2 + dir.y * 0.7, dir.y * 8.0 - dir.x * 2.5, dir.z * 8.0);
@@ -191,10 +215,10 @@ namespace AtmosphericOptics
 		return lerp(1.0, smoothstep(0.25, 0.75, n), Patchiness);
 	}
 
-	// Diamond dust: tiny crystals catching the light as brief glints, thickest near the light
+	/** @brief Diamond dust: tiny crystals catching the light as brief glints, thickest near the light. */
 	float Sparkles(float3 viewDir, float theta, float time)
 	{
-		float3 p = viewDir * 700.0;
+		float3 p = viewDir * SparkleDensity;
 		float3 cell = floor(p);
 		float seed = Hash(cell);
 		[branch] if (seed < 0.993) return 0.0;
@@ -220,17 +244,17 @@ namespace AtmosphericOptics
 
 	bool Enabled() { return SharedData::atmosphericOpticsSettings.Enabled != 0; }
 
-	// sunRadius is the light's angular radius in radians; the rings stay put, only their edges blur
+	/** @brief Halos round one light; sunRadius is its angular radius in radians, which blurs the edges but never moves the rings. */
 	float4 Render(float3 viewDir, float3 lightDir, float3 lightColor, float sunRadius, float time, bool moon = false, float discRadius = 0.0)
 	{
 		[branch] if (SharedData::atmosphericOpticsSettings.Look.z <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
 		lightDir = normalize(lightDir);
 		const float cosTheta = dot(viewDir, lightDir);
-		// Most of the sky is far from every halo, so leave on plain compares before any trig: cos 40°, sin 50°, sin 32.5°
+		// Most of the sky is far from every halo, so leave on plain compares before any trig
 		// A height gap never exceeds its angle, so the parhelic test may let a little extra through, never too little
-		bool nearLight = cosTheta > 0.766;
+		bool nearLight = cosTheta > NearLightCos;
 		bool onParhelic = !moon && abs(viewDir.z - lightDir.z) < 4.0 * Deg;
-		bool nearZenith = viewDir.z > 0.766 && lightDir.z < 0.537;
+		bool nearZenith = viewDir.z > ZenithViewSin && lightDir.z < CzaMaxSunSin;
 		[branch] if (lightDir.z < -0.1045 || !(nearLight || onParhelic || nearZenith)) return float4(0.0, 0.0, 0.0, 1.0);
 		float lightElev = asin(clamp(lightDir.z, -1.0, 1.0));
 		float viewElev = asin(clamp(viewDir.z, -1.0, 1.0));
@@ -305,7 +329,7 @@ namespace AtmosphericOptics
 		}
 
 		// Horizontal plates: sun dogs sit at the light's elevation and drift out as it climbs
-		[branch] if (abs(dy) < 10.0 * Deg && lightElev < 61.0 * Deg && absAz < 60.0 * Deg && daylight > 0.0)
+		[branch] if (abs(dy) < 10.0 * Deg && lightElev < SunDogFadeEnd && daylight > 0.0 && absAz < SunDogAzimuth(SpectrumIndex[0], sinH, cosH) + SunDogReach)
 		{
 			// Each side gets its own slowly drifting tilt, glow and brightness
 			float side = az >= 0.0 ? 1.0 : -1.0;
@@ -316,7 +340,7 @@ namespace AtmosphericOptics
 			float sideGain = lerp(1.0 - SunDogAsymmetry, 1.0, vary);
 
 			float spread = sqrt(Sq(wobble + lightElev * 0.04) + Sq(sunRadius));
-			float fade = 1.0 - smoothstep(30.0 * Deg, 58.0 * Deg, lightElev);
+			float fade = 1.0 - smoothstep(30.0 * Deg, SunDogFadeEnd, lightElev);
 			// Wobblier plates spread the same light over a bigger, dimmer spot
 			float energy = (0.9 * Deg) / spread;
 			float gain = show.plates * sideGain * sqrt(saturate(energy)) * fade;
@@ -402,13 +426,13 @@ namespace AtmosphericOptics
 				// Tilted plates spread the column into a soft skirt rather than a hard beam
 				float width = 0.5 * exp(-Sq(h / core)) + 0.5 * exp(-Sq(h / (3.0 * core)));
 				float upLength = lerp(3.0, 6.0, show.plates) * (1.0 + 0.5 * low) * Deg;
-				// Fade out before the 40° early-out so the column never ends on a hard edge
-				float height = y >= 0.0 ? exp(-y / upLength) * smoothstep(36.0 * Deg, 16.0 * Deg, y) : exp(y / (2.5 * Deg)) * step(0.0, viewElev);
+				float height = y >= 0.0 ? exp(-y / upLength) : exp(y / (2.5 * Deg)) * step(0.0, viewElev);
 				shape = width * height * (1.0 + 0.5 * foot);
 			}
 			// Sparse drifting crystals break the column into faint vertical streaks
 			float streaks = lerp(moon ? 0.88 : 0.7, 1.0, ValueNoise(float3(h / Deg * 2.5, y / Deg * 0.15, time * 0.03)));
-			float fade = smoothstep(-5.0 * Deg, -1.0 * Deg, lightElev) * (1.0 - smoothstep(12.0 * Deg, 22.0 * Deg, rimElev));
+			// Fade out before the 40° early-out so neither pillar ends on a hard edge
+			float fade = smoothstep(-5.0 * Deg, -1.0 * Deg, lightElev) * (1.0 - smoothstep(12.0 * Deg, 22.0 * Deg, rimElev)) * smoothstep(PillarFadeEnd, PillarFadeStart, y);
 			color += PillarIntensity * pillar * (1.0 + 2.0 * low) * show.plates * shape * streaks * fade;
 		}
 
@@ -418,11 +442,8 @@ namespace AtmosphericOptics
 		[branch] if (all(color <= 0.0) && darken <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
 		float amount = smoothstep(-0.5 * Deg, 3.0 * Deg, viewElev) * Patches(viewDir, time);
 		amount *= (1.0 - 0.35 * show.washout) * SharedData::atmosphericOpticsSettings.Look.z;
-		// Only the hue of the light matters here; no usable colour falls back to white
-		float lightLuma = dot(max(lightColor, 0.0), Luma);
-		float3 tint = lightLuma > 1e-6 ? max(lightColor, 0.0) / lightLuma : 1.0;
-		tint = lerp(1.0, tint, colorShare);  // dim light reads near white, so a moon's hue only warms the ring
-		return float4(color * tint * amount, 1.0 - darken * amount);
+		// Dim light reads near white, so a moon's hue only warms the ring
+		return float4(color * LightTint(lightColor, colorShare) * amount, 1.0 - darken * amount);
 	}
 
 	float4 Combine(float4 a, float4 b, float scale)
@@ -430,7 +451,7 @@ namespace AtmosphericOptics
 		return float4(a.rgb + b.rgb * scale, a.a * lerp(1.0, b.a, scale));
 	}
 
-	// Halo light scales with the sky's own brightness, so it holds at any exposure; blended in linear working space
+	/** @brief Halo light scales with the sky's own brightness, so it holds at any exposure; blended in linear working space. */
 	float3 ApplyOptics(float3 sceneSky, float4 optics, float minLuma = 0.0)
 	{
 		float3 sky = ColorManagement::SceneToLinear(sceneSky);
@@ -438,7 +459,7 @@ namespace AtmosphericOptics
 		return ColorManagement::LinearToScene(max(sky * optics.a + halo * max(Color::RGBToLuminance(sky), minLuma), 0.0));
 	}
 
-	// Moon halos fade in through dusk, from 2° to 6° below the horizon
+	/** @brief Moon halos fade in through dusk, from 2° to 6° below the horizon. */
 	float MoonTwilight(float3 sunDir) { return smoothstep(-0.035, -0.105, sunDir.z); }
 
 	bool MoonHalosVisible(float3 sunDir)
@@ -463,16 +484,16 @@ namespace AtmosphericOptics
 		return moon;
 	}
 
-	// The night sky round a moon is near black, so moon halos borrow a little of the moonlight
+	/** @brief The night sky round a moon is near black, so moon halos borrow a little of the moonlight. */
 	float MoonFloor(float3 masserColor, float3 secundaColor)
 	{
 		return MoonLightShare * max(Color::RGBToLuminance(max(masserColor, 0.0)), Color::RGBToLuminance(max(secundaColor, 0.0)));
 	}
 
-	// Each moon's light after its phase, the dusk fade and its own halo scale
+	/** @brief Each moon's light after its phase, the dusk fade and its own halo scale. */
 	float2 MoonScale(float fade) { return SharedData::atmosphericOpticsSettings.MoonLight * fade * float2(MasserHaloScale, SecundaHaloScale); }
 
-	// Droplet diffraction 2 J1(x) / x, kept as amplitude since the eye flattens the faint outer rings up to it
+	/** @brief Droplet diffraction 2 J1(x) / x, kept as amplitude since the eye flattens the faint outer rings up to it. */
 	float3 Airy(float3 x)
 	{
 		x = max(x, 1e-3);
@@ -482,13 +503,13 @@ namespace AtmosphericOptics
 		return abs(2.0 * lerp(small, large, smoothstep(2.6, 3.4, x)) / x);
 	}
 
-	// Corona through thin water cloud; measured from the disc edge, since every point of a big disc casts its own rings
+	/** @brief Corona through thin water cloud, measured from the disc edge since every point of a big disc casts its own rings. */
 	float3 Corona(float3 viewDir, Moon moon, float droplet)
 	{
 		float theta = acos(clamp(dot(viewDir, moon.dir), -1.0, 1.0));
 		float edge = max(theta - moon.radius, 0.0);
 		[branch] if (theta < 0.85 * moon.radius || edge > 11.0 * Deg) return 0.0;
-		float3 x = 3.14159265 * droplet * edge / float3(0.65, 0.55, 0.45);
+		float3 x = Math::PI * droplet * edge / float3(0.65, 0.55, 0.45);
 		// About one night in four the droplets are even enough for clear coloured rings; mixed sizes blur them into a glow
 		float even = step(0.75, frac(SharedData::atmosphericOpticsSettings.Moons.x * 12.9898));
 		float spread = lerp(0.1, 0.03, even);
@@ -497,9 +518,7 @@ namespace AtmosphericOptics
 		// The glow at the rim stays soft and bluish white; the warm colour sits in the rings
 		float inner = exp(-x.g / 1.2);
 		ring *= 1.0 - 0.3 * inner;
-		float lightLuma = dot(max(moon.color, 0.0), Luma);
-		float3 tint = lerp(1.0, lightLuma > 1e-6 ? max(moon.color, 0.0) / lightLuma : 1.0, MoonColorShare);
-		tint = lerp(tint, float3(0.94, 0.98, 1.06), inner);
+		float3 tint = lerp(LightTint(moon.color, MoonColorShare), float3(0.94, 0.98, 1.06), inner);
 		return CoronaIntensity * max(Saturate(ring, CoronaSaturation * lerp(1.0, 1.4, even)), 0.0) * tint;
 	}
 
@@ -515,7 +534,7 @@ namespace AtmosphericOptics
 		return moons;
 	}
 
-	// cloud is how much water cloud sits in front of the moons; the corona lights the cloud, not the gaps
+	/** @brief cloud is how much water cloud sits in front of the moons; the corona lights the cloud, not the gaps. */
 	float3 RenderCoronas(float3 viewDir, Moon masser, Moon secunda, float cloud, float droplet, float fade)
 	{
 		const float amount = SharedData::atmosphericOpticsSettings.Moons.y * cloud;
@@ -533,7 +552,7 @@ namespace AtmosphericOptics
 	Moon VanillaSecunda() { return MakeMoon(SharedData::SecundaDirection.xyz, SharedData::SecundaColor.xyz, SkySecundaRadius); }
 	float VanillaMoonFloor() { return VanillaMoonGain * MoonFloor(SharedData::MasserColor.xyz, SharedData::SecundaColor.xyz); }
 
-	// Halos for the vanilla sky dome
+	/** @brief Halos for the vanilla sky dome. */
 	float3 ApplySky(float3 sceneSky, float3 viewDir)
 	{
 		const float time = SharedData::atmosphericOpticsSettings.Time;
@@ -550,7 +569,7 @@ namespace AtmosphericOptics
 		return color;
 	}
 
-	// Vanilla cloud layers cover the dome, so the corona goes into them, dimmed only where a layer is near solid
+	/** @brief Vanilla cloud layers cover the dome, so the corona goes into them, dimmed only where a layer is near solid. */
 	float3 ApplyClouds(float4 cloud, float3 viewDir)
 	{
 		const float3 sunDir = normalize(SharedData::SunDirection.xyz);

@@ -610,7 +610,7 @@ PS_OUTPUT main(PS_INPUT input)
 #				if defined(ATMOSPHERIC_OPTICS)
 	bool opticsInSky = AtmosphericOptics::Enabled();
 #					if defined(PHYSICAL_SKY)
-	// Physical Sky draws its own halos
+	// Off under Physical Sky
 	opticsInSky = opticsInSky && !SharedData::physSkyData.enabled;
 #					endif
 	[branch] if (opticsInSky)

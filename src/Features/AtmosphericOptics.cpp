@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cmath>
+#include <optional>
 
 #define I18N_KEY_PREFIX "feature.atmospheric_optics."
 
@@ -40,25 +41,39 @@ namespace
 	constexpr float kGlareFloor = 0.05f;       // below this much sun glare a weather is too thick for any halo
 	constexpr float kNightSunHeight = -0.07f;  // sun about 4° down: the moons take over
 	constexpr float kSpellFadeHours = 0.75f;   // how long a passing spell of cirrus takes to fade
-	constexpr float kDropletMin = 8.0f;        // cloud droplet sizes in micrometres; smaller ones spread wider rings
+	constexpr float kSpellStartHour = 6.0f;    // half days run 6 to 18 and 18 to 6
+	constexpr float kSpellFirst = 1.0f;        // spells start 1 to 11 hours into the half day
+	constexpr float kSpellLast = 11.0f;
+	constexpr float kSpellMinHours = 1.0f;  // each spell lasts 1 to 4 hours
+	constexpr float kSpellMaxHours = 4.0f;
+	constexpr std::array<float, 3> kSpellChance{ 1.0f, 0.6f, 0.3f };  // chance of a first, second and third spell
+
+	constexpr float kSunDogsShare = 0.4f;  // the share of halo days that are sun dog days, then ring days, then hazy
+	constexpr float kRingShare = 0.4f;
+	constexpr float kDayDrift = 0.35f;             // how far a day can drift toward its neighbouring display
+	constexpr float kTimeSkipDays = 1.0f / 48.0f;  // a jump of over half an hour (wait, sleep, travel) snaps the halos
+
+	constexpr float kDropletMin = 8.0f;  // cloud droplet sizes in micrometres; smaller ones spread wider rings
 	constexpr float kDropletMax = 22.0f;
 
 	// Seen brightness of each phase next to full; the moon dims far faster than it shrinks
 	constexpr std::array<float, RE::Moon::Phases::Phase::kTotal> kPhaseLight{ 1.0f, 0.35f, 0.1f, 0.03f, 0.0f, 0.03f, 0.1f, 0.35f };
 
+	/** @brief Blends two displays. */
 	Display Lerp(const Display& a, const Display& b, float t)
 	{
 		return { std::lerp(a.ring, b.ring, t), std::lerp(a.plates, b.plates, t), std::lerp(a.columns, b.columns, t),
 			std::lerp(a.parhelic, b.parhelic, t), std::lerp(a.washout, b.washout, t), std::lerp(a.wobble, b.wobble, t) };
 	}
 
+	/** @brief Sun glare of a weather above the halo floor, scaled to 0 to 1 over a_range. */
 	float GetGlare(const RE::TESWeather* a_weather, float a_range)
 	{
 		const float glare = static_cast<float>(a_weather->data.sunGlare) / 255.0f;
 		return std::clamp((glare - kGlareFloor) / a_range, 0.0f, 1.0f);
 	}
 
-	// Adds up the chance of all weathers in a list and of those that bring snow
+	/** @brief Adds up the chance of all weathers in a list and of those that bring snow. */
 	void CountSnow(RE::BSSimpleList<RE::WeatherType*>& a_list, float& o_snow, float& o_total)
 	{
 		for (const auto* entry : a_list) {
@@ -71,8 +86,8 @@ namespace
 		}
 	}
 
-	// Share of the local weather chances that bring snow: halos are far more common in cold air
-	float GetColdness(RE::TESObjectCELL* a_cell)
+	/** @brief Share of the local weather chances that bring snow; none until the weather lists are known. */
+	std::optional<float> GetColdness(RE::TESObjectCELL* a_cell)
 	{
 		float snow = 0.0f;
 		float total = 0.0f;
@@ -89,22 +104,28 @@ namespace
 		const auto sky = globals::game::sky;
 		if (total <= 0.0f && sky && sky->currentClimate)
 			CountSnow(sky->currentClimate->weatherList, snow, total);
-		return total > 0.0f ? snow / total : 0.0f;
+		return total > 0.0f ? std::optional(snow / total) : std::nullopt;
 	}
 
-	// Cloudy weather share of the sky, blended through the transition
+	/** @brief A per-weather value blended from the last weather to the current one. */
+	template <class F>
+	float BlendWeathers(const RE::Sky* a_sky, F&& a_value)
+	{
+		return std::lerp(a_value(a_sky->lastWeather), a_value(a_sky->currentWeather), std::clamp(a_sky->currentWeatherPct, 0.0f, 1.0f));
+	}
+
+	/** @brief Cloudy weather share of the sky, blended through the transition. */
 	float GetCloudiness()
 	{
 		const auto sky = globals::game::sky;
 		if (!sky)
 			return 0.0f;
-		auto cloudy = [](const RE::TESWeather* w) {
+		return BlendWeathers(sky, [](const RE::TESWeather* w) {
 			return w && w->data.flags.any(RE::TESWeather::WeatherDataFlag::kCloudy) ? 1.0f : 0.0f;
-		};
-		return std::lerp(cloudy(sky->lastWeather), cloudy(sky->currentWeather), std::clamp(sky->currentWeatherPct, 0.0f, 1.0f));
+		});
 	}
 
-	// Thin cirrostratus runs ahead of rain and snow, so a halo shows while the weather turns
+	/** @brief Thin cirrostratus runs ahead of rain and snow, so a halo shows while the weather turns. */
 	bool IsFront()
 	{
 		const auto sky = globals::game::sky;
@@ -113,27 +134,29 @@ namespace
 		return sky && sky->currentWeatherPct < 1.0f && wet(sky->currentWeather) && !wet(sky->lastWeather);
 	}
 
+	/** @brief True once the sun is low enough for the moons to take over. */
 	bool IsNight()
 	{
 		const auto sky = globals::game::sky;
 		return sky && globals::features::skySync.GetCelestialDirection(sky, SkySync::Caster::Sun).z < kNightSunHeight;
 	}
 
-	// Halos come and go as cirrus drifts over: one to three spells of a few hours in each half day
+	/** @brief Halos come and go as cirrus drifts over: one to three spells of a few hours in each half day. */
 	float GetSpell(uint32_t a_seed, float a_hours, float a_start)
 	{
 		float spell = 0.0f;
-		for (uint32_t i = 0; i < 3; ++i) {
-			if (i > 0 && Util::Random01(a_seed, 10 + i) > 0.9f - 0.3f * i)
+		for (uint32_t i = 0; i < kSpellChance.size(); ++i) {
+			if (Util::Random01(a_seed, 10 + i) > kSpellChance[i])
 				continue;
-			const float center = a_start + 1.0f + 10.0f * Util::Random01(a_seed, 20 + i);
-			const float half = 0.5f + 1.5f * Util::Random01(a_seed, 30 + i);
+			const float center = a_start + std::lerp(kSpellFirst, kSpellLast, Util::Random01(a_seed, 20 + i));
+			const float half = 0.5f * std::lerp(kSpellMinHours, kSpellMaxHours, Util::Random01(a_seed, 30 + i));
 			const float t = std::clamp((std::abs(a_hours - center) - half) / kSpellFadeHours, 0.0f, 1.0f);
 			spell = std::max(spell, 1.0f - t * t * (3.0f - 2.0f * t));
 		}
 		return spell;
 	}
 
+	/** @brief A moon's seen brightness from its phase and fade, 0 when hidden. */
 	float GetMoonLight(const RE::Moon* a_moon)
 	{
 		if (!a_moon || !a_moon->root || a_moon->root->GetFlags().any(RE::NiAVObject::Flag::kHidden) || !a_moon->moonMesh)
@@ -171,11 +194,12 @@ float AtmosphericOptics::GetSkyStrength()
 	const auto player = RE::PlayerCharacter::GetSingleton();
 	const auto cell = player ? player->GetParentCell() : nullptr;
 	if (cell != coldnessCell) {
-		coldnessCell = cell;
-		coldness = GetColdness(cell);
+		if (const auto known = GetColdness(cell)) {
+			coldnessCell = cell;
+			coldness = *known;
+		}
 	}
-	const float t = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
-	return std::lerp(GetWeatherStrength(sky->lastWeather, coldness), GetWeatherStrength(sky->currentWeather, coldness), t);
+	return BlendWeathers(sky, [this](const RE::TESWeather* w) { return GetWeatherStrength(w, coldness); });
 }
 
 float AtmosphericOptics::GetCoronaWeather(const RE::TESWeather* a_weather)
@@ -203,7 +227,7 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& 
 
 	// Sun dogs alone and ring days are the common ones, hazy days less so
 	const float pick = roll(3);
-	DayType type = pick < 0.4f ? DayType::SunDogs : (pick < 0.8f ? DayType::Ring : DayType::Hazy);
+	DayType type = pick < kSunDogsShare ? DayType::SunDogs : (pick < kSunDogsShare + kRingShare ? DayType::Ring : DayType::Hazy);
 	if (roll(2) < settings.RareDisplayChance)
 		type = DayType::Full;
 	const bool forced = settings.ForcedDisplay > 0;
@@ -215,7 +239,7 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& 
 		type = pick < 0.5f ? DayType::Hazy : DayType::Ring;
 
 	// Each day drifts a little toward its neighbour so no two look the same
-	const float drift = 0.35f * roll(4);
+	const float drift = kDayDrift * roll(4);
 	switch (type) {
 	case DayType::SunDogs:
 		o_display = Lerp(kSunDogs, kRing, drift);
@@ -235,15 +259,21 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& 
 	// A chosen display or an incoming front shows throughout; otherwise only in passing spells
 	const auto calendar = RE::Calendar::GetSingleton();
 	const float hours = calendar ? calendar->GetDaysPassed() * 24.0f : 0.0f;
-	const float start = night ? period * 24.0f - 6.0f : period * 24.0f + 6.0f;
+	const float start = period * 24.0f + (night ? -kSpellStartHour : kSpellStartHour);
 	o_spell = always ? 1.0f : GetSpell(seed, hours, start);
 	return always || roll(1) < settings.HaloDayChance ? type : DayType::None;
 }
 
 AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 {
-	// Physical Sky draws its own halos
-	if (!loaded || !settings.Enabled || globals::features::physicalSky.IsRendering()) {
+	// Off under Physical Sky and in realms with their own sky
+	const auto player = RE::PlayerCharacter::GetSingleton();
+	const auto worldspace = player ? player->GetWorldspace() : nullptr;
+	if (worldspace != realmWorldspace) {
+		realmWorldspace = worldspace;
+		inOtherRealm = Util::IsWorldspaceListed(Util::kOtherRealms, worldspace);
+	}
+	if (!loaded || !settings.Enabled || inOtherRealm || globals::features::physicalSky.IsRendering()) {
 		strength = 0.0f;
 		lastUpdate = {};
 		return {};
@@ -257,12 +287,15 @@ AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 
 	// Ease the strength and the crystals so halos fade in and out, and a new day or the turn to night blends
 	const auto now = std::chrono::steady_clock::now();
-	const bool firstFrame = lastUpdate.time_since_epoch().count() == 0;
-	const float delta = firstFrame ? 0.0f : std::clamp(std::chrono::duration<float>(now - lastUpdate).count(), 0.0f, 0.1f);
+	const auto calendar = RE::Calendar::GetSingleton();
+	const float days = calendar ? calendar->GetDaysPassed() : 0.0f;
+	const bool snap = lastUpdate.time_since_epoch().count() == 0 || std::abs(days - lastDays) > kTimeSkipDays;
+	lastDays = days;
+	const float delta = snap ? 0.0f : std::clamp(std::chrono::duration<float>(now - lastUpdate).count(), 0.0f, 0.1f);
 	lastUpdate = now;
 	const float step = kFadeRate * delta;
-	strength = firstFrame || !std::isfinite(strength) ? target : strength + std::clamp(target - strength, -step, step);
-	shown = firstFrame ? display : Lerp(shown, display, std::min(delta, 1.0f));
+	strength = snap || !std::isfinite(strength) ? target : strength + std::clamp(target - strength, -step, step);
+	shown = snap ? display : Lerp(shown, display, std::min(delta, 1.0f));
 	// Snap off only while fading out; a fade-in starts below the threshold
 	if (target < kMinStrength && strength < kMinStrength)
 		strength = 0.0f;
@@ -286,8 +319,7 @@ void AtmosphericOptics::SetMoons(CommonBufferData& o_data) const
 	o_data.MoonLight = { GetMoonLight(sky->masser), GetMoonLight(sky->secunda) };
 	// Droplet size is rolled per night, so it holds across midnight
 	const float droplet = std::lerp(kDropletMin, kDropletMax, Util::Random01(GetDayIndex(0.5f), 5));
-	const float t = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
-	const float corona = std::lerp(GetCoronaWeather(sky->lastWeather), GetCoronaWeather(sky->currentWeather), t) * settings.CoronaBrightness;
+	const float corona = BlendWeathers(sky, GetCoronaWeather) * settings.CoronaBrightness;
 	o_data.Moons = { droplet, corona, settings.PillarBrightness, settings.MoonBrightness };
 }
 
@@ -301,7 +333,7 @@ void AtmosphericOptics::DrawSettings()
 
 	ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &settings.Enabled);
 	if (globals::features::physicalSky.IsRendering())
-		ImGui::TextDisabled("%s", T(TKEY("physical_sky_note"), "Physical Sky draws its own halos, so these apply to the vanilla sky."));
+		ImGui::TextDisabled("%s", T(TKEY("physical_sky_note"), "Halos are off while Physical Sky renders the sky."));
 	{
 		Display display;
 		float spell = 1.0f;
@@ -322,6 +354,8 @@ void AtmosphericOptics::DrawSettings()
 	Util::HoverTip(T(TKEY("pillar_brightness_tooltip"), "Columns of light above the low sun and moons. 0 turns them off."));
 
 	ImGui::SeparatorText(T(TKEY("section_display"), "Display"));
+	// Literal values so the scene settings catalog can read them; they must match DayType
+	static_assert(static_cast<int>(DayType::SunDogs) == 1 && static_cast<int>(DayType::Ring) == 2 && static_cast<int>(DayType::Hazy) == 3 && static_cast<int>(DayType::Full) == 4);
 	ImGui::RadioButton(T(TKEY("display_natural"), "Natural"), &settings.ForcedDisplay, 0);
 	Util::HoverTip(T(TKEY("display_natural_tooltip"), "Halos come and go with the weather, like in real life."));
 	ImGui::SameLine();
@@ -331,12 +365,17 @@ void AtmosphericOptics::DrawSettings()
 	ImGui::RadioButton(T(TKEY("display_hazy"), "Always Hazy"), &settings.ForcedDisplay, 3);
 	ImGui::SameLine();
 	ImGui::RadioButton(T(TKEY("display_full"), "Always Full Show"), &settings.ForcedDisplay, 4);
-	ImGui::BeginDisabled(settings.ForcedDisplay > 0);
-	Util::PercentageSlider(T(TKEY("halo_day_chance"), "How Often Halos Appear"), &settings.HaloDayChance, 0.0f, 100.0f, "%.0f %%", clamp);
-	Util::HoverTip(T(TKEY("halo_day_chance_tooltip"), "How many days and nights show halos when the weather allows it."));
-	Util::PercentageSlider(T(TKEY("rare_display_chance"), "How Often It's the Full Show"), &settings.RareDisplayChance, 0.0f, 100.0f, "%.0f %%", clamp);
-	Util::HoverTip(T(TKEY("rare_display_chance_tooltip"), "How many halo days get the full display with tangent arcs and the white band."));
-	ImGui::EndDisabled();
+	{
+		// With Follow Weather off every day shows halos, so only the full show chance still applies
+		auto _ = Util::DisableGuard(settings.ForcedDisplay > 0 || !settings.FollowWeather);
+		Util::PercentageSlider(T(TKEY("halo_day_chance"), "How Often Halos Appear"), &settings.HaloDayChance, 0.0f, 100.0f, "%.0f %%", clamp);
+		Util::HoverTip(T(TKEY("halo_day_chance_tooltip"), "How many days and nights show halos when the weather allows it."));
+	}
+	{
+		auto _ = Util::DisableGuard(settings.ForcedDisplay > 0);
+		Util::PercentageSlider(T(TKEY("rare_display_chance"), "How Often It's the Full Show"), &settings.RareDisplayChance, 0.0f, 100.0f, "%.0f %%", clamp);
+		Util::HoverTip(T(TKEY("rare_display_chance_tooltip"), "How many halo days get the full display with tangent arcs and the white band."));
+	}
 
 	ImGui::SeparatorText(T(TKEY("section_behaviour"), "Behaviour"));
 	ImGui::Checkbox(T(TKEY("follow_weather"), "Follow Weather"), &settings.FollowWeather);
