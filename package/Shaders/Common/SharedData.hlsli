@@ -607,20 +607,20 @@ namespace SharedData
 		float RainRate;
 		float ShellDensity;
 		float Storminess;
-		float CurtainChance;    // Share of gust squares whose sheet is a curtain
-		float4 Gust;            // xy: air drift with the wind, m; z: gust time, s; w: gust strength
-		float4 Wind;            // xy: direction the wind blows towards; z: speed, m/s; w: gust at the camera
-		float4 GustPush;        // xy: drop push so far, game units; zw: its velocity, game units/s
-		float4 WindSwing;       // xy: mean wind direction; z: storm swing amplitude, radians; w: unused
-		float4 CameraVelocity;  // xy: eased horizontal camera velocity, game units per real second; zw: unused
-		float4 MotionHistory;   // x: real s since the newest history sample; y: samples per real s; z: samples filled; w: unused
-		float4 SkyUpper;        // rgb: weather's upper sky colour, scene space; w: 1 when set (exteriors)
-		float4 SkyHorizon;      // rgb: weather's horizon colour, scene space; w: unused
-		float4 CloudColor;      // rgb: vanilla cloud layers' mean colour, scene space; w: their cover, 0-1
-		uint LightCount;        // Lights in LightPosition and LightColor
-		float CurtainStrength;  // Times the weather's rain a curtain's core holds
-		float ShellOverlap;     // Streaks a near shell pixel tests per drop size; the far shell tests one fewer
-		float Pad;
+		float CurtainChance;      // Share of gust squares whose sheet is a curtain
+		float4 Gust;              // xy: air drift with the wind, m; z: gust time, s; w: gust strength
+		float4 Wind;              // xy: direction the wind blows towards; z: speed, m/s; w: gust at the camera
+		float4 GustPush;          // xy: drop push so far, game units; zw: its velocity, game units/s
+		float4 WindSwing;         // xy: mean wind direction; z: storm swing amplitude, radians; w: unused
+		float4 CameraVelocity;    // xy: eased horizontal camera velocity, game units per real second; zw: unused
+		float4 MotionHistory;     // x: real s since the newest history sample; y: samples per real s; z: samples filled; w: unused
+		float4 SkyUpper;          // rgb: weather's upper sky colour, scene space; w: 1 when set (exteriors)
+		float4 SkyHorizon;        // rgb: weather's horizon colour, scene space; w: unused
+		float4 CloudColor;        // rgb: vanilla cloud layers' mean colour, scene space; w: their cover, 0-1
+		uint LightCount;          // Lights in LightPosition and LightColor
+		float CurtainStrength;    // Times the weather's rain a curtain's core holds
+		float ShellOverlap;       // Streaks a near shell pixel tests per drop size; the far shell tests one fewer
+		float RainContrast;       // Contrast between the ground and sky a near drop shows; 1 is physical
 		float4 LightPosition[8];  // xyz: world position, game units; w: falloff softening, game units^2
 		float4 LightColor[8];     // rgb: colour, scene space; w: fade
 	};

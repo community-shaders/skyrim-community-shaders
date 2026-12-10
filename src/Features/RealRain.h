@@ -40,6 +40,12 @@ struct RealRain : Feature
 	static constexpr float kMinVisibility = 1.0f;
 	/** @brief High because daylight needs much more gain than night for drops to show against a bright backdrop. */
 	static constexpr float kMaxRainVisibility = 256.0f;
+	/** @brief Range of the overall multiplier on Rain Visibility, so one setting scales every time of day's value. */
+	static constexpr float kMinRainVisibilityFactor = 0.25f;
+	static constexpr float kMaxRainVisibilityFactor = 16.0f;
+	/** @brief Range of the contrast between the ground and sky seen through a drop; 1 is physical. */
+	static constexpr float kMinRainContrast = 1.0f;
+	static constexpr float kMaxRainContrast = 3.0f;
 	static constexpr int kMaxDropDensity = 16;
 	static constexpr float kMinRainRate = 0.5f;
 	static constexpr float kMaxRainRate = 100.0f;
@@ -106,18 +112,20 @@ struct RealRain : Feature
 		bool Enable = false;
 		float MotionStretch = 1.0f;
 		float MotionTransparency = 0.0f;
-		bool Layers = false;            ///< Draw the rain shells, which hold the drops beyond the engine's rain volume. GPU intensive
-		bool Gusts = false;             ///< Gather rain into sheets that sweep past; costs GPU time in the shells
-		bool Curtains = false;          ///< Distant rain curtains in thunderstorms; needs Gusts
-		float RainRate = 12.5f;         ///< mm/h at weather precipitation density 1; scaled by the weather's density
-		float RainVisibility = 48.0f;   ///< Opacity gain on near drops; 1 is physical. Scene Manager sets it per time of day
-		int DropDensity = 8;            ///< Rain volume copies at kReferenceRainRate, including the engine's own
-		float ShellVisibility = 4.0f;   ///< Opacity gain on shell streaks; 1 is physical. Scene Manager sets it per time of day
-		float ShellDensity = 0.5f;      ///< Share of real rain's drop count the shells draw
-		int ShellQuality = 2;           ///< 0 low, 1 medium, 2 high: how many streaks a shell pixel tests per drop size
-		float WindGusts = 1.0f;         ///< Gust strength; scaled by the weather's wind
-		float CurtainAmount = 1.0f;     ///< Number of curtains relative to the default
-		float CurtainStrength = 10.0f;  ///< Times the weather's rain a curtain's core holds
+		bool Layers = false;                ///< Draw the rain shells, which hold the drops beyond the engine's rain volume. GPU intensive
+		bool Gusts = false;                 ///< Gather rain into sheets that sweep past; costs GPU time in the shells
+		bool Curtains = false;              ///< Distant rain curtains in thunderstorms; needs Gusts
+		float RainRate = 12.5f;             ///< mm/h at weather precipitation density 1; scaled by the weather's density
+		float RainVisibility = 48.0f;       ///< Opacity gain on near drops; 1 is physical. Scene Manager sets it per time of day
+		float RainVisibilityFactor = 4.0f;  ///< Multiplies Rain Visibility at every time of day
+		float RainContrast = 1.5f;          ///< Contrast between the ground and sky a drop shows; 1 is physical
+		int DropDensity = 8;                ///< Rain volume copies at kReferenceRainRate, including the engine's own
+		float ShellVisibility = 4.0f;       ///< Opacity gain on shell streaks; 1 is physical. Scene Manager sets it per time of day
+		float ShellDensity = 0.5f;          ///< Share of real rain's drop count the shells draw
+		int ShellQuality = 2;               ///< 0 low, 1 medium, 2 high: how many streaks a shell pixel tests per drop size
+		float WindGusts = 1.0f;             ///< Gust strength; scaled by the weather's wind
+		float CurtainAmount = 1.0f;         ///< Number of curtains relative to the default
+		float CurtainStrength = 10.0f;      ///< Times the weather's rain a curtain's core holds
 	} settings;
 
 	/** @brief The wind the rain moves with. GetWind() is the only place it's read, so a wind feature can replace its body. */
@@ -157,21 +165,21 @@ struct RealRain : Feature
 		float4 DropVelocity{};  ///< xy: engine wind drift, z: reference drop fall, game units per real second; w: 1 once measured
 		float RainRate;         ///< mm/h, after weather scaling
 		float ShellDensity;
-		float Storminess;              ///< 0 steady rain, 1 thunderstorm drop sizes; blends through weather transitions
-		float CurtainChance;           ///< Share of gust squares whose sheet is a curtain
-		float4 Gust{};                 ///< xy: air drift with the wind, m; z: gust time, game s; w: gust strength
-		float4 Wind{};                 ///< xy: direction the wind blows towards; z: speed, m/s; w: gust at the camera (1 = mean)
-		float4 GustPush{};             ///< xy: drop push so far, wrapped over the rain volume, game units; zw: its velocity, game units/s
-		float4 WindSwing{};            ///< xy: mean wind direction; z: storm swing amplitude, radians; w: unused
-		float4 CameraVelocity{};       ///< xy: eased horizontal camera velocity, game units per real second; zw: unused
-		float4 MotionHistory{};        ///< x: real s since the newest history sample; y: samples per real s; z: samples filled; w: unused
-		float4 SkyUpper{};             ///< rgb: weather's upper sky colour, working space; w: 1 when set (exteriors)
-		float4 SkyHorizon{};           ///< rgb: weather's horizon colour, working space; w: unused
-		float4 CloudColor{};           ///< rgb: vanilla cloud layers' mean colour, working space; w: their cover, 0-1
-		uint LightCount = 0;           ///< Lights in LightPosition and LightColor
-		float CurtainStrength = 0.0f;  ///< Times the weather's rain a curtain's core holds
-		float ShellOverlap = 3.0f;     ///< Streaks a near shell pixel tests per drop size; the far shell tests one fewer
-		float Pad = 0.0f;
+		float Storminess;                        ///< 0 steady rain, 1 thunderstorm drop sizes; blends through weather transitions
+		float CurtainChance;                     ///< Share of gust squares whose sheet is a curtain
+		float4 Gust{};                           ///< xy: air drift with the wind, m; z: gust time, game s; w: gust strength
+		float4 Wind{};                           ///< xy: direction the wind blows towards; z: speed, m/s; w: gust at the camera (1 = mean)
+		float4 GustPush{};                       ///< xy: drop push so far, wrapped over the rain volume, game units; zw: its velocity, game units/s
+		float4 WindSwing{};                      ///< xy: mean wind direction; z: storm swing amplitude, radians; w: unused
+		float4 CameraVelocity{};                 ///< xy: eased horizontal camera velocity, game units per real second; zw: unused
+		float4 MotionHistory{};                  ///< x: real s since the newest history sample; y: samples per real s; z: samples filled; w: unused
+		float4 SkyUpper{};                       ///< rgb: weather's upper sky colour, working space; w: 1 when set (exteriors)
+		float4 SkyHorizon{};                     ///< rgb: weather's horizon colour, working space; w: unused
+		float4 CloudColor{};                     ///< rgb: vanilla cloud layers' mean colour, working space; w: their cover, 0-1
+		uint LightCount = 0;                     ///< Lights in LightPosition and LightColor
+		float CurtainStrength = 0.0f;            ///< Times the weather's rain a curtain's core holds
+		float ShellOverlap = 3.0f;               ///< Streaks a near shell pixel tests per drop size; the far shell tests one fewer
+		float RainContrast = 1.0f;               ///< Contrast between the ground and sky a near drop shows; 1 is physical
 		float4 LightPosition[kMaxRainLights]{};  ///< xyz: world position, game units; w: falloff softening, game units^2
 		float4 LightColor[kMaxRainLights]{};     ///< rgb: colour, working space; w: fade
 	};

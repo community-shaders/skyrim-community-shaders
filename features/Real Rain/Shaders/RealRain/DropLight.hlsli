@@ -63,9 +63,19 @@ namespace Raindrop
 	 * Physical Sky's when it renders, otherwise the weather's sky colours; without either (indoors) the ambient-based
 	 * SkyLight.
 	 * @param direction View direction through the drop.
+	 * @param contrast Pushes the ground and sky apart around their mean; 1 is physical (Rain Contrast).
 	 * @return Linear radiance.
 	 */
-	float3 BackgroundLight(float3 direction, SamplerState samp)
+	/**
+	 * @brief A drop's sky share pushed away from an even mix by contrast, so its ground and sky move apart around their
+	 * mean; above 1 it runs past both, darker than the ground and brighter than the sky.
+	 */
+	float ContrastShare(float skyShare, float contrast)
+	{
+		return 0.5 + (skyShare - 0.5) * contrast;
+	}
+
+	float3 BackgroundLight(float3 direction, SamplerState samp, float contrast = 1.0)
 	{
 		const float3 zenith = SkyRadiance(float3(0.0, 0.0, 1.0), samp);
 		if (all(zenith <= 0.0))
@@ -84,7 +94,7 @@ namespace Raindrop
 		const float3 sky = (zenith + ring) * 0.2;
 		// Irradiance / pi on level ground: each sample weighted by the sine of its elevation
 		const float3 ground = GroundAlbedo * (zenith + ViewRingSine * ring) / (1.0 + 4.0 * ViewRingSine);
-		return lerp(ground, sky, smoothstep(-HorizonBlend, HorizonBlend, direction.z));
+		return max(lerp(ground, sky, ContrastShare(smoothstep(-HorizonBlend, HorizonBlend, direction.z), contrast)), 0.0);
 	}
 
 	// Drop sky table: a sub-pixel drop's light (BackgroundLight transmitted from behind plus reflected from in front) for
