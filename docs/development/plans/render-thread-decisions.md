@@ -3914,3 +3914,12 @@ pushes until the user is back.
      cache clear marks every family stale and each key rebuilds, drawing its old program until done
      (`Family::RebuildAll`, `EngineDrawPrograms::Epoch`). Check: Whiterun with NAT 3.1.1C, B/R 0.708 native-vulkan and
      native-d3d12, 0.711 guest against 0.700; a runtime toggle matches the boot state.
+491. **Tree clocks and wind carry across buffer growth, and a failed family rebuild keeps its program** (lead treeclock,
+     `fix/tree-clocks`, [tree-clocks.md](tree-clocks.md)). A growth's clocks are undefined and its wind versions
+     zero-filled, so every tree restarted its clock and drew its listing's wind for a frame. TreeWindCS takes each clock
+     from the version it last stepped (`CarryIndex`), and t124 reads the last written wind version until the new one is
+     written (`WindReadCarry`), as fade states do (488). A rebuild after a shader cache clear that fails is logged once per
+     family and the key keeps drawing its previous program; a key's first build still fails fatally. The particle camera
+     fix expands particles per render in the upload job, reusing `ExpandSlot` (director's call over GPU expansion, which
+     needs a per-system GPU sort); not built yet. Check: a forced-failure build reloaded 48 rebuilds and exited cleanly;
+     the carry is unproven in game, since the lab's tree table held at most one tree.

@@ -86,7 +86,8 @@ Confirmed in game; details in the decision named.
 
 -   Tree clocks restarted, and trees drew their listing's wind for a frame, when the tree buffers grew: the clocks and
     wind carry across growth as fade states do. Engine-draw family rebuilds that fail after a shader cache clear keep the
-    previous program and log once, instead of ending the session. Decision TBD (`plans/tree-clocks.md`).
+    previous program and log once, instead of ending the session. The carry is unproven in game: the lab's tree table
+    held at most one tree. Decision 491 (`plans/tree-clocks.md`).
 -   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
     first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
     smaller and upright. The eye is now the drawn camera plus the game half's offset: decision 487, `plans/fp-arms.md`.
@@ -313,7 +314,7 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     that, and a repeated render of one ticket gets no new expansion at all. With late look or the presentation blend the drawn
     eye differs from the game's (third-person orbit, up to about 150 units). Overwriting the ticket's camera on the render half
     would change nothing. **Next:** expand particle blocks per render in the upload job from immutable slot copies the
-    sampling job hands over (design and cost in `plans/tree-clocks.md`, item 2); the director decides.
+    sampling job hands over (design and cost in `plans/tree-clocks.md`, item 2), chosen over GPU expansion (decision 491).
 
 ## Lighting and light coverage
 
