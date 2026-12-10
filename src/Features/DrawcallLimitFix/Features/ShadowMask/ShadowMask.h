@@ -217,6 +217,8 @@ namespace DCLF::Features::ShadowMask
 		bool ReadMainStencil(View a_view, std::uint32_t& a_index, std::string& a_why);
 		/** @brief The program for a key, or null when it cannot be built. */
 		std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building = nullptr);
+		/** @brief Changes when a program Program returned may be replaced (Family::EngineDrawPrograms::Epoch), so a kept one is dropped. */
+		std::uint64_t ProgramEpoch();
 		/** @brief Keeps a batch's imports and leases alive when it runs nothing, so the next batches find them. */
 		void Keep(Family::Owners&& a_owners);
 		/** @brief Runs a_run's view at the anchor. False means its draws were not drawn, and that is logged. */

@@ -1058,6 +1058,8 @@ void DrawcallLimitFix::ClearShaderCache()
 {
 	// Every live render graph pipeline, whether DCLF is installed or not.
 	RenderGraphRuntime::RequestShaderReload();
+	// The engine-draw families' programs compile with CS's shader defines, which the clear may follow a change of (Effects 11 on or off).
+	DCLF::Family::RebuildAll();
 }
 
 void DrawcallLimitFix::NoteMaterialWritten(const RE::BSShaderMaterial* a_material)

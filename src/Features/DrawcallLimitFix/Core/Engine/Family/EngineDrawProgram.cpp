@@ -325,6 +325,11 @@ namespace DCLF::Family
 		// A key's build on the program service, or null when the key has no ORG form. Posted on the render thread.
 		mutable std::mutex mutex;
 		std::map<ProgramKey, std::shared_ptr<Service::Slot>> entries;
+		// Rebuilds with the defines as they are now (RebuildAll). The entry draws until its rebuild is done, then the rebuild takes its place.
+		std::map<ProgramKey, std::shared_ptr<Service::Slot>> rebuilds;
+		std::atomic<bool> stale{ false };  // RebuildAll asked for rebuilds, posted on the render thread at the next Get or Epoch
+		std::atomic<bool> rebuilding{ false };  // rebuilds is not empty
+		std::atomic<std::uint64_t> epoch{ 0 };  // see EngineDrawPrograms::Epoch
 		std::atomic<std::uint64_t> stillBuilding{ 0 };  // draws that found their program still building
 		// Each stage request is compiled or queued once.
 		std::mutex stageMutex;
@@ -411,6 +416,56 @@ namespace DCLF::Family
 				return nullptr;
 			auto label = std::format("{}: descriptor {:#x} variant {} key {:08x}", family, a_key.descriptor, a_key.variant, HashOf(a_key));
 			return Service::Queue(std::move(label), [desc = std::move(*desc)]() -> std::shared_ptr<const void> { return ProgramsDetail::Load(desc); }, false);
+		}
+
+		/**
+		 * @brief Render thread. Posts a rebuild of every key seen so far, since the defines a key compiles with (DefinesOf) follow
+		 * CS's shader define state, which a shader cache reload can change (Effects 11's EFFECTS11, the user's shader defines).
+		 */
+		void PostRebuilds()
+		{
+			std::vector<ProgramKey> keys;
+			{
+				std::scoped_lock lock(mutex);
+				keys.reserve(entries.size());
+				for (const auto& [key, slot] : entries)
+					keys.push_back(key);
+			}
+			{
+				// The engine loads its shaders again after a reload, so their stages precompile again with the new defines.
+				std::scoped_lock lock(stageMutex);
+				stages.clear();
+			}
+			for (const auto& key : keys) {
+				std::string why;
+				auto slot = Queue(key, why);
+				std::scoped_lock lock(mutex);
+				rebuilds.insert_or_assign(key, std::move(slot));
+				rebuilding.store(true, std::memory_order_release);
+			}
+			epoch.fetch_add(1, std::memory_order_acq_rel);
+			logger::info("[DCLF] {}: {} programs rebuild on the program service with the current shader defines; each draws with its previous "
+						 "program until then",
+				family, keys.size());
+		}
+
+		/** @brief Render thread. Posts the rebuilds RebuildAll asked for, if it did. */
+		void PostRebuildsIfStale()
+		{
+			if (stale.exchange(false, std::memory_order_acq_rel) && ProgramsDetail::Available())
+				PostRebuilds();
+		}
+
+		/** @brief Under mutex. Moves the rebuild into its entry once it is done. Null has no ORG form with the new defines either. */
+		void TakeRebuild(std::map<ProgramKey, std::shared_ptr<Service::Slot>>::iterator a_rebuilt)
+		{
+			if (a_rebuilt->second && !a_rebuilt->second->done.load(std::memory_order_acquire))
+				return;
+			entries.insert_or_assign(a_rebuilt->first, std::move(a_rebuilt->second));
+			rebuilds.erase(a_rebuilt);
+			epoch.fetch_add(1, std::memory_order_acq_rel);
+			if (rebuilds.empty())
+				rebuilding.store(false, std::memory_order_release);
 		}
 
 		/** @brief Lists a key in the manifest. A new one is saved on the program service's pool. */
@@ -503,8 +558,12 @@ namespace DCLF::Family
 	{
 		if (a_building)
 			*a_building = false;
+		impl->PostRebuildsIfStale();
 		{
 			std::scoped_lock lock(impl->mutex);
+			// A rebuild still in flight leaves the entry drawing.
+			if (const auto rebuilt = impl->rebuilds.find(a_key); rebuilt != impl->rebuilds.end())
+				impl->TakeRebuild(rebuilt);
 			if (const auto found = impl->entries.find(a_key); found != impl->entries.end()) {
 				const auto& slot = found->second;
 				// No ORG form, logged when the key was first seen.
@@ -544,6 +603,21 @@ namespace DCLF::Family
 		if (a_building)
 			*a_building = true;
 		return nullptr;
+	}
+
+	std::uint64_t EngineDrawPrograms::Epoch()
+	{
+		impl->PostRebuildsIfStale();
+		if (!impl->rebuilding.load(std::memory_order_acquire))
+			return impl->epoch.load(std::memory_order_acquire);
+		std::scoped_lock lock(impl->mutex);
+		for (auto it = impl->rebuilds.begin(); it != impl->rebuilds.end();) {
+			const auto next = std::next(it);
+			impl->TakeRebuild(it);
+			it = next;
+		}
+		// A program Get returns now may be replaced at any later call, so it must not be kept.
+		return impl->rebuilds.empty() ? impl->epoch.load(std::memory_order_acquire) : impl->epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
 	}
 
 	void EngineDrawPrograms::Prebuild()
@@ -586,6 +660,14 @@ namespace DCLF::Family
 		logger::info("[DCLF] {}: {} programs from the manifest queued on the program service{}{}", impl->family, queued,
 			refused ? std::format(" ({} listed keys have no ORG form)", refused) : std::string(),
 			dropped ? std::format(" ({} listed keys are descriptors the family no longer builds)", dropped) : std::string());
+	}
+
+	void RebuildAll()
+	{
+		auto& registry = Stages();
+		std::scoped_lock lock(registry.mutex);
+		for (auto* family : registry.families)
+			family->stale.store(true, std::memory_order_release);
 	}
 
 	void PrecompileStages(const RE::BSShader& a_shader, bool a_pixel, std::uint32_t a_descriptor)
