@@ -42,17 +42,17 @@ namespace DCLF::Features::TreeWind
 			a_out[kWindTimerScale] = Global<float>(Address::kTreeWindTimerScale);
 		}
 
-		// BSFadeNode vtable slot 0x1f8/8: the downcast to BSTreeNode, null for anything that is not one.
-		constexpr std::size_t kAsTreeNodeSlot = 0x1f8 / 8;
+		// BSFadeNode vtable slot 0x1f8/8: the downcast to BSLeafAnimNode (BSTreeNode derives from it), null for anything that is not one.
+		constexpr std::size_t kAsLeafAnimNodeSlot = 0x1f8 / 8;
 
-		const void* AsTreeNode(const RE::BSFadeNode* a_fadeNode)
+		const void* AsLeafAnimNode(const RE::BSFadeNode* a_fadeNode)
 		{
 			// The engine's "no node" sentinel (0x14332a2a0 holds a pointer to it) counts as null.
 			if (!a_fadeNode || a_fadeNode == Engine::EmptyFadeNode())
 				return nullptr;
 			const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(a_fadeNode);
 			using Fn = const void* (*)(const RE::BSFadeNode*);
-			return reinterpret_cast<Fn>(vtable[kAsTreeNodeSlot])(a_fadeNode);
+			return reinterpret_cast<Fn>(vtable[kAsLeafAnimNodeSlot])(a_fadeNode);
 		}
 
 		// The engine's own square root, reproduced bit for bit (engine notes: Func6, case 0xc).
@@ -78,7 +78,7 @@ namespace DCLF::Features::TreeWind
 		{
 			float* const treeParams = a_derivation.block.data() + kBlockTreeParams;
 			float* const windTimers = a_derivation.block.data() + kBlockWindTimers;
-			const void* node = AsTreeNode(a_derivation.fadeNode);
+			const void* node = AsLeafAnimNode(a_derivation.fadeNode);
 
 			const auto& g = FrameGlobals::Current().features;
 			const std::uint32_t at = globalsSlot.first;

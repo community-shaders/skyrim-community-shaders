@@ -8,6 +8,7 @@ namespace DCLF::Api
 {
 	static_assert(kMirroredKindTree == SceneCapture::kKindTree, "the Api's mirrored kind bits are the capture's");
 	static_assert(kMirroredKindCaptured == SceneCapture::kKindCaptured, "the Api's mirrored kind bits are the capture's");
+	static_assert(kMirroredKindLeafAnim == SceneCapture::kKindLeafAnim, "the Api's mirrored kind bits are the capture's");
 
 	const void* CoordinatorComponentContext::MirroredFadeNode(std::uint32_t a_slot, std::uint32_t& a_kind) const
 	{

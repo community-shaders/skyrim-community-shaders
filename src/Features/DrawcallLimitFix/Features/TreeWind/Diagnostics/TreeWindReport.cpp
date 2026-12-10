@@ -1,7 +1,8 @@
-// Tree wind's report lines under CS_DCLF_STATS: the tree animation list and the tree list's loop, and the object LOD tree shapes' wind.
+// Tree wind's report lines under CS_DCLF_STATS: the tree animation list and the tree list's loop, the tree table, and the object LOD tree shapes' wind.
 
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeAnimation.h"
+#include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindTables.h"
 
 #include <string>
 
@@ -28,9 +29,17 @@ namespace DCLF::Features::TreeWind
 			return text + wideText;
 		}
 
+		/** @brief The tree table's line: the trees TreeWindCS clocks, and the members drawing the nodeless entry (no clock, no sway). */
+		std::string TreeTableLine()
+		{
+			const auto c = LastTableCounts();
+			return fmt::format("[DCLF] tree table: {} trees clocked, {} members under one, {} nodeless members", c.trees, c.members, c.nodeless);
+		}
+
 		void Lines(std::uint32_t)
 		{
 			logger::info("{}", TreeAnimationLine());
+			logger::info("{}", TreeTableLine());
 			logger::info("{}", LodWindLine());
 		}
 	}

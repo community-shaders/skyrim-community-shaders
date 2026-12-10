@@ -41,7 +41,7 @@ namespace DCLF::Features::TreeWind
 			return second && *reinterpret_cast<const std::int32_t*>(second + 0x10) == 1;
 		}
 
-		/** @brief A BSTreeNode's static row into a_out. */
+		/** @brief A BSLeafAnimNode's or BSTreeNode's static row into a_out. */
 		void TreeStaticOfNode(const void* a_node, TreeStatic& a_out)
 		{
 			a_out = {};
@@ -54,12 +54,17 @@ namespace DCLF::Features::TreeWind
 			// node: a read racing it gets the old value or the new.
 			a_out.previousTimer = SeedNodeFloat(node, 0x168);
 			a_out.amplitude = SeedNodeFloat(node, 0x15c);
-			// The manager advances a node only in its near loop, when its model (+0xF8, then +0x40) has bones (+0xB8). Other nodes keep their
-			// clock, and their +0xB0 is never read and can be garbage. The near list's count cap is not replicated.
+			// The manager puts a node on one of its lists by exact class. A BSTreeNode goes on the tree list and is advanced only in the near
+			// loop, when its model (reference +0xF8, base form +0x40) has bones (+0xB8); the near list's count cap is not replicated. A
+			// BSLeafAnimNode goes on the animation list and is advanced whenever its reference has a base form. The engine also wants it
+			// accumulated by the last main cull, which no cull of a stood-in root sets, so its clock runs while hidden too: that only
+			// shifts its phase. A node not advanced keeps its clock, and its +0xB0 is never read and can be garbage.
 			const auto* holder = *reinterpret_cast<const std::byte* const*>(bytes + 0xF8);
 			const auto* model = holder ? *reinterpret_cast<const std::byte* const*>(holder + 0x40) : nullptr;
-			const bool bones = model && *reinterpret_cast<const void* const*>(model + 0xB8);
-			a_out.animated = bones && NearListSelectable(node) ? 1u : 0u;
+			if (Engine::RttiIs(node, "BSTreeNode"))
+				a_out.animated = model && *reinterpret_cast<const void* const*>(model + 0xB8) && NearListSelectable(node) ? 1u : 0u;
+			else
+				a_out.animated = model && Engine::RttiIs(node, "BSLeafAnimNode") ? 1u : 0u;
 			a_out.modelAmplitude = a_out.animated ? *reinterpret_cast<const float*>(model + 0xB0) : 0.0f;
 		}
 

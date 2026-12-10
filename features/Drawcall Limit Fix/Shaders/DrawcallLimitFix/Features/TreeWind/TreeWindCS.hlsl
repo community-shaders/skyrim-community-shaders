@@ -1,5 +1,5 @@
 // Drawcall Limit Fix. Tree wind on the GPU.
-// The engine's tree manager (FUN_1404381e0) advances each BSTreeNode's clock and gust, and SetupGeometry case 0xc turns the node into
+// The engine's tree manager (FUN_1404381e0) advances each BSLeafAnimNode's and BSTreeNode's clock and gust, and SetupGeometry case 0xc turns the node into
 // TreeParams and WindTimers. This pass makes the same from the same inputs, so nothing reads tree nodes per frame.
 // One thread per wind entry. Entry 0 is the nodeless trees', entry s + 1 is tree slot s. A row with a new generation starts from the
 // node's values. The buffers alternate by frame and the next frame draws this one's, so nothing waits for this pass.
@@ -139,7 +139,7 @@ float Distance2(float3 a_position)
 			clock.Generation = tree.Generation;
 			clock.Frame = W.Frame;
 		} else if (clock.Frame != W.Frame) {
-			// SetupGeometry kept last frame's timer as the previous one. The manager advances a node with a model, and takes its gust only within range.
+			// SetupGeometry kept last frame's timer as the previous one. The manager advances a node it would list (Animated), and takes its gust only within range.
 			clock.PreviousTimer = clock.Timer;
 			if (tree.Animated != 0) {
 				clock.Timer = clock.Timer + W.DeltaTime;

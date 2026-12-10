@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <type_traits>
 
@@ -19,6 +20,9 @@ namespace DCLF::Features::TreeWind
 	{
 		Api::TableFamilyId treeFamily;         // install
 		Api::CoordinatorComponentId component;  // install
+
+		// The report's counts, stored by the scene lane at each recount that touched trees.
+		std::atomic<std::uint32_t> countedTrees{ 0 }, countedMembers{ 0 }, countedNodeless{ 0 };
 
 		/** @brief Resident slots, each listed at most once: swap-removed, the first kept. */
 		struct TreeMembers
@@ -147,7 +151,7 @@ namespace DCLF::Features::TreeWind
 			const void* node = nullptr;
 			if (tree && geometry) {
 				std::uint32_t kind = 0;
-				if (const void* fadeNode = a_context.MirroredFadeNode(a_slot, kind); fadeNode && (kind & Api::kMirroredKindTree))
+				if (const void* fadeNode = a_context.MirroredFadeNode(a_slot, kind); fadeNode && (kind & Api::kMirroredKindLeafAnim))
 					node = fadeNode;
 			}
 			// A node not listed yet is owned from the entry's pins, never from the key. Without one it stays nodeless.
@@ -236,9 +240,15 @@ namespace DCLF::Features::TreeWind
 			std::sort(slots.begin(), slots.end());
 			std::vector<TreeObject> treeObjects;
 			treeObjects.reserve(slots.size());
+			std::uint32_t nodeless = 0;
 			for (const std::uint32_t slot : slots)
-				if (slot < family.objectRow.size() && family.objectRow[slot] != kNoTree)
+				if (slot < family.objectRow.size() && family.objectRow[slot] != kNoTree) {
 					treeObjects.push_back({ slot, family.objectRow[slot] });
+					nodeless += family.objectRow[slot] == kNodelessTree ? 1u : 0u;
+				}
+			countedTrees.store(static_cast<std::uint32_t>(trees.treeIndex.size()), std::memory_order_relaxed);
+			countedMembers.store(static_cast<std::uint32_t>(treeObjects.size()) - nodeless, std::memory_order_relaxed);
+			countedNodeless.store(nodeless, std::memory_order_relaxed);
 			if (treeObjects.size() != trees.treeObjects.size() ||
 				std::memcmp(treeObjects.data(), trees.treeObjects.data(), treeObjects.size() * sizeof(TreeObject)) != 0) {
 				trees.treeObjects = std::move(treeObjects);
@@ -274,6 +284,11 @@ namespace DCLF::Features::TreeWind
 	{
 		const auto* family = TreeFamilyOf(a_tables);
 		return family ? family->RowOf(a_object) : kNoTree;
+	}
+
+	TableCounts LastTableCounts()
+	{
+		return { countedTrees.load(std::memory_order_relaxed), countedMembers.load(std::memory_order_relaxed), countedNodeless.load(std::memory_order_relaxed) };
 	}
 
 	Api::CoordinatorComponentId ComponentId()

@@ -38,4 +38,12 @@ namespace DCLF::Features::TreeWind
 	const TreeTables& TreesOf(const SceneTables& a_tables);
 	/** @brief a_object's tree slot in a_tables (kNoTree, kNodelessTree, or a slot). */
 	std::uint32_t TreeOf(const SceneTables& a_tables, std::uint32_t a_object);
+
+	/** @brief The tree table as the last recount left it, for the report: tree slots listed, the members drawing under one, and the members without one. */
+	struct TableCounts
+	{
+		std::uint32_t trees = 0, members = 0, nodeless = 0;
+	};
+	/** @brief The counts the scene lane last stored. Any thread. */
+	TableCounts LastTableCounts();
 }
