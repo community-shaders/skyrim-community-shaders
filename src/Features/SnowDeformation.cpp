@@ -1071,7 +1071,8 @@ void SnowDeformation::PrepassSimulation()
 		deformDispatchSeq++;
 		if (!inputsIdle)
 			deformLastNonIdleSeq = deformDispatchSeq;
-		if (stampDispatched)
+		// Idle inputs re-stamp what the last dispatch already carved, so there is nothing new to evolve.
+		if (stampDispatched && !inputsIdle)
 			evolveLastArmSeq = std::max(evolveLastArmSeq, deformDispatchSeq);
 		lastStampSet.assign(perFrameData.Stamps, perFrameData.Stamps + perFrameData.StampCount);
 		lastStampEnds.assign(perFrameData.StampEnds, perFrameData.StampEnds + perFrameData.StampCount);
