@@ -1863,6 +1863,7 @@ void EditorWindow::Load()
 
 // Weather lock guard. A plain ForceWeather does not hold: scripts, climate timers and cell
 // transitions keep driving the weather, so the engine's own call sites are redirected instead.
+// The lock holds the exterior sky only: in an interior the cell's own weather stands.
 //
 // Credits: Isoprovophlex
 namespace
@@ -1895,6 +1896,25 @@ namespace
 		return g_weatherLockActive.load(std::memory_order_acquire) ? g_lockedWeather.load(std::memory_order_acquire) : nullptr;
 	}
 
+	/**
+	 * @brief Whether the player is in an interior cell. Entering one, the engine sets the cell's own weather (a sky-showing
+	 * interior such as Dragonsreach keeps the full sky, so its precipitation draws), and the lock stands aside until the player
+	 * is back outside, as a console-forced weather gives way to it.
+	 */
+	bool PlayerInInterior()
+	{
+		const auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+		const auto* cell = player ? player->parentCell : nullptr;
+		return cell && cell->IsInteriorCell();
+	}
+
+	/** @brief The weather the lock holds now: null when unlocked or while the player is in an interior. Game thread. */
+	RE::TESWeather* GetHeldLock()
+	{
+		auto* locked = GetActiveLock();
+		return locked && !PlayerInInterior() ? locked : nullptr;
+	}
+
 	/** @brief Forces the sky onto the locked weather, claiming the override slot so nothing lerps away from it. */
 	void ReapplyLock(RE::Sky* sky, RE::TESWeather* weather)
 	{
@@ -1915,7 +1935,7 @@ namespace
 		if (!sky)
 			return;
 
-		auto* locked = GetActiveLock();
+		auto* locked = GetHeldLock();
 		if (!locked)
 			sky->SetWeather(weather, isOverride, accelerate);
 		else if (weather == locked)
@@ -1929,7 +1949,7 @@ namespace
 		if (!sky)
 			return;
 
-		if (auto* locked = GetActiveLock())
+		if (auto* locked = GetHeldLock())
 			ReapplyLock(sky, locked);
 		else
 			Util::ForceWeather(sky, weather, isOverride);
@@ -2031,7 +2051,7 @@ bool EditorWindow::AreWeatherLockHooksInstalled()
 void EditorWindow::MaintainWeatherLock()
 {
 	GameThread::NoteEngineWrite("CS Editor: the weather lock's sky repair");
-	auto* locked = GetActiveLock();
+	auto* locked = GetHeldLock();
 	auto* sky = CS_ENGINE_READ(Sky, Other, globals::game::sky);
 	if (!locked || !sky)
 		return;

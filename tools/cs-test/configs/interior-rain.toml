@@ -1,0 +1,131 @@
+# Precipitation through a cell change (plans/interior-rain.md): the suite's pinned scene with SkyrimStormRain held by the
+# CS weather lock, a 40-frame burst outside (rain falls), a coc into Dragonsreach and a burst, then a coc out to Whiterun and a
+# burst. Dragonsreach shows the sky, so the engine keeps the full sky and its precipitation there; entering, it sets the cell's
+# own weather, which has none, and the lock stands aside until the player is outside again. No rain may fall in the interior
+# burst; it falls again in the last. The rain is judged by frame-to-frame change: d3d11 and guest move about 1000 pixels a
+# frame in the outside burst, 14-30 with no rain. Compose it with a mode: d3d11+interior-rain, guest+interior-rain,
+# native-vulkan+interior-rain (native draws no rain or snow: dclf-open-defects.md).
+extends = ["base"]
+
+[run]
+timeout_s = 480
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "000C8220"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 330
+do = "burst"
+arg = "outside:40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "burst"
+arg = "interior:40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "burst"
+arg = "exterior:40"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+# Keep every burst frame: the rain is judged by eye and by frame-to-frame change, not by the flicker score.
+[expect.flicker]
+keep_pngs = true
