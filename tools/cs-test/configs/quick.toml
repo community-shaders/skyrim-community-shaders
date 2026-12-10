@@ -1,4 +1,6 @@
-# Fast iteration: the autoloaded save, one shot a second after world-ready, then exit. Compose it: guest+quick, native-vulkan+quick.
+# Fast iteration: the autoloaded save (base.toml's game.autoload_save, the guard fight), the fight stopped and time held, one shot
+# once the load's fade-in and exposure have settled, then exit. Compose it: guest+quick, native-vulkan+quick, native-d3d12+quick,
+# d3d11+quick.
 # God mode first: the save is a guard fight, and a player who dies reloads, so the shot would show a loading screen.
 extends = ["base"]
 
@@ -11,11 +13,48 @@ frames = 0
 do = "console"
 arg = "tgm"
 
+# AI and combat off, so the guard and the camera stay where the save has them: tai alone leaves combat running.
 [[steps]]
 at = "previous"
-frames = 60
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+# Game time held at the save's hour, so the sun and the weather do not move while the shot waits.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+# The guard may have opened the Health Low tutorial before god mode, which pauses the game and covers the shot.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# A fixed time rather than a frame count: D3D11 runs more frames a second than the graph modes, and 60 frames after world-ready
+# its shot still fell in the load's fade-in. Six seconds also lets eye adaptation settle.
+[[steps]]
+at = "previous"
+frames = 1
 do = "shot"
 arg = "start"
+wait = "elapsed"
+wait_s = 6
 
 [[steps]]
 at = "previous"

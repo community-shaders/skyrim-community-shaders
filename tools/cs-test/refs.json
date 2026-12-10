@@ -1,4 +1,10 @@
 {
+  "d3d11+quick/start": {
+    "sha256": "7b1722ed8163c605663d408a6469c19b7b6567c98e48b2ccab062711204a0a4e",
+    "size": "1920x1080",
+    "run": "1210-184856-quickrefs-d3d11-quick-qr2",
+    "accepted": "2026-12-10"
+  },
   "d3d11+window-resize-stress-taa/large0": {
     "sha256": "cb1ae48d40c3676394ffb894151feee3d31b5dda5cc9c4f8b227f4c5e9d9677e",
     "size": "1920x1080",
