@@ -127,7 +127,8 @@ GrassTierIO main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 	// The rotated twin would mostly overlap the first blade across the view, so it stands on its own root.
 	if (isBlade1) {
 		rootViewPosition.xy += GetFarDoubleRootOffset(blade.seedAndType, blade.posZWidthHeight);
-		[branch] if ((blade.seedAndType & FAR_OBJECT_SURFACE) != 0u) {
+		[branch] if ((blade.seedAndType & FAR_OBJECT_SURFACE) != 0u)
+		{
 			float height, density;
 			float2 slope;
 			uint type;

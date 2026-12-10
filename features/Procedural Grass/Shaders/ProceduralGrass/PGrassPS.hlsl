@@ -94,8 +94,8 @@ SamplerState SampShadowMaskSampler : register(s14);
 
 Texture2D TexShadowMaskSampler : register(t14);
 
-#include "ProceduralGrass/PGrassMaterial.hlsli"
 #include "ProceduralGrass/PGrassLighting.hlsli"
+#include "ProceduralGrass/PGrassMaterial.hlsli"
 
 #if defined(FAR_LOD)
 #	include "ProceduralGrass/PGrassFarLighting.hlsli"
@@ -121,70 +121,69 @@ float3 GetTierDebugColor()
 // High and Mid colour passes only read depth, allowing rejection before blade shading.
 [earlydepthstencil]
 #endif
-PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
-{
+	PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace) {
 #if defined(HIGH_LOD)
-	// Terrain Blending offsets the hardware depth; High is close enough for the offset to show, so test the visible
-	// surface before shading. High blends every target by its alpha, so zero opacity leaves them unchanged; a discard
-	// would do the same but costs these passes far more. Mid, Low and Far keep the hardware test alone.
-	float sceneHidden = GrassSceneDepth.Load(int3(input.Position.xy, 0)) + (2.0f / 16777215.0f) < input.Position.z ? 1.0f : 0.0f;
+		// Terrain Blending offsets the hardware depth; High is close enough for the offset to show, so test the visible
+		// surface before shading. High blends every target by its alpha, so zero opacity leaves them unchanged; a discard
+		// would do the same but costs these passes far more. Mid, Low and Far keep the hardware test alone.
+		float sceneHidden = GrassSceneDepth.Load(int3(input.Position.xy, 0)) + (2.0f / 16777215.0f) < input.Position.z ? 1.0f : 0.0f;
 
-	// Skip shading only when the whole 2x2 quad is hidden, so derivatives stay valid for partly hidden quads.
-	float2 quadSide = frac(input.Position.xy * 0.5f) < 0.5f ? 1.0f : -1.0f;
-	float rowHidden = 2.0f * sceneHidden + quadSide.x * ddx_fine(sceneHidden);
-	float quadHidden = 2.0f * rowHidden + quadSide.y * ddy_fine(rowHidden);
-	[branch] if (quadHidden > 3.5f)
-	{
-		return (PS_OUTPUT)0;
-	}
+		// Skip shading only when the whole 2x2 quad is hidden, so derivatives stay valid for partly hidden quads.
+		float2 quadSide = frac(input.Position.xy * 0.5f) < 0.5f ? 1.0f : -1.0f;
+		float rowHidden = 2.0f * sceneHidden + quadSide.x * ddx_fine(sceneHidden);
+		float quadHidden = 2.0f * rowHidden + quadSide.y * ddy_fine(rowHidden);
+		[branch] if (quadHidden > 3.5f)
+		{
+			return (PS_OUTPUT)0;
+		}
 #endif
-	PS_OUTPUT psout;
+		PS_OUTPUT psout;
 
 #if defined(FAR_LOD)
-	uint packedFacingTilt = input.PackedBladeParams.x;
-	uint packedSeedAndType = input.PackedBladeParams.y;
-	uint packedPositionWidthHeight = input.PackedBladeParams.z;
-	uint grassTypeIndex = packedSeedAndType & 0x7Fu;
-	float clumpDensity = float(packedSeedAndType >> 28) * (1.0f / 15.0f);
-	float3 farTerrainNormal = UnpackFarTerrainNormal(packedSeedAndType);
-	float farWidthT = f16tof32(input.PackedBladeParams.w & 0xFFFFu);
+		uint packedFacingTilt = input.PackedBladeParams.x;
+		uint packedSeedAndType = input.PackedBladeParams.y;
+		uint packedPositionWidthHeight = input.PackedBladeParams.z;
+		uint grassTypeIndex = packedSeedAndType & 0x7Fu;
+		float clumpDensity = float(packedSeedAndType >> 28) * (1.0f / 15.0f);
+		float3 farTerrainNormal = UnpackFarTerrainNormal(packedSeedAndType);
+		float farWidthT = f16tof32(input.PackedBladeParams.w & 0xFFFFu);
 #else
 	uint grassTypeIndex = (uint)input.BladeParams.z;
 #endif
 
-	GrassType bladeType = grassType[grassTypeIndex];
+		GrassType bladeType = grassType[grassTypeIndex];
 
 #if defined(FAR_LOD)
-	float4 packedDirections = float4(packedFacingTilt & 0xFFu, (packedFacingTilt >> 8) & 0xFFu, (packedFacingTilt >> 16) & 0xFFu, packedFacingTilt >> 24);
-	packedDirections = packedDirections * (2.0f / 255.0f) - 1.0f;
+		float4 packedDirections = float4(packedFacingTilt & 0xFFu, (packedFacingTilt >> 8) & 0xFFu, (packedFacingTilt >> 16) & 0xFFu, packedFacingTilt >> 24);
+		packedDirections = packedDirections * (2.0f / 255.0f) - 1.0f;
 
-	float2 facing = packedDirections.xy;
-	float2 tiltDir = packedDirections.zw;
-	float3 cameraRelativePosition = input.CameraPositionSide.xyz;
-	float3 previousCameraRelativePosition = cameraRelativePosition + (FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz);
-	float viewDepth = mul(FrameBuffer::CameraView, float4(cameraRelativePosition, 1.0f)).z;
+		float2 facing = packedDirections.xy;
+		float2 tiltDir = packedDirections.zw;
+		float3 cameraRelativePosition = input.CameraPositionSide.xyz;
+		float3 previousCameraRelativePosition = cameraRelativePosition + (FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz);
+		float viewDepth = mul(FrameBuffer::CameraView, float4(cameraRelativePosition, 1.0f)).z;
 
-	float across = input.CameraPositionSide.w;
-	float along = input.BladeTColor.x;
-	float3 baseToTipColor = input.BladeTColor.yzw;
-	float appearanceT = 0.25f * (along + 1.0f);
+		float across = input.CameraPositionSide.w;
+		float along = input.BladeTColor.x;
+		float3 baseToTipColor = input.BladeTColor.yzw;
+		float appearanceT = 0.25f * (along + 1.0f);
 
-	// Match the VS: Far grows its blades as it thins, so shading measures height against the authored blade.
-	float farHeightScale = GetFarHeightScale(cameraRelativePosition.xy + FrameBuffer::CameraPosAdjust.xy - grassLodOrigin, FrameBuffer::CameraProj._m00);
-	float randHeight = bladeType.height * float(packedPositionWidthHeight & 0xFFu) * (1.0f / 255.0f) * farHeightScale;
-	float2 tip = tiltDir * randHeight;
-	float randBend = bladeType.stiffness * (0.25f + float((packedSeedAndType >> 20) & 0xFu) * (1.6f / 15.0f));
-	float2 midPoint = tip * bladeType.mid + float2(-tip.y, tip.x) * randBend;
+		// Match the VS: Far grows its blades as it thins, so shading measures height against the authored blade.
+		float farHeightScale = GetFarHeightScale(cameraRelativePosition.xy + FrameBuffer::CameraPosAdjust.xy - grassLodOrigin, FrameBuffer::CameraProj._m00);
+		float randHeight = bladeType.height * float(packedPositionWidthHeight & 0xFFu) * (1.0f / 255.0f) * farHeightScale;
+		float2 tip = tiltDir * randHeight;
+		float randBend = bladeType.stiffness * (0.25f + float((packedSeedAndType >> 20) & 0xFu) * (1.6f / 15.0f));
+		float2 midPoint = tip * bladeType.mid + float2(-tip.y, tip.x) * randBend;
 
-	// Shade the simplified geometry with the same authored curve as Low.
-	float2 derivative = 2.0f * (1.0f - along) * midPoint + 2.0f * along * (tip - midPoint);
-	// Distant Far blades show mostly their tips behind the blades in front, which would light them brighter than nearer
-	// tiers that show whole blades. Their height-dependent occlusion uses a whole blade's mean height instead.
-	float farShadeAlong = lerp(along, 0.5f, smoothstep(0.0f, 1.0f, farWidthT));
-	float3 sideAndBladeT = float3(across, along, farShadeAlong * tip.y / farHeightScale);
+		// Shade the simplified geometry with the same authored curve as Low.
+		float2 derivative = 2.0f * (1.0f - along) * midPoint + 2.0f * along * (tip - midPoint);
+		// Distant Far blades show mostly their tips behind the blades in front, which would light them brighter than nearer
+		// tiers that show whole blades. Their height-dependent occlusion uses a whole blade's mean height instead.
+		float farShadeAlong = lerp(along, 0.5f, smoothstep(0.0f, 1.0f, farWidthT));
+		float3 sideAndBladeT = float3(across, along, farShadeAlong * tip.y / farHeightScale);
 
-	// Match Low's authored roughness curve at the shared stabilized blade sample.
-	float3 aoThicknessRoughness = GetDistantAOThicknessRoughness(bladeType, appearanceT, clumpDensity, farShadeAlong);
+		// Match Low's authored roughness curve at the shared stabilized blade sample.
+		float3 aoThicknessRoughness = GetDistantAOThicknessRoughness(bladeType, appearanceT, clumpDensity, farShadeAlong);
 #else
 	float3 cameraRelativePosition = input.CameraRelativePosition.xyz;
 #	if defined(MID_LOD) || defined(LOW_LOD)
@@ -278,15 +277,15 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 #	endif
 #endif
 
-	float2 screenUV = input.Position.xy * dynamicResolutionInverted;
-	// Keep stochastic lighting samples fixed in screen space.
-	float screenNoise = Random::InterleavedGradientNoise(input.Position.xy, 0u);
+		float2 screenUV = input.Position.xy * dynamicResolutionInverted;
+		// Keep stochastic lighting samples fixed in screen space.
+		float screenNoise = Random::InterleavedGradientNoise(input.Position.xy, 0u);
 #if defined(HIGH_LOD)
-	static const float detailedSpecularWeight = 1.0f;
+		static const float detailedSpecularWeight = 1.0f;
 #	if defined(HIGH_INNER)
-	float detailFade = input.WindLodDensity.z;
+		float detailFade = input.WindLodDensity.z;
 #	else
-	static const float detailFade = 0.0f;
+		static const float detailFade = 0.0f;
 #	endif
 #elif defined(MID_LOD)
 	float detailedSpecularWeight = 1.0f - lowMaterialBlend;
@@ -299,78 +298,78 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 
 #if defined(HIGH_LOD)
 #	if defined(HIGH_INNER)
-	uint materialVariant = min((uint)(bladeRand * 4.0f), 3u);
-	uint materialSlice = grassTypeIndex * 4u + materialVariant;
-	float4 materialDetail = GrassMaterialDetailTexture.SampleLevel(SampGrassDetail, float3(across, along, float(materialSlice)), 0.0f);
+		uint materialVariant = min((uint)(bladeRand * 4.0f), 3u);
+		uint materialSlice = grassTypeIndex * 4u + materialVariant;
+		float4 materialDetail = GrassMaterialDetailTexture.SampleLevel(SampGrassDetail, float3(across, along, float(materialSlice)), 0.0f);
 #	else
-	static const float4 materialDetail = 0.0f;
+		static const float4 materialDetail = 0.0f;
 #	endif
 #endif
 
-	float3 worldSpaceViewDirection = -normalize(cameraRelativePosition);
+		float3 worldSpaceViewDirection = -normalize(cameraRelativePosition);
 
-	float4 baseColor = float4(baseToTipColor, 1.0f);
-	float bladeAO = aoThicknessRoughness.x;
+		float4 baseColor = float4(baseToTipColor, 1.0f);
+		float bladeAO = aoThicknessRoughness.x;
 
-	// Reconstruct the blade basis and orient both sides of its rolled surface consistently.
-	float3 bitangent = normalize(float3(-facing.y, facing.x, 0.0f));
-	float3 tangent = float3(facing * derivative.x, derivative.y);
+		// Reconstruct the blade basis and orient both sides of its rolled surface consistently.
+		float3 bitangent = normalize(float3(-facing.y, facing.x, 0.0f));
+		float3 tangent = float3(facing * derivative.x, derivative.y);
 #if defined(HIGH_LOD)
-	// Position uses windOffset * t^2, so its tangent gains the derivative 2t * windOffset.
-	tangent.xy += input.WindLodDensity.xy * (2.0f * along);
+		// Position uses windOffset * t^2, so its tangent gains the derivative 2t * windOffset.
+		tangent.xy += input.WindLodDensity.xy * (2.0f * along);
 #elif defined(MID_LOD)
 	tangent.xy += input.WindRootPosition.xy * (2.0f * along);
 #endif
 	// Far only needs the sheet normal, which is normalized after the cross product.
 #if !defined(FAR_LOD)
-	tangent = normalize(tangent);
+		tangent = normalize(tangent);
 #endif
-	float3 normal = cross(-bitangent, tangent);
-	float normalLengthSquared = dot(normal, normal);
+		float3 normal = cross(-bitangent, tangent);
+		float normalLengthSquared = dot(normal, normal);
 
-	// Wind can align the tangent with the blade width; reflection still needs a unit sheet normal.
-	normal = normalLengthSquared > 1e-8f ? normal * rsqrt(normalLengthSquared) : cross(-bitangent, float3(0.0f, 0.0f, 1.0f));
-	float side = across * 2.0f - 1.0f;
-	float3 bladePlaneNormal = normal;
+		// Wind can align the tangent with the blade width; reflection still needs a unit sheet normal.
+		normal = normalLengthSquared > 1e-8f ? normal * rsqrt(normalLengthSquared) : cross(-bitangent, float3(0.0f, 0.0f, 1.0f));
+		float side = across * 2.0f - 1.0f;
+		float3 bladePlaneNormal = normal;
 
-	// Triangle winding can disagree with this reconstructed basis after bending; use the view-facing sheet side.
-	float faceSign = dot(normal, worldSpaceViewDirection) >= 0.0f ? 1.0f : -1.0f;
-	float3 transmissionNormal = normal * faceSign;
+		// Triangle winding can disagree with this reconstructed basis after bending; use the view-facing sheet side.
+		float faceSign = dot(normal, worldSpaceViewDirection) >= 0.0f ? 1.0f : -1.0f;
+		float3 transmissionNormal = normal * faceSign;
 
-	// Roll the normal across the blade width; folded halves reverse winding.
-	float curveSign = frontFace ? 1.0f : -1.0f;
-	float curveAngle = side * bladeType.grassVeinParams2.w * Math::HALF_PI * curveSign;
+		// Roll the normal across the blade width; folded halves reverse winding.
+		float curveSign = frontFace ? 1.0f : -1.0f;
+		float curveAngle = side * bladeType.grassVeinParams2.w * Math::HALF_PI * curveSign;
 
-	// Use a stronger roll for indirect light and the GI normal; direct light retains the authored curve.
-	static const float IndirectCurvatureScale = 3.0f;
-	float indirectCurveAngle = clamp(curveAngle * IndirectCurvatureScale, -Math::HALF_PI, Math::HALF_PI);
-	float2 curveSines, curveCosines;
-	sincos(float2(curveAngle, indirectCurveAngle), curveSines, curveCosines);
-	float3 worldSpaceNormal = transmissionNormal * curveCosines.x + bitangent * curveSines.x;
+		// Use a stronger roll for indirect light and the GI normal; direct light retains the authored curve.
+		static const float IndirectCurvatureScale = 3.0f;
+		float indirectCurveAngle = clamp(curveAngle * IndirectCurvatureScale, -Math::HALF_PI, Math::HALF_PI);
+		float2 curveSines, curveCosines;
+		sincos(float2(curveAngle, indirectCurveAngle), curveSines, curveCosines);
+		float3 worldSpaceNormal = transmissionNormal * curveCosines.x + bitangent * curveSines.x;
 #if defined(FAR_LOD)
-	// Far has no vein or ground-normal detail; construct the stronger roll directly from its sheet basis.
-	float3 bladeIndirectNormal = normalize(transmissionNormal * curveCosines.y + bitangent * curveSines.y);
+		// Far has no vein or ground-normal detail; construct the stronger roll directly from its sheet basis.
+		float3 bladeIndirectNormal = normalize(transmissionNormal * curveCosines.y + bitangent * curveSines.y);
 #else
 	float3 indirectCurveOffset = bitangent * (curveSines.y - curveSines.x) + transmissionNormal * (curveCosines.y - curveCosines.x);
 #endif
 
 #if defined(HIGH_LOD)
-	float groundProximity = 1.0 - smoothstep(0.0, max(grassTerrainBlend.y, 0.01), sideAndBladeT.z);
-	float groundBlend = groundProximity * grassTerrainBlend.x;
+		float groundProximity = 1.0 - smoothstep(0.0, max(grassTerrainBlend.y, 0.01), sideAndBladeT.z);
+		float groundBlend = groundProximity * grassTerrainBlend.x;
 #else
 	const float groundBlend = 0.0;
 #endif
-	float grassOpacity = 1.0f - groundBlend;
+		float grassOpacity = 1.0f - groundBlend;
 #if defined(HIGH_LOD)
-	grassOpacity *= 1.0f - sceneHidden;
+		grassOpacity *= 1.0f - sceneHidden;
 #endif
 
-	float3 veinTint = bladeType.grassVeinParams.rgb;
-	float veinAlbedoStrength = saturate(bladeType.grassVeinParams.w * 1.20);
-	float mottleStrength = bladeType.grassColorVar.w;
+		float3 veinTint = bladeType.grassVeinParams.rgb;
+		float veinAlbedoStrength = saturate(bladeType.grassVeinParams.w * 1.20);
+		float mottleStrength = bladeType.grassColorVar.w;
 
 #if defined(LOW_LOD)
-	float vein = 0.0;
+		float vein = 0.0;
 #elif defined(HIGH_LOD)
 #	if defined(HIGH_INNER)
 	static const float MaterialDetailNormalRange = 1.25f;
@@ -410,59 +409,59 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 #endif
 
 #if !defined(FAR_LOD)
-	// Turn the base normal toward the ground plane so it shades like terrain, not an edge-on blade.
-	worldSpaceNormal = normalize(lerp(worldSpaceNormal, float3(0.0, 0.0, 1.0), groundBlend * grassTerrainBlend.z));
-	float3 bladeIndirectNormal = normalize(worldSpaceNormal + indirectCurveOffset * (1.0f - groundBlend * grassTerrainBlend.z));
+		// Turn the base normal toward the ground plane so it shades like terrain, not an edge-on blade.
+		worldSpaceNormal = normalize(lerp(worldSpaceNormal, float3(0.0, 0.0, 1.0), groundBlend * grassTerrainBlend.z));
+		float3 bladeIndirectNormal = normalize(worldSpaceNormal + indirectCurveOffset * (1.0f - groundBlend * grassTerrainBlend.z));
 #endif
 
-	// Use the same continuous distance ramp on every tier so unresolved blades share a canopy response.
-	// Stop at the blend Low reaches where Far starts: seen at a grazing angle a distant canopy still shows blade sides, and
-	// turning Far's blades further toward the sky lit them like bare ground, so distant grass read as sparse.
-	float canopyNormalBlend = GetCanopyNormalBlend(min(length(cameraRelativePosition.xy), farParams.x));
+		// Use the same continuous distance ramp on every tier so unresolved blades share a canopy response.
+		// Stop at the blend Low reaches where Far starts: seen at a grazing angle a distant canopy still shows blade sides, and
+		// turning Far's blades further toward the sky lit them like bare ground, so distant grass read as sparse.
+		float canopyNormalBlend = GetCanopyNormalBlend(min(length(cameraRelativePosition.xy), farParams.x));
 #if defined(FAR_LOD)
-	// Far's canopy lies on the terrain: on a slope it faces down the slope, not the open sky.
-	float3 canopySurfaceNormal = farTerrainNormal;
+		// Far's canopy lies on the terrain: on a slope it faces down the slope, not the open sky.
+		float3 canopySurfaceNormal = farTerrainNormal;
 #else
 	static const float3 canopySurfaceNormal = float3(0.0f, 0.0f, 1.0f);
 #endif
-	float3 indirectNormal = BlendGrassNormalToCanopy(bladeIndirectNormal, canopyNormalBlend, canopySurfaceNormal);
+		float3 indirectNormal = BlendGrassNormalToCanopy(bladeIndirectNormal, canopyNormalBlend, canopySurfaceNormal);
 
-	// The deferred composite's screen-space GI reads this normal.
-	float3 screenSpaceNormal = normalize(FrameBuffer::WorldToView(indirectNormal, false));
+		// The deferred composite's screen-space GI reads this normal.
+		float3 screenSpaceNormal = normalize(FrameBuffer::WorldToView(indirectNormal, false));
 
 #if !defined(LOW_LOD)
 	// Mottle is low-frequency and fixed to the blade, so distant blades keep it; Mid fades it out as it takes Low's material.
 #	if defined(MID_LOD)
-	float bladeColorDetail = 1.0f - lowMaterialBlend;
+		float bladeColorDetail = 1.0f - lowMaterialBlend;
 #	else
-	static const float bladeColorDetail = 1.0f;
+		static const float bladeColorDetail = 1.0f;
 #	endif
-	float mottle = sin(along * 5.0 + bladeRand * Math::TAU) * 0.5 + 0.5;
-	baseColor.rgb *= 1.0 + (mottle - 0.5) * 2.0 * mottleStrength * bladeColorDetail;
+		float mottle = sin(along * 5.0 + bladeRand * Math::TAU) * 0.5 + 0.5;
+		baseColor.rgb *= 1.0 + (mottle - 0.5) * 2.0 * mottleStrength * bladeColorDetail;
 #endif
 
 #if defined(HIGH_LOD)
-	float speckle = 0.5;
-	float speckleAmount = 0.0;
+		float speckle = 0.5;
+		float speckleAmount = 0.0;
 #	if defined(HIGH_INNER)
-	baseColor.rgb = ApplyGrassBlotch(bladeType, baseColor.rgb, smoothstep(0.28, 0.72, materialDetail.x), bladeType.grassTextureParams.x * detailFade);
+		baseColor.rgb = ApplyGrassBlotch(bladeType, baseColor.rgb, smoothstep(0.28, 0.72, materialDetail.x), bladeType.grassTextureParams.x * detailFade);
 
-	float2 grainCoord = float2(across, along) * float2(6.0, 26.0) * bladeType.grassTextureParams.w;
-	float grainFootprint = max(fwidth(grainCoord.x), fwidth(grainCoord.y));
-	float grainVisibility = saturate(1.5 - grainFootprint);
-	float textureFade = GetSurfaceTextureFade(viewDepth);
-	speckleAmount = saturate(bladeType.grassTextureParams.z * 1.5) * textureFade * detailFade * grainVisibility;
+		float2 grainCoord = float2(across, along) * float2(6.0, 26.0) * bladeType.grassTextureParams.w;
+		float grainFootprint = max(fwidth(grainCoord.x), fwidth(grainCoord.y));
+		float grainVisibility = saturate(1.5 - grainFootprint);
+		float textureFade = GetSurfaceTextureFade(viewDepth);
+		speckleAmount = saturate(bladeType.grassTextureParams.z * 1.5) * textureFade * detailFade * grainVisibility;
 
-	if (speckleAmount > 0.0) {
-		speckle = saturate((materialDetail.y - 0.5) * 2.0 + 0.5);
-		float grainSpot = smoothstep(0.58, 0.82, speckle);
-		baseColor.rgb *= 1.0 - grainSpot * speckleAmount * 0.60;
-	}
+		if (speckleAmount > 0.0) {
+			speckle = saturate((materialDetail.y - 0.5) * 2.0 + 0.5);
+			float grainSpot = smoothstep(0.58, 0.82, speckle);
+			baseColor.rgb *= 1.0 - grainSpot * speckleAmount * 0.60;
+		}
 
-	baseColor.rgb = lerp(baseColor.rgb, baseColor.rgb * veinTint, vein * veinAlbedoStrength);
+		baseColor.rgb = lerp(baseColor.rgb, baseColor.rgb * veinTint, vein * veinAlbedoStrength);
 #	endif
-	// As the texture detail fades, each blade keeps one stable blotch so distant blades do not turn a solid colour.
-	baseColor.rgb = ApplyGrassBlotch(bladeType, baseColor.rgb, smoothstep(0.28, 0.72, bladeRand), bladeType.grassTextureParams.x * (1.0f - detailFade));
+		// As the texture detail fades, each blade keeps one stable blotch so distant blades do not turn a solid colour.
+		baseColor.rgb = ApplyGrassBlotch(bladeType, baseColor.rgb, smoothstep(0.28, 0.72, bladeRand), bladeType.grassTextureParams.x * (1.0f - detailFade));
 
 #elif defined(LOW_LOD)
 	float speckle = 0.5;
@@ -482,21 +481,21 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	}
 #endif
 
-	// Determine the authored color in display space, then convert it once for Linear Lighting.
-	baseColor.rgb = ColorManagement::SRGBToWorking(baseColor.rgb);
+		// Determine the authored color in display space, then convert it once for Linear Lighting.
+		baseColor.rgb = ColorManagement::SRGBToWorking(baseColor.rgb);
 
-	float canopyHeight01 = saturate(sideAndBladeT.z / max(bladeType.height, 1.0));
-	// The sky the canopy hides depends on which way the surface faces, so GetCanopySkyVisibility applies it below.
-	float canopyAO = 1.0f;
+		float canopyHeight01 = saturate(sideAndBladeT.z / max(bladeType.height, 1.0));
+		// The sky the canopy hides depends on which way the surface faces, so GetCanopySkyVisibility applies it below.
+		float canopyAO = 1.0f;
 
 #if defined(HIGH_LOD)
-	uint packedCanopyShadow = (uint)input.WindLodDensity.w;
-	uint packedCanopy = packedCanopyShadow & 0xFFu;
-	float canopyDensity = float(packedCanopy & 0xFu) * (1.0f / 15.0f);
-	float canopyAODensity = float(packedCanopy >> 4) * (1.0f / 15.0f);
-	float cachedWorldShadow = float((packedCanopyShadow >> 8) & 0xFFu) * (1.0f / 255.0f);
+		uint packedCanopyShadow = (uint)input.WindLodDensity.w;
+		uint packedCanopy = packedCanopyShadow & 0xFFu;
+		float canopyDensity = float(packedCanopy & 0xFu) * (1.0f / 15.0f);
+		float canopyAODensity = float(packedCanopy >> 4) * (1.0f / 15.0f);
+		float cachedWorldShadow = float((packedCanopyShadow >> 8) & 0xFFu) * (1.0f / 255.0f);
 
-	canopyAO *= 1.0 - grassLightParams.x * canopyAODensity * (1.0 - canopyHeight01);
+		canopyAO *= 1.0 - grassLightParams.x * canopyAODensity * (1.0 - canopyHeight01);
 #elif defined(MID_LOD) || (defined(LOW_LOD) && !defined(FAR_LOD))
 	float canopyDensity = 1.0f;
 	float canopyAODensity = 0.0f;
@@ -515,7 +514,8 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 		canopyAODensity = onMapDensity * edgeFade;
 	}
 
-	[branch] if (miscParams.y > 0.0f) {
+	[branch] if (miscParams.y > 0.0f)
+	{
 #	if defined(MID_LOD)
 		float3 objectRoot = float3(input.WindRootPosition.zw, input.BladeTDepth.z) + FrameBuffer::CameraPosAdjust.xyz;
 #	else
@@ -535,18 +535,18 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	static const float canopyDensity = 1.0f;
 #endif
 
-	float canopyOverhead = (1.0 - canopyHeight01) * lerp(0.4, 1.0, canopyDensity);
+		float canopyOverhead = (1.0 - canopyHeight01) * lerp(0.4, 1.0, canopyDensity);
 
-	float4 shadowColor = 1.0;
+		float4 shadowColor = 1.0;
 
 #if defined(FAR_LOD)
-	// Remove both the straight tip offset and the base-side offset to recover the actual root for shadows.
-	float baseHalfWidth = f16tof32(input.PackedBladeParams.w >> 16);
-	float2 baseSideOffset = GetFarSideAxis(cameraRelativePosition.xy) * (baseHalfWidth * (1.0f - along) * (across * 2.0f - 1.0f));
-	float3 rootPosition = cameraRelativePosition - float3(facing * (along * tip.x) + baseSideOffset, along * tip.y);
-	float rootCoverWeight;
-	float rootDistantForegroundWeight;
-	float2 shadowPixel = GetDistantShadowPixel(input.RootPixel, rootPosition, rootCoverWeight, rootDistantForegroundWeight);
+		// Remove both the straight tip offset and the base-side offset to recover the actual root for shadows.
+		float baseHalfWidth = f16tof32(input.PackedBladeParams.w >> 16);
+		float2 baseSideOffset = GetFarSideAxis(cameraRelativePosition.xy) * (baseHalfWidth * (1.0f - along) * (across * 2.0f - 1.0f));
+		float3 rootPosition = cameraRelativePosition - float3(facing * (along * tip.x) + baseSideOffset, along * tip.y);
+		float rootCoverWeight;
+		float rootDistantForegroundWeight;
+		float2 shadowPixel = GetDistantShadowPixel(input.RootPixel, rootPosition, rootCoverWeight, rootDistantForegroundWeight);
 
 #elif defined(LOW_LOD)
 	// Low's straight blade rises t * tip, so its root lies directly below this pixel's position.
@@ -559,180 +559,180 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	float2 shadowPixel = input.Position.xy;
 #endif
 
-	float2 shadowUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(shadowPixel * dynamicResolutionInverted);
-	shadowColor = TexShadowMaskSampler.Sample(SampShadowMaskSampler, shadowUV);
+		float2 shadowUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(shadowPixel * dynamicResolutionInverted);
+		shadowColor = TexShadowMaskSampler.Sample(SampShadowMaskSampler, shadowUV);
 
 #if defined(LOW_LOD)
-	// Nearer grass covering the root stands in the same shadows, so its mask value still applies. This pixel's own
-	// mask value does not: it belongs to whatever lies behind the blade, which at a grazing distance is far beyond it.
-	// A surface much nearer than the root says nothing about it, so the blade is left lit.
-	shadowColor = lerp(shadowColor, 1.0f, rootDistantForegroundWeight);
+		// Nearer grass covering the root stands in the same shadows, so its mask value still applies. This pixel's own
+		// mask value does not: it belongs to whatever lies behind the blade, which at a grazing distance is far beyond it.
+		// A surface much nearer than the root says nothing about it, so the blade is left lit.
+		shadowColor = lerp(shadowColor, 1.0f, rootDistantForegroundWeight);
 
 	// The mask keeps applying beyond the loaded cells: object LOD casts there what the objects themselves cast once
 	// their cells load.
 #endif
 
 #if defined(FAR_LOD)
-	// Within the shadow distance the mask already holds the terrain's own shadow; the slope term takes over as Far
-	// leaves the range Low covers.
-	float groundSunFade = smoothstep(0.0f, 0.1f, farWidthT) * (1.0f - rootCoverWeight);
-	float groundSunFacing = smoothstep(-0.1f, 0.1f, dot(farTerrainNormal, SharedData::DirLightDirection.xyz));
-	shadowColor.x *= lerp(1.0f, groundSunFacing, groundSunFade);
+		// Within the shadow distance the mask already holds the terrain's own shadow; the slope term takes over as Far
+		// leaves the range Low covers.
+		float groundSunFade = smoothstep(0.0f, 0.1f, farWidthT) * (1.0f - rootCoverWeight);
+		float groundSunFacing = smoothstep(-0.1f, 0.1f, dot(farTerrainNormal, SharedData::DirLightDirection.xyz));
+		shadowColor.x *= lerp(1.0f, groundSunFacing, groundSunFade);
 #endif
 
 #if defined(MID_LOD) || defined(LOW_LOD)
 	// Match the darker lower blades on Mid while preserving the lit tips. Far keeps Low's occlusion at every distance so
 	// it does not brighten as it recedes.
 #	if defined(FAR_LOD)
-	float lowContactOcclusion = GetLowContactOcclusion(farShadeAlong);
+		float lowContactOcclusion = GetLowContactOcclusion(farShadeAlong);
 #	else
-	float lowContactOcclusion = GetLowContactOcclusion(along);
+		float lowContactOcclusion = GetLowContactOcclusion(along);
 #	endif
 #	if defined(MID_LOD)
-	lowContactOcclusion = lerp(1.0f, lowContactOcclusion, lowMaterialBlend);
+		lowContactOcclusion = lerp(1.0f, lowContactOcclusion, lowMaterialBlend);
 #	endif
-	bladeAO *= lowContactOcclusion;
+		bladeAO *= lowContactOcclusion;
 #endif
 
-	MaterialProperties material = (MaterialProperties)0;
-	material.Noise = screenNoise;
-	material.Roughness = saturate(aoThicknessRoughness.z);
-	material.Roughness = saturate(lerp(material.Roughness, 1.0, groundBlend * grassTerrainBlend.w));
+		MaterialProperties material = (MaterialProperties)0;
+		material.Noise = screenNoise;
+		material.Roughness = saturate(aoThicknessRoughness.z);
+		material.Roughness = saturate(lerp(material.Roughness, 1.0, groundBlend * grassTerrainBlend.w));
 
-	// Thin surfaces should not receive the same deep crevice occlusion as solid geometry.
-	material.AO = sqrt(saturate(bladeAO));
-	material.F0 = saturate(bladeType.specular);
-	material.F0 = lerp(material.F0, material.F0 * 1.12, vein * 0.25);
-	material.Thickness = saturate(aoThicknessRoughness.y);
+		// Thin surfaces should not receive the same deep crevice occlusion as solid geometry.
+		material.AO = sqrt(saturate(bladeAO));
+		material.F0 = saturate(bladeType.specular);
+		material.F0 = lerp(material.F0, material.F0 * 1.12, vein * 0.25);
+		material.Thickness = saturate(aoThicknessRoughness.y);
 
-	float3 specularColorPBR = 0;
-	float pbrGlossiness = 1 - material.Roughness;
+		float3 specularColorPBR = 0;
+		float pbrGlossiness = 1 - material.Roughness;
 
 #if defined(SKYLIGHTING) && !defined(FAR_LOD)
-	float3 positionMSSkylight = cameraRelativePosition;
+		float3 positionMSSkylight = cameraRelativePosition;
 #	if defined(LOW_LOD)
-	sh2 skylightingSH = Skylighting::UNIT_SH;
+		sh2 skylightingSH = Skylighting::UNIT_SH;
 
-	// Low only uses diffuse skylighting, which is fully faded outside the probe volume.
-	[branch] if (!SharedData::InInterior && Skylighting::GetFadeOutFactor(positionMSSkylight) > 0.0f)
-	{
-		SkylightingProbeFrame probes = GetSkylightingProbeFrame();
-		skylightingSH = SampleLowSkylighting(ClampToSkylightingProbes(probes, positionMSSkylight), probes.offset, probes.arrayOrigin);
-	}
+		// Low only uses diffuse skylighting, which is fully faded outside the probe volume.
+		[branch] if (!SharedData::InInterior && Skylighting::GetFadeOutFactor(positionMSSkylight) > 0.0f)
+		{
+			SkylightingProbeFrame probes = GetSkylightingProbeFrame();
+			skylightingSH = SampleLowSkylighting(ClampToSkylightingProbes(probes, positionMSSkylight), probes.offset, probes.arrayOrigin);
+		}
 
 #	elif defined(MID_LOD)
-	SkylightingProbeFrame probes = GetSkylightingProbeFrame();
-	sh2 skylightingSH = Skylighting::SampleWithOrigin(ClampToSkylightingProbes(probes, input.SkylightingRoot), float3(0.0f, 0.0f, 1.0f), probes.offset, probes.arrayOrigin);
+		SkylightingProbeFrame probes = GetSkylightingProbeFrame();
+		sh2 skylightingSH = Skylighting::SampleWithOrigin(ClampToSkylightingProbes(probes, input.SkylightingRoot), float3(0.0f, 0.0f, 1.0f), probes.offset, probes.arrayOrigin);
 #	else
-	sh2 skylightingSH = input.SkylightingVertexSH;
+		sh2 skylightingSH = input.SkylightingVertexSH;
 #	endif
 #endif
 
 #if defined(WETNESS_EFFECTS) && !defined(LOW_LOD)
-	// Rain wets a thin blade on every side, so blades take the rain wetness directly. Terrain scales it by how far a
-	// surface faces up and breaks it into puddles, which would leave near-vertical blades almost dry. The water film
-	// follows the blade's own normal, and fades out before Low, which has no wet layer.
-	float nearFactor = smoothstep(4096.0 * 2.5, 0.0, viewDepth);
-	float waterHeight = SharedData::GetWaterData(cameraRelativePosition).w;
-	float shoreFactor = saturate(1.0 - (abs(cameraRelativePosition.z - waterHeight) / (float)SharedData::wetnessEffectsSettings.ShoreRange));
-	bool submerged = cameraRelativePosition.z < waterHeight;
-	float shoreAlbedoWetness = (submerged ? 1.0 : shoreFactor) * SharedData::wetnessEffectsSettings.MaxShoreWetness;
-	float wetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
+		// Rain wets a thin blade on every side, so blades take the rain wetness directly. Terrain scales it by how far a
+		// surface faces up and breaks it into puddles, which would leave near-vertical blades almost dry. The water film
+		// follows the blade's own normal, and fades out before Low, which has no wet layer.
+		float nearFactor = smoothstep(4096.0 * 2.5, 0.0, viewDepth);
+		float waterHeight = SharedData::GetWaterData(cameraRelativePosition).w;
+		float shoreFactor = saturate(1.0 - (abs(cameraRelativePosition.z - waterHeight) / (float)SharedData::wetnessEffectsSettings.ShoreRange));
+		bool submerged = cameraRelativePosition.z < waterHeight;
+		float shoreAlbedoWetness = (submerged ? 1.0 : shoreFactor) * SharedData::wetnessEffectsSettings.MaxShoreWetness;
+		float wetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
 #	if !defined(PGRASS_DRY_WETNESS)
 #		if defined(SKYLIGHTING) && !defined(FAR_LOD)
-	// Grass under cover stays drier.
-	float wetnessOcclusion = saturate(SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1)));
-	wetnessOcclusion *= wetnessOcclusion;
+		// Grass under cover stays drier.
+		float wetnessOcclusion = saturate(SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1)));
+		wetnessOcclusion *= wetnessOcclusion;
 #		else
-	float wetnessOcclusion = 1.0;
+		float wetnessOcclusion = 1.0;
 #		endif
-	wetness = max(wetness, SharedData::wetnessEffectsSettings.Wetness * SharedData::wetnessEffectsSettings.MaxRainWetness * wetnessOcclusion);
+		wetness = max(wetness, SharedData::wetnessEffectsSettings.Wetness * SharedData::wetnessEffectsSettings.MaxRainWetness * wetnessOcclusion);
 #	endif
 
-	float waterRoughnessSpecular = 1.0;
-	float3 wetnessNormal = worldSpaceNormal;
-	float filmWetness = saturate(wetness) * nearFactor;
-	// Water darkens porous ground by filling it; a waxy blade mostly turns glossy, so its film darkens it less.
-	static const float BladeWetDarkening = 0.6;
-	float wetnessGlossinessAlbedo = max(filmWetness * BladeWetDarkening, shoreAlbedoWetness);
-	wetnessGlossinessAlbedo *= wetnessGlossinessAlbedo;
+		float waterRoughnessSpecular = 1.0;
+		float3 wetnessNormal = worldSpaceNormal;
+		float filmWetness = saturate(wetness) * nearFactor;
+		// Water darkens porous ground by filling it; a waxy blade mostly turns glossy, so its film darkens it less.
+		static const float BladeWetDarkening = 0.6;
+		float wetnessGlossinessAlbedo = max(filmWetness * BladeWetDarkening, shoreAlbedoWetness);
+		wetnessGlossinessAlbedo *= wetnessGlossinessAlbedo;
 
-	// Without rain or shore water the wet layer is absent: its roughness stays 1, which gates every later use.
-	[branch] if (filmWetness > 0.0)
-	{
-		float wetnessGlossinessSpecular = submerged ? filmWetness * shoreFactor : filmWetness;
-		wetnessNormal = BlendGrassNormalToCanopy(wetnessNormal, canopyNormalBlend, canopySurfaceNormal);
-		waterRoughnessSpecular = 1.0 - wetnessGlossinessSpecular * 0.9;
-	}
+		// Without rain or shore water the wet layer is absent: its roughness stays 1, which gates every later use.
+		[branch] if (filmWetness > 0.0)
+		{
+			float wetnessGlossinessSpecular = submerged ? filmWetness * shoreFactor : filmWetness;
+			wetnessNormal = BlendGrassNormalToCanopy(wetnessNormal, canopyNormalBlend, canopySurfaceNormal);
+			waterRoughnessSpecular = 1.0 - wetnessGlossinessSpecular * 0.9;
+		}
 
-	[branch] if (wetnessGlossinessAlbedo > 0.0)
-	{
-		float wetnessDarkeningAmount = wetnessGlossinessAlbedo;
-		float3 wetBaseColor = baseColor.xyz;
+		[branch] if (wetnessGlossinessAlbedo > 0.0)
+		{
+			float wetnessDarkeningAmount = wetnessGlossinessAlbedo;
+			float3 wetBaseColor = baseColor.xyz;
 #	if defined(ENABLE_LL)
-		wetBaseColor = TransferFunctions::LinearToGameGamma(wetBaseColor);
+			wetBaseColor = TransferFunctions::LinearToGameGamma(wetBaseColor);
 #	endif
-		wetBaseColor = lerp(wetBaseColor, pow(abs(wetBaseColor), 1.0 + wetnessDarkeningAmount), 0.8);
+			wetBaseColor = lerp(wetBaseColor, pow(abs(wetBaseColor), 1.0 + wetnessDarkeningAmount), 0.8);
 #	if defined(ENABLE_LL)
-		baseColor.xyz = TransferFunctions::GameGammaToLinear(wetBaseColor);
+			baseColor.xyz = TransferFunctions::GameGammaToLinear(wetBaseColor);
 #	else
-		baseColor.xyz = wetBaseColor;
+			baseColor.xyz = wetBaseColor;
 #	endif
-	}
+		}
 #endif
 
-	material.BaseColor = saturate(baseColor.xyz);
-	// The independent scattering tint retains the same base-to-tip variation, veins and wetness as the diffuse base.
-	float3 scatteringColor = saturate(material.BaseColor * bladeType.grassSubsurfaceColor.rgb);
-	float3 reflectionAlbedo, transmissionAlbedo;
-	GetGrassScatteringAlbedos(material.BaseColor, scatteringColor, material.Thickness, bladeType.grassSurfParams.y,
-		reflectionAlbedo, transmissionAlbedo);
+		material.BaseColor = saturate(baseColor.xyz);
+		// The independent scattering tint retains the same base-to-tip variation, veins and wetness as the diffuse base.
+		float3 scatteringColor = saturate(material.BaseColor * bladeType.grassSubsurfaceColor.rgb);
+		float3 reflectionAlbedo, transmissionAlbedo;
+		GetGrassScatteringAlbedos(material.BaseColor, scatteringColor, material.Thickness, bladeType.grassSurfParams.y,
+			reflectionAlbedo, transmissionAlbedo);
 
-	float3 dirLightColor = grassFrameLight.xyz;
-	float3 dirLightDirection = SharedData::DirLightDirection.xyz;
+		float3 dirLightColor = grassFrameLight.xyz;
+		float3 dirLightDirection = SharedData::DirLightDirection.xyz;
 
-	// Halve direct-light curvature while preserving the signed curve and vein tilt of the visible face.
-	static const float DirectCurvature = 0.5f;
-	float3 visibleFaceNormal = BlendGrassNormalToCanopy(GetCurvedFaceNormal(transmissionNormal, worldSpaceNormal, bladePlaneNormal, DirectCurvature),
-		canopyNormalBlend, canopySurfaceNormal);
+		// Halve direct-light curvature while preserving the signed curve and vein tilt of the visible face.
+		static const float DirectCurvature = 0.5f;
+		float3 visibleFaceNormal = BlendGrassNormalToCanopy(GetCurvedFaceNormal(transmissionNormal, worldSpaceNormal, bladePlaneNormal, DirectCurvature),
+			canopyNormalBlend, canopySurfaceNormal);
 
-	// Use signed hemispheres for diffuse reflection and transmission.
-	float dirDiffuseNdotL = dot(visibleFaceNormal, dirLightDirection);
+		// Use signed hemispheres for diffuse reflection and transmission.
+		float dirDiffuseNdotL = dot(visibleFaceNormal, dirLightDirection);
 
-	float dirDetailShadow = 1.0;
+		float dirDetailShadow = 1.0;
 #if defined(SCREEN_SPACE_SHADOWS) && !defined(LOW_LOD)
-	dirDetailShadow = ScreenSpaceShadows::GetScreenSpaceShadow(float3(shadowPixel, input.Position.z), screenUV, screenNoise);
+		dirDetailShadow = ScreenSpaceShadows::GetScreenSpaceShadow(float3(shadowPixel, input.Position.z), screenUV, screenNoise);
 
 #	if defined(MID_LOD) || (defined(HIGH_LOD) && !defined(HIGH_INNER))
-	// Outer High and Mid share the handoff to statistical shadows as blades become unresolved.
-	static const float MidPatternStart = 2048.0f;
-	static const float MidPatternEnd = 4096.0f;
+		// Outer High and Mid share the handoff to statistical shadows as blades become unresolved.
+		static const float MidPatternStart = 2048.0f;
+		static const float MidPatternEnd = 4096.0f;
 
 #		if defined(HIGH_LOD)
-	float rootDistance = ApproximateGrassDistance(cameraRelativePosition.xy + FrameBuffer::CameraPosAdjust.xy - grassLodOrigin);
+		float rootDistance = ApproximateGrassDistance(cameraRelativePosition.xy + FrameBuffer::CameraPosAdjust.xy - grassLodOrigin);
 #		endif
 
-	float midPatternBlend = smoothstep(MidPatternStart, MidPatternEnd, rootDistance);
+		float midPatternBlend = smoothstep(MidPatternStart, MidPatternEnd, rootDistance);
 
-	// Keep traced shadows on resolved blades. The taper correction lets thin tips reach the statistical pattern first.
-	float widthFootprint = length(float2(ddx(across), ddy(across))) / max(1.0f - along, 1e-3f);
-	midPatternBlend *= smoothstep(0.5f, 1.0f, widthFootprint);
+		// Keep traced shadows on resolved blades. The taper correction lets thin tips reach the statistical pattern first.
+		float widthFootprint = length(float2(ddx(across), ddy(across))) / max(1.0f - along, 1e-3f);
+		midPatternBlend *= smoothstep(0.5f, 1.0f, widthFootprint);
 
-	// Finish the shadow handoff with the geometry and material morph to Low.
-	midPatternBlend = lerp(midPatternBlend, 1.0f, GetMidLowBlend(rootDistance));
+		// Finish the shadow handoff with the geometry and material morph to Low.
+		midPatternBlend = lerp(midPatternBlend, 1.0f, GetMidLowBlend(rootDistance));
 
-	[branch] if (midPatternBlend > 0.0f)
-	{
+		[branch] if (midPatternBlend > 0.0f)
+		{
 #		if defined(HIGH_LOD)
-		// High blades carry no clump seed; the low bits of their random value are as stable.
-		uint midShadowSeed = bladeRandBits & 0xFFFu;
+			// High blades carry no clump seed; the low bits of their random value are as stable.
+			uint midShadowSeed = bladeRandBits & 0xFFFu;
 #		else
-		uint midShadowSeed = (input.MaterialData & 0xFFu) | ((bladeRandBits & 0xFu) << 8);
+			uint midShadowSeed = (input.MaterialData & 0xFFu) | ((bladeRandBits & 0xFu) << 8);
 #		endif
 
-		float midBladeShadow = GetBladeShadowPattern(worldSpaceViewDirection, dirLightDirection, midShadowSeed, along, 0.0f);
-		dirDetailShadow = lerp(dirDetailShadow, midBladeShadow, midPatternBlend);
-	}
+			float midBladeShadow = GetBladeShadowPattern(worldSpaceViewDirection, dirLightDirection, midShadowSeed, along, 0.0f);
+			dirDetailShadow = lerp(dirDetailShadow, midBladeShadow, midPatternBlend);
+		}
 #	endif
 
 #elif defined(SCREEN_SPACE_SHADOWS)
@@ -761,11 +761,11 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 #endif
 
 #if defined(MID_LOD) || defined(LOW_LOD)
-	dirDetailShadow *= lowContactOcclusion;
+		dirDetailShadow *= lowContactOcclusion;
 #endif
 
 #if defined(HIGH_LOD)
-	float dirShadow = cachedWorldShadow;
+		float dirShadow = cachedWorldShadow;
 #elif defined(MID_LOD)
 	// The authored lighting curve does not describe the drawn height after Mid morphs to Low's straight profile.
 	float3 shadowPosition = float3(input.WindRootPosition.zw, input.BladeTDepth.z);
@@ -774,30 +774,30 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	float dirShadow = ShadowSampling::GetWorldShadow(rootPosition, FrameBuffer::CameraPosAdjust.xyz);
 #endif
 
-	// World shadows attenuate all direct light; canopy visibility applies to the blade lobes.
-	float dirSurfaceShadow = shadowColor.x;
-	float dirDetailedVisibility = dirSurfaceShadow * dirDetailShadow;
+		// World shadows attenuate all direct light; canopy visibility applies to the blade lobes.
+		float dirSurfaceShadow = shadowColor.x;
+		float dirDetailedVisibility = dirSurfaceShadow * dirDetailShadow;
 
 #if defined(FAR_LOD)
-	FarGrassSurface farSurface;
-	farSurface.reflectionAlbedo = reflectionAlbedo;
-	farSurface.transmissionAlbedo = transmissionAlbedo;
-	farSurface.bounceColor = bladeType.grassBounceColor.rgb * bladeType.grassTypeLightParams.x;
-	farSurface.ambientDesaturation = bladeType.grassTypeLightParams.w;
-	farSurface.fuzz = GetGrassFuzz(bladeType, material.BaseColor, clamp(dot(indirectNormal, worldSpaceViewDirection), EPSILON_DOT_CLAMP, 1.0f));
-	FarGrassLighting farLighting = GetFarGrassLighting(farSurface, material,
-		visibleFaceNormal, indirectNormal, worldSpaceViewDirection, dirLightDirection, dirLightColor * dirShadow,
-		dirSurfaceShadow, dirDetailShadow, canopyAO, canopyOverhead, canopyHeight01);
+		FarGrassSurface farSurface;
+		farSurface.reflectionAlbedo = reflectionAlbedo;
+		farSurface.transmissionAlbedo = transmissionAlbedo;
+		farSurface.bounceColor = bladeType.grassBounceColor.rgb * bladeType.grassTypeLightParams.x;
+		farSurface.ambientDesaturation = bladeType.grassTypeLightParams.w;
+		farSurface.fuzz = GetGrassFuzz(bladeType, material.BaseColor, clamp(dot(indirectNormal, worldSpaceViewDirection), EPSILON_DOT_CLAMP, 1.0f));
+		FarGrassLighting farLighting = GetFarGrassLighting(farSurface, material,
+			visibleFaceNormal, indirectNormal, worldSpaceViewDirection, dirLightDirection, dirLightColor * dirShadow,
+			dirSurfaceShadow, dirDetailShadow, canopyAO, canopyOverhead, canopyHeight01);
 
-	float screenAO = 1.0f - saturate(GrassScreenAO[uint2(shadowPixel)]);
+		float screenAO = 1.0f - saturate(GrassScreenAO[uint2(shadowPixel)]);
 
-	psout.Diffuse = float4(ColorManagement::LinearToScene(ResolveFarGrassLighting(farLighting, screenAO)), grassOpacity);
-	// Far draws after the deferred pass, so its pixels still hold the motion of the surface behind them. Against distant
-	// terrain or sky that parallax differs from the blade's, and TAA would reproject the blade from the wrong place.
-	psout.MotionVectors = float4(MotionBlur::GetSSMotionVector(float4(cameraRelativePosition, 1.0f), float4(previousCameraRelativePosition, 1.0f)), 0.0f, 1.0f);
-	[branch] if (debugFlags.y > 0.5f)
-		psout.Diffuse.xyz = GetTierDebugColor();
-	return psout;
+		psout.Diffuse = float4(ColorManagement::LinearToScene(ResolveFarGrassLighting(farLighting, screenAO)), grassOpacity);
+		// Far draws after the deferred pass, so its pixels still hold the motion of the surface behind them. Against distant
+		// terrain or sky that parallax differs from the blade's, and TAA would reproject the blade from the wrong place.
+		psout.MotionVectors = float4(MotionBlur::GetSSMotionVector(float4(cameraRelativePosition, 1.0f), float4(previousCameraRelativePosition, 1.0f)), 0.0f, 1.0f);
+		[branch] if (debugFlags.y > 0.5f)
+			psout.Diffuse.xyz = GetTierDebugColor();
+		return psout;
 #else
 	float3 diffuseColor = 0;
 
@@ -826,13 +826,13 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	float canopyRoughness = PBR::AddRoughnessVariance(material.Roughness, specularSlopeVariance);
 	float3 specularAlbedo = PBR::SpecularDirectionalAlbedo(material.F0, canopyRoughness, canopyNdotV);
 
-#if defined(PGRASS_DISTANT_LIGHTING)
+#	if defined(PGRASS_DISTANT_LIGHTING)
 	float3 fuzzNormal = canopyNormal;
-#else
+#	else
 	// The OpenPBR fuzz layer follows the indirect normal; its curvature fades toward the canopy.
 	float3 fuzzNormal = BlendGrassNormalToCanopy(GetCurvedFaceNormal(transmissionNormal, bladeIndirectNormal, bladePlaneNormal, 1.0f),
 		canopyNormalBlend, canopySurfaceNormal);
-#endif
+#	endif
 	float fuzzNdotV = clamp(dot(fuzzNormal, worldSpaceViewDirection), EPSILON_DOT_CLAMP, 1.0f);
 	float fuzzRoughness = clamp(bladeType.grassSurfParams.w, 0.01f, 1.0f);
 	GrassFuzz fuzz = GetGrassFuzz(bladeType, material.BaseColor, fuzzNdotV);
@@ -853,14 +853,14 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	// Retain canopy extinction along the sun path as blade normals converge.
 	dirLighting.specular *= GetCanopyPathTransmittance(canopyOverhead, dirLightDirection.z);
 
-#if defined(WETNESS_EFFECTS) && !defined(LOW_LOD)
-#	if defined(MID_LOD)
+#	if defined(WETNESS_EFFECTS) && !defined(LOW_LOD)
+#		if defined(MID_LOD)
 	[branch] if (detailedSpecularWeight > 0.0 && waterRoughnessSpecular < 1.0)
-#	else
+#		else
 	[branch] if (waterRoughnessSpecular < 1.0)
-#	endif
+#		endif
 		EvaluateWetnessLighting(wetnessNormal, directContext, waterRoughnessSpecular, dirLighting);
-#endif
+#	endif
 
 	diffuseColor += dirLighting.diffuse;
 	specularColorPBR += dirLighting.specular;
@@ -870,9 +870,9 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	diffuseColor += GetCanopyBlockedScatter(dirLightColor * dirShadow, dirDetailShadow, shadowColor.x, dirLightDirection,
 		reflectionAlbedo, transmissionAlbedo, surfaceThroughput);
 
-#if defined(LIGHT_LIMIT_FIX) && !defined(LOW_LOD)
+#	if defined(LIGHT_LIMIT_FIX) && !defined(LOW_LOD)
 	uint numClusteredLights = 0;
-#	if !defined(PGRASS_NO_LOCAL_LIGHTS)
+#		if !defined(PGRASS_NO_LOCAL_LIGHTS)
 	if (detailedSpecularWeight > 0.0) {
 		uint totalLightCount = LightLimitFix::NumStrictLights;
 		uint clusterIndex = 0;
@@ -916,23 +916,23 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 			DirectLightingOutput pointLighting = (DirectLightingOutput)0;
 			float pointDiffuseNdotL = dot(visibleFaceNormal, normalizedLightDirection);
 			GetDiffuseLightInputProcGrass(pointLighting, pointContext, pointDiffuseNdotL, reflectionAlbedo, transmissionAlbedo, surfaceThroughput);
-#		if defined(WETNESS_EFFECTS)
+#			if defined(WETNESS_EFFECTS)
 			[branch] if (waterRoughnessSpecular < 1.0)
 				EvaluateWetnessLighting(wetnessNormal, pointContext, waterRoughnessSpecular, pointLighting);
-#		endif
+#			endif
 			diffuseColor += pointLighting.diffuse * detailedSpecularWeight;
 			specularColorPBR += pointLighting.specular * detailedSpecularWeight;
 		}
 	}
+#		endif
 #	endif
-#endif
 
 	float3 frontAmbientIrradiance = DistantAmbientLUT.SampleLevel(SampColorSampler, GBuffer::EncodeNormal(indirectNormal), 0).rgb;
 	float3 directionalAmbientColor = Color::Saturation(frontAmbientIrradiance, 1.0f - bladeType.grassTypeLightParams.w);
 
-#if defined(SKYLIGHTING) && !defined(FAR_LOD)
+#	if defined(SKYLIGHTING) && !defined(FAR_LOD)
 	float skylightingDiffuse = Skylighting::GetSkylightingDiffuse(skylightingSH, positionMSSkylight, indirectNormal);
-#endif
+#	endif
 
 	// Ambient light the canopy hides is scattered on like sunlight, so hidden sky still arrives as grass-coloured light.
 	float3 canopyAmbientFill = canopyScatterAlbedo;
@@ -953,7 +953,7 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	float3 ambientScatteringThroughput = MultiBounceAO(material.BaseColor, material.AO) * surfaceThroughput;
 	indirectLobeWeights.diffuse = reflectionAlbedo * ambientScatteringThroughput;
 
-#if defined(WETNESS_EFFECTS) && !defined(LOW_LOD)
+#	if defined(WETNESS_EFFECTS) && !defined(LOW_LOD)
 	float3 wetnessReflectance = 0.0;
 	[branch] if (waterRoughnessSpecular < 1.0)
 	{
@@ -961,17 +961,17 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 		wetnessReflectance = GetWetnessIndirectLobeWeights(indirectLobeWeights, wetnessNormal, waterRoughnessSpecular, indirectContext);
 		ambientScatteringThroughput *= 1.0f - wetnessReflectance;
 	}
-#endif
+#	endif
 
 	// Direct irradiance uses albedo; ambient already contains the full indirect lobe.
 	float3 ambientDiffuseColor = directionalAmbientColor * indirectLobeWeights.diffuse;
 	// The fuzz reflects the ambient light over the hemisphere around its normal, occluded like the blade beneath.
-#if defined(PGRASS_DISTANT_LIGHTING)
+#	if defined(PGRASS_DISTANT_LIGHTING)
 	float3 fuzzAmbient = frontAmbientIrradiance * frontCanopySkyLight * material.AO;
-#else
+#	else
 	float3 fuzzAmbient = DistantAmbientLUT.SampleLevel(SampColorSampler, GBuffer::EncodeNormal(fuzzNormal), 0).rgb * canopyAO *
 	                     GetCanopySkyLight(fuzzNormal, canopyOverhead, canopyAmbientFill) * curveSkyLight * material.AO;
-#endif
+#	endif
 	ambientDiffuseColor += fuzzAmbient * fuzz.albedo * fuzz.color;
 
 	// The opposite hemisphere supplies diffuse transmission at every tier.
@@ -983,9 +983,9 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	float3 ambientBounceColor = bounceColor * surfaceThroughput;
 	shadedDiffuseColor += ambientBounceColor;
 
-#if defined(SKYLIGHTING) && !defined(FAR_LOD)
+#	if defined(SKYLIGHTING) && !defined(FAR_LOD)
 	Skylighting::ApplySkylighting(shadedDiffuseColor, ambientDiffuseColor, indirectLobeWeights.diffuse, skylightingDiffuse);
-#endif
+#	endif
 
 	float grassLightingScale = grassFrameLight.w;
 	shadedDiffuseColor *= grassLightingScale;
@@ -998,13 +998,13 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	float3 specularReflectDirection = reflect(-worldSpaceViewDirection, canopyNormal);
 	float3 specularSky = DistantAmbientLUT.SampleLevel(SampColorSampler, GBuffer::EncodeNormal(specularReflectDirection), 0).rgb;
 	float specularSkyOcclusion = SpecularOcclusion(canopyNdotV, canopyRoughness * canopyRoughness, material.AO);
-#if defined(SKYLIGHTING) && !defined(FAR_LOD)
-#	if defined(PGRASS_DISTANT_LIGHTING)
+#	if defined(SKYLIGHTING) && !defined(FAR_LOD)
+#		if defined(PGRASS_DISTANT_LIGHTING)
 	specularSkyOcclusion *= skylightingDiffuse;
-#	else
+#		else
 	specularSkyOcclusion *= Skylighting::GetSkylightingDiffuse(skylightingSH, positionMSSkylight, specularReflectDirection);
+#		endif
 #	endif
-#endif
 
 	// Blend occluded sky reflections toward surrounding grass; downward paths see only canopy and ground.
 	float canopyReflectionVisibility = GetCanopyPathTransmittance(canopyOverhead, specularReflectDirection.z) *
@@ -1019,7 +1019,7 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 
 	psout.Diffuse.w = grassOpacity;
 
-#if defined(LIGHT_LIMIT_FIX) && defined(LLFDEBUG)
+#	if defined(LIGHT_LIMIT_FIX) && defined(LLFDEBUG)
 	if (SharedData::lightLimitFixSettings.EnableLightsVisualisation) {
 		if (SharedData::lightLimitFixSettings.LightsVisualisationMode == 0) {
 			psout.Diffuse.xyz = Color::TurboColormap(LightLimitFix::NumStrictLights >= 7.0);
@@ -1033,9 +1033,9 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 	} else {
 		psout.Diffuse.xyz = shadedDiffuseColor;
 	}
-#else
+#	else
 	psout.Diffuse.xyz = shadedDiffuseColor;
-#endif
+#	endif
 
 	psout.Specular = float4(specularColorPBR, psout.Diffuse.w);
 	psout.Albedo = float4(indirectLobeWeights.diffuse, psout.Diffuse.w);
@@ -1069,4 +1069,4 @@ PS_OUTPUT main(GrassTierIO input, bool frontFace : SV_IsFrontFace)
 
 	return psout;
 #endif
-}
+	}
