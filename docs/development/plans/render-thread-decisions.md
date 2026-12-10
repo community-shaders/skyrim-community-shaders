@@ -3937,3 +3937,9 @@ pushes until the user is back.
      the LOD on top. The faces' lighting is one sky update apart from the engine's, which draws them before the frame's
      Sky update job; accepted. Effects11's brighter kMAIN sky in native stays open in the sky family. Check: down face
      with LOD off 0.22 against D3D11 0.08 (1.37 before); no-sky up face 0.52/0.63/0.80 against 0.59/0.71/0.88.
+494. **Fly flights step in the player's update** (lead flyjitter, `fix/flyjitter`, [fly-jitter.md](fly-jitter.md)). The
+     `fly` command stepped from `GameThread::Post`, whose idle callbacks run only every 100 ms beside native's overlapped
+     lane tail, so flights teleported about 250 units at ~10 Hz and the engine's camera bounced back and forth. A test-run
+     hook on `PlayerCharacter::Update` steps the flight once per game update with the update's game seconds. Harness
+     only; native's presentation added nothing. The 10 Hz post rate itself is an open timing window. Check:
+     native-vulkan and native-d3d12, 0 backward steps in the game camera and the drawn eye (50% and 46% before).

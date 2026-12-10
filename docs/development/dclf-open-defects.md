@@ -459,6 +459,14 @@ DCLF fixes do not wait a number of frames or seconds; each wait ends on an event
     point. Either must keep the invariant the waits protect: a revision is only sealed with recordings made on the builds it
     names, and those builds attach with it.
 
+-   **Game-thread posts run at about 10 Hz in native while the lane tail overlaps** (`MainTick::AddIdle`, `kIdleStarvedMs`).
+    `GameThread::Post` runs in the idle callbacks, which a tick skips while the simulation lane's tail runs beside it and
+    forces after 100 ms. In motion every pass steps the lane, so posted work lands every ~100 ms. The fly command stepped
+    this way and jittered (decision 494, `plans/fly-jitter.md`); the CS Editor's and light editor's posts (moving a light
+    or reference, the free camera's speed) do too, so a dragged light updates in steps. **Fix:** let a post that only
+    writes its own state run at the next tick's front (`AddFront`-like) when it touches nothing the tail reads, or end
+    the tail early when a post is queued. **Check:** drag a light in the light editor in native while moving.
+
 ## Accepted differences
 
 These differences from the engine are known, measured and left as they are. Each entry names what would remove it.
