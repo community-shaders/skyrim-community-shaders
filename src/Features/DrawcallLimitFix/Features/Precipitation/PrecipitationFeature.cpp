@@ -15,6 +15,7 @@ namespace DCLF::Features::Precipitation
 			if (!Enabled())
 				return;
 			InstallHooks();
+			RegisterNativeCapture();
 			logger::info("[DCLF] precipitation: on (graph mode): the rain and snow are drawn at the EngineDraws anchor, each draw at its place");
 		}
 

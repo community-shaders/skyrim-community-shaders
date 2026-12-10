@@ -88,6 +88,11 @@ public:
 	 * engine's applies). Drawcall Limit Fix's precipitation family draws with it in the engine's place.
 	 */
 	ID3D11BlendState* RefractiveRainBlendState();
+	/**
+	 * @brief The blend state a draw of particle technique a_technique takes with this frame's data a_frame (GetCommonBufferData): the
+	 * refractive alpha blending for EnvCubeRain while a_frame enables refraction, else null. For draws CS makes without the engine's pass.
+	 */
+	ID3D11BlendState* RefractiveRainBlendStateFor(std::uint32_t a_technique, const PerFrame& a_frame) const;
 
 private:
 	/** @brief Returns true when the current particle pass is rain and refractive rain is active this frame. */

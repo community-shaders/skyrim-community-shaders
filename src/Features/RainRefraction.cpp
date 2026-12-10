@@ -234,6 +234,13 @@ ID3D11BlendState* RainRefraction::RefractiveRainBlendState()
 	return alphaBlendState.get();
 }
 
+ID3D11BlendState* RainRefraction::RefractiveRainBlendStateFor(std::uint32_t a_technique, const PerFrame& a_frame) const
+{
+	if (a_technique != static_cast<std::uint32_t>(SIE::ShaderCache::ParticleShaderTechniques::EnvCubeRain) || !a_frame.Enable)
+		return nullptr;
+	return alphaBlendState.get();
+}
+
 void RainRefraction::ParticleShaderHacks()
 {
 	auto state = globals::state;
