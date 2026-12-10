@@ -43,7 +43,9 @@ namespace RainLayers
 	// Most the ring may shift at eye height, in shell radii. Running into the wind can shift it further than its radius,
 	// which leaves the camera outside the shell with rays that miss it
 	static const float MaxAnchorShift = 0.4;
-	static const float SlopeWindow = 0.25;  // Half-width in real seconds of the window the drift rate is averaged over
+	static const float SlopeWindow = 0.25;    // Half-width in real seconds of the window the drift rate is averaged over. Mirrors RealRain::kSlopeWindow
+	static const uint DriftTableSize = 2080;  // Mirrors RealRain::kDriftTableSize
+	static const uint DriftNewestEntry = 16;  // Entry at the newest history sample, a window after entry 1
 
 	float DrawnEdge(uint shell)
 	{
@@ -121,9 +123,9 @@ SamplerState SampSourceTexture : register(s0);
 SamplerState SampUnderwaterMask : register(s3);
 Texture2D<float4> TexPrecipitationOcclusionTexture : register(t2);
 Texture2D<float4> TexUnderwaterMask : register(t3);
-Texture2D<float> TexSceneDepth : register(t4);          // Depth including water
-StructuredBuffer<float2> MotionHistory : register(t6);  // 0 is now; k is the drops' relative travel since sample k - 1
-Texture2D<float4> TexDropSkyLight : register(t7);       // Raindrop::DropSkyLight's table
+Texture2D<float> TexSceneDepth : register(t4);       // Depth including water
+StructuredBuffer<float4> DriftTable : register(t6);  // RealRain::UpdateDriftTable; read through DriftAt
+Texture2D<float4> TexDropSkyLight : register(t7);    // Raindrop::DropSkyLight's table
 
 cbuffer PerGeometry : register(b2)
 {
@@ -145,24 +147,25 @@ cbuffer PerGeometry : register(b2)
 #	include "RealRain/DropLight.hlsli"
 
 /**
- * @brief The drops' horizontal travel relative to the camera over the last tau real seconds (xy), and its rate at that
- * time (zw), game units. A negative tau predicts ahead with the given velocity.
+ * @brief The drops' horizontal travel relative to the camera over the last tau real seconds (xy), and its rate averaged
+ * over SlopeWindow either side of tau (zw), game units. Earlier than a window ahead of now, both come from the given
+ * velocity.
  */
-float4 DriftSince(float tau, float2 predicted)
+float4 DriftAt(float tau, float2 predicted)
 {
-	if (tau <= 0.0)
+	if (tau <= -RainLayers::SlopeWindow)
 		return float4(predicted * tau, predicted);
 	const float4 history = SharedData::realRainSettings.MotionHistory;
 	const float since = max(history.x, 1e-4);  // Real s from now to the newest sample
 	const float rate = max(history.y, 1e-3);
-	const float count = history.z;
-	// Element 0 is now and element 1 the newest sample; the rest are 1 / rate apart
-	const float index = tau < since ? tau / since : 1.0 + (tau - since) * rate;
-	if (index >= count)
-		return float4(MotionHistory[uint(count)], 0.0, 0.0);
+	// Entry 0 is a window ahead of now, 1 a window before the newest sample; from there entries are half a sample apart
+	const float index = tau < since - RainLayers::SlopeWindow ? (tau + RainLayers::SlopeWindow) / since : 1.0 + (tau - since + RainLayers::SlopeWindow) * 2.0 * rate;
 	const uint i = uint(index);
-	const float2 newer = MotionHistory[i], older = MotionHistory[i + 1];
-	return float4(lerp(newer, older, index - i), (older - newer) / (i == 0 ? since : 1.0 / rate));
+	float4 drift = index >= RainLayers::DriftTableSize - 1 ? DriftTable[RainLayers::DriftTableSize - 1] : lerp(DriftTable[i], DriftTable[i + 1], index - i);
+	// The travel bends at now, between entries: up to the newest sample it is one straight segment either side
+	if (tau < since)
+		drift.xy = tau <= 0.0 ? predicted * tau : DriftTable[RainLayers::DriftNewestEntry].xy * (tau / since);
+	return drift;
 }
 
 struct PS_OUTPUT
@@ -308,14 +311,11 @@ PS_OUTPUT main(VS_OUTPUT input)
 				// from that path
 				const float fallSpeed = max(abs(fall), 1e-3);  // Game units per real s
 				const float fallTime = RainLayers::AnchorTime - hit.z / fallSpeed;
-				const float4 path = DriftSince(fallTime, drift);
 				// The rate is averaged over a window around the fall time, so frame-to-frame noise in the history does not
 				// band the shell by height
-				const float2 rate = (DriftSince(fallTime + RainLayers::SlopeWindow, drift).xy -
-										DriftSince(fallTime - RainLayers::SlopeWindow, drift).xy) /
-				                    (2.0 * RainLayers::SlopeWindow);
-				const float2 lean = rate / -fallSpeed;   // Sideways travel per unit of fall, at the hit's height
-				float2 anchor = path.xy - lean * hit.z;  // The straightened path's offset at camera height
+				const float4 path = DriftAt(fallTime, drift);
+				const float2 lean = path.zw / -fallSpeed;  // Sideways travel per unit of fall, at the hit's height
+				float2 anchor = path.xy - lean * hit.z;    // The straightened path's offset at camera height
 				anchor *= min(1.0, RainLayers::MaxAnchorShift * radius / max(length(anchor), 1e-6));
 				const float2 slant = direction.xy - lean * direction.z;
 				const float across = max(length(slant), 1e-3);

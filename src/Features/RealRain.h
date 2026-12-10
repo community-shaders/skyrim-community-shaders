@@ -215,6 +215,11 @@ struct RealRain : Feature
 	 * and occlusion are bound.
 	 */
 	void DrawRainLayers();
+	/**
+	 * @brief Fills driftTableUpload from the motion history and a_data's drop and camera velocities. The shells read
+	 * each drop's path and lean from it at the drop's fall time, one interpolated lookup instead of three history walks.
+	 */
+	void UpdateDriftTable(const PerFrame& a_data);
 	/** @brief After the engine's rain draw: restores the pixel slots ModifyParticle bound for it. */
 	void RestoreParticleResources();
 	virtual void ClearShaderCache() override;
@@ -280,10 +285,23 @@ private:
 	// Rain shells, all drawn by one cone. Mirrors RainLayers::Segments in Layers.hlsl
 	static constexpr UINT kLayerSegments = 64;
 	static constexpr UINT kLayerSceneDepthSlot = 4;  ///< Mirrors TexSceneDepth in Layers.hlsl
-	static constexpr UINT kLayerHistorySlot = 6;     ///< Mirrors MotionHistory in Layers.hlsl
+	static constexpr UINT kLayerHistorySlot = 6;     ///< Mirrors DriftTable in Layers.hlsl
 	/// Element 0 is 0 (now), element k the drops' relative travel since sample k - 1; past the filled samples it repeats the oldest
-	std::unique_ptr<StructuredBuffer> motionHistoryBuffer;
 	std::array<float2, kMotionHistorySize + 1> motionHistoryUpload{};
+	/// Real s half-width of the window the drift rate is averaged over. Mirrors RainLayers::SlopeWindow in Layers.hlsl
+	static constexpr float kSlopeWindow = 0.25f;
+	/// The averaged rate bends where either end of its window crosses a history sample, half a sample off the samples
+	/// themselves when the window spans a whole number and a half of samples: the table steps half a sample so it holds
+	/// every bend
+	static constexpr UINT kDriftStepsPerWindow = 15;
+	static_assert(kSlopeWindow * 2.0f * kMotionHistoryRate == static_cast<float>(kDriftStepsPerWindow));
+	/// Entries in the drift table, reaching a window past the oldest sample. Mirrors RainLayers::DriftTableSize in Layers.hlsl
+	static constexpr UINT kDriftTableSize = 2 * kMotionHistorySize + 2 * kDriftStepsPerWindow + 2;
+	/// The drops' travel relative to the camera since each table time (xy) and its rate averaged over kSlopeWindow
+	/// (zw). Entry 0 is kSlopeWindow ahead of now; from entry 1, a window before the newest sample, entries are half a
+	/// sample apart
+	std::array<float4, kDriftTableSize> driftTableUpload{};
+	std::unique_ptr<StructuredBuffer> driftTableBuffer;
 	winrt::com_ptr<ID3D11VertexShader> layersVS;
 	winrt::com_ptr<ID3D11PixelShader> layersPS;
 	winrt::com_ptr<ID3D11RasterizerState> layersRasterizerState;
