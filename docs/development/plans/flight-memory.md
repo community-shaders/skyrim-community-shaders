@@ -71,7 +71,16 @@ Lane input fell from 200,000-950,000 to 9,000-20,000 entries per 600 updates, an
 | native-vulkan, probe build | `mf-vkp8` (before) | 20,145-21,927 | 25,932 | 21,406 | 5,056 MB |
 | native-vulkan, probe build | `mf-vkf2` (after) | 18,223-18,780 | 20,761 | 19,751 | 4,112 MB |
 
-D3D12 and guest after the fix: see the defects entry and the report (`mf-d12f`, `mf-gsf`).
+Without the probe, stage `flightmem`:
+
+| Mode | Run | fly-1..fly-5 | fly-end | held-60 |
+|---|---|---|---|---|
+| native-d3d12 | `mf-d12` (before) | 23,241-24,257 | 27,019 | 29,429 |
+| native-d3d12 | `mf-d12f` (after) | 21,263-22,705 | 28,406 | 26,086 |
+| guest | `mf-gs3` (before) | 19,149-20,743 | 20,573 | 20,506 |
+| guest | `mf-gsf` (after) | 18,380-18,716 | 19,978 | 19,634 |
+
+Every run here was at 4K (before the lab moved to 1080p). The flight legs are flat in every mode, 1-3 GB lower than before.
 
 ## What is left
 
@@ -82,6 +91,9 @@ The plateau is flat; the gap to D3D11 that remains (about 4 GB on Vulkan) is hel
   these Opt builds, the native graphs). Of what grows over the flight, FrameValues' staged palette runs (about 16 MB a live
   ticket) and the water captures (about 9 MB each) are the largest, held by the 20-25 tickets alive. Smaller tickets would be
   the next reduction.
+- Native D3D12: the end of the flight (a long fast leg back to the start) rises by 5-6 GB and comes down only partly in 60 s
+  (`mf-d12f` 28.4 then 26.1 GB), with non-local video memory growing 3.8-4.5 to 5.8-5.9 GB under a budget other lab games
+  cut to 7.2 GB at times. Not attributed: the probe was not run on D3D12. Next: a probe run on D3D12 alone on the GPU.
 - About 5 GB of 32 MB regions the probe never saw being committed, in D3D11 too (3.4 GB there): the game heap's arenas.
 
 ## Decisions taken without the user
