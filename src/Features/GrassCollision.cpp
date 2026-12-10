@@ -50,7 +50,7 @@ void GrassCollision::DrawWindSettings()
 	ImGui::TextDisabled("%s", T(TKEY("wind_requires_optimizations"), "Applies to grass drawn by Grass Optimizations."));
 	{
 		const auto& wind = Wind::Get();
-		const float gustNow = wind.gust * settings.WindGustStrength;
+		const float gustNow = Wind::GetCameraGust() * settings.WindGustStrength;
 		ImGui::Text("%s", std::vformat(T(TKEY("wind_gust_status"), "Gust now: {:.2f}"), std::make_format_args(gustNow)).c_str());
 		// Front nearby: 0 with no gust in range, rising as a gust front approaches, 1 when a full gust is at the player, falling as it moves away.
 		// Sampled with the same camera shift as the rendered table, so it matches the gusts reaching the player's grass.
@@ -145,8 +145,9 @@ void GrassCollision::UpdateWindConstants(const RE::NiPoint3& eyePosition)
 
 	// Gust front: the shader looks each instance's gust up in this table, shifted by how far downwind it is.
 	const bool front = settings.WindGustFront;
-	params.frontDir[0] = wind.direction.x;
-	params.frontDir[1] = wind.direction.y;
+	// The front sweeps along the weather's wind, not the storm shifts, so a turn does not re-time the whole field.
+	params.frontDir[0] = wind.baseDirection.x;
+	params.frontDir[1] = wind.baseDirection.y;
 	params.frontSecondsPerUnit = front ? 1.0f / std::max(settings.WindFrontSpeed, kMinFrontSpeed) : 0.0f;
 	// The shader measures distance from the camera, so shift the table by the camera's own travel along the wind. That keeps the
 	// front fixed to the land: a moving camera does not carry the front with it. The travel is added up step by step, so a wind
@@ -156,6 +157,7 @@ void GrassCollision::UpdateWindConstants(const RE::NiPoint3& eyePosition)
 	frontEyePosition = eyePosition;
 	const double cameraDelay = front ? frontTravelDelay : 0.0;
 	frontCameraDelay = static_cast<float>(cameraDelay);
+	Wind::SetCameraGustDelay(frontCameraDelay);
 	for (uint32_t i = 0; i < kGustTableSize; ++i) {
 		// Filled over time in both modes: with the front off the shader's spatial delay and cameraDelay are 0, so every blade reads
 		// the middle sample (now), and the previous-frame read still gets last frame's gust for the motion vectors.
