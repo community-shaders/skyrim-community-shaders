@@ -5,48 +5,49 @@
 
 #if !defined(CS_RELEASE_PROFILE)
 
-#include "Features/CameraLatencyFix/LateLook.h"
-#include "Snapshot/EngineReads.h"
-#include "Testing/Internal.h"
+#	include "Features/CameraLatencyFix/LateLook.h"
+#	include "Snapshot/EngineReads.h"
+#	include "Testing/Internal.h"
 
-#include "CSEditor/EditorWindow.h"
-#include "Feature.h"
-#include "Features/Effects11.h"
-#include "Features/Effects11/SettingManager.h"
-#include "Features/HDRDisplay.h"
-#include "Features/PostProcessing.h"
-#include "Features/ScreenshotFeature.h"
-#include "Features/Upscaling.h"
-#include "Globals.h"
-#include "Input/InputThread.h"
-#include "Menu.h"
-#include "Profiler.h"
-#include "RenderGraph/Engine/Bink/Bink.h"
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
-#include "RenderGraph/Frame/Recipe.h"
-#include "SaveManager.h"
-#include "ShaderCache.h"
-#include "Simulation/Lane.h"
-#include "Simulation/Physics.h"
-#include "Snapshot/Publication.h"
-#include "StallProbe.h"
-#include "State.h"
-#include "Utils/Climate.h"
-#include "Utils/GameThread.h"
-#include "Vram/MemProbe.h"
-#include "Vram/SpillLab.h"
-#include "Vram/VramLedger.h"
+#	include "CSEditor/EditorWindow.h"
+#	include "Feature.h"
+#	include "Features/Effects11.h"
+#	include "Features/Effects11/SettingManager.h"
+#	include "Features/HDRDisplay.h"
+#	include "Features/PostProcessing.h"
+#	include "Features/ScreenshotFeature.h"
+#	include "Features/Upscaling.h"
+#	include "Globals.h"
+#	include "Input/InputThread.h"
+#	include "Menu.h"
+#	include "Profiler.h"
+#	include "RenderGraph/Engine/Bink/Bink.h"
+#	include "RenderGraph/Engine/Targets/EngineTargetSet.h"
+#	include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
+#	include "RenderGraph/Frame/Recipe.h"
+#	include "SaveManager.h"
+#	include "ShaderCache.h"
+#	include "Simulation/Lane.h"
+#	include "Simulation/Physics.h"
+#	include "Snapshot/Publication.h"
+#	include "StallProbe.h"
+#	include "State.h"
+#	include "Utils/Climate.h"
+#	include "Utils/GameThread.h"
+#	include "Vram/MemProbe.h"
+#	include "Vram/SpillLab.h"
+#	include "Vram/VramLedger.h"
 
-#include "Features/DrawcallLimitFix/Diagnostics/Capture/Capture.h"
-#include "Features/DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
+#	include "Features/DrawcallLimitFix/Diagnostics/Capture/Capture.h"
+#	include "Features/DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
 
-#include <atomic>
-#include <bit>
-#include <charconv>
-#include <cmath>
-#include <set>
-#include <sstream>
-#include <thread>
+#	include <atomic>
+#	include <bit>
+#	include <charconv>
+#	include <cmath>
+#	include <set>
+#	include <sstream>
+#	include <thread>
 
 namespace Testing
 {
@@ -61,7 +62,7 @@ namespace Testing
 			std::vector<std::pair<std::string, PrefixCommand>> prefixes;
 			std::map<std::string, std::function<bool()>, std::less<>> waits;
 			std::map<std::string, Command, std::less<>> featureCommands;  // "<owner>.<name>", for the "call" step
-			std::set<std::string, std::less<>> signals;  // "signal" commands not yet taken by a wait
+			std::set<std::string, std::less<>> signals;                   // "signal" commands not yet taken by a wait
 		};
 
 		Registry& Commands()
@@ -122,13 +123,89 @@ namespace Testing
 			return true;
 		}
 
+		// The "mouse sweep": a yaw sweep back and forth about the heading it starts from, a fixed count each game frame (TickCommands).
+		struct MouseSweep
+		{
+			std::int32_t counts = 0;          // a frame, signed: the first half pass's direction
+			std::uint32_t framesPerPass = 0;  // a full pass, end to end
+			std::uint32_t passesLeft = 0;     // full passes still to go
+			std::uint32_t framesLeft = 0;     // in the current leg
+			bool returning = false;           // the last half pass, back to the start
+			bool look = false;                // through "look"'s one-poll step: no input thread (guest and D3D11 modes)
+		} sweep;
+
 		/**
-		 * @brief "mouse": <x>[,<y>] adds mouse counts to the input thread's totals once, as the device would (x right, y down), or
-		 * rate:<x>[,<y>] adds them continuously, in counts a second (0 stops). Unlike "look", the counts reach the game through its mouse
-		 * read, so the render side sees them before the game's next poll. Native only (the input thread); background-safe.
+		 * @brief "mouse sweep:<counts>:<frames>:<passes>": from the current heading, a half pass of <frames>/2 game frames, then <passes>
+		 * full passes of <frames> frames alternating direction, then a half pass back, each frame adding <counts> mouse counts (the sign
+		 * is the first direction; x only). It runs on the game frames by itself, so a step that waits (a burst's files, a shot) never
+		 * stretches a pass, and it ends where it began. 35 counts a frame is about 1.6 degrees at the default sensitivity. sweep:0
+		 * stops it. Without the input thread (guest and D3D11 modes) the counts go through "look"'s one-poll step instead, so they join
+		 * the look vector the poll leaves rather than the mouse read.
+		 */
+		bool StartMouseSweep(std::string_view a_arg, std::string& a_error)
+		{
+			std::int32_t counts = 0;
+			std::uint32_t frames = 0, passes = 0;
+			const char* p = a_arg.data();
+			const char* const end = p + a_arg.size();
+			auto r = std::from_chars(p, end, counts);
+			if (r.ec == std::errc{} && r.ptr == end && counts == 0) {
+				sweep = {};
+				return true;
+			}
+			if (r.ec == std::errc{} && r.ptr != end && *r.ptr == ':')
+				r = std::from_chars(r.ptr + 1, end, frames);
+			if (r.ec == std::errc{} && r.ptr != end && *r.ptr == ':')
+				r = std::from_chars(r.ptr + 1, end, passes);
+			if (r.ec != std::errc{} || r.ptr != end || counts == 0 || frames < 2 || frames % 2 != 0) {
+				a_error = fmt::format("'sweep:{}' is not sweep:<counts>:<frames, even>:<passes>, or sweep:0", a_arg);
+				return false;
+			}
+			sweep = { .counts = counts, .framesPerPass = frames, .passesLeft = passes, .framesLeft = frames / 2, .look = !Input::Thread::Running() };
+			logger::info("[TEST] mouse sweep: {} counts a frame, {} frames a pass, {} passes, from game snapshot {}{}", counts, frames, passes,
+				Snapshot::LastGameId(), sweep.look ? ", through look steps (no input thread)" : "");
+			return true;
+		}
+
+		/** @brief One game frame of the mouse sweep. */
+		void TickMouseSweep()
+		{
+			if (!sweep.framesLeft)
+				return;
+			if (sweep.look)
+				g_lookStep.fetch_add(sweep.counts, std::memory_order_acq_rel);
+			else
+				Input::Thread::Inject(sweep.counts, 0);
+			if (--sweep.framesLeft)
+				return;
+			if (sweep.returning) {
+				logger::info("[TEST] mouse sweep: done");
+				sweep = {};
+				return;
+			}
+			// The next leg turns the other way: a full pass, or once the passes are done, the half pass back to the start (the last
+			// pass ended at the side the flip points away from).
+			sweep.counts = -sweep.counts;
+			if (sweep.passesLeft) {
+				--sweep.passesLeft;
+				sweep.framesLeft = sweep.framesPerPass;
+				return;
+			}
+			sweep.framesLeft = sweep.framesPerPass / 2;
+			sweep.returning = true;
+		}
+
+		/**
+		 * @brief "mouse": <x>[,<y>] adds mouse counts to the input thread's totals once, as the device would (x right, y down),
+		 * rate:<x>[,<y>] adds them continuously, in counts a second (0 stops), or sweep:<counts>:<frames>:<passes> sweeps back and forth
+		 * by itself (StartMouseSweep). Unlike "look", the counts reach the game through its mouse read, so the render side sees them
+		 * before the game's next poll. A rate runs until a later step stops it, so a step that waits (after a burst) lets it run on: use
+		 * a sweep for a bounded turn. Native only (the input thread) but for a sweep, which falls back to "look"; background-safe.
 		 */
 		bool StartMouse(const std::string& a_arg, std::string& a_error)
 		{
+			if (a_arg.starts_with("sweep:"))
+				return StartMouseSweep(std::string_view(a_arg).substr(6), a_error);
 			if (!Input::Thread::Running()) {
 				a_error = "the input thread is not running (native mode only)";
 				return false;
@@ -291,7 +368,8 @@ namespace Testing
 				const auto* land = cell->GetRuntimeData().cellLand;
 				const bool landLoaded = land && land->loadedData;
 				cellText = fmt::format("cell {:08X} {} attached {}, land {}", cell->GetFormID(), cell->IsExteriorCell() ? "exterior" : "interior",
-					cell->IsAttached(), !land ? "none" : landLoaded ? "loaded" : "not loaded");
+					cell->IsAttached(), !land ? "none" : landLoaded ? "loaded" :
+																	  "not loaded");
 				if (const auto* exterior = cell->IsExteriorCell() ? cell->GetCoordinates() : nullptr)
 					cellText += fmt::format(", grid {},{}", exterior->cellX, exterior->cellY);
 			}
@@ -351,7 +429,8 @@ namespace Testing
 						auto* phantom = const_cast<RE::hkpShapePhantom*>(proxy->shapePhantom);
 						const auto* shape = phantom->collidable.shape;
 						const auto* owner = shape ? shape->userData : nullptr;
-						const int which = owner == controller->shapes[0].get() ? 0 : owner == controller->shapes[1].get() ? 1 : -1;
+						const int which = owner == controller->shapes[0].get() ? 0 : owner == controller->shapes[1].get() ? 1 :
+						                                                                                                    -1;
 						RE::hkAabb box;
 						phantom->CalcAabb(box);
 						const auto* lo = reinterpret_cast<const float*>(&box.min);
@@ -739,14 +818,65 @@ namespace Testing
 			return true;
 		}
 
+		/**
+		 * @brief An engine render target by RE::RENDER_TARGETS index, or one of a few names: framebuffer, main, normal, motion,
+		 * shadowmask, sao, indirect, vl (the half-resolution volumetric lighting), ssr. -1 when it is neither.
+		 */
+		std::int32_t EngineTargetOf(std::string_view a_text)
+		{
+			using T = RE::RENDER_TARGETS::RENDER_TARGET;
+			static constexpr std::pair<std::string_view, T> kNames[] = { { "framebuffer", T::kFRAMEBUFFER }, { "main", T::kMAIN },
+				{ "normal", T::kNORMAL_TAAMASK_SSRMASK }, { "motion", T::kMOTION_VECTOR }, { "shadowmask", T::kSHADOW_MASK }, { "sao", T::kSAO },
+				{ "indirect", T::kINDIRECT }, { "vl", T::kVOLUMETRIC_LIGHTING_HALF_RES }, { "ssr", T::kSSR } };
+			for (const auto& [name, target] : kNames)
+				if (a_text == name)
+					return static_cast<std::int32_t>(target);
+			std::int32_t index = -1;
+			const auto [end, parsed] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), index);
+			if (parsed != std::errc{} || end != a_text.data() + a_text.size() || index < 0 || index >= static_cast<std::int32_t>(T::kTOTAL))
+				return -1;
+			return index;
+		}
+
+		/**
+		 * @brief Refuses an engine target with no memory this session (EngineTargetSet's unbacked set): a capture of one would be a GPU use
+		 * of it, fatal in the render graph's modes. Its replacement is a graph resource, which a capture cannot name.
+		 */
+		bool Backed(std::int32_t a_target, std::string_view a_command, std::string& a_error)
+		{
+			const auto ref = RenderGraph::Engine::Targets::Colour(static_cast<std::uint32_t>(a_target));
+			if (!RenderGraph::Engine::Targets::Unbacked(ref))
+				return true;
+			a_error = fmt::format("{}: engine target {} has no memory this session ({})", a_command, a_target,
+				RenderGraph::Engine::Targets::UnbackedReason(ref));
+			return false;
+		}
+
+		/**
+		 * @brief "shot": <name>[@<target>], a PNG of the frame (shots/<name>.png), or with a target, of that engine render target as the
+		 * frame left it (EngineTargetOf: an index or a name), for reading back a frame's intermediate results.
+		 */
 		bool Shot(const std::string& a_arg, std::string& a_error)
 		{
-			if (a_arg.empty()) {
+			const auto at = a_arg.find('@');
+			const std::string name = a_arg.substr(0, at);
+			std::int32_t target = -1;
+			if (at != std::string::npos) {
+				target = EngineTargetOf(std::string_view(a_arg).substr(at + 1));
+				if (target < 0) {
+					a_error = fmt::format("shot '{}': the target is an engine render target's index or framebuffer, main, normal, motion, shadowmask, sao, indirect, vl or ssr",
+						a_arg);
+					return false;
+				}
+				if (!Backed(target, fmt::format("shot '{}'", a_arg), a_error))
+					return false;
+			}
+			if (name.empty()) {
 				a_error = "a shot needs a name";
 				return false;
 			}
 			if (const auto model = ShownLoadScreenModel(); !model.empty())
-				logger::info("[TEST] shot {} with the loading menu showing {}", a_arg, model);
+				logger::info("[TEST] shot {} with the loading menu showing {}", name, model);
 			auto directory = RunDirectory();
 			directory = directory.empty() ? logger::log_directory().value_or(std::filesystem::path{}) / "dclf-shots" : directory / "shots";
 			std::error_code error;
@@ -755,36 +885,49 @@ namespace Testing
 			// steps' game work runs after the update). A repeated or older snapshot is not shot. Outside an update (the main menu, a
 			// loading screen), the next frame.
 			const std::uint64_t minSnapshot = Snapshot::InGameUpdate() ? Snapshot::LastGameId() + 1 : 0;
-			globals::features::screenshotFeature.RequestCapture(directory / (a_arg + ".png"), minSnapshot);
-			logger::info("[TEST] shot {} asked at game snapshot {}: renders snapshot {} or newer", a_arg, Snapshot::LastGameId(), minSnapshot);
-			LogPlace(fmt::format("shot {}", a_arg));
+			globals::features::screenshotFeature.RequestCapture(directory / (name + ".png"), minSnapshot, target);
+			logger::info("[TEST] shot {} asked at game snapshot {}: renders snapshot {} or newer{}", name, Snapshot::LastGameId(), minSnapshot,
+				target >= 0 ? fmt::format(", engine target {}", target) : std::string());
+			LogPlace(fmt::format("shot {}", name));
 			auto& run = Run();
 			std::scoped_lock lock(run.mutex);
-			run.shots.push_back(a_arg);
+			run.shots.push_back(name);
 			return true;
 		}
 
 		/**
-		* @brief "flicker-watch": `<name>[:<threshold>]`, a flicker watch into <run>/bursts/<name> (ScreenshotBurst's Watch): every rendered
-		* frame until the game exits, scored as it arrives; a tile spike over the threshold (default 20, 8-bit luma) logs an event, adds a
-		* line to events.jsonl and saves PNGs of the frames around it. For interactive runs: it takes the Presents for good.
+		* @brief "flicker-watch": `<name>[:<threshold>][:record]`, a flicker watch into <run>/bursts/<name> (ScreenshotBurst's Watch): every
+		* rendered frame until the game exits, scored as it arrives; a tile spike over the threshold (default 20, 8-bit luma) logs an event,
+		* adds a line to events.jsonl and saves PNGs of the frames around it. `record` also keeps every frame's grid and drawn camera in
+		* record/, for scoring the run again offline. For interactive runs: it takes the Presents for good.
 		*/
 		bool FlickerWatch(const std::string& a_arg, std::string& a_error)
 		{
-			const auto colon = a_arg.find(':');
-			const auto name = a_arg.substr(0, colon);
+			auto rest = std::string_view(a_arg);
+			const auto take = [&rest] {
+				const auto colon = rest.find(':');
+				const auto part = rest.substr(0, colon);
+				rest = colon == std::string_view::npos ? std::string_view{} : rest.substr(colon + 1);
+				return part;
+			};
+			const std::string name(take());
 			float threshold = 20.0f;
-			if (colon != std::string::npos) {
-				const auto text = a_arg.substr(colon + 1);
-				const auto [end, parsed] = std::from_chars(text.data(), text.data() + text.size(), threshold);
-				if (parsed != std::errc{} || end != text.data() + text.size() || !(threshold >= 1.0f && threshold <= 255.0f)) {
-					a_error = fmt::format("flicker-watch '{}': the threshold must be a number of 1-255", a_arg);
+			bool record = false;
+			while (!rest.empty()) {
+				const auto part = take();
+				if (part == "record") {
+					record = true;
+					continue;
+				}
+				const auto [end, parsed] = std::from_chars(part.data(), part.data() + part.size(), threshold);
+				if (parsed != std::errc{} || end != part.data() + part.size() || !(threshold >= 1.0f && threshold <= 255.0f)) {
+					a_error = fmt::format("flicker-watch '{}': '{}' is neither a threshold of 1-255 nor 'record'", a_arg, part);
 					return false;
 				}
 			}
 			const bool nameOk = !name.empty() && std::ranges::all_of(name, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_'; });
 			if (!nameOk) {
-				a_error = fmt::format("flicker-watch '{}': expected <name>[:<threshold>], a name of letters, digits, '-' and '_'", a_arg);
+				a_error = fmt::format("flicker-watch '{}': expected <name>[:<threshold>][:record], a name of letters, digits, '-' and '_'", a_arg);
 				return false;
 			}
 			auto directory = RunDirectory();
@@ -792,20 +935,31 @@ namespace Testing
 			std::error_code error;
 			std::filesystem::create_directories(directory, error);
 			const std::uint64_t minSnapshot = Snapshot::InGameUpdate() ? Snapshot::LastGameId() + 1 : 0;
-			globals::features::screenshotFeature.RequestWatch(directory, threshold, minSnapshot);
-			logger::info("[TEST] flicker watch {} asked at game snapshot {}, threshold {:.1f}", name, Snapshot::LastGameId(), threshold);
+			globals::features::screenshotFeature.RequestWatch(directory, threshold, record, minSnapshot);
+			logger::info("[TEST] flicker watch {} asked at game snapshot {}, threshold {:.1f}{}", name, Snapshot::LastGameId(), threshold,
+				record ? ", recording every frame" : "");
 			return true;
 		}
 
 		/**
-		* @brief "burst": `<name>:<count>[:grid]`, captures of count consecutive rendered frames into <run>/bursts/<name> (ScreenshotBurst):
-		* burst.json, grid.bin and a PNG of each frame (not with `grid`). The harness scores their frame-to-frame changes.
+		* @brief "burst": `<name>:<count>[:grid][@<target>]`, captures of count consecutive rendered frames into <run>/bursts/<name>
+		* (ScreenshotBurst): burst.json, grid.bin and a PNG of each frame (not with `grid`). The harness scores their frame-to-frame
+		* changes. With a target (EngineTargetOf), each capture is that engine render target as the frame left it.
 		*/
 		bool Burst(const std::string& a_arg, std::string& a_error)
 		{
-			const auto first = a_arg.find(':');
-			const auto name = a_arg.substr(0, first);
-			std::string count = first == std::string::npos ? std::string{} : a_arg.substr(first + 1);
+			const auto at = a_arg.find('@');
+			const std::string spec = a_arg.substr(0, at);
+			std::int32_t target = -1;
+			if (at != std::string::npos && (target = EngineTargetOf(std::string_view(a_arg).substr(at + 1))) < 0) {
+				a_error = fmt::format("burst '{}': the target is an engine render target's index or a name EngineTargetOf knows", a_arg);
+				return false;
+			}
+			if (target >= 0 && !Backed(target, fmt::format("burst '{}'", a_arg), a_error))
+				return false;
+			const auto first = spec.find(':');
+			const auto name = spec.substr(0, first);
+			std::string count = first == std::string::npos ? std::string{} : spec.substr(first + 1);
 			bool png = true;
 			if (const auto second = count.find(':'); second != std::string::npos) {
 				if (count.substr(second + 1) != "grid") {
@@ -828,8 +982,9 @@ namespace Testing
 			std::filesystem::create_directories(directory, error);
 			// As a shot: inside a game update, from the next update's snapshot.
 			const std::uint64_t minSnapshot = Snapshot::InGameUpdate() ? Snapshot::LastGameId() + 1 : 0;
-			globals::features::screenshotFeature.RequestBurst(directory, frames, png, minSnapshot);
-			logger::info("[TEST] burst {} of {} frames asked at game snapshot {}: from snapshot {} on", name, frames, Snapshot::LastGameId(), minSnapshot);
+			globals::features::screenshotFeature.RequestBurst(directory, frames, png, minSnapshot, target);
+			logger::info("[TEST] burst {} of {} frames asked at game snapshot {}: from snapshot {} on{}", name, frames, Snapshot::LastGameId(), minSnapshot,
+				target >= 0 ? fmt::format(", engine target {}", target) : std::string());
 			return true;
 		}
 
@@ -1462,7 +1617,7 @@ namespace Testing
 					auto* handler = RE::TESDataHandler::GetSingleton();
 					const auto* file = handler ? handler->LookupModByName(plugin) : nullptr;
 					// A light plugin's forms are FE, its light index, then the low 12 bits of the local id.
-					const RE::FormID formId = !file ? 0 :
+					const RE::FormID formId = !file                      ? 0 :
 					                          file->compileIndex == 0xFE ? (0xFE000000u | (RE::FormID(file->smallFileCompileIndex) << 12) | (id & 0xFFFu)) :
 					                                                       ((RE::FormID(file->compileIndex) << 24) | (id & 0xFFFFFFu));
 					auto* object = formId ? RE::TESForm::LookupByID<RE::TESBoundObject>(formId) : nullptr;
@@ -1999,7 +2154,8 @@ namespace Testing
 					a_error = "not off, fsr or dlss";
 					return false;
 				}
-				Upscaling::RequestFrameGenTest(a_arg == "off" ? 0 : a_arg == "fsr" ? 1 : 2);
+				Upscaling::RequestFrameGenTest(a_arg == "off" ? 0 : a_arg == "fsr" ? 1 :
+																					 2);
 				return true;
 			});
 			// "upscale": none|taa|fsr|dlss|xess, the upscale method as the Upscaling menu sets it.
@@ -2327,6 +2483,7 @@ namespace Testing
 		Cast::OnFrame();
 		LoadScreenCycle::OnFrame();
 		TickDrag();
+		TickMouseSweep();
 		if (moving.frames) {
 			--moving.frames;
 			MovePlayer(moving.amount);

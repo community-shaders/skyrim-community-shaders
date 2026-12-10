@@ -3,10 +3,10 @@
 #include <DirectXTex.h>
 
 #include <algorithm>
-#include <cmath>
-#include <initializer_list>
 #include <chrono>
+#include <cmath>
 #include <fstream>
+#include <initializer_list>
 
 namespace ScreenshotBurst
 {
@@ -117,29 +117,40 @@ namespace ScreenshotBurst
 			return std::max(0.0f, std::min(std::abs(d1), std::abs(d2)) - unsteady);
 		}
 
-		// Per tile, the mean steady spike of its cells for the hold made of a_held (one or two grids) between a_before and a_after, with
-		// a_before2 and a_after2 the frames around them.
+		// Per tile, the larger of two steady spikes for the hold made of a_held (one or two grids) between a_before and a_after, with
+		// a_before2 and a_after2 the frames around them: the mean of its cells' spikes, and the spike of the tile's mean luma. Under a
+		// turning camera or wind every cell changes each frame and its own spike is subtracted away; a region that darkens or brightens
+		// as a whole still moves the tile's mean, which that motion leaves smooth.
 		Tiles TileSpikes(const std::uint16_t* a_before2, const std::uint16_t* a_before, std::initializer_list<const std::uint16_t*> a_held,
 			const std::uint16_t* a_after, const std::uint16_t* a_after2)
 		{
 			static_assert(kCellsX % kTileCells == 0 && kCellsY % kTileCells == 0, "every tile has kTileCells x kTileCells cells");
 			Tiles tiles{};
+			// The tiles' summed lumas in each frame: before2, before, held, after, after2.
+			std::array<Tiles, 5> means{};
 			constexpr float kLuma = 1.0f / 256.0f;
 			const float heldScale = kLuma / static_cast<float>(a_held.size());
 			for (std::uint32_t y = 0; y < kCellsY; ++y) {
 				const std::size_t row = std::size_t(y) * kCellsX;
-				float* tileRow = tiles.data() + std::size_t(y / kTileCells) * kTilesX;
+				const std::size_t tileRow = std::size_t(y / kTileCells) * kTilesX;
 				for (std::uint32_t x = 0; x < kCellsX; ++x) {
 					const std::size_t i = row + x;
+					const std::size_t t = tileRow + x / kTileCells;
 					std::uint32_t held = 0;
 					for (const auto* grid : a_held)
 						held += grid[i];
-					tileRow[x / kTileCells] += SteadySpike(a_before2[i] * kLuma, a_before[i] * kLuma, static_cast<float>(held) * heldScale, a_after[i] * kLuma,
-						a_after2[i] * kLuma);
+					const float values[5] = { a_before2[i] * kLuma, a_before[i] * kLuma, static_cast<float>(held) * heldScale, a_after[i] * kLuma,
+						a_after2[i] * kLuma };
+					tiles[t] += SteadySpike(values[0], values[1], values[2], values[3], values[4]);
+					for (std::size_t f = 0; f < 5; ++f)
+						means[f][t] += values[f];
 				}
 			}
-			for (auto& tile : tiles)
-				tile /= static_cast<float>(kTileCells * kTileCells);
+			constexpr float kCells = static_cast<float>(kTileCells * kTileCells);
+			for (std::size_t t = 0; t < tiles.size(); ++t) {
+				const float mean = SteadySpike(means[0][t] / kCells, means[1][t] / kCells, means[2][t] / kCells, means[3][t] / kCells, means[4][t] / kCells);
+				tiles[t] = std::max(tiles[t] / kCells, mean);
+			}
 			return tiles;
 		}
 
@@ -185,6 +196,41 @@ namespace ScreenshotBurst
 		}
 	}
 
+	namespace
+	{
+		// A recording watch's frame: its grid appended to record/grid.bin, its labels and drawn camera to record/frames.jsonl, where
+		// "grid" is the frame's place in grid.bin. Flushed every frame: the game exits without closing them, so a buffered tail would
+		// be lost (and frames.jsonl cut mid-line). A frame's line is written after its grid, so every line names a whole grid.
+		void Record(Burst& a_burst, const Frame& a_frame)
+		{
+			auto& watch = a_burst.watchState;
+			if (!watch.recordGrid) {
+				const auto folder = a_burst.directory / "record";
+				std::error_code error;
+				std::filesystem::create_directories(folder, error);
+				watch.recordGrid = std::make_unique<std::ofstream>(folder / "grid.bin", std::ios::binary | std::ios::trunc);
+				watch.recordFrames = std::make_unique<std::ofstream>(folder / "frames.jsonl", std::ios::trunc);
+				*watch.recordFrames << json{ { "cells", { kCellsX, kCellsY } }, { "width", a_burst.width }, { "height", a_burst.height } }.dump() << '\n';
+			}
+			watch.recordGrid->write(reinterpret_cast<const char*>(a_frame.grid.data()), static_cast<std::streamsize>(a_frame.grid.size() * sizeof(std::uint16_t)));
+			*watch.recordFrames << json{ { "grid", watch.recorded },
+				{ "index", a_frame.index },
+				{ "present", a_frame.frame.present },
+				{ "render_frame", a_frame.frame.renderFrame },
+				{ "snapshot", a_frame.frame.snapshot },
+				{ "renders_of_snapshot", a_frame.frame.rendersOfSnapshot },
+				{ "repeat", a_frame.frame.repeat },
+				{ "t_ms", a_frame.timeMs },
+				{ "source_changes", a_frame.sourceChanges },
+				{ "camera", a_frame.camera } }
+									   .dump()
+			                    << '\n';
+			++watch.recorded;
+			watch.recordGrid->flush();
+			watch.recordFrames->flush();
+		}
+	}
+
 	std::optional<WatchEvent> Observe(Burst& a_burst, WatchFrame&& a_frame)
 	{
 		auto& watch = a_burst.watchState;
@@ -194,6 +240,8 @@ namespace ScreenshotBurst
 			window.clear();
 			watch.lastOne.reset();
 		}
+		if (watch.record)
+			Record(a_burst, a_frame.frame);
 		window.push_back(std::move(a_frame));
 		if (window.size() > kWatchWindow)
 			window.pop_front();
@@ -235,7 +283,8 @@ namespace ScreenshotBurst
 		watch.lastOne = one;
 
 		const auto& newest = window.back().frame;
-		if (watch.scored % 3600 == 0) {
+		// Every 600 frames (ten seconds at 60), so the spikes left out for the camera show up in a short run.
+		if (watch.scored % 600 == 0) {
 			logger::info("[TEST] flicker watch {}: {} frames scored, {} events ({} with PNGs), worst spike {:.1f} (event {}), {} spikes while the camera moved back and {} while it moved fast, {} captures skipped, {} source changes",
 				a_burst.directory.filename().string(), watch.scored, watch.events, watch.saved, watch.worst, watch.worstEvent, watch.cameraEvents,
 				watch.movingEvents, a_burst.skippedTotal, newest.sourceChanges);

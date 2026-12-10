@@ -59,9 +59,9 @@ AWAITS = ("adopted",)
 # A call step's arg: <owner>.<name> or <owner>.<name>=<arg>.
 CALL_ARG = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(=.*)?", re.DOTALL)
 # A burst step's arg: <name>:<count>[:grid].
-BURST_ARG = re.compile(r"[A-Za-z0-9_-]+:[0-9]+(:grid)?")
+BURST_ARG = re.compile(r"[A-Za-z0-9_-]+:[0-9]+(:grid)?(@[A-Za-z0-9_]+)?")
 # A flicker-watch step's arg: <name>[:<threshold>].
-WATCH_ARG = re.compile(r"[A-Za-z0-9_-]+(:[0-9]+(\.[0-9]+)?)?")
+WATCH_ARG = re.compile(r"[A-Za-z0-9_-]+(?::(?P<threshold>[0-9]+(?:\.[0-9]+)?))?(?::record)?")
 GRAPH_FRAMES_FIELDS = ("min",)
 # Tables taken as they are. saved_settings goes into the saved settings file for one run, prefs_ini into the profile's
 # SkyrimPrefs.ini (harness part, not the contract).
@@ -266,11 +266,13 @@ def check_steps(steps):
             raise ConfigError(f"step {i + 1}: await takes {', '.join(AWAITS)}, not {awaited!r}")
         if step["do"] == "call" and not CALL_ARG.fullmatch(step.get("arg", "")):
             raise ConfigError(f"step {i + 1}: call takes <owner>.<name> or <owner>.<name>=<arg>, not {step.get('arg', '')!r}")
-        if step["do"] == "burst" and not (BURST_ARG.fullmatch(step.get("arg", "")) and 3 <= int(step["arg"].split(":")[1]) <= 600):
-            raise ConfigError(f"step {i + 1}: burst takes <name>:<count>[:grid] with a count of 3-600, not {step.get('arg', '')!r}")
-        if step["do"] == "flicker-watch" and not (WATCH_ARG.fullmatch(step.get("arg", ""))
-                                                  and 1 <= float((step["arg"].split(":") + ["20"])[1]) <= 255):
-            raise ConfigError(f"step {i + 1}: flicker-watch takes <name>[:<threshold>] with a threshold of 1-255, not {step.get('arg', '')!r}")
+        if step["do"] == "burst" and not (BURST_ARG.fullmatch(step.get("arg", "")) and 3 <= int(step["arg"].split("@")[0].split(":")[1]) <= 600):
+            raise ConfigError(f"step {i + 1}: burst takes <name>:<count>[:grid][@<target>] with a count of 3-600, not {step.get('arg', '')!r}")
+        if step["do"] == "burst" and any(earlier.get("do") == "flicker-watch" for earlier in steps[:i]):
+            raise ConfigError(f"step {i + 1}: a burst cannot follow a flicker-watch, which holds the Presents until the game exits")
+        watch = WATCH_ARG.fullmatch(step.get("arg", "")) if step["do"] == "flicker-watch" else None
+        if step["do"] == "flicker-watch" and not (watch and 1 <= float(watch["threshold"] or 20) <= 255):
+            raise ConfigError(f"step {i + 1}: flicker-watch takes <name>[:<threshold>][:record] with a threshold of 1-255, not {step.get('arg', '')!r}")
         normal = {"at": at, "frames": step.get("frames", 0), "do": step["do"], "arg": step.get("arg", "")}
         for optional in ("wait", "wait_s", "await"):
             if optional in step:

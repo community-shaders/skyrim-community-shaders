@@ -74,13 +74,15 @@ struct ScreenshotFeature : public Feature
 	 * frame renders a_minSnapshot or newer, into a_directory. It waits behind earlier requests and counts as one in
 	 * ScriptedCapturesPending until its files are written.
 	 */
-	void RequestBurst(std::filesystem::path a_directory, std::uint32_t a_count, bool a_png, std::uint64_t a_minSnapshot);  // not in Release builds
+	void RequestBurst(std::filesystem::path a_directory, std::uint32_t a_count, bool a_png, std::uint64_t a_minSnapshot, std::int32_t a_engineTarget = -1);  // not in Release builds
 	/**
 	 * @brief Any thread: a flicker watch (ScreenshotBurst's Watch) into a_directory: every rendered frame from the first Present whose
-	 * frame renders a_minSnapshot or newer until the game exits, scored as it arrives; a spike over a_threshold is an event. It takes
-	 * the Presents for good, so later scripted captures never run, and it does not count in ScriptedCapturesPending.
+	 * frame renders a_minSnapshot or newer until the game exits, scored as it arrives; a spike over a_threshold is an event. With
+	 * a_record, every frame's grid and drawn camera are also kept (Watch::record). It takes
+	 * the Presents for good: a later single capture takes its Present from the watch (which skips that one), a later burst is dropped,
+	 * and the watch does not count in ScriptedCapturesPending.
 	 */
-	void RequestWatch(std::filesystem::path a_directory, float a_threshold, std::uint64_t a_minSnapshot);  // not in Release builds
+	void RequestWatch(std::filesystem::path a_directory, float a_threshold, bool a_record, std::uint64_t a_minSnapshot);  // not in Release builds
 	/** @brief Any thread: whether a RequestCapture capture is still to be saved (requested, read back or being encoded). */
 	bool ScriptedCapturesPending() const { return scriptedInFlight.load(std::memory_order_acquire) != 0; }
 	bool applyCropToScreenshot = true;

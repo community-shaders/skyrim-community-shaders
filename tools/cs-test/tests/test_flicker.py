@@ -133,6 +133,13 @@ def test_config_checks_flicker_watch_steps():
         resolve("base", ['steps=[{at="world-ready", do="flicker-watch", arg="watch:0"}]'])
     with pytest.raises(ConfigError, match="flicker-watch takes"):
         resolve("base", ['steps=[{at="world-ready", do="flicker-watch", arg="a b"}]'])
+    with pytest.raises(ConfigError, match="flicker-watch takes"):
+        resolve("base", ['steps=[{at="world-ready", do="flicker-watch", arg="watch:grid"}]'])
+    contract, _ = resolve("base", ['steps=[{at="world-ready", do="flicker-watch", arg="watch:6:record"}]'])
+    assert contract["steps"][-1]["arg"] == "watch:6:record"
+    resolve("base", ['steps=[{at="world-ready", do="flicker-watch", arg="watch:record"}]'])
+    with pytest.raises(ConfigError, match="cannot follow a flicker-watch"):
+        resolve("base", ['steps=[{at="world-ready", do="flicker-watch", arg="watch"}, {at="previous", frames=10, do="burst", arg="b:30"}]'])
     contract, harness = resolve("guest+flicker-watch")
     assert contract["steps"][-1] == {"at": "world-ready", "frames": 30, "do": "flicker-watch", "arg": "watch:20"} and harness["interactive"]
 

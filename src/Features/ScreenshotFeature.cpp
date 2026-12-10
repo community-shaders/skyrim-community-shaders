@@ -19,7 +19,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
-#include "Utils/Switches.h"
+#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
@@ -27,6 +27,7 @@
 #include "Utils/D3D.h"
 #include "Utils/FileSystem.h"
 #include "Utils/GameThread.h"
+#include "Utils/Switches.h"
 
 #define I18N_KEY_PREFIX "feature.screenshot."
 
@@ -306,8 +307,11 @@ namespace
 			return src;
 		}
 
-		// A request for an engine render target (RequestCapture's a_engineTarget) comes before every source of the frame.
-		if (a_engineTarget >= 0 && a_engineTarget < RE::RENDER_TARGETS::kTOTAL) {
+		// A request for an engine render target (RequestCapture's a_engineTarget) comes before every source of the frame. A target with
+		// no memory in the render graph's modes (EngineTargetSet) is never imported: its use is fatal there, so the frame's source is
+		// shot instead.
+		if (a_engineTarget >= 0 && a_engineTarget < RE::RENDER_TARGETS::kTOTAL &&
+			!RenderGraph::Engine::Targets::Unbacked(RenderGraph::Engine::Targets::Colour(static_cast<std::uint32_t>(a_engineTarget)))) {
 			auto& target = renderer->GetRuntimeData().renderTargets[a_engineTarget];
 			if (auto* texture = ResolveSlotTexture(target, holder)) {
 				src.texture = texture;
@@ -318,6 +322,12 @@ namespace
 				src.importName = "screenshot.target";
 				return src;
 			}
+			// No texture behind it this frame (not created, or a slot the graph does not resolve): the request's capture takes the
+			// frame's source instead, which its description names.
+			static std::atomic_flag logged;
+			if (!logged.test_and_set())
+				logger::warn("[Screenshot] engine target {} has no texture to read; the capture takes the frame's source instead (logged once)", a_engineTarget);
+			src.description = "the frame's source: the requested engine target has no texture";
 		}
 
 		if (IsFlatHdrScreenshotCapture()) {
@@ -413,7 +423,8 @@ namespace
 		src.texture = ResolveSlotTexture(slot, holder);
 		src.srv = slot.SRV;
 		src.needsPreviewCache = true;
-		src.description = "kFRAMEBUFFER";
+		if (a_engineTarget < 0)
+			src.description = "kFRAMEBUFFER";
 		src.engineTarget = static_cast<std::int32_t>(RE::RENDER_TARGETS::kFRAMEBUFFER);
 		src.importName = "screenshot.framebuffer";
 		return src;
@@ -976,8 +987,21 @@ void ScreenshotFeature::ProcessCaptureRequest()
 			activeBurst = std::move(requestedPaths.front().burst);
 			requestedPaths.pop();
 		}
-		// A request waits for a frame that renders the snapshot it names.
-		if (!activeBurst && !requestedPaths.empty() && Snapshot::CurrentId() >= requestedPaths.front().minSnapshot) {
+#if !defined(CS_RELEASE_PROFILE)
+		// A watch never ends, so a burst behind it would wait (and hold the steps that wait for it) until the game exits: it is dropped.
+		const bool watching = activeBurst && activeBurst->watch;
+		while (watching && !requestedPaths.empty() && requestedPaths.front().burst) {
+			logger::error("[TEST] burst {}: dropped, a flicker watch holds the Presents for good", requestedPaths.front().burst->directory.filename().string());
+			requestedPaths.pop();
+			scriptedInFlight.fetch_sub(1, std::memory_order_acq_rel);
+		}
+#else
+		constexpr bool watching = false;
+#endif
+		// A request waits for a frame that renders the snapshot it names. Under a watch it takes its Present from the watch (a shot step,
+		// the sun trace's mask shots), which skips that one.
+		if ((!activeBurst || watching) && !requestedPaths.empty() && !requestedPaths.front().burst &&
+			Snapshot::CurrentId() >= requestedPaths.front().minSnapshot) {
 			captureOutputPath = std::move(requestedPaths.front().path);
 			captureEngineTarget = requestedPaths.front().engineTarget;
 			requestedPaths.pop();
@@ -1185,7 +1209,7 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 
 	CaptureStateGuard guard(context);
 	winrt::com_ptr<ID3D11Texture2D> sourceTextureKeepAlive;
-	const auto src = SelectCaptureSource(sourceTextureKeepAlive, /*forCapture=*/true, captureEngineTarget);
+	const auto src = SelectCaptureSource(sourceTextureKeepAlive, /*forCapture=*/true, a_burst ? a_burst->engineTarget : captureEngineTarget);
 	logger::debug("Capturing from {}", src.description);
 
 	const auto* cleanDesc = src.graphCleanScene ? ORGScreenshot::Get().CleanSceneDesc() : nullptr;
@@ -1354,10 +1378,11 @@ void ScreenshotFeature::RequestCapture(std::filesystem::path a_outputPath, std::
 }
 
 #if !defined(CS_RELEASE_PROFILE)
-void ScreenshotFeature::RequestBurst(std::filesystem::path a_directory, std::uint32_t a_count, bool a_png, std::uint64_t a_minSnapshot)
+void ScreenshotFeature::RequestBurst(std::filesystem::path a_directory, std::uint32_t a_count, bool a_png, std::uint64_t a_minSnapshot, std::int32_t a_engineTarget)
 {
 	auto burst = std::make_shared<ScreenshotBurst::Burst>();
 	burst->directory = std::move(a_directory);
+	burst->engineTarget = a_engineTarget;
 	burst->count = a_count;
 	burst->png = a_png;
 	burst->minSnapshot = a_minSnapshot;
@@ -1366,7 +1391,7 @@ void ScreenshotFeature::RequestBurst(std::filesystem::path a_directory, std::uin
 	scriptedInFlight.fetch_add(1, std::memory_order_acq_rel);
 }
 
-void ScreenshotFeature::RequestWatch(std::filesystem::path a_directory, float a_threshold, std::uint64_t a_minSnapshot)
+void ScreenshotFeature::RequestWatch(std::filesystem::path a_directory, float a_threshold, bool a_record, std::uint64_t a_minSnapshot)
 {
 	auto burst = std::make_shared<ScreenshotBurst::Burst>();
 	burst->directory = std::move(a_directory);
@@ -1374,6 +1399,7 @@ void ScreenshotFeature::RequestWatch(std::filesystem::path a_directory, float a_
 	burst->watch = true;
 	burst->minSnapshot = a_minSnapshot;
 	burst->watchState.threshold = a_threshold;
+	burst->watchState.record = a_record;
 	std::lock_guard lock(requestedPathsMutex);
 	requestedPaths.push({ .path = burst->directory, .minSnapshot = a_minSnapshot, .burst = std::move(burst) });
 }
@@ -1410,7 +1436,7 @@ void ScreenshotFeature::StepBurst()
 		if (Snapshot::CurrentId() < burst.minSnapshot)
 			return;
 		winrt::com_ptr<ID3D11Texture2D> holder;
-		const auto src = SelectCaptureSource(holder, /*forCapture=*/true);
+		const auto src = SelectCaptureSource(holder, /*forCapture=*/true, burst.engineTarget);
 		// The render graph's ring must be built before the first capture, or the first frames would be skipped.
 		if (ORGScreenshot::Get().IsActive()) {
 			ORGScreenshot::Get().SetRing(ScreenshotBurst::kRing);
@@ -1441,6 +1467,13 @@ void ScreenshotFeature::StepBurst()
 	}
 	++burst.attempts;
 	std::string why;
+	if (burst.watch && captureRequested.load()) {
+		// A single capture takes this Present (ProcessCaptureRequest).
+		++burst.skippedTotal;
+		if (burst.skipped.size() < 1000)
+			burst.skipped.push_back({ present, "a shot took this Present" });
+		return;
+	}
 	if (CaptureInto(activeBurst, &why)) {
 		++burst.asked;
 	} else {

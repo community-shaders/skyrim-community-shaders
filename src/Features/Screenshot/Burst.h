@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -26,10 +27,13 @@ namespace DirectX
 * A watch (cs-test's `flicker-watch` step) is a burst with no end, for interactive runs: it reads back every rendered frame until
 * the game exits and scores each one on the worker as it arrives, against the frames just before it. A cell spikes when it was
 * steady, moves away for one or two frames and comes back: flicker.py's spike, less how much the cell moved in the frame before and
-* the frame after the hold, so continuous motion (foliage in the wind, a turning camera) scores nothing. A tile's spike is its cells'
-* mean. A frame whose
-* worst tile spikes over the threshold is an event: a log line, a line in events.jsonl and PNGs of the frames around it in
-* e<number>/. Nothing else is kept, so a watch runs for as long as the game does.
+* the frame after the hold, so continuous motion (foliage in the wind, a turning camera) scores nothing. A tile's spike is the larger
+* of its cells' mean spike and the same spike of the tile's mean luma: under motion every cell changes each frame and its own spike
+* is subtracted away, while a region that darkens or brightens as a whole still moves the tile's mean, which motion leaves smooth.
+* A frame whose worst tile spikes over the threshold is an event: a log line, a line in events.jsonl and PNGs of the frames around
+* it in e<number>/. Unless the watch records (Watch::record), nothing else is kept, so a watch runs for as long as the game does.
+* A recording watch also appends every scored frame's grid to record/grid.bin and its labels and drawn camera to
+* record/frames.jsonl, so a run can be scored again offline with another measure.
 */
 namespace ScreenshotBurst
 {
@@ -69,20 +73,23 @@ namespace ScreenshotBurst
 	{
 		std::uint64_t number = 0;
 		float spike = 0.0f;
-		std::uint32_t hold = 1;            // frames the change held before it came back
-		std::uint32_t tile = 0;            // the worst tile, row-major in kTilesX
-		std::uint32_t tilesOver = 0;       // tiles over the threshold
-		std::uint32_t tilesHalf = 0;       // tiles over half the threshold
-		std::vector<std::size_t> window;   // the window's frames involved, oldest first (indices into the window)
-		bool consecutive = true;           // the involved frames are consecutive Presents
-		float cameraMotion = 0.0f;         // the camera's largest move between two of the involved frames (CameraDistance)
-		bool save = true;                  // its PNGs are written (not when the watch already saved its limit or one just now)
+		std::uint32_t hold = 1;           // frames the change held before it came back
+		std::uint32_t tile = 0;           // the worst tile, row-major in kTilesX
+		std::uint32_t tilesOver = 0;      // tiles over the threshold
+		std::uint32_t tilesHalf = 0;      // tiles over half the threshold
+		std::vector<std::size_t> window;  // the window's frames involved, oldest first (indices into the window)
+		bool consecutive = true;          // the involved frames are consecutive Presents
+		float cameraMotion = 0.0f;        // the camera's largest move between two of the involved frames (CameraDistance)
+		bool save = true;                 // its PNGs are written (not when the watch already saved its limit or one just now)
 	};
 
 	/** @brief A watch's state, on the worker. */
 	struct Watch
 	{
 		float threshold = 20.0f;
+		bool record = false;  // every frame's grid and labels go to record/ (about 64 KB a frame)
+		std::unique_ptr<std::ofstream> recordGrid, recordFrames;
+		std::uint64_t recorded = 0;
 		std::uint32_t maxSaved = 300;    // events with PNGs; later events are logged and listed only
 		std::uint32_t quietFrames = 30;  // frames after a saved event before the next one is saved
 		std::deque<WatchFrame> window;
@@ -112,7 +119,8 @@ namespace ScreenshotBurst
 		std::uint32_t count = 0;
 		bool png = true;
 		std::uint64_t minSnapshot = 0;
-		bool watch = false;  // no count: captures until the game exits, scored as they arrive (Watch)
+		bool watch = false;              // no count: captures until the game exits, scored as they arrive (Watch)
+		std::int32_t engineTarget = -1;  // an engine render target to capture instead of the frame (RE::RENDER_TARGETS), -1 for the frame
 
 		// Render thread.
 		bool started = false;

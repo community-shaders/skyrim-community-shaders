@@ -324,7 +324,7 @@ slow for that, and shots are about a dozen frames apart because each waits for i
 at = "previous"
 frames = 300
 do = "burst"
-arg = "river:60"        # <name>:<count>[:grid], a count of 3-600; grid: no PNGs
+arg = "river:60"        # <name>:<count>[:grid][@<target>], a count of 3-600; grid: no PNGs
 
 [expect.flicker]
 max_spike = 20          # the worst tile spike, 8-bit luma
@@ -334,6 +334,13 @@ min_frames = 50         # optional: frames with a grid
 [expect.flicker.bursts.river]
 max_spike = 35          # optional: one burst's own limits, over the shared ones (real motion, documented in the config)
 ```
+
+- `@<target>` (bursts and `shot` steps) captures an engine render target as the frame left it instead of the frame: an index into
+  `RE::RENDER_TARGETS`, or framebuffer, main, normal, motion, shadowmask, sao, indirect, vl or ssr. In the deferred path the
+  G-buffer is indirect (68, albedo), 69 (specular), 70 (reflectance), 71 (normal and roughness), 72 and 73 (masks), drawn at the
+  render resolution in the target's top left. A target with no memory in the graph modes (`EngineTargetSet`'s unbacked set: sao
+  in native, whose image-space port draws into its own textures) fails the step with the reason, since capturing it would be fatal.
+  A target with no texture that frame (vl in native) is not captured: the frame is, and `burst.json`'s `source` says so.
 
 - `max_unsettled` (a share, 0-1, usually per burst): from frame 1 on, the share of 40x40-pixel tiles whose mean luma is more than
   20 off the burst's last frame may not pass it. For bursts of a still scene taken as a menu closes: a wrong state that holds
@@ -380,12 +387,13 @@ keeps back are never on screen and are not taken. Plain D3D11 has no `held-frame
 
 ### Flicker watch
 
-A `flicker-watch` step (`arg = "<name>[:<threshold>]"`, threshold 1-255, default 20) is a burst with no end, for interactive runs.
+A `flicker-watch` step (`arg = "<name>[:<threshold>][:record]"`, threshold 1-255, default 20) is a burst with no end, for interactive runs.
 From the next Present on it reads back every rendered frame until the game exits and scores each one on the screenshot worker as it
 arrives, against the frames just before it. A cell spikes when it was steady, moves away for one or two frames and comes back: the
 burst spike above, less the largest of how much the cell moved across the hold and in the frame before and after it, so continuous
-motion (foliage in the wind, a turning camera) scores nothing. A tile's spike is its cells' mean. A frame whose worst tile spikes over
-the threshold is an **event**:
+motion (foliage in the wind, a turning camera) scores nothing. A tile's spike is the larger of its cells' mean and the same spike of the
+tile's mean luma: under motion every cell changes each frame and its own spike is subtracted away, while a region that darkens as a
+whole still moves the tile's mean. A frame whose worst tile spikes over the threshold is an **event**:
 
 - a `[TEST] flicker watch <name>: event N: spike S held H frames at x .. y .., T tiles over ..` line in the log;
 - a line in `<run>/bursts/<name>/events.jsonl` (the spike, hold, worst tile, tiles over the threshold and over half of it, and the
@@ -395,11 +403,26 @@ the threshold is an **event**:
 
 Each capture records the drawn camera (eye and view rows). A spike over frames where the camera itself moved away and came back (a
 camera shake, a look back and forth), or moved more than 2 game units or about 20 pixels of turn in a frame, is no event: luma alone
-cannot tell it from flicker, so it is only counted. Stand still or move slowly where the flicker shows. Every 3600 frames
-the log gets a running count, with those camera spikes. Nothing else is kept, so a watch runs for as long as the game does. A change of capture
-source (the HUD, a menu's frame) starts the window again instead of scoring. The watch takes the Presents for good, so later shots and
-bursts never run. The run's summary lists each watch's worst events (`flicker.watch_lines`), `result.json` has them under
+cannot tell it from flicker, so it is only counted. Stand still or move slowly where the flicker shows. Every 600 frames
+the log gets a running count, with those camera spikes. Without `record`, nothing else is kept, so a watch runs for as long as the game does. A change of capture
+source (the HUD, a menu's frame) starts the window again instead of scoring. The watch takes the Presents for good: a later shot (a
+`shot` step, the sun trace's mask shots) takes its Present from it, which the watch skips and lists, and a later `burst` step is a
+config error (the game drops one asked for anyway, with an error). The run's summary lists each watch's worst events (`flicker.watch_lines`), `result.json` has them under
 `flicker_watch`, and `python tools/cs-test/cstest/flicker.py <run>` prints them again.
+
+**Flicker under a moving camera.** The watch's spike needs a steady view: in third person the eye orbits the player and moves
+every frame, a flicker can hold three Presents (a snapshot, its repeat and the next), and a turn of a degree or more a frame makes
+every textured tile spike. For a defect seen while turning, script a camera path that comes back to the same views, a
+`do = "mouse"` step with `arg = "sweep:<counts>:<frames>:<passes>"`: from the current heading it turns half a pass
+one way, then `<passes>` passes of `<frames>` game frames back and forth, then half a pass back to where it began, `<counts>` mouse
+counts each frame (35 is about 1.6 degrees at the default sensitivity). It runs on the game frames by itself, so a step that waits
+(a burst writing its files) never stretches it; `mouse rate:` does not stop until a later step stops it. Native modes send the counts
+through the input thread, as a mouse would; guest and D3D11 add them to `look`'s one-poll step, and turn about as far. Add `:record`
+to the watch: every scored frame's grid goes to `<run>/bursts/<name>/record/grid.bin` and its labels and drawn camera to
+`record/frames.jsonl` (about 64 KB a frame), both flushed every frame, since the game exits without closing them.
+`python tools/cs-test/cstest/revisit.py <run>` then compares each frame with the other frames drawn from the same camera (eye and
+view rows within 0.003) and lists the frames where 40 or more tiles are more than 10 off their view's median, with the region, its
+luma ratio and the Presents. It exits 1 when it finds any.
 
 `run.interactive = true` is for runs a person plays: once the world is ready, `run.timeout_s` and `run.stall_s` no longer end the run,
 and the game closing ends it as passed.
