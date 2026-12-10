@@ -20,6 +20,9 @@ class Texture2D;
 
 struct ScreenshotFeature : public Feature
 {
+	/** @brief An engine target value past RE::RENDER_TARGETS: kCubeFaceTarget + f is face f (0-5) of the water reflection cube. */
+	static constexpr std::int32_t kCubeFaceTarget = 1000;
+
 	/** @brief The screenshot lane is never destroyed: nothing is waited for here. */
 	virtual ~ScreenshotFeature();
 	virtual std::string GetName() override { return "Screenshot"; }
@@ -66,7 +69,8 @@ struct ScreenshotFeature : public Feature
 	 * Present) saved to a_outputPath (its extension replaced by the format's), for scripted runs that must tie a capture to a frame
 	 * (DCLF's test harness, dclf:shot=, cs-test's shots). Later requests wait behind it. With a_engineTarget (an
 	 * RE::RENDER_TARGETS index) the shot copies that engine render target as it is at the capture point, not the frame; in a graph
-	 * mode a change of source waits for the copy's registration, so the shot is of a later Present.
+	 * mode a change of source waits for the copy's registration, so the shot is of a later Present. kCubeFaceTarget + f copies face f
+	 * of the water reflection cube instead.
 	 */
 	void RequestCapture(std::filesystem::path a_outputPath, std::uint64_t a_minSnapshot = 0, std::int32_t a_engineTarget = -1);
 	/**
@@ -131,6 +135,8 @@ private:
 		std::shared_ptr<ScreenshotBurst::Burst> burst;
 		ScreenshotBurst::Frame burstFrame;
 		bool burstEnd = false;
+		// A face of the water reflection cube (kCubeFaceTarget): the lane logs its mean colour, which the PNG clips.
+		std::int32_t cubeFace = -1;
 	};
 
 	// The encodes and saves, one at a time in capture order, as background tasks. Made at the first capture and never destroyed:

@@ -31,6 +31,7 @@
 
 #define I18N_KEY_PREFIX "feature.screenshot."
 
+#include <DirectXPackedVector.h>
 #include <DirectXTex.h>
 #pragma warning(push)
 #pragma warning(disable: 4244)  // double->float conversion in third-party header
@@ -60,6 +61,8 @@ namespace
 		const char* importName = nullptr;
 		// The render graph's clean scene (ORGScreenshot::SnapshotCleanScene); texture is null.
 		bool graphCleanScene = false;
+		// A face of the water reflection cube (ScreenshotFeature::kCubeFaceTarget), or -1. texture is the cube.
+		std::int32_t cubeFace = -1;
 	};
 
 	struct CaptureStateGuard
@@ -307,6 +310,21 @@ namespace
 			return src;
 		}
 
+		// A face of the water reflection cube: the cube texture, copied from the face's array slice.
+		if (a_engineTarget >= ScreenshotFeature::kCubeFaceTarget && a_engineTarget < ScreenshotFeature::kCubeFaceTarget + 6) {
+			auto& cube = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
+			if (cube.texture) {
+				src.texture = cube.texture;
+				src.srv = cube.SRV;
+				src.needsPreviewCache = true;
+				src.description = "a face of the water reflection cube (the request's)";
+				src.importName = "screenshot.cube";
+				src.cubeFace = a_engineTarget - ScreenshotFeature::kCubeFaceTarget;
+				return src;
+			}
+			src.description = "the frame's source: the reflection cube has no texture";
+			return src;
+		}
 		// A request for an engine render target (RequestCapture's a_engineTarget) comes before every source of the frame. A target with
 		// no memory in the render graph's modes (EngineTargetSet) is never imported: its use is fatal there, so the frame's source is
 		// shot instead.
@@ -436,7 +454,8 @@ namespace
 			.srv = a_source.srv,
 			.engineTarget = a_source.engineTarget,
 			.importName = a_source.importName,
-			.cleanScene = a_source.graphCleanScene };
+			.cleanScene = a_source.graphCleanScene,
+			.cubeFace = a_source.cubeFace };
 	}
 
 	// True when our hotkey is the single PrintScreen key vanilla binds. Anything
@@ -1143,6 +1162,28 @@ void ScreenshotFeature::ProcessScreenshot(PendingScreenshot& a_screenshot)
 			logger::info("Screenshot: Physical Sky raw {}x{} RGBA16F: {}", raw->width, raw->height, text);
 		}
 	}
+	// A reflection cube face's mean and peak colour, since its PNG clips the half floats.
+	if (screenshot.cubeFace >= 0) {
+		if (const auto* raw = screenshot.image.GetImage(0, 0, 0); raw && raw->format == DXGI_FORMAT_R16G16B16A16_FLOAT && raw->width && raw->height) {
+			std::array<double, 3> sum{};
+			std::array<float, 3> peak{};
+			for (size_t y = 0; y < raw->height; ++y) {
+				const auto* row = reinterpret_cast<const DirectX::PackedVector::HALF*>(raw->pixels + y * raw->rowPitch);
+				for (size_t x = 0; x < raw->width; ++x)
+					for (size_t c = 0; c < 3; ++c) {
+						const float value = DirectX::PackedVector::XMConvertHalfToFloat(row[x * 4 + c]);
+						sum[c] += value;
+						peak[c] = (std::max)(peak[c], value);
+					}
+			}
+			const double texels = double(raw->width) * raw->height;
+			logger::info("[TEST] cube face {} ({}): mean {:.4f} {:.4f} {:.4f}, peak {:.3f} {:.3f} {:.3f}", screenshot.cubeFace, screenshot.outputPath.filename().string(),
+				sum[0] / texels, sum[1] / texels, sum[2] / texels, peak[0], peak[1], peak[2]);
+		} else {
+			logger::info("[TEST] cube face {} ({}): format {} has no mean here", screenshot.cubeFace, screenshot.outputPath.filename().string(),
+				raw ? static_cast<int>(raw->format) : -1);
+		}
+	}
 	Util::FileHelpers::EnsureDirectoryExists(screenshot.outputPath.parent_path());
 
 	const bool saveOk = SaveScreenshotToDisk(
@@ -1274,6 +1315,7 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 	screenshot.outputPath = outputPath;
 	screenshot.copyToClipboard = copyToClipboard && captureOutputPath.empty() && !a_burst;
 	screenshot.notify = captureOutputPath.empty() && !a_burst;
+	screenshot.cubeFace = src.cubeFace;
 	if (a_burst) {
 		const auto& render = Snapshot::Render();
 		screenshot.burst = a_burst;
@@ -1363,7 +1405,9 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 	sourceRegion.bottom = copyY + copyH;
 	sourceRegion.back = 1;
 
-	context->CopySubresourceRegion(stagingTexture.get(), 0, 0, 0, 0, sourceTexture, 0, &sourceRegion);
+	// A cube face is its array slice's top mip.
+	const UINT sourceSubresource = src.cubeFace >= 0 ? D3D11CalcSubresource(0, static_cast<UINT>(src.cubeFace), srcDesc.MipLevels) : 0;
+	context->CopySubresourceRegion(stagingTexture.get(), 0, 0, 0, 0, sourceTexture, sourceSubresource, &sourceRegion);
 
 	screenshot.stagingTexture = std::move(stagingTexture);
 	pendingReadbacks.push_back(std::move(screenshot));

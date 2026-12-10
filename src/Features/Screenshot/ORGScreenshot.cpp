@@ -87,6 +87,7 @@ namespace
 		ORGScreenshot::OnPixels onPixels;
 		std::size_t buffer = kNoBuffer;
 		std::uint32_t width = 0, height = 0, rowPitch = 0;
+		std::uint32_t arraySlice = 0;  // the source's array slice: a cube face's
 		ORGScreenshot::Frame frame;  // the render frame whose run copied it, set by the commit
 		bool taken = false;          // a run committed it, so the copy is in that run's recording
 		std::uint64_t takenAt = 0;
@@ -195,7 +196,7 @@ namespace
 			copy.texture = a_recording.Resolve(a_bindings.source).GetHandle();
 			copy.buffer = a_frame.shared->buffers[request->buffer]->GetAPIResource().GetHandle();
 			copy.mip = 0;
-			copy.arraySlice = 0;
+			copy.arraySlice = request->arraySlice;
 			copy.footprint = { 0, request->rowPitch, request->width, request->height, 1 };
 			a_recording.Commands().CopyTextureToBuffer(copy);
 		}
@@ -233,6 +234,10 @@ namespace
 			if (renderer && renderer->GetRuntimeData().renderTargets[static_cast<std::size_t>(a_source.engineTarget)].texture == a_source.texture)
 				return FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(a_source.engineTarget)));
 		}
+		// The water reflection cube is a declared engine target in the graph modes, which its faces' passes write.
+		if (a_source.cubeFace >= 0 && !a_source.cleanScene && RenderGraph::Engine::Targets::SetDeclared())
+			if (auto cube = FrameAnchors::EngineTexture(FrameAnchors::Cubemap(RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS)))
+				return cube;
 		// HDR Display's ORG passes write these, so use their import to order the copy after those writes.
 		if (auto hdr = ORGHDRDisplay::Get().ImportOf(a_source.texture))
 			return hdr;
@@ -494,6 +499,7 @@ bool ORGScreenshot::Capture(const Source& a_source, OnPixels a_onPixels, bool a_
 	request->width = shared.width;
 	request->height = shared.height;
 	request->rowPitch = shared.rowPitch;
+	request->arraySlice = a_source.cubeFace >= 0 ? static_cast<std::uint32_t>(a_source.cubeFace) : 0u;
 	shared.armed = request;
 	state.outstanding.push_back(request);
 	// Otherwise taken at a later capture point.

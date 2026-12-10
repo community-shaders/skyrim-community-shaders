@@ -946,10 +946,13 @@ namespace Testing
 
 		/**
 		 * @brief An engine render target by RE::RENDER_TARGETS index, or one of a few names: framebuffer, main, normal, motion,
-		 * shadowmask, sao, indirect, vl (the half-resolution volumetric lighting), ssr. -1 when it is neither.
+		 * shadowmask, sao, indirect, vl (the half-resolution volumetric lighting), ssr, or cube0 to cube5 (a face of the water reflection
+		 * cube: ScreenshotFeature::kCubeFaceTarget + the face). -1 when it is neither.
 		 */
 		std::int32_t EngineTargetOf(std::string_view a_text)
 		{
+			if (a_text.size() == 5 && a_text.starts_with("cube") && a_text[4] >= '0' && a_text[4] <= '5')
+				return ScreenshotFeature::kCubeFaceTarget + (a_text[4] - '0');
 			using T = RE::RENDER_TARGETS::RENDER_TARGET;
 			static constexpr std::pair<std::string_view, T> kNames[] = { { "framebuffer", T::kFRAMEBUFFER }, { "main", T::kMAIN },
 				{ "normal", T::kNORMAL_TAAMASK_SSRMASK }, { "motion", T::kMOTION_VECTOR }, { "shadowmask", T::kSHADOW_MASK }, { "sao", T::kSAO },
@@ -970,6 +973,8 @@ namespace Testing
 		 */
 		bool Backed(std::int32_t a_target, std::string_view a_command, std::string& a_error)
 		{
+			if (a_target >= ScreenshotFeature::kCubeFaceTarget)
+				return true;
 			const auto ref = RenderGraph::Engine::Targets::Colour(static_cast<std::uint32_t>(a_target));
 			if (!RenderGraph::Engine::Targets::Unbacked(ref))
 				return true;
@@ -990,7 +995,7 @@ namespace Testing
 			if (at != std::string::npos) {
 				target = EngineTargetOf(std::string_view(a_arg).substr(at + 1));
 				if (target < 0) {
-					a_error = fmt::format("shot '{}': the target is an engine render target's index or framebuffer, main, normal, motion, shadowmask, sao, indirect, vl or ssr",
+					a_error = fmt::format("shot '{}': the target is an engine render target's index or framebuffer, main, normal, motion, shadowmask, sao, indirect, vl, ssr or cube0-cube5",
 						a_arg);
 					return false;
 				}

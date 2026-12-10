@@ -41,6 +41,7 @@ public:
 		std::int32_t engineTarget = -1;
 		const char* importName = nullptr;  // imported as "cs.d3d11.<importName>" when it is no engine target
 		bool cleanScene = false;           // this frame's SnapshotCleanScene copy; texture and srv are not used
+		std::int32_t cubeFace = -1;        // a face of the water reflection cube, which texture is: the copy reads its array slice
 	};
 
 	/** @brief The frame a capture copied: its Present (State::frameCount), render frame and snapshot. */
