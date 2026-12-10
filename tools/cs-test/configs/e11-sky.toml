@@ -1,0 +1,155 @@
+# Effects11's sky before post (plans/e11-sky.md): reflect-post's scene, with NAT 3.1.1C (fx-natenb), the camera pitched up at
+# 13:00 under SkyrimClear, the final frame and kMAIN shot facing the sun's side (day) and turned away
+# from it (away), then turned away with Effects11's volumetric rays off (norays). Compare kMAIN's sky region between modes:
+# d3d11+e11-sky, native-vulkan+e11-sky, native-d3d12+e11-sky, guest+e11-sky.
+extends = ["base"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -35"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "day"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "day-main@main"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 20"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "away"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "away-main@main"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableVolumetricRays=false"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "norays"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "norays-main@main"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[game]
+data_files = ["fx-natenb"]
+
+[features]
+Effects11 = true
+
+[saved_settings.General]
+"Post Processing Mode" = "Effects11"
+
+[expect]
+reach = "world-ready"
+shots = ["day", "day-main", "away", "away-main", "norays", "norays-main"]
