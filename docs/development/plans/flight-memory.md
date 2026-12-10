@@ -91,9 +91,9 @@ The plateau is flat; the gap to D3D11 that remains (about 4 GB on Vulkan) is hel
   these Opt builds, the native graphs). Of what grows over the flight, FrameValues' staged palette runs (about 16 MB a live
   ticket) and the water captures (about 9 MB each) are the largest, held by the 20-25 tickets alive. Smaller tickets would be
   the next reduction.
-- Native D3D12: the end of the flight (a long fast leg back to the start) rises by 5-6 GB and comes down only partly in 60 s
-  (`mf-d12f` 28.4 then 26.1 GB), with non-local video memory growing 3.8-4.5 to 5.8-5.9 GB under a budget other lab games
-  cut to 7.2 GB at times. Not attributed: the probe was not run on D3D12. Next: a probe run on D3D12 alone on the GPU.
+- Native D3D12: about 5 GB more than Vulkan after the flight, as non-local memory. It is ORG's D3D12 command allocators,
+  which cannot reset while a list of their shard is held, not eviction (the same at 1080p with the budget at the whole card):
+  [d3d12-flight-memory.md](d3d12-flight-memory.md). The last leg's own rise (about 2.9 GB) is in Vulkan too.
 - About 5 GB of 32 MB regions the probe never saw being committed, in D3D11 too (3.4 GB there): the game heap's arenas.
 
 ## Decisions taken without the user
