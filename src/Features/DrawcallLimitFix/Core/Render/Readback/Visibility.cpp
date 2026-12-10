@@ -787,7 +787,8 @@ namespace DCLF
 			enum Kind : std::uint8_t
 			{
 				kLost,        // a root drawn from FadeStateCS's state fell back to its seed or row
-				kJump,        // a drawn fade moved further in a frame than its fade time allows (and a quarter at least), to between 0 and 1
+				kJump,        // a drawn fade moved further in a frame than its fade time allows (and a quarter at least), to between 0 and 1, not
+				              // continuing its last step's direction from the same source
 				kTurn,        // a drawn fade went down and back up, or up and back down, by a tenth or more within four frames
 				kDrop,        // an object stopped showing for at most three frames
 				kFlash,       // an object showed for at most three frames
@@ -917,8 +918,11 @@ namespace DCLF
 								node(), SourceOf(word) == 2u ? "seed" : "row", fade, before);
 					}
 					// Over the frames since the last sample: a frame the track missed still stepped the fade.
+					// A fade already moving the same way from the same source only went faster (a hitch's longer step), so it is no jump.
 					const float change = fade - before;
-					if (std::abs(change) > frameStep * static_cast<float>(std::max(1u, a_frame - root.history.back().frame))) {
+					const bool continued = root.samples >= 2 && SourceOf(was) == SourceOf(word) &&
+					                       (before - root.history[root.history.size() - 2].fade) * change > 0.0f;
+					if (!continued && std::abs(change) > frameStep * static_cast<float>(std::max(1u, a_frame - root.history.back().frame))) {
 						if (fade >= 1.0f)
 							Found(kSnapIn, a_frame, {});
 						else if (fade <= 0.0f)
