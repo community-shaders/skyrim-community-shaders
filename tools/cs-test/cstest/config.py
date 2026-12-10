@@ -38,7 +38,9 @@ FIXED = {
     # game.god_mode: a console "tgm" at world-ready before the config's own world-ready steps (see god_mode_steps).
     # game.mods_on: MO2 mods the profile leaves disabled, put on top of the enabled ones for the run only. Their plugins go into
     # the slot's plugins.txt after the profile's own, for the run only.
-    "game": {"save": str, "cell": str, "mods_off": list, "mods_on": list, "autoload_mod": str, "uncapped": bool, "data_files": list, "god_mode": bool},
+    # game.autoload_save: the save "autoload" loads (empty: the lab character's newest).
+    "game": {"save": str, "cell": str, "mods_off": list, "mods_on": list, "autoload_mod": str, "autoload_save": str, "uncapped": bool,
+             "data_files": list, "god_mode": bool},
     "timeouts": {"launch": int, "compile": int, "load": int, "step_wait": int},
     # expect.shot_refs: the shots compared with their kept references after a passed run (shotref.py); expect.flicker: the
     # bursts' limits (flicker.py); expect.sched: the census's limits (sched.py). All the harness's, not the game's.
@@ -418,6 +420,7 @@ def flatten(merged, schema, name):
         "profile": profile if profiling else {},
         "affinity": run.get("affinity", 0),
         "autoload_off": autoload_mod if autoload_off else "",
+        "autoload_save": game.get("autoload_save", ""),
         "saved_settings": copy.deepcopy(merged.get("saved_settings", {})),
         "prefs_ini": copy.deepcopy(merged.get("prefs_ini", {})),
         "timeout_s": run.get("timeout_s", 600),

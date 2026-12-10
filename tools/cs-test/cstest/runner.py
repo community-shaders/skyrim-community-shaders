@@ -451,7 +451,7 @@ def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command,
     write_saved_settings(slot, saved, log)
     lab_mod.prepare_cache(lab, slot, stage, harness["shader_cache"] == "cold", log=log)
     save = lab_mod.write_home(paths, slot, contract, harness["prefs_ini"], plugins_off, set_ini_values, log=log,
-                               plugins_on=plugins_on)
+                               plugins_on=plugins_on, autoload_save=harness.get("autoload_save", ""))
     log(f"Slot {slot.number}: home ready, save {save}" + (f"; plugins off: {', '.join(plugins_off)}" if plugins_off else ""))
     return save
 
