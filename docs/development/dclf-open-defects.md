@@ -379,13 +379,17 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     Papyrus VM or a behaviour graph. A fast flight (`tcl` at 24 units a frame) crashed this way at the same rate with DCLF on,
     with DCLF off and with texture streaming off (2026-11-06), so that speed is no test of DCLF. Hunt DCLF crashes at walking or
     riding speed.
--   **Boot can hang in the DLSS-G hardware probe inside overlay Vulkan layers** (`Streamline.cpp`, `ProbeDLSSGHardware`).
+-   **Boot can hang inside overlay Vulkan layers (RTSS, OBS)** (`Streamline.cpp`, `ProbeDLSSGHardware`).
     The probe's own `vkCreateInstance` loads implicit layers; twice in the lab (runs `fc2-v2`, `fc2-d3`, native Vulkan and
     D3D12) it waited forever in RTSS's layer (`RTSSVkLayer64`, under OBS's `graphics-hook64`) while several games booted
-    at once. Users running RTSS or OBS could see the same start hang. The lab leaves both layers out (`base.toml`).
+    at once. A guest run (`gm-fm2-aff2`, at the main menu) hung in the same layer at a swapchain rebuild: DXVK's
+    `vkDestroySwapchainKHR` through RTSS's layer sat in the driver's allocation destroy while the data-loaded thread's
+    `vkAllocateDeviceMemory` waited on the driver's lock (stacks in that run's `hang-41424-stacks.txt`). Users running
+    RTSS or OBS could see the same start hang. The lab leaves both layers out (`base.toml`).
     **Fix:** run the probe without implicit layers (`VK_LOADER_LAYERS_DISABLE` for the probe's instance, or
     `vkCreateInstance` through a loader that skips them), or bound it with a timeout that falls back to no DLSS-G.
-    **Check:** boot native with RTSS running, several times, and with two games starting together.
+    The guest hang is not the probe's, so the probe fix alone does not cover it. **Check:** boot native and guest with
+    RTSS running, several times, and with two games starting together.
 
 ## Parity checks and tooling
 
