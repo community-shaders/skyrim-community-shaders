@@ -403,6 +403,21 @@ PS_OUTPUT main(VS_OUTPUT input)
 				const float speedScale = sizeClass.x;
 				const float fall = dropVelocity.z * speedScale;
 				const float streakHeight = abs(fall) * exposure;
+				// Cell height that gives one drop per cell at the class's real density over this shell's thickness
+				const float trueCell = 1.0 / (shellDensity * sizeClass.z * thickness * columnWidthM);  // m
+				// Cells are kept tall enough that a pixel tests about maxOverlap streaks; skipped drops go into meanCoverage. The
+				// budget uses the unmoved shell's pixel height, so the rounding steps stay fixed in view instead of sliding with
+				// the camera's motion
+				const float budgetCell = max(streakHeight, plainPixelHeight) * GAME_UNIT_TO_M / maxOverlap;
+				const float cellsPerCube = max(1.0, round(input.CubeSize * GAME_UNIT_TO_M / max(trueCell, budgetCell)));
+				const float cell = input.CubeSize / cellsPerCube;
+				const float drawnShare = saturate(trueCell / (cell * GAME_UNIT_TO_M));
+				meanCoverage += (1.0 - drawnShare) * shellDensity * sizeClass.y * veilLength * gust;
+				// Where the streaks are faded out (the nearest shell, with the scene inside its inner edge) every streak's
+				// coverage is 0, so only the skipped drops' even cover above counts
+				[branch] if (streakFront <= 0.0)
+					continue;
+
 				// A point's column is where its drop's path crossed the anchor height, so each drop keeps its column while it
 				// falls, whatever the camera does. The path is taken from the motion history at the drop's fall time from the
 				// anchor and straightened around the plain shell hit, so the ray meets the shell where its drops pass a radius
@@ -430,17 +445,6 @@ PS_OUTPUT main(VS_OUTPUT input)
 				const float u = (baseAngle / Math::TAU + RainLayers::LayerTurns[layer]) * columnCount;  // In columns
 				// Height in a frame falling with this class. fallPhase wraps over whole rain volumes, which the cells divide evenly
 				const float v = classHit.z + FrameBuffer::CameraPosAdjust.z - speedScale * fallPhase;
-
-				// Cell height that gives one drop per cell at the class's real density over this shell's thickness
-				const float trueCell = 1.0 / (shellDensity * sizeClass.z * thickness * columnWidthM);  // m
-				// Cells are kept tall enough that a pixel tests about maxOverlap streaks; skipped drops go into meanCoverage. The
-				// budget uses the unmoved shell's pixel height, so the rounding steps stay fixed in view instead of sliding with
-				// the camera's motion
-				const float budgetCell = max(streakHeight, plainPixelHeight) * GAME_UNIT_TO_M / maxOverlap;
-				const float cellsPerCube = max(1.0, round(input.CubeSize * GAME_UNIT_TO_M / max(trueCell, budgetCell)));
-				const float cell = input.CubeSize / cellsPerCube;
-				const float drawnShare = saturate(trueCell / (cell * GAME_UNIT_TO_M));
-				meanCoverage += (1.0 - drawnShare) * shellDensity * sizeClass.y * veilLength * gust;
 
 				const float pixelColumns = classPixel * columnsPerUnit;  // Pixel width, in columns
 				// The walk below divides by the pixel's size; its reciprocals are the same for every cell
