@@ -270,7 +270,7 @@
     "cs_editor.enable_inherit_tooltip": "Show inherit from parent options in weather widgets",
     "cs_editor.enabled_badge": "[Enabled]",
     "cs_editor.error_loading_reset": "Error loading {} - resetting to vanilla",
-    "cs_editor.exit_free_camera": "Exit Free Camera (right-click or Shift+End)",
+    "cs_editor.exit_free_camera": "Resume Free Camera ({key} to exit)",
     "cs_editor.exit_play_mode": "Exit Play Mode (right-click or Shift+End)",
     "cs_editor.export_preset": "Export Preset...",
     "cs_editor.export_preset_empty_tooltip": "Nothing to export yet: author scene settings, save form edits, or load Post Processing or an Effects 11 preset first.",

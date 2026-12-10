@@ -270,7 +270,7 @@
     "cs_editor.enable_inherit_tooltip": "Afficher les options d'héritage du parent dans les widgets météo",
     "cs_editor.enabled_badge": "[Activé]",
     "cs_editor.error_loading_reset": "Erreur de chargement de {} - restauration aux valeurs vanilla",
-    "cs_editor.exit_free_camera": "Quitter la caméra libre",
+    "cs_editor.exit_free_camera": "Reprendre la caméra libre ({key} pour quitter)",
     "cs_editor.exit_play_mode": "Quitter le mode jeu",
     "cs_editor.export_preset": "Exporter le preset...",
     "cs_editor.export_preset_empty_tooltip": "Rien à exporter pour l'instant : créez d'abord des paramètres de scène, enregistrez des modifications de formulaires, ou chargez d'abord la post-production ou un preset Effects 11.",

@@ -270,7 +270,7 @@
     "cs_editor.enable_inherit_tooltip": "Visa alternativ för att ärva från överordnad i väderkomponenter",
     "cs_editor.enabled_badge": "[Aktiverad]",
     "cs_editor.error_loading_reset": "Fel vid inläsning av {} – återställer till vaniljvärden",
-    "cs_editor.exit_free_camera": "Avsluta fri kamera (högerklicka eller Skift+Slut)",
+    "cs_editor.exit_free_camera": "Återuppta fri kamera ({key} för att avsluta)",
     "cs_editor.exit_play_mode": "Avsluta spelläge (högerklicka eller Skift+Slut)",
     "cs_editor.export_preset": "Exportera förinställning…",
     "cs_editor.export_preset_empty_tooltip": "Inget att exportera ännu: skapa sceninställningar, spara formulärredigeringar eller läs först in en förinställning för efterbearbetning eller Effects 11.",

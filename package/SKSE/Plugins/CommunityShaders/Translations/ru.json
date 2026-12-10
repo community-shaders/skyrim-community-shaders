@@ -270,7 +270,7 @@
     "cs_editor.enable_inherit_tooltip": "Показывать параметры наследования от родителя в виджетах погоды",
     "cs_editor.enabled_badge": "[Включено]",
     "cs_editor.error_loading_reset": "Ошибка загрузки {} - сброс к исходным значениям",
-    "cs_editor.exit_free_camera": "Выйти из режима свободной камеры",
+    "cs_editor.exit_free_camera": "Продолжить полёт свободной камеры ({key} для выхода)",
     "cs_editor.exit_play_mode": "Выйти из режима игры",
     "cs_editor.export_preset": "Экспорт пресета...",
     "cs_editor.export_preset_empty_tooltip": "Пока нечего экспортировать: сначала создайте настройки сцен, сохраните правки форм или загрузите пресет Постобработки или Effects 11.",
