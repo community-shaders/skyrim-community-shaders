@@ -3598,7 +3598,7 @@
     "feature.procedural_grass.density_occlusion_tooltip": "Darkens areas containing more overlapping blades.",
     "feature.procedural_grass.description": "Generates configurable, dynamically lit grass across loaded terrain and distant landscape.",
     "feature.procedural_grass.disable_vanilla_grass": "Disable vanilla grass",
-    "feature.procedural_grass.disable_vanilla_grass_tooltip": "Turns vanilla grass off while procedural grass is rendering.",
+    "feature.procedural_grass.disable_vanilla_grass_tooltip": "Turns vanilla grass off. Procedural grass is unaffected.",
     "feature.procedural_grass.dissolve_height": "Fade Height (units)",
     "feature.procedural_grass.dissolve_height_tooltip": "Sets how far the terrain blend extends up each blade.",
     "feature.procedural_grass.dried_tip_tint": "Dried Tip Tint",

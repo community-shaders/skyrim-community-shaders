@@ -327,9 +327,9 @@ bool PGrassRenderer<QuadrantCount, PatchBladeCount>::EnsureBladeCapacity(uint64_
 {
 	if (bladesSB && requiredBladeCount <= bladeBufferCapacity)
 		return true;
-	// Keep the current buffer after a failed allocation. The generator drops blades past its end.
+	// After a failed allocation, generate only while the current buffer fits. The inner and outer lists would overlap otherwise.
 	if (bladeGrowthFailed)
-		return bladesSB != nullptr;
+		return bladesSB && requiredBladeCount <= bladeBufferCapacity;
 
 	const uint64_t allocationQuantum = std::max<uint64_t>(patchesPerQuadrant, 1u);
 	const uint64_t maximumCandidateCount = 2u * allocationQuantum * QuadrantCount * (PatchBladeCount + std::max(slopeExtraBlades, handoffExtraBlades));
@@ -375,7 +375,7 @@ bool PGrassRenderer<QuadrantCount, PatchBladeCount>::EnsureBladeCapacity(uint64_
 	} catch (const std::exception& e) {
 		logger::error("[Procedural Grass] {} failed to grow the blade buffer to {} blades: {}", LodDefine(), newCapacity, e.what());
 		bladeGrowthFailed = true;
-		return bladesSB != nullptr;
+		return false;
 	}
 	bladesSB = std::move(grownBlades);
 

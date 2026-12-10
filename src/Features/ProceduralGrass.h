@@ -222,7 +222,7 @@ private:
 	uint64_t farVisibleStamp = (std::numeric_limits<uint64_t>::max)();
 	std::array<bool, PGrassCommon::LowTierQuadrantCap> nearCoveredQuadrants{};
 
-	bool vanillaGrassSuppressed = false;  // This feature turned vanilla grass off and owes it back when no longer wanted.
+	bool vanillaGrassSuppressed = false;  // This feature turned vanilla grass off and owes it back when the setting is cleared.
 
 	// Far reads LAND data on workers. Near tiers use loaded cell LAND data.
 	GrassCellCache grassCellCache;
@@ -438,8 +438,6 @@ private:
 	void SaveTextureTypes() const;
 
 	static bool ConsoleFunc_ToggleGrass();
-	/** @brief True when the user asked to turn vanilla grass off and procedural grass is rendering. */
-	bool ShouldSuppressVanillaGrass() const;
 
 	static std::vector<uint16_t> CreateVertexIndicesArray(uint16_t vertCount);
 

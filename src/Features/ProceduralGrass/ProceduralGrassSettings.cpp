@@ -481,7 +481,7 @@ void ProceduralGrass::DrawSettings()
 		globals::topDownOcclusion->Invalidate();
 
 	SettingCheckbox(T("feature.procedural_grass.disable_vanilla_grass", "Disable vanilla grass"), settings.disableVanillaGrass,
-		T("feature.procedural_grass.disable_vanilla_grass_tooltip", "Turns vanilla grass off while procedural grass is rendering."));
+		T("feature.procedural_grass.disable_vanilla_grass_tooltip", "Turns vanilla grass off. Procedural grass is unaffected."));
 
 	ImGui::Separator();
 
@@ -631,7 +631,7 @@ void ProceduralGrass::DrawDebugSection()
 	invalidate |= SettingCheckbox(T("feature.procedural_grass.debug_ignore_grass_map", "Ignore grass map (LTEX)"), settings.debugIgnoreGrassMap, T("feature.procedural_grass.debug_ignore_grass_map_tooltip", "Generates grass without consulting landscape texture grass assignments."));
 	SettingCheckbox(T("feature.procedural_grass.debug_ignore_occlusion", "Ignore object occlusion"), settings.debugIgnoreObjectOcclusion, T("feature.procedural_grass.debug_ignore_occlusion_tooltip", "Disables removal of grass beneath or inside occluding objects."));
 	SettingSlider(T("feature.procedural_grass.debug_edge_noise", "Grass map edge noise (units)"), settings.grassMapEdgeNoise, 0.0f, 256.0f, T("feature.procedural_grass.debug_edge_noise_tooltip", "Jitters grass-map sampling near texture boundaries to soften distribution edges."), "%.0f");
-	if (ImGui::SliderFloat(T("feature.procedural_grass.debug_occlusion_extent", "Occlusion half extent"), &settings.occlusionHalfExtent, 1024.0f, 16384.0f, "%.0f"))
+	if (ImGui::SliderFloat(T("feature.procedural_grass.debug_occlusion_extent", "Occlusion half extent"), &settings.occlusionHalfExtent, 1024.0f, 16384.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp))
 		globals::topDownOcclusion->SetHalfExtent(settings.occlusionHalfExtent);
 	DrawSettingDescription(T("feature.procedural_grass.debug_occlusion_extent_tooltip", "Sets the half-width of the world-space object-occlusion window."));
 	{
@@ -861,7 +861,10 @@ void ProceduralGrass::DrawGrassTypeEditor()
 
 void ProceduralGrass::LoadSettings(json& o_json)
 {
+	// Texture types live in their own file, which only Load reads. Keep them across snapshot restores.
+	auto textureTypes = std::move(settings.textureTypes);
 	settings = o_json;
+	settings.textureTypes = std::move(textureTypes);
 	settings.Quality = std::clamp(settings.Quality, 0, static_cast<int32_t>(Quality::Count) - 1);
 
 	ForEachSettingKey(settings, [&](const char* key, auto& value) { value = o_json.value(key, value); });

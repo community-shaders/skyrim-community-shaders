@@ -244,8 +244,7 @@ private:
 	void CreateBuffers();
 	/** @brief Draws the inner and outer blade lists when their required shaders are available. */
 	void DrawBlades(ID3D11DeviceContext* ctx, bool depth, ID3D11PixelShader* innerPS, ID3D11PixelShader* outerPS);
-	/** Grow the blade buffer for this frame's visible candidate work. */
-	/** @brief Grows the blade buffer to fit the demand. False when no blade buffer exists. */
+	/** @brief Grows the blade buffer for this frame's visible work. False when no buffer can hold it. */
 	bool EnsureBladeCapacity(uint64_t requiredBladeCount);
 	void AppendVertexShaderDefines(ShaderDefines& defines) const;
 

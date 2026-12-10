@@ -77,7 +77,7 @@ void ProceduralGrass::DataLoaded()
 {
 	// Turn vanilla grass off before cells load so it never generates. PostDepthRendering keeps it in sync afterwards.
 	const auto grassManager = globals::game::grassManager;
-	if (ShouldSuppressVanillaGrass() && grassManager && grassManager->enableGrass && !vanillaGrassSuppressed) {
+	if (settings.disableVanillaGrass && grassManager && grassManager->enableGrass && !vanillaGrassSuppressed) {
 		vanillaGrassSuppressed = true;
 		ConsoleFunc_ToggleGrass();
 	}
@@ -114,11 +114,6 @@ void ProceduralGrass::Main_RenderShadowmasks_UpdateCamera::thunk(RE::BSGraphics:
 	globals::features::proceduralGrass.PostDepthRendering();
 }
 
-bool ProceduralGrass::ShouldSuppressVanillaGrass() const
-{
-	return settings.Enabled && settings.disableVanillaGrass && globals::shaderCache->IsEnabled();
-}
-
 bool ProceduralGrass::ConsoleFunc_ToggleGrass()
 {
 	using func_t = decltype(&ConsoleFunc_ToggleGrass);
@@ -131,13 +126,12 @@ void ProceduralGrass::PostDepthRendering()
 	const auto ctx = globals::d3d::context;
 	const auto renderer = globals::game::renderer;
 
-	// Runs even with shaders off, so vanilla grass returns as soon as procedural grass stops rendering.
+	// Vanilla grass is a user preference, independent of procedural grass. Hand it back when the setting is cleared.
 	if (const auto grassManager = globals::game::grassManager) {
-		const bool suppressVanilla = ShouldSuppressVanillaGrass();
-		if (suppressVanilla && grassManager->enableGrass) {
+		if (settings.disableVanillaGrass && grassManager->enableGrass) {
 			ConsoleFunc_ToggleGrass();
 			vanillaGrassSuppressed = true;
-		} else if (!suppressVanilla && vanillaGrassSuppressed) {
+		} else if (!settings.disableVanillaGrass && vanillaGrassSuppressed) {
 			if (!grassManager->enableGrass)
 				ConsoleFunc_ToggleGrass();
 			vanillaGrassSuppressed = false;
@@ -146,7 +140,7 @@ void ProceduralGrass::PostDepthRendering()
 
 	const auto player = RE::PlayerCharacter::GetSingleton();
 
-	if (!settings.Enabled || !player || globals::state->isMapMenuOpen) {
+	if (!settings.Enabled || !globals::shaderCache->IsEnabled() || !player || globals::state->isMapMenuOpen) {
 		CopyDepthBuffer(ctx, renderer);
 		return;
 	}
