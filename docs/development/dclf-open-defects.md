@@ -89,7 +89,7 @@ Confirmed in game; details in the decision named.
     lightness): "autoload" loaded the lab character's newest save, and the user's play saves (Save104, 2026-12-09) moved the
     scene away from Save95's guard fight, where the references were taken. base.toml pins `game.autoload_save` to Save95, and
     `quick` stops the fight and shoots 6 s in (D3D11's shot had fallen in the fade-in); 2 passes a mode with 0 wrong tiles;
-    decision TBD (`plans/quick-refs.md`).
+    decision 513 (`plans/quick-refs.md`).
 -   VRAM Budget unloaded the cells a flight was about to enter, and kept stepping when the unloads freed nothing: it now
     keeps the cells around the grid and ahead along the player's heading, and holds off (2 s doubling to 128 s) after a
     step that frees less than a quarter of the excess. Seed-1 flight, native Vulkan: 441 cells unloaded and 161 reloaded

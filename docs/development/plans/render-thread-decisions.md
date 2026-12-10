@@ -4101,3 +4101,11 @@ pushes until the user is back.
      outside a write task or a marked setter. All 43 call sites are migrated. Check: quick in guest, native-vulkan and
      d3d11, clouds-lightning, menu-ui, window-resize, and a 600-frame Present-hook weather-lock probe, all with no unsafe
      writes. Native-d3d12 not run. Landscape Seams Fix's land release at Present stays logged.
+
+513. **The lab's "autoload" save is pinned to Save95** (lead quickrefs, `fix/quick-refs`, [quick-refs.md](quick-refs.md)).
+     `game.save = "autoload"` loaded the lab character's newest save; the references and configs' coordinates were made on
+     Save95 (the Honningbrew guard fight), and play saves up to Save104 moved every config's starting scene, so the 12-10
+     quick runs passed or failed by chance. `game.autoload_save` (base.toml: Save95) pins it; a missing pinned save fails
+     the run. `quick` stops the fight, holds time and shoots 6 s after world-ready; `d3d11+quick/start` gets a reference.
+     Every mode passes twice with 0 wrong tiles. Today's configs measured from Save104 (campin, camera-brightness-sun, the
+     seeded flights' first legs) now start from Save95.
