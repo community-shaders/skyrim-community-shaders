@@ -1,0 +1,33 @@
+name: "PR: CommonLib Prebuilt Check"
+
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths:
+            - "vcpkg.json"
+            - "extern/CommonLibSSE-NG"
+            - "tools/check-commonlib-prebuilt.py"
+
+permissions:
+    contents: read
+
+jobs:
+    commonlib-prebuilt:
+        name: Verify CommonLib prebuilt bundle stays usable
+        if: ${{ !github.event.pull_request.draft }}
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v6
+              with:
+                  ref: ${{ github.event.pull_request.head.sha }}
+                  persist-credentials: false
+
+            - name: Fetch CommonLib submodule
+              run: git submodule update --init extern/CommonLibSSE-NG
+
+            - uses: actions/setup-python@v6
+              with:
+                  python-version: "3.11"
+
+            - name: Check prebuilt prerequisites
+              run: python tools/check-commonlib-prebuilt.py

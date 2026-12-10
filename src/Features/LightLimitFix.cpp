@@ -536,7 +536,7 @@ LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::N
 
 	if (runtimeData->flags.none(LightFlags::Initialised)) {
 		const auto userData = niLight->GetUserData();
-		logger::debug("[LLF] FormID: 0x{:08X} | Light*: {:p} | Name: {} - light uninitialised", userData ? userData->formID : 0, static_cast<void*>(niLight), niLight->name);
+		logger::debug("[LLF] FormID: 0x{:08X} | Light*: {:p} | Name: {} - light uninitialised", userData ? userData->formID : 0, static_cast<void*>(niLight), niLight->name.c_str());
 		runtimeData->flags.set(LightFlags::Initialised);
 	}
 
