@@ -41,7 +41,8 @@ namespace RainCurtains
 	static const float CloudCover = 0.6;    // Cloud opacity above which curtains show in full; rain only falls from cloud
 	static const float AmbientCap = 1.25;   // Max curtain brightness, in multiples of the sky's light
 	// Each frame blends into the reprojected last one, averaging out noise. Only coverage and distance carry over; light is
-	// computed fresh, so lightning shows on the frame it strikes
+	// computed fresh, so lightning shows on the frame it strikes. Last frame's reading is dropped where its ray ended at
+	// another distance, as when grass moved off or onto the pixel: it traced other sheets and would trail as a ghost
 	static const float HistoryWeight = 0.9;
 	static const float HistoryDistance = 200.0;  // m: reprojection distance for rays with no sheet
 	static const float DepthSharpness = 8.0;     // Upsampling depth falloff: 10% depth difference keeps ~half the weight
@@ -68,7 +69,7 @@ SamplerState SampUnderwaterMask : register(s3);
 SamplerState SampCurtains : register(s4);  // Linear clamp
 Texture2D<float4> TexUnderwaterMask : register(t3);
 Texture2D<float> TexSceneDepth : register(t4);
-Texture2D<float2> TexCurtains : register(t5);      // x: coverage, y: coverage * distance. Trace reads last frame's, composite this frame's
+Texture2D<float4> TexCurtains : register(t5);      // x: coverage, y: coverage * distance, z: ray end (m). Trace reads last frame's, composite this frame's
 Texture2D<float4> TexDropSkyLight : register(t7);  // Raindrop::DropSkyLight's table
 
 cbuffer PerGeometry : register(b2)
@@ -126,21 +127,20 @@ float CloudBaseHeight()
 }
 
 #	if defined(CURTAINS_TRACE)
-float2 main(VS_OUTPUT input) : SV_Target0
+float4 main(VS_OUTPUT input) : SV_Target0
 {
 	const float2 pixel = min(input.Position.xy * RainCurtains::Scale, SharedData::BufferDim.xy - 1.0);
 	const float3 scene = ScenePosition(pixel);
 	const float3 direction = normalize(scene);
 	const float horizontal = length(direction.xy);
 	const float4 gust = SharedData::realRainSettings.Gust;
-	if (horizontal < 1e-3 || gust.w <= 0.0 || direction.z >= RainCurtains::ZenithFadeEnd)
-		return 0.0;
 	const float sceneDistance = length(scene.xy) * GAME_UNIT_TO_M;  // m, horizontal
 	// Sky pixels sit on the far plane, which turns with the camera. Trace them to Far so pitching doesn't move the readings
 	const bool sky = TexSceneDepth.Load(int3(pixel, 0)) >= 1.0 - 1e-6;
 	const float farEnd = sky ? RainCurtains::Far : min(isfinite(sceneDistance) ? sceneDistance : RainCurtains::Far, RainCurtains::Far);
-	if (farEnd <= RainCurtains::Near)
-		return 0.0;
+	// z keeps the ray's end even with no curtain, so next frame can tell what was in front
+	if (horizontal < 1e-3 || gust.w <= 0.0 || direction.z >= RainCurtains::ZenithFadeEnd || farEnd <= RainCurtains::Near)
+		return float4(0.0, 0.0, farEnd, 0.0);
 	const float metresToRay = 1.0 / (horizontal * GAME_UNIT_TO_M);  // Scales direction to the point at a horizontal distance in m
 
 	// Sum the sheets' extra rain along the ray up to the scene. Each reading covers a stretch of along * logSpan
@@ -194,16 +194,19 @@ float2 main(VS_OUTPUT input) : SV_Target0
 	const float alpha = gathered > 0.0 ? saturate(1.0 - exp(-RainCurtains::Opacity * SharedData::realRainSettings.CurtainStrength * Raindrop::CrossSection(Raindrop::MinimumDiameter, Raindrop::MaximumDiameter) * gathered)) : 0.0;
 	float2 traced = float2(alpha, alpha * meanDistance);
 
-	// Blend with last frame, reprojected at the sheets' mean distance. Sheets drift slowly, so only camera motion is reprojected
+	// Blend with last frame, reprojected at the sheets' mean distance. Sheets drift slowly, so only camera motion is reprojected.
+	// The blend fades out as last frame's ray end departs from this one's, with the upsample's depth falloff
 	const float3 position = direction * (meanDistance * metresToRay);
 	const float4 clip = mul(FrameBuffer::CameraPreviousViewProjUnjittered, float4(position + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
 	const float2 previousUV = clip.xy / max(clip.w, 1e-6) * float2(0.5, -0.5) + 0.5;
 	if (SharedData::ResetHistory == 0u && clip.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0)) {
-		const float2 history = TexCurtains.SampleLevel(SampCurtains, FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(previousUV), 0);
-		if (all(isfinite(history)))
-			traced = lerp(traced, history, RainCurtains::HistoryWeight);
+		const float3 history = TexCurtains.SampleLevel(SampCurtains, FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(previousUV), 0).xyz;
+		if (all(isfinite(history))) {
+			const float sameEnd = exp(-RainCurtains::DepthSharpness * abs(log(max(history.z, 1e-3) / max(farEnd, 1e-3))));
+			traced = lerp(traced, history.xy, RainCurtains::HistoryWeight * sameEnd);
+		}
 	}
-	return traced;
+	return float4(traced, farEnd, 0.0);
 }
 #	endif
 
@@ -270,7 +273,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 		// Depth at the full-res pixel the trace read, as in CURTAINS_TRACE
 		const float tapDistance = CappedDistance(ScenePosition(min((texel + 0.5) * RainCurtains::Scale, SharedData::BufferDim.xy - 1.0)));
 		const float weight = bilinear.x * bilinear.y * (exp(-RainCurtains::DepthSharpness * abs(log(tapDistance / ownDistance))) + 1e-3);
-		curtains += weight * TexCurtains.Load(int3(texel, 0));
+		curtains += weight * TexCurtains.Load(int3(texel, 0)).xy;
 		weightSum += weight;
 	}
 	curtains /= max(weightSum, 1e-6);
