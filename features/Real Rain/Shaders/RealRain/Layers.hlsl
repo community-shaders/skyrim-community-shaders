@@ -282,8 +282,12 @@ PS_OUTPUT main(VS_OUTPUT input)
 
 	const float renderHeight = SharedData::BufferDim.y * FrameBuffer::DynamicResolutionParams1.y;
 	const float pixelAngle = 2.0 / (abs(FrameBuffer::CameraProj[1][1]) * renderHeight);
-	// Same column count on every shell; a power-of-two division keeps it a whole number around the cylinder
-	const float columnCount = RainLayers::ColumnCount / exp2(max(ceil(log2(pixelAngle * RainLayers::ColumnCount / Math::TAU)), 0.0));
+	// Same column count on every shell; a power-of-two division keeps it a whole number around the cylinder, so a column
+	// index wraps around it with a mask
+	const uint columnMerges = uint(min(max(ceil(log2(pixelAngle * RainLayers::ColumnCount / Math::TAU)), 0.0), 12.0));
+	const uint wholeColumnCount = uint(RainLayers::ColumnCount) >> columnMerges;
+	const uint columnMask = wholeColumnCount - 1u;
+	const float columnCount = float(wholeColumnCount);
 
 	// Current drop motion relative to the camera: wind drift plus gust push, minus the eased camera velocity. Shapes the
 	// streaks and predicts the drops above the anchor height
@@ -440,12 +444,18 @@ PS_OUTPUT main(VS_OUTPUT input)
 				// Every streak overlapping the pixel's height, so streaks shorter than a pixel are filtered, not point-sampled
 				const float lastCell = floor((v + 0.5 * classPixelHeight) / cell);
 				const float firstCell = max(floor((v - 0.5 * classPixelHeight - streakHeight) / cell), lastCell - (maxCells - 1.0));
+				// Cells repeat every cube. The walk steps down one cell at a time, so the wrapped index steps down with it,
+				// starting one above lastCell's. The float wrap can land on cellsPerCube itself when lastCell is a whole
+				// number of cubes, which is cell 0
+				const uint wholeCellsPerCube = uint(cellsPerCube);
+				const uint lastCellIndex = uint(lastCell - cellsPerCube * floor(lastCell / cellsPerCube));
+				uint cellIndex = (lastCellIndex >= wholeCellsPerCube ? 0u : lastCellIndex) + 1u;
 				for (float j = lastCell; j >= firstCell; j -= 1.0) {
-					const uint cellIndex = uint(j - cellsPerCube * floor(j / cellsPerCube));
+					cellIndex = (cellIndex == 0u ? wholeCellsPerCube : cellIndex) - 1u;
 					// Each row shifts its columns by a random fraction, like bricks, so column edges don't line up into stripes
 					const float stagger = (Random::pcg3d(uint3(cellIndex, layer, 0x85EBCA6Bu)).x >> 8) / 16777216.0;
 					const float column = floor(u + stagger);
-					const uint columnIndex = uint(column - columnCount * floor(column / columnCount));
+					const uint columnIndex = uint(int(column)) & columnMask;
 					const uint3 hash = Random::pcg3d(uint3(columnIndex, cellIndex, layer));
 					const float3 r = (hash >> 8) / 16777216.0;
 					// The streak trails above the drop; share of the pixel's height it covers
