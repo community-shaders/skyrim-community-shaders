@@ -1,5 +1,5 @@
 {
     "Enable": true,
-    "MotionStretch": 1.0,
+    "MotionStretch": 0.9,
     "MotionTransparency": 0.0
 }
