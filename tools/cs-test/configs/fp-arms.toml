@@ -1,0 +1,199 @@
+# First-person arms with a weapon drawn (fp-arms.md): an iron sword in the right hand, drawn in first person, then held still,
+# turning (a steady look turn) and running forward on the game's auto-move, a shot and a burst in each, so both steady offsets
+# and one-frame defects show. Compare the arms' place with d3d11's shots. Improved Camera SE off in every mode (it draws the
+# third-person body in first person and is a known mod issue in native). Compose it, d3d11+fp-arms, native-vulkan+fp-arms,
+# guest+fp-arms, native-d3d12+fp-arms.
+extends = ["base"]
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 360
+
+# A pinned scene, so the shots compare with references: god mode, AI off (the save is a guard fight), time
+# stopped at 13:00, the weather locked (SkyrimClear).
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game and keeps the steps below
+# from moving the player: health back up, the tutorial closed.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The player put back where the save has it (Save95's player location), facing one way: the fight moves and turns the
+# player before AI goes off.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.additem 12eb7 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 12eb7 0 right"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "draw"
+arg = "1"
+
+# Still: the drawn sword's idle.
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "still:30"
+
+# Turning: a steady look turn to the right, a burst mid-turn, then a stop.
+[[steps]]
+at = "previous"
+frames = 1
+do = "look"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "turn"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "turn:30"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "look"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "turned"
+
+# Running forward on the game's auto-move: faced west along the open path, toward a point 4000 units ahead.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "route"
+arg = "1:28216,-16692"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "run"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "run:30"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["still", "turn", "turned", "run"]
