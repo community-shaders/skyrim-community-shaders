@@ -3980,3 +3980,11 @@ pushes until the user is back.
      shifts). Check: `tree-sway` bursts at Riverwood in wind, native Vulkan, D3D12 and guest leaves move within
      d3d11's range (before, no more than the wall beside them); 1768 trees clocked, 0 nodeless. 491's growth carry ran
      once with live clocks, without errors; no visible check.
+499. **A sky draw whose texture still streams in is left out** (lead cloudshadow, `fix/guest-cloudshadow`,
+     [guest-cloudshadow.md](guest-cloudshadow.md)). After a weather change and a coc, a reflection face's first cloud
+     draw found a cloud texture still streaming in; `SlotsOf` treated it as unreadable, the face's cloud group failed to
+     the engine, which drew it on D3D11 through Cloud Shadows' occlusion path, and guest stopped on the tap error. A
+     `Pending` or `StreamedWindow` texture now leaves the draw out for the frame, as a building program does (and as
+     menu scenes do, 446), in every sky view and mode. Other refusals of a face cloud group still hand it to the engine.
+     Check: guest+tree-sway 2/2 with Cloud Shadows on, native-vulkan+tree-sway, guest+cloud-shadows with its reference
+     shots, guest quick.

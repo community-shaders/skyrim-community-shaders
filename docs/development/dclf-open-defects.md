@@ -87,7 +87,7 @@ Confirmed in game; details in the decision named.
 
 -   Guest stopped on Cloud Shadows at Riverwood in SkyrimOvercastWar (fatal tap error, `ORGCloudShadows.cpp:703`): a sky
     draw whose texture was still streaming in failed its batch, so a reflection face's cloud layer went to the engine's D3D11
-    draw. Such a draw is now left out until the texture is in; decision TBD (`plans/guest-cloudshadow.md`).
+    draw. Such a draw is now left out until the texture is in; decision 499 (`plans/guest-cloudshadow.md`).
 -   Guest stopped at frame 167 with "ISSimpleColor ... in a menu's 3D scene has no CS pass" when the startup data load
     outlasted the intro movie: `Util::SetTemporal` reached the TAA flag through a global set at kDataLoaded, so the startup
     loading screen's model drew with TAA on. It now reads the engine's ImageSpaceManager, and an explicit Render's native
