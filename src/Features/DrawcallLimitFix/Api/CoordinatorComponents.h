@@ -49,9 +49,13 @@ namespace DCLF::Api
 	 */
 	inline constexpr std::uint8_t kRequeueSlots = 1, kRequeueReevaluate = 2, kRequeueReevaluateAlways = 4;
 
-	/** @brief Mirrored node kind bits a component may test. Tree is a BSTreeNode. Captured is a node capture contribution's class. */
+	/**
+	 * @brief Mirrored node kind bits a component may test. Tree is a BSTreeNode. Captured is a node capture contribution's class.
+	 * LeafAnim is a BSLeafAnimNode or a BSTreeNode: a node SetupGeometry's tree animation reads.
+	 */
 	inline constexpr std::uint32_t kMirroredKindTree = 1u << 8;
 	inline constexpr std::uint32_t kMirroredKindCaptured = 1u << 9;
+	inline constexpr std::uint32_t kMirroredKindLeafAnim = 1u << 10;
 
 	/** @brief A node as the mirror holds it. Valid only until the hook returns. Keys are never dereferenced. */
 	struct MirroredNode

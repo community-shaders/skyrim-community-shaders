@@ -1,0 +1,135 @@
+# Near trees swaying in the wind (plans/tree-sway.md): the young tree beside Riverwood's river (river.toml's spot, looking
+# north), in first person so the view does not depend on the third-person camera's distance, time stopped, AI off, in
+# SkyrimOvercastWar (000D299E: wind speed 89 of 255, no precipitation, locked before the coc). Three 100-frame bursts about
+# 5 s apart with every PNG kept, since the gust that scales the sway is a wave of each tree's clock: sway.py scores the leaves'
+# motion between frames in the box 100,0,860,400 (leaves over still rock and wall), and 800,150,1300,600 (the wall) is the
+# still control.
+# Compose it, d3d11+tree-sway (the reference), native-vulkan+tree-sway, native-d3d12+tree-sway, guest+tree-sway.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "000D299E"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 390
+do = "shot"
+arg = "tree"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "tree:100"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "burst"
+arg = "tree2:100"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "burst"
+arg = "tree3:100"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["tree"]
+
+# Swaying leaves move every tile; the burst is scored by sway.py, not for flicker.
+[expect.flicker]
+max_spike = 1000
+max_tiles = 10000
+keep_pngs = true

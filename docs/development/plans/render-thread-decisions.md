@@ -3970,3 +3970,13 @@ pushes until the user is back.
      every main-thread world writer; lists 5-7 see water state one lane step old. 489's deferral stays, now redundant
      for the water update. Check: `flycrash` seeds 1-3 native Vulkan, seeds 1 and 3 native D3D12, guest seed 3, all
      passed with 1-30 nodes cleared each; join work 0.7-1.2 ms.
+498. **Near trees sway in graph modes** (lead treesway, `fix/tree-sway`, [tree-sway.md](tree-sway.md)). The tree table
+     listed a TreeAnim member only under a `BSTreeNode`, but the load order's trees are `BSLeafAnimNode`s, which the
+     engine's tree animation reads alike (vtable slot 0x3F is `AsLeafAnimNode`) and its tree manager keeps on the
+     animation list. DCLF took them off that list, so every tree drew the nodeless wind entry and none moved, in native
+     and guest. The capture marks leaf-anim nodes (`kKindLeafAnim`), the table lists members under any, and a clock
+     advances by the list the engine would use: a `BSTreeNode` in the near loop when its model has bones, a
+     `BSLeafAnimNode` whenever its reference has a base form, also while hidden (director's call: only its phase
+     shifts). Check: `tree-sway` bursts at Riverwood in wind, native Vulkan, D3D12 and guest leaves move within
+     d3d11's range (before, no more than the wall beside them); 1768 trees clocked, 0 nodeless. 491's growth carry ran
+     once with live clocks, without errors; no visible check.

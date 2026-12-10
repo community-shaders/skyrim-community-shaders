@@ -35,6 +35,7 @@ namespace DCLF::SceneCapture
 		kKindFaceGen = 1u << 7,
 		kKindTree = 1u << 8,
 		kKindCaptured = 1u << 9,  // a node capture contribution's exact RTTI, whose list is captured
+		kKindLeafAnim = 1u << 10,  // a BSLeafAnimNode or a BSTreeNode (which derives from it): a node whose leaves the tree manager clocks
 		// With kKindBillboard, the face mode (userFlags & 7, +0x128) in bits 13-15.
 		kKindBillboardModeShift = 13,
 	};

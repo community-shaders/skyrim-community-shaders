@@ -59,8 +59,9 @@ These fixes are merged. Each still needs the check named.
 -   **Stood-in BSTreeNode trees on the tree manager's list** (`TreeAnimation`, `skyrim-engine-notes.md`, "Tree manager list
     (T7b5)"). DCLF writes each stood-in tree's multibound result around the list's loop. **Check:** the `tree animation list`
     line's "loops given DCLF's verdicts" above 0. **Blocked:** the test load order has no `BSTreeNode` (its trees are Nature of
-    the Wild Lands', and Oculory's LOD adds none). `CS_DCLF_TREE_LIST_ALL` stays off until a load order with such trees shows
-    the comparison clean.
+    the Wild Lands', and Oculory's LOD adds none). Confirmed 12-10 (`plans/tree-sway.md`): at Riverwood the stood-in BSTreeNode
+    count is 0, and the 1764 owned nodes off the manager's lists are `BSLeafAnimNode`s, which the engine puts on the animation
+    list only. `CS_DCLF_TREE_LIST_ALL` stays off until a load order with such trees shows the comparison clean.
 
 -   **The player's shadow in a bind pose** (user, 12-04, `plans/shadowpose.md`). Periodically the player's shadow showed a
     rigid, unrotated A-pose in the autoload save's guard fight, native Vulkan. Not reproduced on `77ec79fb5` (decision 407):
@@ -93,6 +94,10 @@ Confirmed in game; details in the decision named.
     and stays in the world (an engine bug, seconds long in native, a few frames in guest). ExtraWaterData's destructor now
     clears those pointers, and in an async step the water update runs at the join on the main thread. Decision 497
     (`plans/fly-crash.md`, "Recurrence after 489").
+-   Near trees did not sway in graph modes: the tree table listed only `BSTreeNode`s, but the load order's trees are
+    `BSLeafAnimNode`s (which the engine's tree animation reads alike), so every tree drew the nodeless wind entry while DCLF
+    kept it off the tree manager's list. Leaf-anim nodes are now listed and clocked by the animation list's rule. Decision
+    498 (`plans/tree-sway.md`).
 -   Tree clocks restarted, and trees drew their listing's wind for a frame, when the tree buffers grew: the clocks and
     wind carry across growth as fade states do. Engine-draw family rebuilds that fail after a shader cache clear keep the
     previous program and log once, instead of ending the session. The carry is unproven in game: the lab's tree table
@@ -327,10 +332,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     of the projected-UV textures at the start of `BSGraphics::State` is the first to check. **Next:** wrap the unwrapped reads,
     list the fields of these objects the game thread writes and move them to the snapshot, and add a debug switch with
     hardware write watchpoints on chosen fields for the game thread.
--   **Near trees may not be in DCLF's tree table (unchecked).** In the lab's load order, at Riverwood, DCLF owns 1764
-    BSTreeNodes (taken off the tree manager's list) but its tree table clocks none: no geometry lists with a TreeAnim
-    technique and a tree fade node, so any such tree would draw the nodeless wind entry (no sway). **Next:** compare tree
-    sway against d3d11 there (`plans/tree-clocks.md`, "Left").
 -   **Native: particle quads face, sort and fade by the game's camera, not the drawn one.** The particle palette rows are
     expanded (`ParticleSnapshots::Expand`) in the frame values' sampling job, a game-half copy-group member run once per
     ticket, with the kick's camera. The render half's camera (`FrameCamera::View()`, the upload job's `job.place`) comes after
@@ -420,6 +421,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **Guest crash in the Sky update under Improved Camera** (run `fc2-gv3b`, once, 5 frames after world-ready).
     ImprovedCameraSE's SkyUpdate -> CS SkySync -> AE 26229/26236 -> `NiLookAtInterpolator` with a null target. Not
     chased. **Next:** check whether SkySync's call into the sky update can run before the look-at target exists.
+-   **Guest stops on Cloud Shadows at Riverwood in SkyrimOvercastWar** (`ORGCloudShadows.cpp:703`, reproduce with
+    `guest+tree-sway`). Fatal tap error: "Cloud Shadows (cs.cloud-shadows) drew a cloud layer's occlusion on D3D11". Seen
+    on the base build by lead treesway, who ran guest with `features.CloudShadows=false`. **Next:** find why that weather's
+    cloud layer reaches the D3D11 occlusion path in guest.
 
 ## Parity checks and tooling
 

@@ -33,7 +33,7 @@ namespace DCLF::Features::TreeWind
 	inline constexpr std::uint32_t kObjectTreeAnim = 1u << 6;
 
 	/**
-	 * @brief A tree's static row, from which TreeWindCS clocks a listed BSTreeNode.
+	 * @brief A tree's static row, from which TreeWindCS clocks a listed BSLeafAnimNode or BSTreeNode.
 	 * It replaces the engine's tree manager (FUN_1404381e0): timer +0x164, camera distance +0x158 within range manager +0x80, and
 	 * gust amplitude +0x15C = 0.25 * sum over k in {1,3,5,7} of sin(k * pi * manager+0x78 * timer) * model scale (+0xB0).
 	 */
@@ -46,7 +46,7 @@ namespace DCLF::Features::TreeWind
 		float previousTimer = 0.0f;
 		float amplitude = 1.0f;
 		std::uint32_t generation = 0;  // new for every listing: the clock row takes the values above again
-		std::uint32_t animated = 0;    // a model is attached (the manager advances only such a node)
+		std::uint32_t animated = 0;    // the manager would advance the node (TreeWindSeeds.cpp, TreeStaticOfNode)
 		// Which of the slot's two seed rows holds this generation's values.
 		std::uint32_t seedOdd = 0;
 		std::uint32_t padding = 0;
