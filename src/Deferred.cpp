@@ -351,10 +351,8 @@ void Deferred::DeferredPasses()
 
 	auto& skylighting = globals::features::skylighting;
 	auto& proceduralGrass = globals::features::proceduralGrass;
-	if (proceduralGrass.loaded) {
-		proceduralGrass.DeferredRendering();
-		context->CopyResource(finalDepthCopy.texture, depth.texture);
-	}
+	if (proceduralGrass.loaded && proceduralGrass.DeferredRendering())
+		context->CopyResource(REX::W32::AsReal(finalDepthCopy.texture), REX::W32::AsReal(depth.texture));
 
 	auto& ssgi = globals::features::screenSpaceGI;
 	if (ssgi.loaded)

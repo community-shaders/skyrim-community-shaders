@@ -5,6 +5,7 @@
 #include "Utils/Game.h"
 
 #include <d3dcompiler.h>
+#include <numbers>
 
 namespace
 {
@@ -378,7 +379,8 @@ void TopDownOcclusion::GatherGeometry()
 		return;
 
 	// Use the loaded reference list, not a render queue, so geometry behind the camera is still in the map.
-	const float radius = halfExtent * 1.5f;
+	// Reach the window's far corner after it moves the refresh distance on both axes, plus padding.
+	const float radius = (halfExtent * 1.25f + paddingWorld) * std::numbers::sqrt2_v<float>;
 	tes->ForEachReferenceInRange(player, radius, [&](RE::TESObjectREFR* a_ref) {
 		if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || !a_ref->Is3DLoaded())
 			return RE::BSContainer::ForEachResult::kContinue;
@@ -543,7 +545,8 @@ bool TopDownOcclusion::PadMaps(ID3D11DeviceContext* context)
 {
 	// Convert world-space padding to texels. Skip padding if less than one texel.
 	const float texel = halfExtent * 2.0f / mapDim;
-	const int radius = static_cast<int>(std::lround(paddingWorld / texel));
+	// The settings cap padding at 128 units. Clamp here too so a bad value cannot stall the GPU.
+	const int radius = static_cast<int>(std::lround(std::clamp(paddingWorld, 0.0f, 128.0f) / texel));
 	if (radius <= 0)
 		return true;
 

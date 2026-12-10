@@ -323,10 +323,13 @@ void PGrassRenderer<QuadrantCount, PatchBladeCount>::SetDensity(const uint32_t g
 }
 
 template <uint32_t QuadrantCount, uint32_t PatchBladeCount>
-void PGrassRenderer<QuadrantCount, PatchBladeCount>::EnsureBladeCapacity(uint64_t requiredBladeCount)
+bool PGrassRenderer<QuadrantCount, PatchBladeCount>::EnsureBladeCapacity(uint64_t requiredBladeCount)
 {
 	if (bladesSB && requiredBladeCount <= bladeBufferCapacity)
-		return;
+		return true;
+	// Keep the current buffer after a failed allocation. The generator drops blades past its end.
+	if (bladeGrowthFailed)
+		return bladesSB != nullptr;
 
 	const uint64_t allocationQuantum = std::max<uint64_t>(patchesPerQuadrant, 1u);
 	const uint64_t maximumCandidateCount = 2u * allocationQuantum * QuadrantCount * (PatchBladeCount + std::max(slopeExtraBlades, handoffExtraBlades));
@@ -342,7 +345,7 @@ void PGrassRenderer<QuadrantCount, PatchBladeCount>::EnsureBladeCapacity(uint64_
 		}
 		requiredBladeCount = maximumCapacity;
 		if (bladesSB && requiredBladeCount <= bladeBufferCapacity)
-			return;
+			return true;
 	}
 
 	uint64_t targetCapacity = std::max(requiredBladeCount, allocationQuantum);
@@ -364,13 +367,22 @@ void PGrassRenderer<QuadrantCount, PatchBladeCount>::EnsureBladeCapacity(uint64_
 	bladesDesc.StructureByteStride = bladeStrideBytes;
 	bladesDesc.ByteWidth = bladeStrideBytes * newCapacity;
 
-	bladesSB = std::make_unique<StructuredBuffer>(bladesDesc, newCapacity, "PGrass::Blades");
-	bladesSB->CreateUAV();
-	bladesSB->CreateSRV();
+	std::unique_ptr<StructuredBuffer> grownBlades;
+	try {
+		grownBlades = std::make_unique<StructuredBuffer>(bladesDesc, newCapacity, "PGrass::Blades");
+		grownBlades->CreateUAV();
+		grownBlades->CreateSRV();
+	} catch (const std::exception& e) {
+		logger::error("[Procedural Grass] {} failed to grow the blade buffer to {} blades: {}", LodDefine(), newCapacity, e.what());
+		bladeGrowthFailed = true;
+		return bladesSB != nullptr;
+	}
+	bladesSB = std::move(grownBlades);
 
 	logger::info("[Procedural Grass] {} blade buffer high-water mark: {} blades ({:.1f} MiB), {} required",
 		LodDefine(), newCapacity, static_cast<double>(bladesDesc.ByteWidth) / (1024.0 * 1024.0), requiredBladeCount);
 	bladeBufferCapacity = newCapacity;
+	return true;
 }
 
 template <uint32_t QuadrantCount, uint32_t PatchBladeCount>
@@ -437,7 +449,10 @@ void PGrassRenderer<QuadrantCount, PatchBladeCount>::GenerateBlades(ID3D11Device
 	if (!hasCachedWorkList || !(workListState == lastWorkListState))
 		BuildVisibleWorkList(quadrants, workListState);
 
-	EnsureBladeCapacity(cachedRequiredBladeCount);
+	if (!EnsureBladeCapacity(cachedRequiredBladeCount)) {
+		ResetIndirectArgs(ctx, false);
+		return;
+	}
 	DispatchGeneration(ctx, bladeGenerator, batchArgsGenerator);
 }
 

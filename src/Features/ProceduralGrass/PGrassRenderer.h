@@ -111,6 +111,7 @@ private:
 	uint32_t patchRows = 0;
 	uint32_t bladeBufferCapacity = 0;
 	bool bladeCapacityClampLogged = false;
+	bool bladeGrowthFailed = false;  // Stops further growth after an allocation fails.
 	std::string quadrantCountString = std::to_string(QuadrantCount);
 
 	winrt::com_ptr<ID3D11ComputeShader> generatorCS;
@@ -244,7 +245,8 @@ private:
 	/** @brief Draws the inner and outer blade lists when their required shaders are available. */
 	void DrawBlades(ID3D11DeviceContext* ctx, bool depth, ID3D11PixelShader* innerPS, ID3D11PixelShader* outerPS);
 	/** Grow the blade buffer for this frame's visible candidate work. */
-	void EnsureBladeCapacity(uint64_t requiredBladeCount);
+	/** @brief Grows the blade buffer to fit the demand. False when no blade buffer exists. */
+	bool EnsureBladeCapacity(uint64_t requiredBladeCount);
 	void AppendVertexShaderDefines(ShaderDefines& defines) const;
 
 	ID3D11ComputeShader* GetBladeGeneratorCS(bool farHandoff = false);

@@ -426,7 +426,7 @@ GrassTierIO main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 	float roughness = GetDistantRoughness(bladeType, appearanceT);
 #			else
 	float roughness = lerp(bladeType.baseMinTipRoughnessStart.x, bladeType.baseMinTipRoughnessStart.y, smoothstep(0.0f, bladeType.baseMinTipRoughnessStart.w, appearanceT));
-	roughness = lerp(roughness, bladeType.baseMinTipRoughnessStart.z, smoothstep(bladeType.baseMinTipRoughnessStart.x, 1.0f, appearanceT));
+	roughness = lerp(roughness, bladeType.baseMinTipRoughnessStart.z, smoothstep(bladeType.baseMinTipRoughnessStart.w, 1.0f, appearanceT));
 #			endif
 
 	// Occlusion follows the blade's real height in the canopy; only colour uses the stabilized sample.

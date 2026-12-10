@@ -66,6 +66,12 @@ float3 GetSurfacePosition(float2 pixel, float depth)
 	return position.xyz / position.w + FrameBuffer::CameraPosAdjust.xyz;
 }
 
+/** @brief Samples scene depth at a render-resolution pixel position. */
+float SampleSceneDepth(float2 pixel)
+{
+	return SceneDepth.SampleLevel(LinearSampler, FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(pixel * dynamicResolutionInverted), 0);
+}
+
 /** @brief Samples depth at the projected point without snapping the probe to a screen pixel. */
 bool SampleSurfaceDepth(float3 position, out float4 probe, out float depth)
 {
@@ -74,7 +80,7 @@ bool SampleSurfaceDepth(float3 position, out float4 probe, out float depth)
 	if (probe.w < 0.0f || any(probe.xy < 2.0f) || any(probe.xy + 2.0f >= rcp(dynamicResolutionInverted)))
 		return false;
 
-	depth = SceneDepth.SampleLevel(LinearSampler, probe.xy * dynamicResolutionInverted, 0);
+	depth = SampleSceneDepth(probe.xy);
 	return depth < 1.0f;
 }
 
@@ -126,10 +132,10 @@ float MeasureHeight(float2 world2D, float previous)
 		return previous;
 
 	float4 depths = float4(
-		SceneDepth.SampleLevel(LinearSampler, (probe.xy + float2(-1.0f, -1.0f)) * dynamicResolutionInverted, 0),
-		SceneDepth.SampleLevel(LinearSampler, (probe.xy + float2(1.0f, -1.0f)) * dynamicResolutionInverted, 0),
-		SceneDepth.SampleLevel(LinearSampler, (probe.xy + float2(-1.0f, 1.0f)) * dynamicResolutionInverted, 0),
-		SceneDepth.SampleLevel(LinearSampler, (probe.xy + float2(1.0f, 1.0f)) * dynamicResolutionInverted, 0));
+		SampleSceneDepth(probe.xy + float2(-1.0f, -1.0f)),
+		SampleSceneDepth(probe.xy + float2(1.0f, -1.0f)),
+		SampleSceneDepth(probe.xy + float2(-1.0f, 1.0f)),
+		SampleSceneDepth(probe.xy + float2(1.0f, 1.0f)));
 	if (any(depths >= 1.0f))
 		return previous;
 

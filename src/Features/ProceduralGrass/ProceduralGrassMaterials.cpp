@@ -190,7 +190,7 @@ PGrassCommon::GrassType ProceduralGrass::BuildGrassType(const GrassTypeFields& s
 
 	// Fit Mid roughness at its three vertex positions to avoid evaluating both smoothstep curves in the vertex shader.
 	const float roughnessAtMidFirst = std::lerp(rough.x, rough.y, Smoothstep(0.0f, roughnessStart, 0.5f));
-	const float roughnessAtMid = std::lerp(roughnessAtMidFirst, rough.z, Smoothstep(rough.x, 1.0f, 0.5f));
+	const float roughnessAtMid = std::lerp(roughnessAtMidFirst, rough.z, Smoothstep(roughnessStart, 1.0f, 0.5f));
 	const float baseToMid = roughnessAtMid - rough.x;
 	const float baseToTip = rough.z - rough.x;
 	t.midRoughnessPolynomial = float4(2.0f * baseToTip - 8.0f * baseToMid, 8.0f * baseToMid - baseToTip, rough.x, 0.0f);

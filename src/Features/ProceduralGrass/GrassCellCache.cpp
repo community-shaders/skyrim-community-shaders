@@ -321,7 +321,7 @@ void GrassCellCache::ParseLandscape(RE::TESFile* file, CellGrass& out, int32_t c
 					const uint16_t position = bigEndian ? Swap16(point.position) : point.position;
 					const float opacity = bigEndian ? SwapF(point.opacity) : point.opacity;
 					if (position < kQuadrantSamples)
-						percents[activeQuadrant][position][activeLayer] = opacity <= 0.0f ? uint8_t{ 0 } : static_cast<uint8_t>(static_cast<int32_t>(opacity * 255.0f));
+						percents[activeQuadrant][position][activeLayer] = std::isfinite(opacity) ? static_cast<uint8_t>(static_cast<int32_t>(std::clamp(opacity, 0.0f, 1.0f) * 255.0f)) : uint8_t{ 0 };
 				}
 			}
 			activeQuadrant = -1;

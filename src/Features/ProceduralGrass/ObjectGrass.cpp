@@ -20,8 +20,16 @@ namespace
 void ProceduralGrass::RebuildObjectGrassRules()
 {
 	objectGrassTextureRules.clear();
+	// Paths that name the same texture resolve in sorted order, so the first spelling wins.
+	std::vector<const std::string*> paths;
+	paths.reserve(settings.objectGrassTextures.size());
 	for (const auto& [path, rule] : settings.objectGrassTextures)
-		objectGrassTextureRules.insert_or_assign(ObjectTextureKey(path), rule);
+		paths.push_back(&path);
+	std::sort(paths.begin(), paths.end(), [](const auto* a, const auto* b) { return *a < *b; });
+	for (const auto* path : paths) {
+		if (!objectGrassTextureRules.try_emplace(ObjectTextureKey(*path), settings.objectGrassTextures.at(*path)).second)
+			logger::warn("[Procedural Grass] Object grass rule {} names a texture that already has a rule; ignoring it", *path);
+	}
 	globals::topDownOcclusion->Invalidate();
 }
 

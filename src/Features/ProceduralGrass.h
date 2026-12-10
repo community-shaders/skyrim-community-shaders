@@ -134,6 +134,7 @@ public:
 			float Density = 1.0f;
 		};
 		bool objectGrassEnabled = true;
+		bool disableVanillaGrass = false;
 		std::unordered_map<std::string, ObjectGrassRule> objectGrassTextures;
 
 		// Debug
@@ -161,6 +162,11 @@ public:
 	/** @brief Draws the per-field override editor for one grass type variant. */
 	bool DrawTypeOverrides(nlohmann::json& ov) const;
 
+	using Feature::Load;
+	/** @brief Loads settings, then the texture types file. Snapshot restores through LoadSettings keep the current types. */
+	void Load(json& o_json) override;
+	/** @brief Saves settings and, once the feature has loaded, the texture types file. */
+	void Save(json& o_json) override;
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 
@@ -172,7 +178,8 @@ public:
 	virtual void SetupResources() override;
 	virtual void ClearShaderCache() override;
 
-	void DeferredRendering() const;
+	/** @brief Draws the deferred grass tiers. Returns whether grass was drawn. */
+	bool DeferredRendering() const;
 	/** Draws reduced-lighting Far grass after deferred composite. */
 	void ForwardRenderFar() const;
 
@@ -215,7 +222,7 @@ private:
 	uint64_t farVisibleStamp = (std::numeric_limits<uint64_t>::max)();
 	std::array<bool, PGrassCommon::LowTierQuadrantCap> nearCoveredQuadrants{};
 
-	bool vanillaGrassSuppressed = false;  // This feature turned vanilla grass off and owes it back when disabled.
+	bool vanillaGrassSuppressed = false;  // This feature turned vanilla grass off and owes it back when no longer wanted.
 
 	// Far reads LAND data on workers. Near tiers use loaded cell LAND data.
 	GrassCellCache grassCellCache;
@@ -431,6 +438,8 @@ private:
 	void SaveTextureTypes() const;
 
 	static bool ConsoleFunc_ToggleGrass();
+	/** @brief True when the user asked to turn vanilla grass off and procedural grass is rendering. */
+	bool ShouldSuppressVanillaGrass() const;
 
 	static std::vector<uint16_t> CreateVertexIndicesArray(uint16_t vertCount);
 
@@ -501,7 +510,7 @@ private:
 	/** @brief Largest Far radius setting that fits the Far quadrant buffer around a loaded grid of this radius. */
 	static int32_t MaxFarExtraCells(int32_t loadedCellRadius)
 	{
-		return std::max(0, PGrassCommon::FarCellRadiusCap - PGrassCommon::FarStreamGuardCells - loadedCellRadius);
+		return std::max(1, PGrassCommon::FarCellRadiusCap - PGrassCommon::FarStreamGuardCells - loadedCellRadius);
 	}
 
 	/** @brief Binds the constant buffers, heightmap and sampler every generator dispatch reads. */

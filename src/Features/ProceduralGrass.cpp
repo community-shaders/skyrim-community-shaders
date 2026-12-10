@@ -9,6 +9,7 @@
 #include "ProceduralGrass/TopDownOcclusion.h"
 #include "ScreenSpaceGI.h"
 #include "ScreenSpaceShadows.h"
+#include "ShaderCache.h"
 #include "Skylighting.h"
 #include "State.h"
 #include "TerrainBlending.h"
@@ -74,9 +75,9 @@ void ProceduralGrass::PostPostLoad()
 
 void ProceduralGrass::DataLoaded()
 {
-	// Turn vanilla grass off before cells load so it never generates; PostDepthRendering keeps it in sync afterwards.
+	// Turn vanilla grass off before cells load so it never generates. PostDepthRendering keeps it in sync afterwards.
 	const auto grassManager = globals::game::grassManager;
-	if (settings.Enabled && grassManager && grassManager->enableGrass && !vanillaGrassSuppressed) {
+	if (ShouldSuppressVanillaGrass() && grassManager && grassManager->enableGrass && !vanillaGrassSuppressed) {
 		vanillaGrassSuppressed = true;
 		ConsoleFunc_ToggleGrass();
 	}
@@ -113,6 +114,11 @@ void ProceduralGrass::Main_RenderShadowmasks_UpdateCamera::thunk(RE::BSGraphics:
 	globals::features::proceduralGrass.PostDepthRendering();
 }
 
+bool ProceduralGrass::ShouldSuppressVanillaGrass() const
+{
+	return settings.Enabled && settings.disableVanillaGrass && globals::shaderCache->IsEnabled();
+}
+
 bool ProceduralGrass::ConsoleFunc_ToggleGrass()
 {
 	using func_t = decltype(&ConsoleFunc_ToggleGrass);
@@ -125,12 +131,13 @@ void ProceduralGrass::PostDepthRendering()
 	const auto ctx = globals::d3d::context;
 	const auto renderer = globals::game::renderer;
 
-	// Procedural grass replaces vanilla grass while enabled and hands it back when disabled.
+	// Runs even with shaders off, so vanilla grass returns as soon as procedural grass stops rendering.
 	if (const auto grassManager = globals::game::grassManager) {
-		if (settings.Enabled && grassManager->enableGrass) {
+		const bool suppressVanilla = ShouldSuppressVanillaGrass();
+		if (suppressVanilla && grassManager->enableGrass) {
 			ConsoleFunc_ToggleGrass();
 			vanillaGrassSuppressed = true;
-		} else if (!settings.Enabled && vanillaGrassSuppressed) {
+		} else if (!suppressVanilla && vanillaGrassSuppressed) {
 			if (!grassManager->enableGrass)
 				ConsoleFunc_ToggleGrass();
 			vanillaGrassSuppressed = false;
@@ -146,6 +153,7 @@ void ProceduralGrass::PostDepthRendering()
 
 	const PipelineStateBackup stateBackup(ctx);
 
+	globals::topDownOcclusion->SetPaddingWorld(settings.occlusionPadding);  // Pre-pad the map for one generator centre tap.
 	globals::topDownOcclusion->Render();
 	GetVisibleQuadrants();
 	// Grass Optimizations reuses this shared pyramid later in the frame.
@@ -183,16 +191,7 @@ void ProceduralGrass::CopyDepthBuffer(ID3D11DeviceContext* ctx, RE::BSGraphics::
 {
 	const auto& zPrepassCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 	const auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-
-	ID3D11Resource* zPrepassCopyResource;
-	ID3D11Resource* mainDepthResource;
-	zPrepassCopy.views[0]->GetResource(&zPrepassCopyResource);
-	mainDepth.views[0]->GetResource(&mainDepthResource);
-
-	ctx->CopyResource(zPrepassCopyResource, mainDepthResource);
-
-	zPrepassCopyResource->Release();
-	mainDepthResource->Release();
+	ctx->CopyResource(REX::W32::AsReal(zPrepassCopy.texture), REX::W32::AsReal(mainDepth.texture));
 }
 
 void ProceduralGrass::UpdateDepthBaseCutoff()
@@ -270,7 +269,7 @@ void ProceduralGrass::PostDepthRenderPrep(ID3D11DeviceContext* ctx, RE::BSGraphi
 	}
 	auto& mainTex = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	D3D11_TEXTURE2D_DESC texDesc;
-	mainTex.texture->GetDesc(&texDesc);
+	REX::W32::AsReal(mainTex.texture)->GetDesc(&texDesc);
 
 	const float2 renderSize = Util::ConvertToDynamic(float2((float)texDesc.Width, (float)texDesc.Height));
 	SetViewport(ctx, renderSize);
@@ -323,7 +322,6 @@ void ProceduralGrass::PostDepthRenderPrep(ID3D11DeviceContext* ctx, RE::BSGraphi
 	grassGlobals.grassPBRLightingScale = grassLightingScale;
 
 	const auto topDown = globals::topDownOcclusion;
-	topDown->SetPaddingWorld(settings.occlusionPadding);  // Pre-pad the map for one generator centre tap.
 	grassGlobals.occlusionHalfExtent = topDown->GetHalfExtent();
 	grassGlobals.occlusionInvExtent = 1.0f / (topDown->GetHalfExtent() * 2.0f);
 	grassGlobals.occlusionMapDim = topDown->GetMapDim();
@@ -445,10 +443,10 @@ ProceduralGrass::FarRange ProceduralGrass::GetFarRange() const
 	FarRange range{};
 	range.loadedGridLength = cells ? static_cast<int32_t>(cells->length) : 5;
 	range.loadedCellRadius = range.loadedGridLength / 2;
-	range.extraCells = std::clamp(settings.grassCellRadius, 0, MaxFarExtraCells(range.loadedCellRadius));
-	range.streamRadius = std::min(range.loadedCellRadius + std::max(range.extraCells, 1) + PGrassCommon::FarStreamGuardCells, PGrassCommon::FarCellRadiusCap);
+	range.extraCells = std::clamp(settings.grassCellRadius, 1, MaxFarExtraCells(range.loadedCellRadius));
+	range.streamRadius = std::min(range.loadedCellRadius + range.extraCells + PGrassCommon::FarStreamGuardCells, PGrassCommon::FarCellRadiusCap);
 	range.start = range.loadedGridLength * 2048.0f;
-	range.end = range.start + std::max(range.extraCells, 1) * 4096.0f;
+	range.end = range.start + range.extraCells * 4096.0f;
 	return range;
 }
 
@@ -605,7 +603,7 @@ void ProceduralGrass::UnbindGeneratorResources(ID3D11DeviceContext* ctx)
 void ProceduralGrass::RenderDepth(ID3D11DeviceContext* ctx) const
 {
 	const auto& mainDepth = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-	ctx->OMSetRenderTargets(0, nullptr, mainDepth.views[0]);
+	ctx->OMSetRenderTargets(0, nullptr, REX::W32::AsReal(mainDepth.views[0]));
 
 	ctx->RSSetState(noCullRS);
 	ctx->OMSetDepthStencilState(depthWriteDS, 0);
@@ -629,11 +627,11 @@ void ProceduralGrass::RenderDepth(ID3D11DeviceContext* ctx) const
 	ctx->VSSetShaderResources(0, 1, &nullBladeSRV);
 }
 
-void ProceduralGrass::DeferredRendering() const
+bool ProceduralGrass::DeferredRendering() const
 {
 	const auto player = RE::PlayerCharacter::GetSingleton();
 	if (!settings.Enabled || !player || globals::state->isMapMenuOpen)
-		return;
+		return false;
 
 	const auto ctx = globals::d3d::context;
 	const auto renderer = globals::game::renderer;
@@ -645,6 +643,7 @@ void ProceduralGrass::DeferredRendering() const
 	}
 
 	ctx->OMSetRenderTargets(0, nullptr, nullptr);
+	return true;
 }
 
 void ProceduralGrass::DeferredRenderPrep(ID3D11DeviceContext* ctx, RE::BSGraphics::Renderer* renderer) const
@@ -654,29 +653,31 @@ void ProceduralGrass::DeferredRenderPrep(ID3D11DeviceContext* ctx, RE::BSGraphic
 	const auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 
 	ID3D11RenderTargetView* rtvs[8] = {
-		mainTex.RTV,
-		renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].RTV,
-		renderTargets[RE::RENDER_TARGETS::kRAWINDIRECT_DOWNSCALED].RTV,
-		renderTargets[RE::RENDER_TARGETS::kINDIRECT].RTV,
-		renderTargets[RE::RENDER_TARGETS::kINDIRECT_DOWNSCALED].RTV,
-		globals::features::dynamicCubemaps.loaded ? renderTargets[RE::RENDER_TARGETS::kRAWINDIRECT].RTV : nullptr,
-		renderTargets[RE::RENDER_TARGETS::kRAWINDIRECT_PREVIOUS].RTV,
-		renderTargets[RE::RENDER_TARGETS::kRAWINDIRECT_PREVIOUS_DOWNSCALED].RTV,
+		REX::W32::AsReal(mainTex.RTV),
+		REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].RTV),
+		REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kRAWINDIRECT_DOWNSCALED].RTV),
+		REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kINDIRECT].RTV),
+		REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kINDIRECT_DOWNSCALED].RTV),
+		globals::features::dynamicCubemaps.loaded ? REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kRAWINDIRECT].RTV) : nullptr,
+		REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kRAWINDIRECT_PREVIOUS].RTV),
+		REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kRAWINDIRECT_PREVIOUS_DOWNSCALED].RTV),
 	};
 
 	D3D11_TEXTURE2D_DESC texDesc;
-	mainTex.texture->GetDesc(&texDesc);
+	REX::W32::AsReal(mainTex.texture)->GetDesc(&texDesc);
 
 	SetViewport(ctx, Util::ConvertToDynamic(float2((float)texDesc.Width, (float)texDesc.Height)));
 
-	ctx->OMSetRenderTargets(ARRAYSIZE(rtvs), rtvs, mainDepth.views[0]);
+	ctx->OMSetRenderTargets(ARRAYSIZE(rtvs), rtvs, REX::W32::AsReal(mainDepth.views[0]));
 
 	const auto& shadowMask = renderTargets[RE::RENDER_TARGETS::kSHADOW_MASK];
-	ctx->PSSetShaderResources(14, 1, &shadowMask.SRV);
+	ID3D11ShaderResourceView* shadowMaskSRV = REX::W32::AsReal(shadowMask.SRV);
+	ctx->PSSetShaderResources(14, 1, &shadowMaskSRV);
 	ctx->PSSetSamplers(14, 1, &shadowSampler);
 
 	const auto& precipOcclusionTexture = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];
-	ctx->PSSetShaderResources(70, 1, &precipOcclusionTexture.depthSRV);
+	ID3D11ShaderResourceView* precipOcclusionSRV = REX::W32::AsReal(precipOcclusionTexture.depthSRV);
+	ctx->PSSetShaderResources(70, 1, &precipOcclusionSRV);
 
 	ctx->PSSetSamplers(0, 1, &linearClampSampler);
 
@@ -734,7 +735,7 @@ void ProceduralGrass::DarkenTerrainUnderGrass() const
 	auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 
 	D3D11_TEXTURE2D_DESC texDesc;
-	mainTex.texture->GetDesc(&texDesc);
+	REX::W32::AsReal(mainTex.texture)->GetDesc(&texDesc);
 	const float2 viewportSize = Util::ConvertToDynamic(float2((float)texDesc.Width, (float)texDesc.Height));
 	SetViewport(ctx, viewportSize);
 
@@ -794,7 +795,8 @@ void ProceduralGrass::DarkenTerrainUnderGrass() const
 
 	ctx->OMSetRenderTargets(0, nullptr, nullptr);
 	if (terrainCanopyTypedLoadSupported) {
-		ctx->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, 1, &mainTex.UAV, nullptr);
+		ID3D11UnorderedAccessView* mainUAV = REX::W32::AsReal(mainTex.UAV);
+		ctx->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, 1, &mainUAV, nullptr);
 	} else {
 		// Older devices read a copy because they cannot load the scene's typed UAV format.
 		if (!terrainDarkeningSceneCopy || terrainDarkeningSceneCopy->desc.Width != texDesc.Width ||
@@ -811,10 +813,11 @@ void ProceduralGrass::DarkenTerrainUnderGrass() const
 			srvDesc.Texture2D.MipLevels = copyDesc.MipLevels;
 			terrainDarkeningSceneCopy->CreateSRV(srvDesc);
 		}
-		ctx->CopyResource(terrainDarkeningSceneCopy->resource.get(), mainTex.texture);
+		ctx->CopyResource(terrainDarkeningSceneCopy->resource.get(), REX::W32::AsReal(mainTex.texture));
 		ID3D11ShaderResourceView* sceneSRV = terrainDarkeningSceneCopy->srv.get();
 		ctx->PSSetShaderResources(6, 1, &sceneSRV);
-		ctx->OMSetRenderTargets(1, &mainTex.RTV, nullptr);
+		ID3D11RenderTargetView* mainRTV = REX::W32::AsReal(mainTex.RTV);
+		ctx->OMSetRenderTargets(1, &mainRTV, nullptr);
 	}
 	ctx->OMSetBlendState(defaultBlend, nullptr, 0xFFFFFFFF);
 	ctx->OMSetDepthStencilState(noDepthDSS, 0);
@@ -826,10 +829,10 @@ void ProceduralGrass::DarkenTerrainUnderGrass() const
 	auto& terrainBlending = globals::features::terrainBlending;
 	auto renderedDepthSRV = terrainBlending.loaded && terrainBlending.settings.Enabled && terrainBlending.depthSRVBackup ?
 	                            terrainBlending.depthSRVBackup :
-	                            mainDepth.depthSRV;
+	                            REX::W32::AsReal(mainDepth.depthSRV);
 	// The object masks keep the generator's registers so the darkening reuses its object test.
 	auto* topDown = globals::topDownOcclusion;
-	ID3D11ShaderResourceView* srvs[6] = { mainDepth.depthSRV, grassPresenceTexture ? grassPresenceTexture->srv.get() : nullptr, topDown->GetHighSRV(), renderedDepthSRV,
+	ID3D11ShaderResourceView* srvs[6] = { REX::W32::AsReal(mainDepth.depthSRV), grassPresenceTexture ? grassPresenceTexture->srv.get() : nullptr, topDown->GetHighSRV(), renderedDepthSRV,
 		topDown->GetLowSRV(), terrainHeightSRV };
 	ctx->PSSetShaderResources(0, 6, srvs);
 	ID3D11ShaderResourceView* canopySRV = terrainCanopyTexture ? terrainCanopyTexture->srv.get() : nullptr;
@@ -924,7 +927,7 @@ void ProceduralGrass::UpdateTerrainLift(ID3D11DeviceContext* ctx, RE::BSGraphics
 
 	ID3D11ShaderResourceView* srvs[2] = {
 		globals::terrainHeightMap->GetSRV(),
-		renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV
+		REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV)
 	};
 	ctx->CSSetShaderResources(0, 2, srvs);
 	ID3D11UnorderedAccessView* liftUAVs[3] = { terrainLiftMeasuredTexture->uav.get(), terrainLiftTexture->uav.get(), terrainLiftSurfaceTexture->uav.get() };
@@ -990,8 +993,8 @@ void ProceduralGrass::ForwardRenderFar() const
 	auto& renderTargets = renderer->GetRuntimeData().renderTargets;
 	auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 	// Far writes its own motion vectors so TAA reprojects its blades rather than the surface behind them.
-	ID3D11RenderTargetView* farTargets[2] = { renderTargets[RE::RENDER_TARGETS::kMAIN].RTV, renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].RTV };
-	ctx->OMSetRenderTargets(2, farTargets, mainDepth.views[0]);
+	ID3D11RenderTargetView* farTargets[2] = { REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kMAIN].RTV), REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].RTV) };
+	ctx->OMSetRenderTargets(2, farTargets, REX::W32::AsReal(mainDepth.views[0]));
 	ctx->OMSetBlendState(defaultBlend, nullptr, 0xFFFFFFFF);
 
 	// Opaque depth makes Far output independent of append order.
@@ -1027,8 +1030,7 @@ void ProceduralGrass::ForwardRenderFar() const
 	auto& terrainBlending = globals::features::terrainBlending;
 	if (terrainBlending.loaded && terrainBlending.settings.Enabled)
 		terrainBlending.MergeSceneDepthIntoBlend();
-	else
-		CopyDepthBuffer(ctx, renderer);
+	CopyDepthBuffer(ctx, renderer);
 
 	ctx->PSSetShaderResources(3, 1, &previousEffectDepthSRV);
 	ctx->PSSetShaderResources(17, 1, &previousSceneDepthSRV);

@@ -75,7 +75,8 @@ namespace PGrassCommon
 		/** @brief Picks a variant by its weight from a uniform 32-bit hash. */
 		uint8_t Select(uint32_t hash) const
 		{
-			const float r = (hash * (1.0f / 4294967296.0f)) * total;
+			// Double keeps r strictly below total, so a zero-weight variant at the end is never chosen.
+			const double r = (hash * (1.0 / 4294967296.0)) * total;
 			for (size_t i = 0; i < ids.size(); ++i) {
 				if (r < cumulative[i])
 					return ids[i];

@@ -55,7 +55,7 @@ void TopDownOcclusion::ResolveGrassSurface(CapturedGeometry& entry, bool allowGr
 
 			const auto* lightingMaterial = static_cast<const RE::BSLightingShaderMaterialBase*>(material);
 			const bool vertexAlpha = property->flags.all(kVertexAlpha, kVertexColors) && !property->flags.any(kTreeAnim) && desc.HasFlag(RE::BSGraphics::Vertex::VF_COLORS);
-			entry.grassAlphaTexture.copy_from(rendererTexture->resourceView);
+			entry.grassAlphaTexture.copy_from(REX::W32::AsReal(rendererTexture->resourceView));
 			entry.grassAlphaParams = { alpha->alphaThreshold / 255.0f, lightingMaterial->materialAlpha, vertexAlpha ? 1.0f : 0.0f, 0.0f };
 			entry.grassUVTransform = { material->texCoordScale[0].x, material->texCoordScale[0].y, material->texCoordOffset[0].x, material->texCoordOffset[0].y };
 			entry.grassAlphaSampler = static_cast<uint8_t>(std::clamp(lightingMaterial->textureClampMode, 0, 3));

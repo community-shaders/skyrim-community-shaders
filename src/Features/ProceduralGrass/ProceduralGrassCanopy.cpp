@@ -12,7 +12,7 @@ void ProceduralGrass::CreateTerrainCanopyResources()
 {
 	auto* renderer = globals::game::renderer;
 	D3D11_TEXTURE2D_DESC mainDesc{};
-	renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&mainDesc);
 	D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support{ mainDesc.Format, 0 };
 	terrainCanopyTypedLoadSupported = SUCCEEDED(globals::d3d::device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) &&
 	                                  (support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD) != 0;
@@ -119,8 +119,8 @@ void ProceduralGrass::RenderTerrainCanopy(ID3D11DeviceContext* ctx, RE::BSGraphi
 
 	auto& targets = renderer->GetRuntimeData().renderTargets;
 	ID3D11ShaderResourceView* depth = Util::GetCurrentSceneDepthSRV(false);
-	ID3D11ShaderResourceView* mask = targets[RE::RENDER_TARGETS::kRAWINDIRECT_PREVIOUS_DOWNSCALED].SRV;
-	ID3D11ShaderResourceView* shadow = targets[RE::RENDER_TARGETS::kSHADOW_MASK].SRV;
+	ID3D11ShaderResourceView* mask = REX::W32::AsReal(targets[RE::RENDER_TARGETS::kRAWINDIRECT_PREVIOUS_DOWNSCALED].SRV);
+	ID3D11ShaderResourceView* shadow = REX::W32::AsReal(targets[RE::RENDER_TARGETS::kSHADOW_MASK].SRV);
 	ID3D11ShaderResourceView* hiZ = globals::hiZPyramid->GetSRV();
 	ID3D11ShaderResourceView* types = terrainCanopyTexture->srv.get();
 	ID3D11ShaderResourceView* ambient = distantAmbientLUT->srv.get();
@@ -159,7 +159,7 @@ void ProceduralGrass::RenderTerrainCanopy(ID3D11DeviceContext* ctx, RE::BSGraphi
 	ctx->CSSetSamplers(0, 1, &linearClampSampler);
 	ctx->CSSetSamplers(14, 1, &shadowSampler);
 
-	ID3D11UnorderedAccessView* output = targets[RE::RENDER_TARGETS::kMAIN].UAV;
+	ID3D11UnorderedAccessView* output = REX::W32::AsReal(targets[RE::RENDER_TARGETS::kMAIN].UAV);
 	ctx->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
 	ctx->CSSetShader(terrainCanopyCS, nullptr, 0);
 	const float2 size = float2(1.0f / grassGlobalsStaging->dynamicResolutionInverted.x, 1.0f / grassGlobalsStaging->dynamicResolutionInverted.y);

@@ -134,6 +134,7 @@ namespace
 		v("OcclusionBias", s.occlusionBias);
 		v("GrassMapEdgeNoise", s.grassMapEdgeNoise);
 		v("ObjectGrassEnabled", s.objectGrassEnabled);
+		v("DisableVanillaGrass", s.disableVanillaGrass);
 		v("ObjectGrassTextures", s.objectGrassTextures);
 		v("ViewThicken", s.grassViewThicken);
 
@@ -439,12 +440,6 @@ void ProceduralGrass::SaveTextureTypes() const
 		return;
 	}
 
-	std::ofstream output(path);
-	if (!output.is_open()) {
-		logger::warn("[Procedural Grass] Failed to open texture types file for saving: {}", path.string());
-		return;
-	}
-
 	json textureTypesJson = json::object();
 	for (const auto& [key, defs] : settings.textureTypes) {
 		json variants = json::array();
@@ -457,10 +452,21 @@ void ProceduralGrass::SaveTextureTypes() const
 		textureTypesJson[key] = std::move(variants);
 	}
 
+	// Write a temporary file and swap it in, so a failed write keeps the previous file.
+	auto tempPath = path;
+	tempPath += ".tmp";
 	try {
-		output << textureTypesJson.dump(1);
-	} catch (const nlohmann::json::exception& e) {
+		const auto contents = textureTypesJson.dump(1);
+		std::ofstream output(tempPath, std::ios::binary | std::ios::trunc);
+		output << contents;
+		output.close();
+		if (!output)
+			throw std::runtime_error("write failed");
+		std::filesystem::rename(tempPath, path);
+	} catch (const std::exception& e) {
 		logger::warn("[Procedural Grass] Failed to save texture types file {}: {}", path.string(), e.what());
+		std::error_code ec;
+		std::filesystem::remove(tempPath, ec);
 	}
 }
 
@@ -474,8 +480,8 @@ void ProceduralGrass::DrawSettings()
 			T("feature.procedural_grass.object_grass_tooltip", "Enables grass on supported static objects, such as dirt cliffs.")))
 		globals::topDownOcclusion->Invalidate();
 
-	if (Util::Button(T("feature.procedural_grass.toggle_vanilla_grass", "Toggle Vanilla Grass Rendering")))
-		ConsoleFunc_ToggleGrass();
+	SettingCheckbox(T("feature.procedural_grass.disable_vanilla_grass", "Disable vanilla grass"), settings.disableVanillaGrass,
+		T("feature.procedural_grass.disable_vanilla_grass_tooltip", "Turns vanilla grass off while procedural grass is rendering."));
 
 	ImGui::Separator();
 
@@ -600,7 +606,7 @@ void ProceduralGrass::DrawSettings()
 			ApplyTierDensities();
 		DrawSettingDescription(T("feature.procedural_grass.low_density_tooltip", "Sets blade density in the low-detail grass tier and scales far-tier density."));
 
-		DensitySlider(T("feature.procedural_grass.far_radius", "Far Grass Radius (cells)"), settings.grassCellRadius, 0, MaxFarExtraCells(GetFarRange().loadedCellRadius));
+		DensitySlider(T("feature.procedural_grass.far_radius", "Far Grass Radius (cells)"), settings.grassCellRadius, 1, MaxFarExtraCells(GetFarRange().loadedCellRadius));
 		DrawSettingDescription(T("feature.procedural_grass.far_radius_tooltip", "Sets how many exterior cells beyond loaded grass receive the far grass tier."));
 		if (DensitySlider(T("feature.procedural_grass.far_density", "Far Grass Density"), settings.farGrassDensity, 8, 160))
 			ApplyTierDensities();
@@ -790,8 +796,11 @@ void ProceduralGrass::DrawGrassTypeEditor()
 				if (ImGui::SmallButton(T("feature.procedural_grass.remove", "Remove")))
 					removeIndex = static_cast<int>(i);
 
+				// A full type pool can still free a slot but cannot take a bare variant back.
+				ImGui::BeginDisabled(def.noGrass && typeAllocation.size() + 2 >= PGrassCommon::MaxGrassTypes);
 				if (ImGui::Checkbox(T("feature.procedural_grass.no_grass", "No Grass"), &def.noGrass))
 					typesChanged = true;
+				ImGui::EndDisabled();
 				DrawSettingDescription(T("feature.procedural_grass.no_grass_tooltip", "Makes this weighted variant produce bare terrain instead of grass."));
 
 				ImGui::BeginDisabled(def.noGrass);
@@ -811,6 +820,15 @@ void ProceduralGrass::DrawGrassTypeEditor()
 
 			if (removeIndex >= 0) {
 				defs.erase(defs.begin() + removeIndex);
+				// Keep object rules on the same variant. Rules on the removed one become invalid and stay bare.
+				for (auto& [path, rule] : settings.objectGrassTextures) {
+					if (rule.LandTexture != key)
+						continue;
+					if (rule.Variant == static_cast<uint32_t>(removeIndex))
+						rule.Variant = UINT32_MAX;
+					else if (rule.Variant > static_cast<uint32_t>(removeIndex))
+						--rule.Variant;
+				}
 				typesChanged = true;
 			}
 
@@ -849,11 +867,13 @@ void ProceduralGrass::LoadSettings(json& o_json)
 	ForEachSettingKey(settings, [&](const char* key, auto& value) { value = o_json.value(key, value); });
 	settings.clumpGridSize = std::clamp(settings.clumpGridSize, MinClumpGridSize, MaxClumpGridSize);
 	settings.clumpHeightFactor = std::clamp(settings.clumpHeightFactor, 0.0f, 1.0f);
+	settings.occlusionPadding = std::clamp(settings.occlusionPadding, 0.0f, 128.0f);
+	if (!(settings.occlusionHalfExtent >= 1024.0f && settings.occlusionHalfExtent <= 16384.0f))
+		settings.occlusionHalfExtent = Settings{}.occlusionHalfExtent;
 	windDirection = float2(std::cos(settings.windAngle), std::sin(settings.windAngle));
 
-	LoadTextureTypes();
 	RebuildTypeAllocation();
-	// Cached LAND ids carry the previous texture types; drop them as RestoreDefaultSettings does.
+	// Cached LAND ids carry the previous texture types. Drop them as RestoreDefaultSettings does.
 	ClearGrassMapCache();
 
 	settings.midGrassDensity = std::clamp(settings.midGrassDensity, 8, 320);
@@ -892,9 +912,26 @@ void ProceduralGrass::ApplyTierDensities()
 		grassRendererFarLOD->SetDensity(FarPatchDensity(), static_cast<uint32_t>(settings.lowGrassDensity));
 }
 
+void ProceduralGrass::Load(json& o_json)
+{
+	Feature::Load(o_json);
+	if (!loaded)
+		return;
+	LoadTextureTypes();
+	RebuildTypeAllocation();
+	ClearGrassMapCache();
+}
+
+void ProceduralGrass::Save(json& o_json)
+{
+	Feature::Save(o_json);
+	// Without a successful Load the in-memory types are not the user's, so the file is left alone.
+	if (loaded)
+		SaveTextureTypes();
+}
+
 void ProceduralGrass::SaveSettings(json& o_json)
 {
-	SaveTextureTypes();
 	o_json = settings;
 	ForEachSettingKey(settings, [&](const char* key, const auto& value) { o_json[key] = value; });
 }
