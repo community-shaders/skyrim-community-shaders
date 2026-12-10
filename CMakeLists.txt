@@ -18,7 +18,7 @@ endif()
 project(
     # gersemi: ignore
     CommunityShaders
-    VERSION 2.0.5
+    VERSION 2.0.6
     LANGUAGES CXX
 )
 
