@@ -90,6 +90,10 @@ The zip holds DCLF's state at the start and the end, what it did during the reco
 memory and system memory the game used, a screenshot, your logs, your Community Shaders settings, your load order and your SKSE
 plugins. Paths under your user folder are written as `%USERPROFILE%`.
 
+It also lists every pipeline and shader DCLF made this session. `pipelines.csv` names each pipeline as GPU profilers show it, with
+its shaders and depth state, and flags a pixel shader whose depth test runs after shading when it could run before.
+`stages.csv` has what compiles each shader again outside the game.
+
 For a shadow problem, take the capture outdoors while the wrong shadow is on screen and keep looking at it until the capture
 ends. Shortly after it starts the sunlight looks wrong for under a second: that is the capture photographing the sun's shadow
 maps, not a new problem.
@@ -101,7 +105,10 @@ the capture. Community Shaders starts AMD's tool (`CommunityShaders\bin\RadeonDe
 background when the game starts, so a change applies at the next launch. Leave it Off unless the developer asks for one:
 
 - **Profile (RGP)**: one frame of GPU timings, taken in the middle of the capture. The game stops for a moment while it is
-  taken. Pass names show in DXVK Vulkan and native Vulkan; native Direct3D 12 shows none.
+  taken. Pass names show in DXVK Vulkan and native Vulkan; native Direct3D 12 shows none. Each pipeline's register use and
+  spills also go to the log.
+- **Profile with instruction tracing (RGP)**: the same, plus the time each shader spends on each instruction. Take it when the
+  developer asks which part of a shader is slow. The game stops for longer, and the file is several times larger.
 - **Memory trace (RMV)**: every GPU memory allocation since the game started, written when the capture ends. It costs little
   while the game runs, but the file grows with the session and can reach hundreds of MB. A file over 512 MB stays where it is
   and the capture's `manifest.json` names it.

@@ -3,9 +3,11 @@
 #include "CaptureInternal.h"
 #include "RadeonPanel.h"
 
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineCensus.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
 #include "Utils/Clipboard.h"
 #include "Utils/FileSystem.h"
+#include "Utils/Switches.h"
 
 #include <Psapi.h>
 
@@ -381,13 +383,13 @@ namespace DCLF::Capture
 		/** @brief The main passes' pipeline statistics: per pass kind, the mean of each run's last results over the window's samples. */
 		std::string PassStatsCsv(const Session& a_session)
 		{
-			std::string out = "pass,samples,runs,ranges_not_run";
+			std::string out = "pass,samples,runs,ranges_not_run,recordings";
 			for (const auto* field : PassStatsCapture::kFieldNames)
 				out += fmt::format(",{}_per_run", field);
 			out += '\n';
 			const auto& sum = a_session.passStatsSum;
 			for (std::size_t kind = 0; kind < PassStatsCapture::kKindNames.size(); ++kind) {
-				out += fmt::format("{},{},{},{}", PassStatsCapture::kKindNames[kind], a_session.passStatsSamples, sum.runs[kind], sum.notRun[kind]);
+				out += fmt::format("{},{},{},{},{}", PassStatsCapture::kKindNames[kind], a_session.passStatsSamples, sum.runs[kind], sum.notRun[kind], sum.recorded[kind]);
 				for (std::size_t field = 0; field < PassStatsCapture::kFieldNames.size(); ++field)
 					out += sum.runs[kind] ? fmt::format(",{:.0f}", double(sum.sums[kind][field]) / double(sum.runs[kind])) : std::string(",");
 				out += '\n';
@@ -485,11 +487,21 @@ namespace DCLF::Capture
 			s.Note("gpu-summary.txt", "skipped: no render graph timings this session");
 		}
 		if (s.passStats) {
-			if (s.passStatsSum.available)
+			if (s.passStatsSum.available) {
 				Write(s, s.dir / "pass-stats.csv", PassStatsCsv(s), "pass-stats.csv");
-			else
+				s.Note("pass-stats.csv ranges", fmt::format("{} run ranges used, {} runs refused one", s.passStatsSum.rangesUsed, s.passStatsSum.rangesRefused));
+			} else
 				s.Note("pass-stats.csv", "skipped: no pipeline statistics query pool on this device");
 		}
+		// Every pipeline and stage DCLF made this session: pipelines.csv names the shaders a GPU profile shows, with the check of each
+		// fragment stage against its depth state; stages.csv has the defines that compile each stage again.
+		Write(s, s.dir / "pipelines.csv", PipelineCensus::PipelinesCsv(), "pipelines.csv");
+		Write(s, s.dir / "stages.csv", PipelineCensus::StagesCsv(), "stages.csv");
+		s.Note("pipelines.csv findings", fmt::format("{} pipelines with a depth test defect (logged as warnings), {} without early tests that could have them",
+											 PipelineCensus::Findings(), PipelineCensus::Advisories()));
+		s.Note("driver pipeline statistics", ::Switches::IsSet("DXVK_PIPELINE_STATS") ?
+		                                         "on: PipelineStats lines in logs/CommunityShaders.log, named as in pipelines.csv" :
+		                                         "off: set DXVK_PIPELINE_STATS=1 (or take an AMD profile capture) to log them");
 		Write(s, s.dir / "environment.json", Redact(s.environment), "environment.json");
 		Write(s, s.dir / "features.json", s.features, "features.json");
 		Write(s, s.dir / "settings.json", Redact(s.settings), "settings.json");

@@ -796,7 +796,7 @@ namespace DCLF
 			pulled.depth = desc.depth;
 			pulled.blend = desc.blend;
 			pulled.targets = desc.targets;
-			pulled.Create(a_device, built->pulledDepth, "pulled depth");
+			pulled.Create(a_device, built->pulledDepth, fmt::format("{} pulled depth", keyName));
 			// The focus marks redraw a focus target's members over the main depth and set the stencil to target index + 1, as
 			// Main::RenderDepth does for the shadow mask's focus test. A small bias toward the camera keeps every pixel of the
 			// member's own depth passing when another vertex build of it wrote that depth.
@@ -810,7 +810,7 @@ namespace DCLF
 			mark.depth.ds.front = { rhi::StencilOp::Keep, rhi::StencilOp::Keep, rhi::StencilOp::Replace, rhi::CompareOp::Always };
 			mark.depth.ds.back = mark.depth.ds.front;
 			mark.raster.rs.depthBias -= kFocusMarkDepthBias;
-			mark.Create(a_device, built->pulledMark, "pulled focus mark");
+			mark.Create(a_device, built->pulledMark, fmt::format("{} pulled focus mark", keyName));
 			if (built->pulledDepth && ReplayCapture::Enabled())
 				ReplayCapture::NotePipeline(built->pulledDepth->GetHandle(), { keyName + " depth",
 					ReplayStageKey(ShaderPrograms::LightingStages(a_key)[zVertexStage]),

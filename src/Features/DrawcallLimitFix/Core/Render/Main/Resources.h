@@ -344,6 +344,8 @@ namespace DCLF::Draws
 		std::mutex mutex;
 		std::array<std::array<std::uint64_t, kFields>, kKinds> totals{};
 		std::array<std::uint32_t, kKinds> samples{};
+		std::array<std::uint32_t, kKinds> recorded{};  // recordings that resolve each kind, for the capture
+		std::uint32_t refused = 0;                     // runs RangeOf found no range for
 		// One query's result in the backend's own layout: Vulkan writes the 4 counters asked for, D3D12 all 11 of its struct.
 		std::uint32_t stride = kFields * sizeof(std::uint64_t);
 		std::array<std::uint32_t, kFields> offsets{ 0, 8, 16, 24 };
@@ -385,6 +387,9 @@ namespace DCLF::Draws
 			PassStatsCapture::Sample sample;
 			sample.available = true;
 			const std::lock_guard lock(mutex);
+			sample.recorded = recorded;
+			sample.rangesUsed = ranges;
+			sample.rangesRefused = refused;
 			for (std::size_t slot = 0; slot < readback.size() && slot < written.size(); ++slot) {
 				bool any = false;
 				for (std::uint32_t kind = 0; kind < kKinds; ++kind)
@@ -417,17 +422,21 @@ namespace DCLF::Draws
 			return sample;
 		}
 
-		/** @brief The run's range, given on first use. A leased run or one past kRanges gets UINT32_MAX and is not counted. */
+		/**
+		 * @brief The run's range, by its lease index, given on first use. A published copy's index is its own for good. A leased
+		 * run's index is reused only once its run retired, so the next run of the index reads the last one's complete results.
+		 * A run past kRanges gets UINT32_MAX and is not counted.
+		 */
 		std::uint32_t RangeOf(const org::RunRef& a_run)
 		{
-			if (!a_run.Stable())
-				return UINT32_MAX;
 			const std::lock_guard lock(mutex);
 			if (rangeOf.size() <= a_run.lease)
 				rangeOf.resize(std::size_t(a_run.lease) + 1, UINT32_MAX);
 			auto& range = rangeOf[a_run.lease];
 			if (range == UINT32_MAX && ranges < readback.size())
 				range = ranges++;
+			if (range == UINT32_MAX)
+				++refused;
 			return range;
 		}
 
@@ -477,6 +486,7 @@ namespace DCLF::Draws
 				std::uint64_t(a_kind) * stride);
 			const std::lock_guard lock(mutex);
 			written[a_slot][a_kind] = true;
+			++recorded[a_kind];
 		}
 	};
 

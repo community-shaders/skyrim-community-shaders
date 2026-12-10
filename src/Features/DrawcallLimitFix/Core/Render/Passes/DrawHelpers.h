@@ -95,6 +95,7 @@ namespace DCLF::Draws
 		std::uint32_t capacity = 0;
 		const char* range = nullptr;  // the nvperf range around its execution when a capture selects it
 		const char* preprocessRange = nullptr;  // and around its preprocess
+		std::uint32_t stateClass = UINT32_MAX;  // the state class it draws, for its debug label
 	};
 	/**
 	 * @brief Whether a_call's class has a signature. Without device-generated commands plain buckets draw every range, so a

@@ -107,6 +107,8 @@ namespace DCLF::Capture::Radeon
 				return "memory";
 			case Mode::Crash:
 				return "crash";
+			case Mode::ProfileTraced:
+				return "profile-traced";
 			default:
 				return "off";
 			}
@@ -139,7 +141,7 @@ namespace DCLF::Capture::Radeon
 					a_fromSwitch = true;
 					return *mode;
 				}
-				logger::warn("[AMD capture] CS_AMD_GPU_CAPTURE={} is not off, profile, memory or crash; ignored", *value);
+				logger::warn("[AMD capture] CS_AMD_GPU_CAPTURE={} is not off, profile, profile-traced, memory or crash; ignored", *value);
 			}
 			const auto path = SettingPath();
 			std::error_code error;
@@ -153,7 +155,7 @@ namespace DCLF::Capture::Radeon
 				return Mode::Off;
 			if (const auto mode = FromKey(found->get<std::string>()))
 				return *mode;
-			logger::warn("[AMD capture] {}: Mode {} is not off, profile, memory or crash; the capture is off", path.string(), found->get<std::string>());
+			logger::warn("[AMD capture] {}: Mode {} is not off, profile, profile-traced, memory or crash; the capture is off", path.string(), found->get<std::string>());
 			return Mode::Off;
 		}
 
@@ -614,7 +616,11 @@ namespace DCLF::Capture::Radeon
 		}
 
 		const bool d3d12 = GraphicsAPI::BootMode() == GraphicsAPI::Mode::NativeD3D12;
-		if (g_session == Mode::Profile) {
+		if (IsProfile(g_session)) {
+			// Each pipeline's driver statistics (registers, spills) in the log, under DCLF's pipeline names (pipelines.csv), so the
+			// profile's shaders can be read against them. Set before the device is made, which enables the driver's support.
+			if (!::Switches::IsSet("DXVK_PIPELINE_STATS"))
+				::Switches::Set("DXVK_PIPELINE_STATS", "1");
 			// Pass names in the profile. Native Vulkan: debug labels without the validation layer. DXVK: its Capture debug flag
 			// forwards D3D11 annotations (CS's perf events among them) as debug labels; hang and markers include it.
 			::Switches::Set("CS_ORG_NATIVE_DEBUG_LABELS", "1");
@@ -636,6 +642,11 @@ namespace DCLF::Capture::Radeon
 		case Mode::Profile:
 			// No instruction tracing: it multiplies the profile's size and the capture's stall.
 			arguments = L"-m profiling -o " + quoted(dir / L"profile.rgp");
+			break;
+		case Mode::ProfileTraced:
+			// Instruction tracing: each shader's time per instruction. The larger trace buffer keeps a busy frame's waves from
+			// overflowing it.
+			arguments = L"-m profiling --rgp-instruction-tracing --rgp-sqtt-buffer-size high -o " + quoted(dir / L"profile.rgp");
 			break;
 		case Mode::Memory:
 			arguments = L"-m memory -o " + quoted(dir / L"memory.rmv");
@@ -744,8 +755,8 @@ namespace DCLF::Capture::Radeon
 			if (!added)
 				a_session.Note("amd/crash", "ok: no crash dumps in this session or the one before");
 		} else {
-			const auto section = g_session == Mode::Profile ? std::string("amd/profile.rgp") : std::string("amd/memory.rmv");
-			const wchar_t* extension = g_session == Mode::Profile ? L".rgp" : L".rmv";
+			const auto section = IsProfile(g_session) ? std::string("amd/profile.rgp") : std::string("amd/memory.rmv");
+			const wchar_t* extension = IsProfile(g_session) ? L".rgp" : L".rmv";
 			if (!requested)
 				a_session.Note(section, "skipped: the tool was not running when the window started");
 			else if (!result) {
@@ -784,6 +795,7 @@ namespace DCLF::Capture::Radeon
 			T(TKEY("mode_profile"), "Profile (RGP)"),
 			T(TKEY("mode_memory"), "Memory trace (RMV)"),
 			T(TKEY("mode_crash"), "Crash dump (RGD)"),
+			T(TKEY("mode_profile_traced"), "Profile with instruction tracing (RGP)"),
 		};
 		ImGui::AlignTextToFramePadding();
 		ImGui::TextUnformatted(T(TKEY("label"), "AMD GPU capture"));
@@ -802,7 +814,11 @@ namespace DCLF::Capture::Radeon
 				"it is taken, and the zip grows by about 100 MB.\n"
 				"Memory trace: an RMV trace of every GPU allocation since the game started, written at the capture's end. It can be "
 				"hundreds of MB.\n"
-				"Crash dump: an RGD dump and its summaries when the GPU crashes or hangs. The GPU runs somewhat slower with it on."));
+				"Crash dump: an RGD dump and its summaries when the GPU crashes or hangs. The GPU runs somewhat slower with it on.\n"
+				"Profile with instruction tracing: the profile, plus the time each shader spends on each instruction. The game stops for "
+				"longer while it is taken, and the file is several times larger; past 512 MB it stays in the tool's folder and the capture "
+				"names it.\n"
+				"Both profiles also log each pipeline's register use and spills."));
 		const auto& theme = Menu::GetSingleton()->GetTheme();
 		if (g_selected != g_session)
 			ImGui::TextColored(theme.StatusPalette.RestartNeeded, "%s", T(TKEY("next_launch"), "The AMD GPU capture changes at the next launch."));

@@ -541,6 +541,10 @@ namespace DCLF::Capture
 							a_session.passStatsSum.runs[kind] += stats.runs[kind];
 							a_session.passStatsSum.notRun[kind] += stats.notRun[kind];
 						}
+						// Counted since the session started, so the latest sample holds them.
+						a_session.passStatsSum.recorded = stats.recorded;
+						a_session.passStatsSum.rangesUsed = stats.rangesUsed;
+						a_session.passStatsSum.rangesRefused = stats.rangesRefused;
 						++a_session.passStatsSamples;
 					}
 				}

@@ -7,6 +7,7 @@
 #include "Features/DrawcallLimitFix/Api/Epochs.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineCensus.h"
 #include "Features/DrawcallLimitFix/Core/Render/DrawFamilies/FamilySlots.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/DrawHelpers.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
@@ -212,8 +213,10 @@ namespace DCLF::Draws
 				const auto& range = frame.classes[a_class].ranges[a_range];
 				const bool decal = a_range >= ClassRangeOfSlot(0) && a_range < ClassRangeOfSlot(kDecalGroups);
 				const std::uint32_t word = decal ? DecalCountWord(a_range - ClassRangeOfSlot(0)) : ClassCountWord(a_class, a_range);
-				return { frame.indirect.classes[a_class].signatures[a_variant], std::uint64_t(range.first) * sizeof(DrawSequence), decal ? count : classCounts,
+				IndirectCall call{ frame.indirect.classes[a_class].signatures[a_variant], std::uint64_t(range.first) * sizeof(DrawSequence), decal ? count : classCounts,
 					std::uint64_t(word) * sizeof(std::uint32_t), range.capacity };
+				call.stateClass = a_class;
+				return call;
 			}
 			template <class Each>
 			void RangeCalls(std::uint32_t a_range, std::uint32_t a_variant, Each&& a_each) const
@@ -367,13 +370,34 @@ namespace DCLF::Draws
 				stats->Begin(commands, statsSlot, PassStats::kColour);
 			{
 				const bool drawPart = subRange("cs.dclf.colour.main-draws");
-				a_passes.MainDraws([&](const IndirectCall& a_call) { ExecuteCall(commands, sequences, a_call); });
+				// Each state class's call and each plain bucket are labelled too, a bucket by its pipeline's name in the capture's
+				// pipelines.csv, so a profile splits the main draws by pipeline. Labels only: no timestamp range of their own.
+				static constexpr float kSlate[4] = { 0.45f, 0.55f, 0.75f, 1.0f };
+				auto drawLabel = [&](const std::string& a_name) {
+					if (labels)
+						commands.vt->beginDebugLabel(&commands, kSlate, a_name.c_str());
+				};
+				auto endDrawLabel = [&] {
+					if (labels)
+						commands.vt->endDebugLabel(&commands);
+				};
+				a_passes.MainDraws([&](const IndirectCall& a_call) {
+					drawLabel(labels ? fmt::format("cs.dclf.colour.class {}", a_call.stateClass) : std::string{});
+					ExecuteCall(commands, sequences, a_call);
+					endDrawLabel();
+				});
 				// The main buckets use the same pulled vertex stage as the Z-prepass, so the EQUAL depth test holds.
 				if (a_passes.plainMain)
 					plainDraws([&](const auto& a_draw) {
 						for (std::size_t b = 0; b < frame.classPlan->main.size(); ++b) {
 							const auto& bucket = frame.classPlan->main[b];
-							a_draw(bucket.first, frame.indirect.plainColour[bucket.set], frame.classPlan->MainCountWord(b), bucket.capacity);
+							const auto pipeline = frame.indirect.plainColour[bucket.set];
+							if (labels) {
+								const auto name = PipelineCensus::NameOf((std::uint64_t(pipeline.index) << 32) | pipeline.generation);
+								drawLabel(fmt::format("cs.dclf.colour.bucket {}: {}", b, name.empty() ? std::string("unnamed pipeline") : name));
+							}
+							a_draw(bucket.first, pipeline, frame.classPlan->MainCountWord(b), bucket.capacity);
+							endDrawLabel();
 						}
 					});
 				endSubRange(drawPart);

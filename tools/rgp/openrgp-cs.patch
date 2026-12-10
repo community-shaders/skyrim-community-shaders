@@ -1,0 +1,207 @@
+diff --git a/cli/src/main.cpp b/cli/src/main.cpp
+index ec778d0..b6554f6 100644
+--- a/cli/src/main.cpp
++++ b/cli/src/main.cpp
+@@ -19,6 +19,7 @@
+ #include <string>
+ #include <map>
+ #include <cstdio>
++#include <fstream>
+ 
+ using namespace openrgp;
+ 
+@@ -37,7 +38,10 @@ static void usage(){
+       "  openrgp cycles  <file.rgp>... [--sig S]             per-instruction cycle breakdown of one kernel\n"
+       "  openrgp occupancy <file.rgp> [--bin N] [--se N]     resident waves over time\n"
+       "  openrgp gaps   <file.rgp> [--min N] [--se N]        periods with no resident wave\n"
+-      "  openrgp export <file.rgp> waves|insts|dispatches|occupancy|spm|json [--se N] [--bin N] [--mcpu X]\n";
++      "  openrgp export <file.rgp> waves|insts|dispatches|occupancy|spm|json [--se N] [--bin N] [--mcpu X]\n"
++      "  openrgp regs   <file.rgp> [--se N]                  register writes (driver user-data markers among them)\n"
++      "  openrgp trace  <file.rgp> <prefix> [--se N]         <prefix>.regs and <prefix>.waves.csv from one decode\n"
++      "  openrgp codeobjects <file.rgp> <dir>                code object ELFs, loader events, PSO correlation\n";
+ }
+ 
+ static bool load(const std::string& path, Profile& p){
+@@ -198,6 +202,65 @@ static int cmd_dispatches(const std::string& file, int se, const std::string& mc
+     return 0;
+ }
+ 
++// regs: every register-write token of one shader engine: time, address, data.
++static int cmd_regs(const std::string& path, int se){
++    Profile p; if(!load(path,p)) return 1;
++    if(se<0 || se>=(int)p.sqtt_data_ptr.size()){ std::cerr << "bad SE index" << std::endl; return 1; }
++    SqttDecode d; std::string err;
++    if(!decode_sqtt_gfx12(p.sqtt_data_ptr[se], p.sqtt_data[se].size, se, d, &err)){ std::cerr << err << std::endl; return 1; }
++    for(auto& r : d.regs) std::cout << r.time << ' ' << std::hex << r.addr << ' ' << std::dec << r.pipe << ' ' << r.me << ' ' << r.cs << ' ' << std::hex << r.data << std::dec << '\n';
++    return 0;
++}
++
++// trace: one decode of one shader engine, written as <prefix>.regs (as `regs`) and <prefix>.waves.csv (every wave;
++// traced waves carry their first and last program counter, which name the shader through the code-object load addresses).
++static int cmd_trace(const std::string& path, int se, const std::string& prefix){
++    Profile p; if(!load(path,p)) return 1;
++    if(se<0 || se>=(int)p.sqtt_data_ptr.size()){ std::cerr << "bad SE index" << std::endl; return 1; }
++    SqttDecode d; std::string err;
++    if(!decode_sqtt_gfx12(p.sqtt_data_ptr[se], p.sqtt_data[se].size, se, d, &err)){ std::cerr << err << std::endl; return 1; }
++    {
++        std::ofstream r(prefix + ".regs");
++        for(auto& x : d.regs) r << x.time << ' ' << std::hex << x.addr << ' ' << std::dec << x.pipe << ' ' << x.me << ' ' << x.cs << ' ' << std::hex << x.data << std::dec << '\n';
++    }
++    std::ofstream w(prefix + ".waves.csv");
++    w << "se,cu,simd,slot,begin,end,complete,me,pipe,traced,first_pc,last_pc,instructions,exec,wait,stall\n";
++    for(auto& x : d.waves){
++        uint64_t first = 0, last = 0;
++        for(auto& pc : x.pcs) if(pc.addr){ if(!first) first = pc.addr; last = pc.addr; }
++        char a[24], b[24]; snprintf(a, sizeof a, "0x%llx", (unsigned long long)first); snprintf(b, sizeof b, "0x%llx", (unsigned long long)last);
++        w << se << ',' << x.cu << ',' << x.simd << ',' << x.slot << ',' << x.begin << ',' << x.end << ',' << (int)x.complete << ',' << (int)x.me << ',' << (int)x.pipe << ','
++          << (int)x.traced << ',' << a << ',' << b << ',' << x.insts.size() << ',' << x.exec << ',' << x.wait << ',' << x.stall << '\n';
++    }
++    std::cerr << "SE " << se << ": " << d.waves.size() << " waves, " << d.regs.size() << " register writes, time " << d.first_time << ".." << d.last_time << (d.desync ? " (desync)" : "") << std::endl;
++    return 0;
++}
++
++// codeobjects: every code object as <dir>/co<N>.elf, plus objects.csv (index, size, RDF chunk header bytes), loader.csv
++// (load address -> code object hash) and pso.csv (API pipeline hash -> internal hash, with the API object name).
++static int cmd_codeobjects(const std::string& path, const std::string& dir){
++    Profile p; if(!load(path,p)) return 1;
++    auto hex = [](uint64_t v){ char b[24]; snprintf(b, sizeof b, "%016llx", (unsigned long long)v); return std::string(b); };
++    std::ofstream objs(dir + "/objects.csv");
++    objs << "index,size,header\n";
++    for(size_t i = 0; i < p.code_objects.size(); i++){
++        auto& c = p.code_objects[i];
++        std::ofstream e(dir + "/co" + std::to_string(i) + ".elf", std::ios::binary);
++        e.write((const char*)p.buffer.data() + c.elf_offset, c.size);
++        objs << i << ',' << c.size << ',';
++        for(uint8_t b : c.rdf_header){ char t[3]; snprintf(t, sizeof t, "%02x", b); objs << t; }
++        objs << '\n';
++    }
++    std::ofstream ld(dir + "/loader.csv");
++    ld << "type,base_address,hash0,hash1,timestamp\n";
++    for(auto& e : p.loader_events) ld << e.loader_event_type << ",0x" << hex(e.base_address) << ',' << hex(e.code_object_hash[0]) << ',' << hex(e.code_object_hash[1]) << ',' << e.time_stamp << '\n';
++    std::ofstream ps(dir + "/pso.csv");
++    ps << "api_pso_hash,hash0,hash1,name\n";
++    for(auto& e : p.pso_correlation) ps << hex(e.api_pso_hash) << ',' << hex(e.pipeline_hash[0]) << ',' << hex(e.pipeline_hash[1]) << ",\"" << e.api_level_obj_name << "\"\n";
++    std::cout << p.code_objects.size() << " code objects, " << p.loader_events.size() << " loader events, " << p.pso_correlation.size() << " PSO records -> " << dir << std::endl;
++    return 0;
++}
++
+ // events: counts per kind and the event list for one shader engine.
+ static int cmd_events(const std::string& path, int se, int limit){
+     Profile p; if(!load(path,p)) return 1;
+@@ -281,6 +344,9 @@ int main(int argc, char** argv){
+     if(cmd=="occupancy") return cmd_occupancy(path, atoll(arg_value(argc, argv, "--bin", "2000").c_str()), false, atoi(arg_value(argc, argv, "--se", "0").c_str()));
+     if(cmd=="gaps") return cmd_gaps(path, atoll(arg_value(argc, argv, "--min", "1000").c_str()), atoi(arg_value(argc, argv, "--se", "0").c_str()));
+     if(cmd=="export"){ if(argc < 4){ usage(); return 2; } return cmd_export(argv[3], path, argc, argv); }
++    if(cmd=="trace"){ if(argc < 4){ usage(); return 2; } return cmd_trace(path, atoi(arg_value(argc, argv, "--se", "0").c_str()), argv[3]); }
++    if(cmd=="codeobjects"){ if(argc < 4){ usage(); return 2; } return cmd_codeobjects(path, argv[3]); }
++    if(cmd=="regs"){ int se = 0; for(int i=3;i<argc;i++) if(std::string(argv[i])=="--se" && i+1<argc) se = std::atoi(argv[++i]); return cmd_regs(argv[2], se); }
+     if(cmd=="dispatches" || cmd=="events"){
+         std::string mcpu; int se = 0, lim = 40;
+         for(int i=3;i<argc;i++){ std::string a = argv[i]; if(a=="--se" && i+1<argc) se = atoi(argv[++i]); else if(a=="--mcpu" && i+1<argc) mcpu = argv[++i]; else if(a=="-n" && i+1<argc) lim = atoi(argv[++i]); }
+diff --git a/core/include/openrgp/rgp_file.h b/core/include/openrgp/rgp_file.h
+index e01c1b1..e00a701 100644
+--- a/core/include/openrgp/rgp_file.h
++++ b/core/include/openrgp/rgp_file.h
+@@ -220,6 +220,7 @@ struct CodeObjectDbHeader {
+ struct CodeObjectRecord {
+     uint32_t size;            // size of the ELF blob (aligned to 4)
+     size_t   elf_offset;      // absolute file offset of the ELF blob
++    std::vector<uint8_t> rdf_header;   // AMD_RDF: the chunk's own header bytes (carries the code object hash)
+ };
+ 
+ struct LoaderEventRecord {
+diff --git a/core/include/openrgp/sqtt_decode.h b/core/include/openrgp/sqtt_decode.h
+index 2e65b57..649d2c4 100644
+--- a/core/include/openrgp/sqtt_decode.h
++++ b/core/include/openrgp/sqtt_decode.h
+@@ -87,6 +87,9 @@ struct SqttDecode {
+     bool     desync = false;     // decoding stopped early because the token stream lost sync
+     std::vector<SqttWave> waves;   // every wave seen in this SE (traced ones carry instructions)
+     std::vector<SqttEvent> events;
++    // Every register-write token (the driver's SQTT user-data markers among them), in stream order.
++    struct RegWrite { int64_t time; unsigned addr, pipe, me, cs; uint32_t data; };
++    std::vector<RegWrite> regs;
+     std::vector<SqttShaderData> shader_data;
+     std::vector<SqttUtilCounter> util_counters;
+     std::vector<SqttOtherSimd> other_simd;
+diff --git a/core/src/kernels.cpp b/core/src/kernels.cpp
+index 0d68eb3..f9af9d1 100644
+--- a/core/src/kernels.cpp
++++ b/core/src/kernels.cpp
+@@ -9,6 +9,12 @@
+ #include <sstream>
+ #include <unordered_map>
+ #include <unistd.h>
++#include <cstdlib>
++#include <vector>
++#ifdef _WIN32
++#include <fcntl.h>
++#include <io.h>
++#endif
+ 
+ namespace openrgp {
+ namespace {
+@@ -45,13 +51,36 @@ std::string fnv_hex(const std::string& s) {
+     return b;
+ }
+ 
++// The llvm-objdump to run: OPENRGP_OBJDUMP if set (it needs the amdgcn target), else the one on PATH.
++std::string objdump_command() {
++    const char* env = getenv("OPENRGP_OBJDUMP");
++    if (env && *env) return std::string("\"") + env + "\"";
++    return "llvm-objdump";
++}
++
+ bool disassemble(const uint8_t* elf, size_t size, const std::string& mcpu, CodeObjectIsa& co, std::string* err) {
+-    char path[] = "/tmp/openrgp-co-XXXXXX";
++#ifdef _WIN32
++    const char* tmp = getenv("TEMP");
++    std::string templ = std::string(tmp && *tmp ? tmp : ".") + "\\openrgp-co-XXXXXX";
++    const char* null_redirect = " 2>NUL";
++#else
++    std::string templ = "/tmp/openrgp-co-XXXXXX";
++    const char* null_redirect = " 2>/dev/null";
++#endif
++    std::vector<char> pathbuf(templ.begin(), templ.end());
++    pathbuf.push_back('\0');
++    char* path = pathbuf.data();
+     int fd = mkstemp(path);
+     if (fd < 0) { if (err) *err = "mkstemp failed"; return false; }
++#ifdef _WIN32
++    _setmode(fd, _O_BINARY);
++#endif
+     if (write(fd, elf, size) != (ssize_t)size) { close(fd); unlink(path); if (err) *err = "write failed"; return false; }
+     close(fd);
+-    std::string cmd = std::string("llvm-objdump -d --mcpu=") + mcpu + " --triple=amdgcn--amdpal " + path + " 2>/dev/null";
++    std::string cmd = objdump_command() + " -d --mcpu=" + mcpu + " --triple=amdgcn--amdpal \"" + path + "\"" + null_redirect;
++#ifdef _WIN32
++    cmd = "\"" + cmd + "\"";   // cmd.exe strips one pair of outer quotes
++#endif
+     FILE* f = popen(cmd.c_str(), "r");
+     if (!f) { unlink(path); if (err) *err = "cannot run llvm-objdump"; return false; }
+     std::string all; char buf[4096]; size_t n;
+diff --git a/core/src/rdf_file.cpp b/core/src/rdf_file.cpp
+index 32f54d6..52eb930 100644
+--- a/core/src/rdf_file.cpp
++++ b/core/src/rdf_file.cpp
+@@ -107,7 +107,7 @@ bool RgpFile::parse_rdf(Profile& out, std::string* err) {
+         } else if (x.id == "ClockCalibration" && n >= 24) {
+             for (size_t o = 0; o + 24 <= n; o += 24) { ClockCalibration c; c.cpu_timestamp = u64(d + o + 8); c.gpu_timestamp = u64(d + o + 16); out.clock_calibration.push_back(c); }
+         } else if (x.id == "CodeObject") {
+-            CodeObjectRecord r; r.size = (uint32_t)n; r.elf_offset = offset_of(d);
++            CodeObjectRecord r; r.size = (uint32_t)n; r.elf_offset = offset_of(d); r.rdf_header.assign(h, h + hs);
+             out.code_objects.push_back(r);
+             out.code_object_db.record_count++;
+         } else if (x.id == "COLoadEvent" && hs >= 4) {
+diff --git a/core/src/sqtt_decode.cpp b/core/src/sqtt_decode.cpp
+index 87a0658..2237a29 100644
+--- a/core/src/sqtt_decode.cpp
++++ b/core/src/sqtt_decode.cpp
+@@ -403,6 +403,7 @@ bool decode_sqtt(const uint8_t* data, size_t size, int se, SqttDecode& out, std:
+         case T_REG: {
+             unsigned pipe = (c >> 7) & 3, me = (c >> 9) & 3, cs = (c >> 15) & 1, addr = (c >> 16) & 0xffff;
+             uint32_t data32 = (uint32_t)(c >> 32);
++            out.regs.push_back({now, addr, pipe, me, cs, data32});
+             if (cs && (me & 1) < 2 && pipe < 4) {
+                 if (addr >= 0x7 && addr <= 0x9) cs_dim[me & 1][pipe][addr - 7] = data32;
+                 if (addr == 0xC) wave_pgm[me & 1][pipe] = (wave_pgm[me & 1][pipe] & ~0xffffffffull) | data32;

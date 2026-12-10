@@ -29,8 +29,12 @@ namespace DCLF::Capture::Radeon
 		Profile,  // RGP
 		Memory,   // RMV
 		Crash,    // RGD
+		ProfileTraced,  // RGP with instruction tracing
 		Count
 	};
+
+	/** @brief Whether a_mode takes an RGP profile. */
+	constexpr bool IsProfile(Mode a_mode) { return a_mode == Mode::Profile || a_mode == Mode::ProfileTraced; }
 
 	/**
 	 * @brief SKSEPlugin_Load, after the graphics API is chosen and before DXVK loads: reads the setting and, unless it is Off, starts

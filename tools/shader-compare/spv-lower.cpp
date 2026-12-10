@@ -42,14 +42,18 @@ namespace
 int main(int a_argc, char** a_argv)
 {
 	if (a_argc < 4) {
-		std::cerr << "usage: spv-lower <in.spv> <plan.txt> <out.spv> [--sets [--ub]] [--source <from>=<to> ...]\n";
+		std::cerr << "usage: spv-lower <in.spv> <plan.txt> <out.spv> [--sets [--ub]] [--cbv-storage] [--fragment-heap-storage] [--source <from>=<to> ...]\n";
 		return 2;
 	}
 	std::map<BindingSource, BindingSource> rewrites;
-	bool sets = false, uniformBuffers = false;
+	bool sets = false, uniformBuffers = false, cbvStorage = false, fragmentStorage = false;
 	for (int i = 4; i < a_argc; i += 2) {
-		if (std::string(a_argv[i]) == "--sets" || std::string(a_argv[i]) == "--ub") {
-			(std::string(a_argv[i]) == "--sets" ? sets : uniformBuffers) = true;
+		if (std::string(a_argv[i]) == "--sets" || std::string(a_argv[i]) == "--ub" || std::string(a_argv[i]) == "--cbv-storage" ||
+			std::string(a_argv[i]) == "--fragment-heap-storage") {
+			(std::string(a_argv[i]) == "--sets"          ? sets :
+			 std::string(a_argv[i]) == "--ub"          ? uniformBuffers :
+			 std::string(a_argv[i]) == "--cbv-storage" ? cbvStorage :
+			                                                    fragmentStorage) = true;
 			--i;
 			continue;
 		}
@@ -121,6 +125,14 @@ int main(int a_argc, char** a_argv)
 		target.kindBindings[static_cast<std::uint32_t>(Kind::AccelerationStructure)] = 5;
 		target.cbvAsStorageBuffer = !uniformBuffers;
 	}
+	// --cbv-storage: the descriptor-buffer model with heap CBVs as storage buffers (VulkanDescriptorBufferModel::uniformBuffers false: a
+	// device whose uniform buffer limits are below the heap).
+	if (cbvStorage)
+		target.cbvAsStorageBuffer = true;
+	// --fragment-heap-storage: a fragment module gets the dead storage buffer read of the heap (LoweringTarget::fragmentHeapStorageUse,
+	// AMD's GCN legacy driver).
+	if (fragmentStorage)
+		target.fragmentHeapStorageUse = true;
 	std::vector<std::uint32_t> lowered;
 	std::string error;
 	if (!rhi::vulkan_binding::LowerForDescriptorBuffer(input, plan, static_cast<VkShaderStageFlagBits>(stage), target, lowered, error, entry)) {

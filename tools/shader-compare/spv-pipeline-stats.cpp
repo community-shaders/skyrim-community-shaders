@@ -188,15 +188,17 @@ namespace
 
 int main(int a_argc, char** a_argv)
 {
-	std::string irDirectory, heap;
+	std::string irDirectory, heap, amdDirectory;
 	for (int i = 3; i + 1 < a_argc; i += 2) {
 		const std::string option = a_argv[i];
-		(option == "--ir" ? irDirectory : option == "--heap" ? heap : irDirectory) = a_argv[i + 1];
+		(option == "--ir" ? irDirectory : option == "--heap" ? heap : option == "--amd-disasm" ? amdDirectory : irDirectory) = a_argv[i + 1];
 	}
 	static const char* const kHeapSources[] = { "push-index", "push-address", "indirect-address", "constant-offset" };
 	const bool heapKnown = heap.empty() || std::ranges::find(kHeapSources, heap) != std::end(kHeapSources);
 	if (a_argc < 3 || a_argc % 2 == 0 || !heapKnown) {
-		std::cerr << "usage: spv-pipeline-stats <vertex.spv> <fragment.spv> [--ir <dir>] [--heap push-index|push-address|indirect-address|constant-offset]\n"
+		std::cerr << "usage: spv-pipeline-stats <vertex.spv> <fragment.spv> [--ir <dir>] [--amd-disasm <dir>] [--heap push-index|push-address|indirect-address|constant-offset]\n"
+					 "  --amd-disasm: each stage's machine code through VK_AMD_shader_info (vertex.txt, fragment.txt), for drivers whose\n"
+					 "  executable properties are unusable (AMD's GCN legacy branch).\n"
 					 "  --heap: the pipeline made under VK_EXT_descriptor_heap: every binding a heap descriptor at a constant offset, but the uniform\n"
 					 "  buffers, which read from the given source (push-index: a heap descriptor at a pushed index, as DXVK binds them;\n"
 					 "  push-address / indirect-address: an address in push data, or in memory a push data address points at, as DCLF binds its\n"
@@ -285,7 +287,8 @@ int main(int a_argc, char** a_argv)
 			name == "VK_EXT_shader_demote_to_helper_invocation" || name == "VK_KHR_shader_maximal_reconvergence" || name == "VK_KHR_shader_quad_control" ||
 			name == "VK_KHR_shader_subgroup_uniform_control_flow" || name == "VK_KHR_compute_shader_derivatives" || name == "VK_NV_compute_shader_derivatives" ||
 			name == "VK_EXT_fragment_shader_interlock" || name == "VK_KHR_shader_relaxed_extended_instruction" || name == "VK_KHR_shader_untyped_pointers" ||
-			name == "VK_NV_raw_access_chains" || name == "VK_KHR_shader_expect_assume" || name == "VK_EXT_descriptor_heap")
+			name == "VK_NV_raw_access_chains" || name == "VK_KHR_shader_expect_assume" || name == "VK_EXT_descriptor_heap" ||
+			(name == "VK_AMD_shader_info" && !amdDirectory.empty()))
 			extensionNames.push_back(e.extensionName);
 	}
 	const float priority = 1.0f;
@@ -515,12 +518,38 @@ int main(int a_argc, char** a_argv)
 	VkPipeline pipeline;
 	if (const auto r = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline))
 		return Fail("vkCreateGraphicsPipelines", r);
+	std::cerr << "pipeline created\n";
+	// --amd-disasm <dir>: VK_AMD_shader_info's disassembly of each stage, a text file each.
+	if (!amdDirectory.empty()) {
+		auto getShaderInfo = reinterpret_cast<PFN_vkGetShaderInfoAMD>(vkGetDeviceProcAddr(device, "vkGetShaderInfoAMD"));
+		if (!getShaderInfo)
+			std::cerr << "--amd-disasm: the device has no VK_AMD_shader_info\n";
+		for (const auto& [stage, file] : { std::pair{ VK_SHADER_STAGE_VERTEX_BIT, "vertex.txt" }, std::pair{ VK_SHADER_STAGE_FRAGMENT_BIT, "fragment.txt" } }) {
+			std::size_t size = 0;
+			if (!getShaderInfo || getShaderInfo(device, pipeline, stage, VK_SHADER_INFO_TYPE_DISASSEMBLY_AMD, &size, nullptr) != VK_SUCCESS)
+				continue;
+			std::vector<char> text(size);
+			if (getShaderInfo(device, pipeline, stage, VK_SHADER_INFO_TYPE_DISASSEMBLY_AMD, &size, text.data()) == VK_SUCCESS) {
+				std::ofstream(amdDirectory + "/" + file, std::ios::binary).write(text.data(), static_cast<std::streamsize>(size));
+				std::cerr << "amd-disasm: " << file << " (" << size << " bytes)\n";
+			}
+		}
+		std::cerr.flush();
+	}
+	std::cerr << "executable statistics\n";
+	// Some drivers report pipelineExecutableInfo yet return no entry points for it (AMD's legacy Vega/Polaris branch).
+	if (!getExecutables || !getStatistics) {
+		std::cerr << "no pipeline executable statistics on this driver\n";
+		count = 0;
+	}
 
 	VkPipelineInfoKHR info{ VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR };
 	info.pipeline = pipeline;
-	getExecutables(device, &info, &count, nullptr);
+	if (getExecutables)
+		getExecutables(device, &info, &count, nullptr);
 	std::vector<VkPipelineExecutablePropertiesKHR> executables(count, { VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR });
-	getExecutables(device, &info, &count, executables.data());
+	if (getExecutables)
+		getExecutables(device, &info, &count, executables.data());
 	for (std::uint32_t e = 0; e < count; ++e) {
 		VkPipelineExecutableInfoKHR executable{ VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR };
 		executable.pipeline = pipeline;

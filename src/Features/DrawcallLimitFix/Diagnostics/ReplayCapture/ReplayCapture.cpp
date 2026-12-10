@@ -51,9 +51,10 @@ namespace DCLF::ReplayCapture
 	}
 
 	std::string StageKey(bool a_pixel, bool a_depth, bool a_pulled, bool a_family, std::uint32_t a_descriptor, std::uint8_t a_literals, std::uint32_t a_runtimeVertex,
-		std::uint32_t a_runtimePixel, bool a_depthTex)
+		std::uint32_t a_runtimePixel, bool a_depthTex, bool a_lateDepth)
 	{
-		const std::string key = fmt::format("{:d}{:d}{:d}{:d}{}.{:08X}", a_pixel, a_depth, a_pulled, a_family, a_depthTex ? "t" : "", a_descriptor);
+		const std::string key =
+			fmt::format("{:d}{:d}{:d}{:d}{}{}.{:08X}", a_pixel, a_depth, a_pulled, a_family, a_depthTex ? "t" : "", a_lateDepth ? "l" : "", a_descriptor);
 		if (!a_literals)
 			return key;
 		// Only the words the stage takes, so equal stages share a key.

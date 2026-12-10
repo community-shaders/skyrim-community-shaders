@@ -37,7 +37,8 @@ add_subdirectory("${BASICRHI_ROOT}/third_party/SPIRV-Tools" "${CMAKE_CURRENT_BIN
 add_executable(spv-lower spv-lower.cpp ${BASICRHI_ROOT}/rhi_vulkan_spirv_lowering.cpp)
 target_include_directories(spv-lower PRIVATE ${BASICRHI_ROOT} ${CS_ROOT}/extern/volk "${BASICRHI_ROOT}/third_party/SPIRV-Tools"
 	"${CMAKE_CURRENT_BINARY_DIR}/SPIRV-Tools" $ENV{VULKAN_SDK}/Include)
-target_compile_definitions(spv-lower PRIVATE VK_NO_PROTOTYPES)
+# BasicRHI's CMakeLists.txt defines the lowering's identity as its sources' hash; the offline tool's is a fixed name.
+target_compile_definitions(spv-lower PRIVATE VK_NO_PROTOTYPES BASICRHI_LOWERING_SOURCE_HASH="offline")
 target_link_libraries(spv-lower PRIVATE SPIRV-Tools-opt)
 if(MSVC)
 	target_compile_options(spv-lower PRIVATE /utf-8 /bigobj)

@@ -212,7 +212,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "DXVK_HUD" },
 			{ .name = "DXVK_LOG_LEVEL" },
 			{ .name = "DXVK_LOG_PATH" },
-			{ .name = "DXVK_PIPELINE_STATS", .type = Bool },
+			{ .name = "DXVK_PIPELINE_STATS", .type = Bool, .description = "1: log each Vulkan graphics pipeline's driver statistics (registers, spills) as PipelineStats lines, under DCLF's pipeline names (pipelines.csv); the AMD GPU capture's profile modes set it" },
 			{ .name = "DXVK_SHADER_DUMP_PATH" },
 			{ .name = "DXVK_VIEW_TRACE" },
 			{ .name = "ORG_FRAME_PLACEMENT", .key = "org.frame_placement", .type = Bool, .defaultValue = "0", .description = "true: ORG places graph transients across the whole frame" },

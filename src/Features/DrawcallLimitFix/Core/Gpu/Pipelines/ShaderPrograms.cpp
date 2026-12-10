@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
 #include "RenderGraph/Fatal.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DxilStages.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineCensus.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PulledSource.h"
 #include "Features/DrawcallLimitFix/Diagnostics/ReplayCapture/ReplayCapture.h"
@@ -563,6 +564,18 @@ namespace DCLF
 		/** @brief Compiles a_request. A D3D12 pulled build is rewritten first on the build executor, which costs about a small compile. */
 		void CompileStage(org::services::ShaderCompiler& a_compiler, org::services::ShaderCompileRequest a_request, org::services::ShaderCompiler::CompletionCallback a_done)
 		{
+			// The capture's stages.csv: what compiles the stage again, under its module's hash.
+			{
+				PipelineCensus::StageNote note{ a_request.sourceName, Util::WStringToString(a_request.target), {} };
+				for (const auto& define : a_request.defines)
+					note.defines += fmt::format("{}-D {}{}{}", note.defines.empty() ? "" : " ", Util::WStringToString(define.name), define.value.empty() ? "" : "=",
+						Util::WStringToString(define.value));
+				a_done = [done = std::move(a_done), note = std::move(note)](const org::services::ShaderArtifact& a_artifact) {
+					if (a_artifact)
+						PipelineCensus::NoteStage(a_artifact.binary, note);
+					done(a_artifact);
+				};
+			}
 			if (!DxilStages::NeedsFrameSource(a_request)) {
 				(void)a_compiler.CompileAsync(std::move(a_request), std::move(a_done));
 				return;

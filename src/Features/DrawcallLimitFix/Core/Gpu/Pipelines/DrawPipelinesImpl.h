@@ -54,6 +54,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "Features/DrawcallLimitFix/Diagnostics/ParityCounter.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineCensus.h"
 
 namespace DCLF
 {
@@ -1344,6 +1345,25 @@ namespace DCLF
 				rhi::vulkan::set_pipeline_statistics_label(label.c_str());
 				const auto result = a_device.CreatePipeline(items, static_cast<std::uint32_t>(std::size(items)) - (hasPixel ? 0u : 1u), a_out);
 				rhi::vulkan::set_pipeline_statistics_label(nullptr);
+				// The capture's pipelines.csv, and the check of the fragment stage against the depth state.
+				{
+					PipelineCensus::PipelineNote note;
+					note.name = label;
+					if (result == rhi::Result::Ok && a_out) {
+						const auto handle = a_out->GetHandle();
+						note.handle = (std::uint64_t(handle.index) << 32) | handle.generation;
+					}
+					note.vertex = { static_cast<const std::byte*>(vertex.bytecode.data), vertex.bytecode.size };
+					if (hasPixel)
+						note.pixel = { static_cast<const std::byte*>(pixel.bytecode.data), pixel.bytecode.size };
+					note.depthEnable = depth.ds.depthEnable;
+					note.depthWrite = depth.ds.depthEnable && depth.ds.depthWrite;
+					note.stencilWrite = depth.ds.stencilEnable && depth.ds.stencilWriteMask != 0;
+					note.depthFunc = static_cast<std::uint32_t>(depth.ds.depthFunc);
+					note.alphaToCoverage = blend.bs.alphaToCoverage;
+					note.targets = targets.rt.count;
+					PipelineCensus::NotePipeline(note);
+				}
 				// DXVK_SHADER_DUMP_PATH: dump the pixel stage's SPIR-V beside DXVK's dumps.
 				if (static const char* dump = std::getenv("DXVK_SHADER_DUMP_PATH"); dump && *dump && hasPixel && pixel.bytecode.data) {
 					std::string file = label;
