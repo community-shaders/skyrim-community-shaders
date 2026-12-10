@@ -369,10 +369,10 @@ namespace DCLF::Features::Sky::Native
 			return 0;
 		}
 
-		/** @brief Draws left out while their program builds, each logged once by view and technique. */
+		/** @brief Draws left out while their program builds or a texture streams in, each logged once by view and technique. */
 		Family::RefusalLog& LeftOut()
 		{
-			static Family::RefusalLog log("[DCLF] sky: a draw is left out until its program is built");
+			static Family::RefusalLog log("[DCLF] sky: a draw is left out until its program is built and its textures have streamed in");
 			return log;
 		}
 
@@ -535,9 +535,13 @@ namespace DCLF::Features::Sky::Native
 		};
 		SlotCache s_slots;  // render thread
 
-		/** @brief The slots for a_views, resolved on the frame's first use. Null, with a_why, when one cannot be read. */
-		Slots* SlotsOf(const std::array<ID3D11ShaderResourceView*, 3>& a_views, const std::array<bool, 3>& a_used, std::string& a_why)
+		/**
+		 * @brief The slots for a_views, resolved on the frame's first use. Null, with a_why, when one cannot be read; a_streaming then
+		 * says whether it is a texture still streaming in, which a later frame takes.
+		 */
+		Slots* SlotsOf(const std::array<ID3D11ShaderResourceView*, 3>& a_views, const std::array<bool, 3>& a_used, std::string& a_why, bool& a_streaming)
 		{
+			a_streaming = false;
 			if (const auto frame = Family::RenderFrame(); s_slots.frame != frame) {
 				s_slots.frame = frame;
 				s_slots.entries.clear();
@@ -552,6 +556,7 @@ namespace DCLF::Features::Sky::Native
 				if (Family::SlotTexture(view, GpuTextures::ViewKind::Texture2D, GpuTextures::Tag(GpuTextures::Source::FrameSlot, t), slots.textures[t], slots.owners, &failure) !=
 					Family::SlotResult::Ok) {
 					a_why = std::format("t{}: {}", t, GpuTextures::DescribeFailure(view, t, failure));
+					a_streaming = failure == GpuTextures::ResolveFailure::Pending || failure == GpuTextures::ResolveFailure::StreamedWindow;
 					return nullptr;
 				}
 				// t0 and t1: WRAP, LINEAR (SetupGeometry); t2: WRAP, POINT (SetupTechnique).
@@ -644,7 +649,7 @@ namespace DCLF::Features::Sky::Native
 				bool building = false;
 				a_draw.program = SkyDraws::Program(a_draw.key, shader, &building);
 				if (!a_draw.program) {
-					a_why = "a program that cannot be built";
+					a_why = building ? "its program is still building" : "a program that cannot be built";
 					return building ? PassResult::LeftOut : PassResult::Failed;
 				}
 				if (cloud.occlusion) {
@@ -652,7 +657,7 @@ namespace DCLF::Features::Sky::Native
 					occlusionKey.maskedTargets = 1;
 					a_draw.occlusionProgram = SkyDraws::Program(occlusionKey, shader, &building);
 					if (!a_draw.occlusionProgram) {
-						a_why = "an occlusion program that cannot be built";
+						a_why = building ? "its occlusion program is still building" : "an occlusion program that cannot be built";
 						return building ? PassResult::LeftOut : PassResult::Failed;
 					}
 				}
@@ -766,9 +771,12 @@ namespace DCLF::Features::Sky::Native
 			std::array<ID3D11ShaderResourceView*, 3> views{};
 			for (std::uint32_t t = 0; t < 3; ++t)
 				views[t] = used[t] ? textures[t] : nullptr;
-			auto* slots = SlotsOf(views, used, a_why);
+			// A texture still streaming in leaves the draw out, as a building program does: handed to the engine, a face's cloud
+			// layer would reach Cloud Shadows' D3D11 path.
+			bool streaming = false;
+			auto* slots = SlotsOf(views, used, a_why, streaming);
 			if (!slots)
-				return PassResult::Failed;
+				return streaming ? PassResult::LeftOut : PassResult::Failed;
 			std::copy(slots->textures.begin(), slots->textures.end(), c.textures);
 			std::copy(slots->samplers.begin(), slots->samplers.end(), c.samplers);
 			if (std::exchange(slots->build, a_frame.build) != a_frame.build)
@@ -801,15 +809,17 @@ namespace DCLF::Features::Sky::Native
 		}
 
 		/**
-		 * @brief Takes a pass's result for the draw it built last: a draw whose program still builds is dropped, so the batch stays the
-		 * graph's (handed to the engine, a face's cloud layer would reach Cloud Shadows' D3D11 path). False when it failed.
+		 * @brief Takes a pass's result for the draw it built last: a draw whose program still builds or whose texture still streams in
+		 * is dropped (a_why says which, and is cleared), so the batch stays the graph's (handed to the engine, a face's cloud layer
+		 * would reach Cloud Shadows' D3D11 path). False when it failed.
 		 */
-		bool Take(PassResult a_result, std::vector<Draw>& a_draws, View a_view, std::uint32_t a_technique)
+		bool Take(PassResult a_result, std::vector<Draw>& a_draws, View a_view, std::uint32_t a_technique, std::string& a_why)
 		{
 			if (a_result == PassResult::LeftOut) {
 				a_draws.pop_back();
 				const char* view = a_view == View::Main ? "main" : a_view == View::Face ? "face" : a_view == View::Glare ? "glare" : "sun";
-				LeftOut().Report(std::format("a {} draw of technique {}", view, a_technique));
+				LeftOut().Report(std::format("a {} draw of technique {}", view, a_technique), a_why);
+				a_why.clear();
 			}
 			return a_result != PassResult::Failed;
 		}
@@ -902,7 +912,7 @@ namespace DCLF::Features::Sky::Native
 						// SetupGeometry: the sun and the moons blend additively.
 						if (object.drawable && (object.type == 0 || object.type == 6))
 							modes.blend = 2;
-						if (!Take(BuildPass(frame, object, technique, modes, nullptr, a_draws.emplace_back(), a_owners, a_why), a_draws, a_inputs.view, technique))
+						if (!Take(BuildPass(frame, object, technique, modes, nullptr, a_draws.emplace_back(), a_owners, a_why), a_draws, a_inputs.view, technique, a_why))
 							return false;
 					}
 				}
@@ -969,7 +979,7 @@ namespace DCLF::Features::Sky::Native
 				modes.Setup(technique);
 				current = technique;
 			}
-			if (!Take(BuildPass(frame, object, technique, modes, &lastLayer, a_draws.emplace_back(), a_owners, a_why), a_draws, a_inputs.view, technique))
+			if (!Take(BuildPass(frame, object, technique, modes, &lastLayer, a_draws.emplace_back(), a_owners, a_why), a_draws, a_inputs.view, technique, a_why))
 				return false;
 		}
 		a_lastLayer = lastLayer;
@@ -1552,7 +1562,7 @@ namespace DCLF::Features::Sky::Native
 				// SetupGeometry: the sun and the moons blend additively.
 				if (object.type == 0 || object.type == 6)
 					modes.blend = 2;
-				if (!Take(BuildPass(a_frame, object, technique, modes, nullptr, a_draws.emplace_back(), a_owners, a_why), a_draws, a_view, technique))
+				if (!Take(BuildPass(a_frame, object, technique, modes, nullptr, a_draws.emplace_back(), a_owners, a_why), a_draws, a_view, technique, a_why))
 					return false;
 			}
 			modes = a_cloudModes;
@@ -1570,7 +1580,7 @@ namespace DCLF::Features::Sky::Native
 					modes.Setup(technique);
 					current = technique;
 				}
-				if (!Take(BuildPass(a_frame, object, technique, modes, &lastLayer, a_draws.emplace_back(), a_owners, a_why), a_draws, a_view, technique))
+				if (!Take(BuildPass(a_frame, object, technique, modes, &lastLayer, a_draws.emplace_back(), a_owners, a_why), a_draws, a_view, technique, a_why))
 					return false;
 			}
 			return true;

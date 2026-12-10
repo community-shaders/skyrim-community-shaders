@@ -532,7 +532,7 @@ namespace DCLF::Features::Sky
 				inputs.physSky = run->physSky;
 				const auto built = Native::BuildSun(a_accumulator, a_object, inputs, run->draws.emplace_back(), run->owners, why);
 				if (built != Native::PassResult::Drawn) {
-					skip = built == Native::PassResult::LeftOut ? "its program is still building" : "its draw cannot be computed";
+					skip = built == Native::PassResult::LeftOut ? "its program is still building or a texture is still streaming in" : "its draw cannot be computed";
 					SunSkips().Report(skip, why);
 				}
 			}
@@ -712,7 +712,7 @@ namespace DCLF::Features::Sky
 		std::string why;
 		const auto built = Native::BuildGlare(a_accumulator, inputs, run->draws.emplace_back(), run->owners, why);
 		if (built != Native::PassResult::Drawn) {
-			GlareSkips().Report(built == Native::PassResult::LeftOut ? "its program is still building" : "its draw cannot be computed", why);
+			GlareSkips().Report(built == Native::PassResult::LeftOut ? "its program is still building or a texture is still streaming in" : "its draw cannot be computed", why);
 			SkyDraws::Keep(std::move(run->owners));
 			return;
 		}
