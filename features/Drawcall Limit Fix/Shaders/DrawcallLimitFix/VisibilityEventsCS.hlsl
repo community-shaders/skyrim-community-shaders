@@ -22,8 +22,8 @@ cbuffer VisibilityEventsConstants : register(b0)
 	uint EventCapacity;        // the events the list and every readback slot hold
 	uint RootSlots;            // root threads, followed by the object threads
 	uint ObjectSlots;          // object threads, the scene's object capacity
-	uint Padding0;
-	uint Padding1;
+	uint TrackLatchIndex;      // ByteAddressBuffer, the depth segment's BuildDrawsLatch, only while the fade track runs; else 0
+	uint TrackLatchOffset;
 }
 
 // Keep these the same as FadeStateCS.hlsl's and Records.h's.
@@ -92,7 +92,7 @@ struct FadeFrame
 	uint RootCount;
 	uint SceneFrame;
 	uint OutSlot;
-	uint Reserved1;
+	uint CarryIndex;
 	float3 AnimEye;
 	float AnimLodAdjust;
 	int AnimCounter;
@@ -109,6 +109,9 @@ static const uint kFrustumFadeHidden = 0x80000000u;
 static const uint kHeaderWords = 4;
 static const uint kKindRoot = 0;
 static const uint kKindObject = 1;
+// The fade track's events (CS_DCLF_FADE_TRACK). A root's drawn fade, and once a frame the fade eye.
+static const uint kKindRootFade = 2;
+static const uint kKindFrame = 3;
 static const uint kBitVisible = 1u << 0;   // root InView, or an object stamped and not fade-hidden
 static const uint kBitInMargin = 1u << 1;  // reserved for widened planes, not produced yet
 static const uint kBitVerdict = 1u << 2;   // FadeStateCS updated the root's listing this frame
@@ -134,32 +137,89 @@ bool Append(uint a_slot, uint a_generation, uint a_kind, uint a_bits)
 	return true;
 }
 
+// Keep these the same as Records.h's FadeRootStatic seed rows and BuildDrawsCS.hlsl's RootState.
+static const uint kFadeRootSeedOdd = 1u << 23;
+static const uint kFadeVerdictServiced = 1u << 2;
+static const uint kFadeVerdictDrawn = 1u << 3;
+// The fade track word: the drawn fade in 1/65535ths, then where it came from (1 FadeStateCS's state, 2 the seed, 3 the listed row),
+// then the state's InView, Serviced and Drawn verdicts.
+static const uint kTrackSourceShift = 16;
+static const uint kTrackInView = 1u << 18;
+static const uint kTrackServiced = 1u << 19;
+static const uint kTrackDrawn = 1u << 20;
+
+// The fade the frame's draws read for the root, as BuildDrawsCS's RootState and DCLFAlphaFade take it, as a track word. Appends an
+// event when it moved a 64th or its source or verdicts changed since a_last, and returns the word now reported.
+uint TrackFade(uint a_slot, FadeRootStatic a_root, uint a_last)
+{
+	ByteAddressBuffer latch = ResourceDescriptorHeap[TrackLatchIndex];
+	const uint statesIndex = latch.Load(TrackLatchOffset + 240);
+	const uint seedsIndex = latch.Load(TrackLatchOffset + 288);
+	FadeNodeState state = a_root.Initial;
+	uint source = 3u;
+	uint verdict = 0u;
+	if (statesIndex != 0u) {
+		StructuredBuffer<FadeNodeState> states = ResourceDescriptorHeap[statesIndex];
+		uint count, stride;
+		states.GetDimensions(count, stride);
+		if (a_slot < count && states[a_slot].Generation == a_root.Generation) {
+			state = states[a_slot];
+			source = 1u;
+			verdict = state.Verdict;
+		}
+	}
+	if (source != 1u && seedsIndex != 0u) {
+		StructuredBuffer<FadeRootStatic> seeds = ResourceDescriptorHeap[seedsIndex];
+		uint count, stride;
+		seeds.GetDimensions(count, stride);
+		const uint at = 2u * a_slot + ((a_root.Bits & kFadeRootSeedOdd) != 0u ? 1u : 0u);
+		if (at < count && seeds[at].Generation == a_root.Generation) {
+			state = seeds[at].Initial;
+			source = 2u;
+		}
+	}
+	const uint fade = uint(saturate(state.CurrentFade) * 65535.0f + 0.5f);
+	const uint word = fade | (source << kTrackSourceShift) | ((verdict & kFadeVerdictInView) != 0u ? kTrackInView : 0u) |
+	                  ((verdict & kFadeVerdictServiced) != 0u ? kTrackServiced : 0u) | ((verdict & kFadeVerdictDrawn) != 0u ? kTrackDrawn : 0u);
+	// One compare: the 64th of the fade and every flag. A new listing's 0xFFFFFFFF never matches.
+	if (((word ^ a_last) >> 10) == 0u)
+		return a_last;
+	if (Append(a_slot, a_root.Generation, kKindRootFade, word))
+		return word;
+	return a_last;
+}
+
 // A root slot's InView this frame against what was reported for its listing.
 void RootSlot(uint a_slot, FadeFrame a_frame)
 {
-	// No camera this frame means FadeStateCS updated nothing, so the words stand.
-	const uint rootCount = a_frame.LodAdjust != 0.0f ? a_frame.RootCount : 0u;
-	if (a_slot >= rootCount)
+	// Rows past the frame's count are not the installed listings. The fade track follows every listed root the draws read.
+	if (a_slot >= a_frame.RootCount)
 		return;
 	StructuredBuffer<FadeRootStatic> roots = ResourceDescriptorHeap[RootsIndex];
 	const FadeRootStatic root = roots[a_slot];
 	if (min(root.Object ^ kNoObject, root.Generation) == 0u)
 		return;
-	StructuredBuffer<FadeNodeState> states = ResourceDescriptorHeap[StatesIndex];
-	const FadeNodeState state = states[a_slot];
-	// A listing not updated this frame has no verdict.
-	const bool updated = state.Generation == root.Generation && state.Frame == SceneFrame;
-	const uint bits = updated ? (kBitVerdict | ((state.Verdict & kFadeVerdictInView) != 0 ? kBitVisible : 0u)) : 0u;
-	RWStructuredBuffer<uint2> reported = ResourceDescriptorHeap[RootReportedIndex];
-	const uint2 last = reported[a_slot];
+	RWStructuredBuffer<uint4> reported = ResourceDescriptorHeap[RootReportedIndex];
+	uint4 last = reported[a_slot];
 	// A listing with no report yet has no verdict as far as the host knows.
 	const uint lastBits = last.x == root.Generation ? last.y : 0u;
-	if (lastBits == bits) {
-		reported[a_slot] = uint2(root.Generation, bits);
-		return;
+	last.y = lastBits;
+	// No camera this frame means FadeStateCS updated nothing, so the words stand.
+	if (a_frame.LodAdjust != 0.0f) {
+		StructuredBuffer<FadeNodeState> states = ResourceDescriptorHeap[StatesIndex];
+		const FadeNodeState state = states[a_slot];
+		// A listing not updated this frame has no verdict.
+		const bool updated = state.Generation == root.Generation && state.Frame == SceneFrame;
+		const uint bits = updated ? (kBitVerdict | ((state.Verdict & kFadeVerdictInView) != 0 ? kBitVisible : 0u)) : 0u;
+		if (lastBits == bits)
+			last.y = bits;
+		else if (Append(a_slot, root.Generation, kKindRoot, bits))
+			last.y = bits;
 	}
-	if (Append(a_slot, root.Generation, kKindRoot, bits))
-		reported[a_slot] = uint2(root.Generation, bits);
+	if (TrackLatchIndex != 0u)
+		last.z = TrackFade(a_slot, root, last.x == root.Generation ? last.z : 0xFFFFFFFFu);
+	last.x = root.Generation;
+	reported[a_slot] = last;
 }
 
 // An object slot's verdict against what was reported for the slot.
@@ -192,6 +252,9 @@ void ObjectSlot(uint a_slot)
 	const FadeFrame frame = frames[0];
 	SceneFrame = frame.SceneFrame;
 	const uint index = dispatchID.x;
+	// The fade track's frame mark: the frame's time step, the shorter fade time, and the roots FadeStateCS stepped.
+	if (index == 0u && TrackLatchIndex != 0u)
+		Append(asuint(frame.DeltaTime), asuint(min(frame.FadeInTime, frame.FadeOutTime)), kKindFrame, frame.RootCount);
 	if (index < RootSlots)
 		RootSlot(index, frame);
 	else if (index - RootSlots < ObjectSlots)

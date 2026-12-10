@@ -98,8 +98,8 @@ struct FadeFrame
 	// Per-frame values. The pass is prepared before the commit that writes this row.
 	uint RootCount;
 	uint SceneFrame;
-	uint OutSlot;  // the published states this render writes
-	uint Reserved1;
+	uint OutSlot;     // the published states this render writes
+	uint CarryIndex;  // StructuredBuffer<FadeNodeState>, the states last published while States is a version not stepped yet, or 0
 	// The animation job's update inputs.
 	float3 AnimEye;
 	float AnimLodAdjust;
@@ -507,6 +507,16 @@ void ReportMilestone(uint a_index, FadeRootStatic a_root, FadeNodeState a_state)
 	FadeRootStatic root = roots[index];
 	RWStructuredBuffer<FadeNodeState> published = ResourceDescriptorHeap[F.OutSlot != 0 ? OutIndex1 : OutIndex0];
 	FadeNodeState state = states[index];
+	// A growth's step states are undefined. The root's state carries over from the last published states, as no frame lost it.
+	if (min(F.CarryIndex, root.Generation) != 0u && state.Generation != root.Generation) {
+		StructuredBuffer<FadeNodeState> carry = ResourceDescriptorHeap[F.CarryIndex];
+		uint count, stride;
+		carry.GetDimensions(count, stride);
+		if (index < count && carry[index].Generation == root.Generation) {
+			state = carry[index];
+			states[index] = state;
+		}
+	}
 	// No root, or its seed not sampled yet, so not updated this frame.
 	if (min(root.Object ^ kNoObject, root.Generation) == 0u || !MergeSeed(index, root)) {
 		published[index] = state;

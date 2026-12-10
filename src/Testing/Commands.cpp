@@ -300,6 +300,131 @@ namespace Testing
 			return true;
 		}
 
+		// The "fly" command's run, on the main thread once started. One step task is queued at a time.
+		struct FlyRun
+		{
+			std::vector<std::pair<float, float>> points;
+			std::string signal;  // given at the last point
+			float speed = 0.0f;   // game units a second
+			float height = 0.0f;  // above the ground or water
+			std::size_t next = 0;
+			float distance = 0.0f;
+			float x = 0.0f, y = 0.0f, z = 0.0f;  // where the flight put the player
+			std::uint32_t blocked = 0;            // steps in a row the engine held the player away from there
+			bool started = false;
+			std::int32_t cellX = 0, cellY = 0;
+			std::uint32_t cells = 0;  // exterior cells entered
+			std::chrono::steady_clock::time_point last{}, began{}, logged{};
+			std::atomic<bool> active{ false };
+			std::atomic<bool> posted{ false };
+		};
+		FlyRun& Fly()
+		{
+			static FlyRun fly;
+			return fly;
+		}
+
+		/** @brief A seeded walk of a_legs points across Tamriel's land, each leg 12 to 40 cells long, from a_from. Deterministic per seed. */
+		std::vector<std::pair<float, float>> RandomFlight(std::uint64_t a_seed, std::uint32_t a_legs, std::pair<float, float> a_from)
+		{
+			constexpr float kCell = 4096.0f;
+			// splitmix64, so a seed gives the same points with every compiler.
+			std::uint64_t state = a_seed;
+			const auto next = [&] {
+				std::uint64_t z = (state += 0x9E3779B97F4A7C15ull);
+				z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+				z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+				return static_cast<float>((z ^ (z >> 31)) >> 11) * (1.0f / 9007199254740992.0f);
+			};
+			std::vector<std::pair<float, float>> points;
+			auto from = a_from;
+			while (points.size() < a_legs) {
+				// Inside Skyrim's border, roughly cells (-35, -15) to (40, 25). The border region holds the player back past it.
+				const std::pair<float, float> to{ (next() * 75.0f - 35.0f) * kCell, (next() * 40.0f - 15.0f) * kCell };
+				const float cells = std::hypot(to.first - from.first, to.second - from.second) / kCell;
+				if (cells < 12.0f || cells > 40.0f)
+					continue;
+				points.push_back(to);
+				from = to;
+			}
+			return points;
+		}
+
+		/**
+		 * @brief "fly": <signal>:<speed>:<height>:x,y;x,y;... or <signal>:<speed>:<height>:random:<seed>:<legs>. The player is carried in
+		 * straight lines through the points at <speed> units a second, <height> units above the ground or water, facing the way it
+		 * goes, and stops at the last point, which gives the signal. The position is set each frame from the time passed, so the path
+		 * is the same at any frame rate, and cells attach as the grid shifts. Use it with "tcl", so nothing collides or falls.
+		 */
+		bool StartFly(const std::string& a_arg, std::string& a_error)
+		{
+			if (Fly().active.load(std::memory_order_acquire)) {
+				a_error = "a flight is still running";
+				return false;
+			}
+			char signal[64]{};
+			float speed = 0.0f, height = 0.0f;
+			int used = 0;
+			if (std::sscanf(a_arg.c_str(), "%63[^:]:%f:%f:%n", signal, &speed, &height, &used) != 3 || used == 0 || speed <= 0.0f) {
+				a_error = fmt::format("'{}' is not <signal>:<speed>:<height>:x,y;... or <signal>:<speed>:<height>:random:<seed>:<legs>", a_arg);
+				return false;
+			}
+			const std::string rest = a_arg.substr(static_cast<std::size_t>(used));
+			std::vector<std::pair<float, float>> points;
+			std::uint64_t seed = 0;
+			std::uint32_t legs = 0;
+			const bool random = rest.rfind("random:", 0) == 0;
+			if (random) {
+				unsigned long long s = 0;
+				unsigned l = 0;
+				if (std::sscanf(rest.c_str() + 7, "%llu:%u", &s, &l) != 2 || l == 0) {
+					a_error = fmt::format("'{}' is not random:<seed>:<legs>", rest);
+					return false;
+				}
+				seed = s;
+				legs = l;
+			} else {
+				std::stringstream list(rest);
+				for (std::string point; std::getline(list, point, ';');) {
+					float x = 0.0f, y = 0.0f;
+					if (std::sscanf(point.c_str(), "%f,%f", &x, &y) != 2) {
+						a_error = fmt::format("'{}' is not x,y", point);
+						return false;
+					}
+					points.emplace_back(x, y);
+				}
+				if (points.empty()) {
+					a_error = "a flight needs a point";
+					return false;
+				}
+			}
+			AddTask([points = std::move(points), signal = std::string(signal), speed, height, random, seed, legs]() mutable {
+				auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+				if (!player)
+					return;
+				const auto position = player->GetPosition();
+				if (random)
+					points = RandomFlight(seed, legs, { position.x, position.y });
+				std::string list;
+				for (const auto& [x, y] : points)
+					list += fmt::format(" ({:.0f}, {:.0f})", x, y);
+				logger::info("[Testing] fly: {} points at {:.0f} units a second, {:.0f} above the ground, from ({:.0f}, {:.0f}):{}", points.size(), speed, height,
+					position.x, position.y, list);
+				auto& run = Fly();
+				run.points = std::move(points);
+				run.signal = std::move(signal);
+				run.speed = speed;
+				run.height = height;
+				run.next = 0;
+				run.distance = 0.0f;
+				run.z = position.z;
+				run.started = false;
+				run.cells = 0;
+				run.active.store(true, std::memory_order_release);
+			});
+			return true;
+		}
+
 		/**
 		 * @brief "window drag:<W>x<H>:<frames>": a frame drag as Windows sends it. WM_ENTERSIZEMOVE, then one SetWindowPos a frame from
 		 * the window's size to <W>x<H> (the client area), then WM_EXITSIZEMOVE on the frame after the last step. Render thread.
@@ -1452,6 +1577,7 @@ namespace Testing
 			RegisterCommand("look", StartLook);
 			RegisterCommand("mouse", StartMouse);
 			RegisterCommand("route", StartRoute);
+			RegisterCommand("fly", StartFly);
 			RegisterCommand("signal", [](const std::string& a_arg, std::string&) {
 				auto& registry = Commands();
 				std::scoped_lock lock(registry.mutex);
@@ -2474,6 +2600,95 @@ namespace Testing
 		});
 	}
 
+	/** @brief One frame of a flight: the player moves along the leg by the time passed, at the flight's height over the ground. */
+	void StepFly()
+	{
+		AddTask([] {
+			auto& fly = Fly();
+			fly.posted.store(false, std::memory_order_release);
+			auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+			auto* tes = CS_ENGINE_READ(TES, Other, RE::TES::GetSingleton());
+			if (!player || !tes || !fly.active.load(std::memory_order_acquire))
+				return;
+			const auto now = std::chrono::steady_clock::now();
+			auto position = player->GetPosition();
+			if (!fly.started) {
+				fly.started = true;
+				fly.last = fly.began = fly.logged = now;
+				fly.x = position.x, fly.y = position.y, fly.z = position.z;
+			}
+			// A border region holds the player back. After two seconds of that the leg is given up, from where the player is.
+			fly.blocked = std::hypot(position.x - fly.x, position.y - fly.y) > 1000.0f ? fly.blocked + 1 : 0u;
+			if (fly.blocked > 120) {
+				logger::info("[Testing] fly: held at ({:.0f}, {:.0f}) short of point {} of {}, going on to the next", position.x, position.y, fly.next + 1, fly.points.size());
+				fly.blocked = 0;
+				fly.x = position.x, fly.y = position.y;
+				if (fly.next + 1 < fly.points.size())
+					++fly.next;
+			}
+			position.x = fly.x, position.y = fly.y;
+			// A hitch moves the player no further than a tenth of a second's flight.
+			const float dt = std::min(std::chrono::duration<float>(now - fly.last).count(), 0.1f);
+			fly.last = now;
+			const auto target = fly.points[fly.next];
+			const float dx = target.first - position.x, dy = target.second - position.y;
+			const float left = std::hypot(dx, dy);
+			const float step = std::min(left, fly.speed * dt);
+			if (left > 0.0f) {
+				position.x += dx / left * step;
+				position.y += dy / left * step;
+				player->SetHeading(std::atan2(dx, dy));
+			}
+			fly.distance += step;
+			// The ground here and a little ahead, or the water over it. Cells not attached yet keep the height.
+			float ground = -std::numeric_limits<float>::infinity();
+			for (const float ahead : { 0.0f, 1500.0f }) {
+				RE::NiPoint3 probe = position;
+				if (left > 0.0f) {
+					probe.x += dx / left * ahead;
+					probe.y += dy / left * ahead;
+				}
+				if (float h = 0.0f; tes->GetLandHeight(probe, h))
+					ground = std::max(ground, h);
+				if (const float water = tes->GetWaterHeight(probe, player->GetParentCell()); water > -1.0e6f && water < 1.0e6f)
+					ground = std::max(ground, water);
+			}
+			if (std::isfinite(ground)) {
+				const float wanted = ground + fly.height;
+				const float climb = fly.speed * dt;
+				fly.z += std::clamp(wanted - fly.z, -climb, climb);
+			}
+			position.z = fly.z;
+			fly.x = position.x, fly.y = position.y;
+			player->SetLooking(0.15f);
+			player->SetPosition(position, true);
+			if (auto* cell = player->GetParentCell(); cell && cell->IsExteriorCell()) {
+				const auto* coordinates = cell->GetCoordinates();
+				if (coordinates && (coordinates->cellX != fly.cellX || coordinates->cellY != fly.cellY || fly.cells == 0)) {
+					fly.cellX = coordinates->cellX;
+					fly.cellY = coordinates->cellY;
+					++fly.cells;
+				}
+			}
+			const float seconds = std::chrono::duration<float>(now - fly.began).count();
+			if (now - fly.logged > std::chrono::seconds(5)) {
+				fly.logged = now;
+				logger::info("[Testing] fly: at ({:.0f}, {:.0f}, {:.0f}), cell ({}, {}), point {} of {}, {:.0f} units, {} cells in {:.0f} s", position.x, position.y,
+					position.z, fly.cellX, fly.cellY, fly.next + 1, fly.points.size(), fly.distance, fly.cells, seconds);
+			}
+			if (step >= left) {
+				logger::info("[Testing] fly: point {} of {} reached at ({:.0f}, {:.0f}, {:.0f}), {:.0f} units, {} cells in {:.0f} s", fly.next + 1, fly.points.size(),
+					position.x, position.y, position.z, fly.distance, fly.cells, seconds);
+				if (++fly.next == fly.points.size()) {
+					fly.active.store(false, std::memory_order_release);
+					auto& registry = Commands();
+					std::scoped_lock lock(registry.mutex);
+					registry.signals.insert(fly.signal);
+				}
+			}
+		});
+	}
+
 	LookCounts TakeLookCounts()
 	{
 		const auto step = g_lookStep.exchange(0, std::memory_order_acq_rel);
@@ -2509,6 +2724,8 @@ namespace Testing
 		}
 		if (Route().active.load(std::memory_order_acquire) && !Route().posted.exchange(true, std::memory_order_acq_rel))
 			SteerRoute();
+		if (Fly().active.load(std::memory_order_acquire) && !Fly().posted.exchange(true, std::memory_order_acq_rel))
+			StepFly();
 	}
 }
 

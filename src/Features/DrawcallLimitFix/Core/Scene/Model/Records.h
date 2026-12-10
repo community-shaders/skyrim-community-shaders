@@ -465,8 +465,9 @@ namespace DCLF
 		std::uint32_t padding = 0;
 		float divisors[16]{};             // 0x142032e00, per LOD type
 		// Per-frame values, since the invocation is prepared ahead of the commit. outSlot is the published states this render writes
-		// (FrameView::RenderSerial's parity). The reserved word keeps the shaders' layout.
-		std::uint32_t rootCount = 0, sceneFrame = 0, outSlot = 0, reserved1 = 0;
+		// (FrameView::RenderSerial's parity). carryIndex is the SRV of the states FadeStateCS last published while the step states
+		// are a version it has not stepped (a growth's, undefined), so roots keep their state across it. 0 for none.
+		std::uint32_t rootCount = 0, sceneFrame = 0, outSlot = 0, carryIndex = 0;
 		// Inputs for the animation job's fade update (FUN_1402cff60) on a root its last cull missed.
 		float animEye[3]{};
 		float animLodAdjust = 0.0f;

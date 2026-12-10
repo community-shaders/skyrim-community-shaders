@@ -229,6 +229,22 @@ namespace DCLF::Draws
 		}
 	};
 
+	/**
+	 * @brief The fade track (`dclf:fade-track`), a diagnostic of what DCLF draws per root and object. VisibilityEventsCS also reports
+	 * each listed root's drawn fade (the state the frame's draws read, else its seed or row) and a frame mark, and the decoder
+	 * flags a root whose state is lost or whose fade jumps or turns back within a few frames, and an object that leaves or joins the
+	 * drawn set for at most three frames. The counts and the first finds are logged as `[DCLF] fade track` lines.
+	 */
+	namespace FadeTrack
+	{
+		/** @brief Any thread. Starts or stops the track. A start begins the counts again. */
+		void Enable(bool a_on);
+		/** @brief Any thread. */
+		bool Enabled();
+		/** @brief Any thread. Logs the counts since the track began. */
+		void Report();
+	}
+
 	/** @brief Any thread. Posts a frame's CPU-made events, which go to the decoder with the harvested batches in frame order. */
 	void PostCpuVisibility(VisibilityReadback::Batch* a_batch);
 

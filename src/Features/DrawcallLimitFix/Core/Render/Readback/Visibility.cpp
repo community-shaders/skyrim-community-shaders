@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
+#include <bit>
 
 namespace DCLF
 {
@@ -104,6 +105,9 @@ namespace DCLF
 			const std::uint32_t frame = a_batch.frame;
 			std::uint64_t stale = 0;
 			for (const VisibilityEvent& event : a_batch.events) {
+				// The fade track's own events are not verdicts.
+				if (event.kind >= kVisibilityKindRootFade)
+					continue;
 				const bool visible = (event.bits & kVisibilityBitVisible) != 0;
 				if (event.kind == kVisibilityKindRoot) {
 					// Must match its listing in its frame's tables and be no older than the last applied event.
@@ -734,6 +738,9 @@ namespace DCLF
 			delete a_batch;
 		}
 
+		// For the fade track's report: armed regions harvested, and those whose copy was not found.
+		std::atomic<std::uint64_t> harvestedRegions{ 0 }, unreadRegions{ 0 };
+
 		/** @brief Render thread, at a region's depth commit. Copies the region's last events into a batch if its copy was found.
 		 * That run's lease retired, and the next one is not submitted yet. */
 		void Harvest(Readback& a_readback, const org::RunReadback::ListRead& a_read)
@@ -744,6 +751,7 @@ namespace DCLF
 			if (!armed.armed)
 				return;
 			armed.armed = false;
+			(a_read.words ? harvestedRegions : unreadRegions).fetch_add(1, std::memory_order_relaxed);
 			// Events past the list's end are appended again next frame, and the list grows.
 			if (a_read.words) {
 				auto* batch = new Readback::Batch();
@@ -764,6 +772,330 @@ namespace DCLF
 			armed.tables.reset();
 			armed.candidates.reset();
 			armed.retirement.reset();
+		}
+	}
+
+	// The fade track. Its state is the decode task's (one at a time); the counts are atomics any thread reports.
+	namespace Draws::FadeTrack
+	{
+		namespace
+		{
+			std::atomic<bool> enabled{ false };
+			std::atomic<std::uint32_t> epoch{ 0 };  // a start's number, so the decoder begins again
+
+			// A find's kind. Flicker kinds count as flicker; the others describe what the track saw.
+			enum Kind : std::uint8_t
+			{
+				kLost,        // a root drawn from FadeStateCS's state fell back to its seed or row
+				kJump,        // a drawn fade moved further in a frame than its fade time allows (and a quarter at least), to between 0 and 1, not
+				              // continuing its last step's direction from the same source
+				kTurn,        // a drawn fade went down and back up, or up and back down, by a tenth or more within four frames
+				kDrop,        // an object stopped showing for at most three frames
+				kFlash,       // an object showed for at most three frames
+				kSnapIn,      // info: a drawn fade went straight to 1 from below 0.75
+				kSnapOut,     // info: a drawn fade went straight to 0 from above 0.25
+				kFadeIn,      // info: a fade from below 0.1 that reached 1 in steps
+				kKinds
+			};
+			constexpr std::array<const char*, kKinds> kKindNames{ "state lost", "fade jump", "fade turned back", "object dropped", "object flashed",
+				"snapped in", "snapped out", "faded in" };
+			constexpr std::uint32_t kFlickerKinds = 5;
+			std::array<std::atomic<std::uint64_t>, kKinds> found{};
+			// Drops and flashes whose frames between were out of the frustum, not hidden by a fade (the camera's edge).
+			std::atomic<std::uint64_t> edgeDrops{ 0 }, edgeFlashes{ 0 };
+			std::atomic<std::uint64_t> batches{ 0 }, unmarked{ 0 };
+			std::atomic<std::uint64_t> frames{ 0 }, gaps{ 0 }, incomplete{ 0 }, rootEvents{ 0 }, objectEvents{ 0 }, countless{ 0 }, listings{ 0 };
+			std::atomic<std::uint32_t> firstFrame{ 0 }, lastFrame{ 0 };
+			std::mutex logMutex;
+			std::array<std::uint32_t, kKinds> logged{};  // under logMutex, per kind
+			constexpr std::uint32_t kLogLimit = 25;
+			// Decode task. Roots whose state was lost in the frame being taken, logged as one line per frame.
+			std::uint32_t lostFrame = 0, lostCount = 0;
+			std::string lostFirst;
+			float frameStep = 0.25f;  // decode task: the most a fade may move in the frame being taken
+
+			struct Sample
+			{
+				std::uint32_t frame = 0;
+				float fade = 0.0f;
+			};
+			struct RootTrack
+			{
+				std::uint32_t generation = 0;
+				std::uint32_t word = 0;
+				bool seen = false;
+				bool fadingIn = false;  // started below 0.1 and has not reached 1
+				std::array<Sample, 6> history{};  // the last fades, newest last
+				std::uint32_t samples = 0;
+				std::uint32_t listedFrame = 0;  // the frame of the listing's first event
+			};
+			struct ObjectTrack
+			{
+				const void* geometry = nullptr;
+				std::uint32_t bits = 0;
+				std::uint32_t since = 0;  // the frame bits took their value
+				std::uint32_t previousBits = 0, previousSince = 0;
+				bool seen = false;
+			};
+			struct State
+			{
+				std::uint32_t epoch = ~0u;
+				std::uint32_t frame = 0;
+				std::vector<RootTrack> roots;
+				std::vector<ObjectTrack> objects;
+			};
+			State state;  // decode task only
+
+			float FadeOf(std::uint32_t a_word) { return static_cast<float>(a_word & 0xFFFFu) / 65535.0f; }
+			std::uint32_t SourceOf(std::uint32_t a_word) { return (a_word >> kTrackSourceShift) & 3u; }
+
+			/** @brief The name and reference of a root's node, read while the batch's tables hold it. */
+			std::string RootName(const void* a_node)
+			{
+				if (!a_node)
+					return "(none)";
+				const auto* node = static_cast<const RE::NiAVObject*>(a_node);
+				const auto* reference = node->GetUserData();
+				return fmt::format("'{}' ref {:08X}", node->name.c_str(), reference ? reference->GetFormID() : 0u);
+			}
+
+			void Found(Kind a_kind, std::uint32_t a_frame, const std::function<std::string()>& a_what)
+			{
+				found[a_kind].fetch_add(1, std::memory_order_relaxed);
+				if (a_kind >= kFlickerKinds)
+					return;
+				std::scoped_lock lock(logMutex);
+				if (logged[a_kind] >= kLogLimit)
+					return;
+				++logged[a_kind];
+				logger::info("[DCLF] fade track: {} at frame {}: {}", kKindNames[a_kind], a_frame, a_what());
+			}
+
+			/** @brief Logs the roots whose state was lost in the last frame taken, as one line. */
+			void FlushLost()
+			{
+				if (lostCount) {
+					std::scoped_lock lock(logMutex);
+					if (logged[kLost]++ < kLogLimit)
+						logger::info("[DCLF] fade track: state lost at frame {}: {} roots, {}", lostFrame, lostCount, lostFirst);
+				}
+				lostCount = 0;
+				lostFirst.clear();
+			}
+
+			/** @brief A root's track word as text. */
+			std::string WordText(std::uint32_t a_word)
+			{
+				return fmt::format("{:.3f} from its {}{}{}{}", FadeOf(a_word), std::array{ "?", "state", "seed", "row" }[SourceOf(a_word)],
+					(a_word & kTrackInView) ? " in view" : "", (a_word & kTrackServiced) ? " serviced" : "", (a_word & kTrackDrawn) ? " drawn" : "");
+			}
+
+			void TakeRoot(const VisibilityEvent& a_event, std::uint32_t a_frame, const Api::RootListView& a_roots)
+			{
+				auto& roots = state.roots;
+				if (roots.size() <= a_event.slot)
+					roots.resize(a_event.slot + 1);
+				auto& root = roots[a_event.slot];
+				if (!root.seen || root.generation != a_event.generation) {
+					root = RootTrack{};
+					root.seen = true;
+					root.generation = a_event.generation;
+					root.listedFrame = a_frame;
+					listings.fetch_add(1, std::memory_order_relaxed);
+				}
+				const std::uint32_t word = a_event.bits;
+				const float fade = FadeOf(word);
+				const auto node = [&] { return RootName(a_roots.NodeOf(a_event.slot)); };
+				if (root.samples) {
+					const float before = root.history.back().fade;
+					const std::uint32_t was = root.word;
+					if (SourceOf(was) == 1u && SourceOf(word) != 1u) {
+						found[kLost].fetch_add(1, std::memory_order_relaxed);
+						if (lostFrame != a_frame)
+							FlushLost(), lostFrame = a_frame;
+						if (++lostCount <= 3)
+							lostFirst += fmt::format("{}root {} gen {} {} from its {} at {:.3f}, was {:.3f}", lostFirst.empty() ? "" : "; ", a_event.slot, a_event.generation,
+								node(), SourceOf(word) == 2u ? "seed" : "row", fade, before);
+					}
+					// Over the frames since the last sample: a frame the track missed still stepped the fade.
+					// A fade already moving the same way from the same source only went faster (a hitch's longer step), so it is no jump.
+					const float change = fade - before;
+					const bool continued = root.samples >= 2 && SourceOf(was) == SourceOf(word) &&
+					                       (before - root.history[root.history.size() - 2].fade) * change > 0.0f;
+					if (!continued && std::abs(change) > frameStep * static_cast<float>(std::max(1u, a_frame - root.history.back().frame))) {
+						if (fade >= 1.0f)
+							Found(kSnapIn, a_frame, {});
+						else if (fade <= 0.0f)
+							Found(kSnapOut, a_frame, {});
+						else
+							Found(kJump, a_frame, [&] {
+								return fmt::format("root {} gen {} {} {} -> {}, listed {} frames ago", a_event.slot, a_event.generation, node(), WordText(was), WordText(word),
+									a_frame - root.listedFrame);
+							});
+					}
+					// Back within four frames of a fade a tenth away, with each step faster than a fade's.
+					for (std::uint32_t k = 2; k <= std::min<std::uint32_t>(root.samples, static_cast<std::uint32_t>(root.history.size())); ++k) {
+						const auto& start = root.history[root.history.size() - k];
+						const auto& turn = root.history[root.history.size() - k + 1];
+						if (a_frame - start.frame > 4u)
+							continue;
+						const float out = turn.fade - start.fade, back = fade - turn.fade;
+						if (std::abs(out) >= 0.1f && std::abs(back) >= 0.1f && (out > 0.0f) != (back > 0.0f) && std::abs(fade - start.fade) < 0.05f) {
+							Found(kTurn, a_frame, [&] {
+								return fmt::format("root {} gen {} {} {:.3f} at {} -> {:.3f} at {} -> {:.3f}", a_event.slot, a_event.generation, node(), start.fade, start.frame,
+									turn.fade, turn.frame, fade);
+							});
+							break;
+						}
+					}
+					if (root.fadingIn && fade >= 1.0f && SourceOf(word) == 1u) {
+						root.fadingIn = false;
+						Found(kFadeIn, a_frame, {});
+					}
+				}
+				if (fade < 0.1f && SourceOf(word) == 1u)
+					root.fadingIn = true;
+				std::rotate(root.history.begin(), root.history.begin() + 1, root.history.end());
+				root.history.back() = { a_frame, fade };
+				++root.samples;
+				root.word = word;
+			}
+
+			void TakeObject(const VisibilityEvent& a_event, std::uint32_t a_frame, const SceneTables& a_tables)
+			{
+				if (a_event.slot >= a_tables.objects.size())
+					return;
+				const void* geometry = a_tables.objectGeometry[a_event.slot];
+				auto& objects = state.objects;
+				if (objects.size() <= a_event.slot)
+					objects.resize(a_event.slot + 1);
+				auto& object = objects[a_event.slot];
+				// A new occupant starts again.
+				if (!object.seen || object.geometry != geometry) {
+					object = ObjectTrack{};
+					object.seen = true;
+					object.geometry = geometry;
+				}
+				// Drawn at a fade under 1/64 does not show, so it counts as hidden by its fade.
+				std::uint32_t bits = a_event.bits & (kVisibilityBitVisible | kVisibilityBitFadeHidden);
+				if (bits & kVisibilityBitVisible) {
+					const std::uint32_t root = Extensions::RootListOf(a_tables).RootOf(a_event.slot);
+					if (root != kNoFadeRoot && root < state.roots.size() && state.roots[root].seen && (state.roots[root].word & 0xFFFFu) < 1024u)
+						bits = kVisibilityBitFadeHidden;
+				}
+				const bool visible = (bits & kVisibilityBitVisible) != 0;
+				const bool wasVisible = (object.bits & kVisibilityBitVisible) != 0;
+				const bool before = (object.previousBits & kVisibilityBitVisible) != 0;
+				// The middle state held at most three frames, between two of the other, and the slot had its occupant throughout.
+				if (geometry && object.since && object.previousSince && a_frame - object.since <= 3u && visible == before && visible != wasVisible) {
+					// The camera's edge: a drop out of the frustum, not hidden by a fade, or a flash that ends out of the frustum.
+					const bool edge = visible ? object.bits == 0u : bits == 0u;
+					const auto describe = [&] {
+						const auto roots = Extensions::RootListOf(a_tables);
+						const std::uint32_t root = roots.RootOf(a_event.slot);
+						const auto* track = root < state.roots.size() && state.roots[root].seen ? &state.roots[root] : nullptr;
+						return fmt::format("object {} ({:x}) {} for {} frames from frame {} ({} -> {} -> {}), root {} {}, its fade {} (listing seen {} frames ago)",
+							a_event.slot, reinterpret_cast<std::uintptr_t>(geometry), visible ? "hidden" : "drawn", a_frame - object.since, object.since,
+							object.previousBits, object.bits, bits, root, root != kNoFadeRoot ? RootName(roots.NodeOf(root)) : std::string("(none)"),
+							track ? WordText(track->word) : std::string("not tracked"), track ? a_frame - track->listedFrame : 0u);
+					};
+					if (edge)
+						(visible ? edgeDrops : edgeFlashes).fetch_add(1, std::memory_order_relaxed);
+					else
+						Found(visible ? kDrop : kFlash, a_frame, describe);
+				}
+				object.previousBits = object.bits;
+				object.previousSince = object.since;
+				object.bits = bits;
+				object.since = a_frame;
+			}
+		}
+
+		void Enable(bool a_on)
+		{
+			if (a_on && !enabled.load(std::memory_order_acquire)) {
+				for (auto& count : found)
+					count.store(0, std::memory_order_relaxed);
+				for (auto* count : { &batches, &unmarked, &edgeDrops, &edgeFlashes, &frames, &gaps, &incomplete, &rootEvents, &objectEvents, &countless, &listings })
+					count->store(0, std::memory_order_relaxed);
+				firstFrame.store(0, std::memory_order_relaxed);
+				{
+					std::scoped_lock lock(logMutex);
+					logged = {};
+				}
+				epoch.fetch_add(1, std::memory_order_acq_rel);
+			}
+			enabled.store(a_on, std::memory_order_release);
+			logger::info("[DCLF] fade track {}", a_on ? "on" : "off");
+		}
+
+		bool Enabled() { return enabled.load(std::memory_order_acquire); }
+
+		void Report()
+		{
+			std::uint64_t flicker = 0;
+			std::string kinds;
+			for (std::uint32_t k = 0; k < kKinds; ++k) {
+				const auto count = found[k].load(std::memory_order_relaxed);
+				if (k < kFlickerKinds)
+					flicker += count;
+				kinds += fmt::format("{}{} {}", kinds.empty() ? "" : ", ", count, kKindNames[k]);
+			}
+			logger::info("[DCLF] fade track: {} flicker over {} frames ({} to {}): {}; {} drops and {} flashes at the frustum's edge; {} root listings, {} root and {} object events, "
+						 "{} scene steps with no batch (no render, or none read), {} lists overflowed, {} frames with no roots stepped; {} batches taken, {} without a frame mark, {} regions harvested, {} unread",
+				flicker, frames.load(std::memory_order_relaxed), firstFrame.load(std::memory_order_relaxed), lastFrame.load(std::memory_order_relaxed), kinds,
+				edgeDrops.load(std::memory_order_relaxed), edgeFlashes.load(std::memory_order_relaxed), listings.load(std::memory_order_relaxed),
+				rootEvents.load(std::memory_order_relaxed), objectEvents.load(std::memory_order_relaxed), gaps.load(std::memory_order_relaxed),
+				incomplete.load(std::memory_order_relaxed), countless.load(std::memory_order_relaxed), batches.load(std::memory_order_relaxed),
+				unmarked.load(std::memory_order_relaxed), harvestedRegions.load(std::memory_order_relaxed), unreadRegions.load(std::memory_order_relaxed));
+		}
+
+		/** @brief Decode task. Follows one batch's roots and objects. Batches come in frame order. */
+		void Take(const VisibilityReadback::Batch& a_batch)
+		{
+			if (const auto now = epoch.load(std::memory_order_acquire); state.epoch != now) {
+				state = State{};
+				state.epoch = now;
+			}
+			const std::uint32_t frame = a_batch.frame;
+			const bool marked = std::any_of(a_batch.events.begin(), a_batch.events.end(), [](const auto& e) { return e.kind == kVisibilityKindFrame; });
+			batches.fetch_add(1, std::memory_order_relaxed);
+			if (!marked) {
+				unmarked.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			if (state.frame && frame > state.frame + 1)
+				gaps.fetch_add(frame - state.frame - 1, std::memory_order_relaxed);
+			if (!state.frame)
+				firstFrame.store(frame, std::memory_order_relaxed);
+			state.frame = frame;
+			lastFrame.store(frame, std::memory_order_relaxed);
+			frames.fetch_add(1, std::memory_order_relaxed);
+			if (!a_batch.complete)
+				incomplete.fetch_add(1, std::memory_order_relaxed);
+			const auto roots = Extensions::RootListOf(*a_batch.tables);
+			// The frame's roots first, so an object is judged by its root's fade of the same frame.
+			for (const auto& event : a_batch.events)
+				if (event.kind == kVisibilityKindFrame) {
+					if (event.bits == 0)
+						countless.fetch_add(1, std::memory_order_relaxed);
+					// Twice a full fade's step over the frame's time, and never under a quarter.
+					const float dt = std::bit_cast<float>(event.slot), fadeTime = std::bit_cast<float>(event.generation);
+					frameStep = fadeTime > 0.0f && dt > 0.0f ? std::max(0.25f, 2.0f * dt / fadeTime) : 0.25f;
+				}
+			for (const auto& event : a_batch.events)
+				if (event.kind == kVisibilityKindRootFade) {
+					rootEvents.fetch_add(1, std::memory_order_relaxed);
+					TakeRoot(event, frame, roots);
+				}
+			for (const auto& event : a_batch.events)
+				if (event.kind == kVisibilityKindObject) {
+					objectEvents.fetch_add(1, std::memory_order_relaxed);
+					TakeObject(event, frame, *a_batch.tables);
+				}
+			FlushLost();
+			if (frames.load(std::memory_order_relaxed) % 1800 == 0)
+				Report();
 		}
 	}
 
@@ -803,6 +1135,8 @@ namespace DCLF
 				for (auto* batch : batches) {
 					reset = reset || batch->reset;
 					Apply(*readback, state, *batch);
+					if (FadeTrack::Enabled())
+						FadeTrack::Take(*batch);
 				}
 				if (auto* writes = PrepareWrites(*readback, state, *batches.back(), reset)) {
 					writes->next = readback->writes.load(std::memory_order_relaxed);

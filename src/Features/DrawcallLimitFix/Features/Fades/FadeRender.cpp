@@ -13,15 +13,22 @@ namespace DCLF::Features::Fades
 {
 	namespace
 	{
-		// GPU frames read the previous render's published states. CPU frames read their CPU stage's pool by index.
+		// GPU frames read the previous render's published states, through the version FadeStateCS wrote while a growth's is unwritten.
+		// CPU frames read their CPU stage's pool by index.
 		void SelectStatesBinding(Api::FrameBindingSelect& a_select)
 		{
 			if (a_select.renderThread && Direct::CpuRootStatesFor(a_select.frame)) {
 				a_select.index = CpuStatesIndex();
 				return;
 			}
-			if (const auto* fades = SceneOf(a_select.scene))
-				a_select.buffer = &fades->FadeStatesRead(Scene::FrameView::Get().RenderSerial());
+			if (const auto* fades = SceneOf(a_select.scene)) {
+				const auto render = Scene::FrameView::Get().RenderSerial();
+				if (const auto carry = a_select.renderThread && a_select.adopted ? fades->FadeStatesReadCarry(*a_select.adopted, render) : 0u) {
+					a_select.index = carry;
+					return;
+				}
+				a_select.buffer = &fades->FadeStatesRead(render);
+			}
 		}
 
 		void SelectRootsBinding(Api::FrameBindingSelect& a_select)
@@ -57,8 +64,15 @@ namespace DCLF::Features::Fades
 				a_select.Index(CpuStatesIndex());
 				return;
 			}
-			if (const auto* fades = SceneOf(a_select.scene))
-				a_select.Versioned(fades->FadeStatesRead(Scene::FrameView::Get().RenderSerial()));
+			if (const auto* fades = SceneOf(a_select.scene)) {
+				// A declaration (no adopted versions) names the versioned buffer whatever is read.
+				const auto render = Scene::FrameView::Get().RenderSerial();
+				if (const auto carry = a_select.adopted ? fades->FadeStatesReadCarry(*a_select.adopted, render) : 0u) {
+					a_select.Index(carry);
+					return;
+				}
+				a_select.Versioned(fades->FadeStatesRead(render));
+			}
 		}
 
 		void SelectRootStepStates(Api::CullBindingSelect& a_select)

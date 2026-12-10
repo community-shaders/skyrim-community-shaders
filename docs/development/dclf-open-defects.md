@@ -87,6 +87,9 @@ Confirmed in game; details in the decision named.
 -   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
     first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
     smaller and upright. The eye is now the drawn camera plus the game half's offset: decision TBD, `plans/fp-arms.md`.
+-   Native: objects blinked to their listing fades for one frame each time the fade root buffers grew (every listed root
+    fell back to its seed; 7,738 roots at one growth on the cellfly flight), seen as flicker on cell load after moving around.
+    FadeStateCS and the builds now carry the last published states across the growth; decision TBD (`plans/cell-flicker.md`).
 -   Native: single frames showed the scene at the render size in the top-left of the screen, without cast shadows and
     with the sky drawn over tree tops, then about ten frames of fogged upscaler history. A game-thread reader of
     `FrameCamera::View()` (DCLF's particle snapshots in `GameFrameStart`) made the frame camera build the render frame's
@@ -278,11 +281,10 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     longer costs a warm start (module identifiers, `plans/psocache.md`). **Next:** re-measure both on the river route; the
     D3D12 item may be gone with decision 366.
 
--   **Fade states and tree clocks restart when their buffers grow.** `fadeStates` (`FadeResources.cpp`) and `treeClocks`
-    (`TreeWindScene.cpp`) carry state from frame to frame, but a grown version starts empty (`GrowableBufferSet` fills new
-    versions only from CPU uploads), so every fade or LOD cross-fade jumps to its seed and every tree's wind phase resets when
-    the root or tree capacity grows. **Next:** a carry-forward contents mode in ORGModuleServices that copies the predecessor's
-    rows on the GPU when the new version is first named; FadeStateCS and TreeWindCS keep their generation checks.
+-   **Tree clocks restart when their buffers grow.** `treeClocks` (`TreeWindScene.cpp`) carries state from frame to frame,
+    but a grown version starts empty (`GrowableBufferSet` fills new versions only from CPU uploads), so every tree's wind phase
+    resets when the tree capacity grows. Fade states had the same defect, now fixed (`plans/cell-flicker.md`). **Next:** a carry
+    like Fades' (`CarryStates`): TreeWindCS reads the last written version while the new one is unstepped.
 
 -   **Shading rows have no owner generation.** A reused object slot keeps the previous owner's shading row when the new owner's
     shading read misses or the object is out of the world. **Next:** decide what a new owner shows on a missed read (zeroing

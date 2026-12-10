@@ -14,6 +14,7 @@ namespace DCLF::Draws
 	{
 		std::shared_ptr<const ComputeProgram> program;
 		VisibilityEventsConstants constants{};
+		std::shared_ptr<const org::LatchBlock> trackLatch;  // the depth latch, while the fade track runs
 		std::uint32_t groups = 0;
 	};
 
@@ -41,7 +42,7 @@ namespace DCLF::Draws
 		}
 
 		// Frame, counts and camera are in the uploaded fade frame row.
-		void Revision(std::vector<std::uint64_t>&) const {}
+		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(FadeTrack::Enabled()); }
 
 		VisibilityEventsPrepared Prepare(const VisibilityEventsBindings&, const org::PassPrepareContext& a_preparation) const
 		{
@@ -61,6 +62,9 @@ namespace DCLF::Draws
 			                            static_cast<std::uint32_t>(std::min(NamedUnitsOf(a_preparation, resources->frustum), NamedUnitsOf(a_preparation, scene.visibilityObjectReported))) :
 			                            0u;
 			prepared.groups = (constants.rootSlots + constants.objectSlots + kVisibilityEventsGroup - 1) / kVisibilityEventsGroup;
+			if (FadeTrack::Enabled())
+				if (const auto frame = CurrentFrame(a_preparation, RenderGraphRuntime::Segment::ZPrepass))
+					prepared.trackLatch = frame->latch;
 			return prepared;
 		}
 
@@ -76,6 +80,11 @@ namespace DCLF::Draws
 			constants.rootReportedIndex = a_recording.Index(a_bindings.rootReported);
 			constants.objectReportedIndex = a_recording.Index(a_bindings.objectReported);
 			constants.eventsIndex = a_recording.Index(a_bindings.events);
+			if (a_frame.trackLatch) {
+				const auto region = a_frame.trackLatch->At(a_recording.Run());
+				constants.trackLatchIndex = region.srvIndex;
+				constants.trackLatchOffset = static_cast<std::uint32_t>(region.offset);
+			}
 			auto& commands = a_recording.Commands();
 			commands.BindLayout(a_frame.program->layout->GetHandle());
 			commands.BindPipeline(a_frame.program->Pipeline(a_recording));
