@@ -26,7 +26,10 @@ namespace GameThread
 	/** @brief Whether this thread is running a posted task now. */
 	bool InTask() noexcept;
 
-	/** @brief Whether game state may be written here and now: inside a posted task, or on the main thread outside the ImGui frame. */
+	/**
+	* @brief Whether game state may be written here and now: inside a posted task, or on the main thread outside the ImGui frame and
+	* outside a BesideJobsScope.
+	*/
 	bool CanWriteNow() noexcept;
 
 	/** @brief Runs a_task now where CanWriteNow holds (game hooks, engine events), else posts it. */
@@ -43,6 +46,19 @@ namespace GameThread
 		~UiFrameScope();
 		UiFrameScope(const UiFrameScope&) = delete;
 		UiFrameScope& operator=(const UiFrameScope&) = delete;
+	};
+
+	/**
+	* @brief Marks main-thread code that runs while the frame's jobs may run beside it, such as the test runner's commands at Present
+	* (the Sky job runs on a job thread then, and a weather write races its update). Run posts there instead of writing. Nests.
+	*/
+	class BesideJobsScope
+	{
+	public:
+		BesideJobsScope() noexcept;
+		~BesideJobsScope();
+		BesideJobsScope(const BesideJobsScope&) = delete;
+		BesideJobsScope& operator=(const BesideJobsScope&) = delete;
 	};
 
 	/** @brief Whether this thread is inside a UiFrameScope. */

@@ -7,6 +7,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 #include "Testing/Internal.h"
+#include "Utils/GameThread.h"
 
 #include "Features/ScreenshotFeature.h"
 #include "Globals.h"
@@ -461,6 +462,8 @@ namespace Testing
 
 	void OnGamePresent()
 	{
+		// The steps' engine writes go through the game-thread queue: at a guest Present the frame's jobs run beside the main thread.
+		const GameThread::BesideJobsScope besideJobs;
 		const auto present = presentFrame.load(std::memory_order_relaxed);
 		// A Present outside a game update is a game frame of its own when no update ran since the last one: a loading screen or a movie
 		// publishes only frame-only snapshots. Inside an update, its first Present runs the steps.
