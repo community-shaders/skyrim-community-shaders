@@ -4009,3 +4009,13 @@ pushes until the user is back.
      without it. DCLF's LOD gate hook on the stack was bystander bookkeeping. Check: a fault-injection probe caught the
      empty quadrant once without the lock and 0 times in 550 walks with it; 4/4 fast flights (guest and native-vulkan)
      pass, 5 lock waits of 0.4-37 ms.
+502. **The CS Editor's weather lock holds only outside interiors; native's missing precipitation is a port gap** (lead
+     interiorrain, `fix/interior-rain`, [interior-rain.md](interior-rain.md)). Entering a sky-showing interior
+     (Dragonsreach keeps the full sky), the engine sets the cell's own weather; the lock's game tick forced the locked
+     storm back, so rain fell indoors in d3d11 and guest. Vanilla (`fw`, or no forcing) has no precipitation there. The
+     lock now stands aside while the player's cell is an interior and forces its weather back on the first tick outside
+     (director accepts: the editor no longer previews a locked weather inside such an interior). Separately, native has
+     drawn no rain or snow since RenderWorld stopped running the engine's blended draw (92a8422266): the precipitation
+     family only takes draws from the engine's `DrawTriShape`. Check: d3d11 and guest interior bursts without drops,
+     native-vulkan and native-d3d12 pass; outdoor storm burst 1043 moving px a frame in d3d11, 1146 guest, 27 native
+     Vulkan.

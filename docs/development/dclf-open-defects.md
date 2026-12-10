@@ -86,7 +86,7 @@ These fixes are merged. Each still needs the check named.
 Confirmed in game; details in the decision named.
 
 -   Rain fell inside Dragonsreach (d3d11, guest) under the CS weather lock: the lock forced its storm back over the cell's own
-    weather in a sky-showing interior. The lock now holds only outside interiors; decision TBD (`plans/interior-rain.md`).
+    weather in a sky-showing interior. The lock now holds only outside interiors; decision 502 (`plans/interior-rain.md`).
 -   Guest stopped on Cloud Shadows at Riverwood in SkyrimOvercastWar (fatal tap error, `ORGCloudShadows.cpp:703`): a sky
     draw whose texture was still streaming in failed its batch, so a reflection face's cloud layer went to the engine's D3D11
     draw. Such a draw is now left out until the texture is in; decision 499 (`plans/guest-cloudshadow.md`).
