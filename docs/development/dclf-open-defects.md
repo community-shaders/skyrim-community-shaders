@@ -85,6 +85,10 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   VRAM Budget unloaded the cells a flight was about to enter, and kept stepping when the unloads freed nothing: it now
+    keeps the cells around the grid and ahead along the player's heading, and holds off (2 s doubling to 128 s) after a
+    step that frees less than a quarter of the excess. Seed-1 flight, native Vulkan: 441 cells unloaded and 161 reloaded
+    by the grid on the main thread (frames up to 159 ms) before, 19 and 0 after; decision TBD (`plans/vram-budget-cells.md`).
 -   Guest crash in the Sky update under Improved Camera (run `fc2-gv3b`): the test runner's `weather` step ran the weather
     lock's `Sky::ForceWeather` inline at Present while the Sky job updated the sky, which read the weather ResetWeather had
     cleared. Test commands' engine writes now go through the game-thread queue; decision 506 (`plans/oneoff-crashes.md`).
@@ -439,10 +443,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     layer (before f0eb579485). Not reproduced in three repeats with the layers left out (`cc-nvkq-aff2-1` to `-3`, all
     passed; `plans/cellload-crash.md`): taken as the overlay layer. A native D3D12 flight (`fc2-d3b`)
     also vanished at a load start with no fault recorded; not repeated yet.
--   **VRAM Budget unloads the cells a flight is about to enter** (`plans/cellload-crash.md`). Over its threshold for a whole
-    4K flight (7.6 of 7.2 GB), it unloaded the oldest buffered exterior cells every ~1.2 s while usage barely moved (7834 to
-    7659 MiB), so the grid had to load cells again on the main thread. **Next:** its owner checks what it frees against
-    what the cell loader is about to attach, at 1080p.
 
 ## Parity checks and tooling
 
