@@ -300,7 +300,7 @@ namespace Testing
 			return true;
 		}
 
-		// The "fly" command's run, on the main thread once started. One step task is queued at a time.
+		// The "fly" command's run, on the main thread once started. It steps in the player's update (InstallCommandHooks).
 		struct FlyRun
 		{
 			std::vector<std::pair<float, float>> points;
@@ -314,10 +314,11 @@ namespace Testing
 			bool started = false;
 			std::int32_t cellX = 0, cellY = 0;
 			std::uint32_t cells = 0;  // exterior cells entered
-			std::chrono::steady_clock::time_point last{}, began{}, logged{};
+			std::chrono::steady_clock::time_point began{}, logged{};
 			std::atomic<bool> active{ false };
-			std::atomic<bool> posted{ false };
 		};
+		// Whether InstallCommandHooks hooked the player's update, where a flight steps.
+		std::atomic<bool> g_playerHooked{ false };
 		FlyRun& Fly()
 		{
 			static FlyRun fly;
@@ -353,13 +354,17 @@ namespace Testing
 		/**
 		 * @brief "fly": <signal>:<speed>:<height>:x,y;x,y;... or <signal>:<speed>:<height>:random:<seed>:<legs>. The player is carried in
 		 * straight lines through the points at <speed> units a second, <height> units above the ground or water, facing the way it
-		 * goes, and stops at the last point, which gives the signal. The position is set each frame from the time passed, so the path
-		 * is the same at any frame rate, and cells attach as the grid shifts. Use it with "tcl", so nothing collides or falls.
+		 * goes, and stops at the last point, which gives the signal. The position is set in each player update from its game seconds, so
+		 * the path is the same at any frame rate, and cells attach as the grid shifts. Use it with "tcl", so nothing collides or falls.
 		 */
 		bool StartFly(const std::string& a_arg, std::string& a_error)
 		{
 			if (Fly().active.load(std::memory_order_acquire)) {
 				a_error = "a flight is still running";
+				return false;
+			}
+			if (!g_playerHooked.load(std::memory_order_acquire)) {
+				a_error = "the player's update is not hooked (VR)";
 				return false;
 			}
 			char signal[64]{};
@@ -2605,24 +2610,26 @@ namespace Testing
 		});
 	}
 
-	/** @brief One frame of a flight: the player moves along the leg by the time passed, at the flight's height over the ground. */
-	void StepFly()
+	namespace
 	{
-		AddTask([] {
+		/**
+		 * @brief One player update of a flight: the player moves along the leg by the update's game seconds, at the flight's height over
+		 * the ground. Main thread, inside the player's update, where the engine moves the player's character controller itself.
+		 */
+		void StepFly(RE::PlayerCharacter* a_player, float a_delta)
+		{
 			auto& fly = Fly();
-			fly.posted.store(false, std::memory_order_release);
-			auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
 			auto* tes = CS_ENGINE_READ(TES, Other, RE::TES::GetSingleton());
-			if (!player || !tes || !fly.active.load(std::memory_order_acquire))
+			if (!tes || !fly.active.load(std::memory_order_acquire))
 				return;
 			const auto now = std::chrono::steady_clock::now();
-			auto position = player->GetPosition();
+			auto position = a_player->GetPosition();
 			if (!fly.started) {
 				fly.started = true;
-				fly.last = fly.began = fly.logged = now;
+				fly.began = fly.logged = now;
 				fly.x = position.x, fly.y = position.y, fly.z = position.z;
 			}
-			// A border region holds the player back. After two seconds of that the leg is given up, from where the player is.
+			// A border region holds the player back. After 120 updates of that the leg is given up, from where the player is.
 			fly.blocked = std::hypot(position.x - fly.x, position.y - fly.y) > 1000.0f ? fly.blocked + 1 : 0u;
 			if (fly.blocked > 120) {
 				logger::info("[Testing] fly: held at ({:.0f}, {:.0f}) short of point {} of {}, going on to the next", position.x, position.y, fly.next + 1, fly.points.size());
@@ -2632,9 +2639,7 @@ namespace Testing
 					++fly.next;
 			}
 			position.x = fly.x, position.y = fly.y;
-			// A hitch moves the player no further than a tenth of a second's flight.
-			const float dt = std::min(std::chrono::duration<float>(now - fly.last).count(), 0.1f);
-			fly.last = now;
+			const float dt = std::max(a_delta, 0.0f);
 			const auto target = fly.points[fly.next];
 			const float dx = target.first - position.x, dy = target.second - position.y;
 			const float left = std::hypot(dx, dy);
@@ -2642,7 +2647,7 @@ namespace Testing
 			if (left > 0.0f) {
 				position.x += dx / left * step;
 				position.y += dy / left * step;
-				player->SetHeading(std::atan2(dx, dy));
+				a_player->SetHeading(std::atan2(dx, dy));
 			}
 			fly.distance += step;
 			// The ground here and a little ahead, or the water over it. Cells not attached yet keep the height.
@@ -2655,7 +2660,7 @@ namespace Testing
 				}
 				if (float h = 0.0f; tes->GetLandHeight(probe, h))
 					ground = std::max(ground, h);
-				if (const float water = tes->GetWaterHeight(probe, player->GetParentCell()); water > -1.0e6f && water < 1.0e6f)
+				if (const float water = tes->GetWaterHeight(probe, a_player->GetParentCell()); water > -1.0e6f && water < 1.0e6f)
 					ground = std::max(ground, water);
 			}
 			if (std::isfinite(ground)) {
@@ -2665,9 +2670,9 @@ namespace Testing
 			}
 			position.z = fly.z;
 			fly.x = position.x, fly.y = position.y;
-			player->SetLooking(0.15f);
-			player->SetPosition(position, true);
-			if (auto* cell = player->GetParentCell(); cell && cell->IsExteriorCell()) {
+			a_player->SetLooking(0.15f);
+			a_player->SetPosition(position, true);
+			if (auto* cell = a_player->GetParentCell(); cell && cell->IsExteriorCell()) {
 				const auto* coordinates = cell->GetCoordinates();
 				if (coordinates && (coordinates->cellX != fly.cellX || coordinates->cellY != fly.cellY || fly.cells == 0)) {
 					fly.cellX = coordinates->cellX;
@@ -2691,7 +2696,29 @@ namespace Testing
 					registry.signals.insert(fly.signal);
 				}
 			}
-		});
+		}
+
+		// PlayerCharacter::Update (VTABLE_PlayerCharacter[0] slot 0xAD), called from Main::UpdatePlayer once a game update while the game
+		// is not paused. A running flight steps here, before the engine's own update of the player reads the position.
+		struct PlayerUpdate
+		{
+			static void thunk(RE::PlayerCharacter* a_player, float a_delta)
+			{
+				if (Fly().active.load(std::memory_order_acquire))
+					StepFly(a_player, a_delta);
+				func(a_player, a_delta);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
+
+	void InstallCommandHooks()
+	{
+		if (!Configured() || REL::Module::IsVR())
+			return;
+		stl::write_vfunc<0xAD, PlayerUpdate>(RE::VTABLE_PlayerCharacter[0]);
+		g_playerHooked.store(true, std::memory_order_release);
+		logger::info("[Testing] hooked PlayerCharacter::Update for the fly command");
 	}
 
 	LookCounts TakeLookCounts()
@@ -2729,8 +2756,6 @@ namespace Testing
 		}
 		if (Route().active.load(std::memory_order_acquire) && !Route().posted.exchange(true, std::memory_order_acq_rel))
 			SteerRoute();
-		if (Fly().active.load(std::memory_order_acquire) && !Fly().posted.exchange(true, std::memory_order_acq_rel))
-			StepFly();
 	}
 }
 
@@ -2761,6 +2786,7 @@ namespace Testing
 	void OnGameUpdate() {}
 	void OnFrameEnd() {}
 	void OnGamePresent() {}
+	void InstallCommandHooks() {}
 }
 
 #endif

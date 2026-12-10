@@ -1,0 +1,101 @@
+# Fly jitter (plans/fly-jitter.md): cellfly's flight (seed 1, 2500 units a second, 1500 over the ground, first person,
+# collision off) with the stall probe on, for 60 seconds of flight, then exit. No bursts. tools/cs-test/flyjitter.py <run folder>
+# tabulates each update's and each Present's step along the flight: the player's location the game half set, the world camera,
+# and on native the camera eye each Present drew. A step backwards is the jitter. Compose it with a mode: d3d11+flyjitter,
+# native-vulkan+flyjitter, native-d3d12+flyjitter, guest+flyjitter.
+extends = ["base"]
+
+[env]
+CS_STALL_PROBE = "1"
+
+[run]
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "fly"
+arg = "1:2500:1500:random:1:6"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = "fly"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
