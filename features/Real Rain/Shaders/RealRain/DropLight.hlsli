@@ -232,12 +232,12 @@ namespace Raindrop
 		picked.count = 0;
 		picked.indices = 0;
 		picked.rest = 0.0;
-		float3 pickedLight[MaxRayLights];
+		// Rows and components rather than arrays, read and written through fixed indices only, so they stay in registers:
+		// an array read by a variable index goes to indexable memory
+		float4x3 pickedLight = 0.0;
+		float4 pickedWeight = 0.0;  // Each picked light's weight, dot(pickedLight[n], 1)
 		[unroll] for (uint n = 0; n < MaxRayLights; ++n)
-		{
 			picked.share[n] = 0.0;
-			pickedLight[n] = 0.0;
-		}
 		const uint count = min(SharedData::realRainSettings.LightCount, MaxLights);
 		if (t1 <= t0 || count == 0)
 			return 0.0;
@@ -263,17 +263,25 @@ namespace Raindrop
 			// Keep the strongest: replace the weakest kept light, through fixed indices so the loops stay loops
 			const float weight = dot(contribution, 1.0);
 			uint weakest = 0;
+			float weakestWeight = pickedWeight[0];
 			[unroll] for (uint m = 1; m < MaxRayLights; ++m)
-				weakest = dot(pickedLight[m], 1.0) < dot(pickedLight[weakest], 1.0) ? m : weakest;
-			if (weight > 0.0 && (picked.count < MaxRayLights || weight > dot(pickedLight[weakest], 1.0))) {
+			{
+				if (pickedWeight[m] < weakestWeight) {
+					weakest = m;
+					weakestWeight = pickedWeight[m];
+				}
+			}
+			if (weight > 0.0 && (picked.count < MaxRayLights || weight > weakestWeight)) {
 				const uint slot = picked.count < MaxRayLights ? picked.count : weakest;
 				picked.indices = (picked.indices & ~(IndexMask << (IndexBits * slot))) | (i << (IndexBits * slot));
 				if (picked.count == MaxRayLights)
-					leftOut = max(leftOut, dot(pickedLight[weakest], 1.0));
+					leftOut = max(leftOut, weakestWeight);
 				[unroll] for (uint m = 0; m < MaxRayLights; ++m)
 				{
-					if (m == slot)
+					if (m == slot) {
 						pickedLight[m] = contribution;
+						pickedWeight[m] = weight;
+					}
 				}
 				picked.count = min(picked.count + 1, MaxRayLights);
 			} else {
@@ -285,7 +293,7 @@ namespace Raindrop
 		float3 drawn = 0.0;
 		[unroll] for (uint k = 0; k < MaxRayLights; ++k)
 		{
-			const float above = leftOut > 0.0 ? (dot(pickedLight[k], 1.0) / leftOut - 1.0) / RayLightFade : 1.0;
+			const float above = leftOut > 0.0 ? (pickedWeight[k] / leftOut - 1.0) / RayLightFade : 1.0;
 			picked.share[k] = k < picked.count ? smoothstep(0.0, 1.0, above) : 0.0;
 			drawn += picked.share[k] * pickedLight[k];
 		}
