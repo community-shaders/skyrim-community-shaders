@@ -861,28 +861,27 @@ void ProceduralGrass::DrawGrassTypeEditor()
 
 void ProceduralGrass::LoadSettings(json& o_json)
 {
-	// Texture types live in their own file, which only Load reads. Keep them across snapshot restores.
-	// Convert first so a throwing conversion leaves the current settings intact.
+	// Parse and validate into a temporary so a throwing conversion leaves the current settings intact.
 	auto loadedSettings = o_json.get<Settings>();
+	ForEachSettingKey(loadedSettings, [&](const char* key, auto& value) { value = o_json.value(key, value); });
+	loadedSettings.Quality = std::clamp(loadedSettings.Quality, 0, static_cast<int32_t>(Quality::Count) - 1);
+	loadedSettings.clumpGridSize = std::clamp(loadedSettings.clumpGridSize, MinClumpGridSize, MaxClumpGridSize);
+	loadedSettings.clumpHeightFactor = std::clamp(loadedSettings.clumpHeightFactor, 0.0f, 1.0f);
+	loadedSettings.occlusionPadding = std::clamp(loadedSettings.occlusionPadding, 0.0f, 128.0f);
+	if (!(loadedSettings.occlusionHalfExtent >= 1024.0f && loadedSettings.occlusionHalfExtent <= 16384.0f))
+		loadedSettings.occlusionHalfExtent = Settings{}.occlusionHalfExtent;
+	loadedSettings.midGrassDensity = std::clamp(loadedSettings.midGrassDensity, 8, 320);
+	loadedSettings.lowGrassDensity = std::clamp(loadedSettings.lowGrassDensity, 8, 640);
+	loadedSettings.farGrassDensity = std::clamp(loadedSettings.farGrassDensity, 8, 160);
+
+	// Texture types live in their own file, which only Load reads. Keep them across snapshot restores.
 	loadedSettings.textureTypes = std::move(settings.textureTypes);
 	settings = std::move(loadedSettings);
-	settings.Quality = std::clamp(settings.Quality, 0, static_cast<int32_t>(Quality::Count) - 1);
 
-	ForEachSettingKey(settings, [&](const char* key, auto& value) { value = o_json.value(key, value); });
-	settings.clumpGridSize = std::clamp(settings.clumpGridSize, MinClumpGridSize, MaxClumpGridSize);
-	settings.clumpHeightFactor = std::clamp(settings.clumpHeightFactor, 0.0f, 1.0f);
-	settings.occlusionPadding = std::clamp(settings.occlusionPadding, 0.0f, 128.0f);
-	if (!(settings.occlusionHalfExtent >= 1024.0f && settings.occlusionHalfExtent <= 16384.0f))
-		settings.occlusionHalfExtent = Settings{}.occlusionHalfExtent;
 	windDirection = float2(std::cos(settings.windAngle), std::sin(settings.windAngle));
-
 	RebuildTypeAllocation();
 	// Cached LAND ids carry the previous texture types. Drop them as RestoreDefaultSettings does.
 	ClearGrassMapCache();
-
-	settings.midGrassDensity = std::clamp(settings.midGrassDensity, 8, 320);
-	settings.lowGrassDensity = std::clamp(settings.lowGrassDensity, 8, 640);
-	settings.farGrassDensity = std::clamp(settings.farGrassDensity, 8, 160);
 	ApplyTierDensities();
 
 	globals::topDownOcclusion->SetHalfExtent(settings.occlusionHalfExtent);
