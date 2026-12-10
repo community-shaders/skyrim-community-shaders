@@ -19,12 +19,14 @@ namespace RainCurtains
 	static const float Scale = 4.0;                // Full-res pixels per traced pixel, each way. Mirrors RealRain::kCurtainScale
 	static const float Erosion = 1.0;              // How much a curtain's trailing edge breaks into threads
 	static const float FallbackCloudBase = 500.0;  // m above the camera, when there's no Physical Sky cloud to measure
-	static const float CloudFade = 0.8;            // Share of the cloud base height over which curtains fade into the cloud
+	static const float CloudFade = 0.5;            // Share of a curtain's top height over which it fades into the cloud
+	static const float CloudBlend = 0.6;           // Share of the cloud's distance over which the cloud in front folds over a curtain
 	// sin(elevation): looking up you see into the cloud base, where a curtain has dissolved; fading early also keeps near
 	// curtains from arching over the view
 	static const float ZenithFadeStart = 0.25;
 	static const float ZenithFadeEnd = 0.55;
 	static const float NearFade = 800.0;    // m, horizontal: full strength from here. Up close you're inside the rain, not looking at it
+	static const float TopLift = 1.2;       // Mean curtain top, in cloud base heights: tops reach into the cloud, which hides them
 	static const float TopVariation = 0.3;  // Curtain tops vary by this share of the cloud base height
 	static const float TopScale = 800.0;    // m size of the top height variation
 	static const float TopTime = 120.0;     // s for the top heights to change
@@ -163,10 +165,10 @@ float2 main(VS_OUTPUT input) : SV_Target0
 		const float height = position.z * GAME_UNIT_TO_M;
 		// Each curtain's top dissolves at its own height, so the tops don't trace one flat ceiling
 		const float3 topCell = float3((position.xy + FrameBuffer::CameraPosAdjust.xy) * GAME_UNIT_TO_M / RainCurtains::TopScale, gust.z / RainCurtains::TopTime);
-		const float top = cloudBase * (1.0 + RainCurtains::TopVariation * Raindrop::GustNoise(topCell, 0x3C6EF372u));
+		const float top = cloudBase * (RainCurtains::TopLift + RainCurtains::TopVariation * Raindrop::GustNoise(topCell, 0x3C6EF372u));
 		const float belowCloud = smoothstep(0.0, 1.0, saturate((top - height) / (RainCurtains::CloudFade * top)));
 		// Readings only climb, so none past the highest top can be below cloud
-		if (height >= cloudBase * (1.0 + RainCurtains::TopVariation))
+		if (height >= cloudBase * (RainCurtains::TopLift + RainCurtains::TopVariation))
 			break;
 		if (belowCloud <= 0.0)
 			continue;
@@ -300,11 +302,12 @@ PS_OUTPUT main(VS_OUTPUT input)
 	float3 color = ColorManagement::LinearToScene(cloud * lerp(RainCurtains::ShaftShade, 1.0, intoCloud));
 #		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
 	// Haze in front of the curtain, sampled as the sky samples it: only as far as the curtain, and with the cloud's own
-	// light in front where the curtain is behind cloud. Never more haze than the sky beside it, so it can't wash out paler.
+	// light in front where the curtain is behind cloud, folded in over a long stretch so the top blends into the cloud.
+	// Never more haze than the sky beside it, so it can't wash out paler.
 	// Air only: the screen-space clouds cover the sky but not terrain, which would cut curtains along ridge lines
 	if (SharedData::PostWaterComposite) {
 		const float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
-		const ViewAtmosphere::Medium medium = ViewMedium::SampleViewMedium(direction * rayLength, uv, SampSourceTexture);
+		const ViewAtmosphere::Medium medium = ViewMedium::SampleViewMedium(direction * rayLength, uv, SampSourceTexture, false, RainCurtains::CloudBlend);
 		color = ColorManagement::SceneColor::ScaleAndAddLinear(color, medium.transmittance, medium.luminance);
 	}
 #		endif
