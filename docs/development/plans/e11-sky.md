@@ -52,10 +52,9 @@ preset line before the first ORG program setup.
 
 ## Left
 
-- Graph modes keep a residual of about +3 in B (about 2%, larger toward the horizon) in every shot, with the rays on or off,
-  so it is not the rays. Its difference image is a near uniform bluish offset with a darker spot at the sun and moon and a
-  brighter cloud wisp. Settling the preset early did not change it. Candidates: the sky or cloud draws' own constants under
-  Effects11, or the moon and sun disc.
+- Graph modes kept a residual of about +3 in B (about 2%, larger toward the horizon) in every shot, with the rays on or off.
+  Fixed by e11blue (`e11-sky-blue.md`): the `@main` shot is kMAIN after Effects11's colour correction, which the ORG chain did
+  at higher precision than FX11's R11G11B10 kMAIN.
 - In D3D11 turning `EnableSunRays` off lowered the sky by about 1.8 / 1.9 / 1.3; in native before the fix it changed nothing.
   Not rechecked after the fix.
 - Other feature common defines that read runtime state can still freeze in programs resolved at setup; only `State`'s defines
