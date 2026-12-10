@@ -4083,3 +4083,10 @@ pushes until the user is back.
      stacking the excess drops 3 GB but the pool needs 1,400-1,770 allocators, near AMD's ~2048 device-removal limit. No
      code change yet; nothing on our side responds to the DXGI budget for this. The last leg's ~2.9 GB rise is common to
      Vulkan and D3D12.
+
+511. **The Effects11 ORG chain's Original takes kMAIN's format** (lead e11blue, `fix/e11-sky-blue`,
+     [e11-sky-blue.md](e11-sky-blue.md)). FX11 copies the tonemap input into kMAIN (R11G11B10) and colour-corrects it
+     there; the graph did this in an R16G16B16A16 Original and kept precision D3D11 loses, so graph kMAIN and post came out
+     about 0.9% brighter in red and green and 2.2% in blue. The input, depth of field and kMAIN copies follow the format (a
+     copy when it matches, a draw otherwise). Check: `e11-sky` kMAIN sky within 0.5 of D3D11 in native-vulkan, native-d3d12
+     and guest; final sky R/B 0.509-0.515 against 0.510. Effects11 with HDR Display not run.

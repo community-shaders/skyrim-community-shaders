@@ -89,6 +89,9 @@ Confirmed in game; details in the decision named.
     keeps the cells around the grid and ahead along the player's heading, and holds off (2 s doubling to 128 s) after a
     step that frees less than a quarter of the excess. Seed-1 flight, native Vulkan: 441 cells unloaded and 161 reloaded
     by the grid on the main thread (frames up to 159 ms) before, 19 and 0 after; decision 509 (`plans/vram-budget-cells.md`).
+-   Graph modes' Effects11 sky kept a small blue excess (kMAIN +0.9% red and green, +2.2% blue): the ORG FX chain
+    colour corrected in an R16G16B16A16 Original where FX11 works in kMAIN, which is R11G11B10. Original now takes kMAIN's
+    format; all four modes match within 0.5; decision 511 (`plans/e11-sky-blue.md`).
 -   Guest crash in the Sky update under Improved Camera (run `fc2-gv3b`): the test runner's `weather` step ran the weather
     lock's `Sky::ForceWeather` inline at Present while the Sky job updated the sky, which read the weather ResetWeather had
     cleared. Test commands' engine writes now go through the game-thread queue; decision 506 (`plans/oneoff-crashes.md`).
@@ -368,11 +371,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     list the fields of these objects the game thread writes and move them to the snapshot, and add a debug switch with
     hardware write watchpoints on chosen fields for the game thread.
 
--   **Graph modes' Effects11 sky keeps a small blue excess** (`plans/e11-sky.md`, "Left"). After the rays fix, kMAIN
-    sky is 69.6 / 89.0 / 135.0 in native-vulkan against D3D11's 69.2 / 88.3 / 131.9 (+2%, more toward the horizon), the
-    same in native-d3d12 and guest and with the volumetric rays off; post widens it (final R/B 0.503 against 0.522). The
-    difference is a near uniform bluish offset with a darker spot at the sun and moon. **Next:** compare the sky and cloud
-    draws' constants under Effects11 with kMAIN shots per layer.
 -   **Native's no-sky reflection faces draw their LOD at full light** (`plans/reflect-gaps.md`, item 2). D3D11's mode 0x19
     faces draw it much darker (down face 0.09 against 0.96 with the sky); the cause in `FUN_1414b2b90`'s group renderer path
     was not found. Silhouette faces (mode 0x1B, off by default) are still not drawn in native.
