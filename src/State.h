@@ -449,6 +449,7 @@ public:
 	// Avoids repeated IsMenuOpen calls (each constructs a BSFixedString).
 	bool isMainMenuOpen = false;
 	bool isLoadingMenuOpen = false;
+	bool wasLoadingMenuOpen = false;  // isLoadingMenuOpen as Reset last dispatched it, so a change marks a scene transition
 	bool isMapMenuOpen = false;
 	bool isStatsMenuOpen = false;
 	bool flatWorldMapLoaded = false;  ///< FlatMapMarkersSSE is loaded, which flat world map mods (e.g. FWMF) rely on

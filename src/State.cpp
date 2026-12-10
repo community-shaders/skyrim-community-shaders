@@ -192,6 +192,9 @@ void State::Draw()
 			}
 		}
 
+		if (currentShader)
+			Feature::ApplyDrawHooks();
+
 		if (globals::features::performanceOverlay.loaded && globals::features::performanceOverlay.IsOverlayVisible())
 			Debug();
 
@@ -351,6 +354,13 @@ void State::Reset()
 		isLoadingMenuOpen = false;
 		isMapMenuOpen = false;
 		isStatsMenuOpen = false;
+	}
+
+	// The first frame the Loading Menu is open, and the first frame it is closed again, bracket a scene transition
+	if (isLoadingMenuOpen != wasLoadingMenuOpen) {
+		wasLoadingMenuOpen = isLoadingMenuOpen;
+		const bool opening = isLoadingMenuOpen;
+		Feature::ForEachLoadedFeature("OnSceneTransitionReset", [opening](Feature* feature) { feature->OnSceneTransitionReset(opening); });
 	}
 
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
