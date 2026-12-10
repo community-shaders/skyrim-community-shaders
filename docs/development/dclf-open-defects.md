@@ -90,6 +90,9 @@ Confirmed in game; details in the decision named.
 -   Native: objects blinked to their listing fades for one frame each time the fade root buffers grew (every listed root
     fell back to its seed; 7,738 roots at one growth on the cellfly flight), seen as flicker on cell load after moving around.
     FadeStateCS and the builds now carry the last published states across the growth; decision TBD (`plans/cell-flicker.md`).
+-   Native, decoupled: fast flights crashed in the tail's Cell animations job (the water collision update, AE 32089 to 75852).
+    Main::Update's entry flushed the Havok world's queued adds and removes beside it; the flush now waits for the tail's join:
+    decision TBD (`plans/fly-crash.md`).
 -   Native: single frames showed the scene at the render size in the top-left of the screen, without cast shadows and
     with the sky drawn over tree tops, then about ten frames of fogged upscaler history. A game-thread reader of
     `FrameCamera::View()` (DCLF's particle snapshots in `GameFrameStart`) made the frame camera build the render frame's

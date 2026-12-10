@@ -118,5 +118,5 @@ All runs fly seed 1 (cellfly.toml). The tracker read every harvested batch: 0 un
   then from state at 0.97. The
   actor appears up to 3 frames late, with no out-and-back. This is the one-frame-ahead lag of the accepted entry "A root seen
   again is drawn for one frame with its old fade".
-- The cell-animations-job crash on the simulation lane (Stability above). **Next:** fly cellfly with the Havok split or the
-  lane off, to see whether running the engine's cell animations job on the lane is what races cell attach.
+- The cell-animations-job crash on the simulation lane (Stability above): fixed in `plans/fly-crash.md` (Main::Update's entry
+  world flush beside the tail, not cell attach).
