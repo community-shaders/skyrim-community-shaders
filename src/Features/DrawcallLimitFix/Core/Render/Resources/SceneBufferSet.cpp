@@ -1,6 +1,7 @@
 // The scene's growable buffers: registration, ties to DCLF's state graph, and the producer's requirements and seals.
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
+#include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/Relocation/Holders.h"
 
 #include <ORGModuleServices/ElasticCapacity.h>
@@ -55,6 +56,13 @@ namespace DCLF::Draws
 	Versioned MakeVersioned(std::shared_ptr<org::Buffer> a_buffer, GrowableSpec a_spec)
 	{
 		return SceneBufferSet::Get().Make(std::move(a_buffer), std::move(a_spec));
+	}
+
+	void LetGo(org::services::NamedEntry& a_entry)
+	{
+		if (a_entry.lease)
+			a_entry.lease.Bind(::RenderGraph::Frame::Retirement::SubmittedPoint());
+		a_entry = {};
 	}
 
 	Versioned SceneBufferSet::Make(std::shared_ptr<org::Buffer> a_first, GrowableSpec a_spec)

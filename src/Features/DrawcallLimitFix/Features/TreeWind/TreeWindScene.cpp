@@ -120,7 +120,7 @@ namespace DCLF::Features::TreeWind
 			scene->treeWind = kTreeWindProgram.Get();
 			const std::uint32_t trees = a_setup.smallStart ? 4u : kInitialTrees;
 			scene->trees = Draws::MakeVersioned(a_setup.StructuredBuffer(trees, sizeof(TreeStatic), "cs.dclf.trees"), { .extent = { 0, sizeof(TreeStatic), sizeof(TreeStatic) } });
-			// New clocks restart from each tree's static row.
+			// A tree's clock restarts from its static row at a new generation. A growth's clocks carry from the last stepped (CarryClocks).
 			scene->treeClocks = Draws::MakeVersioned(a_setup.StructuredBuffer(trees, sizeof(TreeClock), "cs.dclf.tree-clocks", true),
 				{ .extent = { 0, sizeof(TreeClock), sizeof(TreeClock) } });
 			scene->treeFrameBuffer = a_setup.StructuredBuffer(1, sizeof(TreeWindFrameRow), "cs.dclf.tree-frame");
@@ -160,6 +160,36 @@ namespace DCLF::Features::TreeWind
 				a_fit.fit.familyRows[TreeFamilyId().index] = std::min({ units(scene.trees), units(scene.treeWindRows[0]), units(scene.treeWindRows[1]) });
 		}
 
+		/**
+		 * @brief TreeWindCS's carry for render a_render, and what it writes. While the adopted clocks are a version TreeWindCS has not
+		 * stepped trees in (a growth's, whose contents are undefined), it takes each tree's clock from the clocks it last stepped. The wind
+		 * version it writes is held until it writes that parity again, so the next render reads it while a growth's zero-filled version
+		 * is unwritten (WindReadCarry). Once per render; a repeat commit of the render gets the same answer.
+		 */
+		std::uint32_t CarryClocks(const Draws::NamedVersions& a_adopted, TreeWindScene& a_scene, std::uint64_t a_render)
+		{
+			if (a_scene.clocksCarryRender != a_render) {
+				a_scene.clocksCarryRender = a_render;
+				Draws::LetGo(a_scene.clocksCarry);
+				const auto& clocks = a_adopted.Of(a_scene.treeClocks);
+				if (a_scene.clocksStepped.serial != clocks.serial) {
+					// The version stepped last lives on as the carry, then the adopted one counts as stepped once trees step in it.
+					if (a_scene.clocksStepped.version)
+						a_scene.clocksCarry = a_scene.clocksStepped;
+					if (a_scene.treeCount)
+						a_scene.clocksStepped = clocks;
+				}
+				// Entry 0 is written every render, so the wind version is written whatever the tree count.
+				const std::uint32_t slot = static_cast<std::uint32_t>(a_render & 1);
+				const auto& wind = a_adopted.Of(a_scene.treeWindRows[slot]);
+				if (auto& written = a_scene.windWritten[slot]; written.serial != wind.serial) {
+					Draws::LetGo(written);
+					written = wind;
+				}
+			}
+			return a_scene.clocksCarry.version ? a_scene.clocksCarry.srvIndex : 0u;
+		}
+
 		/** @brief Uploads a commit's tree rows into the versions a_sealed names. a_frameRow also uploads the frame row. */
 		void UploadTrees(const Draws::NamedVersions& a_sealed, const TreeTables& a_tables, std::uint32_t a_frame, TreeWindScene& a_scene, Draws::CommitUploads& a_uploads,
 			bool a_frameRow)
@@ -182,7 +212,9 @@ namespace DCLF::Features::TreeWind
 				a_scene.treeInputs = SampleTreeWindFrame(a_scene);
 			}
 			if (a_frameRow && a_scene.treeFrameBuffer) {
-				const TreeWindFrameRow row{ a_scene.treeCount, static_cast<std::uint32_t>(Scene::FrameView::Get().RenderSerial() & 1), a_scene.treeFrame, SeedsIndex(), a_scene.treeInputs, {} };
+				const std::uint64_t render = Scene::FrameView::Get().RenderSerial();
+				const std::uint32_t carry = CarryClocks(a_sealed, a_scene, render);
+				const TreeWindFrameRow row{ a_scene.treeCount, static_cast<std::uint32_t>(render & 1), a_scene.treeFrame, SeedsIndex(), a_scene.treeInputs, carry, 0 };
 				a_uploads(a_scene.treeFrameBuffer, &row, sizeof(row), 0);
 			}
 		}
@@ -194,11 +226,17 @@ namespace DCLF::Features::TreeWind
 				UploadTrees(a_commit.adopted, TreesOf(a_commit.tables), a_commit.frame, *scene, a_commit.uploads, a_commit.kind == Api::CommitKind::Depth);
 		}
 
-		// t124 reads the wind buffer the previous render wrote.
+		// t124 reads the wind buffer the previous render wrote, through the version TreeWindCS wrote while a growth's is unwritten.
 		void SelectWind(Api::FrameBindingSelect& a_select)
 		{
-			if (const auto* scene = SceneOf(a_select.scene))
-				a_select.buffer = &scene->WindReadBuffer(Scene::FrameView::Get().RenderSerial());
+			if (const auto* scene = SceneOf(a_select.scene)) {
+				const auto render = Scene::FrameView::Get().RenderSerial();
+				if (const auto carry = a_select.renderThread && a_select.adopted ? scene->WindReadCarry(*a_select.adopted, render) : 0u) {
+					a_select.index = carry;
+					return;
+				}
+				a_select.buffer = &scene->WindReadBuffer(render);
+			}
 		}
 	}
 

@@ -35,6 +35,12 @@ namespace DCLF::Draws
 	/** @brief Any thread. Creates the first version and registers it with the scene's set. */
 	Versioned MakeVersioned(std::shared_ptr<org::Buffer> a_buffer, GrowableSpec a_spec);
 
+	/**
+	 * @brief Render thread. Lets a version held past its adoption go (a carry's source). The renders that read it were submitted, so its
+	 * backing is bound to their submitted point and not reused before they retire.
+	 */
+	void LetGo(org::services::NamedEntry& a_entry);
+
 	/** @brief Units in the version a_sealed names, or 0 when the set predates the buffer. */
 	inline std::uint64_t NamedUnits(const NamedVersions& a_sealed, const Versioned& a_buffer) { return a_sealed.UnitsOf(a_buffer); }
 
