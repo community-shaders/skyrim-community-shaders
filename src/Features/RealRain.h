@@ -331,10 +331,11 @@ private:
 	std::array<winrt::com_ptr<ID3D11RenderTargetView>, kShellFieldSlices> shellFieldTargets;  ///< One per slice
 	/**
 	 * @brief Draws the shell fields at a fraction of a_target's size, leaving the viewport as it found it. The caller
-	 * restores the targets, shaders and blend state.
+	 * restores the targets, shaders, blend state, a_sceneDepth's slot and the sampler slot.
+	 * @param a_sceneDepth Depth the shells read, which tells the fields where the scene cuts the far shell short.
 	 * @return False if the field texture couldn't be created, which skips the shells.
 	 */
-	bool DrawShellFields(ID3D11RenderTargetView* a_target);
+	bool DrawShellFields(ID3D11RenderTargetView* a_target, ID3D11ShaderResourceView* a_sceneDepth);
 	winrt::com_ptr<ID3D11RasterizerState> layersRasterizerState;
 	winrt::com_ptr<ID3D11DepthStencilState> layersDepthState;  ///< The rain's depth state, writes off
 	D3D11_DEPTH_STENCIL_DESC layersDepthDesc{};                ///< Source of layersDepthState, to detect changes
