@@ -24,6 +24,12 @@ namespace Testing
 	/** @brief SKSEPlugin_Load, after Util::LogTee::Install: the log watcher for the expectations and the last error line. */
 	void InstallLogWatcher();
 
+	/**
+	 * @brief SKSEPlugin_Load, with the engine hooks, in a test run only: the commands' engine hooks (PlayerCharacter::Update, where the
+	 * "fly" command steps). Not on VR.
+	 */
+	void InstallCommandHooks();
+
 	/** @brief SKSE's message handler: the lifecycle's SKSE milestones (kDataLoaded, kPreLoadGame, kNewGame, kPostLoadGame). */
 	void OnSkseMessage(std::uint32_t a_type);
 

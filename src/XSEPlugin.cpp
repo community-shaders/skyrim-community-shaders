@@ -360,6 +360,8 @@ bool Load()
 		Hooks::InstallEarlyHooks();
 		// Test builds: stand-ins for other plugins' hooks, written before CS's own (CS_TEST_CHAIN_HOOK).
 		Testing::ChainHookTest::Install();
+		// Test runs: the test commands' engine hooks.
+		Testing::InstallCommandHooks();
 		// Before Main's init makes the JobThreads, so every job list is counted from its first Begin.
 		Scheduling::EngineJobs::Install();
 		// The Havok split. Before the lane: the lane reads whether it is installed.
