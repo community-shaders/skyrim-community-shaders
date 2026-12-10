@@ -87,10 +87,10 @@ Confirmed in game; details in the decision named.
 
 -   Guest crash in the Sky update under Improved Camera (run `fc2-gv3b`): the test runner's `weather` step ran the weather
     lock's `Sky::ForceWeather` inline at Present while the Sky job updated the sky, which read the weather ResetWeather had
-    cleared. Test commands' engine writes now go through the game-thread queue; decision TBD (`plans/oneoff-crashes.md`).
+    cleared. Test commands' engine writes now go through the game-thread queue; decision 506 (`plans/oneoff-crashes.md`).
 -   Guest crash in the Garbage job during a flight (run `cc-probe2-g-s4`): a queued biped's destructor looked a weapon's bone
     up on its root after the root's own queue entry had released it, with the weapon's bone still held. Biped Root Lifetime
-    Fix keeps the root until the biped is destroyed; decision TBD (`plans/oneoff-crashes.md`).
+    Fix keeps the root until the biped is destroyed; decision 507 (`plans/oneoff-crashes.md`).
 -   Rain fell inside Dragonsreach (d3d11, guest) under the CS weather lock: the lock forced its storm back over the cell's own
     weather in a sky-showing interior. The lock now holds only outside interiors; decision 502 (`plans/interior-rain.md`).
 -   Native particle quads faced by the game's camera, not the drawn one: decision 504 (`plans/particle-camera.md`).

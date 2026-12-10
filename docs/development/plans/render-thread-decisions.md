@@ -4043,3 +4043,16 @@ pushes until the user is back.
      Vulkan and D3D12 (cb-final-*, cb-sun-*). particle-camera's change came from exposure still adapting after the load,
      plus the player's torch light turning with the player. No code change; configs camera-brightness and
      camera-brightness-sun stay as the check.
+
+506. **Test steps' engine writes post to the main tick** (lead oneoffs, `fix/oneoff-crashes`,
+     [oneoff-crashes.md](oneoff-crashes.md)). Test steps run at Present, beside the frame's jobs; `GameThread::BesideJobsScope`
+     makes `Run` post their writes there instead of writing inline. The weather lock's `Sky::ForceWeather` cleared
+     `currentWeather` while the Sky job's `Sky::Update` read it (the guest Improved Camera crash). Check: weather forced every
+     frame for 600 frames crashed the base build twice and passed fixed in guest and native Vulkan. Other `GameThread::Run`
+     callers at a guest Present (Physical Sky thunder, the resize's screen-size write) still write inline.
+
+507. **Biped Root Lifetime Fix pins a queued biped's root until its destructor** (lead oneoffs, `fix/oneoff-crashes`,
+     [oneoff-crashes.md](oneoff-crashes.md)). The Garbage job pops the biped and NiObject queues independently and can
+     release the root first; with a bone below it held elsewhere, the destructor's weapon-bone lookup went through the freed
+     root (AE 36477 -> 15656 -> 76207). Native flights saw the exact crash state 3 times in 971 bipeds, all passed with the pin.
+     The bones' extra holder is not identified.
