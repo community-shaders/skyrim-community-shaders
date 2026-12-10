@@ -415,8 +415,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 				meanCoverage += (1.0 - drawnShare) * shellDensity * sizeClass.y * veilLength * gust;
 				// Where the streaks are faded out (the nearest shell, with the scene inside its inner edge) every streak's
 				// coverage is 0, so only the skipped drops' even cover above counts
-				[branch] if (streakFront <= 0.0)
-					continue;
+				[branch] if (streakFront <= 0.0) continue;
 
 				// A point's column is where its drop's path crossed the anchor height, so each drop keeps its column while it
 				// falls, whatever the camera does. The path is taken from the motion history at the drop's fall time from the
