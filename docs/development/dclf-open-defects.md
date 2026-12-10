@@ -546,7 +546,7 @@ These differences from the engine are known, measured and left as they are. Each
 -   **The tundra's flame-like red and yellow grass** is the grass's own texture (decision 380, `plans/grassfire.md`).
 -   **Texture transforms before the Z-prepass**: no earlier epoch reads the main rows (decision 381, `plans/texxform.md`).
     Shadow rows take an alpha-tested caster's transform from the newest buffer, at most one lane step behind; not visible.
--   **Native frame brightness does not follow the game camera** (decision TBD, `plans/camera-brightness.md`). Pinned, with
+-   **Native frame brightness does not follow the game camera** (decision 505, `plans/camera-brightness.md`). Pinned, with
     exposure settled, turning or pitching the game camera moves the frame and the main target by no more than their noise,
     indoors and out, in native Vulkan and D3D12. particle-camera's change was exposure still adapting after the load and the
     player's torch light, which turns with the player.

@@ -4036,3 +4036,10 @@ pushes until the user is back.
      (edge-on) before; late-look sweep flicker 4 tiles against 1013; native-d3d12 passes. Cost at 300 fires and 100 smoke
      (about 1.5k particles): 65-75 us a render, 31-41 us with the camera still; staging falls from about 1,190 KB to
      800 KB. 10k+ particles is unmeasured.
+
+505. **Native frame brightness does not follow the game camera** (lead cambright, `fix/camera-brightness`,
+     [camera-brightness.md](camera-brightness.md)). With the drawn camera pinned and exposure settled, turning or pitching
+     the game camera moves the frame and the main target by no more than their noise, indoors and outdoors, in native
+     Vulkan and D3D12 (cb-final-*, cb-sun-*). particle-camera's change came from exposure still adapting after the load,
+     plus the player's torch light turning with the player. No code change; configs camera-brightness and
+     camera-brightness-sun stay as the check.
