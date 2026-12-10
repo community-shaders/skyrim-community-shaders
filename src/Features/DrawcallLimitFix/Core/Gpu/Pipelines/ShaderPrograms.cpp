@@ -498,6 +498,9 @@ namespace DCLF
 			// The Z-prepass's alpha test reads its texture indices from the vertex stage (ShaderStageSpec::depthTex).
 			if (a_pulled && a_stage.depthTex)
 				request.defines.push_back({ L"DCLF_DEPTH_TEX", L"1" });
+			// A colour stage of a pipeline that writes depth and may drop fragments keeps the late depth test (ShaderStageSpec::lateDepth).
+			if (a_pixel && !a_depthOnly && a_stage.lateDepth)
+				request.defines.push_back({ L"DCLF_LATE_DEPTH", L"1" });
 			// On D3D12, a pulled build also reads the pass's bindings itself, rewritten by DxilStages before it compiles.
 			// Other builds keep their registers.
 			const bool utility = a_sourceName == kUtilitySourcePath;
@@ -551,7 +554,7 @@ namespace DCLF
 					JsonDefines(defines.first(communityShadersDefines)), JsonDefines(defines.subspan(communityShadersDefines)), arguments);
 				DumpStageLine(line);
 				ReplayCapture::NoteStageLine(ReplayCapture::StageKey(a_pixel, a_depthOnly, a_pulled, a_family, a_descriptor, a_pulled ? a_stage.literals : std::uint8_t(0),
-												 a_stage.runtimeVertex, a_stage.runtimePixel, a_pulled && a_stage.depthTex),
+												 a_stage.runtimeVertex, a_stage.runtimePixel, a_pulled && a_stage.depthTex, a_pixel && !a_depthOnly && a_stage.lateDepth),
 					std::move(line));
 			}
 			return request;
@@ -613,7 +616,7 @@ namespace DCLF
 			                              ((literals & kLiteralPixel) ? a_stage.runtimePixel : 0u);
 			return { a_stage.descriptor | (std::uint64_t(a_stage.pixel) << 32) | (std::uint64_t(a_stage.depth) << 33) | (std::uint64_t(utility) << 34) |
 						 (std::uint64_t(a_pulled) << 35) | DrawStageKeyBitOf(drawFamily) | StageKeyBitOf(family) | (std::uint64_t(literals) << 40) |
-						 (std::uint64_t(a_pulled && a_stage.depthTex) << 48),
+						 (std::uint64_t(a_pulled && a_stage.depthTex) << 48) | (std::uint64_t(a_stage.pixel && !a_stage.depth && a_stage.lateDepth) << 50),
 				runtime };
 		}
 
@@ -659,14 +662,17 @@ namespace DCLF
 		}
 		std::array<ShaderStageSpec, 2> ForwardStages(const ProgramDescriptors& a_descriptors)
 		{
-			// The pulled vertex stage is the Z-prepass's. The pixel stage is the colour one, with the runtime literals.
+			// The pulled vertex stage is the Z-prepass's. The pixel stage is the colour one, with the runtime literals. A forward
+			// pipeline writes depth (BuildForward), so a pixel stage that can discard keeps the late depth test.
 			return { ShaderStageSpec{ false, a_descriptors.vertex, false, true },
-				ShaderStageSpec{ true, a_descriptors.pixel, false, true, kLiteralBoth, a_descriptors.runtimeVertex, a_descriptors.runtimePixel } };
+				ShaderStageSpec{ true, a_descriptors.pixel, false, true, kLiteralBoth, a_descriptors.runtimeVertex, a_descriptors.runtimePixel, false,
+					ShaderPrograms::LightingPixelDiscards(a_descriptors.pixel) } };
 		}
 		std::array<ShaderStageSpec, 2> DrawFamilyForwardStages(Api::DrawFamily a_family)
 		{
+			// A forward pipeline writes depth (BuildForward), so its pixel stage keeps the late depth test.
 			const std::uint32_t forward = Extensions::DrawFamilyOf(a_family).contribution.program.descriptors.forward;
-			return { ShaderStageSpec{ false, forward }, ShaderStageSpec{ true, forward } };
+			return { ShaderStageSpec{ false, forward }, ShaderStageSpec{ true, forward, false, false, 0, 0, 0, false, true } };
 		}
 	}
 
@@ -675,10 +681,13 @@ namespace DCLF
 		// Lighting.hlsl's vertex stage reads neither runtime descriptor, so its pulled builds take no literals and stay shared
 		// between keys and Z-prepass groups. The pulled pixel builds take both. The pulled depth pixel stage reads its texture indices
 		// from the pulled depth texture vertex stage, which an alpha-tested Z-prepass pipeline pairs it with.
+		// The colour pixel stages of a key whose pipeline writes depth and may drop fragments are late depth builds (LateDepthOf).
 		const std::uint32_t v = a_key.vertexDescriptor, p = a_key.pixelDescriptor, rv = a_key.runtimeVertex, rp = a_key.runtimePixel;
+		const bool late = LateDepthOf(a_key);
 		// vertex, pixel, depth pixel, pulled vertex, pulled depth pixel, pulled pixel, pulled depth vertex, pulled depth texture vertex
-		return { ShaderStageSpec{ false, v }, ShaderStageSpec{ true, p }, ShaderStageSpec{ true, p, true }, ShaderStageSpec{ false, v, false, true },
-			ShaderStageSpec{ true, p, true, true, kLiteralBoth, rv, rp, true }, ShaderStageSpec{ true, p, false, true, kLiteralBoth, rv, rp }, ShaderStageSpec{ false, v, true, true },
+		return { ShaderStageSpec{ false, v }, ShaderStageSpec{ true, p, false, false, 0, 0, 0, false, late }, ShaderStageSpec{ true, p, true },
+			ShaderStageSpec{ false, v, false, true }, ShaderStageSpec{ true, p, true, true, kLiteralBoth, rv, rp, true },
+			ShaderStageSpec{ true, p, false, true, kLiteralBoth, rv, rp, false, late }, ShaderStageSpec{ false, v, true, true },
 			ShaderStageSpec{ false, v, false, true, 0, 0, 0, true } };
 	}
 
@@ -1108,8 +1117,10 @@ namespace DCLF
 			NoteRuntimePair(ProgramDescriptorsOf(a_key));
 			MakeEntry(slot, static_cast<std::uint8_t>(StageUser::Lighting), id, &laneStats.requested, laneStats.failed,
 				[&](bool* a_created) { return stages->RequestAll(*this, a_lighting, LightingStages(a_key), a_created); });
-			// The literal stages follow from the key, so no precompile asks for them and their compile here is expected.
-			slot->onDemand &= static_cast<std::uint8_t>(~(kOnDemandPulledDepthPixel | kOnDemandPulledPixel | kOnDemandPulledDepthTexVertex));
+			// The literal stages follow from the key, so no precompile asks for them and their compile here is expected. Nor does one
+			// ask for a late depth pixel stage, which follows from the key's raster flags.
+			slot->onDemand &= static_cast<std::uint8_t>(
+				~(kOnDemandPulledDepthPixel | kOnDemandPulledPixel | kOnDemandPulledDepthTexVertex | (LateDepthOf(a_key) ? kOnDemandPixel : 0)));
 			if (a_onDemand)
 				*a_onDemand = slot->onDemand;
 		}

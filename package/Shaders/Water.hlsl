@@ -2217,6 +2217,15 @@ PS_OUTPUT main(PS_INPUT input)
 	return WaterPixel(input);
 }
 #		elif defined(DCLF_BINDLESS)
+// DCLF's surface tests depth before shading. It drops no fragment and exports no depth, so the early test writes what the late one
+// would. Without the attribute, AMD's driver takes the bindless stage for one that writes memory and tests it after shading: every
+// water pixel behind the scene is shaded. The mask exports SV_Depth and keeps the late test.
+#			if !defined(STENCIL)
+#				define DCLF_WATER_EARLY_DEPTH 1
+#			else
+#				define DCLF_WATER_EARLY_DEPTH 0
+#			endif
+
 /** @brief The draw's constants. The mask's stage reads none of them. */
 void DCLFWaterPixelInputs()
 {
@@ -2234,6 +2243,9 @@ PS_OUTPUT DCLFWaterPulledPixel(PS_INPUT input, uint a_instance)
 	return WaterPixel(input);
 }
 
+#				if DCLF_WATER_EARLY_DEPTH
+[earlydepthstencil]
+#				endif
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
@@ -2251,6 +2263,9 @@ PS_OUTPUT main(PS_INPUT input)
 	return psout;
 }
 #			else
+#				if DCLF_WATER_EARLY_DEPTH
+[earlydepthstencil]
+#				endif
 PS_OUTPUT main(PS_INPUT input)
 {
 	DCLFWaterPixelInputs();

@@ -46,6 +46,9 @@ namespace DCLF
 		// A pulled Lighting build for the Z-prepass's alpha test (DCLF_DEPTH_TEX): the vertex stage passes the diffuse texture's and
 		// sampler's heap indices to the pixel stage as a flat attribute, so its sample does not wait on the material row's loads.
 		bool depthTex = false;
+		// A colour pixel stage whose pipeline writes depth and may drop fragments (DCLF_LATE_DEPTH): it keeps the late depth test,
+		// so no depth is written for a fragment it discards. Other colour builds test depth before shading ([earlydepthstencil]).
+		bool lateDepth = false;
 	};
 
 	/**
@@ -56,6 +59,8 @@ namespace DCLF
 	{
 		std::uint32_t vertex = 0, pixel = 0;
 		std::uint32_t runtimeVertex = 0, runtimePixel = 0;
+		// 1 when the colour pixel stages are DCLF_LATE_DEPTH builds (ShaderStageSpec::lateDepth, ShaderPrograms::LateDepthOf).
+		std::uint32_t lateDepth = 0;
 
 		bool operator==(const ProgramDescriptors&) const = default;
 	};
@@ -132,10 +137,29 @@ namespace DCLF
 		 * a_failed is set when the program can never be made.
 		 */
 		std::shared_ptr<const Program> Find(const PipelineKey& a_key, RE::BSShader& a_lighting, std::uint8_t* a_onDemand = nullptr, bool* a_failed = nullptr);
+		/**
+		 * @brief Whether a Lighting pixel descriptor's colour build can drop fragments: Lighting.hlsl discards only under DO_ALPHA_TEST
+		 * (alpha test, AdditionalAlphaMask) and SPARKLE (the MultiIndexSparkle technique).
+		 */
+		static constexpr bool LightingPixelDiscards(std::uint32_t a_pixel)
+		{
+			constexpr std::uint32_t kDoAlphaTest = 1u << 20, kTechniqueShift = 24, kTechniqueMask = 0x3F, kMultiIndexSparkle = 14;
+			return (a_pixel & kDoAlphaTest) || ((a_pixel >> kTechniqueShift) & kTechniqueMask) == kMultiIndexSparkle;
+		}
+		/**
+		 * @brief Whether a key's colour pipeline keeps the late depth test: it may write depth (DrawPipelines' BuildLighting: sparkle
+		 * decals, blended terrain and depth-writing forward draws) and may drop fragments, by discard or alpha to coverage.
+		 */
+		static constexpr bool LateDepthOf(const PipelineKey& a_key)
+		{
+			const std::uint32_t flags = a_key.rasterFlags;
+			const bool writesDepth = RasterDecalGroup(flags) == 3 || RasterTerrainGroup(flags) == 1 || (RasterForward(flags) && (flags & kRasterForwardDepthWrite));
+			return writesDepth && (LightingPixelDiscards(a_key.pixelDescriptor) || (flags & kRasterAlphaToCoverage));
+		}
 		/** @brief A key's program descriptors. */
 		static ProgramDescriptors ProgramDescriptorsOf(const PipelineKey& a_key)
 		{
-			return { a_key.vertexDescriptor, a_key.pixelDescriptor, a_key.runtimeVertex, a_key.runtimePixel };
+			return { a_key.vertexDescriptor, a_key.pixelDescriptor, a_key.runtimeVertex, a_key.runtimePixel, LateDepthOf(a_key) ? 1u : 0u };
 		}
 		/** @brief The pipeline lane. Which Lighting program a key draws with. Below every family's program id bit. */
 		std::uint64_t LightingProgramId(const PipelineKey& a_key) { return ProgramId(ProgramDescriptorsOf(a_key)); }

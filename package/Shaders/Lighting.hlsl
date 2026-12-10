@@ -1893,6 +1893,17 @@ bool UseSkylightingShadowVisibility()
 #		define DCLF_WRITES_TEX_FEEDBACK 0
 #	endif
 
+// Drawcall Limit Fix's colour builds test depth before shading. The colour pass tests EQUAL against DCLF's Z-prepass and writes no
+// depth, so a fragment the test rejects was never visible, and a discard only drops its colour. Without the attribute, a stage that
+// may write memory (the device ref stores, texture streaming's feedback) is tested after shading, and the pass shades all its overdraw.
+// Texture streaming's feedback must also be the visible fragment's. A build for a pipeline that writes depth and may drop fragments
+// (DCLF_LATE_DEPTH: sparkle decals, blended terrain, forward draws) keeps the late test, or it would write depth for a dropped fragment.
+#	if defined(DCLF_ORG) && !defined(DCLF_DEPTH_ONLY) && !defined(DCLF_LATE_DEPTH)
+#		define DCLF_EARLY_DEPTH 1
+#	else
+#		define DCLF_EARLY_DEPTH 0
+#	endif
+
 #	if DCLF_WRITES_TEX_FEEDBACK
 // Texture streaming's feedback (Core/Gpu/TextureFeedback.h): what this material's surface wants, one value however many textures it samples.
 // The footprint is log2 of the UV one pixel covers, which needs no texture's size: the worker turns it into each texture's mip. One pixel
@@ -1904,6 +1915,9 @@ void DCLFTextureFeedback(float2 a_uv, uint2 a_pixel)
 	// FrameCount stays 0 without temporal AA, and the epochs must move.
 	const uint frame = SharedData::FrameCountAlwaysActive;
 	if (((a_pixel.x + frame) & 7u) != 0u || ((a_pixel.y + (frame >> 3)) & 7u) != 0u)
+		return;
+	// Helper lanes report nothing.
+	if (IsHelperLane())
 		return;
 	// MaterialRowHeader (DrawPipelines.h, at kMaterialRowHeader 768): the animated row, the slot, the buffer's ref.
 #		if defined(DCLF_PULLED)
@@ -1923,18 +1937,17 @@ void DCLFTextureFeedback(float2 a_uv, uint2 a_pixel)
 	const uint packed = (epoch << 16) | value;
 	const DeviceRef word = DeviceRefAdd(buffer, 4 * feedback.x);
 	const uint held = DeviceLoad(uint, word, 4);
+	// The buffer is the frame's one (TextureFeedback::Ref), so every lane's ref names it. A store through a per-lane descriptor
+	// becomes a loop over the lanes on AMD's GCN Vulkan driver, which never ends for a helper lane its IsHelperLane misses.
 	if ((held >> 16) != epoch || packed < held)
-		DeviceStore(uint, word, packed, 4);
+		DeviceStoreUniform(uint, word, packed);
 }
 #	endif
 
 #	if defined(DCLF_PULLED)
 PS_OUTPUT DCLFShadePS(PS_INPUT input, bool frontFace)
 #	else
-#		if DCLF_WRITES_TEX_FEEDBACK
-// Texture streaming's feedback must be the visible fragment's: occluded surfaces ask for nothing. The colour pass tests EQUAL
-// and writes no depth, so testing first changes nothing else. Its stage has no alpha test (a
-// draw that writes depth here would otherwise write it for a fragment it then discards).
+#		if DCLF_EARLY_DEPTH
 [earlydepthstencil]
 #		endif
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
@@ -4473,7 +4486,7 @@ void DCLFPixelObjectStatics()
 // by each lane's own instance. A wave can hold quads of several draws, so every texture's and sampler's descriptor index (the
 // material row's, read where used) is NonUniformResourceIndex (PulledSource.cpp). A quad's four lanes are one primitive's, so one
 // draw's, and their derivatives hold.
-#		if DCLF_WRITES_TEX_FEEDBACK
+#		if DCLF_EARLY_DEPTH
 [earlydepthstencil]
 #		endif
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)

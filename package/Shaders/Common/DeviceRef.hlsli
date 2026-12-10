@@ -55,10 +55,21 @@ RWByteAddressBuffer DeviceRefRWBuffer(DeviceRef a_ref)
 	return ResourceDescriptorHeap[NonUniformResourceIndex(a_ref.x + 1)];
 }
 
+// The writable buffer of a ref every active lane shares, indexed by the first lane's slot. A store through it needs no loop over the
+// lanes' descriptors. AMD's GCN Vulkan driver builds that loop so that it never ends when its first lane is a helper lane its
+// HelperInvocation test misses (a quad member that failed the early depth test has raster coverage), so a pixel stage's store goes
+// through this one when its ref is the draw's.
+RWByteAddressBuffer DeviceRefUniformRWBuffer(DeviceRef a_ref)
+{
+	return ResourceDescriptorHeap[WaveReadLaneFirst(a_ref.x) + 1];
+}
+
 #	define DeviceLoad(T, a_ref, ...) DeviceRefBuffer(a_ref).Load<T>((a_ref).y)
 #	define DeviceStore(T, a_ref, a_value, ...) DeviceRefRWBuffer(a_ref).Store<T>((a_ref).y, a_value)
 // DeviceLoad through a ref every lane shares (DeviceRefUniformBuffer).
 #	define DeviceLoadUniform(T, a_ref) DeviceRefUniformBuffer(a_ref).Load<T>((a_ref).y)
+// DeviceStore through a ref whose buffer every active lane shares; the offsets may differ (DeviceRefUniformRWBuffer).
+#	define DeviceStoreUniform(T, a_ref, a_value) DeviceRefUniformRWBuffer(a_ref).Store<T>((a_ref).y, a_value)
 
 #endif
 

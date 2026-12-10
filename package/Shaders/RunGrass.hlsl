@@ -801,6 +801,17 @@ float GetLODBrightness(float tier)
 #	define LinearSampler SampBaseSampler
 
 #	include "Common/ShadowSampling.hlsli"
+
+// Drawcall Limit Fix's colour builds test depth before shading. Its colour pipelines test EQUAL against the grass Z-prepass and
+// write no depth, so a fragment the test rejects was never visible, and a discard only drops its colour. Without the attribute, a
+// stage that may write memory is tested after shading, and the pass shades all its overdraw. A build for a pipeline that writes
+// depth (DCLF_LATE_DEPTH: a forward draw) keeps the late test, or it would write depth for a fragment it then discards.
+#	if defined(DCLF_ORG) && !defined(RENDER_DEPTH) && !defined(DCLF_LATE_DEPTH)
+#		define DCLF_EARLY_DEPTH 1
+#	else
+#		define DCLF_EARLY_DEPTH 0
+#	endif
+
 #	ifdef GRASS_LIGHTING
 #		if defined(TRUE_PBR)
 #			if !defined(DCLF_PULLED)
@@ -824,6 +835,9 @@ cbuffer PerMaterial : register(b1)
 #		endif
 
 #		if defined(TRUE_PBR)
+#			if DCLF_EARLY_DEPTH
+[earlydepthstencil]
+#			endif
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
@@ -1208,6 +1222,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 }
 #		else
+#			if DCLF_EARLY_DEPTH
+[earlydepthstencil]
+#			endif
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
@@ -1612,6 +1629,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 }
 #		endif  // TRUE_PBR
 #	else
+#		if DCLF_EARLY_DEPTH
+[earlydepthstencil]
+#		endif
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;

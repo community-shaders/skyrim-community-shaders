@@ -63,8 +63,9 @@ DeviceRef DCLFTreeStageWord(uint a_word)
 void DCLFTreeStamp(uint a_stage)
 {
 	const DeviceRef word = DCLFTreeStageWord(a_stage);
+	// The draw's stamps buffer, shared by every lane: a pixel stage's store must not loop over per-lane descriptors (DeviceRef.hlsli).
 	if (!DeviceRefIsNull(word))
-		DeviceStore(uint, word, DeviceLoad(uint, DCLFTreeDrawAt(kDCLFTreeFrame), 4), 4);
+		DeviceStoreUniform(uint, word, DeviceLoad(uint, DCLFTreeDrawAt(kDCLFTreeFrame), 4));
 }
 #endif
 
@@ -318,8 +319,8 @@ void DCLFTreeProbe(uint a_entry, uint a_probe, float2 a_texCoord)
 	uint width, height, mips;
 	DCLFTreeTexture().GetDimensions(0, width, height, mips);
 	const float alpha = DCLFTreeTexture().SampleBias(DCLFTreeSampler(), a_texCoord, SharedData::MipBias).w;
-	DeviceStore(uint4, probe, uint4(DeviceLoad(uint, DCLFTreeDrawAt(kDCLFTreeTexture), 4), DeviceLoad(uint, DCLFTreeDrawAt(kDCLFTreeSampler), 4), width, height), 4);
-	DeviceStore(uint3, DeviceRefAdd(probe, 16), uint3(mips, DeviceLoad(uint, DCLFTreeDrawAt(kDCLFTreeAlphaRef), 4), asuint(alpha)), 4);
+	DeviceStoreUniform(uint4, probe, uint4(DeviceLoad(uint, DCLFTreeDrawAt(kDCLFTreeTexture), 4), DeviceLoad(uint, DCLFTreeDrawAt(kDCLFTreeSampler), 4), width, height));
+	DeviceStoreUniform(uint3, DeviceRefAdd(probe, 16), uint3(mips, DeviceLoad(uint, DCLFTreeDrawAt(kDCLFTreeAlphaRef), 4), asuint(alpha)));
 }
 static const float4 DiffuseColor = 0.0;
 static const float4 AmbientColor = 0.0;

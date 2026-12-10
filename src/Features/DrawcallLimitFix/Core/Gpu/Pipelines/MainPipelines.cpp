@@ -58,7 +58,7 @@ namespace DCLF
 		std::string ReplayStageKey(const ShaderStageSpec& a_stage)
 		{
 			return ReplayCapture::StageKey(a_stage.pixel, a_stage.depth, true, false, a_stage.descriptor, a_stage.literals, a_stage.runtimeVertex, a_stage.runtimePixel,
-				a_stage.depthTex);
+				a_stage.depthTex, a_stage.pixel && !a_stage.depth && a_stage.lateDepth);
 		}
 
 		/** @brief A key's variable names: its family's material space, else Lighting's. */
