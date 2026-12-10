@@ -4019,3 +4019,10 @@ pushes until the user is back.
      family only takes draws from the engine's `DrawTriShape`. Check: d3d11 and guest interior bursts without drops,
      native-vulkan and native-d3d12 pass; outdoor storm burst 1043 moving px a frame in d3d11, 1146 guest, 27 native
      Vulkan.
+503. **Address Library ids are audited before a game runs** (lead idaudit, `test/address-audit`, [idaudit.md](idaudit.md)).
+     `tools/re/address_audit.py` extracts every id the source and SWF's tables use, per runtime, with Engine::Offset's
+     and RelocationID's 1.7.104 fallback to the AE id, and checks each against the SE, AE 1.6.1170 and AE 1.7.104
+     libraries it is given (`--library-dir`, `CS_ADDRESS_LIBRARY`). `cs-test stage` refuses a worktree with a miss
+     against the instance's libraries; PR tests and a pre-commit hook fail any id use in a form the audit cannot read
+     (CI has no libraries, so it checks forms only). Check: current tree 2898 uses, 0 missing, 0 unread; the tree before
+     492 reports BloodSplatter's 106384 for AE 1.7.104.

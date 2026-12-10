@@ -118,7 +118,7 @@ Confirmed in game; details in the decision named.
 -   AE 1.7.104 stopped at the first load: the blood flare point's Address Library id (AE 106384) is not in 1.7.104's
     library, and CommonLib failed the lookup. 1.7.104's id 527758 is given: decision 492, `plans/ae17-start.md`.
     `tools/re/address_audit.py` now checks every id the source uses against the three libraries at `cs-test stage`:
-    decision TBD, `plans/idaudit.md`.
+    decision 503, `plans/idaudit.md`.
 -   Graph modes held 5-8 GB more private memory than D3D11 on long flights: the engine retire lane backed up (about 50,000
     entries a second), so frame tickets and water captures stayed alive for seconds behind it. Writers' holds now drop at
     once when not the last reference, and single references share lane entries; decision 496 (`plans/flight-memory.md`).
