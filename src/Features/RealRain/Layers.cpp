@@ -18,6 +18,8 @@ void RealRain::UpdateLayerShaders(bool a_shells, bool a_curtains)
 		layerShaders.Cancel();
 		layersVS = nullptr;
 		layersPS = nullptr;
+		shellFieldsVS = nullptr;
+		shellFieldsPS = nullptr;
 		curtainsVS = nullptr;
 		curtainsTracePS = nullptr;
 		curtainsCompositePS = nullptr;
@@ -47,6 +49,10 @@ void RealRain::UpdateLayerShaders(bool a_shells, bool a_curtains)
 		constexpr auto layersPath = L"Data\\Shaders\\RealRain\\Layers.hlsl";
 		layerShaders.Add(layersVS, layersPath, defines);
 		layerShaders.Add(layersPS, layersPath, defines);
+		auto fieldDefines = defines;
+		fieldDefines.emplace_back("SHELL_FIELDS", "");
+		layerShaders.Add(shellFieldsVS, layersPath, fieldDefines);
+		layerShaders.Add(shellFieldsPS, layersPath, std::move(fieldDefines));
 		shellShadersQueued = true;
 		layerShadersChecked = false;
 	}
@@ -67,13 +73,17 @@ void RealRain::UpdateLayerShaders(bool a_shells, bool a_curtains)
 		return;
 	layerShadersChecked = true;
 	if (shellShadersQueued) {
-		if (layersVS && layersPS) {
+		if (layersVS && layersPS && shellFieldsVS && shellFieldsPS) {
 			Util::SetResourceName(layersVS.get(), "RealRain::LayersVS");
 			Util::SetResourceName(layersPS.get(), "RealRain::LayersPS");
+			Util::SetResourceName(shellFieldsVS.get(), "RealRain::ShellFieldsVS");
+			Util::SetResourceName(shellFieldsPS.get(), "RealRain::ShellFieldsPS");
 		} else {
 			logger::warn("[Real Rain] Rain shell shaders failed to compile, rain shells disabled");
 			layersVS = nullptr;
 			layersPS = nullptr;
+			shellFieldsVS = nullptr;
+			shellFieldsPS = nullptr;
 		}
 	}
 	if (skyTableShadersQueued) {
@@ -299,6 +309,71 @@ void RealRain::DrawDropSkyTable()
 	context->PSSetShaderResources(kSkyTableSlot, 1, &table);
 }
 
+bool RealRain::DrawShellFields(ID3D11RenderTargetView* a_target)
+{
+	// The fields follow the render target's size
+	winrt::com_ptr<ID3D11Resource> targetResource;
+	a_target->GetResource(targetResource.put());
+	winrt::com_ptr<ID3D11Texture2D> targetTexture;
+	if (!targetResource || FAILED(targetResource->QueryInterface(IID_PPV_ARGS(targetTexture.put()))))
+		return false;
+	D3D11_TEXTURE2D_DESC targetDesc{};
+	targetTexture->GetDesc(&targetDesc);
+	const UINT width = (targetDesc.Width + kShellFieldScale - 1) / kShellFieldScale;
+	const UINT height = (targetDesc.Height + kShellFieldScale - 1) / kShellFieldScale;
+	if (!shellFieldTexture || shellFieldTexture->desc.Width != width || shellFieldTexture->desc.Height != height) {
+		shellFieldTargets = {};
+		shellFieldTexture = nullptr;
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = width;
+		desc.Height = height;
+		desc.MipLevels = 1;
+		desc.ArraySize = kShellFieldSlices;
+		desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		desc.SampleDesc.Count = 1;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		try {
+			shellFieldTexture = std::make_unique<Texture2D>(desc, "RealRain::ShellFields");
+			shellFieldTexture->CreateSRV(D3D11_SHADER_RESOURCE_VIEW_DESC{ .Format = desc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY, .Texture2DArray = { .MostDetailedMip = 0, .MipLevels = 1, .FirstArraySlice = 0, .ArraySize = kShellFieldSlices } });
+			for (UINT slice = 0; slice < kShellFieldSlices; ++slice) {
+				const D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{ .Format = desc.Format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY, .Texture2DArray = { .MipSlice = 0, .FirstArraySlice = slice, .ArraySize = 1 } };
+				DX::ThrowIfFailed(globals::d3d::device->CreateRenderTargetView(shellFieldTexture->resource.get(), &rtvDesc, shellFieldTargets[slice].put()));
+				Util::SetResourceName(shellFieldTargets[slice].get(), "RealRain::ShellFields RTV");
+			}
+		} catch (const std::exception& e) {
+			logger::warn("[Real Rain] Failed to create the shell field texture, rain shells skipped: {}", e.what());
+			shellFieldTargets = {};
+			shellFieldTexture = nullptr;
+			return false;
+		}
+	}
+
+	auto context = globals::d3d::context;
+	UINT viewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+	std::array<D3D11_VIEWPORT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> viewports{};
+	context->RSGetViewports(&viewportCount, viewports.data());
+
+	globals::profiler->BeginPass("RealRain::ShellFields");
+	// Unbound from the pixel stage first, so it's never bound as a view and a target at once
+	ID3D11ShaderResourceView* noResource = nullptr;
+	context->PSSetShaderResources(kShellFieldSlot, 1, &noResource);
+	std::array<ID3D11RenderTargetView*, kShellFieldSlices> fieldTargets{};
+	for (UINT slice = 0; slice < kShellFieldSlices; ++slice)
+		fieldTargets[slice] = shellFieldTargets[slice].get();
+	context->OMSetRenderTargets(kShellFieldSlices, fieldTargets.data(), nullptr);
+	const D3D11_VIEWPORT fieldViewport{ 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f };
+	context->RSSetViewports(1, &fieldViewport);
+	context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	context->VSSetShader(shellFieldsVS.get(), nullptr, 0);
+	context->PSSetShader(shellFieldsPS.get(), nullptr, 0);
+	context->Draw(3, 0);
+	globals::profiler->EndPass();
+
+	context->RSSetViewports(viewportCount, viewports.data());
+	return true;
+}
+
 void RealRain::UpdateDriftTable(const PerFrame& a_data)
 {
 	const float since = std::max(a_data.MotionHistory.x, 1e-4f);  // Real s from now to the newest sample
@@ -336,7 +411,7 @@ void RealRain::DrawRainLayers()
 	UpdateLayerShaders(settings.Layers, curtains);
 	const bool skyTable = skyTableTexture && skyTableVS && skyTablePS;
 	const bool drawCurtains = skyTable && curtains && curtainsVS && curtainsTracePS && curtainsCompositePS && curtainSampler;
-	const bool drawShells = skyTable && settings.Layers && layersVS && layersPS;
+	const bool drawShells = skyTable && settings.Layers && layersVS && layersPS && shellFieldsVS && shellFieldsPS && curtainSampler;
 	if (!drawCurtains && !drawShells)
 		return;
 
@@ -366,6 +441,10 @@ void RealRain::DrawRainLayers()
 	context->PSGetShaderResources(kLayerSceneDepthSlot, 1, pixelResource.put());
 	winrt::com_ptr<ID3D11ShaderResourceView> historyResource;
 	context->PSGetShaderResources(kLayerHistorySlot, 1, historyResource.put());
+	winrt::com_ptr<ID3D11ShaderResourceView> fieldResource;
+	context->PSGetShaderResources(kShellFieldSlot, 1, fieldResource.put());
+	winrt::com_ptr<ID3D11SamplerState> fieldSampler;
+	context->PSGetSamplers(kCurtainSamplerSlot, 1, fieldSampler.put());
 	context->OMGetDepthStencilState(depthState.put(), &stencilRef);
 	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targetViews{};
 	context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), depthView.put());
@@ -420,11 +499,14 @@ void RealRain::DrawRainLayers()
 		DrawRainCurtains(sceneDepth);
 	else
 		curtainHistoryValid = false;
-	if (drawShells) {
+	if (drawShells && targetViews[0] && DrawShellFields(targetViews[0])) {
 		globals::profiler->BeginPass("RealRain::Layers");
-		if (readOnlyDepthView)
-			context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), readOnlyDepthView);
+		context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), readOnlyDepthView ? readOnlyDepthView : depthView.get());
 		context->PSSetShaderResources(kLayerSceneDepthSlot, 1, &sceneDepth);
+		ID3D11ShaderResourceView* fields = shellFieldTexture->srv.get();
+		context->PSSetShaderResources(kShellFieldSlot, 1, &fields);
+		ID3D11SamplerState* sampler = curtainSampler.get();
+		context->PSSetSamplers(kCurtainSamplerSlot, 1, &sampler);
 		if (!driftTableBuffer) {
 			driftTableBuffer = std::make_unique<StructuredBuffer>(StructuredBufferDesc<float4>(uint64_t{ kDriftTableSize }, false, true), kDriftTableSize, "RealRain::DriftTable");
 			driftTableBuffer->CreateSRV();
@@ -450,8 +532,11 @@ void RealRain::DrawRainLayers()
 	context->PSSetShaderResources(kLayerSceneDepthSlot, 1, &restoredResource);
 	ID3D11ShaderResourceView* restoredHistory = historyResource.get();
 	context->PSSetShaderResources(kLayerHistorySlot, 1, &restoredHistory);
-	if (readOnlyDepthView)
-		context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), depthView.get());
+	ID3D11ShaderResourceView* restoredFields = fieldResource.get();
+	context->PSSetShaderResources(kShellFieldSlot, 1, &restoredFields);
+	ID3D11SamplerState* restoredSampler = fieldSampler.get();
+	context->PSSetSamplers(kCurtainSamplerSlot, 1, &restoredSampler);
+	context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), depthView.get());
 	context->IASetInputLayout(inputLayout.get());
 	context->IASetPrimitiveTopology(topology);
 	context->VSSetShader(vertexShader.get(), nullptr, 0);
