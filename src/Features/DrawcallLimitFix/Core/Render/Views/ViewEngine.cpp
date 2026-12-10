@@ -58,6 +58,15 @@ namespace DCLF
 		return impl->View(a_view).forwardCompatible.exchange(a_compatible, std::memory_order_acq_rel);
 	}
 
+	namespace
+	{
+		/** @brief Whether the view leaves out the pass descriptor's lighting technique. Any thread. */
+		bool LeftOut(const ViewEpochState& a_state, std::uint32_t a_passDescriptor)
+		{
+			return (a_state.techniquesLeftOut.load(std::memory_order_relaxed) >> ((a_passDescriptor >> 24) & 0x3f)) & 1;
+		}
+	}
+
 	IndirectDraws::ViewPipelineCounts IndirectDraws::ResolveViewPipelines(Api::EngineView a_view, const SceneTables& a_tables, const PipelineCatalog* a_catalog,
 		std::span<const std::uint8_t> a_wanted, bool a_programs)
 	{
@@ -65,9 +74,10 @@ namespace DCLF
 		auto& drawPipelines = DrawPipelines::Get();
 		ViewPipelineCounts counts;
 		state.slotPipelines.assign(a_tables.pipelines.size(), rhi::PipelineHandle{});
+		const std::uint64_t leftOut = state.techniquesLeftOut.load(std::memory_order_relaxed);
 		for (std::size_t p = 0; p < a_tables.pipelines.size(); ++p) {
 			ForwardPipelineKey key;
-			if ((!a_wanted.empty() && !a_wanted[p]) || !ViewForwardKey(a_view, a_tables, p, key))
+			if ((!a_wanted.empty() && !a_wanted[p]) || !ViewForwardKey(a_view, a_tables, p, leftOut, key))
 				continue;
 			++counts.slots;
 			drawPipelines.RequestForward(key);
@@ -412,8 +422,11 @@ namespace DCLF
 			if (!a_catalog || targets.colour == DXGI_FORMAT_UNKNOWN || a_slot >= tables.objects.size())
 				return false;
 			const std::uint32_t p = tables.objects[a_slot].pipelineIndex;
+			// A slot of a technique the view leaves out draws nothing there, so nothing waits on it.
+			if (p < tables.pipelines.size() && LeftOut(impl->View(a_view), tables.pipelines[p].passDescriptor))
+				return true;
 			ForwardPipelineKey key;
-			return p < tables.pipelines.size() && ViewForwardKey(a_view, tables, p, key) && ForwardPipelineOf(a_catalog, key, targets).valid();
+			return p < tables.pipelines.size() && ViewForwardKey(a_view, tables, p, 0, key) && ForwardPipelineOf(a_catalog, key, targets).valid();
 		}
 		// a_why codes: 1 no catalog or targets, 2 a forward key the forward part cannot draw, 3 no key of the view's,
 		// 4 pipeline not in a_catalog, 5 no Z-prepass group pipeline.
@@ -434,8 +447,10 @@ namespace DCLF
 			return (!RasterRefraction(tables.pipelines[p].rasterFlags) && state.forwardCompatible.load(std::memory_order_acquire) &&
 			           IndirectStateValid(*a_catalog)) ||
 			       fail(2);
+		if (p < tables.pipelines.size() && LeftOut(state, tables.pipelines[p].passDescriptor))
+			return true;
 		ForwardPipelineKey key;
-		if (p >= tables.pipelines.size() || !ViewForwardKey(a_view, tables, p, key))
+		if (p >= tables.pipelines.size() || !ViewForwardKey(a_view, tables, p, 0, key))
 			return fail(3);
 		if (!ForwardPipelineOf(a_catalog, key, targets).valid())
 			return fail(4);

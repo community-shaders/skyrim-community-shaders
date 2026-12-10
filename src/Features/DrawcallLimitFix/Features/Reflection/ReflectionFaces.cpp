@@ -53,6 +53,11 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		RootStats rootStats;
 		bool installed = false;
 		std::uint64_t facesRendered = 0;
+		// The LOD roots the running or last update added (AddLodRoot). The thread that runs the updates: the render thread in guest, the
+		// game thread in native.
+		std::uint32_t updateLodRoots = 0;
+		// The face being drawn's LOD roots. Render thread.
+		std::uint32_t faceLodRoots = kReflectAll;
 
 		/** @brief Since the last report. */
 		struct FaceStats
@@ -138,6 +143,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		template <class Fn>
 		void WithOwnedRoots(const void* a_reflection, Fn&& a_update)
 		{
+			updateLodRoots = 0;
 			// Native runs the update on the game thread and records its faces (Native/WaterEffects.h). The roots DCLF draws are decided
 			// when the faces are drawn.
 			if (::RenderGraph::Engine::Native::WaterEffects::Owns()) {
@@ -168,12 +174,16 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief The add-root at a LOD call site, skipped when DCLF draws that root. */
-		template <std::uint32_t Bit, std::uint32_t Site>
+		/**
+		 * @brief The add-root at a LOD call site, skipped when DCLF draws that root. The update reaches it only when its bReflectLOD*
+		 * setting is on, so it also notes the root as added.
+		 */
+		template <std::uint32_t Bit, std::uint32_t Root>
 		struct AddLodRoot
 		{
 			static void thunk(void* a_camera, void* a_root)
 			{
+				updateLodRoots |= Root;
 				if (!(skipRoots & Bit))
 					func(a_camera, a_root);
 			}
@@ -274,6 +284,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			static void thunk(RE::NiCamera* a_camera, std::uint32_t a_faces, bool a_silhouettes, bool a_clearRoots, bool a_noSky)
 			{
 				++facesRendered;
+				faceLodRoots = updateLodRoots;
 				// Only mode 0's registrations reach PassCapture's hooks (FUN_1414b2330), so only then can a member's passes be withheld.
 				const bool plainMode = !a_silhouettes && !a_noSky;
 				// A plain face whose LOD roots are all DCLF's holds only the sky, which the sky family computes, so the engine's render
@@ -349,9 +360,9 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		stl::write_thunk_call<Orient>(base + kOrientCall);
 		stl::write_thunk_call<Update>(base + kUpdateCall);
 		// LOD land 0x14315b898, LOD objects 0x14315b8a0, LOD trees 0x14315b880.
-		stl::write_thunk_call<AddLodRoot<kLodRoots, 0>>(base + kAddRootCalls[0]);
-		stl::write_thunk_call<AddLodRoot<kLodRoots, 1>>(base + kAddRootCalls[1]);
-		stl::write_thunk_call<AddLodRoot<kTreeRoot, 2>>(base + kAddRootCalls[2]);
+		stl::write_thunk_call<AddLodRoot<kLodRoots, kReflectLand>>(base + kAddRootCalls[0]);
+		stl::write_thunk_call<AddLodRoot<kLodRoots, kReflectObjects>>(base + kAddRootCalls[1]);
+		stl::write_thunk_call<AddLodRoot<kTreeRoot, kReflectTrees>>(base + kAddRootCalls[2]);
 		installed = true;
 		logger::info("[DCLF] reflection face hooks installed: the update, its LOD add-roots, the face render (vfunc 0x35) and its orientation");
 	}
@@ -363,6 +374,8 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	void SetRootsOwned(RootsOwned a_callback) { rootsOwned = a_callback; }
 	bool Installed() { return installed; }
 	std::uint64_t FacesRendered() { return facesRendered; }
+	std::uint32_t UpdateLodRoots() { return updateLodRoots; }
+	std::uint32_t FaceLodRoots() { return faceLodRoots; }
 
 	void UpdateReflection(RE::TESWaterReflections* a_reflection)
 	{
@@ -384,6 +397,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		const auto size = CubeSize();
 		for (const auto& face : a_faces) {
 			const CubeView view{ .translate = face.translate, .scale = face.scale, .frustum = face.frustum, .port = face.port };
+			faceLodRoots = face.lodRoots;
 			if (!face.plain || !drawable) {
 				++faceStats.engine;
 				faceStats.engineWhy = !face.plain ? "a face with silhouettes or without the sky" :

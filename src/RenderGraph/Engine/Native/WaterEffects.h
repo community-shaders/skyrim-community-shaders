@@ -47,6 +47,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		RE::NiFrustum frustum{};
 		std::array<float, 4> port{};  // NiRect<float>: left, right, top, bottom
 		bool plain = false;           // mode 0: no silhouettes and the sky drawn
+		std::uint32_t lodRoots = 0;   // the LOD roots the update added (ReflectionFaces::LodRoots)
 	};
 
 	/** @brief One step of the displacement simulation, with the rows its effect's param holds when the engine would draw it. */

@@ -258,13 +258,13 @@ namespace DCLF::Draws
 	std::shared_ptr<ViewFrame> MakeViewShape(const ViewResources& a_resources, const ViewShapeInputs& a_in);
 
 	/**
-	 * @brief The view's forward key for a pipeline slot, false for a slot it does not draw. Faces cull front faces, first person
-	 * culls back faces, unless two-sided.
+	 * @brief The view's forward key for a pipeline slot, false for a slot it does not draw, including one whose lighting technique is
+	 * in a_leftOut (bit = technique). Faces cull front faces, first person culls back faces, unless two-sided.
 	 */
-	bool ViewForwardKey(ViewKind a_kind, const SceneTables& a_tables, std::size_t a_slot, ForwardPipelineKey& a_key);
-	/** @brief Per pipeline slot, its forward pipeline for a_targets. None while a_on is false. */
+	bool ViewForwardKey(ViewKind a_kind, const SceneTables& a_tables, std::size_t a_slot, std::uint64_t a_leftOut, ForwardPipelineKey& a_key);
+	/** @brief Per pipeline slot, its forward pipeline for a_targets, none for a technique in a_leftOut. None while a_on is false. */
 	void ViewPipelinesOf(ViewKind a_kind, const PipelineCatalog* a_catalog, const SceneTables& a_tables, const ForwardTargets& a_targets, bool a_on,
-		std::vector<rhi::PipelineHandle>& a_slots);
+		std::uint64_t a_leftOut, std::vector<rhi::PipelineHandle>& a_slots);
 	/** @brief First person's forward range. Marks the slots with a RasterForward key, excluding refraction. None while a_on is false. */
 	void ViewForwardSlotsOf(const SceneTables& a_tables, bool a_on, std::vector<std::uint8_t>& a_slots);
 
@@ -300,6 +300,7 @@ namespace DCLF::Draws
 		ForwardTargets targets;
 		std::uint32_t width = 0, height = 0;
 		float depthRange = 1.0f;
+		std::uint64_t techniquesLeftOut = 0;  // lighting techniques (bit = technique) the view does not draw
 		bool operator==(const ViewInputs&) const = default;
 	};
 }
@@ -351,6 +352,11 @@ namespace DCLF
 		std::array<FamilyFaces, Extensions::kDrawFamilies> faces;
 		// Per family, whether the faces' draws are DCLF's this frame.
 		std::array<bool, Extensions::kDrawFamilies> facesOwned{};
+		// The roots (Api::ViewRootBit) whose families' faces draw: the view's engine update added them. A family of a root left out
+		// draws nothing in the faces, though DCLF owns it.
+		std::uint32_t rootsShown = ~0u;
+		// The lighting techniques (bit = technique) the view's slots do not draw, a revision input. The scene lane reads it.
+		std::atomic<std::uint64_t> techniquesLeftOut{ 0 };
 		// Frame textures (t16 up) as its last commit resolved them. Each binding is kept while its register names the same view.
 		std::array<std::uint32_t, kTextureRegisters> frameTextures{};
 		std::array<ID3D11ShaderResourceView*, kTextureRegisters> frameTextureViews{};

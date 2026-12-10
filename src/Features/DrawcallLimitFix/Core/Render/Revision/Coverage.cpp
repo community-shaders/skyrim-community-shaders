@@ -170,7 +170,8 @@ namespace DCLF
 			const bool target = Extensions::ViewEntryOf(slot.view).area == Api::ViewArea::Target;
 			next.views[ViewIndex(slot.view)] = { view.resources, view.targets,
 				target ? (view.resources ? view.resources->width : 0u) : next.viewport[kColourShape].width,
-				target ? (view.resources ? view.resources->height : 0u) : next.viewport[kColourShape].height, DepthRangeOf(slot.view) };
+				target ? (view.resources ? view.resources->height : 0u) : next.viewport[kColourShape].height, DepthRangeOf(slot.view),
+				view.techniquesLeftOut.load(std::memory_order_relaxed) };
 		}
 		Extensions::PostSceneResourceInputs(next.resourceInputs);
 		Extensions::PostFrameRowSetRows(next.poolRows);

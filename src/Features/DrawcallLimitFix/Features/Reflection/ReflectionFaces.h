@@ -57,6 +57,23 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	/** @brief TESWaterReflections::Update of a reflection CS owns, with the roots DCLF draws left out as at the water's call. */
 	void UpdateReflection(RE::TESWaterReflections* a_reflection);
 
+	/**
+	 * @brief The LOD roots a TESWaterReflections::Update adds to the cube camera, one bit each. The update adds LOD land, LOD objects
+	 * and LOD trees by bReflectLODLand, bReflectLODObjects and bReflectLODTrees, and none for a reflection with flag bit 12 or a
+	 * worldspace without LOD. The faces draw only these.
+	 */
+	enum LodRoots : std::uint32_t
+	{
+		kReflectLand = 1u << 0,
+		kReflectObjects = 1u << 1,
+		kReflectTrees = 1u << 2,
+		kReflectAll = kReflectLand | kReflectObjects | kReflectTrees,
+	};
+	/** @brief The roots the running or last update added. The thread that runs the updates: the render thread in guest, the game thread in native. */
+	std::uint32_t UpdateLodRoots();
+	/** @brief The roots of the face being drawn (kReflectAll before the first). Render thread. */
+	std::uint32_t FaceLodRoots();
+
 	/** @brief The cube camera's LOD roots (BSCubeMapCamera +0x188), released after an update's last face as the face render does. */
 	void ReleaseRoots(RE::NiCamera* a_camera);
 
