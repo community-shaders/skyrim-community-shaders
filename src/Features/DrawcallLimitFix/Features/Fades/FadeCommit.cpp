@@ -97,8 +97,8 @@ namespace DCLF::Features::Fades
 			if (a_scene.fadeStatesCarryRender != a_render) {
 				a_scene.fadeStatesCarryRender = a_render;
 				LetGo(a_scene.fadeStatesCarry);
-				if (const auto& last = a_scene.fadeStatesWritten[a_scene.fadeStatesLastSlot]; last.version && a_scene.fadeStatesStepped != steps)
-					a_scene.fadeStatesCarry = last;
+				if (const auto& lastWritten = a_scene.fadeStatesWritten[a_scene.fadeStatesLastSlot]; lastWritten.version && a_scene.fadeStatesStepped != steps)
+					a_scene.fadeStatesCarry = lastWritten;
 			}
 			// With no roots the dispatch writes nothing.
 			if (a_scene.fadeRootCount) {
