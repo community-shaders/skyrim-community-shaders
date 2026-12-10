@@ -29,3 +29,9 @@ loader_layers_disable = "*nsight*,*fossilize*,*RTSS*,*OBS_HOOK*"   # a stale Nsi
 [saved_settings.Menu]
 ShowPerformanceOverlay = false
 FirstTimeSetupCompleted = true
+
+# Runs draw at 1080p, the reference shots' size, whatever the MO2 profile's SkyrimPrefs.ini holds (3840x2160 on the lab
+# machine). A config's own [prefs_ini.Display] keys replace these.
+[prefs_ini.Display]
+"iSize W" = 1920
+"iSize H" = 1080
