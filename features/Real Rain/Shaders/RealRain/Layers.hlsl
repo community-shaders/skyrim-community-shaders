@@ -307,6 +307,11 @@ PS_OUTPUT main(VS_OUTPUT input)
 	// premultiplied by coverage
 	float3 sceneColor = 0.0;
 	float sceneAlpha = 0.0;
+	// Lamps and fires light the drops along each shell's stretch of ray. The stretches meet at Edges[1], so the first
+	// shell to get that far lights both in one pass over the lights
+	Raindrop::RayLights rayLights = (Raindrop::RayLights)0;
+	float3 nearPointLight = 0.0, farPointLight = 0.0;
+	bool lit = false;
 	[loop] for (int shellIndex = RainLayers::ShellCount - 1; shellIndex >= 0; --shellIndex)
 	{
 		const uint shell = uint(shellIndex);
@@ -356,10 +361,15 @@ PS_OUTPUT main(VS_OUTPUT input)
 		else gust = StretchGust(direction, horizontal, veilNear, veilFar);
 		// Lamps and fires light the drops in the same stretch of ray. Drawn drops each take the light at their own depth
 		// from the lights that reach the stretch most, and the mean of the others; the rest take the mean from all of them
-		const float unitsPerMetre = distance * metresToHit;  // Ray length per m of horizontal distance
+		const float unitsPerMetre = distance * metresToHit;  // Ray length per m of horizontal distance, the same for every shell
 		const float rayNear = veilNear * unitsPerMetre, rayFar = veilFar * unitsPerMetre;
-		Raindrop::RayLights rayLights;
-		const float3 meanLight = backgroundLight + Raindrop::PointLightAlongRay(direction, rayNear, rayFar, rayLights);
+		[branch] if (!lit)
+		{
+			nearPointLight = Raindrop::PointLightAlongRays(direction, 0.0, min(sceneDistance, RainLayers::Edges[1]) * unitsPerMetre,
+				min(sceneDistance, RainLayers::Edges[2]) * unitsPerMetre, rayLights, farPointLight);
+			lit = true;
+		}
+		const float3 meanLight = backgroundLight + (shell == 0 ? nearPointLight : farPointLight);
 		const float3 drawnDropBase = backgroundLight + rayLights.rest;  // A drawn drop's light before its picked lights
 		// The far shell mostly carries motion and haze: it tests one streak fewer per size, and lights each streak with the
 		// stretch's mean light rather than the picked lights at its own depth

@@ -156,7 +156,8 @@ namespace Raindrop
 	float DropPhase(float cosTheta)
 	{
 		static const float g = ForwardLobe;
-		const float lobe = (1.0 - g * g) / (4.0 * Math::PI * pow(max(1.0 + g * g - 2.0 * g * cosTheta, 1e-4), 1.5));
+		const float r = rsqrt(max(1.0 + g * g - 2.0 * g * cosTheta, 1e-4));
+		const float lobe = (1.0 - g * g) / (4.0 * Math::PI) * (r * r * r);  // r^3 = (1 + g^2 - 2g cos)^-1.5
 		return MeanReflectance / (4.0 * Math::PI) + MeanTransmittance * lobe;
 	}
 
@@ -197,18 +198,9 @@ namespace Raindrop
 		return ScaledUnitsSq / (distanceSq + light.softening);
 	}
 
-	/**
-	 * @brief Exact integral of DropAttenuation along the view ray from s0 to s1, game units.
-	 * @param sc Ray distance of the closest approach to the light.
-	 * @param h2 Squared distance of the light from the ray.
-	 */
-	float AttenuationIntegral(DropLightSource light, float s0, float s1, float sc, float h2)
-	{
-		const float a = sqrt(h2 + light.softening);
-		return ScaledUnitsSq * (atan((s1 - sc) / a) - atan((s0 - sc) / a)) / a;
-	}
-
 	static const uint MaxRayLights = 4;  // Lights kept per pixel for the drops drawn one by one along its ray
+	static const uint IndexBits = 3;     // Bits per picked light's index: MaxLights fits
+	static const uint IndexMask = (1u << IndexBits) - 1u;
 	// A picked light hands its drops over to the mean as its weight nears the strongest light left out, reaching it at
 	// this share above, so lights fade in and out of the picks instead of popping where two trade places
 	static const float RayLightFade = 1.0;
@@ -217,40 +209,57 @@ namespace Raindrop
 	struct RayLights
 	{
 		uint count;
-		uint index[MaxRayLights];
+		uint indices;               ///< Each picked light's index in the rain's list, IndexBits apiece
 		float share[MaxRayLights];  ///< Share of each picked light the drawn drops take at their own depth
 		float3 rest;                ///< Mean radiance of the light the drawn drops don't take one by one: the unpicked lights, and the picked ones' other share
 	};
 
 	/**
-	 * @brief Mean radiance of drops spread evenly along the view ray from t0 to t1 (game units from the camera), lit by
-	 * every light in the rain's list. Also picks the MaxRayLights lights that contribute most, for PointLightAt.
-	 * @return Linear radiance.
+	 * @brief Mean radiance of drops spread evenly along two back-to-back stretches of the view ray, t0 to t1 and t1 to t2
+	 * (game units from the camera), lit by every light in the rain's list. One pass serves both: each light's closest
+	 * approach is found once, and the stretches share the arctangent at t1. Also picks the MaxRayLights lights that
+	 * contribute most to the first stretch, for PointLightAt.
+	 *
+	 * Each light's share is the exact integral of DropAttenuation along the stretch: with sc the ray distance of the
+	 * closest approach and a^2 the light's squared distance from the ray plus its softening, ScaledUnitsSq * atan((s -
+	 * sc) / a) / a, taken between the stretch's ends.
+	 * @param farMean Mean radiance from t1 to t2; 0 where t2 <= t1.
+	 * @return Mean radiance from t0 to t1, linear.
 	 */
-	float3 PointLightAlongRay(float3 direction, float t0, float t1, out RayLights picked)
+	float3 PointLightAlongRays(float3 direction, float t0, float t1, float t2, out RayLights picked, out float3 farMean)
 	{
+		farMean = 0.0;
 		picked.count = 0;
+		picked.indices = 0;
 		picked.rest = 0.0;
 		float3 pickedLight[MaxRayLights];
 		[unroll] for (uint n = 0; n < MaxRayLights; ++n)
 		{
-			picked.index[n] = 0;
 			picked.share[n] = 0.0;
 			pickedLight[n] = 0.0;
 		}
 		const uint count = min(SharedData::realRainSettings.LightCount, MaxLights);
 		if (t1 <= t0 || count == 0)
 			return 0.0;
+		const bool hasFar = t2 > t1;
 		float3 sum = 0.0;
+		float3 farSum = 0.0;
 		float leftOut = 0.0;  // Weight of the strongest light not picked
 		[loop] for (uint i = 0; i < count; ++i)
 		{
 			const DropLightSource light = GetLight(i);
 			const float sc = dot(light.position, direction);
 			const float h2 = max(dot(light.position, light.position) - sc * sc, 0.0);
+			const float a = sqrt(h2 + light.softening);
+			const float atMiddle = atan((t1 - sc) / a);
 			const float cosTheta = dot(normalize(light.position - direction * clamp(sc, t0, t1)), direction);
-			const float3 contribution = light.color * (AttenuationIntegral(light, t0, t1, sc, h2) * DropPhase(cosTheta));
+			const float3 contribution = light.color * (ScaledUnitsSq * (atMiddle - atan((t0 - sc) / a)) / a * DropPhase(cosTheta));
 			sum += contribution;
+			[branch] if (hasFar)
+			{
+				const float farCos = dot(normalize(light.position - direction * clamp(sc, t1, t2)), direction);
+				farSum += light.color * (ScaledUnitsSq * (atan((t2 - sc) / a) - atMiddle) / a * DropPhase(farCos));
+			}
 			// Keep the strongest: replace the weakest kept light, through fixed indices so the loops stay loops
 			const float weight = dot(contribution, 1.0);
 			uint weakest = 0;
@@ -258,14 +267,13 @@ namespace Raindrop
 				weakest = dot(pickedLight[m], 1.0) < dot(pickedLight[weakest], 1.0) ? m : weakest;
 			if (weight > 0.0 && (picked.count < MaxRayLights || weight > dot(pickedLight[weakest], 1.0))) {
 				const uint slot = picked.count < MaxRayLights ? picked.count : weakest;
+				picked.indices = (picked.indices & ~(IndexMask << (IndexBits * slot))) | (i << (IndexBits * slot));
 				if (picked.count == MaxRayLights)
 					leftOut = max(leftOut, dot(pickedLight[weakest], 1.0));
 				[unroll] for (uint m = 0; m < MaxRayLights; ++m)
 				{
-					if (m == slot) {
-						picked.index[m] = i;
+					if (m == slot)
 						pickedLight[m] = contribution;
-					}
 				}
 				picked.count = min(picked.count + 1, MaxRayLights);
 			} else {
@@ -282,6 +290,8 @@ namespace Raindrop
 			drawn += picked.share[k] * pickedLight[k];
 		}
 		picked.rest = max(sum - drawn, 0.0) * scale;
+		if (hasFar)
+			farMean = farSum * (Math::PI / (t2 - t1));
 		return sum * scale;
 	}
 
@@ -295,7 +305,7 @@ namespace Raindrop
 		const float3 position = direction * t;
 		float3 sum = 0.0;
 		for (uint n = 0; n < lights.count; ++n) {
-			const DropLightSource light = GetLight(lights.index[n]);
+			const DropLightSource light = GetLight((lights.indices >> (IndexBits * n)) & IndexMask);
 			const float3 toLight = light.position - position;
 			const float distanceSq = dot(toLight, toLight);
 			sum += lights.share[n] * light.color * (DropAttenuation(light, distanceSq) * DropPhase(dot(toLight, direction) * rsqrt(max(distanceSq, 1e-6))));
