@@ -35,8 +35,9 @@ namespace Simulation::Lane
 		// done. Lists 5-7 then run on the host threads beside the main passes that follow, and the next lane pass joins them (the join
 		// is the sync point). What runs beside the main thread is cut down to NPC work: the jobs with engine-wide effects run on the main
 		// thread instead, at list 4's end (Garbage, Ref movement, Havok reset: their place in the lists) or at the join (Non render-safe
-		// AI's ProcessLists and PostAIJobUpdate calls, Post process, Face morphing, Sky, Shared particles, Update grass, Post reset). The
-		// input is polled on the main thread every pass. CS reads the simulation publication, not the tail's writes. The tail's
+		// AI's ProcessLists and PostAIJobUpdate calls, Post process, Face morphing, Sky, Shared particles, Update grass, Post reset), and
+		// Main::Update's entry flush of the Havok world's queued adds and removes waits for the join too (EntryBatchEnd). The input is
+		// polled on the main thread every pass. CS reads the simulation publication, not the tail's writes. The tail's
 		// writers (the NPC world pass, particles, animated objects) wait only while a plugin's read window is open (CBPC and HDT-SMP
 		// write the bones the world pass reads and writes, U1; IED and SDS write actor nodes at Main::Update's epilogue), and the window
 		// waits for the writers in flight. The tail's reads of the frame-delta globals go to the lane step's copies.
@@ -398,6 +399,7 @@ namespace Simulation::Lane
 			}
 
 			void RunOwedFaceGen();
+			void RunOwedBatchEnds();
 		}
 	}
 
@@ -499,6 +501,8 @@ namespace Simulation::Lane
 				}
 				for (auto& count : g_deferred)
 					count.store(0, std::memory_order_relaxed);
+				// The world's add and remove batch that passes beside the tail left open: flushed now, after the frame jobs.
+				RunOwedBatchEnds();
 				// The tail's controllers (Cell animations) wrote the other texture transform buffer: the next pass's start flips to it.
 				if (async) {
 					g_flipOwed = true;
@@ -688,6 +692,43 @@ namespace Simulation::Lane
 				g_stats.faceGenAtJoin.fetch_add(1, std::memory_order_relaxed);
 			}
 
+			std::uint32_t g_batchEndsOwed = 0;  // main thread
+			void* g_batchWorld = nullptr;       // main thread: the world those batches were begun on
+
+			/**
+			* @brief Main::Update's add and remove batch end at its entry (SE 35565 +0x90 / AE 36564 +0xAB, bhkWorld SE 76072 / AE 77906),
+			* paired with the begin at +0x8E. It flushes the world's queued adds and removes (AE 77916-77920) under the world's write lock.
+			* Cell animations reads bodies and the water phantoms' overlap lists outside that lock (the water collision update, AE 32089),
+			* and vanilla never flushes beside it: the flush follows the frame-job wait. So a pass beside the tail leaves the batch open
+			* and the join ends it, after the frame jobs. Meanwhile the main thread's adds and removes queue, and the tail's step flushes
+			* the queued removes at its own start (AE 77851 +0x97), on its thread, before Cell animations goes on.
+			*/
+			struct EntryBatchEnd
+			{
+				static void thunk(void* a_world, bool a_flag)
+				{
+					if (a_world && !a_flag && g_outstanding.load(std::memory_order_acquire) && OnMainThread() && (!g_batchWorld || g_batchWorld == a_world)) {
+						g_batchWorld = a_world;
+						++g_batchEndsOwed;
+						g_stats.batchEndsDeferred.fetch_add(1, std::memory_order_relaxed);
+						return;
+					}
+					func(a_world, a_flag);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			/** @brief Main thread, at the join: the batch ends that passes beside the tail put off, the last of which flushes. */
+			void RunOwedBatchEnds()
+			{
+				if (!g_batchEndsOwed)
+					return;
+				g_stats.batchEndsAtJoin.fetch_add(1, std::memory_order_relaxed);
+				for (; g_batchEndsOwed; --g_batchEndsOwed)
+					EntryBatchEnd::func(g_batchWorld, false);
+				g_batchWorld = nullptr;
+			}
+
 			/** @brief The round robin's case counter, from its switch (`mov eax, [rip+d]; cmp eax, 6`), or null. */
 			std::int32_t* FindHousekeepingCase(std::uintptr_t a_roundRobin)
 			{
@@ -740,10 +781,12 @@ namespace Simulation::Lane
 				const auto nrsLists = at(38133, 0x177, 39089, 0x18F);
 				const auto nrsPostAi = at(38133, 0x1C5, 39089, 0x1DD);
 				const auto housekeeping = InMainUpdate(0x44E, 0x7F6, 0x808);
+				const auto entryBatchEnd = InMainUpdate(0x90, 0xAB, 0xAB);
 				Check::RequireChainedCall("simulation lane", "Main::Update's UI gate", uiGate, REL::RelocationID(34551, 35406).address());
 				Check::RequireChainedCall("simulation lane", "Non render-safe AI's lists", nrsLists, REL::RelocationID(40370, 41384).address());
 				Check::RequireChainedCall("simulation lane", "Non render-safe AI's post AI", nrsPostAi, REL::RelocationID(35586, 36592).address());
 				Check::RequireChainedCall("simulation lane", "Main::Update's housekeeping", housekeeping, REL::RelocationID(35568, 36567).address());
+				Check::RequireChainedCall("simulation lane", "Main::Update's entry batch end", entryBatchEnd, REL::RelocationID(76072, 77906).address());
 				const auto lastCall = InMainUpdate(0x754, 0xC37, 0xC49);
 				Check::RequireChainedCall("simulation lane", "Main::Update's last call", lastCall, REL::RelocationID(100571, 107306).address());
 				// Async (havokasync.md) needs Main::Update's TexcoordOffset flip (SE +0x210 / AE +0x227, `xor dword [rip+d], 1` under the
@@ -777,6 +820,7 @@ namespace Simulation::Lane
 				if (!g_housekeepingCase)
 					logger::warn("[Lane] tail: the housekeeping round robin's case counter was not found; its FaceGen case runs beside the tail");
 				stl::write_thunk_call<Housekeeping>(housekeeping);
+				stl::write_thunk_call<EntryBatchEnd>(entryBatchEnd);
 				// Installed before the plugins are known; the window opens only while IED or SDS is loaded.
 				stl::write_thunk_call<LastCall>(lastCall);
 				bool ok = true;

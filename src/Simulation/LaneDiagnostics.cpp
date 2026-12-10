@@ -210,7 +210,7 @@ namespace Simulation::Lane
 									  s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
 									  s.playerRagdolls.load(), s.flipsAtJoin.load()) :
 								  std::string{}) +
-				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load()) + SiteWindows() + WriteCallers();
+				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}; world batch ends put off {}, ended at a join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load(), s.batchEndsDeferred.load(), s.batchEndsAtJoin.load()) + SiteWindows() + WriteCallers();
 			}
 		}
 	}
