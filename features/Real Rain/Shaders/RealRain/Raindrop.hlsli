@@ -236,6 +236,25 @@ namespace Raindrop
 	}
 
 	/**
+	 * @brief Two independent smooth value noises in [-1, 1] over a unit lattice, from one hash per corner. x is
+	 * GustNoise(position, seed). Mirrors GustField::Noise2 in RealRain.cpp.
+	 */
+	float2 GustNoise2(float3 position, uint seed)
+	{
+		const float3 lattice = floor(position);
+		const float3 f = position - lattice;
+		const float3 u = f * f * (3.0 - 2.0 * f);
+		float2 corners[8];
+		[unroll] for (uint k = 0; k < 8; ++k)
+		{
+			const int3 corner = int3(lattice) + int3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+			corners[k] = (Random::pcg3d(asuint(corner) ^ seed).xy >> 8) / 8388608.0 - 1.0;
+		}
+		return lerp(lerp(lerp(corners[0], corners[1], u.x), lerp(corners[2], corners[3], u.x), u.y),
+			lerp(lerp(corners[4], corners[5], u.x), lerp(corners[6], corners[7], u.x), u.y), u.z);
+	}
+
+	/**
 	 * @brief Rain gathered by the sheets over a point (x) and removed by their wakes (y); both 0 away from sheets. A sheet
 	 * keeps the heading of the wind it formed in.
 	 * @param air Position in the wind-carried air, m.
@@ -370,12 +389,12 @@ namespace Raindrop
 		[branch] if (erosion > 0.0 && height > 0.0)
 		{
 			const float3 wobbleCell = float3(world / (GustBendScale * scale), height / LeanWobbleScale);
-			wobble = erosion * LeanWobble * saturate(height / LeanWobbleScale) * float2(GustNoise(wobbleCell, 0x1B873593u), GustNoise(wobbleCell, 0xCC9E2D51u));
+			wobble = erosion * LeanWobble * saturate(height / LeanWobbleScale) * GustNoise2(wobbleCell, 0x1B873593u);
 		}
 		// Position in the wind-carried air, so sheets drift with the wind. Larger fields are offset so they don't line up with the gusts
 		float2 air = world - gust.xy - MeanWind() * lean + wobble + (scale - 1.0) * 7919.0;
 		const float3 bendCell = float3(air / (GustBendScale * scale), gust.z / (GustLifetime * scale) * 0.5);
-		air += GustBend * scale * float2(GustNoise(bendCell, 0x2C9277B5u), GustNoise(bendCell, 0x9E3779B9u));
+		air += GustBend * scale * GustNoise2(bendCell, 0x2C9277B5u);
 		const float2 sheets = GustSheets(air, gust.z, chance, erosion, height, blur, scale, footprint, rayDirection, fallDelay);
 		const float gathered = max(1.0 + gust.w * (sheets.x * GustGathering - sheets.y * GustWake), 0.0);
 		return lerp(wind.w, gathered, shapes);
