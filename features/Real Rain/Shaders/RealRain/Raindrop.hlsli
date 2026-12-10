@@ -270,14 +270,17 @@ namespace Raindrop
 			const float cycle = (time - fallDelay) / lifetime + phase;
 			const float life = frac(cycle);
 			const float3 draw = GustRandom(uint3(squareSeed, asuint(int(floor(cycle)))));
-			const float3 shape = GustRandom(uint3(squareSeed, asuint(int(floor(cycle))) ^ 0x68E31DA4u));
 			if (draw.z >= chance)
 				continue;
+			const float3 shape = GustRandom(uint3(squareSeed, asuint(int(floor(cycle))) ^ 0x68E31DA4u));
 			const float2 along = WindAt((floor(cycle) - phase) * lifetime);
 			const float2 across = float2(-along.y, along.x);
 			const float2 offset = air - (float2(square) + draw.xy) * cell;
 			const float halfLength = lerp(GustMinLength, GustMaxLength, shape.x) * scale;
 			const float side = dot(offset, across) / halfLength;  // 0 at the middle, 1 at the tips
+			// Past the tips the sheet and its wake are gone (ends below is 0)
+			if (abs(side) >= 1.0)
+				continue;
 			const float arc = saturate(1.0 - side * side);
 			const float billow = erosion * FrontBillow * scale *
 			                     GustNoise(float3(dot(offset, across) / (FrontBillowScale * scale), height / FrontBillowHeight, time / FrontBillowTime), squareSeed.x ^ (squareSeed.y * 0x27D4EB2Fu));

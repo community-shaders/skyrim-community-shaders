@@ -476,9 +476,9 @@ namespace
 					const float life = cycle - std::floor(cycle);
 					const auto cycleSeed = static_cast<std::uint32_t>(static_cast<int>(std::floor(cycle)));
 					const auto draw = Random(seedX, seedY, cycleSeed);
-					const auto shape = Random(seedX, seedY, cycleSeed ^ 0x68E31DA4u);
 					if (draw[2] >= kChance)
 						continue;
+					const auto shape = Random(seedX, seedY, cycleSeed ^ 0x68E31DA4u);
 					const float turn = a_wind.veer * RealRain::StormSwing((std::floor(cycle) - phase) * kLifetime);
 					const float alongX = a_wind.mean.x * std::cos(turn) - a_wind.mean.y * std::sin(turn);
 					const float alongY = a_wind.mean.x * std::sin(turn) + a_wind.mean.y * std::cos(turn);
@@ -487,6 +487,8 @@ namespace
 					const float offsetY = a_airY - (static_cast<float>(squareY) + draw[1]) * kCell;
 					const float halfLength = kMinLength + (kMaxLength - kMinLength) * shape[0];
 					const float side = (offsetX * acrossX + offsetY * acrossY) / halfLength;
+					if (std::abs(side) >= 1.0f)
+						continue;
 					const float arc = std::clamp(1.0f - side * side, 0.0f, 1.0f);
 					const float depth = offsetX * alongX + offsetY * alongY - kBow * halfLength * arc;
 					const float sheetDepth = kThickness * (1.0f + kSpread * life) * (kTipDepth + (1.0f - kTipDepth) * arc);
