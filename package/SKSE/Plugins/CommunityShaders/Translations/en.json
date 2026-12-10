@@ -1261,6 +1261,8 @@
     "feature.exp_height_fog.dir_inscattering_mul_tooltip": "Strength of the sun or moon light scattered by the fog, which brightens the fog toward the light. 0 disables it.",
     "feature.exp_height_fog.directional_scattering_intensity": "Directional Scattering Intensity",
     "feature.exp_height_fog.directional_scattering_intensity_tooltip": "Strength of sun and moon light scattered by the volumetric fog, which forms the shadowed light shafts.",
+    "feature.exp_height_fog.disable_in_world_map": "Disable in World Map",
+    "feature.exp_height_fog.disable_in_world_map_tooltip": "Does not draw height fog while the world map is open. The volumetric fog keeps accumulating in the background, so it is already settled when the map closes.",
     "feature.exp_height_fog.disable_vanilla_fog": "Disable Vanilla Fog",
     "feature.exp_height_fog.disable_vanilla_fog_tooltip": "Disables the vanilla fog entirely. Only exponential height fog will be applied.",
     "feature.exp_height_fog.enable_exp_height_fog": "Enable Exponential Height Fog",
