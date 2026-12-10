@@ -26,9 +26,9 @@ namespace DCLF::Features::BloodSplatter
 	{
 		// Main::RenderWorld's light flare setup: LightLoc, the flare scale and the HDR target, from the world camera.
 		inline constexpr Engine::Offset kFlareSetup{ { 106979 }, { 100269 } };
-		// The point the flare setup aims at (FUN_1414a51a0): the eye plus the sun's direction or the near lights' blend, from the eye
-		// and the camera's forward.
-		inline constexpr Engine::Offset kFlarePoint{ { 106384 }, { 99740 } };
+		// The point the flare setup aims at (AE FUN_1414a51a0): the eye plus the sun's direction or the near lights' blend, from the
+		// eye and the camera's forward. AE 1.7.104 gave it a new id (the flare setup's call at +0x73).
+		inline constexpr Engine::Offset kFlarePoint{ { 106384 }, { 99740 }, { 527758 } };
 		// What it writes, and what ScreenSplatter::Update writes, for SetupGeometry and SetupTechnique.
 		inline constexpr Engine::Offset kFlareScale{ { 414855 }, { 527908 } };
 		inline constexpr Engine::Offset kCtrl{ { 414856 }, { 527909 } };

@@ -3923,3 +3923,8 @@ pushes until the user is back.
      fix expands particles per render in the upload job, reusing `ExpandSlot` (director's call over GPU expansion, which
      needs a per-system GPU sort); not built yet. Check: a forced-failure build reloaded 48 rebuilds and exited cleanly;
      the carry is unproven in game, since the lab's tree table held at most one tree.
+492. **The blood flare point has its AE 1.7.104 id** (lead ae17, `fix/ae17-start`, [ae17-start.md](ae17-start.md)).
+     `BloodSplatter::kFlarePoint` gave only AE id 106384, which the 1.7.104 Address Library lacks, so the lookup fell back
+     to it and stopped the game at the first world frame. It now gives 527758, which the 1.7.104 flare setup calls at
+     +0x73. A scan of every engine id table and RelocationID against the 1.7.104 library found no other miss. Check:
+     1.7.104 native-vulkan and d3d11 quick reach the world; AE 1.6.1170 native-vulkan quick unchanged.
