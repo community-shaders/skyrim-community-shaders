@@ -105,6 +105,8 @@ shows the same: native's sky-only faces (`nolod`) are 10-20% brighter than D3D11
 bisect the sky family's layers (sky dome, gradient, clouds, horizon fade, sun glare, stars) under Effects11 with kMAIN shots
 in both modes.
 
+**Found.** The added term was Effects11's volumetric rays built with `ENABLE_LL`; see [e11-sky.md](e11-sky.md).
+
 ## Runs
 
 In `C:\Modding\CS-AB\runs`: `1210-122920-reflect0-d3d11-reflect-gaps-b-d11`, `1210-124634-reflect0-native-vulkan-reflect-gaps-b-nvk`,

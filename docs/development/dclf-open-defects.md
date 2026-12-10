@@ -84,6 +84,10 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native and guest's kMAIN sky was brighter and bluer than D3D11's under Effects11 (93 / 121 / 179 against 69 / 88 / 132,
+    NAT 3.1.1C): Effects11 settled its preset after the volumetric rays' graph programs resolved `ENABLE_LL`, so the rays
+    took the horizon colour through the sRGB EOTF. The preset now settles before any program resolves its defines, and the
+    rays resolve theirs again at each Effects11 shader cache clear. Decision TBD (`plans/e11-sky.md`).
 -   Guest stopped at frame 167 with "ISSimpleColor ... in a menu's 3D scene has no CS pass" when the startup data load
     outlasted the intro movie: `Util::SetTemporal` reached the TAA flag through a global set at kDataLoaded, so the startup
     loading screen's model drew with TAA on. It now reads the engine's ImageSpaceManager, and an explicit Render's native
@@ -339,10 +343,11 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     would change nothing. **Next:** expand particle blocks per render in the upload job from immutable slot copies the
     sampling job hands over (design and cost in `plans/tree-clocks.md`, item 2), chosen over GPU expansion (decision 491).
 
--   **Effects11's sky is brighter before post in native** (`plans/reflect-gaps.md`, item 4). With NAT 3.1.1C and the camera
-    at the sky, native-vulkan's kMAIN sky is 88.7 / 116.5 / 172.5 against D3D11's 65.1 / 83.5 / 126.6, same hue, by a near
-    constant added bluish term; post compresses it, so the final sky is less saturated (R/B 0.611 against 0.489). The sky-only
-    reflection faces are 10-20% brighter too. **Next:** bisect the sky family's layers under Effects11 with kMAIN shots.
+-   **Graph modes' Effects11 sky keeps a small blue excess** (`plans/e11-sky.md`, "Left"). After the rays fix, kMAIN
+    sky is 69.6 / 89.0 / 135.0 in native-vulkan against D3D11's 69.2 / 88.3 / 131.9 (+2%, more toward the horizon), the
+    same in native-d3d12 and guest and with the volumetric rays off; post widens it (final R/B 0.503 against 0.522). The
+    difference is a near uniform bluish offset with a darker spot at the sun and moon. **Next:** compare the sky and cloud
+    draws' constants under Effects11 with kMAIN shots per layer.
 -   **Native's no-sky reflection faces draw their LOD at full light** (`plans/reflect-gaps.md`, item 2). D3D11's mode 0x19
     faces draw it much darker (down face 0.09 against 0.96 with the sky); the cause in `FUN_1414b2b90`'s group renderer path
     was not found. Silhouette faces (mode 0x1B, off by default) are still not drawn in native.
