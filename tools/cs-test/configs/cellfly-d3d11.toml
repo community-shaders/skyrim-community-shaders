@@ -1,0 +1,126 @@
+# Cell flicker flight (plans/cell-flicker.md): from the autoloaded save, the player is carried through a seeded random path
+# across Tamriel ("fly": straight legs of 12-40 cells between random exterior points, 1500 units over the ground, 2500 units a
+# second, so new cells attach all the way), first person, collision off. The plain D3D11
+# reference for cellfly.toml: the same flight and bursts without the fade track (d3d11 has no DCLF).
+# The seed is the fly step's arg ("1:2500:1500:random:<seed>:<legs>"): the same seed flies the same path. Compose it with a mode,
+# native-vulkan+<path to this file>. The scene is pinned as native-tour's: god mode, AI and combat off, 13:00 with time stopped,
+# the weather locked.
+extends = ["base"]
+
+[run]
+timeout_s = 1200
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "fly"
+arg = "1:2500:1500:random:1:6"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 30
+do = "burst"
+arg = "fly1:60"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "burst"
+arg = "fly2:60"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "burst"
+arg = "fly3:60"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "burst"
+arg = "fly4:60"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 900
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
