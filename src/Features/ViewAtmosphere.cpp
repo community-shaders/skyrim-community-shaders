@@ -155,11 +155,15 @@ bool ViewAtmosphere::Prepare()
 	}
 	// The map does not render this medium, but it leaves the history volume untouched. Counting the
 	// map's frames as consecutive keeps that history valid, so the medium is already converged when
-	// the map closes instead of re-accumulating from scratch.
+	// the map closes instead of re-accumulating from scratch. Only a history that is still consecutive
+	// is carried: Prepare() is skipped while shaders are disabled, which leaves lastFrame stale.
 	if (globals::state->isMapMenuOpen) {
-		if (lastFrame != UINT32_MAX) {
+		if (lastFrame != UINT32_MAX && lastFrame + 1u == globals::state->frameCount) {
 			lastFrame = globals::state->frameCount;
 			heldAcrossMap = true;
+		} else {
+			lastFrame = UINT32_MAX;
+			heldAcrossMap = false;
 		}
 		return false;
 	}
