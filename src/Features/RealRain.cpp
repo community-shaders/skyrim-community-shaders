@@ -780,7 +780,7 @@ void RealRain::MeasureCameraVelocity()
 void RealRain::UpdateMotionHistory()
 {
 	// The shells take each drop's path relative to the camera from this history: how far the drops moved against the
-	// camera since each sample (Layers.hlsl, DriftSince)
+	// camera since each sample (UpdateDriftTable)
 	const auto* timer = RE::BSTimer::GetSingleton();
 	const float realSeconds = timer->realTimeDelta;
 	const float gameSeconds = timer->delta;
