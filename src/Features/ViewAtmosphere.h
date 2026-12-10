@@ -115,4 +115,5 @@ private:
 	bool prepared = false;
 	bool ready = false;
 	uint32_t lastFrame = UINT32_MAX;
+	bool heldAcrossMap = false;  ///< lastFrame was advanced through map frames; validated on the first frame after the map closes
 };

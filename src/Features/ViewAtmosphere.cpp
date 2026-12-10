@@ -148,9 +148,26 @@ bool ViewAtmosphere::Prepare()
 	Unbind();
 	auto& sky = globals::features::physicalSky;
 	if (!sky.loaded || !sky.cbData.enabled || !loaded || !settings.enabled || !sky.texTrLut || !sky.texMsLut || !sky.texSkyTail || !sky.csSkyTailGen ||
-		globals::state->isMapMenuOpen || !CompositeEnabled()) {
+		!CompositeEnabled()) {
 		lastFrame = UINT32_MAX;
+		heldAcrossMap = false;
 		return false;
+	}
+	// The map does not render this medium, but it leaves the history volume untouched. Counting the
+	// map's frames as consecutive keeps that history valid, so the medium is already converged when
+	// the map closes instead of re-accumulating from scratch.
+	if (globals::state->isMapMenuOpen) {
+		if (lastFrame != UINT32_MAX) {
+			lastFrame = globals::state->frameCount;
+			heldAcrossMap = true;
+		}
+		return false;
+	}
+	// Closing the map into a loading screen (fast travel) leaves the history describing the old location.
+	if (heldAcrossMap) {
+		heldAcrossMap = false;
+		if (globals::state->IsMainOrLoadingMenuOpen())
+			lastFrame = UINT32_MAX;
 	}
 	if (!injectCS || !integrateCS) {
 		std::vector<std::pair<const char*, const char*>> defines{ { "PHYSICAL_SKY", "" } };
