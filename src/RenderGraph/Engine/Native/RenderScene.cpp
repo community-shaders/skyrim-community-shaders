@@ -206,8 +206,11 @@ namespace RenderGraph::Engine::Native::Scene
 			}
 		}
 
-		/** @brief The first-person camera (415007) as the shift placed it, with Main::DrawWorld's eye (415027, world space). */
-		Prepared::FirstPersonCamera TakeFirstPersonCamera()
+		/**
+		* @brief The first-person camera (415007) as the shift placed it, with Main::DrawWorld's eye (415027, world space) and that eye's
+		* offset from a_world, the world camera.
+		*/
+		Prepared::FirstPersonCamera TakeFirstPersonCamera(const RE::NiCamera& a_world)
 		{
 			Prepared::FirstPersonCamera taken;
 			auto* camera = Global<RE::NiCamera*>(528062, 415007);
@@ -219,6 +222,8 @@ namespace RenderGraph::Engine::Native::Scene
 			taken.frustum = data.viewFrustum;
 			std::memcpy(taken.port.data(), &data.port, sizeof(taken.port));  // NiRect<float>'s members are protected
 			taken.eye = Global<const std::array<float, 3>>(528082, 415027);
+			const RE::NiPoint3 eye{ taken.eye[0], taken.eye[1], taken.eye[2] };
+			taken.eyeOffset = a_world.world.rotate.Transpose() * (eye - a_world.world.translate);
 			return taken;
 		}
 
@@ -284,7 +289,7 @@ namespace RenderGraph::Engine::Native::Scene
 			// The first-person depth epoch takes the camera the shift placed, before the port below (as RenderDepth saw it).
 			if (p.firstPerson) {
 				ShiftFirstPerson(a_player, false);
-				p.firstPersonCamera = TakeFirstPersonCamera();
+				p.firstPersonCamera = TakeFirstPersonCamera(*a_camera);
 				// RenderDepth's first-person cull: its hidden bits are taken here, on the game thread, where the game half stands in for it.
 				if (firstPersonRoot->AsNode())
 					DCLF::Features::FirstPerson::CullPoint();
