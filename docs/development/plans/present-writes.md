@@ -156,7 +156,7 @@ Stage `presentwrites` (0542319e1f; the runs before the last commit used 510b839c
 
 | Run | What it shows |
 |---|---|
-| `1210-183441-presentwrites-guest-quick-pw-guest-quick2`, `...-native-vulkan-quick-pw-nvk-quick2`, `1210-182821-...-d3d11-quick-pw-d3d11-quick` | quick passes in guest, native Vulkan and d3d11. Guest and d3d11 log `Post Processing: bLensFlare` and the test commands as queued from beside the frame's jobs |
+| `1210-183441-presentwrites-guest-quick-pw-guest-quick2`, `...-native-vulkan-quick-pw-nvk-quick2`, `1210-182821-...-d3d11-quick-pw-d3d11-quick` | quick passes in guest, native Vulkan and d3d11. Guest and native Vulkan (a main-thread frame before routing) log `Post Processing: bLensFlare` as queued from beside the frame's jobs; all three log the test commands |
 | `1210-182856-presentwrites-guest-clouds-lightning-pw-guest-clouds-lightning` | Physical Sky's lightning in a storm, guest: `Physical Sky's thunder`, `thunder stop` and `lightning ground pick` were queued from beside the frame's jobs (they wrote inline before). The ground strike was picked and drawn: shots storm, flash, a 30-frame flash burst and flash-back passed |
 | `1210-183238-presentwrites-guest-menu-ui-pw-guest-menu-ui`, `1210-183201-...-native-vulkan-menu-ui-...` | the CS Editor's writes from the ImGui frame (Sky Sync setting, pause, game hour, weather lock 81A, unlock, timescale) land: every `cs-ui-expect` holds, `ui-writes=0` holds |
 | `1210-183257-presentwrites-native-vulkan-window-resize-pw-native-vulkan-window-resize` | two resizes (1280x720, 1920x1080) adopted; the screen-size write ran in a queued task (its setter's `ExpectWritable` stayed quiet) |
