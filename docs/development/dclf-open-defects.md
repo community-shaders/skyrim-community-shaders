@@ -84,6 +84,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Tree clocks restarted, and trees drew their listing's wind for a frame, when the tree buffers grew: the clocks and
+    wind carry across growth as fade states do. Engine-draw family rebuilds that fail after a shader cache clear keep the
+    previous program and log once, instead of ending the session. Decision TBD (`plans/tree-clocks.md`).
 -   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
     first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
     smaller and upright. The eye is now the drawn camera plus the game half's offset: decision 487, `plans/fp-arms.md`.
@@ -288,11 +291,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     longer costs a warm start (module identifiers, `plans/psocache.md`). **Next:** re-measure both on the river route; the
     D3D12 item may be gone with decision 366.
 
--   **Tree clocks restart when their buffers grow.** `treeClocks` (`TreeWindScene.cpp`) carries state from frame to frame,
-    but a grown version starts empty (`GrowableBufferSet` fills new versions only from CPU uploads), so every tree's wind phase
-    resets when the tree capacity grows. Fade states had the same defect, now fixed (`plans/cell-flicker.md`). **Next:** a carry
-    like Fades' (`CarryStates`): TreeWindCS reads the last written version while the new one is unstepped.
-
 -   **Shading rows have no owner generation.** A reused object slot keeps the previous owner's shading row when the new owner's
     shading read misses or the object is out of the world. **Next:** decide what a new owner shows on a missed read (zeroing
     `BindlessShading` changes alpha and fade), then add a per-row generation.
@@ -305,11 +303,17 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     of the projected-UV textures at the start of `BSGraphics::State` is the first to check. **Next:** wrap the unwrapped reads,
     list the fields of these objects the game thread writes and move them to the snapshot, and add a debug switch with
     hardware write watchpoints on chosen fields for the game thread.
--   **Native: particle quads face, sort and fade by the game's camera, not the drawn one.** `ParticleSnapshots::BeginFrame`
-    runs in DCLF's game half (`GameFrameStart`), where only the game's camera exists, and the palette rows' kick packs that
-    camera into the ticket. With late look or the presentation blend the drawn eye differs from it (third-person orbit, up
-    to about 150 units). **Next:** have the render half overwrite the ticket's main camera with `FrameCamera::View()` before
-    the particle rows' upload, as tree wind does with the drawn eye (`TreeWindScene.cpp` `SampleTreeWindFrame`).
+-   **Near trees may not be in DCLF's tree table (unchecked).** In the lab's load order, at Riverwood, DCLF owns 1764
+    BSTreeNodes (taken off the tree manager's list) but its tree table clocks none: no geometry lists with a TreeAnim
+    technique and a tree fade node, so any such tree would draw the nodeless wind entry (no sway). **Next:** compare tree
+    sway against d3d11 there (`plans/tree-clocks.md`, "Left").
+-   **Native: particle quads face, sort and fade by the game's camera, not the drawn one.** The particle palette rows are
+    expanded (`ParticleSnapshots::Expand`) in the frame values' sampling job, a game-half copy-group member run once per
+    ticket, with the kick's camera. The render half's camera (`FrameCamera::View()`, the upload job's `job.place`) comes after
+    that, and a repeated render of one ticket gets no new expansion at all. With late look or the presentation blend the drawn
+    eye differs from the game's (third-person orbit, up to about 150 units). Overwriting the ticket's camera on the render half
+    would change nothing. **Next:** expand particle blocks per render in the upload job from immutable slot copies the
+    sampling job hands over (design and cost in `plans/tree-clocks.md`, item 2); the director decides.
 
 ## Lighting and light coverage
 
