@@ -84,6 +84,17 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native: single frames showed the scene at the render size in the top-left of the screen, without cast shadows and
+    with the sky drawn over tree tops, then about ten frames of fogged upscaler history. A game-thread reader of
+    `FrameCamera::View()` (DCLF's particle snapshots in `GameFrameStart`) made the frame camera build the render frame's
+    blocks off the render thread, with no jitter and dynamic-resolution ratios of 1, while the render thread drew from
+    them; the frame's passes then read its render-size targets as full size. Only the render owner builds the frame camera
+    now; another thread gets the blocks as they stand, and the first such read is logged as an error (`[Snapshot] the
+    frame camera was read off the render thread`). The glitch-record scenario (the campin scene unpinned, with
+    `flicker-watch`) caught it in about three runs of four before, and in none of 9 after (2026-12-10). The same pass also
+    moved native's dynamic-resolution readers off the engine's `dynamicResolutionLock` and ratios onto the frame's record
+    (`FrameCamera::DynamicResolution`: `BeginRender` fixes the ratios, only CS's render-side hooks move its phase:
+    `SetLocked`, `OnFullResolution`, `LockScope`).
 -   All modes but D3D11: loading a save with a missing plugin locked the game at the main menu. The load hold kept the
     startup close of the loading menu, which has no world behind it, and the game's "content not present" message box waits
     for that close. The hold now keeps the close only when the load put the player in a cell; decision 466 (`missing-plugin`).
@@ -273,6 +284,20 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 -   **Shading rows have no owner generation.** A reused object slot keeps the previous owner's shading row when the new owner's
     shading read misses or the object is out of the world. **Next:** decide what a new owner shows on a missed read (zeroing
     `BindlessShading` changes alpha and fade), then add a per-row generation.
+
+-   **Engine state the render half reads is called render-owned by type, not checked.** The read detector exempts
+    Renderer, GraphicsState, ShadowState, Shaders, the accumulator and bound state (`EngineReads.cpp` `RenderOwned`) without
+    checking that the game thread never writes them, and about 20 sites read `globals::game::graphicsState`, `shadowState`
+    or `renderer` without `CS_ENGINE_READ`, so the detector does not count them (ChainSteps, MenuSteps, WorldSteps, Steps,
+    NativePost, `Utils/D3D.cpp`, `Utils/WorldCamera.cpp`, `FaceTint.cpp`, the Scaleform renderer). `FrameConstants.cpp`'s read
+    of the projected-UV textures at the start of `BSGraphics::State` is the first to check. **Next:** wrap the unwrapped reads,
+    list the fields of these objects the game thread writes and move them to the snapshot, and add a debug switch with
+    hardware write watchpoints on chosen fields for the game thread.
+-   **Native: particle quads face, sort and fade by the game's camera, not the drawn one.** `ParticleSnapshots::BeginFrame`
+    runs in DCLF's game half (`GameFrameStart`), where only the game's camera exists, and the palette rows' kick packs that
+    camera into the ticket. With late look or the presentation blend the drawn eye differs from it (third-person orbit, up
+    to about 150 units). **Next:** have the render half overwrite the ticket's main camera with `FrameCamera::View()` before
+    the particle rows' upload, as tree wind does with the drawn eye (`TreeWindScene.cpp` `SampleTreeWindFrame`).
 
 ## Lighting and light coverage
 
