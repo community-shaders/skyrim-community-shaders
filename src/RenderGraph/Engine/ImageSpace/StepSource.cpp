@@ -26,13 +26,14 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 	}
 
-	ArmedStep::ArmedStep(std::size_t a_effect, const RE::BSImagespaceShader* a_shader, bool a_computeRows, bool a_fullViewport)
+	ArmedStep::ArmedStep(std::size_t a_effect, const RE::BSImagespaceShader* a_shader, bool a_computeRows, bool a_fullViewport, bool a_boundTargets)
 	{
 		auto& native = NativeSteps::Get();
 		native.effect = a_effect;
 		native.shader = a_shader;
 		native.computeRows = a_computeRows;
 		native.fullViewport = a_fullViewport;
+		native.boundTargets = a_boundTargets;
 		native.armed = true;
 	}
 
@@ -42,6 +43,7 @@ namespace RenderGraph::Engine::ImageSpace
 		native.armed = false;
 		native.computeRows = false;
 		native.fullViewport = false;
+		native.boundTargets = false;
 		native.flowSource = nullptr;
 		native.masks = nullptr;
 	}
@@ -64,8 +66,10 @@ namespace RenderGraph::Engine::ImageSpace
 		void DrawTargets(bool a_compute, std::int32_t& a_input, std::int32_t& a_output)
 		{
 			const auto& native = NativeSteps::Get();
-			if (native.armed && native.shader && !a_compute) {
-				// A native draw applied no engine state: its targets come from the effect's texture list.
+			if (native.armed && native.shader && !a_compute && !native.boundTargets) {
+				// A native draw through base Render applied no engine state: its targets come from the effect's texture list. An explicit
+				// Render's caller set them in the shadow state before the call (ImageSpaceFill's target, the TAA helper's), so it reads
+				// them there like a captured draw.
 				NativeSteps::TextureTargets(*native.shader, a_input, a_output);
 				return;
 			}

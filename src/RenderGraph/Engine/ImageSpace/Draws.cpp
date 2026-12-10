@@ -342,7 +342,7 @@ namespace RenderGraph::Engine::ImageSpace
 			KeepRenderTargets(a_shader);
 		shader->PreRender();
 		{
-			const ArmedStep armed(IS().current->effect, native.shader);
+			const ArmedStep armed(IS().current->effect, native.shader, false, false, a_explicit);
 			TakeDraw();
 		}
 		shader->PostRender();

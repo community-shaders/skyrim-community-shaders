@@ -33,6 +33,7 @@ namespace RenderGraph::Engine::ImageSpace
 			bool armed = false;  // StageStep stages rows from here, not from a capture
 			bool computeRows = false;  // with armed, a compute step's CS b0 rows are these (the native post chain), not the engine's buffer
 			bool fullViewport = false;  // with armed, a StepArea::Dynamic step draws the whole output (NativePost's dynamicViewport)
+			bool boundTargets = false;  // with armed, an explicit Render's step: its caller bound the targets and t0 in the shadow state
 			ID3D11ShaderResourceView* flowSource = nullptr;  // with armed, a flow copy's source (native water work), not the shadow state's
 			const std::array<ID3D11ShaderResourceView*, kMaxSlots>* masks = nullptr;  // with armed, a face tint bake's mask views (StageFaceTint)
 			Rows rows;
