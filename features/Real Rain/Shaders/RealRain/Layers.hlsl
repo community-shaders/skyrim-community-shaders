@@ -299,6 +299,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 	// The size classes' statistics depend only on the rain rate and storminess, so the CPU works them out once a frame
 	const float diameterRate = SharedData::realRainSettings.ShellRain.x;
 	const float crossSection = SharedData::realRainSettings.ShellRain.y;  // All classes, m^2 per m^3
+	const float inverseDiameterRate = 1.0 / diameterRate;
 
 	// Sub-pixel drop colour: light transmitted from behind plus a little reflected from in front, from the drop sky table
 	const float3 backgroundLight = Raindrop::DropSkyLight(TexDropSkyLight, direction);
@@ -353,6 +354,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const float streakFront = inFront * streakFade;
 
 		const float columnWidth = Math::TAU * radius / columnCount;
+		const float columnsPerUnit = 1.0 / columnWidth;
 		const float columnWidthM = columnWidth * GAME_UNIT_TO_M;
 		const float plainPixelHeight = distance * pixelAngle / horizontal;  // A pixel's height on the unmoved shell
 
@@ -440,7 +442,10 @@ PS_OUTPUT main(VS_OUTPUT input)
 				const float drawnShare = saturate(trueCell / (cell * GAME_UNIT_TO_M));
 				meanCoverage += (1.0 - drawnShare) * shellDensity * sizeClass.y * veilLength * gust;
 
-				const float pixelColumns = classPixel / columnWidth;  // Pixel width, in columns
+				const float pixelColumns = classPixel * columnsPerUnit;  // Pixel width, in columns
+				// The walk below divides by the pixel's size; its reciprocals are the same for every cell
+				const float inversePixelColumns = 1.0 / pixelColumns;
+				const float inversePixelHeight = 1.0 / classPixelHeight;
 				// Every streak overlapping the pixel's height, so streaks shorter than a pixel are filtered, not point-sampled
 				const float lastCell = floor((v + 0.5 * classPixelHeight) / cell);
 				const float firstCell = max(floor((v - 0.5 * classPixelHeight - streakHeight) / cell), lastCell - (maxCells - 1.0));
@@ -460,14 +465,14 @@ PS_OUTPUT main(VS_OUTPUT input)
 					const float3 r = (hash >> 8) / 16777216.0;
 					// The streak trails above the drop; share of the pixel's height it covers
 					const float bottom = (j + r.x) * cell;
-					const float overlapV = max(0.0, min(v + 0.5 * classPixelHeight, bottom + streakHeight) - max(v - 0.5 * classPixelHeight, bottom)) / classPixelHeight;
+					const float overlapV = max(0.0, min(v + 0.5 * classPixelHeight, bottom + streakHeight) - max(v - 0.5 * classPixelHeight, bottom)) * inversePixelHeight;
 					if (overlapV <= 0.0)
 						continue;
-					const float dropRadius = 0.5e-3 * Raindrop::SampleDiameter(r.z, minimum, diameterRate, sizeClass.w) / GAME_UNIT_TO_M;
+					const float dropRadius = 0.5e-3 * Raindrop::SampleDiameter(r.z, minimum, inverseDiameterRate, sizeClass.w) / GAME_UNIT_TO_M;
 					// Widths in columns. The streak stays inside its column, so it's never cut off at an edge
-					const float width = max(2.0 * dropRadius / columnWidth, pixelColumns);
+					const float width = max(2.0 * dropRadius * columnsPerUnit, pixelColumns);
 					const float center = column - stagger + 0.5 * min(width, 1.0) + r.y * max(1.0 - width, 0.0);
-					const float overlap = max(0.0, min(u + 0.5 * pixelColumns, center + 0.5 * width) - max(u - 0.5 * pixelColumns, center - 0.5 * width)) / pixelColumns;
+					const float overlap = max(0.0, min(u + 0.5 * pixelColumns, center + 0.5 * width) - max(u - 0.5 * pixelColumns, center - 0.5 * width)) * inversePixelColumns;
 					// Coverage as the eye resolves it, spread over the pixel
 					const float eyeWidth = max(2.0 * dropRadius, classDistance * Raindrop::EyeAcuity);
 					const float coverage = saturate(shellVisibility * Raindrop::StreakCoverage(dropRadius, streakLength, eyeWidth) * overlap * overlapV * streakFront * gust);
