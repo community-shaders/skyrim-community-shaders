@@ -9,6 +9,7 @@ Bash set `MSYS_NO_PATHCONV=1` before passing program paths.
 | Script | What |
 |---|---|
 | `sgids.py` | address to Address Library id and back, both runtimes |
+| `address_audit.py` | every Address Library id the source uses, checked against SE, AE and AE 1.7.104's libraries ([testing.md](../../docs/development/testing.md#address-library-audit)) |
 | `ghidra/rw_gh.py` | `read_memory`, `decompile_function` and C string helpers (used by the `rw_` scripts) |
 | `ghidra/rw_jobtab.py ae 0x142011920 74` | dump the serving thread's `{function, name}` job table (SE: `se 0x141dee210 74`) |
 | `ghidra/rw_dec.py ae <addr>...` | decompile functions |
