@@ -9,9 +9,11 @@ extends = ["base"]
 [run]
 timeout_s = 900
 
+[cs]
+vram_budget_mib = 6000
+
 [env]
 CS_AB_PROBE = "1"
-CS_VRAM_BUDGET_MIB = "6000"
 
 [[steps]]
 at = "world-ready"
