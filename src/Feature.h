@@ -235,6 +235,7 @@ public:
 	 * @brief Called on the render thread for every draw the shader cache sets up, after the
 	 * shaders and their constant buffers are bound, for every loaded feature that opted in via
 	 * WantsDrawHook(). Runs thousands of times a frame.
+	 * @note Runs only while the shader cache is enabled, and never for compute dispatches.
 	 */
 	virtual void OnDraw() {}
 
@@ -244,6 +245,8 @@ public:
 	 * keeps the per-pass hot path free of the call for features that never drop passes.
 	 * @note Light Limit Fix's RenderPassImmediately detours carry this dispatch, so it runs only
 	 * while Light Limit Fix is loaded; with Light Limit Fix disabled at boot, no pass is dropped.
+	 * On AE, passes from BSShaderAccumulator::RenderPersistentPassList are covered only when Light
+	 * Limit Fix found and hooked that function's draw call; it logs a warning when it could not.
 	 */
 	virtual bool WantsRenderPassSkipHook() const { return false; }
 

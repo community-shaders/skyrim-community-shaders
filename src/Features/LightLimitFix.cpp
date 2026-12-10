@@ -1198,7 +1198,7 @@ void LightLimitFix::AddParticleLightsToBuffer(eastl::vector<LightData>& a_lights
 template <int N>
 void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
 {
-	// These four hooks cover every batched render pass, so they also serve Feature::ShouldSkipRenderPass
+	// These hooks carry Feature::ShouldSkipRenderPass; on AE, alpha-group passes reach it only when RenderPass4 is installed
 	if (Feature::ShouldSkipRenderPassForFeatures(a_pass))
 		return;
 	if (globals::features::lightLimitFix.CheckParticleLights(a_pass, a_technique))
@@ -2043,7 +2043,7 @@ void LightLimitFix::Hooks::Install()
 		if (const auto persistentPassCall = FindPersistentPassListDrawCall(); persistentPassCall && SKSE::GetTrampoline().free_size() >= 14)
 			stl::write_thunk_call<RenderPass4>(persistentPassCall);
 		else
-			logger::warn("[LLF] Persistent pass list hook not installed; particle lights inside alpha groups will not be detected");
+			logger::warn("[LLF] Persistent pass list hook not installed; particle lights inside alpha groups will not be detected, and features cannot skip those passes");
 	}
 	stl::detour_thunk<BSGeometry_Destroy>(REL::RelocationID(69535, 70936));
 
