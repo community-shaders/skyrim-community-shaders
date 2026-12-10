@@ -1344,6 +1344,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_AUTO_ALIAS",
+			"key": "org.auto_alias",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "0: the render graph places every transient in its own memory (no automatic aliasing; manual pools still alias)"
+		},
+		{
 			"name": "CS_ORG_BINK_SHOT",
 			"key": "org.bink_shot",
 			"type": "string",
@@ -2197,7 +2207,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "dxvk",
-			"description": ""
+			"description": "1: log each Vulkan graphics pipeline's driver statistics (registers, spills) as PipelineStats lines, under DCLF's pipeline names (pipelines.csv); the AMD GPU capture's profile modes set it"
 		},
 		{
 			"name": "DXVK_SHADER_DUMP_PATH",

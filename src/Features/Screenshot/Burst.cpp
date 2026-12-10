@@ -1,5 +1,7 @@
 #include "Burst.h"
 
+#include "Features/Upscaling/ORGUpscaling.h"
+
 #include <DirectXTex.h>
 
 #include <algorithm>
@@ -375,6 +377,10 @@ namespace ScreenshotBurst
 			a_burst.directory.filename().string(), a_event.number, a_event.spike, a_event.hold, a_event.hold == 1 ? "" : "s", x0, x1, y0, y1, a_event.tilesOver,
 			a_burst.watchState.threshold, a_event.tilesHalf, a_event.cameraMotion, presents, a_event.consecutive ? "" : "; not consecutive Presents",
 			a_event.save ? fmt::format("; PNGs in e{:04}", a_event.number) : std::string("; no PNGs"));
+		// The upscale's steps in each of the event's render frames (ORGUpscaling::Trace).
+		for (std::size_t i = 0; i < a_event.window.size(); ++i)
+			logger::info("[TEST] flicker watch {}: event {}: {} upscale trace: {}", a_burst.directory.filename().string(), a_event.number, Role(a_event, i),
+				ORGUpscaling::DescribeFrame(window[a_event.window[i]].frame.frame.renderFrame));
 	}
 
 	double NowMs()

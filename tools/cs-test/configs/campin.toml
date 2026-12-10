@@ -1,0 +1,101 @@
+# Camera pin: whether a render frame depends on the game's camera. In third person with Camera Latency Fix's free third-person yaw,
+# the drawn camera is pinned ("campin": Snapshot::FrameCamera::Pin), then the game camera orbits the player in a mouse sweep. Time
+# is stopped and AI off, so with the drawn camera fixed nothing on screen should move: a frame that still changes reads the game's
+# camera where the drawn one belongs. Two bursts of the main target: "still" with the mouse idle (the noise floor: jitter and
+# temporal accumulation), "swept" during the sweep, and "after" with the mouse idle again once the sweep has ended where it began
+# (a control for what changes with time alone, such as wind). The player's head tracks the game camera's heading (game state), so its
+# cells change; anything else that changes is the finding. Compare them with tools/cs-test/campin.py <run>. Native only; compose it with
+# a mode and Camera Latency Fix: native-vulkan+campin+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[saved_settings."Camera Latency Fix"]
+UnlockThirdPersonYaw = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "campin"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "burst"
+arg = "still:60:grid@main"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "mouse"
+arg = "sweep:-35:20:4"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "swept:60:grid@main"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "burst"
+arg = "after:60:grid@main"
+
+[[steps]]
+at = "previous"
+frames = 70
+do = "campin"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"

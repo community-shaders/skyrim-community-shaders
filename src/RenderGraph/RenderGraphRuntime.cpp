@@ -262,6 +262,13 @@ std::shared_ptr<org::Runtime> RenderGraphRuntime::CreateOrgRuntime(const rhi::De
 		settings.autoAliasEnableLogging = true;
 		org::runtime::SetOpenRenderGraphSettings(settings);
 	}
+	// Diagnostic: CS_ORG_AUTO_ALIAS=0 places every transient in its own memory (AutoAliasMode::Off); manual pools still alias.
+	if (Switches::Off("CS_ORG_AUTO_ALIAS")) {
+		auto settings = org::runtime::GetOpenRenderGraphSettings();
+		settings.autoAliasMode = 0;
+		org::runtime::SetOpenRenderGraphSettings(settings);
+		logger::info("[ORG] automatic transient aliasing off (CS_ORG_AUTO_ALIAS=0)");
+	}
 	// CS_ORG_PASS_STATISTICS=0: no pass timestamps and no readback of them. The statistics take this when the runtime below creates them.
 	// On in every build: while the profiler is idle the kept recordings write no timestamps (FollowProfilerTimestamps), and the
 	// performance overlay's pass graph needs them.

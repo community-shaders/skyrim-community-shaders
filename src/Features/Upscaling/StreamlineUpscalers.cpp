@@ -5,6 +5,7 @@
 
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/Publication.h"
 
 #include "../../Globals.h"
 #include "../../RenderGraph/Backend.h"
@@ -14,6 +15,7 @@
 #include "ORGUpscaling.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <span>
@@ -157,28 +159,33 @@ sl::Result cs_EvaluateFeatureAsPass(sl::Feature a_feature, const sl::ViewportHan
 	float a_jitterX, float a_jitterY, ID3D11Resource* a_hudlessColor, bool* a_outputReady, bool* a_skipped, cs_SetOptions a_options)
 {
 	using RenderGraph::Engine::Native::ExternalImageInfo;
-	const auto skip = [&] {
+	// A skipped evaluate leaves the frame without an upscaled image: kMAIN keeps the render-size one. Each is logged, up to a bound.
+	const auto skip = [&](const char* a_why) {
+		static std::atomic<std::uint32_t> s_logged{ 0 };
+		if (s_logged.fetch_add(1, std::memory_order_relaxed) < 64)
+			logger::warn("[Streamline] render frame {} (Streamline frame {}): the evaluate is skipped: {}", Snapshot::Render().frame,
+				g_sl.renderFrameId.load(std::memory_order_acquire), a_why);
 		if (a_skipped)
 			*a_skipped = true;
 		return sl::Result::eOk;
 	};
 	sl::FrameToken* token = RenderFrameToken();
 	if (!token)
-		return skip();
+		return skip("no frame token for the render frame's id");
 	static uint32_t s_evalFrameByVp[2] = { UINT32_MAX, UINT32_MAX };
 	const uint32_t vpId = a_viewport;
 	const uint32_t frame = g_sl.renderFrameId.load(std::memory_order_acquire);
 	if (vpId < 2 && s_evalFrameByVp[vpId] == frame)
-		return skip();
+		return skip("the viewport already evaluated this frame id");
 	// The pass's images are kMAIN, the upscaled texture, kMAIN's depth and the motion vectors: the only evaluate the post stage makes.
 	if (!a_colorIn || !a_colorOut || !a_depth || !a_motionVectors || a_hudlessColor) {
 		static std::once_flag logged;
 		std::call_once(logged, [] { logger::error("[Streamline] the evaluate pass takes only colour, depth and motion vectors without a hudless colour; skipped (logged once)"); });
-		return skip();
+		return skip("missing images");
 	}
 	sl::Constants consts;
 	if (!cs_BuildConstants(consts, a_outputWidth, a_outputHeight, a_jitterX, a_jitterY))
-		return skip();
+		return skip("the constants could not be built");
 	if (const sl::Result constantsRes = g_sl.slSetConstants(consts, *token, a_viewport); constantsRes != sl::Result::eOk) {
 		logger::error("[Streamline] slSetConstants failed for viewport {} (result {})", vpId, static_cast<int>(constantsRes));
 		return constantsRes;
