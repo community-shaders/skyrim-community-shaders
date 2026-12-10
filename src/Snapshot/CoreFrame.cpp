@@ -103,12 +103,17 @@ namespace Snapshot
 		core.noSky = Util::IsInterior();
 		CaptureLight(core);
 		CaptureSky(core);
-		// The main camera's position is the eye the main view renders from (BSGraphics posAdjust).
-		if (main.valid)
-			for (int i = -2; i <= 2; ++i)
-				for (int k = -2; k <= 2; ++k)
-					core.water[(i + 2) + (k + 2) * 5] = Util::TryGetWaterData(main.position, static_cast<float>(i) * 4096.0f, static_cast<float>(k) * 4096.0f);
-		else
+		// Around the main camera's cell. Each cell is read at its centre, so a position on a border never names its neighbour.
+		if (main.valid) {
+			core.waterCell = { static_cast<std::int32_t>(std::floor(main.position.x / 4096.0f)), static_cast<std::int32_t>(std::floor(main.position.y / 4096.0f)) };
+			constexpr int reach = kWaterCells / 2;
+			for (int k = -reach; k <= reach; ++k)
+				for (int i = -reach; i <= reach; ++i) {
+					const RE::NiPoint3 centre{ (static_cast<float>(core.waterCell[0] + i) + 0.5f) * 4096.0f, (static_cast<float>(core.waterCell[1] + k) + 0.5f) * 4096.0f,
+						main.position.z };
+					core.water[(i + reach) + (k + reach) * kWaterCells] = Util::TryGetWaterData(centre);
+				}
+		} else
 			core.water.fill(float4(1.0f, 1.0f, 1.0f, -FLT_MAX));
 		a_builder.Set(core);
 	}

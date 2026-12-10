@@ -1,10 +1,10 @@
 #include "State.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+#include "Simulation/Lane.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
-#include "Simulation/Lane.h"
 #include "Snapshot/SideEffects.h"
 
 #include <algorithm>
@@ -21,11 +21,10 @@
 #include "EngineFixes/LODBlendRingFix.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "EngineFixes/SunShadowMaskFix.h"
-#include "Features/DrawcallLimitFix.h"
-#include "GpuEventTimers.h"
 #include "FeatureIssues.h"
 #include "Features/CSEditor.h"
 #include "Features/CloudShadows.h"
+#include "Features/DrawcallLimitFix.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/HDRDisplay.h"
@@ -45,6 +44,7 @@
 #include "Features/Upscaling.h"
 #include "Features/ViewAtmosphere.h"
 #include "Features/VolumetricShadows.h"
+#include "GpuEventTimers.h"
 #include "HiZPyramid.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
@@ -54,19 +54,19 @@
 #include "PostProcessingMode.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Port.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Engine/Targets/EngineTargets.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/GpuLoadPass.h"
+#include "RenderGraph/Port.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "Utils/Switches.h"
 #include "ShaderCache.h"
 #include "TruePBR.h"
 #include "Utils/FileSystem.h"
 #include "Utils/SettingsCatalog.h"
 #include "Utils/SphericalHarmonics.h"
+#include "Utils/Switches.h"
 #include "VanillaBinding.h"
 #include "Vram/DxvkMemory.h"
 
@@ -1847,8 +1847,25 @@ void State::UpdateSharedData(bool a_inWorld)
 		data.FrameCountAlwaysActive = frameCount;
 		data.ResetHistory = ShouldResetHistory();
 
-		if (a_inWorld)
-			std::copy(core.water.begin(), core.water.end(), std::begin(data.WaterData));
+		if (a_inWorld) {
+			// The shaders count WaterData's cells from the drawn eye's (SharedData::GetWaterData) and compare its heights with positions
+			// relative to that eye. Late look draws from an eye the snapshot never had, which can stand a cell away from the snapshot's,
+			// so the 5x5 is taken here around the drawn eye's cell and its heights made relative to it.
+			const auto eye = Util::GetEyePosition();
+			const int shiftX = static_cast<int>(std::floor(eye.x / 4096.0f)) - core.waterCell[0];
+			const int shiftY = static_cast<int>(std::floor(eye.y / 4096.0f)) - core.waterCell[1];
+			constexpr int reach = Snapshot::kWaterCells / 2;
+			for (int k = -2; k <= 2; ++k)
+				for (int i = -2; i <= 2; ++i) {
+					const int x = i + shiftX, y = k + shiftY;
+					float4 cell(1.0f, 1.0f, 1.0f, -FLT_MAX);
+					if (std::abs(x) <= reach && std::abs(y) <= reach) {
+						cell = core.water[(x + reach) + (y + reach) * Snapshot::kWaterCells];
+						cell.w -= eye.z;
+					}
+					data.WaterData[(i + 2) + (k + 2) * 5] = cell;
+				}
+		}
 
 		data.WaterSystemHeight = -RE::NI_INFINITY;
 		data.PostWaterComposite = a_inWorld && globals::features::viewAtmosphere.CompositeEnabled() ? 1u : 0u;

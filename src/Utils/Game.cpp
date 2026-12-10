@@ -123,14 +123,11 @@ namespace Util
 		return completedCelestialTransitionGeneration.load(std::memory_order_acquire);
 	}
 
-	float4 TryGetWaterData(const RE::NiPoint3& a_eye, float offsetX, float offsetY)
+	float4 TryGetWaterData(const RE::NiPoint3& a_position)
 	{
 		{
 			if (auto tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton())) {
-				auto position = a_eye;
-				position.x += offsetX;
-				position.y += offsetY;
-				if (auto cell = tes->GetCell(position)) {
+				if (auto cell = tes->GetCell(a_position)) {
 					float4 data = float4(1.0f, 1.0f, 1.0f, -FLT_MAX);
 
 					bool extraCellWater = false;
@@ -179,7 +176,7 @@ namespace Util
 						data.z *= color.blue;
 					}
 
-					data.w = cell->GetExteriorWaterHeight() - position.z;
+					data.w = cell->GetExteriorWaterHeight();
 
 					return data;
 				}

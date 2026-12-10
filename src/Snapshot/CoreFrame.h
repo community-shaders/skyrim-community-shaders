@@ -9,6 +9,9 @@
 
 namespace Snapshot
 {
+	/** @brief The side of the core block's water table: the cells around the main camera's, one wider than the shaders' 5x5. */
+	inline constexpr int kWaterCells = 7;
+
 	/**
 	* @brief The core block: the game data the shared frame state reads (State::UpdateSharedData and the Util helpers).
 	* Captured once per game update, before the feature captures, so they can read it through Builder::Built().
@@ -64,8 +67,14 @@ namespace Snapshot
 		EngineRef secundaMoonMesh;
 		EngineRef secundaShadowMesh;
 
-		/** @brief Water colour and relative height in the 5x5 cells around the main camera (State's WaterData). */
-		std::array<float4, 25> water{};
+		/**
+		* @brief Water colour and absolute height (w) in the kWaterCells x kWaterCells cells around waterCell, x fastest; a height of
+		* -FLT_MAX where there is no cell. State::UpdateSharedData takes the 5x5 around the drawn eye's cell from it (WaterData):
+		* a render can draw from an eye a cell away from the snapshot's (late look's orbit), and the border holds that cell's ring.
+		*/
+		std::array<float4, kWaterCells * kWaterCells> water{};
+		/** @brief The table's centre: the main camera's cell, its eye over 4096 floored, as SharedData::GetWaterData counts cells. */
+		std::array<std::int32_t, 2> waterCell{};
 
 		bool operator==(const CoreFrame&) const = default;
 	};

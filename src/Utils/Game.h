@@ -30,10 +30,10 @@ namespace Util
 	[[nodiscard]] std::uint32_t GetCompletedCelestialTransitionGeneration();
 
 	/**
-	* @brief Water colour and height relative to a_eye in the cell at a_eye plus the offset. Reads the game: the snapshot's core
-	* capture calls it (Snapshot::CoreFrame::water); record code reads the block.
+	* @brief Water colour and absolute water height (w) of the exterior cell at a_position, or a height of -FLT_MAX without one.
+	* Reads the game: the snapshot's core capture calls it (Snapshot::CoreFrame::water); record code reads the block.
 	*/
-	float4 TryGetWaterData(const RE::NiPoint3& a_eye, float offsetX, float offsetY);
+	float4 TryGetWaterData(const RE::NiPoint3& a_position);
 	/**
 	* @brief far, near, far - near, far * near of the main camera. Inside a snapshot capture it reads the game; elsewhere it reads
 	* the adopted snapshot's core block.
