@@ -1,0 +1,149 @@
+# Effects11's define in the engine-draw families (plans/native-tint.md), with NAT 3.1.1C (fx-natenb): Whiterun's outskirts at
+# 13:00 under SkyrimClear, settled 3000 frames for the reflection cube and adaptation. "day" and "day-main" (kMAIN) are the
+# boot state; Effects11 is then turned off ("off") and on again ("on", "on-main"), which reloads the shader cache both times,
+# so "on" must match "day". Compare channel means (B/R, B/G) between modes: d3d11+native-tint-toggle, native-d3d12+..., guest+...
+extends = ["base"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 3000
+do = "shot"
+arg = "day"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "day-main@main"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "GLOBAL.UseEffect=false"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "shot"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "GLOBAL.UseEffect=true"
+
+[[steps]]
+at = "previous"
+frames = 1800
+do = "shot"
+arg = "on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "on-main@main"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[game]
+data_files = ["fx-natenb"]
+
+[features]
+Effects11 = true
+
+[saved_settings.General]
+"Post Processing Mode" = "Effects11"
+
+[expect]
+reach = "world-ready"
+shots = ["day", "day-main", "off", "on", "on-main"]
