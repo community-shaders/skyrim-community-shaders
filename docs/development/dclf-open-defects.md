@@ -97,6 +97,9 @@ Confirmed in game; details in the decision named.
     engine-draw family programs were built before Effects11 settled its `EFFECTS11` define and never rebuilt, so the native
     reflection faces' sky skipped Effects11's treatment and its image-based lighting went bright and blue. The define is
     now settled first, and a shader cache clear rebuilds the families' programs; decision 490 (`plans/native-tint.md`).
+-   Native: the water reflection's faces ignored `bReflectLODLand`/`Objects`/`Trees`, and with `bReflectSky` off the cube never
+    updated. The faces now draw the LOD roots the engine's update adds, and native draws no-sky faces on the update's clear
+    colour; decision TBD (`plans/reflect-gaps.md`).
 -   Native: single frames showed the scene at the render size in the top-left of the screen, without cast shadows and
     with the sky drawn over tree tops, then about ten frames of fogged upscaler history. A game-thread reader of
     `FrameCamera::View()` (DCLF's particle snapshots in `GameFrameStart`) made the frame camera build the render frame's
@@ -311,6 +314,14 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     to about 150 units). **Next:** have the render half overwrite the ticket's main camera with `FrameCamera::View()` before
     the particle rows' upload, as tree wind does with the drawn eye (`TreeWindScene.cpp` `SampleTreeWindFrame`).
 
+-   **Effects11's sky is brighter before post in native** (`plans/reflect-gaps.md`, item 4). With NAT 3.1.1C and the camera
+    at the sky, native-vulkan's kMAIN sky is 88.7 / 116.5 / 172.5 against D3D11's 65.1 / 83.5 / 126.6, same hue, by a near
+    constant added bluish term; post compresses it, so the final sky is less saturated (R/B 0.611 against 0.489). The sky-only
+    reflection faces are 10-20% brighter too. **Next:** bisect the sky family's layers under Effects11 with kMAIN shots.
+-   **Native's no-sky reflection faces draw their LOD at full light** (`plans/reflect-gaps.md`, item 2). D3D11's mode 0x19
+    faces draw it much darker (down face 0.09 against 0.96 with the sky); the cause in `FUN_1414b2b90`'s group renderer path
+    was not found. Silhouette faces (mode 0x1B, off by default) are still not drawn in native.
+
 ## Lighting and light coverage
 
 -   **Statics have no room for 1-3 frames after an interior load (`light data parity MISMATCH`, `DCLF room -1`).** DCLF copies
@@ -454,6 +465,12 @@ These differences from the engine are known, measured and left as they are. Each
 -   **The tundra's flame-like red and yellow grass** is the grass's own texture (decision 380, `plans/grassfire.md`).
 -   **Texture transforms before the Z-prepass**: no earlier epoch reads the main rows (decision 381, `plans/texxform.md`).
     Shadow rows take an alpha-tested caster's transform from the newest buffer, at most one lane step behind; not visible.
+
+### Reflection faces take the main pass's lighting
+
+The engine draws its reflection faces in `Main::RenderWaterEffects`, before the frame's Sky update job, so their DirLight and
+DALC are one sky update older than the main pass's. DCLF's faces use the main pass's frame lighting. Time stopped, they match
+exactly (`plans/reflect-gaps.md`, item 3, cp2). Removing it needs per-view frame lighting sampled at the face update.
 
 ### Objects reach the drawn scene one to three frames after their event
 
