@@ -3943,3 +3943,11 @@ pushes until the user is back.
      hook on `PlayerCharacter::Update` steps the flight once per game update with the update's game seconds. Harness
      only; native's presentation added nothing. The 10 Hz post rate itself is an open timing window. Check:
      native-vulkan and native-d3d12, 0 backward steps in the game camera and the drawn eye (50% and 46% before).
+495. **Menus see TAA off from the first UI draw, and explicit image-space Renders key from their bound targets** (lead
+     guestmenu, `fix/guest-menu`, [guest-menu.md](guest-menu.md)). When the startup data load outlasted the intro, the
+     first loading screen drew before kDataLoaded, and `Util::SetTemporal` reached the TAA flag through
+     `globals::game::imageSpaceManager`, which is set there, so the menu scene drew its TAA mask fill (ISSimpleColor into
+     rt 0x55) and guest stopped with "no CS pass". The TAA shader is read from the engine's ImageSpaceManager singleton.
+     Native steps for an explicit Render read the targets the caller bound in the shadow state, not the effect's empty
+     texture list. Menus with TAA on stay unported past the mask (port gap). Check: guest with `run.affinity=2` forces the
+     path and gets past the loading screen; guest flight-mem 2/2; guest and native-vulkan quick normal.

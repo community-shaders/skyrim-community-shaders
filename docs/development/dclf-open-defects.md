@@ -87,7 +87,7 @@ Confirmed in game; details in the decision named.
 -   Guest stopped at frame 167 with "ISSimpleColor ... in a menu's 3D scene has no CS pass" when the startup data load
     outlasted the intro movie: `Util::SetTemporal` reached the TAA flag through a global set at kDataLoaded, so the startup
     loading screen's model drew with TAA on. It now reads the engine's ImageSpaceManager, and an explicit Render's native
-    step keys from the targets its caller bound. Decision TBD (`plans/guest-menu.md`).
+    step keys from the targets its caller bound. Decision 495 (`plans/guest-menu.md`).
 -   Tree clocks restarted, and trees drew their listing's wind for a frame, when the tree buffers grew: the clocks and
     wind carry across growth as fade states do. Engine-draw family rebuilds that fail after a shader cache clear keep the
     previous program and log once, instead of ending the session. The carry is unproven in game: the lab's tree table
@@ -401,6 +401,14 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     The guest hang is not the probe's, so the probe fix alone does not cover it. **Check:** boot native and guest with
     RTSS running, several times, and with two games starting together.
 
+-   **Guest flight crash in a cell-load job's named-node attach** (run `1210-140308-guestmenu-guest-flight-mem-gm-fm3-aff2`,
+    `crash-2026-12-10-14-05-03.log`). 575 frames into a flight with 2 CPUs (`run.affinity=2`), an EngineJobs task ran
+    AE 31802 -> DCLF's `LodGates.cpp:985` hook -> 31915 -> `BGSNamedNodeAttach` (13414) -> a hooked call (swf CallHook 29)
+    -> null read at 18789+0x162. Once, unexplained. **Next:** read LodGates.cpp:985's hook against 31915's callees, then
+    repeat the forced flight.
+-   **Native exits silently at a load start with 2 CPUs** (run `1210-140238-guestmenu-native-vulkan-quick-gm-nvk-quick-aff2`).
+    The process ended at load start with no crash log, after the startup loading screen. The run still loaded RTSS's
+    layer (before f0eb579485). **Next:** repeat with the layers left out before treating it as CS's.
 ## Parity checks and tooling
 
 -   **DoF focus differs by path (unchecked).** D3D11 tracks focus with `TexPreviousFocus`; the graph uses `OrgResetFocus` and
