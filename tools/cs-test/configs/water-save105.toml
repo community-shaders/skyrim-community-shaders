@@ -1,0 +1,120 @@
+# Water in cells that stream in during play (the user's Save105: shallow water over a stony bed, cell 23,9). A shot at the
+# load, then a flight 14 cells east (far enough that the water's cells unload) and back, a shot from 1500 units up on
+# arrival, then the load's view again. The streamed water's property is finished by writers that run after its capture
+# (SWF_HOOK_WATER_ADD, SWF_HOOK_WATER_FLOWMAP), so "over" and "return" must show a water surface as "load" does. No
+# reference shots: the tile check passes a shot with the surface missing. AI off, time held at the save's hour, the HUD
+# off, first person. Compose it: d3d11+water-save105, guest+water-save105, native-vulkan+water-save105,
+# native-d3d12+water-save105.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+save = "Save105_00000000_0_507269736F6E6572_Tamriel_000053_20261211011256_1_1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+# Game time held at the save's hour, so the sun and the weather do not move while the shots wait.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z -30"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "load"
+wait = "elapsed"
+wait_s = 6
+
+# No clip for the flight: nothing collides or falls.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fly"
+arg = "1:5000:1500:151600,37685;94270,37685"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 120
+do = "console"
+arg = "player.setangle x 60"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "over"
+
+# Back on the save's spot and view.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -8759"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z -30"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "return"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["load", "over", "return"]

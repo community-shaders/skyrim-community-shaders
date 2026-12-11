@@ -14,6 +14,7 @@
 #include "Features/DrawcallLimitFix/Features/Water/Scene/WaterScene.h"
 #include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ClassifyInputs.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
@@ -319,6 +320,27 @@ namespace DCLF::Features::Water::WaterScene
 				Api::NoteMaterialWritten(material);
 		}
 
+		/**
+		 * @brief The engine's water setup stores a water shape's plane, offsets and water flags into its property inline:
+		 * TESWaterSystem::AddWater the plane and flags, then the cell attach's flowmap setup the cell and flowmap offsets and the
+		 * flowmap flags. A cell's water is attached to the scene, and captured, before both, so without this the record keeps a
+		 * zero plane and the flags before them for as long as the cell stays loaded. A loaded save's walk runs after both.
+		 */
+		void PushWaterProperty(RE::NiAVObject* a_object)
+		{
+			auto* geometry = a_object ? a_object->AsGeometry() : nullptr;
+			const auto* property = geometry ? geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
+			if (!property || !netimmerse_cast<const RE::BSWaterShaderProperty*>(property))
+				return;
+			Scene::PushProperty(property);
+			Scene::PushPropertyUpdate(property, SceneCapture::PropertyRecord::kFlags | SceneCapture::PropertyRecord::kMaterialOther |
+													SceneCapture::PropertyRecord::kProjected);
+		}
+
+		void OnWaterAdd(const SWF_EventHeader* a_event, std::uintptr_t*, void*) { PushWaterProperty(SceneWriter::Arg<RE::NiAVObject*>(a_event, 1)); }
+
+		void OnWaterFlowmap(const SWF_EventHeader* a_event, std::uintptr_t*, void*) { PushWaterProperty(SceneWriter::Arg<RE::NiAVObject*>(a_event, 2)); }
+
 		void SampleWaterShading(Api::MaterialPortShading& a_shading)
 		{
 			// BSWaterShader writes no MaterialData or EmitColor. The material pool row is a shading field, which samples leave alone.
@@ -366,5 +388,9 @@ namespace DCLF::Features::Water::WaterScene
 		// SceneWriterFramework's material calls were required at PostPostLoad.
 		if (!SceneWriter::SubscribeCall(SWF_HOOK_WATER_NORMALS_UPDATE, &OnWaterNormalsUpdate))
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the water material update hook after reporting the material calls installed");
+		// The property calls are required with the material calls.
+		if (!SceneWriter::SubscribeCall(SWF_HOOK_WATER_ADD, &OnWaterAdd, SWF_PHASE_POST) ||
+			!SceneWriter::SubscribeCall(SWF_HOOK_WATER_FLOWMAP, &OnWaterFlowmap, SWF_PHASE_POST))
+			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the water setup hooks after reporting the property calls installed");
 	}
 }
