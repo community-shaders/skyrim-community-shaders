@@ -906,10 +906,43 @@ The third pass's serial-based adoption check is dropped. That makes it about 25 
      (finding 6; a move at the frame boundary rotates the texture's slots); checks 2 and 3.
 
    **What there is to move today.** Almost nothing. In native mode about 1 resource is `ReadOnly` (5.8 MB): CS seals only
-   the terrain heightmap and the volumetric noise. The engine's disk textures are exempt imports in committed memory, outside
-   the allocator's blocks; engine geometry is pinned (DCLF device addresses); graph textures are `Written`. The mover found
-   and moved that one resource, and nothing else. A campaign that frees blocks during play needs the engine's shader-only
-   textures made graph-owned and sealed (Static), which is new work; making them graph-owned also puts them in the blocks.
+   the terrain heightmap and the volumetric noise. Engine geometry is pinned (DCLF device addresses); graph textures and the
+   engine textures ORG makes are `Written`; engine render targets are pinned (kept recordings). The mover found and moved
+   that one resource, and nothing else.
+
+   **Block census at the Dragonsreach door load** (a one-off diagnostic, not committed: every allocation of every
+   device-local block, by kind and class; `1211-112209-bufmove-native-vulkan-vram-defrag-census2-nvk` and
+   `-native-d3d12-...-census2-d12`). Vulkan, 47 blocks 2,640 MB, 1,454 MB live (D3D12: 47 blocks 2,480 MB, 1,030 MB live):
+
+   | Class | Vulkan | D3D12 | Status today |
+   |---|---|---|---|
+   | Texture streaming windows (`Game/Textures/*`, `TextureStreaming/ORGWindows.cpp`) | 1,322, 133 MB | 1,323, 185 MB | No record (a host `AllocatedResource`): never a candidate |
+   | Engine geometry (`Engine::` buffers) | 7,229, 84 MB | 7,321, 89 MB | Pinned: DCLF device addresses |
+   | DCLF buffers (`cs.dclf.*`) | 235, 161 MB | 238, 155 MB | Written (phase 5) |
+   | Other graph buffers | 20, 9 MB | 20, 9 MB | Written (phase 5) or pinned |
+   | Mapped and per-frame buffers | 225, 133 MB | 235, 145 MB | Never move (own pools) |
+   | Engine render targets (`Engine::k*`, `Engine::Depth::*`) | 84, 378 MB | 4, 17 MB | Pinned: kept recordings expect their layout. On D3D12 most are committed |
+   | Engine textures ORG makes (`MakeGraphOwned`, not exempt) | 301, 244 MB | 378, 285 MB | Written: move only at idle |
+   | Graph textures (CS, ORG) | 122, 312 MB | 92, 135 MB | Written (phase 5); 1 Static (5.6 MB) |
+   | Outside the blocks: allocator committed | 7, 562 MB | 120, 1,130 MB | Never in a block |
+   | Outside the allocator: exempt engine textures | about 550 MB in 600 | about 500 MB in 520 | BasicRHI committed images (1,109 and 1,637 MB of them in the VRAM report, less the allocator's committed); never in a block |
+
+   The slack is mostly in one place. Block vector 4 is the streaming windows' spillable pool: 14 blocks (816 MB) holding
+   133 MB on Vulkan, 18 blocks (1,016 MB) holding 185 MB on D3D12. The default vector holds everything else: 25 blocks, 76 %
+   full, on Vulkan; 21 blocks, 58 % full, on D3D12. The mapped pools hold 8 blocks, half full. Packing estimates (movable
+   allocations fill the free space of the blocks that stay to 75 %, then new blocks to 90 %):
+   - today, and with every `Written` resource versioned (phase 5): 0-1 blocks emptied;
+   - compacting the streaming windows alone: about 11 blocks (640 MB) on Vulkan, 14 (790 MB) on D3D12;
+   - adding phase 5, engine targets and engine geometry: about 15 (890 MB) and 20 (1,135 MB);
+   - everything except the windows: 3 and 7.
+
+   **Engine textures move at idle, but not during play.** Native mode makes an engine texture one of two ways
+   (`NativeDeviceResources.cpp`). A shader-only texture with contents (`IsExemptRequest`) is a BasicRHI committed image
+   outside ORG's allocator, imported to the graph as an exempt `ExternalTextureResource`. Any other engine texture is
+   graph-owned (`MakeGraphOwned`, `cs.native.texture.*`), lives in the blocks, and is `Written`. The idle defragmenter of
+   decision 525 committed with the GPU idle, where `MayMove` takes `Written` resources, so those moved; the mover commits
+   during play, where only `ReadOnly` moves. Most disk textures in the blocks are texture streaming's windows, which have no
+   record at all.
 
    **Measured** (native Vulkan, `vram-defrag`'s 23-second flight and two loads, 1080p, two runs side by side on the lab, on
    the committed build): `1211-110949-...-p4d-trav-move` with `org.defrag` and `org.relocation_stress=4`, which moves the one
@@ -1055,7 +1088,8 @@ phase 5's written moves are built on them. `ContentLifetime` (phase 2) does not 
 - `1211-002939-bufmove-native-vulkan-vram-defrag-bm-buf-nvk`.
 - From vramtrim: `1210-233845-vramtrim-native-vulkan-vram-defrag-vt-df-on-nvk`.
 - Recording timings: `1210-210801-water-native-vulkan-water-save105-fix2-vk`.
-- Phase 4: `1211-110949-bufmove-native-vulkan-vram-defrag-p4d-trav-move` and `-p4d-trav-base`,
+- Phase 4: `1211-110949-bufmove-native-vulkan-vram-defrag-p4d-trav-move` and `-p4d-trav-base`, the census
+  `1211-112209-bufmove-native-vulkan-vram-defrag-census2-nvk` and `1211-112209-bufmove-native-d3d12-vram-defrag-census2-d12`,
   `1211-110636-bufmove-reloc-sync-p4d-sync`, `1211-110636-bufmove-native-vulkan-quick-p4d-nvk`,
   `1211-110749-bufmove-native-d3d12-quick-p4d-nd3d12`, `1211-110749-bufmove-guest-quick-p4d-guest`, and the failure
   `1211-051111-bufmove-native-vulkan-vram-defrag-p4-trav-move`.
