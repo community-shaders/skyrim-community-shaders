@@ -288,6 +288,22 @@ Confirmed in game; details in the decision named.
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
+-   **Guest: a foreign copy into `kMAIN` runs out of order with the plugin's own draws** (`plans/test4-issues.md`, user
+    report dxvk_game_blackscreen). `CinematicDoFStandalone.dll` copies with `Engine::kMAIN`. The copy is forwarded to DXVK's
+    immediate context at once, while its draws go to a deferred context that runs at the present. The world went black and
+    the HUD still drew. **Next:** confirm with the plugin in guest, then record foreign copies that name engine or graph
+    targets on the plugin's deferred context, or drop them as native does.
+
+-   **Native, 8 GB: GPU time 26 -> 120 ms over budget** (`plans/test4-issues.md`, user report
+    lowfps_after_unfocused_for_a_while). The process sits at 7.93 GB against a 7.54 GB budget, and
+    `cs.shadow-mask.world.draws` takes 88 ms, `cs.dclf.shadow.frame-values-scatter` 8 ms: paging. CS's allocator keeps 1.2 GB
+    of empty heap blocks. **Next:** release empty blocks when over budget (memory leads), then an 8 GB run that refocuses after
+    another process filled VRAM.
+
+-   **Native: an NPC invisible but pickable** (`plans/test4-issues.md`, user report invisible_npc, 696cd7684, before
+    decisions 488 and 509). Idolaf in Whiterun: node `currentFade` 0 in `fades.json` for 21 actors, VRAM Budget unloading
+    cells at 7.0 of 7.0 GB. Cause unconfirmed. **Next:** a repeat on a current build, with a capture next to the actor.
+
 -   **Native D3D12 holds about 2.5 GB more non-local memory than native Vulkan after a flight**
     (`plans/d3d12-flight-memory.md`). ORG's D3D12 command allocators end `flight-mem` at 3.3 GB of non-local memory
     (Vulkan: 0.8 GB; 5.9 GB before decision 514), with an allocator peak of 419. Shards now reset when no other list
@@ -421,6 +437,25 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 ## Crashes and hangs
 
 Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pick-up-on-a-repeat.
+
+-   **Native: CS's own textures made on the side device, then a fatal SRV failure** (`plans/test4-issues.md`, user report
+    colorgrading_crash, 696cd7684). `ColorGrading::SetupResources` throws an uncaught `DX::com_exception` at the curve
+    texture's `CreateSRV`. The tripwire logs `CreateShaderResourceView ... failed`: the texture `CreateTexture2D` returned is
+    not a handle. The icon reload and `UiResources::Make` failed the same way earlier on the same render thread. Likely another
+    plugin (HitchHunter suspected) patches the device handle's `CreateTexture2D` slot, so CS's own calls are judged foreign
+    and go to the side device. **Next:** that session's module list, then check the plugin's hook; the feature should also
+    fail its own setup instead of throwing.
+
+-   **Native: other plugins' present-call hooks run game logic on CS's render thread** (`plans/test4-issues.md`, user report
+    crash_coc_whiterun). BobbingFramework's hook at Renderer::End's present call runs `Bobbing::Manager::Update` and Havok on
+    the render thread, racing `coc whiterun`'s cell load: an access violation in AE 57066. **Next:** run the plugin chain at
+    that call site on the main thread at the main tick, with its D3D11 work recorded through foreign draws, and have the render
+    thread call the original present directly.
+
+-   **Native, RX 9070 XT: the startup presentation replacement cannot make its swap chain** (`plans/test4-issues.md`, user
+    report swapchain_create_fail, AE 1.7.104). Vulkan result 13, D3D12 result 16 (`AccessDenied`) after Streamline's "native
+    swap chain still has refcount 3": the old swap chain still holds the window. The lab replaces it fine on NVIDIA.
+    **Next:** on AMD, log the native swap chain's refcount after the release and the raw `VkResult`/`HRESULT`.
 
 -   **Guest/d3d11: Landscape Seams Fix releases dropped land geometry at Present, beside the frame's jobs**
     (`plans/present-writes.md`, audit). A last release runs engine destructors there, the kind of release decision 139 moved
