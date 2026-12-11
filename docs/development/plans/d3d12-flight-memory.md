@@ -71,12 +71,95 @@ do not see (a group of 15 MB regions, 140 to 168 of them), while non-local staye
   were taken as lab noise: the change was inert (no orphans were ever seen), and the hang came with every CPU taken by
   another lead's build. Both runs were deleted.
 
+## The list holders (lead `listhold`)
+
+Lead `listhold`, 2026-12-10, branch `fix/d3d12-list-holders` (feat/render-camera efed0c7117), worktree
+`org-port-worktrees/wt-b`, stage `listhold`, ORG branch `fix/d3d12-list-holders`. A diagnostic build (not committed:
+`ListDiag`) kept a registry of every list outside a pool's idle set, tagged with the call site that acquired it, and
+reported each pool's shards and holders at each test mark.
+
+Holders in the main graphics pool at held-60 (`lh-d12-diag2`, before the fix), 1,225 lists out of 1,911, none unexplained:
+
+| Holder | Lists | Held | Begun |
+|---|---|---|---|
+| Kept recordings (`RecordPersistentSegment`'s acquisition for a keepable run) | 660 | 372 of them 60 s or more | once |
+| Cached ticket handoffs (`SubmitPersistentTicket`'s `HandoffCache`) | 248 | 60 s or more | once |
+| Inline late batches (`RecordInline`) | 317 | 60 s or more | again at every submission |
+
+The compute pool held 80 more (64 kept recordings, 16 handoffs). No retire lane, capture, async queue or orphan held any.
+The pool's own count missed most of them: a list `Begin` gave to an empty pair (inline batches, upload lists) was never
+counted as checked out, and its return decremented a count clamped at zero.
+
+Two things kept nearly every shard from resetting. The reset rule counted any list outside the idle set as busy, so the
+lists one acquisition took from a shard blocked the first `Begin`'s reset, though none had a recording yet. And kept lists,
+alive for minutes, sat in the shards that per-frame lists share: every busy shard's oldest holder was a handoff (231), a
+kept recording (150) or an inline batch (70).
+
+### Fix (ORG `f58b971`, `257ecf7`)
+
+- A list is live from its `Begin` until it is idle again or freed. `Begin` resets the allocator when no other list of the
+  shard is live.
+- Pairs carry a lifetime (`CommandListLifetime`): keepable recordings and cached handoffs are `Kept`, and D3D12 records each
+  lifetime in its own shards.
+- A shard takes a new list only while every recording since its reset is live; a live list begun again moves to another
+  shard. So a dead recording is never stacked under a list that stays.
+- Kept lists carry a group, keyed on the epoch (one for its kept recordings, one for its cached handoffs); a kept shard
+  records one group between resets. An epoch's old revision drains from its shards while the new one records into fresh
+  ones.
+- A list `Begin` gives to an empty pair counts as checked out until it comes back.
+
+Vulkan resets lists one by one and takes none of the D3D12 rules; only the checked-out count changes there.
+
+### Measurements at 1080p
+
+`flight-mem`, native D3D12, before (`lh-d12-diag2`) and after (`lh-d12-final`), both with the diagnostic. MiB, and live
+D3D12 command allocators:
+
+| Mark | Non-local before | after | Private before | after | Allocators before | after |
+|---|---|---|---|---|---|---|
+| fly-start | 2,267 | 1,536 | 12,979 | 11,694 | 205 | 264 |
+| fly-1 | 4,393 | 2,318 | 18,153 | 16,960 | 498 | 391 |
+| fly-2 | 4,475 | 2,312 | 17,516 | 16,345 | 469 | 293 |
+| fly-3 | 4,693 | 2,351 | 18,002 | 17,922 | 478 | 310 |
+| fly-4 | 5,959 | 3,210 | 20,861 | 20,016 | 601 | 382 |
+| fly-5 | 5,838 | 3,294 | 25,695 | 23,078 | 454 | 372 |
+| fly-end | 5,861 | 3,327 | 25,678 | 23,081 | 451 | 372 |
+| held-60 | 5,933 | 3,345 | 20,291 | 23,455 | 496 | 374 |
+| session peak | | | | | 640 | 419 |
+
+Non-local memory falls by 2.1-2.7 GB at every mark of the flight. Private bytes fall with it until fly-end. The held-60
+private reading is the shared end-of-flight rise (above): the before run gave back 5.4 GB in its last minute, d12mem's
+`dm-d12` 0.4 GB (25,823 MiB at held-60). The allocator peak is 419, against 640 before and the AMD limit near 2048.
+
+Steps on `flight-mem-short` (below), end of flight / held-20: shards per lifetime and the live rule, plus refusing
+stacks on dead recordings (`lh-s-v2`): non-local 4,126 / 4,136, peak 411. One group per acquisition (`lh-s-v3`): 2,235 /
+2,244, but a peak of 1,240, because groups of one or two lists split across shards. One group per epoch (`lh-s-v4`, the
+fix): 2,209 / 2,253, peak 348.
+
+Native Vulkan `flight-mem`, before (`lh-vk-before`) and after (`lh-vk-fix`, the first commit; the second changes only the
+D3D12 rules): non-local 762-940 vs 808-872 MiB; private at fly-1..fly-end 18,830 / 19,450 / 19,323 / 20,300 / 22,720 /
+22,740 vs 17,455 / 19,014 / 19,271 / 19,805 / 22,550 / 22,555, held-60 21,669 vs 22,954 (the end-of-flight rise). No
+regression. `quick` passes in native D3D12 and native Vulkan (`lh-q-d12`, `lh-q-vk`), the shots unchanged.
+
+`flight-mem-short` (user request through the director: shorter runs): `flight-mem`'s seed-1 route cut to its first 3 legs
+at twice the speed, marks at the start, 30 s in, the end and after 20 s still; about 2 minutes in the world. The allocator
+growth shows in its first 30 s, as in `flight-mem`.
+
+### Decisions taken without the user (listhold)
+
+- Diagnostics stay uncommitted (patches kept outside the repo, as d12mem's). The diagnostic build served as the before
+  and the long after run, so both carry the same bookkeeping.
+- Inline late batches stay `Frame`: they are begun again every submission, so the move-on-begin rule keeps their shards
+  draining.
+- No allocator retirement after a spike: after the fix the allocator count follows the live groups (374 at held-60 against
+  a peak of 419), so a spike's high-water does not stay.
+- ORG has no `.clang-format` (the superproject's would restyle it): the changed lines follow the files' style by hand.
+
 ## What is left
 
-- Find what holds the 1,000-1,500 lists the shards count beyond the pool's own (kept or revision recordings, ORG's
-  persistent tickets and their leases, or a count the pool misses), then keep long-lived lists off the shards that
-  per-frame lists share, so those shards reset. The diagnostic patches (`ShardDiag` line at each shard made, the
-  allocator count at each test mark, AllocProbe) make the check one flight.
-- Optionally, retire an allocator once its shard has been fully reset after stacking, so a load spike's high-water does not
-  stay for the session.
+- D3D12 still ends `flight-mem` about 2.5 GB of non-local memory above Vulkan (3.3 GB against 0.8 GB). At held-60 the main
+  pool holds 1,985 recordings, 770 of them dead: frame shards where inline batches stack their own re-recordings, and kept
+  groups split across shards when claims contend, so a group's survivors pin its dead recordings. Retiring idle
+  allocators after a spike is not done either: an idle shard keeps its memory. The remainder of the start-of-run difference (1.5 GB against 0.8 GB
+  at fly-start) has not been attributed.
 - The shared end-of-flight rise: the 15 MB region group the hooks do not see, and the CS tickets memflight left open.

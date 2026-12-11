@@ -1,0 +1,135 @@
+# Short flight memory (plans/d3d12-flight-memory.md): flight-mem's seed-1 route cut to its first 3 legs at twice the
+# speed (5000), marks at the start, 30 s in, the end and after 20 s held still. The D3D12 allocator growth shows within
+# the first 30 s of flight-mem, so this keeps it at about a third of the run time.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[env]
+CS_AB_PROBE = "1"
+CS_ORG_VRAM_SOURCE = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "fly-start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fly"
+arg = "1:5000:1500:random:1:3"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 30
+do = "mark"
+arg = "fly-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 900
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "mark"
+arg = "held-20"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
