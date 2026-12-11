@@ -48,6 +48,9 @@ namespace TextureStreaming::ORG
 	*/
 	bool PlanCompaction(rhi::ma::DrainReport& a_report);
 
+	/** @brief For the compaction report: the live windows (shown, or still held by an import) whose memory is in a draining block. Any thread. */
+	void DrainingWindows(std::uint64_t& a_count, std::uint64_t& a_bytes);
+
 	struct Upload
 	{
 		D3D11_TEXTURE2D_DESC desc{};               // its top mip's size and mip count

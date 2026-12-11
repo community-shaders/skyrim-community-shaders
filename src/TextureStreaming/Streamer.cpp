@@ -983,6 +983,7 @@ namespace TextureStreaming
 				std::uint64_t bytes;
 			};
 			std::vector<Move> moves;
+			std::uint32_t pendingShown = 0;  // shown windows in a draining block whose texture has another build pending
 			if (report.draining) {
 				for (const auto& texture : a_textures) {
 					auto& t = *texture;
@@ -995,11 +996,16 @@ namespace TextureStreaming
 						++inFlight;
 						continue;
 					}
-					if (!has || t.pendingTop != Policy::kNoWindow)
+					if (!has)
 						continue;
 					std::scoped_lock state(t.stateMutex);
-					if (t.shell && t.graphWindow && ORG::InDrainingBlock(*t.graphWindow))
-						moves.push_back({ &t, t.graphWindow.get(), resident, t.bytesFrom[resident] });
+					if (!t.shell || !t.graphWindow || !ORG::InDrainingBlock(*t.graphWindow))
+						continue;
+					if (t.pendingTop != Policy::kNoWindow) {
+						++pendingShown;
+						continue;
+					}
+					moves.push_back({ &t, t.graphWindow.get(), resident, t.bytesFrom[resident] });
 				}
 			}
 			// Small windows first: more of them fit in the free ranges of the blocks that stay.
@@ -1024,6 +1030,10 @@ namespace TextureStreaming
 				a_controller.compactDrained = report.drainedBlocks;
 				const auto mb = [](std::uint64_t a_bytes) { return static_cast<double>(a_bytes) / (1024.0 * 1024.0); };
 				const auto graph = ORG::GetCounters();
+				std::uint64_t liveCount = 0, liveBytes = 0;
+				ORG::DrainingWindows(liveCount, liveBytes);
+				logger::info("[TextureStreaming] compaction: in draining blocks {} live windows ({:.0f} MB), of which shown and movable {}, shown with a build pending {}",
+					liveCount, mb(liveBytes), moves.size(), pendingShown);
 				logger::info(
 					"[TextureStreaming] compaction: spill pool {} blocks {:.0f} MB, {:.0f} MB used; draining {} blocks ({:.0f} MB, {:.0f} MB used); "
 					"{} windows built again in all ({:.0f} MB), {} found no room; {} blocks freed in all ({:.0f} MB); {} in flight; installs {:.0f} us max",
