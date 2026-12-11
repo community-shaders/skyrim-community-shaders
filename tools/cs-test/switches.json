@@ -1374,16 +1374,6 @@
 			"description": "1: graph modes log which threads run the engine's buffer creators and releases, and which releases drop the last reference of a shape whose buffers ORG owns, every 600 frames"
 		},
 		{
-			"name": "CS_ORG_D3D12_KEEP_LISTS",
-			"key": "org.d3d12_keep_lists",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "other",
-			"family": "org",
-			"description": "native D3D12: keep inline late lists and submit them again (temporary, list lifetime diagnosis)"
-		},
-		{
 			"name": "CS_ORG_D3D12_SDK",
 			"key": "",
 			"type": "string",
@@ -1462,16 +1452,6 @@
 			"kind": "other",
 			"family": "org",
 			"description": ""
-		},
-		{
-			"name": "CS_ORG_KEPT_LIST_DELAY_US",
-			"key": "org.kept_list_delay_us",
-			"type": "int",
-			"default": "0",
-			"choices": [],
-			"kind": "other",
-			"family": "org",
-			"description": "<us>: spin this long at each kept inline list submitted again (temporary, list lifetime diagnosis)"
 		},
 		{
 			"name": "CS_ORG_MISMATCH_FATAL",
