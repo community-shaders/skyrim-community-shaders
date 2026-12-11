@@ -98,13 +98,13 @@ Confirmed in game; details in the decision named.
 -   Native: another plugin's patch of a device handle's vtable slot (HitchHunter on `CreateTexture2D` and `CreateBuffer`)
     made CS's and the game's creates through it look like that plugin's, so they went to the side device: CS's icons,
     `UiResources` and ColorGrading's curve SRV failed (user report colorgrading_crash). Calls through a patch are judged by
-    the patch's caller (`Tripwire::Detail::ThroughPatches`); decision TBD (`plans/mod-repro.md`).
+    the patch's caller (`Tripwire::Detail::ThroughPatches`); decision 522 (`plans/mod-repro.md`).
 -   Guest: another plugin's copy into an engine handle (CinematicDoFStandalone's DoF result into `kMAIN`) ran at once,
     before its deferred dispatch, and blackened the world under the HUD (user report dxvk_game_blackscreen). Such writes are
-    dropped, as its clears of handles are; decision TBD (`plans/mod-repro.md`).
+    dropped, as its clears of handles are; decision 523 (`plans/mod-repro.md`).
 -   Native: other plugins' hooks on Renderer::End's timer call (BobbingFramework's Havok update, the ImGui menus) ran on CS's
     render thread beside the game (user report crash_coc_whiterun). They run on the game thread at the routed update's end,
-    where Main::DrawFrame calls End; decision TBD (`plans/mod-repro.md`).
+    where Main::DrawFrame calls End; decision 524 (`plans/mod-repro.md`).
 -   Water in cells that streamed in drew nearly transparent in the graph modes (user, Save105, after a flight; a straight
     load was fine): the cell's water is captured before `TESWaterSystem::AddWater` and the cell attach's flowmap setup
     store its plane, offsets and water flags inline, so the mirror kept a zero plane and flags 0xc4. SWF hooks both writers

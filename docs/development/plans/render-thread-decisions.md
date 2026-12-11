@@ -4206,3 +4206,30 @@ pushes until the user is back.
      shipping. Recommendations for the user: read cached shaders' IR from the cache file on demand (about 130 MiB, a read
      per pipeline compile), prune the shader cache (the lab's holds 134,560 shaders, 1.9 GB, and never shrinks), and
      correct `CS_RELEASE_PROFILE`'s "Shipping defaults" description.
+
+522. **Tripwire judges calls through other plugins' handle-slot patches by the patch's caller** (lead modrepro,
+     `fix/mod-repro`, [mod-repro.md](mod-repro.md)). HitchHunter writes its functions into slots 5 (`CreateTexture2D`) and
+     3 (`CreateBuffer`) of CS's device handle vtable and forwards; every create through them returned into its patch, so
+     native mode judged CS's and the game's creates as HitchHunter's and sent them to the side device (failed views, game
+     geometry buffers on DXVK, the ColorGrading crash of test4). The first registration of a handle class keeps a copy of
+     its vtable; `Detail::ThroughPatches` takes a caller inside the function a patched slot (or an inline detour on CS's
+     method) leads to and returns the patch's own caller from the stack. Handle methods and `OuterCaller` use it; a
+     plugin's own call through its patch stays its own. `modrepro-hitch0` crashed at the first load; `modrepro-hitch5`
+     passes with no failed views. Left: the per-call cost for foreign callers (a walk of both vtables' slots with unwind
+     lookups) was not measured; post-processing `SetupResources` still lets a failed create throw.
+
+523. **Guest drops other plugins' writes into engine and CS handles** (lead modrepro, [mod-repro.md](mod-repro.md)). In
+     guest, CinematicDoF's `CopySubresourceRegion` into `kMAIN` ran at once on DXVK's immediate context while its
+     dispatches were deferred to the present, so an empty texture landed in `kMAIN` (the black world of test4). Another
+     plugin's copies, updates and mip generation into an engine or CS handle are now dropped and logged once per site, as
+     its clears already were and as native already does; its reads of handles are still forwarded. `modrepro-cdof0` black,
+     `modrepro-cdof2` normal. CinematicDoF's DoF does not apply in guest, as in native.
+
+524. **Native runs other plugins' Renderer::End timer hooks on the game thread** (lead modrepro,
+     [mod-repro.md](mod-repro.md)). BobbingFramework's `DrawHook` sits on Renderer::End+0x9 (the frame timer's start) and
+     ran on CS's render thread, where its Havok work raced a `coc` load (test4 crash_coc_whiterun). Before each routed End
+     the render thread takes over the End+0x9 call and keeps the plugins' hooks; on the render thread End only starts the
+     timer; the game thread runs the kept hooks at the routed update's end, where Main::DrawFrame calls End in D3D11, with
+     the timer stubbed for that run, and their D3D11 work goes through the game thread's foreign draws. An End on another
+     thread runs the hooks in place. Not reproduced in the lab (no Bobbing configs); `modrepro-bob2` shows the hook run on
+     the game thread, `native-vulkan+compat-imgui` passes. ImGui plugins hooked there now draw at the game update rate.
