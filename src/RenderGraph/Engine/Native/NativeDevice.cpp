@@ -226,7 +226,8 @@ namespace RenderGraph::Engine::Native
 
 				// DCLF's GPU-driven draws need device-generated commands. BasicRHI reads them from the create info.
 				bool generated = false;
-				if (has(VK_EXT_DEVICE_GENERATED_COMMANDS_EXTENSION_NAME)) {
+				// CS_ORG_DEVICE_GENERATED=0 leaves the extension off, for GPU-assisted validation; DCLF then draws with plain indirect draws.
+				if (has(VK_EXT_DEVICE_GENERATED_COMMANDS_EXTENSION_NAME) && !Switches::Off("CS_ORG_DEVICE_GENERATED")) {
 					VkPhysicalDeviceDeviceGeneratedCommandsFeaturesEXT supportedGenerated{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_GENERATED_COMMANDS_FEATURES_EXT };
 					VkPhysicalDeviceFeatures2 query{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 					query.pNext = &supportedGenerated;

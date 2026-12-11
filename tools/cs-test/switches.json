@@ -1404,6 +1404,16 @@
 			"description": "native: compact ORG's device-local memory during play, moving Static textures (org::relocation::Mover)"
 		},
 		{
+			"name": "CS_ORG_DEVICE_GENERATED",
+			"key": "org.device_generated",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "0 (lab only): no device-generated commands; native Vulkan leaves VK_EXT_device_generated_commands off and DCLF draws colour with plain indirect draws, so the validation layer's GPU-assisted validation can run"
+		},
+		{
 			"name": "CS_ORG_ENGINE_CENSUS_TAP",
 			"key": "",
 			"type": "bool",

@@ -134,6 +134,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_D3D12_SDK" },
 			{ .name = "CS_ORG_D3D12_SDK_PATH" },
 			{ .name = "CS_ORG_DEFRAG", .key = "org.defrag", .type = Bool, .defaultValue = "0", .description = "native: compact ORG's device-local memory during play, moving Static textures (org::relocation::Mover)" },
+			{ .name = "CS_ORG_DEVICE_GENERATED", .key = "org.device_generated", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0 (lab only): no device-generated commands; native Vulkan leaves VK_EXT_device_generated_commands off and DCLF draws colour with plain indirect draws, so the validation layer's GPU-assisted validation can run" },
 			{ .name = "CS_ORG_ENGINE_CENSUS_TAP", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: in graph mode a game draw outside the engine's draw functions is logged, not a tap error" },
 			{ .name = "CS_ORG_ENGINE_CONSTANTS_LOG_FRAMES", .type = Int },
 			{ .name = "CS_ORG_ENGINE_DRAW_TAP", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: in graph mode an engine draw or clear that no port takes (dropped, or left on D3D11) is a tap error, not a log line" },
