@@ -351,8 +351,13 @@ namespace RenderGraph::Engine::Tripwire
 					break;
 				}
 			}
-			if (!map)
+			if (!map) {
 				map = maps.seen.emplace_back(std::move(made)).get();
+				std::string hooks;
+				for (const auto& hook : map->hooks)
+					hooks += fmt::format("; {} slot {} leads to {}", InterfaceName(hook.kind), hook.slot, DescribeCaller(hook.address));
+				logger::info("[ORG] tripwire: handle slot state {}: {} patched by other plugins{}", maps.seen.size(), map->hooks.size(), hooks);
+			}
 			maps.current.store(map, std::memory_order_release);
 			return map;
 		}
