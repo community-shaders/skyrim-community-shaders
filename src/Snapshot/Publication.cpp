@@ -584,6 +584,8 @@ namespace Snapshot
 				// The interface drawn by the producer: the render thread stops, and this thread renders the update itself.
 				if (interfaceInline)
 					Routed::Park(Routed::ParkReason::Interface);
+				else
+					Routed::RunPresentHooks();  // other plugins' hooks at End's timer call, on this thread where DrawFrame's End runs them
 				Publish(a_fresh);
 				LogFirst(*a_fresh);
 				if (interfaceInline) {

@@ -117,6 +117,146 @@ namespace RenderGraph::Engine::Native::RenderThread
 		}
 
 		/**
+		 * @brief Other plugins' hooks on Renderer::End's first call (+0x9 in both runtimes), the frame timer's start (SE 101780 /
+		 * AE 109135). Plugins hook it for a call once a frame at the present: ImGui menus (Open Animation Replacer, dMenu, PhotoMode,
+		 * wheeler, PrismaUI) and plugins that do game work there (BobbingFramework updates its bobbing through Havok). Unrouted, End
+		 * runs on the game thread at the end of Main::DrawFrame, where those hooks expect to run. A routed render's End runs on the
+		 * render thread beside the game thread's next update, where game work races the game (a coc's cell load).
+		 *
+		 * So the render owner takes the site (Adopt, before each routed render's End): the call goes to EndCall, and whatever the site
+		 * held instead is kept as a hook target. On the render thread EndCall starts the timer only. The game thread runs the hooks at
+		 * the routed update's end (RunAtUpdateEnd), where Main::DrawFrame would have called End, and their D3D11 work goes to its
+		 * deferred context (ForeignDraws), composited at a present. An End on any other thread (Main::DrawFrame's, the loading
+		 * screen's) runs them in place, as the site would. A plugin that hooks the site later is taken at the next Adopt: its hook
+		 * leads on to EndCall, which goes on to the target before it.
+		 */
+		namespace PresentHooks
+		{
+			using Call = void (*)(std::int32_t);
+			constexpr std::size_t kMaxHooks = 16;
+			// Not in a run of the hooks on this thread (t_next).
+			constexpr std::ptrdiff_t kNoRun = PTRDIFF_MIN;
+
+			// The site's targets in place of EndCall, oldest first. The first leads down to the timer's start, each later one to EndCall.
+			std::array<std::atomic<Call>, kMaxHooks> g_hooks{};
+			std::atomic<std::size_t> g_count{ 0 };
+			// The site's call target once it is CS's (a trampoline into EndCall).
+			std::uintptr_t g_ownTarget = 0;
+			// In a run of the hooks: the index of the target EndCall goes on to, -1 for the timer's start. kNoRun outside a run.
+			thread_local std::ptrdiff_t t_next = kNoRun;
+			// In RunAtUpdateEnd: the timer's start does nothing, since the render thread starts it for the frame.
+			thread_local bool t_atUpdateEnd = false;
+
+			std::uintptr_t Site() { return REL::RelocationID(75461, 77246).address() + 0x9; }
+
+			/** @brief Who a hook target belongs to, past an SKSE trampoline's jmp [rip+0] into the hook. */
+			std::string Owner(std::uintptr_t a_target)
+			{
+				const auto* code = reinterpret_cast<const std::uint8_t*>(a_target);
+				if (code[0] == 0xFF && code[1] == 0x25)
+					a_target = *reinterpret_cast<const std::uintptr_t*>(code + 6 + *reinterpret_cast<const std::int32_t*>(code + 2));
+				return RenderGraph::Engine::Tripwire::DescribeCaller(reinterpret_cast<const void*>(a_target));
+			}
+
+			/** @brief The frame timer's start, detoured: nothing in a run at the update's end. */
+			struct TimerStart
+			{
+				static void thunk(std::int32_t a_timer)
+				{
+					if (!t_atUpdateEnd)
+						func(a_timer);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			/** @brief The newest of a_count targets, which leads down through the older ones to the timer's start. */
+			void RunFrom(std::size_t a_count, std::int32_t a_timer)
+			{
+				const auto saved = std::exchange(t_next, static_cast<std::ptrdiff_t>(a_count) - 2);
+				g_hooks[a_count - 1].load(std::memory_order_acquire)(a_timer);
+				t_next = saved;
+			}
+
+			/** @brief CS's call at the site. */
+			void EndCall(std::int32_t a_timer)
+			{
+				if (t_next != kNoRun) {
+					// A hook taken after another led on to CS's call: the target before it, or the timer below the oldest.
+					if (t_next < 0)
+						return TimerStart::thunk(a_timer);
+					const auto index = static_cast<std::size_t>(t_next--);
+					return g_hooks[index].load(std::memory_order_acquire)(a_timer);
+				}
+				const auto count = g_count.load(std::memory_order_acquire);
+				if (t_renderThread || !count)
+					return TimerStart::thunk(a_timer);
+				RunFrom(count, a_timer);
+			}
+
+			/** @brief Render owner, before End: CS's call at the site, with what held it instead kept as a hook target. */
+			void Adopt()
+			{
+				if (!TimerStart::func.address())
+					return;
+				const auto site = Site();
+				const auto target = Util::VersionedRelocation::GetCallTarget(site);
+				if (!target || target == g_ownTarget)
+					return;
+				static const auto timer = REL::RelocationID(101780, 109135).address();
+				if (target != timer) {
+					const auto count = g_count.load(std::memory_order_relaxed);
+					if (count == kMaxHooks) {
+						static std::once_flag s_full;
+						std::call_once(s_full, [&] {
+							logger::warn("[ORG native] Renderer::End's timer call: more than {} hooks; {} runs on the render thread", kMaxHooks,
+								Owner(target));
+						});
+						return;
+					}
+					g_hooks[count].store(reinterpret_cast<Call>(target), std::memory_order_relaxed);
+					g_count.store(count + 1, std::memory_order_release);
+					logger::info(
+						"[ORG native] Renderer::End's timer call is hooked by {}; the hook runs on the game thread at each routed update's "
+						"end, where Main::DrawFrame calls End, and not on the render thread",
+						Owner(target));
+				}
+				if (!g_ownTarget) {
+					SKSE::GetTrampoline().write_call<5>(site, &EndCall);
+					g_ownTarget = Util::VersionedRelocation::GetCallTarget(site);
+				} else {
+					const auto displacement = static_cast<std::int32_t>(static_cast<std::intptr_t>(g_ownTarget) - static_cast<std::intptr_t>(site + 5));
+					REL::safe_write(site + 1, &displacement, sizeof(displacement));
+				}
+			}
+
+			/** @brief Game thread, a routed update's end: the hooks, without the timer's start. */
+			void RunAtUpdateEnd()
+			{
+				const auto count = g_count.load(std::memory_order_acquire);
+				if (!count)
+					return;
+				ZoneScopedN("CS.Native.PresentHooks");
+				static std::once_flag s_first;
+				std::call_once(s_first, [&] {
+					logger::info("[ORG native] Renderer::End's timer call: {} hook target(s) run on the game thread ({}) at the routed update's end",
+						count, ::GetCurrentThreadId());
+				});
+				t_atUpdateEnd = true;
+				RunFrom(count, 1);
+				t_atUpdateEnd = false;
+			}
+
+			void Install()
+			{
+				stl::detour_thunk<TimerStart>(REL::RelocationID(101780, 109135));
+				if (!TimerStart::func.address())
+					logger::warn(
+						"[ORG native] the frame timer's start could not be detoured; other plugins' hooks on Renderer::End's timer call run on "
+						"the render thread");
+			}
+		}
+
+		/**
 		* @brief Renderer::End's body (SE 75461 / AE 77246) without its waits, while Reflex paces renders: the frame timer's start, the
 		* Present through the swap chain (CS's Present hook), the frame flag Begin set, the frame timer's end. Left out: bLockFramerate's
 		* busy-wait and the Present call site, which SSE Display Tweaks replaces with its own busy-waiting limiter. Both would wait after
@@ -129,7 +269,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		{
 			struct Body
 			{
-				void (*timerStart)(std::int32_t) = nullptr;
+				std::uintptr_t timerCall = 0;  // End's call of the timer's start: CS's (PresentHooks) once the render owner adopted it
 				void (*timerEnd)(std::int32_t) = nullptr;
 				std::uint8_t* frameFlag = nullptr;
 			};
@@ -140,26 +280,19 @@ namespace RenderGraph::Engine::Native::RenderThread
 				CodeCheck::NoteSkippedEntry("native pacing", "Renderer::End", end, kWhen);
 				// The body ends with its tail jump to the timer's end: SE +0x66, AE +0xD1.
 				CodeCheck::NoteSkippedBranchesIn("native pacing", "Renderer::End's body", end, end + REL::Relocate(0x6B, 0xD6), kWhen);
-				body.timerStart = reinterpret_cast<void (*)(std::int32_t)>(REL::RelocationID(101780, 109135).address());
-				// The timer's start is End's first call (+0x9 in both runtimes). Plugins hook that call to draw their ImGui frame before
-				// the present (Open Animation Replacer, dMenu), so it is called through whatever the call site holds now.
+				// The timer's start is End's first call (+0x9 in both runtimes), called through whatever the site holds (PresentHooks).
 				const auto* site = reinterpret_cast<const std::uint8_t*>(end + 0x9);
-				if (site[0] == 0xE8) {
-					const auto target = end + 0x9 + 5 + *reinterpret_cast<const std::int32_t*>(site + 1);
-					if (target != reinterpret_cast<std::uintptr_t>(body.timerStart)) {
-						logger::info("[ORG native] Renderer::End's timer call is hooked ({}); the body without waits calls it through the hook",
-							RenderGraph::Engine::Tripwire::DescribeCaller(reinterpret_cast<const void*>(target)));
-						body.timerStart = reinterpret_cast<void (*)(std::int32_t)>(target);
-					}
-				} else
-					logger::warn("[ORG native] Renderer::End+0x9 holds {:#x}, not the timer's call; a plugin's hook there does not run while Reflex paces", site[0]);
+				if (site[0] == 0xE8)
+					body.timerCall = end + 0x9;
+				else
+					logger::warn("[ORG native] Renderer::End+0x9 holds {:#x}, not the timer's call; End runs whole while Reflex paces", site[0]);
 				body.timerEnd = reinterpret_cast<void (*)(std::int32_t)>(REL::RelocationID(101779, 109134).address());
 				body.frameFlag = &Global<std::uint8_t>(525009, 411490);
 				return body;
 			}();
-			if (!s_body.timerStart || !Streamline::GetSingleton()->IsReflexSupported() || !globals::d3d::swapChain)
+			if (!s_body.timerCall || !Streamline::GetSingleton()->IsReflexSupported() || !globals::d3d::swapChain)
 				return false;
-			s_body.timerStart(1);
+			reinterpret_cast<void (*)(std::int32_t)>(Util::VersionedRelocation::GetCallTarget(s_body.timerCall))(1);
 			globals::d3d::swapChain->Present(a_renderer->GetRuntimeData().presentInterval, 0);
 			*s_body.frameFlag = 0;
 			s_body.timerEnd(1);
@@ -529,11 +662,13 @@ namespace RenderGraph::Engine::Native::RenderThread
 			} else
 				Scaleform::ReplaySnapshotUi(*snapshot);
 			part.emplace(StallProbe::RenderPart::End);
+			PresentHooks::Adopt();
 			end(renderer);
 			release(renderer);
 		} else {
 			Scaleform::ReplaySnapshotUi(*snapshot);
 			part.emplace(StallProbe::RenderPart::End);
+			PresentHooks::Adopt();
 			// Renderer::End without the lock. Its body touches only render-owned memory: its frame timer, bLockFramerate's wait, the
 			// present through CS's Present hook and the frame flag Begin set. The frame counter's increment is removed (SideEffects).
 			// While Reflex paces, EndWithoutWaits runs the body without the waits after the record.
@@ -609,6 +744,12 @@ namespace RenderGraph::Engine::Native::RenderThread
 		stl::write_thunk_call<WindowPosition, 6>(windowApply + REL::Relocate(0x164, 0x14B));
 		if (!DrawFrame::func.address())
 			RenderGraph::Fatal("native render thread", "Main::DrawFrame could not be hooked, so its frames could not park the render thread");
+		PresentHooks::Install();
+	}
+
+	void RunPresentHooks()
+	{
+		PresentHooks::RunAtUpdateEnd();
 	}
 
 	void OnPublished()
