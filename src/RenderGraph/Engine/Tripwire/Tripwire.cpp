@@ -1836,6 +1836,16 @@ namespace RenderGraph::Engine::Tripwire
 			return twSide->Call;                                              \
 		}
 
+	// Guest mode: another plugin's copy, update or mip generation into one of the engine's or CS's handles is dropped, as its clears
+	// of them are. Its draws and dispatches go to its deferred context and run at the present, so a write forwarded to DXVK's context
+	// at once would land out of order with them, inside the graph's frame (a post effect's result copied back into kMAIN before the
+	// effect ran blackens the world). Reads from handles are still forwarded. Native mode drops them in TW_FOREIGN_IMMEDIATE.
+#define TW_FOREIGN_GUEST_WRITE(Drop, Destination)                                                                       \
+	if (!twNative && (Destination) && IsHandle(Destination) && ForeignDraws::IsForeign(twCaller)) {                     \
+		core.Record(twSite.slot, twSite.method, twCaller, false, "into an engine handle from another plugin, dropped"); \
+		Drop;                                                                                                           \
+	}
+
 	// The work outside draws. A guest handle forwards it to DXVK's context; with nothing to forward to, it trips.
 #define TW_CONTEXT_SITE(Name)                                                                                         \
 	void* const twCaller = const_cast<void*>(                                                                         \
@@ -1904,6 +1914,7 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		TW_CONTEXT_SITE(UpdateSubresource);
 		TW_FOREIGN_IMMEDIATE(return, UpdateSubresource(a_resource, a_subresource, a_box, a_data, a_rowPitch, a_depthPitch), a_resource);
+		TW_FOREIGN_GUEST_WRITE(return, a_resource);
 		if (DropsUnbacked("UpdateSubresource", false, { a_resource }))
 			return;
 		if (twNative && twNative->updateSubresource)
@@ -1915,6 +1926,7 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		TW_CONTEXT_SITE(CopyResource);
 		TW_FOREIGN_IMMEDIATE(return, CopyResource(a_destination, a_source), a_destination, a_source);
+		TW_FOREIGN_GUEST_WRITE(return, a_destination);
 		if (DropsUnbacked("CopyResource", false, { a_destination, a_source }))
 			return;
 		if (twNative && twNative->copyResource)
@@ -1930,6 +1942,7 @@ namespace RenderGraph::Engine::Tripwire
 		TW_CONTEXT_SITE(CopySubresourceRegion);
 		TW_FOREIGN_IMMEDIATE(return, CopySubresourceRegion(a_destination, a_destinationSubresource, a_x, a_y, a_z, a_source, a_sourceSubresource, a_box),
 			a_destination, a_source);
+		TW_FOREIGN_GUEST_WRITE(return, a_destination);
 		if (DropsUnbacked("CopySubresourceRegion", false, { a_destination, a_source }))
 			return;
 		if (twNative && twNative->copySubresourceRegion)
@@ -1942,6 +1955,7 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		TW_CONTEXT_SITE(GenerateMips);
 		TW_FOREIGN_IMMEDIATE(return, GenerateMips(a_view), a_view);
+		TW_FOREIGN_GUEST_WRITE(return, a_view);
 		if (DropsUnbacked("GenerateMips", false, { a_view }))
 			return;
 		if (twNative && twNative->generateMips)
@@ -2537,6 +2551,7 @@ namespace RenderGraph::Engine::Tripwire
 
 #undef TW_CONTEXT_FORWARD
 #undef TW_FOREIGN_IMMEDIATE
+#undef TW_FOREIGN_GUEST_WRITE
 #undef TW_FOREIGN
 #undef TW_CONTEXT_SITE
 
