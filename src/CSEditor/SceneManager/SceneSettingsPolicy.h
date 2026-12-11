@@ -88,6 +88,9 @@ namespace SceneSettingsPolicy
 		{ "PostProcessing" },
 		{ "ScreenSpaceGI" },
 		{ "ScreenSpaceShadows" },
+		// Sky north only: the rest of Sky Sync (sun path, moon light, shadow fades) stays global.
+		{ "SkySync", "OverrideSkyNorth" },
+		{ "SkySync", "SkyNorthAngle" },
 		{ "SubsurfaceScattering" },
 	};
 

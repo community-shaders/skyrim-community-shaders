@@ -77,21 +77,21 @@ void SetupRenderTarget(RE::RENDER_TARGET target, D3D11_TEXTURE2D_DESC texDesc, D
 		data.texture = nullptr;
 	}
 
-	DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, nullptr, &data.texture));
+	DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, nullptr, REX::W32::AsReal(&data.texture)));
 
 	if (texDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE)
-		DX::ThrowIfFailed(device->CreateShaderResourceView(data.texture, &srvDesc, &data.SRV));
+		DX::ThrowIfFailed(device->CreateShaderResourceView(REX::W32::AsReal(data.texture), &srvDesc, REX::W32::AsReal(&data.SRV)));
 
 	if (texDesc.BindFlags & D3D11_BIND_RENDER_TARGET)
-		DX::ThrowIfFailed(device->CreateRenderTargetView(data.texture, &rtvDesc, &data.RTV));
+		DX::ThrowIfFailed(device->CreateRenderTargetView(REX::W32::AsReal(data.texture), &rtvDesc, REX::W32::AsReal(&data.RTV)));
 
 	if (texDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS)
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(data.texture, &uavDesc, &data.UAV));
+		DX::ThrowIfFailed(device->CreateUnorderedAccessView(REX::W32::AsReal(data.texture), &uavDesc, REX::W32::AsReal(&data.UAV)));
 
-	Util::SetResourceName(data.texture, "%s", name);
-	Util::SetResourceName(data.SRV, "%s SRV", name);
-	Util::SetResourceName(data.RTV, "%s RTV", name);
-	Util::SetResourceName(data.UAV, "%s UAV", name);
+	Util::SetResourceName(REX::W32::AsReal(data.texture), "%s", name);
+	Util::SetResourceName(REX::W32::AsReal(data.SRV), "%s SRV", name);
+	Util::SetResourceName(REX::W32::AsReal(data.RTV), "%s RTV", name);
+	Util::SetResourceName(REX::W32::AsReal(data.UAV), "%s UAV", name);
 }
 
 void Deferred::SetupResources()
@@ -106,10 +106,10 @@ void Deferred::SetupResources()
 		D3D11_RENDER_TARGET_VIEW_DESC rtvDesc = {};
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 
-		main.texture->GetDesc(&texDesc);
-		main.SRV->GetDesc(&srvDesc);
-		main.RTV->GetDesc(&rtvDesc);
-		main.UAV->GetDesc(&uavDesc);
+		REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
+		REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
+		REX::W32::AsReal(main.RTV)->GetDesc(&rtvDesc);
+		REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
 
 		// Available targets:
 		// MAIN ONLY ALPHA
@@ -348,7 +348,7 @@ void Deferred::DeferredPasses()
 	// composite would otherwise see the background where those objects stand. Water also
 	// samples this copy for edge fade and refraction.
 	auto finalDepthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
-	context->CopyResource(finalDepthCopy.texture, depth.texture);
+	context->CopyResource(REX::W32::AsReal(finalDepthCopy.texture), REX::W32::AsReal(depth.texture));
 	sceneDepthFinal = true;
 	auto reflectance = renderer->GetRuntimeData().renderTargets[REFLECTANCE];
 
@@ -362,7 +362,6 @@ void Deferred::DeferredPasses()
 	if (ssgi.loaded)
 		ssgi.DrawSSGI();
 	auto [ssgi_ao, ssgi_y, ssgi_cocg, ssgi_gi_spec] = ssgi.GetOutputTextures();
-	bool ssgi_hq_spec = ssgi.settings.EnableExperimentalSpecularGI;
 
 	auto dispatchCount = Util::GetScreenDispatchCount(true);
 
@@ -388,20 +387,20 @@ void Deferred::DeferredPasses()
 		const bool skylightingReady = skylighting.loaded && skylighting.texProbeArray;
 		ID3D11ShaderResourceView* skylightingProbes = skylightingReady ? skylighting.texProbeArray->srv.get() : nullptr;
 		ID3D11ShaderResourceView* srvs[]{
-			specular.SRV,                                                                         // t0  SpecularTexture
-			albedo.SRV,                                                                           // t1  AlbedoTexture
-			normalRoughness.SRV,                                                                  // t2  NormalRoughnessTexture
-			masks.SRV,                                                                            // t3  MasksTexture
+			REX::W32::AsReal(specular.SRV),                                                       // t0  SpecularTexture
+			REX::W32::AsReal(albedo.SRV),                                                         // t1  AlbedoTexture
+			REX::W32::AsReal(normalRoughness.SRV),                                                // t2  NormalRoughnessTexture
+			REX::W32::AsReal(masks.SRV),                                                          // t3  MasksTexture
 			dynamicCubemaps.loaded ? Util::GetCurrentSceneDepthSRV(false) : nullptr,              // t4  DepthTexture (24/32-bit; HLSL type baked at compile via TERRAIN_BLENDING)
-			dynamicCubemaps.loaded ? reflectance.SRV : nullptr,                                   // t5  ReflectanceTexture
+			dynamicCubemaps.loaded ? REX::W32::AsReal(reflectance.SRV) : nullptr,                 // t5  ReflectanceTexture
 			dynamicCubemaps.loaded ? dynamicCubemaps.envTexture->srv.get() : nullptr,             // t6  EnvTexture
 			dynamicCubemaps.loaded ? dynamicCubemaps.envReflectionsTexture->srv.get() : nullptr,  // t7  EnvReflectionsTexture
 			dynamicCubemaps.loaded ? skylightingProbes : nullptr,                                 // t8  SkylightingProbeArray
-			masks2.SRV,                                                                           // t9  Masks2Texture (vertexAO in .x)
+			REX::W32::AsReal(masks2.SRV),                                                         // t9  Masks2Texture (vertexAO in .x)
 			ssgi_ao,                                                                              // t10 SsgiAoTexture
-			ssgi_hq_spec ? nullptr : ssgi_y,                                                      // t11 SsgiYTexture
-			ssgi_hq_spec ? nullptr : ssgi_cocg,                                                   // t12 SsgiCoCgTexture
-			ssgi_hq_spec ? ssgi_gi_spec : nullptr,                                                // t13 SsgiSpecularTexture
+			ssgi_y,                                                                               // t11 SsgiYTexture
+			ssgi_cocg,                                                                            // t12 SsgiCoCgTexture
+			ssgi_gi_spec,                                                                         // t13 SsgiSpecularTexture
 			ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,                                  // t14 EnvIBLTexture
 			ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,                                  // t15 SkyIBLTexture
 			physSky.loaded ? physSky.texApLut->srv.get() : nullptr,
@@ -425,7 +424,7 @@ void Deferred::DeferredPasses()
 		context->CSSetShaderResources(SKYLIGHTING_COVERAGE_SLOT, ARRAYSIZE(skylightingCoverageSrvs), skylightingCoverageSrvs);
 		globals::features::viewAtmosphere.Bind(true);
 
-		ID3D11UnorderedAccessView* uavs[3]{ main.UAV, normals.UAV, motionVectors.UAV };
+		ID3D11UnorderedAccessView* uavs[3]{ REX::W32::AsReal(main.UAV), REX::W32::AsReal(normals.UAV), REX::W32::AsReal(motionVectors.UAV) };
 		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
 
 		auto shader = interior ? GetComputeMainCompositeInterior() : GetComputeMainComposite();
@@ -715,6 +714,15 @@ void Deferred::Hooks::InstallPostWaterHook()
 
 ID3D11ComputeShader* Deferred::GetComputeMainComposite()
 {
+	const bool ssgiSpecular = globals::features::screenSpaceGI.settings.EnableExperimentalSpecularGI;
+	if (ssgiSpecular != mainCompositeSsgiSpecular) {
+		mainCompositeSsgiSpecular = ssgiSpecular;
+		if (mainCompositeCS) {
+			mainCompositeCS->Release();
+			mainCompositeCS = nullptr;
+		}
+	}
+
 	if (!mainCompositeCS) {
 		logger::debug("Compiling DeferredCompositeCS");
 
@@ -726,8 +734,11 @@ ID3D11ComputeShader* Deferred::GetComputeMainComposite()
 		if (globals::features::skylighting.loaded)
 			defines.push_back({ "SKYLIGHTING", nullptr });
 
-		if (globals::features::screenSpaceGI.loaded)
+		if (globals::features::screenSpaceGI.loaded) {
 			defines.push_back({ "SSGI", nullptr });
+			if (ssgiSpecular)
+				defines.push_back({ "SSGI_SPECULAR", nullptr });
+		}
 
 		if (globals::features::ibl.loaded)
 			defines.push_back({ "IBL", nullptr });
@@ -747,6 +758,15 @@ ID3D11ComputeShader* Deferred::GetComputeMainComposite()
 
 ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 {
+	const bool ssgiSpecular = globals::features::screenSpaceGI.settings.EnableExperimentalSpecularGI;
+	if (ssgiSpecular != mainCompositeInteriorSsgiSpecular) {
+		mainCompositeInteriorSsgiSpecular = ssgiSpecular;
+		if (mainCompositeInteriorCS) {
+			mainCompositeInteriorCS->Release();
+			mainCompositeInteriorCS = nullptr;
+		}
+	}
+
 	if (!mainCompositeInteriorCS) {
 		logger::debug("Compiling DeferredCompositeCS INTERIOR");
 
@@ -756,8 +776,11 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 		if (globals::features::dynamicCubemaps.loaded)
 			defines.push_back({ "DYNAMIC_CUBEMAPS", nullptr });
 
-		if (globals::features::screenSpaceGI.loaded)
+		if (globals::features::screenSpaceGI.loaded) {
 			defines.push_back({ "SSGI", nullptr });
+			if (ssgiSpecular)
+				defines.push_back({ "SSGI_SPECULAR", nullptr });
+		}
 
 		if (globals::features::ibl.loaded)
 			defines.push_back({ "IBL", nullptr });
@@ -774,7 +797,9 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 
 void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {
+	Feature::ApplyPreShadowMapsHooks();
 	func();
+	Feature::ApplyPostShadowMapsHooks();
 	globals::deferred->EarlyPrepasses();
 };
 
@@ -825,7 +850,7 @@ void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumula
 		auto depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 		auto depthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 
-		context->CopyResource(depthCopy.texture, depth.texture);
+		context->CopyResource(REX::W32::AsReal(depthCopy.texture), REX::W32::AsReal(depth.texture));
 	}
 
 	// After this point, water starts rendering

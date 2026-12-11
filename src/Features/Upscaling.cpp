@@ -582,15 +582,19 @@ struct FaceGen_CopyRenderTarget
 {
 	static RE::NiTexture::RendererData* thunk(RE::BSGraphics::Renderer* a_renderer, RE::RENDER_TARGET a_target, D3D11_USAGE a_usage)
 	{
-		auto source = a_renderer->GetRuntimeData().renderTargets[a_target].texture;
+		auto source = REX::W32::AsReal(a_renderer->GetRuntimeData().renderTargets[a_target].texture);
 		if (!source) {
 			logger::error("[Upscaling] FaceGen texture copy skipped: missing source render target");
 			return nullptr;
 		}
 
-		// CommonLib's GetSingleton() wrongly dereferences this global: the manager is stored inline, not behind a pointer
+		// The render target manager is stored inline at this relocation.
 		static REL::Relocation<RE::BSGraphics::RenderTargetManager*> renderTargetManager{ REL::RelocationID(524970, 411451) };
+#if defined(SKYRIM_CROSS_VR) || defined(ENABLE_SKYRIM_AE)
+		const auto& properties = renderTargetManager->GetRenderTargetProperties(a_target);
+#else
 		const auto& properties = renderTargetManager->renderTargetData[a_target];
+#endif
 		using CreateTexture = RE::NiTexture::RendererData*(RE::BSGraphics::Renderer*, uint32_t, uint32_t, const void*, D3D11_USAGE, DXGI_FORMAT, bool);
 		static REL::Relocation<CreateTexture> createTexture{ REL::RelocationID(75511, 77303) };
 		auto texture = createTexture(a_renderer, properties.width, properties.height, nullptr, a_usage, DXGI_FORMAT_R8G8B8A8_UNORM, false);
@@ -609,7 +613,7 @@ struct FaceGen_CopyRenderTarget
 			return nullptr;
 		}
 
-		globals::d3d::context->CopyResource(texture->texture, source);
+		globals::d3d::context->CopyResource(REX::W32::AsReal(texture->texture), source);
 		return texture;
 	}
 	static inline REL::Relocation<decltype(thunk)> func;
@@ -667,9 +671,9 @@ void Upscaling::CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod)
 	D3D11_TEXTURE2D_DESC texDesc{};
 	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
-	main.texture->GetDesc(&texDesc);
-	main.SRV->GetDesc(&srvDesc);
-	main.UAV->GetDesc(&uavDesc);
+	REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
+	REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
+	REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
 
 	texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
@@ -697,7 +701,7 @@ void Upscaling::CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod)
 			auto& motionVector = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
 
 			D3D11_TEXTURE2D_DESC motionTexDesc{};
-			motionVector.texture->GetDesc(&motionTexDesc);
+			REX::W32::AsReal(motionVector.texture)->GetDesc(&motionTexDesc);
 
 			texDesc.Format = motionTexDesc.Format;
 			srvDesc.Format = texDesc.Format;
@@ -710,8 +714,8 @@ void Upscaling::CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod)
 
 		// RCAS sharpener texture - matches kMAIN format for HDR sharpening
 		if (!sharpenerTexture) {
-			main.texture->GetDesc(&texDesc);
-			main.SRV->GetDesc(&srvDesc);
+			REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
+			REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
 
 			texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
@@ -1023,9 +1027,9 @@ void Upscaling::SetupResources()
 	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 
-	main.texture->GetDesc(&texDesc);
-	main.SRV->GetDesc(&srvDesc);
-	main.UAV->GetDesc(&uavDesc);
+	REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
+	REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
+	REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
 
 	texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
@@ -1110,7 +1114,7 @@ bool Upscaling::CopySharedD3D12Resources()
 	auto context = globals::d3d::context;
 
 	auto& motionVector = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
-	context->CopyResource(dx12SwapChain.motionVectorBufferShared12->resource11, motionVector.texture);
+	context->CopyResource(dx12SwapChain.motionVectorBufferShared12->resource11, REX::W32::AsReal(motionVector.texture));
 
 	auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 
@@ -1141,7 +1145,7 @@ bool Upscaling::CopySharedD3D12Resources()
 		context->OMSetBlendState(upscaleBlendState.get(), nullptr, 0xffffffff);
 
 		// Set up pixel shader resources
-		ID3D11ShaderResourceView* views[1] = { depth.depthSRV };
+		ID3D11ShaderResourceView* views[1] = { REX::W32::AsReal(depth.depthSRV) };
 		context->PSSetShaderResources(0, ARRAYSIZE(views), views);
 
 		// Set render target view for pixel shader output
@@ -1462,7 +1466,7 @@ void Upscaling::Upscale()
 		uint32_t renderWidth = (uint32_t)renderSize.x;
 		uint32_t renderHeight = (uint32_t)renderSize.y;
 
-		ID3D11ShaderResourceView* views[4] = { temporalAAMask.SRV, normals.SRV, motionVector.SRV, depth.depthSRV };
+		ID3D11ShaderResourceView* views[4] = { REX::W32::AsReal(temporalAAMask.SRV), REX::W32::AsReal(normals.SRV), REX::W32::AsReal(motionVector.SRV), REX::W32::AsReal(depth.depthSRV) };
 		context->CSSetShaderResources(0, ARRAYSIZE(views), views);
 		context->CSSetShader(GetEncodeTexturesCS(), nullptr, 0);
 
@@ -1505,9 +1509,9 @@ void Upscaling::Upscale()
 		TracyD3D11Zone(globals::state->tracyCtx, "Upscaling Dispatch");
 
 		if (upscaleMethod == UpscaleMethod::kDLSS) {
-			streamline.Upscale(main.texture, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), motionVectorCopyTexture->resource.get());
+			streamline.Upscale(REX::W32::AsReal(main.texture), reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), motionVectorCopyTexture->resource.get());
 		} else if (upscaleMethod == UpscaleMethod::kFSR) {
-			fidelityFX.Upscale(main.texture, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), motionVector.texture, settings.sharpnessFSR);
+			fidelityFX.Upscale(REX::W32::AsReal(main.texture), reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), REX::W32::AsReal(motionVector.texture), settings.sharpnessFSR);
 		}
 
 		state->EndPerfEvent();
@@ -1644,18 +1648,18 @@ void Upscaling::UpscaleDepth()
 
 		// Sometimes this is not already copied e.g. map menu.
 		// Skip alias copies to reduce unnecessary copy churn.
-		copyIfNonAliased(depthCopy.texture, depth.texture);
+		copyIfNonAliased(REX::W32::AsReal(depthCopy.texture), REX::W32::AsReal(depth.texture));
 
 		// Set depth stencil state to write 0x00
 		context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
 
-		copyIfNonAliased(refractionNormals.textureCopy, refractionNormals.texture);
+		copyIfNonAliased(REX::W32::AsReal(refractionNormals.textureCopy), REX::W32::AsReal(refractionNormals.texture));
 
-		ID3D11ShaderResourceView* srvs[] = { refractionNormals.SRVCopy, depthCopy.depthSRV, depthCopy.stencilSRV };
+		ID3D11ShaderResourceView* srvs[] = { REX::W32::AsReal(refractionNormals.SRVCopy), REX::W32::AsReal(depthCopy.depthSRV), REX::W32::AsReal(depthCopy.stencilSRV) };
 		context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 
-		ID3D11RenderTargetView* rtvs[] = { refractionNormals.RTV, saoCameraZ.RTV };
-		context->OMSetRenderTargets(2, rtvs, depth.views[0]);
+		ID3D11RenderTargetView* rtvs[] = { REX::W32::AsReal(refractionNormals.RTV), REX::W32::AsReal(saoCameraZ.RTV) };
+		context->OMSetRenderTargets(2, rtvs, REX::W32::AsReal(depth.views[0]));
 
 		context->PSSetShader(depthUpscalePS, nullptr, 0);
 		globals::profiler->BeginPass("Upscaling::DepthUpscale");
@@ -1670,15 +1674,15 @@ void Upscaling::UpscaleDepth()
 		viewport.Height = screenSize.y * 0.5f;
 		context->RSSetViewports(1, &viewport);
 
-		copyIfNonAliased(underwaterMask.textureCopy, underwaterMask.texture);
+		copyIfNonAliased(REX::W32::AsReal(underwaterMask.textureCopy), REX::W32::AsReal(underwaterMask.texture));
 
 		context->OMSetDepthStencilState(nullptr, 0x00);
 
 		// t0: vanilla mask copy, t1: original depth.
-		ID3D11ShaderResourceView* srvs[] = { underwaterMask.SRVCopy, depthCopy.depthSRV };
+		ID3D11ShaderResourceView* srvs[] = { REX::W32::AsReal(underwaterMask.SRVCopy), REX::W32::AsReal(depthCopy.depthSRV) };
 		context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 
-		ID3D11RenderTargetView* rtvs[] = { underwaterMask.RTV };
+		ID3D11RenderTargetView* rtvs[] = { REX::W32::AsReal(underwaterMask.RTV) };
 		context->OMSetRenderTargets(ARRAYSIZE(rtvs), rtvs, nullptr);
 
 		context->PSSetShader(underwaterMaskPS, nullptr, 0);
@@ -1718,11 +1722,11 @@ void Upscaling::ApplySharpening()
 		currentSharpness = exp2(-currentSharpness);
 
 		// DLSS has already written to sharpenerTexture; sharpen directly into kMAIN.UAV.
-		if (!rcas.ApplySharpen(sharpenerTexture->srv.get(), main.UAV, currentSharpness))
-			context->CopyResource(main.texture, sharpenerTexture->resource.get());
+		if (!rcas.ApplySharpen(sharpenerTexture->srv.get(), REX::W32::AsReal(main.UAV), currentSharpness))
+			context->CopyResource(REX::W32::AsReal(main.texture), sharpenerTexture->resource.get());
 	} else {
 		// Sharpening is disabled: resolve the DLSS output without altering it.
-		context->CopyResource(main.texture, sharpenerTexture->resource.get());
+		context->CopyResource(REX::W32::AsReal(main.texture), sharpenerTexture->resource.get());
 	}
 
 	globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);

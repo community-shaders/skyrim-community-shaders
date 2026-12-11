@@ -87,7 +87,7 @@ float3 VanillaSpecular(DirectContext context, float shininess, bool specular, fl
 	lightColorMultiplier *= 0.7 * LightDisk::DiffuseCosine(L.z, context.lightDisk);
 #endif
 
-#if defined(SPARKLE) && !defined(SNOW)
+#if defined(SPARKLE)
 	float3 sparkleUvScale = exp2(float3(1.3, 1.6, 1.9) * log2(abs(SparkleParams.x)).xxx);
 
 	float sparkleColor1 = TexProjDetail.SampleGrad(SampProjDetailSampler, uv * sparkleUvScale.xx, uv_ddx * sparkleUvScale.x, uv_ddy * sparkleUvScale.x).z;

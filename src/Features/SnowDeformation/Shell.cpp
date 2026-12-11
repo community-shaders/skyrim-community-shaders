@@ -592,7 +592,7 @@ void SnowDeformation::DrawShellEarlyPrepass()
 		!shellFillDepthState || !LandscapeShadeReady())
 		return;
 	D3D11_TEXTURE2D_DESC mainDesc{};
-	mainDepth.texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(mainDepth.texture)->GetDesc(&mainDesc);
 	if (!shellRasterDepth || shellRasterDepth->desc.Width != mainDesc.Width || shellRasterDepth->desc.Height != mainDesc.Height || !shellTestDepthDSV ||
 		!EnsureDeferredResources() || !EnsureEarlyPrepassResources() || !shellTerrainTexture || !shellTerrainTexture->srv ||
 		!heightBottomFiltered)
@@ -770,13 +770,13 @@ void SnowDeformation::DrawShellEarlyPrepass()
 	ID3D11ShaderResourceView* bareSRV = shellTerrainBare ? shellTerrainBare->srv.get() : nullptr;
 	context->PSSetShaderResources(kTerrainBareSlot, 1, &bareSRV);
 	context->PSSetSamplers(0, 1, &snowSampler);
-	ID3D11ShaderResourceView* tbMaskSRV = tb.terrainDepth.depthSRV;
+	ID3D11ShaderResourceView* tbMaskSRV = REX::W32::AsReal(tb.terrainDepth.depthSRV);
 	context->PSSetShaderResources(kTBMaskSlot, 1, &tbMaskSRV);
 	DrawLandscapeSnowPrepass(context, cb, cbs[0]);
 	tbMaskSRV = nullptr;
 	context->PSSetShaderResources(kTBMaskSlot, 1, &tbMaskSRV);
 
-	context->OMSetRenderTargets(0, nullptr, mainDepth.views[0]);
+	context->OMSetRenderTargets(0, nullptr, REX::W32::AsReal(mainDepth.views[0]));
 	context->RSSetViewports(1, &fillViewport);
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	context->VSSetShader(fillVS, nullptr, 0);
@@ -1121,9 +1121,9 @@ void SnowDeformation::DrawShell()
 			context->OMSetRenderTargets(0, nullptr, nullptr);
 			globals::profiler->BeginPass("SnowDeformation::Ground - Depth & Mask Copies");
 			D3D11_TEXTURE2D_DESC masksDesc{};
-			masksRT.texture->GetDesc(&masksDesc);
+			REX::W32::AsReal(masksRT.texture)->GetDesc(&masksDesc);
 			const D3D11_BOX masksBox = ScreenRectBox(prevViewportCount ? &prevViewports[0] : nullptr, masksDesc.Width, masksDesc.Height, 1);
-			CopySRVResource(masksRT.SRV, "SnowDeformation::LandMasksCopy", landMasksCopyTex, landMasksCopySRV, &masksBox);
+			CopySRVResource(REX::W32::AsReal(masksRT.SRV), "SnowDeformation::LandMasksCopy", landMasksCopyTex, landMasksCopySRV, &masksBox);
 			globals::profiler->EndPass();
 		} else {
 			globals::profiler->MarkPassSkipped("SnowDeformation::Ground - Depth & Mask Copies");
@@ -1136,20 +1136,20 @@ void SnowDeformation::DrawShell()
 	auto* fillPS = fillVS ? GetShellFillPS() : nullptr;
 	auto* psPrepass = (fillPS && !early) ? GetShellPSPrepassAttr(keepHidden) : nullptr;
 	const bool ground = fillPS && (early || (psPrepass && LandscapeShadeReady())) && GetShellPSDeferred() &&
-	                    EnsurePrepassResources(mainDepth.depthSRV) && EnsureDeferredResources();
+	                    EnsurePrepassResources(REX::W32::AsReal(mainDepth.depthSRV)) && EnsureDeferredResources();
 
 	auto& rtData = renderer->GetRuntimeData();
 	ID3D11RenderTargetView* rtvs[8] = {
-		rtData.renderTargets[RE::RENDER_TARGETS::kMAIN].RTV,
-		rtData.renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].RTV,
-		rtData.renderTargets[NORMALROUGHNESS].RTV,
-		rtData.renderTargets[ALBEDO].RTV,
-		rtData.renderTargets[SPECULAR].RTV,
-		rtData.renderTargets[REFLECTANCE].RTV,
-		rtData.renderTargets[MASKS].RTV,
-		rtData.renderTargets[MASKS2].RTV
+		REX::W32::AsReal(rtData.renderTargets[RE::RENDER_TARGETS::kMAIN].RTV),
+		REX::W32::AsReal(rtData.renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].RTV),
+		REX::W32::AsReal(rtData.renderTargets[NORMALROUGHNESS].RTV),
+		REX::W32::AsReal(rtData.renderTargets[ALBEDO].RTV),
+		REX::W32::AsReal(rtData.renderTargets[SPECULAR].RTV),
+		REX::W32::AsReal(rtData.renderTargets[REFLECTANCE].RTV),
+		REX::W32::AsReal(rtData.renderTargets[MASKS].RTV),
+		REX::W32::AsReal(rtData.renderTargets[MASKS2].RTV)
 	};
-	auto dsv = mainDepth.views[0];
+	auto dsv = REX::W32::AsReal(mainDepth.views[0]);
 	context->OMSetRenderTargets(8, rtvs, dsv);
 
 	context->IASetInputLayout(nullptr);
@@ -1289,7 +1289,7 @@ void SnowDeformation::DrawShell()
 			context->OMSetRenderTargets(4, prepassRTVs, dsv);
 			context->PSSetShader(psPrepass, nullptr, 0);
 			const auto& terrainBlend = globals::features::terrainBlending;
-			ID3D11ShaderResourceView* tbMaskSRV = (terrainBlend.loaded && terrainBlend.settings.Enabled) ? terrainBlend.terrainDepth.depthSRV : nullptr;
+			ID3D11ShaderResourceView* tbMaskSRV = (terrainBlend.loaded && terrainBlend.settings.Enabled) ? REX::W32::AsReal(terrainBlend.terrainDepth.depthSRV) : nullptr;
 			context->PSSetShaderResources(kTBMaskSlot, 1, &tbMaskSRV);
 			DrawLandscapeSnowPrepass(context, cbData, cbs[0]);
 			tbMaskSRV = nullptr;
@@ -1421,7 +1421,7 @@ void SnowDeformation::DrawShell()
 		globals::profiler->MarkPassSkipped("SnowDeformation::Ground - Depth & Mask Copies");
 	if (syncable && tb.loaded && tb.settings.Enabled && tb.blendedDepthTexture && tb.blendedDepthTexture16) {
 		if (auto cs = GetSnowCS(kDepthSyncCS); cs && DepthSyncRectBuffer()) {
-			auto mainDepthSRV = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV;
+			auto mainDepthSRV = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
 			ID3D11UnorderedAccessView* syncUAVs[2] = { tb.blendedDepthTexture->uav.get(), tb.blendedDepthTexture16->uav.get() };
 			ID3D11ShaderResourceView* syncSRVs[3] = { mainDepthSRV,
 				shellGroundMarksSRV,

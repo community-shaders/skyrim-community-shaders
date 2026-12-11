@@ -73,14 +73,14 @@ void ENBDepthOfField::Execute()
 	historyValid = true;
 
 	SetShaderResourceVariable("TextureFocus", textureFocusWrite.srv.get());
-	SetShaderResourceVariable("TextureOriginal", textureMain.SRV);
+	SetShaderResourceVariable("TextureOriginal", REX::W32::AsReal(textureMain.SRV));
 
 	const auto technique = selectedTechniqueIndex < uiTechniques.size() ? GetSelectedTechnique() : fallbackTechnique;
-	auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(technique, textureMain.SRV, *textureHDRTemp, *textureHDRTemp2);
+	auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(technique, REX::W32::AsReal(textureMain.SRV), *textureHDRTemp, *textureHDRTemp2);
 
 	if (executed && (inOutput || inTemp)) {
 		auto* result = inOutput ? textureHDRTemp : textureHDRTemp2;
-		EffectManager::GetSingleton().CopyToTarget(result->texture.get(), result->srv.get(), textureMain.texture, textureMain.RTV);
+		EffectManager::GetSingleton().CopyToTarget(result->texture.get(), result->srv.get(), REX::W32::AsReal(textureMain.texture), REX::W32::AsReal(textureMain.RTV));
 	}
 }
 

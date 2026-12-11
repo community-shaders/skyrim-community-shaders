@@ -26,6 +26,7 @@
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <imgui_stdlib.h>
 #include <string>
 #include <vector>
 
@@ -125,6 +126,60 @@ namespace
 		applyConfirmation.confirmLabel = T("menu.presets.apply", "Apply Preset");
 		applyConfirmation.cancelLabel = T("ui.cancel", "Cancel");
 		applyConfirmation.Request();
+	}
+
+	constexpr float kDuplicateModalWidthEm = 24.0f;
+	constexpr const char* kDuplicatePopupId = "###DuplicatePack";
+	Util::DeferredModal duplicateModal;
+	std::string duplicateSourceId;
+	std::string duplicateName;
+	/// set on success, picked up by Render to select the copy
+	std::string duplicatedPackId;
+	bool duplicateFailed = false;
+
+	void RequestDuplicatePack(const UnifiedPresetCatalog::PackInfo& pack)
+	{
+		duplicateSourceId = pack.id;
+		duplicateName = I18n::GetSingleton()->Format("menu.presets.duplicate_default_name", { { "name", pack.name } }, "{name} Copy");
+		duplicateFailed = false;
+		duplicateModal.Request();
+	}
+
+	void DrawDuplicateContents()
+	{
+		const auto& palette = globals::menu->GetTheme().StatusPalette;
+		if (ImGui::IsWindowAppearing())
+			ImGui::SetKeyboardFocusHere();
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		const bool entered = ImGui::InputText("##DuplicateName", &duplicateName, ImGuiInputTextFlags_EnterReturnsTrue);
+		if ((ImGui::IsItemActive() || ImGui::IsItemDeactivated()) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			globals::menu->ConsumeEscape();
+
+		const auto newId = Util::FileHelpers::SanitizeFileName(duplicateName);
+		const bool hidden = Util::PathHelpers::IsHiddenLibraryEntry(std::string_view(newId));
+		const bool taken = !newId.empty() && !Util::PathHelpers::GetUnifiedPackPaths(newId).empty();
+		if (taken)
+			ImGui::TextColored(palette.Error, "%s", T("menu.presets.duplicate_taken", "A preset with this name already exists."));
+		else if (hidden)
+			ImGui::TextColored(palette.Error, "%s", T("menu.presets.duplicate_hidden", "Names starting with '_' or '.' are hidden from the Presets browser."));
+		else if (duplicateFailed)
+			ImGui::TextColored(palette.Error, "%s", T("menu.presets.duplicate_failed", "The preset could not be copied. See the log."));
+
+		const bool canDuplicate = !newId.empty() && !hidden && !taken;
+		ImGui::BeginDisabled(!canDuplicate);
+		const bool clicked = Util::Button(T("menu.presets.duplicate_confirm", "Duplicate"));
+		ImGui::EndDisabled();
+		if (canDuplicate && (clicked || entered)) {
+			const auto newPackId = UnifiedPresetCatalog::GetSingleton().DuplicatePack(duplicateSourceId, duplicateName);
+			duplicateFailed = newPackId.empty();
+			if (!duplicateFailed) {
+				duplicatedPackId = newPackId;
+				ImGui::CloseCurrentPopup();
+			}
+		}
+		ImGui::SameLine();
+		if (Util::Button(T("ui.cancel", "Cancel")))
+			ImGui::CloseCurrentPopup();
 	}
 
 	/** @brief How an image of another aspect ratio fills its box without stretching. */
@@ -306,7 +361,7 @@ namespace
 		return Util::IconButton(id, Icons::TI(MenuIcons::kFolder), tooltip);
 	}
 
-	/** @brief Apply, open-folder, remove-baseline and disable buttons, then a line saying how the pack is active. */
+	/** @brief Apply, open-folder, duplicate, remove-baseline and disable buttons, then a line saying how the pack is active. */
 	void DrawPackActions(UnifiedPresetCatalog& catalog, const UnifiedPresetCatalog::PackInfo& pack)
 	{
 		const auto& theme = globals::menu->GetTheme();
@@ -318,6 +373,11 @@ namespace
 			RequestApplyPack(pack);
 		if (FolderButton("##OpenPack", T("menu.presets.open_pack", "Open Preset Folder")))
 			catalog.OpenPackFolder(pack.id);
+		if (pack.source == UnifiedPresetCatalog::SourceKind::UnifiedPack && pack.valid) {
+			BrowserUI::SameLineIfFits(Util::IconButtonSize());
+			if (Util::IconButton("##DuplicatePack", Icons::TI(ICON_TI_COPY), T("menu.presets.duplicate", "Duplicate Preset")))
+				RequestDuplicatePack(pack);
+		}
 
 		if (baselineEnabled) {
 			const char* removeLabel = T("menu.presets.remove_baseline", "Remove Baseline");
@@ -1062,6 +1122,13 @@ void PresetsPageRenderer::Render()
 {
 	auto& catalog = UnifiedPresetCatalog::GetSingleton();
 	EnsureDiscovered();
+	if (!duplicatedPackId.empty()) {
+		catalog.Discover();
+		searchBuffer.clear();
+		typeFilter.reset();
+		g_showThemes = false;
+		selectedPackId = std::exchange(duplicatedPackId, {});
+	}
 
 	ImGui::BeginChild("PresetsPage", ImVec2(0, 0), false);
 
@@ -1089,5 +1156,20 @@ void PresetsPageRenderer::Render()
 	if (applyConfirmation.Draw()) {
 		if (const auto* pack = catalog.FindPack(pendingApplyPackId))
 			ApplyPack(*pack);
+	}
+
+	DrawDuplicateModal();
+}
+
+void PresetsPageRenderer::RequestDuplicate(const UnifiedPresetCatalog::PackInfo& pack)
+{
+	RequestDuplicatePack(pack);
+}
+
+void PresetsPageRenderer::DrawDuplicateModal()
+{
+	if (duplicateModal.IsActive()) {
+		const auto title = std::format("{}{}", T("menu.presets.duplicate", "Duplicate Preset"), kDuplicatePopupId);
+		duplicateModal.Draw(title.c_str(), ImGui::GetFontSize() * kDuplicateModalWidthEm, DrawDuplicateContents);
 	}
 }

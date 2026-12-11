@@ -536,7 +536,7 @@ LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::N
 
 	if (runtimeData->flags.none(LightFlags::Initialised)) {
 		const auto userData = niLight->GetUserData();
-		logger::debug("[LLF] FormID: 0x{:08X} | Light*: {:p} | Name: {} - light uninitialised", userData ? userData->formID : 0, static_cast<void*>(niLight), niLight->name);
+		logger::debug("[LLF] FormID: 0x{:08X} | Light*: {:p} | Name: {} - light uninitialised", userData ? userData->formID : 0, static_cast<void*>(niLight), niLight->name.c_str());
 		runtimeData->flags.set(LightFlags::Initialised);
 	}
 
@@ -676,7 +676,9 @@ void LightLimitFix::UpdateLights()
 				if (IsValidLight(bsLight)) {
 					auto light = ProcessLight(bsLight, niLight);
 
-					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow);
+					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater);
+					if (!bsLight->affectWater)
+						light.lightFlags.set(LightFlags::NoWater);
 					// A shadow light's lodDimmer is zeroed past the shadow distance, which would drop demoted lights; use the light LOD fade instead.
 					if (bsLight->IsShadowLight() && IsLocalShadowCacheActive()) {
 						const float radius = niLight->GetLightRuntimeData().radius.x;
@@ -1196,6 +1198,9 @@ void LightLimitFix::AddParticleLightsToBuffer(eastl::vector<LightData>& a_lights
 template <int N>
 void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
 {
+	// These hooks carry Feature::ShouldSkipRenderPass; on AE, alpha-group passes reach it only when RenderPass4 is installed
+	if (Feature::ShouldSkipRenderPassForFeatures(a_pass))
+		return;
 	if (globals::features::lightLimitFix.CheckParticleLights(a_pass, a_technique))
 		func(a_pass, a_technique, a_alphaTest, a_renderFlags);
 }
@@ -1782,7 +1787,7 @@ void LightLimitFix::CopyLocalShadowMaps()
 	if (!depthStencil.texture || !depthStencil.depthSRV)
 		return;
 
-	EnsureLocalShadowResources(depthStencil.texture);
+	EnsureLocalShadowResources(REX::W32::AsReal(depthStencil.texture));
 	if (!localShadowCache || !localShadowBuffer || (!localShadowDirectCopy && (!localShadowCopyCS || !localShadowCopyCB)))
 		return;
 
@@ -1862,10 +1867,10 @@ void LightLimitFix::CopyLocalShadowMaps()
 		globals::profiler->BeginPass("LightLimitFix::LocalShadowCopy");
 		if (localShadowDirectCopy) {
 			context->CopySubresourceRegion(localShadowCache->resource.get(), D3D11CalcSubresource(0, static_cast<UINT>(caster->slice), 1), 0, 0, 0,
-				depthStencil.texture, D3D11CalcSubresource(0, engineSlice, localShadowEngineMipLevels), nullptr);
+				REX::W32::AsReal(depthStencil.texture), D3D11CalcSubresource(0, engineSlice, localShadowEngineMipLevels), nullptr);
 		} else {
 			if (!computeBound) {
-				ID3D11ShaderResourceView* srv = depthStencil.depthSRV;
+				ID3D11ShaderResourceView* srv = REX::W32::AsReal(depthStencil.depthSRV);
 				ID3D11UnorderedAccessView* uav = localShadowCache->uav.get();
 				ID3D11Buffer* buffer = localShadowCopyCB->CB();
 				context->CSSetShaderResources(0, 1, &srv);
@@ -2038,7 +2043,7 @@ void LightLimitFix::Hooks::Install()
 		if (const auto persistentPassCall = FindPersistentPassListDrawCall(); persistentPassCall && SKSE::GetTrampoline().free_size() >= 14)
 			stl::write_thunk_call<RenderPass4>(persistentPassCall);
 		else
-			logger::warn("[LLF] Persistent pass list hook not installed; particle lights inside alpha groups will not be detected");
+			logger::warn("[LLF] Persistent pass list hook not installed; particle lights inside alpha groups will not be detected, and features cannot skip those passes");
 	}
 	stl::detour_thunk<BSGeometry_Destroy>(REL::RelocationID(69535, 70936));
 

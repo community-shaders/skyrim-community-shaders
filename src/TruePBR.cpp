@@ -721,7 +721,7 @@ struct ExtendedRendererState
 
 	void SetPSTexture(size_t textureIndex, RE::BSGraphics::Texture* newTexture)
 	{
-		ID3D11ShaderResourceView* resourceView = newTexture ? newTexture->resourceView : nullptr;
+		auto* resourceView = newTexture ? REX::W32::AsReal(newTexture->resourceView) : nullptr;
 		//if (PSTexture[textureIndex] != resourceView)
 		{
 			PSTexture[textureIndex] = resourceView;
@@ -846,7 +846,23 @@ struct BSLightingShaderProperty_LoadBinary
 
 static bool IsPBRShaderProperty(const RE::BSShaderProperty* property)
 {
-	return property->material != nullptr && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting) && (property->material->GetFeature() == RE::BSShaderMaterial::Feature::kDefault || property->material->GetFeature() == RE::BSShaderMaterial::Feature::kMultiTexLandLODBlend);
+	// A plugin can swap a PBR property's material for a vanilla one with the same feature and leave the flag set.
+	const auto* material = property->material;
+	return property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting) &&
+	       (IsMaterialOfType<BSLightingShaderMaterialPBR>(material) || IsMaterialOfType<BSLightingShaderMaterialPBRLandscape>(material));
+}
+
+/** @brief False when BSLightingShader_SetupMaterial would cast the material to the other PBR class; vanilla picks the technique from property flags. */
+static bool PBRMaterialMatchesTechnique(SIE::ShaderCache::LightingShaderTechniques technique, bool landscapeMaterial)
+{
+	using enum SIE::ShaderCache::LightingShaderTechniques;
+	if (technique == MTLand || technique == MTLandLODBlend) {
+		return landscapeMaterial;
+	}
+	if (technique == None || technique == TreeAnim) {
+		return !landscapeMaterial;
+	}
+	return true;
 }
 
 /** @brief Returns the values of a NiFloatsExtraData block, or an empty span when it is absent or malformed. */
@@ -928,6 +944,7 @@ struct BSLightingShaderProperty_GetRenderPasses
 		const auto issEnabledAndInteriorWithSun = globals::features::interiorSun.loaded && globals::features::interiorSun.isInteriorWithSun;
 
 		const bool isPbr = IsPBRShaderProperty(property);
+		const bool isPbrLandscape = isPbr && IsMaterialOfType<BSLightingShaderMaterialPBRLandscape>(property->material);
 
 		auto currentPass = renderPasses->head;
 		while (currentPass != nullptr) {
@@ -936,10 +953,10 @@ struct BSLightingShaderProperty_GetRenderPasses
 				auto lightingFlags = lightingTechnique & ~(~0u << 24);
 				auto lightingType = SIE::ShaderCache::GetLightingPassTechnique(currentPass->passEnum);
 				lightingFlags &= ~(static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr) | static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Deferred));
-				if (isPbr) {
+				if (isPbr && PBRMaterialMatchesTechnique(lightingType, isPbrLandscape)) {
 					lightingFlags |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr);
 					lightingFlags &= ~static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Specular);
-					if (property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape)) {
+					if (isPbrLandscape) {
 						auto* material = static_cast<BSLightingShaderMaterialPBRLandscape*>(property->material);
 						if (material->HasGlint()) {
 							lightingFlags |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::AnisoLighting);
@@ -1495,14 +1512,12 @@ bool TruePBR::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 void TruePBR::SetupGrassMaterial(RE::BSLightingShaderProperty* sourceProperty, RE::BSLightingShaderProperty* grassProperty)
 {
 	if (!loaded || sourceProperty == nullptr || grassProperty == nullptr ||
-		!sourceProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting)) {
+		!sourceProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting) ||
+		!IsMaterialOfType<BSLightingShaderMaterialPBR>(sourceProperty->material)) {
 		return;
 	}
 
 	auto* sourceMaterial = static_cast<BSLightingShaderMaterialPBR*>(sourceProperty->material);
-	if (sourceMaterial == nullptr) {
-		return;
-	}
 
 	// Populate the material before it is interned.
 	BSLightingShaderMaterialPBR grassMaterial;
@@ -1720,7 +1735,8 @@ struct BSGrassShaderProperty_GetRenderPasses
 	static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, std::uint32_t renderFlags, RE::BSShaderAccumulator* accumulator)
 	{
 		auto* renderPasses = func(property, geometry, renderFlags, accumulator);
-		if (renderPasses == nullptr || !property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen)) {
+		if (renderPasses == nullptr || !property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen) ||
+			!IsMaterialOfType<BSLightingShaderMaterialPBR>(property->material)) {
 			return renderPasses;
 		}
 
@@ -1747,7 +1763,7 @@ struct BSGrassShader_SetupTechnique
 		auto* renderer = globals::game::renderer;
 
 		uint32_t shaderDescriptor = static_cast<uint32_t>(SIE::ShaderCache::GrassShaderTechniques::TruePbr);
-		if (graphicsState->useEarlyZ) {
+		if (graphicsState->GetUseEarlyZ()) {
 			shaderDescriptor |= static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::AlphaTest);
 		}
 
@@ -1832,7 +1848,8 @@ struct TESBoundObject_Clone3D
 				RE::BSVisit::TraverseScenegraphGeometries(result, [pbrData, ref](RE::BSGeometry* geometry) {
 					if (auto* shaderProperty = static_cast<RE::BSShaderProperty*>(geometry->GetGeometryRuntimeData().shaderProperty.get())) {
 						if (shaderProperty->GetMaterialType() == RE::BSShaderMaterial::Type::kLighting &&
-							shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting)) {
+							shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting) &&
+							IsMaterialOfType<BSLightingShaderMaterialPBR>(shaderProperty->material)) {
 							if (auto* material = static_cast<BSLightingShaderMaterialPBR*>(shaderProperty->material)) {
 								auto& ext = BSLightingShaderMaterialPBR::GetExtensions(material);
 								const auto prevOwnerRefID = ext.lastOwnerRefFormID;
@@ -1926,6 +1943,9 @@ struct PBR_BSLightingShader_SetupMaterial
 {
 	static void thunk(RE::BSLightingShader* shader, RE::BSLightingShaderMaterialBase const* material)
 	{
+		if (!material)
+			return;
+
 		if (globals::features::truePBR.BSLightingShader_SetupMaterial(shader, material)) {
 			return;
 		}

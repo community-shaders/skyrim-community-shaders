@@ -86,8 +86,11 @@ public:
 	LARGE_INTEGER frameStartTime;
 	bool frameTimingActive = false;
 
-	/** @brief Per-draw-call hook: updates feature state, constant buffers, and overlay. */
-	void Draw();
+	/**
+	 * @brief Per-draw-call hook: updates feature state, constant buffers, and overlay.
+	 * @param a_isCompute True when the engine is setting up a compute dispatch rather than a draw.
+	 */
+	void Draw(bool a_isCompute);
 	/** @brief Accumulates per-shader-type draw call counts and frame timing for the performance overlay. */
 	void Debug();
 	/** @brief Per-frame reset: advances timer, caches menu state, resets descriptors and frame counters. */
@@ -479,6 +482,7 @@ public:
 	// Avoids repeated IsMenuOpen calls (each constructs a BSFixedString).
 	bool isMainMenuOpen = false;
 	bool isLoadingMenuOpen = false;
+	bool wasLoadingMenuOpen = false;  // isLoadingMenuOpen as Reset last dispatched it, so a change marks a scene transition
 	bool isMapMenuOpen = false;
 	bool isStatsMenuOpen = false;
 	bool flatWorldMapLoaded = false;  ///< FlatMapMarkersSSE is loaded, which flat world map mods (e.g. FWMF) rely on

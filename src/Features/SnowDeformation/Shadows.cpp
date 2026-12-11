@@ -102,7 +102,7 @@ void SnowDeformation::CapturePointShadowMask()
 		ID3D11Texture2D* lightTargetTex = nullptr;
 		if (auto* gameRenderer = globals::game::renderer) {
 			auto& dsData = gameRenderer->GetDepthStencilData().depthStencils[desc.renderTarget];
-			lightTargetTex = reinterpret_cast<ID3D11Texture2D*>(dsData.texture);
+			lightTargetTex = REX::W32::AsReal(dsData.texture);
 		}
 		if (lightTargetTex != liveTex.get())
 			continue;

@@ -3,6 +3,7 @@
 
 #include "BaselineManager.h"
 #include "CSEditor/FormEditSources.h"
+#include "CSEditor/SceneManager/PresetExportTransaction.h"
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "CSEditor/WeatherUtils.h"
@@ -1051,4 +1052,38 @@ bool UnifiedPresetCatalog::OpenPackFolder(const std::string& id) const
 	}
 
 	return Util::FileHelpers::OpenWithShell(path);
+}
+
+std::string UnifiedPresetCatalog::DuplicatePack(const std::string& id, const std::string& newName)
+{
+	const auto* pack = FindPack(id);
+	const auto newId = Util::FileHelpers::SanitizeFileName(newName);
+	if (!pack || pack->source != SourceKind::UnifiedPack || newId.empty() || SceneSettingsManager::IsReservedPresetName(newId) || !Util::PathHelpers::GetUnifiedPackPaths(newId).empty())
+		return {};
+
+	PresetExportTransaction transaction(Util::PathHelpers::GetUnifiedPackPath(newId));
+	if (!transaction.Prepare())
+		return {};
+	const auto& root = transaction.Root();
+	try {
+		std::filesystem::copy(pack->rootPath, root, std::filesystem::copy_options::recursive);
+		// scene files are named <packId>_<feature>.json
+		for (const auto& path : SceneSettingsManager::FindPresetFiles(root, id))
+			std::filesystem::rename(path, path.parent_path() / Util::PathHelpers::FromUtf8(newId + Util::PathHelpers::ToUtf8(path.filename()).substr(id.size())));
+		if (const auto manifestPath = root / Util::PathHelpers::FromUtf8(id + ".json"); std::filesystem::exists(manifestPath))
+			std::filesystem::rename(manifestPath, root / Util::PathHelpers::FromUtf8(newId + ".json"));
+
+		std::string manifestError;
+		auto manifest = ReadPackManifest(root, &manifestError);
+		if (!manifestError.empty())
+			return {};
+		manifest[PackManifest::kNameKey] = newId;
+		if (!Util::FileHelpers::WriteJsonAtomically(GetPackManifestPath(root), manifest, 4, "preset pack manifest") || !transaction.Commit())
+			return {};
+	} catch (const std::exception& e) {
+		logger::error("[Presets] Failed to duplicate '{}' as '{}': {}", id, newId, e.what());
+		return {};
+	}
+	logger::info("[Presets] Duplicated '{}' as '{}'", id, newId);
+	return newId;
 }

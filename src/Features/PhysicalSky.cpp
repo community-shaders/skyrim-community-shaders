@@ -1857,7 +1857,7 @@ void PhysicalSky::SetupResources()
 	{
 		D3D11_TEXTURE2D_DESC texDesc;
 		auto mainTex = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-		mainTex.texture->GetDesc(&texDesc);
+		REX::W32::AsReal(mainTex.texture)->GetDesc(&texDesc);
 		texDesc.Format = DXGI_FORMAT_R8_UNORM;
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 		texDesc.MipLevels = 1;
@@ -2599,7 +2599,7 @@ void PhysicalSky::AccumShadow()
 		if (auto* directionalShadowBuffer = Deferred::GetSingleton()->directionalShadowLights)
 			directionalShadowLights = directionalShadowBuffer->srv.get();
 		auto srvs = std::array{
-			globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV,
+			REX::W32::AsReal(globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV),
 			globals::deferred->GetDirectionalShadowMap(),
 			static_cast<ID3D11ShaderResourceView*>(nullptr),
 			terrainShadows.IsShadowMapReady() ? terrainShadows.texShadowHeight->srv.get() : nullptr,

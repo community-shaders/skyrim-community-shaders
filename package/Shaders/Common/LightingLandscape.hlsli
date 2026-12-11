@@ -47,7 +47,7 @@ namespace LandscapeLayers
 				}                                                                                                                                                  \
 				float landAlpha = landColor.a;                                                                                                                     \
 				float4 landNormal = SampleTerrain(NORM_TEX, NORM_SAMP, uv, sharedOffset);                                                                          \
-				float3 landNormalRGB = landNormal.rgb;                                                                                                             \
+				float3 landNormalRGB = Math::ReconstructTwoChannelNormal(landNormal.rgb);                                                                          \
 				float landNormalAlpha = landNormal.a;                                                                                                              \
 				float4 landRMAOS;                                                                                                                                  \
 				[branch] if (LandscapeLayers::PbrTileUsesFullPBR(TILE))                                                                                            \
@@ -70,28 +70,21 @@ namespace LandscapeLayers
 				blendedNormalAlpha += landNormalAlpha * weight;                                                                                                    \
 			}
 #	else
-#		if defined(SNOW)
-#			define LIGHTING_LAND_SNOW_ACCUM(SNOW_COMPONENT) \
-				landSnowMask += (SNOW_COMPONENT) * weight * GetLandSnowMaskValue(landColor.w);
-#		else
-#			define LIGHTING_LAND_SNOW_ACCUM(SNOW_COMPONENT)
-#		endif
-#		define LIGHTING_LANDSCAPE_BLEND_ONE_LAYER(TILE, COLOR_TEX, COLOR_SAMP, NORM_TEX, NORM_SAMP, WEIGHT, SNOW_COMPONENT) \
-			[branch] if ((WEIGHT) > 0.01)                                                                                    \
-			{                                                                                                                \
-				float weight = WEIGHT;                                                                                       \
-				float4 landColor = SampleTerrainColor(COLOR_TEX, COLOR_SAMP, uv, sharedOffset, false);                       \
-				float3 landColorRGB = landColor.rgb;                                                                         \
-				float landAlpha = landColor.a;                                                                               \
-				float4 landNormal = SampleTerrain(NORM_TEX, NORM_SAMP, uv, sharedOffset);                                    \
-				float3 landNormalRGB = landNormal.rgb;                                                                       \
-				float landNormalAlpha = landNormal.a;                                                                        \
-				LIGHTING_LANDSCAPE_LAYER_HOOK(TILE)                                                                          \
-				blendedRGB += landColorRGB * weight;                                                                         \
-				blendedAlpha += landAlpha * weight;                                                                          \
-				blendedNormalRGB += landNormalRGB * weight;                                                                  \
-				blendedNormalAlpha += landNormalAlpha * weight;                                                              \
-				LIGHTING_LAND_SNOW_ACCUM(SNOW_COMPONENT)                                                                     \
+#		define LIGHTING_LANDSCAPE_BLEND_ONE_LAYER(TILE, COLOR_TEX, COLOR_SAMP, NORM_TEX, NORM_SAMP, WEIGHT) \
+			[branch] if ((WEIGHT) > 0.01)                                                                    \
+			{                                                                                                \
+				float weight = WEIGHT;                                                                       \
+				float4 landColor = SampleTerrainColor(COLOR_TEX, COLOR_SAMP, uv, sharedOffset, false);       \
+				float3 landColorRGB = landColor.rgb;                                                         \
+				float landAlpha = landColor.a;                                                               \
+				float4 landNormal = SampleTerrain(NORM_TEX, NORM_SAMP, uv, sharedOffset);                    \
+				float3 landNormalRGB = landNormal.rgb;                                                       \
+				float landNormalAlpha = landNormal.a;                                                        \
+				LIGHTING_LANDSCAPE_LAYER_HOOK(TILE)                                                          \
+				blendedRGB += landColorRGB * weight;                                                         \
+				blendedAlpha += landAlpha * weight;                                                          \
+				blendedNormalRGB += landNormalRGB * weight;                                                  \
+				blendedNormalAlpha += landNormalAlpha * weight;                                              \
 			}
 #	endif
 

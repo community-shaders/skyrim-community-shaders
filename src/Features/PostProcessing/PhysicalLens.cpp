@@ -351,7 +351,7 @@ void PhysicalLens::SetupResources()
 	waveSources->CreateSRV();
 	waveSources->CreateUAV();
 	D3D11_TEXTURE2D_DESC sourceDescription{};
-	globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY].texture->GetDesc(&sourceDescription);
+	REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY].texture)->GetDesc(&sourceDescription);
 	unsigned waveTileCount = ((sourceDescription.Width + 15) / 16) * ((sourceDescription.Height + 15) / 16);
 	waveTiles = std::make_unique<StructuredBuffer>(StructuredBufferDesc<unsigned>(uint64_t(waveTileCount), true, false), waveTileCount, "PhysicalLens::DiffractionTiles");
 	waveTiles->CreateSRV();
@@ -455,7 +455,7 @@ void PhysicalLens::SetupResources()
 	DX::ThrowIfFailed(globals::d3d::device->CreateUnorderedAccessView(planArguments.get(), &argView, planArgumentsUAV.put()));
 	Util::SetResourceName(planArgumentsUAV.get(), "PhysicalLens::PlanningDispatch UAV");
 	D3D11_TEXTURE2D_DESC desc{};
-	globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY].texture->GetDesc(&desc);
+	REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY].texture)->GetDesc(&desc);
 	desc.Width = std::max(1u, (desc.Width + 1) / 2);
 	desc.Height = std::max(1u, (desc.Height + 1) / 2);
 	desc.MipLevels = 1;
@@ -621,7 +621,7 @@ float PhysicalLens::ResolveCameraFocus(const CinematicCamera::PhysicalCameraStat
 			std::lock_guard lock(shaderMutex);
 			shader = focusCS;
 		}
-		auto* depth = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV;
+		auto* depth = REX::W32::AsReal(globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
 		if (!shader || !depth)
 			return resolvedFocusM;
 		struct alignas(16) FocusData

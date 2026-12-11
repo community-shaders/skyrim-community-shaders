@@ -1243,6 +1243,8 @@ public:
 	static constexpr uint32_t kStaticsRecordMax = 65536;
 	uint32_t staticsRecordCapacity = 0;
 	uint32_t staticsRecordRefused = 0;
+	/** @brief The 11.1 context for binding constant buffers by offset; false when the device has no offsetting. */
+	bool EnsureRecordContext();
 	bool EnsureStaticsRecordCB(uint32_t a_count);
 	/** @brief a_needed (optional, one byte per record): records left out are not copied; it must cover every record a draw binds. */
 	bool UploadStaticsRecords(const StaticsCB* a_records, uint32_t a_count, const uint8_t* a_needed = nullptr);

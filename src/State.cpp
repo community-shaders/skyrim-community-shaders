@@ -48,6 +48,7 @@
 #include "Utils/SettingsCatalog.h"
 #include "Utils/SphericalHarmonics.h"
 #include "VanillaBinding.h"
+#include "Wind.h"
 
 #ifdef TRACY_ENABLE
 static thread_local std::vector<TracyCZoneCtx> s_tracyPerfZones;
@@ -124,7 +125,7 @@ void State::UpdateEffectShaderPermutation(RE::BSRenderPass* a_pass)
 	}
 }
 
-void State::Draw()
+void State::Draw(bool a_isCompute)
 {
 	ZoneScoped;
 	if (globals::features::sceneManager.loaded)
@@ -202,6 +203,10 @@ void State::Draw()
 				}
 			}
 		}
+
+		// SetDirtyStates also runs for dispatches, and currentShader keeps the last graphics technique
+		if (currentShader && !a_isCompute)
+			Feature::ApplyDrawHooks();
 
 		if (globals::features::performanceOverlay.loaded && globals::features::performanceOverlay.IsOverlayVisible())
 			Debug();
@@ -312,7 +317,7 @@ bool State::HandlePostProcessing(RE::RENDER_TARGET a_input, RE::RENDER_TARGET a_
 
 	auto renderer = globals::game::renderer;
 	auto& outputRT = renderer->GetRuntimeData().renderTargets[a_output];
-	globals::d3d::context->OMSetRenderTargets(1, &outputRT.RTV, nullptr);
+	globals::d3d::context->OMSetRenderTargets(1, REX::W32::AsReal(&outputRT.RTV), nullptr);
 
 	auto shadowState = globals::game::shadowState;
 	auto& stateData = shadowState->GetRuntimeData();
@@ -362,6 +367,13 @@ void State::Reset()
 		isLoadingMenuOpen = false;
 		isMapMenuOpen = false;
 		isStatsMenuOpen = false;
+	}
+
+	// The first frame the Loading Menu is open, and the first frame it is closed again, bracket a scene transition
+	if (isLoadingMenuOpen != wasLoadingMenuOpen) {
+		wasLoadingMenuOpen = isLoadingMenuOpen;
+		const bool opening = isLoadingMenuOpen;
+		Feature::ForEachLoadedFeature("OnSceneTransitionReset", [opening](Feature* feature) { feature->OnSceneTransitionReset(opening); });
 	}
 
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
@@ -1349,7 +1361,7 @@ void State::SetupResources()
 
 	// Grab main texture to get resolution
 	D3D11_TEXTURE2D_DESC texDesc{};
-	renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&texDesc);
+	REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&texDesc);
 
 	pPerf = nullptr;
 	globals::d3d::context->QueryInterface(__uuidof(ID3DUserDefinedAnnotation), pPerf.put_void());
@@ -1423,6 +1435,7 @@ void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescr
 					a_pixelDescriptor &= ~(uint32_t)SIE::ShaderCache::LightingShaderFlags::AdditionalAlphaMask;
 				}
 
+				// Improved snow is unsupported (forced off in Reset), and Lighting.hlsl has no SNOW permutation.
 				a_pixelDescriptor &= ~((uint32_t)SIE::ShaderCache::LightingShaderFlags::Snow);
 
 				if (deferred->deferredPass || a_forceDeferred)
@@ -1707,6 +1720,8 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		data.AmbientSHB = { dalcSH.b.c0, dalcSH.b.c1[0], dalcSH.b.c1[1], dalcSH.b.c1[2] };
 
 		data.HDRData = globals::features::hdrDisplay.GetSharedDataHDR();
+
+		Wind::Update();
 
 		for (auto* feature : Feature::GetFeatureList())
 			if (feature->loaded)

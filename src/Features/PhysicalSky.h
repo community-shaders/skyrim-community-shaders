@@ -431,6 +431,8 @@ struct PhysicalSky final : public Feature
 		bool operator==(const ShadowVolumeKey&) const = default;
 	};
 	ShadowVolumeKey shadowVolumeKey{};
+	float3 shadowVolumeMarchIncrement{};                         ///< Per-step voxel increment of the last march; the resample derives its sub-voxel offsets from it
+	constexpr static float kShadowVolumeMaxDriftVoxels = 0.25f;  ///< Sun-direction drift, in voxels along a ray, that forces a fresh march
 	bool shadowVolumeMarchedLastFrame = false;
 	eastl::unique_ptr<Texture2D> texCloudShadowMean = nullptr;
 

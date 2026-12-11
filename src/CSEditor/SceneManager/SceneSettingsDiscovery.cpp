@@ -11,7 +11,7 @@
 #include "SceneSettingsLocationTargets.h"
 #include "SceneSettingsOverwrites.h"
 #include "Utils/FileSystem.h"
-#include "Utils/Format.h"
+#include "Utils/PathKey.h"
 
 #include <algorithm>
 #include <deque>
@@ -109,10 +109,14 @@ std::vector<std::string> SceneSettingsManager::GetOverwriteModNames()
 
 std::vector<std::filesystem::path> SceneSettingsManager::FindPresetFiles(const std::string& packId)
 {
+	return FindPresetFiles(Util::PathHelpers::GetUnifiedPackPath(packId), packId);
+}
+
+std::vector<std::filesystem::path> SceneSettingsManager::FindPresetFiles(const std::filesystem::path& packRoot, const std::string& packId)
+{
 	std::vector<std::filesystem::path> found;
 	if (packId.empty())
 		return found;
-	const auto packRoot = Util::PathHelpers::GetUnifiedPackPath(packId);
 	const auto prefix = packId + "_";
 
 	const auto sweepDir = [&](const std::filesystem::path& directory) {
@@ -220,7 +224,7 @@ try {
 	constexpr std::string_view kPackFileDir = "files";
 	std::deque<SettingEntry> packedFileEntries;
 	std::map<std::filesystem::path, std::optional<std::string>> packedFileBySource;
-	std::set<std::string> usedFileDests;
+	std::set<std::wstring> usedFileDests;
 	bool fileCopyFailed = false;
 	size_t sceneFileCount = 0;
 	bool wroteAll = true;
@@ -265,11 +269,11 @@ try {
 			auto [it, inserted] = packedFileBySource.try_emplace(*source);
 			if (inserted) {
 				auto dest = std::filesystem::path(kPackFileDir) / source->filename();
-				for (int suffix = 2; usedFileDests.contains(Util::FixFilePath(Util::PathHelpers::ToGenericUtf8(dest))); ++suffix)
+				for (int suffix = 2; usedFileDests.contains(Util::FileSystemPathKey(dest)); ++suffix)
 					dest = std::filesystem::path(kPackFileDir) /
 					       Util::PathHelpers::FromUtf8(std::format("{}_{}{}", Util::PathHelpers::ToUtf8(source->stem()),
 							   suffix, Util::PathHelpers::ToUtf8(source->extension())));
-				usedFileDests.insert(Util::FixFilePath(Util::PathHelpers::ToGenericUtf8(dest)));
+				usedFileDests.insert(Util::FileSystemPathKey(dest));
 				it->second = copyPackFile(*source, dest);
 				fileCopyFailed |= !it->second;
 			}
@@ -290,7 +294,7 @@ try {
 			const auto relativeString = Util::PathHelpers::ToGenericUtf8(relative);
 			if (sourceError || rootError || relative.empty() || relativeString.starts_with(".."))
 				return;
-			usedFileDests.insert(Util::FixFilePath(relativeString));
+			usedFileDests.insert(Util::FileSystemPathKey(relative));
 			packedFileBySource.try_emplace(*source, relativeString);
 		};
 

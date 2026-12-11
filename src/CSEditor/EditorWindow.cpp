@@ -19,6 +19,7 @@
 #include "Menu/Icons/helpers/SceneActionIcons.h"
 #include "Menu/Icons/helpers/WeatherTypeIcons.h"
 #include "Menu/MenuIcons.h"
+#include "Menu/PresetsPageRenderer.h"
 #include "PaletteWindow.h"
 #include "SaveManager.h"
 #include "SceneManager/ScenePresetExport.h"
@@ -1135,6 +1136,22 @@ void EditorWindow::RenderUI()
 				Util::AddTooltip(exportTooltip.c_str(), Util::kTooltipWhenDisabled);
 			}
 
+			// Duplicate the active preset pack, the same action as the Presets page copy button.
+			ImGui::SameLine(0.0f, style.ItemSpacing.x);
+			{
+				PresetsPageRenderer::EnsureDiscovered();
+				const auto& catalog = UnifiedPresetCatalog::GetSingleton();
+				const auto* activePack = catalog.FindPack(catalog.GetActivePackId());
+				const bool canDuplicate = activePack && activePack->source == UnifiedPresetCatalog::SourceKind::UnifiedPack && activePack->valid;
+				ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, iconY));
+				if (DrawBarIconButton("##GlobalDuplicatePreset", SceneActionIcons::kCopy, canDuplicate, textColor, statusPalette.Disable, iconButtonSize))
+					PresetsPageRenderer::RequestDuplicate(*activePack);
+				Util::AddTooltip(canDuplicate ?
+									 T("menu.presets.duplicate", "Duplicate Preset") :
+									 T(TKEY("duplicate_preset_empty_tooltip"), "No active preset to duplicate."),
+					Util::kTooltipWhenDisabled);
+			}
+
 			// Delete authored scene changes: global action, same row as Undo.
 			ImGui::SameLine(0.0f, style.ItemSpacing.x);
 			{
@@ -1289,15 +1306,15 @@ void EditorWindow::RenderUI()
 
 			{
 				bool isActive = previewMode == PreviewMode::FreeCamera || previewMode == PreviewMode::FreeCameraLocked;
-				if (PlaceToggleIconButton("##FreeCamera", Icons::TI(ICON_TI_SCAN_EYE), isActive, freeCameraX, enabledColor)) {
-					if (isActive)
-						ExitPreviewMode();
-					else
-						EnterPreviewMode(PreviewMode::FreeCamera);
-				}
-				Util::AddTooltip(isActive ?
-									 T(TKEY("exit_free_camera"), "Exit Free Camera (right-click or Shift+End)") :
-									 T(TKEY("free_camera_scroll"), "Free Camera (scroll to adjust speed)"));
+				if (PlaceToggleIconButton("##FreeCamera", Icons::TI(ICON_TI_SCAN_EYE), isActive, freeCameraX, enabledColor))
+					EnterPreviewMode(PreviewMode::FreeCamera);
+				if (previewMode == PreviewMode::FreeCameraLocked) {
+					// Names the configured CS Editor toggle, which is what exits the preview
+					const std::string exitTooltip = I18n::GetSingleton()->Format(TKEY("exit_free_camera"),
+						{ { "key", Util::Input::KeyIdToString(menu->GetSettings().CSEditorToggleKey) } }, "Resume Free Camera ({key} to exit)");
+					Util::AddTooltip(exitTooltip.c_str());
+				} else
+					Util::AddTooltip(T(TKEY("free_camera_scroll"), "Free Camera (scroll to adjust speed)"));
 			}
 			{
 				bool isActive = previewMode == PreviewMode::PlayMode;
@@ -1363,6 +1380,8 @@ void EditorWindow::RenderUI()
 	}
 
 	ScenePresetExport::Draw();
+
+	PresetsPageRenderer::DrawDuplicateModal();
 
 	DrawToolPrompt();
 
@@ -1534,7 +1553,7 @@ void EditorWindow::Draw()
 			auto& framebuffer = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER];
 			if (framebuffer.SRV) {
 				ID3D11Resource* resource = nullptr;
-				framebuffer.SRV->GetResource(&resource);
+				REX::W32::AsReal(framebuffer.SRV)->GetResource(&resource);
 
 				if (resource) {
 					auto texture = static_cast<ID3D11Texture2D*>(resource);
@@ -1553,7 +1572,7 @@ void EditorWindow::Draw()
 						tempTexture = nullptr;
 
 						D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-						framebuffer.SRV->GetDesc(&srvDesc);
+						REX::W32::AsReal(framebuffer.SRV)->GetDesc(&srvDesc);
 
 						tempTexture = new Texture2D(texDesc, "CSEditor::ViewportCopy");
 						tempTexture->CreateSRV(srvDesc);
@@ -2550,8 +2569,7 @@ void EditorWindow::EnterPreviewMode(PreviewMode mode)
 
 	// Re-enter flying from locked state via button click
 	if (mode == PreviewMode::FreeCamera && previewMode == PreviewMode::FreeCameraLocked) {
-		previewMode = PreviewMode::FreeCamera;
-		logger::info("Free camera unlocked (re-entered flying)");
+		ToggleFreeCameraLock();
 		return;
 	}
 

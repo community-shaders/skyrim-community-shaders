@@ -132,6 +132,7 @@ private:
 	std::atomic<float> vanillaVisibility{ 0.0f };  // vanilla fade read in OnSkyUpdate: the ribbons' material alpha, 0 to 1
 	bool ribbonsCulled = false;                    // whether OnSkyUpdate last culled the vanilla ribbons
 	std::atomic<bool> inOtherRealm{ false };       // the player's worldspace is in DisabledWorldspaces
+	mutable std::mutex worldspaceListMutex;        // settings.DisabledWorldspaces: edited on the render thread, read in OnSkyUpdate
 	std::atomic<bool> realmListChanged{ true };    // DisabledWorldspaces changed, so OnSkyUpdate checks it again
 	RE::TESWorldSpace* lastWorldspace = nullptr;   // worldspace OnSkyUpdate last checked
 	float curtainCount = 0.0f;                     // curtains sent to the shader, eased toward the setting so they fade

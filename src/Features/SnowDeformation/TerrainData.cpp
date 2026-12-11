@@ -9,6 +9,7 @@
 #include "Profiler.h"
 #include "ShaderCache.h"
 #include "State.h"
+#include "TerrainHeightMap.h"
 #include "TruePBR.h"
 #include "Utils/D3D.h"
 #include "Utils/Format.h"
@@ -676,7 +677,7 @@ void SnowDeformation::UpdateShellTerrainWindow()
 
 	bool originChanged = desiredOriginX != shellWindowCellX || desiredOriginY != shellWindowCellY;
 	auto& terrainShadows = globals::features::terrainShadows;
-	const std::string fillWorldspace = (terrainShadows.loaded && terrainShadows.IsHeightMapReady()) ? terrainShadows.cachedHeightmap->worldspace : std::string{};
+	const std::string fillWorldspace = (terrainShadows.loaded && terrainShadows.IsHeightMapReady()) ? globals::terrainHeightMap->GetCached()->worldspace : std::string{};
 	bool fillChanged = lastFillWorldspace != fillWorldspace;
 	const uint32_t worldspace = activeWorldspace.load(std::memory_order_acquire);
 	bool worldspaceChanged = worldspace != shellWindowWorldspace;
@@ -902,7 +903,7 @@ ID3D11ShaderResourceView* SnowDeformation::GetLODTile(const std::string& a_world
 void SnowDeformation::FillShellWindowFromHeightmap()
 {
 	auto& terrainShadows = globals::features::terrainShadows;
-	if (!terrainShadows.loaded || !terrainShadows.texHeightMap || !terrainShadows.IsHeightMapReady()) {
+	if (!terrainShadows.loaded || !globals::terrainHeightMap->GetTexture() || !terrainShadows.IsHeightMapReady()) {
 		lastFillWorldspace.clear();
 		return;
 	}
@@ -910,7 +911,7 @@ void SnowDeformation::FillShellWindowFromHeightmap()
 	if (!cs || !shellTerrainTexture->uav)
 		return;
 
-	const auto* heightmap = terrainShadows.cachedHeightmap;
+	const auto* heightmap = globals::terrainHeightMap->GetCached();
 	if (lastFillWorldspace != heightmap->worldspace) {
 		lodTileCache.clear();
 		lodTileMisses.clear();
@@ -939,7 +940,7 @@ void SnowDeformation::FillShellWindowFromHeightmap()
 
 	auto context = globals::d3d::context;
 	ID3D11Buffer* cb = windowFillCB->CB();
-	ID3D11ShaderResourceView* fillSRVs[5] = { terrainShadows.texHeightMap->srv.get(), tileSRVs[0], tileSRVs[1], tileSRVs[2], tileSRVs[3] };
+	ID3D11ShaderResourceView* fillSRVs[5] = { globals::terrainHeightMap->GetSRV(), tileSRVs[0], tileSRVs[1], tileSRVs[2], tileSRVs[3] };
 	ID3D11UnorderedAccessView* windowUAV = shellTerrainTexture->uav.get();
 	ID3D11SamplerState* sampler = shellLinearSampler.get();
 	context->CSSetConstantBuffers(0, 1, &cb);

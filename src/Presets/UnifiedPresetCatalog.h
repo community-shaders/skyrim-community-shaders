@@ -209,6 +209,8 @@ public:
 	bool OpenPresetsFolder() const;
 	/** @brief Opens a pack's folder in Explorer, preferring its physical copy over the MO2 VFS path. */
 	bool OpenPackFolder(const std::string& id) const;
+	/** @brief Copies a pack under a new name; Discover lists it. @return The new id, or empty on failure. */
+	std::string DuplicatePack(const std::string& id, const std::string& newName);
 
 	/** @brief A pack's manifest file: `<PackId>.json`, else the legacy `preset.json` when only that exists. */
 	static std::filesystem::path GetPackManifestPath(const std::filesystem::path& packRoot);
