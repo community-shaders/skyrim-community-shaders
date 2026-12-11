@@ -799,6 +799,9 @@ namespace Vram
 		if (const auto gpu = ProcessMemory::ReadGpu(); gpu.valid)
 			json["kernel"] = { { "localUsage", gpu.localUsage }, { "localBudget", gpu.localBudget }, { "nonLocalUsage", gpu.nonLocalUsage },
 				{ "nonLocalBudget", gpu.nonLocalBudget } };
+		// The process's memory: private bytes count driver commit that is not in RAM; the working set is what is.
+		if (const auto process = ProcessMemory::ReadProcess(); process.valid)
+			json["process"] = { { "privateBytes", process.privateBytes }, { "workingSet", process.workingSet }, { "peakWorkingSet", process.peakWorkingSet } };
 		json["relocation"] = RelocationJson();
 		json["engineTextures"] = EngineTexturesJson(snapshot);
 		json["heldVersions"] = HeldVersionsJson();

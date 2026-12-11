@@ -7,6 +7,9 @@
 
 A run folder is <Root>/runs/<id>. Kernel numbers come from CS-AB-memory.csv (CS_AB_PROBE=1, the same counter in every
 build); owner numbers come from the dump written just after a mark (the nth dump belongs to the nth mark that has one).
+Private bytes are the commit charge, which counts driver regions that are not in RAM (the NVIDIA driver commits 3-4 GB of
+them in the graph modes); the working set is the process's pages in RAM. Both are shown. Files written before the probe
+had peakWorkingSetMiB show "-" for it.
 """
 import csv
 import glob
@@ -19,12 +22,22 @@ from collections import Counter, OrderedDict
 MIB = 1024 * 1024
 
 
+NUMBERS = ("epochMs", "frame", "localMiB", "budgetMiB", "nonLocalMiB", "privateMiB", "workingSetMiB", "peakWorkingSetMiB")
+
+
 def read_rows(folder):
+    """The probe's rows, numbers as ints. A column the file lacks (an older probe) is None."""
     with open(os.path.join(folder, "CS-AB-memory.csv"), newline="", encoding="utf-8", errors="replace") as f:
-        return [
-            {**r, **{k: int(r[k]) for k in ("epochMs", "frame", "localMiB", "budgetMiB", "nonLocalMiB", "privateMiB", "workingSetMiB")}}
-            for r in csv.DictReader(f)
-        ]
+        return [{**r, **{k: int(r[k]) if r.get(k) not in (None, "") else None for k in NUMBERS}} for r in csv.DictReader(f)]
+
+
+def peak(rows, key):
+    values = [r[key] for r in rows if r[key] is not None]
+    return max(values) if values else None
+
+
+def text(value):
+    return "-" if value is None else str(value)
 
 
 def marks(folder):
@@ -83,10 +96,11 @@ def table_marks(folders):
             if k not in order:
                 order.append(k)
     print("mark".ljust(16) + "".join(n[-26:].rjust(28) for n in names))
-    for key, title in (("localMiB", "VRAM use, kernel (MiB)"), ("nonLocalMiB", "Non-local GPU use (MiB)"), ("privateMiB", "Private bytes (MiB)")):
+    for key, title in (("localMiB", "VRAM use, kernel (MiB)"), ("nonLocalMiB", "Non-local GPU use (MiB)"), ("privateMiB", "Private bytes (MiB)"),
+                       ("workingSetMiB", "Working set (MiB)")):
         print(f"-- {title}")
         for mark in order:
-            print(mark.ljust(16) + "".join((str(t[mark][key]) if mark in t else "-").rjust(28) for t in tables))
+            print(mark.ljust(16) + "".join((text(t[mark][key]) if mark in t else "-").rjust(28) for t in tables))
 
 
 def table_owners(mark, folders, top=45):
@@ -113,10 +127,14 @@ def table_owners(mark, folders, top=45):
 
 
 def table_peaks(folders):
-    print("run".ljust(50) + "peak VRAM".rjust(12) + "peak priv".rjust(12) + "peak nonlocal".rjust(14))
+    """Peaks of the rows. Peak working set is the larger of the rows' working set and the kernel's own peak (a spike
+    between two rows)."""
+    print("run".ljust(50) + "peak VRAM".rjust(12) + "peak priv".rjust(12) + "peak nonlocal".rjust(14) + "peak WS".rjust(12))
     for folder in folders:
         rows = read_rows(folder)
-        print(os.path.basename(folder.rstrip("\\/"))[-49:].ljust(50) + str(max(r["localMiB"] for r in rows)).rjust(12) + str(max(r["privateMiB"] for r in rows)).rjust(12) + str(max(r["nonLocalMiB"] for r in rows)).rjust(14))
+        working = [v for v in (peak(rows, "workingSetMiB"), peak(rows, "peakWorkingSetMiB")) if v is not None]
+        print(os.path.basename(folder.rstrip("\\/"))[-49:].ljust(50) + text(peak(rows, "localMiB")).rjust(12) + text(peak(rows, "privateMiB")).rjust(12)
+              + text(peak(rows, "nonLocalMiB")).rjust(14) + text(max(working) if working else None).rjust(12))
 
 
 def main(argv):
