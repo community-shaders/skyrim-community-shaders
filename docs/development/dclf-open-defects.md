@@ -2,6 +2,8 @@
 
 This file lists Drawcall Limit Fix's open defects, failing checks, open crashes and accepted differences. Each entry says how
 to reproduce it or which check shows it, and what to do next. How DCLF works is in [dclf-architecture.md](./dclf-architecture.md).
+Design-level debts (mechanisms that exist only because something underneath is unsafe or unchecked) are in
+[dclf-architecture-defects.md](./dclf-architecture-defects.md).
 The switches and report lines named here are described in [dclf-validation.md](./dclf-validation.md).
 
 History belongs in the decision log ([plans/render-thread-decisions.md](plans/render-thread-decisions.md)) and the plan notes,
@@ -371,15 +373,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 -   **Shading rows have no owner generation.** A reused object slot keeps the previous owner's shading row when the new owner's
     shading read misses or the object is out of the world. **Next:** decide what a new owner shows on a missed read (zeroing
     `BindlessShading` changes alpha and fade), then add a per-row generation.
-
--   **Engine state the render half reads is called render-owned by type, not checked.** The read detector exempts
-    Renderer, GraphicsState, ShadowState, Shaders, the accumulator and bound state (`EngineReads.cpp` `RenderOwned`) without
-    checking that the game thread never writes them, and about 20 sites read `globals::game::graphicsState`, `shadowState`
-    or `renderer` without `CS_ENGINE_READ`, so the detector does not count them (ChainSteps, MenuSteps, WorldSteps, Steps,
-    NativePost, `Utils/D3D.cpp`, `Utils/WorldCamera.cpp`, `FaceTint.cpp`, the Scaleform renderer). `FrameConstants.cpp`'s read
-    of the projected-UV textures at the start of `BSGraphics::State` is the first to check. **Next:** wrap the unwrapped reads,
-    list the fields of these objects the game thread writes and move them to the snapshot, and add a debug switch with
-    hardware write watchpoints on chosen fields for the game thread.
 
 -   **Native's no-sky reflection faces draw their LOD at full light** (`plans/reflect-gaps.md`, item 2). D3D11's mode 0x19
     faces draw it much darker (down face 0.09 against 0.96 with the sky); the cause in `FUN_1414b2b90`'s group renderer path
