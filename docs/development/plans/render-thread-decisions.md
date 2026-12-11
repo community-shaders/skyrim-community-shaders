@@ -4259,3 +4259,13 @@ pushes until the user is back.
      `ui/README.txt` walks from a missing element to its cause. Off, each hook is one relaxed atomic load. Testers take one
      from the CS menu on top of a game menu (`docs/dclf-test-build.md`). Validated on inventory and journal (all textures
      resolved); not reproduced, also with A8 forced to R8 (the no-maintenance5 path).
+
+527. **FlickerScope lands beside flicker-watch, not in its place** (lead flickerscope, `feat/flickerscope`,
+     [flickerscope.md](flickerscope.md)). A reprojected A-B-A detector on the clean scene, with crops, event association
+     and a test injector, for test runs only (not in release-profile builds), about 0.18 ms a frame. A transposed camera
+     matrix had made it blind under translation (it tested 0.2% of the flight's cells); with the fix it tests about 70%.
+     Static recall 0.968 with no false events; camera sweep 0.935 with 3. On the cellfly flight it finds about 1,100 local
+     events where flicker-watch finds none, and about 17 of 30 sampled are a new open defect: objects entering by distance
+     drawn opaque for one frame before they fade in from 0, mid-screen. Blips while moving (35/96) and wind-blown foliage
+     (about 11 false events a minute) miss their targets, so burst and flicker-watch stay; combat is out of scope (its
+     moving shadows trip the detector by nature).
