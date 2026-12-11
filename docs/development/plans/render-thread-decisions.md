@@ -4269,3 +4269,13 @@ pushes until the user is back.
      drawn opaque for one frame before they fade in from 0, mid-screen. Blips while moving (35/96) and wind-blown foliage
      (about 11 false events a minute) miss their targets, so burst and flicker-watch stay; combat is out of scope (its
      moving shadows trip the detector by nature).
+
+528. **Tripwire caches where other plugins' handle patches lead** (lead patchcache, `fix/patch-cache`,
+     [patch-cache.md](patch-cache.md)). Decision 522's patch check walked both vtables with unwind lookups on every call from
+     another plugin: 1.6-4.6 µs a call, up to 0.17 ms a frame with CinematicDoF's binds and dispatches. A `PatchMap` per
+     state of the device and context slots and of CS's method heads (so inline detours count) is published through an atomic
+     pointer and rebuilt only when a slot changes; a mutex guards only the list of states already seen, taken on a change.
+     Each thread caches call-site verdicts, and the stack walk stops at the depth where the patch's caller was last found.
+     Calls from another plugin now cost about 0.5 µs, and calls through HitchHunter's patches 1.6-3.0 µs (the stack walk);
+     the path with no mods is unchanged. Each new slot state is logged once. `pc-hitch5` and `pc-nomods` pass. Post-processing
+     `SetupResources` throwing on a failed create stays: it matches how resource-creation failure is handled generally.
