@@ -98,6 +98,14 @@ For a shadow problem, take the capture outdoors while the wrong shadow is on scr
 ends. Shortly after it starts the sunlight looks wrong for under a second: that is the capture photographing the sun's shadow
 maps, not a new problem.
 
+For a menu problem (text or icons missing, white boxes where text or images should be), take the capture with that menu open:
+open the game menu (inventory, journal, map, ...) and leave it on the part that shows the problem, press the Community Shaders
+menu key (End by default) on top of it, press "Create diagnostic capture" on DCLF's page, then close only the Community Shaders
+menu. The game menu stays open behind it; keep it there, without scrolling, until the "DCLF capture written" message (about 15
+seconds with the default length). In the native renderers the zip then has a `ui` folder: every menu draw of the first frames,
+which texture each one read and whether it reached the GPU, and pictures of the menu's font and image textures. Its
+`README.txt` explains the files.
+
 ## AMD GPU capture
 
 On an AMD graphics card, the "AMD GPU capture" setting under the capture button adds a file from AMD's Radeon Developer Panel to

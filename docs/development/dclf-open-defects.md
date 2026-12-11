@@ -316,6 +316,13 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     decisions 488 and 509). Idolaf in Whiterun: node `currentFade` 0 in `fades.json` for 21 actors, VRAM Budget unloading
     cells at 7.0 of 7.0 GB. Cause unconfirmed. **Next:** a repeat on a current build, with a capture next to the actor.
 
+-   **Native Vulkan: menu elements or text missing, or drawn as white boxes** (user report, no evidence yet;
+    `plans/menu-capture.md`). Not seen in the lab (RTX 5080). A capture now traces the menu (`ui/` in the zip: every UI
+    draw, the textures it names and what each resolved to, upload state, permutation and blend, segment refusals, PNG dumps
+    of the glyph caches). A device without `VK_KHR_maintenance5` stores the A8 glyph caches as R8 with a swizzle
+    (`summary.txt` format support; `native_stored_format` in `textures.csv`); forced on in the lab, it draws correctly. **Next:** a capture from the user taken
+    with the menu on screen (steps in `dclf-test-build.md`), read with the `ui/README.txt` checklist.
+
 -   **Native D3D12 reports about 1 GB more non-local memory than native Vulkan after a flight**
     (`plans/d3d12-flight-memory.md`, `plans/d3d12-kept-lists.md`). Decision 514 took `flight-mem` from 5.9 to 3.3 GB
     (Vulkan 0.8 GB). With inline late lists kept on D3D12 (decision 520) they record in kept shards of their own, and dead
