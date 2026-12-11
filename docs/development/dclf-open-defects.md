@@ -504,8 +504,15 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     `spinLock` (+0x120), but the grid's buffer purge had deleted that cell (AE 13721 -> AE 20461) and the block now held a
     `BSLightingShaderProperty`, whose floats never read as unlocked. The engine pauses the loader only around a whole-grid
     reload, not the incremental shift. A probe that widens the loader's window catches the same signature with the lane in
-    lockstep. **Next:** if it recurs, defer the deleted cell's free until the loader's task in flight has ended (no wait;
-    read the cell destructor first, plan section Fix); pausing the loader around the purge adds a main-thread wait.
+    lockstep. **Fixed by decision 537** (`CellFreeDeferFix`, `plans/cell-free-defer.md`): the purged cell's destructor runs at
+    once and its block waits for the loader's tasks in flight. 0 stale cells in 8 widened probe flights. **Next:** confirm
+    with an unwidened repeat of the original config, and watch the exit report's `temporary` and slot-overflow counters.
+
+-   **GarbageCollector crash in a biped destructor's weapon bone lookup** (once, 2026-12-11, run
+    `1211-134623-...-fix-race150-lockstep-4`, native D3D12 with the cell race probe at 150 ms, 625 frames after world-ready).
+    AE 15656 -> 15208, a weapon bone lookup on a `BSFlattenedBoneTree`, with `BipedRootLifetimeFix` on the stack; no cell code.
+    The signature appears nowhere else in the lab's history. Seven other runs of the same build passed. **Next:** on a repeat,
+    check `BipedRootLifetimeFix` against the GC's biped teardown, and whether the probe's 150 ms loader delay is needed.
 
 -   **Access violations at exit.** Twice, 2026-12-03, user runs on `diag/shadow-trace` crashed while the game closed, on
     worker threads in engine code (`plans/shadowslots.md`). It looked like a shutdown race; not verified. **Next:** on a repeat,

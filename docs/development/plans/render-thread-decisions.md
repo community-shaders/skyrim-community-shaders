@@ -4390,3 +4390,18 @@ pushes until the user is back.
      No main-thread wait, no shared lock. Deferring the whole delete was rejected: it would leave land, navmeshes and
      references registered for a fast reload to reuse. Open: Papyrus readers of `cellMap` are unverified, `kTemporary`
      cells skip the locked reference release, and the walk's unlocked read of `cellMap`'s bucket array is a separate race.
+
+537. **CellFreeDeferFix keeps a purged cell's memory until the loader's tasks in flight end** (lead cellfix,
+     `fix/cell-free-defer`, [cell-free-defer.md](cell-free-defer.md); `src/EngineFixes/CellFreeDeferFix`). Fixes the grid
+     hang of decision 535. The drop (AE 20461 / SE 20027) runs the cell's destructor at once; when a
+     `BackgroundProcessThread` task that began before the drop is still running (epoch slots set around the task call, AE
+     13049 +0x1AA / SE 12902 +0xFA), the cell block and its 0x28-byte exterior data block are kept and freed at a later drop
+     once those tasks end; with the loader idle the free is immediate. Drops run on any thread (in lockstep the purge runs on
+     the simulation lane), so the pending list is a mutex among dropping threads only; the loader shares only the atomic
+     slots and never waits. All patch sites are byte-checked on AE and SE and the fix stays off on a mismatch. Widened probe
+     at 150 ms: 0 stale cells and 8 absorbed hits over 8 flights (D3D12 lockstep and decoupled, Vulkan, guest), peak 17
+     cells / 6 KB pending; normal flights leave nothing pending. Temporary cells cannot reach it in shipped content (no
+     engine path marks a cell `kTemporary`; no CELL record in the masters carries flag 0x4000), so they are only counted.
+     Papyrus reads `cellMap` only through `Actor.UnlockOwnedDoorsInCell`, on interior cells the purge never drops,
+     frame-synchronised; a census saw no other thread in the lookup during a drop. SE was byte-checked, not run. Out of
+     scope: the unlocked read of `cellMap`'s bucket array during a map grow.
