@@ -4279,3 +4279,18 @@ pushes until the user is back.
      Calls from another plugin now cost about 0.5 µs, and calls through HitchHunter's patches 1.6-3.0 µs (the stack walk);
      the path with no mods is unchanged. Each new slot state is logged once. `pc-hitch5` and `pc-nomods` pass. Post-processing
      `SetupResources` throwing on a failed create stays: it matches how resource-creation failure is handled generally.
+
+529. **Relocation design adopted; its verification and content lifetimes land first** (lead bufmove,
+     `feat/buffer-relocation`, [relocation-design.md](relocation-design.md); ORG 9ee5f6c `feat/move-buffers`, BasicRHI 0d39d77
+     and ORGModuleServices 199f86b `feat/content-lifetime`). Defragmentation is to run during open-world play with no
+     hitches: a worker plans moves and prepares the new locations, the copies run in one relocation submission at the frame
+     boundary through ORG's external client (drained first, the copy's reads declared exclusive, a queue fence around it in
+     native), and old ranges go through the publication and lease path. An independent review's 12 findings are each fixed,
+     detected or ruled out at the frame boundary (design section 3.9). This step adds the verification: an overlap check for
+     batches admitted out of GPU order, raced by an uploader or not waiting for a reader on another queue; poisoning of
+     released ranges; a stress switch; and the `reloc-sync` config with sync validation, all off by default. Every resource
+     creation now states a content lifetime (Transient, History, Persistent, Static), required by BasicRHI and ORG; sealed
+     resources are Static. Stress runs pass in native Vulkan, native D3D12 and guest with no overlap misses. The relocation
+     submission sits at the frame boundary, not before post-processing (moving it there would lose post-processing's history
+     writes); revisit it with post-processing overlap. Every ORG resource is to hold versioned backings (design section 14),
+     adopted alongside the moves. Nothing moves yet; `org.defrag` stays off.
