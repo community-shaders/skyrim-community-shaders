@@ -1212,6 +1212,11 @@ namespace DCLF
 	namespace
 	{
 		const org::services::ShaderArtifact& ArtifactOf(const StagePtr& a_stage) { return *a_stage->artifact; }
+		/** @brief The artifact's binary, shared: the artifact stays the one copy of its bytes. */
+		StageBinary BinaryOf(const std::shared_ptr<const org::services::ShaderArtifact>& a_artifact)
+		{
+			return StageBinary(std::shared_ptr<const std::vector<std::byte>>(a_artifact, &a_artifact->binary));
+		}
 
 		// Report how an on-demand stage turned out: compiled, or found in the disk cache.
 		void OnDemandOutcome(const char* a_what, std::uint8_t a_stages, std::chrono::steady_clock::time_point a_requested,
@@ -1281,7 +1286,7 @@ namespace DCLF
 		}
 		[&]<std::size_t... I>(std::index_sequence<I...>) {
 			a_entry.program = std::make_shared<std::remove_reference_t<decltype(*a_entry.program)>>(
-				std::remove_reference_t<decltype(*a_entry.program)>{ ArtifactOf(a_entry.stages[I]).binary... });
+				std::remove_reference_t<decltype(*a_entry.program)>{ BinaryOf(a_entry.stages[I]->artifact)... });
 		}(std::make_index_sequence<std::tuple_size_v<decltype(a_entry.stages)>>{});
 		std::tie(a_entry.program->fingerprint, a_entry.program->sourcesGeneration) = FingerprintOf(a_entry.stages);
 		if (a_ready)
@@ -1449,7 +1454,7 @@ namespace DCLF
 					if (!*compiles->artifacts[s])
 						return compiles->done(nullptr, fmt::format("its stage {} failed to compile:\n{}", s, compiles->artifacts[s]->diagnostics.substr(0, 1500)));
 				auto program = [&]<std::size_t... I>(std::index_sequence<I...>) {
-					return std::make_shared<P>(P{ compiles->artifacts[I]->binary... });
+					return std::make_shared<P>(P{ BinaryOf(compiles->artifacts[I])... });
 				}(std::make_index_sequence<N>{});
 				std::uint64_t fingerprint = 0xcbf29ce484222325ull;
 				for (const auto& artifact : compiles->artifacts)

@@ -625,9 +625,8 @@ namespace RenderGraph::Engine::Tripwire
 			[&] { return fmt::format("{} handle \"{}\" passed on", InterfaceName(a_argument.kind), a_argument.Name()); });
 	}
 
-	InputLayoutHandle::InputLayoutHandle(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements, std::span<const std::uint8_t> a_vsBytecode) :
-		elements(a_elements.begin(), a_elements.end()),
-		vsBytecode(a_vsBytecode.begin(), a_vsBytecode.end())
+	InputLayoutHandle::InputLayoutHandle(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements) :
+		elements(a_elements.begin(), a_elements.end())
 	{
 		semantics.reserve(elements.size());
 		for (const auto& element : elements)
@@ -1245,11 +1244,6 @@ namespace RenderGraph::Engine::Tripwire
 				*a_out = nullptr;
 			return E_INVALIDARG;
 		}
-
-		std::span<const std::uint8_t> Bytes(const void* a_data, SIZE_T a_length)
-		{
-			return { static_cast<const std::uint8_t*>(a_data), a_data ? static_cast<std::size_t>(a_length) : 0 };
-		}
 	}
 
 	// TW_DEVICE_SITE starts a device creation method and TW_FORWARD_OR_FAIL ends it. A guest handle forwards, and a native handle
@@ -1359,8 +1353,7 @@ namespace RenderGraph::Engine::Tripwire
 		TW_DEVICE_SITE(CreateInputLayout);
 		TW_FOREIGN_DEVICE(CreateInputLayout(a_elements, a_count, a_bytecode, a_length, a_out));
 		if (twNative && a_out && (a_elements || !a_count)) {
-			*a_out = ::RenderGraph::Engine::Tripwire::CreateInputLayout(std::span<const D3D11_INPUT_ELEMENT_DESC>(a_elements, a_count), Bytes(a_bytecode, a_length),
-				NativeOptions("InputLayout"))
+			*a_out = ::RenderGraph::Engine::Tripwire::CreateInputLayout(std::span<const D3D11_INPUT_ELEMENT_DESC>(a_elements, a_count), NativeOptions("InputLayout"))
 			             .detach();
 			return S_OK;
 		}
@@ -1372,7 +1365,7 @@ namespace RenderGraph::Engine::Tripwire
 		TW_DEVICE_SITE(CreateVertexShader);
 		TW_FOREIGN_DEVICE(CreateVertexShader(a_bytecode, a_length, nullptr, a_out));
 		if (twNative && a_out && a_bytecode) {
-			*a_out = ::RenderGraph::Engine::Tripwire::CreateVertexShader(Bytes(a_bytecode, a_length), NativeOptions("VertexShader")).detach();
+			*a_out = ::RenderGraph::Engine::Tripwire::CreateVertexShader(NativeOptions("VertexShader")).detach();
 			return S_OK;
 		}
 		TW_FORWARD_OR_FAIL(CreateVertexShader, a_out, a_bytecode, a_length, Detail::UnwrapAt(a_linkage, twSite), a_out);
@@ -1383,7 +1376,7 @@ namespace RenderGraph::Engine::Tripwire
 		TW_DEVICE_SITE(CreatePixelShader);
 		TW_FOREIGN_DEVICE(CreatePixelShader(a_bytecode, a_length, nullptr, a_out));
 		if (twNative && a_out && a_bytecode) {
-			*a_out = ::RenderGraph::Engine::Tripwire::CreatePixelShader(Bytes(a_bytecode, a_length), NativeOptions("PixelShader")).detach();
+			*a_out = ::RenderGraph::Engine::Tripwire::CreatePixelShader(NativeOptions("PixelShader")).detach();
 			return S_OK;
 		}
 		TW_FORWARD_OR_FAIL(CreatePixelShader, a_out, a_bytecode, a_length, Detail::UnwrapAt(a_linkage, twSite), a_out);
@@ -1394,7 +1387,7 @@ namespace RenderGraph::Engine::Tripwire
 		TW_DEVICE_SITE(CreateComputeShader);
 		TW_FOREIGN_DEVICE(CreateComputeShader(a_bytecode, a_length, nullptr, a_out));
 		if (twNative && a_out && a_bytecode) {
-			*a_out = ::RenderGraph::Engine::Tripwire::CreateComputeShader(Bytes(a_bytecode, a_length), NativeOptions("ComputeShader")).detach();
+			*a_out = ::RenderGraph::Engine::Tripwire::CreateComputeShader(NativeOptions("ComputeShader")).detach();
 			return S_OK;
 		}
 		TW_FORWARD_OR_FAIL(CreateComputeShader, a_out, a_bytecode, a_length, Detail::UnwrapAt(a_linkage, twSite), a_out);
@@ -2497,24 +2490,6 @@ namespace RenderGraph::Engine::Tripwire
 		return true;
 	}
 
-	std::span<const std::uint8_t> ShaderBytecode(const void* a_object)
-	{
-		const auto* core = Detail::CoreOf(a_object);
-		if (!core)
-			return {};
-		auto* object = const_cast<IUnknown*>(static_cast<const IUnknown*>(a_object));
-		switch (core->kind) {
-		case Kind::VertexShader:
-			return static_cast<VertexShaderHandle*>(static_cast<ID3D11VertexShader*>(object))->bytecode;
-		case Kind::PixelShader:
-			return static_cast<PixelShaderHandle*>(static_cast<ID3D11PixelShader*>(object))->bytecode;
-		case Kind::ComputeShader:
-			return static_cast<ComputeShaderHandle*>(static_cast<ID3D11ComputeShader*>(object))->bytecode;
-		default:
-			return {};
-		}
-	}
-
 	std::span<const D3D11_INPUT_ELEMENT_DESC> InputElements(const void* a_object)
 	{
 		const auto* core = Detail::CoreOf(a_object);
@@ -2604,25 +2579,21 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		return MarkUnbackedView(UnorderedAccessViewHandle::Make(std::move(a_options), a_wrap, a_resource, a_desc), a_resource, a_wrap);
 	}
-	winrt::com_ptr<ID3D11VertexShader> CreateVertexShader(std::span<const std::uint8_t> a_bytecode, Options a_options, ID3D11VertexShader* a_wrap,
-		std::shared_ptr<const void> a_keeper)
+	winrt::com_ptr<ID3D11VertexShader> CreateVertexShader(Options a_options, ID3D11VertexShader* a_wrap)
 	{
-		return VertexShaderHandle::Make(std::move(a_options), a_wrap, a_bytecode, std::move(a_keeper));
+		return VertexShaderHandle::Make(std::move(a_options), a_wrap);
 	}
-	winrt::com_ptr<ID3D11PixelShader> CreatePixelShader(std::span<const std::uint8_t> a_bytecode, Options a_options, ID3D11PixelShader* a_wrap,
-		std::shared_ptr<const void> a_keeper)
+	winrt::com_ptr<ID3D11PixelShader> CreatePixelShader(Options a_options, ID3D11PixelShader* a_wrap)
 	{
-		return PixelShaderHandle::Make(std::move(a_options), a_wrap, a_bytecode, std::move(a_keeper));
+		return PixelShaderHandle::Make(std::move(a_options), a_wrap);
 	}
-	winrt::com_ptr<ID3D11ComputeShader> CreateComputeShader(std::span<const std::uint8_t> a_bytecode, Options a_options, ID3D11ComputeShader* a_wrap,
-		std::shared_ptr<const void> a_keeper)
+	winrt::com_ptr<ID3D11ComputeShader> CreateComputeShader(Options a_options, ID3D11ComputeShader* a_wrap)
 	{
-		return ComputeShaderHandle::Make(std::move(a_options), a_wrap, a_bytecode, std::move(a_keeper));
+		return ComputeShaderHandle::Make(std::move(a_options), a_wrap);
 	}
-	winrt::com_ptr<ID3D11InputLayout> CreateInputLayout(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements, std::span<const std::uint8_t> a_vsBytecode,
-		Options a_options, ID3D11InputLayout* a_wrap)
+	winrt::com_ptr<ID3D11InputLayout> CreateInputLayout(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements, Options a_options, ID3D11InputLayout* a_wrap)
 	{
-		return InputLayoutHandle::Make(std::move(a_options), a_wrap, a_elements, a_vsBytecode);
+		return InputLayoutHandle::Make(std::move(a_options), a_wrap, a_elements);
 	}
 	winrt::com_ptr<ID3D11BlendState> CreateBlendState(const D3D11_BLEND_DESC& a_desc, Options a_options, ID3D11BlendState* a_wrap)
 	{

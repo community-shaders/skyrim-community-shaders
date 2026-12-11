@@ -284,6 +284,14 @@ Confirmed in game; details in the decision named.
 -   Actor effects' particle glow and native world membranes: decision 337. The remainder is under "Graph-mode port gaps".
 -   Fade seeds, never-fading animated roots, and object LOD shapes without the LOD flags: decision 321.
 
+-   Native modes held each shader binary 2-3 times (about 1.37 GB in native Vulkan, 1.0 GB in native D3D12 after a short
+    flight): engine DXBC in SIE's blobs, every shader's `ShaderDescription` and the native Tripwire handles (the last two
+    unread), DCLF programs' copies of every stage binary, and ORG programs' compiler memory cache. Descriptions and handles
+    keep no bytecode, SIE marks a shader compiled by its status and reads the bytes back from the store when the disk
+    cache is on, DCLF programs share the stage cache's artifacts (`StageBinary`), and ORG programs read stages back from
+    the store. `flight-mem-quick` held-15 private: native Vulkan 13.5 to 12.3 GB, native D3D12 12.7 to 11.6 GB, D3D11's
+    187 MB of blobs gone; decision TBD (`plans/shader-blob-once.md`).
+
 ## Graph-mode port gaps
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
@@ -560,10 +568,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **BasicRHI's `frontCCW` under Vulkan.** `frontCCW` has D3D's meaning on both backends. SARP and BasicRenderer set it true
     for glTF content and have not been run under Vulkan since the mapping changed.
 
--   **Shader bytecode is held four or five times in native modes** (native-vulkan `fly-start`): CS's `ShaderCache`
-    blobs 186 MB, `org::services::ShaderArtifact` 353 MB, `Pipeline::ShaderDescription` 230 MB, `Tripwire::CreatePixelShader`
-    230 MB, DCLF `ShaderPrograms` 308 MB. `ShaderCache`'s non-null blob also marks a shader compiled, so dropping copies needs
-    a design. **Decision TBD** (`plans/memory-survey.md`).
+-   **DCLF's stage cache keeps every compiled stage for the process** (255 MB native Vulkan, 118 MB native D3D12 after
+    `flight-mem-quick`), including precompiled stages no program uses yet; since the shader-blob change it is the only
+    copy of each SPIR-V/DXIL stage. Dropping a stage's bytes once its programs are built and reading them back from the
+    store would cost a store read on the pipeline lane per new key. **Decision TBD** (`plans/shader-blob-once.md`).
 -   **DXVK holds about 0.9 GB in d3d11**: dxbc-spirv IR builders' metadata layers 260 MB, shader cache LUT and loaded shaders
     310 MB, pipeline libraries 190 MB, hang checkpoints 72 MB (`DXVK_DEBUG=hang`). In the DXVK fork. **Decision TBD**
     (`plans/memory-survey.md`).

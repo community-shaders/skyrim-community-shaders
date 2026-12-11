@@ -248,7 +248,7 @@ namespace DCLF
 	org::services::PipelinePayload DrawPipelines::Impl::BuildRefraction(rhi::Device a_device, rhi::PipelineLayoutHandle a_layout, const ShaderPrograms::ShadowProgram* a_program,
 		DXGI_FORMAT a_format, DXGI_FORMAT a_depthFormat, std::uint8_t a_writeMask, bool a_frontCCW)
 	{
-		auto stages = Parse<2>({ &a_program->vertex, &a_program->pixel });
+		auto stages = Parse<2>({ a_program->vertex, a_program->pixel });
 		CheckBindings(stages[0], false);
 		CheckBindings(stages[1], true);
 		auto built = std::make_shared<rhi::PipelinePtr>();
@@ -268,7 +268,7 @@ namespace DCLF
 	org::services::PipelinePayload DrawPipelines::Impl::BuildForward(rhi::Device a_device, rhi::PipelineLayoutHandle a_zLayout, const ShaderPrograms::ForwardProgram* a_program,
 		ForwardTargets a_targets, rhi::CullMode a_cull, bool a_frontCCW)
 	{
-		auto stages = Parse<2>({ &a_program->vertex, &a_program->pixel });
+		auto stages = Parse<2>({ a_program->vertex, a_program->pixel });
 		CheckPulledBindings(stages[0], false);
 		CheckPulledBindings(stages[1], true);
 		auto built = std::make_shared<rhi::PipelinePtr>();

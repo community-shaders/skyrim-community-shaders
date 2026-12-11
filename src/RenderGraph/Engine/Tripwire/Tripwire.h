@@ -90,16 +90,12 @@ namespace RenderGraph::Engine::Tripwire
 		Options a_options = {}, ID3D11DepthStencilView* a_wrap = nullptr);
 	winrt::com_ptr<ID3D11UnorderedAccessView> CreateUnorderedAccessView(ID3D11Resource* a_resource, const D3D11_UNORDERED_ACCESS_VIEW_DESC& a_desc,
 		Options a_options = {}, ID3D11UnorderedAccessView* a_wrap = nullptr);
-	/** @brief Shaders keep their bytecode for the pipeline that replaces them: a copy, or a_keeper's bytes when a_keeper owns a_bytecode. */
-	winrt::com_ptr<ID3D11VertexShader> CreateVertexShader(std::span<const std::uint8_t> a_bytecode, Options a_options = {}, ID3D11VertexShader* a_wrap = nullptr,
-		std::shared_ptr<const void> a_keeper = {});
-	winrt::com_ptr<ID3D11PixelShader> CreatePixelShader(std::span<const std::uint8_t> a_bytecode, Options a_options = {}, ID3D11PixelShader* a_wrap = nullptr,
-		std::shared_ptr<const void> a_keeper = {});
-	winrt::com_ptr<ID3D11ComputeShader> CreateComputeShader(std::span<const std::uint8_t> a_bytecode, Options a_options = {}, ID3D11ComputeShader* a_wrap = nullptr,
-		std::shared_ptr<const void> a_keeper = {});
-	/** @brief Keeps copies of the elements and of the vertex shader signature it was made against. */
-	winrt::com_ptr<ID3D11InputLayout> CreateInputLayout(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements, std::span<const std::uint8_t> a_vsBytecode,
-		Options a_options = {}, ID3D11InputLayout* a_wrap = nullptr);
+	/** @brief Shader handles keep no bytecode: in graph mode nothing reads it, since the native pipelines are built from the HLSL sources. */
+	winrt::com_ptr<ID3D11VertexShader> CreateVertexShader(Options a_options = {}, ID3D11VertexShader* a_wrap = nullptr);
+	winrt::com_ptr<ID3D11PixelShader> CreatePixelShader(Options a_options = {}, ID3D11PixelShader* a_wrap = nullptr);
+	winrt::com_ptr<ID3D11ComputeShader> CreateComputeShader(Options a_options = {}, ID3D11ComputeShader* a_wrap = nullptr);
+	/** @brief Keeps a copy of the elements. */
+	winrt::com_ptr<ID3D11InputLayout> CreateInputLayout(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements, Options a_options = {}, ID3D11InputLayout* a_wrap = nullptr);
 	winrt::com_ptr<ID3D11BlendState> CreateBlendState(const D3D11_BLEND_DESC& a_desc, Options a_options = {}, ID3D11BlendState* a_wrap = nullptr);
 	winrt::com_ptr<ID3D11DepthStencilState> CreateDepthStencilState(const D3D11_DEPTH_STENCIL_DESC& a_desc, Options a_options = {}, ID3D11DepthStencilState* a_wrap = nullptr);
 	winrt::com_ptr<ID3D11RasterizerState> CreateRasterizerState(const D3D11_RASTERIZER_DESC& a_desc, Options a_options = {}, ID3D11RasterizerState* a_wrap = nullptr);
@@ -187,9 +183,6 @@ namespace RenderGraph::Engine::Tripwire
 	 * ServiceRetired when the object dies. Call once at creation, before the object is shared.
 	 */
 	bool AttachGraphResource(void* a_object, std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner = {});
-
-	/** @brief A shader handle's bytecode, which lives as long as the handle. Empty when not a shader handle. */
-	std::span<const std::uint8_t> ShaderBytecode(const void* a_object);
 
 	/** @brief An input layout handle's elements, with semantic names owned by the handle. */
 	std::span<const D3D11_INPUT_ELEMENT_DESC> InputElements(const void* a_object);

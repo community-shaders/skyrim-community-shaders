@@ -359,8 +359,8 @@ namespace SIE
 
 	struct ShaderCacheResult
 	{
-		winrt::com_ptr<ID3DBlob> blob;
-		ShaderCompilationTask::Status status;
+		winrt::com_ptr<ID3DBlob> blob;        /**< null when failed, and when compiled but the shader store keeps the bytes (AddCompletedShader) */
+		ShaderCompilationTask::Status status; /**< Completed marks the shader compiled, whether or not blob is kept */
 		system_clock::time_point compileTime = system_clock::now();
 		bool loadedFromDisk = false; /**< true when the shader blob was read from the disk cache rather than compiled */
 	};
@@ -513,20 +513,25 @@ namespace SIE
 		*/
 		bool Clear(const std::string& a_path);
 
+		/**
+		 * @brief Records a compile's outcome: compiled with a_blob, or failed without one. The map keeps the bytes only when the shader
+		 * store does not save them (no disk cache). Otherwise the entry stays compiled without them, and a later request for the same
+		 * key reads them back from the store (ClaimCompilation). The shader objects made from a_blob are the caller's.
+		 */
 		bool AddCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, winrt::com_ptr<ID3DBlob> a_blob, bool fromDisk = false);
 
 		enum class ClaimResult
 		{
-			CacheHit,  // Already compiled; use the returned blob
+			CacheHit,  // Already compiled and its bytes kept; use the returned blob
 			Claimed,   // Claimed as Pending; caller must compile and call AddCompletedShader
 			Failed     // Previous attempt failed; skipped until invalidation drops the entry
 		};
 		std::pair<ClaimResult, winrt::com_ptr<ID3DBlob>> ClaimCompilation(const std::string& key);
 		void ResolvePendingFailure(const std::string& key);
 
-		winrt::com_ptr<ID3DBlob> GetCompletedShader(const std::string& a_key);
-		winrt::com_ptr<ID3DBlob> GetCompletedShader(const SIE::ShaderCompilationTask& a_task);
-		winrt::com_ptr<ID3DBlob> GetCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor);
+		/** @brief Whether the key compiled successfully since its source last changed. Says nothing of whether its bytes are kept. */
+		bool IsShaderCompleted(const std::string& a_key);
+		bool IsShaderCompleted(const SIE::ShaderCompilationTask& a_task);
 		bool IsShaderLoadedFromDisk(const std::string& a_key);
 		ShaderCompilationTask::Status GetShaderStatus(const std::string& a_key);
 		std::string GetShaderStatsString(bool a_timeOnly = false, bool a_elapsedOnly = false);

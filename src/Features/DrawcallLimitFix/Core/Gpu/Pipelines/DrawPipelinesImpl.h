@@ -1379,15 +1379,15 @@ namespace DCLF
 		};
 
 		/** @brief A SPIR-V module's hash. */
-		static std::uint64_t ModuleHash(const std::vector<std::byte>& a_module) { return ankerl::unordered_dense::detail::wyhash::hash(a_module.data(), a_module.size()); }
+		static std::uint64_t ModuleHash(std::span<const std::byte> a_module) { return ankerl::unordered_dense::detail::wyhash::hash(a_module.data(), a_module.size()); }
 
 		/** @brief Parses SPIR-V modules, or throws. */
 		template <std::size_t N>
-		static std::array<SpirvReflection, N> Parse(const std::array<const std::vector<std::byte>*, N>& a_modules)
+		static std::array<SpirvReflection, N> Parse(const std::array<std::span<const std::byte>, N>& a_modules)
 		{
 			std::array<SpirvReflection, N> out;
 			for (std::size_t i = 0; i < N; ++i)
-				if (!out[i].Parse(*a_modules[i]))
+				if (!out[i].Parse(a_modules[i]))
 					throw std::runtime_error("not SPIR-V");
 			return out;
 		}
@@ -1415,7 +1415,7 @@ namespace DCLF
 			rhi::PipelineLayoutHandle a_layout, rhi::PipelineLayoutHandle a_zLayout, PipelineKey a_key, const ShaderPrograms::Program* a_program, TargetFormats a_targets,
 			EngineState a_state, bool a_frontCCW);
 		/** @brief A forward key's plain colour pipeline. If the pulled stages will not build it stays null and the key's other pipelines stand. */
-		static void BuildPulledColour(rhi::Device a_device, rhi::PipelineLayoutHandle a_zLayout, const std::vector<std::byte>& a_vertex, const std::vector<std::byte>& a_pixel,
+		static void BuildPulledColour(rhi::Device a_device, rhi::PipelineLayoutHandle a_zLayout, std::span<const std::byte> a_vertex, std::span<const std::byte> a_pixel,
 			const PipelineDesc& a_colour, std::string_view a_name, Built& a_built, rhi::PipelinePtr Built::* a_into = &Built::pulledColour);
 
 		static org::services::PipelinePayload Build(rhi::Device a_device, rhi::PipelineLayoutHandle a_layout, rhi::PipelineLayoutHandle a_zLayout, PipelineKey a_key,

@@ -25,6 +25,10 @@ namespace Util
 	/// The store, opened on first use. Settings must be loaded by then: the disk cache setting decides whether it saves anything.
 	std::shared_ptr<org::services::ShaderStore> SharedShaderStore();
 
+	/// Whether the store saves what it builds (the disk cache is on), so a build it already made can be read back instead of kept
+	/// in memory. Opens the store.
+	bool ShaderStoreSaves();
+
 	/// Source files may have changed, so the store must read them again. Does nothing before the store is opened, so this
 	/// is safe at any time: ShaderCache::Clear also runs at exit, when it is too late to open the store.
 	void BeginShaderStoreGeneration();

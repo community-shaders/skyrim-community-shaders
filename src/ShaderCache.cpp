@@ -2300,9 +2300,11 @@ namespace SIE
 		// Building the descriptor string costs more than the log call, so only do it when debug logging is on.
 		if (spdlog::should_log(spdlog::level::debug))
 			logger::debug("Adding {} shader to map: {}", magic_enum::enum_name(status), SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, false));
-		// The map's blob is shared across threads; the caller's d3dcompiler blob stays with the caller.
+		// The status marks the shader compiled. Its bytes are kept only when the store cannot give them back: a later request for this
+		// key (another descriptor with the same defines) reads them from the store instead. The map's blob is shared across threads,
+		// and the caller's d3dcompiler blob stays with the caller.
 		winrt::com_ptr<ID3DBlob> shared;
-		if (a_blob)
+		if (a_blob && !Util::ShaderStoreSaves())
 			shared.attach(new SharedBlob(*a_blob));
 		{
 			std::unique_lock lockM{ mapMutex };
@@ -2355,7 +2357,7 @@ namespace SIE
 						logger::debug("Shader already compiled; using cache: {}", key);
 						return { ClaimResult::CacheHit, entry.blob };
 					}
-					break;  // Completed with nullptr blob — re-compile
+					break;  // Compiled, its bytes not kept: the store gives them back
 				}
 				if (entry.status == ShaderCompilationTask::Status::Failed) {
 					return { ClaimResult::Failed, nullptr };
@@ -2389,7 +2391,7 @@ namespace SIE
 		}
 	}
 
-	winrt::com_ptr<ID3DBlob> ShaderCache::GetCompletedShader(const std::string& a_key)
+	bool ShaderCache::IsShaderCompleted(const std::string& a_key)
 	{
 		std::string type = SIE::SShaderCache::GetTypeFromShaderString(a_key);
 		UpdateShaderModifiedTime(type);
@@ -2400,26 +2402,16 @@ namespace SIE
 					a_key,
 					std::format("{:%H:%M:%S}", shaderMap.at(a_key).compileTime),
 					std::format("{:%H:%M:%S}", GetModifiedShaderMapTime(type)));
-				return nullptr;
+				return false;
 			}
-			auto status = shaderMap.at(a_key).status;
-			if (status != ShaderCompilationTask::Status::Pending)
-				return shaderMap.at(a_key).blob;
+			return shaderMap.at(a_key).status == ShaderCompilationTask::Status::Completed;
 		}
-		return nullptr;
+		return false;
 	}
 
-	winrt::com_ptr<ID3DBlob> ShaderCache::GetCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader,
-		uint32_t descriptor)
+	bool ShaderCache::IsShaderCompleted(const ShaderCompilationTask& a_task)
 	{
-		auto key = SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, true);
-		return GetCompletedShader(key);
-	}
-
-	winrt::com_ptr<ID3DBlob> ShaderCache::GetCompletedShader(const ShaderCompilationTask& a_task)
-	{
-		auto key = a_task.GetString();
-		return GetCompletedShader(key);
+		return IsShaderCompleted(a_task.GetString());
 	}
 
 	bool ShaderCache::IsShaderLoadedFromDisk(const std::string& a_key)
@@ -3579,7 +3571,7 @@ namespace SIE
 			return;
 		auto inProgressIt = tasksInProgress.find(task);
 		auto processedIt = processedTasks.find(task);
-		if (inProgressIt == tasksInProgress.end() && processedIt == processedTasks.end() && !demandedTasks.contains(task) && !globals::shaderCache->GetCompletedShader(task)) {
+		if (inProgressIt == tasksInProgress.end() && processedIt == processedTasks.end() && !demandedTasks.contains(task) && !globals::shaderCache->IsShaderCompleted(task)) {
 			LARGE_INTEGER now;
 			QueryPerformanceCounter(&now);
 			auto queuedTask = task;
@@ -3656,7 +3648,7 @@ namespace SIE
 	{
 		auto& cache = ShaderCache::Instance();
 		auto key = task.GetString();
-		auto shaderBlob = cache.GetCompletedShader(key);
+		const bool compiled = cache.IsShaderCompleted(key);
 
 		bool shouldLogCompletion = false;
 		double completionTimeMs = 0.0;
@@ -3677,7 +3669,7 @@ namespace SIE
 			std::scoped_lock lock(compilationMutex);
 
 			// Update task counters
-			if (shaderBlob) {
+			if (compiled) {
 				logger::debug("Compiling Task succeeded: {}", key);
 				completedTasks++;
 			} else {

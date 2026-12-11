@@ -27,7 +27,6 @@ namespace RenderGraph::Engine::Pipeline
 
 		enum class EntryKind : std::uint8_t
 		{
-			Shader,
 			InputLayout,
 			Blend,
 			DepthStencil,
@@ -165,22 +164,6 @@ namespace RenderGraph::Engine::Pipeline
 		}
 	}
 
-	ShaderDescription::ShaderDescription(Stage a_stage, std::span<const std::uint8_t> a_bytecode) :
-		stage(a_stage),
-		bytecode(a_bytecode.begin(), a_bytecode.end())
-	{
-	}
-
-	std::shared_ptr<const ShaderDescription> RecordShader(Stage a_stage, IUnknown* a_object, std::span<const std::uint8_t> a_bytecode)
-	{
-		winrt::com_ptr<ID3D11DeviceChild> child;
-		if (!GraphMode() || !a_object || a_bytecode.empty() || FAILED(a_object->QueryInterface(IID_PPV_ARGS(child.put()))))
-			return nullptr;
-		auto description = std::make_shared<ShaderDescription>(a_stage, a_bytecode);
-		Insert(a_object, child.get(), EntryKind::Shader, description);
-		return description;
-	}
-
 	std::shared_ptr<const InputLayoutDescription> RecordInputLayout(ID3D11InputLayout* a_object, std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements)
 	{
 		if (!GraphMode() || !a_object)
@@ -194,11 +177,6 @@ namespace RenderGraph::Engine::Pipeline
 			description->elements[i].SemanticName = description->semantics[i].c_str();
 		Insert(a_object, a_object, EntryKind::InputLayout, description);
 		return description;
-	}
-
-	std::shared_ptr<const ShaderDescription> FindShader(IUnknown* a_object)
-	{
-		return Lookup<ShaderDescription>(RealOf(a_object), EntryKind::Shader);
 	}
 
 	std::shared_ptr<const InputLayoutDescription> FindInputLayout(ID3D11InputLayout* a_object)
