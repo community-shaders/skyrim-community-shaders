@@ -5,8 +5,6 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <mutex>
-#include <vector>
 
 namespace
 {
@@ -35,17 +33,20 @@ namespace
 
 	struct Pending
 	{
+		Pending* next;
 		void* cell;
 		void* data;
 		std::uint64_t stamp;
 		Clock::time_point time;
 	};
 
-	// Touched by the dropping threads (the grid purge runs on the main thread, or on CS's simulation lane when it runs the
-	// game's update) and once by the exit report; never by the loader, which shares only the slots with them.
-	std::mutex g_pendingLock;
-	std::vector<Pending> g_pending;
-	std::size_t g_pendingBytes = 0;
+	// The kept blocks, a lock-free stack. Touched by the dropping threads (the grid purge runs on the main thread, or on CS's
+	// simulation lane when it runs the game's update) and once by the exit report; never by the loader, which shares only the
+	// slots with them. Only whole chains are pushed and only the whole stack is taken, never one entry: a push links to
+	// whatever the head is when its exchange succeeds, so a head freed and allocated again in between does no harm (no ABA).
+	std::atomic<Pending*> g_pending{ nullptr };
+	std::atomic<std::size_t> g_pendingCount{ 0 };
+	std::atomic<std::size_t> g_pendingBytes{ 0 };
 
 	std::atomic<std::uint64_t> g_drops{ 0 };
 	std::atomic<std::uint64_t> g_immediate{ 0 };
@@ -55,10 +56,17 @@ namespace
 	DWORD g_mainThread = 0;                     // the thread that ran Install (post-post-load): the game's main thread
 	std::atomic<std::uint64_t> g_temporary{ 0 };
 	std::atomic<std::uint64_t> g_slotOverflow{ 0 };
-	std::size_t g_pendingMax = 0;
-	std::size_t g_pendingBytesMax = 0;
-	std::int64_t g_maxWaitMs = 0;
-	bool g_warnedPending = false;
+	std::atomic<std::size_t> g_pendingMax{ 0 };
+	std::atomic<std::size_t> g_pendingBytesMax{ 0 };
+	std::atomic<std::int64_t> g_maxWaitMs{ 0 };
+	std::atomic<bool> g_warnedPending{ false };
+
+	template <class T>
+	void RaiseTo(std::atomic<T>& a_max, T a_value)
+	{
+		for (T seen = a_max.load(std::memory_order_relaxed); seen < a_value && !a_max.compare_exchange_weak(seen, a_value, std::memory_order_relaxed);) {
+		}
+	}
 
 	/** @brief True while a loader task that began at or before a_stamp may still be running. */
 	bool Covered(std::uint64_t a_stamp)
@@ -74,24 +82,50 @@ namespace
 		return g_cellSize + (a_entry.data ? kExteriorDataSize : 0);
 	}
 
-	/** @brief Frees the kept blocks no running loader task can still hold. The list is short (single digits). */
-	void DrainLocked()
+	/** @brief Pushes the chain a_first .. a_last. The release publishes the entries, and the drops they stand for, to the thread that takes them. */
+	void Push(Pending* a_first, Pending* a_last)
 	{
-		for (auto it = g_pending.begin(); it != g_pending.end();) {
-			if (Covered(it->stamp)) {
-				++it;
-				continue;
-			}
-			const auto entry = *it;
-			it = g_pending.erase(it);
-			g_pendingBytes -= EntryBytes(entry);
-			if (entry.data)
-				RE::free(entry.data);
-			RE::free(entry.cell);
-			g_freedLate.fetch_add(1, std::memory_order_relaxed);
-			const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - entry.time).count();
-			g_maxWaitMs = (std::max)(g_maxWaitMs, static_cast<std::int64_t>(waited));
+		a_last->next = g_pending.load(std::memory_order_relaxed);
+		while (!g_pending.compare_exchange_weak(a_last->next, a_first, std::memory_order_release, std::memory_order_relaxed)) {
 		}
+	}
+
+	/**
+	 * @brief Takes the whole stack, frees the blocks no running loader task can still hold and pushes the rest back. Each entry is
+	 * this thread's alone in between; a drain that runs meanwhile does not see it and leaves it to the next one.
+	 *
+	 * Why a free is safe: say a task found the cell in cellMap. Its slot's exchange came before that read, and the read before the
+	 * drop's unlink was visible, so the exchange came before the unlink, which came before the drop's epoch increment and its push.
+	 * Taking the entry (acquire, against the push's release) puts the slot loads below after all of them, on whichever thread
+	 * drains. So the loads see the task's epoch, which is at most the stamp and keeps the entry, or what the loader stored there
+	 * later. That is kIdle or a later task's epoch, stored after the task's last read, and the load acquires it, so the free comes
+	 * after that read. The exchange and the increment are locked instructions, which keep the engine's plain accesses to cellMap
+	 * on their side of them on x86.
+	 */
+	void Drain()
+	{
+		Pending *first = nullptr, *last = nullptr;
+		for (auto* entry = g_pending.exchange(nullptr, std::memory_order_acquire); entry;) {
+			auto* next = entry->next;
+			if (Covered(entry->stamp)) {
+				entry->next = first;
+				first = entry;
+				if (!last)
+					last = entry;
+			} else {
+				g_pendingCount.fetch_sub(1, std::memory_order_relaxed);
+				g_pendingBytes.fetch_sub(EntryBytes(*entry), std::memory_order_relaxed);
+				if (entry->data)
+					RE::free(entry->data);
+				RE::free(entry->cell);
+				g_freedLate.fetch_add(1, std::memory_order_relaxed);
+				RaiseTo(g_maxWaitMs, static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - entry->time).count()));
+				delete entry;
+			}
+			entry = next;
+		}
+		if (first)
+			Push(first, last);
 	}
 
 	using DeletingDtor = void (*)(void*, std::uint32_t);
@@ -143,10 +177,7 @@ namespace
 			g_temporary.fetch_add(1, std::memory_order_relaxed);
 		if (GetCurrentThreadId() != g_mainThread)
 			g_offMain.fetch_add(1, std::memory_order_relaxed);
-		{
-			std::scoped_lock lock(g_pendingLock);
-			DrainLocked();
-		}
+		Drain();
 		// After the unlink (the drop removed the cell from cellMap under the map's lock just before): a run that loads a
 		// later epoch reads cellMap after this and cannot find the cell.
 		const auto stamp = g_epoch.fetch_add(1, std::memory_order_seq_cst);
@@ -158,19 +189,18 @@ namespace
 		t_droppingCell = reinterpret_cast<std::uintptr_t>(a_cell);
 		t_keptData = nullptr;
 		deletingDtor(a_cell, 0);  // the destructor, unchanged; the exterior data hook keeps that block
-		const Pending entry{ a_cell, t_keptData, stamp, Clock::now() };
+		auto* entry = new Pending{ nullptr, a_cell, t_keptData, stamp, Clock::now() };
 		t_droppingCell = 0;
 		t_keptData = nullptr;
 		g_deferred.fetch_add(1, std::memory_order_relaxed);
-		std::scoped_lock lock(g_pendingLock);
-		g_pending.push_back(entry);
-		g_pendingBytes += EntryBytes(entry);
-		g_pendingMax = (std::max)(g_pendingMax, g_pending.size());
-		g_pendingBytesMax = (std::max)(g_pendingBytesMax, g_pendingBytes);
-		if (g_pending.size() > kPendingWarning && !g_warnedPending) {
-			g_warnedPending = true;
-			logger::warn("[Engine Fixes] Cell Free Defer: {} purged cells wait for a background loader task that began before them", g_pending.size());
-		}
+		// Counted before the push: another thread may free the entry as soon as it is on the stack.
+		const auto bytes = EntryBytes(*entry);
+		const auto count = g_pendingCount.fetch_add(1, std::memory_order_relaxed) + 1;
+		RaiseTo(g_pendingMax, count);
+		RaiseTo(g_pendingBytesMax, g_pendingBytes.fetch_add(bytes, std::memory_order_relaxed) + bytes);
+		Push(entry, entry);
+		if (count > kPendingWarning && !g_warnedPending.exchange(true, std::memory_order_relaxed))
+			logger::warn("[Engine Fixes] Cell Free Defer: {} purged cells wait for a background loader task that began before them", count);
 	}
 
 	/** @brief Patch site C (AE): the destructor's `AE 19300(cellData, 1)`. For the cell being dropped, frees the exterior data's contents now and keeps its block. */
@@ -269,14 +299,13 @@ void CellFreeDeferFix::Install()
 	logger::info("[Engine Fixes] {}: purged cells' memory waits for the background loader's task in flight ", GetName());
 
 	::Testing::RegisterExitReport([] {
-		std::scoped_lock lock(g_pendingLock);
-		const auto pendingAtExit = g_pending.size();
-		const auto bytesAtExit = g_pendingBytes;
-		DrainLocked();  // whatever no running task can hold, so a leak shows as what stays
+		const auto pendingAtExit = g_pendingCount.load();
+		const auto bytesAtExit = g_pendingBytes.load();
+		Drain();  // whatever no running task can hold, so a leak shows as what stays
 		::Testing::SetReport("cell_free_defer", { { "drops", g_drops.load() }, { "immediate", g_immediate.load() }, { "deferred", g_deferred.load() },
 													{ "freed_late", g_freedLate.load() }, { "pending_at_exit", pendingAtExit }, { "deferred_bytes_at_exit", bytesAtExit },
-													{ "pending_after_drain", g_pending.size() }, { "deferred_bytes_after_drain", g_pendingBytes }, { "pending_max", g_pendingMax },
-													{ "peak_deferred_bytes", g_pendingBytesMax }, { "max_wait_ms", g_maxWaitMs }, { "off_main", g_offMain.load() },
+													{ "pending_after_drain", g_pendingCount.load() }, { "deferred_bytes_after_drain", g_pendingBytes.load() }, { "pending_max", g_pendingMax.load() },
+													{ "peak_deferred_bytes", g_pendingBytesMax.load() }, { "max_wait_ms", g_maxWaitMs.load() }, { "off_main", g_offMain.load() },
 													{ "temporary", g_temporary.load() }, { "slot_overflow", g_slotOverflow.load() } });
 	});
 }
