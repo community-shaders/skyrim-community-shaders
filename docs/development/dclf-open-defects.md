@@ -165,7 +165,7 @@ Confirmed in game; details in the decision named.
     flight's end in native Vulkan): DCLF's frame tickets, with their material records, scene tables and water captures,
     waited behind the engine lane's backlog of released scene objects. Frame holders now retire through their own lane,
     drained first; engine shader bytecode and DCLF stage binaries are no longer held twice. Held still after
-    `flight-mem-quick`: 13.8 GB (Vulkan) and 14.0 GB (D3D12) against D3D11's 11.8 GB; decision TBD (`plans/graph-memory.md`).
+    `flight-mem-quick`: 13.8 GB (Vulkan) and 14.0 GB (D3D12) against D3D11's 11.8 GB; decision 517 (`plans/graph-memory.md`).
 -   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
     first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
     smaller and upright. The eye is now the drawn camera plus the game half's offset: decision 487, `plans/fp-arms.md`.
@@ -294,7 +294,7 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     is live, and kept recordings and cached handoffs record in their own shards, one epoch group per shard. Still, 770 of
     the main pool's 1,985 recordings at held-60 are dead: inline late batches stack re-recordings in frame shards, and kept
     groups split across shards when claims contend. Idle shards keep their memory after a spike. On `flight-mem-quick`
-    after decision TBD: 2.0 GB against Vulkan's 0.8 GB at held-15 (`plans/graph-memory.md`). The dead recordings are
+    after decision 517: 2.0 GB against Vulkan's 0.8 GB at held-15 (`plans/graph-memory.md`). The dead recordings are
     pinned by inline late batches' unkeyed lists (re-recorded every submission); giving them their own shards or groups
     cost 330-510 more allocators for no clear non-local gain, and was reverted. **Next (design decision):** record inline
     batches once and key them, or reset their shards on another rule; and retire idle allocators above the recent

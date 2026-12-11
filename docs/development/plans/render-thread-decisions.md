@@ -4140,3 +4140,18 @@ pushes until the user is back.
      write-combined commit for device-local memory, counted in private bytes but not resident: memory baselines should
      read working set beside private bytes. Open for the user: shader bytecode held 4-5 times in the native modes (about
      1.3 GB), DXVK's IR and cache retention, and the game's own ini budgets.
+
+517. **Frame holders retire before the engine lane's backlog; shader bytecode held once** (lead memgap,
+     `fix/graph-memory`, [graph-memory.md](graph-memory.md)). After a fast flight both native modes rose about 500 MB a
+     second for 15 s held still: frame tickets (535 live), installed frames and snapshots retired through the engine lane
+     in push order behind 10,000-19,000 released scene objects drained under its 2 ms budget, holding their material
+     records (3.8 GB), scene table columns (0.8 GB) and water captures. A frame lane (`Snapshot::Retire::Lane::Frame`)
+     takes those holders and is drained without a budget right before the engine lane (longest drain about 1.9 ms; live
+     tickets 3-8). DCLF's stage requests no longer keep a copy in the compiler's memory cache (about 250 MB), and Tripwire
+     shader handles share the engine shader description's bytecode instead of copying it (about 220 MB).
+     `flight-mem-quick` (new: 2 legs of seed 1 at 9000 units a second, about 25 s of flight), held-15 private / working
+     set: native Vulkan 24.7 / 18.8 to 13.8 / 8.7 GB, native D3D12 24.4 / 18.7 to 14.0 / 9.2 GB, D3D11 11.3-11.8 / 5.5-5.8.
+     Left: graph modes 2.0-2.9 GB above D3D11 (descriptor heap, DCLF program copies of stage binaries, ORG tables, the
+     NVIDIA driver's non-resident commit); D3D12 non-local about 1.2 GB above Vulkan from inline late batches' dead
+     re-recordings, which needs a design choice. The frame lane is part of the retire system tracked in
+     `dclf-architecture-defects.md`.
