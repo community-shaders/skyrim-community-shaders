@@ -828,6 +828,7 @@ namespace DCLF
 				std::array<Sample, 6> history{};  // the last fades, newest last
 				std::uint32_t samples = 0;
 				std::uint32_t listedFrame = 0;  // the frame of the listing's first event
+				std::uint32_t firstWord = 0, firstFrame = 0;  // the listing's first sample
 			};
 			struct ObjectTrack
 			{
@@ -836,6 +837,10 @@ namespace DCLF
 				std::uint32_t since = 0;  // the frame bits took their value
 				std::uint32_t previousBits = 0, previousSince = 0;
 				bool seen = false;
+				// The fade root at the last event and the one before: its slot, generation and node.
+				std::uint32_t root = 0xFFFFFFFFu, rootGeneration = 0, previousRoot = 0xFFFFFFFFu, previousRootGeneration = 0;
+				const void* rootNode = nullptr;
+				const void* previousRootNode = nullptr;
 			};
 			struct State
 			{
@@ -960,6 +965,8 @@ namespace DCLF
 					root.fadingIn = true;
 				std::rotate(root.history.begin(), root.history.begin() + 1, root.history.end());
 				root.history.back() = { a_frame, fade };
+				if (!root.samples)
+					root.firstWord = word, root.firstFrame = a_frame;
 				++root.samples;
 				root.word = word;
 			}
@@ -997,10 +1004,15 @@ namespace DCLF
 						const auto roots = Extensions::RootListOf(a_tables);
 						const std::uint32_t root = roots.RootOf(a_event.slot);
 						const auto* track = root < state.roots.size() && state.roots[root].seen ? &state.roots[root] : nullptr;
-						return fmt::format("object {} ({:x}) {} for {} frames from frame {} ({} -> {} -> {}), root {} {}, its fade {} (listing seen {} frames ago)",
+						const void* rootNode = root != kNoFadeRoot ? roots.NodeOf(root) : nullptr;
+						return fmt::format(
+							"object {} ({:x}) {} for {} frames from frame {} ({} -> {} -> {}), root {} gen {} {} ({}), its fade {} (listing seen {} frames ago); "
+							"before: root {} gen {} {} ({})",
 							a_event.slot, reinterpret_cast<std::uintptr_t>(geometry), visible ? "hidden" : "drawn", a_frame - object.since, object.since,
-							object.previousBits, object.bits, bits, root, root != kNoFadeRoot ? RootName(roots.NodeOf(root)) : std::string("(none)"),
-							track ? WordText(track->word) : std::string("not tracked"), track ? a_frame - track->listedFrame : 0u);
+							object.previousBits, object.bits, bits, root, track ? track->generation : 0u, rootNode ? RootName(rootNode) : std::string("(none)"), rootNode,
+							track ? fmt::format("{} (first {} at frame {})", WordText(track->word), WordText(track->firstWord), track->firstFrame) : std::string("not tracked"),
+							track ? a_frame - track->listedFrame : 0u, object.previousRoot, object.previousRootGeneration,
+							object.previousRootNode ? RootName(object.previousRootNode) : std::string("(none)"), object.previousRootNode);
 					};
 					if (edge)
 						(visible ? edgeDrops : edgeFlashes).fetch_add(1, std::memory_order_relaxed);
@@ -1011,6 +1023,15 @@ namespace DCLF
 				object.previousSince = object.since;
 				object.bits = bits;
 				object.since = a_frame;
+				{
+					object.previousRoot = object.root;
+					object.previousRootGeneration = object.rootGeneration;
+					object.previousRootNode = object.rootNode;
+					const auto roots = Extensions::RootListOf(a_tables);
+					object.root = roots.RootOf(a_event.slot);
+					object.rootNode = object.root != kNoFadeRoot ? roots.NodeOf(object.root) : nullptr;
+					object.rootGeneration = object.root != kNoFadeRoot && object.root < state.roots.size() ? state.roots[object.root].generation : 0u;
+				}
 			}
 		}
 

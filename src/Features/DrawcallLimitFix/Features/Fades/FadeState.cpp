@@ -369,6 +369,36 @@ namespace DCLF::FadeState
 		return frame;
 	}
 
+	FadeFrame FrameNow()
+	{
+		FadeFrame frame = EngineFrame();
+		if (const auto* camera = MainCameraNow()) {
+			frame.eye[0] = camera->world.translate.x;
+			frame.eye[1] = camera->world.translate.y;
+			frame.eye[2] = camera->world.translate.z;
+			frame.lodAdjust = At<float>(camera, kCameraLodAdjust);
+		}
+		return frame;
+	}
+
+	bool FirstUpdateSnap(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame)
+	{
+		// OnVisible on a copy, when its fade update goes straight to its target: the node was last visible more than a frame ago
+		// (the long-unseen snap, then a fade in or out that jumps rather than steps). A leaf or tree node's LOD step stamps the frame
+		// first, so its fade steps and is left to FadeStateCS. The copy keeps the metric and LOD fields out.
+		const std::uint32_t plan = a_root.bits & kFadeRootPlanMask;
+		if (!a_frame.fadesOn || a_frame.lodAdjust == 0.0f || SinceVisible(a_state, a_frame) <= 1 ||
+			((plan == kFadeRootLeaf || plan == kFadeRootTree) && a_frame.lodUpdates))
+			return false;
+		FadeNodeState next = a_state;
+		OnVisible(next, a_root, a_centre, a_frame);
+		const bool changed = std::bit_cast<std::uint32_t>(next.currentFade) != std::bit_cast<std::uint32_t>(a_state.currentFade) ||
+		                     ((next.flags ^ a_state.flags) & kFadeFlagFadedIn) != 0;
+		a_state.currentFade = next.currentFade;
+		a_state.flags = (a_state.flags & ~kFadeFlagFadedIn) | (next.flags & kFadeFlagFadedIn);
+		return changed;
+	}
+
 	std::shared_ptr<const void> TakeTicketPart()
 	{
 		auto t = std::make_shared<TicketFades>();
