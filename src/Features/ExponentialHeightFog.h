@@ -82,9 +82,16 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(Settings);
 	static_assert(sizeof(Settings) == 208);
 
+	/**
+	 * @brief Skip drawing height fog while the world map is open.
+	 * Drawing only: the volumetric prepass keeps accumulating its temporal history, so the fog is
+	 * already converged when the map closes. CPU-side, so it is not part of the shader-visible Settings.
+	 */
+	bool disableInWorldMap = false;
+
 	Settings GetCommonBufferData() const;
 	/** @brief Reports whether height fog contributes in the current scene. */
-	bool IsActive() const { return loaded && settings.enabled && !IsSuppressed(); }
+	bool IsActive() const { return loaded && settings.enabled && !IsSuppressed() && !IsHiddenInWorldMap(); }
 
 private:
 	struct VolumetricFogCB
@@ -106,6 +113,8 @@ private:
 
 	/** @brief Shaders see height fog as disabled: an ENB preset replaces it without handing it back to CS, or the flat world map is open. */
 	bool IsSuppressed() const;
+	/** @brief The world map is open and the user chose not to draw height fog there. Accumulation is unaffected. */
+	bool IsHiddenInWorldMap() const;
 	void EnsureVolumetricResources();
 	void ReleaseVolumetricResources();
 	void BindIntegratedLightScattering();

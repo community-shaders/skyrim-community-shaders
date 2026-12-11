@@ -74,16 +74,19 @@ namespace
 void ExponentialHeightFog::RestoreDefaultSettings()
 {
 	settings = {};
+	disableInWorldMap = false;
 }
 
 void ExponentialHeightFog::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	disableInWorldMap = o_json.value("disableInWorldMap", false);
 }
 
 void ExponentialHeightFog::SaveSettings(json& o_json)
 {
 	o_json = settings;
+	o_json["disableInWorldMap"] = disableInWorldMap;
 }
 
 ExponentialHeightFog::Settings ExponentialHeightFog::GetCommonBufferData() const
@@ -96,7 +99,8 @@ ExponentialHeightFog::Settings ExponentialHeightFog::GetCommonBufferData() const
 	linearLighting.SRGBToWorking(&data.volumetricFogAlbedo.x);
 	linearLighting.SRGBToWorking(&data.volumetricFogEmissive.x);
 
-	if (IsSuppressed())
+	// Shaders gate every fog draw on `enabled`; the volumetric prepass is not gated by it
+	if (IsSuppressed() || IsHiddenInWorldMap())
 		data.enabled = 0;
 
 	return data;
@@ -108,6 +112,11 @@ bool ExponentialHeightFog::IsSuppressed() const
 	return globals::features::effects11.OwnsFeature(E11Handoff::Feature::HeightFog) || globals::state->IsFlatWorldMapOpen();
 }
 
+bool ExponentialHeightFog::IsHiddenInWorldMap() const
+{
+	return disableInWorldMap && globals::state->isMapMenuOpen;
+}
+
 void ExponentialHeightFog::DrawSettings()
 {
 	const bool managedByEffects11 = globals::features::effects11.OwnsFeature(E11Handoff::Feature::HeightFog);
@@ -116,6 +125,8 @@ void ExponentialHeightFog::DrawSettings()
 	const Util::DefaultsWhileActive<Settings> shownDefaults(settings, managedByEffects11);
 
 	ImGui::Checkbox(T(TKEY("enable_exp_height_fog"), "Enable Exponential Height Fog"), (bool*)&settings.enabled);
+	ImGui::Checkbox(T(TKEY("disable_in_world_map"), "Disable in World Map"), &disableInWorldMap);
+	Util::HoverTip(T(TKEY("disable_in_world_map_tooltip"), "Does not draw height fog while the world map is open. The volumetric fog keeps accumulating in the background, so it is already settled when the map closes."));
 	ImGui::SliderFloat(T(TKEY("start_distance"), "Start Distance"), &settings.startDistance, 0.0f, 100000.0f, "%.1f");
 	Util::HoverTip(T(TKEY("start_distance_tooltip"), "Distance from the camera, in game units, before which no height fog accumulates. Keeps nearby objects clear."));
 	ImGui::SliderFloat(T(TKEY("fog_height"), "Fog Height"), &settings.fogHeight, -22000.0f, 22000.0f, "%.1f");

@@ -12,6 +12,7 @@
                 "rapidcsv",
                 {
                     "name": "spdlog",
+                    "default-features": false,
                     "features": ["wchar"]
                 }
             ]

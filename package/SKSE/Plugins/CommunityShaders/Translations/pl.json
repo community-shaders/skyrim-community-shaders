@@ -270,7 +270,7 @@
     "cs_editor.enable_inherit_tooltip": "Włącza dziedziczenie dla tej właściwości",
     "cs_editor.enabled_badge": "Włączone",
     "cs_editor.error_loading_reset": "Błąd wczytywania {} - przywracanie wartości oryginalnych",
-    "cs_editor.exit_free_camera": "Wyjdź ze swobodnej kamery",
+    "cs_editor.exit_free_camera": "Wznów tryb swobodnej kamery ({key}, aby wyjść)",
     "cs_editor.exit_play_mode": "Wyjdź z trybu gry",
     "cs_editor.export_preset": "Eksportuj preset...",
     "cs_editor.export_preset_empty_tooltip": "Nie ma jeszcze czego eksportować: najpierw utwórz ustawienia sceny, zapisz edycje formularzy lub wczytaj preset Efektów końcowych albo Effects 11.",

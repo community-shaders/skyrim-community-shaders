@@ -79,6 +79,18 @@ jobs:
                   configurePreset: ${{ matrix.compiler.cmake-preset }}
                   buildPreset: ${{ matrix.compiler.cmake-preset }}
 
+            - name: Warn when CommonLib was built from source
+              shell: pwsh
+              run: |
+                  $buildDir = "${{ matrix.compiler.build-dir }}"
+                  $generated = @(@("$buildDir/CommunityShaders.vcxproj", "$buildDir/build.ninja") | Where-Object { Test-Path $_ })
+                  $fromSource = $generated.Count -gt 0 -and [bool](Select-String -Path $generated -Pattern "CommonLibSSE\.vcxproj|CommonLibSSE\.dir" -Quiet)
+                  if ($fromSource) {
+                      $message = "CommonLibSSE was compiled from source (prebuilt bundle unused), adding about 20 minutes. Run tools/check-commonlib-prebuilt.py and see the CMake configure log for the rejection reason."
+                      Write-Host "::warning::$message"
+                      "- ${{ matrix.compiler.name }}: $message" >> $env:GITHUB_STEP_SUMMARY
+                  }
+
             - name: Extract version from CMake
               id: get_version
               shell: pwsh

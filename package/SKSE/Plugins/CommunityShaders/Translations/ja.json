@@ -268,7 +268,7 @@
     "cs_editor.enable_inherit_tooltip": "天候ウィジェットに「親から継承」のオプションを表示します",
     "cs_editor.enabled_badge": "[有効]",
     "cs_editor.error_loading_reset": "{} の読み込みでエラー - バニラに戻します",
-    "cs_editor.exit_free_camera": "フリーカメラを終了 (右クリックまたは Shift+End)",
+    "cs_editor.exit_free_camera": "フリーカメラを再開（{key}で終了）",
     "cs_editor.exit_play_mode": "プレイモードを終了 (右クリックまたは Shift+End)",
     "cs_editor.export_preset": "プリセットを書き出し...",
     "cs_editor.export_preset_empty_tooltip": "書き出すものがまだありません。先にシーン設定を作成するか、フォームの編集を保存するか、ポストプロセスまたは Effects 11 プリセットを読み込んでください。",

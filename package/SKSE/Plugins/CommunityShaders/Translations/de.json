@@ -270,7 +270,7 @@
     "cs_editor.enable_inherit_tooltip": "Optionen zum Übernehmen vom übergeordneten Wetter in Wetter-Widgets anzeigen",
     "cs_editor.enabled_badge": "[Aktiviert]",
     "cs_editor.error_loading_reset": "Fehler beim Laden von {}, wird auf Vanilla zurückgesetzt",
-    "cs_editor.exit_free_camera": "Freie Kamera verlassen (Rechtsklick oder Umschalt+Ende)",
+    "cs_editor.exit_free_camera": "Freie Kamera fortsetzen (mit {key} beenden)",
     "cs_editor.exit_play_mode": "Spielmodus verlassen (Rechtsklick oder Umschalt+Ende)",
     "cs_editor.export_preset": "Preset exportieren...",
     "cs_editor.export_preset_empty_tooltip": "Noch nichts zu exportieren: Szeneneinstellungen festlegen, Formänderungen speichern oder zuerst ein Nachbearbeitungs- oder Effects-11-Preset laden.",

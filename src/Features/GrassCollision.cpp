@@ -5,6 +5,7 @@
 #include "State.h"
 #include "Utils/ActorUtils.h"
 #include "Utils/D3D.h"
+#include "Wind.h"
 
 #define I18N_KEY_PREFIX "feature.grass_collision."
 
@@ -24,11 +25,51 @@ struct GrassCollisionActorCandidate
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	GrassCollision::Settings,
 	EnableGrassCollision,
-	TrackRagdolls)
+	TrackRagdolls,
+	WindFollowShared,
+	WindStormBoost)
 
 void GrassCollision::DrawSettings()
 {
 	ImGui::Checkbox(T(TKEY("enable"), "Enable Grass Collision"), (bool*)&settings.EnableGrassCollision);
+
+	DrawWindSettings();
+}
+
+void GrassCollision::DrawWindSettings()
+{
+	ImGui::SeparatorText(T(TKEY("wind"), "Wind"));
+	ImGui::TextDisabled("%s", T(TKEY("wind_requires_optimizations"), "Applies to grass drawn by Grass Optimizations."));
+	{
+		const auto& wind = Wind::Get();
+		const float angleDeg = wind.angle * 57.29578f;
+		ImGui::Text("%s", std::vformat(T(TKEY("wind_status"), "Shared wind: angle {:.0f} deg   speed {:.2f}   storminess {:.2f}"),
+							  std::make_format_args(angleDeg, wind.speed, wind.storminess))
+							  .c_str());
+	}
+	ImGui::Checkbox(T(TKEY("wind_follow_shared"), "Follow Shared Wind Direction"), &settings.WindFollowShared);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_follow_shared_tooltip"),
+							  "Grass leans along the same wind direction as rain, snow and Tree Wind. Off = the engine's fixed grass wind direction."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_storm_boost"), "Storm Sway Boost"), &settings.WindStormBoost, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_storm_boost_tooltip"),
+							  "Extra grass sway in a full storm, on top of the weather's own grass wind. 1 = twice as strong at full storminess. 0 = off."));
+	}
+}
+
+float2 GrassCollision::GetWindDirection(float2 a_engineDirection) const
+{
+	if (!loaded || !settings.WindFollowShared)
+		return a_engineDirection;
+	const auto& wind = Wind::Get();
+	return { wind.direction.x, wind.direction.y };
+}
+
+float GrassCollision::GetWindSwayScale() const
+{
+	return loaded ? 1.0f + settings.WindStormBoost * Wind::Get().storminess : 1.0f;
 }
 
 void GrassCollision::QueueCollisions()
@@ -218,19 +259,39 @@ void GrassCollision::Update()
 
 		prevCellID = cellID;
 		prevEyePosNI = eyePosNI;
-
-		ID3D11Buffer* buffers[1];
-		buffers[0] = perFrame->CB();
-		context->VSSetConstantBuffers(5, ARRAYSIZE(buffers), buffers);
-
-		ID3D11ShaderResourceView* srvs[] = { collisionTexture->srv.get() };
-		context->VSSetShaderResources(100, ARRAYSIZE(srvs), srvs);
 	}
+
+	BindGrassShaderResources(globals::d3d::context);
+}
+
+void GrassCollision::BindGrassShaderResources(ID3D11DeviceContext* context) const
+{
+	if (!context || !perFrame || !collisionTexture)
+		return;
+
+	ID3D11Buffer* buffer = perFrame->CB();
+	context->VSSetConstantBuffers(5, 1, &buffer);
+	ID3D11ShaderResourceView* srv = collisionTexture->srv.get();
+	context->VSSetShaderResources(100, 1, &srv);
+}
+
+void GrassCollision::BindProceduralGrassGenerationResources(ID3D11DeviceContext* context) const
+{
+	if (!context || !perFrame || !collisionTexture)
+		return;
+
+	// b5 is occupied by SharedData in the generator.
+	ID3D11Buffer* buffer = perFrame->CB();
+	context->CSSetConstantBuffers(11, 1, &buffer);
+	ID3D11ShaderResourceView* srv = collisionTexture->srv.get();
+	context->CSSetShaderResources(100, 1, &srv);
 }
 
 void GrassCollision::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	// Keep loaded wind values inside the slider ranges so the panel shows what the shader uses.
+	settings.WindStormBoost = std::clamp(settings.WindStormBoost, 0.0f, 2.0f);
 }
 
 void GrassCollision::SaveSettings(json& o_json)
@@ -278,7 +339,7 @@ void GrassCollision::SetupResources()
 			.Texture2D = { .MipSlice = 0 }
 		};
 
-		collisionTexture = new Texture2D(texDesc);
+		collisionTexture = new Texture2D(texDesc, "GrassCollision::Collision");
 		collisionTexture->CreateSRV(srvDesc);
 		collisionTexture->CreateUAV(uavDesc);
 	}

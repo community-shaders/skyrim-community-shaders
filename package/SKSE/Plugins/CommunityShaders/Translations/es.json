@@ -270,7 +270,7 @@
     "cs_editor.enable_inherit_tooltip": "Mostrar heredar de opciones de antecesores en widgets del clima",
     "cs_editor.enabled_badge": "[Habilitado]",
     "cs_editor.error_loading_reset": "Error al cargar {} - se restablece a los valores originales",
-    "cs_editor.exit_free_camera": "Salir de Cámara Libre",
+    "cs_editor.exit_free_camera": "Reanudar la cámara libre ({key} para salir)",
     "cs_editor.exit_play_mode": "Salir Modo Reproducción",
     "cs_editor.export_preset": "Exportar preset...",
     "cs_editor.export_preset_empty_tooltip": "Nada que exportar todavía: cree ajustes de escena, guarde cambios de formularios o cargue antes el Post-procesado o un preset de Effects 11.",
