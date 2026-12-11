@@ -85,6 +85,12 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Tracy held 0.8-0.9 GB in every mode and build while no profiler was connected (on demand): a queue producer for every
+    thread at thread attach (600-630 MB), and every module's symbols loaded by the symbol worker at startup (230-270 MB of
+    dbghelp heap). The Tracy port's new `delayed-init` feature makes producers on first use, and the worker loads symbols
+    at the first connection. d3d11 private bytes `fly-start` 11,416 to 10,853 MB, native-vulkan 12,599 to 11,975 MB, and
+    the symbol tables gone; decision TBD (`plans/memory-survey.md`).
+
 -   `quick` failed its reference shots in every mode by chance (27-37 wrong tiles against a limit of 33; native-d3d12 on
     lightness): "autoload" loaded the lab character's newest save, and the user's play saves (Save104, 2026-12-09) moved the
     scene away from Save95's guard fight, where the references were taken. base.toml pins `game.autoload_save` to Save95, and
@@ -511,6 +517,18 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     Visualizer trace across a few resizes (`resize-vram` config).
 -   **BasicRHI's `frontCCW` under Vulkan.** `frontCCW` has D3D's meaning on both backends. SARP and BasicRenderer set it true
     for glTF content and have not been run under Vulkan since the mapping changed.
+
+-   **Shader bytecode is held four or five times in native modes** (native-vulkan `fly-start`): CS's `ShaderCache`
+    blobs 186 MB, `org::services::ShaderArtifact` 353 MB, `Pipeline::ShaderDescription` 230 MB, `Tripwire::CreatePixelShader`
+    230 MB, DCLF `ShaderPrograms` 308 MB. `ShaderCache`'s non-null blob also marks a shader compiled, so dropping copies needs
+    a design. **Decision TBD** (`plans/memory-survey.md`).
+-   **DXVK holds about 0.9 GB in d3d11**: dxbc-spirv IR builders' metadata layers 260 MB, shader cache LUT and loaded shaders
+    310 MB, pipeline libraries 190 MB, hang checkpoints 72 MB (`DXVK_DEBUG=hang`). In the DXVK fork. **Decision TBD**
+    (`plans/memory-survey.md`).
+-   **The NVIDIA Vulkan driver charges commit for device-local memory**: 32 MB write-combined private regions, almost never
+    resident, 4.2 GB in d3d11 and 3.4 GB in native-vulkan. They count in private bytes (the memory baselines) but not in the
+    working set. Not ours to free; the baselines should report working set beside private bytes. **Decision TBD**
+    (`plans/memory-survey.md`).
 
 ## Timing windows
 

@@ -8,9 +8,40 @@ vcpkg_from_github(
         build-tools.patch
 )
 
+# Tracy's CMake has no TRACY_DELAYED_INIT option. Add one beside TRACY_MANUAL_LIFETIME, so the define reaches TracyClient's
+# users too (it is part of the mangled names of the client's entry points).
+vcpkg_replace_string("${SOURCE_PATH}/CMakeLists.txt"
+    [[set_option(TRACY_MANUAL_LIFETIME "Enable the manual lifetime management of the profile" OFF TracyClient)]]
+    [[set_option(TRACY_MANUAL_LIFETIME "Enable the manual lifetime management of the profile" OFF TracyClient)
+set_option(TRACY_DELAYED_INIT "Initialize the profiler, and each thread's queue producer, on first use" OFF TracyClient)]]
+)
+
+# On demand, the symbol worker loads every module's symbols (SymInitialize, then each module's PDB) only once a profiler
+# first connects: unconnected, nothing resolves a symbol, and the symbol tables are hundreds of MB of the game's memory.
+vcpkg_replace_string("${SOURCE_PATH}/public/client/TracyProfiler.cpp"
+    [[    InitAllocator();
+    InitCallstack();
+    while( m_timeBegin.load( std::memory_order_relaxed ) == 0 )]]
+    [[    InitAllocator();
+#ifdef TRACY_ON_DEMAND
+    while( !IsConnected() )
+    {
+        if( ShouldExit() )
+        {
+            s_symbolThreadGone.store( true, std::memory_order_release );
+            return;
+        }
+        std::this_thread::sleep_for( std::chrono::milliseconds( 20 ) );
+    }
+#endif
+    InitCallstack();
+    while( m_timeBegin.load( std::memory_order_relaxed ) == 0 )]]
+)
+
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
     FEATURES
         on-demand TRACY_ON_DEMAND
+        delayed-init TRACY_DELAYED_INIT
         fibers	  TRACY_FIBERS
         verbose   TRACY_VERBOSE
     INVERTED_FEATURES
