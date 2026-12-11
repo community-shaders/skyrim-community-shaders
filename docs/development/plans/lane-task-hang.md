@@ -123,3 +123,7 @@ synchronisation:
 
 Neither is a lane redesign; both are engine-lifetime patches that belong with Engine Fixes-style fixes, not the lane. Next
 step if it recurs: option 2 with the destructor read.
+
+The destructor read and the plan for option 2 are in [cell-free-defer.md](cell-free-defer.md). The per-cell walk iterates the
+cell's references, not its navmeshes, and the destructor already releases them under the cell lock, so the plan runs the
+destructor at once and defers only the free of the cell's block (and its exterior data). That leaves no dead form behind.
