@@ -52,7 +52,7 @@ arg = "Tutorial Menu=hide"
 at = "previous"
 frames = 60
 do = "flicker-scope"
-arg = "sweep:inject=1:period=60"
+arg = "sweep:inject=1:period=60:record"
 
 [[steps]]
 at = "previous"
