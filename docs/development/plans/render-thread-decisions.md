@@ -4405,3 +4405,20 @@ pushes until the user is back.
      Papyrus reads `cellMap` only through `Actor.UnlockOwnedDoorsInCell`, on interior cells the purge never drops,
      frame-synchronised; a census saw no other thread in the lookup during a drop. SE was byte-checked, not run. Out of
      scope: the unlocked read of `cellMap`'s bucket array during a map grow.
+
+538. **Streamed texture windows move under the relocation mover as re-versions, behind `org.window_moves` (off)** (lead
+     winreloc, `feat/window-relocation`, [window-relocation.md](window-relocation.md); BasicRHI 65d9045, ORG e317d51).
+     Native keeps the windows' D3D11 wrap: DCLF matches a window by the shell's SRV, Scaleform reads UI textures through
+     shells, and DCLF's install-race fallback reads the D3D11 view. A move is a re-version, not an in-place switch or a DXVK
+     F2 retarget: the worker makes a new window (compaction allocation, wrap without data, import), the batch copies each
+     mip, and at the commit the shell shows the new window; DCLF sees a replaced window and its import entries keep the old
+     one alive. Windows are sealed after install. The mover drains the spill pool's `PlanSpillDrain` blocks. For moves in
+     place, the old backing's parts and descriptor leases are held one extra commit (review finding 6, general). The
+     relocation batch is one submission (pickup batch submission 3.9-5.7 to 2.4-3.2 ms on Vulkan); pickup on a 64-move
+     commit averages 2-4 ms, peaks 7-10 ms, at loads only; the rest of its cost (the external client's publication) is
+     written up, not done. Freed by Riverwood: Vulkan 11-14 blocks, D3D12 17 (decision 534: 9-11), guest 11-12 against 17,
+     though guest ends with less memory in use (1744 against 1904 MB). Paired flight p99 unchanged in all modes; reloc-sync
+     clean. The streamer's rebuild compaction (534) stays the default until guest meets its bar; `org.window_moves` turns it
+     off. `IndexCache` and `JournalCursor` are removed (windows were their only user). Not confirmed: GPU-assisted
+     validation (it turns itself off at the first device-generated-commands pipeline and the run crashed), and guest has no
+     fence after the batch for an undeclared non-graphics reader of a new window.
