@@ -541,6 +541,26 @@ The sequencer already sees every submission's queue, waits and signals under its
   replacing `FramePlacedColour`, removing `kPreviousFrame`, and `org.lifetime_check`. None of them changes what phase 2
   checks (that every creation states a lifetime); they change which value some resources state.
 
+**Phase 3 as implemented (the deferred items):**
+- **`Options::lifetime` has no default.** Its type (`GraphResources::RequiredLifetime`) has no default constructor, so
+  `Options{}`, a default argument and an initializer without `.lifetime` do not compile. The seven sites that relied on
+  the default now state Transient, which they were.
+- **The engine-target table** (`EngineTargetDeclare.cpp`, `ColourLifetime` and `DepthLifetime`) replaces the
+  `FramePlacedColour`/`FramePlacedDepth` hand lists. Transient: the frame-placed copies, the G-buffer, `kSHADOW_MASK`,
+  `kSNOW_SWAP` and the post-Z-prepass depth copy. History: the targets a later frame reads (`kMAIN_COPY`, TAA
+  accumulations, the water and SAO pairs, refraction normals, underwater mask, the previous volumetric lighting). The rest
+  stay Persistent. Transient applies in native mode only; guest keeps Persistent.
+- **`kPreviousFrame` is gone.** The schedule trace carries each resource's `acrossFrames` (its content lifetime is
+  History, Persistent or Static, `ScheduleTrace::Resource`), and ORG's read-order check exempts such a read from
+  `LaterWriter`. A Transient read before its writer is a finding, fatal in development builds, as an undeclared name was.
+  Imports (`ExternalTextureResource`, `ExternalBufferResource`, `ExternalBackingResource`) are Persistent unless the
+  importer's description states a lifetime.
+- **`org.lifetime_check`** (`ORG_LIFETIME_CHECK`) runs inside the same read-order check. It cannot use `firstUseWrites`
+  as planned, because that comes from the frame placement, which is off in every lab config. It logs each resource kept
+  across frames whose first use in the frame writes it without reading it, so a Transient lifetime would do. A Transient
+  resource read first is already a `LaterWriter` finding.
+- **The sealed-write check** is section 10, as implemented there.
+
 A creation site the conversion missed fails loudly the first time it runs, never silently.
 
 Because every copy now runs in the relocation submission, ordered after all earlier access by the ledger, the lifetime
@@ -757,6 +777,16 @@ Development builds only:
 The third pass's serial-based adoption check is dropped. That makes it about 25 lines in ORG.
 **Not covered:** writes through a buffer's device address.
 
+**As implemented (phase 3):**
+- Persistent graphs do not resolve states through `ResourceStateTracker::Apply` per frame; their states are lowered at the
+  build. So the ledger check runs at each graph's plan (`RenderGraph::CheckSealedWrites`): a pass whose access writes a
+  Static resource is reported, naming the pass. A graph built before the seal is checked at its next plan.
+- A writable view made on a Static resource is reported from `GloballyIndexedResource`'s view setters. CS's `Seal`
+  refuses a resource with a UAV, RTV or DSV view, with a warning.
+- Reports go to `relocation::ReportSealedWrite`, once per resource. CS's handler logs the error and, where a mismatch is
+  fatal (development builds), stops the game.
+- Also not covered: a copy recorded outside the graphs (the uploader, which no longer writes a sealed resource).
+
 ## 11. Bindless, what stays pinned, re-record verdict (unchanged)
 
 - **Bindless:** slots rotate and the old slots are held, so Static resources need no re-record. No indirection table is
@@ -795,6 +825,24 @@ The third pass's serial-based adoption check is dropped. That makes it about 25 
    - the mapped memory group;
    - accounting.
    - Measure: the planning lock hold time.
+
+   **As implemented:**
+   - `DefragmentationContext::FinishMove` settles one move of an open pass; `DefragmentPassEnd` finishes only the rest.
+     ORG's defragmenter ignores unprepared moves when the pass opens and finishes each polled move at adoption.
+   - Blocks count their open moves; `Free` and `ReleaseEmptyBlocks` skip them, so `ReleaseEmptyBlocks` no longer refuses
+     during a campaign.
+   - Each block vector has a block-set generation, and the planner a per-vector cursor (the generation and the immovable
+     count). It also fixes the allocator's single immovable count, which was shared across vectors. A lone block that
+     held an ignored move is not planned again.
+   - `MemoryGroup::Mapped`: host-visible buffers without a group get pools of their own (upload, readback, GPU upload).
+     Mapped and PerFrame buffers never move.
+   - Accounting: the planning lock, poisoned ranges kept and the two groups' statistics in the VRAM ledger.
+   - **Measured** (`native-vulkan+vram-defrag`, three runs, the last `1211-042319-bufmove-native-vulkan-vram-defrag-p3-defrag3`):
+     the 21-block campaign at the first load held the planning lock 177-294 us at most per pass. The 42-50-block
+     campaign at the door load held it 6.3-7.3 ms at most and 1.8-2.5 ms on average per pass. That is far above the
+     ~100 us a during-play planner can take, since the lock blocks every allocation from that block vector, so phase 4's
+     worker plans from a snapshot, off the lock. With the lone-block fix both campaigns end "nothing left to move"; before
+     it, 70-76 untracked native engine buffers were proposed again every pass.
 4. **The worker and the relocation submission for Static resources** (with the review's fixes: the uploader lock-out,
    finding 4; no backing locks on the worker, finding 8; a relocation client of its own, finding 10; the Vulkan
    fence-after carried into each queue's next submission; checks 2 to 4 of 4.3):
@@ -910,6 +958,18 @@ separate versioned type, so nobody declares a resource differently to make it re
    owner-produced versions selected per revision, which is their purpose today.
 
 Each step lands alone and keeps the build and the lab green.
+
+**Steps 1-2 as implemented (phase 3):**
+- `BackingVersion` (`BackedResource.h`) is one backing generation's allocation snapshot, immutable once made, with a
+  moved-away flag. `BackedResource::CaptureBackingVersion` returns the current generation's version, made at its first
+  capture; `CapturePublishedBackingAllocation` shares its ownership.
+- `AdoptRelocatedBacking` (textures, buffers, external backings) calls `MoveBackingVersion(from)`: the version it leaves
+  is marked moved away and the next capture makes the new one. Versions are made lazily, so a resource nobody publishes
+  holds no extra lease.
+- Publications pin the version (`ResourceBindingSnapshot::backingVersion`), which also owns the allocation lease.
+  `PersistentRecordingBackingsCurrent` reads each pinned version's flag; `Service::MovedFrom` and its 16-generation
+  history are removed, so a recording older than 16 moves is no longer taken as current.
+- Not yet: `GetAPIResource` and the binding paths still take the backing lock (the lock-free load of 14.3).
 
 **Recommendation:** adopt the steer in this form. Every backed resource holds an immutable backing version, pinned by its
 users. Keep `VersionedResource`'s per-preparation selection for the resources that need it, rather than turning every
