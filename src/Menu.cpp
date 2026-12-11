@@ -1188,8 +1188,8 @@ void Menu::ProcessInputEventQueue()
 					ew->AdjustFlySpeed(event.keyCode == 8 ? 1.0f : -1.0f);
 				}
 			} else if (flying) {
-				// Right-click exits free-cam / play mode (alongside the CSEditorToggleKey combo).
-				if (event.keyCode == ImGuiMouseButton_Right && event.IsPressed())
+				// Right-click exits play mode (alongside the CSEditorToggleKey combo); free camera uses it to descend.
+				if (ew->GetPreviewMode() == EditorWindow::PreviewMode::PlayMode && event.keyCode == ImGuiMouseButton_Right && event.IsPressed())
 					ew->ExitPreviewMode();
 			} else if (static_cast<int>(event.keyCode) < ImGuiMouseButton_COUNT) {
 				io.AddMouseButtonEvent(event.keyCode, event.IsPressed());

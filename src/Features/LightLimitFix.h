@@ -77,6 +77,7 @@ public:
 		ShadowCaster = (1 << 3), /**< Is a BSShadowLight, whether or not it has shadow data this frame. */
 		LocalShadow = (1 << 4),  /**< Has a cached local shadow slice (localShadowIndex). */
 		Lightning = (1 << 5),    /**< Current-frame source; excluded from fog's light history. */
+		NoWater = (1 << 6),      /**< BSLight::affectWater is off, so water skips it. */
 
 		Initialised = (1 << 8),
 		Disabled = (1 << 9),
@@ -642,38 +643,4 @@ private:
 
 	VertexColorCacheEntry GetParticleLightConfig(RE::BSRenderPass* a_pass);
 	bool QueueParticleLight(RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
-};
-
-template <>
-struct fmt::formatter<LightLimitFix::LightData>
-{
-	// Presentation format: 'f' - fixed.
-	char presentation = 'f';
-
-	// Parses format specifications of the form ['f'].
-	constexpr auto parse(format_parse_context& ctx) -> format_parse_context::iterator
-	{
-		auto it = ctx.begin(), end = ctx.end();
-		if (it != end && (*it == 'f'))
-			presentation = *it++;
-
-		// Check if reached the end of the range:
-		if (it != end && *it != '}')
-			throw format_error("invalid format");
-
-		// Return an iterator past the end of the parsed range:
-		return it;
-	}
-
-	// Formats the point p using the parsed format specification (presentation)
-	// stored in this formatter.
-	auto format(const LightLimitFix::LightData& l, format_context& ctx) const -> format_context::iterator
-	{
-		// ctx.out() is an output iterator to write to.
-		return fmt::format_to(ctx.out(), "{{address {:x} color {} radius {} posWS {}}}",
-			reinterpret_cast<uintptr_t>(&l),
-			(Vector3)l.color,
-			l.radius,
-			(Vector3)l.positionWS.data);
-	}
 };

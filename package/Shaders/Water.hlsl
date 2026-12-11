@@ -1326,7 +1326,7 @@ PS_OUTPUT main(PS_INPUT input)
 			LightLimitFix::Light light = LightLimitFix::lights[clusteredLightIndex];
 			// Water has no engine shadow mask, so only shadow casters with a cached local shadow can light it.
 			const bool localShadow = light.lightFlags & LightLimitFix::LightFlags::LocalShadow;
-			if (LightLimitFix::IsLightIgnored(light) || ((light.lightFlags & LightLimitFix::LightFlags::ShadowCaster) && !localShadow)) {
+			if (LightLimitFix::IsLightIgnored(light) || (light.lightFlags & LightLimitFix::LightFlags::NoWater) || ((light.lightFlags & LightLimitFix::LightFlags::ShadowCaster) && !localShadow)) {
 				continue;
 			}
 

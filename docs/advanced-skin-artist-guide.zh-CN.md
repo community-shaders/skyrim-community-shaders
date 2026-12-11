@@ -92,7 +92,7 @@ textures/actors/character/female/femalebody_1.csskin.json  <- 它的材质
 
 游戏原有的皮肤贴图（`_sk`）控制薄处的透光程度：白色薄，黑色厚。它和 **SSS 强度**无关，后者控制的是后处理的次表面散射。
 
-格式：带手绘 Alpha 的贴图请用 RGBA8 或 BC7。BC5 UNORM 只能用于不带遮罩的细节法线，它存不了遮罩。请生成 mipmap，并从远处检查遮罩的边缘。
+格式：带手绘 Alpha 的贴图请用 RGBA8 或 BC7。BC5 UNORM 只能用于不带遮罩的细节法线，它存不了遮罩。角色自身的切线空间法线贴图（`_n`）也可以用 BC5 UNORM。BC5 会丢弃它的 Alpha（光泽度），这只在没有 `controls` 贴图时有影响：有这张贴图时，粗糙度来自 `controls`；没有时，光泽度按最大值读取。请生成 mipmap，并从远处检查遮罩的边缘。
 
 ### 不借助外部工具打包通道
 

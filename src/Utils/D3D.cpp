@@ -1,11 +1,13 @@
 #include "D3D.h"
 
+#include "Buffer.h"
 #include "Deferred.h"
 #include "Feature.h"
 #include "Features/TerrainBlending.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/CompileDedupe.h"
+#include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 #include "Utils/Logging.h"
 #include <DDSTextureLoader.h>
@@ -18,6 +20,34 @@
 
 namespace Util
 {
+	Texture2D* CreateSquareTexture(uint32_t dim, DXGI_FORMAT format, bool unorderedAccess, const char* name)
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = dim;
+		desc.Height = dim;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = format;
+		desc.SampleDesc = { 1, 0 };
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | (unorderedAccess ? D3D11_BIND_UNORDERED_ACCESS : 0u);
+		auto texture = std::make_unique<Texture2D>(desc, name);
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = format;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MipLevels = 1;
+		texture->CreateSRV(srvDesc);
+
+		if (unorderedAccess) {
+			D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+			uavDesc.Format = format;
+			uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+			texture->CreateUAV(uavDesc);
+		}
+		return texture.release();
+	}
+
 	static_assert(MipChainLength(8, 8, 5) == 4);
 	static_assert(MipChainLength(1920, 1080, 5) == 5);
 	static_assert(MipChainLength(0, 0, 5) == 1);
@@ -203,7 +233,10 @@ namespace Util
 
 			winrt::com_ptr<ID3DBlob> preprocessed;
 			winrt::com_ptr<ID3DBlob> errors;
-			const auto sourceName = Util::WStringToString(filePath);
+			std::error_code ec;
+			const auto canonicalPath = std::filesystem::canonical(filePath, ec);
+			// A relative name gets the working directory's case in #line, which would change the store key between launches.
+			const auto sourceName = Util::PathHelpers::ToUtf8(ec ? std::filesystem::path(filePath) : canonicalPath);
 			if (FAILED(D3DPreprocess(source.data(), source.size(), sourceName.c_str(), macros, include, preprocessed.put(), errors.put())) || !preprocessed)
 				return std::nullopt;
 

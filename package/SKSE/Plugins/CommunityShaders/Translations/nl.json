@@ -270,7 +270,7 @@
     "cs_editor.enable_inherit_tooltip": "Toon opties om van het bovenliggende weer te erven in weerwidgets",
     "cs_editor.enabled_badge": "[Ingeschakeld]",
     "cs_editor.error_loading_reset": "Fout bij laden van {} - teruggezet naar vanilla",
-    "cs_editor.exit_free_camera": "Vrije camera verlaten (rechtsklik of Shift+End)",
+    "cs_editor.exit_free_camera": "Vrije camera hervatten ({key} om af te sluiten)",
     "cs_editor.exit_play_mode": "Speelmodus verlaten (rechtsklik of Shift+End)",
     "cs_editor.export_preset": "Preset exporteren...",
     "cs_editor.export_preset_empty_tooltip": "Er is nog niets om te exporteren: maak eerst scène-instellingen, sla formbewerkingen op of laad eerst Nabewerking of een Effects 11-preset.",

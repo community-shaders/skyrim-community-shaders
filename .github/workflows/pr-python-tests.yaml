@@ -14,6 +14,7 @@ on:
             # The tests read the catalog floors from it.
             - "CMakeLists.txt"
             - "tests/**"
+            - "tools/check-commonlib-prebuilt.py"
             - ".github/workflows/pr-python-tests.yaml"
 
 permissions:
@@ -39,5 +40,6 @@ jobs:
             - name: Run unit tests
               run: |
                   python -m unittest \
+                      tests.test_check_commonlib_prebuilt \
                       tests.test_scene_settings_catalog_generator \
                       tests.test_scene_settings_policy
