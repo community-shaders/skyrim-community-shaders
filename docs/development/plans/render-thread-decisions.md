@@ -4248,3 +4248,14 @@ pushes until the user is back.
      through every block. The defrag design (pinned allocations in blocks of their own, follow paths for buffers and
      targets, moving sealed textures during play, campaign accounting) goes to the user. The upscaler's XeSS default needs
      an Intel adapter.
+
+526. **The DCLF capture traces native menus** (lead menucap, `feat/menu-capture`, [menu-capture.md](menu-capture.md)). For a
+     user report of native Vulkan menus with elements missing or drawn as white boxes (no evidence yet), the capture's
+     `ui/` folder records the UI replays of its first 3 presents: every UI draw (drawn or left out, with the reason), its
+     shader kinds, blend, stencil and textures; each display texture's serial, origin and init failure, glyph-cache
+     uploads against the draw's stream, how the commit declared the read and any binding failure, native format, swizzle
+     and ownership (`tripwire_wraps` for a handle over another device's texture); refused displays and segments; a census
+     of live UI textures; the device's A8/RGBA8/BC support; and capped PNG dumps of the textures read, glyph caches first.
+     `ui/README.txt` walks from a missing element to its cause. Off, each hook is one relaxed atomic load. Testers take one
+     from the CS menu on top of a game menu (`docs/dclf-test-build.md`). Validated on inventory and journal (all textures
+     resolved); not reproduced, also with A8 forced to R8 (the no-maintenance5 path).
