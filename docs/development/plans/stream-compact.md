@@ -1,6 +1,9 @@
 # Stream compact: freeing the texture pool's sparse blocks in play
 
-Stage `streamcompact`. The switch is `CS_ORG_TEXTURE_COMPACT`, on by default; `--set org.texture_compact=false` turns it off.
+Stage `streamcompact`. Replaced (decision 539): the streamer's rebuild compaction, its `compact` upload flag and the
+`CS_ORG_TEXTURE_COMPACT` switch are gone. The relocation mover compacts the pool instead, by moving windows
+([window-relocation.md](window-relocation.md)); it keeps BasicRHI's `PlanSpillDrain` and placement rule from here. The rest
+of this page records the rebuild design and its numbers.
 
 ## The pool
 

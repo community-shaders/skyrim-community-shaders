@@ -362,7 +362,11 @@ public:
 		const char* a_name, const D3D11_SUBRESOURCE_DATA* a_initialData = nullptr,
 		RenderGraph::Engine::Native::WrapFlags a_flags = RenderGraph::Engine::Native::WrapFlags::None);
 
-	/** @brief Render thread. Holds a_owner until the GPU finishes every D3D11 command issued so far, so exports outlive D3D11's last use. */
+	/**
+	* @brief Render thread. Holds a_owner until the GPU finishes every D3D11 command issued so far, so exports outlive D3D11's last use,
+	* and until ORG's frontier taken now is reached (org::FrameArena::ReleaseAfterGpu): every queue ORG knows, the off-stream compute and
+	* copy queues and the uploader's included, which D3D11's completion does not cover.
+	*/
 	void ReleaseAfterD3D11(std::shared_ptr<const void> a_owner);
 
 	/** @brief Any thread. Holds a_owner until the frame ends, then until the GPU finishes the work made by then (ReleaseAfterD3D11).

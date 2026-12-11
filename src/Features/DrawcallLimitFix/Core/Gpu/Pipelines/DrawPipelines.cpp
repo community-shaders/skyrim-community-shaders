@@ -150,6 +150,12 @@ namespace DCLF
 			logger::info("[DCLF] D3D12: layouts of root constants alone; the pulled stages read their rows and the pass's frame record "
 						 "themselves, and only plain indirect draws are recorded");
 		deviceGenerated = indirect.pipelineSets && indirect.indexBufferArguments && indirect.maxPipelineSetCount >= kMaxPipelines;
+		// CS_ORG_DEVICE_GENERATED=0 (lab only): Vulkan's GPU-assisted validation turns itself off at the first pipeline made for
+		// device-generated commands, so it draws colour with plain indirect draws as a device without pipeline sets does.
+		if (deviceGenerated && Switches::Off("CS_ORG_DEVICE_GENERATED")) {
+			logger::info("[DCLF] Device-generated commands off (CS_ORG_DEVICE_GENERATED=0): the GPU path draws colour with plain indirect draws");
+			deviceGenerated = false;
+		}
 		gpuDriven = indirect.countedDraws;
 		if (!gpuDriven)
 			logger::warn("[DCLF] Counted indirect draws unavailable (drawIndirectCount): every cell draws CPU-driven");
