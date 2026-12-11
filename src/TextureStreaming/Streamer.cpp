@@ -210,10 +210,10 @@ namespace TextureStreaming
 			g_baseBuilds{ 0 }, g_baseReadMicros{ 0 }, g_baseCreateMicros{ 0 }, g_otherBuilds{ 0 }, g_otherReadMicros{ 0 }, g_otherCreateMicros{ 0 },
 			g_compactBuilds{ 0 }, g_compactBytes{ 0 }, g_compactRefused{ 0 };
 
-		/** @brief CS_ORG_TEXTURE_COMPACT: the spill pool's sparse blocks are emptied by building their windows again elsewhere (ORG::PlanCompaction). */
+		/** @brief CS_ORG_TEXTURE_COMPACT, on unless 0: the spill pool's sparse blocks are emptied by building their windows again elsewhere (ORG::PlanCompaction). */
 		bool CompactEnabled()
 		{
-			static const bool enabled = Switches::On("CS_ORG_TEXTURE_COMPACT");
+			static const bool enabled = !Switches::Off("CS_ORG_TEXTURE_COMPACT");
 			return enabled;
 		}
 

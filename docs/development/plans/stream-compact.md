@@ -1,6 +1,6 @@
 # Stream compact: freeing the texture pool's sparse blocks in play
 
-Stage `streamcompact`. The switch is `CS_ORG_TEXTURE_COMPACT` (`--set org.texture_compact=true`); default off.
+Stage `streamcompact`. The switch is `CS_ORG_TEXTURE_COMPACT`, on by default; `--set org.texture_compact=false` turns it off.
 
 ## The pool
 

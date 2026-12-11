@@ -1630,11 +1630,11 @@
 			"name": "CS_ORG_TEXTURE_COMPACT",
 			"key": "org.texture_compact",
 			"type": "bool",
-			"default": "0",
+			"default": "1",
 			"choices": [],
 			"kind": "other",
 			"family": "org",
-			"description": "graph modes: empty the texture streaming pool's sparse blocks during play; new windows avoid them and their windows are built again elsewhere"
+			"description": "graph modes (0 turns it off): empty the texture streaming pool's sparse blocks during play; new windows avoid them and their windows are built again elsewhere"
 		},
 		{
 			"name": "CS_ORG_TRIPWIRE_LOG",
