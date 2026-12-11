@@ -1,9 +1,12 @@
 # Relocation and re-recording: design (version 5, 2026-12-11)
 
 Version 5 records the user's decisions on version 4 (section 13), which is approved for implementation:
-- The relocation submission goes just before post-processing (3.8).
+- The relocation submission was to go just before post-processing. After the steer on history writes and the independent
+  review (3.9), phase 1 keeps it at the frame boundary, drained first, and the placement is revisited with post overlap
+  (3.8).
 - `ContentLifetime` is mandatory in BasicRHI and ORG (5.2).
 - The guest look-up cost is attributed, with no limit (8.2).
+- The review's findings are folded in (3.9), and the steer "every resource versioned" is assessed (section 14).
 
 Implementation is on `feat/buffer-relocation` (worktree `wt-b`, base 053caa4f1d), in the order of section 12.
 
@@ -24,7 +27,7 @@ The split:
 - Users switch at their own frame points, and no record naming a freed range or stale contents is ever submitted.
 
 **Where the copies go: the relocation submission.** A copy of an arbitrary set of buffers and textures goes into the
-graph as one **external-client submission just before post-processing** (3.8; the frame boundary in version 4). ORG already has this path
+graph as one **external-client submission at the frame boundary, after a drain of the submission thread** (3.8). ORG already has this path
 (`Service::SubmitCopies`, `Relocation.cpp:444-511`). It is admitted at submission against the runtime's shared ledgers:
 - the state ledger, which holds each backing's current state and layout;
 - the access ledger, which holds each backing's writers and readers on every queue;
@@ -47,9 +50,10 @@ Section 3.2 compares the four candidate entry points.
 1. The copy declares each old backing **exclusive**: it is recorded as a writer, even though it only reads. So the
    relocation submission waits for every earlier reader and writer on every queue, and every later access on any queue
    waits for it.
-2. A **queue fence** surrounds each relocation submission: it waits for the latest submitted work of every other graph
-   queue, and those queues wait for it before their next work. This also covers undeclared readers, such as immutable
-   engine resources read through bindless slots or addresses.
+2. A **queue fence** surrounds each relocation submission in native mode: it waits for the latest submitted work of every
+   registered queue (the uploader's included), and the graph queues wait for it before their next work. This also covers
+   undeclared readers, such as immutable engine resources read through bindless slots or addresses. Guest has no fence
+   (3.9, finding 2).
 3. **Resources whose users are outside the ledgers are never candidates:** imports, the ForeignDraws side device's ring,
    destinations of uploads still in flight, mapped memory, and DXVK's own storage outside F1.
 
@@ -318,74 +322,82 @@ objects plus allocator state, and they are validated again at adoption (3.4 of t
 
 A discard costs only the preparation. Nothing was submitted.
 
-### 3.8 Placement: just before post-processing (version 5)
+### 3.8 Placement: the frame boundary (version 5, after the review)
 
-The user's decision: post-processing will later overlap with the next frame's work, so a fenced submission at the frame
-boundary would randomly kill that overlap. The relocation submission goes **just before post-processing**, which is
-already a natural sync point because post-processing needs the finished scene.
+**What was decided, and what changed.** The user's decision was "just before post-processing", so that post-processing
+can later overlap the next frame. The steer added that post-processing writes history after that point. The independent
+review (`_notes/relocation-review-1211.md`, 3.9) then showed that most of the requirements of a mid-frame commit are
+new work. So phase 1 keeps the commit **at the frame boundary**, where `SealSubmitted` already runs it (the steer's
+fallback), and the placement is revisited when post overlap is built.
 
-**In ORG and CS terms:**
-- **The point.** CS's `post` stage (`RecipeTable.h`, `StageId::Post`) is one CS-owned epoch, `Segment::Post`. Its body is
-  `RenderWorldPostProcess` through `RenderEndOfFrameEffects`: volumetric lighting, the composites, post-processing,
-  upscale and tonemap.
-  - Its epoch is submitted at `TapPoint(SegmentId::Post)` (`Frame/PostChain.cpp`), through
-    `RenderGraphRuntime::SubmitEpoch` (`RenderGraphRuntimeEpochs.cpp`).
-  - Every earlier stage of the frame (sun, sun water, first person) has been submitted by then.
-  - "Just before post-processing" in the submission stream is therefore immediately before `SubmitEpoch` for
-    `Segment::Post`. CS calls `GraphHost::CommitRelocations()` there.
-- **The hook.** `GraphHost::Desc::relocationsAtHostPoint`:
-  - when set, `SealSubmitted` no longer commits relocations, and the host calls `CommitRelocations()` at its point;
-  - a frame that never reaches the point (menus, loading screens) commits nothing, and sources keep their moves;
-  - the loading-screen defragmenter keeps its own idle commit (`DefragmentAtIdle`), unchanged.
-- **Admission order: a finding in the code.**
-  - CS runs ORG with a submission thread (`Desc::submissionThread`, `queuedSeals`). `SubmitEpoch` runs the commit on the
-    render thread and queues the rest of the submission on the host's submission thread.
-  - Today `Service::Commit` calls `ExternalClient::Submit` directly on the render thread. That admits the relocation batch
-    ahead of tickets still queued on the submission thread, so "before the frame's first graph submission" was not what
-    the code did. It was harmless only because today's moves are ReadOnly.
-  - The fix: `Commit` records the copy on the owner thread (`ExternalClient::Record`, which captures the backings) and
-    queues the admission in stream order (`EnqueueOnSubmitThread`): fence waits, `SubmitRecorded`, the resting-state
-    submission, then the fence's waits on the other queues.
-  - The commit opens a `Runtime::AssignmentScope` before it queues and closes it when the closure has submitted. So the
-    old backings' retirement (`RetireRelocated`) takes its frontier only after the copy is on a queue.
-- **Adoption order.**
-  - The switch (`Adopt`) still runs on the owner thread, right after the closure is queued.
-  - A ticket submitted after that is queued behind the closure, so it is admitted after the copy.
-  - A ticket prepared earlier (async epochs prepare about one frame ahead) that binds the old backing is also admitted
-    after the copy. It reads the old key, which the copy holds as a writer, so it waits for the copy. For a Static
-    resource the contents are identical.
-  - The post epoch itself, and everything after it, binds the new backing whenever it is prepared after the switch.
-- **The fence at that point.**
-  - Before the copy: the copy waits for the latest work submitted on every other graph queue, which is this frame's
-    pre-post work.
-  - After the copy: each other graph queue waits for the copy before its next work.
-  - Post-processing of frame N then starts after the copy, as it already starts after the scene. Overlapping post of
-    frame N with the scene of frame N+1 is not affected: the fence sits before post N, and the next fence is before
-    post N+1. Post N's work on another queue is only waited for by the copy at the N+1 point, which comes after the
-    scene of N+1.
+**Why not before post-processing now.** A commit at `TapPoint(SegmentId::Post)` would need, before any move:
+- a drain of the submission thread and `FrameAnchors::BeforeGpuWork` mid-frame (finding 1);
+- the followers (`FollowBufferMoves`, `Native::FollowRelocations`) and DCLF's index caches run right after the commit,
+  not at `SealPresented`, or post, UI and menu commands use a freed image (finding 5);
+- the commit preconditions of `Relocation.h` broken: tickets prepared before the switch fail at submission or bind the old
+  backing (finding 9);
+- the steer's problem: only Static resources could switch there, because post writes history after the point.
+At the frame boundary, findings 5 and 9 do not apply (3.9), the drain is one call, and nothing is prepared yet.
 
-**History and other written resources: the steer, and the outcome.**
-- **The problem.** Post-processing writes history resources after the point (TAA and upscaler history, temporal
-  accumulation, `kTEMPORAL_AA_UI_ACCUMULATION_*`, `kNORMAL_TAAMASK_SSRMASK_SWAP` parity). A copy made at the point would
-  miss that frame's post writes.
-- **The non-invasive answer:** only **Static** resources switch at the point.
-  - Static means sealed. The sealed-write check (section 10) refuses any write to a Static resource, so post-processing
-    cannot write one, and a Static copy at the point can never miss a write.
-  - Every written resource (History, Persistent, Written, Transient) moves only by **re-version** (section 5.2). Its
-    version is adopted at a revision boundary, at frame Begin, which ORG already does.
-  - Its copy is queued at that adoption, behind frame N's last submitted work, so it is ordered after post N's last write
-    by the ledger: the old version is declared exclusive. It is ordered before frame N+1's first read the same way.
-  - This is the option "make history copies happen after post-processing's last write". It needs no restructuring of
-    post-processing or the schedule, and no new sync: it uses the same exclusive-access ledger wait.
-- **The open point for the user: the re-version copy has no full fence.** A full queue fence at the frame boundary is
-  exactly what would kill the planned post overlap.
-  - Written resources have no undeclared users: `UndeclaredAccess` fails on a raw index of a resource that is not
-    immutable, and overlap check 2 covers declared users.
-  - So the ledger's exclusive waits alone give the no-overlap guarantee for them.
-  - The decision "fence always on" is kept for the in-place submission at the point.
-  - Re-versions come in phase 5, so this does not hold up phases 1-4. If the user wants the fence on re-version copies
-    too, they go back to the frame boundary as in version 4, and the placement is revisited when post overlap is
-    actually built.
+**The commit at the frame boundary, as implemented in phase 1:**
+- `SealPresented` calls `BeforeGpuWork`, then `SealSubmitted`, which queues the seal and then calls
+  `CommitRelocationsNow`.
+- `Service::Commit` polls the sources. When it has relocations, it calls `CommitContext::beforeSubmit`, which is
+  `GraphHost::DrainSubmissions("relocation commit")`. Every epoch of the frame is then admitted and on the device's queues,
+  so the relocation batch is admitted after them, in GPU order. A frame with nothing to move does not drain.
+- The fence (`CommitContext::fencePoints`, `GraphHost::Desc::relocationFence`) is read after the drain: every registered
+  queue's latest submitted value from `Runtime::Frontier()`, the ORG upload queue included, but not the graphics queue
+  itself. The copy submission waits for them. Afterwards each graph queue waits for the batch's last signal before its
+  next work (step 2 of `Commit`).
+- Native only: CS sets `relocationFence = state->native`. In guest the compute queue's and the uploader's work may wait for
+  stream points DXVK has not submitted, so a batch in the stream that waited for them could wait on itself (finding 2).
+  In guest the ledgers' exclusive waits order the batch alone.
+- The old backings are taken exclusively (`ExternalClient::Access::exclusive`, finding 7).
+
+**The stream-order closure is dropped.** Version 5 first proposed recording on the owner thread and queuing the admission
+on the submission thread under an `AssignmentScope`. With the drain it is not needed: the drain makes the direct submission
+on the owner thread stream-ordered, and it also removes the lock-order inversion of finding 11. It costs a render-thread
+wait for the submission thread on frames that move. `TakeSubmitThreadStats` attributes it ("relocation commit"), and
+phase 4 measures it.
+
+**When post overlap is built.** The fence-before then also waits for post N's work on other queues at the N+1 boundary,
+which serializes the overlap on frames that move. The options then:
+- (a) drop the fence for queues that carry post work, relying on the exclusive waits;
+- (b) commit at the pre-post point with the findings 1, 5 and 9 work done;
+- (c) commit only every few frames.
+The choice depends on how much overlap there is, and phase 4's measurement of the fence's cost.
+
+**History and other written resources.** Unchanged from the steer: a written resource moves by re-version or at an idle
+point, never by an in-place copy that a later write could miss. At the drained frame boundary every write of frame N is
+admitted, so the exclusive copy is ordered after it. The remaining hazard is a ticket prepared ahead that binds the old
+backing and writes it after the copy (finding 9 still applies to async epochs prepared one frame ahead). Section 14
+covers how versioning handles it.
+
+### 3.9 The independent review: each finding and how it is handled
+
+The review (`_notes/relocation-review-1211.md`) checked version 4's no-overlap argument against the code. "Phase 1"
+means the change is in the phase 1 commits.
+
+| # | Finding | Handling |
+|---|---|---|
+| 1 | The commit does not drain the submission thread, so in guest ledger order differs from GPU order | **Fixed in phase 1:** `Commit` calls `beforeSubmit` (`DrainSubmissions`) before it records anything. `SealPresented` already calls `BeforeGpuWork` before the seal. The overlap check logs a commit with submissions still held (`submissionsAhead`). |
+| 2 | A full device fence can deadlock in guest | **Fixed in phase 1:** the fence is native only (`Desc::relocationFence`, CS sets it from `state->native`). Guest relies on the exclusive waits, which only name submitted work. Decision 1 ("fence always on") therefore holds in native only; reported to the user. |
+| 3 | The fence's queue list leaves out the ORG upload queue and DXVK's queues | **Fixed in phase 1 for ORG's queues:** the fence takes every registered queue's progress from `Runtime::Frontier()` (source "queue"), the upload queue included. Host timelines and external points are left out: their values may not be submitted yet. DXVK's internal queues are outside ORG; they touch only DXVK storage (4.2), and guest has no fence. The upload queue gets no fence-after: only its submitter thread may submit there. The uploader rule below covers it. |
+| 4 | The copy-queue uploader works outside the ledgers; a "skip in-flight uploads" check races | **Detected in phase 1, fixed in phase 4.** The overlap check notes each resource the uploader records a copy of (`NoteUploadRecorded`) and checks again before the submission (`NoteUploadSubmitted`). It logs a copy of a resource whose move is not done on the GPU, and a copy recorded before a move and submitted after it. The fix is a lock-out held from the candidate check through the switch: a per-resource atomic upload count, raised when an upload is queued and lowered at its ticket's completion, plus a "relocating" bit the uploader checks under the same atomic. A resource with either set is not taken; an upload to a relocating resource waits for the move. Today's candidates (sealed resources) receive no uploads after `Seal`. |
+| 5 | Followers run only at `SealPresented`; native records and DCLF index caches would use a freed old image | **Does not apply at the frame boundary:** in `SealPresented` the followers run right after `SealSubmitted`, before anything records. It applies to any mid-frame commit (3.8). Section 14: with versions, a follower that is late reads a pinned old version, not freed memory. |
+| 6 | Raw bindless indices written into GPU data are not covered by leases | **Holds at the frame boundary only for data consumed within the frame it was written.** The frame's consumers are submitted before the commit (drain), so the retirement frontier covers them. Data written for the next frame before the commit, or kept across frames (DCLF's scene set), must follow the journal. DCLF does so (`GraphAnswers::Refresh`). Phase 4 audits every CS writer of raw indices before moving any resource they name. Section 14 adds a version pin per frame for writers that cannot follow. |
+| 7 | `ExternalClient::Access` has no exclusive flag; CopySource counts as a read | **Fixed in phase 1:** `Access::exclusive`, lowered as a write (cache key and lowering), and set on every old backing in `SubmitCopies`. The overlap check verifies at admission that the batch's waits cover every earlier access the ledger holds on another queue (`ExternalClient::SetExclusiveCheck`, `BackingAccessAdmissionLedger::CollectAccesses`). |
+| 8 | The defragmenter's backing locks, `ReleaseHold` and the `EndPass` window are tied to one thread | **Design change for phase 4.** The worker never takes backing locks and never opens an allocator pass. It plans from the allocator's statistics and prepares plain new allocations, resources, views and slots. `Prepare`, the hold and `EndPass` stay in one owner-thread commit, as today. Copies are recorded in the commit, not ahead, so the backings they name are the ones the commit checked (`fromGeneration`). Section 14 makes the prepared location an immutable version. |
+| 9 | Commit preconditions break mid-frame | **Does not apply at the frame boundary.** It still applies to written resources and tickets prepared one frame ahead (3.8): phase 5 moves written resources only once no prepared ticket names the old backing (section 14). |
+| 10 | A CPU wait in `SubmitRecorded` when the client is full | **Mitigated in phase 1, fixed in phase 4.** The commit is drained, the batch is two submissions, and the graph client keeps 64 in flight, so the wait needs 63 earlier external-client submissions in flight. Phase 4 gives relocation its own client with capacity 256, as CS's external work does, or checks capacity before polling. |
+| 11 | Lock-order inversion between the backing lock and the client mutex | **Does not apply after the drain:** the submission thread holds no work, and only the owner thread uses the graph client during the commit. Phase 4's worker takes no backing lock (8). |
+| 12 | Adopt swaps in place for every class; written resources are not versioned | **Confirmed.** Re-versioning written resources is new work (phase 5). The user's steer, versioning every resource, is assessed in section 14. |
+| 13 | Pinned native exports are protected by convention only | **Kept as a filter rule** (4.2). Phase 4 adds a check: a candidate with a D3D11 twin or a native record is an overlap-check failure. |
+
+**Also found in the code (not in the review):** the step-2 wait-only submissions (`queue.Submit({}, waits)`) order later
+work on D3D12, but not by the Vulkan specification: a semaphore wait covers only its own batch. The fence-after relies on
+that step, so on Vulkan it is best effort until phase 4 carries the waits into each queue's next real submission. Sync
+validation (9.1) reports any hazard it leaves.
 
 ## 4. No overlap with other queues
 
@@ -426,6 +438,19 @@ Two mechanisms, both at admission under the sequencer lock, so no convention is 
 | **Attached API representations** (D3D11 wraps over ORG resources) | Moved only by re-version, at the representation's own follow (native: `FollowMovedImage`; guest: F2) | the filter excludes them from in-place switches, as today |
 
 ### 4.3 The check: `org.relocation_overlap_check` (development builds)
+
+**Phase 1 implements** (`ORG_RELOCATION_OVERLAP_CHECK`, `Service::SetOverlapCheck`). Each miss is logged as an error, the
+first 32, and counted (`Service::OverlapMisses`, `ORG.Relocation.OverlapMisses`):
+- **Admission order:** a commit with submissions still held on the submission thread after its drain (3.9, finding 1).
+- **Cross-queue access before the copy:** at the relocation batch's admission, holding the sequencer, every earlier
+  access the access ledger holds of each exclusive backing on another queue is reached or covered by a wait
+  (`ExternalClient::SetExclusiveCheck`; findings 7, and check 1 below for declared users).
+- **The uploader:** a copy recorded for a resource in the relocating set R whose batch the GPU has not finished, and a
+  copy recorded against a backing that moved before it was submitted (finding 4). R lives under the service's existing
+  `m_movedMutex`, so no lock is added. It is only touched while the check is on.
+
+The rest of this section, the vector clocks and checks 2 to 4, is the full design for phase 4, when moves of more than
+sealed resources start. The check should stay fatal-free in phase 1, logging only, so a run reports every miss.
 
 The sequencer already sees every submission's queue, waits and signals under its lock. The check adds:
 
@@ -623,6 +648,19 @@ failure class.
 
 ### 9.2 Poison and quarantine (`org.relocation_poison`, development builds)
 
+**Phase 1 implements** (`ORG_RELOCATION_POISON`, `Service::SetPoison`):
+- At the switch, `Commit` marks the record of the backing a move leaves (`RelocationRecord::MarkMovedAway`). A
+  defragmenter move is not marked: its record moves with the allocation at `EndPass`, and its retained range has no record.
+- When the retirement frees that allocation, `ReleaseAllocation` parks it under the release gate's existing `parkedMutex`
+  instead of freeing it.
+- At the next commit, the owner thread places a buffer over the allocation's memory (`CreatePlacedResource` at its heap
+  and offset), and fills it from a 4 MB upload buffer of `0x7FC00000` in one external-client submission on the graphics
+  queue. No ledger access is declared: the memory has no user left, since its retirement frontier was reached.
+- The allocation is kept for 8 commits after the fill is done, then freed through the holds (`ReleasePoisoned`). Memory
+  with no heap (a committed allocation), or where the placed buffer fails, is freed unfilled and counted
+  (`ORG.Relocation.PoisonUnfilled`). The host frees what is kept at shutdown.
+- `0xDEADBEEF` for index buffers is left out: one pattern, a NaN, also gives out-of-range indices as an integer.
+
 - **When an old range is finally released** (its last publication and token gone), the defragmenter fills it with a
   pattern before the allocator gets it back:
   - NaN for floats (`0x7FC00000`), so geometry collapses and shading turns black or magenta;
@@ -641,7 +679,8 @@ failure class.
 - go through the worker and the relocation submission like real moves;
 - choose among every class each frame (Static in place; Persistent, History and Written by re-version);
 - include engine targets and DCLF scene sets;
-- pick candidates randomly, with a seed logged so a failure can be replayed.
+- pick candidates randomly, with a seed logged so a failure can be replayed. Phase 1 does the seed:
+  `ORG_RELOCATION_STRESS_SEED` sets where the turn through the candidates starts, and each run logs it.
 
 Run it with 9.1 and 9.2 on `quick`, `vram-defrag`, the water and flicker scenes, in native Vulkan, native D3D12 and guest.
 
@@ -706,11 +745,9 @@ The third pass's serial-based adoption check is dropped. That makes it about 25 
 
 1. **Verification first (section 9.5):**
    - `ExternalClient::Access::exclusive`;
-   - the relocation submission recorded on the owner thread and admitted in stream order, under an assignment scope
-     (3.8);
-   - the queue fence in `Commit`;
-   - the host point before post-processing (`Desc::relocationsAtHostPoint`, CS's call before `Segment::Post`);
-   - `org.relocation_overlap_check`;
+   - the drain before the relocation batch (3.8);
+   - the queue fence in `Commit`, native only (`Desc::relocationFence`);
+   - `org.relocation_overlap_check`: admission order, exclusive waits, uploader accesses (4.3);
    - stress on today's commit path;
    - poison and quarantine;
    - the `reloc-sync` and D3D12 GBV configs.
@@ -730,7 +767,9 @@ The third pass's serial-based adoption check is dropped. That makes it about 25 
    - the mapped memory group;
    - accounting.
    - Measure: the planning lock hold time.
-4. **The worker and the relocation submission for Static resources:**
+4. **The worker and the relocation submission for Static resources** (with the review's fixes: the uploader lock-out,
+   finding 4; no backing locks on the worker, finding 8; a relocation client of its own, finding 10; the Vulkan
+   fence-after carried into each queue's next submission; checks 2 to 4 of 4.3):
    - the worker, preparing allocations, resources, views, descriptor slots and copy targets;
    - the ready list;
    - adoption with resting-state exits;
@@ -755,15 +794,99 @@ The third pass's serial-based adoption check is dropped. That makes it about 25 
 ## 13. Decisions (version 5) and open questions
 
 **Decided:**
-1. The queue fence is always on. The in-place submission goes just before post-processing (3.8).
+1. The queue fence is always on in native mode. It cannot be on in guest without risking a GPU deadlock (3.9, finding 2).
+   The submission is at the frame boundary, drained first; the placement before post-processing is revisited when post
+   overlap is built (3.8).
 2. The copy budget is 32 MB and 64 moves per submission.
 3. `ContentLifetime` is mandatory in the main resource description (BasicRHI and ORG).
 4. Guest geometry: no limit. The cost is attributed (8.2).
 
 **Open:**
-1. **Re-version copies** (phase 5) run at the version's adoption with the ledger's exclusive waits and no full fence
-   (3.8). The alternative, a full fence at the frame boundary, would conflict with the planned post overlap. Is the
-   ledger alone acceptable for written resources?
+1. **Guest without a fence.** In guest the relocation batch is ordered by the exclusive ledger waits alone. Undeclared
+   readers of Static resources on DXVK's exported compute queue are not fenced. Is that acceptable, or should guest moves
+   wait for F1/F2 (phase 6)?
+2. **Versioning every resource** (section 14): the recommendation is to converge on one immutable backing version inside
+   every backed resource, not to make every resource a `VersionedResource`. It changes phases 4 and 5.
+3. **Re-version copies** (phase 5) at the frame boundary carry the fence (native), so the version 5 open point on
+   re-versions without a fence is closed for now. It returns with post overlap (3.8).
+
+## 14. Every resource versioned: assessment (the user's steer on finding 12)
+
+**The question.** If every relocatable resource needs versioning anyway, make every ORG resource versioned and drop the
+separate versioned type, so nobody declares a resource differently to make it relocatable.
+
+### 14.1 What it means in ORG
+
+- The resource handle (`Resource`, its global ID, its graph slot) stays stable for the resource's life.
+- The backing becomes a **version**: an immutable object holding the native resource, its allocation, its views and its
+  descriptor slots, numbered by the backing generation.
+- Publications, recordings, tickets and leases **pin** a version (a `shared_ptr`), instead of the allocation lease and the
+  `MovedFrom` generation list they use today.
+- **Adoption** switches the resource's current version: one atomic pointer store on the owner thread. The old version
+  goes when its last pin goes, and its slots and memory are retired behind the frontier then.
+
+### 14.2 How it maps onto what exists
+
+| Today | Under "every resource versioned" |
+|---|---|
+| `VersionedResource` (`VersionedBuffer`, `VersionedTexture`): immutable `ResourceVersion`s, an atomic current pointer, one graph slot that no publication binds, each preparation overlays the version it selects (`SelectVersion`, `IResourceVersions`) | Already the model. Its per-preparation overlay is what costs: the slot is bound again in every preparation. Keep the overlay only for resources whose revisions pick a version other than the current one (streaming, growth, reshaped slices, PerFrame swapchain images). |
+| `PixelBuffer` / `BufferBase` (`BackedResource`): a mutable backing under the recursive `BackingMutex`, a backing generation, `AdoptRelocatedBacking` swapping the backing and rotating descriptor slots (`RotateDescriptorSlotsForPublication`) | Already a version in all but name: the generation is the version number, the rotated slots are the new version's slots, `CaptureAllocationLease` is a pin. The change makes it an object: the swap stores a pointer instead of mutating fields under the lock. |
+| Publications (`PublicationBindingBundle`) capture the backing and hold its allocation; the publication cache is cleared on adoption | They hold the version pointer. A publication made against version 1 stays valid and names version 1. |
+| Persistent declarations and replaced versions: a recording is stale when its backing's generation was moved from (`PersistentRecordingBackingsCurrent`, `MovedFrom`) | Stale when its pinned version is not current: one pointer compare per bound resource, the check that exists today. `MovedFrom`'s 16-entry history goes. |
+| Twins (D3D11 wraps over ORG resources, native records' `ImportDxvkImage`) | A twin pins the version it wraps. Its follow (`FollowMovedImage`, F2) moves the pin. A late follow reads a live old version, never freed memory. |
+| Alias plans and frame placement | Not versioned: an aliased resource never moves (11). Its "version" is fixed for the plan's life, and a new plan makes new resources, as today. |
+
+### 14.3 Cost for a resource that never moves
+
+- **Memory:** one heap object per backing (the `shared_ptr` control block plus the fields that move out of the resource):
+  about 64-96 bytes. The resource drops the same fields, so the net is the control block, about 16-32 bytes.
+- **`GetAPIResource` and binding paths:** today they take the recursive `BackingMutex` (`PixelBuffer.cpp:112-117`). With
+  versions they load an atomic pointer. Done as a plain pointer with a generation re-check (not `std::atomic<shared_ptr>`,
+  whose MSVC implementation takes a lock bit), this is cheaper than today.
+- **Recording and admission:** none if publications bind the version statically, as they bind the backing today. The
+  per-preparation overlay is the only real cost of `VersionedResource`, and it is kept only where a revision picks
+  versions.
+- **So with one version the cost is close to zero:** a control block per resource, and nothing per frame.
+
+### 14.4 What it simplifies
+
+- **One relocation path for every class:** prepare a version, copy into it, adopt it. Static, written, history and
+  engine targets differ only in when the copy may run and when the adoption may happen, which `ContentLifetime` decides.
+- **No special type to declare:** a resource is relocatable by default. `ContentLifetime` is the only thing a user states.
+  It stays in the resource description (5.2), independent of versioning, so phase 2 does not wait for this.
+- **Finding 5 (late followers):** a native record, a twin or a DCLF cache that follows late holds a pin on the old
+  version. It reads stale but live memory, never freed memory. For a Static resource stale is identical.
+- **Finding 6 (raw indices in GPU data):** the version owns its slots until its last pin. A CS writer that puts raw
+  indices into GPU data takes a pin for the frames that data is read. This is a frame-scoped lease, which today's
+  allocation leases cannot express for slots.
+- **Finding 8 (one-thread locks):** a version is immutable and needs no backing lock. The worker builds versions off the
+  owner thread from plain allocations, without an allocator defragmentation pass or a `ReleaseHold`. Only the adoption, a
+  pointer store, is on the owner thread.
+- **Finding 12 (written resources):** a written resource adopts a new version once no prepared but unsubmitted ticket pins
+  the old one. Pins make that a count check. Then the exclusive copy at the drained boundary is after every write of the
+  old version, and every later write goes to the new one. This is the rule that finding 9's prepared-ahead tickets need,
+  and versioning gives it for free.
+
+### 14.5 Migration, incrementally
+
+1. **The backing version object inside `BackedResource`** (no API change): `PixelBuffer` and `BufferBase` hold their
+   backing as a version. `AdoptRelocatedBacking` becomes "store the new version". The generation is the version number.
+2. **Pins replace leases:** `CaptureAllocationLease`, the publication cache's backing keys and `MovedFrom` become version
+   pins and pointer compares. `PersistentRecordingBackingsCurrent` keeps its meaning.
+3. **Ticket pins and the written-resource rule** (finding 12), with the worker building versions (finding 8). This is the
+   phase 4-5 work, which then needs no special type.
+4. **`VersionedResource` on the same object:** `ResourceVersion` holds a backing version, and the versioned types keep
+   their public API (`Make`, `Publish`, `Adopt`, `PublishLate`, `IResourceVersions`). Users (`GrowableBufferSet`,
+   streaming windows, swapchain images, late-bound buffers, ORGModuleServices' growth helpers) do not change.
+5. The separate "declare it versioned to relocate it" requirement disappears after step 3. The versioned types remain for
+   owner-produced versions selected per revision, which is their purpose today.
+
+Each step lands alone and keeps the build and the lab green.
+
+**Recommendation:** adopt the steer in this form. Every backed resource holds an immutable backing version, pinned by its
+users. Keep `VersionedResource`'s per-preparation selection for the resources that need it, rather than turning every
+resource into one, which would put the overlay cost on every binding. Steps 1-2 go before phase 4; phase 4's worker and
+phase 5's written moves are built on them. `ContentLifetime` (phase 2) does not depend on it.
 
 ## Runs and measurements cited
 
