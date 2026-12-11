@@ -116,23 +116,22 @@ static const uint kFadeVerdictDrawn = 1u << 3;
 static const uint kFadeFlagFadedIn = 1u << 14;
 static const uint kFadeFlagSettled = 1u << 15;
 
-// A root's state until FadeStateCS first updates its generation: its seed, else the row's (whose flags are the mirror's fade bits,
-// FadeRootFromMirror). A node no fade update has reached holds its constructor's fade, 1, without kFadeFlagFadedIn; every update
-// and fade reset leaves a fade of 1 with the flag, and a settled node (kFadeFlagSettled) is drawn at 1 with no update at all. The
-// engine runs OnVisible before such a node's first draw, and that update decides the fade from the distance (often 0, then a
-// fade-in), which DCLF knows only once FadeStateCS has stepped the listing. So such a state reads as faded out, and the listing's
-// members show one render later. Keep in step with DCLFAlphaFadeFrom (DCLFObjects.hlsli) and VisibilityEventsCS's TrackFade.
+// A root's state until FadeStateCS first updates its generation: its seed, else the row's. The seed carries the snap the engine's
+// first OnVisible makes before the node's first draw (FadeState::FirstUpdateSnap): a node long unseen goes to 1 or 0 by its fade
+// value. The row is the mirror's, without that snap, so a row fade of 1 without kFadeFlagFadedIn or kFadeFlagSettled (a node no
+// fade update has reached, whose first update decides its fade from the distance) reads as faded out. Keep in step with
+// DCLFAlphaFadeFrom (DCLFObjects.hlsli) and VisibilityEventsCS's TrackFade.
 FadeNodeState SeedState(uint a_root, FadeRootStatic a_row)
 {
-	FadeNodeState state = a_row.Initial;
 	if (FadeSeedsIndex != 0) {
 		StructuredBuffer<FadeRootStatic> seeds = ResourceDescriptorHeap[FadeSeedsIndex];
 		uint count, stride;
 		seeds.GetDimensions(count, stride);
 		const uint at = 2u * a_root + ((a_row.Bits & (1u << 23)) != 0u ? 1u : 0u);
 		if (at < count && seeds[at].Generation == a_row.Generation)
-			state = seeds[at].Initial;
+			return seeds[at].Initial;
 	}
+	FadeNodeState state = a_row.Initial;
 	if (state.CurrentFade >= 1.0 && (state.Flags & (kFadeFlagFadedIn | kFadeFlagSettled)) == 0)
 		state.CurrentFade = 0.0;
 	return state;
@@ -1003,7 +1002,7 @@ bool StampFrustum(ByteAddressBuffer a_inputs, uint a_inputOffset, uint a_flags, 
 		StructuredBuffer<FadeNodeState> fadeStates = ResourceDescriptorHeap[FadeStatesIndex];
 		const FadeNodeState fadeState = fadeStates[fadeRoot];
 		serviced = fadeState.Generation == rootRow.Generation && (fadeState.Verdict & kFadeVerdictServiced) != 0;
-		// A listing FadeStateCS has not stepped, whose node no fade update has reached, is held hidden (SeedState).
+		// A listing FadeStateCS has not stepped whose seed or row reads as faded out (SeedState) is hidden.
 		const bool unreached = !serviced && rootRow.Generation != 0 && fadeState.Generation != rootRow.Generation && !(SeedState(fadeRoot, rootRow).CurrentFade > 0.0);
 		serviced = serviced || unreached;
 		if (serviced) {

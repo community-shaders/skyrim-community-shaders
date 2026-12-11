@@ -538,8 +538,8 @@ struct DCLFFadeRootStatic
 // What GetRenderPasses and SetupGeometry put on a pass's alpha (MaterialData.z): the property's alpha times its fade node's
 // currentFade, and for a LOD cross-fade's copy (the draw's object word bit 30: BuildDrawsCS, kObjectCrossfadeCopy) the
 // cross-fade factor (+0x14C) instead. T1c: from the object's fade root (DCLFRecordFlags bits 9-31, its slot + 1) in
-// FadeStateCS's state, else (a generation it has not updated yet) its seed, else its row's, read as 0 when no fade update has reached
-// the node (BuildDrawsCS's SeedState); 1 without a root, or with a row the frame does not hold (generation 0: none bound, or freed).
+// FadeStateCS's state, else (a generation it has not updated yet) its seed, else its row's, the row read as 0 when no fade update has
+// reached the node (BuildDrawsCS's SeedState); 1 without a root, or with a row the frame does not hold (generation 0: none bound, or freed).
 float DCLFAlphaFadeFrom(StructuredBuffer<DCLFObjectRecord> a_objects, StructuredBuffer<DCLFFadeRootStatic> a_roots, StructuredBuffer<DCLFFadeNodeState> a_states,
 	StructuredBuffer<DCLFFadeRootStatic> a_seeds, uint a_object, bool a_copy)
 {
@@ -557,7 +557,7 @@ float DCLFAlphaFadeFrom(StructuredBuffer<DCLFObjectRecord> a_objects, Structured
 		const uint at = 2u * (root - 1) + ((row.Bits & (1u << 23)) != 0u ? 1u : 0u);  // FadeSeedRow (kFadeRootSeedOdd)
 		if (at < seeds && a_seeds[at].Generation == row.Generation)
 			state = a_seeds[at].Initial;
-		if (state.CurrentFade >= 1 && (state.Flags & ((1u << 14) | (1u << 15))) == 0)  // kFadeFlagFadedIn, kFadeFlagSettled
+		else if (state.CurrentFade >= 1 && (state.Flags & ((1u << 14) | (1u << 15))) == 0)  // kFadeFlagFadedIn, kFadeFlagSettled
 			state.CurrentFade = 0;
 	}
 	return a_copy ? state.Blend : state.CurrentFade;

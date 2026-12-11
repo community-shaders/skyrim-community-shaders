@@ -178,8 +178,8 @@ uint TrackFade(uint a_slot, FadeRootStatic a_root, uint a_last)
 			source = 2u;
 		}
 	}
-	// A seed or row no fade update has reached reads as faded out (BuildDrawsCS's SeedState).
-	if (source != 1u && state.CurrentFade >= 1.0f && (state.Flags & ((1u << 14) | (1u << 15))) == 0u)
+	// A row no fade update has reached reads as faded out (BuildDrawsCS's SeedState).
+	if (source == 3u && state.CurrentFade >= 1.0f && (state.Flags & ((1u << 14) | (1u << 15))) == 0u)
 		state.CurrentFade = 0.0f;
 	const uint fade = uint(saturate(state.CurrentFade) * 65535.0f + 0.5f);
 	const uint word = fade | (source << kTrackSourceShift) | ((verdict & kFadeVerdictInView) != 0u ? kTrackInView : 0u) |

@@ -122,3 +122,47 @@ Decisions:
   would hide a real flicker on near geometry.
 - Small blips missed while moving were not changed: 37 of 96 never pass the GPU threshold at analysis scale 0.5, and lowering it
   doubled the events before (`plans/flickerscope.md`).
+
+## Follow-up: roots hidden for one render after relisting
+
+After decision 530 the fade track counted about 80 to 130 "object dropped" a segment and 31 on the full flight.
+
+**The guess was wrong.** Logging each dropped object's root before and after showed the same slot and node with a new generation
+(a reseed after a placement snap, or a relisting at the same free slot), not an object moving from an outer root to a new one.
+Logging the listing's first track word showed the hidden render read the seed at fade 0; the next render, FadeStateCS's first step,
+had 1. The node's last visible frame is stale (the write-back does not store it), so the engine's next OnVisible would jump the
+fade to its target, 1, with no step, and draw at 1. Rows and seeds with a fade of 1 and no faded-in flag (decision 530's rule) were
+not involved: a log of every such row and seed found none.
+
+**Fix** (`fix(dclf): seed fade roots with their jump`). At the frame start, where the seed copies the node, `FadeState::FirstUpdateSnap`
+runs the CPU port of OnVisible on a copy of the node's state with the engine's fade inputs now (`FadeState::FrameNow`), when that
+update jumps: the node was last visible more than a frame ago, and it is not a leaf or tree node, whose LOD step stamps the frame
+first so its fade steps. The seed carries the resulting fade and faded-in flag. FadeStateCS's first step on that seed gives the
+same result. Decision 530's faded-out rule now applies only to a row read without a seed.
+
+Decisions:
+
+- Carrying the previous listing's state was not needed: the slot and node were the same, and the node's own bytes plus the engine's
+  update give the right fade.
+- The jump applies at "last visible more than a frame ago", the engine's own test. A version gated on the 20-frame long-unseen test
+  left the drops (17, 50 and 237 on segment 2, 6 and the flight). A version that also jumped leaf and tree nodes removed every drop
+  but turned their fade-ins into jumps ("faded in" 846 to 63 on segment 2), where the engine steps them.
+- The frame start's fade counter matches the ticket's that FadeStateCS uses (logged side by side), so the CPU and GPU tests agree.
+
+**Results** (native Vulkan, after the merge into `feat/render-camera`)
+
+| run | dropped | snapped in | faded in | events | pops |
+|---|---|---|---|---|---|
+| segment 2, decision 530 (`fp-seg2-diag2`) | 101 | 1463 | 865 | 41 | 4 |
+| segment 2, fix (`fp-seg2-ov`) | 0 | 22 | 846 | 32 | 5 |
+| segment 6, decision 530 (`fp-seg6-diag`) | 60 | 1073 | 759 | 95 | 10 |
+| segment 6, fix (`fp-seg6-ov`) | 57 | 6 | 752 | 80 | 5 |
+| full flight, decision 530 (`fp-cellfly`, before the merge) | 31 | 16647 | 12933 | 734 | 65 |
+| full flight, fix (`fp-cellfly-ov`) | 17 | 73 | 11506 | 834 | 106 |
+| segment 2, native D3D12, decision 530 (`fp-seg2-fix5-d12`, before the merge) | 53 | 1436 | 836 | 44 | 5 |
+| segment 2, native D3D12, fix (`fp-seg2-ov-d12`) | 4 | 49 | 830 | 46 | 4 |
+
+"Snapped in" now falls as the brief expected: seeds already carry the snap. The drops left are plants and their scene roots reseeded
+while fading in (a fade near 0.02 before, 0 for one render, then 0.027), whose node bytes lag the write-back; at those fades the
+render does not show. Pops on the full flight vary run to run (65 to 110 across this branch's runs; fs-cellfly-c/d 145/167), and are
+mostly branches near the camera, tree shadows on snow and trunk lighting (open defects).

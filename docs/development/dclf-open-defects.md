@@ -100,7 +100,9 @@ Confirmed in game; details in the decision named.
     through a patch, the stack walk); decision 528 (`plans/patch-cache.md`).
 -   Native: fade roots listed for the first time (objects entering by distance during a flight) were drawn opaque for one render,
     then faded in from 0. A fade of 1 without the faded-in or settled flag now reads as faded out until FadeStateCS steps the
-    listing, with the flags carried by the mirror; decision 530 (`plans/fade-pop.md`).
+    listing, with the flags carried by the mirror; decision 530 (`plans/fade-pop.md`). Its side effect, roots relisted or reseeded
+    with a seed of 0 hidden for one render where the engine jumps them to 1, is fixed by seeds carrying the step-free first update
+    (`FadeState::FirstUpdateSnap`); decision TBD.
 -   Native: another plugin's patch of a device handle's vtable slot (HitchHunter on `CreateTexture2D` and `CreateBuffer`)
     made CS's and the game's creates through it look like that plugin's, so they went to the side device: CS's icons,
     `UiResources` and ColorGrading's curve SRV failed (user report colorgrading_crash). Calls through a patch are judged by
@@ -528,18 +530,13 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 -   **Native: one-render shading and shadow changes on a flight** (FlickerScope, cellfly segment 6, run
     `1211-032634-...-fp-seg6-fix5`). A rock drawn tan, without its snow, for one render while it stays in place (event
-    `fe6e68c2c4e2d45d`, the first render of snapshot 1698), and a dark shadow pattern on snow for one render (`eda2f26d9df5f382`).
-    Earlier runs showed a one-render shadow band on snow and tree trunks lit lighter or darker for one render; on the fade fix
-    segment 2 has none left. Not attributed: the hold frame falls on both first and repeated renders of a snapshot, and the fade
+    `fe6e68c2c4e2d45d`, the first render of snapshot 1698), and a rock coming into view drawn dark, without its snow, for one render
+    between frames with snow (`eda2f26d9df5f382`, first read as a shadow pattern). Tree shadows on snow that show for one render
+    and tree trunks lit lighter or darker for one render are most of the hold-1 events left on segment 2 after the fade fixes
+    (`1211-041731-...-fp-seg2-snap`). Not attributed: the hold frame falls on both first and repeated renders of a snapshot, and the fade
     track sees nothing on those frames. **Next:** replay segment 6 (`--set fly.segment=6` on `flickerscope-cellfly`) with a
     DCLF capture armed at the event's present, and compare the rock's material and the shadow cascade's casters on the hold
     render against the frames around it.
--   **Relisted fade roots the mirror saw no fade update of are hidden for one render** (the fade track's "object dropped", about 80
-    a 20 s segment in native Vulkan and D3D12, after decision 530 (fade pop)). A root listed again under a new slot whose node holds a
-    fade of 1 without the faded-in or settled flag reads as faded out until FadeStateCS steps it. These are mostly rocks of a whole
-    cell at one frame, likely nodes whose objects were drawn under another root before, so nothing has stepped the node itself. None
-    of them showed on screen in the FlickerScope events of those runs. **Next:** log the old and new root of a dropped object at the
-    drop frame, and if the node's objects were covered by an outer root, seed the new listing from that root's state.
 -   **FlickerScope** (`src/FlickerScope/`, steps `flicker-scope`/`flicker-scope-stop`, `cstest.flickerscope`). Injector recall:
     static scene 0.968 (0 false events), camera sweep 0.935, cellfly flight 0.834. The flight misses its blip target: 35 of 96
     8x8-pixel blips are found, 37 never pass the GPU threshold at analysis scale 0.5, and the CPU gates can't recover them
@@ -698,9 +695,11 @@ was last seen, and it disappears on the next frame.
 **Measured** (teleport route with the camera turning). Over five 10-second reports, 2,126 roots were seen again with a fade
 above 0, and 1,291 of them snapped out on that frame, each a one-frame draw under DCLF. At a fixed position, none snapped.
 
-**Not covered here.** A root listed for the first time is not drawn with a stale full fade: a node no fade update has reached
-reads as faded out until FadeStateCS steps it (BuildDrawsCS's `SeedState`; decision 530, `plans/fade-pop.md`). That case entered
-by distance in mid-screen, where the reason below does not hold.
+**Not covered here.** A root listed or reseeded is not drawn with a stale fade: its seed carries what the engine's OnVisible does
+before the first draw when that update jumps (a node last visible more than a frame ago, not a leaf or tree node;
+`FadeState::FirstUpdateSnap`), and a row without a seed reads a fade of 1 without the faded-in or settled flag as faded out
+(BuildDrawsCS's `SeedState`; decision 530 and decision TBD, `plans/fade-pop.md`). That case entered by distance in mid-screen,
+where the reason below does not hold.
 
 **Why it is accepted.** A root comes back into view when its bounding sphere first touches the frustum. The sphere encloses
 the mesh with a margin, so on that frame the mesh itself has usually not reached the screen yet.

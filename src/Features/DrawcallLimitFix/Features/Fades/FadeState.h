@@ -51,6 +51,15 @@ namespace DCLF
 		/** @brief Render side. The main camera's frustum planes; false without a camera. Native: the drawn camera's (FrameCamera::View()); guest reads now. */
 		bool MainCameraFrustum(ShadowCameras::Planes& a_out);
 
+		/** @brief Game half, while no cull runs: the engine's fade inputs now, with the main camera's eye and LOD factor. */
+		FadeFrame FrameNow();
+		/**
+		 * @brief What the next OnVisible does to the fade and faded-in flag of a node last visible more than a frame ago, whose fade
+		 * then goes straight to its target with no step (not a leaf or tree node, whose LOD step stamps the frame first). A seed
+		 * carries the result, so a listing's first render draws the fade the engine would. Returns whether it changed.
+		 */
+		bool FirstUpdateSnap(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame);
+
 		FadeNodeState ReadNode(const RE::NiAVObject& a_node);
 		/**
 		 * @brief Render thread, while nothing reads the fade nodes. The fade flag bit is set atomically because other writers own the other bits.
