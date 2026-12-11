@@ -1078,6 +1078,8 @@ namespace DCLF
 		struct PrecompileJob
 		{
 			std::vector<PipelineKey> main;
+			// Deferred range keys (water). They build once a world frame posts their range states and targets.
+			std::vector<PipelineKey> deferred;
 			// The engine states the main keys' and draw families' manifest lines recorded, by state bits.
 			ankerl::unordered_dense::map<std::uint32_t, EngineState> states;
 			// Shadow keys, with view state ids registered from the lines' rasterizer states.
@@ -1128,6 +1130,9 @@ namespace DCLF
 			std::array<std::uint32_t, kDrawFamilyLanes> familyRecordedBits = MakeFamilyRecordedBits();
 			// Draw families built from a recorded state the live one contradicted, built again once their build finished.
 			std::array<bool, kDrawFamilyLanes> familyRebuild{};
+			// Deferred range keys the manifest listed. Their builds wait for a world frame's range states, so they are not logged
+			// as on demand. Kept for the session.
+			ankerl::unordered_dense::set<PipelineKey, PipelineKeyHash> listedDeferred;
 			// Manifest states used until the render thread reads the live ones, then checked against them.
 			ankerl::unordered_dense::map<std::uint32_t, EngineState> recordedStates;
 			// Keys built from a recorded state not checked yet, with its bits.
@@ -1155,6 +1160,11 @@ namespace DCLF
 		static std::string MainManifestTag(const PipelineKey& a_key);
 		/** @brief A main key's manifest identity: the key's words, the main targets' formats and the winding. */
 		static PipelineWords MainManifestIdentity(const PipelineKey& a_key, const TargetFormats& a_targets, bool a_frontCCW);
+		/** @brief A deferred range key's manifest tag ("deferred-<key name>") and identity (the key's words and the winding). */
+		static std::string DeferredManifestTag(const PipelineKey& a_key);
+		static PipelineWords DeferredManifestIdentity(const PipelineKey& a_key, bool a_frontCCW);
+		/** @brief Decodes a deferred line. False when malformed or not a deferred range family's key. */
+		static bool DeferredFromManifest(std::string_view a_tag, const PipelineWords& a_identity, PipelineKey& a_key, bool& a_frontCCW);
 		/** @brief A main key's manifest inputs: its state bits and the engine state read for them. */
 		static PipelineWords EngineStateWords(std::uint32_t a_bits, const EngineState& a_state);
 		/** @brief Decodes a main line. False when malformed. */

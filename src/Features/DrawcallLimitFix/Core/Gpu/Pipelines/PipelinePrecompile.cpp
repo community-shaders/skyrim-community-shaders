@@ -103,6 +103,38 @@ namespace DCLF
 		return words;
 	}
 
+	std::string DrawPipelines::Impl::DeferredManifestTag(const PipelineKey& a_key)
+	{
+		std::string tag(kDeferredPipelineTagPrefix);
+		tag += Extensions::ProgramFamilyOf(KeyFamily(a_key.rasterFlags)).keyName;
+		std::ranges::replace(tag, ' ', '-');
+		std::ranges::replace(tag, '\t', '-');
+		return tag;
+	}
+
+	PipelineWords DrawPipelines::Impl::DeferredManifestIdentity(const PipelineKey& a_key, bool a_frontCCW)
+	{
+		return { a_key.vertexDescriptor, a_key.pixelDescriptor, a_key.rasterFlags, a_key.passDescriptor, static_cast<std::uint32_t>(a_key.vertexLayout),
+			static_cast<std::uint32_t>(a_key.vertexLayout >> 32), a_key.runtimeVertex, a_key.runtimePixel, a_frontCCW ? 1u : 0u };
+	}
+
+	bool DrawPipelines::Impl::DeferredFromManifest(std::string_view a_tag, const PipelineWords& a_identity, PipelineKey& a_key, bool& a_frontCCW)
+	{
+		if (a_identity.size() != kMainManifestKeyWords + 1 || a_identity.back() > 1)
+			return false;
+		const auto* w = a_identity.data();
+		a_key.vertexDescriptor = w[0];
+		a_key.pixelDescriptor = w[1];
+		a_key.rasterFlags = w[2];
+		a_key.passDescriptor = w[3];
+		a_key.vertexLayout = std::uint64_t{ w[4] } | (std::uint64_t{ w[5] } << 32);
+		a_key.runtimeVertex = w[6];
+		a_key.runtimePixel = w[7];
+		a_frontCCW = a_identity.back() != 0;
+		const auto family = KeyFamily(a_key.rasterFlags);
+		return family != Api::ProgramFamily::Count && Extensions::FamilyRules(a_key.rasterFlags).deferredRanges && DeferredManifestTag(a_key) == a_tag;
+	}
+
 	PipelineWords DrawPipelines::Impl::EngineStateWords(std::uint32_t a_bits, const EngineState& a_state)
 	{
 		using namespace PipelinePrecompileDetail;
@@ -393,6 +425,19 @@ namespace DCLF
 					input.refractionFormat = format;
 					input.refractionWriteMask = static_cast<std::uint8_t>(identity[2]);
 					job->refraction = true;
+				} else if (tag.starts_with(kDeferredPipelineTagPrefix)) {
+					PipelineKey key{};
+					bool frontCCW = false;
+					if (!Impl::DeferredFromManifest(tag, identity, key, frontCCW)) {
+						++malformed;
+						continue;
+					}
+					const auto family = static_cast<std::size_t>(KeyFamily(key.rasterFlags));
+					if (!input.familySource[family] || !input.frontCCW || frontCCW != *input.frontCCW) {
+						++job->otherTargets;
+						continue;
+					}
+					job->deferred.push_back(key);
 				} else if (tag.starts_with(kDrawFamilyPipelineTagPrefix)) {
 					std::size_t f = 0;
 					while (f < kDrawFamilyLanes && !(Extensions::DrawFamilies()[f].taken && Impl::DrawFamilyManifestTag(static_cast<Api::DrawFamily>(f)) == tag))
@@ -452,9 +497,10 @@ namespace DCLF
 		std::uint32_t families = 0;
 		for (const bool queued : job->families)
 			families += queued ? 1u : 0u;
-		const auto queuedKeys = static_cast<std::uint32_t>(job->main.size() + job->shadow.size() + job->forward.size()) + families + (job->refraction ? 1u : 0u);
-		logger::info("[DCLF] pipeline precompile: {} main ({} expanded), {} shadow ({} expanded), {} forward, {} draw family and {} refraction keys queued ({}){}{}",
-			job->main.size(), job->expandedMain.size(), job->shadow.size(), job->expandedShadow.size(), job->forward.size(), families, job->refraction ? 1 : 0,
+		const auto queuedKeys = static_cast<std::uint32_t>(job->main.size() + job->deferred.size() + job->shadow.size() + job->forward.size()) + families +
+		                        (job->refraction ? 1u : 0u);
+		logger::info("[DCLF] pipeline precompile: {} main ({} expanded), {} deferred range, {} shadow ({} expanded), {} forward, {} draw family and {} refraction keys queued ({}){}{}",
+			job->main.size(), job->expandedMain.size(), job->deferred.size(), job->shadow.size(), job->expandedShadow.size(), job->forward.size(), families, job->refraction ? 1 : 0,
 			job->sources, job->otherTargets ? fmt::format(", {} for other targets or features skipped", job->otherTargets) : std::string(),
 			malformed ? fmt::format(", {} malformed lines skipped", malformed) : std::string());
 		if (!queuedKeys)
@@ -520,7 +566,7 @@ namespace DCLF
 			std::uint32_t families = 0;
 			for (const bool queued : job->families)
 				families += queued ? 1u : 0u;
-			leave(job->main.size() + job->forward.size() + families, "main, forward and draw family");
+			leave(job->main.size() + job->deferred.size() + job->forward.size() + families, "main, deferred range, forward and draw family");
 		} else {
 			std::uint32_t cold = 0;
 			for (const auto& key : job->main) {
@@ -540,6 +586,17 @@ namespace DCLF
 			}
 			if (cold)
 				logger::info("[DCLF] pipeline precompile: {} refraction Lighting keys left for play (CS_DCLF_COLD_REFRACTION_MS)", cold);
+			// Deferred range keys wait for the range states and targets a world frame posts. One built before that counts as built;
+			// the rest are left for play, and build once the first world frame posts them.
+			for (const auto& key : job->deferred) {
+				p.listedDeferred.insert(key);
+				if (!l.asked.try_emplace(key, ~0u).second) {
+					p.deferred.fetch_add(1, std::memory_order_relaxed);
+					continue;
+				}
+				p.main.insert(key);
+				TryRequest(key);
+			}
 			// Forward keys check their view's targets and program source themselves, and wait or are left for play as main keys are.
 			auto& f = l.forward;
 			for (const auto& key : job->forward) {
