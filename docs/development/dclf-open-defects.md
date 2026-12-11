@@ -546,6 +546,20 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     passed; `plans/cellload-crash.md`): taken as the overlay layer. A native D3D12 flight (`fc2-d3b`)
     also vanished at a load start with no fault recorded; not repeated yet.
 
+-   **BasicRHI holds `timelinesMutex` across Vulkan semaphore calls, which deadlocks under GPU-assisted validation**
+    (2026-12-11, run `1211-152715-winmoves-reloc-sync-wm-gpuav5`, kill dump and layer log in the run; decision 539). ORG's
+    async epochs thread holds the mutex in `vkGetSemaphoreCounterValue` (`tl_timelineCompletedValue`, rhi_vulkan.cpp
+    ~7235/7246); the layer blocks that call until its queue thread retires GPU work, which waits on a host signal that DCLF
+    `FrameValues::RunUpload` cannot make because `tl_timelineHostSignal` waits on the same mutex. Only the layer's 2-minute
+    semaphore timeout breaks the cycle, so GPU-AV runs crawl. A driver that blocks in those calls would do the same.
+    **Next:** call `vkGetSemaphoreCounterValue` and `vkSignalSemaphore` outside `timelinesMutex`, then rerun GPU-AV with
+    `org.device_generated=false`.
+
+-   **DCLF `FoldAnimatedParts` grows without bound while the render thread stalls** (same run). Each superseded ticket's
+    animated fade roots are folded into the next ticket (FadeWriters.cpp:345, via `FrameDriver::TicketSuperseded`), so a
+    long render stall copies an ever-growing set; the run ended in `bad_alloc` at 208 GB private memory. **Next:** bound the
+    fold (deduplicate roots, or carry a reference to the superseded set instead of copying it).
+
 ## Parity checks and tooling
 
 -   **Native: one-render shading and shadow changes on a flight** (FlickerScope, cellfly segment 6, run

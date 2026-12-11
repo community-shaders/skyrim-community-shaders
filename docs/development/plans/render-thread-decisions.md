@@ -4422,3 +4422,22 @@ pushes until the user is back.
      off. `IndexCache` and `JournalCursor` are removed (windows were their only user). Not confirmed: GPU-assisted
      validation (it turns itself off at the first device-generated-commands pipeline and the run crashed), and guest has no
      fence after the batch for an undeclared non-graphics reader of a new window.
+
+539. **Window moves are the default and are ordered against undeclared readers on every queue** (lead winmoves,
+     `feat/window-moves-default`, [window-relocation.md](window-relocation.md) "Ordering against undeclared readers"; ORG
+     3d19a23, BasicRHI d97ef67). `org.window_moves` defaults on; the streamer's rebuild compaction (`Compact()`, the
+     `compact` upload flag, `org.texture_compact`) is deleted, replacing decision 534. A device-scope barrier orders only
+     the batch's own queue, and the batch's exit barrier was not a full memory barrier on Vulkan (Common lowers to access
+     mask 0). One rule in `Service::Commit` / `SubmitCopies` (ORG `Resources/Relocation.cpp`) now covers guest and native:
+     the batch ends with `rhi::FullMemoryBarrier()` (same-queue readers: DXVK draws and all DCLF raster); every graph queue
+     waits on the batch's graphics progress before adopt, in every mode (guest skipped this), and adopt is the only place a
+     new window's index is published; the old window is freed only after D3D11's last use and ORG's frontier over every
+     queue (`ReleaseAfterD3D11` also holds it in `FrameArena::ReleaseAfterGpu`). With the overlap check on, an adopt
+     without a fence-after counts as an overlap miss. BasicRHI parks a timeline semaphore until the queue passes the pending
+     submission naming it, fixing a guest driver crash when a graph rebuild destroyed `ORG.Relocation.Slot0` under a batch
+     still in DXVK's stream (it predates moves). `org.device_generated=false` (`CS_ORG_DEVICE_GENERATED=0`) is a lab switch
+     that drops the native Vulkan DGC extension for GPU-assisted validation. reloc-sync passes on native Vulkan (sync
+     validation), D3D12 and guest; paired flight p99 is no worse than 538 (Vulkan 21.4 against 22.1 ms, guest 22.2 against
+     24.2 ms). Census by Riverwood: guest 10 blocks freed, Vulkan 9, D3D12 14. GPU-AV reached the world with no errors, then
+     stalled in a lock cycle between the layer and BasicRHI's `timelinesMutex` (open defect); reader queues come from
+     reading the code, so a future queue outside `CommitContext::queues` would get no fence-after.
