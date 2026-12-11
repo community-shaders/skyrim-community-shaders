@@ -4365,3 +4365,15 @@ pushes until the user is back.
      24.2 ms), with no validation, overlap or poison regressions. On by default; `org.texture_compact=false`
      (`CS_ORG_TEXTURE_COMPACT=0`) turns it off. Windows no texture shows, likely DCLF import entries of replaced windows, can
      keep a draining block until they go.
+
+535. **The grid-update task hang is an engine race, not the lane** (lead lanehang, `fix/lane-task-hang`,
+     [lane-task-hang.md](lane-task-hang.md)). The main thread spun in IOManager's task wait (AE 75637) under
+     `TES::UpdateGridCells` (AE 13288) for a queued wolf 3D load already running on a background thread (state 3). That
+     thread was inside `Actor::Load3D`'s navmesh search (AE 20554), which reads cells from the worldspace's `cellMap` without
+     a lock and spin-locks cell+0x120 (AE 19069, 13663). The grid update's buffer purge (AE 13721 -> 20461) had deleted that
+     cell; its memory now held a `BSLightingShaderProperty` whose floats never read as a free lock. The engine pauses the
+     background loader only around a whole-grid reload, not the cell-by-cell shift and purge. A widening probe
+     (`CS_TEST_CELL_RACE`, uncommitted, `_notes/lanehang/cell-race-probe.patch`) reproduces the same signature with the lane
+     in lockstep, so the lane's split is not needed. No fix built: pausing the loader around the purge adds a main-thread
+     wait, and deferring the freed cell's memory until the loader's task in flight ends needs a careful read of the cell
+     destructor first. That deferral is the next step if the hang recurs.
