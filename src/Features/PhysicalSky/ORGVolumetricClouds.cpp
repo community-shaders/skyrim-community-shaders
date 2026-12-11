@@ -297,7 +297,7 @@ void ORGVolumetricClouds::Setup(const PhysicalSky& a_feature)
 	lower.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
 	lower.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
 	lower.StructureByteStride = sizeof(PhysicalSky::CloudReflectionLayer);
-	next->reflectionLower = std::make_unique<GraphResources::StructuredBuffer>(lower, kCubeTraceTexels, "PhysicalSky::CloudReflectionLower");
+	next->reflectionLower = std::make_unique<GraphResources::StructuredBuffer>(lower, kCubeTraceTexels, "PhysicalSky::CloudReflectionLower", GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 	if (a_feature.sampTileable) {
 		D3D11_SAMPLER_DESC sampler{};
 		a_feature.sampTileable->GetDesc(&sampler);

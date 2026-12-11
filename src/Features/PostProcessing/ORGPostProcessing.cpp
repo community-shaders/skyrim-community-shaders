@@ -143,7 +143,7 @@ namespace ORGPostChain
 		desc.Usage = D3D11_USAGE_DEFAULT;
 		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | a_bindFlags;
 		// Transient and not exported, so it aliases with the chain's other images.
-		auto texture = std::make_unique<GraphResources::Texture2D>(desc, std::string(a_name));
+		auto texture = std::make_unique<GraphResources::Texture2D>(desc, std::string(a_name), GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 		if (!*texture) {
 			Fail(std::format("{} could not be created", a_name));
 			return {};

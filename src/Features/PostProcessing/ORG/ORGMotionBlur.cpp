@@ -179,9 +179,9 @@ namespace ORGPostChain
 				}
 				// The fixed grids never change size, so they are not declared.
 				if (!vertical || !*vertical)
-					vertical = std::make_unique<GraphResources::Texture2D>(GridDesc(kGrid), "PostProcessing::MotionBlur::Vertical");
+					vertical = std::make_unique<GraphResources::Texture2D>(GridDesc(kGrid), "PostProcessing::MotionBlur::Vertical", GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 				if (!neighborMax || !*neighborMax)
-					neighborMax = std::make_unique<GraphResources::Texture2D>(GridDesc(kGrid), "PostProcessing::MotionBlur::NeighborMax");
+					neighborMax = std::make_unique<GraphResources::Texture2D>(GridDesc(kGrid), "PostProcessing::MotionBlur::NeighborMax", GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 				if (!*horizontal || !*vertical || !*neighborMax) {
 					a_builder.Fail("its grid textures could not be created");
 					return false;

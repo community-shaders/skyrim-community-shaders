@@ -229,9 +229,9 @@ bool ORGGrassCollision::Setup(const Limits& a_limits)
 	resources->gate = RenderGraph::RunGate::Create("GrassCollision::Gate");
 	// Written by the copy before the update reads them every frame, so transient.
 	resources->boxes = std::make_unique<GraphResources::StructuredBuffer>(StructuredDesc(a_limits.maxBoxes, a_limits.boxStride), a_limits.maxBoxes,
-		"GrassCollision::BoundingBoxes");
+		"GrassCollision::BoundingBoxes", GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 	resources->instances = std::make_unique<GraphResources::StructuredBuffer>(StructuredDesc(a_limits.maxInstances, a_limits.instanceStride),
-		a_limits.maxInstances, "GrassCollision::Instances");
+		a_limits.maxInstances, "GrassCollision::Instances", GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 	// Read by the next frame's update and by the engine's grass through D3D11. DCLF's grass draws read it by name.
 	resources->collision = std::make_unique<GraphResources::Texture2D>(a_limits.texture, std::string(GrassShared::kCollisionGraphId),
 		GraphResources::Options{ .lifetime = GraphResources::Lifetime::History, .d3d11 = GraphResources::Export::SRV });

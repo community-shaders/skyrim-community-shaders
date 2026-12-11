@@ -239,7 +239,7 @@ void ORGVolumetricShadows::Setup()
 	// Read in later frames too, since reflections draw before this frame's copy. Exported, so never aliased.
 	resources->shadowCopy = std::make_unique<GraphResources::Texture2D>(CopyDesc(), std::string(kShadowCopyId),
 		GraphResources::Options{ .lifetime = GraphResources::Lifetime::History, .d3d11 = GraphResources::Export::SRV });
-	resources->blurTemp = std::make_unique<GraphResources::Texture2D>(CopyDesc(), "VolumetricShadows::ShadowBlurTemp");
+	resources->blurTemp = std::make_unique<GraphResources::Texture2D>(CopyDesc(), "VolumetricShadows::ShadowBlurTemp", GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 	resources->gate = RenderGraph::RunGate::Create(kClientId, kGateEntries);
 	if (!resources->sampler || !resources->shadowCopy->SRV())
 		Fatal("its sampler or the shadow copy's view could not be created");
