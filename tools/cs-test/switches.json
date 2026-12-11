@@ -2260,6 +2260,26 @@
 			"description": "1: log a host write into a stable run's latch or gate region while its last submission may still read it; 2: also end the process"
 		},
 		{
+			"name": "ORG_RELOCATION_OVERLAP_CHECK",
+			"key": "org.relocation_overlap_check",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "log every relocation batch admitted out of GPU order, taken without waiting for an earlier access on another queue, or raced by an uploader copy"
+		},
+		{
+			"name": "ORG_RELOCATION_POISON",
+			"key": "org.relocation_poison",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "fill the memory each relocation leaves with 0x7FC00000 when it is freed, and keep it 8 commits, so a late reader reads the pattern"
+		},
+		{
 			"name": "ORG_RELOCATION_STRESS",
 			"key": "org.relocation_stress",
 			"type": "int",
@@ -2268,6 +2288,16 @@
 			"kind": "other",
 			"family": "org",
 			"description": "<n>: ORG moves n ReadOnly graph backings at each relocation commit, to test the follow path"
+		},
+		{
+			"name": "ORG_RELOCATION_STRESS_SEED",
+			"key": "org.relocation_stress_seed",
+			"type": "int",
+			"default": "",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "where the stress switch's turn through its candidates starts; logged at each run, so a run can be repeated"
 		},
 		{
 			"name": "SARP_D3D12_DRED",

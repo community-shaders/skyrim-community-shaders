@@ -218,7 +218,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 			desc.count = QueryRing::kRunsPerChunk * perRun;
 			if (device.CreateQueryPool(desc, made->pool) == rhi::Result::Ok && made->pool) {
 				made->pool->SetName(std::format("{}.pool{}", name, index).c_str());
-				made->readback = org::Buffer::CreateShared(rhi::HeapType::Readback, stride * desc.count);
+				made->readback = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Readback, stride * desc.count);
 				if (made->readback)
 					made->readback->SetName(std::format("{}.readback{}", name, index));
 			}

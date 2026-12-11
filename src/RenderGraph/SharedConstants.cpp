@@ -221,7 +221,7 @@ namespace SharedConstants
 				regionBytes += Align256(buffers->bytes[i]);
 				// A CBV's range is whole 256-byte rows on D3D12. The shader reads only the block.
 				const std::uint32_t size = Align256(buffers->bytes[i]);
-				auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal, size);
+				auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Transient, rhi::HeapType::DeviceLocal, size);
 				org::BufferBase::DescriptorRequirements views{};
 				views.createCBV = true;
 				views.cbvDesc = { 0, size };

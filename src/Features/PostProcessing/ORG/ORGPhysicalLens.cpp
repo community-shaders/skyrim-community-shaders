@@ -510,7 +510,7 @@ namespace ORGPostChain
 			RevisedBuffer(const std::string& a_name, uint32_t a_elements, uint32_t a_stride) :
 				elements(a_elements)
 			{
-				auto first = org::Buffer::CreateUnmaterializedStructuredBuffer(a_elements, a_stride, false);
+				auto first = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, a_elements, a_stride, false);
 				first->SetName(a_name);
 				first->Materialize();
 				versions = org::VersionedBuffer::Create(std::move(first));
@@ -536,7 +536,7 @@ namespace ORGPostChain
 		std::shared_ptr<org::Buffer> MakeConstantBuffer(uint32_t a_bytes, const char* a_name)
 		{
 			const uint32_t size = Align256(a_bytes);
-			auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal, size);
+			auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, size);
 			org::BufferBase::DescriptorRequirements views{};
 			views.createCBV = true;
 			views.cbvDesc = { 0, size };
@@ -549,7 +549,7 @@ namespace ORGPostChain
 		/** @brief A structured buffer with an SRV and a UAV. */
 		std::shared_ptr<org::Buffer> MakeStructured(uint32_t a_count, uint32_t a_stride, const char* a_name)
 		{
-			auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(a_count, a_stride, true);
+			auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, a_count, a_stride, true);
 			buffer->SetName(a_name);
 			buffer->Materialize();
 			return buffer;
@@ -558,7 +558,7 @@ namespace ORGPostChain
 		/** @brief A raw buffer with raw SRV and UAV views, also read as indirect arguments. */
 		std::shared_ptr<org::Buffer> MakeRaw(uint32_t a_bytes, const char* a_name)
 		{
-			auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal, a_bytes, true);
+			auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, a_bytes, true);
 			org::BufferBase::DescriptorRequirements views{};
 			views.createSRV = views.createUAV = true;
 			views.srvDesc.dimension = rhi::SrvDim::Buffer;

@@ -67,11 +67,14 @@ namespace RenderGraph
 		PerMip,
 	};
 
-	/** @brief The graph's description of a_shape with a_views, never aliased, in Undefined. */
-	org::TextureDescription DescribeTexture(const TextureShape& a_shape, const TextureViews& a_views, ImageEntries a_entries);
+	/** @brief The graph's description of a_shape with a_views, never aliased, in Undefined, whose contents live a_lifetime. */
+	org::TextureDescription DescribeTexture(rhi::ContentLifetime a_lifetime, const TextureShape& a_shape, const TextureViews& a_views, ImageEntries a_entries);
 
-	/** @brief A device-local BasicRHI image of a_shape in a_format, allowing the views its bind flags name. a_name must outlive the call. */
-	rhi::ResourceDesc ImageDescOf(const TextureShape& a_shape, rhi::Format a_format, const char* a_name);
+	/**
+	* @brief A device-local BasicRHI image of a_shape in a_format, allowing the views its bind flags name, whose contents live a_lifetime.
+	* a_name must outlive the call.
+	*/
+	rhi::ResourceDesc ImageDescOf(rhi::ContentLifetime a_lifetime, const TextureShape& a_shape, rhi::Format a_format, const char* a_name);
 
 	/** @brief What a D3D11 wrap of an image of a_shape describes (DXVK's or native's). */
 	DxvkOrgInteropTextureWrap WrapOf(const TextureShape& a_shape);

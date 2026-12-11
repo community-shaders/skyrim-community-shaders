@@ -66,7 +66,7 @@ namespace Bench
 			Check(device->CreateDescriptorHeap(heapDesc, heap), "CreateDescriptorHeap");
 			Check(device->CreateQueryPool(rhi::QueryPoolDesc{ .type = rhi::QueryType::Timestamp, .count = kMaxTimestamps }, timestamps), "CreateQueryPool");
 			timestampBytes = std::max<std::uint32_t>(8, timestamps->GetQueryResultInfo().elementSize);
-			Check(device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(std::uint64_t(kMaxTimestamps) * timestampBytes, rhi::HeapType::Readback, {}, "DclfPortalBench timestamps"),
+			Check(device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, std::uint64_t(kMaxTimestamps) * timestampBytes, rhi::HeapType::Readback, {}, "DclfPortalBench timestamps"),
 					  timestampReadback),
 				"timestamp readback");
 			ticksPerSecond = device->GetTimestampCalibration(queueKind).ticksPerSecond;
@@ -109,7 +109,7 @@ namespace Bench
 		{
 			GpuBuffer b;
 			b.bytes = std::max<std::uint64_t>(a_bytes, 16);
-			Check(device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(b.bytes, rhi::HeapType::DeviceLocal, a_uav ? rhi::RF_AllowUnorderedAccess : rhi::RF_None, a_name),
+			Check(device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, b.bytes, rhi::HeapType::DeviceLocal, a_uav ? rhi::RF_AllowUnorderedAccess : rhi::RF_None, a_name),
 					  b.resource),
 				a_name);
 			const std::uint32_t stride = a_stride ? a_stride : 4;
@@ -135,7 +135,7 @@ namespace Bench
 		void Upload(const GpuBuffer& a_buffer, const void* a_data, std::uint64_t a_bytes)
 		{
 			rhi::ResourcePtr staging;
-			Check(device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(std::max<std::uint64_t>(a_bytes, 16), rhi::HeapType::Upload, {}, "upload"), staging), "upload");
+			Check(device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, std::max<std::uint64_t>(a_bytes, 16), rhi::HeapType::Upload, {}, "upload"), staging), "upload");
 			void* mapped = nullptr;
 			staging->Map(&mapped, 0, a_bytes);
 			std::memcpy(mapped, a_data, a_bytes);
@@ -148,7 +148,7 @@ namespace Bench
 		std::vector<std::uint32_t> Read(const GpuBuffer& a_buffer, std::uint64_t a_bytes)
 		{
 			rhi::ResourcePtr staging;
-			Check(device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(std::max<std::uint64_t>(a_bytes, 16), rhi::HeapType::Readback, {}, "readback"), staging), "readback");
+			Check(device->CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, std::max<std::uint64_t>(a_bytes, 16), rhi::HeapType::Readback, {}, "readback"), staging), "readback");
 			Submit([&](rhi::CommandList& a_list) {
 				Barrier(a_list);
 				a_list.CopyBufferRegion(staging->GetHandle(), 0, a_buffer.resource->GetHandle(), 0, a_bytes);

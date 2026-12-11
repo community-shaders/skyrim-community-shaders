@@ -165,7 +165,7 @@ namespace RenderGraph
 	LateRefBuffer::LateRefBuffer(std::string_view a_name) :
 		name(a_name)
 	{
-		auto standIn = org::Buffer::CreateUnmaterializedStructuredBuffer(1, 4, false);
+		auto standIn = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, 1, 4, false);
 		standIn->SetName(std::format("{}.stand-in", a_name));
 		standIn->Materialize();
 		buffer = org::VersionedBuffer::CreateLateBound(std::move(standIn));

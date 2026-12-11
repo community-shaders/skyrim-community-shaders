@@ -69,6 +69,20 @@ namespace GraphResources
 
 	namespace
 	{
+		/** @brief The device-level content lifetime of a resource whose contents live a_lifetime. */
+		constexpr rhi::ContentLifetime ContentLifetimeOf(Lifetime a_lifetime) noexcept
+		{
+			switch (a_lifetime) {
+			case Lifetime::History:
+				return rhi::ContentLifetime::History;
+			case Lifetime::Persistent:
+				return rhi::ContentLifetime::Persistent;
+			case Lifetime::Transient:
+			default:
+				return rhi::ContentLifetime::Transient;
+			}
+		}
+
 		/**
 		* @brief A resource that could not be made. Graph mode has nothing to draw in its place, so it stops the game there. With the
 		* graph off (CS_ORG=0) the error is logged and the caller keeps an empty resource.
@@ -137,10 +151,10 @@ namespace GraphResources
 		* @brief A graph-only texture. Transient ones are placed by the graph, others are made now. a_ownMemory makes an aliasable
 		* texture now too: a version of a declared Transient texture, which only ORG's frame placement moves into shared memory.
 		*/
-		std::shared_ptr<org::Resource> CreateGraphTexture(const TextureShape& a_shape, const std::string& a_name, bool a_aliasable,
+		std::shared_ptr<org::Resource> CreateGraphTexture(Lifetime a_lifetime, const TextureShape& a_shape, const std::string& a_name, bool a_aliasable,
 			std::optional<std::uint64_t> a_pool = std::nullopt, bool a_concurrent = false, bool a_ownMemory = false, bool a_acrossRuns = false)
 		{
-			auto desc = RenderGraph::DescribeTexture(a_shape, ViewsOf(a_shape), RenderGraph::ImageEntries::PerSliceAndMip);
+			auto desc = RenderGraph::DescribeTexture(ContentLifetimeOf(a_lifetime), a_shape, ViewsOf(a_shape), RenderGraph::ImageEntries::PerSliceAndMip);
 			desc.allowAlias = a_aliasable;
 			// The uploader zero-fills a version on its copy queue, which only a concurrent texture allows.
 			if (a_concurrent)
@@ -312,20 +326,20 @@ namespace GraphResources
 		 * @brief Makes the image of an exported texture. Any thread. Throws when the format has no image format or the image is refused.
 		 * a_concurrent makes it usable from every queue, so the uploader's copy queue can zero it (Contents::Zero).
 		 */
-		TwinExportImage MakeExportImage(const TextureShape& a_shape, const std::string& a_name, bool a_concurrent)
+		TwinExportImage MakeExportImage(Lifetime a_lifetime, const TextureShape& a_shape, const std::string& a_name, bool a_concurrent)
 		{
 			// A typeless format names no image format, so a depth image uses its DSV's format.
 			const auto views = ViewsOf(a_shape);
 			if (views.image == rhi::Format::Unknown)
 				throw std::runtime_error(fmt::format("format {} has no image format", static_cast<int>(a_shape.format)));
-			auto desc = RenderGraph::ImageDescOf(a_shape, views.image, a_name.c_str());
+			auto desc = RenderGraph::ImageDescOf(ContentLifetimeOf(a_lifetime), a_shape, views.image, a_name.c_str());
 			if (a_concurrent)
 				desc.queueSharing = rhi::QueueSharing::Concurrent;
 			TwinExportImage made;
 			if (RenderGraphRuntime::Get().Host()->Device().CreateCommittedResource(desc, made.image) != rhi::Result::Ok || !made.image)
 				throw std::runtime_error("the image could not be created");
 			made.wrap = RenderGraph::WrapOf(a_shape);
-			made.graphDesc = RenderGraph::DescribeTexture(a_shape, views, RenderGraph::ImageEntries::PerMip);
+			made.graphDesc = RenderGraph::DescribeTexture(ContentLifetimeOf(a_lifetime), a_shape, views, RenderGraph::ImageEntries::PerMip);
 			if (a_concurrent)
 				made.graphDesc.queueSharing = rhi::QueueSharing::Concurrent;
 			return made;
@@ -403,10 +417,11 @@ namespace GraphResources
 		/** @brief How MakeExport makes an exported version. */
 		struct ExportRecipe
 		{
-			bool nativeOwned = false;      // an ORG texture under a native handle (Resource::NativeOwned)
-			bool framePlaced = false;      // a native-owned frame placement candidate (Resource::FramePlacedExport)
-			bool uploaderWrites = false;   // the uploader writes its first contents on its copy queue, so the image is concurrent
-			bool deferInitialize = false;  // native: the wrap does no GPU work (WrapFlags::DeferInitialize) and the image starts Undefined
+			Lifetime lifetime{};                  // the twin's contents (Options::lifetime)
+			bool nativeOwned = false;             // an ORG texture under a native handle (Resource::NativeOwned)
+			bool framePlaced = false;             // a native-owned frame placement candidate (Resource::FramePlacedExport)
+			bool uploaderWrites = false;          // the uploader writes its first contents on its copy queue, so the image is concurrent
+			bool deferInitialize = false;         // native: the wrap does no GPU work (WrapFlags::DeferInitialize) and the image starts Undefined
 			std::optional<std::uint32_t> layout;  // the twin's resting layout, which a later version must match; unset for its first
 			const BirthData* data = nullptr;      // a guest wrap's first contents, in place of DXVK's zeros
 		};
@@ -437,7 +452,7 @@ namespace GraphResources
 			if (a_recipe.nativeOwned) {
 				// Memory of its own. A frame placement candidate is marked aliasable, and only the frame placement moves it.
 				auto texture = std::dynamic_pointer_cast<org::PixelBuffer>(
-					CreateGraphTexture(a_shape, a_name, a_recipe.framePlaced, std::nullopt, a_recipe.uploaderWrites, true));
+					CreateGraphTexture(a_recipe.lifetime, a_shape, a_name, a_recipe.framePlaced, std::nullopt, a_recipe.uploaderWrites, true));
 				if (!texture)
 					throw std::runtime_error("its ORG texture could not be made");
 				// A defrag move would leave graph recordings the frame keeps naming the old image's state: on native Vulkan the
@@ -453,7 +468,7 @@ namespace GraphResources
 				exported->views = texture->GetDescription();
 				made.graph = std::move(texture);
 			} else {
-				auto image = MakeExportImage(a_shape, a_name, a_recipe.uploaderWrites);
+				auto image = MakeExportImage(a_recipe.lifetime, a_shape, a_name, a_recipe.uploaderWrites);
 				exported->image = image.image.Get();
 				const auto* data = a_recipe.data ? a_recipe.data->subresources.data() : nullptr;
 				std::shared_ptr<org::ExternalTextureResource> texture;
@@ -862,7 +877,7 @@ namespace GraphResources
 		if (!a_plan.exported) {
 			try {
 				prepared.resource = std::dynamic_pointer_cast<org::GloballyIndexedResource>(
-					CreateGraphTexture(next, name, a_plan.lifetime == Lifetime::Transient, std::nullopt, prepared.contents != Contents::Undefined, true,
+					CreateGraphTexture(a_plan.lifetime, next, name, a_plan.lifetime == Lifetime::Transient, std::nullopt, prepared.contents != Contents::Undefined, true,
 						a_plan.acrossRuns));
 			} catch (const std::exception& e) {
 				throw failure(e.what());
@@ -878,6 +893,7 @@ namespace GraphResources
 		if (!native && filled && !MakeBirthData(next, writer, birthData))
 			throw failure("its birth's data could not be written");
 		ExportRecipe recipe;
+		recipe.lifetime = a_plan.lifetime;
 		recipe.nativeOwned = a_plan.nativeOwned;
 		recipe.framePlaced = a_plan.framePlaced;
 		recipe.uploaderWrites = nativeWrites;
@@ -1031,11 +1047,12 @@ namespace GraphResources
 		}
 		try {
 			if (options.d3d11 == Export::None) {
-				graph = CreateGraphTexture(a_shape, name, options.lifetime == Lifetime::Transient, options.aliasPool, false, options.versioned,
+				graph = CreateGraphTexture(options.lifetime, a_shape, name, options.lifetime == Lifetime::Transient, options.aliasPool, false, options.versioned,
 					options.contentAcrossRuns);
 				return;
 			}
 			ExportRecipe recipe;
+			recipe.lifetime = options.lifetime;
 			recipe.nativeOwned = nativeOwned;
 			recipe.framePlaced = FramePlacedExport();
 			auto made = MakeExport(a_shape, name, options.d3d11, recipe);
@@ -1127,7 +1144,7 @@ namespace GraphResources
 		}
 		const bool unordered = (a_desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
 		try {
-			auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(a_count, a_desc.StructureByteStride, unordered);
+			auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(ContentLifetimeOf(options.lifetime), a_count, a_desc.StructureByteStride, unordered);
 			PlaceBuffer(*buffer, name, Aliasable());
 			if (Exported()) {
 				winrt::com_ptr<ID3D11Resource> wrapped;
@@ -1219,7 +1236,7 @@ namespace GraphResources
 			return;
 		const bool unordered = (a_desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
 		try {
-			auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal, a_desc.ByteWidth, unordered);
+			auto buffer = org::Buffer::CreateSharedUnmaterialized(ContentLifetimeOf(options.lifetime), rhi::HeapType::DeviceLocal, a_desc.ByteWidth, unordered);
 			PlaceBuffer(*buffer, name, Aliasable());
 			if (Exported()) {
 				D3D11_BUFFER_DESC wrapDesc = a_desc;

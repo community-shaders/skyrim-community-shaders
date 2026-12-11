@@ -1268,7 +1268,7 @@ namespace DCLF::Direct::detail
 			a_slot.indirect = {};
 			// D3D12 refuses unordered access on an upload-heap buffer. The GPU only reads these records, so make it without.
 			const bool unordered = !::RenderGraph::Backend::IsD3D12();
-			a_slot.drawBuffer = org::Buffer::CreateShared(rhi::HeapType::HostVisibleCoherent, std::uint64_t(capacity) * sizeof(IndirectDraw), unordered);
+			a_slot.drawBuffer = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::HostVisibleCoherent, std::uint64_t(capacity) * sizeof(IndirectDraw), unordered);
 			a_slot.drawBuffer->SetName("cs.dclf.cpu.indirect-draws");
 			auto resource = a_slot.drawBuffer->GetAPIResource();
 			void* mapped = nullptr;

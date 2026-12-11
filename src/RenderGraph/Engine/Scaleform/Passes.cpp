@@ -662,6 +662,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 				D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
 				a_view->GetDesc(&viewDesc);
 				org::TextureDescription desc{};
+				desc.contentLifetime = rhi::ContentLifetime::Persistent;
 				desc.format = rhi::helpers::ToRHI(viewDesc.Format);
 				desc.channels = 4;
 				desc.hasSRV = true;
@@ -1111,6 +1112,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		FrameAnchors::Texture ImportTarget(ID3D11Texture2D* a_texture, DXGI_FORMAT a_format, const std::string& a_id)
 		{
 			org::TextureDescription desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
 			desc.format = rhi::helpers::ToRHI(a_format);
 			desc.channels = 4;
 			desc.hasRTV = true;

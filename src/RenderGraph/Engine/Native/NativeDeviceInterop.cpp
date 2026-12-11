@@ -232,7 +232,7 @@ namespace RenderGraph::Engine::Native
 		views.image = srvFormat != rhi::Format::Unknown ? srvFormat : shape.viewFormat;
 		views.srv = views.image;
 		views.channels = 4;
-		auto desc = ::RenderGraph::DescribeTexture(texture, views, ::RenderGraph::ImageEntries::PerMip);
+		auto desc = ::RenderGraph::DescribeTexture(rhi::ContentLifetime::Persistent, texture, views, ::RenderGraph::ImageEntries::PerMip);
 		desc.initialLayout = rhi::ResourceLayout::ShaderResource;
 		const std::string id = fmt::format("cs.native.texture.{}", record->serial);
 		auto image = ::RenderGraph::ImportDxvkImage(g_device->Rhi(), record->image, id.c_str());

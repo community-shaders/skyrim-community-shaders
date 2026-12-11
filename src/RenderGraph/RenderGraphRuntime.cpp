@@ -603,6 +603,10 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		// The seal queues on the submission thread after the frame's epochs. Native mode queues the present there too, and the
 		// render thread waits only when the previous present is still queued.
 		desc.queuedSeals = true;
+		// The relocation batch's queue fence, native only. In guest mode the compute queue's work and the uploader's may wait
+		// for stream points DXVK has not submitted yet, so a batch in the stream that waited for them could wait on itself. There
+		// the ledgers' exclusive waits order the batch alone.
+		desc.relocationFence = state->native;
 		// Uploads are recorded on the compute queue when that queue uses them first. A pass must declare every upload it reads.
 		// An undeclared read once hung the RX 6600.
 		desc.queueScopedUploads = true;
@@ -645,8 +649,15 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		}
 		// The relocation stress switch (ORG_RELOCATION_STRESS). ORG reads it from the environment when its relocation service
 		// is first used, which may be before CommunityShaders.env or the test configuration was applied. Set it from the switch.
+		// The same for the stress seed and the relocation checks.
+		if (Switches::IsSet("ORG_RELOCATION_STRESS_SEED"))
+			org::relocation::Service::Get().SetStressSeed(Switches::Number("ORG_RELOCATION_STRESS_SEED"));
 		if (Switches::IsSet("ORG_RELOCATION_STRESS"))
 			org::relocation::Service::Get().SetStress(static_cast<std::uint32_t>((std::min<std::uint64_t>)(Switches::Number("ORG_RELOCATION_STRESS"), 4096)));
+		if (Switches::IsSet("ORG_RELOCATION_OVERLAP_CHECK"))
+			org::relocation::Service::Get().SetOverlapCheck(Switches::On("ORG_RELOCATION_OVERLAP_CHECK"));
+		if (Switches::IsSet("ORG_RELOCATION_POISON"))
+			org::relocation::Service::Get().SetPoison(Switches::On("ORG_RELOCATION_POISON"));
 		// The frame-wait timeline, made before any build because packets bind it. It needs an uploader queue to signal from.
 		// DCLF's frame values need it.
 		if (state->uploadQueue || state->native) {
