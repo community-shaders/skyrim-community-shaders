@@ -1,0 +1,775 @@
+# Relocation and re-recording: design (version 5, 2026-12-11)
+
+Version 5 records the user's decisions on version 4 (section 13), which is approved for implementation:
+- The relocation submission goes just before post-processing (3.8).
+- `ContentLifetime` is mandatory in BasicRHI and ORG (5.2).
+- The guest look-up cost is attributed, with no limit (8.2).
+
+Implementation is on `feat/buffer-relocation` (worktree `wt-b`, base 053caa4f1d), in the order of section 12.
+
+Version 4 introduced graph-scheduled copies. The user accepted the third pass up to its copy step. The change in this pass: relocating resources are in use by the
+render graph, and the graph manages their layouts, states, queue ownership and hazards. So their copies are scheduled
+through the graph's own admission and ledgers, not on a copy queue with a timeline of its own.
+
+The split:
+- **The async worker** plans the moves and prepares the new locations: allocations, resources, views and descriptor
+  slots, all ready to switch to. It records and submits nothing.
+- **The copies** go into the render graph's submission stream as a relocation submission (section 3).
+
+## 0. Summary
+
+**One rule, unchanged: a move never invalidates anything in place.**
+- A move makes the new location next to the old one.
+- The old range stays held, and stays correct, until every user has let go.
+- Users switch at their own frame points, and no record naming a freed range or stale contents is ever submitted.
+
+**Where the copies go: the relocation submission.** A copy of an arbitrary set of buffers and textures goes into the
+graph as one **external-client submission just before post-processing** (3.8; the frame boundary in version 4). ORG already has this path
+(`Service::SubmitCopies`, `Relocation.cpp:444-511`). It is admitted at submission against the runtime's shared ledgers:
+- the state ledger, which holds each backing's current state and layout;
+- the access ledger, which holds each backing's writers and readers on every queue;
+- the alias ledger.
+
+From them the submission gets, for each resource:
+- its current layout and state, at the moment it is inserted;
+- the waits on every earlier access on every queue;
+- its exit state, committed for the passes that follow.
+
+**Nothing compiled is recompiled or re-recorded:**
+- Later graphs' entry handoffs are re-prepared from the ledger, which is a lookup.
+- Graph bodies and kept recordings are unchanged.
+- A kept recording that bakes the old backing keeps running against it until it is replaced. It is ordered after the copy
+  by the same ledger.
+
+Section 3.2 compares the four candidate entry points.
+
+**No overlap with other queues, by construction (section 4):**
+1. The copy declares each old backing **exclusive**: it is recorded as a writer, even though it only reads. So the
+   relocation submission waits for every earlier reader and writer on every queue, and every later access on any queue
+   waits for it.
+2. A **queue fence** surrounds each relocation submission: it waits for the latest submitted work of every other graph
+   queue, and those queues wait for it before their next work. This also covers undeclared readers, such as immutable
+   engine resources read through bindless slots or addresses.
+3. **Resources whose users are outside the ledgers are never candidates:** imports, the ForeignDraws side device's ring,
+   destinations of uploads still in flight, mapped memory, and DXVK's own storage outside F1.
+
+A development check, `org.relocation_overlap_check`, verifies every relocation submission against per-queue vector clocks
+kept at admission. It fails loudly, naming the resource, pass and queue.
+
+**What carries over from the third pass, re-checked against graph-scheduled copies:**
+
+| Part | Status |
+|---|---|
+| The async worker | Kept, for planning and preparation only. Its BasicRHI changes stand (`FinishMove`, per-block open-move counts, a cursor that tolerates removed blocks, a bounded planning lock). |
+| The adoption point (`Service::Commit` at the frame boundary) | Kept. It now submits the copies and switches in the same commit. |
+| Old ranges freed through the publication and lease path | Kept |
+| `ContentLifetime` and history copies | Kept and simpler: every copy, history included, is in the relocation submission, so the content serial is dropped (section 5). |
+| F1 | Kept and firm. The accept goes through the same exclusive-access submission (section 8.3). |
+| The sealed-write check | Kept: the ledger check and the writable-view check; the serial-based part is dropped (section 10). |
+| The copy-queue throttle | Replaced by a graph-side copy budget per commit (section 6). |
+
+## 1. Evidence (unchanged)
+
+### 1.1 Defrag runs
+
+Native Vulkan, `vram-defrag` (flight, then `coc WhiterunDragonsreach`), `org.defrag` on, 1080p.
+
+| Run | What changed | Dragonsreach campaign | Blocks | After |
+|---|---|---|---|---|
+| `bm-base-nvk` | buffers not moving (as shipped) | 265 moves, 67.3 MB, 24.6 ms of passes | 46 -> 46 | 200 old ranges held |
+| `bm-buf-nvk` | `moveBuffers=true`, `org.mismatch_fatal=0` | 486 moves, 162.5 MB, 34.3 ms; 253 buffers with device addresses moved | 46 -> 46 | DCLF "addresses current false" 3.3 s later; **device lost (invalid read at 0x63f2000)** 2.5 s after that |
+
+- **What pins blocks:** Pinned allocations hold the blocks open: engine geometry (about 2,200, Pinned by `WrapBuffer`),
+  the mapped staged uploads and frame arena (67 MB), and the engine targets.
+- **The device loss:** a buffer was moved in place and its old range freed while DCLF tables still named it.
+- **Per-move CPU of today's passes:** 49-113 µs, including planning, resource creation, the copy target and the switch.
+
+### 1.2 Copy cost (measured in the third pass)
+
+Standalone Vulkan benchmark on the RTX 5080, GPU timestamps, median of 25, measured while another lab session's Skyrim
+ran. Source: `C:\Users\matth\source\repos\SARP\external_refs\org-port-worktrees\_notes\relocation-copybench.cpp`.
+
+| Copy | Graphics queue | Copy queue |
+|---|---|---|
+| buffer 16 MB | 0.035 ms (448 GB/s) | 0.130 ms |
+| defrag mix, 15.4 MB in 30 regions (4 KB-4 MB) | 0.062 ms (248 GB/s) | 0.152 ms |
+| defrag mix, 162.6 MB in 219 regions (Dragonsreach-sized) | 0.619 ms (256 GB/s) | 1.596 ms |
+| image 1920x1080 RGBA16F | 0.021 ms | 0.137 ms |
+| image 1920x1080 RGBA8 | 0.017 ms | 0.071 ms |
+
+Copies on the graphics queue, which is where the relocation submission runs, are 2.5-6x faster than on the copy queue.
+A whole Dragonsreach-sized compaction is about 0.6 ms of graphics-queue time.
+
+## 2. What bakes a resource today: survey (unchanged)
+
+Kinds: (R) ORG command recordings, (D) GPU data CS writes, (C) CPU caches of native identity. File references are under
+`wt-b`.
+
+### 2.1 ORG (R)
+
+| Object | Bakes | Kept in step today |
+|---|---|---|
+| Persistent recording (`RenderGraphPersistentState.h:212-261`) | Root-constant bindless indices (`RecordingContext.cpp:60-105`); raw handles; barriers | Holds publication bindings, which own allocation leases. `PersistentRecordingBackingsCurrent` checks them against `MovedFrom` once the journal head moves (`RenderGraphPersistentTickets.cpp:272-300`), with 16 generations kept. |
+| Kept lists: Recordings / InlineLists / Handoffs | Lists by key; handoff barriers on handles | Recordings and inline lists go with their recording. The handoff cache is keyed by `frame.backings.Id()` (`PersistentGraph.cpp:1877-1924`). |
+| Revision candidates (DCLF epochs) | As above | Admitted without a backings check (`RenderGraphPersistentTickets.cpp:191-214`; `GraphHost.cpp:3570-3576`) |
+| External client `PublicationCache` | Barriers only; body recorded every submit | Key includes generation and handle |
+| Publication / bindless-view caches | Per generation | Forgotten at Adopt. The lingering list holds the old range while a token lives. |
+| Versioned slots and twins (`VersionedBuffer.h:55`, `VersionedTexture.h:26`), frame revisions | A version is a backing | A new version is prepared ahead and adopted at a revision. The old version retires behind its frames. |
+| Async epoch tickets (`persistent-epochs.md`, "Async epochs") | Recorded about one frame ahead against the backings current then | Body reuse holds while "every binding's backing handle" is unchanged |
+
+### 2.2 DCLF (D, R, C)
+
+| Item | Names | Kept in step today | Under this design |
+|---|---|---|---|
+| Geometry slots `vertexAddress/indexAddress/vertexRef/indexRef` (`Walk.cpp:927-932`); `DrawSequence` refs and DGC `indexBufferAddress` | Engine VB/IB | ORG-owned: Pinned. DXVK: Hold -> `NoteRelocatedGeometry` (`Walk.cpp:2109`) | Static, switched in place, lazy follow |
+| Scene-set versions (frame values, row sets, face positions, shadow draw args) | `GrowableBufferSet` versions | Slot read by shaders; addresses also baked (`Recorder.cpp:222`, `ShadowRevision.cpp:162`, `FrameValues.cpp:3308`). Reseal on `NoteBuffersMoved`. | Persistent, re-version (`RequireNewer`, same size) |
+| Payload parts, latches, frame records, view batches, `FrameDeviceBuffer` | PerFrame pools | Pinned in PerFrame blocks | stays in its own blocks |
+| Epoch recordings (`Assemble.cpp:144-340`) | ORG recordings | Re-recorded when the versions fragment changes | follow their versions |
+| Readback count wrap | ORG buffer -> D3D11 | Pinned | re-version, or a native record follow |
+
+### 2.3 CS outside DCLF (C, R)
+
+| Item | Bakes | Kept in step today | Under this design |
+|---|---|---|---|
+| `WrapBuffer` | Native handle and address | Pin | Native: the record observes and follows. Guest geometry: not wrapped (EngineBuffers off). Guest exported buffers: F2. |
+| `WrapGraphTexture`, engine textures | Image and context import | `FollowGraphTextures`/`FollowRelocations` | notified instead of scanned |
+| Native-owned engine targets (`GraphResources.cpp:437-454`) | Wrap and image | Pin (VUID 09592) | re-version through the twin's revision |
+| `BufferRefOf`/`DeclaredRefOf` | `{viewSlot, byteOffset}` | FollowAtIdle | Static: new slot at the switch, old slot held. Written: new version. |
+| Feature passes | Bindless index at record | Segment re-record | Re-record with the old backing held |
+| `IndexCache`, `ShaderResourceIndex`, `ImageRegistry`, `ImportBufferRef`, ImGui twins | Index, VkImage, VkBuffer | Journal / native rekey / Pin | Observers |
+
+### 2.4 Guest (DXVK)
+
+- `dxvkTrackInteropResources` (`d3d11_org_interop.cpp:560-667`) pins GPU-written resources (`DXVK_ORG_TRACKED_PINNED`).
+  F1 replaces this pin.
+- DXVK moves `canRelocate()` buffers through its own defrag and reports them through `pollInteropRelocations2`.
+- `DxvkSource` Hold holds the old storage until the registration drops. Follow handles textures only.
+
+## 3. Copies in the graph
+
+### 3.1 How ORG compiles and caches today (what an insertion must respect)
+
+- **Compiled graphs (`GraphCompiler.cpp`).**
+  - A compiled graph is a `Schedule` of batches per queue.
+  - Its body barriers use only states the compiler knows, so a recorded body can be reused.
+  - Per batch it keeps boundary accesses: the first access to each subresource cell, and whether that access writes
+    (`incomingBoundaryAccessesByBatch`, `GraphCompiler.cpp:1011-1056`).
+- **Admission at submission** (`job-graphs.md`, "Admission at submission"; `ResourceSequencer`). Under one sequencer lock,
+  each execution:
+  1. reads each import cell's state and the points of its last writer and readers;
+  2. records per-batch entry and release handoff lists;
+  3. submits with waits on those points;
+  4. commits its exit states and signals.
+- **The three ledgers** (`ExecutionState.h`):
+  - `BackingStateAdmissionLedger`: state and layout per cell, last committed on which queue, with predictions so a
+    repeated frame skips re-preparing its entry plan;
+  - `BackingAccessAdmissionLedger`: writers and readers per cell on every queue. A read waits for writers. A write waits
+    for writers and readers. A layout-changing read is a "transitioner", recorded as a writer (`job-graphs.md`
+    item 4).
+  - `AliasAccessAdmissionLedger`: occupants of placed alias-heap ranges, which conflict even read-read.
+- **Ledger keys.** Ledgers are keyed by concrete backing identity. A backing switch therefore changes which cells a graph
+  imports without changing the graph.
+- **Kept recordings and async tickets** bind backings at record time:
+  - Persistent recordings keep running against their bound (old) backing until the replacement is ready, and their
+    publication holds that backing.
+  - Tickets are recorded about one frame ahead.
+- **Alias plans and frame placement:**
+  - Placed (aliased) backings have no relocation record of their own (`Relocation.cpp:306`), and frame placement owns
+    their placement.
+  - The alias heaps are allocations that ORG does not track (NoRecord) in the defragmenter.
+- **External clients (`ExternalClient.h`):**
+  - A submission lists its accesses. The client builds the barriers and queue waits from the ledgers, records the
+    submission's states, and is admitted in submission order with the graphs.
+  - `Record`/`SubmitRecorded` split recording from admission.
+  - `entryFullBarrier` covers a queue shared with DXVK.
+- **The relocation batch today** (`Service::Commit`, `SubmitCopies`):
+  - one external-client submission on the graphics slot, before the frame's first graph submission;
+  - old backings go to `CopySource` and new ones to `CopyDest`;
+  - a second, barrier-only submission takes each new backing to `Common`, so the next user starts from `Common` and waits
+    for the batch.
+
+### 3.2 Entry points compared
+
+| Entry point | Gets current state right? | Leaves the expected state? | Forces a recompile of | Cost | Verdict |
+|---|---|---|---|---|---|
+| **A. A reserved relocation pass in every compiled graph** | Only if the pass's accesses are known at compile time. They are an arbitrary set that changes every batch. | yes | every graph whose reserved pass's resource set changes, every batch. A pass with accesses opaque to the compiler would break body barrier planning instead. | a recompile per graph per batch, or an unsound opaque pass | Rejected |
+| **B. A submission at the frame or epoch boundary, between graphs** (an external client) | Yes: admission reads the state ledger | Yes: the client commits each backing's exit state, and later graphs' entry handoffs start from it | Nothing. Later graphs re-prepare their entry plan for the cells that changed (the state ledger's predictions fail for those cells only): a lookup and a few barriers, no compile, no body re-record. | one submission per adopting frame, plus entry re-preparation for graphs that touch moved resources | **Chosen** |
+| **C. Piggybacking on existing transition points** (put the copies into a graph batch's entry handoff list) | yes | yes | nothing | saves one submission, but puts relocation into every graph's admission and needs both backings bound in a graph that never declared them | Rejected for now; B already pays only one submission per adopting frame |
+| **D. A pass recorded at submission time, with barriers from the tracked state** | yes | yes | nothing | This is how the external client works: the body is recorded first and the barriers are built at admission. So B is D placed at the frame boundary. | Same as B |
+
+**Chosen: B/D, the existing relocation submission, extended.** The extensions are below.
+
+**Where it sits: see 3.8.** In version 4 it was the frame boundary. Version 5 moves in-place moves to just before
+post-processing, and keeps re-version copies at the version's adoption.
+
+### 3.3 The relocation submission: one per adopting commit
+
+The commit takes one prepared batch from the worker's ready list (section 3.6) and builds one external-client submission
+on the graphics slot. Its accesses:
+
+| Backing | Declared state | Hazard class | Why |
+|---|---|---|---|
+| each old backing | `CopySource` (layout: the resource's current read layout if a copy can read it without a transition, else `CopySource`) | **exclusive**: recorded as a writer in the access ledger | It waits for every earlier reader and writer on every queue, and every later access on any queue waits for it (section 4) |
+| each new backing (`CopyTarget`) | `CopyDest`, discard, entering from Undefined or Common (`CopyTarget` seeds it) | write | a fresh backing: its cells have no history |
+| each history and persistent copy (section 5) | as above | as above | the same mechanism |
+
+The body records the copies; `SubmitCopies` already has these loops. A second, barrier-only submission moves each new
+backing to its **resting state**. That is `Common` today. The design changes it to the state the resource's next users
+expect, taken from the old backing's state-ledger entry before the copy: the read layout a Static texture rests in, or
+`Common` for buffers. Then the first graph after the switch usually needs no transition at all.
+
+**The external client needs one addition:** `ExternalClient::Access::exclusive`. It treats the access as a write for the
+access ledger: waits on readers and writers, and commits as a writer. The state stays `CopySource`. This is a few lines in
+the client's admission, in the same place transitioners are recorded as writers.
+
+**After the submission, in the same commit:**
+1. the worker's moves finish (`FinishMove(CopyRetain)`);
+2. the backings switch (`Adopt`): the descriptors rotate to the slots the worker already wrote, and the old slots are held
+   by descriptor leases;
+3. the journal is written and observers are notified (section 7);
+4. old ranges go to the lingering list.
+
+None of this waits on the GPU. Later work that uses a moved resource waits on the submission's signal through the ledger
+(new backing: a reader waits for the copy as a writer; old backing: every access waits for the copy, which is recorded as
+a writer). The queue fence adds the same wait on every queue (section 4).
+
+### 3.4 Current layout at insertion, and the state the next passes expect
+
+- **Old backing:**
+  - Admission reads its current cells from the state ledger, whatever layout and queue the last user left them in,
+    including a release on another queue's family (Vulkan) or a D3D12 compute or copy queue's `COMMON` exit.
+  - It records the handoff into `CopySource`, as the graph's own entry lists do.
+  - For textures resting in a layout the copy can read without a transition (D3D12 `GENERIC_READ` common layout,
+    Vulkan `GENERAL`), no transition is recorded.
+  - Static textures rest in such a layout once sealed (section 4.2).
+- **New backing:**
+  - It enters from Undefined (a texture) or Common (a buffer), with discard, and is written as `CopyDest`.
+  - It leaves in its resting state, which the barrier-only submission commits to the state ledger.
+  - The first graph after the switch imports the new backing key and finds that state in the ledger: an entry handoff
+    if it needs another state, nothing if it does not.
+- **Bindless descriptors:**
+  - The worker wrote the new slots' descriptors for the resting layout.
+  - On Vulkan, a slot that a pass uses through the ledger's declared layout is unchanged.
+  - Undeclared bindless reads exist only for Static resources, which never leave their resting layout.
+
+### 3.5 Alias plans, placed resources and kept recordings
+
+- **Placed (aliased) backings and alias heaps are not relocation candidates.**
+  - They have no record (`NoRecord`) and are filtered out at planning, as today.
+  - Frame placement moves them itself, by placing a new version of the slot. The alias ledger orders that against the
+    other occupants of the bytes.
+  - So the relocation submission never touches the alias ledger, and an aliased resource's bytes are never copied
+    underneath another occupant.
+- **The new range's previous occupants:**
+  - A destination range comes from the allocator. Its earlier occupant was freed only after its own retirement (deferred
+    free behind the GPU frontier, `TrackedAllocation`), so no submitted work still uses those bytes.
+  - The overlap check (4.3) and the poison mode (9.2) verify this assumption, since a violation would be silent.
+- **Kept recordings and tickets that bake the old backing:**
+  - **Static resources:**
+    - A recording or ticket made before the switch keeps the old backing (its publication holds it) and keeps reading
+      it. Contents are identical.
+    - Its accesses are keyed by the old backing in the ledgers, so they are ordered after the copy, which is recorded as
+      a writer of the old key.
+    - The replacement recording is made asynchronously after the notice (section 7). The old range goes when the last
+      recording drops its publication.
+  - **Written resources:**
+    - These are never switched in place, because a kept recording that writes the old backing after the switch would lose
+      its writes.
+    - They move by re-version (section 5.2): frames adopt the new version only at a revision whose recordings already
+      name it. Async tickets follow the revision as they do today.
+    - The re-version's contents copy goes into the relocation submission of the commit that adopts the version.
+  - **Handoff caches** keyed by `frame.backings.Id()` miss on the new backing set and are rebuilt. Their key already
+    includes the backings.
+
+### 3.6 The worker: planning and preparation only (revised)
+
+Kept from the third pass, without the copy and submission steps:
+
+1. **Plan:** `BeginPass` with a cap (64 moves or 32 MB, matching the budget in section 6). The BasicRHI changes stand:
+   - `FinishMove(index, operation)`, so moves finish one at a time and adoption is O(completed moves);
+   - per-block open-move counts, so empty-block release no longer waits on an open campaign;
+   - a block-set generation, so the Full cursor survives removed blocks;
+   - a bounded planning lock, measured, with a snapshot planner only if the lock holds exceed about 100 µs.
+2. **Filter**, with atomics and short `try_lock` windows:
+   - class, owner, current record and generation;
+   - the source publication, captured to hold the source lease;
+   - the exclusions of section 4.2.
+3. **Prepare on the worker:**
+   - the placed resource at the destination;
+   - its views;
+   - its **descriptor slots**, allocated and written. `DescriptorHeap` allocation is already locked, and a slot nobody
+     references yet can be written from any thread;
+   - the copy target and its copy regions;
+   - nothing recorded and nothing submitted.
+4. **Publish** the prepared batch to the SPSC ready list. One batch is in flight per allocator.
+
+**Re-checked:** the worker now creates no command lists and touches no queue, ledger or timeline. Its outputs are CPU
+objects plus allocator state, and they are validated again at adoption (3.4 of the third pass, below as 3.7).
+
+### 3.7 Freed, written or re-versioned before adoption
+
+| Event between preparation and adoption | At adoption |
+|---|---|
+| Resource freed | Owner gone: `FinishMove(Ignore)`. The new resource, views and slots are released, and the publication drops. |
+| Re-versioned or resized | The record is no longer current, or the generation changed: discard |
+| Written (Static) | Fatal in development builds (the sealed-write check, section 10) |
+| Written (Persistent, Written) | Nothing to check. The copy happens at the switch, ordered after every earlier write by the ledger. That is why the third pass's content serial is gone. |
+| Class changed to Pinned, or an upload started (4.2) | discard |
+
+A discard costs only the preparation. Nothing was submitted.
+
+### 3.8 Placement: just before post-processing (version 5)
+
+The user's decision: post-processing will later overlap with the next frame's work, so a fenced submission at the frame
+boundary would randomly kill that overlap. The relocation submission goes **just before post-processing**, which is
+already a natural sync point because post-processing needs the finished scene.
+
+**In ORG and CS terms:**
+- **The point.** CS's `post` stage (`RecipeTable.h`, `StageId::Post`) is one CS-owned epoch, `Segment::Post`. Its body is
+  `RenderWorldPostProcess` through `RenderEndOfFrameEffects`: volumetric lighting, the composites, post-processing,
+  upscale and tonemap.
+  - Its epoch is submitted at `TapPoint(SegmentId::Post)` (`Frame/PostChain.cpp`), through
+    `RenderGraphRuntime::SubmitEpoch` (`RenderGraphRuntimeEpochs.cpp`).
+  - Every earlier stage of the frame (sun, sun water, first person) has been submitted by then.
+  - "Just before post-processing" in the submission stream is therefore immediately before `SubmitEpoch` for
+    `Segment::Post`. CS calls `GraphHost::CommitRelocations()` there.
+- **The hook.** `GraphHost::Desc::relocationsAtHostPoint`:
+  - when set, `SealSubmitted` no longer commits relocations, and the host calls `CommitRelocations()` at its point;
+  - a frame that never reaches the point (menus, loading screens) commits nothing, and sources keep their moves;
+  - the loading-screen defragmenter keeps its own idle commit (`DefragmentAtIdle`), unchanged.
+- **Admission order: a finding in the code.**
+  - CS runs ORG with a submission thread (`Desc::submissionThread`, `queuedSeals`). `SubmitEpoch` runs the commit on the
+    render thread and queues the rest of the submission on the host's submission thread.
+  - Today `Service::Commit` calls `ExternalClient::Submit` directly on the render thread. That admits the relocation batch
+    ahead of tickets still queued on the submission thread, so "before the frame's first graph submission" was not what
+    the code did. It was harmless only because today's moves are ReadOnly.
+  - The fix: `Commit` records the copy on the owner thread (`ExternalClient::Record`, which captures the backings) and
+    queues the admission in stream order (`EnqueueOnSubmitThread`): fence waits, `SubmitRecorded`, the resting-state
+    submission, then the fence's waits on the other queues.
+  - The commit opens a `Runtime::AssignmentScope` before it queues and closes it when the closure has submitted. So the
+    old backings' retirement (`RetireRelocated`) takes its frontier only after the copy is on a queue.
+- **Adoption order.**
+  - The switch (`Adopt`) still runs on the owner thread, right after the closure is queued.
+  - A ticket submitted after that is queued behind the closure, so it is admitted after the copy.
+  - A ticket prepared earlier (async epochs prepare about one frame ahead) that binds the old backing is also admitted
+    after the copy. It reads the old key, which the copy holds as a writer, so it waits for the copy. For a Static
+    resource the contents are identical.
+  - The post epoch itself, and everything after it, binds the new backing whenever it is prepared after the switch.
+- **The fence at that point.**
+  - Before the copy: the copy waits for the latest work submitted on every other graph queue, which is this frame's
+    pre-post work.
+  - After the copy: each other graph queue waits for the copy before its next work.
+  - Post-processing of frame N then starts after the copy, as it already starts after the scene. Overlapping post of
+    frame N with the scene of frame N+1 is not affected: the fence sits before post N, and the next fence is before
+    post N+1. Post N's work on another queue is only waited for by the copy at the N+1 point, which comes after the
+    scene of N+1.
+
+**History and other written resources: the steer, and the outcome.**
+- **The problem.** Post-processing writes history resources after the point (TAA and upscaler history, temporal
+  accumulation, `kTEMPORAL_AA_UI_ACCUMULATION_*`, `kNORMAL_TAAMASK_SSRMASK_SWAP` parity). A copy made at the point would
+  miss that frame's post writes.
+- **The non-invasive answer:** only **Static** resources switch at the point.
+  - Static means sealed. The sealed-write check (section 10) refuses any write to a Static resource, so post-processing
+    cannot write one, and a Static copy at the point can never miss a write.
+  - Every written resource (History, Persistent, Written, Transient) moves only by **re-version** (section 5.2). Its
+    version is adopted at a revision boundary, at frame Begin, which ORG already does.
+  - Its copy is queued at that adoption, behind frame N's last submitted work, so it is ordered after post N's last write
+    by the ledger: the old version is declared exclusive. It is ordered before frame N+1's first read the same way.
+  - This is the option "make history copies happen after post-processing's last write". It needs no restructuring of
+    post-processing or the schedule, and no new sync: it uses the same exclusive-access ledger wait.
+- **The open point for the user: the re-version copy has no full fence.** A full queue fence at the frame boundary is
+  exactly what would kill the planned post overlap.
+  - Written resources have no undeclared users: `UndeclaredAccess` fails on a raw index of a resource that is not
+    immutable, and overlap check 2 covers declared users.
+  - So the ledger's exclusive waits alone give the no-overlap guarantee for them.
+  - The decision "fence always on" is kept for the in-place submission at the point.
+  - Re-versions come in phase 5, so this does not hold up phases 1-4. If the user wants the fence on re-version copies
+    too, they go back to the frame boundary as in version 4, and the placement is revisited when post overlap is
+    actually built.
+
+## 4. No overlap with other queues
+
+### 4.1 The guarantee, by construction
+
+Two mechanisms, both at admission under the sequencer lock, so no convention is involved:
+
+1. **Exclusive accesses in the ledger (declared users).**
+   - The copy declares each old backing exclusive and each new backing written.
+   - At admission, the access ledger adds waits for every earlier writer and reader of those cells on every queue: the
+     write rule.
+   - At commit it records the copy as a writer of both keys. Every later access on any queue (a graph batch, an async
+     compute pass, a ticket recorded earlier against the old backing, an external client) then waits for the copy's
+     signal: the read rule and the write rule.
+   - This holds for both locations, old and new, and for any queue the runtime knows.
+2. **The queue fence (undeclared users).**
+   - Static resources are read undeclared: engine geometry through device addresses, immutable engine textures through
+     bindless slots. `UndeclaredAccess` exempts immutable resources, so the ledger does not see those reads.
+   - So the relocation submission also waits for the latest submitted value of every other graph queue (compute, and
+     ORG's copy slot if graphs use it). This uses the client's `waits` parameter.
+   - Each of those queues then waits for the submission's signal before its next work. That is `Commit`'s existing
+     step 2 (`Relocation.cpp:576-588`), now keyed to the submission.
+   - So no work on another graph queue runs concurrently with the copy, declared or not.
+   - **Cost:** on an adopting frame, the previous frame's async compute tail may not overlap the copy (at most about
+     0.1 ms at the section 6 budget). Phase 4 measures the effect on frame time.
+
+### 4.2 Users outside the ledgers: never candidates
+
+| User | Rule | Enforced at |
+|---|---|---|
+| **CopyQueueUploads** (the copy-queue uploader) | Writes only `WorkerOwnedDestination`s: pooled leases, fresh textures and pending versions the graph has not used yet (`StreamingUploadTypes.h:134`). A destination gets an atomic in-flight upload count, raised when an upload is queued and lowered when its ticket completes. A resource with a nonzero count is not a candidate. | Worker filter and adoption check. In development builds, queueing an upload to a resource with a relocation in flight is fatal. |
+| The uploader is outside the fence | On purpose: fencing on it would tie the frame start to streaming progress | the rule above |
+| **Async compute and graph copy-slot passes** | In the ledgers (4.1, part 1) and the fence (4.1, part 2) | admission |
+| **External clients** (uploads, readbacks, swapchain, DCLF's own) | Admitted through the same sequencer and ledgers | admission |
+| **DXVK's own submissions (guest)** | DXVK storage that ORG imports moves only by DXVK, under F1, at a stream point ORG accepts (section 8.3). ORG-owned resources that DXVK wraps (engine targets, exported buffers) move only by re-version with F2 at the version's adoption, in the frame's first stream entry. DXVK uses them only on the graphics queue in stream order, and the relocation submission sets `entryFullBarrier` on that shared queue. DXVK's own async queues touch only DXVK storage. | F1 and F2 entry points; `DxvkSource` asserts `OffStreamQueuesIdle` for the import at accept time |
+| **ForeignDraws side device** | Its ring textures are imports of side-device memory, and the plugins' resources live on the side device. Neither is an ORG allocation, so neither can be a candidate. | The filter rejects every import and `ExternalImmutableShaderResource`, as `Prepare` does today |
+| **Mapped memory** (frame arena, staged uploads, dynamic ring, readback) | Its own memory group; never moves | the filter |
+| **Attached API representations** (D3D11 wraps over ORG resources) | Moved only by re-version, at the representation's own follow (native: `FollowMovedImage`; guest: F2) | the filter excludes them from in-place switches, as today |
+
+### 4.3 The check: `org.relocation_overlap_check` (development builds)
+
+The sequencer already sees every submission's queue, waits and signals under its lock. The check adds:
+
+- **Per-queue vector clocks.** For each queue, the highest value of every other timeline it is known to have waited for,
+  directly or through its own earlier waits. Each admission merges its waits into its queue's clock. That is O(queues²)
+  per submission, a handful of integers.
+- **The relocating set R.** For each move, from its relocation submission until its old range is released: the old and
+  new backing keys, the submission's signal C, and the submission's clock at admission.
+- **Check 1, before:**
+  - At the relocation submission's admission, every access the ledger holds for an old or new key, on any queue, has a
+    point the submission's clock covers.
+  - Every other graph queue's latest submitted value is covered too (the fence).
+- **Check 2, after:** at every later admission of a batch on a queue other than graphics that declares an old or new key
+  in R, that queue's clock must cover C once its waits are merged. On the graphics queue, queue order covers it.
+- **Check 3, undeclared:**
+  - The fence must have been submitted on every other graph queue before that queue's next submission after the
+    relocation submission. The sequencer checks that each such queue's first later submission carries a wait that covers C.
+  - In CS, `UndeclaredAccess` taps of a resource in R from a non-graphics queue between the relocation submission and C
+    are fatal.
+- **Check 4, outside the ledgers:**
+  - an upload queued to a resource in R;
+  - a resource in R that is an import, mapped, or carries an attached representation;
+  - an F1 accept or F2 retarget whose import has unretired off-stream work.
+- **On failure:** fatal, naming the resource, the backing keys, the pass or client, the queue and the points.
+- **Cost:** a hash-set lookup per declared access while R is not empty. R is empty outside campaigns.
+
+## 5. `ContentLifetime` and history copies (simplified)
+
+### 5.1 Survey of where it is stated today (from the third pass)
+
+- **CS `GraphResources::Lifetime { Transient, History, Persistent }`** (`GraphResources.h:54`): 50 History sites, with
+  Transient as the default.
+- **The hand list `kPreviousFrame`** (`RecipeTable.h:437`, 32 names, "checked by hand").
+- **Engine-target hand lists** (`EngineTargetDeclare.cpp:61-96`, `FramePlacedColour`): everything not listed is
+  Persistent, which merges the history targets (the `_SWAP` parity pairs, `_PREVIOUS` targets,
+  `kTEMPORAL_AA_UI_ACCUMULATION_1/2`, `kWATER_1/2`, `kMAIN_ONLY_ALPHA`) with targets that are only kept.
+- **ORG `SetContentAcrossRuns`.**
+- **ORG's inferred `PlacementUse::firstUseWrites`.**
+- **DCLF's implicit persistence:** growable sets copy on growth, PerFrame pools are rewritten each frame.
+
+### 5.2 Recommendation (unchanged) and its defrag meaning (simplified)
+
+**Decision (version 5): mandatory in the main resource description.**
+- **BasicRHI** (`rhi.h`): `enum class ContentLifetime : uint8_t { Unspecified, Transient, History, Persistent, Static }`
+  and `ResourceDesc::contentLifetime`.
+  - Resource creation (committed, placed and allocator-made) refuses `Unspecified` with `Result::InvalidArgument` and
+    logs the resource's debug name. That makes the field mandatory for every raw BasicRHI creation, in every build.
+  - BasicRHI only carries the value. ORG gives it meaning.
+- **ORG:**
+  - `TextureDescription::contentLifetime` is forwarded into the `ResourceDesc`, so a texture without one fails at
+    creation.
+  - The buffer factories take a required `rhi::ContentLifetime` as their first parameter: `Buffer::CreateShared`,
+    `CreateSharedUnmaterialized`, `CreateUnmaterializedStructuredBuffer`, and the versioned buffers through their first
+    version. A missing lifetime is then a compile error.
+  - Every resource keeps its lifetime (`Resource::GetContentLifetime`).
+  - `Seal` (`SetRelocationClass(ReadOnly)`) requires and sets Static.
+- **CS:**
+  - `GraphResources::Options::lifetime` loses its default and is forwarded. Its `Lifetime` values map one to one, plus
+    Static for sealed resources.
+  - One engine-target table replaces `FramePlacedColour`, and `kPreviousFrame` goes.
+- **`org.lifetime_check`** (development builds) checks the declarations against `firstUseWrites`.
+
+A creation site the conversion missed fails loudly the first time it runs, never silently.
+
+Because every copy now runs in the relocation submission, ordered after all earlier access by the ledger, the lifetime
+answers only two questions:
+
+| Lifetime | Copy? | Switch |
+|---|---|---|
+| Static | yes | in place (lazy follow), at the commit |
+| Persistent, History, Unspecified | yes | re-version: the copy is in the relocation submission of the commit that adopts the version |
+| Transient | no | re-version with no copy. Frame-placed transients are not defragmented. |
+
+**History copies are graph-scheduled already:**
+- The third pass put them in the relocation batch of the adopting commit, which is the same external-client submission.
+  They are now one mechanism with the Static copies, and share the budget.
+- Ordering after the last write comes from the ledger: the copy reads the old version exclusively, so it waits for frame
+  N's writers on any queue.
+- Ordering before the next read comes from the ledger too: frame N+1's first reader of the new version waits for the copy
+  as its writer.
+- The cost is about 0.02 ms per 1080p target (1.2).
+- The content serial and the Persistent "last-write wait" of the third pass are dropped.
+
+## 6. Throttling: a graph-side copy budget
+
+The copy-queue lane and duty cycle are gone. The copies now cost graphics-queue time on the adopting frame, so the
+throttle is a **copy budget per commit**:
+
+| Limit | Value | Basis |
+|---|---|---|
+| Bytes copied per relocation submission | 32 MB | The measured graphics-queue mix runs at about 250 GB/s, so 32 MB is about 0.13 ms (0.07 ms for large buffers, under 0.05 ms for textures) |
+| Moves per submission | 64 | Owner-thread adoption at an estimated 10-30 µs per move is 0.6-1.9 ms. Measured in phase 4; lower the cap if it is too much. |
+| Relocation submissions per frame | 1 | One worker batch per commit |
+| History copies | count against the same budget | |
+| Worker CPU | below-normal priority; one batch prepared at a time; a 250 ms period while a campaign runs | off the owner and render threads |
+
+**A Dragonsreach-sized compaction:**
+- 162 MB and 486 moves, so 8 submissions at the move cap.
+- About 0.62 ms of graphics time in total.
+- It finishes in under a second once the period is shortened under pressure.
+
+Streaming uploads are not affected: the relocation submission is on the graphics queue, and the copy-queue uploader is
+outside the fence.
+
+## 7. Notices and lifetime (unchanged)
+
+- **Tokens:**
+  - `Note(resource, dependent)` returns a token that holds the publication of the generation the dependent baked.
+  - The lingering list frees an old range only when every publication of it is gone (`Defragmenter.cpp:238-245`).
+  - Dropping a token is bound to the retirement of the frames that used it.
+- **Dispatch:**
+  - The commit notifies a moved resource's observers after the switch.
+  - `DxvkSource::Collect` notifies import observers for Hold, Follow and F1 accepts.
+  - Owners drain their stale queues at their own frame points.
+- **The lock-free observer list:**
+  - On `org::BackedResource` there is a Treiber-push list with exchange-all dispatch and no single pop, so no ABA.
+  - The atomic backing generation is re-read after the push, which closes the miss race.
+  - The node goes in ORG; tokens, queues and `Note` go in OMS.
+  - About 200 lines. No mutex, so no `dclf-architecture-defects.md` entry. The fallback mutex entry text is kept below.
+
+> Relocation notice registry holds a mutex. What: OMS `RelocationNotices` guards its resource-to-dependents map with one
+> mutex, taken when a dependency is noted (lease/bind creation) and when a commit's notices go out. Why: the lock-free
+> observer list on ORG resources was not built. Cost: contention only when the scene owner, builder and render thread note
+> at once during a cell load; no per-frame or per-draw path takes it. Removal: the per-resource observer list (Treiber push,
+> exchange-all dispatch), with an atomic backing generation for the note's miss check.
+
+## 8. Guest
+
+### 8.1 EngineBuffers off in guest for static geometry (unchanged)
+
+- DXVK owns static VB/IB and already defragments them.
+- DCLF follows those moves (Hold, `TakeMoved`, `NoteRelocatedGeometry`).
+- The change is a mode gate in `EngineBuffers.cpp:203-244`. The dynamic ring stays ORG-owned.
+
+### 8.2 Look-up and preload cost per cell load (version 5: attributed, no limit)
+
+The user set no regression limit. The cost is attributed so it can be inspected later. Per cell load, `GpuResources`
+logs the look-up time, the preload wait, the number of describes and of prefetch batches, and the first-draw delay. Each
+figure is split by source: describe at creation, Hold notice, or first draw. The A/B below records these figures and
+does not gate on them.
+
+- **How to measure:** an A/B of EngineBuffers on and off, guest Vulkan, on `vram-defrag`, 3 runs each, reading
+  `resolveMsTotal`, `prefetchWaitMs`, describes and batches per cell load, first-draw delay and p99.
+- **How to avoid most of the cost:**
+  - describe at creation, on the loader threads;
+  - batch the look-ups;
+  - key DCLF's cache by DXVK's cookie, so moves update it in place from Hold;
+  - skip the Hold registration for buffers DXVK never relocates.
+
+### 8.3 F1: client-accepted relocation (firm, now graph-scheduled)
+
+1. DXVK proposes a move of a tracked GPU-written resource and reserves `next` without copying. It holds off further moves
+   or renames of that resource until the proposal is answered.
+2. ORG prepares a version over `next` through the revision lane.
+3. **The accept is an external-client submission like the relocation submission:**
+   - It declares the import's old storage exclusive and `next` written, with the queue fence. So ORG's off-stream queues
+     have finished with the import, and nothing later overlaps.
+   - Its body calls `dxvkAcceptInteropRelocation(device, proposalId)`. Placed in the frame's first stream entry, after
+     every earlier ORG submission into the stream, it makes DXVK copy and swap at that stream point.
+   - The submission's exit states are committed for both keys, so later ORG passes enter from them.
+4. Frames after the accept use the new version. The old storage retires with the old version and goes back through
+   `dxvkReleaseInteropStorage`.
+5. `dxvkDeclineInteropRelocation(proposalId)` exists for imports that ended or failed.
+
+**DXVK fork changes:**
+- the proposal state (new storage reserved, rename suppressed);
+- the two exports;
+- copy and swap at the accepted stream point;
+- counters for proposals pending, accepted and declined.
+
+`DXVK_ORG_TRACKED_PINNED` is removed in the same series.
+
+### 8.4 F2: wrap retarget (unchanged)
+
+`dxvkRetargetWrappedResource(device, resource, newVkHandle)`, at the version's adoption, in the frame's first stream entry.
+The old handle retires with the old version behind the D3D11 stream.
+
+## 9. Verification
+
+Bugs here show up as one-frame flicker, garbage or device loss, often far from the cause. Each tool below targets one
+failure class.
+
+### 9.1 Validation layers
+
+- **Vulkan synchronization validation** (`VK_LAYER_KHRONOS_validation` with synchronization validation enabled).
+  - It reports cross-queue and in-queue hazards between declared accesses: a copy overlapping a compute read, or a missing
+    wait or barrier.
+  - The lab has run sync validation before (`C:\Modding\CS-AB\vk-sync-general*.txt`). This pass adds a `reloc-sync`
+    config: `native-vulkan`, sync validation on, the stress mode (9.3), on `quick` and `vram-defrag`.
+- **Vulkan GPU-assisted validation with descriptor indexing.** It catches bindless reads of descriptors whose image or
+  buffer is destroyed, which is a freed old range reached through a stale slot.
+- **D3D12 debug layer with GPU-based validation.** It catches resource state and layout mismatches at execution, which
+  covers the D3D12 side of 3.4.
+- **Who runs it:** each phase that changes the submission path runs these, short, 2 slots, 1080p.
+
+### 9.2 Poison and quarantine (`org.relocation_poison`, development builds)
+
+- **When an old range is finally released** (its last publication and token gone), the defragmenter fills it with a
+  pattern before the allocator gets it back:
+  - NaN for floats (`0x7FC00000`), so geometry collapses and shading turns black or magenta;
+  - `0xDEADBEEF` in index buffers, so indices go out of range.
+  The fill is an external-client submission with an exclusive access, so it is ordered after every declared user, and the
+  free waits for its signal.
+- **Quarantine:** released ranges stay out of reuse for K frames (default 8) while poisoned. A late reader of a freed range
+  then reads the poison, not a new occupant's plausible data, and the failure is deterministic.
+- **Optional, poison at the switch** for resources that may not be followed lazily (a "strict follow" mode). Static lazy
+  followers legitimately read the old range after the switch, so this applies only to re-versioned resources, whose old
+  version no frame may name after the adoption.
+
+### 9.3 Stress (`org.relocation_stress=N`)
+
+`ORG_RELOCATION_STRESS` exists (`Relocation.cpp:356`) and moves N ReadOnly backings per commit. It is extended to:
+- go through the worker and the relocation submission like real moves;
+- choose among every class each frame (Static in place; Persistent, History and Written by re-version);
+- include engine targets and DCLF scene sets;
+- pick candidates randomly, with a seed logged so a failure can be replayed.
+
+Run it with 9.1 and 9.2 on `quick`, `vram-defrag`, the water and flicker scenes, in native Vulkan, native D3D12 and guest.
+
+### 9.4 Captures and flicker detection
+
+- **FlickerScope** (in development on another branch, worktree `wt-a`, `src/FlickerScope/`,
+  `docs/development/plans/flickerscope.md`):
+  - It runs a reprojected A-B-A return-to-baseline test on the GPU, per pixel, with a learned noise floor.
+  - It reads back almost nothing until something flickers, so it can stay on through a long stress run while the camera
+    moves. The burst modes cannot.
+  - Its events carry keys that let two runs be lined up. A stress run and a run without stress, diffed by event, isolate
+    flicker that relocation causes.
+  - Once it lands, it is the main detector for 9.3. Each event should also log the relocation journal's moves for its
+    frame.
+- **Flicker bursts** (`expect.flicker`, the `flicker-scenes` scenario, `flicker-watch`), until FlickerScope lands:
+  - Each frame of a burst is scored for one-frame changes.
+  - Run with stress on, a stale or poisoned read shows up as a burst spike at a known frame index.
+  - The relocation journal logs moves with their frame index, so a spike can be matched to the moves adopted that frame.
+- **The DCLF capture** (`dclf:capture`, `CS_DCLF_CAPTURE`, D3D12; `ReplayCapture.h`):
+  - It dumps what a pass read, walking every descriptor slot the recording can reach.
+  - Armed on the frame after a stress spike, it shows whether a slot named an old or poisoned range. Recording the
+    capture's backing keys against the relocation journal tells which.
+  - The `menu-capture` work added native tracing that is useful in the same way.
+- **RenderDoc and GPU captures:** every relocation object is named (`" (relocation target)"`, the poison fill and the
+  submission), so a capture shows the copy and its barriers.
+
+### 9.5 What comes first
+
+Order of building, in the plan as phase 1, before any move runs in play:
+1. `org.relocation_overlap_check` (4.3) and the client's exclusive access. The guarantee and its check land together.
+2. Extend the stress mode (9.3) to drive today's relocation path, the commit path with the existing `SubmitCopies`, through
+   the new exclusive accesses and fence. Then the guarantee is tested before the worker exists.
+3. Poison and quarantine (9.2).
+4. A `reloc-sync` lab config with sync validation and GPU-assisted validation (9.1), and a D3D12 GBV config.
+5. Flicker detection with stress, and the journal frame index, wired into the harness's checks (9.4): FlickerScope once it
+   lands, flicker bursts until then.
+
+## 10. The sealed-write check (simplified)
+
+Development builds only:
+1. **The ledger:** in `ResourceStateTracker::Apply`, resolving a write access (UAV, RTV, DSV, CopyDest, a resolve) on a
+   Static resource is fatal and names the pass. The relocation copy writes only the new backing, which is not Static until
+   the switch.
+2. **Writable views:** `Seal` refuses a resource with UAV, RTV or DSV views, and creating one later is fatal.
+
+The third pass's serial-based adoption check is dropped. That makes it about 25 lines in ORG.
+**Not covered:** writes through a buffer's device address.
+
+## 11. Bindless, what stays pinned, re-record verdict (unchanged)
+
+- **Bindless:** slots rotate and the old slots are held, so Static resources need no re-record. No indirection table is
+  needed.
+- **Never move:**
+  - mapped memory, in its own group;
+  - PerFrame pools;
+  - placed and aliased backings and alias heaps (frame placement owns them);
+  - imports;
+  - sparse resources and DXVK-mapped resources.
+- **Re-recording every frame:** not recommended (third pass, section 13).
+
+## 12. Implementation plan
+
+1. **Verification first (section 9.5):**
+   - `ExternalClient::Access::exclusive`;
+   - the relocation submission recorded on the owner thread and admitted in stream order, under an assignment scope
+     (3.8);
+   - the queue fence in `Commit`;
+   - the host point before post-processing (`Desc::relocationsAtHostPoint`, CS's call before `Segment::Post`);
+   - `org.relocation_overlap_check`;
+   - stress on today's commit path;
+   - poison and quarantine;
+   - the `reloc-sync` and D3D12 GBV configs.
+   - Measure: `quick` and `vram-defrag` pass with stress, the check and the validators on, before any new mover.
+2. **`ContentLifetime` (BasicRHI, ORG and CS):**
+   - the field, mandatory in BasicRHI and ORG (5.2);
+   - CS default removed;
+   - the engine-target table;
+   - `kPreviousFrame` removed;
+   - `org.lifetime_check`;
+   - `Seal` -> Static;
+   - the sealed-write check.
+3. **BasicRHI and memory groups:**
+   - `FinishMove`;
+   - per-block open-move counts;
+   - the block-set generation cursor;
+   - the mapped memory group;
+   - accounting.
+   - Measure: the planning lock hold time.
+4. **The worker and the relocation submission for Static resources:**
+   - the worker, preparing allocations, resources, views, descriptor slots and copy targets;
+   - the ready list;
+   - adoption with resting-state exits;
+   - the observer list and tokens;
+   - engine static geometry sealed after upload, and the Pins removed for observing dependents;
+   - the loading-screen defrag retired.
+   - Measure: adoption time per adopting frame, frame-time p99 with and without defrag, the fence's cost on async compute
+     overlap. Native Vulkan and D3D12, validators on.
+5. **Re-version for written resources:**
+   - the slot relocation hook;
+   - `GrowableBufferSet` re-version, removing `NoteBuffersMoved`;
+   - history and persistent copies in the relocation submission;
+   - engine targets in their own commits.
+   - Measure: VUID 09592 gone, and stress on every class.
+6. **Guest:**
+   - EngineBuffers off for static geometry, with the 8.2 mitigations and the A/B;
+   - DxvkSource notifies;
+   - F2, then F1, as a graph-scheduled accept (DXVK fork, branch from 37696e69), with `TRACKED_PINNED` removed.
+7. **Default proposal:** defrag on during play after phases 4-5 hold frame time with stress, as a separate commit for
+   main.
+
+## 13. Decisions (version 5) and open questions
+
+**Decided:**
+1. The queue fence is always on. The in-place submission goes just before post-processing (3.8).
+2. The copy budget is 32 MB and 64 moves per submission.
+3. `ContentLifetime` is mandatory in the main resource description (BasicRHI and ORG).
+4. Guest geometry: no limit. The cost is attributed (8.2).
+
+**Open:**
+1. **Re-version copies** (phase 5) run at the version's adoption with the ledger's exclusive waits and no full fence
+   (3.8). The alternative, a full fence at the frame boundary, would conflict with the planned post overlap. Is the
+   ledger alone acceptable for written resources?
+
+## Runs and measurements cited
+
+- `1211-000533-bufmove-native-vulkan-vram-defrag-bm-base-nvk`.
+- `1211-002939-bufmove-native-vulkan-vram-defrag-bm-buf-nvk`.
+- From vramtrim: `1210-233845-vramtrim-native-vulkan-vram-defrag-vt-df-on-nvk`.
+- Recording timings: `1210-210801-water-native-vulkan-water-save105-fix2-vk`.
+- Copy cost: `C:\Users\matth\source\repos\SARP\external_refs\org-port-worktrees\_notes\relocation-copybench.cpp`, run
+  2026-12-11 on the RTX 5080.
