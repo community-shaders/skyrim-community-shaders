@@ -186,3 +186,66 @@ Each instance declares its own client id, `FlickerScope.<name>`, and owns its re
    - Readback under 1 KB per frame when idle.
    - The output directory empty apart from the fingerprint file when there is no flicker.
 6. **Isolation check.** `git diff --stat` outside `src/FlickerScope/`, `package/Shaders/FlickerScope/` and `tools/cs-test/` touches only the integration lines listed above.
+
+---
+
+# Implementation notes (lead flickerscope, 2026-12-10/11)
+
+Branch `feat/flickerscope` from becd8aeb12 (decisions up to 524). The plan above is the user's; this part records what was built,
+the decisions taken where the plan was underspecified for this codebase, and the measurements.
+
+## Layout as built
+
+- `src/FlickerScope/`: `FlickerScope.h` (Desc, Start, Stop, OnSceneReady, RegisterCommands), `Analyzer.cpp` (the graph client per slot,
+  the commit, the injector), `Core.h/.cpp` (pure C++: readback layout, gates, keys, JSON, feature dump records), `Output.h/.cpp` (one
+  worker thread per instance: decode, gates, files), `Commands.cpp` (the steps).
+- `package/Shaders/FlickerScope/`: `Common.hlsli`, `Reset.cs.hlsl`, `Ingest.cs.hlsl`, `Detect.cs.hlsl`.
+- `tests/FlickerScopeCore/`: the Core gates as a ctest, and `--replay <features.bin>` (offline replay of a run's dump).
+- `tools/cs-test/cstest/flickerscope.py` (summary, injector scoring, `[expect.flicker_scope]`), `cstest/flickerdiff.py`,
+  configs `flickerscope-static.toml`, `flickerscope-sweep.toml`.
+- Integration lines: `Testing/Commands.cpp` (RegisterCommands), `Features/Upscaling.cpp` (the tap), `Frame/RecipeTable.h` (client names).
+
+## Decisions
+
+1. **One anchor, FrameGeneration.** The UI stage's FrameGeneration step is where kFRAMEBUFFER holds the finished scene before the UI
+   (ORGScreenshot's clean copy and the hudless copy read it there), and the main depth and motion vectors are still the frame's
+   (frame generation reads them there). So colour, depth and motion are ingested in one client at one anchor; the plan's two-anchor
+   client (DepthDone + Capture) is not needed. An engine target source is read as it stands after the ImageSpace chain.
+2. **Own copy of the source.** Each instance copies its source into its own `Current` texture (a gated Copy) and samples that. The
+   Screenshot feature's clean scene is copied only while a capture asks for it, so reusing it would couple the module to that feature;
+   and the swap chain's image is not sampled through an SRV.
+3. **Fixed slots.** The recipe names every client a step holds, so four slot clients `cs.flickerscope.0`..`3` are named at the
+   FrameGeneration step (a constexpr table: the names are there in Release too, where nothing registers them). An instance takes a free
+   slot; its registration key is the instance's serial (an Observed value), so a start or stop is a frame revision.
+4. **The tap.** `FlickerScope::OnSceneReady()` runs the FrameGeneration anchor after `SnapshotCleanSceneOnGraph()` in Upscaling's
+   Main_PostProcessing hook, when an instance's registration is drawn. That line and the recipe names are integration points the plan
+   did not list. There is no OnFrameEnd hook: readbacks are read in the instance's own commit, and no `CS_FLICKERSCOPE_*` switch:
+   every setting is a key of the step's arg. Steps run at Present, which in native-vulkan is not the thread that owns rendering,
+   while the slots' declarations and Observed serials are render-thread state: `Start`/`Stop` queue a request and `OnSceneReady`
+   applies it (a failed start is logged there and frees its name). The exit report finishes the files from whichever thread it runs on.
+5. **Reference view b.** Every role is aligned to b = s - 1 (the frame before the hold), not to the first held frame: when the held
+   frame is the broken one (a tree gone), its depth is the background's, and aligning to it would mark the event unknown. Baselines
+   (b - 1, b, a, a + 1) are depth-tested against b; held frames are not (a flicker may change depth).
+6. **Readback.** ORG's RunReadback **part** scheme, one part: the list whole, a 192-word header (768 B: counts, stamp, newest
+   frame's luma sum, dark count, 16-bin histogram, 9x8 dHash grid) and 2048 32-byte items (66,304 B). The commit stamps the run
+   (`Commit`, the Stamp in the latch) and takes the newest harvested copy (`Take`); `executed` marks the run submitted. The list
+   scheme was tried first and never read anything: the UI stage commits on its staging run, `MoveStagingRun` moves only part
+   readbacks' commits, so the list's region was the staging lease's while the recording copied into the real run's. Reading the
+   real run's region from the commit is not safe either (the copy's last run may still be in flight until the stage takes the
+   ticket). The part harvest happens in that move, after the copy's last run is done. Cost: the GPU copies 66 KB a run and the
+   host memcpys it at the harvest; the gates read the header and `count` items (about 1 KB a frame in the static and sweep runs).
+   An ORG fix (list commits following `MoveStagingRun`) would let the list scheme work in a staged stage; not done here (submodule).
+7. **Cell score.** A cell's score is its best 4x4 quadrant's mean positive spike, so a small blip that straddles cells still scores;
+   its noise floor is the same statistic of the aligned 1-frame residual (b - 1 to b). A cell first measured takes its residual as
+   its floor; the first `warm` tested frames only learn floors.
+8. **No SDIp sign test.** The weighted YCoCg distance is a metric: by the triangle inequality min(D(i,b), D(i,a)) - D(b,a) > 0
+   already requires the held value to be away from both baselines and the baselines close.
+9. **Keys.** `path_key` is game frames since the instance started. Events also carry the camera's eye; flickerdiff aligns a flight
+   by the eye (each frame of A to B's nearest-eye frame from fingerprint.bin), a still scene by `path_key` or the dHash stream.
+   The fingerprint record is 32 bytes (dHash, serial, snapshot, eye x and y), about 3.5 MB per 30 minutes at 60 fps.
+10. **Graph modes only.** D3D11 is the visual reference and is being removed; `flicker-scope` fails the step outside the graph modes.
+11. **Frame-level events veto their neighbours' local events.** A baseline that is itself an outlier breaks the return-to-baseline
+    test: with b blank, D(b, a) falls to a's luma and stops cancelling the reprojection error between the hold and a, so textured
+    ground scored in every window next to an injected blank or flash (26 of the 32 false events of the first sweep run). The gates
+    hold each local event back for maxHold + 2 tests and drop it when a blank, flash or widespread event covers any frame of its
+    window, before2 to after2 (`dropped_baseline`). The same applies to a real 2-frame blank. Local events come out 5 frames late.
