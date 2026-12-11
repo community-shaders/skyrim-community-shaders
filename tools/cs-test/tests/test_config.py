@@ -319,3 +319,18 @@ def test_profile_window_needs_uprof(configs):
                                     '[profile]\ntracy = true\nwindow = "CS.Native.RenderHalf"\n', encoding="utf-8")
     with pytest.raises(ConfigError, match="needs profile.uprof"):
         r("p", configs)
+
+
+def test_fly_segment_adds_options(configs):
+    (configs / "f.toml").write_text('extends = ["base"]\n[[steps]]\nat = "world-ready"\nframes = 0\ndo = "fly"\narg = "1:2500:1500:random:1:6:start=2"\n',
+                                    encoding="utf-8")
+    contract, _ = resolve("f", sets=["fly.segment=3"], schema=SCHEMA, config_dir=configs)
+    assert contract["steps"][0]["arg"] == "1:2500:1500:random:1:6:start=2:from=60:for=20"
+    contract, _ = resolve("f", sets=["fly.from_s=12.5", "fly.for_s=5", "fly.settle_s=4"], schema=SCHEMA, config_dir=configs)
+    assert contract["steps"][0]["arg"].endswith(":from=12.5:for=5:settle=4")
+    contract, _ = resolve("f", schema=SCHEMA, config_dir=configs)
+    assert contract["steps"][0]["arg"] == "1:2500:1500:random:1:6:start=2"
+    with pytest.raises(ConfigError):
+        resolve("f", sets=["fly.segment=1", "fly.from_s=3"], schema=SCHEMA, config_dir=configs)
+    with pytest.raises(ConfigError):
+        resolve("base", sets=["fly.segment=1"], schema=SCHEMA, config_dir=configs)
