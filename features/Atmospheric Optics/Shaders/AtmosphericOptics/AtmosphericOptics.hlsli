@@ -99,11 +99,22 @@ namespace AtmosphericOptics
 
 	float3 Saturate(float3 c, float s) { return lerp(dot(c, Luma).xxx, c, s); }
 
+	/** @brief A shared light colour as linear sRGB: gamma decoded without Linear Lighting, out of AP1 under ACEScg. */
+	float3 LightToLinearSRGB(float3 color)
+	{
+		color = ColorManagement::SceneToLinear(max(color, 0.0));
+#	if defined(ENABLE_ACESCG)
+		color = AP1TosRGB(color);
+#	endif
+		return max(color, 0.0);
+	}
+
 	/** @brief The light's hue at unit luma, blended toward white by 1 - share; no usable colour gives white. */
 	float3 LightTint(float3 color, float share)
 	{
-		const float luma = dot(max(color, 0.0), Luma);
-		return lerp(1.0, luma > 1e-6 ? max(color, 0.0) / luma : 1.0, share);
+		color = LightToLinearSRGB(color);
+		const float luma = dot(color, Luma);
+		return lerp(1.0, luma > 1e-6 ? color / luma : 1.0, share);
 	}
 
 	/** @brief Minimum deviation through an ice prism. */
@@ -487,7 +498,8 @@ namespace AtmosphericOptics
 	/** @brief The night sky round a moon is near black, so moon halos borrow a little of the moonlight. */
 	float MoonFloor(float3 masserColor, float3 secundaColor)
 	{
-		return MoonLightShare * max(Color::RGBToLuminance(max(masserColor, 0.0)), Color::RGBToLuminance(max(secundaColor, 0.0)));
+		// Linear like the sky it is compared against in ApplyOptics
+		return MoonLightShare * max(Color::RGBToLuminance(ColorManagement::SceneToLinear(max(masserColor, 0.0))), Color::RGBToLuminance(ColorManagement::SceneToLinear(max(secundaColor, 0.0))));
 	}
 
 	/** @brief Each moon's light after its phase, the dusk fade and its own halo scale. */
