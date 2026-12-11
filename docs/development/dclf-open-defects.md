@@ -95,6 +95,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Tripwire: judging a call through another plugin's handle patch walked both vtables with unwind lookups for every
+    foreign call (1.6-4.6 us); a patch map per slot state and per-thread call-site verdicts bring it to 0.5 us (1.6-3.0 us
+    through a patch, the stack walk); decision TBD (`plans/patch-cache.md`).
 -   Native: another plugin's patch of a device handle's vtable slot (HitchHunter on `CreateTexture2D` and `CreateBuffer`)
     made CS's and the game's creates through it look like that plugin's, so they went to the side device: CS's icons,
     `UiResources` and ColorGrading's curve SRV failed (user report colorgrading_crash). Calls through a patch are judged by
