@@ -20,6 +20,20 @@ cbuffer ShoreCausticsParams : register(b1)
 	// x = sun shadow bound, y = world-locked data bound (both 0/1)
 	float2 ShoreCausticsFrame;
 };
+// b7. Absolute world space; the shader adds CameraPosAdjust.
+cbuffer ShorePointLightParams : register(b7)
+{
+	// x = active light count, y = active surface count
+	float4 ShorePointCounts;
+	// xyz = light position, w = reach
+	float4 ShorePointLight[4];
+	// xyz = linear colour times fade
+	float4 ShorePointLightColor[4];
+	// x = surface centre X, y = centre Y, z = half extent X, w = half extent Y
+	float4 ShorePointSurface[4];
+	// One absolute water surface Z per component.
+	float4 ShorePointSurfaceHeights;
+};
 #include "WaterEffects/ShoreCaustics.hlsli"
 #endif
 
@@ -398,6 +412,10 @@ float ShoreDirectionalShadow(float3 positionWS)
 
 		color += shoreCaustics;
 	}
+
+	// After the sun shadow gate: the shadow map must not multiply this term.
+	if (depth < 1.0)
+		color += WaterEffects::ComputePointLightCaustics(positionWS.xyz, normalWS);
 #endif
 
 #if defined(PHYSICAL_SKY)

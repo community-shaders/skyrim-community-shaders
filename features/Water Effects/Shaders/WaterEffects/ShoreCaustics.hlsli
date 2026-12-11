@@ -539,4 +539,67 @@ namespace WaterEffects
 		return total * SHORE_STRENGTH;
 	}
 
+
+	// World-space only. The composite applies the sun shadow.
+	float3 ComputePointLightCaustics(float3 worldPosition, float3 worldNormal)
+	{
+		const int lightCount = (int)ShorePointCounts.x;
+		const int surfaceCount = (int)ShorePointCounts.y;
+		if (lightCount <= 0 || surfaceCount <= 0)
+			return 0.0.xxx;
+
+		const float3 P = worldPosition + FrameBuffer::CameraPosAdjust.xyz;
+		const float2 flowDir = SHORE_FALLBACK_FLOW_DIR;
+		const float flowSpeed = 1.0;
+		const float2 panOffset = flowDir * (SharedData::Timer * flowSpeed * 0.45);
+
+		float3 total = 0.0.xxx;
+		for (int i = 0; i < lightCount; ++i) {
+			const float reach = ShorePointLight[i].w;
+			if (reach <= 0.0)
+				continue;
+
+			const float3 L = ShorePointLight[i].xyz;
+			const float3 fromLight = P - L;
+			if (dot(fromLight, fromLight) > reach * reach)
+				continue;
+
+			for (int j = 0; j < surfaceCount; ++j) {
+				const float surfaceZ = ShorePointSurfaceHeights[j];
+				if (L.z <= surfaceZ || P.z - surfaceZ < MIN_RECEIVER_HEIGHT)
+					continue;
+
+				const float3 mirror = float3(L.x, L.y, 2.0 * surfaceZ - L.z);
+				const float t = (surfaceZ - mirror.z) / (P.z - mirror.z);
+				const float3 W = mirror + t * (P - mirror);
+
+				const float4 bounds = ShorePointSurface[j];
+				if (abs(W.x - bounds.x) > bounds.z || abs(W.y - bounds.y) > bounds.w)
+					continue;
+
+				const float3 toWater = W - L;
+				const float legLength = length(toWater);
+				if (legLength <= 1e-4 || legLength > reach)
+					continue;
+
+				const float ratio = legLength / reach;
+				CausticsLight light;
+				light.direction = toWater / legLength;
+				light.color = ShorePointLightColor[i].xyz * saturate(1.0 - ratio * ratio);
+				light.weight = 1.0;
+
+				total += ComputeCausticsFromLight(
+					worldPosition, worldNormal,
+					W.xy - FrameBuffer::CameraPosAdjust.xy,
+					P.z - surfaceZ,
+					reach * 2.0,
+					1.0, 1.0,
+					light,
+					flowDir, flowSpeed, 1.0, false,
+					panOffset, SharedData::Timer);
+			}
+		}
+
+		return total * SHORE_STRENGTH;
+	}
 }

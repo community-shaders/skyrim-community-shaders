@@ -5,7 +5,9 @@
 #include "Utils/Game.h"
 #include "Deferred.h"
 #include "Globals.h"
+#include "I18n/I18n.h"
 #include "UnifiedWater.h"
+#include "LinearLighting.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -39,6 +41,7 @@ void WaterEffects::SetupResources()
 	Util::SetResourceName(causticsSampler.get(), "WaterEffects::Caustics Sampler");
 
 	frameCB = new ConstantBuffer(ConstantBufferDesc<FrameCB>(), "WaterEffects::FrameCB");
+	pointLightCB = new ConstantBuffer(ConstantBufferDesc<PointLightCB>(), "WaterEffects::PointLightCB");
 
 	SetupWaterMask();
 }
@@ -56,6 +59,9 @@ namespace
 	constexpr float kHeightDry = -3.3e38f;
 	constexpr float kHeightNone = -3.4e38f;
 	constexpr int kHeightCellsPerFrame = 512;
+
+	// 5 m cap: a light radius alone would dominate the room.
+	constexpr float kPointLightReachCapUnits = 5.0f * 70.0f;
 
 	std::int64_t MaskCellKey(int a_cellX, int a_cellY)
 	{
@@ -513,6 +519,126 @@ void WaterEffects::Prepass()
 	context->PSSetShaderResources(65, 1, &srv);
 }
 
+void WaterEffects::UpdatePointLightCB()
+{
+	PointLightCB data{};
+
+	const auto& camPos = globals::game::frameBufferCached.GetCameraPosAdjust();
+
+	struct Candidate
+	{
+		RE::NiPointLight* light;
+		float fade;
+		float dist2;
+	};
+	std::array<Candidate, 64> candidates{};
+	int candidateCount = 0;
+
+	// Both lists; dedupe by pointer (a torch lives in activeShadowLights).
+	auto addLight = [&](const RE::NiPointer<RE::BSLight>& a_bsLightPtr) {
+		auto* bsLight = a_bsLightPtr.get();
+		if (!bsLight || !bsLight->light)
+			return;
+		auto* light = skyrim_cast<RE::NiPointLight*>(bsLight->light.get());
+		if (!light || !light->parent || light->GetFlags().any(RE::NiAVObject::Flag::kHidden))
+			return;  // a detached light keeps its last transform after its emitter is gone
+		for (int i = 0; i < candidateCount; ++i) {
+			if (candidates[i].light == light)
+				return;
+		}
+		if (candidateCount >= static_cast<int>(candidates.size()))
+			return;
+
+		const auto& runtime = light->GetLightRuntimeData();
+		const float luminance = runtime.diffuse.red + runtime.diffuse.green + runtime.diffuse.blue;
+		if (luminance <= 1e-4f || runtime.fade <= 1e-4f)
+			return;
+		if (!(runtime.radius.x > 1.0f) || !std::isfinite(runtime.radius.x))
+			return;
+
+		const auto& translate = light->world.translate;
+		if (!std::isfinite(translate.x) || !std::isfinite(translate.y) || !std::isfinite(translate.z))
+			return;
+		const float dx = translate.x - camPos.x;
+		const float dy = translate.y - camPos.y;
+		const float dz = translate.z - camPos.z;
+
+		candidates[candidateCount++] = { light, runtime.fade * bsLight->lodDimmer, dx * dx + dy * dy + dz * dz };
+	};
+
+	if (auto* smState = globals::game::smState) {
+		if (auto* shadowSceneNode = smState->shadowSceneNode[0]) {
+			for (auto& bsLightPtr : shadowSceneNode->GetRuntimeData().activeLights)
+				addLight(bsLightPtr);
+			for (auto& bsLightPtr : shadowSceneNode->GetRuntimeData().activeShadowLights)
+				addLight(bsLightPtr);
+		}
+	}
+
+	std::sort(candidates.begin(), candidates.begin() + candidateCount,
+		[](const Candidate& a, const Candidate& b) { return a.dist2 < b.dist2; });
+
+	int lightCount = 0;
+	for (int i = 0; i < candidateCount && lightCount < PointLightSlots; ++i) {
+		auto* light = candidates[i].light;
+		const auto colour = globals::features::linearLighting.LightColorToWorking(light);
+		const float fade = candidates[i].fade;
+		const float r = colour.red * fade;
+		const float g = colour.green * fade;
+		const float b = colour.blue * fade;
+		if (r + g + b <= 1e-4f)
+			continue;
+
+		const auto& translate = light->world.translate;
+		const float reach = std::min(light->GetLightRuntimeData().radius.x, kPointLightReachCapUnits);
+		data.Lights[lightCount][0] = translate.x;
+		data.Lights[lightCount][1] = translate.y;
+		data.Lights[lightCount][2] = translate.z;
+		data.Lights[lightCount][3] = reach;
+		data.LightColors[lightCount][0] = r;
+		data.LightColors[lightCount][1] = g;
+		data.LightColors[lightCount][2] = b;
+		++lightCount;
+	}
+
+	if (lightCount == 0) {
+		pointLightCB->Update(data);
+		return;
+	}
+
+	// Snapshot here: the mask path never runs indoors or when settled.
+	SnapshotWaterSurfaces();
+
+	std::vector<std::pair<float, size_t>> ranked;
+	ranked.reserve(waterSurfaceSnapshot.size());
+	for (size_t i = 0; i < waterSurfaceSnapshot.size(); ++i) {
+		const auto& surface = waterSurfaceSnapshot[i];
+		if (surface.rects.empty())
+			continue;  // sphere-only surfaces have no box to test against
+		const auto& rect = surface.rects.front();
+		const float dx = rect.centerX - camPos.x;
+		const float dy = rect.centerY - camPos.y;
+		ranked.emplace_back(dx * dx + dy * dy, i);
+	}
+	std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
+	int surfaceCount = 0;
+	for (size_t k = 0; k < ranked.size() && surfaceCount < PointLightSurfaceSlots; ++k) {
+		const auto& surface = waterSurfaceSnapshot[ranked[k].second];
+		const auto& rect = surface.rects.front();
+		data.Surfaces[surfaceCount][0] = rect.centerX;
+		data.Surfaces[surfaceCount][1] = rect.centerY;
+		data.Surfaces[surfaceCount][2] = rect.halfX;
+		data.Surfaces[surfaceCount][3] = rect.halfY;
+		data.SurfaceHeights[surfaceCount] = surface.surfaceZ;
+		++surfaceCount;
+	}
+
+	data.Counts[0] = surfaceCount > 0 ? static_cast<float>(lightCount) : 0.0f;
+	data.Counts[1] = static_cast<float>(surfaceCount);
+	pointLightCB->Update(data);
+}
+
 void WaterEffects::BindCompute()
 {
 	if (!loaded || causticsView == nullptr || causticsSampler == nullptr)
@@ -554,6 +680,14 @@ void WaterEffects::BindCompute()
 
 	auto buffer = frameCB->CB();
 	context->CSSetConstantBuffers(1, 1, &buffer);
+
+	// b7 every frame; zero counts exit early in the shader.
+	if (pointLightCB) {
+		UpdatePointLightCB();
+		auto pointBuffer = pointLightCB->CB();
+		context->CSSetConstantBuffers(7, 1, &pointBuffer);
+	}
+
 }
 
 bool WaterEffects::HasShaderDefine(RE::BSShader::Type)

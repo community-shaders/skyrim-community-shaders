@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Buffer.h"
+#include <array>
+#include <cstdint>
 #include <winrt/base.h>
 
 /** @brief Enhances water rendering with realistic caustics and underwater lighting effects. */
@@ -81,6 +84,27 @@ public:
 
 	ConstantBuffer* frameCB = nullptr;
 
+	static constexpr int PointLightSlots = 4;
+	static constexpr int PointLightSurfaceSlots = 4;
+
+	// b7. Positions are ABSOLUTE world space; the shader adds CameraPosAdjust.
+	struct alignas(16) PointLightCB
+	{
+		// x = active light count, y = active surface count
+		float Counts[4];
+		// Per light: xyz = absolute position, w = reach (radius, capped)
+		float Lights[PointLightSlots][4];
+		// Per light: xyz = colour times fade (linear), w = unused
+		float LightColors[PointLightSlots][4];
+		// Per surface: x = centre X, y = centre Y, z = half extent X, w = half extent Y
+		float Surfaces[PointLightSurfaceSlots][4];
+		// One absolute water surface Z per component.
+		float SurfaceHeights[PointLightSurfaceSlots];
+	};
+	STATIC_ASSERT_ALIGNAS_16(PointLightCB);
+
+	ConstantBuffer* pointLightCB = nullptr;
+
 	void SetupWaterMask();
 	void UpdateWaterMask();
 	// False = cell not usable yet (not loaded).
@@ -94,6 +118,7 @@ public:
 	virtual void Prepass() override;
 
 	void BindCompute();
+	void UpdatePointLightCB();
 
 	virtual bool IsCore() const override { return true; };
 };
