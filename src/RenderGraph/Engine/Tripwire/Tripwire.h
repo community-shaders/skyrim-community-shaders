@@ -90,10 +90,13 @@ namespace RenderGraph::Engine::Tripwire
 		Options a_options = {}, ID3D11DepthStencilView* a_wrap = nullptr);
 	winrt::com_ptr<ID3D11UnorderedAccessView> CreateUnorderedAccessView(ID3D11Resource* a_resource, const D3D11_UNORDERED_ACCESS_VIEW_DESC& a_desc,
 		Options a_options = {}, ID3D11UnorderedAccessView* a_wrap = nullptr);
-	/** @brief Shaders keep a copy of their bytecode for the pipeline that replaces them. */
-	winrt::com_ptr<ID3D11VertexShader> CreateVertexShader(std::span<const std::uint8_t> a_bytecode, Options a_options = {}, ID3D11VertexShader* a_wrap = nullptr);
-	winrt::com_ptr<ID3D11PixelShader> CreatePixelShader(std::span<const std::uint8_t> a_bytecode, Options a_options = {}, ID3D11PixelShader* a_wrap = nullptr);
-	winrt::com_ptr<ID3D11ComputeShader> CreateComputeShader(std::span<const std::uint8_t> a_bytecode, Options a_options = {}, ID3D11ComputeShader* a_wrap = nullptr);
+	/** @brief Shaders keep their bytecode for the pipeline that replaces them: a copy, or a_keeper's bytes when a_keeper owns a_bytecode. */
+	winrt::com_ptr<ID3D11VertexShader> CreateVertexShader(std::span<const std::uint8_t> a_bytecode, Options a_options = {}, ID3D11VertexShader* a_wrap = nullptr,
+		std::shared_ptr<const void> a_keeper = {});
+	winrt::com_ptr<ID3D11PixelShader> CreatePixelShader(std::span<const std::uint8_t> a_bytecode, Options a_options = {}, ID3D11PixelShader* a_wrap = nullptr,
+		std::shared_ptr<const void> a_keeper = {});
+	winrt::com_ptr<ID3D11ComputeShader> CreateComputeShader(std::span<const std::uint8_t> a_bytecode, Options a_options = {}, ID3D11ComputeShader* a_wrap = nullptr,
+		std::shared_ptr<const void> a_keeper = {});
 	/** @brief Keeps copies of the elements and of the vertex shader signature it was made against. */
 	winrt::com_ptr<ID3D11InputLayout> CreateInputLayout(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements, std::span<const std::uint8_t> a_vsBytecode,
 		Options a_options = {}, ID3D11InputLayout* a_wrap = nullptr);

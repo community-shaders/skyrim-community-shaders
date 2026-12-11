@@ -135,17 +135,17 @@ namespace RenderGraph::Engine::Pipeline
 			switch (a_stage) {
 			case Stage::Vertex:
 				WrapField(reinterpret_cast<ID3D11VertexShader*&>(field), [&](ID3D11VertexShader* a_real) {
-					return Tripwire::CreateVertexShader(bytecode, OptionsFor(std::format("Engine::VertexShader {:X}", a_id), description), a_real);
+					return Tripwire::CreateVertexShader(bytecode, OptionsFor(std::format("Engine::VertexShader {:X}", a_id), description), a_real, description);
 				});
 				break;
 			case Stage::Pixel:
 				WrapField(reinterpret_cast<ID3D11PixelShader*&>(field), [&](ID3D11PixelShader* a_real) {
-					return Tripwire::CreatePixelShader(bytecode, OptionsFor(std::format("Engine::PixelShader {:X}", a_id), description), a_real);
+					return Tripwire::CreatePixelShader(bytecode, OptionsFor(std::format("Engine::PixelShader {:X}", a_id), description), a_real, description);
 				});
 				break;
 			case Stage::Compute:
 				WrapField(reinterpret_cast<ID3D11ComputeShader*&>(field), [&](ID3D11ComputeShader* a_real) {
-					return Tripwire::CreateComputeShader(bytecode, OptionsFor(std::format("Engine::ComputeShader {:X}", a_id), description), a_real);
+					return Tripwire::CreateComputeShader(bytecode, OptionsFor(std::format("Engine::ComputeShader {:X}", a_id), description), a_real, description);
 				});
 				break;
 			}
