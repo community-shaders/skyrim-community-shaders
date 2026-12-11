@@ -303,7 +303,7 @@ int main(int argc, char** argv)
 	{
 		auto program = LoadProgram(device.Get());
 		REQUIRE(program, "compute program");
-		auto values = org::Buffer::CreateUnmaterializedStructuredBuffer(kCount, sizeof(uint32_t), true);
+		auto values = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Transient, kCount, sizeof(uint32_t), true);
 		values->SetName("test.values");
 		values->Materialize();
 		host->AddExtension("test.write", [&] { return std::make_unique<WriteExtension>(values, program, &value); });

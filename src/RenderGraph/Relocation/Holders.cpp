@@ -92,6 +92,13 @@ namespace RenderGraph::Relocation
 		// Without an owner record (no backing yet, or placed in an alias heap) nothing could move it.
 		if (!backed->CurrentRelocationRecord())
 			return;
+		// Sealed contents are kept as they are: a resource declared Transient or History is rewritten, so it is not sealed.
+		const auto lifetime = a_resource->GetContentLifetime();
+		if (lifetime != rhi::ContentLifetime::Persistent && lifetime != rhi::ContentLifetime::Static) {
+			logger::warn("[ORG] relocation: not sealing '{}': its contents are {}", a_resource->GetName(), rhi::ContentLifetimeName(lifetime));
+			return;
+		}
+		a_resource->SetContentLifetime(rhi::ContentLifetime::Static);
 		backed->SetRelocationClass(org::relocation::Class::ReadOnly);
 	}
 

@@ -74,7 +74,7 @@ namespace RenderGraph::Engine::Buffers
 			try {
 				org::Resource::ScopedECSRegistrationSuppression suppressECS;
 				const UINT bytes = WholeWords(a_desc.ByteWidth);
-				auto buffer = org::Buffer::CreateShared(RingHeap(*host), bytes);
+				auto buffer = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, RingHeap(*host), bytes);
 				buffer->SetName(a_name);
 				void* data = nullptr;
 				auto api = buffer->GetAPIResource();
@@ -99,7 +99,7 @@ namespace RenderGraph::Engine::Buffers
 				// Also made on loader threads, but the host's world belongs to the render thread.
 				org::Resource::ScopedECSRegistrationSuppression suppressECS;
 				const UINT bytes = WholeWords(a_desc.ByteWidth);
-				auto buffer = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, bytes);
+				auto buffer = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, bytes);
 				buffer->SetName(a_name);
 				// Staged on this thread. The next graph submission copies it behind a full barrier before its own work, so the
 				// submission that first draws the buffer finds it filled.

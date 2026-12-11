@@ -209,6 +209,7 @@ namespace DCLF::Direct::detail
 				clear.format = depthFormat;
 				clear.depthStencil = { 1.0f, 0 };
 				rhi::ResourceDesc desc{};
+				desc.contentLifetime = rhi::ContentLifetime::Transient;
 				desc.type = rhi::ResourceType::Texture2D;
 				desc.resourceFlags = rhi::RF_AllowDepthStencil;
 				desc.debugName = "cs.dclf.direct.reflection.depth";

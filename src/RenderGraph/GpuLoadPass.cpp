@@ -122,6 +122,7 @@ namespace GpuLoadPass
 			return false;
 		}
 		org::TextureDescription desc{};
+		desc.contentLifetime = rhi::ContentLifetime::Persistent;
 		desc.imageDimensions = { { kTextureSize, kTextureSize, 0, 0 } };
 		desc.channels = 1;
 		desc.format = rhi::Format::R32_Float;

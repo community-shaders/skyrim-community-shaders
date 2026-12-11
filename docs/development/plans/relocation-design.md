@@ -513,6 +513,34 @@ The sequencer already sees every submission's queue, waits and signals under its
   - One engine-target table replaces `FramePlacedColour`, and `kPreviousFrame` goes.
 - **`org.lifetime_check`** (development builds) checks the declarations against `firstUseWrites`.
 
+**Phase 2 as implemented:**
+- **BasicRHI:** as above. The D3D12 and Vulkan committed and placed creation paths refuse `Unspecified`; the
+  allocator places through them. The helpers (`Buffer`, `Texture`, `Tex2D`, `Tex3D`, `TexCube`) take the lifetime as
+  their first parameter, so a raw helper call without one does not compile.
+- **ORG:**
+  - `TextureDescription::contentLifetime` is its first field. `PixelBuffer` refuses `Unspecified` at construction with
+    `std::invalid_argument` naming the size and format, so a texture is refused before any creation is attempted.
+    `PixelBuffer::TryGetRHIResourceDesc` carries the lifetime, so interop and shared-alias placements made from that
+    description keep it.
+  - `GpuBufferBacking::CreateUnique` takes the lifetime first. `BufferBase` keeps it and every backing it makes
+    (growth, resize, async resize) is created with it; a buffer without one throws naming the buffer.
+  - The resource keeps the lifetime in an atomic (`Resource::GetContentLifetime`, `SetContentLifetime`) because
+    `Seal` changes it on the render thread while the relocation service reads it.
+  - ORG's own internal resources are Transient (upload and readback rings, staged uploads, frame arenas, poison
+    buffers, statistics readbacks, alias size queries) or Persistent (latch blocks). Contributor resources map
+    `ORG_RG_RESOURCE_TRANSIENT` to Transient and `ORG_RG_RESOURCE_PERSISTENT` to Persistent. The HZB is History.
+- **CS:**
+  - `GraphResources` maps its `Lifetime` one to one (`ContentLifetimeOf`) into textures, twin export images and
+    buffers. `DescribeTexture` and `ImageDescOf` take the lifetime first.
+  - Engine targets and native-device images are Persistent for now: the engine-target table that would split History
+    from kept targets is deferred (below). Persistent is the conservative value, since it always copies.
+  - Imports of images CS does not own (Scaleform reads, FrameAnchors imports) are Persistent.
+  - `Seal` (`Relocation/Holders.cpp`) sets Static, and refuses to seal a resource declared Transient or History,
+    with a warning. Static is metadata on the resource; the device description keeps the creation value.
+- **Deferred to phase 3, where the copies use it:** removing the `Options::lifetime` default, the engine-target table
+  replacing `FramePlacedColour`, removing `kPreviousFrame`, and `org.lifetime_check`. None of them changes what phase 2
+  checks (that every creation states a lifetime); they change which value some resources state.
+
 A creation site the conversion missed fails loudly the first time it runs, never silently.
 
 Because every copy now runs in the relocation submission, ordered after all earlier access by the ledger, the lifetime

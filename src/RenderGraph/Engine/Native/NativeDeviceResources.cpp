@@ -317,7 +317,7 @@ namespace RenderGraph::Engine::Native
 				}
 			}
 
-			const auto desc = ::RenderGraph::ImageDescOf(a_request, format, a_request.name.c_str());
+			const auto desc = ::RenderGraph::ImageDescOf(rhi::ContentLifetime::Persistent, a_request, format, a_request.name.c_str());
 
 			auto record = std::make_shared<NativeResource>();
 			record->name = a_request.name;
@@ -402,7 +402,7 @@ namespace RenderGraph::Engine::Native
 			if (depthStencil)
 				views.dsv = a_format;
 			views.channels = depthStencil ? 1 : 4;
-			const auto desc = ::RenderGraph::DescribeTexture(a_request, views, ::RenderGraph::ImageEntries::PerSliceAndMip);
+			const auto desc = ::RenderGraph::DescribeTexture(rhi::ContentLifetime::Persistent, a_request, views, ::RenderGraph::ImageEntries::PerSliceAndMip);
 
 			auto record = std::make_shared<NativeResource>();
 			record->name = a_request.name;
@@ -600,6 +600,7 @@ namespace RenderGraph::Engine::Native
 		bool NativeState::MakeBufferResource(NativeResource& a_record, uint64_t a_size, rhi::HeapType a_heap, bool a_unorderedAccess)
 		{
 			rhi::ResourceDesc desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
 			desc.type = rhi::ResourceType::Buffer;
 			desc.heapType = a_heap;
 			desc.resourceFlags = a_unorderedAccess ? rhi::RF_AllowUnorderedAccess : rhi::RF_None;
@@ -720,6 +721,7 @@ namespace RenderGraph::Engine::Native
 					}
 				}
 				rhi::ResourceDesc desc{};
+				desc.contentLifetime = rhi::ContentLifetime::Transient;
 				desc.type = rhi::ResourceType::Buffer;
 				desc.heapType = rhi::HeapType::Upload;
 				desc.resourceFlags = rhi::RF_None;

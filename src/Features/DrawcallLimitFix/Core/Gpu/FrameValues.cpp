@@ -5118,7 +5118,7 @@ namespace DCLF
 		auto& s = *impl;
 		std::call_once(s.frameWaitBufferMade, [&s] {
 			const auto make = [](const char* a_name) {
-				auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(1, 4, false);
+				auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, 1, 4, false);
 				buffer->SetName(a_name);
 				buffer->Materialize();
 				return buffer;

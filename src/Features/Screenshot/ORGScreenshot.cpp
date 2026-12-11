@@ -412,7 +412,7 @@ bool ORGScreenshot::SetSource(const Source& a_source)
 	shared.rowPitch = rowPitch;
 	shared.buffers.assign(state.ring, nullptr);
 	for (std::size_t i = 0; i < state.ring; ++i) {
-		shared.buffers[i] = org::Buffer::CreateShared(rhi::HeapType::Readback, std::uint64_t(rowPitch) * desc.Height);
+		shared.buffers[i] = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Readback, std::uint64_t(rowPitch) * desc.Height);
 		if (!shared.buffers[i])
 			return false;
 		shared.buffers[i]->SetName(fmt::format("cs.screenshot.readback{}", i));

@@ -1689,6 +1689,7 @@ namespace RenderGraph::Engine::Native
 			record->shape = shape;
 			record->shape.format = record->shape.viewFormat = a_format;
 			rhi::ResourceDesc desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
 			desc.type = rhi::ResourceType::Texture2D;
 			desc.heapType = rhi::HeapType::DeviceLocal;
 			desc.resourceFlags = rhi::RF_AllowUnorderedAccess;

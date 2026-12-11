@@ -92,7 +92,7 @@ namespace DCLF::Draws
 
 	inline std::shared_ptr<org::Buffer> CreateWords(std::uint64_t a_words, bool a_unorderedAccess, const char* a_name)
 	{
-		auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(static_cast<std::uint32_t>(a_words), sizeof(std::uint32_t), a_unorderedAccess);
+		auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, static_cast<std::uint32_t>(a_words), sizeof(std::uint32_t), a_unorderedAccess);
 		buffer->SetName(a_name);
 		buffer->Materialize();
 		return buffer;

@@ -104,7 +104,7 @@ namespace DCLF::TextureFeedback
 			logger::warn("[DCLF] Texture streaming's feedback buffer has no upload service: no feedback");
 			return;
 		}
-		auto made = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, kBytes, true);
+		auto made = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, kBytes, true);
 		made->SetName("cs.dclf.texture-feedback");
 		auto into = org::RunReadback::CreateRegions("cs.dclf.texture-feedback-readback", static_cast<std::uint32_t>(kBytes), kRegions,
 			RenderGraph::FatalHandler("Drawcall Limit Fix"));

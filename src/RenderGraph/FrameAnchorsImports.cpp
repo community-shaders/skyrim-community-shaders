@@ -80,6 +80,7 @@ namespace FrameAnchors
 			ID3D11UnorderedAccessView* a_uav)
 		{
 			org::TextureDescription desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
 			desc.format = rhi::helpers::ToRHI(a_desc.Format);
 			desc.channels = 4;
 			if (a_srv) {
@@ -109,6 +110,7 @@ namespace FrameAnchors
 		org::TextureDescription DescribeDepth(const RE::BSGraphics::DepthStencilData& a_target, const D3D11_TEXTURE2D_DESC& a_desc)
 		{
 			org::TextureDescription desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
 			desc.format = rhi::helpers::ToRHI(a_desc.Format);
 			desc.channels = 1;
 			if (a_target.views[0]) {

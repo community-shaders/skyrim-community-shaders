@@ -41,7 +41,7 @@ namespace DCLF::Features::Faces
 
 		std::shared_ptr<org::Buffer> DeviceBuffer(std::uint64_t a_bytes, const char* a_name)
 		{
-			auto created = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, a_bytes, false);
+			auto created = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, a_bytes, false);
 			created->SetName(a_name);
 			return created;
 		}

@@ -87,7 +87,7 @@ namespace RenderGraph::Engine::Native
 			}
 			presentTimer.pool->SetName("CS native present copy");
 			presentTimer.stride = (std::max)(presentTimer.pool->GetQueryResultInfo().elementSize, 8u);
-			const rhi::ResourceDesc bufferDesc = rhi::helpers::ResourceDesc::Buffer(presentTimer.stride * desc.count, rhi::HeapType::Readback, {}, "CS native present copy timestamps");
+			const rhi::ResourceDesc bufferDesc = rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, presentTimer.stride * desc.count, rhi::HeapType::Readback, {}, "CS native present copy timestamps");
 			if (Rhi().CreateCommittedResource(bufferDesc, presentTimer.readback) != rhi::Result::Ok || !presentTimer.readback) {
 				logger::warn("[ORG native] the present copy has no GPU timer: the timestamp readback could not be made");
 				presentTimer = {};

@@ -68,7 +68,7 @@ namespace DCLF::Draws
 		/** @brief A device-local buffer the shaders read by device address. */
 		std::shared_ptr<org::Buffer> DeviceBuffer(std::uint64_t a_bytes, const char* a_name)
 		{
-			auto created = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, a_bytes, false);
+			auto created = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, a_bytes, false);
 			created->SetName(a_name);
 			return created;
 		}
@@ -79,7 +79,7 @@ namespace DCLF::Draws
 		 */
 		std::shared_ptr<org::Buffer> FrameDeviceBuffer(std::uint64_t a_bytes, const char* a_name)
 		{
-			auto created = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal, a_bytes, false);
+			auto created = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, a_bytes, false);
 			created->SetName(a_name);
 			created->SetMemoryGroup(org::MemoryGroup::PerFrame);
 			created->Materialize();
@@ -89,7 +89,7 @@ namespace DCLF::Draws
 		/** @brief A structured buffer the shaders read through its SRV. Readers take its index when they bind it, never from here. */
 		std::shared_ptr<org::Buffer> StructuredBuffer(std::uint32_t a_elements, std::uint32_t a_stride, const char* a_name, bool a_unorderedAccess = false)
 		{
-			auto created = org::Buffer::CreateUnmaterializedStructuredBuffer(a_elements, a_stride, a_unorderedAccess);
+			auto created = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, a_elements, a_stride, a_unorderedAccess);
 			created->SetName(a_name);
 			created->Materialize();
 			return created;
@@ -297,7 +297,7 @@ namespace DCLF::Draws
 					passStats->stride = elementSize;
 				const std::uint64_t rangeBytes = std::uint64_t(PassStats::kKinds) * passStats->stride;
 				for (std::uint32_t i = 0; i < slots; ++i) {
-					passStats->readback.push_back(org::Buffer::CreateShared(rhi::HeapType::Readback, rangeBytes));
+					passStats->readback.push_back(org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Readback, rangeBytes));
 					passStats->readback.back()->SetName("cs.dclf.pass-stats-readback");
 					// The sentinel (every bit set) until the GPU first resolves into it (PassStats::ReadLatest).
 					auto resource = passStats->readback.back()->GetAPIResource();
@@ -331,6 +331,7 @@ namespace DCLF::Draws
 					D3D11_TEXTURE2D_DESC textureDesc{};
 					normals.texture->GetDesc(&textureDesc);
 					org::TextureDescription normalsDesc{};
+					normalsDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 					normalsDesc.imageDimensions.push_back({ textureDesc.Width, textureDesc.Height, 0, 0 });
 					normalsDesc.format = rhi::helpers::ToRHI(rtvDesc.Format);
 					normalsDesc.channels = 4;
@@ -362,6 +363,7 @@ namespace DCLF::Draws
 				return;
 			}
 			org::TextureDescription maskDesc{};
+			maskDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 			maskDesc.imageDimensions.push_back({ textureDesc.Width, textureDesc.Height, 0, 0 });
 			maskDesc.format = rhi::Format::R8G8B8A8_UNorm;
 			maskDesc.channels = 4;
@@ -518,7 +520,7 @@ namespace DCLF
 
 		state->graphBuffers = graphBuffers;
 		for (auto& frameBuffer : frameBuffers) {
-			frameBuffer.copy = org::Buffer::CreateUnmaterializedStructuredBuffer(frameBuffer.elements, frameBuffer.stride, false);
+			frameBuffer.copy = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, frameBuffer.elements, frameBuffer.stride, false);
 			frameBuffer.copy->SetName(fmt::format("cs.dclf.frame-buffer.t{}", frameBuffer.textureRegister));
 			frameBuffer.copy->Materialize();
 		}
@@ -692,6 +694,7 @@ namespace DCLF
 			if (!a_capture.targets[i] || !RenderGraphRuntime::Get().DescribeResource(a_capture.targets[i].get(), info) || info.kind != DXVK_ORG_INTEROP_RESOURCE_IMAGE)
 				return NotReady(5, "a main-pass target cannot be described");
 			org::TextureDescription desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
 			desc.format = rhi::helpers::ToRHI(a_targets.colors[i]);
 			desc.channels = 4;
 			desc.hasRTV = true;
@@ -706,6 +709,7 @@ namespace DCLF
 		// One import that is both attachable and readable. Two imports would be unrelated to the graph, so there would be
 		// no barrier between the depth draws and the HZB read.
 		org::TextureDescription depthDesc{};
+		depthDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 		depthDesc.imageDimensions.push_back({ a_target.Width, a_target.Height, 0, 0 });
 		depthDesc.format = rhi::helpers::ToRHI(a_targets.depth);
 		depthDesc.channels = 1;
@@ -1131,6 +1135,7 @@ namespace DCLF
 		if (!RenderGraphRuntime::Get().DescribeResource(a_texture, info) || info.kind != DXVK_ORG_INTEROP_RESOURCE_IMAGE)
 			return false;
 		org::TextureDescription desc{};
+		desc.contentLifetime = rhi::ContentLifetime::Persistent;
 		desc.format = rhi::helpers::ToRHI(view.targets.colour);
 		desc.channels = 4;
 		desc.hasRTV = true;
@@ -1144,6 +1149,7 @@ namespace DCLF
 		}
 		// DCLF's own depth for the faces, at the engine's precision. Its depth target 6 is R24G8.
 		org::TextureDescription depthDesc{};
+		depthDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 		depthDesc.imageDimensions.push_back({ info.image.extent.width, info.image.extent.height, 0, 0 });
 		depthDesc.format = rhi::helpers::ToRHI(view.targets.depth);
 		depthDesc.channels = 1;
@@ -1258,6 +1264,7 @@ namespace DCLF
 		D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
 		a_view->GetDesc(&dsvDesc);
 		org::TextureDescription desc{};
+		desc.contentLifetime = rhi::ContentLifetime::Persistent;
 		desc.format = rhi::helpers::ToRHI(dsvDesc.Format);
 		desc.channels = 1;
 		desc.hasDSV = true;

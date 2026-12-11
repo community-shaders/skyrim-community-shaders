@@ -222,7 +222,7 @@ namespace RenderGraph::Engine::Buffers::detail
 		std::call_once(once, [] {
 			try {
 				// Readers' declarations resolve to this fixed stand-in, so a new chunk costs no graph edit.
-				auto standIn = org::Buffer::CreateUnmaterializedStructuredBuffer(1, 4, false);
+				auto standIn = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, 1, 4, false);
 				standIn->SetName("Engine::DynamicRing.stand-in");
 				standIn->Materialize();
 				*versions = org::VersionedBuffer::CreateLateBound(std::move(standIn));

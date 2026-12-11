@@ -77,7 +77,7 @@ namespace DCLF::Direct::SiteStats
 					if (layout.fields.data[i].field == kFields[v] && layout.fields.data[i].supported)
 						s.offsets[v] = layout.fields.data[i].byteOffset;
 			s.stride = s.pool->GetQueryResultInfo().elementSize;
-			const auto bufferDesc = rhi::helpers::ResourceDesc::Buffer(std::uint64_t(s.stride) * kSlots, rhi::HeapType::Readback);
+			const auto bufferDesc = rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, std::uint64_t(s.stride) * kSlots, rhi::HeapType::Readback);
 			if (!s.stride || a_device.CreateCommittedResource(bufferDesc, s.readback) != rhi::Result::Ok || !s.readback) {
 				logger::warn("[DCLF] site stats: could not create the pipeline statistics' readback buffer");
 				s.pool = {};

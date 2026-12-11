@@ -207,6 +207,7 @@ namespace TextureStreaming::ORG
 
 			const auto format = rhi::helpers::ToRHI(a_desc.Format);
 			org::TextureDescription desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
 			desc.type = rhi::ResourceType::Texture2D;
 			desc.format = format;
 			desc.hasSRV = true;
@@ -312,6 +313,7 @@ namespace TextureStreaming::ORG
 		std::shared_ptr<org::memory::AllocatedResource> image;
 		{
 			rhi::ResourceDesc desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
 			desc.type = rhi::ResourceType::Texture2D;
 			desc.heapType = rhi::HeapType::DeviceLocal;
 			desc.resourceFlags = rhi::ResourceFlags::RF_None;

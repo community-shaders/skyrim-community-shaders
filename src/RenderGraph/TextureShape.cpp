@@ -40,12 +40,13 @@ namespace RenderGraph
 		return mips ? mips : DxgiFormats::FullMipCount(width, Is1D() ? 1u : height, Depth());
 	}
 
-	org::TextureDescription DescribeTexture(const TextureShape& a_shape, const TextureViews& a_views, ImageEntries a_entries)
+	org::TextureDescription DescribeTexture(rhi::ContentLifetime a_lifetime, const TextureShape& a_shape, const TextureViews& a_views, ImageEntries a_entries)
 	{
 		const bool cube = a_shape.IsCube();
 		const UINT slices = a_shape.Slices();
 		const UINT mips = a_shape.MipCount();
 		org::TextureDescription desc{};
+		desc.contentLifetime = a_lifetime;
 		desc.type = a_shape.Is3D() ? rhi::ResourceType::Texture3D : rhi::ResourceType::Texture2D;
 		desc.format = a_views.image;
 		desc.channels = a_views.channels;
@@ -69,9 +70,10 @@ namespace RenderGraph
 		return desc;
 	}
 
-	rhi::ResourceDesc ImageDescOf(const TextureShape& a_shape, rhi::Format a_format, const char* a_name)
+	rhi::ResourceDesc ImageDescOf(rhi::ContentLifetime a_lifetime, const TextureShape& a_shape, rhi::Format a_format, const char* a_name)
 	{
 		rhi::ResourceDesc desc{};
+		desc.contentLifetime = a_lifetime;
 		desc.type = a_shape.Is3D() ? rhi::ResourceType::Texture3D : a_shape.Is1D() ? rhi::ResourceType::Texture1D : rhi::ResourceType::Texture2D;
 		desc.heapType = rhi::HeapType::DeviceLocal;
 		std::uint32_t flags = rhi::RF_None;

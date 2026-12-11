@@ -162,7 +162,7 @@ namespace RenderGraph::Engine::Textures
 		{
 			auto& runtime = RenderGraphRuntime::Get();
 			auto* host = runtime.Host();
-			const auto desc = RenderGraph::ImageDescOf(a_info, a_format, a_info.name.c_str());
+			const auto desc = RenderGraph::ImageDescOf(rhi::ContentLifetime::Persistent, a_info, a_format, a_info.name.c_str());
 			if (host->Device().CreateCommittedResource(desc, a_record->image) != rhi::Result::Ok || !a_record->image)
 				return "BasicRHI could not create the image";
 			a_texture = runtime.WrapTexture(a_record->image.Get(), a_wrap, a_out, a_info.name.c_str(), a_info.initialData);
@@ -191,7 +191,7 @@ namespace RenderGraph::Engine::Textures
 			if (!Native::CanWrapGraphTexture(a_info.format, a_info.bindFlags, why))
 				return "native mode cannot wrap an ORG texture of its format";
 			const UINT layers = a_info.Slices();
-			const auto desc = RenderGraph::DescribeTexture(a_info, ViewsOf(a_info, a_format, 4), RenderGraph::ImageEntries::PerSliceAndMip);
+			const auto desc = RenderGraph::DescribeTexture(rhi::ContentLifetime::Persistent, a_info, ViewsOf(a_info, a_format, 4), RenderGraph::ImageEntries::PerSliceAndMip);
 			std::shared_ptr<org::PixelBuffer> graph;
 			try {
 				graph = org::PixelBuffer::CreateShared(desc);
@@ -266,7 +266,7 @@ namespace RenderGraph::Engine::Textures
 		winrt::com_ptr<ID3D11Resource> texture;
 		auto record = std::make_shared<Record>();
 		g_live.fetch_add(1, std::memory_order_relaxed);
-		const auto graphDesc = RenderGraph::DescribeTexture(a_info, ViewsOf(a_info, format, 0), RenderGraph::ImageEntries::PerMip);
+		const auto graphDesc = RenderGraph::DescribeTexture(rhi::ContentLifetime::Persistent, a_info, ViewsOf(a_info, format, 0), RenderGraph::ImageEntries::PerMip);
 		if (Native::Active()) {
 			if (const char* why = MakeNative(a_info, format, wrap, info, *record, texture))
 				return fail(g_loggedImage, why);
