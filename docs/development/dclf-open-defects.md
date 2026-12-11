@@ -102,7 +102,7 @@ Confirmed in game; details in the decision named.
     then faded in from 0. A fade of 1 without the faded-in or settled flag now reads as faded out until FadeStateCS steps the
     listing, with the flags carried by the mirror; decision 530 (`plans/fade-pop.md`). Its side effect, roots relisted or reseeded
     with a seed of 0 hidden for one render where the engine jumps them to 1, is fixed by seeds carrying the step-free first update
-    (`FadeState::FirstUpdateSnap`); decision TBD.
+    (`FadeState::FirstUpdateSnap`); decision 532.
 -   Native: another plugin's patch of a device handle's vtable slot (HitchHunter on `CreateTexture2D` and `CreateBuffer`)
     made CS's and the game's creates through it look like that plugin's, so they went to the side device: CS's icons,
     `UiResources` and ColorGrading's curve SRV failed (user report colorgrading_crash). Calls through a patch are judged by
@@ -698,7 +698,7 @@ above 0, and 1,291 of them snapped out on that frame, each a one-frame draw unde
 **Not covered here.** A root listed or reseeded is not drawn with a stale fade: its seed carries what the engine's OnVisible does
 before the first draw when that update jumps (a node last visible more than a frame ago, not a leaf or tree node;
 `FadeState::FirstUpdateSnap`), and a row without a seed reads a fade of 1 without the faded-in or settled flag as faded out
-(BuildDrawsCS's `SeedState`; decision 530 and decision TBD, `plans/fade-pop.md`). That case entered by distance in mid-screen,
+(BuildDrawsCS's `SeedState`; decisions 530 and 532, `plans/fade-pop.md`). That case entered by distance in mid-screen,
 where the reason below does not hold.
 
 **Why it is accepted.** A root comes back into view when its bounding sphere first touches the frustum. The sphere encloses

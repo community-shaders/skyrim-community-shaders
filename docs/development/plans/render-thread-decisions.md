@@ -4321,3 +4321,16 @@ pushes until the user is back.
      refuses a creation. Stress, sync validation and quick pass in all three modes with no overlap misses. The planning lock is
      held up to 7.3 ms a pass at a door load (42-50 blocks), so phase 4's worker plans from a snapshot. Nothing moves during
      play yet.
+
+532. **Fade seeds carry the engine's first update when it jumps** (lead fadepop, `fix/fade-pop`, [fade-pop.md](fade-pop.md)).
+     Decision 530 hid some reseeded or relisted roots for one render: the same root slot and node with a new generation (a
+     reseed after a placement snap, or a relisting into the same free slot), whose seed read fade 0 while FadeStateCS's first
+     step gave 1, because the node's last-visible frame was stale and the engine's next OnVisible would jump it. At frame start,
+     where the seed copies the node, `FadeState::FirstUpdateSnap` runs the CPU port of OnVisible on a copy with the frame's fade
+     inputs, for a node last visible more than a frame ago that is not a leaf or tree node (their LOD step stamps the frame, so
+     they step); the seed carries the resulting fade and faded-in flag, which FadeStateCS's first step matches. Decision 530's
+     faded-out rule now applies only to rows read without a seed. Object dropped 101/60/31 to 0/57/17 (Vulkan segment 2, segment
+     6, flight), D3D12 53 to 4; snapped in 1463 to 22 on segment 2, faded in unchanged. What drops remain are plants reseeded
+     while fading in, at fades around 0.02. Full-flight hold-1 events vary from 44 to 110 between runs; most are branches near
+     the camera, tree shadows on snow and trunk lighting for one render. Two rocks drawn without their snow for one render are
+     unattributed.
