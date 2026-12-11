@@ -15,6 +15,14 @@ wait on shader compiles after a settings change, which the cache design intends.
 
 These fixes are merged. Each still needs the check named.
 
+-   Native D3D12 kept inline late lists: D3D12 again keys and resubmits inline replayable late batches as Vulkan does
+    (decision 413's re-recording workaround removed, by the user's decision; decision TBD, `plans/d3d12-kept-lists.md`). The
+    hang it worked around (a submission that never finishes seconds after a settings change, a load or a camera cut, in the
+    sun glare's or Atmosphere and Fog's draw; `plans/d3d12hang.md`, `listlife.md`, `keptlist.md`, `keptlist2.md`) was never
+    explained, and was last seen 1 in 48 runs on f60112fc8. **Check:** watch native D3D12 for a stall or 0x887A0006 after
+    settings changes and loads; on one, keep the run: the stall report's crash markers name the stuck list and label, and
+    `org.kept_list_check=1` names what changed under it. No hang in 20 runs on the fix (clouds-layers, attach-loop,
+    switchin-stress, vram-loads, quick).
 -   **Native Vulkan: dev fatal "uncovered epoch" tap error, the shadow epoch with "recording none"** (2026-12-03 on
     `diag/shadow-trace`, and 2026-12-09 on `feat/render-camera`). A restage of every DCLF graph (here the profiler going idle:
     "recording timestamps switched") froze the attached graphs while the snapshot builder still worked from inputs naming them.
@@ -245,19 +253,6 @@ Confirmed in game; details in the decision named.
 -   Native presentation interpolation: game-driven camera pitch stepped at the update rate, game time and time-driven shader values
     (caustics, fog noise, stars, grass and tree wind, cloud scroll) held on repeats, and the first-person pass drew with the engine
     camera instead of the drawn one: decision 414, `plans/presinterp.md`.
--   Native D3D12 GPU hangs and device losses (0x887A0006) seconds after a settings change, a load or a camera cut, in the sun
-    glare's or Atmosphere and Fog's draw (a kept late command list submitted again; D3D12 now records late batches at each
-    submission): decision 413, `plans/d3d12hang.md`. Left: the cause. Not the list's lifetime (`plans/listlife.md`): no list is
-    submitted again or reset while pending, and kept lists with a 30 us delay per resubmission did not hang either. Not host
-    writes into latch or gate regions the GPU still reads (`plans/frameupload.md`: none in 21 runs, one of them a hang). Both
-    logged failures began just after the deferred+water and water stages' staged builds attached. On f60112fc8 (RTX 5080) it
-    still reproduces with keeps on, rarely: 1 hang in 48 clouds-layers runs, none in 11 runs with 283 attaches of epochs 13 and
-    14 (`plans/keptlist.md`). The GPU runs a submission that never finishes; no fence wait blocks it and the device is not
-    removed. The workaround stays. A D3D12 stall report now logs the crash markers, and `org.kept_list_check` notes the render
-    thread's recordings again: the next hang with both on should name the list, the label and what changed under it.
-    `plans/keptlist2.md`: no hang in 74 more runs with keeps on: 3,200 forced joint attaches of epochs 13 and 14
-    (`org.rebuild-epochs`), half with alias placements moved (`org.alias-jitter`), 55 clouds-layers runs, 35 of them with the
-    CPUs saturated, and 15 on kl-c1's ORG. The notes list what may have differed in the run that hung and how to test each.
 -   Post Processing's DoF blurred the whole screen on the graph (its near layer had no alpha), and a saved choice equal to the
     Baseline pack's value was not written, so it came back when the base changed: decision 409, `plans/ppdof.md`.
 -   Grass bending several paces ahead of a running player on the graph (DCLF's grass drew with a collision frame's values up to
@@ -288,17 +283,14 @@ Confirmed in game; details in the decision named.
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **Native D3D12 holds about 2.5 GB more non-local memory than native Vulkan after a flight**
-    (`plans/d3d12-flight-memory.md`). ORG's D3D12 command allocators end `flight-mem` at 3.3 GB of non-local memory
-    (Vulkan: 0.8 GB; 5.9 GB before decision 514), with an allocator peak of 419. Shards now reset when no other list
-    is live, and kept recordings and cached handoffs record in their own shards, one epoch group per shard. Still, 770 of
-    the main pool's 1,985 recordings at held-60 are dead: inline late batches stack re-recordings in frame shards, and kept
-    groups split across shards when claims contend. Idle shards keep their memory after a spike. On `flight-mem-quick`
-    after decision 517: 2.0 GB against Vulkan's 0.8 GB at held-15 (`plans/graph-memory.md`). The dead recordings are
-    pinned by inline late batches' unkeyed lists (re-recorded every submission); giving them their own shards or groups
-    cost 330-510 more allocators for no clear non-local gain, and was reverted. **Next (design decision):** record inline
-    batches once and key them, or reset their shards on another rule; and retire idle allocators above the recent
-    high-water mark.
+-   **Native D3D12 reports about 1 GB more non-local memory than native Vulkan after a flight**
+    (`plans/d3d12-flight-memory.md`, `plans/d3d12-kept-lists.md`). Decision 514 took `flight-mem` from 5.9 to 3.3 GB
+    (Vulkan 0.8 GB). With inline late lists kept on D3D12 (decision TBD) they record in kept shards of their own, and dead
+    recordings at held-15 on `flight-mem-quick` fall from about 700 to about 415; non-local 1.85 GB against Vulkan's 0.85 GB.
+    The rest is live command memory (about 1,450 live lists, about 0.7 MB a recording), which D3D12 counts as non-local and
+    Vulkan does not: D3D12's working set (7.9-8.0 GB) and private bytes (12.6-12.7 GB) are below Vulkan's (8.9, 13.5) there.
+    Live D3D12 allocators about 300 -> 375-400 (AMD limit near 2048). Left: kept shards hold about 4 lists each (kept groups
+    split across shards) and idle allocators are not retired.
 -   **Every engine mesh buffer takes its own buffer view ref pair.** In graph mode each static engine vertex or index buffer is
     its own ORG buffer (`Engine/Buffers/EngineBuffers.cpp`), and its pair lives as long as the game keeps the buffer. Pairs now
     take slots from ORG's 1,000,000-slot heap like any other descriptor (decision 460), so a large load order no longer runs into
