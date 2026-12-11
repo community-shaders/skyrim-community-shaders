@@ -4119,3 +4119,13 @@ pushes until the user is back.
      flight-mem at 1080p, native D3D12 non-local falls from 5.9 to 3.3 GB and the allocator peak from 640 to 419; Vulkan
      unchanged. `flight-mem-short` (3 legs at speed 5000, about 2 minutes) shows the growth for future checks. About 2.5 GB
      above Vulkan remains (dead re-recordings in frame shards, split kept groups); no allocator retirement yet.
+
+515. **Streamed water takes its setup's inline writes** (lead water, `fix/water-opacity`, [water-opacity.md](water-opacity.md);
+     SWF 19ee38d). Water in cells that load in during play drew nearly transparent in the graph modes: the mirror captured
+     the water shape when the cell attached, before `TESWaterSystem::AddWater` (AE 32179, SE 31388) wrote its plane and
+     reflection flag and the cell attach's flowmap setup (AE 32031, SE 31231) wrote its offsets and flowmap flags, all
+     inline, so the record kept a zero plane and flags 0xc4 while the cell stayed loaded. A loaded save's first walk runs
+     after both, which hid it. SWF hooks both (`SWF_HOOK_WATER_ADD`, `SWF_HOOK_WATER_FLOWMAP`, ABI minor 12) and the water
+     port pushes the property update at their POSTs. `water-save105` shows the surface after a flight in native Vulkan,
+     native D3D12 and guest (a visual repro: the tile check passes the broken shot). Left: d3d11 draws streamed water darker
+     than loaded water (property +0x8C differs), not investigated.
