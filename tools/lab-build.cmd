@@ -4,7 +4,7 @@ rem below-normal priority with a few jobs. Leads build only through this script.
 rem
 rem   tools\lab-build.cmd [--configure] <worktree> [build dir] [-j N]
 rem
-rem The build dir defaults to build\Opt and N to 6. --configure first runs the Dev-Fast preset into the build dir
+rem The build dir defaults to build\Opt and N to 4 (three leads share 16 cores with the game). --configure first runs the Dev-Fast preset into the build dir
 rem (optimized, no Aftermath, no Tracy). From bash: cmd //c "tools\lab-build.cmd C:\path\to\worktree".
 rem Run it from the main checkout (cs-org-dxvk\tools\lab-build.cmd) for any worktree: the hold is read by the cs-test beside
 rem this script, and the hold file is the lab's (<CS-AB root>\lab\hold.json), the same from every worktree.
@@ -16,7 +16,7 @@ set "SCRIPTDIR=%~dp0"
 set "CONFIGURE="
 set "WORKTREE="
 set "BUILDDIR="
-set "JOBS=6"
+set "JOBS=4"
 
 :args
 if "%~1"=="" goto :argsdone
