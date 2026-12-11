@@ -6,6 +6,8 @@
 #include "RenderGraphRuntimeInternal.h"
 #include "Vram/BlockTrim.h"
 
+#include <OpenRenderGraph/Runtime.h>
+
 std::shared_ptr<rhi::TimelinePtr> RenderGraphRuntime::FrameWaitTimeline() const
 {
 	return IsActive() ? impl->frameWaitTimeline : nullptr;
@@ -342,6 +344,11 @@ void RenderGraphRuntime::ReleaseAfterD3D11(std::shared_ptr<const void> a_owner)
 		return;
 	if (!impl)
 		return;  // shut down: DXVK's device is gone or going, and nothing of the graph's runs any more
+	// D3D11's completion below covers the graphics queue (guest: DXVK's stream) only. The arena holds a second reference until every
+	// queue ORG knows reached what was submitted until now, so a reader on another queue (async compute, a graph copy) never outlives
+	// the memory. The owner goes once both let go.
+	if (auto* runtime = org::Runtime::Current(); runtime && runtime->Arena())
+		runtime->Arena()->ReleaseAfterGpu(a_owner);
 	if (impl->native) {
 		impl->nativeReleases.push_back({ impl->host ? impl->host->SubmissionsMade() : 0, RenderGraph::Engine::Native::GraphicsProgress(), std::move(a_owner) });
 		ServiceD3D11Releases();

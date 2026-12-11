@@ -603,9 +603,10 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		// The seal queues on the submission thread after the frame's epochs. Native mode queues the present there too, and the
 		// render thread waits only when the previous present is still queued.
 		desc.queuedSeals = true;
-		// The relocation batch's queue fence, native only. In guest mode the compute queue's work and the uploader's may wait
-		// for stream points DXVK has not submitted yet, so a batch in the stream that waited for them could wait on itself. There
-		// the ledgers' exclusive waits order the batch alone.
+		// The first half of the relocation batch's queue fence (the batch waits for every queue), native only. In guest mode the
+		// compute queue's work and the uploader's may wait for stream points DXVK has not submitted yet, so a batch in the stream
+		// that waited for them could wait on itself; there the ledgers' exclusive waits order the batch. The second half (every
+		// graph queue waits for the batch before the moves are adopted) is on in both modes.
 		desc.relocationFence = state->native;
 		// Uploads are recorded on the compute queue when that queue uses them first. A pass must declare every upload it reads.
 		// An undeclared read once hung the RX 6600.
