@@ -58,13 +58,6 @@ namespace TextureStreaming
 		// The driver's use at this share of its budget may be clamped to it.
 		constexpr double kClampedShare = 0.995;
 		constexpr std::size_t kMaxReleasesPerTick = 16;
-		// Compaction (CS_ORG_TEXTURE_COMPACT): windows in a draining block of the spill pool are built again at their top, which places them in
-		// a block that stays. At most this many bytes start per tick (64 MB/s) and this many are in flight; one not installed after
-		// kCompactTicks is given up on.
-		constexpr std::uint64_t kCompactBytesPerTick = 16ull << 20;
-		constexpr std::uint32_t kMaxCompactInFlight = 32;
-		constexpr std::uint32_t kCompactTicks = 40;
-		constexpr std::chrono::seconds kCompactLogInterval{ 5 };
 		// After a change of worldspace, for this long (about 8 s, through most loads), what is not wanted goes at once: the last place's demand is over.
 		constexpr std::uint32_t kWorldChangeTicks = 32;
 
@@ -162,8 +155,6 @@ namespace TextureStreaming
 			// of the controller's may have replaced the request).
 			std::atomic<std::int64_t> pinAskedMs{ 0 };
 			std::atomic<std::uint64_t> nextRevision{ kBaseRevision + 1 };
-			// The next build is a compaction copy: it builds the resident top again, out of a draining block (the tick sets it, the build takes it).
-			std::atomic<bool> compact{ false };
 
 			std::mutex fillMutex;
 			std::vector<std::byte> fillBytes;  // while DXVK uploads a storage fill
@@ -175,8 +166,6 @@ namespace TextureStreaming
 			std::uint32_t nativeTicks = 0;
 			std::uint32_t pendingTop = Policy::kNoWindow;  // asked for, not there yet
 			std::uint32_t pendingTicks = 0;
-			const void* compactFrom = nullptr;  // the graph window a compaction copy replaces, until it is replaced
-			std::uint32_t compactTicks = 0;
 			float distanceFootprint = std::numeric_limits<float>::infinity();  // this tick's demand: the finest noted of each kind
 			float visibleFootprint = std::numeric_limits<float>::infinity();
 			std::uint32_t wantedTop = 0;
@@ -207,18 +196,7 @@ namespace TextureStreaming
 		std::string g_dumpPath;
 		std::atomic<std::uint64_t> g_residentBytes{ 0 }, g_fullBytes{ 0 }, g_wantedBytes{ 0 }, g_windowsBuilt{ 0 }, g_bytesRead{ 0 }, g_loadFailures{ 0 }, g_safetyNetLoads{ 0 },
 			g_storageFills{ 0 }, g_passedThrough{ 0 }, g_engineFailures{ 0 }, g_upgrades{ 0 }, g_downgrades{ 0 }, g_pressureDowngrades{ 0 }, g_noted{ 0 }, g_nativeFull{ 0 }, g_withWindow{ 0 }, g_feedbackReported{ 0 }, g_feedbackFiner{ 0 },
-			g_baseBuilds{ 0 }, g_baseReadMicros{ 0 }, g_baseCreateMicros{ 0 }, g_otherBuilds{ 0 }, g_otherReadMicros{ 0 }, g_otherCreateMicros{ 0 },
-			g_compactBuilds{ 0 }, g_compactBytes{ 0 }, g_compactRefused{ 0 };
-
-		/**
-		 * @brief CS_ORG_TEXTURE_COMPACT, on unless 0: the spill pool's sparse blocks are emptied by building their windows again elsewhere
-		 * (ORG::PlanCompaction). Off with CS_ORG_WINDOW_MOVES, where the relocation mover empties them instead.
-		 */
-		bool CompactEnabled()
-		{
-			static const bool enabled = !Switches::Off("CS_ORG_TEXTURE_COMPACT") && !Switches::On("CS_ORG_WINDOW_MOVES");
-			return enabled;
-		}
+			g_baseBuilds{ 0 }, g_baseReadMicros{ 0 }, g_baseCreateMicros{ 0 }, g_otherBuilds{ 0 }, g_otherReadMicros{ 0 }, g_otherCreateMicros{ 0 };
 
 		std::shared_ptr<Texture> Find(TextureId a_id)
 		{
@@ -351,15 +329,15 @@ namespace TextureStreaming
 		};
 
 		// The build's first half: what to build, and its bytes from the file. The caller holds the texture's build lock.
-		ReadResult ReadWindow(Texture& a_texture, std::uint32_t a_top, WindowRead& a_read, bool a_again = false)
+		ReadResult ReadWindow(Texture& a_texture, std::uint32_t a_top, WindowRead& a_read)
 		{
 			a_read.resident = a_texture.residentTop.load(std::memory_order_relaxed);
 			// A late base request does not coarsen what is there.
 			if (a_top == kBaseTop && a_read.resident != Policy::kNoWindow)
 				return ReadResult::Skip;
 			a_read.top = LimitTop(a_texture, a_top);
-			// The window asked for is there, unless a compaction copy builds it again.
-			if (a_read.resident == a_read.top && !a_again)
+			// The window asked for is there.
+			if (a_read.resident == a_read.top)
 				return ReadResult::Skip;
 			a_read.bytes = BytesFrom(a_texture.desc, a_read.top);
 			a_read.started = std::chrono::steady_clock::now();
@@ -477,24 +455,18 @@ namespace TextureStreaming
 		 */
 		std::shared_ptr<PendingWindow> BuildAsync(const std::shared_ptr<Texture>& a_texture, std::uint32_t a_top)
 		{
-			// A compaction copy is only ever a graph window: on D3D11 the build is an ordinary one, which skips a window already there.
-			bool compact = a_texture->compact.exchange(false, std::memory_order_acq_rel);
 			if (!ORG::Available()) {
 				Build(*a_texture, a_top);
 				return nullptr;
 			}
 			std::scoped_lock build(a_texture->buildMutex);
 			WindowRead read;
-			// The resident window changed since the tick asked for the copy, so there is nothing to move.
-			if (compact && a_texture->residentTop.load(std::memory_order_relaxed) != LimitTop(*a_texture, a_top))
-				return nullptr;
-			if (ReadWindow(*a_texture, a_top, read, compact) != ReadResult::Ready)
+			if (ReadWindow(*a_texture, a_top, read) != ReadResult::Ready)
 				return nullptr;
 			ORG::Upload upload;
 			upload.desc = read.desc;
 			upload.path = a_texture->path;
 			upload.mips = read.data;
-			upload.compact = compact;
 			upload.install = [texture = std::weak_ptr<Texture>(a_texture), top = read.top, bytes = read.bytes](const std::shared_ptr<ORG::Window>& a_window) {
 				if (const auto locked = texture.lock(); locked && a_window)
 					Install(*locked, top, bytes, ORG::ViewOf(*a_window), a_window);
@@ -516,18 +488,9 @@ namespace TextureStreaming
 					PostBuild(*texture, texture->nextRevision.fetch_add(1, std::memory_order_relaxed), top);
 			};
 			auto pending = ORG::Queue(std::move(upload));
-			// No block that stays has room for the copy: the window stays where it is.
-			if (!pending && compact) {
-				g_compactRefused.fetch_add(1, std::memory_order_relaxed);
-				return nullptr;
-			}
 			if (!pending) {
 				CreateOnD3D11(*a_texture, read);
 				return nullptr;
-			}
-			if (compact) {
-				g_compactBuilds.fetch_add(1, std::memory_order_relaxed);
-				g_compactBytes.fetch_add(read.bytes, std::memory_order_relaxed);
 			}
 			CountBuild(read);
 			return pending;
@@ -778,10 +741,6 @@ namespace TextureStreaming
 			const void* world = nullptr;     // an identity: the worldspace last seen
 			std::uint32_t worldChangeTicks = 0;
 			bool measured = false;
-			// Compaction's log: when it may log next, and what it last logged.
-			std::chrono::steady_clock::time_point compactLogAt{};
-			std::uint32_t compactDraining = 0;
-			std::uint64_t compactDrained = 0;
 		};
 
 		/** @brief What the controller reads of the device's memory: the driver's figures, and what CS's allocators hold. */
@@ -1002,87 +961,6 @@ namespace TextureStreaming
 			logger::info("[TextureStreaming] wrote {} textures to {}", a_textures.size(), path);
 		}
 
-		/**
-		 * @brief Empties the spill pool's sparse blocks. The pool steers new windows away from its draining blocks (ORG::PlanCompaction), and
-		 * each graph window still in one is built again at its top: a new window in a block that stays, installed as any other, after which the
-		 * old one goes once DCLF and D3D11 let go of it. A block is freed once empty. Nothing is copied on the GPU or switched in place.
-		 */
-		void Compact(const std::vector<std::shared_ptr<Texture>>& a_textures, Controller& a_controller)
-		{
-			if (!CompactEnabled())
-				return;
-			rhi::ma::DrainReport report;
-			if (!ORG::PlanCompaction(report))
-				return;
-			std::uint32_t inFlight = 0;
-			struct Move
-			{
-				Texture* texture;
-				const void* window;
-				std::uint32_t top;
-				std::uint64_t bytes;
-			};
-			std::vector<Move> moves;
-			std::uint32_t pendingShown = 0;  // shown windows in a draining block whose texture has another build pending
-			if (report.draining) {
-				for (const auto& texture : a_textures) {
-					auto& t = *texture;
-					const auto resident = t.residentTop.load(std::memory_order_acquire);
-					const bool has = resident != Policy::kNoWindow && !t.failed.load(std::memory_order_relaxed);
-					// The decision loop ends a copy once it is installed; one of a texture that lost its window ends here.
-					if (t.compactFrom && !has)
-						t.compactFrom = nullptr;
-					if (t.compactFrom) {
-						++inFlight;
-						continue;
-					}
-					if (!has)
-						continue;
-					std::scoped_lock state(t.stateMutex);
-					if (!t.shell || !t.graphWindow || !ORG::InDrainingBlock(*t.graphWindow))
-						continue;
-					if (t.pendingTop != Policy::kNoWindow) {
-						++pendingShown;
-						continue;
-					}
-					moves.push_back({ &t, t.graphWindow.get(), resident, t.bytesFrom[resident] });
-				}
-			}
-			// Small windows first: more of them fit in the free ranges of the blocks that stay.
-			std::sort(moves.begin(), moves.end(), [](const Move& a_a, const Move& a_b) { return a_a.bytes < a_b.bytes; });
-			std::uint64_t left = kCompactBytesPerTick;
-			for (const auto& move : moves) {
-				if (inFlight >= kMaxCompactInFlight || (move.bytes > left && left != kCompactBytesPerTick))
-					break;
-				left -= std::min(left, move.bytes);
-				++inFlight;
-				move.texture->compactFrom = move.window;
-				move.texture->compactTicks = 0;
-				move.texture->compact.store(true, std::memory_order_release);
-				PostBuild(*move.texture, move.texture->nextRevision.fetch_add(1, std::memory_order_relaxed), move.top);
-			}
-
-			const auto now = std::chrono::steady_clock::now();
-			const bool changed = report.draining != a_controller.compactDraining || report.drainedBlocks != a_controller.compactDrained;
-			if ((report.draining || changed) && now >= a_controller.compactLogAt) {
-				a_controller.compactLogAt = now + kCompactLogInterval;
-				a_controller.compactDraining = report.draining;
-				a_controller.compactDrained = report.drainedBlocks;
-				const auto mb = [](std::uint64_t a_bytes) { return static_cast<double>(a_bytes) / (1024.0 * 1024.0); };
-				const auto graph = ORG::GetCounters();
-				std::uint64_t liveCount = 0, liveBytes = 0;
-				ORG::DrainingWindows(liveCount, liveBytes);
-				logger::info("[TextureStreaming] compaction: in draining blocks {} live windows ({:.0f} MB), of which shown and movable {}, shown with a build pending {}",
-					liveCount, mb(liveBytes), moves.size(), pendingShown);
-				logger::info(
-					"[TextureStreaming] compaction: spill pool {} blocks {:.0f} MB, {:.0f} MB used; draining {} blocks ({:.0f} MB, {:.0f} MB used); "
-					"{} windows built again in all ({:.0f} MB), {} found no room; {} blocks freed in all ({:.0f} MB); {} in flight; installs {:.0f} us max",
-					report.blocks, mb(report.blockBytes), mb(report.usedBytes), report.draining, mb(report.drainingBytes), mb(report.drainingUsedBytes),
-					g_compactBuilds.load(std::memory_order_relaxed), mb(g_compactBytes.load(std::memory_order_relaxed)), g_compactRefused.load(std::memory_order_relaxed),
-					report.drainedBlocks, mb(report.drainedBytes), inFlight, static_cast<double>(graph.installMaxMicroseconds));
-			}
-		}
-
 		void Tick(Controller& a_controller)
 		{
 			ZoneScopedN("CS.TextureStreaming.Tick");
@@ -1185,18 +1063,6 @@ namespace TextureStreaming
 				if (visible)
 					visibleBytes += t.bytesFrom[wanted];
 
-				// A compaction copy in flight holds the texture as a pending build does, so no other build of it races the copy's install.
-				if (t.compactFrom) {
-					const void* current = nullptr;
-					{
-						std::scoped_lock state(t.stateMutex);
-						current = t.graphWindow.get();
-					}
-					if (current == t.compactFrom && ++t.compactTicks < kCompactTicks)
-						continue;
-					t.compactFrom = nullptr;
-					t.compactTicks = 0;
-				}
 				// What was asked for and not there yet stays asked for, unless it takes too long (the job failed or was replaced).
 				if (t.pendingTop != Policy::kNoWindow) {
 					if (t.pendingTop != resident && ++t.pendingTicks < 40) {
@@ -1238,7 +1104,7 @@ namespace TextureStreaming
 				for (auto& texture : textures) {
 					auto& t = *texture;
 					const auto resident = t.residentTop.load(std::memory_order_acquire);
-					if (!hasWindow(t) || t.pendingTop != Policy::kNoWindow || t.compactFrom || t.wantedTop <= resident)
+					if (!hasWindow(t) || t.pendingTop != Policy::kNoWindow || t.wantedTop <= resident)
 						continue;
 					surplus.push_back({ &t, t.wantedTop, 0, t.bytesFrom[resident] - t.bytesFrom[t.wantedTop], false });
 				}
@@ -1272,7 +1138,6 @@ namespace TextureStreaming
 				g_upgrades.fetch_add(1, std::memory_order_relaxed);
 				post(candidate);
 			}
-			Compact(textures, a_controller);
 			WriteDump(textures);
 		}
 

@@ -438,48 +438,11 @@ namespace TextureStreaming::ORG
 		return a_window.index;
 	}
 
-	bool InDrainingBlock(const Window& a_window)
-	{
-		return a_window.image && a_window.image->InDrainingBlock();
-	}
-
-	void DrainingWindows(std::uint64_t& a_count, std::uint64_t& a_bytes)
-	{
-		a_count = a_bytes = 0;
-		std::vector<std::shared_ptr<Window>> windows;
-		{
-			auto& state = S();
-			std::scoped_lock lock(state.mutex);
-			for (const auto& weak : state.live)
-				if (auto window = weak.lock())
-					windows.push_back(std::move(window));
-		}
-		for (const auto& window : windows)
-			if (InDrainingBlock(*window)) {
-				++a_count;
-				a_bytes += window->image->Size();
-			}
-	}
-
-	bool PlanCompaction(rhi::ma::DrainReport& a_report)
-	{
-		a_report = {};
-		if (!Available())
-			return false;
-		// The sparsest blocks drain while the others' free space takes their windows with a quarter to spare, and only blocks at most
-		// half full; nothing drains while the pool has less than a block of its 64 MB blocks free.
-		rhi::ma::DrainPolicy policy;
-		policy.maxFill = 0.5f;
-		policy.spare = 0.25f;
-		policy.minFreeBytes = 64ull << 20;
-		return org::memory::PlanSpillDrain(policy, a_report);
-	}
-
 	std::shared_ptr<PendingWindow> Queue(Upload a_upload)
 	{
 		if (!Available() || a_upload.mips.size() != a_upload.desc.MipLevels || a_upload.mips.empty())
 			return nullptr;
-		auto image = AllocateWindow(a_upload.desc, a_upload.path, a_upload.compact);
+		auto image = AllocateWindow(a_upload.desc, a_upload.path, false);
 		if (!image)
 			return nullptr;
 

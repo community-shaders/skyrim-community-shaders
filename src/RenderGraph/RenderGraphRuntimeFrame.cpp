@@ -134,13 +134,13 @@ namespace
 	* relocation commit copies and switches up to 32 MB and 64 of them. Render owner.
 	* - CS_ORG_DEFRAG=1, native mode: every device-local block vector, Static backings. It replaces the loading-screen defragmentation
 	*   (GraphHost::DefragmentAtIdle).
-	* - CS_ORG_WINDOW_MOVES=1, any graph mode: the spill pool, planned by the allocator's drain rule as the streamer's compaction plans it
-	*   (ORG::PlanCompaction), whose texture streaming windows move by re-version.
+	* - CS_ORG_WINDOW_MOVES, on unless 0, any graph mode: the spill pool, planned by the allocator's drain rule
+	*   (org::memory::PlanSpillDrain), whose texture streaming windows move by re-version. It is the pool's only compaction.
 	*/
 	void StartMover(bool a_native)
 	{
 		static const bool defrag = Switches::On("CS_ORG_DEFRAG");
-		static const bool windows = Switches::On("CS_ORG_WINDOW_MOVES");
+		static const bool windows = !Switches::Off("CS_ORG_WINDOW_MOVES");
 		const bool all = defrag && a_native;
 		if ((!all && !windows) || org::relocation::Mover::Get().Running())
 			return;
@@ -152,7 +152,7 @@ namespace
 		// Start above 10 % (and ORG's 64 MB).
 		settings.minSlackFraction = 0.10;
 		if (windows) {
-			// The streamer's rule: blocks at most half full drain, emptiest first, while the others take their windows with a quarter
+			// Blocks at most half full drain, emptiest first, while the others take their windows with a quarter
 			// to spare, and nothing drains while the pool has less than one of its 64 MB blocks free.
 			rhi::ma::DrainPolicy policy;
 			policy.maxFill = 0.5f;
