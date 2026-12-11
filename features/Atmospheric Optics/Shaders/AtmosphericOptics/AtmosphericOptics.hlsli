@@ -306,8 +306,10 @@ namespace AtmosphericOptics
 			float ringEdge = sqrt(Sq(0.3 * Deg) + Sq(discBlur));
 			// The colour sits in the first couple of degrees; past that the tail is white, so one sample does
 			float3 ring = RingProfile(theta, d22.g, ringEdge, max(0.25 * Deg, discBlur), 3.5 * Deg, 0.06).xxx;
-			[branch] if (theta < d22.r + 2.5 * Deg)
-				ring = HaloSpectrum(theta, 60.0 * Deg, ringEdge, max(0.25 * Deg, discBlur), 3.5 * Deg);
+			// Crossfade into the white sample so the switch leaves no step
+			const float spectrumFade = smoothstep(d22.r + 2.5 * Deg, d22.r + 1.5 * Deg, theta);
+			[branch] if (spectrumFade > 0.0)
+				ring = lerp(ring, HaloSpectrum(theta, 60.0 * Deg, ringEdge, max(0.25 * Deg, discBlur), 3.5 * Deg), spectrumFade);
 
 			// Plates near the sun dogs light the sides; only aligned columns light the top and bottom
 			float up = dy / max(theta, 1e-3);
@@ -465,6 +467,8 @@ namespace AtmosphericOptics
 	/** @brief Halo light scales with the sky's own brightness, so it holds at any exposure; blended in linear working space. */
 	float3 ApplyOptics(float3 sceneSky, float4 optics, float minLuma = 0.0)
 	{
+		// Most of the sky gets no halo, so skip the decode and encode there
+		[branch] if (optics.a >= 1.0 && all(optics.rgb <= 0.0)) return sceneSky;
 		float3 sky = ColorManagement::SceneToLinear(sceneSky);
 		float3 halo = Color::LinearSRGBToWorking(optics.rgb);
 		return ColorManagement::LinearToScene(max(sky * optics.a + halo * max(Color::RGBToLuminance(sky), minLuma), 0.0));
