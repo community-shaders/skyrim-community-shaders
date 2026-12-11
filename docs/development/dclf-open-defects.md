@@ -494,17 +494,18 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     checkpoints: `command list end` and `copy Engine::kPLAYER_FACEGEN_TINT to Native::Texture2D`. The same build passed the
     config before and after. **Next:** on a repeat, check the facegen tint copy's destination extent and lifetime.
 
--   **Native D3D12: the main thread spun forever in an engine task wait under the lane tail's main update** (once,
-    2026-12-11, run `1211-115946-streamcompact-native-d3d12-sc-defrag-sc-off-d12`, relocation compaction off; minidump and
-    stacks `CommunityShaders-Kill-20261211-120648-24136.*` in the run). During a flight the main thread stopped logging,
-    spinning in a pause/cmpxchg loop at `SkyrimSE+0xdfda80..0xdfdaf1` that waits for `[task+0xC]` to become 1 or 5. Path:
-    `Hooks::Main_Update`, `Simulation::Lane` tail `MainUpdate`, `LaneCall<8>` (`LaneSites.cpp:162`),
-    `TESModelTextureSwap::sub_14019B780`, `NiAVObject::sub_140221790`, `BGSFootstep::ReadFromFileStream_1402C1580`,
-    `TESForm::sub_140192370`. Every other thread was idle, so the task it waited on never ran: likely an engine task the
-    lane's split of the main update lost, or never queued. The render thread kept presenting (80-190 fps), so the game looks
-    alive while the world is frozen. The rerun of the same config passed. **Next:** from the dump, name the task (its
-    owner, vtable, state word) and which queue should have run it; check whether that queue's worker is one the lane
-    parks or holds while the tail runs `LaneCall<8>`.
+-   **World frozen in the grid update: the engine's background model loader spins on a cell the grid deleted** (once,
+    2026-12-11, run `1211-115946-streamcompact-native-d3d12-sc-defrag-sc-off-d12`, native D3D12, a 9000 units/s flight;
+    dump `CommunityShaders-Kill-20261211-120648-24136.*` in the run; `plans/lane-task-hang.md`). An engine race, not the
+    lane's. `TES::UpdateGridCells` (AE 13288, called through the lane's pass-through `LaneCall<8>`) detaches a cell and waits
+    (AE 13090, AE 75637) for a reference's queued 3D load, a `QueuedCharacter` in state 3 (running) on the ModelLoader's
+    `BackgroundProcessThread` (AE 13049). That thread was not idle: inside the load, its navmesh walk (AE 20554, AE 19069)
+    read a cell from the worldspace's `cellMap` without a lock and spun in `BSSpinLock::Lock` (AE 13663) on its
+    `spinLock` (+0x120), but the grid's buffer purge had deleted that cell (AE 13721 -> AE 20461) and the block now held a
+    `BSLightingShaderProperty`, whose floats never read as unlocked. The engine pauses the loader only around a whole-grid
+    reload, not the incremental shift. A probe that widens the loader's window catches the same signature with the lane in
+    lockstep. **Next:** if it recurs, defer the deleted cell's free until the loader's task in flight has ended (no wait;
+    read the cell destructor first, plan section Fix); pausing the loader around the purge adds a main-thread wait.
 
 -   **Access violations at exit.** Twice, 2026-12-03, user runs on `diag/shadow-trace` crashed while the game closed, on
     worker threads in engine code (`plans/shadowslots.md`). It looked like a shutdown race; not verified. **Next:** on a repeat,
