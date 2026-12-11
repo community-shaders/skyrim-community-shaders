@@ -4,6 +4,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraphRuntimeInternal.h"
+#include "Vram/BlockTrim.h"
 
 std::shared_ptr<rhi::TimelinePtr> RenderGraphRuntime::FrameWaitTimeline() const
 {
@@ -172,6 +173,9 @@ void RenderGraphRuntime::SealPresented()
 		DefragmentAtLoadingScreens(*impl->host);
 		RenderGraph::Engine::Native::FollowRelocations();
 	}
+	// Empty allocator blocks go back to the driver near the budget. After the defragmenter, whose campaign keeps them meanwhile.
+	if (impl && impl->host && FrameAnchors::IsRenderOwner())
+		Vram::BlockTrim::AtFrameEnd();
 	// Every stage committed and the present sent the frame's work on, so this release is outside every stage window.
 	if (impl) {
 		auto released = std::make_shared<std::vector<std::shared_ptr<const void>>>();

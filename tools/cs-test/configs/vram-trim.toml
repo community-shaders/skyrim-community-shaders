@@ -1,0 +1,168 @@
+# Empty allocator blocks under a budget that falls mid-run (plans/vram-trim.md). flight-mem-quick's flight, then at its end
+# the allocator's video memory budget is capped under the use, as when another application takes video memory while the game
+# runs: Vram::BlockTrim frees the empty blocks within a second. Then a tab-out of 3 s and back (the check on regaining the
+# focus), and the cap is removed. Each vram-json step also logs the allocator's block census ("[VRAM] allocator blocks").
+# Compose it with a graph mode: native-vulkan+<path>, native-d3d12+<path>.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_AB_PROBE = "1"
+CS_ORG_VRAM_SOURCE = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "fly-start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fly"
+arg = "1:9000:1500:random:1:2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 12
+do = "mark"
+arg = "fly-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 900
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "vram-budget-limit"
+arg = "3000"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "mark"
+arg = "capped-3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "window"
+arg = "inactive:3000"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 5
+do = "mark"
+arg = "refocused"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "vram-budget-limit"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"

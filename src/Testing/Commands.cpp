@@ -35,6 +35,7 @@
 #	include "State.h"
 #	include "Utils/Climate.h"
 #	include "Utils/GameThread.h"
+#	include "Vram/BlockTrim.h"
 #	include "Vram/MemProbe.h"
 #	include "Vram/SpillLab.h"
 #	include "Vram/VramLedger.h"
@@ -1603,6 +1604,22 @@ namespace Testing
 			RegisterCommand("vram-json", [](const std::string&, std::string&) {
 				const auto path = Vram::WriteJson(logger::log_directory().value_or(std::filesystem::path{}));
 				logger::info("[TEST] VRAM attribution written to {}", path.string());
+				Vram::BlockTrim::LogCensus("vram-json");
+				return true;
+			});
+			// "vram-budget-limit": <MiB>, caps the video memory budget ORG's allocator sees (0 removes the cap): a budget that falls
+			// mid-run, as when another application takes video memory. Graph modes.
+			RegisterCommand("vram-budget-limit", [](const std::string& a_arg, std::string& a_error) {
+				std::uint64_t mib = 0;
+				const auto parsed = std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), mib);
+				if (parsed.ec != std::errc{} || parsed.ptr != a_arg.data() + a_arg.size()) {
+					a_error = fmt::format("'{}' is not a number of MiB", a_arg);
+					return false;
+				}
+				if (!Vram::BlockTrim::SetTestBudgetLimit(mib)) {
+					a_error = "the render graph is not active";
+					return false;
+				}
 				return true;
 			});
 			// "pov": first|third, as the POV key switches it; no console command does.
