@@ -130,14 +130,19 @@ void RenderGraphRuntime::NoteFrameBegin(std::uint64_t a_frame)
 namespace
 {
 	/**
-	* @brief CS_ORG_DEFRAG=1 in native mode: ORG compacts its device-local memory during play (org::relocation::Mover). Its worker
-	* prepares moves of Static backings out of the sparsest blocks, and each frame's relocation commit copies and switches up to
-	* 32 MB and 64 of them. It replaces the loading-screen defragmentation (GraphHost::DefragmentAtIdle). Render owner.
+	* @brief The relocation mover (org::relocation::Mover). Its worker prepares moves out of the sparsest blocks, and each frame's
+	* relocation commit copies and switches up to 32 MB and 64 of them. Render owner.
+	* - CS_ORG_DEFRAG=1, native mode: every device-local block vector, Static backings. It replaces the loading-screen defragmentation
+	*   (GraphHost::DefragmentAtIdle).
+	* - CS_ORG_WINDOW_MOVES=1, any graph mode: the spill pool, planned by the allocator's drain rule as the streamer's compaction plans it
+	*   (ORG::PlanCompaction), whose texture streaming windows move by re-version.
 	*/
-	void StartMover()
+	void StartMover(bool a_native)
 	{
-		static const bool enabled = Switches::On("CS_ORG_DEFRAG");
-		if (!enabled || org::relocation::Mover::Get().Running())
+		static const bool defrag = Switches::On("CS_ORG_DEFRAG");
+		static const bool windows = Switches::On("CS_ORG_WINDOW_MOVES");
+		const bool all = defrag && a_native;
+		if ((!all && !windows) || org::relocation::Mover::Get().Running())
 			return;
 		// Textures only: after a buffer move DCLF's scene set does not take the new device addresses before its frames draw
 		// (native Vulkan stops on an uncovered epoch, "addresses current false"), so buffers stay where they are.
@@ -146,6 +151,16 @@ namespace
 		// Per-frame and mapped buffers have their own blocks, so the shared blocks' slack is low (about 11-13 %, 120-140 MB).
 		// Start above 10 % (and ORG's 64 MB).
 		settings.minSlackFraction = 0.10;
+		if (windows) {
+			// The streamer's rule: blocks at most half full drain, emptiest first, while the others take their windows with a quarter
+			// to spare, and nothing drains while the pool has less than one of its 64 MB blocks free.
+			rhi::ma::DrainPolicy policy;
+			policy.maxFill = 0.5f;
+			policy.spare = 0.25f;
+			policy.minFreeBytes = 64ull << 20;
+			settings.spillDrain = policy;
+		}
+		settings.spillPoolOnly = !all;
 		org::relocation::Mover::Get().Start(settings);
 	}
 }
@@ -161,10 +176,11 @@ void RenderGraphRuntime::SealPresented()
 		// The holders of moved buffers' device addresses follow the commit before anything is made for the next frame.
 		RenderGraph::Relocation::FollowBufferMoves();
 	}
-	// Native mode, after the seal's relocation commit: the native records follow what moved, and the mover runs.
-	if (impl && impl->host && impl->native && FrameAnchors::IsRenderOwner()) {
-		RenderGraph::Engine::Native::FollowRelocations();
-		StartMover();
+	// After the seal's relocation commit: native records follow what moved, and the mover runs.
+	if (impl && impl->host && FrameAnchors::IsRenderOwner()) {
+		if (impl->native)
+			RenderGraph::Engine::Native::FollowRelocations();
+		StartMover(impl->native);
 	}
 	// Empty allocator blocks go back to the driver near the budget.
 	if (impl && impl->host && FrameAnchors::IsRenderOwner())

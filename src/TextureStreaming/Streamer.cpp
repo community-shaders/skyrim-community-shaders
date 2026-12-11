@@ -210,10 +210,13 @@ namespace TextureStreaming
 			g_baseBuilds{ 0 }, g_baseReadMicros{ 0 }, g_baseCreateMicros{ 0 }, g_otherBuilds{ 0 }, g_otherReadMicros{ 0 }, g_otherCreateMicros{ 0 },
 			g_compactBuilds{ 0 }, g_compactBytes{ 0 }, g_compactRefused{ 0 };
 
-		/** @brief CS_ORG_TEXTURE_COMPACT, on unless 0: the spill pool's sparse blocks are emptied by building their windows again elsewhere (ORG::PlanCompaction). */
+		/**
+		 * @brief CS_ORG_TEXTURE_COMPACT, on unless 0: the spill pool's sparse blocks are emptied by building their windows again elsewhere
+		 * (ORG::PlanCompaction). Off with CS_ORG_WINDOW_MOVES, where the relocation mover empties them instead.
+		 */
 		bool CompactEnabled()
 		{
-			static const bool enabled = !Switches::Off("CS_ORG_TEXTURE_COMPACT");
+			static const bool enabled = !Switches::Off("CS_ORG_TEXTURE_COMPACT") && !Switches::On("CS_ORG_WINDOW_MOVES");
 			return enabled;
 		}
 
@@ -418,6 +421,32 @@ namespace TextureStreaming
 				listener(shell);
 		}
 
+		/**
+		 * @brief Shows a_to, the relocation mover's copy of a_from, if the shell still shows a_from: the same top and bytes in new memory.
+		 * The listener hears of it as of any new window. Render thread (the frame boundary's relocation commit).
+		 */
+		bool ReplaceGraphWindow(Texture& a_texture, const std::shared_ptr<ORG::Window>& a_from, const std::shared_ptr<ORG::Window>& a_to)
+		{
+			const ID3D11ShaderResourceView* shell = nullptr;
+			std::shared_ptr<ORG::Window> replaced;  // let go outside the texture's lock
+			{
+				std::scoped_lock state(a_texture.stateMutex);
+				if (!a_texture.shell || !a_to || a_texture.graphWindow != a_from)
+					return false;
+				shell = a_texture.shell;
+				Dxvk().setWindow(a_texture.shell, ORG::ViewOf(*a_to));
+				replaced = std::exchange(a_texture.graphWindow, a_to);
+			}
+			std::function<void(const ID3D11ShaderResourceView*)> listener;
+			{
+				std::shared_lock lock(g_hooksMutex);
+				listener = g_windowListener;
+			}
+			if (listener)
+				listener(shell);
+			return true;
+		}
+
 		// The build's second half on D3D11: the window made with its mips as initial data, the call the engine's loader makes.
 		void CreateOnD3D11(Texture& a_texture, const WindowRead& a_read)
 		{
@@ -469,6 +498,17 @@ namespace TextureStreaming
 			upload.install = [texture = std::weak_ptr<Texture>(a_texture), top = read.top, bytes = read.bytes](const std::shared_ptr<ORG::Window>& a_window) {
 				if (const auto locked = texture.lock(); locked && a_window)
 					Install(*locked, top, bytes, ORG::ViewOf(*a_window), a_window);
+			};
+			upload.shell.shows = [texture = std::weak_ptr<Texture>(a_texture)](const ORG::Window& a_window) {
+				const auto locked = texture.lock();
+				if (!locked)
+					return false;
+				std::scoped_lock state(locked->stateMutex);
+				return locked->shell && locked->graphWindow.get() == &a_window;
+			};
+			upload.shell.replace = [texture = std::weak_ptr<Texture>(a_texture)](const std::shared_ptr<ORG::Window>& a_from, const std::shared_ptr<ORG::Window>& a_to) {
+				const auto locked = texture.lock();
+				return locked && ReplaceGraphWindow(*locked, a_from, a_to);
 			};
 			// The graph gave up on it: the build again, as a new revision, which now goes to D3D11.
 			upload.retry = [id = a_texture->id, top = read.top] {

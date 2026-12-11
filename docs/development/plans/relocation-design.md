@@ -8,7 +8,8 @@ Version 5 records the user's decisions on version 4 (section 13), which is appro
 - The guest look-up cost is attributed, with no limit (8.2).
 - The review's findings are folded in (3.9), and the steer "every resource versioned" is assessed (section 14).
 
-Implementation is on `feat/buffer-relocation` (worktree `wt-b`, base 053caa4f1d), in the order of section 12.
+Implementation is on `feat/buffer-relocation` (worktree `wt-b`, base 053caa4f1d), in the order of section 12. Streamed
+texture windows move as re-versions, and the relocation batch is one submission: `window-relocation.md`.
 
 Version 4 introduced graph-scheduled copies. The user accepted the third pass up to its copy step. The change in this pass: relocating resources are in use by the
 render graph, and the graph manages their layouts, states, queue ownership and hazards. So their copies are scheduled
@@ -188,9 +189,9 @@ Kinds: (R) ORG command recordings, (D) GPU data CS writes, (C) CPU caches of nat
   - `entryFullBarrier` covers a queue shared with DXVK.
 - **The relocation batch today** (`Service::Commit`, `SubmitCopies`):
   - one external-client submission on the graphics slot, before the frame's first graph submission;
-  - old backings go to `CopySource` and new ones to `CopyDest`;
-  - a second, barrier-only submission takes each new backing to `Common`, so the next user starts from `Common` and waits
-    for the batch.
+  - each backing is declared in `Common` (the old one exclusive), and barriers inside the batch take each pair to
+    `CopySource` and `CopyDest` for the copies and back (`window-relocation.md`), so the next user starts from `Common` and
+    waits for the batch. Until then a second, barrier-only submission took each new backing to `Common`.
 
 ### 3.2 Entry points compared
 

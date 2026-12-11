@@ -19,6 +19,8 @@
 #include <OpenRenderGraph/DeviceMemory.h>
 #include <OpenRenderGraph/GraphHost.h>
 #include <Resources/ExternalTextureResource.h>
+#include <Resources/Relocation.h>
+#include <Resources/RelocationRecord.h>
 #include <Resources/TextureDescription.h>
 #include <rhi_helpers.h>
 
@@ -109,8 +111,9 @@ namespace TextureStreaming::ORG
 			std::atomic<bool> failed{ false };
 			std::atomic<std::uint64_t> serial{ 0 };
 			std::atomic<std::uint64_t> made{ 0 }, installFrames{ 0 }, retried{ 0 }, installMicros{ 0 }, installMaxMicros{ 0 };
-			// The windows' bindless indices, which a relocation of their texture changes.
-			RenderGraph::Relocation::IndexCache indices;
+			// Re-versions (Window::PrepareReversion, the relocation mover): prepared, shown in place of their window, refused for a
+			// window no texture shows, and the bytes shown.
+			std::atomic<std::uint64_t> movesPrepared{ 0 }, movesShown{ 0 }, movesUnshown{ 0 }, movedBytes{ 0 };
 		};
 
 		// Never destroyed, since a window let go during process exit still finds it.
@@ -121,15 +124,36 @@ namespace TextureStreaming::ORG
 		}
 	}
 
-	class Window
+	/**
+	* @brief One window: its memory, D3D11's wrap and view of it, and its graph texture with its bindless index. Immutable once shown.
+	* The relocation mover moves it by a re-version (org::relocation::IReversion): a new window in new memory, copied on the GPU in the
+	* frame boundary's relocation batch and then shown by the shell in place of this one, which goes once its imports let go of it, as a
+	* window the streamer replaced does.
+	*/
+	class Window final : public org::relocation::IReversion, public std::enable_shared_from_this<Window>
 	{
 	public:
 		std::shared_ptr<org::memory::AllocatedResource> image;
 		winrt::com_ptr<ID3D11Resource> d3d11;
 		winrt::com_ptr<ID3D11ShaderResourceView> view;
 		std::shared_ptr<org::ExternalTextureResource> texture;
-		// The texture's bindless index. State::indices keeps it current when the texture moves.
-		std::atomic<std::uint32_t> index{ 0 };
+		// The texture's bindless index. The texture never moves in place, so it holds for the window's life.
+		std::uint32_t index = 0;
+		// What a re-version makes again: the window's description, path and owner label, and the streamer's shell.
+		D3D11_TEXTURE2D_DESC desc{};
+		std::string path;
+		Shell shell;
+
+		/** @brief The mover's worker. See IReversion: a copy of this window in new memory, shown at the commit if the shell still shows this one. */
+		std::unique_ptr<org::relocation::Relocation> PrepareReversion(org::relocation::IgnoreReason& a_why) override;
+
+		/** @brief Render thread, once nothing writes it any more: shown, or copied into. The mover may move it from now on. */
+		void Seal()
+		{
+			texture->SetContentLifetime(rhi::ContentLifetime::Static);
+			if (auto* record = image->Record())
+				record->SetClass(org::relocation::Class::ReadOnly);
+		}
 
 		// Any thread. The render thread releases it in FrameTick.
 		~Window()
@@ -176,17 +200,50 @@ namespace TextureStreaming::ORG
 				Retry(*item);
 		}
 
+		/** @brief The window's memory from ORG's allocator, with an owner record so the mover sees it. Any thread. */
+		std::shared_ptr<org::memory::AllocatedResource> AllocateWindow(const D3D11_TEXTURE2D_DESC& a_desc, const std::string& a_path, bool a_compact)
+		{
+			const auto format = rhi::helpers::ToRHI(a_desc.Format);
+			if (format == rhi::Format::Unknown)
+				return nullptr;
+			rhi::ResourceDesc desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
+			desc.type = rhi::ResourceType::Texture2D;
+			desc.heapType = rhi::HeapType::DeviceLocal;
+			desc.resourceFlags = rhi::ResourceFlags::RF_None;
+			desc.debugName = a_path.c_str();
+			desc.texture.format = format;
+			desc.texture.width = a_desc.Width;
+			desc.texture.height = a_desc.Height;
+			desc.texture.depthOrLayers = 1;
+			desc.texture.mipLevels = static_cast<std::uint16_t>(a_desc.MipLevels);
+			desc.texture.sampleCount = 1;
+			rhi::ma::AllocationDesc allocation{};
+			allocation.heapType = rhi::HeapType::DeviceLocal;
+			// Like DXVK's windows, the spill pool first, system memory past the budget. A copy out of a draining block goes only where it stays.
+			allocation.flags = rhi::ma::AllocationFlagSpillable;
+			if (a_compact)
+				allocation.flags |= rhi::ma::AllocationFlagCompaction;
+			allocation.owner = Vram::Debug::GameTextureOwner(a_path);
+			std::shared_ptr<org::memory::AllocatedResource> image;
+			if (org::memory::CreateAllocatedResource(desc, allocation, image, true) != rhi::Result::Ok || !image)
+				return nullptr;
+			return image;
+		}
+
 		/**
 		* @brief DXVK writes the mips in its own stream ahead of later work, so no graph pass copies them and the graph never rebuilds.
-		* Any thread. The import is safe off the render thread, the same path engine textures take.
+		* Without mips (a re-version) the image is left for the relocation batch's copy: DXVK zeroes it in its stream ahead of the batch,
+		* and native mode leaves it Undefined for the copy to discard. Any thread. The import is safe off the render thread, the same path
+		* engine textures take.
 		*/
-		bool MakeWindow(Staged& a_item, const D3D11_TEXTURE2D_DESC& a_desc, std::shared_ptr<org::memory::AllocatedResource> a_image,
-			const std::vector<D3D11_SUBRESOURCE_DATA>& a_mips)
+		std::shared_ptr<Window> MakeWindow(const std::string& a_path, const D3D11_TEXTURE2D_DESC& a_desc, std::shared_ptr<org::memory::AllocatedResource> a_image,
+			const std::vector<D3D11_SUBRESOURCE_DATA>* a_mips, Shell a_shell)
 		{
 			auto& runtime = RenderGraphRuntime::Get();
 			auto* host = runtime.Host();
 			if (!host)
-				return false;
+				return nullptr;
 			const auto name = GraphName(S().serial.fetch_add(1, std::memory_order_relaxed));
 			DxvkOrgInteropTextureWrap wrap{};
 			wrap.dimension = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
@@ -199,14 +256,20 @@ namespace TextureStreaming::ORG
 			wrap.bindFlags = D3D11_BIND_SHADER_RESOURCE;
 			DxvkOrgInteropResourceInfo info{};
 			auto window = std::make_shared<Window>();
+			window->desc = a_desc;
+			window->path = a_path;
+			window->shell = std::move(a_shell);
 			// From here on DXVK's stream may touch the image, so it goes only through the window's release.
 			window->image = std::move(a_image);
-			window->d3d11 = runtime.WrapTexture(window->image->Resource(), wrap, info, a_item.path.c_str(), a_mips.data());
+			const bool native = RenderGraph::Engine::Native::Active();
+			// Native mode's wrap without data would zero the image and wait for it; the copy gives it its contents instead.
+			const auto flags = !a_mips && native ? RenderGraph::Engine::Native::WrapFlags::DeferInitialize : RenderGraph::Engine::Native::WrapFlags::None;
+			window->d3d11 = runtime.WrapTexture(window->image->Resource(), wrap, info, a_path.c_str(), a_mips ? a_mips->data() : nullptr, flags);
 			if (!window->d3d11)
-				return false;
+				return nullptr;
 			if (FAILED(globals::d3d::device->CreateShaderResourceView(window->d3d11.get(), nullptr, window->view.put())))
-				return false;
-			Util::SetResourceName(window->view.get(), "TextureStreaming::%s", a_item.path.c_str());
+				return nullptr;
+			Util::SetResourceName(window->view.get(), "TextureStreaming::%s", a_path.c_str());
 
 			const auto format = rhi::helpers::ToRHI(a_desc.Format);
 			org::TextureDescription desc{};
@@ -220,11 +283,20 @@ namespace TextureStreaming::ORG
 			// No graph pass names it, so the graph never moves it out of DXVK's resting layout.
 			window->texture = RenderGraph::ImportDxvkTexture(host->Device(), info.image, desc, name.c_str());
 			if (!window->texture)
-				return false;
+				return nullptr;
+			// A deferred native wrap left the image Undefined, so the copy into it discards rather than reads a layout it never had.
+			if (flags == RenderGraph::Engine::Native::WrapFlags::DeferInitialize)
+				window->texture->SeedInitialLayout(rhi::ResourceLayout::Undefined);
+			window->index = window->texture->HasSRV() ? window->texture->GetSRVInfo(0).slot.index : 0;
 			// An import of the window's texture returns this one.
 			RenderGraph::ImageRegistry::Register(reinterpret_cast<std::uint64_t>(info.image.image), { window->texture, nullptr,
 				std::make_shared<const org::TextureDescription>(desc), "ORGWindows", name, RenderGraph::ImageRegistry::Kind::Made });
-			S().indices.Track(window->texture, std::shared_ptr<RenderGraph::Relocation::IndexCache::Cell>(window, &window->index));
+			// The mover finds the window through its memory's record: the texture is the owner, and the window re-versions it.
+			if (auto* record = window->image->Record()) {
+				record->SetResourceID(window->texture->GetGlobalResourceID());
+				record->SetOwner(window->texture);
+				record->SetReversion(std::static_pointer_cast<org::relocation::IReversion>(window));
+			}
 			{
 				auto& state = S();
 				std::scoped_lock lock(state.mutex);
@@ -234,8 +306,7 @@ namespace TextureStreaming::ORG
 				}
 				state.live.push_back(window);
 			}
-			a_item.window = std::move(window);
-			return true;
+			return window;
 		}
 
 		void ServiceRetired()
@@ -256,6 +327,53 @@ namespace TextureStreaming::ORG
 		}
 	}
 
+	std::unique_ptr<org::relocation::Relocation> Window::PrepareReversion(org::relocation::IgnoreReason& a_why)
+	{
+		using org::relocation::IgnoreReason;
+		auto& state = S();
+		if (!Available()) {
+			a_why = IgnoreReason::Unsupported;
+			return nullptr;
+		}
+		// Only a window a shell shows can be shown again elsewhere. One the streamer replaced waits for its imports to let it go.
+		if (!shell.shows || !shell.replace || !shell.shows(*this)) {
+			state.movesUnshown.fetch_add(1, std::memory_order_relaxed);
+			a_why = IgnoreReason::Stale;
+			return nullptr;
+		}
+		auto memory = AllocateWindow(desc, path, true);
+		if (!memory) {
+			a_why = IgnoreReason::Failed;
+			return nullptr;
+		}
+		auto next = MakeWindow(path, desc, std::move(memory), nullptr, shell);
+		if (!next) {
+			a_why = IgnoreReason::Failed;
+			return nullptr;
+		}
+		auto relocation = std::make_unique<org::relocation::Relocation>();
+		relocation->resource = texture;
+		relocation->copyTarget = next->texture;
+		relocation->nextHeap = next->image->Heap();
+		relocation->sizeBytes = image->Size();
+		// Render thread, at the commit after the batch: the shell shows the copy if it still shows this window, and DCLF re-imports it
+		// as it does any new window. This window goes once its imports let go of it.
+		relocation->adopt = [from = weak_from_this(), to = next]() {
+			const auto self = from.lock();
+			if (!self || !self->shell.replace(self, to))
+				return false;
+			to->Seal();
+			if (auto* record = self->image->Record())
+				record->MarkMovedAway();
+			auto& moved = S();
+			moved.movesShown.fetch_add(1, std::memory_order_relaxed);
+			moved.movedBytes.fetch_add(self->image->Size(), std::memory_order_relaxed);
+			return true;
+		};
+		state.movesPrepared.fetch_add(1, std::memory_order_relaxed);
+		return relocation;
+	}
+
 	void FrameTick()
 	{
 		// Off the render thread, made windows wait for the main thread's next frame. In the graph modes the loading loop runs this too.
@@ -263,8 +381,6 @@ namespace TextureStreaming::ORG
 			return;
 		auto& state = S();
 		ServiceRetired();
-		// After the frame boundary's relocation commit, so shells that bind a window this frame read its new index.
-		state.indices.Refresh();
 		if (state.failed.load(std::memory_order_acquire))
 			return;
 		auto& runtime = RenderGraphRuntime::Get();
@@ -293,6 +409,9 @@ namespace TextureStreaming::ORG
 		for (const auto& item : staged) {
 			if (item->install)
 				item->install(item->window);
+			// The mips are in, ahead of any later work in the stream (native mode waited for them), so nothing writes it again.
+			if (item->window)
+				item->window->Seal();
 			item->completion->Finish();
 		}
 		state.made.fetch_add(staged.size(), std::memory_order_relaxed);
@@ -316,7 +435,7 @@ namespace TextureStreaming::ORG
 
 	std::uint32_t IndexOf(const Window& a_window)
 	{
-		return a_window.index.load(std::memory_order_acquire);
+		return a_window.index;
 	}
 
 	bool InDrainingBlock(const Window& a_window)
@@ -360,39 +479,15 @@ namespace TextureStreaming::ORG
 	{
 		if (!Available() || a_upload.mips.size() != a_upload.desc.MipLevels || a_upload.mips.empty())
 			return nullptr;
-		const auto format = rhi::helpers::ToRHI(a_upload.desc.Format);
-		if (format == rhi::Format::Unknown)
+		auto image = AllocateWindow(a_upload.desc, a_upload.path, a_upload.compact);
+		if (!image)
 			return nullptr;
 
-		std::shared_ptr<org::memory::AllocatedResource> image;
-		{
-			rhi::ResourceDesc desc{};
-			desc.contentLifetime = rhi::ContentLifetime::Persistent;
-			desc.type = rhi::ResourceType::Texture2D;
-			desc.heapType = rhi::HeapType::DeviceLocal;
-			desc.resourceFlags = rhi::ResourceFlags::RF_None;
-			desc.debugName = a_upload.path.c_str();
-			desc.texture.format = format;
-			desc.texture.width = a_upload.desc.Width;
-			desc.texture.height = a_upload.desc.Height;
-			desc.texture.depthOrLayers = 1;
-			desc.texture.mipLevels = static_cast<std::uint16_t>(a_upload.desc.MipLevels);
-			desc.texture.sampleCount = 1;
-			rhi::ma::AllocationDesc allocation{};
-			allocation.heapType = rhi::HeapType::DeviceLocal;
-			// Like DXVK's windows, the spill pool first, system memory past the budget. A copy out of a draining block goes only where it stays.
-			allocation.flags = rhi::ma::AllocationFlagSpillable;
-			if (a_upload.compact)
-				allocation.flags |= rhi::ma::AllocationFlagCompaction;
-			allocation.owner = Vram::Debug::GameTextureOwner(a_upload.path);
-			if (org::memory::CreateAllocatedResource(desc, allocation, image) != rhi::Result::Ok || !image)
-				return nullptr;
-		}
-
 		auto item = std::make_shared<Staged>();
-		item->path = std::move(a_upload.path);
-		// The image goes with item.
-		if (!MakeWindow(*item, a_upload.desc, std::move(image), a_upload.mips))
+		item->path = a_upload.path;
+		// The image goes with the window.
+		item->window = MakeWindow(a_upload.path, a_upload.desc, std::move(image), &a_upload.mips, std::move(a_upload.shell));
+		if (!item->window)
 			return nullptr;
 		item->install = std::move(a_upload.install);
 		item->retry = std::move(a_upload.retry);
@@ -413,6 +508,8 @@ namespace TextureStreaming::ORG
 	{
 		const auto& state = S();
 		return { state.made.load(std::memory_order_relaxed), state.installFrames.load(std::memory_order_relaxed), state.retried.load(std::memory_order_relaxed),
-			state.installMicros.load(std::memory_order_relaxed), state.installMaxMicros.load(std::memory_order_relaxed) };
+			state.installMicros.load(std::memory_order_relaxed), state.installMaxMicros.load(std::memory_order_relaxed),
+			state.movesPrepared.load(std::memory_order_relaxed), state.movesShown.load(std::memory_order_relaxed),
+			state.movesUnshown.load(std::memory_order_relaxed), state.movedBytes.load(std::memory_order_relaxed) };
 	}
 }

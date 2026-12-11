@@ -15,8 +15,10 @@
 * @brief Texture streaming's windows as ORG textures, with CS_ORG_TEXTURE_STREAMING=1.
 *
 * A window is an image from ORG's allocator, wrapped for D3D11 so the shell can name it, and imported so DCLF binds it by index.
-* Its mips are the wrap's initial data, which DXVK writes in its own stream. So frames never wait and the graph has no pass for them.
-* A worker builds and wraps the window, and the render thread installs it after the next Present.
+* Its mips are the wrap's initial data, which DXVK writes in its own stream (native mode uploads them in the wrap and waits). So
+* frames never wait and the graph has no pass for them. A worker builds and wraps the window, and the render thread installs it after
+* the next Present; from then on it is Static. The relocation mover moves a shown window by a re-version (Window::PrepareReversion):
+* a copy in new memory that the shell shows in its place at the frame boundary's commit.
 * On any failure the backend turns off and every window is rebuilt through D3D11, which stays the default.
 */
 namespace TextureStreaming::ORG
@@ -29,6 +31,15 @@ namespace TextureStreaming::ORG
 
 	/** @brief Held by the texture that shows it and by each DCLF import of it. */
 	class Window;
+
+	/** @brief The streamer's side of a window: the shell that shows it, which a moved window's copy takes over. */
+	struct Shell
+	{
+		/** @brief Any thread. Whether the shell shows a_window now. */
+		std::function<bool(const Window& a_window)> shows;
+		/** @brief Render thread. Shows a_to in place of a_from if the shell still shows a_from, as an install does. */
+		std::function<bool(const std::shared_ptr<Window>& a_from, const std::shared_ptr<Window>& a_to)> replace;
+	};
 
 	/** @brief The shell redirects the engine's binds here. Lives as long as a_window. */
 	ID3D11ShaderResourceView* ViewOf(const Window& a_window);
@@ -62,6 +73,8 @@ namespace TextureStreaming::ORG
 		std::function<void()> retry;
 		/** @brief A copy of a window in a draining block: it goes only where it stays, and Queue returns null rather than place it anywhere else. */
 		bool compact = false;
+		/** @brief The shell that will show the window, so the mover can show a copy in its place. */
+		Shell shell;
 	};
 
 	/**
@@ -78,6 +91,10 @@ namespace TextureStreaming::ORG
 		std::uint64_t retried = 0;
 		std::uint64_t installMicroseconds = 0;     // FrameTick's time on the frames that installed windows
 		std::uint64_t installMaxMicroseconds = 0;  // the longest of them
+		std::uint64_t movesPrepared = 0;           // re-versions the mover prepared
+		std::uint64_t movesShown = 0;              // of them, shown in place of their window
+		std::uint64_t movesUnshown = 0;            // windows the mover chose that no shell shows
+		std::uint64_t movedBytes = 0;              // the memory of the windows moved
 	};
 	Counters GetCounters();
 }
