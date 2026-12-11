@@ -1,0 +1,115 @@
+# FlickerScope's recall on the cell flicker flight (plans/flickerscope.md): flickerscope-cellfly.toml's flight (seed 1, six legs,
+# 2500 units a second at 1500 units over the ground) with the instance's injector on (one artifact every 60 frames, every kind)
+# and no flicker watch, so cstest.flickerscope scores recall, IoU and false events while the camera moves fast over new cells.
+# Compose it with a mode: native-vulkan+flickerscope-cellfly-inject.
+extends = ["base"]
+
+[run]
+timeout_s = 1200
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:fade-track"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "fly"
+arg = "1:2500:1500:random:1:6"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "flicker-scope"
+arg = "fly:inject=1:period=60:record"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 900
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "flicker-scope-stop"
+arg = "fly"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:fade-track"
+arg = "report"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

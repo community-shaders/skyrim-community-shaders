@@ -1,0 +1,92 @@
+# FlickerScope's GPU cost (plans/flickerscope.md): the still scene of flickerscope-static with the profiler on, no injector, and
+# the profiler's passes dumped after 20 s and 40 s of one instance at the default settings. The passes are cs.flickerscope.0.*.
+# Compose it with a mode: native-vulkan+flickerscope-cost.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "profiler"
+arg = "on"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "flicker-scope"
+arg = "scene"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "profiler"
+arg = "dump"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "profiler"
+arg = "dump"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "flicker-scope-stop"
+arg = "scene"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

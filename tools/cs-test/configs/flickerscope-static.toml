@@ -1,0 +1,73 @@
+# FlickerScope on a still scene (plans/flickerscope.md): the autoloaded save's view outside Honningbrew Meadery, AI and time stopped,
+# clear weather, with the debug injector writing an artifact into the instance's analysis copy every 120 frames or so. The grass and
+# trees still move in the wind. The harness scores the injector's recall and the events that match no artifact (false events).
+# Compose it with a mode: native-vulkan+flickerscope-static.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "flicker-scope"
+arg = "scene:inject=1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "flicker-scope-stop"
+arg = "scene"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

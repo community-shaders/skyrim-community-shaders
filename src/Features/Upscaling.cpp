@@ -41,6 +41,7 @@
 #include <nlohmann/json.hpp>
 
 #include "Features/PostProcessing.h"
+#include "FlickerScope/FlickerScope.h"
 
 #define I18N_KEY_PREFIX "feature.upscaling."
 
@@ -1506,6 +1507,9 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 
 	// kFRAMEBUFFER holds the finished scene, before the UI: the render graph's screenshot copy takes it here.
 	globals::features::screenshotFeature.SnapshotCleanSceneOnGraph();
+#if !defined(CS_RELEASE_PROFILE)
+	FlickerScope::OnSceneReady();
+#endif
 
 	if (windowUsable && upscaling.IsFrameGenerationActive()) {
 		const auto fgMethod = upscaling.GetFrameGenMethod();

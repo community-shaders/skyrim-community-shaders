@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 from .flicker import check_expect
+from .flickerscope import check_expect as check_scope_expect
 from .sched import check_limits
 from .paths import CONFIG_DIR
 from .schema import ConfigError
@@ -43,9 +44,10 @@ FIXED = {
              "data_files": list, "god_mode": bool},
     "timeouts": {"launch": int, "compile": int, "load": int, "step_wait": int},
     # expect.shot_refs: the shots compared with their kept references after a passed run (shotref.py); expect.flicker: the
-    # bursts' limits (flicker.py); expect.sched: the census's limits (sched.py). All the harness's, not the game's.
+    # bursts' limits (flicker.py); expect.sched: the census's limits (sched.py); expect.flicker_scope: the flicker-scope instances'
+    # limits (flickerscope.py). All the harness's, not the game's.
     "expect": {"reach": str, "shots": list, "no_log": list, "live_frames": int, "graph_frames": dict, "shot_refs": list, "flicker": dict,
-               "sched": dict},
+               "sched": dict, "flicker_scope": dict},
     # fg.presentmon: the game's presents per second from the PresentMon service, next to the [FGTEST] lines (presentmon.py).
     "fg": {"presentmon": bool},
     # profile: CPU profiles of a window after the step "mark <profile.mark>", profile.seconds long, reduced to the render thread
@@ -62,6 +64,8 @@ AWAITS = ("adopted",)
 CALL_ARG = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(=.*)?", re.DOTALL)
 # A burst step's arg: <name>:<count>[:grid].
 BURST_ARG = re.compile(r"[A-Za-z0-9_-]+:[0-9]+(:grid)?(@[A-Za-z0-9_]+)?")
+# A flicker-scope step's arg: <name>[:key[=value]]... (src/FlickerScope/Commands.cpp checks the keys).
+SCOPE_ARG = re.compile(r"[A-Za-z0-9_-]+(:[a-z]+(=[A-Za-z0-9_.]+)?)*")
 # A flicker-watch step's arg: <name>[:<threshold>].
 WATCH_ARG = re.compile(r"[A-Za-z0-9_-]+(?::(?P<threshold>[0-9]+(?:\.[0-9]+)?))?(?::record)?")
 GRAPH_FRAMES_FIELDS = ("min",)
@@ -177,7 +181,7 @@ def check_fixed(merged):
     if reach and reach not in MILESTONES:
         raise ConfigError(f"expect.reach takes a milestone ({', '.join(MILESTONES)}), not {reach!r}")
     check_graph_frames(merged.get("expect", {}).get("graph_frames", {}))
-    flicker_error = check_expect(merged.get("expect", {}).get("flicker", {}))
+    flicker_error = check_expect(merged.get("expect", {}).get("flicker", {})) or check_scope_expect(merged.get("expect", {}).get("flicker_scope", {}))
     if flicker_error:
         raise ConfigError(flicker_error)
     sched = merged.get("expect", {}).get("sched", {})
@@ -275,6 +279,8 @@ def check_steps(steps):
         watch = WATCH_ARG.fullmatch(step.get("arg", "")) if step["do"] == "flicker-watch" else None
         if step["do"] == "flicker-watch" and not (watch and 1 <= float(watch["threshold"] or 20) <= 255):
             raise ConfigError(f"step {i + 1}: flicker-watch takes <name>[:<threshold>][:record] with a threshold of 1-255, not {step.get('arg', '')!r}")
+        if step["do"] == "flicker-scope" and not SCOPE_ARG.fullmatch(step.get("arg", "")):
+            raise ConfigError(f"step {i + 1}: flicker-scope takes <name>[:key[=value]]..., not {step.get('arg', '')!r}")
         normal = {"at": at, "frames": step.get("frames", 0), "do": step["do"], "arg": step.get("arg", "")}
         for optional in ("wait", "wait_s", "await"):
             if optional in step:
@@ -429,6 +435,7 @@ def flatten(merged, schema, name):
         "label": run.get("label", ""),
         "shot_refs": list(expect.get("shot_refs", [])),
         "flicker": dict(expect.get("flicker", {})),
+        "flicker_scope": dict(expect.get("flicker_scope", {})),
         "sched": dict(expect.get("sched", {})),
         "origin": dict(sorted(origin.items())),
     }

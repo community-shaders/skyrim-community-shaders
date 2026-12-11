@@ -17,6 +17,7 @@
 #	include "Features/HDRDisplay.h"
 #	include "Features/PostProcessing.h"
 #	include "Features/ScreenshotFeature.h"
+#	include "FlickerScope/FlickerScope.h"
 #	include "Features/Upscaling.h"
 #	include "Globals.h"
 #	include "Input/InputThread.h"
@@ -1496,6 +1497,7 @@ namespace Testing
 			});
 			RegisterCommand("burst", Burst);
 			RegisterCommand("flicker-watch", FlickerWatch);
+			FlickerScope::RegisterCommands();
 			RegisterCommand("loadscreen", ForceLoadScreen);
 			RegisterCommand("loadscreens", LoadScreenCycle::Start);
 			RegisterCommand("window", Window);
