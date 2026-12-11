@@ -4182,3 +4182,15 @@ pushes until the user is back.
      toggle remakes 526 programs, `quick` passes in the three graph modes. The four DCLF pipeline builders (main, shadow,
      forward/refraction, family) stay: their consumers differ; one stage-set type and a shared find/park/build/admit
      cycle is recommended, not done. Left: the stage cache keeps every compiled stage for the process (255 MB Vulkan).
+
+520. **Native D3D12 keeps inline late lists as Vulkan does** (lead d12kept, `fix/d12-kept-resubmit`,
+     [d3d12-kept-lists.md](d3d12-kept-lists.md); ORG 13dbace). By the user's decision, decision 413's workaround
+     (`keepsList` false on D3D12) and its temporary switches are removed: D3D12 keys and resubmits inline replayable late
+     batches like Vulkan. The hang was never explained and did not appear in 20 stress runs (clouds-layers, attach-loop,
+     switchin-stress, vram-loads; 65k-131k checked resubmissions a run with `org.list_lifetime`); the kept-list check and
+     stall markers stay as the tripwire, and the 413 entry is a watch item. Kept in per-frame shards the lists pinned 1,763
+     dead recordings, so a list kept for its key is a `Kept` list in its epoch's own group (`KeptListKind::InlineLists`).
+     `flight-mem-quick` native D3D12 held-15: dead recordings about 700 to 415, non-local 1.93 to 1.86 GB, working set
+     8.2 to 8.0 GB (Vulkan 8.9), allocators 300 to 375-400, submit time 2.3-4.5 to 2.2-2.9 ms. Most of D3D12's non-local
+     above Vulkan is live command memory D3D12 counts as non-local, not dead recordings. cs-test memory readings report
+     working set and peak working set beside private bytes (`CS-AB-memory.csv`, `vram-json`'s `process`, `compare.py`).
