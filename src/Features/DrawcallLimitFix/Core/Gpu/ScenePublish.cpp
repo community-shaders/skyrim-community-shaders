@@ -238,6 +238,26 @@ namespace DCLF::ScenePublish
 				return true;
 			}
 
+			/**
+			* @brief a_key's record leaves the world: no longer the world's, and dropped when no kept set watched it. True, with its values in
+			* a_out, when it was the world's and written. Under one lock: an in-world detach leaves thousands of records at once.
+			*/
+			bool Leave(const void* a_key, V& a_out)
+			{
+				auto& shard = ShardOf(a_key);
+				const std::scoped_lock lock(shard.lock);
+				const auto it = shard.map.find(a_key);
+				if (it == shard.map.end())
+					return false;
+				const bool was = it->second.world && it->second.seq;
+				if (was)
+					a_out = it->second.values;
+				it->second.world = false;
+				if (!it->second.kept)
+					shard.map.erase(it);
+				return was;
+			}
+
 			/** @brief Whether a_key's record is the world's (seeded at an in-world attach, not detached since). */
 			bool IsWorld(const void* a_key)
 			{
@@ -540,6 +560,58 @@ namespace DCLF::ScenePublish
 			for (const auto& [node, index] : a_structure.fadeNodes)
 				if (node != a_structure.ordered)
 					g_sorted[node].push_back(a_geometry);
+		}
+
+		/** @brief The sort nodes a structure is linked under in g_sorted: its ordered node and its fade nodes, sorted and unique. */
+		void SortNodesOf(const Structure& a_structure, std::vector<const void*>& a_out)
+		{
+			a_out.clear();
+			if (a_structure.ordered)
+				a_out.push_back(a_structure.ordered);
+			for (const auto& [node, index] : a_structure.fadeNodes)
+				a_out.push_back(node);
+			std::ranges::sort(a_out);
+			a_out.erase(std::ranges::unique(a_out).begin(), a_out.end());
+		}
+
+		/** @brief Calls a_gone for each value of sorted a_old missing from sorted a_new, and a_came for each of a_new missing from a_old. */
+		template <class Gone, class Came>
+		void ForDifference(const std::vector<const void*>& a_old, const std::vector<const void*>& a_new, Gone&& a_gone, Came&& a_came)
+		{
+			auto o = a_old.begin();
+			auto n = a_new.begin();
+			while (o != a_old.end() || n != a_new.end()) {
+				if (n == a_new.end() || (o != a_old.end() && *o < *n))
+					a_gone(*o++);
+				else if (o == a_old.end() || *n < *o)
+					a_came(*n++);
+				else
+					++o, ++n;
+			}
+		}
+
+		/**
+		* @brief Moves a_geometry's index links from a_old to a_new, with the same result as UnlinkStructure(a_old) then
+		* LinkStructure(a_new). Only the nodes and keys that differ change: an edit's walk mostly keeps the chain below the edited node
+		* (a detach's new chain is a prefix of the old), and a cell's detach walks thousands of geometries.
+		*/
+		void RelinkStructure(const void* a_geometry, const Structure& a_old, const Structure& a_new)
+		{
+			thread_local std::vector<const void*> t_old, t_new;
+			StructureKeys(a_geometry, a_old, t_old);
+			StructureKeys(a_geometry, a_new, t_new);
+			ForDifference(
+				t_old, t_new, [&](const void* a_key) { Unlink(g_placementKeys, a_key, a_geometry); }, [&](const void* a_key) { g_placementKeys[a_key].insert(a_geometry); });
+			t_old.assign(a_old.chain.begin(), a_old.chain.end());
+			t_new.assign(a_new.chain.begin(), a_new.chain.end());
+			std::ranges::sort(t_old);
+			std::ranges::sort(t_new);
+			ForDifference(
+				t_old, t_new, [&](const void* a_node) { Unlink(g_under, a_node, a_geometry); }, [&](const void* a_node) { g_under[a_node].insert(a_geometry); });
+			SortNodesOf(a_old, t_old);
+			SortNodesOf(a_new, t_new);
+			ForDifference(
+				t_old, t_new, [&](const void* a_node) { Unlink(g_sorted, a_node, a_geometry); }, [&](const void* a_node) { g_sorted[a_node].push_back(a_geometry); });
 		}
 
 		// ---- The bound keys: the watched nodes each writer's publish key moves ----
@@ -970,13 +1042,14 @@ namespace DCLF::ScenePublish
 				const std::unique_lock lock(g_structureLock);
 				for (auto& walked : a_walked) {
 					auto [it, added] = g_structures.try_emplace(walked.geometry);
-					if (!added) {
-						UnlinkStructure(walked.geometry, it->second);
+					if (added)
+						LinkStructure(walked.geometry, walked.structure);
+					else {
+						RelinkStructure(walked.geometry, it->second, walked.structure);
 						walked.structure.kept = it->second.kept;
 						walked.structure.world |= it->second.world;
 					}
 					it->second = std::move(walked.structure);
-					LinkStructure(walked.geometry, it->second);
 					g_structureDirty.push_back(walked.geometry);
 				}
 				for (const auto& [node, ordinals] : a_ordinals)
@@ -3146,15 +3219,13 @@ namespace DCLF::ScenePublish
 			for (const void* geometry : geometries) {
 				GeometryValues values;
 				// A shared property or alpha goes only when no in-world geometry uses it any more.
-				if (Geometries().IsWorld(geometry) && Geometries().Get(geometry, values)) {
+				if (Geometries().Leave(geometry, values)) {
 					for (const void* key : { values.property, values.layer })
 						if (Properties().RemoveUser(key))
 							Properties().DropUnkept(key);
 					if (Alphas().RemoveUser(values.alpha))
 						Alphas().DropUnkept(values.alpha);
 				}
-				Geometries().SetWorld(geometry, false);
-				Geometries().DropUnkept(geometry);
 			}
 			std::vector<RE::NiPointer<RE::NiRefObject>> released;
 			{
