@@ -1,0 +1,111 @@
+# The diagnostic capture taken with menus open, for its ui/ folder (the UI trace: every menu draw, what its textures resolved
+# to, the glyph caches' dumps). A capture in the inventory (full of items), then one in the journal, each with a shot, then exit.
+# The zips are written to the log folder (DCLF-Capture-*.zip). Compose it: native-vulkan+menu-capture, native-d3d12+menu-capture.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+# Items of several kinds, so the inventory lists many entries with their icons and names.
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.additem 000F8318 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.additem 0001397E 5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.additem 0003EADE 10"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.additem 00064B31 3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.additem 0001D4EC 2"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "inventory"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+# The capture primes its GPU timings, records 3 s and packages: about 20 s. Menus can run at several hundred frames a
+# second, so the wait is in seconds.
+[[steps]]
+at = "previous"
+wait = "elapsed"
+wait_s = 25
+do = "shot"
+arg = "inventory-after"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "journal"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+wait = "elapsed"
+wait_s = 25
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["inventory", "inventory-after", "journal"]

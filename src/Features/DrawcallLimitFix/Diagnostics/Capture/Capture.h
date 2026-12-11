@@ -20,6 +20,9 @@
 // and the room placements of the player's cell (Features/Portals/Diagnostics/PortalCapture.h). portals/ holds the window's portal
 // history, a row per frame: the walks, the drawn views against them, the roots each frame's programs culled in the drawn view, the
 // graph and its timeline, and every shadow light candidate with its rooms (Features/Portals/Diagnostics/PortalHistory.h).
+// In native it also holds a ui folder: the UI trace of the window's first presents, every menu and HUD draw with the textures
+// it read and what they resolved to, the CS UI texture census and dumps of those textures (RenderGraph/Engine/Scaleform/UiTrace.h;
+// ui/README.txt says how to read it).
 // The render thread drives it from Present. The scene lane writes its sections at a pass's end. A worker writes and zips the rest.
 
 #include <cstdint>

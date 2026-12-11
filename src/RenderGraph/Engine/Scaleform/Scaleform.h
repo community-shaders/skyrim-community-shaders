@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 namespace Snapshot
 {
 	struct FrameSnapshot;
@@ -61,4 +63,7 @@ namespace RenderGraph::Engine::Scaleform
 	 * record-only DrawInterface it would draw out of order with the displays: counted and logged once. Any thread.
 	 */
 	void NoteOtherUiWork(const char* a_what);
+
+	/** @brief The UI census since start as text lines (displays, left-out reasons, streams, uploads), for the capture's UI trace. Any thread. */
+	std::string DescribeCensus();
 }

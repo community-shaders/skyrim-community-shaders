@@ -291,6 +291,16 @@ namespace RenderGraph::Engine::Native
 		a_out.dimension = static_cast<std::uint32_t>(record->dimension);
 		a_out.initialData = record->initialData;
 		a_out.written = record->written.load(std::memory_order_relaxed);
+		a_out.ownership = static_cast<std::uint8_t>(record->ownership);
+		a_out.promoted = record->promoted.load(std::memory_order_relaxed);
+		a_out.graphOwned = record->graphOwned != nullptr;
+		if (record->kind == NativeResource::Kind::Image) {
+			a_out.storedFormat = static_cast<std::uint32_t>(record->image.format);
+			a_out.viewFormat = static_cast<std::uint32_t>(record->image.viewFormat);
+			const auto& c = record->image.components;
+			a_out.components = static_cast<std::uint32_t>(c.r) | static_cast<std::uint32_t>(c.g) << 8 | static_cast<std::uint32_t>(c.b) << 16 |
+			                   static_cast<std::uint32_t>(c.a) << 24;
+		}
 		return true;
 	}
 

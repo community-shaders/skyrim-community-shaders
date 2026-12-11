@@ -1,5 +1,7 @@
 #include "RenderGraph/Engine/Scaleform/UiResources.h"
 
+#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/Retire.h"
 #include "Utils/D3D.h"
@@ -12,6 +14,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <unordered_set>
 #include <vector>
 
 namespace RenderGraph::Engine::Scaleform::UiResources
@@ -95,6 +98,23 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			return s_stats;
 		}
 
+		/** @brief The live CS textures, for the census. A texture is in it from CreateTexture to its destructor. */
+		struct Registry
+		{
+			std::mutex mutex;
+			std::unordered_set<const Texture*> textures;
+			std::uint64_t serial = 0;
+		};
+
+		Registry& Live()
+		{
+			static Registry s_registry;
+			return s_registry;
+		}
+
+		// The highest stream sequence ApplyUploads ran for.
+		std::atomic<std::uint64_t> g_appliedSequence{ 0 };
+
 		/** @brief PushTempRenderTarget's pools: the targets and the depth-stencil textures, each holding one reference. Render owner. */
 		struct Pools
 		{
@@ -170,17 +190,23 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		bool Make(Texture& a_texture, const D3D11_SUBRESOURCE_DATA* a_data, bool a_view)
 		{
 			auto* device = Device();
-			if (!device)
+			if (!device) {
+				a_texture.failed = static_cast<std::uint8_t>(TextureFailure::NoDevice);
 				return false;
+			}
 			ID3D11Texture2D* made = nullptr;
-			if (FAILED(device->CreateTexture2D(&a_texture.desc, a_data, &made)) || !made)
+			if (FAILED(device->CreateTexture2D(&a_texture.desc, a_data, &made)) || !made) {
+				a_texture.failed = static_cast<std::uint8_t>(TextureFailure::CreateTexture);
 				return false;
+			}
 			Util::SetResourceName(made, "Scaleform::Texture %ux%u format %u", a_texture.desc.Width, a_texture.desc.Height, static_cast<unsigned>(a_texture.desc.Format));
 			a_texture.texture = made;
 			if (a_view && FAILED(device->CreateShaderResourceView(made, nullptr, &a_texture.view))) {
 				ReleaseData(a_texture);
+				a_texture.failed = static_cast<std::uint8_t>(TextureFailure::CreateView);
 				return false;
 			}
+			a_texture.failed = static_cast<std::uint8_t>(TextureFailure::None);
 			return true;
 		}
 
@@ -256,6 +282,11 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 
 		void* TextureDestroy(Texture* a_self, std::uint32_t a_flags)
 		{
+			{
+				auto& live = Live();
+				std::scoped_lock lock(live.mutex);
+				live.textures.erase(a_self);
+			}
 			ReleaseData(*a_self);
 			FreeHandlers(a_self->multipleHandlers, a_self->handlers);
 			delete[] a_self->mapped;
@@ -268,10 +299,14 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		/** @brief InitTexture (slot 1, SE 0x140f602c0): the image's levels, converted as the D3D1x renderer converts them. */
 		bool TextureInit(Texture* a_self, const RE::GImageBase* a_image, std::uint32_t)
 		{
-			if (!a_self->renderer || !Device())
+			a_self->made = static_cast<std::uint8_t>(TextureMade::Image);
+			if (!a_self->renderer || !Device()) {
+				a_self->failed = static_cast<std::uint8_t>(TextureFailure::NoDevice);
 				return false;
+			}
 			ReleaseData(*a_self);
 			if (!a_image || !a_image->data) {
+				a_self->failed = static_cast<std::uint8_t>(TextureFailure::NoImage);
 				DataChanged(*a_self);
 				return false;
 			}
@@ -296,6 +331,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 				dxgi = DXGI_FORMAT_BC3_UNORM;
 				break;
 			default:
+				a_self->failed = static_cast<std::uint8_t>(TextureFailure::Format);
 				return false;
 			}
 			std::vector<std::vector<std::uint8_t>> owned;
@@ -319,8 +355,10 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 				for (std::uint32_t level = 0; level < levels; ++level) {
 					std::uint32_t width = 0, height = 0, pitch = 0;
 					const auto* bytes = LevelData(image, level, width, height, pitch);
-					if (!bytes)
+					if (!bytes) {
+						a_self->failed = static_cast<std::uint8_t>(TextureFailure::Levels);
 						return false;
+					}
 					data.push_back({ bytes, pitch, 0 });
 				}
 			} else if (format == kImageA8) {
@@ -363,8 +401,11 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		/** @brief InitDynamicTexture (slot 2, SE 0x140f5f4f0): a texture filled with 0x40, mappable or a render target by usage. */
 		bool TextureInitDynamic(Texture* a_self, std::int32_t a_width, std::int32_t a_height, std::uint32_t a_format, std::int32_t a_mipmaps, std::uint32_t a_usage)
 		{
-			if (!a_self->renderer || !Device())
+			a_self->made = static_cast<std::uint8_t>(TextureMade::Dynamic);
+			if (!a_self->renderer || !Device()) {
+				a_self->failed = static_cast<std::uint8_t>(TextureFailure::NoDevice);
 				return false;
+			}
 			ReleaseData(*a_self);
 			auto& desc = a_self->desc;
 			desc = {};
@@ -374,8 +415,10 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 				desc.Format = DXGI_FORMAT_A8_UNORM;
 			else if (a_format == kImageDepthStencil)
 				desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-			else
+			else {
+				a_self->failed = static_cast<std::uint8_t>(TextureFailure::Format);
 				return false;
+			}
 			const bool depth = a_format == kImageDepthStencil;
 			desc.Width = static_cast<UINT>(a_width);
 			desc.Height = static_cast<UINT>(a_height);
@@ -429,6 +472,8 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 				for (std::uint32_t row = 0; row < height; ++row)
 					std::memcpy(upload.bytes.data() + std::size_t(row) * upload.rowPitch, from + std::size_t(row) * a_image->pitch, upload.rowPitch);
 				UiResources::Queue(std::move(upload));
+				a_self->updates.fetch_add(1, std::memory_order_relaxed);
+				a_self->lastUploadSequence.store(sequence, std::memory_order_relaxed);
 			}
 		}
 
@@ -483,6 +528,8 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 				upload.rowPitch = width * bpp;
 				upload.bytes.assign(reinterpret_cast<const std::byte*>(a_self->mapped + offset), reinterpret_cast<const std::byte*>(a_self->mapped + offset + width * height * bpp));
 				UiResources::Queue(std::move(upload));
+				a_self->unmaps.fetch_add(1, std::memory_order_relaxed);
+				a_self->lastUploadSequence.store(sequence, std::memory_order_relaxed);
 			}
 			return true;
 		}
@@ -490,15 +537,20 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		/** @brief InitTexture from an engine texture (slot 12, SE 0x140f601d0): keeps it with a reference and makes a view. */
 		bool TextureInitExternal(Texture* a_self, ID3D11Texture2D* a_texture)
 		{
-			if (!a_self->renderer || !Device())
+			a_self->made = static_cast<std::uint8_t>(TextureMade::External);
+			if (!a_self->renderer || !Device()) {
+				a_self->failed = static_cast<std::uint8_t>(TextureFailure::NoDevice);
 				return false;
+			}
 			ReleaseData(*a_self);
+			a_self->failed = static_cast<std::uint8_t>(TextureFailure::None);
 			if (a_texture) {
 				a_texture->AddRef();
 				a_self->texture = a_texture;
 				a_texture->GetDesc(&a_self->desc);
 				if (FAILED(Device()->CreateShaderResourceView(a_texture, nullptr, &a_self->view))) {
 					ReleaseData(*a_self);
+					a_self->failed = static_cast<std::uint8_t>(TextureFailure::CreateView);
 					return false;
 				}
 			}
@@ -597,6 +649,12 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		texture->renderer = a_renderer;
 		Counts().textures.fetch_add(1, std::memory_order_relaxed);
 		Counts().live.fetch_add(1, std::memory_order_relaxed);
+		{
+			auto& live = Live();
+			std::scoped_lock lock(live.mutex);
+			texture->serial = ++live.serial;
+			live.textures.insert(texture);
+		}
 		return reinterpret_cast<RE::GTexture*>(texture);
 	}
 
@@ -787,7 +845,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		g_uploadSequence.store(a_sequence + 1, std::memory_order_release);
 	}
 
-	void ApplyUploads(std::uint64_t a_sequence)
+	std::size_t ApplyUploads(std::uint64_t a_sequence)
 	{
 		auto& uploads = Queue();
 		std::deque<Upload> ready;
@@ -799,7 +857,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			}
 		}
 		if (ready.empty())
-			return;
+			return 0;
 		auto* context = Context();
 		if (!context)
 			RenderGraph::Fatal("Scaleform", "a UI texture upload before the video mode was set");
@@ -810,8 +868,115 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			textures->push_back(std::move(upload.texture));
 		}
 		Counts().applied.fetch_add(ready.size(), std::memory_order_relaxed);
+		std::uint64_t applied = g_appliedSequence.load(std::memory_order_relaxed);
+		while (applied < a_sequence && !g_appliedSequence.compare_exchange_weak(applied, a_sequence, std::memory_order_relaxed)) {}
 		// The uploads' texture references go to the retire queue: the frame's copies may still read them.
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Render, std::move(textures));
+		return ready.size();
+	}
+
+	const char* FailureName(std::uint8_t a_failure)
+	{
+		switch (static_cast<TextureFailure>(a_failure)) {
+		case TextureFailure::None:
+			return "";
+		case TextureFailure::NoDevice:
+			return "no device (before the video mode)";
+		case TextureFailure::NoImage:
+			return "no image data";
+		case TextureFailure::Format:
+			return "a format the D3D1x renderer does not take";
+		case TextureFailure::Levels:
+			return "an image level past its data";
+		case TextureFailure::CreateTexture:
+			return "CreateTexture2D failed";
+		case TextureFailure::CreateView:
+			return "CreateShaderResourceView failed";
+		}
+		return "unknown";
+	}
+
+	bool ReadTextureState(const void* a_texture, TextureState& a_out)
+	{
+		auto& live = Live();
+		std::scoped_lock lock(live.mutex);
+		const auto* texture = static_cast<const Texture*>(a_texture);
+		if (!live.textures.contains(texture))
+			return false;
+		a_out.serial = texture->serial;
+		a_out.made = texture->made;
+		a_out.failed = texture->failed;
+		a_out.updates = texture->updates.load(std::memory_order_relaxed);
+		a_out.unmaps = texture->unmaps.load(std::memory_order_relaxed);
+		a_out.lastUploadSequence = texture->lastUploadSequence.load(std::memory_order_relaxed);
+		return true;
+	}
+
+	std::size_t PendingUploads(ID3D11Texture2D* a_texture)
+	{
+		auto& uploads = Queue();
+		std::scoped_lock lock(uploads.mutex);
+		return static_cast<std::size_t>(std::ranges::count_if(uploads.queue, [&](const Upload& a_upload) { return a_upload.texture.get() == a_texture; }));
+	}
+
+	std::uint64_t AppliedSequence()
+	{
+		return g_appliedSequence.load(std::memory_order_relaxed);
+	}
+
+	std::uint64_t UploadSequence()
+	{
+		return g_uploadSequence.load(std::memory_order_relaxed);
+	}
+
+	std::string CensusCsv()
+	{
+		// What the census reads of each texture under the registry's lock, so none is destroyed while it is read.
+		struct Row
+		{
+			std::uint64_t serial;
+			const Texture* object;
+			std::int32_t refs;
+			std::uint8_t made, failed;
+			D3D11_TEXTURE2D_DESC desc;
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			bool view;
+			bool mapped;
+			std::uint32_t updates, unmaps;
+			std::uint64_t lastUpload;
+		};
+		std::vector<Row> rows;
+		{
+			auto& live = Live();
+			std::scoped_lock lock(live.mutex);
+			rows.reserve(live.textures.size());
+			for (const auto* texture : live.textures) {
+				Row row{ texture->serial, texture, Ref(texture), texture->made, texture->failed, texture->desc, nullptr, texture->view != nullptr, texture->mapped != nullptr,
+					texture->updates.load(std::memory_order_relaxed), texture->unmaps.load(std::memory_order_relaxed),
+					texture->lastUploadSequence.load(std::memory_order_relaxed) };
+				row.texture.copy_from(texture->texture);
+				rows.push_back(std::move(row));
+			}
+		}
+		std::ranges::sort(rows, {}, &Row::serial);
+		std::string out =
+			"serial,object,refs,made,failed,width,height,mips,format,usage,bind,cpu,has_texture,has_view,mapped,updates,unmaps,last_upload_stream,pending_uploads,"
+			"tripwire_wraps,native,native_serial,native_initial_data,native_written,native_ownership,native_promoted,native_graph_owned,native_stored_format,"
+			"native_view_format,native_swizzle\n";
+		static constexpr const char* kMade[] = { "none", "image", "dynamic", "external" };
+		for (const auto& row : rows) {
+			RenderGraph::Engine::Native::ResourceFacts facts{};
+			const bool native = row.texture && RenderGraph::Engine::Native::DescribeFacts(row.texture.get(), facts);
+			// A native handle wraps nothing; a handle that wraps an object hands out another device's texture.
+			const bool wraps = row.texture && RenderGraph::Engine::Tripwire::WrappedOf(row.texture.get());
+			out += fmt::format("{},{:#x},{},{},\"{}\",{},{},{},{},{},{:#x},{:#x},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:#010x}\n", row.serial,
+				reinterpret_cast<std::uintptr_t>(row.object), row.refs, row.made < 4 ? kMade[row.made] : "?", FailureName(row.failed), row.desc.Width, row.desc.Height,
+				row.desc.MipLevels, static_cast<int>(row.desc.Format), static_cast<int>(row.desc.Usage), row.desc.BindFlags, row.desc.CPUAccessFlags, row.texture ? 1 : 0,
+				row.view ? 1 : 0, row.mapped ? 1 : 0, row.updates, row.unmaps, row.lastUpload, row.texture ? PendingUploads(row.texture.get()) : 0, wraps ? 1 : 0,
+				native ? 1 : 0, facts.serial, facts.initialData ? 1 : 0, facts.written ? 1 : 0, facts.ownership, facts.promoted ? 1 : 0, facts.graphOwned ? 1 : 0,
+				facts.storedFormat, facts.viewFormat, facts.components);
+		}
+		return out;
 	}
 
 	std::string TakeStatsLine()

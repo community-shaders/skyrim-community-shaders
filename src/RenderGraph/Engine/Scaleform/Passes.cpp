@@ -4,17 +4,18 @@
 #include "RenderGraph/Engine/Scaleform/Passes.h"
 #include "Snapshot/EngineReads.h"
 
+#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/HDRDisplay.h"
 #include "Features/HDRDisplay/ORGHDRDisplay.h"
-#include "RenderGraph/Engine/UiTargets.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "RenderGraph/DxvkImageImport.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Scaleform/Display.h"
+#include "RenderGraph/Engine/Scaleform/UiTrace.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Engine/UiTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
@@ -23,8 +24,8 @@
 #include "RenderGraph/Frame/Transients.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameStaging.h"
-#include "RenderGraph/KeptBindings.h"
 #include "RenderGraph/GraphResources.h"
+#include "RenderGraph/KeptBindings.h"
 #include "RenderGraph/ProgramService.h"
 #include "RenderGraph/RasterProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -721,10 +722,18 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			++state.commits;
 			std::vector<std::uint32_t> textures(display.textures.size(), 0);
 			std::vector<const void*> reads(display.textures.size(), nullptr);
+			const bool tracing = UiTrace::On();
 			for (std::size_t i = 0; i < display.textures.size(); ++i) {
 				auto* view = display.textures[i];
 				bool added = false, engineTarget = false;
 				reads[i] = DeclaredRead(state, view, added, engineTarget);
+				// The trace's name for how the read is declared.
+				const char* readKind = !tracing                                ? nullptr :
+				                       !reads[i]                               ? "untracked" :
+				                       engineTarget                            ? "engine target" :
+				                       added                                   ? "tracked (new: declared from the next build)" :
+				                       Engine::Native::PromotedTextureOf(view) ? "promoted" :
+				                                                                 "tracked";
 				// Until a build declares the read, the raw index is the fallback, and the validator counts it as declared.
 				std::optional<RenderGraph::UndeclaredAccess::DeclaredViewScope> declared;
 				if (reads[i] && !added)
@@ -732,6 +741,8 @@ namespace RenderGraph::Engine::Scaleform::Passes
 				// An engine target has no binding of its own: the recording puts the declared read's index in its place.
 				if (reads[i] && engineTarget) {
 					declared.reset();
+					if (tracing)
+						UiTrace::Resolved(i, readKind, ~0u, added ? "a new engine target read, declared from the next build" : "");
 					if (added) {
 						state.commitReason = "a new engine target read (drawn once the UI stage's build declares it)";
 						state.commitLagged = true;
@@ -742,9 +753,17 @@ namespace RenderGraph::Engine::Scaleform::Passes
 				const auto* kept = state.bindings.Resolve(view, ::DCLF::GpuTextures::Tag(::DCLF::GpuTextures::Source::Scaleform));
 				declared.reset();
 				if (!kept) {
+					if (tracing) {
+						// Asked again for the trace, so it can say why there is no binding.
+						::DCLF::GpuTextures::ResolveFailure failure{};
+						(void)::DCLF::GpuTextures::Get().ResolveBinding(view, ::DCLF::GpuTextures::Tag(::DCLF::GpuTextures::Source::Scaleform), &failure);
+						UiTrace::Resolved(i, readKind, ~0u, ::DCLF::GpuTextures::DescribeFailure(view, 0, failure));
+					}
 					state.commitReason = "a texture's view cannot be resolved";
 					return;
 				}
+				if (tracing)
+					UiTrace::Resolved(i, readKind, kept->index, {});
 				textures[i] = kept->index;
 				frame->owners.push_back(kept->owner);
 				// Keep the view too until the GPU work retires, since EndDisplay's queued releases may drop GFx's.
@@ -810,6 +829,10 @@ namespace RenderGraph::Engine::Scaleform::Passes
 				}
 				out.block.samplers[2] = out.block.samplers[3] = out.block.samplers[0];
 			}
+			if (tracing)
+				for (std::size_t i = first; i < last; ++i)
+					if (display.commands[i].kind == Command::Kind::Draw && state.pendingPrograms[i] && !state.pendingPrograms[i]->drawSignature)
+						UiTrace::NoProgram(i);
 			for (const auto& program : state.pendingPrograms)
 				if (program)
 					frame->owners.push_back(program);
@@ -1479,6 +1502,9 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		Surface* surface = SurfaceFor(state, a_display, UiTargetOf(a_display), needsDepth, a_reason);
 		if (!surface)
 			return false;
+		if (UiTrace::On())
+			UiTrace::Surface(RoleName(surface->role), surface->scratch, static_cast<std::uint32_t>(surface->colourFormat),
+				needsDepth ? static_cast<std::uint32_t>(surface->depthFormat) : 0u, surface->Width(), surface->Height(), needsDepth);
 
 		// The render thread never builds a pipeline. One the adopted revision does not have is wanted (once): the next revision
 		// starts once it is built. Until that revision is adopted the segment is held back. A failed build is fatal.

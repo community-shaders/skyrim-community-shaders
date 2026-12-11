@@ -164,6 +164,13 @@ namespace RenderGraph::Engine::Native
 		std::uint32_t dimension = 0;  // D3D11_RESOURCE_DIMENSION
 		bool initialData = false;     // made with initial data
 		bool written = false;         // written by the immediate context since it was made
+		// Diagnostic: who keeps an image's state (0 host-made, 1 tracked ORG texture, 2 exempt), and an exempt one's promotion.
+		std::uint8_t ownership = 0;
+		bool promoted = false;
+		bool graphOwned = false;         // backed by an ORG texture
+		std::uint32_t storedFormat = 0;  // the image's backend format (a VkFormat on Vulkan), 0 for a buffer
+		std::uint32_t viewFormat = 0;    // the format its views read through
+		std::uint32_t components = 0;    // its views' swizzle, a byte per channel (r, g, b, a: VkComponentSwizzle), 0 for identity
 	};
 
 	/** @brief The facts of the native resource behind a_object. False when native mode did not make it. Any thread. */

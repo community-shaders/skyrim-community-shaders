@@ -9,13 +9,14 @@
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Scaleform/Display.h"
 #include "RenderGraph/Engine/Scaleform/GRendererLayout.h"
 #include "RenderGraph/Engine/Scaleform/GfxTextures.h"
 #include "RenderGraph/Engine/Scaleform/Passes.h"
 #include "RenderGraph/Engine/Scaleform/UiResources.h"
 #include "RenderGraph/Engine/Scaleform/UiStream.h"
+#include "RenderGraph/Engine/Scaleform/UiTrace.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
@@ -324,12 +325,16 @@ namespace RenderGraph::Engine::Scaleform
 			capture.vertexArray = capture.indexArray = -1;
 			capture.display.ResetCommands();
 			capture.textureIndex.clear();
+			if (UiTrace::On())
+				UiTrace::NewSegment();
 		}
 
 		void NoteLeftOut(const char* a_reason)
 		{
 			++Current().leftOut;
 			NoteLost(a_reason);
+			if (UiTrace::On())
+				UiTrace::LeftOut(a_reason);
 		}
 
 		/** @brief Whether the UI stage holds the displays. Then no D3D11 renderer draws one in the graph's place. */
@@ -353,7 +358,10 @@ namespace RenderGraph::Engine::Scaleform
 				return;
 			const char* reason = nullptr;
 			bool lagged = false;
-			if (Passes::Submit(capture.display, reason, lagged)) {
+			const bool drawn = Passes::Submit(capture.display, reason, lagged);
+			if (UiTrace::On())
+				UiTrace::Segment(capture.display, drawn, reason ? reason : (drawn ? nullptr : "the graph did not draw a segment"), lagged);
+			if (drawn) {
 				++capture.graphSegments;
 				auto& counters = Count();
 				std::scoped_lock lock(counters.mutex);
@@ -474,6 +482,8 @@ namespace RenderGraph::Engine::Scaleform
 			const auto index = static_cast<std::int32_t>(capture.display.textures.size());
 			capture.display.textures.push_back(raw);
 			capture.textureIndex.emplace(raw, index);
+			if (UiTrace::On())
+				UiTrace::Texture(index, a_texture, info);
 			return index;
 		}
 
@@ -684,6 +694,8 @@ namespace RenderGraph::Engine::Scaleform
 			a_command.stencilRef = capture.stencilRef;
 			a_command.record = capture.display.Append(&a_record, sizeof(a_record), 16);
 			capture.display.commands.push_back(a_command);
+			if (UiTrace::On())
+				UiTrace::Draw(a_command);
 		}
 
 		/** @brief BeginDisplay's viewport clipped to the buffer, and the matrix mapping it to clip space, times the user matrix. */
@@ -959,11 +971,15 @@ namespace RenderGraph::Engine::Scaleform
 			if (!Passes::Ready()) {
 				CountLost("a whole display while the graph path is not set up");
 				NoteRefused("the graph path is not set up");
+				if (UiTrace::On())
+					UiTrace::RefusedDisplay("the graph path is not set up");
 				return Begun::Refused;
 			}
 			if (!a_state.videoModeSet) {
 				// The D3D11 renderer draws nothing without a video mode, so this display's calls skip too.
 				CountEmpty();
+				if (UiTrace::On())
+					UiTrace::RefusedDisplay("no video mode set (the D3D11 renderer draws nothing either)");
 				return Begun::Empty;
 			}
 
@@ -971,6 +987,8 @@ namespace RenderGraph::Engine::Scaleform
 			if (!a_targets) {
 				CountLost("a whole display with no render target bound");
 				NoteRefused("no render target bound");
+				if (UiTrace::On())
+					UiTrace::RefusedDisplay("no render target bound");
 				return Begun::Refused;
 			}
 			SetDisplayTargets(capture.display, *a_targets);
@@ -991,6 +1009,8 @@ namespace RenderGraph::Engine::Scaleform
 			capture.boundVertexKind = 1;
 			a_state.world3D = false;
 			ComputeView(a_state, a_viewport, a_x0, a_x1, a_y0, a_y1);
+			if (UiTrace::On())
+				UiTrace::BeginDisplay(capture.display, a_state.videoModeSet);
 
 			// The background is the frame rectangle in its colour, with the identity matrix left set.
 			if (reinterpret_cast<const std::uint8_t*>(&a_background)[3] != 0) {
@@ -1702,6 +1722,10 @@ namespace RenderGraph::Engine::Scaleform
 		// ---------------------------------------------------------------------------------------------------------------------
 		// The replay: applies a UI stream's commands to the renderer state CS keeps and draws them through the translation above.
 
+		// Streams the recorder finished, replays started (a repeated render replays its stream again), and GFx calls dropped on a
+		// thread that produces no UI. For the capture's UI trace (DescribeCensus).
+		std::atomic<std::uint64_t> g_streamsFinished{ 0 }, g_streamsReplayed{ 0 }, g_offProducerCalls{ 0 };
+
 		struct Replay
 		{
 			RendererState state;
@@ -1885,6 +1909,7 @@ namespace RenderGraph::Engine::Scaleform
 			}
 			// The stream replayed before goes to the retire queue: the GPU may still read the views it holds.
 			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Render, std::exchange(a_replay.stream, a_stream));
+			g_streamsReplayed.fetch_add(1, std::memory_order_relaxed);
 			a_replay.cursor = 0;
 			a_replay.textures.clear();
 			a_replay.state = a_stream->header.state;
@@ -1902,11 +1927,15 @@ namespace RenderGraph::Engine::Scaleform
 			auto& replay = Replayer();
 			if (replay.stream != a_stream)
 				StartReplay(replay, a_stream);
-			UiResources::ApplyUploads(a_stream->sequence);
+			const auto applied = UiResources::ApplyUploads(a_stream->sequence);
+			if (UiTrace::On() && replay.cursor == 0)
+				UiTrace::Stream(*a_stream, applied);
 			replay.state.stream = a_stream.get();
 			replay.state.textures = &replay.textures;
 			while (replay.cursor < a_stream->commands.size()) {
 				const auto& command = a_stream->commands[replay.cursor++];
+				if (UiTrace::On())
+					UiTrace::At(replay.cursor - 1, command.op);
 				ReplayCommand(replay, *a_stream, command);
 				if (a_oneDisplay && command.op == UiOp::EndDisplay)
 					break;
@@ -1973,7 +2002,9 @@ namespace RenderGraph::Engine::Scaleform
 			if (t_uiMode != UiMode::None)
 				return true;
 			// The render owner's GFx calls all come through DrawInterface. One outside it would be lost.
-			if (FrameAnchors::IsRenderOwner() && g_strayCalls.fetch_add(1, std::memory_order_relaxed) == 0)
+			if (!FrameAnchors::IsRenderOwner())
+				g_offProducerCalls.fetch_add(1, std::memory_order_relaxed);
+			else if (g_strayCalls.fetch_add(1, std::memory_order_relaxed) == 0)
 				logger::warn("[ORG] Scaleform: GFx called the renderer on the render owner outside DrawInterface; the call is not drawn (counted in the census line)");
 			return false;
 		}
@@ -2019,6 +2050,7 @@ namespace RenderGraph::Engine::Scaleform
 			recorder.textures = recorder.stream->textures.size();
 			recorder.next = recorder.stream->EndState();
 			UiResources::CloseStream(recorder.stream->sequence);
+			g_streamsFinished.fetch_add(1, std::memory_order_relaxed);
 			std::shared_ptr<const UiStream> finished = std::move(recorder.stream);
 			recorder.stream.reset();
 			return finished;
@@ -3024,6 +3056,27 @@ namespace RenderGraph::Engine::Scaleform
 	bool OwnsRenderer()
 	{
 		return g_ownsRenderer.load(std::memory_order_acquire);
+	}
+
+	std::string DescribeCensus()
+	{
+		auto& counters = Count();
+		std::string out;
+		{
+			std::scoped_lock lock(counters.mutex);
+			out += fmt::format("  displays: {} on the graph, {} with draws left out, {} not on the graph; {} graph segments ({} into scratch images)\n", counters.graph,
+				counters.mixed, counters.lost, counters.segments, counters.scratchSegments);
+			for (const auto& [reason, count] : counters.reasons)
+				out += fmt::format("  left out or lost: {} x {}\n", count, reason);
+		}
+		out += fmt::format("  seen: {} 3D draws, {} blur filters, {} colour matrices, {} pushed targets, {} display target switches\n", counters.draws3D.load(),
+			counters.blurs.load(), counters.colorMatrices.load(), counters.pushes.load(), counters.displayTargets.load());
+		out += fmt::format(
+			"  streams: {} finished, {} replays started; DrawInterface {} record-only, {} per display; {} GFx calls on the render owner outside DrawInterface, "
+			"{} on other threads outside a UI producer (dropped); {} engine render calls inside a record-only DrawInterface\n",
+			g_streamsFinished.load(), g_streamsReplayed.load(), g_recordOnly.load(), g_perDisplay.load(), g_strayCalls.load(), g_offProducerCalls.load(), g_otherWork.load());
+		out += fmt::format("  uploads: next stream {}, applied through stream {}\n", UiResources::UploadSequence(), UiResources::AppliedSequence());
+		return out;
 	}
 
 	namespace
