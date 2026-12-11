@@ -26,6 +26,9 @@ STEAM_EXE = "steam.exe"
 CRASH_DUMP_EXE = "CommunityShadersCrashDump.exe"
 
 POLL_S = 1.0
+# Log lines that fail every run, whatever its config: BasicRHI refusing a resource created without a content lifetime
+# (ResourceDesc::contentLifetime). The game goes on without the resource, so the run can otherwise look healthy.
+ALWAYS_NO_LOG = ["was created without a content lifetime"]
 EXIT_WAIT_S = 15  # how long a game that reported its outcome gets to exit by itself
 
 # CS_TEST_BACKGROUND=1: an exclusive run, the only kind that may take the focus, never focuses the game or moves the mouse
@@ -274,7 +277,7 @@ def check_expectations(contract, run_dir, status, final, refs=None, bursts=None,
     missing = [s for s in expect.get("shots", []) if s not in shots]
     if missing:
         return Final("failed", f"shots missing: {', '.join(missing)} (harness)", "harness")
-    found = collect.log_contains(Path(run_dir) / LOG_FILE, expect.get("no_log", []))
+    found = collect.log_contains(Path(run_dir) / LOG_FILE, list(dict.fromkeys([*ALWAYS_NO_LOG, *expect.get("no_log", [])])))
     if found:
         return Final("failed", f"logged: {', '.join(sorted(found))} (harness)", "harness")
     reach = expect.get("reach")

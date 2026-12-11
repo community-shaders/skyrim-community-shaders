@@ -420,3 +420,13 @@ def test_cs_off_run_names_a_message_box(fake, game, monkeypatch):
     monkeypatch.setattr(procs, "dialogs_of", lambda pid: [("SmoothCam.dll", "Unsupported address library format: 2")])
     result = runner.run(fake, "quick", ["build.cs_off=true"], stage="p35", log=lambda *_: None)
     assert result["outcome"] == "never-loaded" and "SmoothCam.dll: Unsupported address library format" in result["reason"]
+
+
+def test_refused_creation_fails_any_run(tmp_path):
+    """BasicRHI's refusal of a resource without a content lifetime fails a run whose config forbids nothing."""
+    from cstest.outcome import Final
+    from cstest.paths import LOG_FILE
+    (tmp_path / LOG_FILE).write_text("[E] BasicRHI: 'x.dds' was created without a content lifetime (ResourceDesc::contentLifetime)\n")
+    final = runner.check_expectations({"expect": {}}, tmp_path, {"milestones": {}}, Final("passed", "", "game"))
+    assert final.outcome == "failed"
+    assert "content lifetime" in final.reason
