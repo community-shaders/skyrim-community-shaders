@@ -5,8 +5,9 @@
 // A manifest line is a tag, a tab, the key's identity words, a "|" token, then the resolved inputs its build needs:
 //   <tag>\t<identity words> | <input words>
 // Words are decimal. A line that does not parse is skipped. The tag is "shadow" for a shadow key, "forward" for a forward key,
-// "refraction" for the refraction pipeline, "draw-family-<key name>" for a draw family's pipelines, else the main key's family
-// ("lighting", or a program family's key name). The pipeline lane decodes the words (DrawPipelines::Impl).
+// "refraction" for the refraction pipeline, "draw-family-<key name>" for a draw family's pipelines, "deferred-<key name>" for a
+// deferred range family's key (its key and winding only: the build reads its range states and targets from the session), else the
+// main key's family ("lighting", or a program family's key name). The pipeline lane decodes the words (DrawPipelines::Impl).
 
 #include <atomic>
 #include <cstddef>
@@ -35,11 +36,14 @@ namespace DCLF
 	inline constexpr std::string_view kRefractionPipelineTag = "refraction";
 	/** @brief The start of a draw family's tag. Its key name follows. */
 	inline constexpr std::string_view kDrawFamilyPipelineTagPrefix = "draw-family-";
+	/** @brief The start of a deferred range family's tag (water). Its program family's key name follows. */
+	inline constexpr std::string_view kDeferredPipelineTagPrefix = "deferred-";
 
-	/** @brief Whether a tag names a main key (Lighting or a program family), not a shadow, forward, refraction or draw family line. */
+	/** @brief Whether a tag names a main key (Lighting or a program family), not a shadow, forward, refraction, draw family or deferred line. */
 	inline bool IsMainPipelineTag(std::string_view a_tag)
 	{
-		return a_tag != kShadowPipelineTag && a_tag != kForwardPipelineTag && a_tag != kRefractionPipelineTag && !a_tag.starts_with(kDrawFamilyPipelineTagPrefix);
+		return a_tag != kShadowPipelineTag && a_tag != kForwardPipelineTag && a_tag != kRefractionPipelineTag && !a_tag.starts_with(kDrawFamilyPipelineTagPrefix) &&
+		       !a_tag.starts_with(kDeferredPipelineTagPrefix);
 	}
 
 	// A main line's identity: the key (8 words: VS, PS, raster, pass, layout low and high, runtime VS and PS), the main targets

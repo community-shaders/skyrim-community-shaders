@@ -1,0 +1,107 @@
+# CPU stall flight (plans/cpu-stalls.md): cellfly's path and pinned scene without its shot bursts and fade track, so
+# nothing but the flight costs frames. A "start" mark opens the profile window as the flight begins; the stall probe
+# (cs.stall_probe) times every update and Present. uProf samples the flight (timer-based, with call stacks; [profile]);
+# DXVK's hang markers are off, as in play. Compose with a mode: native-vulkan+<path to this file>.
+extends = ["base"]
+
+[run]
+timeout_s = 1200
+
+[dxvk]
+debug = ""
+
+[cs]
+stall_probe = true
+
+[profile]
+uprof = "tbp"
+seconds = 285
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fly"
+arg = "1:2500:1500:random:1:6"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 900
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

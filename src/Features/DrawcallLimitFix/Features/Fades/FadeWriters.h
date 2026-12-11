@@ -40,13 +40,15 @@ namespace DCLF::Features::Fades
 
 	/**
 	 * @brief One animation-job fade update, resolved against the writer tables. Readers of other tables accept the slot only
-	 * if the node and generation still match there, which avoids a hash lookup.
+	 * if the node and generation still match there, which avoids a hash lookup. A folded batch holds each root once, with the
+	 * updates it stands for.
 	 */
 	struct AnimatedFadeRoot
 	{
 		const void* node = nullptr;
 		std::uint32_t slot = 0;
 		std::uint32_t generation = 0;
+		std::uint32_t updates = 1;
 	};
 	/**
 	 * @brief The animation job's fade updates of one game update, or of several when a ticket no render took folds into the next.

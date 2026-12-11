@@ -284,7 +284,7 @@ namespace DCLF::Features::Fades
 				auto& count = animatedCounts[root.slot];
 				if (!count)
 					animatedSlots.push_back(root.slot);
-				count = static_cast<std::uint8_t>(std::min<std::uint32_t>(count + 1u, kFadeAnimatedCountMask));
+				count = static_cast<std::uint8_t>(std::min<std::uint32_t>(count + root.updates, kFadeAnimatedCountMask));
 			}
 			return std::span<const std::uint8_t>(animatedCounts.data(), a_list.rows.size());
 		}

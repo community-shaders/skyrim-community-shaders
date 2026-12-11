@@ -546,19 +546,25 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     passed; `plans/cellload-crash.md`): taken as the overlay layer. A native D3D12 flight (`fc2-d3b`)
     also vanished at a load start with no fault recorded; not repeated yet.
 
--   **BasicRHI holds `timelinesMutex` across Vulkan semaphore calls, which deadlocks under GPU-assisted validation**
-    (2026-12-11, run `1211-152715-winmoves-reloc-sync-wm-gpuav5`, kill dump and layer log in the run; decision 539). ORG's
-    async epochs thread holds the mutex in `vkGetSemaphoreCounterValue` (`tl_timelineCompletedValue`, rhi_vulkan.cpp
-    ~7235/7246); the layer blocks that call until its queue thread retires GPU work, which waits on a host signal that DCLF
-    `FrameValues::RunUpload` cannot make because `tl_timelineHostSignal` waits on the same mutex. Only the layer's 2-minute
-    semaphore timeout breaks the cycle, so GPU-AV runs crawl. A driver that blocks in those calls would do the same.
-    **Next:** call `vkGetSemaphoreCounterValue` and `vkSignalSemaphore` outside `timelinesMutex`, then rerun GPU-AV with
-    `org.device_generated=false`.
+-   **The NVIDIA driver crashes in `vkCreateGraphicsPipelines` under GPU-assisted validation, and the crash looks like a hang**
+    (2026-12-11, run `1211-172638-cpuperf-fix-gpuav-start-cp-gpuav2`: watchdog stack report and dump, CrashLogger log, layer
+    log `C:/Modding/CS-AB/vvl-cp-gpuav2.txt`).
+    - Setup: native Vulkan, `org.device_generated=false`, precompile off, layer 1.4.357 with GPU-AV only.
+    - It ran about 9000 frames in the world at a median of 51 fps. Then a DCLF on-demand Lighting (hair) build on a task
+      worker read address 0x8 in nvoglv64 inside the layer's `CreateGraphicsPipelines` (`gpuav::Validator` and
+      `vvl::Pipeline` on the stack).
+    - CrashLogger's handler then blocked in msdia on the heap lock while symbolizing. The process froze and the render thread
+      spun in `Direct::detail::Await` for a culled batch, so the watchdog reported a hang after 150 s.
+    - No thread was in a BasicRHI timeline call: the `timelinesMutex` cycle (below) did not recur.
+    - **Next:** find out whether the create info is valid without the layer's instrumentation (core validation on, GPU-AV
+      off, same build). If it is, take the crash to the layer and driver: a minimal pipeline from the crashing key.
 
--   **DCLF `FoldAnimatedParts` grows without bound while the render thread stalls** (same run). Each superseded ticket's
-    animated fade roots are folded into the next ticket (FadeWriters.cpp:345, via `FrameDriver::TicketSuperseded`), so a
-    long render stall copies an ever-growing set; the run ended in `bad_alloc` at 208 GB private memory. **Next:** bound the
-    fold (deduplicate roots, or carry a reference to the superseded set instead of copying it).
+-   BasicRHI held `timelinesMutex` across `vkGetSemaphoreCounterValue` / `vkSignalSemaphore`, a lock cycle with GPU-AV's
+    queue thread. Both calls now run unlocked on a pinned timeline (BasicRHI 991c2aa). The layer's own semaphore timeouts
+    remain, but they stop only the polling thread. Decision pending, `plans/cpu-stalls.md` 4.4.
+
+-   DCLF `FoldAnimatedParts` grew without bound while the render thread stalled: a folded batch now holds each root once with
+    its update count (`c12eee4285`). Decision pending, `plans/cpu-stalls.md` 4.5.
 
 ## Parity checks and tooling
 

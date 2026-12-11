@@ -50,6 +50,14 @@ namespace RenderGraph::Engine::MainTick
 	/** @brief The simulation lane's hooks (Simulation/Lane.cpp). Main thread, at plugin load. */
 	void SetWaitHook(WaitHook a_hook, BusyTest a_busy, IdleJoin a_join);
 
+	/**
+	* @brief Runs the idle callbacks now, in their order, and skips them at this update's tick. The simulation lane calls it at a lane
+	* pass's start, after it joined the last step's tail and before the frame jobs start, where no engine job runs beside the main
+	* thread. Otherwise every tick of a lane that steps each pass has a fresh tail beside it, and the idle callbacks would wait for one
+	* every kIdleStarvedMs. Main thread.
+	*/
+	void RunIdle();
+
 	/** @brief The engine's own frame-job wait, without the callbacks. Main thread. */
 	void WaitForFrameJobsOriginal();
 }

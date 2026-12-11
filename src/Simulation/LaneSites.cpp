@@ -71,6 +71,9 @@ namespace Simulation::Lane
 					Tail::StageReset::func(Tail::g_stages);
 					Tail::g_resetSkipped = false;
 				}
+				// Nothing runs beside the main thread until the frame jobs start: the idle callbacks run here, so the tick does
+				// not wait for this pass's fresh tail to run them.
+				RenderGraph::Engine::MainTick::RunIdle();
 				// An overlapped step runs no Poll controls job: the input is polled here, unless Camera Latency Fix's early poll does it.
 				if (g_overlapPass && !CameraLatency::UpdateChain::Installed()) {
 					using Poll = void (*)(RE::BSInputDeviceManager*, float);

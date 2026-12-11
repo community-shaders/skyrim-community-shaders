@@ -841,8 +841,12 @@ namespace DCLF
 		const auto f = static_cast<std::size_t>(family);
 		const auto& familyEntry = Extensions::ProgramFamilyOf(family);
 		const auto* shader = static_cast<const RE::BSShader*>(input->familySource[f]);
+		// The manifest lists the key and the winding; the build reads the session's range states and targets.
+		const auto manifestTag = DeferredManifestTag(a_key);
+		auto manifestIdentity = DeferredManifestIdentity(a_key, *input->frontCCW);
 		auto fail = [&](std::string_view a_why) {
 			// Its objects stay native until a shader reload makes its programs again.
+			PipelineManifest::Get().Forget(manifestTag, manifestIdentity);
 			l.FailForGood(a_key);
 			l.dirty = true;
 			l.programFamilyCounters[f].failed.fetch_add(1, std::memory_order_relaxed);
@@ -928,13 +932,21 @@ namespace DCLF
 		}, build);
 		l.entries.try_emplace(a_key);
 		RequestBuild([build, own] { return build(*own); },
-			[completions = completions, key = a_key, generation = l.generation, live = std::move(live)](Artifact a_artifact) {
+			[completions = completions, key = a_key, generation = l.generation, live = std::move(live), manifestTag, manifestIdentity = std::move(manifestIdentity)](
+				Artifact a_artifact) {
+				// A built key is listed for the next startup's pipeline step, and a failed one is dropped.
+				if (a_artifact)
+					PipelineManifest::Get().Record(manifestTag, manifestIdentity, {});
+				else
+					PipelineManifest::Get().Forget(manifestTag, manifestIdentity);
 				completions->main.Push({ key, generation, a_artifact, live });
 				WakePipelineLane();
 			});
 		l.counters.requested.fetch_add(1, std::memory_order_relaxed);
 		l.programFamilyCounters[f].requested.fetch_add(1, std::memory_order_relaxed);
-		LogOnDemandBuild(a_key, family, a_slot);
+		// A key the manifest listed was requested by the startup step and waited for a world frame's range states.
+		if (!precompile.listedDeferred.contains(a_key))
+			LogOnDemandBuild(a_key, family, a_slot);
 	}
 
 	org::services::PipelinePayload DrawPipelines::Impl::BuildDeferred(const ProgramFamilySlot& a_slot, std::string_view a_keyName, rhi::Device a_device,
