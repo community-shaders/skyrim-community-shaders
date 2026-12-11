@@ -249,3 +249,64 @@ the decisions taken where the plan was underspecified for this codebase, and the
     ground scored in every window next to an injected blank or flash (26 of the 32 false events of the first sweep run). The gates
     hold each local event back for maxHold + 2 tests and drop it when a blank, flash or widespread event covers any frame of its
     window, before2 to after2 (`dropped_baseline`). The same applies to a real 2-frame blank. Local events come out 5 frames late.
+12. **Association.** One window's flagged cells can form several components (a shadow's edges, the two ends of a quad), each
+    an event of its own. Components whose cell boxes are at most `mergeGap` (2) cells apart are joined (union-find) into one local
+    event, whose box spans them. The scorer counts a leftover local event that touches an injected artifact and whose test serial
+    is within the artifact's hold as a fragment, not a false event.
+13. **Crops.** Ingest also writes the newest frame's RGB into a 16-slot `CropRing` (RGBA8). Once a readback flags a window, the
+    CPU asks for up to 4 windows a run (`PlanCrops`): the `Crop` pass packs the event's rect from up to 7 roles (before2 to
+    after2) into 64x36 tiles in a crops buffer with its own part readback, stamped only when there are requests. The output
+    worker holds each event until its crop arrives (or 12 frames go by) and writes a 2x PNG strip next to events.jsonl
+    (`crop` key). That's how the sweep scene's real flickers below were identified.
+14. **minRatio.** A local event's strongest cell must pass its threshold at least 2x (`minratio=`). The weak false events of
+    the sweep runs scored 1.09 to 1.98x; a replay of fs-sweep6rec's feature dump shows the gate costs no injected blip. An
+    absolute `strongSpike` bypass was tried in replay, made no difference, and is off (1e9).
+15. **Moving objects are out of scope (no motion veto).** In a fight, swinging weapons, arms and their shadows crossing still
+    ground are true per-pixel A-B-A patterns: 1094 local events a minute in a 30 s fight. A per-pixel veto (motion vector
+    against the camera-only motion of the pixel's surface, in role 1 and the hold) plus a coarse moving-cell grid that dropped
+    local events next to moving pixels took that to 0, but it also marked most still pixels as moving in the sweep and static
+    scenes, so valid cells fell to about 3% and every local injected artifact was missed. The user then ruled combat out as a
+    signal (moving actor and spell-light shadows are expected noise), so the veto was reverted, not debugged, and the combat
+    config dropped. The flight is the scene to judge on.
+16. **Validity counters.** summary.json's gates carry `valid_cells` and `raw_flagged`, summed over the tested frames, so a run
+    with no events can tell "nothing flickered" from "nothing was testable".
+17. **Camera matrix orientation.** The detect pass applies matrices to column vectors (dot with each row). `FrameCamera::RowMajor`
+    returns the engine's row-vector form (clip = p M), so the camera sample transposes it. Before that fix the inverse put every
+    pixel about 5.7 units from the eye: the still and rotating test scenes passed the depth test by accident (the whole scene
+    within the 4-unit tolerance), and any translation failed it. Cellfly runs A and B tested 0.2% of their cells (17 of 8160 a
+    frame) and found nothing, and so did flicker-watch. A one-leg flight with the fix tests 72% of its cells (mv) and 75%
+    (camera). Every result before the fix that depends on alignment under translation is void; the static and sweep scenes
+    were rerun.
+
+## Measurements (after decision 17)
+
+Runs under `C:/Modding/CS-AB/runs/`, native Vulkan, 1920x1080, analysis scale 0.5, default tuning.
+
+| Scene (run) | Events | Injector recall | Per kind (found/injected, IoU) | False |
+|---|---|---|---|---|
+| static, 60 s (`1211-020125-...-fs-static7`) | 61 | 0.968 | blank 18/18, flash 10/10, vanish 13/13 (0.72), blip 7/9 (0.15), shadow 12/12 (0.83) | 0 |
+| camera sweep, 50 s (`1211-020003-...-fs-sweep8`) | 90 | 0.935 | blank 27/27, flash 15/15, vanish 16/17 (0.73), blip 13/17 (0.17), shadow 15/16 (0.83) | 3 |
+| cellfly flight, 270 s (`1211-020319-...-fs-flyinj2`) | 1240 | 0.834 | blank 118/118, flash 102/103, vanish 83/93 (0.73), blip 35/96 (0.14), shadow 73/83 (0.75) | (real flicker unscored) |
+
+- **Targets.** Blank, flash and vanish reach 95% in the still and sweep scenes; vanish is 89% on the flight. Blips while moving
+  reach 76% (sweep) and 36% (flight), short of 80%. They're 8x8 display pixels, a quarter of a cell at scale 0.5: 37 of the
+  flight's 96 never pass the GPU threshold, and loosening the CPU gates in replay finds at most 50 while doubling the events. At
+  `scale=1` the flight finds 58 of 87 but makes 1676 events a minute (7x), so scale 0.5 stays.
+- **Foliage and wind** (`1211-021418-...-fs-scenes1`, meadery, sky, Riverwood, Whiterun, Dragonsreach, 108 s): 35 events. About
+  17 are wind-blown leaves near the camera (about 11 a minute against the target of under 1), about 11 come at loading screens
+  and cell changes, and about 5 are post-load pop-ins. flicker.py's bursts in the same run flagged 0 flickering tiles in every
+  scene. Leaves in wind, like weapons in a fight (decision 15), move in the scene; that needs a working motion veto.
+- **Cellfly, real flicker** (`1211-014433-...-fs-cellfly-c`, `1211-014941-...-fs-cellfly-d`): 1025 and 1130 local events in
+  270 s; flicker-watch on the same frames: 0 and 0. In 30 sampled crops: about 17 are objects that enter by distance drawn opaque
+  for one frame and then fading in from 0 (a DCLF defect, now in `dclf-open-defects.md`), about 8 are thin branches passing near
+  the camera (physical), and about 5 are other (a one-frame shadow band on snow, as in the sweep scene's dark band; a dark
+  rectangle on a cliff; a particle-like blob). flicker-watch missed all of them.
+- **Determinism** (flickerdiff, aligned by eye): 494 events in both runs, 531 only in C, 636 only in D. The pop-ins follow
+  streaming timing, which varies between runs; the same instance on a recorded run replays exactly (the core tests).
+- **Cost** (`1211-004506-...-fs-cost1`): detect 0.127 ms, ingest 0.033, copy 0.011, reset 0.004, readback 0.005: about 0.18 ms
+  a frame at 1080p. Readback: the GPU copies 66 KB a run, and the host reads 770-1300 B a frame (under 1 KB when idle).
+- **Validation.** Every shader compiles with fxc (cs_5_0) and DXC (SPIR-V, Vulkan 1.3, bindless; DXIL). hlslkit's validation
+  config lists only game shaders and has no ORG bindless compute entries, so it doesn't cover these.
+- **Phase 5 not done.** FlickerScope's recall is far better than flicker-watch's (it finds the flight's real flickers, where the
+  watch found none), but its false events aren't lower: thin near geometry in a flight and leaves in wind both trip it. The
+  brief requires both, so `burst`, `flicker-watch`, `flicker.py` and `revisit.py` stay.

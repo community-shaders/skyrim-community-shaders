@@ -503,6 +503,22 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 ## Parity checks and tooling
 
+-   **Native: objects that enter by distance during a flight draw opaque for one frame, then fade in** (found by
+    FlickerScope, 2026-12-11; `plans/flickerscope.md`). On the cellfly flight (seed 1) a tree, rock or building appears fully
+    opaque in mid-screen for one frame, then is drawn faint in the next frames as its fade-in starts from 0. That's about 17 of 30
+    sampled events of run `1211-014433-flickerscope-native-vulkan-flickerscope-cellfly-fs-cellfly-c` (1025 local events in 270 s). This is likely the mechanism of the accepted
+    "A root seen again is drawn for one frame with its old fade" (below), in reverse: a root coming within fade distance
+    is drawn once with a stale full fade. In a flight it enters by distance in mid-screen, not at the frustum's edge, so that
+    entry's reason for accepting it doesn't hold here. The fade track counts it as "snapped in" (17,338 in that run, against 5
+    flickers), not as flicker. flicker-watch saw nothing on the same frames. **Check:** `native-vulkan+flickerscope-cellfly`;
+    the events' `crop` PNGs show it; compare the local event rate a minute before and after a fix.
+-   **FlickerScope** (`src/FlickerScope/`, steps `flicker-scope`/`flicker-scope-stop`, `cstest.flickerscope`). Injector recall:
+    static scene 0.968 (0 false events), camera sweep 0.935, cellfly flight 0.834. The flight misses its blip target: 35 of 96
+    8x8-pixel blips are found, 37 never pass the GPU threshold at analysis scale 0.5, and the CPU gates can't recover them
+    without doubling the events. Thin branches passing near the camera in a flight are about a quarter of its events (physical,
+    not defects); wind-blown leaves give about 11 false events a minute in the flicker scenes. Run-to-run, about half the flight's events repeat at the same eye (494 of about 1080), as streaming timing
+    varies. `burst`, `flicker-watch`, `flicker.py` and `revisit.py` are kept until FlickerScope's false events on a flight are
+    lower (moving objects in fights are out of scope by decision).
 -   **DoF focus differs by path (unchecked).** D3D11 tracks focus with `TexPreviousFocus`; the graph uses `OrgResetFocus` and
     `RWFocus` (dof.cs.hlsl 198-209 and 404-407; DoF.cpp:829 against ORGDoF.cpp:384). It may show as a focus difference against
     the reference. Noted by cleanup-feat (plans/cleanup-feat.md); not measured.
