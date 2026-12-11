@@ -25,7 +25,29 @@ public:
 				T("feature.water_effects.key_feature_5", "Atmospheric underwater effects") } };
 	};
 
+	struct WaterSurfaceSnapshot
+	{
+		struct Rect
+		{
+			float centerX;
+			float centerY;
+			float halfX;
+			float halfY;
+		};
+		float surfaceZ;
+		std::vector<Rect> rects;
+		float sphereX = 0.0f;
+		float sphereY = 0.0f;
+		float sphereRadius = 0.0f;
+		bool hasSphere = false;
+	};
+	std::vector<WaterSurfaceSnapshot> waterSurfaceSnapshot;
+	std::uint32_t frameCounter = 0;
+	std::uint32_t snapshotFrame = 0xFFFFFFFFu;
+
 	bool HasShaderDefine(RE::BSShader::Type shaderType) override;
+
+	void SnapshotWaterSurfaces();
 
 	/** @brief Loads the water caustics DDS texture from disk. */
 	virtual void SetupResources() override;
