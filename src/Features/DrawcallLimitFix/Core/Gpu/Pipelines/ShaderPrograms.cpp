@@ -469,6 +469,8 @@ namespace DCLF
 			request.warningsAsErrors = false;
 			request.debugInfo = ShaderDebug();
 			request.languageVersion = L"2018";  // CS's shaders are written for FXC's semantics
+			// The stage cache and the program builds hold each artifact; a second copy in the compiler would only double them.
+			request.keepInMemory = false;
 			request.includeDirectories = { kShaderDirectory };
 			for (const auto& [name, value] : SIE::ShaderCache::GetCompileDefines(a_lighting, a_pixel ? SIE::ShaderClass::Pixel : SIE::ShaderClass::Vertex, a_descriptor))
 				request.defines.push_back({ Widen(name), Widen(value) });

@@ -159,9 +159,9 @@ namespace DCLF::Scene
 		std::atomic_store(&renderClaims, a_frame->claims);
 		DrawPipelines::Get().HoldCatalog(a_frame->catalog, false);
 		Toggles::Get().InstallFrame(a_frame->toggles);
-		// The replaced frame may hold the last reference to a publication: it goes through the engine lane, like the tickets.
+		// The replaced frame may hold the last reference to a publication: it goes through the frame lane, like the tickets.
 		if (renderFrame)
-			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(renderFrame));
+			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(renderFrame));
 		renderFrame = std::move(a_frame);
 	}
 

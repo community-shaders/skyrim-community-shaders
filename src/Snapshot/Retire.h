@@ -18,11 +18,16 @@ namespace RE
 * A snapshot, and anything the render side keeps for it, may outlive the game frame that made it: rendered later, rendered again,
 * or replaced unrendered. What it references stays alive until the render side is done with it, and is then let go through the
 * retire queue, never by the render side itself:
-* - The engine lane holds what must be let go on the game's main thread: snapshots (their blocks may hold engine references) and
-*   engine refcounted objects. Dropping the last reference to an engine object runs the engine's destructors (NiRefObject counts
-*   atomically, but DeleteThis runs on the thread that drops it, and the destructors touch scene graph, renderer and texture
-*   database state with no lock). The main thread drains it once a game update's frame jobs are joined (the frame-job wait right
-*   after Main::DrawFrame), where no engine job runs beside it and the update's copy group has ended.
+* - The engine lane holds what must be let go on the game's main thread: engine refcounted objects and their owners. Dropping
+*   the last reference to an engine object runs the engine's destructors (NiRefObject counts atomically, but DeleteThis runs on
+*   the thread that drops it, and the destructors touch scene graph, renderer and texture database state with no lock). The main
+*   thread drains it once a game update's frame jobs are joined (the frame-job wait right after Main::DrawFrame), where no engine
+*   job runs beside it and the update's copy group has ended.
+* - The frame lane holds what each frame lets go once on the main thread: snapshots (their blocks may hold engine references),
+*   DCLF's frame tickets and installed frames. Each holds a frame's state (scene publications, captures), a few entries an
+*   update. The main thread drains it right before the engine lane, without the engine lane's budget, so the engine lane's
+*   backlog of released scene objects (thousands an update after a fast flight) never holds a frame's state for longer than its
+*   GPU work needs it.
 * - The render lane holds CS objects and D3D11 handles (UI streams, upload textures). Their release is safe on any thread (a
 *   tripwire handle's resource goes through ServiceRetired), so the render side drains it at its frame start. This keeps a
 *   loading screen's streams, rendered on the serving thread while the main thread loads, from piling up until the load ends.
@@ -41,6 +46,7 @@ namespace Snapshot
 		enum class Lane : std::uint8_t
 		{
 			Engine,  // let go on the main thread, after the update's frame jobs
+			Frame,   // a frame's holders: let go on the main thread before the engine lane, all of them once their GPU work is done
 			Render,  // let go on the render side, at its frame start
 		};
 

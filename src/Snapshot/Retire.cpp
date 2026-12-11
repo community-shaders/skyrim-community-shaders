@@ -88,7 +88,7 @@ namespace Snapshot
 			std::atomic<std::uint64_t> pushed{ 0 }, retired{ 0 }, mostWaiting{ 0 }, mostLeft{ 0 };
 		};
 
-		constexpr std::size_t kLanes = 2;
+		constexpr std::size_t kLanes = 3;
 
 		// Never destroyed: nothing may release engine objects while the process is torn down.
 		std::array<LaneState, kLanes>& Lanes()
@@ -309,13 +309,13 @@ namespace Snapshot
 			// The render side never renders a snapshot again once it adopted a newer one, so its stream can go now.
 			if (a_snapshot->ui)
 				Push(Lane::Render, std::shared_ptr<const void>(a_snapshot->ui->Take()), a_lastFrame);
-			Push(Lane::Engine, std::move(a_snapshot), a_lastFrame);
+			Push(Lane::Frame, std::move(a_snapshot), a_lastFrame);
 		}
 
 		void LetGo(std::shared_ptr<const FrameSnapshot>&& a_snapshot)
 		{
 			// Even on the main thread: the capture runs beside the update's frame jobs, so its engine references wait for the drain.
-			Push(Lane::Engine, std::move(a_snapshot), 0);
+			Push(Lane::Frame, std::move(a_snapshot), 0);
 		}
 
 		void DrainEngine()
@@ -330,6 +330,7 @@ namespace Snapshot
 				return frequency.QuadPart * kEngineBudgetUs / 1'000'000;
 			}();
 			PushGathered();
+			Drain(LaneOf(Lane::Frame), 0, StallProbe::On());
 			Drain(LaneOf(Lane::Engine), loading ? 0 : budget, StallProbe::On());
 		}
 
@@ -345,8 +346,8 @@ namespace Snapshot
 				return fmt::format("{} retired, {} queued, at most {} waiting for the GPU, at most {} left for later drains", state.retired.exchange(0),
 					state.pushed.exchange(0), state.mostWaiting.exchange(0), state.mostLeft.exchange(0));
 			};
-			return fmt::format("[Snapshot] lifetimes: {} snapshots alive, {} engine references held; engine lane {}; render lane {}", g_snapshots.load(),
-				g_engineRefs.load(), lane(Lane::Engine), lane(Lane::Render));
+			return fmt::format("[Snapshot] lifetimes: {} snapshots alive, {} engine references held; engine lane {}; frame lane {}; render lane {}",
+				g_snapshots.load(), g_engineRefs.load(), lane(Lane::Engine), lane(Lane::Frame), lane(Lane::Render));
 		}
 
 		LiveCount::LiveCount()

@@ -433,10 +433,18 @@ namespace RenderGraph::Engine::Tripwire
 	class ShaderHandle final : public Handle<ShaderHandle<Trips, K>, Trips, K>
 	{
 	public:
-		explicit ShaderHandle(std::span<const std::uint8_t> a_bytecode) :
-			bytecode(a_bytecode.begin(), a_bytecode.end()) {}
+		/** a_keeper, when set, owns a_bytecode for as long as it lives: the handle shares those bytes instead of copying them. */
+		ShaderHandle(std::span<const std::uint8_t> a_bytecode, std::shared_ptr<const void> a_keeper) :
+			copy(a_keeper ? std::vector<std::uint8_t>() : std::vector<std::uint8_t>(a_bytecode.begin(), a_bytecode.end())),
+			keeper(std::move(a_keeper)),
+			bytecode(keeper ? a_bytecode : std::span<const std::uint8_t>(copy)) {}
 
-		const std::vector<std::uint8_t> bytecode;
+	private:
+		const std::vector<std::uint8_t> copy;
+		const std::shared_ptr<const void> keeper;
+
+	public:
+		const std::span<const std::uint8_t> bytecode;
 	};
 
 	class InputLayoutHandle final : public Handle<InputLayoutHandle, ID3D11InputLayoutTrips, Kind::InputLayout>

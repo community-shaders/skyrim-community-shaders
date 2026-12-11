@@ -2604,17 +2604,20 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		return MarkUnbackedView(UnorderedAccessViewHandle::Make(std::move(a_options), a_wrap, a_resource, a_desc), a_resource, a_wrap);
 	}
-	winrt::com_ptr<ID3D11VertexShader> CreateVertexShader(std::span<const std::uint8_t> a_bytecode, Options a_options, ID3D11VertexShader* a_wrap)
+	winrt::com_ptr<ID3D11VertexShader> CreateVertexShader(std::span<const std::uint8_t> a_bytecode, Options a_options, ID3D11VertexShader* a_wrap,
+		std::shared_ptr<const void> a_keeper)
 	{
-		return VertexShaderHandle::Make(std::move(a_options), a_wrap, a_bytecode);
+		return VertexShaderHandle::Make(std::move(a_options), a_wrap, a_bytecode, std::move(a_keeper));
 	}
-	winrt::com_ptr<ID3D11PixelShader> CreatePixelShader(std::span<const std::uint8_t> a_bytecode, Options a_options, ID3D11PixelShader* a_wrap)
+	winrt::com_ptr<ID3D11PixelShader> CreatePixelShader(std::span<const std::uint8_t> a_bytecode, Options a_options, ID3D11PixelShader* a_wrap,
+		std::shared_ptr<const void> a_keeper)
 	{
-		return PixelShaderHandle::Make(std::move(a_options), a_wrap, a_bytecode);
+		return PixelShaderHandle::Make(std::move(a_options), a_wrap, a_bytecode, std::move(a_keeper));
 	}
-	winrt::com_ptr<ID3D11ComputeShader> CreateComputeShader(std::span<const std::uint8_t> a_bytecode, Options a_options, ID3D11ComputeShader* a_wrap)
+	winrt::com_ptr<ID3D11ComputeShader> CreateComputeShader(std::span<const std::uint8_t> a_bytecode, Options a_options, ID3D11ComputeShader* a_wrap,
+		std::shared_ptr<const void> a_keeper)
 	{
-		return ComputeShaderHandle::Make(std::move(a_options), a_wrap, a_bytecode);
+		return ComputeShaderHandle::Make(std::move(a_options), a_wrap, a_bytecode, std::move(a_keeper));
 	}
 	winrt::com_ptr<ID3D11InputLayout> CreateInputLayout(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements, std::span<const std::uint8_t> a_vsBytecode,
 		Options a_options, ID3D11InputLayout* a_wrap)

@@ -161,6 +161,11 @@ Confirmed in game; details in the decision named.
 -   Graph modes held 5-8 GB more private memory than D3D11 on long flights: the engine retire lane backed up (about 50,000
     entries a second), so frame tickets and water captures stayed alive for seconds behind it. Writers' holds now drop at
     once when not the last reference, and single references share lane entries; decision 496 (`plans/flight-memory.md`).
+-   Native modes rose about 500 MB/s for 15 s after a fast flight ended (24.7 GB held still against 18.3 GB at the
+    flight's end in native Vulkan): DCLF's frame tickets, with their material records, scene tables and water captures,
+    waited behind the engine lane's backlog of released scene objects. Frame holders now retire through their own lane,
+    drained first; engine shader bytecode and DCLF stage binaries are no longer held twice. Held still after
+    `flight-mem-quick`: 13.8 GB (Vulkan) and 14.0 GB (D3D12) against D3D11's 11.8 GB; decision TBD (`plans/graph-memory.md`).
 -   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
     first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
     smaller and upright. The eye is now the drawn camera plus the game half's offset: decision 487, `plans/fp-arms.md`.
@@ -288,8 +293,12 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     (Vulkan: 0.8 GB; 5.9 GB before decision 514), with an allocator peak of 419. Shards now reset when no other list
     is live, and kept recordings and cached handoffs record in their own shards, one epoch group per shard. Still, 770 of
     the main pool's 1,985 recordings at held-60 are dead: inline late batches stack re-recordings in frame shards, and kept
-    groups split across shards when claims contend. Idle shards keep their memory after a spike. **Next:** attribute the
-    remaining dead recordings per shard, and retire idle allocators above the recent high-water mark.
+    groups split across shards when claims contend. Idle shards keep their memory after a spike. On `flight-mem-quick`
+    after decision TBD: 2.0 GB against Vulkan's 0.8 GB at held-15 (`plans/graph-memory.md`). The dead recordings are
+    pinned by inline late batches' unkeyed lists (re-recorded every submission); giving them their own shards or groups
+    cost 330-510 more allocators for no clear non-local gain, and was reverted. **Next (design decision):** record inline
+    batches once and key them, or reset their shards on another rule; and retire idle allocators above the recent
+    high-water mark.
 -   **Every engine mesh buffer takes its own buffer view ref pair.** In graph mode each static engine vertex or index buffer is
     its own ORG buffer (`Engine/Buffers/EngineBuffers.cpp`), and its pair lives as long as the game keeps the buffer. Pairs now
     take slots from ORG's 1,000,000-slot heap like any other descriptor (decision 460), so a large load order no longer runs into

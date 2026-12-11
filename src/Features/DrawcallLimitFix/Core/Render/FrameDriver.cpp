@@ -400,9 +400,10 @@ namespace DCLF
 	{
 		if (ticket == a_ticket)
 			return;
-		// The render side's reference retires through the engine lane: it may be the ticket's last (its late-pose plan holds engine objects).
+		// The render side's reference retires through the frame lane: it may be the ticket's last (its installed frame may hold a
+		// publication's last reference).
 		if (ticket)
-			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(ticket));
+			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(ticket));
 		ticket = std::move(a_ticket);
 	}
 
@@ -422,11 +423,11 @@ namespace DCLF
 		ticketsMade.fetch_add(1, std::memory_order_relaxed);
 		if (!previous)
 			return;
-		// It may hold engine references (the late-pose plan), so it goes to the engine lane, after the newest frame that may have rendered
-		// it. A ticket no render took retires unused; its sampling job ran all the same.
+		// It may hold a publication's last reference, so it goes to the frame lane, after the newest frame that may have rendered it. A
+		// ticket no render took retires unused; its sampling job ran all the same.
 		if (!previous->rendered.load(std::memory_order_acquire))
 			ticketsUnrendered.fetch_add(1, std::memory_order_relaxed);
-		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(previous));
+		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(previous));
 	}
 
 	std::shared_ptr<const FrameTicket> FrameDriver::GameFrameStart(std::uint64_t a_snapshot, bool a_takeScene)
