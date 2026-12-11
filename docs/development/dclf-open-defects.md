@@ -85,6 +85,11 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Water in cells that streamed in drew nearly transparent in the graph modes (user, Save105, after a flight; a straight
+    load was fine): the cell's water is captured before `TESWaterSystem::AddWater` and the cell attach's flowmap setup
+    store its plane, offsets and water flags inline, so the mirror kept a zero plane and flags 0xc4. SWF hooks both writers
+    (`SWF_HOOK_WATER_ADD`, `SWF_HOOK_WATER_FLOWMAP`, ABI minor 12) and the water port pushes the property update;
+    `water-save105` shows the surface after the flight in all three graph modes; decision TBD (`plans/water-opacity.md`).
 -   `quick` failed its reference shots in every mode by chance (27-37 wrong tiles against a limit of 33; native-d3d12 on
     lightness): "autoload" loaded the lab character's newest save, and the user's play saves (Save104, 2026-12-09) moved the
     scene away from Save95's guard fight, where the references were taken. base.toml pins `game.autoload_save` to Save95, and
