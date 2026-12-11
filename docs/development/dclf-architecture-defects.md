@@ -74,3 +74,12 @@ The read detector exempts Renderer, GraphicsState, ShadowState, Shaders, the acc
 renderer). `FrameConstants.cpp`'s read of the projected-UV textures at the start of `BSGraphics::State` is the first to check.
 **Next:** wrap the unwrapped reads, list the fields of these objects the game thread writes and move them to the snapshot, and
 add a debug switch with hardware write watchpoints on chosen fields for the game thread.
+
+## CellFreeDeferFix keeps its pending cells behind a mutex (minor)
+
+`CellFreeDeferFix` (`src/EngineFixes/CellFreeDeferFix.cpp`, decision 537) keeps the blocks of purged cells that a loader
+task may still read in a vector guarded by `g_pendingLock`. The purge runs on any thread (in lockstep, on the simulation
+lane's workers), so every drop takes the lock to drain freeable entries and to add its own. The loader never takes it; it
+shares only the atomic epoch slots, so the fix's correctness does not depend on the lock. It is uncontended in practice
+(about 100 drops a run, at most 17 pending). **Next:** replace it with a lock-free list: drops push onto an atomic stack,
+and the drain takes the whole stack with an exchange, frees what no running task's epoch covers and pushes the rest back.
