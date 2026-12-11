@@ -494,6 +494,18 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     checkpoints: `command list end` and `copy Engine::kPLAYER_FACEGEN_TINT to Native::Texture2D`. The same build passed the
     config before and after. **Next:** on a repeat, check the facegen tint copy's destination extent and lifetime.
 
+-   **Native D3D12: the main thread spun forever in an engine task wait under the lane tail's main update** (once,
+    2026-12-11, run `1211-115946-streamcompact-native-d3d12-sc-defrag-sc-off-d12`, relocation compaction off; minidump and
+    stacks `CommunityShaders-Kill-20261211-120648-24136.*` in the run). During a flight the main thread stopped logging,
+    spinning in a pause/cmpxchg loop at `SkyrimSE+0xdfda80..0xdfdaf1` that waits for `[task+0xC]` to become 1 or 5. Path:
+    `Hooks::Main_Update`, `Simulation::Lane` tail `MainUpdate`, `LaneCall<8>` (`LaneSites.cpp:162`),
+    `TESModelTextureSwap::sub_14019B780`, `NiAVObject::sub_140221790`, `BGSFootstep::ReadFromFileStream_1402C1580`,
+    `TESForm::sub_140192370`. Every other thread was idle, so the task it waited on never ran: likely an engine task the
+    lane's split of the main update lost, or never queued. The render thread kept presenting (80-190 fps), so the game looks
+    alive while the world is frozen. The rerun of the same config passed. **Next:** from the dump, name the task (its
+    owner, vtable, state word) and which queue should have run it; check whether that queue's worker is one the lane
+    parks or holds while the tail runs `LaneCall<8>`.
+
 -   **Access violations at exit.** Twice, 2026-12-03, user runs on `diag/shadow-trace` crashed while the game closed, on
     worker threads in engine code (`plans/shadowslots.md`). It looked like a shutdown race; not verified. **Next:** on a repeat,
     check whether a CS or DCLF thread still ran while the engine tore down.
