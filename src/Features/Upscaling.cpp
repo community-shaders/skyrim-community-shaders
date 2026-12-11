@@ -620,7 +620,8 @@ void Upscaling::ApplyHardwareDefaults()
 			settings.upscaleMethod = (uint)UpscaleMethod::kDLSS;
 			settings.upscaleMethodNoDLSS = (uint)UpscaleMethod::kFSR;
 			logger::info("[Upscaling] Hardware default: DLSS selected (NVIDIA GPU detected)");
-		} else if (sl->IsXeSSSupported()) {
+		} else if (sl->IsXeSSHardwareAccelerated()) {
+			// XeSS loads on any vendor's card, but runs its matrix-engine path only on Intel's; elsewhere FSR stays.
 			settings.upscaleMethod = (uint)UpscaleMethod::kXeSS;
 			logger::info("[Upscaling] Hardware default: XeSS selected (Intel GPU detected via Streamline)");
 		}

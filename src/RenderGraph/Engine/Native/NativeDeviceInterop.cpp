@@ -424,10 +424,9 @@ namespace RenderGraph::Engine::Native
 	{
 		if (!g_device || !a_texture)
 			return nullptr;
-		// A defrag move leaves the new image in CopyDest, and some user of the handle takes it as resting in Common (D3D12
-		// validation reports a render target draw finding it in CopyDest). So defrag leaves these textures alone. Frame placement
-		// still places them: a placement change is followed every frame.
-		::RenderGraph::Relocation::Pin(*a_texture);
+		// The texture may move (callers pin those that must not): a loading-screen defrag leaves the new image in Common, as the
+		// record's users take it, and FollowGraphTextures points the record at it. Frame placement places it again; that too is
+		// followed every frame.
 		const bool deferred = a_flags == WrapFlags::DeferInitialize;
 		const auto dimension = static_cast<D3D11_RESOURCE_DIMENSION>(a_wrap.dimension);
 		const TextureRequest request = WrapRequestOf(a_wrap, nullptr, a_name);

@@ -78,6 +78,7 @@
 #include "RenderGraph/Engine/TonemapAnchor.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/ImportCallSites.h"
+#include "Vram/BlockTrim.h"
 #include "Vram/Debug.h"
 #include "Vram/VramLedger.h"
 #include "TextureStreaming/Census.h"
@@ -1223,12 +1224,15 @@ namespace Hooks
 			switch (a_msg) {
 			case WM_ACTIVATEAPP:
 				Upscaling::NotifyWindowFocus(a_wParam != FALSE);
+				Vram::BlockTrim::NotifyFocus(a_wParam != FALSE);
 				break;
 			case WM_ACTIVATE:
 				Upscaling::NotifyWindowFocus(LOWORD(a_wParam) != WA_INACTIVE);
+				Vram::BlockTrim::NotifyFocus(LOWORD(a_wParam) != WA_INACTIVE);
 				break;
 			case WM_SETFOCUS:
 				Upscaling::NotifyWindowFocus(true);
+				Vram::BlockTrim::NotifyFocus(true);
 				break;
 			case WM_KILLFOCUS:
 				Upscaling::NotifyWindowFocus(false);

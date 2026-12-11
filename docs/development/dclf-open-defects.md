@@ -105,6 +105,13 @@ Confirmed in game; details in the decision named.
 -   Native: other plugins' hooks on Renderer::End's timer call (BobbingFramework's Havok update, the ImGui menus) ran on CS's
     render thread beside the game (user report crash_coc_whiterun). They run on the game thread at the routed update's end,
     where Main::DrawFrame calls End; decision 524 (`plans/mod-repro.md`).
+-   The upscaler's hardware default picked XeSS on any card Streamline loads it for ("Intel GPU detected" on an RX 9070 XT,
+    test4 swapchain_create_fail): it now needs an Intel adapter (`IsXeSSHardwareAccelerated`); decision 525
+    (`plans/vram-trim.md`).
+-   `CS_ORG_DEFRAG`'s Pin cause (decision 422): a move left the new image in CopyDest. ORG now leaves moved resources in
+    Common, D3D12 copies whole BC mips without a box, 3D textures move every slice; engine textures move, engine targets and
+    buffers stay put for named reasons. The switch stays off: it frees no block. Decision TBD (`plans/vram-trim.md`).
+
 -   Water in cells that streamed in drew nearly transparent in the graph modes (user, Save105, after a flight; a straight
     load was fine): the cell's water is captured before `TESWaterSystem::AddWater` and the cell attach's flowmap setup
     store its plane, offsets and water flags inline, so the mirror kept a zero plane and flags 0xc4. SWF hooks both writers
@@ -308,9 +315,12 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 
 -   **Native, 8 GB: GPU time 26 -> 120 ms over budget** (`plans/test4-issues.md`, user report
     lowfps_after_unfocused_for_a_while). The process sits at 7.93 GB against a 7.54 GB budget, and
-    `cs.shadow-mask.world.draws` takes 88 ms, `cs.dclf.shadow.frame-values-scatter` 8 ms: paging. CS's allocator keeps 1.2 GB
-    of empty heap blocks. **Next:** release empty blocks when over budget (memory leads), then an 8 GB run that refocuses after
-    another process filled VRAM.
+    `cs.shadow-mask.world.draws` takes 88 ms, `cs.dclf.shadow.frame-values-scatter` 8 ms: paging. The allocator's 1.2 GB of
+    slack is free space inside its 63 blocks, none of them empty (`plans/vram-trim.md`): an interior load frees the
+    exterior's resources and every block keeps a few pinned survivors (lab: 43-55% of the blocks free in Dragonsreach after a
+    flight). Empty blocks are now released near the budget and on refocus (decision 525), which frees nothing here; the
+    loading-screen defragmenter moves engine textures correctly now but frees no block. **Next (user decision):** the defrag
+    design in `plans/vram-trim.md` (pinned allocations in blocks of their own; follow paths; read-only moves in play).
 
 -   **Native: an NPC invisible but pickable** (`plans/test4-issues.md`, user report invisible_npc, 696cd7684, before
     decisions 488 and 509). Idolaf in Whiterun: node `currentFade` 0 in `fades.json` for 21 actors, VRAM Budget unloading

@@ -4,6 +4,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraphRuntimeInternal.h"
+#include "Vram/BlockTrim.h"
 
 std::shared_ptr<rhi::TimelinePtr> RenderGraphRuntime::FrameWaitTimeline() const
 {
@@ -145,10 +146,11 @@ namespace
 			return;
 		}
 		wasLoading = true;
-		// ORG's defaults: Full passes of up to 512 MB, at most 4 passes and 40 ms a frame. Buffers move too: a buffer view ref
-		// keeps its slot, and the holders of device addresses follow the journal (Relocation::FollowBufferMoves).
+		// ORG's defaults: Full passes of up to 512 MB, at most 4 passes and 40 ms a frame. Textures only: after a buffer move
+		// DCLF's scene set does not take the new device addresses before its frames draw (native Vulkan stops on an uncovered
+		// epoch, "addresses current false"), so buffers stay where they are.
 		org::relocation::DefragmentBudget budget{};
-		budget.moveBuffers = true;
+		budget.moveBuffers = false;
 		// Per-frame buffers have their own blocks, so the shared blocks' slack is low (about 11-13 %, 120-140 MB).
 		// Start above 10 % (and ORG's 64 MB).
 		budget.minSlackFraction = 0.10;
@@ -172,6 +174,9 @@ void RenderGraphRuntime::SealPresented()
 		DefragmentAtLoadingScreens(*impl->host);
 		RenderGraph::Engine::Native::FollowRelocations();
 	}
+	// Empty allocator blocks go back to the driver near the budget. After the defragmenter, whose campaign keeps them meanwhile.
+	if (impl && impl->host && FrameAnchors::IsRenderOwner())
+		Vram::BlockTrim::AtFrameEnd();
 	// Every stage committed and the present sent the frame's work on, so this release is outside every stage window.
 	if (impl) {
 		auto released = std::make_shared<std::vector<std::shared_ptr<const void>>>();
