@@ -331,7 +331,8 @@ namespace DCLF::Features::Fades
 
 		/**
 		 * @brief A ticket no render took hands its updates to the next one, as the main fade step counts every update the adopted
-		 * snapshot stands for. The older batch's inputs stand for all, as within one update.
+		 * snapshot stands for. The older batch's inputs stand for all, as within one update. Each root is kept once with its update
+		 * count, so a long render stall folds into a batch no larger than the roots that animated.
 		 */
 		std::shared_ptr<const void> FoldAnimatedParts(const std::shared_ptr<const void>& a_older, const std::shared_ptr<const void>& a_fresh)
 		{
@@ -341,7 +342,27 @@ namespace DCLF::Features::Fades
 			auto folded = std::make_shared<AnimatedBatch>(older);
 			if (a_fresh) {
 				const auto& fresh = *static_cast<const AnimatedBatch*>(a_fresh.get());
-				folded->roots.insert(folded->roots.end(), fresh.roots.begin(), fresh.roots.end());
+				std::vector<AnimatedFadeRoot> roots;
+				roots.reserve(older.roots.size() + fresh.roots.size());
+				ankerl::unordered_dense::map<const void*, std::size_t> index;
+				index.reserve(roots.capacity());
+				const auto add = [&](const AnimatedFadeRoot& a_root) {
+					const auto [it, inserted] = index.try_emplace(a_root.node, roots.size());
+					if (inserted) {
+						roots.push_back(a_root);
+						return;
+					}
+					auto& at = roots[it->second];
+					if (at.slot == a_root.slot && at.generation == a_root.generation)
+						at.updates += a_root.updates;
+					else
+						at = a_root;  // the node now has another row: only the newer one can match the tables
+				};
+				for (const auto& root : older.roots)
+					add(root);
+				for (const auto& root : fresh.roots)
+					add(root);
+				folded->roots = std::move(roots);
 				if (!folded->inputs.valid)
 					folded->inputs = fresh.inputs;
 				else
@@ -391,8 +412,9 @@ namespace DCLF::Features::Fades
 		for (const auto& root : a_roots) {
 			if (root.slot >= slots || nodes[root.slot] != root.node || rows[root.slot].generation != root.generation)
 				continue;
-			if (counts[root.slot]++ == 0)
+			if (counts[root.slot] == 0)
 				a_stamps.slots.push_back(root.slot);
+			counts[root.slot] += root.updates;
 		}
 		std::sort(a_stamps.slots.begin(), a_stamps.slots.end());
 		a_stamps.counts.reserve(a_stamps.slots.size());
