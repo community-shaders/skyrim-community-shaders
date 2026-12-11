@@ -29,6 +29,7 @@ namespace RenderGraph::Engine::MainTick
 			bool front = false;          // an AddFront callback is the first
 			bool installed = false;
 			bool failed = false;
+			bool ranAtPassStart = false;                       // RunIdle ran the idle callbacks in this update: the tick skips them
 			std::chrono::steady_clock::time_point lastIdle{};  // the last tick that ran the idle callbacks
 		};
 
@@ -77,14 +78,18 @@ namespace RenderGraph::Engine::MainTick
 				for (const auto& callback : ticks.callbacks) {
 					// An idle callback waits for a tick with no engine job running beside it.
 					if (callback.idle) {
-						if (!idle)
-							idle = IdleTick(ticks);
+						if (!idle) {
+							// The idle join can wait for the simulation lane's tail.
+							const StallProbe::SlowScope slow("main tick: idle join", nullptr, 1000);
+							idle = !ticks.ranAtPassStart && IdleTick(ticks);
+						}
 						if (!*idle)
 							continue;
 					}
 					const StallProbe::SlowScope slow(callback.name.c_str());
 					callback.run();
 				}
+				ticks.ranAtPassStart = false;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -145,6 +150,23 @@ namespace RenderGraph::Engine::MainTick
 		g_waitHook.store(a_hook, std::memory_order_release);
 		g_busy.store(a_busy, std::memory_order_release);
 		g_idleJoin.store(a_join, std::memory_order_release);
+	}
+
+	void RunIdle()
+	{
+		auto& ticks = Get();
+		std::scoped_lock lock(ticks.mutex);
+		if (!ticks.installed)
+			return;
+		const StallProbe::Scope probe(StallProbe::CsPart::MainTick);
+		ticks.lastIdle = std::chrono::steady_clock::now();
+		ticks.ranAtPassStart = true;
+		for (const auto& callback : ticks.callbacks) {
+			if (!callback.idle)
+				continue;
+			const StallProbe::SlowScope slow(callback.name.c_str());
+			callback.run();
+		}
 	}
 
 	void WaitForFrameJobsOriginal()
