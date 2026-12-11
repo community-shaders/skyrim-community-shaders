@@ -116,7 +116,7 @@ records nothing, yet it held:
 | d3d11, delayed init (`ms-d11-tracy`) | 10,853 | 10,869 | 11,965 | 11,052 |
 | native-vulkan before (`ms-vk-census`) | 12,599 | 16,435 | 18,321 | 24,313 |
 | native-vulkan, delayed init (`ms-vk-tracy`) | 11,975 | 15,699 | 17,673 | 23,547 |
-| d3d11 with heap probe, delayed init only (`ms-d11-tt`) | 10,928 | 10,855 | 11,989 | 11,001 |
+| d3d11 with heap probe, delayed init only (`ms-d11-tt`, run deleted) | 10,928 | 10,855 | 11,989 | 11,001 |
 | d3d11 with heap probe, plus deferred symbols (`ms-d11-sym`) | 10,607 | 10,409 | 12,200 | 11,222 |
 
 Private MiB. Delayed init: CS's committed memory went from 806 to 172 MiB (d3d11, AllocProbe by module), and private bytes
@@ -152,7 +152,7 @@ worker and copy threads). d3d11 (`ms-d11-tt6`, ORG off) connected and recorded t
 
 ## Decisions taken without the user
 
-- The diagnostics stay uncommitted (`src/Vram/AllocProbe.h` in the worktree, not in git): the heap probe costs CPU and memory,
+- The diagnostics stay uncommitted (archived as `org-port-worktrees/_notes/memdiag/memsurvey-AllocProbe.h`, `memsurvey-hooks.diff` and `memsurvey-heapsum.py`; `CS_AB_PROBE=1` turns them on): the heap probe costs CPU and memory,
   and the D3DKMT and census parts only serve surveys.
 - Tracy's fixes are port-level and only take effect with `TRACY_ON_DEMAND`; the always-on profile (no on-demand) is unchanged.
 - No change to `ShaderCache`'s blob retention, DXVK, or ORG's upload pools. The pools are bounded (warm ring 128 MB,
