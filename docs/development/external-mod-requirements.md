@@ -302,3 +302,22 @@ contact listener to the main update without a read-then-clear gap.
 
 **Not exercised:** its `Collision_*` annotations, recoil animations and pitch modifier need Nemesis or Pandora output, which is
 not installed. Its default weapon collisions (vanilla swing events) ran in lane-combat and compat-render.
+
+## CinematicDoF (CinematicDoFStandalone)
+
+Seen in test4's guest black screen ([plans/mod-repro.md](plans/mod-repro.md), decision 523). CinematicDoF runs its depth of field
+in compute shaders on the D3D11 immediate context, then copies the result into the engine's `kMAIN` with
+`CopySubresourceRegion`.
+
+**What CS does:** under the render graph, other plugins' writes into engine or CS textures are dropped and logged once per call
+site, in both native and guest: copies, updates, mip generation and clears. Their reads of those textures still work. In guest the
+copy used to run at once on DXVK's immediate context, while the dispatches that fill its source were deferred to the present, so
+an empty texture landed in `kMAIN` and the world went black. With the write dropped, the world draws normally and CinematicDoF's
+effect does not appear.
+
+**Why CS does not replay the write:** writing into the engine's scene textures from outside the frame sidesteps the render graph's
+ordering, and the effect overlaps CS's own post-processing (its DoF, and Effects11 if present), which would apply over or under
+it unpredictably. CS's PostProcessing has a depth of field of its own.
+
+**What would let it work:** run the effect as a CS post-processing step, or through a declared hook where the scene texture is
+handed to the plugin in frame order ([cs-plugins-api.md](cs-plugins-api.md)), rather than writing into `kMAIN` directly.
