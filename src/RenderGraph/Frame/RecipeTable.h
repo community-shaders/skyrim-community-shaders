@@ -427,25 +427,6 @@ namespace RenderGraph::Frame::Recipes::Table
 		return kKinds.back();
 	}
 
-	/**
-	* @brief Resources a stage reads before the stage that writes them, so it reads the previous frame's contents. Checked by hand.
-	* DCLF's stages are exempt, since their colour draws declare every frame texture a colour draw may read. Their Z-prepass draws declare none.
-	*/
-	// Physical Sky's LUTs, AP shadow, sky tail and cloud outputs: the sky's reflection faces draw in the start stage, before the pre-depth
-	// and pre-main stages make this frame's. D3D11 does the same (the faces render before EarlyPrepass and Prepass), and they keep their
-	// contents across frames (History/Persistent).
-	// IBL's two SH textures: the sky faces (start) read last frame's, since the projection runs at Prepass (pre-main). Both are History.
-	// Dynamic Cubemaps' env: IBL's projection (pre-main) reads last frame's, as on D3D11; it is published (deferred+water) and Persistent.
-	// Atmosphere and Fog's reflection medium (start) reads the previous frame's multiscatter LUT, Skylighting's probes and Terrain
-	// Shadows' heights too, as D3D11's RenderReflection does before EarlyPrepass and Prepass. They are History or Persistent.
-	inline constexpr std::array<std::string_view, 32> kPreviousFrame{ "DynamicCubemaps::Env", "DynamicCubemaps::EnvTextureBC6H", "DynamicCubemaps::EnvReflectionsBC6H",
-		"Engine::kREFRACTION_NORMALS", "Engine::kUNDERWATER_MASK", "Engine::kWATER_DISPLACEMENT", "Engine::kWATER_DISPLACEMENT_SWAP", "Engine::Texture2D 320x320",
-		"Engine::kMAIN_COPY", "IBL::EnvIBL", "IBL::SkyIBL", "TerrainBlending::BlendedDepth16", "Engine::Depth::kMAIN_COPY", "PhysicalSky::TransmittanceLut",
-		"PhysicalSky::SkyViewLut", "PhysicalSky::ApLut", "PhysicalSky::DiskPhaseLut", "PhysicalSky::ApShadow",
-		"PhysicalSky::SkyTail", "PhysicalSky::ShadowVolume", "PhysicalSky::CloudShadowMean", "PhysicalSky::VolTr", "PhysicalSky::VolLum",
-		"PhysicalSky::VolAux", "PhysicalSky::VolCubeTr", "PhysicalSky::VolCubeLum", "PhysicalSky::VolCubeDepth", "PhysicalSky::LightningChannels",
-		"PhysicalSky::LightningReflection", "PhysicalSky::MultiscatterLut", "Skylighting::ProbeArray", "TerrainShadows::ShadowHeight" };
-
 	// What is derived from the table.
 
 	constexpr std::uint32_t StepCount(const Stage& a_stage)

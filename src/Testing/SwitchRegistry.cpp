@@ -219,6 +219,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "ORG_FRAME_PLACEMENT_LOG", .key = "org.frame_placement_log", .type = Bool, .defaultValue = "0", .description = "true: log every frame-placement resource and slot" },
 			{ .name = "ORG_GRAPH_REPLAY_OUTPUT" },
 			{ .name = "ORG_LATCH_WRITE_CHECK", .key = "org.latch_write_check", .type = Int, .defaultValue = "0", .description = "1: log a host write into a stable run's latch or gate region while its last submission may still read it; 2: also end the process" },
+			{ .name = "ORG_LIFETIME_CHECK", .key = "org.lifetime_check", .type = Bool, .defaultValue = "0", .description = "log each resource kept across frames (History or Persistent) that the frame writes before reading, so a Transient lifetime would do" },
 			{ .name = "ORG_RELOCATION_OVERLAP_CHECK", .key = "org.relocation_overlap_check", .type = Bool, .defaultValue = "0", .description = "log every relocation batch admitted out of GPU order, taken without waiting for an earlier access on another queue, or raced by an uploader copy" },
 			{ .name = "ORG_RELOCATION_POISON", .key = "org.relocation_poison", .type = Bool, .defaultValue = "0", .description = "fill the memory each relocation leaves with 0x7FC00000 when it is freed, and keep it 8 commits, so a late reader reads the pattern" },
 			{ .name = "ORG_RELOCATION_STRESS", .key = "org.relocation_stress", .type = Int, .defaultValue = "0", .description = "<n>: ORG moves n ReadOnly graph backings at each relocation commit, to test the follow path" },

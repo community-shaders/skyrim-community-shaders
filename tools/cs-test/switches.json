@@ -2260,6 +2260,16 @@
 			"description": "1: log a host write into a stable run's latch or gate region while its last submission may still read it; 2: also end the process"
 		},
 		{
+			"name": "ORG_LIFETIME_CHECK",
+			"key": "org.lifetime_check",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "log each resource kept across frames (History or Persistent) that the frame writes before reading, so a Transient lifetime would do"
+		},
+		{
 			"name": "ORG_RELOCATION_OVERLAP_CHECK",
 			"key": "org.relocation_overlap_check",
 			"type": "bool",
