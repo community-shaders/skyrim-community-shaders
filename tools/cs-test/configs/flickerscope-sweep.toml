@@ -1,0 +1,104 @@
+# FlickerScope while the camera turns (plans/flickerscope.md): the still scene of flickerscope-static, with the view swept by the
+# input tap ("look", no OS input) right, then left, then up and down, and the injector on. The motion vectors align the ring, so
+# injected blips must still be found while the camera moves. Compose it with a mode: native-vulkan+flickerscope-sweep.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "flicker-scope"
+arg = "sweep:inject=1:period=60"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 5
+do = "look"
+arg = "12"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 15
+do = "look"
+arg = "-12"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 15
+do = "look"
+arg = "30"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "look"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 5
+do = "flicker-scope-stop"
+arg = "sweep"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

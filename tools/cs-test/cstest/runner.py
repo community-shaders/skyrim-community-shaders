@@ -10,7 +10,7 @@ import signal
 import time
 from pathlib import Path
 
-from . import collect, cpuload, flicker, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
+from . import collect, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
 from .paths import CONFIG_DIR, DATA_DIR, LOG_FILE, STATUS_FILE
@@ -259,7 +259,7 @@ def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path
             return final, status
 
 
-def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0):
+def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None):
     """The harness's own checks, after a passed run: the CPUs CS's scheduler sized itself for (cpus: the run's affinity, else
     the machine's), shots on disk, forbidden log lines, the milestone reached, the graph frames, the reference shots (refs,
     from shotref.check_run), the bursts (from flicker.check_run) and the census's limits (sched, from sched.evaluate:
@@ -290,6 +290,8 @@ def check_expectations(contract, run_dir, status, final, refs=None, bursts=None,
         return Final("failed", "; ".join(refs["failures"]) + " (harness)", "harness")
     if bursts and bursts.get("failures"):
         return Final("failed", "; ".join(bursts["failures"]) + " (harness)", "harness")
+    if scopes and scopes.get("failures"):
+        return Final("failed", "; ".join(scopes["failures"]) + " (harness)", "harness")
     if sched and sched.get("failures"):
         outcome = "inconclusive" if sched.get("inconclusive") else "failed"
         return Final(outcome, "; ".join(sched["failures"]) + (" while other processes saturated the CPUs" if outcome == "inconclusive" else "")
@@ -639,11 +641,16 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     for name, found in watches.items():
         for text_line in flicker.watch_lines(name, found):
             log(text_line)
+    # FlickerScope instances: whatever the outcome, as the watches.
+    scopes = flickerscope.check_run(contract, harness, run_dir, Path(run_dir).parent) if not harness.get("cs_off") else {"scopes": {}, "failures": []}
+    for name, found in scopes["scopes"].items():
+        for text_line in flickerscope.lines(name, found):
+            log(text_line)
     cpu = watch.cpu.result() if watch.cpu else None
     sched = census_result(run_dir, harness, cpu, log) if watch.census else None
     watch.census = None
     if not harness.get("cs_off"):
-        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0)
+        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0, scopes)
     scan = collect.scan_log(run_dir / LOG_FILE)
     fault = ((status or {}).get("fault") or {}).get("address") or scan["fault_address"]
     shots = collect.shots_in(run_dir)
@@ -661,6 +668,8 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         line += f" ({flicker.text(bursts)})"
     if flicker.watch_text(watches):
         line += f" ({flicker.watch_text(watches)})"
+    if flickerscope.text(scopes):
+        line += f" ({flickerscope.text(scopes)})"
     if cpuload.text(cpu):
         line += f"; {cpuload.text(cpu)}"
     if sched_mod.text(sched):
@@ -686,6 +695,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "shot_refs": refs,
         "flicker": bursts,
         "flicker_watch": watches,
+        "flicker_scope": scopes,
         "detectors": detected,
         "first_error": scan["first_error"] or (status or {}).get("last_error", ""),
         "fault": (status or {}).get("fault") or ({"address": fault} if fault else {}),
