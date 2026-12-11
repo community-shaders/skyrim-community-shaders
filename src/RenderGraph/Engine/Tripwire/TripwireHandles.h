@@ -184,7 +184,9 @@ namespace RenderGraph::Engine::Tripwire
 		 * or the context's vtable (or detour CS's method there) and forward to it: every call through the slot then returns into
 		 * the patch, and the engine's and CS's own calls would be judged as that plugin's (made on the side device in native mode).
 		 * When a_caller is inside the function such a patch leads to, this is the patch's own caller, the next frame up the stack;
-		 * otherwise a_caller. A plugin's own call through its patch stays its own. Handle methods and OuterCaller judge by it. Any
+		 * otherwise a_caller. A plugin's own call through its patch stays its own. Handle methods and OuterCaller judge by it. Where
+		 * the patches lead is worked out once per state of the two vtables and CS's methods there, and a call site's verdict once
+		 * per thread and state, so a repeat call from another plugin costs a check of the slots and a lookup. Any
 		 * thread.
 		 */
 		const void* ThroughPatches(const void* a_caller);
