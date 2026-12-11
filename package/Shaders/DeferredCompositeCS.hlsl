@@ -7,6 +7,22 @@
 #include "Common/Shading.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
+
+#include "Common/Game.hlsli"
+
+#if defined(WATER_EFFECTS)
+SamplerState SampColorSampler : register(s2);
+// Per-frame caustics data. Every tunable value is baked in ShoreCaustics.hlsli.
+cbuffer ShoreCausticsParams : register(b1)
+{
+	// x = flowmap width, y = height, z = offsetX, w = offsetY
+	float4 ShoreCausticsFlowMap;
+	// x = sun shadow bound, y = world-locked data bound (both 0/1)
+	float2 ShoreCausticsFrame;
+};
+#include "WaterEffects/ShoreCaustics.hlsli"
+#endif
+
 Texture2D<float3> SpecularTexture : register(t0);
 Texture2D<unorm float3> AlbedoTexture : register(t1);
 Texture2D<unorm float3> NormalRoughnessTexture : register(t2);
@@ -314,6 +330,26 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 #endif
 
 	color = ColorManagement::LinearToScene(color);
+
+#if defined(WATER_EFFECTS)
+	// Exterior only: interiors have no world water data and the flowmap
+	// fallback would read exterior water at interior coordinates.
+	if (depth < 1.0 && !SharedData::InInterior)
+	{
+		const float4 receiverWaterData = SharedData::GetWaterData(positionWS.xyz);
+		const float estimatedWaterZ = (receiverWaterData.w > WaterEffects::NO_WATER_SENTINEL / 2.0) ? receiverWaterData.w : (positionWS.z - 70.0);
+
+		float3 shoreWaterPos;
+		float3 shoreCaustics = WaterEffects::ComputeCausticsAboveWater(
+			positionWS.xyz,
+			normalWS,
+			estimatedWaterZ,
+			shoreWaterPos);
+
+
+		color += shoreCaustics;
+	}
+#endif
 
 #if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled && depth < 1 - 1e-6) {
