@@ -4307,3 +4307,17 @@ pushes until the user is back.
      patterns on snow and a rock drawn without its snow are unattributed. cs-test's `fly` replays a segment of a flight
      (`--set fly.segment=N`, 20 s each) and maps a run's events to flight time and segment. FlickerScope labels events held
      near the camera (`near_hold`) without gating them.
+
+531. **Relocation phase 3: moves finish one at a time, mapped memory has its own group, backings are versioned** (lead
+     bufmove, [relocation-design.md](relocation-design.md); ORG 17a3c5f, BasicRHI a036c17). BasicRHI finishes defrag moves one
+     at a time (open-move counts per block, a block-set generation cursor, planning-lock statistics), keeps the immovable-block
+     count per block vector (it was shared), and stops replanning an immovable lone block; campaigns now end with nothing
+     left to move. Mapped memory goes in `MemoryGroup::Mapped` pools. Publications pin a `BackingVersion` with a moved-away
+     flag, made lazily at the first capture of each generation, in place of `Service::MovedFrom` (design section 14, steps
+     1-2). Every graph `Options` states a lifetime (no default); an engine-target table replaces the frame-placed hand lists;
+     lifetimes replace `kPreviousFrame`, and the read-order check exempts reads kept across frames. Writes to sealed resources
+     are refused at each graph's plan and in the writable-view setters (fatal in development builds; device-address writes and
+     copies outside the graphs are not covered); `Seal` refuses resources with UAV, RTV or DSV views. cs-test fails a run that
+     refuses a creation. Stress, sync validation and quick pass in all three modes with no overlap misses. The planning lock is
+     held up to 7.3 ms a pass at a door load (42-50 blocks), so phase 4's worker plans from a snapshot. Nothing moves during
+     play yet.
