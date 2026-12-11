@@ -303,7 +303,13 @@ namespace FlickerScope::Graph
 	{
 		CameraSample sample;
 		const auto& block = Snapshot::FrameCamera::Main();
-		const auto viewProj = Snapshot::FrameCamera::RowMajor(&block.data.CameraViewProjUnjittered);
+		// The detect pass applies a matrix to a column vector (clip = M p, dot with each row), as the shaders' row_major
+		// mul(M, p) does with the block's memory as stored. RowMajor gives the engine's row-vector form (clip = p M), its transpose.
+		const auto engine = Snapshot::FrameCamera::RowMajor(&block.data.CameraViewProjUnjittered);
+		std::array<float, 16> viewProj;
+		for (int r = 0; r < 4; ++r)
+			for (int c = 0; c < 4; ++c)
+				viewProj[r * 4 + c] = engine[c * 4 + r];
 		const auto inverse = Snapshot::FrameCamera::Inverse(viewProj);
 		for (int i = 0; i < 16; ++i) {
 			sample.viewProj[i] = viewProj[i];
