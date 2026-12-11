@@ -155,24 +155,23 @@ namespace WaterEffects
 	{
 		float3 direction;
 		float3 color;
-		float  weight;
+		float weight;
 	};
 
 	struct WaterSource
 	{
 		float3 waterPos;
-		float  waterZ;
+		float waterZ;
 		float2 flowDir;
-		float  flowSpeed;
-		float  flowStrength;
-		bool   flowIsExact;
+		float flowSpeed;
+		float flowStrength;
+		bool flowIsExact;
 	};
 
 	// Absolute point required: a camera-relative one drifts with the camera.
 	float2 LocalFlowDirection(float2 absoluteWaterXY, float2 baseDir, float time)
 	{
-		float angle = sin(dot(absoluteWaterXY, float2(0.0011, 0.0007)) + time * 0.035) * 0.1
-		            + sin(dot(absoluteWaterXY, float2(-0.0006, 0.0014)) - time * 0.023) * 0.07;
+		float angle = sin(dot(absoluteWaterXY, float2(0.0011, 0.0007)) + time * 0.035) * 0.1 + sin(dot(absoluteWaterXY, float2(-0.0006, 0.0014)) - time * 0.023) * 0.07;
 		float s, c;
 		sincos(angle, s, c);
 		return float2(baseDir.x * c - baseDir.y * s, baseDir.x * s + baseDir.y * c);
@@ -280,8 +279,7 @@ namespace WaterEffects
 
 			if (hasFlowmap)
 				flow = SampleFlowmap(waterPos.xy + FrameBuffer::CameraPosAdjust.xy);
-		}
-		else if (hasFlowmap) {
+		} else if (hasFlowmap) {
 			// Pre-heightfield fallback: flowmap proves presence, grid gives height.
 			if (!HasExposedWater(waterPos.xy + FrameBuffer::CameraPosAdjust.xy))
 				return false;
@@ -408,7 +406,8 @@ namespace WaterEffects
 
 		float highSample = WaterCaustics.SampleLevel(SampColorSampler, uvHigh, mip).x;
 		float3 highCol = float3(highSample, highSample, highSample);
-		[branch] if (chromatic) {
+		[branch] if (chromatic)
+		{
 			highCol = float3(
 				WaterCaustics.SampleLevel(SampColorSampler, uvHigh - disp, mip).x,
 				highSample,
@@ -532,13 +531,15 @@ namespace WaterEffects
 			float2 wpos = worldPosition.xy - R.xy * (heightAbove / R.z);
 			if (lightIdx == primaryLight || LightLandsOnPlane(wpos, src.waterZ))
 				total += ComputeCausticsFromLight(worldPosition, worldNormal, wpos, heightAbove, reachUnits,
-					(lightIdx == 0) ? 1.0 : (lightIdx == 1) ? 1.6 : 1.8, (lightIdx == 0) ? 1.0 : (lightIdx == 1) ? 0.4 : 0.3,
+					(lightIdx == 0) ? 1.0 : (lightIdx == 1) ? 1.6 :
+															  1.8,
+					(lightIdx == 0) ? 1.0 : (lightIdx == 1) ? 0.4 :
+															  0.3,
 					lights[lightIdx], src.flowDir, src.flowSpeed, src.flowStrength, src.flowIsExact, panOffset, SharedData::Timer);
 		}
 
 		return total * SHORE_STRENGTH;
 	}
-
 
 	// World-space only. The composite applies the sun shadow.
 	float3 ComputePointLightCaustics(float3 worldPosition, float3 worldNormal)

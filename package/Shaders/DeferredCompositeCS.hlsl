@@ -34,7 +34,7 @@ cbuffer ShorePointLightParams : register(b7)
 	// One absolute water surface Z per component.
 	float4 ShorePointSurfaceHeights;
 };
-#include "WaterEffects/ShoreCaustics.hlsli"
+#	include "WaterEffects/ShoreCaustics.hlsli"
 #endif
 
 Texture2D<float3> SpecularTexture : register(t0);
@@ -394,8 +394,7 @@ float ShoreDirectionalShadow(float3 positionWS)
 #if defined(WATER_EFFECTS)
 	// Exterior only: interiors have no world water data and the flowmap
 	// fallback would read exterior water at interior coordinates.
-	if (depth < 1.0 && !SharedData::InInterior)
-	{
+	if (depth < 1.0 && !SharedData::InInterior) {
 		const float4 receiverWaterData = SharedData::GetWaterData(positionWS.xyz);
 		const float estimatedWaterZ = (receiverWaterData.w > WaterEffects::NO_WATER_SENTINEL / 2.0) ? receiverWaterData.w : (positionWS.z - 70.0);
 
@@ -405,7 +404,6 @@ float ShoreDirectionalShadow(float3 positionWS)
 			normalWS,
 			estimatedWaterZ,
 			shoreWaterPos);
-
 
 		if (any(shoreCaustics > 0.0))
 			shoreCaustics *= ShoreDirectionalShadow(shoreWaterPos);

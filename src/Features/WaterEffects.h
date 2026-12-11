@@ -69,7 +69,6 @@ public:
 	std::array<float, static_cast<size_t>(MaskSlots) * MaskSlots * 2> waterCellHeightData{};
 	std::array<std::int64_t, MaskSlots * MaskSlots> waterCellHeightSlotCell{};
 
-
 	bool HasShaderDefine(RE::BSShader::Type shaderType) override;
 
 	struct alignas(16) FrameCB

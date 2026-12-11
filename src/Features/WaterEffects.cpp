@@ -2,12 +2,12 @@
 
 #include <DDSTextureLoader.h>
 
-#include "Utils/Game.h"
 #include "Deferred.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
-#include "UnifiedWater.h"
 #include "LinearLighting.h"
+#include "UnifiedWater.h"
+#include "Utils/Game.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -208,7 +208,7 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 
 					float coarseLandZ = 0.0f;
 					if (!tes->GetLandHeight(RE::NiPoint3{ coarseWX, coarseWY, waterZ }, coarseLandZ)) {
-							fillBlock(baseTexelX, baseTexelY, kMaskCoarseStride, waterZ);
+						fillBlock(baseTexelX, baseTexelY, kMaskCoarseStride, waterZ);
 						continue;
 					}
 
@@ -401,7 +401,6 @@ void WaterEffects::SnapshotWaterSurfaces()
 		if (!snapshot.rects.empty() || snapshot.hasSphere)
 			waterSurfaceSnapshot.push_back(std::move(snapshot));
 	}
-
 }
 
 void WaterEffects::UpdateWaterMask()
@@ -687,7 +686,6 @@ void WaterEffects::BindCompute()
 		auto pointBuffer = pointLightCB->CB();
 		context->CSSetConstantBuffers(7, 1, &pointBuffer);
 	}
-
 }
 
 bool WaterEffects::HasShaderDefine(RE::BSShader::Type)

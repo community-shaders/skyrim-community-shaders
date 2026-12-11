@@ -16,10 +16,10 @@
 #include "Features/PhysicalSky.h"
 #include "Features/ScreenSpaceGI.h"
 #include "Features/Skylighting.h"
-#include "Features/WaterEffects.h"
 #include "Features/SubsurfaceScattering.h"
 #include "Features/TerrainBlending.h"
 #include "Features/Upscaling.h"
+#include "Features/WaterEffects.h"
 
 #include "Hooks.h"
 
