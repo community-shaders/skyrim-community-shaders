@@ -4334,3 +4334,19 @@ pushes until the user is back.
      while fading in, at fades around 0.02. Full-flight hold-1 events vary from 44 to 110 between runs; most are branches near
      the camera, tree shadows on snow and trunk lighting for one render. Two rocks drawn without their snow for one render are
      unattributed.
+
+533. **Relocation phase 4: a mover moves Static textures during play; the block census points at the streaming pool**
+     (lead bufmove/bufmove2, [relocation-design.md](relocation-design.md); ORG 58620fb, BasicRHI c463694). A worker at
+     below-normal priority snapshots the device-local blocks one read lock at a time, picks the sparsest blocks whose live
+     allocations are all Static and prepares each move off the render thread; one batch (32 MB, 64 moves) at a time goes to
+     the frame-boundary commit, which replaces the loading-screen defragmentation. The uploader is locked out of a resource
+     being moved (one atomic per resource: queued uploads plus a relocating bit; the owner thread never waits for the
+     uploader). The relocation client has room for 256 submissions. Vulkan wait-only submissions are carried into the queue's
+     next submission. Overlap check 4 flags moves of imports, mapped or per-frame buffers and resources with an attached API
+     representation. With a move every frame, flight p99 is unchanged (23.8-25.1 ms against 24.0-25.8 ms); the pickup on the
+     render thread averages 0.84-1.12 ms and peaks at 3.1-5.6 ms, mostly in draining the submission thread, and the batch takes
+     0.02 ms on the GPU. Only about one resource can move today. A census at the Dragonsreach door load finds the slack mostly
+     in texture streaming's own pool (14 blocks, 816 MB, holding 133 MB on Vulkan; 18 blocks, 1,016 MB, holding 185 MB on
+     D3D12), whose windows have no relocation record; the main pool is 76% (Vulkan) and 58% (D3D12) full. Shader-only engine
+     textures created with contents are committed images outside ORG's allocator; other engine textures are ORG's and Written,
+     which the idle defragmenter of decision 525 could move. `org.defrag` stays off.
