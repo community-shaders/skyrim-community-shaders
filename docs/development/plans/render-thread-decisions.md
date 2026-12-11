@@ -4377,3 +4377,16 @@ pushes until the user is back.
      in lockstep, so the lane's split is not needed. No fix built: pausing the loader around the purge adds a main-thread
      wait, and deferring the freed cell's memory until the loader's task in flight ends needs a careful read of the cell
      destructor first. That deferral is the next step if the hang recurs.
+
+536. **The grid hang's planned fix defers only the purged cell's memory** (lead cellfree, `re/cell-free-defer`,
+     [cell-free-defer.md](cell-free-defer.md); plan only, not built). The grid purge deletes a cell in one place (AE 20461 /
+     SE 20027, from UnloadCell). The loader's walk reads the cell's reference table under the cell's spin lock (AE 20554 ->
+     19069 -> 19221), not its navmesh, and reads only the form flags and exterior data before the lock. The destructor
+     already releases the references and `loadedData` under that lock, unregistration and `LoadCell` never reuse a form,
+     so the hang needs only the freed block being reused over the lock word. The planned `CellFreeDeferFix` (an isolated
+     `EngineFix` in `src/EngineFixes/`) runs the destructor at once and defers the free of the cell block (0x148 / 0x140)
+     and its 0x28-byte exterior data until no `BackgroundProcessThread` task that started before the drop is still running
+     (an epoch slot around the task call, AE 13049 +0x1AA / SE 12902 +0xFA); with the loader idle the free is immediate.
+     No main-thread wait, no shared lock. Deferring the whole delete was rejected: it would leave land, navmeshes and
+     references registered for a fast reload to reuse. Open: Papyrus readers of `cellMap` are unverified, `kTemporary`
+     cells skip the locked reference release, and the walk's unlocked read of `cellMap`'s bucket array is a separate race.
