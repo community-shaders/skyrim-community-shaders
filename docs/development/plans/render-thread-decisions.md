@@ -4233,3 +4233,18 @@ pushes until the user is back.
      the timer stubbed for that run, and their D3D11 work goes through the game thread's foreign draws. An End on another
      thread runs the hooks in place. Not reproduced in the lab (no Bobbing configs); `modrepro-bob2` shows the hook run on
      the game thread, `native-vulkan+compat-imgui` passes. ImGui plugins hooked there now draw at the game update rate.
+
+525. **VRAM slack is fragmentation: empty blocks trimmed near budget, the defrag Pin fixed, defrag still off** (lead
+     vramtrim, `fix/vram-trim`, [vram-trim.md](vram-trim.md); BasicRHI 66426fd, 3caeee1, ORG 801fa26, f382155, branches
+     `feat/trim-empty-blocks`). test4's low-FPS capture held 1,167 MB free in 63 device-local blocks and not one empty block:
+     fragmentation. The lab reproduces it: an interior load after a flight leaves 46 (Vulkan) / 42 (D3D12) blocks 43-55%
+     free, 0 empty. BasicRHI gains a block census, `ReleaseEmptyBlocks` (the hysteresis block too) and `RefreshBudget`
+     (the cached budget was refetched only after 30 allocator operations); `Vram::BlockTrim` frees every empty block at 90%
+     of the budget, checked once a second and on regained focus, for Vulkan, D3D12 and guest's ORG allocator (DXVK's own
+     allocator already frees empty chunks). It found no empty block to free in these runs. The defrag Pin of decision 422
+     is fixed (moved resources rest in Common; D3D12 copies whole BC mips without a box; 3D textures move every slice), so
+     engine textures move; engine targets (kept recordings expect their old layout) and buffers (DCLF addresses) stay
+     pinned. `org.defrag` stays off: campaigns of 201-522 moves free no block, with about 2,300 pinned allocations spread
+     through every block. The defrag design (pinned allocations in blocks of their own, follow paths for buffers and
+     targets, moving sealed textures during play, campaign accounting) goes to the user. The upscaler's XeSS default needs
+     an Intel adapter.
