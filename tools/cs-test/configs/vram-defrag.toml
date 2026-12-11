@@ -1,7 +1,7 @@
-# Loading-screen defragmentation after fragmenting play (plans/vram-trim.md). flight-mem-quick's flight leaves the allocator's
-# blocks 25-30% free space, all of it inside blocks that still hold allocations; then a door-style load into Dragonsreach,
-# where CS_ORG_DEFRAG compacts (native only). Each vram-json step logs the allocator's block census ("[VRAM] allocator
-# blocks"). Compose it with a native mode, and --set org.defrag=true for the defragmenter.
+# Compaction during play after fragmenting play (plans/relocation-design.md). flight-mem-quick's flight leaves the allocator's
+# blocks 25-30% free space, all of it inside blocks that still hold allocations; then a door-style load into Dragonsreach. With
+# CS_ORG_DEFRAG (native only) the mover compacts Static textures during the flight and after the loads. Each vram-json step logs
+# the allocator's block census ("[VRAM] allocator blocks"). Compose it with a native mode, and --set org.defrag=true for the mover.
 extends = ["base"]
 
 [run]

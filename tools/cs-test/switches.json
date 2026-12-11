@@ -1401,7 +1401,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "org",
-			"description": "native: compact ORG's device-local memory at loading screens (GraphHost::DefragmentAtIdle)"
+			"description": "native: compact ORG's device-local memory during play, moving Static textures (org::relocation::Mover)"
 		},
 		{
 			"name": "CS_ORG_ENGINE_CENSUS_TAP",

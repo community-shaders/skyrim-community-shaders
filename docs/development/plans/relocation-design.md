@@ -582,6 +582,15 @@ answers only two questions:
 - The cost is about 0.02 ms per 1080p target (1.2).
 - The content serial and the Persistent "last-write wait" of the third pass are dropped.
 
+**Clear Transient candidates (for later; not acted on in phase 4).** The lifetime check lists about 420 resources written
+before they are read in a frame. Most need a look at each site. These are clearly Transient: they are rebuilt from scratch
+every frame, so a move never needs to copy them:
+- the local-exposure chain (`PostProcessing::LocalExposure::*`);
+- DCLF's count and argument buffers (`cs.dclf.shadow.draw-count*`, `bucket-counts*`, `draw-args*`);
+- `CloudShadows::Layer[*]`;
+- the `DynamicCubemaps::BC6H scratch` mips;
+- the HDR textures and `Screenshot::CleanScene`.
+
 ## 6. Throttling: a graph-side copy budget
 
 The copy-queue lane and duty cycle are gone. The copies now cost graphics-queue time on the adopting frame, so the
@@ -854,6 +863,103 @@ The third pass's serial-based adoption check is dropped. That makes it about 25 
    - the loading-screen defrag retired.
    - Measure: adoption time per adopting frame, frame-time p99 with and without defrag, the fence's cost on async compute
      overlap. Native Vulkan and D3D12, validators on.
+
+   **As implemented:**
+   - **The mover** (`relocation::Mover`, ORG `Resources/Mover.h`), started by `org.defrag` (native only, off by default).
+     It replaces the loading-screen defragmentation, which CS no longer calls (`GraphHost::DefragmentAtIdle` stays in ORG).
+     - A worker thread at below-normal priority looks every 250 ms. It snapshots the device-local blocks with
+       `rhi::ma::Allocator::VisitBlocks`, which holds a block vector's read lock for one block at a time and copies only
+       allocation pointers and sizes. Records are read after the lock, under a `ReleaseHold`, so no allocation or record is
+       freed meanwhile. It takes only weak owners, so no resource is destroyed on the worker.
+     - It picks the sparsest blocks whose live allocations are all `ReadOnly`, while the other blocks' free space takes them
+       with a quarter to spare. A vector is compacted while its free space is over 64 MB and 10 %. Ranges a move left count
+       as free.
+     - It prepares each move off the owner thread (`MakeGraphRelocation`, now any-thread): the new backing the allocator
+       places, and the copy target. A move whose new backing lands in a source block, or in a block the snapshot did not
+       have, is dropped. No allocator pass, no backing lock across steps, nothing recorded.
+     - One batch (32 MB, 64 moves) at a time goes to the commit through a single-slot handoff; the worker plans no new one
+       until the commit adopted it. Every strong reference it took is dropped on the owner thread.
+     - After 8 batches in a row with no block fewer, it rests 30 s.
+     - Textures only (`moveBuffers` off), for the DCLF address reason the defragmenter already had.
+   - **The relocation client** (`RenderGraph::GetRelocationClient`, capacity 256): the commit never waits for room taken by
+     other external work while it holds the uploader lock-out (finding 10).
+   - **The uploader lock-out** (finding 4): one atomic per `Resource`, the queued uploads plus a relocating bit.
+     - `CopyQueueUploadService` takes an `UploadHold` when an entry is queued (texture fills before they take the native
+       resource) and drops it when the batch finishes.
+     - `Commit` sets the bit after the drain, only when no upload holds the resource (else `IgnoreReason::Uploading`), and
+       clears it when the commit ends.
+     - The uploader waits out a set bit before it takes a native resource, and its batch waits on the GPU for a move whose
+       copy is still running (`Service::MoveInFlight`, the relocating set, now kept whether or not the check is on).
+     - The owner thread never waits for the uploader. The mover pre-filters on the count.
+   - **The Vulkan fence-after** (BasicRHI): a wait-only submission's waits are carried into the queue's next submission with
+     work or signals. A carried wait whose timeline was destroyed since is dropped. The commit names the graphics queue's
+     progress, not the client's timeline, which goes with its graph (a run failed on a carried wait on a destroyed client
+     timeline after a load: `1211-051111-...-p4-trav-move`).
+   - **Check 4** of 4.3 in the overlap check: a commit that moves an import, a mapped or per-frame buffer, or a resource with
+     an attached API representation is a miss. Checks 2 and 3 (vector clocks at admission) are not implemented.
+   - **Timings** (`Service::TakeCommitTimings`), logged by the mover every 10 s: the pickup on the owner thread, split into
+     the sources' polls, the drain, the batch submission with the queues' waits, and the switch; and the batch's copies on
+     the GPU, from timestamps around them. Their query pool and readback go at host shutdown with the poisoned memory
+     (`Service::ReleasePoisoned`), while the device is alive.
+   - **Not done in phase 4**, since nothing they cover moves yet: the observer list and tokens; engine static geometry
+     sealed after upload (it stays pinned for DCLF's device addresses); the audit of CS writers of raw bindless indices
+     (finding 6; a move at the frame boundary rotates the texture's slots); checks 2 and 3.
+
+   **What there is to move today.** Almost nothing. In native mode about 1 resource is `ReadOnly` (5.8 MB): CS seals only
+   the terrain heightmap and the volumetric noise. Engine geometry is pinned (DCLF device addresses); graph textures and the
+   engine textures ORG makes are `Written`; engine render targets are pinned (kept recordings). The mover found and moved
+   that one resource, and nothing else.
+
+   **Block census at the Dragonsreach door load** (a one-off diagnostic, not committed: every allocation of every
+   device-local block, by kind and class; `1211-112209-bufmove-native-vulkan-vram-defrag-census2-nvk` and
+   `-native-d3d12-...-census2-d12`). Vulkan, 47 blocks 2,640 MB, 1,454 MB live (D3D12: 47 blocks 2,480 MB, 1,030 MB live):
+
+   | Class | Vulkan | D3D12 | Status today |
+   |---|---|---|---|
+   | Texture streaming windows (`Game/Textures/*`, `TextureStreaming/ORGWindows.cpp`) | 1,322, 133 MB | 1,323, 185 MB | No record (a host `AllocatedResource`): never a candidate |
+   | Engine geometry (`Engine::` buffers) | 7,229, 84 MB | 7,321, 89 MB | Pinned: DCLF device addresses |
+   | DCLF buffers (`cs.dclf.*`) | 235, 161 MB | 238, 155 MB | Written (phase 5) |
+   | Other graph buffers | 20, 9 MB | 20, 9 MB | Written (phase 5) or pinned |
+   | Mapped and per-frame buffers | 225, 133 MB | 235, 145 MB | Never move (own pools) |
+   | Engine render targets (`Engine::k*`, `Engine::Depth::*`) | 84, 378 MB | 4, 17 MB | Pinned: kept recordings expect their layout. On D3D12 most are committed |
+   | Engine textures ORG makes (`MakeGraphOwned`, not exempt) | 301, 244 MB | 378, 285 MB | Written: move only at idle |
+   | Graph textures (CS, ORG) | 122, 312 MB | 92, 135 MB | Written (phase 5); 1 Static (5.6 MB) |
+   | Outside the blocks: allocator committed | 7, 562 MB | 120, 1,130 MB | Never in a block |
+   | Outside the allocator: exempt engine textures | about 550 MB in 600 | about 500 MB in 520 | BasicRHI committed images (1,109 and 1,637 MB of them in the VRAM report, less the allocator's committed); never in a block |
+
+   The slack is mostly in one place. Block vector 4 is the streaming windows' spillable pool: 14 blocks (816 MB) holding
+   133 MB on Vulkan, 18 blocks (1,016 MB) holding 185 MB on D3D12. The default vector holds everything else: 25 blocks, 76 %
+   full, on Vulkan; 21 blocks, 58 % full, on D3D12. The mapped pools hold 8 blocks, half full. Packing estimates (movable
+   allocations fill the free space of the blocks that stay to 75 %, then new blocks to 90 %):
+   - today, and with every `Written` resource versioned (phase 5): 0-1 blocks emptied;
+   - compacting the streaming windows alone: about 11 blocks (640 MB) on Vulkan, 14 (790 MB) on D3D12;
+   - adding phase 5, engine targets and engine geometry: about 15 (890 MB) and 20 (1,135 MB);
+   - everything except the windows: 3 and 7.
+
+   **Engine textures move at idle, but not during play.** Native mode makes an engine texture one of two ways
+   (`NativeDeviceResources.cpp`). A shader-only texture with contents (`IsExemptRequest`) is a BasicRHI committed image
+   outside ORG's allocator, imported to the graph as an exempt `ExternalTextureResource`. Any other engine texture is
+   graph-owned (`MakeGraphOwned`, `cs.native.texture.*`), lives in the blocks, and is `Written`. The idle defragmenter of
+   decision 525 committed with the GPU idle, where `MayMove` takes `Written` resources, so those moved; the mover commits
+   during play, where only `ReadOnly` moves. Most disk textures in the blocks are texture streaming's windows, which have no
+   record at all.
+
+   **Measured** (native Vulkan, `vram-defrag`'s 23-second flight and two loads, 1080p, two runs side by side on the lab, on
+   the committed build): `1211-110949-...-p4d-trav-move` with `org.defrag` and `org.relocation_stress=4`, which moves the one
+   sealed resource every frame (a commit with a move on every frame, the worst case for the pickup), against
+   `1211-110949-...-p4d-trav-base`.
+   - Frame-time p99 in 5-second windows over the flight: 23.8-25.1 ms with a move every frame, 24.0-25.8 ms without. The
+     loads' windows: 29.5-35.1 ms against 28.6-36.3 ms. No measurable difference.
+   - Pickup CPU time per commit with a move (render thread): 0.84-1.12 ms on average, 3.1-5.6 ms at most. Of it: drain
+     0.29-0.51 ms (max 4.9), batch submission and the queues' waits 0.35-0.48 ms (max 1.9), the switch 0.07-0.10 ms (max
+     0.6), the polls 0.08-0.12 ms (max 3.7: the stress switch prepares its moves on this thread; the mover does not). Under
+     validation (`reloc-sync`) the pickup is 1.9-3.6 ms on average, with one drain of 93 ms at a load.
+   - The relocation batch on the GPU: 0.017-0.023 ms on average for one 5.6 MB texture, 1.3 ms at most.
+   - The mover's planning: the longest read-lock window 36-170 us (one block); a single-vector hold was 2.3 ms before the
+     per-block windows. The plan takes 1.3-5.9 ms on the worker, the preparation 0.07-1.0 ms per batch of one move. After 8
+     batches with no block fewer it rested, as designed.
+   - The lock-out at work: `Uploading` left 8 moves of the stress candidate in the traversal run, 3 in D3D12 `quick`.
+   - The fence's cost on async compute overlap is inside the p99 above; it is not measured on its own.
 5. **Re-version for written resources:**
    - the slot relocation hook;
    - `GrowableBufferSet` re-version, removing `NoteBuffersMoved`;
@@ -982,5 +1088,10 @@ phase 5's written moves are built on them. `ContentLifetime` (phase 2) does not 
 - `1211-002939-bufmove-native-vulkan-vram-defrag-bm-buf-nvk`.
 - From vramtrim: `1210-233845-vramtrim-native-vulkan-vram-defrag-vt-df-on-nvk`.
 - Recording timings: `1210-210801-water-native-vulkan-water-save105-fix2-vk`.
+- Phase 4: `1211-110949-bufmove-native-vulkan-vram-defrag-p4d-trav-move` and `-p4d-trav-base`, the census
+  `1211-112209-bufmove-native-vulkan-vram-defrag-census2-nvk` and `1211-112209-bufmove-native-d3d12-vram-defrag-census2-d12`,
+  `1211-110636-bufmove-reloc-sync-p4d-sync`, `1211-110636-bufmove-native-vulkan-quick-p4d-nvk`,
+  `1211-110749-bufmove-native-d3d12-quick-p4d-nd3d12`, `1211-110749-bufmove-guest-quick-p4d-guest`, and the failure
+  `1211-051111-bufmove-native-vulkan-vram-defrag-p4-trav-move`.
 - Copy cost: `C:\Users\matth\source\repos\SARP\external_refs\org-port-worktrees\_notes\relocation-copybench.cpp`, run
   2026-12-11 on the RTX 5080.
