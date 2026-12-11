@@ -1,0 +1,64 @@
+# Other plugins' behaviour in graph modes (plans/mod-repro.md). One load, shots before and after two cocs into Whiterun with
+# Riverwood between, then exit. Name the plugin under test with game.mods_on and compose it with a mode:
+# native-vulkan+mod-repro --set 'game.mods_on=["Compat - Bobbing Framework"]'.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 90
+do = "shot"
+arg = "whiterun"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "shot"
+arg = "riverwood"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 90
+do = "shot"
+arg = "whiterun2"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "whiterun", "riverwood", "whiterun2"]

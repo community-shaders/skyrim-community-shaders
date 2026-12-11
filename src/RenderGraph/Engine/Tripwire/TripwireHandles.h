@@ -173,8 +173,21 @@ namespace RenderGraph::Engine::Tripwire
 			return Unwrap(a_object);
 		}
 
-		/** @brief Registers a handle class's vtable so IsHandle recognises its objects. */
-		void RegisterHandleClass(Kind a_kind, const void* a_vtable, HandleCore* (*a_core)(void*));
+		/**
+		 * @brief Registers a handle class's vtable so IsHandle recognises its objects. The first registration of a kind also keeps a
+		 * copy of its a_slots entries, taken before any other plugin can reach a handle of it (ThroughPatches).
+		 */
+		void RegisterHandleClass(Kind a_kind, const void* a_vtable, HandleCore* (*a_core)(void*), std::size_t a_slots);
+
+		/**
+		 * @brief The caller to judge a call by, from a_caller (a return address). Another plugin may patch a slot of the device's
+		 * or the context's vtable (or detour CS's method there) and forward to it: every call through the slot then returns into
+		 * the patch, and the engine's and CS's own calls would be judged as that plugin's (made on the side device in native mode).
+		 * When a_caller is inside the function such a patch leads to, this is the patch's own caller, the next frame up the stack;
+		 * otherwise a_caller. A plugin's own call through its patch stays its own. Handle methods and OuterCaller judge by it. Any
+		 * thread.
+		 */
+		const void* ThroughPatches(const void* a_caller);
 
 		HandleCore* CoreOf(const void* a_object);
 
@@ -214,7 +227,8 @@ namespace RenderGraph::Engine::Tripwire
 #define TW_TRIP_CONTEXT(Ret, Name, Params, Args, Fail)                                                                \
 	Ret STDMETHODCALLTYPE Name Params override                                                                        \
 	{                                                                                                                 \
-		void* const twCaller = _ReturnAddress();                                                                      \
+		void* const twCaller = const_cast<void*>(                                                                    \
+			::RenderGraph::Engine::Tripwire::Detail::ThroughPatches(_ReturnAddress()));                               \
 		if constexpr (::RenderGraph::Engine::Tripwire::ForeignDraws::Forwards(#Name)) {                               \
 			if (auto* const twForeign = ::RenderGraph::Engine::Tripwire::ForeignDraws::For(twCaller,                  \
 					::RenderGraph::Engine::Tripwire::ForeignDraws::Draws(#Name))) {                                   \
@@ -327,7 +341,7 @@ namespace RenderGraph::Engine::Tripwire
 			auto* self = new Self(std::forward<A>(a_args)...);
 			self->core.Init(K, std::move(a_options), a_wrap);
 			Interface* object = self;
-			Detail::RegisterHandleClass(K, *reinterpret_cast<void* const*>(object), &CoreOf);
+			Detail::RegisterHandleClass(K, *reinterpret_cast<void* const*>(object), &CoreOf, static_cast<std::size_t>(Slot::Count));
 			winrt::com_ptr<Interface> out;
 			out.attach(object);
 			return out;

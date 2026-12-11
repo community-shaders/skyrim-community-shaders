@@ -95,6 +95,16 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native: another plugin's patch of a device handle's vtable slot (HitchHunter on `CreateTexture2D` and `CreateBuffer`)
+    made CS's and the game's creates through it look like that plugin's, so they went to the side device: CS's icons,
+    `UiResources` and ColorGrading's curve SRV failed (user report colorgrading_crash). Calls through a patch are judged by
+    the patch's caller (`Tripwire::Detail::ThroughPatches`); decision TBD (`plans/mod-repro.md`).
+-   Guest: another plugin's copy into an engine handle (CinematicDoFStandalone's DoF result into `kMAIN`) ran at once,
+    before its deferred dispatch, and blackened the world under the HUD (user report dxvk_game_blackscreen). Such writes are
+    dropped, as its clears of handles are; decision TBD (`plans/mod-repro.md`).
+-   Native: other plugins' hooks on Renderer::End's timer call (BobbingFramework's Havok update, the ImGui menus) ran on CS's
+    render thread beside the game (user report crash_coc_whiterun). They run on the game thread at the routed update's end,
+    where Main::DrawFrame calls End; decision TBD (`plans/mod-repro.md`).
 -   Water in cells that streamed in drew nearly transparent in the graph modes (user, Save105, after a flight; a straight
     load was fine): the cell's water is captured before `TESWaterSystem::AddWater` and the cell attach's flowmap setup
     store its plane, offsets and water flags inline, so the mirror kept a zero plane and flags 0xc4. SWF hooks both writers
@@ -296,12 +306,6 @@ Confirmed in game; details in the decision named.
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **Guest: a foreign copy into `kMAIN` runs out of order with the plugin's own draws** (`plans/test4-issues.md`, user
-    report dxvk_game_blackscreen). `CinematicDoFStandalone.dll` copies with `Engine::kMAIN`. The copy is forwarded to DXVK's
-    immediate context at once, while its draws go to a deferred context that runs at the present. The world went black and
-    the HUD still drew. **Next:** confirm with the plugin in guest, then record foreign copies that name engine or graph
-    targets on the plugin's deferred context, or drop them as native does.
-
 -   **Native, 8 GB: GPU time 26 -> 120 ms over budget** (`plans/test4-issues.md`, user report
     lowfps_after_unfocused_for_a_while). The process sits at 7.93 GB against a 7.54 GB budget, and
     `cs.shadow-mask.world.draws` takes 88 ms, `cs.dclf.shadow.frame-values-scatter` 8 ms: paging. CS's allocator keeps 1.2 GB
@@ -442,20 +446,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 ## Crashes and hangs
 
 Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pick-up-on-a-repeat.
-
--   **Native: CS's own textures made on the side device, then a fatal SRV failure** (`plans/test4-issues.md`, user report
-    colorgrading_crash, 696cd7684). `ColorGrading::SetupResources` throws an uncaught `DX::com_exception` at the curve
-    texture's `CreateSRV`. The tripwire logs `CreateShaderResourceView ... failed`: the texture `CreateTexture2D` returned is
-    not a handle. The icon reload and `UiResources::Make` failed the same way earlier on the same render thread. Likely another
-    plugin (HitchHunter suspected) patches the device handle's `CreateTexture2D` slot, so CS's own calls are judged foreign
-    and go to the side device. **Next:** that session's module list, then check the plugin's hook; the feature should also
-    fail its own setup instead of throwing.
-
--   **Native: other plugins' present-call hooks run game logic on CS's render thread** (`plans/test4-issues.md`, user report
-    crash_coc_whiterun). BobbingFramework's hook at Renderer::End's present call runs `Bobbing::Manager::Update` and Havok on
-    the render thread, racing `coc whiterun`'s cell load: an access violation in AE 57066. **Next:** run the plugin chain at
-    that call site on the main thread at the main tick, with its D3D11 work recorded through foreign draws, and have the render
-    thread call the original present directly.
 
 -   **Native, RX 9070 XT: the startup presentation replacement cannot make its swap chain** (`plans/test4-issues.md`, user
     report swapchain_create_fail, AE 1.7.104). Vulkan result 13, D3D12 result 16 (`AccessDenied`) after Streamline's "native

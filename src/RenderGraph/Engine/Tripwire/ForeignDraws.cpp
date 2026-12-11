@@ -6,6 +6,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Tripwire/ForeignDraws/SideDevice.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
+#include "RenderGraph/Engine/Tripwire/TripwireHandles.h"
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/ImGuiBasicRHI.h"
 #include "RenderGraph/Mode.h"
@@ -354,9 +355,10 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 	OuterCaller::OuterCaller(const void* a_caller) noexcept :
 		previous(t_outerCaller)
 	{
-		// Chained CS detours: an inner one is called by the outer one, so the caller the outer one named stays.
+		// Chained CS detours: an inner one is called by the outer one, so the caller the outer one named stays. A caller inside
+		// another plugin's patch of a handle slot is judged by the patch's caller (ThroughPatches).
 		if (!previous || !IsOwnCode(a_caller))
-			t_outerCaller = a_caller;
+			t_outerCaller = Detail::ThroughPatches(a_caller);
 	}
 
 	OuterCaller::~OuterCaller() { t_outerCaller = previous; }

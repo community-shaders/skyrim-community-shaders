@@ -68,6 +68,11 @@ namespace RenderGraph::Engine::Native::RenderThread
 
 	/** @brief Native only: the producers' park hooks (Main::DrawFrame's entry). Snapshot::InstallHooks calls it. */
 	void InstallHooks();
+	/**
+	 * @brief Game thread, at a routed update's end that the render thread renders: other plugins' hooks on Renderer::End's timer call,
+	 * which the render thread's End does not run (where Main::DrawFrame would have called End).
+	 */
+	void RunPresentHooks();
 
 	/**
 	* @brief Game thread, after a routed update's publish: starts the render thread at the first, wakes it when parked. The render thread
