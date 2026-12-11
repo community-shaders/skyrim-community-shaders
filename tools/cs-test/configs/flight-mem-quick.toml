@@ -1,0 +1,136 @@
+# Quick flight memory (plans/graph-memory.md): flight-mem's seed-1 route cut to its first 2 legs (211,000 units, 62 cells) at
+# 9000 units a second, about 25 s of flight. Marks at the start, 12 s in, the end and after 15 s held still. It shows
+# flight-mem-short's signs in about a third of its time in the world: the private-bytes rise in both native modes (the most
+# of it in the 15 s held still at the end), D3D12's non-local and allocator growth.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_AB_PROBE = "1"
+CS_ORG_VRAM_SOURCE = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "fly-start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fly"
+arg = "1:9000:1500:random:1:2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 12
+do = "mark"
+arg = "fly-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 900
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 15
+do = "mark"
+arg = "held-15"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
