@@ -2,6 +2,16 @@
 
 #include <DDSTextureLoader.h>
 
+#include "Utils/Game.h"
+#include "Deferred.h"
+#include "Globals.h"
+#include "UnifiedWater.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <span>
+
 #include "Utils/D3D.h"
 
 #include <algorithm>
@@ -16,6 +26,276 @@ void WaterEffects::SetupResources()
 	DirectX::CreateDDSTextureFromFile(device, context, L"Data\\Shaders\\WaterEffects\\watercaustics.dds", causticsTexture.put(), causticsView.put());
 	Util::SetResourceName(causticsTexture.get(), "WaterEffects::Caustics");
 	Util::SetResourceName(causticsView.get(), "WaterEffects::Caustics SRV");
+
+	D3D11_SAMPLER_DESC samplerDesc = {};
+	samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+	samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+	samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+	samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+	samplerDesc.MaxAnisotropy = 1;
+	samplerDesc.MinLOD = 0;
+	samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+	DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, causticsSampler.put()));
+	Util::SetResourceName(causticsSampler.get(), "WaterEffects::Caustics Sampler");
+
+	frameCB = new ConstantBuffer(ConstantBufferDesc<FrameCB>(), "WaterEffects::FrameCB");
+
+	SetupWaterMask();
+}
+
+namespace
+{
+	constexpr float kMaskExposureBias = 2.0f;
+	constexpr int kMaskCoarsePerCell = 16;
+	constexpr int kMaskCoarseStride = WaterEffects::MaskTexelsPerCell / kMaskCoarsePerCell;
+	constexpr float kMaskCoarseDecision = 140.0f;
+	constexpr std::int64_t kMaskSlotEmpty = std::numeric_limits<std::int64_t>::min();
+	constexpr int kMaskTilesPerFrame = 16;
+	constexpr int kMaskTilesPerFrameCatchUp = 96;
+	// .x: no plane (dry) vs not queried (none).
+	constexpr float kHeightDry = -3.3e38f;
+	constexpr float kHeightNone = -3.4e38f;
+	constexpr int kHeightCellsPerFrame = 512;
+
+	std::int64_t MaskCellKey(int a_cellX, int a_cellY)
+	{
+		return (static_cast<std::int64_t>(a_cellX) << 32) | static_cast<std::uint32_t>(a_cellY);
+	}
+
+	// Must match the shader's `int2(cell) & 31`.
+	int MaskSlotOf(int a_cell)
+	{
+		return static_cast<int>(static_cast<std::uint32_t>(a_cell) & static_cast<std::uint32_t>(WaterEffects::MaskSlots - 1));
+	}
+
+	void FillWaterCellHeight(std::span<float> a_data, int a_slotX, int a_slotY, int a_cellX, int a_cellY, bool a_tileValid)
+	{
+		float height = kHeightDry;
+		if (auto* tes = globals::game::tes) {
+			const float cellOriginX = static_cast<float>(a_cellX) * 4096.0f;
+			const float cellOriginY = static_cast<float>(a_cellY) * 4096.0f;
+			const auto& camPos = globals::game::frameBufferCached.GetCameraPosAdjust();
+			RE::TESObjectCELL* cell = tes->GetCell(RE::NiPoint3{ cellOriginX + 2048.0f, cellOriginY + 2048.0f, camPos.z });
+			if (cell && cell->IsExteriorCell() && cell->cellFlags.any(RE::TESObjectCELL::Flag::kHasWater)) {
+				const float waterZ = cell->GetExteriorWaterHeight();
+				if (std::isfinite(waterZ) && waterZ > -1.0e6f)
+					height = waterZ;
+			}
+		}
+		const size_t index = static_cast<size_t>(a_slotY) * WaterEffects::MaskSlots + a_slotX;
+		a_data[index * 2] = height;
+		a_data[index * 2 + 1] = a_tileValid ? 1.0f : 0.0f;
+	}
+
+	// False leaves both outputs null.
+	bool CreateMaskTexture(ID3D11Device* a_device, UINT a_size, DXGI_FORMAT a_format, const char* a_texName, const char* a_srvName, bool a_isMask, winrt::com_ptr<ID3D11Texture2D>& a_tex, winrt::com_ptr<ID3D11ShaderResourceView>& a_view)
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = a_size;
+		desc.Height = a_size;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = a_format;
+		desc.SampleDesc = { 1, 0 };
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		if (FAILED(a_device->CreateTexture2D(&desc, nullptr, a_tex.put()))) {
+			if (a_isMask)
+				logger::error("[WaterEffects] Failed to create the exposed-water mask texture");
+			else
+				logger::error("[WaterEffects] Failed to create the cell water height texture");
+			a_tex = nullptr;
+			a_view = nullptr;
+			return false;
+		}
+		Util::SetResourceName(a_tex.get(), a_texName);
+		if (FAILED(a_device->CreateShaderResourceView(a_tex.get(), nullptr, a_view.put()))) {
+			if (a_isMask)
+				logger::error("[WaterEffects] Failed to create the exposed-water mask SRV");
+			else
+				logger::error("[WaterEffects] Failed to create the cell water height SRV");
+			a_tex = nullptr;
+			a_view = nullptr;
+			return false;
+		}
+		Util::SetResourceName(a_view.get(), a_srvName);
+		return true;
+	}
+}
+
+void WaterEffects::SetupWaterMask()
+{
+	auto device = globals::d3d::device;
+	if (!device)
+		return;
+
+	if (!CreateMaskTexture(device, MaskResolution, DXGI_FORMAT_R32_FLOAT, "WaterEffects::WaterMask", "WaterEffects::WaterMask SRV",
+			true, waterMaskTex, waterMaskView))
+		return;
+
+	CreateMaskTexture(device, MaskSlots, DXGI_FORMAT_R32G32_FLOAT, "WaterEffects::WaterCellHeight", "WaterEffects::WaterCellHeight SRV",
+		false, waterCellHeightTex, waterCellHeightView);
+
+	// Sentinel, not zero (zero reads as water at Z = 0).
+	waterMaskData.fill(kHeightNone);
+	waterMaskSlotCell.fill(kMaskSlotEmpty);
+	for (size_t i = 0; i < waterCellHeightData.size(); i += 2) {
+		waterCellHeightData[i] = kHeightNone;
+		waterCellHeightData[i + 1] = 0.0f;
+	}
+	waterCellHeightSlotCell.fill(kMaskSlotEmpty);
+	waterMaskReady = false;
+}
+
+bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int a_cellY)
+{
+	auto* tes = globals::game::tes;
+	if (!tes)
+		return false;
+
+	const int texelX0 = a_slotX * MaskTexelsPerCell;
+	const int texelY0 = a_slotY * MaskTexelsPerCell;
+
+	// Sentinel, not zero (zero reads as water at Z = 0).
+	for (int y = 0; y < MaskTexelsPerCell; ++y) {
+		auto* row = waterMaskData.data() + static_cast<size_t>(texelY0 + y) * MaskResolution + texelX0;
+		std::fill(row, row + MaskTexelsPerCell, kHeightNone);
+	}
+
+	const float cellOriginX = static_cast<float>(a_cellX) * 4096.0f;
+	const float cellOriginY = static_cast<float>(a_cellY) * 4096.0f;
+	const auto& camPos = globals::game::frameBufferCached.GetCameraPosAdjust();
+
+	RE::TESObjectCELL* cell = tes->GetCell(RE::NiPoint3{ cellOriginX + 2048.0f, cellOriginY + 2048.0f, camPos.z });
+	if (!cell)
+		return false;
+
+	// Unloaded cells look like empty ocean: require attachment.
+	if (!cell->IsAttached())
+		return false;
+
+	if (cell->cellFlags.any(RE::TESObjectCELL::Flag::kHasWater)) {
+		const float waterZ = cell->GetExteriorWaterHeight();
+		if (std::isfinite(waterZ) && waterZ > -1.0e6f) {
+			// No record = open water. Do not gate on loadedData (retries forever).
+			const bool cellHasLandRecord = cell->GetRuntimeData().cellLand != nullptr;
+
+			auto fillBlock = [&](int a_baseTexelX, int a_baseTexelY, int a_stride, float a_value) {
+				for (int y = 0; y < a_stride; ++y) {
+					auto* row = waterMaskData.data() + static_cast<size_t>(texelY0 + a_baseTexelY + y) * MaskResolution + texelX0 + a_baseTexelX;
+					std::fill(row, row + a_stride, a_value);
+				}
+			};
+
+			for (int coarseY = 0; coarseY < kMaskCoarsePerCell; ++coarseY) {
+				for (int coarseX = 0; coarseX < kMaskCoarsePerCell; ++coarseX) {
+					const int baseTexelX = coarseX * kMaskCoarseStride;
+					const int baseTexelY = coarseY * kMaskCoarseStride;
+
+					const float coarseWX = cellOriginX + (baseTexelX + kMaskCoarseStride * 0.5f) * 64.0f;
+					const float coarseWY = cellOriginY + (baseTexelY + kMaskCoarseStride * 0.5f) * 64.0f;
+
+					if (!cellHasLandRecord) {
+						fillBlock(baseTexelX, baseTexelY, kMaskCoarseStride, waterZ);
+						continue;
+					}
+
+					float coarseLandZ = 0.0f;
+					if (!tes->GetLandHeight(RE::NiPoint3{ coarseWX, coarseWY, waterZ }, coarseLandZ)) {
+							fillBlock(baseTexelX, baseTexelY, kMaskCoarseStride, waterZ);
+						continue;
+					}
+
+					const float coarseDelta = coarseLandZ - waterZ;
+					if (coarseDelta < -kMaskCoarseDecision) {
+						fillBlock(baseTexelX, baseTexelY, kMaskCoarseStride, waterZ);
+						continue;
+					}
+					if (coarseDelta > kMaskCoarseDecision)
+						continue;  // definitely land, already the sentinel
+
+					for (int y = 0; y < kMaskCoarseStride; ++y) {
+						const float wy = cellOriginY + (baseTexelY + y + 0.5f) * 64.0f;
+						auto* row = waterMaskData.data() + static_cast<size_t>(texelY0 + baseTexelY + y) * MaskResolution + texelX0 + baseTexelX;
+						for (int x = 0; x < kMaskCoarseStride; ++x) {
+							const float wx = cellOriginX + (baseTexelX + x + 0.5f) * 64.0f;
+							float landZ = 0.0f;
+							if (!tes->GetLandHeight(RE::NiPoint3{ wx, wy, waterZ }, landZ) || landZ < waterZ - kMaskExposureBias)
+								row[x] = waterZ;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Skip the cell's own plane: it would reclaim land proved dry above.
+	float tileCellWaterZ = kHeightNone;
+	if (cell->cellFlags.any(RE::TESObjectCELL::Flag::kHasWater)) {
+		const float recordZ = cell->GetExteriorWaterHeight();
+		if (std::isfinite(recordZ) && recordZ > -1.0e6f)
+			tileCellWaterZ = recordZ;
+	}
+	for (const auto& surface : waterSurfaceSnapshot) {
+		const float surfaceZ = surface.surfaceZ;
+		if (!std::isfinite(surfaceZ) || surfaceZ <= kHeightNone)
+			continue;
+
+		bool cellScaleCoverage = surface.hasSphere && surface.sphereRadius >= 1024.0f;
+		for (const auto& rect : surface.rects) {
+			if (rect.halfX >= 1024.0f || rect.halfY >= 1024.0f) {
+				cellScaleCoverage = true;
+				break;
+			}
+		}
+		if (cellScaleCoverage && tileCellWaterZ > kHeightNone && std::abs(surfaceZ - tileCellWaterZ) < 1.0f)
+			continue;  // the engine's own cell mesh; the record raster owns it
+
+		auto raiseTexel = [&](int a_localX, int a_localY, float a_z) {
+			auto& texel = waterMaskData[static_cast<size_t>(texelY0 + a_localY) * MaskResolution + texelX0 + a_localX];
+			if (a_z > texel) {
+				// Dry texels must pass the terrain test too.
+				if (texel <= kHeightNone) {
+					float landZ = 0.0f;
+					const float wx = cellOriginX + (a_localX + 0.5f) * 64.0f;
+					const float wy = cellOriginY + (a_localY + 0.5f) * 64.0f;
+					if (tes->GetLandHeight(RE::NiPoint3{ wx, wy, a_z }, landZ) && landZ >= a_z - kMaskExposureBias)
+						return;  // the terrain rises through this surface: no water here
+				}
+				texel = a_z;
+			}
+		};
+
+		// Clipped candidate range: one pass for a cell-sized plane.
+		auto rasterize = [&](float a_centerX, float a_centerY, float a_extentX, float a_extentY, auto&& a_inside) {
+			const int x0 = std::max(0, static_cast<int>(std::ceil((a_centerX - a_extentX - cellOriginX) / 64.0f - 0.5f)));
+			const int x1 = std::min(MaskTexelsPerCell - 1, static_cast<int>(std::floor((a_centerX + a_extentX - cellOriginX) / 64.0f - 0.5f)));
+			const int y0 = std::max(0, static_cast<int>(std::ceil((a_centerY - a_extentY - cellOriginY) / 64.0f - 0.5f)));
+			const int y1 = std::min(MaskTexelsPerCell - 1, static_cast<int>(std::floor((a_centerY + a_extentY - cellOriginY) / 64.0f - 0.5f)));
+			for (int y = y0; y <= y1; ++y) {
+				const float wy = cellOriginY + (y + 0.5f) * 64.0f;
+				for (int x = x0; x <= x1; ++x) {
+					const float wx = cellOriginX + (x + 0.5f) * 64.0f;
+					if (a_inside(wx, wy))
+						raiseTexel(x, y, surfaceZ);
+				}
+			}
+		};
+
+		for (const auto& rect : surface.rects)
+			rasterize(rect.centerX, rect.centerY, rect.halfX, rect.halfY,
+				[&](float a_wx, float a_wy) { return std::abs(a_wx - rect.centerX) <= rect.halfX && std::abs(a_wy - rect.centerY) <= rect.halfY; });
+
+		if (surface.hasSphere)
+			rasterize(surface.sphereX, surface.sphereY, surface.sphereRadius, surface.sphereRadius,
+				[&](float a_wx, float a_wy) {
+					const float dx = a_wx - surface.sphereX;
+					const float dy = a_wy - surface.sphereY;
+					return dx * dx + dy * dy <= surface.sphereRadius * surface.sphereRadius;
+				});
+	}
+
+	return true;
 }
 
 void WaterEffects::SnapshotWaterSurfaces()
@@ -118,11 +398,162 @@ void WaterEffects::SnapshotWaterSurfaces()
 
 }
 
+void WaterEffects::UpdateWaterMask()
+{
+	if (!waterMaskTex || !waterMaskView)
+		return;
+
+	auto* tes = globals::game::tes;
+	if (!tes || Util::IsInterior()) {
+		waterMaskReady = false;
+		return;
+	}
+
+	if (!waterMaskReady) {
+		waterMaskData.fill(kHeightNone);
+		waterMaskSlotCell.fill(kMaskSlotEmpty);
+		const bool hasHeight = waterCellHeightTex && waterCellHeightView;
+		if (hasHeight) {
+			for (size_t i = 0; i < waterCellHeightData.size(); i += 2) {
+				waterCellHeightData[i] = kHeightNone;
+				waterCellHeightData[i + 1] = 0.0f;
+			}
+			waterCellHeightSlotCell.fill(kMaskSlotEmpty);
+		}
+		waterMaskSlotCursor = 0;
+		waterMaskReady = true;
+	}
+
+	const auto& camPos = globals::game::frameBufferCached.GetCameraPosAdjust();
+	const int camCellX = static_cast<int>(std::floor(camPos.x / 4096.0f));
+	const int camCellY = static_cast<int>(std::floor(camPos.y / 4096.0f));
+
+	// Teleports need the larger budget. Heights count without attachment.
+	const bool hasHeight = waterCellHeightTex && waterCellHeightView;
+	bool heightDirty = false;
+	const int slotCount = MaskSlots * MaskSlots;
+	int missing = 0;
+	for (int offY = 0; offY < MaskSlots; ++offY) {
+		for (int offX = 0; offX < MaskSlots; ++offX) {
+			const int cellX = camCellX + offX - MaskRadius;
+			const int cellY = camCellY + offY - MaskRadius;
+			const int index = MaskSlotOf(cellY) * MaskSlots + MaskSlotOf(cellX);
+			const std::int64_t key = MaskCellKey(cellX, cellY);
+			if (waterMaskSlotCell[static_cast<size_t>(index)] != key ||
+				(hasHeight && waterCellHeightSlotCell[static_cast<size_t>(index)] != key))
+				++missing;
+		}
+	}
+	if (missing == 0)
+		return;
+
+	SnapshotWaterSurfaces();
+
+	const int budget = missing > slotCount / 2 ? kMaskTilesPerFrameCatchUp : kMaskTilesPerFrame;
+
+	int attempts = 0;
+	int heightsFilled = 0;
+	for (int n = 0; n < slotCount; ++n) {
+		const int cursor = (waterMaskSlotCursor + n) % slotCount;
+		const int cellX = camCellX + cursor % MaskSlots - MaskRadius;
+		const int cellY = camCellY + cursor / MaskSlots - MaskRadius;
+
+		// Slot from the cell coord, never the loop offset (shader does the same).
+		const int slotX = MaskSlotOf(cellX);
+		const int slotY = MaskSlotOf(cellY);
+		const int index = slotY * MaskSlots + slotX;
+		const std::int64_t key = MaskCellKey(cellX, cellY);
+
+		if (hasHeight && heightsFilled < kHeightCellsPerFrame &&
+			waterCellHeightSlotCell[static_cast<size_t>(index)] != key) {
+			++heightsFilled;
+			FillWaterCellHeight(waterCellHeightData, slotX, slotY, cellX, cellY,
+				waterMaskSlotCell[static_cast<size_t>(index)] == key);
+			waterCellHeightSlotCell[static_cast<size_t>(index)] = key;
+			heightDirty = true;
+		}
+
+		if (waterMaskSlotCell[static_cast<size_t>(index)] == key)
+			continue;
+		if (attempts >= budget)
+			continue;  // the height is still filled; the tile is retried on a later frame
+
+		++attempts;
+		if (!BuildWaterMaskTile(slotX, slotY, cellX, cellY))
+			continue;  // not loaded yet: retried on a later frame
+
+		waterMaskSlotCell[static_cast<size_t>(index)] = key;
+		if (hasHeight) {
+			waterCellHeightData[static_cast<size_t>(index) * 2 + 1] = 1.0f;
+			heightDirty = true;
+		}
+
+		D3D11_BOX tileBox{};
+		tileBox.left = static_cast<UINT>(slotX * MaskTexelsPerCell);
+		tileBox.right = tileBox.left + static_cast<UINT>(MaskTexelsPerCell);
+		tileBox.top = static_cast<UINT>(slotY * MaskTexelsPerCell);
+		tileBox.bottom = tileBox.top + static_cast<UINT>(MaskTexelsPerCell);
+		tileBox.front = 0;
+		tileBox.back = 1;
+		globals::d3d::context->UpdateSubresource(waterMaskTex.get(), 0, &tileBox,
+			waterMaskData.data() + static_cast<size_t>(tileBox.top) * MaskResolution + tileBox.left, MaskResolution * sizeof(float), 0);
+	}
+	waterMaskSlotCursor = (waterMaskSlotCursor + attempts) % slotCount;
+
+	if (heightDirty) {
+		globals::d3d::context->UpdateSubresource(waterCellHeightTex.get(), 0, nullptr,
+			waterCellHeightData.data(), MaskSlots * 2 * sizeof(float), 0);
+	}
+}
+
 void WaterEffects::Prepass()
 {
 	auto context = globals::d3d::context;
 	auto srv = causticsView.get();
 	context->PSSetShaderResources(65, 1, &srv);
+}
+
+void WaterEffects::BindCompute()
+{
+	if (!loaded || causticsView == nullptr || causticsSampler == nullptr)
+		return;
+	auto context = globals::d3d::context;
+	auto srv = causticsView.get();
+	context->CSSetShaderResources(65, 1, &srv);
+
+	++frameCounter;
+	UpdateWaterMask();
+
+	// Bind t75/t76 together, only when current. Null clears last frame.
+	ID3D11ShaderResourceView* maskSrv = (waterMaskReady && waterMaskView) ? waterMaskView.get() : nullptr;
+	context->CSSetShaderResources(75, 1, &maskSrv);
+	ID3D11ShaderResourceView* heightSrv = (waterMaskReady && waterCellHeightView) ? waterCellHeightView.get() : nullptr;
+	context->CSSetShaderResources(76, 1, &heightSrv);
+
+	auto sampler = causticsSampler.get();
+	context->CSSetSamplers(2, 1, &sampler);
+
+	ID3D11ShaderResourceView* flowSrv = nullptr;
+	float4 flowParams = float4(0.0f, 0.0f, 0.0f, 0.0f);
+	const bool hasFlowmap = globals::features::unifiedWater.TryGetFlowmapShaderData(flowSrv, flowParams);
+	context->CSSetShaderResources(66, 1, &flowSrv);
+	if (hasFlowmap)
+		context->CSSetSamplers(4, 1, &sampler);
+
+	FrameCB data{};
+	data.FlowMap[0] = flowParams.x;
+	data.FlowMap[1] = flowParams.y;
+	data.FlowMap[2] = flowParams.z;
+	data.FlowMap[3] = flowParams.w;
+	const bool hasSunShadow = globals::deferred != nullptr &&
+	                          globals::deferred->GetDirectionalShadowMap() != nullptr &&
+	                          globals::deferred->directionalShadowLights != nullptr;
+	data.Frame[0] = hasSunShadow ? 1.0f : 0.0f;
+	data.Frame[1] = (waterMaskReady && waterMaskView && waterCellHeightView) ? 1.0f : 0.0f;
+	frameCB->Update(data);
+
+	auto buffer = frameCB->CB();
+	context->CSSetConstantBuffers(1, 1, &buffer);
 }
 
 bool WaterEffects::HasShaderDefine(RE::BSShader::Type)
