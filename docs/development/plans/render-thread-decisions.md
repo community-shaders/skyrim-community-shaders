@@ -4294,3 +4294,16 @@ pushes until the user is back.
      submission sits at the frame boundary, not before post-processing (moving it there would lose post-processing's history
      writes); revisit it with post-processing overlap. Every ORG resource is to hold versioned backings (design section 14),
      adopted alongside the moves. Nothing moves yet; `org.defrag` stays off.
+
+530. **New fade roots stay hidden until their fade is stepped; flights replay by segment** (lead fadepop, `fix/fade-pop`,
+     [fade-pop.md](fade-pop.md)). FlickerScope's cellfly flight showed objects entering by distance drawn opaque for one
+     render, then faded in from 0, mid-screen. On a new listing's first render the builds read the seed or row fade, and a
+     node no fade update had reached held its constructor's fade of 1 without FadedIn; the engine's first OnVisible snaps such
+     a node to 0 and fades it in. A seed or row fade of 1 with neither FadedIn nor Settled now reads as faded out until
+     FadeStateCS steps the listing (BuildDrawsCS `SeedState`, `DCLFAlphaFadeFrom`, the fade track); the mirror carries the
+     node's fade bits (OnVisible pushes on a change of the bits alone; a fade reset records the bit its store leaves). Cellfly
+     pops 145/167 to 65, mostly branches passing the camera; native D3D12 matches. Open: roots relisted under new slots whose
+     nodes no update reached are hidden for one render (31 on the full flight, most at segment warps), and one-render shadow
+     patterns on snow and a rock drawn without its snow are unattributed. cs-test's `fly` replays a segment of a flight
+     (`--set fly.segment=N`, 20 s each) and maps a run's events to flight time and segment. FlickerScope labels events held
+     near the camera (`near_hold`) without gating them.
