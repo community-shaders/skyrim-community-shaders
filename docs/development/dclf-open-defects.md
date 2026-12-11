@@ -561,10 +561,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 -   BasicRHI held `timelinesMutex` across `vkGetSemaphoreCounterValue` / `vkSignalSemaphore`, a lock cycle with GPU-AV's
     queue thread. Both calls now run unlocked on a pinned timeline (BasicRHI 991c2aa). The layer's own semaphore timeouts
-    remain, but they stop only the polling thread. Decision pending, `plans/cpu-stalls.md` 4.4.
+    remain, but they stop only the polling thread. Decision 540, `plans/cpu-stalls.md` 4.4.
 
 -   DCLF `FoldAnimatedParts` grew without bound while the render thread stalled: a folded batch now holds each root once with
-    its update count (`c12eee4285`). Decision pending, `plans/cpu-stalls.md` 4.5.
+    its update count (`c12eee4285`). Decision 540, `plans/cpu-stalls.md` 4.5.
 
 ## Parity checks and tooling
 
