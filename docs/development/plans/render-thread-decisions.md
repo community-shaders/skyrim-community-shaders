@@ -4194,3 +4194,15 @@ pushes until the user is back.
      8.2 to 8.0 GB (Vulkan 8.9), allocators 300 to 375-400, submit time 2.3-4.5 to 2.2-2.9 ms. Most of D3D12's non-local
      above Vulkan is live command memory D3D12 counts as non-local, not dead recordings. cs-test memory readings report
      working set and peak working set beside private bytes (`CS-AB-memory.csv`, `vram-json`'s `process`, `compare.py`).
+
+521. **DXVK's long-lived shader objects stop embedding worst-case storage** (lead dxvkmem, `perf/dxvk-memory`,
+     [dxvk-memory.md](dxvk-memory.md); DXVK fork 37696e69 on `perf/dxvk-memory`). `DxvkPipelineBindings`' 23 lists embed 4
+     descriptors instead of 32 (pipeline library 13,104 to 2,800 bytes), the shader cache LUT key's `xfbEntries` moves to
+     the heap (408 to 96 bytes, 134,560 keys; cache format unchanged), and `DxvkShaderIo` embeds 16 variables instead of 32.
+     d3d11 and guest hold 105-120 MiB less heap held still; `flight-mem-quick` fly-1 to held-15 40-200 MiB lower private
+     and working set; load times unchanged; `quick` passes in d3d11 and guest. memsurvey's other DXVK items were not
+     savings: the IR builders are locals (the commit probe charged heap-segment growth to them) and the serialized IR must
+     stay for later pipeline variants; `DXVK_DEBUG=hang` is set only by the release-profile preset and the lab, never in
+     shipping. Recommendations for the user: read cached shaders' IR from the cache file on demand (about 130 MiB, a read
+     per pipeline compile), prune the shader cache (the lab's holds 134,560 shaders, 1.9 GB, and never shrinks), and
+     correct `CS_RELEASE_PROFILE`'s "Shipping defaults" description.

@@ -109,7 +109,7 @@ Confirmed in game; details in the decision named.
     pipeline library and pipeline (12.6 KB each), eight stream-output slots in each of the cache's 134,560 LUT keys, and
     32-entry I/O lists per shader. The fork (`37696e69`, `perf/dxvk-memory`) embeds 4, none and 16; the process heap held
     still is 105-120 MiB smaller. memsurvey's IR builders were heap commit counted twice (none live), and the hang
-    checkpoints are already off in shipping builds; decision TBD (`plans/dxvk-memory.md`).
+    checkpoints are already off in shipping builds; decision 521 (`plans/dxvk-memory.md`).
 
 -   `quick` failed its reference shots in every mode by chance (27-37 wrong tiles against a limit of 33; native-d3d12 on
     lightness): "autoload" loaded the lab character's newest save, and the user's play saves (Save104, 2026-12-09) moved the
