@@ -1,6 +1,7 @@
 ﻿#include "EngineFix.h"
 
 #include "EngineFixes/BipedRootLifetimeFix.h"
+#include "EngineFixes/CellFreeDeferFix.h"
 #include "EngineFixes/EffectShaderNoDecalsFix.h"
 #include "EngineFixes/EmptyOverlayCullFix.h"
 #include "EngineFixes/LODBlendRingFix.h"
@@ -21,6 +22,7 @@
 const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 {
 	static BipedRootLifetimeFix bipedRootLifetimeFix;
+	static CellFreeDeferFix cellFreeDeferFix;
 	static EffectShaderNoDecalsFix effectShaderNoDecalsFix;
 	static EmptyOverlayCullFix emptyOverlayCullFix;
 	static LandAttachLockFix landAttachLockFix;
@@ -38,6 +40,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 
 	static std::vector<EngineFix*> fixes = {
 		&bipedRootLifetimeFix,
+		&cellFreeDeferFix,
 		&effectShaderNoDecalsFix,
 		&emptyOverlayCullFix,
 		&LandscapeSeamsFix::GetInstance(),

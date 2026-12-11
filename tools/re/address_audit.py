@@ -62,6 +62,7 @@ AE_BOTH = ("ae", "ae17")
 
 # Bare REL::ID(n) uses: (file, id) -> the runtimes that reach the lookup, read from the branch around it.
 BARE_IDS = {
+    ("src/EngineFixes/CellFreeDeferFix.cpp", 18437): ("se",),  # ClearDataSE, written only when not IsAE()
     ("src/EngineFixes/ScaleformTargetReleaseFix.cpp", 84469): ("ae17",),  # Install returns unless IsAtLeastAE1799
     ("src/EngineFixes/TextureDoubleReleaseFix.cpp", 77322): ("ae17",),  # Install returns unless IsAtLeastAE1799
     ("src/Features/UnifiedWater.cpp", 564236): ("ae17",),  # inside IsAE() && IsAtLeast(1.7.99)

@@ -1,7 +1,9 @@
 # cell-free-defer: keep a purged cell's memory until the background loader's task in flight ends
 
 Lead `cellfree`, 2026-12-11, branch `re/cell-free-defer` (feat/render-camera 7944891da6), worktree `org-port-worktrees/wt-a`.
-This is reverse engineering and a plan; nothing is implemented. Ids are Address Library ids (AE 1.6.1170, SE 1.5.97);
+Built by lead `cellfix` (branch `fix/cell-free-defer`) as `src/EngineFixes/CellFreeDeferFix`: section 7 describes what was
+built and how it differs from this plan; sections 1-6 are the plan as written, with the temporary-cell and Papyrus findings
+added. Ids are Address Library ids (AE 1.6.1170, SE 1.5.97);
 addresses are image addresses. Cell offsets are AE first, SE second where they differ (the SE cell is 8 bytes shorter from
 `+0x60` on). Background: [lane-task-hang.md](lane-task-hang.md) (the hang, the widening probe, decision 535). RE helpers,
 not in git: `org-port-worktrees/_notes/cellfree/dec.py` (decompile by id, callees annotated with ids) and `xr.py` (callers
@@ -129,8 +131,15 @@ save/load AE 35706 / 35707 / 35717, the TES grid functions, `LoadCell`, `GetCell
   main thread joins before the grid update; the grid functions, console, save/load and `LoadCell` from the grid run on the
   main thread. `CellLoaderTask` (AE 18529 / 18530) is queued on `IOManager+0xE0`, the queue the loader posts finished tasks
   to, so by inference it runs where finished tasks do (the main thread); it is also a deleter (AE 18530 calls UnloadCell).
-- **Not verified:** Papyrus VM threads, and any CS or DCLF job that runs beside the grid update. The census in the test plan
-  settles them.
+- **Papyrus and other threads (cellfix):** the only Papyrus native among the callers of AE 13641, 20504, 20554 and 19069 is
+  `Actor.UnlockOwnedDoorsInCell` (AE 54776, bound in AE 54784 +0x5225). It walks its actor's `parentCell` (AE 19069) only when
+  that cell is an interior, and the grid purge drops only exterior cells; its name string has one reference (the bind), so it
+  is not marked callable from tasklets and runs frame-synchronised on the main thread. Other natives reach cells through
+  engine calls (`PlaceAtMe` into `CreateReferenceAtLocation` AE 13723, `MoveTo` into `MoveRefToNewSpace` AE 19799), which
+  are likewise not tasklet-callable. Off the loader, many threads do call these functions (in lockstep the game's update
+  and its jobs run on CS's simulation lane and host workers), but the run-time census (section 7) found none of them inside
+  one while a drop ran: they are synchronised with the grid update.
+- **Not verified:** any CS or DCLF job that runs beside the grid update, beyond what the census saw.
 
 ## 3. What to defer
 
@@ -204,7 +213,7 @@ Who frees, when, and the bound:
   run in flight, so a revert cannot reach one.
 - Shutdown: pending blocks are leaked at process exit.
 
-## 5. The fix (to build later)
+## 5. The fix (as planned; see section 7 for what was built)
 
 Files: `src/EngineFixes/CellFreeDeferFix.h` and `src/EngineFixes/CellFreeDeferFix.cpp`; register
 `static CellFreeDeferFix cellFreeDeferFix;` in `EngineFix::GetOnPostPostLoadFixesList()` (`src/EngineFix.cpp`).
@@ -250,17 +259,87 @@ Thread census (a separate probe, not the fix): log thread ids that enter AE 1364
 and loader threads, over the flight and a Papyrus-heavy save. Anything found needs its own slot (a `RunTask`-style bracket at
 its task boundary) before the fix can claim to cover it.
 
+## 7. What was built (cellfix)
+
+`src/EngineFixes/CellFreeDeferFix.h/.cpp`, registered first after `BipedRootLifetimeFix` in
+`EngineFix::GetOnPostPostLoadFixesList()`; `tools/re/address_audit.py` lists its one bare id (SE 18437). As planned (sections
+4 and 5), with these differences:
+
+- **Any dropping thread.** The plan restricted deferral to the main thread. In lockstep the grid purge runs on CS's simulation
+  lane (seven different threads over one census run), in decoupled on the main thread. The epoch argument does not depend on
+  the dropping thread, so `DropCell` defers on any thread; the pending list is a short vector under a mutex taken only by
+  dropping threads and the exit report (never by the loader, which shares only the slots), and `DrainLocked` frees every
+  entry no slot covers rather than popping in stamp order. `off_main` counts drops off the thread that ran `Install` and is
+  informational.
+- **Only the exterior data's block is kept.** The walk reads only `cellData+0x18/+0x1c` (AE 19091), so the hook frees the
+  data's two sub-blocks at the vanilla time and keeps the 0x28-byte block: AE calls `19300(data, 0)` in place of
+  `19300(data, 1)`; SE takes `cell+0x60` out before ClearData (SE 18447) and calls SE 18437 on it right after, the order
+  ClearData would have used. The deferred free is `RE::free` on the cell block and the data block (the same deallocator as
+  AE 36098 / `NiMemFree`).
+- **`temporary` counts every drop of a `kTemporary` cell**, deferred or not; such cells are not handled (Risks).
+- **Exit report** `cell_free_defer`: `drops`, `immediate`, `deferred`, `freed_late`, `pending_at_exit`,
+  `deferred_bytes_at_exit`, then a drain at exit and `pending_after_drain`, `deferred_bytes_after_drain` (a leak would stay
+  here), `pending_max`, `peak_deferred_bytes`, `max_wait_ms`, `off_main`, `temporary`, `slot_overflow`.
+- Drains happen only at drops, so a kept block can wait until the next grid shift (`max_wait_ms` up to 24 s in the probe runs,
+  9 s without the probe); it is at most a few hundred bytes per cell.
+
+### Results (AE 1.6.1170, 1080p, build `fix/cell-free-defer`)
+
+Probe: `_notes/cellfix/cell-race-census-probe.patch` (lanehang's probe with the section 6 classification, plus the census),
+configs `cellrace150.toml`, `cellplain.toml` (flight, save, load, `coc Riverwood`), `cellcensus.toml` in `_notes/cellfix/`.
+Fix-off baseline: lanehang's `1211-124251-...-race150-decoupled` and `1211-124359-...-race150-lockstep` (one stale cell each).
+
+| Run (`C:\Modding\CS-AB\runs\1211-...-cellfix-...`) | Walks | Stale | Absorbed | Drops | Deferred | `pending_max` / peak bytes | After drain |
+|---|---|---|---|---|---|---|---|
+| `133952` race150 decoupled-1 | 176 | 0 | 1 | 103 | 71 | 17 / 6256 | 0 |
+| `134439` race150 decoupled-2 | 213 | 0 | 0 | 103 | 82 | 17 / 6256 | 0 |
+| `134551` race150 decoupled-3 | 238 | 0 | 2 | 103 | 80 | 17 / 6256 | 0 |
+| `134354` race150 lockstep-2 | 226 | 0 | 1 | 103 | 69 | 17 / 6256 | 0 |
+| `134506` race150 lockstep-3 | 236 | 0 | 1 | 103 | 70 | 17 / 6256 | 0 |
+| `135103` race150 lockstep-5 | 213 | 0 | 1 | 103 | 67 | 17 / 6256 | 0 |
+| `134719` race150 native Vulkan | 191 | 0 | 1 | 103 | 69 | 17 / 6256 | 0 |
+| `134825` race150 guest | 190 | 0 | 1 | 103 | 70 | 17 / 6256 | 0 |
+| `134759` plain lockstep (no probe) | | | | 127 | 16 | 3 / 1104 | 0 (0 pending at exit) |
+| `134932` plain decoupled (no probe) | | | | 127 | 23 | 3 / 1104 | 0 (0 pending at exit) |
+
+Every absorbed hit logged the kept cell with lock words 0 0 and capacity 0: the walker found a released lock and an empty
+table, as section 1 predicts. `temporary` and `slot_overflow` were 0 in every run; `freed_late` equalled `deferred` after the
+exit drain. `1211-134623-...-lockstep-4` crashed 625 frames after world-ready in the GarbageCollector's biped destructor
+(AE 15656 -> 15208, a weapon bone lookup on a flattened bone tree, `BipedRootLifetimeFix` on the stack), not in cell code; it is
+kept for whoever owns that path.
+
+Census (`135254` lockstep, `135424` decoupled): 146k and 145k calls of AE 13641 / 20504 / 20554 / 19069 from 16 threads; at
+each of 334 drops per run, no thread other than the dropping thread and the loader was inside one of them.
+
 ## Risks
 
-- **`kTemporary` cells.** Step 3 (the locked reference release) is skipped for a cell with form flag bit 14; its references
-  would then be released at step 8 without the cell lock, beside a walker inside the lock. Master-file cells are not
-  temporary; a runtime-created cell (no file) might be. The exit report's `temporary` counts them; if it is ever non-zero,
-  those cells need the whole-delete fallback.
-- **Unconfirmed readers.** The epoch covers the loader thread only; an unsynchronised Papyrus or other thread walking
-  `cellMap` keeps the vanilla race until the census clears it. A reader that calls virtual functions on a cell it found would
-  also need the whole-delete fallback.
-- **The `cellMap` storage itself.** The walk reads the bucket array without a lock; a `LoadCell` that grows the table frees
-  the old array under it. Separate race, not seen, untouched by this fix.
-- **Off-main deleters** (`CellLoaderTask`, if it does not run on the main thread): left vanilla and counted.
+- **`kTemporary` cells (answered by cellfix).** Step 3 (the locked reference release) is skipped for a cell with form flag
+  bit 14; its reference table is then torn down at step 8 (AE 19254 on `+0x90`) without the cell lock, beside a walker
+  inside the lock: a vanilla race the kept block does not cover. It cannot happen in the game as shipped:
+  - No engine code marks a cell temporary. The generic setter `TESForm::SetTemporary` (AE 14642: unregisters the form and
+    sets bit 14) has 30 callers, all on references, actors, NPCs, image space modifiers or console scratch forms; the only
+    inline `or [reg+0x10], 0x4000` stores (AE 14642 +0x24, AE 24236 +0x1ca) and every `bts reg, 14` in the image are outside
+    the cell code.
+  - The cell constructor (AE 18876) sets only bit 3. Every creator (AE 20460 `LoadCell`, 13710 the runtime exterior cell
+    for coordinates no file defines, 13711 the runtime interior, 20526 / 20529 / 20541 the worldspace's persistent cell,
+    20543 the sky cell, 18861 the form factory) leaves bit 14 clear.
+  - The one way in is the file: the form header load (AE 13996) sets `formFlags = record flags | (old & 0x604000)`, so a
+    cell whose first defining record carries record flag 0x4000 (Partial Form; `LoadCell` skips the full load of a later
+    record with it) would get bit 14. No CELL record in Skyrim.esm, Update.esm, the three DLC or the twelve Creation Club
+    masters installed here has it (scanned: 77,684 CELL records, 77,162 exterior; `_notes/cellfix/esmscan.py`). A mod's
+    master whose new exterior cell is flagged partial is the only route.
+  - Runtime-created exterior cells (AE 13710, from `CellLoaderTask` AE 18527 and the grid functions when no file has the
+    coordinates) do reach the drop's delete (no file, so not kept as a non-master cell; their id is temporary, so the drop
+    skips only the change-form write), but they are not `kTemporary`: they take the normal locked path, and the fix covers
+    them like any other cell.
+  The fix counts `temporary` at every drop and does not handle them; a non-zero count would point at such a mod.
+- **Readers the census cannot see.** The epoch covers the loader thread only. The census saw no other reader overlap a drop,
+  but it only sees threads inside AE 13641 / 20504 / 20554 / 19069 (not the inlined copies of the lookup, nor a caller that
+  keeps a cell pointer after the lookup returns), over two flights. A reader that calls virtual functions on a cell it found
+  would need the whole-delete fallback.
+- **The `cellMap` storage itself (out of scope).** The walk reads the bucket array without a lock; a `LoadCell` that grows the
+  table frees the old array under it. Separate race, not seen, untouched by this fix.
+- **Deleters on other threads.** Handled like the main thread (section 7). A drop inside a loader run (`CellLoaderTask` run by
+  the loader, if it ever is) finds its own slot at or below the stamp and keeps the cell until that run ends: still correct.
 - Three mid-function patches; another plugin patching any of them disables the fix (checked at install). Verified on AE
   1.6.1170 and SE 1.5.97; other AE builds resolve through the ids and rely on the byte check.
