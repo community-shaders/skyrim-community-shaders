@@ -34,18 +34,6 @@ namespace RenderGraph::Relocation
 			static BufferMovesListeners listeners;
 			return listeners;
 		}
-
-		/** @brief The whole-resource SRV index, or nothing when the resource has no primary view. */
-		std::optional<std::uint32_t> IndexOf(const org::GloballyIndexedResource& a_resource)
-		{
-			try {
-				if (!a_resource.HasSRV() || a_resource.GetNumSRVSlices() == 0 || a_resource.GetNumSRVMipLevels() == 0)
-					return std::nullopt;
-				return a_resource.GetSRVInfo(0).slot.index;
-			} catch (const std::exception&) {
-				return std::nullopt;
-			}
-		}
 	}
 
 	void Pin(const org::Resource& a_resource)
@@ -158,74 +146,5 @@ namespace RenderGraph::Relocation
 		if (!journal.Read(a_from, entries))
 			return true;
 		return std::ranges::any_of(entries, [&](const auto& a_entry) { return a_entry.resourceID == a_resourceID; });
-	}
-
-	JournalCursor::JournalCursor() :
-		cursor(org::relocation::Service::Get().Journal().Head())
-	{}
-
-	bool JournalCursor::Read(std::vector<std::uint64_t>& a_moved)
-	{
-		const auto& journal = org::relocation::Service::Get().Journal();
-		if (journal.Head() == cursor)
-			return true;
-		std::vector<org::relocation::JournalEntry> entries;
-		const bool complete = journal.Read(cursor, entries);
-		for (const auto& entry : entries)
-			a_moved.push_back(entry.resourceID);
-		return complete;
-	}
-
-	bool JournalCursor::Behind() const
-	{
-		return org::relocation::Service::Get().Journal().Head() != cursor;
-	}
-
-	bool IndexCache::Store(const Entry& a_entry)
-	{
-		const auto resource = a_entry.resource.lock();
-		const auto cell = a_entry.cell.lock();
-		if (!resource || !cell)
-			return false;
-		if (const auto index = IndexOf(*resource))
-			cell->store(*index, std::memory_order_release);
-		return true;
-	}
-
-	void IndexCache::Track(const std::shared_ptr<const org::GloballyIndexedResource>& a_resource, const std::shared_ptr<Cell>& a_cell)
-	{
-		if (!a_resource || !a_cell)
-			return;
-		Entry entry{ a_resource, a_cell };
-		std::scoped_lock lock(mutex);
-		// Stored under the lock, so a Refresh that read a move of this resource cannot store an older index after it.
-		Store(entry);
-		entries.emplace(a_resource->GetGlobalResourceID(), std::move(entry));
-		if (entries.size() < pruneAt)
-			return;
-		std::erase_if(entries, [](const auto& a_pair) { return a_pair.second.resource.expired() || a_pair.second.cell.expired(); });
-		pruneAt = (std::max<std::size_t>)(64, entries.size() * 2);
-	}
-
-	void IndexCache::Refresh()
-	{
-		std::scoped_lock lock(mutex);
-		if (!cursor.Behind())
-			return;
-		moved.clear();
-		if (!cursor.Read(moved)) {
-			// Entries were lost: every cell is read again.
-			std::erase_if(entries, [](const auto& a_pair) { return !Store(a_pair.second); });
-			pruneAt = (std::max<std::size_t>)(64, entries.size() * 2);
-			return;
-		}
-		std::ranges::sort(moved);
-		const auto unique = std::ranges::unique(moved);
-		moved.erase(unique.begin(), unique.end());
-		for (const auto id : moved) {
-			auto [first, last] = entries.equal_range(id);
-			while (first != last)
-				first = Store(first->second) ? std::next(first) : entries.erase(first);
-		}
 	}
 }

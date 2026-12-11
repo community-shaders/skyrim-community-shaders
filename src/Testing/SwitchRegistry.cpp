@@ -163,6 +163,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_TRIPWIRE_WATCH_ALL", .type = Bool, .defaultValue = "0" },
 			{ .name = "CS_ORG_VK_RESOURCE_HEAP", .key = "org.vk_resource_heap", .type = Int, .defaultValue = "0", .description = "<n>: native Vulkan: the shader-visible resource heap holds at most n descriptors (at least 65535), as on Intel Arc under Mesa" },
 			{ .name = "CS_ORG_VRAM_SOURCE", .key = "org.vram_source", .description = "org: ORG's allocator counts beside DXVK's memory, for the VRAM heaps and texture streaming's budget" },
+			{ .name = "CS_ORG_WINDOW_MOVES", .key = "org.window_moves", .type = Bool, .defaultValue = "0", .description = "graph modes: the relocation mover empties the texture streaming pool's sparse blocks, copying each shown window to a block that stays on the GPU (org::relocation::Mover); the streamer's rebuilds stop" },
 			{ .name = "CS_PASS_ROUNDS", .type = Int },
 			{ .name = "CS_PASS_SAMPLE", .type = Bool },
 			{ .name = "CS_PASS_SKIP" },

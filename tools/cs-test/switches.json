@@ -1697,6 +1697,16 @@
 			"description": "org: ORG's allocator counts beside DXVK's memory, for the VRAM heaps and texture streaming's budget"
 		},
 		{
+			"name": "CS_ORG_WINDOW_MOVES",
+			"key": "org.window_moves",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "graph modes: the relocation mover empties the texture streaming pool's sparse blocks, copying each shown window to a block that stays on the GPU (org::relocation::Mover); the streamer's rebuilds stop"
+		},
+		{
 			"name": "CS_PASS_ROUNDS",
 			"key": "",
 			"type": "int",
