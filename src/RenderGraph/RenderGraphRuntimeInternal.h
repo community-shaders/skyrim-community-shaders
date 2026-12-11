@@ -63,6 +63,7 @@
 #endif
 #include <Render/RenderGraph/RhiExecution.h>
 #include <Resources/Defragmenter.h>
+#include <Resources/Mover.h>
 #include <Resources/Relocation.h>
 #include <Resources/Resource.h>
 

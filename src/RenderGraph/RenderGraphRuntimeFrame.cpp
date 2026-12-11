@@ -130,31 +130,23 @@ void RenderGraphRuntime::NoteFrameBegin(std::uint64_t a_frame)
 namespace
 {
 	/**
-	* @brief CS_ORG_DEFRAG=1 in native mode: at loading screens, ORG compacts its device-local memory (GraphHost::DefragmentAtIdle).
-	* Each loading frame runs a few passes after the frame's seal. The campaign ends with the loading screen. Render owner.
+	* @brief CS_ORG_DEFRAG=1 in native mode: ORG compacts its device-local memory during play (org::relocation::Mover). Its worker
+	* prepares moves of Static backings out of the sparsest blocks, and each frame's relocation commit copies and switches up to
+	* 32 MB and 64 of them. It replaces the loading-screen defragmentation (GraphHost::DefragmentAtIdle). Render owner.
 	*/
-	void DefragmentAtLoadingScreens(org::GraphHost& a_host)
+	void StartMover()
 	{
 		static const bool enabled = Switches::On("CS_ORG_DEFRAG");
-		if (!enabled)
+		if (!enabled || org::relocation::Mover::Get().Running())
 			return;
-		static bool wasLoading = false;
-		const bool loading = RenderGraph::Frame::Driver::Current().kind == RenderGraph::Frame::Kind::Loading;
-		if (!loading) {
-			if (std::exchange(wasLoading, false))
-				a_host.EndDefragmentation();
-			return;
-		}
-		wasLoading = true;
-		// ORG's defaults: Full passes of up to 512 MB, at most 4 passes and 40 ms a frame. Textures only: after a buffer move
-		// DCLF's scene set does not take the new device addresses before its frames draw (native Vulkan stops on an uncovered
-		// epoch, "addresses current false"), so buffers stay where they are.
-		org::relocation::DefragmentBudget budget{};
-		budget.moveBuffers = false;
-		// Per-frame buffers have their own blocks, so the shared blocks' slack is low (about 11-13 %, 120-140 MB).
+		// Textures only: after a buffer move DCLF's scene set does not take the new device addresses before its frames draw
+		// (native Vulkan stops on an uncovered epoch, "addresses current false"), so buffers stay where they are.
+		org::relocation::MoverSettings settings{};
+		settings.moveBuffers = false;
+		// Per-frame and mapped buffers have their own blocks, so the shared blocks' slack is low (about 11-13 %, 120-140 MB).
 		// Start above 10 % (and ORG's 64 MB).
-		budget.minSlackFraction = 0.10;
-		(void)a_host.DefragmentAtIdle(budget);
+		settings.minSlackFraction = 0.10;
+		org::relocation::Mover::Get().Start(settings);
 	}
 }
 
@@ -169,12 +161,12 @@ void RenderGraphRuntime::SealPresented()
 		// The holders of moved buffers' device addresses follow the commit before anything is made for the next frame.
 		RenderGraph::Relocation::FollowBufferMoves();
 	}
-	// Native mode, after the seal's relocation commit: compaction at loading screens, then the native records follow what moved.
+	// Native mode, after the seal's relocation commit: the native records follow what moved, and the mover runs.
 	if (impl && impl->host && impl->native && FrameAnchors::IsRenderOwner()) {
-		DefragmentAtLoadingScreens(*impl->host);
 		RenderGraph::Engine::Native::FollowRelocations();
+		StartMover();
 	}
-	// Empty allocator blocks go back to the driver near the budget. After the defragmenter, whose campaign keeps them meanwhile.
+	// Empty allocator blocks go back to the driver near the budget.
 	if (impl && impl->host && FrameAnchors::IsRenderOwner())
 		Vram::BlockTrim::AtFrameEnd();
 	// Every stage committed and the present sent the frame's work on, so this release is outside every stage window.

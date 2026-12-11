@@ -10,7 +10,7 @@
  * (another application takes video memory while the game runs in the background). Once a second, and at once when the game
  * window gets the focus back, this reads the budget again; while a segment group's use is at 90% of its budget or more, it
  * frees every empty block of that group, the reserve blocks included. An empty block holds no allocation, so nothing the GPU
- * uses goes. Nothing moves: free space inside blocks that still hold allocations is the defragmenter's (GraphHost::DefragmentAtIdle).
+ * uses goes. Nothing moves: free space inside blocks that still hold allocations is the mover's (org::relocation::Mover).
  */
 namespace Vram::BlockTrim
 {

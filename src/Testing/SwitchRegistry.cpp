@@ -133,7 +133,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_BUFFER_CENSUS", .key = "org.buffer_census", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: graph modes log which threads run the engine's buffer creators and releases, and which releases drop the last reference of a shape whose buffers ORG owns, every 600 frames" },
 			{ .name = "CS_ORG_D3D12_SDK" },
 			{ .name = "CS_ORG_D3D12_SDK_PATH" },
-			{ .name = "CS_ORG_DEFRAG", .key = "org.defrag", .type = Bool, .defaultValue = "0", .description = "native: compact ORG's device-local memory at loading screens (GraphHost::DefragmentAtIdle)" },
+			{ .name = "CS_ORG_DEFRAG", .key = "org.defrag", .type = Bool, .defaultValue = "0", .description = "native: compact ORG's device-local memory during play, moving Static textures (org::relocation::Mover)" },
 			{ .name = "CS_ORG_ENGINE_CENSUS_TAP", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: in graph mode a game draw outside the engine's draw functions is logged, not a tap error" },
 			{ .name = "CS_ORG_ENGINE_CONSTANTS_LOG_FRAMES", .type = Int },
 			{ .name = "CS_ORG_ENGINE_DRAW_TAP", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: in graph mode an engine draw or clear that no port takes (dropped, or left on D3D11) is a tap error, not a log line" },
