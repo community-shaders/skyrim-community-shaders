@@ -116,9 +116,11 @@ def summary(scope_dir):
     seconds = info.get("seconds", 0) or 0
     out = {"events": len(events), "kinds": kinds, "seconds": seconds, "readbacks": info.get("readbacks", 0),
            "bytes_avg": round(info["bytes"] / info["readbacks"]) if info.get("readbacks") else 0, "bytes_max": info.get("max_bytes", 0),
-           "gates": info.get("gates", {}), "finished": bool(info), "cropped": sum(1 for e in events if e.get("crop"))}
+           "gates": info.get("gates", {}), "finished": bool(info), "cropped": sum(1 for e in events if e.get("crop")),
+           "near": sum(1 for e in events if e.get("near_hold"))}
     if seconds:
         out["events_per_min"] = round(len(events) * 60.0 / seconds, 2)
+        out["far_events_per_min"] = round((len(events) - out["near"]) * 60.0 / seconds, 2)
     if injected:
         scored, false = score(events, injected)
         out["injector"] = scored
@@ -197,8 +199,10 @@ def text(result):
 
 def lines(name, found):
     """Lines for a person: counts, the injector's score and the strongest events."""
+    near = f" ({found['near']} near the camera)" if found.get("near") else ""
     out = [f"flicker-scope {name}: {found['events']} events {found['kinds']} in {found['seconds']} s"
-           f"{', ' + str(found['events_per_min']) + ' a minute' if 'events_per_min' in found else ''}; readback {found['bytes_avg']} bytes a frame "
+           f"{', ' + str(found['events_per_min']) + ' a minute' if 'events_per_min' in found else ''}"
+           f"{near}; readback {found['bytes_avg']} bytes a frame "
            f"(max {found['bytes_max']}); {found.get('cropped', 0)} with a crop; gates {found['gates']}"]
     inj = found.get("injector")
     if inj:

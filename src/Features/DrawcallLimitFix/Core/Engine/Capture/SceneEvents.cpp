@@ -29,18 +29,26 @@ namespace DCLF::Scene
 		std::uintptr_t Bits(float a_value) { return std::bit_cast<std::uint32_t>(a_value); }
 		float FloatOf(std::uintptr_t a_word) { return std::bit_cast<float>(static_cast<std::uint32_t>(a_word)); }
 
-		// BSFadeNode::OnVisible (slot 0x34) and FUN_14147a160, the fade state machine: currentFade and the door state (+0x154).
+		// The flags' fade bits (+0xF4: 14 faded in, 15 settled).
+		std::uint32_t FadeFlags(const RE::BSFadeNode* a_fade)
+		{
+			return *reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::byte*>(a_fade) + 0xF4) & ((1u << 14) | (1u << 15));
+		}
+
+		// BSFadeNode::OnVisible (slot 0x34) and FUN_14147a160, the fade state machine: currentFade, the door state (+0x154) and the
+		// fade bits. A first update that snaps a new node in leaves its fade at 1 and only sets bit 14.
 		void OnFadeValues(const SWF_EventHeader* a_event, std::uintptr_t* a_scratch, void*)
 		{
 			auto* fade = Arg<RE::BSFadeNode*>(a_event, 0);
 			if (IsPre(a_event)) {
 				a_scratch[0] = Bits(CurrentFade(fade));
 				a_scratch[1] = fade->GetRuntimeData().unk154;
+				a_scratch[2] = FadeFlags(fade);
 				return;
 			}
 			const float before = FloatOf(a_scratch[0]);
 			const auto door = static_cast<std::uint8_t>(a_scratch[1]);
-			if (CurrentFade(fade) != before || fade->GetRuntimeData().unk154 != door) {
+			if (CurrentFade(fade) != before || fade->GetRuntimeData().unk154 != door || FadeFlags(fade) != a_scratch[2]) {
 				PushNodeUpdate(fade, SceneCapture::NodeRecord::kFadeCurrent | SceneCapture::NodeRecord::kFadeDoor);
 				ScenePublish::NoteFade(fade);
 			}
@@ -631,7 +639,13 @@ namespace DCLF::Scene
 	void OnFadeReset(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 	{
 		const auto& event = *reinterpret_cast<const SWF_FadeResetEvent*>(a_event);
-		PushNodeUpdate(static_cast<RE::NiAVObject*>(event.node), SceneCapture::NodeRecord::kFadeCurrent);
+		const auto* node = static_cast<const RE::NiAVObject*>(event.node);
+		if (node) {
+			// The event comes before the store of bit 14 (faded in), so the record takes the bit the store will leave.
+			auto record = SceneCapture::CaptureNodeFields(*node, SceneCapture::NodeRecord::kFadeCurrent);
+			record.fadeFlags = (record.fadeFlags & ~(1u << 14)) | (event.value >= 1.0f ? 1u << 14 : 0u);
+			SceneTracker::Get().PushUpdate(SceneCapture::Update{ SceneCapture::NodeRecord::kFadeCurrent, std::move(record) });
+		}
 		ScenePublish::NoteFade(event.node);
 	}
 

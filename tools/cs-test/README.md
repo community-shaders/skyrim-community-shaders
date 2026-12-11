@@ -249,6 +249,22 @@ A step after a coc or a `load` is anchored at that load's `world-ready` instead 
   `<owner>.<name>` or `<owner>.<name>=<arg>`; owner and name are letters, digits, `_` and `-`. The render graph's commands
   have owner `org`: `call org.rebuild`, `call org.reload-shaders=all`. They are also steps of their own, `do = "org:rebuild"`.
 
+### Flight segments
+
+`do = "fly"` carries the player along a path (`<signal>:<speed>:<height>:x,y;...` or `...:random:<seed>:<legs>`) and gives
+`<signal>` at its end. Its flight time is the distance along the planned path over the speed. Trailing options replay part of it:
+`:from=<s>` warps to the path's point at that flight time, holds there until the cell is attached with land and `settle=<s>`
+seconds more (default 10), then flies on; `:for=<s>` ends the flight (and gives the signal) after that much flight time;
+`:start=<signal>` is given when the player starts moving, so a step can wait for it (`wait = "signal:2"`, with `wait_s` long
+enough for the warp). A random path comes from the player's position when the step runs, so a segment follows the full flight.
+
+From the command line, the `[fly]` table adds the options to the config's fly step: `--set fly.segment=N` flies seconds
+`N * segment_s` to `(N + 1) * segment_s` (`fly.segment_s`, default 20); `fly.from_s` and `fly.for_s` give them directly;
+`fly.settle_s` sets the settle. `python -m cstest.flightpath <run> [--events]` maps a run's FlickerScope events to flight time
+and segment (by each frame's eye in `fingerprint.bin`, walking forward along the path from the log's `fly:` line) and prints the
+`--set` that replays each segment. `flickerscope-cellfly` and `flickerscope-cellfly-inject` start their scope with the flight
+(signal 2).
+
 ### Census
 
 `run.census = true` records the CPU scheduling census beside the run (`threads.py record --pid`, from the watch's first sight

@@ -11,6 +11,10 @@
 // the held frames are not depth-tested, since a flicker may change depth. A cell's score is its best quadrant's mean positive
 // spike. It flags when the score passes max(absolute floor, ratio x its noise floor) and the cell does not blink often; the
 // noise floor and blink rate are EMAs kept per cell (CellState). Flagged cells are appended to the readback list.
+//
+// A cell is marked near when some of its pixels hold, in the first held frame, a surface within FS_NEAR_UNITS of the eye where
+// role 1 had one at least twice as far: geometry passing close to the camera (a branch in a flight), which moves across the screen
+// faster than the motion vectors follow. The mark is a label for the event; it does not gate the test.
 
 #include "Common/OrgResources.hlsli"
 #include "FlickerScope/Common.hlsli"
@@ -28,6 +32,8 @@ ORG_PUSH_BLOCK(DETECT_RESOURCES(ORG_HANDLE))
 DETECT_RESOURCES(ORG_RESOURCE)
 
 #define FS_FIXED 1024.0
+#define FS_NEAR_UNITS 600.0
+#define FS_NEAR_PIXELS 4
 // Run.y bits: test (update the cell state) and flag (append flagged cells; off while the floors warm up).
 #define FS_RUN_TEST 1
 #define FS_RUN_FLAG 2
@@ -82,6 +88,7 @@ groupshared uint gsCamera[4];
 groupshared uint gsCameraCount[4];
 groupshared int gsLumaDelta;
 groupshared uint gsDelta;
+groupshared uint gsNear;
 
 [numthreads(FS_CELL, FS_CELL, 1)] void main(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID, uint gindex : SV_GroupIndex)
 {
@@ -100,6 +107,7 @@ groupshared uint gsDelta;
 	if (gindex == 0) {
 		gsLumaDelta = 0;
 		gsDelta = 0;
+		gsNear = 0;
 	}
 	GroupMemoryBarrierWithGroupSync();
 
@@ -118,6 +126,7 @@ groupshared uint gsDelta;
 		float3 x[FS_MAX_ROLES];
 		bool on[FS_MAX_ROLES];
 		bool consistent[FS_MAX_ROLES];
+		float heldDistance = 1e9;
 		uv[1] = uvB;
 		[unroll] for (uint r = 0; r < FS_MAX_ROLES; ++r) {
 			if (r >= roles || r == 1)
@@ -151,6 +160,8 @@ groupshared uint gsDelta;
 				const float4 pointR = BackProject(r2, uv[r2], DepthRing.Load(int4(at, RoleSlot(Frame, r2), 0)));
 				const bool farB = pointB.w == 0.0, farR = pointR.w == 0.0;
 				consistent[r2] = (farB && farR) || (!farB && !farR && length(pointR.xyz - pointB.xyz) <= Frame.Ema.z * distanceB + 4.0);
+				if (r2 == 2 && !farR)
+					heldDistance = length(pointR.xyz);
 			}
 		}
 
@@ -183,6 +194,8 @@ groupshared uint gsDelta;
 				InterlockedAdd(gsCameraCount[quadrant], 1);
 			}
 		}
+		if (heldDistance < FS_NEAR_UNITS && (pointB.w == 0.0 || distanceB > 2.0 * heldDistance))
+			InterlockedAdd(gsNear, 1);
 		if (consistent[1] && on[2]) {
 			InterlockedAdd(gsLumaDelta, (int)round((x[2].x - x[1].x) * FS_FIXED));
 			InterlockedAdd(gsDelta, (uint)(min(Distance(x[2], x[1]), 4.0) * FS_FIXED));
@@ -249,7 +262,7 @@ groupshared uint gsDelta;
 	const bool suspect = mode == FS_MODE_MV && noise > 2.0 * camera + 0.02;
 	const uint base = FS_HEADER_WORDS + index * FS_ITEM_WORDS;
 	ListBuffer[base + 0] = (gid.y << 16) | gid.x;
-	ListBuffer[base + 1] = hold | ((uint)(saturate(validFraction) * 255.0) << 8) | ((uint)(lumaShare * 255.0) << 16) | ((suspect ? 1u : 0u) << 24);
+	ListBuffer[base + 1] = hold | ((uint)(saturate(validFraction) * 255.0) << 8) | ((uint)(lumaShare * 255.0) << 16) | ((suspect ? 1u : 0u) << 24) | ((gsNear >= FS_NEAR_PIXELS ? 1u : 0u) << 25);
 	ListBuffer[base + 2] = asuint(score);
 	ListBuffer[base + 3] = asuint(threshold);
 	ListBuffer[base + 4] = asuint(state.x);

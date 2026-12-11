@@ -306,11 +306,18 @@ namespace Testing
 		struct FlyRun
 		{
 			std::vector<std::pair<float, float>> points;
-			std::string signal;  // given at the last point
-			float speed = 0.0f;   // game units a second
-			float height = 0.0f;  // above the ground or water
+			std::string signal;       // given at the last point, or once the segment's length is flown
+			std::string startSignal;  // given when the player starts moving (after a segment's warp and settle); empty for none
+			float speed = 0.0f;       // game units a second
+			float height = 0.0f;      // above the ground or water
 			std::size_t next = 0;
-			float distance = 0.0f;
+			float distance = 0.0f;  // along the planned path from its start, so distance / speed is the flight time
+			float endDistance = std::numeric_limits<float>::infinity();
+			// A segment's start: the player waits at warp until its cell is attached with land, then settle seconds more.
+			bool holding = false;
+			std::pair<float, float> warp{};
+			float settle = 0.0f;
+			std::optional<std::chrono::steady_clock::time_point> landed;
 			float x = 0.0f, y = 0.0f, z = 0.0f;  // where the flight put the player
 			std::uint32_t blocked = 0;            // steps in a row the engine held the player away from there
 			bool started = false;
@@ -353,11 +360,35 @@ namespace Testing
 			return points;
 		}
 
+		/** @brief Where the path from a_from through a_points is a_distance units along it: the point and the index of the leg it is on. */
+		std::pair<std::pair<float, float>, std::size_t> PointAlong(std::pair<float, float> a_from, const std::vector<std::pair<float, float>>& a_points, float a_distance)
+		{
+			auto at = a_from;
+			for (std::size_t leg = 0; leg < a_points.size(); ++leg) {
+				const auto to = a_points[leg];
+				const float length = std::hypot(to.first - at.first, to.second - at.second);
+				if (a_distance <= length && length > 0.0f) {
+					const float t = a_distance / length;
+					return { { at.first + (to.first - at.first) * t, at.second + (to.second - at.second) * t }, leg };
+				}
+				a_distance -= length;
+				at = to;
+			}
+			return { at, a_points.empty() ? 0 : a_points.size() - 1 };
+		}
+
 		/**
-		 * @brief "fly": <signal>:<speed>:<height>:x,y;x,y;... or <signal>:<speed>:<height>:random:<seed>:<legs>. The player is carried in
-		 * straight lines through the points at <speed> units a second, <height> units above the ground or water, facing the way it
-		 * goes, and stops at the last point, which gives the signal. The position is set in each player update from its game seconds, so
-		 * the path is the same at any frame rate, and cells attach as the grid shifts. Use it with "tcl", so nothing collides or falls.
+		 * @brief "fly": <signal>:<speed>:<height>:x,y;x,y;... or <signal>:<speed>:<height>:random:<seed>:<legs>, then optional
+		 * :key=value options. The player is carried in straight lines through the points at <speed> units a second, <height> units above
+		 * the ground or water, facing the way it goes, and stops at the last point, which gives the signal. The position is set in each
+		 * player update from its game seconds, so the path is the same at any frame rate, and cells attach as the grid shifts. Use it with
+		 * "tcl", so nothing collides or falls.
+		 *
+		 * The flight time is the distance along the planned path over the speed. Options: from=<s> warps the player to the path's point
+		 * at that flight time, holds it there until its cell is attached with land and then settle=<s> seconds more (default 10), and
+		 * flies on from there; for=<s> ends the flight (and gives the signal) after that much flight time; start=<signal> is given when
+		 * the player starts moving. A random path comes from the player's position when the step runs, so a segment of a config's
+		 * flight follows the full flight's path.
 		 */
 		bool StartFly(const std::string& a_arg, std::string& a_error)
 		{
@@ -376,7 +407,31 @@ namespace Testing
 				a_error = fmt::format("'{}' is not <signal>:<speed>:<height>:x,y;... or <signal>:<speed>:<height>:random:<seed>:<legs>", a_arg);
 				return false;
 			}
-			const std::string rest = a_arg.substr(static_cast<std::size_t>(used));
+			std::string rest = a_arg.substr(static_cast<std::size_t>(used));
+			// Options are the trailing :key=value parts.
+			float from = 0.0f, length = 0.0f, settle = 10.0f;
+			std::string startSignal;
+			while (true) {
+				const auto colon = rest.rfind(':');
+				if (colon == std::string::npos || rest.find('=', colon) == std::string::npos)
+					break;
+				const std::string option = rest.substr(colon + 1);
+				rest.resize(colon);
+				const auto equals = option.find('=');
+				const std::string key = option.substr(0, equals), value = option.substr(equals + 1);
+				char* end = nullptr;
+				const float number = std::strtof(value.c_str(), &end);
+				const bool numeric = end && *end == '\0' && !value.empty() && number >= 0.0f;
+				if (key == "start" && !value.empty())
+					startSignal = value;
+				else if ((key == "from" || key == "for" || key == "settle") && numeric)
+					(key == "from" ? from : key == "for" ? length :
+														   settle) = number;
+				else {
+					a_error = fmt::format("'{}' is not from=<s>, for=<s>, settle=<s> or start=<signal>", option);
+					return false;
+				}
+			}
 			std::vector<std::pair<float, float>> points;
 			std::uint64_t seed = 0;
 			std::uint32_t legs = 0;
@@ -405,7 +460,8 @@ namespace Testing
 					return false;
 				}
 			}
-			AddTask([points = std::move(points), signal = std::string(signal), speed, height, random, seed, legs]() mutable {
+			AddTask([points = std::move(points), signal = std::string(signal), startSignal = std::move(startSignal), speed, height, random, seed, legs, from, length,
+						settle]() mutable {
 				auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
 				if (!player)
 					return;
@@ -418,12 +474,28 @@ namespace Testing
 				logger::info("[Testing] fly: {} points at {:.0f} units a second, {:.0f} above the ground, from ({:.0f}, {:.0f}):{}", points.size(), speed, height,
 					position.x, position.y, list);
 				auto& run = Fly();
-				run.points = std::move(points);
-				run.signal = std::move(signal);
-				run.speed = speed;
-				run.height = height;
 				run.next = 0;
 				run.distance = 0.0f;
+				run.holding = false;
+				run.landed.reset();
+				if (from > 0.0f) {
+					const auto [at, leg] = PointAlong({ position.x, position.y }, points, from * speed);
+					run.next = leg;
+					run.distance = from * speed;
+					run.warp = at;
+					run.holding = true;
+					logger::info("[Testing] fly: segment from {:.1f} s{}: warping to ({:.0f}, {:.0f}) on leg {}, settling {:.0f} s once its land is attached", from,
+						length > 0.0f ? fmt::format(" for {:.1f} s", length) : std::string(), at.first, at.second, leg + 1, settle);
+				} else if (length > 0.0f) {
+					logger::info("[Testing] fly: segment from 0 s for {:.1f} s", length);
+				}
+				run.endDistance = length > 0.0f ? (from + length) * speed : std::numeric_limits<float>::infinity();
+				run.settle = settle;
+				run.points = std::move(points);
+				run.signal = std::move(signal);
+				run.startSignal = std::move(startSignal);
+				run.speed = speed;
+				run.height = height;
 				run.z = position.z;
 				run.started = false;
 				run.cells = 0;
@@ -2643,10 +2715,48 @@ namespace Testing
 				return;
 			const auto now = std::chrono::steady_clock::now();
 			auto position = a_player->GetPosition();
+			const auto give = [](const std::string& a_signal) {
+				if (a_signal.empty())
+					return;
+				auto& registry = Commands();
+				std::scoped_lock lock(registry.mutex);
+				registry.signals.insert(a_signal);
+			};
 			if (!fly.started) {
 				fly.started = true;
 				fly.began = fly.logged = now;
 				fly.x = position.x, fly.y = position.y, fly.z = position.z;
+				if (fly.holding)
+					fly.x = fly.warp.first, fly.y = fly.warp.second;
+				else
+					give(fly.startSignal);
+			}
+			// A segment's start: held at the warp point, at the flight's height once the land under it is known, facing the leg.
+			if (fly.holding) {
+				position.x = fly.x, position.y = fly.y;
+				const auto target = fly.points[fly.next];
+				a_player->SetHeading(std::atan2(target.first - position.x, target.second - position.y));
+				float ground = 0.0f;
+				auto* cell = a_player->GetParentCell();
+				if (cell && cell->IsAttached() && tes->GetLandHeight(position, ground)) {
+					if (const float water = tes->GetWaterHeight(position, cell); water > -1.0e6f && water < 1.0e6f)
+						ground = std::max(ground, water);
+					fly.z = ground + fly.height;
+					if (!fly.landed) {
+						fly.landed = now;
+						logger::info("[Testing] fly: land attached at the segment's start after {:.1f} s", std::chrono::duration<float>(now - fly.began).count());
+					}
+				}
+				position.z = fly.z;
+				a_player->SetLooking(0.15f);
+				a_player->SetPosition(position, true);
+				if (fly.landed && now - *fly.landed >= std::chrono::duration<float>(fly.settle)) {
+					fly.holding = false;
+					fly.began = fly.logged = now;
+					logger::info("[Testing] fly: segment starts at {:.1f} s of flight, at ({:.0f}, {:.0f}, {:.0f})", fly.distance / fly.speed, position.x, position.y, position.z);
+					give(fly.startSignal);
+				}
+				return;
 			}
 			// A border region holds the player back. After 120 updates of that the leg is given up, from where the player is.
 			fly.blocked = std::hypot(position.x - fly.x, position.y - fly.y) > 1000.0f ? fly.blocked + 1 : 0u;
@@ -2705,14 +2815,19 @@ namespace Testing
 				logger::info("[Testing] fly: at ({:.0f}, {:.0f}, {:.0f}), cell ({}, {}), point {} of {}, {:.0f} units, {} cells in {:.0f} s", position.x, position.y,
 					position.z, fly.cellX, fly.cellY, fly.next + 1, fly.points.size(), fly.distance, fly.cells, seconds);
 			}
+			if (fly.distance >= fly.endDistance) {
+				logger::info("[Testing] fly: segment ends at {:.1f} s of flight, at ({:.0f}, {:.0f}, {:.0f}), {} cells in {:.0f} s", fly.distance / fly.speed, position.x,
+					position.y, position.z, fly.cells, seconds);
+				fly.active.store(false, std::memory_order_release);
+				give(fly.signal);
+				return;
+			}
 			if (step >= left) {
 				logger::info("[Testing] fly: point {} of {} reached at ({:.0f}, {:.0f}, {:.0f}), {:.0f} units, {} cells in {:.0f} s", fly.next + 1, fly.points.size(),
 					position.x, position.y, position.z, fly.distance, fly.cells, seconds);
 				if (++fly.next == fly.points.size()) {
 					fly.active.store(false, std::memory_order_release);
-					auto& registry = Commands();
-					std::scoped_lock lock(registry.mutex);
-					registry.signals.insert(fly.signal);
+					give(fly.signal);
 				}
 			}
 		}

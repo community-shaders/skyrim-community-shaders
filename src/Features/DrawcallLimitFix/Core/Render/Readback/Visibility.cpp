@@ -922,12 +922,15 @@ namespace DCLF
 					const float change = fade - before;
 					const bool continued = root.samples >= 2 && SourceOf(was) == SourceOf(word) &&
 					                       (before - root.history[root.history.size() - 2].fade) * change > 0.0f;
+					// A listing's first stepped state after a seed or row read as faded out (BuildDrawsCS's SeedState) is where its fade
+					// starts, not a jump of a drawn fade.
+					const bool started = SourceOf(was) != 1u && SourceOf(word) == 1u && before <= 0.0f;
 					if (!continued && std::abs(change) > frameStep * static_cast<float>(std::max(1u, a_frame - root.history.back().frame))) {
 						if (fade >= 1.0f)
 							Found(kSnapIn, a_frame, {});
 						else if (fade <= 0.0f)
 							Found(kSnapOut, a_frame, {});
-						else
+						else if (!started)
 							Found(kJump, a_frame, [&] {
 								return fmt::format("root {} gen {} {} {} -> {}, listed {} frames ago", a_event.slot, a_event.generation, node(), WordText(was), WordText(word),
 									a_frame - root.listedFrame);

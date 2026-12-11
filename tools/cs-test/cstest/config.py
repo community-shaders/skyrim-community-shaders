@@ -55,6 +55,10 @@ FIXED = {
     # profile.functions: rows in the uProf tables; profile.call_graph: uProf collects call stacks (FPO-aware) for inclusive times
     # (default on); profile.window: zones (comma-separated) uProf samples only inside (CS_UPROF_WINDOW; the collection starts
     # paused); profile.focus: function name substrings whose call subtrees the uProf report merges. Exclusive.
+    # fly: replays part of a config's "fly" step (a segment; see fly_steps). fly.segment = N flies segment N of fly.segment_s
+    # seconds of flight (default 20); fly.from_s and fly.for_s give the start and length directly; fly.settle_s is the wait at
+    # the segment's start once its land is attached (default 10). cstest.flightpath maps a run's events back to a segment.
+    "fly": {"segment": int, "segment_s": float, "from_s": float, "for_s": float, "settle_s": float},
     "profile": {"tracy": bool, "uprof": str, "mark": str, "seconds": int, "functions": int, "call_graph": bool, "window": str,
                 "focus": list},
 }
@@ -163,6 +167,8 @@ def check_fixed(merged):
             if name not in fields:
                 raise ConfigError(f"unknown key '{table}.{name}' (known: {', '.join(fields)})")
             want = fields[name]
+            if want is float and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+                raise ConfigError(f"{table}.{name} takes a number of at least 0, not {value!r}")
             if want is int and (isinstance(value, bool) or not isinstance(value, int)):
                 raise ConfigError(f"{table}.{name} takes a whole number, not {value!r}")
             if want is str and not isinstance(value, str):
@@ -221,6 +227,37 @@ def check_graph_frames(graph):
     for client, frames in minimum.items():
         if isinstance(frames, bool) or not isinstance(frames, int) or frames < 1:
             raise ConfigError(f"expect.graph_frames.min.{client} takes a whole number of at least 1, not {frames!r}")
+
+
+def fly_steps(steps, fly):
+    """The [fly] table applied to the config's "fly" steps: :from=, :for= and :settle= options on their arg (Testing's "fly" command
+    warps to the flight time from=, settles, flies for= seconds of flight and gives its signal). fly.segment = N is from_s = N *
+    segment_s with for_s = segment_s, unless they are given. Nothing changes without the table."""
+    if not fly:
+        return steps
+    if "segment" in fly and "from_s" in fly:
+        raise ConfigError("fly.segment and fly.from_s both give the start: keep one")
+    length = float(fly.get("segment_s", 20))
+    if length <= 0:
+        raise ConfigError("fly.segment_s takes a number above 0")
+    start = fly["segment"] * length if "segment" in fly else fly.get("from_s")
+    duration = fly.get("for_s", length if "segment" in fly else None)
+    options = []
+    if start:
+        options.append(f"from={start:g}")
+    if duration:
+        options.append(f"for={duration:g}")
+    if "settle_s" in fly:
+        options.append(f"settle={fly['settle_s']:g}")
+    if not options:
+        return steps
+    flights = [i for i, step in enumerate(steps) if step["do"] == "fly"]
+    if not flights:
+        raise ConfigError("[fly] is set but the config has no fly step")
+    out = [dict(step) for step in steps]
+    for i in flights:
+        out[i]["arg"] = out[i]["arg"] + "".join(":" + o for o in options)
+    return out
 
 
 def god_mode_steps(steps, reach):
@@ -363,7 +400,7 @@ def flatten(merged, schema, name):
     graph_frames = {"min": dict(graph.get("min", {}))} if graph.get("min") else {}
     run = merged.get("run", {})
     build = merged.get("build", {})
-    steps = check_steps(merged.get("steps", []))
+    steps = fly_steps(check_steps(merged.get("steps", [])), merged.get("fly", {}))
     if game.get("god_mode", False):
         steps = god_mode_steps(steps, expect.get("reach", ""))
     contract = {

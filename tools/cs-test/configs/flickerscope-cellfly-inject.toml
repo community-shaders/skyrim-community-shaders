@@ -2,6 +2,9 @@
 # 2500 units a second at 1500 units over the ground) with the instance's injector on (one artifact every 60 frames, every kind)
 # and no flicker watch, so cstest.flickerscope scores recall, IoU and false events while the camera moves fast over new cells.
 # Compose it with a mode: native-vulkan+flickerscope-cellfly-inject.
+# Segments: --set fly.segment=N replays seconds 20N to 20N+20 of the flight (fly.segment_s changes the length; fly.from_s and
+# fly.for_s give them directly). The camera warps to the segment's start, waits for its land and 10 s more (fly.settle_s), and
+# the scope starts with the flight (signal 2). python -m cstest.flightpath <run> maps a run's events to flight time and segment.
 extends = ["base"]
 
 [run]
@@ -77,11 +80,13 @@ arg = "1"
 at = "previous"
 frames = 60
 do = "fly"
-arg = "1:2500:1500:random:1:6"
+arg = "1:2500:1500:random:1:6:start=2"
 
 [[steps]]
 at = "previous"
 frames = 60
+wait = "signal:2"
+wait_s = 300
 do = "flicker-scope"
 arg = "fly:inject=1:period=60:record"
 

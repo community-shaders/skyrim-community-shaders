@@ -4,6 +4,9 @@
 # place of cellfly's four bursts. The watch runs until the exit. Compare the two with flickerscope's events.jsonl and
 # bursts/watch/events.jsonl (matched by present frame and rect); run it twice and diff the scopes with cstest.flickerdiff for
 # determinism. Compose it with a mode: native-vulkan+flickerscope-cellfly.
+# Segments: --set fly.segment=N replays seconds 20N to 20N+20 of the flight (fly.segment_s changes the length; fly.from_s and
+# fly.for_s give them directly). The camera warps to the segment's start, waits for its land and 10 s more (fly.settle_s), and
+# the scope starts with the flight (signal 2). python -m cstest.flightpath <run> maps a run's events to flight time and segment.
 extends = ["base"]
 
 [run]
@@ -79,11 +82,13 @@ arg = "1"
 at = "previous"
 frames = 60
 do = "fly"
-arg = "1:2500:1500:random:1:6"
+arg = "1:2500:1500:random:1:6:start=2"
 
 [[steps]]
 at = "previous"
 frames = 60
+wait = "signal:2"
+wait_s = 300
 do = "flicker-scope"
 arg = "fly"
 

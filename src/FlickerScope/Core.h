@@ -47,7 +47,7 @@ namespace FlickerScope::Core
 	enum ItemWord : std::uint32_t
 	{
 		kItemCell = 0,       // y << 16 | x
-		kItemPacked = 1,     // hold (4 bits) | valid fraction * 255 << 8 | luma share * 255 << 16 | suspect << 24
+		kItemPacked = 1,     // hold (4 bits) | valid fraction * 255 << 8 | luma share * 255 << 16 | suspect << 24 | near << 25
 		kItemScore = 2,      // float
 		kItemThreshold = 3,  // float
 		kItemNoise = 4,      // float: the cell's noise floor before this frame
@@ -116,6 +116,7 @@ namespace FlickerScope::Core
 		float residualMv = 0.0f, residualCam = 0.0f, blink = 0.0f;
 		float lumaShare = 0.0f, validFraction = 0.0f;
 		bool suspect = false;
+		bool nearHold = false;  // the held frame has geometry close to the eye where the baseline is far (Detect.cs.hlsl)
 	};
 
 	/**
@@ -153,6 +154,7 @@ namespace FlickerScope::Core
 		std::uint64_t dhashB = 0, dhashA = 0;
 		float lumaShare = 0.0f;
 		bool suspect = false;
+		bool nearHold = false;  // most of its cells are near (Cell::nearHold): likely geometry passing the camera, not a flicker
 		float validFraction = 0.0f;
 		std::uint32_t cellCount = 0;
 		std::string crop;  // the crop strip's path in the instance folder, when one came back

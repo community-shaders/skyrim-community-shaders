@@ -52,6 +52,7 @@ namespace FlickerScope::Core
 			cell.validFraction = static_cast<float>((packed >> 8) & 0xFFu) / 255.0f;
 			cell.lumaShare = static_cast<float>((packed >> 16) & 0xFFu) / 255.0f;
 			cell.suspect = ((packed >> 24) & 1u) != 0;
+			cell.nearHold = ((packed >> 25) & 1u) != 0;
 			cell.score = AsFloat(item[kItemScore]);
 			cell.threshold = AsFloat(item[kItemThreshold]);
 			cell.noise = AsFloat(item[kItemNoise]);
@@ -146,6 +147,7 @@ namespace FlickerScope::Core
 			Num(a_event.eye[0], 1), Num(a_event.eye[1], 1), Num(a_event.eye[2], 1), a_event.dhashB, a_event.dhashA);
 		out += std::format("\"luma_vs_structure\":{},\"reprojection_suspect\":{},\"valid_fraction\":{}", Num(a_event.lumaShare, 3), a_event.suspect ? "true" : "false",
 			Num(a_event.validFraction, 3));
+		out += std::format(",\"near_hold\":{}", a_event.nearHold ? "true" : "false");
 		if (!a_event.crop.empty())
 			out += std::format(",\"crop\":\"{}\"", Escape(a_event.crop));
 		out += '}';
@@ -454,7 +456,7 @@ namespace FlickerScope::Core
 			event.kind = "local";
 			CellRect box{ width, height, 0, 0 };
 			float bestRatio = -1.0f, weight = 0.0f, share = 0.0f, valid = 0.0f;
-			std::uint32_t suspects = 0;
+			std::uint32_t suspects = 0, nears = 0;
 			bool periodic = false;
 			for (const auto member : members) {
 				const auto& cell = a_cells[member];
@@ -472,6 +474,7 @@ namespace FlickerScope::Core
 				share += cell.score * cell.lumaShare;
 				valid += cell.validFraction;
 				suspects += cell.suspect ? 1u : 0u;
+				nears += cell.nearHold ? 1u : 0u;
 				auto& last = lastFired[std::size_t(cell.y) * width + cell.x];
 				if (last != kNever && last < start && start - last <= tuning.isolationFrames)
 					periodic = true;
@@ -483,6 +486,7 @@ namespace FlickerScope::Core
 			event.lumaShare = weight > 0 ? share / weight : 0.0f;
 			event.validFraction = valid / static_cast<float>(members.size());
 			event.suspect = suspects * 2 > members.size();
+			event.nearHold = nears * 2 > members.size();
 			const bool strong = event.spike >= tuning.strongSpike;
 			if (!strong && (bestRatio < tuning.minRatio || (members.size() < tuning.minArea && bestRatio < tuning.strongRatio))) {
 				++counters.droppedArea;
