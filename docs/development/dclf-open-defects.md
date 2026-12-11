@@ -272,7 +272,7 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 
 -   **Native D3D12 holds about 2.5 GB more non-local memory than native Vulkan after a flight**
     (`plans/d3d12-flight-memory.md`). ORG's D3D12 command allocators end `flight-mem` at 3.3 GB of non-local memory
-    (Vulkan: 0.8 GB; 5.9 GB before the list-holder fix), with an allocator peak of 419. Shards now reset when no other list
+    (Vulkan: 0.8 GB; 5.9 GB before decision 514), with an allocator peak of 419. Shards now reset when no other list
     is live, and kept recordings and cached handoffs record in their own shards, one epoch group per shard. Still, 770 of
     the main pool's 1,985 recordings at held-60 are dead: inline late batches stack re-recordings in frame shards, and kept
     groups split across shards when claims contend. Idle shards keep their memory after a spike. **Next:** attribute the

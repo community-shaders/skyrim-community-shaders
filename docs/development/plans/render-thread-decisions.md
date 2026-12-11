@@ -4109,3 +4109,13 @@ pushes until the user is back.
      the run. `quick` stops the fight, holds time and shoots 6 s after world-ready; `d3d11+quick/start` gets a reference.
      Every mode passes twice with 0 wrong tiles. Today's configs measured from Save104 (campin, camera-brightness-sun, the
      seeded flights' first legs) now start from Save95.
+
+514. **D3D12 command-list shards reset once their lists finish** (lead listhold, `fix/d3d12-list-holders`,
+     [d3d12-flight-memory.md](d3d12-flight-memory.md); ORG f58b971, 257ecf7). At held-60 the pool's out lists were kept
+     recordings (660), cached ticket handoffs (248), inline late batches (317) and the compute pool (80), and lists
+     acquired but not yet begun counted as busy, so no shard reset. A shard now resets when no other list is live; Frame and
+     Kept lists take separate shards; a shard takes a new recording only while every recording since its reset is live; a
+     kept shard records one epoch group between resets; checked-out lists count per pair (Vulkan takes only that). On
+     flight-mem at 1080p, native D3D12 non-local falls from 5.9 to 3.3 GB and the allocator peak from 640 to 419; Vulkan
+     unchanged. `flight-mem-short` (3 legs at speed 5000, about 2 minutes) shows the growth for future checks. About 2.5 GB
+     above Vulkan remains (dead re-recordings in frame shards, split kept groups); no allocator retirement yet.
