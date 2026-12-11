@@ -39,6 +39,11 @@ check-schema [<CommunityShaders-Switches.json>]
   - The exit code is 0 only for `passed`.
 - **sweep** runs the base, then one run per varied key: on (`on-one`) or off (`off-one`). It prints an outcome table.
 - **compare** shows two runs' outcomes, config differences, milestone times and error kinds. It diffs their common shots (`shotdiff.py`) and memory (`compare.py`, when both runs have `CS-AB-memory.csv`). Both also run alone: `python tools/cs-test/shotdiff.py a.png b.png [diff.png]`, `python tools/cs-test/compare.py <run>...`.
+- **Memory.** `CS_AB_PROBE=1` (the `flight-mem*` configs) writes `CS-AB-memory.csv` beside the log: a row a second and one at
+  each `mark` step, with local and non-local GPU use, the local budget, private bytes, working set and peak working set
+  (MiB). Private bytes are the commit charge: they count driver regions that are not in RAM (the NVIDIA driver commits 3-4 GB
+  of them in the graph modes, memory-survey.md), so read the working set beside them for RAM. `compare.py <run>...` prints
+  each figure at each mark and the peaks; `vram-json` dumps carry the same process figures under `process`.
 - **ref** keeps and checks reference shots (see Reference shots).
 - **status** shows the lab's locks, the runs in its slots with their game PIDs and logs, and each stage's shader cache generation. It changes nothing.
 - **hold** and **roster**: see Sharing the lab.

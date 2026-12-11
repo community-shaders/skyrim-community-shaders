@@ -25,14 +25,15 @@
  * @brief One memory measure for A/B runs of different builds, native D3D11 or DXVK alike.
  *
  * It asks the kernel, so what it reads does not depend on the API or on either build's own accounting. CS_AB_PROBE=1 writes
- * CS-AB-memory.csv beside the log: a row a second, and a row at each Mark. Tools: tools/cs-test/compare.py. The same file is in both builds.
+ * CS-AB-memory.csv beside the log: a row a second, and a row at each Mark. Private bytes are the commit charge, which counts driver
+ * regions that are not in RAM; the working set (and its peak) is what is in RAM. Tools: tools/cs-test/compare.py. The same file is in both builds.
  */
 namespace MemProbe
 {
 	struct Reading
 	{
 		std::uint64_t localUsage = 0, localBudget = 0, nonLocalUsage = 0;
-		std::uint64_t privateBytes = 0, workingSet = 0;
+		std::uint64_t privateBytes = 0, workingSet = 0, peakWorkingSet = 0;
 	};
 
 	namespace detail
@@ -60,6 +61,7 @@ namespace MemProbe
 		const auto process = Vram::ProcessMemory::ReadProcess();
 		reading.privateBytes = process.privateBytes;
 		reading.workingSet = process.workingSet;
+		reading.peakWorkingSet = process.peakWorkingSet;
 		return reading;
 	}
 
@@ -69,10 +71,10 @@ namespace MemProbe
 		const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 		std::lock_guard guard(detail::Lock());
 		if (auto* file = detail::File()) {
-			std::fprintf(file, "%lld,%u,%.*s,%llu,%llu,%llu,%llu,%llu\n", static_cast<long long>(now), a_frame, static_cast<int>(a_label.size()), a_label.data(),
+			std::fprintf(file, "%lld,%u,%.*s,%llu,%llu,%llu,%llu,%llu,%llu\n", static_cast<long long>(now), a_frame, static_cast<int>(a_label.size()), a_label.data(),
 				static_cast<unsigned long long>(reading.localUsage >> 20), static_cast<unsigned long long>(reading.localBudget >> 20),
 				static_cast<unsigned long long>(reading.nonLocalUsage >> 20), static_cast<unsigned long long>(reading.privateBytes >> 20),
-				static_cast<unsigned long long>(reading.workingSet >> 20));
+				static_cast<unsigned long long>(reading.workingSet >> 20), static_cast<unsigned long long>(reading.peakWorkingSet >> 20));
 			std::fflush(file);
 		}
 	}
@@ -88,7 +90,7 @@ namespace MemProbe
 				std::lock_guard guard(detail::Lock());
 				detail::File() = _wfopen((a_directory / L"CS-AB-memory.csv").c_str(), L"w");
 				if (auto* file = detail::File())
-					std::fputs("epochMs,frame,label,localMiB,budgetMiB,nonLocalMiB,privateMiB,workingSetMiB\n", file);
+					std::fputs("epochMs,frame,label,localMiB,budgetMiB,nonLocalMiB,privateMiB,workingSetMiB,peakWorkingSetMiB\n", file);
 			}
 			std::thread([] {
 				SetThreadDescription(GetCurrentThread(), L"CS memory probe");
