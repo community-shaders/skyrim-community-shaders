@@ -290,7 +290,7 @@ Confirmed in game; details in the decision named.
     keep no bytecode, SIE marks a shader compiled by its status and reads the bytes back from the store when the disk
     cache is on, DCLF programs share the stage cache's artifacts (`StageBinary`), and ORG programs read stages back from
     the store. `flight-mem-quick` held-15 private: native Vulkan 13.5 to 12.3 GB, native D3D12 12.7 to 11.6 GB, D3D11's
-    187 MB of blobs gone; decision TBD (`plans/shader-blob-once.md`).
+    187 MB of blobs gone; decision 519 (`plans/shader-blob-once.md`).
 
 ## Graph-mode port gaps
 

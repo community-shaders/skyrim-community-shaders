@@ -4167,3 +4167,18 @@ pushes until the user is back.
      while Streamline still holds the old one. The invisible NPC (fade 0 on 21 actors, VRAM Budget unloading) is
      unconfirmed and predates decisions 488 and 509. The swap chain report's hang dump is decision 492. The upscaler
      default picks XeSS on an AMD card (no vendor check).
+
+519. **Each shader binary is held once** (lead shaderblob, `feat/shader-blob-once`, [shader-blob-once.md](shader-blob-once.md);
+     ORGModuleServices 93d64bc). Native Vulkan held 1.37 GB of shader binaries where 0.25 GB is needed: engine DXBC three
+     times (SIE `shaderMap` 187 MB, `Pipeline::ShaderDescription` 252 MB, Tripwire handle copies 253 MB; nothing read the
+     last two since the engine-state pipeline translation went), DCLF's program structs copying every SPIR-V/DXIL stage
+     again (326 MB, beside the stage cache's 254 MB), and ORG programs in the compiler's memory cache (94 MB). Now: CS keeps
+     no engine DXBC (descriptions, `RecordShader`/`FindShader`, the creation detours and handle bytecode removed; this
+     replaces decision 517's sharing); SIE marks a shader compiled by status (`IsShaderCompleted`) and keeps blobs only
+     when the shader store does not save to disk, reading them back otherwise; DCLF programs hold `StageBinary` views of
+     the stage cache's artifacts; ORG programs skip the compiler's memory cache when the store is persistent.
+     `flight-mem-quick` held-15 private / working set: native Vulkan 13.5 / 8.9 to 12.3 / 7.9 GB, native D3D12 12.7 / 8.0
+     to 11.6 / 7.5 GB; D3D11 drops its 187 MB of blobs. `shader-reload` rebuilds all 5,162 pipelines, the native tint
+     toggle remakes 526 programs, `quick` passes in the three graph modes. The four DCLF pipeline builders (main, shadow,
+     forward/refraction, family) stay: their consumers differ; one stage-set type and a shared find/park/build/admit
+     cycle is recommended, not done. Left: the stage cache keeps every compiled stage for the process (255 MB Vulkan).
