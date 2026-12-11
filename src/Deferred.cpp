@@ -170,6 +170,13 @@ void Deferred::SetupResources()
 		samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
 		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, &pointSampler));
 		Util::SetResourceName(pointSampler, "Deferred::PointSampler");
+
+		// Comparison sampler for the captured sun shadow map. The engine stores
+		// shadows with LESS_EQUAL, matching ExponentialHeightFog's shadow sampler.
+		samplerDesc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;
+		samplerDesc.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, &shadowSampler));
+		Util::SetResourceName(shadowSampler, "Deferred::ShadowSampler");
 	}
 
 	// Directional shadow structured buffer (t98): CPU-written each frame, read-only on GPU.
@@ -411,9 +418,15 @@ void Deferred::DeferredPasses()
 			physSky.loaded ? physSky.sampSv.get() : nullptr,
 		};
 		context->CSSetSamplers(0, ARRAYSIZE(samplers), samplers);
+		context->CSSetSamplers(3, 1, samplers);
+		context->CSSetSamplers(3, 1, &shadowSampler);
 
 		context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 		context->CSSetShaderResources(SKYLIGHTING_COVERAGE_SLOT, ARRAYSIZE(skylightingCoverageSrvs), skylightingCoverageSrvs);
+		ID3D11ShaderResourceView* shadowMapSrv = GetDirectionalShadowMap();
+		context->CSSetShaderResources(23, 1, &shadowMapSrv);
+		ID3D11ShaderResourceView* shadowLightsSrv = directionalShadowLights ? directionalShadowLights->srv.get() : nullptr;
+		context->CSSetShaderResources(98, 1, &shadowLightsSrv);
 		globals::features::waterEffects.BindCompute();
 		globals::features::viewAtmosphere.Bind(true);
 
@@ -439,6 +452,9 @@ void Deferred::DeferredPasses()
 		ID3D11ShaderResourceView* views[21]{};
 		context->CSSetShaderResources(0, ARRAYSIZE(views), views);
 		context->CSSetShaderResources(SKYLIGHTING_COVERAGE_SLOT, 2, views);
+		ID3D11ShaderResourceView* nullShadowViews[2]{ nullptr, nullptr };
+		context->CSSetShaderResources(23, 1, nullShadowViews);
+		context->CSSetShaderResources(98, 1, nullShadowViews);
 
 		ID3D11UnorderedAccessView* uavs[3]{ nullptr, nullptr, nullptr };
 		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);

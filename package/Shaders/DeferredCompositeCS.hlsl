@@ -112,6 +112,52 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 #	include "PhysicalSky/Common.hlsli"
 #endif
 
+// Direct sunlight at the water point: 1 lit, 0 shadowed.
+#if defined(WATER_EFFECTS)
+Texture2DArray<float4> ShoreShadowMap : register(t23);
+SamplerComparisonState ShoreShadowSampler : register(s3);
+
+struct ShoreDirShadowLightData
+{
+	column_major float4x4 ShadowProj[2];
+	column_major float4x4 InvShadowProj[2];
+	float2 EndSplitDistances;
+	float2 StartSplitDistances;
+};
+StructuredBuffer<ShoreDirShadowLightData> ShoreShadowLights : register(t98);
+
+float ShoreDirectionalShadow(float3 positionWS)
+{
+	// No shadow data: assume lit.
+	if (ShoreCausticsFrame.x < 0.5)
+		return 1.0;
+	if (SharedData::InInterior || SharedData::HideSky || SharedData::InMapMenu)
+		return 1.0;
+
+	ShoreDirShadowLightData data = ShoreShadowLights[0];
+	float3 absolutePositionWS = positionWS + FrameBuffer::CameraPosAdjust.xyz;
+
+	// Light-space cascade pick: camera-independent, unlike view depth.
+	for (uint cascade = 0; cascade < 2; ++cascade) {
+		float3 positionLS = mul(data.ShadowProj[cascade], float4(absolutePositionWS, 1.0)).xyz;
+		bool inside = all(positionLS.xy >= 0.0) && all(positionLS.xy <= 1.0) &&
+		              positionLS.z >= 0.0 && positionLS.z <= 1.0;
+		if (!inside)
+			continue;
+
+		float compareDepth = positionLS.z - 0.0015;
+		float shadow = ShoreShadowMap.SampleCmpLevelZero(ShoreShadowSampler, float3(positionLS.xy, cascade), compareDepth);
+
+		// Distance fade (not view depth): turning must not move it.
+		float fade = saturate(length(positionWS) / max(data.EndSplitDistances.y, 1.0));
+		float fadeFactor = 1.0 - pow(fade * fade, 8.0);
+		return lerp(1.0, shadow, fadeFactor);
+	}
+
+	return 1.0;
+}
+#endif
+
 [numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
 	// Early exit if dispatch thread is outside screen bounds
 	if (any(dispatchID.xy >= uint2(SharedData::BufferDim.xy)))
@@ -346,6 +392,9 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 			estimatedWaterZ,
 			shoreWaterPos);
 
+
+		if (any(shoreCaustics > 0.0))
+			shoreCaustics *= ShoreDirectionalShadow(shoreWaterPos);
 
 		color += shoreCaustics;
 	}
