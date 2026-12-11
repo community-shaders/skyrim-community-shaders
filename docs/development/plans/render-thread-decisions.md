@@ -4350,3 +4350,18 @@ pushes until the user is back.
      D3D12), whose windows have no relocation record; the main pool is 76% (Vulkan) and 58% (D3D12) full. Shader-only engine
      textures created with contents are committed images outside ORG's allocator; other engine textures are ORG's and Written,
      which the idle defragmenter of decision 525 could move. `org.defrag` stays off.
+
+534. **Texture windows are compacted by placement and rebuild, not relocation** (lead streamcompact, `feat/stream-compact`,
+     [stream-compact.md](stream-compact.md); BasicRHI 8dfd505, ORG d220627). BasicRHI's `PlanSpillDrain` marks the spill
+     pool's sparsest blocks as draining (at most half full, emptiest first, only while the rest of the pool holds their
+     contents with 25% to spare, always keeping one block). Ordinary allocations try other blocks first but fall back into a
+     draining one before making a new block, and an empty draining block is freed at once. The streamer builds each shown
+     window in a draining block again at its resident top through the normal build and install path, with
+     `AllocationFlagCompaction` (never a new block, never system memory; a refusal leaves the old window). Budget 16 MB a tick,
+     32 builds in flight. No GPU copy, relocation submission or new lock. Relocation was rejected because windows are DXVK
+     imports with no relocation record whose raw bindless index DCLF caches (review finding 6). At the Dragonsreach door load
+     it frees 9 blocks on Vulkan (544 MB) and D3D12 (496 MB) within 10-25 s, 17 blocks (1,008 MB) in guest by Riverwood, and
+     7-8 blocks in a 60 s flight segment. Paired flight p99 is unchanged (Vulkan 23.5 against 23.6 ms, D3D12 23.5 against
+     24.2 ms), with no validation, overlap or poison regressions. On by default; `org.texture_compact=false`
+     (`CS_ORG_TEXTURE_COMPACT=0`) turns it off. Windows no texture shows, likely DCLF import entries of replaced windows, can
+     keep a draining block until they go.
