@@ -265,7 +265,7 @@ namespace DCLF
 	org::services::PipelinePayload DrawPipelines::Impl::BuildShadow(rhi::Device a_device, rhi::PipelineLayoutHandle a_layout, ShadowPipelineKey a_key,
 		const ShaderPrograms::ShadowProgram* a_program, DXGI_FORMAT a_depthFormat, ShadowRasterState a_state)
 	{
-		auto [vertex, pixel] = Parse<2>({ &a_program->vertex, &a_program->pixel });
+		auto [vertex, pixel] = Parse<2>({ a_program->vertex, a_program->pixel });
 		CheckBindings(vertex, false);
 		CheckBindings(pixel, true);
 		auto built = std::make_shared<Built>();

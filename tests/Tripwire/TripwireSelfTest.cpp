@@ -203,19 +203,13 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 
 		void ShadersAndStates(Checks& a_check)
 		{
-			const std::uint8_t bytecode[] = { 'D', 'X', 'B', 'C', 1, 2, 3, 4, 5, 6, 7, 8 };
-			auto vs = CreateVertexShader(bytecode, { .name = "SelfTest::VS" });
+			auto vs = CreateVertexShader({ .name = "SelfTest::VS" });
 			CheckCommon(a_check, vs.get(), Kind::VertexShader, "SelfTest::VS");
-			const auto kept = ShaderBytecode(vs.get());
-			a_check(kept.size() == sizeof(bytecode) && std::memcmp(kept.data(), bytecode, sizeof(bytecode)) == 0 && kept.data() != bytecode,
-				"ID3D11VertexShader keeps a copy of its bytecode");
 			CheckGetDevice(a_check, vs.get(), Kind::VertexShader);
-			auto ps = CreatePixelShader(bytecode, { .name = "SelfTest::PS" });
+			auto ps = CreatePixelShader({ .name = "SelfTest::PS" });
 			CheckCommon(a_check, ps.get(), Kind::PixelShader, "SelfTest::PS");
-			a_check(ShaderBytecode(ps.get()).size() == sizeof(bytecode), "ID3D11PixelShader keeps its bytecode");
-			auto cs = CreateComputeShader(bytecode, { .name = "SelfTest::CS" });
+			auto cs = CreateComputeShader({ .name = "SelfTest::CS" });
 			CheckCommon(a_check, cs.get(), Kind::ComputeShader, "SelfTest::CS");
-			a_check(ShaderBytecode(cs.get()).size() == sizeof(bytecode), "ID3D11ComputeShader keeps its bytecode");
 
 			winrt::com_ptr<ID3D11InputLayout> layout;
 			{
@@ -224,7 +218,7 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 					{ position.c_str(), 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
 					{ texcoord.c_str(), 0, DXGI_FORMAT_R16G16_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
 				};
-				layout = CreateInputLayout(elements, bytecode, { .name = "SelfTest::InputLayout" });
+				layout = CreateInputLayout(elements, { .name = "SelfTest::InputLayout" });
 				position.assign("XXXXXXXX");
 				texcoord.assign("XXXXXXXX");
 			}
@@ -233,7 +227,7 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 			a_check(elements.size() == 2 && std::string_view(elements[0].SemanticName) == "POSITION" && std::string_view(elements[1].SemanticName) == "TEXCOORD" &&
 						elements[1].AlignedByteOffset == 12,
 				"ID3D11InputLayout keeps its elements and semantic names");
-			a_check(ShaderBytecode(layout.get()).empty() && InputElements(vs.get()).empty(), "accessors refuse handles of another kind");
+			a_check(InputElements(vs.get()).empty(), "InputElements refuses handles of another kind");
 
 			const CD3D11_BLEND_DESC blendDesc{ CD3D11_DEFAULT{} };
 			auto blend = CreateBlendState(blendDesc, { .name = "SelfTest::Blend" });

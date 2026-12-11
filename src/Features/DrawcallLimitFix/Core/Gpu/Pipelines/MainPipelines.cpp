@@ -591,12 +591,12 @@ namespace DCLF
 		l.classParityMismatches.store(parity.mismatches, std::memory_order_relaxed);
 	}
 
-	void DrawPipelines::Impl::BuildPulledColour(rhi::Device a_device, rhi::PipelineLayoutHandle a_zLayout, const std::vector<std::byte>& a_vertex,
-		const std::vector<std::byte>& a_pixel, const PipelineDesc& a_colour, std::string_view a_name, Built& a_built, rhi::PipelinePtr Built::* a_into)
+	void DrawPipelines::Impl::BuildPulledColour(rhi::Device a_device, rhi::PipelineLayoutHandle a_zLayout, std::span<const std::byte> a_vertex,
+		std::span<const std::byte> a_pixel, const PipelineDesc& a_colour, std::string_view a_name, Built& a_built, rhi::PipelinePtr Built::* a_into)
 	{
 		static std::atomic<std::uint32_t> loggedFailures{ 0 };
 		try {
-			auto [vertex, pixel] = Parse<2>({ &a_vertex, &a_pixel });
+			auto [vertex, pixel] = Parse<2>({ a_vertex, a_pixel });
 			CheckPulledBindings(vertex, false);
 			CheckPulledBindings(pixel, true);
 			PipelineDesc plain(a_zLayout, a_vertex, a_pixel, DXGI_FORMAT_UNKNOWN);
@@ -623,7 +623,7 @@ namespace DCLF
 		// A DeferredRanges key is built by BuildDeferred (TryRequestDeferred), never here.
 		if (Extensions::FamilyRules(a_key.rasterFlags).deferredRanges)
 			throw std::runtime_error(fmt::format("{} key: a deferred range key reached the forward and decal build", a_keyName));
-		auto [vertex, pixel] = Parse<2>({ &a_program->vertex, &a_program->pixel });
+		auto [vertex, pixel] = Parse<2>({ a_program->vertex, a_program->pixel });
 		const std::uint32_t decalGroup = RasterDecalGroup(a_key.rasterFlags);
 		if (!a_state.valid || (!RasterForward(a_key.rasterFlags) && decalGroup != 1 && decalGroup != 2))
 			throw std::runtime_error(fmt::format("an {} key without the forward or a decal group's state", a_keyName));
@@ -693,7 +693,7 @@ namespace DCLF
 		DCLF_ZONE("CS.DCLF.Pipelines.BuildMain");
 		auto [vertex, pixel, depthPixel, pulledVertex, pulledDepthPixel] = [&] {
 			DCLF_ZONE("CS.DCLF.Pipelines.BuildMain.Parse");
-			return Parse<5>({ &a_program->vertex, &a_program->pixel, &a_program->depthPixel, &a_program->pulledVertex, &a_program->pulledDepthPixel });
+			return Parse<5>({ a_program->vertex, a_program->pixel, a_program->depthPixel, a_program->pulledVertex, a_program->pulledDepthPixel });
 		}();
 		{
 			DCLF_ZONE("CS.DCLF.Pipelines.BuildMain.Check");
@@ -778,7 +778,7 @@ namespace DCLF
 			const auto& zVertex = pulledPixel ? a_program->pulledDepthTexVertex : (!a_program->pulledDepthVertex.empty() ? a_program->pulledDepthVertex : a_program->pulledVertex);
 			const std::size_t zVertexStage = pulledPixel ? 7 : (&zVertex != &a_program->pulledVertex ? 6 : 3);
 			if (&zVertex != &a_program->pulledVertex)
-				CheckPulledBindings(Parse<1>({ &zVertex })[0], false);
+				CheckPulledBindings(Parse<1>({ zVertex })[0], false);
 			auto& zKey = built->zKey;
 			zKey.vertex = ModuleHash(zVertex);
 			zKey.vertexBytes = static_cast<std::uint32_t>(zVertex.size());
@@ -945,7 +945,7 @@ namespace DCLF
 		built->deferredOnly = true;
 		// The key's own program names it: its constant tables, and a Z key that no bucket ever takes.
 		{
-			auto [vertex, pixel] = Parse<2>({ &a_program.vertex, &a_program.pixel });
+			auto [vertex, pixel] = Parse<2>({ a_program.vertex, a_program.pixel });
 			built->tables = std::make_shared<const ConstantTables>(ConstantTables{ ConstantTableOf({ &vertex }, false, a_key), ConstantTableOf({ &pixel }, true, a_key) });
 		}
 		built->zKey.vertex = ModuleHash(a_program.vertex) ^ a_slot.zSalt;
@@ -958,7 +958,7 @@ namespace DCLF
 			if (!range.drawn)
 				continue;
 			const auto& program = range.program ? *range.program : a_program;
-			auto [vertex, pixel, pulledVertex, pulledPixel] = Parse<4>({ &program.vertex, &program.pixel, &program.pulledVertex, &program.pulledPixel });
+			auto [vertex, pixel, pulledVertex, pulledPixel] = Parse<4>({ program.vertex, program.pixel, program.pulledVertex, program.pulledPixel });
 			CheckPulledBindings(pulledVertex, false);
 			CheckPulledBindings(pulledPixel, true);
 			CheckVertexAttributes(program.vertexAttributes, a_key.vertexLayout);

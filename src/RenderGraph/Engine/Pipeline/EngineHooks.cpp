@@ -34,53 +34,6 @@ namespace RenderGraph::Engine::Pipeline
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		std::span<const std::uint8_t> Bytes(const void* a_data, SIZE_T a_size)
-		{
-			return a_data ? std::span(static_cast<const std::uint8_t*>(a_data), a_size) : std::span<const std::uint8_t>();
-		}
-
-		struct ID3D11Device_CreateVertexShader
-		{
-			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const void* a_bytecode, SIZE_T a_size, ID3D11ClassLinkage* a_linkage, ID3D11VertexShader** a_out)
-			{
-				// The handle judges the plugin that called, not this detour (ForeignDraws).
-				const Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
-				const HRESULT result = func(a_this, a_bytecode, a_size, a_linkage, a_out);
-				if (SUCCEEDED(result) && a_out && *a_out)
-					RecordShader(Stage::Vertex, *a_out, Bytes(a_bytecode, a_size));
-				return result;
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct ID3D11Device_CreatePixelShader
-		{
-			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const void* a_bytecode, SIZE_T a_size, ID3D11ClassLinkage* a_linkage, ID3D11PixelShader** a_out)
-			{
-				// The handle judges the plugin that called, not this detour (ForeignDraws).
-				const Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
-				const HRESULT result = func(a_this, a_bytecode, a_size, a_linkage, a_out);
-				if (SUCCEEDED(result) && a_out && *a_out)
-					RecordShader(Stage::Pixel, *a_out, Bytes(a_bytecode, a_size));
-				return result;
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct ID3D11Device_CreateComputeShader
-		{
-			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const void* a_bytecode, SIZE_T a_size, ID3D11ClassLinkage* a_linkage, ID3D11ComputeShader** a_out)
-			{
-				// The handle judges the plugin that called, not this detour (ForeignDraws).
-				const Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
-				const HRESULT result = func(a_this, a_bytecode, a_size, a_linkage, a_out);
-				if (SUCCEEDED(result) && a_out && *a_out)
-					RecordShader(Stage::Compute, *a_out, Bytes(a_bytecode, a_size));
-				return result;
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 		struct ID3D11Device_CreateInputLayout
 		{
 			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const D3D11_INPUT_ELEMENT_DESC* a_elements, UINT a_count, const void* a_bytecode, SIZE_T a_size,
@@ -124,28 +77,34 @@ namespace RenderGraph::Engine::Pipeline
 			return options;
 		}
 
+		enum class Stage : std::uint8_t
+		{
+			Vertex,
+			Pixel,
+			Compute
+		};
+
+		/** @brief Wraps an engine shader in a handle. The handle keeps no bytecode: nothing reads it in graph mode. */
 		template <class Field>
 		void WrapShader(Field& a_field, Stage a_stage, std::uint32_t a_id)
 		{
 			if (!HandlesWanted())
 				return;
 			auto& field = reinterpret_cast<IUnknown*&>(a_field);
-			const auto description = FindShader(field);
-			const auto bytecode = description ? std::span<const std::uint8_t>(description->bytecode) : std::span<const std::uint8_t>();
 			switch (a_stage) {
 			case Stage::Vertex:
 				WrapField(reinterpret_cast<ID3D11VertexShader*&>(field), [&](ID3D11VertexShader* a_real) {
-					return Tripwire::CreateVertexShader(bytecode, OptionsFor(std::format("Engine::VertexShader {:X}", a_id), description), a_real, description);
+					return Tripwire::CreateVertexShader(OptionsFor(std::format("Engine::VertexShader {:X}", a_id), nullptr), a_real);
 				});
 				break;
 			case Stage::Pixel:
 				WrapField(reinterpret_cast<ID3D11PixelShader*&>(field), [&](ID3D11PixelShader* a_real) {
-					return Tripwire::CreatePixelShader(bytecode, OptionsFor(std::format("Engine::PixelShader {:X}", a_id), description), a_real, description);
+					return Tripwire::CreatePixelShader(OptionsFor(std::format("Engine::PixelShader {:X}", a_id), nullptr), a_real);
 				});
 				break;
 			case Stage::Compute:
 				WrapField(reinterpret_cast<ID3D11ComputeShader*&>(field), [&](ID3D11ComputeShader* a_real) {
-					return Tripwire::CreateComputeShader(bytecode, OptionsFor(std::format("Engine::ComputeShader {:X}", a_id), description), a_real, description);
+					return Tripwire::CreateComputeShader(OptionsFor(std::format("Engine::ComputeShader {:X}", a_id), nullptr), a_real);
 				});
 				break;
 			}
@@ -223,7 +182,7 @@ namespace RenderGraph::Engine::Pipeline
 					const auto description = FindInputLayout(layout);
 					const auto elements = description ? std::span<const D3D11_INPUT_ELEMENT_DESC>(description->elements) : std::span<const D3D11_INPUT_ELEMENT_DESC>();
 					WrapField(layout, [&](ID3D11InputLayout* a_real) {
-						return Tripwire::CreateInputLayout(elements, {}, OptionsFor(std::format("Engine::InputLayout {:X}", a_key), description), a_real);
+						return Tripwire::CreateInputLayout(elements, OptionsFor(std::format("Engine::InputLayout {:X}", a_key), description), a_real);
 					});
 				}
 				return layout;
@@ -324,11 +283,8 @@ namespace RenderGraph::Engine::Pipeline
 		stl::detour_vfunc<23, ID3D11Device_CreateSamplerState>(a_device);
 		if (!GraphMode())
 			return;
-		logger::info("[ORG] engine pipeline descriptions: recording shader and input layout creation");
+		logger::info("[ORG] engine pipeline descriptions: recording input layout creation");
 		stl::detour_vfunc<11, ID3D11Device_CreateInputLayout>(a_device);
-		stl::detour_vfunc<12, ID3D11Device_CreateVertexShader>(a_device);
-		stl::detour_vfunc<15, ID3D11Device_CreatePixelShader>(a_device);
-		stl::detour_vfunc<18, ID3D11Device_CreateComputeShader>(a_device);
 	}
 
 	void InstallEngineHandlesOnce()

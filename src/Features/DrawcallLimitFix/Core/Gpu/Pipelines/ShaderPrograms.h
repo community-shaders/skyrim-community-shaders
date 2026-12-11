@@ -1,12 +1,13 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,28 @@ namespace DCLF
 		std::uint64_t operator()(const ProgramDescriptors& a_key) const noexcept { return ankerl::unordered_dense::detail::wyhash::hash(&a_key, sizeof(a_key)); }
 	};
 
+	/**
+	 * @brief A compiled stage's binary (SPIR-V or DXIL): immutable bytes shared with the stage cache's artifact, which owns the one copy.
+	 * Programs, and the pipeline builds made from them, hold a reference, so the bytes live while any of them can still build a pipeline.
+	 */
+	class StageBinary
+	{
+	public:
+		StageBinary() = default;
+		/** @brief a_bytes may alias the object that owns them (an aliasing shared_ptr), which it then keeps alive. */
+		explicit StageBinary(std::shared_ptr<const std::vector<std::byte>> a_bytes) :
+			bytes(std::move(a_bytes)) {}
+
+		std::span<const std::byte> Bytes() const { return bytes ? std::span<const std::byte>(*bytes) : std::span<const std::byte>(); }
+		operator std::span<const std::byte>() const { return Bytes(); }
+		const std::byte* data() const { return Bytes().data(); }
+		std::size_t size() const { return bytes ? bytes->size() : 0; }
+		bool empty() const { return size() == 0; }
+
+	private:
+		std::shared_ptr<const std::vector<std::byte>> bytes;
+	};
+
 	// DCLF_BINDLESS builds read the per-object values from the record table at t127 instead of the draw's constant buffers.
 	// That makes the binding record identical for every draw of a (material, pipeline) pair, so it is deduplicated.
 
@@ -89,19 +112,19 @@ namespace DCLF
 		struct Program
 		{
 			// Pulls its attributes from the buffers in the draw's push data. Both variants draw with it.
-			std::vector<std::byte> vertex;
-			std::vector<std::byte> pixel;
-			std::vector<std::byte> depthPixel;  // built with DCLF_DEPTH_ONLY
+			StageBinary vertex;
+			StageBinary pixel;
+			StageBinary depthPixel;  // built with DCLF_DEPTH_ONLY
 			// The Z-prepass plain draws' stages, which fetch their vertices and rows themselves.
-			std::vector<std::byte> pulledVertex;
-			std::vector<std::byte> pulledDepthPixel;
+			StageBinary pulledVertex;
+			StageBinary pulledDepthPixel;
 			// The plain colour draws' pixel stage.
-			std::vector<std::byte> pulledPixel;
+			StageBinary pulledPixel;
 			// For a depth pipeline without a pixel stage. Empty for a program family's.
-			std::vector<std::byte> pulledDepthVertex;
+			StageBinary pulledDepthVertex;
 			// For an alpha-tested depth pipeline: pulledVertex's build that also passes pulledDepthPixel its texture indices
 			// (DCLF_DEPTH_TEX). Empty for a program family's.
-			std::vector<std::byte> pulledDepthTexVertex;
+			StageBinary pulledDepthTexVertex;
 			// The vertex attributes the stages read. A key whose vertex layout lacks one fails, as the input assembler's layout did.
 			std::uint32_t vertexAttributes = 0;
 			// The sources generation is the oldest the stages were compiled for.
@@ -175,8 +198,8 @@ namespace DCLF
 		 */
 		struct ShadowProgram
 		{
-			std::vector<std::byte> vertex;
-			std::vector<std::byte> pixel;
+			StageBinary vertex;
+			StageBinary pixel;
 			std::uint64_t fingerprint = 0, sourcesGeneration = 0;
 		};
 		/**
@@ -189,9 +212,9 @@ namespace DCLF
 		/** @brief A draw family's programs: colour and depth, each a pulled vertex and pixel stage, plus an optional second colour program. */
 		struct DrawProgram
 		{
-			std::vector<std::byte> vertex, pixel;  // colour
-			std::vector<std::byte> depthVertex, depthPixel;  // depth
-			std::vector<std::byte> vertex2, pixel2;  // empty with one colour program
+			StageBinary vertex, pixel;            // colour
+			StageBinary depthVertex, depthPixel;  // depth
+			StageBinary vertex2, pixel2;          // empty with one colour program
 			std::uint64_t fingerprint = 0, sourcesGeneration = 0;
 		};
 		std::shared_ptr<const DrawProgram> FindDrawFamily(Api::DrawFamily a_family, RE::BSShader& a_shader, bool* a_failed = nullptr);
@@ -199,7 +222,7 @@ namespace DCLF
 		/** @brief A forward view's program. One forward pass draws colour and depth together with plain draws, so both stages are pulled builds. */
 		struct ForwardProgram
 		{
-			std::vector<std::byte> vertex, pixel;
+			StageBinary vertex, pixel;
 			std::uint64_t fingerprint = 0, sourcesGeneration = 0;
 		};
 		/** @brief The Lighting forward program of these descriptors, requesting it. Null until both stages are compiled. */

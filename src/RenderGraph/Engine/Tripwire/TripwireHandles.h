@@ -432,29 +432,15 @@ namespace RenderGraph::Engine::Tripwire
 	template <class Trips, Kind K>
 	class ShaderHandle final : public Handle<ShaderHandle<Trips, K>, Trips, K>
 	{
-	public:
-		/** a_keeper, when set, owns a_bytecode for as long as it lives: the handle shares those bytes instead of copying them. */
-		ShaderHandle(std::span<const std::uint8_t> a_bytecode, std::shared_ptr<const void> a_keeper) :
-			copy(a_keeper ? std::vector<std::uint8_t>() : std::vector<std::uint8_t>(a_bytecode.begin(), a_bytecode.end())),
-			keeper(std::move(a_keeper)),
-			bytecode(keeper ? a_bytecode : std::span<const std::uint8_t>(copy)) {}
-
-	private:
-		const std::vector<std::uint8_t> copy;
-		const std::shared_ptr<const void> keeper;
-
-	public:
-		const std::span<const std::uint8_t> bytecode;
 	};
 
 	class InputLayoutHandle final : public Handle<InputLayoutHandle, ID3D11InputLayoutTrips, Kind::InputLayout>
 	{
 	public:
-		InputLayoutHandle(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements, std::span<const std::uint8_t> a_vsBytecode);
+		explicit InputLayoutHandle(std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements);
 
 		std::vector<std::string> semantics;
 		std::vector<D3D11_INPUT_ELEMENT_DESC> elements;
-		const std::vector<std::uint8_t> vsBytecode;
 	};
 
 	/** @brief The device. GetImmediateContext answers the paired context handle, so readers get the wrapping one. */

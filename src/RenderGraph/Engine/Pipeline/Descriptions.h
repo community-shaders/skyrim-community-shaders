@@ -24,33 +24,16 @@ namespace RE::BSGraphics
 }
 
 /**
-* @brief Descriptions of the engine's shaders, input layouts, state objects and queries.
+* @brief Descriptions of the engine's input layouts, state objects and queries.
 *
-* In graph mode every shader and input layout is described at creation. State objects and queries are described
+* In graph mode every input layout is described at creation. Shader bytecode is not kept: nothing reads it, since the native
+* pipelines are built from the HLSL sources (DCLF's ShaderPrograms). State objects and queries are described
 * from GetDesc on first lookup, in any mode. A token in the object's private data removes the description
 * when the object goes. Every Find accepts a tripwire handle or a D3D11 object and returns null if nothing was described.
 * Any thread.
 */
 namespace RenderGraph::Engine::Pipeline
 {
-
-	enum class Stage : std::uint8_t
-	{
-		Vertex,
-		Pixel,
-		Compute
-	};
-
-	class ShaderDescription
-	{
-	public:
-		ShaderDescription(Stage a_stage, std::span<const std::uint8_t> a_bytecode);
-		ShaderDescription(const ShaderDescription&) = delete;
-		ShaderDescription& operator=(const ShaderDescription&) = delete;
-
-		const Stage stage;
-		const std::vector<std::uint8_t> bytecode;
-	};
 
 	struct InputLayoutDescription
 	{
@@ -106,13 +89,11 @@ namespace RenderGraph::Engine::Pipeline
 
 	/** @name Recording. Each replaces an earlier description of the same object.
 	* @{ */
-	std::shared_ptr<const ShaderDescription> RecordShader(Stage a_stage, IUnknown* a_object, std::span<const std::uint8_t> a_bytecode);
 	std::shared_ptr<const InputLayoutDescription> RecordInputLayout(ID3D11InputLayout* a_object, std::span<const D3D11_INPUT_ELEMENT_DESC> a_elements);
 	/** @} */
 
 	/** @name Lookups. a_object may be a tripwire handle or a D3D11 object.
 	* @{ */
-	std::shared_ptr<const ShaderDescription> FindShader(IUnknown* a_object);
 	std::shared_ptr<const InputLayoutDescription> FindInputLayout(ID3D11InputLayout* a_object);
 	/** @brief Described on first sight, so these answer for any live state object. */
 	std::shared_ptr<const BlendDescription> FindBlend(ID3D11BlendState* a_object);
