@@ -53,8 +53,9 @@ Section 3.2 compares the four candidate entry points.
    waits for it.
 2. A **queue fence** surrounds each relocation submission in native mode: it waits for the latest submitted work of every
    registered queue (the uploader's included), and the graph queues wait for it before their next work. This also covers
-   undeclared readers, such as immutable engine resources read through bindless slots or addresses. Guest has no fence
-   (3.9, finding 2).
+   undeclared readers, such as immutable engine resources read through bindless slots or addresses. Guest has no
+   fence-before (3.9, finding 2); the fence-after (graph queues wait for the batch before the moves are adopted) and the
+   batch's closing full memory barrier are on in every mode (window-relocation.md, "Ordering against undeclared readers").
 3. **Resources whose users are outside the ledgers are never candidates:** imports, the ForeignDraws side device's ring,
    destinations of uploads still in flight, mapped memory, and DXVK's own storage outside F1.
 
