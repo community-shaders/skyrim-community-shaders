@@ -104,6 +104,9 @@ namespace DCLF::SceneCapture
 		bool emittance = false;
 		std::uint32_t facts = ~0u;
 		float currentFade = 1.0f;
+		// The fade bits of the flags (+0xF4: 14 faded in, 15 settled), taken and copied with currentFade. Not compared: the engine's
+		// culls write them on the nodes it updates itself.
+		std::uint32_t fadeFlags = 0;
 		std::uint8_t fadeLevel = 0, fadeDoor = 0;
 		float fadeAmount = 1.0f;
 		float fadeNear = 0.0f, fadeFar = 0.0f;

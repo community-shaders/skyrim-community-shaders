@@ -139,6 +139,7 @@ namespace DCLF::Scene
 				return row;
 			}
 			row.initial.currentFade = node->currentFade;
+			row.initial.flags = node->fadeFlags;
 			row.initial.levels = node->fadeLevel | (std::uint32_t(node->fadeType) << 8);
 			row.fadeAmount = node->fadeAmount;
 			row.nearDistance = node->fadeNear;

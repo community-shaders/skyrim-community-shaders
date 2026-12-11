@@ -84,10 +84,11 @@ namespace DCLF::SceneCapture
 			return source && source->source;
 		}
 
-		// currentFade (+0x130), the LOD level (+0x152 & 0xF) and the screen-door byte (+0x154).
+		// currentFade (+0x130) with the flags' fade bits (+0xF4), the LOD level (+0x152 & 0xF) and the screen-door byte (+0x154).
 		void CaptureFadeState(const RE::NiAVObject& a_node, NodeRecord& a_out)
 		{
 			a_out.currentFade = At<float>(&a_node, 0x130);
+			a_out.fadeFlags = At<std::uint32_t>(&a_node, 0xF4) & ((1u << 14) | (1u << 15));
 			a_out.fadeLevel = At<std::uint8_t>(&a_node, 0x152) & 0xF;
 			a_out.fadeDoor = At<std::uint8_t>(&a_node, 0x154);
 		}
@@ -222,8 +223,10 @@ namespace DCLF::SceneCapture
 			emittance = a_o.emittance;
 			facts = a_o.facts;
 		}
-		if (a_f & kFadeCurrent)
+		if (a_f & kFadeCurrent) {
 			currentFade = a_o.currentFade;
+			fadeFlags = a_o.fadeFlags;
+		}
 		if (a_f & kFadeLevel)
 			fadeLevel = a_o.fadeLevel;
 		if (a_f & kFadeDoor)
