@@ -4129,3 +4129,14 @@ pushes until the user is back.
      port pushes the property update at their POSTs. `water-save105` shows the surface after a flight in native Vulkan,
      native D3D12 and guest (a visual repro: the tile check passes the broken shot). Left: d3d11 draws streamed water darker
      than loaded water (property +0x8C differs), not investigated.
+
+516. **Tracy on demand holds nothing until a profiler connects** (lead memsurvey, `feat/memory-survey`,
+     [memory-survey.md](memory-survey.md)). An unconnected Tracy held 0.8-0.9 GB in every mode and build: a queue producer
+     per thread at thread attach (600-630 MB) and every module's symbols loaded at startup (230-270 MB of dbghelp heap). The
+     Tracy port gains a `delayed-init` feature (TRACY_DELAYED_INIT, public on TracyClient), enabled in vcpkg.json, and on
+     demand the symbol worker waits for the first connection before `InitCallstack`. d3d11 private bytes at fly-start
+     11,416 to 10,853 MB, native-vulkan 12,599 to 11,975 MB; tracy-capture still connects and records zones. The survey
+     found no texture data kept in CPU memory after upload in any path, and the NVIDIA Vulkan driver's 3.4-4.2 GB of
+     write-combined commit for device-local memory, counted in private bytes but not resident: memory baselines should
+     read working set beside private bytes. Open for the user: shader bytecode held 4-5 times in the native modes (about
+     1.3 GB), DXVK's IR and cache retention, and the game's own ini budgets.
