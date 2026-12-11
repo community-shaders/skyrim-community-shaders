@@ -4155,3 +4155,15 @@ pushes until the user is back.
      NVIDIA driver's non-resident commit); D3D12 non-local about 1.2 GB above Vulkan from inline late batches' dead
      re-recordings, which needs a design choice. The frame lane is part of the retire system tracked in
      `dclf-architecture-defects.md`.
+
+518. **The test4 user reports, analysed** (lead test4, `fix/test4-issues`, [test4-issues.md](test4-issues.md); no code).
+     Six reports from build 696cd7684b (149 commits before), stacks resolved against that build's PDB. No cause was shown
+     well enough to fix. Open in dclf-open-defects.md: ColorGrading's curve SRV throws because CS's own textures are judged
+     foreign (another plugin likely patches the device handle's `CreateTexture2D` slot; HitchHunter suspected); foreign
+     present hooks run on CS's render thread (BobbingFramework's Havok work races a `coc` load); guest forwards a foreign
+     copy of `kMAIN` (CinematicDoFStandalone) to DXVK's immediate context ahead of the plugin's deferred draws (black
+     screen); low FPS after a long unfocused spell with VRAM over budget while the allocator holds 1.2 GB of empty
+     blocks; and an AMD (RX 9070 XT, 1.7.104) swap chain replacement at the startup frame-generation unload that fails
+     while Streamline still holds the old one. The invisible NPC (fade 0 on 21 actors, VRAM Budget unloading) is
+     unconfirmed and predates decisions 488 and 509. The swap chain report's hang dump is decision 492. The upscaler
+     default picks XeSS on an AMD card (no vendor check).
