@@ -71,6 +71,9 @@ namespace FlickerScope::Core
 	{
 		std::uint32_t minArea = 2;           // cells a weak component needs
 		float strongRatio = 2.5f;            // a component this far over its floor may be one cell
+		float minRatio = 2.0f;               // a local event's strongest cell must pass its threshold this many times
+		float strongSpike = 1e9f;            // a local event spiking this far (absolute) skips the ratio and area gates
+		std::uint32_t mergeGap = 2;          // components of one window this few cells apart are one event
 		std::uint32_t isolationFrames = 30;  // cells that fired this recently are periodic, not reported
 		float widespreadFraction = 0.25f;    // flagged share of valid cells that makes a frame widespread
 		float flashSpike = 0.05f;            // global A-B-A on mean luma (0-1) that makes a flash
@@ -152,6 +155,7 @@ namespace FlickerScope::Core
 		bool suspect = false;
 		float validFraction = 0.0f;
 		std::uint32_t cellCount = 0;
+		std::string crop;  // the crop strip's path in the instance folder, when one came back
 	};
 
 	/** @brief A 64-bit dHash of a 9x8 luma grid: bit (y * 8 + x) is set when column x is darker than column x + 1. */

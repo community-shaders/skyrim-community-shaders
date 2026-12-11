@@ -39,6 +39,16 @@
 #define FS_INJECT_BLIP 4
 #define FS_INJECT_SHADOW 5
 
+// Crops (Analyzer.cpp CropConstants): the newest frames as RGB in a deeper ring, so the CPU can still ask for a window's frames once
+// a readback has flagged it. A request is a rect in analysis UV and up to FS_CROP_ROLES ring slots; each role becomes one
+// FS_TILE_W x FS_TILE_H tile of packed RGBA8 in the crop buffer, after FS_CROP_HEADER words.
+#define FS_CROP_SLOTS 16
+#define FS_MAX_REQUESTS 4
+#define FS_CROP_ROLES 7
+#define FS_TILE_W 64
+#define FS_TILE_H 36
+#define FS_CROP_HEADER 16
+
 // The run's values (Analyzer.cpp FrameConstants). Every member is a whole 16-byte row.
 struct FrameConstants
 {
@@ -50,6 +60,15 @@ struct FrameConstants
 	uint4 Run;          // readback stamp, test (1: run the detect pass's test and state update), injected kind, list capacity
 	float4 InjectRect;  // the injected rect in analysis UV: x0, y0, x1, y1
 	float4 InjectParam; // the injected value
+	uint4 Crop;         // the newest frame's crop ring slot, crop requests this run, 0, 0
+};
+
+// Per crop request: its rect in analysis UV (x0, y0, x1, y1), the crop ring slots of its roles (Slots[r * 2] roles 0-3,
+// Slots[r * 2 + 1] roles 4-6), and its role count in Slots[r * 2 + 1].w.
+struct CropConstants
+{
+	float4 Rect[FS_MAX_REQUESTS];
+	uint4 Slots[FS_MAX_REQUESTS * 2];
 };
 
 // Per role, eight rows: Forward (role 1's NDC position to this role's clip space, rows 0-3) and Back (this role's NDC position

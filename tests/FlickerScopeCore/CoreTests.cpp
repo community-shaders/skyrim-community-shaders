@@ -257,6 +257,28 @@ namespace
 		}
 	}
 
+	/** @brief Components of one window two cells apart are one event; one far from them stays its own. */
+	void TestAssociation()
+	{
+		Gates gates(TestLayout(), Tuning{});
+		const auto events = Run(gates, 40, [](std::uint64_t) { return 0.4f; }, [](std::uint64_t t) {
+			std::vector<Cell> cells;
+			if (t == 20) {
+				cells.push_back(MakeCell(10, 10, 2.0f));
+				cells.push_back(MakeCell(10, 11, 2.0f));
+				cells.push_back(MakeCell(13, 10, 2.0f));  // two empty columns from the first: merged
+				cells.push_back(MakeCell(13, 11, 2.0f));
+				cells.push_back(MakeCell(30, 30, 2.0f));
+				cells.push_back(MakeCell(30, 31, 2.0f));
+			}
+			return cells; });
+		CHECK(events.size() == 2);
+		if (events.size() == 2) {
+			CHECK(events[0].cellCount == 4 && events[0].cells.x0 == 10 && events[0].cells.x1 == 14);
+			CHECK(events[1].cellCount == 2);
+		}
+	}
+
 	void TestWidespread()
 	{
 		Gates gates(TestLayout(), Tuning{});
@@ -288,8 +310,32 @@ namespace
 		CHECK(Hamming(0xFFull, 0x0Full) == 4);
 	}
 
-	int Replay(const char* a_path)
+	/** @brief `--replay <features.bin> [key=value]...`: the Tuning keys minArea, strongRatio, minRatio, strongSpike, mergeGap, isolation. */
+	int Replay(const char* a_path, int a_argc, char** a_argv)
 	{
+		Tuning tuning;
+		for (int i = 0; i < a_argc; ++i) {
+			const std::string arg = a_argv[i];
+			const auto eq = arg.find('=');
+			const std::string key = arg.substr(0, eq);
+			const double value = eq == std::string::npos ? 0.0 : std::atof(arg.c_str() + eq + 1);
+			if (key == "minArea")
+				tuning.minArea = static_cast<std::uint32_t>(value);
+			else if (key == "strongRatio")
+				tuning.strongRatio = static_cast<float>(value);
+			else if (key == "minRatio")
+				tuning.minRatio = static_cast<float>(value);
+			else if (key == "strongSpike")
+				tuning.strongSpike = static_cast<float>(value);
+			else if (key == "mergeGap")
+				tuning.mergeGap = static_cast<std::uint32_t>(value);
+			else if (key == "isolation")
+				tuning.isolationFrames = static_cast<std::uint32_t>(value);
+			else {
+				std::printf("unknown tuning key %s\n", key.c_str());
+				return 2;
+			}
+		}
 		std::ifstream in(a_path, std::ios::binary);
 		FrameIds ids;
 		std::vector<std::uint32_t> words;
@@ -299,7 +345,7 @@ namespace
 		}
 		Layout layout{ words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7] };
 		const std::uint32_t capacity = words[8];
-		Gates gates(layout, Tuning{});
+		Gates gates(layout, tuning);
 		FrameStats stats;
 		std::vector<Cell> cells;
 		while (ReadRecord(in, ids, words)) {
@@ -321,8 +367,8 @@ namespace
 
 int main(int argc, char** argv)
 {
-	if (argc == 3 && std::strcmp(argv[1], "--replay") == 0)
-		return Replay(argv[2]);
+	if (argc >= 3 && std::strcmp(argv[1], "--replay") == 0)
+		return Replay(argv[2], argc - 3, argv + 3);
 	TestDecode();
 	TestLocal();
 	TestPeriodic();
@@ -330,6 +376,7 @@ int main(int argc, char** argv)
 	TestBlank();
 	TestWidespread();
 	TestBaseline();
+	TestAssociation();
 	TestKeys();
 	std::printf(failures ? "%d failures\n" : "all passed\n", failures);
 	return failures ? 1 : 0;

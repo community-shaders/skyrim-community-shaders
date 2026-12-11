@@ -1,4 +1,5 @@
-// FlickerScope: the newest frame into the ring's newest slot at analysis resolution, and its global stats into the readback header.
+// FlickerScope: the newest frame into the ring's newest slot at analysis resolution (and as RGB into the crop ring's), and its
+// global stats into the readback header.
 // Colour is the source's bilinear sample at the analysis pixel's center: at half resolution a 2x2 box, which absorbs TAA jitter.
 // Depth and motion are the main view's, read at the render size's share of their targets (dynamic resolution). The injector
 // changes this analysis copy only, never the frame that is shown.
@@ -14,6 +15,7 @@
 	X(UAV, RWTexture2DArray<float>, DepthRing, 1)          \
 	X(UAV, RWTexture2DArray<float2>, MotionRing, 2)        \
 	X(UAV, RWStructuredBuffer<uint>, ListBuffer, 3)        \
+	X(UAV, RWTexture2DArray<unorm float4>, CropRing, 4)    \
 	X(SAMPLER, SamplerState, LinearSampler, 0)             \
 	X(LATCH, FrameConstants, Frame, 0)
 ORG_PUSH_BLOCK(INGEST_RESOURCES(ORG_HANDLE))
@@ -64,6 +66,8 @@ float3 Inject(float3 ycocg, float2 uv)
 		float3 ycocg = ToYCoCg(saturate(SourceTexture.SampleLevel(LinearSampler, uv, 0).rgb));
 		ycocg = Inject(ycocg, uv);
 		ColorRing[uint3(tid, slot)] = float4(ycocg.x, ycocg.y + 0.5, ycocg.z + 0.5, 1);
+		const float3 rgb = float3(ycocg.x + ycocg.y - ycocg.z, ycocg.x + ycocg.z, ycocg.x - ycocg.y - ycocg.z);
+		CropRing[uint3(tid, Frame.Crop.x)] = float4(saturate(rgb), 1);
 
 		uint2 depthSize, motionSize;
 		DepthTexture.GetDimensions(depthSize.x, depthSize.y);

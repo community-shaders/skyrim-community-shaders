@@ -36,7 +36,7 @@ namespace FlickerScope::Steps
 
 	/**
 	* @brief "flicker-scope": `<name>[:source=clean|<target>][:motion=mv|camera|none][:hold=<1-8>][:record][:inject[=<seed>]][:period=<frames>]
-	* [:kinds=<bits>][:floor=<f>][:ratio=<f>][:blink=<f>][:area=<n>][:strong=<f>][:isolation=<n>][:warm=<n>][:scale=<f>]`. Starts an instance
+	* [:kinds=<bits>][:floor=<f>][:ratio=<f>][:blink=<f>][:area=<n>][:strong=<f>][:minratio=<f>][:isolation=<n>][:warm=<n>][:scale=<f>]`. Starts an instance
 	* into <run>/flickerscope/<name>. `record` dumps every readback into features.bin for offline replay; `inject` turns the debug injector on.
 	*/
 	bool Start(const std::string& a_arg, std::string& a_error)
@@ -91,6 +91,8 @@ namespace FlickerScope::Steps
 				ok = Number(value, desc.minArea) && desc.minArea >= 1;
 			else if (key == "strong")
 				ok = Number(value, desc.strongRatio) && desc.strongRatio > 0.0f;
+			else if (key == "minratio")
+				ok = Number(value, desc.minRatio) && desc.minRatio >= 1.0f;
 			else if (key == "isolation")
 				ok = Number(value, desc.isolationFrames);
 			else if (key == "warm")
@@ -104,7 +106,7 @@ namespace FlickerScope::Steps
 			if (!ok) {
 				a_error = std::format(
 					"flicker-scope '{}': '{}' is no known key=value (source, motion, hold, record, inject, period, kinds, floor, ratio, blink, area, "
-					"strong, isolation, warm, scale, depth)",
+					"strong, minratio, isolation, warm, scale, depth)",
 					a_arg, part);
 				return false;
 			}

@@ -144,8 +144,11 @@ namespace FlickerScope::Core
 		out += "],";
 		out += std::format("\"test_serial\":{},\"path_key\":{},\"eye\":[{},{},{}],\"dhash_b\":\"{:016x}\",\"dhash_a\":\"{:016x}\",", a_event.testSerial, a_event.pathKey,
 			Num(a_event.eye[0], 1), Num(a_event.eye[1], 1), Num(a_event.eye[2], 1), a_event.dhashB, a_event.dhashA);
-		out += std::format("\"luma_vs_structure\":{},\"reprojection_suspect\":{},\"valid_fraction\":{}}}", Num(a_event.lumaShare, 3), a_event.suspect ? "true" : "false",
+		out += std::format("\"luma_vs_structure\":{},\"reprojection_suspect\":{},\"valid_fraction\":{}", Num(a_event.lumaShare, 3), a_event.suspect ? "true" : "false",
 			Num(a_event.validFraction, 3));
+		if (!a_event.crop.empty())
+			out += std::format(",\"crop\":\"{}\"", Escape(a_event.crop));
+		out += '}';
 		return out;
 	}
 
@@ -384,6 +387,8 @@ namespace FlickerScope::Core
 			index[std::size_t(a_cells[i].y) * width + a_cells[i].x] = static_cast<std::int32_t>(i);
 		std::vector<bool> visited(a_cells.size(), false);
 		std::vector<std::size_t> stack, members;
+		std::vector<std::vector<std::size_t>> components;
+		std::vector<CellRect> boxes;
 		for (std::size_t seed = 0; seed < a_cells.size(); ++seed) {
 			if (visited[seed])
 				continue;
@@ -408,6 +413,41 @@ namespace FlickerScope::Core
 					}
 			}
 			++counters.components;
+			CellRect box{ width, height, 0, 0 };
+			for (const auto member : members) {
+				box.x0 = (std::min)(box.x0, a_cells[member].x);
+				box.y0 = (std::min)(box.y0, a_cells[member].y);
+				box.x1 = (std::max)(box.x1, a_cells[member].x + 1);
+				box.y1 = (std::max)(box.y1, a_cells[member].y + 1);
+			}
+			components.push_back(members);
+			boxes.push_back(box);
+		}
+
+		// Association: components of one window whose boxes come within mergeGap cells are one cause (a shadow's edges, a mesh
+		// split by a branch in front of it).
+		std::vector<std::size_t> group(components.size());
+		for (std::size_t i = 0; i < group.size(); ++i)
+			group[i] = i;
+		const auto root = [&](std::size_t a_i) {
+			while (group[a_i] != a_i)
+				a_i = group[a_i] = group[group[a_i]];
+			return a_i;
+		};
+		const auto gap = [](std::uint32_t a_lo0, std::uint32_t a_hi0, std::uint32_t a_lo1, std::uint32_t a_hi1) {
+			return a_hi0 <= a_lo1 ? a_lo1 - a_hi0 : (a_hi1 <= a_lo0 ? a_lo0 - a_hi1 : 0u);
+		};
+		for (std::size_t i = 0; i < components.size(); ++i)
+			for (std::size_t j = i + 1; j < components.size(); ++j)
+				if (gap(boxes[i].x0, boxes[i].x1, boxes[j].x0, boxes[j].x1) <= tuning.mergeGap && gap(boxes[i].y0, boxes[i].y1, boxes[j].y0, boxes[j].y1) <= tuning.mergeGap)
+					group[root(i)] = root(j);
+		std::map<std::size_t, std::vector<std::size_t>> groups;
+		for (std::size_t i = 0; i < components.size(); ++i) {
+			auto& into = groups[root(i)];
+			into.insert(into.end(), components[i].begin(), components[i].end());
+		}
+		for (auto& [first, merged] : groups) {
+			members = std::move(merged);
 			Event event;
 			event.kind = "local";
 			CellRect box{ width, height, 0, 0 };
@@ -441,7 +481,8 @@ namespace FlickerScope::Core
 			event.lumaShare = weight > 0 ? share / weight : 0.0f;
 			event.validFraction = valid / static_cast<float>(members.size());
 			event.suspect = suspects * 2 > members.size();
-			if (members.size() < tuning.minArea && bestRatio < tuning.strongRatio) {
+			const bool strong = event.spike >= tuning.strongSpike;
+			if (!strong && (bestRatio < tuning.minRatio || (members.size() < tuning.minArea && bestRatio < tuning.strongRatio))) {
 				++counters.droppedArea;
 				continue;
 			}

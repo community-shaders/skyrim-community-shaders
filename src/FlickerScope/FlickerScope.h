@@ -52,6 +52,7 @@ namespace FlickerScope
 		float depthTolerance = 0.03f;        // a reprojected baseline's position may differ by this share of its distance
 		std::uint32_t minArea = 2;           // cells a weak event needs
 		float strongRatio = 2.5f;            // an event this far over its floor may be one cell
+		float minRatio = 2.0f;               // a local event's strongest cell passes its threshold this many times
 		std::uint32_t isolationFrames = 30;  // cells that fired this recently are periodic
 		std::uint32_t warmFrames = 30;       // tested frames that only learn the floors before any cell may flag
 		std::filesystem::path outDir;

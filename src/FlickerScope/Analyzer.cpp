@@ -52,8 +52,13 @@ namespace FlickerScope::Graph
 	constexpr std::uint32_t kMaxRoles = Core::kMaxHold + 4;
 	constexpr auto kAnchor = FrameAnchors::Anchor::FrameGeneration;
 
+	// Crops (package/Shaders/FlickerScope/Common.hlsli): a ring of the newest frames as RGB, deep enough that a window a readback
+	// flagged is still there when the commit reads it, and the tiles a crop request copies out of it.
+	constexpr std::uint32_t kCropSlots = 16, kMaxRequests = 4, kCropRoles = 7, kTileW = 64, kTileH = 36, kCropHeader = 16;
+	constexpr std::uint32_t kCropWords = kCropHeader + kMaxRequests * kCropRoles * kTileW * kTileH;
+
 	// Gate entries.
-	constexpr std::uint32_t kCopyEntry = 0, kResetEntry = 1, kIngestEntry = 2, kDetectEntry = 3, kClearEntry = 4, kEntries = 5;
+	constexpr std::uint32_t kCopyEntry = 0, kResetEntry = 1, kIngestEntry = 2, kDetectEntry = 3, kClearEntry = 4, kCropEntry = 5, kEntries = 6;
 
 	// The latch: FrameConstants, then CameraConstants (package/Shaders/FlickerScope/Common.hlsli).
 	struct FrameConstants
@@ -66,16 +71,24 @@ namespace FlickerScope::Graph
 		std::uint32_t run[4];
 		float injectRect[4];
 		float injectParam[4];
+		std::uint32_t crop[4];  // the newest frame's crop ring slot, crop requests this run
 	};
 	struct CameraConstants
 	{
 		float rows[kMaxRoles * 8][4];
 	};
+	struct CropConstants
+	{
+		float rect[kMaxRequests][4];               // analysis UV: x0, y0, x1, y1
+		std::uint32_t slots[kMaxRequests * 2][4];  // the roles' crop ring slots; the role count in slots[r * 2 + 1][3]
+	};
 	constexpr std::uint32_t kFrameOffset = 0;
 	constexpr std::uint32_t kCameraOffset = sizeof(FrameConstants);
-	// The readback's stamp, which its copy takes with the list (RunReadback's part scheme).
-	constexpr std::uint32_t kStampOffset = kCameraOffset + sizeof(CameraConstants);
-	constexpr std::uint32_t kLatchBytes = kStampOffset + sizeof(org::RunReadback::Stamp);
+	constexpr std::uint32_t kCropOffset = kCameraOffset + sizeof(CameraConstants);
+	// The readbacks' stamps, which their copies take with the data (RunReadback's part scheme).
+	constexpr std::uint32_t kStampOffset = kCropOffset + sizeof(CropConstants);
+	constexpr std::uint32_t kCropStampOffset = kStampOffset + sizeof(org::RunReadback::Stamp);
+	constexpr std::uint32_t kLatchBytes = kCropStampOffset + sizeof(org::RunReadback::Stamp);
 	static_assert(sizeof(FrameConstants) % 16 == 0);
 
 	// The shaders' resource lists, in order.
@@ -86,8 +99,13 @@ namespace FlickerScope::Graph
 	};
 	struct IngestBlock
 	{
-		ShaderBindings::Handle source, depth, motion, colorRing, depthRing, motionRing, list, linear;
+		ShaderBindings::Handle source, depth, motion, colorRing, depthRing, motionRing, list, cropRing, linear;
 		ShaderBindings::Latch frame;
+	};
+	struct CropBlock
+	{
+		ShaderBindings::Handle cropRing, crops, linear;
+		ShaderBindings::Latch frame, requests;
 	};
 	struct DetectBlock
 	{
@@ -97,7 +115,7 @@ namespace FlickerScope::Graph
 
 	struct Programs
 	{
-		RenderGraph::Programs::Fixed<ComputeProgram> reset, ingest, detect;
+		RenderGraph::Programs::Fixed<ComputeProgram> reset, ingest, detect, crop;
 		bool queued = false;
 	};
 
@@ -108,6 +126,7 @@ namespace FlickerScope::Graph
 			programs.reset = RenderGraph::Programs::Queue("FlickerScope", ComputeProgram::Desc{ .source = "FlickerScope/Reset.cs.hlsl", .constantWords = ShaderBindings::Words<ResetBlock>() });
 			programs.ingest = RenderGraph::Programs::Queue("FlickerScope", ComputeProgram::Desc{ .source = "FlickerScope/Ingest.cs.hlsl", .constantWords = ShaderBindings::Words<IngestBlock>() });
 			programs.detect = RenderGraph::Programs::Queue("FlickerScope", ComputeProgram::Desc{ .source = "FlickerScope/Detect.cs.hlsl", .constantWords = ShaderBindings::Words<DetectBlock>() });
+			programs.crop = RenderGraph::Programs::Queue("FlickerScope", ComputeProgram::Desc{ .source = "FlickerScope/Crop.cs.hlsl", .constantWords = ShaderBindings::Words<CropBlock>() });
 			programs.queued = true;
 		}
 		return programs;
@@ -122,6 +141,9 @@ namespace FlickerScope::Graph
 		std::unique_ptr<GraphResources::Texture2D> current, colorRing, depthRing, motionRing, state;
 		std::unique_ptr<GraphResources::StructuredBuffer> list;
 		std::shared_ptr<org::RunReadback> readback;  // one part: the list whole, header and capacity
+		std::unique_ptr<GraphResources::Texture2D> cropRing;
+		std::unique_ptr<GraphResources::StructuredBuffer> crops;
+		std::shared_ptr<org::RunReadback> cropReadback;  // one part: the crop buffer, stamped only on runs that crop
 		std::shared_ptr<org::LatchBlock> latch;
 		std::shared_ptr<RenderGraph::RunGate> gate;
 		org::OwnedDescriptorBinding linear;
@@ -134,6 +156,14 @@ namespace FlickerScope::Graph
 		std::array<double, 16> inverse{};
 		std::array<double, 3> eye{};
 		bool valid = false;
+	};
+
+	/** @brief One crop request: a window's roles in the crop ring, a rect of them, and what Output matches it to. */
+	struct CropRequest
+	{
+		Crop meta;
+		std::array<std::uint64_t, kCropRoles> serials{};
+		std::array<float, 4> rect{};  // analysis UV
 	};
 
 	/** @brief The injector's current artifact. */
@@ -174,6 +204,13 @@ namespace FlickerScope::Graph
 		bool loggedRatios = false;
 		// Readback outcomes: commits the readback gave no stamp, reads of a stamp no frame has.
 		std::uint64_t unstamped = 0, unknownStamps = 0;
+		// Crops: what the newest readback asks for, frame-level windows waiting for their after frames, and the requests each crop
+		// stamp carries.
+		std::vector<CropRequest> wanted;
+		std::vector<std::uint64_t> thumbsDue;
+		std::map<std::uint32_t, std::vector<CropRequest>> cropStamps;
+		float lastMeanLuma = -1.0f;
+		std::uint64_t cropRequests = 0;
 		std::atomic<bool> finished = false;  // its files are finished: on Stop, or at exit from another thread
 	};
 
@@ -354,6 +391,112 @@ namespace FlickerScope::Graph
 		return &a_instance.artifact;
 	}
 
+	/** @brief A window's roles: before2 and before, up to three held frames, after and after2. */
+	CropRequest WindowRequest(std::uint64_t a_start, std::uint32_t a_hold)
+	{
+		CropRequest request;
+		request.meta.start = a_start;
+		request.meta.hold = a_hold;
+		std::uint32_t n = 0;
+		const auto add = [&](std::string a_role, std::uint64_t a_serial) {
+			request.meta.roles.push_back(std::move(a_role));
+			request.serials[n++] = a_serial;
+		};
+		add("before2", a_start - 2);
+		add("before", a_start - 1);
+		for (std::uint32_t i = 0; i < (std::min)(a_hold, kCropRoles - 4); ++i)
+			add(std::format("hold{}", i + 1), a_start + i);
+		add("after", a_start + a_hold);
+		add("after2", a_start + a_hold + 1);
+		return request;
+	}
+
+	/**
+	* @brief What the readback of frame a_newest asks to see: its strongest flagged cells (local crops, spread out) and, for a
+	* widespread window or a frame that looks blank or jumps in mean luma, the whole frame. A frame-level outlier is tested as the
+	* first held frame maxHold + 1 frames later, so its thumbnail waits until its after frames are in the ring.
+	*/
+	void PlanCrops(Instance& a_instance, std::uint64_t a_newest, std::span<const std::uint32_t> a_words)
+	{
+		const auto& l = a_instance.layout;
+		Core::FrameStats stats;
+		std::vector<Core::Cell> cells;
+		a_instance.wanted.clear();
+		if (!Core::Decode(a_words, kCapacity, l, stats, cells))
+			return;
+		const Core::Tuning tuning;
+		const float last = std::exchange(a_instance.lastMeanLuma, stats.meanLuma);
+		if (Core::Blank(stats, tuning) || (last >= 0.0f && std::abs(stats.meanLuma - last) > tuning.flashSpike)) {
+			if (a_instance.thumbsDue.empty() || a_instance.thumbsDue.back() + 2 < a_newest)
+				a_instance.thumbsDue.push_back(a_newest);
+		}
+		if (!stats.tested || a_newest < l.maxHold + 3)
+			return;
+		const std::uint64_t start = a_newest - (l.maxHold + 1);
+		if (stats.overflow || (stats.validCells && static_cast<float>(stats.rawFlagged) > tuning.widespreadFraction * static_cast<float>(stats.validCells))) {
+			auto request = WindowRequest(start, l.maxHold);
+			request.meta.thumb = true;
+			request.rect = { 0.0f, 0.0f, 1.0f, 1.0f };
+			a_instance.wanted.push_back(std::move(request));
+			return;
+		}
+		std::ranges::sort(cells, [](const Core::Cell& a, const Core::Cell& b) { return a.score * b.threshold > b.score * a.threshold; });
+		const float w = static_cast<float>(l.analysisWidth), h = static_cast<float>(l.analysisHeight);
+		for (const auto& cell : cells) {
+			if (a_instance.wanted.size() >= kMaxRequests)
+				break;
+			const bool crowded = std::ranges::any_of(a_instance.wanted, [&](const CropRequest& a_r) {
+				return std::max(std::abs(int(a_r.meta.cellX) - int(cell.x)), std::abs(int(a_r.meta.cellY) - int(cell.y))) <= 4;
+			});
+			if (crowded)
+				continue;
+			auto request = WindowRequest(start, cell.hold);
+			request.meta.cellX = cell.x;
+			request.meta.cellY = cell.y;
+			const float cx = (static_cast<float>(cell.x) + 0.5f) * l.cellPx, cy = (static_cast<float>(cell.y) + 0.5f) * l.cellPx;
+			const float x0 = (std::clamp)(cx - kTileW * 0.5f, 0.0f, (std::max)(w - kTileW, 0.0f));
+			const float y0 = (std::clamp)(cy - kTileH * 0.5f, 0.0f, (std::max)(h - kTileH, 0.0f));
+			request.rect = { x0 / w, y0 / h, (std::min)(x0 + kTileW, w) / w, (std::min)(y0 + kTileH, h) / h };
+			a_instance.wanted.push_back(std::move(request));
+		}
+	}
+
+	/** @brief This run's crop requests (thumbnails first), written into the latch. Those whose frames left the ring are dropped. */
+	std::vector<CropRequest> TakeRequests(Instance& a_instance, std::uint64_t a_serial, CropConstants& a_out)
+	{
+		std::vector<CropRequest> requests;
+		const auto inRing = [&](const CropRequest& a_r) {
+			for (std::size_t i = 0; i < a_r.meta.roles.size(); ++i)
+				if (a_r.serials[i] > a_serial || a_serial - a_r.serials[i] >= kCropSlots)
+					return false;
+			return true;
+		};
+		const auto& l = a_instance.layout;
+		std::erase_if(a_instance.thumbsDue, [&](std::uint64_t a_start) {
+			if (a_start + l.maxHold + 1 > a_serial)
+				return false;
+			auto request = WindowRequest(a_start, l.maxHold);
+			request.meta.thumb = true;
+			request.rect = { 0.0f, 0.0f, 1.0f, 1.0f };
+			if (requests.size() < kMaxRequests && inRing(request))
+				requests.push_back(std::move(request));
+			return true;
+		});
+		for (auto& request : a_instance.wanted)
+			if (requests.size() < kMaxRequests && inRing(request))
+				requests.push_back(std::move(request));
+		a_instance.wanted.clear();
+		for (std::size_t r = 0; r < requests.size(); ++r) {
+			const auto& request = requests[r];
+			for (int i = 0; i < 4; ++i)
+				a_out.rect[r][i] = request.rect[i];
+			for (std::size_t i = 0; i < request.meta.roles.size(); ++i)
+				a_out.slots[r * 2 + i / 4][i % 4] = static_cast<std::uint32_t>(request.serials[i] % kCropSlots);
+			a_out.slots[r * 2 + 1][3] = static_cast<std::uint32_t>(request.meta.roles.size());
+		}
+		return requests;
+	}
+
 	/** @brief One readback: the list a run copied, read when that run's copy was taken again. */
 	void OnRead(Instance& a_instance, std::uint32_t a_stamp, const std::vector<std::byte>& a_bytes)
 	{
@@ -368,7 +511,9 @@ namespace FlickerScope::Graph
 		a_instance.stamps.erase(a_instance.stamps.begin(), std::next(found));
 		const auto* words = reinterpret_cast<const std::uint32_t*>(a_bytes.data());
 		const std::uint32_t items = (std::min)(words[Core::kCount], kCapacity);
-		a_instance.output->Push(ids, std::vector<std::uint32_t>(words, words + Core::kHeaderWords + std::size_t(items) * Core::kItemWords));
+		std::vector<std::uint32_t> list(words, words + Core::kHeaderWords + std::size_t(items) * Core::kItemWords);
+		PlanCrops(a_instance, ids.serial, list);
+		a_instance.output->Push(ids, std::move(list));
 	}
 
 	/** @brief The registration's commit, at the tap OnSceneReady armed. */
@@ -393,6 +538,31 @@ namespace FlickerScope::Graph
 		const std::uint32_t stamp = gpu.readback->Commit(host->CurrentRun());
 		if (stamp == 0)
 			++inst.unstamped;
+		// Crops that came back, then this run's stamp: every run commits, and only a run that crops writes the stamp, so the harvest
+		// of a run without crops finds no match and copies nothing.
+		{
+			std::uint32_t cropStamp = 0;
+			const auto bytes = gpu.cropReadback->Take(0, &cropStamp);
+			const auto found = inst.cropStamps.find(cropStamp);
+			if (!bytes.empty() && found != inst.cropStamps.end() && bytes.size() >= std::size_t(kCropWords) * 4) {
+				const auto* words = reinterpret_cast<const std::uint32_t*>(bytes.data());
+				std::vector<Crop> crops;
+				for (std::size_t r = 0; r < found->second.size(); ++r) {
+					auto crop = std::move(found->second[r].meta);
+					crop.tileWidth = kTileW;
+					crop.tileHeight = kTileH;
+					const auto* first = words + kCropHeader + r * kCropRoles * kTileW * kTileH;
+					crop.pixels.assign(first, first + crop.roles.size() * kTileW * kTileH);
+					crops.push_back(std::move(crop));
+				}
+				inst.output->PushCrops(std::move(crops));
+			}
+			if (found != inst.cropStamps.end())
+				inst.cropStamps.erase(inst.cropStamps.begin(), std::next(found));
+			while (inst.cropStamps.size() > 16)
+				inst.cropStamps.erase(inst.cropStamps.begin());
+		}
+		const std::uint32_t cropStamp = gpu.cropReadback->Commit(host->CurrentRun());
 
 		const std::uint64_t serial = inst.frames++;
 		const std::uint32_t present = globals::state->frameCount;
@@ -457,9 +627,21 @@ namespace FlickerScope::Graph
 				frame.injectRect[i] = artifact->rect[i];
 			frame.injectParam[0] = artifact->value;
 		}
+		CropConstants cropConstants{};
+		auto requests = TakeRequests(inst, serial, cropConstants);
+		frame.crop[0] = static_cast<std::uint32_t>(serial % kCropSlots);
+		frame.crop[1] = static_cast<std::uint32_t>(requests.size());
 		const auto run = RenderGraph::RunGate::Current();
 		gpu.latch->WriteValue(run, kFrameOffset, frame);
 		gpu.latch->WriteValue(run, kStampOffset, org::RunReadback::Stamp{ .value = stamp });
+		const bool crops = !requests.empty() && cropStamp != 0;
+		gpu.latch->WriteValue(run, kCropStampOffset, org::RunReadback::Stamp{ .value = crops ? cropStamp : 0u });
+		if (crops) {
+			gpu.latch->WriteValue(run, kCropOffset, cropConstants);
+			gpu.gate->OpenDispatch(kCropEntry, kTileW / 8, (kTileH + 7) / 8, static_cast<std::uint32_t>(requests.size()) * kCropRoles);
+			inst.cropRequests += requests.size();
+			inst.cropStamps[cropStamp] = std::move(requests);
+		}
 		if (test) {
 			CameraConstants cameras{};
 			WriteCameras(inst, serial, cameras);
@@ -509,13 +691,25 @@ namespace FlickerScope::Graph
 			.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED,
 			.StructureByteStride = 4 };
 		gpu->list = std::make_unique<GraphResources::StructuredBuffer>(listDesc, kListWords, name("List"), GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent });
-		if (!*gpu->current || !*gpu->colorRing || !*gpu->depthRing || !*gpu->motionRing || !*gpu->state || !*gpu->list)
+		gpu->cropRing = std::make_unique<GraphResources::Texture2D>(TextureDesc(l.analysisWidth, l.analysisHeight, DXGI_FORMAT_R8G8B8A8_UNORM, kCropSlots, kReadWrite),
+			name("CropRing"), ring);
+		D3D11_BUFFER_DESC cropDesc{ .ByteWidth = kCropWords * 4,
+			.Usage = D3D11_USAGE_DEFAULT,
+			.BindFlags = kReadWrite,
+			.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED,
+			.StructureByteStride = 4 };
+		gpu->crops = std::make_unique<GraphResources::StructuredBuffer>(cropDesc, kCropWords, name("Crops"), GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent });
+		if (!*gpu->current || !*gpu->colorRing || !*gpu->depthRing || !*gpu->motionRing || !*gpu->state || !*gpu->list || !*gpu->cropRing || !*gpu->crops)
 			RenderGraph::Fatal("FlickerScope", std::format("{}: its textures could not be made ({}x{} analysis, {} slots)", inst.desc.name, l.analysisWidth, l.analysisHeight, gpu->slots));
 		gpu->readback = org::RunReadback::Create(name("Readback"), { kListWords * 4 }, RenderGraph::FatalHandler("FlickerScope"));
 		if (!gpu->readback)
 			RenderGraph::Fatal("FlickerScope", std::format("{}: its readback could not be made", inst.desc.name));
 		gpu->latch = RenderGraph::MakeLatch(name("Latch"), kLatchBytes);
 		gpu->readback->Bind(gpu->latch, kStampOffset);
+		gpu->cropReadback = org::RunReadback::Create(name("CropReadback"), { kCropWords * 4 }, RenderGraph::FatalHandler("FlickerScope"));
+		if (!gpu->cropReadback)
+			RenderGraph::Fatal("FlickerScope", std::format("{}: its crop readback could not be made", inst.desc.name));
+		gpu->cropReadback->Bind(gpu->latch, kCropStampOffset);
 		gpu->gate = RenderGraph::RunGate::Create(name("Gate"), kEntries);
 		gpu->linear = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
 
@@ -524,13 +718,14 @@ namespace FlickerScope::Graph
 		const auto colorRing = RenderGraph::AnchorPasses::TextureOf(*gpu->colorRing);
 		const auto depthRing = RenderGraph::AnchorPasses::TextureOf(*gpu->depthRing);
 		const auto motionRing = RenderGraph::AnchorPasses::TextureOf(*gpu->motionRing);
+		const auto cropRing = RenderGraph::AnchorPasses::TextureOf(*gpu->cropRing);
 		builder.Add(RenderGraph::AnchorPasses::Clear{ .name = "clear-state", .target = RenderGraph::AnchorPasses::TextureOf(*gpu->state), .gate = kClearEntry });
 		builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "copy", .source = inst.source, .target = RenderGraph::AnchorPasses::TextureOf(*gpu->current), .gate = kCopyEntry });
 		builder.Add(RenderGraph::AnchorPasses::Dispatch{ .name = "reset", .program = programs.reset.Get(), .bindings = { Bind::Uav(*gpu->list), Bind::Latch(kFrameOffset) }, .gate = kResetEntry });
 		builder.Add(RenderGraph::AnchorPasses::Dispatch{ .name = "ingest",
 			.program = programs.ingest.Get(),
 			.bindings = { Bind::Srv(*gpu->current), Bind::Srv(inst.depth), Bind::Srv(inst.motion), Bind::UavArray(colorRing), Bind::UavArray(depthRing), Bind::UavArray(motionRing),
-				Bind::Uav(*gpu->list), Bind::Handle(gpu->linear.Index()), Bind::Latch(kFrameOffset) },
+				Bind::Uav(*gpu->list), Bind::UavArray(cropRing), Bind::Handle(gpu->linear.Index()), Bind::Latch(kFrameOffset) },
 			.gate = kIngestEntry });
 		builder.Add(RenderGraph::AnchorPasses::Dispatch{ .name = "detect",
 			.program = programs.detect.Get(),
@@ -544,6 +739,17 @@ namespace FlickerScope::Graph
 				RenderGraph::Fatal("FlickerScope", std::format("{}: its readback pass could not be made: {}", inst.desc.name, why));
 			builder.Add("readback", FrameAnchors::PassKind::Copy, std::move(readback));
 		}
+		builder.Add(RenderGraph::AnchorPasses::Dispatch{ .name = "crop",
+			.program = programs.crop.Get(),
+			.bindings = { Bind::SrvArray(cropRing), Bind::Uav(*gpu->crops), Bind::Handle(gpu->linear.Index()), Bind::Latch(kFrameOffset), Bind::Latch(kCropOffset) },
+			.gate = kCropEntry });
+		{
+			std::string why;
+			auto readback = gpu->cropReadback->BufferPass(0, gpu->crops->Graph(), why);
+			if (!readback)
+				RenderGraph::Fatal("FlickerScope", std::format("{}: its crop readback pass could not be made: {}", inst.desc.name, why));
+			builder.Add("crop-readback", FrameAnchors::PassKind::Copy, std::move(readback));
+		}
 		a_client.id = a_slot.clientId;
 		a_client.passes = builder.TakeOrFatal("FlickerScope");
 		a_client.gates = { gpu->gate };
@@ -556,6 +762,8 @@ namespace FlickerScope::Graph
 				g->motionRing->Register(a_graph);
 				g->state->Register(a_graph);
 				g->list->Register(a_graph);
+				g->cropRing->Register(a_graph);
+				g->crops->Register(a_graph);
 			}
 		};
 		Slot* slot = &a_slot;
@@ -563,8 +771,10 @@ namespace FlickerScope::Graph
 		a_client.commit = [slot](const FrameAnchors::Point&) { Commit(*slot); };
 		// The readback harvests only runs that were submitted.
 		a_client.executed = [weak = std::weak_ptr<const Gpu>(gpu)](const FrameAnchors::Point&) {
-			if (const auto g = weak.lock())
+			if (const auto g = weak.lock()) {
 				g->readback->Executed();
+				g->cropReadback->Executed();
+			}
 		};
 		logger::info("[FlickerScope] {}: client {} made for the next revision ({}x{} analysis of {}x{}, {} cells, {} ring slots)", inst.desc.name, a_slot.clientId, l.analysisWidth,
 			l.analysisHeight, l.displayWidth, l.displayHeight, l.cellsX * l.cellsY, gpu->slots);
@@ -630,10 +840,10 @@ namespace FlickerScope::Graph
 		static constexpr const char* kMotion[] = { "mv", "camera", "none" };
 		return std::format(
 			"{{\"source\":{},\"motion\":\"{}\",\"max_hold\":{},\"analysis_scale\":{:.3f},\"abs_floor\":{:.4f},\"ratio\":{:.2f},\"blink_cap\":{:.3f},\"min_valid\":{:.2f},"
-			"\"depth_tolerance\":{:.3f},\"min_area\":{},\"strong_ratio\":{:.2f},\"isolation_frames\":{},\"warm_frames\":{},\"injector\":{{\"enabled\":{},\"seed\":{},\"period\":{},"
+			"\"depth_tolerance\":{:.3f},\"min_area\":{},\"strong_ratio\":{:.2f},\"min_ratio\":{:.2f},\"isolation_frames\":{},\"warm_frames\":{},\"injector\":{{\"enabled\":{},\"seed\":{},\"period\":{},"
 			"\"kinds\":{}}}}}",
 			a_desc.sourceTarget, kMotion[static_cast<int>(a_desc.motion)], a_desc.maxHold, a_desc.analysisScale, a_desc.absFloor, a_desc.ratio, a_desc.blinkCap, a_desc.minValid,
-			a_desc.depthTolerance, a_desc.minArea, a_desc.strongRatio, a_desc.isolationFrames, a_desc.warmFrames, a_desc.injector.enabled, a_desc.injector.seed, a_desc.injector.period,
+			a_desc.depthTolerance, a_desc.minArea, a_desc.strongRatio, a_desc.minRatio, a_desc.isolationFrames, a_desc.warmFrames, a_desc.injector.enabled, a_desc.injector.seed, a_desc.injector.period,
 			a_desc.injector.kinds);
 	}
 
@@ -648,7 +858,7 @@ namespace FlickerScope::Graph
 		all[a_instance.desc.name] = { { "frames", a_instance.frames }, { "tested", a_instance.tested }, { "lagged", a_instance.lagged },
 			{ "injected", a_instance.injected }, { "readbacks", a_stats.readbacks },
 			{ "bytes_avg", a_stats.readbacks ? a_stats.bytes / a_stats.readbacks : 0 }, { "bytes_max", a_stats.maxBytes }, { "events", kinds },
-			{ "dropped_area", g.droppedArea }, { "dropped_periodic", g.droppedPeriodic }, { "dropped_baseline", g.droppedBaseline }, { "gaps", g.gaps },
+			{ "dropped_area", g.droppedArea }, { "dropped_periodic", g.droppedPeriodic }, { "dropped_baseline", g.droppedBaseline }, { "crop_requests", a_instance.cropRequests }, { "crops", a_stats.crops }, { "cropped", a_stats.cropped }, { "gaps", g.gaps },
 			{ "directory", a_instance.output->Directory().string() } };
 		Testing::SetReport("flicker_scope", all);
 	}
@@ -726,6 +936,7 @@ namespace FlickerScope::Graph
 		Core::Tuning tuning;
 		tuning.minArea = a_desc.minArea;
 		tuning.strongRatio = a_desc.strongRatio;
+		tuning.minRatio = a_desc.minRatio;
 		tuning.isolationFrames = a_desc.isolationFrames;
 		inst->output = std::make_shared<Output>(Output::Options{ .directory = a_desc.outDir,
 			.name = a_desc.name,
