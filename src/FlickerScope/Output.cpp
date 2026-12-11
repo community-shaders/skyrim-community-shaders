@@ -239,9 +239,9 @@ namespace FlickerScope
 		summary << std::format(
 			"{{\"name\":\"{}\",\"seconds\":{:.1f},\"desc\":{},\"layout\":{{\"analysis\":[{},{}],\"cells\":[{},{}],\"display\":[{},{}],\"max_hold\":{}}},"
 			"\"readbacks\":{},\"bytes\":{},\"max_bytes\":{},\"events\":{{{}}},\"crops\":{},\"cropped\":{},"
-			"\"gates\":{{\"frames\":{},\"tested\":{},\"cells\":{},\"components\":{},\"dropped_area\":{},\"dropped_periodic\":{},\"dropped_baseline\":{},\"events\":{},\"gaps\":{}}}}}\n",
+			"\"gates\":{{\"frames\":{},\"tested\":{},\"valid_cells\":{},\"raw_flagged\":{},\"cells\":{},\"components\":{},\"dropped_area\":{},\"dropped_periodic\":{},\"dropped_baseline\":{},\"events\":{},\"gaps\":{}}}}}\n",
 			options.name, std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(), a_descJson, options.layout.analysisWidth, options.layout.analysisHeight, options.layout.cellsX, options.layout.cellsY, options.layout.displayWidth,
-			options.layout.displayHeight, options.layout.maxHold, s.readbacks, s.bytes, s.maxBytes, kinds, s.crops, s.cropped, g.frames, g.tested, g.cells, g.components, g.droppedArea,
+			options.layout.displayHeight, options.layout.maxHold, s.readbacks, s.bytes, s.maxBytes, kinds, s.crops, s.cropped, g.frames, g.tested, g.validCells, g.rawFlagged, g.cells, g.components, g.droppedArea,
 			g.droppedPeriodic, g.droppedBaseline, g.events, g.gaps);
 		events.flush();
 	}

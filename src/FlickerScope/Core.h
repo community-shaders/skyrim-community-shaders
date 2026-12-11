@@ -175,6 +175,8 @@ namespace FlickerScope::Core
 	{
 		std::uint64_t frames = 0;  // readbacks fed
 		std::uint64_t tested = 0;  // frames the detect pass tested
+		std::uint64_t validCells = 0;  // testable cells summed over the tested frames
+		std::uint64_t rawFlagged = 0;  // cells over their threshold summed over the tested frames, before the blink cap
 		std::uint64_t cells = 0;   // flagged cells read
 		std::uint64_t components = 0;
 		std::uint64_t droppedArea = 0;      // weak components too small

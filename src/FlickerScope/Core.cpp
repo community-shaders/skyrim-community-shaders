@@ -321,6 +321,8 @@ namespace FlickerScope::Core
 		const std::uint64_t start = TestSerial(a_newest.serial);
 		if (a_stats.tested) {
 			++counters.tested;
+			counters.validCells += a_stats.validCells;
+			counters.rawFlagged += a_stats.rawFlagged;
 			counters.cells += a_cells.size();
 			for (auto& event : Test(start, a_stats, a_cells)) {
 				if (event.kind == "local")
