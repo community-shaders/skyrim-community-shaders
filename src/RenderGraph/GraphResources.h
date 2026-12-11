@@ -74,9 +74,21 @@ namespace GraphResources
 	/** @brief Whether a_set includes a_view. */
 	constexpr bool Has(Export a_set, Export a_view) { return (static_cast<std::uint8_t>(a_set) & static_cast<std::uint8_t>(a_view)) != 0; }
 
+	/**
+	 * @brief A Lifetime every Options must state: it has no default, so `Options{}` and an initializer without `.lifetime` do not
+	 * compile. It converts to and from Lifetime.
+	 */
+	struct RequiredLifetime
+	{
+		constexpr RequiredLifetime(Lifetime a_value) noexcept :
+			value(a_value) {}
+		constexpr operator Lifetime() const noexcept { return value; }
+		Lifetime value;
+	};
+
 	struct Options
 	{
-		Lifetime lifetime = Lifetime::Transient;
+		RequiredLifetime lifetime;  // required: how long the resource's contents live
 		Export d3d11 = Export::None;
 		// A transient's own alias pool, aliased only with resources naming the same pool. Unset means the shared pool. A diagnostic.
 		std::optional<std::uint64_t> aliasPool;
@@ -326,7 +338,7 @@ namespace GraphResources
 	class Texture2D : public Resource
 	{
 	public:
-		Texture2D(const D3D11_TEXTURE2D_DESC& a_desc, std::string a_name, Options a_options = {});
+		Texture2D(const D3D11_TEXTURE2D_DESC& a_desc, std::string a_name, Options a_options);
 
 		const D3D11_TEXTURE2D_DESC& Desc() const { return desc; }
 
@@ -358,7 +370,7 @@ namespace GraphResources
 	class Texture3D : public Resource
 	{
 	public:
-		Texture3D(const D3D11_TEXTURE3D_DESC& a_desc, std::string a_name, Options a_options = {});
+		Texture3D(const D3D11_TEXTURE3D_DESC& a_desc, std::string a_name, Options a_options);
 
 		const D3D11_TEXTURE3D_DESC& Desc() const { return desc; }
 		ID3D11Texture3D* D3D11() const { return static_cast<ID3D11Texture3D*>(d3d11.get()); }
@@ -385,7 +397,7 @@ namespace GraphResources
 	class StructuredBuffer : public Resource
 	{
 	public:
-		StructuredBuffer(const D3D11_BUFFER_DESC& a_desc, UINT a_count, std::string a_name, Options a_options = {});
+		StructuredBuffer(const D3D11_BUFFER_DESC& a_desc, UINT a_count, std::string a_name, Options a_options);
 
 		/** @brief The element count of the current version. Render thread. */
 		UINT Count() const { return count; }
@@ -413,7 +425,7 @@ namespace GraphResources
 	class Buffer : public Resource
 	{
 	public:
-		Buffer(const D3D11_BUFFER_DESC& a_desc, std::string a_name, Options a_options = {});
+		Buffer(const D3D11_BUFFER_DESC& a_desc, std::string a_name, Options a_options);
 
 		ID3D11Buffer* D3D11() const { return static_cast<ID3D11Buffer*>(d3d11.get()); }
 

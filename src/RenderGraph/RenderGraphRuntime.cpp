@@ -658,6 +658,12 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			org::relocation::Service::Get().SetOverlapCheck(Switches::On("ORG_RELOCATION_OVERLAP_CHECK"));
 		if (Switches::IsSet("ORG_RELOCATION_POISON"))
 			org::relocation::Service::Get().SetPoison(Switches::On("ORG_RELOCATION_POISON"));
+		// The sealed-write check: a write to a sealed (Static) resource stops development builds, as a mismatch does.
+		org::relocation::SetSealedWriteHandler([](std::string_view a_message) {
+			logger::error("[ORG] {}", a_message);
+			if (RenderGraph::Frame::Driver::MismatchFatal())
+				RenderGraph::Fatal("sealed write", fmt::format("{}. Development builds stop here (CS_ORG_MISMATCH_FATAL=0 logs it instead).", a_message));
+		});
 		// The frame-wait timeline, made before any build because packets bind it. It needs an uploader queue to signal from.
 		// DCLF's frame values need it.
 		if (state->uploadQueue || state->native) {

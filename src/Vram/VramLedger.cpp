@@ -22,6 +22,7 @@
 #include <Render/MemoryIntrospectionAPI.h>
 #include <Render/RenderGraph/RenderGraph.h>
 #include <Render/Runtime/IStatisticsService.h>
+#include <OpenRenderGraph/DeviceMemory.h>
 #include <Resources/Relocation.h>
 #include <Resources/RelocationRecord.h>
 
@@ -494,9 +495,17 @@ namespace Vram
 										   "tracked resources (no allocator statistics)" });
 				lines.push_back({ "ORG resources", orgCounted - orgAliasPools, Kind::Attributed, 2, {} });
 				// Old backings of moved resources stay allocated until the GPU is done with them.
-				if (const auto relocation = org::relocation::GetStats(); relocation.awaitingRetirement)
+				const auto relocation = org::relocation::GetStats();
+				if (relocation.awaitingRetirement)
 					lines.push_back({ "Relocations awaiting retirement", relocation.awaitingRetirementBytes, Kind::Residual, 3,
 						fmt::format("{} old backings of moved resources the GPU may still read; part of the line above", relocation.awaitingRetirement) });
+				if (relocation.defragLingering)
+					lines.push_back({ "Defragmented ranges still recorded", relocation.defragLingeringBytes, Kind::Residual, 3,
+						fmt::format("{} old ranges kept until no recording names them; part of the line above", relocation.defragLingering) });
+				if (relocation.poisonKept)
+					lines.push_back({ "Poisoned ranges kept", relocation.poisonKeptBytes, Kind::Residual, 3,
+						fmt::format("{} freed allocations held after their poison fill (org.relocation_poison); part of the line above",
+							relocation.poisonKept) });
 				lines.push_back({ "ORG alias pools", orgAliasPools, Kind::Attributed, 2, "memory placed resources alias; they are listed but not counted" });
 				if (a_org.allocatorValid || a_org.hasLedger) {
 					if (a_org.allocatorValid)
@@ -695,6 +704,19 @@ namespace Vram
 			json["records"] = nlohmann::json::object();
 			for (std::size_t i = 0; i < stats.records.size(); ++i)
 				json["records"][ClassName(static_cast<Class>(i))] = { { "count", stats.records[i] }, { "bytes", stats.recordBytes[i] } };
+			json["defrag"] = { { "campaigns", stats.defragCampaigns }, { "passes", stats.defragPasses }, { "moves", stats.defragMoves },
+				{ "movedBytes", stats.defragMovedBytes }, { "lingering", stats.defragLingering }, { "lingeringBytes", stats.defragLingeringBytes },
+				{ "planningLockMaxMicros", stats.defragPlanningLockMaxMicros }, { "planningLockTotalMicros", stats.defragPlanningLockTotalMicros },
+				{ "planningPasses", stats.defragPlanningPasses } };
+			json["poison"] = { { "kept", stats.poisonKept }, { "keptBytes", stats.poisonKeptBytes } };
+			// The memory groups with pools of their own: their blocks never hold a relocation source or target.
+			json["memoryGroups"] = nlohmann::json::object();
+			for (const auto group : { org::MemoryGroup::PerFrame, org::MemoryGroup::Mapped }) {
+				rhi::ma::Statistics groupStats{};
+				if (org::memory::MemoryGroupStatistics(group, groupStats))
+					json["memoryGroups"][org::MemoryGroupName(group)] = { { "blocks", groupStats.blockCount }, { "blockBytes", groupStats.blockBytes },
+						{ "allocations", groupStats.allocationCount }, { "allocationBytes", groupStats.allocationBytes } };
+			}
 			return json;
 		}
 

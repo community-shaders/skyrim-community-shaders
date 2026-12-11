@@ -67,6 +67,7 @@ namespace RenderGraph::Frame::Recipes
 			std::uint32_t previousInputs = 0, outsideInputs = 0;
 			std::uint32_t sourceLater = 0;  // resources the fragment sources' stages declare and only later stages write
 			std::set<std::string> loggedFindings;
+			std::set<std::string> loggedWrittenFirst;  // the lifetime check's names, each logged once (in Get()'s state)
 			bool complete = false;  // a check has seen every epoch's build traced
 		};
 
@@ -74,11 +75,6 @@ namespace RenderGraph::Frame::Recipes
 		{
 			static State state;
 			return state;
-		}
-
-		bool PreviousFrame(std::string_view a_name)
-		{
-			return std::ranges::find(Table::kPreviousFrame, a_name) != Table::kPreviousFrame.end();
 		}
 
 		std::uint32_t EpochOfSegment(Segment a_segment) { return RenderGraphRuntime::EpochOf(a_segment); }
@@ -128,7 +124,8 @@ namespace RenderGraph::Frame::Recipes
 
 		/**
 		 * @brief Checks read order between stages with ORG's read-order check, since a stage's graph orders its own passes.
-		 * A read with no writer comes from outside the graphs. One whose writers are all later must be declared in kPreviousFrame.
+		 * A read with no writer comes from outside the graphs. One whose writers are all later reads the previous frame's contents,
+		 * which its resource must keep: its content lifetime is History, Persistent or Static (ScheduleTrace::Resource::acrossFrames).
 		 * A CS transient read with no writer in its own stage is a finding, since absent passes may drop the writer.
 		 */
 		void Validate(State& a_state, const std::vector<Pass>& a_passes, std::vector<std::string>& a_findings)
@@ -137,8 +134,9 @@ namespace RenderGraph::Frame::Recipes
 			inputs.requiresLocalWriter = [](std::uint32_t a_stage) { return Table::kStageTable[a_stage].owner == Owner::Cs; };
 			// The fragment sources' stages declare resources that later stages write.
 			inputs.allowsLaterWriter = [](std::uint32_t a_stage) { return Table::kStageTable[a_stage].owner == Owner::Fragment; };
-			inputs.previousFrame = [](std::string_view a_name) { return PreviousFrame(a_name); };
 			inputs.transient = [](std::string_view a_name) { return GraphResources::IsTransientName(a_name); };
+			// The lifetime check (ORG_LIFETIME_CHECK): resources kept across frames that the frame writes before reading.
+			inputs.lifetimeCheck = Switches::On("ORG_LIFETIME_CHECK");
 			// ORG's derived frame-transient spans, checked against the traces.
 			inputs.frameTransient = [](std::string_view a_name) -> std::optional<org::ReadOrderTransient> {
 				const auto transient = Transients::FrameTransientOf(a_name);
@@ -159,8 +157,9 @@ namespace RenderGraph::Frame::Recipes
 						pass.name, PassStage(pass), name));
 					break;
 				case Kind::LaterWriter:
-					a_findings.push_back(fmt::format("{} ({}) reads {}, which no earlier stage writes; its first writer is {} ({}). Declare it as the previous "
-													 "frame's (RecipeTable.h, kPreviousFrame) once checked, or move the stage",
+					a_findings.push_back(fmt::format("{} ({}) reads {}, which no earlier stage writes; its first writer is {} ({}), so it reads the previous "
+													 "frame's contents, but its content lifetime does not keep them. Give it a History or Persistent lifetime, "
+													 "or move the stage",
 						pass.name, PassStage(pass), name, a_passes[finding.writer].name, PassStage(a_passes[finding.writer])));
 					break;
 				case Kind::OutsideSpan:
@@ -180,6 +179,12 @@ namespace RenderGraph::Frame::Recipes
 			a_state.previousInputs = report.previousInputs;
 			a_state.outsideInputs = report.outsideInputs;
 			a_state.sourceLater = report.laterDeclared;
+			// Logged against the shared state, since a new build's check runs on a scratch one. Its caller holds the shared mutex.
+			for (const auto& name : report.writtenFirst)
+				if (Get().loggedWrittenFirst.insert(name).second)
+					logger::warn("[ORG] lifetime check: {} keeps its contents across frames, but its first use in the frame writes it without "
+								 "reading it, so a Transient lifetime would do",
+						name);
 		}
 	}
 

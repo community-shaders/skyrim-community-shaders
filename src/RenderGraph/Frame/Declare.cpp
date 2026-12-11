@@ -560,7 +560,7 @@ namespace RenderGraph::Frame
 			// The description at declaration. Make changes only its extent.
 			D3D11_TEXTURE2D_DESC base2D{};
 			D3D11_TEXTURE3D_DESC base3D{};
-			GraphResources::Options options;
+			GraphResources::Options options{ .lifetime = GraphResources::Lifetime::Transient };  // MakeTransientDeclaration sets it
 		};
 	}
 

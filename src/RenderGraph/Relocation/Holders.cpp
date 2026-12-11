@@ -98,6 +98,12 @@ namespace RenderGraph::Relocation
 			logger::warn("[ORG] relocation: not sealing '{}': its contents are {}", a_resource->GetName(), rhi::ContentLifetimeName(lifetime));
 			return;
 		}
+		// Nothing may write sealed contents, so a resource with a writable view is not sealed (the sealed-write check).
+		if (const auto* indexed = dynamic_cast<const org::GloballyIndexedResource*>(a_resource.get());
+			indexed && (indexed->HasUAVShaderVisible() || indexed->HasUAVNonShaderVisible() || indexed->HasRTV() || indexed->HasDSV())) {
+			logger::warn("[ORG] relocation: not sealing '{}': it has a writable view", a_resource->GetName());
+			return;
+		}
 		a_resource->SetContentLifetime(rhi::ContentLifetime::Static);
 		backed->SetRelocationClass(org::relocation::Class::ReadOnly);
 	}

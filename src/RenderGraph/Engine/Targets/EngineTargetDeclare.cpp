@@ -45,34 +45,41 @@ namespace RenderGraph::Engine::Targets
 		* texture a native handle over it (Options::nativeOwned), which follows ORG's moves and placements. kFRAMEBUFFER joins
 		* native's swap chain slot and keeps native's own images.
 		*
-		* In native mode the targets whose contents live within one frame are Transient, so the frame placement may place their
-		* versions (FramePlacedColour, FramePlacedDepth): the G-buffer (kINDIRECT, kINDIRECT_DOWNSCALED, kRAWINDIRECT,
-		* kRAWINDIRECT_DOWNSCALED, kRAWINDIRECT_PREVIOUS and its DOWNSCALED), kSHADOW_MASK, kSNOW_SWAP, the kMAIN,
-		* kREFRACTION_NORMALS and kUNDERWATER_MASK copies, and depth kPOST_ZPREPASS_COPY. The rest are Persistent and keep memory
-		* of their own, which only a loading-screen defrag moves:
-		* - read by the next frame (kPreviousFrame): kMAIN_COPY, kREFRACTION_NORMALS, kUNDERWATER_MASK, kWATER_DISPLACEMENT and its
-		*   SWAP, depth kMAIN_COPY; kMAIN_ONLY_ALPHA (SSR reads it before its clear); kNORMAL_TAAMASK_SSRMASK and its SWAP (parity);
-		* - histories and kept frames: kWATER_1/2, kMENUBG, kSHADOWMAPS_ESRAM, kBOOK_TEXT depth;
-		* - users outside the graphs: kSAVE_GAME_SCREENSHOT (a D3D11 readback), kRAW_WATER (its clear on the native context),
-		*   kMOTION_VECTOR and depth kMAIN (frame generation's SDK reads them).
+		* Each target's lifetime comes from one table (ColourLifetime, DepthLifetime):
+		* - Transient: contents that live within one frame, so in native mode the frame placement may place their versions: the
+		*   G-buffer (kINDIRECT, kINDIRECT_DOWNSCALED, kRAWINDIRECT, kRAWINDIRECT_DOWNSCALED, kRAWINDIRECT_PREVIOUS and its
+		*   DOWNSCALED), kSHADOW_MASK, kSNOW_SWAP, the kMAIN, kREFRACTION_NORMALS and kUNDERWATER_MASK copies, and depth
+		*   kPOST_ZPREPASS_COPY. Guest mode keeps them Persistent: DXVK owns the images, so nothing could place them.
+		* - History: read in a later frame. kMAIN_COPY, kREFRACTION_NORMALS, kUNDERWATER_MASK, kWATER_DISPLACEMENT and its SWAP,
+		*   depth kMAIN_COPY (the next frame reads them); kMAIN_ONLY_ALPHA (SSR reads it before its clear); kNORMAL_TAAMASK_SSRMASK
+		*   and its SWAP (parity); the temporal accumulations (kTEMPORAL_AA_ACCUMULATION, _UI_ACCUMULATION and _WATER, 1 and 2),
+		*   kWATER_1/2, and the _PREVIOUS targets kSAO_RAWAO_PREVIOUS (and DOWNSCALED) and kIMAGESPACE_VOLUMETRIC_LIGHTING_PREVIOUS.
+		*   They are born undefined, as the Persistent ones are: the engine writes each before it reads it in a new frame.
+		* - Persistent: everything else. Kept frames (kMENUBG, kSHADOWMAPS_ESRAM, kBOOK_TEXT depth), users outside the graphs
+		*   (kSAVE_GAME_SCREENSHOT, a D3D11 readback; kRAW_WATER, its clear on the native context; kMOTION_VECTOR and depth kMAIN,
+		*   which frame generation's SDK reads), and targets whose use the table does not single out.
+		* History and Persistent targets keep memory of their own, and both carry their contents across a move.
 		* The engine's own clears, copies and ImageSpace draws that write these are marked MayNotWrite, since each runs only when
 		* the engine makes it. The frame placement leaves out a target whose first use in the frame is such a write.
 		*/
-		GraphResources::Options TwinOptions(std::uint32_t a_bindFlags, bool a_framePlaced = false)
+		GraphResources::Options TwinOptions(std::uint32_t a_bindFlags, GraphResources::Lifetime a_lifetime = GraphResources::Lifetime::Persistent)
 		{
-			// Guest mode keeps every target Persistent: DXVK owns the images, so nothing could place them.
-			const bool placed = a_framePlaced && Native::Active();
-			return { .lifetime = placed ? GraphResources::Lifetime::Transient : GraphResources::Lifetime::Persistent,
-				.d3d11 = ExportsOf(a_bindFlags),
-				.versioned = true,
-				.nativeOwned = true };
+			using GraphResources::Lifetime;
+			const bool placed = a_lifetime == Lifetime::Transient && Native::Active();
+			const auto lifetime = a_lifetime == Lifetime::Transient && !placed ? Lifetime::Persistent : a_lifetime;
+			GraphResources::Options options{ .lifetime = lifetime, .d3d11 = ExportsOf(a_bindFlags), .versioned = true, .nativeOwned = true };
+			if (lifetime == Lifetime::History)
+				options.birth = Frame::Birth::Undefined();
+			return options;
 		}
 
-		/** @brief Whether a colour target's twin is a frame placement candidate in native mode (TwinOptions). a_copy: its textureCopy twin. */
-		bool FramePlacedColour(std::uint32_t a_index, bool a_copy)
+		/** @brief A colour target's lifetime (TwinOptions). a_copy: its textureCopy twin. */
+		GraphResources::Lifetime ColourLifetime(std::uint32_t a_index, bool a_copy)
 		{
+			using GraphResources::Lifetime;
 			if (a_copy)
-				return a_index == RT::kMAIN || a_index == RT::kREFRACTION_NORMALS || a_index == RT::kUNDERWATER_MASK;
+				return a_index == RT::kMAIN || a_index == RT::kREFRACTION_NORMALS || a_index == RT::kUNDERWATER_MASK ? Lifetime::Transient
+				                                                                                                        : Lifetime::Persistent;
 			switch (a_index) {
 			case RT::kINDIRECT:
 			case RT::kINDIRECT_DOWNSCALED:
@@ -82,16 +89,41 @@ namespace RenderGraph::Engine::Targets
 			case RT::kRAWINDIRECT_PREVIOUS_DOWNSCALED:
 			case RT::kSHADOW_MASK:
 			case RT::kSNOW_SWAP:
-				return true;
+				return Lifetime::Transient;
+			case RT::kMAIN_COPY:
+			case RT::kMAIN_ONLY_ALPHA:
+			case RT::kNORMAL_TAAMASK_SSRMASK:
+			case RT::kNORMAL_TAAMASK_SSRMASK_SWAP:
+			case RT::kWATER_DISPLACEMENT:
+			case RT::kWATER_DISPLACEMENT_SWAP:
+			case RT::kUNDERWATER_MASK:
+			case RT::kREFRACTION_NORMALS:
+			case RT::kSAO_RAWAO_PREVIOUS:
+			case RT::kSAO_RAWAO_PREVIOUS_DOWNSCALED:
+			case RT::kIMAGESPACE_VOLUMETRIC_LIGHTING_PREVIOUS:
+			case RT::kTEMPORAL_AA_ACCUMULATION_1:
+			case RT::kTEMPORAL_AA_ACCUMULATION_2:
+			case RT::kTEMPORAL_AA_UI_ACCUMULATION_1:
+			case RT::kTEMPORAL_AA_UI_ACCUMULATION_2:
+			case RT::kTEMPORAL_AA_WATER_1:
+			case RT::kTEMPORAL_AA_WATER_2:
+			case RT::kWATER_1:
+			case RT::kWATER_2:
+				return Lifetime::History;
 			default:
-				return false;
+				return Lifetime::Persistent;
 			}
 		}
 
-		/** @brief Whether a depth target's twin is a frame placement candidate in native mode (TwinOptions). */
-		bool FramePlacedDepth(std::uint32_t a_index)
+		/** @brief A depth target's lifetime (TwinOptions). */
+		GraphResources::Lifetime DepthLifetime(std::uint32_t a_index)
 		{
-			return a_index == static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY);
+			using Depth = RE::RENDER_TARGETS_DEPTHSTENCIL;
+			if (a_index == static_cast<std::uint32_t>(Depth::kPOST_ZPREPASS_COPY))
+				return GraphResources::Lifetime::Transient;
+			if (a_index == static_cast<std::uint32_t>(Depth::kMAIN_COPY))
+				return GraphResources::Lifetime::History;
+			return GraphResources::Lifetime::Persistent;
 		}
 
 		template <class Twin>
@@ -112,7 +144,7 @@ namespace RenderGraph::Engine::Targets
 		{
 			using namespace Frame;
 			auto name = ColourName(a_index) + (a_copy ? " Copy" : "");
-			auto options = TwinOptions(a_bindFlags, !a_join && FramePlacedColour(a_index, a_copy));
+			auto options = TwinOptions(a_bindFlags, a_join ? GraphResources::Lifetime::Persistent : ColourLifetime(a_index, a_copy));
 			if (a_join)
 				options.nativeOwned = false;
 			options.joinSlot = std::move(a_join);
@@ -354,7 +386,7 @@ namespace RenderGraph::Engine::Targets
 			record.main = Frame::DeclareTexture2D(
 				name, Frame::DependsOn(Frame::Vars::EngineTargetShapes()),
 				[i](const Frame::Inputs& a_in) { return Desc2D(a_in.Get(Frame::Vars::EngineTargetShapes()).depths[i]); },
-				TwinOptions(table.depths[i].bindFlags, FramePlacedDepth(i)));
+				TwinOptions(table.depths[i].bindFlags, DepthLifetime(i)));
 			Publish(record.main, name);
 			++declared;
 		}
