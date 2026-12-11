@@ -42,7 +42,7 @@
         "tbb",
         {
             "name": "tracy",
-            "features": ["on-demand"]
+            "features": ["on-demand", "delayed-init"]
         },
         "unordered-dense",
         "xbyak",

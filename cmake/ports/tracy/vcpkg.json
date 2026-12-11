@@ -45,6 +45,9 @@
         "crash-handler": {
             "description": "Enable crash handler"
         },
+        "delayed-init": {
+            "description": "Initialize the profiler, and each thread's queue producer, on first use (TRACY_DELAYED_INIT). With on-demand, a thread makes no producer until a profiler connects."
+        },
         "fibers": {
             "description": "Enable fibers support"
         },
