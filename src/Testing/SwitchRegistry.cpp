@@ -156,6 +156,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_SHOT_TARGET" },
 			{ .name = "CS_ORG_SSS_KEEP_APART" },
 			{ .name = "CS_ORG_TAP_ERROR_TEST" },
+			{ .name = "CS_ORG_TEXTURE_COMPACT", .key = "org.texture_compact", .type = Bool, .defaultValue = "0", .description = "graph modes: empty the texture streaming pool's sparse blocks during play; new windows avoid them and their windows are built again elsewhere" },
 			{ .name = "CS_ORG_TRIPWIRE_LOG", .key = "org.tripwire_log", .type = Bool, .defaultValue = "0", .description = "1: Tripwire logs every call site with its count" },
 			{ .name = "CS_ORG_TRIPWIRE_LOG_INTERVAL", .key = "org.tripwire_log_interval", .type = Int, .description = "seconds between Tripwire's call site reports (default 60)" },
 			{ .name = "CS_ORG_TRIPWIRE_SELFTEST", .type = Bool, .defaultValue = "0" },

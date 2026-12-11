@@ -23,6 +23,7 @@
 #include <rhi_helpers.h>
 
 #include <atomic>
+#include <chrono>
 #include <format>
 #include <mutex>
 
@@ -105,7 +106,7 @@ namespace TextureStreaming::ORG
 			std::atomic<bool> ready{ false };
 			std::atomic<bool> failed{ false };
 			std::atomic<std::uint64_t> serial{ 0 };
-			std::atomic<std::uint64_t> made{ 0 }, installFrames{ 0 }, retried{ 0 };
+			std::atomic<std::uint64_t> made{ 0 }, installFrames{ 0 }, retried{ 0 }, installMicros{ 0 }, installMaxMicros{ 0 };
 			// The windows' bindless indices, which a relocation of their texture changes.
 			RenderGraph::Relocation::IndexCache indices;
 		};
@@ -276,6 +277,7 @@ namespace TextureStreaming::ORG
 		}
 		if (staged.empty())
 			return;
+		const auto start = std::chrono::steady_clock::now();
 		// Their mips are in DXVK's stream since creation, so the shells may name them now.
 		for (const auto& item : staged) {
 			if (item->install)
@@ -284,6 +286,10 @@ namespace TextureStreaming::ORG
 		}
 		state.made.fetch_add(staged.size(), std::memory_order_relaxed);
 		state.installFrames.fetch_add(1, std::memory_order_relaxed);
+		const auto micros = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+		state.installMicros.fetch_add(micros, std::memory_order_relaxed);
+		if (micros > state.installMaxMicros.load(std::memory_order_relaxed))
+			state.installMaxMicros.store(micros, std::memory_order_relaxed);
 	}
 
 	bool Available()
@@ -300,6 +306,25 @@ namespace TextureStreaming::ORG
 	std::uint32_t IndexOf(const Window& a_window)
 	{
 		return a_window.index.load(std::memory_order_acquire);
+	}
+
+	bool InDrainingBlock(const Window& a_window)
+	{
+		return a_window.image && a_window.image->InDrainingBlock();
+	}
+
+	bool PlanCompaction(rhi::ma::DrainReport& a_report)
+	{
+		a_report = {};
+		if (!Available())
+			return false;
+		// The sparsest blocks drain while the others' free space takes their windows with a quarter to spare, and only blocks at most
+		// half full; nothing drains while the pool has less than a block of its 64 MB blocks free.
+		rhi::ma::DrainPolicy policy;
+		policy.maxFill = 0.5f;
+		policy.spare = 0.25f;
+		policy.minFreeBytes = 64ull << 20;
+		return org::memory::PlanSpillDrain(policy, a_report);
 	}
 
 	std::shared_ptr<PendingWindow> Queue(Upload a_upload)
@@ -326,8 +351,10 @@ namespace TextureStreaming::ORG
 			desc.texture.sampleCount = 1;
 			rhi::ma::AllocationDesc allocation{};
 			allocation.heapType = rhi::HeapType::DeviceLocal;
-			// Like DXVK's windows, the spill pool first, system memory past the budget.
+			// Like DXVK's windows, the spill pool first, system memory past the budget. A copy out of a draining block goes only where it stays.
 			allocation.flags = rhi::ma::AllocationFlagSpillable;
+			if (a_upload.compact)
+				allocation.flags |= rhi::ma::AllocationFlagCompaction;
 			allocation.owner = Vram::Debug::GameTextureOwner(a_upload.path);
 			if (org::memory::CreateAllocatedResource(desc, allocation, image) != rhi::Result::Ok || !image)
 				return nullptr;
@@ -356,6 +383,7 @@ namespace TextureStreaming::ORG
 	Counters GetCounters()
 	{
 		const auto& state = S();
-		return { state.made.load(std::memory_order_relaxed), state.installFrames.load(std::memory_order_relaxed), state.retried.load(std::memory_order_relaxed) };
+		return { state.made.load(std::memory_order_relaxed), state.installFrames.load(std::memory_order_relaxed), state.retried.load(std::memory_order_relaxed),
+			state.installMicros.load(std::memory_order_relaxed), state.installMaxMicros.load(std::memory_order_relaxed) };
 	}
 }
