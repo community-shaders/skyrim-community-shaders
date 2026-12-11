@@ -61,6 +61,7 @@ namespace DCLF::Capture
 		float seconds = 10.0f;
 		bool fromMenu = true;
 		bool shadows = false;  // the sun trace runs for this capture (native only)
+		bool ui = false;       // the UI trace runs for this capture (native only), until ui/ is written
 
 		std::chrono::system_clock::time_point startWall;
 		std::chrono::steady_clock::time_point start, end;

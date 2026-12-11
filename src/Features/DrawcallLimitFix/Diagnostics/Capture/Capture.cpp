@@ -40,6 +40,7 @@
 #include "Menu/MenuIcons.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Scaleform/UiTrace.h"
 #include "State.h"
 #include "Utils/FileSystem.h"
 #include "Utils/LogTee.h"
@@ -67,6 +68,8 @@ namespace DCLF::Capture
 		constexpr std::size_t kMaxEpochs = std::size_t(1) << 17;
 		// How long a capture waits for the GPU's first frame timed per pass. Past it the window starts without, and says so.
 		constexpr auto kPrimingTimeout = std::chrono::seconds(10);
+		// The UI trace (ui/) records the UI draws of the window's first presents: a repeated render's replay is among them.
+		constexpr std::uint32_t kUiTracePresents = 3;
 
 		std::atomic<Phase> phase{ Phase::Idle };
 		std::atomic<float> progress{ 0.0f };
@@ -235,6 +238,20 @@ namespace DCLF::Capture
 				a_session.Note(fmt::format("{}/memory.json", a_label), fmt::format("failed: {}", e.what()));
 			}
 			RequestVram(a_session, a_label);
+		}
+
+		/** @brief Writes ui/ from the UI trace and notes each file. Render thread. */
+		void WriteUiTrace(Session& a_session)
+		{
+			if (!a_session.ui)
+				return;
+			a_session.ui = false;
+			try {
+				for (auto& [name, state] : ::RenderGraph::Engine::Scaleform::UiTrace::Write(a_session.dir / "ui"))
+					a_session.Note(std::move(name), std::move(state));
+			} catch (const std::exception& e) {
+				a_session.Note("ui", fmt::format("failed: {}", e.what()));
+			}
 		}
 
 		/** @brief Walks the address space for a_label's address-space.csv on a worker: a walk of every region takes too long for Present. Render thread. */
@@ -408,6 +425,13 @@ namespace DCLF::Capture
 				s.shadows = true;
 			} else
 				s.Note("shadows", "skipped: native modes only (the sun trace runs from native's world masks)");
+			// The ui section: every UI draw of the first presents, what its textures resolved to, and dumps of them. Native only,
+			// where the UI is CS's replay.
+			if (::RenderGraph::Engine::Native::Active()) {
+				::RenderGraph::Engine::Scaleform::UiTrace::Begin(kUiTracePresents);
+				s.ui = true;
+			} else
+				s.Note("ui", "skipped: native modes only (the UI trace follows native's UI replay)");
 			s.frames.reserve(kMaxFrames);
 			QueryPerformanceCounter(&lastPresent);
 			progress = 0.0f;
@@ -583,6 +607,8 @@ namespace DCLF::Capture
 			Features::Portals::History::End();
 			// The AMD GPU capture's end marker and memory trace dump.
 			Radeon::OnWindowEnd(s);
+			// A UI trace the window outlasted is written by now; one still recording is written with what it has.
+			WriteUiTrace(s);
 			if (s.shadows) {
 				// The sun trace's rows end here. A shot of its set still in flight is waited for before packaging.
 				Features::ShadowMask::EndSunTrace();
@@ -721,6 +747,7 @@ namespace DCLF::Capture
 			Diagnostics::TelemetryPhase("off");
 		if (session->shadows)
 			Features::ShadowMask::EndSunTrace();
+		::RenderGraph::Engine::Scaleform::UiTrace::Cancel();
 		Features::Portals::CaptureDump::Cancel();
 		Features::Portals::History::Cancel();
 		(void)CameraLatency::LateLook::EndTrace();
@@ -796,6 +823,8 @@ namespace DCLF::Capture
 				PollVram(*session);
 				TakeEpochs(*session);
 				Sample(*session);
+				if (session->ui && ::RenderGraph::Engine::Scaleform::UiTrace::OnPresent())
+					WriteUiTrace(*session);
 				const auto elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - session->start).count();
 				progress = std::min(1.0f, elapsed / session->seconds);
 				if (elapsed >= session->seconds)

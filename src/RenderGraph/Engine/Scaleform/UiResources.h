@@ -2,6 +2,8 @@
 
 #include <d3d11.h>
 
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -48,6 +50,13 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		// CS's own, past the D3D1x layout.
 		std::uint8_t* mapped;  // Map's CPU copy of every level, null when not mapped
 		std::uint32_t mappedSize;
+		// Diagnostics (UiResources::CensusCsv, the capture's ui/ folder).
+		std::uint64_t serial;                           // creation order, one more per CS texture
+		std::uint8_t made;                              // TextureMade: how its data was last made
+		std::uint8_t failed;                            // TextureFailure: why its last Init made no data, 0 when it did
+		std::atomic<std::uint32_t> updates;             // Update rectangles queued as uploads (the glyph cache writes through Update)
+		std::atomic<std::uint32_t> unmaps;              // Unmap level uploads
+		std::atomic<std::uint64_t> lastUploadSequence;  // the stream the last upload belongs to, 0 for none
 	};
 	static_assert(offsetof(Texture, desc) == 0x38 && offsetof(Texture, renderer) == 0x68 && offsetof(Texture, view) == 0x78);
 
@@ -119,9 +128,60 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 	void OpenStream(std::uint64_t a_sequence);
 	/** @brief The recorder finished stream a_sequence. UI producer. */
 	void CloseStream(std::uint64_t a_sequence);
-	/** @brief Applies every queued upload of streams up to a_sequence, in call order. Render owner. */
-	void ApplyUploads(std::uint64_t a_sequence);
+	/** @brief Applies every queued upload of streams up to a_sequence, in call order, and returns how many. Render owner. */
+	std::size_t ApplyUploads(std::uint64_t a_sequence);
 	/** @} */
+
+	/** @brief How a CS texture's data was last made (Texture::made). */
+	enum class TextureMade : std::uint8_t
+	{
+		None,
+		Image,     // InitTexture from a GImage
+		Dynamic,   // InitDynamicTexture (the glyph cache, filter and render targets)
+		External,  // InitTexture from an engine texture
+	};
+
+	/** @brief Why a CS texture's last Init made no data (Texture::failed). */
+	enum class TextureFailure : std::uint8_t
+	{
+		None,
+		NoDevice,       // before SetDependentVideoMode, or without a renderer
+		NoImage,        // InitTexture with no image or no image data
+		Format,         // a GImage or dynamic format the D3D1x renderer does not take either
+		Levels,         // an image level past its data
+		CreateTexture,  // the device's CreateTexture2D failed
+		CreateView,     // the device's CreateShaderResourceView failed
+	};
+
+	/** @brief A failure in words, for the census. */
+	const char* FailureName(std::uint8_t a_failure);
+
+	/** @brief What the census keeps of one CS texture. */
+	struct TextureState
+	{
+		std::uint64_t serial = 0;
+		std::uint8_t made = 0, failed = 0;
+		std::uint32_t updates = 0, unmaps = 0;
+		std::uint64_t lastUploadSequence = 0;
+	};
+
+	/** @brief Diagnostic: a_texture's state when it is a live CS texture now, else false. Any thread. */
+	bool ReadTextureState(const void* a_texture, TextureState& a_out);
+
+	/**
+	 * @brief Diagnostic: every live CS texture as a CSV table (ui/resources.csv): its creation, data, size, references, uploads
+	 * and what native mode knows of its D3D11 texture. Any thread; takes the registry's and the upload queue's locks.
+	 */
+	std::string CensusCsv();
+
+	/** @brief Diagnostic: the uploads queued for a_texture's D3D11 texture and not applied yet. Any thread. */
+	std::size_t PendingUploads(ID3D11Texture2D* a_texture);
+
+	/** @brief Diagnostic: the highest stream sequence ApplyUploads has run for. Any thread. */
+	std::uint64_t AppliedSequence();
+
+	/** @brief Diagnostic: the stream an upload made now would belong to. Any thread. */
+	std::uint64_t UploadSequence();
 
 	/** @brief Counts since the last call, for the census line. */
 	std::string TakeStatsLine();
