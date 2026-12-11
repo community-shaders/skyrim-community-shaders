@@ -15,6 +15,7 @@
 #include "RenderGraph/Frame/BoundaryCheck.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/ImageRegistry.h"
+#include "RenderGraph/Relocation/Holders.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/TextureShape.h"
 #include "Utils/D3D.h"
@@ -439,6 +440,10 @@ namespace GraphResources
 					CreateGraphTexture(a_shape, a_name, a_recipe.framePlaced, std::nullopt, a_recipe.uploaderWrites, true));
 				if (!texture)
 					throw std::runtime_error("its ORG texture could not be made");
+				// A defrag move would leave graph recordings the frame keeps naming the old image's state: on native Vulkan the
+				// first frame after a move begins rendering to a moved target that is not in the layout its recording expects.
+				// Engine targets stay where they are; the engine's own textures, which only shaders read, move.
+				RenderGraph::Relocation::Pin(*texture);
 				exported->image = texture->GetAPIResource();
 				exported->d3d11 = RenderGraph::Engine::Native::WrapGraphTexture(texture, exported->wrap, wrapped, a_name.c_str(), flags);
 				if (!exported->d3d11)
