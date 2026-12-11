@@ -3,6 +3,8 @@
 #include "Buffer.h"
 #include "Utils/VersionedRelocation.h"
 
+#include <numbers>
+
 struct GrassCollision : Feature
 {
 public:
@@ -40,6 +42,16 @@ public:
 		// Grass wind: lean along the shared Wind service direction, and sway harder with storminess (0 = off).
 		bool WindFollowShared = true;
 		float WindStormBoost = 1.0f;
+		// Gusts: 0 = off.
+		float WindGustStrength = 1.0f;
+		// Flutter: fast shaking of the grass during gusts. Strength 0 = off; speed in shakes per second.
+		float WindFlutterStrength = 0.5f;
+		float WindFlutterSpeed = 3.0f;
+		// Share of the rolling ripple left in a full storm (1 = unchanged); storms are then mostly gusts and flutter.
+		float WindStormRipple = 0.30f;
+		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
+		bool WindGustFront = true;
+		float WindFrontSpeed = 1200.0f;  // world units per second, at least kMinFrontSpeed
 	};
 
 	struct alignas(16) BoundingBoxPacked
@@ -110,6 +122,60 @@ public:
 	[[nodiscard]] float2 GetWindDirection(float2 a_engineDirection) const;
 	/** @brief Grass wind strength multiplier: 1 in calm weather, up to 1 + Storm Sway Boost in a full storm. */
 	[[nodiscard]] float GetWindSwayScale() const;
+
+	/** @brief Updates the grass wind constants for this cull; Grass Optimizations calls it for every cull. */
+	void UpdateWindConstants(const RE::NiPoint3& eyePosition);
+	/** @brief Binds the grass wind constants at b2 for the Grass Optimizations culling shader. */
+	void BindWindConstants(ID3D11DeviceContext* context) const;
+
+	// Gust envelope samples for the gust front: this many, spanning +/- this many seconds around now. Matches GustTable in GrassWind.hlsli.
+	static constexpr uint32_t kGustTableSize = 64;
+	static constexpr float kGustTableHalfWindow = 8.0f;
+	// The shader hard-codes these two numbers in its table lookup (GrassWind.hlsli); change both together.
+	static_assert(kGustTableSize == 64 && kGustTableHalfWindow == 8.0f, "GustTable in GrassWind.hlsli must match");
+	// The table covers +/- kGustTableHalfWindow seconds, so grass further downwind than speed x that window would all read the table's end.
+	// 800 units per second covers 6400 units each way; the default grass range is about 8000.
+	static constexpr float kMinFrontSpeed = 800.0f;
+	/** @brief Time offset in seconds of gust table sample i, from -kGustTableHalfWindow to +kGustTableHalfWindow. */
+	static constexpr float GustTableOffset(uint32_t i)
+	{
+		return -kGustTableHalfWindow + (2.0f * kGustTableHalfWindow) * static_cast<float>(i) / static_cast<float>(kGustTableSize - 1);
+	}
+
+	// Matches GrassWindParams in GrassWind.hlsli.
+	struct alignas(16) GrassWindCB
+	{
+		// Gust strength setting, 0-2: scales the gust envelope the shader looks up per instance.
+		float gust;
+		// Flutter gain (strength and rain; the storm gust peak is divided out): the shake is this times the gust at the instance. Phase now and last frame in radians.
+		float flutter;
+		float flutterPhase;
+		float flutterPrevPhase;
+
+		// Gust front: wind direction (unit) and seconds of delay per world unit along it. 0 = the gust reaches everything at once.
+		float frontDir[2];
+		float frontSecondsPerUnit;
+		// Scale of the rolling ripple, 0-1 (lowered in storms).
+		float rippleScale;
+
+		// The gust envelope at now + (-kGustTableHalfWindow .. +kGustTableHalfWindow) seconds, kGustTableSize samples.
+		float gustTable[kGustTableSize];
+
+		float pad0[2];
+		// Last frame's time in seconds: the shader reads last frame's gust this far back in the table (0 = same as now).
+		float gustPrevSeconds;
+		float pad1;
+	};
+	STATIC_ASSERT_ALIGNAS_16(GrassWindCB);
+	static_assert(sizeof(GrassWindCB) == 304 && offsetof(GrassWindCB, gustTable) == 32 && offsetof(GrassWindCB, gustPrevSeconds) == 296);
+
+	std::unique_ptr<ConstantBuffer> windCB;
+
+	// Seconds the gust table was shifted by the camera's distance along the front (UpdateWindConstants); the settings readout uses the same shift.
+	float frontCameraDelay = 0.0f;
+	// The camera's travel along the front, in seconds of delay, and where it was last measured.
+	double frontTravelDelay = 0.0;
+	RE::NiPoint3 frontEyePosition{};
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
