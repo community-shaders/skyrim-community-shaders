@@ -4441,3 +4441,18 @@ pushes until the user is back.
      24.2 ms). Census by Riverwood: guest 10 blocks freed, Vulkan 9, D3D12 14. GPU-AV reached the world with no errors, then
      stalled in a lock cycle between the layer and BasicRHI's `timelinesMutex` (open defect); reader queues come from
      reading the code, so a future queue outside `CommitContext::queues` would get no fence-after.
+
+540. **The flight's CPU stalls were game-thread stalls, and the largest two are fixed** (lead cpuperf, `cpu-stalls.md`).
+     The simulation lane's pass start runs the idle callbacks (`MainTick::RunIdle`), where nothing runs beside the main
+     thread. Before, a lane that steps every pass always had a tail beside the tick, so the idle join waited for it every
+     100 ms: it caused 94 of the 142 flight updates over 25 ms. DCLF relinks a walked structure's index links by difference
+     (`RelinkStructure`, same index contents), and `LeaveWorld` takes one lock per geometry. Cell detach fell 26% and the
+     worst detach from 82 to 62 ms. Deferred-range pipeline keys are recorded in the manifest and precompiled, so water no
+     longer builds on demand. BasicRHI (991c2aa) pins a timeline and makes its poll and signal semaphore calls outside
+     `timelinesMutex`; the GPU-AV lock cycle is gone. `FoldAnimatedParts` keeps each root once with an update count.
+     Same 270.7 s segment: updates over 25 ms 142 -> 27 and none over 100 ms, update p99 24.6 -> 18.2 ms, max 110.6 ->
+     71.8 ms, on-demand pipeline builds 13 -> 0. The render thread had no hitches of its own (p99 11-12 ms). Relocation
+     pickup averaged 1.3 ms per commit, max 7.5 ms. What is left of the detach cost needs the left-root redesign
+     (`cpu-stalls.md` 5.1). The GPU-AV rerun reached about 9000 world frames, then hit an NVIDIA driver access violation
+     in `vkCreateGraphicsPipelines` under the layer (open defect). Not confirmed: the relink's index equivalence by an
+     index dump.
