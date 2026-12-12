@@ -73,8 +73,8 @@ namespace DCLF::Engine::LiveReads
 	};
 
 	/**
-	* @brief A miss at a_site for a_key (an address, never followed): counted, the first few logged. Under CS_DCLF_MIRROR_STRICT=1 (cs-test
-	* sets it) the game stops here, so a coverage gap fails the run. Any thread.
+	* @brief A miss at a_site for a_key (an address, never followed): counted, the first few logged. Under CS_DCLF_MIRROR_STRICT=1
+	* the game stops here, so a coverage gap fails the run. Any thread.
 	*/
 	void NoteMiss(Miss a_site, const void* a_key);
 

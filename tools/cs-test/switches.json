@@ -591,7 +591,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "dclf",
-			"description": "1: a value the scene mirror should hold but does not (a write hook coverage gap) stops the game instead of being counted (cs-test sets it)"
+			"description": "1: a value the scene mirror should hold but does not (a write hook coverage gap) stops the game instead of being counted. No cs-test config sets it: give --set dclf.mirror_strict=true"
 		},
 		{
 			"name": "CS_DCLF_PARITY",
