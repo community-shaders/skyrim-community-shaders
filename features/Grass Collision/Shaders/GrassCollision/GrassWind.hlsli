@@ -23,11 +23,29 @@ cbuffer GrassWindParams : register(b2)
 	// Gust envelope at now - 8 s .. now + 8 s, 64 samples (kGustTableSize / kGustTableHalfWindow in GrassCollision.h).
 	float4 GustTable[16];
 
-	float2 GrassWindPad0;
+	// Storm waves: weight 0-1 and irregularity 0-1 (the storm wave time is per bucket).
+	float StormWave;
+	float StormVariation;
 	// Last frame's time in seconds: last frame's gust is the table read this far back.
 	float GustPrevSeconds;
 	float GrassWindPad1;
 };
+
+// The vanilla wave with a random length and height: slow sines with unrelated frequencies warp the phase and vary the height along the
+// travel direction. Every sine here repeats every 200 pi of the timer, which the CPU wrap relies on (kStormTimerWrap).
+float StormWindScalar(float2 localXY, float timer, float variation)
+{
+	float u = (localXY.x + localXY.y) * -0.0078125 + timer;
+	// The warp stretches and squeezes the wave locally (wavelength about 0.6x to 2.4x). Its slope stays under 0.6, so the phase
+	// always rises and the wave never folds back on itself.
+	u += variation * 1.1 * (sin(0.23 * u + 1.3) + 0.5 * sin(0.61 * u + 4.1));
+	const float phase = 0.4 * u;
+	float sine, cosine;
+	sincos(phase, sine, cosine);
+	const float v = (sin(Math::PI * sine) + sin(Math::TAU * sine)) * 0.3 + 0.2 * cos(Math::PI * cosine);
+	const float amp = 1.0 + variation * (0.4 * sin(0.37 * u + 0.7) + 0.3 * sin(0.83 * u + 2.9));
+	return v * amp;
+}
 
 // Gust envelope at table time t seconds (0 = now - 8 s, 16 = now + 8 s), interpolated and clamped to the table's ends.
 float SampleGustTable(float t)
@@ -41,8 +59,15 @@ float SampleGustTable(float t)
 // Takes the vanilla wave (x = now, y = last frame) and returns it with the grass wind applied. localXY is the instance position the wave
 // is based on; worldXY is its world position;
 // viewXY is its position relative to the camera.
-float2 ApplyGrassWind(float2 wind, float2 localXY, float2 worldXY, float2 viewXY)
+float2 ApplyGrassWind(float2 wind, float2 localXY, float2 worldXY, float2 viewXY, float2 stormTimers)
 {
+	[branch] if (StormWave > 0.001)
+	{
+		// In storms the waves are faster and irregular, blended in with storminess.
+		const float2 stormWind = float2(StormWindScalar(localXY, stormTimers.x, StormVariation), StormWindScalar(localXY, stormTimers.y, StormVariation));
+		wind = lerp(wind, stormWind, StormWave);
+	}
+
 	[branch] if (Gust > 0.001)
 	{
 		// Gust at this instance: the gust table shifted by how far downwind of the camera it is, so a gust sweeps across the land.
