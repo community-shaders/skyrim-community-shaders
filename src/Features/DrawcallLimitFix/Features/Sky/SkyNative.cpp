@@ -1,4 +1,4 @@
-// The sky batch's draws: from the engine's registered passes, or, for the main view in native and for native faces, from the sky root.
+// The sky batch's draws: from the sky root for the main view and the faces DCLF renders, from the registered passes for an engine face.
 // Render thread.
 // The engine functions this follows (AE 1.6.1170): BSSkyShaderProperty::GetRenderPasses 0x1414e6fd0, RenderBatches 0x1414b4fe0 and
 // its group step 0x1414f39c0, BSSkyShader::SetupTechnique 0x1414e5d00 and SetupGeometry 0x1414e6030, the transform 0x1414aaf10.
@@ -921,13 +921,6 @@ namespace DCLF::Features::Sky::Native
 		}
 	}
 
-	bool BuildBatch(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
-		std::string& a_why)
-	{
-		DCLF_ZONE("CS.DCLF.Sky.Native.Build");
-		return BuildRange(a_accumulator, a_inputs, kFirstPass, kLastPass, a_draws, a_owners, a_why);
-	}
-
 	bool HasRegisteredGlare(RE::BSShaderAccumulator* a_accumulator)
 	{
 		auto* batch = BatchOf(a_accumulator);
@@ -947,31 +940,57 @@ namespace DCLF::Features::Sky::Native
 		return BuildRange(a_accumulator, a_inputs, kGlarePass, kGlarePass, a_draws, a_owners, a_why);
 	}
 
-	bool BuildClouds(RE::BSShaderAccumulator* a_accumulator, RE::BSBatchRenderer::GeometryGroup* a_group, const BatchInputs& a_inputs, std::int32_t& a_lastLayer,
-		std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why)
+	namespace
 	{
-		DCLF_ZONE("CS.DCLF.Sky.Native.BuildClouds");
-		a_draws.clear();
-		a_draws.reserve(8);
-		a_owners.reserve(a_owners.size() + 64);
+		/** @brief The accumulator's cloud layers: geometry group 13 while it is a pass list, else null. */
+		RE::BSBatchRenderer::GeometryGroup* CloudsOf(RE::BSShaderAccumulator* a_accumulator)
+		{
+			auto* batch = a_accumulator->GetRuntimeData()->batchRenderer;
+			auto* group = batch ? batch->geometryGroups[kCloudGeometryGroup] : nullptr;
+			return group && (group->flags & 1) ? group : nullptr;
+		}
+
+		/**
+		 * @brief The shadow state at the cloud group, from the state at its sky batch: FinishAccumulating sets write mode 11 between
+		 * them, and a batch that drew anything ended with its last technique restored and alpha to coverage off.
+		 */
+		Modes CloudModes(Modes a_atBatch, bool a_batchDrew)
+		{
+			if (a_batchDrew) {
+				a_atBatch.Restore();
+				a_atBatch.alphaToCoverage = 0;
+			}
+			a_atBatch.write = 11;
+			return a_atBatch;
+		}
+	}
+
+	bool BuildRegisteredFace(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
+		std::string& a_why)
+	{
+		DCLF_ZONE("CS.DCLF.Sky.Native.BuildRegisteredFace");
+		const Modes atBatch = Modes::Current();
+		if (!BuildRange(a_accumulator, a_inputs, kFirstPass, kLastPass, a_draws, a_owners, a_why))
+			return false;
+		const auto* group = CloudsOf(a_accumulator);
+		if (!group)
+			return true;
 		Frame frame;
 		if (!frame.Read(a_accumulator, a_inputs, nullptr, a_why))
 			return false;
 		// RenderPersistentPassList (AE 0x1414f19d0): each sky pass in list order, its cull from the property's two-sided flag and its
-		// alpha test from the geometry's alpha property. The sky-object effects at the head stay the engine's (CloudGroupOf).
-		Modes modes = Modes::Current();
+		// alpha test from the geometry's alpha property. The sky-object effects at the head are not the sky family's.
+		Modes modes = CloudModes(atBatch, !a_draws.empty());
 		std::uint32_t current = UINT32_MAX;
-		std::int32_t lastLayer = a_lastLayer;
-		for (auto* pass = a_group->passList.head; pass; pass = pass->passGroupNext) {
+		std::int32_t lastLayer = -1;
+		for (auto* pass = group->passList.head; pass; pass = pass->passGroupNext) {
 			if (!pass->geometry || !pass->shader || pass->shader->shaderType.get() != RE::BSShader::Type::Sky)
 				continue;
 			CS_ENGINE_READ_MARK(Scene, RecordTime);
 			const auto object = TakePass(pass->geometry, pass->shaderProperty, pass->shader);
 			if (!(a_inputs.renderFlags & 0x108))
 				modes.cull = object.twoSided ? 0u : 1u;
-			// A pass with no property fails in BuildPass; its alpha test is the geometry's all the same.
-			const auto* alpha = Field<const std::byte*>(pass->geometry, 0x120);
-			modes.alphaTest = alpha && ((Field<std::uint16_t>(alpha, 0x30) >> 9) & 1u);
+			modes.alphaTest = object.alphaTest;
 			const std::uint32_t technique = TechniqueOf(pass->passEnum);
 			if (technique != current) {
 				if (current != UINT32_MAX)
@@ -982,7 +1001,6 @@ namespace DCLF::Features::Sky::Native
 			if (!Take(BuildPass(frame, object, technique, modes, &lastLayer, a_draws.emplace_back(), a_owners, a_why), a_draws, a_inputs.view, technique, a_why))
 				return false;
 		}
-		a_lastLayer = lastLayer;
 		return true;
 	}
 
@@ -1534,8 +1552,8 @@ namespace DCLF::Features::Sky::Native
 	namespace
 	{
 		/**
-		 * @brief The draws of the sky root's passes in draw order: the batch as BuildBatch walks the engine's registrations, then the
-		 * cloud layers as BuildClouds walks geometry group 13, the clouds starting from a_cloudModes.
+		 * @brief The draws of the sky root's passes in draw order: the batch as RenderBatches walks the engine's registrations, then the
+		 * cloud layers as RenderPersistentPassList walks geometry group 13, the clouds starting from a_cloudModes.
 		 */
 		bool DrawRootPasses(const Frame& a_frame, const std::vector<FacePass>& a_batch, const std::vector<FacePass>& a_clouds, View a_view,
 			std::uint32_t a_renderFlags, Modes a_modes, Modes a_cloudModes, bool a_captured, const Viewer& a_camera, std::vector<Draw>& a_draws, Family::Owners& a_owners,
@@ -1584,20 +1602,6 @@ namespace DCLF::Features::Sky::Native
 					return false;
 			}
 			return true;
-		}
-
-		/**
-		 * @brief The shadow state at the main pass's cloud group, from the state at its sky batch: FinishAccumulating sets write mode 11
-		 * between them, and a batch that drew anything ended with its last technique restored and alpha to coverage off.
-		 */
-		Modes MainCloudModes(Modes a_atBatch, bool a_batchDrew)
-		{
-			if (a_batchDrew) {
-				a_atBatch.Restore();
-				a_atBatch.alphaToCoverage = 0;
-			}
-			a_atBatch.write = 11;
-			return a_atBatch;
 		}
 
 		/** @brief The render frame's main camera (late look's turn of the snapshot's) as a world transform and frustum. False when it has none. */
@@ -1650,13 +1654,15 @@ namespace DCLF::Features::Sky::Native
 		static std::vector<FacePass> batch, clouds;
 		if (!RootPasses(frustum, world, false, batch, clouds, a_why))
 			return false;
-		// Native only: the ticket's globals and passes.
+		// Native reads the ticket's globals and passes; guest reads them now, after the engine's cull turned its billboards.
+		const bool captured = ::RenderGraph::Engine::Native::Active();
 		Frame frame;
-		if (!frame.Read(a_accumulator, a_inputs, TicketGlobals(), a_why))
+		if (!frame.Read(a_accumulator, a_inputs, captured ? TicketGlobals() : nullptr, a_why))
 			return false;
-		frame.eye = eye;
+		if (captured)
+			frame.eye = eye;
 		const Modes atBatch = Modes::Current();
-		return DrawRootPasses(frame, batch, clouds, View::Main, a_inputs.renderFlags, atBatch, MainCloudModes(atBatch, !batch.empty()), true, Viewer::Of(world.rotate, eye),
+		return DrawRootPasses(frame, batch, clouds, View::Main, a_inputs.renderFlags, atBatch, CloudModes(atBatch, !batch.empty()), captured, Viewer::Of(world.rotate, eye),
 			a_draws, a_owners, a_why);
 	}
 
@@ -1731,12 +1737,15 @@ namespace DCLF::Features::Sky::Native
 		return BuildPass(frame, object, TechniqueOf(kGlarePass), modes, nullptr, a_draw, a_owners, a_why);
 	}
 
-	void DetachClouds(RE::BSBatchRenderer::GeometryGroup* a_group)
+	void DetachClouds(RE::BSShaderAccumulator* a_accumulator)
 	{
+		auto* group = CloudsOf(a_accumulator);
+		if (!group)
+			return;
 		// Only the sky-object effects stay linked, for the engine to draw; the engine's call then empties the list.
 		RE::BSRenderPass* head = nullptr;
 		RE::BSRenderPass* tail = nullptr;
-		for (auto* pass = a_group->passList.head; pass;) {
+		for (auto* pass = group->passList.head; pass;) {
 			auto* next = pass->passGroupNext;
 			if (!pass->shader || pass->shader->shaderType.get() != RE::BSShader::Type::Sky) {
 				pass->passGroupNext = nullptr;
@@ -1748,8 +1757,8 @@ namespace DCLF::Features::Sky::Native
 			}
 			pass = next;
 		}
-		a_group->passList.head = head;
-		a_group->passList.tail = tail;
+		group->passList.head = head;
+		group->passList.tail = tail;
 	}
 
 	namespace

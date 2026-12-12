@@ -133,14 +133,10 @@ families").
   the anchor's run will draw it; otherwise the engine draws the batch, vouched for (`Flush::EngineDraws`), logged once. After the
   batch (or at a refusal) `Family::RunWithheld` runs the anchor; any status but `Ran` is an error, logged once, and nothing is
   retried. The client's `executed` callback counts the runs that drew.
-- **The cloud group** (a thunk on the +0x284 / +0x274 call), always with `CS_ORG_SKY=1` ("Cloud layers" below). When group 13 is a pass list of BSSkyShader
-  TriShapes only, the capture spans it: the batch's capture stays open, the cloud passes are latched the same way, and the run is
-  handed to the anchor after the group. FinishAccumulating calls the group exactly when the capture spans it (non-null, flag 1). If
-  the call does not come (another hook at its site), the capture is finished at the next sky batch and no batch spans the group again
-  for the session (`the cloud group was not drawn after a sky batch that spanned it`). A group with another shader's pass (a
-  sky-object effect, hint `0x12`), another geometry type, or no pass list is drawn by the engine after the anchor's run, in the
-  engine's order (logged once). A cloud draw the family cannot take is an inherent refusal for that batch (there is no backoff: the programs are prebuilt and the
-  textures streamed, which were the backoff's reasons).
+- **The cloud layers** are part of the sky batch's run. At the batch's call the main view's sky and cloud layers come from the sky root
+  (`Native::BuildMain`, as native's faces), a face the engine renders takes both from its registered passes
+  (`Native::BuildRegisteredFace`). The cloud passes are then unlinked from group 13's pass list, so the engine's call right after the
+  batch finds only the sky-object effects (hint `0x12`), which are not the sky family's.
 - **The choke point** (the family's taker at the shared `DrawTriShape` detour). While a batch is latched, a draw is recorded instead
   of drawn: the shadow state SetDirtyStates would apply (`EngineDrawState::Latch`), the alpha test reference, CS's extra descriptor,
   the PerGeometry constants SetupGeometry wrote (ConstantMirror), the technique's textures and samplers, the static vertex and index
@@ -297,7 +293,6 @@ render thread at its first draw`). Constants come from the engine constants capt
 - Per draw: not BSSkyShader, a state with no description or no ORG form (dual source), geometry
   that is not a static triangle-list TriShape within its buffers, a texture that cannot be imported, sampler modes with no graph
   sampler, a face's cloud layers out of order, more than 128 draws in a face run holding cloud layers (other batches continue in a new run), an inactive engine constants capture.
-- A cloud group with another shader's pass (a sky-object effect) or another geometry type.
 
 ### What can trigger a graph rebuild (primary path)
 

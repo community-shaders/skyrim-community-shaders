@@ -74,29 +74,23 @@ namespace DCLF::Features::Sky::Native
 	};
 
 	/**
-	 * @brief Render thread, at the sky batch's call, before it. Computes the draws of every pass the accumulator registered for the
-	 * sky techniques, in the engine's order. A draw whose program still builds or whose texture still streams in is left out. False, with a_why, when a pass cannot be
-	 * computed (the engine then draws the batch).
+	 * @brief Render thread, at the sky batch of a reflection face the engine renders, before its call. Computes the draws of every pass
+	 * the accumulator registered for the sky techniques, then of its cloud layers (geometry group 13's sky passes) with Cloud Shadows'
+	 * parts, in the engine's order. A draw whose program still builds or whose texture still streams in is left out. False, with a_why,
+	 * when a pass cannot be computed.
 	 */
-	bool BuildBatch(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
+	bool BuildRegisteredFace(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
 		std::string& a_why);
 
 	/** @brief At install: the game half takes the sky root's objects into the frame ticket (TicketPart::SkyRoot), for BuildMain and BuildFace. */
 	void RegisterRootCapture();
 
 	/**
-	 * @brief Render thread, at the main pass's sky batch, in native. The sky batch's and cloud layers' draws from the sky root culled
-	 * with the adopted snapshot's main camera, in the engine's draw order, without the engine's registrations. Sky-object effects are
-	 * not the family's and are left out. False, with a_why, when a pass cannot be computed.
+	 * @brief Render thread, at the main pass's sky batch. The sky batch's and cloud layers' draws from the sky root, in the engine's
+	 * draw order, without the engine's registrations. Native draws the values the game half took, guest reads each object now.
+	 * Sky-object effects are not the family's and are left out. False, with a_why, when a pass cannot be computed.
 	 */
 	bool BuildMain(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why);
-
-	/**
-	 * @brief Render thread, at the cloud group's call, before it. The draws of its cloud layers (geometry group 13's sky passes), in
-	 * list order, with Cloud Shadows' parts. a_lastLayer is the face's last cloud layer so far, and is advanced.
-	 */
-	bool BuildClouds(RE::BSShaderAccumulator* a_accumulator, RE::BSBatchRenderer::GeometryGroup* a_group, const BatchInputs& a_inputs, std::int32_t& a_lastLayer,
-		std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why);
 
 	/**
 	 * @brief Render thread, in place of the engine's sun query draw (AE 106604), with the query's camera set. The sun's occlusion
@@ -133,8 +127,8 @@ namespace DCLF::Features::Sky::Native
 	 */
 	PassResult BuildGlare(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, Draw& a_draw, Family::Owners& a_owners, std::string& a_why);
 
-	/** @brief Leaves only the group's sky-object effects linked, so the engine's call draws them and nothing of the clouds. */
-	void DetachClouds(RE::BSBatchRenderer::GeometryGroup* a_group);
+	/** @brief Leaves only the sky-object effects linked in the accumulator's cloud group, so the engine's call draws nothing of the clouds. */
+	void DetachClouds(RE::BSShaderAccumulator* a_accumulator);
 
 	/** @brief The sky sub-groups taken out of the batch renderer, so the engine's call finds nothing to draw. */
 	struct Detached

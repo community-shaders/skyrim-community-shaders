@@ -4,9 +4,9 @@
 
 // Sky, in graph mode: the render graph draws the engine's BSSkyShader passes in the main pass and the water reflection faces.
 // Details are in docs/development/engine/sky.md.
-// At the engine's sky batch the draws are computed from the passes the engine registered (SkyNative.cpp), and the engine's call
-// finds nothing of the sky to draw (SkyHooks.cpp). An ORG pass at the Sky or SkyReflections anchor then draws the batch in engine
-// order (SkyDraws.cpp). The cloud layers come right after in geometry group 13 and join the batch's run.
+// At the engine's sky batch the draws of the sky and its cloud layers are computed, the main view's from the sky root
+// (SkyNative.cpp), and the engine's calls find nothing of the sky to draw (SkyHooks.cpp). An ORG pass at the Sky or SkyReflections
+// anchor then draws the batch in engine order (SkyDraws.cpp).
 // Cloud Shadows keeps per-layer occlusion in its layer cubemaps, and layer L holds the occlusion of layers up to L. Graph cloud
 // draws write the same layers.
 // In graph mode the sun's occlusion query draw is the graph's too (docs/development/engine/occlusion-queries.md).
@@ -32,8 +32,6 @@ namespace DCLF::Features::Sky
 	{
 		// FinishAccumulating's RenderBatches of the sky techniques (SE 99938, AE 106583).
 		inline constexpr Engine::Offset kSkyBatch{ { 106583, 0x237 }, { 99938, 0x247 } };
-		// FinishAccumulating's RenderPersistentPassList of geometry group 13, right after the sky batch. SE 0x1412caf54, AE 0x1414b3004.
-		inline constexpr Engine::Offset kCloudGroup{ { 106583, 0x274 }, { 99938, 0x284 } };
 		// Sun::SubmitOcclusionQuery's draw (SE 25799 +0xAD, AE 26353 +0xAF). Read back for the sun glare by Sun::UpdateOcclusionQueries.
 		// SE 99958 at 0x1412ccad0, AE 106604 at 0x1414b4c00.
 		inline constexpr Engine::Offset kSunOcclusionQuery{ { 106604 }, { 99958 } };
@@ -126,7 +124,6 @@ namespace DCLF::Features::Sky
 		std::array<std::int32_t, 3> colours{ -1, -1, -1 };  // RE::RENDER_TARGET, the main pass's
 		std::int32_t depth = -1;                            // RE::RENDER_TARGETS_DEPTHSTENCIL of the depth target
 		bool cloudShadows = false;                          // Cloud Shadows' published occlusion is read (t25)
-		bool clouds = false;                                // the cloud layers (geometry group 13) are the graph's when the group allows
 		bool operator==(const Shape&) const = default;
 	};
 
