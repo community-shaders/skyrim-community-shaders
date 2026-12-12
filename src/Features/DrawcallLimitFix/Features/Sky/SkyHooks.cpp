@@ -1,4 +1,4 @@
-// Engine-side hooks for the sky family (dclf-native-sky.md). At the engine's sky batch and cloud layer calls the draws are computed
+// Engine-side hooks for the sky family (docs/development/engine/sky.md). At the engine's sky batch and cloud layer calls the draws are computed
 // from the passes the engine registered (SkyNative.cpp), and the engine's calls find nothing of the sky to draw. In native the main
 // view's sky and cloud layers come from the sky root at the sky batch, not from the registrations. The sun's occlusion
 // query draw is computed in place of the engine's call. A water reflection face drawn without the engine's face render gets its

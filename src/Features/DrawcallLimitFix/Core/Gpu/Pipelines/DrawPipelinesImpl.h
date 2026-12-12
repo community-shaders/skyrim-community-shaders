@@ -58,7 +58,7 @@
 
 namespace DCLF
 {
-	// Inline so the names stay unqualified, as in the old single unit's anonymous namespace, without sharing DCLF's linkage names.
+	// Inline so the names stay unqualified without sharing DCLF's linkage names.
 	inline namespace DrawPipelinesDetail
 	{
 		/**

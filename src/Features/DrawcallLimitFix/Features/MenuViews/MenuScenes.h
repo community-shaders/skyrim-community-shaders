@@ -423,7 +423,7 @@ namespace DCLF::Features::MenuViews::Scenes
 			std::uint32_t stencil = 2, stencilRef = 0xff;  // the colour pass writes stencil bit 0 everywhere it draws
 			float alphaRef = 0.0f;
 		};
-		/** @brief A menu draw's viewport: the target's, with the depth range 0..1 (decision 148) less its depth bias mode's offset. */
+		/** @brief A menu draw's viewport: the target's, with the depth range 0..1 less its depth bias mode's offset. */
 		Family::Viewport MenuViewport(std::int32_t a_target, const DrawState& a_state);
 
 		/** @brief A local map water draw: the latch rows, descriptors, states and the normal map LOD reads. */
@@ -484,7 +484,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		/** @brief Whether a draw's refusal only leaves it out of this render: a program still building, no buffers yet, a streaming texture. */
 		bool LeftOut(const char* a_why);
 		/**
-		 * @brief A draw's refusal (decision 149): one that only leaves it out of this render (LeftOut) is logged when a_leftOut counts its
+		 * @brief A draw's refusal: one that only leaves it out of this render (LeftOut) is logged when a_leftOut counts its
 		 * first, any other is fatal. a_scene names the scene for the log, a_batch the draw's batch.
 		 */
 		void Refuse(const char* a_scene, std::string_view a_batch, const RE::BSGeometry& a_geometry, const char* a_why, const std::string& a_detail,
@@ -506,7 +506,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		/**
 		 * @brief LocalMapRenderer::Render (AE 16335) in native mode: the land and objects, their water and the fog of war computed from the
 		 * scene (CollectLocalMap, LocalMapVisible) into kLOCAL_MAP_SWAP, then ISLocalMap staged into kLOCAL_MAP. No engine render function
-		 * runs. Fatal when a draw CS cannot compute is met (decision 149).
+		 * runs. Fatal when a draw CS cannot compute is met.
 		 */
 		void RenderLocalMap(const void* a_renderer);
 		/** @brief Render thread, at setup: queues the programs the local map's draws take, so its first render draws them all. */

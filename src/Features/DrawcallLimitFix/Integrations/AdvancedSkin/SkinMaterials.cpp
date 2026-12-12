@@ -141,7 +141,7 @@ namespace DCLF::Integrations::AdvancedSkin
 		}
 
 		/**
-		* @brief The actor family's surface sampler (snapact2.md): a geometry's surface record, made where its actor's record is made.
+		* @brief The actor family's surface sampler: a geometry's surface record, made where its actor's record is made.
 		* The previous record is kept while its keys and owner hold, so the texture keys are built only when something changed.
 		*/
 		std::shared_ptr<const void> SampleSurface(RE::BSGeometry& a_geometry, const std::shared_ptr<const void>& a_previous)
@@ -205,7 +205,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			std::array<ID3D11ShaderResourceView*, 3> views{};
 			SurfaceKey key;
 			std::uint64_t revision = 0;  // Skin::MaterialRevision at the last resolve
-			// The actor family (snapact2.md): the slot's geometry keyed under its actor, so the actor's records hold every actor-owned
+			// The actor family: the slot's geometry keyed under its actor, so the actor's records hold every actor-owned
 			// surface (head parts and settled items are not FrameValues movers). Held while keyed.
 			RE::NiPointer<RE::BSGeometry> keyed;
 			const void* keyedActor = nullptr;
@@ -525,7 +525,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			state.walkedAt = state.captures;
 			state.pending = false;
 			const auto geometry = a_capture.objectGeometry;
-			// The simulation publication (snapact2.md): free keys and resolves an actor's slot from its surface record, observe
+			// The simulation publication: free keys and resolves an actor's slot from its surface record, observe
 			// compares the live surface with the newest record.
 			const auto step = Simulation::Publication::Newest();
 			const auto* records = WriterPublish::ReadActors(step.get());

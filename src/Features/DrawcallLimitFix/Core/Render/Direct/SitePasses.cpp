@@ -76,7 +76,7 @@ namespace DCLF::Direct
 
 			org::EmptyPassFrameData Prepare(const SiteBindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 			{
-				// The set's ref is latched when the frame takes it. Phase 4 records with the declaration's.
+				// The draws read the ref latched when the frame took the set. This checks it against the declaration's.
 				RenderGraph::CheckDeclaredRefs(a_bindings.sequences, a_preparation, "a CPU draw site");
 				return {};
 			}
@@ -221,7 +221,7 @@ namespace DCLF::Direct
 
 		/**
 		 * @brief What the shadow site's draws read, declared in every graph: the shadow constants, view blocks and index pool.
-		 * The declarations give ordering, and Phase 4's in-pass recording needs them.
+		 * The declarations order the site after the passes that write them.
 		 */
 		void DeclareShadowReads(org::PassBuilder& a_builder, const Draws::ShadowResources& a_shadow)
 		{

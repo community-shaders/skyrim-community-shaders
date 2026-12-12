@@ -234,7 +234,7 @@ namespace DCLF::Draws
 		}
 		if (native) {
 			// The frame camera's eyes: rows are stored relative to the camera b12 draws with, and the previous one is the camera this
-			// render side drew last, as the rows' previous transforms are (decision 43).
+			// render side drew last, as the rows' previous transforms are.
 			const auto eyes = Snapshot::FrameCamera::EyesOf(Snapshot::FrameCamera::Main());
 			capture.eye = eyes.eye;
 			capture.previousEye = eyes.previous;

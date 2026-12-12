@@ -396,24 +396,12 @@ bool Streamline::EvaluateFSRFrameGen(ID3D11Resource* a_depth, ID3D11Resource* a_
 
 bool Streamline::EnsureFSRFGPresentState()
 {
-	// The FSR-FG counterpart to EnsureDLSSGPresentTag.
+	// Discards whatever FFX still holds on a frame that prepared nothing, so it does not keep presenting a stale interpolation.
 	//
-	// BeginRenderFrame discards any stale prepared frame, but it is driven from
-	// Main_UpdateJitter, a 3D render-path hook that does not run on the main menu or while the
-	// game is otherwise not rendering a scene. EvaluateFSRFrameGen does not run there either --
-	// there is no hudless colour, depth or motion vector to hand FFX. So on those frames nothing
-	// discards and nothing prepares, and FFX happily keeps interpolating whatever it last held:
-	// measured on the main menu as a black screen presenting at 113 fps against a 10 fps render,
-	// which also reads as severe input lag.
-	//
-	// Discard whatever FFX still holds so it does not keep re-presenting a stale interpolation.
-	//
-	// Two alternatives were measured and are worse: gating sl.fsr_g's `enabled` option off drove
-	// the FFX swapchain to 642 fps against a 10 fps render, and doing nothing at all left it at
-	// 113 fps. This keeps it at a clean 2x.
-	//
-	// Note none of these fix the HDR darkness -- that is independent of interpolation entirely
-	// (it reproduces with interpolation disabled). See cs-fsrfg-hdr-black in memory.
+	// BeginRenderFrame discards a stale prepared frame too, but it runs from Main_UpdateJitter, which does not run on the main menu
+	// or while no scene is rendered. EvaluateFSRFrameGen does not run there either: there is no hudless colour, depth or motion
+	// vector to hand FFX. Left alone, FFX then interpolates its last frame without limit, a black screen at many times the rendered
+	// rate. Turning sl.fsr_g's `enabled` option off does not stop that.
 	if (!initialized || !featureFSRFG ||
 		!g_fsrfgCurrentlyLoaded.load(std::memory_order_acquire))
 		return false;
@@ -476,26 +464,13 @@ bool Streamline::SetDLSSGMode(bool a_enable, uint32_t a_displayWidth, uint32_t a
 	options.mvecDepthHeight = a_displayHeight;
 	options.colorWidth = a_displayWidth;
 	options.colorHeight = a_displayHeight;
-	// Volatile inputs are copied into Streamline-owned resources before present.
+	// Streamline copies the inputs into resources of its own before present.
 	//
-	// eBlockNoClientQueues is the faster-sounding option and was what this used, but Streamline
-	// only permits it if the client waits on DLSSGState::inputsProcessingCompletionFence before
-	// modifying or destroying any resource tagged as a DLSS-G input. CS never reads that fence,
-	// so it can overwrite depth, motion vectors or the hudless colour while DLSS-G is still
-	// consuming them for the previously presented frame. The symptom of that race is an
-	// occasional corrupt generated frame rather than a measurable slowdown.
-	//
-	// The queue parallelism it buys does not show up here in any case, and the two things it
-	// might plausibly have bought were checked separately. It does not raise throughput: with
-	// eBlockNoClientQueues the rendered rate stayed at exactly 30.0 fps against a 60 Hz mode,
-	// identical to the default, because what pins the rendered rate is sl.dlss_g pacing presents
-	// to the display refresh -- not the client queue being blocked. (Forcing a tearing present
-	// mode and forcing eDynamic with a 240 fps target were also both measured and changed
-	// nothing; the latter simply stopped generating.) Nor does it smooth delivery: six paired
-	// runs at the refresh rate, a fresh game instance each, were indistinguishable -- frame-time
-	// deviation 0.012 / 0.014 / 0.012 ms against 0.013 / 0.014 / 0.019 ms, with GPU-busy differences
-	// swamped by which way the camera happened to be facing. The mode was trading a correctness
-	// guarantee for nothing measurable, so take the documented default, whose contract CS meets.
+	// eBlockNoClientQueues would avoid the copy, but Streamline permits it only if the client waits on
+	// DLSSGState::inputsProcessingCompletionFence before it changes or destroys a resource tagged as a DLSS-G input. CS never reads
+	// that fence, so it could overwrite depth, motion vectors or the hudless colour while DLSS-G still reads them for the previous
+	// frame, which shows as an occasional corrupt generated frame. It would gain nothing: sl.dlss_g's pacing to the display refresh
+	// sets the rendered rate, not the blocked client queue.
 	options.queueParallelismMode = sl::DLSSGQueueParallelismMode::eBlockPresentingClientQueue;
 	const sl::Result res = g_sl.slDLSSGSetOptions(g_sl.viewport, options);
 	if (res != sl::Result::eOk) {
@@ -648,10 +623,9 @@ bool Streamline::IsDLSSGDynamicSupported() const
 	return g_sl.dlssgDynamicSupported.load(std::memory_order_acquire);
 }
 
-// Names the precondition that pushed DLSS-G onto the passthrough path. Every early return in
-// TagDLSSGResources used to be silent, which made "frame generation is on but nothing is
-// generated" -- which still costs the latency of the frame-generation present path -- look
-// identical to a dozen unrelated causes. Logs only when the reason changes, so it cannot spam.
+// Names the precondition that put DLSS-G on the passthrough path. Without it, "frame generation is on but nothing is generated",
+// which still costs the frame-generation present path's latency, looks like a dozen unrelated causes. Logs only when the reason
+// changes, so it cannot spam.
 static void cs_NoteDlssgTagSkip(const char* a_reason)
 {
 	static const char* s_last = nullptr;

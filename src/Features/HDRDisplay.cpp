@@ -751,7 +751,7 @@ namespace
 	};
 
 	/**
-	* @brief The HDR setting and the frame's HDR target as frame variables (plan, step 5b). Written every frame, so only a change
+	* @brief The HDR setting and the frame's HDR target as frame variables. Written every frame, so only a change
 	* is an event. The setting is also the swap chain's colour space, so a revision that changes it waits for the swap chain.
 	*/
 	void RaiseHdrVariables(const HDRDisplay& a_hdr, bool a_enableHDR, std::string_view a_writer)
@@ -1888,8 +1888,7 @@ void HDRDisplay::UpdateHDRData() const
 void HDRDisplay::UpdateSwapChainColorSpace() const
 {
 	// The output's HDR state can change under us (the user toggling Windows HDR, or the swap
-	// chain moving to another monitor), and the cached luminance was previously read once at
-	// setup and never again.
+	// chain moving to another monitor), so the cached luminance is read again here.
 	RefreshDisplayLuminance();
 
 	FrameGen::ActivePresenter().SetColorSpace(IsHDREnabledForFrame());

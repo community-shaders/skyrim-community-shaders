@@ -402,7 +402,7 @@ void DrawcallLimitFix::WatchScenePump()
 		pumpLagging = false;
 	if (reason.empty())
 		return;
-	// Graph mode draws the world through DCLF, so it cannot hand drawing back (D-3). Before failing, a hang report: every thread's stack,
+	// Graph mode draws the world through DCLF, so it cannot hand drawing back. Before failing, a hang report: every thread's stack,
 	// the running pass's first, and a minidump, so a stopped pump shows whether a pass is stuck, the lane lost its wake or no worker ran it.
 	logger::error("[DCLF] {}", reason);
 	const auto pump = DCLF::Scene::Coordinator::Get().DescribeScenePump();

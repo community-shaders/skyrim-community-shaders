@@ -4,7 +4,7 @@
 #include "Utils/Setting.h"
 
 /**
-* @brief Camera Latency Fix (decision 278): shortens the time from a mouse or stick move to the picture that shows it.
+* @brief Camera Latency Fix: shortens the time from a mouse or stick move to the picture that shows it.
 *
 * Two parts, each with its own toggle:
 * - Early poll (every mode): the engine polls input late in an update, so the next update reads it and its camera shows it one update
@@ -15,8 +15,6 @@
 *
 * Native mode reads the mouse and gamepad on the input thread (Input/InputThread.h). Its mouse source is a setting: Raw Input (default)
 * or the game's DirectInput mouse read by the thread at 1 kHz.
-*
-* Notes: docs/development/plans/rel-camfix.md; the engine's chain: rel-enginelat.md.
 */
 struct CameraLatencyFix : Feature
 {

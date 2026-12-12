@@ -1,4 +1,4 @@
-// Water's rows beside Core's (plan section 3.2, items 3 and 4):
+// Water's rows beside Core's:
 // - the water row: a table family with one WaterObjectRow per resident water object, named by the object record's
 //   kWaterRecordWord as tree wind's slot is. Written on the scene lane from the property record, so only on events.
 //   Its GPU table is a scene resource read at t42 (Indirect::kObjectRowsRegister), as tree wind's tree rows are: the commits

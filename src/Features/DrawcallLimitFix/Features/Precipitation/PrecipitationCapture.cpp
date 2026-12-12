@@ -277,7 +277,7 @@ namespace DCLF::Features::Precipitation
 				return reason;
 			}
 
-			// Native draws into the adopted revision's kMAIN, which the engine's viewport runs ahead of at a resize (decision 112).
+			// Native draws into the adopted revision's kMAIN, which the engine's viewport runs ahead of at a resize.
 			draw.viewport = Snapshot::FrameCamera::Owned() ? Family::FrameViewport(kTargets[0], static_cast<std::int32_t>(main), engine.depthBias) :
 			                                                 Family::LatchViewport(engine.depthBias);
 

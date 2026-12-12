@@ -147,14 +147,10 @@ ID3D11Resource* Upscaling::CaptureHudlessColor()
 
 	auto& hdr = globals::features::hdrDisplay;
 	if (hdr.loaded && hdr.IsHDREnabledForFrame() && hdr.hdrTexture && hdr.hdrTexture->srv) {
-		// Compose the scene with no UI, then BLIT it into the 10-bit hudless target.
-		//
-		// This used to CopyResource, which requires the source and destination formats to
-		// match exactly and returned nullptr on any mismatch -- and nullptr means no
-		// HUDLessColor reaches FFX at all, so FFX interpolates the UI along with the scene
-		// and it flashes on generated frames. Blitting converts instead of refusing, so the
-		// hudless buffer always lands in the same 10-bit format as the presented backbuffer
-		// that FFX subtracts it from. Both frame-generation methods take this path.
+		// Compose the scene with no UI, then blit it into the 10-bit hudless target. A blit, not CopyResource, because that needs
+		// equal formats, and without HUDLessColor FFX interpolates the UI along with the scene and it flashes on generated frames.
+		// The blit converts, so the hudless buffer always has the 10-bit format of the presented back buffer that FFX subtracts it
+		// from. Both frame-generation methods take this path.
 		if (!hdr.ComposeCleanCapture(hdr.hdrTexture->srv.get(), false))
 			return nullptr;
 		if (!hdr.outputTexture || !hdr.outputTexture->srv)

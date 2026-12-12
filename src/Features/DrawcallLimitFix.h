@@ -65,7 +65,7 @@ struct DrawcallLimitFix : Feature
 	virtual void SetupResources() override;
 	/** @brief After every feature's SetupResources. Sets up the engine draw families. */
 	virtual void PostSetupResources() override;
-	/** @brief Locked in graph mode, which draws the world through DCLF (D-3). A saved change applies at the next launch. */
+	/** @brief Locked in graph mode, which draws the world through DCLF. A saved change applies at the next launch. */
 	virtual BootToggleLock GetBootToggleLock() const override;
 	/** @brief Refuses the change while the toggle is locked. */
 	virtual bool ToggleAtBootSetting() override;

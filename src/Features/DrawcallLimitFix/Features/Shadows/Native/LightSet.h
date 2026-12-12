@@ -1,6 +1,6 @@
 #pragma once
 
-// The shadow light set (render-thread roadmap, phase 7 item 2; notes in docs/development/plans/snap7-lights.md). What the shadow maps,
+// The shadow light set. What the shadow maps,
 // the shadow masks and the lens flares read of the frame's kept shadow lights, as values. Native's caster selection makes it on the
 // game side, right after it keeps the lights: it does the shadow maps' bookkeeping there (each descriptor's target, slice and light
 // transform, which the light's Render did inside the shadow maps), copies what the render side needs, then gives the lights' maps back

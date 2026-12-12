@@ -240,7 +240,7 @@ namespace DCLF::Features::Sky::Native
 			}
 
 			/**
-			 * @brief The shadow state at a face's sky batch, as the engine's face render leaves it in its steady state (perf-reflections.md):
+			 * @brief The shadow state at a face's sky batch, as the engine's face render leaves it in its steady state:
 			 * stencil mode 2 and cull mode 2 from the face render, the alpha test from FinishAccumulating. The face's render flags (8)
 			 * keep the cull mode for every pass.
 			 */

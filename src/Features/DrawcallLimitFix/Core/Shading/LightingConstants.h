@@ -263,7 +263,7 @@ namespace DCLF
 		std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
 
 	/**
-	 * @brief The shading inputs the material controllers write (snapobj.md): a Lighting property's emissive multiplier and its material's
+	 * @brief The shading inputs the material controllers write: a Lighting property's emissive multiplier and its material's
 	 * alpha, or an effect property's material base alpha. The simulation publication's object family publishes them after each controller
 	 * update. The emissive colour is kept for observe mode's log only: the shading rows take it from the scene family's property record
 	 * (ScenePublish::ShadingOf), which follows Sky's colour writes too.

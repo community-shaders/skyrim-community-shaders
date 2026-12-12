@@ -157,7 +157,7 @@ namespace DCLF::Features::Sky
 
 	/**
 	 * @brief A water reflection face's camera, computed from engine data without the engine's face render
-	 * (perf-reflections.md): the cube camera's position, the face's orientation, its frustum and port.
+	 * (its steady state): the cube camera's position, the face's orientation, its frustum and port.
 	 */
 	struct FaceView
 	{

@@ -237,7 +237,7 @@ namespace DCLF::Family
 	/**
 	 * @brief The shadow state's viewport, with the depth bias mode's offset taken off its maximum depth
 	 * (CreateDepthBiasViewportOffsets' table, SE 0x141794530, AE 0x1419db270). Inside a native RenderWorld point, FrameViewport of
-	 * the point's targets instead (decision 112).
+	 * the point's targets instead: the live viewport takes a new window size before the frame's targets do.
 	 */
 	Viewport LatchViewport(std::uint32_t a_depthBias);
 

@@ -1,4 +1,4 @@
-// The native menu scenes' draws (roadmap phase 5, docs/development/plans/snap5-menus.md): what a menu scene's Lighting draws bind,
+// The native menu scenes' draws: what a menu scene's Lighting draws bind,
 // computed by CS from the menu's scene graph, its scene node's lights and camera, through DCLF's ports (EvaluateTechnique,
 // MaterialPort, GeometryPort) and Light Limit Fix's light rows. No engine setup function runs.
 
@@ -2242,7 +2242,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		if (!root)
 			return 0;
 
-		// The update half (decision 16), as UI3DSceneManager::Render (AE 52727) runs it before it draws: the scheme's lights into the menu's
+		// The update half, as UI3DSceneManager::Render (AE 52727) runs it before it draws: the scheme's lights into the menu's
 		// scene node, the root's update, the camera, and the scene node's light update.
 		static const REL::Relocation<void (*)(RE::MenuLight*)> addLightChain{ RELOCATION_ID(51876, 52749) };
 		static const REL::Relocation<void (*)(RE::ShadowSceneNode*, RE::BSLight*)> addLight{ RELOCATION_ID(99707, 106341) };
@@ -2333,14 +2333,14 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 					logger::info("[DCLF] menu scenes: scheme {} draw {} is left out while its program builds", scheme, geometry->name.c_str() ? geometry->name.c_str() : "?");
 				continue;
 			}
-			// Decision 149: a scheme is owned only when CS computes every draw in it.
+			// No engine render runs here, so a draw CS cannot compute would be missing from the image.
 			if (why)
 				::RenderGraph::Fatal("menu scenes", std::format("scheme {} draw {}: {} ({})", scheme, geometry->name.c_str() ? geometry->name.c_str() : "?", why, detail));
 		}
 		const auto draws = run->draws.size();
 		const bool taken = SceneDraws::Hand(std::move(run));
 		// A light scheme with an ImageSpace override (manager +0xB0) runs the HDR effect from kMAIN into the back buffer, as the engine's
-		// RenderEndOfFrameEffects(1, 0) here does. Without one, and with the engine's TAA off (decision 168), nothing follows.
+		// RenderEndOfFrameEffects(1, 0) here does. Without one, and with the engine's TAA off (as CS keeps it while menus draw), nothing follows.
 		const auto* imageSpace = RE::ImageSpaceManager::GetSingleton();
 		if (imageSpace && *reinterpret_cast<const std::uintptr_t*>(reinterpret_cast<const std::byte*>(imageSpace) + 0xB0) &&
 			!::RenderGraph::Engine::ImageSpace::MenuSceneHdr(kMainTarget, kFramebufferTarget))

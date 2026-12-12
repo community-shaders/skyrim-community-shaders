@@ -715,7 +715,7 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 			ZenithTransform = a_projection;
 			zenithEyePending = true;
 		} else {
-			// Every probe used to evaluate this same basis; evaluate it once per capture instead.
+			// Every probe needs this same basis, so it is evaluated once per capture.
 			const auto basis = SphericalHarmonics::Scale(SphericalHarmonics::Evaluate(-occlusionDirection), 4.0f * std::numbers::pi_v<float>);  // 4 pi from Monte Carlo
 			OcclusionSHBasis4Pi = float4{ basis.c0, basis.c1[0], basis.c1[1], basis.c1[2] };
 			OcclusionTransform = a_projection;

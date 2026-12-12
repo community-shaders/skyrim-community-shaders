@@ -179,10 +179,10 @@ namespace DCLF::Features::Water::WaterScene
 		};
 		enum class Refusal : std::uint8_t
 		{
-			None,             // plain water, which phase 2 claims
-			Wading,           // wading or hint 13 (phase 4)
+			None,             // plain water, which DCLF claims
+			Wading,           // wading or hint 13, which the scene path does not draw
 			Stencil,          // no single water-type bit at +0x8C
-			NoLightLimitFix,  // light passes without Light Limit Fix (plan section 4)
+			NoLightLimitFix,  // light passes without Light Limit Fix
 			Skinned,
 			NotCaptured,      // the property record has no water capture
 			Count

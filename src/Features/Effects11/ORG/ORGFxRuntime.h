@@ -20,7 +20,7 @@ namespace RenderGraph::Engine
 *
 * Each effect is parsed from FX11's preprocessed text and lowered to bindless HLSL on the render thread.
 * The chain is planned with FX11's ping-pong resolved into fixed textures, declared on the display size. The chain's programs are
-* one declared program on the display size and Effects11's shape writes (frame revision plan, 6.11): its key lists every program
+* one declared program on the display size and Effects11's shape writes: its key lists every program
 * the plan asks for, and the programs lane compiles them before the revision starts. The client is declared on the same values:
 * its key reads the shape and the built programs, and its make builds the chain. So a new plan, its builds and the textures' new
 * versions switch in together, and the render thread never compiles. The tonemap's targets and FX11's compiled effects are not

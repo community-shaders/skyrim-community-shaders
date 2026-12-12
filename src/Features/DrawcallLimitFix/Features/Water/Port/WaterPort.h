@@ -213,7 +213,7 @@ namespace DCLF::Features::Water::Port
 
 	/**
 	* @brief Native: the FrameInputs fields that are the game's (ReadGame), taken once per update in the snapshot capture after the
-	* water update, so the render side reads none of them from the engine (render-thread roadmap phase 7).
+	* water update, so the render side reads none of them from the engine.
 	*/
 	struct GameBlock
 	{
@@ -253,7 +253,7 @@ namespace DCLF::Features::Water::Port
 
 	/**
 	 * @brief SetupMaterial's rows: VS b1 and PS b1, then Linear Lighting's colour rewrite. The material record times the frame:
-	 * the fog, the water lighting, the timer, the framebuffer range and SSR come from the frame (plan section 2.1).
+	 * the fog, the water lighting, the timer, the framebuffer range and SSR come from the frame.
 	 */
 	struct MaterialRow
 	{

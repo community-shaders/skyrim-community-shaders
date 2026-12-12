@@ -140,7 +140,7 @@ namespace DCLF::LoadHold
 
 		/**
 		 * @brief Main thread. The high-process actors that are enabled and have no 3D yet: the engine's queued loads of the actors
-		 * near the player. A measurement for the hold (dclf-open-defects.md, actors drawn by nobody after a load).
+		 * near the player, which nothing draws until they finish. Logged only.
 		 */
 		std::uint32_t ActorsWithout3D()
 		{

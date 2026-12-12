@@ -159,7 +159,7 @@ namespace DCLF
 		// The frame's versions to record against: a frame revision's pending ones while its closure has DCLF epochs.
 		auto frameVersions = RenderGraph::Frame::Revision::FrameVersionsFor(SceneSource());
 		// Native: the main shapes draw into kMAIN's version in that revision, so their size is its shape there at the revision's
-		// dynamic resolution. The engine's live viewport takes a new window size before the frame's targets do (decision 112).
+		// dynamic resolution. The engine's live viewport takes a new window size before the frame's targets do.
 		if (Snapshot::FrameCamera::Owned())
 			for (const std::size_t shape : { kDepthShape, kColourShape })
 				if (next.mainKnown[shape])
@@ -363,7 +363,7 @@ namespace DCLF
 			rv.uncovered[e] += rv.covered[e] || EpochTraitsOf(e).dormant ? 0 : 1;
 			ran = ran || rv.covered[e];
 		}
-		// A frame revision with DCLF epochs in its closure waits for DCLF's scene only while DCLF's epochs run (plan 7.8).
+		// A frame revision with DCLF epochs in its closure waits for DCLF's scene only while DCLF's epochs run.
 		if (ran)
 			sceneRecordedFrames.fetch_add(1, std::memory_order_release);
 	}
