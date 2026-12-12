@@ -75,8 +75,9 @@ namespace DCLF::Scene
 			std::array<double, kMirrorKinds> mirrorKindMs{};
 			std::uint64_t replaysSkipped = 0, replaysWalked = 0, updatesKept = 0, updatesForgotten = 0;
 			std::uint64_t structuralEvents = 0, detachedGeometries = 0, detachedErased = 0, leafKeys = 0, leafHolds = 0;
-			// Records a detach left because a capture numbered after it had taken them again (SceneMirror::Detach).
+			// Records a detach left because a capture numbered after it had taken them again (SceneMirror::Below).
 			std::uint64_t detachKeptNewer = 0;
+			std::uint64_t orphans = 0;  // SceneMirror::TakeOrphans
 			double ancestorMs = 0.0, detachMs = 0.0, mergeMs = 0.0, leafMs = 0.0;
 		} attachStats;
 	};

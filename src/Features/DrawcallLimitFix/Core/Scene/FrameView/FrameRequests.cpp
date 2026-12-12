@@ -377,7 +377,7 @@ namespace DCLF::Scene
 
 		/**
 		 * @brief Pushes new parentless roots and detaches gone ones onto the tracker's stack, mirror-only. Each is read and pushed at once,
-		 * since other threads attach and detach while the copy group runs. A gone unheld root is not walked, since nothing holds it.
+		 * since other threads attach and detach while the copy group runs. A gone unheld root is left to its own hooked detach.
 		 */
 		void PushCategoryRoots(const CategoryCapture& a_capture, const CategoryCapture* a_previous, std::uint64_t& a_records, std::uint64_t& a_captures)
 		{
@@ -394,7 +394,6 @@ namespace DCLF::Scene
 					if (!currentRoots.contains(root) && entry.root) {
 						auto* event = new SceneTracker::Event{};
 						event->type = SceneTracker::EventType::Detached;
-						SceneTracker::CollectGeometry(entry.root.get(), event->removed, &event->removedNodes);
 						event->detachedRoot = root;
 						event->sequence = SceneCapture::NextSequence();
 						tracker.PushCaptured(event);

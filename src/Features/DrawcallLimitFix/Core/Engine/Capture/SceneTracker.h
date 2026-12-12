@@ -31,10 +31,9 @@ namespace DCLF
 			Event* next = nullptr;
 			EventType type = EventType::Attached;
 			RE::NiPointer<RE::NiAVObject> node;
-			std::vector<RE::BSGeometry*> removed;  // identity only, never dereferenced
 			std::unique_ptr<SceneCapture::Records> captured;
+			// Identity only. The scene pass lists what it takes with it from the mirror (SceneMirror::Below).
 			const void* detachedRoot = nullptr;
-			std::vector<const void*> removedNodes;
 			// A detach's number (SceneCapture::NextSequence at its hook). The mirror keeps the records a capture took after it.
 			std::uint64_t sequence = 0;
 			// The node's ancestors at the hook, identities only. Sun candidates among them are planned again.
@@ -77,6 +76,8 @@ namespace DCLF
 		void PushDetached(RE::NiAVObject* a_child, const RE::NiAVObject* a_parent = nullptr);
 		/** @brief Main thread, at the game update's capture. Pushes detaches held back for an attach of the same child. */
 		void PushHeldDetaches();
+		/** @brief How many times the held detaches were pushed. */
+		static std::uint64_t HeldDetachRounds();
 		/**
 		 * @brief A hook's values, after its write. On the same stack as attaches and detaches, so a reused address never gets an earlier object's values.
 		 */
@@ -90,7 +91,7 @@ namespace DCLF
 		void PushStacked(std::uint32_t a_channel, std::uint64_t a_token, std::span<RE::NiAVObject* const> a_pinned, std::span<RE::NiAVObject* const> a_named,
 			bool a_wakes);
 
-		static void CollectGeometry(RE::NiAVObject* a_root, std::vector<RE::BSGeometry*>& a_out, std::vector<const void*>* a_nodes = nullptr);
+		static void CollectGeometry(RE::NiAVObject* a_root, std::vector<RE::BSGeometry*>& a_out);
 
 		/** @brief An edit under the watched subtree: a hidden store, a detach or an attach. The node is an identity, never dereferenced. */
 		struct SubtreeEvent
@@ -162,7 +163,7 @@ namespace DCLF
 		 * @brief Counts a child edit (a_attached: after an attach; else before a detach). Returns whether a_parent is the unheld roots' owner.
 		 * With a_categoryEdit, a category edit is reported there instead of counted, for the caller to count after its push.
 		 */
-		static bool NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached, bool* a_categoryEdit = nullptr);
+		static bool NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached, std::uint64_t a_ticket, bool* a_categoryEdit = nullptr);
 		static void CountCategoryEdit();
 
 		std::atomic<Event*> head{ nullptr };

@@ -31,6 +31,10 @@ namespace DCLF::ScenePublish
 	* @brief The scene index's records of one kind (SceneIndex.h), by key, in shards. A record exists only while the family watches its
 	* key (Watch), so the events of the rest of the scene cost a lookup. A write applies when its order is newer and marks the key dirty
 	* for the next compose.
+	*
+	* An attach and a detach of one object can reach its record in either order, since a detach's work is done later on another thread. So
+	* a geometry's or a node's record keeps the number of the edit that decided its world mark, and an older edit changes nothing. Shared
+	* properties and alphas are counted instead: an edit adds the users it brings before it lets go of the ones it takes.
 	*/
 	template <class V>
 	class Records
@@ -41,6 +45,7 @@ namespace DCLF::ScenePublish
 			V values;
 			std::uint64_t seq = 0;    // the newest write's order (0: none yet)
 			std::uint64_t kept = 0;   // the newest kept set that watched it
+			std::uint64_t ticket = 0;  // the newest edit that set `world` (a geometry's or a node's)
 			bool world = false;       // seeded at an in-world attach and not detached since: kept from a prune
 			std::uint32_t users = 0;  // in-world geometries that use it (a shared property or alpha): the world's while any does
 		};
@@ -61,9 +66,19 @@ namespace DCLF::ScenePublish
 			return added;
 		}
 
-		/** @brief a_write(values) when the key is watched and a_seq newer than the record's. a_fade marks it fade-dirty. */
+		/** @brief A record's world mark and the edit that set it. */
+		struct World
+		{
+			bool world = false;
+			std::uint64_t ticket = 0;
+		};
+
+		/**
+		* @brief a_write(values) when the key is watched and a_seq newer than the record's. a_fade marks it fade-dirty. a_world takes the
+		* record's mark as of the write.
+		*/
 		template <class F>
-		bool Write(const void* a_key, std::uint64_t a_seq, F&& a_write, bool a_fade = false)
+		bool Write(const void* a_key, std::uint64_t a_seq, F&& a_write, bool a_fade = false, World* a_world = nullptr)
 		{
 			auto& shard = ShardOf(a_key);
 			const std::scoped_lock lock(shard.lock);
@@ -71,6 +86,8 @@ namespace DCLF::ScenePublish
 			if (it == shard.map.end() || it->second.seq > a_seq)
 				return false;
 			it->second.seq = a_seq;
+			if (a_world)
+				*a_world = { it->second.world, it->second.ticket };
 			if (!a_write(it->second.values))
 				return true;
 			Mark(shard, a_key, a_fade);
@@ -112,70 +129,138 @@ namespace DCLF::ScenePublish
 			return true;
 		}
 
-		/** @brief Marks a watched record seeded at an attach (true) or left with the world (false). */
-		void SetWorld(const void* a_key, bool a_world)
+		enum class Seeded : std::uint8_t
+		{
+			Entered,   // the world's from now
+			Again,     // it was the world's already: the values it held are the caller's to let go of
+			Stale,     // a newer edit decided the record: nothing changed
+			Outdated,  // a newer write holds other values: read again
+		};
+
+		/** @brief An in-world attach's values for a_key, made when missing. Under one lock with the mark, so a detach sees both or neither. */
+		Seeded Seed(const void* a_key, std::uint64_t a_ticket, std::uint64_t a_seq, const V& a_values, V& a_before)
 		{
 			auto& shard = ShardOf(a_key);
 			const std::scoped_lock lock(shard.lock);
-			if (const auto it = shard.map.find(a_key); it != shard.map.end())
-				MarkWorld(shard, it, a_world);
+			const auto it = shard.map.try_emplace(a_key).first;
+			auto& record = it->second;
+			if (record.ticket > a_ticket)
+				return Seeded::Stale;
+			if (record.seq > a_seq)
+				return Seeded::Outdated;
+			const bool was = record.world && record.seq;
+			if (was)
+				a_before = record.values;
+			record.values = a_values;
+			record.seq = a_seq;
+			record.ticket = a_ticket;
+			record.world = true;
+			shard.departed.erase(a_key);
+			Mark(shard, a_key, false);
+			return was ? Seeded::Again : Seeded::Entered;
 		}
 
-		/** @brief One more in-world geometry uses a_key (watched): it is the world's. */
-		void AddUser(const void* a_key)
+		/** @brief An in-world attach names a_key: its record exists and is the world's, unless a newer edit decided it. */
+		void Enter(const void* a_key, std::uint64_t a_ticket)
 		{
-			if (!a_key)
+			auto& shard = ShardOf(a_key);
+			const std::scoped_lock lock(shard.lock);
+			const auto [it, added] = shard.map.try_emplace(a_key);
+			if (added)
+				shard.departed.insert(a_key);
+			if (it->second.ticket > a_ticket)
 				return;
-			auto& shard = ShardOf(a_key);
-			const std::scoped_lock lock(shard.lock);
-			if (const auto it = shard.map.find(a_key); it != shard.map.end()) {
-				++it->second.users;
-				MarkWorld(shard, it, true);
-			}
+			it->second.ticket = a_ticket;
+			MarkWorld(shard, it, true);
 		}
 
-		/** @brief One in-world geometry less uses a_key. True when none does any more: it is no longer the world's. */
-		bool RemoveUser(const void* a_key)
+		/** @brief a_key left the world by an edit numbered a_ticket, unless a newer one decided its record. */
+		void Exit(const void* a_key, std::uint64_t a_ticket)
 		{
-			if (!a_key)
-				return false;
+			auto& shard = ShardOf(a_key);
+			const std::scoped_lock lock(shard.lock);
+			const auto it = shard.map.find(a_key);
+			if (it == shard.map.end() || it->second.ticket > a_ticket)
+				return;
+			it->second.ticket = a_ticket;
+			MarkWorld(shard, it, false);
+		}
+
+		/** @brief One more in-world geometry uses a_key, which makes it the world's. False when it has no record: Use makes one. */
+		bool AddUser(const void* a_key)
+		{
 			auto& shard = ShardOf(a_key);
 			const std::scoped_lock lock(shard.lock);
 			const auto it = shard.map.find(a_key);
 			if (it == shard.map.end())
 				return false;
-			if (it->second.users && --it->second.users)
-				return false;
-			MarkWorld(shard, it, false);
+			++it->second.users;
+			MarkWorld(shard, it, true);
 			return true;
 		}
 
-		/** @brief Drops a_key's record when no kept set watched it. True when it went. */
+		/** @brief AddUser, with a_values read just now and the record made when missing. */
+		void Use(const void* a_key, std::uint64_t a_seq, const V& a_values)
+		{
+			auto& shard = ShardOf(a_key);
+			const std::scoped_lock lock(shard.lock);
+			const auto [it, added] = shard.map.try_emplace(a_key);
+			if (added)
+				shard.departed.insert(a_key);
+			++it->second.users;
+			MarkWorld(shard, it, true);
+			if (it->second.seq > a_seq)
+				return;
+			it->second.seq = a_seq;
+			it->second.values = a_values;
+			Mark(shard, a_key, false);
+		}
+
+		/**
+		* @brief One in-world geometry less uses a_key (null: none). With the last, it is no longer the world's, and goes when a_drop and no
+		* kept set watched it.
+		*/
+		void RemoveUser(const void* a_key, bool a_drop = true)
+		{
+			if (!a_key)
+				return;
+			auto& shard = ShardOf(a_key);
+			const std::scoped_lock lock(shard.lock);
+			const auto it = shard.map.find(a_key);
+			if (it == shard.map.end() || (it->second.users && --it->second.users))
+				return;
+			MarkWorld(shard, it, false);
+			if (a_drop && !it->second.kept)
+				Erase(shard, it);
+		}
+
+		/** @brief Drops a_key's record when it is not the world's and no kept set watched it. True when it went. */
 		bool DropUnkept(const void* a_key)
 		{
 			auto& shard = ShardOf(a_key);
 			const std::scoped_lock lock(shard.lock);
 			const auto it = shard.map.find(a_key);
-			if (it == shard.map.end() || it->second.kept)
+			if (it == shard.map.end() || it->second.kept || it->second.world)
 				return false;
 			Erase(shard, it);
 			return true;
 		}
 
 		/**
-		* @brief a_key's record leaves the world: no longer the world's, and dropped when no kept set watched it. True, with its values in
-		* a_out, when it was the world's and written. Under one lock: an in-world detach leaves thousands of records at once.
+		* @brief a_key's record leaves the world by an edit numbered a_ticket, unless a newer one decided it: no longer the world's, and
+		* dropped when no kept set watched it. True, with its values in a_out, when it was the world's and written.
 		*/
-		bool Leave(const void* a_key, V& a_out)
+		bool Leave(const void* a_key, std::uint64_t a_ticket, V& a_out)
 		{
 			auto& shard = ShardOf(a_key);
 			const std::scoped_lock lock(shard.lock);
 			const auto it = shard.map.find(a_key);
-			if (it == shard.map.end())
+			if (it == shard.map.end() || it->second.ticket > a_ticket)
 				return false;
 			const bool was = it->second.world && it->second.seq;
 			if (was)
 				a_out = it->second.values;
+			it->second.ticket = a_ticket;
 			MarkWorld(shard, it, false);
 			if (!it->second.kept)
 				Erase(shard, it);

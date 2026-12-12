@@ -36,14 +36,17 @@ namespace DCLF::SceneCapture
 *   publishes (WriterPublish calls PublishBounds with the key it publishes). Fade values (current fade, LOD type, kIgnoreFade) come
 *   from DCLF's scene events (the values each SceneTracker update carries, and NoteFade from writers with no update). Property flags,
 *   fade node and material alpha, alpha flags and a geometry's properties come from the same updates. The structure (ordered node,
-*   the fade node on the chain, the ordinals) is computed on the editing thread at each in-world attach, and cut at each detach (NoteStructure).
+*   the fade node on the chain, the ordinals) is computed on the editing thread at each in-world attach (NoteAttached).
 * - **The kept set.** FrameValues' sampling job hands its kept geometries (movers and the roots' dependents, with their listed roots)
 *   to Keep whenever its plans change the set. Before it does, the geometries new to the set take the records their attach seeded
 *   (SeedKept), with no engine read.
 * - **Seeded at the attach.** Every in-world attach seeds the records and structure of the geometries it brings, on the attaching thread
-*   right after the engine's attach (NoteStructure), and an in-world detach lets them go. Nothing else seeds: a kept entry with a record
+*   right after the engine's attach (NoteAttached). Nothing else seeds: a kept entry with a record
 *   missing (attached before the publication ran) composes nothing and its row is read live, until an attach seeds it. A row whose step
 *   has no entry yet is composed from the records at its sample (ComposeNow).
+* - **Let go after the detach.** An in-world detach only marks its root and queues it (NoteDetaching). The composer's lane takes the
+*   subtree's records and structures out of the index later, in slices (SceneIndex::LeaveSlice). Until then they answer with the values
+*   the subtree left with. Attaches and detaches are numbered, so one that comes late never undoes a newer one.
 * - **The composer, off the main thread.** A changed record wakes a lane on the workers that composes the entries reading it again from
 *   the records, outside the state lock, and applies them under it (a burst of writes makes a pass every 0.1 ms at most; a wake is
 *   posted for the gap's end). A newer kept set is installed there too. Each composition is stamped when it starts, so an older one never
@@ -365,12 +368,15 @@ namespace DCLF::ScenePublish
 	ChainState ShadingOf(const void* a_property, const void* a_geometry, LightingShadingInputs& a_out);
 
 	/**
-	* @brief Any thread, at a child edit (DCLF's attach and detach events): a_child attached under a_parent (after the engine's attach) or
-	* detaching from it (before). In the world or out of it, the structure of the watched geometries it changes (their ordered node, the fade node on
-	* their chain, their ordinals, the portal gates on it) is computed again on this thread, with a detaching child left out. Then the main
-	* cull input's structure note runs again for a_parent, so a judge that read the old gates during this edit judges again.
+	* @brief Any thread, right after the engine attached a_child under a_parent. In the world, the geometries under it get their records and
+	* structure (their ordered node, the fade nodes on their chain, their ordinals, the portal gates on it), read on this thread. Then the
+	* main cull input's structure note runs again for a_parent, so a judge that read the old gates during this edit judges again.
+	* a_ticket: the attach's number (SceneCapture::NextSequence), taken under an open SequenceHold before a_inWorld was read.
 	*/
-	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_attached, bool a_inWorld);
+	void NoteAttached(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, std::uint64_t a_ticket);
+
+	/** @brief Any thread, right before the engine detaches a_child from a_parent. The cost does not depend on the subtree's size. */
+	void NoteDetaching(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld);
 
 	/**
 	* @brief Any thread, at a portal graph's always-render list write (AlwaysRender, on the writer's thread): a_root entered the lists

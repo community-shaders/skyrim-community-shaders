@@ -1,4 +1,5 @@
-// The scene index (SceneIndex.h) against a plain model, over random attaches, detaches, moves, address reuse, kept sets and prunes.
+// The scene index (SceneIndex.h) against a plain model, over random attaches, detaches, moves, address reuse, kept sets and prunes, with
+// the leaves done at once, late, in the middle of an attach and on another thread. Then each race a late leave can meet, one at a time.
 // The scene here is a small tree of plain objects. The handlers below read it as ScenePublish's read the engine.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneIndex.h"
@@ -6,10 +7,13 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
+#include <thread>
 
 using namespace DCLF::ScenePublish;
 
@@ -28,6 +32,49 @@ namespace
 	{
 		std::shared_ptr<Object> object;
 		explicit operator bool() const { return object != nullptr; }
+	};
+
+	/** @brief Gives the address freed last to the next object, as the engine's allocator often does. */
+	template <class T>
+	struct Reusing
+	{
+		using value_type = T;
+		Reusing() = default;
+		template <class U>
+		Reusing(const Reusing<U>&)
+		{}
+		static std::vector<void*>& Free()
+		{
+			static auto* blocks = new std::vector<void*>();
+			return *blocks;
+		}
+		static std::mutex& Lock()
+		{
+			static auto* lock = new std::mutex();
+			return *lock;
+		}
+		T* allocate(std::size_t a_count)
+		{
+			Require1(a_count);
+			const std::scoped_lock lock(Lock());
+			if (!Free().empty()) {
+				void* block = Free().back();
+				Free().pop_back();
+				return static_cast<T*>(block);
+			}
+			return static_cast<T*>(::operator new(sizeof(T), std::align_val_t(64)));
+		}
+		void deallocate(T* a_block, std::size_t)
+		{
+			const std::scoped_lock lock(Lock());
+			Free().push_back(a_block);
+		}
+		static void Require1(std::size_t a_count)
+		{
+			if (a_count != 1)
+				std::abort();
+		}
+		bool operator==(const Reusing&) const { return true; }
 	};
 
 	struct alignas(64) Object : std::enable_shared_from_this<Object>
@@ -102,14 +149,60 @@ namespace
 			ForEachUnder(*child, a_visit);
 	}
 
+	/** @brief The numbers of the edits, as SceneCapture's: an attach holds its number open until it ends. */
+	struct Numbers
+	{
+		std::mutex lock;
+		std::uint64_t last = 0;
+		std::multiset<std::uint64_t> open;
+
+		std::uint64_t Next()
+		{
+			const std::scoped_lock held(lock);
+			return ++last;
+		}
+		std::uint64_t Floor()
+		{
+			const std::scoped_lock held(lock);
+			return open.empty() ? last + 1 : (std::min)(*open.begin(), last + 1);
+		}
+		struct Hold
+		{
+			Numbers& numbers;
+			std::multiset<std::uint64_t>::iterator at;
+			explicit Hold(Numbers& a_numbers) :
+				numbers(a_numbers)
+			{
+				const std::scoped_lock held(numbers.lock);
+				at = numbers.open.insert(numbers.last + 1);
+			}
+			~Hold()
+			{
+				const std::scoped_lock held(numbers.lock);
+				numbers.open.erase(at);
+			}
+		};
+	};
+
+	std::shared_ptr<Object> MakeObject() { return std::allocate_shared<Object>(Reusing<Object>{}); }
+
 	/** @brief The handlers of ScenePublish.cpp, over the test's objects. */
 	struct Handlers
 	{
-		bool walks = false;  // detaches walk the tree again (the check's handlers) instead of cutting the stored chains
+		bool walks = false;  // detaches walk the tree and take it out at once (the check's handlers) instead of leaving it to LeaveSlice
 		std::atomic<std::uint64_t> order{ 0 };
 		Index index{ order, nullptr };
 		std::vector<Ref> released;
 		std::uint64_t now = 0;
+		Index::LeaveRun run;
+		Index::LeaveWork work;
+		std::function<void()> between;  // called between the steps of a seed
+
+		void Between()
+		{
+			if (between)
+				between();
+		}
 
 		static Structure Walk(const Object& a_geometry, const Object* a_detaching)
 		{
@@ -117,7 +210,11 @@ namespace
 			const auto own = [&](const Object& a_object) {
 				if (!a_object.owner)
 					return;
+				const int form = static_cast<int>(reinterpret_cast<std::uintptr_t>(a_object.owner) & 0xFFFF);
+				if (out.owners.empty())
+					out.ownerType = out.ownerID = form;
 				out.owners.push_back(a_object.owner);
+				out.ownerForms.push_back({ form, form });
 				out.ownersAt.push_back(static_cast<std::uint16_t>(out.chain.size()));
 			};
 			own(a_geometry);
@@ -164,109 +261,171 @@ namespace
 				a_out.insert(static_cast<const Object*>(node));
 		}
 
-		void WatchNode(Object& a_node, bool a_world)
+		void WatchNode(Object& a_node, std::uint64_t a_ticket)
 		{
-			index.nodes.Watch(&a_node, 0);
-			if (a_world) {
-				index.nodes.SetWorld(&a_node, true);
-				index.NoteBack(&a_node);
-			}
-			const std::unique_lock lock(index.boundLock);
-			auto [it, fresh] = index.boundNodes.try_emplace(&a_node);
-			it->second.world |= a_world;
-			Index::NoteWorld(index.boundDeparted, &a_node, it->second.world);
-			if (!fresh)
+			if (index.BoundSince(&a_node, a_ticket))
 				return;
-			it->second.node = { a_node.shared_from_this() };
-			it->second.keys = { &a_node };
-			if (a_node.owner)
-				it->second.keys.push_back(a_node.owner);
-			for (const void* key : it->second.keys)
-				index.boundKeys[key].push_back(&a_node);
+			index.nodes.Enter(&a_node, a_ticket);
+			Between();
+			index.nodes.Write(&a_node, ++order, [](auto&) { return true; });
+			Index::BoundNode bound;
+			bound.node = { a_node.shared_from_this() };
+			bound.keys = { &a_node };
+			std::uint16_t up = 0;
+			for (const Object* at = &a_node; at && !bound.owner; at = at->parent, ++up) {
+				bound.owner = at->owner;
+				bound.ownerAt = up;
+			}
+			bound.ownerType = bound.ownerID = static_cast<int>(reinterpret_cast<std::uintptr_t>(bound.owner) & 0xFFFF);
+			if (bound.owner)
+				bound.keys.push_back(bound.owner);
+			for (const Object* at = a_node.parent; at; at = at->parent)
+				bound.chain.push_back(at);
+			bound.world = true;
+			bound.ticket = a_ticket;
+			index.Bind(&a_node, std::move(bound));
+			Between();
 		}
 
-		void Seed(Object& a_root)
+		template <class V>
+		void Use(Records<V>& a_records, const void* a_key)
 		{
+			if (a_key && !a_records.AddUser(a_key))
+				a_records.Use(a_key, ++order, V{});
+		}
+
+		/** @brief An in-world attach numbered a_ticket. */
+		void Seed(Object& a_root, std::uint64_t a_ticket)
+		{
+			std::vector<const void*> objects;
+			ForEachUnder(a_root, [&](Object& a_object) { objects.push_back(&a_object); });
+			index.NoteBack(objects, a_ticket);
+			Between();
+			for (const void* node : index.BoundInWorld(objects))
+				WatchNode(*const_cast<Object*>(static_cast<const Object*>(node)), a_ticket);
 			std::vector<Index::Walked> walked;
 			std::set<const Object*> sortNodes;
+			std::vector<Object*> seeded;
 			ForEachUnder(a_root, [&](Object& a_object) {
 				if (!a_object.geometry)
 					return;
-				index.NoteBack(&a_object);
-				index.geometries.Watch(&a_object, 0);
-				const bool wasWorld = index.geometries.IsWorld(&a_object);
-				index.geometries.SetWorld(&a_object, true);
-				index.geometries.Write(&a_object, ++order, [&](GeometryValues& a_values) {
-					a_values = { a_object.property, a_object.alpha, nullptr };
-					return true;
-				});
-				index.properties.Watch(a_object.property, 0);
-				if (a_object.alpha)
-					index.alphas.Watch(a_object.alpha, 0);
-				if (!wasWorld) {
-					index.properties.AddUser(a_object.property);
-					index.alphas.AddUser(a_object.alpha);
+				Use(index.properties, a_object.property);
+				Use(index.alphas, a_object.alpha);
+				Between();
+				GeometryValues before;
+				const auto result = index.geometries.Seed(&a_object, a_ticket, ++order, { a_object.property, a_object.alpha, nullptr }, before);
+				Between();
+				if (result == Records<GeometryValues>::Seeded::Again) {
+					index.properties.RemoveUser(before.property);
+					index.alphas.RemoveUser(before.alpha);
+				} else if (result != Records<GeometryValues>::Seeded::Entered) {
+					index.properties.RemoveUser(a_object.property);
+					index.alphas.RemoveUser(a_object.alpha);
 				}
-				WatchNode(*a_object.parent, true);
+				Between();
+				if (a_object.parent)
+					WatchNode(*a_object.parent, a_ticket);
+				if (a_object.owner)
+					WatchNode(a_object, a_ticket);
 				auto& at = walked.emplace_back();
 				at.geometry = &a_object;
 				at.structure = Walk(a_object, nullptr);
 				at.structure.geometry = { a_object.shared_from_this() };
 				at.structure.world = true;
+				at.structure.ticket = a_ticket;
+				Between();
 				if (at.structure.ordered)
-					WatchNode(*const_cast<Object*>(static_cast<const Object*>(at.structure.ordered)), true);
+					WatchNode(*const_cast<Object*>(static_cast<const Object*>(at.structure.ordered)), a_ticket);
 				SortNodes(at.structure, sortNodes);
-				auto& shard = index.PlacementShardOf(&a_object);
-				const std::scoped_lock lock(shard.lock);
-				shard.map.try_emplace(&a_object);
+				seeded.push_back(&a_object);
 			});
 			index.LinkWalked(walked, OrdinalsOf(sortNodes, nullptr));
+			Between();
+			for (const Object* geometry : seeded) {
+				const std::shared_lock structures(index.structureLock);
+				if (!index.SeedsPlacement(geometry, a_ticket))
+					continue;
+				auto& shard = index.PlacementShardOf(geometry);
+				const std::scoped_lock lock(shard.lock);
+				auto& placed = shard.map.try_emplace(geometry).first->second;
+				placed.ticket = (std::max)(placed.ticket, a_ticket);
+			}
 		}
 
-		void Leave(Object& a_root)
+		auto Release()
 		{
-			Index::Leaving leaving;
-			leaving.root = walks ? nullptr : &a_root;
-			ForEachUnder(a_root, [&](Object& a_object) {
-				(a_object.geometry ? leaving.geometries : leaving.nodes).push_back(&a_object);
-				const void* owner = nullptr;
-				for (const Object* at = &a_object; at && !owner; at = at->parent)
-					owner = at->owner;
-				leaving.left.push_back({ &a_object, { 0, owner } });
-			});
-			index.Leave(leaving, now, [&](Ref&& a_reference) { released.push_back(std::move(a_reference)); });
+			return [this](Ref&& a_reference) { released.push_back(std::move(a_reference)); };
 		}
 
-		/** @brief a_child attached under a_parent (a_detached false), or about to leave it. */
-		void Restructure(Object& a_child, Object* a_parent, bool a_attached)
+		/** @brief An in-world detach. */
+		void Leave(Object& a_root, std::uint64_t a_ticket)
 		{
-			if (!a_attached && !walks) {
-				index.Cut(&a_child);
+			if (!walks) {
+				index.NoteLeave(&a_root, now, false, [&] { return a_ticket; });
 				return;
 			}
+			Index::Leaving leaving;
+			leaving.root = &a_root;
+			ForEachUnder(a_root, [&](Object& a_object) {
+				(a_object.geometry ? leaving.geometries : leaving.nodes).push_back(&a_object);
+				// An object the index never held is unknown before and after.
+				if (!index.HeldInWorld(&a_object))
+					return;
+				Index::LeftObject left;
+				for (const Object* at = &a_object; at && !left.owner; at = at->parent)
+					left.owner = at->owner;
+				left.ownerType = left.ownerID = static_cast<int>(reinterpret_cast<std::uintptr_t>(left.owner) & 0xFFFF);
+				leaving.left.push_back({ &a_object, left });
+			});
+			index.Leave(leaving, a_ticket, now, Release());
+			WalkAgain(a_root, [&](const Structure& a_structure) { return a_structure.ticket == a_ticket; });
+		}
+
+		/** @brief a_root leaves its parent and stays in the world. */
+		void Cut(Object& a_root, std::uint64_t a_ticket)
+		{
+			if (walks) {
+				WalkAgain(a_root, [](const Structure& a_structure) { return a_structure.world; });
+				index.CutBoundUnder(&a_root);
+				return;
+			}
+			index.Cut(&a_root);
+			index.NoteLeave(&a_root, now, true, [&] { return a_ticket; });
+		}
+
+		/** @brief The chains of the structures under a_root that a_which names, as the tree has them up to a_root. */
+		template <class Which>
+		void WalkAgain(Object& a_root, Which&& a_which)
+		{
 			std::set<const Object*> sortNodes;
 			std::vector<Index::Walked> walked;
 			{
 				const std::shared_lock lock(index.structureLock);
-				for (const Object* at = a_parent; at; at = at->parent)
-					if (index.sorted.contains(at))
-						sortNodes.insert(at);
-				if (const auto it = index.under.find(&a_child); it != index.under.end())
-					for (const void* geometry : it->second)
-						walked.push_back({ geometry, {} });
-				if (index.structures.contains(&a_child))
-					walked.push_back({ &a_child, {} });
-				for (auto& at : walked) {
-					auto reference = index.structures.find(at.geometry)->second.geometry;
-					at.structure = Walk(*reference.object, a_attached ? nullptr : &a_child);
-					at.structure.geometry = std::move(reference);
+				const auto walk = [&](const void* a_geometry) {
+					const auto it = index.structures.find(a_geometry);
+					if (it == index.structures.end() || !a_which(it->second))
+						return;
+					auto& at = walked.emplace_back();
+					at.geometry = a_geometry;
+					at.structure = Walk(*it->second.geometry.object, &a_root);
+					at.structure.geometry = it->second.geometry;
 					SortNodes(at.structure, sortNodes);
-				}
+				};
+				walk(&a_root);
+				if (const auto it = index.under.find(&a_root); it != index.under.end())
+					for (const void* geometry : it->second)
+						walk(geometry);
 			}
-			for (const auto& at : walked)
-				if (at.structure.ordered)
-					WatchNode(*const_cast<Object*>(static_cast<const Object*>(at.structure.ordered)), false);
-			index.LinkWalked(walked, OrdinalsOf(sortNodes, a_attached ? nullptr : &a_child));
+			index.LinkWalked(walked, OrdinalsOf(sortNodes, &a_root));
+		}
+
+		/** @brief Up to a_slices slices of the late leaves. False when none is left to do now. */
+		bool Run(Numbers& a_numbers, std::size_t a_slices = ~std::size_t{ 0 })
+		{
+			for (; a_slices; --a_slices)
+				if (index.LeaveSlice(run, [&] { return a_numbers.Floor(); }, ~std::uint64_t{ 0 }, Release(), work) != Index::LeaveState::More)
+					return false;
+			return true;
 		}
 
 		void Prune(std::uint64_t a_version, const KeySet& a_live)
@@ -321,12 +480,13 @@ namespace
 				chain.push_back(at->parent);
 			return chain;
 		}
-		/** @brief The chains of the geometries the index has under a_child, as the tree has them, up to a_child when it is leaving. */
-		void Edit(Object& a_child, bool a_attached)
+		/** @brief The geometries of a_child's that are the world's end their chains at it. */
+		void Cut(Object& a_child)
 		{
-			for (auto& [geometry, entry] : entries)
-				if (geometry == &a_child || std::ranges::find(entry.chain, static_cast<const void*>(&a_child)) != entry.chain.end())
-					entry.chain = ChainOf(geometry, a_attached ? nullptr : &a_child);
+			ForEachUnder(a_child, [&](Object& a_object) {
+				if (const auto it = entries.find(&a_object); it != entries.end() && it->second.world)
+					it->second.chain = ChainOf(&a_object, &a_child);
+			});
 		}
 		void Walk(Object& a_root)
 		{
@@ -339,6 +499,7 @@ namespace
 		{
 			ForEachUnder(a_root, [&](Object& a_object) {
 				if (const auto it = entries.find(&a_object); it != entries.end()) {
+					it->second.chain = ChainOf(&a_object, &a_root);
 					it->second.world = false;
 					if (!it->second.kept)
 						entries.erase(it);
@@ -359,21 +520,71 @@ namespace
 		}
 	};
 
+	/** @brief The world of a_handlers' index is the live geometries under a_roots, with their chains, records and placements, and nothing else. */
+	void CheckWorld(Index& a_index, std::span<Object* const> a_roots)
+	{
+		std::set<const void*> live, nodes;
+		for (auto* top : a_roots)
+			ForEachUnder(*top, [&](Object& a_object) {
+				nodes.insert(&a_object);
+				if (a_object.geometry)
+					live.insert(&a_object);
+			});
+		std::size_t world = 0;
+		for (const auto& [geometry, structure] : a_index.structures) {
+			if (!structure.world)
+				continue;
+			++world;
+			Require(live.contains(geometry), "a geometry that left is still the world's");
+			Require(structure.chain == Model::ChainOf(geometry, nullptr), "an in-world chain differs from the tree's");
+		}
+		Require(world == live.size(), "an in-world geometry is missing");
+		for (const void* geometry : live) {
+			Require(a_index.geometries.IsWorld(geometry), "an in-world geometry's record is not the world's");
+			Require(a_index.PlacementShardOf(geometry).map.contains(geometry), "an in-world geometry has no placement");
+		}
+		std::size_t placements = 0;
+		for (auto& shard : a_index.placements)
+			placements += shard.map.size();
+		Require(placements == live.size(), "a geometry that left has a placement");
+		for (const auto& [node, bound] : a_index.boundNodes)
+			Require(!bound.world || nodes.contains(node), "a node that left is still the world's");
+		for (const auto& [node, record] : a_index.nodes.Copy())
+			Require(!record.world || nodes.contains(node), "a node's record that left is still the world's");
+		IndexReport report;
+		a_index.Check(report);
+		Require(report, "the index's maps differ from its structures'");
+		Require(!a_index.leaves.load() && a_index.marks.empty(), "a finished leave is still noted");
+	}
+
+	void RequireEmpty(Handlers& a_handlers)
+	{
+		a_handlers.Prune(~std::uint64_t{ 0 }, {});
+		auto& index = a_handlers.index;
+		Require(index.structures.empty() && index.under.empty() && index.sorted.empty() && index.placementKeys.empty() && index.boundNodes.empty() &&
+					index.boundKeys.empty() && index.boundUnder.empty() && !index.geometries.Size() && !index.properties.Size() && !index.alphas.Size() && !index.nodes.Size(),
+			"the index holds something after everything left");
+	}
+
 	/** @brief The tree, its edits and what they feed. */
 	struct Scene
 	{
-		explicit Scene(std::uint32_t a_seed) :
-			random(a_seed)
+		/** @brief a_late: the leaves come at any time later, in the middle of an attach too, and only what is in the world is compared. */
+		explicit Scene(std::uint32_t a_seed, bool a_late = false) :
+			late(a_late), random(a_seed)
 		{
-			root = std::make_shared<Object>();
+			root = MakeObject();
 			root->fade = true;
 			walked.walks = true;
 		}
 
+		const bool late;
 		std::mt19937 random;
 		std::shared_ptr<Object> root;
-		std::vector<std::shared_ptr<Object>> loose;  // subtrees out of the world
-		std::array<int, 6> keys{};                   // owners' and shared properties' addresses
+		std::vector<std::shared_ptr<Object>> loose;   // subtrees out of the world
+		std::vector<std::shared_ptr<Object>> listed;  // in the world without a parent, as a portal graph's always-render list keeps them
+		std::array<int, 6> keys{};                    // owners' and shared properties' addresses
+		Numbers numbers;
 		Handlers handlers, walked;
 		Model model;
 		std::uint64_t version = 0;
@@ -382,7 +593,7 @@ namespace
 
 		std::shared_ptr<Object> Make(int a_depth)
 		{
-			auto object = std::make_shared<Object>();
+			auto object = MakeObject();
 			object->geometry = a_depth == 0 || Pick(4) == 0;
 			if (Pick(5) == 0)
 				object->owner = &keys[Pick(3)];
@@ -394,7 +605,6 @@ namespace
 			object->ordered = Pick(6) == 0;
 			object->fade = Pick(4) == 0;
 			object->gate = static_cast<Gate>(Pick(8) < 6 ? 0 : 1 + Pick(2));
-			// Each part's attach is an event, as a loader's are: what the index holds of an earlier object at its address is walked again.
 			for (std::uint32_t i = 0, count = 1 + Pick(4); i < count; ++i)
 				Attach(Make(a_depth - 1), *object, false);
 			return object;
@@ -410,27 +620,50 @@ namespace
 			return nodes.empty() ? nullptr : nodes[Pick(nodes.size())];
 		}
 
+		template <class Edit>
+		void Feed(Edit&& a_edit)
+		{
+			a_edit(handlers);
+			if (!late)
+				a_edit(walked);
+		}
+
 		void Attach(std::shared_ptr<Object> a_child, Object& a_parent, bool a_inWorld)
 		{
 			a_child->parent = &a_parent;
 			a_parent.children.insert(a_parent.children.begin() + Pick(a_parent.children.size() + 1), a_child);
-			Feed([&](Handlers& a_handlers) { a_handlers.Restructure(*a_child, &a_parent, true); });
-			model.Edit(*a_child, true);
-			if (!a_inWorld)
-				return;
-			Feed([&](Handlers& a_handlers) { a_handlers.Seed(*a_child); });
-			model.Seed(*a_child);
-			model.Walk(*a_child);
+			if (a_inWorld)
+				Enter(*a_child);
+		}
+		void Enter(Object& a_child)
+		{
+			const Numbers::Hold hold(numbers);
+			const auto ticket = numbers.Next();
+			// A leave may run between any two steps of the attach.
+			handlers.between = [&] {
+				if (Pick(4) == 0)
+					handlers.Run(numbers, 1 + Pick(3));
+			};
+			Feed([&](Handlers& a_handlers) { a_handlers.Seed(a_child, ticket); });
+			handlers.between = nullptr;
+			model.Seed(a_child);
+			model.Walk(a_child);
 		}
 
 		std::shared_ptr<Object> Detach(Object& a_child, bool a_inWorld)
 		{
-			if (a_inWorld) {
-				Feed([&](Handlers& a_handlers) { a_handlers.Leave(a_child); });
-				model.Leave(a_child);
-			}
-			Feed([&](Handlers& a_handlers) { a_handlers.Restructure(a_child, a_child.parent, false); });
-			model.Edit(a_child, false);
+			if (a_inWorld)
+				Leave(a_child);
+			return Unlink(a_child);
+		}
+		void Leave(Object& a_child)
+		{
+			const auto ticket = numbers.Next();
+			Feed([&](Handlers& a_handlers) { a_handlers.Leave(a_child, ticket); });
+			model.Leave(a_child);
+		}
+		static std::shared_ptr<Object> Unlink(Object& a_child)
+		{
 			auto child = a_child.shared_from_this();
 			std::erase(a_child.parent->children, child);
 			a_child.parent = nullptr;
@@ -441,6 +674,18 @@ namespace
 		{
 			++version;
 			KeySet live;
+			if (late) {
+				std::vector<const void*> held;
+				for (const auto& [geometry, structure] : handlers.index.structures)
+					held.push_back(geometry);
+				for (const void* geometry : held)
+					if (Pick(3) == 0)
+						handlers.Keep(geometry, version);
+				if (Pick(3) == 0)
+					handlers.Prune(version, live);
+				return;
+			}
+			handlers.Run(numbers);
 			for (auto& [geometry, entry] : model.entries)
 				if (Pick(3) == 0) {
 					Feed([&](Handlers& a_handlers) { a_handlers.Keep(geometry, version); });
@@ -456,7 +701,7 @@ namespace
 		void Step()
 		{
 			Feed([](Handlers& a_handlers) { a_handlers.now += Index::kLeftKeptNs / 64; });
-			switch (Pick(8)) {
+			switch (Pick(10)) {
 			case 0:
 			case 1:
 				Attach(Make(3), *PickNode(*root, false), true);
@@ -482,45 +727,76 @@ namespace
 				}
 				break;
 			case 6:
-				// An edit out of the world: a part leaves a loose subtree. It, or the subtree, may go for good, and its address be reused.
+				// An edit out of the world: a part leaves a loose subtree, for good or for another one. Or the subtree goes for good, and its
+				// addresses are reused.
 				if (!loose.empty()) {
 					auto& from = loose[Pick(loose.size())];
-					if (auto* child = PickNode(*from, true); child && Pick(2))
-						Detach(*child, false);
-					else
+					if (auto* child = PickNode(*from, true); child && Pick(3)) {
+						auto part = Detach(*child, false);
+						auto& to = loose[Pick(loose.size())];
+						if (Pick(2) && !to->geometry)
+							Attach(std::move(part), *PickNode(*to, false), false);
+						else if (Pick(2))
+							Attach(std::move(part), *PickNode(*root, false), true);
+					} else
 						loose.erase(loose.begin() + (&from - loose.data()));
+				}
+				break;
+			case 7:
+				// A root a list keeps drawn: it leaves its parent and stays in the world.
+				if (auto* child = PickNode(*root, true)) {
+					const auto ticket = numbers.Next();
+					Feed([&](Handlers& a_handlers) { a_handlers.Cut(*child, ticket); });
+					model.Cut(*child);
+					listed.push_back(Unlink(*child));
+				}
+				break;
+			case 8:
+				// It goes back under a node, or leaves the list and the world.
+				if (!listed.empty()) {
+					auto child = listed.back();
+					listed.pop_back();
+					if (Pick(2))
+						Attach(std::move(child), *PickNode(*root, false), true);
+					else {
+						Leave(*child);
+						loose.push_back(std::move(child));
+					}
 				}
 				break;
 			default:
 				KeepAndPrune();
 				break;
 			}
+			if (late && Pick(3) == 0)
+				handlers.Run(numbers, Pick(6));
 			Feed([](Handlers& a_handlers) { a_handlers.released.clear(); });
-		}
-
-		template <class Edit>
-		void Feed(Edit&& a_edit)
-		{
-			a_edit(handlers);
-			a_edit(walked);
 		}
 
 		void Check()
 		{
+			if (late && Pick(8))
+				return;
+			handlers.Run(numbers);
+			handlers.released.clear();
+			std::vector<Object*> tops{ root.get() };
+			for (const auto& top : listed)
+				tops.push_back(top.get());
+			CheckWorld(handlers.index, tops);
+			if (late)
+				return;
 			model.Check(handlers.index);
 			IndexReport report;
-			handlers.index.Check(report);
-			Require(report, "the index's maps differ from its structures'");
 			handlers.index.Compare(walked.index, report);
 			Require(report, "the index differs from the one whose detaches walk the tree");
 			Require(!report.leftOwners, "a left structure's references differ, and nothing clears one here");
 		}
 	};
 
-	void RandomEdits()
+	void RandomEdits(bool a_late)
 	{
-		for (std::uint32_t seed = 1; seed <= 40; ++seed) {
-			Scene scene(seed);
+		for (std::uint32_t seed = 1; seed <= (a_late ? 60u : 20u); ++seed) {
+			Scene scene(seed, a_late);
 			for (int step = 0; step < 400; ++step) {
 				scene.Step();
 				scene.Check();
@@ -528,14 +804,351 @@ namespace
 			// Everything leaves and no kept set reads it: nothing may stay.
 			while (!scene.root->children.empty())
 				scene.Detach(*scene.root->children.front(), true);
-			scene.handlers.Leave(*scene.root);
-			scene.walked.Leave(*scene.root);
-			scene.handlers.Prune(~std::uint64_t{ 0 }, {});
-			auto& index = scene.handlers.index;
-			Require(index.structures.empty() && index.under.empty() && index.sorted.empty() && index.placementKeys.empty() && index.boundNodes.empty() &&
-						index.boundKeys.empty() && !index.geometries.Size() && !index.properties.Size() && !index.alphas.Size() && !index.nodes.Size(),
-				"the index holds something after everything left");
+			for (const auto& top : scene.listed)
+				scene.Leave(*top);
+			scene.Leave(*scene.root);
+			scene.handlers.Run(scene.numbers);
+			RequireEmpty(scene.handlers);
 		}
+	}
+
+	// ---- The races of a late leave, one at a time ----
+
+	/** @brief root - child - part - two geometries, and a third geometry under child, all in the world. */
+	struct Races
+	{
+		int property = 0, alpha = 0, owner = 0;
+		Numbers numbers;
+		Handlers handlers;
+		std::shared_ptr<Object> root = MakeObject(), child = MakeObject(), part = MakeObject();
+		std::array<std::shared_ptr<Object>, 3> geometry;
+
+		Races()
+		{
+			child->owner = &owner;
+			child->fade = true;
+			Put(part, child);
+			for (std::size_t i = 0; i < geometry.size(); ++i) {
+				geometry[i] = Geometry();
+				Put(geometry[i], i < 2 ? part : child);
+			}
+			Put(child, root);
+			Enter(*child);
+			Check();
+		}
+		std::shared_ptr<Object> Geometry()
+		{
+			auto object = MakeObject();
+			object->geometry = true;
+			object->property = &property;
+			object->alpha = &alpha;
+			return object;
+		}
+		static void Put(const std::shared_ptr<Object>& a_child, const std::shared_ptr<Object>& a_parent)
+		{
+			a_child->parent = a_parent.get();
+			a_parent->children.push_back(a_child);
+		}
+		void Enter(Object& a_child)
+		{
+			const Numbers::Hold hold(numbers);
+			handlers.Seed(a_child, numbers.Next());
+		}
+		void Leave(Object& a_child)
+		{
+			handlers.Leave(a_child, numbers.Next());
+			Scene::Unlink(a_child);
+		}
+		void Run() { handlers.Run(numbers); }
+		void Check()
+		{
+			Run();
+			Object* tops[]{ root.get() };
+			CheckWorld(handlers.index, tops);
+		}
+		Index::Answer AnswerOf(const std::shared_ptr<Object>& a_object)
+		{
+			Index::LeftObject left;
+			return handlers.index.AnswerOf(a_object.get(), left);
+		}
+		bool InWorld(std::size_t a_geometry) { return handlers.index.InWorld(geometry[a_geometry].get()); }
+	};
+
+	void ReattachBeforeTheLeave()
+	{
+		Races at;
+		at.Leave(*at.child);
+		Races::Put(at.child, at.root);
+		at.Enter(*at.child);
+		Require(at.InWorld(0), "a geometry attached again counts as away");
+		at.Check();
+		Require(at.handlers.work.geometries == 0 && at.handlers.work.newer >= 3, "the leave took what came back");
+	}
+
+	void ReattachWithoutAPart()
+	{
+		Races at;
+		at.Leave(*at.child);
+		// Out of the world: the index is told nothing.
+		Scene::Unlink(*at.part);
+		Races::Put(at.child, at.root);
+		at.Enter(*at.child);
+		Require(!at.InWorld(0) && at.InWorld(2), "the part that stayed out is the world's, or the rest is not");
+		at.Check();
+		Require(at.handlers.work.geometries == 2, "the leave did not take the part alone");
+		Require(at.AnswerOf(at.geometry[0]) == Index::Answer::Left && at.AnswerOf(at.part) == Index::Answer::Left, "the part is unknown, not left");
+		// The part comes back later under another parent.
+		Races::Put(at.part, at.root);
+		at.Enter(*at.part);
+		at.Check();
+	}
+
+	void AddressReuse()
+	{
+		Races at;
+		const void* address = at.geometry[0].get();
+		at.Leave(*at.part);
+		at.geometry[0].reset();
+		at.geometry[1].reset();
+		at.part.reset();
+		// Held until the leave: a new object cannot get the address.
+		std::vector<std::shared_ptr<Object>> fresh;
+		for (int i = 0; i < 8; ++i)
+			Require((fresh.emplace_back(at.Geometry()), fresh.back().get() != address), "an object the index holds was freed");
+		at.Run();
+		at.handlers.released.clear();
+		std::shared_ptr<Object> again;
+		for (int i = 0; i < 8 && (!again || again.get() != address); ++i)
+			again = fresh.emplace_back(at.Geometry());
+		Require(again.get() == address, "the test's allocator did not give the address again");
+		Races::Put(again, at.child);
+		at.Enter(*again);
+		at.Check();
+		Require(at.AnswerOf(again) == Index::Answer::Held, "the new object at an old address is not held");
+	}
+
+	void EditsInsideALeftSubtree()
+	{
+		Races at;
+		at.Leave(*at.child);
+		// The subtree is taken apart outside the world before its leave, and a piece enters elsewhere.
+		Scene::Unlink(*at.geometry[0]);
+		Scene::Unlink(*at.part);
+		Require(!at.handlers.index.HoldsWorld(at.part.get()) && !at.handlers.index.HoldsWorld(at.geometry[0].get()), "a repeated detach would be queued");
+		Races::Put(at.geometry[0], at.root);
+		at.Enter(*at.geometry[0]);
+		at.Check();
+		Require(at.handlers.work.geometries == 2, "the leave did not take what stayed out");
+		Require(!at.handlers.index.HoldsWorld(at.part.get()), "a repeated detach would be queued after the leave");
+	}
+
+	/** @brief a_step: after which step of the attach the detach and the leave come. Returns whether the attach had so many. */
+	bool DetachDuringAnAttach(int a_step, bool a_leaveDuring, bool a_kept)
+	{
+		Races at;
+		if (a_kept)
+			for (const auto& geometry : at.geometry)
+				at.handlers.Keep(geometry.get(), 1);
+		at.Leave(*at.child);
+		at.Run();
+		Races::Put(at.child, at.root);
+		int step = 0;
+		bool left = false;
+		at.handlers.between = [&] {
+			if (step++ != a_step)
+				return;
+			at.handlers.Leave(*at.child, at.numbers.Next());
+			left = true;
+			if (a_leaveDuring)
+				at.Run();
+		};
+		at.Enter(*at.child);
+		at.handlers.between = nullptr;
+		if (!left)
+			return false;
+		Scene::Unlink(*at.child);
+		at.Check();
+		Require(!a_leaveDuring || at.handlers.work.again == 1, "the leave did not wait for the attach to end");
+		return true;
+	}
+
+	/** @brief An attach that began before the leave of the same child, and ends after it: the render finds a placement or that the object left. */
+	void NoGapWhileAttaching()
+	{
+		Races at;
+		at.Leave(*at.child);
+		Races::Put(at.child, at.root);
+		at.handlers.between = [&] {
+			at.Run();
+			for (const auto& geometry : at.geometry)
+				Require(at.handlers.index.PlacementShardOf(geometry.get()).map.contains(geometry.get()) || at.handlers.index.Left(geometry.get()), "a geometry attached again has no placement for a moment");
+		};
+		at.Enter(*at.child);
+		at.handlers.between = nullptr;
+		at.Check();
+	}
+
+	/** @brief At a_step of an attach, the child leaves and is attached elsewhere. The older attach ends last, with the older place. */
+	bool AttachEndsAfterANewerOne(int a_step)
+	{
+		Races at;
+		const auto other = MakeObject();
+		Races::Put(other, at.root);
+		at.Leave(*at.child);
+		Races::Put(at.child, at.root);
+		int step = 0;
+		bool moved = false;
+		at.handlers.between = [&] {
+			if (step++ != a_step)
+				return;
+			at.handlers.between = nullptr;
+			at.Leave(*at.child);
+			Races::Put(at.child, other);
+			at.Enter(*at.child);
+			moved = true;
+		};
+		at.Enter(*at.child);
+		at.handlers.between = nullptr;
+		at.Check();
+		return moved;
+	}
+
+	void SlowAttachHoldsNothingBack()
+	{
+		Races at;
+		std::optional<Numbers::Hold> stuck(at.numbers);
+		at.numbers.Next();
+		at.Leave(*at.child);
+		at.Run();
+		Require(at.AnswerOf(at.geometry[0]) == Index::Answer::Left, "a leave waited for an attach elsewhere");
+		Require(at.handlers.index.structures.empty() && at.handlers.index.leaves.load() == 1, "the leave is not noted for its second time");
+		stuck.reset();
+		at.Check();
+	}
+
+	void AttachUnderALeftNode()
+	{
+		Races at;
+		at.Leave(*at.child);
+		const void* ancestors[]{ at.part.get(), at.child.get() };
+		Require(at.handlers.index.AnyAway(ancestors), "an attach under a left root would enter the world");
+		Races::Put(at.child, at.root);
+		at.Enter(*at.child);
+		Require(!at.handlers.index.AnyAway(ancestors), "an attach under a root that came back would not enter the world");
+		at.Check();
+	}
+
+	void WritersAfterTheDetach()
+	{
+		Races at;
+		Require(at.InWorld(0), "an in-world geometry counts as away");
+		at.Leave(*at.child);
+		Require(!at.InWorld(0) && !at.InWorld(2), "a writer would still move a geometry that left");
+		Require(at.AnswerOf(at.geometry[0]) == Index::Answer::Held, "a left geometry is unknown before its leave");
+		at.Run();
+		Require(at.AnswerOf(at.geometry[0]) == Index::Answer::Left && at.AnswerOf(at.child) == Index::Answer::Left, "a left object is unknown after its leave");
+	}
+
+	void NodesWithoutGeometry()
+	{
+		Races at;
+		// The part's geometries leave one by one. The part itself stays watched, and leaves with the child.
+		at.Leave(*at.geometry[0]);
+		at.Leave(*at.geometry[1]);
+		at.Check();
+		Require(at.handlers.index.boundNodes.contains(at.part.get()), "the part is not watched");
+		at.Leave(*at.child);
+		at.Check();
+		Require(!at.handlers.index.boundNodes.contains(at.part.get()), "a node with no geometry under it stayed");
+	}
+
+	// ---- The same on threads ----
+
+	/** @brief Threads that each edit their own part of the world, beside one that does the leaves and the prunes. Run under a race detector too. */
+	void Threads()
+	{
+		constexpr std::size_t kThreads = 4;
+		Numbers numbers;
+		Handlers handlers;
+		std::array<int, 4> keys{};
+		const auto root = MakeObject();
+		std::array<std::shared_ptr<Object>, kThreads> tops;
+		for (auto& top : tops) {
+			top = MakeObject();
+			top->fade = true;
+			Races::Put(top, root);
+		}
+		std::atomic<bool> stop{ false };
+		std::thread leaves([&] {
+			std::uint64_t version = 0;
+			while (!stop.load()) {
+				handlers.Run(numbers, 3);
+				handlers.released.clear();
+				std::vector<const void*> held;
+				{
+					const std::shared_lock lock(handlers.index.structureLock);
+					for (const auto& [geometry, structure] : handlers.index.structures)
+						if (held.size() < 4)
+							held.push_back(geometry);
+				}
+				for (const void* geometry : held)
+					handlers.Keep(geometry, ++version);
+				handlers.Prune(version, {});
+				handlers.released.clear();
+			}
+		});
+		std::vector<std::thread> threads;
+		for (std::size_t t = 0; t < kThreads; ++t)
+			threads.emplace_back([&, t] {
+				std::mt19937 random(static_cast<std::uint32_t>(t));
+				std::vector<std::shared_ptr<Object>> out;
+				for (int step = 0; step < 4000; ++step) {
+					auto& top = *tops[t];
+					if (top.children.size() < 6 || random() % 2) {
+						std::shared_ptr<Object> child;
+						if (!out.empty() && random() % 2) {
+							child = out.back();
+							out.pop_back();
+						} else {
+							child = MakeObject();
+							child->ordered = random() % 2 != 0;
+							for (std::uint32_t i = 0, count = 1 + random() % 80; i < count; ++i) {
+								auto geometry = MakeObject();
+								geometry->geometry = true;
+								geometry->property = &keys[random() % 3];
+								geometry->alpha = &keys[3];
+								Races::Put(geometry, child);
+							}
+						}
+						Races::Put(child, tops[t]);
+						const Numbers::Hold hold(numbers);
+						handlers.Seed(*child, numbers.Next());
+					} else {
+						auto& child = *top.children[random() % top.children.size()];
+						handlers.index.NoteLeave(&child, 0, false, [&] { return numbers.Next(); });
+						out.push_back(Scene::Unlink(child));
+						for (int look = 0; look < 4; ++look) {
+							const auto& geometry = out.back()->children[random() % out.back()->children.size()];
+							Index::LeftObject left;
+							Require(handlers.index.AnswerOf(geometry.get(), left) != Index::Answer::Unknown, "a left geometry is unknown for a moment");
+						}
+						if (out.size() > 4)
+							out.erase(out.begin());
+					}
+				}
+			});
+		for (auto& thread : threads)
+			thread.join();
+		stop.store(true);
+		leaves.join();
+		handlers.Run(numbers);
+		Object* all[]{ root.get() };
+		CheckWorld(handlers.index, all);
+		for (const auto& top : tops)
+			handlers.Leave(*top, numbers.Next());
+		handlers.Leave(*root, numbers.Next());
+		handlers.Run(numbers);
+		RequireEmpty(handlers);
 	}
 
 	/** @brief Compare names what differs: without this a comparison that looks at nothing would pass. */
@@ -543,11 +1156,9 @@ namespace
 	{
 		Scene one(7), two(7);
 		const auto tree = one.Make(3);
-		one.handlers.Seed(*[&] {
-			one.Attach(tree, *one.root, false);
-			return tree.get();
-		}());
-		two.handlers.Seed(*tree);
+		one.Attach(tree, *one.root, false);
+		one.handlers.Seed(*tree, 1);
+		two.handlers.Seed(*tree, 1);
 		IndexReport same;
 		one.handlers.index.Compare(two.handlers.index, same);
 		Require(same, "two indexes fed alike differ");
@@ -568,7 +1179,22 @@ namespace
 
 int main()
 {
-	RandomEdits();
+	RandomEdits(false);
+	RandomEdits(true);
+	ReattachBeforeTheLeave();
+	ReattachWithoutAPart();
+	AddressReuse();
+	EditsInsideALeftSubtree();
+	for (const bool during : { false, true })
+		for (const bool kept : { false, true })
+			for (int step = 0; DetachDuringAnAttach(step, during, kept); ++step) {}
+	NoGapWhileAttaching();
+	for (int step = 0; AttachEndsAfterANewerOne(step); ++step) {}
+	SlowAttachHoldsNothingBack();
+	AttachUnderALeftNode();
+	WritersAfterTheDetach();
+	NodesWithoutGeometry();
+	Threads();
 	CompareFindsDifferences();
 	std::puts("SceneIndexTests passed");
 	return 0;

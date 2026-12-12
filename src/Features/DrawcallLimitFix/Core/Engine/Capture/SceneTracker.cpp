@@ -46,6 +46,7 @@ namespace DCLF
 		std::mutex heldDetachLock;
 		std::vector<HeldDetach> heldDetaches;
 		std::atomic<std::uint32_t> heldDetachCount{ 0 };
+		std::atomic<std::uint64_t> heldDetachRounds{ 0 };
 		std::atomic<std::uint64_t> heldDetachesBeforeCapture{ 0 };  // TakeHeldDetachesBeforeCapture
 
 		/** @brief Takes a_child's held detach, if any. */
@@ -203,16 +204,22 @@ namespace DCLF
 
 	void SceneTracker::PushHeldDetaches()
 	{
-		if (!heldDetachCount.load(std::memory_order_acquire))
-			return;
-		std::vector<HeldDetach> taken;
-		{
-			std::scoped_lock lock(heldDetachLock);
-			taken.swap(heldDetaches);
-			heldDetachCount.store(0, std::memory_order_release);
+		if (heldDetachCount.load(std::memory_order_acquire)) {
+			std::vector<HeldDetach> taken;
+			{
+				std::scoped_lock lock(heldDetachLock);
+				taken.swap(heldDetaches);
+				heldDetachCount.store(0, std::memory_order_release);
+			}
+			for (const auto& held : taken)
+				PushChain(held.oldest, held.newest, 1u << static_cast<std::uint32_t>(SceneWake::Detach));
 		}
-		for (const auto& held : taken)
-			PushChain(held.oldest, held.newest, 1u << static_cast<std::uint32_t>(SceneWake::Detach));
+		heldDetachRounds.fetch_add(1, std::memory_order_release);
+	}
+
+	std::uint64_t SceneTracker::HeldDetachRounds()
+	{
+		return heldDetachRounds.load(std::memory_order_acquire);
 	}
 
 	void SceneTracker::PushCaptured(Event* a_event, const RE::NiAVObject* a_root)
@@ -247,11 +254,13 @@ namespace DCLF
 		event->thread = static_cast<std::uint32_t>(::GetCurrentThreadId());
 		event->node.reset(a_child);
 		CollectAncestors(a_child, event->ancestors);
+		// Before the capture looks whether the child is in the world: a detach above it on another thread then has the later number.
+		const std::uint64_t ticket = SceneCapture::NextSequence();
 		event->captured = SceneCapture::CaptureAttached(*a_child);
 		// The child's parent now, or for a parentless root the node whose array took it. A category edit is counted after the push, so a
 		// category capture that sees it is taken after the event is on the stack, and the pass that applies the capture has the event.
 		bool categoryEdit = false;
-		NoteEdit(a_child, a_parent ? a_parent : a_child->parent, event->captured != nullptr, true, &categoryEdit);
+		NoteEdit(a_child, a_parent ? a_parent : a_child->parent, event->captured != nullptr, true, ticket, &categoryEdit);
 		if (const auto* root = watchedRoot.load(std::memory_order_acquire); root && a_child != root && Under(a_child, root))
 			SubtreeEvents().Push(SubtreeEvent{ a_child, SubtreeEvent::Kind::Attached });
 		// The held detach of this child goes with its attach, so the scene pass applies them together as a move.
@@ -282,23 +291,21 @@ namespace DCLF
 			return;
 		// Before the engine's detach, so the child's parent is still the node it leaves.
 		const bool inWorld = SceneCapture::InWorld(a_child);
-		const bool unheldExit = NoteEdit(a_child, a_parent ? a_parent : a_child->parent, inWorld, false);
+		const bool unheldExit = NoteEdit(a_child, a_parent ? a_parent : a_child->parent, inWorld, false, 0);
 		// Name each watched key it takes away before the engine can free any of them.
 		if (const auto* root = watchedRoot.load(std::memory_order_acquire); root && a_child != root && Under(a_child, root))
 			Engine::ForEachLive(a_child, [](RE::NiAVObject& a_object, std::uint32_t) { SubtreeEvents().Push(SubtreeEvent{ &a_object, SubtreeEvent::Kind::Removed }); });
+		// A subtree outside the world left it with a node above, whose detach takes it out of the mirror too.
+		if (!inWorld)
+			return;
 		auto* event = new Event{};
 		event->type = EventType::Detached;
 		event->thread = static_cast<std::uint32_t>(::GetCurrentThreadId());
 		event->unheldExit = unheldExit;
+		event->detachedRoot = a_child;
 		CollectAncestors(a_child, event->ancestors);
-		CollectGeometry(a_child, event->removed, inWorld ? &event->removedNodes : nullptr);
-		if (inWorld)
-			event->detachedRoot = a_child;
-		if (event->removed.empty() && !inWorld) {
-			delete event;
-			return;
-		}
-		// Numbered at the hook, so a capture of the subtree back in the world outranks it however late a held detach is pushed.
+		// Numbered at the hook, so a capture of the subtree back in the world outranks it however late a held detach is pushed. Numbered last,
+		// since another thread's capture still finds the subtree in place until the hook returns, and one numbered later than this would keep it.
 		event->sequence = SceneCapture::NextSequence();
 		// The engine re-equips with a detach and attach of the same child, which no scene pass may split. So a plain detach waits for
 		// that attach or the game update's capture, pinned so no new object takes its address.
@@ -398,7 +405,7 @@ namespace DCLF
 		}
 	}
 
-	void SceneTracker::CollectGeometry(RE::NiAVObject* a_root, std::vector<RE::BSGeometry*>& a_out, std::vector<const void*>* a_nodes)
+	void SceneTracker::CollectGeometry(RE::NiAVObject* a_root, std::vector<RE::BSGeometry*>& a_out)
 	{
 		if (!a_root)
 			return;
@@ -407,8 +414,6 @@ namespace DCLF
 		Engine::ForEachLive(a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
 			if (auto* geometry = a_object.AsGeometry())
 				a_out.push_back(geometry);
-			else if (auto* node = a_object.AsNode(); node && a_nodes)
-				a_nodes->push_back(node);
 		});
 	}
 
@@ -417,10 +422,13 @@ namespace DCLF
 		categoryEdits.fetch_add(1, std::memory_order_release);
 	}
 
-	bool SceneTracker::NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached, bool* a_categoryEdit)
+	bool SceneTracker::NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached, std::uint64_t a_ticket, bool* a_categoryEdit)
 	{
-		// The simulation publication's scene family: the structure of what the edit moves, computed again on this thread.
-		ScenePublish::NoteStructure(a_child, a_parent, a_attached, a_inWorld);
+		// The simulation publication's scene family.
+		if (a_attached)
+			ScenePublish::NoteAttached(a_child, a_parent, a_inWorld, a_ticket);
+		else
+			ScenePublish::NoteDetaching(a_child, a_parent, a_inWorld);
 		// The particle manager holds its masters without being their parent, so its edits are counted apart.
 		const auto* owner = unheldOwner.load(std::memory_order_acquire);
 		const bool unheld = owner && a_parent == owner;

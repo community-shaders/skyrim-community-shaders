@@ -66,6 +66,7 @@ namespace DCLF::Scene
 		// A throw hands the batch and its engine references to the render thread, never destroys it here.
 		BatchUnwindGuard unwindGuard(*this, batch);
 		batch->floor = SceneCapture::SequenceFloor();
+		batch->heldDetachRounds = SceneTracker::HeldDetachRounds();
 		// Their writers push the mirror update first, so it is always in this batch or an earlier one.
 		DrainChannels(Api::ChannelApply::BeforeStructural, batch->channelKeys);
 		// Only pointer moves here, in push order.
@@ -308,7 +309,6 @@ namespace DCLF::Scene
 	{
 		DCLF_SCENE_PART(AttachDetach, "CS.DCLF.Scene.AttachDetach");
 		// The engine moves objects between containers by detach plus attach, so a detach leaves only if nothing reattached the geometry by the batch's end.
-		std::vector<RE::BSGeometry*> detached;
 		// Prepare the attaches' subtrees first, then merge each at its event. Event order matters only to the merges.
 		auto& a = attachStats;
 		a.structuralEvents += a_index.structural.size();
@@ -356,7 +356,6 @@ namespace DCLF::Scene
 				}
 			} else if (event->type == SceneTracker::EventType::Detached) {
 				++stats.detachedEvents;
-				detached.insert(detached.end(), event->removed.begin(), event->removed.end());
 			}
 		}
 		if (subtreeMode != 0) {
@@ -366,7 +365,7 @@ namespace DCLF::Scene
 		}
 		a.ancestorMs += ancestorMs;
 		a.mergeMs += mergeMs + serialMs;
-		ApplyDetaches(detached);
+		ApplyDetaches(mirror.TakeDetachedGeometries());
 	}
 
 	void Coordinator::ApplyDetaches(const std::vector<RE::BSGeometry*>& a_detached)
@@ -596,11 +595,7 @@ namespace DCLF::Scene
 				if (event->type == SceneTracker::EventType::Attached) {
 					ApplyMirrorAttach(mirror, mirrorPreps, *event, nextPrep);
 				} else if (event->type == SceneTracker::EventType::Detached) {
-					// Must run before the records go.
-					if (event->detachedRoot && !rootMarks.empty())
-						UnmarkDetached(event->detachedRoot, event->removedNodes, event->sequence);
-					if (event->detachedRoot)
-						attachStats.detachKeptNewer += mirror.Detach(event->detachedRoot, event->removed, event->removedNodes, event->sequence);
+					DetachFromMirror(event->detachedRoot, event->sequence);
 				} else if (event->type == SceneTracker::EventType::Stacked) {
 					// Ordered after the attaches pushed before it, such as a LOD gate's incoming blocks.
 					ComponentsStacked(Api::EngineChannelId{ event->stackedChannel },
@@ -611,6 +606,10 @@ namespace DCLF::Scene
 			}
 		};
 		apply(a_batch.head);
+		for (const auto& [orphan, sequence] : mirror.TakeOrphans(a_batch.heldDetachRounds)) {
+			++attach.orphans;
+			DetachFromMirror(orphan, sequence);
+		}
 		if (kind != AttachStats::kMirrorKinds)
 			attach.mirrorKindMs[kind] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - runStart).count();
 		CountMirrorWork();
@@ -618,6 +617,16 @@ namespace DCLF::Scene
 		mirrorPreps.clear();
 		attachStats.mirrorApplyMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - applyStart).count();
 		Diagnostics::Notify(Diagnostics::MirrorEventsApplied{ *this, std::span(a_batch.channelKeys).first(Extensions::RegisteredEngineChannels().size()) });
+	}
+
+	void Coordinator::DetachFromMirror(const void* a_root, std::uint64_t a_sequence)
+	{
+		const auto subtree = mirror.Below(a_root, a_sequence);
+		// Must run before the records go.
+		if (!rootMarks.empty())
+			UnmarkDetached(a_root, subtree.nodes, a_sequence);
+		mirror.Detach(a_root, subtree);
+		attachStats.detachKeptNewer += subtree.keptNewer;
 	}
 
 	void Coordinator::ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo)
