@@ -58,6 +58,15 @@ struct Feature
 	virtual std::string GetName() = 0;
 	virtual std::string GetShortName() = 0;
 	virtual std::string GetDisplayName() { return GetName(); }
+
+	/** @brief Names a renamed feature was saved under before, so a user's settings and boot toggle carry over. */
+	struct LegacyNames
+	{
+		std::string name;       ///< Former GetName(): the key of its settings in the user config
+		std::string shortName;  ///< Former GetShortName(): the key of its Disable at Boot toggle
+	};
+	/** @brief The feature's names before a rename; empty when it was never renamed. */
+	virtual LegacyNames GetLegacyNames() const { return {}; }
 	virtual std::string GetFeatureModLink() { return ""; }
 	virtual std::string_view GetShaderDefineName() { return ""; }
 
@@ -400,6 +409,15 @@ public:
 	 * @return Pointer to the feature if found and loaded, nullptr otherwise.
 	 */
 	static Feature* FindFeatureByShortName(const std::string& shortName);
+
+	/**
+	 * @brief Maps a renamed feature's former short name to its current one, so files written before the rename (packs,
+	 * Baseline files, saved favourites and boot toggles) still reach it.
+	 *
+	 * @param shortName A short name as stored.
+	 * @return The current short name, or shortName unchanged when no feature was renamed from it.
+	 */
+	static std::string CurrentShortName(const std::string& shortName);
 
 	/**
 	 * @brief Gets sorted short names of all loaded features that appear in the menu.

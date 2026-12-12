@@ -25,7 +25,7 @@
 #include "Features/PerformanceOverlay.h"
 #include "Features/PostProcessing.h"
 #include "Features/PostProcessing/HistogramAutoExposure.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Features/RemoteControl/NvPerf.h"
 #include "Features/Skin.h"
 #include "Features/SkySync.h"
@@ -151,9 +151,9 @@ void State::Draw(bool a_isCompute)
 			cloudShadows.SkyShaderHacks();
 		}
 
-		if (globals::features::rainRefraction.loaded) {
-			ZoneScopedN("RainRefraction::ParticleShaderHacks");
-			globals::features::rainRefraction.ParticleShaderHacks();
+		if (globals::features::realRain.loaded) {
+			ZoneScopedN("RealRain::ParticleShaderHacks");
+			globals::features::realRain.ParticleShaderHacks();
 		}
 
 		if (terrainHelper.loaded) {
@@ -561,6 +561,25 @@ void State::Load(bool a_allowReload)
 		logger::info("No usable user config at: {}", userConfigFilePath.string());
 	}
 
+	// Renamed features keep the settings and boot toggle saved under their former names
+	for (auto* feature : Feature::GetFeatureList()) {
+		const auto legacy = feature->GetLegacyNames();
+		if (!legacy.name.empty() && !userSettings.contains(feature->GetName())) {
+			if (const auto found = userSettings.find(legacy.name); found != userSettings.end()) {
+				logger::info("Moving {} settings to {}", legacy.name, feature->GetName());
+				userSettings[feature->GetName()] = std::move(*found);
+				userSettings.erase(legacy.name);
+			}
+		}
+		if (const auto boot = userSettings.find("Disable at Boot"); !legacy.shortName.empty() && boot != userSettings.end() && boot->is_object() &&
+																	!boot->contains(feature->GetShortName())) {
+			if (const auto found = boot->find(legacy.shortName); found != boot->end()) {
+				(*boot)[feature->GetShortName()] = *found;
+				boot->erase(legacy.shortName);
+			}
+		}
+	}
+
 	// Before the layering below, so a newly applied default pack's Baseline and boot toggles take effect this launch.
 	const auto defaultPackBootToggles = UnifiedPresetCatalog::GetSingleton().ApplyDefaultPackIfNew();
 
@@ -617,7 +636,7 @@ void State::Load(bool a_allowReload)
 		ClearDisabledFeatures();
 		for (auto& [featureName, featureStatus] : disabledFeaturesJson.items()) {
 			if (featureStatus.is_boolean()) {
-				disabledFeatures[featureName] = featureStatus.get<bool>();
+				disabledFeatures[Feature::CurrentShortName(featureName)] = featureStatus.get<bool>();
 			} else {
 				logger::warn("Invalid entry for feature '{}' in 'Disable at Boot', expected boolean.", featureName);
 			}
@@ -923,7 +942,7 @@ void State::LoadFromJson(nlohmann::json& settings)
 		favoriteFeatures.clear();
 		for (auto& [featureName, isFavorite] : settings["Favorites"].items()) {
 			if (isFavorite.is_boolean() && isFavorite.get<bool>())
-				favoriteFeatures[featureName] = true;
+				favoriteFeatures[Feature::CurrentShortName(featureName)] = true;
 		}
 	}
 

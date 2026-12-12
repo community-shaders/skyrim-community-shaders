@@ -120,7 +120,7 @@ file_common_defines:
             - CLOUD_SHADOWS
             - WATER_EFFECTS
             - SSS
-            - RAIN_REFRACTION
+            - REAL_RAIN
         VSHADER:
             - IBL
             - DYNAMIC_CUBEMAPS
@@ -133,7 +133,7 @@ file_common_defines:
             - CLOUD_SHADOWS
             - WATER_EFFECTS
             - SSS
-            - RAIN_REFRACTION
+            - REAL_RAIN
         CSHADER: []
     Effect.hlsl:
         PSHADER:
@@ -2331,7 +2331,7 @@ shaders:
                   - CLOUD_SHADOWS
                   - WATER_EFFECTS
                   - SSS
-                  - RAIN_REFRACTION
+                  - REAL_RAIN
               entries:
                   - entry: Particle:Pixel:0
                     defines: []
@@ -2369,7 +2369,7 @@ shaders:
                   - CLOUD_SHADOWS
                   - WATER_EFFECTS
                   - SSS
-                  - RAIN_REFRACTION
+                  - REAL_RAIN
               entries:
                   - entry: Particle:Vertex:0
                     defines: []

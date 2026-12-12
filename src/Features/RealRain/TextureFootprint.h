@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <span>
 
-namespace RainRefractionTexture
+namespace RealRainTexture
 {
 	struct Footprint
 	{
