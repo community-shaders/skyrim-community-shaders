@@ -10,6 +10,7 @@
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/PassBuilders.h>
 #include <Render/PreparedPass.h>
+#include <Resources/BackedResource.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/Buffers/VersionedBuffer.h>
 
@@ -31,6 +32,16 @@ namespace RenderGraph
 		return host ? BufferRefOf(host->Device(), a_buffer, a_offset, a_where) : BufferRef{};
 	}
 
+	namespace
+	{
+		/** @brief The ref of a_buffer's current backing. It names the backing, so whoever keeps it must hold the buffer still or follow its moves. */
+		BufferRef CurrentRef(const org::Buffer& a_buffer, std::uint64_t a_offset)
+		{
+			const auto version = org::CaptureBackingVersion(const_cast<org::Buffer&>(a_buffer));
+			return version ? ToBufferRef(version->ViewRef(a_offset)) : BufferRef{};
+		}
+	}
+
 	BufferRef BufferRefOf(const org::Buffer& a_buffer, std::uint64_t a_offset, std::source_location a_where)
 	{
 		// The validator judges an ORG buffer by the graph's own rule, not as a handle.
@@ -41,22 +52,21 @@ namespace RenderGraph
 			return {};
 		// The ref names a slot whose descriptors name this native buffer, so the buffer must not move while the ref is out.
 		Relocation::FollowAtIdle(a_buffer);
-		return MakeBufferRef(host->Device(), const_cast<org::Buffer&>(a_buffer).GetAPIResource().GetHandle(), a_offset, a_where);
+		return CurrentRef(a_buffer, a_offset);
 	}
 
-	BufferRef DeclaredRefOf(const org::Buffer& a_buffer, std::uint64_t a_offset, std::source_location a_where)
+	BufferRef DeclaredRefOf(const org::Buffer& a_buffer, std::uint64_t a_offset, std::source_location)
 	{
-		auto* host = RenderGraphRuntime::Get().Host();
-		if (!host)
+		if (!RenderGraphRuntime::Get().Host())
 			return {};
 		Relocation::FollowAtIdle(a_buffer);
-		return MakeBufferRef(host->Device(), const_cast<org::Buffer&>(a_buffer).GetAPIResource().GetHandle(), a_offset, a_where);
+		return CurrentRef(a_buffer, a_offset);
 	}
 
-	BufferRef DeclaredRefOf(rhi::Device a_device, const org::Buffer& a_buffer, std::uint64_t a_offset, std::source_location a_where)
+	BufferRef DeclaredRefOf(rhi::Device a_device, const org::Buffer& a_buffer, std::uint64_t a_offset, std::source_location)
 	{
 		Relocation::FollowAtIdle(a_buffer);
-		return MakeBufferRef(a_device, const_cast<org::Buffer&>(a_buffer).GetAPIResource().GetHandle(), a_offset, a_where);
+		return a_device ? CurrentRef(a_buffer, a_offset) : BufferRef{};
 	}
 
 	namespace
@@ -182,7 +192,7 @@ namespace RenderGraph
 		if (buffer->Get() != a_backing)
 			buffer->PublishLate(a_backing, std::move(a_owner));
 		Relocation::FollowAtIdle(*a_backing);
-		const BufferRef ref = MakeBufferRef(host->Device(), a_backing->GetAPIResource().GetHandle(), 0, std::source_location::current());
+		const BufferRef ref = CurrentRef(*a_backing, 0);
 		latch->Set(a_used ? a_used : ref);
 		return ref;
 	}
@@ -224,7 +234,7 @@ namespace RenderGraph
 					auto* host = RenderGraphRuntime::Get().Host();
 					if (!current || !host)
 						continue;  // no version published yet
-					declared = MakeBufferRef(host->Device(), current->GetAPIResource().GetHandle(), 0, std::source_location::current());
+					declared = CurrentRef(*current, 0);
 					if (latched.frame != frame || RefFrame() != frame) {
 						counts.skipped.fetch_add(1, std::memory_order_relaxed);
 						continue;

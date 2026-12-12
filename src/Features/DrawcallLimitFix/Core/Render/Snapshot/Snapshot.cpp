@@ -819,8 +819,6 @@ namespace DCLF
 		TracyCZoneN(adoptVersions, "CS.DCLF.Snapshot.AdoptVersions", true);
 		const auto versions = snapshot->revision ? snapshot->revision->Get<NamedVersions>(Impl::SceneRevisions::kVersionsSlot) : nullptr;
 		if (versions && versions->AdoptAll()) {
-			if (auto* host = RenderGraphRuntime::Get().Host())
-				host->NoteNewVersions();
 			if (s.growthAdoptedFrame == ~0u)
 				s.growthAdoptedFrame = frame;
 		}

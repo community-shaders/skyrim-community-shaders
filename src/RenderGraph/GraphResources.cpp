@@ -603,9 +603,6 @@ namespace GraphResources
 		} catch (const std::exception& e) {
 			fail(e.what());
 		}
-		// Tickets prepared before resolved the old version, so they are prepared again.
-		if (auto* host = RenderGraphRuntime::Get().Host())
-			host->NoteNewVersions();
 	}
 
 	void Resource::Register(org::RenderGraph& a_graph) const

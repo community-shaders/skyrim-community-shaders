@@ -98,4 +98,11 @@ namespace FrameAnchors
 	* own references, so frames in flight are unaffected. Returns how many went.
 	*/
 	std::size_t DropStaleVersionRecordings();
+
+	/**
+	* @brief Render owner, after the seal's relocation commit. Drops the kept segment recordings that bound memory a move left behind.
+	* No lookup returns them, and each would hold that memory until its description is asked for again. Does nothing while no bound
+	* memory was left behind since the last call.
+	*/
+	void DropSupersededRecordings();
 }

@@ -3,6 +3,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
+#include "RenderGraph/Frame/RevisionRecordings.h"
 #include "RenderGraphRuntimeInternal.h"
 #include "Vram/BlockTrim.h"
 
@@ -181,6 +182,7 @@ void RenderGraphRuntime::SealPresented()
 	if (impl && impl->host && FrameAnchors::IsRenderOwner()) {
 		if (impl->native)
 			RenderGraph::Engine::Native::FollowRelocations();
+		FrameAnchors::DropSupersededRecordings();
 		StartMover(impl->native);
 	}
 	// Empty allocator blocks go back to the driver near the budget.

@@ -781,8 +781,7 @@ epochs at about 120 ms each, after five shadow maps were imported. The causes, f
 -   Clients registering, refreshing, arming one-shot passes and one-shot passes that ran rebuilt their own anchors' epochs. These
     are the small bursts (41 bursts, 62 builds).
 
-The buffers Drawcall Limit Fix grows "as graph work" are versioned buffers: a new version needs no rebuild
-(`GraphHost::NoteNewVersions`). What rebuilds next to them is the shadow view slots' growth, which makes new per-slot buffers the
+The buffers Drawcall Limit Fix grows "as graph work" are versioned buffers: a new version needs no rebuild. What rebuilds next to them is the shadow view slots' growth, which makes new per-slot buffers the
 shadow passes declare.
 
 **What changed.**
