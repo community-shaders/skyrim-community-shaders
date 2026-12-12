@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <set>
@@ -230,8 +231,9 @@ namespace
 	struct Handlers
 	{
 		bool walks = false;  // detaches walk the tree and take it out at once (the check's handlers) instead of leaving it to LeaveSlice
+		void (*wake)() = nullptr;  // with one, the index keeps its dirty keys, as the published index does
 		std::atomic<std::uint64_t> order{ 0 };
-		Index index{ order, nullptr };
+		Index index{ order, wake };
 		std::vector<Ref> released;
 		std::uint64_t now = 0;
 		Index::LeaveRun run;
@@ -1497,6 +1499,66 @@ namespace
 		Require(!prepare(torn, 64), "a record with another parent was taken");
 	}
 
+	/**
+	* @brief An attach that moves the ordinals of geometries a composition is halfway through: those composed before it keep the old ones for
+	* that composition, and it leaves their keys for the next, which has them all right.
+	*/
+	void LinkBetweenTwoSlices()
+	{
+		Handlers handlers{ .wake = [] {} };
+		Property property, alpha;
+		const auto root = MakeObject(), sort = MakeObject();
+		sort->ordered = true;
+		const auto geometry = [&] {
+			auto object = MakeObject();
+			object->geometry = true;
+			object->property = &property;
+			object->alpha = &alpha;
+			return object;
+		};
+		constexpr std::size_t kCount = Index::kSortSlice * 2 + 3;
+		std::vector<std::shared_ptr<Object>> entries;
+		for (std::size_t i = 0; i < kCount; ++i)
+			Races::Put(entries.emplace_back(geometry()), sort);
+		Races::Put(sort, root);
+		handlers.Seed(*root, 1);
+		const auto first = geometry();  // before its siblings, so each of them moves up by one
+		std::vector<std::uint32_t> composed(kCount, kNotFound);
+		const auto compose = [&](const std::vector<std::size_t>& a_entries, std::size_t a_attachAt) {
+			handlers.index.ForSortPlaces(
+				0, a_entries.size(),
+				[&](std::size_t a_at) -> const void* {
+					if (a_at == a_attachAt) {
+						first->parent = sort.get();
+						sort->children.insert(sort->children.begin(), first);
+						handlers.Seed(*first, 2);
+					}
+					return entries[a_entries[a_at]].get();
+				},
+				[&](std::size_t a_at, const Index::SortPlace& a_place) {
+					Require(a_place.held && a_place.ordered == sort.get(), "a composition did not find a structure");
+					composed[a_entries[a_at]] = a_place.orderedIndex;
+				});
+		};
+		const auto drain = [&] {
+			const std::unique_lock lock(handlers.index.structureLock);
+			return std::exchange(handlers.index.structureDirty, {});
+		};
+		drain();
+		std::vector<std::size_t> all(kCount);
+		std::iota(all.begin(), all.end(), std::size_t{ 0 });
+		compose(all, Index::kSortSlice);
+		for (std::size_t i = 0; i < kCount; ++i)
+			Require(composed[i] == i + (i < Index::kSortSlice ? 0 : 1), "the attach did not come between the two slices");
+		std::vector<std::size_t> again;
+		for (const void* key : drain())
+			if (const auto it = std::ranges::find(entries, key, [](const auto& a_entry) -> const void* { return a_entry.get(); }); it != entries.end())
+				again.push_back(static_cast<std::size_t>(it - entries.begin()));
+		compose(again, kNotFound);
+		for (std::size_t i = 0; i < kCount; ++i)
+			Require(composed[i] == i + 1, "an entry composed before an attach kept its old ordinal");
+	}
+
 	// ---- The same on threads ----
 
 	/** @brief Threads that each edit their own part of the world, beside one that does the leaves and the prunes. Run under a race detector too. */
@@ -1635,6 +1697,7 @@ int main()
 		AttachUnderALeftNode();
 		WritersAfterTheDetach();
 		NodesWithoutGeometry();
+		LinkBetweenTwoSlices();
 		for (int kind = 0; kind < static_cast<int>(Written::kCount); ++kind)
 			for (int step = 0; WriteDuringAnAttach(static_cast<Written>(kind), step); ++step) {}
 		Threads();

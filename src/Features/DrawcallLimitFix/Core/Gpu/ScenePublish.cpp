@@ -579,17 +579,17 @@ namespace DCLF::ScenePublish
 		}
 
 		/**
-		* @brief An entry's other half from the records: false when one it needs is missing. a_structure is the geometry's (copied under the
-		* structure lock). Mirrors FrameValues' StoreListedRoot, StoreFadeNode and StoreForwardSort.
+		* @brief An entry's other half from the records: false when one it needs is missing. a_place is the geometry's. Mirrors
+		* FrameValues' StoreListedRoot, StoreFadeNode and StoreForwardSort.
 		*/
-		bool Compose(const void* a_geometry, const void* a_listedRoot, bool a_layer, const Structure* a_structure, OtherHalf& a_out, EntryKeys& a_keys)
+		bool Compose(const void* a_geometry, const void* a_listedRoot, bool a_layer, const Index::SortPlace& a_place, OtherHalf& a_out, EntryKeys& a_keys)
 		{
 			a_keys = {};
 			a_keys.keys[EntryKeys::kGeometry] = a_geometry;
 			a_keys.keys[EntryKeys::kRoot] = a_listedRoot;
 			std::memset(&a_out, 0, sizeof(a_out));
 			GeometryValues geometry;
-			if (!a_structure || !g_index.geometries.Get(a_geometry, geometry))
+			if (!a_place.held || !g_index.geometries.Get(a_geometry, geometry))
 				return false;
 			a_keys.keys[EntryKeys::kProperty] = geometry.property;
 			a_keys.keys[EntryKeys::kAlpha] = geometry.alpha;
@@ -627,7 +627,7 @@ namespace DCLF::ScenePublish
 			const void* fadeNode = hasProperty ? property.fadeNode : nullptr;
 			std::uint32_t fadeIndex = kNotFound;
 			bool fadeOnChain = false;
-			for (const auto& [node, index] : a_structure->fadeNodes)
+			for (const auto& [node, index] : a_place.fadeNodes)
 				if (node == fadeNode) {
 					fadeOnChain = true;
 					fadeIndex = index;
@@ -640,15 +640,17 @@ namespace DCLF::ScenePublish
 				fading = fade.currentFade < 1.0f;
 			}
 			if (blended || fading) {
-				const void* sort = a_structure->ordered ? a_structure->ordered : fading ? fadeNode : nullptr;
-				const std::uint32_t index = a_structure->ordered ? a_structure->orderedIndex : fadeIndex;
+				const void* sort = a_place.ordered;
+				if (!sort && fading)
+					sort = fadeNode;
+				const std::uint32_t index = a_place.ordered ? a_place.orderedIndex : fadeIndex;
 				a_keys.keys[EntryKeys::kSort] = sort;
 				if (sort && index != kNotFound) {
 					NodeValues node;
 					if (!g_index.nodes.Get(sort, node))
 						return false;
 					std::uint32_t key = index;
-					if (sort == fadeNode && !a_structure->ordered)
+					if (sort == fadeNode && !a_place.ordered)
 						key = 0xFFFFu - (std::min)(key, 0xFFFEu);
 					a_out.half[8] = node.bound[0];
 					a_out.half[9] = node.bound[1];
@@ -656,7 +658,7 @@ namespace DCLF::ScenePublish
 					a_out.half[11] = std::bit_cast<float>(key + 1);
 				}
 			} else
-				a_keys.keys[EntryKeys::kSort] = a_structure->ordered;
+				a_keys.keys[EntryKeys::kSort] = a_place.ordered;
 			// The layer's fade node.
 			if (a_layer && geometry.layer) {
 				a_keys.keys[EntryKeys::kLayer] = geometry.layer;
@@ -670,10 +672,6 @@ namespace DCLF::ScenePublish
 				a_out.layerFade[3] = -1.0f;
 			}
 			return true;
-		}
-		bool Compose(const Entry& a_entry, const Structure* a_structure, OtherHalf& a_out, EntryKeys& a_keys)
-		{
-			return Compose(a_entry.geometry.get(), a_entry.listedRoot.get(), a_entry.layer, a_structure, a_out, a_keys);
 		}
 
 		// ---- The composed state: the kept set, its values and the index from record keys to entries ----
@@ -758,26 +756,23 @@ namespace DCLF::ScenePublish
 			bool valid = false;
 		};
 
-		/** @brief Entry a_entry of a_kept composed from the records. Any thread; g_index.structureLock held shared. */
-		void ComposeEntry(const Kept& a_kept, std::uint32_t a_entry, Composed& a_out)
-		{
-			const auto& entry = a_kept.entries[a_entry];
-			if (!entry.geometry) {
-				a_out = {};
-				return;
-			}
-			const auto it = g_index.structures.find(entry.geometry.get());
-			a_out.valid = Compose(entry, it != g_index.structures.end() ? &it->second : nullptr, a_out.value, a_out.keys);
-		}
-
 		/** @brief a_entries of a_kept composed into a_out, in parallel when many. Any thread, no state lock. */
 		void ComposeAll(const Kept& a_kept, const std::vector<std::uint32_t>& a_entries, std::vector<Composed>& a_out)
 		{
 			a_out.resize(a_entries.size());
-			const std::shared_lock lock(g_index.structureLock);
+			const auto entryOf = [&](std::size_t a_at) -> const Entry& { return a_kept.entries[a_entries[a_at]]; };
 			const auto run = [&](std::size_t a_begin, std::size_t a_end) {
-				for (std::size_t i = a_begin; i < a_end; ++i)
-					ComposeEntry(a_kept, a_entries[i], a_out[i]);
+				g_index.ForSortPlaces(
+					a_begin, a_end, [&](std::size_t a_at) -> const void* { return entryOf(a_at).geometry.get(); },
+					[&](std::size_t a_at, const Index::SortPlace& a_place) {
+						const auto& entry = entryOf(a_at);
+						auto& out = a_out[a_at];
+						if (!entry.geometry) {
+							out = {};
+							return;
+						}
+						out.valid = Compose(entry.geometry.get(), entry.listedRoot.get(), entry.layer, a_place, out.value, out.keys);
+					});
 			};
 			if (a_entries.size() > 64)
 				RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", a_entries.size(), 32, run);
@@ -890,9 +885,10 @@ namespace DCLF::ScenePublish
 			std::vector<Composed> composed;
 			ComposeAll(*a_kept, compose, composed);
 			std::vector<std::uint32_t> mainEntries;
-			{
+			constexpr std::size_t kSlice = 64;  // a hold's share, as in ForSortPlaces
+			for (std::size_t begin = 0; begin < count; begin += kSlice) {
 				const std::shared_lock structures(g_index.structureLock);
-				for (std::size_t i = 0; i < count; ++i)
+				for (std::size_t i = begin; i < (std::min)(count, begin + kSlice); ++i)
 					if (const auto& entry = a_kept->entries[i]; entry.geometry)
 						if (const auto it = g_index.structures.find(entry.geometry.get()); it != g_index.structures.end() && it->second.mainOwned)
 							mainEntries.push_back(static_cast<std::uint32_t>(i));
@@ -1957,11 +1953,9 @@ namespace DCLF::ScenePublish
 			return false;
 		EntryKeys keys;
 		bool composed = false;
-		{
-			const std::shared_lock lock(g_index.structureLock);
-			const auto it = g_index.structures.find(&a_geometry);
-			composed = it != g_index.structures.end() && Compose(&a_geometry, a_listedRoot, a_layer, &it->second, a_out, keys);
-		}
+		g_index.ForSortPlaces(
+			0, 1, [&](std::size_t) -> const void* { return &a_geometry; },
+			[&](std::size_t, const Index::SortPlace& a_place) { composed = Compose(&a_geometry, a_listedRoot, a_layer, a_place, a_out, keys); });
 		(composed ? g_stats.composedNow : g_stats.composedNowMissing).fetch_add(1, std::memory_order_relaxed);
 		return composed;
 	}
