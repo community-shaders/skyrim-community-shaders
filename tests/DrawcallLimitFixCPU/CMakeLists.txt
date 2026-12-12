@@ -38,3 +38,13 @@ add_executable(DclfOwnerValuesTests OwnerValuesTests.cpp ../../src/Features/Draw
 target_compile_features(DclfOwnerValuesTests PRIVATE cxx_std_20)
 target_include_directories(DclfOwnerValuesTests PRIVATE ../../src)
 add_test(NAME DclfOwnerValuesTests COMMAND DclfOwnerValuesTests)
+# The scene index against a plain model. ankerl's unordered_dense comes from a build's vcpkg tree: configure with
+# -DCMAKE_PREFIX_PATH=<build>/vcpkg_installed/x64-windows-static-md-release.
+find_package(unordered_dense CONFIG)
+if(unordered_dense_FOUND)
+    add_executable(DclfSceneIndexTests SceneIndexTests.cpp)
+    target_compile_features(DclfSceneIndexTests PRIVATE cxx_std_20)
+    target_include_directories(DclfSceneIndexTests PRIVATE ../../src)
+    target_link_libraries(DclfSceneIndexTests PRIVATE unordered_dense::unordered_dense)
+    add_test(NAME DclfSceneIndexTests COMMAND DclfSceneIndexTests)
+endif()

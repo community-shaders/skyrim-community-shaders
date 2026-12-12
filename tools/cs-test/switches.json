@@ -481,6 +481,16 @@
 			"description": "off|frustum|occlusion (default): GPU culling, the live toggle's seed"
 		},
 		{
+			"name": "CS_DCLF_DETACH_CHECK",
+			"key": "dclf.detach_check",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: the scene index is checked (Core/Gpu/SceneIndex.h): a second one is fed with the same scene edits by the handlers that walk the live graph, and the two are compared, each also against maps made again from its structures, by the test command dclf:index-check. <n> over 1: also after every n-th in-world detach. Each difference is logged as an error. Serializes the edits: not for timing"
+		},
+		{
 			"name": "CS_DCLF_EFFECT_RIGID_SKINS",
 			"key": "",
 			"type": "bool",

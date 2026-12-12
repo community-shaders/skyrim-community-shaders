@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace RE
@@ -225,6 +226,12 @@ namespace DCLF::ScenePublish
 	const SceneTable* Read(const Simulation::Publication::Step* a_step);
 	/** @brief The step's table when the family observes, else null. */
 	const SceneTable* Observed(const Simulation::Publication::Step* a_step);
+
+	/**
+	* @brief With dclf.detach_check: the scene index compared with the one its walking handlers feed, and each with maps made again from its
+	* structures. Logs the result, differences as an error. Any thread; scene edits wait for it.
+	*/
+	void CheckIndex(std::string_view a_why);
 
 	/** @brief The kind of row a read was for. */
 	enum class ReadKind : std::uint8_t
