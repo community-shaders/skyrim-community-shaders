@@ -1404,6 +1404,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_ASYNC_COMPUTE",
+			"key": "org.async_compute",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "feature",
+			"family": "org",
+			"description": "1|0: passes that ask for the compute queue run there, or on the graphics queue. Unset: the graphics queue on AMD, where the split submissions cost more than the overlap gains"
+		},
+		{
 			"name": "CS_ORG_AUTO_ALIAS",
 			"key": "org.auto_alias",
 			"type": "bool",
@@ -1522,6 +1532,16 @@
 			"kind": "other",
 			"family": "org",
 			"description": ""
+		},
+		{
+			"name": "CS_ORG_HOLD_SUBMITS",
+			"key": "org.hold_submits",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "0: the submission thread hands each group of epochs to the queue at once, also while the GPU has work ahead of it. Unset: it keeps them back meanwhile and submits them together (native mode)"
 		},
 		{
 			"name": "CS_ORG_MISMATCH_FATAL",
@@ -1675,6 +1695,16 @@
 			"kind": "other",
 			"family": "org",
 			"description": ""
+		},
+		{
+			"name": "CS_ORG_SHUFFLE_PASSES",
+			"key": "org.shuffle_passes",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "a number: every graph runs the passes that nothing orders in an order shuffled by this seed, to find passes that use something they do not declare. An image that changes with the seed names one. Unset or 0: off"
 		},
 		{
 			"name": "CS_ORG_SSS_KEEP_APART",

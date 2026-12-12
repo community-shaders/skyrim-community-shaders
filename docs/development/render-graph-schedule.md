@@ -10,6 +10,41 @@ window and the DevBench tool. `src/RenderGraph/ScheduleWindow.cpp` keeps one fla
 The trace is made once per executable when the graph compiles it. While tracing is on, the first frame after a change may not have
 a trace yet.
 
+## How the order and the barriers are made
+
+The order, the batches and the barriers depend on the compiled structure only, never on the frame, so recorded command lists stay
+valid. No rule knows a pass or a host by name.
+
+-   **Order.** Passes run as authored, as far as their dependencies allow. Passes that conflict on a resource always keep their
+    authored order.
+-   **Read groups.** Reads of a texture in the same layout on one queue do not wait for each other. They share one barrier, which
+    names every stage that reads. The same goes for reads of a buffer.
+-   **Wait groups.** A wait group is a run of passes in one batch where no pass depends on another. All their barriers are recorded
+    together before the first of them, so the GPU waits once. A pass that is skipped at run time gives its barriers to the next pass
+    of its list that runs.
+-   **Submissions.** A submission costs the GPU some time. While the GPU still has work queued, the submission thread keeps tickets
+    back and submits them together (`SubmitHold` in ORG). It never waits for a fixed time, and never keeps back work that something
+    waits for, such as a present. `CS_ORG_HOLD_SUBMITS=0` turns this off.
+-   **Compute queue.** Passes that prefer it run on the graphics queue on AMD cards, where the waits between the queues cost more
+    than the overlap gains. `CS_ORG_ASYNC_COMPUTE` sets it for any card.
+
+### Passes that keep their order
+
+A pass can do something its declarations do not show. These passes keep their authored order among themselves, per queue:
+
+-   a pass with external waits;
+-   a pass that uses the swap chain;
+-   a pass that declares no write, since it must be there for something else;
+-   a pass marked `KeepOrder()`. Use it when a pass hands a value to another pass while recording, signals something at submission, or
+    uses a resource the graph does not know. Both passes have to be marked. Declare the use instead where you can.
+
+### Finding a missing declaration
+
+`CS_ORG_SHUFFLE_PASSES=<seed>` runs passes that nothing orders in a shuffled order. The same seed always gives the same order. If an
+image changes, or synchronization validation reports a hazard, some pass uses something it does not declare. Try a few seeds, and
+look at the passes that use the resource in the schedule window. The `undeclared access` warnings in `CommunityShaders.log` name raw
+bindless indices that no pass declared.
+
 ## The window
 
 Open the Community Shaders menu, go to Drawcall Limit Fix, and click **Render graph schedule** next to **Reload shaders**. The

@@ -25,9 +25,15 @@ import statistics
 import sys
 from pathlib import Path
 
-# stall-renders.csv's float columns; the presentation measurement's are blank where a render has no value (None here).
-RENDER_FLOATS = {"yaw", "pitch", "drawn_yaw", "drawn_pitch", "alpha_main", "alpha_lane", "cam_x", "cam_y", "cam_z", "player_x", "player_y",
-                 "player_z", "npc_x", "npc_y", "npc_z"}
+
+def number(text):
+    """A cell of stall-renders.csv: an int as the probe writes times and counts, else a float; None where a render has no value."""
+    if text == "":
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return float(text)
 
 PARTS_IN_UPDATE = "(in Main::Update)"
 FIXED = 8  # end_ns, dur_us, load_epoch, kind, paused, interior, x, y
@@ -188,7 +194,7 @@ def load(run):
     renders = []
     with open(run / "stall-renders.csv", newline="") as f:
         for r in csv.DictReader(f):
-            renders.append({k: None if v == "" else float(v) if k in RENDER_FLOATS else int(v) for k, v in r.items()})
+            renders.append({k: number(v) for k, v in r.items()})
     parts = [h for h in header[FIXED:] if not h.startswith("#") and h not in ("cs_slow", "mark")]
     counted = {h[1:] for h in header[FIXED:] if h.startswith("#")}
     return updates, renders, parts, counted
