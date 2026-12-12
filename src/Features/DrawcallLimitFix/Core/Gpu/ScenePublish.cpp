@@ -2125,7 +2125,7 @@ namespace DCLF::ScenePublish
 				constexpr std::size_t kLooked = 64;
 				const Structure* newest = nullptr;
 				for (std::size_t i = 0; i < (std::min)(under->second.size(), kLooked); ++i)
-					if (const auto it = g_index.structures.find(*(under->second.begin() + static_cast<std::ptrdiff_t>(i))); it != g_index.structures.end())
+					if (const auto it = g_index.structures.find(under->second[i]); it != g_index.structures.end())
 						if (!newest || std::pair(it->second.world, it->second.ticket) > std::pair(newest->world, newest->ticket))
 							newest = &it->second;
 				if (newest)
@@ -2678,10 +2678,14 @@ namespace DCLF::ScenePublish
 		const Engine::LiveReads::HookScope hook;
 		{
 			const std::shared_lock structures(g_index.structureLock);
+			const auto take = [&](const void* a_geometry) {
+				if (const auto at = g_index.structures.find(a_geometry); at != g_index.structures.end() && WriterMoves(*at))
+					TakePlacement(g_index, *at->second.geometry, 0, CarriesPalette(at->second));
+			};
+			take(a_key);
 			if (const auto it = g_index.placementKeys.find(a_key); it != g_index.placementKeys.end())
 				for (const void* geometry : it->second)
-					if (const auto at = g_index.structures.find(geometry); at != g_index.structures.end() && WriterMoves(*at))
-						TakePlacement(g_index, *at->second.geometry, 0, CarriesPalette(at->second));
+					take(geometry);
 		}
 		std::shared_lock lock(g_index.boundLock);
 		const auto it = g_index.boundKeys.find(a_key);

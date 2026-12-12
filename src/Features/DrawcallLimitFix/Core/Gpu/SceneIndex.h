@@ -51,8 +51,11 @@ namespace DCLF::ScenePublish
 		using NodeRef = typename Types::NodeRef;
 		using FormType = typename Types::FormType;
 		using FormID = typename Types::FormID;
-		using KeyMap = ankerl::unordered_dense::map<const void*, KeySet>;
-		using ListMap = ankerl::unordered_dense::map<const void*, std::vector<const void*>>;
+		// The maps hold tens of thousands of entries. Segmented, a map that grows moves no values: an insert waits only for its buckets.
+		template <class Value>
+		using KeyedMap = ankerl::unordered_dense::segmented_map<const void*, Value>;
+		using KeyMap = KeyedMap<MemberSet>;
+		using ListMap = KeyedMap<std::vector<const void*>>;
 
 		/** @brief A portal gate on a structure's chain (GateNode), by its place in the chain. */
 		struct GateAt
@@ -183,10 +186,12 @@ namespace DCLF::ScenePublish
 		// ---- The structures, and the maps an edit finds the geometries it changes through. Edits take the lock unique; the seal shared ----
 
 		std::shared_mutex structureLock;
-		ankerl::unordered_dense::map<const void*, Structure> structures;
+		KeyedMap<Structure> structures;
 		KeyMap under;          // node -> watched geometries with it on their chain. Sets: a cell's nodes are on thousands of chains.
 		ListMap sorted;        // ordered or fade node -> geometries with an ordinal under it
-		KeyMap placementKeys;  // move key -> watched geometries it names (StructureKeys), for the placements a writer's publish takes again
+		// Move key -> watched geometries it names (PlacementKeysOf), for the placements a writer's publish takes again. A geometry's own key
+		// is not in it: that one's geometry is in `structures`.
+		KeyMap placementKeys;
 		std::uint64_t newestLinked = 0;  // the highest number of an attach that linked a structure
 		std::vector<const void*> structureDirty;
 		KeySet structuresDeparted;  // the structures that are not the world's: what a prune looks at
@@ -195,7 +200,7 @@ namespace DCLF::ScenePublish
 
 		std::shared_mutex boundLock;
 		ListMap boundKeys;  // a writer's key -> the watched nodes it moves, and the lights (their address with the low bit set)
-		ankerl::unordered_dense::map<const void*, BoundNode> boundNodes;
+		KeyedMap<BoundNode> boundNodes;
 		KeyMap boundUnder;     // node -> bound nodes with it on their chain
 		KeySet boundDeparted;  // the bound nodes that are not the world's
 
@@ -364,17 +369,23 @@ namespace DCLF::ScenePublish
 
 		// ---- Links ----
 
-		/** @brief The move keys a structure's writers publish under: the geometry, its references (or every node above it when it has none) and its ordered node. */
-		static void StructureKeys(const void* a_geometry, const Structure& a_structure, std::vector<const void*>& a_out)
+		/** @brief The move keys a structure is listed under in `placementKeys`: its references (or every node above it when it has none) and its ordered node. */
+		static void PlacementKeysOf(const Structure& a_structure, std::vector<const void*>& a_out)
 		{
 			a_out.clear();
-			a_out.push_back(a_geometry);
 			a_out.insert(a_out.end(), a_structure.owners.begin(), a_structure.owners.end());
 			if (a_structure.owners.empty())
 				a_out.insert(a_out.end(), a_structure.chain.begin(), a_structure.chain.end());
 			if (a_structure.ordered)
 				a_out.push_back(a_structure.ordered);
 			SortUnique(a_out);
+		}
+
+		/** @brief The move keys a structure's writers publish under, sorted: those and the geometry. */
+		static void StructureKeys(const void* a_geometry, const Structure& a_structure, std::vector<const void*>& a_out)
+		{
+			PlacementKeysOf(a_structure, a_out);
+			a_out.insert(std::ranges::lower_bound(a_out, a_geometry), a_geometry);
 		}
 
 		/** @brief The sort nodes a structure is linked under in `sorted`: its ordered node and its fade nodes, sorted and unique. */
@@ -406,7 +417,7 @@ namespace DCLF::ScenePublish
 		void LinkStructure(const void* a_geometry, const Structure& a_structure)
 		{
 			thread_local std::vector<const void*> t_keys;
-			StructureKeys(a_geometry, a_structure, t_keys);
+			PlacementKeysOf(a_structure, t_keys);
 			for (const void* key : t_keys)
 				placementKeys[key].insert(a_geometry);
 			for (const void* node : a_structure.chain)
@@ -419,7 +430,7 @@ namespace DCLF::ScenePublish
 		void UnlinkStructure(const void* a_geometry, const Structure& a_structure)
 		{
 			thread_local std::vector<const void*> t_keys;
-			StructureKeys(a_geometry, a_structure, t_keys);
+			PlacementKeysOf(a_structure, t_keys);
 			for (const void* key : t_keys)
 				Unlink(placementKeys, key, a_geometry);
 			for (const void* node : a_structure.chain)
@@ -436,8 +447,8 @@ namespace DCLF::ScenePublish
 		void RelinkStructure(const void* a_geometry, const Structure& a_old, const Structure& a_new)
 		{
 			thread_local std::vector<const void*> t_old, t_new;
-			StructureKeys(a_geometry, a_old, t_old);
-			StructureKeys(a_geometry, a_new, t_new);
+			PlacementKeysOf(a_old, t_old);
+			PlacementKeysOf(a_new, t_new);
 			ForDifference(
 				t_old, t_new, [&](const void* a_key) { Unlink(placementKeys, a_key, a_geometry); }, [&](const void* a_key) { placementKeys[a_key].insert(a_geometry); });
 			t_old.assign(a_old.chain.begin(), a_old.chain.end());
@@ -1123,7 +1134,7 @@ namespace DCLF::ScenePublish
 			}
 			a_run.at = (std::min)(a_run.at, size);
 			while (a_run.at && slice.size() < kLeaveSlice)
-				slice.push_back(*(it->second.begin() + static_cast<std::ptrdiff_t>(--a_run.at)));
+				slice.push_back(it->second[--a_run.at]);
 			return a_run.at != 0;
 		}
 
@@ -1254,7 +1265,7 @@ namespace DCLF::ScenePublish
 			if (keep >= chain.size())
 				return false;
 			thread_local std::vector<const void*> t_old, t_new;
-			StructureKeys(a_geometry, a_structure, t_old);
+			PlacementKeysOf(a_structure, t_old);
 			const auto gone = [&](const void* a_node) { return std::find(chain.begin() + static_cast<std::ptrdiff_t>(keep), chain.end(), a_node) != chain.end(); };
 			if (a_structure.ordered && gone(a_structure.ordered)) {
 				Unlink(sorted, a_structure.ordered, a_geometry);
@@ -1281,7 +1292,7 @@ namespace DCLF::ScenePublish
 				a_structure.ownerID = {};
 				a_structure.mainOwned = false;
 			}
-			StructureKeys(a_geometry, a_structure, t_new);
+			PlacementKeysOf(a_structure, t_new);
 			ForDifference(
 				t_old, t_new, [&](const void* a_key) { Unlink(placementKeys, a_key, a_geometry); }, [&](const void* a_key) { placementKeys[a_key].insert(a_geometry); });
 			// An object out of the world keeps the row it left with.
@@ -1298,7 +1309,7 @@ namespace DCLF::ScenePublish
 		}
 
 		/** @brief A structure and its links go. structureLock held unique. Returns the next one. */
-		auto EraseStructure(typename ankerl::unordered_dense::map<const void*, Structure>::iterator a_it, Released& a_released)
+		auto EraseStructure(typename KeyedMap<Structure>::iterator a_it, Released& a_released)
 		{
 			UnlinkStructure(a_it->first, a_it->second);
 			structuresDeparted.erase(a_it->first);
@@ -1307,7 +1318,7 @@ namespace DCLF::ScenePublish
 		}
 
 		/** @brief A bound node and its keys go. boundLock held unique. Returns the next one. */
-		auto EraseBoundNode(typename ankerl::unordered_dense::map<const void*, BoundNode>::iterator a_it, Released& a_released)
+		auto EraseBoundNode(typename KeyedMap<BoundNode>::iterator a_it, Released& a_released)
 		{
 			for (const void* key : a_it->second.keys)
 				Unlink(boundKeys, key, a_it->first);
