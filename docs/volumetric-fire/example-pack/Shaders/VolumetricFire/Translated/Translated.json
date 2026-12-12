@@ -1,0 +1,10 @@
+{
+    "translated": true,
+    "look": {
+        "Emission": 2.2,
+        "Absorb": 1.6,
+        "CoolAbsorb": 2.0,
+        "Taper": 0.65,
+        "SecondLayer": 0.3
+    }
+}

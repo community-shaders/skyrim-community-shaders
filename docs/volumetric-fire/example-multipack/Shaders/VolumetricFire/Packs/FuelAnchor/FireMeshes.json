@@ -1,0 +1,45 @@
+{
+    "format": 1,
+    "meshes": {
+        "clutter\\woodfires\\campfire01landburning.nif": [
+            {
+                "fire": "defaultfire",
+                "kind": "Campfire",
+                "anchor": "fuel",
+                "note": "test: flames placed on the fitted logs; the volume is the core flame's size and the fallback",
+                "volumes": [
+                    {
+                        "offset": [0, 0, 8],
+                        "size": [32, 32, 64]
+                    }
+                ],
+                "signature": "e32857d4"
+            },
+            {
+                "fire": "defaultfire",
+                "kind": "Campfire",
+                "anchor": "fuel",
+                "note": "test: flames placed on the fitted logs; the volume is the core flame's size and the fallback",
+                "volumes": [
+                    {
+                        "offset": [0, 0, 8],
+                        "size": [32, 32, 64]
+                    }
+                ],
+                "signature": "ffdd3b04"
+            },
+            {
+                "fire": "defaultfire",
+                "kind": "Campfire",
+                "anchor": "fuel",
+                "note": "test: flames placed on the fitted logs; the volume is the core flame's size and the fallback",
+                "volumes": [
+                    {
+                        "offset": [0, 0, 8],
+                        "size": [32, 32, 64]
+                    }
+                ]
+            }
+        ]
+    }
+}
