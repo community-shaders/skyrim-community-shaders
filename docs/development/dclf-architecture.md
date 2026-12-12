@@ -1351,7 +1351,7 @@ payload's parts by value. A commit builds nothing, prepares nothing and compares
 
 -   **Revision inputs** (`RevisionInputs`, one immutable post, latest wins): the main, shadow, reflection and scene resources, the
     graph's build and heaps, the targets and shadow-format generations, raster state count, shadow candidates, occlusion layouts
-    (`PredictedOcclusion`), the main epochs' viewport and block sizes. `PostRevisionInputs` posts it when anything moved;
+    (`OcclusionLayouts`), the main epochs' viewport and block sizes. `PostRevisionInputs` posts it when anything moved;
     `RevisionShapesKey` keys on it. The revision code (`RevisionProducer`, `Core/Render/Revision/Producer.cpp`) reads only its
     request and this post.
 -   **Shapes from revision inputs** (`Core/Render/Main/Resources.h`): a segment's shape (`PassFrame`) is a function of what the
