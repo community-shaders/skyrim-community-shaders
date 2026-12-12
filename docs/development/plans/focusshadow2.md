@@ -1,6 +1,6 @@
 # focusshadow2: focus shadows in the graph modes
 
-Continues [focusshadow.md](focusshadow.md). User decision (2026-12-02): make focus shadows visible first; the switch ships with
+Continues `focusshadow.md`. User decision (2026-12-02): make focus shadows visible first; the switch ships with
 that.
 
 ## What the graph modes were missing

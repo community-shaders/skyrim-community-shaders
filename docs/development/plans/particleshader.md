@@ -1,7 +1,7 @@
 # particleshader: effect particles as DCLF scene objects in the forward epoch
 
 Leads pshader, pshader2 and pshader3, 2026-12-08, branch `feat/particle-shader` from `org_integration` 913f0bb18e. It replaces
-[particles.md](particles.md)'s two paths (guest's `DrawParticleShaderTriShape` detour and native's `TicketPart::EffectParticles`)
+`particles.md`'s two paths (guest's `DrawParticleShaderTriShape` detour and native's `TicketPart::EffectParticles`)
 with one: a shader effect's particle shader geometry (`BSParticleShaderGeometry`, type 11, `BSParticleShaderProperty`) is a member
 of DCLF's main scene, drawn by the forward epoch in every graph mode. How it works now is in
 [dclf-architecture.md](../dclf-architecture.md), "Particle shader geometry".

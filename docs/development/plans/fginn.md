@@ -1,6 +1,6 @@
 # fginn: frame generation and graph epochs, and the FSR-FG startup hang
 
-Lead fginn (phase 1, lead D of [continuation-2026-12-01.md](continuation-2026-12-01.md)), branch `fix/fginn` from org_integration
+Lead fginn (phase 1, lead D of `continuation-2026-12-01.md`), branch `fix/fginn` from org_integration
 `cae25b66d`. Build: /O2 (`build\Opt` through `tools\lab-build.cmd`). Stage `fginn` (base AIO `CS AB nfg`, its DXVK and Streamline
 DLLs and the `features/*/SKSE` folders copied in), deleted at the end. Submodules untouched. No user-visible strings changed. The
 .cpp changes are comments only; the Opt build compiled them.

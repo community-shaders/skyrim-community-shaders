@@ -1,7 +1,7 @@
 # Render-half side effects on the game: inventory
 
 Status: phase 0 item 5 of [render-thread-snapshots.md](render-thread-snapshots.md), 2026-11-26. Research only, no code
-changed. Method, scope and open questions: [snap0-effects.md](snap0-effects.md).
+changed. Method, scope and open questions: `snap0-effects.md`.
 
 Native will skip `Main::DrawFrame` (AE 36555 / SE 35556) and everything it calls. This file lists every write that the
 render half makes and something outside it reads. For each write it says who reads it, what breaks if the write stops,

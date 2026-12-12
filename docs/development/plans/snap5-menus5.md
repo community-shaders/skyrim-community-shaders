@@ -1,7 +1,7 @@
 # snap5-menus5: menu scenes, fifth round (roadmap phase 5, "Menu scenes")
 
 Lead `menus5`, branch `snap5/menus5` (base `org_integration` c224bd46f), stage `s7-menus5`. Starts from
-[snap5-menus.md](snap5-menus.md) to [snap5-menus4.md](snap5-menus4.md); decisions 146-150, 167-169, 183-188.
+[snap5-menus.md](snap5-menus.md) to `snap5-menus4.md`; decisions 146-150, 167-169, 183-188.
 
 ## State
 

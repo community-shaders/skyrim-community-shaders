@@ -7,8 +7,8 @@ depth, follow the links:
 - [plans/render-thread-snapshots.md](plans/render-thread-snapshots.md): the roadmap (phases 0 to 7 and the steps after).
 - [plans/render-thread-decisions.md](plans/render-thread-decisions.md): every decision, numbered. It is the authoritative record.
   "Decision N" below means entry N there. Add new decisions there, at the end.
-- `docs/development/plans/snap*.md` and `post-*.md`: one note per lead, with design, runs and open items. Notes can be stale;
-  check the code.
+- `docs/development/plans/snap*.md` and `post-*.md`: one note per lead, with design, runs and open items, for the work the
+  code or an open item still refers to. Notes can be stale; check the code.
 - [testing.md](testing.md) and [tools/cs-test/README.md](../../tools/cs-test/README.md): the test harness.
 
 State as of 2026-11-28 (decision 261): phases 0 to 7 are done, the cleanup and performance steps are done, and routed frames run
@@ -446,19 +446,17 @@ Status as of 2026-11-28. Names in brackets are the lead notes with the detail.
 | Topic | Note |
 |---|---|
 | The snapshot contract | [plans/snap0-contract.md](plans/snap0-contract.md) |
-| The detectors | [plans/snap0-detect.md](plans/snap0-detect.md), [plans/snap0-detfix.md](plans/snap0-detfix.md) |
-| Side effects on the game | [plans/render-side-effects.md](plans/render-side-effects.md), [plans/snap1-sidefx.md](plans/snap1-sidefx.md) |
+| Side effects on the game | [plans/render-side-effects.md](plans/render-side-effects.md) |
 | Cadence, counters, frame camera | [plans/snap2-cadence.md](plans/snap2-cadence.md), [plans/snap2-camera.md](plans/snap2-camera.md) |
 | The frame skeleton driver | [plans/snap3-skeleton.md](plans/snap3-skeleton.md), [plans/snap3-facegen.md](plans/snap3-facegen.md) (the skeleton inventory) |
-| Lifetimes and the retire queue | [plans/snap6-life.md](plans/snap6-life.md), [plans/snap6-dclf.md](plans/snap6-dclf.md) |
-| The game/render split before the thread | [plans/snap7-split.md](plans/snap7-split.md), [plans/snap7-ticket.md](plans/snap7-ticket.md), [plans/snap7-reads.md](plans/snap7-reads.md), [plans/snap7-hold.md](plans/snap7-hold.md) |
-| The render thread | [plans/snap7-thread.md](plans/snap7-thread.md), [plans/snap7-thread2.md](plans/snap7-thread2.md), [plans/snap7-pace.md](plans/snap7-pace.md), [plans/snap7-lock.md](plans/snap7-lock.md) |
-| Motion vectors and staged rows | [plans/snap7-mvec.md](plans/snap7-mvec.md), [plans/snap7-mvec2.md](plans/snap7-mvec2.md) |
-| The device loss hunt | [plans/snap7-devloss.md](plans/snap7-devloss.md) to [plans/snap7-devloss8.md](plans/snap7-devloss8.md) |
-| Cleanup and performance | [plans/post-cleanup.md](plans/post-cleanup.md), [plans/post-perf.md](plans/post-perf.md) |
-| Cross-thread races | [plans/post-f2.md](plans/post-f2.md), [plans/post-sun.md](plans/post-sun.md), [plans/post-race.md](plans/post-race.md), [plans/post-stamp.md](plans/post-stamp.md), [plans/post-ghost.md](plans/post-ghost.md) |
+| Lifetimes and the retire queue | [plans/snap6-life.md](plans/snap6-life.md) |
+| The game/render split before the thread | [plans/snap7-split.md](plans/snap7-split.md) |
+| The render thread | [plans/snap7-thread.md](plans/snap7-thread.md) |
+| Cleanup and performance | [plans/post-perf.md](plans/post-perf.md) |
+| Cross-thread races | [plans/post-f2.md](plans/post-f2.md), [plans/post-sun.md](plans/post-sun.md) |
 | Test harness additions | [plans/snap3-shotref.md](plans/snap3-shotref.md), [plans/post-refs.md](plans/post-refs.md), [plans/post-flicker.md](plans/post-flicker.md), [plans/post-corrupt.md](plans/post-corrupt.md) |
 | DCLF's own design | [dclf-architecture.md](dclf-architecture.md), [dclf-layout.md](dclf-layout.md) |
 | Engine subsystems CS took over | [engine/](engine/) |
 
 Older round notes were removed from the tree on 2026-11-26. Read them with `git show 13403653f:docs/development/<path>`.
+More notes of finished work were removed on 2026-12-11. Read them with `git show 62631804a8:docs/development/plans/<name>`.

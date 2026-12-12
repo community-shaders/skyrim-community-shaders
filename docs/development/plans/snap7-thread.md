@@ -1,9 +1,9 @@
 # snap7-thread: the native render thread (roadmap phase 7, items 1, 2, 3, 6, 8 and the open items)
 
 Lead `thread`, round `snap7`, branch `snap7/thread` (base `org_integration` 6bb5b7788), stage `s7-thread`. Inputs: the roadmap's phase 7
-and "After phase 7", [snap7-prep.md](snap7-prep.md) (the phase 7 plan), [snap7-split.md](snap7-split.md), [snap7-ticket.md](snap7-ticket.md),
-[snap7-lights.md](snap7-lights.md), [snap7-reads.md](snap7-reads.md), [snap7-hold.md](snap7-hold.md), [snap7-frameend.md](snap7-frameend.md),
-[snap7-precip.md](snap7-precip.md), [snap7-sky.md](snap7-sky.md), [snap7-prep2.md](snap7-prep2.md), decisions 8, 34, 51, 62-75, 99,
+and "After phase 7", `snap7-prep.md` (the phase 7 plan), [snap7-split.md](snap7-split.md), `snap7-ticket.md`,
+[snap7-lights.md](snap7-lights.md), `snap7-reads.md`, `snap7-hold.md`, `snap7-frameend.md`,
+`snap7-precip.md`, `snap7-sky.md`, `snap7-prep2.md`, decisions 8, 34, 51, 62-75, 99,
 138-141, 192-224.
 
 Status: **S3 landed; R open.** The render thread runs the suite (section 5, s2f-s2k runs) except window-resize-stress-taa, which loses

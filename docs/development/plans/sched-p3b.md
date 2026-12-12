@@ -3,7 +3,7 @@
 Lead `sched-p3b`, branch `sched/p3b` (CS, and OMS `sched/p3b`), worktree `org-port-worktrees/sched-p3b`, from org_integration
 454145921 (phases 0, 1, 2, 5 and phase 3 step one), stage `sched-p3b` (/O2: Dev-Fast with `SC_DEVFAST_OPTS=OFF`, `build/Opt`).
 Plan: [cpu-scheduling.md](cpu-scheduling.md), phase 3, the invariant and the director's review (decision 283). Step one's
-Ghidra tables and design: [sched-p3.md](sched-p3.md). The scheduler: [sched-p2.md](sched-p2.md).
+Ghidra tables and design: [sched-p3.md](sched-p3.md). The scheduler: `sched-p2.md`.
 
 ## Commits
 

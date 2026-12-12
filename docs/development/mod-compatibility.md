@@ -1,7 +1,6 @@
 # Mod compatibility
 
-Which SKSE mods work with Community Shaders in each mode, why the ones that break do, and what fixes them. The work is phase 5
-of [plans/continuation-2026-12-01.md](plans/continuation-2026-12-01.md). Behaviour already found and described in depth goes
+Which SKSE mods work with Community Shaders in each mode, why the ones that break do, and what fixes them. Behaviour already found and described in depth goes
 in [known-mod-issues.md](known-mod-issues.md). What a mod would need to add so a CS workaround can go goes in
 [external-mod-requirements.md](external-mod-requirements.md).
 

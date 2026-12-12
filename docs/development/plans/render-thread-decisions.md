@@ -4,6 +4,9 @@ Decisions for the snapshot roadmap ([render-thread-snapshots.md](render-thread-s
 says who decided. "User" decisions are settled; "director" decisions were delegated by the user and can be revisited.
 Side-effect ids (S1-S25) refer to [render-side-effects.md](render-side-effects.md).
 
+Many entries name a lead's note (`<name>.md`). Notes of finished work were removed from this folder on 2026-12-11.
+Read them with `git show 62631804a8:docs/development/plans/<name>`.
+
 ## 2026-11-25: the roadmap (user)
 
 1. **Pacing is fully asynchronous.** The render thread renders as fast as the GPU allows. The game thread publishes when it
@@ -1799,7 +1802,7 @@ pushes until the user is back.
 
 ## 2026-11-29: CPU scheduling phases 0 and 1, census and thread names (sched-p01; director accepted)
 
-284. **Phases 0 and 1 of the CPU scheduling roadmap** ([sched-p01.md](sched-p01.md)). cs-test's `run.census` records the thread
+284. **Phases 0 and 1 of the CPU scheduling roadmap** (`sched-p01.md`). cs-test's `run.census` records the thread
      census beside a run and writes I-1 to I-4 into `result.json`'s `sched`; `expect.sched` holds the limits, with the new outcome
      `inconclusive` when only I-1 or I-2 limits break on a machine other processes saturate (I-3 always fails). Roles are data
      (`tools/cs-test/data/thread-roles.json`); `run.affinity` simulates fewer CPUs. `sched-census` fails only on I-3; the I-1/I-2
@@ -1847,7 +1850,7 @@ pushes until the user is back.
 
 ## 2026-11-29: CPU scheduling phase 2, the OMS scheduler on oneTBB (sched-p2; director accepted)
 
-287. **Phase 2** ([sched-p2.md](sched-p2.md)): `org::async::TbbScheduler` (OMS) replaces the Executor behind `GraphScheduler`;
+287. **Phase 2** (`sched-p2.md`): `org::async::TbbScheduler` (OMS) replaces the Executor behind `GraphScheduler`;
      W = P - H workers (`global_control` W + 1), H from `Engine::GraphMode()` (2 in graph mode, 1 in d3d11). Arenas narrowed
      from the plan's three W-wide ones after the census showed their search cost: frame-critical max(2, W/4); Coordinator and
      Scene as one-slot FIFO strands (order kept exactly); Preparation max(2, W/2); Background narrow (W/4) and wide (W), wide while
@@ -1869,7 +1872,7 @@ pushes until the user is back.
 
 ## 2026-11-29: SE native's t98 tap error was a mirror ordering bug; fatals end test runs (rel-sedclf; director accepted)
 
-288. **DCLF mirrors Deferred's sun cascade buffer (t98) from its creation** ([rel-sedclf.md](rel-sedclf.md)). `ConstantMirror`
+288. **DCLF mirrors Deferred's sun cascade buffer (t98) from its creation** (`rel-sedclf.md`). `ConstantMirror`
      recorded writes only after a reader started watching, and the one-time empty exemption goes to the first watcher. In SE's
      test save the reflection cube faces read t98 first in the first world frame, after `Deferred::CopyShadowLightData` had already
      written it unwatched: the faces read zeros and the main colour commit hit the "frame buffer t98 is not filled" tap error. AE's
@@ -1883,7 +1886,7 @@ pushes until the user is back.
 
 ## 2026-11-29: CPU scheduling phase 4, CS threads become scheduler tasks (sched-p4; director accepted)
 
-289. **CS's async threads are scheduler tasks** ([sched-p4.md](sched-p4.md)). File and lock work (texture streaming's tick, the
+289. **CS's async threads are scheduler tasks** (`sched-p4.md`). File and lock work (texture streaming's tick, the
      DCLF importer, water cache builds, grass loading, the cache and manifest saves) runs on the Streaming lane; shader compiles,
      DCLF compile submissions, screenshots and ORG's compiler submitter run in the Background arena; grass preparation and
      registry reloads in Preparation; ORG's frame placement on its task service. The compile manager and its 14-thread pool,
@@ -2054,7 +2057,7 @@ pushes until the user is back.
      Director merge check (635aeda40, /O2): quick in four modes, native-vulkan first-person-switch, pose-watch and crowd-anim
      passed. With both switches off no hook is installed and every entry returns early (code read).
 
-299. **alias-fatal: one backing for a transient several epochs use** ([alias-fatal.md](alias-fatal.md)). The rare native fatal
+299. **alias-fatal: one backing for a transient several epochs use** (`alias-fatal.md`). The rare native fatal
      "Binding replacement requires a structural alias edit" came from two stages' graphs (deferred+water and water) each placing
      the same declared transients (`ImageSpace::SSRMaskDownsampled`, `ImageSpace::SAOBlurTemp`) by their own plans: when one stage
      was rebuilt alone with different transients, its plan moved them under the other stage's executable. ORG now gives a
@@ -2089,12 +2092,12 @@ pushes until the user is back.
      moon photometry reads captured texture paths.
      User decisions for the batch (D1 moon decode async, Q1 SSS full screen + open defect, Q2 FXC skip-optimization taken with
      a guest A/B, D4 both Post Processing fusions ported, D5 default presets accepted everywhere) are in
-     [sync18-triage.md](sync18-triage.md). Merged with a plain merge commit (user: org_integration will later be split into
+     `sync18-triage.md`. Merged with a plain merge commit (user: org_integration will later be split into
      component branches, so no rewrite; follow-up fixes one component per commit). Port leads fog-vl, psky18, gi-va, pp-fx and
      misc18 follow; the Vulkan black far field with the default packs (undeclared fog volumes in DCLF) blocks the push.
 
-302. **Sync batch 18 ports and fixes** (notes: [gi-va.md](gi-va.md), [fog-vl.md](fog-vl.md), [pp-fx.md](pp-fx.md),
-     [psky18.md](psky18.md), [misc18.md](misc18.md), [vl-toggle.md](vl-toggle.md)). Every gate the merge left on the graph is gone:
+302. **Sync batch 18 ports and fixes** (notes: `gi-va.md`, `fog-vl.md`, [pp-fx.md](pp-fx.md),
+     `psky18.md`, `misc18.md`, `vl-toggle.md`). Every gate the merge left on the graph is gone:
      SSGI resolved AO and sky mask (#3244/#3253/#3265), View Atmosphere reflection history (#3275), VL occluded by fog and clouds
      (#3282), cloud low-quality toggles and shadow history (#3200/#3279), storm revision (#3214), moon measured on an async job
      (#3250, D1), both Post Processing fusions (#3199, D4; `cs.pp_fusion`), Effects11 adaptation published (#3181), float TAA
@@ -2123,7 +2126,7 @@ pushes until the user is back.
      Director merge (ee0687e02): combined checks with the sync-18 ports below; follow-up lead rw-b5b does the overlapped lane,
      NPC row reuse between lane steps and display interpolation.
 
-304. **cleanup-core: the scheduling and read-window work tidied** ([cleanup-core.md](cleanup-core.md)). The engine-read window's
+304. **cleanup-core: the scheduling and read-window work tidied** (`cleanup-core.md`). The engine-read window's
      last code (FrameValues' sampling hop ring and accessors) and its comments are gone; writer publish's collect mode
      (`CS_WRITER_COLLECT`, off by default since decision 298) is removed and observe mode stays as the diagnostic; OMS's scheduler
      drops its unused thread-start hook and keeps the occupancy-only counts only with `CS_SCHED_STATS`; the executor's comments,
@@ -2132,7 +2135,7 @@ pushes until the user is back.
      4-CPU census match d26d59d75.
      Director merge 5a6626060; OMS cleanup/core 94b727a pushed.
 
-305. **cleanup-open**: Effects11 runs in native (FX11 gets a null class linkage), and both graph modes keep the game's tonemap group ([cleanup-open.md](cleanup-open.md))
+305. **cleanup-open**: Effects11 runs in native (FX11 gets a null class linkage), and both graph modes keep the game's tonemap group (`cleanup-open.md`)
      described and gated under Effects11, since a lagging FX chain falls back to it; guest+effects11's "main menu" stall was a cold
      shader cache plus that fatal, not the adaptation publish. DCLF clears the engine's precipitation mask in its own pass. ORG's
      memory snapshot query is released under the tracking world's ownership. The scene resolver's game hour comes from the frame
@@ -2140,7 +2143,7 @@ pushes until the user is back.
      instance.
      Director merge d9c28021f; ORG fix/memory-query-owner e855446 pushed. Follow-up lead vis-defects.
 
-306. **rw-b5b: CS reads NPCs once a lane step; the overlapped lane's races measured** ([rw-b5b.md](rw-b5b.md)).
+306. **rw-b5b: CS reads NPCs once a lane step; the overlapped lane's races measured** (`rw-b5b.md`).
      `Simulation::Lane::NpcGeneration` steps at each sync point; Grass Collision, Advanced Skin's wetness and DCLF's skin material slots
      keep their NPC rows between lane steps, and DCLF's frame values skip NPC settling re-samples between two main-only passes of one
      step (the player is read every pass). The update's copy group is joined before every other main-tick callback (`MainTick::AddFront`),
@@ -2172,7 +2175,7 @@ pushes until the user is back.
      pass, CS's per-NPC capture, physics plugins). Section 6 lists where CS's live reads still join the lanes, for the snapshot round.
      Director merge ca292a258. The rest of "flat" needs a Havok world split (or a kinematic player between steps) and the user's snapshot-based replacement of CS's reading lock (noted for later).
 
-309. **lane-hang: the lane-combat hang and AddIdle starvation** ([lane-hang.md](lane-hang.md)). The hang in rw-b5c's
+309. **lane-hang: the lane-combat hang and AddIdle starvation** (`lane-hang.md`). The hang in rw-b5c's
      lane-combat run was a lost wake in `EngineJobs::Wait`, not the overlap: a non-helping waiter read the list's progress count after
      its done check, so a worker ending the list in between went unseen; the wait now reads the count first (widened window: 3 of 3 hung
      before, 0 after; under a CPU burner 0 hangs in 6 lane-combat runs). With a capped rate every main tick had a tail beside it and the
@@ -2191,7 +2194,7 @@ pushes until the user is back.
      lane-tour2, stall-walk native Vulkan and D3D12 passed. Follow-up lead guest-pacing (decoupled guest presents).
 
 311. **guest-pacing: guest's frame jobs after the draw run during the present; the lane steps on a fixed grid**
-     ([guest-pacing.md](guest-pacing.md)). Guest's uneven decoupled presents came from the copy group holding stage 5 until after the
+     (`guest-pacing.md`). Guest's uneven decoupled presents came from the copy group holding stage 5 until after the
      present, so a lane pass waited 2 ms for lists 4-7 (not from the lane pass's player update, 0.36 ms). Guest now seals the update's
      copy group and sets stage 9 right before the blocking present: still, intervals over 1.5x the median 190 -> 14 a minute, p99
      10.98 -> 8.64 ms, 152.7 presents a second (lockstep 7, 8.69, 152.1). The lane steps at the pass nearest each point of a fixed grid,
@@ -2199,7 +2202,7 @@ pushes until the user is back.
      old behaviour. Director merge d3b0cc0fb; check (/O2, dir2): quick in four modes, guest lane-combat and pacing, native pose-watch,
      full non-unity build passed.
 
-312. **cpu-perf: CPU pass over the game, render and submission threads** ([cpu-perf.md](cpu-perf.md)). Every mode is GPU-bound
+312. **cpu-perf: CPU pass over the game, render and submission threads** (`cpu-perf.md`). Every mode is GPU-bound
      at 1080p on the 9800X3D/5080; the native render thread is busy 1.5-2.4 ms a frame, the submission thread 2-3.8 ms, the game
      thread 2-2.5 ms an update. Game-thread fixes (DCLF texture transforms by index, the water capture's census copy, memoized
      ancestor walks and reuse, the core frame's INI lookups, cached engine globals) cut it 11-16% (guest crowd-anim 129 -> 135
@@ -2235,7 +2238,7 @@ pushes until the user is back.
      only through the ticket's capture. Improved Camera's first-person flicker in native (its +0x2EC shrink runs on the render
      thread, the late poses are confirmed on the game thread) is a separate defect, recorded. New config fp-body-ic.
      Director merge 567c66ddb.
-316. **vis3: native's dusk water takes Linear Lighting's colour conversion** ([vis3.md](vis3.md)). The water port's game half
+316. **vis3: native's dusk water takes Linear Lighting's colour conversion** (`vis3.md`). The water port's game half
      read Linear Lighting's switch through the render-side customPixelShader, which native never sets, so native's water
      colours stayed sRGB (about 14x too bright at dusk). It now takes IsLinearLightingActive() alone, as WaterNative does.
      Correction to 314: the storm haze is not Volumetric Lighting (off in exteriors in the default packs) but Exponential
@@ -2244,13 +2247,13 @@ pushes until the user is back.
      Director merge a04f2b0e5; check for 315-316 (/O2, dir3, d75f51c55): quick in four modes, fp-body-ic in native-vulkan and
      guest, native-vulkan first-person-switch, river-sunset in native-vulkan, guest and d3d11 (shots checked), full non-unity
      build passed.
-317. **haze: the graph modes' storm haze scatters the volumetric fog** ([haze.md](haze.md)). With the default packs, Atmosphere
+317. **haze: the graph modes' storm haze scatters the volumetric fog** (`haze.md`). With the default packs, Atmosphere
      and Fog's shared volume replaces Exponential Height Fog's own volumes, and its scattering picks the volumetric fog only
      while `volumetricFogEnabled` is set. The graph's guard cleared that field whenever the fog's own near volume was unwritten,
      which is always so while the shared volume runs, so guest and native scattered the analytic height fog. The guard now
      skips the shared-volume case. Storm haze blue gap 4.2 -> 0.5 (guest), 1.0 (native-vulkan); the switch moves guest as it
      moves D3D11. D3D11 was the reference; this corrects 316's storm note. Director merge 3a736a5bb.
-318. **tabout: the SDK upscaler keeps running while the window is unfocused** ([tabout.md](tabout.md)). Losing focus turned the
+318. **tabout: the SDK upscaler keeps running while the window is unfocused** (`tabout.md`). Losing focus turned the
      upscaler and TAA off while the frame still rendered at the upscaler's size, and native's engine upsample drew a flat tan
      frame (the user's tabbed-out screen). `Upscaling::IsUpscalerSuspended` (minimized, or a size/move) now gates them; frame
      generation, the PCL markers and HDR keep the focus gate. New switch `CS_TEST_UNFOCUSED`, configs tabout and tabout-drag.
@@ -2258,7 +2261,7 @@ pushes until the user is back.
      (`game.god_mode`, user request) and turn the performance overlay off. Director merge 9681dcb43; check for 317-318 (/O2,
      dir3, 9681dcb43): quick in four modes, storm-tamriel in guest, native-vulkan and d3d11, tabout in native-vulkan and guest,
      native-vulkan upscalers, full non-unity build passed.
-319. **matcap: DCLF takes material references under the engine's material database lock** ([matcap.md](matcap.md)). The
+319. **matcap: DCLF takes material references under the engine's material database lock** (`matcap.md`). The
      11-19 load crash (guest, executing 0x1ffff under MaterialPort::Capture) fits a freed material: CaptureLeaf read
      `property->material` and only then took a count, while texture-set swaps on the loading thread and the task-pool drain
      store a new material and release the old one, which deletes it under the database's spin lock (AE 0x1435ef070, id
@@ -2274,12 +2277,12 @@ pushes until the user is back.
      configs fgcost, fgcost-dlss. Director merge f90c863e9; check for 319-320 (/O2, dir3, f90c863e9): quick in four modes,
      guest menu-main-load, native-vulkan fgcost and fgcost-dlss (foreground, displays held), guest fg, full non-unity build
      passed; guest resize failed only on the Exponential Height Fog graph_frames expectation, which lead resize owns.
-321. **confirm: built DCLF fixes confirmed in game; object LOD without the LOD flags is admitted** ([confirm.md](confirm.md)).
+321. **confirm: built DCLF fixes confirmed in game; object LOD without the LOD flags is admitted** (`confirm.md`).
      Fade seeds and the stood-in never-fading animated roots hold on a forest walk and at Riverwood's wheel. Object LOD shapes
      that carry no LOD flags (DynDOLOD-style tree LOD, made here with Oculory) are admitted under the LOD root as
      non-casting LOD with no reflection (`rootClass`), and checked with Oculory's Tamriel LOD (`game.mods_on`). The
      BSTreeNode tree list stays blocked until a load order has such trees. Director merge cae25b66d.
-322. **resize: window drags, growth and mid-drag shots no longer lose the device** ([resize.md](resize.md)). Vulkan makes
+322. **resize: window drags, growth and mid-drag shots no longer lose the device** (`resize.md`). Vulkan makes
      swapchain images at the surface's size, which differed from the asked size in 21 of 42 drag resizes, and the present
      copy wrote past them; it is now bounded by the images' size (BasicRHI `Swapchain::Extent`, branch
      fix/swapchain-extent). A screenshot armed before a smaller framebuffer version copied at the armed size; it is clamped
@@ -2323,7 +2326,7 @@ pushes until the user is back.
      Director merge 9dc2b8c38. Check for 325-326 (/O2, dir3, 9dc2b8c38): quick in four modes, writers in guest and
      native-vulkan, native-vulkan script-fade, vram-loads in three graph modes (guest with the census), guest lane-combat,
      native-vulkan forest-walk (one route stuck at a rock, rerun passed), full non-unity build passed.
-327. **rc: the survey's live reads were already game-side; the drawn world FOV is fixed** ([rc.md](rc.md)). Ambient
+327. **rc: the survey's live reads were already game-side; the drawn world FOV is fixed** (`rc.md`). Ambient
      specular, the shader timers, the UV-scroll index, the character light, fog w and invFrameBufferRange are captured by
      DCLF's frame ticket, the water port, the sky ticket, Grass and the ImageSpace block; the detector now sees the raw
      address reads, and native's render half reads none live. ShadowBuild's UV-scroll index stays live until phase 3 moves
@@ -2333,7 +2336,7 @@ pushes until the user is back.
      fovOffset). UnifiedWater's map-menu sink no longer writes the scene from the UI job. Director merge f060599af. Check
      (/O2, dir3, 4a7cc0588): quick in four modes, upscalers in native-vulkan and guest, native-river, ui-menus in
      native-vulkan and native-d3d12, guest fg, full non-unity build passed.
-328. **lcrash: DXVK's COM private data takes a lock** ([lcrash.md](lcrash.md)). The guest load crash (main thread in
+328. **lcrash: DXVK's COM private data takes a lock** (`lcrash.md`). The guest load crash (main thread in
      `dxvk_d3d11+0x20C717..723`, then `LandscapeSeamsFix::Reset` on the next render owner) is DXVK's `ComPrivateData`: an
      unlocked entry vector that the Landscape Seams Fix rebuild lane and the main thread grew at once while tagging the
      same landscape texture through the GetTexture hook. The Reset fault is the corrupt heap (both 40-byte nodes share a
@@ -2342,7 +2345,7 @@ pushes until the user is back.
      fix/private-data-lock locks `setData`, `setInterface` and `getData`; coldstart's `TagGameTexture` lock stays. A
      first-chance fault in DXVK or ntdll now writes a dump. The lab mod CS AB nfg carries the locked DLLs (old ones in
      D:\Dev\dxvk-backup-2026-11-25). Director merge e6293c9bf.
-329. **rb: small shading items** ([rb.md](rb.md)). Legacy shadow filter 3 is PCF and maps to 4 in
+329. **rb: small shading items** (`rb.md`). Legacy shadow filter 3 is PCF and maps to 4 in
      `GetUtilityShaderDefines` too. The `iNumFocusShadow` write is removed: the engine reads only copies made before WinMain,
      so focus shadows have always been on (making it work is the user's call). TruePBR grass reads early-Z at SE/AE
      +0x55/+0x59. PBR land keeps casting shadows (established since its first version). The land tangent's x, stored as
@@ -2383,7 +2386,7 @@ pushes until the user is back.
      (observe, input set), H2 (async; after phase 3 B's read, before C's removal), H3 (multithreaded Havok, ragdoll loop,
      plugin leases). User calls U-H1 (contact events up to one lane period later), U-H2 (Improved Camera lease), U-H3 (async
      off with unchecked Havok plugins), U-H4 (multithreaded Havok as default). Director merge 47f8e40c1.
-333. **senative: SE native parity** ([senative.md](senative.md)). The old SE hang was 288 and the alias fatal 299; the later
+333. **senative: SE native parity** (`senative.md`). The old SE hang was 288 and the alias fatal 299; the later
      "SE native skipped" was stale. What failed was a lost first shot: Physical Sky's cloud maps saw a new step-set pointer
      with equal content every frame and restaged the pending revision, so it took up to 383 frames to adopt (AE too: 318);
      `ORGCloudMaps::EndFrame` skips an equal step set (AE's longest revision 318 -> 22 frames). A lost or unmappable graph
@@ -2422,7 +2425,7 @@ pushes until the user is back.
      against off already differs from a save load); off against queue within the off/off spread is the criterion.
      Director merge fdb473f26 (Lane.cpp include conflict resolved). Check (/O2, dir3, fdb473f26): quick in four modes, queue
      ragdolls, river-footing and lane-combat, physics-parity off, read + queue quick, full non-unity build passed.
-337. **particles: actor effects' particle glow and native membranes from the game half** ([particles.md](particles.md)).
+337. **particles: actor effects' particle glow and native membranes from the game half** (`particles.md`).
      Guest latches `DrawParticleShaderTriShape`'s Particle techniques into the precipitation family; native draws
      `TicketPart::EffectParticles` after the blended draw, with the world pass's viewport (`LatchViewport` read a stale
      shadow viewport outside a world pass scope). Native draws world membranes from `TicketPart::WorldMembranes` through the menu
@@ -2532,7 +2535,7 @@ pushes until the user is back.
      keeping both). Check (/O2, dir3, c683ad501): quick in four modes; async: native-vulkan lane-combat, river-footing,
      ragdolls, havok-paths, crowd-anim and guest quick; off: native-vulkan lane-tour2; passed. The full non-unity build caught
      a hidden-name warning in WriterPublish.cpp from 343 (fixed a644dc8d0), its first catch since the rule.
-347. **menuflash2: native's grey world after a freezing menu, fixed** ([menuflash2.md](menuflash2.md)). DCLF's colour epoch drew
+347. **menuflash2: native's grey world after a freezing menu, fixed** (`menuflash2.md`). DCLF's colour epoch drew
      nothing: a freezing menu's background capture frame took no depth shift block (only `World` snapshots did), so it posted
      [0, 1] to the colour shape while the Z-prepass kept 0.999998, and the EQUAL test failed until a revision was adopted (2
      frames on D3D12, up to 20 on Vulkan). `MenuOverWorld` snapshots now take the block; DCLF warns when the colour and Z ranges
@@ -2582,7 +2585,7 @@ pushes until the user is back.
      TDM: its one cast is read-locked, 4,729 tail steps clean). Director merges 973a9c1e6, efa0dd40b (block list conflicts
      resolved to Precision + PLANCK), ad13f671c. Checks: val26/val27 (quick in four modes, the batches in guest and native,
      async with the actors batch and lane-combat, non-unity builds) passed; native with FLICK stops with the message.
-351. **snapevent2: the seal off the main thread, lights from events, the missed writers** ([snapevent2.md](snapevent2.md)). A
+351. **snapevent2: the seal off the main thread, lights from events, the missed writers** (`snapevent2.md`). A
      composer lane on the workers composes changed entries as records change; the seal composes only the rest (crowd-anim read
      248 -> 27 us, quick ~200 -> 55 us, lane-tour2 128 -> 18.5 us; about 0.9 ms of one worker per lane step, accepted: the
      user's direction is off the main thread). Lights come from new SWF light-queue, queue-processing and cell light-colour hooks;
@@ -2593,7 +2596,7 @@ pushes until the user is back.
      free + async Havok 734/590/537, with 0 read windows and 0 writer waits. Open (lead snapevent3): free with the CBPC/HDT-SMP
      windows hangs (a leaked writer count), the structure delta, read 7-12% slower than off in one pair, SE. Off by default.
      Director merge 5a16a0ce9.
-352. **dclfvis: skinned decals and plugin hidden reports** ([dclfvis.md](dclfvis.md)). Actor blood was black in guest and native:
+352. **dclfvis: skinned decals and plugin hidden reports** (`dclfvis.md`). Actor blood was black in guest and native:
      a `BSSkinnedDecalTriShape` shares its target's skin instance and partitions, the engine draws it once from its own buffers
      (vfunc 0x1B0 skips the partition loop), and DCLF's capture recorded the target's partitions, drawing the whole body with the
      decal's multiply blend. It is now captured as one partition of its own buffers. DCLF takes `NotifyWritten(SWF_FIELD_HIDDEN)`
@@ -2602,7 +2605,7 @@ pushes until the user is back.
      `actor-blood`. Director merge 367c7409d. Check (/O2, dir3, 367c7409d): quick in four modes; actor-blood in d3d11, guest and
      native-vulkan (red wounds, looked at); read quick in native-vulkan and guest, read lane-combat; observe lane-tour2; guest
      compat-actors; passed.
-353. **snapobj3: the object family's open items (queue item B2)** ([snapobj3.md](snapobj3.md)). The writer ahead of graph
+353. **snapobj3: the object family's open items (queue item B2)** (`snapobj3.md`). The writer ahead of graph
      animation was `UpdateCellNode` (SE 36019 / AE 36995, already `SWF_HOOK_UPDATE_CELL_NODE`): the object family now publishes
      there as source `cell-node`, and world-pass mismatches are 0 in five configs (native-river was 165, lane-combat 325). The
      float controllers publish texcoord records (both TexcoordOffset buffers and the flip count, `Lane::TextureFlips`);
@@ -2612,7 +2615,7 @@ pushes until the user is back.
      Emissive colours and temp effects have main-thread writers and stay captures. No SWF change. Off by default. Director merge
      49f67b1b6. Check (/O2, dir3, 49f67b1b6): quick in four modes; read quick in native-vulkan and native-d3d12, read
      native-river (water scroll looked at), guest-river, observe lod-view, read lane-combat; full non-unity build; passed.
-354. **snapevent3: `free` with the physics plugins' windows, written items from records** ([snapevent3.md](snapevent3.md)).
+354. **snapevent3: `free` with the physics plugins' windows, written items from records** (`snapevent3.md`).
      crowd-anim's `free` hang with CBPC and HDT-SMP was a lost wakeup: the copy group's end, on a worker, closed the main thread's
      next read window while it waited for writers, so the last writer did not notify. The gate word now holds the open bit, a
      window number and the writer count, and a close names its window (free with windows: crowd-anim 5 of 6, the sixth a new
@@ -2637,7 +2640,7 @@ pushes until the user is back.
      new defaults), lane-combat in native and guest, crowd-anim, river-footing, ragdolls, havok-paths, lane-tour2, stall-walk,
      lod-view, actor-blood, compat-actors, native-river, native-d3d12 rain, full non-unity build, and SE 1.5.97 quick in four
      modes; passed.
-356. **snapevent4: the structure delta** ([snapevent4.md](snapevent4.md)). Under `free` every in-world attach seeds the scene
+356. **snapevent4: the structure delta** (`snapevent4.md`). Under `free` every in-world attach seeds the scene
      family's records and structure on the attaching thread (about 10 us an attach) and the detach lets them go; new kept sets
      take them with no engine read, and a row the step has no entry for is built from them when sampled (the newest records:
      main's call). crowd-anim's live other halves 3,944 -> 32 of 57.3M; written items and unrecorded lights 0. The frame-start
@@ -2656,7 +2659,7 @@ pushes until the user is back.
      tick hold is open. Director merge 5e722c65d. Check for 356-357 (/O2, dir3, 5e722c65d): quick in four modes, lane-combat,
      crowd-anim with and without the plugin windows, lane-tour2, stall-walk, lod-view, menu-scenes in native and guest, read and
      observe quick, native compat-render with SmoothCam, Precision and TrueHUD, full non-unity build; passed.
-358. **u2cull: U2, the engine's main-thread code beside the tail** ([u2cull.md](u2cull.md)). Native skips the engine's main
+358. **u2cull: U2, the engine's main-thread code beside the tail** (`u2cull.md`). Native skips the engine's main
      camera walk: DCLF's PortalViews answer the walk's visibility map, the local map reads the graph from the scene node, and
      native builds no scene lists, so two byte-checked patches jump the walk and nop the rooms' and multibound nodes' world-bound
      refresh (redundant writes of constant shape bounds); occluder resets, plane judgement, frustums, multibound results, land
@@ -2677,7 +2680,7 @@ pushes until the user is back.
      brand-new quad at a cell edge can draw 1-2 frames without seams. Director merge 3953ef62d. Check (/O2, dir3, 3953ef62d):
      quick in four modes; texpop in guest, native-vulkan and native-d3d12 (d3d11 has no tex-stats command, expected); native and
      guest river, lod-view, lane-tour2; passed.
-360. **lockremove: the copy group's locks and the read windows removed** ([lockremove.md](lockremove.md); user, 2026-12-02: remove
+360. **lockremove: the copy group's locks and the read windows removed** (`lockremove.md`; user, 2026-12-02: remove
      them once `free` is validated). `CS_SIM_SNAPSHOT` is `free` (default) or `observe` (a diagnostic; its live compares now race
      the lane's writers); `off` and `read` are fatal, naming the value, and `CS_SIM_SNAPSHOT_FAMILIES` is gone (no ini or config
      in the MO2 instances sets either). The read windows are only the CBPC/HDT-SMP ones (U1); the housekeeping and capture windows
@@ -2691,7 +2694,7 @@ pushes until the user is back.
      crowd-anim and SE quick in four modes. Director merge 9c7af3b58. Merge check (targeted, per the user's rule that merge
      checks test only what changed): build, native-vulkan and guest quick, full non-unity build; passed.
 361. **Focus shadows: visible in every mode, with a working switch** (leads focusshadow, focusshadow2, focusshadow3, focusshadow4;
-     [focusshadow.md](focusshadow.md) to [focusshadow4.md](focusshadow4.md); user, 2026-12-02: fix the switch, and make them
+     `focusshadow.md` to `focusshadow4.md`; user, 2026-12-02: fix the switch, and make them
      visible first). Volumetric Shadows' "Focus Shadows" (default on, live) writes the engine's focus target limit (AE 414621 /
      SE 527699), so with it off every reader sees zero targets. Focus shadows had never shown with CS's shaders: Utility.hlsl
      read the focus stencil from red (always 0) instead of green; d3d11 shows them now. In the graph modes the shadow masks get
@@ -2705,7 +2708,7 @@ pushes until the user is back.
      frame, 0.01 ms GPU. Director merge 100467dc5. Merge check (targeted: the branch was tested on f38bb0ccf, before the new
      defaults, snapevent4 and lockremove): quick in four modes, focus-shadow on/off in guest and native-vulkan (on/off differs
      on the player above on/on-again), menu-scenes in native-vulkan and guest; passed.
-362. **d3d12perf: native D3D12's gap to Vulkan is a bimodal colour pass** ([d3d12perf.md](d3d12perf.md); user report 110 vs
+362. **d3d12perf: native D3D12's gap to Vulkan is a bimodal colour pass** (`d3d12perf.md`; user report 110 vs
      155 fps). Same settings in both backends; every run GPU-bound. The whole gap is DCLF's colour shading, bimodal from run to
      run (main opaque 6.8-8.4 ms slow, 2.3 fast, Vulkan 1.9; the Z-prepass and every other pass match). Not recording mode, the
      pipeline cache, resolution, present or submit waits. `DEVICE_REF_ASSUME_UNIFORM` now applies to every D3D12 vendor: the
@@ -2718,7 +2721,7 @@ pushes until the user is back.
      module's reflection for the session instead of reading it through DXC per pipeline (D3D12 precompile 6.5 -> 5.0 s). Left to
      lead psocache2: ~22 ms per D3D12 DCLF pipeline build, 24 shaders recompiled on every D3D12 start, Vulkan's 3.6 GB cache
      file. Director merge 4f4cbbede.
-364. **f10gpu: the F10 pass graph has GPU times in Release** ([f10gpu.md](f10gpu.md); user report). The Release profile turned
+364. **f10gpu: the F10 pass graph has GPU times in Release** (`f10gpu.md`; user report). The Release profile turned
      ORG's pass statistics off, so native modes (no D3D11 queries) had no GPU source and guest lost its graph rows. They are on
      in every build now (`CS_ORG_PASS_STATISTICS=0` turns them off): with the overlay closed the kept recordings write no
      timestamps (0 pairs read back in steady state); an open overlay costs about 1.0-1.2 ms of render-thread CPU a frame, as in
@@ -2726,7 +2729,7 @@ pushes until the user is back.
      `CS_PROFILER_LOG` now logs the rolling GPU averages. Director merge 68ec6d849. Merge check for 362-364 (targeted): build;
      native-d3d12 and native-vulkan quick after 362-363; build after 364 (the lead checked quick in four modes and the overlay in
      a Release-profile build); passed.
-365. **d3d12perf2: native D3D12's slow mode was texture feedback in system memory** ([d3d12perf2.md](d3d12perf2.md)). DCLF's
+365. **d3d12perf2: native D3D12's slow mode was texture feedback in system memory** (`d3d12perf2.md`). DCLF's
      Lighting colour pixel shader reads (and sometimes writes) texture streaming's feedback buffer from one pixel in 64, so nearly
      every wave touches it; on D3D12 that buffer was a committed `HostCached` CUSTOM heap in system memory, so main opaque and
      decals stalled on the bus (the Z-prepass has no feedback and matched Vulkan). It is now `HostVisibleDeviceLocal` (a
@@ -2736,7 +2739,7 @@ pushes until the user is back.
      fast and slow runs. Left: devices without GPU upload heaps keep the old cost; Vulkan's memory type for the buffer is
      unchecked (its colour pass was already fast). Director merge 41c7ccc05. Merge check (targeted; the lead ran D3D12 and
      Vulkan quick and four warm perf runs): build; passed.
-366. **psocache2: D3D12 and Vulkan warm starts** ([psocache2.md](psocache2.md)). D3D12's slower warm start was DCLF disassembling
+366. **psocache2: D3D12 and Vulkan warm starts** (`psocache2.md`). D3D12's slower warm start was DCLF disassembling
      DXIL five times per pipeline build (fragment facts are now kept per module) and an uncached DXC preprocess per pulled stage
      (the rewritten frame source is now a shader store artifact). The 24 recompiles per start were cs-test dropping the cache of
      every game whose teardown outlasted the exit wait (fixed in c2c23c71d). Vulkan's 3.6 GB pipeline cache file was 97% stale:
@@ -2745,7 +2748,7 @@ pushes until the user is back.
      -> ~23 s, guest 48.2 -> 38.5 s. Cost: one cold pipeline rebuild after a cap reset (guest worst, 58.7 s once). Director
      merge 6139dbdb4. Merge check (targeted; the lead ran quick in four modes and D3D12 menu-scenes): build, native-d3d12 quick;
      passed.
-367. **feedbackrb: texture feedback in device memory, read back** ([feedbackrb.md](feedbackrb.md); user request, replaces
+367. **feedbackrb: texture feedback in device memory, read back** (`feedbackrb.md`; user request, replaces
      365's GPU_UPLOAD placement). Texture streaming's feedback buffer is plain device-local memory on both backends and every
      vendor (no ReBAR or GPU upload heap). The colour epoch's last pass (`cs.dclf.texture-feedback-readback`) copies its 256 KiB
      into a per-run region of a 16-region readback ring, and the worker reads the newest copy whose run has committed again,
@@ -2754,7 +2757,7 @@ pushes until the user is back.
      copies are 4-5 frames old when read; D3D12 main opaque 2.12 ms (fast level); graph time +0.02-0.03 ms; 4 MiB readback.
      Director merge 2bce98ced. Merge check (targeted; the lead ran quick in four modes and texpop in three): build,
      native-d3d12 texpop (Lighting now built through 366's cached D3D12 path); passed.
-368. **inputthread: the input thread (presentation interpolation phase 1)** ([inputthread.md](inputthread.md),
+368. **inputthread: the input thread (presentation interpolation phase 1)** (`inputthread.md`,
      [presentation-interpolation.md](presentation-interpolation.md); user plan, supersedes rel-camfix C-6). Native mode reads
      the mouse by Raw Input on a message-only window on its own thread and serves the game's mouse read from it with no device
      call. The engine's only mouse Acquire is inside that read (Ghidra, SE: BSDirectInputManager::GetDeviceState from
@@ -2765,7 +2768,7 @@ pushes until the user is back.
      residual 0.000/0.001 deg. Gamepad and focused feel wait for the user's hand check. Director merge 69725469c. Merge check
      (targeted; the lead ran camfix-turn, latency-look, first-person-switch, update-cap30/240, guest and d3d11 quick): build,
      non-unity build (new .cpp), native-vulkan camfix-device; passed.
-369. **presmeasure: presentation measurement (interpolation phase 0)** ([presmeasure.md](presmeasure.md)). Each Present in
+369. **presmeasure: presentation measurement (interpolation phase 0)** (`presmeasure.md`). Each Present in
      stall-renders.csv records DCLF's upload sequence, the drawn camera eye (after late look), the player's and a watched NPC's
      drawn bodies (palette bone centroids from DCLF's upload job, after DrawStill, so phase 3's blend shows in them) and two
      reserved alpha columns filled through StallProbe::OnPresentationAlpha. `watch <n>` picks the NPC; `interp-walk` (player
@@ -2774,7 +2777,7 @@ pushes until the user is back.
      minus eye saw 12.6; cap 30 + lane 20 + uncapped still 80% / NPC 87%, saw 70.7. Director merge c1a963629. Merge check
      (targeted; the lead ran interp-walk at both rates, guest and d3d11 quick): build, native-vulkan interp-walk (still 58.9%,
      saw 10.0, matching the baseline); passed.
-370. **presclock: presentation clock and camera position (interpolation phase 2)** ([presclock.md](presclock.md)). Lane
+370. **presclock: presentation clock and camera position (interpolation phase 2)** (`presclock.md`). Lane
      steps carry their time (summed capped real seconds) and seal time; actor and object records carry a Main/Lane clock tag
      set from the actor (the player and its main-thread mount are Main); one presentation clock per source maps source time to
      wall time from arrivals and presents at now - (period + jitter margin), with one delay in lockstep and the history-break,
@@ -2802,7 +2805,7 @@ pushes until the user is back.
      ba05f62bc. Merge check (targeted; the lead ran first-person-switch, mvec-turn, cadence-still, cadence-drop-cells,
      lane-combat, native-interior, crowd-anim, guest and d3d11 quick): build, native-vulkan interp-walk (player d2 0.47,
      player minus eye 0.26); passed.
-372. **presrot: game-driven camera rotation blends; third-person latch after main-only passes** ([presrot.md](presrot.md);
+372. **presrot: game-driven camera rotation blends; third-person latch after main-only passes** (`presrot.md`;
      user call 2026-12-02, amends the plan's "rotation immediate"). Late look's capture splits each pass's heading change into
      consumed counts times gain and the game's remainder, summed per run (a lock, mode change or game turn over 0.2 rad ends
      the run and is drawn at once); the render side turns the newest rotation back by the remainder beyond the blended pair
@@ -2816,7 +2819,7 @@ pushes until the user is back.
      interpolation on and off alike and residual 0.000, so it is neither the blend nor the latch. Director merge 89a60ff63.
      Merge check (targeted; the lead ran interp-walk at both rates, camfix-turn, camfix-device, latency-look, three quicks):
      build, non-unity build, camfix-turn at cap 30 + lane 20 (spike 5.3) and at lane 40 (above); passed.
-373. **edgespike: the lane-40 camfix-turn edge burst is a cart wheel, not a defect** ([edgespike.md](edgespike.md); closes
+373. **edgespike: the lane-40 camfix-turn edge burst is a cart wheel, not a defect** (`edgespike.md`; closes
      372's open item). The third-turn burst at cap 60 + lane 40 (~29 at the left edge) is a cart wheel's thin near rim moving
      24 px a snapshot (14 px for the background, third-person parallax) out through the edge tiles in even steps, so
      flicker.py scores each cell dark for one snapshot. Repeated renders of a snapshot are identical. The default lane at cap 60
@@ -2834,7 +2837,7 @@ pushes until the user is back.
      (targeted; the lead ran interp-light, llf-local-shadows, lane-combat, forest-walk, first-person-switch, shadows-blend,
      quick, mvec-turn, cadence-still, native-river, crowd-anim, guest and d3d11 quick): build, non-unity build, native-vulkan
      interp-light at cap 30 + lane 20 (lights 1.8-3.3, grass 0.9-1.8 vs 6.7-8.2 newest); passed.
-375. **presui: Motion Interpolation and mouse source settings (interpolation phase 5; plan complete)** ([presui.md](presui.md)).
+375. **presui: Motion Interpolation and mouse source settings (interpolation phase 5; plan complete)** (`presui.md`).
      "Motion Interpolation" (Advanced, Simulation Lane card, on by default, native only) is the control; CS_MOTION_INTERP /
      cs.motion_interp overrides it when set (the checkbox greys out). Each capture stores the setting in its snapshot and a
      render follows the snapshot it adopted, so a change never lands mid-frame; off, tickets carry no sample times and held
@@ -2892,14 +2895,14 @@ pushes until the user is back.
      dir3 at 4e9985bf6). No change; grass-fire stays as the four-mode grass comparison, and an "Accepted differences" entry
      records it. watergap (no merge): the river gap was measured again and Skylighting ruled out; the composite's inputs are
      next (lead watergap2), notes in the defect entry.
-381. **texxform: texture transforms before the Z-prepass are not a defect** ([texxform.md](texxform.md)). No epoch before
+381. **texxform: texture transforms before the Z-prepass are not a defect** (`texxform.md`). No epoch before
      main.depth reads the main material rows in guest, native Vulkan or native D3D12: the reflection and first-person depth
      run inside main.depth after texture-transforms.apply (the logged epoch order matches in all three modes), and the
      shadow/occlusion epoch reads the shadow rows, whose latch carries no animated rows. ResolveSchedule already refuses an
      install that places the animated-rows pass anywhere else, and every latch takes the one blended backing per render, so
      the reflection draws the main view's blended values. The entry moved to accepted differences; a readback of the copy
      joins the material-row readback entry. Docs only. Director merge 0a2d8788f. Merge check: none needed (no code).
-382. **animvis: native's animated-reference visibility (S7) is not torn** ([animvis.md](animvis.md)). S7 reads live root
+382. **animvis: native's animated-reference visibility (S7) is not torn** (`animvis.md`). S7 reads live root
      bounds as S6 did before 377, but measured they never tear: native-vulkan river-flicker and lane-tour traces, 1.7M reads,
      0 at radius 0, 2,845 verdict changes, none with a zero or jumped bound (changes only at loads, scripted turns and camera
      switches). No code change; noted under Accepted differences. If ever needed, S7 can take published bounds from the
@@ -2916,7 +2919,7 @@ pushes until the user is back.
      compile is not yet observed (check: the hold ends before "pipeline precompile: done" with "moved ahead" above 0). Guest
      draws no sun glare: lead guestglare. Director merge 5cb0a5ed2. Merge check (targeted; the lead ran guest sun-glare
      cold and warm, d3d11, native-vulkan and native-d3d12 quick on the same code): build, non-unity build; passed.
-384. **guestglare: guest draws the sun glare** ([guestglare.md](guestglare.md)). In graph mode the engine's D3D11 context
+384. **guestglare: guest draws the sun glare** (`guestglare.md`). In graph mode the engine's D3D11 context
      keeps binds and drops draws, guest included, so the engine's glare draw (the post-resolve's last
      RenderBatches(0x5C006072)) drew nothing. A guest-only GlareBatch hook builds the draw from the engine's registered pass
      (the engine's cull has already turned the billboard), takes the pass out and submits it to the cs.sky.glare client;
@@ -2925,7 +2928,7 @@ pushes until the user is back.
      native unchanged. Both Vulkan modes read about 5 brighter near the sun than D3D11 and native D3D12 (not exposure, the
      away shot matches): lead vksun. Director merge d2eeca665. Merge check (targeted; the lead ran sun-glare in all four
      modes on the same code): build, non-unity build; passed.
-385. **refrtoggle: a reference's parts switch to refraction together** ([refrtoggle.md](refrtoggle.md)). The first refraction
+385. **refrtoggle: a reference's parts switch to refraction together** (`refrtoggle.md`). The first refraction
      toggle's "pink, untextured" parts were the player's bare skin under armour that had already turned: each part kept its
      opaque binding until its own refraction key built (MergeJoin's per-part readiness), and the armour's keys built first.
      Coordinator::RefractionGroupWaits keeps a ready part staged while another staged part with the same moveKey still waits;
@@ -2937,7 +2940,7 @@ pushes until the user is back.
      builds). Merge check (targeted; the lead ran cold and warm in native Vulkan, guest and native D3D12, and D3D11): build,
      non-unity build, native-vulkan refraction-toggle cold at 8 s (on1 whole, on1late and on2 invisible, off2 whole; looked at)
      and guest refraction-toggle; passed.
-386. **coldcompile: no settings change wipes the shader store** ([coldcompile.md](coldcompile.md)). The user ruled that
+386. **coldcompile: no settings change wipes the shader store** (`coldcompile.md`). The user ruled that
      loads waiting on the shader compile after a settings change are intended by the cache's design; the only adjustment
      wanted is removing full-cache wipes on settings changes. None exist: the disk store is deleted only by the explicit Full
      Recache button and the DevBench bridge. The Advanced settings' ShaderCache::Clear() calls (Shader Defines, Half
@@ -2947,7 +2950,7 @@ pushes until the user is back.
      cs-test option build.shader_cache = private (start from the shared cache, never keep the copy). Left: the memory clear
      re-checks every shader against the store (10-70 s); Light Limit Fix's lights visualisation overwrites the user's Shader
      Defines. Director merge be6497400. Merge check: build, non-unity build; passed.
-387. **watergap2: graph water re-measured; native Skylighting projection transposed** ([watergap2.md](watergap2.md)). The
+387. **watergap2: graph water re-measured; native Skylighting projection transposed** (`watergap2.md`). The
      old water numbers compared different views: in native the player sinks through Riverwood's dock (z -220 against
      -153). New config river-match holds the player on the dock (tcl), so every mode logs the same camera. With it, guest
      equals D3D11; native Vulkan and D3D12 agree with each other and differ from D3D11 (near water 118 vs 125, water by the
@@ -2959,7 +2962,7 @@ pushes until the user is back.
      AccumulateOcclusion is mostly 0 and the image is unchanged yet (lead skyconst). Graph ripples 5-10% sharper in guest and
      native, not explained. Director merge b20be9780. Merge check (targeted): build, native-vulkan river-match, native-vulkan
      and guest rain (both rain and wet; cameras differ by the dock sink); passed.
-388. **copygroup: the D3D11 copy group fatal is not reproduced; not chased** ([copygroup.md](copygroup.md)). "group N waits
+388. **copygroup: the D3D11 copy group fatal is not reproduced; not chased** (`copygroup.md`). "group N waits
      for barrier round M while group K still waits" (two d3d11+river-match runs with a feature off, lead watergap2) did not
      recur in six d3d11+river-match runs with Dynamic Cubemaps or Skylighting off, two under CPU stress (no group even waited
      for its barrier). The user ruled D3D11-only defects are not chased, as that path will be removed. From the code
@@ -2967,7 +2970,7 @@ pushes until the user is back.
      ungated can in principle in any mode if list 4 runs late and the next update opens its group first. If it recurs or
      shows in guest or native: queue waiting groups oldest first and start every group whose round has fired. Docs only.
      Director merge 4f3291391. Merge check: none needed (no code).
-389. **vksun: BasicRHI's Vulkan backend keeps a 3D texture's depth** ([vksun.md](vksun.md)). The Vulkan backend stored
+389. **vksun: BasicRHI's Vulkan backend keeps a 3D texture's depth** (`vksun.md`). The Vulkan backend stored
      depthOrLayers = 1 for every Texture3D, so a whole-texture copy took slice 0 only. Exponential Height Fog copies its
      froxel scattering volume into a history each run (about 96% of each froxel), so on Vulkan slices 1-63 stayed zero and
      native Vulkan and guest drew almost no fog in-scatter: a bluer sky everywhere and a brighter sun region (the "Vulkan sun
@@ -2980,7 +2983,7 @@ pushes until the user is back.
      merge aaf4cc599 (defects-doc conflict: both sides were entries since fixed). Merge check (targeted): build, non-unity
      build, native-vulkan and guest sun-glare, native-vulkan and native-d3d12 clouds (image means within 1, top third within
      2.6); passed.
-390. **skyconst: native draws the sky occlusion map into its own target** ([skyconst.md](skyconst.md)). Native Skylighting's
+390. **skyconst: native draws the sky occlusion map into its own target** (`skyconst.md`). Native Skylighting's
      probes read an empty map: IndirectDraws::OcclusionView re-imported its target from the engine's depth target 10 every
      frame; guest puts Skylighting's texture there, native never does, so native DCLF drew the sky map into the engine's
      precipitation map (the precipitation mask's target) and Skylighting's graph twin stayed cleared.
@@ -3007,14 +3010,14 @@ pushes until the user is back.
      behind play's as BuildKind::BackgroundStage, the hold counting only play's queues; cold hold 32 s) was dropped: the
      user ruled that loads waiting on the shader compile after a settings change are intended. Open from it: every load hold
      ends by its stall release with 426 objects waiting on "pipeline" (at least the 5 s stall per load, nothing withheld).
-393. **armpose: the after-load "arm pose" is the war axe, drawn the same in D3D11** ([armpose.md](armpose.md)). The one-frame
+393. **armpose: the after-load "arm pose" is the war axe, drawn the same in D3D11** (`armpose.md`). The one-frame
      jump is the war axe on the player's hip, about 3.4 units off its path for one game update with the same offset in every
      run; the player's record and the live engine node agree, and D3D11 draws it too (600-frame bursts, spike 20-40 at the
      axe; with Improved Camera or CBPC and HDT-SMP off as well). Two games loading at once only lower the render rate to the
      update rate, so the twitch scores; alone, renders blend it over several frames. A CPU copy of every frame-value buffer
      matched the drawn rows after every send (12 runs, about 50,000 sends), which clears FrameValues' staging and journal.
      Moved to accepted differences. Docs only. Director merge 62155b6b5. Merge check: none needed (no code).
-394. **ripples: graph water samples its frame textures as the engine does** ([ripples.md](ripples.md)). DCLF's scene water
+394. **ripples: graph water samples its frame textures as the engine does** (`ripples.md`). DCLF's scene water
      took clamp + point samplers for every slot without a material texture (MainBuild::PackMaterialSamplers): refraction t1,
      displacement t2, flow map t8 and SSR t10/t11. The engine's SetupGeometry samples refraction and SSR bilinear, so point
      sampling the half-resolution SSR and the refraction copy, offset by the normal, added pixel-scale noise and pulled in
@@ -3026,7 +3029,7 @@ pushes until the user is back.
      run with Skylighting off at boot stayed on the loading screen once: likely the cold compile after a settings change
      (intended). Director merge 965fd595f (defects-doc conflict: kept both sides' newer lines). Merge check (targeted):
      build, non-unity build, native-d3d12 and guest river-match, native-vulkan quick; passed.
-395. **llfdefines: feature defines no longer overwrite the user's Shader Defines** ([llfdefines.md](llfdefines.md)). Light
+395. **llfdefines: feature defines no longer overwrite the user's Shader Defines** (`llfdefines.md`). Light
      Limit Fix's lights visualisation called SetDefines("LLFDEBUG" / ""), replacing the user's defines. State now keeps a
      separate feature-define list: SetFeatureDefine(name, enabled) adds or removes one name, GetDefines() returns the user's
      defines then each feature define the user hasn't set (every compile and the disk store keys), and GetDefinesString()
@@ -3036,7 +3039,7 @@ pushes until the user is back.
      CS_USER_DEFINE=1 in d3d11, guest and native Vulkan. Open: guest and native don't rebuild DCLF's graph Lighting programs
      when defines change, so the visualisation (and edited Shader Defines) don't show there (lead defrebuild). Director merge
      12a18546c. Merge check (targeted; the lead ran llf-vis-defines in three modes): build, non-unity build; passed.
-396. **settle426: water family shaders are recorded at engine load** ([settle426.md](settle426.md)). The 426 objects every
+396. **settle426: water family shaders are recorded at engine load** (`settle426.md`). The 426 objects every
      native load hold waited on were water shapes: their Water family keys sat in l.blocked with "no family source", because
      ShaderPrograms::FamilyShader(Water) was set only by ShaderPrograms::Precompile, which only CS compile tasks call; a warm
      load with no Water compile task left it null for the session (blocked keys retry only on a frame input change). The
@@ -3046,7 +3049,7 @@ pushes until the user is back.
      pipeline 930" to none; water now drawn by the water family. Director merge 8e6024e2e. Merge check (targeted): build,
      non-unity build, native-vulkan and guest river-match (holds settled 0.3 s and 0.7 s; native and guest shot means within
      2), native-d3d12 sun-glare; passed.
-397. **skyprobe: graph Skylighting matches D3D11; the remaining water gap is SSR** ([skyprobe.md](skyprobe.md)). On
+397. **skyprobe: graph Skylighting matches D3D11; the remaining water gap is SSR** (`skyprobe.md`). On
      river-match, guest's Skylighting equals D3D11's: the same zenith cadence (1 frame in 7), the same occluders and depth in
      the zenith capture (mean abs difference 2/255), the same probe SH and grid sampling positions within run noise. The
      under-bridge and under-roof gaps were D3D11's wind-blown foliage near the camera (under-bridge 104-118 over 6 D3D11 runs,
@@ -3054,7 +3057,7 @@ pushes until the user is back.
      with Dynamic Cubemaps' SSR off; guest's raw SSR is noisier with higher alpha from the same inputs. The low wall's 1-3 is
      untraced. Next: the SSR ray-march output and the graph ssr.raymarch step's samplers (s0/s2 default, s1/s3 bilinear clamp)
      against the engine's binds. Docs only. Director merge 7058c981c. Merge check: none needed (no code).
-398. **defrebuild: Shader Defines changes reach the graph programs** ([defrebuild.md](defrebuild.md)). In guest and native a
+398. **defrebuild: Shader Defines changes reach the graph programs** (`defrebuild.md`). In guest and native a
      Shader Defines change (the Advanced field, or a feature define such as LLFDEBUG) reached neither DCLF's programs (they
      re-read defines only on a shader reload) nor OMS/ORG programs (they kept the defines they were queued with). State's
      GetDefinesRevision moves only when the define list changes; ORG's WithCommonDefines tags its result with the revision and
@@ -3093,7 +3096,7 @@ pushes until the user is back.
      wall 1-3. Director merge 9b398e11a (defects-doc conflict: dropped the fixed entries, kept the open ones). Merge check
      (targeted): build, non-unity build, native-vulkan clouds-water (no blotches; looked at), native-d3d12 river-match, guest
      river (shoreline clean; looked at); passed.
-401. **dynresize: end-of-frame effects draw in the dynamic-resolution part during a drag** ([dynresize.md](dynresize.md)).
+401. **dynresize: end-of-frame effects draw in the dynamic-resolution part during a drag** (`dynresize.md`).
      With the SDK upscaler suspended (window sized or moved), the engine's ISUpsampleDynamicResolution stands in, and the
      end-of-frame shaders that scale UVs by the dynamic-resolution ratios (tonemap blend, ISCopy, refraction, world map, DoF,
      radial blur, double vision) draw on D3D11 in the dynamic-resolution viewport (RenderEndOfFrameEffects' UpdateViewPort).
@@ -3121,7 +3124,7 @@ pushes until the user is back.
      2026-12-03 cleanup" (October crashes and hangs with no repeat, checks whose switches or tags are gone, D3D11-only items,
      cold compiles after a settings change, the LLF local-shadow section that no longer holds); parity flags consolidated into
      one "re-baseline the parity suite" entry. Docs only. Director merge 705935b49.
-404. **nativeresize: an SDK upscaler runs only when its passes are scheduled** ([nativeresize.md](nativeresize.md)). Native
+404. **nativeresize: an SDK upscaler runs only when its passes are scheduled** (`nativeresize.md`). Native
      frames after a window size change showed the render-size image top-left with grey around. Every frame during the drag was
      right; after it the upscaler resumed (PerformUpscaling locks the dynamic-resolution ratios) while for 40-80 frames the
      frame's schedule still lacked the cs.upscaling client (the copy into kMAIN and the evaluate's run), so kMAIN kept the
@@ -3131,7 +3134,7 @@ pushes until the user is back.
      the drag). Left: why the schedule goes without cs.upscaling for tens of frames after a drag. Director merge 3e3bcb043 (this
      merge). Merge check (targeted): build, non-unity build, native-vulkan and native-d3d12 tabout-drag-shots (every shot full
      frame, bottom-right detail sd 30-52 against 3.8 for the grey frames), guest quick; passed.
-405. **densecloud: graph clouds leave the aerial perspective to the composite** ([densecloud.md](densecloud.md)). Physical
+405. **densecloud: graph clouds leave the aerial perspective to the composite** (`densecloud.md`). Physical
      Sky's dense clouds were 8-16 brighter on the graph. The graph's cloud programs do not bind the view medium, so they
      compile with VIEW_ATMOSPHERE_ABSENT and ViewAtmosphere::Enabled() is always false in them: the main, voxel, upper
      (middle/cirrus) and lightning-channel views blended the aerial perspective into the cloud themselves, and Atmosphere and
@@ -3915,7 +3918,7 @@ pushes until the user is back.
      (`Family::RebuildAll`, `EngineDrawPrograms::Epoch`). Check: Whiterun with NAT 3.1.1C, B/R 0.708 native-vulkan and
      native-d3d12, 0.711 guest against 0.700; a runtime toggle matches the boot state.
 491. **Tree clocks and wind carry across buffer growth, and a failed family rebuild keeps its program** (lead treeclock,
-     `fix/tree-clocks`, [tree-clocks.md](tree-clocks.md)). A growth's clocks are undefined and its wind versions
+     `fix/tree-clocks`, `tree-clocks.md`). A growth's clocks are undefined and its wind versions
      zero-filled, so every tree restarted its clock and drew its listing's wind for a frame. TreeWindCS takes each clock
      from the version it last stepped (`CarryIndex`), and t124 reads the last written wind version until the new one is
      written (`WindReadCarry`), as fade states do (488). A rebuild after a shader cache clear that fails is logged once per
@@ -3923,7 +3926,7 @@ pushes until the user is back.
      fix expands particles per render in the upload job, reusing `ExpandSlot` (director's call over GPU expansion, which
      needs a per-system GPU sort); not built yet. Check: a forced-failure build reloaded 48 rebuilds and exited cleanly;
      the carry is unproven in game, since the lab's tree table held at most one tree.
-492. **The blood flare point has its AE 1.7.104 id** (lead ae17, `fix/ae17-start`, [ae17-start.md](ae17-start.md)).
+492. **The blood flare point has its AE 1.7.104 id** (lead ae17, `fix/ae17-start`, `ae17-start.md`).
      `BloodSplatter::kFlarePoint` gave only AE id 106384, which the 1.7.104 Address Library lacks, so the lookup fell back
      to it and stopped the game at the first world frame. It now gives 527758, which the 1.7.104 flare setup calls at
      +0x73. A scan of every engine id table and RelocationID against the 1.7.104 library found no other miss. Check:
@@ -3981,7 +3984,7 @@ pushes until the user is back.
      d3d11's range (before, no more than the wall beside them); 1768 trees clocked, 0 nodeless. 491's growth carry ran
      once with live clocks, without errors; no visible check.
 499. **A sky draw whose texture still streams in is left out** (lead cloudshadow, `fix/guest-cloudshadow`,
-     [guest-cloudshadow.md](guest-cloudshadow.md)). After a weather change and a coc, a reflection face's first cloud
+     `guest-cloudshadow.md`). After a weather change and a coc, a reflection face's first cloud
      draw found a cloud texture still streaming in; `SlotsOf` treated it as unreadable, the face's cloud group failed to
      the engine, which drew it on D3D11 through Cloud Shadows' occlusion path, and guest stopped on the tap error. A
      `Pending` or `StreamedWindow` texture now leaves the draw out for the frame, as a building program does (and as
@@ -4019,7 +4022,7 @@ pushes until the user is back.
      family only takes draws from the engine's `DrawTriShape`. Check: d3d11 and guest interior bursts without drops,
      native-vulkan and native-d3d12 pass; outdoor storm burst 1043 moving px a frame in d3d11, 1146 guest, 27 native
      Vulkan.
-503. **Address Library ids are audited before a game runs** (lead idaudit, `test/address-audit`, [idaudit.md](idaudit.md)).
+503. **Address Library ids are audited before a game runs** (lead idaudit, `test/address-audit`, `idaudit.md`).
      `tools/re/address_audit.py` extracts every id the source and SWF's tables use, per runtime, with Engine::Offset's
      and RelocationID's 1.7.104 fallback to the AE id, and checks each against the SE, AE 1.6.1170 and AE 1.7.104
      libraries it is given (`--library-dir`, `CS_ADDRESS_LIBRARY`). `cs-test stage` refuses a worktree with a miss
@@ -4085,7 +4088,7 @@ pushes until the user is back.
      Vulkan and D3D12.
 
 511. **The Effects11 ORG chain's Original takes kMAIN's format** (lead e11blue, `fix/e11-sky-blue`,
-     [e11-sky-blue.md](e11-sky-blue.md)). FX11 copies the tonemap input into kMAIN (R11G11B10) and colour-corrects it
+     `e11-sky-blue.md`). FX11 copies the tonemap input into kMAIN (R11G11B10) and colour-corrects it
      there; the graph did this in an R16G16B16A16 Original and kept precision D3D11 loses, so graph kMAIN and post came out
      about 0.9% brighter in red and green and 2.2% in blue. The input, depth of field and kMAIN copies follow the format (a
      copy when it matches, a draw otherwise). Check: `e11-sky` kMAIN sky within 0.5 of D3D11 in native-vulkan, native-d3d12
@@ -4102,7 +4105,7 @@ pushes until the user is back.
      d3d11, clouds-lightning, menu-ui, window-resize, and a 600-frame Present-hook weather-lock probe, all with no unsafe
      writes. Native-d3d12 not run. Landscape Seams Fix's land release at Present stays logged.
 
-513. **The lab's "autoload" save is pinned to Save95** (lead quickrefs, `fix/quick-refs`, [quick-refs.md](quick-refs.md)).
+513. **The lab's "autoload" save is pinned to Save95** (lead quickrefs, `fix/quick-refs`, `quick-refs.md`).
      `game.save = "autoload"` loaded the lab character's newest save; the references and configs' coordinates were made on
      Save95 (the Honningbrew guard fight), and play saves up to Save104 moved every config's starting scene, so the 12-10
      quick runs passed or failed by chance. `game.autoload_save` (base.toml: Save95) pins it; a missing pinned save fails
@@ -4120,7 +4123,7 @@ pushes until the user is back.
      unchanged. `flight-mem-short` (3 legs at speed 5000, about 2 minutes) shows the growth for future checks. About 2.5 GB
      above Vulkan remains (dead re-recordings in frame shards, split kept groups); no allocator retirement yet.
 
-515. **Streamed water takes its setup's inline writes** (lead water, `fix/water-opacity`, [water-opacity.md](water-opacity.md);
+515. **Streamed water takes its setup's inline writes** (lead water, `fix/water-opacity`, `water-opacity.md`;
      SWF 19ee38d). Water in cells that load in during play drew nearly transparent in the graph modes: the mirror captured
      the water shape when the cell attached, before `TESWaterSystem::AddWater` (AE 32179, SE 31388) wrote its plane and
      reflection flag and the cell attach's flowmap setup (AE 32031, SE 31231) wrote its offsets and flowmap flags, all
@@ -4196,7 +4199,7 @@ pushes until the user is back.
      working set and peak working set beside private bytes (`CS-AB-memory.csv`, `vram-json`'s `process`, `compare.py`).
 
 521. **DXVK's long-lived shader objects stop embedding worst-case storage** (lead dxvkmem, `perf/dxvk-memory`,
-     [dxvk-memory.md](dxvk-memory.md); DXVK fork 37696e69 on `perf/dxvk-memory`). `DxvkPipelineBindings`' 23 lists embed 4
+     `dxvk-memory.md`; DXVK fork 37696e69 on `perf/dxvk-memory`). `DxvkPipelineBindings`' 23 lists embed 4
      descriptors instead of 32 (pipeline library 13,104 to 2,800 bytes), the shader cache LUT key's `xfbEntries` moves to
      the heap (408 to 96 bytes, 134,560 keys; cache format unchanged), and `DxvkShaderIo` embeds 16 variables instead of 32.
      d3d11 and guest hold 105-120 MiB less heap held still; `flight-mem-quick` fly-1 to held-15 40-200 MiB lower private
@@ -4271,7 +4274,7 @@ pushes until the user is back.
      moving shadows trip the detector by nature).
 
 528. **Tripwire caches where other plugins' handle patches lead** (lead patchcache, `fix/patch-cache`,
-     [patch-cache.md](patch-cache.md)). Decision 522's patch check walked both vtables with unwind lookups on every call from
+     `patch-cache.md`). Decision 522's patch check walked both vtables with unwind lookups on every call from
      another plugin: 1.6-4.6 µs a call, up to 0.17 ms a frame with CinematicDoF's binds and dispatches. A `PatchMap` per
      state of the device and context slots and of CS's method heads (so inline detours count) is published through an atomic
      pointer and rebuilt only when a slot changes; a mutex guards only the list of states already seen, taken on a change.
@@ -4352,7 +4355,7 @@ pushes until the user is back.
      which the idle defragmenter of decision 525 could move. `org.defrag` stays off.
 
 534. **Texture windows are compacted by placement and rebuild, not relocation** (lead streamcompact, `feat/stream-compact`,
-     [stream-compact.md](stream-compact.md); BasicRHI 8dfd505, ORG d220627). BasicRHI's `PlanSpillDrain` marks the spill
+     `stream-compact.md`; BasicRHI 8dfd505, ORG d220627). BasicRHI's `PlanSpillDrain` marks the spill
      pool's sparsest blocks as draining (at most half full, emptiest first, only while the rest of the pool holds their
      contents with 25% to spare, always keeping one block). Ordinary allocations try other blocks first but fall back into a
      draining one before making a new block, and an empty draining block is freed at once. The streamer builds each shown
@@ -4367,7 +4370,7 @@ pushes until the user is back.
      keep a draining block until they go.
 
 535. **The grid-update task hang is an engine race, not the lane** (lead lanehang, `fix/lane-task-hang`,
-     [lane-task-hang.md](lane-task-hang.md)). The main thread spun in IOManager's task wait (AE 75637) under
+     `lane-task-hang.md`). The main thread spun in IOManager's task wait (AE 75637) under
      `TES::UpdateGridCells` (AE 13288) for a queued wolf 3D load already running on a background thread (state 3). That
      thread was inside `Actor::Load3D`'s navmesh search (AE 20554), which reads cells from the worldspace's `cellMap` without
      a lock and spin-locks cell+0x120 (AE 19069, 13663). The grid update's buffer purge (AE 13721 -> 20461) had deleted that

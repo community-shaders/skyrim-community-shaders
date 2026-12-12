@@ -1,7 +1,7 @@
 # post-fades: the last game-thread waits on the render side (D-3 and the update collapses)
 
 Lead `post-fades`, branch `post/fades` (base `org_integration` 6c55b6ad4, with post/perf merged), stage `s7-post-fades`.
-Inputs: [post-perf.md](post-perf.md) (D-3, section 6), [snap7-thread2.md](snap7-thread2.md), decision 227.
+Inputs: [post-perf.md](post-perf.md) (D-3, section 6), `snap7-thread2.md`, decision 227.
 RTX 5080. Timings are Dev-Fast (/Od). Lab slots render at 1920x1080; "4K" is `prefs_ini.Display` set to 3840x2160.
 
 ## 1. Commits

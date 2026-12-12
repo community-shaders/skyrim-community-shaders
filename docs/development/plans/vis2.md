@@ -6,7 +6,7 @@ Lead vis2, branch `fix/vis2` from org_integration `f6c41f934`. Build: /O2 (`Dev-
 (base AIO `CS AB nfg`, the DXVK and Streamline DLLs and every `features/*/SKSE` folder copied in). Submodules untouched. No strings
 changed.
 
-The items are vis-defects' open items ([vis-defects.md](vis-defects.md)), in the brief's order.
+The items are vis-defects' open items (`vis-defects.md`), in the brief's order.
 
 ## Commits
 

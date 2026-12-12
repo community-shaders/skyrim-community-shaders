@@ -1,12 +1,12 @@
 # snapsim: writer-published simulation snapshots (phase 3 design)
 
 Lead `snapsim`, branch `fix/snapsim-design` (org_integration 5118031e6), worktree `org-port-worktrees/snapsim`. Design only;
-one baseline measurement. Spec: [continuation-2026-12-01.md](continuation-2026-12-01.md) phase 3. Ids are Address Library ids,
+one baseline measurement. Spec: `continuation-2026-12-01.md` phase 3. Ids are Address Library ids,
 SE / AE. Marks: **[V]** verified (code, a run or a cited note), **[I]** inferred.
 
 Inputs: [rw-b3.md](rw-b3.md) (WriterPublish), [rw-b4.md](rw-b4.md) (back copies), [rw-b5c.md](rw-b5c.md) section 6 (where
 the lanes still meet), [read-window-elimination.md](read-window-elimination.md), [render-thread-snapshots.md](render-thread-snapshots.md),
-[snap0-contract.md](snap0-contract.md), [cpu-scheduling.md](cpu-scheduling.md), [cpu-perf.md](cpu-perf.md), [rc.md](rc.md),
+[snap0-contract.md](snap0-contract.md), [cpu-scheduling.md](cpu-scheduling.md), `cpu-perf.md`, `rc.md`,
 [render-thread-decisions.md](render-thread-decisions.md), and the engine RE maps in `D:\Dev\engine-re\docs\development\engine\re\`
 (cited by file and section; their marks are G, G-AE, D, I).
 
@@ -198,7 +198,7 @@ game half, but nothing gates the engine on them: no barrier start, no stage rele
 
 ## 4. The switch
 
-**Now (2026-12-02, [lockremove.md](lockremove.md)):** `CS_SIM_SNAPSHOT` takes `free` (the default) or `observe` (the live reads and
+**Now (2026-12-02, `lockremove.md`):** `CS_SIM_SNAPSHOT` takes `free` (the default) or `observe` (the live reads and
 compares, which now race the lane's writers); `off` and `read` are fatal, and `CS_SIM_SNAPSHOT_FAMILIES` is gone. Where the lane is not
 installed (AE 1.7.104, or Main::Update's sites patched by another plugin) no step is sealed: that is not a mode but the lane-less
 fallback, where readers read the engine under the copy group's gate (L1, L3, L4; no tail, so no L2), logged once at install. The

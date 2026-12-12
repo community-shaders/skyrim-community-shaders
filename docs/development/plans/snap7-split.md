@@ -2,7 +2,7 @@
 
 Lead `split`, branch `snap7/split` (base `org_integration` 7214593fd, with `snap3/pov` 986fbfb03 and later `org_integration`
 cde8a8411, which brings `snap7/prep2`, merged), stage `s7-split`.
-Plan: [snap7-prep.md](snap7-prep.md), "Phase 7 plan". Roadmap: [render-thread-snapshots.md](render-thread-snapshots.md), phase 7.
+Plan: `snap7-prep.md`, "Phase 7 plan". Roadmap: [render-thread-snapshots.md](render-thread-snapshots.md), phase 7.
 
 Status: **in progress.** The render thread is not created yet (section 9, SPLIT-a). This note is the plan, the inventory that sizes
 it, and the steps landed so far (section 5: the driver's game and render halves, the screen blood, the normals target and the water

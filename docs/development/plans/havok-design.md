@@ -1,13 +1,13 @@
 # havok: the Havok world split (phase 4 design)
 
 Lead `havok`, branch `fix/havok-design` (org_integration ee8ec4bf6), worktree `org-port-worktrees/havok`. Design only; no
-build and no game run this round. Spec: [continuation-2026-12-01.md](continuation-2026-12-01.md) phase 4. Ids are Address
+build and no game run this round. Spec: `continuation-2026-12-01.md` phase 4. Ids are Address
 Library ids, SE / AE; addresses are AE image addresses unless marked. Marks: **[V]** verified in Ghidra this round (decompile,
 disassembly or xrefs) or in a cited note, **[M]** measured in a cited run, **[I]** inferred.
 
 Inputs: [physics-movement.md](../engine-threading/physics-movement.md) (the step, its time inputs, the world lock),
 [animation.md](../engine-threading/animation.md), [rw-b4.md](rw-b4.md) (keyframed bodies, hit detection, plugins),
-[rw-b5.md](rw-b5.md) (the lane, the main iteration), [rw-b5b.md](rw-b5b.md) 3.3, [rw-b5c.md](rw-b5c.md) (the overlapped tail,
+[rw-b5.md](rw-b5.md) (the lane, the main iteration), `rw-b5b.md` 3.3, [rw-b5c.md](rw-b5c.md) (the overlapped tail,
 race 3, the step-time reader), [snapsim-design.md](snapsim-design.md) and decision 330 (phase 3), [cpu-scheduling.md](cpu-scheduling.md),
 [known-mod-issues.md](../known-mod-issues.md), [vis2.md](vis2.md), and the engine RE maps in `D:\Dev\engine-re\docs\development\engine\re\`
 (cell-lifecycle, time-pacing, water-system, third-party-patches, lifetimes-memory, script-console-writers, process-levels).

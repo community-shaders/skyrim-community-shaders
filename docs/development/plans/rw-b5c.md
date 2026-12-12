@@ -2,7 +2,7 @@
 
 Lead `rw-b5c`, branch `rw/b5c` (org_integration 60f28b29f), worktree `org-port-worktrees/rw-b5c`. /O2 builds (`build/Opt`: the
 Dev-Fast preset with `-DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF`), AE 1.6.1170 unless marked, RTX 5080, native
-Vulkan. Follows [rw-b5b.md](rw-b5b.md) (the races measured, NPC rows once a lane step), [rw-b5.md](rw-b5.md) (the multiplexed
+Vulkan. Follows `rw-b5b.md` (the races measured, NPC rows once a lane step), [rw-b5.md](rw-b5.md) (the multiplexed
 lane) and [rw-b4.md](rw-b4.md). Ids are Address Library ids, SE / AE. Marks: **[V]** verified (decompile, disassembly or a run,
 cited), **[I]** inferred.
 

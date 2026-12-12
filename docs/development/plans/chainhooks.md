@@ -147,7 +147,7 @@ fires for them. The real coexistence gap is timing: IED's and SDS's epilogue wri
 
 ## Open, for a user decision
 
-Items 1 and 2 were decided on 2026-12-04 and done in [epiwindow.md](epiwindow.md).
+Items 1 and 2 were decided on 2026-12-04 and done in `epiwindow.md`.
 
 
 1. **IED and SDS epilogue writes** (Main::Update +0xC3C) to actor 3D beside the tail's world pass. Options:

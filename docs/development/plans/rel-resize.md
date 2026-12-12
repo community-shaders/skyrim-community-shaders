@@ -1,8 +1,8 @@
 # rel-resize: window resizes without the engine's Begin body
 
 Lead `rel-resize`, round `rel`, branch `rel/resize` (base `org_integration` 6ed2ce702), stage `rel-resize`. Handoff section 7 item 3,
-D-1 in section 6; continues [snap7-lock.md](snap7-lock.md) (L-d), [snap7-thread.md](snap7-thread.md) (package R, TH-j),
-[snap7-resizeui.md](snap7-resizeui.md) (RU-a, the unchecked mouse) and [snap7-devloss4.md](snap7-devloss4.md) (DV4-a, the clip).
+D-1 in section 6; continues `snap7-lock.md` (L-d), [snap7-thread.md](snap7-thread.md) (package R, TH-j),
+`snap7-resizeui.md` (RU-a, the unchecked mouse) and `snap7-devloss4.md` (DV4-a, the clip).
 Dev-Fast (/Od) throughout, RTX 5080.
 
 Status: **done for native.** A window resize runs no engine code and takes no `Renderer::Lock` on the render side. The render thread

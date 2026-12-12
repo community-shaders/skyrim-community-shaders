@@ -1,7 +1,7 @@
 # post-perf: is the render-thread route fully asynchronous? (roadmap "After phase 7", item 2)
 
 Lead `post-perf`, branch `post/perf` (base `org_integration` 980320095), stage `s7-post-perf`. Inputs: decisions 213 and 226-232,
-[snap7-thread.md](snap7-thread.md), [snap7-pace.md](snap7-pace.md), [snap7-devloss2.md](snap7-devloss2.md).
+[snap7-thread.md](snap7-thread.md), `snap7-pace.md`, `snap7-devloss2.md`.
 
 RTX 5080, Ryzen 7 9800X3D. Lab slots render at 1920x1080 (the slot INI), so "4K" below means `prefs_ini.Display` set to 3840x2160.
 Timings are Dev-Fast (/Od) unless a table says optimized (section 5). One sample per row.

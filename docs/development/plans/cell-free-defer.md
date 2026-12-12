@@ -5,7 +5,7 @@ Built by lead `cellfix` (branch `fix/cell-free-defer`) as `src/EngineFixes/CellF
 built and how it differs from this plan; sections 1-6 are the plan as written, with the temporary-cell and Papyrus findings
 added. Ids are Address Library ids (AE 1.6.1170, SE 1.5.97);
 addresses are image addresses. Cell offsets are AE first, SE second where they differ (the SE cell is 8 bytes shorter from
-`+0x60` on). Background: [lane-task-hang.md](lane-task-hang.md) (the hang, the widening probe, decision 535). RE helpers,
+`+0x60` on). Background: `lane-task-hang.md` (the hang, the widening probe, decision 535). RE helpers,
 not in git: `org-port-worktrees/_notes/cellfree/dec.py` (decompile by id, callees annotated with ids) and `xr.py` (callers
 by id, each tagged with its function's id), both against the Ghidra server.
 

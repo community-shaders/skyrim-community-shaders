@@ -1,7 +1,7 @@
 # snap5-localmap2: the local map's draws are CS's (roadmap phase 5, "Menu scenes")
 
 Lead `localmap2`, branch `snap5/localmap2` (base `org_integration` 6ee315a9a), stage `s7-localmap2`. Starts from
-[snap5-localmap.md](snap5-localmap.md) (its RE and pass census) and decisions 149, 207-210 and 221.
+`snap5-localmap.md` (its RE and pass census) and decisions 149, 207-210 and 221.
 
 ## State
 

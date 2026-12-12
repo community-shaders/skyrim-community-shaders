@@ -1,6 +1,6 @@
 # coldstart: cold first launch, and small items
 
-Lead `coldstart` (phase 1, lead E of [continuation-2026-12-01.md](continuation-2026-12-01.md)), branch `fix/coldstart` from
+Lead `coldstart` (phase 1, lead E of `continuation-2026-12-01.md`), branch `fix/coldstart` from
 org_integration `f90c863e9`, worktree `org-port-worktrees/coldstart`. /O2 lab builds (`build/Opt`), stage `coldstart`, AE 1.6.1170,
 RTX 5080, 16 CPUs. Every run had `CS_TEST_BACKGROUND=1`; none needed `CS_TEST_KEEP_DISPLAY_ON`.
 

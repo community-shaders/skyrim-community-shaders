@@ -7,7 +7,8 @@ Design-level debts (mechanisms that exist only because something underneath is u
 The switches and report lines named here are described in [dclf-validation.md](./dclf-validation.md).
 
 History belongs in the decision log ([plans/render-thread-decisions.md](plans/render-thread-decisions.md)) and the plan notes,
-not here. A fixed entry keeps one line pointing at its decision. Out of scope: defects of plain D3D11 (`CS_ORG=0`), whose path
+not here. A fixed entry keeps one line pointing at its decision. Notes of closed work are removed from the tree; the decision
+log says how to read them. Out of scope: defects of plain D3D11 (`CS_ORG=0`), whose path
 will be removed (it stays the visual reference); issues listed in [known-mod-issues.md](known-mod-issues.md); and loads that
 wait on shader compiles after a settings change, which the cache design intends.
 
@@ -100,7 +101,7 @@ Confirmed in game; details in the decision named.
     windows relocated with barriers on mip 0 alone): none in `core-validation` on an RX 7800 XT; decision 544.
 -   Tripwire: judging a call through another plugin's handle patch walked both vtables with unwind lookups for every
     foreign call (1.6-4.6 us); a patch map per slot state and per-thread call-site verdicts bring it to 0.5 us (1.6-3.0 us
-    through a patch, the stack walk); decision 528 (`plans/patch-cache.md`).
+    through a patch, the stack walk); decision 528.
 -   Native: fade roots listed for the first time (objects entering by distance during a flight) were drawn opaque for one render,
     then faded in from 0. A fade of 1 without the faded-in or settled flag now reads as faded out until FadeStateCS steps the
     listing, with the flags carried by the mirror; decision 530 (`plans/fade-pop.md`). Its side effect, roots relisted or reseeded
@@ -127,7 +128,7 @@ Confirmed in game; details in the decision named.
     load was fine): the cell's water is captured before `TESWaterSystem::AddWater` and the cell attach's flowmap setup
     store its plane, offsets and water flags inline, so the mirror kept a zero plane and flags 0xc4. SWF hooks both writers
     (`SWF_HOOK_WATER_ADD`, `SWF_HOOK_WATER_FLOWMAP`, ABI minor 12) and the water port pushes the property update;
-    `water-save105` shows the surface after the flight in all three graph modes; decision 515 (`plans/water-opacity.md`).
+    `water-save105` shows the surface after the flight in all three graph modes; decision 515.
 -   Tracy held 0.8-0.9 GB in every mode and build while no profiler was connected (on demand): a queue producer for every
     thread at thread attach (600-630 MB), and every module's symbols loaded by the symbol worker at startup (230-270 MB of
     dbghelp heap). The Tracy port's new `delayed-init` feature makes producers on first use, and the worker loads symbols
@@ -137,20 +138,20 @@ Confirmed in game; details in the decision named.
     pipeline library and pipeline (12.6 KB each), eight stream-output slots in each of the cache's 134,560 LUT keys, and
     32-entry I/O lists per shader. The fork (`37696e69`, `perf/dxvk-memory`) embeds 4, none and 16; the process heap held
     still is 105-120 MiB smaller. memsurvey's IR builders were heap commit counted twice (none live), and the hang
-    checkpoints are already off in shipping builds; decision 521 (`plans/dxvk-memory.md`).
+    checkpoints are already off in shipping builds; decision 521.
 
 -   `quick` failed its reference shots in every mode by chance (27-37 wrong tiles against a limit of 33; native-d3d12 on
     lightness): "autoload" loaded the lab character's newest save, and the user's play saves (Save104, 2026-12-09) moved the
     scene away from Save95's guard fight, where the references were taken. base.toml pins `game.autoload_save` to Save95, and
     `quick` stops the fight and shoots 6 s in (D3D11's shot had fallen in the fade-in); 2 passes a mode with 0 wrong tiles;
-    decision 513 (`plans/quick-refs.md`).
+    decision 513.
 -   VRAM Budget unloaded the cells a flight was about to enter, and kept stepping when the unloads freed nothing: it now
     keeps the cells around the grid and ahead along the player's heading, and holds off (2 s doubling to 128 s) after a
     step that frees less than a quarter of the excess. Seed-1 flight, native Vulkan: 441 cells unloaded and 161 reloaded
     by the grid on the main thread (frames up to 159 ms) before, 19 and 0 after; decision 509 (`plans/vram-budget-cells.md`).
 -   Graph modes' Effects11 sky kept a small blue excess (kMAIN +0.9% red and green, +2.2% blue): the ORG FX chain
     colour corrected in an R16G16B16A16 Original where FX11 works in kMAIN, which is R11G11B10. Original now takes kMAIN's
-    format; all four modes match within 0.5; decision 511 (`plans/e11-sky-blue.md`).
+    format; all four modes match within 0.5; decision 511.
 -   Game-state writes from the render half (Physical Sky's thunder and lightning ground pick, Horizon Fix's settings,
     bLensFlare, native's screen size after a resize) ran inline at a d3d11/guest Present or Prepass beside the frame's jobs,
     as the test runner's weather lock did before decision 506. Every CS write now goes through `GameThread::Write` with a
@@ -160,8 +161,8 @@ Confirmed in game; details in the decision named.
     lock's `Sky::ForceWeather` inline at Present while the Sky job updated the sky, which read the weather ResetWeather had
     cleared. Test commands' engine writes now go through the game-thread queue; decision 506 (`plans/oneoff-crashes.md`).
 -   World frozen in the grid update (once, run `1211-115946-streamcompact-native-d3d12-sc-defrag-sc-off-d12`, RTX 5080): the
-    engine's background model loader spun on the lock of a cell the grid had purged, whose block was already reused
-    (`plans/lane-task-hang.md`). Cell Free Defer Fix keeps the block until the loader's tasks in flight end; decision 537
+    engine's background model loader spun on the lock of a cell the grid had purged, whose block was already reused.
+    Cell Free Defer Fix keeps the block until the loader's tasks in flight end; decision 537
     (`plans/cell-free-defer.md`). The original configuration passed three times without the probe (on an RX 7800 XT), with 79
     of 180 purged cells held back. A non-zero `temporary` or `slot_overflow` in the exit report's `cell_free_defer` means a
     cell the fix did not cover.
@@ -179,7 +180,7 @@ Confirmed in game; details in the decision named.
 -   Native particle quads faced by the game's camera, not the drawn one: decision 504 (`plans/particle-camera.md`).
 -   Guest stopped on Cloud Shadows at Riverwood in SkyrimOvercastWar (fatal tap error, `ORGCloudShadows.cpp:703`): a sky
     draw whose texture was still streaming in failed its batch, so a reflection face's cloud layer went to the engine's D3D11
-    draw. Such a draw is now left out until the texture is in; decision 499 (`plans/guest-cloudshadow.md`).
+    draw. Such a draw is now left out until the texture is in; decision 499.
 -   Native and guest's kMAIN sky was brighter and bluer than D3D11's under Effects11 (93 / 121 / 179 against 69 / 88 / 132,
     NAT 3.1.1C): Effects11 settled its preset after the volumetric rays' graph programs resolved `ENABLE_LL`, so the rays
     took the horizon colour through the sRGB EOTF. The preset now settles before any program resolves its defines, and the
@@ -204,11 +205,11 @@ Confirmed in game; details in the decision named.
 -   Tree clocks restarted, and trees drew their listing's wind for a frame, when the tree buffers grew: the clocks and
     wind carry across growth as fade states do. Engine-draw family rebuilds that fail after a shader cache clear keep the
     previous program and log once, instead of ending the session. The carry is unproven in game: the lab's tree table
-    held at most one tree. Decision 491 (`plans/tree-clocks.md`).
+    held at most one tree. Decision 491.
 -   AE 1.7.104 stopped at the first load: the blood flare point's Address Library id (AE 106384) is not in 1.7.104's
-    library, and CommonLib failed the lookup. 1.7.104's id 527758 is given: decision 492, `plans/ae17-start.md`.
+    library, and CommonLib failed the lookup. 1.7.104's id 527758 is given: decision 492.
     `tools/re/address_audit.py` now checks every id the source uses against the three libraries at `cs-test stage`:
-    decision 503, `plans/idaudit.md`.
+    decision 503.
 -   Graph modes held 5-8 GB more private memory than D3D11 on long flights: the engine retire lane backed up (about 50,000
     entries a second), so frame tickets and water captures stayed alive for seconds behind it. Writers' holds now drop at
     once when not the last reference, and single references share lane entries; decision 496 (`plans/flight-memory.md`).
@@ -252,37 +253,34 @@ Confirmed in game; details in the decision named.
     now draw in the engine's decal groups; decision 465 (`loadscreen-woodelf`).
 -   Native D3D12 on the RX 6600 lost the device (0x887A0007) after the window resize, with no TDR: the AMD driver removes it
     near 2048 command allocators holding command memory, and ORG gave each D3D12 list its own (about 1700 lists with the
-    clouds on). D3D12 lists now share allocators, 16 to a shard, peak 256; window-resize passes 5 of 5. Decision 455
-    (`plans/d3d12rm6.md`).
+    clouds on). D3D12 lists now share allocators, 16 to a shard, peak 256; window-resize passes 5 of 5. Decision 455.
 -   Guest's cold pipeline step cost 3.5x native's under `DXVK_DEBUG=hang`: capture names made every pipeline's stages unique;
-    661 s -> 164 s, decision 450 (plans/guestpso.md).
+    661 s -> 164 s, decision 450.
 -   Guest dropped the loading screen model's draws at the first load: a menu-scene draw whose texture was still streaming in
     refused the rest of its batch to the engine, which drops it in a graph frame. The guest capture now leaves only that draw
     out, as native does (decision 446, `plans/guestdraws.md`).
 
 -   RX 6600 guest device fault (a read past the sampler heap, Cloud Shadows' occlusion copy) and guest/native binary eviction: the
     Vulkan pipeline cache and binary files were shared by DXVK's and native's devices, which build incompatible pipelines; now
-    one set of files per device configuration; decision 444 (plans/guestfault.md).
+    one set of files per device configuration; decision 444.
 -   Native window resizes left each replaced `Engine::kSAO_CAMERAZ` in video memory (+15.7 MiB a round): ORG's ExternalClient
     publication cache held its allocation; decision 447 (plans/resizevram.md).
 -   Native Vulkan: a promoted exempt texture (the main menu's) left in TRANSFER_DST after context writes while DCLF's raw view
     reads it as shader-read; a second submission moves it back; decision 444 (plans/vkloss.md).
 -   Native D3D12 validation errors: FSR wrote its output as a UAV in COMMON, render targets zero-filled on the copy queue stayed
-    uninitialized (id 1422), and a promoted exempt texture was read in COPY_DEST by DCLF's raw view; decision 441
-    (plans/d3d12val.md).
+    uninitialized (id 1422), and a promoted exempt texture was read in COPY_DEST by DCLF's raw view; decision 441.
 -   A grey world after a load whose window builds backed up (first cold launch, slow disk): texture imports queued behind the
-    window builds on the blocking lane; decision 439 (plans/greyworld.md).
+    window builds on the blocking lane; decision 439.
 -   **AMD cold DCLF pipeline step held the main menu for minutes** (decision 440, `plans/precompile.md`): now behind the menu,
     6 workers wide, saved every 30 s; native Vulkan cold 277 s -> 160 s with the menu at 51 s.
 -   The sun's occlusion batch was recorded again on the submission thread each frame (a record key never repeated); it keeps its
-    list now: decision 437 (plans/recinline.md).
+    list now: decision 437.
 
--   Lab runs compiled shaders again ("artifact invalid"): the cache merge skipped a pack the game still held open: decision 435
-    (plans/cachefix.md).
+-   Lab runs compiled shaders again ("artifact invalid"): the cache merge skipped a pack the game still held open: decision 435.
 -   Skipping hook sites (DCLF exact-target calls, slots and detours, native StealthLights, SideEffects, RenderScene, WaterEffects,
     FaceTint, EngineJobs) stopped the game or left DCLF off on another plugin's hook: decision 433 (plans/chainhooks.md, chain2).
 -   IED's and Simple Dual Sheath's epilogue writes to actor 3D raced the lane tail with no read window; plugin hooks skipped with
-    CS's skipped calls went unlogged: decision 429 (plans/epiwindow.md).
+    CS's skipped calls went unlogged: decision 429.
 -   Native presentation interpolation, round 2: late look never learned its pitch gain from slow input (under one count of y an
     update), so input pitch stepped at the update rate; the water normal scroll and reflection timer held on repeats: decision 423,
     `plans/presinterp2.md`. Left: FrameValues onto `Presented` costs a third more blend time (not merged).
@@ -292,7 +290,7 @@ Confirmed in game; details in the decision named.
     animation and its next movement); the ground hold is gone: decision 420, `plans/groundhold.md`.
 -   Graph mode logged and went on after soft failures (guest device, graph resources, bindings, shared constants, revision host,
     in-stream epochs) and waited on bounded timeouts (submit 10 s, frame pace 250 ms, Physics cut and polls, CopyGroup 100 ms):
-    now fatal or waits on the real signal; decision 422, `plans/failloud.md`. Left: the defrag Pin's cause.
+    now fatal or waits on the real signal; decision 422. Left: the defrag Pin's cause.
 -   Native presentation interpolation: game-driven camera pitch stepped at the update rate, game time and time-driven shader values
     (caustics, fog noise, stars, grass and tree wind, cloud scroll) held on repeats, and the first-person pass drew with the engine
     camera instead of the drawn one: decision 414, `plans/presinterp.md`.
@@ -302,8 +300,8 @@ Confirmed in game; details in the decision named.
     tens of frames old): decision 408, `plans/grasscol.md`.
 -   A far-cascade slab of false shadow in some view directions (a new shadow key slot kept the old shape, so an Argonian head read
     a human head's vertex layout and was flattened across the cascade): decision 407, `plans/shadowslots.md`.
--   Physical Sky's dense clouds 8-16 brighter on the graph (the air added twice): decision 405, `plans/densecloud.md`.
--   Native frames after a window size change showed the render-size image top-left with grey around: decision 404, `plans/nativeresize.md`. Left: the post schedule lacks `cs.upscaling` for tens of frames after a drag, so those frames take the engine's upsample instead of the SDK upscaler.
+-   Physical Sky's dense clouds 8-16 brighter on the graph (the air added twice): decision 405.
+-   Native frames after a window size change showed the render-size image top-left with grey around: decision 404. Left: the post schedule lacks `cs.upscaling` for tens of frames after a drag, so those frames take the engine's upsample instead of the SDK upscaler.
 -   Player not drawn after a long teleport (Bleak Falls Barrow's terrace): decision 402, `plans/bfbplayer.md`.
 -   Graph water started SSR rays at the river bed (dark water under structures, blotches on Lake Ilinalta): decision 400.
 -   End-of-frame effects stretched the image during a drag with an SDK upscaler: decision 401.
@@ -747,12 +745,12 @@ These differences from the engine are known, measured and left as they are. Each
 
 ### Checked and not a defect
 
--   **Animated references' live bounds in native's S7** never read torn (decision 382, `plans/animvis.md`). If an S7 verdict
+-   **Animated references' live bounds in native's S7** never read torn (decision 382). If an S7 verdict
     ever needs the published bound, the object family's records give it.
 -   **The sheathed war axe twitches for one update after a load.** The engine puts it there, and D3D11 draws it too (decision
-    393, `plans/armpose.md`).
+    393).
 -   **The tundra's flame-like red and yellow grass** is the grass's own texture (decision 380, `plans/grassfire.md`).
--   **Texture transforms before the Z-prepass**: no earlier epoch reads the main rows (decision 381, `plans/texxform.md`).
+-   **Texture transforms before the Z-prepass**: no earlier epoch reads the main rows (decision 381).
     Shadow rows take an alpha-tested caster's transform from the newest buffer, at most one lane step behind; not visible.
 -   **Native frame brightness does not follow the game camera** (decision 505, `plans/camera-brightness.md`). Pinned, with
     exposure settled, turning or pitching the game camera moves the frame and the main target by no more than their noise,
