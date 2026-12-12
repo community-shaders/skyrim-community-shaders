@@ -49,6 +49,7 @@ struct ScreenshotFeature;
 struct Skin;
 struct SceneManager;
 struct ProceduralAurora;
+struct ProceduralGrass;
 
 class State;
 class Deferred;
@@ -59,6 +60,7 @@ class RemoteControl;
 class Menu;
 class SceneSettingsManager;
 class TerrainHeightMap;
+class TopDownOcclusion;
 class HiZPyramid;
 
 namespace SIE
@@ -153,6 +155,7 @@ namespace globals
 		extern SceneManager sceneManager;
 		extern PostProcessing postProcessing;
 		extern ProceduralAurora proceduralAurora;
+		extern ProceduralGrass proceduralGrass;
 
 	}
 
@@ -271,6 +274,7 @@ namespace globals
 	extern SIE::ShaderCache* shaderCache;
 	extern Profiler* profiler;
 	extern TerrainHeightMap* terrainHeightMap;
+	extern TopDownOcclusion* topDownOcclusion;
 	extern HiZPyramid* hiZPyramid;
 	extern SceneSettingsManager* sceneSettingsManager;
 

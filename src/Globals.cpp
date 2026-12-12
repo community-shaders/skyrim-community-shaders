@@ -26,6 +26,8 @@
 #include "Features/PhysicalSky.h"
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralAurora.h"
+#include "Features/ProceduralGrass.h"
+#include "Features/ProceduralGrass/TopDownOcclusion.h"
 #include "Features/ProceduralSun.h"
 #include "Features/RainRefraction.h"
 #include "Features/RemoteControl.h"
@@ -118,6 +120,7 @@ namespace globals
 		SceneManager sceneManager{};
 		PostProcessing postProcessing{};
 		ProceduralAurora proceduralAurora{};
+		ProceduralGrass proceduralGrass{};
 
 		namespace llf
 		{
@@ -193,6 +196,8 @@ namespace globals
 	Profiler* profiler = &profilerInstance;
 	static TerrainHeightMap terrainHeightMapInstance;
 	TerrainHeightMap* terrainHeightMap = &terrainHeightMapInstance;
+	static TopDownOcclusion topDownOcclusionInstance;
+	TopDownOcclusion* topDownOcclusion = &topDownOcclusionInstance;
 	static HiZPyramid hiZPyramidInstance;
 	HiZPyramid* hiZPyramid = &hiZPyramidInstance;
 
