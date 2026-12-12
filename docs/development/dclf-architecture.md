@@ -1095,11 +1095,11 @@ are the scene set's.
 
 ### The scene index
 
-`ScenePublish` (`Core/Gpu/ScenePublish.cpp`, over the engine-free `Core/Gpu/SceneIndex.h`) holds what FrameValues and the portal
-judge read instead of the engine: records (a watched node's bound and fade, a property's flags and shading inputs, an alpha's
+`ScenePublish` (`Core/Gpu/ScenePublish.cpp`, over the engine-free `Core/Gpu/SceneIndex.h`) holds what the write hooks keep of the scene
+instead of reading the engine: records (a watched node's bound and fade, a property's flags and shading inputs, an alpha's
 flags), structures (a geometry's chain, gates, owners and ordinals under its sort nodes), the watched nodes, and the placements
-taken in write hooks. Writers publish into it from the thread that wrote. A value read for an object it never held is `Unknown`, a
-counted miss that is fatal under `CS_DCLF_MIRROR_STRICT=1`; one that left the world is `OutOfWorld`, and its row keeps its last values.
+taken in write hooks. Writers publish into it from the thread that wrote. Only the hooks and the composer's lane touch it. FrameValues' jobs
+and the fade bounds read **the scene table**, and the portal judge reads **the scene tree** (both below).
 
 **An attach** seeds the index on the attaching thread, right after the mirror's capture (`Core/Gpu/AttachSeed.h`). It ends before the
 scene event is pushed, so no publication can name an object the index lacks.
@@ -1108,19 +1108,33 @@ scene event is pushed, so no publication can name an object the index lacks.
 -   **`InstallAttach`** reads the rest live: the nodes above the root, once per attach, and every value that follows its writers' hooks.
     A hook drops its write when the index has no record of the object, so these values are read once the record exists. The header of
     `AttachSeed.h` lists them.
+-   **A watched node that comes back is watched again**, even with no geometry under it (`BoundBefore`). A list of fade roots may still name a
+    node whose geometries went while it was out of the world, and whatever is in the world has its record.
 -   **Some seeds walk the live graph instead** (`SeedAttached`): the particle manager's children and always-render roots, which have no
     capture, and the detach check's second index, so that it does not depend on the code it checks.
 
-**The composed table** (each kept row's sun entry, fade node and forward sort) belongs to the composer's lane alone. It composes during the
-update, as records change. The seal and the takes on the main thread only **send a cut** and return a step whose table is promised
-(`Core/Gpu/SceneSteps.h`); they don't compose, and nothing on the main thread waits for the table or can ask for it.
+**The scene table** (`SceneTable`) is the scene's values as of one cut: nodes, properties, alphas, geometries, placements and sky colours. The
+composer's lane alone makes it. A job's table doesn't change while the job runs, so two rows of one job can't see two states of a node.
+-   **The lane copies what was written.** The records list their writes, and a pass of the lane takes the newest values of those keys into
+    values of its own (`ValueCopies`, `Core/Gpu/SceneValues.h`). It writes in a copy that no reader has, and brings one that was let go
+    up to date from the lists of what changed since.
+-   **The cut comes after the adoption** (`SendCut`). The main thread sends it when it has adopted everything the job's plans name, and goes
+    on. The lane applies every structure message sent so far before it makes the table. So a job finds each object of its plans in its table,
+    and a publication doesn't have to wait for the index. A table holds every write before its cut, and may hold one that came right after it.
 -   **The sampling job waits on its chain** (`Core/Gpu/ValuesChain.h`), without a thread: for its copy group's start and for the table, in
-    either order. It is called with the table, so it can't run before there is one.
+    either order. It is called with the table (`Core/Gpu/SceneSteps.h`), so it can't run before there is one.
 -   **A cut runs the lane itself.** The lane's own wakes are Preparation jobs, which can wait behind long ones. So each cut dispatches a
-    frame-critical job that runs the lane, or has the thread that runs it look again (`RunLaneNow`).
--   **A seal's table holds every write before its cut**, and may hold one that came right after it, because the records keep only their newest
-    values. Tables are made in the order of their cuts, and one that changed nothing is the last one again. **Cuts that wait share one
+    frame-critical job that runs the lane, or has the thread that runs it look again (`RunLaneNow`). **Cuts that wait share one
     table**, the newest, so a lane that fell behind catches up in one step.
+-   **A table lists what changed** since the one before: placements that were written, and kept rows whose other half (sun entry, fade node,
+    forward sort) composes differently. The lane composes the kept set during the update for that second list. The job makes rows due from these
+    lists. It ignores the move keys of the actor and object families for such rows: they may name a write after the cut, and a key used up on
+    the older value would leave the row there for good. A job that missed a table makes every row due.
+-   **The job decides when a row has come to rest.** The engine's next update copies a world to its previous world without a hook. So each
+    placement carries the number of its write, and a row that finds the same write twice isn't moving any more and takes its world as its
+    previous world. The rows keep this (`SampledWrite`), because neither the lane nor a table can know what was sampled.
+-   **A missing value** is `OutOfWorld` when the tree says that the object left the world, or came into it after the cut; its row keeps its last
+    values. Anything else is `Unknown`, a counted miss that is fatal under `CS_DCLF_MIRROR_STRICT=1`.
 -   **Lights are not in it.** Light Limit Fix reads them on the main thread right after the seal, which therefore copies them itself.
 
 **A detach** costs the detaching thread the same for a leaf and for a cell (`NoteLeave`): a number, a mark on the root, and an entry
@@ -1158,7 +1172,8 @@ not its children. The job (`LeaveSlice`) therefore lists the subtree from the in
 ### The scene tree
 
 `Core/Gpu/SceneTree.h` (no engine types, no locks) keeps the scene graph as one entry per object with a link to its parent, in place of a
-chain per geometry. It is off by default (`dclf.tree_index`), and no frame reads it. The hooks send messages (`Core/Gpu/SceneTreeLane.h`), the
+chain per geometry. It answers what is above an object: its owner and move keys, whether a node is on its chain, and the portal
+judge's gates. The hooks send messages (`Core/Gpu/SceneTreeLane.h`), the
 composer's lane alone changes the tree, and any thread reads it from immutable versions: `Pin` holds a version, changes copy the pages they
 touch (ORGModuleServices' `PinnedVersions.h` and `PagedArray.h`).
 
@@ -1173,10 +1188,18 @@ touch (ORGModuleServices' `PinnedVersions.h` and `PagedArray.h`).
     manager's masters. The last two have no capture, so their hook walks them.
 
 **An ended object goes** once no older message that gives a parent can still come. Such messages are therefore sent under a
-`SequenceHold`, and the lane reads `SequenceFloor` before it takes the messages. Its engine reference is let go when no version that has it is
-read any more.
+`SequenceHold`, and the lane reads `SequenceFloor` before it takes the messages. A geometry stays for longer, because plans and kept sets can still
+name it: until the tree's reference is the only one left, and then for 60 seconds. It answers with the owner it had, which walking up no
+longer finds. Its engine reference is let go when no version that has it is read any more.
 
-**The check** (`dclf.tree_index` over 1, `Core/Gpu/SceneTreeCheck.h`) compares the tree with the scene index at the cuts: chains, gates,
+**A root without a parent** that an always-render list holds is under a named root, and its own reference counts as its subtree's owner and as
+a move key, like any reference's. Its writers publish under that reference, so nothing under it would move otherwise.
+
+**The portal judge keeps its answers** (`Features/Portals/PortalViews.cpp`) under `GatesVersion`, which comes from the version of the tree that
+answered. A hook's own counter would move before the lane has applied the edit, and an old answer would be filed under the new number.
+An object whose attach isn't in the tree yet is `Pending`: it tests nothing and is drawn, and the number moves with the next cut, so it is asked for again.
+
+**The check** (`dclf.tree_index`, off by default, `Core/Gpu/SceneTreeCheck.h`) compares the tree with the scene index at the cuts: chains, gates,
 references and their forms, sort and fade nodes, the order below them, watched nodes, and each reference's geometries. Geometries that were attached before DCLF heard of any edit
 are in the tree alone, through the world root's capture, and are counted.
 
