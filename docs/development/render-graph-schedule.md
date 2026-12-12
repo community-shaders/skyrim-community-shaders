@@ -17,7 +17,7 @@ valid. No rule knows a pass or a host by name.
 
 -   **Order.** Passes that conflict on a resource always keep their authored order. The others run as authored too, or level by
     level (`PassOrder`, described in ORG's `docs/persistent-epochs.md`): independent passes then wait together, once, and overlap
-    on the GPU. CS runs them as authored. `CS_ORG_LEVEL_ORDER=1` orders them by level, to compare the two.
+    on the GPU. CS orders them by level. `CS_ORG_LEVEL_ORDER=0` keeps the authored order, to compare the two.
 -   **Read groups.** Reads of a texture in the same layout on one queue do not wait for each other. They share one barrier, which
     names every stage that reads. The same goes for reads of a buffer.
 -   **Wait groups.** A wait group is a run of passes in one batch where no pass depends on another. All their barriers are recorded

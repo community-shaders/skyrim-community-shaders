@@ -586,7 +586,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			auto settings = org::runtime::GetOpenRenderGraphSettings();
 			settings.useAsyncCompute = asyncCompute;
 			settings.passShuffleSeed = std::strtoull(Switches::Value("CS_ORG_SHUFFLE_PASSES").c_str(), nullptr, 10);
-			settings.passOrder = Switches::On("CS_ORG_LEVEL_ORDER") ? org::runtime::PassOrder::ByLevel : org::runtime::PassOrder::Authored;
+			settings.passOrder = Switches::Off("CS_ORG_LEVEL_ORDER") ? org::runtime::PassOrder::Authored : org::runtime::PassOrder::ByLevel;
 			org::runtime::SetOpenRenderGraphSettings(settings);
 			logger::info("[ORG] passes for the compute queue run on the {} queue", asyncCompute ? "compute" : "graphics");
 			logger::info("[ORG] passes run {}", settings.passOrder == org::runtime::PassOrder::ByLevel ? "by level" : "in authored order");

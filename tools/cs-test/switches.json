@@ -1557,11 +1557,11 @@
 			"name": "CS_ORG_LEVEL_ORDER",
 			"key": "org.level_order",
 			"type": "bool",
-			"default": "0",
+			"default": "1",
 			"choices": [],
 			"kind": "other",
 			"family": "org",
-			"description": "1: every graph runs its passes by how many others they have to wait for, so that independent ones share their waits and overlap on the GPU. Unset: in authored order"
+			"description": "0: every graph runs its passes in authored order. Unset: by how many others they have to wait for, so that independent ones share their waits and overlap on the GPU"
 		},
 		{
 			"name": "CS_ORG_MISMATCH_FATAL",
