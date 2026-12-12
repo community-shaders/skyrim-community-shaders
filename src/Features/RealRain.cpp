@@ -617,7 +617,15 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	const Wind wind = GetWind(gustiness);
 	UpdateGusts(wind, gustiness);
 	MeasureCameraVelocity();
-	UpdateMotionHistory();
+	// Effects 11 replaces the enable flag while it's active
+	const bool enabled = (IsManagedByENB() ? SettingManager::GetSingleton().GetValue<bool>(EffectManager::GetSingleton().ids.enableRain) : settings.Enable) &&
+	                     GetRaindropSRV() && alphaBlendState;
+	// The motion history and the light list feed only the drawn rain. Off, they're skipped, and start afresh when it
+	// draws again
+	if (enabled)
+		UpdateMotionHistory();
+	else
+		motionHistoryReset = true;
 	PerFrame data{
 		.Enable = settings.Enable,
 		.MotionStretch = settings.MotionStretch,
@@ -640,11 +648,10 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 
 	if (IsManagedByENB()) {
 		auto& settingManager = SettingManager::GetSingleton();
-		data.Enable = settingManager.GetValue<bool>(EffectManager::GetSingleton().ids.enableRain);
 		data.MotionStretch = settingManager.GetInterpolatedTimeOfDayValue("MotionStretch", "RAIN");
 		data.MotionTransparency = settingManager.GetInterpolatedTimeOfDayValue("MotionTransparency", "RAIN");
 	}
-	data.Enable = data.Enable && GetRaindropSRV() && alphaBlendState;
+	data.Enable = enabled;
 	const auto& footprint = IsManagedByENB() && presetRaindrops.srv ? presetRaindrops.footprint : defaultRaindrops.footprint;
 	data.TextureBounds = float4{ footprint.uvBounds[0], footprint.uvBounds[1], footprint.uvBounds[2], footprint.uvBounds[3] };
 	data.TextureRadiusScale = float2{ footprint.radiusScale[0], footprint.radiusScale[1] };
@@ -654,7 +661,12 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	data.CurtainStrength = settings.CurtainStrength * weather.storm;
 	SetShellClasses(data);
 	SetSkyColors(data);
-	SelectRainLights(data, GetRainCameraPosition());
+	if (enabled) {
+		SelectRainLights(data, GetRainCameraPosition());
+	} else {
+		rainLights = {};
+		rainLightCount = 0;
+	}
 
 	perFrameCache = data;
 	return data;
