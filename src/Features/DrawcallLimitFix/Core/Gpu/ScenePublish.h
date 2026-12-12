@@ -211,6 +211,19 @@ namespace DCLF::ScenePublish
 		bool shape = false;             // a multibound node with a multibound shape and without kAlwaysDraw
 	};
 
+	/** @brief What an in-world attach reads of one node for the index, beside the capture's records (LoadedCheck). */
+	struct SeedNode
+	{
+		float bound[4]{};  // worldBound centre and radius
+		std::uint8_t lodType = 0;
+		bool ignoreFade = false;
+		std::uint8_t gate = 0;  // 0 for none, else 1 + GateNode::Kind
+		std::uint8_t cullingMode = 0;
+		bool shape = false;
+	};
+	/** @brief Where a_node is alive and holds still. */
+	SeedNode ReadSeedNode(const RE::NiAVObject& a_node);
+
 	/** @brief An object's chain as the portal culls see it, as its last in-world attach or edit left it: CS's copy, read with no engine access. */
 	struct GateFacts
 	{

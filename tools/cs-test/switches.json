@@ -417,6 +417,16 @@
 			"description": "0: DCLF does not install"
 		},
 		{
+			"name": "CS_DCLF_ATTACH_TIMES",
+			"key": "dclf.attach_times",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: attach-times.csv, hook-times.csv and hook-steps.csv in the run folder at exit: the attach hook's time for every attach in the world with its root, source and the hooks of the world update after it, every SceneWriterFramework handler's calls and time, and the main thread's by scene step (Core/Engine/Capture/AttachTimes.h)"
+		},
+		{
 			"name": "CS_DCLF_CAPTURE",
 			"key": "",
 			"type": "string",
@@ -552,6 +562,16 @@
 			"kind": "diagnostic",
 			"family": "dclf",
 			"description": "1: freed engine objects' addresses remembered (NiRefObject::DeleteThis patched), so the pointers Engine::Lifetime refuses (off-chain fade nodes, stale skins) are reported as freed or alive, with examples"
+		},
+		{
+			"name": "CS_DCLF_LOADED_CHECK",
+			"key": "dclf.loaded_check",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: each reference's 3D is captured when its loader thread finishes it, and compared field by field with the capture its attach takes: records, material bytes and views, bounds, shading inputs, portal gates and owners (Core/Engine/Capture/LoadedCheck.h). Each difference is named by the write hook that covers it. One below the root with no hook is an error, fatal with CS_DCLF_MIRROR_STRICT. The report at exit has the counts. 2: also edits one field of each kind with no hook told, to show that the check names it. Not for timing"
 		},
 		{
 			"name": "CS_DCLF_MIRROR_STRICT",

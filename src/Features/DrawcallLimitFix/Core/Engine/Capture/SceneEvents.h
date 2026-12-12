@@ -9,11 +9,12 @@
 #include <string_view>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "RenderGraph/Async/EventQueue.h"
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
+#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
+#include "RenderGraph/Async/EventQueue.h"
 
 namespace DCLF::Scene
 {
@@ -56,6 +57,8 @@ namespace DCLF::Scene
 	 */
 	inline void PushLeafUpdate(const RE::BSGeometry& a_geometry)
 	{
+		if (LoadedCheck::On())
+			LoadedCheck::NoteLeaf(a_geometry);
 		if (!SceneCapture::InWorld(&a_geometry))
 			return;
 		using G = SceneCapture::GeometryRecord;
