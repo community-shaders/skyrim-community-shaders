@@ -170,7 +170,7 @@ a write to an object that is not in the index, or these values are read at the a
 ## 6. What the index costs per geometry
 
 With the live reads mostly gone, the seed's cost is the index itself: 131 ms to link structures, 58 ms of waiting for the lock, and 61 ms to make
-each geometry's lists. Three changes, each on its own:
+each geometry's lists. Two changes, each on its own:
 
 -   **Containers.** Most of the sets inside the reverse maps hold a few keys, yet each is a hash set with its own storage. The outer maps move
     all their values when they grow, which takes up to 8 ms in one attach. Use storage that is small for small sets, and that never moves
@@ -178,14 +178,9 @@ each geometry's lists. Three changes, each on its own:
 -   **Shorter holds by readers.** The composer holds the lock for a whole publication. It can take it per slice: a change marks its keys
     dirty in the same critical section, so an entry composed from an older value is composed again. One publication can then hold some
     siblings' old ordinals and some new ones, as it already can between the drain and the compose.
--   **Fewer lists per structure.** `Structure` has one allocation per list (chain, owners, gates, fade nodes and more). One block for all of
-    them, or storage in place for the usual sizes.
 
-Two larger changes wait for the measurement in step 6:
-
--   **The chain above a root held once, in the root's entry.** Half of the attaches with geometry have a single one, so this saves about 20 ms.
--   **A seed prepared on the loader thread:** 80 to 130 ms. It needs another design for how objects leave the index, and an answer for the
-    values that only a live read can give (section 5).
+Both are stopgaps. The index is to be replaced by one that a single lane owns, with no locks and no per-geometry lists, and an attach then only
+sends a message. That work also covers what the shared chain above a root and a seed prepared on the loader thread would have saved.
 
 ## 7. Steps
 
@@ -200,7 +195,7 @@ Each step lands alone, and can be compared with the one before it.
 | 5a | **Containers** (section 6) | 60 ms, and the stalls of 4 to 9 ms when a map grows | The index's maps take at most 60 ms. No attach of a few geometries over 2 ms in the maps. Memory not higher. The check index agrees |
 | 5b | **Shorter holds by readers** (section 6) | about 25 ms of the 58 ms that attaches still wait | The check index agrees. Lock wait and the longest single wait, before and after |
 | 5c | **Fewer lists per structure** (section 6) | not known: at most the 84 ms that making and extending them takes | As 5a |
-| 6 | **Measure.** Attach hooks and the write hooks of the world update that follows, in total and by update | | Decides the two larger changes in section 6, and section 8 |
+| 6 | **Measure.** Attach hooks and the write hooks of the world update that follows, in total and by update | | Decides section 8 |
 
 **Why step 3 gives less than estimated.** Step 2 had already brought the live capture of loaded references from some 300 ms to 180 ms. Of
 that, 113 ms are left: 82 ms for 19,000 captures that are used (4 to 6 us each, spread over the look-up, the counters, the root's record, the
@@ -226,7 +221,7 @@ it now takes the cache misses that the capture used to take.
 - The worst update did not change (11 ms): it is object LOD blocks, or one of the index's maps moving its values to grow. `placementKeys` takes
   5 to 8 ms for that at 41,000 keys, `under` 3 ms at 18,000 nodes, `structures` 2 ms at 27,000.
 
-Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, and steps 5a to 5c build on 4.
+Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, and steps 5a and 5b build on 4.
 
 A switch turns the prepared capture off at run time. Entries in the table then go by age, and every attach captures as today.
 

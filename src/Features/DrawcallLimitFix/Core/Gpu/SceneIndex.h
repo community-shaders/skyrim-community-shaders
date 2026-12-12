@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneIndexReport.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneRecords.h"
 
+#include <array>
 #include <chrono>
 #include <deque>
 #include <span>
@@ -86,6 +87,15 @@ namespace DCLF::ScenePublish
 			std::uint64_t ticket = 0;         // the newest edit that set `world`
 			bool world = false;               // seeded at an in-world attach and not detached since: kept from a prune
 			std::uint64_t kept = 0;
+		};
+
+		/** @brief What a composition reads of a structure: where the geometry sorts. A copy, so that it composes with no lock held. */
+		struct SortPlace
+		{
+			bool held = false;  // the index has a structure
+			const void* ordered = nullptr;
+			std::uint32_t orderedIndex = kNotFound;
+			std::vector<std::pair<const void*, std::uint32_t>> fadeNodes;
 		};
 
 		/** @brief A structure an edit made from its walk, outside the lock. */
@@ -342,6 +352,40 @@ namespace DCLF::ScenePublish
 				*a_ticket = it->second.ticket;
 			return true;
 		}
+
+		/**
+		* @brief a_use(i, SortPlace) for each i of [a_begin, a_end), of the geometry a_geometry(i). Both run with no lock held: an attach waits
+		* for structureLock on the engine's thread, so it is held for one slice's copies at a time.
+		* An edit between two slices changes the later ones only. It marks every geometry it changes in structureDirty before it lets the lock
+		* go, so a caller that drained the list before this composes the earlier ones again after its next drain.
+		*/
+		template <class GeometryOf, class Use>
+		void ForSortPlaces(std::size_t a_begin, std::size_t a_end, GeometryOf&& a_geometry, Use&& a_use)
+		{
+			thread_local std::array<SortPlace, kSortSlice> t_places;
+			std::array<const void*, kSortSlice> keys;
+			for (std::size_t at = a_begin; at < a_end; at += kSortSlice) {
+				const std::size_t count = (std::min)(kSortSlice, a_end - at);
+				for (std::size_t i = 0; i < count; ++i)
+					keys[i] = a_geometry(at + i);
+				{
+					const std::shared_lock lock(structureLock);
+					for (std::size_t i = 0; i < count; ++i) {
+						const auto it = structures.find(keys[i]);
+						auto& place = t_places[i];
+						place.held = it != structures.end();
+						if (!place.held)
+							continue;
+						place.ordered = it->second.ordered;
+						place.orderedIndex = it->second.orderedIndex;
+						place.fadeNodes.assign(it->second.fadeNodes.begin(), it->second.fadeNodes.end());
+					}
+				}
+				for (std::size_t i = 0; i < count; ++i)
+					a_use(at + i, std::as_const(t_places[i]));
+			}
+		}
+		static constexpr std::size_t kSortSlice = 16;
 
 		/** @brief Whether a_root, or the first geometry listed under it, is the world's. Constant time. */
 		bool HoldsWorld(const void* a_root)
