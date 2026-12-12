@@ -18,7 +18,7 @@ namespace RenderGraph::Frame
 {
 	namespace
 	{
-		// The threads outside the scheduler that run most of the time (cpu-scheduling.md, S-5): the main thread, and in graph mode
+		// The threads outside the scheduler that run most of the time: the main thread, and in graph mode
 		// the native render thread or guest's DXVK command-stream thread. GraphMode is read once and is set at plugin load, before
 		// the scheduler's first use.
 		unsigned HotThreads()
@@ -27,8 +27,8 @@ namespace RenderGraph::Frame
 		}
 
 		/**
-		 * @brief CS_SCHED_STATS=1: every 10 s, how long the enqueues from threads outside the arenas took (cpu-scheduling.md, Q-4: a
-		 * launcher thread only if their 99th percentile passes 0.1 ms), how busy the workers and host threads were, how often work
+		 * @brief CS_SCHED_STATS=1: every 10 s, how long the enqueues from threads outside the arenas took (they run on the
+		 * frame's critical threads), how busy the workers and host threads were, how often work
 		 * waited while a thread that could take it idled (the timer thread samples it every millisecond), and each job class's runs
 		 * and waits. A delayed job on the scheduler, so it adds no thread.
 		 */

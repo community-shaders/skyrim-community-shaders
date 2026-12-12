@@ -329,7 +329,7 @@ namespace RenderGraph::Engine::ImageSpace
 		};
 
 		/**
-		* @brief Decision 4 of native-post-chain.md: a family whose container or effect vtable slot holds another mod's hook stays on the
+		* @brief A family whose container or effect vtable slot holds another mod's hook stays on the
 		* engine path, with one log line naming it. Checked once, at the first frame with the ImageSpace manager. Render owner.
 		*/
 		void CheckForeignHooks()

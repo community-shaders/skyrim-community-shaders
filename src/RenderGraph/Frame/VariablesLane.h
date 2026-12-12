@@ -17,7 +17,7 @@ namespace org::services
 }
 
 /**
-* @brief The revision coordinator's side of the frame-wide variables (frame revision plan, step 5b). Revision.cpp and its input
+* @brief The revision coordinator's side of the frame-wide variables. Revision.cpp and its input
 * producers (Revision::RegisterInputProducer) use it, with the render graph. Render thread only: it is the variable set's one
 * consumer.
 */
@@ -38,7 +38,7 @@ namespace RenderGraph::Frame::Vars::Lane
 
 	/**
 	* @brief Whether the variable at a_index holds constants only (VariableTraits::sizes false: RenderSize, DynamicRatios,
-	* ShaderGeneration). Such a variable may not size a texture or a buffer (decision 6a). Any thread.
+	* ShaderGeneration). Such a variable may not size a texture or a buffer. Any thread.
 	*/
 	bool ConstantsOnly(std::uint32_t a_index);
 

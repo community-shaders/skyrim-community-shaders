@@ -28,7 +28,7 @@ namespace RenderGraph::Frame
 	{
 		/**
 		* @brief The one thread check of the declarations: they are made and evaluated on the thread that owns rendering
-		* (FrameAnchors::IsRenderOwner), at setup and at the adoption point, which runs there (decision 70). The registry has no
+		* (FrameAnchors::IsRenderOwner), at setup and at the adoption point, which runs there. The registry has no
 		* lock. Fatal elsewhere.
 		*/
 		void RequireRenderOwner(std::string_view a_what)
@@ -107,7 +107,7 @@ namespace RenderGraph::Frame
 		using DeclaredExtent = std::array<unsigned int, 3>;
 
 		/**
-		* @brief Fatal when a size depends on a constants-only variable (decision 6a). Render-size content lives in a texture sized
+		* @brief Fatal when a size depends on a constants-only variable. Render-size content lives in a texture sized
 		* for the display, and the dynamic part reaches constants and viewports only.
 		*/
 		void RequireSizes(const Dependencies& a_dependencies, const DependencyState& a_state, std::string_view a_owner)

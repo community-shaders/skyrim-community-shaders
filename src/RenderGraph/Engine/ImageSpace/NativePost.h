@@ -53,7 +53,7 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		struct Config
 		{
-			// Families whose container or effect holds another mod's hook. They stay on the engine path (decision 4).
+			// Families whose container or effect holds another mod's hook. They stay on the engine path.
 			std::uint8_t foreign = 0;
 			// Slot effects whose Render or UpdateParams holds another mod's hook: the engine's RenderEffect draws them.
 			std::uint8_t foreignSlots = 0;
@@ -342,7 +342,7 @@ namespace RenderGraph::Engine::ImageSpace
 	namespace NativePost
 	{
 		/**
-		* @brief Whether a frame's end-of-frame effects can run natively. FXAA (slot 2) keeps the frame on the engine (decision 7), and so
+		* @brief Whether a frame's end-of-frame effects can run natively. FXAA (slot 2) keeps the frame on the engine, and so
 		* does the world map (slot 0) in guest. Native mode stages the world map: the engine's ImageSpaceEffect::Render applies the engine's
 		* state after each pass, and native binds no engine vertex shader for it to apply.
 		*/

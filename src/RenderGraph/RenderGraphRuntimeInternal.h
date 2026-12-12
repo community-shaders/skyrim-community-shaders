@@ -152,7 +152,7 @@ struct RenderGraphRuntime::Impl
 	// DXVK's compute-only queue, the graph's alone (DXVK and Streamline's interposer never use it). Only the compute
 	// submitter submits to it. Submissions to ORG's own queues (compute, copy, upload) go through SubmitOwnQueue.
 	VkQueue computeQueue = VK_NULL_HANDLE;
-	// DXVK's lock around its own vkQueueSubmit calls, never held across a present. A submission beside one of DXVK's lost
+	// DXVK's lock around its own vkQueueSubmit calls, never held across a present. A submission beside one of DXVK's loses
 	// the device (a page fault at 0), but DXVK's submission lock (LockSubmissionQueue) is held through
 	// its presents, and frame generation's present waits there for the frame's GPU work, which may wait for a compute batch
 	// or an upload still to be submitted (render-graph.md, "Frame generation").

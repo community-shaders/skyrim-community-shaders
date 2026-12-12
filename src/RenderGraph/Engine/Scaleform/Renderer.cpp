@@ -128,7 +128,7 @@ namespace RenderGraph::Engine::Scaleform
 		};
 		static_assert(sizeof(Viewport) == 0x38);
 
-		/** @brief Set once native mode's vtable owns every D3D1x slot but the destructor (decision 16's condition). */
+		/** @brief Set once native mode's vtable owns every D3D1x slot but the destructor. */
 		std::atomic<bool> g_ownsRenderer{ false };
 
 		/** @brief The D3D11 renderer's own slots. Written once, before the renderer is used. */
@@ -862,7 +862,7 @@ namespace RenderGraph::Engine::Scaleform
 
 		/**
 		 * @brief The targets UI::DrawInterface bound, read from the engine's shadow state because the context's state is stale under
-		 * the flush latch. At record time DrawInterface is a game-side producer (decision 16), so those are capture-point reads. A
+		 * the flush latch. At record time DrawInterface is a game-side producer, so those are capture-point reads. A
 		 * record-only stream reads them at its replay instead (a_atReplay), on the render owner.
 		 */
 		EngineTargets ReadEngineTargets(DisplayTargets& a_out, bool a_atReplay)
@@ -1897,7 +1897,7 @@ namespace RenderGraph::Engine::Scaleform
 		}
 
 		/**
-		 * @brief Starts replaying a_stream from its header, so the replay reads nothing the streams before it left (decision 19). A
+		 * @brief Starts replaying a_stream from its header, so the replay reads nothing the streams before it left. A
 		 * display the stream before left open is drawn first.
 		 */
 		void StartReplay(Replay& a_replay, const std::shared_ptr<const UiStream>& a_stream)

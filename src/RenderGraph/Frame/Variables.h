@@ -15,7 +15,7 @@
 #include <utility>
 
 /**
-* @brief The frame-wide variables (frame revision plan, step 5b).
+* @brief The frame-wide variables.
 *
 * A variable is a typed, named input of a frame revision. A write that changes its value is an event. It wakes the revision
 * lane, and the next frame revision carries the new value. The frame reads the value of the revision it adopted last, never the
@@ -150,7 +150,7 @@ namespace RenderGraph::Frame::Vars
 	{
 		std::string_view name;
 		std::uint32_t index = kNoTableIndex;
-		bool sizes = true;  // false: constants only, no texture or buffer may be sized by it (decision 6a)
+		bool sizes = true;  // false: constants only, no texture or buffer may be sized by it
 	};
 
 	namespace Detail
@@ -171,7 +171,7 @@ namespace RenderGraph::Frame::Vars
 	*/
 	inline constexpr std::tuple kTable{
 		Detail::Row<Extent2D>{ "DisplaySize" },
-		// Decision 6a: render size and ratios only reach constants and viewports.
+		// Render size and ratios only reach constants and viewports, so a new dynamic-resolution ratio makes no texture and rebuilds no graph.
 		Detail::Row<Extent2D>{ "RenderSize", false },
 		Detail::Row<Ratios>{ "DynamicRatios", false },
 		Detail::Row<Upscaler>{ "UpscaleMethod" },

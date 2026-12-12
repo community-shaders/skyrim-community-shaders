@@ -134,8 +134,8 @@ namespace RenderGraph::Engine::Flush
 		// ---- The scene views: Renderer::SubmitAccumulator ---------------------------------------------------------------------
 
 		/**
-		* @brief One engine scene view in progress on this thread: every scene the engine renders is a Renderer::SubmitAccumulator call
-		* (render-to-texture.md). Its draws that reach the engine's context are dropped, so they fell through every port.
+		* @brief One engine scene view in progress on this thread: every scene the engine renders is a Renderer::SubmitAccumulator
+		* call. Its draws that reach the engine's context are dropped, so they fell through every port.
 		*/
 		struct ViewScope
 		{

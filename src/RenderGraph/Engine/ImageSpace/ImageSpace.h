@@ -94,7 +94,7 @@ namespace RenderGraph::Engine::ImageSpace
 	bool LocalMapEffect(float a_texelX, float a_texelY);
 
 	/**
-	* @brief RenderWorldPostProcess's hook (native-post-chain.md, family 4): reads the snapshot's B fields, then runs CS's native body
+	* @brief RenderWorldPostProcess's hook: reads the snapshot's B fields, then runs CS's native body
 	* or a_engine, the engine's. Render owner.
 	*/
 	void WorldPostProcess(std::uint32_t a_target, const std::function<void()>& a_engine);

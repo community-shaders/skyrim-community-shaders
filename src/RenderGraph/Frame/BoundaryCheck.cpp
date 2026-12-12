@@ -165,7 +165,7 @@ namespace RenderGraph::Frame::Boundary
 			return t_boundaryCaller.empty() ? std::string_view("untagged") : t_boundaryCaller;
 		}
 
-		/** @brief Rule R1 broken. A tap error, fatal in development builds. Called with no census lock held. */
+		/** @brief The adoption rule (BoundaryCheck.h) broken. A tap error, fatal in development builds. Called with no census lock held. */
 		void ReportOutsideAdoption(std::string_view a_what) noexcept
 		{
 			try {
@@ -233,7 +233,7 @@ namespace RenderGraph::Frame::Boundary
 			// A census that cannot allocate counts nothing.
 			return;
 		}
-		// Rule R1: registrations and structural build requests are made only inside the adoption point.
+		// Registrations and structural build requests are made only inside the adoption point.
 		try {
 			Driver::NoteTapError(Driver::TapError::LateChange, SegmentId::Count,
 				fmt::format("{} came inside the frame, outside its adoption point; registrations and structural build requests are made only there", key), a_where);

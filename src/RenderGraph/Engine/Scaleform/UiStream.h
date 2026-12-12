@@ -169,7 +169,7 @@ namespace RenderGraph::Engine::Scaleform
 	};
 
 	/**
-	 * @brief The renderer state a stream starts with (decision 19): what the replay carries from one stream into the next. Array
+	 * @brief The renderer state a stream starts with: what the replay carries from one stream into the next. Array
 	 * pointers are left out, since the recorder copies the arrays again at each stream's first draw. Texgen rows are not kept: a
 	 * draw writes the rows of every stage it binds, so the replay starts each stream with them zero.
 	 */

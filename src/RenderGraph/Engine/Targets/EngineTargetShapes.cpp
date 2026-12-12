@@ -196,8 +196,8 @@ namespace RenderGraph::Engine::Targets
 
 		/**
 		* @brief Native, game thread: the engine's screen size after a resize, and the menu cursor's bounds with it. The engine sets the
-		* bounds from the screen size only at startup and when the map opens or closes, so after a resize the cursor kept the old size
-		* while menus opened since lay out at the new one (decision 238's check). As MapMenu does, the bounds become the screen; the
+		* bounds from the screen size only at startup and when the map opens or closes, so after a resize the cursor would keep the old size
+		* while menus opened since lay out at the new one. As MapMenu does, the bounds become the screen; the
 		* position and the cursor's speed (in proportion to the bounds' width) scale with them, and MenuCursor::SetPosition (SE 80430,
 		* AE 82542) tells the movies.
 		*/

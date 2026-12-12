@@ -246,7 +246,7 @@ namespace RenderGraph::Frame::Driver
 		// The menu states the frame reads are the snapshot's.
 		const auto& adopted = *Snapshot::Current();
 		globals::state->AdoptMenus(adopted.menus);
-		// Background jobs may take every worker while no world frame renders (cpu-scheduling.md, Q-2), while Drawcall Limit Fix's
+		// Background jobs may take every worker while no world frame renders, while Drawcall Limit Fix's
 		// load hold keeps the world off screen, and while its play pipeline builds are queued, which a load's objects wait for.
 		const bool dclfWide = globals::features::drawcallLimitFix.loaded && globals::features::drawcallLimitFix.WantsWideBackground();
 		SharedExecutor().SetBackgroundWide(!adopted.worldLoaded || adopted.menus.main || adopted.menus.loading || dclfWide);
@@ -377,10 +377,10 @@ namespace RenderGraph::Frame::Driver
 		auto& state = Get();
 		if (!state.installed)
 			return;
-		// The frame's adoption point. Versions, builds and registrations changed outside it are counted (rule R1).
+		// The frame's adoption point. Versions, builds and registrations changed outside it are counted (BoundaryCheck.h).
 		const Boundary::Scope boundary;
 		// The thread that owns rendering adopts: the main thread, or a loading screen's or the startup movie's thread while it owns
-		// rendering. The startup sequence runs on the movie's thread, and targets made again there register there (decision 70).
+		// rendering. The startup sequence runs on the movie's thread, and targets made again there register there.
 		// Epochs that failed since the last Begin go to their owners here, never mid-frame. What they drop asks for builds below.
 		{
 			ZoneScopedN("CS.Frame.Begin.PollEpochFailures");

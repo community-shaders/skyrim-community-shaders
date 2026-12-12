@@ -72,7 +72,7 @@ namespace RenderGraph::Frame::Revision
 
 		VersionsAdoptedListeners& VersionsAdopted();
 
-		// The revision's fragments (plan, step 4c). Inputs hold the variables' snapshot (step 5b). Input waits hold the work
+		// The revision's fragments. Inputs hold the variables' snapshot. Input waits hold the work
 		// outside the frame that changed variables need (RegisterInputProducer), such as a swap chain replacement.
 		inline constexpr std::uint32_t kRevisionInputs = 0;
 		inline constexpr std::uint32_t kRevisionTextures = 1;

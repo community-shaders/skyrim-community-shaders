@@ -1,6 +1,6 @@
 // Native's routed game updates and their render half. See RenderThread.h.
 // Main::DrawFrame (AE 1.6.1170 0x140643c00 id 36555, SE 1.5.97 0x1405b1020 id 35556): the order the game frame and the render half
-// follow (snap7-thread.md section 2).
+// follow.
 
 #include "RenderGraph/Engine/Native/RenderThread.h"
 
@@ -94,7 +94,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		{
 			t_renderThread = true;
 			::SetThreadDescription(::GetCurrentThread(), L"CS native render thread");
-			// Above normal: it is the frame's critical path and outranks the preparation workers (cpu-scheduling.md, phase 1).
+			// Above normal: it is the frame's critical path and outranks the preparation workers.
 			::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 			// Its Begins adopt the newest published snapshot and publish no frame-only one.
 			const Frame::Driver::GameSnapshotRenderScope scope;

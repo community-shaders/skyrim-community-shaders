@@ -25,12 +25,12 @@ namespace RenderGraph::Engine::Scaleform
 
 	/**
 	 * @brief Whether CS owns every slot of the game's renderer but its destructor (native mode, once the renderer exists). Then
-	 * MenuManager::DrawInterface draws nothing itself: it is a game-side producer of the UI stream (decision 16). Any thread.
+	 * MenuManager::DrawInterface draws nothing itself: it is a game-side producer of the UI stream. Any thread.
 	 */
 	bool OwnsRenderer();
 
 	/**
-	 * @brief Native mode, game thread, in a routed update before its snapshot is published (phase 7): MenuManager::DrawInterface's
+	 * @brief Native mode, game thread, in a routed update before its snapshot is published: MenuManager::DrawInterface's
 	 * display loop (SE 79947 / AE 82084) without its render state (the target binds, ApplyState, the viewports, the closing ISCopy).
 	 * Each shown menu's PostDisplay runs under the movie and menu stack locks; GFx's calls are only recorded, into
 	 * Snapshot::Building()'s UI stream holder. The render side draws the stream with ReplaySnapshotUi, which applies the target rule

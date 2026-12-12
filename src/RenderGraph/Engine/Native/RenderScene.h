@@ -15,18 +15,17 @@ namespace Snapshot
 struct LightLimitFixLights;
 
 /**
-* @brief Native's world frame skeleton driven by CS (render-thread roadmap, phase 3, decision 70; notes in
-* docs/development/plans/snap3-skeleton.md).
+* @brief Native's world frame skeleton driven by CS.
 *
 * Main::DrawFrame's world call of Main::RenderScene (SE 35556 +0x2DC, AE 36555 +0x4C8) goes to CS's driver in native. Neither
 * Main::RenderScene (SE 35559, AE 36558) nor Main::RenderPlayerView (SE 35560, AE 36559) is entered. The driver runs, in their order:
 *
-* - the game-side work they do (decision 8): the reflections' camera the game reads, the main list process's camera and frustum and
+* - the game-side work they do: the reflections' camera the game reads, the main list process's camera and frustum and
 *   the queued lights (ShadowSceneNode::ProcessAllQueuedLights, which reads that process), the first-person root's hidden bit around
 *   them, the first-person root shift and its camera (AE 107123 / 107124, which DCLF's first-person camera reads), the sky colours the
 *   lighting shader and the SAO and snow helpers keep, and Main::Draw's tail (AE 107143: the sun's query flag and the engine's per-frame
 *   releases);
-* - CS's points, through the call sites' hook chains (EngineZones::CallTarget, decision 57): DCLF's frame start, the shadow casters,
+* - CS's points, through the call sites' hook chains (EngineZones::CallTarget): DCLF's frame start, the shadow casters,
 *   the shadow maps, the depth pass, the masks, the precipitation, RenderWorld, the first-person view, the post chain and the screen
 *   splatter. In native none of them enters the engine's function;
 * - the skeleton's clears before RenderWorld (the normals target, kMAIN, and the snow target with improved snow), through CS's skeleton.
@@ -38,7 +37,7 @@ struct LightLimitFixLights;
 namespace RenderGraph::Engine::Native::Scene
 {
 	/**
-	* @brief What the driver's game half leaves for its render half (render-thread roadmap, phase 7): the branches, the values the
+	* @brief What the driver's game half leaves for its render half: the branches, the values the
 	* points read of the game, the shadow light set, and the first-person camera as the shift placed it. Values only, apart from the SAO
 	* helper, which only goes back to the engine's RenderSaoCs. The game half runs first, on the game thread; the render half reads this, not the game.
 	*/
@@ -76,7 +75,7 @@ namespace RenderGraph::Engine::Native::Scene
 		bool taaWaterHistory = false;
 		float waterHeight = 0.0f;
 		bool localMapPasses = false;
-		// The shadow casters' light set (phase 7 item 2): what the shadow maps, masks and lens flares draw from. Null without DCLF.
+		// The shadow casters' light set: what the shadow maps, masks and lens flares draw from. Null without DCLF.
 		std::shared_ptr<const DCLF::Features::Shadows::Native::LightSet> shadowLights;
 		// Light Limit Fix's scene lights, taken after the queued lights and the casters. Null without Light Limit Fix.
 		std::shared_ptr<const LightLimitFixLights> pointLights;

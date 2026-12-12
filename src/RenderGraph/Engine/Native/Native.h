@@ -101,7 +101,7 @@ namespace RenderGraph::Engine::Native
 	std::shared_ptr<org::VersionedTexture> BackBufferSlot();
 
 	/**
-	 * @brief The engine target set adopted BackBufferSlot (phase 3 section 3.7): its kFRAMEBUFFER twin's versions join it. From then on
+	 * @brief The engine target set adopted BackBufferSlot: its kFRAMEBUFFER twin's versions join it. From then on
 	 * GetBuffer answers a_field and a swap chain resize makes no version. A different slot is fatal. Render thread, once, at
 	 * Engine::Setup.
 	 */

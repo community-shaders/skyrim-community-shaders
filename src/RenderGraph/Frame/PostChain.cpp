@@ -223,7 +223,7 @@ namespace RenderGraph::Frame::PostChain
 
 	bool OwnsJitter()
 	{
-		// SE's State layout was matched statically (perf-post-slots.md); untested at runtime.
+		// SE's State layout was matched statically; untested at runtime.
 		return Engine::GraphMode();
 	}
 
@@ -307,7 +307,7 @@ namespace RenderGraph::Frame::PostChain
 			fields.taaMode = static_cast<std::uint8_t>(Engine::Native::Active() ? Engine::Native::WorldPass::TaaForm() : Member<std::int32_t>(taa, 0x2c));
 			fields.taaWater = Member<bool>(taa, 0x38);
 		}
-		// The dynamic-resolution upsample (100548) is not read: a ratio is no build input (decision 6a). Its group is always on, gated.
+		// The dynamic-resolution upsample (100548) is not read: a ratio is no build input. Its group is always on, gated.
 		fields.screenshot = Member<bool>(base, kScreenshot);
 		// Native mode draws the effects from the snapshot's ImageSpace inputs, so the description takes them too. Refraction's slot stays
 		// a read (its geometry turns it on), and the adaptation resets by the snapshot's count, not the engine's flag.

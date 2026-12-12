@@ -19,7 +19,7 @@ namespace org::runtime
 namespace RenderGraph::Frame
 {
 	/**
-	 * @brief CS's one executor: OMS's oneTBB scheduler (cpu-scheduling.md). Made on first use and never destroyed, because joining
+	 * @brief CS's one executor: OMS's oneTBB scheduler. Made on first use and never destroyed, because joining
 	 * threads in a DLL's static destruction is unreliable. The process's CPUs less the hot threads (the main thread, and the render
 	 * thread or DXVK's command-stream thread in graph mode) are split between the host threads that run Skyrim's job lists
 	 * (Scheduling::EngineJobs) and the oneTBB workers. Frame-critical jobs and the Coordinator and Scene strands run at high priority,
