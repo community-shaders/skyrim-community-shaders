@@ -155,9 +155,22 @@ namespace DCLF::Direct
 		{
 			const auto& main = *a_context.Main();
 			std::vector<std::shared_ptr<Draws::ViewResources>> hosted(a_context.hosted.begin(), a_context.hosted.end());
+			// The reflection's faces draw into its cube here. Use the build state's target, since the render thread imports the live one.
+			struct Cube
+			{
+				FrameAnchors::Texture target;
+				std::uint32_t faces = 0;
+			};
+			std::vector<Cube> cubes;
+			for (const auto& view : hosted)
+				if (const auto* built = a_context.Build().ViewOf(view.get()); built && built->target && view->traits && view->traits->kind == Draws::ViewKind::Reflection)
+					cubes.push_back({ built->target, view->traits->faces });
 			return MakeSitePass(Site::Depth, {}, { main.nativeDepth },
-				[resources = a_context.Main(), hosted = std::move(hosted)](org::PassBuilder& a_builder) {
+				[resources = a_context.Main(), hosted = std::move(hosted), cubes = std::move(cubes)](org::PassBuilder& a_builder) {
 					DeclareFrameReads(a_builder, *resources);
+					for (const auto& cube : cubes)
+						for (std::uint32_t f = 0; f < cube.faces; ++f)
+							(void)a_builder.RenderTarget(cube.target, org::RtvView{ UINT32_MAX, 0, f });
 					// The hosted views read their blocks through their push words. Their latched copies are this epoch's, so the graph knows them.
 					const std::span<const org::SrvView> noViews{};
 					for (const auto& view : hosted) {
