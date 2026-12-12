@@ -2,6 +2,7 @@
 
 #include <array>
 
+#include "Features/AtmosphericOptics.h"
 #include "Features/CloudShadows.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/Effects11.h"
@@ -74,5 +75,6 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::rainRefraction.GetCommonBufferData(),
 		globals::features::viewAtmosphere.settings,
 		globals::features::proceduralSun.GetCommonBufferData(),
-		globals::features::proceduralAurora.GetCommonBufferData());
+		globals::features::proceduralAurora.GetCommonBufferData(),
+		globals::features::atmosphericOptics.GetCommonBufferData());
 }

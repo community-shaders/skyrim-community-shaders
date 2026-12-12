@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cfloat>  // For FLT_MAX
 #include <cstdint>
 #include <cstdio>
@@ -186,6 +187,9 @@ namespace Util
 	 * @param a_textEnd Optional end pointer (nullptr for null-terminated strings)
 	 */
 	void TextUnformattedDisabled(const char* a_text, const char* a_textEnd = nullptr);
+
+	/** @brief Editor IDs of the realms that bring their own sky: Sovngarde, the Soul Cairn and Apocrypha. */
+	inline const std::array<std::string, 4> kOtherRealms{ "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
 
 	/** @brief True when the worldspace's editor ID is in the list, case-insensitive like the engine. */
 	bool IsWorldspaceListed(std::span<const std::string> a_list, const RE::TESWorldSpace* a_worldspace);

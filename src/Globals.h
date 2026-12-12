@@ -49,6 +49,7 @@ struct ScreenshotFeature;
 struct Skin;
 struct SceneManager;
 struct ProceduralAurora;
+struct AtmosphericOptics;
 
 class State;
 class Deferred;
@@ -153,6 +154,7 @@ namespace globals
 		extern SceneManager sceneManager;
 		extern PostProcessing postProcessing;
 		extern ProceduralAurora proceduralAurora;
+		extern AtmosphericOptics atmosphericOptics;
 
 	}
 

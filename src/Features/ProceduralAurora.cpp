@@ -4,6 +4,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "State.h"
+#include "Utils/Hash.h"
 
 #include <cmath>
 #include <numbers>
@@ -402,15 +403,7 @@ ProceduralAurora::Night ProceduralAurora::GetNight() const
 
 	if (settings.NewPatternEachNight && globals::game::calendar) {
 		const uint32_t nightIndex = GetNightIndex();
-		auto roll = [nightIndex](uint32_t salt) {
-			uint32_t x = nightIndex * 747796405u + salt * 2891336453u;
-			x ^= x >> 16;
-			x *= 0x7feb352du;
-			x ^= x >> 15;
-			x *= 0x846ca68bu;
-			x ^= x >> 16;
-			return static_cast<float>(x & 0xFFFFFF) / static_cast<float>(0x1000000);
-		};
+		auto roll = [nightIndex](uint32_t salt) { return Util::Random01(nightIndex, salt); };
 
 		night.storm = roll(1) < settings.GreatStormChance ? 0.85f + 0.15f * roll(2) : 0.15f + 0.6f * roll(2);
 

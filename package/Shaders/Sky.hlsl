@@ -14,6 +14,10 @@
 #	include "ProceduralAurora/ProceduralAurora.hlsli"
 #endif
 
+#if defined(ATMOSPHERIC_OPTICS)
+#	include "AtmosphericOptics/AtmosphericOptics.hlsli"
+#endif
+
 #if defined(PROCEDURAL_SUN)
 #	include "ProceduralSun/ProceduralSun.hlsli"
 
@@ -603,6 +607,16 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 #				endif
 
+#				if defined(ATMOSPHERIC_OPTICS)
+	bool opticsInSky = AtmosphericOptics::Enabled();
+#					if defined(PHYSICAL_SKY)
+	// Off under Physical Sky
+	opticsInSky = opticsInSky && !SharedData::physSkyData.enabled;
+#					endif
+	[branch] if (opticsInSky)
+		psout.Color.xyz = AtmosphericOptics::ApplySky(psout.Color.xyz, normalize(input.WorldPosition.xyz));
+#				endif
+
 #				if defined(EFFECTS11)
 	// FixBlackCrush: multiplicative dither vanishes near black and bands dark skies, so fade to additive dither there
 	[branch] if (SharedData::enbSettings.Enable && SharedData::enbSettings.FixBlackCrush)
@@ -718,6 +732,15 @@ PS_OUTPUT main(PS_INPUT input)
 #				endif
 		}
 	}
+#			endif
+
+#			if defined(CLOUDS) && defined(ATMOSPHERIC_OPTICS)
+	bool opticsInClouds = AtmosphericOptics::Enabled();
+#				if defined(PHYSICAL_SKY)
+	opticsInClouds = opticsInClouds && !SharedData::physSkyData.enabled;
+#				endif
+	[branch] if (opticsInClouds)
+		psout.Color.xyz = AtmosphericOptics::ApplyClouds(psout.Color, normalize(input.WorldPosition.xyz));
 #			endif
 #		endif
 
