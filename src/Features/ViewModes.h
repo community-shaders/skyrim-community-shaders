@@ -125,6 +125,16 @@ struct ViewModes : OverlayFeature
 
 	/** @brief Draws the active image view and marker views over the frame, then their legends. */
 	virtual void DrawOverlay() override;
+	/** @brief Mirrors ViewModesSettings in Common/SharedData.hlsli, the last member of the shared feature buffer. */
+	struct alignas(16) DrawViewData
+	{
+		uint32_t DrawView = 0;
+		uint32_t pad0[3];
+	};
+	STATIC_ASSERT_ALIGNAS_16(DrawViewData);
+	/** @brief The per-draw view shaders should show this frame; None unless a Draw view is the active image view. */
+	DrawViewData GetCommonBufferData() const;
+
 	/** @brief True while an image or marker view is active. */
 	virtual bool IsOverlayVisible() const override { return !settings.ImageView.empty() || !settings.MarkerViews.empty(); }
 
@@ -197,6 +207,8 @@ private:
 	float mainFar = 1.0f;
 	/** @brief Short name of a tab to open on the next draw, after the user watches a feature. */
 	std::string selectTab;
+	/** @brief The per-draw view resolved at the last present; published through GetCommonBufferData. */
+	ViewMode::DrawView activeDrawView = ViewMode::DrawView::None;
 	/** @brief Why the image view drew nothing this frame, shown in its legend instead of a stale image. */
 	std::string imageViewProblem;
 };

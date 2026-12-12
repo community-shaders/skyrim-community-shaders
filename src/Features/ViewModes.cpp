@@ -41,9 +41,10 @@ namespace
 		return ImGui::Begin(a_id, nullptr, kFlags);
 	}
 
+	/** @brief Views that change the whole image; only one is on at a time. */
 	bool IsImageKind(ViewMode::Kind a_kind)
 	{
-		return a_kind == ViewMode::Kind::Texture || a_kind == ViewMode::Kind::ScreenPass;
+		return a_kind == ViewMode::Kind::Texture || a_kind == ViewMode::Kind::ScreenPass || a_kind == ViewMode::Kind::Draw;
 	}
 
 	/** @brief What the texture view shader can do with an SRV format. */
@@ -569,10 +570,24 @@ bool ViewModes::RunPass(ID3D11ComputeShader* a_shader, const std::function<bool(
 	return ran;
 }
 
+ViewModes::DrawViewData ViewModes::GetCommonBufferData() const
+{
+	DrawViewData data{};
+	if (loaded && !settings.ImageView.empty())
+		data.DrawView = static_cast<uint32_t>(activeDrawView);
+	return data;
+}
+
 bool ViewModes::DrawImageView(const ResolvedView& a_view)
 {
 	const auto& definition = a_view.definition;
 	bool ran = false;
+
+	// The game's shaders draw a per-draw view themselves; there is nothing to overlay.
+	if (definition.kind == ViewMode::Kind::Draw) {
+		activeDrawView = definition.draw.view;
+		return true;
+	}
 
 	if (definition.kind == ViewMode::Kind::Texture) {
 		const auto& texture = definition.texture;
@@ -706,6 +721,12 @@ void ViewModes::DrawViewLegend(const std::string& a_key, const ViewMode::Definit
 			}
 			break;
 		}
+	case ViewMode::Kind::Draw:
+		if (a_definition.draw.drawLegend)
+			a_definition.draw.drawLegend();
+		else
+			ImGui::TextUnformatted(a_definition.name.c_str());
+		break;
 	case ViewMode::Kind::ScreenPass:
 		if (a_definition.pass.drawLegend)
 			a_definition.pass.drawLegend();
@@ -748,6 +769,7 @@ void ViewModes::DrawOverlay()
 {
 	std::vector<std::pair<std::string, ResolvedView>> active;
 	imageViewProblem.clear();
+	activeDrawView = ViewMode::DrawView::None;
 
 	if (!settings.ImageView.empty()) {
 		if (auto view = Resolve(settings.ImageView); view && IsImageKind(view->definition.kind)) {

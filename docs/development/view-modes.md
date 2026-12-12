@@ -23,7 +23,7 @@ Working examples:
 1. In the View Modes page, the user picks a feature from **Watch a feature...**.
 2. The feature's definitions appear under its name: image and marker views as checkboxes, panels
    as tree nodes.
-3. Only one **image view** (Texture or ScreenPass) is on at a time, drawn over the whole frame.
+3. Only one **image view** (Texture, ScreenPass or Draw) is on at a time, drawn over the whole frame.
    **Marker views** stack, and panels are drawn in the page.
 4. While the menu is open, the active view's options and legend show in the page. Once the menu is
    closed, the legends move to the bottom-left corner, so the user can walk around with the view on.
@@ -40,18 +40,17 @@ legend says, whatever the scene brightness.
 
 Pick the first kind that can show what you want. Each one down the list is more work.
 
-| Kind         | Use it for                                                           | You write                          |
-| ------------ | -------------------------------------------------------------------- | ---------------------------------- |
-| `Texture`    | A buffer the feature already has, shown full screen                  | A lambda returning the SRV         |
-| `Markers`    | Things at world positions: lights, probes, emitters                  | A lambda appending markers         |
-| `Panel`      | Tables, statistics, lists                                            | An ImGui draw function             |
-| `ScreenPass` | A per-pixel colour computed from depth, world position and your data | A compute shader and a bind lambda |
+| Kind         | Use it for                                                               | You write                                          |
+| ------------ | ------------------------------------------------------------------------ | -------------------------------------------------- |
+| `Texture`    | A buffer the feature already has, shown full screen                      | A lambda returning the SRV                         |
+| `Markers`    | Things at world positions: lights, probes, emitters                      | A lambda appending markers                         |
+| `Panel`      | Tables, statistics, lists                                                | An ImGui draw function                             |
+| `ScreenPass` | A per-pixel colour computed from depth, world position and your data     | A compute shader and a bind lambda                 |
+| `Draw`       | Data that only exists while a draw runs, such as a per-instance LOD tier | A `DrawView` value and a branch in the game shader |
 
-Two things are out of scope for every kind:
-
-- Information that only exists while geometry is drawn, such as overdraw or per-draw shader cost.
-  A View Modes pass runs after the frame and can only read buffers that survive it.
-- Changing how the game renders. A view only reads data; it never changes the feature's output.
+`Draw` is the only kind that changes the game's own output: while it is on, the shaders that check
+for it draw debug colours instead of their usual albedo. Prefer the other kinds when the data
+survives the frame. Overdraw and per-draw shader cost remain out of scope for every kind.
 
 ## Adding views
 
@@ -260,6 +259,29 @@ void MyFeature::DrawMyViewLegend() const
     ViewMode::DrawLegendSwatch(ViewMode::kSkyColor, T(TKEY("view_my_sky"), "Sky"));
 }
 ```
+
+### Draw
+
+A per-draw view needs a value in `ViewMode::DrawView` (`src/ViewModeDefinition.h`; append only) and
+a branch in the shader that draws the geometry. While the view is the active image view, View
+Modes publishes its value as `SharedData::viewModesSettings.DrawView` in the shared feature buffer;
+otherwise it is 0, so the branch costs one uniform test per pixel.
+
+```cpp
+view.kind = ViewMode::Kind::Draw;
+view.draw.view = ViewMode::DrawView::GrassLODTiers;
+view.draw.drawLegend = [this]() { /* swatches matching the shader's colours */ };
+```
+
+```hlsl
+if (SharedData::viewModesSettings.DrawView == 1)  // ViewMode::DrawView::GrassLODTiers
+	baseColor.xyz = TierColor(input.LodTier);
+```
+
+Replace the albedo rather than the final colour, so lighting still shows the shape and the deferred
+and forward paths both pick it up. Reference: `GrassOptimizations::GetViewModes()` and
+`ApplyLODTierView` in `package/Shaders/RunGrass.hlsl`. These shaders are compiled at runtime, so
+validate every permutation the branch sits in.
 
 ## Options
 

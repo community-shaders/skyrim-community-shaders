@@ -20,10 +20,22 @@ namespace ViewMode
 	/** @brief How View Modes draws a definition. */
 	enum class Kind
 	{
-		Texture,    ///< One texture shown full screen. No shader needed.
-		Markers,    ///< Points in the world, drawn as labelled markers. No shader needed.
-		Panel,      ///< An ImGui panel in the View Modes page, such as a table.
-		ScreenPass  ///< A compute shader that colours every pixel, given depth and world position.
+		Texture,     ///< One texture shown full screen. No shader needed.
+		Markers,     ///< Points in the world, drawn as labelled markers. No shader needed.
+		Panel,       ///< An ImGui panel in the View Modes page, such as a table.
+		ScreenPass,  ///< A compute shader that colours every pixel, given depth and world position.
+		Draw         ///< The game's own shaders change what they output while the view is on (per-draw data such as LOD tiers).
+	};
+
+	/**
+	 * @brief Per-draw views a shader can check for. While one is on, View Modes publishes its value
+	 * in the shared feature buffer as SharedData::viewModesSettings.DrawView, and the shaders that
+	 * know it change their output. Mirrors ViewModes::Draw in Common/SharedData.hlsli; append only.
+	 */
+	enum class DrawView : uint32_t
+	{
+		None = 0,
+		GrassLODTiers = 1
 	};
 
 	/** @brief A colour and what it means, for a legend. */
@@ -118,6 +130,13 @@ namespace ViewMode
 		std::function<void()> drawLegend;
 	};
 
+	struct DrawViewDefinition
+	{
+		DrawView view = DrawView::None;
+		/** @brief Draws the legend, into the corner window or the View Modes page. */
+		std::function<void()> drawLegend;
+	};
+
 	/** @brief One debug view of a feature. */
 	struct Definition
 	{
@@ -129,10 +148,11 @@ namespace ViewMode
 		std::string group;
 		Kind kind = Kind::Texture;
 
-		TextureView texture;  ///< Used when kind is Texture.
-		MarkersView markers;  ///< Used when kind is Markers.
-		PanelView panel;      ///< Used when kind is Panel.
-		ScreenPassView pass;  ///< Used when kind is ScreenPass.
+		TextureView texture;      ///< Used when kind is Texture.
+		MarkersView markers;      ///< Used when kind is Markers.
+		PanelView panel;          ///< Used when kind is Panel.
+		ScreenPassView pass;      ///< Used when kind is ScreenPass.
+		DrawViewDefinition draw;  ///< Used when kind is Draw.
 
 		/** @brief Called every frame the view is active, before drawing; use it to ask the feature to record debug data. */
 		std::function<void()> onActive;
