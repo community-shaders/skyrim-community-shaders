@@ -359,7 +359,7 @@ cbuffer PerGeometry : register(b2)
 #		include "DynamicCubemaps/DynamicCubemaps.hlsli"
 #	endif
 
-#	if defined(ENVCUBE) && defined(RAIN) && defined(DYNAMIC_CUBEMAPS) && defined(REAL_RAIN)
+#	if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
 #		define REFRACTIVE_RAIN
 #		include "Common/BRDF.hlsli"
 #		include "Common/LightDisk.hlsli"
@@ -543,7 +543,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float ballTransmittance;
 		float3 refractDir = Raindrop::BallLensDirection(V, normalWS, ballTransmittance);
 
+		// Without Dynamic Cubemaps the drops reflect the weather's sky and ground, as they refract it below
+#		if defined(DYNAMIC_CUBEMAPS)
 		float3 reflectColor = ColorManagement::SceneToLinear(DynamicCubemaps::EnvReflectionsTexture.SampleLevel(SampSourceTexture, reflectDir, 0).xyz);
+#		else
+		float3 reflectColor = Raindrop::BackgroundLight(reflectDir, SampSourceTexture, SharedData::realRainSettings.RainContrast);
+#		endif
 		// The env cubemap doesn't follow the weather, so the view through the drop is built from the weather's light: sky
 		// through the haze, and ground at the distance a ray from eye height reaches it. Steep rays hit ground a few metres
 		// away with almost no haze, which gives drops their dark band; shallow rays hit it far off and take the haze's light.

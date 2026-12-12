@@ -3571,7 +3571,7 @@
     "feature.real_rain.drop_density": "Drop Density",
     "feature.real_rain.drop_density_tooltip": "How many times the game's nearby drops are drawn in heavy rain; lighter rain draws fewer.\n1 keeps the game's own drop count. Each extra copy costs a little GPU time.",
     "feature.real_rain.enable": "Enable",
-    "feature.real_rain.enable_tooltip": "Renders rain as refractive drops. Requires Dynamic Cubemaps.",
+    "feature.real_rain.enable_tooltip": "Renders rain as refractive drops. With Dynamic Cubemaps on, they reflect its cubemap.",
     "feature.real_rain.gusts": "Wind Gusts",
     "feature.real_rain.gusts_tooltip": "Gusts gather the rain into sheets: when one passes, the rain bursts heavier and is driven sideways,\nthen eases into a lull before returning to normal. Storms gust hard, steady rain barely at all. Costs some GPU time.",
     "feature.real_rain.key_feature_1": "Refractive drops sized and falling as real rain, with Fresnel reflections from Dynamic Cubemaps",
