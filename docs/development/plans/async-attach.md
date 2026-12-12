@@ -192,9 +192,8 @@ Each step lands alone, and can be compared with the one before it.
 | 2 | **Cheaper capture** (section 4) | 105 ms, plus duplicates | Mirror parity over loads and cell changes |
 | 3 | **Prepared capture** for loaded references (section 3) | 210 ms; measured 50 to 70 ms after step 2 | Check mode clean in strict runs. The dirty test's cost is known and small. No growth of memory held after a tour |
 | 4 | **Seed from the capture** (section 5) | 80 ms; measured 55 ms, of which 40 ms is less waiting for the index's lock | The check index agrees; CPU tests cover it |
-| 5a | **Containers** (section 6) | 60 ms, and the stalls of 4 to 9 ms when a map grows | The index's maps take at most 60 ms. No attach of a few geometries over 2 ms in the maps. Memory not higher. The check index agrees |
-| 5b | **Shorter holds by readers** (section 6) | about 25 ms of the 58 ms that attaches still wait | The check index agrees. Lock wait and the longest single wait, before and after |
-| 5c | **Fewer lists per structure** (section 6) | not known: at most the 84 ms that making and extending them takes | As 5a |
+| 5a | **Containers** (section 6) | 60 ms, and the stalls of 4 to 9 ms when a map grows; measured about 45 ms, and the stalls are gone | The index's maps take at most 60 ms. No attach of a few geometries over 2 ms in the maps. Memory not higher. The check index agrees |
+| 5b | **Shorter holds by readers** (section 6) | about 25 ms of the 58 ms that attaches still wait; measured 13 ms | The check index agrees. Lock wait and the longest single wait, before and after |
 | 6 | **Measure.** Attach hooks and the write hooks of the world update that follows, in total and by update | | Decides section 8 |
 
 **Why step 3 gives less than estimated.** Step 2 had already brought the live capture of loaded references from some 300 ms to 180 ms. Of
@@ -222,6 +221,19 @@ it now takes the cache misses that the capture used to take.
   5 to 8 ms for that at 41,000 keys, `under` 3 ms at 18,000 nodes, `structures` 2 ms at 27,000.
 
 Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, and steps 5a and 5b build on 4.
+
+**What steps 5a and 5b gave.** Pairs on an RX 7800 XT, main thread, a flight segment each:
+
+| | Before | After |
+|---|---:|---:|
+| 5a: time in the index's maps | 86 to 99 ms | 46 to 49 ms |
+| 5a: attaches of a few geometries over 1 ms | 5 to 9 | 0 to 1, mostly waiting for the lock |
+| 5a: the index's memory | 25.6 MB | 17.0 MB |
+| 5b: attaches waiting for the index's lock | 44 ms | 31 ms |
+| 5b: the composer's longest hold | 1,000 us | 137 to 178 us |
+
+- The stalls were the outer maps moving their values to grow. The sets in them cost only about 2 ms.
+- 5b does not show in the hook's total. What still waits, waits for other edits, so shorter holds by readers have nothing more to give.
 
 A switch turns the prepared capture off at run time. Entries in the table then go by age, and every attach captures as today.
 
