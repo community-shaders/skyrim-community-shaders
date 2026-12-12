@@ -1,0 +1,285 @@
+# Vulkan's core validation over the places that record differently: the start location, the CS menu, the inventory, the map, the
+# upscalers (an inventory in FSR), a window resize, cell loads (Whiterun, Dragonsreach, Riverwood) and a short random flight. Any
+# validation error fails the run: its message names the object, and the layer's id is in the spec link on the line below it.
+# Messages that are not ours are listed in docs/development/dclf-validation.md. Pipeline precompile is off, since the layer makes it
+# take minutes. Synchronization and GPU-assisted validation are off. Compose it: native-vulkan+core-validation.
+extends = ["base"]
+
+[run]
+timeout_s = 1500
+
+[timeouts]
+compile = 600
+load = 900
+step_wait = 900
+
+[env]
+VK_KHRONOS_VALIDATION_VALIDATE_CORE = "1"
+VK_KHRONOS_VALIDATION_STATELESS_PARAM = "1"
+VK_KHRONOS_VALIDATION_OBJECT_LIFETIME = "1"
+VK_KHRONOS_VALIDATION_VALIDATE_SYNC = "0"
+VK_KHRONOS_VALIDATION_GPUAV_ENABLE = "0"
+VK_KHRONOS_VALIDATION_THREAD_SAFETY = "0"
+VK_KHRONOS_VALIDATION_DUPLICATE_MESSAGE_LIMIT = "400"
+
+[org]
+validation = true
+
+[cs]
+hang_watchdog = 150
+
+[dclf]
+pipeline_precompile = false
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "cs-menu"
+arg = "open"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "shot"
+arg = "csmenu"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "cs-menu"
+arg = "close"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "key"
+arg = "Right"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "inventory"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "shot"
+arg = "map"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "MapMenu=hide"
+
+# The map's tutorial holds the game paused, with the map's land still drawn over the ground.
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "shot"
+arg = "inventory-fsr"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "small"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "large"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "shot"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "shot"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "whiterun"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "shot"
+arg = "riverwood"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "fly"
+arg = "1:2500:1500:random:1:6:for=20"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 300
+do = "shot"
+arg = "flown"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "inventory", "map", "inventory-fsr", "small", "large", "xess", "taa", "whiterun", "dragonsreach", "riverwood", "flown"]
+no_log = ["[E] Vulkan validation:"]

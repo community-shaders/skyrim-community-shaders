@@ -543,10 +543,17 @@ withheld and drawn by nobody. Before reading parity or timing, check in each run
 
 ### The Vulkan validation layer
 
-Through Mod Organizer 2, `VK_INSTANCE_LAYERS` alone loads no layer; `VK_LOADER_LAYERS_ENABLE=*validation` does. The messages do
-not reach `CommunityShaders.log`: write them to a file with `VK_LAYER_DEBUG_ACTION=VK_DBG_LAYER_ACTION_LOG_MSG` and
-`VK_LAYER_LOG_FILENAME=<path>`. Turn on extra validation with the `VK_LAYER_*` setting names (`VK_LAYER_VALIDATE_SYNC=1`,
-`VK_LAYER_GPUAV_ENABLE=1`).
+In the lab, `org.validation=true` (`CS_ORG_NATIVE_VALIDATION`) loads the layer in native Vulkan, and its messages are the
+"Vulkan validation:" lines of `CommunityShaders.log`. The layer reads its settings from the environment
+(`VK_KHRONOS_VALIDATION_VALIDATE_CORE=1`, `_VALIDATE_SYNC=1`, `_GPUAV_ENABLE=1`). It stops after 10 reports an id, which hides
+how many sites an id has: `VK_KHRONOS_VALIDATION_DUPLICATE_MESSAGE_LIMIT=400`.
+
+In guest, DXVK makes the instance, so `org.validation` does not load the layer: use `--set dxvk.debug=validation`. The messages go
+to the run's `SkyrimSE_dxgi.log`, and the run doesn't fail on them, so read that log. Outside DXVK's switch, `VK_INSTANCE_LAYERS`
+alone loads no layer through Mod Organizer 2; `VK_LOADER_LAYERS_ENABLE=*validation` does.
+
+-   **`native-vulkan+core-validation`** runs core validation over the start location, the menus, the upscalers, a resize, cell loads
+    and a short flight, and fails on any validation error.
 
 -   GPU-assisted validation disables itself on DCLF's indirect-bindable pipelines ("Unable to instrument shader using
     VkIndirectExecutionSetEXT"), and synchronization validation does not see descriptor-heap accesses. Neither checks DCLF's
@@ -554,9 +561,9 @@ not reach `CommunityShaders.log`: write them to a file with `VK_LAYER_DEBUG_ACTI
 -   With `org.validation` on, BasicRHI makes every pipeline from SPIR-V: the module identifier and pipeline binary stores are off,
     since the layer can't check or instrument a pipeline made from either. Builds from before that change need
     `BASICRHI_VK_MODULE_IDENTIFIERS=0` on NVIDIA.
--   Messages that are not DCLF's and appear in every run: `VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-03328`,
-    `VUID-vkCreatePrivateDataSlot-privateData-04564`, `VUID-VkImageMemoryBarrier-newLayout-01198` (Streamline's barrier to an
-    undefined layout at startup), `VUID-vkQueueSubmit2-semaphore-03868` (swapchain semaphore reuse) and
+-   Messages that are not DCLF's, which earlier runs showed (none appears in the native `core-validation` run):
+    `VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-03328`, `VUID-vkCreatePrivateDataSlot-privateData-04564` (guest),
+    `VUID-VkImageMemoryBarrier-newLayout-01198` (Streamline's barrier to an undefined layout at startup), `VUID-vkQueueSubmit2-semaphore-03868` (swapchain semaphore reuse) and
     `VUID-vkAcquireNextImageKHR-semaphore-01779`.
 -   DCLF's own open validation errors are in [dclf-open-defects.md](./dclf-open-defects.md).
 
