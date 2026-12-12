@@ -346,8 +346,9 @@ the graph and program builds run on it too:
     visibility decode and the fade write-back's judging.
 -   The coordinator and the serial thread run above normal priority. Lanes are `SerializedTaskPump`s made by
     `RenderGraph::Frame::MakeLane`, never destroyed.
--   **The state graph** (`Core/Runtime/SceneGraph.h`, `SceneArtifact`): DCLF's `org::async::StateGraph` on the executor. Only
-    `BufferVersion` has a producer (growth, `SceneGraph::PostGrowth`); the other enumerated kinds have none.
+-   **The state graph** (`Core/Runtime/SceneGraph.h`, `SceneArtifact`): DCLF's `org::async::StateGraph` on the executor. Four
+    kinds have producers: `BufferVersion` (growth, `PostGrowth`), `PayloadPart`, `TextureWindow` and `TextureGate`. The scene's state,
+    its frame values and its publications are not artifacts: the scene pump makes publications, and nothing in the graph waits on one.
 
 The render thread runs the hooks, `FrameDriver`, `Scene::FrameView` (the render thread's half of the scene), the engine-side
 views and each epoch's commit and submission. Engine threads (cull jobs, loaders, Havok, animation) run the hooked writers, which
@@ -400,6 +401,11 @@ for while no group collects joins the next one, so nothing is refused or dropped
 -   **Engine materials are released through the engine's manager** (`Coordinator::MaterialReference`, `FUN_1414f7a40`,
     `Engine::Address::kMaterialRelease`), never through a `BSTSmartPointer`, whose release deletes the material without removing
     it from the material database (a later load crashes).
+-   **Plain references go to a worker.** The main thread's drain of the engine lane is the only point known to come after every reader
+    of a batch, so a batch is let go there, in order. It hands the references on to one worker task, which drops each with a
+    compare-and-swap that fails at a count of 1: the test and the decrement are one operation, so the last reference is never dropped
+    on a worker, even when the engine drops another at that moment. A last reference returns to the lane, and a later drain runs the
+    destructor on the main thread.
 -   **GPU resources by thread domain** (`Core/Gpu/GpuResources.h`): `GpuResources::Scene()` (the scene work's geometry buffers)
     and `GpuResources::Frame()` (the render thread's tree LOD meshes), each its maps' only user. Lookup and texture owners are
     cleanup-queue owners (`ResourceCleanupQueue::Make`, `ExecutionResourceLease`), so the last drop anywhere destroys nothing
@@ -1067,6 +1073,49 @@ are the scene set's.
     journal stays true for both. At the depth commit, if every planned node is hidden now, `UseLatePoses` points the epochs from
     there at the late twins; the shadow epoch keeps the plain rows. No second producer, no extra signal and no wait. A hide shows one frame late; a hide that ends
     does not. It stands in for an API that sets view masks on geometry.
+
+### The scene index
+
+`ScenePublish` (`Core/Gpu/ScenePublish.cpp`, over the engine-free `Core/Gpu/SceneIndex.h`) holds what FrameValues and the portal
+judge read instead of the engine: records (a watched node's bound and fade, a property's flags and shading inputs, an alpha's
+flags), structures (a geometry's chain, gates, owners and ordinals under its sort nodes), the watched nodes, and the placements
+taken in write hooks. Writers publish into it from the thread that wrote. A value read for an object it never held is `Unknown`, a
+counted miss that is fatal under `CS_DCLF_MIRROR_STRICT=1`; one that left the world is `OutOfWorld`, and its row keeps its last values.
+
+**An attach** seeds the index on the attaching thread (`SeedAttached`), right after the mirror's capture, from a live walk. It ends
+before the scene event is pushed, so no publication can name an object the index lacks.
+
+**A detach** costs the detaching thread the same for a leaf and for a cell (`NoteLeave`): a number, a mark on the root, and an entry
+on the composer lane's queue. A walk of the subtree on a worker is not an option: after `TESObjectCELL::Detach` (AE 19130) takes
+the cell's node off the object root it detaches the cell's references in the same call, and a reference keeps a node's memory alive,
+not its children. The job (`LeaveSlice`) therefore lists the subtree from the index and reads no engine memory.
+-   **Numbers decide every race.** Each record, structure, watched node and placement keeps the number of the attach that last seeded
+    it, and a leave takes out only what was seeded before its own. The test and the change share one critical section of that object's
+    shard: a test made once for the whole object lets an attach land between two of its locks. A mark is made and numbered under one
+    lock, so two detaches of a root are marked in the order of their numbers.
+-   **The detach's event is numbered last in its hook.** Another thread can still capture the subtree in place until the hook returns,
+    and such a capture must not count as newer.
+-   **An attach that was at work** when the detach came may still write after the leave. `SequenceFloor` tells: the leave runs at once,
+    and once more when every older number is closed, so one slow attach delays only that second look.
+-   **Until the job runs** the mark answers: writers skip an object under it, since its row may still be drawn at its last place, and an
+    attach below it counts as out of the world. With no mark set this is one atomic read. `NoteLeft` comes before the records go, so
+    an object is never `Unknown` in between.
+-   **A root of an always-render list** stays in the world without its parent. Its mark is a cut: its chains end there at once, or the
+    portal judge could cull it by its old room's gates.
+-   **What a leave does not do.** It writes no ordinals: the forward sort reads only their order, which a removal keeps, and the engine
+    counts geometries DCLF does not track, so they are not dense either. It names no row for composing. It does not read an object's
+    reference again: the engine clears it after the subtree left, and the index keeps the one it left with.
+-   **Lock time.** A job holds an index lock for a slice of 64 objects and gives its lane back after about 1 ms. It runs outside the
+    window the seal waits for (`g_inFlight`). Leaves and the prune have wake flags of their own, because the seal clears the lane's.
+-   **The prune** walks only the entries that left the world, in the same slices, every eighth kept set. A watched node stays while a
+    structure sorts under it.
+-   **The mirror** keeps its own copy by the same numbers: the scene pass lists a detached subtree from the mirror at the event's place
+    in the batch (`Below`). A part taken out of a subtree that is out of the world, and that then comes back without it, has no detach
+    of its own: `TakeOrphans` takes it out once every older detach was applied.
+-   **The check** (`dclf.detach_check`, and `dclf:index-check` at once): a second index fed by handlers that walk the live graph at
+    every detach, compared with the first. A number asks for a comparison after that many in-world detaches. It also finds a child edit
+    SceneWriterFramework missed, which the job would not. Structures whose reference the engine cleared are counted, not reported.
+    `dclf.leave_probe=<ms>` holds leaves back and slows attaches on other threads, to widen the windows above.
 
 ### Texture transforms and frame variables
 

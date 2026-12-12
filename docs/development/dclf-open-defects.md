@@ -315,9 +315,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     dclf.mirror_strict=true`, `engine-mirror.md`), though its comments say cs-test sets it. A normal run only counts and
     logs misses. **Next:** set it in the lab's base config once a run of each mode is clean with it, or correct the
     comments.
--   **The scene mirror seems to keep records of detached objects that are neither nodes nor geometry** (lights, cameras):
-    the live walk at a detach never names them (3777 over 45 000 detaches). Their class was not checked. Listing the
-    subtree from the mirror ([async-detach.md](plans/async-detach.md), step 5) would end it.
 -   **Native: small one-render changes left on a flight** (FlickerScope, `flickerscope-cellfly`, segments 2 and 6). Most
     hold-1 events are branches passing near the camera. Not attributed: dark streaks on a river's rapids for one render
     (segment 2, eye x 95500 to 97900, the same places in every run). **Next:** replay both segments on an RTX 5080, where
