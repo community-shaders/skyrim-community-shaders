@@ -63,7 +63,8 @@ void DepthSyncAt(uint2 p)
 	DepthSyncAt(p);
 }
 
-[numthreads(16, 16, 1)] void DepthSyncTilesCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+	[numthreads(16, 16, 1)] void DepthSyncTilesCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
 	DepthSyncAt(ScreenTileOrigin(ScreenTiles[gid.x]) + gtid.xy);
 }
 
@@ -88,7 +89,8 @@ void SssSyncAt(uint2 p)
 	SssSyncAt(p);
 }
 
-[numthreads(16, 16, 1)] void SssSyncTilesCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+	[numthreads(16, 16, 1)] void SssSyncTilesCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
 	SssSyncAt(ScreenTileOrigin(ScreenTiles[gid.x]) + gtid.xy);
 }
 
@@ -107,7 +109,8 @@ void SssRestoreAt(uint2 p)
 	SssRestoreAt(p);
 }
 
-[numthreads(16, 16, 1)] void SssRestoreTilesCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+	[numthreads(16, 16, 1)] void SssRestoreTilesCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+{
 	SssRestoreAt(ScreenTileOrigin(ScreenTiles[gid.x]) + gtid.xy);
 }
 
