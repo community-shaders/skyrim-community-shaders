@@ -31,17 +31,24 @@ Where the time went, before:
    compiled code.
 2. **Unity builds for Drawcall Limit Fix and the render graph** (`SC_UNITY_BUILD`, on in `Dev-Fast`
    and presets that inherit it, off in the shipping, PR and Release presets). Sources under
-   `src/Features/DrawcallLimitFix/` and `src/RenderGraph/` compile in batches of 8
+   `src/Features/DrawcallLimitFix/` and `src/RenderGraph/` compile in batches of about 8
    (`SC_UNITY_BATCH_SIZE`), in sorted path order, cut per directory two levels under `src/`.
-   536 files become 67 objects. The rest of `src/` compiles one file per object.
+   A hash of a file's path decides whether it starts a batch, so a file that is added or removed
+   changes one or two batches. Batches cut by count would all shift. The rest of `src/` compiles one file per object.
 3. **Render-graph headers in the PCH** (`include/PCHRenderGraph.h`, all presets with the render
    graph). BasicRHI's `rhi.h`, OpenRenderGraph's most-included headers and ORGModuleServices'
    `GrowableBufferSet.h` are parsed once per build. `include/PCH.h` (upstream's) is unchanged.
+   An edit to one of these headers then rebuilds every object. In a build directory used to change
+   them, configure with `-DSC_PCH_RENDER_GRAPH=OFF`: an edit to ORG's `RenderGraph.h` rebuilds 101
+   objects instead of 562, with about 40% less compile time. The objects that remain are the heavy ones.
 4. **`Frame/SegmentId.h`.** `RenderGraphRuntime.h` needed only the segment count from
    `FrameDescription.h`. The segment list moved to its own header, so an edit to the description's
    fields rebuilds 29 files instead of 251.
 5. **The scene settings catalog ignores DCLF's files** as inputs. The generator skips that tree
    (`build_entries`), but every DCLF edit used to rerun it (7 s, before any object compiles).
+
+6. **The git state outside the PCH.** `Plugin.h` is in the PCH and only declares the build's commit and
+   branch. `cmake/BuildInfo.cpp.in` defines them, so the first build after a commit compiles one file.
 
 Clashes the unity batches exposed were fixed by renaming file-local names (for example two files'
 anonymous `kSlots`, `Table()`, `Resolved`) and by qualifying `Engine::` as `DCLF::Engine::` where a
@@ -69,7 +76,7 @@ addition then took them to 234 s and 104 s. The `SegmentId.h` split took the `Fr
 touch from 140 s to 48 s (before the PCH addition; 41 s with it).
 
 A one-file edit outside DCLF still pays the catalog generator (about 7 s before any compile) and the
-link. A one-file edit now recompiles its batch of 8, which takes about as long as one file did
+link. A one-file edit now recompiles its batch, which takes about as long as one file did
 (the batch shares one header parse).
 
 ## Tried and dropped
@@ -103,6 +110,8 @@ the headers itself); to get the speed, touch `include/PCH.h` once or delete
   `FrameDescription.h`, `RecipeTable.h` or other often-edited render-graph headers.** Include the
   narrow header (`Frame/SegmentId.h`) or forward-declare. Check the fan-out with `ninja -t deps`
   (halve its counts) before adding an include to a header included by hundreds of files.
+- **Nothing that changes from commit to commit belongs in a header of the PCH**, also not through a
+  generated header.
 - **Do not add project headers to the PCH.** `include/PCHRenderGraph.h` takes only stable submodule
   headers, and none that include Vulkan's headers (volk must come first, and it hides Vulkan's
   exported functions, which `Features/Upscaling` calls).
@@ -110,7 +119,7 @@ the headers itself); to get the speed, touch `include/PCH.h` once or delete
   that say what they are (`kInputSlots`, `ContributorTable()`) over generic ones (`kSlots`,
   `Table()`, `State()`, `Resolved`) in anonymous namespaces, and qualify namespaces that a sibling
   file could shadow (`DCLF::Engine::`, not `Engine::`, under `DCLF::Features::Shadows`). Adding a
-  file reshuffles its subtree's batches, so a clash can appear in files you did not touch: rename
+  file can split or extend a batch, so a clash can appear in a neighbour you did not touch: rename
   the newer name.
 - **A unity build hides a missing include** (an earlier file in the batch included it). The PR
   preset and CI build without unity and catch it; before pushing, a non-unity build of the files you

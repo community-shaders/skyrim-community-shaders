@@ -11,6 +11,7 @@
 #include "State.h"
 
 #include <DirectXPackedVector.h>
+#include <rhi_helpers.h>
 
 #include <cstring>
 

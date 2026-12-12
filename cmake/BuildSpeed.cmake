@@ -7,7 +7,12 @@ set_property(TARGET ${PROJECT_NAME} PROPERTY CXX_SCAN_FOR_MODULES OFF)
 
 # The render graph's heavy submodule headers join the precompiled header (include/PCHRenderGraph.h).
 # Kept out of include/PCH.h, which is upstream's.
-target_precompile_headers(${PROJECT_NAME} PRIVATE include/PCHRenderGraph.h)
+# With them in it, an edit to any of them rebuilds every object. Turn it off in a build directory used to change the
+# submodules' headers: only the files that include them rebuild, and everything else there compiles somewhat slower.
+option(SC_PCH_RENDER_GRAPH "Precompile the render graph's submodule headers" ON)
+if(SC_PCH_RENDER_GRAPH)
+    target_precompile_headers(${PROJECT_NAME} PRIVATE include/PCHRenderGraph.h)
+endif()
 
 # Unity builds: several sources compile as one translation unit, so their shared headers are
 # parsed once per batch instead of once per file. Most of a file's compile time is header parsing
