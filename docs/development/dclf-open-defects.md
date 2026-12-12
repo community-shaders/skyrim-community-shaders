@@ -353,6 +353,16 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     7,400 synthetic draws in the sampled frame, on guest and native Vulkan, on both lab cards. It fails `dclf-parity` in
     some runs, since `no_log` matches the line. **Next:** name the draws that differ and compare their bounds with the
     cascade planes both sides used.
+-   **Native D3D12 reports writes in flight on two queues, and `core-validation` still passes.** One run logs 1,000 to 8,000
+    of message id 1047: "still referenced by write GPU operations in-flight on another Command Queue", for
+    `CS described buffer`, `BasicRHI packed buffers` and `BasicRHI crash markers`, between the graphics and compute queues.
+    Several resources share each of the first two, so writes to separate ranges would also be reported. **Next:** find the
+    ranges both queues write. Then either fix the overlap or filter the message for those buffers alone, and make the config
+    fail on the rest.
+-   **Some writers of shown dismember partitions have no hook** (read in the engine's code, not seen in a run). AE id 37641,
+    `0x1403835a0`, `0x140384ed0` and `0x1403d2600` store the visibility inline when a limb is cut off or restored, so the
+    scene mirror can keep the old one. **Next:** cut off a limb under `CS_DCLF_PARITY`, and hook what the check reports.
+-   **`tools/cs-test/stall.py` fails on current runs.** It reads newer float columns of `stall-renders.csv` as integers.
 -   **`<- UNPINNED FADE NODE` fires for requests still in flight at the report.** It should fire only for a request left
     unanswered across reports.
 -   **Material rows: a latent packing conflict and no byte readback.** `MainRows::materials[m]` is one row per material
