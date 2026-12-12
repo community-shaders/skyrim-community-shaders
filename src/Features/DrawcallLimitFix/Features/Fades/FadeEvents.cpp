@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"  // kFadeStatics, kFadeState
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
@@ -42,10 +43,12 @@ namespace DCLF::Features::Fades
 		void OnFadeSnap(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
 			if (auto* node = SceneWriter::Arg<RE::NiAVObject*>(a_event, 0)) {
-				// Push the mirror update before the key, so the pass that takes the key has already applied it.
-				if (netimmerse_cast<RE::BSFadeNode*>(node))
-					Extensions::PushNodeUpdate(node, Scene::kFadeStatics | Scene::kFadeState);
-				fadeSnapEvents.Push(node);
+				ChangeOrder::Push(
+					[&] {
+						if (netimmerse_cast<RE::BSFadeNode*>(node))
+							Extensions::PushNodeUpdate(node, Scene::kFadeStatics | Scene::kFadeState);
+					},
+					[&] { fadeSnapEvents.Push(node); });
 			}
 		}
 
@@ -62,10 +65,12 @@ namespace DCLF::Features::Fades
 		void PushFadeAmount(const void* a_key)
 		{
 			auto* root = static_cast<RE::NiAVObject*>(const_cast<void*>(a_key));
-			// Push the mirror value before the key. Otherwise the row can be left at an older alpha for good.
-			if (root->AsFadeNode())
-				Extensions::PushNodeUpdate(root, Api::kNodeFieldFadeAmount);
-			fadeAmountEvents.Push(a_key);
+			ChangeOrder::Push(
+				[&] {
+					if (root->AsFadeNode())
+						Extensions::PushNodeUpdate(root, Api::kNodeFieldFadeAmount);
+				},
+				[&] { fadeAmountEvents.Push(a_key); });
 		}
 	}
 

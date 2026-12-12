@@ -84,7 +84,8 @@ difference (`Core/Engine/Capture/LoadedCheck.h`).
 
 `--set dclf.attach_times=true` writes what attaches cost: `attach-times.csv` (a row per attach in the world), `hook-times.csv`
 (every SWF handler), `hook-steps.csv` (the main thread's by scene step) and `loaded-captures.csv` (what waits for an attach, each
-second) in the run folder. The exit report's `[DCLF] loaded capture:` lines have the loaders' time and the totals.
+second) in the run folder. An attach's row has the hook's time, the parts of it in the capture and in the scene index, and the
+handlers up to the end of the world update that follows. The exit report's `[DCLF] loaded capture:` lines have the loaders' time and the totals.
 Don't combine it with the check, whose own work is in those times.
 
 ## Observe mode

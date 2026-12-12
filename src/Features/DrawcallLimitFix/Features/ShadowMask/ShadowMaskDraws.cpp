@@ -13,9 +13,6 @@
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
-#include "ShaderCache.h"
-#include "Utils/Hash.h"
-#include "Utils/Logging.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDescription.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -26,6 +23,10 @@
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/SharedConstants.h"
+#include "RenderGraph/UndeclaredAccess.h"
+#include "ShaderCache.h"
+#include "Utils/Hash.h"
+#include "Utils/Logging.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
@@ -353,6 +354,8 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 			a_why = std::format("the main depth: {}", Family::ReasonOf(result));
 			return false;
 		}
+		// stencilDeclared says that the family declared this view. The check only knows the extension that looks it up.
+		RenderGraph::UndeclaredAccess::DeclaredIndexScope declaredIndex;
 		if (!PublishedResources::StencilResourceIndex(MainDepthId(), a_index)) {
 			a_why = "the main depth has no stencil view";
 			return false;

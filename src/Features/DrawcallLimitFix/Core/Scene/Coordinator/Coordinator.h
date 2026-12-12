@@ -19,11 +19,13 @@
 #include <vector>
 
 #include "Features/DrawcallLimitFix/Api/Reports.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/MaterialBindings.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/SharedBindings.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialSources.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Core/Shading/GeometryPort.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
 #include "Features/DrawcallLimitFix/Api/EntryRanges.h"
@@ -931,8 +933,10 @@ namespace DCLF
 		void MergeJoin(const OrderEntry& a_entry, JoinResult& a_result, JoinFrame& a_frame);
 		std::uint32_t BindJoinPipeline(const JoinResult& a_result, const LightingDescriptors& a_descriptors, bool a_layer, PartTimer& a_timer);
 		std::uint32_t MakeJoinPipeline(const JoinResult& a_result, const LightingDescriptors& a_descriptors, bool a_layer);
-		bool BindJoinMaterial(std::uint32_t a_objectId, const JoinResult& a_result, const LightingDescriptors& a_descriptors, Tracked::Derived& a_derived,
-			PartTimer& a_timer, std::uint32_t& a_materialSlot);
+		bool BindJoinMaterial(const RE::BSGeometry* a_geometry, std::uint32_t a_objectId, const JoinResult& a_result, const LightingDescriptors& a_descriptors,
+			Tracked::Derived& a_derived, PartTimer& a_timer, std::uint32_t& a_materialSlot);
+		/** @brief For a logged miss: the geometry whose join found no capture of its material, and the property record that names it. */
+		std::string DescribeUncaptured(const RE::BSGeometry* a_geometry, const JoinResult& a_result) const;
 		void RecordJoinDerivation(const OrderEntry& a_entry, const JoinResult& a_result, const JoinFrame& a_frame,
 			const LightingDescriptors& a_descriptors, const JoinBinding& a_binding, Tracked::Derived& a_derived);
 		void PatchJoin(const OrderEntry& a_entry, const JoinResult& a_result, JoinFrame& a_frame, ObjectRecord& a_object, std::uint32_t a_objectId,

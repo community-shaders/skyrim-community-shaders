@@ -1,9 +1,10 @@
 // Hooks the engine's LOD segment writers. After each write the shape is queued for the coordinator and its mirror update is pushed.
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "RenderGraph/Async/EventQueue.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegmentEvents.h"
+#include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF::Features::Lod
@@ -17,8 +18,7 @@ namespace DCLF::Features::Lod
 		void OnSegmentWrite(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
 			auto* shape = SceneWriter::Arg<RE::BSGeometry*>(a_event, 0);
-			segmentEvents.Push(shape);
-			Extensions::PushRangesUpdate(shape);
+			ChangeOrder::Push([&] { Extensions::PushRangesUpdate(shape); }, [&] { segmentEvents.Push(shape); });
 		}
 
 		bool SubscribeSegmentWriters()

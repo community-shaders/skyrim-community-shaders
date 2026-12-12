@@ -589,7 +589,7 @@ Each anchor's ordering rule is in [org-extension-api-notes.md](./org-extension-a
     stops, the client fails (below, "Failure isolation").
 5.  CS's shared constant buffers (FrameBuffer, SharedData, FeatureData, Permutation): set `.sharedConstants = true`. The anchor's
     epoch then writes their values into a `LatchBlock` at the hook (the bytes D3D11 sees there: CS's cached `PerFrame` mapping and
-    State's last uploads) and copies them into four CBV buffers (`cs.shared.*`) before the anchor's passes. Such a client may
+    State's last uploads) and copies them into four CBV buffers (`cs.shared.*`, a set per step) in the stage's first pass. Such a client may
     register before CS's first upload has sized the buffers: it is held, and joins the graphs at the first run after they can
     be made (or fails, as a failed build's clients do, if they never can). A pass declares them
     with `SharedConstants::Declare` and pushes `SharedConstants::Index` as the shader's `SHARED` entry. `CS_ORG_SHARED_CONSTANTS_CHECK=1`

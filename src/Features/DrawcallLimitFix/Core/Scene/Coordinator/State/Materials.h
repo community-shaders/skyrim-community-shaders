@@ -16,6 +16,8 @@ namespace DCLF::Scene
 		ankerl::unordered_dense::map<const RE::BSShaderMaterial*, HeldMaterial> materialSnapshots;
 		// Held captures of materials no mirror property names, let go once every event numbered before them is applied.
 		ankerl::unordered_dense::set<const RE::BSShaderMaterial*> materialsUnnamed;
+		std::uint64_t materialCaptureFloor = 0;                                // every capture numbered below it was taken
+		ChangeOrder::LateValues<MaterialWrites::TextureLoaded> textureLoaded;  // kept while a capture taken before the load may still come
 		struct MaterialSnapshotStats
 		{
 			std::uint64_t captured = 0, replaced = 0, stale = 0, aged = 0, made = 0, uncovered = 0, missing = 0;

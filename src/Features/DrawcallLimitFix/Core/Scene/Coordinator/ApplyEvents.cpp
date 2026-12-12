@@ -25,11 +25,11 @@ namespace DCLF::Scene
 		using ChannelKeys = std::array<std::vector<const void*>, Extensions::kEngineChannelSlots>;
 
 		// A SceneStack channel has no queue, since its events are on the scene's stack.
-		void DrainChannels(Api::ChannelApply a_apply, ChannelKeys& a_keys)
+		void DrainChannels(ChannelKeys& a_keys)
 		{
 			const auto engineChannels = Extensions::RegisteredEngineChannels();
 			for (std::size_t k = 0; k < engineChannels.size(); ++k)
-				if (engineChannels[k].apply == a_apply && engineChannels[k].kind != Api::ChannelKind::SceneStack) {
+				if (engineChannels[k].kind != Api::ChannelKind::SceneStack) {
 					Api::KeySink sink(&a_keys[k]);
 					engineChannels[k].drain(sink);
 				}
@@ -67,15 +67,16 @@ namespace DCLF::Scene
 		BatchUnwindGuard unwindGuard(*this, batch);
 		batch->floor = SceneCapture::SequenceFloor();
 		batch->heldDetachRounds = SceneTracker::HeldDetachRounds();
-		// Their writers push the mirror update first, so it is always in this batch or an earlier one.
-		DrainChannels(Api::ChannelApply::BeforeStructural, batch->channelKeys);
-		// Only pointer moves here, in push order.
-		auto* drained = tracker.Drain();
+		// Only pointer moves here, each queue in push order.
+		auto* drained = ChangeOrder::Drain(
+			[&] {
+				DrainChannels(batch->channelKeys);
+				DrainPropertyEvents(batch->properties);
+				DrainNodeEvents(batch->nodes);
+				switchEvents.Drain([&](SwitchEvent&& a_event) { batch->switches.push_back(std::move(a_event)); });
+			},
+			[&] { return tracker.Drain(); });
 		batch->Append(drained);
-		DrainPropertyEvents(batch->properties);
-		DrainNodeEvents(batch->nodes);
-		switchEvents.Drain([&](SwitchEvent&& a_event) { batch->switches.push_back(std::move(a_event)); });
-		DrainChannels(Api::ChannelApply::AfterSwitches, batch->channelKeys);
 		// A detach forces the next category capture, since it can take a category node before the signature sees its cell go.
 		std::uint32_t events = 0;
 		for (const auto* event = drained; event; event = event->next) {
@@ -265,6 +266,7 @@ namespace DCLF::Scene
 			unpublishedNs = batch->oldestNs;
 			unpublishedFrame = batch->oldestFrame;
 		}
+		materialCaptureFloor = batch->floor;
 		LetGoUnnamedMaterials(batch->floor);
 		{
 			const auto letGo = mirror.TakeRecordsLetGo();

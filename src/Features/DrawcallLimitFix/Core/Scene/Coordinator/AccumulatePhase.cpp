@@ -424,7 +424,7 @@ namespace DCLF::Scene
 			binding.key = a_result.key;
 			binding.pipelineSlot = BindJoinPipeline(a_result, descriptors, layer, timer);
 			const std::size_t retries = bindRetry.size();
-			if (!BindJoinMaterial(objectId, a_result, descriptors, derived, timer, binding.materialSlot)) {
+			if (!BindJoinMaterial(a_entry.geometry, objectId, a_result, descriptors, derived, timer, binding.materialSlot)) {
 				// Keeps drawing its current binding until the retry binds it.
 				if (bindRetry.size() > retries && rebindingMembers.erase(objectId))
 					residentJoining.erase(a_entry.geometry);
@@ -528,8 +528,20 @@ namespace DCLF::Scene
 		return slot;
 	}
 
-	bool Coordinator::BindJoinMaterial(std::uint32_t a_objectId, const JoinResult& a_result, const LightingDescriptors& a_descriptors, Tracked::Derived& a_derived,
-		PartTimer& a_timer, std::uint32_t& a_materialSlot)
+	std::string Coordinator::DescribeUncaptured(const RE::BSGeometry* a_geometry, const JoinResult& a_result) const
+	{
+		std::string out = Engine::LiveReads::Describe(a_geometry, "geometry");
+		const auto* record = mirror.Property(a_result.property);
+		if (!record || record->material != a_result.material)
+			return out + fmt::format("; its property {:p} {}", static_cast<const void*>(a_result.property), record ? "names another material now" : "has no record");
+		const auto* rtti = static_cast<const RE::NiRTTI*>(record->rtti);
+		return out + fmt::format("; named by the {} {:p}: capture {} of frame {} on thread {}, applied in frame {}; {} properties name it", rtti && rtti->name ? rtti->name : "?",
+						 static_cast<const void*>(a_result.property), record->sequence, record->capturedFrame, record->thread, record->writtenFrame,
+						 mirror.PropertiesOfMaterial(a_result.material).size());
+	}
+
+	bool Coordinator::BindJoinMaterial(const RE::BSGeometry* a_geometry, std::uint32_t a_objectId, const JoinResult& a_result, const LightingDescriptors& a_descriptors,
+		Tracked::Derived& a_derived, PartTimer& a_timer, std::uint32_t& a_materialSlot)
 	{
 		const std::uint32_t objectId = a_objectId;
 		const auto& descriptors = a_descriptors;
@@ -545,7 +557,7 @@ namespace DCLF::Scene
 			if (held == materialSnapshots.end() || !held->second.held) {
 				if (materialMissNoted.insert(material).second) {
 					++ms.missing;
-					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Material, material);
+					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Material, material, [&] { return DescribeUncaptured(a_geometry, a_result); });
 				}
 				bindRetry.push_back(objectId);
 				++residentStats.materialWaits;
