@@ -528,6 +528,8 @@ namespace DCLF::Scene
 		{
 			if (!a_property)
 				return;
+			// The record may be the first to name the material, whose capture is let go unless the hold spans both pushes.
+			const SceneCapture::SequenceHold hold;
 			if ((a_fields & SWF_FIELD_MATERIAL) && a_property->material) {
 				MaterialWrites::NoteWritten(a_property->material);
 				MaterialWrites::NoteShading(a_property);
