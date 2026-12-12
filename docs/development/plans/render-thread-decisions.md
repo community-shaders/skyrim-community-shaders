@@ -4456,3 +4456,21 @@ pushes until the user is back.
      (`cpu-stalls.md` 5.1). The GPU-AV rerun reached about 9000 world frames, then hit an NVIDIA driver access violation
      in `vkCreateGraphicsPipelines` under the layer (open defect). Not confirmed: the relink's index equivalence by an
      index dump.
+
+541. **Crash follow-ups: the kept-cell list is lock-free, a queued biped's whole 3D is pinned, and the validation layer gets
+     SPIR-V** (lead crashsweep; all runs on an RX 7800 XT).
+     - `CellFreeDeferFix` (537) keeps its blocks on an atomic stack: drops push whole entries and a drain takes the whole
+       stack, so there is no ABA. 0 stale cells in four widened probe flights, 3 absorbed hits, 0 pending after the exit drain.
+       The grid hang's original configuration passed three times without the probe: 79 of 180 drops were held back and all
+       were freed. The hang was seen once, on an RTX 5080.
+     - `BipedRootLifetimeFix` (507) caused the GarbageCollector crash of `1211-134623-...-lockstep-4`. It pinned the skeleton
+       root, which kept a bow attached, but not the fade node above it, which the bow's shader names by raw pointer. It now pins
+       both. In one flight with half the bipeds on each pin, 18 of 240 armed bipeds on the old pin had lost their 3D root, and
+       0 of 225 on the new one. The crash itself was not reproduced, and section 2's bone holder is still unidentified
+       (`oneoff-crashes.md`).
+     - BasicRHI 3b077fc skips the module identifier and pipeline binary stores when the validation layer is on. Earlier
+       GPU-AV and core validation results on NVIDIA did not cover pipelines made from either store.
+     - `reloc-sync` with window moves passes GPU-AV on AMD, in a thin run of about 900 frames. GPU-AV is unreliable there:
+       two of four runs ended in a driver crash and a hang.
+     - Deferred until an NVIDIA card is in: the driver crash in `vkCreateGraphicsPipelines` (lab config `gpuav-start`).
+     - New open defect: core validation errors outside pipeline creation (clears, barriers, timestamps, image layouts).

@@ -167,7 +167,7 @@ Confirmed in game; details in the decision named.
     Fix keeps the root until the biped is destroyed; decision 507 (`plans/oneoff-crashes.md`). Who held the bone is not known.
 -   D3D12 crash in the Garbage job's biped teardown (run `1211-134623-...-fix-race150-lockstep-4`), caused by that fix: it kept
     the skeleton root alive but not the fade node above it, which a skinned weapon's shader property names by raw pointer, so
-    taking the bow off the biped read freed memory. The fix now keeps the actor's 3D root; decision TBD
+    taking the bow off the biped read freed memory. The fix now keeps the actor's 3D root; decision 541
     (`plans/oneoff-crashes.md`, section 3).
 -   Native drew no rain or snow: a frame ticket part now carries the precipitation geometry to the family's client, and the
     rain's raindrop texture is imported directly. Decision 508 (`plans/native-precip.md`).
