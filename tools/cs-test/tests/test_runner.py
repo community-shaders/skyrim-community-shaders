@@ -430,3 +430,14 @@ def test_refused_creation_fails_any_run(tmp_path):
     final = runner.check_expectations({"expect": {}}, tmp_path, {"milestones": {}}, Final("passed", "", "game"))
     assert final.outcome == "failed"
     assert "content lifetime" in final.reason
+
+
+def test_forbidden_lines_in_dxvks_log_fail_the_run(tmp_path):
+    """Guest: DXVK owns the Vulkan instance, so the validation layer's messages are in its log, not in CS's."""
+    from cstest.outcome import Final
+    from cstest.paths import LOG_FILE
+    (tmp_path / LOG_FILE).write_text("[I] clean\n")
+    (tmp_path / "SkyrimSE_dxgi.log").write_text("err:   VUID-vkCmdDraw-None-09600 (0x46582f7b)\n")
+    contract = {"expect": {"no_log": ["err:   VUID-"]}}
+    final = runner.check_expectations(contract, tmp_path, {"milestones": {}}, Final("passed", "", "game"))
+    assert final.outcome == "failed" and "VUID-" in final.reason

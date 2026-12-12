@@ -13,7 +13,7 @@ from pathlib import Path
 from . import collect, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
-from .paths import CONFIG_DIR, DATA_DIR, LOG_FILE, STATUS_FILE
+from .paths import CONFIG_DIR, DATA_DIR, DXVK_LOG_FILES, LOG_FILE, STATUS_FILE
 from .schema import ConfigError, load_schema
 from .stage import load_manifest
 
@@ -277,7 +277,8 @@ def check_expectations(contract, run_dir, status, final, refs=None, bursts=None,
     missing = [s for s in expect.get("shots", []) if s not in shots]
     if missing:
         return Final("failed", f"shots missing: {', '.join(missing)} (harness)", "harness")
-    found = collect.log_contains(Path(run_dir) / LOG_FILE, list(dict.fromkeys([*ALWAYS_NO_LOG, *expect.get("no_log", [])])))
+    forbidden = list(dict.fromkeys([*ALWAYS_NO_LOG, *expect.get("no_log", [])]))
+    found = set().union(*(collect.log_contains(Path(run_dir) / name, forbidden) for name in (LOG_FILE, *DXVK_LOG_FILES)))
     if found:
         return Final("failed", f"logged: {', '.join(sorted(found))} (harness)", "harness")
     reach = expect.get("reach")

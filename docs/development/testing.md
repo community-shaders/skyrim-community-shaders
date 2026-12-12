@@ -70,7 +70,7 @@ do = "exit"
 [expect]
 reach = "world-ready"
 shots = ["start"]
-no_log = ["device fault"]     # substrings that fail the run if they are logged
+no_log = ["device fault"]     # substrings that fail the run if they are logged, in CommunityShaders.log or DXVK's logs
 live_frames = 30              # two shots this many frames apart at the exit must differ (0: off, base's default)
 ```
 

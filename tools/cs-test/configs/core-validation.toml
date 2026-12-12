@@ -1,8 +1,10 @@
 # Vulkan's core validation over the places that record differently: the start location, the CS menu, the inventory, the map, the
-# upscalers (an inventory in FSR), a window resize, cell loads (Whiterun, Dragonsreach, Riverwood) and a short random flight. Any
-# validation error fails the run: its message names the object, and the layer's id is in the spec link on the line below it.
+# upscalers (an inventory in FSR), a window resize, FSR frame generation, cell loads (Whiterun, Dragonsreach, Riverwood) and a short
+# random flight. Any validation error fails the run: its message names the object, and the layer's id is in the spec link on the line
+# below it. In guest mode DXVK owns the instance, so the messages are in SkyrimSE_dxgi.log, the id first.
 # Messages that are not ours are listed in docs/development/dclf-validation.md. Pipeline precompile is off, since the layer makes it
-# take minutes. Synchronization and GPU-assisted validation are off. Compose it: native-vulkan+core-validation.
+# take minutes. Synchronization and GPU-assisted validation are off. Compose it: native-vulkan+core-validation
+# or guest+core-validation.
 extends = ["base"]
 
 [run]
@@ -24,6 +26,9 @@ VK_KHRONOS_VALIDATION_DUPLICATE_MESSAGE_LIMIT = "400"
 
 [org]
 validation = true
+
+[dxvk]
+debug = "validation"
 
 [cs]
 hang_watchdog = 150
@@ -215,6 +220,24 @@ arg = "fsr"
 [[steps]]
 at = "previous"
 frames = 60
+do = "fg"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "fg"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fg"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 60
 do = "console"
 arg = "coc Whiterun"
 
@@ -281,5 +304,5 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
-shots = ["start", "inventory", "map", "inventory-fsr", "small", "large", "xess", "taa", "whiterun", "dragonsreach", "riverwood", "flown"]
-no_log = ["[E] Vulkan validation:"]
+shots = ["start", "inventory", "map", "inventory-fsr", "small", "large", "xess", "taa", "fg", "whiterun", "dragonsreach", "riverwood", "flown"]
+no_log = ["[E] Vulkan validation:", "err:   VUID-", "err:   UNASSIGNED-"]
