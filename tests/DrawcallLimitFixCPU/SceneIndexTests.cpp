@@ -988,6 +988,63 @@ namespace
 		at.Check();
 	}
 
+	/** @brief An attach numbered before a detach marks its objects back after that detach's leave: they stay left, and only a newer attach brings them back. */
+	void AnOlderAttachBringsNothingBack()
+	{
+		Races at;
+		std::optional<Numbers::Hold> hold(at.numbers);
+		const auto older = at.numbers.Next();
+		at.Leave(*at.child);
+		at.Run();
+		const void* objects[]{ at.child.get(), at.part.get(), at.geometry[0].get() };
+		at.handlers.index.NoteBack(objects, older);
+		for (const void* object : objects)
+			Require(at.handlers.index.Left(object), "an attach older than the detach cleared what left");
+		at.handlers.index.NoteBack(objects, at.numbers.Next());
+		for (const void* object : objects)
+			Require(!at.handlers.index.Left(object), "an attach newer than the detach did not bring an object back");
+		hold.reset();
+		at.Check();
+	}
+
+	/**
+	* @brief At a_step of a slow attach, the node above it leaves, comes back under another reference without what the attach brings, and
+	* leaves again. The first leave, done again, then finds the slow attach's geometry. The nodes above that keep the newer leave's
+	* reference. Returns whether the attach had so many steps. a_late counts the runs where the first leave found the geometry.
+	*/
+	bool AnOlderLeaveNotesNothingOver(int a_step, int& a_late)
+	{
+		Races at;
+		int other = 0, step = 0;
+		bool left = false;
+		const auto late = at.Geometry();
+		Races::Put(late, at.part);
+		at.handlers.between = [&] {
+			if (step++ != a_step)
+				return;
+			at.handlers.between = nullptr;
+			at.Leave(*at.child);
+			at.Run();
+			Scene::Unlink(*late);
+			at.child->owner = &other;
+			++at.handlers.now;
+			Races::Put(at.child, at.root);
+			at.Enter(*at.child);
+			at.Leave(*at.child);
+			at.Run();
+			left = true;
+		};
+		at.Enter(*late);
+		at.handlers.between = nullptr;
+		if (!left)
+			return false;
+		at.Run();
+		a_late += at.handlers.work.late == 1;
+		Index::LeftObject entry;
+		Require(at.handlers.index.Left(at.part.get(), &entry) && entry.owner == &other, "an older leave noted an object over a newer one");
+		return true;
+	}
+
 	/** @brief At a_step of an attach, the child leaves and is attached elsewhere. The older attach ends last, with the older place. */
 	bool AttachEndsAfterANewerOne(int a_step)
 	{
@@ -1189,6 +1246,10 @@ int main()
 		for (const bool kept : { false, true })
 			for (int step = 0; DetachDuringAnAttach(step, during, kept); ++step) {}
 	NoGapWhileAttaching();
+	AnOlderAttachBringsNothingBack();
+	int late = 0;
+	for (int step = 0; AnOlderLeaveNotesNothingOver(step, late); ++step) {}
+	Require(late > 0, "no older leave found a geometry late");
 	for (int step = 0; AttachEndsAfterANewerOne(step); ++step) {}
 	SlowAttachHoldsNothingBack();
 	AttachUnderALeftNode();

@@ -116,6 +116,7 @@ namespace DCLF::ScenePublish
 			const void* owner = nullptr;
 			FormType ownerType{};
 			FormID ownerID{};
+			std::uint64_t ticket = 0;  // the detach's number
 		};
 
 		/** @brief The objects an in-world detach takes out, from a walk of the live graph (the check's and the tests'). */
@@ -224,14 +225,17 @@ namespace DCLF::ScenePublish
 		std::deque<PendingLeave> settlingLeaves;                    // done once, while an older attach was at work: done again after it
 		std::atomic<std::uint32_t> leaves{ 0 };                     // both, and the ones under way
 
-		void NoteLeft(const std::vector<std::pair<const void*, LeftObject>>& a_objects, std::uint64_t a_now)
+		/** @brief a_objects left by the detach numbered a_ticket, at a_now. */
+		void NoteLeft(const std::vector<std::pair<const void*, LeftObject>>& a_objects, std::uint64_t a_now, std::uint64_t a_ticket)
 		{
 			const std::scoped_lock lock(leftLock);
 			for (auto [object, entry] : a_objects) {
 				entry.time = a_now;
+				entry.ticket = a_ticket;
 				auto [it, added] = left.try_emplace(object, entry);
 				if (!added) {
-					if (it->second.time == a_now)
+					// Noted by this leave already, or by a newer one: a leave done again comes after newer ones.
+					if (it->second.ticket >= a_ticket)
 						continue;
 					it->second = entry;
 				}
@@ -251,7 +255,9 @@ namespace DCLF::ScenePublish
 		{
 			const std::scoped_lock lock(leftLock);
 			for (const void* object : a_objects) {
-				left.erase(object);
+				// A leave can be done before an attach older than its detach gets here.
+				if (const auto it = left.find(object); it != left.end() && it->second.ticket < a_ticket)
+					left.erase(it);
 				if (!marks.empty())
 					if (const auto it = marks.find(object); it != marks.end())
 						it->second.back = (std::max)(it->second.back, a_ticket);
@@ -618,7 +624,7 @@ namespace DCLF::ScenePublish
 		template <class Release>
 		void Leave(const Leaving& a_leaving, std::uint64_t a_ticket, std::uint64_t a_now, Release&& a_release)
 		{
-			NoteLeft(a_leaving.left, a_now);
+			NoteLeft(a_leaving.left, a_now, a_ticket);
 			LeaveWork work;
 			Released released;
 			{
@@ -679,7 +685,7 @@ namespace DCLF::ScenePublish
 						std::erase_if(a_run.slice, [&](const void* a_geometry) { return !TakeStructure(a_geometry, leave.ticket, &a_run, released, a_work); });
 						// Before the lock goes: a reader finds an object's structure or that it left, never neither.
 						if (!a_run.left.empty())
-							NoteLeft(a_run.left, leave.time);
+							NoteLeft(a_run.left, leave.time, leave.ticket);
 					}
 				}
 				for (const void* geometry : a_run.slice)
@@ -1188,7 +1194,7 @@ namespace DCLF::ScenePublish
 					CutBound(node, bound, a_root);
 			}
 			if (!gone.empty())
-				NoteLeft(gone, a_now);
+				NoteLeft(gone, a_now, a_ticket);
 		}
 
 		/**
