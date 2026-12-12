@@ -5,6 +5,7 @@
 #include "FeatureVersions.h"
 #include "I18n/I18n.h"
 #include "Utils/RestartSettings.h"
+#include "ViewModeDefinition.h"
 
 #include <filesystem>
 #include <span>
@@ -191,6 +192,13 @@ public:
 
 	/** @brief Draws the Debug section body; only called when HasDebugSection() is true. Use Util::DebugSection. */
 	virtual void DrawDebugSection() {}
+
+	/**
+	 * @brief The feature's debug views for the View Modes feature; none by default.
+	 * Called while the View Modes page or a view of this feature is shown, so build the list
+	 * cheaply. Guide: docs/development/view-modes.md.
+	 */
+	virtual std::vector<ViewMode::Definition> GetViewModes() { return {}; }
 
 	/** @brief Draws the UI shown when this feature failed to load. */
 	virtual void DrawUnloadedUI();

@@ -46,6 +46,7 @@ struct ExponentialHeightFog;
 struct HDRDisplay;
 struct PostProcessing;
 struct ScreenshotFeature;
+struct ViewModes;
 struct Skin;
 struct SceneManager;
 struct ProceduralAurora;
@@ -146,6 +147,7 @@ namespace globals
 		extern RenderDoc renderDoc;
 		extern RemoteControl remoteControl;
 		extern ScreenshotFeature screenshotFeature;
+		extern ViewModes viewModes;
 		extern CSEditor csEditor;
 		extern ExponentialHeightFog exponentialHeightFog;
 		extern TruePBR truePBR;
