@@ -690,7 +690,7 @@ void DCLFGrassPixelStatics(uint a_bucket)
 #		else
 	DCLFGrassSampler = textures.z;
 #		endif
-	// [UNVERIFIED] the engine's grass alpha reference (b11): the bucket's, 0.5 until stage 0 logs it.
+	// The bucket's alpha reference, in place of the engine's (b11).
 	AlphaTestRefRS = asfloat(textures.w);
 	DCLFGrassShadowMask = DCLFGrassDrawUint(kDCLFGrassShadowMaskIndex);
 #		if defined(GRASS_LIGHTING) && defined(TRUE_PBR)

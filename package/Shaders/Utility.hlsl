@@ -102,7 +102,7 @@ UTILITY_ORG_RESOURCES(ORG_RESOURCE)
 	!defined(GRAYSCALE_MASK) && !defined(OPAQUE_EFFECT) && !defined(RENDER_SHADOWMASK_ANY) && !defined(DEBUG_SHADOWSPLIT) && !defined(DEBUG_COLOR)
 #	define DCLF_SHADOW_ALPHA
 #endif
-// Drawcall Limit Fix's refraction draw (T7d; DrawPipelines::RequestRefraction, kRefractionTechnique): the pulled RENDER_NORMAL build,
+// Drawcall Limit Fix's refraction draw (DrawPipelines::RequestRefraction, kRefractionTechnique): the pulled RENDER_NORMAL build,
 // whose stages below replace the shadow views' pulled ones. One pipeline draws every refraction object: the technique's other variants
 // (VC, SKINNED, RENDER_NORMAL_FALLOFF, RENDER_NORMAL_CLAMP, model-space normals, two-sidedness) are each draw's, from its object record
 // (LightingConstants.h, kRecordRefraction*), and its inputs come from its own rows (the material row's diffuse, the refraction normal
@@ -596,7 +596,7 @@ VS_OUTPUT main(uint index : SV_VertexID, uint a_instance : SV_InstanceID DCLF_ST
 	return vsout;
 }
 #	elif defined(DCLF_REFRACTION)
-// T7d's refraction draw (the forward site's refraction view): a plain indexed draw over the refraction range, each draw a pooled sequence its
+// DCLF's refraction draw (the forward site's refraction view): a plain indexed draw over the refraction range, each draw a pooled sequence its
 // instance names (BuildDrawsCS: StoreShadowSequence's), whose rows are a main draw's: the pipeline row's vertex layout, the material
 // row's TexcoordOffset (Lighting's PerMaterial c2, the same texCoordOffset and texCoordScale BSUtilityShader::SetupMaterial writes) and
 // its diffuse (t0), which is the refraction normal map BSUtilityShader binds as TexNormalSampler for RENDER_NORMAL. The draw's push
@@ -1031,7 +1031,7 @@ float SampleDualParaboloidShadowPCF(Texture2DArray<float4> tex, SamplerCompariso
 // (The engine's build writes a constant colour to no target.) A TEXTURE technique's test below cannot discard here: its alpha
 // is 1 and the reference at most 1. Left in, it put every textured opaque caster on late depth testing.
 #	if defined(DCLF_REFRACTION)
-// T7d's refraction draw: the engine's RENDER_NORMAL output (below), its variants the draw's (the vertex stage's notes). A one-sided
+// DCLF's refraction draw: the engine's RENDER_NORMAL output (below), its variants the draw's (the vertex stage's notes). A one-sided
 // object's back faces are discarded here, as the engine's rasterizer state culls them (the pipeline draws both: DrawPipelines.cpp,
 // BuildRefraction).
 PS_OUTPUT main(PS_INPUT input, bool a_frontFace : SV_IsFrontFace)

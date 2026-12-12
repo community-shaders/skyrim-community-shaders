@@ -132,7 +132,7 @@ namespace PBR
 			fuzz.weight = saturate(material.FuzzWeight);
 			fuzz.weightedAlbedo = saturate(fuzz.weight * FuzzDirectionalAlbedo(NdotV, fuzz.roughness));
 			fuzz.color = saturate(material.FuzzColor);
-			// Without a fuzz roughness (legacy materials) the fuzz mask replaces substrate specular, as the old sheen did.
+			// Without a fuzz roughness (legacy materials) the fuzz mask replaces the substrate specular.
 			fuzz.specularThroughput = material.FuzzRoughness < 0.0f ? 1.0f - fuzz.weight : 1.0f - fuzz.weightedAlbedo;
 		}
 

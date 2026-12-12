@@ -3,14 +3,11 @@
 
 #include "Common/DeviceRef.hlsli"
 
-// Drawcall Limit Fix draws its permutations indirectly, and the handful of values that differ between the
-// objects sharing one pipeline come from a GPU-resident table indexed by the draw's own object index
-// rather than from per-draw constant buffers. That is what lets the PerGeometry buffer become
-// per-pipeline and, once nothing else in the binding record is per-object, lets the record itself
-// deduplicate to one per (material, pipeline) pair.
+// Drawcall Limit Fix draws its permutations indirectly. The values that differ between the objects sharing one pipeline come from a
+// GPU table indexed by the draw's object index, not from per-draw constant buffers, so the PerGeometry buffer is per pipeline and a
+// binding record is per (material, pipeline) pair.
 //
-// This lives in its own header rather than in Lighting.hlsl because Color.hlsli consumes the emissive
-// multiplier and is included before the point where the block used to sit.
+// In a header of its own because Color.hlsli reads the emissive multiplier and is included early in Lighting.hlsl.
 #if defined(DCLF_BINDLESS)
 
 // The frame record's backings, by which a stage turns a row's device address into a ref (DCLFRefFromBacking).
@@ -20,9 +17,9 @@
 // (DCLFPlacement, DCLFShadingRow, below).
 struct DCLFObjectRecord
 {
-	// The values that used to reach the shader as constant buffers of their own: Light Limit Fix's room
-	// index and shadow bit mask (b3) and the alpha test reference (b11). Only read when DCLF_BINDLESS_DRAW is also defined;
-	// the record carries them either way so that the two builds share one layout.
+	// Light Limit Fix's room index and shadow bit mask, and the alpha test reference, which a D3D11 draw takes from constant buffers
+	// (b3 and b11). Only read when DCLF_BINDLESS_DRAW is also defined. The record carries them either way, so the two builds share
+	// one layout.
 	int RoomIndex;
 	uint DCLFRecordFlags;  // bit 0: Subsurface Scattering's IsBeastRace, per actor; bit 1: alpha blended (LightingConstants.h, kRecord*)
 	float AlphaTestRef;
@@ -76,7 +73,7 @@ struct DCLFPlacement
 	// The fade node's world bound centre, and in w its LOD type plus 16 (kLodFadeHeld) when its LOD fades do not apply; w < 0
 	// without one.
 	float4 LodFadeNode;
-	// T7d's ordered-node interleave: the nearest BSOrderedNode's world bound centre over a blended leaf, and its ordinal under it (the
+	// For interleaving with ordered nodes: the nearest BSOrderedNode's world bound centre over a blended leaf, and its ordinal under it (the
 	// bits of a uint) in w; 0 under none. Read by the forward sort alone (BuildDrawsCS.hlsl).
 	float4 ForwardSort;
 };
@@ -139,8 +136,8 @@ static const uint DCLFLocalShadowMask = (DCLFObjectWord >> 26) & 0xFu;
 static const bool DCLFSunMiss = (DCLFObjectWord & 0x80000000u) != 0;
 #	endif
 
-// The object rows, by the draw's object index. Read as a structured buffer: reading the row as a constant buffer at its
-// address (a per-draw push address) measured no faster on NVIDIA (dclf-architecture.md, "Object rows").
+// The object rows, by the draw's object index. A structured buffer, because a per-draw constant buffer address reads no faster on
+// NVIDIA (dclf-architecture.md, "Object rows").
 StructuredBuffer<DCLFObjectRecord> DCLFObjects : register(t127);
 // The placement rows, by the same index (IndirectDraws: kPlacementBufferRegister).
 StructuredBuffer<DCLFPlacement> DCLFPlacements : register(t123);
@@ -537,7 +534,7 @@ struct DCLFFadeRootStatic
 };
 // What GetRenderPasses and SetupGeometry put on a pass's alpha (MaterialData.z): the property's alpha times its fade node's
 // currentFade, and for a LOD cross-fade's copy (the draw's object word bit 30: BuildDrawsCS, kObjectCrossfadeCopy) the
-// cross-fade factor (+0x14C) instead. T1c: from the object's fade root (DCLFRecordFlags bits 9-31, its slot + 1) in
+// cross-fade factor (+0x14C) instead. Read from the object's fade root (DCLFRecordFlags bits 9-31, its slot + 1) in
 // FadeStateCS's state, else (a generation it has not updated yet) its seed, else its row's, the row read as 0 when no fade update has
 // reached the node (BuildDrawsCS's SeedState); 1 without a root, or with a row the frame does not hold (generation 0: none bound, or freed).
 float DCLFAlphaFadeFrom(StructuredBuffer<DCLFObjectRecord> a_objects, StructuredBuffer<DCLFFadeRootStatic> a_roots, StructuredBuffer<DCLFFadeNodeState> a_states,

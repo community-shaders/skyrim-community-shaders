@@ -751,7 +751,7 @@ VS_OUTPUT DCLFPulledVertex(uint index, uint a_instance)
 	DCLFVertexIndex = index;
 #		endif
 	VS_OUTPUT vsout = DCLFShade(input);
-	// T7c1: Terrain Blending's depth offset (Utility.hlsl, OFFSET_DEPTH) for a near terrain block's draw into the main depth, pushed per
+	// Terrain Blending's depth offset (Utility.hlsl, OFFSET_DEPTH) for a near terrain block's draw into the main depth, pushed per
 	// call in the word a shadow view's vertex layout takes (DrawPipelines.h, kZDrawPushOffsetDepth): 0 for every other Z-prepass call.
 	if (DCLFVertexLayout.x != 0)
 		vsout.Position.z += 10.0;

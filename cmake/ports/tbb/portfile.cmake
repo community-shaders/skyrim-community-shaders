@@ -16,7 +16,8 @@ vcpkg_check_features(
     INVERTED_FEATURES
         hwloc TBB_DISABLE_HWLOC_AUTOMATIC_SEARCH)
 
-# worker-yields.patch: an idle worker yields 10 times, not 100, before it sleeps (docs/development/plans/sched-p6.md).
+# worker-yields.patch: an idle worker yields 10 times, not 100, before it sleeps: CS's scheduler only wakes a
+# worker when a job waits for it, so a worker that finds nothing has nothing coming.
 # CS's scheduler (OMS TbbScheduler) uses the parallel-phase preview: arenas whose workers leave as soon as they run out of
 # work (task_arena::leave_policy::fast) instead of yielding for a millisecond first. Consumers define the same macro.
 string(APPEND VCPKG_C_FLAGS " -D__TBB_PREVIEW_PARALLEL_PHASE=1")

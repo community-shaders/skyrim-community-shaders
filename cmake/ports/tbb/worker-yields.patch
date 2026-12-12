@@ -6,7 +6,7 @@
      // no worse than 2x the optimal spin time. Or perhaps a time-slice quantum is the right amount.
 +    // Community Shaders: an idle worker (multiplier 1) yields 10 times, not 100, before it leaves its arena to sleep. Its
 +    // scheduler wakes one worker per runner and keeps them on queued work itself, so a worker that finds nothing has
-+    // nothing coming; its yields kept it runnable beside the game's threads (CS sched-p6.md, the census).
++    // nothing coming; its yields kept it runnable beside the game's threads.
      stealing_loop_backoff(int num_workers, int yields_multiplier)
          : my_pause_threshold{ 2 * (num_workers + 1) }
 -        , my_yield_threshold{100 * yields_multiplier}
