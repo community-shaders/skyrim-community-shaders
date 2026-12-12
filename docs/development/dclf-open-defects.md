@@ -156,9 +156,19 @@ Confirmed in game; details in the decision named.
 -   Guest crash in the Sky update under Improved Camera (run `fc2-gv3b`): the test runner's `weather` step ran the weather
     lock's `Sky::ForceWeather` inline at Present while the Sky job updated the sky, which read the weather ResetWeather had
     cleared. Test commands' engine writes now go through the game-thread queue; decision 506 (`plans/oneoff-crashes.md`).
+-   World frozen in the grid update (once, run `1211-115946-streamcompact-native-d3d12-sc-defrag-sc-off-d12`, RTX 5080): the
+    engine's background model loader spun on the lock of a cell the grid had purged, whose block was already reused
+    (`plans/lane-task-hang.md`). Cell Free Defer Fix keeps the block until the loader's tasks in flight end; decision 537
+    (`plans/cell-free-defer.md`). The original configuration passed three times without the probe (on an RX 7800 XT), with 79
+    of 180 purged cells held back. A non-zero `temporary` or `slot_overflow` in the exit report's `cell_free_defer` means a
+    cell the fix did not cover.
 -   Guest crash in the Garbage job during a flight (run `cc-probe2-g-s4`): a queued biped's destructor looked a weapon's bone
     up on its root after the root's own queue entry had released it, with the weapon's bone still held. Biped Root Lifetime
-    Fix keeps the root until the biped is destroyed; decision 507 (`plans/oneoff-crashes.md`).
+    Fix keeps the root until the biped is destroyed; decision 507 (`plans/oneoff-crashes.md`). Who held the bone is not known.
+-   D3D12 crash in the Garbage job's biped teardown (run `1211-134623-...-fix-race150-lockstep-4`), caused by that fix: it kept
+    the skeleton root alive but not the fade node above it, which a skinned weapon's shader property names by raw pointer, so
+    taking the bow off the biped read freed memory. The fix now keeps the actor's 3D root; decision TBD
+    (`plans/oneoff-crashes.md`, section 3).
 -   Native drew no rain or snow: a frame ticket part now carries the precipitation geometry to the family's client, and the
     rain's raindrop texture is imported directly. Decision 508 (`plans/native-precip.md`).
 -   Rain fell inside Dragonsreach (d3d11, guest) under the CS weather lock: the lock forced its storm back over the cell's own
@@ -494,26 +504,6 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     checkpoints: `command list end` and `copy Engine::kPLAYER_FACEGEN_TINT to Native::Texture2D`. The same build passed the
     config before and after. **Next:** on a repeat, check the facegen tint copy's destination extent and lifetime.
 
--   **World frozen in the grid update: the engine's background model loader spins on a cell the grid deleted** (once,
-    2026-12-11, run `1211-115946-streamcompact-native-d3d12-sc-defrag-sc-off-d12`, native D3D12, a 9000 units/s flight;
-    dump `CommunityShaders-Kill-20261211-120648-24136.*` in the run; `plans/lane-task-hang.md`). An engine race, not the
-    lane's. `TES::UpdateGridCells` (AE 13288, called through the lane's pass-through `LaneCall<8>`) detaches a cell and waits
-    (AE 13090, AE 75637) for a reference's queued 3D load, a `QueuedCharacter` in state 3 (running) on the ModelLoader's
-    `BackgroundProcessThread` (AE 13049). That thread was not idle: inside the load, its navmesh walk (AE 20554, AE 19069)
-    read a cell from the worldspace's `cellMap` without a lock and spun in `BSSpinLock::Lock` (AE 13663) on its
-    `spinLock` (+0x120), but the grid's buffer purge had deleted that cell (AE 13721 -> AE 20461) and the block now held a
-    `BSLightingShaderProperty`, whose floats never read as unlocked. The engine pauses the loader only around a whole-grid
-    reload, not the incremental shift. A probe that widens the loader's window catches the same signature with the lane in
-    lockstep. **Fixed by decision 537** (`CellFreeDeferFix`, `plans/cell-free-defer.md`): the purged cell's destructor runs at
-    once and its block waits for the loader's tasks in flight. 0 stale cells in 8 widened probe flights. **Next:** confirm
-    with an unwidened repeat of the original config, and watch the exit report's `temporary` and slot-overflow counters.
-
--   **GarbageCollector crash in a biped destructor's weapon bone lookup** (once, 2026-12-11, run
-    `1211-134623-...-fix-race150-lockstep-4`, native D3D12 with the cell race probe at 150 ms, 625 frames after world-ready).
-    AE 15656 -> 15208, a weapon bone lookup on a `BSFlattenedBoneTree`, with `BipedRootLifetimeFix` on the stack; no cell code.
-    The signature appears nowhere else in the lab's history. Seven other runs of the same build passed. **Next:** on a repeat,
-    check `BipedRootLifetimeFix` against the GC's biped teardown, and whether the probe's 150 ms loader delay is needed.
-
 -   **Access violations at exit.** Twice, 2026-12-03, user runs on `diag/shadow-trace` crashed while the game closed, on
     worker threads in engine code (`plans/shadowslots.md`). It looked like a shutdown race; not verified. **Next:** on a repeat,
     check whether a CS or DCLF thread still ran while the engine tore down.
@@ -546,18 +536,55 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     passed; `plans/cellload-crash.md`): taken as the overlay layer. A native D3D12 flight (`fc2-d3b`)
     also vanished at a load start with no fault recorded; not repeated yet.
 
--   **The NVIDIA driver crashes in `vkCreateGraphicsPipelines` under GPU-assisted validation, and the crash looks like a hang**
-    (2026-12-11, run `1211-172638-cpuperf-fix-gpuav-start-cp-gpuav2`: watchdog stack report and dump, CrashLogger log, layer
-    log `C:/Modding/CS-AB/vvl-cp-gpuav2.txt`).
-    - Setup: native Vulkan, `org.device_generated=false`, precompile off, layer 1.4.357 with GPU-AV only.
-    - It ran about 9000 frames in the world at a median of 51 fps. Then a DCLF on-demand Lighting (hair) build on a task
-      worker read address 0x8 in nvoglv64 inside the layer's `CreateGraphicsPipelines` (`gpuav::Validator` and
-      `vvl::Pipeline` on the stack).
+-   **The NVIDIA driver crashes in `vkCreateGraphicsPipelines` under GPU-assisted validation, and the crash looks like a hang.
+    Deferred: needs an NVIDIA card**
+    (once, 2026-12-11, RTX 5080, run `1211-172638-cpuperf-fix-gpuav-start-cp-gpuav2`: watchdog stack report and dump,
+    CrashLogger log, layer log `C:/Modding/CS-AB/vvl-cp-gpuav2.txt`). Not retested on NVIDIA.
+    - Setup: native Vulkan, `org.device_generated=false`, precompile off, layer 1.4.357 with GPU-AV only. About 9000 frames
+      into the world, a DCLF on-demand Lighting build on a task worker read address 0x8 in nvoglv64.
+    - Pipeline: key `vs 00000002 ps 06000001 flags 1CE0B101 runtime 06000202 00406200`, Lighting pass 06406202 (hair), vertex
+      layout 0005B00070650400, 8 colour attachments.
+    - **From the dump:** BasicRHI was building it from module identifiers (`VK_EXT_shader_module_identifier`): two stages with no
+      module, an 8-byte identifier each, and `FAIL_ON_PIPELINE_COMPILE_REQUIRED`. No field of that create info looks invalid.
+      The layer did not pass it on: it passed its own modified copy, with one stage marked as instrumented.
+    - **The same pipeline from SPIR-V is valid on AMD:** core and stateless validation on, GPU-AV off, RX 7800 XT
+      (`1211-190021-crashsweep-final-corevalid-long-cs-core2`). The same key was built on demand, among 424 on-demand builds, with no
+      pipeline or shader module message. This does not check the identifier form that crashed.
+    - **Likely cause, not proven:** the layer put its instrumented module beside that stage's identifier, which the spec forbids,
+      and the driver followed it. The modified stage array is not in the dump.
+    - **Change:** BasicRHI skips the module identifier and pipeline binary stores when the validation layer is on, so the layer
+      always gets SPIR-V. This also closes a gap: that run made 2743 pipelines from identifiers, and the layer saw none of their
+      shaders, so earlier clean GPU-AV results on NVIDIA don't cover them.
     - CrashLogger's handler then blocked in msdia on the heap lock while symbolizing. The process froze and the render thread
       spun in `Direct::detail::Await` for a culled batch, so the watchdog reported a hang after 150 s.
-    - No thread was in a BasicRHI timeline call: the `timelinesMutex` cycle (below) did not recur.
-    - **Next:** find out whether the create info is valid without the layer's instrumentation (core validation on, GPU-AV
-      off, same build). If it is, take the crash to the layer and driver: a minimal pipeline from the crashing key.
+    - **On an RX 7800 XT** GPU-AV runs finish with the change (`plans/window-relocation.md`). That says nothing about the NVIDIA
+      driver. They don't finish every time: see the next entry.
+    - **When an NVIDIA card is in** (check the adapter in the run's log), run the lab config `gpuav-start`, which repeats the
+      crashed run's setup for 12000 frames at the start location:
+      1. On a build from before the BasicRHI change, with a warm shader cache (the module identifiers are
+         stored in it). It should crash.
+      2. On the current build. It should not.
+      3. If the first run crashes, the create info above and the layer's copy in the dump are the facts for a layer report.
+
+-   **GPU-assisted validation stops some runs on an RX 7800 XT** (2026-12-11, layer 1.4.357). Two of four runs passed; the other
+    two, both at the start location with relocation stress, each ended differently. No message pointed at DCLF or BasicRHI. Not chased.
+    - `1211-184252-crashsweep-final-gpuav-reloc-start-cs-gpuavreloc1` crashed in the loading screen: amdvlk64 read address 0x10
+      under the layer's own queue thread (`gpuav::QueueSubState::Retire` -> `WaitForFences`).
+    - `1211-185115-crashsweep-final-gpuav-reloc-start2-cs-gpuavreloc2` hung: the render thread waited in `Direct::detail::Await` for
+      a culled batch for 150 s while the layer's queue threads were idle (stacks and dump in the run).
+    - **Next:** only if GPU-AV is needed again. For the hang, find the cull job `Await` waits for in the dump.
+
+-   **Core validation errors outside pipeline creation** (2026-12-11, RX 7800 XT, native Vulkan, run
+    `1211-190021-crashsweep-final-corevalid-long-cs-core2`; the layer stops at 10 reports an id). The run passed; none
+    was chased.
+    - `vkCmdClearColorImage-imageLayout-00004`, `vkCmdClearDepthStencilImage-imageLayout-00011`: clears of `Native::Texture2D`
+      images, `Native::BackBuffer` and `Engine::Depth::kMAIN` name the transfer layout while the image is in its attachment layout.
+    - `vkCmdPipelineBarrier-pImageMemoryBarriers-02819` / `-02820`: shader accesses with the all-transfer stage.
+    - `vkCmdWriteTimestamp-None-00830`: timestamps in queries that were not reset.
+    - `vkCmdDraw-None-09600`: `Engine::Cubemap::kREFLECTIONS` and a texture streaming window in another layout than expected.
+    - `VkSwapchainPresentModesCreateInfoKHR`: lists `FIFO_LATEST_READY` without its feature.
+    - **Next:** find each one's recording site. Run `native-vulkan` with `org.validation=true` and
+      `VK_KHRONOS_VALIDATION_VALIDATE_CORE=1`.
 
 -   BasicRHI held `timelinesMutex` across `vkGetSemaphoreCounterValue` / `vkSignalSemaphore`, a lock cycle with GPU-AV's
     queue thread. Both calls now run unlocked on a pinned timeline (BasicRHI 991c2aa). The layer's own semaphore timeouts

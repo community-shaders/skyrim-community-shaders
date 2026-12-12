@@ -291,6 +291,13 @@ Verification:
   - Running GPU-AV needs BasicRHI to call `vkGetSemaphoreCounterValue` and `vkSignalSemaphore` outside
     `timelinesMutex`. Moves do not cause the stall: without the layer, the same build with device-generated
     commands off passes (`1211-153448-winmoves-reloc-sync-wm-nodgc`).
+  - Since BasicRHI made those calls unlocked and gave the layer SPIR-V for every pipeline, the whole tour passes on an
+    **RX 7800 XT** (`1211-184324-crashsweep-final-reloc-sync-gpuav-overlay-cs-gpuavtour1`, the config now in the lab as
+    `reloc-sync+gpuav`). It reported no GPU-AV error, 0 overlap misses and 0 unfilled poison. The layer's semaphore
+    timeouts (4) were its only errors.
+  - It is a thin pass: about 900 frames at around 3 fps. Stress made 134 moves in the first 600 commits, and the mover made its
+    168 moves (84 MB) after the Dragonsreach load, shortly before the exit.
+  - Not run on an NVIDIA card, where GPU-AV crashed the driver (`dclf-open-defects.md`).
 
 ## Not confirmed
 
