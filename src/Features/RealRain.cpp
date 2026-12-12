@@ -815,9 +815,11 @@ void RealRain::SelectRainLights(PerFrame& a_data, const float4& a_eye)
 bool RealRain::IsRefractiveRainPass()
 {
 	auto state = globals::state;
-	// Runs per draw, so use the cached buffer instead of re-reading settings
+	// Runs per draw, so use the cached buffer instead of re-reading settings. Only while our rain shaders are bound:
+	// with shader replacement off, or ours still compiling, the engine's own shaders draw the rain, and they ignore the
+	// drop copies' offsets and the refractive blend
 	return state->currentPixelDescriptor == static_cast<uint32_t>(SIE::ShaderCache::ParticleShaderTechniques::EnvCubeRain) &&
-	       perFrameCache.Enable;
+	       perFrameCache.Enable && state->customVertexShader && state->customPixelShader;
 }
 
 const float4& RealRain::GetRainCameraPosition() const

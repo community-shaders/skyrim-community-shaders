@@ -241,7 +241,7 @@ struct RealRain : Feature
 	virtual void ClearShaderCache() override;
 
 private:
-	/** @brief True for a rain pass while refractive rain is active. */
+	/** @brief True for a rain pass drawn with our rain shaders while refractive rain is active. */
 	bool IsRefractiveRainPass();
 	/** @brief The current weather's rain, blended with the previous weather's while it transitions. */
 	WeatherRain GetWeatherRain() const;
