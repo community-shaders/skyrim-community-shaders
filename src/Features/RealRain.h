@@ -120,7 +120,7 @@ struct RealRain : Feature
 		bool Curtains = false;              ///< Distant rain curtains in thunderstorms; needs Gusts
 		float RainRate = 12.5f;             ///< mm/h at weather precipitation density 1; scaled by the weather's density
 		float RainVisibility = 48.0f;       ///< Opacity gain on near drops; 1 is physical. Scene Manager sets it per time of day
-		float RainVisibilityFactor = 1.5f;  ///< Multiplies Rain Visibility at every time of day
+		float RainVisibilityFactor = 1.0f;  ///< Multiplies Rain Visibility at every time of day
 		float RainContrast = 1.5f;          ///< Contrast between the ground and sky a drop shows; 1 is physical
 		int DropDensity = 8;                ///< Rain volume copies at kReferenceRainRate, including the engine's own
 		float ShellVisibility = 2.0f;       ///< Opacity gain on shell streaks; 1 is physical. Scene Manager sets it per time of day
