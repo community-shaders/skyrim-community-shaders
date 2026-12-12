@@ -14,8 +14,8 @@ named. The per-part shares were taken with timers in the code, on a machine that
     returns. Arrivals are posted to the state graph in batches. No thread waits for one.
 -   **The scene pass holds back, not the publication.** The mirror takes the attach at once, as today. The pass starts to track
     the attached root, as a whole, only when its arrival is ready. Publications go out without it until then.
--   **Moves stay as they are.** An object that is re-attached while the index holds it is seeded in the hook. That is 5% of the
-    seed's cost, at most 28 geometries at a time, and it keeps moved objects on screen with no new rule.
+-   **Moves stay as they are.** An attach that takes along a detach of the same child is seeded in the hook, as today. That is 5%
+    of the seed's cost, at most 28 geometries at a time, and it keeps moved objects on screen with no new rule.
 -   **The capture gets cheaper first.** 31% of it records ancestors again, and 32% copies materials of which 84% were already
     held. Both can go without any change of threads.
 -   **Expected** (estimate): 866 ms to about 330 ms, and the worst update from 10.8 ms to about 3 ms. A load's attach work halves,
@@ -50,7 +50,8 @@ Five facts shape the design:
 -   **A load attaches on the main thread**, not on loader threads: up to 6200 attaches, 13 400 geometries and 240 ms of hook in
     one load. One root had 5301 geometries. Loader threads do 560 000 attaches outside the world, about 1 us each, which seed
     nothing.
--   **Moves are small**: 2600 of 26 000 attaches re-attach something the index holds, with 2600 geometries in all.
+-   **Moves are small**: 2600 of 26 000 attaches take along a detach of the same child, inside the engine's move or held from
+    earlier in the update. They have 2600 geometries in all.
 -   **Attaches cause most of the release work**: 338 000 pins in the flight, 30% of them ancestors.
 
 ## 3. The state graph first
@@ -209,8 +210,8 @@ A writer that publishes for an object the index does not hold has no effect toda
 | **Detach before the seed** | The leave mark is newer: the arrival is cancelled. The mirror has dropped the root, so it leaves the waiting list. | It never appeared |
 | **Detach during the seed** | What was seeded is older than the mark. The leave runs at once, and again when the arrival has closed. | It never appeared |
 | **A part detached before the seed** | The mark on the part is above its geometries' chains: the seed skips them. | The root without the part |
-| **Detach, then attach of the same child** | A move if the index still holds it: seeded in the hook, with a newer number. The leave finds nothing older. | The object throughout |
-| **Re-attach after its leave has run** | An ordinary attach with a new arrival. | Back when ready; it was gone before too |
+| **A move**: a detach, then an attach of the same child in the same update | Seeded in the hook with a newer number, whether or not the leave has run. The leave finds nothing older, or has nothing left to do. | The object throughout |
+| **Re-attach in a later update** | An ordinary attach with a new arrival. | Back when ready; it was gone before too |
 | **A moved part inside a waiting root** | Its own attach seeded it with a newer number. The root's packet skips it. | The part stays drawn |
 | **Attach under a waiting root** | Its own arrival, its own place on the waiting list. It is tracked with or after the root above. | The root first, or both |
 | **Attach under a root that is leaving** | The hook finds the mark, as today, and treats it as out of the world. The seed tests again. | Nothing |
