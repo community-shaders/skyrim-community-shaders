@@ -1,21 +1,19 @@
 # Engine threading map: render-side state that game code writes
 
-Mapper: map-render (re-readwindow round, 2026-11-29). Area: lights and shadows, sky, weather, precipitation and clouds, water,
+Mapped on 2026-11-29. Area: lights and shadows, sky, weather, precipitation and clouds, water,
 particles, effect shaders and hit effects, decals and blood, grass, ImageSpace modifiers, the camera, the UI inputs, and the
 `BSGraphics` state the game thread changes. Read-only study: Ghidra over HTTP (AE 1.6.1170 and SE 1.5.97 programs), CS source at
 `org_integration` d1c48b7c6, and the existing docs. No code changed.
 
-> **CS's side has changed since this map.** It describes CS at org_integration d1c48b7c6. Stage A replaced the engine-read
-> window, its leases, `WindowWriters` and the close's wait with one copy group per update that starts at the render-safe
-> barrier and whose end signals stages 5-9 (`Snapshot::CopyGroup`, [../plans/rw-stagea.md](../plans/rw-stagea.md), decision
-> 295). The post-render list's Sky, Shared particles and Update grass jobs run on the main thread at the frame-job wait
-> ([../plans/rw-b2.md](../plans/rw-b2.md)), and the simulation lane splits Main::Update into passes
-> ([../plans/rw-b5.md](../plans/rw-b5.md)). The engine's side is unchanged.
+> **CS's side has changed since this map.** The engine-read window, its leases, `WindowWriters` and the close's wait are gone:
+> an update's readers are one copy group (`Snapshot::CopyGroup`), stages 5-9 are signalled at its seal, and the simulation lane
+> (`Simulation::Lane`) splits Main::Update into passes. The post-render list's Sky, Shared particles and Update grass jobs run on
+> the main thread at the frame-job wait. The engine's side is unchanged.
 
 Conventions:
 
 - Ids are address-library ids, written SE / AE. Addresses are AE unless marked SE.
-- **Verified** means seen in a Ghidra decompile or disassembly in this round (or in a named earlier doc that says verified).
+- **Verified** means seen in a Ghidra decompile or disassembly (or in a named doc that says verified).
   **Inferred** says what it rests on.
 - "Event N" is a job stage event: `SetJobTaskEvent(N)` (SE 68165 / AE 69514) sets it, `WaitForJobTask(1, N)` (AE 0x140cfd410)
   waits for it.
@@ -47,8 +45,8 @@ Conventions:
   `Sky::Update` already has nine main-thread callers (5.4); publish values on the writer side only where that is not possible
   (master particle removal, controller outputs, actor-attached lights; 5.2). The render-unsafe mask is the blocker this area
   inherits: a main iteration overlapping "Non render-safe AI" sends both threads' 3D edits to the task queue (5.5, inferred).
-- Correction for another doc: Main::UpdatePlayer is SE 35578 / AE 36581. SE 35581 is the ImageSpace and ScreenSplatter helper
-  (decoupled-input-streaming.md 2.1 pairs it wrongly).
+- Correction for another doc: Main::UpdatePlayer is SE 35578 / AE 36581. SE 35581 is the ImageSpace and ScreenSplatter
+  helper.
 
 ## 2. The lockstep the engine relies on: job stages and the render-unsafe mask
 
@@ -65,8 +63,8 @@ lists in this area, in order (AE function addresses, SE in brackets):
 | post-first-person (ends `WaitForJobTask(1, 8)` then `(1, 9)`: AE 0x1406d3660 [SE 0x140640eb0]) | **Non render-safe AI** 0x1406d3210 [0x140640b20]; Anim SG sync; **Animated cell object update** 0x1406d3770 [0x140640fc0]; Cell update sync; **Post process** 0x1406d34b0 [0x140640db0]; **Poll controls** 0x1406d3490 [0x140640d90] | actor 3D and the task-queue drain; input poll |
 | post-render (no closing wait; `End signal/sync`) | **Face morphing** 0x1406d36b0 [0x140640f00]; **Sky** 0x1406d3180 [0x140640a90]; **Shared particles** 0x1406d3720 [0x140640f70]; **Update grass** 0x1406d3730 [0x140640f80]; End signal/sync; **Post reset** 0x1406d3750 [0x140640fa0] | sky, weather, precipitation, shared particles, grass fade, master particle creation |
 
-So in the engine the frame is a pipeline: the serving thread's lists wait for DrawFrame's stage events (S1 in
-[render-side-effects.md](../plans/render-side-effects.md)): 5 after shadow caster culling, 6 after the world draw, 7 after the
+So in the engine the frame is a pipeline: the serving thread's lists wait for DrawFrame's stage events:
+5 after shadow caster culling, 6 after the world draw, 7 after the
 first-person draw, 8 after the interface, 9 after `Renderer::Unlock`. Each list mutates only what that render stage has finished
 reading. `Main::Update` (SE 35565 / AE 36564) joins everything at `WaitForFrameJobs` (SE 34554 / AE 35409, at +0xAAD) after
 `Main::DrawFrame` (+0xA97).
@@ -94,7 +92,7 @@ heavy actor 3D work is scheduled after the render stage reads the scene, inside 
 its next update.**
 
 What native does today: DrawFrame is not called on routed updates. CS signals events 5-9 and clears the main thread's bit on the
-game thread right after its game half (`SideEffects::AfterRenderHalf`, decision 14; handoff section 3 step 5). The render thread
+game thread right after its game half (`SideEffects::AtSeal`). The render thread
 reads only the snapshot. So in native the stage jobs already run as soon as the capture is taken, not when the GPU work is
 recorded. The coupling that remains is that `Main::Update` still joins all frame jobs (including list 9's actor work and the
 post-render list) before the next update starts, so the main thread's rate is the slowest of: its own work, the actor 3D jobs,
@@ -191,7 +189,7 @@ already renders at its own rate: it repeats or skips snapshots).
 | `NiLight` world transform of reference, actor and magic lights | the owner's 3D update: `NiAVObject::Update` from reference attach, "Cell animations" (jobs, after event 5), "Non render-safe AI" list 9 (actor 3D, jobs, after event 7), `PlayerCharacter::Update` (main) | engine light walk; LLF `CaptureLights` (game half, `RenderScene.cpp` PrepareFrame); DCLF light cull; stealth sums (S12/S13) | native: the job lists start only after `AfterRenderHalf` raises events 5-9, which runs after the engine-read window closes, and `Main::Update` joins them at `WaitForFrameJobs` before the next capture | today the capture sees the previous update's job writes, complete. If the main thread stops joining list 9 or "Cell animations", the next capture reads light positions mid-write (a torn `NiTransform`) and the light set no longer matches the drawn bodies |
 | `ShadowSceneNode` `activeLights` +0x130, `activeShadowLights` +0x148, queues `lightQueueAdd` +0x160 / `lightQueueRemove` +0x178 | `AddLight` (AE 106327) queues from game code; `ProcessAllQueuedLights` (SE 99703 / AE 106337) applies them | engine render; stealth light level (AE 39946 player branch) | native: CS calls 106337 itself in the game half (`RenderScene.cpp` `ProcessQueuedLights`, first-person root shown as RenderPlayerView does). S12 is resolved this way | per capture. A light added in an iteration without a capture waits for the next one; harmless |
 | Per-geometry light lists `lightData->lights` | the light-attach walk AE 106342 / SE 99708 inside 106335 | engine; NPC stealth branch AE 107776 | LLF attach gate (`LightAttach.cpp`), game half | as above |
-| Shadow caster selection, light cameras, descriptor bookkeeping (S25b) | CS's port of the selection at the `CalculateAndDrawShadowCasterLights` point (SE 100414 / AE 107132, RenderPlayerView +0x1C4) in the game half; it makes the `LightSet` (`Features/Shadows/Native/LightSet.h`) | the render half reads only the published `LightSet` (decisions 204, 227) | immutable value set in the payload | none: per capture, the render side reads values |
+| Shadow caster selection, light cameras, descriptor bookkeeping (S25b) | CS's port of the selection at the `CalculateAndDrawShadowCasterLights` point (SE 100414 / AE 107132, RenderPlayerView +0x1C4) in the game half; it makes the `LightSet` (`Features/Shadows/Native/LightSet.h`) | the render half reads only the published `LightSet` | immutable value set in the payload | none: per capture, the render side reads values |
 | Focus-shadow flag `BSShadowLight+0x558`, the sun's smoothing in its light camera's port | the selection (game half) | the next selection | game thread only | the smoothing steps per capture, not per second (inferred from `LightSelection.h` and `LightSet.h`) |
 
 ### 3.2 Sky, weather, precipitation, clouds
@@ -199,7 +197,7 @@ already renders at its own rate: it repeats or skips snapshots).
 | State | Writer | Readers | Sync today | Rate coupling |
 |---|---|---|---|---|
 | `Sky` objects (atmosphere +0x70, stars +0x78, sun +0x80, clouds +0x88, moons +0x90/+0x98), `auroraRoot` +0x18, wind +0x18C/+0x190, sky colours | `Sky::Update` (SE 25682 / AE 26229) on a job thread in the post-render list (after events 8, 9); inline on the main thread for loads and weather changes | engine sky draws; CS `SkyNative` (capture point `SkyNative.cpp:1106` reads `globals::game::sky` and walks the sky passes), `SkySync`, `PhysicalSky`, `CoreFrame` (sun, DALC, sky flags), ticket part `SkyRoot` | native: the post-render list runs after `AfterRenderHalf` and is joined before the next capture. So the capture of update N sees `Sky::Update` of update N-1 (the engine draws with the same lag) | if the post-render list overlaps the next capture, the sky nodes' world transforms and pass lists are read mid-update. If the main thread iterates faster than `Sky::Update` runs, the sky holds between runs (acceptable). The wind angle is a random walk per call (four random draws per call), so its jitter scales with the call rate |
-| Precipitation particles; the occlusion projection | `Precipitation` update (`FUN_140407b60`, from `Sky::Update`); the occlusion map is CS's (`Snapshot/PrecipitationOcclusion`, decision 220) | engine precipitation draw; DCLF `Features/Precipitation` | as the sky | as the sky; particle positions are read at the capture |
+| Precipitation particles; the occlusion projection | `Precipitation` update (`FUN_140407b60`, from `Sky::Update`); the occlusion map is CS's (`Snapshot/PrecipitationOcclusion`) | engine precipitation draw; DCLF `Features/Precipitation` | as the sky | as the sky; particle positions are read at the capture |
 | Sun occlusion result, accumulator +0x68 (S19) | engine: `Sun::UpdateOcclusionQueries` (SE 25801 / AE 26355) inside RenderWorld; native: CS's `SunQuery` block (`Features/Sky/SunQuery.cpp`) | `Sun::Update` (AE 26352): glare | CS writes the result from its readback | the glare follows the readback's age, not the update |
 | Lightning `flash` +0x1C8, `currentWeatherPct` +0x1B8 | `Sky::Update` | engine sky, the ImageSpace base, CS sky features | as the sky | the flash is timed against a tick counter: rate independent |
 
@@ -252,16 +250,16 @@ already renders at its own rate: it repeats or skips snapshots).
 |---|---|---|---|---|
 | `PlayerCamera` state and camera node transform | `PlayerCamera::Update` (SE 49852 / AE 50784) from `PlayerCharacter::Update`, main thread, early in Main::Update | the world root `NiCamera`'s world transform; CS `FrameCamera::Capture` and `CaptureMainCamera` at DrawFrame | main thread | per main iteration. It is the state the user wants at the main rate, and it is cheap |
 | World `NiCamera` port +0x174 and FOV (frustum) | Main::Update (2.3 step 6), main thread | culls, CS's capture | main thread | per iteration |
-| Player 3D root position | "Non render-safe AI" (AE 40522), after event 7, so after the capture in native | DCLF rows sampled at the capture | the camera is built from the root before the root moves (decision 280) | the drawn body is one job pass behind its own camera in every mode; decoupling does not change that |
+| Player 3D root position | "Non render-safe AI" (AE 40522), after event 7, so after the capture in native | DCLF rows sampled at the capture | the camera is built from the root before the root moves | the drawn body is one job pass behind its own camera in every mode; decoupling does not change that |
 | World camera globals `worldToCamMatrix` (SE 519579 / AE 406126), `viewPort` (SE 519618 / AE 406160) (S14) | engine: AE 51639 / SE 50744 in DrawFrame; native: CS writes them on the game thread | HUD floating quest markers, SKSE HUD mods | a spinlock in the engine's writer | per capture today; must be per main iteration if HUD mods are to track the camera at the main rate |
-| Late look correction | CS's render thread (`Features/CameraLatencyFix/LateLook.cpp`, `BlockId::LookCamera`) | `FrameCamera::BeginRender` | a snapshot block plus render-side input | the render rate (decision 281) |
+| Late look correction | CS's render thread (`Features/CameraLatencyFix/LateLook.cpp`, `BlockId::LookCamera`) | `FrameCamera::BeginRender` | a snapshot block plus render-side input | the render rate |
 
 ### 3.9 UI and BSGraphics state
 
 | State | Writer | Readers | Sync today | Rate coupling |
 |---|---|---|---|---|
 | Scaleform movies (`Advance`) | `UI::ProcessMessages`, main thread, before DrawFrame | `MenuManager::DrawInterface` | native: `ProduceUi` records every GRenderer call into the snapshot's UI stream in the game frame; the render side replays it (`Scaleform::ReplaySnapshotUi`) | per capture; the stream is a value |
-| Menu 3D (`Inventory3DManager::Render`, `UI3DSceneManager::Render`, TweenMenu's `PlayerCamera::Update`) (S23) | DrawInterface's PostDisplay calls | menus | native: unrouted frames (Main::DrawFrame on the game thread, render thread parked) | menus still tie the render to the main thread (D-4, open) |
+| Menu 3D (`Inventory3DManager::Render`, `UI3DSceneManager::Render`, TweenMenu's `PlayerCamera::Update`) (S23) | DrawInterface's PostDisplay calls | menus | native: unrouted frames (Main::DrawFrame on the game thread, render thread parked) | menus still tie the render to the main thread (open) |
 | `BSGraphics::State` frame counter (S2), `gIsInMenuMode2` (S3), fade enables (S5) | engine: Renderer::End and DrawFrame; native: CS on the game thread | the animation rate test, Papyrus timers, fades | game thread | S2 is compared against per-actor stamps (`Actor::ModifyAnimationUpdateData` AE 38054): it must step once per main iteration that runs actor updates, not once per render |
 | `BSShaderManager::State+0x219` | `RenderWaterEffects` around the water update (verified) | water shaders | game thread | per water update |
 | Sky colours the lighting shader keeps; SAO and snow helpers | engine: RenderPlayerView; native: `CopySkyColours` in the game half | shaders | game half | per capture |
@@ -299,7 +297,7 @@ Main::Update N (SE 35565 / AE 36564)
                     list process cameras, ProcessAllQueuedLights (SE 99703 / AE 106337),
                     shadow caster selection -> LightSet, LLF CaptureLights, first-person shift and camera,
                     CopySkyColours, Prepared values, frame jobs + UI jobs wait, ProduceUi (UI stream)
-           engine-read window closes (waits for the frame values sampling, decision 292)
+           engine-read window closes (waits for the frame values sampling)
            SideEffects::AfterRenderHalf: events 5..9, render-unsafe bit cleared, fades
            publish; PaceGameUpdate (the update-rate cap wait)
              [job] list "Main render scene": wait 5; Cell animations (controllers, emitters, effect colours);
@@ -361,11 +359,11 @@ takes the newest, neither waits.
 |---|---|---|---|
 | `Sky::Update` (post-render) | what SkyNative, SkySync, PhysicalSky, CoreFrame and the ImageSpace base read: sky node world transforms and pass lists, colours, wind, weather percent, cloud layer values, precipitation particles | a detour on the Sky job thunk (AE 0x1406d3180 / SE 0x140640a90) after `Sky::Update` returns; the inline callers on the main thread publish too | medium: the sky capture walks scene nodes today (`SkyNative.cpp:1106`); it would walk them at the end of `Sky::Update` instead. The sky runs once per job pass, so between passes the capture reuses the last publication |
 | Update grass, Shared particles, Post reset | grass fades per cell; the shared particle root's children; master particle arrival | after each job | low each; master removal needs a hook on the plain store at 0x140e2a589 (no vfunc), or DCLF must hold its own reference |
-| Cell animations, Animated cell object update | controller outputs (effect falloff and colours, transforms) | SWF's writer hooks already see these writes (`SWF_HOOK_EFFECT_*_CONTROLLER_UPDATE`, `SWF_HOOK_HAVOK_NODE_TRANSFORM`) | map-scenegraph / map-animation's area; DCLF's frame values sampling is the reader today and needs the window (decision 292) |
+| Cell animations, Animated cell object update | controller outputs (effect falloff and colours, transforms) | SWF's writer hooks already see these writes (`SWF_HOOK_EFFECT_*_CONTROLLER_UPDATE`, `SWF_HOOK_HAVOK_NODE_TRANSFORM`) | map-scenegraph / map-animation's area; DCLF's frame values sampling is the reader today and needs the window |
 | Non render-safe AI (actor 3D, lights on actors, the player's root) | transforms and palettes, light world positions | map-animation's area | high; the light transforms ride with it |
 
-Blocker: every capture that walks engine nodes would have to be rewritten to read publications. The largest are DCLF's (cs-engine-reads.md
-covers them), then SkyNative, GrassTables and the water port.
+Blocker: every capture that walks engine nodes would have to be rewritten to read publications. The largest are DCLF's, then
+SkyNative, GrassTables and the water port.
 
 ### 5.3 CS owns the visual step (render-side or capture-side computation)
 
@@ -380,8 +378,8 @@ capture takes on the main thread, at the main rate or the render rate, and stop 
   `NiPSysData::particleInfo`).
 
 Cost: medium to high per subsystem (a port). Risk: parity drift with mods that edit sky objects (SkySync, Lightning, Effects11,
-ProceduralAurora, WeatherTransition and Unified Water write sky and water objects at `Sky::Update` and the water update; see
-render-side-effects.md section 11). Benefit: the sky and weather stop depending on the post-render list entirely.
+ProceduralAurora, WeatherTransition and Unified Water write sky and water objects at `Sky::Update` and the water update).
+Benefit: the sky and weather stop depending on the post-render list entirely.
 
 ### 5.4 Run the cheap post-render writers on the main thread, per iteration
 
@@ -400,8 +398,8 @@ original bytes).
   sees the other's bit and `ShouldUseTaskQueue` sends both their 3D edits to the task queue, which only "Post process" and the
   end of Main::Update drain. That is safe but changes timing for every 3D edit (inferred from the mask code in 2.2; not run). This is map-mainloop's and map-animation's
   blocker; the render-side state here inherits it through light transforms and actor-attached effects.
-- **Menus and the map** (3.9): unrouted frames still draw on the main thread (handoff D-4).
-- **The player body versus its camera** (3.8): one job pass apart in every mode (decision 280). Decoupling does not fix or worsen it.
+- **Menus and the map** (3.9): unrouted frames still draw on the main thread.
+- **The player body versus its camera** (3.8): one job pass apart in every mode. Decoupling does not fix or worsen it.
 
 ### 5.6 Recommendation for this area
 
@@ -416,8 +414,7 @@ original bytes).
 - The job tables are identical in content and order (verified: AE 0x142011970.., SE 0x141dee210..; the function addresses differ).
 - SE keeps the ImageSpace blend and a ScreenSplatter call in a helper, SE 35581 (0x1405b4330); AE inlines the blend into
   Main::Update. **SE 35581 is not Main::UpdatePlayer.** Main::UpdatePlayer is SE 35578 (0x1405b3fd0) / AE 36581 (0x1406474c0), the
-  same body (verified: both open with the `PlayerCamera+0x28 == +0xD0` test). decoupled-input-streaming.md 2.1 pairs SE 35581 with
-  AE 36581; that pair is wrong.
+  same body (verified: both open with the `PlayerCamera+0x28 == +0xD0` test).
 - SE calls a `ScreenSplatter` update (SE 16173) from Main::Update; on AE the matching call was not found inline (open).
 - All offsets used in section 3 (Sky, ProcessLists, ISM, TESWaterSystem, BGSAutoWater) match on both runtimes where CS uses them
   through `RelocationID` pairs; no SE/AE layout difference was found in this area.
@@ -436,7 +433,7 @@ original bytes).
 
 ## Appendix: raw notes
 
-Ghidra reads this round (read-only; AE program `/skyrim/ae/SkyrimSE.exe.unpacked.exe`, SE `/skyrim/se/...`):
+Ghidra reads (read-only; AE program `/skyrim/ae/SkyrimSE.exe.unpacked.exe`, SE `/skyrim/se/...`):
 
 - Job table dump: AE 0x142011970-0x142011db0 and SE 0x141dee210-0x141dee6a0 (`{function, name}` pairs; scratch script read the
   pairs with `read_memory`).
@@ -462,4 +459,4 @@ Ghidra reads this round (read-only; AE program `/skyrim/ae/SkyrimSE.exe.unpacked
   107127, 0x140772150 = 41390, 0x140772290 = 41391, 0x14076b360 = 41315, 0x14076b220 = 41314, 0x14074c0d0 = 40744, 0x1402a1270 =
   18647, 0x1406474c0 = 36581; SE 0x1405b4330 = 35581, 0x1405b3fd0 = 35578, 0x1406dd530 = 40376, 0x1406dd670 = 40377, 0x1412e20b0 =
   100409, 0x1401ad900 = 15033, 0x1401fa360 = 16173, 0x141298260 = 99036, 0x141298350 = 99039.
-- No measurements were taken this round.
+- No measurements were taken.

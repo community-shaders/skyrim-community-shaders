@@ -1,16 +1,14 @@
 # Engine threading map: animation and skinning
 
-Mapper `map-animation`, 2026-11-29. Skyrim SE 1.5.97 and AE 1.6.1170. Ghidra over HTTP (AE and SE databases, read-only), CS's
+Mapped on 2026-11-29. Skyrim SE 1.5.97 and AE 1.6.1170. Ghidra over HTTP (AE and SE databases, read-only), CS's
 source at org_integration d1c48b7c6, and two measured runs. "id" is an Address Library id, written SE / AE. Each claim is marked
 **[V]** verified (Ghidra, disassembly or measurement) or **[I]** inferred. The detailed findings with decompile excerpts are in
 appendix A (F1-F9); raw address lists and run labels in appendix B.
 
-> **CS's side has changed since this map.** It describes CS at org_integration d1c48b7c6. Stage A replaced the engine-read
-> window, its leases, `WindowWriters` and the close's wait with one copy group per update that starts at the render-safe
-> barrier and whose end signals stages 5-9 (`Snapshot::CopyGroup`, [../plans/rw-stagea.md](../plans/rw-stagea.md), decision
-> 295). The post-render list's Sky, Shared particles and Update grass jobs run on the main thread at the frame-job wait
-> ([../plans/rw-b2.md](../plans/rw-b2.md)), and the simulation lane splits Main::Update into passes
-> ([../plans/rw-b5.md](../plans/rw-b5.md)). The engine's side is unchanged.
+> **CS's side has changed since this map.** The engine-read window, its leases, `WindowWriters` and the close's wait are gone:
+> an update's readers are one copy group (`Snapshot::CopyGroup`), stages 5-9 are signalled at its seal, and the simulation lane
+> (`Simulation::Lane`) splits Main::Update into passes. The post-render list's Sky, Shared particles and Update grass jobs run on
+> the main thread at the frame-job wait. The engine's side is unchanged.
 
 ## 1. Summary
 
@@ -50,10 +48,7 @@ appendix A (F1-F9); raw address lists and run labels in appendix B.
 
 - `docs/development/skyrim-engine-notes.md`: "Which frame's bit each reader sees" (the stage order in Main::Update),
   "The actors' animation stamp", "Cell animations", "Animated cell object update".
-- `docs/development/plans/render-side-effects.md` S1 (stage events 5-9), S2 (frame counter), S4 (render-unsafe mask), S6, S9.
-- `docs/development/plans/rel-playeranim.md` (decision 292): the engine runs "Player animation" every update; the pose watch.
-- `docs/development/plans/cpu-scheduling.md` "Skyrim's job system": rings, 6-worker lists, `Finish` spins on `SwitchToThread`.
-- `docs/development/plans/decoupled-input-streaming.md` 2.1-2.3: Main::Update's call order, the serving thread's job table.
+- [main-loop.md](main-loop.md): Main::Update's call order, the serving thread's job table.
 
 ## 2. State table
 
@@ -67,7 +62,7 @@ state's writer.
 | Pose buffers and anim-interp timers (graph +0x220/+0x228, +0x1E8/+0x1EC, +0x230) | same | the generate in the same call | same | the interval is time based (0.08-0.25 s), so already rate independent beyond 400 units |
 | Bone **local** transforms (NiAVObject +0x48..+0x78; flattened tree entries) | generate + `FUN_140bc2fe0` (AE 63856), W list 3 (the player in its own job) | the world pass (list 4); game logic reading bones' local; HDT-SMP/CBPC style physics plugins (their own hooks/threads) | none beyond the list order | written every update (interpolated between graph steps) |
 | Bone **world** transforms (NiAVObject +0x7C..+0xAC), NPCs | Cell animations (SE 38111 / AE 39067) -> `FUN_14019c0f0` (AE 13291) -> `FUN_1402b3ae0` (AE 18889) Dynamic node `UpdateSelectedDownwardPass`; W list 4 after main stage 5 | vanilla renderer (accumulation, skin palettes at draw), CS DCLF frame values sampling (F, inside the engine-read window), shadow casters, hit detection and IK raycasts in the next update's jobs, camera (player), head tracking, Havok ragdoll keyframing, plugins (SMP, CBPC, Precision, TDM target points) | list order; DCLF `WindowWriters` waits for F; the cell-animation spin lock `0x1420f7628` | the one value the renderer reads. In vanilla written beside the main view's draw (mixed N-1/N). In native written after the game half, so each ticket samples the previous update's world pose (a one-update lag the engine has always had for NPCs) |
-| Bone world transforms, player (third and first person) | Non render-safe AI (SE 38133 / AE 39089) -> `FUN_1407394b0` (AE 40522): `NiAVObject::Update(root, {clock, 0x2001})`, wait main stage 7, then first person; W list 6 | as above; the player camera (built from the 3D root in `PlayerCharacter::Update`, next update) | stage 7 | the camera and the body are one update apart by construction (rel-judder.md); a render-rate camera would need a render-rate body |
+| Bone world transforms, player (third and first person) | Non render-safe AI (SE 38133 / AE 39089) -> `FUN_1407394b0` (AE 40522): `NiAVObject::Update(root, {clock, 0x2001})`, wait main stage 7, then first person; W list 6 | as above; the player camera (built from the 3D root in `PlayerCharacter::Update`, next update) | stage 7 | the camera and the body are one update apart by construction; a render-rate camera would need a render-rate body |
 | Global animation clock `DAT_1420f6a40` (NiUpdateData.time) | `FUN_14019c0f0` += delta; W list 4 | every `NiAVObject::Update` the engine issues (player, TES +0x98 root, controllers) | none | steps once per update |
 | Ragdoll / keyframed bodies (`bhkRagdoll`, `hkbRagdollDriver`) | Ragdoll animation (SE 38108 / AE 39064) -> `FUN_140770dc0` (AE 41373): **one serial loop over all high actors** (one W job), list 3; Ragdoll post physics (SE 38112 / AE 39068) after the Havok step (event 0xD) | Havok world step (W list 4), the bones (post physics), collision queries | list order, event 0xD, Havok world lock (I) | physics steps with the update's delta (`fMaxTime:HAVOK` caps it) |
 | Havok world step | `UpdateExteriorWorldJob` (SE ? / AE 18870) or `FUN_1402b3ae0`; W list 4 | everything physical in the next update | event 0xD | physics rate = update rate (capped by `fMaxTime`) |
@@ -140,8 +135,8 @@ Notes:
 
 - In native the stage events 5-9 are raised together after the game half, so lists 4-7 run strictly after the game half. In
   vanilla, list 4 starts at the sun cull, in the middle of Main::Draw.
-- Input is polled by "Poll controls" in list 6 and read by the next update's `PlayerCharacter::Update`
-  (decoupled-input-streaming.md 2.2). So input of update N+1 is gated by every NPC job of update N that precedes it in the chain.
+- Input is polled by "Poll controls" in list 6 and read by the next update's `PlayerCharacter::Update`. So input of update
+  N+1 is gated by every NPC job of update N that precedes it in the chain.
 
 ## 4. Why many animating NPCs slow the main thread
 
@@ -262,8 +257,8 @@ first point of N+1 that needs them.
   practice nearly everything in N+1 reads what lists 4-7 wrote. The earliest join would be `StartFrameJobs`, which only moves
   the wait from the end of N to the start of N+1: the main thread still waits the same time per iteration.
 - Blockers: the serving thread is one in-order chain with per-update events reset at Main::Update's start
-  (`BSThreadStagesManager` frame start, Main::Update +0x3E); a second cycle cannot start until the first ends. Rejected for the
-  same reason in decoupled-input-streaming.md section 5.4.
+  (`BSThreadStagesManager` frame start, Main::Update +0x3E); a second cycle cannot start until the first
+  ends.
 - Verdict: no gain on its own.
 
 ### O3. Animation as its own fixed-rate stage (recommended direction, large)
@@ -326,8 +321,9 @@ the NPC world transforms and Havok state on the game side, which is DCLF's frame
   Havok step and ragdoll post physics overlap CS's game frame instead of following it. Risk: anything else in CS's game half that
   reads NPC world transforms, Havok bodies or the scene structure after the capture (shadow caster selection, the light walk,
   UI producers) would race list 4, and so would list 4's other post-stage-5 entries: `IO` (3D attaches of finished loads), `VM render-safe`, `Low messages`, `Reset Low list helper`. Each needs an audit or a lease (the same rule as the frame values sampling).
-- Cut the capture's per-actor cost (+12 us per actor in Dev-Fast) and the game frame's (+6.5 us), and start the sampling job sooner
-  (decision 292's follow-up, rel-playeranim section 9). These do not decouple; they remove CS's share of the slope.
+- Cut the capture's per-actor cost (+12 us per actor in Dev-Fast) and the game frame's (+6.5 us), and start the sampling job
+  sooner.
+  These do not decouple; they remove CS's share of the slope.
 - Expected gain, from the n80 numbers: up to the 4.1 ms list 4 waits minus the sampling's own time, bounded below by the tail's
   ~3 ms. Measure with the same config (`crowd-anim.toml`).
 
@@ -349,7 +345,7 @@ the NPC world transforms and Havok state on the game side, which is DCLF's frame
    If a consumer thread exists, it is a ready-made way to move generate off the update's jobs.
 7. **SE offsets inside the bodies** (the update data fields, graph +0x1E8 etc.) were not re-read on SE; the table, the job entries
    and ShouldUseTaskQueue were. The SE program's names are sparse (Ghidra), so SE ids come from the table and address-library.
-8. **Plugins:** CBPC (18 threads, scaling with updates, cpu-scheduling.md), HDT-SMP, OAR/Nemesis and TDM hook the animation or bone
+8. **Plugins:** CBPC (18 threads, scaling with updates), HDT-SMP, OAR/Nemesis and TDM hook the animation or bone
    transforms. How each behaves with animation at its own rate is unknown.
 9. **Is `FUN_14019c3e0` (AE 13292, `NiAVObject::Update(TES +0x98)`, main thread) a world-root update** that also reaches actors?
    +0x98's node was not identified.
@@ -381,8 +377,8 @@ Non render-safe AI 38133 / 39089, Face morphing 38139 / 39096, Animated cell obj
 | 7 post render | **Face morphing** 0x1406d36b0, Sky, Shared particles, Update grass, End signal/sync, Post reset |
 
 After the table (0x142011df0..) come the dynamic list descriptors `uiDynamicPreRenderBatch:JobList` and
-`uiDynamicActorAnimBatch:JobList` (AE 0x142011e20; the 6-thread request at 0x142011e48 that cpu-scheduling.md names is this
-descriptor's thread count) [V for the strings, I for which list each sizes].
+`uiDynamicActorAnimBatch:JobList` (AE 0x142011e20; the 6-thread request at 0x142011e48 is this descriptor's thread
+count) [V for the strings, I for which list each sizes].
 
 ### F2. The animation jobs, decompiled (AE) [V]
 
@@ -395,7 +391,7 @@ descriptor's thread count) [V for the strings, I for which list each sizes].
 | `Job_Actor_animation` 0x1406d2670 | sets its thread's bit in the 3D-work mask (F3), job list 5: 0x1407709c0 queues `RunOneActorAnimationUpdateJob` 0x140776a90 per actor handle (a scrap array built by 0x140777480 from `ProcessLists +0x30`) and `RunOneActorUpdateSkyCellSkinJob` for a second array; Begin, Finish, Clear; `SetJobTaskEvent(7)`; restores the mask bit |
 | `Job_Ragdoll_animation` 0x1406d28f0 | 0x140770dc0: for each high actor handle (`ProcessLists +0x30`, count `+0x40`), skipping actors with flag bit 21 at `+0x10`, gets the ragdoll/`bhkCharRigidBodyController`-like object (0x140662910) and drives it (0x140e98d40 with the collision filter, 0x140e999e0); one job, serial over all actors, TLS memory context 0x3A; `SetJobTaskEvent(9)` |
 | `Job_Ragdoll_post_physics` 0x1406d2aa0 | `WaitForJobTask(0, 0xD)`, sets its mask bit, job list 8: 0x140770f40 queues `UpdateRagdollPostPhysics` per high actor; Begin, Finish; 0x1407c72a0; restores the bit; `SetJobTaskEvent(0xF)` |
-| `Job_Non_render_safe_AI` 0x1406d3210 | sets its bit twice (nested), `SetJobTaskEvent(0x13)`, `ProcessLists` 0x140771200(1), job list 9: 0x140771220 queues per-actor work; Begin, Finish; 0x140771a50; **`0x1407394b0(player)`** (the player's 3D update, AE id 40522, rel-judder.md); 0x14070e250(player +0xF8); 0x140771200(0); `SetJobTaskEvent(0x17)`; restores one bit; `Main::PostAIJobUpdate`; `SetJobTaskEvent(0x14)`; restores the other |
+| `Job_Non_render_safe_AI` 0x1406d3210 | sets its bit twice (nested), `SetJobTaskEvent(0x13)`, `ProcessLists` 0x140771200(1), job list 9: 0x140771220 queues per-actor work; Begin, Finish; 0x140771a50; **`0x1407394b0(player)`** (the player's 3D update, AE id 40522); 0x14070e250(player +0xF8); 0x140771200(0); `SetJobTaskEvent(0x17)`; restores one bit; `Main::PostAIJobUpdate`; `SetJobTaskEvent(0x14)`; restores the other |
 | `Job_Face_morphing` 0x1406d36b0 | job list 12: `impl_Job_Face_morphing` 0x140432f90 queues the facegen morph jobs; Begin, Finish |
 
 `ProcessLists +0x1e6` is the "run actor updates" gate both 0x1407709c0 and 0x140770ca0 check [V]. `ProcessLists +0x30/+0x40` is
@@ -409,7 +405,7 @@ This is the restriction the effort wants removed. Mechanics, from the decompiles
 - A job that may edit the scene graph ORs its own bit in at its start and restores the old state at its end (`FUN_1406d1f90(wasSet)`:
   set or clear with `lock or`/`lock and`) [V]. Jobs that do this: Actor animation, Ragdoll post physics, Non render-safe AI (twice) [V].
   The main thread's bit is set by Main::Update (AE 39034 with 1) and cleared by RenderPlayerView after the world draw
-  (AE 39034 with 0; SE 38080) [V, render-side-effects.md S4].
+  (AE 39034 with 0; SE 38080) [V].
 - `TaskQueueInterface::ShouldUseTaskQueue` (AE 0x1406d1f00):
 
   ```c
@@ -422,13 +418,13 @@ This is the restriction the effort wants removed. Mechanics, from the decompiles
 
   So "a thread other than me is inside a scene-graph-editing phase" makes the caller defer its 3D edit (attach, detach, model
   swap in `AIProcess::Update3DModel`) to the task queue, which the main thread drains later (Main::Update +0xB1C.., "task
-  queues", decoupled-input-streaming.md 2.1) [V for the test; I for every caller].
+  queues") [V for the test; I for every caller].
 - Meaning: the bit is a **cooperative scene-graph write claim**, not a lock. While the main thread renders (bit set from the
   update start to the world draw's end), job threads that want structural 3D changes queue them. Actor animation sets its own
   bit, so while it runs any other thread's 3D change also queues [V]. The name "Non render-safe AI" is the AI work that may only
   run after the world was drawn: its list ("render end") starts after stage event 6, and it waits on 7 before the first-person
-  update [V via rel-judder.md; I for the full list of what it does].
-- CS native: decision 14/34: `SideEffects::AfterRenderHalf` clears the main thread's bit (the engine's clear in Main::Draw,
+  update [V; I for the full list of what it does].
+- CS native: `SideEffects` clears the main thread's bit (the engine's clear in Main::Draw,
   AE 36559 +0xA0F / SE 35560 +0xA01, is thunked out), and phase 7 put it right after the capture.
 
 ### F4. One actor's animation update, top to bottom (AE) [V unless marked]
@@ -470,7 +466,7 @@ for each of 42 biped slots: FUN_140212310(ctx, slot)   // update each worn item'
 | +0x28 (u16) | bones-to-generate limit: 0xFFFF in ragdoll; `iMinBonesToGenerateWhileSitting:Animation` (5) when sitting (`+0xC8 & 0x3C000 == 0xC000`); 3 with actor `+0x204` bit 23 | |
 | +0x2A | forceUpdate: `FUN_1402e8570` (refr vfunc 0x100, or a door), or the actor is a teammate/combat-relevant (vfunc 0x240 with a default object, `+0xC8` state 9) or `+0x204` bits 17/29 | |
 | +0x2B | `FUN_14069e840`: graph variables (three `FixedStrings` +0x578/+0x580/+0x588 bools) all false: interpolation allowed | the graph, under its lock |
-| +0x2C | **isVisible**: 3D present and not `kNotVisible` (3D `+0xF4` bit 20) unless race flag `+0x108` bit 7; else `gFrameCounter - skinShader->lastAccumulatedFrameCount (+0x80) < fMaxFrameCounterDifferenceToConsiderVisible` (0.0667: the same frame only) | **render-side state** (the pre-cull and the accumulators' stamps, render-side-effects.md S6/S9) |
+| +0x2C | **isVisible**: 3D present and not `kNotVisible` (3D `+0xF4` bit 20) unless race flag `+0x108` bit 7; else `gFrameCounter - skinShader->lastAccumulatedFrameCount (+0x80) < fMaxFrameCounterDifferenceToConsiderVisible` (0.0667: the same frame only) | **render-side state** (the pre-cull and the accumulators' stamps) |
 | +0x2D | `bUseSPUGenerate:Animation` (default 0) and not in ragdoll | PS3 leftover; selects the deferred generate path below |
 | +0x2E | not in a "sync" set (FUN_140548620 on 0x143137780) and not mounted | |
 
@@ -552,7 +548,7 @@ Group 0 (job-side) events and their setters: 1 list 1 end; 2 `Job_UI`; 3 `Job_Co
 Group 1 (main-side) events: 1-4 Main::Update (AE 0x1406466cf..f9) after the TES grid update; 2 also by the camera helper
 `FUN_140733d10` (from `PlayerCharacter::Update`); 5 `CalculateAndDrawShadowCasterLights` (AE 0x1414cbcd4, after the sun cull); 6/7
 Main::Draw and Main::DrawFrame (6 after the world view, 7 after first person or at once without it); 8 after DrawInterface
-(DrawFrame 0x1406441e4); 9 after Renderer::Unlock [V sites; meanings from render-side-effects.md S1].
+(DrawFrame 0x1406441e4); 9 after Renderer::Unlock [V sites].
 
 **Who waits on what** (every `WaitForJobTask` caller, 14 sites) [V]:
 
@@ -620,9 +616,9 @@ The world transforms come later, in "Main render scene":
   unequips (`FUN_14070e250` -> `ActorEquipManager::EquipObject/UnequipObject`); a shader-state refresh for actors flagged at
   actor +0xE8 bit 20 [V]. The name "Anim SG" = the animation scene-graph pass: structural 3D edits, not transforms.
 
-### F6b. Corrections from rw-b3 and rw-b4 (SE / AE) [V unless marked]
+### F6b. Corrections (SE / AE) [V unless marked]
 
-rw-b3.md and [rw-b4.md](../plans/rw-b4.md) measured and decompiled what F6 inferred:
+Measured and decompiled, where F6 inferred:
 
 - **NPC bone worlds are written in Non render-safe AI (list 6), not in Cell animations.** The per-actor world pass SE 36951 /
   AE 37976 runs the 3D root's `UpdateDownwardPass` (vfunc 0x160) with `{clock, 0x2001}` only while Non render-safe AI's counter
@@ -646,7 +642,7 @@ rw-b3.md and [rw-b4.md](../plans/rw-b4.md) measured and decompiled what F6 infer
   AE 37995).
 - **Head tracking runs in the animation job and reads other actors' bones**: `Actor::ProcessTracking` (SE 36984 / AE 38009, vfunc
   0x910) calls `GetLookingAtLocation` (SE 36597 / AE 37605) on its target. Every such read measured read the target's last
-  update's pose (rw-b4.md section 6).
+  update's pose.
 
 ### F7. FaceGen morphs (AE) [V unless marked]
 
@@ -662,7 +658,7 @@ rw-b3.md and [rw-b4.md](../plans/rw-b4.md) measured and decompiled what F6 infer
   (`BSDynamicTriShape`; I). The queue is cleared after queuing [V]. When paused, Main::Update calls `FUN_140432550` inline
   (0x140646a8a) [V call; I that it is the paused path].
 - Rate coupling: morphs computed in update N's post render list are drawn by the renders of update N+1. In native, DCLF samples the
-  dynamic vertices in the window (snap3-facegen.md, snap3-facenoise.md; not re-read here).
+  dynamic vertices in the window (not re-read here).
 
 ### F8. Render-side inputs the animation reads (render -> game feedback) [V]
 
@@ -670,12 +666,12 @@ rw-b3.md and [rw-b4.md](../plans/rw-b4.md) measured and decompiled what F6 infer
 
 | Input | Written by (vanilla) | In CS native | Effect on animation |
 | --- | --- | --- | --- |
-| 3D `kNotVisible` (flags bit 20) | `HighActorCuller::Operate` (AE 40335 / SE 39262) from Main::Draw's camera setup (`Main::SetupSunAndSky` AE 36561 / SE 35562) | `SideEffects::DecideActorPreCull` on the game thread at the capture (decision 12, render-side-effects.md S6) | update data +0x2C isVisible; invisible -> FLT_MAX distance -> 0.25 s graph interval |
-| skin `BSShaderProperty::lastAccumulatedFrameCount` (+0x80) vs `gFrameCounter` (AE 411489 / SE 525008) | the accumulators' pass registration (0x1414b2a60 etc.) in the render | `ActorRate.cpp` stamps actors in last frame's shadow views at Main::Update; CS increments `gFrameCounter` once per update in `AfterRenderHalf` (decision 35) | a culled actor that casts a shadow counts as visible only with a stamp of **the same frame** (`fMaxFrameCounterDifferenceToConsiderVisible` 0.0667) |
+| 3D `kNotVisible` (flags bit 20) | `HighActorCuller::Operate` (AE 40335 / SE 39262) from Main::Draw's camera setup (`Main::SetupSunAndSky` AE 36561 / SE 35562) | `SideEffects::DecideActorPreCull` on the game thread at the capture | update data +0x2C isVisible; invisible -> FLT_MAX distance -> 0.25 s graph interval |
+| skin `BSShaderProperty::lastAccumulatedFrameCount` (+0x80) vs `gFrameCounter` (AE 411489 / SE 525008) | the accumulators' pass registration (0x1414b2a60 etc.) in the render | `ActorRate.cpp` stamps actors in last frame's shadow views at Main::Update; CS increments `gFrameCounter` once per update in `AfterRenderHalf` | a culled actor that casts a shadow counts as visible only with a stamp of **the same frame** (`fMaxFrameCounterDifferenceToConsiderVisible` 0.0667) |
 | camera position | `Main::WorldRootCamera()` world translate (+0xA0), moved by `PlayerCamera::Update` on the main thread | the same live node, read by the animation jobs | anim-interp distance; bones LOD table |
 
 If game updates and renders run at different rates, the stamp test is what couples: "this frame" means "this game update" only
-because CS moved the counter to once per update (decision 35). Any scheme that runs animation at its own rate must keep the stamp
+because CS moved the counter to once per update. Any scheme that runs animation at its own rate must keep the stamp
 and the counter on the same clock.
 
 ### F9. CS native's position in this order [V from CS source; times measured, section 4]
@@ -683,7 +679,7 @@ and the counter on the same clock.
 - Routed update: Main::DrawFrame is not called. CS's thunk at Main::Update's DrawFrame call (`MainUpdate_DrawFrame`,
   `Snapshot/Publication.cpp`) captures, runs the game half (DCLF `GameFrameStart` opens the engine-read window and kicks the frame
   values sampling job `FrameValues::KickSample`, which samples placements and **skin palettes from bone world transforms**), closes
-  the window (`EngineReadWindow::Close`, which since decision 292 first waits for that sampling job), then
+  the window (`EngineReadWindow::Close`, which first waits for that sampling job), then
   `SideEffects::AfterRenderHalf`: the S7 writes, the 3D mask clear (`setRenderUnsafe(false)` = AE 39034 / SE 38080), `gFrameCounter`
   +1, and **stage events 5 to 9 in order** (the `SetJobTaskEvent` detour drops the engine's own 5-9 inside the render half). Then the
   publish and `PaceGameUpdate`, then UpdateTimeManager and `WaitForFrameJobs`.
@@ -731,7 +727,7 @@ and the counter on the same clock.
 | interpolate / bone LOD / pose write | 0x140bafda0 / 0x140baf880 / 0x140bc2fe0 | 63581 / 63575 / 63856 | |
 | Graph world-from-root placement | 0x14066afa0 | 37364 | |
 | `Actor::UpdateNonRenderSafe` | 0x14066aa10 | 37360 | 36642 (0x1405f4150) |
-| Actor anim SG (per actor, Non render-safe AI) | 0x140771520 (from `ProcessActorAnimSG` 0x1407766c0) | 41381 | 40367 (render-side-effects.md) |
+| Actor anim SG (per actor, Non render-safe AI) | 0x140771520 (from `ProcessActorAnimSG` 0x1407766c0) | 41381 | 40367 |
 | Queue anim SG jobs | 0x140771220 | 41380 | |
 | Player 3D update | 0x1407394b0 | 40522 | |
 | TES cell animations driver | 0x14019c0f0 | 13291 | |

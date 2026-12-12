@@ -1,6 +1,6 @@
 # Engine threading map: physics, movement and actor processing
 
-Status: working map, 2026-11-29, by mapper `map-physics` for lead `re-readwindow`. Written as it is found.
+Mapped on 2026-11-29.
 Runtimes: Skyrim SE 1.5.97 and AE 1.6.1170. "AE n" / "SE n" are Address Library ids. `0x14...` addresses are image
 addresses (base 0x140000000) in the Ghidra programs `/skyrim/ae/...` and `/skyrim/se/...`. Marks: **[V]** verified in
 Ghidra (decompile or disassembly), **[M]** measured, **[I]** inferred (reasoning or community knowledge, not checked here).
@@ -31,7 +31,7 @@ The serving thread (JobListManager, AE 35423 / SE 34567) runs seven static lists
 on SE and AE (dumped with `read_memory`, appendix A). Rows named `... signal/sync`, `... sync`, `... signal` are the list
 markers (AE 0x1405fadb0 signal+sync, 0x1405fad90 signal, 0x1405fada0 sync; SE 0x140575190 / 0x140575170 / 0x140575180).
 
-| List (name in sched-plan.md) | Rows, in order (physics/movement rows in bold) |
+| List | Rows, in order (physics/movement rows in bold) |
 |---|---|
 | 1 "Main update cells" | TES animation, Water audio, Texture update, Combat manager, Partial Terrain Manager Update, JobListEnd |
 | 2 "Main update player" | **Actor update**, **Wait Player Update 1**, JobListEnd |
@@ -171,7 +171,7 @@ Main::Update's paused path writes the same two flags. 0x14328cd99 is read by AE 
 (`BSThreadStagesManager+8`, indexed by TLS +0x880). `WaitForJobTask(set, e)` (AE 69516 / SE 68167) waits on set `set`'s event
 `e` with `WaitForSingleObject(INFINITE)`. JobThreads (and the serving thread's jobs) use **set 0**; the **main thread uses
 set 1 for the whole update**, including inside `Main::DrawFrame` / `Main::Draw`. [V, decompile of both functions; the set
-numbering corrected per re-readwindow's `cs-engine-reads.md` 5.1-5.2 and re-checked: list 1's `JobListEnd` AE 0x1406d24a0 does
+numbering as in [update-order.md](update-order.md): list 1's `JobListEnd` AE 0x1406d24a0 does
 `SetJobTaskEvent(1)` then `WaitForJobTask(1, 1)`; list 2's end AE 0x1406d25e0 waits (1, 3); list 3's end AE 0x1406d29b0
 waits (1, 4); `Job_UI` AE 0x1406d23a0 sets 2.]
 
@@ -226,7 +226,7 @@ thread does not run the step but waits for it at `WaitForFrameJobs`, every updat
   `MovementControllerNPC` update (actor+0x150, AE 0x140784900, takes its mutex), then AE 0x140669760 and AE 0x1406698d0, which
   reach `ActorProcess::GetCharacterController` (AE 39856) and the controller's state machine. Mount riders run
   `bhkCharacterController` `TryMoveTo`-style casts (AE 0x140e9e2d0) here.
-- post-fades.md caught a movement job in `bhkCharacterStateOnGround::Unk_08` -> AE 0x140e84230 sleeping in
+- A dump caught a movement job in `bhkCharacterStateOnGround::Unk_08` -> AE 0x140e84230 sleeping in
   `BSReadWriteLock::LockForRead` on the **world lock bhkWorld+0xC598**: controller casts take the world read lock. [M, a dump]
 - **The player's controller is integrated here, on a JobThread, after `PlayerCharacter::Update` ran on the main thread.**
   `PlayerCharacter::Update` itself sets the controller's position and zero velocity (vfuncs +0x18 / +0x38, position x
@@ -250,7 +250,7 @@ thread does not run the step but waits for it at `WaitForFrameJobs`, every updat
   0x1406dc390) queues **`UpdateRagdollPostPhysics` AE 41447 (SE 40431)** per actor into job list 8: for ragdolled or
   knocked-down actors it calls AE 0x1407c8560 and AE 0x140674ac0, then the Actor vfunc +0x570 (post-physics update). This is
   where ragdoll body transforms go back into the skeleton's bones, on JobThreads, during the engine render. Then sets (0,0xF).
-  Measured: `RagdollsPostphysics` ran 49,036 jobs in 937 rounds in the guard-fight ragdoll run (sched-p3.md). [M]
+  Measured: `RagdollsPostphysics` ran 49,036 jobs in 937 rounds in the guard-fight ragdoll run. [M]
 
 ### 4.3 Physics-driven clutter and animated references [V]
 
@@ -264,8 +264,8 @@ the collision objects during the step's post-step pass]
 ### 4.4 Process lists on the main thread and in jobs [V]
 
 - Main::Update +0x741 calls ProcessLists AE 41391 0x140772290: it updates `interfaceEffects` (+0x128) under
-  `interfaceEffectsLock` (+0x140). +0x8E6 calls AE 41390 0x140772150: the global and magic temp effects. (decoupled-input-
-  streaming.md calls +0x741 "ProcessLists update (actors)"; it is the effects update.) +0x7xx also runs AE 0x140767ee0,
+  `interfaceEffectsLock` (+0x140). +0x8E6 calls AE 41390 0x140772150: the global and magic temp effects. +0x7xx also runs AE
+  0x140767ee0,
   0x1407685b0, 0x14076aac0, 0x14076b220, 0x14076b360 (dead-actor cleanup, package locations, low-process bookkeeping).
 - Actor AI runs in jobs: "Actor update" (list 2, AE 41367 queues `UpdateActor` per high actor), "Process lists" (list 4, Main
   AE 36580: the middle/low process updates), "Update low list helper 1-3" (ProcessLists AE 41303, skipped while paused or in
@@ -277,24 +277,23 @@ the collision objects during the step's post-step pass]
 - Havok's own pool (`hkCpuJobThreadPool`, `iNumThreads:HAVOK`, default 1) is created lazily by AE 79368 0x140edbea0 from the
   step when the world's simulation type (hkpWorld +0x178) is 3. Only the multithreaded path (`stepMultithreaded`, AE
   0x140b3e560, job queue and pool at AE 0x1431c67d8 id 409554 +0x28/+0x30) uses it; otherwise the step is single-threaded on
-  the JobThread running Cell animations. The census sees the Havok worker at 0.04 cores (sched-p6.md). [M]
+  the JobThread running Cell animations. The census sees the Havok worker at 0.04 cores. [M]
 - Every thread that runs Havok code needs a Havok memory router: BSThreads get one from `HavokThreadMemorySink` (AE 79103 /
-  SE 77215); JobThreads are pre-registered with a 0x32000 stack (AE 79091 / SE 77203). CS's TBB host threads replicate this
-  (sched-p3.md, sched-p3b.md). Any new physics thread must too.
+  SE 77215); JobThreads are pre-registered with a 0x32000 stack (AE 79091 / SE 77203). CS's TBB host threads replicate this.
+  Any new physics thread must too.
 - World lock: `bhkWorld+0xC598` (`BSReadWriteLock`, `{writer thread id, count}`, high bit = write-held), used only when
   `bUseWorldLock:HAVOK`. The step holds it **for write for the whole step**. Readers: character controller casts, picks,
   camera casts, raycasts (`bhkWorld::HavokWorld_EnterReadLock` AE 77926 0x140e8a370 / SE 76092 0x140dab010; write AE 77928 /
-  SE 76094). Measured: write-held 2-3% of the time, about 1,000 short holds a second in normal play (post-collapse.md,
-  `lockwatch.py`). [M]
+  SE 76094). Measured: write-held 2-3% of the time, about 1,000 short holds a second in normal play (`lockwatch.py`). [M]
 - `bhkWorld+0xC5A0` is a second lock guarding the step-listener array. `+0xC5D8` / `+0xC5DC` are batch counters (AE 77905 /
   77906 and 77908 / 77909): while non-zero, entity and constraint adds are queued (up to 200, `bhkWorldM` AE 0x140e850f0) and
   flushed at the count's end or at the next step. Main::Update wraps the save/load update and the paused-path task queues in
   them. [V]
 
-### 4.6 Measured with `CS_HAVOK_SPLIT=observe` (havokq, 2026-12-01) [M]
+### 4.6 Measured with `CS_HAVOK_SPLIT=observe` [M]
 
-Native Vulkan, decoupled lane, crowd-anim (n0 / n40 / n80), lane-combat and ragdolls. Tables and run ids:
-[havokq.md](../plans/havokq.md) section 2.
+Native Vulkan, decoupled lane, crowd-anim (n0 / n40 / n80), lane-combat and
+ragdolls.
 
 - **simType 2**, single-threaded: 3 psi steps (`hkpWorld::stepDeltaTime` SE 60562 / AE 61410) a lane step.
 - **Physics time is lost in decoupled native.** SSE Display Tweaks sets `fMaxTime` from the main passes' frame time (1/240 s
@@ -338,7 +337,7 @@ Native Vulkan, decoupled lane, crowd-anim (n0 / n40 / n80), lane-combat and ragd
   `Job_Post_process` AE 0x1406d34b0 waits (0,0x14) from Non render-safe AI, then Main AE 36588 0x1406479e0 runs the task queue
   interface and `BSTaskPool` processing. So CBPC's per-actor bone simulation most likely runs on a JobThread in list 6, after
   the actors' 3D updates and during the engine render, fanning out onto ConcRT's own pool (the census counts 18 CBPC threads,
-  0.15 cores at the cap, 0.9-1.2 cores uncapped: its work scales with the update rate, cpu-scheduling.md).
+  0.15 cores at the cap, 0.9-1.2 cores uncapped: its work scales with the update rate).
 - Open: confirm the hook site and thread with a stack sample (section 9).
 
 ### 5.2b CBPC, disassembled (rw-b4) [V]
@@ -364,7 +363,7 @@ their bodies inside the world pass (`bhkBlendCollisionObject` at blend 0), see a
 | Ragdoll bone transforms | `UpdateRagdollPostPhysics` AE 41447 / SE 40431 (JobThreads, list 4 after (0,0xD)) | the next update's animation and skinning, the capture | job order; (0,0xD) | one write per update; needs the step of the same update |
 | Ragdoll drive targets / step listeners (bhkWorld +0xC530, count +0xC540) | `BShkbAnimationGraph` AE 63587 -> AE 77924 (animation jobs, list 3) | the step's pre/post step calls | lock +0xC5A0; cleared after every step | **must be re-registered each update before the step**; a step without an animation update drives nothing |
 | Character controller state (position, velocity, support, state machine) | `UpdatePlayerMovementJob` AE 41445 / `UpdateActorMovementJob` AE 41444 -> AE 37350 (JobThreads, list 3); `PlayerCharacter::Update` special path (main) | `PlayerCharacter::Update` (next update), the camera, AI, Non render-safe AI's 3D placement | world read lock for casts; `MovementControllerNPC` mutex | integrated once per update with the update's delta: movement speed per update is delta-driven, collision response per update |
-| Actor `data.location` / angle | movement jobs (list 3) | `PlayerCharacter::Update` and the camera (next update, so camera lags), AI, scripts, CS capture | job order | one update of lag between movement and camera (rel-enginelat.md) |
+| Actor `data.location` / angle | movement jobs (list 3) | `PlayerCharacter::Update` and the camera (next update, so camera lags), AI, scripts, CS capture | job order | one update of lag between movement and camera |
 | Player third-person 3D root | Non render-safe AI's player part AE 40522 (JobThread, list 6, after (1,7)) | the next update's camera (built from the root), the capture | render event (1,7) | moves after the render of the same update |
 | `ProcessLists` high/middle/low arrays (+0x30.. +0x90), `runMovement` +0x1E5 etc. | ProcessLists updates (main thread and list 4 jobs) | every per-actor job list | `ProcessLists` spin locks per effect array; job order | per update; actors are split into lists by distance, the low list is round-robin per update |
 | HDT-SMP bone transforms | `SkyrimPhysicsWorld::writeTransform` (main thread, +0x9DC hook) | the cull? (no: after it), the engine draw, the capture | its own mutex; TBB task wait | one solve per Main::Update |
@@ -385,12 +384,12 @@ their bodies inside the world pass (`bhkBlendCollisionObject` at blend 0), see a
   4. **List 4 cannot start before the engine render's shadow culls (1,5)**, so the step always starts inside DrawFrame (in
      native: after CS's render half).
 - Parallel: per-actor `UpdateActor`, movement, animation, ragdoll post physics and non-render-safe AI jobs fan out to the six
-  frame-list workers (every list asks for 6 threads, cpu-scheduling.md), but all of them take the world read lock for casts and
+  frame-list workers (every list asks for 6 threads), but all of them take the world read lock for casts and
   wait while the step holds it for write.
 - **Why many NPCs slow the update:** each high actor adds one movement job (controller casts under the world read lock), one
   animation job, one ragdoll-drive iteration in a serial loop, post-physics and non-render-safe jobs, and more Havok bodies to
-  step. The chain is per update, so its length adds to every update the main thread waits for. [I from structure; the
-  per-job counts are measured in sched-p3.md]
+  step. The chain is per update, so its length adds to every update the main thread waits for. [I from
+  structure]
 
 ## 8. Decoupling options
 
@@ -442,13 +441,13 @@ The goal: the main thread's update rate (and input) independent of the engine's 
 ### 8.5 Parallelise the serial pieces (independent of the rate split)
 
 - Ragdoll animation's serial loop (AE 41373) into per-actor jobs; `iSimType 4` (multithreaded Havok) with `iNumThreads` > 1, or
-  Havok's jobs on the shared TBB budget (cpu-scheduling.md phase 6). Low-medium risk, shortens the chain the main thread waits
+  Havok's jobs on the shared TBB budget. Low-medium risk, shortens the chain the main thread waits
   for, but keeps the coupling.
 
 ### SE / AE differences
 
 - The job table, list order, the step, the time setter and the TES cell update are the same code on SE and AE (ids paired
-  above). JobThread count: physical cores on AE, logical CPUs on SE (cpu-scheduling.md).
+  above). JobThread count: physical cores on AE, logical CPUs on SE.
 - `bhkWorld` layout: CommonLib moves the tail (from +0xC5D8: cinfo, tau, damping) only from AE 1.7.99; on 1.6.1170 the fields
   used here (+0xC530.., +0xC598, +0xC5A0, +0xC5D8.., +0xC5F9) are at the same offsets as SE. [V the code uses the same offsets on
   AE 1.6.1170; SE offsets I, not decompiled]
