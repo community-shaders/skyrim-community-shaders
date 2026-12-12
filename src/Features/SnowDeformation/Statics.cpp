@@ -445,6 +445,15 @@ struct GeometryRecord
 	bool roadLayer = false;
 	bool landscapeTex = false;
 	bool pavingTex = false;
+	// The geometry's name facts (GeometryNameFacts), copied in so a draw reads one table slot.
+	bool nameEngineDecal : 1 = false;
+	bool nameBloodPool : 1 = false;
+	bool nameMountainCliff : 1 = false;
+	bool nameDrift : 1 = false;
+	bool nameBridge : 1 = false;
+	bool nameRoad : 1 = false;
+	// Set once the capture log line for this geometry's name has been looked up.
+	bool captureLogChecked : 1 = false;
 	MatoClass mato = MatoClass::kNoReference;
 	bool seasonsProj = false;
 	bool seasonsStatic = false;
@@ -453,6 +462,8 @@ struct GeometryRecord
 	float depth = 0.0f;
 	uint32_t depthVersion = 0;
 };
+// A record and its key fill one 64-byte table slot.
+static_assert(sizeof(GeometryRecord) <= 56);
 
 static SD_InlinePointerTable<GeometryRecord> sGeometryRecordCache;
 
@@ -485,6 +496,12 @@ static GeometryRecord& RecordOf(RE::BSGeometry* a_geometry, RE::BSLightingShader
 		r.name = name;
 		auto& nameFacts = NameFactsOf(a_geometry);
 		r.iceName = nameFacts.iceFamily;
+		r.nameEngineDecal = nameFacts.engineDecal;
+		r.nameBloodPool = nameFacts.bloodPool;
+		r.nameMountainCliff = nameFacts.mountainCliff;
+		r.nameDrift = nameFacts.drift;
+		r.nameBridge = nameFacts.bridge;
+		r.nameRoad = nameFacts.road;
 		if (a_material) {
 			r.path = ClassifySnowPath(a_material);
 			if (auto diffuse = DiffusePathOf(a_material)) {
@@ -557,9 +574,9 @@ void SnowDeformation::SetProjectedSnowBit(RE::BSLightingShader* a_shader, RE::BS
 	if (!passProjected && !treeAnim &&
 		(rec.mato == MatoClass::kSnow || rec.mato == MatoClass::kSnowSeasons) &&
 		!a_pass->shaderProperty->flags.any(Flag::kLODObjects, Flag::kHDLODObjects) &&
-		!NameFactsOf(a_pass->geometry).engineDecal)
+		!rec.nameEngineDecal)
 		extraDescriptor |= uint32_t(State::ExtraFeatureDescriptors::SnowObjectBarePass);
-	if (passProjected && !treeAnim && rec.mato != MatoClass::kNotSnow && !NameFactsOf(a_pass->geometry).engineDecal) {
+	if (passProjected && !treeAnim && rec.mato != MatoClass::kNotSnow && !rec.nameEngineDecal) {
 		extraDescriptor |= uint32_t(State::ExtraFeatureDescriptors::SnowProjectedIsSnow);
 		bindSnowSet = true;
 	}
@@ -613,15 +630,14 @@ void SnowDeformation::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 		return;
 
 	auto& rec = RecordOf(a_pass->geometry, static_cast<RE::BSLightingShaderMaterialBase*>(a_pass->shaderProperty->material));
-	const auto& passFacts = NameFactsOf(a_pass->geometry);
 	using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 	const auto& flags = a_pass->shaderProperty->flags;
-	const bool engineDecal = !rec.bloodTex && passFacts.engineDecal &&
+	const bool engineDecal = !rec.bloodTex && rec.nameEngineDecal &&
 	                         !flags.any(Flag::kLODObjects, Flag::kHDLODObjects, Flag::kLODLandscape);
 	if (engineDecal)
 		return;
 	if (rec.bloodTex) {
-		const bool poolQuad = NameFactsOf(a_pass->geometry).bloodPool;
+		const bool poolQuad = rec.nameBloodPool;
 		const bool decalMode = globals::game::shadowState->GetRuntimeData().rasterStateDepthBiasMode != 0 ||
 		                       flags.any(Flag::kDecal, Flag::kDynamicDecal);
 		if (decalMode || poolQuad) {
@@ -641,7 +657,6 @@ void SnowDeformation::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 
 	auto eye = globals::game::frameBufferCached.GetCameraPosAdjust();
 
-	auto& nameFacts = NameFactsOf(a_pass->geometry);
 	if (flags.any(Flag::kLODObjects, Flag::kHDLODObjects))
 		return;
 	const uint32_t depthBiasMode = globals::game::shadowState->GetRuntimeData().rasterStateDepthBiasMode;
@@ -672,7 +687,7 @@ void SnowDeformation::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 			return;
 
 		const auto& wbCenter = a_pass->geometry->worldBound.center;
-		bool mountainFeature = rec.path.mountain || nameFacts.mountainCliff;
+		bool mountainFeature = rec.path.mountain || rec.nameMountainCliff;
 		if (mountainFeature) {
 			const uint32_t depthVersion = snowDepthVersion.load(std::memory_order_acquire);
 			if (rec.depthVersion != depthVersion || rec.depthX != wbCenter.x || rec.depthY != wbCenter.y) {
@@ -700,9 +715,9 @@ void SnowDeformation::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	}
 
 	const bool fadeExempt = rec.path.naturalFeature || rec.iceName;
-	const bool fullCoat = nameFacts.drift;
-	const bool bridge = nameFacts.bridge || rec.roadTex == 2;
-	bool road = !bridge && nameFacts.road && (rec.landscapeTex || rec.pavingTex);
+	const bool fullCoat = rec.nameDrift;
+	const bool bridge = rec.nameBridge || rec.roadTex == 2;
+	bool road = !bridge && rec.nameRoad && (rec.landscapeTex || rec.pavingTex);
 	const char* roadVia = road ? "name" : (bridge ? "bridge excluded" : "no");
 	if (!road && !bridge && rec.roadLayer) {
 		road = true;
@@ -736,13 +751,16 @@ void SnowDeformation::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	if (!capturedStaticsSet.insert(a_pass->geometry).second)
 		return;
 
-	if (!nameFacts.capturedLogged) {
-		nameFacts.capturedLogged = true;
-		const char* diffusePath = "";
-		if (auto path = DiffusePathOf(static_cast<RE::BSLightingShaderMaterialBase*>(a_pass->shaderProperty->material)))
-			diffusePath = path;
-		logger::info("[SNOW DEFORMATION] captured '{}' road={} (via {}) tex='{}'",
-			a_pass->geometry->name.c_str(), road ? "yes" : "no", roadVia, diffusePath);
+	if (!rec.captureLogChecked) {
+		rec.captureLogChecked = true;
+		if (auto& nameFacts = NameFactsOf(a_pass->geometry); !nameFacts.capturedLogged) {
+			nameFacts.capturedLogged = true;
+			const char* diffusePath = "";
+			if (auto path = DiffusePathOf(static_cast<RE::BSLightingShaderMaterialBase*>(a_pass->shaderProperty->material)))
+				diffusePath = path;
+			logger::info("[SNOW DEFORMATION] captured '{}' road={} (via {}) tex='{}'",
+				a_pass->geometry->name.c_str(), road ? "yes" : "no", roadVia, diffusePath);
+		}
 	}
 
 	capturedStatics.push_back({ RE::NiPointer<RE::BSGeometry>(a_pass->geometry), a_pass->geometry->world, road || flags.any(Flag::kProjectedUV) || !fadeExempt });
@@ -1841,12 +1859,44 @@ void SnowDeformation::HoldContactInputs(uint32_t a_passClock)
 	contactHeldPassClock = a_passClock;
 }
 
+const std::vector<RE::NiPointer<RE::BSGeometry>>& SnowDeformation::ContactGeometriesOf(RE::FormID a_formID, RE::NiAVObject* a_root)
+{
+	auto& list = contactGeometryLists[a_formID];
+	// Worn pieces hang off the root itself, so the identity of its children catches an outfit change at once.
+	uint64_t rootChildren = 0xCBF29CE484222325ull;
+	if (auto* node = a_root->AsNode())
+		for (const auto& child : node->GetChildren())
+			rootChildren = (rootChildren ^ reinterpret_cast<uintptr_t>(child.get())) * 0x100000001B3ull;
+	bool rebuild = list.root != a_root || list.rootChildren != rootChildren || (contactSweepFrame + a_formID) % kContactListCaptures == 0;
+	// A kept geometry is used only while its parent chain still ends at this root. That is the walk's own membership
+	// test, and it keeps the raw bone pointers of a skin inside a live skeleton.
+	for (size_t i = 0; i < list.geometries.size() && !rebuild; ++i) {
+		const RE::NiAVObject* node = list.geometries[i].get();
+		while (node && node != a_root)
+			node = node->parent;
+		rebuild = !node;
+	}
+	if (rebuild) {
+		list.root = a_root;
+		list.rootChildren = rootChildren;
+		list.geometries.clear();
+		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
+			list.geometries.emplace_back(a_geometry);
+			return RE::BSVisit::BSVisitControl::kContinue;
+		});
+	}
+	list.capture = contactSweepFrame;
+	return list.geometries;
+}
+
 void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_coatOnly)
 {
 	contactDrawsLast = 0;
 	contactSkinDrawsLast = 0;
 	contactCarriedLast = 0;
 	const bool coatFall = false;
+	if (contactActors.empty())
+		contactGeometryLists.clear();
 	if ((contactProps.empty() && contactActors.empty() && !coatFall) || !EnsureContactResources())
 		return;
 	auto* context = a_context;
@@ -2325,7 +2375,8 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 				return RE::BSVisit::BSVisitControl::kContinue;
 			};
 			if (!coatOnlyWalk)
-				RE::BSVisit::TraverseScenegraphGeometries(root, std::ref(visitGeometry));
+				for (const auto& geometry : ContactGeometriesOf(ref->GetFormID(), root))
+					visitGeometry(geometry.get());
 			const bool rootHidden = root->GetAppCulled() && !firstPersonPlayer;
 			if (!coatOnlyWalk && !actor.corpse && contactSkinDrawsLast == drawsBeforeActor && !rootHidden) {
 				if (auto it = stampBoneCache.find(ref->GetFormID()); it != stampBoneCache.end()) {
@@ -2341,6 +2392,8 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 				}
 			}
 		}
+		// A list no actor asked for in this capture is dropped, and with it the hold on its geometries.
+		std::erase_if(contactGeometryLists, [&](const auto& a_entry) { return a_entry.second.capture != contactSweepFrame; });
 		globals::profiler->EndPass();
 	}
 

@@ -27,7 +27,11 @@ namespace
 
 	bool LsShadowPass(uint32_t a_cat) { return a_cat == kLsShadowSun || a_cat == kLsShadowLocal || a_cat == kLsSkyOcclusion; }
 
+	// Edge gate bits (LsEdgeDetail): 1 = the trail map is touched, 2 = snow depth or coverage varies, 4 = water in reach, 16 = exclusion mask.
 	constexpr int kLsGateMask = 23;
+	// The sun cascades leave bit 2 out. Depth and coverage are bilinear between land vertices, so the land's own triangles carry them;
+	// trails, exclusions and water ends change inside a triangle and keep their tessellation.
+	constexpr int kLsShadowGateMask = 21;
 	constexpr float kLsMaxFactor = 64.0f;
 	constexpr float kLsGuard = 0.05f;
 	constexpr float kLsLift = 512.0f;
@@ -49,9 +53,9 @@ namespace
 	STATIC_ASSERT_ALIGNAS_16(LsCBData);
 
 	constexpr uint32_t kLsRecordStride = 768;
-	constexpr uint32_t kLsRecordStart = 64;
 	constexpr uint32_t kLsRecordMax = 1024;
-	static_assert(sizeof(LsCBData) <= kLsRecordStride && kLsRecordStride % 256 == 0);
+	constexpr uint32_t kLsRecordRing = 2048;
+	static_assert(sizeof(LsCBData) <= kLsRecordStride && kLsRecordStride % 256 == 0 && kLsRecordMax <= kLsRecordRing);
 
 	constexpr float kLsSmallExclusionReach = 100.0f;
 
@@ -135,8 +139,9 @@ namespace
 		std::unordered_map<uint64_t, LsEntry> entries;
 		std::unique_ptr<ConstantBuffer> drawCB;
 		std::unique_ptr<ConstantBuffer> shellCB;
-		winrt::com_ptr<ID3D11Buffer> recordCB[2];
-		uint32_t recordCapacity = 0;
+		winrt::com_ptr<ID3D11Buffer> recordCB;
+		uint32_t recordHead = 0;
+		bool recordAppend = false;
 		bool recordRefused = false;
 		std::vector<LsCBData> records;
 		std::vector<const LsCapture*> recordDraws;
@@ -166,46 +171,43 @@ namespace
 	LsState ls;
 	SnowDeformation::ShellCB lsCB{};
 
-	// The prepass replay's constants in one Map, bound per draw by offset; two copies alternate because the
-	// runtime's redundancy filter ignores offsets on a rebound buffer.
-	bool LsUploadRecords(ID3D11DeviceContext* a_context)
+	// The prepass replay's constants in one Map, bound per draw by offset. The buffer is a ring: a frame appends its
+	// records with NO_OVERWRITE and only the wrap discards, because the driver can stall on a DISCARD of a buffer
+	// this size. a_base receives the index of the frame's first record.
+	bool LsUploadRecords(ID3D11DeviceContext* a_context, uint32_t& a_base)
 	{
 		const uint32_t count = uint32_t(ls.records.size());
-		if (count == 0 || count > kLsRecordMax)
+		if (count == 0 || count > kLsRecordMax || ls.recordRefused)
 			return false;
-		if (count > ls.recordCapacity) {
-			if (ls.recordRefused)
+		if (!ls.recordCB) {
+			auto* device = globals::d3d::device;
+			D3D11_BUFFER_DESC desc{};
+			desc.ByteWidth = kLsRecordRing * kLsRecordStride;
+			desc.Usage = D3D11_USAGE_DYNAMIC;
+			desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			if (FAILED(device->CreateBuffer(&desc, nullptr, ls.recordCB.put()))) {
+				ls.recordRefused = true;
+				logger::info("[SNOW DEFORMATION] landscape record buffer: {} records refused; per-draw updates stay", kLsRecordRing);
 				return false;
-			uint32_t capacity = std::max(ls.recordCapacity, kLsRecordStart);
-			while (capacity < count)
-				capacity *= 2;
-			winrt::com_ptr<ID3D11Buffer> buffers[2];
-			for (int i = 0; i < 2; i++) {
-				D3D11_BUFFER_DESC desc{};
-				desc.ByteWidth = capacity * kLsRecordStride;
-				desc.Usage = D3D11_USAGE_DYNAMIC;
-				desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-				desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-				if (FAILED(globals::d3d::device->CreateBuffer(&desc, nullptr, buffers[i].put()))) {
-					ls.recordRefused = true;
-					logger::info("[SNOW DEFORMATION] landscape record buffer: {} records refused; per-draw updates stay", capacity);
-					return false;
-				}
-				Util::SetResourceName(buffers[i].get(), i ? "SnowDeformation::LandscapeRecords1" : "SnowDeformation::LandscapeRecords0");
 			}
-			ls.recordCB[0] = buffers[0];
-			ls.recordCB[1] = buffers[1];
-			ls.recordCapacity = capacity;
+			Util::SetResourceName(ls.recordCB.get(), "SnowDeformation::LandscapeRecords");
+			D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+			ls.recordAppend = SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof(options))) && options.MapNoOverwriteOnDynamicConstantBuffer;
+			ls.recordHead = kLsRecordRing;
 		}
-		for (auto& buffer : ls.recordCB) {
-			D3D11_MAPPED_SUBRESOURCE mapped{};
-			if (FAILED(a_context->Map(buffer.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-				return false;
-			auto* dst = static_cast<uint8_t*>(mapped.pData);
-			for (uint32_t r = 0; r < count; r++)
-				memcpy(dst + size_t(r) * kLsRecordStride, &ls.records[r], sizeof(LsCBData));
-			a_context->Unmap(buffer.get(), 0);
-		}
+		const bool wrap = !ls.recordAppend || ls.recordHead + count > kLsRecordRing;
+		if (wrap)
+			ls.recordHead = 0;
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		if (FAILED(a_context->Map(ls.recordCB.get(), 0, wrap ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped)))
+			return false;
+		a_base = ls.recordHead;
+		auto* dst = static_cast<uint8_t*>(mapped.pData) + size_t(a_base) * kLsRecordStride;
+		for (uint32_t r = 0; r < count; r++)
+			memcpy(dst + size_t(r) * kLsRecordStride, &ls.records[r], sizeof(LsCBData));
+		a_context->Unmap(ls.recordCB.get(), 0);
+		ls.recordHead += count;
 		return true;
 	}
 
@@ -630,28 +632,30 @@ uint32_t SnowDeformation::DrawLandscapeSnowPrepass(ID3D11DeviceContext* a_contex
 							placed = placed && std::abs(world.rotate.entry[r][c] - (r == c ? 1.0f : 0.0f)) <= 1e-4f;
 					if (!placed)
 						continue;
-					const auto latticeZ = [&](int a_ix, int a_iy) { return double(lattice[size_t(qy * 16 + a_iy) * 33 + size_t(qx * 16 + a_ix)]); };
+					const float* quadRows = &lattice[size_t(qy * 16) * 33 + size_t(qx * 16)];
+					float zLo = std::numeric_limits<float>::max();
+					float zHi = std::numeric_limits<float>::lowest();
+					for (int iy = 0; iy <= 16; iy++) {
+						const float* row = quadRows + size_t(iy) * 33;
+						for (int ix = 0; ix <= 16; ix++) {
+							zLo = std::min(zLo, row[ix]);
+							zHi = std::max(zHi, row[ix]);
+						}
+					}
+					// The box test comes first: it rejects most quads the game culled without touching the lattice again.
+					const double box[2][3] = { { x0, y0, double(zLo) - 32.0 }, { x0 + kQuad, y0 + kQuad, double(zHi) + rise } };
+					if (!LsBoxMeetsView(guarded, box))
+						continue;
 					bool landOut = false;
 					for (const auto& p : view) {
 						landOut = true;
 						for (int iy = 0; iy <= 16 && landOut; iy++)
 							for (int ix = 0; ix <= 16 && landOut; ix++)
-								landOut = p[0] * (x0 + ix * kShellVertexSpacing) + p[1] * (y0 + iy * kShellVertexSpacing) + p[2] * latticeZ(ix, iy) + p[3] < 0.0;
+								landOut = p[0] * (x0 + ix * kShellVertexSpacing) + p[1] * (y0 + iy * kShellVertexSpacing) + p[2] * double(quadRows[size_t(iy) * 33 + size_t(ix)]) + p[3] < 0.0;
 						if (landOut)
 							break;
 					}
 					if (!landOut)
-						continue;
-					double zLo = std::numeric_limits<double>::max();
-					double zHi = std::numeric_limits<double>::lowest();
-					for (int iy = 0; iy <= 16; iy++) {
-						for (int ix = 0; ix <= 16; ix++) {
-							zLo = std::min(zLo, latticeZ(ix, iy));
-							zHi = std::max(zHi, latticeZ(ix, iy));
-						}
-					}
-					const double box[2][3] = { { x0, y0, zLo - 32.0 }, { x0 + kQuad, y0 + kQuad, zHi + rise } };
-					if (!LsBoxMeetsView(guarded, box))
 						continue;
 					uint64_t desc = 0;
 					std::memcpy(&desc, &rendererData->vertexDesc, sizeof(desc));
@@ -706,14 +710,20 @@ uint32_t SnowDeformation::DrawLandscapeSnowPrepass(ID3D11DeviceContext* a_contex
 	for (const auto& cap : culled)
 		prepare(cap);
 
-	const bool byOffset = EnsureRecordContext() && LsUploadRecords(a_context);
+	uint32_t recordBase = 0;
+	const bool byOffset = EnsureRecordContext() && LsUploadRecords(a_context, recordBase);
 	ID3D11InputLayout* boundLayout = nullptr;
 	const uint32_t issued = uint32_t(ls.records.size());
 	for (uint32_t i = 0; i < issued; i++) {
 		const LsCapture& cap = *ls.recordDraws[i];
 		if (byOffset) {
-			ID3D11Buffer* buffer = ls.recordCB[i & 1].get();
-			const UINT first = i * (kLsRecordStride / 16);
+			// The slot is cleared first: the runtime drops a rebind of the buffer already in it, new offset or not.
+			ID3D11Buffer* buffer = ls.recordCB.get();
+			ID3D11Buffer* none = nullptr;
+			const UINT first = (recordBase + i) * (kLsRecordStride / 16);
+			a_context->VSSetConstantBuffers(11, 1, &none);
+			a_context->HSSetConstantBuffers(11, 1, &none);
+			a_context->DSSetConstantBuffers(11, 1, &none);
 			const UINT num = kLsRecordStride / 16;
 			staticsContext1->VSSetConstantBuffers1(11, 1, &buffer, &first, &num);
 			staticsContext1->HSSetConstantBuffers1(11, 1, &buffer, &first, &num);
@@ -847,7 +857,7 @@ void SnowDeformation::LandscapeSnowSetup(RE::BSRenderPass* a_pass, bool a_lighti
 		const auto& grid = lsCB.GridOrigin;
 		LsCBData data{
 			{ float(double(t.x) - double(grid.x)), float(double(t.y) - double(grid.y)), t.z, kLsLift },
-			{ 0.0f, kLsMaxFactor, float(kLsGateMask), 1.0f },
+			{ 0.0f, kLsMaxFactor, float(kLsShadowGateMask), 1.0f },
 			{ kLsGuard, 0.0f, 0.0f, 0.0f }
 		};
 		if (want == LsMode::kTess && (uint32_t(data.tess[2]) & 16) != 0)

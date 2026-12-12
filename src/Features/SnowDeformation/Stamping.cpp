@@ -496,8 +496,10 @@ void SnowDeformation::GatherStamps(PerFrame& perFrameData)
 	const float windowReach = 0.5f * deformWorldSize;
 	const float actorReach = std::min(windowReach, std::max(settings.RangeActorTrenchesM, 0.0f) * kUnitsPerMeter);
 	const float actorReachSq = actorReach * actorReach;
-	std::unordered_map<uint64_t, float2> currentPositions;
-	std::unordered_set<uint32_t> budgetCutRefs;
+	auto& currentPositions = stampNextPositions;
+	auto& budgetCutRefs = stampBudgetCutRefs;
+	currentPositions.clear();
+	budgetCutRefs.clear();
 
 	const float texelFloor = deformWorldSize / (float)deformMapDim;
 	const float footRadiusFloor = std::max(kMinFootStampRadius, texelFloor);
@@ -1307,7 +1309,7 @@ void SnowDeformation::GatherStamps(PerFrame& perFrameData)
 				currentPositions.try_emplace(key, anchor);
 		}
 	}
-	stampPrevPositions = std::move(currentPositions);
+	stampPrevPositions.swap(currentPositions);
 	perFrameData.StampCount = stampCount;
 	globals::profiler->EndPass();
 }

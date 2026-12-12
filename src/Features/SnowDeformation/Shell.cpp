@@ -633,7 +633,7 @@ void SnowDeformation::DrawShellEarlyPrepass()
 		ID3D11Buffer* cb[4]{};
 		ID3D11SamplerState* sampler = nullptr;
 	};
-	StageBinds saved[5];
+	StageBinds saved[3];
 #define SNOW_SAVE_STAGE(P, b)                          \
 	context->P##GetShaderResources(0, 30, b.srv);      \
 	context->P##GetShaderResources(56, 4, b.srv + 30); \
@@ -646,11 +646,17 @@ void SnowDeformation::DrawShellEarlyPrepass()
 	context->P##SetConstantBuffers(0, 1, b.cb);        \
 	context->P##SetConstantBuffers(4, 3, b.cb + 1);    \
 	context->P##SetSamplers(0, 1, &b.sampler)
-	SNOW_SAVE_STAGE(VS, saved[0]);
-	SNOW_SAVE_STAGE(HS, saved[1]);
-	SNOW_SAVE_STAGE(DS, saved[2]);
-	SNOW_SAVE_STAGE(PS, saved[3]);
-	SNOW_SAVE_STAGE(CS, saved[4]);
+	// The vertex stage needs no save: the passes below change only its shader, and the landscape
+	// replay and the water capture put back the constant buffers they rebind there.
+	SNOW_SAVE_STAGE(HS, saved[0]);
+	SNOW_SAVE_STAGE(DS, saved[1]);
+	SNOW_SAVE_STAGE(PS, saved[2]);
+	// The compute stage is saved for the slots the terrain-wet and water-cover dispatches bind.
+	ID3D11ShaderResourceView* prevCSSRVs[4]{};
+	ID3D11Buffer* prevCSCB0 = nullptr;
+	context->CSGetShaderResources(0, 3, prevCSSRVs);
+	context->CSGetShaderResources(27, 1, prevCSSRVs + 3);
+	context->CSGetConstantBuffers(0, 1, &prevCSCB0);
 	winrt::com_ptr<ID3D11VertexShader> prevVS;
 	winrt::com_ptr<ID3D11HullShader> prevHS;
 	winrt::com_ptr<ID3D11DomainShader> prevDS;
@@ -790,11 +796,12 @@ void SnowDeformation::DrawShellEarlyPrepass()
 	globals::profiler->EndPass();
 
 	context->OMSetRenderTargets(8, prevRTVs, prevDSV);
-	SNOW_RESTORE_STAGE(VS, saved[0]);
-	SNOW_RESTORE_STAGE(HS, saved[1]);
-	SNOW_RESTORE_STAGE(DS, saved[2]);
-	SNOW_RESTORE_STAGE(PS, saved[3]);
-	SNOW_RESTORE_STAGE(CS, saved[4]);
+	SNOW_RESTORE_STAGE(HS, saved[0]);
+	SNOW_RESTORE_STAGE(DS, saved[1]);
+	SNOW_RESTORE_STAGE(PS, saved[2]);
+	context->CSSetShaderResources(0, 3, prevCSSRVs);
+	context->CSSetShaderResources(27, 1, prevCSSRVs + 3);
+	context->CSSetConstantBuffers(0, 1, &prevCSCB0);
 #undef SNOW_SAVE_STAGE
 #undef SNOW_RESTORE_STAGE
 	const UINT keepCounts[5] = { UINT(-1), UINT(-1), UINT(-1), UINT(-1), UINT(-1) };
@@ -821,6 +828,11 @@ void SnowDeformation::DrawShellEarlyPrepass()
 		if (b.sampler)
 			b.sampler->Release();
 	}
+	for (auto* v : prevCSSRVs)
+		if (v)
+			v->Release();
+	if (prevCSCB0)
+		prevCSCB0->Release();
 	for (auto* u : prevCSUAVs)
 		if (u)
 			u->Release();
