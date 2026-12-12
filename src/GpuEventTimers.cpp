@@ -729,8 +729,10 @@ RWTexture2D<float> Out : register(u0);
 		{
 			if (!read)
 				Read();
-			if (names.empty())
+			if (names.empty()) {
+				RunLoad();
 				return;
+			}
 			thread = GetCurrentThreadId();
 			depth = 0;
 			dropAt = 0;
@@ -1113,8 +1115,12 @@ RWTexture2D<float> Out : register(u0);
 		EndEvent();
 	}
 
+	// The plain frame time of a window, which the timers' own queries add to: Presents and wall time between two StartWindow calls.
+	std::atomic<std::uint64_t> windowPresents{ 0 };
+
 	void OnPresent()
 	{
+		windowPresents.fetch_add(1, std::memory_order_relaxed);
 		EventStats::Present();
 		PassSkip::Present();
 		if (!Requested() || OnGraph())
@@ -1177,6 +1183,15 @@ RWTexture2D<float> Out : register(u0);
 
 	void StartWindow(std::string_view a_label)
 	{
+		static std::string label;
+		static std::chrono::steady_clock::time_point begin;
+		const auto now = std::chrono::steady_clock::now();
+		const auto presents = windowPresents.exchange(0, std::memory_order_relaxed);
+		if (!label.empty() && label != "-" && presents)
+			logger::info("[GpuEvents] frame time of window '{}': {} presents, {:.3f} ms each", label, presents,
+				std::chrono::duration<double, std::milli>(now - begin).count() / static_cast<double>(presents));
+		label = a_label;
+		begin = now;
 		if (!Requested())
 			return;
 		if (OnGraph()) {

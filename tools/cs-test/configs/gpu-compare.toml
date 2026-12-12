@@ -1,0 +1,268 @@
+# GPU time per pass in four held scenes, to compare modes on one card: the autoloaded save's meadow (grass and trees), Riverwood's
+# river (water), Whiterun (a city) and Dragonsreach (an interior with many lights). Each scene is pinned (time, weather, AI, place and
+# view), settles, takes a shot that shows the modes drew the same view, and is timed in one window
+# ("[GpuEvents] window '<scene>'", or "graph window" in native modes).
+# CS_GPU_LOAD adds the same compute load to every frame, so the GPU is the limit in every mode and no pass's time holds idle time.
+# TAA without an upscaler, since system D3D11 has none. DXVK's hang markers are off: they cost GPU time.
+# Compose it: native-vulkan+gpu-compare, guest+gpu-compare, d3d11+gpu-compare (DXVK without the graph), and
+# d3d11+gpu-compare --set env.CS_NATIVE_D3D11=1 for the system's D3D11.
+extends = ["base"]
+
+[run]
+timing = true
+exclusive = true
+timeout_s = 700
+
+[game]
+uncapped = true
+
+[dxvk]
+debug = ""
+
+[cs]
+hang_watchdog = 300           # system D3D11: the driver compiles every shader of a scene at its first draw, the first time
+
+[env]
+CS_GPU_EVENT_TIMERS = "1000000"
+CS_GPU_LOAD = "60000"
+
+[saved_settings.Upscaling]
+upscaleMethod = 1
+upscaleMethodNoDLSS = 1
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 500
+do = "shot"
+arg = "meadery"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "org:gpu-window"
+arg = "meadery"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "org:gpu-window"
+arg = "-"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "river"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "org:gpu-window"
+arg = "river"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "org:gpu-window"
+arg = "-"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "whiterun"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "org:gpu-window"
+arg = "whiterun"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "org:gpu-window"
+arg = "-"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "org:gpu-window"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "org:gpu-window"
+arg = "-"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["meadery", "river", "whiterun", "dragonsreach"]
