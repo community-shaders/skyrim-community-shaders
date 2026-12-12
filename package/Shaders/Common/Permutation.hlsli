@@ -21,6 +21,7 @@ namespace Permutation
 	{
 		static const uint Glowmap = 2;
 		static const uint TreeAnim = 12;
+		static const uint MTLandLODBlend = 19;
 	}
 
 	namespace LightingFlags
