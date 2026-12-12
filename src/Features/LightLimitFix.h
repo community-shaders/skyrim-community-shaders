@@ -148,6 +148,7 @@ public:
 	static constexpr float LOCAL_SHADOW_MOVED_SCORE = 100000.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_THRESHOLD = 12.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_RADIUS_FRACTION = 0.02f;
+	static constexpr float LOCAL_SHADOW_FLICKER_REACH = 1.5f;
 	static constexpr float LOCAL_SHADOW_STATIC_IMPORTANCE_BASE = 0.25f;
 	static constexpr float LOCAL_SHADOW_ACTOR_MAX_SPEED = 64.0f;
 	static constexpr float LOCAL_SHADOW_ACTOR_REST_SPEED = 0.5f;
@@ -209,6 +210,9 @@ public:
 		float actorImportance = 0.0f;
 		float actorSpeed = 0.0f;
 		float intervalEma = 1.0f;
+		/** @brief LIGH flicker/pulse movement amplitude; the shadow renders from the parent node the light jitters around. */
+		float flickerAmplitude = 0.0f;
+		bool pinned = false;
 		bool hidden = false;
 		bool dynamic = false;
 		float4x4 shadowProj{};
@@ -430,6 +434,10 @@ public:
 	 * @return The result the engine should see.
 	 */
 	bool FilterLocalShadowCaster(RE::BSShadowLight* a_light, const RE::NiCamera* a_camera, bool a_result);
+	/** @brief Moves a flickering caster's light to its rest position for UpdateCamera; returns the light to restore from a_saved, or nullptr. */
+	RE::NiLight* PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved);
+	/** @brief Movement amplitude of a light whose LIGH flickers or pulses, 0 otherwise. */
+	static float GetFlickerAmplitude(RE::NiLight* a_niLight);
 	/** @brief Copies this frame's engine shadow map slices into the cache and uploads the projection data. */
 	void CopyLocalShadowMaps();
 	/** @brief Binds the local shadow cache and projection buffer for pixel shaders. */

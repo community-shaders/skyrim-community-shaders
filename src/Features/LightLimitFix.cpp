@@ -1366,19 +1366,34 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 			caster->light = light;
 		}
 
+		const bool newLight = caster->niLight != niLight;
+		const float flickerAmplitude = newLight ? GetFlickerAmplitude(niLight) : caster->flickerAmplitude;
+		RE::NiPoint3 origin = niLight->world.translate;
+		bool pinned = false;
+		if (flickerAmplitude > 0.0f && niLight->parent) {
+			const auto& parentWorld = niLight->parent->world;
+			const float reach = flickerAmplitude * LOCAL_SHADOW_FLICKER_REACH * parentWorld.scale + 1.0f;
+			if (parentWorld.translate.GetSquaredDistance(origin) <= reach * reach) {
+				origin = parentWorld.translate;
+				pinned = true;
+			}
+		}
+
 		const float teleportDistance = std::max(LOCAL_SHADOW_TELEPORT_DISTANCE, niLight->GetLightRuntimeData().radius.x * LOCAL_SHADOW_TELEPORT_RADIUS_FRACTION);
 		const bool teleported = caster->lastRenderedFrame != 0 &&
-		                        caster->renderedPosition.GetSquaredDistance(niLight->world.translate) > teleportDistance * teleportDistance;
-		if (caster->niLight != niLight || teleported) {
+		                        caster->renderedPosition.GetSquaredDistance(origin) > teleportDistance * teleportDistance;
+		if (newLight || teleported) {
 			const int32_t slice = caster->slice;
 			*caster = LocalShadowCaster{};
 			caster->light = light;
 			caster->slice = slice;
 		}
 		caster->niLight = niLight;
+		caster->flickerAmplitude = flickerAmplitude;
+		caster->pinned = pinned;
 
 		caster->lastSeenFrame = frame;
-		caster->position = niLight->world.translate;
+		caster->position = origin;
 		caster->rotation = niLight->world.rotate;
 		caster->radius = niLight->GetLightRuntimeData().radius.x;
 		caster->hidden = niLight->GetFlags().any(RE::NiAVObject::Flag::kHidden);
@@ -1565,6 +1580,31 @@ bool LightLimitFix::FilterLocalShadowCaster(RE::BSShadowLight* a_light, const RE
 			return true;
 	}
 	return false;
+}
+
+RE::NiLight* LightLimitFix::PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved)
+{
+	if (!localShadowSelecting || !a_light)
+		return nullptr;
+	auto* caster = FindLocalShadowCaster(a_light);
+	auto* niLight = a_light->light.get();
+	if (!caster || !caster->pinned || !niLight || niLight != caster->niLight)
+		return nullptr;
+	a_saved = niLight->world.translate;
+	niLight->world.translate = caster->position;
+	return niLight;
+}
+
+float LightLimitFix::GetFlickerAmplitude(RE::NiLight* a_niLight)
+{
+	const auto* runtimeData = LLFCommon::RuntimeLightDataExt::Get(a_niLight);
+	if (runtimeData->flags.none(LightFlags::Initialised) || !runtimeData->lighFormId)
+		return 0.0f;
+	const auto* ligh = RE::TESForm::LookupByID<RE::TESObjectLIGH>(runtimeData->lighFormId);
+	if (!ligh || !ligh->data.flags.any(RE::TES_LIGHT_FLAGS::kFlicker, RE::TES_LIGHT_FLAGS::kFlickerSlow, RE::TES_LIGHT_FLAGS::kPulse, RE::TES_LIGHT_FLAGS::kPulseSlow))
+		return 0.0f;
+	const float amplitude = ligh->data.flickerMovementAmplitude;
+	return std::isfinite(amplitude) && amplitude > 0.0f ? amplitude : 0.0f;
 }
 
 void LightLimitFix::ReleaseLocalShadowResources()
@@ -2015,14 +2055,24 @@ void LightLimitFix::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)
 
 bool LightLimitFix::Hooks::BSShadowParabolicLight_UpdateCamera::thunk(RE::BSShadowLight* This, const RE::NiCamera* a_camera)
 {
+	auto& lightLimitFix = globals::features::lightLimitFix;
+	RE::NiPoint3 saved;
+	auto* pinned = lightLimitFix.PinLocalShadowOrigin(This, saved);
 	const bool result = func(This, a_camera);
-	return globals::features::lightLimitFix.FilterLocalShadowCaster(This, a_camera, result);
+	if (pinned)
+		pinned->world.translate = saved;
+	return lightLimitFix.FilterLocalShadowCaster(This, a_camera, result);
 }
 
 bool LightLimitFix::Hooks::BSShadowFrustumLight_UpdateCamera::thunk(RE::BSShadowLight* This, const RE::NiCamera* a_camera)
 {
+	auto& lightLimitFix = globals::features::lightLimitFix;
+	RE::NiPoint3 saved;
+	auto* pinned = lightLimitFix.PinLocalShadowOrigin(This, saved);
 	const bool result = func(This, a_camera);
-	return globals::features::lightLimitFix.FilterLocalShadowCaster(This, a_camera, result);
+	if (pinned)
+		pinned->world.translate = saved;
+	return lightLimitFix.FilterLocalShadowCaster(This, a_camera, result);
 }
 
 void LightLimitFix::Hooks::Install()
