@@ -254,12 +254,16 @@ namespace Raindrop
 			const float h2 = max(dot(light.position, light.position) - sc * sc, 0.0);
 			const float a = sqrt(h2 + light.softening);
 			const float atMiddle = atan((t1 - sc) / a);
-			const float cosTheta = dot(normalize(light.position - direction * clamp(sc, t0, t1)), direction);
+			// Cosines to the light from its nearest point on each stretch. The floor keeps a light lying on the ray finite,
+			// at a right angle, where normalize would divide by zero
+			const float3 toLight = light.position - direction * clamp(sc, t0, t1);
+			const float cosTheta = dot(toLight, direction) * rsqrt(max(dot(toLight, toLight), 1e-12));
 			const float3 contribution = light.color * (ScaledUnitsSq * (atMiddle - atan((t0 - sc) / a)) / a * DropPhase(cosTheta));
 			sum += contribution;
 			[branch] if (hasFar)
 			{
-				const float farCos = dot(normalize(light.position - direction * clamp(sc, t1, t2)), direction);
+				const float3 toFarLight = light.position - direction * clamp(sc, t1, t2);
+				const float farCos = dot(toFarLight, direction) * rsqrt(max(dot(toFarLight, toFarLight), 1e-12));
 				farSum += light.color * (ScaledUnitsSq * (atan((t2 - sc) / a) - atMiddle) / a * DropPhase(farCos));
 			}
 			// Keep the strongest: replace the weakest kept light, through fixed indices so the loops stay loops
