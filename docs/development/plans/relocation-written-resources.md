@@ -8,7 +8,7 @@ The problem in one sentence: **command lists recorded before a move name the old
 move lands in memory that nobody reads any more.**
 
 Status: a design problem, not a live bug. Written resources are kept in place, and phase 5 of
-[relocation-design.md](relocation-design.md), which would move them, is not built (decision 543). The line numbers are from
+[relocation-design.md](relocation-design.md), which would move them, is not built. The line numbers are from
 `62631804a8` (CS) and `3c5cce1` (OpenRenderGraph). The failure described here comes from reading the code. It has not been
 reproduced.
 
@@ -192,4 +192,4 @@ resources to move.
 - **Engine render targets** are pinned because kept recordings expect the image to be in a certain layout
   ([GraphResources.cpp:458-461](../../../src/RenderGraph/GraphResources.cpp#L458-L461)).
 - **Undeclared readers on other queues** were a separate ordering problem, solved for the texture windows
-  ([window-relocation.md](window-relocation.md), "Ordering against undeclared readers", decision 539).
+  ([window-relocation.md](window-relocation.md), "Ordering against undeclared readers").
