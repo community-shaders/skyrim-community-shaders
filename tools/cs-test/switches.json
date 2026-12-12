@@ -1514,6 +1514,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_HOLD_SUBMITS",
+			"key": "org.hold_submits",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "0: the submission thread hands each group of epochs to the queue at once, also while the GPU has work ahead of it. Unset: it keeps them back meanwhile and submits them together (native mode)"
+		},
+		{
 			"name": "CS_ORG_MISMATCH_FATAL",
 			"key": "org.mismatch_fatal",
 			"type": "string",
