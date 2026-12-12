@@ -137,22 +137,35 @@ These help every attach, prepared or not.
 
 ## 5. The seed from the capture
 
-The seed walks the live subtree a second time and reads again what the capture just read. Split it into three parts that run in the hook, one
-after the other:
+The seed walked the live subtree a second time and read again what the capture had just read. It is now two parts that run in the hook, one
+after the other (`Core/Gpu/AttachSeed.h`):
 
 ```cpp
-AttachCapture CaptureAttach(const RE::NiAVObject& root, AttachIdentity id);  // live reads, all of them
-PreparedAttach PrepareAttach(const AttachCapture& capture);                   // no engine memory
-InstallResult InstallAttach(SceneIndex& index, PreparedAttach&& changes);
+std::optional<PreparedAttach> PrepareAttach(capture.nodes, ...);              // no engine memory
+geometries InstallAttach(index, PreparedAttach&&, ticket, engineReads);       // the live reads that are left
 ```
 
--   The capture gains what the seed reads today and the records lack: the form ID, a gate's culling mode and shape, bounds of watched nodes,
-    and shading inputs.
--   Sibling order must match the engine's slots. `ForEachLive` visits siblings in reverse; `OrdinalsUnder` goes by ascending slot.
--   Capture and seed test for an ordered node differently (by cast and by exact type). Settle on one.
--   Seeds with no attach event remain: the particle manager's children and `NoteAlwaysRender`.
--   `PrepareAttach` is compiled into the CPU tests. Today's live walk stays as the check index's seed, so the check becomes independent
-    of the code it checks.
+**A value can come from the capture only if the index hears of every later write to it.** That splits the values in three:
+
+| Values | Later writes | Where they come from |
+|---|---|---|
+| Chain, owners with form type and form ID, gate nodes, sort nodes, ordinals | A child edit, which has a number | The capture |
+| A node's bound and fade values, a property's flags, fade node, material alpha and shading inputs, an alpha's flags, the properties a geometry names | A write hook, which drops the write when the index has no record | Live, once the record exists |
+| A gate's culling mode and shape | No hook | Live, at the install. A change after the attach is missed, as before |
+
+-   So the capture gains only the form ID and the gate's kind. The other values are not added to it: the install could not use them.
+-   Nothing the prepared part holds comes from a property, alpha or material record, so repairs to those can't leave it stale.
+-   What is above the root is read once per attach and shared by its geometries.
+-   Sibling order follows the engine's slots. The capture lists siblings in reverse, so an ordinal is the number of geometries listed after
+    one under the same node.
+-   An ordered node is a `BSOrderedNode` by its exact class, in the capture too. No engine class derives from it, and all other readers test
+    it that way.
+-   If a newer attach has put geometries under the same sort node, the install reads the ordinals there again.
+-   The live walk stays as the check index's seed, so the check doesn't depend on the code it checks, and for seeds with no attach event: the
+    particle manager's children and `NoteAlwaysRender`.
+
+**For step 5:** the second group can't be prepared on the loader thread while writers drop writes with no record. Either they keep a write to
+an object that is not in the index, or these values are read at the attach.
 
 ## 6. The chain above a root, once per root
 

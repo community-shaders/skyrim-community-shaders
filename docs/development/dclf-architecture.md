@@ -1089,8 +1089,15 @@ flags), structures (a geometry's chain, gates, owners and ordinals under its sor
 taken in write hooks. Writers publish into it from the thread that wrote. A value read for an object it never held is `Unknown`, a
 counted miss that is fatal under `CS_DCLF_MIRROR_STRICT=1`; one that left the world is `OutOfWorld`, and its row keeps its last values.
 
-**An attach** seeds the index on the attaching thread (`SeedAttached`), right after the mirror's capture, from a live walk. It ends
-before the scene event is pushed, so no publication can name an object the index lacks.
+**An attach** seeds the index on the attaching thread, right after the mirror's capture (`Core/Gpu/AttachSeed.h`). It ends before the
+scene event is pushed, so no publication can name an object the index lacks.
+-   **`PrepareAttach`** makes the structures below the attached root from the capture's records: chains, owners, gate nodes, ordinals
+    under the sort nodes. It reads no engine memory and is in the CPU tests.
+-   **`InstallAttach`** reads the rest live: the nodes above the root, once per attach, and every value that follows its writers' hooks.
+    A hook drops its write when the index has no record of the object, so these values are read once the record exists. The header of
+    `AttachSeed.h` lists them.
+-   **Some seeds walk the live graph instead** (`SeedAttached`): the particle manager's children and always-render roots, which have no
+    capture, and the detach check's second index, so that it does not depend on the code it checks.
 
 **A detach** costs the detaching thread the same for a leaf and for a cell (`NoteLeave`): a number, a mark on the root, and an entry
 on the composer lane's queue. A walk of the subtree on a worker is not an option: after `TESObjectCELL::Detach` (AE 19130) takes
