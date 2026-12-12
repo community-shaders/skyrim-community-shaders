@@ -458,10 +458,12 @@ namespace
 			Between();
 			auto prepared = PrepareAttach<Types>(capture, &kMultiBoundRtti, 64, [](const void*, int a_type) { return MainOwned(a_type); });
 			Require(prepared.has_value(), "a capture was refused");
-			const auto geometries = InstallAttach(index, std::move(*prepared), a_ticket, Reads{ *this, a_ticket });
+			const auto geometries = InstallAttach(index, *prepared, a_ticket, Reads{ *this, a_ticket });
 			Require(geometries.size() == static_cast<std::size_t>(std::ranges::count_if(capture, [](const auto& a_record) { return (a_record.kind & DCLF::SceneCapture::kKindGeometry) != 0; })), "an install lost geometries");
 			Between();
 			Place(geometries, a_ticket);
+			Between();
+			index.NoteBack(prepared->objects, a_ticket);
 		}
 
 		void Place(std::span<const void* const> a_geometries, std::uint64_t a_ticket)
@@ -481,7 +483,7 @@ namespace
 		{
 			std::vector<const void*> objects;
 			ForEachUnder(a_root, [&](Object& a_object) { objects.push_back(&a_object); });
-			index.NoteBack(objects, a_ticket);
+			index.NoteReturning(objects, a_ticket);
 			Between();
 			for (const void* node : index.BoundInWorld(objects))
 				WatchNode(*const_cast<Object*>(static_cast<const Object*>(node)), a_ticket);
@@ -538,6 +540,8 @@ namespace
 			index.LinkWalked(walked, OrdinalsOf(sortNodes, nullptr));
 			Between();
 			Place(seeded, a_ticket);
+			Between();
+			index.NoteBack(objects, a_ticket);
 		}
 
 		// ---- The writers' hooks: each comes after its write of the object, and finds nothing to do when the index has no record ----
@@ -1227,6 +1231,33 @@ namespace
 		at.Check();
 	}
 
+	/**
+	* @brief An attach of a child whose leave is done, at each of its steps: a reader on another thread finds what the index holds of an object
+	* or that it left, never neither.
+	*/
+	void KnownWhileAttaching()
+	{
+		Races at;
+		at.Leave(*at.child);
+		at.Run();
+		Races::Put(at.child, at.root);
+		int steps = 0;
+		at.handlers.between = [&] {
+			++steps;
+			Require(at.AnswerOf(at.child) != Index::Answer::Unknown && at.AnswerOf(at.part) != Index::Answer::Unknown, "a node attached again is unknown for a moment");
+			for (const auto& geometry : at.geometry) {
+				Require(at.AnswerOf(geometry) != Index::Answer::Unknown, "a geometry attached again is unknown for a moment");
+				Require(at.handlers.index.PlacementShardOf(geometry.get()).map.contains(geometry.get()) || at.handlers.index.Left(geometry.get()), "a geometry attached again has neither a placement nor a leave");
+			}
+		};
+		at.Enter(*at.child);
+		at.handlers.between = nullptr;
+		Require(steps > 3, "the attach had no steps");
+		at.Check();
+		for (const auto& object : { at.child, at.part, at.geometry[0] })
+			Require(!at.handlers.index.Left(object.get()), "an attach did not bring an object back");
+	}
+
 	/** @brief An attach numbered before a detach marks its objects back after that detach's leave: they stay left, and only a newer attach brings them back. */
 	void AnOlderAttachBringsNothingBack()
 	{
@@ -1688,6 +1719,7 @@ int main()
 			for (const bool kept : { false, true })
 				for (int step = 0; DetachDuringAnAttach(step, during, kept); ++step) {}
 		NoGapWhileAttaching();
+		KnownWhileAttaching();
 		AnOlderAttachBringsNothingBack();
 		int late = 0;
 		for (int step = 0; AnOlderLeaveNotesNothingOver(step, late); ++step) {}

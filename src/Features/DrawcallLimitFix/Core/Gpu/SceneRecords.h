@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/Core/Gpu/MemberSet.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneIndexReport.h"
 
 #include <ankerl/unordered_dense.h>
@@ -17,8 +18,6 @@
 
 namespace DCLF::ScenePublish
 {
-	using KeySet = ankerl::unordered_dense::set<const void*>;
-
 	/** @brief Which dirty keys a drain takes. */
 	enum class Drain : std::uint8_t
 	{
