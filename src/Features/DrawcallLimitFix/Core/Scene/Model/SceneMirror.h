@@ -47,12 +47,29 @@ namespace DCLF
 		void Apply(const SceneCapture::Records& a_records, Prepared* a_prepared = nullptr);
 		/** @brief Parity only. None should be kept. */
 		std::size_t UnusedRecords() const;
+		struct Subtree
+		{
+			std::vector<RE::BSGeometry*> geometries;  // identity only, never dereferenced
+			std::vector<const void*> nodes;           // every other object: nodes, lights, cameras
+			std::size_t keptNewer = 0;                // objects a newer capture took, which no entry names
+		};
 		/**
-		 * @brief Erases the records of a detached subtree. a_sequence is the detach's number (NextSequence at its hook), or 0 for an
-		 * unconditional erase. A record a capture took after the detach's hook stays: its object came back into the world, and a held
-		 * detach can arrive after that capture. Returns how many records stayed so.
+		 * @brief What a detach of a_root takes: the records at and under it. a_sequence is the detach's number (NextSequence at its hook), or
+		 * 0 for all of them. A record a capture took after the hook stays, with what is under it: its object came back into the world, and a
+		 * held detach can arrive after that capture. So does one whose record names another parent.
+		 * A child whose own detach is still to come is listed under the root. Its detach then finds no record.
 		 */
-		std::size_t Detach(const void* a_root, std::span<RE::BSGeometry* const> a_geometries, std::span<const void* const> a_nodes, std::uint64_t a_sequence = 0);
+		Subtree Below(const void* a_root, std::uint64_t a_sequence) const;
+		/** @brief Erases a detached subtree's records, as Below listed them. */
+		void Detach(const void* a_root, const Subtree& a_subtree);
+		/** @brief The geometries whose records a detach or an eviction erased since the last call. */
+		std::vector<RE::BSGeometry*> TakeDetachedGeometries() { return std::exchange(detachedGeometries, {}); }
+		/**
+		 * @brief The children that no record lists any more, though theirs still names the parent: taken out of a subtree outside the world
+		 * that then came back without them, so no detach of theirs comes. a_round counts the pushes of the held detaches. A child is named
+		 * once every detach older than the capture that dropped it has been applied. Each with that capture's number.
+		 */
+		std::vector<std::pair<const void*, std::uint64_t>> TakeOrphans(std::uint64_t a_round);
 		/** @brief Whether a capture numbered after a_sequence took a_key's record. False for a_sequence 0. */
 		bool CapturedAfter(const void* a_key, std::uint64_t a_sequence) const;
 		/**
@@ -152,6 +169,17 @@ namespace DCLF
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> propertiesByMaterial;
 		std::vector<const void*> materialsLetGo;
 		std::vector<const void*> recordsLetGo;
+		std::vector<RE::BSGeometry*> detachedGeometries;
+		// Children a capture's record no longer lists.
+		struct Dropped
+		{
+			const void* child = nullptr;
+			const void* parent = nullptr;
+			std::uint64_t sequence = 0;  // the capture's
+			std::uint64_t round = 0;     // the first TakeOrphans that saw it, 0 before
+		};
+		std::vector<Dropped> dropped;
+		void NoteDropped(const SceneCapture::NodeRecord& a_before, const SceneCapture::NodeRecord& a_after, std::uint64_t a_sequence);
 		void IndexMaterial(const void* a_property, const void* a_before, const void* a_after);
 		// The last two batches' updates, replayed onto captures numbered before them. Each entry links to the previous one of its key.
 		// A capture numbered at or after recentNewest replays nothing.

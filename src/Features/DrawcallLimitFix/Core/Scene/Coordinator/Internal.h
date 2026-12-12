@@ -268,6 +268,7 @@ namespace DCLF
 		std::array<std::vector<const void*>, Extensions::kEngineChannelSlots> channelKeys;
 		std::uint64_t oldestNs = 0;
 		std::uint32_t oldestFrame = 0;
+		std::uint64_t heldDetachRounds = 0;  // SceneTracker::HeldDetachRounds before the drains
 		std::uint64_t floor = 0;  // SceneCapture::SequenceFloor before the drains: every event numbered below it is in this batch or an earlier one
 
 		EventBatch() = default;

@@ -1094,6 +1094,8 @@ namespace DCLF::ScenePublish
 			if (!g_leavesDue.exchange(false, std::memory_order_acq_rel))
 				return;
 			const auto start = NowNs();
+			if (const auto oldest = g_index.OldestLeave(); oldest && start > oldest)
+				AddMax(g_leaves.waitMaxNs, start - oldest);
 			std::unique_lock<std::recursive_mutex> checked;
 			if (g_check)
 				checked = std::unique_lock(g_check->lock);
@@ -1106,7 +1108,6 @@ namespace DCLF::ScenePublish
 				static std::atomic<bool> timer{ false };
 				const auto oldest = g_index.OldestLeave();
 				const auto age = oldest && start > oldest ? start - oldest : 0;
-				AddMax(g_leaves.waitMaxNs, age);
 				if (!timer.exchange(true, std::memory_order_acq_rel))
 					RenderGraph::Frame::DetachAfter(std::chrono::nanoseconds(std::clamp<std::uint64_t>(age / 4, 1'000'000, 100'000'000)), RenderGraph::Frame::Executor::Preparation,
 						"CS.SimPub.Scene leaves", [] {

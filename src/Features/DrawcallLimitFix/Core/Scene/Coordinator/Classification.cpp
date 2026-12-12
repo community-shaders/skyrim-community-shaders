@@ -277,8 +277,8 @@ namespace DCLF::Scene
 		line += fmt::format("; attach/detach: {} events, sun ancestors {:.2f} ms, merges {:.2f} ms, detached geometries {} ({} erased) {:.2f} ms; leaf holds {} of {} keys {:.2f} ms",
 			a.structuralEvents, a.ancestorMs, a.mergeMs, a.detachedGeometries, a.detachedErased, a.detachMs, a.leafHolds, a.leafKeys, a.leafMs);
 		// Late detaches: records a detach left to a newer capture, and held detaches pushed ahead of a capture of their root.
-		if (const auto before = SceneTracker::TakeHeldDetachesBeforeCapture(); a.detachKeptNewer || before)
-			line += fmt::format("; detaches older than a capture: {} records kept, {} held detaches pushed before a capture of their root", a.detachKeptNewer, before);
+		if (const auto before = SceneTracker::TakeHeldDetachesBeforeCapture(); a.detachKeptNewer || a.orphans || before)
+			line += fmt::format("; detaches older than a capture: {} records kept, {} held detaches pushed before a capture of their root, {} subtrees taken out that no detach named", a.detachKeptNewer, before, a.orphans);
 		a = {};
 		return line;
 	}

@@ -119,6 +119,9 @@ namespace DCLF
 				++superseded;
 				return;
 			}
+			if constexpr (requires { a_record.children; })
+				if (a_record.key)
+					NoteDropped(a_record, a_captured, sequence);
 			if (a_ready) {
 				a_record = std::move(*a_ready);
 				return;
@@ -194,33 +197,45 @@ namespace DCLF
 		return it != nodes.end() && it->second.sequence > a_sequence;
 	}
 
-	std::size_t SceneMirror::Detach(const void* a_root, std::span<RE::BSGeometry* const> a_geometries, std::span<const void* const> a_nodes, std::uint64_t a_sequence)
+	SceneMirror::Subtree SceneMirror::Below(const void* a_root, std::uint64_t a_sequence) const
+	{
+		Subtree subtree;
+		std::vector<const void*> stack{ a_root };
+		while (!stack.empty()) {
+			const void* key = stack.back();
+			stack.pop_back();
+			const auto* record = Node(key);
+			if (!record)
+				continue;
+			if (CapturedAfter(key, a_sequence)) {
+				++subtree.keptNewer;
+				continue;
+			}
+			if (record->kind & SceneCapture::kKindGeometry)
+				subtree.geometries.push_back(static_cast<RE::BSGeometry*>(const_cast<void*>(key)));
+			else
+				subtree.nodes.push_back(key);
+			for (const void* child : record->children)
+				if (child && Parent(child) == key)
+					stack.push_back(child);
+		}
+		return subtree;
+	}
+
+	void SceneMirror::Detach(const void* a_root, const Subtree& a_subtree)
 	{
 		++writes;
 		++detached;
-		std::size_t kept = 0;
-		// A root captured after the detach has its new parent in its record, so the parent's children stay.
-		if (const auto root = nodes.find(a_root); root != nodes.end() && !CapturedAfter(a_root, a_sequence))
+		if (a_subtree.geometries.empty() && a_subtree.nodes.empty())
+			return;
+		if (const auto root = nodes.find(a_root); root != nodes.end())
 			if (const auto parent = nodes.find(root->second.parent); parent != nodes.end()) {
 				auto& children = parent->second.children;
 				std::replace(children.begin(), children.end(), a_root, static_cast<const void*>(nullptr));
 				while (!children.empty() && !children.back())
 					children.pop_back();
 			}
-		// The keys erased, copied only once a record stays, for the diagnostics.
-		std::vector<RE::BSGeometry*> erasedGeometries;
-		std::vector<const void*> erasedNodes;
-		bool filtered = false;
-		for (std::size_t i = 0; i < a_geometries.size(); ++i) {
-			auto* geometry = a_geometries[i];
-			if (CapturedAfter(geometry, a_sequence)) {
-				if (!std::exchange(filtered, true))
-					erasedGeometries.assign(a_geometries.begin(), a_geometries.begin() + i);
-				++kept;
-				continue;
-			}
-			if (filtered)
-				erasedGeometries.push_back(geometry);
+		for (auto* geometry : a_subtree.geometries) {
 			if (const auto it = geometries.find(geometry); it != geometries.end()) {
 				Use(it->second.property, it->second.layerProperty, it->second.alpha, -1);
 				if (it->second.skin)
@@ -230,24 +245,49 @@ namespace DCLF
 			if (nodes.erase(geometry))
 				recordsLetGo.push_back(geometry);
 		}
-		const bool geometriesFiltered = filtered;
-		filtered = false;
-		for (std::size_t i = 0; i < a_nodes.size(); ++i) {
-			const void* node = a_nodes[i];
-			if (CapturedAfter(node, a_sequence)) {
-				if (!std::exchange(filtered, true))
-					erasedNodes.assign(a_nodes.begin(), a_nodes.begin() + i);
-				++kept;
-				continue;
-			}
-			if (filtered)
-				erasedNodes.push_back(node);
+		for (const void* node : a_subtree.nodes)
 			if (nodes.erase(node))
 				recordsLetGo.push_back(node);
-		}
-		Diagnostics::Notify(Diagnostics::MirrorDetached{ geometriesFiltered ? std::span<RE::BSGeometry* const>(erasedGeometries) : a_geometries,
-			filtered ? std::span<const void* const>(erasedNodes) : a_nodes });
-		return kept;
+		detachedGeometries.insert(detachedGeometries.end(), a_subtree.geometries.begin(), a_subtree.geometries.end());
+		Diagnostics::Notify(Diagnostics::MirrorDetached{ a_subtree.geometries, a_subtree.nodes });
+	}
+
+	void SceneMirror::NoteDropped(const NodeRecord& a_before, const NodeRecord& a_after, std::uint64_t a_sequence)
+	{
+		// Every attach captures its ancestors again, and a cell's category nodes hold thousands of children. The engine's lists keep a
+		// child's slot, so few slots differ.
+		const auto& after = a_after.children;
+		std::vector<const void*> moved;
+		for (std::size_t i = 0; i < a_before.children.size(); ++i)
+			if (const void* child = a_before.children[i]; child && (i >= after.size() || after[i] != child))
+				moved.push_back(child);
+		KeySet now;
+		if (moved.size() > 8)
+			now.insert(after.begin(), after.end());
+		for (const void* child : moved)
+			if (now.empty() ? std::ranges::find(after, child) == after.end() : !now.contains(child))
+				dropped.push_back({ child, a_before.key, a_sequence });
+	}
+
+	std::vector<std::pair<const void*, std::uint64_t>> SceneMirror::TakeOrphans(std::uint64_t a_round)
+	{
+		std::vector<std::pair<const void*, std::uint64_t>> orphans;
+		std::erase_if(dropped, [&](Dropped& a_dropped) {
+			const auto* child = Node(a_dropped.child);
+			const auto* parent = Node(a_dropped.parent);
+			// Gone by its own detach, captured again or moved, or its parent lists it again.
+			if (!child || child->parent != a_dropped.parent || CapturedAfter(a_dropped.child, a_dropped.sequence) ||
+				(parent && std::ranges::find(parent->children, a_dropped.child) != parent->children.end()))
+				return true;
+			if (!a_dropped.round)
+				a_dropped.round = a_round;
+			// The push in progress at the capture may have missed a detach. The one after it has every older detach.
+			if (a_round < a_dropped.round + 2)
+				return false;
+			orphans.emplace_back(a_dropped.child, a_dropped.sequence);
+			return true;
+		});
+		return orphans;
 	}
 
 	void SceneMirror::Evict(const void* a_key, std::string_view a_what)
@@ -256,44 +296,29 @@ namespace DCLF
 		const auto* root = Node(a_key);
 		if (!root)
 			return;
-		std::vector<RE::BSGeometry*> geometriesBelow;
-		std::vector<const void*> nodesBelow;
-		std::vector<const void*> stack{ a_key };
-		while (!stack.empty()) {
-			const void* key = stack.back();
-			stack.pop_back();
-			const auto* record = Node(key);
-			if (!record)
-				continue;
-			if (record->kind & SceneCapture::kKindGeometry)
-				geometriesBelow.push_back(static_cast<RE::BSGeometry*>(const_cast<void*>(key)));
-			else
-				nodesBelow.push_back(key);
-			for (const void* child : record->children)
-				if (child)
-					stack.push_back(child);
-		}
+		const Subtree subtree = Below(a_key, 0);
+		const std::size_t records = subtree.geometries.size() + subtree.nodes.size();
 		// The RTTI is static data so its name is safe to read. The record's own name may not be.
 		const auto* rtti = static_cast<const RE::NiRTTI*>(root->rtti);
 		// Lights leave by ShadowSceneNode's queued removal and cameras likewise, through no hooked function. DCLF draws neither.
 		if (rtti && rtti->name && std::string_view(rtti->name).starts_with("Ni") &&
 			(std::string_view(rtti->name).ends_with("Light") || std::string_view(rtti->name) == "NiCamera")) {
 			++lightEvictions;
-			Detach(a_key, geometriesBelow, nodesBelow);
+			Detach(a_key, subtree);
 			--detached;
 			return;
 		}
 		++evictions;
-		evictedRecords += geometriesBelow.size() + nodesBelow.size();
-		Diagnostics::Notify(Diagnostics::MirrorEvicted{ a_key, rtti ? rtti->name : nullptr, geometriesBelow.size() + nodesBelow.size(), a_what });
+		evictedRecords += records;
+		Diagnostics::Notify(Diagnostics::MirrorEvicted{ a_key, rtti ? rtti->name : nullptr, records, a_what });
 		if (firstEviction.empty()) {
 			std::size_t depth = 0;
 			for (const void* at = root->parent; at && depth < 64; at = Node(at) ? Node(at)->parent : nullptr)
 				++depth;
 			firstEviction = fmt::format("{} held as a {} {} deep (captured frame {}, {} records under it), now {}", a_key, rtti && rtti->name ? rtti->name : "?", depth,
-				root->capturedFrame, geometriesBelow.size() + nodesBelow.size(), a_what);
+				root->capturedFrame, records, a_what);
 		}
-		Detach(a_key, geometriesBelow, nodesBelow);
+		Detach(a_key, subtree);
 		--detached;
 	}
 
@@ -472,6 +497,8 @@ namespace DCLF
 	{
 		++writes;
 		nodes.clear();
+		dropped.clear();
+		detachedGeometries.clear();
 		recent.clear();
 		recentLast.clear();
 		recentBase = 0;
