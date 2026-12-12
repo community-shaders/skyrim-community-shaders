@@ -22,12 +22,12 @@ Where the hook's time goes, by what is attached:
 |---|---:|---|
 | References built by a loader thread | 83.7% | Yes: median 382 ms before the attach, p5 16 ms |
 | The same root attached again (into a room, multibound or portal graph) | 7.9% | Nothing is built |
-| Object LOD blocks | 7.1% | Yes, but `BGSDistantObjectBlock::Prepare` runs after the attach |
+| A cell's own 3D, with the references put in it before the cell is attached | 7.1% | Yes, by the same loader threads |
 | Decals, parts of a skeleton, the rest | 1.3% | No |
 
 LOD trees, terrain and water attach on job threads and are not in these shares.
 
-**Goal:** 250 to 300 ms in all. The worst updates are grid changes that attach object LOD blocks, which this plan makes cheaper but
+**Goal:** 250 to 300 ms in all. The worst updates are grid changes that attach whole cells, which this plan makes cheaper but
 doesn't prepare. Section 8 has what comes after.
 
 **Not in scope:** worker jobs that outlive the hook, roots that are attached but not yet tracked, and the time from publication to first
@@ -217,7 +217,7 @@ it now takes the cache misses that the capture used to take.
 - Below the root nothing is saved either: 61 ms before and after. `PrepareAttach` makes the same vectors for each geometry as the live walk
   did. The 80 ms assumed that the reads were the cost.
 - The wait for the lock was lower in all four pairs. Why is not known, so don't count on it.
-- The worst update did not change (11 ms): it is object LOD blocks, or one of the index's maps moving its values to grow. `placementKeys` takes
+- The worst update did not change (11 ms): it is a grid change's cells, or one of the index's maps moving its values to grow. `placementKeys` takes
   5 to 8 ms for that at 41,000 keys, `under` 3 ms at 18,000 nodes, `structures` 2 ms at 27,000.
 
 Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, and steps 5a and 5b build on 4.
@@ -236,6 +236,37 @@ Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, an
 - 5b does not show in the hook's total. What still waits, waits for other edits, so shorter holds by readers have nothing more to give.
 
 A switch turns the prepared capture off at run time. Entries in the table then go by age, and every attach captures as today.
+
+**What step 6 measured.** Four flights of one segment (41 s, 130 fps), RX 7800 XT, native Vulkan, alone on the machine, checks off, main thread.
+Means; the whole hook was 493 to 566 ms. The scene index is to be replaced (section 6), so its part of the hook is listed apart.
+
+| Source | Attaches | Hook | Goes with the index: seed, links, lock wait | Stays: capture, tracker, event | Write hooks up to the end of the world update |
+|---|---:|---:|---:|---:|---:|
+| Loaded references | 18,970 | 366 ms | 279 ms | 86 ms | 31 ms |
+| Cells' own 3D | 138 | 50 ms | 27 ms | 22 ms | 3 ms |
+| Actors | 310 | 46 ms | 21 ms | 26 ms | 2 ms |
+| The same root again | 2,490 | 43 ms | 20 ms | 22 ms | 4 ms |
+| Other references, land, the rest | 1,290 | 13 ms | 9 ms | 4 ms | 8 ms |
+| **All** | **23,210** | **517 ms** | **357 ms** | **160 ms** | **49 ms** |
+| Baseline (section 1) | | 866 ms | 455 ms | 411 ms | |
+
+| By update with an attach (about 710) | p50 | p95 | p99 | Worst | Worst ten of one flight |
+|---|---:|---:|---:|---:|---|
+| Hook | 0.8 ms | 1.4 ms | 2.4 ms | 3.8 to 4.6 ms | 4.6 3.7 3.5 3.2 3.1 3.1 2.8 2.7 2.2 2.2 |
+| What stays of it | 0.2 ms | 0.6 ms | 1.0 ms | 1.6 to 2.0 ms | 2.0 1.7 1.5 1.5 1.3 1.2 1.1 1.1 1.0 1.0 |
+| Write hooks in the world update alone | 0.02 ms | 0.05 ms | 0.07 ms | 0.1 to 0.2 ms | |
+
+- The baseline was taken on a busy machine. A build beside one of these flights raised the hook to 722 ms, so not all of the difference is the
+  plan's.
+- Of what stays, 152 ms is the capture. The tracker and the event are 8 ms.
+- Waiting for the index's lock is 17 to 22 ms of the index's part (three flights with more timers).
+- The new index still reads first placements and live values in the hook. Those reads take some 45 ms today. Its design expects 60 to 90 ms for all
+  it does in the hook, so some 220 to 250 ms should be left in all.
+- LOD trees, terrain and water take another 76 to 86 ms on job threads.
+
+**Cells are easily taken for object LOD blocks.** Their parent is named `ObjectLODRoot`, but the attach is made by `TESObjectCELL::BeginAttach` (AE
+0x1402b7280), which hangs a cell's own node under it. No attach came from `BGSDistantObjectBlock::Attach` in these flights. A grid change
+attaches 5 or 9 cells, in one update or a few, and with each cell the references that were put into it while it was out of the world.
 
 ### Checks
 
@@ -258,20 +289,20 @@ A switch turns the prepared capture off at run time. Entries in the table then g
 
 ## 8. Follow-ups
 
-To investigate once steps 1 to 6 have landed cleanly and are measured. None of them is designed. About 250 to 300 ms should be left:
+None of them is designed. Each counts only by what stays in the hook after the index is replaced (step 6).
 
-| What is left | Estimate | What could come off |
+| What is left | Stays | What could come off (estimates) |
 |---|---:|---|
-| Object LOD blocks | 48 ms | **First, since they make the worst updates**: 10.6 and 9.0 ms of hook for 5 and 9 blocks. About 35 ms, and the peaks, if blocks are prepared too. `LoadBTOMesh` builds a block some 400 ms before its attach, but `Prepare` finishes it after the attach. Establish what it and others write in between |
-| The same root attached again | 53 ms | 30 to 40 ms, if the second attach reuses the records of the first. Only the parent differs |
-| First placements | 30 ms | Most of it, if the sample at the attach can be skipped because the world update always comes before a reader. Prove that order first |
-| Links to the scene above the root | 85 ms | Part of it on a worker. That brings back roots that are attached but not tracked: values written before the structure exists, a later floor for leaves, categories, LOD gates and the load hold that know of waiting roots. Only if the measurement says it is worth that |
-| Event, root record, dirty fallbacks | 48 ms | Little |
+| Cells' own 3D | 22 ms, and 1.6 to 2.0 ms in the worst update | Some 13 ms, and the worst update to about 1 ms. 1,768 of the 1,792 references in 140 cells still had their early capture in the table, with 92% of the cells' geometries. The attach looks only for its own root. It could look for each reference it meets below the root: the same table, test and fallback, with no new source and no new lock. **Not built: what stays is below the limit of 2 ms. To be decided again once the new index has landed** |
+| Actors | 26 ms | Not known. Half of them (160) take 23 ms, 144 us each, because their early capture is refused: the engine attaches something below the root after the load (section 2). Capturing only what was added would need a finer test than one for the whole subtree |
+| The same root attached again | 22 ms | Some 14 ms, if the second attach reuses the records of the first. Only the parent differs |
+| Loaded references, capture used | 86 ms | Little: 4.3 to 5 us each, spread over the look-up, the counters, the root's record and the shared records read again |
+| First placements, and links to the scene above the root | 0 | They go with the index. Its design says what the hook still reads |
 
 Also:
 
--   **The write hooks after an attach.** The engine's world update runs DCLF's placement hooks on the main thread. The baseline doesn't include
-    them.
+-   **The write hooks after an attach.** 18 ms in the engine's world update, and 31 ms between the attach and that update. The baseline doesn't
+    include them.
 -   **Materials across attaches.** A held material is not a current one: holding it only prevents reuse of its address. Reuse needs a
     content version and proof that every write is hooked. Prepared captures take most of its value.
 -   **A detach and an attach in one batch that the hook didn't pair** (detaches aren't held during a load) keep the geometry tracked. That is safe while

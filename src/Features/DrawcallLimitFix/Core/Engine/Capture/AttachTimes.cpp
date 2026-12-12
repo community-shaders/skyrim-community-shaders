@@ -25,7 +25,7 @@ namespace DCLF::AttachTimes
 		constexpr std::size_t kFrames = 8;
 		struct Row
 		{
-			std::uint64_t ns = 0, hookNs = 0, captureNs = 0, updateNs = 0;
+			std::uint64_t ns = 0, hookNs = 0, captureNs = 0, indexNs = 0, betweenNs = 0, updateNs = 0;
 			const void* root = nullptr;
 			std::uint32_t step = 0, geometries = 0, formID = 0, formType = 0;
 			bool main = false, loading = false, loaded = false, again = false, used = false;
@@ -53,8 +53,12 @@ namespace DCLF::AttachTimes
 
 		thread_local std::uint32_t t_depth = 0;
 		thread_local std::uint64_t t_start = 0;
-		thread_local Row* t_attached = nullptr;  // this thread's last attach in the world
-		thread_local Row* t_updating = nullptr;  // that attach, while the engine's update of its root runs
+		thread_local Row* t_attached = nullptr;        // this thread's last attach in the world
+		thread_local const void* t_parent = nullptr;   // its parent, as a key
+		thread_local bool t_attaching = false;         // its own handler has not returned
+		thread_local std::uint64_t t_between = 0;      // the thread's handlers since then
+		thread_local Row* t_updating = nullptr;        // that attach, while the engine's update of its root or its parent runs
+		thread_local const void* t_updated = nullptr;  // the object of that update
 
 		std::uint64_t NowNs()
 		{
@@ -80,7 +84,9 @@ namespace DCLF::AttachTimes
 			const auto ns = NowNs() - t_start;
 			if (t_updating)
 				t_updating->updateNs += ns;
-			if (a_event.phase == SWF_PHASE_POST && t_updating && UpdatedObject(a_event) == t_updating->root)
+			else if (t_attached && !std::exchange(t_attaching, false))
+				t_between += ns;
+			if (a_event.phase == SWF_PHASE_POST && t_updating && UpdatedObject(a_event) == t_updated)
 				t_updating = nullptr;
 			if (a_event.id >= kEvents)
 				return;
@@ -94,11 +100,22 @@ namespace DCLF::AttachTimes
 			g_stepNs[SceneClock::Step() % kSteps].fetch_add(ns, std::memory_order_relaxed);
 		}
 
-		/** @brief The world update that follows an attach: the first update of the root attached last on this thread. */
+		/**
+		 * @brief The world update that follows an attach: the first on this thread of the root attached last, or in the same step of its parent,
+		 * which the engine updates after it attached a cell's 3D.
+		 */
 		void OnObjectUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
-			if (t_attached && UpdatedObject(*a_event) == t_attached->root)
-				t_updating = std::exchange(t_attached, nullptr);
+			if (!t_attached)
+				return;
+			const auto* updated = UpdatedObject(*a_event);
+			const bool sameStep = t_attached->step == SceneClock::Step();
+			if (updated != t_attached->root && (updated != t_parent || !sameStep))
+				return;
+			t_updating = std::exchange(t_attached, nullptr);
+			t_updated = updated;
+			if (sameStep)
+				t_updating->betweenNs = t_between;
 		}
 
 		void OnLoaded(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
@@ -121,10 +138,10 @@ namespace DCLF::AttachTimes
 			const auto directory = ::Testing::RunDirectory();
 			const std::scoped_lock lock(g_lock);
 			std::ofstream rows(directory / "attach-times.csv");
-			rows << "ns,step,main,loading,loaded,again,used,root,form_id,form_type,geometries,hook_ns,capture_ns,update_hooks_ns,name,parent,callers\n";
+			rows << "ns,step,main,loading,loaded,again,used,root,form_id,form_type,geometries,hook_ns,capture_ns,index_ns,between_hooks_ns,update_hooks_ns,name,parent,callers\n";
 			for (const auto& row : g_rows) {
 				rows << row.ns << ',' << row.step << ',' << row.main << ',' << row.loading << ',' << row.loaded << ',' << row.again << ',' << row.used << ',' << row.root << ',' << std::hex << row.formID
-				     << std::dec << ',' << row.formType << ',' << row.geometries << ',' << row.hookNs << ',' << row.captureNs << ',' << row.updateNs << ',' << row.name << ',' << row.parent
+				     << std::dec << ',' << row.formType << ',' << row.geometries << ',' << row.hookNs << ',' << row.captureNs << ',' << row.indexNs << ',' << row.betweenNs << ',' << row.updateNs << ',' << row.name << ',' << row.parent
 				     << ',' << std::hex;
 				for (const auto caller : row.callers)
 					if (caller)
@@ -177,6 +194,7 @@ namespace DCLF::AttachTimes
 		row.ns = end;
 		row.hookNs = end - start;
 		row.captureNs = capturedAt - start;
+		row.indexNs = indexNs;
 		row.root = child;
 		row.step = SceneClock::Step();
 		row.geometries = geometries;
@@ -201,5 +219,8 @@ namespace DCLF::AttachTimes
 		row.again = !fresh && seen->second == kAttached;
 		seen->second = kAttached;
 		t_attached = &g_rows.emplace_back(std::move(row));
+		t_attaching = true;
+		t_between = 0;
+		t_parent = child->parent;
 	}
 }
