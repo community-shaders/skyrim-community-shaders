@@ -25,12 +25,12 @@ namespace DCLF::Extensions
 		// Written only during InstallFeatures. A namespace-scope object, not a function static, so per-object reads skip the init guard.
 		ResolvedFamilies familyTable = MakeInitial();
 
-		ResolvedFamilies& Table() { return familyTable; }
+		ResolvedFamilies& FamilyTable() { return familyTable; }
 	}
 
 	void ResolveProgramFamilies(const std::array<Api::ProgramFamilyContribution, kProgramFamilies>& a_registered)
 	{
-		auto& table = Table();
+		auto& table = FamilyTable();
 		const auto& ports = MaterialPorts();
 		// A Lighting key's rules, also used for untaken families.
 		auto& lighting = table.rules[kProgramFamilies];
@@ -77,22 +77,22 @@ namespace DCLF::Extensions
 		}
 	}
 
-	const ProgramFamilySet& ProgramFamilies() { return Table().families; }
+	const ProgramFamilySet& ProgramFamilies() { return FamilyTable().families; }
 
 	Api::ProgramFamily FamilyOfShader(std::uint8_t a_shaderType)
 	{
-		const auto& families = Table().families;
+		const auto& families = FamilyTable().families;
 		for (std::size_t f = 0; f < kProgramFamilies; ++f)
 			if (families[f].taken && families[f].contribution.shaderType == a_shaderType)
 				return static_cast<Api::ProgramFamily>(f);
 		return Api::ProgramFamily::Count;
 	}
 
-	const ProgramFamilyRulesTable& FamilyRulesTable() { return Table().rules; }
+	const ProgramFamilyRulesTable& FamilyRulesTable() { return FamilyTable().rules; }
 
 	const ProgramFamilyRules& FamilyRulesOfKind(std::uint8_t a_kind)
 	{
-		const auto& table = Table();
+		const auto& table = FamilyTable();
 		return table.rules[a_kind < kMaterialKinds ? table.kindRules[a_kind] : kProgramFamilies];
 	}
 }

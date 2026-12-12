@@ -33,11 +33,14 @@ if(SC_UNITY_BUILD)
 
     # Batches follow the sorted path order, so neighbours in a directory share a batch and most
     # of their headers. Each directory two levels under src/ (Features/DrawcallLimitFix,
-    # RenderGraph/Engine) is cut into batches of its own: adding a file only reshuffles the
-    # batches of its own subtree, and small subdirectories still fill whole batches.
+    # RenderGraph/Engine) is cut into batches of its own. A file starts a batch when a hash of its
+    # path says so, and the batch is named after it: a file added or removed changes its own batch
+    # and at most the next one, where batches cut by count would all shift.
+    math(EXPR _sc_unity_max "${SC_UNITY_BATCH_SIZE} + ${SC_UNITY_BATCH_SIZE} / 2")
     set(_sc_unity_dir "")
     set(_sc_unity_count 0)
-    set(_sc_unity_batch 0)
+    set(_sc_unity_batch "")
+    set(_sc_unity_batches 0)
     foreach(_src IN LISTS _sc_unity_sources)
         # Files with their own flags (the CPU cull's AVX kernels) or without the PCH stay alone.
         get_source_file_property(_skip "${_src}" SKIP_UNITY_BUILD_INCLUSION)
@@ -55,13 +58,14 @@ if(SC_UNITY_BUILD)
         endif()
         list(JOIN _parts "_" _key)
         string(MAKE_C_IDENTIFIER "${_key}" _key)
-        if(NOT _key STREQUAL _sc_unity_dir)
+        string(MD5 _hash "${_rel}")
+        string(SUBSTRING "${_hash}" 0 7 _hash)
+        math(EXPR _starts "0x${_hash} % ${SC_UNITY_BATCH_SIZE}")
+        if(NOT _key STREQUAL _sc_unity_dir OR _starts EQUAL 0 OR _sc_unity_count EQUAL _sc_unity_max)
             set(_sc_unity_dir "${_key}")
             set(_sc_unity_count 0)
-            set(_sc_unity_batch 0)
-        elseif(_sc_unity_count EQUAL SC_UNITY_BATCH_SIZE)
-            set(_sc_unity_count 0)
-            math(EXPR _sc_unity_batch "${_sc_unity_batch} + 1")
+            set(_sc_unity_batch "${_hash}")
+            math(EXPR _sc_unity_batches "${_sc_unity_batches} + 1")
         endif()
         math(EXPR _sc_unity_count "${_sc_unity_count} + 1")
         set_source_files_properties("${_src}" PROPERTIES UNITY_GROUP "${_key}_${_sc_unity_batch}")
@@ -87,5 +91,5 @@ if(SC_UNITY_BUILD)
     # directly would fail to compile, and would have to be marked SKIP_UNITY_BUILD_INCLUSION.
     set_property(TARGET ${PROJECT_NAME} PROPERTY UNITY_BUILD_CODE_BEFORE_INCLUDE "#include <volk.h>")
 
-    message(STATUS "Unity build: on, ${SC_UNITY_BATCH_SIZE} sources per batch")
+    message(STATUS "Unity build: on, ${_sc_unity_batches} batches of about ${SC_UNITY_BATCH_SIZE} sources")
 endif()
