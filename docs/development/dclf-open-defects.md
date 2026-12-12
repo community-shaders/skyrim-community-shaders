@@ -111,9 +111,18 @@ Confirmed in game; details in the decision named.
     through a patch, the stack walk); decision 528.
 -   Native: fade roots listed for the first time (objects entering by distance during a flight) were drawn opaque for one render,
     then faded in from 0. A fade of 1 without the faded-in or settled flag now reads as faded out until FadeStateCS steps the
-    listing, with the flags carried by the mirror; decision 530 (`plans/fade-pop.md`). Its side effect, roots relisted or reseeded
-    with a seed of 0 hidden for one render where the engine jumps them to 1, is fixed by seeds carrying the step-free first update
-    (`FadeState::FirstUpdateSnap`); decision 532.
+    listing, with the flags carried by the mirror. Its side effect, roots relisted or reseeded with a seed of 0 hidden for one
+    render where the engine shows them, is fixed by seeds carrying the engine's first update (`FadeState::FirstUpdate`): a jump to
+    the target for a node long unseen, one step for a tree or plant.
+-   Native: large areas of snow, rock and tree trunks changed between sunlit and dark for one or more renders on a flight, with a
+    rock's snow gone or back for one render. Statics that use tree models were swayed by a value read past the end of their form,
+    and with garbage there their leaves stretched across the map and cast shadows. Only tree forms' nodes sway now
+    (`TreeStaticOfNode`). Whether it shows depends on the heap's contents: it came in every run of one lab slot and in none of the
+    other's, so compare runs of the same slot.
+-   Native: tree shadows on snow for one render when a cell's trees attached. The shadow build paired a new root's row with the
+    slot's previous state, because only the depth commit uploaded root rows. The shadow commit uploads them too (`FadeCommit.cpp`).
+-   Native: a skinned mesh drew a particle system's rows for a few renders after it took over its palette block. A block with a new
+    owner is now written even when its sampled rows are unchanged (`FrameValues.cpp`, `WritePalette`).
 -   Native: another plugin's patch of a device handle's vtable slot (HitchHunter on `CreateTexture2D` and `CreateBuffer`)
     made CS's and the game's creates through it look like that plugin's, so they went to the side device: CS's icons,
     `UiResources` and ColorGrading's curve SRV failed (user report colorgrading_crash). Calls through a patch are judged by
@@ -597,15 +606,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **The scene mirror seems to keep records of detached objects that are neither nodes nor geometry** (lights, cameras): the
     live walk at a detach never names them (3777 over 45 000 detaches; `plans/async-detach.md`, 8.1). Their class was not
     checked. Listing the subtree from the mirror (step 5 there) would end it.
--   **Native: one-render shading and shadow changes on a flight** (FlickerScope, cellfly segment 6, run
-    `1211-032634-...-fp-seg6-fix5`). A rock drawn tan, without its snow, for one render while it stays in place (event
-    `fe6e68c2c4e2d45d`, the first render of snapshot 1698), and a rock coming into view drawn dark, without its snow, for one render
-    between frames with snow (`eda2f26d9df5f382`, first read as a shadow pattern). Tree shadows on snow that show for one render
-    and tree trunks lit lighter or darker for one render are most of the hold-1 events left on segment 2 after the fade fixes
-    (`1211-041731-...-fp-seg2-snap`). Not attributed: the hold frame falls on both first and repeated renders of a snapshot, and the fade
-    track sees nothing on those frames. **Next:** replay segment 6 (`--set fly.segment=6` on `flickerscope-cellfly`) with a
-    DCLF capture armed at the event's present, and compare the rock's material and the shadow cascade's casters on the hold
-    render against the frames around it.
+-   **Native: small one-render changes left on a flight** (FlickerScope, `flickerscope-cellfly`, segments 2 and 6). With the
+    large shadow flickers fixed, most hold-1 events are branches passing near the camera. Not attributed: dark streaks on a river's
+    rapids for one render (segment 2, eye x 95500 to 97900, the same places in every run). The shadow fixes were confirmed on an
+    RX 7800 XT only. **Next:** replay both segments on an RTX 5080, where a rock without its snow was first seen.
 -   **FlickerScope** (`src/FlickerScope/`, steps `flicker-scope`/`flicker-scope-stop`, `cstest.flickerscope`). Injector recall:
     static scene 0.968 (0 false events), camera sweep 0.935, cellfly flight 0.834. The flight misses its blip target: 35 of 96
     8x8-pixel blips are found, 37 never pass the GPU threshold at analysis scale 0.5, and the CPU gates can't recover them
@@ -765,9 +769,9 @@ was last seen, and it disappears on the next frame.
 above 0, and 1,291 of them snapped out on that frame, each a one-frame draw under DCLF. At a fixed position, none snapped.
 
 **Not covered here.** A root listed or reseeded is not drawn with a stale fade: its seed carries what the engine's OnVisible does
-before the first draw when that update jumps (a node last visible more than a frame ago, not a leaf or tree node;
-`FadeState::FirstUpdateSnap`), and a row without a seed reads a fade of 1 without the faded-in or settled flag as faded out
-(BuildDrawsCS's `SeedState`; decisions 530 and 532, `plans/fade-pop.md`). That case entered by distance in mid-screen,
+before the first draw (a jump for a node last visible more than a frame ago, one step for a leaf or tree node;
+`FadeState::FirstUpdate`), and a row without a seed reads a fade of 1 without the faded-in or settled flag as faded out
+(BuildDrawsCS's `SeedState`). That case entered by distance in mid-screen,
 where the reason below does not hold.
 
 **Why it is accepted.** A root comes back into view when its bounding sphere first touches the frustum. The sphere encloses

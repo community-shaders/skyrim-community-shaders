@@ -116,11 +116,11 @@ static const uint kFadeVerdictDrawn = 1u << 3;
 static const uint kFadeFlagFadedIn = 1u << 14;
 static const uint kFadeFlagSettled = 1u << 15;
 
-// A root's state until FadeStateCS first updates its generation: its seed, else the row's. The seed carries the snap the engine's
-// first OnVisible makes before the node's first draw (FadeState::FirstUpdateSnap): a node long unseen goes to 1 or 0 by its fade
-// value. The row is the mirror's, without that snap, so a row fade of 1 without kFadeFlagFadedIn or kFadeFlagSettled (a node no
-// fade update has reached, whose first update decides its fade from the distance) reads as faded out. Keep in step with
-// DCLFAlphaFadeFrom (DCLFObjects.hlsli) and VisibilityEventsCS's TrackFade.
+// A root's state until FadeStateCS first updates its generation: its seed, else the row's. The seed carries what the engine's
+// first OnVisible does before the node's first draw (FadeState::FirstUpdate): a node long unseen goes to 1 or 0 by its fade
+// value, and a tree or plant takes one step. The row is the mirror's, without that update, so a row fade of 1 without
+// kFadeFlagFadedIn or kFadeFlagSettled (a node no fade update has reached, whose first update decides its fade from the
+// distance) reads as faded out. Keep in step with DCLFAlphaFadeFrom (DCLFObjects.hlsli) and VisibilityEventsCS's TrackFade.
 FadeNodeState SeedState(uint a_root, FadeRootStatic a_row)
 {
 	if (FadeSeedsIndex != 0) {
@@ -165,7 +165,8 @@ bool RootFading(uint a_root)
 uint LodPartitions(uint a_partitions, uint a_lod, uint a_root, bool a_main, out uint a_copy)
 {
 	a_copy = 0;
-	// One compare for every null guard (AGENTS.md shader rule). ~a_root is zero only for the no-root sentinel.
+	// One compare for every null guard, because AMD's compiler for RDNA2 can fold a value to 0 past an early exit on an || of == 0 tests.
+	// ~a_root is zero only for the no-root sentinel.
 	if (min(min(a_lod, ~a_root), min(FadeRootsIndex, FadeStatesIndex)) == 0u)
 		return a_partitions;
 	StructuredBuffer<FadeRootStatic> fadeRoots = ResourceDescriptorHeap[FadeRootsIndex];
