@@ -1,5 +1,7 @@
 #include "PackManifest.h"
 
+#include "Feature.h"
+
 using json = nlohmann::json;
 
 namespace
@@ -47,6 +49,9 @@ PackManifest PackManifest::Read(const json& manifest, std::string_view fallbackN
 		.logo = ReadString(manifest, kLogoKey),
 		.cover = ReadString(manifest, kCoverKey),
 		.screenshots = ReadStrings(manifest, kScreenshotsKey) };
+	// Packs written before a feature was renamed name it by its old short name
+	for (auto& shortName : result.requiredFeatures)
+		shortName = Feature::CurrentShortName(shortName);
 	if (result.name.empty())
 		result.name = fallbackName;
 	return result;
