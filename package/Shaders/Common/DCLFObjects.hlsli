@@ -259,6 +259,13 @@ static const uint kDCLFGeometryBlock = 768;
 // read from the material row and passes as a flat attribute. Its sample then does not wait on the row's loads.
 static uint2 DCLFDepthTexIndices;
 #		endif
+// How a material texture's or sampler's heap index is marked: non-uniform, as a wave can hold lanes of several draws, unless the stage
+// shades one draw of the wave at a time (DCLF_KEYED_DRAWS, ShaderPrograms.cpp).
+#		if defined(DCLF_KEYED_DRAWS)
+#			define DCLF_ROW_INDEX(a_index) (a_index)
+#		else
+#			define DCLF_ROW_INDEX(a_index) NonUniformResourceIndex(a_index)
+#		endif
 uint DCLFMaterialTextureIndex(uint a_register)
 {
 #		if defined(DCLF_DEPTH_TEX) && defined(PSHADER)

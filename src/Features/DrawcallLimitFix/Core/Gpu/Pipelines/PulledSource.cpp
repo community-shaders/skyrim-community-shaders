@@ -126,13 +126,13 @@ namespace DCLF::PulledSource
 		}
 
 		// A material texture becomes a function reading at the row's index, behind a macro of its name. The index is the draw's, and a
-		// wave can hold lanes of several draws of one indirect call (no stage keys on a wave-uniform draw), so it is NonUniformResourceIndex.
+		// wave can hold lanes of several draws of one indirect call, so it goes through DCLF_ROW_INDEX (DCLFObjects.hlsli).
 		void PulledTexture(const std::smatch& a_match, PulledRewrite& a_rewrite)
 		{
 			const std::string type = a_match[2].str(), name = a_match[3].str(), slot = a_match[4].str();
 			const std::string index = std::stoul(slot) == a_rewrite.options->shadowMaskSlot ? std::string("DCLFPipelineTextureIndex()") : "DCLFMaterialTextureIndex(" + slot + ")";
-			a_rewrite.out << a_match[1].str() << type << " DCLFRow_" << name << "() { " << type << " r = ResourceDescriptorHeap[NonUniformResourceIndex(" << index << ")]; return r; }\n#define " << name
-				<< " DCLFRow_" << name << "()" << a_match[5].str() << "\n";
+			a_rewrite.out << a_match[1].str() << type << " DCLFRow_" << name << "() { " << type << " r = ResourceDescriptorHeap[DCLF_ROW_INDEX(" << index << ")]; return r; }\n#define " << name
+			              << " DCLFRow_" << name << "()" << a_match[5].str() << "\n";
 			++a_rewrite.textures;
 		}
 
@@ -141,8 +141,8 @@ namespace DCLF::PulledSource
 		{
 			const std::string type = a_match[2].str(), name = a_match[3].str(), slot = a_match[4].str();
 			const std::string index = std::stoul(slot) == a_rewrite.options->shadowMaskSlot ? std::string("DCLFPipelineSamplerIndex()") : "DCLFMaterialSamplerIndex(" + slot + ")";
-			a_rewrite.out << a_match[1].str() << type << " DCLFRow_" << name << "() { " << type << " r = SamplerDescriptorHeap[NonUniformResourceIndex(" << index << ")]; return r; }\n#define " << name
-				<< " DCLFRow_" << name << "()" << a_match[5].str() << "\n";
+			a_rewrite.out << a_match[1].str() << type << " DCLFRow_" << name << "() { " << type << " r = SamplerDescriptorHeap[DCLF_ROW_INDEX(" << index << ")]; return r; }\n#define " << name
+			              << " DCLFRow_" << name << "()" << a_match[5].str() << "\n";
 			++a_rewrite.samplers;
 		}
 

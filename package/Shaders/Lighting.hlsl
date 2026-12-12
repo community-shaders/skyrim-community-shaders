@@ -4484,21 +4484,42 @@ void DCLFPixelObjectStatics()
 
 // Drawcall Limit Fix's plain draws (DCLF_PULLED): the draw's object word and rows are its sequence's, as its vertex stage read them,
 // by each lane's own instance. A wave can hold quads of several draws, so every texture's and sampler's descriptor index (the
-// material row's, read where used) is NonUniformResourceIndex (PulledSource.cpp). A quad's four lanes are one primitive's, so one
+// material row's, read where used) is NonUniformResourceIndex (DCLF_ROW_INDEX). A quad's four lanes are one primitive's, so one
 // draw's, and their derivatives hold.
+// DCLF_KEYED_DRAWS shades one draw of the wave at a time, so its rows and indices are uniform and are marked so: AMD's Vulkan driver
+// wraps every read marked non-uniform in a loop over the wave's distinct indices, hundreds of them in a terrain stage. Each pass
+// takes at least one lane, so 64 passes are enough for any wave, and the bound keeps a miscompiled exit from losing the device.
+// One call site, and the exit is one compare (AGENTS.md).
+PS_OUTPUT DCLFPulledPixel(PS_INPUT input, bool frontFace, uint a_instance)
+{
+#		if defined(DCLF_DEPTH_TEX)
+	DCLFDepthTexIndices = input.DCLFDepthTex;
+#		endif
+	const DeviceRef sequence = DCLFDrawSequence(a_instance);
+	DCLFObjectWord = DCLFSequenceObjectWord(sequence);
+	DCLFRowStatics(DCLFSequenceRows(sequence));
+	DCLFPixelObjectStatics();
+	return DCLFShadePS(input, frontFace);
+}
+
 #		if DCLF_EARLY_DEPTH
 [earlydepthstencil]
 #		endif
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
-#		if defined(DCLF_DEPTH_TEX)
-	DCLFDepthTexIndices = input.DCLFDepthTex;
+#		if defined(DCLF_KEYED_DRAWS)
+	PS_OUTPUT psout = (PS_OUTPUT)0;
+	[loop] for (uint pass = 0; pass < 64; ++pass) {
+		const uint drawInstance = WaveReadLaneFirst(input.DCLFDrawInstance);
+		[branch] if (drawInstance == input.DCLFDrawInstance) {
+			psout = DCLFPulledPixel(input, frontFace, drawInstance);
+			break;
+		}
+	}
+	return psout;
+#		else
+	return DCLFPulledPixel(input, frontFace, input.DCLFDrawInstance);
 #		endif
-	const DeviceRef sequence = DCLFDrawSequence(input.DCLFDrawInstance);
-	DCLFObjectWord = DCLFSequenceObjectWord(sequence);
-	DCLFRowStatics(DCLFSequenceRows(sequence));
-	DCLFPixelObjectStatics();
-	return DCLFShadePS(input, frontFace);
 }
 #	endif  // DCLF_PULLED
 #endif  // PSHADER

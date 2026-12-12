@@ -1300,7 +1300,14 @@ namespace DCLF
 				depthFormat{ rhi::helpers::ToRHI(a_depthFormat) }
 			{
 				blend.bs.numAttachments = 0;
+				// AMD's Vulkan driver runs pixel shaders in waves of 64. The large lighting shaders need nearly every register and branch a
+				// lot, and run faster in waves of 32: fewer lanes wait on a branch only some take, and small triangles leave fewer empty.
+				// Small shaders (depth, shadows, effects) run faster in waves of 64.
+				if (a_pixel.size() >= kWave32PixelBytes)
+					pixel.preferredWaveSize = 32;
 			}
+			/** @brief The SPIR-V size from which a pixel shader asks for waves of 32. */
+			static constexpr std::size_t kWave32PixelBytes = 128 * 1024;
 			rhi::SubobjLayout layout;
 			rhi::SubobjShader vertex, pixel;
 			bool hasPixel;
