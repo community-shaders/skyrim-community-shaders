@@ -272,7 +272,12 @@ private:
 	void SelectRainLights(PerFrame& a_data, const float4& a_eye);
 	/** @brief Fills the buffer's weather sky and vanilla cloud colours, the drops' background without Physical Sky. */
 	static void SetSkyColors(PerFrame& a_data);
-	/** @brief World camera position from the last rain draw; the cached frame buffer's until the rain has drawn. */
+	/** @brief True when the world camera was recorded by this frame's or last frame's rain draw. */
+	bool HasRecentRainCamera() const;
+	/**
+	 * @brief World camera position from the rain draw; the cached frame buffer's until the rain has drawn, or after a
+	 * gap in the rain, when the recorded one is where the camera was before the gap.
+	 */
 	const float4& GetRainCameraPosition() const;
 	/** @brief Integrates the drops' horizontal motion relative to the camera and records it in the motion history. */
 	void UpdateMotionHistory();
@@ -373,7 +378,8 @@ private:
 	/// into one, blending in the other as history
 	std::array<std::unique_ptr<Texture2D>, 2> curtainTextures;
 	uint32_t curtainCurrent = 0;
-	bool curtainHistoryValid = false;  ///< The other texture holds last frame's trace
+	bool curtainHistoryValid = false;  ///< The other texture holds a trace
+	uint32_t curtainHistoryFrame = 0;  ///< Frame that trace was made, so only the next frame reuses it
 	Util::FrameChecker layersChecker;
 
 	// Drop copies. The engine's volume holds ~1000 drops in 18.5 m, far fewer than heavy rain; each copy adds the volume
@@ -393,18 +399,21 @@ private:
 	float4 dropVelocity{};
 	double fallPhase = 0.0;
 	bool hasLastDriftOffset = false;
-	double gustDrift[2]{};      ///< Air drift with the wind, m; carries the gusts
-	double gustTime = 0.0;      ///< Gust clock, game s; also drives the storm swing
-	float cameraGust = 1.0f;    ///< Gust at the camera, 1 = mean
-	float2 gustPushVelocity{};  ///< Sideways push on the drops, game units/s
-	float pushedSheets = 0.0f;  ///< Sheet over the camera, eased over kGustPushResponse
-	double gustPush[2]{};       ///< Push so far, wrapped over the rain volume, game units
-	float rainCubeSize = 0.0f;  ///< Rain volume size, game units; 0 until measured
+	uint32_t lastDriftFrame = 0;  ///< Frame lastDriftOffset was read, so velocity is only measured between consecutive draws
+	double gustDrift[2]{};        ///< Air drift with the wind, m; carries the gusts
+	double gustTime = 0.0;        ///< Gust clock, game s; also drives the storm swing
+	float cameraGust = 1.0f;      ///< Gust at the camera, 1 = mean
+	float2 gustPushVelocity{};    ///< Sideways push on the drops, game units/s
+	float pushedSheets = 0.0f;    ///< Sheet over the camera, eased over kGustPushResponse
+	double gustPush[2]{};         ///< Push so far, wrapped over the rain volume, game units
+	float rainCubeSize = 0.0f;    ///< Rain volume size, game units; 0 until measured
 	Util::FrameChecker dropVelocityChecker;
 	float4 lastCameraPosition{};  ///< Camera position the shaders saw last frame
 	float2 cameraVelocity{};      ///< Horizontal camera velocity eased over kCameraVelocityResponse, game units per real second
 	bool hasLastCameraPosition = false;
-	float4 rainCameraPosition{};  ///< World camera position recorded during the rain draw
+	bool lastCameraFromRain = false;  ///< lastCameraPosition came from the rain draw rather than the cached frame buffer
+	float4 rainCameraPosition{};      ///< World camera position recorded during the rain draw
+	uint32_t rainCameraFrame = 0;     ///< Frame rainCameraPosition was recorded
 
 	/// A light in the rain's list, kept across frames so it can fade in and out
 	struct RainLightSlot

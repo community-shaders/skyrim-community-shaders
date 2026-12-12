@@ -165,8 +165,10 @@ void RealRain::RestoreParticleResources()
 
 void RealRain::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 {
-	// Valid again only once this frame's trace lands
-	bool historyValid = std::exchange(curtainHistoryValid, false);
+	// Valid again only once this frame's trace lands. Only last frame's trace is reused: the composite reprojects it with
+	// last frame's camera, so a trace from before a gap in the curtains would land misaligned
+	const uint32_t frame = globals::state->frameCount;
+	bool historyValid = std::exchange(curtainHistoryValid, false) && curtainHistoryFrame + 1u == frame;
 	auto context = globals::d3d::context;
 	std::array<winrt::com_ptr<ID3D11RenderTargetView>, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> renderTargets;
 	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targetViews{};
@@ -257,6 +259,7 @@ void RealRain::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 	globals::profiler->EndPass();
 	curtainCurrent ^= 1u;
 	curtainHistoryValid = true;
+	curtainHistoryFrame = frame;
 
 	// Unbind the traced texture before restoring the targets
 	context->PSSetShaderResources(kLayerSceneDepthSlot, 2, pixelResources.data());

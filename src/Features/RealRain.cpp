@@ -822,9 +822,14 @@ bool RealRain::IsRefractiveRainPass()
 	       perFrameCache.Enable && state->customVertexShader && state->customPixelShader;
 }
 
+bool RealRain::HasRecentRainCamera() const
+{
+	return hasRainCameraPosition && globals::state->frameCount - rainCameraFrame <= 1u;
+}
+
 const float4& RealRain::GetRainCameraPosition() const
 {
-	return hasRainCameraPosition ? rainCameraPosition : globals::game::frameBufferCached.GetCameraPosAdjust();
+	return HasRecentRainCamera() ? rainCameraPosition : globals::game::frameBufferCached.GetCameraPosAdjust();
 }
 
 void RealRain::MeasureCameraVelocity()
@@ -833,6 +838,11 @@ void RealRain::MeasureCameraVelocity()
 	const float4& position = GetRainCameraPosition();
 	const float seconds = RE::BSTimer::GetSingleton()->realTimeDelta;
 	cameraStep = {};
+	// The two sources can hold different cameras, so a switch between them starts the measurement afresh
+	const bool fromRain = HasRecentRainCamera();
+	if (fromRain != lastCameraFromRain)
+		hasLastCameraPosition = false;
+	lastCameraFromRain = fromRain;
 	if (hasLastCameraPosition && seconds > 0.0f) {
 		const float2 step{ (position.x - lastCameraPosition.x) / seconds, (position.y - lastCameraPosition.y) / seconds };
 		const float speed = std::sqrt(step.x * step.x + step.y * step.y) * Util::Units::GAME_UNIT_TO_M;
@@ -900,10 +910,16 @@ void RealRain::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 	// the first-person arms camera
 	rainCameraPosition = globals::game::frameBufferCached.GetCameraPosAdjust();
 	hasRainCameraPosition = true;
+	const uint32_t frame = globals::state->frameCount;
+	rainCameraFrame = frame;
 	const auto* property = a_pass ? netimmerse_cast<RE::BSParticleShaderProperty*>(a_pass->shaderProperty) : nullptr;
 	auto* emitter = property ? property->particleEmitter : nullptr;
 	// Only the engine's rain emitter, whose BSParticleShaderCubeEmitter layout we read
 	static const std::uintptr_t rainVtable = RE::VTABLE_BSParticleShaderRainEmitter[0].address();
+	// Velocity is measured only between consecutive rain draws: across a gap the offset's change belongs to many frames
+	if (lastDriftFrame + 1u != frame)
+		hasLastDriftOffset = false;
+	lastDriftFrame = frame;
 	if (!emitter || *reinterpret_cast<const std::uintptr_t*>(emitter) != rainVtable) {
 		hasLastDriftOffset = false;
 		dropVelocity = {};
