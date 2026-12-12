@@ -164,6 +164,7 @@ namespace RenderGraph::Engine::Native
 		std::uint32_t dimension = 0;  // D3D11_RESOURCE_DIMENSION
 		bool initialData = false;     // made with initial data
 		bool written = false;         // written by the immediate context since it was made
+		bool streamed = false;        // a texture streaming shell's window
 		// Diagnostic: who keeps an image's state (0 host-made, 1 tracked ORG texture, 2 exempt), and an exempt one's promotion.
 		std::uint8_t ownership = 0;
 		bool promoted = false;

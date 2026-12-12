@@ -1273,7 +1273,8 @@ namespace DCLF::Direct::detail
 			auto resource = a_slot.drawBuffer->GetAPIResource();
 			void* mapped = nullptr;
 			resource.Map(&mapped);
-			const RenderGraph::BufferRef ref = RenderGraph::BufferRefOf(s.device, resource.GetHandle());
+			// Only the CPU writes the draws, before the passes that read them are submitted, so the graph has nothing to order.
+			const RenderGraph::BufferRef ref = RenderGraph::MakeBufferRef(s.device, resource.GetHandle(), 0, std::source_location::current());
 			if (!mapped || !ref) {
 				logger::error("[DCLF] CPU pipeline: the indirect draws' buffer has no {}; its views draw directly", mapped ? "buffer view ref" : "mapping");
 				return;
