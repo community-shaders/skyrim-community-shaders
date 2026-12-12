@@ -311,10 +311,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 ## Parity checks and tooling
 
--   **Strict runs stop now and then on a joined material with no capture** (`no record of ... for material: unnamed`, native
-    Vulkan, about 1 in 17 `core-validation` runs). `Coordinator::BindJoinMaterial` finds no capture from the material's
-    hooks after the snapshot window. In play it is a counted miss. **Next:** log the geometry, its source and the
-    material's last write at the miss, then repeat `native-vulkan+core-validation` with `dclf.mirror_strict=true`.
 -   **No lab config makes a scene mirror miss fatal.** `CS_DCLF_MIRROR_STRICT` is set by hand (`--set
     dclf.mirror_strict=true`, `engine-mirror.md`). A normal run only counts and logs misses. **Next:** set it in the lab's
     base config once a run of each mode is clean with it.
@@ -409,6 +405,12 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 DCLF fixes do not wait a number of frames or seconds; each wait ends on an event or an ordering. These are left.
 
+-   **A property's write can be reclassified too early (read in the code, not seen).** The write hooks push the property's key
+    (`PushProperty`) and then its record (`PushPropertyUpdate`), and `Coordinator::CollectEvents` drains the event stack
+    before the keys. If the stack's drain falls before both pushes and the keys' drain between them, the key is used up
+    against the old record and nothing classifies the object again when the record arrives, so it keeps its old material,
+    flags or alpha until the property's next write. **Next:** push the record before the key in every hook, and drain the
+    keys before the stack, as the `BeforeStructural` channels are.
 -   **A load's hold releases after two settled frames in a row** (`kSettledFrames` in `Core/Render/LoadHold.cpp`). A frame
     is settled when the load's publication is fresh, no object waits on a transient reason, the claims are the same as
     last frame's, and nothing else waits. The second frame is a debounce against claims that change once more. **Fix:**

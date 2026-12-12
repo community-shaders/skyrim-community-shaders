@@ -697,9 +697,11 @@ A write captures the material (`MaterialPort::PushCapture`), and the scene lane 
 (`Core/Shading/MaterialWrites.h`, `MaterialSources.h`). The hooks: `BSLightingShaderPropertyFloatController` and
 `ColorController::Update`, the engine material vtables' `CopyMembers`, `OnLoadTextureSet`, `ClearTextures` and
 `ReceiveValuesFromRootMaterial`, the effect controllers (`Features/Effects/EffectWrites.cpp`), and CS's PBR writers through
-`NoteMaterialWritten` / `MaterialWriteScope`. A capture holds a reference and goes through a lock-free queue; the lane keeps the
-newest per material. A material the lane has never seen is asked of the render thread (`FrameView::ServeMaterialRequests`, at
-EarlyPrepass), whose answer wakes a pass. A capture or controller write confined to the frame-owned bytes (the texture transforms
+`NoteMaterialWritten` / `MaterialWriteScope`. A capture holds a reference and goes onto a lock-free stack (`PushStack`); the lane
+keeps the newest per material. The event that names a material, an attach's or a swap's, is pushed after the material's capture, and
+the lane takes the events first and the captures after. So it needs a container where a finished push is always visible: in a ring
+queue, a thread stopped in the middle of a push hides the finished ones behind it. A join whose material has no capture is counted as
+a mirror miss (`LiveReads::Miss::Material`) and tried again each pass until one arrives. A capture or controller write confined to the frame-owned bytes (the texture transforms
 and a port's declared frame spans, `Extensions::DifferOutsideFrameSpans`) captures nothing and rewrites no record.
 
 **Report, never repair.** A record found stale points to a write the events do not cover; repairing it silently is what hid the

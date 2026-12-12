@@ -10,8 +10,8 @@
 #include <d3d11.h>
 #include <winrt/base.h>
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/PushStack.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
-#include "RenderGraph/Async/EventQueue.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPortFrame.h"
@@ -97,7 +97,8 @@ namespace DCLF
 		};
 		/** @brief The captures for the scene work, its only consumer. */
 		// No wake of its own. Requests and attaches wake the pass themselves, and writers' captures wait for the frame's pass.
-		inline RenderGraph::Frame::EventQueue<std::unique_ptr<HeldSnapshot>> captures;
+		// A stack, because a pass that takes an attach's or a swap's event must find the captures pushed before it.
+		inline PushStack<std::unique_ptr<HeldSnapshot>> captures;
 		/**
 		 * @brief Any thread where a_material is alive and readable, such as its writer's hook. Pushes its snapshot with a reference onto
 		 * captures. A material read off a property another thread may swap goes through TakeMaterial or PushCaptureOf instead.
