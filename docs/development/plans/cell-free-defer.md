@@ -320,6 +320,9 @@ Lock-free list (crashsweep, RX 7800 XT, native D3D12, the same probe and flight)
 | `182827` race150 decoupled-1 | 205 | 0 | 1 | 103 | 70 | 17 | 1 / 0 |
 | `183049` race150 decoupled-2 | 225 | 0 | 0 | 103 | 74 | 19 | 1 / 0 |
 
+Without the probe (`1211-184101-crashsweep-final-native-d3d12-cellplain-cs-final-plain-lock`, lockstep): 127 drops, 16 deferred,
+0 pending at exit.
+
 The hang's original configuration, unwidened (crashsweep, native D3D12, decoupled, the 12 s of the flight around the point where
 it hung): three runs passed. The hang was on an RTX 5080 and these ran on an RX 7800 XT; the race is between engine threads, but
 the GPU changes their timing. It was seen once in the original configuration, so three clean runs prove little by themselves.
