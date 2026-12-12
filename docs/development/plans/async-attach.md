@@ -164,8 +164,8 @@ geometries InstallAttach(index, PreparedAttach&&, ticket, engineReads);       //
 -   The live walk stays as the check index's seed, so the check doesn't depend on the code it checks, and for seeds with no attach event: the
     particle manager's children and `NoteAlwaysRender`.
 
-**For step 5:** the second group can't be prepared on the loader thread while writers drop writes with no record. Either they keep a write to
-an object that is not in the index, or these values are read at the attach.
+**For a seed prepared on the loader thread:** the second group can't be part of it while writers drop writes with no record. Either they keep
+a write to an object that is not in the index, or these values are read at the attach. Those reads take 22 ms in the flight.
 
 ## 6. The chain above a root, once per root
 
@@ -191,14 +191,34 @@ Each step lands alone, and can be compared with the one before it.
 | 1 | **Check mode.** The early capture is taken and compared with the attach's, field by field, and not used. With the event in SceneWriterFramework, material bytes, bounds and shading inputs, and figures by source and by update | 0 | Finds an edit made on purpose to every kind of record. No unnamed difference below a root over flight, loads, combat and equipment changes |
 | 2 | **Cheaper capture** (section 4) | 105 ms, plus duplicates | Mirror parity over loads and cell changes |
 | 3 | **Prepared capture** for loaded references (section 3) | 210 ms; measured 50 to 70 ms after step 2 | Check mode clean in strict runs. The dirty test's cost is known and small. No growth of memory held after a tour |
-| 4 | **Seed from the capture** (section 5) | 80 ms | The check index agrees; CPU tests cover it |
+| 4 | **Seed from the capture** (section 5) | 80 ms; measured 55 ms, of which 40 ms is less waiting for the index's lock | The check index agrees; CPU tests cover it |
 | 5 | **Chain once per root, and the prepared seed** (section 6): a design, reviewed, then the code | 200 ms | Set by the design |
+| 5b | **The index's readers hold its lock for less.** The composer takes it per slice instead of for a whole publication. The portal judge keeps a node's answer until a link, a cut or a leave changes the node | 35 ms of the 58 ms that attaches still wait | The check index agrees. Lock wait and the longest single wait, before and after |
 | 6 | **Measure.** Attach hooks and the write hooks of the world update that follows, in total and by update | | Decides section 8 |
 
 **Why step 3 gives less than estimated.** Step 2 had already brought the live capture of loaded references from some 300 ms to 180 ms. Of
 that, 113 ms are left: 82 ms for 19,000 captures that are used (4 to 6 us each, spread over the look-up, the counters, the root's record, the
 shared records read again and the event), and 31 ms for the 1.4% that are refused, mostly actors. The seed still reads the live subtree, so
-it now takes the cache misses that the capture used to take. Step 4 removes those reads.
+it now takes the cache misses that the capture used to take.
+
+**Why step 4 gives less than estimated.** Four pairs, RX 7800 XT, main thread: the hook went from 818 to 763 ms, the seed from 577 to
+532 ms.
+
+| Part of the seed | Before | After |
+|---|---:|---:|
+| Walk, chains and ordinals | 117 ms | 103 ms: 61 for `PrepareAttach`, 18 for the nodes above the root, 23 for adding them to each geometry |
+| Records and watched nodes | 142 ms | 153 ms |
+| Links under the lock | 131 ms | 131 ms |
+| Wait for the lock | 99 ms | 58 ms |
+| The rest | 88 ms | 86 ms |
+
+- Only the ordinals are saved: 17 ms, now 1. The nodes above the root cost 38 ms before and 41 ms now. They are read once per attach, but
+  half of the attaches have a single geometry, and each geometry still gets its own copy.
+- Below the root nothing is saved either: 61 ms before and after. `PrepareAttach` makes the same vectors for each geometry as the live walk
+  did. The 80 ms assumed that the reads were the cost.
+- The wait for the lock was lower in all four pairs. Why is not known, so don't count on it.
+- The worst update did not change (11 ms): it is object LOD blocks, or one of the index's maps moving its values to grow. `placementKeys` takes
+  5 to 8 ms for that at 41,000 keys, `under` 3 ms at 18,000 nodes, `structures` 2 ms at 27,000.
 
 Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, and step 5 needs 3 and 4.
 
