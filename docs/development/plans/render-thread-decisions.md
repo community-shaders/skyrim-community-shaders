@@ -4514,3 +4514,21 @@ pushes until the user is back.
        generation's and guest's layout errors, both also on the base.
      - A default `TextureSubresourceRange` means the first mip of the first slice. Only the relocation batch had been caught by
        it. Proposed, not done: a whole-resource default or a required range.
+
+545. **FSR frame generation's inputs are tagged so that Streamline copies none, and guest's present markers go through DXVK's
+     stream** (lead fgguest, RX 7800 XT).
+     - **Speckled lines in generated frames:** for `eOnlyValidNow` tags Streamline copies the input into an image it leaves in
+       UNDEFINED on Vulkan. CS now tags depth and motion vectors until the evaluate and the hudless until the present, the last
+       in the layout it rests in. The tag change alone removes the lines, and the base plugin DLLs show them too. DLSS-G's tags
+       still make copies.
+     - **Rings (with 544):** frame generation destroyed the prepare's views one frame later and optical flow's after three, so
+       `sl.fsr_g` keeps views for 8 frames like `sl.fsr`. Descriptor sets are reused after 5 frames at the least, constants after
+       721; D3D12 constants after 237. The frame clock stays at 4. A higher count needs these margins checked again.
+     - `sl.fsr_g` moves the presented image from PRESENT_SRC to SHADER_READ_ONLY before FFX's swap chain reads it
+       (Streamline 8a86cd5, on the fork's `fix/fsr-view-retire`).
+     - **Guest:** turning frame generation on could hang, because the present marker ran ahead of the tags DXVK's CS thread
+       records and Streamline's recycling loop never ended. The markers now keep their place in DXVK's stream. The CPU pipeline
+       declares the reflection cube it draws into. DXVK b87c6f61 enables two optional device features.
+     - `core-validation` covers frame generation and passes in native Vulkan and guest.
+     - Not confirmed: a GPU-bound run; the marker change with Reflex and DLSS-G (needs NVIDIA); the tag change on plain D3D11
+       (built, not run). The hang depends on timing: five guest runs since show none.

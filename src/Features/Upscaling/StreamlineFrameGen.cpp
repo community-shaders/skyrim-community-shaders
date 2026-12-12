@@ -167,7 +167,7 @@ void Streamline::CaptureDLSSGPresentState()
 /**
  * @brief FSR-FG's inputs as the UI stage's pass, after the hudless copy (ORGUpscaling::QueueFrameGenInputs): the frame's constants
  * now, then the tags and the prepare on the pass's own command list when it records. The images are kMAIN's depth (or its copy),
- * the motion vectors and the hudless, each in the common state, where the hudless stays until the present reads it. Everything the
+ * the motion vectors and the hudless, each in the state its info names: for the hudless, the one the present finds it in. Everything the
  * recording uses is captured by value, so a replayed recording records the same prepare again.
  */
 static sl::Result cs_RecordFrameGenInputs(uint32_t a_renderWidth, uint32_t a_renderHeight, uint32_t a_outputWidth, uint32_t a_outputHeight,
@@ -219,10 +219,12 @@ static sl::Result cs_RecordFrameGenInputs(uint32_t a_renderWidth, uint32_t a_ren
 		}
 		sl::Extent renderExtent{ 0, 0, a_renderWidth, a_renderHeight };
 		sl::Extent outputExtent{ 0, 0, a_outputWidth, a_outputHeight };
+		// Lifecycles that make no copy: the prepare reads the depth and the motion vectors in this list, and the hudless stays as it
+		// is until the present. Streamline's copies for eOnlyValidNow are never moved out of UNDEFINED on Vulkan.
 		std::array<sl::ResourceTag, 3> tags{
-			sl::ResourceTag{ &resources[0], sl::kBufferTypeDepth, sl::ResourceLifecycle::eOnlyValidNow, &renderExtent },
-			sl::ResourceTag{ &resources[1], sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eOnlyValidNow, &renderExtent },
-			sl::ResourceTag{ &resources[2], sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eOnlyValidNow, &outputExtent }
+			sl::ResourceTag{ &resources[0], sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExtent },
+			sl::ResourceTag{ &resources[1], sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExtent },
+			sl::ResourceTag{ &resources[2], sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &outputExtent }
 		};
 		auto* commandBuffer = static_cast<sl::CommandBuffer*>(a_list);
 		if (const sl::Result tagRes = g_sl.slSetTagForFrame(*token, viewport, tags.data(), static_cast<uint32_t>(tags.size()), commandBuffer); tagRes != sl::Result::eOk) {

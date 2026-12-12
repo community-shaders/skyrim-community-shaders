@@ -17,6 +17,7 @@ TEST_FILE = "CommunityShaders-Test.json"
 STATUS_FILE = "CommunityShaders-Test.status.json"
 SWITCHES_FILE = "CommunityShaders-Switches.json"
 LOG_FILE = "CommunityShaders.log"
+DXVK_LOG_FILES = ("SkyrimSE_d3d11.log", "SkyrimSE_dxgi.log")
 
 GAME_EXE = "SkyrimSE.exe"
 

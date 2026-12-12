@@ -30,6 +30,8 @@ namespace RenderGraph
 {
 	/** @brief The graph layout of a layout DXVK rests images in, or nothing for one the graph has no equivalent of. */
 	std::optional<rhi::ResourceLayout> HomeLayoutOf(VkImageLayout a_layout);
+	/** @brief HomeLayoutOf's inverse: the Vulkan layout an image with the home state a_home rests in between graph executions. */
+	VkImageLayout RestingLayoutOf(rhi::ResourceLayout a_home);
 
 	/** @brief Wraps a DXVK image for BasicRHI in its resting layout. Null when the layout has no equivalent or the import fails. */
 	rhi::ResourcePtr ImportDxvkImage(rhi::Device a_device, const DxvkOrgInteropImageInfo& a_image, const char* a_name);
