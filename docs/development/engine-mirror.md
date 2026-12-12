@@ -55,6 +55,18 @@ Remaining sites, and why:
 3. Read the record downstream. Handle `OutOfWorld`, and count `Unknown` with a `Miss` kind.
 4. Run `native-vulkan+guestfault-cocs` and `native-vulkan+quick` with `dclf.mirror_strict=true`, and check the census line.
 
+## Writes between a load and its attach
+
+A loader thread finishes a reference's 3D some time before the main thread attaches it. Engine writes in between reach the mirror
+through the attach's capture. `--set dclf.loaded_check=1` (`CS_DCLF_LOADED_CHECK`) checks that each of them also has a hook: it
+captures the subtree at the load (SWF's 3D loaded event), compares that with the attach's capture and with what the scene index
+reads beside it, and names the hook behind every difference (`Core/Engine/Capture/LoadedCheck.h`).
+
+- The exit report's `[DCLF] loaded check:` lines count each field by hook, below the root and at the root, and end in `<- OK` or
+  `<- DIFFERS`. Differences of the root are only counted, since an attach reads its root again.
+- A difference below the root with no hook is logged as `<- UNNAMED`, and is fatal with `dclf.mirror_strict=true`.
+- `dclf.loaded_check=2` also edits one field of each kind with no hook told, checks that each edit is found, and puts the value back.
+
 ## Observe mode
 
 `cs.sim_snapshot=observe` makes the readers read the engine and compare each value with its record (the `[SimPub]`

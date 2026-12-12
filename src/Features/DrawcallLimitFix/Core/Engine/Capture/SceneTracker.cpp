@@ -2,8 +2,9 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
-#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
+#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "Snapshot/EngineReads.h"
 
@@ -135,6 +136,7 @@ namespace DCLF
 	{
 		if (installed)
 			return;
+		LoadedCheck::Init();
 		// PostPostLoad required SWF's structure capability before any hook was written.
 		if (!SceneWriter::Subscribe(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached) || !SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHING, &OnChildDetaching))
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the child-edit subscriptions after reporting them installed");
@@ -142,6 +144,7 @@ namespace DCLF
 		logger::info("[DCLF] Scene tracking subscribed to SceneWriterFramework's child edits");
 		// The parentless roots the portal graphs draw join and leave the world through their list, not a child edit.
 		AlwaysRender::Install();
+		LoadedCheck::Install();
 	}
 
 	void SceneTracker::Push(Event* a_event)
@@ -256,7 +259,7 @@ namespace DCLF
 		CollectAncestors(a_child, event->ancestors);
 		// Before the capture looks whether the child is in the world: a detach above it on another thread then has the later number.
 		const std::uint64_t ticket = SceneCapture::NextSequence();
-		event->captured = SceneCapture::CaptureAttached(*a_child);
+		event->captured = LoadedCheck::CaptureAttached(*a_child, a_parent);
 		// The child's parent now, or for a parentless root the node whose array took it. A category edit is counted after the push, so a
 		// category capture that sees it is taken after the event is on the stack, and the pass that applies the capture has the event.
 		bool categoryEdit = false;
@@ -289,6 +292,8 @@ namespace DCLF
 	{
 		if (!a_child)
 			return;
+		if (LoadedCheck::On())
+			LoadedCheck::NoteChildEdit(a_child, a_parent);
 		// Before the engine's detach, so the child's parent is still the node it leaves.
 		const bool inWorld = SceneCapture::InWorld(a_child);
 		const bool unheldExit = NoteEdit(a_child, a_parent ? a_parent : a_child->parent, inWorld, false, 0);
@@ -357,6 +362,8 @@ namespace DCLF
 	{
 		if (!installed)
 			return;
+		if (LoadedCheck::On())
+			LoadedCheck::NoteUpdate(a_update);
 		if (a_update.hiddenSite != ~0u)
 			if (watchedRoot.load(std::memory_order_acquire))
 				if (const auto* record = std::get_if<SceneCapture::NodeRecord>(&a_update.record)) {

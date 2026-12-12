@@ -32,6 +32,19 @@ namespace DCLF::SceneWriter
 	/** @brief Subscribes a_fn to a_event. False, logged, when the provider refuses. */
 	bool Subscribe(std::uint32_t a_event, SWF_EventFn a_fn, std::uint32_t a_phases = SWF_PHASE_POST, std::int32_t a_priority = 0);
 
+	/** @brief Called around every handler on its thread. */
+	struct HandlerTimer
+	{
+		void (*begin)(const SWF_EventHeader&) = nullptr;
+		void (*end)(const SWF_EventHeader&) = nullptr;
+	};
+	/** @brief Before the first Subscribe, by a diagnostic. Handlers subscribed afterwards name their event (CurrentEvent) and call a_timer. */
+	void ObserveHandlers(HandlerTimer a_timer = {});
+	/** @brief The event whose handler runs on this thread, 0 for none. Known only after ObserveHandlers. */
+	std::uint32_t CurrentEvent();
+	/** @brief An event's name, for a log. */
+	std::string EventName(std::uint32_t a_event);
+
 	/** @brief One of SWF's patches another plugin rewrote after SWF installed it. */
 	struct IntegrityChange
 	{

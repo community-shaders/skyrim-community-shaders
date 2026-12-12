@@ -21,17 +21,18 @@
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/SpirvReflection.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Model/Lookups.h"
+#include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
+#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "Features/DrawcallLimitFix/Core/Shading/VertexInput.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/SpirvReflection.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
-#include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Lookups.h"
-#include "Features/DrawcallLimitFix/Core/Shading/VertexInput.h"
 #include "ShaderCache.h"
+#include "Utils/Switches.h"
 
 #include <Tracy/Tracy.hpp>
 

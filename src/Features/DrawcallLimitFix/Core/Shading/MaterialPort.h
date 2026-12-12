@@ -122,6 +122,8 @@ namespace DCLF
 		TakenMaterial TakeMaterial(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected = nullptr);
 		/** @brief Pushes the snapshot of a material referenced by TakeMaterial. The reference moves to the capture. */
 		void PushHeldCapture(RE::BSShaderMaterial* a_referenced);
+		/** @brief Any thread. Gives back a reference that TakeMaterial took, without a capture. */
+		void ReleaseTaken(RE::BSShaderMaterial* a_referenced);
 		/** @brief TakeMaterial, then PushHeldCapture. Returns whether it pushed. */
 		bool PushCaptureOf(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected = nullptr);
 

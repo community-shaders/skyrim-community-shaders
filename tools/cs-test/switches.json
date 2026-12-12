@@ -554,6 +554,16 @@
 			"description": "1: freed engine objects' addresses remembered (NiRefObject::DeleteThis patched), so the pointers Engine::Lifetime refuses (off-chain fade nodes, stale skins) are reported as freed or alive, with examples"
 		},
 		{
+			"name": "CS_DCLF_LOADED_CHECK",
+			"key": "dclf.loaded_check",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: each reference's 3D is captured when its loader thread finishes it, and compared field by field with the capture its attach takes: records, material bytes and views, bounds, shading inputs, portal gates and owners (Core/Engine/Capture/LoadedCheck.h). Each difference is named by the write hook that covers it. One below the root with no hook is an error, fatal with CS_DCLF_MIRROR_STRICT. The report at exit has the counts. 2: also edits one field of each kind with no hook told, to show that the check names it. Not for timing"
+		},
+		{
 			"name": "CS_DCLF_MIRROR_STRICT",
 			"key": "dclf.mirror_strict",
 			"type": "bool",

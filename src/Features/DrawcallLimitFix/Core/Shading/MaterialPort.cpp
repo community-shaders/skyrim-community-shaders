@@ -6,10 +6,12 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 
-#include "Snapshot/CopyGroup.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "Snapshot/CopyGroup.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 
 #include <algorithm>
 #include <atomic>
@@ -131,6 +133,8 @@ namespace DCLF::MaterialPort
 	{
 		if (!a_material)
 			return;
+		if (LoadedCheck::On())
+			LoadedCheck::NoteMaterial(a_material);
 		// Take a count only on an owned material. One still being built has count 0 and is captured later by its attach or a request.
 		auto* material = const_cast<RE::BSShaderMaterial*>(a_material);
 		if (Freed(material)) {
@@ -171,6 +175,25 @@ namespace DCLF::MaterialPort
 		if (taken.freed)
 			NoteFreed(taken.material, vtable);
 		return taken;
+	}
+
+	void ReleaseTaken(RE::BSShaderMaterial* a_referenced)
+	{
+		if (!a_referenced)
+			return;
+		// A property-snapshot port's key is a property (MaterialPortRules::propertySnapshot): an NiRefObject, not a database material.
+		// Its last release runs the engine's destructor, so the count goes to the engine lane, which lets go of it on the main thread.
+		// The NiPointer takes its own count first, so dropping the held one here never reaches zero.
+		if (Extensions::PortSnapshotsProperty(Extensions::PortOfVtable(*reinterpret_cast<const void* const*>(a_referenced)))) {
+			RE::NiPointer<RE::NiRefObject> property(reinterpret_cast<RE::NiRefObject*>(a_referenced));
+			property->DecRefCount();
+			EngineReleases::Push(std::move(property));
+			return;
+		}
+		using Release = void(void*, RE::BSShaderMaterial*);
+		static REL::Relocation<Release*> release{ REL::Offset(Engine::Address::kMaterialRelease) };
+		static REL::Relocation<void**> manager{ REL::Offset(Engine::Address::kMaterialManager) };
+		release(*manager, a_referenced);
 	}
 
 	bool PushCaptureOf(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected)

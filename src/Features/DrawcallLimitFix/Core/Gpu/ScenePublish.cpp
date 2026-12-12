@@ -9,6 +9,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -1997,6 +1998,8 @@ namespace DCLF::ScenePublish
 
 	void PublishPlacementsUnder(const void* a_node)
 	{
+		if (LoadedCheck::On())
+			LoadedCheck::NoteBounds(a_node);
 		if (!a_node || !Publishing())
 			return;
 		const Engine::LiveReads::HookScope hook;
@@ -2572,10 +2575,29 @@ namespace DCLF::ScenePublish
 
 	void PublishShading(const RE::BSShaderProperty* a_property)
 	{
+		if (LoadedCheck::On())
+			LoadedCheck::NoteShading(a_property);
 		if (!a_property || !Publishing())
 			return;
 		const Engine::LiveReads::HookScope hook;
 		g_index.properties.TouchWorld(a_property, [&](PropertyValues& a_values) { a_values.shading = ReadShadingInputs(*a_property); });
+	}
+
+	SeedNode ReadSeedNode(const RE::NiAVObject& a_node)
+	{
+		SeedNode seed;
+		const auto values = ReadNode(a_node);
+		std::copy(std::begin(values.bound), std::end(values.bound), seed.bound);
+		seed.lodType = values.lodType;
+		seed.ignoreFade = values.ignoreFade;
+		std::vector<Index::GateAt> gates;
+		NoteGate(a_node, 0, gates);
+		if (!gates.empty()) {
+			seed.gate = static_cast<std::uint8_t>(1 + static_cast<std::uint8_t>(gates[0].kind));
+			seed.cullingMode = gates[0].cullingMode;
+			seed.shape = gates[0].shape;
+		}
+		return seed;
 	}
 
 	ChainState BoundOf(const void* a_node, float (&a_out)[4])
@@ -2592,6 +2614,8 @@ namespace DCLF::ScenePublish
 
 	void PublishSkyColour(const RE::NiColor* a_colour)
 	{
+		if (LoadedCheck::On())
+			LoadedCheck::NoteColour(a_colour);
 		if (!a_colour)
 			return;
 		const std::unique_lock lock(g_skyColourLock);
@@ -2628,6 +2652,8 @@ namespace DCLF::ScenePublish
 
 	void PublishBounds(const void* a_key)
 	{
+		if (LoadedCheck::On())
+			LoadedCheck::NoteBounds(a_key);
 		if (!a_key || !Publishing())
 			return;
 		// A write hook: its reads are on the writer's thread.
