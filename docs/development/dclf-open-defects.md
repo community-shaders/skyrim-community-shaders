@@ -352,8 +352,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     permutation parity's `vertex 1B000000`, about 900 draws a window. A real difference, not chased. Not attributed:
     `pixel 800000` (about 7.5k draws), `feature 1C0`, PerGeometry on facegen tint parts and TextureProj, and character
     light t11 on NPC armour. Expected: every reflection face draw differs, since face draws do not match the main rows.
--   **Tracked-set parity reports missed detaches (`dclf-parity`).** On native Vulkan, a missed detach of an arrow without
-    any branch change; script fades tripped it on a face overlay and a marker. Not chased.
 -   **`<- UNPINNED FADE NODE` fires for requests still in flight at the report.** It should fire only for a request left
     unanswered across reports.
 -   **Material rows: a latent packing conflict and no byte readback.** `MainRows::materials[m]` is one row per material

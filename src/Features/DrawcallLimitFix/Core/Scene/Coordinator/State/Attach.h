@@ -12,7 +12,15 @@ namespace DCLF::Scene
 			AttachEvent,
 			CategoryWalk,
 		};
-		std::vector<RE::BSGeometry*> validationSuspects;  // ValidateSlice's: keys, checked again only while tracked
+		/** @brief A tracked geometry ValidateSlice found under another category node in the engine. */
+		struct ValidationSuspect
+		{
+			RE::BSGeometry* geometry = nullptr;  // a key, checked again only while tracked
+			std::uint64_t captured = 0;          // its mirror record's number
+			std::uint64_t number = 0;            // an event number taken after the engine was read
+			std::uint64_t round = 0;             // SceneTracker::HeldDetachRounds after the engine was read
+		};
+		std::vector<ValidationSuspect> validationSuspects;
 		std::uint64_t subtreesUnmirrored = 0;       // since the last report: a category walk's subtrees with a record missing (Miss::Unmirrored)
 		std::uint64_t geometriesUnmirrored = 0;     // tracked geometries with no mirror record (Miss::Unmirrored)
 		std::uint64_t categoryChildrenMissing = 0;  // a new category node with no mirror record (Miss::Unmirrored)

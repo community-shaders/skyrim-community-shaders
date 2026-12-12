@@ -591,7 +591,7 @@ namespace DCLF
 		std::string TakeAttachLine();
 		void HoldProperties(Tracked& a_entry) { HoldProperties(a_entry, HeldKeysOf(a_entry.geometry.get())); }
 		void HoldProperties(Tracked& a_entry, const HeldKeys& a_keys);
-		void ValidateSlice();
+		void ValidateSlice(const EventBatch& a_batch);
 		void EraseTracked(RE::BSGeometry* a_geometry);
 
 		/**
