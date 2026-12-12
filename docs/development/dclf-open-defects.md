@@ -404,6 +404,14 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     never resident, 4.2 GB in d3d11 and 3.4 GB in native-vulkan. They count in private bytes (the memory baselines) but
     not in the working set. Not ours to free; the baselines should report working set beside private bytes. **User
     decision pending.**
+-   **Blue fog comes and goes after entering an interior (likely base CS, cause unknown).** After `coc
+    WhiterunDragonsreach` from Whiterun by day, the room looks right at first. Some seconds later a blue haze covers
+    what is far away, while near objects stay clear, and after a while it is gone again for good. Seen in d3d11 (CS on,
+    DCLF and the render graph off) and in native Vulkan, and in play before. When it comes differs from run to run. Not
+    known: whether it is in the game without CS. The haze grows with distance, which points at the fog's colour or
+    distances, perhaps the outdoor weather's, and not at colour grading alone. **Next:** the same steps without CS; if
+    it is clean there, turn features off by halves (those that read the sky or the weather first), and log the fog
+    constants and the sky's weather and transition each frame from the load on.
 
 ## Timing windows
 
