@@ -382,10 +382,8 @@ void RenderGraphRuntime::Impl::UnlockQueue(void* a_user, VkQueue)
 void RenderGraphRuntime::Impl::OnStreamSubmitted(void* a_user, VkResult a_result)
 {
 	auto* self = static_cast<Impl*>(a_user);
-	if (a_result != VK_SUCCESS && !self->faulted.exchange(true)) {
-		logger::error("[ORG] DXVK failed to submit render graph work ({}); disabling the graph", static_cast<int>(a_result));
+	if (a_result != VK_SUCCESS)
 		FaultIsFatal(fmt::format("DXVK failed to submit render graph work (VkResult {})", static_cast<int>(a_result)));
-	}
 	self->streamSubmitted.fetch_add(1, std::memory_order_release);
 }
 
@@ -495,7 +493,6 @@ VkResult RenderGraphRuntime::Impl::Submit(void* a_user, VkQueue a_queue, const V
 	// it would either jump ahead of the stream or wait for it.
 	FaultIsFatal(fmt::format("a graphics-queue submission came from thread {}, not the render thread {}", ::GetCurrentThreadId(),
 		self->streamThread.load(std::memory_order_relaxed)));
-	return VK_ERROR_UNKNOWN;
 }
 
 std::string RenderGraphRuntime::DescribeStreamOrder(std::size_t a_events) const

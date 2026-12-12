@@ -1521,7 +1521,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "org",
-			"description": "1: in graph mode an engine draw or clear that no port takes (dropped, or left on D3D11) is a tap error, not a log line"
+			"description": "1: in graph mode an engine draw that no port takes (it is dropped) is a tap error, not a log line"
 		},
 		{
 			"name": "CS_ORG_FOG_DEBUG",

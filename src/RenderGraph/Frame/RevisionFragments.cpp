@@ -371,17 +371,6 @@ namespace RenderGraph::Frame::Revision
 		return nullptr;
 	}
 
-	bool FragmentEpochFailed(std::uint32_t a_segment, std::string_view a_label, std::string_view a_error)
-	{
-		auto& coordinator = GetCoordinator();
-		const auto source = SourceOfSegment(coordinator, a_segment);
-		if (source == kMaxFragmentSources)
-			return false;
-		if (const auto& failed = coordinator.sources[source]->source.epochFailed)
-			failed(a_label, a_error);
-		return true;
-	}
-
 	void FragmentFrameStart(std::uint64_t a_frame)
 	{
 		auto& coordinator = GetCoordinator();

@@ -591,7 +591,7 @@ Each anchor's ordering rule is in [org-extension-api-notes.md](./org-extension-a
     epoch then writes their values into a `LatchBlock` at the hook (the bytes D3D11 sees there: CS's cached `PerFrame` mapping and
     State's last uploads) and copies them into four CBV buffers (`cs.shared.*`, a set per step) in the stage's first pass. Such a client may
     register before CS's first upload has sized the buffers: it is held, and joins the graphs at the first run after they can
-    be made (or fails, as a failed build's clients do, if they never can). A pass declares them
+    be made. A pass declares them
     with `SharedConstants::Declare` and pushes `SharedConstants::Index` as the shader's `SHARED` entry. `CS_ORG_SHARED_CONSTANTS_CHECK=1`
     reads the D3D11 buffers back after each such epoch and logs whether the bytes match (a debug switch: it stalls).
 6.  Textures D3D11 features produce (not engine targets) can be read in place, untracked, through
@@ -658,27 +658,17 @@ FrameAnchors::Register({ .id = "cs.myfeature",
 
 ### Failure isolation
 
-A failure in one epoch stays with that epoch. It never stops the graph host's thread, so the other epochs keep running.
+A graph mode has no other path for an epoch's work, so a failure stops the game (`RenderGraph::Fatal`) with the epoch's label and the
+error, in every build.
 
 -   **What fails.** An epoch's graph can fail to build (a client's `registerResources`, a pass's `Declare`, the compile) or to
-    prepare (a pass's `Prepare` or `Record`, or a bindless view it resolves that its resource does not have). The host marks
-    that epoch failed and keeps running (`org::GraphHost`, ORG's `docs/persistent-epochs.md`, "Failure isolation").
--   **The run.** `ExecuteEpoch` returns false for a failed epoch (`TryExecuteEpoch`: `EpochFailed`; an anchor run: `RunStatus::Failed`) and logs it once. Nothing of it was submitted. The runtime stays
-    active, so the caller falls back for that run only.
--   **The owner.** `RenderGraphRuntime::PollEpochFailures` hands each failure to the epoch's owner. It runs at every frame's end,
-    before every anchor run, and at DCLF's frame start. It never runs in the middle of an anchor's run.
-    -   **An anchor's epoch or a stage's build.** The clients with passes there in the failed build fail (`FailClients`). A graph
-        mode has no D3D11 path for them. Development builds stop with a critical line and a message box that name the clients and
-        the error (`CS_ORG_MISMATCH_FATAL`). Release builds log it, unregister the clients and build their anchors again without
-        them. The removed clients draw nothing, and clients at other anchors keep running.
-    -   **A DCLF epoch.** Graph mode draws the world through DCLF, so it cannot hand drawing back. A failed DCLF epoch ends the
-        game at once with `stl::report_and_fail` and the error (`[DCLF] its render graph epoch '<label>' failed`).
-    -   **Any other epoch** (Light Limit Fix's light culling). `ExecuteEpoch` returns false for it, and the feature falls back
-        to D3D11 as its contract says.
--   **Recovery.** A failed epoch is not built again every frame. It is built again when a client registers, changes or is
-    dropped. A build that succeeds clears the failure.
--   **Host-wide errors.** A failed GPU wait or a lost device still stops the host's thread. Every epoch then fails, the runtime
-    turns inactive, and every client fails as above.
+    prepare (a pass's `Prepare` or `Record`, or a bindless view it resolves that its resource does not have).
+-   **A stage's build.** The message names the clients of the failed build (`FailBuild`, `FrameAnchors.cpp`).
+-   **Where it is raised.** At the failed epoch's submission (`TryExecuteEpoch`), or before it at a frame's adoption point
+    (`RenderGraphRuntime::PollEpochFailures`) or at the build's poll. A failed GPU wait or a lost device stops the host's thread and
+    is raised the same way.
+-   **An epoch with no graph.** Until the first world frame ends, an epoch with no graph is built at its submission. Afterwards every
+    build is staged, so a submission without a graph is fatal too.
 
 ### The setup template
 
@@ -1208,7 +1198,7 @@ commas) is read with `Switches::List`: each item trimmed, empty items left out, 
 | `CS_ORG_RECORDING_TIMESTAMPS=1` | Kept recordings carry ORG's pass timestamps (by default they carry them only while the profiler has a reader, such as the performance overlay). |
 | `CS_ORG_PASS_STATISTICS=0` | No ORG pass timestamps and no readback, in every build. The performance overlay's pass graph then says it has no GPU times. On by default, Release too: with the profiler idle, no timestamp is written. |
 | `ORG_FRAME_PLACEMENT=1` | Native: the host places every epoch's transients over the whole frame instead of each graph packing its own (`GraphHost::SetFramePlacement`). Off by default; `ORG_FRAME_PLACEMENT_LOG=1` logs the lifetimes. |
-| `CS_ORG_ENGINE_DRAW_TAP=1` | Graph modes: an engine draw or clear no port takes (dropped, or left on D3D11) is a tap error instead of a log line. |
+| `CS_ORG_ENGINE_DRAW_TAP=1` | Graph modes: an engine draw no port takes (it is dropped) is a tap error instead of a log line. |
 | `CS_ORG_ENGINE_CENSUS_TAP=0` | Graph modes: a game draw outside the engine's draw functions is logged instead of being a tap error. |
 | `CS_ORG_ALIAS_LOG=1` | Log every alias plan's placements, ranks and exclusions (ORG's `autoAliasEnableLogging`), and each pair of one graph's transients that share memory (`Persistent alias overlap: ...`). Each plan line names its epoch and whether it runs in DXVK's stream (`inHostStream`); `Persistent alias epoch N: ... queue slots=...` lists the queues its batches use. The epochs share alias pools; the runtime's alias ledger orders their transients (`GraphHost::SetPrivateAliasEpochs` keeps an epoch out). |
 | `CS_ORG_SHARED_CONSTANTS_CHECK=1` | After each epoch that uploads CS's shared constants, read the D3D11 buffers back and log whether the bytes match (stalls). |

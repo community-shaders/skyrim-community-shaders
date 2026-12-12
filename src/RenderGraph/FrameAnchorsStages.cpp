@@ -95,27 +95,6 @@ namespace FrameAnchors
 			RunDepthScope& operator=(const RunDepthScope&) = delete;
 		};
 
-		/** @brief Fails every client after the graph stopped at a_name's epoch. */
-		void StopAll(State& a_state, const char* a_name)
-		{
-			// What the stages staged is dropped uncommitted.
-			for (std::uint32_t d = 0; d < kDeclared; ++d) {
-				a_state.stagedFrame[d] = 0;
-				a_state.stagedExecuted[d].clear();
-			}
-			a_state.stagesOpen.store(false, std::memory_order_release);
-			a_state.stagesOpenMask.store(0, std::memory_order_release);
-			auto failed = std::move(a_state.clients);
-			a_state.clients.clear();
-			a_state.retired.clear();
-			Publish(a_state);
-			std::vector<std::shared_ptr<const ClientDesc>> descs;
-			for (const auto& client : failed)
-				descs.push_back(client.desc);
-			FailClients(fmt::format("the render graph stopped at the {} epoch with the clients [{}]", a_name, IdsOf(descs)),
-				RenderGraphRuntime::Get().GetDisabledReason());
-		}
-
 		/** @brief A lasting copy of a_text, since the census keeps pointers. Render owner. */
 		const char* Interned(std::string a_text)
 		{
@@ -500,8 +479,7 @@ namespace FrameAnchors
 					host.UseEpochRecording(recording);
 				});
 			} catch (const std::exception& e) {
-				logger::error("[ORG] frame segments: the {} could not be submitted: {}", declaredInfo[a_declared].names.label, e.what());
-				result = RenderGraphRuntime::EpochResult::Stopped;
+				RenderGraph::Fatal("frame segments", fmt::format("the {} could not be submitted: {}", declaredInfo[a_declared].names.label, e.what()));
 			}
 			// Submitted or not, the frame's inputs of the stage are spent.
 			a_state.stagedFrame[a_declared] = 0;
@@ -512,12 +490,8 @@ namespace FrameAnchors
 															   "skipped the frame's work. A stage never skips: the copy's last run was neither sealed by a present nor done.",
 														 declaredInfo[a_declared].names.label, frame.frame, frame.slot));
 			}
-			if (result == RenderGraphRuntime::EpochResult::EpochFailed)
-				return { RunStatus::Failed };
-			if (result != RenderGraphRuntime::EpochResult::Submitted) {
-				StopAll(a_state, declaredInfo[a_declared].names.label);
-				return { RunStatus::Failed };
-			}
+			if (result != RenderGraphRuntime::EpochResult::Submitted)
+				RenderGraph::Fatal("frame segments", fmt::format("the {} could not be submitted: the render graph is not active", declaredInfo[a_declared].names.label));
 			const auto anchors = StepAnchorsOf(a_declared);
 			bool late = false;
 			for (std::uint32_t i = 0; i < kAnchors; ++i)

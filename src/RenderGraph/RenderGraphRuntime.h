@@ -169,7 +169,7 @@ public:
 	std::shared_ptr<const void> DeviceOwner() const;
 
 	/** @brief Runs one graph epoch at the current point of the D3D11 stream. Queue the frame's uploads in a_beforePrepare.
-	*  Returns false when the graph or this epoch failed, and callers fall back to D3D11. */
+	*  Returns false when the graph is inactive or the run was skipped. A failed epoch stops the game. */
 	bool ExecuteEpoch(Segment a_segment, const std::function<void(org::RenderGraph&)>& a_beforePrepare = {},
 		std::shared_ptr<const void> a_resourceOwner = {});
 
@@ -178,8 +178,7 @@ public:
 	{
 		Submitted,    // the epoch was submitted
 		Skipped, // a revision-driven epoch ran more often since Present than it has published copies. Nothing failed
-		EpochFailed, // only this epoch's graph failed. The graph runs on for the others
-		Stopped,      // inactive, or the graph failed and stopped
+		Stopped,  // inactive
 	};
 
 	/** @brief ExecuteEpoch, telling a skipped run from a failure. */
@@ -191,12 +190,12 @@ public:
 	*  for that epoch's emission; otherwise it runs now. */
 	void AfterEmission(std::function<void()> a_work);
 
-	/** @brief The render owner, inside the frame's adoption point (Frame::Driver::OnBegin) only. Hands each epoch whose graph failed
-	*  since the last call to its owner. */
+	/** @brief The render owner, inside the frame's adoption point (Frame::Driver::OnBegin) only. An epoch whose graph failed
+	*  since the last call is fatal. */
 	void PollEpochFailures();
 
 	/** @brief Owner thread, at a frame boundary. Attaches finished builds and hands requested ones to the build thread.
-	*  Use this, never the host's BuildIfRequested, so a failed host thread stops the graph instead of throwing into the frame. */
+	*  Use this, never the host's BuildIfRequested, so a failed host thread stops the game with its reason. */
 	bool BuildIfRequested(std::string_view a_caller = "build point");
 
 	/**
@@ -466,9 +465,9 @@ private:
 	static void NoteGpuCompleted(std::uint64_t a_frame);
 	/** @brief Every frame, drops ReleaseAfterD3D11 owners whose query completed. Render thread. */
 	void ServiceD3D11Releases();
-	/** @brief Routes an epoch failure to the epoch's owner. */
-	void OnEpochFailed(std::uint32_t a_epoch, bool a_keptGraph, const std::string& a_error);
-	/** @brief Runs a host build call. A throw stops the graph and returns false. */
+	/** @brief An epoch failed to build or prepare. Graph mode has no other path for its work. */
+	[[noreturn]] void OnEpochFailed(std::uint32_t a_epoch, const std::string& a_error);
+	/** @brief Runs a host build call. A throw is fatal. */
 	bool GuardedBuild(const std::function<bool()>& a_build);
 
 	struct Impl;

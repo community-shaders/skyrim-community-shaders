@@ -479,7 +479,6 @@ namespace RenderGraph::Engine::Skeleton
 			// Keys known at setup join CS's setup batch. A new format is wanted at a frame start, and the revision waits for it.
 			std::unique_ptr<RF::ProgramSet<ProgramKey, RasterProgram>> programs;
 			std::map<Target, std::string> noClearPass;  // why a known view has no clear pass, logged once each
-			std::set<Target> keptOnD3D11;                // engine clears with no pass, logged once each
 		};
 
 		SkeletonState& Skel()
@@ -1365,17 +1364,11 @@ namespace RenderGraph::Engine::Skeleton
 			bool& a_engineKeeps)
 		{
 			a_engineKeeps = false;
-			// Some engine clears have no pass yet. They stay on D3D11, logged once per view, unless CS_ORG_ENGINE_DRAW_TAP=1 makes them
-			// tap errors.
 			const auto refuse = [&](std::string_view a_why) -> const ClearDraw* {
-				static const bool strict = Switches::On("CS_ORG_ENGINE_DRAW_TAP");
-				if (a_engineSite && strict) {
+				if (a_engineSite)
 					RefuseEngineClear(a_target, a_flags, a_why);
-					return nullptr;
-				}
-				a_engineKeeps = true;
-				if (a_engineSite && Skel().keptOnD3D11.insert(a_target).second)
-					logger::info("[ORG] engine skeleton: a clear of {} stays on D3D11 ({})", TargetName(a_target), a_why);
+				else
+					a_engineKeeps = true;
 				return nullptr;
 			};
 			const auto found = a_build.specs.find(a_target);
@@ -1384,6 +1377,13 @@ namespace RenderGraph::Engine::Skeleton
 				// An unbacked target's clear goes to the context, which drops it or reports the unbacked use.
 				if (a_target.kind == Kind::Colour &&
 					(Targets::EngineOwned(Targets::Colour(a_target.index)) || Targets::Unbacked(Targets::Colour(a_target.index)))) {
+					a_engineKeeps = true;
+					return nullptr;
+				}
+				// Guest mode: the engine clears the water displacement before its first ripple, and a menu scene the depth copy. Its own
+				// D3D11 work on them follows, so these clears are D3D11's too.
+				if (!Native::Active() && ((a_target.kind == Kind::Colour && a_target.index == ColourTarget::kWATER_DISPLACEMENT) ||
+											 (a_target.kind == Kind::Depth && a_target.index == DepthTarget::kPOST_ZPREPASS_COPY))) {
 					a_engineKeeps = true;
 					return nullptr;
 				}
