@@ -250,6 +250,7 @@ void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam, const CullView& vi
 	timeAccum += globals::game::smState->timerValues[1];
 	prevTimeBase = timeBase;
 	timeBase = globals::game::smState->timerValues[4] * 0.0016666667f * 6.2831802f;
+	// The storm time steps with vanilla's float grass timer, so it is only as precise as that timer; the double wrap only keeps the shader argument small.
 	globals::features::grassCollision.AdvanceStormTime(timeBase - prevTimeBase);
 
 	const auto iniFloat = [](const char* name, float fallback) {

@@ -50,8 +50,8 @@ public:
 		// Share of the rolling ripple left in a full storm (1 = unchanged); storms are then mostly gusts and flutter.
 		float WindStormRipple = 0.30f;
 		// Storm waves: extra speed (0 = vanilla speed) and how irregular their length and height are (0 = regular).
-		float WindStormWaveSpeed = 2.0f;
-		float WindStormWaveVariation = 1.0f;
+		float WindStormWaveSpeed = 1.0f;
+		float WindStormWaveVariation = 0.5f;
 		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
 		bool WindGustFront = true;
 		float WindFrontSpeed = 1200.0f;  // world units per second, at least kMinFrontSpeed
@@ -132,7 +132,7 @@ public:
 	void BindWindConstants(ID3D11DeviceContext* context) const;
 	/** @brief Advances the storm wave time by the grass wave's own time step. */
 	void AdvanceStormTime(float a_step);
-	/** @brief Storm wave time now (x) and last frame (y) for a bucket, wrapped at kStormTimerWrap. */
+	/** @brief Storm wave time now (x) and last frame (y) for a bucket, wrapped into [-kStormTimerWrap / 2, kStormTimerWrap / 2). */
 	[[nodiscard]] float2 GetStormTimers(float a_timeBase, float a_prevTimeBase, float a_wavePeriod) const;
 
 	// Gust envelope samples for the gust front: this many, spanning +/- this many seconds around now. Matches GustTable in GrassWind.hlsli.
