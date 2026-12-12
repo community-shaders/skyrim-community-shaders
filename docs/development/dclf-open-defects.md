@@ -72,9 +72,9 @@ Known gaps in the ORG ports of Community Shaders features.
     7.54 GB budget, and `cs.shadow-mask.world.draws` takes 88 ms, `cs.dclf.shadow.frame-values-scatter` 8 ms: paging. The
     allocator's 1.2 GB of slack is free space inside its 63 blocks, none of them empty: an interior load frees the
     exterior's resources, and every block keeps a few survivors that can't move (43-55% of the blocks free in Dragonsreach
-    after a flight in the lab). Releasing empty blocks and the loading-screen defragmenter (`CS_ORG_DEFRAG`, off) free
-    nothing here. **Next (user decision):** put allocations that can't move in blocks of their own, let more kinds of
-    resource move, and move read-only ones during play ([relocation-design.md](plans/relocation-design.md)).
+    after a flight in the lab). Releasing empty blocks frees nothing here. **Next (user decision):** put allocations that
+    can't move in blocks of their own, let more kinds of resource move, and move read-only ones during play
+    ([relocation-design.md](plans/relocation-design.md)).
 -   **Native: an NPC invisible but pickable** (user report, not repeated on a current build). Idolaf in Whiterun: node
     `currentFade` 0 in `fades.json` for 21 actors, VRAM Budget unloading cells at 7.0 of 7.0 GB. Cause unconfirmed.
     **Next:** a repeat on a current build, with a capture next to the actor.

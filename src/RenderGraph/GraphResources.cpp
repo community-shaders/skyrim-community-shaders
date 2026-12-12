@@ -971,7 +971,7 @@ namespace GraphResources
 		SetExtent(extent);
 		if (a_prepared.exported) {
 			const auto& exported = *a_prepared.exported;
-			// A native-owned version may have moved since the lane made it (a loading-screen defrag), so its handle follows first and
+			// A native-owned version may have moved since the lane made it (ORG's mover), so its handle follows first and
 			// the entry goes under the image it has now.
 			const std::uint64_t image = nativeOwned ? RenderGraph::Engine::Native::FollowGraphTexture(d3d11.get()) : exported.vkImage;
 			if (!image)

@@ -267,7 +267,7 @@ namespace RenderGraph::Relocation
 			return stay();
 		org::relocation::Relocation relocation;
 		relocation.resource = resource;
-		relocation.source = org::relocation::Source::Dxvk;
+		relocation.source = org::relocation::Source::External;
 		// What the import may still read until the switch: the storages the registration held, and this move's.
 		auto parts = std::move(a_registration.storages);
 		for (auto& storage : move.storages)

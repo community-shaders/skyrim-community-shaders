@@ -74,7 +74,7 @@ namespace RenderGraph::Relocation
 		if (!backed)
 			return;
 		const auto current = backed->GetRelocationClass();
-		// Only FollowAtIdle sets Written on a resource. Its followers follow idle moves only.
+		// Only FollowAtIdle sets Written on a resource. Its followers cannot follow a move while the GPU runs.
 		if (current == org::relocation::Class::Pinned || current == org::relocation::Class::ReadOnly || current == org::relocation::Class::Written)
 			return;
 		// Without an owner record (no backing yet, or placed in an alias heap) nothing could move it.

@@ -25,7 +25,7 @@ namespace DCLF::PooledBackings
 
 	std::uint64_t DeviceAddressOf(const org::Buffer& a_buffer)
 	{
-		// The scene's set reads the address again after an idle move (SceneBufferSet follows the journal).
+		// The address went out, so the buffer must not move while the GPU runs.
 		::RenderGraph::Relocation::FollowAtIdle(a_buffer);
 		return org::services::GraphHostDeviceAddress(Host(), a_buffer);
 	}
@@ -36,8 +36,7 @@ namespace DCLF::PooledBackings
 		hooks.allocate = [allocate = std::move(hooks.allocate)](const org::services::BackingRequest& a_request) {
 			auto allocation = allocate(a_request);
 			if (a_request.flags.deviceAddress && allocation.buffer) {
-				// A long-lived backing may move while the GPU is idle, so the pool keeps no address that would go stale.
-				// Readers ask the buffer (DeviceAddressOf), and follow its moves.
+				// The pool keeps no address, which would go stale if the backing moved. Readers ask the buffer (DeviceAddressOf).
 				::RenderGraph::Relocation::FollowAtIdle(*allocation.buffer);
 				allocation.address = 0;
 			}

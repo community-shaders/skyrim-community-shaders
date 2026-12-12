@@ -434,7 +434,7 @@ namespace RenderGraph::Engine::Native
 	{
 		if (!g_device || !a_texture)
 			return nullptr;
-		// The texture may move (callers pin those that must not): a loading-screen defrag leaves the new image in Common, as the
+		// The texture may move (callers pin those that must not): ORG's mover leaves the new image in Common, as the
 		// record's users take it, and FollowGraphTextures points the record at it. Frame placement places it again; that too is
 		// followed every frame.
 		const bool deferred = a_flags == WrapFlags::DeferInitialize;

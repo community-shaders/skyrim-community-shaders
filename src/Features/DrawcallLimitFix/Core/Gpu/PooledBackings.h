@@ -20,14 +20,14 @@ namespace DCLF
 	{
 		/**
 		 * @brief The device address of a_buffer, or 0 without a graph host. Marks it FollowAtIdle: the caller reads the address
-		 * again after an idle move (the scene's set does, SceneBufferSet).
+		 * again when buffers moved (the scene's set does, SceneBufferSet).
 		 */
 		std::uint64_t DeviceAddressOf(const org::Buffer& a_buffer);
 
 		/**
 		 * @brief OMS's graph host hooks on CS's graph host, for long-lived backings: allocate off the render thread, retire on the
 		 * cleanup lane. A backing asked with its device address is marked FollowAtIdle and reports no address (Backing::address
-		 * is 0), since an idle move would leave it stale. Readers use DeviceAddressOf.
+		 * is 0), since a move would leave it stale. Readers use DeviceAddressOf.
 		 */
 		org::services::BackingPoolHooks Hooks();
 

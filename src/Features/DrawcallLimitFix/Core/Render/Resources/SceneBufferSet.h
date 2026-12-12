@@ -68,8 +68,8 @@ namespace DCLF::Draws
 		/** @brief Producer. Whether buffers moved since the last seal, so the next one names their new addresses. */
 		bool AddressesMoved() const { return set.AddressesMoved(); }
 		/**
-		 * @brief Any thread. Whether a_sealed names the addresses every buffer of the set has now: false for a set sealed before an
-		 * idle move, whose shapes and recordings may still hold the old ones.
+		 * @brief Any thread. Whether a_sealed names the addresses every buffer of the set has now: false for a set sealed before a
+		 * move, whose shapes and recordings may still hold the old ones.
 		 */
 		bool AddressesCurrent(const org::services::NamedVersions& a_sealed) const { return a_sealed.AddressEpoch() >= set.MovedEpoch(); }
 

@@ -499,9 +499,6 @@ namespace Vram
 				if (relocation.awaitingRetirement)
 					lines.push_back({ "Relocations awaiting retirement", relocation.awaitingRetirementBytes, Kind::Residual, 3,
 						fmt::format("{} old backings of moved resources the GPU may still read; part of the line above", relocation.awaitingRetirement) });
-				if (relocation.defragLingering)
-					lines.push_back({ "Defragmented ranges still recorded", relocation.defragLingeringBytes, Kind::Residual, 3,
-						fmt::format("{} old ranges kept until no recording names them; part of the line above", relocation.defragLingering) });
 				if (relocation.poisonKept)
 					lines.push_back({ "Poisoned ranges kept", relocation.poisonKeptBytes, Kind::Residual, 3,
 						fmt::format("{} freed allocations held after their poison fill (org.relocation_poison); part of the line above",
@@ -704,10 +701,6 @@ namespace Vram
 			json["records"] = nlohmann::json::object();
 			for (std::size_t i = 0; i < stats.records.size(); ++i)
 				json["records"][ClassName(static_cast<Class>(i))] = { { "count", stats.records[i] }, { "bytes", stats.recordBytes[i] } };
-			json["defrag"] = { { "campaigns", stats.defragCampaigns }, { "passes", stats.defragPasses }, { "moves", stats.defragMoves },
-				{ "movedBytes", stats.defragMovedBytes }, { "lingering", stats.defragLingering }, { "lingeringBytes", stats.defragLingeringBytes },
-				{ "planningLockMaxMicros", stats.defragPlanningLockMaxMicros }, { "planningLockTotalMicros", stats.defragPlanningLockTotalMicros },
-				{ "planningPasses", stats.defragPlanningPasses } };
 			json["poison"] = { { "kept", stats.poisonKept }, { "keptBytes", stats.poisonKeptBytes } };
 			// The memory groups with pools of their own: their blocks never hold a relocation source or target.
 			json["memoryGroups"] = nlohmann::json::object();
