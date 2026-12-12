@@ -17,6 +17,7 @@ namespace DCLF::ScenePublish
 		const void* property = nullptr;
 		const void* alpha = nullptr;
 		const void* layer = nullptr;
+		bool operator==(const GeometryValues&) const = default;
 	};
 
 	/**
@@ -93,6 +94,12 @@ namespace DCLF::ScenePublish
 
 		using Ordinals = ankerl::unordered_dense::map<const void*, std::uint32_t>;  // geometry -> its ordinal under a sort node
 		using SortNodes = std::vector<std::pair<const void*, Ordinals>>;
+		/** @brief A sort node in an attached subtree, and the attach's geometries under it as a range of its list. */
+		struct SortRange
+		{
+			const void* node = nullptr;
+			std::uint32_t first = 0, last = 0;
+		};
 
 		/** @brief A watched node and the keys its writers publish it under. */
 		struct BoundNode
@@ -180,6 +187,7 @@ namespace DCLF::ScenePublish
 		KeyMap under;          // node -> watched geometries with it on their chain. Sets: a cell's nodes are on thousands of chains.
 		ListMap sorted;        // ordered or fade node -> geometries with an ordinal under it
 		KeyMap placementKeys;  // move key -> watched geometries it names (StructureKeys), for the placements a writer's publish takes again
+		std::uint64_t newestLinked = 0;  // the highest number of an attach that linked a structure
 		std::vector<const void*> structureDirty;
 		KeySet structuresDeparted;  // the structures that are not the world's: what a prune looks at
 
@@ -210,8 +218,9 @@ namespace DCLF::ScenePublish
 		bool SeedsPlacement(const void* a_geometry, std::uint64_t a_ticket) const
 		{
 			const auto it = structures.find(a_geometry);
-			return it != structures.end() && it->second.world && it->second.ticket == a_ticket;
+			return it != structures.end() && Seeds(it->second, a_ticket);
 		}
+		static bool Seeds(const Structure& a_structure, std::uint64_t a_ticket) { return a_structure.world && a_structure.ticket == a_ticket; }
 
 		// ---- Objects that left the world: a kept item the sampling job's plans still name for a few frames after its detach ----
 
@@ -486,8 +495,18 @@ namespace DCLF::ScenePublish
 		*/
 		void LinkWalked(std::vector<Walked>& a_walked, const SortNodes& a_ordinals)
 		{
+			LinkWalked(a_walked, a_ordinals, {}, 0, nullptr);
+		}
+		/**
+		* @brief As above, for the attach numbered a_ticket whose structures hold their ordinals under a_ranges already. a_behind takes the
+		* nodes of those that a newer edit has geometries under: the ordinals there are to be read again.
+		*/
+		void LinkWalked(std::vector<Walked>& a_walked, const SortNodes& a_ordinals, std::span<const SortRange> a_ranges, std::uint64_t a_ticket,
+			std::vector<const void*>* a_behind)
+		{
 			const std::unique_lock lock(structureLock);
 			for (auto& walked : a_walked) {
+				newestLinked = (std::max)(newestLinked, walked.structure.ticket);
 				auto [it, added] = structures.try_emplace(walked.geometry);
 				if (added)
 					LinkStructure(walked.geometry, walked.structure);
@@ -505,6 +524,14 @@ namespace DCLF::ScenePublish
 			}
 			for (const auto& [node, ordinals] : a_ordinals)
 				ApplyOrdinals(node, ordinals);
+			if (newestLinked <= a_ticket)
+				return;
+			for (const auto& range : a_ranges)
+				if (const auto it = sorted.find(range.node); it != sorted.end() && std::ranges::any_of(it->second, [&](const void* a_geometry) {
+						const auto held = structures.find(a_geometry);
+						return held != structures.end() && held->second.ticket > a_ticket;
+					}))
+					a_behind->push_back(range.node);
 		}
 
 		/**

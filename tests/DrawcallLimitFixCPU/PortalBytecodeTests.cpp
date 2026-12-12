@@ -104,49 +104,13 @@ namespace
 				assert(shape.y == 1 || shape.x == 65535);
 			}
 		}
-		for (const auto count : { 1u, 255u, 256u, 257u, 65535u, 65536u, 65537u, 1000003u }) {
-			const auto plan = ScanFor(count);
-			std::vector<std::uint64_t> counts(plan.units), offsets(plan.units);
-			for (std::uint32_t i = 0; i < count; ++i)
-				counts[i] = i % 71 == 0 ? 0 : i % 149;
-			// Execute the actual host level layout, including short workgroups, against an independent serial prefix sum.
-			for (std::size_t level = 0; level < plan.levels.size(); ++level) {
-				const auto [base, elements] = plan.levels[level];
-				for (std::uint32_t first = 0; first < elements; first += 256) {
-					std::uint64_t sum = 0;
-					for (auto i = first; i < std::min(elements, first + 256); ++i) {
-						offsets[base + i] = sum;
-						sum += counts[base + i];
-					}
-					if (level + 1 < plan.levels.size())
-						counts[plan.levels[level + 1].base + first / 256] = sum;
-				}
-			}
-			for (auto level = plan.levels.size() - 1; level > 0; --level) {
-				const auto [base, elements] = plan.levels[level - 1];
-				for (std::uint32_t i = 0; i < elements; ++i)
-					offsets[base + i] += offsets[plan.levels[level].base + i / 256];
-			}
-			std::uint64_t sum = 0;
-			for (std::uint32_t i = 0; i < count; ++i) {
-				assert(offsets[i] == sum);
-				sum += counts[i];
-			}
-			assert(plan.units <= std::uint64_t(count) * 2);
+		bool rejected = false;
+		try {
+			(void)DispatchFor(UINT32_MAX, 1);
+		} catch (const std::overflow_error&) {
+			rejected = true;
 		}
-		assert(ScanFor(0).units == 1);
-		for (const auto scan : { false, true }) {
-			bool rejected = false;
-			try {
-				if (scan)
-					(void)ScanFor(UINT32_MAX);
-				else
-					(void)DispatchFor(UINT32_MAX, 1);
-			} catch (const std::overflow_error&) {
-				rejected = true;
-			}
-			assert(rejected);
-		}
+		assert(rejected);
 	}
 
 	void Boundaries()

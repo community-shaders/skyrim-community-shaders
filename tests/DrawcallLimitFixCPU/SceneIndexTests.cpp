@@ -1,8 +1,9 @@
 // The scene index (SceneIndex.h) against a plain model, over random attaches, detaches, moves, address reuse, kept sets and prunes, with
 // the leaves done at once, late, in the middle of an attach and on another thread. Then each race a late leave can meet, one at a time.
-// The scene here is a small tree of plain objects. The handlers below read it as ScenePublish's read the engine.
+// The scene here is a small tree of plain objects. The handlers below read it as ScenePublish's read the engine. Attaches are seeded both
+// ways: from a capture (AttachSeed.h) and by a walk of the live tree.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneIndex.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/AttachSeed.h"
 
 #include <cassert>
 #include <cstdio>
@@ -32,6 +33,13 @@ namespace
 	{
 		std::shared_ptr<Object> object;
 		explicit operator bool() const { return object != nullptr; }
+	};
+
+	/** @brief A geometry's property or alpha property. */
+	struct Property
+	{
+		int flags = 0;
+		const void* fadeNode = nullptr;
 	};
 
 	/** @brief Gives the address freed last to the next object, as the engine's allocator often does. */
@@ -81,11 +89,12 @@ namespace
 	{
 		Object* parent = nullptr;
 		std::vector<std::shared_ptr<Object>> children;
-		bool geometry = false, ordered = false, fade = false;
+		bool geometry = false, ordered = false, fade = false, multiBound = false;
 		Gate gate = Gate::None;
+		std::uint8_t cullingMode = 0;
+		int bound = 0;
 		const void* owner = nullptr;  // a reference's key
-		const void* property = nullptr;
-		const void* alpha = nullptr;
+		const Property *property = nullptr, *layer = nullptr, *alpha = nullptr;
 		~Object()
 		{
 			for (const auto& child : children)
@@ -102,6 +111,7 @@ namespace
 		struct PropertyValues
 		{
 			int flags = 0;
+			const void* fadeNode = nullptr;
 		};
 		struct AlphaValues
 		{
@@ -186,6 +196,36 @@ namespace
 
 	std::shared_ptr<Object> MakeObject() { return std::allocate_shared<Object>(Reusing<Object>{}); }
 
+	/** @brief What AttachSeed.h reads of a capture's node record. */
+	struct NodeRecord
+	{
+		const void *key = nullptr, *parent = nullptr, *rtti = nullptr;
+		std::uint16_t kind = 0;
+		const void* userData = nullptr;
+		std::uint8_t formType = 0, gate = 0;
+		int formID = 0;
+		bool IsActorCharacter() const { return userData && formType == kActor; }
+		static constexpr std::uint8_t kActor = 3;
+	};
+	/** @brief An owner's form type: a few addresses share each, the actor's among them. */
+	int FormTypeOf(const void* a_owner) { return a_owner ? 1 + static_cast<int>((reinterpret_cast<std::uintptr_t>(a_owner) >> 2) % 4) : 0; }
+	int FormIDOf(const void* a_owner) { return static_cast<int>(reinterpret_cast<std::uintptr_t>(a_owner) & 0xFFFF); }
+	bool MainOwned(int a_type) { return a_type == 2; }
+	const int kMultiBoundRtti = 0;
+
+	/** @brief As SceneCapture::CaptureAttached: the subtree depth first, children in descending slot order. */
+	void Capture(const Object& a_root, std::vector<NodeRecord>& a_out)
+	{
+		using namespace DCLF::SceneCapture;
+		a_out.push_back({ &a_root, a_root.parent, a_root.multiBound ? &kMultiBoundRtti : nullptr,
+			static_cast<std::uint16_t>(a_root.geometry ? kKindGeometry : kKindNode | (a_root.ordered ? kKindOrdered : 0) | (a_root.fade ? kKindFadeNode : 0)),
+			a_root.owner, static_cast<std::uint8_t>(FormTypeOf(a_root.owner)), static_cast<std::uint8_t>(a_root.gate), FormIDOf(a_root.owner) });
+		for (auto child = a_root.children.rbegin(); child != a_root.children.rend(); ++child)
+			Capture(**child, a_out);
+	}
+
+	bool g_fromCapture = true;  // which of the two seeds the handlers under test use
+
 	/** @brief The handlers of ScenePublish.cpp, over the test's objects. */
 	struct Handlers
 	{
@@ -210,11 +250,14 @@ namespace
 			const auto own = [&](const Object& a_object) {
 				if (!a_object.owner)
 					return;
-				const int form = static_cast<int>(reinterpret_cast<std::uintptr_t>(a_object.owner) & 0xFFFF);
-				if (out.owners.empty())
-					out.ownerType = out.ownerID = form;
+				const int type = FormTypeOf(a_object.owner), id = FormIDOf(a_object.owner);
+				if (out.owners.empty()) {
+					out.ownerType = type;
+					out.ownerID = id;
+					out.mainOwned = MainOwned(type);
+				}
 				out.owners.push_back(a_object.owner);
-				out.ownerForms.push_back({ form, form });
+				out.ownerForms.push_back({ type, id });
 				out.ownersAt.push_back(static_cast<std::uint16_t>(out.chain.size()));
 			};
 			own(a_geometry);
@@ -223,7 +266,7 @@ namespace
 			for (const Object* node = a_geometry.parent; node; node = node == a_detaching ? nullptr : node->parent) {
 				out.chain.push_back(node);
 				if (node->gate != Gate::None)
-					out.gates.push_back({ static_cast<std::uint16_t>(out.chain.size() - 1), node->gate });
+					out.gates.push_back({ static_cast<std::uint16_t>(out.chain.size() - 1), node->gate, node->cullingMode });
 				if (!out.ordered && node->ordered)
 					out.ordered = node;
 				if (node->fade)
@@ -267,7 +310,13 @@ namespace
 				return;
 			index.nodes.Enter(&a_node, a_ticket);
 			Between();
-			index.nodes.Write(&a_node, ++order, [](auto&) { return true; });
+			const auto write = ++order;
+			const int read = a_node.bound;
+			Between();
+			index.nodes.Write(&a_node, write, [&](auto& a_values) {
+				a_values.bound = read;
+				return true;
+			});
 			Index::BoundNode bound;
 			bound.node = { a_node.shared_from_this() };
 			bound.keys = { &a_node };
@@ -276,7 +325,8 @@ namespace
 				bound.owner = at->owner;
 				bound.ownerAt = up;
 			}
-			bound.ownerType = bound.ownerID = static_cast<int>(reinterpret_cast<std::uintptr_t>(bound.owner) & 0xFFFF);
+			bound.ownerType = FormTypeOf(bound.owner);
+			bound.ownerID = FormIDOf(bound.owner);
 			if (bound.owner)
 				bound.keys.push_back(bound.owner);
 			for (const Object* at = a_node.parent; at; at = at->parent)
@@ -287,15 +337,145 @@ namespace
 			Between();
 		}
 
+		static GeometryValues Pointers(const Object& a_geometry) { return { a_geometry.property, a_geometry.alpha, a_geometry.layer }; }
+		template <class Values>
+		static bool ReadProperty(const void* a_key, Values& a_values)
+		{
+			const auto& live = *static_cast<const Property*>(a_key);
+			const bool changed = a_values.flags != live.flags;
+			a_values.flags = live.flags;
+			if constexpr (requires { a_values.fadeNode; })
+				a_values.fadeNode = live.fadeNode;
+			return changed;
+		}
 		template <class V>
 		void Use(Records<V>& a_records, const void* a_key)
 		{
-			if (a_key && !a_records.AddUser(a_key))
-				a_records.Use(a_key, ++order, V{});
+			if (a_key)
+				a_records.Use(a_key, [&](V& a_values) { return ReadProperty(a_key, a_values); });
+		}
+
+		static const Object* ListedRootOf(const Object& a_geometry)
+		{
+			if (const void* reference = a_geometry.owner) {
+				if (FormTypeOf(reference) == NodeRecord::kActor)
+					return nullptr;
+				const Object* root = &a_geometry;
+				for (const Object* node = a_geometry.parent; node && node->owner == reference; node = node->parent)
+					root = node;
+				return root;
+			}
+			for (const Object* node = a_geometry.parent; node; node = node->parent)
+				if (node->multiBound)
+					return node;
+			return nullptr;
+		}
+		static bool OnChain(const Object& a_geometry, const void* a_node)
+		{
+			for (const Object* at = a_geometry.parent; at; at = at->parent)
+				if (at == a_node)
+					return true;
+			return false;
 		}
 
 		/** @brief An in-world attach numbered a_ticket. */
 		void Seed(Object& a_root, std::uint64_t a_ticket)
+		{
+			if (walks || !g_fromCapture)
+				SeedLive(a_root, a_ticket);
+			else
+				SeedCaptured(a_root, a_ticket);
+		}
+
+		/** @brief ScenePublish's engine reads for an install, with the test's step between any two. */
+		struct Reads
+		{
+			Handlers& handlers;
+			std::uint64_t ticket;
+
+			static const Object& At(const void* a_object) { return *static_cast<const Object*>(a_object); }
+			std::uint64_t Order()
+			{
+				handlers.Between();
+				return ++handlers.order;
+			}
+			GeometryValues Pointers(const void* a_geometry)
+			{
+				handlers.Between();
+				const auto values = Handlers::Pointers(At(a_geometry));
+				handlers.Between();
+				return values;
+			}
+			template <class Values>
+			bool ReadProperty(const void* a_property, Values& a_values)
+			{
+				return Handlers::ReadProperty(a_property, a_values);
+			}
+			template <class Values>
+			bool ReadAlpha(const void* a_alpha, Values& a_values)
+			{
+				return Handlers::ReadProperty(a_alpha, a_values);
+			}
+			void Watch(const void* a_node)
+			{
+				handlers.Between();
+				handlers.WatchNode(const_cast<Object&>(At(a_node)), ticket);
+			}
+			bool SharedFadeNode(const void*) { return false; }
+			Index::GateAt Gate(const void* a_node) { return { 0, At(a_node).gate, At(a_node).cullingMode }; }
+			template <class Visit>
+			void Above(const void* a_root, Visit&& a_visit)
+			{
+				handlers.Between();
+				for (const Object* at = At(a_root).parent; at; at = at->parent) {
+					AboveNode<Types> node{ at, at->owner, at->parent != nullptr, MainOwned(FormTypeOf(at->owner)), FormTypeOf(at->owner), FormIDOf(at->owner),
+						at->ordered, at->fade, at->multiBound };
+					if (at->gate != Gate::None)
+						node.gate = Gate(at);
+					a_visit(node);
+				}
+				handlers.Between();
+			}
+			Ref Reference(const void* a_geometry)
+			{
+				handlers.Between();
+				return { const_cast<Object&>(At(a_geometry)).shared_from_this() };
+			}
+			void Ordinals(const void* a_node, Index::Ordinals& a_out)
+			{
+				std::set<const Object*> node{ &At(a_node) };
+				a_out = std::move(OrdinalsOf(node, nullptr).front().second);
+				handlers.Between();
+			}
+		};
+
+		void SeedCaptured(Object& a_root, std::uint64_t a_ticket)
+		{
+			std::vector<NodeRecord> capture;
+			Capture(a_root, capture);
+			Between();
+			auto prepared = PrepareAttach<Types>(capture, &kMultiBoundRtti, 64, [](const void*, int a_type) { return MainOwned(a_type); });
+			Require(prepared.has_value(), "a capture was refused");
+			const auto geometries = InstallAttach(index, std::move(*prepared), a_ticket, Reads{ *this, a_ticket });
+			Require(geometries.size() == static_cast<std::size_t>(std::ranges::count_if(capture, [](const auto& a_record) { return (a_record.kind & DCLF::SceneCapture::kKindGeometry) != 0; })), "an install lost geometries");
+			Between();
+			Place(geometries, a_ticket);
+		}
+
+		void Place(std::span<const void* const> a_geometries, std::uint64_t a_ticket)
+		{
+			for (const void* geometry : a_geometries) {
+				const std::shared_lock structures(index.structureLock);
+				if (!index.SeedsPlacement(geometry, a_ticket))
+					continue;
+				auto& shard = index.PlacementShardOf(geometry);
+				const std::scoped_lock lock(shard.lock);
+				auto& placed = shard.map.try_emplace(geometry).first->second;
+				placed.ticket = (std::max)(placed.ticket, a_ticket);
+			}
+		}
+
+		void SeedLive(Object& a_root, std::uint64_t a_ticket)
 		{
 			std::vector<const void*> objects;
 			ForEachUnder(a_root, [&](Object& a_object) { objects.push_back(&a_object); });
@@ -305,28 +485,43 @@ namespace
 				WatchNode(*const_cast<Object*>(static_cast<const Object*>(node)), a_ticket);
 			std::vector<Index::Walked> walked;
 			std::set<const Object*> sortNodes;
-			std::vector<Object*> seeded;
+			std::vector<const void*> seeded;
+			const auto watch = [&](const void* a_node) {
+				if (a_node)
+					WatchNode(*const_cast<Object*>(static_cast<const Object*>(a_node)), a_ticket);
+			};
 			ForEachUnder(a_root, [&](Object& a_object) {
 				if (!a_object.geometry)
 					return;
-				Use(index.properties, a_object.property);
-				Use(index.alphas, a_object.alpha);
-				Between();
-				GeometryValues before;
-				const auto result = index.geometries.Seed(&a_object, a_ticket, ++order, { a_object.property, a_object.alpha, nullptr }, before);
-				Between();
-				if (result == Records<GeometryValues>::Seeded::Again) {
-					index.properties.RemoveUser(before.property);
-					index.alphas.RemoveUser(before.alpha);
-				} else if (result != Records<GeometryValues>::Seeded::Entered) {
-					index.properties.RemoveUser(a_object.property);
-					index.alphas.RemoveUser(a_object.alpha);
+				GeometryValues values;
+				for (;;) {
+					const auto read = ++order;
+					values = Pointers(a_object);
+					Between();
+					Use(index.properties, values.property);
+					Use(index.properties, values.layer);
+					Use(index.alphas, values.alpha);
+					Between();
+					GeometryValues before;
+					const auto result = index.geometries.Seed(&a_object, a_ticket, read, values, before);
+					Between();
+					if (result != Records<GeometryValues>::Seeded::Entered) {
+						const auto& gone = result == Records<GeometryValues>::Seeded::Again ? before : values;
+						index.properties.RemoveUser(gone.property);
+						index.properties.RemoveUser(gone.layer);
+						index.alphas.RemoveUser(gone.alpha);
+					}
+					Between();
+					if (result == Records<GeometryValues>::Seeded::Stale)
+						return;
+					if (result != Records<GeometryValues>::Seeded::Outdated && Pointers(a_object) == values)
+						break;
 				}
-				Between();
-				if (a_object.parent)
-					WatchNode(*a_object.parent, a_ticket);
-				if (a_object.owner)
-					WatchNode(a_object, a_ticket);
+				for (const void* property : { values.property, values.layer })
+					if (property)
+						if (const void* node = static_cast<const Property*>(property)->fadeNode; node && OnChain(a_object, node))
+							watch(node);
+				watch(ListedRootOf(a_object));
 				auto& at = walked.emplace_back();
 				at.geometry = &a_object;
 				at.structure = Walk(a_object, nullptr);
@@ -334,22 +529,50 @@ namespace
 				at.structure.world = true;
 				at.structure.ticket = a_ticket;
 				Between();
-				if (at.structure.ordered)
-					WatchNode(*const_cast<Object*>(static_cast<const Object*>(at.structure.ordered)), a_ticket);
+				watch(at.structure.ordered);
 				SortNodes(at.structure, sortNodes);
 				seeded.push_back(&a_object);
 			});
 			index.LinkWalked(walked, OrdinalsOf(sortNodes, nullptr));
 			Between();
-			for (const Object* geometry : seeded) {
-				const std::shared_lock structures(index.structureLock);
-				if (!index.SeedsPlacement(geometry, a_ticket))
-					continue;
-				auto& shard = index.PlacementShardOf(geometry);
-				const std::scoped_lock lock(shard.lock);
-				auto& placed = shard.map.try_emplace(geometry).first->second;
-				placed.ticket = (std::max)(placed.ticket, a_ticket);
-			}
+			Place(seeded, a_ticket);
+		}
+
+		// ---- The writers' hooks: each comes after its write of the object, and finds nothing to do when the index has no record ----
+
+		void NoteBound(const Object& a_node)
+		{
+			index.nodes.Refresh(&a_node, [&](auto& a_values) {
+				a_values.bound = a_node.bound;
+				return true;
+			});
+		}
+		template <class V>
+		void NoteValues(Records<V>& a_records, const Property& a_property)
+		{
+			a_records.Write(&a_property, ++order, [&](V& a_values) { return ReadProperty(&a_property, a_values); });
+		}
+		void NotePointers(const Object& a_geometry)
+		{
+			if (!index.geometries.Watched(&a_geometry))
+				return;
+			const auto now = Pointers(a_geometry);
+			Use(index.properties, now.property);
+			Use(index.properties, now.layer);
+			Use(index.alphas, now.alpha);
+			GeometryValues before;
+			Records<GeometryValues>::World world;
+			const bool written = index.geometries.Write(
+				&a_geometry, ++order, [&](GeometryValues& a_values) {
+					before = std::exchange(a_values, now);
+					return true;
+				},
+				false, &world);
+			const bool out = written && !world.world;
+			const auto& gone = written && world.world ? before : now;
+			index.properties.RemoveUser(gone.property, !out);
+			index.properties.RemoveUser(gone.layer, !out);
+			index.alphas.RemoveUser(gone.alpha, !out);
 		}
 
 		auto Release()
@@ -374,7 +597,8 @@ namespace
 				Index::LeftObject left;
 				for (const Object* at = &a_object; at && !left.owner; at = at->parent)
 					left.owner = at->owner;
-				left.ownerType = left.ownerID = static_cast<int>(reinterpret_cast<std::uintptr_t>(left.owner) & 0xFFFF);
+				left.ownerType = FormTypeOf(left.owner);
+				left.ownerID = FormIDOf(left.owner);
 				leaving.left.push_back({ &a_object, left });
 			});
 			index.Leave(leaving, a_ticket, now, Release());
@@ -444,7 +668,9 @@ namespace
 			if (!index.geometries.Get(a_geometry, values))
 				return;
 			index.geometries.Watch(a_geometry, a_version);
-			index.properties.Watch(values.property, a_version);
+			for (const void* property : { values.property, values.layer })
+				if (property)
+					index.properties.Watch(property, a_version);
 			if (values.alpha)
 				index.alphas.Watch(values.alpha, a_version);
 			const std::unique_lock lock(index.structureLock);
@@ -575,6 +801,7 @@ namespace
 		{
 			root = MakeObject();
 			root->fade = true;
+			properties[0].fadeNode = root.get();
 			walked.walks = true;
 		}
 
@@ -583,7 +810,8 @@ namespace
 		std::shared_ptr<Object> root;
 		std::vector<std::shared_ptr<Object>> loose;   // subtrees out of the world
 		std::vector<std::shared_ptr<Object>> listed;  // in the world without a parent, as a portal graph's always-render list keeps them
-		std::array<int, 6> keys{};                    // owners' and shared properties' addresses
+		std::array<int, 4> keys{};                    // owners' addresses
+		std::array<Property, 3> properties{};         // shared: two shader properties and an alpha
 		Numbers numbers;
 		Handlers handlers, walked;
 		Model model;
@@ -596,12 +824,15 @@ namespace
 			auto object = MakeObject();
 			object->geometry = a_depth == 0 || Pick(4) == 0;
 			if (Pick(5) == 0)
-				object->owner = &keys[Pick(3)];
+				object->owner = &keys[Pick(4)];
 			if (object->geometry) {
-				object->property = &keys[3 + Pick(2)];
-				object->alpha = Pick(2) ? &keys[5] : nullptr;
+				object->property = &properties[Pick(2)];
+				object->layer = Pick(4) ? nullptr : &properties[Pick(2)];
+				object->alpha = Pick(2) ? &properties[2] : nullptr;
 				return object;
 			}
+			object->multiBound = Pick(5) == 0;
+			object->cullingMode = static_cast<std::uint8_t>(Pick(3));
 			object->ordered = Pick(6) == 0;
 			object->fade = Pick(4) == 0;
 			object->gate = static_cast<Gate>(Pick(8) < 6 ? 0 : 1 + Pick(2));
@@ -817,7 +1048,8 @@ namespace
 	/** @brief root - child - part - two geometries, and a third geometry under child, all in the world. */
 	struct Races
 	{
-		int property = 0, alpha = 0, owner = 0;
+		Property property, alpha;
+		int owner = 0;
 		Numbers numbers;
 		Handlers handlers;
 		std::shared_ptr<Object> root = MakeObject(), child = MakeObject(), part = MakeObject();
@@ -827,6 +1059,7 @@ namespace
 		{
 			child->owner = &owner;
 			child->fade = true;
+			part->multiBound = true;
 			Put(part, child);
 			for (std::size_t i = 0; i < geometry.size(); ++i) {
 				geometry[i] = Geometry();
@@ -978,7 +1211,11 @@ namespace
 		Races at;
 		at.Leave(*at.child);
 		Races::Put(at.child, at.root);
+		bool begun = false;
 		at.handlers.between = [&] {
+			// The first step comes before the seed: a leave done then is one done before the attach.
+			if (!std::exchange(begun, true))
+				return;
 			at.Run();
 			for (const auto& geometry : at.geometry)
 				Require(at.handlers.index.PlacementShardOf(geometry.get()).map.contains(geometry.get()) || at.handlers.index.Left(geometry.get()), "a geometry attached again has no placement for a moment");
@@ -1119,6 +1356,147 @@ namespace
 		Require(!at.handlers.index.boundNodes.contains(at.part.get()), "a node with no geometry under it stayed");
 	}
 
+	// ---- Writes while an attach is under way ----
+
+	/** @brief The values the index keeps current by a writer's hook, which drops its write when there is no record (AttachSeed.h). */
+	enum class Written
+	{
+		Bound,
+		Flags,
+		Alpha,
+		Pointers,
+		kCount
+	};
+
+	/**
+	* @brief A new subtree is attached, and at a_step, the first being right after its capture, one kind of value is written everywhere in it.
+	* The index ends with what the objects hold. Returns whether the attach had so many steps.
+	*/
+	bool WriteDuringAnAttach(Written a_kind, int a_step)
+	{
+		Races at;
+		const auto fresh = MakeObject(), under = MakeObject();
+		const std::array geometries{ at.Geometry(), at.Geometry() };
+		const std::array<int, 2> owners{};
+		std::array<Property, 3> property;
+		Property alpha[2];
+		fresh->fade = true;
+		under->ordered = true;
+		Races::Put(under, fresh);
+		for (const auto& geometry : geometries) {
+			geometry->property = &property[0];
+			geometry->alpha = &alpha[0];
+			Races::Put(geometry, under);
+			geometry->owner = &*std::ranges::find_if_not(owners, [](const int& a_key) { return FormTypeOf(&a_key) == NodeRecord::kActor; });  // its own listed root
+		}
+		property[0].fadeNode = property[2].fadeNode = fresh.get();
+		Races::Put(fresh, at.child);
+		const std::array<Object*, 4> nodes{ fresh.get(), under.get(), geometries[0].get(), geometries[1].get() };
+		auto& handlers = at.handlers;
+		int step = 0;
+		bool wrote = false;
+		handlers.between = [&] {
+			if (step++ != a_step)
+				return;
+			wrote = true;
+			switch (a_kind) {
+			case Written::Bound:
+				for (auto* node : nodes) {
+					node->bound = 7;
+					handlers.NoteBound(*node);
+				}
+				break;
+			case Written::Flags:
+				property[0].flags = 7;
+				handlers.NoteValues(handlers.index.properties, property[0]);
+				break;
+			case Written::Alpha:
+				alpha[0].flags = 7;
+				handlers.NoteValues(handlers.index.alphas, alpha[0]);
+				break;
+			default:
+				for (const auto& geometry : geometries) {
+					geometry->property = &property[1];
+					geometry->layer = &property[2];
+					geometry->alpha = &alpha[1];
+					handlers.NotePointers(*geometry);
+				}
+				break;
+			}
+		};
+		at.Enter(*fresh);
+		handlers.between = nullptr;
+		auto& index = handlers.index;
+		for (const auto& geometry : geometries) {
+			GeometryValues held;
+			Require(index.geometries.Get(geometry.get(), held) && held == Handlers::Pointers(*geometry), "a property swap during an attach was lost");
+			for (const auto* named : { geometry->property, geometry->layer }) {
+				Types::PropertyValues values;
+				Require(!named || (index.properties.Get(named, values) && values.flags == named->flags), "a property write during an attach was lost");
+			}
+			Types::AlphaValues values;
+			Require(index.alphas.Get(geometry->alpha, values) && values.flags == geometry->alpha->flags, "an alpha write during an attach was lost");
+		}
+		for (const auto* node : nodes) {
+			Types::NodeValues values;
+			Require(index.nodes.Get(node, values) && values.bound == node->bound, "a bound write during an attach was lost");
+		}
+		at.Check();
+		return wrote;
+	}
+
+	/** @brief At a_step of an attach, a second one puts geometries under the first one's ordered node. The ordinals are the live ones at the end. */
+	bool AttachUnderAnAttach(int a_step)
+	{
+		Races at;
+		const auto fresh = MakeObject();
+		fresh->ordered = fresh->fade = true;
+		std::vector<std::shared_ptr<Object>> geometries{ at.Geometry(), at.Geometry(), at.Geometry() };
+		for (const auto& geometry : geometries)
+			Races::Put(geometry, fresh);
+		Races::Put(fresh, at.child);
+		int step = 0;
+		bool attached = false;
+		at.handlers.between = [&] {
+			if (step++ != a_step)
+				return;
+			at.handlers.between = nullptr;
+			const auto first = at.Geometry();
+			first->parent = fresh.get();
+			fresh->children.insert(fresh->children.begin(), first);
+			geometries.push_back(first);
+			at.Enter(*first);
+			attached = true;
+		};
+		at.Enter(*fresh);
+		at.handlers.between = nullptr;
+		std::set<const Object*> node{ fresh.get() };
+		const auto live = Handlers::OrdinalsOf(node, nullptr);
+		for (const auto& geometry : geometries) {
+			const auto& structure = at.handlers.index.structures.at(geometry.get());
+			const auto ordinal = live.front().second.at(geometry.get());
+			Require(structure.orderedIndex == ordinal && structure.fadeNodes.front().second == ordinal, "an ordinal is behind a newer attach");
+		}
+		at.Check();
+		return attached;
+	}
+
+	/** @brief A list that is no walk of one subtree is refused, and so is one deeper than the caller's chains. */
+	void RefusedCaptures()
+	{
+		const auto prepare = [](const std::vector<NodeRecord>& a_capture, std::size_t a_depth) {
+			return PrepareAttach<Types>(a_capture, &kMultiBoundRtti, a_depth, [](const void*, int) { return false; }).has_value();
+		};
+		Races at;
+		std::vector<NodeRecord> capture;
+		Require(!prepare(capture, 64), "an empty capture was taken");
+		Capture(*at.child, capture);
+		Require(prepare(capture, 64) && prepare(capture, 3) && !prepare(capture, 2), "a depth was not told");
+		auto torn = capture;
+		torn.back().parent = &at;
+		Require(!prepare(torn, 64), "a record with another parent was taken");
+	}
+
 	// ---- The same on threads ----
 
 	/** @brief Threads that each edit their own part of the world, beside one that does the leaves and the prunes. Run under a race detector too. */
@@ -1127,7 +1505,7 @@ namespace
 		constexpr std::size_t kThreads = 4;
 		Numbers numbers;
 		Handlers handlers;
-		std::array<int, 4> keys{};
+		std::array<Property, 4> keys{};
 		const auto root = MakeObject();
 		std::array<std::shared_ptr<Object>, kThreads> tops;
 		for (auto& top : tops) {
@@ -1222,8 +1600,8 @@ namespace
 		auto& structure = two.handlers.index.structures.begin()->second;
 		structure.chain.pop_back();
 		structure.world = false;
-		two.handlers.index.properties.AddUser(&one.keys[3]);
-		two.handlers.index.properties.AddUser(&one.keys[4]);
+		two.handlers.index.properties.AddUser(&one.properties[0]);
+		two.handlers.index.properties.AddUser(&one.properties[1]);
 		IndexReport differs;
 		one.handlers.index.Compare(two.handlers.index, differs);
 		const auto names = [&](const char* a_kind) { return std::ranges::find(differs.kinds, a_kind, &IndexReport::Kind::name) != differs.kinds.end(); };
@@ -1236,26 +1614,34 @@ namespace
 
 int main()
 {
-	RandomEdits(false);
-	RandomEdits(true);
-	ReattachBeforeTheLeave();
-	ReattachWithoutAPart();
-	AddressReuse();
-	EditsInsideALeftSubtree();
-	for (const bool during : { false, true })
-		for (const bool kept : { false, true })
-			for (int step = 0; DetachDuringAnAttach(step, during, kept); ++step) {}
-	NoGapWhileAttaching();
-	AnOlderAttachBringsNothingBack();
-	int late = 0;
-	for (int step = 0; AnOlderLeaveNotesNothingOver(step, late); ++step) {}
-	Require(late > 0, "no older leave found a geometry late");
-	for (int step = 0; AttachEndsAfterANewerOne(step); ++step) {}
-	SlowAttachHoldsNothingBack();
-	AttachUnderALeftNode();
-	WritersAfterTheDetach();
-	NodesWithoutGeometry();
-	Threads();
+	for (const bool captured : { true, false }) {
+		g_fromCapture = captured;
+		RandomEdits(false);
+		RandomEdits(true);
+		ReattachBeforeTheLeave();
+		ReattachWithoutAPart();
+		AddressReuse();
+		EditsInsideALeftSubtree();
+		for (const bool during : { false, true })
+			for (const bool kept : { false, true })
+				for (int step = 0; DetachDuringAnAttach(step, during, kept); ++step) {}
+		NoGapWhileAttaching();
+		AnOlderAttachBringsNothingBack();
+		int late = 0;
+		for (int step = 0; AnOlderLeaveNotesNothingOver(step, late); ++step) {}
+		Require(late > 0, "no older leave found a geometry late");
+		for (int step = 0; AttachEndsAfterANewerOne(step); ++step) {}
+		SlowAttachHoldsNothingBack();
+		AttachUnderALeftNode();
+		WritersAfterTheDetach();
+		NodesWithoutGeometry();
+		for (int kind = 0; kind < static_cast<int>(Written::kCount); ++kind)
+			for (int step = 0; WriteDuringAnAttach(static_cast<Written>(kind), step); ++step) {}
+		Threads();
+	}
+	g_fromCapture = true;
+	for (int step = 0; AttachUnderAnAttach(step); ++step) {}
+	RefusedCaptures();
 	CompareFindsDifferences();
 	std::puts("SceneIndexTests passed");
 	return 0;
