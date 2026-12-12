@@ -549,11 +549,12 @@ In the lab, `org.validation=true` (`CS_ORG_NATIVE_VALIDATION`) loads the layer i
 how many sites an id has: `VK_KHRONOS_VALIDATION_DUPLICATE_MESSAGE_LIMIT=400`.
 
 In guest, DXVK makes the instance, so `org.validation` does not load the layer: use `--set dxvk.debug=validation`. The messages go
-to the run's `SkyrimSE_dxgi.log`, and the run doesn't fail on them, so read that log. Outside DXVK's switch, `VK_INSTANCE_LAYERS`
+to the run's `SkyrimSE_dxgi.log`. `expect.no_log` is checked there too. Outside DXVK's switch, `VK_INSTANCE_LAYERS`
 alone loads no layer through Mod Organizer 2; `VK_LOADER_LAYERS_ENABLE=*validation` does.
 
--   **`native-vulkan+core-validation`** runs core validation over the start location, the menus, the upscalers, a resize, cell loads
-    and a short flight, and fails on any validation error.
+-   **`native-vulkan+core-validation`** and **`guest+core-validation`** run core validation over the start location, the menus, the
+    upscalers, FSR frame generation, a resize, cell loads and a short flight, and fail on any validation error. A shot does not show
+    generated frames: look at the window for those.
 
 -   GPU-assisted validation disables itself on DCLF's indirect-bindable pipelines ("Unable to instrument shader using
     VkIndirectExecutionSetEXT"), and synchronization validation does not see descriptor-heap accesses. Neither checks DCLF's
@@ -562,9 +563,12 @@ alone loads no layer through Mod Organizer 2; `VK_LOADER_LAYERS_ENABLE=*validati
     since the layer can't check or instrument a pipeline made from either. Builds from before that change need
     `BASICRHI_VK_MODULE_IDENTIFIERS=0` on NVIDIA.
 -   Messages that are not DCLF's, which earlier runs showed (none appears in the native `core-validation` run):
-    `VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-03328`, `VUID-vkCreatePrivateDataSlot-privateData-04564` (guest),
-    `VUID-VkImageMemoryBarrier-newLayout-01198` (Streamline's barrier to an undefined layout at startup), `VUID-vkQueueSubmit2-semaphore-03868` (swapchain semaphore reuse) and
-    `VUID-vkAcquireNextImageKHR-semaphore-01779`.
+    `VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-03328`, `VUID-VkImageMemoryBarrier-newLayout-01198` (Streamline's copies of
+    tags that are valid only at the call: it moves them to an undefined layout. CS tags FSR frame generation's inputs with longer
+    lifecycles, so none is made; DLSS-G's still are), `VUID-vkQueueSubmit2-semaphore-03868` (swapchain semaphore reuse) and
+    `VUID-vkAcquireNextImageKHR-semaphore-01779`. With FSR frame generation the layer also warns, without failing the run, of FFX's
+    own luma history format (`rw_luma_history`) and of a descriptor pool without storage buffers. In guest, DXVK's log leaves out
+    `VUID-VkGraphicsPipelineCreateInfo-pDynamicStates-00749`: FFX makes its swap chain's UI pipelines with line width 0.
 -   DCLF's own open validation errors are in [dclf-open-defects.md](./dclf-open-defects.md).
 
 ### The CPU-driven pipeline
