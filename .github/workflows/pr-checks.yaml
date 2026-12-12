@@ -99,6 +99,9 @@ jobs:
                         - '**.hlsli'
                         - 'package/Shaders/**'
                         - 'features/**/Shaders/**'
+                        # The runtime-shader sweep runs from the PR checkout.
+                        - 'tools/validate-runtime-shaders.py'
+                        - 'tools/validate_changed_shaders.py'
                   base_sha: ${{ github.event.pull_request.base.sha }}
                   sha: ${{ github.event.pull_request.head.sha }}
 

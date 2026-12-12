@@ -1,8 +1,102 @@
 {
     "variants": {
         "ScreenSpaceShadows/RaymarchCS.hlsl": [
-            { "defines": ["SAMPLE_COUNT=8"] },
-            { "defines": ["SAMPLE_COUNT=8", "TERRAIN_BLENDING"] }
+            { "defines": ["SAMPLE_COUNT=64"] },
+            { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },
+            { "defines": ["SAMPLE_COUNT=184"] },
+            { "defines": ["SAMPLE_COUNT=184", "TERRAIN_BLENDING"] }
+        ],
+        "DeferredCompositeCS.hlsl": [
+            { "defines": [] },
+            {
+                "defines": [
+                    "DYNAMIC_CUBEMAPS",
+                    "SKYLIGHTING",
+                    "SSGI",
+                    "IBL",
+                    "PHYSICAL_SKY",
+                    "TERRAIN_BLENDING"
+                ]
+            },
+            {
+                "defines": [
+                    "DYNAMIC_CUBEMAPS",
+                    "SKYLIGHTING",
+                    "SSGI",
+                    "SSGI_SPECULAR",
+                    "IBL",
+                    "PHYSICAL_SKY",
+                    "TERRAIN_BLENDING"
+                ]
+            },
+            { "defines": ["INTERIOR"] },
+            {
+                "defines": [
+                    "INTERIOR",
+                    "DYNAMIC_CUBEMAPS",
+                    "SSGI",
+                    "SSGI_SPECULAR",
+                    "IBL",
+                    "TERRAIN_BLENDING"
+                ]
+            }
+        ],
+        "PostProcessing/ColorGrading/colorgrading.hlsl": [
+            { "profile": "cs_5_0", "entry": "CSLUTGen", "defines": ["TONEMAP_FUNC=Reinhard"] },
+            { "profile": "cs_5_0", "entry": "CSLUTGen", "defines": ["TONEMAP_FUNC=ReinhardExt"] },
+            {
+                "profile": "cs_5_0",
+                "entry": "CSLUTGen",
+                "defines": ["TONEMAP_FUNC=HejlBurgessDawsonFilmic"]
+            },
+            {
+                "profile": "cs_5_0",
+                "entry": "CSLUTGen",
+                "defines": ["TONEMAP_FUNC=AldridgeFilmic"]
+            },
+            { "profile": "cs_5_0", "entry": "CSLUTGen", "defines": ["TONEMAP_FUNC=LottesFilmic"] },
+            { "profile": "cs_5_0", "entry": "CSLUTGen", "defines": ["TONEMAP_FUNC=DayFilmic"] },
+            {
+                "profile": "cs_5_0",
+                "entry": "CSLUTGen",
+                "defines": ["TONEMAP_FUNC=UchimuraFilmic"]
+            },
+            { "profile": "cs_5_0", "entry": "CSLUTGen", "defines": ["TONEMAP_FUNC=AgxMinimal"] },
+            { "profile": "cs_5_0", "entry": "CSLUTGen", "defines": ["TONEMAP_FUNC=MelonTonemap"] },
+            { "profile": "cs_5_0", "entry": "CSLUTGen", "defines": ["TONEMAP_FUNC=KajiyaTonemap"] },
+            {
+                "profile": "cs_5_0",
+                "entry": "CSLUTGen",
+                "defines": ["TONEMAP_FUNC=GT7ToneMapping"]
+            },
+            {
+                "profile": "cs_5_0",
+                "entry": "CSLUTGen",
+                "defines": ["TONEMAP_FUNC=PsychoVTonemap"]
+            },
+            { "profile": "cs_5_0", "entry": "CSLUTGen", "defines": ["TONEMAP_FUNC=NeutwoTonemap"] },
+            { "profile": "cs_5_0", "entry": "CSLUTGen", "defines": ["TONEMAP_FUNC=ACESTonemap"] },
+            {
+                "profile": "cs_5_0",
+                "entry": "CSLUTGen",
+                "defines": ["TONEMAP_FUNC=FrostbiteTonemap"]
+            },
+            {
+                "profile": "cs_5_0",
+                "entry": "CSLUTGen",
+                "defines": ["TONEMAP_FUNC=HermiteSplineTonemap"]
+            },
+            {
+                "profile": "cs_5_0",
+                "entry": "CSLUTGen",
+                "defines": ["TONEMAP_FUNC=OpenDRTTransform"]
+            },
+            {
+                "profile": "vs_5_0",
+                "entry": "VSColorGrading",
+                "defines": ["TONEMAP_FUNC=Reinhard"]
+            },
+            { "profile": "ps_5_0", "entry": "PSColorGrading", "defines": ["TONEMAP_FUNC=Reinhard"] }
         ],
         "VolumetricShadows/DownsampleShadowCS.hlsl": [
             { "defines": ["DOWNSAMPLE_SHADOW_MIP0"] },

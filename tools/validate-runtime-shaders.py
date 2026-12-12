@@ -41,6 +41,18 @@ CALL_RE = re.compile(
     r'CompileShader\(\s*L"Data\\\\Shaders\\\\([^"]+)"\s*,\s*(\{[^;]*?\}\s*\}|\{\s*\}|[A-Za-z_][\w.()]*)\s*,\s*"(\w+)"(?:\s*,\s*"(\w+)")?'
 )
 PAIR_RE = re.compile(r'\{\s*(?:"(\w+)"|[^{},]*\?\s*"(\w+)"\s*:\s*"(\w+)")\s*,\s*(?:nullptr|"([^"]*)")\s*\}')
+# PostProcessFeature::Compile{Compute,Raster}ShadersAsync descriptor lists (std::vector or std::array): each
+# `{ &program, "file.hlsl", { defines }, "Entry" }` entry is one job, its stage taken from the list's element
+# type or the entry's own `XShaderCompileInfo{...}` type, and its directory from the queue call.
+QUEUE_LIST_RE = re.compile(
+    r"std::(?:vector<(Compute|Vertex|Pixel)ShaderCompileInfo>|array(?:<[^>]*>)?)\s+(\w+)\s*=?\s*\{(.*?)\}\s*;", re.S
+)
+QUEUE_ENTRY_RE = re.compile(
+    r'(?:(Compute|Vertex|Pixel)ShaderCompileInfo\s*)?'
+    r'\{\s*&[^,{}]+,\s*"([^"]+\.hlsl)"\s*(?:,\s*(\{(?:\s*\{[^{}]*\}\s*,?)*\s*\}))?\s*(?:,\s*"(\w+)")?\s*\}'
+)
+QUEUE_CALL_RE = re.compile(r'Compile(Compute|Raster)ShadersAsync\(\s*L"Data\\\\Shaders\\\\([^"]+)"\s*,([^;]*)\);')
+QUEUE_PROFILES = {"Compute": "cs_5_0", "Vertex": "vs_5_0", "Pixel": "ps_5_0"}
 CS_ENTRY_RE = re.compile(r'\[numthreads[^\]]*\]\s*(?:\[[^\]]*\]\s*)*void\s+(\w+)\s*\(')
 PS_ENTRY_RE = re.compile(r'^\s*[\w:]+\s+(\w+)\s*\([^)]*\)\s*:\s*SV_TARGET', re.I | re.M)
 
@@ -78,17 +90,42 @@ def parse_literal_defines(text):
     return sets
 
 
+def collect_queued(text, calls):
+    """Adds the jobs of every PostProcessFeature queue call whose descriptor lists have literal initializers.
+
+    Lists filled at runtime (push_back loops) have no initializer; build_jobs still suffix-scans queued
+    files so their entries are compiled too.
+    """
+    lists = {name: (kind, body) for kind, name, body in QUEUE_LIST_RE.findall(text)}
+    for _, directory, args in QUEUE_CALL_RE.findall(text):
+        directory = directory.replace("\\\\", "/")
+        for arg in (a.strip() for a in args.split(",")):
+            if arg not in lists:
+                continue
+            list_kind, body = lists[arg]
+            for entry_kind, filename, defines, entry in QUEUE_ENTRY_RE.findall(body):
+                kind = entry_kind or list_kind
+                if not kind:
+                    continue
+                literal = parse_literal_defines(defines) if defines else [[]]
+                for d in literal:
+                    calls.setdefault((f"{directory}/{filename}", QUEUE_PROFILES[kind], entry or "main"), set()).add(tuple(d))
+
+
 def collect_calls():
-    calls = {}
+    """Returns (direct, queued): Util::CompileShader jobs and PostProcessFeature queue jobs."""
+    calls, queued = {}, {}
     for path in (ROOT / "src").rglob("*"):
         if path.suffix not in (".cpp", ".h"):
             continue
-        for m in CALL_RE.finditer(path.read_text(encoding="utf-8", errors="ignore")):
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for m in CALL_RE.finditer(text):
             shader, defines, profile, entry = m.group(1).replace("\\\\", "/"), m.group(2), m.group(3), m.group(4) or "main"
             literal = parse_literal_defines(defines) if defines.startswith("{") else [[]]
             for d in literal:
                 calls.setdefault((shader, profile, entry), set()).add(tuple(d))
-    return calls
+        collect_queued(text, queued)
+    return calls, queued
 
 
 def discover_entries(source, profile):
@@ -104,9 +141,13 @@ def discover_entries(source, profile):
 def build_jobs(shader_dir, config):
     variants, skip = config.get("variants", {}), config.get("skip", {})
     jobs = {}
-    for (shader, profile, entry), define_sets in collect_calls().items():
-        jobs.setdefault((shader, profile, entry), set()).update(define_sets)
-    covered = {shader.lower() for shader, _, _ in jobs}
+    direct, queued = collect_calls()
+    for found in (direct, queued):
+        for key, define_sets in found.items():
+            jobs.setdefault(key, set()).update(define_sets)
+    # A direct call names every entry the file is compiled with. A queued file can also be compiled from
+    # runtime-filled lists the parser cannot read, so it is still suffix-scanned for further entries.
+    covered = {shader.lower() for shader, _, _ in direct}
     for path in shader_dir.rglob("*.hlsl"):
         rel = path.relative_to(shader_dir).as_posix()
         if "/" not in rel or rel.lower() in covered:
@@ -118,11 +159,13 @@ def build_jobs(shader_dir, config):
             jobs.setdefault((rel, profile, entry), set()).add(())
 
     for shader, overrides in variants.items():
-        profile = next((p for (s, p, _) in jobs if s == shader), None)
-        if not profile:
-            profile = next((p for suffix, p in SUFFIX_PROFILES if shader.endswith(suffix)), "cs_5_0")
-        for entry in {o.get("entry", "main") for o in overrides}:
-            jobs[(shader, profile, entry)] = {tuple(o["defines"]) for o in overrides if o.get("entry", "main") == entry}
+        # An override without "profile" takes the stage the shader was discovered with, else its suffix's stage.
+        default_profile = next((p for (s, p, _) in jobs if s == shader), None)
+        if not default_profile:
+            default_profile = next((p for suffix, p in SUFFIX_PROFILES if shader.endswith(suffix)), "cs_5_0")
+        keyed = [((o.get("profile", default_profile), o.get("entry", "main")), tuple(o["defines"])) for o in overrides]
+        for key in {k for k, _ in keyed}:
+            jobs[(shader, *key)] = {d for k, d in keyed if k == key}
 
     return {k: v for k, v in jobs.items() if k[0] not in skip}, skip
 
