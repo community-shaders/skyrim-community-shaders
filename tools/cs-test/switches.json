@@ -537,11 +537,11 @@
 			"name": "CS_DCLF_INDEX_LANE",
 			"key": "dclf.index_lane",
 			"type": "int",
-			"default": "1",
+			"default": "0",
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "dclf",
-			"description": "1: the simulation's seal and the takes between seals send a cut, the index lane makes the step's table, and the frame values' sampling job waits for it on its chain (Core/Gpu/ScenePublish.cpp). 0: the main thread also waits for the table at each of them. More: as 1, with each table held back by this many milliseconds, to show what a late one does"
+			"description": "holds each step's table back by this many milliseconds, to show what a late one does: the frame values' sampling job waits for it on its chain (Core/Gpu/ScenePublish.cpp). 0: off"
 		},
 		{
 			"name": "CS_DCLF_LATE_POSE",

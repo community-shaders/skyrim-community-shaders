@@ -40,7 +40,6 @@
 #include <deque>
 #include <limits>
 #include <mutex>
-#include <semaphore>
 #include <shared_mutex>
 #include <thread>
 
@@ -1695,9 +1694,8 @@ namespace DCLF::ScenePublish
 			a_state.table = std::move(table);
 		}
 
-		// dclf.index_lane, set at install: 1 the main thread goes on after a cut; 0 it waits for the table; more holds each table back this
-		// many milliseconds.
-		std::uint32_t g_indexLane = 1;
+		// dclf.index_lane, set at install: each table is held back this many milliseconds.
+		std::uint32_t g_heldBackMs = 0;
 
 		/** @brief The lane: one table for the cuts that wait. Their steps' readers start from here. */
 		void MakeTables(State& a_state)
@@ -1708,8 +1706,8 @@ namespace DCLF::ScenePublish
 				if (a_seal && TreeLane::On())
 					TreeLane::NoteSeal();
 				g_cutsWaiting.fetch_sub(static_cast<std::uint32_t>(a_cuts.size()), std::memory_order_relaxed);
-				if (g_indexLane > 1)
-					std::this_thread::sleep_for(std::chrono::milliseconds(g_indexLane));
+				if (g_heldBackMs)
+					std::this_thread::sleep_for(std::chrono::milliseconds(g_heldBackMs));
 				const auto start = NowNs();
 				a_seal ? SealTable(a_state) : TakeTable(a_state);
 				const auto made = NowNs();
@@ -1749,11 +1747,6 @@ namespace DCLF::ScenePublish
 			// Frame-critical, as the job that waits for the table: the lane's own wakes are Preparation jobs, which can wait behind long ones.
 			if (!RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "CS.SimPub.Scene cut", [](const auto&) { RunLaneNow(ComposerLane()); }))
 				RenderGraph::Fatal("scene publication", "the scene table's cut was refused by the executor");
-			if (!g_indexLane) {
-				const auto made = std::make_shared<std::binary_semaphore>(0);
-				step->table.WhenMade([made](const auto&) { made->release(); });
-				made->acquire();
-			}
 			const auto ns = NowNs() - start;
 			(a_seal ? g_stats.seals : g_stats.takes).fetch_add(1, std::memory_order_relaxed);
 			(a_seal ? g_stats.sealNs : g_stats.takeNs).fetch_add(ns, std::memory_order_relaxed);
@@ -1871,8 +1864,7 @@ namespace DCLF::ScenePublish
 			g_check = new DetachCheck();
 			g_check->every = every > 1 ? every : 0;
 		}
-		if (!Switches::Value("CS_DCLF_INDEX_LANE").empty())
-			g_indexLane = static_cast<std::uint32_t>(Switches::Number("CS_DCLF_INDEX_LANE"));
+		g_heldBackMs = static_cast<std::uint32_t>(Switches::Number("CS_DCLF_INDEX_LANE"));
 		if (const auto tree = Switches::Number("CS_DCLF_TREE_INDEX")) {
 			if (tree > 1) {
 				g_treeCheck = new TreeCheck();
