@@ -1116,6 +1116,10 @@ ID3D11ComputeShader* SnowDeformation::GetSnowCS(SnowCS a_which)
 		{ L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", "SssRestoreCS", nullptr },
 		{ L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", "TerrainFineCS", nullptr },
 		{ L"Data\\Shaders\\SnowDeformation\\TerrainWindowFillCS.hlsl", "main", nullptr },
+		{ L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", "ScreenTilesCS", "SCREEN_TILE_BUILD" },
+		{ L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", "DepthSyncTilesCS", nullptr },
+		{ L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", "SssSyncTilesCS", nullptr },
+		{ L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", "SssRestoreTilesCS", nullptr },
 	};
 	auto& slot = snowCS[a_which];
 	if (!slot) {

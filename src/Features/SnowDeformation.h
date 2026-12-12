@@ -434,6 +434,10 @@ public:
 		kSssRestoreCS,
 		kTerrainFineCS,
 		kWindowFillCS,
+		kScreenTilesCS,
+		kDepthSyncTilesCS,
+		kSssSyncTilesCS,
+		kSssRestoreTilesCS,
 		kSnowCSCount
 	};
 	/** @brief Returns one of the trail map's compute shaders, compiling it on first use; null if it failed to compile. */
@@ -743,8 +747,41 @@ public:
 	void SyncSssDepth();
 	/** @brief Writes shellEarlyMarks back over the pixels SyncSssDepth changed. */
 	void RestoreSssDepth();
-	/** @brief a_cs over shellSssRect with t1 the raster depth, u0 the blended depth, u1 the marks; CS t1, u0-u1, b2 and the shader go back as found. */
-	void DispatchSssDepth(ID3D11ComputeShader* a_cs, const char* a_pass);
+	/** @brief The sync or restore pass with t1 the raster depth, u0 the blended depth, u1 the marks: over the screen tiles when this frame has them, else over shellSssRect. CS t1, t3, u0-u1, b2 and the shader go back as found. */
+	void DispatchSssDepth(bool a_restore, const char* a_pass);
+
+	// Screen tiles: the kScreenTile-pixel squares of shellRasterDepth that hold a shell pixel. The early prepass
+	// lists them on the GPU, and the passes that only touch shell pixels then run over the list.
+	// Mirrors kScreenTile in DepthSyncCS.hlsl.
+	static constexpr uint32_t kScreenTile = 16;
+	// The tile draws' viewport, a power of two so tile corners land on pixel corners (mirrors kScreenTileHalfViewport in DepthSyncCS.hlsl).
+	static constexpr float kScreenTileViewport = 16384.0f;
+	// DispatchIndirect takes at most this many groups in one dimension, and the tile passes use one group per tile.
+	static constexpr uint32_t kScreenTileCap = 65535;
+	// One texel a tile: the claim fill flags the tiles it meets a shell pixel in.
+	Texture2D* shellTileFlags = nullptr;
+	winrt::com_ptr<ID3D11PixelShader> shellFillPSClaimTiles;
+	ID3D11PixelShader* GetShellFillPSClaimTiles();
+	winrt::com_ptr<ID3D11Buffer> shellTileList;
+	winrt::com_ptr<ID3D11ShaderResourceView> shellTileListSRV;
+	winrt::com_ptr<ID3D11UnorderedAccessView> shellTileListUAV;
+	// Dispatch arguments at byte 0, instanced-draw arguments at byte 16.
+	winrt::com_ptr<ID3D11Buffer> shellTileArgs;
+	winrt::com_ptr<ID3D11UnorderedAccessView> shellTileArgsUAV;
+	uint32_t shellTileCount = 0;
+	uint32_t shellTilesFrame = UINT32_MAX;
+	winrt::com_ptr<ID3D11VertexShader> shellFillTilesVS;
+	ID3D11VertexShader* GetShellFillTilesVS();
+	/** @brief Sizes the tile list for shellRasterDepth; false when it has more tiles than kScreenTileCap or a buffer failed. */
+	bool EnsureScreenTileResources();
+	/** @brief Whether this frame can list its screen tiles; when so, clears the tile flags and the list's count for the claim fill to flag into. */
+	bool BeginShellScreenTiles(ID3D11DeviceContext* a_context);
+	/** @brief Lists the tiles the claim fill flagged; the flags must no longer be bound as an output. CS t1 goes back as found; leaves CS u2-u3 null and its own shader bound. */
+	void BuildShellScreenTiles(ID3D11DeviceContext* a_context);
+	/** @brief This frame's early prepass listed its screen tiles. */
+	bool ShellScreenTilesReady() const;
+	/** @brief Draws the bound pixel shader over this frame's screen tiles. Sets the vertex shader and leaves it; VS t3 and the viewports go back as found. */
+	void DrawShellScreenTiles(ID3D11DeviceContext* a_context);
 
 	ID3D11ShaderResourceView* shellGroundMarksSRV = nullptr;
 	winrt::com_ptr<ID3D11PixelShader> shellFillPSClaim;

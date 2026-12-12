@@ -10,13 +10,42 @@ cbuffer DepthSyncCB : register(b2)
 	uint2 SyncExtent;
 }
 
-[numthreads(8, 8, 1)] void main(uint3 dtid : SV_DispatchThreadID) {
-	uint2 dims;
-	MainDepth.GetDimensions(dims.x, dims.y);
-	const uint2 p = dtid.xy + SyncOrigin;
-	if (any(dtid.xy >= SyncExtent) || any(p >= dims))
-		return;
+// Screen tiles: the kScreenTile-pixel squares of the shell raster depth that hold a shell pixel. The claim fill
+// flags them, ScreenTilesCS lists the flagged ones, and the passes that only touch shell pixels run over the list.
+// Mirrors SnowDeformation::kScreenTile.
+static const uint kScreenTile = 16;
+// Half the tile draws' viewport (SnowDeformation::kScreenTileViewport), a power of two so tile corners land on pixel corners.
+static const float kScreenTileHalfViewport = 8192.0;
+StructuredBuffer<uint> ScreenTiles : register(t3);
 
+uint2 ScreenTileOrigin(uint a_tile)
+{
+	return uint2(a_tile & 0xFFFF, a_tile >> 16) * kScreenTile;
+}
+
+#if defined(SCREEN_TILE_BUILD)
+// One texel a tile, nonzero where the claim fill met a shell pixel.
+Texture2D<uint> ScreenTileFlags : register(t1);
+RWStructuredBuffer<uint> ScreenTilesOut : register(u2);
+// Dispatch arguments at byte 0 and instanced-draw arguments at byte 16; the tile count is uint 0 and uint 5.
+RWByteAddressBuffer ScreenTileArgs : register(u3);
+
+[numthreads(8, 8, 1)] void ScreenTilesCS(uint3 dtid : SV_DispatchThreadID) {
+	uint2 dims;
+	ScreenTileFlags.GetDimensions(dims.x, dims.y);
+	if (any(dtid.xy >= dims) || ScreenTileFlags[dtid.xy] == 0)
+		return;
+	uint slot;
+	uint instances;
+	ScreenTileArgs.InterlockedAdd(0, 1, slot);
+	ScreenTileArgs.InterlockedAdd(20, 1, instances);
+	ScreenTilesOut[slot] = dtid.x | (dtid.y << 16);
+}
+#endif
+
+// The per-pixel bodies take any pixel: a read outside the textures gives 0 and a write there is dropped.
+void DepthSyncAt(uint2 p)
+{
 	float src = MainDepth[p];
 	if (ShellRasterDepth[p] <= 0.0 && src >= PreSnowDepth[p])
 		return;
@@ -25,14 +54,23 @@ cbuffer DepthSyncCB : register(b2)
 	BlendedDepth16[p] = blended;
 }
 
-RWTexture2D<float> SavedDepth : register(u1);
-
-[numthreads(8, 8, 1)] void SssSyncCS(uint3 dtid : SV_DispatchThreadID) {
+[numthreads(8, 8, 1)] void main(uint3 dtid : SV_DispatchThreadID) {
 	uint2 dims;
-	ShellRasterDepth.GetDimensions(dims.x, dims.y);
+	MainDepth.GetDimensions(dims.x, dims.y);
 	const uint2 p = dtid.xy + SyncOrigin;
 	if (any(dtid.xy >= SyncExtent) || any(p >= dims))
 		return;
+	DepthSyncAt(p);
+}
+
+[numthreads(16, 16, 1)] void DepthSyncTilesCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+	DepthSyncAt(ScreenTileOrigin(ScreenTiles[gid.x]) + gtid.xy);
+}
+
+RWTexture2D<float> SavedDepth : register(u1);
+
+void SssSyncAt(uint2 p)
+{
 	const float raster = ShellRasterDepth[p];
 	if (raster == 0.0)
 		return;
@@ -41,15 +79,36 @@ RWTexture2D<float> SavedDepth : register(u1);
 	BlendedDepth[p] = min(blended, abs(raster));
 }
 
-	[numthreads(8, 8, 1)] void SssRestoreCS(uint3 dtid : SV_DispatchThreadID)
-{
+[numthreads(8, 8, 1)] void SssSyncCS(uint3 dtid : SV_DispatchThreadID) {
 	uint2 dims;
 	ShellRasterDepth.GetDimensions(dims.x, dims.y);
 	const uint2 p = dtid.xy + SyncOrigin;
 	if (any(dtid.xy >= SyncExtent) || any(p >= dims))
 		return;
+	SssSyncAt(p);
+}
+
+[numthreads(16, 16, 1)] void SssSyncTilesCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+	SssSyncAt(ScreenTileOrigin(ScreenTiles[gid.x]) + gtid.xy);
+}
+
+void SssRestoreAt(uint2 p)
+{
 	if (ShellRasterDepth[p] != 0.0)
 		BlendedDepth[p] = SavedDepth[p];
+}
+
+[numthreads(8, 8, 1)] void SssRestoreCS(uint3 dtid : SV_DispatchThreadID) {
+	uint2 dims;
+	ShellRasterDepth.GetDimensions(dims.x, dims.y);
+	const uint2 p = dtid.xy + SyncOrigin;
+	if (any(dtid.xy >= SyncExtent) || any(p >= dims))
+		return;
+	SssRestoreAt(p);
+}
+
+[numthreads(16, 16, 1)] void SssRestoreTilesCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+	SssRestoreAt(ScreenTileOrigin(ScreenTiles[gid.x]) + gtid.xy);
 }
 
 #if defined(FILL_WINDOW)
@@ -65,10 +124,31 @@ float4 FillVS(uint vertexID : SV_VertexID) : SV_Position
 	return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
 }
 
+// One screen tile per instance as two triangles, for a viewport of 2 * kScreenTileHalfViewport pixels at the origin.
+float4 FillTilesVS(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID) : SV_Position
+{
+	static const uint kCorners[6] = { 0, 1, 2, 2, 1, 3 };
+	const uint corner = kCorners[vertexID];
+	const float2 px = ScreenTileOrigin(ScreenTiles[instanceID]) + uint2(corner & 1, corner >> 1) * kScreenTile;
+	return float4(px.x / kScreenTileHalfViewport - 1.0, 1.0 - px.y / kScreenTileHalfViewport, 0.0, 1.0);
+}
+
 #if defined(FILL_CLAIM)
+#	if defined(FILL_TILE_FLAGS)
+// A pixel shader's UAVs sit above its outputs, and the depth output counts as slot 0.
+RWTexture2D<uint> ScreenTileFlagsOut : register(u1);
+#	endif
+
 float FillPS(float4 pos : SV_Position) : SV_Depth
 {
 	const float d = FillSource.Load(int3(pos.xy, 0));
+#	if defined(FILL_TILE_FLAGS)
+	// Flags the screen tile of every shell pixel, the ones discarded below included. Reading the flag first
+	// keeps the writes to about one a tile; a lost race only writes the same value again.
+	const uint2 tile = uint2(pos.xy) / kScreenTile;
+	if (d != 0.0 && ScreenTileFlagsOut[tile] == 0)
+		ScreenTileFlagsOut[tile] = 1;
+#	endif
 	if (d <= 0.0)
 		discard;
 	return d;

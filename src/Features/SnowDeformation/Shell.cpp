@@ -287,11 +287,147 @@ ID3D11PixelShader* SnowDeformation::GetShellFillPSClaim()
 	return shellFillPSClaim.get();
 }
 
+ID3D11PixelShader* SnowDeformation::GetShellFillPSClaimTiles()
+{
+	if (!shellFillPSClaimTiles)
+		shellFillPSClaimTiles.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", { { "FILL_CLAIM", "" }, { "FILL_TILE_FLAGS", "" } }, "ps_5_0", "FillPS")));
+	return shellFillPSClaimTiles.get();
+}
+
 ID3D11PixelShader* SnowDeformation::GetShellFillPSWindow()
 {
 	if (!shellFillPSWindow)
 		shellFillPSWindow.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", { { "FILL_WINDOW", "" } }, "ps_5_0", "FillPS")));
 	return shellFillPSWindow.get();
+}
+
+ID3D11VertexShader* SnowDeformation::GetShellFillTilesVS()
+{
+	if (!shellFillTilesVS)
+		shellFillTilesVS.attach(static_cast<ID3D11VertexShader*>(Util::CompileShader(L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", {}, "vs_5_0", "FillTilesVS")));
+	return shellFillTilesVS.get();
+}
+
+bool SnowDeformation::EnsureScreenTileResources()
+{
+	if (!shellRasterDepth)
+		return false;
+	const uint32_t tilesX = (shellRasterDepth->desc.Width + kScreenTile - 1) / kScreenTile;
+	const uint32_t tilesY = (shellRasterDepth->desc.Height + kScreenTile - 1) / kScreenTile;
+	const uint32_t count = tilesX * tilesY;
+	if (count > kScreenTileCap)
+		return false;
+	if (shellTileFlags && (shellTileFlags->desc.Width != tilesX || shellTileFlags->desc.Height != tilesY)) {
+		delete shellTileFlags;
+		shellTileFlags = nullptr;
+	}
+	if (!shellTileFlags)
+		shellTileFlags = SD_MakeTexture2D(tilesX, tilesY, DXGI_FORMAT_R32_UINT, "SnowDeformation::ShellScreenTileFlags");
+	if (!shellTileFlags->srv || !shellTileFlags->uav)
+		return false;
+	if (shellTileList && shellTileArgsUAV && shellTileCount == count)
+		return true;
+	shellTileListSRV = nullptr;
+	shellTileListUAV = nullptr;
+	shellTileList = nullptr;
+	shellTileArgsUAV = nullptr;
+	shellTileArgs = nullptr;
+	shellTileCount = 0;
+
+	auto device = globals::d3d::device;
+	D3D11_BUFFER_DESC listDesc = StructuredBufferDesc<uint32_t>(uint64_t(count));
+	if (FAILED(device->CreateBuffer(&listDesc, nullptr, shellTileList.put())))
+		return false;
+	Util::SetResourceName(shellTileList.get(), "SnowDeformation::ShellScreenTiles");
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+	srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+	srvDesc.Buffer.NumElements = count;
+	if (FAILED(device->CreateShaderResourceView(shellTileList.get(), &srvDesc, shellTileListSRV.put())))
+		return false;
+	Util::SetResourceName(shellTileListSRV.get(), "SnowDeformation::ShellScreenTiles SRV");
+	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+	uavDesc.Format = DXGI_FORMAT_UNKNOWN;
+	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+	uavDesc.Buffer.NumElements = count;
+	if (FAILED(device->CreateUnorderedAccessView(shellTileList.get(), &uavDesc, shellTileListUAV.put())))
+		return false;
+	Util::SetResourceName(shellTileListUAV.get(), "SnowDeformation::ShellScreenTiles UAV");
+
+	D3D11_BUFFER_DESC argsDesc{};
+	argsDesc.ByteWidth = 8 * sizeof(uint32_t);
+	argsDesc.Usage = D3D11_USAGE_DEFAULT;
+	argsDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+	argsDesc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS | D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+	if (FAILED(device->CreateBuffer(&argsDesc, nullptr, shellTileArgs.put())))
+		return false;
+	Util::SetResourceName(shellTileArgs.get(), "SnowDeformation::ShellScreenTileArgs");
+	D3D11_UNORDERED_ACCESS_VIEW_DESC argsUavDesc{};
+	argsUavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+	argsUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+	argsUavDesc.Buffer.NumElements = 8;
+	argsUavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+	if (FAILED(device->CreateUnorderedAccessView(shellTileArgs.get(), &argsUavDesc, shellTileArgsUAV.put())))
+		return false;
+	Util::SetResourceName(shellTileArgsUAV.get(), "SnowDeformation::ShellScreenTileArgs UAV");
+	shellTileCount = count;
+	return true;
+}
+
+bool SnowDeformation::ShellScreenTilesReady() const
+{
+	return shellTilesFrame == globals::state->frameCount;
+}
+
+bool SnowDeformation::BeginShellScreenTiles(ID3D11DeviceContext* a_context)
+{
+	if (!GetSnowCS(kScreenTilesCS) || !GetShellFillPSClaimTiles() || !GetShellFillTilesVS() || !GetSnowCS(kDepthSyncTilesCS) || !GetSnowCS(kSssSyncTilesCS) ||
+		!GetSnowCS(kSssRestoreTilesCS) || !EnsureScreenTileResources())
+		return false;
+	// A zero tile count, one group deep and high; six vertices a tile, no instances yet.
+	static constexpr uint32_t kArgsStart[8] = { 0, 1, 1, 0, 6, 0, 0, 0 };
+	a_context->UpdateSubresource(shellTileArgs.get(), 0, nullptr, kArgsStart, 0, 0);
+	const UINT noFlags[4] = {};
+	a_context->ClearUnorderedAccessViewUint(shellTileFlags->uav.get(), noFlags);
+	return true;
+}
+
+void SnowDeformation::BuildShellScreenTiles(ID3D11DeviceContext* a_context)
+{
+	winrt::com_ptr<ID3D11ShaderResourceView> prevSRV;
+	a_context->CSGetShaderResources(1, 1, prevSRV.put());
+	ID3D11ShaderResourceView* flagsSRV = shellTileFlags->srv.get();
+	ID3D11UnorderedAccessView* uavs[2] = { shellTileListUAV.get(), shellTileArgsUAV.get() };
+	a_context->CSSetShaderResources(1, 1, &flagsSRV);
+	a_context->CSSetUnorderedAccessViews(2, 2, uavs, nullptr);
+	a_context->CSSetShader(GetSnowCS(kScreenTilesCS), nullptr, 0);
+	a_context->Dispatch((shellTileFlags->desc.Width + 7) / 8, (shellTileFlags->desc.Height + 7) / 8, 1);
+	flagsSRV = prevSRV.get();
+	uavs[0] = uavs[1] = nullptr;
+	a_context->CSSetShaderResources(1, 1, &flagsSRV);
+	a_context->CSSetUnorderedAccessViews(2, 2, uavs, nullptr);
+	shellTilesFrame = globals::state->frameCount;
+}
+
+void SnowDeformation::DrawShellScreenTiles(ID3D11DeviceContext* a_context)
+{
+	D3D11_VIEWPORT prevViewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+	UINT prevViewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+	a_context->RSGetViewports(&prevViewportCount, prevViewports);
+	winrt::com_ptr<ID3D11ShaderResourceView> prevSRV;
+	a_context->VSGetShaderResources(3, 1, prevSRV.put());
+
+	const D3D11_VIEWPORT tileViewport{ 0.0f, 0.0f, kScreenTileViewport, kScreenTileViewport, 0.0f, 1.0f };
+	ID3D11ShaderResourceView* tileSRV = shellTileListSRV.get();
+	a_context->RSSetViewports(1, &tileViewport);
+	a_context->VSSetShader(shellFillTilesVS.get(), nullptr, 0);
+	a_context->VSSetShaderResources(3, 1, &tileSRV);
+	a_context->DrawInstancedIndirect(shellTileArgs.get(), 4 * sizeof(uint32_t));
+
+	tileSRV = prevSRV.get();
+	a_context->VSSetShaderResources(3, 1, &tileSRV);
+	if (prevViewportCount)
+		a_context->RSSetViewports(prevViewportCount, prevViewports);
 }
 
 ID3D11ShaderResourceView* SnowDeformation::ShellWaterSRV() const
@@ -789,17 +925,29 @@ void SnowDeformation::DrawShellEarlyPrepass()
 	tbMaskSRV = nullptr;
 	context->PSSetShaderResources(kTBMaskSlot, 1, &tbMaskSRV);
 
-	context->OMSetRenderTargets(0, nullptr, REX::W32::AsReal(mainDepth.views[0]));
+	// The claim fill reads every pixel of the raster depth, so it also flags the screen tiles that hold a shell pixel.
+	auto* mainDSV = REX::W32::AsReal(mainDepth.views[0]);
+	const bool tiled = BeginShellScreenTiles(context);
+	if (tiled) {
+		ID3D11UnorderedAccessView* flagsUAV = shellTileFlags->uav.get();
+		context->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, mainDSV, 1, 1, &flagsUAV, nullptr);
+	} else {
+		context->OMSetRenderTargets(0, nullptr, mainDSV);
+	}
 	context->RSSetViewports(1, &fillViewport);
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	context->VSSetShader(fillVS, nullptr, 0);
 	context->HSSetShader(nullptr, nullptr, 0);
 	context->DSSetShader(nullptr, nullptr, 0);
-	context->PSSetShader(fillClaim, nullptr, 0);
+	context->PSSetShader(tiled ? shellFillPSClaimTiles.get() : fillClaim, nullptr, 0);
 	ID3D11ShaderResourceView* rasterSRV = shellRasterDepth->srv.get();
 	context->PSSetShaderResources(9, 1, &rasterSRV);
 	context->Draw(3, 0);
 	context->PSSetShaderResources(9, 1, &nullSRV);
+	if (tiled) {
+		context->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, mainDSV, 0, 0, nullptr, nullptr);
+		BuildShellScreenTiles(context);
+	}
 	globals::profiler->EndPass();
 
 	context->OMSetRenderTargets(8, prevRTVs, prevDSV);
@@ -890,28 +1038,32 @@ void SnowDeformation::SyncSssDepth()
 		return;
 	}
 	shellSssRect = ScreenRectBox(&shellEarlyViewport, blended->desc.Width, blended->desc.Height, 0);
-	DispatchSssDepth(syncCS, "SnowDeformation::Shadows - Snow Depth Sync");
+	DispatchSssDepth(false, "SnowDeformation::Shadows - Snow Depth Sync");
 	shellSssSyncFrame = frame;
 }
 
 void SnowDeformation::RestoreSssDepth()
 {
 	if (shellSssSyncFrame == globals::state->frameCount)
-		DispatchSssDepth(GetSnowCS(kSssRestoreCS), "SnowDeformation::Shadows - Snow Depth Sync");
+		DispatchSssDepth(true, "SnowDeformation::Shadows - Snow Depth Sync");
 }
 
-void SnowDeformation::DispatchSssDepth(ID3D11ComputeShader* a_cs, const char* a_pass)
+void SnowDeformation::DispatchSssDepth(bool a_restore, const char* a_pass)
 {
 	auto& tb = globals::features::terrainBlending;
-	if (!a_cs || !tb.blendedDepthTexture || !tb.blendedDepthTexture->uav || !shellRasterDepth || !shellRasterDepth->srv || !shellEarlyMarks ||
+	const bool tiled = ShellScreenTilesReady();
+	auto* cs = tiled ? GetSnowCS(a_restore ? kSssRestoreTilesCS : kSssSyncTilesCS) : GetSnowCS(a_restore ? kSssRestoreCS : kSssSyncCS);
+	if (!cs || !tb.blendedDepthTexture || !tb.blendedDepthTexture->uav || !shellRasterDepth || !shellRasterDepth->srv || !shellEarlyMarks ||
 		!shellEarlyMarks->uav || !depthSyncRectCB)
 		return;
 	auto context = globals::d3d::context;
 	ID3D11ShaderResourceView* prevSRV = nullptr;
+	winrt::com_ptr<ID3D11ShaderResourceView> prevTileSRV;
 	ID3D11UnorderedAccessView* prevUAVs[2]{};
 	ID3D11Buffer* prevCB = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> prevCS;
 	context->CSGetShaderResources(1, 1, &prevSRV);
+	context->CSGetShaderResources(3, 1, prevTileSRV.put());
 	context->CSGetUnorderedAccessViews(0, 2, prevUAVs);
 	context->CSGetConstantBuffers(2, 1, &prevCB);
 	context->CSGetShader(prevCS.put(), nullptr, nullptr);
@@ -925,13 +1077,21 @@ void SnowDeformation::DispatchSssDepth(ID3D11ComputeShader* a_cs, const char* a_
 	context->CSSetConstantBuffers(2, 1, &rectCB);
 	context->CSSetShaderResources(1, 1, &rasterSRV);
 	context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
-	context->CSSetShader(a_cs, nullptr, 0);
-	context->Dispatch((rectData.Extent[0] + 7) / 8, (rectData.Extent[1] + 7) / 8, 1);
+	context->CSSetShader(cs, nullptr, 0);
+	if (tiled) {
+		ID3D11ShaderResourceView* tileSRV = shellTileListSRV.get();
+		context->CSSetShaderResources(3, 1, &tileSRV);
+		context->DispatchIndirect(shellTileArgs.get(), 0);
+	} else {
+		context->Dispatch((rectData.Extent[0] + 7) / 8, (rectData.Extent[1] + 7) / 8, 1);
+	}
 	globals::profiler->EndPass();
 
 	const UINT keepCounts[2] = { UINT(-1), UINT(-1) };
 	context->CSSetUnorderedAccessViews(0, 2, prevUAVs, keepCounts);
 	context->CSSetShaderResources(1, 1, &prevSRV);
+	ID3D11ShaderResourceView* restoreTileSRV = prevTileSRV.get();
+	context->CSSetShaderResources(3, 1, &restoreTileSRV);
 	context->CSSetConstantBuffers(2, 1, &prevCB);
 	context->CSSetShader(prevCS.get(), nullptr, 0);
 	if (prevSRV)
@@ -1345,7 +1505,11 @@ void SnowDeformation::DrawShell()
 			ID3D11ShaderResourceView* attrDepthSRV = shellDeferredAttr[2]->srv.get();
 			context->PSSetShaderResources(93, 1, &attrDepthSRV);
 			context->PSSetShader(shellPSEarlyResolve.get(), nullptr, 0);
-			context->Draw(3, 0);
+			const bool tiled = ShellScreenTilesReady();
+			if (tiled)
+				DrawShellScreenTiles(context);
+			else
+				context->Draw(3, 0);
 			ID3D11ShaderResourceView* nullResolveSRVs[2] = {};
 			context->PSSetShaderResources(61, 2, nullResolveSRVs);
 			context->PSSetShaderResources(93, 1, nullResolveSRVs);
@@ -1354,7 +1518,13 @@ void SnowDeformation::DrawShell()
 			ID3D11ShaderResourceView* marksSRV = shellEarlyMarks->srv.get();
 			context->PSSetShaderResources(9, 1, &marksSRV);
 			context->PSSetShader(fillPS, nullptr, 0);
-			context->Draw(3, 0);
+			if (tiled) {
+				// The tiles outside the list hold no marks, which the full-screen fill writes as depth 0.
+				context->ClearDepthStencilView(shellTestDepthDSV.get(), D3D11_CLEAR_DEPTH, 0.0f, 0);
+				DrawShellScreenTiles(context);
+			} else {
+				context->Draw(3, 0);
+			}
 			context->PSSetShaderResources(9, 1, nullResolveSRVs);
 		}
 		if (!driftCoats.empty()) {
@@ -1439,7 +1609,9 @@ void SnowDeformation::DrawShell()
 	if (!syncable)
 		globals::profiler->MarkPassSkipped("SnowDeformation::Ground - Depth & Mask Copies");
 	if (syncable && tb.loaded && tb.settings.Enabled && tb.blendedDepthTexture && tb.blendedDepthTexture16) {
-		if (auto cs = GetSnowCS(kDepthSyncCS); cs && DepthSyncRectBuffer()) {
+		// The tile list covers the early prepass's raster, and the early marks are a subset of it.
+		const bool tiled = ShellScreenTilesReady() && shellEarlyMarks && shellGroundMarksSRV == shellEarlyMarks->srv.get();
+		if (auto cs = GetSnowCS(tiled ? kDepthSyncTilesCS : kDepthSyncCS); cs && DepthSyncRectBuffer()) {
 			auto mainDepthSRV = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
 			ID3D11UnorderedAccessView* syncUAVs[2] = { tb.blendedDepthTexture->uav.get(), tb.blendedDepthTexture16->uav.get() };
 			ID3D11ShaderResourceView* syncSRVs[3] = { mainDepthSRV,
@@ -1455,7 +1627,15 @@ void SnowDeformation::DrawShell()
 			context->CSSetUnorderedAccessViews(0, 2, syncUAVs, nullptr);
 			context->CSSetShader(cs, nullptr, 0);
 			globals::profiler->BeginPass("SnowDeformation::Ground - Depth & Mask Copies");
-			context->Dispatch((rectData.Extent[0] + 7) / 8, (rectData.Extent[1] + 7) / 8, 1);
+			if (tiled) {
+				ID3D11ShaderResourceView* tileSRV = shellTileListSRV.get();
+				context->CSSetShaderResources(3, 1, &tileSRV);
+				context->DispatchIndirect(shellTileArgs.get(), 0);
+				tileSRV = nullptr;
+				context->CSSetShaderResources(3, 1, &tileSRV);
+			} else {
+				context->Dispatch((rectData.Extent[0] + 7) / 8, (rectData.Extent[1] + 7) / 8, 1);
+			}
 			globals::profiler->EndPass();
 
 			ID3D11ShaderResourceView* nullSyncSRVs[3] = { nullptr, nullptr, nullptr };
