@@ -151,6 +151,9 @@ namespace DCLF::ScenePublish
 			a_edit(g_check->walked);
 		}
 
+		/** @brief Whether a_index is the check's, whose detaches walk the live graph. */
+		bool Walks(const Index& a_index) { return &a_index != &g_index; }
+
 		// ---- Placements: the in-world geometries' transform halves, taken in write hooks ----
 
 		std::atomic<PlacementSampler> g_placementSampler{ nullptr };
@@ -197,7 +200,7 @@ namespace DCLF::ScenePublish
 				it = shard.map.try_emplace(&a_geometry).first;
 			}
 			// The check's index holds the keys alone.
-			if (&a_index != &g_index)
+			if (Walks(a_index))
 				return;
 			BindlessPlacement row{};
 			auto& values = it->second.values;
@@ -231,6 +234,7 @@ namespace DCLF::ScenePublish
 			std::atomic<std::uint64_t> mainEntries{ 0 }, takes{ 0 }, takeNs{ 0 }, takeComposed{ 0 }, mainTables{ 0 }, mainChanged{ 0 };
 			std::atomic<std::uint64_t> fadeNotes{ 0 }, fadeNotesOff{ 0 }, updates{ 0 }, boundPublishes{ 0 }, boundsRead{ 0 };
 			std::atomic<std::uint64_t> edits{ 0 }, editWalks{ 0 }, editOrdinals{ 0 }, editNs{ 0 }, editMaxNs{ 0 }, watchedLate{ 0 };
+			std::atomic<std::uint64_t> cuts{ 0 }, cutStructures{ 0 }, cutNs{ 0 }, cutMaxNs{ 0 };
 			std::atomic<std::uint64_t> readRecord{ 0 }, readLive{ 0 };
 			// Free and observe: records seeded at in-world attaches, subtrees leaving the world, rows composed at their sample from them.
 			std::atomic<std::uint64_t> worldAttaches{ 0 }, worldGeometries{ 0 }, worldNs{ 0 }, worldMaxNs{ 0 }, worldLeaves{ 0 }, worldLeft{ 0 };
@@ -479,14 +483,12 @@ namespace DCLF::ScenePublish
 			a_out.gates.clear();
 			a_out.fadeNodes.clear();
 			a_out.owners.clear();
+			a_out.ownersAt.clear();
 			a_out.ordered = nullptr;
 			a_out.orderedIndex = kNotFound;
 			a_out.ownerType = RE::FormType::None;
 			a_out.ownerID = 0;
 			a_out.mainOwned = false;
-			// A detaching node ends the chain: what is above it is no longer the geometry's.
-			if (&a_geometry == a_detaching)
-				return;
 			const auto own = [&](const RE::NiAVObject& a_object) {
 				const auto* owner = Engine::Lifetime::ReferenceOf(a_object);
 				if (!owner)
@@ -498,8 +500,12 @@ namespace DCLF::ScenePublish
 					a_out.mainOwned = owner == player || (type >= RE::FormType::ProjectileMissile && type <= RE::FormType::ProjectileBarrier);
 				}
 				a_out.owners.push_back(owner);
+				a_out.ownersAt.push_back(static_cast<std::uint16_t>(a_out.chain.size()));
 			};
 			own(a_geometry);
+			// A detaching node ends the chain: what is above it is no longer the geometry's.
+			if (&a_geometry == a_detaching)
+				return;
 			for (RE::NiAVObject* node = a_geometry.parent; node && a_out.chain.size() < Engine::kMaxParentDepth; node = node == a_detaching ? nullptr : node->parent) {
 				a_out.chain.push_back(node);
 				NoteGate(*node, a_out.chain.size() - 1, a_out.gates);
@@ -2654,6 +2660,8 @@ namespace DCLF::ScenePublish
 		void LeaveWorld(Index& a_index, const RE::NiAVObject& a_root, std::uint64_t a_now)
 		{
 			Index::Leaving leaving;
+			if (!Walks(a_index))
+				leaving.root = &a_root;
 			// Each object's nearest reference as it leaves, top down: a depth-first walk visits a node's parent last at the depth above it.
 			std::vector<const RE::TESObjectREFR*> ownerAt;
 			const RE::TESObjectREFR* above = nullptr;
@@ -2673,7 +2681,25 @@ namespace DCLF::ScenePublish
 			g_stats.worldLeft.fetch_add(leaving.geometries.size(), std::memory_order_relaxed);
 		}
 
-		/** @brief The edit's structure work for the watched geometries it moves. See NoteStructure. */
+		/** @brief A detach's structure work: the watched geometries under a_child end their chains at it. See NoteStructure. */
+		void CutStructures(Index& a_index, const RE::NiAVObject* a_child)
+		{
+			const auto start = NowNs();
+			const auto cut = a_index.Cut(a_child);
+			if (!cut)
+				return;
+			Wake();
+			const auto ns = NowNs() - start;
+			g_stats.cuts.fetch_add(1, std::memory_order_relaxed);
+			g_stats.cutStructures.fetch_add(cut, std::memory_order_relaxed);
+			g_stats.cutNs.fetch_add(ns, std::memory_order_relaxed);
+			AddMax(g_stats.cutMaxNs, ns);
+		}
+
+		/**
+		* @brief An attach's structure work, from the live graph: the watched geometries it moves and the ordinals under the sort nodes above
+		* it. The check's index takes its detaches here too. See NoteStructure.
+		*/
 		void Restructure(Index& a_index, const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_attached)
 		{
 			const auto start = NowNs();
@@ -2741,7 +2767,7 @@ namespace DCLF::ScenePublish
 		g_check->checks.fetch_add(1, std::memory_order_relaxed);
 		const auto differences = report.Differences();
 		if (!differences) {
-			logger::info("[SimPub] index check ({}): {} values, none differ", a_why, report.checked);
+			logger::info("[SimPub] index check ({}): {} values, none differ; {} left structures keep a reference the engine cleared", a_why, report.checked, report.leftOwners);
 			return;
 		}
 		g_check->differences.fetch_add(differences, std::memory_order_relaxed);
@@ -2790,7 +2816,10 @@ namespace DCLF::ScenePublish
 			if (leaves)
 				LeaveWorld(a_index, *a_child, now);
 			// Out of the world too: a reference's 3D leaves the world whole, then its subtree is taken apart outside it.
-			Restructure(a_index, a_child, a_parent, a_attached);
+			if (a_attached || Walks(a_index))
+				Restructure(a_index, a_child, a_parent, a_attached);
+			else
+				CutStructures(a_index, a_child);
 			// A subtree entering the world: its records are seeded here, on the attaching thread, so a geometry's first sample reads no engine.
 			if (seeds && a_attached && a_inWorld)
 				SeedAttached(a_index, *a_child);
@@ -3014,9 +3043,10 @@ namespace DCLF::ScenePublish
 			load(g_stats.mainEntries), load(g_stats.mainTables), load(g_stats.mainChanged));
 		out += fmt::format(
 			"; events: {} scene updates, {} fade notes ({} off the main thread), {} bound publishes ({} bounds read), {} child edits ({} walks, {} "
-			"ordinal passes, {:.1f} us mean, {:.1f} us max), {} watched late; records: {} nodes, {} properties, {} alphas, {} geometries",
+			"ordinal passes, {:.1f} us mean, {:.1f} us max), {} detaches that cut {} chains ({:.1f} us mean, {:.1f} us max), {} watched late; records: {} nodes, {} properties, {} alphas, {} geometries",
 			load(g_stats.updates), load(g_stats.fadeNotes), load(g_stats.fadeNotesOff), load(g_stats.boundPublishes), load(g_stats.boundsRead), load(g_stats.edits),
 			load(g_stats.editWalks), load(g_stats.editOrdinals), mean(load(g_stats.editNs), load(g_stats.edits)), load(g_stats.editMaxNs) / 1000.0,
+			load(g_stats.cuts), load(g_stats.cutStructures), mean(load(g_stats.cutNs), load(g_stats.cuts)), load(g_stats.cutMaxNs) / 1000.0,
 			load(g_stats.watchedLate), g_index.nodes.Size(), g_index.properties.Size(), g_index.alphas.Size(), g_index.geometries.Size());
 		if (Simulation::Publication::Reads(Family::Scene))
 			out += fmt::format(", read {} other halves from records and {} live (no record: movers {}, written or settling {}, roots' dependents {}); lights: {} from records, {} the main thread's read live, {} with no record read live",

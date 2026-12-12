@@ -24,6 +24,7 @@ namespace DCLF::ScenePublish
 		};
 		std::vector<Kind> kinds;
 		std::uint64_t checked = 0;
+		std::uint64_t leftOwners = 0;  // structures out of the world whose references the engine cleared after they left (SceneIndex::Compare)
 
 		std::uint64_t Differences() const
 		{
@@ -60,14 +61,17 @@ namespace DCLF::ScenePublish
 					Add(a_kind + " only in the second", key);
 		}
 
-		/** @brief Two maps from a key to its members, in any order. A member listed twice differs. Lights (the low bit set) are left out. */
-		template <class Map>
-		void Members(const std::string& a_kind, const Map& a_a, const Map& a_b)
+		/**
+		* @brief Two maps from a key to its members, in any order. A member listed twice differs. Lights (the low bit set) and the members
+		* a_skip names are left out.
+		*/
+		template <class Map, class Skip>
+		void Members(const std::string& a_kind, const Map& a_a, const Map& a_b, Skip&& a_skip)
 		{
-			const auto members = [](const auto& a_members) {
+			const auto members = [&](const auto& a_members) {
 				std::vector<const void*> out;
 				for (const void* member : a_members)
-					if (!(reinterpret_cast<std::uintptr_t>(member) & 1))
+					if (!(reinterpret_cast<std::uintptr_t>(member) & 1) && !a_skip(member))
 						out.push_back(member);
 				std::ranges::sort(out);
 				return out;
@@ -82,6 +86,12 @@ namespace DCLF::ScenePublish
 			for (const auto& [key, value] : a_b)
 				if (!a_a.contains(key) && !members(value).empty())
 					Add(a_kind, key, "none against " + std::to_string(value.size()));
+		}
+
+		template <class Map>
+		void Members(const std::string& a_kind, const Map& a_a, const Map& a_b)
+		{
+			Members(a_kind, a_a, a_b, [](const void*) { return false; });
 		}
 
 		/** @brief Two copies of the records: their keys, world marks, user counts and kept versions. */

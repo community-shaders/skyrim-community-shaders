@@ -105,6 +105,7 @@ namespace
 	/** @brief The handlers of ScenePublish.cpp, over the test's objects. */
 	struct Handlers
 	{
+		bool walks = false;  // detaches walk the tree again (the check's handlers) instead of cutting the stored chains
 		std::atomic<std::uint64_t> order{ 0 };
 		Index index{ order, nullptr };
 		std::vector<Ref> released;
@@ -113,13 +114,15 @@ namespace
 		static Structure Walk(const Object& a_geometry, const Object* a_detaching)
 		{
 			Structure out;
-			if (&a_geometry == a_detaching)
-				return out;
 			const auto own = [&](const Object& a_object) {
-				if (a_object.owner)
-					out.owners.push_back(a_object.owner);
+				if (!a_object.owner)
+					return;
+				out.owners.push_back(a_object.owner);
+				out.ownersAt.push_back(static_cast<std::uint16_t>(out.chain.size()));
 			};
 			own(a_geometry);
+			if (&a_geometry == a_detaching)
+				return out;
 			for (const Object* node = a_geometry.parent; node; node = node == a_detaching ? nullptr : node->parent) {
 				out.chain.push_back(node);
 				if (node->gate != Gate::None)
@@ -161,14 +164,16 @@ namespace
 				a_out.insert(static_cast<const Object*>(node));
 		}
 
-		void WatchNode(Object& a_node)
+		void WatchNode(Object& a_node, bool a_world)
 		{
 			index.nodes.Watch(&a_node, 0);
-			index.nodes.SetWorld(&a_node, true);
-			index.NoteBack(&a_node);
+			if (a_world) {
+				index.nodes.SetWorld(&a_node, true);
+				index.NoteBack(&a_node);
+			}
 			const std::unique_lock lock(index.boundLock);
 			auto [it, fresh] = index.boundNodes.try_emplace(&a_node);
-			it->second.world = true;
+			it->second.world |= a_world;
 			if (!fresh)
 				return;
 			it->second.node = { a_node.shared_from_this() };
@@ -201,12 +206,14 @@ namespace
 					index.properties.AddUser(a_object.property);
 					index.alphas.AddUser(a_object.alpha);
 				}
-				WatchNode(*a_object.parent);
+				WatchNode(*a_object.parent, true);
 				auto& at = walked.emplace_back();
 				at.geometry = &a_object;
 				at.structure = Walk(a_object, nullptr);
 				at.structure.geometry = { a_object.shared_from_this() };
 				at.structure.world = true;
+				if (at.structure.ordered)
+					WatchNode(*const_cast<Object*>(static_cast<const Object*>(at.structure.ordered)), true);
 				SortNodes(at.structure, sortNodes);
 				auto& shard = index.PlacementShardOf(&a_object);
 				const std::scoped_lock lock(shard.lock);
@@ -218,6 +225,7 @@ namespace
 		void Leave(Object& a_root)
 		{
 			Index::Leaving leaving;
+			leaving.root = walks ? nullptr : &a_root;
 			ForEachUnder(a_root, [&](Object& a_object) {
 				(a_object.geometry ? leaving.geometries : leaving.nodes).push_back(&a_object);
 				const void* owner = nullptr;
@@ -231,6 +239,10 @@ namespace
 		/** @brief a_child attached under a_parent (a_detached false), or about to leave it. */
 		void Restructure(Object& a_child, Object* a_parent, bool a_attached)
 		{
+			if (!a_attached && !walks) {
+				index.Cut(&a_child);
+				return;
+			}
 			std::set<const Object*> sortNodes;
 			std::vector<Index::Walked> walked;
 			{
@@ -250,6 +262,9 @@ namespace
 					SortNodes(at.structure, sortNodes);
 				}
 			}
+			for (const auto& at : walked)
+				if (at.structure.ordered)
+					WatchNode(*const_cast<Object*>(static_cast<const Object*>(at.structure.ordered)), false);
 			index.LinkWalked(walked, OrdinalsOf(sortNodes, a_attached ? nullptr : &a_child));
 		}
 
@@ -346,13 +361,14 @@ namespace
 		{
 			root = std::make_shared<Object>();
 			root->fade = true;
+			walked.walks = true;
 		}
 
 		std::mt19937 random;
 		std::shared_ptr<Object> root;
 		std::vector<std::shared_ptr<Object>> loose;  // subtrees out of the world
 		std::array<int, 6> keys{};                   // owners' and shared properties' addresses
-		Handlers handlers;
+		Handlers handlers, walked;
 		Model model;
 		std::uint64_t version = 0;
 
@@ -372,10 +388,9 @@ namespace
 			object->ordered = Pick(6) == 0;
 			object->fade = Pick(4) == 0;
 			object->gate = static_cast<Gate>(Pick(8) < 6 ? 0 : 1 + Pick(2));
-			for (std::uint32_t i = 0, count = 1 + Pick(4); i < count; ++i) {
-				object->children.push_back(Make(a_depth - 1));
-				object->children.back()->parent = object.get();
-			}
+			// Each part's attach is an event, as a loader's are: what the index holds of an earlier object at its address is walked again.
+			for (std::uint32_t i = 0, count = 1 + Pick(4); i < count; ++i)
+				Attach(Make(a_depth - 1), *object, false);
 			return object;
 		}
 
@@ -393,11 +408,11 @@ namespace
 		{
 			a_child->parent = &a_parent;
 			a_parent.children.insert(a_parent.children.begin() + Pick(a_parent.children.size() + 1), a_child);
-			handlers.Restructure(*a_child, &a_parent, true);
+			Feed([&](Handlers& a_handlers) { a_handlers.Restructure(*a_child, &a_parent, true); });
 			model.Edit(*a_child, true);
 			if (!a_inWorld)
 				return;
-			handlers.Seed(*a_child);
+			Feed([&](Handlers& a_handlers) { a_handlers.Seed(*a_child); });
 			model.Seed(*a_child);
 			model.Walk(*a_child);
 		}
@@ -405,10 +420,10 @@ namespace
 		std::shared_ptr<Object> Detach(Object& a_child, bool a_inWorld)
 		{
 			if (a_inWorld) {
-				handlers.Leave(a_child);
+				Feed([&](Handlers& a_handlers) { a_handlers.Leave(a_child); });
 				model.Leave(a_child);
 			}
-			handlers.Restructure(a_child, a_child.parent, false);
+			Feed([&](Handlers& a_handlers) { a_handlers.Restructure(a_child, a_child.parent, false); });
 			model.Edit(a_child, false);
 			auto child = a_child.shared_from_this();
 			std::erase(a_child.parent->children, child);
@@ -422,19 +437,19 @@ namespace
 			KeySet live;
 			for (auto& [geometry, entry] : model.entries)
 				if (Pick(3) == 0) {
-					handlers.Keep(geometry, version);
+					Feed([&](Handlers& a_handlers) { a_handlers.Keep(geometry, version); });
 					entry.kept = version;
 				} else if (Pick(6) == 0)
 					live.insert(geometry);
 			if (Pick(3))
 				return;
-			handlers.Prune(version, live);
+			Feed([&](Handlers& a_handlers) { a_handlers.Prune(version, live); });
 			std::erase_if(model.entries, [&](const auto& a_at) { return !a_at.second.world && a_at.second.kept < version && !live.contains(a_at.first); });
 		}
 
 		void Step()
 		{
-			handlers.now += Index::kLeftKeptNs / 64;
+			Feed([](Handlers& a_handlers) { a_handlers.now += Index::kLeftKeptNs / 64; });
 			switch (Pick(8)) {
 			case 0:
 			case 1:
@@ -474,7 +489,14 @@ namespace
 				KeepAndPrune();
 				break;
 			}
-			handlers.released.clear();
+			Feed([](Handlers& a_handlers) { a_handlers.released.clear(); });
+		}
+
+		template <class Edit>
+		void Feed(Edit&& a_edit)
+		{
+			a_edit(handlers);
+			a_edit(walked);
 		}
 
 		void Check()
@@ -483,6 +505,9 @@ namespace
 			IndexReport report;
 			handlers.index.Check(report);
 			Require(report, "the index's maps differ from its structures'");
+			handlers.index.Compare(walked.index, report);
+			Require(report, "the index differs from the one whose detaches walk the tree");
+			Require(!report.leftOwners, "a left structure's references differ, and nothing clears one here");
 		}
 	};
 
@@ -498,6 +523,7 @@ namespace
 			while (!scene.root->children.empty())
 				scene.Detach(*scene.root->children.front(), true);
 			scene.handlers.Leave(*scene.root);
+			scene.walked.Leave(*scene.root);
 			scene.handlers.Prune(~std::uint64_t{ 0 }, {});
 			auto& index = scene.handlers.index;
 			Require(index.structures.empty() && index.under.empty() && index.sorted.empty() && index.placementKeys.empty() && index.boundNodes.empty() &&

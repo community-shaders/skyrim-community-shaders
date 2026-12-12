@@ -66,6 +66,7 @@ namespace DCLF::ScenePublish
 			std::vector<const void*> chain;   // its parents, nearest first
 			std::vector<GateAt> gates;        // the rooms, portal shared nodes and multibound nodes in chain, nearest first
 			std::vector<const void*> owners;  // the references on its chain, its own included, nearest first (keys)
+			std::vector<std::uint16_t> ownersAt;  // by owner: how many of the chain's nodes it takes to reach it (0: the geometry's own)
 			FormType ownerType{};             // the nearest reference's form type
 			FormID ownerID{};                 // and its form ID
 			bool mainOwned = false;           // its reference is the player or a projectile (written on the main thread)
@@ -109,6 +110,8 @@ namespace DCLF::ScenePublish
 		{
 			std::vector<const void*> geometries, nodes;
 			std::vector<std::pair<const void*, LeftObject>> left;  // both, with their owners
+			// The detached root: the structures that stay for a kept set end their chains at it. Null: the caller relinks them (LinkWalked).
+			const void* root = nullptr;
 		};
 
 		struct PlacementShard
@@ -361,18 +364,7 @@ namespace DCLF::ScenePublish
 				}
 			}
 			Released released;
-			{
-				const std::unique_lock lock(boundLock);
-				for (const void* node : a_leaving.nodes) {
-					nodes.SetWorld(node, false);
-					const auto it = boundNodes.find(node);
-					if (it == boundNodes.end())
-						continue;
-					it->second.world = false;
-					if (!it->second.kept && nodes.DropUnkept(node))
-						EraseBoundNode(it, released);
-				}
-			}
+			KeySet sorting;  // the sort nodes of the structures that stay, which stay with them
 			{
 				const std::unique_lock lock(structureLock);
 				for (const void* geometry : a_leaving.geometries) {
@@ -382,21 +374,63 @@ namespace DCLF::ScenePublish
 					it->second.world = false;
 					if (!it->second.kept)
 						EraseStructure(it, released);
+					else if (a_leaving.root)
+						CutStructure(geometry, it->second, a_leaving.root);
+				}
+				for (const void* node : a_leaving.nodes)
+					if (sorted.contains(node))
+						sorting.insert(node);
+			}
+			{
+				const std::unique_lock lock(boundLock);
+				for (const void* node : a_leaving.nodes) {
+					nodes.SetWorld(node, false);
+					const auto it = boundNodes.find(node);
+					if (it == boundNodes.end())
+						continue;
+					it->second.world = false;
+					if (!it->second.kept && !sorting.contains(node) && nodes.DropUnkept(node))
+						EraseBoundNode(it, released);
 				}
 			}
 			released.Give(a_release);
 		}
 
 		/**
+		* @brief a_root leaves its parent: the structures under it end their chains at it. Ordinals stay as they are, since only their order is
+		* read and taking geometries away keeps the order of the rest. Returns how many structures it changed.
+		*/
+		std::size_t Cut(const void* a_root)
+		{
+			const std::unique_lock lock(structureLock);
+			std::size_t cut = 0;
+			if (const auto it = structures.find(a_root); it != structures.end())
+				cut += CutStructure(a_root, it->second, a_root);
+			const auto it = under.find(a_root);
+			if (it == under.end())
+				return cut;
+			// Copied: an unlink can move the map's entries.
+			const std::vector<const void*> members(it->second.begin(), it->second.end());
+			for (const void* geometry : members)
+				cut += CutStructure(geometry, structures.find(geometry)->second, a_root);
+			return cut;
+		}
+
+		/**
 		* @brief The records, structures and bound nodes that are not the world's go, unless a_live names them or a kept set from
-		* a_version on watches them. a_release as Leave's. Returns how many went.
+		* a_version on watches them. A node also stays while a structure sorts under it. a_release as Leave's. Returns how many went.
 		*/
 		template <class Release>
 		std::size_t Prune(std::uint64_t a_version, const KeySet& a_live, Release&& a_release)
 		{
-			std::size_t dropped = nodes.Prune(a_version, a_live) + properties.Prune(a_version, a_live) + alphas.Prune(a_version, a_live) +
-			                      geometries.Prune(a_version, a_live);
+			std::size_t dropped = properties.Prune(a_version, a_live) + alphas.Prune(a_version, a_live) + geometries.Prune(a_version, a_live);
 			Released released;
+			struct Keep
+			{
+				const KeySet& live;
+				KeySet sorting;
+				bool contains(const void* a_node) const { return live.contains(a_node) || sorting.contains(a_node); }
+			} keep{ a_live };
 			{
 				const std::unique_lock lock(structureLock);
 				for (auto it = structures.begin(); it != structures.end();)
@@ -406,11 +440,14 @@ namespace DCLF::ScenePublish
 						++dropped;
 					} else
 						++it;
+				for (const auto& [node, members] : sorted)
+					keep.sorting.insert(node);
 			}
+			dropped += nodes.Prune(a_version, keep);
 			{
 				const std::unique_lock lock(boundLock);
 				for (auto it = boundNodes.begin(); it != boundNodes.end();)
-					if (it->second.kept < a_version && !it->second.world && !a_live.contains(it->first)) {
+					if (it->second.kept < a_version && !it->second.world && !keep.contains(it->first)) {
 						it = EraseBoundNode(it, released);
 						++dropped;
 					} else
@@ -467,11 +504,15 @@ namespace DCLF::ScenePublish
 		* @brief This index against a_other, which another handler fed with the same edits: the structures with their chains, the maps, the
 		* records' keys with their marks and user counts, the placements' and left objects' keys. Ordinals are compared by the order they
 		* give each sort node's geometries. No operation may run beside it on either.
+		* The engine can clear a node's reference after its subtree left the world. A handler that walks the live graph at a later detach
+		* outside it then loses the reference, where a cut keeps the one the geometry left with. So such a structure's references and
+		* placement keys are only counted (leftOwners): writers publish for the world's alone.
 		*/
 		void Compare(SceneIndex& a_other, IndexReport& a_report)
 		{
 			{
 				const std::shared_lock lock(structureLock), otherLock(a_other.structureLock);
+				KeySet leftOwners;
 				a_report.Both("structure", structures, a_other.structures, [&](const void* a_key, const Structure& a_a, const Structure& a_b) {
 					const auto differs = [&](const char* a_what, bool a_differs) {
 						if (a_differs)
@@ -482,12 +523,17 @@ namespace DCLF::ScenePublish
 					differs("gates", a_a.gates != a_b.gates);
 					differs("ordered node", a_a.ordered != a_b.ordered);
 					differs("fade nodes", !std::ranges::equal(a_a.fadeNodes, a_b.fadeNodes, {}, node, node));
-					differs("owners", a_a.owners != a_b.owners || a_a.ownerType != a_b.ownerType || a_a.ownerID != a_b.ownerID || a_a.mainOwned != a_b.mainOwned);
+					const bool owners = a_a.owners != a_b.owners || a_a.ownerType != a_b.ownerType || a_a.ownerID != a_b.ownerID || a_a.mainOwned != a_b.mainOwned;
+					if (owners && !a_a.world && !a_b.world)
+						leftOwners.insert(a_key);
+					else
+						differs("owners", owners);
 					differs("world", a_a.world != a_b.world);
 					differs("kept", a_a.kept != a_b.kept);
 				});
 				a_report.Members("under", under, a_other.under);
-				a_report.Members("placement keys", placementKeys, a_other.placementKeys);
+				a_report.Members("placement keys", placementKeys, a_other.placementKeys, [&](const void* a_geometry) { return leftOwners.contains(a_geometry); });
+				a_report.leftOwners += leftOwners.size();
 				a_report.Members("sorted", sorted, a_other.sorted);
 				CompareOrder(a_other, a_report);
 			}
@@ -528,6 +574,52 @@ namespace DCLF::ScenePublish
 					a_release(std::move(reference));
 			}
 		};
+
+		/**
+		* @brief a_structure's chain ends at a_root, a node on it or the geometry itself: the nodes, gates, sort nodes and references above go,
+		* with their links. structureLock held unique. False when nothing was above.
+		*/
+		bool CutStructure(const void* a_geometry, Structure& a_structure, const void* a_root)
+		{
+			auto& chain = a_structure.chain;
+			const std::size_t keep = a_geometry == a_root ? 0 : static_cast<std::size_t>(std::ranges::find(chain, a_root) - chain.begin()) + 1;
+			if (keep >= chain.size())
+				return false;
+			thread_local std::vector<const void*> t_old, t_new;
+			StructureKeys(a_geometry, a_structure, t_old);
+			const auto gone = [&](const void* a_node) { return std::find(chain.begin() + static_cast<std::ptrdiff_t>(keep), chain.end(), a_node) != chain.end(); };
+			if (a_structure.ordered && gone(a_structure.ordered)) {
+				Unlink(sorted, a_structure.ordered, a_geometry);
+				a_structure.ordered = nullptr;
+				a_structure.orderedIndex = kNotFound;
+			}
+			std::erase_if(a_structure.fadeNodes, [&](const auto& a_fade) {
+				if (!gone(a_fade.first))
+					return false;
+				Unlink(sorted, a_fade.first, a_geometry);
+				return true;
+			});
+			for (std::size_t i = keep; i < chain.size(); ++i)
+				Unlink(under, chain[i], a_geometry);
+			chain.resize(keep);
+			std::erase_if(a_structure.gates, [&](const GateAt& a_gate) { return a_gate.at >= keep; });
+			while (!a_structure.ownersAt.empty() && a_structure.ownersAt.back() > keep) {
+				a_structure.ownersAt.pop_back();
+				a_structure.owners.pop_back();
+			}
+			if (a_structure.owners.empty()) {
+				a_structure.ownerType = {};
+				a_structure.ownerID = {};
+				a_structure.mainOwned = false;
+			}
+			StructureKeys(a_geometry, a_structure, t_new);
+			ForDifference(
+				t_old, t_new, [&](const void* a_key) { Unlink(placementKeys, a_key, a_geometry); }, [&](const void* a_key) { placementKeys[a_key].insert(a_geometry); });
+			// An object out of the world keeps the row it left with.
+			if (a_structure.world)
+				MarkStructure(a_geometry);
+			return true;
+		}
 
 		/** @brief A structure and its links go. structureLock held unique. Returns the next one. */
 		auto EraseStructure(typename ankerl::unordered_dense::map<const void*, Structure>::iterator a_it, Released& a_released)
