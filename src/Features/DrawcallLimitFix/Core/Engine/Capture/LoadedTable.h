@@ -2,6 +2,7 @@
 
 // The references' 3D that loader threads built and the main thread has not attached yet. No engine types: the CPU tests compile it.
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -24,6 +25,9 @@ namespace DCLF
 	public:
 		using Owned = std::unique_ptr<Entry>;
 
+		/** @brief a_expected entries are held without the map growing, which would keep an attach waiting. */
+		explicit LoadedTable(std::size_t a_expected = 0) { entries.reserve(a_expected); }
+
 		/** @brief Any thread. A finished entry. Returns the one it replaces, for a root built again. */
 		[[nodiscard]] Owned Put(const void* a_root, Owned a_entry, std::uint64_t a_now, std::size_t a_bytes)
 		{
@@ -36,10 +40,16 @@ namespace DCLF
 			return old;
 		}
 
-		/** @brief Any thread. The root's entry, or null. */
-		[[nodiscard]] Owned Take(const void* a_root)
+		/** @brief Any thread. The root's entry, or null. a_waited takes the time spent on another thread's hold of the lock, 0 for none. */
+		[[nodiscard]] Owned Take(const void* a_root, std::uint64_t* a_waited = nullptr)
 		{
-			const std::scoped_lock guard(lock);
+			std::unique_lock guard(lock, std::try_to_lock);
+			if (!guard) {
+				const auto start = std::chrono::steady_clock::now();
+				guard.lock();
+				if (a_waited)
+					*a_waited = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+			}
 			return Remove(a_root);
 		}
 

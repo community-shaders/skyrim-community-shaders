@@ -30,6 +30,8 @@ struct DrawcallLimitFix : Feature
 	virtual void PostPostLoad() override;
 	/** @brief SKSE kDataLoaded. SceneWriterFramework's integrity check, once every plugin has installed its hooks. */
 	virtual void DataLoaded() override;
+	/** @brief A new game or a load begins: what was captured for the world before it goes. */
+	virtual void GameReset() override;
 
 	/** @brief The startup pipeline step's progress, for the startup gate and the overlay. */
 	struct PipelinePrecompileProgress

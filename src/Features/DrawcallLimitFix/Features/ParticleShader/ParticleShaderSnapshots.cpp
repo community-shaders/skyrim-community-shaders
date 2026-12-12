@@ -200,6 +200,7 @@ namespace DCLF::Features::ParticleShader
 		if (!changed)
 			return;
 		// Its port captures the property itself in place of a material.
+		LoadedCapture::NoteWrite(property);
 		if (LoadedCheck::On())
 			LoadedCheck::NoteMaterial(property);
 		Scene::PushPropertyUpdate(property, SceneCapture::PropertyRecord::kMaterialOther);

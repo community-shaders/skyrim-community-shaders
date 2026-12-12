@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
@@ -57,6 +58,9 @@ namespace DCLF::Scene
 	 */
 	inline void PushLeafUpdate(const RE::BSGeometry& a_geometry)
 	{
+		// In the world or not: a geometry that waits for its attach has a capture from its load.
+		LoadedCapture::NoteWrite(&a_geometry);
+		LoadedCapture::NoteWrite(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
 		if (LoadedCheck::On())
 			LoadedCheck::NoteLeaf(a_geometry);
 		if (!SceneCapture::InWorld(&a_geometry))

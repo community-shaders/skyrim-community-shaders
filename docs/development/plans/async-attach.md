@@ -60,52 +60,63 @@ not material bytes, bounds or shading inputs.
 
 ### 3.1 Taking it
 
-A new SceneWriterFramework event reports the subtree at the store after `Load3D` (AE id 13019 + 0xD5, SE id 12876 + 0xD1), on the
+SceneWriterFramework's 3D loaded event reports the subtree at the store after `Load3D` (AE id 13019 + 0xD5, SE id 12876 + 0xD1), on the
 loader thread, before the task holds it. DCLF then:
 
-1.  walks the subtree once for its keys, and registers the entry: the root, and the key of every node, geometry, property, alpha and
-    material in it;
-2.  takes the capture the attach hook takes today, with its pins and material references, and without ancestors;
-3.  marks the entry complete.
+1.  walks the subtree once for its keys, and copies each key's write counter (3.2): every node, geometry, skin, property and alpha below
+    the root, and each material when it is referenced;
+2.  reads the records the attach hook reads, with pins and material references, and without ancestors;
+3.  puts the entry in the table. So an entry is always complete.
 
-**Keys are registered before anything is read.** Copies of a model share properties and materials, so another thread may write one
-during the capture. The write then finds the key and marks the entry dirty.
+**Counters are copied before anything is read.** Copies of a model share properties and materials, so another thread may write one during
+the capture. That write moves a counter that was already copied.
+
+A subtree that is a single geometry isn't captured: the attach itself writes it. A texture that still has no view is watched, as it is at an
+attach.
 
 Other sources can use the same call later. Nothing in the table depends on where an entry came from.
 
-### 3.2 Marking it dirty
+### 3.2 Marking a write
 
-A write hook that names a registered key other than a root marks every entry that holds the key. One property can be in many entries. That
-includes property, alpha, node and leaf updates, material captures, and a child attached or detached below a root.
+A write hook adds one to a counter chosen by the address of the object it names: 2^20 counters, 4 MB. The hook takes no lock and looks nothing
+up, whether the table is full or empty. Registered keys, the alternative, need a locked look-up at every write: 13 to 43 ns against
+8 to 20.
 
--   The hook marks **before** it takes its sequence number.
--   A write to the root itself marks nothing. The attach reads the root again.
--   With no entries the test is one atomic read. It runs for every hooked write, some 800 000 in a minute of play and loading, so
-    its cost is measured and belongs to the result.
+-   The hook marks **after** the engine's store and **before** it takes its sequence number.
+-   Two objects can share a counter. That costs a capture, not a wrong one.
+-   A write to the root itself doesn't matter. The attach reads the root again.
+-   Marks are made with the switch off too, so it can be turned on at any time.
+-   A detach marks before the engine's store, since the framework has no event after it. That is enough: during the capture only the loader
+    reaches the subtree, and a later detach marks after the counters were copied.
 
 ### 3.3 Taking it over at the attach
 
 1.  Take the attach's number, as today.
-2.  Look the root up. The entry must be complete, clean, and for this root.
-3.  Read the root's own record again.
-4.  Give the records, the pins and the attach's number to the event. Push the material captures now, so that none is let go before the
-    event that names it.
-5.  Otherwise capture as today.
+2.  Take the root's entry from the table and compare its counters.
+3.  **A node, geometry or skin moved:** capture as today.
+4.  Read the root's own record again. If its list of children differs, capture as today.
+5.  **Only properties, alphas or materials moved:** read those records again, and use the rest. Other copies' loads rewrite shared properties and
+    materials, mostly with the bytes they had, so without this step some 30% of the captures would be lost.
+6.  Give the records, the pins and the attach's number to the event. Push the material captures now, numbered as the attach, so that none is
+    let go before the event that names it.
 
-**The order of number and test closes the race.** A write numbered below the attach marked the entry before the test. A write numbered above
-it is replayed over the capture by the mirror, as today.
+**When a property names another material than at the load**, the hook of that write marked the property. The attach reads the property again, takes
+a reference on the material it names now, and captures that one. The load's capture of the old material is pushed only if another property that
+didn't move still names it. A material that moved has all its properties read again, since their records copy some of its fields.
 
-Correctness never depends on the table: an entry that is missing, incomplete or dirty costs a capture and nothing else.
+**The order of number and test closes the race.** A write numbered below the attach moved its counter before the test. A write numbered above
+it is replayed over the capture by the mirror, as today. A record is read again only after the number is taken, so the same holds for it.
+
+Correctness never depends on the table: an entry that is missing or refused costs a capture and nothing else.
 
 ### 3.4 Letting it go
 
 -   The entry pins its root, so no address in it can be reused.
--   An entry that isn't attached is released after a fixed age, through the engine lane, where engine destructors already run. About one
-    loaded root in ten was still waiting when the run ended.
--   Holding a dropped 3D means its destructor runs later than the engine meant, also for its collision objects. Show that this is safe, or
-    release at the task's drop instead.
--   The table has a limit in entries and bytes. Over it, the oldest clean entries go first.
--   A world reset or a load of another save empties it.
+-   An entry that isn't attached is released after 30 s, through the engine lane, where engine destructors already run. There is no hook at the
+    task's drop.
+-   The table holds at most 12,000 entries and 96 MB. Over either, the oldest go first.
+-   Loading a save or starting a new game empties it.
+-   The table has a mutex that loaders and attaches take for one map operation. No write hook takes it, and releases happen outside it.
 
 ## 4. A cheaper capture
 
@@ -166,10 +177,15 @@ Each step lands alone, and can be compared with the one before it.
 |---|---|---:|---|
 | 1 | **Check mode.** The early capture is taken and compared with the attach's, field by field, and not used. With the event in SceneWriterFramework, material bytes, bounds and shading inputs, and figures by source and by update | 0 | Finds an edit made on purpose to every kind of record. No unnamed difference below a root over flight, loads, combat and equipment changes |
 | 2 | **Cheaper capture** (section 4) | 105 ms, plus duplicates | Mirror parity over loads and cell changes |
-| 3 | **Prepared capture** for loaded references (section 3) | 210 ms | Check mode clean in strict runs. The dirty test's cost is known and small. No growth of memory held after a tour |
+| 3 | **Prepared capture** for loaded references (section 3) | 210 ms; measured 50 to 70 ms after step 2 | Check mode clean in strict runs. The dirty test's cost is known and small. No growth of memory held after a tour |
 | 4 | **Seed from the capture** (section 5) | 80 ms | The check index agrees; CPU tests cover it |
 | 5 | **Chain once per root, and the prepared seed** (section 6): a design, reviewed, then the code | 200 ms | Set by the design |
 | 6 | **Measure.** Attach hooks and the write hooks of the world update that follows, in total and by update | | Decides section 8 |
+
+**Why step 3 gives less than estimated.** Step 2 had already brought the live capture of loaded references from some 300 ms to 180 ms. Of
+that, 113 ms are left: 82 ms for 19,000 captures that are used (4 to 6 us each, spread over the look-up, the counters, the root's record, the
+shared records read again and the event), and 31 ms for the 1.4% that are refused, mostly actors. The seed still reads the live subtree, so
+it now takes the cache misses that the capture used to take. Step 4 removes those reads.
 
 Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, and step 5 needs 3 and 4.
 
@@ -178,8 +194,8 @@ A switch turns the prepared capture off at run time. Entries in the table then g
 ### Checks
 
 -   **Check mode** compares at the attach, against a capture taken there. Fatal in strict runs for an unnamed difference below the root.
--   **Forced orders**, in unit tests: a write between registering and reading, between reading and completing, between the attach's number and
-    the test, and after the test; a property shared by several entries; an address reused after release; a root attached twice; a child
+-   **Forced orders**, in unit tests: every order of writes against copying the counters, reading, the attach's number and the test; a
+    property that names another material, with a write of either material; a property shared by several entries; an address reused after release; a root attached twice; a child
     attached below a waiting root; release by age against an attach at the same moment.
 -   **Runs:** the flight, the tour, combat and equipment, native D3D12, guest, the simulation lane in lockstep, and SE for the hook.
 -   **Timing:** pairs on one card, checks off. Main-thread time of the hook and of the write hooks, p50, p95, p99 and the worst update; loader
@@ -189,7 +205,7 @@ A switch turns the prepared capture off at run time. Entries in the table then g
 
 | Failure | Result |
 |---|---|
-| A hooked write before the attach | Dirty, captured as today. 4.6% of roots in the flight, 21% in the tour of loads |
+| A hooked write before the attach | Seen by its counter. Shared records are read again: 26% of the captures in the flight, 36% in the tour of loads. A node, geometry or skin: captured as today, 1.4% and 1% |
 | An engine write below the root that no hook sees | Drawn from a stale record. None found so far; the check mode looks for it. The same write after an attach is missed today too |
 | Another plugin writes directly in its object-loaded handler | The same. Accepted without a comparison at each attach, which would cost some 20 to 40 ms in the flight. Document it for plugin authors |
 | A plugin hooks `Load3D` | It runs before the capture, so it is covered |

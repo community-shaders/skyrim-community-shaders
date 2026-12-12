@@ -39,6 +39,7 @@ namespace DCLF::AttachTimes
 				return;
 			capturedAt = Now();
 			inWorld = a_records != nullptr;
+			used = a_records && a_records->loaded;
 			geometries = a_records ? static_cast<std::uint32_t>(a_records->geometries.size()) : 0u;
 		}
 
@@ -50,6 +51,6 @@ namespace DCLF::AttachTimes
 		const RE::NiAVObject* parent = nullptr;
 		std::uint64_t start = 0, capturedAt = 0;
 		std::uint32_t geometries = 0;
-		bool inWorld = false;
+		bool inWorld = false, used = false;
 	};
 }

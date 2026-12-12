@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AttachTimes.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
@@ -146,6 +147,7 @@ namespace DCLF
 		logger::info("[DCLF] Scene tracking subscribed to SceneWriterFramework's child edits");
 		// The parentless roots the portal graphs draw join and leave the world through their list, not a child edit.
 		AlwaysRender::Install();
+		LoadedCapture::Install();
 		LoadedCheck::Install();
 		AttachTimes::Install();
 	}
@@ -276,6 +278,8 @@ namespace DCLF
 		AttachTimes::Scope times(a_child, a_parent);
 		// Until the push: the capture names materials whose captures it pushes on their own queue.
 		const SceneCapture::SequenceHold hold;
+		// The parent's list alone: its child is either below the same waiting root or that root, which an attach reads again.
+		LoadedCapture::NoteWrite(a_parent ? a_parent : a_child->parent);  // lifetime-ok: in its hook
 		auto* event = new Event{};
 		event->type = EventType::Attached;
 		event->thread = static_cast<std::uint32_t>(::GetCurrentThreadId());
@@ -322,6 +326,9 @@ namespace DCLF
 	{
 		if (!a_child)
 			return;
+		// Before the engine's store, unlike every other write. Only a capture being taken now could miss it, and no other thread reaches
+		// a subtree that is still on its loader's.
+		LoadedCapture::NoteWrite(a_parent ? a_parent : a_child->parent);  // lifetime-ok: in its hook
 		if (LoadedCheck::On())
 			LoadedCheck::NoteChildEdit(a_child, a_parent);
 		// Before the engine's detach, so the child's parent is still the node it leaves.
@@ -392,6 +399,7 @@ namespace DCLF
 	{
 		if (!installed)
 			return;
+		LoadedCapture::NoteUpdate(a_update);
 		if (LoadedCheck::On())
 			LoadedCheck::NoteUpdate(a_update);
 		if (a_update.hiddenSite != ~0u)

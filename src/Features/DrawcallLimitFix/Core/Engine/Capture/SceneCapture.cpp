@@ -2,11 +2,12 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SkinPartitionWatch.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
@@ -882,7 +883,7 @@ namespace DCLF::SceneCapture
 		return roots && std::ranges::binary_search(*roots, static_cast<const void*>(top));
 	}
 
-	std::unique_ptr<Records> CaptureAttached(const RE::NiAVObject& a_root)
+	std::unique_ptr<Records> CaptureAttached(const RE::NiAVObject& a_root, bool a_loaded)
 	{
 		if (!InWorld(&a_root)) {
 			outOfWorld.fetch_add(1, std::memory_order_relaxed);
@@ -892,7 +893,8 @@ namespace DCLF::SceneCapture
 		auto out = std::make_unique<Records>();
 		out->sequence = NextSequence();
 		out->pinning = true;
-		Visit(a_root, *out);
+		if (!a_loaded || !LoadedCapture::TakeOver(a_root, *out))
+			Visit(a_root, *out);
 		// A geometry's owner and the fade node its property names can be above the root, and the scene work takes their references here.
 		for (const auto* ancestor = a_root.parent; ancestor; ancestor = ancestor->parent)
 			out->pins.emplace_back(const_cast<RE::NiNode*>(ancestor));

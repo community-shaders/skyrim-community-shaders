@@ -84,6 +84,7 @@
 #include "DrawcallLimitFix/Core/Engine/Capture/ConstantMirror.h"
 #include "DrawcallLimitFix/Diagnostics/Scene/CaptureParity.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 
 #include <ORGModuleServices/BackingPool.h>
@@ -110,6 +111,11 @@ void DrawcallLimitFix::DataLoaded()
 	// Patches another plugin rewrote after SWF's install, each logged with its module, kept for the menu.
 	DCLF::SceneWriter::CheckIntegrity();
 	DCLF::DeclaredTargets::InitShadows();
+}
+
+void DrawcallLimitFix::GameReset()
+{
+	DCLF::LoadedCapture::Clear();
 }
 
 void DrawcallLimitFix::StartPipelinePrecompile()

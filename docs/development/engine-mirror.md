@@ -57,19 +57,35 @@ Remaining sites, and why:
 
 ## Writes between a load and its attach
 
-A loader thread finishes a reference's 3D some time before the main thread attaches it. Engine writes in between reach the mirror
-through the attach's capture. `--set dclf.loaded_check=1` (`CS_DCLF_LOADED_CHECK`) checks that each of them also has a hook: it
-captures the subtree at the load (SWF's 3D loaded event), compares that with the attach's capture and with what the scene index
-reads beside it, and names the hook behind every difference (`Core/Engine/Capture/LoadedCheck.h`).
+A loader thread finishes a reference's 3D some time before the main thread attaches it. DCLF captures the subtree there, on SWF's 3D
+loaded event, and the attach uses that capture (`Core/Engine/Capture/LoadedCapture.h`). `dclf.loaded_capture=false`
+(`CS_DCLF_LOADED_CAPTURE=0`), or `dclf:loaded-capture=0` while the game runs, makes every attach capture its subtree itself.
+
+- **Every write hook marks the object it names** (`LoadedCapture::NoteWrite`) after the engine's store and before it takes its sequence
+  number. A mark adds one to a counter chosen by the address. Objects can share a counter, which only refuses a good capture.
+- The loader copies the counters of every object, then reads. The attach takes its number, then compares the counters. So a write is in the
+  capture, or it is seen as a mark, or it has a later number and the mirror replays it.
+- A marked node, geometry or skin refuses the capture, and the attach captures as it would without one. Marked properties, alphas and
+  materials are only read again: copies of one model share them, and another copy's load writes them.
+- The attach always reads the root again. A write to a root needs no mark.
+- **A new hook, or a new record that a capture fills, needs a mark too.** Without one an attach can draw from the state at the load.
+  Another plugin that writes below the root in its own object-loaded handler has the same effect, unless it calls a hooked function.
+- What isn't attached within 30 seconds is let go on the engine lane. So is everything when a save is loaded.
+
+`--set dclf.loaded_check=1` (`CS_DCLF_LOADED_CHECK`) checks that each write has a hook: it captures the subtree at
+the load, compares that with the attach's capture and with what the scene index reads beside it, and names the hook behind every
+difference (`Core/Engine/Capture/LoadedCheck.h`).
 
 - The exit report's `[DCLF] loaded check:` lines count each field by hook, below the root and at the root, and end in `<- OK` or
   `<- DIFFERS`. Differences of the root are only counted, since an attach reads its root again.
 - A difference below the root with no hook is logged as `<- UNNAMED`, and is fatal with `dclf.mirror_strict=true`.
+- It also compares each early capture that an attach used with the attach's own. An old value in it ends in `<- STALE`, and is fatal too.
 - `dclf.loaded_check=2` also edits one field of each kind with no hook told, checks that each edit is found, and puts the value back.
 
 `--set dclf.attach_times=true` writes what attaches cost: `attach-times.csv` (a row per attach in the world), `hook-times.csv`
-(every SWF handler) and `hook-steps.csv` (the main thread's by scene step) in the run folder. Don't combine it with the check,
-whose own work is in those times.
+(every SWF handler), `hook-steps.csv` (the main thread's by scene step) and `loaded-captures.csv` (what waits for an attach, each
+second) in the run folder. The exit report's `[DCLF] loaded capture:` lines have the loaders' time and the totals.
+Don't combine it with the check, whose own work is in those times.
 
 ## Observe mode
 

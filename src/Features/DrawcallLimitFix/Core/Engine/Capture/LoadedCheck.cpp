@@ -2,10 +2,10 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedTable.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/WriteNotes.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/WriteStamps.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
@@ -73,7 +73,7 @@ namespace DCLF::LoadedCheck
 		};
 
 		WriteNotes g_notes;
-		Stamps g_stamps;
+		auto& g_stamps = LoadedCapture::Detail::stamps;
 		LoadedTable<Loaded> g_table;
 		bool g_edits = false;
 		bool g_strict = false;
@@ -90,7 +90,7 @@ namespace DCLF::LoadedCheck
 		struct Totals
 		{
 			std::atomic<std::uint64_t> loads{ 0 }, loadNs{ 0 }, notParentless{ 0 }, attaches{ 0 }, compared{ 0 }, expired{ 0 }, changedWhileRead{ 0 };
-			std::atomic<std::uint64_t> clean{ 0 }, dirty{ 0 }, falseDirty{ 0 }, repairable{ 0 }, repairs{ 0 }, stampMissed{ 0 }, unnamed{ 0 }, late{ 0 };
+			std::atomic<std::uint64_t> clean{ 0 }, dirty{ 0 }, falseDirty{ 0 }, repairable{ 0 }, repairs{ 0 }, stampMissed{ 0 }, unnamed{ 0 }, used{ 0 }, usedWrong{ 0 }, late{ 0 };
 			std::atomic<std::uint64_t> objects{ 0 }, geometries{ 0 }, properties{ 0 }, materials{ 0 }, pins{ 0 }, bytes{ 0 }, maxBytes{ 0 };
 			std::atomic<std::uint64_t> maxEntries{ 0 }, maxHeld{ 0 };
 		} g_totals;
@@ -194,7 +194,8 @@ namespace DCLF::LoadedCheck
 					auto& data = geometry->GetGeometryRuntimeData();
 					add(properties, static_cast<RE::BSShaderProperty*>(data.shaderProperty.get()));
 					add(alphas, data.alphaProperty.get());
-					watch(data.skinInstance.get());
+					if (const void* skin = data.skinInstance.get())
+						key(skin);
 					if (geometry->GetType().get() == RE::BSGeometry::Type::kMultiIndexTriShape)
 						add(properties, static_cast<RE::BSShaderProperty*>(
 											static_cast<RE::BSMultiIndexTriShape*>(geometry)->GetMultiIndexTrishapeRuntimeData().additionalShaderProperty.get()));
@@ -272,6 +273,8 @@ namespace DCLF::LoadedCheck
 		{
 			std::unique_ptr<Loaded> loaded;
 			std::vector<Difference> differences;
+			std::vector<Difference> used;  // of the capture that the attach used
+			std::uint64_t usedSince = 0;   // WriteNotes' number before that attach
 			std::uint64_t until = 0;
 		};
 		struct Outcome
@@ -339,6 +342,17 @@ namespace DCLF::LoadedCheck
 				logger::error("[DCLF] {} <- UNNAMED", line);
 		}
 
+		/** @brief An attach used a value that a write before it had replaced: the write was not seen, or no hook has it. */
+		void CountUsedWrong(const Difference& a_difference)
+		{
+			const auto count = g_totals.usedWrong.fetch_add(1, std::memory_order_relaxed);
+			const auto line = fmt::format("loaded check: an attach used an old {}: {}", a_difference.field, a_difference.detail);
+			if (g_strict)
+				::RenderGraph::Fatal("scene mirror", line + " (CS_DCLF_MIRROR_STRICT=1)");
+			if (count < 64)
+				logger::error("[DCLF] {} <- STALE", line);
+		}
+
 		/** @brief Judges the differences whose wait is over, all of them with a_all. */
 		void Settle(std::uint64_t a_now, bool a_all)
 		{
@@ -355,6 +369,9 @@ namespace DCLF::LoadedCheck
 						g_totals.late.fetch_add(1, std::memory_order_relaxed);
 					else
 						CountUnnamed(difference);
+				for (const auto& difference : waiting.used)
+					if (NotesOn(difference, waiting.usedSince).empty())
+						CountUsedWrong(difference);
 				Release(std::move(waiting.loaded));
 			}
 		}
@@ -573,6 +590,45 @@ namespace DCLF::LoadedCheck
 							fmt::format("{}: feature {}, field +0x{:X}, {}", user(key), live->feature, live->textures[i].offset, before.textures[i].view ? "replaced" : "made"),
 							{ { live->key, NoteKind::Material, kAllFields }, { before.At<const void*>(before.textures[i].offset), NoteKind::Texture, kAllFields } } });
 			}
+			return out;
+		}
+
+		/**
+		 * @brief What a_used, the records that an attach took over from the load, holds differently from a_live, captured right after. A write
+		 * between the two is numbered above the attach and is replayed over it, so a difference with such a note is none.
+		 */
+		std::vector<Difference> CompareUsed(const Records& a_used, const Records& a_live)
+		{
+			std::vector<Difference> out;
+			const auto nodes = Index(a_live.nodes);
+			const auto geometries = Index(a_live.geometries);
+			const auto properties = Index(a_live.properties);
+			const auto alphas = Index(a_live.alphas);
+			CompareRecords(a_used.nodes, nodes, NoteKind::Node, "node", nullptr, out, [](const NodeRecord& a_held, const NodeRecord&, std::uint32_t, Difference& a_out) {
+				a_out.detail = Describe(a_held.key);
+			});
+			CompareRecords(a_used.geometries, geometries, NoteKind::Geometry, "geometry", nullptr, out,
+				[](const GeometryRecord& a_held, const GeometryRecord&, std::uint32_t a_bit, Difference& a_out) {
+					if (a_held.skin)
+						a_out.covers.push_back({ a_held.skin, NoteKind::Geometry, a_bit });
+					a_out.detail = Describe(a_held.key);
+				});
+			CompareRecords(a_used.properties, properties, NoteKind::Property, "property", nullptr, out,
+				[](const PropertyRecord& a_held, const PropertyRecord& a_now, std::uint32_t, Difference& a_out) {
+					for (const void* material : { a_held.material, a_now.material })
+						if (material)
+							a_out.covers.push_back({ material, NoteKind::Material, kAllFields });
+					a_out.detail = fmt::format("{} (material {}/{}, flags {:X}/{:X})", a_held.key, a_held.material, a_now.material, a_held.flags, a_now.flags);
+				});
+			CompareRecords(a_used.alphas, alphas, NoteKind::Alpha, "alpha", nullptr, out,
+				[](const AlphaRecord& a_held, const AlphaRecord& a_now, std::uint32_t, Difference& a_out) {
+					a_out.detail = fmt::format("{} (flags {:X}/{:X})", a_held.key, a_held.flags, a_now.flags);
+				});
+			// The same objects. Another list of children shows as a node's difference already.
+			if (out.empty() && (a_used.nodes.size() != nodes.size() || a_used.geometries.size() != geometries.size() || a_used.properties.size() != properties.size() ||
+								   a_used.alphas.size() != alphas.size()))
+				out.push_back({ "set of records", fmt::format("{} ({}/{} nodes, {}/{} geometries, {}/{} properties, {}/{} alphas)", Describe(a_used.nodes[0].key), a_used.nodes.size(),
+													  nodes.size(), a_used.geometries.size(), geometries.size(), a_used.properties.size(), properties.size(), a_used.alphas.size(), alphas.size()) });
 			return out;
 		}
 
@@ -808,7 +864,8 @@ namespace DCLF::LoadedCheck
 					logger::info("[DCLF] loaded check: edit of {}: {}", edit.field,
 						edit.shown.load() ? "named" : edit.tries.load() ? fmt::format("NOT NAMED in {} tries", edit.tries.load()) :
 																		  "no attach had the field");
-			const bool clean = !t.unnamed.load() && !t.stampMissed.load();
+			logger::info("[DCLF] loaded check: {} captures that an attach used compared, {} old values in them", t.used.load(), t.usedWrong.load());
+			const bool clean = !t.unnamed.load() && !t.stampMissed.load() && !t.usedWrong.load();
 			logger::info("[DCLF] loaded check: {} differences below a root with no hook, {} named late {}", t.unnamed.load(), t.late.load(), clean ? "<- OK" : "<- DIFFERS");
 		}
 
@@ -816,9 +873,6 @@ namespace DCLF::LoadedCheck
 		{
 			if (!a_key)
 				return;
-			// The bounds and shading inputs are not in the records that the stamps answer for.
-			if (a_kind != NoteKind::Bound && a_kind != NoteKind::Shading)
-				g_stamps.Mark(a_key);
 			g_notes.Add(a_key, a_kind, a_fields, [] {
 				NoteWriter writer{ SceneWriter::CurrentEvent() };
 				if (!writer.event) {
@@ -834,7 +888,9 @@ namespace DCLF::LoadedCheck
 		void CheckStamps(const Loaded& a_loaded, const Difference& a_difference, const std::vector<const void*>& a_moved, std::uint64_t a_noted)
 		{
 			for (const auto& cover : a_difference.covers) {
-				if (cover.kind == NoteKind::Bound || cover.kind == NoteKind::Shading || std::ranges::find(a_moved, cover.key) != a_moved.end() ||
+				// The old parent's key answers for a child that left it.
+				const bool parent = cover.kind == NoteKind::Node && cover.fields == NodeRecord::kParent;
+				if (parent || cover.kind == NoteKind::Bound || cover.kind == NoteKind::Shading || std::ranges::find(a_moved, cover.key) != a_moved.end() ||
 					std::ranges::find(a_loaded.stamps, cover.key, &std::pair<const void*, Stamps::Stamp>::first) == a_loaded.stamps.end())
 					continue;
 				std::vector<WriteNotes::Note> by;
@@ -874,23 +930,25 @@ namespace DCLF::LoadedCheck
 	std::unique_ptr<Records> CaptureAttached(const RE::NiAVObject& a_root, const RE::NiAVObject* a_parent)
 	{
 		if (!On())
-			return SceneCapture::CaptureAttached(a_root);
+			return SceneCapture::CaptureAttached(a_root, true);
 		NoteChildEdit(&a_root, a_parent);
 		Settle(NowNs(), false);
 		// Attached below a parent that waits itself: its own entry stays for the attach that brings it into the world.
 		auto loaded = SceneCapture::InWorld(&a_root) ? g_table.Take(&a_root) : nullptr;
 		auto [edit, undo] = loaded && g_edits ? ApplyEdit(*loaded, a_root) : std::pair<Edit*, Undo>{};
-		auto captured = SceneCapture::CaptureAttached(a_root);
+		const auto noted = g_notes.Now();
+		auto used = SceneCapture::CaptureAttached(a_root, true);
+		auto live = used && used->loaded ? SceneCapture::CaptureAttached(a_root) : nullptr;
+		auto& captured = live ? live : used;  // read at the attach
 		g_totals.attaches.fetch_add(captured ? 1 : 0, std::memory_order_relaxed);
 		if (!loaded || !captured) {
 			if (undo)
 				undo();
 			Release(std::move(loaded));
-			return captured;
+			return std::move(used);
 		}
 		g_totals.compared.fetch_add(1, std::memory_order_relaxed);
-		// The attach took its number before this, so the stamps know every write numbered below it.
-		const auto noted = g_notes.Now();
+		// A hook marks before it notes, so the stamps know every write noted before the attach.
 		std::vector<const void*> moved;
 		for (const auto& [key, stamp] : loaded->stamps)
 			if (key != &a_root && g_stamps.Moved(key, stamp))
@@ -905,9 +963,9 @@ namespace DCLF::LoadedCheck
 				logger::info("[DCLF] loaded check: deliberate edit named: {} of {}", found->field, found->detail);
 			}
 			// The mirror takes the subtree as the engine left it, and the edit's differences are not the engine's.
-			captured = SceneCapture::CaptureAttached(a_root);
+			auto after = SceneCapture::CaptureAttached(a_root);
 			Release(std::move(loaded));
-			return captured;
+			return after;
 		}
 		(moved.empty() ? g_totals.clean : g_totals.dirty).fetch_add(1, std::memory_order_relaxed);
 		if (!moved.empty()) {
@@ -939,13 +997,19 @@ namespace DCLF::LoadedCheck
 			if (!Name(difference, loaded->since))
 				waiting.push_back(std::move(difference));
 		}
-		if (waiting.empty()) {
+		std::vector<Difference> wrong;
+		if (live) {
+			g_totals.used.fetch_add(1, std::memory_order_relaxed);
+			wrong = CompareUsed(*used, *live);
+			std::erase_if(wrong, [&](const auto& a_difference) { return !NotesOn(a_difference, noted).empty(); });
+		}
+		if (waiting.empty() && wrong.empty()) {
 			Release(std::move(loaded));
-			return captured;
+			return std::move(used);
 		}
 		const std::scoped_lock lock(g_lock);
-		g_waiting.push_back({ std::move(loaded), std::move(waiting), NowNs() + kSettleNs });
-		return captured;
+		g_waiting.push_back({ std::move(loaded), std::move(waiting), std::move(wrong), noted, NowNs() + kSettleNs });
+		return std::move(used);
 	}
 
 	void NoteUpdate(const SceneCapture::Update& a_update)
