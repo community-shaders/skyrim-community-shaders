@@ -8,17 +8,32 @@
  *
  * Direction convention: Sky::windAngle is counter-clockwise from +X, and the engine moves rain and snow
  * along (cos a, sin a). Every wind consumer uses that same direction.
+ *
+ * In storms the service can shift the wind on top of the weather's: a constant wander (turbulence), bigger turns
+ * during some gusts, and brief lulls. The engine's own wind (Sky) is never changed; only readers of Wind::Get() follow.
+ * direction/angle/speed are the shifted wind smoothed for foliage; raw* are the unsmoothed shift for snow and rain;
+ * base* are the weather's wind,
+ * turned over a few seconds when the engine jumps it.
  */
 namespace Wind
 {
 	struct Ambient
 	{
-		float2 direction{ 1.0f, 0.0f };  // unit vector, (cos a, sin a)
-		float angle = 0.0f;              // radians, Sky::windAngle
-		float speed = 0.0f;              // 0-1, Sky::windSpeed
+		float2 direction{ 1.0f, 0.0f };  // unit vector, (cos a, sin a); shifted wind, smoothed
+		float angle = 0.0f;              // radians; shifted wind, smoothed
+		float speed = 0.0f;              // 0-1; shifted wind, smoothed
 		float storminess = 0.0f;         // 0 calm to 1 storm, blended across weather changes
 		float rain = 0.0f;               // 0-1: how rainy the weather is (a rainy weather counts 1), blended across weather changes
+		float snow = 0.0f;               // 0-1: how snowy the weather is, blended the same way
 		float gust = 0.0f;               // 0-1 slow gust envelope: rises over a second or two, holds, fades. Rarer and weaker in calm weather
+
+		float2 baseDirection{ 1.0f, 0.0f };  // the weather's wind (Sky::windAngle), unshifted
+		float baseAngle = 0.0f;
+		float baseSpeed = 0.0f;             // Sky::windSpeed, 0-1
+		float2 rawDirection{ 1.0f, 0.0f };  // shifted wind, unsmoothed (snaps), for snow and rain
+		float rawAngleOffset = 0.0f;        // radians from the base direction, unsmoothed
+		float rawSpeedScale = 1.0f;         // speed multiplier on the base speed, unsmoothed (can exceed 1/base)
+		float turn = 0.0f;                  // 0-1 envelope of the gust turn now (readout)
 	};
 
 	/** @brief How the weather maps to storminess. The defaults match Tree Wind's; Tree Wind passes its own settings for now. */
@@ -41,11 +56,34 @@ namespace Wind
 
 	void SetGustTuning(const GustTuning& a_tuning);
 
+	/**
+	 * @brief Storm wind shifts. Only rainy weather and windy snow shift; calm and cloudy weather never do.
+	 * Off by default; the Wind settings page turns it on.
+	 */
+	struct ShiftTuning
+	{
+		bool enabled = false;
+		float turbulence = 1.0f;  // constant wander of direction and speed, 0-2 (1 = about +/-20 degrees in a blizzard)
+		float turnChance = 1.0f;  // 0-2: scales the chance a gust turns the wind (1 = 25% of rain gusts, 50% of snowstorm gusts)
+		float maxAngle = 110.0f;  // degrees, the largest gust turn
+		float snapMix = 0.3f;     // 0-1: share of turn edges that snap (about 0.3-0.6 s) instead of ramping (about 1.5-4 s)
+		float lulls = 1.0f;       // 0-2: how often the wind briefly drops
+		float smoothing = 0.2f;   // seconds: how far grass and trees lag behind the shift
+	};
+
+	void SetShiftTuning(const ShiftTuning& a_tuning);
+
 	/** @brief The strongest a gust gets at this storminess, 0-1 (0.5 in calm weather, 1.0 in a full storm), before the per-gust random 0.7-1.0. */
 	[[nodiscard]] float GetGustPeak(float a_storminess);
 
 	/** @brief The gust value (0-1) at now + a_offsetSeconds, for the current storminess. Lets a consumer shift a gust in time, e.g. to sweep it across the land as a front. */
 	[[nodiscard]] float GetGustAtOffset(float a_offsetSeconds);
+
+	/** @brief The grass gust front reaches the camera this many seconds late; 0 (the default) with no front. */
+	void SetCameraGustDelay(float a_seconds);
+
+	/** @brief The gust (0-1) at the camera now, in step with the grass around it. */
+	[[nodiscard]] float GetCameraGust();
 
 	/** @brief Reads the sky and refreshes the state. Cheap; called by State::UpdateSharedData every frame and by any consumer that needs it first. */
 	void Update();

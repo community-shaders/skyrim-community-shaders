@@ -32,6 +32,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WindFlutterStrength,
 	WindFlutterSpeed,
 	WindStormRipple,
+	WindStormWaveSpeed,
+	WindStormWaveVariation,
 	WindGustFront,
 	WindFrontSpeed)
 
@@ -48,7 +50,7 @@ void GrassCollision::DrawWindSettings()
 	ImGui::TextDisabled("%s", T(TKEY("wind_requires_optimizations"), "Applies to grass drawn by Grass Optimizations."));
 	{
 		const auto& wind = Wind::Get();
-		const float gustNow = wind.gust * settings.WindGustStrength;
+		const float gustNow = Wind::GetCameraGust() * settings.WindGustStrength;
 		ImGui::Text("%s", std::vformat(T(TKEY("wind_gust_status"), "Gust now: {:.2f}"), std::make_format_args(gustNow)).c_str());
 		// Front nearby: 0 with no gust in range, rising as a gust front approaches, 1 when a full gust is at the player, falling as it moves away.
 		// Sampled with the same camera shift as the rendered table, so it matches the gusts reaching the player's grass.
@@ -88,6 +90,14 @@ void GrassCollision::DrawWindSettings()
 	ImGui::SliderFloat(T(TKEY("wind_storm_ripple"), "Storm Ripple"), &settings.WindStormRipple, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("wind_storm_ripple_tooltip"), "How much of the rolling ripple is left in a full storm. 1 = unchanged. Lower = storms are mostly gusts and flutter."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_storm_wave_speed"), "Storm Wave Speed"), &settings.WindStormWaveSpeed, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_storm_wave_speed_tooltip"), "How much faster the grass waves move in a full storm. 0 = vanilla speed."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_storm_wave_variation"), "Storm Wave Variation"), &settings.WindStormWaveVariation, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_storm_wave_variation_tooltip"), "How irregular storm waves are: random length and height instead of a steady wave. 0 = steady."));
 	}
 	ImGui::Checkbox(T(TKEY("wind_gust_front"), "Gust Front"), &settings.WindGustFront);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -129,10 +139,15 @@ void GrassCollision::UpdateWindConstants(const RE::NiPoint3& eyePosition)
 
 	params.rippleScale = std::lerp(1.0f, std::clamp(settings.WindStormRipple, 0.0f, 1.0f), storm);
 
+	// With both storm wave sliders at 0 the storm waves equal the normal ones, so the shader skips them.
+	params.stormWave = settings.WindStormWaveSpeed > 0.0f || settings.WindStormWaveVariation > 0.0f ? storm : 0.0f;
+	params.stormVariation = std::clamp(settings.WindStormWaveVariation, 0.0f, 1.0f);
+
 	// Gust front: the shader looks each instance's gust up in this table, shifted by how far downwind it is.
 	const bool front = settings.WindGustFront;
-	params.frontDir[0] = wind.direction.x;
-	params.frontDir[1] = wind.direction.y;
+	// The front sweeps along the weather's wind, not the storm shifts, so a turn does not re-time the whole field.
+	params.frontDir[0] = wind.baseDirection.x;
+	params.frontDir[1] = wind.baseDirection.y;
 	params.frontSecondsPerUnit = front ? 1.0f / std::max(settings.WindFrontSpeed, kMinFrontSpeed) : 0.0f;
 	// The shader measures distance from the camera, so shift the table by the camera's own travel along the wind. That keeps the
 	// front fixed to the land: a moving camera does not carry the front with it. The travel is added up step by step, so a wind
@@ -142,6 +157,7 @@ void GrassCollision::UpdateWindConstants(const RE::NiPoint3& eyePosition)
 	frontEyePosition = eyePosition;
 	const double cameraDelay = front ? frontTravelDelay : 0.0;
 	frontCameraDelay = static_cast<float>(cameraDelay);
+	Wind::SetCameraGustDelay(frontCameraDelay);
 	for (uint32_t i = 0; i < kGustTableSize; ++i) {
 		// Filled over time in both modes: with the front off the shader's spatial delay and cameraDelay are 0, so every blade reads
 		// the middle sample (now), and the previous-frame read still gets last frame's gust for the motion vectors.
@@ -174,6 +190,25 @@ void GrassCollision::BindWindConstants(ID3D11DeviceContext* context) const
 
 	ID3D11Buffer* buffer = windCB->CB();
 	context->CSSetConstantBuffers(2, 1, &buffer);
+}
+
+void GrassCollision::AdvanceStormTime(float a_step)
+{
+	// Storm waves run faster: extra wave time grows by the wave's own time step times speed gain times storminess.
+	// The cap only catches pauses and loads (a normal step is well under 1, even at low frame rates).
+	const double step = std::clamp(static_cast<double>(a_step), 0.0, 2.0);
+	stormTimeExtraPrev = stormTimeExtra;
+	stormTimeExtra += step * std::clamp(settings.WindStormWaveSpeed, 0.0f, 2.0f) * std::clamp(Wind::Get().storminess, 0.0f, 1.0f);
+	if (!std::isfinite(stormTimeExtra))
+		stormTimeExtra = stormTimeExtraPrev = 0.0;
+}
+
+float2 GrassCollision::GetStormTimers(float a_timeBase, float a_prevTimeBase, float a_wavePeriod) const
+{
+	const auto wrap = [&](float a_base, double a_extra) {
+		return static_cast<float>(std::fmod((static_cast<double>(a_base) + a_extra) * static_cast<double>(a_wavePeriod), kStormTimerWrap));
+	};
+	return { wrap(a_timeBase, stormTimeExtra), wrap(a_prevTimeBase, stormTimeExtraPrev) };
 }
 
 void GrassCollision::QueueCollisions()
@@ -400,6 +435,8 @@ void GrassCollision::LoadSettings(json& o_json)
 	settings.WindFlutterStrength = std::clamp(settings.WindFlutterStrength, 0.0f, 2.0f);
 	settings.WindFlutterSpeed = std::clamp(settings.WindFlutterSpeed, 2.0f, 15.0f);
 	settings.WindStormRipple = std::clamp(settings.WindStormRipple, 0.0f, 1.0f);
+	settings.WindStormWaveSpeed = std::clamp(settings.WindStormWaveSpeed, 0.0f, 2.0f);
+	settings.WindStormWaveVariation = std::clamp(settings.WindStormWaveVariation, 0.0f, 1.0f);
 	settings.WindFrontSpeed = std::clamp(settings.WindFrontSpeed, kMinFrontSpeed, 4000.0f);
 }
 
