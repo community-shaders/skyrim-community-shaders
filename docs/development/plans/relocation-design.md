@@ -228,6 +228,11 @@ expect, taken from the old backing's state-ledger entry before the copy: the rea
 access ledger: waits on readers and writers, and commits as a writer. The state stays `CopySource`. This is a few lines in
 the client's admission, in the same place transitioners are recorded as writers.
 
+**As implemented:** the batch goes through `ExternalClient::SubmitExclusive`. It reads the barriers and waits from the
+ledgers' cells of the batch's backings and commits them back, so nothing is compiled. Both backings of a pair are taken
+exclusively, enter in `CopySource` and `CopyDest`, and rest in `Common` after the batch's own closing barriers. There is no
+second submission (`window-relocation.md`, "Pickup cost at the frame boundary").
+
 **After the submission, in the same commit:**
 1. the worker's moves finish (`FinishMove(CopyRetain)`);
 2. the backings switch (`Adopt`): the descriptors rotate to the slots the worker already wrote, and the old slots are held
@@ -962,12 +967,40 @@ The third pass's serial-based adoption check is dropped. That makes it about 25 
      batches with no block fewer it rested, as designed.
    - The lock-out at work: `Uploading` left 8 moves of the stress candidate in the traversal run, 3 in D3D12 `quick`.
    - The fence's cost on async compute overlap is inside the p99 above; it is not measured on its own.
-5. **Re-version for written resources:**
+5. **Re-version for written resources** (not built: see the census below):
    - the slot relocation hook;
    - `GrowableBufferSet` re-version, removing `NoteBuffersMoved`;
    - history and persistent copies in the relocation submission;
    - engine targets in their own commits.
    - Measure: VUID 09592 gone, and stress on every class.
+
+   **Block census with window moves on** (the phase 4 diagnostic, not committed; RX 7800 XT;
+   `1211-182925-relocwritten-diag-native-vulkan-vram-defrag-d1`, `1211-183119-relocwritten-diag-native-d3d12-vram-defrag-d2`).
+   Blocks that could be emptied in each of the run's five samples, start to finish, with the packing estimate of phase 4.
+   Each row adds to the row above it:
+
+   | Movable | Vulkan | D3D12 |
+   |---|---|---|
+   | Device-local blocks in the sample | 37, 43, 42, 39, 44 | 29, 35, 42, 36, 37 |
+   | Today: `ReadOnly`, which is the streaming windows | 0, 1, 2, 2, 1 | 0, 1, 0, 6, 0 |
+   | + written graph textures (history, persistent) | 0, 2, 2, 2, 1 | 0, 2, 0, 6, 0 |
+   | + written buffers (DCLF, graph): `GrowableBufferSet` | 2, 3, 2, 3, 3 | 1, 2, 0, 6, 1 |
+   | + engine textures ORG makes | 2, 4, 2, 3, 4 | 0, 2, 0, 6, 2 |
+   | + engine render targets | 2, 4, 2, 3, 4 | 0, 2, 0, 6, 2 |
+   | + engine geometry (pinned: DCLF device addresses) | 1, 4, 2, 6, 3 | 0, 4, 1, 9, 2 |
+
+   The estimate packs whole blocks, so a row can be one block lower than the row above it.
+
+   - Written graph textures free at most 1 block (about 60 MB) over today.
+   - Written buffers free up to 2 more (about 125 MB). They need the ticket pins, the `GrowableBufferSet` re-version and
+     buffer moves, whose device addresses DCLF puts into its data.
+   - Engine textures ORG makes free up to 1 more.
+   - Engine render targets free none. They are also the riskiest class: their kept recordings expect their layout.
+   - Engine geometry is the only class that frees more at a door load (3 blocks), and phase 5 does not cover it.
+
+   **Conclusion:** the windows were nearly all of the slack, and they move. Phase 5 would free 0-3 blocks (at most about
+   190 MB) of 1.5-2.4 GB, for a new rule on every writer of every queue. It is not worth its risk as a memory feature.
+   Steps 3-5 of section 14.5 stay a design until something else needs written resources to move.
 6. **Guest:**
    - EngineBuffers off for static geometry, with the 8.2 mitigations and the A/B;
    - DxvkSource notifies;
@@ -1077,6 +1110,8 @@ Each step lands alone and keeps the build and the lab green.
 - Publications pin the version (`ResourceBindingSnapshot::backingVersion`), which also owns the allocation lease.
   `PersistentRecordingBackingsCurrent` reads each pinned version's flag; `Service::MovedFrom` and its 16-generation
   history are removed, so a recording older than 16 moves is no longer taken as current.
+- Steps 3-5 are not built. The census in section 12, item 5 shows what they would free.
+- The relocation batch holds the versions of both backings until the GPU is done with it (`SubmitExclusive`).
 - Not yet: `GetAPIResource` and the binding paths still take the backing lock (the lock-free load of 14.3).
 
 **Recommendation:** adopt the steer in this form. Every backed resource holds an immutable backing version, pinned by its
@@ -1095,5 +1130,7 @@ phase 5's written moves are built on them. `ContentLifetime` (phase 2) does not 
   `1211-110636-bufmove-reloc-sync-p4d-sync`, `1211-110636-bufmove-native-vulkan-quick-p4d-nvk`,
   `1211-110749-bufmove-native-d3d12-quick-p4d-nd3d12`, `1211-110749-bufmove-guest-quick-p4d-guest`, and the failure
   `1211-051111-bufmove-native-vulkan-vram-defrag-p4-trav-move`.
+- Phase 5's census: `1211-182925-relocwritten-diag-native-vulkan-vram-defrag-d1` and
+  `1211-183119-relocwritten-diag-native-d3d12-vram-defrag-d2`, on the RX 7800 XT. The runs above are from the RTX 5080.
 - Copy cost: `C:\Users\matth\source\repos\SARP\external_refs\org-port-worktrees\_notes\relocation-copybench.cpp`, run
   2026-12-11 on the RTX 5080.

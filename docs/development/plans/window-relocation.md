@@ -193,33 +193,74 @@ copies, `ORG.Relocation.SubmitCopies` 0.9-7.3 ms, mean 4.0 ms. Per commit, on th
   batch, each building its own publication: `BuildExternalPublication` 0.55 ms, `CaptureBindings` 0.25 ms (about 100
   binding snapshots), `Retire` 0.3 ms, admission (`Prepare`, `Readmit`, `Commit`) 0.4 ms.
 
-**Cut: one submission per batch.** Each backing is declared in `Common` (the old one exclusive), so the client's entry
-barriers bring it there from its last state and the ledger records it resting in `Common`. Inside the batch, barriers of the
-batch's own take each pair to CopySource and CopyDest and back. This also makes the copies visible to later readers that do
-not declare the resource. The second, barrier-only submission is gone. Native Vulkan, 64 moves a batch: "batch submission"
-fell from 3.9-5.7 ms to 2.4-3.2 ms on average.
+**Cut 1: one submission per batch.** The batch's own barriers after the copies take each pair to `Common`, with a full
+memory barrier behind them. They also make the copies visible to later readers that do not declare the resource. Native
+Vulkan on the RTX 5080, 64 moves a batch: "batch submission" fell from 3.9-5.7 ms to 2.4-3.2 ms on average.
 
-**What is left and the broader redesign (not done).** About 2.5-3 ms per 64-move commit stays on the render thread, roughly
-40 us per move through the generic publication compiler. Two routes, both larger than this task:
-1. **Submit on the submission thread.** Record on the owner thread (`ExternalClient::Record`, which captures the backings
-   before adoption), and queue `SubmitRecorded`, the queue fence, the fence-after waits and the relocating-set update behind
-   the frame's tickets (`EnqueueOnSubmitThread`), with an assignment scope open until it runs. That removes the drain and
-   about half the cost. The blocker is the uploader lock-out:
-   - The lock-out has to last until the batch is submitted.
-   - `WaitWhileRelocating` spins, and a submission-thread caller of `QueueTextureZeroFill` or `QueueTextureUpload` on a
-     locked resource would deadlock against the queued batch.
-   - Waiting on a pending entry in `MoveInFlight` instead can deadlock through a ticket that waits for an upload in the
-     same uploader batch.
-   - It needs the batch's signal value reserved before submission: client timeline values reserved at `Record`, which
-     breaks if other submissions use the client in between, and poison fills do.
-2. **A relocation fast path in the ledger.** Barriers computed straight from the state ledger's cells for the batch's
-   resources, and a commit of their exit states, without building a publication. Cost would be per resource, not per
-   graph compile.
+**Cut 2: the batch is taken straight from the ledgers** (`ExternalClient::SubmitExclusive`). The publication compiler still
+cost about 40 us per move on the render thread. The relocation batch does not need it: it takes every resource whole and
+exclusively, and its resources are new ones every time, so nothing it builds is ever used again. The fast path:
+- holds each resource and its current backing version until the GPU is done with the batch;
+- records the copies before it takes the sequencer;
+- under the sequencer, reads each backing's state cells for the entry barriers
+  (`BackingStateAdmissionLedger::AppendWholeHandoff`) and its access cells for the waits (`CollectAccesses`). Every earlier
+  reader and writer is waited for;
+- submits the entry barriers and the copies in one submission, with a full barrier first in guest;
+- records each backing as resting in `Common` (`CommitWhole`) and written by this submission (`CommitWholeWrite`), so every
+  later access on any queue waits for it.
+- It refuses aliased, externally immutable, dynamic and multi-device resources, with nothing recorded.
 
-Window moves come in bursts after a load or a warp (10-20 commits in 10 s). None came in the 60 s flight segments. The
-cost is therefore at loads, not in steady play.
+What does not change: the queue fences, the adoption after them, and the retirement ("The invariant" below). The overlap
+check reads the fast path's waits as it read the compiled ones.
 
-## Measurements (1080p)
+`CommitWholeWrite` adds a writer to the cells and removes nothing. A recording stream that is still open has its
+producers in those cells and relies on finding them there.
+
+The fast path also enters a buffer from its recorded state. The compiled path entered it from `Common`, which Vulkan lowers
+to no source access, so the buffer's earlier writes were not made available to the copy. No buffer moves today
+(`moveBuffers` off), so nothing showed it.
+
+The commit now retires the client before it starts a batch. Before, the last batch held its old backings until the next
+move.
+
+**The other route was not taken:** record on the owner thread and submit on the submission thread. The uploader lock-out
+would have to last until the batch is submitted, and `WaitWhileRelocating` spins: a submission-thread upload to a locked
+resource would wait for a batch queued behind it. It also needs the batch's signal value reserved before the submission.
+It would remove the drain (0.3-0.4 ms) and move the rest to another thread. The fast path removes the work.
+
+Measured on the RX 7800 XT, `vram-defrag` at 1080p, three pairs a mode, commits with moves over the whole run. "Compiled" is
+9e08f9f62f; "ledger" has the fast path, and p3 also the barrier range fix (`1211-18*` and `1211-19*-relocwritten*-vram-defrag-p1-*`,
+`-p2-*`, `-p3-*`). Other leads' builds and games shared the machine:
+
+| Mode | Pair | Moves a commit | Pickup avg (max), compiled | Pickup avg (max), ledger | Batch submission per move |
+| --- | --- | --- | --- | --- | --- |
+| Vulkan | p1 | 54, 46 | 3.36 ms (6.35) | 1.79 ms (3.13) | 51 -> 27 us |
+| Vulkan | p2 | 41, 48 | 3.52 ms (7.02) | 1.96 ms (3.56) | 70 -> 28 us |
+| Vulkan | p3 | 55, 53 | 4.51 ms (8.94) | 2.13 ms (9.55) | 68 -> 28 us |
+| D3D12 | p1 | 41, 44 | 4.59 ms (15.47) | 1.58 ms (5.07) | 83 -> 25 us |
+| D3D12 | p2 | 43, 57 | 3.61 ms (5.43) | 2.35 ms (4.37) | 68 -> 27 us |
+| D3D12 | p3 | 35, 45 | 3.23 ms (7.04) | 2.05 ms (6.14) | 74 -> 31 us |
+| Guest | p1 | 43, 47 | 3.42 ms (9.29) | 1.40 ms (5.04) | 66 -> 23 us |
+| Guest | p2 | 51, 50 | 3.25 ms (5.62) | 1.34 ms (4.34) | 58 -> 21 us |
+| Guest | p3 | 41, 48 | 3.52 ms (9.04) | 1.59 ms (5.45) | 74 -> 25 us |
+
+The guest runs used the DXVK DLLs of Dec 9, not the pinned 37696e69.
+
+What a 64-move batch costs now (a timer build, `1211-182925-relocwritten-diag-native-vulkan-vram-defrag-d1`), about 1.0-1.3 ms:
+- recording the copies and the closing barriers: 0.4-0.6 ms;
+- committing the ledgers: 0.2-0.4 ms;
+- capturing the backings: 0.1 ms;
+- reading the ledgers: 0.05-0.15 ms; the entry barriers: 0.05 ms; the queue submission: 0.03 ms.
+
+About one batch in six costs 1.5-2 ms more. The extra time is in the parts that take and record a command list. The cause
+was not found. Driver command memory is a guess, not measured. The batch's body no longer depends on the ledgers, so the
+mover could record it on its own thread if the rest matters.
+
+Window moves come in bursts after a load or a warp (10-20 commits in 10 s). None came in the 60 s flight segments
+on the RTX 5080. On the RX 7800 XT they also come in flight: 1-5 batches in 10 s in guest
+(`1211-200224-relocwritten-guest-cellfly-f2-gs-fix`). So the cost is mostly at loads, not only there.
+
+## Measurements (1080p, RTX 5080)
 
 Spill pool, draining blocks freed by the mover. Decision 534 figures are the streamer's rebuilds (`stream-compact.md`).
 
@@ -255,6 +296,16 @@ side; p99 mean over the 5 s pacing samples 6-36 of the flight, while both games 
   `1211-153555-winreloc-guest-cellfly-fly-538-gs`.
 - The fence-after and the full barrier in every mode cost nothing measurable.
 
+Flights for the ledger fast path (RX 7800 XT, cellfly segment 1, base 9e08f9f62f against the fix). The GPU was shared with
+other leads' games for part of each run, and the present interval doubles then. So the 5 s samples are split by it, and each
+figure is the median present interval and the median p99, in ms. No measurable change:
+
+| Pair | Alone, base | Alone, fix | Shared, base | Shared, fix |
+| --- | --- | --- | --- | --- |
+| Vulkan (`-cellfly-f2-vk-*`) | 8.8, 10.5 | 8.7, 10.3 | 17.8, 26.2 | 19.2, 27.8 |
+| D3D12 (`-cellfly-f2-d12-*`) | 10.8, 12.7 | 10.6, 13.8 | 21.9, 31.3 | 20.4, 28.9 |
+| Guest (`-cellfly-f3-gs-*`) | 9.8, 15.0 | 10.0, 11.8 | 19.7, 28.6 | 19.9, 29.9 |
+
 Verification:
 - `reloc-sync` with window moves (`1211-140134-winreloc-reloc-sync-wm1-sync`): stress 4, overlap check, poison, sync
   validation.
@@ -267,6 +318,20 @@ Verification:
   - D3D12 (`1211-151458-winmoves-reloc-sync-native-d3d12-wm-d12`): 0 overlap misses, 0 unfilled, no D3D12 errors.
   - Guest (`1211-152715-winmoves-reloc-sync-wm-gs3`, `1211-152817-winmoves-reloc-sync-wm-gs4`): 0 overlap misses, 0
     unfilled; each parked the old relocation timeline's semaphore once or twice at a graph rebuild.
+- The ledger fast path (RX 7800 XT; stress 4, overlap check, poison): 0 overlap misses and 0 unfilled poison in every mode.
+  - Vulkan, sync validation (`1211-192333-relocwritten-reloc-sync-sync2-vk`, base `1211-183447-relocwritten-base-reloc-sync-sync-vk-base`):
+    no hazard on a moved resource. Both cards' runs can report a write race on `BasicRHI::CrashMarkers`: command lists share
+    its slots round-robin. It is a diagnostics buffer.
+  - D3D12 (`1211-192448-relocwritten-reloc-sync-native-d3d12-sync2-d12`): the debug layer's errors are the base run's, on the
+    crash markers and described buffers.
+  - Guest (`1211-192655-relocwritten-reloc-sync-sync2-gs`, DXVK of Dec 9).
+- **Layouts need core validation during moves.** The batch's barriers named no range until then, so they took the default, the
+  first mip of the first slice, and the other mips were copied in the layout they rested in. The earlier
+  `reloc-sync` runs did log a few of these errors, but the runs were compared by message id, and
+  `Engine::Cubemap::kREFLECTIONS` has errors with the same id. Compare by resource name. `reloc-sync` now asks for the core
+  checks and allows 400 messages an id, not 10.
+  - Base: 776 layout errors on windows (`1211-192133-relocwritten-base-reloc-sync-core-core-base`).
+  - Fixed, about as many moves: none (`1211-192234-relocwritten-reloc-sync-core-core-fix`).
 - Guest crash at a graph rebuild, fixed in BasicRHI (`d97ef67`): the old graph's relocation client timeline
   (`ORG.Relocation.Slot0`) was destroyed while the new graph's first relocation batch, which waits on it through the
   ledger, still sat in DXVK's stream; the driver read a destroyed semaphore (nvoglv64). Two of two guest runs crashed
