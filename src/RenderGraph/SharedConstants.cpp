@@ -8,9 +8,10 @@
 
 #include "Globals.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/Frame/RecipeTable.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "Utils/Switches.h"
 #include "State.h"
+#include "Utils/Switches.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
@@ -42,9 +43,12 @@ namespace SharedConstants
 
 		constexpr std::uint32_t Align256(std::uint32_t a_bytes) { return (a_bytes + 255u) & ~255u; }
 
+		using PointBuffers = std::array<std::shared_ptr<org::Buffer>, kBlocks>;
+
 		struct Buffers
 		{
-			std::array<std::shared_ptr<org::Buffer>, kBlocks> buffers;
+			// Per segment, one set per step.
+			std::array<std::vector<PointBuffers>, RenderGraph::Frame::kSegments> points;
 			std::array<std::uint32_t, kBlocks> bytes{};
 			std::array<std::uint32_t, kBlocks> offsets{};  // offset in a latch region
 			// One latch block per upload point. A run's region is allocated only on request, so unused points cost nothing.
@@ -109,50 +113,57 @@ namespace SharedConstants
 
 		struct UploadBindings
 		{
-			std::array<org::ResourceBindingToken, kBlocks> targets;
+			std::vector<std::pair<std::uint32_t, std::array<org::ResourceBindingToken, kBlocks>>> targets;  // by upload point
 		};
 
 		struct UploadFrame
 		{
 			std::shared_ptr<const Buffers> buffers;
-			std::uint32_t point = 0;
 		};
 
 		class UploadPass final : public org::TypedRenderGraphPass<UploadPass, UploadFrame, UploadBindings>
 		{
 		public:
-			UploadPass(std::shared_ptr<const Buffers> a_buffers, std::uint32_t a_point) :
-				buffers(std::move(a_buffers)), point(a_point) {}
+			UploadPass(std::shared_ptr<const Buffers> a_buffers, std::uint32_t a_segment, std::uint32_t a_points) :
+				buffers(std::move(a_buffers)), segment(a_segment), points(a_points) {}
 
 			UploadBindings Declare(org::PassBuilder& a_builder)
 			{
 				a_builder.PreferQueue(org::QueueKind::Graphics);
 				UploadBindings bindings{};
-				for (std::uint32_t i = 0; i < kBlocks; ++i)
-					bindings.targets[i] = a_builder.CopyDestination(buffers->buffers[i]);
+				for (std::uint32_t point = 0; point < kUploadPoints; ++point) {
+					if (!(points >> point & 1u))
+						continue;
+					auto& targets = bindings.targets.emplace_back(point, std::array<org::ResourceBindingToken, kBlocks>{}).second;
+					for (std::uint32_t i = 0; i < kBlocks; ++i)
+						targets[i] = a_builder.CopyDestination(buffers->points[segment].at(point)[i]);
+				}
 				return bindings;
 			}
 
 			void Revision(std::vector<std::uint64_t>& a_out) const
 			{
 				a_out.push_back(reinterpret_cast<std::uintptr_t>(buffers.get()));
-				a_out.push_back(point);
+				a_out.push_back(points);
 			}
 
-			UploadFrame Prepare(const UploadBindings&, const org::PassPrepareContext&) const { return { buffers, point }; }
+			UploadFrame Prepare(const UploadBindings&, const org::PassPrepareContext&) const { return { buffers }; }
 
 			static void Record(const UploadBindings& a_bindings, const UploadFrame& a_frame, org::PassRecordContext& a_recording)
 			{
-				const auto region = a_frame.buffers->latches[a_frame.point]->At(a_recording.Run());
-				const auto source = region.buffer->GetAPIResource().GetHandle();
-				for (std::uint32_t i = 0; i < kBlocks; ++i)
-					a_recording.Commands().CopyBufferRegion(a_recording.Resolve(a_bindings.targets[i]).GetHandle(), 0, source,
-						region.offset + a_frame.buffers->offsets[i], a_frame.buffers->bytes[i]);
+				for (const auto& [point, targets] : a_bindings.targets) {
+					const auto region = a_frame.buffers->latches[point]->At(a_recording.Run());
+					const auto source = region.buffer->GetAPIResource().GetHandle();
+					for (std::uint32_t i = 0; i < kBlocks; ++i)
+						a_recording.Commands().CopyBufferRegion(a_recording.Resolve(targets[i]).GetHandle(), 0, source,
+							region.offset + a_frame.buffers->offsets[i], a_frame.buffers->bytes[i]);
+				}
 			}
 
 		private:
 			std::shared_ptr<const Buffers> buffers;
-			std::uint32_t point = 0;
+			std::uint32_t segment = 0;
+			std::uint32_t points = 0;
 		};
 
 		/** @brief A staging copy of a D3D11 buffer's contents now, which stalls. Empty on failure. */
@@ -185,12 +196,16 @@ namespace SharedConstants
 
 	Bindings Declare(org::PassBuilder& a_builder)
 	{
-		const auto& buffers = *Shared().buffers;
+		// 0 is no tag: the pass is not one of a stage's step.
+		const auto tag = a_builder.HostTag();
+		if (!tag)
+			throw std::logic_error("shared constants declared by a pass outside a stage's steps");
+		const auto& buffers = Shared().buffers->points.at((tag - 1) / kUploadPoints).at((tag - 1) % kUploadPoints);
 		return {
-			a_builder.ConstantBuffer(buffers.buffers[kFrameBuffer]).View(),
-			a_builder.ConstantBuffer(buffers.buffers[kSharedData]).View(),
-			a_builder.ConstantBuffer(buffers.buffers[kFeatureData]).View(),
-			a_builder.ConstantBuffer(buffers.buffers[kPermutation]).View(),
+			a_builder.ConstantBuffer(buffers[kFrameBuffer]).View(),
+			a_builder.ConstantBuffer(buffers[kSharedData]).View(),
+			a_builder.ConstantBuffer(buffers[kFeatureData]).View(),
+			a_builder.ConstantBuffer(buffers[kPermutation]).View(),
 		};
 	}
 
@@ -219,17 +234,23 @@ namespace SharedConstants
 			for (std::uint32_t i = 0; i < kBlocks; ++i) {
 				buffers->offsets[i] = regionBytes;
 				regionBytes += Align256(buffers->bytes[i]);
-				// A CBV's range is whole 256-byte rows on D3D12. The shader reads only the block.
-				const std::uint32_t size = Align256(buffers->bytes[i]);
-				auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Transient, rhi::HeapType::DeviceLocal, size);
-				org::BufferBase::DescriptorRequirements views{};
-				views.createCBV = true;
-				views.cbvDesc = { 0, size };
-				buffer->SetDescriptorRequirements(views);
-				buffer->SetName(kNames[i]);
-				buffer->Materialize();
-				buffers->buffers[i] = std::move(buffer);
 			}
+			for (std::uint32_t segment = 0; segment < buffers->points.size(); ++segment)
+				for (std::uint32_t point = 0; point < RenderGraph::Frame::Recipes::Table::StepCount(RenderGraph::Frame::Recipes::Table::CsStage(segment)); ++point) {
+					auto& set = buffers->points[segment].emplace_back();
+					for (std::uint32_t i = 0; i < kBlocks; ++i) {
+						// A CBV's range is whole 256-byte rows on D3D12. The shader reads only the block.
+						const std::uint32_t size = Align256(buffers->bytes[i]);
+						auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Transient, rhi::HeapType::DeviceLocal, size);
+						org::BufferBase::DescriptorRequirements views{};
+						views.createCBV = true;
+						views.cbvDesc = { 0, size };
+						buffer->SetDescriptorRequirements(views);
+						buffer->SetName(fmt::format("{}.{}.{}", kNames[i], segment, point));
+						buffer->Materialize();
+						set[i] = std::move(buffer);
+					}
+				}
 			for (std::uint32_t point = 0; point < kUploadPoints; ++point)
 				buffers->latches[point] = std::make_shared<org::LatchBlock>(point ? fmt::format("cs.shared.latch.{}", point) : std::string("cs.shared.latch"), regionBytes);
 			state.buffers = std::move(buffers);
@@ -246,16 +267,14 @@ namespace SharedConstants
 		return static_cast<bool>(Shared().buffers);
 	}
 
-	void Register(org::RenderGraph& a_graph)
+	std::uint64_t TagOf(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_point)
 	{
-		const auto& buffers = Shared().buffers;
-		for (std::uint32_t i = 0; i < kBlocks; ++i)
-			a_graph.RegisterResource(org::ResourceIdentifier(kNames[i]), buffers->buffers[i]);
+		return std::uint64_t{ 1 } + static_cast<std::uint32_t>(a_segment) * kUploadPoints + a_point;
 	}
 
-	std::shared_ptr<org::RenderPass> MakeUploadPass(std::uint32_t a_point)
+	std::shared_ptr<org::RenderPass> MakeUploadPass(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_points)
 	{
-		return std::static_pointer_cast<org::RenderPass>(std::make_shared<UploadPass>(Shared().buffers, a_point));
+		return std::static_pointer_cast<org::RenderPass>(std::make_shared<UploadPass>(Shared().buffers, static_cast<std::uint32_t>(a_segment), a_points));
 	}
 
 	void Commit(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_point)

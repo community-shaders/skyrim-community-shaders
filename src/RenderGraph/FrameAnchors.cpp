@@ -263,8 +263,6 @@ namespace FrameAnchors
 						client->registerResources(a_graph);
 				// One line per build: the declared transients its clients registered.
 				::RenderGraph::Frame::Detail::LogBuildTransients(declaredInfo[declared].names.label);
-				if (SegmentUsesSharedConstants(*snapshot, declared))
-					SharedConstants::Register(a_graph);
 			}
 
 			void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::RenderGraph::ExternalPassDesc>& a_out) override
@@ -278,7 +276,7 @@ namespace FrameAnchors
 
 		private:
 			/**
-			* @brief A declared segment's graph, with its steps' passes in order and a shared-constants upload before steps that read them.
+			* @brief A declared segment's graph, with its steps' passes in order and one shared-constants upload ahead of them.
 			* atExecution passes record late, inline at the segment's submission, unless their draws are GPU-gated.
 			*/
 			void GatherDeclared(org::RenderGraph& a_graph, std::uint32_t a_declared, std::uint32_t a_epoch, std::vector<org::RenderGraph::ExternalPassDesc>& a_out) const
@@ -300,18 +298,22 @@ namespace FrameAnchors
 					const char* label;
 					~CountLine() { logger::info("[ORG] frame segments: a build of the {} holds {} passes", label, out.size() - first); }
 				} countLine{ a_out, firstPass, info.names.label };
+				const auto segment = static_cast<::RenderGraph::Frame::SegmentId>(a_declared);
+				std::uint32_t uploads = 0;  // the steps with a client that reads the shared constants
+				for (std::uint32_t k = 0; k < info.stepCount; ++k)
+					if (std::ranges::any_of(snapshot->clients, [&](const auto& a_client) {
+							return a_client->sharedConstants && StepHolds(info.steps[k], *a_client) && KeyHas(buildKey, *a_client, -1);
+						}))
+						uploads |= 1u << k;
+				if (uploads) {
+					auto upload = SharedConstants::MakeUploadPass(segment, uploads);
+					note(upload);
+					a_out.push_back(std::move(org::RenderGraph::ExternalPassDesc::Copy("cs.shared.upload", std::move(upload))
+							.PreferQueue(org::QueueKind::Graphics)
+							.Epoch(a_epoch)));
+				}
 				for (std::uint32_t k = 0; k < info.stepCount; ++k) {
 					const auto& step = info.steps[k];
-					const bool uploads = std::ranges::any_of(snapshot->clients, [&](const auto& a_client) {
-						return a_client->sharedConstants && StepHolds(step, *a_client) && KeyHas(buildKey, *a_client, -1);
-					});
-					if (uploads)
-						if (auto upload = SharedConstants::MakeUploadPass(k)) {
-							note(upload);
-							a_out.push_back(std::move(org::RenderGraph::ExternalPassDesc::Copy(fmt::format("cs.shared.upload.{}", k), std::move(upload))
-									.PreferQueue(org::QueueKind::Graphics)
-									.Epoch(a_epoch)));
-						}
 					const auto emit = [&](const ScheduledPass& scheduled, std::uint32_t instance, bool instanced) {
 						const auto& pass = *scheduled.pass;
 						if (!KeyHas(buildKey, *scheduled.client, pass.row))
@@ -321,6 +323,7 @@ namespace FrameAnchors
 						auto made = instanced ? pass.makeInstance(instance) : pass.make ? pass.make() : pass.makeInstance ? pass.makeInstance(0) : nullptr;
 						if (!made)
 							return;
+						made->SetHostTag(SharedConstants::TagOf(segment, k));
 						made->SetSkipWhen([a_declared, bit, instanced, instance, row = pass.row](const org::IHostExecutionData* a_data) {
 							const auto* data = a_data ? a_data->Get<SegmentHostData>() : nullptr;
 							if (!data || data->segment != a_declared)

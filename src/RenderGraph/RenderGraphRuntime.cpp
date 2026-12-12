@@ -608,6 +608,8 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		logger::info("[ORG] epochs are finished on a submission thread");
 		// Tickets queued together share queue submissions where they can.
 		desc.mergeTicketSubmissions = state->native;
+		// The group stays open while the GPU has enough queued anyway: fewer, longer submissions.
+		desc.holdTicketSubmissions = state->native && !Switches::Off("CS_ORG_HOLD_SUBMITS");
 		// The seal queues on the submission thread after the frame's epochs. Native mode queues the present there too, and the
 		// render thread waits only when the previous present is still queued.
 		desc.queuedSeals = true;
@@ -616,8 +618,6 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		// that waited for them could wait on itself; there the ledgers' exclusive waits order the batch. The second half (every
 		// graph queue waits for the batch before the moves are adopted) is on in both modes.
 		desc.relocationFence = state->native;
-		// The group stays open while the GPU has enough queued anyway: fewer, longer submissions.
-		desc.holdTicketSubmissions = state->native && !Switches::Off("CS_ORG_HOLD_SUBMITS");
 		// Uploads are recorded on the compute queue when that queue uses them first. A pass must declare every upload it reads.
 		// An undeclared read once hung the RX 6600.
 		desc.queueScopedUploads = true;
