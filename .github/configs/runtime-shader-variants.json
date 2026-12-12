@@ -1,0 +1,42 @@
+{
+    "variants": {
+        "ScreenSpaceShadows/RaymarchCS.hlsl": [
+            { "defines": ["SAMPLE_COUNT=8"] },
+            { "defines": ["SAMPLE_COUNT=8", "TERRAIN_BLENDING"] }
+        ],
+        "VolumetricShadows/DownsampleShadowCS.hlsl": [
+            { "defines": ["DOWNSAMPLE_SHADOW_MIP0"] },
+            { "defines": ["DOWNSAMPLE_SHADOW_MIP1"] }
+        ],
+        "VolumetricShadows/BlurShadowCS.hlsl": [
+            { "defines": ["BLUR_HORIZONTAL"] },
+            { "defines": ["BLUR_VERTICAL"] }
+        ],
+        "Effects11/SunRaysPS.hlsl": [
+            { "defines": ["MASK"] },
+            { "defines": ["MASK", "CLOUD_SHADOWS"] },
+            { "defines": ["BLUR"] },
+            { "defines": ["COMPOSITE"] }
+        ],
+        "ViewAtmosphere/Composite.cs.hlsl": [
+            { "defines": ["PHYSICAL_SKY"] },
+            { "defines": ["EXP_HEIGHT_FOG"] },
+            {
+                "defines": [
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "IBL",
+                    "DYNAMIC_CUBEMAPS",
+                    "HORIZON_FIX"
+                ]
+            }
+        ],
+        "PostProcessing/DoF/dof.cs.hlsl": [
+            { "entry": "CS_FarGather", "defines": ["GATHER_RING_COUNT=4"] },
+            { "entry": "CS_FarGather", "defines": ["GATHER_RING_COUNT=5"] },
+            { "entry": "CS_NearGather", "defines": ["GATHER_RING_COUNT=4"] },
+            { "entry": "CS_NearGather", "defines": ["GATHER_RING_COUNT=5"] }
+        ]
+    },
+    "skip": {}
+}
