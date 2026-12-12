@@ -106,6 +106,8 @@ namespace GrassShared
 		// A grass shape's group whose records could not be read for add (no CPU records, stride != kGrassStride, no texture,
 		// lighting material or mesh). The engine still draws it, so a consumer that hides grass wholesale must not.
 		void (*rejected)(RE::BSMultiStreamInstanceTriShape*, uint32_t group, uint64_t seq) = nullptr;
+		// The sink draws every group from its own copy of the records now, so a group added gets no GPU buffer.
+		bool (*ownsRecords)() = nullptr;
 	};
 
 	/** @brief Registers a sink, before InstallCapture. Holds at most two (Grass Optimizations, DCLF). */
@@ -124,12 +126,6 @@ namespace GrassShared
 	std::array<CallSite, 4> CaptureCallSites();
 	/** @brief Whether the capture's detour (the engine's attach queue drain) went in: false before InstallCapture, or when it failed. */
 	bool CaptureDetourAttached();
-
-	/**
-	 * @brief True while this thread runs one of the engine's group adds (AddGroup, the GID buffer and file loaders, their queued
-	 * forms). Grass Optimizations keeps the group vertex buffers it creates there on the CPU.
-	 */
-	bool InGroupAdd();
 
 	/**
 	 * @brief The engine's grass shader, from the first grass render pass seen by

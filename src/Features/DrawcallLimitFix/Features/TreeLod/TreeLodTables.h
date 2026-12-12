@@ -51,7 +51,7 @@ namespace DCLF::Features::TreeLod
 
 	/**
 	 * @brief Tree LOD's tables, read by buffer view ref in the vertex stage. Made once at setup.
-	 * Null without the cull program or the buffer view refs, and tree LOD then stays the engine's.
+	 * Null without the cull program or the buffer view refs, and nobody draws tree LOD then.
 	 */
 	struct TreeLodTables
 	{
