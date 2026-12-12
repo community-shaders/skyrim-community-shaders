@@ -884,6 +884,7 @@ void RealRain::UpdateMotionHistory()
 	// Engine drift per real second, gust push per game second, camera step per frame: all displacements this frame
 	const float2 wind = dropVelocity.w > 0.0f ? float2{ dropVelocity.x * realSeconds, dropVelocity.y * realSeconds } : float2{};
 	const float2 travel{ wind.x + gustPushVelocity.x * gameSeconds - cameraStep.x, wind.y + gustPushVelocity.y * gameSeconds - cameraStep.y };
+	const double frameStart[2]{ motionTravel[0], motionTravel[1] };
 	if (std::isfinite(travel.x) && std::isfinite(travel.y)) {
 		motionTravel[0] += travel.x;
 		motionTravel[1] += travel.y;
@@ -898,7 +899,10 @@ void RealRain::UpdateMotionHistory()
 	for (UINT pushed = 0; motionHistoryAge >= period && pushed < kMotionHistorySize; ++pushed) {
 		motionHistoryAge -= period;
 		motionHistoryHead = (motionHistoryHead + 1) % kMotionHistorySize;
-		motionHistory[motionHistoryHead] = { motionTravel[0], motionTravel[1] };
+		// A long frame holds several samples: each takes the travel at its own time, motionHistoryAge before the frame's
+		// end, with the travel taken as steady over the frame
+		const double through = std::clamp(1.0 - static_cast<double>(motionHistoryAge) / realSeconds, 0.0, 1.0);
+		motionHistory[motionHistoryHead] = { std::lerp(frameStart[0], motionTravel[0], through), std::lerp(frameStart[1], motionTravel[1], through) };
 		motionHistoryCount = std::min(motionHistoryCount + 1, kMotionHistorySize);
 	}
 	motionHistoryAge = std::min(motionHistoryAge, period);
