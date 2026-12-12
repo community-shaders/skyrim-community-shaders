@@ -1,7 +1,7 @@
 # async-detach: take DCLF's detach work off the detaching thread
 
-**Steps 1 to 3 of section 9 are built; steps 4 to 6 are not.** A detach is still synchronous, but cheaper, and what it
-leaves behind is cleaned up without stalling the main thread.
+**Steps 1 to 5 of section 9 are built; what is left of step 6 is not worth building (9.3).** A detach on the main thread
+costs about 1 us for the index and one event for the scene pass, whatever the subtree's size.
 
 Claims are marked **[code]** (read in this tree, or in the engine through Ghidra), **[run]** (measured, section 12) or
 **[assumed]** (neither).
@@ -133,45 +133,43 @@ attach.
 
 1. The list and portal marks, as now.
 2. The in-world test and the ancestor keys, as now.
-3. `ticket = NextSequence()`: the number detach events already carry.
+3. `ticket = NextSequence()`. The scene event takes a number of its own.
 4. For an in-world detach, a **left mark**: `root -> ticket` in a small map under `g_leftLock`, plus an atomic count.
-   The lock exists today.
 5. One entry `{root, ticket, kind}` on the composer lane's queue, and a wake.
-6. The scene event, with the root, the ancestors and the ticket but no key lists. It is held and pinned as now.
+6. The scene event, with the root, the ancestors and a number but no key lists. It is held and pinned as now.
 
-This costs about 1 us [assumed]. The basis: the 307 000 small out-of-world detaches above did about the same steps and
-averaged 1 us. No step depends on the subtree's size. What stays does so because only the hook can see the parent
-link.
+Steps 3 to 5 cost 0.7 us on average, 0.6 ms at most [run]. No step depends on the subtree's size. What stays does so
+because only the hook can see the parent link.
 
 ### 4.2 The leave job
 
 It runs on the composer lane: one job at a time, on a worker, on the lane that already installs and prunes the same
-maps. It must run outside the composer's drain-to-apply window, since the seal spins on that window (`g_inFlight`).
+maps. It runs outside the composer's drain-to-apply window, since the seal spins on that window (`g_inFlight`).
 
-For each entry, oldest first:
+For each entry, oldest first, in slices of 64 objects, each under its own short lock:
 
-1. **Wait for older attaches.** Put the entry back if `SequenceFloor() < ticket`: an attach that started before the
-   detach may still be publishing. `PushAttached` holds its number open until it has pushed, so the floor covers it
-   [code]. Always-render seeds must take a number too.
-2. **List the subtree from the index**: `g_under[root]`, the root itself if it is a geometry, and the bound nodes
-   under it. Bound nodes join `g_under` for this (today it lists geometries only).
-3. **In slices of about 64 objects**, each under its own short lock: skip every object seeded after the ticket. For
-   the rest add the `g_left` entry, drop the placement, let the record go, and unlink.
-4. A structure no kept set reads is erased. One still kept is cut at the root from its stored chain and goes on a
-   **departed** list.
-5. Drop the job's references with `EngineReleases::Release`: a decrement on the worker, or the engine lane when it is
-   the last one.
-6. Clear the left mark if it still carries this ticket.
+1. **List the subtree from the index**: the structures under the root, then the bound nodes under it.
+2. **Take out each object that no newer attach seeded.** Note that it left, drop the placement, let its records go and
+   unlink it. A structure or bound node that a kept set still reads is cut at the root and goes on the **departed** list.
+3. **Hand the references to the engine lane** (`EngineReleases::Push`), as before. They live exactly as long as they did.
+4. **Clear the left mark** if it still carries this ticket.
 
-The job writes no ordinals and no dirty keys: nobody reads either (2.3).
+**Older attaches do not hold a leave back.** An attach that started before the detach may still be publishing
+(`SequenceFloor() <= ticket`). The leave runs at once all the same, and goes on a second queue to be done again when
+those attaches have ended. So one stuck attach delays only that second look, never another leave.
 
-**The prune** then walks only the departed list, in the same slices, not both whole maps.
+The job writes no ordinals and no dirty keys: nobody reads either (2.3). **The prune** walks only the departed lists, in
+the same slices.
 
 ### 4.3 The scene pass
 
-At the event's place in the batch, the pass lists the subtree from its mirror and erases as it goes (one walk, as
-`SceneMirror::Evict` does). It fills the event's key lists for the consumers that run later in the pass. No engine
-read.
+At the event's place in the batch, the pass lists the subtree from its mirror (`SceneMirror::Below`) and erases it. No
+engine read. Below a record that a newer capture took, or whose own record names another parent, nothing is listed.
+
+A detach outside the world sends no event: a node above it left first, and that detach takes its records too. One case
+needs more. A part can be taken out of a subtree outside the world, and the subtree come back without it before the
+first detach is applied. Then no detach names the part. The mirror notes every child that a newer capture no longer
+lists, and takes it out if it is still there once all older detaches have been applied.
 
 ### 4.4 Tickets
 
@@ -181,6 +179,7 @@ settles every race: **a leave removes only what was seeded before its ticket.**
 The test and the change must share one critical section in that object's shard. Otherwise a re-attach could land
 between them and the job would take a live object out. So:
 
+- The seed tests for a newer leave mark on the object or above it, and does nothing if there is one.
 - `Leave(key, ticket)` tests and leaves under one shard lock.
 - `Seed(key, ticket, values)` returns what the record held if it was still the world's. The attach then moves the
   property and alpha user counts from the old values to the new ones.
@@ -195,8 +194,7 @@ between them and the job would take a live object out. So:
 - **No new holds.** `g_structures` already holds its geometries and `g_boundNodes` its nodes. They keep them until the
   job runs, so those addresses cannot be reused before that. A geometry holds its current properties.
 - **Release.** The handler pushes these references to the main thread's engine lane, whose drain gives them to a worker.
-  The job can use `Release`, which sends only last references there, so engine destructors still run on the game thread
-  with its budget.
+  The job does the same, so engine destructors still run on the game thread with its budget.
 - **Deferred cell frees** are not touched: they concern the cell's own block, which DCLF does not read.
 - **Cell 3D usually outlives the job anyway.** A detached cell keeps its node in `loadedData` until the cell buffer
   purges it [code].
@@ -217,8 +215,9 @@ that list cost 0.1 ms in the runs [run].
 | **Re-attach before the job runs** | The attach seeds with a newer ticket and clears the mark. The job finds nothing older and does nothing. The scene events are joined as a move. | The object throughout, with the attach's values |
 | **Re-attach without some of its parts** | The parts removed outside the world keep their old ticket, and the job takes only them. | The parts go with the publication that applies the move |
 | **Address reuse** | Objects the index holds cannot be reused before the job. The mirror's keys are not held: there a new object's capture has a newer number and stays, as today. | The new object, from its own capture |
-| **Edits inside a left subtree** | Ignored by the index: a left object stays as it left until an in-world attach seeds it again. The scene event is still sent, so the mirror drops parts that moved. | Nothing: the subtree is no longer published |
-| **Detach during an attach job** | The job waits until every older attach has published (4.2, step 1). Today such an attach can link a structure after `LeaveWorld` ran, and it then stays the world's for good. | The detach wins, by number |
+| **Edits inside a left subtree** | Ignored by the index: a left object stays as it left until an in-world attach seeds it again. The mirror drops the parts that moved as 4.3 describes. | Nothing: the subtree is no longer published |
+| **Detach during an attach** | The attach's writers see the newer mark and skip. What it had published before is taken out when the leave is done again after it (4.2). Before, such an attach could link a structure after the detach, and it stayed the world's for good. | The detach wins, by number |
+| **Attach under a root that has just left** | The attaching thread finds the mark above its parent and treats the child as outside the world. | Nothing |
 | **Whole cell or worldspace** | One mark and one entry per root. About 100 000 objects at 1-2 us is 0.1-0.2 s of one worker, in slices. | The next publication without the cell |
 | **Loads** | The composer lane does not depend on the load state [assumed]. Detaches are not held then, as today. The old world's references go some ms later than today. | The loading screen |
 | **Menus** | The lane does not depend on the update running. | The paused frame |
@@ -253,15 +252,17 @@ already looks up every one of these keys in the mirror [assumed].
 
 **Back-pressure.**
 
-- On average the job has little to do: the work it takes over was 570 ms in 31 s, about 2% of one worker.
-- The peak is one large cell, about 80 ms of work. A grid shift queues several; they finish within a few tenths of a
-  second.
+- On average the job has little to do: 420 to 470 ms of one worker over a whole run with the flight (about 32 000
+  detaches).
+- The queue held 634 entries at most.
 - The main thread never waits for the queue, and correctness does not depend on its length.
 - A late job costs memory and a longer mark list. Both are bounded by what has left the world, and the engine's cell
   buffer holds most of that anyway.
 - The job gives the lane back after about 1 ms, so composing continues. Above a set queue length it runs without that
   pause.
-- Counters to report: queue length, oldest ticket's age, and lock time per slice.
+- The "leaves" line of the statistics gives the queue's length, the oldest entry's age and the longest lock. The longest
+  a slice held an index lock was 0.5 to 0.7 ms. The longest prune slice of the version before was 1.7 ms in the same
+  series, so the main thread has no longer wait than it had.
 
 ## 8. Checks
 
@@ -310,7 +311,9 @@ at a later, repeated detach then finds no owner, while the index keeps the one t
 such structures (fewer than 80 at once in the flight) and does not call them different. Writers publish only for objects
 in the world, so nothing reads the difference.
 
-Step 4 compares the same way, with the leave job feeding one of the two.
+The second index still takes each subtree out at once, from a live walk. Before each comparison the first finishes its
+waiting leaves. Two differences are expected and only counted: the one above, and an object whose reference the engine
+cleared while it was still in the world.
 
 ### 8.3 Tests
 
@@ -319,24 +322,24 @@ Step 4 compares the same way, with the leave job feeding one of the two.
 - Lab: `native-vulkan+cpuperf-fly-plain` with `--set fly.from_s=240 --set fly.for_s=31` (the worst cells) and
   `+lane-tour`, with the check on and `dclf.mirror_strict=true`; then the flight with both off, for timing.
 - Once per step that changes threading: `native-d3d12`, `guest`, `lane-combat`, and `CS_SIM_LANE=lockstep`.
-- A probe that delays the job by a set time (as `CS_TEST_CELL_RACE` did), to widen every window in section 6.
+- `dclf.leave_probe=<ms>` delays the leaves and slows attaches on other threads, to widen every window in section 6.
 
 ## 9. Migration
 
-Savings are main-thread time over the 31 s span. Steps 1 to 3 are built and measured; the rest are estimates from the
-table in 2.1.
+Savings are main-thread time over the 31 s span. "Expected" is the estimate from the table in 2.1.
 
 | Step | Change | Expected | Measured |
 |---|---|---:|---:|
 | 1 | Index class and check switch | none | none |
 | 2 | Cut stored chains instead of walking, leave ordinals alone, no dirty keys for left objects | 170 ms; worst update -28 ms | about 175 ms; worst detach time in an update -28 to -43 ms |
 | 3 | Prune from a departed list in slices; release on a worker unless last | the seal stalls; most of the drain | the drain from 1081 to 487 ms (p95 from 2.2 to 0.6 ms); the longest seal 2.0 ms |
-| 4 | Tickets in every record; left marks; the leave job | about 345 ms; worst update -48 ms | not built |
-| 5 | Scene events carry the root only; the pass lists from the mirror | about 35 ms; worst update -2.7 ms | not built |
-| 6 | First-person subtree by root; skip `Restructure` for an in-world attach, which `SeedAttached` repeats | about 10 ms | not built |
+| 4 | Tickets in every record; left marks; the leave job | about 345 ms; worst update -48 ms | "Cell detach" from 223 and 278 ms to 91 and 75 ms; its worst from 49 and 71 to 21 and 16 ms |
+| 5 | Scene events carry the root only; the pass lists from the mirror | about 35 ms; worst update -2.7 ms | "Cell detach" to 72, 59 and 66 ms; its worst 13 ms |
+| 6 | First-person subtree by root; skip `Restructure` for an in-world attach, which `SeedAttached` repeats | about 10 ms | the second half came with step 4; the first is left out (9.3) |
 
-After step 5 the worst measured detach should fall from 79 ms to about 0.02 ms, and its update from about 111 to about
-32 ms: the engine's own detach (about 17 ms) and the rest of the update stay.
+What is left of "Cell detach", 13 ms at worst and 59 to 72 ms in all, is about what the engine's own part was in 2.1
+(46 ms). The worst *update* of a flight did not fall with it. It was 63 and 90 ms before, 56 and 44 ms after step 4, and
+67 and 66 ms after step 5. Those last two were waits for terrain jobs, in updates with no cell detach.
 
 ### 9.1 Steps 2 and 3 as built
 
@@ -377,20 +380,31 @@ executor refuses the task, the main thread does the work itself.
 installed frames took 142 ms, and last references with the engine's destructors 79 ms. Handing over to the worker took
 36 ms. The rest is the queue walk and the probe's own timing.
 
-### 9.2 What this changes for steps 4 to 6
+### 9.2 Steps 4 and 5 as built
 
-- **Most detaches are repeats** of a child that already left. Step 4 must find that out from the index in constant
-  time, and must not queue an entry for them.
-- **A repeated detach must not read owners again**: the engine may have cleared the reference. The stored owner is the
-  right one.
-- **The departed lists and the slices are what the leave job needs.** Its entries only have to mark objects as departed,
-  and the prune erases them.
-- **Step 5 must accept a child's own detach applied after its root's.** The mirror then still lists the child under the
-  root, and the later event must find nothing to do.
+- **Repeats.** A subtree that left is later taken apart outside the world. Those detaches are 92% of all calls (363 000
+  of 395 000 in a run, loaders' included). The in-world test tells them, one look-up confirms that the index does not
+  hold the child in the world, and nothing is queued.
+- **Owners are not read again.** A left object keeps the reference it had in the world.
+- **Writers** skip an object whose leave is waiting: 70 to 110 writes in a flight, 74 163 in a tour with the leaves
+  delayed by 3 s.
+- **An attach no longer walks the chains twice.** The index keeps what left as it left, and the attach seeds it again
+  whole, so the separate `Restructure` is gone.
+- **Two wakes, not one.** The seal clears the lane's "something waits" flag. Leaves and the prune have flags of their
+  own, or a leave queued during a seal would wait for the next edit.
+- **A detach's event is numbered last in the hook.** Another thread can still capture the subtree until the hook returns,
+  and such a capture must not count as newer.
+- **Lights and cameras** now leave the mirror with their subtree, since it lists every record and not only geometries
+  and nodes.
+
+### 9.3 What was left out
+
+Naming the first-person subtree's keys by its root would need the parent links in `FrameGlobals`' copy of that subtree.
+The walk runs only for detaches under the first-person root, so the gain would be small [assumed].
 
 ## 10. Should attach follow?
 
-**Partly, as a second project after step 5.**
+**Partly, as a second project.**
 
 - **The capture has to stay** on the attaching thread: it is the engine read.
 - **`SeedAttached` could move** (455 ms, 8 ms at worst). It needs more than this design:
@@ -416,8 +430,9 @@ Risks:
 - **A missed edit.** If SWF ever misses a child edit, the index and the live graph differ. Before step 2 a live walk hid
   that at the next detach; the job would not. No case appeared in 45 000 detaches. The check stays available as a
   switch.
-- **Lock time on the main thread.** The job takes the index locks more often, for less time. The prune's slices of 64
-  objects held one for 0.28 ms at most; the job's need the same measurement.
+- **Lock time on the main thread.** The job takes the index locks more often, for less time (section 7).
+- **The composer lane.** Leaves need it. It stops only with the process: a refused task is fatal. In a tour with
+  every leave held back 3 s, 9111 waited at once, and the run passed with no lookup missing.
 - **Ticket memory**: 8 bytes in each record.
 - **SE was not run.** The design needs no new engine address.
 
@@ -441,6 +456,10 @@ runs shared the machine, so the sums matter more than single maxima.
 | `1211-213341-…-db-t2-s2a`, `1211-213710-…-db-t2-s2b` against `1211-213555-…-db-t2-b1`, `1211-213822-…-db-t2-b2` | timings of step 2 |
 | `1211-220757-…-db-t3-s3a`, `1211-221037-…-db-t3-s3b` against `1211-220643-…-db-t3-b1`, `1211-220921-…-db-t3-b2` | timings of step 3 |
 | `1211-221358-…-db-t3-d` | lock holds of the slices, and what is left of the drain |
+| `1211-…-dj4-*` | the index check after step 4: flight, tour, native D3D12, guest, combat, lockstep, and with the leaves delayed |
+| `1211-…-f5-*` | the same after step 5 |
+| `1211-…-dj5-par2`, `1211-…-dj5-fly-par2` against `1211-…-base-par2`, `1211-…-base-fly-par2` | the mirror against the live scene: the tour ends with 28 023 records against 28 024 |
+| `1211-…-t-4a`, `-t-4b`, `-t-5a`, `-t-5b`, `-f5-time` against `1211-…-t-b1`, `-t-b2` | timings of steps 4 and 5 |
 
 Engine: `TESObjectCELL::Detach` (AE 19130) calls AE 18978 for the cell's node, detaches it from the object root, then
 runs `TESObjectCELL::DetachReference` for each reference; AE 19056 releases the cell's 3D at the purge. SE was not
