@@ -465,30 +465,19 @@ namespace DCLF
 		return true;
 	}
 
-	void IndirectDraws::OcclusionView(std::uint32_t a_view, const RE::NiTransform& a_world, const RE::NiFrustum& a_frustum, const std::array<float, 4>& a_port)
+	bool ShadowEngine::PlaceOcclusion(std::uint32_t a_view)
 	{
-		// Builds DCLF's view from the camera Skylighting just set up, before RenderMask draws the map. The map draws into its own target:
-		// the sky map into Skylighting's texture, which native never puts in depth target 10. Runs every frame the map renders, so next
-		// frame's build has its pipelines.
-		auto& engine = *impl->shadowEngine;
-		if (a_view >= kOcclusionViews || !Extensions::OcclusionOn(a_view) || !engine.SetupShadow())
-			return;
 		const std::uint32_t rasterState = EngineRasterStateId(0, 1, 0, 0, kOcclusionRenderMode);
 		ID3D11Texture2D* texture = nullptr;
 		ID3D11DepthStencilView* dsv = nullptr;
-		if (!rasterState || !engine.ImportOcclusionTarget(a_view, texture, dsv))
-			return;
-		auto& occlusion = engine.occlusion[a_view];
+		// The map draws into its own target: the sky map into Skylighting's texture, which native never puts in depth target 10.
+		if (!rasterState || !ImportOcclusionTarget(a_view, texture, dsv))
+			return false;
 		const std::uint32_t mode = OcclusionModeOf(a_view);
-		if (!engine.readyModes[mode]) {
-			engine.readyModes[mode] = true;
-			engine.NoteCapability(engine.shadowCatalogBuilt, fmt::format("occlusion map {} set up before its setup", a_view));
-		}
-		if (const auto& states = engine.readyStates[mode].Of(false); !std::binary_search(states.begin(), states.end(), rasterState)) {
-			engine.readyStates[mode].Add(rasterState, false);
-			engine.NoteCapability(engine.shadowCatalogBuilt, fmt::format("occlusion map {} draws with rasterizer state {}, not in the catalog", a_view, rasterState));
-		}
-		auto& view = occlusion.view;
+		readyModes[mode] = true;
+		if (const auto& states = readyStates[mode].Of(false); !std::binary_search(states.begin(), states.end(), rasterState))
+			readyStates[mode].Add(rasterState, false);
+		auto& view = occlusion[a_view].view;
 		view = {};
 		view.viewId = ~0u;
 		view.renderMode = kOcclusionRenderMode;
@@ -498,42 +487,63 @@ namespace DCLF
 		view.rasterState = rasterState;
 		D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
 		dsv->GetDesc(&dsvDesc);
-		view.dsvFormat = dsvDesc.Format;
+		occlusion[a_view].dsvFormat = view.dsvFormat = dsvDesc.Format;
 		D3D11_TEXTURE2D_DESC desc{};
 		texture->GetDesc(&desc);
-		ShadowCameras::Camera camera;
-		ShadowCameras::CameraMatrices(a_world, a_frustum, a_port, camera);
-		const auto port = ShadowCameras::Viewport(camera.port, desc.Width, desc.Height);
+		const auto port = ShadowCameras::Viewport({ 0.0f, 1.0f, 1.0f, 0.0f }, desc.Width, desc.Height);
 		view.x = port[0];
 		view.y = port[1];
 		view.width = port[2];
 		view.height = port[3];
 		view.minDepth = 0.0f;
 		view.maxDepth = 1.0f;
+		return true;
+	}
+
+	void ShadowEngine::PlaceOcclusionMaps()
+	{
+		bool all = true;
+		std::uint32_t placed = 0;
+		for (const auto map : Extensions::ShadowViewsSet().importOrder) {
+			const auto v = static_cast<std::uint32_t>(map);
+			if (!Extensions::OcclusionOn(v))
+				continue;
+			const bool one = PlaceOcclusion(v);
+			placed += one ? 1u : 0u;
+			all = all && one;
+		}
+		if (!all)
+			return;
+		occlusionPlaced = true;
+		shadowHost.PostRevisionInputs();
+		NoteCapability(false, fmt::format("{} occlusion maps placed", placed));
+	}
+
+	void IndirectDraws::OcclusionView(std::uint32_t a_view, const RE::NiTransform& a_world, const RE::NiFrustum& a_frustum, const std::array<float, 4>& a_port)
+	{
+		// Builds DCLF's view from the camera Skylighting just set up, before RenderMask clears the map.
+		auto& engine = *impl->shadowEngine;
+		if (a_view >= kOcclusionViews || !Extensions::OcclusionOn(a_view) || !engine.SetupShadow() || !engine.PlaceOcclusion(a_view))
+			return;
+		auto& occlusion = engine.occlusion[a_view];
+		auto& view = occlusion.view;
+		ShadowCameras::Camera camera;
+		ShadowCameras::CameraMatrices(a_world, a_frustum, a_port, camera);
 		view.eye = { camera.eye[0], camera.eye[1], camera.eye[2] };
 		ShadowCameras::Block(camera, view.perFrame.data());
 		view.perFrameBytes = ShadowCameras::kBlockBytes;
 		std::memcpy(view.viewProj.data(), reinterpret_cast<const float*>(view.perFrame.data()) + 32, sizeof(float) * 16);
 		view.hasViewProj = true;
-		occlusion.rasterState = rasterState;
-		if (view.dsvFormat != occlusion.dsvFormat) {
-			engine.NoteCapability(engine.shadowCatalogBuilt && occlusion.dsvFormat != DXGI_FORMAT_UNKNOWN,
-				fmt::format("occlusion map {} draws into format {}, not {}", a_view, static_cast<int>(view.dsvFormat), static_cast<int>(occlusion.dsvFormat)));
-			occlusion.dsvFormat = view.dsvFormat;
-		}
 		occlusion.capturedFrame = Scene::FrameView::Get().SceneStep();
 		impl->PostRevisionInputs();
 	}
 
-	std::vector<ShadowViewLayout> ShadowEngine::PredictedOcclusion(bool a_onlyOn) const
+	std::vector<ShadowViewLayout> ShadowEngine::OcclusionLayouts() const
 	{
 		std::vector<ShadowViewLayout> out;
-		for (std::uint32_t v = 0; v < kOcclusionViews; ++v) {
-			const auto& o = occlusion[v];
-			if ((a_onlyOn && !Extensions::OcclusionOn(v)) || !o.rasterState || o.dsvFormat == DXGI_FORMAT_UNKNOWN)
-				continue;
-			out.push_back(LayoutOf(o.view, OcclusionSlot(v), OcclusionModeOf(v), OcclusionDepthTarget(v)));
-		}
+		for (std::uint32_t v = 0; v < kOcclusionViews; ++v)
+			if (occlusion[v].view.rasterState)
+				out.push_back(LayoutOf(occlusion[v].view, OcclusionSlot(v), OcclusionModeOf(v), OcclusionDepthTarget(v)));
 		return out;
 	}
 }

@@ -594,7 +594,7 @@ namespace DCLF
 		const bool paired = AdoptedSequence() == t.publication;
 		if (!paired)
 			ticketsUnpaired.fetch_add(1, std::memory_order_relaxed);
-		occlusionWanted = occlusionDrawn = occlusionTaken = 0;
+		occlusionWanted = occlusionDrawn = occlusionTaken = occlusionAsked = 0;
 		// An extension added or removed last frame is built here, before anything decides what the frame's recordings cover.
 		// In native mode with segments this already ran at Renderer::Begin, and no build may attach after that.
 		if (s_buildPointFrame != RenderGraph::Frame::Driver::Current().frame)
@@ -829,7 +829,6 @@ namespace DCLF
 		// One epoch draws the shadow views and the occlusion maps taken before the engine drew the shadow maps.
 		const std::uint32_t wanted = std::exchange(occlusionWanted, 0u);
 		occlusionTaken = wanted;
-		PassCapture::Get().SetOcclusionPhase(0);
 		const auto* epochs = Extensions::ShadowEpochs();
 		occlusionDrawn = epochs ? epochs->afterShadowMaps(wanted) : 0u;
 	}
@@ -860,59 +859,40 @@ namespace DCLF
 
 	bool FrameDriver::OcclusionReady(std::uint32_t a_map)
 	{
-		auto& capture = PassCapture::Get();
-		capture.SetOcclusionPhase(0);
 		if (a_map >= Extensions::kOcclusionMaps || !Extensions::OcclusionOn(a_map))
 			return false;
-		// DCLF draws the map in this frame's shadow epoch when the revision's shadow shape has its view. Otherwise the engine renders it whole.
-		const auto* epochs = Extensions::ShadowEpochs();
-		const bool ready = epochs && epochs->occlusionReady(a_map);
+		occlusionAsked |= 1u << a_map;
 		const std::uint8_t phase = Extensions::OcclusionMapOf(a_map).phase;
 		auto& view = Scene::FrameView::Get();
 		const auto set = view.FrameClaims();
-		// Occluders still joining the map's phase are left out until they join. The engine's cull is no fallback, it would cull the whole scene.
-		const bool taken = ready && set && (set->drawn & phase);
-		occlusionFrames.native[a_map] += ready ? 0 : 1;
-		occlusionFrames.joining[a_map] += taken && view.SetLacking(phase) > 0 ? 1 : 0;
-		occlusionWanted |= taken ? 1u << a_map : 0u;
-		if (const auto current = capture.CurrentSet(); taken && current && (current->drawn & phase))
-			capture.SetOcclusionPhase(phase);
-		return taken;
+		std::string_view missing;
+		bool ready = false;
+		if (const auto* epochs = Extensions::ShadowEpochs(); !set || !(set->drawn & phase))
+			missing = "the frame's set does not draw its occluders";
+		else if (epochs)
+			ready = epochs->occlusionReady(a_map, missing);
+		if (!missing.empty())
+			LoadHold::NoteUndrawable(LoadHold::View::Occlusion, fmt::format("occlusion map {} cannot be drawn: {}", a_map, missing));
+		// Occluders still joining the map's phase are left out until they join.
+		occlusionFrames.joining[a_map] += ready && view.SetLacking(phase) > 0 ? 1 : 0;
+		occlusionWanted |= ready ? 1u << a_map : 0u;
+		return ready;
 	}
 
-	bool FrameDriver::OcclusionHeld(std::uint32_t a_map) const { return a_map < 32 && (occlusionHeld & (1u << a_map)); }
-
-	bool FrameDriver::OcclusionNeedsEngine(std::uint32_t a_map)
+	bool FrameDriver::OcclusionDrawn(std::uint32_t a_map)
 	{
-		if (a_map < 32)
-			occlusionHeld &= ~(1u << a_map);
-		const bool needed = a_map >= Extensions::kOcclusionMaps || !(occlusionDrawn & (1u << a_map));
-		// A map this frame took for DCLF's shadow epoch (OcclusionReady) is DCLF's. Not drawing it is a tap error, not the engine's map.
-		if (needed && a_map < Extensions::kOcclusionMaps && (occlusionTaken & (1u << a_map)) && !Scene::FrameView::Get().NotDrawingYet())
-			RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::Uncovered, RenderGraph::Frame::SegmentId::Count,
-				fmt::format("DCLF: occlusion map {} of frame {} was taken for the shadow epoch, which did not draw it", a_map, Scene::FrameView::Get().SceneStep()));
-		// The engine's cull of the map reads the scene lists, so make them whole again.
-		if (needed)
-			PrimaryCull::Get().RestoreSceneLists();
-		if (a_map < Extensions::kOcclusionMaps)
-			occlusionFrames.engine[a_map] += needed ? 1 : 0;
-		// A map DCLF should draw but the engine must render. Held during a load's hold, otherwise counted.
-		if (needed && a_map < Extensions::kOcclusionMaps && Extensions::OcclusionOn(a_map)) {
-			// A held map still renders at the engine's point but without the engine's cull, so it has no occluders until DCLF takes it.
-			// A map gets a new layout when it first draws (rain starts the precipitation map), and DCLF cannot draw it until a revision
-			// with that layout is installed: a re-entry holds those frames. It holds only while that work is in flight (occlusionPending),
-			// so a map DCLF cannot draw at all is the engine's at once.
-			const auto* epochs = Extensions::ShadowEpochs();
-			if (!LoadHold::Active() && epochs && epochs->occlusionPending(a_map))
-				LoadHold::BeginReentry("an occlusion map DCLF cannot draw this frame (its layout is new, or the graph rebuilds)", Snapshot::Current().get());
-			if (LoadHold::Active()) {
-				LoadHold::NoteHeld(LoadHold::View::Occlusion);
-				occlusionHeld |= 1u << a_map;
-				return needed;
-			}
-			WholeCull::Note(WholeCull::Reason::OcclusionNotTaken);
-		}
-		return needed;
+		if (a_map >= Extensions::kOcclusionMaps || !Extensions::OcclusionOn(a_map))
+			return false;
+		const std::uint32_t bit = 1u << a_map;
+		if (occlusionDrawn & bit)
+			return true;
+		++occlusionFrames.empty[a_map];
+		// OcclusionReady named what a map it did not take lacks.
+		const bool taken = occlusionTaken & bit;
+		if (taken || !(occlusionAsked & bit))
+			LoadHold::NoteUndrawable(LoadHold::View::Occlusion,
+				fmt::format("occlusion map {} was {}", a_map, taken ? "taken for the shadow epoch, which did not draw it" : "not set up at the shadow maps"));
+		return false;
 	}
 
 	FrameDriver::OcclusionFrames FrameDriver::TakeOcclusionFrames()
@@ -920,7 +900,6 @@ namespace DCLF
 		auto frames = std::exchange(occlusionFrames, OcclusionFrames{});
 		for (std::uint32_t map = 0; map < Extensions::kOcclusionMaps; ++map)
 			frames.lacking[map] = Scene::FrameView::Get().SetLacking(Extensions::OcclusionMapOf(map).phase);
-		frames.withheld = PassCapture::Get().GetStats().occlusionWithheld;
 		return frames;
 	}
 

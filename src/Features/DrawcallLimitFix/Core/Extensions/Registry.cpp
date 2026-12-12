@@ -1115,8 +1115,7 @@ namespace DCLF::Extensions
 
 			void RegisterShadowEpochs(const Api::ShadowEpochsContribution& a_epochs) override
 			{
-				if (!a_epochs.beforeShadowCasters || !a_epochs.beforeShadowMaps || !a_epochs.afterShadowMaps || !a_epochs.occlusionReady ||
-					!a_epochs.occlusionPending)
+				if (!a_epochs.beforeShadowCasters || !a_epochs.beforeShadowMaps || !a_epochs.afterShadowMaps || !a_epochs.occlusionReady)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered incomplete shadow epochs", feature));
 				if (lists.shadowEpochs.afterShadowMaps)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} contributes the shadow epochs, which {} has", feature, lists.shadowEpochsFeature));

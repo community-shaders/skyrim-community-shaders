@@ -199,8 +199,8 @@ public:
 
 	/**
 	 * @brief Renders the skylighting occlusion map (and the precipitation mask before it) using the precipitation rendering system, at
-	 * the engine's occlusion point (Main::Draw's Precipitation::RenderOcclusion call): every map Drawcall Limit Fix did not draw in the
-	 * frame's shadow epoch (RenderOcclusionAtShadowMaps), whole.
+	 * the engine's occlusion point (Main::Draw's Precipitation::RenderOcclusion call). With Drawcall Limit Fix, which draws both in the
+	 * frame's shadow epoch (RenderOcclusionAtShadowMaps), only a map it did not draw is cleared here.
 	 */
 	void RenderOcclusion();
 	/**

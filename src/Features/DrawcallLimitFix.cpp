@@ -441,9 +441,15 @@ bool DrawcallLimitFix::OcclusionReady(OcclusionMap a_map)
 	return installed && DCLF::FrameDriver::Get().OcclusionReady(a_map);
 }
 
-bool DrawcallLimitFix::OcclusionHeld(OcclusionMap a_map) const
+bool DrawcallLimitFix::OcclusionDrawn(OcclusionMap a_map)
 {
-	return installed && DCLF::FrameDriver::Get().OcclusionHeld(a_map);
+	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::Occlusion);
+	return installed && DCLF::FrameDriver::Get().OcclusionDrawn(a_map);
+}
+
+bool DrawcallLimitFix::DrawsOcclusionMaps() const
+{
+	return installed;
 }
 
 bool DrawcallLimitFix::LoadHoldsPresents() const
@@ -463,12 +469,6 @@ void DrawcallLimitFix::OcclusionView(OcclusionMap a_map)
 	if (!camera.valid)
 		return;
 	DCLF::IndirectDraws::Get().OcclusionView(a_map, camera.world, camera.frustum, camera.port);
-}
-
-bool DrawcallLimitFix::OcclusionNeedsEngine(OcclusionMap a_map)
-{
-	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::Occlusion);
-	return !installed || DCLF::FrameDriver::Get().OcclusionNeedsEngine(a_map);
 }
 
 namespace
@@ -508,11 +508,9 @@ namespace
 
 void DrawcallLimitFix::RenderPrecipitationMask(RE::Precipitation* a_precip, RE::BSGeometry* a_precipObject, bool a_dclf)
 {
-	// When DCLF draws the mask it draws every occluder from its own tables in the shadow epoch, so SetupMask is skipped
-	// and RenderMask only sets the camera and clears the mask. Otherwise the engine does it all.
-	// Held by a load, so the engine's point renders it without its cull, as DCLF's variant does.
-	const bool held = !a_dclf && OcclusionHeld(kPrecipitationOcclusion);
-	if (!a_dclf && !held) {
+	// DCLF draws every occluder from its own tables in the shadow epoch, so SetupMask is skipped and RenderMask only sets the camera and
+	// clears the mask.
+	if (!DrawsOcclusionMaps()) {
 		a_precip->SetupMask();
 	} else {
 		// What SetupMask sets: the projection and the accumulator's camera.
@@ -592,17 +590,17 @@ void DrawcallLimitFix::RenderPrecipitationAtShadowMaps()
 
 void DrawcallLimitFix::Hooks::Main_Precipitation_RenderOcclusion::thunk()
 {
-	// DCLF drew the mask in this frame's shadow epoch, so it is done. Otherwise the engine renders it whole.
 	auto& dclf = globals::features::drawcallLimitFix;
 	if (RenderGraph::Engine::Native::Active()) {
-		// Native makes no engine render call: a map DCLF did not draw this frame has no occluders, as a held map has. The capture placed
-		// its camera.
-		if (NativeEngineMask() && dclf.OcclusionNeedsEngine(kPrecipitationOcclusion))
-			dclf.OcclusionView(kPrecipitationOcclusion);
+		if (NativeEngineMask())
+			(void)dclf.OcclusionDrawn(kPrecipitationOcclusion);
 		return;
 	}
-	if (!globals::shaderCache->IsEnabled() || !EngineMaskObject() || dclf.OcclusionNeedsEngine(kPrecipitationOcclusion))
+	auto* object = globals::shaderCache->IsEnabled() && dclf.DrawsOcclusionMaps() ? EngineMaskObject() : nullptr;
+	if (!object)
 		func();
+	else if (!dclf.OcclusionDrawn(kPrecipitationOcclusion))
+		dclf.RenderPrecipitationMask(CS_ENGINE_READ(Sky, RecordTime, globals::game::sky)->precip, object, false);
 }
 
 void DrawcallLimitFix::Prepass()

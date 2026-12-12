@@ -493,8 +493,6 @@ namespace DCLF::LoadHold
 		const std::lock_guard lock(HoldLock());
 		reentryThisFrame = true;
 		const auto now = state.load(std::memory_order_acquire);
-		// The first world frames after a load's hold can still need a re-entry, because the graph rebuilds for re-made targets
-		// and shadow views and occlusion maps are not DCLF's for a frame.
 		if ((now == HoldState::Idle || now == HoldState::Releasing) && !reentryBlocked && !Scene::FrameView::Get().NotDrawingYet() &&
 			!Scene::FrameView::LoadShownIn(a_frame)) {
 			hold = {};

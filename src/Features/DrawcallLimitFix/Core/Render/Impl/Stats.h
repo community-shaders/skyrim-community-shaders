@@ -10,7 +10,6 @@ namespace DCLF
 		std::uint64_t shadowUnbuilt = 0;  // covered frames whose publication had no shadow payload
 		// Frames whose views were left to the engine because there was no shape or payload yet.
 		std::uint64_t shadowUnrecorded = 0;
-		std::uint64_t occlusionUnrecorded = 0;  // maps left to the engine for lack of the revision's shape
 		// Atomic because the report exchanges them.
 		std::atomic<std::uint64_t> snapshotsBuilt{ 0 }, snapshotsCoalesced{ 0 }, snapshotsWithoutDraws{ 0 };
 		std::atomic<std::uint64_t> payloadsInstalled{ 0 };

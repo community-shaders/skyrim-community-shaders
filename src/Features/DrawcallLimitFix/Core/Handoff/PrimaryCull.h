@@ -172,8 +172,8 @@ namespace DCLF
 		struct ListCounters
 		{
 			std::uint64_t frames = 0, published = 0, built = 0;
-			std::uint64_t notToggled = 0, notCurrent = 0, noExclusion = 0, noOcclusion = 0;
-			std::uint64_t restored = 0, restoreDetached = 0, unexcluded = 0, lostWhileOut = 0, engineFrames = 0, notKeepable = 0;
+			std::uint64_t notToggled = 0, notCurrent = 0, noExclusion = 0;
+			std::uint64_t unexcluded = 0, lostWhileOut = 0, engineFrames = 0, notKeepable = 0;
 			std::array<std::uint64_t, 5> notKeepableBy{};
 			std::uint64_t filtered = 0, entries = 0, removed = 0, kept = 0, rebuilt = 0, lateRebuilds = 0, rebuildTicks = 0, rebuildEntries = 0;
 			std::uint64_t rebuildStructure = 0, rebuildFilter = 0, rebuildWitness = 0, rebuildDirty = 0;
@@ -215,11 +215,6 @@ namespace DCLF
 		void PublishListFilter();
 		/** @brief Render thread. Whether this frame's scene lists leave DCLF's roots out. */
 		bool ListsFiltered() const { return listsFiltered.load(std::memory_order_acquire); }
-		/**
-		 * @brief Render thread. The engine is drawing an occlusion map whose Precipitation::SetupMask culls the lists, so put the left-out
-		 * roots back first.
-		 */
-		void RestoreSceneLists();
 		/** @brief Any thread. A root attached or detached under a category node is queued. Anything higher rebuilds the kept lists. */
 		void NoteListStructure(const RE::NiNode* a_parent, RE::NiAVObject* a_child, bool a_attached);
 		/** @brief Render thread. A hidden bit on a structure node rebuilds the kept lists. */
@@ -359,9 +354,7 @@ namespace DCLF
 		struct ListStats
 		{
 			std::uint64_t frames = 0, published = 0, built = 0;
-			std::uint64_t notToggled = 0, notCurrent = 0, noExclusion = 0, noOcclusion = 0;
-			std::uint64_t restored = 0;
-			std::uint64_t restoreDetached = 0;  // roots detached since the snapshot, not restored
+			std::uint64_t notToggled = 0, notCurrent = 0, noExclusion = 0;
 			std::uint64_t unexcluded = 0;  // must be 0: filtered lists without a full-frustum exclusion
 			std::uint64_t lostWhileOut = 0;
 			std::uint64_t engineFrames = 0, notKeepable = 0;

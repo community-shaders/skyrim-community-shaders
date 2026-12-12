@@ -38,7 +38,6 @@ namespace DCLF
 			std::uint32_t volumetricWithheld = 0;  // volumetric-only passes (hint 8) kept out of batch group 15
 			std::uint32_t directWithheld = 0;  // shadow passes of hints 11, 7 and 3, which bypass RegisterPass
 			std::uint32_t mainWithheld = 0;
-			std::uint32_t occlusionWithheld = 0;
 			std::uint32_t holdWithheld = 0;
 			// Of those, lit passes into the main views the frame's claims do not draw: the load hold waits for them.
 			std::uint32_t holdNobody = 0;
@@ -218,8 +217,6 @@ namespace DCLF
 			const auto renderers = std::atomic_load(&mainRenderers);
 			return renderers && renderers->contains(a_batch);
 		}
-		/** @brief Render thread, before Precipitation::SetupMask. The occlusion map's phase if DCLF draws it, else 0. */
-		void SetOcclusionPhase(std::uint8_t a_phase) { occlusionPhase.store(a_phase, std::memory_order_release); }
 		/** @brief The shadow views' render modes: 0xD plain, 0xE clamped, 0xF paraboloid. */
 		static constexpr std::uint32_t kFirstShadowMode = 0xD;
 		/** @brief Which batch renderers belong to shadow views, with each view's render mode index. */
@@ -268,7 +265,7 @@ namespace DCLF
 		std::array<std::atomic<std::uint32_t>, kShadowModes> shadowWithheld{};
 		std::atomic<std::uint32_t> volumetricWithheld{ 0 };
 		std::atomic<std::uint32_t> directWithheld{ 0 };
-		std::atomic<std::uint32_t> mainWithheld{ 0 }, occlusionWithheld{ 0 }, holdWithheld{ 0 }, holdNobody{ 0 };
+		std::atomic<std::uint32_t> mainWithheld{ 0 }, holdWithheld{ 0 }, holdNobody{ 0 };
 		std::atomic<std::uint32_t> pendingWithheld{ 0 }, baseMipsWithheld{ 0 };
 		mutable std::atomic<std::uint32_t> dclfKept{ 0 };
 		mutable std::atomic<std::uint32_t> mainNobodyWaiting{ 0 }, mainNobodyKept{ 0 };
@@ -315,7 +312,6 @@ namespace DCLF
 		static_assert(static_cast<std::size_t>(Api::DrawFamily::Count) <= 32, "ViewRenderers::familyOwned is a 32-bit mask by family");
 		/** @brief The OwnRenderers views' test at every main-mode insertion point, after WithholdMain. */
 		bool WithholdOwn(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass);
-		std::atomic<std::uint8_t> occlusionPhase{ 0 };
 		struct OcclusionGroupHook;
 		friend struct OcclusionGroupHook;
 		std::shared_ptr<const SetSnapshot> frameSet;

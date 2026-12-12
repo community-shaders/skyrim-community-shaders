@@ -120,7 +120,7 @@ lane and pool, and every frame draws the newest complete snapshot of it.
 | `EarlyPrepass` | Posts the accumulate inputs for the next scene pass; answers the last pass's captures | | |
 | `Main::RenderDepth`, world drawn | `FrameDriver::DepthCommitted`: the **Z-prepass epoch** (trigger `depth.committed`), the reflection's faces and the first-person depth committed inside its commit (it hosts their passes) | | Tree wind and fade state (compute queue), texture transforms, phase 1, the reflection's faces' cull, HZB, phase 2, the first-person cull, the faces' draws, the first-person depth and forward sort, visibility events |
 | RenderDepth's first-person draw | The first-person subtree's culled bits (`NoteFirstPersonCulled`); the engine's residue | | |
-| Skylighting's `RenderOcclusion` (the engine's occlusion point) | A map the shadow epoch did not draw, rendered whole by the engine (`OcclusionNeedsEngine`) | | |
+| Skylighting's `RenderOcclusion` (the engine's occlusion point) | A map the shadow epoch did not draw, cleared so that it holds no occluders (`OcclusionDrawn`) | | |
 | `Prepass` | Latches the accumulator; refreshes the camera-dependent frame constants; Light Limit Fix's light culling epoch | | |
 | The main pass's opaque batches | `BeforeOpaquePass`: `CaptureMainPass`. `AfterOpaquePass`: the **colour epoch** (trigger `opaque.after`) | | The drawn set into the G-buffer, depth EQUAL; decals; Terrain Blending's terrain |
 | The engine's blended draw | The **forward epoch** (trigger `blended.draw`) | | Blended objects back to front; refraction normals |
@@ -315,7 +315,7 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     one that ended at a stall or the cap is not started again until a frame without its condition. Frame generation is not held.
 -   **Undrawable shadow views and occlusion maps** (`LoadHold::NoteUndrawable`: an unstaged graph rebuild or no host in
     `IndirectDraws::ShadowViewCapacity`, the shadow epoch not recorded in `DecideShadowCoverage`, an occlusion map DCLF cannot
-    draw in `FrameDriver::OcclusionNeedsEngine`) are held during a hold, which then waits for them. In a world frame outside a hold
+    draw in `FrameDriver::OcclusionReady` and `OcclusionDrawn`) are held during a hold, which then waits for them. In a world frame outside a hold
     they are a tap error (`Uncovered`). A tour with save, load, `coc` and the map never hit them. The shadow maps
     are imported once, when the placements are built: the engine target set keeps their textures for the session.
 -   **The settled signal** is the coordinator's (`ScenePublication::settled`: its pass built the scene and no slot waits on a
@@ -1358,8 +1358,8 @@ payload's parts by value. A commit builds nothing, prepares nothing and compares
     revision names (versions, draw bound, pipeline set, lookups) and engine setup (viewport, frame block sizes), never of a frame's
     values. Max counts come from the scene's draw bound, never a frame's draws; shadow capacities from `ShadowBoundsOf`. The shadow
     shape is made from predicted view layouts (`ShadowViewLayout`: slot, mode, target, slice, rectangle, raster state): every
-    placement, which `DecideShadowCoverage` predicts before the engine draws, then the occlusion maps' as last set up
-    (`PredictedOcclusion`).
+    placement, which `DecideShadowCoverage` predicts before the engine draws, then the occlusion maps', placed
+    over their whole targets at setup (`ShadowEngine::PlaceOcclusionMaps`).
 -   **The revision assembler** (`AssembleRevision`, ORG's `RevisionAssembler`): one fragment per slot (the versions, a shape per
     epoch and shadow or occlusion variant, a recording per epoch). An unchanged fragment is inherited, so an unchanged revision is
     cheap. A failed or dropped recording (dropped by a graph build) makes the revision again.
@@ -1713,7 +1713,7 @@ sun exclusion nor local shadow lights are preconditions of the stand-in (`Primar
 ### The scene lists without DCLF's roots
 
 Roots that are admitted, not mixed, with `Cut::walk` clear, and removed from the cascades by the frame's sun exclusion are left out
-of the six scene lists while DCLF draws both occlusion maps (`PrimaryCull::PublishListFilter`, `Core/Handoff/SceneLists.cpp`).
+of the six scene lists, since DCLF draws both occlusion maps (`PrimaryCull::PublishListFilter`, `Core/Handoff/SceneLists.cpp`).
 -   `ListReason` records why a root stays: not eligible, not admitted, mixed, walked, or not sun-excluded.
 -   A detour on `DrawWorld_BuildSceneLists` (`0x14064bc20`) applies the filter on the build's own job. Each list keeps an entry,
     because its job sets the frustum up from the first.
@@ -1727,8 +1727,8 @@ of the six scene lists while DCLF draws both occlusion maps (`PrimaryCull::Publi
 -   **What changes kept lists**: structure changes (`NoteListStructure`) rebuild them; root attaches and detaches under a category
     node are queued (`listEvents`, applied in order by `ApplyListEvents`); a hidden bit on a listed node, a new filter, or the
     build's globals also rebuild.
--   `RestoreSceneLists` puts the roots back before an engine `SetupMask`, since only the occlusion maps read the lists between the
-    list jobs and `ClearLists`. It re-inserts only roots its candidates hold and leaves out a root no longer under the scene node.
+-   Nothing puts the roots back: only the occlusion maps read the lists between the list jobs and `ClearLists`, and the engine's
+    `SetupMask` never runs with DCLF.
 -   **Invariants:** roots the build's job releases go to `listGraveyard`, handed to the retire queue at Present; after a kept frame the
     engine's build must clear the lists first (missing it once put every root in twice and hung the render thread).
 -   Measured at Riverwood: about 8,500 of 11,100 entries left out a frame; the sun's `objectArray` from 2,163 to 539 entries.
@@ -3028,7 +3028,7 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
         exclusion (a cell change), so neither falls back.
     -   **A load's hold** (`Core/Render/LoadHold.{h,cpp}`, [Load screens](#load-screens)). After every load, DCLF's sun cascades and
         occlusion maps are not covered for a few dozen frames (its views come from frames that draw the world). While the hold lasts it
-        keeps the sun's whole skip and renders those maps without the engine's cull (`OcclusionHeld`), behind the loading menu it keeps
+        keeps the sun's whole skip and leaves those maps without occluders, behind the loading menu it keeps
         open; a frame with a view held is not settled. Until 5.5.1 this was the startup hold, for the session's first load only, under a
         black screen drawn by the CS overlay.
     -   Without the subset such a caster had no shadow at all: on test2, a RaceMenu-morphed body or BodySlide outfit (a dynamic vertex
@@ -3107,8 +3107,7 @@ engine's precipitation occlusion mask with or without it.
     flag of `TogglePrecipitationOcclusionMap` on, either weather's precipitation rain or snow, and a precipitation object). The mask's
     occluders are then the engine's rule (`EnginePrecipitationTechnique`: `BSShaderProperty`'s `GetPrecipitationOcclusionMapRenderPasses`,
     vfunc `0x2D`, AE `0x1414afd50`), with no size test, and no tree-animated or anisotropic-lit occluder. The mask's render
-    (`DrawcallLimitFix::RenderPrecipitationMask`) is the shell's, Skylighting's points calling it too. The scene lists' filter needs
-    only the maps that can render to be DCLF's (`ListFilterReady`), so it is no longer off without Skylighting.
+    (`DrawcallLimitFix::RenderPrecipitationMask`) is the shell's, Skylighting's points calling it too.
 -   Each map has its set phase and view bit (`kSetOccluderSky` / `kViewSkyOccluder`, `kSetOccluderPrecipitation` /
     `kViewPrecipOccluder`), its occluder rule (`OccluderRules.cpp`), and its target: Skylighting's texture for the sky map, depth
     target 10 for the mask.
@@ -3123,17 +3122,17 @@ engine's precipitation occlusion mask with or without it.
     main camera takes, less the margin (`SkyFloorHeight`): never fewer occluders than the grid the probes read; a few more on a frame
     whose camera moved a grid cell up. After a reset it is none, as Skylighting's own test.
 -   **In the shadow epoch** (`Schedule/Frame.cpp`: no epoch of its own). The maps' views are the shadow shape's after the placements
-    (their slots, `OcclusionSlot`; layouts as last set up, `PredictedOcclusion`, the publication's toggles' maps), culled in the same
+    (their slots, `OcclusionSlot`; layouts as placed at setup, so a map's first frame, as when rain starts, needs no new shape), culled in the same
     dispatch and drawn by the same passes; a frame's set of drawn views (placements and maps) is a variant of the recordings
     (`ShadowFrame::activeViews`), so a frame without a map (interiors, Skylighting not drawing) records no map work, and
     a map not drawn gets a zero latch. Why: the maps' own epoch cost its external entry and exit barriers, its latched copies and its
     culling dispatch (about 7-12 us and 15 us) every frame they drew.
 -   **The shell's calls** (`src/Features/DrawcallLimitFix.h`). At the shadow maps, before the engine draws them (Deferred's
     `Main_RenderShadowMaps` hook, Skylighting's `RenderOcclusionAtShadowMaps`): `OcclusionReady`, whether DCLF draws the map in the
-    frame's shadow epoch (the selected revision's shadow shape has its view at the layout set up, and the set draws its phase); if so
-    `SetupMask` is skipped, the camera is set up (`OcclusionView`, DCLF's view) and `RenderMask` only clears; `AfterShadowMaps` draws
-    the maps taken with the shadow views. At the engine's occlusion point (`Skylighting::RenderOcclusion`), `OcclusionNeedsEngine`: a
-    map the shadow epoch did not draw (not taken, or not drawn) is rendered there whole, as before DCLF. The sky direction and the
+    frame's shadow epoch; if so the camera is set up (`OcclusionView`, DCLF's view) and `RenderMask` only clears; `AfterShadowMaps`
+    draws the maps taken with the shadow views. A map it cannot draw is held during a load's hold, and else is a tap error that names
+    what is missing. At the engine's occlusion point (`Skylighting::RenderOcclusion`) a map the shadow epoch did not draw
+    (`OcclusionDrawn`) is cleared, so it holds no occluders. The engine's `SetupMask` runs only without DCLF. The sky direction and the
     reset are chosen once a frame, wherever the frame's first map is set up (`BeginOcclusionFrame`).
 -   **Why the shadow maps' point is safe.** Main::Draw runs `RenderShadowMaps` (+0x2EC), `RenderDepth` (+0x395), the precipitation
     occlusion (+0x3A1), then `RenderWorld` (+0x831). The occluders and their views are the shadow epoch's payload, index pool and latch

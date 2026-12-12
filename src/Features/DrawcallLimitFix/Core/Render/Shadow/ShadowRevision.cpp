@@ -240,7 +240,7 @@ namespace DCLF
 		a_next.shadow = shadow;
 		auto& drawPipelines = DrawPipelines::Get();
 		a_next.shadowRasterStates = drawPipelines.ShadowRasterStateCount();
-		a_next.occlusionLayouts = PredictedOcclusion(false);
+		a_next.occlusionLayouts = OcclusionLayouts();
 		a_next.shadowPlacements = shadowPlacements;
 		a_next.shadowActiveViews = lastActiveViews;
 		a_next.shadowSlots = SlotBuffers();

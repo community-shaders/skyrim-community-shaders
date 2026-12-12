@@ -115,7 +115,6 @@ namespace DCLF
 			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
 				stats.viewFamilyWithheld[v][f] = viewRenderers[v].ownFamilyWithheld[f].exchange(0, std::memory_order_relaxed);
 		}
-		stats.occlusionWithheld = occlusionWithheld.exchange(0, std::memory_order_relaxed);
 		stats.holdWithheld = holdWithheld.exchange(0, std::memory_order_relaxed);
 		stats.holdNobody = holdNobody.exchange(0, std::memory_order_relaxed);
 		stats.pendingWithheld = pendingWithheld.exchange(0, std::memory_order_relaxed);
@@ -1023,24 +1022,15 @@ namespace DCLF
 	};
 
 	/**
-	 * @brief The occlusion maps' registration (FUN_1414b2c20, render mode 0x1C) inserting into group 14. A member of the map's
-	 * occluder phase is withheld, since DCLF draws it into the map.
+	 * @brief The occlusion maps' registration (FUN_1414b2c20, render mode 0x1C) inserting into group 14, when the engine culls a map.
 	 */
 	struct PassCapture::OcclusionGroupHook
 	{
 		static void thunk(RE::BSBatchRenderer* a_batch, RE::BSRenderPass* a_pass, std::uint32_t a_group, std::uint32_t a_arg)
 		{
 			auto& capture = PassCapture::Get();
-			const std::uint8_t phase = capture.occlusionPhase.load(std::memory_order_acquire);
-			const bool live = a_pass && a_pass->geometry;
-			if (live && capture.HeldByLoad(a_pass))
+			if (a_pass && a_pass->geometry && capture.HeldByLoad(a_pass))
 				return;
-			if (phase && live && !!Policy::WithholdFromEngine())
-				if (const auto set = std::atomic_load(&capture.frameSet); set && (set->drawn & phase) && capture.HeldPhase(*set, a_pass->geometry, phase)) {
-					capture.occlusionWithheld.fetch_add(1, std::memory_order_relaxed);
-					return;
-				}
-			// The engine draws every other occluder, and all of them when the map is not DCLF's.
 			capture.KeepForEngine(a_batch, a_pass);
 			func(a_batch, a_pass, a_group, a_arg);
 		}
