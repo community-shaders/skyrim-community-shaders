@@ -8,6 +8,7 @@
 
 ## Subsystems
 
+- **[View Modes](./view-modes.md)** - Adding debug views (heatmaps, buffer views, world markers, panels) to a feature
 - **[Scene Settings Framework](./scene-settings-framework.md)** - Interior/time-of-day/weather/location setting overrides, the generated catalog, and what the port left out
 
 ## Quick Links
