@@ -95,6 +95,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Core validation errors outside pipeline creation (clears and zero-fills in attachment layouts, `kREFLECTIONS` among them,
+    clear barriers with shader access, timestamps not reset in replayed lists, present modes without their feature, and streaming
+    windows relocated with barriers on mip 0 alone): none in `core-validation` on an RX 7800 XT; decision TBD.
 -   Tripwire: judging a call through another plugin's handle patch walked both vtables with unwind lookups for every
     foreign call (1.6-4.6 us); a patch map per slot state and per-thread call-site verdicts bring it to 0.5 us (1.6-3.0 us
     through a patch, the stack walk); decision 528 (`plans/patch-cache.md`).
@@ -574,17 +577,40 @@ chased unless one recurs with a DCLF or CS frame on the stack:
       a culled batch for 150 s while the layer's queue threads were idle (stacks and dump in the run).
     - **Next:** only if GPU-AV is needed again. For the hang, find the cull job `Await` waits for in the dump.
 
--   **Core validation errors outside pipeline creation** (2026-12-11, RX 7800 XT, native Vulkan, run
-    `1211-190021-crashsweep-final-corevalid-long-cs-core2`; the layer stops at 10 reports an id). The run passed; none
-    was chased.
-    - `vkCmdClearColorImage-imageLayout-00004`, `vkCmdClearDepthStencilImage-imageLayout-00011`: clears of `Native::Texture2D`
-      images, `Native::BackBuffer` and `Engine::Depth::kMAIN` name the transfer layout while the image is in its attachment layout.
-    - `vkCmdPipelineBarrier-pImageMemoryBarriers-02819` / `-02820`: shader accesses with the all-transfer stage.
-    - `vkCmdWriteTimestamp-None-00830`: timestamps in queries that were not reset.
-    - `vkCmdDraw-None-09600`: `Engine::Cubemap::kREFLECTIONS` and a texture streaming window in another layout than expected.
-    - `VkSwapchainPresentModesCreateInfoKHR`: lists `FIFO_LATEST_READY` without its feature.
-    - **Next:** find each one's recording site. Run `native-vulkan` with `org.validation=true` and
-      `VK_KHRONOS_VALIDATION_VALIDATE_CORE=1`.
+-   **FSR frame generation with core validation reports wrong layouts** (2026-12-11, RX 7800 XT, native Vulkan, the
+    unchanged base, run `1211-194040-crashsweep-final-native-fg-core-vkcore-fgbase`). `core-validation` runs without frame
+    generation, so it does not cover these.
+    - `VkImageMemoryBarrier-newLayout-01198`, and `vkCmdDraw-None-09600` on `nv.sl.common.clone.tagVolatile.*`: the copies of the
+      tagged depth, motion vectors and HUD-less colour are in another layout than their commands expect. They are made in
+      `sl.common`, which our Streamline build does not rebuild. Unchanged on the fixed build (run
+      `1211-195718-vkcore-native-fg-core-vkcore-fgfix`).
+    - `vkCmdDraw-None-09600` on the swapchain images, every frame: a command buffer expects SHADER_READ_ONLY while the image is in
+      PRESENT_SRC. It carries BasicRHI's name "Swapchain Initial Layout 2", but BasicRHI submits that one only for an image's
+      first use. A reused handle, recorded by FFX's swap chain, would explain that. Not traced.
+    - `vkAllocateDescriptorSets`: a pool without storage buffers (warning). Its caller was not traced.
+    - **Next:** check whether CS's tags name the layouts the images are in.
+
+-   **Guest: `kREFLECTIONS` is drawn in the wrong layout** (`vkCmdExecuteCommands-commandBuffer-00001`, 2026-12-11, RX 7800 XT,
+    runs `1211-194656-vkcore-guest-core-validation-vkcore-guest` and, on the base,
+    `1211-195014-crashsweep-final-guest-core-validation-vkcore-guestbase`; at the layer's limit of 400 in both). A secondary command
+    buffer expects COLOR_ATTACHMENT for the cube's faces (mip 0) while the image is in SHADER_READ_ONLY. Native Vulkan does not
+    show it. The recorder was not traced.
+    - The guest runs also report `VkShaderModuleCreateInfo-pCode-08740` (DotProduct capability without its feature).
+    - **Next:** find who records that secondary buffer, DXVK's deferred recording or the interop, and who leaves the cube readable.
+
+-   **FidelityFX destroys image views a frame too early** (`vkDestroyImageView-imageView-01026`, 2026-12-11). Its Vulkan backend
+    destroys dispatch N - 3's views while it records dispatch N, and CS allows 4 frames in flight, so the GPU may still use them.
+    The fix is in the Streamline fork, not yet pinned: `sl.fsr` keeps the views for 8 evaluated frames (branch
+    `fix/fsr-view-retire`). Until it is pinned, `core-validation` fails on this id.
+    - The upscaler's other rings hold 4 frames. Measured on AMD's DLL (RX 7800 XT, native Vulkan, run
+      `1211-201307-vkcore-fsr-native-vulkan-tour-vkcore-ring-native2`): one dispatch a frame and at most 3 earlier ones unfinished
+      when the next is recorded; a descriptor set is rewritten after 40 dispatches at the least, constants after 691, and a view is
+      destroyed after 3. Nothing else is destroyed during a dispatch. Guest has the same set and view distances and at most 1
+      unfinished (`1211-200809-vkcore-fsr-guest-tour-vkcore-ring-guest`).
+    - Not measured: the D3D12 backend, whose source destroys nothing per frame, and frame generation. `sl.fsr_g` hands the same
+      Vulkan backend to frame generation, whose interpolation context moves the view ring twice a frame, and `sl.fsr`'s wrapper does
+      not cover it; no run has shown the error there.
+    - **Next:** pin the fix, then measure frame generation's rings the same way.
 
 -   BasicRHI held `timelinesMutex` across `vkGetSemaphoreCounterValue` / `vkSignalSemaphore`, a lock cycle with GPU-AV's
     queue thread. Both calls now run unlocked on a pinned timeline (BasicRHI 991c2aa). The layer's own semaphore timeouts
