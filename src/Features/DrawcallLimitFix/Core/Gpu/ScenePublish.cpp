@@ -256,6 +256,7 @@ namespace DCLF::ScenePublish
 			{
 				std::atomic<std::uint64_t> waitNs{ 0 }, waitMaxNs{ 0 }, makeNs{ 0 }, makeMaxNs{ 0 };
 			} sealCuts, takeCuts;
+			std::atomic<std::uint64_t> cutsShared{ 0 }, cutsSharedMax{ 0 };  // cuts that got another one's table, and the most cuts one table was made for
 			std::atomic<std::uint64_t> sealObserveNs{ 0 }, sealComposeNs{ 0 }, sealCopyNs{ 0 }, takeMaxNs{ 0 };
 			std::atomic<std::uint64_t> composerPasses{ 0 }, composerNs{ 0 }, composerMaxNs{ 0 }, composerComposed{ 0 }, composerInstalls{ 0 };
 			std::atomic<std::uint64_t> tablesMade{ 0 }, changed{ 0 }, missing{ 0 }, pruned{ 0 }, pruneNs{ 0 }, pruneSliceMaxNs{ 0 };
@@ -1617,23 +1618,27 @@ namespace DCLF::ScenePublish
 		// many milliseconds.
 		std::uint32_t g_indexLane = 1;
 
-		/** @brief The lane: the tables of the cuts sent so far, in their order. Each step's readers start from here. */
+		/** @brief The lane: one table for the cuts that wait. Their steps' readers start from here. */
 		void MakeTables(State& a_state)
 		{
-			for (Cut cut; Cuts().TryPop(cut);) {
-				g_cutsWaiting.fetch_sub(1, std::memory_order_relaxed);
+			(void)ShareTable(Cuts(), [&a_state](bool a_seal, const std::vector<Cut>& a_cuts) {
+				g_cutsWaiting.fetch_sub(static_cast<std::uint32_t>(a_cuts.size()), std::memory_order_relaxed);
 				if (g_indexLane > 1)
 					std::this_thread::sleep_for(std::chrono::milliseconds(g_indexLane));
 				const auto start = NowNs();
-				cut.seal ? SealTable(a_state) : TakeTable(a_state);
+				a_seal ? SealTable(a_state) : TakeTable(a_state);
 				const auto made = NowNs();
-				auto& stats = cut.seal ? g_stats.sealCuts : g_stats.takeCuts;
-				stats.waitNs.fetch_add(start - cut.sentNs, std::memory_order_relaxed);
-				AddMax(stats.waitMaxNs, start - cut.sentNs);
-				stats.makeNs.fetch_add(made - start, std::memory_order_relaxed);
-				AddMax(stats.makeMaxNs, made - start);
-				cut.step->table.Make(a_state.table);
-			}
+				for (const auto& cut : a_cuts) {
+					auto& stats = cut.seal ? g_stats.sealCuts : g_stats.takeCuts;
+					stats.waitNs.fetch_add(start - cut.sentNs, std::memory_order_relaxed);
+					AddMax(stats.waitMaxNs, start - cut.sentNs);
+					stats.makeNs.fetch_add(made - start, std::memory_order_relaxed);
+					AddMax(stats.makeMaxNs, made - start);
+				}
+				g_stats.cutsShared.fetch_add(a_cuts.size() - 1, std::memory_order_relaxed);
+				AddMax(g_stats.cutsSharedMax, a_cuts.size());
+				return a_state.table;
+			});
 		}
 
 		/**
@@ -3305,10 +3310,10 @@ namespace DCLF::ScenePublish
 			load(g_stats.composerMaxNs) / 1000.0, load(g_stats.composerComposed), load(g_stats.tablesMade), load(g_stats.changed), load(g_stats.missing),
 			load(g_stats.pruned), load(g_stats.pruneNs) / 1e6, load(g_stats.pruneSliceMaxNs) / 1000.0);
 		out += fmt::format("; takes: {} ({:.1f} us mean, {:.1f} us max on the main thread), their tables: {:.1f} us mean until the lane starts ({:.1f} us max), {:.1f} us mean to make ({:.1f} us max); "
-						   "{} entries composed again, the player's and projectiles' {}, {} tables made, {} keys changed",
+						   "{} entries composed again, the player's and projectiles' {}, {} tables made, {} keys changed; {} cuts shared another's table ({} at most)",
 			takes, mean(load(g_stats.takeNs), takes), load(g_stats.takeMaxNs) / 1000.0, mean(load(g_stats.takeCuts.waitNs), takes), load(g_stats.takeCuts.waitMaxNs) / 1000.0,
 			mean(load(g_stats.takeCuts.makeNs), takes), load(g_stats.takeCuts.makeMaxNs) / 1000.0, load(g_stats.takeComposed),
-			load(g_stats.mainEntries), load(g_stats.mainTables), load(g_stats.mainChanged));
+			load(g_stats.mainEntries), load(g_stats.mainTables), load(g_stats.mainChanged), load(g_stats.cutsShared), load(g_stats.cutsSharedMax));
 		out += fmt::format(
 			"; events: {} scene updates, {} fade notes ({} off the main thread), {} bound publishes ({} bounds read), {} watched late; records: {} nodes, {} properties, {} alphas, {} geometries",
 			load(g_stats.updates), load(g_stats.fadeNotes), load(g_stats.fadeNotesOff), load(g_stats.boundPublishes), load(g_stats.boundsRead),
