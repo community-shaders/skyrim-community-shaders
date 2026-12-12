@@ -97,7 +97,7 @@ Confirmed in game; details in the decision named.
 
 -   Core validation errors outside pipeline creation (clears and zero-fills in attachment layouts, `kREFLECTIONS` among them,
     clear barriers with shader access, timestamps not reset in replayed lists, present modes without their feature, and streaming
-    windows relocated with barriers on mip 0 alone): none in `core-validation` on an RX 7800 XT; decision TBD.
+    windows relocated with barriers on mip 0 alone): none in `core-validation` on an RX 7800 XT; decision 544.
 -   Tripwire: judging a call through another plugin's handle patch walked both vtables with unwind lookups for every
     foreign call (1.6-4.6 us); a patch map per slot state and per-thread call-site verdicts bring it to 0.5 us (1.6-3.0 us
     through a patch, the stack walk); decision 528 (`plans/patch-cache.md`).

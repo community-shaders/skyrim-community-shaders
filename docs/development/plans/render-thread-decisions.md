@@ -4496,3 +4496,18 @@ pushes until the user is back.
        design until something other than memory needs it.
      - Not confirmed: why one batch in six costs 1.5-2 ms more. Base 9e08f9f62f exited silently once in flight
        (`1211-182007-relocwritten-base-...-b2`), with no dump and no repeat. Guest ran on the DXVK DLLs of 9 December.
+
+544. **Core validation outside pipeline creation is clean on native Vulkan, and the lab's `core-validation` config guards it**
+     (lead vkcore, RX 7800 XT).
+     - CS declares a context clear as a clear, not as an attachment or shader write (`NativeDeviceContext.cpp`). BasicRHI
+       (32b603b) resets timestamps in the command list, so a replayed list resets them too, and names only the present modes it
+       uses. With 543's barrier range, the tour's only error left is FSR's.
+     - **FSR and 4 frames in flight:** FidelityFX's Vulkan backend destroys dispatch N - 3's image views while it records dispatch N.
+       Its other rings hold 4 frames at our use: one upscaler dispatch a frame, descriptor sets rewritten after 40 dispatches and
+       constants after 691. So the frame clock stays at 4, and `sl.fsr` keeps the views for 8 evaluated frames (Streamline
+       455ce89, branch `fix/fsr-view-retire`). **Not pinned yet:** it waits for a push to the Streamline fork, and
+       `core-validation` fails on `01026` until then. With the pin, assert `FrameClock::kSlots` against `sl::kFSRHostFramesInFlight`.
+     - Not measured: frame generation's rings, which advance twice a frame and which the wrapper does not cover. Open defects: frame
+       generation's and guest's layout errors, both also on the base.
+     - A default `TextureSubresourceRange` means the first mip of the first slice. Only the relocation batch had been caught by
+       it. Proposed, not done: a whole-resource default or a required range.
