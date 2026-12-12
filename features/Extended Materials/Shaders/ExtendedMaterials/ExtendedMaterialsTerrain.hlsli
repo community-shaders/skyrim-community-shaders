@@ -315,24 +315,33 @@ bool ComputeTerrainParallaxShadowBaseHeight(PS_INPUT input, float2 coords, float
 	return true;
 }
 
-// Soft shadow along light L, marched like the object path: up to four taps toward the
-// light, summed with the same 4/tapCount strength so terrain and meshes match.
+// Horizon-tested soft shadow along light L; see ParallaxShadowRay. Terrain heights are centered
+// ScaleDisplacement values, for which the POM march's UV offset is 0.1 per height unit for both
+// the legacy and PBR paths. A blend never exceeds the tallest layer, so 0.5 * max HeightScale
+// bounds the ray.
 float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6], float3 L, float sh0, uint tapCount, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
 {
-	float shadowStrength = ShadowIntensity * (4.0 / tapCount);
-	float2 rayDir = L.xy * 0.1;
-	float4 multipliers = rcp(float4(1, 2, 3, 4) + noise);
-	float occlusion = 0.0;
+	float maxHeightScale = max(params[0].HeightScale, max(params[1].HeightScale, max(params[2].HeightScale,
+																					 max(params[3].HeightScale, max(params[4].HeightScale, params[5].HeightScale)))));
+	float2 texDims;
+	TexColorSampler.GetDimensions(texDims.x, texDims.y);
+	// InitializeTerrainMipLevels gives every layer the same mip.
+	float texelUV = exp2(mipLevels[0]) * rcp(max(texDims.x, texDims.y));
+	ParallaxShadowRay ray = MakeParallaxShadowRay(L, 0.1, sh0, 0.5 * maxHeightScale, max(maxHeightScale, 1e-3), texelUV);
+	[branch] if (!ParallaxShadowRayIsUseful(ray)) return 1.0;
+
+	float visibility = 1.0;
 	[unroll] for (uint i = 0; i < 4; i++)
 	{
 		[branch] if (i < tapCount)
 		{
+			float t = ParallaxShadowTapRise(ray, i, tapCount, noise);
 			float heights[6] = { 0, 0, 0, 0, 0, 0 };
-			float shi = TERRAIN_HEIGHT_AT(coords + rayDir * multipliers[i], mipLevels, 1.0, heights);
-			occlusion += max(0, shi - sh0);
+			float h = TERRAIN_HEIGHT_AT(coords + ray.uvPerRise * t, mipLevels, 1.0, heights);
+			visibility = min(visibility, ParallaxShadowTapVisibility(ray, sh0, t, h));
 		}
 	}
-	return 1.0 - saturate(occlusion * shadowStrength);
+	return ParallaxShadowFinish(visibility);
 }
 
 float GetParallaxSoftShadowMultiplierTerrain(PS_INPUT input, float2 coords, float mipLevel[6], float3 L, float sh0, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
