@@ -3798,7 +3798,6 @@
     "feature.screen_space_gi.toggles": "Interrupteurs",
     "feature.screen_space_gi.vanilla_ssao": "SSAO vanilla",
     "feature.screen_space_gi.vanilla_ssao_tooltip": "Active le SSAO intégré de Skyrim. Généralement désactivé lors de l'utilisation du SSGI, pour éviter un double assombrissement.",
-    "feature.screen_space_gi.view_resize": "Taille de vue",
     "feature.screen_space_gi.visual": "Visuel",
     "feature.screen_space_gi.visual_il": "Visuel : IL",
     "feature.screen_space_shadows.bilinear_threshold": "Seuil bilinéaire",

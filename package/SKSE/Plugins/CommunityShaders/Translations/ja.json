@@ -3796,7 +3796,6 @@
     "feature.screen_space_gi.toggles": "切り替え",
     "feature.screen_space_gi.vanilla_ssao": "バニラの SSAO",
     "feature.screen_space_gi.vanilla_ssao_tooltip": "Skyrim に組み込まれた SSAO を有効にします。二重に暗くなるのを避けるため、SSGI を使う場合は通常無効にします。",
-    "feature.screen_space_gi.view_resize": "ビューのサイズ変更",
     "feature.screen_space_gi.visual": "表示",
     "feature.screen_space_gi.visual_il": "表示 - IL",
     "feature.screen_space_shadows.bilinear_threshold": "バイリニアのしきい値",

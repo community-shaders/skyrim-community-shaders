@@ -3798,7 +3798,6 @@
     "feature.screen_space_gi.toggles": "Przełączniki",
     "feature.screen_space_gi.vanilla_ssao": "Oryginalne SSAO gry",
     "feature.screen_space_gi.vanilla_ssao_tooltip": "Umożliwia mieszanie efektu SSGI z domyślnym oświetleniem Ambient Occlusion ze Skyrim.",
-    "feature.screen_space_gi.view_resize": "Skalowanie widoku",
     "feature.screen_space_gi.visual": "Wizualne",
     "feature.screen_space_gi.visual_il": "Wizualizacja tylko IL",
     "feature.screen_space_shadows.bilinear_threshold": "Próg filtrowania dwuliniowego",

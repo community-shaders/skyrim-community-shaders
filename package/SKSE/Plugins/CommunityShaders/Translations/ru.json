@@ -3798,7 +3798,6 @@
     "feature.screen_space_gi.toggles": "Переключатели",
     "feature.screen_space_gi.vanilla_ssao": "Ванильный SSAO",
     "feature.screen_space_gi.vanilla_ssao_tooltip": "Включить встроенный SSAO Skyrim. Обычно отключается при использовании SSGI во избежание двойного затемнения.",
-    "feature.screen_space_gi.view_resize": "Изменение размера вида",
     "feature.screen_space_gi.visual": "Визуальный",
     "feature.screen_space_gi.visual_il": "Визуальный: IL",
     "feature.screen_space_shadows.bilinear_threshold": "Билинейный порог",

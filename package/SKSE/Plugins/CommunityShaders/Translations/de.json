@@ -3798,7 +3798,6 @@
     "feature.screen_space_gi.toggles": "Schalter",
     "feature.screen_space_gi.vanilla_ssao": "Vanilla-SSAO",
     "feature.screen_space_gi.vanilla_ssao_tooltip": "Aktiviert das integrierte SSAO von Skyrim. Bei Verwendung von SSGI normalerweise deaktiviert, um doppeltes Abdunkeln zu vermeiden.",
-    "feature.screen_space_gi.view_resize": "Vorschau-Größe",
     "feature.screen_space_gi.visual": "Visuell",
     "feature.screen_space_gi.visual_il": "Visuell - IL",
     "feature.screen_space_shadows.bilinear_threshold": "Bilineare Schwelle",

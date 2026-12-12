@@ -3796,7 +3796,6 @@
     "feature.screen_space_gi.toggles": "开关",
     "feature.screen_space_gi.vanilla_ssao": "原版SSAO",
     "feature.screen_space_gi.vanilla_ssao_tooltip": "启用Skyrim内置的SSAO。使用SSGI时通常禁用此选项以避免双重变暗。",
-    "feature.screen_space_gi.view_resize": "视图调整大小",
     "feature.screen_space_gi.visual": "视觉",
     "feature.screen_space_gi.visual_il": "视觉 - IL",
     "feature.screen_space_shadows.bilinear_threshold": "双线性阈值",

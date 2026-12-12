@@ -324,35 +324,6 @@ void ScreenSpaceGI::DrawSettings()
 	}
 }
 
-void ScreenSpaceGI::DrawDebugSection()
-{
-	// The buffer viewer has no scene-context meaning, so hide it while a Scene Manager replica
-	// is borrowing this panel to author overrides.
-	if (SceneWidgetInterceptor::IsArmed())
-		return;
-
-	Util::DebugSection section;
-	if (!section)
-		return;
-
-	static float debugRescale = .3f;
-	ImGui::SliderFloat(T(TKEY("view_resize"), "View Resize"), &debugRescale, 0.f, 1.f);
-
-	BUFFER_VIEWER_NODE(texNoise, debugRescale)
-	BUFFER_VIEWER_NODE(texWorkingDepth, debugRescale)
-	BUFFER_VIEWER_NODE(texPrevGeo, debugRescale)
-	if (settings.EnableGI) {
-		BUFFER_VIEWER_NODE(texRadiance, debugRescale)
-	}
-	BUFFER_VIEWER_NODE(texAo[0], debugRescale)
-	BUFFER_VIEWER_NODE(texAo[1], debugRescale)
-	BUFFER_VIEWER_NODE(texAoOutput, debugRescale)
-	BUFFER_VIEWER_NODE(texIlY[0], debugRescale)
-	BUFFER_VIEWER_NODE(texIlY[1], debugRescale)
-	BUFFER_VIEWER_NODE(texIlCoCg[0], debugRescale)
-	BUFFER_VIEWER_NODE(texIlCoCg[1], debugRescale)
-}
-
 void ScreenSpaceGI::LoadSettings(json& o_json)
 {
 	const auto previous = settings;
@@ -1032,41 +1003,57 @@ void ScreenSpaceGI::DrawSSGI()
 
 std::vector<ViewMode::Definition> ScreenSpaceGI::GetViewModes()
 {
+	using ViewMode::MakeTextureView;
 	std::vector<ViewMode::Definition> views;
-	// The buffers are only written while SSGI runs; outside that the view shows nothing rather than a stale frame.
-	auto source = [this](Texture2D* a_texture) -> ViewMode::TextureSource {
-		if (!loaded || !settings.Enabled || !a_texture)
-			return {};
-		return { a_texture->srv.get(), ViewMode::DynamicResolutionUV() };
+	// The buffers are only written while SSGI runs; outside that the views show nothing rather than a stale frame.
+	auto live = [this](const eastl::unique_ptr<Texture2D>& a_texture) -> ID3D11ShaderResourceView* {
+		return loaded && settings.Enabled && a_texture ? a_texture->srv.get() : nullptr;
 	};
+	auto liveGI = [this, live](const eastl::unique_ptr<Texture2D>& a_texture) { return settings.EnableGI ? live(a_texture) : nullptr; };
 
+	const std::string output = T(TKEY("view_group_output"), "Output");
 	{
-		ViewMode::Definition view;
-		view.id = "ambient_visibility";
-		view.name = T(TKEY("view_ambient_visibility"), "Ambient Visibility");
-		view.description = T(TKEY("view_ambient_visibility_description"), "How open each surface is to its surroundings after denoising. Dark is occluded, white is open.");
-		view.kind = ViewMode::Kind::Texture;
-		view.texture.getSource = [source, this]() { return source(texAoOutput.get()); };
-		view.texture.channels = ViewMode::Channels::R;
+		auto view = MakeTextureView("ambient_visibility", T(TKEY("view_ambient_visibility"), "Ambient Visibility"), T(TKEY("view_ambient_visibility_description"), "How open each surface is to its surroundings after denoising. Dark is occluded, white is open."), [this, live]() { return live(texAoOutput); }, ViewMode::Extent::Screen, output);
 		// The buffer stores occlusion; the composite uses 1 - value, so the view shows the same.
 		view.texture.invert = true;
 		view.texture.valueLabel = T(TKEY("view_ambient_visibility_legend"), "Ambient visibility");
 		views.push_back(std::move(view));
 	}
-
 	{
-		ViewMode::Definition view;
-		view.id = "indirect_light";
-		view.name = T(TKEY("view_indirect_light"), "Indirect Light");
-		view.description = T(TKEY("view_indirect_light_description"), "Brightness of the bounced light SSGI found for each surface, before it is applied. Needs Indirect Lighting on.");
-		view.kind = ViewMode::Kind::Texture;
-		view.texture.getSource = [source, this]() { return settings.EnableGI ? source(texIlY[outputIlIdx].get()) : ViewMode::TextureSource{}; };
+		auto view = MakeTextureView("indirect_light", T(TKEY("view_indirect_light"), "Indirect Light"), T(TKEY("view_indirect_light_description"), "Brightness of the bounced light SSGI found for each surface, before it is applied. Needs Indirect Lighting on."), [this, liveGI]() { return liveGI(texIlY[outputIlIdx]); }, ViewMode::Extent::Screen, output);
 		// The first spherical harmonic coefficient: the average brightness over all directions.
 		view.texture.channels = ViewMode::Channels::R;
 		view.texture.encoding = ViewMode::Encoding::Heatmap;
 		view.texture.rangeMax = 0.5f;
 		view.texture.valueLabel = T(TKEY("view_indirect_light_legend"), "Indirect light brightness");
 		views.push_back(std::move(view));
+	}
+	{
+		auto view = MakeTextureView("indirect_light_chroma", T(TKEY("view_indirect_light_chroma"), "Indirect Light Colour"), T(TKEY("view_indirect_light_chroma_description"), "The colour of the bounced light (CoCg chroma) SSGI found. Grey is neutral."), [this, liveGI]() { return liveGI(texIlCoCg[outputIlIdx]); }, ViewMode::Extent::Screen, output);
+		// Co and Cg are signed around 0; shift them so neutral sits mid-grey.
+		view.texture.rangeMin = -0.25f;
+		view.texture.rangeMax = 0.25f;
+		views.push_back(std::move(view));
+	}
+
+	const std::string inputs = T(TKEY("view_group_inputs"), "Inputs");
+	{
+		auto view = MakeTextureView("working_depth", T(TKEY("view_working_depth"), "Working Depth"), T(TKEY("view_working_depth_description"), "The view depth SSGI traces against, after prefiltering."), [this, live]() { return live(texWorkingDepth); }, ViewMode::Extent::Screen, inputs);
+		view.texture.encoding = ViewMode::Encoding::Heatmap;
+		view.texture.rangeMax = 4096.0f;
+		view.texture.valueLabel = T(TKEY("view_working_depth_legend"), "View depth (game units)");
+		views.push_back(std::move(view));
+	}
+	views.push_back(MakeTextureView("radiance", T(TKEY("view_radiance"), "Radiance"), T(TKEY("view_radiance_description"), "Last frame's lit scene, which SSGI samples as the source of bounced light."), [this, liveGI]() { return liveGI(texRadiance); }, ViewMode::Extent::Screen, inputs));
+	views.push_back(MakeTextureView("previous_geometry", T(TKEY("view_previous_geometry"), "Previous Geometry"), T(TKEY("view_previous_geometry_description"), "Last frame's geometry, used to reject history that no longer matches."), [this, live]() { return live(texPrevGeo); }, ViewMode::Extent::Screen, inputs));
+	views.push_back(MakeTextureView("noise", T(TKEY("view_noise"), "Noise"), T(TKEY("view_noise_description"), "The blue noise tile that varies the trace per pixel."), [this, live]() { return live(texNoise); }, ViewMode::Extent::Whole, inputs));
+
+	const std::string history = T(TKEY("view_group_history"), "Denoiser History");
+	for (int i = 0; i < 2; i++) {
+		const std::string slot = i == 0 ? "a" : "b";
+		views.push_back(MakeTextureView("ao_" + slot, std::format("{} {}", T(TKEY("view_ao_history"), "AO"), i == 0 ? "A" : "B"), T(TKEY("view_history_description"), "One of the two buffers the denoiser alternates between frames."), [this, live, i]() { return live(texAo[i]); }, ViewMode::Extent::Screen, history));
+		views.push_back(MakeTextureView("il_y_" + slot, std::format("{} {}", T(TKEY("view_il_y_history"), "Indirect Light"), i == 0 ? "A" : "B"), T(TKEY("view_history_description"), "One of the two buffers the denoiser alternates between frames."), [this, liveGI, i]() { return liveGI(texIlY[i]); }, ViewMode::Extent::Screen, history));
+		views.push_back(MakeTextureView("il_cocg_" + slot, std::format("{} {}", T(TKEY("view_il_cocg_history"), "Indirect Light Colour"), i == 0 ? "A" : "B"), T(TKEY("view_history_description"), "One of the two buffers the denoiser alternates between frames."), [this, liveGI, i]() { return liveGI(texIlCoCg[i]); }, ViewMode::Extent::Screen, history));
 	}
 
 	return views;

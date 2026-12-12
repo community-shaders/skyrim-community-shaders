@@ -3798,7 +3798,6 @@
     "feature.screen_space_gi.toggles": "Växlar",
     "feature.screen_space_gi.vanilla_ssao": "Vanilla-SSAO",
     "feature.screen_space_gi.vanilla_ssao_tooltip": "Aktivera Skyrims inbyggda SSAO. Funktionen är vanligtvis avstängd med SSGI för att undvika dubbel mörkläggning.",
-    "feature.screen_space_gi.view_resize": "Ändra vyns storlek",
     "feature.screen_space_gi.visual": "Visuellt",
     "feature.screen_space_gi.visual_il": "Visuellt – IL",
     "feature.screen_space_shadows.bilinear_threshold": "Bilinjär tröskel",
