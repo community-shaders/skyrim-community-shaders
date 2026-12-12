@@ -136,6 +136,9 @@ if (-not (Test-Path $Sln)) {
     if (-not (Test-Path $Sln)) { Write-Error "[build-streamline] setup.bat did not produce $Sln"; exit 1 }
 }
 
+# No stamp while the DLLs are being replaced, so a build that fails part-way is never taken for a finished one.
+if (Test-Path $Stamp) { Remove-Item $Stamp -Force }
+
 Write-Host "[build-streamline] building fork plugins [$($plugins -join ', ')] ($short, ${Config}_x64)..."
 
 # Build projects directly because the generated solution rejects plugin target names.
@@ -152,6 +155,8 @@ if ($missing) {
     exit 1
 }
 
-Set-Content -Path $Stamp -Value $sha -Encoding ascii
+# A dirty build matches no commit: its stamp keeps the next clean build from being skipped.
+$stampValue = if ($dirty) { "$sha-dirty" } else { $sha }
+Set-Content -Path $Stamp -Value $stampValue -Encoding ascii
 Write-Host "[build-streamline] done ($short)"
 exit 0
