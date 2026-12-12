@@ -9,7 +9,6 @@ present only.
 -   [dclf-validation.md](./dclf-validation.md) has the switches, the parity checks and what each report line means, the run
     procedure, crash triage, and the bugs parity found in the engine and in other features.
 -   [dclf-open-defects.md](./dclf-open-defects.md) lists the defects and limitations still open.
--   `dclf-roadmap.md` is the work not built yet.
 -   The engine behaviour DCLF depends on is in [skyrim-engine-notes.md](./skyrim-engine-notes.md); the render graph on DXVK
     is [render-graph.md](./render-graph.md).
 
@@ -107,7 +106,7 @@ lane and pool, and every frame draws the newest complete snapshot of it.
 | --- | --- | --- | --- |
 | `Main::Update`'s entry (main thread) | The frame's engine writes, at the one safe point: `kAccumulated` (`IndirectDraws::WriteAccumulated`), the fade write-back's stores, then the stand-in observers ("Main::Update's entry", below) | | |
 | The game update's capture (main thread, `Snapshot::Capture`) | Pushes the held detaches | | |
-| `Main::Draw`, before the main cull (`FrameDriver::SceneFrameStart`, the shell's `Main_Draw_Early` thunk; [The frame start](#the-frame-start)) | **Game half** (`GameFrameStart`, once per game update, makes the `FrameTicket`): opens the engine-read window; applies the toggles; captures the frame globals and posts the frame inputs; the camera cut; hands over the snapshot the frame revision adopted at this frame's `Renderer::Begin` (`FrameView::HandOverAtFrameStart`), never waiting for a newer one; installs the claims; serves the scene lane's requests (switch catch-ups, the category capture, mirror capture requests); decides the draw families (tree LOD); publishes the scene-list filter; takes the frame values' inputs and samples first person. **Render half** (`BeginFrame`, every render, from the ticket): the graph's build point (`IndirectDraws::BuildPoint`); the coverage decision; kicks the frame values (`FrameValues::Kick`); the frame payload | **Scene pass** (`Coordinator::RunSceneWork`, whenever its producers wake the pump): events applied, walk, joins, `CommitSet`; then, at the snapshot builder's pace, `PublishScene`. **Snapshot builder** (`IndirectDraws::PostSnapshotWork`): payloads built, revision made and sealed, payload published as pooled versions. **FrameValues' producer**: placements, palettes, shading | The frame values' uploads on the upload queue; the payload's catch-up |
+| `Main::Draw`, before the main cull (`FrameDriver::SceneFrameStart`, the shell's `Main_Draw_Early` thunk; [The frame start](#the-frame-start)) | **Game half** (`GameFrameStart`, once per game update, makes the `FrameTicket`): opens the copy group; applies the toggles; captures the frame globals and posts the frame inputs; the camera cut; hands over the snapshot the frame revision adopted at this frame's `Renderer::Begin` (`FrameView::HandOverAtFrameStart`), never waiting for a newer one; installs the claims; serves the scene lane's requests (switch catch-ups, the category capture, mirror capture requests); decides the draw families (tree LOD); publishes the scene-list filter; takes the frame values' inputs and samples first person. **Render half** (`BeginFrame`, every render, from the ticket): the graph's build point (`IndirectDraws::BuildPoint`); the coverage decision; kicks the frame values (`FrameValues::Kick`); the frame payload | **Scene pass** (`Coordinator::RunSceneWork`, whenever its producers wake the pump): events applied, walk, joins, `CommitSet`; then, at the snapshot builder's pace, `PublishScene`. **Snapshot builder** (`IndirectDraws::PostSnapshotWork`): payloads built, revision made and sealed, payload published as pooled versions. **FrameValues' producer**: placements, palettes, shading | The frame values' uploads on the upload queue; the payload's catch-up |
 | The engine's list jobs | The engine registers the passes it keeps. `PassCapture` withholds DCLF's objects; `PrimaryCull` stands in for DCLF's entries inside the list jobs; whole entries are out of the scene lists | | |
 | Inside `CalculateAndDrawShadowCasterLights` | The frame's shadow views begun and their coverage decided (`BeforeShadowCasters`), each kept light noted (`ShadowCasterKept`), the views listed from DCLF's selection (`ShadowCastersSelected`) | | |
 | `BeforeShadowMaps` | The shadow views' revision inputs and frame; then, before the engine draws the shadow maps, the occlusion maps DCLF draws this frame taken and set up (Skylighting's `RenderOcclusionAtShadowMaps`: `OcclusionReady`, the camera, `OcclusionView`, `RenderMask`'s clear) | | The maps' clears |
@@ -121,8 +120,8 @@ lane and pool, and every frame draws the newest complete snapshot of it.
 | The main pass's opaque batches | `BeforeOpaquePass`: `CaptureMainPass`. `AfterOpaquePass`: the **colour epoch** (trigger `opaque.after`) | | The drawn set into the G-buffer, depth EQUAL; decals; Terrain Blending's terrain |
 | The engine's blended draw | The **forward epoch** (trigger `blended.draw`) | | Blended objects back to front; refraction normals |
 | `Main::RenderFirstPersonView` | The **first-person colour epoch** | | |
-| `Present` (`FrameDriver::EndFrame`) | Closes the engine-read window (the next update's jobs start); binds what the frame read to its last submission (`BindAdopted`, `FrameValues::EndFrame`); writes the reports | | |
-| The end of `Main::Update`'s call of `Main::DrawFrame` (main thread) | The update's game-side end (`FrameDriver::UpdateEnd`: native's late-pose check); closes the engine-read window if still open, before the update's game logic | | |
+| `Present` (`FrameDriver::EndFrame`) | Binds what the frame read to its last submission (`BindAdopted`, `FrameValues::EndFrame`); writes the reports | | |
+| The end of `Main::Update`'s call of `Main::DrawFrame` (main thread) | The update's game-side end (`FrameDriver::UpdateEnd`: native's late-pose check) | | |
 | The frame-job wait after it (main thread, `MainTick`) | Lets go of the retire queue's engine lane (DCLF's engine references among them): no engine job runs beside it | | |
 
 An epoch's position matters to the work after it. Streamline's upscalers and frame generation must not run on the GPU directly
@@ -170,7 +169,7 @@ copies (about 4 us) and their barriers, every frame it drew; first person's dept
 
 DCLF is persistent: once a frame installs claims, no frame hands drawing back to the engine until the user switches DCLF off.
 
--   **Two halves and a ticket** (`Core/Render/FrameTicket.h`, render-thread roadmap phase 7). `FrameDriver::SceneFrameStart` runs
+-   **Two halves and a ticket** (`Core/Render/FrameTicket.h`). `FrameDriver::SceneFrameStart` runs
     the game half (`GameFrameStart`), which reads and writes the engine once per game update inside the live-read detector's capture
     scope, and makes a `FrameTicket`: the frame globals, the scene step, the installed publication's sequence, `loading`, the utility
     shader's presence, the late-pose plan and the frame values' one-shot inputs (placement plans, shading items and fields, the
@@ -201,14 +200,14 @@ DCLF is persistent: once a frame installs claims, no frame hands drawing back to
     against other frame versions, on a replaced build, refused staged builds, or superseded) and the builder makes a new one.
 -   **No frame-start wait.** The frame start only hands over what was adopted (`HandOverAtFrameStart`). If a newer
     snapshot is not ready, the frame draws the adopted one, recorded on the graphs that run. DCLF's builds are staged and attach
-    with a scene, never inline (plan step 10a).
+    with a scene, never inline.
 -   **Inputs that cannot change once DCLF draws.** New main resources (a new render size or frame buffers), new target formats
-    and a new shadow format are a `DclfInputChanged` tap error after DCLF first draws (`IndirectDraws::NoteInputChanged`,
-    plan step 10a-0). Before that they build like any DCLF build. A main-resource remake is refused after DCLF draws.
+    and a new shadow format are a `DclfInputChanged` tap error after DCLF first draws (`IndirectDraws::NoteInputChanged`).
+    Before that they build like any DCLF build. A main-resource remake is refused after DCLF draws.
 -   **The one uncoverable frame** is one whose colour pass made new main resources before DCLF drew: no revision it adopted is
     for them, so its colour epoch is not drawn (logged as `main resources made at frame N's colour pass`); a later Begin adopts
     a snapshot made for them.
--   **Shader reload** waits for nothing (cleanup plan A4). Every graph build pins the pipeline versions its recordings bind, so a
+-   **Shader reload** waits for nothing. Every graph build pins the pipeline versions its recordings bind, so a
     reload's new versions change no graph or kept recording. Every graph is built again on the build lane, and the frame revision
     that carries the new `ShaderGeneration` adopts the rebuilt graphs with DCLF's scene recorded on them while DCLF draws. Until
     then frames keep DCLF's adopted scene and the old pipelines ([dclf-hot-reload.md](./dclf-hot-reload.md)).
@@ -312,7 +311,7 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
 -   **Undrawable shadow views and occlusion maps** (`LoadHold::NoteUndrawable`: an unstaged graph rebuild or no host in
     `IndirectDraws::ShadowViewCapacity`, the shadow epoch not recorded in `DecideShadowCoverage`, an occlusion map DCLF cannot
     draw in `FrameDriver::OcclusionNeedsEngine`) are held during a hold, which then waits for them. In a world frame outside a hold
-    they are a tap error (`Uncovered`). A tour with save, load, `coc` and the map never hit them (decision 101). The shadow maps
+    they are a tap error (`Uncovered`). A tour with save, load, `coc` and the map never hit them. The shadow maps
     are imported once, when the placements are built: the engine target set keeps their textures for the session.
 -   **The settled signal** is the coordinator's (`ScenePublication::settled`: its pass built the scene and no slot waits on a
     transient reason); the render thread adds the draw families, the views' coverage and the claims.
@@ -354,25 +353,27 @@ The render thread runs the hooks, `FrameDriver`, `Scene::FrameView` (the render 
 views and each epoch's commit and submission. Engine threads (cull jobs, loaders, Havok, animation) run the hooked writers, which
 push events, and the list jobs `PrimaryCull` stands in for.
 
-### The engine-read window
+### The copy group
 
-When a worker may touch the engine's scene graph (`Core/Engine/EngineReadWindow.h`): open exactly while the engine only reads it.
-It opens in DCLF's game half (`FrameDriver::GameFrameStart`: `Main::Draw`'s SetupSunAndSky, or a dropped update's game half) and
-closes where the engine's next update jobs start (Present today, `CloseAtPresent`, main thread inside a game update only), and at the
-latest at the end of `Main::Update`'s call of `Main::DrawFrame` (`Close`). Before the game half `DrawFrame` writes the scene graph (the
-decal manager's attaches). A repeated render has no game half, so its window stays closed; menus and loading screens never open it. The
-render side never takes a lease (the report counts main-thread leases). Phase 7 moves `CloseAtPresent` to the game thread's publish.
--   A worker touching engine memory takes a `Lease` per item or per `ParallelFor` chunk. A refused lease means the window closed,
-    and the rest waits for the next window: nothing refused is dropped. FrameValues hands a refused shading item back to the next
-    Kick (`RefusedShading`): a static object's slot is named once, so a dropped item left its row zero for the session (alpha 0:
-    every blended or alpha-tested decal drew nothing). `Close` waits only for leases in flight. One atomic word holds the open bit and the
-    lease count.
--   **The window is not quiescent.** The engine writes `currentFade`, billboards and texture transforms inside it, and some update
-    writers (Havok node transforms, `Update3DPosition`, `AnimationGraphPlace`) run inside the render phase. So per-frame values
-    are sampled by FrameValues and structural ones come from events into the mirror; nothing assumes a still scene graph.
--   **The scene lane reads no engine memory**: it reads the mirror. The engine's read paths `Touch` the window; on a scene-work
-    thread without a lease the access is counted and named (`<- LANE ENGINE ACCESS`). The scene work's live reads are parity
-    observers only, each under a lease (`LiveCheckLease`). Plain field reads of pinned objects are not caught.
+When a worker may read engine memory (`Snapshot/CopyGroup.h`): only as a member of the update's copy group. The game half
+opens the
+group (`FrameDriver::GameFrameStart`) and the update's game-side end seals it, after which it takes no more members. A
+member asked
+for while no group collects joins the next one, so nothing is refused or dropped.
+-   **With the simulation lane** (the usual case) members read what the lane published and CS's own mirrors, so the engine's
+    writers
+    never wait for the group. Jobs that walk the engine's scene structure run at the lane's sync point on the main thread
+    (`SubmitStructure`), where no lane writer runs.
+-   **Without the lane** (an unchecked runtime, or another plugin patched `Main::Update`'s sites) members read the engine, and the
+    engine's later writers are held until the last member ends.
+-   **The scene is not still meanwhile.** The engine writes `currentFade`, billboards and texture transforms during a
+    render, and some
+    update writers (Havok node transforms, `Update3DPosition`, `AnimationGraphPlace`) run then too. So per-frame values are
+    sampled by
+    FrameValues and structural ones come from events into the mirror.
+-   **The scene lane reads no engine memory**: it reads the mirror. The engine's read paths call `CopyGroup::Touch`, which
+    counts and
+    names an access from a scene-work thread that runs no member. Plain field reads of pinned objects are not caught.
 
 ### Engine references
 
@@ -388,7 +389,7 @@ render side never takes a lease (the report counts main-thread leases). Phase 7 
 -   **Releases.** No engine object's last reference is dropped on a DCLF thread. The scene work hands references back
     (`EngineReleases`, on the snapshot retire queue's engine lane, `Snapshot/Retire.h`: let go on the main thread once the update's frame jobs are joined (after Main::DrawFrame), once
     the GPU finished the newest frame begun at the push; `HandBack`); `CS_DCLF_RELEASE_GUARD` observes it. A retired batch carries its
-    last publication, and `EngineReleases::Alive` turns false for it only once it is let go, while the window is closed. Why: engine
+    last publication, and `EngineReleases::Alive` turns false for it only once it is let go. Why: engine
     destructors run Havok teardown and crash off the main thread.
 -   **Anything keyed by an engine node pointer holds the node** (`NiPointer`) for as long as a snapshot names it: the sun
     candidates hold their entry nodes, the scene lists' restore re-inserts only roots its candidates hold (`EntrySpace::held`),
@@ -815,7 +816,8 @@ one wake, `ScenePassWakeBatch`); otherwise only inputs wanted before the frame's
 hidden bit, a leaf's property or alpha swap, property and alpha values, a property event, a switch, a material answer, a texture
 reply, a new catalog, load drains, the render thread's captures, an engine channel (the LOD gates). Per-frame queues,
 LOD segment writes, value updates, attaches out of the world and material writers' captures never wake. The hidden, leaf, value
-and property sources wake only outside the engine-read window, because inside it the engine sets and undoes them for its own
+and property sources wake only while no copy group is open or running, because during a render the engine sets and undoes
+them for its own
 views; the event is still pushed, only the wake waits.
 
 ### Prepare on the pool, apply on the lane
@@ -1312,8 +1314,8 @@ latch's `drawCount` of 0 skips its view.
 -   **ORG's own queues take `dxvkLockQueueSubmissions`** (since 2026-11-26), not DXVK's submission lock. The compute, copy and
     upload queues are ones DXVK never submits to. DXVK holds `dxvkLockQueueSubmissions` around each of its own `vkQueueSubmit`
     calls and never across a present; its submission lock is held through presents, and frame generation's present waits there
-    for the frame's GPU work, which may wait for a compute batch or an upload still to be submitted: guest+fg deadlocked
-    (perf3-compute.md). Some lock is needed: a compute submission of only semaphore operations overlapping DXVK's submission
+    for the frame's GPU work, which may wait for a compute batch or an upload still to be submitted: guest+fg deadlocked.
+    Some lock is needed: a compute submission of only semaphore operations overlapping DXVK's submission
     thread faulted the GPU at VA 0 (under the lock, 0 losses in 40 startups).
     Queue-level calls (`LockQueue`) and graphics submissions from other threads still take DXVK's submission lock. The stream's
     wait at an epoch's end is on `computeExit`, a semaphore every compute submission signals that lives as long as the device (a
@@ -1502,7 +1504,7 @@ state catalog is enumerated at setup), not the views a frame happens to have.
 The menu's toggles (`Core/Settings/Toggles`: the cull mode, the pipeline, the CPU pipeline's options and plain snow's sparkle)
 change while the game runs, applied at adoption.
 -   A writer edits the requested set and commits it (`Toggles::Commit`) as an event on the `DclfToggles` frame variable. The
-    frame revision that carries it applies it at its Begin (`Toggles::ApplyAdopted`, frame revision plan step 10c), and the frame
+    frame revision that carries it applies it at its Begin (`Toggles::ApplyAdopted`), and the frame
     inputs carry the applied set to the scene side
     (`FrameInputs::toggles`): the whole scene pass evaluates, commits and publishes under that set (a `ToggleSnapshotScope` over
     `RunSceneWork`), and the publication carries it (`ScenePublication::toggles`), its revision made for it
@@ -1802,7 +1804,7 @@ clustered lights replace them) a DCLF Lighting draw had no point lights. Now:
     light's position less the view's `CameraPosAdjust`.
 -   **Its cost.** The selection's inputs are the draw's (its object's bound and shadow mask), so its result is the same for every
     pixel of the draw, but the pixel stage makes it: up to the table's 128 rows for each wave of pixels. The selection belongs
-    once per object (dclf-roadmap.md 3.7): BuildDrawsCS already selects the object's shadow lights there from the same bound, and
+    once per object: BuildDrawsCS already selects the object's shadow lights there from the same bound, and
     the vertex stage is the worse place (the loop for every vertex, and two more flat interpolants, which cost the pulled terrain
     shader a warp of occupancy before).
 -   **PS b3's place.** The shared light slot holds two blocks: its first half starts with the zero block the main shadow layout reads
@@ -2000,7 +2002,7 @@ pass, so it was not kept.
     failed sampler creation is logged once and returns no index, so the draws that need it are skipped (`GpuTextures::Sampler`).
 -   **Buffers**: `dxvkGetInteropResourceInfo` (`src/RenderGraph/DxvkOrgInterop.h`) returns the Vulkan handle and device address and
     marks the resource stable. Buffers the game can map are rejected (`Ineligible::UnstableBuffer`; `Coordinator::NoteUnstable`
-    counts them by cause and logs the first 16, `[DCLF] unstable buffer:`; dclf-roadmap.md 4.7). A cleared slot's import leases
+    counts them by cause and logs the first 16, `[DCLF] unstable buffer:`). A cleared slot's import leases
     go to the next execution committed and are held until the GPU retires it: DCLF draws game buffers through buffer view refs over
     their device addresses, which DXVK does not see (a released chunk's memory once went to the next streamed buffer while a submitted
     pass still drew it). A lease's ref is a view pair of the VkBuffer's BasicRHI import (`RenderGraph::ImportBufferRef`), shared by the
@@ -2160,7 +2162,7 @@ DCLF's; waterfalls' `OrderedRenderingNode` and hay are the
 common cases.
 
 **The ordered-node interleave.** The sort key is `BindlessPlacement::forwardSort` (placement row 9): `FrameValues::SampleRow`
-(`StoreForwardSort`, `Core/Gpu/FrameValues.cpp`), in the engine-read window, walks a blended leaf's parents to the nearest
+(`StoreForwardSort`, `Core/Gpu/FrameValues.cpp`) walks a blended leaf's parents to the nearest
 `BSOrderedNode` (exact type) and stores its live world bound centre, with w the leaf's ordinal (1 + its index among the node's
 geometries, depth first in child order); 0 otherwise. BuildDrawsCS sorts such a draw at its node's centre and stages a group hash
 of the centre's bits and the ordinal in the unexecuted `instanceCount` and `vertexOffset` words. A billboard under an ordered node
@@ -2361,7 +2363,7 @@ Effect-shaded `NiParticleSystem`s are drawn in the forward sort (Features/Partic
 -   **Draw**: `Effect.hlsl` `PARTICLES` under `DCLF_PARTICLE_PULL`: no vertex input but `SV_VertexID`, corners pulled
     (`DCLFParticleInput`). A forward object culled with the snapshot's bound and sorted by its centre.
 -   First-person particle members are expanded faced to the first-person eye.
--   **Master particle systems** (`Features/Particles/MasterParticles.cpp`; roadmap 1.4):
+-   **Master particle systems** (`Features/Particles/MasterParticles.cpp`):
     the particle manager's `BSMasterParticleSystem`s are parentless children of its array. They are unheld roots
     (`Api::UnheldRootsContribution`): category nodes filed under themselves, held by key alone, because the engine removes an
     idle master once its count is below 3. Their exits are events: the manager's child edits and remove-all through
@@ -2419,7 +2421,7 @@ particle systems under billboard nodes take the particle path).
 ### Deferred ranges
 
 Objects the colour segment culls once and a later epoch draws (`Api/DeferredRanges.h`, `Core/Extensions/DeferredRanges.cpp`,
-`Core/Render/Passes/DeferredRanges.cpp`). Water is the only user (docs/development/plans/dclf-water-indirect.md): range 0 is
+`Core/Render/Passes/DeferredRanges.cpp`). Water is the only user: range 0 is
 its mask, range 1 its surface.
 -   **Which objects.** A key of a program family built as `ProgramBuild::DeferredRanges` (`ProgramFamily::Water`: key bit 18,
     `kRasterWater`). `MainMaskOf` gives its object `kViewWater` alone: never a depth segment input, so never in the HZB. The family
@@ -3269,7 +3271,7 @@ stand-ins and the engine boundary are the GPU path's: the same objects are DCLF'
     views: the reflection's faces into their cube and first person's depth, `ViewSites.cpp`), colour (decal depth, main colour,
     the families' colour, the second pass), forward (forward and refraction) and first person's colour (`fp.colour-render`).
     Every site records into secondaries of the CS thread's (`SiteFrame.h`, `SiteOut`).
-    That is guest mode. **In native mode** (Vulkan and D3D12; `Direct::SitesInline`, `parity/dclf-cpu.md`) the sites' epochs are not
+    That is guest mode. **In native mode** (Vulkan and D3D12; `Direct::SitesInline`) the sites' epochs are not
     external: `Direct::ExecuteEpoch` submits each through `RenderGraphRuntime::ExecuteEpoch`, its commit opens the run, and the late pass
     records the draws inline into the epoch's own primary list during the submission, on the render thread, with no secondaries. The
     frame signal is a BasicRHI list of its own (`RenderGraphRuntime::EmitCommands`) in both modes.
@@ -3330,12 +3332,13 @@ DCLF claims whole objects in the phases it draws; the engine keeps:
 -   **By state**: an object not yet a member (the engine draws it until the publication that claims it is installed), a pair a
     register is missing for, a texture still importing, an object whose geometry buffer the game can map (`UnstableBuffer`; none
     in Whiterun with this load order, a RaceMenu body morph elsewhere).
--   **By view**: first-person refraction; the reflection's modes `0x19` and `0x1B`; the reflection faces' sky (the cube camera has no other root once DCLF skips the LOD ones: dclf-roadmap.md 1.2); a shadow view whose
+-   **By view**: first-person refraction; the reflection's modes `0x19` and `0x1B`; the reflection faces' sky (the cube
+    camera has no other root once DCLF skips the LOD ones); a shadow view whose
     rasterizer state no pipeline expresses (wireframe, or no depth clip without depth clamp); the occlusion maps without Skylighting.
 -   **Mixed entries** keep the engine's culls whole, though DCLF still draws their members.
 
-What the engine still draws is checked in [dclf-validation.md](./dclf-validation.md); what is still to be taken over is
-`dclf-roadmap.md`.
+What the engine still draws is checked in
+[dclf-validation.md](./dclf-validation.md).
 
 ## Trusted and parity
 

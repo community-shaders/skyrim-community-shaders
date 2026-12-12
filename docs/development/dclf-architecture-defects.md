@@ -16,7 +16,7 @@ render frame it names, then is released on a lane's drain:
     callback (`MainTick::AddIdle` in `Snapshot/Publication.cpp`) after the update's frame jobs are joined.
 -   The frame lane takes each frame's holders: snapshots, DCLF's frame tickets and installed frames, a few an update. The main
     thread drains it right before the engine lane, without a budget, so the engine lane's backlog never holds a frame's state
-    (publications, captures, staged rows) longer than its GPU work needs it (decision 517). An engine reference a snapshot lets
+    (publications, captures, staged rows) longer than its GPU work needs it. An engine reference a snapshot lets
     go still goes through `ReleaseEngine`, so a node's children return to the engine lane.
 -   The render lane takes CS objects and D3D11 handles, which are safe to release anywhere. The render side drains it at its
     frame start.
@@ -41,9 +41,10 @@ of objects a second, and freeing them unbudgeted stalls the main thread.
 **What it costs.**
 
 -   Everything in the engine lane is released in push order, so a backlog of cell objects holds back every frame ticket,
-    snapshot and capture behind it. That was decision 496 (250,000 to 1,000,000 waiting entries, live tickets in the hundreds)
+    snapshot and capture behind it. On long flights that was 250,000 to 1,000,000 waiting entries with live tickets in the
+    hundreds,
     and again the held-still rise after `flight-mem-quick` (10,000-19,000 entries, tickets held 10-20 s, private bytes
-    climbing about 500 MB a second; `plans/graph-memory.md`), answered by a third lane (decision 517). Each fix so far adds
+    climbing about 500 MB a second), answered by a third lane. Each fix so far adds
     rules or lanes to the same queue.
 -   The drain only runs when the main tick gives idle time; a tick skips idle callbacks while the simulation lane's tail
     overlaps it (see "Game-thread posts run at about 10 Hz" in [dclf-open-defects.md](./dclf-open-defects.md)).
