@@ -98,7 +98,9 @@ Versioning (enforced by `tools/feature_version_audit.py`):
 - ImGui: always pair `BeginTable()` / `EndTable()`; use RAII for style changes.
 - UI components extracted from `Menu` (`src/Menu/*Renderer`) access its private methods via callbacks rather than making them public; UI state lives in `Menu` and is passed to components as parameters.
 - Doxygen comments on public methods.
-- Comments describe the code as it is now: what it does and why (physics, invariants, references, "Mirrors X" sync notes). Record history (what changed, approaches tried, dates) in the commit message. When you change code, rewrite its comment so it describes the new behaviour.
+- Comments explain, in plain language, what a reader can't infer from the code itself: mostly the "why" (physics, invariants, engine or driver behaviour, references, "Mirrors X" sync notes), not the "what". If the code already says it, leave the comment out.
+- Comments stand alone and describe the code as it is now. Don't record history (what changed, approaches tried, dates, measurements from a past run) or point at plans, decision numbers, phases, leads or test runs. If a plan or decision holds a reason the reader needs, state the reason. History goes in the commit message. When you change code, rewrite its comment so it describes the new behaviour.
+- `docs/development/plans/` holds only plans for work in progress. When the work lands, move what stays true into a reference doc or a comment and delete the plan. Don't link to a plan from code, tools or reference docs.
 - Document a feature's behaviour in its code comments, and keep `docs/` for guides that stay true as the code evolves.
 - Minimize D3D state changes and restore state after modifying it. Respect the split between Skyrim's rendering thread and game logic thread.
 - Validate `.ini` files and user settings: malformed configs can crash Skyrim.
