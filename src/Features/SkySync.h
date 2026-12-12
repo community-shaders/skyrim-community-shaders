@@ -117,7 +117,7 @@ public:
 
 	/**
 	 * @brief Gets the world-space direction Sky Sync computed for a sun or moon this frame, without GetCelestialDirection's fallbacks.
-	 * @return The direction, or zero when the body has none this frame (hidden, or Sky Sync inactive).
+	 * @return The direction, or zero if the body is hidden or its direction was not prepared this frame.
 	 */
 	RE::NiPoint3 GetComputedDirection(const RE::Sky* sky, Caster caster) const;
 
@@ -223,10 +223,11 @@ private:
 	RE::TESObjectCELL* currentCell = nullptr;
 	bool currentCellInterior = false;
 	RE::TESWorldSpace* currentCellWorldspace = nullptr;
-	bool worldspaceDisabled = false;                  // currentCellWorldspace is in DisabledWorldspaces
-	mutable std::mutex worldspaceListMutex;           // settings.DisabledWorldspaces: edited on the render thread, read on the main thread
-	std::atomic<bool> worldspaceListChanged{ true };  // DisabledWorldspaces changed, so Update checks it again
-	bool active = false;                              // the last Update steered the light, so the colour hooks may apply its state
+	bool worldspaceDisabled = false;                         // currentCellWorldspace is in DisabledWorldspaces
+	mutable std::mutex worldspaceListMutex;                  // settings.DisabledWorldspaces: edited on the render thread, read on the main thread
+	std::atomic<bool> worldspaceListChanged{ true };         // DisabledWorldspaces changed, so Update checks it again
+	std::atomic<bool> interiorCelestialsRequested{ false };  // Physical Sky renders this interior, so Update prepares sun and moon directions without steering the light
+	bool active = false;                                     // the last Update steered the light, so the colour hooks may apply its state
 	float sunAngle = 90.0f;
 	float currentSkyRotation = D3D11_FLOAT32_MAX;
 	float cellNorthRotation = 0.0f;
