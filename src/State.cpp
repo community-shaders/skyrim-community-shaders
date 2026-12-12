@@ -794,7 +794,7 @@ void State::CheckCoreSettingsChanged()
 	coreSettingsChanged = current != saved;
 }
 
-bool State::SaveCoreSettings(std::span<const std::string_view> paths)
+bool State::SaveCoreSettings(std::span<const std::string_view> paths, bool force)
 {
 	if (savedCore.is_null())
 		return false;
@@ -805,7 +805,7 @@ bool State::SaveCoreSettings(std::span<const std::string_view> paths)
 		if (!current.contains(pointer))
 			continue;
 		const auto& value = current.at(pointer);
-		if (!savedCore.contains(pointer) || savedCore.at(pointer) != value)
+		if (force || !savedCore.contains(pointer) || savedCore.at(pointer) != value)
 			patch[pointer] = value;
 	}
 	if (patch.empty())

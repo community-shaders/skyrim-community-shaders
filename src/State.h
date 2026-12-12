@@ -234,9 +234,10 @@ public:
 	/**
 	 * @brief Saves the named core settings that differ from the last save in one write, without a full Save.
 	 * @param paths JSON pointers into the user config naming core settings, e.g. "/Menu/RecentFeatures".
+	 * @param force Write every named setting, even one equal to the last save (it may be absent from disk).
 	 * @return True when nothing differed or the write succeeded.
 	 */
-	bool SaveCoreSettings(std::span<const std::string_view> paths);
+	bool SaveCoreSettings(std::span<const std::string_view> paths, bool force = false);
 
 	/**
 	 * @brief A feature's settings in the layers beneath the user's edits: defaults with the enabled Baseline packs applied.
