@@ -28,6 +28,11 @@ Working examples:
 4. While the menu is open, the active view's options and legend show in the page. Once the menu is
    closed, the legends move to the bottom-left corner, so the user can walk around with the view on.
 
+The same toggles also appear at the end of the feature's own **Debug** section, with nothing to
+add: the feature page draws them from `GetViewModes()`. A feature with views but no Debug section
+gets one that holds only them. So don't add buffer viewers (`BUFFER_VIEWER_NODE`) for anything a
+view already shows; the view is the one place for it.
+
 Views draw over the finished frame, after exposure and tonemapping. A colour always means what the
 legend says, whatever the scene brightness.
 
@@ -96,6 +101,26 @@ Rules for every definition:
   view has no data.
 
 ### Texture
+
+Most views are one call to `ViewMode::MakeTextureView`:
+
+```cpp
+views.push_back(ViewMode::MakeTextureView("wetness", T(TKEY("view_wetness"), "Wetness"),
+    T(TKEY("view_wetness_description"), "How wet each surface is. White is soaked."),
+    [this]() { return loaded && texWetness ? texWetness->srv.get() : nullptr; }));
+```
+
+Pass `ViewMode::Extent::Whole` for a texture that isn't screen-shaped (a LUT, a shadow map, a
+noise tile), and a translated group name to list it under a sub-heading. Change `texture` fields
+on the returned definition for heatmaps and ranges. One-channel formats show as grey on their
+own. Texture arrays, volumes, cubemaps and integer formats can't be shown full screen; give them a
+Panel instead (`ViewMode::MakePanelView`) that draws thumbnails with their own controls, as
+Physical Sky does.
+
+Post Processing effects are not features: override `PostProcessFeature::GetViewModes()` in the
+effect. Post Processing lists them under the effect's name.
+
+The full form, for reference:
 
 ```cpp
 view.kind = ViewMode::Kind::Texture;

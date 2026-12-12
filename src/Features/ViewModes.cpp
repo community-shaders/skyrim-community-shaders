@@ -1,5 +1,6 @@
 #include "ViewModes.h"
 
+#include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "Deferred.h"
 
 #include "I18n/I18n.h"
@@ -45,6 +46,51 @@ namespace
 		return a_kind == ViewMode::Kind::Texture || a_kind == ViewMode::Kind::ScreenPass;
 	}
 
+	/** @brief What the texture view shader can do with an SRV format. */
+	struct FormatInfo
+	{
+		uint32_t channels = 4;
+		bool integer = false;
+	};
+
+	FormatInfo GetFormatInfo(DXGI_FORMAT a_format)
+	{
+		switch (a_format) {
+		case DXGI_FORMAT_R32_FLOAT:
+		case DXGI_FORMAT_R16_FLOAT:
+		case DXGI_FORMAT_R16_UNORM:
+		case DXGI_FORMAT_R16_SNORM:
+		case DXGI_FORMAT_R8_UNORM:
+		case DXGI_FORMAT_R8_SNORM:
+		case DXGI_FORMAT_A8_UNORM:
+		case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+		case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+			return { 1, false };
+		case DXGI_FORMAT_R32_UINT:
+		case DXGI_FORMAT_R32_SINT:
+		case DXGI_FORMAT_R16_UINT:
+		case DXGI_FORMAT_R16_SINT:
+		case DXGI_FORMAT_R8_UINT:
+		case DXGI_FORMAT_R8_SINT:
+		case DXGI_FORMAT_R32G32_UINT:
+		case DXGI_FORMAT_R32G32_SINT:
+		case DXGI_FORMAT_R16G16_UINT:
+		case DXGI_FORMAT_R16G16_SINT:
+		case DXGI_FORMAT_R8G8_UINT:
+		case DXGI_FORMAT_R8G8_SINT:
+		case DXGI_FORMAT_R32G32B32A32_UINT:
+		case DXGI_FORMAT_R32G32B32A32_SINT:
+		case DXGI_FORMAT_R16G16B16A16_UINT:
+		case DXGI_FORMAT_R16G16B16A16_SINT:
+		case DXGI_FORMAT_R8G8B8A8_UINT:
+		case DXGI_FORMAT_R8G8B8A8_SINT:
+		case DXGI_FORMAT_R10G10B10A2_UINT:
+			return { 1, true };
+		default:
+			return {};
+		}
+	}
+
 	/** @brief Value printed under a gradient: whole numbers without decimals, small ranges with enough to tell apart. */
 	std::string FormatValue(float a_value)
 	{
@@ -56,6 +102,35 @@ namespace
 
 namespace ViewMode
 {
+	Definition MakeTextureView(std::string a_id, std::string a_name, std::string a_description, std::function<ID3D11ShaderResourceView*()> a_getTexture, Extent a_extent, std::string a_group)
+	{
+		Definition view;
+		view.id = std::move(a_id);
+		view.name = std::move(a_name);
+		view.description = std::move(a_description);
+		view.group = std::move(a_group);
+		view.kind = Kind::Texture;
+		view.texture.getSource = [getTexture = std::move(a_getTexture), a_extent]() -> TextureSource {
+			auto* srv = getTexture ? getTexture() : nullptr;
+			if (!srv)
+				return {};
+			return { srv, a_extent == Extent::Screen ? DynamicResolutionUV() : float2{ 1.0f, 1.0f } };
+		};
+		return view;
+	}
+
+	Definition MakePanelView(std::string a_id, std::string a_name, std::string a_description, std::function<void()> a_draw, std::string a_group)
+	{
+		Definition view;
+		view.id = std::move(a_id);
+		view.name = std::move(a_name);
+		view.description = std::move(a_description);
+		view.group = std::move(a_group);
+		view.kind = Kind::Panel;
+		view.panel.draw = std::move(a_draw);
+		return view;
+	}
+
 	float2 DynamicResolutionUV()
 	{
 		const float2 screenSize{ static_cast<float>(globals::game::graphicsState->screenWidth), static_cast<float>(globals::game::graphicsState->screenHeight) };
@@ -443,8 +518,21 @@ bool ViewModes::DrawImageView(const ResolvedView& a_view)
 		const auto key = MakeKey(a_view.feature, definition.id);
 		const auto range = textureRanges.contains(key) ? textureRanges[key] : std::pair{ texture.rangeMin, texture.rangeMax };
 
+		// The texture view shader reads a filterable Texture2D; anything else would show garbage.
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		source.srv->GetDesc(&srvDesc);
+		const FormatInfo format = GetFormatInfo(srvDesc.Format);
+		if (srvDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || format.integer) {
+			imageViewProblem = T(TKEY("problem_texture_type"), "This texture is not a 2D colour texture (an array, volume, cube or integer format), so it cannot be shown full screen.");
+			return false;
+		}
+		auto channels = texture.channels;
+		if (channels == ViewMode::Channels::RGB && format.channels == 1)
+			channels = ViewMode::Channels::R;
+		displayedChannels[key] = channels;
+
 		TextureCB params{};
-		params.Channels = static_cast<uint32_t>(texture.channels);
+		params.Channels = static_cast<uint32_t>(channels);
 		params.Encoding = static_cast<uint32_t>(texture.encoding);
 		params.RangeMin = range.first;
 		params.RangeMax = range.second;
@@ -542,7 +630,8 @@ void ViewModes::DrawViewLegend(const std::string& a_key, const ViewMode::Definit
 			const auto& texture = a_definition.texture;
 			const auto range = textureRanges.contains(a_key) ? textureRanges[a_key] : std::pair{ texture.rangeMin, texture.rangeMax };
 			const std::string title = texture.valueLabel.empty() ? a_definition.name : texture.valueLabel;
-			if (texture.encoding == ViewMode::Encoding::Heatmap || texture.channels != ViewMode::Channels::RGB) {
+			const auto shown = displayedChannels.contains(a_key) ? displayedChannels[a_key] : texture.channels;
+			if (texture.encoding == ViewMode::Encoding::Heatmap || shown != ViewMode::Channels::RGB) {
 				const float lo = texture.invert ? range.second : range.first;
 				const float hi = texture.invert ? range.first : range.second;
 				ViewMode::DrawGradientLegend(title.c_str(), texture.encoding == ViewMode::Encoding::Heatmap, FormatValue(lo), FormatValue((lo + hi) * 0.5f), FormatValue(hi));
@@ -614,6 +703,19 @@ void ViewModes::DrawOverlay()
 	DrawLegendWindow(active);
 }
 
+void ViewModes::DrawDefinitionList(Feature* a_feature, const std::vector<ViewMode::Definition>& a_definitions)
+{
+	const std::string* group = nullptr;
+	for (const auto& definition : a_definitions) {
+		if (!definition.group.empty() && (!group || *group != definition.group)) {
+			ImGui::Spacing();
+			ImGui::TextDisabled("%s", definition.group.c_str());
+		}
+		group = &definition.group;
+		DrawDefinitionRow(a_feature, definition);
+	}
+}
+
 void ViewModes::DrawDefinitionRow(Feature* a_feature, const ViewMode::Definition& a_definition)
 {
 	const auto key = MakeKey(a_feature, a_definition.id);
@@ -674,6 +776,25 @@ void ViewModes::DrawDefinitionRow(Feature* a_feature, const ViewMode::Definition
 	ImGui::PopID();
 }
 
+void ViewModes::DrawFeatureViews(Feature* a_feature)
+{
+	// Views are not scene settings, so they stay out of a page a Scene Manager replica is borrowing.
+	if (a_feature == this || SceneWidgetInterceptor::IsArmed())
+		return;
+	const auto views = a_feature->GetViewModes();
+	if (views.empty())
+		return;
+
+	ImGui::PushID("##FeatureViews");
+	ImGui::SeparatorText(T(TKEY("debug_views"), "View Modes"));
+	if (!loaded) {
+		ImGui::TextWrapped("%s", T(TKEY("debug_views_unloaded"), "Turn on View Modes (Utility, Load at Boot) and restart to see these views on screen."));
+	} else {
+		DrawDefinitionList(a_feature, views);
+	}
+	ImGui::PopID();
+}
+
 void ViewModes::DrawSettings()
 {
 	// The image view may sit on a tab that is not open, so it can always be turned off from here.
@@ -711,8 +832,7 @@ void ViewModes::DrawSettings()
 
 	// View Modes' own views (the G-buffer) belong to no feature, so their tab is always there.
 	if (ImGui::BeginTabItem(tabLabel(T(TKEY("scene_buffers"), "Scene Buffers"), GetShortName()).c_str(), nullptr, ImGuiTabItemFlags_NoReorder | ImGuiTabItemFlags_Leading)) {
-		for (const auto& definition : GetViewModes())
-			DrawDefinitionRow(this, definition);
+		DrawDefinitionList(this, GetViewModes());
 		ImGui::EndTabItem();
 	}
 
@@ -725,8 +845,7 @@ void ViewModes::DrawSettings()
 			if (!feature) {
 				Util::Text::Warning("%s", T(TKEY("feature_not_loaded"), "This feature is not loaded."));
 			} else {
-				for (const auto& definition : feature->GetViewModes())
-					DrawDefinitionRow(feature, definition);
+				DrawDefinitionList(feature, feature->GetViewModes());
 			}
 			ImGui::EndTabItem();
 		}

@@ -61,6 +61,7 @@ namespace ViewMode
 	{
 		/** @brief Returns the texture for this frame. Required. */
 		std::function<TextureSource()> getSource;
+		/** @brief RGB on a one-channel texture (R16_FLOAT, R8_UNORM, ...) shows that channel as grey. */
 		Channels channels = Channels::RGB;
 		Encoding encoding = Encoding::Color;
 		/** @brief Values mapped to black and white (Color) or to the ends of the colour map (Heatmap). The user can change them. */
@@ -124,6 +125,8 @@ namespace ViewMode
 		std::string id;
 		std::string name;         ///< Translated, shown in the picker.
 		std::string description;  ///< Translated, shown as the tooltip.
+		/** @brief Translated sub-heading the view is listed under; consecutive views with the same group share it. Empty for none. */
+		std::string group;
 		Kind kind = Kind::Texture;
 
 		TextureView texture;  ///< Used when kind is Texture.
@@ -139,6 +142,23 @@ namespace ViewMode
 
 	/** @brief uvMax for a screen-sized buffer that holds the image in its dynamic-resolution corner. */
 	float2 DynamicResolutionUV();
+
+	/** @brief Whether a texture's image sits in the dynamic-resolution corner (screen buffers) or fills it (LUTs, shadow maps). */
+	enum class Extent
+	{
+		Screen,
+		Whole
+	};
+
+	/**
+	 * @brief A Texture definition for a buffer, the common case in one call. Set channels, encoding
+	 * and range on the result when the buffer is not a colour image in 0..1.
+	 * @param a_getTexture Returns the buffer, or null while there is nothing to show.
+	 */
+	Definition MakeTextureView(std::string a_id, std::string a_name, std::string a_description, std::function<ID3D11ShaderResourceView*()> a_getTexture, Extent a_extent = Extent::Screen, std::string a_group = {});
+
+	/** @brief A Panel definition for an existing ImGui debug drawing, such as thumbnails with their own controls. */
+	Definition MakePanelView(std::string a_id, std::string a_name, std::string a_description, std::function<void()> a_draw, std::string a_group = {});
 
 	// Legend helpers for drawLegend callbacks, so every view's key looks and reads the same.
 

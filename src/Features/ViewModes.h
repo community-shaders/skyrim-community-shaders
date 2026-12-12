@@ -107,6 +107,12 @@ struct ViewModes : OverlayFeature
 	/** @brief Draws the shared options, then a tab for the Scene Buffers and one per watched feature, with a + tab to watch more. */
 	virtual void DrawSettings() override;
 
+	/**
+	 * @brief Draws a feature's views as toggles inside its own Debug section, the same rows its
+	 * View Modes tab shows. Says how to turn View Modes on when it is not loaded.
+	 */
+	void DrawFeatureViews(Feature* a_feature);
+
 	/** @brief Draws the active image view and marker views over the frame, then their legends. */
 	virtual void DrawOverlay() override;
 	/** @brief True while an image or marker view is active. */
@@ -143,9 +149,13 @@ private:
 	void DrawViewLegend(const std::string& a_key, const ViewMode::Definition& a_definition);
 	/** @brief Draws the active views' legends in the bottom-left corner while the menu is closed. */
 	void DrawLegendWindow(const std::vector<std::pair<std::string, ResolvedView>>& a_views);
+	/** @brief Draws a feature's definitions in order, with a sub-heading wherever the group changes. */
+	void DrawDefinitionList(Feature* a_feature, const std::vector<ViewMode::Definition>& a_definitions);
 	/** @brief Draws one definition's row in the page: its toggle, then its options and legend while active. */
 	void DrawDefinitionRow(Feature* a_feature, const ViewMode::Definition& a_definition);
 
+	/** @brief Channels a texture view last displayed with, after one-channel formats were shown as grey; read by its legend. */
+	std::unordered_map<std::string, ViewMode::Channels> displayedChannels;
 	/** @brief The range the user set for a texture view, by key; the definition's own range until changed. */
 	std::unordered_map<std::string, std::pair<float, float>> textureRanges;
 
