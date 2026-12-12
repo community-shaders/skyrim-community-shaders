@@ -125,7 +125,7 @@ public:
 	void SetPCLMarker(PclMarker a_marker);
 	/** @brief The render frame id the markers use now. Native's present queues it with the present (PresentMarkersOnSubmit). */
 	uint32_t MarkerFrameId() const;
-	/** @brief a_marker for the render frame a_frameId, from any thread (native's submission thread). */
+	/** @brief a_marker for the render frame a_frameId, from any thread (native's submission thread, DXVK's CS thread). */
 	void SetPCLMarkerForFrame(PclMarker a_marker, uint32_t a_frameId);
 	/**
 	 * @brief Whether native's submission thread sets PresentStart and PresentEnd around the swap chain's Present, the call that
