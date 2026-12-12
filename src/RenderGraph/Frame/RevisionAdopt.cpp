@@ -176,9 +176,6 @@ namespace RenderGraph::Frame::Revision
 				for (const auto& listener : listeners)
 					listener();
 			}
-			// Per-frame tickets (the sources', the anchors') prepared before resolved the old versions. Revision-driven stages need no call.
-			if (named || buffers)
-				revision->host->NoteNewVersions();
 			// The staged builds attach as one. A refusal is fatal: no frame may run a half-adopted revision.
 			if (attaching) {
 				const Boundary::Caller caller("revision");
