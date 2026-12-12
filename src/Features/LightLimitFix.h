@@ -321,6 +321,94 @@ public:
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
+	/** @brief Light Count (lights reaching each surface), Light Markers and the scene light tables, for View Modes. */
+	virtual std::vector<ViewMode::Definition> GetViewModes() override;
+
+	/** @brief Why UpdateLights uploaded a scene light or left it out. */
+	enum class LightDebugStatus : uint8_t
+	{
+		Uploaded,
+		Hidden,      /**< Hidden, or rejected by IsValidLight. */
+		NoShadowMap, /**< Shadow caster with no shadow map this frame; dropped, as vanilla drops casters past its budget. */
+		TooDim,      /**< Colour times fade, or the radius, is effectively zero (often the light LOD fade). */
+		OverLimit,   /**< Past MAX_LIGHTS; the light buffer only holds the first MAX_LIGHTS. */
+	};
+
+	/** @brief Where a shadow caster stands in the local shadow cache rotation this frame. */
+	enum class CasterDebugState : uint8_t
+	{
+		None,           /**< Not a shadow caster, or the cache is off. */
+		Rendered,       /**< The engine rendered its shadow map this frame. */
+		Scheduled,      /**< Allowed to render this frame, but the engine did not. */
+		NoFreeSlot,     /**< The engine rendered it but every cache slice was taken. */
+		EngineRejected, /**< The engine refused it recently; backing off until rejectUntilFrame. */
+		OutOfRange,     /**< Outside the engine's shadow range or the camera hold window. */
+		Cached,         /**< Showing a cached shadow map from an earlier frame. */
+		Waiting,        /**< Never rendered; waiting for a slot or a turn. */
+	};
+
+	/** @brief One scene light as UpdateLights saw it on the last recorded frame. */
+	struct LightDebugEntry
+	{
+		std::string name;
+		std::string plugin;
+		RE::FormID refFormId = 0;
+		RE::NiPoint3 position{};
+		float distance = 0.0f;
+		float radius = 0.0f;
+		float fade = 0.0f;
+		uint32_t bufferIndex = 0;
+		LightDebugStatus status = LightDebugStatus::Uploaded;
+		bool portalStrict = false;
+		bool shadowCaster = false;
+		bool frustumLight = false;
+		uint32_t shadowMaskIndex = NO_SHADOW_MASK_INDEX;
+		int32_t localSlice = -1;
+		CasterDebugState casterState = CasterDebugState::None;
+		float casterScore = -1.0f;
+		bool casterDynamic = false;
+		/** @brief Frames since the caster's shadow map was last rendered; UINT32_MAX when never. */
+		uint32_t casterAge = UINT32_MAX;
+	};
+
+	/** @brief Set by the light tables and View Modes views each frame they are drawn; UpdateLights records lightDebugEntries only then. */
+	bool lightDebugRequested = false;
+	std::vector<LightDebugEntry> lightDebugEntries;
+	uint32_t lightDebugTotalUploaded = 0;
+	/** @brief Debug section filter: hide uploaded lights that have no shadow problem. */
+	bool lightDebugProblemsOnly = false;
+
+	/** @brief Appends a lightDebugEntries record, resolving the owner reference and plugin. a_light is null for hidden lights. */
+	void RecordLightDebug(RE::BSLight* a_bsLight, RE::NiLight* a_niLight, const LightData* a_light, LightDebugStatus a_status, uint32_t a_bufferIndex);
+	/** @brief Draws the per-light and shadow caster tables recorded by UpdateLights, and asks for the next frame's record. */
+	void DrawLightDebugTables();
+	/** @brief Localized short text for a light status. */
+	static const char* GetLightDebugStatusText(LightDebugStatus a_status);
+	/** @brief Localized short text for a shadow caster state; empty for CasterDebugState::None. */
+	static const char* GetCasterDebugStateText(CasterDebugState a_state);
+	/** @brief Theme colour for a light status: success when uploaded, error when dropped unexpectedly. */
+	static ImVec4 GetLightDebugStatusColor(LightDebugStatus a_status);
+	/** @brief True for drops a modder would not expect, and casters not showing a current shadow. */
+	static bool IsLightDebugProblem(const LightDebugEntry& a_entry);
+
+	/** @brief Mirrors LightCountParams in LightLimitFix/ViewModes/LightCountCS.hlsl. */
+	struct alignas(16) LightCountViewCB
+	{
+		uint32_t ClusterSize[4];
+		float LightsNear;
+		float LightsFar;
+		float ScaleMax;
+		float pad0;
+	};
+	STATIC_ASSERT_ALIGNAS_16(LightCountViewCB);
+	eastl::unique_ptr<ConstantBuffer> lightCountViewCB;
+	/** @brief Light count shown as the top of the Light Count scale; a View Modes option, not saved. */
+	uint32_t lightCountViewScale = 16;
+	/** @brief Binds the cluster grid and light lists for the Light Count pass; false before the first grid is built. */
+	bool BindLightCountView(ID3D11DeviceContext* a_context);
+	/** @brief Draws the Light Count legend. */
+	void DrawLightCountLegend() const;
+
 	/** @brief Draws the debug overlay warning when light visualization is enabled. */
 	virtual void DrawOverlay() override;
 	/** @brief Returns whether the debug overlay should be displayed. */
