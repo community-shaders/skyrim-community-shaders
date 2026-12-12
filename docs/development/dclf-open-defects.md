@@ -595,6 +595,12 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 ## Parity checks and tooling
 
+-   **Lab runs are probably not strict about unknown mirror rows.** `CS_DCLF_MIRROR_STRICT` makes an `Unknown` row fatal and its
+    description says cs-test sets it, but no lab config does (`plans/async-detach.md`, section 6). **Next:** turn it on in
+    the lab's base config, fix what it finds, or correct the description.
+-   **The scene mirror seems to keep records of detached objects that are neither nodes nor geometry** (lights, cameras): the
+    live walk at a detach never names them (3777 over 45 000 detaches; `plans/async-detach.md`, 8.1). Their class was not
+    checked. Listing the subtree from the mirror (step 5 there) would end it.
 -   **Native: one-render shading and shadow changes on a flight** (FlickerScope, cellfly segment 6, run
     `1211-032634-...-fp-seg6-fix5`). A rock drawn tan, without its snow, for one render while it stays in place (event
     `fe6e68c2c4e2d45d`, the first render of snapshot 1698), and a rock coming into view drawn dark, without its snow, for one render

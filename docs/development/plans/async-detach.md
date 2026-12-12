@@ -1,7 +1,7 @@
 # async-detach: take DCLF's detach work off the detaching thread
 
 Lead `asyncdetach`, 2026-12-11, branch `design/async-detach` (feat/render-camera 9e08f9f62f). Design only, nothing is
-built. Decision TBD. It starts from [cpu-stalls.md](cpu-stalls.md) 4.2 and 5.1 (decision 540).
+built. Decision 542. It starts from [cpu-stalls.md](cpu-stalls.md) 4.2 and 5.1 (decision 540).
 
 Claims are marked **[code]** (read in this tree, or in the engine through Ghidra), **[run]** (measured, section 12) or
 **[assumed]** (neither).

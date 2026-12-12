@@ -4474,3 +4474,12 @@ pushes until the user is back.
        two of four runs ended in a driver crash and a hang.
      - Deferred until an NVIDIA card is in: the driver crash in `vkCreateGraphicsPipelines` (lab config `gpuav-start`).
      - New open defect: core validation errors outside pipeline creation (clears, barriers, timestamps, image layouts).
+
+542. **Detach can become a ticketed leave job: design only** (lead asyncdetach, `async-detach.md`). The detaching thread
+     takes a ticket, marks the root as left and queues one entry, an estimated 1 us whatever the subtree's size. A job on
+     the composer lane later takes the subtree out of DCLF's index, working from the index and never from engine nodes, and
+     removes only what was seeded before its ticket. When an object stops being drawn does not change. Measured over a 31 s
+     flight segment (RX 7800 XT): 570 ms of main-thread detach handlers, 79 ms in the worst update; a prune that holds the
+     index locks stalled one seal for 12.6 ms; 1007 ms of reference drops on the main thread. Over 45 000 detaches the index
+     held everything the live walks find. Six steps, each landing alone; the savings are estimates. Building it and moving
+     attach's `SeedAttached` after it are the user's decisions.
