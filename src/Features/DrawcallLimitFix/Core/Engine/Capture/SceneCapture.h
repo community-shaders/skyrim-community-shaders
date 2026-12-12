@@ -305,6 +305,8 @@ namespace DCLF::SceneCapture
 		// come only from these, never from a key. Released with the batch on the render thread.
 		bool pinning = false;
 		std::vector<RE::NiPointer<RE::NiRefObject>> pins;
+		// The subtree was captured at its load (LoadedCapture).
+		bool loaded = false;
 		bool Empty() const { return nodes.empty(); }
 	};
 
@@ -457,8 +459,9 @@ namespace DCLF::SceneCapture
 	/**
 	 * @brief An attach's capture of a_root's subtree. Its ancestors are held but not recorded: the mirror has them, and CaptureChildEdit
 	 * says where the subtree hangs. Null when a_root is not in the world yet.
+	 * With a_loaded the subtree's capture from its load is taken over when it holds (LoadedCapture::TakeOver).
 	 */
-	std::unique_ptr<Records> CaptureAttached(const RE::NiAVObject& a_root);
+	std::unique_ptr<Records> CaptureAttached(const RE::NiAVObject& a_root, bool a_loaded = false);
 	/** @brief An attach's write of its parent: a_child in its slot of a_parent's list, and the fields that follow from that list. */
 	Update CaptureChildEdit(const RE::NiNode& a_parent, const RE::NiAVObject& a_child, std::uint64_t a_sequence);
 

@@ -6,6 +6,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Snapshot/CopyGroup.h"
@@ -112,12 +113,16 @@ namespace DCLF::MaterialPort
 
 	void PushHeldCapture(RE::BSShaderMaterial* a_referenced)
 	{
-		if (!a_referenced)
-			return;
+		if (a_referenced)
+			captures.Push(HoldSnapshot(a_referenced, SceneCapture::NextSequence()));
+	}
+
+	std::unique_ptr<HeldSnapshot> HoldSnapshot(RE::BSShaderMaterial* a_referenced, std::uint64_t a_sequence)
+	{
 		// The reference was taken only after the vtable check (TakeMaterial, PushCapture), so the material is alive here.
 		auto held = std::make_unique<HeldSnapshot>();
 		held->reference = a_referenced;
-		held->sequence = SceneCapture::NextSequence();
+		held->sequence = a_sequence;
 		Capture(*a_referenced, held->snapshot);  // uncovered, so the scene work keeps it native by its reason
 		for (std::uint32_t i = 0; i < held->snapshot.textureCount; ++i) {
 			const auto& field = held->snapshot.textures[i];
@@ -126,13 +131,14 @@ namespace DCLF::MaterialPort
 			if (!field.view)
 				MaterialWrites::WatchTextureLoad(held->snapshot.At<const void*>(field.offset));
 		}
-		captures.Push(std::move(held));
+		return held;
 	}
 
 	void PushCapture(const RE::BSShaderMaterial* a_material)
 	{
 		if (!a_material)
 			return;
+		LoadedCapture::NoteWrite(a_material);
 		if (LoadedCheck::On())
 			LoadedCheck::NoteMaterial(a_material);
 		// Take a count only on an owned material. One still being built has count 0 and is captured later by its attach or a request.

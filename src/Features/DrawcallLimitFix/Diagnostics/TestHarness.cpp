@@ -1,4 +1,5 @@
 // DCLF's test commands ("dclf:<name>=<arg>") and waits, registered with the test runner when DCLF installs.
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "TestHarness.h"
@@ -317,6 +318,11 @@ namespace DCLF
 			if (command.rfind("dclf:cpu-record=", 0) == 0) {
 				const auto record = command.substr(16);
 				a_toggles.cpuRecord = record == "serial" ? 0 : 2;
+				return true;
+			}
+			// "dclf:loaded-capture=<0|1>": references captured on their loader threads, or every attach captures its subtree.
+			if (command.rfind("dclf:loaded-capture=", 0) == 0) {
+				DCLF::LoadedCapture::Enable(command.substr(20) != "0");
 				return true;
 			}
 			if (RunTextureStreamingCommand(command))

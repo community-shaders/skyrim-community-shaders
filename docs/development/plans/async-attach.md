@@ -60,52 +60,63 @@ not material bytes, bounds or shading inputs.
 
 ### 3.1 Taking it
 
-A new SceneWriterFramework event reports the subtree at the store after `Load3D` (AE id 13019 + 0xD5, SE id 12876 + 0xD1), on the
+SceneWriterFramework's 3D loaded event reports the subtree at the store after `Load3D` (AE id 13019 + 0xD5, SE id 12876 + 0xD1), on the
 loader thread, before the task holds it. DCLF then:
 
-1.  walks the subtree once for its keys, and registers the entry: the root, and the key of every node, geometry, property, alpha and
-    material in it;
-2.  takes the capture the attach hook takes today, with its pins and material references, and without ancestors;
-3.  marks the entry complete.
+1.  walks the subtree once for its keys, and copies each key's write counter (3.2): every node, geometry, skin, property and alpha below
+    the root, and each material when it is referenced;
+2.  reads the records the attach hook reads, with pins and material references, and without ancestors;
+3.  puts the entry in the table. So an entry is always complete.
 
-**Keys are registered before anything is read.** Copies of a model share properties and materials, so another thread may write one
-during the capture. The write then finds the key and marks the entry dirty.
+**Counters are copied before anything is read.** Copies of a model share properties and materials, so another thread may write one during
+the capture. That write moves a counter that was already copied.
+
+A subtree that is a single geometry isn't captured: the attach itself writes it. A texture that still has no view is watched, as it is at an
+attach.
 
 Other sources can use the same call later. Nothing in the table depends on where an entry came from.
 
-### 3.2 Marking it dirty
+### 3.2 Marking a write
 
-A write hook that names a registered key other than a root marks every entry that holds the key. One property can be in many entries. That
-includes property, alpha, node and leaf updates, material captures, and a child attached or detached below a root.
+A write hook adds one to a counter chosen by the address of the object it names: 2^20 counters, 4 MB. The hook takes no lock and looks nothing
+up, whether the table is full or empty. Registered keys, the alternative, need a locked look-up at every write: 13 to 43 ns against
+8 to 20.
 
--   The hook marks **before** it takes its sequence number.
--   A write to the root itself marks nothing. The attach reads the root again.
--   With no entries the test is one atomic read. It runs for every hooked write, some 800 000 in a minute of play and loading, so
-    its cost is measured and belongs to the result.
+-   The hook marks **after** the engine's store and **before** it takes its sequence number.
+-   Two objects can share a counter. That costs a capture, not a wrong one.
+-   A write to the root itself doesn't matter. The attach reads the root again.
+-   Marks are made with the switch off too, so it can be turned on at any time.
+-   A detach marks before the engine's store, since the framework has no event after it. That is enough: during the capture only the loader
+    reaches the subtree, and a later detach marks after the counters were copied.
 
 ### 3.3 Taking it over at the attach
 
 1.  Take the attach's number, as today.
-2.  Look the root up. The entry must be complete, clean, and for this root.
-3.  Read the root's own record again.
-4.  Give the records, the pins and the attach's number to the event. Push the material captures now, so that none is let go before the
-    event that names it.
-5.  Otherwise capture as today.
+2.  Take the root's entry from the table and compare its counters.
+3.  **A node, geometry or skin moved:** capture as today.
+4.  Read the root's own record again. If its list of children differs, capture as today.
+5.  **Only properties, alphas or materials moved:** read those records again, and use the rest. Other copies' loads rewrite shared properties and
+    materials, mostly with the bytes they had, so without this step some 30% of the captures would be lost.
+6.  Give the records, the pins and the attach's number to the event. Push the material captures now, numbered as the attach, so that none is
+    let go before the event that names it.
 
-**The order of number and test closes the race.** A write numbered below the attach marked the entry before the test. A write numbered above
-it is replayed over the capture by the mirror, as today.
+**When a property names another material than at the load**, the hook of that write marked the property. The attach reads the property again, takes
+a reference on the material it names now, and captures that one. The load's capture of the old material is pushed only if another property that
+didn't move still names it. A material that moved has all its properties read again, since their records copy some of its fields.
 
-Correctness never depends on the table: an entry that is missing, incomplete or dirty costs a capture and nothing else.
+**The order of number and test closes the race.** A write numbered below the attach moved its counter before the test. A write numbered above
+it is replayed over the capture by the mirror, as today. A record is read again only after the number is taken, so the same holds for it.
+
+Correctness never depends on the table: an entry that is missing or refused costs a capture and nothing else.
 
 ### 3.4 Letting it go
 
 -   The entry pins its root, so no address in it can be reused.
--   An entry that isn't attached is released after a fixed age, through the engine lane, where engine destructors already run. About one
-    loaded root in ten was still waiting when the run ended.
--   Holding a dropped 3D means its destructor runs later than the engine meant, also for its collision objects. Show that this is safe, or
-    release at the task's drop instead.
--   The table has a limit in entries and bytes. Over it, the oldest clean entries go first.
--   A world reset or a load of another save empties it.
+-   An entry that isn't attached is released after 30 s, through the engine lane, where engine destructors already run. There is no hook at the
+    task's drop.
+-   The table holds at most 12,000 entries and 96 MB. Over either, the oldest go first.
+-   Loading a save or starting a new game empties it.
+-   The table has a mutex that loaders and attaches take for one map operation. No write hook takes it, and releases happen outside it.
 
 ## 4. A cheaper capture
 

@@ -1,11 +1,14 @@
 // A capture taken at the load and used at the attach, against hooked writes in every order: WriteStamps, WriteNotes and LoadedTable.
 // "LoadedCaptureTests bench" times a write hook's mark.
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedKeys.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedTable.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/WriteNotes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/WriteStamps.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <barrier>
 #include <chrono>
 #include <cstdio>
@@ -203,6 +206,177 @@ namespace
 		Require(stamps.Moved(&parent, waiting), "a child edit below a waiting root must refuse its capture");
 	}
 
+	// ---- A property that names one of two materials, and the attach that reads again only what moved.
+
+	enum class RepairFault
+	{
+		None,
+		KeepsMaterial,     // the attach reads the property's old material again, not the one it names now
+		ReadBeforeNumber,  // what moved is read again before the attach has its number
+	};
+	struct MaterialCapture
+	{
+		std::uint64_t number;
+		int material, value;
+	};
+	struct SharedWorld
+	{
+		Stamps stamps;
+		std::uint64_t sequence = 0;
+		// The property's material, then the two materials' fields. 16 bytes apart, as engine objects are at least: a counter belongs to a
+		// 16 byte block.
+		int cells[12]{ 0, 0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0 };
+		std::vector<MaterialCapture> captures;  // the materials' queue
+		std::vector<Update> names;              // the property's updates
+
+		int& Named() { return cells[0]; }
+		int& Value(int a_material) { return cells[4 + a_material * 4]; }
+	};
+	struct SharedAttach
+	{
+		DCLF::LoadedKeys<Stamps> keys;
+		DCLF::LoadedVerdict verdict;
+		int named = 0, value = 0;
+		std::uint64_t number = 0;
+	};
+
+	std::vector<std::function<void()>> SharedLoadThenAttach(SharedWorld& a_world, SharedAttach& a_attach, RepairFault a_fault)
+	{
+		using Property = DCLF::LoadedKeys<Stamps>::Property;
+		const auto stampProperty = [&] { a_attach.keys.properties.push_back(Property{ { &a_world.Named(), a_world.stamps.Of(&a_world.Named()) }, 0 }); };
+		const auto take = [&] {
+			a_attach.named = a_world.Named();
+			const int* material = &a_world.Value(a_attach.named);
+			a_attach.keys.materials.push_back({ material, a_world.stamps.Of(material) });
+		};
+		const auto read = [&] { a_attach.value = a_world.Value(a_attach.named); };
+		const auto number = [&] { a_attach.number = ++a_world.sequence; };
+		const auto judge = [&] { a_attach.verdict = DCLF::JudgeLoaded(a_world.stamps, a_attach.keys, [](std::size_t) { return false; }); };
+		const auto nameAgain = [&, a_fault] {
+			if (!a_attach.verdict.properties.empty() && a_fault != RepairFault::KeepsMaterial)
+				a_attach.named = a_world.Named();
+		};
+		const auto readAgain = [&] {
+			if (!a_attach.verdict.properties.empty())
+				a_attach.value = a_world.Value(a_attach.named);
+			a_world.captures.push_back({ a_attach.number, a_attach.named, a_attach.value });
+		};
+		if (a_fault == RepairFault::ReadBeforeNumber) {
+			// The push still carries the number, as a capture numbered late would.
+			const auto again = [&, judge, nameAgain] {
+				judge();
+				nameAgain();
+				if (!a_attach.verdict.properties.empty())
+					a_attach.value = a_world.Value(a_attach.named);
+			};
+			const auto push = [&] { a_world.captures.push_back({ a_attach.number, a_attach.named, a_attach.value }); };
+			return { stampProperty, take, read, again, number, push };
+		}
+		return { stampProperty, take, read, number, judge, nameAgain, readAgain };
+	}
+
+	/** @brief Every order of a load and its attach, a swap of the property's material, and a write of one of the two materials. */
+	std::size_t WrongSharedOrders(RepairFault a_fault, int a_written, std::size_t& a_orders, std::size_t& a_whole)
+	{
+		std::size_t wrong = 0;
+		SharedWorld probe;
+		SharedAttach none;
+		std::vector<int> schedule(SharedLoadThenAttach(probe, none, a_fault).size(), 0);
+		schedule.insert(schedule.end(), 4, 1);
+		schedule.insert(schedule.end(), 3, 2);
+		do {
+			SharedWorld world;
+			SharedAttach attach;
+			std::array<std::vector<std::function<void()>>, 3> actors;
+			actors[0] = SharedLoadThenAttach(world, attach, a_fault);
+			// The swap's hook pushes the new material's capture before the update that names it.
+			actors[1] = { [&] { world.Named() = 1; }, [&] { world.captures.push_back({ ++world.sequence, 1, world.Value(1) }); }, [&] { world.stamps.Mark(&world.Named()); },
+				[&] { world.names.push_back({ ++world.sequence, world.Named() }); } };
+			int* written = &world.Value(a_written);
+			actors[2] = { [written] { *written = 99; }, [&, written] { world.stamps.Mark(written); },
+				[&, written] { world.captures.push_back({ ++world.sequence, a_written, *written }); } };
+			std::array<std::size_t, 3> at{};
+			for (const int actor : schedule)
+				actors[actor][at[actor]++]();
+			++a_orders;
+			a_whole += attach.verdict.properties.empty() ? 1 : 0;
+			// The mirror: the property's name from the attach or a later update, and the newest capture of that material.
+			int name = attach.named;
+			for (const auto& update : world.names)
+				if (update.number > attach.number)
+					name = update.value;
+			const MaterialCapture* newest = nullptr;
+			for (const auto& capture : world.captures)
+				if (capture.material == name && (!newest || capture.number > newest->number))
+					newest = &capture;
+			wrong += name != world.Named() || !newest || newest->value != world.Value(name);
+		} while (std::ranges::next_permutation(schedule).found);
+		return wrong;
+	}
+
+	void SharedOrders()
+	{
+		for (int written = 0; written < 2; ++written) {
+			std::size_t orders = 0, whole = 0;
+			Require(WrongSharedOrders(RepairFault::None, written, orders, whole) == 0, "an order of a material swap, a material write, a load and its attach loses one of them");
+			Require(whole > 0 && whole < orders, "the orders must cover captures used whole and read again");
+			std::printf("material swap and write of material %d: %zu orders, the capture used whole in %zu\n", written, orders, whole);
+		}
+		std::size_t orders = 0, whole = 0;
+		Require(WrongSharedOrders(RepairFault::KeepsMaterial, 1, orders, whole) > 0, "the test does not find an attach that keeps the old material");
+		Require(WrongSharedOrders(RepairFault::ReadBeforeNumber, 1, orders, whole) > 0, "the test does not find a record read again before the number");
+	}
+
+	void Verdicts()
+	{
+		Stamps stamps;
+		// Never read through. Fixed addresses, so that no two of them ever share a counter by chance.
+		const auto object = [](std::uintptr_t a_index) { return reinterpret_cast<const void*>(0x10000 + a_index * 16); };
+		const void *node = object(0), *skin = object(1), *swapped = object(2), *kept = object(3), *other = object(4), *alpha = object(5), *oldMaterial = object(6),
+				   *material = object(7), *unviewed = object(8);
+		using Keys = DCLF::LoadedKeys<Stamps>;
+		const auto key = [&](const void* a_key) { return Keys::Key{ a_key, stamps.Of(a_key) }; };
+		const auto load = [&] {
+			Keys keys;
+			keys.structure = { key(node), key(skin) };
+			keys.properties = { { key(swapped), 0 }, { key(kept), 0 }, { key(other), 1 } };
+			keys.alphas = { key(alpha) };
+			keys.materials = { key(oldMaterial), key(material), key(unviewed) };
+			return keys;
+		};
+		const auto judge = [&](const Keys& a_keys, std::size_t a_changed = ~std::size_t{ 0 }) {
+			return DCLF::JudgeLoaded(stamps, a_keys, [=](std::size_t a_at) { return a_at == a_changed; });
+		};
+		using Indices = std::vector<std::uint32_t>;
+		using Used = std::vector<std::uint8_t>;
+		auto keys = load();
+		auto verdict = judge(keys);
+		Require(!verdict.refused && verdict.properties.empty() && verdict.alphas.empty() && verdict.materials == Used({ 1, 1, 0 }), "with no write a capture is used whole");
+		// One property swapped its material. Another still names the old one, whose capture stays.
+		stamps.Mark(swapped);
+		verdict = judge(keys);
+		Require(!verdict.refused && verdict.properties == Indices({ 0 }) && verdict.materials == Used({ 1, 1, 0 }), "only the property that moved is read again");
+		// A material alone: its properties copy its fields, and its own capture is old.
+		keys = load();
+		stamps.Mark(oldMaterial);
+		verdict = judge(keys);
+		Require(verdict.properties == Indices({ 0, 1 }) && verdict.materials == Used({ 0, 1, 0 }), "a moved material's properties are read again and its capture is not used");
+		keys = load();
+		stamps.Mark(alpha);
+		verdict = judge(keys);
+		Require(!verdict.refused && verdict.alphas == Indices({ 0 }) && verdict.properties.empty(), "a moved alpha property is read again alone");
+		keys = load();
+		verdict = judge(keys, 1);
+		Require(verdict.properties == Indices({ 2 }) && verdict.materials == Used({ 1, 0, 0 }), "a texture's view made since the load reads its material's properties again");
+		keys.properties[1].unread = true;
+		Require(judge(keys).properties == Indices({ 1 }), "a property whose material could not be read is read at the attach");
+		for (const void* structure : { node, skin }) {
+			keys = load();
+			stamps.Mark(structure);
+			Require(judge(keys).refused, "a moved node, geometry or skin refuses the capture");
+		}
+	}
+
 	struct Entry
 	{
 		int id = 0;
@@ -231,6 +405,40 @@ namespace
 		over = table.Expire(0, ~0ull, 100);
 		Require(over.size() == 1 && over[0]->id == 6 && table.Bytes() == 100, "the oldest entry goes first over the byte limit");
 		Require(table.Expire(~0ull, ~0ull, ~0ull).size() == 1 && !table.Size() && !table.Bytes(), "a reset empties the table");
+	}
+
+	// Loaders, attaches and releases by age at once: what comes out is what went in, and the time an attach waits is told.
+	void TableLoad()
+	{
+		constexpr int kThreads = 4, kRoots = 20'000;
+		DCLF::LoadedTable<Entry> table(kThreads * kRoots);
+		static std::array<char, kThreads * kRoots> roots;
+		std::atomic<std::size_t> out{ 0 };
+		std::atomic<bool> loading{ true };
+		std::vector<std::thread> threads;
+		for (int t = 0; t < kThreads; ++t)
+			threads.emplace_back([&, t] {
+				for (int i = 0; i < kRoots; ++i)
+					(void)table.Put(&roots[t * kRoots + i], std::make_unique<Entry>(), i, 1);
+			});
+		std::uint64_t longest = 0, waits = 0;
+		std::thread attach([&] {
+			do
+				for (const char& root : roots) {
+					std::uint64_t waited = 0;
+					out += table.Take(&root, &waited) ? 1 : 0;
+					longest = std::max(longest, waited);
+					waits += waited ? 1 : 0;
+				}
+			while (loading);
+		});
+		for (auto& thread : threads)
+			thread.join();
+		loading = false;
+		attach.join();
+		out += table.Expire(~0ull, 0, 0).size();
+		Require(out == roots.size() && !table.Size() && !table.Bytes(), "every entry comes out once");
+		std::printf("table: %d loaders against an attach loop, %llu waits, the longest %.1f us\n", kThreads, static_cast<unsigned long long>(waits), static_cast<double>(longest) / 1e3);
 	}
 
 	// An attach and the release by age at the same moment: exactly one of them gets the entry.
@@ -355,7 +563,10 @@ int main(int a_count, char** a_args)
 	Orders();
 	Threads();
 	Sharing();
+	SharedOrders();
+	Verdicts();
 	Table();
+	TableLoad();
 	TableRace();
 	Notes();
 	std::puts("LoadedCaptureTests: ok");

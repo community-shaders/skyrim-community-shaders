@@ -48,6 +48,7 @@
 #include "RenderGraph/Async/Retirement.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
@@ -438,6 +439,7 @@ namespace DCLF
 		t->snapshot = a_snapshot;
 		// Start a load's hold before anything checks whether a load screen is up.
 		LoadHold::OnFrameStart();
+		LoadedCapture::Update();
 		Diagnostics::Notify(Diagnostics::FrameBegin{});
 		auto& scene = Scene::Coordinator::Get();
 		auto& view = Scene::FrameView::Get();

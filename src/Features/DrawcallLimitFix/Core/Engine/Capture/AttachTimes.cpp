@@ -28,7 +28,7 @@ namespace DCLF::AttachTimes
 			std::uint64_t ns = 0, hookNs = 0, captureNs = 0, updateNs = 0;
 			const void* root = nullptr;
 			std::uint32_t step = 0, geometries = 0, formID = 0, formType = 0;
-			bool main = false, loading = false, loaded = false, again = false;
+			bool main = false, loading = false, loaded = false, again = false, used = false;
 			std::string name, parent;
 			std::array<std::uint32_t, kFrames> callers{};  // the game's return addresses, from the image base
 		};
@@ -121,9 +121,9 @@ namespace DCLF::AttachTimes
 			const auto directory = ::Testing::RunDirectory();
 			const std::scoped_lock lock(g_lock);
 			std::ofstream rows(directory / "attach-times.csv");
-			rows << "ns,step,main,loading,loaded,again,root,form_id,form_type,geometries,hook_ns,capture_ns,update_hooks_ns,name,parent,callers\n";
+			rows << "ns,step,main,loading,loaded,again,used,root,form_id,form_type,geometries,hook_ns,capture_ns,update_hooks_ns,name,parent,callers\n";
 			for (const auto& row : g_rows) {
-				rows << row.ns << ',' << row.step << ',' << row.main << ',' << row.loading << ',' << row.loaded << ',' << row.again << ',' << row.root << ',' << std::hex << row.formID
+				rows << row.ns << ',' << row.step << ',' << row.main << ',' << row.loading << ',' << row.loaded << ',' << row.again << ',' << row.used << ',' << row.root << ',' << std::hex << row.formID
 				     << std::dec << ',' << row.formType << ',' << row.geometries << ',' << row.hookNs << ',' << row.captureNs << ',' << row.updateNs << ',' << row.name << ',' << row.parent
 				     << ',' << std::hex;
 				for (const auto caller : row.callers)
@@ -180,6 +180,7 @@ namespace DCLF::AttachTimes
 		row.root = child;
 		row.step = SceneClock::Step();
 		row.geometries = geometries;
+		row.used = used;
 		row.main = FrameAnchors::IsMainThread();
 		row.loading = Scene::FrameView::LoadingMenuOpen();
 		if (const auto* owner = Engine::Lifetime::ReferenceAtHook(*child)) {

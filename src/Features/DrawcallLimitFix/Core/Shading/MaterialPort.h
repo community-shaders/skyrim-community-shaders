@@ -124,6 +124,11 @@ namespace DCLF
 		bool NamesMaterial(const RE::BSShaderProperty& a_property);
 		/** @brief Pushes the snapshot of a material referenced by TakeMaterial. The reference moves to the capture. */
 		void PushHeldCapture(RE::BSShaderMaterial* a_referenced);
+		/**
+		 * @brief PushHeldCapture's snapshot, for a caller that pushes it onto captures itself. a_sequence was taken before this call, or the
+		 * caller numbers the snapshot when it knows that nothing was written since.
+		 */
+		std::unique_ptr<HeldSnapshot> HoldSnapshot(RE::BSShaderMaterial* a_referenced, std::uint64_t a_sequence);
 		/** @brief Any thread. Gives back a reference that TakeMaterial took, without a capture. */
 		void ReleaseTaken(RE::BSShaderMaterial* a_referenced);
 		/** @brief TakeMaterial, then PushHeldCapture. Returns whether it pushed. */
