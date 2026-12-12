@@ -4,9 +4,9 @@
 // (read point B), and CS's post state (the parities and the adapted luminance). Families 1 to 4 are the HDR effect, the end-of-frame
 // effects, the pre-tonemap composites and RenderWorldPostProcess's body. Their containers are not called: CS stages the steps from the
 // snapshot and writes back what engine code after the chain reads. A family stays on the engine's container only for a case CS does
-// not draw: another mod's hook (decision 4), FXAA (decision 7), SIL or the image-based flares, and in guest the world map.
+// not draw: another mod's hook, FXAA, SIL or the image-based flares, and in guest the world map.
 //
-// The globals are SE/AE pairs. SE's were matched statically (perf-post-slots.md) and are untested at runtime.
+// The globals are SE/AE pairs. SE's were matched statically and are untested at runtime.
 
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/StepSource.h"

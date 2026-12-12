@@ -19,8 +19,6 @@
  * wait until no loader task that began before the drop is still running. The loader publishes the epoch each task began
  * in (two atomic stores around the task's run); the dropping thread compares them at each drop, so nothing waits and no lock
  * is shared with the loader. With the loader idle at the drop, the cell is freed at once, as in vanilla.
- *
- * Plan and evidence: docs/development/plans/cell-free-defer.md.
  */
 struct CellFreeDeferFix : EngineFix
 {

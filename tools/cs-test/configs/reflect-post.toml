@@ -1,4 +1,4 @@
-# The sky after post with Effects11 and NAT 3.1.1C (fx-natenb), for the sky's colour balance between modes (plans/reflect-gaps.md):
+# The sky after post with Effects11 and NAT 3.1.1C (fx-natenb), for the sky's colour balance between modes:
 # native-tint-e11's scene and Effects11 stages (image-based lighting, cloud shadows, adaptation, bloom turned off cumulatively,
 # each with kMAIN beside it), with the camera pitched up so the sky fills the top of the frame. Compare the sky region's channel
 # means between modes: d3d11+reflect-post, native-vulkan+reflect-post.

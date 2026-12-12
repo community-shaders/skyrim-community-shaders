@@ -14,9 +14,8 @@
 #	include <vulkan/vulkan.h>
 #endif
 
-// Version 6 added the guest-device exports, which were removed later. Version 7: dxvkCreateTextureFromVkImage (DxvkOrgInteropTextureWrap).
-// Version 8: dxvkPollInteropRelocations2 (DxvkOrgInteropRelocation2: the new storage and when its copy is done). No struct of
-// version 7 changed, so DXVK accepts both.
+// Version 8 has dxvkPollInteropRelocations2 (DxvkOrgInteropRelocation2: the new storage and when its copy is done), version 7
+// dxvkCreateTextureFromVkImage (DxvkOrgInteropTextureWrap). No struct of version 7 differs in 8, so DXVK accepts both.
 #define DXVK_ORG_INTEROP_VERSION 8u
 #define DXVK_ORG_INTEROP_MIN_VERSION 7u
 

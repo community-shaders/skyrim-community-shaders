@@ -126,7 +126,7 @@ float IntegrateDetailedBand(float2 lo, float2 hi, uint band)
 {
 	if (any(hi <= lo))
 		return 0;
-	// Atlas coordinates retain the old 512-FFT physical units.
+	// Atlas coordinates are in the physical units of a 512-point FFT.
 	lo = lo * 2 + 512;
 	hi = hi * 2 + 512;
 	float sum = 0;

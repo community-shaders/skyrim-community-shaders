@@ -106,7 +106,7 @@ public:
 
 	/**
 	* @brief Native with Motion Interpolation on: a_block with each actor's bodies at the render's presentation time, on its clock, as DCLF draws
-	* the actor's body (presentation-interpolation.md section 5). a_block itself when nothing blends. Render owner.
+	* the actor's body. a_block itself when nothing blends. Render owner.
 	*/
 	static const Block& PresentedBlock(const Block& a_block);
 

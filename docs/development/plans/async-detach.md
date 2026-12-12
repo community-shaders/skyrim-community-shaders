@@ -1,7 +1,6 @@
 # async-detach: take DCLF's detach work off the detaching thread
 
-Lead `asyncdetach`, 2026-12-11, branch `design/async-detach` (feat/render-camera 9e08f9f62f). Design only, nothing is
-built. Decision 542. It starts from [cpu-stalls.md](cpu-stalls.md) 4.2 and 5.1 (decision 540).
+Written 2026-12-11 against 9e08f9f62f. Design only, nothing is built.
 
 Claims are marked **[code]** (read in this tree, or in the engine through Ghidra), **[run]** (measured, section 12) or
 **[assumed]** (neither).
@@ -110,7 +109,7 @@ the update's capture, so a move never shows as a removal.
 
 **`ScenePublish` is synchronous.** It holds what the sampling job reads instead of the engine: records, structures
 (chains, gates, owners, ordinals) and placements. At an attach, `SeedAttached` builds all of it on the attaching
-thread with live walks, right after the capture. [snapevent.md](snapevent.md) gives the reason: the mirror is applied
+thread with live walks, right after the capture. The reason: the mirror is applied
 on the pump, so a seal could come before an edit it needs.
 
 **Attach still costs the main thread more than detach does in total, but in small pieces** [run]:
@@ -194,7 +193,7 @@ between them and the job would take a live object out. So:
   job runs, so those addresses cannot be reused before that. A geometry holds its current properties.
 - **Release.** Today the handler pushes every one of these references to the main thread's engine lane. `Release`
   sends only last references there, so engine destructors still run on the game thread with its budget.
-- **Decision 537** (deferred cell frees) is not touched: it concerns the cell's own block, which DCLF does not read.
+- **Deferred cell frees** are not touched: they concern the cell's own block, which DCLF does not read.
 - **Cell 3D usually outlives the job anyway.** A detached cell keeps its node in `loadedData` until the cell buffer
   purges it [code].
 
@@ -294,7 +293,7 @@ compared:
 - ordinals by order only.
 
 Each index is also rebuilt from its structures alone and compared. That covers `RelinkStructure`'s equivalence, which
-decision 540 left unconfirmed. To allow two copies, the maps move into one class first.
+no test has confirmed yet. To allow two copies, the maps move into one class first.
 
 ### 8.3 Tests
 
@@ -335,7 +334,7 @@ there, never free. The compare-and-swap in `Release` gives exactly that.
   - The capture must also record shading inputs, gate modes and multibound shapes.
   - The placement must still be taken in the hook. A writer's publish between the attach and its job must not be lost.
   - The seed job must finish before the publication that first names the geometry, or a row's first sample is
-    `Unknown`. That is the concern snapevent.md raised, and it applies to attach only: a late leave never leaves a
+    `Unknown`. This applies to attach only: a late leave never leaves a
     reader without a record.
 - The tickets, the index class and the check from this design are what it would build on.
 
@@ -343,11 +342,11 @@ there, never free. The compare-and-swap in `Release` gives exactly that.
 
 | Alternative | Why not |
 |---|---|
-| Only mark the root as left (cpu-stalls.md 5.1) | Keeps `LeaveWorld`'s 233 ms and the prune. It is this design without the job. |
+| Only mark the root as left | Keeps `LeaveWorld`'s 233 ms and the prune. It is this design without the job. |
 | Pin the subtree and walk it live on a worker | The engine edits the same subtree in the same call (AE 19130). |
 | Build the leave from the scene pass's lists | Ties the index to the mirror and delays the publication. The index can list itself. |
 | A generation per attached root, so a leave flips one word | Detaches also hit nodes inside an attached subtree, which would have to split it. |
-| Spread the engine's own cell detaches over updates | Engine order changes; out of scope (cpu-stalls.md 5.2). |
+| Spread the engine's own cell detaches over updates | Engine order changes; out of scope. |
 
 Risks:
 

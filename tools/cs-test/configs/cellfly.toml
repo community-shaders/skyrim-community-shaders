@@ -1,4 +1,4 @@
-# Cell flicker flight (plans/cell-flicker.md): from the autoloaded save, the player is carried through a seeded random path
+# Cell flicker flight: from the autoloaded save, the player is carried through a seeded random path
 # across Tamriel ("fly": straight legs of 12-40 cells between random exterior points, 1500 units over the ground, 2500 units a
 # second, so new cells attach all the way), first person, collision off. DCLF's fade track
 # (dclf:fade-track) runs through the flight and logs its counts at the end (`[DCLF] fade track` lines). Four 60-frame bursts

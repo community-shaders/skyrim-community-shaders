@@ -262,7 +262,7 @@ void State::Draw()
 			if (currentShader->shaderType.get() == RE::BSShader::Type::Utility) {
 				if (currentPixelDescriptor & static_cast<uint32_t>(SIE::ShaderCache::UtilityShaderFlags::RenderShadowmask)) {
 					// The sun's shadow cascades, from the engine's shadow state: the flush has just applied it (the same view as PS t4),
-					// and under the flush latch (P5.13) it bound nothing. DXVK's view, as ShadowMaskCapture gives it.
+					// and under the flush latch it bound nothing. DXVK's view, as ShadowMaskCapture gives it.
 					OnShadowMaskDraw(RenderGraph::Engine::Tripwire::Unwrap(CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState)->GetRuntimeData().PSTexture[4]));
 				}
 			}

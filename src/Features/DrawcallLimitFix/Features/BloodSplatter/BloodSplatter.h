@@ -100,7 +100,7 @@ namespace DCLF::Features::BloodSplatter
 	 * @brief The screen blood's game inputs, captured on the game thread (Snapshot::BlockId::ScreenBlood). Main::RenderWorld's
 	 * light flare setup (SE 100269, AE 106979) computes the first three from the world camera and the sun; ScreenSplatter::Update writes
 	 * the others. SetupGeometry and SetupTechnique read them. The draws are taken from ScreenSplatter's root and camera in the same
-	 * capture (render-thread roadmap phase 7: the render side no longer walks the live root); the block holds their geometries.
+	 * capture, so the render side never walks the live root; the block holds their geometries.
 	 */
 	struct Block
 	{

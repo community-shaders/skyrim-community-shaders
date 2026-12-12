@@ -26,8 +26,6 @@ flicker and pose hunts don't chase them.
 - **Next step:** log the two callers of `BodyBumper::Update` in native to find the one that stops.
 - **Workaround for tests:** turn Improved Camera off in every mode when comparing player height or footing across modes.
 
-Found by lead vis2 on 2026-11-30 (notes: [plans/vis2.md](plans/vis2.md)).
-
 ## Improved Camera SE: first-person body parts flicker in native
 
 - **Modes:** native Vulkan and native D3D12. D3D11 and guest are fine.
@@ -45,8 +43,6 @@ Found by lead vis2 on 2026-11-30 (notes: [plans/vis2.md](plans/vis2.md)).
 - **Possible fixes, if it is taken up:** run the plugin's +0x2EC detour on the game side in native; have the late poses read
   the plugin's intent rather than the live scale; or the view-mask API that `Api/LatePoses.h` stands in for.
 - **Status:** not to be fixed for now (user, 2026-12-01).
-
-Found by lead fp-race on 2026-11-30 (notes: [plans/fp-race.md](plans/fp-race.md)).
 
 ## XPMSE: held weapons jump for one frame after a load (not caused by CS)
 

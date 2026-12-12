@@ -1,7 +1,5 @@
-# Converted from tools/cs-ab/scenarios/native.env. Old frame N became world-ready + (N - 100) for the first
-# command, then each command at 'previous' plus the old gap.
 # Native mode (CS_ORG_NATIVE=1, render-graph.md "Native mode"): no DXVK, BasicRHI's device, ORG presents. Native mode runs
-# every port. Upscaling runs with TAA until Streamline is on the native device. Read the "[ORG native] stage" lines for how far
+# every port. Read the "[ORG native] stage" lines for how far
 # the start got, and "[ORG native] ... calls" and "[ORG] tripwire:" lines for what still calls D3D11. A main menu shot, then
 # Whiterun and Dragonsreach.
 # ImprovedCameraSE draws through D3D11 itself (org-extension-api-notes.md, "Improved Camera SE"): off for native runs.
@@ -108,7 +106,7 @@ frames = 200
 do = "console"
 arg = "coc Whiterun"
 
-# Flicker after each load (post-corrupt.md). The nearby coc holds the presents: the burst starts at the release.
+# Flicker after each load. The nearby coc holds the presents: the burst starts at the release.
 [[steps]]
 at = "load-start"
 frames = 0

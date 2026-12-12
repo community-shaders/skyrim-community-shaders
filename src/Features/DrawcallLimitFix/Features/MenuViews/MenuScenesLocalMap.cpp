@@ -1,6 +1,5 @@
 // The local map's scene for CS (LocalMapRenderer::Render, AE 16335 at 0x140242e00, SE 16094): its camera and roots as the render reads
 // them, CS's visibility for its ortho camera (DCLF's SIMD sphere cull, no engine cull), and the pass each visible geometry makes.
-// docs/development/plans/snap5-localmap2.md.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>

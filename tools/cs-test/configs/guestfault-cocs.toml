@@ -1,6 +1,6 @@
-# Lead guestfault: ten exterior loads in one run (coc between Riverwood and Whiterun), each held 120 frames. The guest device
-# fault (Cloud Shadows' occlusion copy reading past the sampler heap) came in the first frames after a load; every load here is
-# another chance. Compose it: guest+guestfault-cocs.
+# Ten exterior loads in one run (coc between Riverwood and Whiterun), each held 120 frames. A guest device fault can come in the
+# first frames after a load (Cloud Shadows' occlusion copy reading past the sampler heap, for one), so each load is another
+# chance. Compose it: guest+guestfault-cocs.
 extends = ["base"]
 
 [run]

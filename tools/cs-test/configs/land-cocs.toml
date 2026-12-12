@@ -1,6 +1,7 @@
-# B5 hunt: the suite scene, then five rounds of native-interior's steps (Dragonsreach with its shots and Volumetric Lighting's
-# custom interior size, a coc back out to Whiterun), the place logged and two shots after each coc back out, then
-# one with frustum culling only and one with occlusion culling again (DCLF's epochs are built again for each). Native Vulkan.
+# For the player ending up below the land after a coc: the suite scene, then five rounds of native-interior's steps (Dragonsreach
+# with its shots and Volumetric Lighting's custom interior size, a coc back out to Whiterun), the place logged and two shots after
+# each coc back out, then one with frustum culling only and one with occlusion culling again (DCLF's epochs are built again for
+# each). Native Vulkan.
 extends = ["native-vulkan"]
 
 # God mode first: a hostile NPC in the save can kill the player before the shots.
@@ -579,7 +580,7 @@ arg = ''
 reach = "world-ready"
 shots = ["inside-0", "inside-0b", "inside-0c", "exterior-0", "exterior-0b", "inside-1", "inside-1b", "inside-1c", "exterior-1", "exterior-1b", "inside-2", "inside-2b", "inside-2c", "exterior-2", "exterior-2b", "inside-3", "inside-3b", "inside-3c", "exterior-3", "exterior-3b", "inside-4", "inside-4b", "inside-4c", "exterior-4", "exterior-4b", "exterior-0e", "exterior-0f", "exterior-1e", "exterior-1f", "exterior-2e", "exterior-2f", "exterior-3e", "exterior-3f", "exterior-4e", "exterior-4f"]
 
-# Flicker after the first two rounds' loads (post-corrupt.md).
+# Flicker after the first two rounds' loads.
 [expect.flicker]
 max_spike = 20
 max_tiles = 8

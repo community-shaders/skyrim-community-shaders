@@ -10,7 +10,7 @@
 // - The buffer (t99): rows 0-4 the frame's TreeWindCB, latched by the depth commit, so the Z-prepass and the colour pass read the same
 //   frame's wind. Then each block: a header row whose x is the vertex count once the bend data is in, 0 before, then the data. A block
 //   is zeroed when a shape takes it and whenever the buffer moves to a new version, so a shape reads only its own data or stays still.
-// The shapes never cast (decision 321), so only the Lighting stages sway them.
+// The shapes never cast, so only the Lighting stages sway them.
 
 // TreeWindScene.h first, because volk must precede every Vulkan header.
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindScene.h"

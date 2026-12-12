@@ -20,8 +20,9 @@ namespace Simulation::Lane
 		{
 			// ---- the frame-delta reads inside the tail ----
 			//
-			// The tail's code reads BSTimer.delta, Main::QFrameAnimTime and the Havok world's frame delta and step time live (rw-b5b 3.5,
-			// and the CS_SIM_LANE_WATCH watch). Each read, `movss` or `subss xmmN, [rip+global]`, becomes a jump to a cave: on any thread but the
+			// The tail's code reads BSTimer.delta, Main::QFrameAnimTime and the Havok world's frame delta and step time live (the
+			// CS_SIM_LANE_WATCH watch finds such reads). Each read, `movss` or `subss xmmN, [rip+global]`, becomes a jump to a cave:
+			// on any thread but the
 			// main one, while an overlapped step runs, it reads the lane step's copy; otherwise the global. Main-only passes
 			// write their own deltas into the globals while the tail runs (their UpdateTimeManager calls bhkWorld::SetFrameDelta too).
 			CaveState g_cave;
@@ -40,7 +41,7 @@ namespace Simulation::Lane
 				Copy copy;               // the global it reads
 				std::uint32_t expected;  // reads of the global in that range, SE and AE alike
 			};
-			// The read sites in AE and SE (rw-b5c.md, race 5).
+			// The read sites in AE and SE.
 			constexpr std::array<ReadSite, 9> kReadSites{ {
 				{ 18716, 19206, 0x40, kAnimCopy, 1 },    // UpdateParticleSystemManagerJob (Particles, list 5)
 				{ 40367, 41381, 0x200, kDeltaCopy, 1 },  // the actor world pass job's body (Non render-safe AI, list 6)
@@ -53,7 +54,7 @@ namespace Simulation::Lane
 				{ 29618, 30450, 0x80, kDeltaCopy, 1 },   // the path manager's timer (Path update, list 5): subss
 			} };
 
-			// Async (havokasync.md): the step itself and Cell animations run beside main passes, whose UpdateTimeManager rewrites the Havok
+			// Async: the step itself and Cell animations run beside main passes, whose UpdateTimeManager rewrites the Havok
 			// time globals and QFrameAnimTime. Patched only with async; a count that differs is fatal.
 			struct AsyncReadSite
 			{

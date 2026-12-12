@@ -1,4 +1,4 @@
-# A slider drag on the fog volumes' grid (frame revision plan, step 4): thirty setting steps one frame apart, cycling
+# A slider drag on the fog volumes' grid: thirty setting steps one frame apart, cycling
 # ViewAtmosphere.nearSlices, then a shot 120 frames later. Each new size is a frame revision. Checks that the latest wish wins and
 # that no starvation error fires during the drag. Compose it: native-vulkan+resize-drag, guest+resize-drag.
 extends = ["base"]

@@ -1,5 +1,3 @@
-# Converted from tools/cs-ab/scenarios/sky-river-org1.env. Old frame N became world-ready + (N - 100) for the first
-# command, then each command at 'previous' plus the old gap.
 # The sky family with its cloud layers: the main pass's and the reflection faces'
 # sky and clouds drawn at the Sky and SkyReflections anchors, the faces' clouds writing Cloud Shadows' graph faces, which its
 # copy reads per face. Riverwood's river in cloudy weather (12f2d) at 13:00 and 22:00: a shot down

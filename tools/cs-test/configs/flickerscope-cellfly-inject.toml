@@ -1,4 +1,4 @@
-# FlickerScope's recall on the cell flicker flight (plans/flickerscope.md): flickerscope-cellfly.toml's flight (seed 1, six legs,
+# FlickerScope's recall on the cell flicker flight: flickerscope-cellfly.toml's flight (seed 1, six legs,
 # 2500 units a second at 1500 units over the ground) with the instance's injector on (one artifact every 60 frames, every kind)
 # and no flicker watch, so cstest.flickerscope scores recall, IoU and false events while the camera moves fast over new cells.
 # Compose it with a mode: native-vulkan+flickerscope-cellfly-inject.

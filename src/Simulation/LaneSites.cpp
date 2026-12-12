@@ -30,7 +30,7 @@ namespace Simulation::Lane
 			return REL::Module::IsAE() ? REL::ID(a_aeFn).address() + a_aeOff : REL::ID(a_seFn).address() + a_seOff;
 		}
 
-		/** @brief A site in Main::Update (SE 35565, AE 36564) by its SE, AE 1.6.1170 and AE 1.7.104 offsets (lane17104.md). */
+		/** @brief A site in Main::Update (SE 35565, AE 36564) by its SE, AE 1.6.1170 and AE 1.7.104 offsets. */
 		std::uintptr_t InMainUpdate(std::ptrdiff_t a_se, std::ptrdiff_t a_ae, std::ptrdiff_t a_ae17)
 		{
 			return REL::RelocationID(35565, 36564).address() + Util::VersionedRelocation::Select(a_se, a_ae, a_ae17);
@@ -392,7 +392,7 @@ namespace Simulation::Lane
 		g_complex = reinterpret_cast<std::uint32_t*>(REL::RelocationID(516932, 403438).address());
 		SetMode(GetMode());
 		SetRate(GetRate());
-		// The sites, struct offsets and job lists were compared on every runtime (docs/development/plans/lane17104.md for AE 1.7.104).
+		// The sites, struct offsets and job lists were compared on every runtime.
 		if (!Util::Runtime::Gate("simulation lane", Util::Runtime::kAll))
 			return;
 #if !defined(CS_RELEASE_PROFILE)
@@ -406,7 +406,7 @@ namespace Simulation::Lane
 			const char* name;
 		};
 		const bool ae = REL::Module::IsAE();
-		// Main::Update: SE 35565, AE 36564 (rw-b5.md, section 2, the call-site table).
+		// Main::Update: SE 35565, AE 36564.
 		const auto mu = [](std::ptrdiff_t a_se, std::ptrdiff_t a_ae, std::ptrdiff_t a_ae17) { return InMainUpdate(a_se, a_ae, a_ae17); };
 		const Site clear{ mu(0x281, 0x29A, 0x29A), 0xE8, "the dynamic lists' clear" };
 		const Site start{ mu(0x286, 0x29F, 0x29F), 0xE8, "StartFrameJobs" };

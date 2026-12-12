@@ -1,4 +1,4 @@
-# Empty allocator blocks under a budget that falls mid-run (plans/vram-trim.md). flight-mem-quick's flight, then at its end
+# Empty allocator blocks under a budget that falls mid-run. flight-mem-quick's flight, then at its end
 # the allocator's video memory budget is capped under the use, as when another application takes video memory while the game
 # runs: Vram::BlockTrim frees the empty blocks within a second. Then a tab-out of 3 s and back (the check on regaining the
 # focus), and the cap is removed. Each vram-json step also logs the allocator's block census ("[VRAM] allocator blocks").

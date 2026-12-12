@@ -99,7 +99,7 @@ EFFECT_ORG_RESOURCES(ORG_RESOURCE)
 #endif
 
 #if defined(DCLF_BINDLESS) && defined(PARTICLES)
-// Drawcall Limit Fix (T7e; ParticleSnapshots.h): a particle system's quads are pulled from its block of the frame's palettes by the vertex's
+// Drawcall Limit Fix (ParticleSnapshots.h): a particle system's quads are pulled from its block of the frame's palettes by the vertex's
 // index in the renderer's quad index list (DCLFParticleInput), each particle's subtexture rect resolved: no vertex stream, no IndexedTexCoord.
 #	define DCLF_PARTICLE_PULL
 #endif
@@ -228,7 +228,7 @@ cbuffer VS_PerFrame : register(b12)
 };
 
 #	if defined(DCLF_BINDLESS)
-// Drawcall Limit Fix's draws (T7d's Effect port: dclf-architecture.md, "The Effect shader in the forward epoch"): the fog is the
+// Drawcall Limit Fix's draws (dclf-architecture.md, "The Effect shader in the forward epoch"): the fog is the
 // frame's, the same block every DCLF_BINDLESS draw reads (Lighting.hlsl, DCLFFrameFog: SetupTechnique writes the effect's fog exactly
 // as the Lighting technique's), so no pipeline row holds it.
 cbuffer DCLFFrameFog : register(b13)
@@ -451,7 +451,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 #	if defined(SKINNED)
 	precise int4 actualIndices = 765.01.xxxx * input.BoneIndices.xyzw;
-	// Drawcall Limit Fix (T7d part 5, skinned effects): the palette rows are the object's in DCLFPalettes, at its record's offsets (as
+	// Drawcall Limit Fix's skinned effects: the palette rows are the object's in DCLFPalettes, at its record's offsets (as
 	// Lighting.hlsl's SKINNED path under DCLF_BINDLESS), not the bone constant buffers.
 #		if defined(MOTIONVECTORS_NORMALS)
 #			if defined(DCLF_BINDLESS)
@@ -870,7 +870,7 @@ cbuffer AlphaTestRefCB : register(b11)
 #	endif  // DCLF_BINDLESS_DRAW
 
 #	if defined(DCLF_BINDLESS)
-// Drawcall Limit Fix (T7d's Effect port): the camera's planes are the frame's, in the frame lighting block every DCLF_BINDLESS draw's
+// Drawcall Limit Fix: the camera's planes are the frame's, in the frame lighting block every DCLF_BINDLESS draw's
 // pixel stage reads (Lighting.hlsl, DCLFFrameLighting; LightingConstants.h, SampleEffectCamera): x far, y near, z far - near, as SetupTechnique
 // writes CameraDataEffect.yz from the current camera (+0x160, +0x164). VPOSOffset and FilteringParam are not read.
 cbuffer DCLFFrameLighting : register(b13)
@@ -950,7 +950,7 @@ cbuffer PerGeometry : register(b2)
 #	endif  // EFFECT_ORG
 
 #	if defined(DCLF_BINDLESS)
-// Drawcall Limit Fix (T7d's Effect port): PropertyColor is the object's (SetupGeometry: its property's emittance colour, white without
+// Drawcall Limit Fix: PropertyColor is the object's (SetupGeometry: its property's emittance colour, white without
 // one, and its alpha, which GetRenderPasses leaves as the material's times the fade node's currentFade): the shading row's (LightingConstants,
 // SampleShading) EmitColor and the material's alpha in MaterialData.z, times the object's fade (DCLFAlphaFade, as Lighting's MaterialData.z).
 #		if defined(DCLF_PULLED)
@@ -1322,7 +1322,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 #	if defined(BLOOD)
 #		if defined(DCLF_BINDLESS)
-	// Drawcall Limit Fix (T7d's Effect port): SetupGeometry's AlphaTestRef for Blood is the alpha property's threshold / 255 (the object record's
+	// Drawcall Limit Fix: SetupGeometry's AlphaTestRef for Blood is the alpha property's threshold / 255 (the object record's
 	// reference: LightingConstants.h, AlphaTestRefOf) and the frame's two globals (DCLFEffectBlood); the PerGeometry block is not bound.
 	const float4 bloodRef = float4(AlphaTestRefRS, DCLFEffectBlood.yz, 0);
 #		else

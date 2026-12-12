@@ -23,7 +23,7 @@ namespace DCLF::Api
 namespace DCLF::Features::Decals
 {
 	/**
-	 * @brief Where the engine's main registration reaches a geometry (skyrim-engine-notes.md, "The main registration's order").
+	 * @brief Where the engine's main registration reaches a geometry.
 	 * Geometry under a BSOrderedNode registers after the list's plain appends.
 	 */
 	struct OrderKey

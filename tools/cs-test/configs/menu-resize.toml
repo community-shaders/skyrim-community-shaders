@@ -1,4 +1,4 @@
-# A fog grid size change while the Community Shaders menu is open (frame revision plan, step 4): the revision's member stages are
+# A fog grid size change while the Community Shaders menu is open: the revision's member stages are
 # absent from menu frames, so their recordings are made ahead for every frame slot. Compose it: native-vulkan+menu-resize,
 # guest+menu-resize.
 extends = ["base"]

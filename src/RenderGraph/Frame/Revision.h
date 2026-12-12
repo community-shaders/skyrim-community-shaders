@@ -24,7 +24,7 @@ namespace org::services
 }
 
 /**
-* @brief The frame revision coordinator (frame revision plan, step 4).
+* @brief The frame revision coordinator.
 *
 * A frame revision changes everything CS stage recordings bind in one frame. Its inputs:
 * - declared textures' new extents (Frame/Declare.h): the next versions are made on the revision lane, off the render

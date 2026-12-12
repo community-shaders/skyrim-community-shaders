@@ -1,4 +1,4 @@
-# rw-b5: the simulation lane's combat check. The save's guard fight with AI and combat on, god mode, then ten melee bandits
+# The simulation lane's combat check. The save's guard fight with AI and combat on, god mode, then ten melee bandits
 # placed at the player with combat AI on, so NPCs attack the player. With CS_SIM_LANE_PROBE=1 the lane counts hit events (on the
 # player, on others, by projectiles); the exit report prints them in the `[Lane] totals` line. A shot during the fight and one
 # after `killall` (ragdolls). Compose it with a mode: native-vulkan+lane-combat; add `--env CS_SIM_LANE=lockstep` for the base.

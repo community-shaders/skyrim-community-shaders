@@ -1,4 +1,4 @@
-# A shader reload while fog grid resizes keep frame revisions with DCLF epochs in preparation (cleanup plan A4). A forced reload
+# A shader reload while fog grid resizes keep frame revisions with DCLF epochs in preparation. A forced reload
 # of every live pipeline, then a resize every 15 frames while it compiles and while its graphs are built again, so the
 # ShaderGeneration revision and resize revisions follow each other with DCLF's scene in both. Each is adopted whole: the
 # reload's once every graph pins its pipeline generation and DCLF's scene is recorded on its rebuilt graphs. Nothing waits at a

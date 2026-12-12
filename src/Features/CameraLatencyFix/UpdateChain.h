@@ -7,7 +7,7 @@
 #include <vector>
 
 /**
-* @brief Camera Latency Fix's game-thread part: the early input poll and CS's look application (rel-enginelat.md).
+* @brief Camera Latency Fix's game-thread part: the early input poll and CS's look application.
 *
 * The engine polls input in the serving thread's "Poll controls" frame job (SE 35575, AE 36578), after Main::UpdatePlayer, so a poll
 * feeds the next update. The early poll runs it at the start of PlayerCharacter::Update on the main thread instead, and the job skips

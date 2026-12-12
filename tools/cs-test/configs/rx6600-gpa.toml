@@ -1,5 +1,3 @@
-# Converted from tools/cs-ab/scenarios/rx6600-gpa.env. Old frame N became world-ready + (N - 100) for the first
-# command, then each command at 'previous' plus the old gap.
 # RX 6600 hardware counters (GPUPerfAPI) at the newest save, as rx6600-perf: 3,000 frames to settle, then a capture of the
 # engine's main passes and DCLF's own perf events (on Vulkan DCLF's CPU-driven draws record into DXVK's command buffers,
 # so they are inside these). One nesting level: name the passes to compare, not their parents. The graph's own passes

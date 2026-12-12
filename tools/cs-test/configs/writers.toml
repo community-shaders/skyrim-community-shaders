@@ -1,4 +1,4 @@
-# Scene writers DCLF follows through SceneWriterFramework's call hooks (rd.md): a shader effect on the player (effect data and the
+# Scene writers DCLF follows through SceneWriterFramework's call hooks: a shader effect on the player (effect data and the
 # membrane pass), invisibility (refraction power), then both removed. A pinned scene in third person. Compose it: d3d11+writers,
 # guest+writers, native-vulkan+writers, and compare the shots with d3d11's.
 extends = ["base"]

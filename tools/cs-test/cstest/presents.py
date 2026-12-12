@@ -1,4 +1,4 @@
-"""run.presents: every present of the game, from Intel's console PresentMon, beside the run (frame-timing.md).
+"""run.presents: every present of the game, from Intel's console PresentMon, beside the run.
 
 The recorder starts when the watch first sees the game and ends with it. It writes presents.csv in the run folder: one row a
 present, with the CPU start time as a date and time (the game's log uses the same local clock), the interval since the last

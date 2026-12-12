@@ -102,7 +102,7 @@ frames = 30
 do = "pov"
 arg = "first"
 
-# Flicker through a pov switch (post-corrupt.md).
+# Flicker through a pov switch.
 [[steps]]
 at = "previous"
 frames = 0
@@ -187,7 +187,7 @@ frames = 0
 do = "burst"
 arg = "load-in:180"
 
-# Facing the east aisle: straight ahead native draws the hearth fire as a ceiling-high orange column (post-refs.md, B1).
+# Facing the east aisle, the references' view.
 [[steps]]
 at = "world-ready"
 frames = 0

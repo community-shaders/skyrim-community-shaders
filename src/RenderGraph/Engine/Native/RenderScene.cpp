@@ -137,7 +137,7 @@ namespace RenderGraph::Engine::Native::Scene
 		}
 
 		/**
-		* @brief The first-person root shift (decision 70's game half): the player's first-person nodes and magic light moved by the
+		* @brief The first-person root shift: the player's first-person nodes and magic light moved by the
 		* negated root position (SE 39494, AE 40573), then the first-person camera and node shift (SE 100405, AE 107123) before the
 		* world's passes, or the shift back (SE 100406, AE 107124) after the first-person view. DCLF reads the first-person camera
 		* 107123 places (415007), and the depth of field its near and far.
@@ -233,7 +233,7 @@ namespace RenderGraph::Engine::Native::Scene
 		thread_local bool t_routedGameHalf = false;
 
 		/**
-		* @brief The driver's game half (decision 8), on the game thread, in the engine's order: the reflections' camera, the branches, the
+		* @brief The driver's game half, on the game thread, in the engine's order: the reflections' camera, the branches, the
 		* list processes' camera, the queued lights and the shadow casters with the first-person root and the sky node hidden, the
 		* first-person shift with its camera taken, the sky colours, the first-person port, the shift back, and Main::Draw's tail. The shadow
 		* casters' point is game-side work (the selection, the light cameras and the maps' bookkeeping) and hands the render half the light
@@ -341,7 +341,7 @@ namespace RenderGraph::Engine::Native::Scene
 				globals::features::drawcallLimitFix.OnNativeGameHalfEnd();
 			}
 			// +0xA78, Main::Draw's tail (SE 100425, AE 107143): the sun's occlusion query flag, the engine's per-frame releases (an
-			// accumulator's pass list, a frozen ImageSpace texture, the batch renderer's last state), and the fade enable count (S5, CS's).
+			// accumulator's pass list, a frozen ImageSpace texture, the batch renderer's last state), and the fade enable count (CS's, Snapshot/SideEffects.h).
 			// Nothing in a native world frame fills what it releases, so it ends the game half.
 			using Tail = void (*)();
 			static REL::Relocation<Tail> tail{ REL::RelocationID(100425, 107143) };

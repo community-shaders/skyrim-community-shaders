@@ -113,7 +113,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		* when its shape is not hidden and its bound is within the snapshot camera's far distance of its eye. There is no view direction
 		* test: the render side draws with its own camera (late look, the presentation blend), and the reflection faces the update
 		* records do not depend on the direction. In an exterior the engine only takes shapes under a BSMultiBoundNode and tests that
-		* node; so does this. The portal, multibound-shape and occluder tests are not repeated (decision 37's trade): a water object the
+		* node; so does this. The portal, multibound-shape and occluder tests are not repeated: a water object the
 		* engine's cull hid now counts as visible, never the reverse.
 		*/
 		struct WaterVisible
@@ -407,7 +407,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 				void*, void*, void*, void*, void*) = nullptr;
 		};
 
-		// Main::RenderWaterEffects' flow-map ring (S16): BGSAutoWater's pending ring (+0x1008) and free pool (+0x1818).
+		// Main::RenderWaterEffects' flow-map ring: BGSAutoWater's pending ring (+0x1008) and free pool (+0x1818).
 
 		/** @brief The ring's pop, as RenderWaterEffects inlines it: slots at +0, read index +0x800, tail +0x804, write index +0x808. */
 		void* PopRing(std::byte* a_ring)
@@ -591,7 +591,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		const bool waterOff = (Global<std::uint32_t>(514793, 400942) >> 11) & 1;
 		const bool dry = tes && tes->interiorCell && !tes->interiorCell->cellFlags.all(RE::TESObjectCELL::Flag::kHasWater);
 		if (!map && (waterOff || dry)) {
-			// S20: the engine's resets, the water shapes hidden and the underwater effects off (SE 31412 and 31408, AE 32219 and 32215).
+			// The engine's resets, the water shapes hidden and the underwater effects off (SE 31412 and 31408, AE 32219 and 32215).
 			Global<std::int32_t>(513267, 391008) = 0;
 			system->unk010 = 0;
 			system->playerUnderwater = false;

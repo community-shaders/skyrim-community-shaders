@@ -253,8 +253,8 @@ namespace RenderGraph::Engine::ImageSpace
 			on[ChainGroup::kHdr] |= post.hdr;
 			on[ChainGroup::kBloom + (std::min)(post.bloom, std::uint8_t{ 6 })] |= post.hdr;
 			on[ChainGroup::kTaa] |= post.taa;
-			// The engine's own dynamic-resolution upsample runs when its ratio is not 1 and unlocked. A ratio is no build input
-			// (decision 6a), so the upsample stays on. Gated, so frames without it skip it.
+			// The engine's own dynamic-resolution upsample runs when its ratio is not 1 and unlocked. A ratio is no build input, so
+			// the upsample stays on. Gated, so frames without it skip it.
 			on[ChainGroup::kUpsample] = true;
 			// A save asks for the screenshot with at most a frame of notice, after Begin may have read the flag. Gated, so idle frames skip it.
 			on[ChainGroup::kScreenshot] = true;

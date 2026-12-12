@@ -1,7 +1,7 @@
 # Papyrus Disable with a fade, then Enable before the fade-out ends (dclf:script-fade): Enable resets the 3D's LOD type of 9 inline,
-# which SWF_HOOK_REFERENCE_ENABLE reports (rd.md). The log names each root's type after the disable (9) and the enable (the model's).
-# The mirror parity probe is off: on 2026-12-01 dclf-parity's tracked-set check fails without this command too (an arrow's missed
-# detach, rd.md). Compose it: guest+script-fade, native-vulkan+script-fade.
+# which SWF_HOOK_REFERENCE_ENABLE reports. The log names each root's type after the disable (9) and the enable (the model's).
+# The mirror parity probe is off: dclf-parity's tracked-set check fails without this command too (an arrow's missed detach).
+# Compose it: guest+script-fade, native-vulkan+script-fade.
 extends = ["base"]
 
 [dclf]

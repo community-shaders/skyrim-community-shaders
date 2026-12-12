@@ -1,4 +1,4 @@
-"""Present pacing of a run, per test segment (frame-timing.md): python pacing.py <run folder>... [--json out.json]
+"""Present pacing of a run, per test segment: python pacing.py <run folder>... [--json out.json]
 
 Reads presents.csv (run.presents: every present from the console PresentMon) and CommunityShaders.log. The run is split at
 each [TEST] mark: a segment runs from its mark to the next mark (or to the next load or the run's end). Per segment it prints,

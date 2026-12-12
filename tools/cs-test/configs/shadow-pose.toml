@@ -1,4 +1,4 @@
-# The player's shadow in the guard fight (shadowpose.md): the autoloaded save left to fight, 13:00, third person, the field of view
+# The player's shadow in the guard fight: the autoloaded save left to fight, 13:00, third person, the field of view
 # at 110 so the actors' shadows stay in frame while the camera swings, and eight 300-frame bursts 600 frames apart (about 5,000
 # frames). Look at the frames kept around each burst's worst spikes: a body shadow that loses its pose for a frame spikes there.
 # Compose it with a mode: native-vulkan+shadow-pose, guest+shadow-pose. Improved Camera is installed for the user; to run with it

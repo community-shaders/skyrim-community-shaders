@@ -334,7 +334,7 @@ namespace FrameAnchors
 
 	/** @brief Whether the calling thread owns rendering now, the only thread where anchors run. A pure query. Any thread.
 	*  In the graph modes it is the thread that last began an engine frame. A false answer is always safe. Revisions adopt on
-	*  the render owner (decision 70). */
+	*  the render owner. */
 	bool IsRenderOwner();
 
 	/** @brief Makes the calling thread the render owner, at each engine frame start (Renderer::Begin, SE 75460, AE 77245).

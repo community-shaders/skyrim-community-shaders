@@ -10,7 +10,7 @@ namespace DCLF::Features::Effects
 	{
 		void Install(Api::InstallContext& a_context)
 		{
-			// Off by default until its shots are checked (dclf-validation.md, "Effect rigid skins").
+			// Off by default until its shots are checked (dclf-validation.md).
 			const auto rigidSkins = a_context.RegisterSwitch({ .name = "CS_DCLF_EFFECT_RIGID_SKINS", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Never,
 				.description = "1: effect meshes with a skin instance whose pass has no Skinned bit (the property without kSkinned: dog eyes) drawn by DCLF, each partition with the unskinned vertex stage and the geometry's world, as the engine draws them; 0 (default) they stay native (effect-variant (skinned))",
 				.after = "CS_DCLF_PLAIN_SNOW_SPARKLE" });

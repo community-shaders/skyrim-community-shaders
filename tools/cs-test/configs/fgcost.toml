@@ -1,4 +1,4 @@
-# Frame generation's cost to the rendered frame rate (fgcost.md). The user's settings: 1920x1080 borderless, DLSS upscaling,
+# Frame generation's cost to the rendered frame rate. The user's settings: 1920x1080 borderless, DLSS upscaling,
 # uncapped (vsync off, tearing). Phases between marks, one sample each: FG off with Reflex off, FG off with Reflex on, then frame
 # generation (FSR-FG here; fgcost-dlss swaps it for DLSS-G, which generates only with the window in the foreground). Read the
 # [Perf] lines, the render thread's "Reflex sleep" wait and the driver presents (CS_VK_DRIVER_TRACE) per phase. Compose it with
@@ -22,7 +22,7 @@ uncapped = true
 "bFull Screen" = false
 bBorderless = true
 
-# The graph modes' hudless breaks with the fog's volumetric fog on (native-frame-generation-plan.md, 3.6).
+# The graph modes' hudless breaks with the fog's volumetric fog on.
 [features]
 ExponentialHeightFog = false
 

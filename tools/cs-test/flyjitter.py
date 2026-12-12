@@ -1,4 +1,4 @@
-"""The fly command's steps along the flight, per update and per Present (fly-jitter.md; configs/flyjitter.toml, CS_STALL_PROBE=1).
+"""The fly command's steps along the flight, per update and per Present (configs/flyjitter.toml, CS_STALL_PROBE=1).
 
 Usage: flyjitter.py <run folder> [<run folder> ...] [--segment fly] [--skip 3] [--gap-ms 100] [--verbose N]
 

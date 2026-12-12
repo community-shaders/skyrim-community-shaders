@@ -1,5 +1,5 @@
-# Effects11's FX chain programs are built on the programs lane before their revision starts, never on the render thread
-# (frame revision plan, Effects11 rules fixes). Bloom off (a new plan with fewer programs, all built: "(0 new)"), bloom on (the
+# Effects11's FX chain programs are built on the programs lane before their revision starts, never on the render thread.
+# Bloom off (a new plan with fewer programs, all built: "(0 new)"), bloom on (the
 # kept plan: no lane line), then a shader cache clear (FX11 reloads: a new generation, so the lane builds every program again).
 # NEEDS: an Effects11 preset in the instance and "Post Processing Mode": "Effects11" in the saved settings for the run (the
 # config cannot set it; switch it back after), and a preset whose enbeffect.fx has a bloom stage.

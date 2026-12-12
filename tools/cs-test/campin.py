@@ -17,8 +17,8 @@ from pathlib import Path
 import numpy as np
 
 
-# A frame whose whole-screen change is this many times the burst's median is a glitch, not a dependence (the render-resolution
-# frame in docs/development/dclf-open-defects.md). It and the frames after it, while the upscaler's history recovers, are left out.
+# A frame whose whole-screen change is this many times the burst's median is a glitch, not a
+# dependence. It and the frames after it, while the upscaler's history recovers, are left out.
 GLITCH_FACTOR = 20.0
 GLITCH_RECOVERY = 12
 

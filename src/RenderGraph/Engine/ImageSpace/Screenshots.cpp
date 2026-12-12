@@ -1,4 +1,4 @@
-// Screenshots in the graph modes: the vanilla screenshot (S24, decision 15) and a save's screenshot (S15).
+// Screenshots in the graph modes: the vanilla screenshot and a save's screenshot.
 //
 // The vanilla screenshot takes the same route in native and guest mode, since neither has a CS pass for DrawFrame's copies from
 // kFRAMEBUFFER. The game side keeps its part on the game thread. PrintScreen's request is taken in the snapshot capture, before Main::DrawFrame

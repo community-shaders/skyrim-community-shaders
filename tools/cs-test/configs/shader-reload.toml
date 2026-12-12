@@ -1,4 +1,4 @@
-# Shader hot reload during play (cleanup plan A4). A reload of every live pipeline, each forced to a new version even when
+# Shader hot reload during play. A reload of every live pipeline, each forced to a new version even when
 # unchanged, then a reload of one unchanged file (Lighting.hlsl). The forced reload publishes every pipeline at a new pipeline
 # generation: one ShaderGeneration event. Every graph is built again on the build lane, and the revision that carries the event is
 # adopted once every graph pins the new generation and DCLF's scene is recorded on its rebuilt graphs. Frames keep the old

@@ -1,4 +1,4 @@
-# Enderal SE bootstrap (CS_TEST_MO2="C:\Modding\MO2 Enderal"): no save; a coc from the main menu to the user's crash spot
+# Enderal SE bootstrap (CS_TEST_MO2="C:\Modding\MO2 Enderal"): no save; a coc from the main menu to the Enderal runs' spot
 # (cow vyn -7 1), then a console save the later Enderal runs autoload.
 extends = ["base"]
 

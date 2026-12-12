@@ -1,4 +1,4 @@
-# Mod compatibility, batch 1 (rendering and HUD): SmoothCam, Precision, TrueHUD, Detection Meter, Compass Navigation
+# Mod compatibility (rendering and HUD): SmoothCam, Precision, TrueHUD, Detection Meter, Compass Navigation
 # Overhaul + Infinity UI, moreHUD (needs SkyUI), dMenu + imGui Icons, Better Third Person Selection, FLICK, Simple Wearable
 # Lanterns and the DynDOLOD DLL, on for the run (game.mods_on; docs/development/mod-compatibility.md). Bandits placed at the
 # player for the HUDs, an iron sword drawn and swung (Precision's trails), a bow drawn, held (SmoothCam's arrow line) and

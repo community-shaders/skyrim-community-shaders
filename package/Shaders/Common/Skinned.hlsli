@@ -50,11 +50,9 @@ namespace Skinned
 #endif  // ORG_LATCHED_BONES
 
 #if defined(DCLF_BINDLESS)
-	// The same sums over rows fetched from DCLFPalettes at a per-object base. No pivot: the epoch packs the
-	// rows relative to its own eye, exactly as it packs World, so the subtraction has already happened.
-	// The rows are the engine's palette as it is, in absolute world space; the pivot (the drawing camera's
-	// posAdjust) comes off each bone before the blend, as GetBoneTransformMatrix does, and as the CPU used to
-	// do when it packed the rows eye-relative.
+	// The same sums over rows fetched from DCLFPalettes at a per-object base. The rows are the engine's palette as it is, in absolute
+	// world space, so the pivot (the drawing camera's posAdjust) comes off each bone before the blend, as GetBoneTransformMatrix
+	// does.
 	// A bone index reads three rows, so it stays within the object's rows (DCLFBoneRows): a vertex never reads another block's rows.
 	int4 BoneIndicesWithin(int4 boneIndices, uint rows)
 	{

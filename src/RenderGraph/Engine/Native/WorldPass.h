@@ -8,7 +8,7 @@
 
 /**
 * @brief The render state CS's points inside native's Main::RenderWorld draw with, from CS's own frame instead of the shadow state the
-* engine's accumulator functions set around them (decision 107). Each point opens a Scope; its readers ask Current(). Outside native's
+* engine's accumulator functions set around them. Each point opens a Scope; its readers ask Current(). Outside native's
 * RenderWorld, or in guest, Current() is null and the readers keep the shadow state. Render thread.
 *
 * The values are what the engine's pre-resolve and post-resolve (SE 99938/99939, AE 106583/106584) set before each point for the main

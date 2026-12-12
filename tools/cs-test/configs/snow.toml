@@ -1,4 +1,4 @@
-# Snow (plans/native-precip.md): the suite's pinned scene with SkyrimStormSnow held by the CS weather lock, a 40-frame burst
+# Snow: the suite's pinned scene with SkyrimStormSnow held by the CS weather lock, a 40-frame burst
 # outside after the snow has fallen a while, then the player 650 units under the ground with collision off and a second burst:
 # the terrain over the whole precipitation cube is a roof, so the occlusion map leaves no snow to fall ("covered"). The snow is
 # judged by frame-to-frame change and a max-difference image against d3d11. Compose it with a mode: d3d11+snow, guest+snow,

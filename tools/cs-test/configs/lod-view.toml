@@ -1,4 +1,4 @@
-# Distant object LOD from above (lead confirm, dclf-open-defects "DynDOLOD LOD shapes drawn by nobody"): the player floats
+# Distant object LOD from above: the player floats
 # (tcl) high over the Whiterun plain and looks south to Riverwood's and Helgen's forested hills, then south-west to Falkreath's.
 # A shot each after 20 s. Run it with an object LOD mod whose shapes lack the LOD flags (game.mods_on, such as Oculory's tree
 # LOD), and compose it with a mode: d3d11+lod-view (the reference), guest+lod-view, native-vulkan+lod-view.

@@ -23,7 +23,7 @@ namespace RE
 }
 
 /**
-* @brief Writers publish (read-window-elimination.md 3.3, B3; rw-b3.md).
+* @brief Writers publish what they moved.
 *
 * A diagnostic (CS_WRITER_OBSERVE=1, off by default; nothing is hooked without it). At the end of each engine writer CS hooks, the
 * placement rows of the movers it moved are copied into a CS-owned record per geometry, tagged with a sequence number. The records
@@ -134,7 +134,7 @@ namespace DCLF::WriterPublish
 	/** @brief The sampling job, after the due movers: a slice of the records whose movers were not due. */
 	void ObserveIdle();
 
-	// ---- The actor family of the simulation publication (CS_SIM_SNAPSHOT; snapsim-design.md 2.2, snapact.md) ----
+	// ---- The actor family of the simulation publication (CS_SIM_SNAPSHOT) ----
 	//
 	// Each NPC publishes at the end of its per-actor world pass job (Non render-safe AI's body, SE 40367 / AE 41381, which also runs a
 	// ridden mount's), the player at the end of its 3D update (SE 39446 / AE 40522, which also runs its mount's), and an actor whose
@@ -320,7 +320,7 @@ namespace DCLF::WriterPublish
 	/** @brief The sampling job, free: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
 	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord);
 
-	// ---- The object family of the simulation publication (CS_SIM_SNAPSHOT; snapsim-design.md 2.3, snapobj.md) ----
+	// ---- The object family of the simulation publication (CS_SIM_SNAPSHOT) ----
 	//
 	// A geometry FrameValues draws that no actor owns publishes its placement row's transform half (world, previous world, bound) and
 	// flags when a writer moved it, on the writer's thread after the write:
@@ -331,7 +331,7 @@ namespace DCLF::WriterPublish
 	// - Animated cell object update (SE 38143 / AE 39100, SWF_HOOK_ANIMATED_CELL_OBJECTS), at the job's end: every node Havok wrote during the job and the reference
 	//   above it, so the propagation to their children is included. A Havok node write outside the job publishes at once.
 	// - the animated reference roots' world updates that job queues (SE 36019 / AE 36995, SWF_HOOK_UPDATE_CELL_NODE), at each one's end:
-	//   they write the subtree after the cells' world pass, and graph animation used to republish their values a step later.
+	//   they write the subtree after the cells' world pass, so without this hook their values reach the records a step late.
 	// Records are keyed by geometry; geometries are keys only, never followed by readers.
 
 	/** @brief What published an object record. */

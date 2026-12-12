@@ -285,7 +285,6 @@ namespace DCLF::Features::Shadows::Native
 		keptThisFrame = 0;
 		lastFit.valid = false;
 		SelectSun(*node, *world, focusOn);
-		// Stage 5 is the game-side producer's (Snapshot/SideEffects.cpp).
 		AfterFullFrustum();
 		keptLocals.clear();
 		LightSelection::Get().SelectNative();

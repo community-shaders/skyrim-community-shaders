@@ -1,4 +1,4 @@
-# HDR Display's textures and composite follow the display size (frame revision plan, 6.15). HDR on, a shot, a window resize
+# HDR Display's textures and composite follow the display size. HDR on, a shot, a window resize
 # with HDR on, a shot, then HDR off and a shot. Expect "HDR Display composes on the render graph from this frame" after the
 # toggle, and after a resize that changes the back buffer "follows its adopted version (WxH)" for the three textures and a
 # second "composes on the render graph" line at the new size. In guest the resize may not change the back buffer; then nothing

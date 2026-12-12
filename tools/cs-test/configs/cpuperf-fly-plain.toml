@@ -1,4 +1,4 @@
-# CPU stall flight (plans/cpu-stalls.md): cellfly's path and pinned scene without its shot bursts and fade track, so
+# CPU stall flight: cellfly's path and pinned scene without its shot bursts and fade track, so
 # nothing but the flight costs frames. A "start" mark opens the profile window as the flight begins; the stall probe
 # (cs.stall_probe) times every update and Present. DXVK's hang markers are
 # off, as in play. Compose with a mode: native-vulkan+<path to this file>.

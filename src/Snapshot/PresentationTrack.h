@@ -10,7 +10,7 @@
 namespace Snapshot
 {
 	/**
-	* @brief Keyed values blended to presentation time on the render side (presentation interpolation, phase 4): Light Limit Fix's
+	* @brief Keyed values blended to presentation time on the render side: Light Limit Fix's
 	* captured lights, Grass Collision's bodies. Each key is a Snapshot::Presented. The rules are the rows' (DCLF FrameValues'
 	* BlendDrawn), so a light or a body and the row it rides on blend with the same pair and alpha:
 	* - Each key holds up to three timed samples on its clock (Main or Lane). A same-time sample replaces the newest.

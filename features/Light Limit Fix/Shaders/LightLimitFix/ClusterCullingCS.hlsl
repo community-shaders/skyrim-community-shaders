@@ -66,13 +66,10 @@ bool LightIntersectsCluster(float3 position, float radiusSquared, ClusterAABB cl
 
 	ClusterAABB cluster = clusters[clusterIndex];
 
-	// Counted first, then written straight into lightIndexList, rather than staged through a local
-	// uint[MAX_CLUSTER_LIGHTS]. That array is indexed by a runtime value, which no GPU can keep in
-	// registers: on RDNA2 it became 1024 bytes of scratch memory per thread (measured with Radeon
-	// GPU Analyzer against gfx1035), read and written in the hottest loop this shader has. Testing
-	// each light twice is a handful of ALU; the scratch traffic it replaces is far
-	// more expensive, and the second pass is exact rather than conservative because neither the
-	// light set nor the cluster changes between the two.
+	// Counted first, then written straight into lightIndexList, not staged through a local uint[MAX_CLUSTER_LIGHTS]. Such an array is
+	// indexed by a runtime value, which no GPU can keep in registers, so it becomes scratch memory (1024 bytes a thread on RDNA2) in
+	// the hottest loop of this shader. Testing each light twice costs far less than that traffic, and the second pass gives the same
+	// answers: neither the light set nor the cluster changes between the two.
 	for (uint i = 0; i < LightCount; i++) {
 		float4 lightVS = sharedLightsVS[i];
 

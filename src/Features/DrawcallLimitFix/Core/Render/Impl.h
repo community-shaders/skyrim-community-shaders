@@ -46,8 +46,8 @@ namespace DCLF
 		std::optional<Draws::Capture> pending;
 
 		/**
-		 * @brief The main resources' parts sized by the display, made on the build executor for a new DisplaySize (phase 3,
-		 * window resize). The render thread reads made only once done is set.
+		 * @brief The main resources' parts sized by the display, made on the build executor for a new DisplaySize (a window resize).
+		 * The render thread reads made only once done is set.
 		 */
 		struct Sizing
 		{

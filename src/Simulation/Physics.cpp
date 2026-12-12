@@ -1,6 +1,5 @@
-// The Havok world split, stages S0 (observe), S1 (queue) and S2 (async): its state, the input set, the world word that orders
-// the tail's step against the main thread, and the public API. See Physics.h, docs/development/plans/havok-design.md and
-// havokasync.md. The hooks are in PhysicsHooks.cpp, the probes and reports in PhysicsProbes.cpp.
+// The Havok world split: its state, the input set, the world word that orders the tail's step against the main thread, and the public
+// API. See Physics.h. The hooks are in PhysicsHooks.cpp, the probes and reports in PhysicsProbes.cpp.
 
 #include "Simulation/Physics.h"
 #include "Simulation/PhysicsInternal.h"
@@ -61,7 +60,7 @@ namespace Simulation::Physics
 
 		bool Counting() noexcept { return g_counting.load(std::memory_order_relaxed); }
 
-		// ---- the input set (S1) ----
+		// ---- the input set ----
 
 		std::mutex g_setLock;
 		std::vector<Entry> g_set;
@@ -113,7 +112,7 @@ namespace Simulation::Physics
 			return true;
 		}
 
-		/** @brief The step's time inputs from the lane step's set. The stepping thread, before the step; nothing else runs then (S1). */
+		/** @brief The step's time inputs from the lane step's set. The stepping thread, before the step; nothing else runs then. */
 		void RestoreStepTime()
 		{
 			if (!g_time.valid.exchange(false, std::memory_order_acq_rel))
@@ -146,7 +145,7 @@ namespace Simulation::Physics
 			g_watchHits.Reset();
 		}
 
-		// ---- S2: the tail's step and the main thread (async) ----
+		// ---- the tail's step and the main thread (async) ----
 		//
 		// One word holds who uses the world: the main thread's player phase (kWorldFront), its main tick (kWorldTick, Player3D and the
 		// equip queue) or a short read (kWorldQuiet), a plugin's main-thread world work (kWorldPlugin), a join that waits for the tail
@@ -463,7 +462,7 @@ namespace Simulation::Physics
 		 * Why it exists: Havok splits each step into at most uMaxNumPhysicsStepsPerUpdate psi steps, each no longer than the step
 		 * size. SSE Display Tweaks sets that size (fMaxTime) from the main passes' frame time. A decoupled lane step covers several
 		 * main passes, so its time is longer than the cap allows: Havok drops the rest into the carry, and the main-only passes'
-		 * own SetFrameDelta calls spend it. Physics then ran 20-25% slow (10 s of lane time advanced the world 7.5-8 s; havokq.md).
+		 * own SetFrameDelta calls spend it, so physics would run 20-25% slow.
 		 * The lane step takes its whole time in the same number of psi steps, as the engine would at the lane's rate, with each
 		 * psi step at most 1/30 s.
 		 */

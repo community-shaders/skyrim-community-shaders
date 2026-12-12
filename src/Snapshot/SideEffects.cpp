@@ -152,10 +152,10 @@ namespace Snapshot::SideEffects
 		}
 
 		/**
-		* @brief The main camera's list culls (decisions 12 and 13): Main::Draw (SE 35560, AE 36559) queues DrawWorld_BuildSceneLists and
+		* @brief The main camera's list culls: Main::Draw (SE 35560, AE 36559) queues DrawWorld_BuildSceneLists and
 		* waits for it around Main::RenderWaterEffects, runs Main::FirstPersonCulling after the shadow caster selection, and clears the
 		* scene lists in jobs around Main::RenderWorld. Native draws nothing from the lists or the first-person cull, and the culls'
-		* game-visible effects are produced here (S7, S8) and by DCLF, so Main::Draw jumps over all of it. The list accumulation jobs
+		* game-visible effects are produced here (WriteAnimatedVisibility) and by DCLF, so Main::Draw jumps over all of it. The list accumulation jobs
 		* are not queued either (NativeCasters.cpp). Offsets are the same on SE and AE up to the last one. AE 1.7.104 matches AE up to the
 		* first-person cull and has 0x12 more bytes after its call, so the blocks from the clears on are later there.
 		*/
@@ -248,7 +248,7 @@ namespace Snapshot::SideEffects
 		}
 
 		/**
-		* @brief S17 (decision 11). BGSDecalManager's update moved new decals that need an occlusion test to state 3 and queued them
+		* @brief BGSDecalManager's update moved new decals that need an occlusion test to state 3 and queued them
 		* in +0x60, which Main::DrawFrame tests (Main::DecalTest, SE 35563, AE 36562). The test only decides placement, so every
 		* queued decal is accepted: state 5 with a non-zero count, which the next update places, as a visible answer would.
 		*/
@@ -274,7 +274,7 @@ namespace Snapshot::SideEffects
 		}
 
 		/**
-		* @brief S5. Main::Draw's tail (AE 107143, SE 100425) turns both fade enable flags back on after 20 world frames with the
+		* @brief Main::Draw's tail (AE 107143, SE 100425) turns both fade enable flags back on after 20 world frames with the
 		* first clear. A teleport or load (AE 40438) clears it. Counted once per world update here; the engine's count is patched out.
 		*/
 		void CountFadeEnable(bool a_world)
@@ -505,7 +505,7 @@ namespace Snapshot::SideEffects
 		}
 
 		/**
-		* @brief S6 (decision 12). HighActorCuller::Operate (AE 40335, SE 39262) for every high actor, with the main camera's frustum
+		* @brief HighActorCuller::Operate (AE 40335, SE 39262) for every high actor, with the main camera's frustum
 		* tested by the SIMD sphere cull: BSFadeNodeCuller::Process1's six planes on the root's world bound, then the fade threshold.
 		* The occluder test (FUN_1414a8ba0) is not repeated: a root in view and faded in counts as tested and not occluded.
 		*/
@@ -614,7 +614,7 @@ namespace Snapshot::SideEffects
 		}
 
 		/**
-		* @brief S7 (decision 13) for the roots DCLF has no verdict for. The animation jobs (UpdateAnimationJob, UpdateManagedNodesJob,
+		* @brief The roots DCLF has no verdict for. The animation jobs (UpdateAnimationJob, UpdateManagedNodesJob,
 		* UpdateAnimatedRefsJob) ask AE 19384 (SE 18972) whether an animated reference's root passed the last cull (kAccumulated).
 		* The roots are the attached cells' animated references (LOADED_CELL_DATA +0x40). Each root DCLF does not list is tested here
 		* against the snapshot's main camera; AfterGroup writes the verdicts at the copy group's end, so CS's is the value the next
@@ -624,7 +624,7 @@ namespace Snapshot::SideEffects
 		{
 			RE::NiPointer<RE::NiAVObject> root;
 			bool visible;
-			std::uint32_t plan;  // the fade plan (FadeState::PlanOf), kFadeRootOther for a root S8 does not step
+			std::uint32_t plan;  // the fade plan (FadeState::PlanOf), kFadeRootOther for a root StepFade does not step
 		};
 		std::vector<AnimatedVerdict> animatedVerdicts;  // the game thread's from AfterCapture; the copy group's end takes them
 
@@ -653,7 +653,7 @@ namespace Snapshot::SideEffects
 		}
 
 		/**
-		* @brief S8 (decisions 13, 39, 46): what the main camera's cull did to a fade root in view, without the children. BSLeafAnimNode's
+		* @brief What the main camera's cull did to a fade root in view, without the children. BSLeafAnimNode's
 		* and BSTreeNode's LOD step (AE 105588, 105604), then BSFadeNode::OnVisible's fade part (SE 98848, AE 105485): the LOD type 6
 		* step or the fade state machine (SE 98849, AE 105486), and the +0x13C stamp. The main camera's list processes have
 		* cameraRelatedUpdates set and the tree height test off. CPU only: the engine's own fade functions, as AE 19384 calls them.
@@ -766,7 +766,7 @@ namespace Snapshot::SideEffects
 			}
 		}
 
-		/** @brief S7, then S8 for the roots in view: once per game update, as the engine's cull ran once per rendered update. */
+		/** @brief The verdicts, then the fade step for the roots in view: once per game update, as the engine's cull ran once per rendered update. */
 		void WriteAnimatedVisibility()
 		{
 			float camera[4]{};
@@ -889,27 +889,27 @@ namespace Snapshot::SideEffects
 	{
 		if (REL::Module::IsVR() || !RenderGraph::Engine::Native::Requested() || !Util::Runtime::Gate("snapshot side effects", Util::Runtime::kAll))
 			return;
-		// S1: the stage signals inside the render half.
+		// The stage signals inside the render half.
 		stl::detour_thunk<SetStageEvent>(REL::RelocationID(68165, 69514));
 		if (!SetStageEvent::func.address())
 			RenderGraph::Fatal("snapshot side effects", "SetJobTaskEvent could not be detoured");
-		// S2: Renderer::End's `inc dword [gFrameCounter]` (6 bytes).
+		// Renderer::End's `inc dword [gFrameCounter]` (6 bytes).
 		const auto increment = REL::RelocationID(75461, 77246).address() + REL::Relocate(0x50, 0xBB);
 		RequireBytes("Renderer::End's frame counter increment", increment, { 0xFF, 0x05 });
 		REL::safe_fill(increment, 0x90, 6);
-		// S4: Main::Draw's clear of the render-unsafe bit.
+		// Main::Draw's clear of the render-unsafe bit.
 		const auto maskClear = REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0xA01, 0xA0F, 0xA2C);
 		RequireSkippingCall("Main::Draw's render-unsafe clear", maskClear, REL::RelocationID(38080, 39034).address(), "in native mode");
 		stl::write_thunk_call<SkipRenderUnsafeClear>(maskClear);
-		// S5: Main::Draw's tail counts only while the flag is clear; `jne` over the count becomes `jmp`.
+		// Main::Draw's tail counts only while the flag is clear; `jne` over the count becomes `jmp`.
 		const auto fadeCount = REL::RelocationID(100425, 107143).address() + 0x3D;
 		RequireBytes("the fade enable count's branch", fadeCount, { 0x75 });
 		REL::safe_write(fadeCount, std::uint8_t{ 0xEB });
-		// S6: the high actor culler in Main::Draw's camera setup.
+		// The high actor culler in Main::Draw's camera setup.
 		const auto culler = REL::RelocationID(35562, 36561).address() + REL::Relocate(0x148, 0x11B);
 		RequireSkippingCall("Main::Draw's high actor culler", culler, REL::RelocationID(39263, 40336).address(), "after its first run (native)");
 		stl::write_thunk_call<SkipHighActorCuller>(culler);
-		// S7/S8 and DCLF produce what the main camera's list culls wrote, so they do not run.
+		// WriteAnimatedVisibility and DCLF produce what the main camera's list culls wrote, so they do not run.
 		SkipListCulls();
 		// Main::Draw's VL block (gVolumetricLightingEnabled: SetCameraData, the VL descriptor, VolumetricLighting::Render): CS computes the
 		// VL render's constants from the snapshot in its RenderPostProcess driver (ORGVolumetricLighting::RenderNative). SE and AE share offsets;
@@ -1012,18 +1012,18 @@ namespace Snapshot::SideEffects
 	{
 		if (!installed)
 			return;
-		// S7 and S8: after the group's fade seeds read the fade nodes, before the next update's animation jobs.
+		// After the group's fade seeds read the fade nodes, before the next update's animation jobs.
 		WriteAnimatedVisibility();
-		// S4 (decision 14): the main thread's bit, by value, with the engine helper's atomic and-not (SE 38080, AE 39034 clear the caller's).
+		// The main thread's bit, by value, with the engine helper's atomic and-not (SE 38080, AE 39034 clear the caller's).
 		std::atomic_ref<std::uint32_t> mask(RenderUnsafeMask());
 		const auto bit = g_mainBit.load(std::memory_order_relaxed);
 		groupStats.maskBefore.store(mask.fetch_and(~bit, std::memory_order_acq_rel), std::memory_order_relaxed);
 		groupStats.maskAfter.store(mask.load(std::memory_order_relaxed), std::memory_order_relaxed);
 		groupStats.maskClears.fetch_add(1, std::memory_order_relaxed);
-		// S2: once per game update, where Renderer::End moved it. The palette updates of the group compared their stamps with it.
+		// Once per game update, where Renderer::End moved it. The palette updates of the group compared their stamps with it.
 		std::atomic_ref<std::uint32_t>(FrameCounter()).fetch_add(1, std::memory_order_relaxed);
 		groupStats.stagesSignalled.fetch_add(1, std::memory_order_relaxed);
-		// S1 (decision 9): the stages in the render half's order, on the main thread's set. Last: the engine's later writers start here.
+		// The stages in the render half's order, on the main thread's set. Last: the engine's later writers start here.
 		for (std::uint32_t stage = 5; stage <= 9; ++stage)
 			CopyGroup::SignalMainStage(stage);
 	}

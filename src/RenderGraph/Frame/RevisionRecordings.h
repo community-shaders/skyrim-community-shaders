@@ -14,7 +14,7 @@ namespace org
 }
 
 /**
-* @brief The CS stages' recordings for one frame revision (frame revision plan, steps 4c and 4d). Implemented in FrameAnchorsRevision.cpp.
+* @brief The CS stages' recordings for one frame revision. Implemented in FrameAnchorsRevision.cpp.
 * A revision names pending texture and buffer versions, and staged builds. Each member stage records every frame slot that has a schedule against them, through
 * the stage's own recording cache (RequestDeclared), and adoption installs them all in one frame. Render owner, at a frame's Begin.
 */

@@ -1,5 +1,5 @@
 // Per-object pixel-stage values (DCLFPixelObjectRow), such as material fades, EmitColor and the alpha test reference.
-// Lighting.hlsl used to compute these per pixel although they are constant per draw.
+// They are constant per draw, so Lighting.hlsl reads them instead of computing them per pixel.
 // PixelRowsCS writes one row per object slot once a frame, first in the depth segment. Pixel shaders read them at t116.
 
 #include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"

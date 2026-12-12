@@ -28,7 +28,7 @@ from .collect import shots_in
 CELLS_X, CELLS_Y = 96, 54  # 20x20 pixel cells at 1920x1080
 TILES_X, TILES_Y = 16, 9  # each tile is 6x6 cells
 
-# Calibrated on 2026-11-26's runs (snap3-shotref.md), in lightness: 741 pairs of good shots of one config (combat, camera
+# Calibrated, in lightness, on 741 pairs of good shots of one config (combat, camera
 # turns, NPCs, eye adaptation) and 525 pairs of a good shot and a quarter-frame one. No bad pair passes. 11 good pairs
 # fail, all between builds that really differ (a darker stats menu, Whiterun's exposure after a coc); the worst same-scene
 # pair has 22 wrong tiles, the best bad pair 45.

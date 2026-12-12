@@ -1,4 +1,4 @@
-# crowdshadow.md: NPC self-shadowing in crowd-anim's scene with Focus Shadows on and off. 80 melee bandits stand and animate
+# NPC self-shadowing in crowd-anim's scene with Focus Shadows on and off. 80 melee bandits stand and animate
 # at the player (combat AI off) in sunlight, third person. Bursts with focus shadows on, off and on again while they animate,
 # then the same with animation stopped (sgtm), so a flicker that follows the focus target set (the nearest actors, which
 # change as they move) is told apart from one that does not. Compose it with a mode: native-vulkan+crowd-focus,
@@ -144,7 +144,7 @@ reach = "world-ready"
 shots = ["crowd"]
 
 # The animating crowd's own motion scores up to about 3.5 with focus shadows off; an NPC switching between its focus map and the
-# cascades for a frame scored 16-32 (crowdshadow.md).
+# cascades for a frame scored 16-32.
 [expect.flicker]
 max_spike = 10
 max_tiles = 4

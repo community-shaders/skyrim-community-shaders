@@ -1,5 +1,5 @@
 # The window client resized to 1280x2, 2x720 and back to 1920x1080, a shot after each: one-row and one-column targets, and the
-# ImageSpace shape raised with the engine targets (decision 467). Compose it: guest+window-tiny, native-vulkan+window-tiny,
+# ImageSpace shape raised with the engine targets. Compose it: guest+window-tiny, native-vulkan+window-tiny,
 # native-d3d12+window-tiny.
 extends = ["base"]
 

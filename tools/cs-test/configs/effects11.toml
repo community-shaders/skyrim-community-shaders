@@ -1,4 +1,4 @@
-# Effects11's ORG FX chain and its rays changed mid-session (frame revision plan, 6.10 and 6.11). Effects11 settings written as
+# Effects11's ORG FX chain and its rays changed mid-session. Effects11 settings written as
 # its editor writes them (the e11 step): the volumetric and sun rays on (the rays' textures take half the display size and their
 # client registers), bloom and adaptation off and on (a new FX chain plan with each), a window resize (in native modes a new
 # display size: every display-size texture of the chain and the rays gets a new version), a shader cache clear (the rays' programs

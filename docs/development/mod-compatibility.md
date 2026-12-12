@@ -157,8 +157,8 @@ its own companion DLL.
 
 ## Native input and motion interpolation
 
-What native mode changes for mods that read input or move objects (decisions 368-373;
-[render-thread-handoff.md](render-thread-handoff.md), "Presentation interpolation" and "The input thread"). Guest and D3D11
+What native mode changes for mods that read input or move objects ([render-thread-handoff.md](render-thread-handoff.md),
+"Presentation interpolation" and "The input thread"). Guest and D3D11
 are unchanged.
 
 **The mouse.**
@@ -190,7 +190,7 @@ are unchanged.
   period. Its write is shown one period later than without interpolation.
 - A move of more than 1024 units between two samples, a rotation step over about 75 degrees, or a new owner of the row draws the
   new place at once. A scripted move under 1024 units (`SetPosition`, `MoveTo`, a mod's own short teleport) slides over one period
-  instead of popping. A SceneWriterFramework discontinuity flag for those writers is the planned fix (plans/presrows.md, "What is left").
+  instead of popping. A SceneWriterFramework discontinuity flag for those writers is the planned fix.
 - A mod that reads where something is drawn (world-to-screen markers, a 3D crosshair) and uses the newest engine transform is
   ahead of the drawn body by up to one period. HUD markers drawn by CS stay on the newest camera.
 - Mods that draw with D3D11 or read the engine's camera matrices see the engine's newest camera, not the blended one.

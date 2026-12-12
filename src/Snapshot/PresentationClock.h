@@ -9,7 +9,7 @@
 #include <string>
 
 /**
-* @brief The presentation clocks (presentation interpolation, phase 2; docs/development/plans/presentation-interpolation.md).
+* @brief The presentation clocks.
 *
 * Each source of motion is shown one of its own periods late, between two completed samples. There is one clock per source:
 * Main (the main-thread passes: the camera's position, the player, the mount, the first-person skeleton) and Lane (the simulation

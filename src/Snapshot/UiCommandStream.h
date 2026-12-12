@@ -11,7 +11,7 @@ namespace RenderGraph::Engine::Scaleform
 namespace Snapshot
 {
 	/**
-	 * @brief A snapshot's UI command stream (phase 4, native only): GFx's renderer calls of the game update, recorded by CS's
+	 * @brief A snapshot's UI command stream (native only): GFx's renderer calls of the game update, recorded by CS's
 	 * Scaleform renderer (RenderGraph/Engine/Scaleform/UiStream.h).
 	 *
 	 * The capture makes the holder empty. The UI producer sets it once and it never changes afterwards (Scaleform.h). A routed

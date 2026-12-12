@@ -245,8 +245,8 @@ def focus(pid):
 
 
 def keep_display_awake(on):
-    """Keeps the system awake during a run. The displays may sleep: on 2026-11-27 perf-taa ran at the same frame rate
-    with the monitors off (D3) and on (D0). CS_TEST_KEEP_DISPLAY_ON=1 also keeps the displays on, as runs used to."""
+    """Keeps the system awake during a run. The displays may sleep: the game's frame rate is the same with
+    the monitors off (D3) and on (D0). CS_TEST_KEEP_DISPLAY_ON=1 also keeps the displays on."""
     if not IS_WINDOWS:
         return
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x1, 0x2

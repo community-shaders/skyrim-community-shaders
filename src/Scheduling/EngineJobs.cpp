@@ -10,8 +10,7 @@
 #include "Utils/Runtime.h"
 #include "RenderGraph/Engine/CodeCheck.h"
 
-// Addresses and layouts: docs/development/plans/sched-p3.md (Ghidra, AE 1.6.1170 and SE 1.5.97). The task dispatch and the wait:
-// docs/development/plans/sched-p3b.md.
+// Addresses and layouts are from Ghidra (AE 1.6.1170 and SE 1.5.97).
 
 namespace Scheduling::EngineJobs
 {
@@ -455,7 +454,7 @@ namespace Scheduling::EngineJobs
 		}
 
 		/**
-		* @brief The per-thread state a JobThread has before its first job (sched-p3.md, BSThread's start path), set up on a host
+		* @brief The per-thread state a JobThread has before its first job (BSThread's start path), set up on a host
 		* thread before its first Skyrim job: the scrap heap, and a stand-in BSThread whose start event installs Havok's memory router
 		* (pre-registered with the JobThreads' 0x32000 stack). The stop event goes out when the thread exits.
 		*/
@@ -952,8 +951,8 @@ namespace Scheduling::EngineJobs
 		std::memcpy(patch.data() + 1, &rel32, 4);
 		REL::safe_write(jobCall, patch.data(), patch.size());
 
-		// Its waits block now instead of spinning on SwitchToThread, so the main thread may run above the workers it waits for
-		// (cpu-scheduling.md, the director's review). Plugin load runs on the main thread.
+		// Its waits block now instead of spinning on SwitchToThread, so the main thread may run above the workers it waits for.
+		// Plugin load runs on the main thread.
 		if (!::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL))
 			logger::warn("[EngineJobs] raising the main thread failed ({})", ::GetLastError());
 
@@ -989,12 +988,11 @@ namespace Scheduling::EngineJobs
 
 	unsigned HostThreads(unsigned a_workers) noexcept
 	{
-		// Half the workers, at least two (the main thread does not help, and one thread made 4 CPUs lose a fifth of their updates)
-		// and at most the six the lists ask for. With two free CPUs (4 CPUs), three: the lists' jobs waited for a host thread beside
-		// idle workers in about 60% of samples, and a third host thread gave 7-12% more updates in the census and 5-10% with 80
-		// animating actors. At 6 CPUs it changed nothing outside the run-to-run spread, so it stays at two there (rw-b2.md).
-		// By the runtime, not by whether Install ran yet: the scheduler can be made before it (a feature's load starting the shader
-		// compiles), and a scheduler made without host threads runs no list, so the first load's waits never return.
+		// Half the workers, at least two (the main thread does not help, and one thread is too few even at 4 CPUs) and at most the
+		// six the lists ask for. With two free CPUs (4 CPUs), three: with two host threads the lists' jobs wait for one beside idle
+		// workers. At 6 CPUs a third makes no difference. By the runtime, not by whether Install ran yet: the scheduler can be made
+		// before it (a feature's load starting the shader compiles), and a scheduler made without host threads runs no list, so the
+		// first load's waits never return.
 		if (!Supported())
 			return 0u;
 		return a_workers == 2 ? 3u : std::clamp(a_workers / 2, 2u, kListThreads);

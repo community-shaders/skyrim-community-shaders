@@ -1,8 +1,8 @@
 # Window relocation: moving streamed texture windows with the mover
 
-Stages `winreloc` and `winmoves`. The switch is `CS_ORG_WINDOW_MOVES` (`org.window_moves`), on by default
+The switch is `CS_ORG_WINDOW_MOVES` (`org.window_moves`), on by default
 (`--set org.window_moves=false` turns it off). It is the texture streaming pool's only compaction: the streamer's rebuild
-compaction (`stream-compact.md`, decision 534) is deleted. It extends `relocation-design.md` (phase 4) to the texture
+compaction is deleted. It extends `relocation-design.md` (phase 4) to the texture
 streaming pool.
 
 ## Native D3D11 readers of streamed textures (task 1)
@@ -95,8 +95,8 @@ retirement is the existing `RetireRelocated`.
 
 On Vulkan and D3D12 the mover frees at least as many blocks as the rebuilds did, and the paired flights show no p99 change
 in any mode. In guest it frees 11-12 blocks by Riverwood, not 17, but keeps the pool smaller during play (16 blocks at the
-door load, not 18) and leaves less video memory in use at Riverwood (1680-1744 MB, not 1904 MB). The user accepted that
-(decision 539): `org.window_moves` is on by default, and `Compact()` in `Streamer.cpp`, the `compact` upload flag, the
+door load, not 18) and leaves less video memory in use at Riverwood (1680-1744 MB, not 1904 MB). So
+`org.window_moves` is on by default, and `Compact()` in `Streamer.cpp`, the `compact` upload flag, the
 window helpers only it used (`InDrainingBlock`, `PlanCompaction`, `DrainingWindows`) and `CS_ORG_TEXTURE_COMPACT` are gone.
 BasicRHI's `PlanSpillDrain`, its placement rule and `AllocationFlagCompaction` stay: the mover plans with the first, and a
 re-version allocates its new window with the last.
@@ -262,18 +262,18 @@ on the RTX 5080. On the RX 7800 XT they also come in flight: 1-5 batches in 10 s
 
 ## Measurements (1080p, RTX 5080)
 
-Spill pool, draining blocks freed by the mover. Decision 534 figures are the streamer's rebuilds (`stream-compact.md`).
+Spill pool, draining blocks freed by the mover. The "rebuild" figures are the streamer's old compaction, since deleted.
 
-| Mode | Run | Freed by the Dragonsreach census | Freed by Riverwood | Video memory at Riverwood | 534 |
+| Mode | Run | Freed by the Dragonsreach census | Freed by Riverwood | Video memory at Riverwood | Rebuild |
 | --- | --- | --- | --- | --- | --- |
 | Vulkan | `1211-140134-winreloc-native-vulkan-vram-defrag-wm1-nvk` | 4 (208 MB), 11 (656 MB) 3 s later | 11 (656 MB) | 39 blocks 2240 MB | 9 (544 MB); 2256 MB |
 | Vulkan | `1211-133310-winreloc-native-vulkan-vram-defrag-wm-nvk-tracy` | | 14 (792 MB) | | |
 | D3D12 | `1211-140315-winreloc-native-d3d12-vram-defrag-wm1-d12` | 10 (608 MB) | 17 (1056 MB) | 36 blocks 1840 MB | 9 (496 MB), 11 (624 MB) by Riverwood |
 | Guest | `1211-141830-winreloc-guest-vram-defrag-wm3-gs` | 4 (208 MB) | 11 (656 MB), 3 blocks with 3 MB still draining | 36 blocks 1744 MB | 5 (208 MB), 17 (1008 MB) by Riverwood; 1904 MB |
 | Guest | `1211-133826-winreloc-guest-vram-defrag-wm-gs2` (two submissions a batch) | 4 (256 MB) | 12 (720 MB), 4 blocks with 5 MB still draining | 36 blocks 1680 MB | |
-| Vulkan, moves by default (539) | `1211-151012-winmoves-native-vulkan-vram-defrag-wm-nvk` | 3 (144 MB) | 9 (528 MB) | 42 blocks 2312 MB | |
-| D3D12, moves by default (539) | `1211-151123-winmoves-native-d3d12-vram-defrag-wm-d12` | 8 (480 MB) | 14 (864 MB) | 39 blocks 2024 MB | |
-| Guest, moves by default (539) | `1211-150832-winmoves-guest-vram-defrag-wm-gs` | 4 (256 MB) | 10 (592 MB), 7 blocks with 13 MB still draining | 37 blocks 1712 MB | |
+| Vulkan, moves by default | `1211-151012-winmoves-native-vulkan-vram-defrag-wm-nvk` | 3 (144 MB) | 9 (528 MB) | 42 blocks 2312 MB | |
+| D3D12, moves by default | `1211-151123-winmoves-native-d3d12-vram-defrag-wm-d12` | 8 (480 MB) | 14 (864 MB) | 39 blocks 2024 MB | |
+| Guest, moves by default | `1211-150832-winmoves-guest-vram-defrag-wm-gs` | 4 (256 MB) | 10 (592 MB), 7 blocks with 13 MB still draining | 37 blocks 1712 MB | |
 
 The census samples every 10 s, so a count can differ by a few blocks between runs of the same build.
 
@@ -288,7 +288,7 @@ Paired flights (cellfly segment 1, window moves on and off run side by side, off
 - Guest: 22.5 ms on, 22.6 ms off (60.0 and 60.3 fps). `1211-142351-winreloc-guest-cellfly-fly-on-gs2`, `-fly-off-gs2`.
 - Two games share the machine, so the absolute p99 is high; the comparison is the pair.
 
-Paired flights for decision 539 (cellfly segment 1, moves by default against the 538 build with moves on, run side by
+Paired flights (cellfly segment 1, moves by default, "539", against the build before with moves on, "538", run side by
 side; p99 mean over the 5 s pacing samples 6-36 of the flight, while both games ran):
 - Vulkan: 21.4 ms with 539, 22.1 ms with 538 (58.2 and 55.4 fps). `1211-154114-winmoves-native-vulkan-cellfly-fly-539-nvk`,
   `1211-154114-winreloc-native-vulkan-cellfly-fly-538-nvk`; the 538 game flew its last 13 samples alone.
@@ -312,7 +312,7 @@ Verification:
   - 0 overlap misses, 0 unfilled poison, no barrier state mismatch, no device loss.
   - Its VUIDs match the base run `1211-110636-bufmove-reloc-sync-p4d-sync`.
   - The mover moved windows during the tour and freed a draining block.
-- Window moves by default with the ordering rule (decision 539):
+- Window moves by default with the ordering rule:
   - Vulkan, sync validation (`1211-150024-winmoves-reloc-sync-wm-sync`): 0 overlap misses, 0 unfilled poison, 0
     SYNC-HAZARD; VUIDs as the base run plus the intermittent `vkUpdateIndirectExecutionSetPipelineEXT-initialPipeline-11147`.
   - D3D12 (`1211-151458-winmoves-reloc-sync-native-d3d12-wm-d12`): 0 overlap misses, 0 unfilled, no D3D12 errors.

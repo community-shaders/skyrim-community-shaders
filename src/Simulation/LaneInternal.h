@@ -236,8 +236,7 @@ namespace Simulation::Lane
 			};
 
 			/**
-			* @brief Where the main thread opens a read window: only where another plugin writes engine state the tail reads (U1,
-			* snapsim-design.md section 9; chainhooks.md).
+			* @brief Where the main thread opens a read window: only where another plugin writes engine state the tail reads.
 			*/
 			enum class WindowSite : std::uint32_t
 			{

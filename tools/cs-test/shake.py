@@ -1,4 +1,4 @@
-"""The camera's vertical shake per segment, from the stall probe's movement columns (CS_STALL_PROBE=1, shake.md).
+"""The camera's vertical shake per segment, from the stall probe's movement columns (CS_STALL_PROBE=1).
 
 Usage: shake.py <run folder> [<run folder> ...]
 

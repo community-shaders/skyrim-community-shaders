@@ -1,6 +1,6 @@
 # Skylighting's probe volumes reset by loading screens: coc into Dragonsreach (an interior, where no probe update runs) and back
 # out to Whiterun. Each loading screen raises Skylighting's reset count, so the next frame revision gives the five volumes new
-# versions and their first run clears them (frame revision plan, 6.17). The interior checks that a reset adopted while no update
+# versions and their first run clears them. The interior checks that a reset adopted while no update
 # runs still clears before the next one. Compose it: native-vulkan+skylighting-reset, native-d3d12+skylighting-reset,
 # guest+skylighting-reset.
 extends = ["base"]

@@ -1,7 +1,5 @@
-# Converted from tools/cs-ab/scenarios/vram-all.env. Old frame N became world-ready + (N - 100) for the first
-# command, then each command at 'previous' plus the old gap.
 # VRAM attribution in settled Whiterun with every port on, with CS_VRAM_DEBUG's ledger of the graph's device memory.
-# Two dumps: dclf:vram-json writes the previous snapshot, so the second is the one at 1500. Against vram-notex.env and vram-d3d11.env.
+# Two dumps: dclf:vram-json writes the previous snapshot, so read the second one.
 extends = ["guest"]
 
 [run]

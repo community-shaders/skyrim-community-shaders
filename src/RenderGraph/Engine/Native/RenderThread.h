@@ -13,8 +13,7 @@ namespace Snapshot
 }
 
 /**
-* @brief Native's routed game updates and their render half (render-thread roadmap, phase 7; design in
-* docs/development/plans/snap7-thread.md, section 3).
+* @brief Native's routed game updates and their render half.
 *
 * A routed update (an unpaused world update without the map, and not Main::DrawFrame's debug camera path) does not call Main::DrawFrame.
 * The game thread runs CS's game frame in its place (GameFrame): DrawFrame's game items in its order (the menus' PreDisplay, the

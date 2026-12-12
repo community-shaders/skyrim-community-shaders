@@ -31,7 +31,7 @@ once, generically, with how to build it again, and its consumers bind through th
     each slot's version at it (`LivePipelineSlot::At`). A graph built before a reload keeps binding the old versions, and so does a
     kept recording made on it, for as long as it lives.
 -   **The revision.** A reload that published versions moves the `ShaderGeneration` frame variable to the new generation and asks
-    for every graph to be built again on the build lane (cleanup plan A4). The revision that carries the new value waits for its
+    for every graph to be built again on the build lane. The revision that carries the new value waits for its
     input producer: every epoch's graph, attached or staged, pins the new generation. Every fragment source is a member of it, and a
     drawing source's fragment must be recorded on builds that pin the generation (DCLF records one once its rebuilt graphs are
     staged). It adopts the staged builds and the fragment together. Until then frames run the old graphs and the old versions.

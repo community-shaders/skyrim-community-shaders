@@ -21,7 +21,7 @@ frames = 300
 do = "shot"
 arg = "dragonsreach2"
 
-# Volumetric Lighting (frame revision plan 6.12): a custom interior size while inside is a new version of the volume, and the
+# Volumetric Lighting: a custom interior size while inside is a new version of the volume, and the
 # coc back out is another (the Interior variable). Each switches in with its revision; every frame has volumetric lighting.
 [[steps]]
 at = "previous"

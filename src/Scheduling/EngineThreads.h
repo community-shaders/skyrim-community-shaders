@@ -1,6 +1,6 @@
 #pragma once
 
-// Priorities CS sets on Skyrim's own threads (docs/development/plans/cpu-scheduling.md, phase 1).
+// Priorities CS sets on Skyrim's own threads.
 //
 // JobListManager's serving thread runs the frame's job lists in order each update. Every BSThread starts below normal; the
 // serving thread is raised to above normal so the lists it orders do not wait behind CS's workers. The main thread is raised

@@ -1,4 +1,4 @@
-# Quick flight memory (plans/graph-memory.md): flight-mem's seed-1 route cut to its first 2 legs (211,000 units, 62 cells) at
+# Quick flight memory: flight-mem's seed-1 route cut to its first 2 legs (211,000 units, 62 cells) at
 # 9000 units a second, about 25 s of flight. Marks at the start, 12 s in, the end and after 15 s held still. It shows
 # flight-mem-short's signs in about a third of its time in the world: the private-bytes rise in both native modes (the most
 # of it in the 15 s held still at the end), D3D12's non-local and allocator growth.

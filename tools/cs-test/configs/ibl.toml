@@ -1,6 +1,6 @@
 # Image Based Lighting toggled after world-ready: on, static IBL off, the DALC mode switched to one that reads the environment SH
 # (a new IBL client: the env-sh pass joins), back, then IBL off. Each write is a CS::Setting event. The DALC mode switches IBL's
-# client and EnableIBL switches Exponential Height Fog's IBL inputs, each in one frame revision (frame revision plan, 6.16).
+# client and EnableIBL switches Exponential Height Fog's IBL inputs, each in one frame revision.
 # Compose it: native-vulkan+ibl, native-d3d12+ibl, guest+ibl.
 extends = ["base"]
 

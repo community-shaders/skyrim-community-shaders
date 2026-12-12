@@ -216,7 +216,7 @@ actor records exact (`cs.sim_snapshot` read and free).
 ## IED and Simple Dual Sheath: the epilogue read window
 
 Both mods share SlavicPotato's common code, and both jump from `Main::Update`'s epilogue (SE 35565 +0x759 / AE 36564 +0xC3C, an
-8-byte branch over `lea r11, [rsp+...]`) into code that runs their queued main-thread work (chainhooks.md, survey 2). That work
+8-byte branch over `lea r11, [rsp+...]`) into code that runs their queued main-thread work. That work
 writes actor 3D directly:
 - IED attaches and detaches display models on actor skeletons, moves and shows its nodes, and applies its node overrides;
 - Simple Dual Sheath moves the left-hand weapon and scabbard between the `SHIELD` node and its sheath nodes, and shows them.
@@ -283,8 +283,8 @@ after the world pass, as today, and needs no change.
 
 ## Precision
 
-Based on the public source (Precision 2.0.6) and [plans/precision.md](plans/precision.md). Precision runs beside the asynchronous
-Havok step through CS's compat hooks (`src/Compat/Precision.{h,cpp}`); it is no longer on the Havok async block list. If either
+Based on the public source (Precision 2.0.6). Precision runs beside the asynchronous
+Havok step through CS's compat hooks (`src/Compat/Precision.{h,cpp}`), so it isn't on the Havok async block list. If either
 hooked call is not where 2.0.6 puts it, the async Havok step acts as queue while Precision is loaded.
 
 **What CS does on its behalf:**
@@ -305,7 +305,7 @@ not installed. Its default weapon collisions (vanilla swing events) ran in lane-
 
 ## CinematicDoF (CinematicDoFStandalone)
 
-Seen in test4's guest black screen ([plans/mod-repro.md](plans/mod-repro.md), decision 523). CinematicDoF runs its depth of field
+CinematicDoF runs its depth of field
 in compute shaders on the D3D11 immediate context, then copies the result into the engine's `kMAIN` with
 `CopySubresourceRegion`.
 

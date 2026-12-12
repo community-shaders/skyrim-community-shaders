@@ -1,4 +1,4 @@
-# The pose watch (rel-playeranim.md): the log's [PoseWatch] lines give, every second, the game updates and how many changed the
+# The pose watch: the log's [PoseWatch] lines give, every second, the game updates and how many changed the
 # player's and a nearby NPC's animated pose, at the capture and at Main::Update's return. The pinned scene, standing still for
 # about 10 s, then a 5 s look turn, then a short walk forward. Compose it with a mode: native-vulkan+pose-watch, guest+pose-watch,
 # d3d11+pose-watch; with sched-census's settings for the 4-CPU sets (--set run.affinity=4).

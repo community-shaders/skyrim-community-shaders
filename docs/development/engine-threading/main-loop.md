@@ -1,17 +1,15 @@
 # Engine threading map: the main loop and the task systems
 
-Mapper `map-mainloop`, 2026-11-29, for lead `re-readwindow`. Runtimes: SE 1.5.97 and AE 1.6.1170. Ids are Address Library ids,
-written `SE id / AE id`. Addresses are AE unless marked SE. Each claim is marked **[V-ghidra]** (read in Ghidra this round),
-**[V-doc]** (verified by an earlier lead, cited), **[V-code]** (read in CS's code), **[V-meas]** (measured), or **[I]** (inferred).
+Mapped on 2026-11-29. Runtimes: SE 1.5.97 and AE 1.6.1170. Ids are Address Library ids,
+written `SE id / AE id`. Addresses are AE unless marked SE. Each claim is marked **[V-ghidra]** (read in Ghidra),
+**[V-doc]** (verified in another reference doc), **[V-code]** (read in CS's code), **[V-meas]** (measured), or **[I]** (inferred).
 
-> **CS's side has changed since this map.** It describes CS at org_integration d1c48b7c6. Stage A replaced the engine-read
-> window, its leases, `WindowWriters` and the close's wait with one copy group per update that starts at the render-safe
-> barrier and whose end signals stages 5-9 (`Snapshot::CopyGroup`, [../plans/rw-stagea.md](../plans/rw-stagea.md), decision
-> 295). The post-render list's Sky, Shared particles and Update grass jobs run on the main thread at the frame-job wait
-> ([../plans/rw-b2.md](../plans/rw-b2.md)), and the simulation lane splits Main::Update into passes
-> ([../plans/rw-b5.md](../plans/rw-b5.md)). The engine's side is unchanged.
+> **CS's side has changed since this map.** The engine-read window, its leases, `WindowWriters` and the close's wait are gone:
+> an update's readers are one copy group (`Snapshot::CopyGroup`), stages 5-9 are signalled at its seal, and the simulation lane
+> (`Simulation::Lane`) splits Main::Update into passes. The post-render list's Sky, Shared particles and Update grass jobs run on
+> the main thread at the frame-job wait. The engine's side is unchanged.
 
-Status: complete for this round (2026-11-29). Static reading only; no game runs were made. Open items in section 5.
+Static reading only; no game runs were made. Open items in section 5.
 
 ## Summary
 
@@ -54,7 +52,7 @@ Status: complete for this round (2026-11-29). Static reading only; no game runs 
     `AfterRenderHalf`, park when nothing rendered, update ends, `EndUpdate(false)` (no pacing).
 - **Retire engine lane** [V-code]: drains at `MainTick` (the frame-job wait right after Main::DrawFrame), not at the capture,
   because the capture runs beside the update's frame jobs (cell animations, Havok) and a release there corrupted the cell
-  animation list (decision 139).
+  animation list.
 - **Camera Latency Fix's chain** [V-code]: `UpdateChain.cpp` hooks PlayerCharacter::Update (vtable slot 0xAD) to poll input
   early (`PollInputDevices`, SE 67315 / AE 68617, delta SE 523661 / AE 410200) when `numPausesGame == 0 && !freezeTime`, and
   the serving thread's "Poll controls" job (SE 35575 / AE 36578, tail jump at +0x23, checked 0xE9) skips its poll for that
@@ -131,7 +129,7 @@ for (;;) {
 
 - `StartFrameJobs` (SE 34553 / AE 35408; AE 0x1405fc180, SE 0x140576540): `SetJobTaskEvent(0)`, `CallClear` on the 13 dynamic
   lists, then if state == 0: `+0x68 = 1`, state = 1, `SetEvent(newWork)`. The clear-only twin is SE 34555 / AE 35410; Main::Update
-  calls it first. **Correction** to decoupled-input-streaming.md 2.1: StartFrameJobs is SE 34553; SE 34555 is the clear.
+  calls it first.
 - `WaitForFrameJobs` (SE 34554 / AE 35409, AE 0x1405fc210): if state == 1: `+0x68 = 0`, block on `workDone`, state = 0.
 - AE 35406 / SE 34551 (0x1405fc020) answers "state == n" (n = 0 means "state != 0").
 
@@ -212,7 +210,7 @@ This is the mechanism behind the job name "Non render-safe AI".
   made by game logic during the frame lands **within the same update, after the world draw**.
 - CS today [V-code]: native skips Main::Draw's clear (`SkipRenderUnsafeClear`, `SideEffects.cpp:161`) and clears the main
   thread's bit in `SideEffects::AfterRenderHalf` (`SideEffects.cpp:610-615`), after CS's game frame (routed) or after
-  Main::DrawFrame (unrouted). Decision 14: once every render input comes from snapshots the mask only guards the capture.
+  Main::DrawFrame (unrouted). Once every render input comes from snapshots, the mask only guards the capture.
 
 ### 1.5 Papyrus in the update [V-ghidra]
 
@@ -311,7 +309,7 @@ process" job's body). The second offset is identical. So:
   3D; then 0:17, restores the mask bit, `Main::PostAIJobUpdate`, 0:14.
 - It is in list 6, which starts only after list 5's end has seen 1:7 (first person drawn). So in vanilla the world transforms the
   renderer reads are rewritten only after the frame has drawn them: the render of update N draws the scene graph as update N-1's
-  "Non render-safe AI" left it, with update N's animation locals (list 3) not yet propagated. rel-judder (decision 280) saw the
+  "Non render-safe AI" left it, with update N's animation locals (list 3) not yet propagated. rel-judder saw the
   same from the player's side.
 - "IO" (list 4; AE 0x1406d3060, SE 0x140640970) claims the mask and runs AE 36565 (0x140646b10): the IOManager's completion pump
   AE 75705 (0x140e014e0) with a time budget from `iPostProcessMilliseconds:BackgroundLoad` (AE value 0x14202a5a8, 2) or
@@ -322,9 +320,9 @@ process" job's body). The second offset is identical. So:
 
 ### 1.11 The simulation lane's split (rw-b5) [V-ghidra + V-code]
 
-CS's `Simulation::Lane` (`src/Simulation/Lane.cpp`, [rw-b5.md](../plans/rw-b5.md)) makes each Main::Update a pass: every unpaused
+CS's `Simulation::Lane` (`src/Simulation/Lane.cpp`) makes each Main::Update a pass: every unpaused
 pass runs the main iteration; lane passes (60 Hz by default) also start the frame jobs and run Main::Update's NPC and world calls.
-Its call-site table is rw-b5.md 1.4. Ids found for it:
+Its call sites are in `LaneSites.cpp`. Ids found for it:
 
 - BSTimer (SE 523657 / AE 410196): `delta` +0x18 (SE 523660 / AE 410199), `realTimeDelta` +0x1C (SE 523661 / AE 410200),
   `smoothedRunTimeMS` +0x20 (SE 523662 / AE 410201). UpdateTimeManager (SE 35574 / AE 36577) writes them from the clock (not from the
@@ -361,7 +359,7 @@ thread (chain) and CS host workers (jobs).
 | M6 | Projectile manager, two managers, ImageSpace/TES list walk when no menu | list 1 ends: sets 0:1, **waits 1:1** |
 | M7 | +0x741 ProcessLists message pump AE 41391; screen splatter; sky cell; five ProcessLists steps; +0x7F6 housekeeping round robin AE 36567; +0x825 **TES grid update** AE 13288 (cell attach and detach) | chain parked at 1:1 |
 | M8 | +0x82F..+0x859 raise 1:1, 1:2, 1:3, decal manager, 1:4 | list 2 "Main update player" (actor AI update, nested list 3) then list 3 "Main prepare render" (movement, all animation, ragdolls, **VM update**: Papyrus, combat and magic) run from here |
-| W2 | +0x8B3 **`WaitForJobTask(0,1)`**: list 1 done ("WaitForJobTask #2": 17-48 ms on terrain LOD steps while walking, stall-attribution.md) | lists 2-3 |
+| W2 | +0x8B3 **`WaitForJobTask(0,1)`**: list 1 done ("WaitForJobTask #2": 17-48 ms on terrain LOD steps while walking) | lists 2-3 |
 | M9 | +0x8E6.. ProcessLists AE 41390, projectiles, TES AE 13292; +0x951..+0x9BF the scene cull (AE 13409, `SetFrustum`, AE 13408; CS's portal walk runs here) | lists 2-3 |
 | M10 | +0xA8A UI pump AE 82082 only if the chain is idle | lists 2-3 |
 | M11 | +0xA97 Main::DrawFrame, replaced by CS's `MainUpdate_DrawFrame` | |
@@ -370,7 +368,7 @@ thread (chain) and CS host workers (jobs).
 | C3 | `RenderThread::GameFrame`: menus' PreDisplay (AE 82085), `PrepareRouted` (DCLF's game half: `EngineReadWindow::Open`, the frame values sampling job kicked) | |
 | W3 | **`WaitForJobTask(0,2)`** (GameFrame's "UI job wait"): list 4's UI job. Lists are serial, so this waits for **all of lists 2 and 3** plus list 4's head (Quest for events, UI pump) | list 4 head |
 | C4 | `ProduceUi` (Scaleform record), save screenshot request, scene graph upkeep (AE 76748), render pass returns | list 4 parked at "Wait For Shadow Culling" (1:5) |
-| W4 | **`EngineReadWindow::Close`**: waits for this window's sampling job (decision 292; 0.3-1.2 ms mean at 4 CPUs) and drains leases | |
+| W4 | **`EngineReadWindow::Close`**: waits for this window's sampling job (0.3-1.2 ms mean at 4 CPUs) and drains leases | |
 | C5 | `AfterRenderHalf`: animated visibility, **mask bit cleared**, current camera, `gFrameCounter++`, **raise 1:5..1:9** | lists 4-6 released: cell animations, ragdoll post physics, VM render-safe, IO completions; list 5 garbage, Havok, movement; list 6 **Non render-safe AI** (actor 3D), animated cell objects, **Post process** (queued 3D, task queues, SKSE tasks, Papyrus), Poll controls; list 7 face morphing, sky, grass |
 | C6 | update-end callbacks, `Testing::OnGamePresent`, `Publish` (latest wins), `OnPublished` | lists 4-7 |
 | W5 | **`PaceGameUpdate`**: the update-rate cap's waitable timer (87-92% of the main thread's time at cap 60 in light scenes) | lists 4-7 run inside this wait |
@@ -392,7 +390,7 @@ thread. This is the engine's own "main loop without the simulation" and the temp
 What bounds the update rate today, when many NPCs animate: W3 grows with lists 2-3 (actor AI update, movement, animation graphs,
 ragdolls, Papyrus' VM update) and W6 with lists 4-6 (Non render-safe AI's actor 3D updates, ragdoll post physics, Havok). Both
 are joins on work whose size is the NPC count. CS's own C1-C4 also scale with what is drawn. [I for the attribution in crowds:
-no crowd run was made in this round; see 5.]
+no crowd run was made; see 5.]
 
 ## 3. Sync points and queues
 
@@ -408,19 +406,19 @@ serving chain, Papyrus, Havok).
 | 1:2 from the camera helper | AE 40449 +0x89 | main -> list 2 | "Wait Player Update 1": actors update after the player's movement and camera (AI reads the player's position) | NPC AI reads the player mid-update | Keep with the player update |
 | W3 `WaitForJobTask(0,2)` | `RenderThread::GameFrame` (`src/RenderGraph/Engine/Native/RenderThread.cpp`) / vanilla DrawFrame +0x343 | main | UI messages processed (menus opened or closed this update, SKSE UI tasks, Scaleform advance AE 82083) before the interface is recorded; implicitly lists 2-3 done | The UI stream would record a half-processed menu state; a menu opened by script this update would be missing | Record the world snapshot's part before W3 and the UI after it, published as a later part of the same snapshot; or wait for the UI job only, not the chain (needs the UI job moved out of list 4) |
 | Engine-read window close (W4) | `DCLF::EngineReadWindow::Close` | main | CS's workers out of engine memory before 1:5-1:9 release the engine's writers; the sampling job finished | Workers read transforms that cell animations, ragdolls and Non render-safe AI rewrite | Already the published state point for DCLF: the sampling job is the snapshot of poses. Shorten its start (rel-playeranim 9) |
-| 1:5-1:9 | AE 69514; native raises them in `AfterRenderHalf` | main -> lists 4-6 | vanilla: the frame's reads of the scene graph (shadow casters, world, first person, interface, present) finished before the jobs that write it | none in native: CS renders from the snapshot; raising them right after W4 is already decoupled from rendering | Done (decisions 9, 14, 34, 218) |
+| 1:5-1:9 | AE 69514; native raises them in `AfterRenderHalf` | main -> lists 4-6 | vanilla: the frame's reads of the scene graph (shadow casters, world, first person, interface, present) finished before the jobs that write it | none in native: CS renders from the snapshot; raising them right after W4 is already decoupled from rendering | Done |
 | Render-unsafe mask | SE 517486 / AE 404075; SE 38080 / AE 39034; test SE 38079 / AE 39033 (131 callers) | main + jobs | 3D changes from game logic are deferred to the task queue while another thread is in a scene-graph phase | If the main thread held its bit across a longer or shorter span, 3D changes would be applied at a different point (earlier: race with CS's capture; later: one update late) | In native the main thread's span is "update start to after the capture". The mask is what makes the deferral automatic; keep it and keep one drain per simulation step |
 | Task queue drain | AE 36891 / SE 35916 via AE 36588 ("Post process") | job thread (unpaused), main (paused) | queued 3D attaches, enables, SKSE `AddTask` delegates applied once per update after actor 3D updates | Plugins expect one drain per update at a 3D-safe point; skipping or doubling it changes their timing | Must stay attached to the simulation step, not the fast loop |
 | Task queue owner semaphore | AE 36889 / 36887 (SE 35914 / 35912) | either | one drainer at a time | Two drainers would interleave | Keep |
 | UI job + UI pump | AE 82082/82083 (SE 79945/79946) in "UI" (list 4) or Main::Update +0xA8A | job (unpaused), main | menu messages, SKSE `AddUITask`, Scaleform advance | Menu state for the interface and for input routing changes once per update; a faster loop without it shows stale menus | A fast loop may pump UI messages itself, as the paused path does (82082 on the main thread when the chain is idle) |
 | Papyrus pumps | AE 53926 (SE 53115), AE 53928, AE 53929 (SE 53118), VM lists 0 and 1 | jobs (lists 3, 4, 6) | script execution inside a state that does not change under it; `fUpdateBudgetMS:Papyrus` 1.2 ms | Scripts would run beside main-thread logic that mutates the same forms | Stay in the simulation step. Papyrus timers step by game time, so a slower simulation step slows scripts, as now |
 | IO completions | AE 75705 via "IO" (list 4), budget `iPostProcessMilliseconds` | job | loaded 3D and forms attached once per update, under the mask | Attaches would race the capture | Stay in the simulation step |
-| W5 update-rate cap | `Snapshot::PaceGameUpdate` | main | nothing in the engine; a CPU budget (decision 282 holds the uncapped default back) | n/a | It is the knob that sets the simulation rate |
+| W5 update-rate cap | `Snapshot::PaceGameUpdate` | main | nothing in the engine; a CPU budget | n/a | It is the knob that sets the simulation rate |
 | W6 `WaitForFrameJobs` | SE 34554 / AE 35409 | main | the whole chain (lists 4-7) finished before the next update resets the stages, clears the dynamic lists and runs the player update that reads this update's input poll and Papyrus results | The next update would clear lists still running and read state mid-write | The real coupling. See 4.2 (pipeline) and 4.4 (two loops) |
 | Serving `newWork`/`workDone` | ServingThread +0x58 / +0x60, state +0x6C | main <-> serving | one chain per update | A second StartFrameJobs while state is 1 is ignored (`StartFrameJobs` only starts from state 0) | Versioned chains, or one chain per simulation step only |
 | Job lists' Wait | AE 69353/69377 (CS replaced Wait whole, sched-p3b) | any | a list's entries done before its caller goes on | none by itself | Done by sched phase 3 |
-| Renderer::Lock | SE 75458 / AE 77243 | main, render | the engine's D3D11 context and targets | native: taken only for TVL volumetrics and inline interfaces (decision 246) | Done for steady play |
-| Retire engine lane | `Retire::DrainEngine` at MainTick | main | engine object releases after the chain (decision 139) | Releases beside cell animations corrupted the cell animation list | Must follow W6 (or the next simulation step's join) |
+| Renderer::Lock | SE 75458 / AE 77243 | main, render | the engine's D3D11 context and targets | native: taken only for TVL volumetrics and inline interfaces | Done for steady play |
+| Retire engine lane | `Retire::DrainEngine` at MainTick | main | engine object releases after the chain | Releases beside cell animations corrupted the cell animation list | Must follow W6 (or the next simulation step's join) |
 | `GameThread::Post` queue | `Utils/GameThread.cpp` | render -> main | ImGui writes into engine state at the next main tick | Runs once per Main::Update | Fine at any main rate |
 | Camera Latency Fix's `polledEarly` | `UpdateChain.cpp` | main -> serving | one input poll per update (early poll skips the Poll controls job's) | Relies on W6 joining the job before the next update; an overlapped chain would need a per-update token | Keep with the simulation step |
 
@@ -439,8 +437,8 @@ Main::Update is one indivisible step: StartFrameJobs (M4) to WaitForFrameJobs (W
 - **Faster lists.** More host threads for crowds (K = clamp(W/2, 2, 6) today, sched-p3b) and the frame-arena priority already
   cut W6. A crowd census is needed before tuning (5, Q1).
 - **Engine rates for far actors.** The engine already updates low and middle-low processes less often ("Update low list helper
-  1-3", "Low messages") and lowers animation rates for hidden actors (`ModifyAnimationUpdateData`, S6/S9 in
-  render-side-effects.md). CS writes S6 and S9. Feeding them correctly (actors out of CS's view really marked hidden) keeps
+  1-3", "Low messages") and lowers animation rates for hidden actors (`ModifyAnimationUpdateData`). CS writes
+  the state this reads (`Snapshot/SideEffects.h`). Feeding them correctly (actors out of CS's view really marked hidden) keeps
   off-screen crowds cheap. No engine change. Risk: gameplay of off-screen NPCs is the engine's own.
 
 ### 4.2 Pipeline the simulation one update deep (high risk, large gain)
@@ -461,12 +459,12 @@ the end of N.
 
 ### 4.3 Input at its own rate (done for look; low risk for the rest)
 
-- Look input already reaches the screen at the render rate: Camera Latency Fix's late look (decision 281) rotates each render's
+- Look input already reaches the screen at the render rate: Camera Latency Fix's late look rotates each render's
   camera by the mouse counts the snapshot does not hold yet, and the game consumes the same counts at its next update. This
   unties **camera responsiveness** from the update rate completely, through stalls too.
 - Actions (attack, jump, activate) are consumed by `PlayerControls` handlers at the update's poll. Sampling them faster does not
-  help unless the simulation steps faster: an action is game logic (decision 8).
-- Movement can be extrapolated on the render side for the player's own rows (decoupled-input-streaming.md 4.2, phase 2), not
+  help unless the simulation steps faster: an action is game logic.
+- Movement can be extrapolated on the render side for the player's own rows, not
   simulated.
 
 ### 4.4 Two loops: a fast main loop and a simulation step at its own rate (the real decoupling; high cost)
@@ -476,7 +474,7 @@ on the main thread that do only what has no simulation dependency:
 
 - poll input (the inline poll the paused branch already uses, +0x50D), pump UI messages (82082) and SKSE UI tasks, run menus'
   PreDisplay and record the UI stream, run `GameThread::Post` tasks, publish a **frame-only snapshot** (the producer already
-  exists for loading screens and movies: `CaptureFrame`, decision 71) carrying the newest look counts and UI;
+  exists for loading screens and movies: `CaptureFrame`) carrying the newest look counts and UI;
 - not run: the player update, ProcessLists, the grid, the chain, Papyrus, the task queue, IO completions.
 
 The engine already has this shape: a paused update is exactly a Main::Update without StartFrameJobs (2, end). What this buys: the
@@ -513,7 +511,7 @@ Costs and blockers:
 ### 4.5 Recommendation
 
 1. Treat "the main thread's iteration rate" as two things. **Input to screen** is already untied (late look at render rate);
-   extend late look to movement smoothing (decoupled-input-streaming phase 2) rather than speeding up the main thread.
+   extend late look to movement smoothing rather than speeding up the main thread.
    **Simulation rate** is bound by W3 and W6, which are joins on NPC work; speed those up (4.1), do not remove them.
 2. Do not pipeline the engine (4.2), and do not run engine game logic in a fast loop (4.4's unsafe part). The engine's own
    "non-render-safe" rule (the mask and stages 5-9) is already removed from the render side in native: CS raises 1:5-1:9 right after
@@ -524,14 +522,14 @@ Costs and blockers:
 
 ## 5. Open questions
 
-- **Q1. Crowd attribution.** No crowd measurement exists. Run `native-vulkan` with 40 placed actors (`player.placeatme`, as
-  decision 233's "40 extra actors" did) and `CS_STALL_PROBE=1`: split the update into W3 ("game frame: UI job wait" in the
+- **Q1. Crowd attribution.** No crowd measurement exists. Run `native-vulkan` with 40 placed actors (`player.placeatme`)
+  and `CS_STALL_PROBE=1`: split the update into W3 ("game frame: UI job wait" in the
   render thread's stats line, `Wait::FrameJobs`) and W6 (stall probe `WaitForFrameJobs`) and the per-job times, to show which
   lists scale. Stage name `map-mainloop`, `CS_TEST_BACKGROUND=1`, lab lock with `--wait`.
 - **Q2. What the capture reads beside lists 2-3.** C1-C3 run while "Actor movement", "Actor animation", "Combat and magic" and
   "VM update" (Papyrus) run on host workers. The pose sampling reads world transforms (written later by Non render-safe AI), so it
-  is consistent; other captures that read actor state (positions, process data, magic effects) are not audited. Decision 139 knew
-  the capture runs beside frame jobs. An audit of `RegisterCapture` sites for actor fields is due.
+  is consistent; other captures that read actor state (positions, process data, magic effects) are not audited. An
+  audit of `RegisterCapture` sites for actor fields is due.
 - **Q3. SKSE's hook site at runtime.** Confirm with a thread-id log in an `AddTask` delegate that it runs in Post process (1.8).
 - **Q4. Who reads TES animation (W1) and list 1 (W2)**: not traced; matters only for 4.2.
 - **Q5. 1:0** (StartFrameJobs' prelude) has no direct waiter; a computed-argument wait may exist.
@@ -543,8 +541,6 @@ Costs and blockers:
 
 ## Appendix A: raw notes
 
-- Docs read: render-thread-handoff.md, cpu-scheduling.md, sched-p3b.md, rel-playeranim.md, decision log 14, 17, 33-40,
-  139-140, 218, 272-282, 292.
 - Ghidra: GhidraMCP at 127.0.0.1:8089, programs `/skyrim/ae/SkyrimSE.exe.unpacked.exe` and `/skyrim/se/...`. Endpoints used:
   `decompile_function`, `disassemble_function`, `get_function_by_address`, `get_xrefs_to`, `read_memory` (tables, settings),
   `list_strings` (filter). Read-only; nothing renamed. The scratchpad helpers (g.py, mem.py, cdis.py with capstone 5.0.7,
@@ -568,6 +564,5 @@ Costs and blockers:
 - Settings read: `fUpdateBudgetMS:Papyrus` (AE object 0x142019478, 1.2), constant 0.05 (AE 0x1417743ec), Post process's VM budget
   0.5 (AE 0x141ad285c), `iPostProcessMilliseconds:BackgroundLoad` (AE 0x14202a5a0, 2),
   `iPostProcessMillisecondsLoadingQueuedPriority:BackgroundLoad` (AE 0x14202a5b8, 20).
-- Measurements cited, not repeated: stall-attribution.md (W1, W2, WaitForFrameJobs 2-10 ms walking), sched-p3b.md
-  (WaitForFrameJobs 1.2-2.5 ms mean uncapped at 4-16 CPUs), rel-playeranim.md (window close 0.3-1.2 ms), render-thread-handoff.md
-  section 6 (87-92% in the cap wait at cap 60).
+- Measured: WaitForFrameJobs 2-10 ms walking and 1.2-2.5 ms mean uncapped at 4-16 CPUs; 87-92% of the main thread's
+  time in the cap's wait at cap 60.

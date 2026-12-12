@@ -1,4 +1,4 @@
-# Fly jitter (plans/fly-jitter.md): cellfly's flight (seed 1, 2500 units a second, 1500 over the ground, first person,
+# Fly jitter: cellfly's flight (seed 1, 2500 units a second, 1500 over the ground, first person,
 # collision off) with the stall probe on, for 60 seconds of flight, then exit. No bursts. tools/cs-test/flyjitter.py <run folder>
 # tabulates each update's and each Present's step along the flight: the player's location the game half set, the world camera,
 # and on native the camera eye each Present drew. A step backwards is the jitter. Compose it with a mode: d3d11+flyjitter,

@@ -1,4 +1,4 @@
-# The stealth light level's light membership (decision 10, Snapshot/StealthLights.h): at night at the autoloaded save, a
+# The stealth light level's light membership (Snapshot/StealthLights.h): at night at the autoloaded save, a
 # torch is equipped (a light added to the world scene), a second one dropped beside the player (a light that counts), then
 # the torches taken away (the held light removed). A shot after each. Native only; the `[Snapshot] side effects` lines carry the
 # stealth counters. Compose it: native-vulkan+stealth-lights; drop mode: add --set snapshot.cadence=drop:3.

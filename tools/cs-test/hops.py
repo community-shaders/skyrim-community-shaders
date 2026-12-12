@@ -1,4 +1,4 @@
-"""Reads the stall probe's look hops (CS_STALL_PROBE=1, src/StallProbe.h, rel-enginelat.md) from a run folder.
+"""Reads the stall probe's look hops (CS_STALL_PROBE=1, src/StallProbe.h) from a run folder.
 
 Usage: hops.py <run folder> [--verbose N]
 

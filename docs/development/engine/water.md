@@ -1,6 +1,6 @@
 # P5.4: the water on the render graph
 
-Plan task P5.4 (`org-full-port.md`, Phase 5): the BSWaterShader draw family drawn by ORG through Drawcall Limit
+The BSWaterShader draw family drawn by ORG through Drawcall Limit
 Fix, like the sky ([sky.md](sky.md)). Reverse engineered with GhidraMCP on SE 1.5.97 and AE 1.6.1170 (2026-11-10). IDs are Address
 Library IDs. The code is `src/Features/DrawcallLimitFix/Features/Water/` and the switch is `CS_ORG_WATER=1` (default off).
 

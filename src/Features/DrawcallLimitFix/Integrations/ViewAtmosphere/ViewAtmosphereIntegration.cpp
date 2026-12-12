@@ -1,5 +1,5 @@
 // Atmosphere and Fog: its medium's atlases and parameters (t104, t107, t108) as frame textures. Callbacks read the feature live.
-// The reflection faces read the reflection medium there instead (per-epoch views, view-atmosphere-port.md open question 2).
+// The reflection faces read the reflection medium there instead (per-epoch views).
 
 #include "Features/DrawcallLimitFix/Integrations/ViewAtmosphere/ViewAtmosphere.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"

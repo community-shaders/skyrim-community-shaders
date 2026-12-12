@@ -22,7 +22,7 @@ frames = 60
 do = "hdr"
 arg = "1"
 
-# Two frames after the switch: the old swap chain presents until the revision is adopted, so no black frame (plan, step 9a).
+# Two frames after the switch: the old swap chain presents until the revision is adopted, so no black frame.
 [[steps]]
 at = "previous"
 frames = 2
@@ -81,6 +81,6 @@ reach = "world-ready"
 shots = ["sdr", "hdr-2", "hdr", "hdr-menu", "sdr-2", "sdr-after"]
 no_log = ["frame tap error", "fatal: frame revision:", "the engine is creating its render targets again"]
 
-# HDR Display's composite is registered at setup's build and never composes on D3D11 in graph mode (phase 6 holds).
+# HDR Display's composite is registered at setup's build and never composes on D3D11 in graph mode.
 [expect.graph_frames]
 min = { "cs.hdr" = 60 }

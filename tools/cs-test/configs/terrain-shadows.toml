@@ -1,6 +1,6 @@
 # Terrain Shadows' heightmap switched by coc between worldspaces: the save's (Tamriel), Solstheim (Raven Rock), then Tamriel again
 # (Riverwood). Each worldspace's heightmap is a new value of the HeightMap frame variable, so the shadow height map's new size and
-# the client switch in with one frame revision (frame revision plan, 6.3). The exit's "[ORG] boundary:" line shows no version lag
+# the client switch in with one frame revision. The exit's "[ORG] boundary:" line shows no version lag
 # for TerrainShadows::ShadowHeight. Compose it: native-vulkan+terrain-shadows, native-d3d12+terrain-shadows, guest+terrain-shadows.
 extends = ["base"]
 

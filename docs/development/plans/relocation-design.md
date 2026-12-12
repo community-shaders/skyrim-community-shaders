@@ -331,11 +331,11 @@ A discard costs only the preparation. Nothing was submitted.
 
 ### 3.8 Placement: the frame boundary (version 5, after the review)
 
-**What was decided, and what changed.** The user's decision was "just before post-processing", so that post-processing
-can later overlap the next frame. The steer added that post-processing writes history after that point. The independent
-review (`_notes/relocation-review-1211.md`, 3.9) then showed that most of the requirements of a mid-frame commit are
-new work. So phase 1 keeps the commit **at the frame boundary**, where `SealSubmitted` already runs it (the steer's
-fallback), and the placement is revisited when post overlap is built.
+**Why not mid-frame.** The place wanted is just before post-processing, so that post-processing can later overlap the
+next frame. Post-processing writes history after that point, though, and the independent review (3.9) showed that most of
+the requirements of a mid-frame commit are
+new work. So phase 1 keeps the commit **at the frame boundary**, where `SealSubmitted` already runs it, and the placement is
+revisited when post overlap is built.
 
 **Why not before post-processing now.** A commit at `TapPoint(SegmentId::Post)` would need, before any move:
 - a drain of the submission thread and `FrameAnchors::BeforeGpuWork` mid-frame (finding 1);
@@ -382,13 +382,13 @@ covers how versioning handles it.
 
 ### 3.9 The independent review: each finding and how it is handled
 
-The review (`_notes/relocation-review-1211.md`) checked version 4's no-overlap argument against the code. "Phase 1"
+The review checked version 4's no-overlap argument against the code. "Phase 1"
 means the change is in the phase 1 commits.
 
 | # | Finding | Handling |
 |---|---|---|
 | 1 | The commit does not drain the submission thread, so in guest ledger order differs from GPU order | **Fixed in phase 1:** `Commit` calls `beforeSubmit` (`DrainSubmissions`) before it records anything. `SealPresented` already calls `BeforeGpuWork` before the seal. The overlap check logs a commit with submissions still held (`submissionsAhead`). |
-| 2 | A full device fence can deadlock in guest | **Fixed in phase 1:** the fence is native only (`Desc::relocationFence`, CS sets it from `state->native`). Guest relies on the exclusive waits, which only name submitted work. Decision 1 ("fence always on") therefore holds in native only; reported to the user. |
+| 2 | A full device fence can deadlock in guest | **Fixed in phase 1:** the fence is native only (`Desc::relocationFence`, CS sets it from `state->native`). Guest relies on the exclusive waits, which only name submitted work. So the fence is always on in native only. |
 | 3 | The fence's queue list leaves out the ORG upload queue and DXVK's queues | **Fixed in phase 1 for ORG's queues:** the fence takes every registered queue's progress from `Runtime::Frontier()` (source "queue"), the upload queue included. Host timelines and external points are left out: their values may not be submitted yet. DXVK's internal queues are outside ORG; they touch only DXVK storage (4.2), and guest has no fence. The upload queue gets no fence-after: only its submitter thread may submit there. The uploader rule below covers it. |
 | 4 | The copy-queue uploader works outside the ledgers; a "skip in-flight uploads" check races | **Detected in phase 1, fixed in phase 4.** The overlap check notes each resource the uploader records a copy of (`NoteUploadRecorded`) and checks again before the submission (`NoteUploadSubmitted`). It logs a copy of a resource whose move is not done on the GPU, and a copy recorded before a move and submitted after it. The fix is a lock-out held from the candidate check through the switch: a per-resource atomic upload count, raised when an upload is queued and lowered at its ticket's completion, plus a "relocating" bit the uploader checks under the same atomic. A resource with either set is not taken; an upload to a relocating resource waits for the move. Today's candidates (sealed resources) receive no uploads after `Seal`. |
 | 5 | Followers run only at `SealPresented`; native records and DCLF index caches would use a freed old image | **Does not apply at the frame boundary:** in `SealPresented` the followers run right after `SealSubmitted`, before anything records. It applies to any mid-frame commit (3.8). Section 14: with versions, a follower that is late reads a pinned old version, not freed memory. |
@@ -750,8 +750,7 @@ Run it with 9.1 and 9.2 on `quick`, `vram-defrag`, the water and flicker scenes,
 
 ### 9.4 Captures and flicker detection
 
-- **FlickerScope** (in development on another branch, worktree `wt-a`, `src/FlickerScope/`,
-  `docs/development/plans/flickerscope.md`):
+- **FlickerScope** (`src/FlickerScope/`):
   - It runs a reprojected A-B-A return-to-baseline test on the GPU, per pixel, with a learned noise floor.
   - It reads back almost nothing until something flickers, so it can stay on through a long stress run while the camera
     moves. The burst modes cannot.
@@ -946,8 +945,8 @@ The third pass's serial-based adoption check is dropped. That makes it about 25 
    **Engine textures move at idle, but not during play.** Native mode makes an engine texture one of two ways
    (`NativeDeviceResources.cpp`). A shader-only texture with contents (`IsExemptRequest`) is a BasicRHI committed image
    outside ORG's allocator, imported to the graph as an exempt `ExternalTextureResource`. Any other engine texture is
-   graph-owned (`MakeGraphOwned`, `cs.native.texture.*`), lives in the blocks, and is `Written`. The idle defragmenter of
-   decision 525 committed with the GPU idle, where `MayMove` takes `Written` resources, so those moved; the mover commits
+   graph-owned (`MakeGraphOwned`, `cs.native.texture.*`), lives in the blocks, and is `Written`. The idle defragmenter
+   committed with the GPU idle, where `MayMove` takes `Written` resources, so those moved; the mover commits
    during play, where only `ReadOnly` moves. Most disk textures in the blocks are texture streaming's windows, which have no
    record at all.
 

@@ -1,6 +1,7 @@
-# Tundra grass texture (dclf-open-defects.md, "Tundra grass draws with a flame-like texture"; plans/grassfire.md): interp-sky's
-# place in the open Whiterun tundra, standing still, the camera pitched down onto the orange grass, then one shot and a 4-frame
-# burst. Compare the four modes: d3d11+grass-fire, guest+grass-fire, native-vulkan+grass-fire, native-d3d12+grass-fire.
+# Tundra grass texture: interp-sky's
+# place in the open Whiterun tundra, standing still, the camera pitched down onto the orange grass, whose texture must not look
+# like flames, then one shot and a 4-frame burst. Compare the four modes: d3d11+grass-fire, guest+grass-fire,
+# native-vulkan+grass-fire, native-d3d12+grass-fire.
 extends = ["base"]
 
 [run]
@@ -75,7 +76,7 @@ frames = 1
 do = "console"
 arg = "player.setangle z 296"
 
-# The cells around the new place load. No bandit: its blood particles (not blended, presstep.md) would cover the sky's scores.
+# The cells around the new place load. No bandit: its blood particles (not blended) would cover the sky's scores.
 [[steps]]
 at = "previous"
 frames = 300

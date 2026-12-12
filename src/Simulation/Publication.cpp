@@ -1,5 +1,4 @@
-// The simulation publication: writer families publish, a step is sealed whole, readers take the newest. See Publication.h and
-// docs/development/plans/snapsim-design.md.
+// The simulation publication: writer families publish, a step is sealed whole, readers take the newest. See Publication.h.
 
 #include "Simulation/Publication.h"
 

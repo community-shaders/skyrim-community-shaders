@@ -1,6 +1,6 @@
 # P5.10: Scaleform on the render graph
 
-The design and RE behind Scaleform on ORG (`org-full-port.md` P5.10). R5 in
+The design and RE behind Scaleform on ORG. R5 in
 [engine-d3d11-surface.md](../engine-d3d11-surface.md) maps the renderer; this file adds what the port needed. Found with Ghidra
 and the Address Library on 2026-11-10, SE 1.5.97 and AE 1.6.1170. The code is `src/RenderGraph/Engine/Scaleform/` and the
 shaders `package/Shaders/Scaleform/`, behind `CS_ORG_SCALEFORM=1` (default off).
@@ -51,8 +51,8 @@ into graph draws below is shared: guest fills its `RendererState` from the D3D11
 from the stream. CS takes the pure setters in native and reproduces them (and `ApplyMatrix` in 3D) bit for bit; a parity build
 found no difference in 4,000 displays. Since then CS keeps GFx's textures, render targets, target stack and video mode itself
 (`UiResources`); the D3D11 renderer is not called in native. `[ORG] Scaleform: DrawInterface ...` counts how each DrawInterface
-ran, and `[ORG] Scaleform: ...` after it gives the UI resource stats. Details, the full vtable with SE/AE ids and the open items:
-`docs/development/plans/snap0-ui.md`.
+ran, and `[ORG] Scaleform: ...` after it gives the UI resource
+stats.
 
 ## The primary path (2026-11-11, `org-port/primary-ui`)
 
@@ -457,7 +457,7 @@ The background rectangle `BeginDisplay` draws is one of the display's draws.
 - **Sizing (2026-11-11):** in the `p35-tmp-p5-all` runs (HUD, inventory, map, journal, a load, the race menu; 9,000 displays,
   no D3D11 part) the anchors logged `ran N times in one frame, above the M it is sized for` for EngineFrameClear and
   EngineCubeClear but never for Interface: it stayed within 6, so 6 stays. (The slot budget was 252 of 255 then; since
-  `org-port/w3-slots` it is 288 of 512, and a run a frame costs 4 slots: render-graph.md, "The slot budget".) A frame that needs more sends the extra displays to
+  `org-port/w3-slots` it is 288 of 512, and a run a frame costs 4 slots.) A frame that needs more sends the extra displays to
   D3D11 (`the Interface anchor's ring is full this frame` in the census) instead of waiting. Read
   `[ORG] frame anchors: Interface ran N times in one frame` (any run) and, with `CS_ORG_EPOCH_STATS=1`,
   `[ORG] frame anchors, peak runs in one frame / sized for: ... Interface N/6`. If menus with D3D11 parts need more, the next

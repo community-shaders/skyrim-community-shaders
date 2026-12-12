@@ -120,7 +120,7 @@ namespace RenderGraph::Frame::Revision
 	void AdoptLatest()
 	{
 		auto& coordinator = GetCoordinator();
-		// The thread that owns rendering adopts (decision 70).
+		// The thread that owns rendering adopts.
 		if (!coordinator.installed || !FrameAnchors::IsRenderOwner())
 			return;
 		ZoneScopedN("CS.Frame.Revision.Adopt");

@@ -1,4 +1,4 @@
-# Look latency (rel-latency.md): the "look" command puts mouse counts into the game's input poll (no OS input, background-safe),
+# Look latency: the "look" command puts mouse counts into the game's input poll (no OS input, background-safe),
 # and the stall probe times the chain from that poll to the Present. In the pinned scene, third person then first person: 12 steps of
 # 200 counts (about 3 degrees), one every 30 updates, then a steady turn of 15 counts a poll. Each part is a marked segment.
 # Turn on the probe and read it: --set env.CS_STALL_PROBE=1, then tools/cs-test/stall.py <run folder>. Compose it with a mode and a

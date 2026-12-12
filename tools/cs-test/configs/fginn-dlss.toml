@@ -1,4 +1,4 @@
-# fginn with DLSS-G (fginn.md). NVIDIA RTX 40 and later; DLSS-G presents only while the window has the foreground, so run it
+# fginn with DLSS-G. NVIDIA RTX 40 and later; DLSS-G presents only while the window has the foreground, so run it
 # without CS_TEST_BACKGROUND, and with CS_TEST_KEEP_DISPLAY_ON=1. Compose it with a mode: guest+fginn-dlss, native-vulkan+fginn-dlss.
 # Read "[Streamline] DLSS-G status OK (presenting 2 frames" in the log.
 extends = ["base"]
@@ -14,7 +14,7 @@ exclusive = true             # DLSS-G presents only while the window has the for
 [env]
 CS_VK_DRIVER_TRACE = "1"
 
-# The graph modes' hudless breaks with the fog's volumetric fog on (native-frame-generation-plan.md, 3.6).
+# The graph modes' hudless breaks with the fog's volumetric fog on.
 [features]
 ExponentialHeightFog = false
 
@@ -100,7 +100,7 @@ wait_s = 10
 do = "mark"
 arg = "turning"
 
-# First person: DCLF's first-person colour epoch, the one the inn's upscaler hazard followed, is late in the frame.
+# First person: DCLF's first-person colour epoch is late in the frame.
 [[steps]]
 at = "previous"
 frames = 1

@@ -1,4 +1,4 @@
-# The input thread's device path (presentation-interpolation.md section 1): the "mouse" command adds counts to the input thread's
+# The input thread's device path: the "mouse" command adds counts to the input thread's
 # totals at a steady rate, as a real mouse would, so they reach the game through its mouse read and late look sees them between
 # polls. A steady turn with bursts mid-turn and after the stop, in third and first person, then a pitch turn and one pitch step.
 # Read the late look line in the log: residual near 0, corrections nonzero. Compose it with a mode, Camera Latency Fix and a cap:

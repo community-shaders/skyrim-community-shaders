@@ -1,4 +1,4 @@
-# Improved Camera SE's first-person body, looked at from above (fp-race.md): the plugin on, first person, the camera pitched down
+# Improved Camera SE's first-person body, looked at from above: the plugin on, first person, the camera pitched down
 # at the feet, held still and then turning slowly, with bursts for one-frame flicker of the body. Its body changes the first-person
 # subtree's membership often, which raced the game and render threads in native (a heap corruption crash). Improved Camera does
 # not draw in native (org-extension-api-notes.md), but its node edits still run there. Compose it after a mode, which turns the

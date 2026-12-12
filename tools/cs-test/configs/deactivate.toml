@@ -1,4 +1,4 @@
-# The game deactivated, as a tab-out does to the engine (re.md): the "window inactive:<ms>" step turns bAlwaysActive off and posts
+# The game deactivated, as a tab-out does to the engine: the "window inactive:<ms>" step turns bAlwaysActive off and posts
 # WM_ACTIVATE inactive, so Main::SetActive(false) pauses the game timer and the message loop skips Main::Update (sleeping 50 ms a
 # pass, the first pass drops the main accumulator's occlusion queries and flushes the decal manager); 8 s later it is active
 # again. A background run, so the game's window is not the active one. Every present is recorded (presents.csv): the engine draws

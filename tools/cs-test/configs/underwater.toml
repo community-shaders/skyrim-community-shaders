@@ -1,4 +1,4 @@
-# The native underwater mask (re.md, FOLLOWUPS L210): TESWaterSystem::Update draws the underwater mask (ImageSpace +0x208, target
+# The native underwater mask: TESWaterSystem::Update draws the underwater mask (ImageSpace +0x208, target
 # kUNDERWATER_MASK) when the camera's near plane crosses the water, and the depth of field's masked composite reads it. Riverwood's
 # river at noon, no-clip and first person so the camera holds a set height: a sweep of heights from above the water to below it, a
 # shot at each, so one or more shots straddle the surface. Compare each shot with d3d11's. Compose it: d3d11+underwater,

@@ -1,4 +1,4 @@
-# First-person arms with a weapon drawn (fp-arms.md): an iron sword in the right hand, drawn in first person, then held still,
+# First-person arms with a weapon drawn: an iron sword in the right hand, drawn in first person, then held still,
 # turning (a steady look turn) and running forward on the game's auto-move, a shot and a burst in each, so both steady offsets
 # and one-frame defects show. Compare the arms' place with d3d11's shots. Improved Camera SE off in every mode (it draws the
 # third-person body in first person and is a known mod issue in native). Compose it, d3d11+fp-arms, native-vulkan+fp-arms,

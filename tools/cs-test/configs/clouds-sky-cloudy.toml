@@ -1,5 +1,5 @@
 # Physical Sky's volumetric clouds looked at: Whiterun at 13:00 in cloudy weather (SkyrimCloudy_A), time stopped, AI off, the camera pitched up,
-# a shot toward the sun ("sun"), then one turned away from it ("shade") (psclouds.md). Sky region means compare across modes.
+# a shot toward the sun ("sun"), then one turned away from it ("shade"). Sky region means compare across modes.
 # Compose it: d3d11+clouds-sky-cloudy, guest+clouds-sky-cloudy, native-vulkan+clouds-sky-cloudy, native-d3d12+clouds-sky-cloudy.
 extends = ["base"]
 

@@ -1,4 +1,4 @@
-# RX 6600 mode sweep (plans/sweep6600.md): one run per mode covers the pinned save scene, a frame-rate sample with TAA
+# RX 6600 mode sweep: one run per mode covers the pinned save scene, a frame-rate sample with TAA
 # (uncapped, between the marks), each upscale method (DLSS must degrade cleanly on AMD), a walk, the journal and the CS menu,
 # a window resize and back, Physical Sky's clouds in Whiterun, Riverwood's river and Dragonsreach. Compose it with a mode:
 # native-vulkan+<path>, native-d3d12+<path>, guest+<path>, d3d11+<path>.

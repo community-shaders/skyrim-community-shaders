@@ -1,4 +1,4 @@
-# The native sky's parity checks (dclf-native-sky.md): Riverwood in cloudy weather at 13:00 (the river with its reflection faces, then
+# The native sky's parity checks: Riverwood in cloudy weather at 13:00 (the river with its reflection faces, then
 # the sky), the sky on a clear night in Whiterun, away from water (night reflection faces hit a known fatal: their cloud group reaches D3D11), then Dragonsreach.
 extends = ["native-vulkan"]
 
@@ -163,4 +163,4 @@ do = "exit"
 reach = "world-ready"
 shots = ["river-noon", "river-sky-noon", "sky-night", "dragonsreach"]
 
-shot_refs = ["river-noon", "sky-night", "dragonsreach"]   # not river-sky-noon: native draws the player solid at the camera (post-refs.md, B3)
+shot_refs = ["river-noon", "sky-night", "dragonsreach"]   # not river-sky-noon: native draws the player solid at the camera in the near-camera fade

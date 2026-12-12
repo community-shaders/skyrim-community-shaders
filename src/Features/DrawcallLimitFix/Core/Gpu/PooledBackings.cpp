@@ -64,7 +64,7 @@ namespace DCLF::PooledBackings
 
 	std::uint32_t PerFrameSpares()
 	{
-		// The newest frame's backing is still bound when the next is acquired. Measured: one fewer remakes a backing every few frames.
+		// The newest frame's backing is still bound when the next is acquired. With one fewer, a backing is made again every few frames.
 		return org::services::PerFrameSpares(RenderGraphRuntime::kGameFramesInFlight);
 	}
 

@@ -1,5 +1,5 @@
 # The river config's two shots with the player held at D3D11's footing (z -153, on the dock) by tcl in every mode. Native sinks
-# through the dock (vis-defects item 4), which moves its camera 67 units lower, so the plain river shots do not compare
+# through the dock, which moves its camera 67 units lower, so the plain river shots do not compare
 # between modes. Compose it, d3d11+river-match, guest+river-match, native-vulkan+river-match.
 # Riverwood's river at noon in clear weather: a shot down at the water (its reflection: the water reflection's cube faces) and one
 # along it, then exit. Compose it: guest+river, native-vulkan+river, native-d3d12+river.
@@ -124,8 +124,8 @@ reach = "world-ready"
 shots = ["river", "river-east"]
 
 
-# Calibrated on d3d11 and guest at these scenes (post-flicker.md): their worst spike was 14.8 (Riverwood's turning water
-# wheel at 25 frames a second), with at most 3 tiles flickering twice; native's flickering river reached 54 and 68-138 tiles.
+# Calibrated on d3d11 and guest at these scenes: their worst spike was 14.8 (Riverwood's turning water
+# wheel at 25 frames a second), with at most 3 tiles flickering twice; a flickering river reached 54 and 68-138 tiles.
 [expect.flicker]
 max_spike = 20
 max_tiles = 8

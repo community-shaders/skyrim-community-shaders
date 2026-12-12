@@ -1,6 +1,6 @@
 # P5.5: the screen blood on the render graph
 
-Plan task P5.5 (`org-full-port.md`, Phase 5): the BSBloodSplatterShader family (the blood splattered on the
+The BSBloodSplatterShader family (the blood splattered on the
 screen when the player is hit, and its light flare) drawn by ORG, in the sky's and the water's pattern ([sky.md](sky.md),
 [water.md](water.md)). Reverse engineered with GhidraMCP on SE 1.5.97 and AE 1.6.1170 (2026-11-10). The code is
 `src/Features/DrawcallLimitFix/Features/BloodSplatter/` and the switch is `CS_ORG_BLOOD_SPLATTER=1` (default off).
@@ -39,8 +39,8 @@ flags 0)` at **SE 99956 `+0x1D` / AE 106601 `+0x21`**, then the first-person vie
 The latched batch below is gone. Both graph modes draw the blood from game data (`BloodSplatterNative.cpp`): the snapshot capture
 runs RenderWorld's light flare setup on the game thread and copies its outputs and ScreenSplatter::Update's into
 `Snapshot::BlockId::ScreenBlood`; at Main::Draw's call of RenderScreenSplatter CS walks ScreenSplatter's root and makes the draws the
-engine would (snap3-world.md). The flare's t3 is the adapted luminance, read as a published engine target. RenderWorld's splatter cull
-and submit do nothing. Guest takes this route too (snap3-rworld.md): its latched flares were refused (published t3), so guest drew
+engine would. The flare's t3 is the adapted luminance, read as a published engine target. RenderWorld's splatter cull
+and submit do nothing. Guest takes this route too: its latched flares were refused (published t3), so guest drew
 no blood. The sections below describe the latched family as it was.
 
 ## The family
@@ -118,7 +118,8 @@ render thread at its first draw`). Constants come from the engine constants capt
 
 ### What stays the engine's
 
-- (Parity wave: a swap chain made again is the back buffer slot's next version; a new format is a new slot the client takes and is built again with. See parity/families.md.)
+- (Parity wave: a swap chain made again is the back buffer slot's next version; a new format is a new slot the client takes
+  and is built again with.)
 - Per draw: not BSBloodSplatterShader, a depth or stencil test, targets other than the back buffer alone, a state with no
   description or no ORG form, geometry that is not a static triangle-list TriShape within its buffers, a slot holding a published
   texture, a texture that cannot be imported, (more than 32 draws now continue in a new run) an inactive engine constants capture.

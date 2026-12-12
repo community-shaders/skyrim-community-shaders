@@ -1,7 +1,7 @@
 # Markynaz armor (Nexus 79753, MO2 mod "Markynaz Armor") with RaceMenu: the four pieces equipped on the player (the "equip"
 # step, by plugin and local id), a shot from behind in third person, then the race menu with a body morph (morph-player), the
 # gauntlets and boots taken off and put back (skee rebuilds the body and its overlays) with bursts, and the menu closed.
-# User report: hands and feet invisible on everything but D3D11; RaceMenu morph and overlay spikes after an equip.
+# Looks for invisible hands and feet, and for spikes of the morphed body and overlays after an equip.
 extends = ["base"]
 
 [run]

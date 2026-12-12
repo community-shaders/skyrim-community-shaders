@@ -1,5 +1,5 @@
-# A shader permutation change on the post chain waits for the programs lane, never the render thread (frame revision plan 6.9,
-# fixes after it). Depth of Field on, then its gather ring count (GATHER_RING_COUNT), back, and again.
+# A shader permutation change on the post chain waits for the programs lane, never the render thread.
+# Depth of Field on, then its gather ring count (GATHER_RING_COUNT), back, and again.
 # The chain runs only in Post Processing mode, so [saved_settings] sets it for the run.
 # The log must show, after each first use of a ring count:
 #   "[ORG] frame declaration: program PostProcessing::Chain is built for new values; the next revision starts once it is",
@@ -82,7 +82,7 @@ shots = ["dof-4", "dof-5", "dof-4-again", "dof-5-again"]
 no_log = ["the chain could not be built", "building it now", "stale recording", "fatal: frame declaration:", "is not among the programs its Programs lists",
 	"the chain runs on D3D11", "fatal: Post Processing:"]
 
-# The chain never runs on D3D11 in graph mode: a frame without a held build draws no chain (phase 6 holds). It runs on the graph
+# The chain never runs on D3D11 in graph mode: a frame without a held build draws no chain. It runs on the graph
 # in most frames of the run.
 [expect.graph_frames]
 min = { "cs.pp" = 300 }

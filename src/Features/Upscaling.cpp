@@ -428,48 +428,20 @@ void Upscaling::Load()
 		FrameGen::DxvkPresenter::Get().PresetSyncPresent(settings.frameGeneration);
 
 	if (DxvkLoader::IsLoaded()) {
-		// Tear-free (MAILBOX) for the whole session, set before DXVK creates the swapchain.
+		// The present mode, set before DXVK creates the swapchain. Tear-free (MAILBOX) while the frame rate is capped, tearing while
+		// it is not.
 		//
-		// DLSS-G's flip metering cannot space its generated frame across tearing presents: with
-		// IMMEDIATE the real and generated frames land back to back -- 49.6% of present intervals at
-		// 0.0 ms and the rest near 48.5 ms instead of an even 24.2 ms -- which cost 5.1% of presents
-		// to drops and left frame-time deviation at 16.5 ms. MAILBOX brings that to 2.3 ms and puts
-		// output back on target.
+		// Capped, the cap paces the output anyway, and DLSS-G's flip metering cannot space its generated frame across tearing
+		// presents: with IMMEDIATE the real and the generated frame can land back to back.
 		//
-		// Correction, measured with PresentMon rather than the overlay: the 2.3 ms above is the
-		// RENDER frame time, and it is not the cadence the display sees. Measuring 20 s of the
-		// Whiterun bench directly, uncapped:
+		// Uncapped, MAILBOX would block in present at vblank and pin DLSS-G's output to the refresh rate, and the rendered rate to
+		// the refresh rate over the multiplier. A user who asked for an unlimited frame rate does not want that.
 		//
-		//                    present intervals        display changes
-		//     FSR-FG         sd 0.39 ms,  0.0% <1ms   sd 0.51 ms, 0.0% <1ms
-		//     DLSS-G         sd 3.39 ms, 49.7% <1ms   sd 1.02 ms, 1.1% <1ms
+		// To judge DLSS-G's pacing, look at display changes, not present calls: sl.dlss_g emits its generated frame inside the same
+		// present as the real one, so half its present calls come within a millisecond of each other, and the flips are spaced later.
 		//
-		// The two columns disagree, and the second is the one that matters. sl.dlss_g emits its
-		// generated frame from inside the same present as the real one (see the DLSS-G branch of
-		// GetRenderedFrameRateLimit), so half its present CALLS land within a millisecond of each
-		// other -- but DLSS-G on Ada meters flips in software, and by the time frames are scanned
-		// out only 1.1% are still bunched. Reading MsBetweenPresents alone makes a working pacer
-		// look broken.
-		//
-		// So DLSS-G is paced, about twice as loosely as FFX (1.02 ms against 0.51 ms on a 3.58 ms
-		// mean) -- and that is the uncapped case at 279 fps, where the display cannot give each
-		// frame its own scanout anyway. Capped, which is how the thing is actually played, its
-		// pacing is exact: 595 display changes, mean 33.35 ms, sd 0.01 ms, every interval between
-		// 33.31 and 33.40 ms.
-		//
-		// Chaining present IDs so it could use vkWaitForPresentKHR was tried and made both worse
-		// -- display sd 1.11 ms, 2.1% bunched, 3% fewer frames -- so it is not waiting on them.
-		// Choose the present mode on the merits below; none of the modes tested changed DLSS-G's
-		// cadence either way.
-		//
-		// That reasoning holds only while the frame rate is capped. MAILBOX blocks in present at
-		// vblank, which pins DLSS-G's output to the refresh rate and the rendered rate to
-		// refresh/multiplier: measured 30 rendered / 60 presented with 25.5 ms of every frame spent
-		// inside Present, against 144 / 288 and 0.8 ms on the same scene with a tearing-capable
-		// mode. A user who asked for an unlimited frame rate is not asking for that, so the mode
-		// follows the frame-rate setting: tear-free while a cap paces the output anyway, tearing
-		// when the cap is off. Switching costs a swapchain recreate (MAILBOX is outside IMMEDIATE's
-		// compatible-mode group on NVIDIA), so it is done only when the setting actually changes.
+		// Switching costs a swapchain recreate (MAILBOX is outside IMMEDIATE's compatible-mode group on NVIDIA), so it is done only
+		// when the setting changes.
 		FrameGen::DxvkPresenter::Get().PresetTearing(GetPresentModePreference() != 0);
 	}
 
@@ -936,7 +908,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 
 	runtimeData.dynamicResolutionLock = 1;
 
-	// Written every frame. Only a changed value is an event (plan, step 5b). The render size and ratios are this frame's. The
+	// Written every frame. Only a changed value is an event. The render size and ratios are this frame's. The
 	// method is the one the settings choose now, which the next revision carries.
 	{
 		namespace Vars = RenderGraph::Frame::Vars;

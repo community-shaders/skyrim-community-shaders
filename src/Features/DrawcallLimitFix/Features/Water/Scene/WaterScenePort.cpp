@@ -1,5 +1,5 @@
 // The water material port: BSWaterShaderProperty with BSWaterShaderMaterial, modelled on Features/Effects' port.
-// capture, derive, evaluate and shading call the phase 0 functions in Features/Water/Port and never compute a value themselves.
+// capture, derive, evaluate and shading call the functions in Features/Water/Port and never compute a value themselves.
 //
 // - capture: the water flags and the stencil index into the record's feature word, the plane and the cell and flow offsets
 //   into its values. kUnderwater is left out, since GetRenderPasses writes it from the camera every frame.

@@ -8,7 +8,7 @@
 #include <string>
 
 /**
-* @brief Camera Latency Fix's late look (native only; notes: docs/development/plans/rel-camfix.md).
+* @brief Camera Latency Fix's late look (native only).
 *
 * CS applies look input itself. At each update's early poll (UpdateChain), Apply turns the camera by the input tap's counts the poll
 * consumed, with fixed gains: the heading of the camera's target, its pitch, or third person's free rotation. It then clears the

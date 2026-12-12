@@ -1,5 +1,5 @@
 // The water port's pure functions: BSWaterShader's SetupTechnique, SetupMaterial and SetupGeometry, and GetRenderPasses, as
-// Ghidra reads them on SE 1.5.97 and AE 1.6.1170 (the plan's "Phase 0 findings" has the details). Both runtimes compute the same.
+// Ghidra reads them on SE 1.5.97 and AE 1.6.1170 (docs/development/engine/water.md). Both runtimes compute the same.
 // Each value is computed in the engine's operation order, so the results match the engine's bit for bit.
 // CS compiles with /fp:fast, which may reorder float math, so this file asks for precise semantics.
 

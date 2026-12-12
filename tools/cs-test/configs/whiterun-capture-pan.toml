@@ -1,4 +1,4 @@
-# Probe (investigate/renderview): the capture pan in Whiterun's exterior.
+# Probe: the capture pan in Whiterun's exterior.
 extends = ["base"]
 
 [run]

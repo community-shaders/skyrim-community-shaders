@@ -1,4 +1,4 @@
-# Havok-heavy (sched-p3.md): the save's guard fight with AI and combat on (no tai, no tcai) for ten seconds, then every actor
+# Havok-heavy: the save's guard fight with AI and combat on (no tai, no tcai) for ten seconds, then every actor
 # nearby killed at once (killall), so ragdoll, animation and physics jobs run together. God mode keeps the player standing.
 # Compose it with a mode: d3d11+ragdolls, native-vulkan+ragdolls. The engine job counts (EngineJobs) check every list.
 extends = ["base"]

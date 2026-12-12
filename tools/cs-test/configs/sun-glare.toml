@@ -1,4 +1,4 @@
-# The sun glare (dclf-open-defects.md, "Native draws no sun glare"; plans/sunglare.md): the plain outside Honningbrew Meadery at
+# The sun glare: the plain outside Honningbrew Meadery at
 # 16:00 in clear weather, looking up at the sun in third person ("sun"), from beside the meadery with its eave close to the sun
 # ("eave": the occlusion query thins the glare), away from the sun ("away": no glare), then in first person at the sun ("sun-fp":
 # the glare drawn again over the first-person view). Compose it: d3d11+sun-glare (the reference), guest+sun-glare,

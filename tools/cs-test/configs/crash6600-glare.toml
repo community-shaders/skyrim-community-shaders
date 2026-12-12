@@ -1,4 +1,4 @@
-# crash6600: the sun-glare scene (Honningbrew Meadery at 16:00, clear, facing the sun), held for a camera sweep
+# The sun-glare scene (Honningbrew Meadery at 16:00, clear, facing the sun), held for a camera sweep
 # (tools/cs-test/sweep.ps1 moves the mouse side to side once the world is ready). Provokes RX 6600 GPU losses around the sun
 # glare. Compose it by path with a mode: native-vulkan+<path>, native-d3d12+<path>. --set features.PhysicalSky=true for
 # Physical Sky's glare path.

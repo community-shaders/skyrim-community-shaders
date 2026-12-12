@@ -4,7 +4,7 @@
 // Keep the FFT core on its original grid; integrate progressively wider cells
 // in the distant wings. The mapping and its first derivative are continuous.
 // Detailed pupils use twice the atlas density: their dealiased FFT support
-// ends at 240, so the old atlas's thousands of unused wing units are wasted.
+// ends at 240, and atlas cells past it would be wasted.
 float2 WaveDomain(float2 p)
 {
 	p *= WaveStarburst.w > 1 ? .5 : 1;

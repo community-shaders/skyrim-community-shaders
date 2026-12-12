@@ -61,7 +61,7 @@ namespace Simulation::Lane
 			std::unordered_map<std::uintptr_t, std::uint64_t> g_writeCallers;
 			std::array<std::atomic<std::uint64_t>, kJobs> g_skipped{};
 
-			// Async (havokasync.md): the Havok step and the rest of list 4 from Cell animations on run in the tail too. The
+			// Async: the Havok step and the rest of list 4 from Cell animations on run in the tail too. The
 			// lane pass waits only for list 4's rows before Cell animations; list 4's end then comes beside a main pass, and the main
 			// thread runs the head jobs at its next tick or join. VM render-safe and IO wait for the join. Cell animations and each
 			// actor's Ragdoll post physics are gated writers (the physics plugins' read windows), except the
@@ -834,8 +834,8 @@ namespace Simulation::Lane
 					WaterCurrentsDelete::func = waterData.write_vfunc(0, WaterCurrentsDelete::thunk);
 				}
 				::Testing::RegisterExitReport([] { logger::info("[Lane] water phantoms cleared of a freed current array: {}", g_stats.waterCurrentsCleared.load()); });
-				// With few CPUs the tail takes them from the main, render and copy group threads, and the main rate falls (rw-b5c.md, 4 CPUs:
-				// 84-87 against 112 main iterations a second at 80 bandits). Below 8 the lane stays multiplexed.
+				// With few CPUs the tail takes them from the main, render and copy group threads, and the main rate falls (by about a
+				// quarter at 4 CPUs). Below 8 the lane stays multiplexed.
 				DWORD_PTR processMask = 0, systemMask = 0;
 				const auto cpus = ::GetProcessAffinityMask(::GetCurrentProcess(), &processMask, &systemMask) ? std::popcount(static_cast<std::uint64_t>(processMask)) : 0;
 				if (cpus < kMinCpus) {
@@ -871,7 +871,7 @@ namespace Simulation::Lane
 				Check::RequireChainedCall("simulation lane", "Main::Update's entry batch end", entryBatchEnd, REL::RelocationID(76072, 77906).address());
 				const auto lastCall = InMainUpdate(0x754, 0xC37, 0xC49);
 				Check::RequireChainedCall("simulation lane", "Main::Update's last call", lastCall, REL::RelocationID(100571, 107306).address());
-				// Async (havokasync.md) needs Main::Update's TexcoordOffset flip (SE +0x210 / AE +0x227, `xor dword [rip+d], 1` under the
+				// Async needs Main::Update's TexcoordOffset flip (SE +0x210 / AE +0x227, `xor dword [rip+d], 1` under the
 				// unpaused test) to be CS's: the tail's controllers pick the buffer to write from the index, beside the passes that flip it.
 				// A plugin's patch over it keeps the flip the engine's, and async acts as queue.
 				g_async = Physics::QueueOn();

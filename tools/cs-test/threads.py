@@ -1,4 +1,4 @@
-"""Thread census of a running game (cpu-scheduling.md): what runs, how often it waits for a CPU, and whether the machine is
+"""Thread census of a running game: what runs, how often it waits for a CPU, and whether the machine is
 over-scheduled. No admin rights, no code in the game.
 
 Usage:
@@ -20,7 +20,7 @@ stall-updates.csv (CS_STALL_PROBE=1; both use the QPC clock), and prints per seg
 - the machine: mean runnable threads, the share of samples with more runnable threads than CPUs, and the 95th percentile;
 - per thread (busiest first): CPU in cores, the share of samples running and ready (ready = runnable but waiting for a CPU),
   context switches a second, priority, name or start module, and the identified creator frames.
-The invariant (cpu-scheduling.md) is checked on the named roles: ready share of the main, render and submission threads.
+The invariant is checked on the named roles: ready share of the main, render and submission threads.
 """
 import argparse
 import bisect
@@ -664,7 +664,7 @@ def summarize(seconds, threads, ident, cpus, roles=()):
         g["ready_max"] = max(g["ready_max"], r["ready"])
         g["ready_sum"] = round(g["ready_sum"] + r["ready"], 4)
     game_hi = hist_stats(merged(seconds, "game_hist_hi"), cpus)
-    # I-2: the frame-critical roles, and the serving thread's for comparison (phase 1 raises it).
+    # I-2: the frame-critical roles, and the serving thread's for comparison.
     watched = {}
     for r in rows:
         if r["critical"] or r["role"] == SERVING_ROLE:

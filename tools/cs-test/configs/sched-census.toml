@@ -1,4 +1,4 @@
-# CPU scheduling census (cpu-scheduling.md): run.census records every thread's state beside the run (threads.py) and
+# CPU scheduling census: run.census records every thread's state beside the run (threads.py) and
 # result.json's "sched" has, per segment, the invariant's numbers (I-1: the game's runnable threads against its CPUs; I-2:
 # the frame-critical threads' ready shares; the busiest threads), I-3 over the run, and I-4 from cpu_load. Three segments,
 # marked by the stall probe: standing still in the pinned scene ("still"), a steady look turn ("turn") and the stall-walk
@@ -69,7 +69,7 @@ do = "menu"
 arg = "Tutorial Menu=hide"
 
 # Standing still in the pinned scene, from 20 s after the scene is set: the driver's shader compile burst after world-ready
-# (5-17 s, sched-p5.md, Q-7) is over by then. About 40 s at cap 60, 8-10 s uncapped (the turn's mark counts game updates).
+# (5-17 s) is over by then. About 40 s at cap 60, 8-10 s uncapped (the turn's mark counts game updates).
 [[steps]]
 at = "previous"
 frames = 0

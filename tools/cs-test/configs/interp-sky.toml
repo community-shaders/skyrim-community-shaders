@@ -1,10 +1,9 @@
-# Sky flicker while running (dclf-open-defects.md, "Atmosphere and distant clouds flicker while the player runs"; plans/skyflicker.md):
-# a run north-west across the open Whiterun tundra on stall-walk's route (speedmult 300), no NPCs chasing, the camera pitched up so
-# the sky fills the top of the frame, and a 120-frame burst 40 frames into the run, then exit. tools/cs-test/skystep.py <run> prints
-# the top of the frame's mean luma change by render index within a snapshot: a whole-sky dip on each snapshot's first render that
-# recovers over its repeats shows as a negative i0 (native, Motion Interpolation on, before skyflicker: about -8 at cap 30 + lane 20;
-# off: about 0). Not a timing run. Compose it: native-vulkan+interp-sky+cap30 --set game.uncapped=true --set cs.sim_lane_rate=20,
-# with and without --set cs.motion_interp=false; native-vulkan+interp-sky at the default rates.
+# Sky flicker while running: a run north-west across the open Whiterun tundra on stall-walk's route (speedmult 300), no NPCs
+# chasing, the camera pitched up so the sky fills the top of the frame, and a 120-frame burst 40 frames into the run, then exit.
+# tools/cs-test/skystep.py <run> prints the top of the frame's mean luma change by render index within a snapshot: a whole-sky dip
+# on each snapshot's first render that recovers over its repeats shows as a negative i0 (about 0 without one; a visible flicker
+# measured about -8 at cap 30 + lane 20). Not a timing run. Compose it: native-vulkan+interp-sky+cap30 --set game.uncapped=true
+# --set cs.sim_lane_rate=20, with and without --set cs.motion_interp=false; native-vulkan+interp-sky at the default rates.
 extends = ["base"]
 
 [env]
@@ -82,7 +81,7 @@ frames = 1
 do = "console"
 arg = "player.setangle z 296"
 
-# The cells around the new place load. No bandit: its blood particles (not blended, presstep.md) would cover the sky's scores.
+# The cells around the new place load. No bandit: its blood particles (not blended) would cover the sky's scores.
 [[steps]]
 at = "previous"
 frames = 300

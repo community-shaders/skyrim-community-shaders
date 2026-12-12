@@ -1,9 +1,8 @@
 # The sky family on a cold program manifest, as on a cold shader store's first run. CS_DCLF_PROGRAM_MANIFEST=0 queues
 # none of the manifest's programs, so the reflection faces' sky and cloud layer draws find theirs building in the load's
-# first world frames. Those draws are left out until built. Before, the first one handed its batch to the engine and the
-# face's cloud layer reached Cloud Shadows' D3D11 path, a fatal tap error at the load's first world frame. The save is
-# outside Whiterun with clouds in the water reflections. Compose it: native-vulkan+sky-cold-programs,
-# native-d3d12+sky-cold-programs.
+# first world frames. Those draws are left out until built. A draw handed to the engine instead takes the face's cloud layer to
+# Cloud Shadows' D3D11 path, a fatal tap error. The save is outside Whiterun with clouds in the water reflections. Compose it:
+# native-vulkan+sky-cold-programs, native-d3d12+sky-cold-programs.
 extends = ["base"]
 
 [run]

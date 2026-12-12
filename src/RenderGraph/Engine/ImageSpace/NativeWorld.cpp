@@ -3,9 +3,9 @@
 //
 // Their containers are not called. CS reads the values the containers read, at the container's own hook, computes each step's rows
 // from them and stages the steps of the world steps' build (WorldSteps.cpp). Then it writes back the engine state the containers
-// leave behind. A container stays the engine's only when another mod hooks it (decision 4) or the world steps have no build yet.
+// leave behind. A container stays the engine's only when another mod hooks it or the world steps have no build yet.
 //
-// The globals are SE/AE pairs, matched in Ghidra by the order of their references in each SE/AE function pair (perf2-native.md).
+// The globals are SE/AE pairs, matched in Ghidra by the order of their references in each SE/AE function pair.
 // SE is untested at runtime.
 
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"

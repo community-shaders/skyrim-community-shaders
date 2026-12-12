@@ -1,4 +1,4 @@
-# The water reflection cube against the engine's reflection settings (plans/reflect-gaps.md): Whiterun's outskirts at 13:00
+# The water reflection cube against the engine's reflection settings: Whiterun's outskirts at 13:00
 # under SkyrimClear (CS's exterior reflection updates the cube without water). Each phase shoots the frame and the cube's six
 # faces (cubeN@cubeN logs each face's mean colour): the defaults, then bReflectLODLand, bReflectLODObjects and bReflectLODTrees
 # off ("nolod": the faces hold only the sky), then the LOD back on and bReflectSky off ("nosky": the faces hold the LOD on the

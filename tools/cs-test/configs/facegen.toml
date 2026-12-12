@@ -1,4 +1,4 @@
-# Face tint bakes (snap3-facegen.md): the load bakes the player's head tint, and the race menu opens on the player's face
+# Face tint bakes: the load bakes the player's head tint, and the race menu opens on the player's face
 # close up and bakes it again. One shot in the race menu, then exit. The log shows each bake queued and handed to its head
 # ("[Snapshot] face tint bake N") in native.
 

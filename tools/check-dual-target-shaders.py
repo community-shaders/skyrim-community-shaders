@@ -2,8 +2,8 @@
 
 Each shader is built three ways:
 - FXC, *_5_0: the D3D11 path, with register bindings.
-- DXC, *_6_6 SPIR-V with CS_ORG_BINDLESS and BasicRHI's Vulkan ABI (rhi_shader_abi.h): the ORG path today.
-- DXC, *_6_6 DXIL with CS_ORG_BINDLESS: the D3D12 path (Phase 7), checked now so the convention stays ready.
+- DXC, *_6_6 SPIR-V with CS_ORG_BINDLESS and BasicRHI's Vulkan ABI (rhi_shader_abi.h): the guest and native Vulkan path.
+- DXC, *_6_6 DXIL with CS_ORG_BINDLESS: the native D3D12 path.
 
 It also reads the ORG push block's size from the DXIL reflection and fails above 128 bytes.
 Exit code 0 when every build passes.

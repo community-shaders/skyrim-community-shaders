@@ -1,4 +1,4 @@
-"""Backward steps of the player while walking, from the stall probe's movement columns (CS_STALL_PROBE=1, rel-judder.md).
+"""Backward steps of the player while walking, from the stall probe's movement columns (CS_STALL_PROBE=1).
 
 Usage: judder.py <run folder> [--segment walk-start] [--verbose N]
 

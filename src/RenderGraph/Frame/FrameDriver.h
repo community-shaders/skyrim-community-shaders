@@ -64,7 +64,7 @@ namespace RenderGraph::Frame::Driver
 	};
 
 	/**
-	* @brief Marks the calling thread as one that renders published game snapshots (phase 7's render thread): its Begin adopts the
+	* @brief Marks the calling thread as one that renders published game snapshots (native's render thread): its Begin adopts the
 	* newest published snapshot and publishes no frame-only one, as a Begin inside Main::Update's call of Main::DrawFrame does.
 	*/
 	class GameSnapshotRenderScope
@@ -110,9 +110,9 @@ namespace RenderGraph::Frame::Driver
 		NotExecuted,          // a skeleton clear or copy run did not execute what it took (nothing draws it another way)
 		OwnEpoch,             // an anchor would run an epoch of its own
 		MissedSettingsWriter,  // a bound CS::Setting changed with no raise (the missed-writer check)
-		OutsideAdoption,       // a version adopted or a build attached outside the frame's adoption point with no named exception (rule R1)
+		OutsideAdoption,       // a version adopted or a build attached outside the frame's adoption point (BoundaryCheck.h)
 		ClientInputChanged,    // what a client's graphs are built for (main targets, main resources, shadow format) changed after it first drew
-		LateChange,            // a registration or structural build request made inside the frame, outside its adoption point (rule R1)
+		LateChange,            // a registration or structural build request made inside the frame, outside its adoption point (BoundaryCheck.h)
 		EngineDraw,            // an engine draw or dispatch reached the D3D11 context in graph mode (the flush latch withheld its state)
 		EngineWork,            // an engine clear, copy, map or query that graph mode has no place for reached the D3D11 context
 		Uncovered,             // an epoch the recipe has a fragment source cover was not covered while the source draws

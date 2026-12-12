@@ -1,4 +1,4 @@
-# Atmosphere and Fog's settings changed mid-session (frame revision plan 6.21). The fog is turned on, so the post-water composite
+# Atmosphere and Fog's settings changed mid-session. The fog is turned on, so the post-water composite
 # switches in with a revision. Then ViewAtmosphere's toggle and its distant grid change: the atlas follows them, one texel while
 # the shared volume is not on the graph, so no new version and no build. Then the fog goes off and on again: the composite is
 # removed and comes back with a revision, and PostWaterComposite follows it. A shot after each change.

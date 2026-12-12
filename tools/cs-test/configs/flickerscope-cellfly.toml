@@ -1,4 +1,4 @@
-# FlickerScope on the cell flicker flight (plans/flickerscope.md): cellfly.toml's flight (seed 1, six legs, 2500 units a second at
+# FlickerScope on the cell flicker flight: cellfly.toml's flight (seed 1, six legs, 2500 units a second at
 # 1500 units over the ground, first person, collision off, the scene pinned) with one FlickerScope instance ("fly", the clean scene,
 # no injector) and the old flicker watch ("watch", threshold 20) on the same frames from the first leg to the flight's end, in
 # place of cellfly's four bursts. The watch runs until the exit. Compare the two with flickerscope's events.jsonl and

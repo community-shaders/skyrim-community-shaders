@@ -15,7 +15,7 @@ namespace LLFDetail
 {
 	/**
 	* @brief Native with Motion Interpolation on: the captured lights' positions and the caster tracking's actors, blended to the render's
-	* presentation time on their capture's clocks (presentation-interpolation.md section 5). A light on an actor then moves with the
+	* presentation time on their capture's clocks. A light on an actor then moves with the
 	* body DCLF draws, which blends on the same clocks and pairs. Render owner.
 	*/
 	inline Snapshot::PresentationTrack& LightTrack()

@@ -1,6 +1,6 @@
 # Subsurface Scattering's mode and character lighting toggled in Dragonsreach, where NPC skin is on screen. SSMode switches the
 # programs (built on the programs lane first) and the client's passes in one frame revision; character lighting is engine state
-# applied each frame (frame revision plan, 6.18). Compose it: native-vulkan+sss, native-d3d12+sss, guest+sss.
+# applied each frame. Compose it: native-vulkan+sss, native-d3d12+sss, guest+sss.
 extends = ["base"]
 
 [run]

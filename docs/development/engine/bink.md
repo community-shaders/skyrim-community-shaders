@@ -1,6 +1,6 @@
 # P5.11: Bink video on the render graph
 
-RE results and the design for drawing Bink movies with ORG (`org-full-port.md` P5.11, R10 in
+RE results and the design for drawing Bink movies with ORG (R10 in
 [engine-d3d11-surface.md](../engine-d3d11-surface.md)). The code is `src/RenderGraph/Engine/Bink/` and
 `package/Shaders/Bink/BinkCopy.hlsl`, behind `CS_ORG_BINK=1`. Addresses were checked in Ghidra on SE 1.5.97 and AE 1.6.1170;
 the functions below are named there.
@@ -139,7 +139,7 @@ With `CS_ORG_BINK=1` the graph is the only path for the ticks it takes (primary-
 - A tile set whose layout is not the one `MakeLayout` computes from the set's own fields (an RE invariant; never seen).
 - The framebuffer that cannot be imported, a staging block that cannot be allocated, and the ticks between HDR's UI texture
   becoming a new graph resource after the first world frame and the build manager attaching the rebuilt Present graph.
-- Since the parity wave (docs/development/parity/families.md): any movie size draws (the 4096x2304 limit and the staging cap
+- Any movie size draws (the 4096x2304 limit and the staging cap
   are gone), a resize or format change is a new version of the same target (no rebuild), and mode 2 is deleted.
 
 ### 5.5.9 (2026-11-12, `org-port/ui-movies`)
@@ -162,7 +162,7 @@ With `CS_ORG_BINK=1` the graph is the only path for the ticks it takes (primary-
 - **A target made again:** the framebuffer or HDR's UI texture made again refreshes the client, and a blocking tick with no frame
   open (`BGSMoviePlayer` vfunc +0x58) builds the graph at once with `FrameAnchors::BuildPending`, between two frames. No tick is
   the engine's for it.
-- **The logo's frame 1:** nothing changed; `loading-org1.env` showed 166 of 166 frames on the graph (org-full-port.md). Without
+- **The logo's frame 1:** nothing changed; `loading-org1.env` showed 166 of 166 frames on the graph. Without
   `CS_ORG_LOADING_THREAD=1` the logo stays the engine's (5.5.11 makes the switch the default).
 - **Mode 2** (a movie inside another frame, `MoviePlayer::TickInFrame`) had a path through a `MovieTiles` anchor. Deleted in
   the parity wave: `TickInFrame` (SE 0x1410a2f10, AE 0x141197a60) has no caller in SE 1.5.97 or AE 1.6.1170 (a scan of both

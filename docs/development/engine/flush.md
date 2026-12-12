@@ -1,6 +1,6 @@
 # P5.13 The flush and the shader binds
 
-The engine's state flush and its shader binds on the way to latch-only (`org-full-port.md` P5.13, R2 in
+The engine's state flush and its shader binds on the way to latch-only (R2 in
 [engine-d3d11-surface.md](../engine-d3d11-surface.md)). Code: `src/RenderGraph/Engine/Flush/`. Switches:
 `CS_ORG_RESIDUE_CENSUS=1` (the residual engine-draw census) and `CS_ORG_ENGINE_FLUSH_LATCH=1` (the latch-only flush). Both are
 off by default, and both need `CS_ORG_TRIPWIRE_GUEST=1`. RE done in Ghidra on 2026-11-11, SE 1.5.97 and AE 1.6.1170; AE 1.7.104
@@ -334,7 +334,7 @@ window" is the next.
 | Lighting (RT `kMAIN`), Utility depth (DS `kMAIN`, vs `0x2000`, `0x209b`, `0x400209b`), shadow casters (DS `kSHADOWMAPS`), Effect in the grouped alphas (AE 107673), through `RenderBatches` | 15-45 in load windows, 0 settled | Objects not yet members: the engine drew an object until the publication that claims it was installed | 5.5.1: a load's hold keeps the loading menu up until the claims settle, withholding DCLF's classes meanwhile, and a waiting object is withheld after it (dclf-architecture.md, "Load screens" and "The DCLF set"). Should be 0 in `load-hold-census.env` |
 | Instanced DistantTree (dispatcher +0x650, via CS's tree LOD hook) | 4-7 in the first world window only | Tree LOD before its gates and family are ready after the first load | 5.5.1, as above: the hold, then the family withheld while it waits |
 | The alternate index buffer (77264, dispatcher +0x41E) | 0.2, one load window | A multi-index shape's layer pass (hint 12) before its base is a member (`CS_DCLF_LAYERS`) | 5.5.1, as above |
-| Effect through the particle draw (+0x101) | about 3 settled (Whiterun) | The master particle systems (`MPS*`: chimney smoke, candles, torches): `effect: untracked, eligible` in DCLF's census | Built behind `CS_DCLF_MASTER_PARTICLES=1` (default off, dclf-roadmap.md 1.4: needs the unheld roots diff run before it is the default) |
+| Effect through the particle draw (+0x101) | about 3 settled (Whiterun) | The master particle systems (`MPS*`: chimney smoke, candles, torches): `effect: untracked, eligible` in DCLF's census | Built behind `CS_DCLF_MASTER_PARTICLES=1` (default off: needs the unheld roots diff run before it is the default) |
 | Effect through the skin path (AE 71150: vs `0x44b`, `0x55b`, `0x4a`) | 3 (dog eyes), 7.5-13.7 and 1.2-2.8 in Blackreach | `effect-variant (skinned)`: the Effect port read Skinned from the renderer data's vertex description, which a skinned shape's is not | Fixed on `org-port/w3-dclf` (`GeometryRecord::shapeVertexDesc`, BSGeometry +0x148 as `FUN_1414bde90` reads it). Should be 0 in `p5-all-census-dclf.env` |
 | Effect on a rigid skin (a skin instance, no Skinned bit in the pass) | not seen in this run | `effect-variant (skinned)` | Built behind `CS_DCLF_EFFECT_RIGID_SKINS=1` (default off until its shots are checked) |
 | Particle (`BSParticleShader`, vs `0x4`) through the grouped alphas | about 10 settled (Blackreach) | Precipitation (Blackreach's spores): not a DCLF class | The precipitation family (`CS_ORG_PRECIPITATION=1`, Features/Precipitation) draws them; the `precipitation: no port` vouch is deleted |

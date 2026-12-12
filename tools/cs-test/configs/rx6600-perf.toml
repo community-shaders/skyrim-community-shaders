@@ -1,5 +1,3 @@
-# Converted from tools/cs-ab/scenarios/rx6600-perf.env. Old frame N became world-ready + (N - 100) for the first
-# command, then each command at 'previous' plus the old gap.
 # RX 6600 timing at the newest save (Start On Save loads it): 3,000 frames to settle (DCLF's pipelines compile in the first
 # frames), then 1,000 measured, with GPU event timer blocks every 250 frames. DXVK takes the RX 6600, not the integrated GPU;
 # native D3D11 takes the default adapter (check its log). Hang markers stay on for every RX 6600 run (the -nomarkers twin drops

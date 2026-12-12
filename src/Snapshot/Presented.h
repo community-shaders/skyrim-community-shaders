@@ -8,7 +8,7 @@
 #include <utility>
 
 /**
-* @brief Values shown at presentation time (presentation interpolation; docs/development/plans/presinterp.md).
+* @brief Values shown at presentation time.
 *
 * One rule, written once: a value holds a few timed samples on one time axis (a presentation clock's source seconds, or game time).
 * A render takes the pair whose start is at or before its presentation time and blends it by the factor the time gives. The factor is

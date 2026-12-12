@@ -42,7 +42,7 @@ namespace DCLF::Features::Water::Indirect
 	/**
 	 * @brief The depth modes. The engine's mask tests and writes depth (3) and its surface tests it (1). The SSR ray march between
 	 * them reads that depth as each water pixel's start, so the mask writes it here too. DCLF's mask and surface pipelines land one
-	 * or two depth steps apart on the same water (water plan, section 11), so Water.hlsl's mask writes its depth a few steps farther
+	 * or two depth steps apart on the same water, so Water.hlsl's mask writes its depth a few steps farther
 	 * (DCLFMaskDepthPush) and the surface tests and writes (3): the depth after it holds the nearest water.
 	 * The surface's stencil mode (engine/water.md) is NOT_EQUAL on bit 0 with reference 1.
 	 */

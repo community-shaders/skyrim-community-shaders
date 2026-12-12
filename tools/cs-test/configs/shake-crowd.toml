@@ -1,5 +1,6 @@
-# shake.md: crowd-anim's scene with short segments, so the stall probe's hop ring (about 40 s at 600 updates a second) holds all
-# three: n0, n40 and n80. tools/cs-test/shake.py <run> reads the camera's vertical shake per segment. Compose it with a mode.
+# The camera's shake in a crowd: crowd-anim's scene with short segments, so the stall probe's hop ring (about 40 s at 600 updates
+# a second) holds all three: n0, n40 and n80. tools/cs-test/shake.py <run> reads the camera's vertical shake per segment. Compose
+# it with a mode.
 extends = ["base"]
 
 [run]

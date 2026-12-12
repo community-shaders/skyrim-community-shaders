@@ -1,4 +1,4 @@
-# Post Processing's Depth of Field (ppdof.md): a shot without it, then with it at its defaults (auto focus on the screen
+# Post Processing's Depth of Field: a shot without it, then with it at its defaults (auto focus on the screen
 # centre), then with a wide aperture so the focus band is easy to see. The in-focus centre stays sharp; only nearer and
 # farther depths blur. Compose it, d3d11+pp-dof (the reference), native-vulkan+pp-dof, guest+pp-dof, native-d3d12+pp-dof.
 extends = ["base"]

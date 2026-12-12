@@ -62,5 +62,5 @@ do = "exit"
 [expect]
 reach = "world-ready"
 shots = ["start", "menu", "menu-font", "closed"]
-# The font reload makes new atlas page versions, adopted by frame revisions (plan step 6.2).
+# The font reload makes new atlas page versions, adopted by frame revisions.
 no_log = ["frame tap error"]

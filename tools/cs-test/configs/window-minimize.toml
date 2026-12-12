@@ -1,5 +1,5 @@
 # The window minimized for 2 s and restored by the game itself (the `window minimize:<ms>` step), twice, with shots before and
-# after: native presents and swap chain resizes wait while the window is iconic (decision 467). Compose it: guest+window-minimize,
+# after: native presents and swap chain resizes wait while the window is iconic. Compose it: guest+window-minimize,
 # native-vulkan+window-minimize.
 extends = ["base"]
 

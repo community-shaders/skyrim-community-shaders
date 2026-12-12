@@ -1,4 +1,4 @@
-# Effects11's sky before post (plans/e11-sky.md): reflect-post's scene, with NAT 3.1.1C (fx-natenb), the camera pitched up at
+# Effects11's sky before post: reflect-post's scene, with NAT 3.1.1C (fx-natenb), the camera pitched up at
 # 13:00 under SkyrimClear, the final frame and kMAIN shot facing the sun's side (day) and turned away
 # from it (away), then turned away with Effects11's volumetric rays off (norays). Compare kMAIN's sky region between modes:
 # d3d11+e11-sky, native-vulkan+e11-sky, native-d3d12+e11-sky, guest+e11-sky.

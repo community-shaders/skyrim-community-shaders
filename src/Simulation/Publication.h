@@ -6,7 +6,7 @@
 #include <string>
 
 /**
-* @brief The simulation publication (docs/development/plans/snapsim-design.md, section 2.1).
+* @brief The simulation publication.
 *
 * Engine writers publish what CS draws into CS-owned tables, one per writer family, and CS's readers read those tables instead of
 * engine memory. Lane writers (job threads) fill the step being built; the step is sealed whole at the lane's sync point (in lockstep,
@@ -16,13 +16,13 @@
 *
 * CS_SIM_SNAPSHOT selects the mode: free (the default; readers read the publication) or observe (a diagnostic: readers read the engine and
 * compare each read with the newest record, counting mismatches; with no lock left, those live reads race the lane's writers). Neither
-* holds the engine's writers: the stages are released at the capture's end, no read window opens but the physics plugins' (U1), there is
+* holds the engine's writers: the stages are released at the capture's end, no read window opens but the physics plugins', there is
 * no update-end join and no guest stage-5 hold; the copy group's structure walks run at the lane's sync point
 * (CopyGroup::SubmitStructure), and the scene family seeds its records at in-world attaches. Where the lane is not installed (an unchecked
 * runtime, or Main::Update's sites patched by another plugin) no step is sealed: the mode is Off, readers read the engine, and the copy group's
 * gate holds the engine's later writers instead (Snapshot/CopyGroup.h).
 *
-* A family's interface (for the leads of families B and C):
+* A family's interface:
 * - Define the family's table type with `static constexpr Family kFamily`. Tables are immutable once in a step; a reader holds the step.
 * - Register a Hooks entry at install. Publication calls `take` on the main thread: at Seal with a_seal true (merge the lane writers'
 *   records of the step and the main thread's), and at Take with a_seal false (merge only the main thread's records). It returns the

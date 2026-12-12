@@ -4139,7 +4139,7 @@ namespace DCLF
 		heldUs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 	}
 
-	// Native, once per upload, after DrawStill: every blend entry draws its pair around the render's presentation time. Rule 9 holds: the
+	// Native, once per upload, after DrawStill: every blend entry draws its pair around the render's presentation time. The
 	// previous value is what the last upload drew. A render draws its ticket's row set, with values blended to presentation time.
 	void FrameValues::Impl::BlendDrawn(const Job& a_job)
 	{

@@ -1,4 +1,4 @@
-# VRAM Budget on a flight (plans/vram-budget-cells.md): cellfly's seed-1 path (2500 units a second, 1500 over the ground), three
+# VRAM Budget on a flight: cellfly's seed-1 path (2500 units a second, 1500 over the ground), three
 # legs, with a test VRAM budget of 6000 MiB (cs.vram_budget_mib) so that at 1080p the default 80% threshold sits below what the
 # flight uses, as a 4K flight does against the driver's budget. The log's [VRAM Budget] lines name each unloaded cell with its
 # offset and angle from the player's heading, and each one loaded again within a minute, preloaded or by the grid. The memory

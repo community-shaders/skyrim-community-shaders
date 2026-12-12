@@ -1,4 +1,4 @@
-# A window frame drag in a graph mode (phase 3 design, 6.3): "window drag" sends WM_ENTERSIZEMOVE, one size a frame for 30
+# A window frame drag in a graph mode: "window drag" sends WM_ENTERSIZEMOVE, one size a frame for 30
 # frames, then WM_EXITSIZEMOVE, as a real drag does. Each size is a target set; the revision lane keeps the latest, so the
 # game lives and adopts once after the drag ends. A shot after each drag.
 # Compose it: guest+window-drag, native-vulkan+window-drag.

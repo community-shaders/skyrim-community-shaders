@@ -1,4 +1,4 @@
-# Enderal: open and close the map at the EnderalLab save (vyn -7 1). The cow stress run died silently at MapMenu=show.
+# Enderal: open and close the map at the EnderalLab save (vyn -7 1), where MapMenu=show can end the game with no crash log.
 extends = ["base"]
 
 [run]

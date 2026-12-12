@@ -1,6 +1,6 @@
 // Water as scene objects: ObjectClass::Water and the roots water hangs under.
 //
-// Where drawn water hangs (phase 0's census, read in Ghidra on SE 1.5.97 and AE 1.6.1170):
+// Where drawn water hangs (SE 1.5.97 and AE 1.6.1170):
 // - Unified Water's tiles and vanilla LOD water: TES::objLODWaterRoot (TES +0x90), the NiNode "WaterLOD" under "LODRoot".
 //   It is the node BGSTerrainManager hands out (Address Library 516171 / 402322); TES's constructor takes it (SE 516930).
 //   TESWaterSystem::AddLODWater (SE 31404) attaches a terrain chunk's 'Water' BSMultiBoundNode under it after AddWater, and

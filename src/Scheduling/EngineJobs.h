@@ -3,8 +3,7 @@
 #include <atomic>
 #include <cstdint>
 
-// Skyrim's job lists as tasks on CS's scheduler (docs/development/plans/cpu-scheduling.md, phase 3;
-// docs/development/plans/sched-p3.md, docs/development/plans/sched-p3b.md).
+// Skyrim's job lists as tasks on CS's scheduler.
 //
 // The engine's job system is id Tech 5's job lists: JobList::Begin hands a list to Submit, which runs it inline or
 // dispatches it (NotifyJobThreadForBegin). A worker signs up, runs RunJobsInternal, which claims entries one at a time and
@@ -59,7 +58,7 @@ namespace Scheduling::EngineJobs
 	void OnUpdateEnd();
 
 	/**
-	* @brief The render-safe barrier (docs/development/plans/read-window-elimination.md, A2). The serving thread runs its lists in
+	* @brief The render-safe barrier. The serving thread runs its lists in
 	* order, so when list 4 ("Main render scene") begins, list 3 ("Main prepare render": movement, animation, ragdolls) is done.
 	* The barrier is the point in list 4's round where every entry before "Wait For Shadow Culling" has run: Quest for events,
 	* UI, Process lists, the low list helpers and Script clear, with their sync markers. The engine's writers that run beside

@@ -4,7 +4,7 @@
 #include <string>
 
 /**
-* @brief The simulation lane (read-window-elimination.md 3.3, B5; rw-b5.md).
+* @brief The simulation lane.
 *
 * Main::Update is split in two. The main iteration runs on every pass: the input poll, the player's update, movement and
 * animation, the camera, the cull, CS's capture and publish, the UI pump, and the player's 3D update after the capture. The lane
@@ -101,7 +101,7 @@ namespace Simulation::Lane
 	/**
 	* @brief The Havok step proper of a tail step (async) begins or ends, on its thread. The Cell animations job's
 	* writer span lets the read window open while the step runs, since the step writes only Havok state, which CS's capture does not
-	* read live (havokasync.md); it takes the span back at the step's end.
+	* read live; it takes the span back at the step's end.
 	*/
 	void StepProperBegins() noexcept;
 	void StepProperEnds() noexcept;

@@ -1,4 +1,4 @@
-# The green-streak repro (green-whiterun-off.env): DXVK guest mode, Whiterun at 13:00 in clear weather, one shot of the bridge.
+# The green-streak repro: DXVK guest mode, Whiterun at 13:00 in clear weather, one shot of the bridge.
 # Score the shot with tools/cs-test/greenscore.py.
 extends = ["guest"]
 
@@ -23,7 +23,7 @@ frames = 99
 do = "console"
 arg = "coc Whiterun"
 
-# The coc's world-ready, then the old scenario's gaps.
+# The coc's world-ready, then fixed gaps.
 [[steps]]
 at = "world-ready"
 frames = 60

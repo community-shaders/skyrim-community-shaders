@@ -82,7 +82,7 @@ namespace DCLF::Features::TextureTransforms
 			double time = 0.0;       // the lane step's time (PresentationClock::LaneTime) the values were written in, 0 unknown
 		};
 		// The key lookup over one Values, for a render whose list differs from the game half's newest. A flat map: a node map's
-		// allocations cost most of the time (rw-a5.md).
+		// allocations would cost most of the time.
 		using ValueIndex = ankerl::unordered_dense::map<ValueKey, std::uint32_t, ValueKeyHash>;
 
 		ValueKey KeyOf(const TextureTransformList::Entry& a_entry) { return { a_entry.material, a_entry.components, a_entry.workingColour }; }
@@ -90,7 +90,7 @@ namespace DCLF::Features::TextureTransforms
 		// The game half's last reads. The upload jobs read the newest.
 		std::atomic<std::shared_ptr<const Values>> published;
 		/**
-		 * @brief The last three reads, newest last, for the presentation blend (presentation-interpolation.md section 5): the values
+		 * @brief The last three reads, newest last, for the presentation blend: the values
 		 * step once a lane step, so natively a render draws them lerped to the lane clock's presentation time, as the rows.
 		 */
 		struct Reads
@@ -130,7 +130,7 @@ namespace DCLF::Features::TextureTransforms
 			const auto* space = Integrations::LinearLighting::LiveWorkingSpace();
 			TextureTransformStats::frameStarts.fetch_add(1, std::memory_order_relaxed);
 			// The controllers and the frame variables' writers run in the simulation lane's step, and the buffer flips once a step when it
-			// is decoupled: between two steps every entry reads the same, so the last values are kept (rw-b5c).
+			// is decoupled: between two steps every entry reads the same, so the last values are kept.
 			LastRead now{ list, space, buffer, Simulation::Lane::TextureStep() };
 			if (now.list == lastRead.list && now.space == lastRead.space && now.buffer == lastRead.buffer && now.step == lastRead.step &&
 				published.load(std::memory_order_acquire)) {

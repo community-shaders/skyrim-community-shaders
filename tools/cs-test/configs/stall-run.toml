@@ -1,4 +1,4 @@
-# Fast run through cell loads (move-stalls.md): stall-walk's route at about twice its speed (speedmult 700, a cell in about two
+# Fast run through cell loads: stall-walk's route at about twice its speed (speedmult 700, a cell in about two
 # seconds, faster than a horse's gallop), so the player outruns the cell preloader and the grid attaches cells that were not
 # preloaded, on the main thread. The stall probe is on. Then the same three loads as stall-walk. Compose it with a mode:
 # native-vulkan+stall-run, guest+stall-run, d3d11+stall-run; read it with tools/cs-test/stall.py <run folder>.

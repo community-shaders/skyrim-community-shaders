@@ -1,5 +1,5 @@
 # The update-rate cap at 240 game updates a second (Advanced, Update Rate Cap; Snapshot::PaceGameUpdate): the game runs faster than the
-# render side (render-thread roadmap phase 7, item 8). The autoloaded save: a shot once settled, one three updates after a turn and one
+# render side. The autoloaded save: a shot once settled, one three updates after a turn and one
 # once that settled, then exit. Step frames count game updates. Read the [Perf] lines for "rendered" against "game ... updates/s".
 # The cap holds while the render thread renders routed updates (native); the render thread's own present sets the frame rate.
 # Compose it: native-vulkan+update-cap240.
@@ -120,7 +120,7 @@ frames = 120
 do = "shot"
 arg = "settled"
 
-# Flicker through a camera cut at the cap (post-corrupt.md): a quarter turn, then consecutive frames.
+# Flicker through a camera cut at the cap: a quarter turn, then consecutive frames.
 [[steps]]
 at = "previous"
 frames = 10

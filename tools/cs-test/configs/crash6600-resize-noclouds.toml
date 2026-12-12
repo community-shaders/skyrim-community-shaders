@@ -1,4 +1,5 @@
-# crash6600: window-resize with Physical Sky's volumetric clouds turned off first (bisecting the D3D12 removal after a resize).
+# crash6600-resize's first window resize with Physical Sky's volumetric clouds turned off, to tell whether they cause the D3D12
+# device removal.
 extends = ["base"]
 
 [run]

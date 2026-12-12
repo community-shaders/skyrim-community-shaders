@@ -1,7 +1,7 @@
 # ORG extension API notes
 
 What other SKSE plugins will need from CS once the renderer runs through OpenRenderGraph without D3D11. This is a
-collection of requirements, not a design: each port in `org-full-port.md` adds what it finds here,
+collection of requirements, not a design: each port adds what it finds here,
 and the API is designed from this list later.
 
 Until that API exists, the DXVK build stays the default, and plugins that call D3D11 keep working there. In the
@@ -943,7 +943,7 @@ Keys used so far:
 - **Where it fits:** `RenderGraph::ExternalWork` (CS's one `org::ExternalClient`). A submission lists its accesses, and its barriers
   come from the runtime's ledgers, so no graph changes. While home states are on, the client's submissions are closed (full
   barrier at entry, home state at exit). A plugin could be given the same call with its own resources.
-- **Found by:** org-native-frame-graph.md Phase 3 (2026-11-13).
+- **Found by:** the native frame graph's port (2026-11-13).
 
 ### A copy between draws of one pass, and reading an image another epoch wrote by heap index (the sky's cloud layers)
 
@@ -1244,7 +1244,7 @@ Keys used so far:
   - **A mappable buffer cannot be imported.** `dxvkTrackInteropResources` and `dxvkGetInteropResourceInfo(s)` reject `USAGE_DYNAMIC`
     and CPU-access buffers, because a discard map renames them. A tracked-import flag that keeps the renames and reports each as a
     relocation holding the old slice would let a client re-import through its relocation path (DCLF's `ImportRelocations` and
-    geometry-slot refresh), with no graph change. Design in dclf-roadmap.md 4.7.
+    geometry-slot refresh), with no graph change.
 - **Found by:** P5.2 residue (2026-11-11).
 
 ## Effect chains and vendor SDKs
@@ -1925,11 +1925,11 @@ is not declarable at the build (`PublishedResources::IsDeclarable`), so the call
 ImageSpace still refuses draws with a scissor rectangle or a depth or stencil test (menu 3D's `NOT_EQUAL` composite and its
 colour fill). `RasterProgram::Desc` already takes a depth format and `DepthStencilState`, and the draw a stencil reference, but
 `AnchorPasses::Draw` has no depth attachment (a declared DepthRead view), no stencil reference and no scissor rectangle. With those
-three fields the port could take these draws as passes like any other (docs/development/parity/imagespace.md). A viewport larger
+three fields the port could take these draws as passes like any other. A viewport larger
 than its target needs a dynamic viewport separate from the render area.
 ## A null UAV view and a geometry stage for `.fx` effects
 
-- **Need:** the ORG FX runtime must take every preset FX11 takes (`parity/fx.md`). Two constructs it cannot:
+- **Need:** the ORG FX runtime must take every preset FX11 takes. Two constructs it cannot:
   - `RW*` globals. Effects11 never binds a UAV, so FX11 reads zero and drops writes. The lowering would bind each `RW*` global to
     a null UAV view of its type.
   - Geometry shaders on a pass. FX11 runs them between the quad's vertex and pixel stages.
@@ -1969,12 +1969,12 @@ than its target needs a dynamic viewport separate from the render area.
   submitted in the batch's place. `RenderGraph::PassEpochRecordsAtExecution` tells an extension whether such a pass is recorded at
   execution. A kept recording records its late batch again at each submission.
 - **Left:** inline lists carry no Tracy GPU zones (the submitting thread records them beside the recording workers).
-- **Found by:** parity wave, `par-inline-exec` lane (2026-11-14). Notes: `parity/inline-exec.md`.
+- **Found by:** parity wave, `par-inline-exec` lane (2026-11-14).
 - **Done** (ImageSpace parity round 2): `AnchorPasses::Draw` takes `depth` (declared `DepthRead`, or `DepthReadWrite` with
   `depthReadOnly = false`), `stencilReference`, `scissor` and `dynamicViewport`. `RasterProgram::DrawDesc` sets the last two inside
   the pass with BasicRHI's `SetViewports` / `SetScissors`, after `BeginPass`, so the render area clips them and a fullscreen draw's
   TEXCOORD0 spans the draw's viewport. ImageSpace takes menu 3D's stencil draws, the manager's rectangle (a scissor) and viewports
-  past their target with them (docs/development/parity/imagespace.md).
+  past their target with them.
 - **Note:** the engine's sampler table is now described from its modes alone in `ImageSpace.cpp` (`EngineSamplerDesc`, read from the
   SE binary's table builder 75831). DCLF's `GpuTextures::Sampler` still reads the engine's table; it could share that description so no
   consumer waits for the table.
@@ -1985,5 +1985,4 @@ ORG's `Telemetry/NvPerfCapture` already takes D3D12 queues (`MakeQueueTarget`, `
 backend keeps a bit per open pass range so it pops only what it pushed, which needs `PushRange`'s result. On Vulkan it gets the
 `VkCommandBuffer` itself and calls `PushRange`. On D3D12 it cannot: `rhi_interop_dx12.h` brings DirectX-Headers' `d3d12.h`,
 which CS's translation units do not mix with the SDK's. With `BeginPassRange` returning whether it pushed (or a
-`NativeCommandList(backend, list)` helper in ORG), the backend could run on native D3D12 too
-(docs/development/parity/hdr-tooling.md).
+`NativeCommandList(backend, list)` helper in ORG), the backend could run on native D3D12 too.

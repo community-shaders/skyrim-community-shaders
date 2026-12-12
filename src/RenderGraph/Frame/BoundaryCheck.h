@@ -5,7 +5,7 @@
 #include <string_view>
 
 /**
-* @brief The frame boundary census. Rule R1: what a recording binds changes only at the adoption point.
+* @brief The frame boundary census. The adoption rule: what a recording binds changes only at the adoption point.
 *
 * The adoption point is Frame::Driver::OnBegin, marked with a Scope. On the render thread, outside it, this counts:
 * - late versions: every versioned resource adoption ORG reports (VersionedResource::SetAdoptionObserver), by resource name and caller tag;

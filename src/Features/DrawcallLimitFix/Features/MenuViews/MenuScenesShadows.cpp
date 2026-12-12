@@ -1,8 +1,8 @@
-// A loading model's shadow lights, depth pass and shadow masks in a native menu scene render (roadmap phase 5,
-// docs/development/plans/snap5-menus5.md). UI3DSceneManager::Render (AE 52727) with scheme 4 and its depth pass renders the menu scene
-// node's shadow lights (FUN_140973210, AE 0x140973210), a depth pass into kMAIN's depth and the menu masks (FUN_140972f70) before its
-// colour pass. CS does each from the scene graph: the light loop through the native shadow ports (Shadows/Native), each map and the
-// depth pass as Utility draws CS computes, the masks through the shadow mask family. No engine render function runs.
+// A loading model's shadow lights, depth pass and shadow masks in a native menu scene render. UI3DSceneManager::Render (AE 52727)
+// with scheme 4 and its depth pass renders the menu scene node's shadow lights (FUN_140973210, AE 0x140973210), a depth pass into
+// kMAIN's depth and the menu masks (FUN_140972f70) before its colour pass. CS does each from the scene graph: the light loop through
+// the native shadow ports (Shadows/Native), each map and the depth pass as Utility draws CS computes, the masks through the shadow
+// mask family. No engine render function runs.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
@@ -88,7 +88,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return state;
 		}
 
-		/** @brief a_view's draw of each geometry. A draw left out of this render is logged once; any other refusal is fatal (decision 149). */
+		/** @brief a_view's draw of each geometry. A draw left out of this render is logged once; any other refusal is fatal. */
 		void AddDraws(const UtilityView& a_view, const std::vector<RE::BSGeometry*>& a_geometry, Run& a_run)
 		{
 			for (auto* geometry : a_geometry) {

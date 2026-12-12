@@ -1,20 +1,18 @@
 # Engine threading map: the scene graph and culling
 
-Mapper `map-scenegraph`, 2026-11-29, for the lead `re-readwindow`. Skyrim SE 1.5.97 and AE 1.6.1170. Sources: Ghidra over HTTP
+Mapped on 2026-11-29. Skyrim SE 1.5.97 and AE 1.6.1170. Sources: Ghidra over HTTP
 (read only; AE program `/skyrim/ae/SkyrimSE.exe.unpacked.exe`, SE `/skyrim/se/...`), the address libraries, CS code at
 org_integration d1c48b7c6, and the earlier engine notes this page builds on (they are cited, not repeated):
 
-> **CS's side has changed since this map.** It describes CS at org_integration d1c48b7c6. Stage A replaced the engine-read
-> window, its leases, `WindowWriters` and the close's wait with one copy group per update that starts at the render-safe
-> barrier and whose end signals stages 5-9 (`Snapshot::CopyGroup`, [../plans/rw-stagea.md](../plans/rw-stagea.md), decision
-> 295). The post-render list's Sky, Shared particles and Update grass jobs run on the main thread at the frame-job wait
-> ([../plans/rw-b2.md](../plans/rw-b2.md)), and the simulation lane splits Main::Update into passes
-> ([../plans/rw-b5.md](../plans/rw-b5.md)). The engine's side is unchanged.
+> **CS's side has changed since this map.** The engine-read window, its leases, `WindowWriters` and the close's wait are gone:
+> an update's readers are one copy group (`Snapshot::CopyGroup`), stages 5-9 are signalled at its seal, and the simulation lane
+> (`Simulation::Lane`) splits Main::Update into passes. The post-render list's Sky, Shared particles and Update grass jobs run on
+> the main thread at the frame-job wait. The engine's side is unchanged.
 
 - `docs/development/skyrim-engine-notes.md`: "The primary's cull: the scene lists", "Engine side effects of the culls (T7a)",
   "T7b0" (who sets `kAccumulated`, the stage order inside one frame), "Where the engine imports the world: threads", "LOD swaps
   and their gates", "Scene state writers".
-- `docs/development/plans/render-side-effects.md` (S1-S25) and decisions 12-14, 33-37 in `plans/render-thread-decisions.md`.
+- `src/Snapshot/SideEffects.h`: what the engine's render half did that game code reads, and what CS does in its place.
 - Sibling maps in this folder: `main-loop.md`, `animation.md` (job table, the animation jobs), `render-effects.md` (stages and the
   mask; it covers the mask too, and this page agrees with it).
 
@@ -46,7 +44,7 @@ inferred. Addresses are AE unless marked SE. Ids are address-library ids, writte
   culls (`BSCullingProcess`, the scene lists, accumulators, render-pass registration) do not run; CS produces their game-visible
   side effects (S6-S11) from its own SIMD cull and readbacks. The only reader that needs the scene graph still is **DCLF's capture
   inside the engine-read window** (`EngineReadWindow`, open at DCLF's game half, closed after the routed game frame, now waiting for
-  the sampling job, decision 292). CS keeps the engine's mask semantics: it clears the main bit after the window closes
+  the sampling job). CS keeps the engine's mask semantics: it clears the main bit after the window closes
   (`SideEffects::AfterRenderHalf`), so structural changes still land at the Post-process drain, outside the window. [V]
 - **Coupling that remains is inside one update, not between update and render.** Every scene-graph writer (animation jobs, Havok
   node transforms, controllers, the IO pump, the task drain, the grid controller, LOD swaps) runs once per `Main::Update` and the
@@ -160,7 +158,7 @@ Appended as found. Each item: what, where, evidence, mark.
   world = parent ? (flags & (1 << 9) ? ... : parent->world * local) : local;   // +0x7C from +0x48
   ```
 
-  `gFrameCounter` is SE 525008 / AE 411489 `0x14328cc6c`. CS moves it once per game update (S2, decision 35), so `previousWorld`
+  `gFrameCounter` is SE 525008 / AE 411489 `0x14328cc6c`. CS moves it once per game update (S2), so `previousWorld`
   means "this object's world at its first update of this game update", independent of render rate. CS does not read it
   (`FrameValues.cpp` keeps its own previous per render, handoff rule 9). [V]
 - Who writes world transforms (each runs `Update`/`UpdateDownwardPass` on its own subtree, in place):
@@ -168,13 +166,13 @@ Appended as found. Each item: what, where, evidence, mark.
   | Writer | Thread | When in the update | Source |
   |---|---|---|---|
   | Actor animation (graph, bones) via `Job_Actor_animation` (AE 39054), job list 5 | job workers | "prepare render" stage | `animation.md` F2 [V] |
-  | Player third-person 3D, `Job_Non_render_safe_AI` (AE 39089) -> AE 40522 | serving thread | post-first-person stage | `StallProbe.cpp`, decisions 280 [V] |
+  | Player third-person 3D, `Job_Non_render_safe_AI` (AE 39089) -> AE 40522 | serving thread | post-first-person stage | `StallProbe.cpp` [V] |
   | Cell animations (controllers, managed nodes) `Job_Cell_animations` (AE 39067) -> `FUN_14019c0f0(TES, time)` (AE 13291) | job workers | "render scene" stage, after stage event 5 | engine notes T7b0 [V] |
   | Animated cell object update (Havok node transforms, AE `FUN_140ea55a0`) `Job` AE 39100 | job group | post-first-person stage | engine notes [V] |
   | Ragdoll post physics (AE 39068) | job workers | "render scene" stage | [V] |
   | `UpdateAnimationJob` via "Main update cells" (`Job_TES_animation`) | job workers | from `Main::Update` +0x29F, joined at +0x2E7 | T7b0 [V] |
   | Projectiles' `Update3D` (SE 42946 / AE 44126) from the projectile manager (AE 44091 +0x2F3, 44094 +0x8F2) | main thread | `Main::Update` | engine notes [V] |
-  | Camera node (`PlayerCamera::Update`, SE 49852 / AE 50784) | main thread | `PlayerCharacter::Update` | `decoupled-input-streaming.md` [V] |
+  | Camera node (`PlayerCamera::Update`, SE 49852 / AE 50784) | main thread | `PlayerCharacter::Update` | | [V] |
   | 3D loads (`QueuedReference` finish via the IO pump AE 75705 in `Job_IO` AE 39084) | job thread | "render scene" stage | engine notes [V] |
   | Grid controller (cell attach/detach, synchronous Load3D) TES AE 13288 | main thread | `Main::Update` +0x825 | [V] |
   | LOD swaps (attach/detach blocks) drained by AE 31802 `FUN_14050e430` under `BSSpinLock` AE 402330 | job (`Job_Partial_Terrain_Manager_Update`) or main (grid controller) | "Main update cells" or +0x825 | engine notes "LOD swaps" [V] |
@@ -199,9 +197,9 @@ Appended as found. Each item: what, where, evidence, mark.
   only two engine helpers from DrawFrame's body: the world scene graph upkeep (SE 74986 / AE 76748 `0x140e2f420`: re-attach the
   `BSSceneGraph` camera `+0x128` under the root's first child if it moved, then `NiAVObject::Update` on it) and the render-pass
   return (SE 100722 / AE 107502, 1.5). The culls, the scene lists and the accumulators do not run. [V: `RenderThread.cpp:315-324`]
-- Their game-visible products are CS's, on the game thread (decisions 12, 13, 37): `kNotVisible` and `Actor +0x274/+0x27C` (S6),
+- Their game-visible products are CS's, on the game thread: `kNotVisible` and `Actor +0x274/+0x27C` (S6),
   `kAccumulated` bit 26 (S7), fade/LOD fields (S8), `lastAccumulatedFrameCount` (S9), the portal visibility answer (S10), the
-  multibound result `BSMultiBoundShape +0x10` read by the tree loop AE 27094 (S11). [V, render-side-effects.md]
+  multibound result `BSMultiBoundShape +0x10` read by the tree loop AE 27094 (S11). [V]
 
 ### 1.5 Render passes: a per-thread pool and a once-per-frame return [V, AE]
 
@@ -223,7 +221,7 @@ Appended as found. Each item: what, where, evidence, mark.
   suspension count, leases in flight). `Open()` in `FrameDriver::GameFrameStart` (DCLF's game half, inside CS's game frame or
   guest's `SetupSunAndSky`), `Close()` after the routed game frame in `Publication.cpp` `RoutedUpdate` (and at `EndUpdate`, and
   after unrouted DrawFrame calls); guest closes at its Present (`CloseAtPresent`). `Close` waits for the frame values sampling the
-  window kicked (decision 292), then refuses new leases and drains those in flight.
+  window kicked, then refuses new leases and drains those in flight.
 - Leased readers (each takes a `Lease` per item or chunk): `FrameValues` sampling (placements: `world`; skin palettes: bone
   `world`s; shading), `PrimaryCull`, `Classification`, `FrameRequests`, `FadeSeeds`, `FadeRootBounds`, `LocalLightCull`,
   `CullCounters`.
@@ -288,7 +286,7 @@ The mask still does its job for that window because CS clears the main bit after
 | LOD quadtree, block handles, terrain manager | AE 31802 under `BSSpinLock` AE 402330 (job "Main update cells" or main grid controller); swaps' `Func2`s | DCLF LOD gates, the render thread's flip of app-cull bits (gated) | recursive spin lock | Gated by DCLF so a swap shows in the render that draws it |
 | Render passes (pools AE `0x14338cc70`, return queue AE 415154) | `MakeRenderPass` AE 107497 (any registering thread, lock-free per pool) | accumulators, batch renderer | per-pool spin lock only in the return AE 107502 | Return once per DrawFrame (vanilla) or CS's game frame (native) |
 | Particle masters (manager AE `0x143284b88`, lock AE 411271) | `Job_Particles` updates, `Job_Post_reset` creates | engine cull list 0 (vanilla), DCLF | RW lock | Per update |
-| CS engine-read window state | `Open` (game half), `Close` (end of game frame), `Suspend`/`Resume` (fenced writers) | every DCLF lease | one atomic word | Holds the main thread until the sampling job is done (decision 292) |
+| CS engine-read window state | `Open` (game half), `Close` (end of game frame), `Suspend`/`Resume` (fenced writers) | every DCLF lease | one atomic word | Holds the main thread until the sampling job is done |
 
 ## 4. Call order relative to Main::Update (AE 36564 `0x140645ea0`, offsets of the calls) [V]
 
@@ -338,7 +336,7 @@ scene graph has one version that game logic, the jobs and CS's capture all read.
 
 ### 5.2 Signal the stage events and clear the mask at the capture, not after the game frame (moderate)
 
-Decision 34 planned this for phase 7; it is still after the game frame (`Publication.cpp:488-489`). Doing it lets the
+It is still after the game frame (`Snapshot/Publication.cpp`). Doing it lets the
 post-first-person stage (player 3D, Havok node transforms, the drain) overlap CS's game frame. It needs the capture to stop reading
 the live scene graph after the signal, which means:
 
@@ -395,7 +393,7 @@ running:
 
 ### 5.5 CS owns culling fully
 
-Already done for native (decisions 12, 13, 37): no engine cull runs; CS produces S6-S11. What is left: the room walk (+0x9BF) still
+Already done for native: no engine cull runs; CS produces S6-S11. What is left: the room walk (+0x9BF) still
 runs in `Main::Update` and feeds `PortalViews::Build`; the occluder reset before it. Both are main-thread, per update, cheap. Moving
 them into CS's own capture would remove the last cull-shaped engine step from the update but gains little time. Blockers: the
 shadow caster selection reads the walk's room arrays (`FUN_140e14300`), and game logic calls `IsRoomVisible` (answered by CS

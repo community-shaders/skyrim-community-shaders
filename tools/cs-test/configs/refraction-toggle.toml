@@ -1,4 +1,4 @@
-# Actor refraction (invisibility) on and off twice (membrane.md): each state is shot and the player's 3D is dumped
+# Actor refraction (invisibility) on and off twice: each state is shot and the player's 3D is dumped
 # (dclf:player-dump: flags, materials, set phases). The writers config's pinned scene. Compose it: d3d11+refraction-toggle,
 # guest+refraction-toggle, native-vulkan+refraction-toggle, and compare the shots with d3d11's.
 extends = ["base"]

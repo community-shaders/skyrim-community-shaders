@@ -42,7 +42,7 @@ namespace FrameAnchors
 }
 
 /**
-* @brief The CS declaration API (frame revision plan, step 6).
+* @brief The CS declaration API.
 *
 * A feature declares its textures, buffers and clients as functions of variables: the frame-wide ones (Frame/Variables.h) and its
 * own CS::Setting fields. It does that once, at setup, on the thread that owns rendering. A change of a dependency is evaluated when the next

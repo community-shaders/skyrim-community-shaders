@@ -446,7 +446,7 @@ for the viewport, since that discards dynamic-resolution semantics.
 
 ## Refraction: a normals pass and an image-space warp
 
-Decompiled from AE 1.6.1170 for T7d (drawcall-limit-fix.md, "Refraction (T7d)", which has the detail).
+Decompiled from AE 1.6.1170 for DCLF's refraction draws.
 
 -   `BSLightingShaderProperty::GetRenderPasses` (`0x1414adfb0`) gives a `kRefraction` / `kTempRefraction` property (flags `0x8004`) no
     Lighting pass. After its refraction LOD fade (unless `kNoFade`: `FUN_14147c470` against the Setting values at `0x142033408` /
@@ -824,7 +824,7 @@ argument false, and `PlayerCamera +0x28` (the current state) not `+0xD0` (the fr
     (`FUN_1414a90f0(camera, accumulator, firstPerson << 4 | 0x43)`), then its blended passes (`FUN_1414b4860`). Community
     Shaders' Deferred hooks the call to set `InWorld`: these are forward Lighting draws after the deferred composite.
 
-Reverse engineered further 2026-10-11 for T7e-fp0 (drawcall-limit-fix.md, "First person as a view bit (T7e)"):
+Reverse engineered further 2026-10-11 for DCLF's first-person view:
 
 -   **Main::Draw's third argument** is `UI::IsMenuOpen(InterfaceStrings +0xA8)`, the main menu (its only caller, `FUN_140644360`).
     `cVar23` is taken at Main::Draw's entry; DCLF's BeginSceneFrame (the hook on `+0xD3`, `FUN_1406452c0`) runs before `0x1406445a1`
@@ -1290,7 +1290,7 @@ Measured at Riverwood (clear weather, so Skylighting's alone), render thread per
     `worldBound.center.z - *0x14332a2f0 > *0x142032fa0`, nothing at all (no update, no recursion). Otherwise
     `BSLeafAnimNode::OnVisible`, then, when `+0x180`'s `+0x12C` count is positive, `+0x153 = (+0x153 & 0xAF) | 0x20`
     and `+0x14C = 0`.
--   DCLF takes its references out of these lists (`drawcall-limit-fix.md`, "The primary's cull without DCLF's objects").
+-   DCLF takes its references out of these lists.
 
 ### Fade distance
 
@@ -1314,7 +1314,7 @@ Measured at Riverwood (clear weather, so Skylighting's alone), render thread per
     otherwise, scaled by `+0xF0` through `logf`/`powf` when `+0x109` bit 1 is set). A node not visible for 20 frames
     snaps to the new level, settled (`+0x153 & 0x70` = `0x20`); otherwise the change is a cross-fade over frames
     (`+0x14C`).
--   DCLF tests a resident fade root's distance on the GPU (`drawcall-limit-fix.md`, "Resident entries", step 2).
+-   DCLF tests a resident fade root's distance on the GPU.
 
 ### Fade state: inputs, outputs and their other readers
 
@@ -1480,7 +1480,7 @@ Reverse engineered 2026-10-09 (Ghidra, AE); DCLF's port is `Engine/PortalViews` 
 -   **The program.** Builders write tokens (4 AND, 5 OR, 6 close, `7 s` portal test, `8 s` occluder test);
     `Finalize` (`FUN_140e33c70`) appends root, ACCEPT, REJECT and turns them into `{type, next if true, next if false}`
     with the jumps threaded to tests. Only the 5 and 6 tokens and the merge clear `finalized`. Evaluation is
-    `BSCompoundFrustum::Process` (drawcall-limit-fix.md, "Roots with engine-drawn parts, culled by the engine").
+    `BSCompoundFrustum::Process`.
 -   **Who reads them.** `CalculateAndDrawShadowCasterLights` finalizes `entry+0x68` (unbound space) and deep-copies it
     into each list process (`+0x301A0`), without `skipViewFrustum`. `BSMultiBoundRoom::OnVisible` installs its room's
     frustum for its children; a room not in the map is not culled into at all (unless the cull mode is 1 or 3).
@@ -1918,8 +1918,8 @@ above on the LOD stores and on which trees each list holds.
 -   **DCLF's stand-in and the tree list.** `TreeAnimation` takes stood-in roots off the animation list only. A stood-in
     `BSTreeNode` stays on the tree list, under a multibound no cull reaches, so its result stays the last cull's: stale
     "in" keeps it visited (kept, its bones animated every frame within range), stale "out" freezes its bones. DCLF's
-    skinned draws of its bones read those transforms. `<- TREE MANAGER` counts these trees by their stale result. Fixed (T7f
-    preparation, `drawcall-limit-fix.md`): around the loop's call DCLF writes the stood-in trees' shape `+0x10` from its verdict and
+    skinned draws of its bones read those transforms. `<- TREE MANAGER` counts these trees by their stale result. So around
+    the loop's call DCLF writes the stood-in trees' shape `+0x10` from its verdict and
     puts the engine's value back after it.
 -   **The multibound cache's reuse** (`BSMultiBoundNode::OnVisible`, `0x140e2d710`). The node is tested only when it has children, is
     not `kAlwaysDraw` (flag bit 11) and the process's cull mode is not 1 or 3. Mode 4 tests the shape without touching the cache.
@@ -1931,7 +1931,7 @@ above on the LOD stores and on which trees each list holds.
     the multibound result (the shape's `+0x10`) at Main::Update's entry, or `FUN_140437e50` is replaced by DCLF's port,
     `TreeList`'s `Decide`, with the same stores. The animation list needs `kAccumulated` on its non-stood-in roots (T7b2's
     writes extended to them). Written: the multibound result around the loop's call, for every listed tree, behind
-    `CS_DCLF_TREE_LIST_ALL` (`drawcall-limit-fix.md`, "T7f preparation, part 2").
+    `CS_DCLF_TREE_LIST_ALL`.
 
 ### T7f preparation: the frame's camera, the height-test byte, parent pointers
 
@@ -2015,8 +2015,8 @@ Reverse engineered 2026-10-11 (Ghidra, AE 1.6.1170) for the T7f checklist's item
 
 ### T7f item 8: the OnVisibles a skipped entry no longer runs
 
-Reverse engineered 2026-10-12 (Ghidra, AE 1.6.1170) for the culls-off switch (`CS_DCLF_CULLS_OFF`,
-`drawcall-limit-fix.md`, "T7f item 8"). A cull reaches a node's or geometry's `OnVisible` (vtable slot
+Reverse engineered 2026-10-12 (Ghidra, AE 1.6.1170) for the culls-off switch (`CS_DCLF_CULLS_OFF`).
+A cull reaches a node's or geometry's `OnVisible` (vtable slot
 `0x34`) through `Process1`; an entry no cull visits runs none of them. What each one does besides the recursion:
 
 | Class | `OnVisible` | What it does |
@@ -2053,8 +2053,8 @@ it.
 
 So a reference to a property's material must be dropped through `FUN_1414f7a40`. A `BSTSmartPointer` deletes it
 directly at zero and leaves the database pointing at freed memory: the next material that hashes to it crashes in
-`FUN_1414f7790` on vfunc `0x18` (DCLF's material cache did this; `drawcall-limit-fix.md`, "The sun's cascades without
-DCLF's objects"). Taking a reference is a plain atomic increment, as the engine does in `FUN_1414ac820`.
+`FUN_1414f7790` on vfunc `0x18` (DCLF's material cache did this).
+Taking a reference is a plain atomic increment, as the engine does in `FUN_1414ac820`.
 
 ## Face morphing: the only writer of a face's positions
 
@@ -2091,7 +2091,7 @@ exactly `vertexCount * 16`), guarded by a `BSSpinLock` at `+0x168` (lock `FUN_14
 
 ## Particle systems: the writer of their data, and the draw that builds their quads
 
-AE 1.6.1170, decompiled for T7e (DCLF's particles: `drawcall-limit-fix.md`, "Particles (T7e)").
+AE 1.6.1170, decompiled for DCLF's particles.
 
 -   **The classes.** `NiParticles : BSGeometry` (type byte `+0x150` = 1, `kParticles`; `BSStripParticleSystem` is type 2): its data
     `NiPSysData` at `+0x158`, four fade distances (ushort) at `+0x160..+0x166`, its vertex description `0x0840200004000051`
@@ -2183,7 +2183,7 @@ AE 1.6.1170, decompiled for T7e (DCLF's particles: `drawcall-limit-fix.md`, "Par
 
 ## Billboards: turned by the culls, per culling camera
 
-AE 1.6.1170, decompiled for DCLF's billboards (`drawcall-limit-fix.md`, "Billboards and aligned particles").
+AE 1.6.1170, decompiled for DCLF's billboards.
 
 -   **Where.** `NiBillboardNode` (vtable `0x1417f0750`; `+0x128` userFlags, the face mode in bits 0-2) turns in its cull, not in its
     update. `NiBillboardNode::OnVisible` (slot `0x34`, `0x140d3f720`) calls `0x140d3e650` with the culling process's camera when the
@@ -2233,8 +2233,7 @@ AE 1.6.1170. `FUN_14147ac00` (static initialisation) allocates a `BSFadeNode` (0
 
 ## Scene state writers: where DCLF takes its events
 
-AE 1.6.1170. These are the choke points `SceneStore::InstallSceneEvents` detours for the delta walk
-(`dclf-event-driven-tables.md`, Phases 2 and 3).
+AE 1.6.1170. These are the choke points `SceneStore::InstallSceneEvents` detours for the delta walk.
 
 -   **`BSFadeNode::currentFade`** is written in the cull by `BSFadeNode::OnVisible` (vtable slot `0x34`,
     `0x141479f50`): directly for one LOD mode, and through the fade update `FUN_14147a160` otherwise.
@@ -2294,7 +2293,7 @@ AE 1.6.1170. These are the choke points `SceneStore::InstallSceneEvents` detours
 
 ## Object LOD: segments and where LOD is drawn
 
-All addresses are for AE 1.6.1170 (dclf-lod.md has the DCLF side).
+All addresses are for AE 1.6.1170.
 
 **The shapes.** Object LOD blocks hang under `TES::lodLandRoot`, each block a `BSMultiBoundNode` of `BSSubIndexTriShape`s
 (geometry type 8; names `obj`, `objHD`, `objsnow`, with `-LargeRef` for the large-reference grid's). Their Lighting
@@ -2343,7 +2342,7 @@ A non-segmented shape (`+0x171`) draws whole. The global byte `0x143284cc0` draw
 
 ## Terrain LOD: registration, constants and placement
 
-All addresses are for AE 1.6.1170 (dclf-lod.md, "Terrain LOD", has the DCLF side).
+All addresses are for AE 1.6.1170.
 
 **The shapes.** A terrain LOD block is a loaded BTR: a `BSMultiBoundNode` named `chunk` holding one `BSTriShape` `Land`,
 under a level node (`4`, `8`, …) under `LandLOD` (`TES::lodLandRoot`), which hangs from `LODRoot` (a `BSClearZNode`). Its
@@ -2384,7 +2383,7 @@ when the terrain manager places it, so `previousWorld` is wrong for LOD and the 
 
 ## Where the engine imports the world: threads (2026-10-09)
 
-Ghidra, AE 1.6.1170; measured by DCLF's capture (`dclf-async-publication.md`: world attaches came from loader and job threads,
+Ghidra, AE 1.6.1170; measured by DCLF's capture (world attaches came from loader and job threads,
 never the main thread, in motion).
 
 -   **Loader threads** (`BSTaskManagerThread::Func2` 0x140dfe5f0, the IOManager's six): `QueuedReference` (and Actor,
@@ -2416,17 +2415,16 @@ never the main thread, in motion).
 -   **"Cell animations"** (AE `0x1406d29d0`, SE `0x140640300`; the "Main render scene" job list, right after "Wait For Shadow Culling",
     which waits for the main thread's stage 5, set on SE by `FUN_1412e2660` once the shadow cull is done inside Main::Draw):
     TES's animated references' update (AE `FUN_14019c0f0(TES, time)`, SE `FUN_140152c90`; the call at AE `0x1406d2a72`, SE `0x1406403aa`)
-    on job threads beside Main::Draw's render, so their controllers write transforms and effect falloff/base colour inside the
-    engine-read window. It signals stage 0xe at its end, which no direct stage wait reads. DCLF's `WindowWriters` hook makes the
-    update wait for the frame values' sampling and suspends the window around it (job tables: AE `0x142011a70..`, SE `0x141dee210..`,
+    on job threads beside Main::Draw's render, so their controllers write transforms and effect falloff/base colour while the
+    frame renders. It signals stage 0xe at its end, which no direct stage wait reads (job tables: AE `0x142011a70..`, SE
+    `0x141dee210..`,
     `{function, name}` pairs per list, `JobListEnd` closing each).
 -   **"Animated cell object update"** (AE `0x1406d3770`, SE `0x140640fc0`; the list after "Non render-safe AI", before "Cell update
     signal/sync"): queues every animated cell object's update on a job group (AE `FUN_140659980`, SE `FUN_1405c92c0`, the call at
     +0x32; each task `FUN_140659790`: the object's vtable `+0x188` update with flags 0x2000), starts the group and waits for it
     (+0x52). Inside the update each collision object writes its node's transform from its rigid body (AE `FUN_140ea55a0`, the Havok
     node transform DCLF hooks), on the group's job threads, and the subtree's world and bounds follow. Its list runs beside Main::Draw:
-    on 1.7.104 (2026-10-23) 84% of a run's Havok node transforms landed inside the engine-read window. DCLF's `WindowWriters` makes
-    the queuing call wait for the frame values' sampling and suspends the window from it to the end of the wait. The rest of the
+    on 1.7.104 (2026-10-23) 84% of a run's Havok node transforms landed during the render. The rest of the
     node transforms come from 3D loads and attaches (the "IO" job `FUN_1406d3060`, reference attaches under `FUN_1402e3970`, the loader threads).
 -   **Projectiles' world update:** `Projectile::Update3D` (vtable slot 0xAD; AE id 44126 `0x1407e6310`, SE 42946 `0x14074cd50`) is its
     3D root's `NiAVObject::Update` (time, flags 1), called every frame by the projectile's update (AE id 44122 `0x1407e5990`, after `UpdateImpl`,

@@ -1,7 +1,7 @@
-# Repeat breaks (F2, post-f2.md): Dragonsreach, then eight 300-frame bursts of consecutive rendered frames, scored for
-# one-frame breaks. Native repeat renders used to cull most of the near scene (the CPU pipeline's portal programs were read
-# while the game thread rewrote them). Compose it with a mode: native-vulkan+dragonsreach-bursts, and with
-# --set dclf.cull=frustum. Each step after a burst waits up to 180 s for its 300 PNGs (60 s was too short on a busy machine).
+# Breaks on repeated renders: Dragonsreach, then eight 300-frame bursts of consecutive rendered frames, scored for
+# one-frame breaks. A repeat that reads the CPU pipeline's portal programs while the game thread rewrites them culls most of the
+# near scene. Compose it with a mode: native-vulkan+dragonsreach-bursts, and with --set dclf.cull=frustum. Each step after a burst
+# waits up to 180 s for its 300 PNGs (60 s was too short on a busy machine).
 
 [run]
 timeout_s = 900

@@ -1,6 +1,6 @@
 #pragma once
 
-// FlickerScope: an instanced, reprojected A-B-A flicker detector for test runs (docs/development/plans/flickerscope.md).
+// FlickerScope: an instanced, reprojected A-B-A flicker detector for test runs.
 //
 // An instance watches one per-frame texture on the render graph. It keeps a short ring of analysis frames on the GPU, aligns them
 // to one view, tests every pixel for change that leaves and comes back within maxHold frames, gates the result per 8x8 cell against

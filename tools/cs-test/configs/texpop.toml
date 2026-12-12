@@ -1,8 +1,8 @@
-# The ground after a load (texpop.md): on the autoloaded save, a 150-frame burst from world-ready and three more while
+# The ground after a load: on the autoloaded save, a 150-frame burst from world-ready and three more while
 # texture windows upgrade, then texture streaming's stats, a settled shot and the stats again. The bursts catch one-frame
 # changes on the ground; the stats show feedback reports and upgrades. AI and combat are off so the arrival is what moves.
-# Compose it, guest+texpop, native-vulkan+texpop, native-d3d12+texpop (d3d11 has no DCLF, so no tex-stats command).
-# The land seam flicker it was made for showed in 4 of 6 guest runs before the fix, near 1320,440 in the first burst.
+# Compose it, guest+texpop, native-vulkan+texpop, native-d3d12+texpop (d3d11 has no DCLF, so no tex-stats command). A land seam
+# flickers near 1320,440 in the first burst when a run has it.
 extends = ["base"]
 
 [run]

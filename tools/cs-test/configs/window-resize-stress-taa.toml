@@ -1,5 +1,5 @@
-# window-resize-stress with TAA (render size equal to display size): growing the window lost the device in native Vulkan while
-# draws took the engine's live viewport (decision 112). God mode first: the save's hostile guard. Compose it:
+# window-resize-stress with TAA (render size equal to display size): growing the window loses the device in native Vulkan if a
+# draw takes the engine's live viewport. God mode first: the save's hostile guard. Compose it:
 # native-vulkan+window-resize-stress-taa.
 extends = ["base"]
 
@@ -176,6 +176,6 @@ do = "exit"
 [expect]
 reach = "world-ready"
 shots = ["start", "small0", "large0", "small1", "large1", "small2", "large2", "small3", "large3", "small4", "large4", "small5", "large5"]
-# DCLF drew black after a resize while its shadow mask binding named the old target (snap7-devloss3). Native's references
-# have the HUD scaled and masked (snap7-resizeui) and the river right at both sizes (snap7-water2); guest's too.
+# DCLF draws black after a resize if its shadow mask binding names the old target. Native's references
+# have the HUD scaled and masked and the river right at both sizes; guest's too.
 shot_refs = ["start", "small0", "large0", "small1", "large1", "small2", "large2", "small3", "large3", "small4", "large4", "small5", "large5"]

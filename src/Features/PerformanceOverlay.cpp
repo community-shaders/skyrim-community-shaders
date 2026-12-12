@@ -2158,25 +2158,15 @@ void PerformanceOverlay::UpdateMetrics()
 		// Pick the source by who owns present, not by whether the counter happens to read zero. The
 		// counter belongs to FSR-FG's swapchain and is a running total that is never reset, so after
 		// switching to DLSS-G it holds a stale non-zero value: it no longer advances, so the counter
-		// branch cannot fire, and it is not zero, so the fallback cannot either. That left both
-		// branches unreachable and pinned Post-FG FPS at 0 for the rest of the session.
+		// branch cannot fire, and it is not zero, so the fallback cannot either.
 		auto* streamline = Streamline::GetSingleton();
 		const bool fsrOwnsPresent = streamline->IsFSRFGPresentOwner();
 		const uint64_t presented = fsrOwnsPresent ? streamline->GetTotalPresentedFrames() : 0u;
 		if (fsrOwnsPresent) {
-			// The FSR present counter is authoritative only while it is actually advancing. It sits at
-			// zero until sl.fsr_g's own present loop publishes it, and it is not written at all while
-			// the game is paused or a menu is up, because the capture call lives on the gameplay path.
-			// The elapsed window therefore has to accumulate unconditionally: gating it on the counter
-			// having advanced meant that if the counter never moved, lastPresentedFrames stayed 0, the
-			// guard could never pass, and Post-FG FPS read a permanent 0 -- which is what the overlay
-			// showed for FSR-FG. When the counter is not moving, fall back to the same multiplier
-			// estimate the DLSS-G path uses rather than reporting zero frames per second.
-			// Per frame, not per quarter second. This used to average the presented count over a
-			// 0.25 s window and push that same value into the history every frame, so the True
-			// graph was a flat stepped line next to an instantaneous Render graph and the two
-			// could not be compared. The presented delta for this frame over this frame's own
-			// delta time is the presented interval, on the same footing as the render interval.
+			// The FSR present counter is authoritative only while it advances. It sits at zero until sl.fsr_g's present loop
+			// publishes it, and it is not written while the game is paused or a menu is up, because the capture call lives on the
+			// gameplay path. When it does not move, fall back to the multiplier estimate the DLSS-G path uses.
+			// Per frame, not averaged over a window, so the True graph compares with the Render graph.
 			if (deltaTime > 0.0f) {
 				const uint64_t deltaPresented =
 					(state.lastPresentedFrames != 0 && presented > state.lastPresentedFrames)
@@ -2190,9 +2180,7 @@ void PerformanceOverlay::UpdateMetrics()
 					(state.presentedStalledSeconds += deltaTime) > 0.5f) {
 					// Either nothing has been published yet, or the counter has stopped advancing --
 					// a swapchain recreate (a vsync toggle, an FG method switch) leaves it frozen, and
-					// holding the last derived rate then reports a stale figure indefinitely. Observed
-					// after toggling vsync: Post-FG pinned at 2485.4 fps for minutes while the render
-					// rate sat at a correct 60. Fall back to the reported multiplier instead.
+					// holding the last derived rate then reports a stale figure indefinitely. Fall back to the reported multiplier instead.
 					const float fsrMultiplier = static_cast<float>(
 						std::max(streamline->GetFrameGenerationMultiplier(), 2u));
 					state.postFGFps = state.fps * fsrMultiplier;

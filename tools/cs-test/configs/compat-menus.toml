@@ -1,11 +1,10 @@
-# Mod compatibility, batch 3 (menus, scripts and threading): Papyrus Tweaks, powerofthree's Tweaks, Scrambled Bugs, MCM Helper
+# Mod compatibility (menus, scripts and threading): Papyrus Tweaks, powerofthree's Tweaks, Scrambled Bugs, MCM Helper
 # (needs SkyUI), SkyUI, KID, SPID, SkyPatcher and MergeMapper, on for the run (game.mods_on;
 # docs/development/mod-compatibility.md). Skyrim Souls RE 3.2.0 and JContainers 4.3.2 are left out: neither loads on 1.6.1170.
 # Bandits fighting while the inventory, magic, map, journal and console menus open and close (SkyUI's menus), a coc into
-# Dragonsreach and the wait menu. Also run
-# it with the lane, the publication and the Havok split switches on (continuation plan, Phase 5). Compose it with a mode:
-# d3d11+compat-menus, guest+compat-menus, native-vulkan+compat-menus, native-d3d12+compat-menus. With
-# --set build.cs_off=true it is the load check without CS (no steps run then).
+# Dragonsreach and the wait menu. Also run it with the lane, the publication and the Havok split switches on. Compose it with a
+# mode: d3d11+compat-menus, guest+compat-menus, native-vulkan+compat-menus, native-d3d12+compat-menus. With --set
+# build.cs_off=true it is the load check without CS (no steps run then).
 extends = ["base"]
 
 [run]

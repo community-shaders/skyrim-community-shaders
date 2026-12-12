@@ -1,5 +1,5 @@
-# Converted from the old fxc-corpus scenario: every FXC request the startup precompile and a short look at the save make,
-# for tools/shader-compare/dxc_survey.py. Old exit frame 600 became world-ready + 500.
+# Every FXC request the startup precompile and a short look at the save make,
+# for tools/shader-compare/dxc_survey.py.
 extends = ["base"]
 
 [timeouts]

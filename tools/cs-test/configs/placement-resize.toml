@@ -1,4 +1,4 @@
-# Frame placement changes (plans/placement.md): resize's fog grid changes, each followed by a burst, so a frame that goes
+# Frame placement changes: resize's fog grid changes, each followed by a burst, so a frame that goes
 # wrong when the graphs take a new frame placement version shows in the burst, before eye adaptation hides or spreads it.
 # Then the grid shot resize takes, and an upscale switch with a burst. Compose it: native-vulkan+placement-resize,
 # native-d3d12+placement-resize, guest+placement-resize.

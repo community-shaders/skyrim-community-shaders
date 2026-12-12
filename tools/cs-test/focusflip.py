@@ -3,8 +3,8 @@
 usage: python tools/cs-test/focusflip.py <delay s after the recreate line> <hold s>
 Waits for a "presentation request 1" line stamped after this script started in lab slot 0's CommunityShaders.log, waits
 the delay, starts Notepad and switches to it (SwitchToThisWindow, no keys), holds, then hands the foreground back to the game
-(SetForegroundWindow with this thread attached to the foreground thread's input) and closes Notepad. Windows refused the
-handback in every fginn run, so the game stays unfocused to the end. Run it beside a foreground run of fgboot (fginn.md).
+(SetForegroundWindow with this thread attached to the foreground thread's input) and closes Notepad. Windows can refuse
+the handback, and the game then stays unfocused to the end. Run it beside a foreground run of fgboot.
 """
 import sys
 import time

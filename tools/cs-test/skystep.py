@@ -1,4 +1,4 @@
-"""The sky's step on a snapshot's first render (configs/interp-sky.toml, plans/skyflicker.md).
+"""The sky's step on a snapshot's first render (configs/interp-sky.toml).
 
 For each burst of a run: the mean 8-bit luma of the top 40% of the frame, and its change from the previous frame grouped by the
 frame's render index within its snapshot (i0 = the snapshot's first render, i1 = its first repeat, ...). A sky that dips on each

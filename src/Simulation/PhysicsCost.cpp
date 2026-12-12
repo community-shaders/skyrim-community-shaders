@@ -1,4 +1,4 @@
-// The Havok step's timing and the plugin lease. See PhysicsCost.h and docs/development/plans/havokcost.md.
+// The Havok step's timing and the plugin lease. See PhysicsCost.h.
 
 #include "Simulation/PhysicsCost.h"
 

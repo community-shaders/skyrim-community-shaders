@@ -1,6 +1,6 @@
 # A Bink movie on the render graph (the bink step plays Data\Video\BGS_Logo.bik), in SDR, then again with HDR on (the hdr step),
-# where the movie draws onto HDR's UI texture. Bink's client is declared on DisplaySize, PresenterFormat and HdrOutputTarget
-# (frame revision plan, 6.19): the HDR toggle evaluates its key again, and the same graph resources give no new registration.
+# where the movie draws onto HDR's UI texture. Bink's client is declared on DisplaySize, PresenterFormat and HdrOutputTarget:
+# the HDR toggle evaluates its key again, and the same graph resources give no new registration.
 # CS_ORG_BINK_SHOT captures decoded frames 40 and 120 of each movie. Expect "[ORG] Bink: a ... movie ended: N frames drawn by the
 # render graph, 0 or 1 by the engine" twice, and "the client is made for" once (at the first revision). Compose it:
 # native-vulkan+bink, native-d3d12+bink, guest+bink.

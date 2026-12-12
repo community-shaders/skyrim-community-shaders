@@ -1,8 +1,8 @@
-# New full trees fading in while walking through forest (lead confirm, dclf-open-defects "Newly loaded objects drawn opaque,
-# then vanishing, then fading in"), and Riverwood's water wheel turning (a stood-in animated root that never fades). A burst
-# at the water wheel, then judder-walk's run west through the pines south of Whiterun at three times the speed, so cells load
-# ahead, with three bursts on the way (scored by cstest/flicker.py: an object drawn opaque for one frame is a spike). Compose it with a
-# mode: d3d11+forest-walk (the reference), guest+forest-walk, native-vulkan+forest-walk.
+# New full trees fading in while walking through forest (each must fade in once, not show opaque first), and Riverwood's water
+# wheel turning (a stood-in animated root that never fades). A burst at the water wheel, then judder-walk's run west through the
+# pines south of Whiterun at three times the speed, so cells load ahead, with three bursts on the way (scored by
+# cstest/flicker.py: an object drawn opaque for one frame is a spike). Compose it with a mode: d3d11+forest-walk (the reference),
+# guest+forest-walk, native-vulkan+forest-walk.
 extends = ["base"]
 
 [run]

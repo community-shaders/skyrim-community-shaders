@@ -18,20 +18,19 @@ namespace RE
 }
 
 /**
-* @brief Native's Main::RenderPlayerView without SetupSunAndSky's and RenderWaterEffects' engine calls (render-thread roadmap, phase 3;
-* notes in docs/development/plans/snap3-water.md). Decision 8: the game half runs on the game thread, the render half is CS's.
+* @brief Native's Main::RenderPlayerView without SetupSunAndSky's and RenderWaterEffects' engine calls. The game half runs on the game thread, the render half is CS's.
 *
 * - Main::SetupSunAndSky (SE 35562, AE 36561) is CPU work on the scene graph and the camera (the sky nodes follow the camera, the FOV,
 *   the culler setup, DrawWorld's player data). The capture runs it on world snapshots, before the main camera is captured. Main::Draw's
 *   call of it is CS's point (DCLF's frame start), which calls no engine function in native.
 * - Main::RenderWaterEffects (SE 35561, AE 36560) is not called by Main::Draw in native. The capture runs its game half: the early-out
-*   resets (S20), TESWaterSystem::Update (game logic), the flow-map ring (S16)
+*   resets, TESWaterSystem::Update (game logic), the flow-map ring
 *   and, when the update recorded no face, CS's exterior reflection (Water Reflection Cubemap Fix). Inside the update, TESWaterReflections::Update runs
 *   with its face render recorded instead of drawn, TESWaterSystem::RenderDisplacement is ported (its CPU part and the displacement
 *   effect's), the underwater mask's quad is made and recorded instead of drawn, and the water visibility test is a frustum test against
 *   the snapshot camera (no engine cull).
 * - What the game half asks to draw (the reflection faces, the displacement steps, the flow copies, the underwater mask) is queued with the snapshot id, like
-*   the UI uploads (decision 62): the render side applies every queued item up to the snapshot it adopted, once, at CS's point. A
+*   the UI uploads: the render side applies every queued item up to the snapshot it adopted, once, at CS's point. A
 *   repeated snapshot draws none of it again; a replaced one's work is drawn with the next.
 *
 * Guest installs nothing.

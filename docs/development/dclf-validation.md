@@ -11,7 +11,6 @@ and probes, how a change is validated in game, crash triage, and the bugs parity
 -   [dclf-open-defects.md](./dclf-open-defects.md) lists the checks that fail or flake today, the open crashes and the accepted
     differences. A flag listed there is not a regression.
 -   [dclf-layout.md](./dclf-layout.md) is the code layout, including the diagnostics contract (`Diagnostics/`).
--   `dclf-roadmap.md` lists diagnostics not built yet.
 -   [skyrim-engine-notes.md](./skyrim-engine-notes.md) holds the engine behaviour the engine-bug rules below rest on.
 
 Every engine address here is Skyrim AE 1.6.1170's, the only runtime DCLF installs on.
@@ -62,7 +61,7 @@ only `0` turns it off. Parity, diagnostic and test switches are off unless set.
 | `CS_DCLF_PLAIN_SNOW_SPARKLE` | on (unless 1) | `0`: a snow layer with a plain material (vanilla glaciers and ice) draws without sparkle instead of the Snow class's default. See [the engine bugs](#in-the-engine). |
 | `CS_DCLF_TREE_LIST_ALL` | **off** | `1`: the tree manager's list loop gets DCLF's verdict for every `BSTreeNode` DCLF lists; off: for the stood-in trees alone. |
 | `CS_DCLF_EFFECT_RIGID_SKINS` | **off** | `1`: effect meshes with a skin instance whose pass has no Skinned bit (the property without `kSkinned`) are DCLF's, each partition drawn with the unskinned vertex stage and the geometry's world, as the engine draws them; `0` they stay the engine's (`effect-variant (skinned)`). |
-| `CS_DCLF_WORLD_MEMBRANES` | **on** | CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite (`plans/membrane.md`); native from the game half's copy (`TicketPart::WorldMembranes`). `0`: graph modes draw none. |
+| `CS_DCLF_WORLD_MEMBRANES` | **on** | CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite; native from the game half's copy (`TicketPart::WorldMembranes`). `0`: graph modes draw none. |
 | `CS_DCLF_TEX_STREAM` | on (unless 0) | `0`: the game's textures stay whole, not shells with streamed mip windows. Read at the first texture load ([texture-streaming.md](./texture-streaming.md)). |
 | `CS_DCLF_TEX_DISTANCE` | the menu's | `0`: texture streaming has no distance floor, over the menu's setting. |
 | `CS_DCLF_TEX_FEEDBACK` | the menu's | `0`: texture streaming has no shader feedback, over the menu's setting. |
@@ -154,7 +153,7 @@ switches file all set it. Those marked "lab" are compiled out of Release builds 
 | `CS_HANG_WATCHDOG`, `CS_TEST_HANG` | `HangWatchdog.cpp` (`CS_TEST_HANG`: lab) | See [Hangs](#hangs). |
 | `CS_AB_PROBE` | `Vram/MemProbe.h`, lab | `1`: a row of memory figures a second in `CS-AB-memory.csv`, which `tools/cs-test/compare.py` reads. |
 | `CS_NATIVE_D3D11` | `DxvkLoader.cpp` | `1`: the native D3D11 runtime instead of DXVK (no render graph). |
-| `CS_PASS_SKIP`, `CS_PASS_ROUNDS` | `GpuEventTimers.cpp`, lab | Cost attribution by dropping events' draws ([Cost attribution](#cost-attribution-cutting-pieces-out)); `CS_PASS_ROUNDS` is how many times the list is cycled (default 2). |
+| `CS_PASS_SKIP`, `CS_PASS_ROUNDS` | `GpuEventTimers.cpp`, lab | Cost attribution by dropping events' draws; `CS_PASS_ROUNDS` is how many times the list is cycled (default 2). |
 | `CS_PASS_SAMPLE` | `GpuEventTimers.cpp`, lab | Set: a sampler thread profiles the main thread during `CS_PASS_SKIP` runs and logs each thread's share of wall time (`[PassSkip] thread ...`). |
 | `CS_GPU_EVENT_STATS` | `GpuEventTimers.cpp`, lab | `<event>\|<event>...`: D3D11 pipeline statistics for those engine events, logged every `CS_GPU_EVENT_TIMERS` frames (`[GpuStats]`). |
 | `CS_GPU_OP_PROBE` | `GpuEventTimers.cpp`, lab | Set: each D3D11 call is an event of its own, unless it sits inside a native batch. |
@@ -164,7 +163,7 @@ switches file all set it. Those marked "lab" are compiled out of Release builds 
 | `CS_RENDERDOC_REF_ALL` | `Features/RenderDoc.cpp` | `0`: RenderDoc's "reference all resources" option off (on by default: DXVK resources outlive its frame tracking). |
 | `CS_STREAMLINE_DLSS` | `Upscaling/Streamline.cpp` | `0`: Streamline loads neither DLSS nor DLSS-G (DLSS-G's plugin adds `VK_NV_optical_flow` even when DXVK runs on another vendor's GPU). |
 | `CS_TEX_CENSUS` | `TextureStreaming/Census.cpp`, lab | `1`: the texture survey; `dclf:tex-census` writes `texture-census-<n>.json` ([texture-streaming.md](./texture-streaming.md)). |
-| `CS_VRAM_DEBUG` | `Vram/Debug.cpp` | `1`: VRAM attribution's debug hooks (`memory-usage.md`). |
+| `CS_VRAM_DEBUG` | `Vram/Debug.cpp` | `1`: VRAM attribution's debug hooks. |
 | `CS_GPA`, `CS_GPA_DIR` | `RemoteControl/Gpa.cpp`, lab | `1` (or a GPU counter request): AMD's GPUPerfAPI counters; `0` never. `CS_GPA_DIR` is where its DLLs are (default the DXVK runtime folder). |
 | `CS_GPU_COUNTERS_<suffix>` | `RemoteControl/GpuCounters.cpp`, lab | The vendor-neutral names of the range capture's `CS_NVPERF_<suffix>` (`RANGES`, `METRICS`, `START_FRAME`, `SAMPLES`, `CSV`); either works. |
 | `CS_NVPERF_MIN_SAMPLES`, `CS_NVPERF_MAX_SAMPLES`, `CS_NVPERF_MAX_REPEATS`, `CS_NVPERF_HALF_WIDTH` | `RemoteControl/GpuCountersTrace.cpp`, lab | A template trace's statistics bounds ([nsight-perf.md](./nsight-perf.md)). |
@@ -194,7 +193,7 @@ The render graph's own switches, and BasicRHI's `BASICRHI_VK_CRASH_MARKERS`, are
 Reading a log:
 -   Read every report interval, not only the tail. A run that visits two cells reports two answers.
 -   A check that suppresses a computation also suppresses everything downstream of it.
--   A flag listed in [dclf-open-defects.md](./dclf-open-defects.md), "Failing or flaky parity checks", is known. Anything else is
+-   A flag listed in [dclf-open-defects.md](./dclf-open-defects.md), "Parity checks and tooling", is known. Anything else is
     a regression until shown otherwise.
 
 ### Set parity
@@ -293,7 +292,7 @@ Rules of the comparison:
 -   Hair's ProjectedUV bit is left out (`HairProjection`; see [the engine bugs](#in-the-engine)).
 
 Clean is `OK` on every line. Today's known mismatches (IBLParams, `TexcoordOffset`, fog, terrain LOD techniques) are in
-[dclf-open-defects.md](./dclf-open-defects.md), "Failing or flaky parity checks".
+[dclf-open-defects.md](./dclf-open-defects.md), "Parity checks and tooling".
 
 ### Lines in every report
 
@@ -322,7 +321,7 @@ These need no parity switch. Most come with `CS_DCLF_STATS=1`.
 | `[DCLF] tree LOD draws: ...` | `<- TREE LOD HOLES` | Tree LOD commits that could not draw a frame whose tree LOD was withheld. |
 | `[DCLF] sun whole skip ...`, `[DCLF] point lights' empty culls ...` | `<- STAMPS` | Geometry given DCLF's light bits without a stamp. |
 | `[DCLF] sun entry exclusion: ...` | `<- VETO` (warning) | Excluded entries left in the full-frustum arrays after the veto. |
-| `[DCLF] engine-read window: ...` | `<- LANE ENGINE ACCESS` | Engine memory read by the scene lane without a lease. Must be absent. |
+| `[Snapshot] copy group: ...` | `engine reads outside a member on scene work <n>` | Engine memory read by the scene lane outside a copy group member. Must be 0. |
 | `[DCLF] release guard (T6b3e, CS_DCLF_RELEASE_GUARD): ...` | `<- LANE ENGINE RELEASE` | An engine object's last release on a DCLF thread. |
 | `[DCLF] scene pump (T6b3d): ...`, `[DCLF] scene pump wakes by source ...`, `[DCLF] event to adoption ...` | | Passes a frame, passes that changed nothing, publications, and the delay from an event to the frame that installs it. |
 | `[DCLF] [CPU] N frames, record ..., batches of N lanes (the setting); a frame's cull (pool) by view: ...; record (DXVK's CS thread) by site: ...` | `<- <site> DREW NOTHING`, `<- NOT QUEUED`, `<- UPLOADS NOT TAKEN` | The CPU pipeline's window (only while CPU frames ran): per view a frame's cull time, batches and draws; per site the callback's record time and how many drew nothing; secondaries, the callbacks' waits for a batch, the frame slots' waits. A site whose callbacks all drew nothing is the CPU path's "sequences 0". `NOT QUEUED`: DXVK took no external commands. |
@@ -445,8 +444,8 @@ and the flattened part's object by name, then the trace's largest values and fai
 -   **The lighting is wrong while the three shots are taken** (under a second): the cascaded mask writes its other channels
     then, which other readers of the mask take for their own lights. `screenshot.png` is taken first.
 -   **Reading a map.** A healthy far map is terrain with empty areas around the loaded cells and a few flattened hills or
-    towers near its edges. One slot flattened across most of a map, and not a terrain block, is a draw gone wrong: on
-    2026-12-04 that was an NPC's head decoded by another vertex layout (decision 407), which no value in the tables showed.
+    towers near its edges. One slot flattened across most of a map, and not a terrain block, is a draw gone wrong: once
+    that was an NPC's head decoded by another vertex layout, which no value in the tables showed.
 -   **Not in it:** local lights' maps and masks, the focus maps, and anything outside native (the trace is driven from
     native's world masks; the manifest says "skipped").
 
@@ -731,7 +730,7 @@ Bugs DCLF's parity checks found in other Community Shaders features, in the engi
     (`wetnessOcclusion` is 0 outside the world).
 -   Evidence: the loading-screen model's mean luminance at the same shot point in plain D3D11 is 16.2 with Wetness Effects on and
     21.1 with it off. The pale war paint on loading-screen actors is the same effect.
--   Found by the loading screen port's comparison against D3D11 (org-native-frame-graph.md, "Loading screens"). The ORG build has
+-   Found by the loading screen port's comparison against D3D11. The ORG build has
     no wetness on these draws, so the two builds differ there. Model area mean in that comparison: ORG 14.1 to 14.3, D3D11 15.2
     with Wetness Effects on.
 -   Proposed fix: gate the shore term by `inWorld`, as the rain term is. The D3D11 build then matches the ORG build on menu models.
@@ -781,8 +780,8 @@ generation, not by a parity check.
     starburst, and Camera FX's distortion and grain. The engine's motion vectors describe the undistorted scene, and ghosts move
     against their light sources, not with the geometry. Generated frames therefore misplace these effects. Guest has the same
     mismatch today.
--   Decided (2026-11-19): accept it for the first version (`native-frame-generation-plan.md`, decision 8). If distortion shows,
-    the inputs pass can warp the motion vectors by the lens's image mapping.
+-   This is accepted. If distortion shows, the inputs
+    pass can warp the motion vectors by the lens's image mapping.
 
 ### In the engine
 

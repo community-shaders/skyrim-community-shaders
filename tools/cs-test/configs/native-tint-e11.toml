@@ -1,4 +1,4 @@
-# Effects11 bisect for the colour balance between modes (plans/native-tint.md), with NAT 3.1.1C (fx-natenb) as the preset:
+# Effects11 bisect for the colour balance between modes, with NAT 3.1.1C (fx-natenb) as the preset:
 # Whiterun's outskirts at 13:00 under SkyrimClear, the final frame shot as each Effects11 stage is turned off, cumulatively
 # (image-based lighting, cloud shadows, adaptation, bloom), and the scene colour before post (kMAIN) beside each.
 # Compare the shots' channel means (B/R, B/G) per region between modes: d3d11+native-tint-e11, native-d3d12+native-tint-e11, ...
