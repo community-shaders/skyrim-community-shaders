@@ -62,7 +62,7 @@ namespace DCLF::Features::Grass
 	};
 
 	/**
-	 * @brief Grass's GPU tables (dclf-architecture.md, "Grass: the draws"). Render thread, except for the handles.
+	 * @brief Grass's GPU tables. Render thread, except for the handles.
 	 * Setup returns null without the programs or buffer view refs, and grass then stays native.
 	 */
 	struct GrassTables

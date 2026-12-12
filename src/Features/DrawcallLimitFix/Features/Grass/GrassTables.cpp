@@ -544,7 +544,6 @@ namespace DCLF::Features::Grass
 			WriteDrawRow(a_sealed, a_mirror, a_tables, a_uploads, a_owned && a_mirror.BucketSlots() <= kMaxBuckets, a_frame);
 		}
 
-		// See dclf-architecture.md, "Grass: the draws".
 		void Commit(const Api::CommitContext& a_commit)
 		{
 			if (a_commit.kind != Api::CommitKind::Depth)

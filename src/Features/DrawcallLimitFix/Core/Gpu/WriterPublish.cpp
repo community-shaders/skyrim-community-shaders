@@ -1,5 +1,5 @@
-// Writers publish (B3), a diagnostic: each value writer copies the rows of what it moved into a record per geometry, and the
-// sampling job compares them with the live reads. See WriterPublish.h and docs/development/plans/rw-b3.md.
+// Writers publish, a diagnostic: each value writer copies the rows of what it moved into a record per geometry, and the
+// sampling job compares them with the live reads. See WriterPublish.h.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 

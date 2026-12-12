@@ -271,6 +271,6 @@ namespace DCLF::Features::Grass
 		Stats stats;
 	};
 
-	/** @brief See dclf-architecture.md, "Grass: the draws". Drained every frame, whether grass is DCLF's or not. */
+	/** @brief Drained every frame, whether grass is DCLF's or not. */
 	Mirror& RenderMirror();
 }

@@ -1,5 +1,5 @@
 // The sun's inputs at native's world masks, logged when they change between world renders. A rare fresh render drew the world
-// with no sunlight (post-sun.md); in a still scene nothing here changes, so a logged line names the input that did.
+// with no sunlight; in a still scene nothing here changes, so a logged line names the input that did.
 //
 // The sun trace is the second half of this file. A DCLF capture runs it for its window (BeginSunTrace, EndSunTrace: the
 // capture's shadows folder), and CS_DCLF_SHADOW_TRACE=1 runs it for the whole session (CommunityShaders-ShadowTrace.csv and

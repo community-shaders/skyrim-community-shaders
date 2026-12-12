@@ -2,7 +2,7 @@
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
 #if defined(DCLF_PULLED)
-// Drawcall Limit Fix's grass draws (dclf-architecture.md, "Grass: the draws"; Features/Grass/GrassLayout.h): per pass, a multi-draw
+// Drawcall Limit Fix's grass draws (Features/Grass/GrassLayout.h): per pass, a multi-draw
 // whose count and arguments the cull wrote, one non-indexed instanced draw a bucket's tier, whose instances (firstInstance on) are the
 // visible list's entries. The vertex stage fetches its instance, its shape's row, its bucket's, its mesh's index and vertex and the
 // cull's InstanceFrame (wind, fade, tier) through the buffer view refs in the draw row; the pixel stages take the bucket's textures,

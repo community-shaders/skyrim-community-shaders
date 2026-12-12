@@ -1,4 +1,4 @@
-// The grass draw family (dclf-architecture.md, "Grass: the draws"). Decides each frame whether DCLF draws grass, and records the
+// The grass draw family. Decides each frame whether DCLF draws grass, and records the
 // indirect draws, one per bucket and LOD tier, in the two depth phases and the colour pass.
 
 // volk must precede every Vulkan header in the translation unit.
