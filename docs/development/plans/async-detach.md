@@ -1,0 +1,377 @@
+# async-detach: take DCLF's detach work off the detaching thread
+
+Lead `asyncdetach`, 2026-12-11, branch `design/async-detach` (feat/render-camera 9e08f9f62f). Design only, nothing is
+built. Decision TBD. It starts from [cpu-stalls.md](cpu-stalls.md) 4.2 and 5.1 (decision 540).
+
+Claims are marked **[code]** (read in this tree, or in the engine through Ghidra), **[run]** (measured, section 12) or
+**[assumed]** (neither).
+
+## 1. Summary
+
+- **Today** DCLF spends 570 ms of main-thread time in detach handlers over a 31 s flight, and 79 ms in the worst
+  update. It is 89% of the engine's "Cell detach" time [run].
+- **Two more costs sit outside "Cell detach"** [run]:
+  - The prune that finishes a detach holds the index locks on a worker. One prune stalled the main thread's seal for
+    12.6 ms.
+  - The main thread spends 1007 ms dropping DCLF's references on engine objects. Attaches pin far more of them than
+    detaches do, and few of the drops are last references.
+- **Attach is only half asynchronous.** The scene pass and the revisions are, and they already take a detach out of
+  the picture. `ScenePublish`, which the sampling job reads, does its work on the editing thread for attach and detach
+  alike.
+- **The design.** A detach becomes a ticket, a mark on the root and one queued entry: about 1 us, whatever the
+  subtree's size. A worker job takes the subtree out of the index later. It works from DCLF's own index and never from
+  engine nodes. Tickets decide every race, as they already do in the scene mirror.
+- **Why it can work.** The job needs no engine read, because the index already holds every answer the live
+  walks find. Over 45 000 detaches and 245 000 geometries the stored data and the live walk never disagreed on what
+  leaves or how chains are cut (section 8.1) [run].
+- **Order of work.** Six steps, each landing alone. The first three are small and need no new threading.
+
+## 2. Inventory: what a detach costs today
+
+SWF calls DCLF before the engine's detach, while the child still has its parent (`SWF_EVENT_CHILD_DETACHING`). The
+handler runs inside the engine's call [code].
+
+### 2.1 On the main thread, at the detach
+
+Run `ad-timers`: 31 s of the flight from 240 s, 2347 updates, 18 of them with a cell detach. "In" and "out" mean in
+and out of the world. Times are ms over the whole span [run].
+
+| Part | 18 cell-detach updates, in | same, out | other updates, in | other, out | Total |
+|---|---:|---:|---:|---:|---:|
+| Detaches (count) | 685 | 6601 | 13259 | 4838 | 25383 |
+| List marks, world test, portal note | 0.2 | 0.9 | 2.2 | 1.7 | 5.0 |
+| `LeaveWorld`: live walk of the subtree | 45.7 | | 25.9 | | 71.6 |
+| `LeaveWorld`: `g_left` entries | 35.2 | | 13.9 | | 49.1 |
+| `LeaveWorld`: placements, records, user counts | 31.4 | | 8.9 | | 40.3 |
+| `LeaveWorld`: bound nodes and structures | 30.2 | | 42.0 | | 72.2 |
+| `Restructure`: live chain walks | 97.1 | 8.5 | 18.3 | 0.4 | 124.3 |
+| `Restructure`: ordinals | 33.6 | 3.6 | 6.2 | 1.2 | 44.6 |
+| `Restructure`: link | 65.4 | 10.9 | 31.7 | 2.9 | 110.9 |
+| Event, with a second live walk for its keys | 10.3 | 4.7 | 15.2 | 4.3 | 34.5 |
+| **Handler total** | **353.7** | **32.4** | **171.0** | **13.1** | **570.2** |
+
+- "Cell detach" was 431.9 ms, so 386.1 ms (89%) was DCLF's.
+- The worst update was 111.2 ms. Its cell detach was 95.7 ms, of which DCLF's handler took 79.1 ms for 15 detaches and
+  71 316 objects.
+- 29.6 ms of the total is waiting for an index lock, nearly all outside cell detaches.
+- Other threads spent another 427 ms in the handler, mostly 307 000 out-of-world detaches by loaders at about 1 us
+  each.
+
+cpuperf's numbers for the whole flight (`cp-diag6`) have the same shape: 940.6 ms of handler in 153 cell-detach
+updates against 1167.7 ms of "Cell detach". They were taken on another GPU (RTX 5080; these runs are on an RX 7800
+XT). Only the handlers' CPU work is compared here, never frame times.
+
+### 2.2 What "Cell detach" hides
+
+| Cost | Thread | Measured |
+|---|---|---|
+| Prune of left records, every 8 installs | composer worker, holding `g_structureLock` and then `g_boundLock` for a walk of both whole maps | 107.6 ms in all, 12.3 ms at most |
+| The seal waiting for that prune | main | one seal of 12.6 ms, in the update whose prune took 10.8 + 1.5 ms; mean seal 0.09 ms |
+| Release drain (`Retire::DrainEngine`) | main | 1007 ms in all, 0.43 ms mean, 2.1 ms at p95 (its budget is 2 ms) |
+| The 1-3 updates after a cell detach | main | seal, drain and handlers are all at their usual level: nothing large moves there |
+
+The drain deserves its own line. Its largest entry kind is `Retired` (450 ms in the entries over the report's
+threshold): slices of 64 references from applied events. Attaches pin every object they capture, and a held detach
+pins its root. The report's lines name about 4600 last references, for under 10 ms [run]. The rest are plain
+decrements, which need no main thread [code]. That attaches cause most of them follows from what each event pins, not
+from a count. The probe times every release, so without it the drain is somewhat cheaper.
+
+### 2.3 Who needs each result, and by when
+
+| Result | Reader | Needed |
+|---|---|---|
+| List and portal marks | the primary cull, the portal judge | now; constant already |
+| In-world test, ancestor keys | the event | at the hook, since the parent link goes; O(depth), at most 32 |
+| The subtree's keys | `SceneMirror::Detach`, `UnmarkDetached`, `ApplyDetaches` | by the scene pass that applies the event |
+| First-person subtree keys (`SubtreeEvents`) | `FrameGlobals`, main thread | its next drain |
+| `g_left` entries | the sampling job: `OutOfWorld` instead of `Unknown` (a counted miss, fatal in strict runs) | before the object's records go |
+| "No longer the world's" | writers that must stop taking placements | at once |
+| Records, placements, bound nodes and structures out of the indexes | nobody; memory only | any time |
+| Chains cut at the child | `GateFactsOf`, `OnChainOf`, `ChainFactsOf` | at once only for a root that stays drawn (5.1) |
+| Ordinals of the geometries left behind | the forward sort | never: only their order is read (`StageForwardKey`, `Recorder.cpp`), and removing some keeps the order of the rest |
+| Recomposed rows of the left objects | nobody | never: a left object's row keeps its last values |
+
+## 3. How attach does it today
+
+Two systems take an attach [code].
+
+**The scene pass is asynchronous.**
+
+1. The attaching thread captures the subtree (`SceneCapture::CaptureAttached`). It records every node, geometry,
+   property and alpha, pins them, takes a sequence number, and pushes one event on a lock-free stack.
+2. The scene pump, one pass at a time on a worker, drains the stack in push order, applies it to `SceneMirror` (DCLF's
+   own copy of the graph) and updates the scene tables.
+3. It publishes an immutable `ScenePublication` with a sequence number. The snapshot builder makes it a revision.
+4. The render takes the newest complete one at its frame start (`HandOverAtFrameStart`). It never waits.
+
+A detach goes through the same path, and `SceneMirror::Detach` already settles races by number: a record captured
+after the detach's number stays (`CapturedAfter`). A plain detach is held until the same child is attached again or
+the update's capture, so a move never shows as a removal.
+
+**`ScenePublish` is synchronous.** It holds what the sampling job reads instead of the engine: records, structures
+(chains, gates, owners, ordinals) and placements. At an attach, `SeedAttached` builds all of it on the attaching
+thread with live walks, right after the capture. [snapevent.md](snapevent.md) gives the reason: the mirror is applied
+on the pump, so a seal could come before an edit it needs.
+
+**Attach still costs the main thread more than detach does in total, but in small pieces** [run]:
+
+| Over the same 31 s | Sum | p99 of an update | Worst update |
+|---|---:|---:|---:|
+| Attach on the main thread (23 204 in the world) | 866 ms | 2.3 ms | 10.8 ms |
+| of which the capture | 383 ms | 1.0 ms | 3.4 ms |
+| of which `SeedAttached` | 455 ms | 1.4 ms | 8.1 ms |
+| Detach on the main thread | 570 ms | 1.8 ms | 79.1 ms |
+
+The worst updates leave out the warp to the segment's start. Section 10 says whether the same design should take
+attach.
+
+## 4. The design
+
+### 4.1 On the detaching thread
+
+1. The list and portal marks, as now.
+2. The in-world test and the ancestor keys, as now.
+3. `ticket = NextSequence()`: the number detach events already carry.
+4. For an in-world detach, a **left mark**: `root -> ticket` in a small map under `g_leftLock`, plus an atomic count.
+   The lock exists today.
+5. One entry `{root, ticket, kind}` on the composer lane's queue, and a wake.
+6. The scene event, with the root, the ancestors and the ticket but no key lists. It is held and pinned as now.
+
+This costs about 1 us [assumed]. The basis: the 307 000 small out-of-world detaches above did about the same steps and
+averaged 1 us. No step depends on the subtree's size. What stays does so because only the hook can see the parent
+link.
+
+### 4.2 The leave job
+
+It runs on the composer lane: one job at a time, on a worker, on the lane that already installs and prunes the same
+maps. It must run outside the composer's drain-to-apply window, since the seal spins on that window (`g_inFlight`).
+
+For each entry, oldest first:
+
+1. **Wait for older attaches.** Put the entry back if `SequenceFloor() < ticket`: an attach that started before the
+   detach may still be publishing. `PushAttached` holds its number open until it has pushed, so the floor covers it
+   [code]. Always-render seeds must take a number too.
+2. **List the subtree from the index**: `g_under[root]`, the root itself if it is a geometry, and the bound nodes
+   under it. Bound nodes join `g_under` for this (today it lists geometries only).
+3. **In slices of about 64 objects**, each under its own short lock: skip every object seeded after the ticket. For
+   the rest add the `g_left` entry, drop the placement, let the record go, and unlink.
+4. A structure no kept set reads is erased. One still kept is cut at the root from its stored chain and goes on a
+   **departed** list.
+5. Drop the job's references with `EngineReleases::Release`: a decrement on the worker, or the engine lane when it is
+   the last one.
+6. Clear the left mark if it still carries this ticket.
+
+The job writes no ordinals and no dirty keys: nobody reads either (2.3).
+
+**The prune** then walks only the departed list, in the same slices, not both whole maps.
+
+### 4.3 The scene pass
+
+At the event's place in the batch, the pass lists the subtree from its mirror and erases as it goes (one walk, as
+`SceneMirror::Evict` does). It fills the event's key lists for the consumers that run later in the pass. No engine
+read.
+
+### 4.4 Tickets
+
+Every record, structure, bound node and placement stores the number of the attach that last seeded it. One rule
+settles every race: **a leave removes only what was seeded before its ticket.**
+
+The test and the change must share one critical section in that object's shard. Otherwise a re-attach could land
+between them and the job would take a live object out. So:
+
+- `Leave(key, ticket)` tests and leaves under one shard lock.
+- `Seed(key, ticket, values)` returns what the record held if it was still the world's. The attach then moves the
+  property and alpha user counts from the old values to the new ones.
+- `DropUnkept` tests the user count again under its lock.
+
+## 5. Lifetime
+
+- **The job holds keys and works from DCLF's maps.** It must not walk the engine's graph: after
+  `TESObjectCELL::Detach` (AE 19130) takes the cell's node off the object root, it goes on to detach the cell's
+  references in the same call [code].
+- **Holding the root is not enough for a live walk.** A reference keeps memory alive, not its children list.
+- **No new holds.** `g_structures` already holds its geometries and `g_boundNodes` its nodes. They keep them until the
+  job runs, so those addresses cannot be reused before that. A geometry holds its current properties.
+- **Release.** Today the handler pushes every one of these references to the main thread's engine lane. `Release`
+  sends only last references there, so engine destructors still run on the game thread with its budget.
+- **Decision 537** (deferred cell frees) is not touched: it concerns the cell's own block, which DCLF does not read.
+- **Cell 3D usually outlives the job anyway.** A detached cell keeps its node in `loadedData` until the cell buffer
+  purges it [code].
+
+### 5.1 Roots that stay drawn after a detach
+
+A portal graph's always-render list keeps a child in the world without a parent. `LeaveWorld` is skipped for it, but
+its chain must lose the old room's gates at once or the portal judge may cull it. It gets a left mark of kind **cut**:
+readers of gates stop a chain at a cut mark newer than the structure, and the job then cuts the stored chain. Edits of
+that list cost 0.1 ms in the runs [run].
+
+## 6. Ordering and races
+
+"Revision" below is the publication the render adopted. It decides what is drawn. The index only supplies values.
+
+| Case | What happens | What a render sees |
+|---|---|---|
+| **Re-attach before the job runs** | The attach seeds with a newer ticket and clears the mark. The job finds nothing older and does nothing. The scene events are joined as a move. | The object throughout, with the attach's values |
+| **Re-attach without some of its parts** | The parts removed outside the world keep their old ticket, and the job takes only them. | The parts go with the publication that applies the move |
+| **Address reuse** | Objects the index holds cannot be reused before the job. The mirror's keys are not held: there a new object's capture has a newer number and stays, as today. | The new object, from its own capture |
+| **Edits inside a left subtree** | Ignored by the index: a left object stays as it left until an in-world attach seeds it again. The scene event is still sent, so the mirror drops parts that moved. | Nothing: the subtree is no longer published |
+| **Detach during an attach job** | The job waits until every older attach has published (4.2, step 1). Today such an attach can link a structure after `LeaveWorld` ran, and it then stays the world's for good. | The detach wins, by number |
+| **Whole cell or worldspace** | One mark and one entry per root. About 100 000 objects at 1-2 us is 0.1-0.2 s of one worker, in slices. | The next publication without the cell |
+| **Loads** | The composer lane does not depend on the load state [assumed]. Detaches are not held then, as today. The old world's references go some ms later than today. | The loading screen |
+| **Menus** | The lane does not depend on the update running. | The paused frame |
+| **Simulation lane beside the pass** | Detaches come from either thread. Tickets are global and atomic, and the queue is lock-free. | No change |
+| **A frame sealed between the detach and the job** | The sealed table still has the object's row with its last values. Today it has the same row, recomposed from the cut chain. | The last revision, until the publication that applied the detach |
+| **Writers after the detach** | An update of the detached subtree could move a row that is still drawn. `PublishPlacementsUnder` and `PublishBounds` skip a structure under a left mark. With no marks set this is one atomic read. | The last in-world place |
+
+`OutOfWorld` must never become `Unknown`: an unknown object is fatal under `CS_DCLF_MIRROR_STRICT=1`. The switch's
+description says cs-test sets it, but no lab config does, so the test runs must pass it (8.3). Before the job an
+object is `Known` with its last values. Its `g_left` entry is written before its records go, so there is no gap.
+`Known` gives the same row as `OutOfWorld`, which keeps the last values [code].
+
+### 6.1 What broke earlier versions of this design
+
+- **Job on the scene pass.** Its index work would delay the publication that stops the object being drawn. Moved to
+  the composer lane.
+- **One ticket test per object.** The records, the structure and the placement live under different locks, so a
+  re-attach could land between two of them. Hence 4.4.
+- **`WatchNode` returns early** for a node that is already the world's. With a late job a re-attached node would keep
+  its old keys and values. The seed must compare tickets, not the `world` flag.
+- **`GateFactsOf` on a node** takes the first geometry listed under it. A left geometry beside re-seeded ones would
+  give the old room. It must prefer the newest ticket.
+- **Dense renumbering of ordinals.** 6.5% of the ordinals differed from a dense count (15 190 of 233 440), because the
+  engine counts geometries DCLF does not track. The order never differed [run]. So leave them, and compare only their
+  order.
+
+## 7. Visibility and back-pressure
+
+**Visibility does not change.** A detached object stops being drawn by this chain: held detach, the update's capture,
+the scene pass, publication, adoption. None of it waits for the index job. The pass should take no longer, since it
+already looks up every one of these keys in the mirror [assumed].
+
+**Back-pressure.**
+
+- On average the job has little to do: the work it takes over was 570 ms in 31 s, about 2% of one worker.
+- The peak is one large cell, about 80 ms of work. A grid shift queues several; they finish within a few tenths of a
+  second.
+- The main thread never waits for the queue, and correctness does not depend on its length.
+- A late job costs memory and a longer mark list. Both are bounded by what has left the world, and the engine's cell
+  buffer holds most of that anyway.
+- The job gives the lane back after about 1 ms, so composing continues. Above a set queue length it runs without that
+  pause.
+- Counters to report: queue length, oldest ticket's age, and lock time per slice.
+
+## 8. Checks
+
+### 8.1 What was already checked
+
+The temporary build compared, at every detach, the live walk with DCLF's own data. Runs: `ad-parity` (flight) and
+`ad-parity-tour` (save and load, journal, Dragonsreach and back to Whiterun, AI on) [run].
+
+| Check | Compared | Result |
+|---|---:|---|
+| The mirror lists every object the live walk names | 663 513 objects, 44 974 detaches | 0 missing, 3777 more |
+| `g_under[root]` lists every geometry with a structure | 245 452 geometries | 0 missing, 0 more |
+| The stored chain cut at the root equals the new walk: nodes, gates, fade nodes, owners | 196 220 structures | 0 different |
+| Ordinals keep their order | 233 440 ordinals | 0 out of order |
+
+Two observations to settle in step 1:
+
+- **The mirror's 3777 extra objects.** The live walk names only geometries and nodes, so a light or camera in the
+  subtree is never named. The same keys came back under later detaches, so their mirror records leak today. Their
+  class was not checked [assumed]. Listing from the mirror would end the leak.
+- **40 582 geometries in the live walk (17%) had no structure.** The job has nothing to clean for them. The common
+  share of two thirds suggests one child reported up to three times [assumed].
+
+### 8.2 The index dump
+
+A diagnostic switch (`dclf.detach_check`) keeps two copies of the index in one process: one fed by the old handler,
+one by the job. At a quiet point (a test command, every queue empty) both are written out in sorted order and
+compared:
+
+- structures (chain, gates, owners, fade nodes, world, kept);
+- `g_under`, `g_placementKeys`, `g_sorted`, `g_boundNodes`, `g_boundKeys`;
+- records with their world flags and user counts, and the placement keys;
+- ordinals by order only.
+
+Each index is also rebuilt from its structures alone and compared. That covers `RelinkStructure`'s equivalence, which
+decision 540 left unconfirmed. To allow two copies, the maps move into one class first.
+
+### 8.3 Tests
+
+- Unit tests of that class (`tests/DrawcallLimitFixCPU`): random attach, detach, move, reuse and late-job orders,
+  compared with a plain model.
+- Lab: `native-vulkan+cpuperf-fly-plain` with `--set fly.from_s=240 --set fly.for_s=31` (the worst cells) and
+  `+lane-tour`, with the check on and `dclf.mirror_strict=true`; then the flight with both off, for timing.
+- Once per step that changes threading: `native-d3d12`, `guest`, `lane-combat`, and `CS_SIM_LANE=lockstep`.
+- A probe that delays the job by a set time (as `CS_TEST_CELL_RACE` did), to widen every window in section 6.
+
+## 9. Migration
+
+Each step lands alone. Savings are main-thread time over the 31 s span.
+
+| Step | Change | Expected saving |
+|---|---|---|
+| 1 | Index class, dump and check switch | none |
+| 2 | Still synchronous: cut stored chains instead of walking, leave ordinals alone, no dirty keys for left objects | about 170 ms; worst update -28 ms |
+| 3 | Prune from a departed list in slices; release applied events' references on the worker unless last | the 12 ms seal stalls, and most of the 1007 ms drain (about 0.4 ms an update) |
+| 4 | Tickets in every record; left marks; the leave job | about 345 ms; worst update -48 ms |
+| 5 | Scene events carry the root only; the pass lists from the mirror | about 35 ms; worst update -2.7 ms |
+| 6 | First-person subtree by root; skip `Restructure` for an in-world attach, which `SeedAttached` repeats | about 10 ms |
+
+After step 5 the worst measured detach falls from 79 ms to about 0.02 ms. Its update falls from about 111 to about 32
+ms: the engine's own detach (about 17 ms) and the rest of the update stay. All savings are estimates from the table in
+2.1.
+
+Step 3's release must keep `releasedThrough` in order: it moves before a batch's first release, on whichever thread
+that now is. Readers rely on releases not happening inside the copy group [code], so a worker may only decrement
+there, never free. The compare-and-swap in `Release` gives exactly that.
+
+## 10. Should attach follow?
+
+**Partly, as a second project after step 5.**
+
+- **The capture has to stay** on the attaching thread: it is the engine read.
+- **`SeedAttached` could move** (455 ms, 8 ms at worst). It needs more than this design:
+  - The capture must also record shading inputs, gate modes and multibound shapes.
+  - The placement must still be taken in the hook. A writer's publish between the attach and its job must not be lost.
+  - The seed job must finish before the publication that first names the geometry, or a row's first sample is
+    `Unknown`. That is the concern snapevent.md raised, and it applies to attach only: a late leave never leaves a
+    reader without a record.
+- The tickets, the index class and the check from this design are what it would build on.
+
+## 11. Alternatives and risks
+
+| Alternative | Why not |
+|---|---|
+| Only mark the root as left (cpu-stalls.md 5.1) | Keeps `LeaveWorld`'s 233 ms and the prune. It is this design without the job. |
+| Pin the subtree and walk it live on a worker | The engine edits the same subtree in the same call (AE 19130). |
+| Build the leave from the scene pass's lists | Ties the index to the mirror and delays the publication. The index can list itself. |
+| A generation per attached root, so a leave flips one word | Detaches also hit nodes inside an attached subtree, which would have to split it. |
+| Spread the engine's own cell detaches over updates | Engine order changes; out of scope (cpu-stalls.md 5.2). |
+
+Risks:
+
+- **A missed edit.** If SWF ever misses a child edit, the index and the live graph differ. Today's live walk hides
+  that at the next detach; the job would not. No case appeared in 45 000 detaches. The check stays available as a
+  switch.
+- **Lock time on the main thread.** The job takes the index locks more often, for less time. The slice size needs
+  measuring.
+- **Ticket memory**: 8 bytes in each record.
+- **SE was not run.** The design needs no new engine address.
+
+## 12. Evidence
+
+Build: 9e08f9f62f with temporary timers and checks, not committed (`_notes/asyncdetach/detach-diag.patch`, with the
+scripts that read its output). RX 7800 XT, 1080p, native Vulkan. Other leads' runs shared the machine, so the sums
+matter more than single maxima.
+
+| Run | What |
+|---|---|
+| `1211-185632-asyncdetach-native-vulkan-cpuperf-fly-plain-ad-timers` | the timings in sections 2 and 3 |
+| `1211-190026-asyncdetach-native-vulkan-cpuperf-fly-plain-ad-parity` | the checks in 8.1, flight |
+| `1211-190756-asyncdetach-native-vulkan-lane-tour-ad-parity-tour` | the checks in 8.1, loads and cell changes |
+| `1211-165711-cpuperf-fix-native-vulkan-cpuperf-fly-plain-cp-diag6` | cpuperf's whole flight (RTX 5080) |
+
+Engine: `TESObjectCELL::Detach` (AE 19130) calls AE 18978 for the cell's node, detaches it from the object root, then
+runs `TESObjectCELL::DetachReference` for each reference; AE 19056 releases the cell's 3D at the purge. SE was not
+read.
