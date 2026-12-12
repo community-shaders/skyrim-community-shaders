@@ -8,8 +8,8 @@ namespace DCLF::SceneWriter
 	namespace
 	{
 		std::atomic<const SWF_Api*> api{ nullptr };
-		// The oldest provider DCLF runs on. What came later is optional and asked for by its capability (SWF_CAP_LOADED_3D).
-		constexpr std::uint32_t kMinAbiMinor = 12;
+		// The oldest provider DCLF runs on: SWF_EVENT_CHILD_DETACHED.
+		constexpr std::uint32_t kMinAbiMinor = 14;
 		// When the next connect may run, in steady-clock ticks.
 		std::atomic<std::int64_t> nextConnect{ 0 };
 
@@ -86,8 +86,11 @@ namespace DCLF::SceneWriter
 	std::string MissingReason()
 	{
 		const auto* provider = Api();
-		if (!provider)
+		if (!provider) {
+			if (const auto* older = SWF_Connect(0))
+				return fmt::format("another plugin's SceneWriterFramework is too old: its interface is {0}.{1}, DCLF needs {0}.{2} or newer", SWF_ABI_MAJOR, older->abiMinor, kMinAbiMinor);
 			return "no SceneWriterFramework provider (see the [SWF] log lines)";
+		}
 		const SWF_Caps missing = kRequiredCaps & ~provider->GetCaps();
 		if (!missing)
 			return {};
@@ -131,8 +134,8 @@ namespace DCLF::SceneWriter
 
 	std::string EventName(std::uint32_t a_event)
 	{
-		static constexpr std::array<const char*, 12> kEvents{ "none", "written", "hidden", "switch index", "fade reset", "child attached", "child detaching",
-			"switch structural", "moved", "scene write", "always render", "3d loaded" };
+		static constexpr std::array<const char*, 13> kEvents{ "none", "written", "hidden", "switch index", "fade reset", "child attached", "child detaching",
+			"switch structural", "moved", "scene write", "always render", "3d loaded", "child detached" };
 		// By SWF_HOOK_* number.
 		static constexpr std::array<const char*, SWF_HOOK_COUNT - 1> kHooks{
 			"fade on visible", "fade update", "fade lod level", "fade set range", "fade set lod type", "cell place reference", "cell place reference at",

@@ -6,6 +6,7 @@
 
 #include <ORGModuleServices/Async/InboxQueue.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -228,6 +229,84 @@ namespace
 		});
 	}
 
+	// ---- ShareTable: one table for all the cuts that wait ----
+
+	struct Step
+	{
+		ScenePublish::Promised<int> table;
+	};
+	struct SharedCut
+	{
+		bool seal = false;
+		std::shared_ptr<Step> step;
+		int written = 0;  // the newest write before the cut
+	};
+
+	/** @brief Writes, cuts and the lane's tables: a table holds the writes up to the newest one when it is made. */
+	struct Sharing
+	{
+		org::async::InboxQueue<SharedCut> cuts;
+		int written = 0;
+		struct Table
+		{
+			bool seal;
+			std::size_t cuts;
+		};
+		std::vector<Table> tables;
+		std::vector<int> called;  // the cuts whose readers were called, in order
+		int sent = 0;
+
+		void Cut(bool a_seal)
+		{
+			auto step = std::make_shared<Step>();
+			const int write = ++written, number = sent++;
+			step->table.WhenMade([this, write, number](const std::shared_ptr<const int>& a_table) {
+				Require(a_table && *a_table >= write, "a cut's table holds every write before the cut");
+				called.push_back(number);
+			});
+			cuts.Push({ a_seal, std::move(step), write });
+		}
+		template <class During>
+		bool Make(During&& a_during)
+		{
+			return ScenePublish::ShareTable(cuts, [&](bool a_seal, const std::vector<SharedCut>& a_cuts) {
+				tables.push_back({ a_seal, a_cuts.size() });
+				auto table = std::make_shared<const int>(written);
+				a_during();
+				return table;
+			});
+		}
+	};
+
+	void CutsShareATable()
+	{
+		// Every mix of seals and takes that waits while the lane is held.
+		for (std::size_t count = 1; count <= 5; ++count)
+			for (std::uint32_t seals = 0; seals < (1u << count); ++seals) {
+				g_order = std::to_string(count) + " cuts, seals " + std::to_string(seals);
+				Sharing s;
+				for (std::size_t i = 0; i < count; ++i)
+					s.Cut((seals >> i & 1) != 0);
+				// More cuts come while the table is made: they get the next one.
+				Require(s.Make([&] { s.Cut(false); s.Cut(true); }), "the waiting cuts are taken");
+				Require(s.tables.size() == 1 && s.tables[0].cuts == count, "one table for all the cuts that waited");
+				Require(s.tables[0].seal == (seals != 0), "a seal's table when one of them is a seal");
+				Require(s.called.size() == count, "a cut that came meanwhile doesn't get a table older than it");
+				Require(s.Make([] {}) && s.tables.size() == 2 && s.tables[1].cuts == 2 && s.tables[1].seal, "the next table is for the cuts that came meanwhile");
+				Require(s.called.size() == count + 2 && std::ranges::is_sorted(s.called), "the readers are called in the order of the cuts");
+				Require(!s.Make([] {}) && s.tables.size() == 2, "no table without a cut");
+			}
+		// A lane that takes three cuts' time for each table is never more than one table behind.
+		g_order = "a slow lane";
+		Sharing s;
+		s.Cut(true);
+		for (int table = 0; table < 100; ++table) {
+			const int before = s.sent;
+			(void)s.Make([&] { for (int i = 0; i < 3; ++i) s.Cut(i == 0); });
+			Require(static_cast<int>(s.called.size()) == before, "each table serves every cut sent before it was begun");
+		}
+	}
+
 	// ---- The chain: a sampling job runs when its copy group has started and its table is made, whichever comes last ----
 
 	struct Chain
@@ -320,6 +399,7 @@ int main()
 	CutWhileAPassRuns();
 	CutWhileAWakeWaits();
 	TwoSenders();
+	CutsShareATable();
 	ChainConditions();
 	std::puts("SceneStepsTests passed");
 	return 0;

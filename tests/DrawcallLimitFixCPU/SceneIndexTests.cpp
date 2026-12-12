@@ -4,6 +4,7 @@
 // ways: from a capture (AttachSeed.h) and by a walk of the live tree.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/AttachSeed.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeCheck.h"
 
 #include <cassert>
 #include <cstdio>
@@ -23,9 +24,9 @@ namespace
 {
 	enum class Gate : std::uint8_t
 	{
-		None,
 		Room,
-		Shared
+		Shared,
+		None = 0xFF
 	};
 
 	struct Object;
@@ -89,7 +90,8 @@ namespace
 	struct alignas(64) Object : std::enable_shared_from_this<Object>
 	{
 		Object* parent = nullptr;
-		std::vector<std::shared_ptr<Object>> children;
+		std::vector<std::shared_ptr<Object>> children;  // in the order of their slots
+		std::uint32_t slot = 0;                         // in the engine's list, whose other slots are empty (Scene's objects)
 		bool geometry = false, ordered = false, fade = false, multiBound = false;
 		Gate gate = Gate::None;
 		std::uint8_t cullingMode = 0;
@@ -207,6 +209,7 @@ namespace
 		int formID = 0;
 		bool IsActorCharacter() const { return userData && formType == kActor; }
 		static constexpr std::uint8_t kActor = 3;
+		std::vector<const void*> children{};
 	};
 	/** @brief An owner's form type: a few addresses share each, the actor's among them. */
 	int FormTypeOf(const void* a_owner) { return a_owner ? 1 + static_cast<int>((reinterpret_cast<std::uintptr_t>(a_owner) >> 2) % 4) : 0; }
@@ -220,7 +223,7 @@ namespace
 		using namespace DCLF::SceneCapture;
 		a_out.push_back({ &a_root, a_root.parent, a_root.multiBound ? &kMultiBoundRtti : nullptr,
 			static_cast<std::uint16_t>(a_root.geometry ? kKindGeometry : kKindNode | (a_root.ordered ? kKindOrdered : 0) | (a_root.fade ? kKindFadeNode : 0)),
-			a_root.owner, static_cast<std::uint8_t>(FormTypeOf(a_root.owner)), static_cast<std::uint8_t>(a_root.gate), FormIDOf(a_root.owner) });
+			a_root.owner, static_cast<std::uint8_t>(FormTypeOf(a_root.owner)), static_cast<std::uint8_t>(static_cast<int>(a_root.gate) + 1), FormIDOf(a_root.owner) });
 		for (auto child = a_root.children.rbegin(); child != a_root.children.rend(); ++child)
 			Capture(**child, a_out);
 	}
@@ -798,6 +801,74 @@ namespace
 			"the index holds something after everything left");
 	}
 
+	/** @brief The scene tree over the test's objects: ScenePublish's hooks send it their messages, and its lane has them in any order. */
+	struct Tree
+	{
+		struct Types
+		{
+			using Ref = std::shared_ptr<Object>;
+			static constexpr std::size_t kObjectBuckets = 64, kReferenceBuckets = 4;
+			static Ref Hold(const void* a_key) { return const_cast<Object*>(static_cast<const Object*>(a_key))->shared_from_this(); }
+		};
+		struct Sent
+		{
+			DCLF::ScenePublish::TreeMessage message;
+			std::vector<std::shared_ptr<Object>> pins;
+		};
+		static constexpr char kWorld = 1, kListed = 2;
+
+		DCLF::ScenePublish::SceneTree<Types> tree;
+		std::vector<Sent> sent;
+
+		Tree()
+		{
+			tree.AddRoot(&kWorld);
+			tree.AddRoot(&kListed);
+		}
+		void Attached(Object& a_root, const void* a_parent, std::uint64_t a_number)
+		{
+			std::vector<NodeRecord> records;
+			Capture(a_root, records);
+			auto& to = sent.emplace_back();
+			std::vector<DCLF::ScenePublish::TreeGate> gates;
+			for (std::uint32_t at = 0; at < records.size(); ++at) {
+				auto& object = *const_cast<Object*>(static_cast<const Object*>(records[at].key));
+				to.pins.push_back(object.shared_from_this());
+				for (const auto& child : object.children) {
+					records[at].children.resize(child->slot + 1);
+					records[at].children.back() = child.get();
+				}
+				if (records[at].gate)
+					gates.push_back({ at, object.cullingMode });
+			}
+			Require(TreeObjectsOf(records, gates, [](const void*, int a_type) { return MainOwned(a_type); }, to.message.objects), "the tree refused a capture");
+			to.message.number = a_number;
+			to.message.root = &a_root;
+			to.message.parent = a_parent;
+			to.message.slot = a_root.slot;
+		}
+		void Ends(DCLF::ScenePublish::TreeMessage::Kind a_kind, const Object& a_root, const void* a_parent, std::uint64_t a_number)
+		{
+			auto& to = sent.emplace_back().message;
+			to.kind = a_kind;
+			to.number = a_number;
+			to.root = &a_root;
+			to.parent = a_parent;
+		}
+		/** @brief a_count of the messages, any of them. */
+		void Take(std::size_t a_count, std::mt19937& a_random)
+		{
+			std::ranges::shuffle(sent, a_random);
+			for (; a_count && !sent.empty(); --a_count, sent.pop_back())
+				tree.Apply(sent.back().message);
+			std::uint64_t floor = ~std::uint64_t{ 0 };
+			for (const auto& waiting : sent)
+				floor = (std::min)(floor, waiting.message.number);
+			while (!tree.Collect(floor, 3)) {}
+			tree.Publish([](Types::Ref&&) {});
+		}
+	};
+
 	/** @brief The tree, its edits and what they feed. */
 	struct Scene
 	{
@@ -809,6 +880,7 @@ namespace
 			root->fade = true;
 			properties[0].fadeNode = root.get();
 			walked.walks = true;
+			messages.Attached(*root, &Tree::kWorld, numbers.Next());
 		}
 
 		const bool late;
@@ -820,6 +892,7 @@ namespace
 		std::array<Property, 3> properties{};         // shared: two shader properties and an alpha
 		Numbers numbers;
 		Handlers handlers, walked;
+		Tree messages;
 		Model model;
 		std::uint64_t version = 0;
 
@@ -841,7 +914,7 @@ namespace
 			object->cullingMode = static_cast<std::uint8_t>(Pick(3));
 			object->ordered = Pick(6) == 0;
 			object->fade = Pick(4) == 0;
-			object->gate = static_cast<Gate>(Pick(8) < 6 ? 0 : 1 + Pick(2));
+			object->gate = Pick(8) < 6 ? Gate::None : static_cast<Gate>(Pick(2));
 			for (std::uint32_t i = 0, count = 1 + Pick(4); i < count; ++i)
 				Attach(Make(a_depth - 1), *object, false);
 			return object;
@@ -868,7 +941,12 @@ namespace
 		void Attach(std::shared_ptr<Object> a_child, Object& a_parent, bool a_inWorld)
 		{
 			a_child->parent = &a_parent;
-			a_parent.children.insert(a_parent.children.begin() + Pick(a_parent.children.size() + 1), a_child);
+			std::vector<std::uint32_t> empty;
+			for (std::uint32_t slot = 0; slot < (a_parent.children.empty() ? 0 : a_parent.children.back()->slot) + 3; ++slot)
+				if (std::ranges::find(a_parent.children, slot, [](const auto& a_other) { return a_other->slot; }) == a_parent.children.end())
+					empty.push_back(slot);
+			a_child->slot = empty[Pick(empty.size())];
+			a_parent.children.insert(std::ranges::find_if(a_parent.children, [&](const auto& a_other) { return a_other->slot > a_child->slot; }), a_child);
 			if (a_inWorld)
 				Enter(*a_child);
 		}
@@ -883,6 +961,7 @@ namespace
 			};
 			Feed([&](Handlers& a_handlers) { a_handlers.Seed(a_child, ticket); });
 			handlers.between = nullptr;
+			messages.Attached(a_child, a_child.parent, ticket);
 			model.Seed(a_child);
 			model.Walk(a_child);
 		}
@@ -891,13 +970,24 @@ namespace
 		{
 			if (a_inWorld)
 				Leave(a_child);
-			return Unlink(a_child);
+			else
+				messages.Ends(DCLF::ScenePublish::TreeMessage::Kind::Leaving, a_child, nullptr, numbers.Next());
+			return PartWith(a_child);
 		}
 		void Leave(Object& a_child)
 		{
 			const auto ticket = numbers.Next();
 			Feed([&](Handlers& a_handlers) { a_handlers.Leave(a_child, ticket); });
+			messages.Ends(DCLF::ScenePublish::TreeMessage::Kind::Leaving, a_child, nullptr, ticket);
 			model.Leave(a_child);
+		}
+		/** @brief Unlink, and the hook after it. */
+		std::shared_ptr<Object> PartWith(Object& a_child)
+		{
+			const auto* parent = a_child.parent;
+			auto child = Unlink(a_child);
+			messages.Ends(DCLF::ScenePublish::TreeMessage::Kind::Left, a_child, parent, numbers.Next());
+			return child;
 		}
 		static std::shared_ptr<Object> Unlink(Object& a_child)
 		{
@@ -984,8 +1074,9 @@ namespace
 				if (auto* child = PickNode(*root, true)) {
 					const auto ticket = numbers.Next();
 					Feed([&](Handlers& a_handlers) { a_handlers.Cut(*child, ticket); });
+					messages.Ends(DCLF::ScenePublish::TreeMessage::Kind::Leaving, *child, &Tree::kListed, ticket);
 					model.Cut(*child);
-					listed.push_back(Unlink(*child));
+					listed.push_back(PartWith(*child));
 				}
 				break;
 			case 8:
@@ -1007,6 +1098,8 @@ namespace
 			}
 			if (late && Pick(3) == 0)
 				handlers.Run(numbers, Pick(6));
+			if (Pick(2))
+				messages.Take(Pick(6), random);
 			Feed([](Handlers& a_handlers) { a_handlers.released.clear(); });
 		}
 
@@ -1020,6 +1113,10 @@ namespace
 			for (const auto& top : listed)
 				tops.push_back(top.get());
 			CheckWorld(handlers.index, tops);
+			messages.Take(messages.sent.size(), random);
+			IndexReport tree;
+			CompareTree(handlers.index, *messages.tree.Read(), 64, 0, nullptr, tree);
+			Require(tree, "the tree differs from the index");
 			if (late)
 				return;
 			model.Check(handlers.index);
@@ -1703,6 +1800,63 @@ namespace
 		two.handlers.index.Check(self);
 		Require(self.Differences() != 0, "an index that differs from its own structures passed");
 	}
+
+	/** @brief Each thing the tree is compared in is reported when it differs. */
+	void CompareTreeFindsDifferences()
+	{
+		// world - node with an owner, ordered, fading, gated - geometry with an owner, and a second geometry
+		Scene scene(1);
+		const auto node = MakeObject(), one = MakeObject(), two = MakeObject();
+		one->geometry = two->geometry = true;
+		node->owner = &scene.keys[0];
+		one->owner = &scene.keys[1];
+		node->ordered = node->fade = node->multiBound = true;
+		node->gate = Gate::Room;
+		for (const auto& child : { one, two }) {
+			child->parent = node.get();
+			child->property = &scene.properties[0];
+			child->slot = static_cast<std::uint32_t>(node->children.size());
+			node->children.push_back(child);
+		}
+		scene.Attach(node, *scene.root, true);
+		const auto differs = [&](const char* a_kind, auto&& a_change) {
+			auto& index = scene.handlers.index;
+			auto& structure = index.structures.at(one.get());
+			const auto kept = structure;
+			const auto bounds = index.boundNodes.at(node.get());
+			const auto sorted = index.sorted;
+			a_change(structure, index);
+			scene.messages.Take(scene.messages.sent.size(), scene.random);
+			IndexReport report;
+			CompareTree(index, *scene.messages.tree.Read(), 64, 0, nullptr, report);
+			index.structures.at(one.get()) = kept;
+			index.boundNodes.at(node.get()) = bounds;
+			index.sorted = sorted;
+			if (a_kind ? std::ranges::find(report.kinds, a_kind, &IndexReport::Kind::name) != report.kinds.end() : !report.Differences())
+				return;
+			Require(report, "the tree's report has other differences");
+			Require(false, a_kind);
+		};
+		differs(nullptr, [](auto&, auto&) {});
+		differs("tree: chain", [](auto& a_structure, auto&) { a_structure.chain.pop_back(); });
+		differs("tree: gates", [](auto& a_structure, auto&) { a_structure.gates.front().cullingMode ^= 1; });
+		differs("tree: references", [](auto& a_structure, auto&) { a_structure.owners.pop_back(); });
+		differs("tree: a reference's form", [](auto& a_structure, auto&) { ++a_structure.ownerForms.back().second; });
+		differs("tree: the main thread's", [](auto& a_structure, auto&) { a_structure.mainOwned ^= true; });
+		differs("tree: ordered node", [](auto& a_structure, auto&) { a_structure.ordered = nullptr; });
+		differs("tree: fade nodes", [](auto& a_structure, auto&) { a_structure.fadeNodes.pop_back(); });
+		differs("tree: only there in the world", [](auto& a_structure, auto&) { a_structure.world = false; });
+		differs("tree: order under a sort node", [](auto& a_structure, auto&) { a_structure.orderedIndex += 2; });
+		differs("tree: watched node's chain", [&](auto&, auto& a_index) { a_index.boundNodes.at(node.get()).chain.pop_back(); });
+		differs("tree: watched node's reference", [&](auto&, auto& a_index) { a_index.boundNodes.at(node.get()).owner = nullptr; });
+		// What the tree alone lacks.
+		scene.messages.Ends(DCLF::ScenePublish::TreeMessage::Kind::Leaving, *one, nullptr, scene.numbers.Next());
+		scene.messages.Ends(DCLF::ScenePublish::TreeMessage::Kind::Leaving, *node, nullptr, scene.numbers.Next());
+		differs("tree: not in the world", [](auto&, auto&) {});
+		differs("tree: watched node not in the world", [](auto&, auto&) {});
+		scene.messages.Attached(*node, scene.root.get(), scene.numbers.Next());
+		differs(nullptr, [](auto&, auto&) {});
+	}
 }
 
 int main()
@@ -1738,6 +1892,7 @@ int main()
 	for (int step = 0; AttachUnderAnAttach(step); ++step) {}
 	RefusedCaptures();
 	CompareFindsDifferences();
+	CompareTreeFindsDifferences();
 	std::puts("SceneIndexTests passed");
 	return 0;
 }

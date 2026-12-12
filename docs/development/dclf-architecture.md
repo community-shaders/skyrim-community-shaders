@@ -638,7 +638,7 @@ Every store that can change `kHidden` (bit 0 of `NiAVObject::flags`, `+0xF4`) is
 The engine's scene writers belong to SceneWriterFramework (`extern/SceneWriterFramework`, `Core/Engine/Capture/SceneWriter.h`), not
 to DCLF. Every plugin that embeds it, or installs its standalone DLL, sees the same writes. SWF owns:
 -   the patched stores: hidden bits, switch indices, fade resets;
--   NiNode's child edits (`SWF_EVENT_CHILD_ATTACHED` / `SWF_EVENT_CHILD_DETACHING`, `SceneTracker`) and NiSwitchNode's own
+-   NiNode's child edits (`SWF_EVENT_CHILD_ATTACHED` / `SWF_EVENT_CHILD_DETACHING`, and for the scene tree `SWF_EVENT_CHILD_DETACHED`, `SceneTracker`) and NiSwitchNode's own
     (`SWF_EVENT_SWITCH_STRUCTURAL`);
 -   the movers (`SWF_EVENT_MOVED`);
 -   the engine writers DCLF compares around: fades, node fields, shader properties, geometry and the materials' controllers and
@@ -1119,7 +1119,8 @@ update, as records change. The seal and the takes on the main thread only **send
 -   **A cut runs the lane itself.** The lane's own wakes are Preparation jobs, which can wait behind long ones. So each cut dispatches a
     frame-critical job that runs the lane, or has the thread that runs it look again (`RunLaneNow`).
 -   **A seal's table holds every write before its cut**, and may hold one that came right after it, because the records keep only their newest
-    values. Tables are made in the order of their cuts, and one that changed nothing is the last one again.
+    values. Tables are made in the order of their cuts, and one that changed nothing is the last one again. **Cuts that wait share one
+    table**, the newest, so a lane that fell behind catches up in one step.
 -   **Lights are not in it.** Light Limit Fix reads them on the main thread right after the seal, which therefore copies them itself.
 
 **A detach** costs the detaching thread the same for a leaf and for a cell (`NoteLeave`): a number, a mark on the root, and an entry
@@ -1153,6 +1154,31 @@ not its children. The job (`LeaveSlice`) therefore lists the subtree from the in
     every detach, compared with the first. A number asks for a comparison after that many in-world detaches. It also finds a child edit
     SceneWriterFramework missed, which the job would not. Structures whose reference the engine cleared are counted, not reported.
     `dclf.leave_probe=<ms>` holds leaves back and slows attaches on other threads, to widen the windows above.
+
+### The scene tree
+
+`Core/Gpu/SceneTree.h` (no engine types, no locks) keeps the scene graph as one entry per object with a link to its parent, in place of a
+chain per geometry. It is off by default (`dclf.tree_index`), and no frame reads it. The hooks send messages (`Core/Gpu/SceneTreeLane.h`), the
+composer's lane alone changes the tree, and any thread reads it from immutable versions: `Pin` holds a version, changes copy the pages they
+touch (ORGModuleServices' `PinnedVersions.h` and `PagedArray.h`).
+
+**Messages may arrive in any order**, with the same result as in the order of their numbers:
+-   **An attach** carries its capture's records. The index lane shares them with the scene's event, and whichever lets go last gives their
+    references back. A link to a parent holds only while no newer capture of that parent leaves the child out.
+-   **A detach is two messages.** `Leaving` is numbered before the engine's change. A capture on another thread can still find the child after that
+    with a higher number, so `Left` is numbered after the change (SceneWriterFramework's `SWF_EVENT_CHILD_DETACHED`). It names the parent,
+    and ends no link to another one.
+-   **Every detach is sent**, in the world or not. A subtree that comes back without a child has to lose it.
+-   **Named roots** stand for what has no parent in the engine and is drawn: the world root, an always-render list's roots, the particle
+    manager's masters. The last two have no capture, so their hook walks them.
+
+**An ended object goes** once no older message that gives a parent can still come. Such messages are therefore sent under a
+`SequenceHold`, and the lane reads `SequenceFloor` before it takes the messages. Its engine reference is let go when no version that has it is
+read any more.
+
+**The check** (`dclf.tree_index` over 1, `Core/Gpu/SceneTreeCheck.h`) compares the tree with the scene index at the cuts: chains, gates,
+references and their forms, sort and fade nodes, the order below them, watched nodes, and each reference's geometries. Geometries that were attached before DCLF heard of any edit
+are in the tree alone, through the world root's capture, and are counted.
 
 ### Texture transforms and frame variables
 

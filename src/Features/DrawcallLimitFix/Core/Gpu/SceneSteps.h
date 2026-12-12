@@ -1,11 +1,14 @@
 #pragma once
 
+#include <ORGModuleServices/Async/InboxQueue.h>
 #include <ORGModuleServices/Async/SerializedTaskPump.h>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
 #include <utility>
+#include <vector>
 
 // How a step's scene table gets from the main thread's cut to its readers: the main thread sends a cut and runs on, the lane that owns the
 // composed state makes the table, and the readers are called with it. No engine types.
@@ -90,6 +93,26 @@ namespace DCLF::ScenePublish
 		mutable std::atomic<Node*> readers{ nullptr };
 		Value value;  // written before readers becomes Made, read after it was seen so
 	};
+
+	/**
+	* @brief The lane: one table for all the cuts that wait, so a lane that is late has one table to make and not one for each cut. Cut has
+	* `seal` and `step`, whose `table` is promised. a_make(seal, cuts) gives the table, a seal's when any of the cuts is one. It is called after
+	* the cuts were taken, so the table has every write before each of them. False when none waited.
+	*/
+	template <class Cut, class Make>
+	bool ShareTable(org::async::InboxQueue<Cut>& a_cuts, Make&& a_make)
+	{
+		std::vector<Cut> cuts;
+		for (Cut cut; a_cuts.TryPop(cut);)
+			cuts.push_back(std::move(cut));
+		if (cuts.empty())
+			return false;
+		const auto table = a_make(std::ranges::any_of(cuts, [](const Cut& a_cut) { return a_cut.seal; }), std::as_const(cuts));
+		// Oldest first: their readers are dispatched in the order of the cuts.
+		for (const auto& cut : cuts)
+			cut.step->table.Make(table);
+		return true;
+	}
 
 	/**
 	* @brief Runs a_lane on this thread, or asks the thread that runs it for one more pass. Never waits. What was sent to the lane before the call
