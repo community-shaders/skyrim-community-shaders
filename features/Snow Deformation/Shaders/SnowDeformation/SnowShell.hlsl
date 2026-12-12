@@ -545,7 +545,10 @@ struct PS_PREPASS_OUTPUT
 	float4 Pending: SV_Target4;
 #		endif
 #	endif
+	// The early prepass has no depth output, so its depth test runs at raster depth before the shader.
+#	ifndef SNOW_PREPASS_EARLY
 	float DepthLE: SV_DepthLessEqual;
+#	endif
 };
 
 static const float kShellClampOccluderSlack = 8.0;
@@ -573,13 +576,13 @@ float ShellSceneViewDepth(float a_rawDepth)
 
 bool ShellFarClampWindow(float shellZ, float sceneZ)
 {
-	float clampWindow = min(8.0 + shellZ * 0.008, 48.0);
-	return shellZ > 4000.0 && shellZ > sceneZ && shellZ - sceneZ < clampWindow;
+	float clampWindow = min(kShellFarClampBase + shellZ * kShellFarClampSlope, kShellFarClampMax);
+	return shellZ > kShellFarClampStart && shellZ > sceneZ && shellZ - sceneZ < clampWindow;
 }
 
 bool ShellNearClampWindow(float shellZ, float sceneZ)
 {
-	return shellZ > sceneZ && shellZ - sceneZ < 0.75;
+	return shellZ > sceneZ && shellZ - sceneZ < kShellNearClampWindow;
 }
 
 float ShellExportDepth(float rasterZ, float rawSceneDepth, float shellZ, float sceneZ, float pixelEffDepth, float pixelCarve, float sceneAbove)
@@ -827,15 +830,21 @@ PS_PREPASS_OUTPUT main(VS_OUTPUT input)
 	prepassOut.AttrGridDeriv = attrGridDeriv;
 	prepassOut.AttrDepth = float4(input.CurrentClip.w, attrZDeriv, pixelRampDepth);
 #			endif
-	prepassOut.DepthLE = ShellExportDepthAt(input.Position.z, rawSceneDepth, shellZ, sceneZ, exportEffDepth, pixelCarve, input.WorldPos, input.Position.xy);
+	const float exportDepth = ShellExportDepthAt(input.Position.z, rawSceneDepth, shellZ, sceneZ, exportEffDepth, pixelCarve, input.WorldPos, input.Position.xy);
 #			ifdef SNOW_PREPASS_EARLY
-	const bool clampPending = prepassOut.DepthLE < input.Position.z;
+	// The depth test let through every pixel a clamp window could claim (FillPS with FILL_WINDOW pushed the
+	// scene back by the widest one). A pixel behind the scene that no window claimed goes here.
+	if (exportDepth > rawSceneDepth)
+		discard;
+	const bool clampPending = exportDepth < input.Position.z;
 	prepassOut.Pending = 0.0;
 	[branch] if (clampPending || landContest)
 	{
 		prepassOut.RasterDepth = -input.Position.z;
 		prepassOut.Pending = float4(landSide, (clampPending ? 2.0 : 0.0) + (landContest ? 8.0 : 0.0), 0.0, 0.0);
 	}
+#			else
+	prepassOut.DepthLE = exportDepth;
 #			endif
 	return prepassOut;
 #		endif

@@ -749,6 +749,9 @@ public:
 	ID3D11ShaderResourceView* shellGroundMarksSRV = nullptr;
 	winrt::com_ptr<ID3D11PixelShader> shellFillPSClaim;
 	ID3D11PixelShader* GetShellFillPSClaim();
+	winrt::com_ptr<ID3D11PixelShader> shellFillPSWindow;
+	/** @brief The early prepass's test-depth fill: the scene pushed back by the widest clamp window (FILL_WINDOW). Reads the shell CB at b0 and the shared buffers at b4-b6. */
+	ID3D11PixelShader* GetShellFillPSWindow();
 	static void SetShellSeamBounds(ShellCB& a_cb, int a_minX, int a_minY, int a_maxX, int a_maxY);
 
 	ID3D11VertexShader* GetShellFillVS();

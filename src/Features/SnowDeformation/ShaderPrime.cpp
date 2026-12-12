@@ -35,6 +35,7 @@ void SnowDeformation::RunShaderPrime()
 		[&] { GetShellFillVS(); },
 		[&] { GetShellFillPS(); },
 		[&] { GetShellFillPSClaim(); },
+		[&] { GetShellFillPSWindow(); },
 		[&] { GetSnowCS(kShellTerrainCutCS); },
 		[&] { GetSnowCS(kDepthSyncCS); },
 		[&] { GetSnowCS(kSssSyncCS); },

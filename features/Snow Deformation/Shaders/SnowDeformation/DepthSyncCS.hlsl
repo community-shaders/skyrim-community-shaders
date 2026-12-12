@@ -52,6 +52,11 @@ RWTexture2D<float> SavedDepth : register(u1);
 		BlendedDepth[p] = SavedDepth[p];
 }
 
+#if defined(FILL_WINDOW)
+#	include "Common/SharedData.hlsli"
+#	include "SnowDeformation/SnowShellCB.hlsli"
+#endif
+
 Texture2D<float> FillSource : register(t9);
 
 float4 FillVS(uint vertexID : SV_VertexID) : SV_Position
@@ -67,6 +72,24 @@ float FillPS(float4 pos : SV_Position) : SV_Depth
 	if (d <= 0.0)
 		discard;
 	return d;
+}
+#elif defined(FILL_WINDOW)
+// Eight steps of a 32-bit depth below 1, over the rounding of the trip to view depth and back.
+static const float kFillWindowSlack = 8.0 * 5.9604645e-8;
+
+// The test depth of the early shell prepass, which tests at raster depth: the scene pushed back by the widest
+// clamp window a shell pixel behind it can be in. A shell pixel within kShellFarClampMax of the scene is no
+// deeper than sceneZ + kShellFarClampMax, which bounds both the far window's start and its width.
+float FillPS(float4 pos : SV_Position) : SV_Depth
+{
+	const float raw = FillSource.Load(int3(pos.xy, 0));
+	const float scale = TessScreen.w > 0.5 ? TessScreen.w : 1.0;
+	const float sceneZ = SharedData::GetScreenDepth(raw / scale);
+	const float farthest = sceneZ + kShellFarClampMax;
+	const float reach = farthest > kShellFarClampStart ? min(kShellFarClampBase + farthest * kShellFarClampSlope, kShellFarClampMax) : kShellNearClampWindow;
+	// GetScreenDepth inverted at sceneZ + reach.
+	const float pushed = scale * (SharedData::CameraData.x - SharedData::CameraData.w / (sceneZ + reach)) / SharedData::CameraData.z;
+	return saturate(max(raw, pushed) + kFillWindowSlack);
 }
 #else
 float FillPS(float4 pos : SV_Position) : SV_Depth

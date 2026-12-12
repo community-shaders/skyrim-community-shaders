@@ -91,4 +91,12 @@ int3 DeformTexel(int2 t, int2 dims)
 
 #define SHELL_TERRAIN_TEXEL(gridLocal) TERRAIN_WINDOW_TEXEL((GridToTerrainOffset + (gridLocal)) / TerrainTexelSize, TerrainDim)
 
+// A shell pixel behind the scene is clamped onto it inside these view-depth windows: past kShellFarClampStart
+// the window grows with distance up to kShellFarClampMax, and at any distance it is kShellNearClampWindow.
+static const float kShellFarClampStart = 4000.0;
+static const float kShellFarClampBase = 8.0;
+static const float kShellFarClampSlope = 0.008;
+static const float kShellFarClampMax = 48.0;
+static const float kShellNearClampWindow = 0.75;
+
 #endif

@@ -287,6 +287,13 @@ ID3D11PixelShader* SnowDeformation::GetShellFillPSClaim()
 	return shellFillPSClaim.get();
 }
 
+ID3D11PixelShader* SnowDeformation::GetShellFillPSWindow()
+{
+	if (!shellFillPSWindow)
+		shellFillPSWindow.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\SnowDeformation\\DepthSyncCS.hlsl", { { "FILL_WINDOW", "" } }, "ps_5_0", "FillPS")));
+	return shellFillPSWindow.get();
+}
+
 ID3D11ShaderResourceView* SnowDeformation::ShellWaterSRV() const
 {
 	return waterVisibleTexture && waterVisibleTexture->srv ? waterVisibleTexture->srv.get() : (waterHeightTexture ? waterHeightTexture->srv.get() : nullptr);
@@ -586,9 +593,9 @@ void SnowDeformation::DrawShellEarlyPrepass()
 	const auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 	auto* psEarly = GetShellPSPrepassEarly();
 	auto* fillVS = GetShellFillVS();
-	auto* fillPS = fillVS ? GetShellFillPS() : nullptr;
+	auto* fillWindow = fillVS ? GetShellFillPSWindow() : nullptr;
 	auto* fillClaim = fillVS ? GetShellFillPSClaim() : nullptr;
-	if (!psEarly || !fillPS || !fillClaim || !GetShellPSEarlyResolve() || !GetShellPSDeferred() || !mainDepth.views[0] || !mainDepth.texture ||
+	if (!psEarly || !fillWindow || !fillClaim || !GetShellPSEarlyResolve() || !GetShellPSDeferred() || !mainDepth.views[0] || !mainDepth.texture ||
 		!shellFillDepthState || !LandscapeShadeReady())
 		return;
 	D3D11_TEXTURE2D_DESC mainDesc{};
@@ -750,7 +757,9 @@ void SnowDeformation::DrawShellEarlyPrepass()
 	context->VSSetShader(fillVS, nullptr, 0);
 	context->HSSetShader(nullptr, nullptr, 0);
 	context->DSSetShader(nullptr, nullptr, 0);
-	context->PSSetShader(fillPS, nullptr, 0);
+	context->PSSetShader(fillWindow, nullptr, 0);
+	context->PSSetConstantBuffers(0, 1, cbs);
+	context->PSSetConstantBuffers(4, 3, sharedBuffers);
 	ID3D11ShaderResourceView* sceneDepthSRV = tb.blendedDepthTexture->srv.get();
 	context->PSSetShaderResources(9, 1, &sceneDepthSRV);
 	context->Draw(3, 0);
@@ -764,8 +773,6 @@ void SnowDeformation::DrawShellEarlyPrepass()
 	context->OMSetDepthStencilState(shellDepthState.get(), 0);
 	context->RSSetViewports(1, &shellDrawViewport);
 	context->PSSetShader(psEarly, nullptr, 0);
-	context->PSSetConstantBuffers(0, 1, cbs);
-	context->PSSetConstantBuffers(4, 3, sharedBuffers);
 	context->PSSetShaderResources(0, 9, shellSRVs);
 	context->PSSetShaderResources(13, 1, &fineSRV);
 	context->PSSetShaderResources(15, 1, &exclusionSRV);
