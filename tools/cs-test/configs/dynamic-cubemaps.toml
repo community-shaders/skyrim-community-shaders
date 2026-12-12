@@ -1,7 +1,7 @@
 # Dynamic Cubemaps with water SSR toggled (a CS::Setting event that clears the engine's SSR shader), then a coc into
 # Dragonsreach and back, a shot after each. The client is declared on the reflection cubemap and registered again only when the
-# first update moves the capture's colour source; no step here may register it again or fail the path (frame revision plan,
-# 6.18). Compose it: native-vulkan+dynamic-cubemaps, native-d3d12+dynamic-cubemaps, guest+dynamic-cubemaps.
+# first update moves the capture's colour source; no step here may register it again or fail the path.
+# Compose it: native-vulkan+dynamic-cubemaps, native-d3d12+dynamic-cubemaps, guest+dynamic-cubemaps.
 extends = ["base"]
 
 [run]

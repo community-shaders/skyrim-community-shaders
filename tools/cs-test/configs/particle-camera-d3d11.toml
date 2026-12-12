@@ -1,4 +1,4 @@
-# The d3d11 reference for particle-camera (plans/particle-camera.md): the same Dragonsreach view, a shot and a burst, no pin.
+# The d3d11 reference for particle-camera: the same Dragonsreach view, a shot and a burst, no pin.
 # Compose it: d3d11+particle-camera-d3d11.
 extends = ["base"]
 

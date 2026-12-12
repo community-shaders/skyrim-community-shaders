@@ -1,4 +1,4 @@
-# Camera Latency Fix's late look while turning (rel-camfix.md): a steady turn through the input tap ("look", no OS input), bursts mid-turn
+# Camera Latency Fix's late look while turning: a steady turn through the input tap ("look", no OS input), bursts mid-turn
 # and right after the turn stops, in third person and first person, then pitch steps up and down in first person. Look at the bursts:
 # no swimming arms, no jitter at the stop, no snap-back when the next snapshot arrives. Compose it with a mode, Camera Latency Fix and
 # a cap: native-vulkan+camfix-turn+camfix+cap30.

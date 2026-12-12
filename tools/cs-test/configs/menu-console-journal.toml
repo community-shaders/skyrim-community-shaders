@@ -1,6 +1,6 @@
-# The shortest repro of the grey world after a freezing menu (plans/menuflash.md): the console (a paused menu that does not
-# freeze the world) opened and closed, then the journal (a freezing menu). Native draws the non-terrain objects pale grey for
-# 2-6 game updates after the journal closes; the journal alone does not. Guest and d3d11 are clean. Compose it:
+# The shortest repro of a grey world after a freezing menu: the console (a paused menu that does not
+# freeze the world) opened and closed, then the journal (a freezing menu). Materials bound wrongly after the journal closes show
+# as non-terrain objects pale grey for 2-6 game updates; the journal alone does not bring it. Compose it:
 # native-vulkan+menu-console-journal, native-d3d12+menu-console-journal.
 extends = ["base"]
 

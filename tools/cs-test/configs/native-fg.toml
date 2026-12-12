@@ -1,4 +1,4 @@
-# FSR frame generation on native Vulkan (native-frame-generation-plan.md, step 6): the fg scenario in native mode. FSR-FG wraps
+# FSR frame generation on native Vulkan: the fg scenario in native mode. FSR-FG wraps
 # the swap chain BasicRHI makes through Streamline, and the submission thread replaces it at each on/off change. Background runs
 # generate frames, as in guest. With HDR: native-vulkan+fg-hdr (fg+hdr would keep only hdr's steps).
 extends = ["native-vulkan", "fg"]

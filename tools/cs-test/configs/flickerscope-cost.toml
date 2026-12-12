@@ -1,4 +1,4 @@
-# FlickerScope's GPU cost (plans/flickerscope.md): the still scene of flickerscope-static with the profiler on, no injector, and
+# FlickerScope's GPU cost: the still scene of flickerscope-static with the profiler on, no injector, and
 # the profiler's passes dumped after 20 s and 40 s of one instance at the default settings. The passes are cs.flickerscope.0.*.
 # Compose it with a mode: native-vulkan+flickerscope-cost.
 extends = ["base"]

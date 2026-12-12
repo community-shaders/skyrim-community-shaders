@@ -1,4 +1,4 @@
-# Restore Defaults hands a feature's saved choices back to the layers (ppdof.md): a saved file that keeps Depth of Field off
+# Restore Defaults hands a feature's saved choices back to the layers: a saved file that keeps Depth of Field off
 # (equal to the Baseline pack's value) and Vignette off, Post Processing's Restore Defaults (settings restore), a save,
 # and the feature logged. The saved file must hold no Post Processing section after it.
 # Compose it, native-vulkan+pp-settings-restore.

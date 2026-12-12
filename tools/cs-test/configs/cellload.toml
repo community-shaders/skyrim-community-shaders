@@ -1,4 +1,4 @@
-# Cell-load crash (plans/cellload-crash.md): a fast three-leg flight (8000 units/s, ahead of the exterior cell loader's
+# Cell-load crash: a fast three-leg flight (8000 units/s, ahead of the exterior cell loader's
 # preloads) with VRAM Budget at a 50% threshold, so the grid loads cells on the main thread, land included, beside the
 # terrain manager update's job. Compose it with a mode and two CPUs: guest+<path to this file> --set run.affinity=2; set
 # another seed with the fly step's arg ("1:8000:1500:random:<seed>:<legs>").

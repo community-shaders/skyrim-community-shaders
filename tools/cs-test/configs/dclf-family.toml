@@ -1,4 +1,4 @@
-# The DCLF engine draw families whose clients are declared on frame variables (frame revision plan, 6.19): the sky (the main
+# The DCLF engine draw families whose clients are declared on frame variables: the sky (the main
 # pass, the reflection faces and the sun's query), the screen blood, the decal occlusion tests and the shadow masks. Riverwood at
 # 13:00 in cloudy weather, one melee bandit placed at the player, whose health is raised, and the splatters made to last. First
 # person for the screen blood, third person for the blood decals (the engine tests them before it places them), then HDR on and

@@ -1,4 +1,4 @@
-# The test harness's own features (plan B23). Screen Space GI starts from injected saved settings, then: a call step
+# The test harness's own features. Screen Space GI starts from injected saved settings, then: a call step
 # (org.rebuild), a setting step that writes several settings at once (an object), shots that wait for the revision holding
 # the change before them (await = "adopted"), an org: step (org:refresh) and the graph frame counts at the exit.
 # Expect in the log:

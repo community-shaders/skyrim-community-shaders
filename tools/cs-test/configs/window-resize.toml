@@ -1,4 +1,4 @@
-# A window resize in a graph mode (phase 3 design, 6.3): CS owns the engine's targets, so a new size is a new version of each
+# A window resize in a graph mode: CS owns the engine's targets, so a new size is a new version of each
 # target, adopted with its frame revision, and the window is not held at its size. A shot, the window at 1280x720, a shot,
 # 1920x1080, a shot. Expect the shots at their sizes and one "[ORG] engine target set: adopted WxH" line per resize.
 # Compose it: guest+window-resize, native-vulkan+window-resize, native-d3d12+window-resize.

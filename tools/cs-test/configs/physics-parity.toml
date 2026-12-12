@@ -1,4 +1,4 @@
-# havokq (havok-design.md S1): body positions after a fixed number of lane steps, to compare two builds.
+# Body positions after a fixed number of lane steps, to compare two builds.
 # The lane in lockstep and a fixed game time step (16.667 ms an update), so each frame is one Havok step of the same length. The
 # save's guard fight with AI off, then every actor nearby killed (ragdolls) and three Firebolts at the scene (impacts, knocked
 # clutter). `physics.bodies` logs every non-fixed body within 4000 units, sorted, with a hash: compare the hashes and lines of two

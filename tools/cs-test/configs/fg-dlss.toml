@@ -1,7 +1,7 @@
 # DLSS frame generation switched on mid-session: the fg steps with "fg dlss". NVIDIA only (RTX 40 and later); elsewhere the
 # switch falls back to FSR-FG and the run says nothing about DLSS-G. DLSS-G needs the window in the foreground, so run it without
 # CS_TEST_BACKGROUND. Compose it with a mode: native-vulkan+fg-dlss, native-d3d12+fg-dlss, guest+fg-dlss, d3d11+fg-dlss. Read
-# "[Streamline] DLSS-G status OK (presenting 2 frames" and the [FGTEST] presents (native-frame-generation-plan.md, step 8).
+# "[Streamline] DLSS-G status OK (presenting 2 frames" and the [FGTEST] presents.
 extends = ["base"]
 
 [run]
@@ -11,7 +11,7 @@ timeout_s = 400
 [env]
 CS_VK_DRIVER_TRACE = "1"
 
-# The graph modes' hudless breaks with the fog's volumetric fog on (native-frame-generation-plan.md, 3.6).
+# The graph modes' hudless breaks with the fog's volumetric fog on.
 [features]
 ExponentialHeightFog = false
 

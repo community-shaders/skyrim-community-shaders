@@ -1,5 +1,5 @@
 # The update-rate cap at 30 game updates a second (Advanced, Update Rate Cap; Snapshot::PaceGameUpdate): the game runs slower than the
-# render side (render-thread roadmap phase 7, item 8). The autoloaded save: a shot once settled, one three updates after a turn and one
+# render side. The autoloaded save: a shot once settled, one three updates after a turn and one
 # once that settled, then exit. Step frames count game updates. Read the [Perf] lines for "rendered" against "game ... updates/s".
 # The cap holds while the render thread renders routed updates (native); the render thread's own present sets the frame rate.
 # Compose it: native-vulkan+update-cap30.
@@ -138,8 +138,8 @@ shots = ["start", "turn", "settled"]
 
 shot_refs = ["start", "turn", "settled"]
 
-# Calibrated on d3d11 and guest at these scenes (post-flicker.md): their worst spike was 14.8 (Riverwood's turning water
-# wheel at 25 frames a second), with at most 3 tiles flickering twice; native's flickering river reached 54 and 68-138 tiles.
+# Calibrated on d3d11 and guest at these scenes: their worst spike was 14.8 (Riverwood's turning water
+# wheel at 25 frames a second), with at most 3 tiles flickering twice; a flickering river reached 54 and 68-138 tiles.
 [expect.flicker]
 max_spike = 20
 max_tiles = 8

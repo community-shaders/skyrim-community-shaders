@@ -1,11 +1,11 @@
-# Light Limit Fix's local light shadows (frame revision plan, 6.13; cleanup plan A13, D-1) in Dragonsreach, whose fires cast shadows.
+# Light Limit Fix's local light shadows in Dragonsreach, whose fires cast shadows.
 # They start on (saved_settings: their hooks install only at startup). Then mid-session the cache's resolution changes (a new
 # version), its slot count twice in a row (a new slice count is a version too, switched in with graphs built for it in a graph mode;
 # the second change supersedes or follows the first), the cache goes off and on again (one texel per slot while off), and every
 # setting goes back. A shot after each. llf-slots-live checks the slot changes on their own.
 # In a graph mode the cache follows Drawcall Limit Fix's shadow views: DCLF draws the shadow maps of the lights it selects, and
 # the cache copies the slices of the local lights it drew ("[LLF] Local light shadows follow Drawcall Limit Fix's shadow views").
-# In plain D3D11 mode the cache rotates the lights the engine draws, as before.
+# In plain D3D11 mode the cache rotates the lights the engine draws.
 # Compose it: guest+llf-local-shadows, native-vulkan+llf-local-shadows, d3d11+llf-local-shadows.
 extends = ["base"]
 
@@ -70,7 +70,7 @@ frames = 1
 do = "console"
 arg = "coc WhiterunDragonsreach"
 
-# Facing the east aisle: straight ahead native draws the hearth fire as a ceiling-high orange column (post-refs.md, B1).
+# Facing the east aisle, the references' view.
 [[steps]]
 at = "world-ready"
 frames = 0

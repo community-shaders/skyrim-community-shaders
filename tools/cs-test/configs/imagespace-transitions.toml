@@ -1,4 +1,4 @@
-# ImageSpace's step groups across interior and exterior transitions, each with a loading screen (cleanup plan B21, A4, A2):
+# ImageSpace's step groups across interior and exterior transitions, each with a loading screen:
 # Whiterun, Dragonsreach, Whiterun again, a shot after each settles, exit. Every ImageSpace draw is matched against the step build
 # the frame runs (Frame::Held), so a load's new SAO form, fog and luminance chain must lag, never fail.
 # The log must show no "frame tap error" (a NotInDescription or NoPass from ImageSpace stops a development build), and

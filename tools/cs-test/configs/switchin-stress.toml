@@ -1,4 +1,4 @@
-# Stress for the D3D12 kept-list hang (plans/switchin.md): clouds-layers' scene, then settings toggled again and again so that
+# Stress for the D3D12 kept-list hang: clouds-layers' scene, then settings toggled again and again so that
 # some epochs' graphs are rebuilt and switched in while the others keep their lists. Compose it: native-d3d12+<this file>.
 extends = ["base"]
 

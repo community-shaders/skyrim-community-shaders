@@ -1,4 +1,4 @@
-# Relocation verification (plans/relocation-design.md, phase 1): native Vulkan with BasicRHI's validation and the validation
+# Relocation verification (plans/relocation-design.md): native Vulkan with BasicRHI's validation and the validation
 # layer's synchronization checks, the relocation stress switch, the overlap check and poisoning. A short tour: the start,
 # Whiterun, Dragonsreach, a shot at each, then exit. Read the "ORG overlap check" errors, the validation messages and the
 # "ORG relocation" lines. Validation is slow: frame counts are frames, not seconds. Compose with --set org.relocation_stress=N

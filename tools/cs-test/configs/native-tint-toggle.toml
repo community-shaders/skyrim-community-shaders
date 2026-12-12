@@ -1,4 +1,4 @@
-# Effects11's define in the engine-draw families (plans/native-tint.md), with NAT 3.1.1C (fx-natenb): Whiterun's outskirts at
+# Effects11's define in the engine-draw families, with NAT 3.1.1C (fx-natenb): Whiterun's outskirts at
 # 13:00 under SkyrimClear, settled 3000 frames for the reflection cube and adaptation. "day" and "day-main" (kMAIN) are the
 # boot state; Effects11 is then turned off ("off") and on again ("on", "on-main"), which reloads the shader cache both times,
 # so "on" must match "day". Compare channel means (B/R, B/G) between modes: d3d11+native-tint-toggle, native-d3d12+..., guest+...

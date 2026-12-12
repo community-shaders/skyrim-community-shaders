@@ -1,6 +1,6 @@
 # Graph-condition switches in a loop: twelve cocs between Dragonsreach (interior, CPU pipeline) and Whiterun's exterior
 # (GPU-driven), each 150 game frames after the last load's world-ready. Each one attaches staged DCLF graphs at a load hold's
-# release (snap7-devloss7). No shots. Native only: native-vulkan+graph-switches.
+# release. No shots. Native only: native-vulkan+graph-switches.
 extends = ["base"]
 
 [run]

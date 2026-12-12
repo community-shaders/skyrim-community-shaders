@@ -1,4 +1,4 @@
-# Colour balance between modes (plans/native-tint.md): one pinned scene per lighting, the final frame and the scene colour
+# Colour balance between modes: one pinned scene per lighting, the final frame and the scene colour
 # before post (kMAIN) shot at each. Whiterun's outskirts at 13:00 and at 18:30 under SkyrimClear, then Dragonsreach.
 # Compare the shots' channel means (B/R, B/G) per region between modes. Compose it: d3d11+native-tint, native-vulkan+native-tint,
 # native-d3d12+native-tint, guest+native-tint; add effects11 settings with --set for the Effects11 path.

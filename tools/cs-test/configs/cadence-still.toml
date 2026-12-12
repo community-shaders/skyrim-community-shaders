@@ -3,7 +3,7 @@
 # the save's exterior (outside Whiterun) from the free camera, then one in Dragonsreach after a coc (the free camera off for it
 # and on again after), each once it settled. Steps count game frames
 # (snapshots), so each shot is at the same game time with any cadence. The exterior's floor is high (wind moves the trees and
-# grass); Dragonsreach is the precise one. One coc only: a second one from a repeated render can crash (snap2-cadence.md).
+# grass); Dragonsreach is the precise one. One coc only: a second one from a repeated render can crash.
 # Compose it: native-vulkan+cadence-still, guest+cadence-still.
 extends = ["base"]
 
@@ -33,7 +33,7 @@ frames = 1
 do = "console"
 arg = "set timescale to 0"
 
-# The HUD off: the engine UI still advances once per render (decision 16), which is not what this compares.
+# The HUD off: the engine UI still advances once per render, which is not what this compares.
 [[steps]]
 at = "previous"
 frames = 1

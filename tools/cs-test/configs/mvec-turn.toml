@@ -1,4 +1,4 @@
-# Motion vectors while the player turns (snap7-mvec): at a 30 update cap the render side repeats each snapshot several times, so a
+# Motion vectors while the player turns: at a 30 update cap the render side repeats each snapshot several times, so a
 # shot lands on a repeat. The player turns 4 degrees each update and the camera follows, so the character stays put on screen while
 # the world turns behind it. A repeated render must draw nothing moving (the last render drew the same snapshot): a previous
 # palette or transform from the previous game update smears the character under TAA and the upscalers. Shots mid-turn with TAA,

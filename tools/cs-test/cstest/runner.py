@@ -219,8 +219,8 @@ def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path
         t = clock() - start
         games = procs.pids_of(slot.exe)
         seen.update(games)
-        # Other processes that keep every CPU busy (another lead's build) starve the game's updates to a few a second in every
-        # mode (post-collapse.md). Above normal, the game keeps its rate beside them, as a foreground game does on a player's PC.
+        # Other processes that keep every CPU busy (a build) starve the game's updates to a few a second in every
+        # mode. Above normal, the game keeps its rate beside them, as a foreground game does on a player's PC.
         for pid in set(games) - raised:
             raised.add(pid)
             if procs.raise_priority(pid):

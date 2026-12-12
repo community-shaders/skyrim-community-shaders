@@ -1,4 +1,4 @@
-# The Wood Elf archer loading screen (dclf-open-defects.md: pieces of the head missing): its model forced for every load, then
+# The Wood Elf archer loading screen (pieces of the head must not be missing): its model forced for every load, then
 # shots through the loading screen and a second load (coc) for another look. Compose it: native-vulkan+loadscreen-woodelf,
 # guest+loadscreen-woodelf, d3d11+loadscreen-woodelf.
 extends = ["base"]

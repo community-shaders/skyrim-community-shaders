@@ -1,4 +1,4 @@
-# Stall measurement (rel-stall.md): the player runs north-west across the Whiterun tundra on the game's own auto-move (the
+# Stall measurement: the player runs north-west across the Whiterun tundra on the game's own auto-move (the
 # `route` command, which steers at its points), so the exterior grid shifts and cells load as with a held key. The route is the
 # same at any frame or update rate: about 32,400 units through 11 cells, south of a rock at (1150, -16250) that stops a straight
 # run. Then a coc to Whiterun (a fast-travel style load), a coc into Dragonsreach (an interior load, as through its door) and a

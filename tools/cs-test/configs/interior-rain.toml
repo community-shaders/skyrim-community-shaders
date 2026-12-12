@@ -1,4 +1,4 @@
-# Precipitation through a cell change (plans/interior-rain.md): the suite's pinned scene with SkyrimStormRain held by the
+# Precipitation through a cell change: the suite's pinned scene with SkyrimStormRain held by the
 # CS weather lock, a 40-frame burst outside (rain falls), a coc into Dragonsreach and a burst, then a coc out to Whiterun and a
 # burst. Dragonsreach shows the sky, so the engine keeps the full sky and its precipitation there; entering, it sets the cell's
 # own weather, which has none, and the lock stands aside until the player is outside again. No rain may fall in the interior

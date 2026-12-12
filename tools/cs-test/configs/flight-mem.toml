@@ -1,4 +1,4 @@
-# Flight memory (plans/flight-memory.md): cellfly's seed-1 flight (6 legs, about 200 cells in 5 minutes) without bursts or the
+# Flight memory: cellfly's seed-1 flight (6 legs, about 200 cells in 5 minutes) without bursts or the
 # fade track, with the kernel memory probe (CS-AB-memory.csv, a row a second: process private bytes, working set, this process's
 # local and non-local GPU usage) and VRAM attribution dumps (CommunityShaders-VRAM-*.json, ORG's allocator by owner) at the
 # start, every 60 s of the flight, at its end, and after 60 s held still at the last point. Compose it with a mode:

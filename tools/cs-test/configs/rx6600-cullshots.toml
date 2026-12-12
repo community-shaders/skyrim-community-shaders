@@ -1,5 +1,3 @@
-# Converted from tools/cs-ab/scenarios/rx6600-cullshots.env. Old frame N became world-ready + (N - 100) for the first
-# command, then each command at 'previous' plus the old gap.
 # RX 6600: one view GPU-driven under each cull mode (2 frustum + occlusion, 1 frustum, 0 none), then CPU-driven; shots in
 # the run folder. tgm first: a wolf attacks the player at the newest save.
 extends = ["guest"]

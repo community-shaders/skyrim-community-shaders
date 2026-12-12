@@ -1,4 +1,4 @@
-# Physical Sky's toggles changed mid-session (frame revision plan 6.22). The sky goes off and on: its AP shadow and composite
+# Physical Sky's toggles changed mid-session. The sky goes off and on: its AP shadow and composite
 # clients leave and come back with a revision, and Atmosphere and Fog's composite follows the toggle in the same revision. Then
 # the volumetric clouds go on, off and on: their screen targets take the display size and one texel again as new versions,
 # and the cloud and cloud map clients switch in with them. Last the sky goes off and on with the clouds on. A shot after each

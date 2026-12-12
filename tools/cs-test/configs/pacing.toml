@@ -1,4 +1,4 @@
-# Present pacing (frame-timing.md): sched-census's scene and segments, timed in seconds rather than game frames (a decoupled
+# Present pacing: sched-census's scene and segments, timed in seconds rather than game frames (a decoupled
 # lane's main passes run several times the render rate): standing still ("still", 10 s, from 15 s after the scene is set), a
 # steady look turn ("turn", 10 s), and 20 s of the stall-walk route ("walk-start" to "walk-end"). Every present is recorded by the
 # console PresentMon (run.presents), with the stall probe on; tools/cs-test/pacing.py <run> prints the intervals per segment
@@ -15,8 +15,8 @@ presents = true
 [cs]
 stall_probe = true
 
-# The same plugins in every mode: the engine telemetry plugin patches the job event the copy group hooks (guest failed at plugin
-# load with it on, 2026-11-30), and native turns both off.
+# The same plugins in every mode: the engine telemetry plugin patches the job event the copy group hooks (guest fails at plugin
+# load with it on), and native turns both off.
 [game]
 uncapped = true
 mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
@@ -70,7 +70,7 @@ do = "menu"
 arg = "Tutorial Menu=hide"
 
 # Standing still in the pinned scene, from 20 s after the scene is set: the driver's shader compile burst after world-ready
-# (5-17 s, sched-p5.md, Q-7) is over by then. About 40 s at cap 60, 8-10 s uncapped (the turn's mark counts game updates).
+# (5-17 s) is over by then. About 40 s at cap 60, 8-10 s uncapped (the turn's mark counts game updates).
 [[steps]]
 at = "previous"
 frames = 0

@@ -1,4 +1,4 @@
-# havokcost (havok-design.md S3): the Havok step's and the ragdoll loop's cost in a fight and after `killall`. The save's guard
+# The Havok step's and the ragdoll loop's cost in a fight and after `killall`. The save's guard
 # fight with AI and combat on, god mode, twenty melee bandits placed at the player; a mark ("fight") ten seconds in, then
 # `killall` and a mark ("ragdoll") right after, so the [Physics] and [PhysicsCost] tables cover ten seconds of each. Set
 # cs.havok_timing=true (or any Havok cost switch) for the tables. Compose it, native-vulkan+ragdoll-cost.

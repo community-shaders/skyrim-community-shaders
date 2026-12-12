@@ -1,4 +1,4 @@
-# The restart half of pp-settings (ppdof.md): the file pp-settings saved, in saved_settings, logged at world-ready and
+# The restart half of pp-settings: the file pp-settings saved, in saved_settings, logged at world-ready and
 # after a game load (load recent). Post Processing must come up with Vignette off, Depth of Field off and F-number 2.5,
 # also with no Baseline pack (--set 'saved_settings.Presets={activePackId="",baselinePackIds=[],...}'), where Depth of
 # Field's default is on. Compose it, native-vulkan+pp-settings-boot.

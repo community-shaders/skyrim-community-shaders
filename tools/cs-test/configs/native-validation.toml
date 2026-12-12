@@ -1,6 +1,4 @@
-# Converted from tools/cs-ab/scenarios/native-validation.env. Old frame N became world-ready + (N - 100) for the first
-# command, then each command at 'previous' plus the old gap.
-# native.env with BasicRHI's Vulkan validation on (P6.4): Whiterun, the inventory and the map, a save and its load, then
+# native-tour with BasicRHI's Vulkan validation on: Whiterun, the inventory and the map, a save and its load, then
 # Dragonsreach, a shot at each, exit at frame 3600. Validation is slow: frame counts are frames, not seconds. Read the validation
 # messages (BasicRHI logs them) and the "[ORG native]" lines.
 extends = ["native-vulkan"]

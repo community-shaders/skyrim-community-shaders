@@ -1,4 +1,4 @@
-# FlickerScope on a still scene (plans/flickerscope.md): the autoloaded save's view outside Honningbrew Meadery, AI and time stopped,
+# FlickerScope on a still scene: the autoloaded save's view outside Honningbrew Meadery, AI and time stopped,
 # clear weather, with the debug injector writing an artifact into the instance's analysis copy every 120 frames or so. The grass and
 # trees still move in the wind. The harness scores the injector's recall and the events that match no artifact (false events).
 # Compose it with a mode: native-vulkan+flickerscope-static.

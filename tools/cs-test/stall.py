@@ -11,7 +11,7 @@ Prints, per segment (the run split at each load and at each test mark, so the wa
   (cs_slow) follow;
 - the top render gaps with their render parts (native) and the update that ran meanwhile;
 - the mean part times over the updates behind gaps of 50 ms or more, against the median update.
-- the latency chain (native, rel-latency.md): per stage, from the input poll the drawn snapshot's Main::UpdatePlayer consumed to the
+- the latency chain (native): per stage, from the input poll the drawn snapshot's Main::UpdatePlayer consumed to the
   Present, and how much newer the newest published snapshot was at the render's camera and at its Present;
 - the "look" test command's steps: from the poll that carried a step to the first Present whose camera turned.
 Gaps that span a load (the loading menu open at either update's end), the two updates at each end of a segment, and pauses

@@ -1,7 +1,7 @@
 # Cloud Shadows under a locked storm (cloud layers drawn into the reflection faces), its opacity changed and back, then a
 # coc into Dragonsreach (no full sky, so no occlusion copy) and back out to Whiterun. The layers and the occlusion cubemap
 # follow the engine's reflection cubemap, which the engine makes once a session, so the occlusion copy's client is registered
-# once, by the frame revision after setup (frame revision plan, 6.18). Opacity is a constant, so none of this may make a new
+# once, by the frame revision after setup. Opacity is a constant, so none of this may make a new
 # registration, a stale recording or a structural rebuild. Compose it: native-vulkan+cloud-shadows,
 # native-d3d12+cloud-shadows, guest+cloud-shadows.
 extends = ["base"]

@@ -1,4 +1,4 @@
-# Fly crash (plans/fly-crash.md): cellfly.toml's flight cut to its first three legs, without the bursts. Seed 1's flight
+# Fly crash: cellfly.toml's flight cut to its first three legs, without the bursts. Seed 1's flight
 # crashed about 52 s in, at cells (15, 11) to (18, 10), in the Cell animations job on the simulation lane. The fade track runs
 # through the flight, so its counts compare with cellfly's. Compose it with a mode, native-vulkan+<path to this file>; set
 # another seed with the fly step's arg ("1:2500:1500:random:<seed>:<legs>").

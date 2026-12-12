@@ -1,4 +1,4 @@
-# Presentation interpolation (plans/presinterp.md): the autoloaded save's place at 13:00, time stopped, AI off. A still burst first
+# Presentation interpolation: the autoloaded save's place at 13:00, time stopped, AI off. A still burst first
 # (grass and tree wind move on every Present). In third person and
 # then in first person with a sword drawn: a game-driven pitch sweep (player.setangle x in half-degree steps a frame apart), a
 # game-driven yaw sweep (setangle z), then an input-driven turn through the input thread ("mouse rate", which late look sees), a

@@ -1,4 +1,4 @@
-# FlickerScope while the camera turns (plans/flickerscope.md): the still scene of flickerscope-static, with the view swept by the
+# FlickerScope while the camera turns: the still scene of flickerscope-static, with the view swept by the
 # input tap ("look", no OS input) right, then left, then up and down, and the injector on. The motion vectors align the ring, so
 # injected blips must still be found while the camera moves. Compose it with a mode: native-vulkan+flickerscope-sweep.
 extends = ["base"]

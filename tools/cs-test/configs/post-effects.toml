@@ -1,4 +1,4 @@
-# The post chain's effects toggled and changed after world-ready, a shot after each change (frame revision plan 6.9).
+# The post chain's effects toggled and changed after world-ready, a shot after each change.
 # The chain runs only in Post Processing mode, so [saved_settings] sets it for the run.
 # Each change is a CS::Setting event. A change of a pass list or size builds the chain when the next revision starts; a change
 # of a value only (Mip Blend Factor 3, a blend that keeps the used mip count) must build nothing.
@@ -295,7 +295,7 @@ shot_refs = ["pp-base", "bloom-blend", "bloom-mips", "dof-on", "dof-rings", "dof
 no_log = ["the chain could not be built", "stale recording", "fatal: frame declaration:", "missed settings writer:", "the chain runs on D3D11",
 	"fatal: Post Processing:", "the post stage will never hold the chain"]
 
-# The chain never runs on D3D11 in graph mode: a frame without a held build draws no chain (phase 6 holds). It runs on the graph
+# The chain never runs on D3D11 in graph mode: a frame without a held build draws no chain. It runs on the graph
 # in most frames of the run.
 [expect.graph_frames]
 min = { "cs.pp" = 300 }

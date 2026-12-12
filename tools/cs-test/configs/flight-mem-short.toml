@@ -1,4 +1,4 @@
-# Short flight memory (plans/d3d12-flight-memory.md): flight-mem's seed-1 route cut to its first 3 legs at twice the
+# Short flight memory: flight-mem's seed-1 route cut to its first 3 legs at twice the
 # speed (5000), marks at the start, 30 s in, the end and after 20 s held still. The D3D12 allocator growth shows within
 # the first 30 s of flight-mem, so this keeps it at about a third of the run time.
 extends = ["base"]

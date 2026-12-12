@@ -1,4 +1,4 @@
-# Look hops (rel-enginelat.md): where a look step waits inside the engine. Needs the stall probe (--set env.CS_STALL_PROBE=1), whose
+# Look hops: where a look step waits inside the engine. Needs the stall probe (--set env.CS_STALL_PROBE=1), whose
 # look hops log the input poll, the player-controls movement agent, the player's transform delta sink, PlayerCharacter::Update and the
 # camera state's Update with the player's yaw to stall-hops.csv. In the pinned scene, third person then first person: 6 steps of
 # 200 counts into the look vector (look step:), then 6 steps of the same yaw straight into the player's angle at the next

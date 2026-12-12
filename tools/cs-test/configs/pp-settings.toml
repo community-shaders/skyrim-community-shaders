@@ -1,4 +1,4 @@
-# Settings survive Save and Restore Saved Settings (ppdof.md): with the CS menu open, Post Processing's effect list and a
+# Settings survive Save and Restore Saved Settings: with the CS menu open, Post Processing's effect list and a
 # Depth of Field value changed as the menu's widgets change them (cs-ui setting), saved (settings save, the menu's Save),
 # read back (settings load, Restore Saved Settings) and logged (settings show=<feature>), then the menu closed and logged
 # again. pp-settings-boot checks a restart with the saved file. Compose it, native-vulkan+pp-settings.

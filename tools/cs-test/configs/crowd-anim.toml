@@ -1,4 +1,4 @@
-# map-animation: how the update rate and the frame-job tail scale with animating NPCs. Pinned scene, stall probe on, no frame limit.
+# How the update rate and the frame-job tail scale with animating NPCs. Pinned scene, stall probe on, no frame limit.
 # Segments (stall probe marks): n0 (the scene's own actors), n40 (40 melee bandits placed at the player), n80 (40 more).
 # Combat AI off (tcai) and god mode, so the placed actors stand and animate. Compose with a mode.
 extends = ["base"]

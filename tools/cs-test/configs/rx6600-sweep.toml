@@ -1,5 +1,3 @@
-# Converted from tools/cs-ab/scenarios/rx6600-sweep.env. Old frame N became world-ready + (N - 100) for the first
-# command, then each command at 'previous' plus the old gap.
 # RX 6600: a camera sweep at the newest save to provoke device losses (hang markers on). The sweep driver
 # moves the mouse side to side for a set time after tgm. tgm first: a wolf attacks the player at the newest
 # save.

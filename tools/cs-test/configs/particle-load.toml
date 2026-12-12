@@ -1,4 +1,4 @@
-# Particle expansion cost (plans/particle-camera.md): particle-camera's Dragonsreach view with 300 heavy fires
+# Particle expansion cost: particle-camera's Dragonsreach view with 300 heavy fires
 # (FXfireWithEmbersHeavy) and 100 heavy smoke volumes (BFXSmokeBurningVolHeavy) placed at the player, then a steady look turn
 # for about 20 s, so the camera changes every render and every particle block is expanded. The periodic report (dclf.stats)
 # gives the frame values' sampling and sending times and, natively, the per-render expansion's. A timing run. Compose it:

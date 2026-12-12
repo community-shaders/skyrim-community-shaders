@@ -1,4 +1,4 @@
-# DCLF's graph changes during play (frame revision plan, steps 10a and 10c): the cull mode (occlusion, frustum, off, occlusion
+# DCLF's graph changes during play: the cull mode (occlusion, frustum, off, occlusion
 # again), then the CPU pipeline and back to the GPU one. Each toggle is an event on the DclfToggles variable. The revision that
 # carries it applies it at a Begin, and DCLF's graph conditions follow there, asking for builds inside the adoption point. The
 # builds are staged, the snapshot builder records on them with their conditions, and a Begin adopts that scene with the staged

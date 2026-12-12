@@ -1,4 +1,4 @@
-# CS_DCLF_PARITY (phase 2 of the simplification plan): set parity, the kept stores against a rebuild and the scene mirror's probe
+# CS_DCLF_PARITY: set parity, the kept stores against a rebuild and the scene mirror's probe
 # every frame, on a short walk at the autoload save. The checks log "<- OK" or name a mismatch. Read the run's log for the
 # "set parity", "persistent ... parity" and "mirror parity" lines. Compose it: guest+dclf-parity, native-vulkan+dclf-parity.
 extends = ["base"]

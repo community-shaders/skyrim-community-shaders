@@ -1,5 +1,5 @@
 # Six window resizes in one run (1920x1080 <-> 1280x720, 90 frames each), a shot after each. The intermittent native device loss after
-# a resize (decision 94) shows within two cycles here; it needs Light Limit Fix on. Compose it: native-vulkan+window-resize-stress.
+# a resize shows within two cycles here; it needs Light Limit Fix on. Compose it: native-vulkan+window-resize-stress.
 extends = ["base"]
 
 [run]

@@ -1,7 +1,7 @@
 """The machine's CPU load while a run is in the world.
 
 Other processes that keep every CPU busy (a parallel build, another game compiling shaders) starve the game: its update rate falls
-to 2-4 a second in every mode, d3d11 and guest too (post-collapse.md). A native run keeps rendering, so it shows as a collapse of
+to 2-4 a second in every mode, d3d11 and guest too. A native run keeps rendering, so it shows as a collapse of
 the game updates. The harness counts those seconds and names the busy tools, so a slow run says why.
 """
 

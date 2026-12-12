@@ -1,4 +1,4 @@
-# Exponential Height Fog's volumetric fog reading Light Limit Fix's local shadow cache (cleanup plan A13, D-1) in Dragonsreach,
+# Exponential Height Fog's volumetric fog reading Light Limit Fix's local shadow cache in Dragonsreach,
 # whose fires cast shadows. Local shadows start on (saved_settings: their hooks install only at startup), the fog and its volumetric
 # fog go on after world-ready, two shots, exit. In a graph mode the fog's client reads the cache by its published ids, so no
 # "Light Limit Fix's local shadows are on D3D11" fallback is logged. The shots should show the fires' shadows in the fog.

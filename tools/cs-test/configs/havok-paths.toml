@@ -1,4 +1,4 @@
-# havokasync (havok-design.md S2): the Havok contact paths S0 did not exercise. Riverwood's river: the player swims (water phantoms,
+# Havok contact paths a plain run does not exercise. Riverwood's river: the player swims (water phantoms,
 # PlayerCharacter::ProcessInWater, the underwater camera), then on the bank grabs an apple with Telekinesis and lets it go
 # (bhkTelekinesisListener), then three Firebolts at clutter placed at the feet (impacts, collision damage). Each part is a test
 # mark, so the [Physics] segment tables (with CS_HAVOK_PROBES=1) count the callbacks per thread for that part. Compose it with a

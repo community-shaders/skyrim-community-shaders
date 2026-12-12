@@ -1,4 +1,4 @@
-"""How evenly the drawn camera eye, the player's body and a watched NPC move across Presents (presentation-interpolation.md phase 0).
+"""How evenly the drawn camera eye, the player's body and a watched NPC move across Presents.
 
 Usage: smooth.py <run folder> [<run folder> ...] [--segment walk-start] [--skip 2] [--json out.json]
 
@@ -21,7 +21,7 @@ For player and NPC against the camera (body - eye):
 - rel d2: the RMS second difference of body - eye per Present (units). A body that holds its place on screen reads near 0.
 - rel saw: the 99th percentile of |body - eye| against a straight line fitted over +-WINDOW_MS (units).
 
-For the watched actors' points (phase 4; blank before it): a light each carries (plight, nlight) and the centre of its grass
+For the watched actors' points (blank when there is none): a light each carries (plight, nlight) and the centre of its grass
 collision bodies (pgrass, ngrass), as drawn and as their newest sample (the same names with 0), each against its body (point - body):
 rel d2 and saw as above. A point drawn ahead of its body by one period reads as a sawtooth in the newest point's d2.
 

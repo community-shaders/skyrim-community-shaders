@@ -1,4 +1,4 @@
-# The player's height between lane steps (groundhold.md): uncapped, so main passes outrun the 60 Hz lane. The player stands, then
+# The player's height between lane steps: uncapped, so main passes outrun the 60 Hz lane. The player stands, then
 # runs stall-walk's route at normal speed and at three times the speed, with a consecutive-frame burst in each part. The stall probe's
 # movement columns give the player's location and camera height per update: tools/cs-test/shake.py <run folder> reads the vertical
 # shake per segment. Compose it with a mode: native-vulkan+ground-run, guest+ground-run.

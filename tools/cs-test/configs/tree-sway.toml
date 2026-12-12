@@ -1,4 +1,4 @@
-# Near trees swaying in the wind (plans/tree-sway.md): the young tree beside Riverwood's river (river.toml's spot, looking
+# Near trees swaying in the wind: the young tree beside Riverwood's river (river.toml's spot, looking
 # north), in first person so the view does not depend on the third-person camera's distance, time stopped, AI off, in
 # SkyrimOvercastWar (000D299E: wind speed 89 of 255, no precipitation, locked before the coc). Three 100-frame bursts about
 # 5 s apart with every PNG kept, since the gust that scales the sway is a wave of each tree's clock: sway.py scores the leaves'

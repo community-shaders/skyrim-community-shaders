@@ -1,6 +1,6 @@
 # The player after a long teleport: coc Riverwood, then setpos to Bleak Falls Barrow's terrace (clouds-water's spot) with tcl;
 # time stopped, AI off, clear weather. The player's 3D moves to a cell whose category node appears after the move, so DCLF
-# finds the player's subtree in the new cell's walk before the mirror has captured it again (the retry window, bfbplayer.md).
+# finds the player's subtree in the new cell's walk before the mirror has captured it again (the retry window).
 # Shot "terrace": the player in front of the camera, drawn in every mode.
 # Compose it: d3d11+bfb-player, guest+bfb-player, native-vulkan+bfb-player, native-d3d12+bfb-player.
 extends = ["base"]

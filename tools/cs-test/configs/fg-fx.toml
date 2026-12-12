@@ -1,7 +1,7 @@
-# Frame generation with the lens and camera effects that the motion vectors do not describe (native-frame-generation-plan.md,
-# decision 8): Physical Lens's image mapping and Camera's distortion and grain on, then off, with FSR-FG on. Ghosts and the
+# Frame generation with the lens and camera effects that the motion vectors do not describe:
+# Physical Lens's image mapping and Camera's distortion and grain on, then off, with FSR-FG on. Ghosts and the
 # starburst stay off: with them on (Intensity 1, Diffraction) native Vulkan lost the device in cs.pp.physical-lens.request-plans
-# on the RX 6600 before frame generation was on (2026-11-19).
+# on the RX 6600 before frame generation was on.
 # It needs the graph post chain, so [saved_settings] sets "Post Processing Mode" for the run. Compose it with a
 # mode: native-vulkan+fg-fx, guest+fg-fx. Generated frames cannot be captured, so the shots are the rendered frames.
 extends = ["base"]

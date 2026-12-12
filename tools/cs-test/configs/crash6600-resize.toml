@@ -1,6 +1,6 @@
-# crash6600: native D3D12 lost the device on the RX 6600 0.6 s after a window resize to 1280x720 (sweep6600, 0x887A0007),
-# after FSR and XeSS had run. Three rounds of FSR, XeSS and TAA, each followed by a resize to 1280x720 and back, for the VRAM
-# a resize and the upscalers take. Compose it by path with a mode: native-vulkan+<path>, guest+<path>, native-d3d12+<path>.
+# For a native D3D12 device removal on the RX 6600 (0x887A0007) 0.6 s after a window resize to 1280x720, after FSR and XeSS had
+# run. Three rounds of FSR, XeSS and TAA, each followed by a resize to 1280x720 and back, for the VRAM a resize and the upscalers
+# take. Compose it by path with a mode: native-vulkan+<path>, guest+<path>, native-d3d12+<path>.
 extends = ["base"]
 
 [run]

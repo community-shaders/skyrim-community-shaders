@@ -12,7 +12,7 @@ A native capture's shadows folder holds (Features/ShadowMask/SunWatch.cpp):
 
 It prints, per cascade, how much of the map is empty, drawn and flattened, and which object slots the flattened part belongs
 to, by name. A flattened caster shadows everything under it: one that covers most of a map and is not terrain-sized is a draw
-gone wrong (2026-12-04: an NPC head skinned by another vertex layout covered the far cascade). Then the trace's checks, and the
+gone wrong (an NPC head skinned by another vertex layout can cover the far cascade). Then the trace's checks, and the
 audit. With --sheet it also writes the maps as one grey image. Standard library only.
 """
 

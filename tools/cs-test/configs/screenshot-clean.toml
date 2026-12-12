@@ -1,4 +1,4 @@
-# The screenshot's clean scene (frame revision plan, 6.23): captures as the menu's button takes them (shot-ui, into the user's
+# The screenshot's clean scene: captures as the menu's button takes them (shot-ui, into the user's
 # screenshot folder), an HDR toggle and a window resize, with a shot-ui after each. The clean scene's texture and client are
 # declared at setup on DisplaySize and HdrEnabled, so with HDR on the client is removed, and HDR off or a new size registers it
 # again with a revision. Expect "the copy now reads the clean scene" for the first, the after-SDR and the after-resize captures,

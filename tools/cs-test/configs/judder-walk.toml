@@ -1,4 +1,4 @@
-# Backward steps while walking (rel-judder.md): stall-walk with the stall probe on (its movement columns) and three bursts on the
+# Backward steps while walking: stall-walk with the stall probe on (its movement columns) and three bursts on the
 # route. tools/cs-test/judder.py <run folder> counts backward steps of the player and of the drawn body against the camera, per
 # update and per render; the bursts' grids show the frames around them. Compose it with a mode: native-vulkan+judder-walk,
 # guest+judder-walk, d3d11+judder-walk; add cap30.

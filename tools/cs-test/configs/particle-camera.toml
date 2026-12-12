@@ -1,9 +1,8 @@
-# Particle quads facing the drawn camera (dclf-open-defects.md, "Native: particle quads face, sort and fade by the game's
-# camera"; plans/particle-camera.md): Dragonsreach's fire pit in third person with a lit torch, AI off and time stopped. A shot
-# and a burst unpinned, then the drawn camera is pinned ("campin") and the game camera orbits the player by about 90 degrees:
-# quads faced by the game camera turn edge-on to the drawn one. A shot and a burst while turned, one turned back, then a late
-# look sweep unpinned with a burst. Native only; compose it with a mode and Camera Latency Fix:
-# native-vulkan+particle-camera+camfix. The d3d11 reference is particle-camera-d3d11 (no pin).
+# Particle quads facing the drawn camera: Dragonsreach's fire pit in third person with a lit torch, AI off and time stopped. A
+# shot and a burst unpinned, then the drawn camera is pinned ("campin") and the game camera orbits the player by about 90 degrees:
+# quads faced by the game camera turn edge-on to the drawn one. A shot and a burst while turned, one turned back, then a late look
+# sweep unpinned with a burst. Native only; compose it with a mode and Camera Latency Fix: native-vulkan+particle-camera+camfix.
+# The d3d11 reference is particle-camera-d3d11 (no pin).
 extends = ["base"]
 
 [run]

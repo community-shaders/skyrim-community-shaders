@@ -1,4 +1,4 @@
-# The rule-violation warning (cleanup plan A3 step 9, D-5). CS_ORG_TAP_ERROR_TEST raises one tap error at the first frame, and
+# The rule-violation warning. CS_ORG_TAP_ERROR_TEST raises one tap error at the first frame, and
 # CS_ORG_MISMATCH_FATAL=0 keeps the game running as a release build does. Expect one "[ORG] frame tap error:
 # <mode>: a client could not draw ..." line naming CS_ORG_TAP_ERROR_TEST and "Raised at RenderGraph/Frame/FrameDriver.cpp:<line>",
 # then "[ORG] rule violation warning raised: tap error: refused". The menu shot shows the warning at the top of the Drawcall Limit

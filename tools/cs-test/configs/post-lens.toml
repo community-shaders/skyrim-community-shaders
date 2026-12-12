@@ -1,4 +1,4 @@
-# Physical Lens and Camera FX on the post chain (frame revision plan 6.20): the lens's parts toggled, the lens model changed,
+# Physical Lens and Camera FX on the post chain: the lens's parts toggled, the lens model changed,
 # Camera FX on and off, a shot after each.
 # The chain runs only in Post Processing mode, so [saved_settings] sets it for the run.
 # ImageEffects, Diffraction and the ghosts (Intensity above zero, a derived variable) are the lens's key: each toggle builds the
@@ -178,7 +178,7 @@ shots = ["lens-all", "lens-no-starburst", "lens-no-ghosts", "lens-off-parts", "l
 no_log = ["the chain could not be built", "stale recording", "fatal: frame declaration:", "missed settings writer:", "Physical Lens or Camera FX keep one state",
 	"is not among the programs its Programs lists"]
 
-# The chain never runs on D3D11 in graph mode: a frame without a held build draws no chain (phase 6 holds). It runs on the graph
+# The chain never runs on D3D11 in graph mode: a frame without a held build draws no chain. It runs on the graph
 # in most frames of the run.
 [expect.graph_frames]
 min = { "cs.pp" = 300 }

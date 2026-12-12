@@ -1,4 +1,4 @@
-# The first world load's engine draws (plans/guestdraws.md): the autoloaded save from the main menu, a shot a second after
+# The first world load's engine draws: the autoloaded save from the main menu, a shot a second after
 # world-ready and one about ten seconds later, then exit once the first 600-frame engine draw window has logged its
 # "[ORG] engine draws: 600 frames" and "scene views" lines. Compose it: guest+first-load-draws, native-vulkan+first-load-draws.
 extends = ["base"]

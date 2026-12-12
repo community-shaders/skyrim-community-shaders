@@ -1,4 +1,4 @@
-# Screen Space GI's shape settings changed mid-session (frame revision plan, 6.6). Each change is a frame revision: Enabled
+# Screen Space GI's shape settings changed mid-session. Each change is a frame revision: Enabled
 # switches the textures between one texel and the display size and the client between the chain and the history clears;
 # GI, specular GI and the temporal denoiser are programs built off the render thread before their revision starts (specular and
 # temporal also switch the specular textures); the blur and the resolution mode switch the client (the resolution mode swaps

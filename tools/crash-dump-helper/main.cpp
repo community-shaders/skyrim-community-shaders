@@ -10,7 +10,7 @@
 //   modules), then a minidump.
 //
 // MiniDumpWriteDump suspends every thread of the process it dumps and then allocates from heaps and takes loader locks; run inside
-// the game, a thread suspended while holding the process heap's lock deadlocked it (2026-10-11). Run from here, nothing it needs
+// the game, a thread suspended while holding the process heap's lock deadlocks it. Run from here, nothing it needs
 // lives in the suspended process. The stacks are walked the same way: each thread is suspended, read and resumed from here.
 //
 // Usage: CommunityShadersCrashDump.exe <process> <request event> <done event> <section> <crash dump path> (handles in decimal).

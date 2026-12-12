@@ -1,4 +1,4 @@
-"""run.census: the CPU scheduling census beside a run (threads.py; docs/development/plans/cpu-scheduling.md) and the
+"""run.census: the CPU scheduling census beside a run (threads.py) and the
 invariant's limits in expect.sched.
 
 The recorder starts when the watch first sees the game and ends with it. After the run, threads.py's report splits the

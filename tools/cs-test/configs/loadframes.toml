@@ -1,4 +1,4 @@
-# One-frame defects after a load (plans/loadframes.md): on the autoloaded save with AI and combat off, two 150-frame bursts from
+# One-frame defects after a load: on the autoloaded save with AI and combat off, two 150-frame bursts from
 # world-ready through snapshot ~235-250, where the player's sheathed sword and arm draw another pose for one frame. It shows
 # when two games load at once (two runs started together); a stress process alone did not bring it in 15 runs. Compose it,
 # native-vulkan+loadframes, guest+loadframes.

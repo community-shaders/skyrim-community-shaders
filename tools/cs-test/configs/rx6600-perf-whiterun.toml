@@ -1,5 +1,3 @@
-# Converted from tools/cs-ab/scenarios/rx6600-perf-whiterun.env. Old frame N became world-ready + (N - 100) for the first
-# command, then each command at 'previous' plus the old gap.
 # RX 6600 timing in Whiterun (coc Whiterun from the newest save: the heavier CPU scene): 2,400 frames after the coc's
 # world-ready to settle (DCLF's pipelines compile in the first frames), then 1,000 measured, with GPU event timer blocks
 # every 250 frames. DXVK takes the RX 6600, not the integrated GPU; native D3D11 takes the default adapter (check its log).

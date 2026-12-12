@@ -1,6 +1,6 @@
 # Riverwood's dock (river-flicker's setpos steps): the player's place every 30 frames, with the footing the place step logs (the
-# controller's state and support, the body under the player). D3D11 and guest stand on the dock at z -153; native sank through it
-# (vis-defects item 4). Compose it, d3d11+river-footing, native-vulkan+river-footing.
+# controller's state and support, the body under the player). D3D11 and guest stand on the dock at z -153; native can sink through it.
+# Compose it, d3d11+river-footing, native-vulkan+river-footing.
 extends = ["base"]
 [run]
 timeout_s = 420

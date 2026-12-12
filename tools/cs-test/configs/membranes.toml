@@ -1,4 +1,4 @@
-# The world's membrane passes (membrane.md): an enchanted weapon's glow, a hit shader (fire) and Detect Life's shader on the player,
+# The world's membrane passes: an enchanted weapon's glow, a hit shader (fire) and Detect Life's shader on the player,
 # drawn by CS's world membranes in graph modes. The pinned scene of the writers config, in third person. Compose it: d3d11+membranes,
 # guest+membranes, native-vulkan+membranes, native-d3d12+membranes, and compare the shots with d3d11's.
 extends = ["base"]

@@ -1,4 +1,4 @@
-# Water reflections while a third-person camera pitches over a river (plans/presinterp2.md): river-flicker's place at Riverwood's
+# Water reflections while a third-person camera pitches over a river: river-flicker's place at Riverwood's
 # river, third person, looking down at the water. Pitch comes from the input thread ("mouse rate", native only), as a real mouse
 # gives it: first slowly (20 counts a second, under one count an update, the first pitch input of the session, so late look must
 # learn its pitch gain from it), then at a usual speed down and up (240 counts a second). A 40-frame burst in each sweep: on each

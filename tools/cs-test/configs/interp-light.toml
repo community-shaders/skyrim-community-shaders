@@ -1,4 +1,4 @@
-# Presentation interpolation phase 4 (presstep.md): interp-walk with lights on the moving bodies. The player carries a torch and the
+# Presentation interpolation of lights: interp-walk with lights on the moving bodies. The player carries a torch and the
 # watched bandit is given one, so stall-renders.csv records each light as drawn and as its newest capture (plight*, nlight*) beside
 # its body, and the centre of each body's grass collision shapes (pgrass*, ngrass*). tools/cs-test/smooth.py scores light minus body.
 # Compose it as interp-walk: native-vulkan+interp-light, and native-vulkan+interp-light+cap30 --set game.uncapped=true

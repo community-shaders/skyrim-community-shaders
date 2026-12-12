@@ -1,4 +1,4 @@
-# Other plugins' behaviour in graph modes (plans/mod-repro.md). One load, shots before and after two cocs into Whiterun with
+# Other plugins' behaviour in graph modes. One load, shots before and after two cocs into Whiterun with
 # Riverwood between, then exit. Name the plugin under test with game.mods_on and compose it with a mode:
 # native-vulkan+mod-repro --set 'game.mods_on=["Compat - Bobbing Framework"]'.
 extends = ["base"]

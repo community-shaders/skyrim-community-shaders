@@ -1,4 +1,4 @@
-# Probe (investigate/renderview): dragonsreach-capture-pan in third person, so late look orbits the eye.
+# Probe: dragonsreach-capture-pan in third person, so late look orbits the eye.
 extends = ["base"]
 
 [run]

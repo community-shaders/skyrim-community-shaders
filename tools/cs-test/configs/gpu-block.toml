@@ -1,4 +1,4 @@
-# GPU settings blocks (CS::GpuBlock) follow the adopted settings (cleanup plan B14). Each change below shapes the frame, so the
+# GPU settings blocks (CS::GpuBlock) follow the adopted settings. Each change below shapes the frame, so the
 # constants and the frame's shape must switch in the same frame: a shot on the frame the change is adopted and one on the next
 # frame must agree (no frame with fog constants for one grid or toggle and passes for the other). Covers Exponential Height
 # Fog's toggles, View Atmosphere's grid, Terrain Blending's Enabled and Screen Space Shadows' Enable. Compose it:

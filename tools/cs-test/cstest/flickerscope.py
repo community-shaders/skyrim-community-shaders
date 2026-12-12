@@ -1,4 +1,4 @@
-"""FlickerScope: the game's flicker-scope instances (src/FlickerScope, docs/development/plans/flickerscope.md), read after a run.
+"""FlickerScope: the game's flicker-scope instances (src/FlickerScope), read after a run.
 
 Each instance writes <run>/flickerscope/<name>/: events.jsonl (one line per event), summary.json (its counts, written when it
 stops), fingerprint.bin (a dHash, serial, snapshot and eye per frame, for flickerdiff.py), and with the injector on,

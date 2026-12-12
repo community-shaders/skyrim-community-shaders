@@ -1,4 +1,4 @@
-# The FSR-FG startup hang (fginn.md, dclf-open-defects.md "FSR-FG hung once at startup"): FSR frame generation saved on, so the
+# The FSR-FG startup hang (dclf-open-defects.md, "FSR-FG hung once at startup"): FSR frame generation saved on, so the
 # swap chain is wrapped at the first present, then a shot once the save is in and exit. Run it in the foreground (no
 # CS_TEST_BACKGROUND): the harness focuses the window as soon as it appears, near the swap chain's creation, which is the
 # focus change the one hang had. A hang is a status file that stops: the harness dumps every thread before it kills the game.

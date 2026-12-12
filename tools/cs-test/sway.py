@@ -1,4 +1,4 @@
-"""Foliage motion in a burst (plans/tree-sway.md): how much a still view's pixels move from frame to frame.
+"""Foliage motion in a burst: how much a still view's pixels move from frame to frame.
 
     python tools/cs-test/sway.py <run folder or burst folder> [--burst tree] [--box x0,y0,x1,y1] [--heat out.png]
 

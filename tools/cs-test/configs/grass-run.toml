@@ -1,4 +1,4 @@
-# Grass collision on a run (grasscol.md): from grass-fire's place in the open Whiterun tundra, the camera pitched down onto the
+# Grass collision on a run: from grass-fire's place in the open Whiterun tundra, the camera pitched down onto the
 # grass, the player runs west-north-west (stall-walk's route, three times the speed) and short bursts show where the grass bends. In d3d11 it bends under and around
 # the body only; grass ahead of the player must stand. Compose it with a mode: d3d11+grass-run, native-vulkan+grass-run.
 extends = ["base"]

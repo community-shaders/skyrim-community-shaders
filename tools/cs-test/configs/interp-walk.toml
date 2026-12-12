@@ -1,4 +1,4 @@
-# The presentation measurement (presentation-interpolation.md phase 0): judder-walk's run west through the pines at the normal run
+# The presentation measurement: judder-walk's run west through the pines at the normal run
 # speed for about 15 s, with a melee bandit placed at the player to chase it (AI and combat on, god mode), watched by the stall probe.
 # The bandit keeps up for about 17 s and then stops on the slope near 19860,-25470, so the route ends before that. Each Present's
 # drawn camera eye, the player's drawn row and the bandit's go to stall-renders.csv; tools/cs-test/smooth.py <run> scores how evenly

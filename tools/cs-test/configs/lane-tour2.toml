@@ -1,4 +1,4 @@
-# rw-b5b: the simulation lane's second tour, for what lane-tour does not drive. Uncapped updates (the main iteration far above the
+# The simulation lane's second tour, for what lane-tour does not drive. Uncapped updates (the main iteration far above the
 # lane's 60 Hz). God mode, combat AI off. Fast travel to Riverwood through Game.FastTravel (the map's own path, with its fade,
 # travel time and loading screen), a dialogue with the nearest non-hostile actor there (the Dialogue Menu, lip sync), the sky with
 # time sped up, and a look turn with the HUD's compass. A shot after each (by elapsed time: uncapped passes outrun frame counts).

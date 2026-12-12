@@ -38,7 +38,7 @@ def noisy(seed):
 
 
 def quarter(x, y):
-    """The scene drawn in the top-left two thirds, the rest a flat grey-blue: the 2026-11-26 failure."""
+    """The scene drawn in the top-left two thirds, the rest a flat grey-blue: a frame drawn at the wrong size."""
     if x < W * 2 // 3 and y < H * 2 // 3:
         return scene(x * 3 // 2, y * 3 // 2, 0.5)
     return 50, 55, 70

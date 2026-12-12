@@ -1,4 +1,4 @@
-# The VRAM cost of decision 6a (frame revision plan, step 8, "Measurement"): render-size textures are sized for the display.
+# The VRAM cost of sizing render-size textures for the display.
 # FSR at its lowest ratio (quality 4, a third per axis), two VRAM dumps; then native quality (0), two more. dclf:vram-json writes
 # the previous snapshot, so the second dump of each pair is the one to read. Run it at a 3840x2160 display.
 # Compose it: native-vulkan+dynres-vram. If FSR does not run on the device, change the upscale step's method.

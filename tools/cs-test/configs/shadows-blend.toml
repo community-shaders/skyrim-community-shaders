@@ -1,4 +1,4 @@
-# Terrain Blending and Screen Space Shadows toggled and changed mid-session (frame revision plan, 6.4 and 6.5). Each change is a
+# Terrain Blending and Screen Space Shadows toggled and changed mid-session. Each change is a
 # frame revision: Terrain Blending's Enabled switches its blend's client, its terrain depth clear and Screen Space Shadows' depth
 # source in one adoption; a new sample count multiplier is a program built off the render thread before its revision starts;
 # Screen Space Shadows off keeps the clear and drops the raymarch. Shots after each change settles. Compose it:

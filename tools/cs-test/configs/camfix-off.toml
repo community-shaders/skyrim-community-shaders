@@ -1,4 +1,4 @@
-# Camera Latency Fix turned off (it is on by default since decision 282): the baseline for latency comparisons. Compose it after a
+# Camera Latency Fix turned off (it is on by default): the baseline for latency comparisons. Compose it after a
 # scenario, native-vulkan+latency-look+camfix-off.
 [features]
 CameraLatencyFix = false
