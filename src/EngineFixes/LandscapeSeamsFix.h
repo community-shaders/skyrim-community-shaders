@@ -15,8 +15,6 @@ struct LandscapeSeamsFix : EngineFix
 
 	void Install() override;
 
-	void GenerateShaderPermutations(RE::BSShader* a_shader) override;
-
 	static LandscapeSeamsFix& GetInstance();
 
 	static constexpr uint32_t GridSize = 17;
@@ -97,7 +95,7 @@ struct LandscapeSeamsFix : EngineFix
 
 	/** @brief Releases land geometry the engine has dropped. Runs every frame, also outside the world or with the shader cache off. */
 	void Reset();
-	/** @brief True when this land quad geometry has blend resources and should draw with the seams permutation. */
+	/** @brief True when this land quad geometry has blend resources and its passes should carry the seams bit. */
 	bool IsBlended(RE::BSGeometry* a_geometry);
 	/** @brief Binds the quad's weights, quad data and borrowed textures to t117-t124. Render thread only, before the draw. */
 	void Bind(RE::BSGeometry* a_geometry);

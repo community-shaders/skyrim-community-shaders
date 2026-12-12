@@ -35,6 +35,19 @@ namespace ExtendedMaterials
 	static const float ParallaxFarShadowQuality = 0.5;
 	static const float TerrainParallaxShadowMaxMipLevel = 2.0;
 
+	// Values of SharedData::extendedMaterialSettings.TerrainParallaxQuality; mirror ExtendedMaterials::TerrainParallaxQualityLevel in C++.
+	// High marches terrain parallax with the fixed distance-based step count. Balanced sizes the march by the texel
+	// footprint and skips parallax in reflections. Performance also marches one mip coarser at half the
+	// step density and uses fewer directional shadow taps.
+	static const uint TerrainParallaxQualityHigh = 0;
+	static const uint TerrainParallaxQualityBalanced = 1;
+	static const uint TerrainParallaxQualityPerformance = 2;
+
+	inline uint TerrainParallaxQuality()
+	{
+		return SharedData::extendedMaterialSettings.TerrainParallaxQuality;
+	}
+
 	// Coarse height-map mip for POM march. Distance bias is applied and floored.
 	// Grazing bias is omitted — it creates discontinuous hits.
 	inline float ComputeParallaxMarchMip(float baseMip, float viewDist)
