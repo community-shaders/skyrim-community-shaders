@@ -237,7 +237,7 @@ LinearLighting::PerFrameData LinearLighting::GetCommonBufferData()
 	if (globals::features::physicalSky.loaded && globals::features::skySync.loaded) {
 		auto& physicalSky = globals::features::physicalSky;
 		auto& skySync = globals::features::skySync;
-		physicalSkyEnabled = physicalSky.IsRendering() && physicalSky.settings.overrideDirLight && skySync.loaded && skySync.settings.Enabled;
+		physicalSkyEnabled = physicalSky.OwnsDirectionalLight() && physicalSky.settings.overrideDirLight && skySync.loaded && skySync.settings.Enabled;
 	}
 
 	// Legacy light colors represent the response of a white Lambert surface.
