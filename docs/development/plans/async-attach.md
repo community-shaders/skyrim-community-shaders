@@ -170,7 +170,7 @@ a write to an object that is not in the index, or these values are read at the a
 ## 6. What the index costs per geometry
 
 With the live reads mostly gone, the seed's cost is the index itself: 131 ms to link structures, 58 ms of waiting for the lock, and 61 ms to make
-each geometry's lists. Three changes, each on its own:
+each geometry's lists. Two changes, each on its own:
 
 -   **Containers.** Most of the sets inside the reverse maps hold a few keys, yet each is a hash set with its own storage. The outer maps move
     all their values when they grow, which takes up to 8 ms in one attach. Use storage that is small for small sets, and that never moves
@@ -178,8 +178,6 @@ each geometry's lists. Three changes, each on its own:
 -   **Shorter holds by readers.** The composer holds the lock for a whole publication. It can take it per slice: a change marks its keys
     dirty in the same critical section, so an entry composed from an older value is composed again. One publication can then hold some
     siblings' old ordinals and some new ones, as it already can between the drain and the compose.
--   **Fewer lists per structure.** `Structure` has one allocation per list (chain, owners, gates, fade nodes and more). One block for all of
-    them, or storage in place for the usual sizes.
 
 Two larger changes wait for the measurement in step 6:
 
@@ -226,7 +224,7 @@ it now takes the cache misses that the capture used to take.
 - The worst update did not change (11 ms): it is object LOD blocks, or one of the index's maps moving its values to grow. `placementKeys` takes
   5 to 8 ms for that at 41,000 keys, `under` 3 ms at 18,000 nodes, `structures` 2 ms at 27,000.
 
-Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, and steps 5a to 5c build on 4.
+Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, and steps 5a and 5b build on 4.
 
 A switch turns the prepared capture off at run time. Entries in the table then go by age, and every attach captures as today.
 
