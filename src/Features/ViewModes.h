@@ -81,6 +81,16 @@ struct ViewModes : OverlayFeature
 	};
 	STATIC_ASSERT_ALIGNAS_16(GBufferCB);
 
+	/** @brief Mirrors CascadeParams in ViewModes/ShadowCascadesCS.hlsl. */
+	struct alignas(16) CascadeCB
+	{
+		float EndSplitDistances[4];
+		float StartSplitDistances[4];
+		uint32_t CascadeCount;
+		float pad0[3];
+	};
+	STATIC_ASSERT_ALIGNAS_16(CascadeCB);
+
 	/** @brief The Scene Buffers views; the values mirror the modes in ViewModes/GBufferCS.hlsl. */
 	enum class GBufferView : uint32_t
 	{
@@ -175,6 +185,13 @@ private:
 	float motionScaleMax = 32.0f;
 	/** @brief Binds a G-buffer target and its decode mode for the Scene Buffers pass; false when the target is missing. */
 	bool BindGBufferView(ID3D11DeviceContext* a_context, GBufferView a_view);
+	eastl::unique_ptr<ConstantBuffer> cascadeCB;
+	/** @brief The sun's cascade splits from the last Shadow Cascades pass, for its legend. */
+	CascadeCB lastCascades{};
+	/** @brief Binds the sun's cascade splits for the Shadow Cascades pass; false without a sun shadow light (interiors). */
+	bool BindCascadeView(ID3D11DeviceContext* a_context);
+	/** @brief Draws the Shadow Cascades legend with each cascade's distance range. */
+	void DrawCascadeLegend() const;
 	/** @brief The main camera's near and far planes from this frame's Prepass. */
 	float mainNear = 1.0f;
 	float mainFar = 1.0f;

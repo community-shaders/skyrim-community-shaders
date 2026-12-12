@@ -94,7 +94,8 @@ namespace
 	/** @brief Value printed under a gradient: whole numbers without decimals, small ranges with enough to tell apart. */
 	std::string FormatValue(float a_value)
 	{
-		if (std::abs(a_value - std::round(a_value)) < 1e-4f)
+		// Whole numbers and anything past 100 read best without decimals or exponents (1130, not 1.13e+03).
+		if (std::abs(a_value) >= 100.0f || std::abs(a_value - std::round(a_value)) < 1e-4f)
 			return std::format("{:.0f}", a_value);
 		return std::format("{:.3g}", a_value);
 	}
@@ -200,6 +201,7 @@ void ViewModes::SetupResources()
 	frameCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<FrameCB>(), "ViewModes::FrameCB");
 	textureCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<TextureCB>(), "ViewModes::TextureCB");
 	gbufferCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<GBufferCB>(), "ViewModes::GBufferCB");
+	cascadeCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<CascadeCB>(), "ViewModes::CascadeCB");
 
 	D3D11_SAMPLER_DESC samplerDesc{
 		.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -272,11 +274,13 @@ std::vector<ViewMode::Definition> ViewModes::GetViewModes()
 	};
 
 	std::vector<ViewMode::Definition> views;
+	const std::string gbuffer = T(TKEY("group_gbuffer"), "G-Buffer");
 	for (const auto& entry : entries) {
 		ViewMode::Definition view;
 		view.id = entry.id;
 		view.name = entry.name;
 		view.description = entry.description;
+		view.group = gbuffer;
 		view.kind = ViewMode::Kind::ScreenPass;
 		view.pass.shaderPath = L"Data\\Shaders\\ViewModes\\GBufferCS.hlsl";
 		const GBufferView mode = entry.view;
@@ -318,7 +322,69 @@ std::vector<ViewMode::Definition> ViewModes::GetViewModes()
 		}
 		views.push_back(std::move(view));
 	}
+
+	{
+		ViewMode::Definition view;
+		view.id = "shadow_cascades";
+		view.name = T(TKEY("view_shadow_cascades"), "Shadow Cascades");
+		view.description = T(TKEY("view_shadow_cascades_description"),
+			"Which sun shadow cascade covers each surface, with a line at each border. Each cascade further out has blurrier shadows; a shadow that pops or sharpens as you walk is crossing a border. Red has no sun shadow at all.");
+		view.group = T(TKEY("group_shadows"), "Shadows");
+		view.kind = ViewMode::Kind::ScreenPass;
+		view.pass.shaderPath = L"Data\\Shaders\\ViewModes\\ShadowCascadesCS.hlsl";
+		view.pass.bind = [this](ID3D11DeviceContext* a_context) { return BindCascadeView(a_context); };
+		view.pass.drawLegend = [this]() { DrawCascadeLegend(); };
+		views.push_back(std::move(view));
+	}
 	return views;
+}
+
+bool ViewModes::BindCascadeView(ID3D11DeviceContext* a_context)
+{
+	auto* shadowSceneNode = globals::game::smState ? globals::game::smState->shadowSceneNode[0] : nullptr;
+	auto* sun = shadowSceneNode ? shadowSceneNode->GetRuntimeData().sunShadowDirLight : nullptr;
+	if (!sun || Util::IsInterior())
+		return false;
+
+	// The same values the engine's shadow mask pass selects cascades with.
+	const auto& data = sun->GetShadowDirectionalLightRuntimeData();
+	CascadeCB cb{};
+	for (int i = 0; i < 3; i++) {
+		cb.EndSplitDistances[i] = data.endSplitDistances[i];
+		cb.StartSplitDistances[i] = data.startSplitDistances[i];
+	}
+	cb.CascadeCount = std::min(sun->shadowMapCount, 3u);
+	if (cb.CascadeCount == 0)
+		return false;
+	lastCascades = cb;
+	cascadeCB->Update(&cb, sizeof(cb));
+
+	ID3D11Buffer* buffer = cascadeCB->CB();
+	a_context->CSSetConstantBuffers(1, 1, &buffer);
+	return true;
+}
+
+void ViewModes::DrawCascadeLegend() const
+{
+	// Mirror CascadeColors in ViewModes/ShadowCascadesCS.hlsl.
+	static constexpr ImVec4 kColors[] = { { 0.20f, 0.55f, 1.00f, 1.0f }, { 0.25f, 0.85f, 0.35f, 1.0f }, { 1.00f, 0.70f, 0.15f, 1.0f } };
+	static constexpr ImVec4 kNoShadow{ 0.85f, 0.15f, 0.15f, 1.0f };
+
+	ImGui::TextUnformatted(T(TKEY("view_shadow_cascades_legend"), "Sun shadow cascade (view distance)"));
+	const auto* i18n = I18n::GetSingleton();
+	float start = 0.0f;
+	for (uint32_t i = 0; i < lastCascades.CascadeCount; i++) {
+		const float end = lastCascades.EndSplitDistances[i];
+		const auto label = i18n->Format(TKEY("legend_cascade"), { { "index", std::to_string(i) }, { "start", FormatValue(start) }, { "end", FormatValue(end) } }, "Cascade {index}: {start} - {end} units");
+		ViewMode::DrawLegendSwatch(kColors[i], label.c_str());
+		start = end;
+	}
+	if (lastCascades.CascadeCount >= 2) {
+		const auto blend = i18n->Format(TKEY("legend_cascade_blend"), { { "start", FormatValue(lastCascades.StartSplitDistances[1]) }, { "end", FormatValue(lastCascades.EndSplitDistances[0]) } }, "0 and 1 blend from {start} to {end}");
+		ImGui::TextDisabled("%s", blend.c_str());
+	}
+	ViewMode::DrawLegendSwatch(kNoShadow, T(TKEY("legend_no_sun_shadow"), "No sun shadow"));
+	ViewMode::DrawLegendSwatch(ViewMode::kSkyColor, T(TKEY("legend_sky"), "Sky"));
 }
 
 bool ViewModes::BindGBufferView(ID3D11DeviceContext* a_context, GBufferView a_view)
