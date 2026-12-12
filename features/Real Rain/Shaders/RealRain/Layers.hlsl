@@ -233,50 +233,62 @@ float3 ShellHit(uint shell, float3 direction, float horizontal)
 
 /**
  * @brief Share of a stretch of ray out in the rain: not under cover or underwater, as for the engine's drops. Tested at
- * RainLayers::CoverSamples points, jittered per pixel so cover edges dither rather than step. The precipitation occlusion
- * map only covers a box a few metres around the camera, sized for the engine's rain, and the shells reach past it: a
- * load there returns 0, which would read as cover and cut the shell along the box's edge. Past it, Skylighting's
- * top-down capture tests the point where it reaches (about 29 m around the camera). Beyond both, a point is either taken
- * as open sky, or tested at the box's edge at its own height, which carries cover the ray is under where it leaves the
- * box (an arch, an eave) out past it.
+ * RainLayers::CoverSamples points, jittered per pixel so cover edges dither rather than step.
+ *
+ * With Skylighting, its top-down capture tests every point: it covers about 29 m around the camera, the engine's
+ * precipitation occlusion map included, so one map serves the whole stretch. Points past it are open sky.
+ *
+ * Without it, the precipitation occlusion map tests them. It only covers a box a few metres around the camera, sized for
+ * the engine's rain, and the shells reach past it: a load there returns 0, which would read as cover and cut the shell
+ * along the box's edge. A point outside is either taken as open sky, or tested at the box's edge at its own height,
+ * which carries cover the ray is under where it leaves the box (an arch, an eave) out past it.
  * @param occlusionTransform Camera-relative world to the precipitation occlusion map.
  * @param near, far The stretch, m of horizontal distance along the ray.
  * @param jitter Per-pixel offset of the samples, [0, 1).
- * @param clampToMap Test points outside the map at its edge, instead of taking them as open sky.
+ * @param clampToMap Without Skylighting, test points outside the map at its edge, instead of taking them as open sky.
  */
 float OpenShare(float4x4 occlusionTransform, float3 direction, float horizontal, float near, float far, float jitter, float underwater, bool clampToMap)
 {
 	const float metresToRay = 1.0 / (max(horizontal, RainLayers::MinHorizontal) * GAME_UNIT_TO_M);  // Ray length per m, as ShellHit
-	// The map's transform is affine, so the stretch's ends map to it once and the samples lerp between them
-	const float4 nearCoord = mul(occlusionTransform, float4(direction * (near * metresToRay), 1.0));
-	const float4 farCoord = mul(occlusionTransform, float4(direction * (far * metresToRay), 1.0));
-	// The zenith capture is orthographic too. It was rendered up to ZENITH_INTERVAL frames ago, so points shift by the
-	// eye's movement since, as in Skylighting::ZenithProject
-	const bool zenithValid = SharedData::skylightingSettings.ZenithValid != 0;
-	const float3 zenithShift = SharedData::skylightingSettings.ZenithOffset;
-	const float3 zenithNear = mul(SharedData::skylightingSettings.ZenithViewProj, float4(direction * (near * metresToRay) + zenithShift, 1.0)).xyz;
-	const float3 zenithFar = mul(SharedData::skylightingSettings.ZenithViewProj, float4(direction * (far * metresToRay) + zenithShift, 1.0)).xyz;
-	float2 zenithSize = 1.0;
-	if (zenithValid)
-		TexZenithDepth.GetDimensions(zenithSize.x, zenithSize.y);
+	const float3 nearPoint = direction * (near * metresToRay);
+	const float3 farPoint = direction * (far * metresToRay);
 	float open = 0.0;
-	[unroll] for (uint sample = 0; sample < RainLayers::CoverSamples; ++sample)
+	// The same for every pixel in a frame, so the two paths never diverge. Both maps are orthographic, so the stretch's
+	// ends map to them once and the samples lerp between them
+	[branch] if (SharedData::skylightingSettings.ZenithValid)
 	{
-		float4 occlusionCoord = lerp(nearCoord, farCoord, (sample + jitter) / RainLayers::CoverSamples);
-		occlusionCoord.y = -occlusionCoord.y;
-		const bool inOcclusionMap = all(abs(occlusionCoord.xy) < 1.0);
+		// Rendered up to ZENITH_INTERVAL frames ago: points shift by the eye's movement since, as in
+		// Skylighting::ZenithProject
+		const float3 shift = SharedData::skylightingSettings.ZenithOffset;
+		const float3 zenithNear = mul(SharedData::skylightingSettings.ZenithViewProj, float4(nearPoint + shift, 1.0)).xyz;
+		const float3 zenithFar = mul(SharedData::skylightingSettings.ZenithViewProj, float4(farPoint + shift, 1.0)).xyz;
+		float2 zenithSize;
+		TexZenithDepth.GetDimensions(zenithSize.x, zenithSize.y);
+		[unroll] for (uint sample = 0; sample < RainLayers::CoverSamples; ++sample)
+		{
+			const float3 zenithCoord = lerp(zenithNear, zenithFar, (sample + jitter) / RainLayers::CoverSamples);
+			const float2 zenithUV = float2(zenithCoord.x, -zenithCoord.y) * 0.5 + 0.5;
+			const bool inZenith = all(zenithUV > 0.0 && zenithUV < 1.0) && zenithCoord.z > 0.0 && zenithCoord.z < 1.0;
+			// Open while no occluder lies above the point, as the engine map's test; depth grows downwards
+			const float occlusion = inZenith ? TexZenithDepth.Load(int3(zenithUV * zenithSize, 0)) - zenithCoord.z : 1.0;
+			open += occlusion - underwater >= 0.0 ? 1.0 : 0.0;
+		}
+	}
+	else
+	{
+		const float4 nearCoord = mul(occlusionTransform, float4(nearPoint, 1.0));
+		const float4 farCoord = mul(occlusionTransform, float4(farPoint, 1.0));
 		// Clamped half a texel inside, so the load stays on the map's outermost texels
 		const float edge = 1.0 - 1.0 / TextureSize.x;
-		const float2 occlusionUV = (clamp(occlusionCoord.xy, -edge, edge) * 0.5 + 0.5) * TextureSize.x;
-		float occlusion = inOcclusionMap || clampToMap ? -occlusionCoord.z + TexPrecipitationOcclusionTexture.Load(int3(occlusionUV, 0)).x : 1.0;
-		const float3 zenithCoord = lerp(zenithNear, zenithFar, (sample + jitter) / RainLayers::CoverSamples);
-		const float2 zenithUV = float2(zenithCoord.x, -zenithCoord.y) * 0.5 + 0.5;
-		[branch] if (!inOcclusionMap && zenithValid && all(zenithUV > 0.0 && zenithUV < 1.0) && zenithCoord.z > 0.0 && zenithCoord.z < 1.0)
+		[unroll] for (uint sample = 0; sample < RainLayers::CoverSamples; ++sample)
 		{
-			// Open while no occluder lies above the point: as the engine map's test, with depth growing downwards
-			occlusion = TexZenithDepth.Load(int3(zenithUV * zenithSize, 0)) - zenithCoord.z;
+			float4 occlusionCoord = lerp(nearCoord, farCoord, (sample + jitter) / RainLayers::CoverSamples);
+			occlusionCoord.y = -occlusionCoord.y;
+			const bool inOcclusionMap = all(abs(occlusionCoord.xy) < 1.0);
+			const float2 occlusionUV = (clamp(occlusionCoord.xy, -edge, edge) * 0.5 + 0.5) * TextureSize.x;
+			const float occlusion = inOcclusionMap || clampToMap ? -occlusionCoord.z + TexPrecipitationOcclusionTexture.Load(int3(occlusionUV, 0)).x : 1.0;
+			open += occlusion - underwater >= 0.0 ? 1.0 : 0.0;
 		}
-		open += occlusion - underwater >= 0.0 ? 1.0 : 0.0;
 	}
 	return open / RainLayers::CoverSamples;
 }
