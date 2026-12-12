@@ -431,6 +431,20 @@ std::string Feature::GetFeatureRequiredVersion(const std::string& shortName)
 	return "unknown";
 }
 
+std::string Feature::CurrentShortName(const std::string& shortName)
+{
+	static const auto currentByLegacy = [] {
+		std::unordered_map<std::string, std::string> index;
+		for (auto* feature : GetFeatureList())
+			if (auto legacy = feature->GetLegacyNames(); !legacy.shortName.empty())
+				index.emplace(std::move(legacy.shortName), feature->GetShortName());
+		return index;
+	}();
+
+	const auto it = currentByLegacy.find(shortName);
+	return it != currentByLegacy.end() ? it->second : shortName;
+}
+
 bool Feature::IsFeatureKnown(const std::string& shortName, REL::Version* outVersion)
 {
 	if (shortName.empty()) {

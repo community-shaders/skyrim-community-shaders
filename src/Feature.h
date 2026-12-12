@@ -411,6 +411,15 @@ public:
 	static Feature* FindFeatureByShortName(const std::string& shortName);
 
 	/**
+	 * @brief Maps a renamed feature's former short name to its current one, so files written before the rename (packs,
+	 * Baseline files, saved favourites and boot toggles) still reach it.
+	 *
+	 * @param shortName A short name as stored.
+	 * @return The current short name, or shortName unchanged when no feature was renamed from it.
+	 */
+	static std::string CurrentShortName(const std::string& shortName);
+
+	/**
 	 * @brief Gets sorted short names of all loaded features that appear in the menu.
 	 *
 	 * @return Sorted vector of short name strings.

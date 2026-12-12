@@ -636,7 +636,7 @@ void State::Load(bool a_allowReload)
 		ClearDisabledFeatures();
 		for (auto& [featureName, featureStatus] : disabledFeaturesJson.items()) {
 			if (featureStatus.is_boolean()) {
-				disabledFeatures[featureName] = featureStatus.get<bool>();
+				disabledFeatures[Feature::CurrentShortName(featureName)] = featureStatus.get<bool>();
 			} else {
 				logger::warn("Invalid entry for feature '{}' in 'Disable at Boot', expected boolean.", featureName);
 			}
@@ -942,7 +942,7 @@ void State::LoadFromJson(nlohmann::json& settings)
 		favoriteFeatures.clear();
 		for (auto& [featureName, isFavorite] : settings["Favorites"].items()) {
 			if (isFavorite.is_boolean() && isFavorite.get<bool>())
-				favoriteFeatures[featureName] = true;
+				favoriteFeatures[Feature::CurrentShortName(featureName)] = true;
 		}
 	}
 
