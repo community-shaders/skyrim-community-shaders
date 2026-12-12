@@ -1123,6 +1123,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(EMAT)
 	float parallaxShadowQuality = viewPosition.z < ExtendedMaterials::ParallaxCheapDistance ? ExtendedMaterials::ParallaxNearShadowQuality : ExtendedMaterials::ParallaxFarShadowQuality;
 	float terrainDirectionalShadowQuality = parallaxShadowQuality;
+#		if defined(LANDSCAPE)
+	// Performance marches the directional terrain shadow with at most two taps (ParallaxShadowTapCount(0.5)).
+	[flatten] if (ExtendedMaterials::TerrainParallaxQuality() == ExtendedMaterials::TerrainParallaxQualityPerformance)
+		terrainDirectionalShadowQuality = min(terrainDirectionalShadowQuality, ExtendedMaterials::ParallaxFarShadowQuality);
+#		endif
 #		define COMPUTE_TERRAIN_SHADOW_BASE(OUT_SH0) ExtendedMaterials::ComputeTerrainParallaxShadowBaseHeight(input, uv, terrainShadowMipLevels, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, OUT_SH0)
 #		define EVAL_TERRAIN_DIR_SHADOW(BASE_SH0, DIR_TS) ExtendedMaterials::EvaluateTerrainDirectionalParallaxShadowMultiplier(input, uv, terrainShadowMipLevels, DIR_TS, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, BASE_SH0)
 #		if defined(LANDSCAPE)
@@ -1379,7 +1384,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float weights[6];
 		weights[0] = weights[1] = weights[2] = weights[3] = weights[4] = weights[5] = 0.0;
 
-		const bool doTerrainPom = ExtendedMaterials::TerrainHasAnyDisplacement() &&
+		// Reflections show terrain small and distorted, so below High they skip the march and keep only the height blend.
+		const bool skipReflectionPom = inReflection && ExtendedMaterials::TerrainParallaxQuality() != ExtendedMaterials::TerrainParallaxQualityHigh;
+		const bool doTerrainPom = !skipReflectionPom &&
+		                          ExtendedMaterials::TerrainHasAnyDisplacement() &&
 		                          ExtendedMaterials::TerrainMaxWeightedHeightScale(input, displacementParams) > 0.01;
 		[branch] if (doTerrainPom)
 		{

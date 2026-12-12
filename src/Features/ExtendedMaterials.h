@@ -23,6 +23,15 @@ struct ExtendedMaterials : Feature
 	/** @brief Returns true for Lighting and Grass shader types. */
 	bool HasShaderDefine(RE::BSShader::Type shaderType) override;
 
+	/** @brief Values of Settings::TerrainParallaxQuality. Mirrors ExtendedMaterials::TerrainParallaxQuality* in ExtendedMaterials.hlsli. */
+	enum TerrainParallaxQualityLevel : uint
+	{
+		kTerrainParallaxHigh = 0,         ///< Fixed distance-based step count, the most accurate march.
+		kTerrainParallaxBalanced = 1,     ///< Steps sized to the texel footprint; no parallax in reflections.
+		kTerrainParallaxPerformance = 2,  ///< Balanced, plus a coarser march mip, half the steps and fewer shadow taps.
+		kTerrainParallaxCount
+	};
+
 	struct alignas(16) Settings
 	{
 		uint EnableComplexMaterial = 1;
@@ -34,7 +43,10 @@ struct ExtendedMaterials : Feature
 		uint EnableShadows = 1;
 		uint EnableParallaxWarpingFix = 1;
 
-		uint pad[2]{};
+		/** @brief Terrain parallax march quality, a TerrainParallaxQualityLevel. Mirrors CPMSettings in SharedData.hlsli. */
+		uint TerrainParallaxQuality = kTerrainParallaxBalanced;
+
+		uint pad[1]{};
 	};
 	STATIC_ASSERT_ALIGNAS_16(Settings);
 

@@ -16,9 +16,6 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 #endif
 {
 	surfaceHeight = float2(0.5, 0.0);
-#if defined(LANDSCAPE)
-	maxTexDim = maxTexDim;
-#endif
 	float3 viewDirTS = normalize(mul(tbn, viewDir));
 #if defined(LANDSCAPE)
 	viewDirTS.xy /= viewDirTS.z * 0.7 + 0.3 + params[0].FlattenAmount;
@@ -63,6 +60,28 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 		uint numSteps = uint((maxSteps * (1.0 - nearBlendToFar)) + 0.5);
 		numSteps = clamp(numSteps, 4, max(4, uint(scale * maxSteps)));
 		numSteps = (numSteps + 2) & ~3;
+		// Steps for the contact refinement pass, which subdivides the one coarse step that crossed the surface.
+		uint refineSteps = numSteps;
+
+#if defined(LANDSCAPE)
+		float marchMipLevels[6] = mipLevels;
+		[branch] if (TerrainParallaxQuality() != TerrainParallaxQualityHigh)
+		{
+			// A step finer than one texel of the sampled mip finds no new surface detail, so the coarse
+			// march takes about one step per texel the ray crosses, capped at the distance-based count above.
+			// Refinement then splits the crossing step into at most 8 (Performance: 4) and the secant below
+			// interpolates the rest.
+			const bool performance = TerrainParallaxQuality() == TerrainParallaxQualityPerformance;
+			const float marchMipBias = performance ? 1.0 : 0.0;
+			[unroll] for (uint mipIndex = 0; mipIndex < 6; mipIndex++)
+				marchMipLevels[mipIndex] = mipLevels[mipIndex] + marchMipBias;
+			const float stepsPerTexel = performance ? 0.5 : 1.0;
+			const float texelsCrossed = maxHeight * length(viewDirTS.xy) * maxTexDim * exp2(-marchMipLevels[0]) * stepsPerTexel;
+			const uint footprintSteps = max(4, (uint(ceil(texelsCrossed)) + 2) & ~3);
+			numSteps = min(numSteps, footprintSteps);
+			refineSteps = min(numSteps, performance ? 4 : 8);
+		}
+#endif
 
 		float stepSize = rcp(numSteps);
 
@@ -75,7 +94,6 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 		float2 pt1 = 0;
 		float2 pt2 = 0;
 
-		uint numStepsTemp = numSteps;
 		bool contactRefinement = false;
 
 #if defined(LANDSCAPE)
@@ -93,9 +111,9 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 			float4 currHeight;
 #if defined(LANDSCAPE)
 #	if defined(TRUE_PBR)
-			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, mipLevels, params, heightBlendSetup, w1, w2, sharedOffset, weights) * scalercp + 0.5;
+			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, marchMipLevels, params, heightBlendSetup, w1, w2, sharedOffset, weights) * scalercp + 0.5;
 #	else
-			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, mipLevels, params, heightBlendSetup, w1, w2, sharedOffset, weights) + 0.5;
+			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, marchMipLevels, params, heightBlendSetup, w1, w2, sharedOffset, weights) + 0.5;
 #	endif
 #else
 #	if defined(EM_PARALLAX_CUSTOM_HEIGHT)
@@ -161,9 +179,9 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 					prevOffset = outOffset;
 					prevBound = pt2.x;
 					prevHeight = pt2.y;
-					numSteps = numStepsTemp;
-					stepSize /= (float)numSteps;
-					offsetPerStep /= (float)numSteps;
+					numSteps = refineSteps;
+					stepSize /= (float)refineSteps;
+					offsetPerStep /= (float)refineSteps;
 					continue;
 				}
 			}

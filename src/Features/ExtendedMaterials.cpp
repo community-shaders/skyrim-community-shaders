@@ -10,7 +10,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableTerrain,
 	EnableHeightBlending,
 	EnableShadows,
-	EnableParallaxWarpingFix)
+	EnableParallaxWarpingFix,
+	TerrainParallaxQuality)
 
 void ExtendedMaterials::DataLoaded()
 {
@@ -50,6 +51,25 @@ void ExtendedMaterials::DrawSettings()
 							  "Enables terrain parallax using the alpha channel of each landscape texture. "
 							  "Therefore, all landscape textures must support parallax for this effect to work properly. "));
 	}
+	{
+		const char* qualityNames[kTerrainParallaxCount] = {
+			T(TKEY("terrain_parallax_quality_high"), "High"),
+			T(TKEY("terrain_parallax_quality_balanced"), "Balanced"),
+			T(TKEY("terrain_parallax_quality_performance"), "Performance"),
+		};
+		int quality = static_cast<int>(std::min<uint>(settings.TerrainParallaxQuality, kTerrainParallaxCount - 1));
+		if (ImGui::Combo(T(TKEY("terrain_parallax_quality"), "Terrain Parallax Quality"), &quality, qualityNames, kTerrainParallaxCount))
+			settings.TerrainParallaxQuality = static_cast<uint>(quality);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("terrain_parallax_quality_tooltip"),
+								  "How terrain parallax is traced.\n"
+								  "High: a fixed number of steps per pixel, as in earlier versions.\n"
+								  "Balanced: about one step per height-map texel, so distant and steeply viewed terrain takes fewer steps; "
+								  "reflections skip parallax. Looks the same as High in normal play.\n"
+								  "Performance: Balanced with a coarser height map, half the steps and fewer soft-shadow samples. "
+								  "Relief is slightly softer."));
+		}
+	}
 	ImGui::Checkbox(T(TKEY("enable_height_blending"), "Enable Terrain Height Blending"), (bool*)&settings.EnableHeightBlending);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("enable_height_blending_tooltip"), "Enables landscape texture blending based on parallax. "));
@@ -72,6 +92,8 @@ void ExtendedMaterials::DrawSettings()
 void ExtendedMaterials::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	if (settings.TerrainParallaxQuality >= kTerrainParallaxCount)
+		settings.TerrainParallaxQuality = Settings{}.TerrainParallaxQuality;
 }
 
 void ExtendedMaterials::SaveSettings(json& o_json)
