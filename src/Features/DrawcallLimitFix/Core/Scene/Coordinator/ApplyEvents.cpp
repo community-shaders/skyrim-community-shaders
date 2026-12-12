@@ -285,7 +285,8 @@ namespace DCLF::Scene
 				for (auto& pin : event->pins)
 					retiring.references.emplace_back(std::move(pin));
 				event->pins.clear();
-				if (event->captured) {
+				// The scene tree may still read a capture (TreeLane). Then the last of the two lets go of its references.
+				if (event->captured.use_count() == 1) {
 					for (auto& pin : event->captured->pins)
 						retiring.references.emplace_back(std::move(pin));
 					event->captured->pins.clear();
