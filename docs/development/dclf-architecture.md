@@ -58,6 +58,11 @@ the addresses in comments and below are AE 1.6.1170's.
     miss is a defect the parities find, never something a periodic re-read hides.
 5.  **Lock-free by construction.** Data moves between threads as immutable publications, messages and pooled versions. No
     pipeline waits on a mutex in the normal path, and none is tuned faster instead of restructured.
+6.  **The engine renders nothing in the graph modes.** Community Shaders is a full port of the engine's rendering there. An engine
+    draw that gets through is a gap to close, and one that no check reports is a defect too.
+7.  **One owner, one code path.** DCLF owns the data of what it has taken over, and nothing reads the engine's copy of it. There is
+    no second way to get the same result: no copy made when something first asks, no switch that brings an old path back, no
+    reader that tries one source and then another. What the one path can't do is fixed there.
 
 The CPU-driven pipeline, an experiment behind `dclf:pipeline=cpu`, suspends policies 1 and 2 while it runs
 ([The CPU-driven pipeline](#the-cpu-driven-pipeline-experiment)).
