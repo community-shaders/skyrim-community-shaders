@@ -4,7 +4,8 @@ A design. Nothing here is built. It starts from the scene index, the numbers (ti
 [dclf-architecture.md](../dclf-architecture.md#the-scene-index) describes them.
 
 Figures are measured unless marked "estimate". They come from 31 s of fast flight over the worst cells, except where a load is
-named. The per-part shares were taken with timers in the code, on a machine that was also compiling.
+named. The per-part shares were taken with timers in the code, on a machine that was also compiling. The timers raise the hook's
+total from 866 to about 1050 ms and the seed's from 455 to 574, so use their parts as shares, not as savings.
 
 ## 1. Summary
 
@@ -114,7 +115,7 @@ No. An arrival is already one: written once by the hook, then read by anyone who
 -   It would not free the main thread of locks either. The engine's writers publish from the main thread and need the newest
     place, not a version.
 
-What leaves the main thread is the exclusive lock of the link step and the wait for it, 101 of the seed's 574 ms. What stays is
+What leaves the main thread is the link step under its exclusive lock and the wait for that lock, 39% of the seed. What stays is
 shared locks in the write hooks, and the jobs hold theirs for at most 64 objects at a time (0.5 to 0.7 ms at worst today).
 
 ### 3.5 Should the leave job and the prune join the graph?
@@ -168,11 +169,13 @@ Two changes, both on the attaching thread and independent of the rest:
     attach. A fade node on the chain is still pinned for the properties that name it. This saves about 105 ms and 30% of the pins
     (estimate). Risk: recapturing the ancestors also repairs an edit the hooks missed. The mirror parity check must pass first,
     over loads and cell changes.
--   **A material already held is not copied again.** Every write to a material is hooked and captures it, so a held copy is
-    current. A small fixed table says which materials are held. The coordinator keeps its reference while the entry stands, so the
+-   **A material already held is not copied again.** The engine's material writes that DCLF knows are hooked and capture it, so a
+    held copy is current. A write outside those hooks, such as another plugin's, is repaired today by the next attach's copy, and
+    would no longer be. A small fixed table says which materials are held. The coordinator keeps its reference while the entry stands, so the
     address cannot be reused. The hook stamps the entry with its number, and the coordinator clears it only when that number is
     below the batch's floor, or a copy could be let go just before the event that names it arrives. This saves about 95 ms
-    (estimate). A check mode copies anyway and compares.
+    (estimate). A check mode copies anyway and compares,
+    and must run clean over loads, cell changes and combat before the copy goes.
 
 ## 5. Order and races
 
