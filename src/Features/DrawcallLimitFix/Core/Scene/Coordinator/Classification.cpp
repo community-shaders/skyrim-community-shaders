@@ -442,6 +442,24 @@ namespace DCLF::Scene
 		return false;
 	}
 
+	std::string Coordinator::DescribeUnpinned(const void* a_geometry, const void* a_categoryNode) const
+	{
+		// The mirror's facts only: with no pin, the object itself may be gone.
+		std::string chain;
+		std::uint32_t depth = 0;
+		for (const void* key = a_geometry; key && depth < 32; ++depth) {
+			const auto* record = mirror.Node(key);
+			const auto* rtti = record ? static_cast<const RE::NiRTTI*>(record->rtti) : nullptr;
+			chain += fmt::format("{}{} {}", depth ? " <- " : "", rtti && rtti->name ? rtti->name : "?", key);
+			if (key == a_categoryNode)
+				break;
+			key = record ? record->parent : nullptr;
+		}
+		const auto* record = mirror.Node(a_geometry);
+		return fmt::format("{} under {} {} (capture {}): {}", addSource == TrackSource::CategoryAppeared ? "an appeared category's walk" : "an attach event",
+			ViewRoot(a_categoryNode) ? "the view root" : "category node", a_categoryNode, record ? record->sequence : 0, chain);
+	}
+
 	void Coordinator::AddGeometry(RE::BSGeometry* a_geometry, RE::NiNode* a_categoryNode, Ineligible a_parentReason, bool a_live, GeometryPrep& a_prep)
 	{
 		// The reads were the prepare's. Here are the stores, in event order.
@@ -457,7 +475,7 @@ namespace DCLF::Scene
 			// Nothing holds it, because it left or a pin is missing.
 			++referenceStats.refused;
 			if (mirror.Node(a_geometry))
-				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unpinned, a_geometry);
+				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unpinned, a_geometry, [&] { return DescribeUnpinned(a_geometry, a_categoryNode); });
 			++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::Reference)];
 			return;
 		}
