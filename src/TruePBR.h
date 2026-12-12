@@ -169,6 +169,13 @@ public:
 	 */
 	void SetShaderResources(ID3D11DeviceContext* a_context);
 	/**
+	 * @brief Returns the displacement map last set for landscape layer `layer` (t80 + layer).
+	 * @param layer Landscape layer, 0-5.
+	 * @return The SRV, or nullptr when none was set. The shader reads it only for tiles whose
+	 * PBRFlags mark displacement, so a value left from an earlier draw is never sampled.
+	 */
+	ID3D11ShaderResourceView* GetLandscapeDisplacementSRV(uint32_t layer) const;
+	/**
 	 * @brief Pre-compiles all PBR-specific lighting shader permutations.
 	 * @param shader The BSShader whose PBR permutations to generate.
 	 */

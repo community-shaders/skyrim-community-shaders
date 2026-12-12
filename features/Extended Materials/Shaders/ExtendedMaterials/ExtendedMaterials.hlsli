@@ -27,13 +27,20 @@ struct DisplacementParams
 	float FlattenAmount;
 };
 
+#include "ExtendedMaterials/ExtendedMaterialsHeightPyramid.hlsli"
+
 namespace ExtendedMaterials
 {
-	static const float ShadowIntensity = 2.0;
 	static const float ParallaxCheapDistance = 1024.0;
 	static const float ParallaxNearShadowQuality = 1.0;
 	static const float ParallaxFarShadowQuality = 0.5;
-	static const float TerrainParallaxShadowMaxMipLevel = 2.0;
+	// Point lights run the shadow trace once per light, so they get a smaller cell budget.
+	static const float ParallaxPointShadowQualityScale = 0.25;
+
+	// Cells the view-ray trace may visit; a typical ray needs well under half.
+	static const uint ParallaxTraceMaxIterations = 48;
+	// Bisection steps on a bracketed crossing before the final secant step.
+	static const uint ParallaxTraceBisections = 3;
 
 	// Coarse height-map mip for POM march. Distance bias is applied and floored.
 	// Grazing bias is omitted — it creates discontinuous hits.
@@ -46,16 +53,10 @@ namespace ExtendedMaterials
 		return floor(m);
 	}
 
-	inline uint ParallaxShadowTapCount(float quality)
+	/// Cells the shadow trace may visit at a quality in (0, 1].
+	inline uint ParallaxShadowIterations(float quality)
 	{
-		uint taps = 1;
-		if (quality > 0.25)
-			taps++;
-		if (quality > 0.5)
-			taps++;
-		if (quality > 0.75)
-			taps++;
-		return taps;
+		return (uint)lerp(4.0, 24.0, saturate(quality));
 	}
 
 	float ScaleDisplacement(float displacement, DisplacementParams params)

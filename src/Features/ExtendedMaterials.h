@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Buffer.h"
+#include "ExtendedMaterials/HeightPyramidCache.h"
 
 struct ExtendedMaterials : Feature
 {
@@ -45,6 +46,23 @@ struct ExtendedMaterials : Feature
 
 	/** @brief Draws the ImGui settings UI for complex material, parallax, and shadow options. */
 	virtual void DrawSettings() override;
+
+	/** @brief Creates the height pyramid array (HeightPyramidCache). */
+	virtual void SetupResources() override;
+
+	/** @brief Drops the height pyramid build shaders so they recompile on next use. */
+	virtual void ClearShaderCache() override;
+
+	/**
+	 * @brief Resolves the current Lighting draw's height textures to height pyramid slices,
+	 * building any pyramid seen for the first time, writes them to the permutation buffer and
+	 * binds the pyramid array. Does nothing for non-Lighting draws.
+	 * @param context Immediate context.
+	 * @note Call from State::Draw before the permutation buffer is uploaded.
+	 */
+	void PrepareHeightPyramids(ID3D11DeviceContext* context);
+
+	HeightPyramidCache heightPyramids;
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;

@@ -1,267 +1,155 @@
 #ifndef EXTENDED_MATERIALS_PARALLAX_CORE_HLSLI
 #define EXTENDED_MATERIALS_PARALLAX_CORE_HLSLI
 
-// EM_PARALLAX_CUSTOM_HEIGHT swaps the height texture for EMParallaxCustomHeight in the non-landscape march and soft shadow.
+// Parallax occlusion mapping and parallax soft shadows for meshes and landscape, both traced
+// through the height pyramid (ExtendedMaterialsHeightTrace.hlsli).
+//
+// View ray: it enters the height field at normalized height 1, at UV coords + V * minHeight,
+// and leaves at height 0, maxHeight further along -V, where V is the tangent-space view
+// direction with its slope softened (z * 0.7 + 0.3) to bound grazing offsets.
+//
+// EM_PARALLAX_CUSTOM_HEIGHT swaps the mesh height texture for a function the includer defines:
+//   float  EMParallaxCustomHeight(float2 uv, float mip)
+//       Raw height at uv, in the texture channel's units (AdjustDisplacementNormalized follows).
+//   float2 EMParallaxCustomHeightBounds(float2 uv, float2 textureBounds)
+//       Conservative raw (min, max) of EMParallaxCustomHeight over the pyramid cell at uv,
+//       given textureBounds, the same range of the material's height texture there. A height
+//       that only carves the texture (footprints in snow) keeps the texture's maximum, so the
+//       trace still skips empty space as fast; the minimum only gates the shadow's early-out.
 #if defined(LANDSCAPE) && defined(EM_PARALLAX_CUSTOM_HEIGHT)
 #	error EM_PARALLAX_CUSTOM_HEIGHT has no landscape path
 #endif
 
-#if defined(LANDSCAPE)
+#if !defined(LANDSCAPE)
+
+/// Normalized height of the mesh height source at uv.
+float MeshParallaxHeight(float2 uv, float mip, Texture2D<float4> tex, SamplerState texSampler, uint channel, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset)
+{
+	float h;
+#	if defined(EM_PARALLAX_CUSTOM_HEIGHT)
+	h = EMParallaxCustomHeight(uv, mip);
+#	else
+#		if defined(TERRAIN_VARIATION)
+	[branch] if (applyMeshTV)
+		h = StochasticHeightChannel(tex, texSampler, uv, mip, channel, meshOffset);
+	else
+#		endif
+		h = tex.SampleLevel(texSampler, uv, mip)[channel];
+#	endif
+	return AdjustDisplacementNormalized(h, params);
+}
+
+/// Normalized (min, max) of the mesh height source over the level-`level` cell at uv.
+float2 MeshParallaxHeightBounds(float2 uv, uint level, uint slice, bool stochastic, DisplacementParams params, StochasticOffsets meshOffset)
+{
+	float2 raw = stochastic ? PyramidBoundsStochastic(slice, level, uv, meshOffset) : PyramidBounds(slice, level, uv);
+#	if defined(EM_PARALLAX_CUSTOM_HEIGHT)
+	raw = EMParallaxCustomHeightBounds(uv, raw);
+#	endif
+	const float a = AdjustDisplacementNormalized(raw.x, params);
+	const float b = AdjustDisplacementNormalized(raw.y, params);
+	return float2(min(a, b), max(a, b));
+}
+
+#	define EM_TRACE_SUFFIX Mesh
+#	define EM_TRACE_PARAMS , uint slice, bool stochastic, float mip, Texture2D<float4> tex, SamplerState texSampler, uint channel, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset
+#	define EM_TRACE_BOUNDS(UV, LEVEL) MeshParallaxHeightBounds(UV, LEVEL, slice, stochastic, params, meshOffset)
+#	define EM_TRACE_HEIGHT(UV) MeshParallaxHeight(UV, mip, tex, texSampler, channel, params, applyMeshTV, meshOffset)
+#	include "ExtendedMaterials/ExtendedMaterialsHeightTrace.hlsli"
+
+inline bool MeshParallaxIsStochastic(bool applyMeshTV)
+{
+#	if defined(TERRAIN_VARIATION)
+	return applyMeshTV;
+#	else
+	return false;
+#	endif
+}
+
+/// Parallax-displaced UV of a mesh. heightSource is HeightSourceMeshParallax or
+/// HeightSourceMeshEnvMask, the source whose pyramid matches tex and channel.
+float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 viewDir, float3x3 tbn, float noise, Texture2D<float4> tex, SamplerState texSampler, uint channel, uint heightSource, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset, out float2 surfaceHeight)
+{
+	surfaceHeight = float2(0.5, 0.0);
+	const float maxHeight = 0.1 * params.HeightScale;
+	[branch] if (maxHeight <= 1e-5) return coords;
+
+	float3 viewDirTS = normalize(mul(tbn, viewDir));
+	viewDirTS.xy /= viewDirTS.z * 0.7 + 0.3 + params.FlattenAmount;
+	const float2 start = coords + viewDirTS.xy * (0.5 * maxHeight);
+	const float2 delta = -viewDirTS.xy * maxHeight;
+
+	const uint slice = HeightPyramidSlice(heightSource);
+	const bool stochastic = MeshParallaxIsStochastic(applyMeshTV);
+	bool hit;
+	const float s = TraceParallaxMarchMesh(start, delta, PyramidMinLevel(slice, mipLevel), PyramidTexelsPerUV(slice, mipLevel), hit,
+		slice, stochastic, mipLevel, tex, texSampler, channel, params, applyMeshTV, meshOffset);
+
+	surfaceHeight = float2(saturate(1.0 - s), hit ? smoothstep(0.0, 0.01, params.HeightScale) : 0.0);
+	return start + delta * s;
+}
+
+// https://advances.realtimerendering.com/s2006/Tatarchuk-POM.pdf
+/// Parallax soft shadow of a mesh toward tangent-space light L, from raw height sh0 at coords
+/// (read from the same source as the march; with EM_PARALLAX_CUSTOM_HEIGHT, from the custom height).
+float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, float sh0, Texture2D<float4> tex, SamplerState texSampler, uint channel, uint heightSource, float quality, float noise, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset)
+{
+	[branch] if (quality <= 0.0 || params.HeightScale <= 1e-4) return 1.0;
+
+	const uint slice = HeightPyramidSlice(heightSource);
+	const bool stochastic = MeshParallaxIsStochastic(applyMeshTV);
+	const float h0 = AdjustDisplacementNormalized(sh0, params);
+	const float hMax = MeshParallaxHeightBounds(coords, PyramidLevels - 1, slice, stochastic, params, meshOffset).y;
+	const ParallaxShadowRay ray = MakeParallaxShadowRay(L, 0.1 * params.HeightScale, h0, hMax, rcp(PyramidTexelsPerUV(slice, mipLevel)));
+	[branch] if (ray.riseMax <= 1e-4) return 1.0;
+
+	const float visibility = TraceParallaxShadowMesh(coords, h0, ray, PyramidMinLevel(slice, mipLevel), ParallaxShadowIterations(quality), noise,
+		slice, stochastic, mipLevel, tex, texSampler, channel, params, applyMeshTV, meshOffset);
+	return ParallaxShadowFinish(visibility);
+}
+
+#else  // LANDSCAPE
+
+/// Parallax-displaced UV of the landscape, and the height-blend weights at it.
 float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mipLevels[6], float maxTexDim, float3 viewDir, float3x3 tbn, float noise, DisplacementParams params[6],
 	StochasticOffsets sharedOffset,
 	out float2 surfaceHeight,
 	out float weights[6])
-#else
-float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 viewDir, float3x3 tbn, float noise, Texture2D<float4> tex, SamplerState texSampler, uint channel, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset, out float2 surfaceHeight)
-#endif
 {
 	surfaceHeight = float2(0.5, 0.0);
-#if defined(LANDSCAPE)
-	maxTexDim = maxTexDim;
-#endif
+	weights[0] = input.LandBlendWeights1.x;
+	weights[1] = input.LandBlendWeights1.y;
+	weights[2] = input.LandBlendWeights1.z;
+	weights[3] = input.LandBlendWeights1.w;
+	weights[4] = input.LandBlendWeights2.x;
+	weights[5] = input.LandBlendWeights2.y;
+
+	const float nearBlendToFar = smoothstep(1024.0 * 1024.0, 2048.0 * 2048.0, distance * distance);
+	[branch] if (nearBlendToFar >= 1.0) return coords;
+
 	float3 viewDirTS = normalize(mul(tbn, viewDir));
-#if defined(LANDSCAPE)
 	viewDirTS.xy /= viewDirTS.z * 0.7 + 0.3 + params[0].FlattenAmount;
-#else
-	viewDirTS.xy /= viewDirTS.z * 0.7 + 0.3 + params.FlattenAmount;
-#endif
 
-#if defined(LANDSCAPE)
-	float distSq = dot(distance, distance);
-	float nearBlendToFar = smoothstep(1024.0 * 1024.0, 2048.0 * 2048.0, distSq);
-	float blendFactor = SharedData::extendedMaterialSettings.EnableHeightBlending ? sqrt(saturate(1 - nearBlendToFar)) : 0;
-	float4 w1 = lerp(input.LandBlendWeights1, smoothstep(0, 1, input.LandBlendWeights1), blendFactor);
-	float2 w2 = lerp(input.LandBlendWeights2.xy, smoothstep(0, 1, input.LandBlendWeights2.xy), blendFactor);
-#	if defined(TRUE_PBR)
-	float scale = TerrainMaxWeightedHeightScaleW(w1, w2, params);
-	float scalercp = rcp(max(scale, 1e-4));
-	float maxHeight = 0.1 * scale;
-#	else
-	float scale = 1;
-	float maxHeight = 0.1 * scale;
-#	endif
-#else
-	float nearBlendToFar = 0.0;
-	float scale = params.HeightScale;
-	float maxHeight = 0.1 * scale;
-#endif
-	float minHeight = maxHeight * 0.5;
+	const float blendFactor = SharedData::extendedMaterialSettings.EnableHeightBlending ? sqrt(saturate(1 - nearBlendToFar)) : 0;
+	const float4 w1 = lerp(input.LandBlendWeights1, smoothstep(0, 1, input.LandBlendWeights1), blendFactor);
+	const float2 w2 = lerp(input.LandBlendWeights2.xy, smoothstep(0, 1, input.LandBlendWeights2.xy), blendFactor);
+	const TerrainHeightBlend blend = PrepareTerrainHeightBlend(blendFactor, w1, w2, params);
+	const TerrainHeightUnits units = GetTerrainHeightUnits(w1, w2, params);
 
-	float2 resultCoords = coords;
+	const float2 start = coords + viewDirTS.xy * (0.5 * units.maxHeight);
+	const float2 delta = -viewDirTS.xy * units.maxHeight;
+	bool hit;
+	const float s = TraceParallaxMarchTerrain(start, delta, TerrainPyramidMinLevel(blend, mipLevels[0]), TerrainPyramidTexelsPerUV(blend, mipLevels[0]), hit,
+		input, mipLevels, params, blend, w1, w2, sharedOffset, units.heightNorm, noise);
 
-#if defined(LANDSCAPE)
-	if (nearBlendToFar < 1.0) {
-#else
-#	if defined(TRUE_PBR)
-	if ((PBRFlags & PBR::Flags::InterlayerParallax) != 0 || nearBlendToFar < 1.0)
-#	else
-	if (nearBlendToFar < 1.0)
-#	endif
-	{
-#endif
-		const float maxSteps = 16;
-		uint numSteps = uint((maxSteps * (1.0 - nearBlendToFar)) + 0.5);
-		numSteps = clamp(numSteps, 4, max(4, uint(scale * maxSteps)));
-		numSteps = (numSteps + 2) & ~3;
-
-		float stepSize = rcp(numSteps);
-
-		float2 offsetPerStep = viewDirTS.xy * float2(maxHeight, maxHeight) * stepSize.xx;
-		float2 prevOffset = viewDirTS.xy * float2(minHeight, minHeight) + coords.xy;
-
-		float prevBound = 1.0;
-		float prevHeight = 1.0;
-
-		float2 pt1 = 0;
-		float2 pt2 = 0;
-
-		uint numStepsTemp = numSteps;
-		bool contactRefinement = false;
-
-#if defined(LANDSCAPE)
-		// Every step blends with the same weights, so their normalization and log2 terms are hoisted out of the march.
-		TerrainHeightBlend heightBlendSetup = PrepareTerrainHeightBlend(blendFactor, w1, w2, params);
-#endif
-
-		[loop] while (numSteps > 0)
-		{
-			float4 currentOffset[2];
-			currentOffset[0] = prevOffset.xyxy - float4(1, 1, 2, 2) * offsetPerStep.xyxy;
-			currentOffset[1] = prevOffset.xyxy - float4(3, 3, 4, 4) * offsetPerStep.xyxy;
-			float4 currentBound = prevBound.xxxx - float4(1, 2, 3, 4) * stepSize;
-
-			float4 currHeight;
-#if defined(LANDSCAPE)
-#	if defined(TRUE_PBR)
-			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, mipLevels, params, heightBlendSetup, w1, w2, sharedOffset, weights) * scalercp + 0.5;
-#	else
-			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, mipLevels, params, heightBlendSetup, w1, w2, sharedOffset, weights) + 0.5;
-#	endif
-#else
-#	if defined(EM_PARALLAX_CUSTOM_HEIGHT)
-			// The includer defines EM_PARALLAX_CUSTOM_HEIGHT and float EMParallaxCustomHeight(float2 uv, float mip).
-			currHeight.x = EMParallaxCustomHeight(currentOffset[0].xy, mipLevel);
-			currHeight.y = EMParallaxCustomHeight(currentOffset[0].zw, mipLevel);
-			currHeight.z = EMParallaxCustomHeight(currentOffset[1].xy, mipLevel);
-			currHeight.w = EMParallaxCustomHeight(currentOffset[1].zw, mipLevel);
-#	else
-#		if defined(TERRAIN_VARIATION)
-			[branch] if (applyMeshTV)
-			{
-				currHeight.x = StochasticHeightChannel(tex, texSampler, currentOffset[0].xy, mipLevel, channel, meshOffset);
-				currHeight.y = StochasticHeightChannel(tex, texSampler, currentOffset[0].zw, mipLevel, channel, meshOffset);
-				currHeight.z = StochasticHeightChannel(tex, texSampler, currentOffset[1].xy, mipLevel, channel, meshOffset);
-				currHeight.w = StochasticHeightChannel(tex, texSampler, currentOffset[1].zw, mipLevel, channel, meshOffset);
-			}
-			else
-#		endif
-			{
-				currHeight.x = tex.SampleLevel(texSampler, currentOffset[0].xy, mipLevel)[channel];
-				currHeight.y = tex.SampleLevel(texSampler, currentOffset[0].zw, mipLevel)[channel];
-				currHeight.z = tex.SampleLevel(texSampler, currentOffset[1].xy, mipLevel)[channel];
-				currHeight.w = tex.SampleLevel(texSampler, currentOffset[1].zw, mipLevel)[channel];
-			}
-#	endif
-
-			currHeight = AdjustDisplacementNormalized(currHeight, params);
-#endif
-
-			bool4 testResult = currHeight >= currentBound;
-			[branch] if (any(testResult))
-			{
-				float2 outOffset = 0;
-				[flatten] if (testResult.w)
-				{
-					outOffset = currentOffset[1].xy;
-					pt1 = float2(currentBound.w, currHeight.w);
-					pt2 = float2(currentBound.z, currHeight.z);
-				}
-				[flatten] if (testResult.z)
-				{
-					outOffset = currentOffset[0].zw;
-					pt1 = float2(currentBound.z, currHeight.z);
-					pt2 = float2(currentBound.y, currHeight.y);
-				}
-				[flatten] if (testResult.y)
-				{
-					outOffset = currentOffset[0].xy;
-					pt1 = float2(currentBound.y, currHeight.y);
-					pt2 = float2(currentBound.x, currHeight.x);
-				}
-				[flatten] if (testResult.x)
-				{
-					outOffset = prevOffset;
-					pt1 = float2(currentBound.x, currHeight.x);
-					pt2 = float2(prevBound, prevHeight);
-				}
-				if (contactRefinement) {
-					break;
-				} else {
-					contactRefinement = true;
-					prevOffset = outOffset;
-					prevBound = pt2.x;
-					prevHeight = pt2.y;
-					numSteps = numStepsTemp;
-					stepSize /= (float)numSteps;
-					offsetPerStep /= (float)numSteps;
-					continue;
-				}
-			}
-
-			prevOffset = currentOffset[1].zw;
-			prevBound = currentBound.w;
-			prevHeight = currHeight.w;
-			numSteps -= 4;
-		}
-
-		float delta2 = pt2.x - pt2.y;
-		float delta1 = pt1.x - pt1.y;
-		float denominator = delta2 - delta1;
-
-		float parallaxAmount = 0.0;
-		[flatten] if (denominator == 0.0)
-		{
-			parallaxAmount = 0.0;
-		}
-		else
-		{
-			parallaxAmount = (pt1.x * delta2 - pt2.x * delta1) / denominator;
-		}
-
-#if defined(TRUE_PBR)
-		if ((PBRFlags & PBR::Flags::InterlayerParallax) != 0)
-			nearBlendToFar = 0;
-		else
-#endif
-			nearBlendToFar *= nearBlendToFar;
-		float offset = (1.0 - parallaxAmount) * -maxHeight + minHeight;
-		surfaceHeight = float2(saturate(parallaxAmount), contactRefinement ? (1.0 - nearBlendToFar) * smoothstep(0.0, 0.01, scale) : 0.0);
-		resultCoords = lerp(viewDirTS.xy * offset + coords.xy, coords, nearBlendToFar);
-	} else {
-#if defined(LANDSCAPE)
-		weights[0] = input.LandBlendWeights1.x;
-		weights[1] = input.LandBlendWeights1.y;
-		weights[2] = input.LandBlendWeights1.z;
-		weights[3] = input.LandBlendWeights1.w;
-		weights[4] = input.LandBlendWeights2.x;
-		weights[5] = input.LandBlendWeights2.y;
-#endif
-		surfaceHeight = float2(0.5, 0.0);
-	}
-
+	const float fade = nearBlendToFar * nearBlendToFar;
+	surfaceHeight = float2(saturate(1.0 - s), hit ? (1.0 - fade) * smoothstep(0.0, 0.01, units.scale) : 0.0);
+	const float2 resultCoords = lerp(start + delta * s, coords, fade);
+	// Height-blend weights at the displaced point.
+	GetTerrainHeightPrepared(noise, input, resultCoords, mipLevels, params, blend, w1, w2, sharedOffset, weights);
 	return resultCoords;
 }
 
-#if !defined(LANDSCAPE)
-// https://advances.realtimerendering.com/s2006/Tatarchuk-POM.pdf
-// With EM_PARALLAX_CUSTOM_HEIGHT the taps read EMParallaxCustomHeight, and the caller passes sh0 from it.
-float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, float sh0, Texture2D<float4> tex, SamplerState texSampler, uint channel, float quality, float noise, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset)
-{
-	[branch] if (quality > 0.0)
-	{
-		sh0 = AdjustDisplacementNormalized(sh0, params);
-		uint tapCount = ParallaxShadowTapCount(quality);
-		float shadowStrength = ShadowIntensity * (4.0 / tapCount);
-		float2 rayDir = L.xy * 0.1 * params.HeightScale;
-		float4 multipliers = rcp((float4(1, 2, 3, 4) + noise));
-		float4 sh = sh0.xxxx;
-#	if defined(EM_PARALLAX_CUSTOM_HEIGHT)
-		sh.x = AdjustDisplacementNormalized(EMParallaxCustomHeight(coords + rayDir * multipliers.x, mipLevel), params);
-		if (quality > 0.25)
-			sh.y = AdjustDisplacementNormalized(EMParallaxCustomHeight(coords + rayDir * multipliers.y, mipLevel), params);
-		if (quality > 0.5)
-			sh.z = AdjustDisplacementNormalized(EMParallaxCustomHeight(coords + rayDir * multipliers.z, mipLevel), params);
-		if (quality > 0.75)
-			sh.w = AdjustDisplacementNormalized(EMParallaxCustomHeight(coords + rayDir * multipliers.w, mipLevel), params);
-#	else
-#		if defined(TERRAIN_VARIATION)
-		[branch] if (applyMeshTV)
-		{
-			sh.x = AdjustDisplacementNormalized(StochasticHeightChannel(tex, texSampler, coords + rayDir * multipliers.x, mipLevel, channel, meshOffset), params);
-			if (quality > 0.25)
-				sh.y = AdjustDisplacementNormalized(StochasticHeightChannel(tex, texSampler, coords + rayDir * multipliers.y, mipLevel, channel, meshOffset), params);
-			if (quality > 0.5)
-				sh.z = AdjustDisplacementNormalized(StochasticHeightChannel(tex, texSampler, coords + rayDir * multipliers.z, mipLevel, channel, meshOffset), params);
-			if (quality > 0.75)
-				sh.w = AdjustDisplacementNormalized(StochasticHeightChannel(tex, texSampler, coords + rayDir * multipliers.w, mipLevel, channel, meshOffset), params);
-		}
-		else
-#		endif
-		{
-			sh.x = AdjustDisplacementNormalized(tex.SampleLevel(texSampler, coords + rayDir * multipliers.x, mipLevel)[channel], params);
-			if (quality > 0.25)
-				sh.y = AdjustDisplacementNormalized(tex.SampleLevel(texSampler, coords + rayDir * multipliers.y, mipLevel)[channel], params);
-			if (quality > 0.5)
-				sh.z = AdjustDisplacementNormalized(tex.SampleLevel(texSampler, coords + rayDir * multipliers.z, mipLevel)[channel], params);
-			if (quality > 0.75)
-				sh.w = AdjustDisplacementNormalized(tex.SampleLevel(texSampler, coords + rayDir * multipliers.w, mipLevel)[channel], params);
-		}
-#	endif
-		return 1.0 - saturate(dot(max(0, sh - sh0), shadowStrength));
-	}
-	return 1.0;
-}
-
-#endif
+#endif  // LANDSCAPE
 
 #endif  // EXTENDED_MATERIALS_PARALLAX_CORE_HLSLI

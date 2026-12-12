@@ -1,5 +1,10 @@
 {
     "variants": {
+        "ExtendedMaterials/HeightPyramid.cs.hlsl": [
+            { "defines": ["PASS=0"] },
+            { "defines": ["PASS=1"] },
+            { "defines": ["PASS=2"] }
+        ],
         "ScreenSpaceShadows/RaymarchCS.hlsl": [
             { "defines": ["SAMPLE_COUNT=64"] },
             { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },

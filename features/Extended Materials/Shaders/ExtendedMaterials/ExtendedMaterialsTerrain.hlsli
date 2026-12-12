@@ -162,34 +162,6 @@ void ProcessTerrainHeightWeights(TerrainHeightBlend blend, float heights[6], out
 	totalHeight = TerrainWeightedHeightSum(heights, weights);
 }
 
-// Four per-layer height vectors → one float4, matching four GetTerrainHeight calls.
-// weights come from the last UV (tap 3).
-// Without sharpening every tap blends with the base weights; with it, each tap sharpens
-// them by its own heights.
-float4 FinishTerrainHeightQuadBlend(TerrainHeightBlend blend,
-	float qh0[6], float qh1[6], float qh2[6], float qh3[6], out float weights[6])
-{
-	float4 result = 0.0;
-	[branch] if (blend.heightBlend > 1.0)
-	{
-		float tapWeights[6];
-		SharpenTerrainWeights(blend, qh0, tapWeights);
-		result.x = TerrainWeightedHeightSum(qh0, tapWeights);
-		SharpenTerrainWeights(blend, qh1, tapWeights);
-		result.y = TerrainWeightedHeightSum(qh1, tapWeights);
-		SharpenTerrainWeights(blend, qh2, tapWeights);
-		result.z = TerrainWeightedHeightSum(qh2, tapWeights);
-		SharpenTerrainWeights(blend, qh3, weights);
-		result.w = TerrainWeightedHeightSum(qh3, weights);
-	}
-	else
-	{
-		CopyTerrainWeights(blend.baseWeights, weights);
-		result = float4(TerrainWeightedHeightSum(qh0, weights), TerrainWeightedHeightSum(qh1, weights), TerrainWeightedHeightSum(qh2, weights), TerrainWeightedHeightSum(qh3, weights));
-	}
-	return result;
-}
-
 // Per-layer height fetches for the six landscape layers. Texture registers cannot be indexed
 // by a loop variable, so EM_TERRAIN_FOREACH_LAYER(M) expands M once per layer with that layer's
 // textures and vertex weight. A layer is fetched only when its weight passes the 0.01 floor and
@@ -205,11 +177,16 @@ float4 FinishTerrainHeightQuadBlend(TerrainHeightBlend blend,
 			heights[N] = ScaleDisplacement(TerrainParallaxTexSample(TEX, coords, mipLevels[N], sharedOffset, N).x, params[N]); \
 		}
 
-#	define EM_TERRAIN_LAYER_QUAD(N, TILEFLAG, TEX, WGT)                                                                         \
-		[branch] if ((PBRFlags & (TILEFLAG)) != 0 && (WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold)        \
-		{                                                                                                                        \
-			[unroll] for (uint k = 0; k < 4; k++)                                                                                \
-				h4[k][N] = ScaleDisplacement(TerrainParallaxTexSample(TEX, uvs[k], mipLevels[N], sharedOffset, N).x, params[N]); \
+// Bounds counterpart: a layer the blend weighs contributes its pyramid range when it is
+// fetched and 0 (the height it then keeps) when it is not.
+#	define EM_TERRAIN_LAYER_BOUNDS(N, TILEFLAG, TEX, WGT)                                                                    \
+		[branch] if (blend.baseWeights[N] > 0.0)                                                                              \
+		{                                                                                                                     \
+			float2 r = 0.0;                                                                                                   \
+			[branch] if ((PBRFlags & (TILEFLAG)) != 0 && (WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold) \
+				r = TerrainLayerPyramidBounds(N, uv, level, params[N], sharedOffset);                                         \
+			lo = min(lo, r.x);                                                                                                \
+			hi = max(hi, r.y);                                                                                                \
 		}
 
 #	define EM_TERRAIN_FOREACH_LAYER(M)                                                      \
@@ -234,18 +211,14 @@ float4 FinishTerrainHeightQuadBlend(TerrainHeightBlend blend,
 			}                                                                                                                             \
 		}
 
-#	define EM_TERRAIN_LAYER_QUAD(N, THFLAG, THSAMPLER, COLSAMPLER, WGT)                                                                    \
-		if ((WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold) {                                                          \
-			[branch] if ((Permutation::ExtraFeatureDescriptor & (THFLAG)) != 0)                                                             \
-			{                                                                                                                               \
-				[unroll] for (uint k = 0; k < 4; k++)                                                                                       \
-					h4[k][N] = ScaleDisplacement(TerrainParallaxTexSample(THSAMPLER, uvs[k], mipLevels[N], sharedOffset, N).x, params[N]);  \
-			}                                                                                                                               \
-			else                                                                                                                            \
-			{                                                                                                                               \
-				[unroll] for (uint k = 0; k < 4; k++)                                                                                       \
-					h4[k][N] = ScaleDisplacement(TerrainParallaxTexSample(COLSAMPLER, uvs[k], mipLevels[N], sharedOffset, N).w, params[N]); \
-			}                                                                                                                               \
+#	define EM_TERRAIN_LAYER_BOUNDS(N, THFLAG, THSAMPLER, COLSAMPLER, WGT)                    \
+		[branch] if (blend.baseWeights[N] > 0.0)                                              \
+		{                                                                                     \
+			float2 r = 0.0;                                                                   \
+			[branch] if ((WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold) \
+				r = TerrainLayerPyramidBounds(N, uv, level, params[N], sharedOffset);         \
+			lo = min(lo, r.x);                                                                \
+			hi = max(hi, r.y);                                                                \
 		}
 
 #	define EM_TERRAIN_FOREACH_LAYER(M)                                                                                 \
@@ -258,11 +231,25 @@ float4 FinishTerrainHeightQuadBlend(TerrainHeightBlend blend,
 
 #endif
 
-float GetTerrainHeight(float screenNoise, PS_INPUT input, float2 coords, float mipLevels[6], DisplacementParams params[6], float blendFactor, float4 w1, float2 w2,
+/// Raw ScaleDisplacement (min, max) of landscape layer `layer` over the level-`level` cell at uv.
+float2 TerrainLayerPyramidBounds(uint layer, float2 uv, uint level, DisplacementParams layerParams, StochasticOffsets sharedOffset)
+{
+	const uint slice = HeightPyramidSlice(layer);
+#if defined(TERRAIN_VARIATION)
+	const float2 raw = PyramidBoundsStochastic(slice, level, uv, sharedOffset);
+#else
+	const float2 raw = PyramidBounds(slice, level, uv);
+#endif
+	const float a = ScaleDisplacement(raw.x, layerParams);
+	const float b = ScaleDisplacement(raw.y, layerParams);
+	return float2(min(a, b), max(a, b));
+}
+
+/// Blended landscape height at coords with a prepared blend (PrepareTerrainHeightBlend of the same w1, w2).
+float GetTerrainHeightPrepared(float screenNoise, PS_INPUT input, float2 coords, float mipLevels[6], DisplacementParams params[6], TerrainHeightBlend blend, float4 w1, float2 w2,
 	StochasticOffsets sharedOffset,
 	out float weights[6])
 {
-	TerrainHeightBlend blend = PrepareTerrainHeightBlend(blendFactor, w1, w2, params);
 	float layerGateThreshold = blend.layerGateThreshold;
 	float heights[6] = { 0, 0, 0, 0, 0, 0 };
 
@@ -273,34 +260,94 @@ float GetTerrainHeight(float screenNoise, PS_INPUT input, float2 coords, float m
 	return total;
 }
 
-// blend comes from PrepareTerrainHeightBlend with the same w1, w2; w1 and w2 still gate the per-layer fetches.
-float4 GetTerrainHeightQuadRayMarch(float screenNoise, PS_INPUT input,
-	float2 u0, float2 u1, float2 u2, float2 u3,
-	float mipLevels[6], DisplacementParams params[6], TerrainHeightBlend blend, float4 w1, float2 w2,
+float GetTerrainHeight(float screenNoise, PS_INPUT input, float2 coords, float mipLevels[6], DisplacementParams params[6], float blendFactor, float4 w1, float2 w2,
 	StochasticOffsets sharedOffset,
 	out float weights[6])
 {
+	return GetTerrainHeightPrepared(screenNoise, input, coords, mipLevels, params, PrepareTerrainHeightBlend(blendFactor, w1, w2, params), w1, w2, sharedOffset, weights);
+}
+
+/// Raw (min, max) of the blended landscape height over the level-`level` cell at uv. The blend
+/// normalizes its weights (ProcessTerrainHeightWeights), so the result is a convex mix of the
+/// weighted layers' heights and lies within the union of their ranges, height sharpening included.
+float2 TerrainHeightBounds(float2 uv, uint level, DisplacementParams params[6], TerrainHeightBlend blend, float4 w1, float2 w2, StochasticOffsets sharedOffset)
+{
 	float layerGateThreshold = blend.layerGateThreshold;
-	float2 uvs[4] = { u0, u1, u2, u3 };
-	float h4[4][6];
-	[unroll] for (uint qi = 0; qi < 4; qi++)
-		[unroll] for (uint lj = 0; lj < 6; lj++)
-			h4[qi][lj] = 0;
+	float lo = 1e6;
+	float hi = -1e6;
 
-	EM_TERRAIN_FOREACH_LAYER(EM_TERRAIN_LAYER_QUAD)
+	EM_TERRAIN_FOREACH_LAYER(EM_TERRAIN_LAYER_BOUNDS)
 
-	return FinishTerrainHeightQuadBlend(blend, h4[0], h4[1], h4[2], h4[3], weights);
+	return lo <= hi ? float2(lo, hi) : 0.0;
 }
 
 #undef EM_TERRAIN_LAYER_SCALAR
-#undef EM_TERRAIN_LAYER_QUAD
+#undef EM_TERRAIN_LAYER_BOUNDS
 #undef EM_TERRAIN_FOREACH_LAYER
+
+/// Finest pyramid level all weighted layers allow at `mip` (the coarsest of their minimums).
+uint TerrainPyramidMinLevel(TerrainHeightBlend blend, float mip)
+{
+	uint level = 0;
+	[unroll] for (uint i = 0; i < 6; i++)
+	{
+		[branch] if (blend.baseWeights[i] > 0.0)
+			level = max(level, PyramidMinLevel(HeightPyramidSlice(i), mip));
+	}
+	return level;
+}
+
+/// Height texels per UV at `mip` of the densest weighted layer.
+float TerrainPyramidTexelsPerUV(TerrainHeightBlend blend, float mip)
+{
+	float texels = 1.0;
+	[unroll] for (uint i = 0; i < 6; i++)
+	{
+		[branch] if (blend.baseWeights[i] > 0.0)
+			texels = max(texels, PyramidTexelsPerUV(HeightPyramidSlice(i), mip));
+	}
+	return texels;
+}
+
+/// The march's height units: normalized height = raw blended height * heightNorm + 0.5, and
+/// maxHeight UV of parallax per normalized unit (0.1 per raw unit on both paths).
+struct TerrainHeightUnits
+{
+	float scale;
+	float heightNorm;
+	float maxHeight;
+};
+
+TerrainHeightUnits GetTerrainHeightUnits(float4 w1, float2 w2, DisplacementParams params[6])
+{
+	TerrainHeightUnits units;
+#if defined(TRUE_PBR)
+	units.scale = TerrainMaxWeightedHeightScaleW(w1, w2, params);
+	units.heightNorm = rcp(max(units.scale, 1e-4));
+#else
+	units.scale = 1.0;
+	units.heightNorm = 1.0;
+#endif
+	units.maxHeight = 0.1 * units.scale;
+	return units;
+}
+
+/// Normalized blended height at uv, for the trace.
+float TerrainTraceHeight(float2 uv, PS_INPUT input, float mipLevels[6], DisplacementParams params[6], TerrainHeightBlend blend, float4 w1, float2 w2, StochasticOffsets sharedOffset, float heightNorm, float screenNoise)
+{
+	float weights[6];
+	return GetTerrainHeightPrepared(screenNoise, input, uv, mipLevels, params, blend, w1, w2, sharedOffset, weights) * heightNorm + 0.5;
+}
+
+#define EM_TRACE_SUFFIX Terrain
+#define EM_TRACE_PARAMS , PS_INPUT input, float mipLevels[6], DisplacementParams params[6], TerrainHeightBlend blend, float4 w1, float2 w2, StochasticOffsets sharedOffset, float heightNorm, float screenNoise
+#define EM_TRACE_BOUNDS(UV, LEVEL) (TerrainHeightBounds(UV, LEVEL, params, blend, w1, w2, sharedOffset) * heightNorm + 0.5)
+#define EM_TRACE_HEIGHT(UV) TerrainTraceHeight(UV, input, mipLevels, params, blend, w1, w2, sharedOffset, heightNorm, screenNoise)
+#include "ExtendedMaterials/ExtendedMaterialsHeightTrace.hlsli"
 
 #if defined(TRUE_PBR)
 static const uint TERRAIN_DISPLACEMENT_MASK = (1u << 6u) | (1u << 7u) | (1u << 8u) | (1u << 9u) | (1u << 10u) | (1u << 11u);
 #endif
-#define TERRAIN_HEIGHT_AT(COORDS, MIP, QUALITY, WEIGHTS) \
-	GetTerrainHeight(noise, input, COORDS, MIP, params, 0.0, input.LandBlendWeights1, input.LandBlendWeights2.xy, sharedOffset, WEIGHTS)
 
 inline bool TerrainHasAnyDisplacement()
 {
@@ -317,9 +364,7 @@ inline float TerrainMaxWeightedHeightScale(PS_INPUT input, DisplacementParams pa
 	return TerrainMaxWeightedHeightScaleW(input.LandBlendWeights1, input.LandBlendWeights2.xy, params);
 }
 
-// Point lights run once per light, so they keep a single tap.
-static const uint TerrainPointShadowTapCount = 1;
-
+/// Raw blended height at coords that the landscape shadows start from (vertex weights, no height sharpening).
 bool ComputeTerrainParallaxShadowBaseHeight(PS_INPUT input, float2 coords, float mipLevels[6], float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, out float sh0)
 {
 	sh0 = 0.0;
@@ -327,45 +372,43 @@ bool ComputeTerrainParallaxShadowBaseHeight(PS_INPUT input, float2 coords, float
 		return false;
 
 	float weights[6] = { 0, 0, 0, 0, 0, 0 };
-	sh0 = TERRAIN_HEIGHT_AT(coords, mipLevels, quality, weights);
+	sh0 = GetTerrainHeight(noise, input, coords, mipLevels, params, 0.0, input.LandBlendWeights1, input.LandBlendWeights2.xy, sharedOffset, weights);
 	return true;
 }
 
-// Soft shadow along light L, marched like the object path: up to four taps toward the
-// light, summed with the same 4/tapCount strength so terrain and meshes match.
-float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6], float3 L, float sh0, uint tapCount, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
+/// Landscape parallax soft shadow toward tangent-space light L from raw height sh0, visiting
+/// at most `iterations` pyramid cells. Blends like ComputeTerrainParallaxShadowBaseHeight.
+float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6], float3 L, float sh0, uint iterations, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
 {
-	float shadowStrength = ShadowIntensity * (4.0 / tapCount);
-	float2 rayDir = L.xy * 0.1;
-	float4 multipliers = rcp(float4(1, 2, 3, 4) + noise);
-	float occlusion = 0.0;
-	[unroll] for (uint i = 0; i < 4; i++)
-	{
-		[branch] if (i < tapCount)
-		{
-			float heights[6] = { 0, 0, 0, 0, 0, 0 };
-			float shi = TERRAIN_HEIGHT_AT(coords + rayDir * multipliers[i], mipLevels, 1.0, heights);
-			occlusion += max(0, shi - sh0);
-		}
-	}
-	return 1.0 - saturate(occlusion * shadowStrength);
+	const float4 w1 = input.LandBlendWeights1;
+	const float2 w2 = input.LandBlendWeights2.xy;
+	const TerrainHeightBlend blend = PrepareTerrainHeightBlend(0.0, w1, w2, params);
+	const TerrainHeightUnits units = GetTerrainHeightUnits(w1, w2, params);
+
+	const float h0 = sh0 * units.heightNorm + 0.5;
+	const float hMax = TerrainHeightBounds(coords, PyramidLevels - 1, params, blend, w1, w2, sharedOffset).y * units.heightNorm + 0.5;
+	const ParallaxShadowRay ray = MakeParallaxShadowRay(L, units.maxHeight, h0, hMax, rcp(TerrainPyramidTexelsPerUV(blend, mipLevels[0])));
+	[branch] if (ray.riseMax <= 1e-4) return 1.0;
+
+	const float visibility = TraceParallaxShadowTerrain(coords, h0, ray, TerrainPyramidMinLevel(blend, mipLevels[0]), iterations, noise,
+		input, mipLevels, params, blend, w1, w2, sharedOffset, units.heightNorm, noise);
+	return ParallaxShadowFinish(visibility);
 }
 
-float GetParallaxSoftShadowMultiplierTerrain(PS_INPUT input, float2 coords, float mipLevel[6], float3 L, float sh0, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
+/// Point-light landscape shadow: runs once per light, so it gets the point-light cell budget.
+float GetParallaxSoftShadowMultiplierTerrain(PS_INPUT input, float2 coords, float mipLevels[6], float3 L, float sh0, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
 {
 	if (quality > 0.0)
-		return TerrainParallaxSoftShadow(input, coords, mipLevel, L, sh0, TerrainPointShadowTapCount, noise, params, sharedOffset);
+		return TerrainParallaxSoftShadow(input, coords, mipLevels, L, sh0, ParallaxShadowIterations(quality * ParallaxPointShadowQualityScale), noise, params, sharedOffset);
 	return 1.0;
 }
 
-// Directional shadow is evaluated once per pixel, so it uses the full object-path tap count.
+/// Directional landscape shadow: evaluated once per pixel, with the full cell budget.
 float EvaluateTerrainDirectionalParallaxShadowMultiplier(PS_INPUT input, float2 coords, float mipLevels[6], float3 lightDirection, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, float sh0)
 {
 	if (quality > 0.0)
-		return TerrainParallaxSoftShadow(input, coords, mipLevels, lightDirection, sh0, ParallaxShadowTapCount(quality), noise, params, sharedOffset);
+		return TerrainParallaxSoftShadow(input, coords, mipLevels, lightDirection, sh0, ParallaxShadowIterations(quality), noise, params, sharedOffset);
 	return 1.0;
 }
-
-#undef TERRAIN_HEIGHT_AT
 
 #endif  // EXTENDED_MATERIALS_TERRAIN_HLSLI
