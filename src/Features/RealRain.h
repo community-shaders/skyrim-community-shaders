@@ -309,6 +309,7 @@ private:
 	static constexpr UINT kLayerSegments = 64;
 	static constexpr UINT kLayerSceneDepthSlot = 4;  ///< Mirrors TexSceneDepth in Layers.hlsl
 	static constexpr UINT kLayerHistorySlot = 6;     ///< Mirrors DriftTable in Layers.hlsl
+	static constexpr UINT kZenithDepthSlot = 8;      ///< Mirrors TexZenithDepth in Layers.hlsl
 	/// Element 0 is 0 (now), element k the drops' relative travel since sample k - 1; past the filled samples it repeats the oldest
 	std::array<float2, kMotionHistorySize + 1> motionHistoryUpload{};
 	/// Real s half-width of the window the drift rate is averaged over. Mirrors RainLayers::SlopeWindow in Layers.hlsl

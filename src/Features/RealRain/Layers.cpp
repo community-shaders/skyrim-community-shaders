@@ -2,6 +2,7 @@
 
 #include "Features/ExponentialHeightFog.h"
 #include "Features/PhysicalSky.h"
+#include "Features/Skylighting.h"
 #include "State.h"
 #include "Utils/D3D.h"
 
@@ -474,6 +475,8 @@ void RealRain::DrawRainLayers()
 	context->PSGetShaderResources(kLayerHistorySlot, 1, historyResource.put());
 	winrt::com_ptr<ID3D11ShaderResourceView> fieldResource;
 	context->PSGetShaderResources(kShellFieldSlot, 1, fieldResource.put());
+	winrt::com_ptr<ID3D11ShaderResourceView> zenithResource;
+	context->PSGetShaderResources(kZenithDepthSlot, 1, zenithResource.put());
 	winrt::com_ptr<ID3D11SamplerState> fieldSampler;
 	context->PSGetSamplers(kCurtainSamplerSlot, 1, fieldSampler.put());
 	context->OMGetDepthStencilState(depthState.put(), &stencilRef);
@@ -539,6 +542,11 @@ void RealRain::DrawRainLayers()
 		context->PSSetShaderResources(kShellFieldSlot, 1, &fields);
 		ID3D11ShaderResourceView* history = driftTableBuffer->SRV();
 		context->PSSetShaderResources(kLayerHistorySlot, 1, &history);
+		// Skylighting's top-down capture tests cover past the precipitation occlusion map. Without Skylighting its
+		// buffer's ZenithValid is 0, so the shells never read the slot
+		const auto& skylighting = globals::features::skylighting;
+		ID3D11ShaderResourceView* zenith = skylighting.loaded && skylighting.texZenithOcclusion ? skylighting.texZenithOcclusion->srv.get() : nullptr;
+		context->PSSetShaderResources(kZenithDepthSlot, 1, &zenith);
 		context->VSSetShader(layersVS.get(), nullptr, 0);
 		context->PSSetShader(layersPS.get(), nullptr, 0);
 		context->OMSetDepthStencilState(layersDepthState.get(), stencilRef);
@@ -558,6 +566,8 @@ void RealRain::DrawRainLayers()
 	context->PSSetShaderResources(kLayerHistorySlot, 1, &restoredHistory);
 	ID3D11ShaderResourceView* restoredFields = fieldResource.get();
 	context->PSSetShaderResources(kShellFieldSlot, 1, &restoredFields);
+	ID3D11ShaderResourceView* restoredZenith = zenithResource.get();
+	context->PSSetShaderResources(kZenithDepthSlot, 1, &restoredZenith);
 	ID3D11SamplerState* restoredSampler = fieldSampler.get();
 	context->PSSetSamplers(kCurtainSamplerSlot, 1, &restoredSampler);
 	context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), depthView.get());
