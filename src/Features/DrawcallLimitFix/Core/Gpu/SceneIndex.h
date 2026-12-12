@@ -147,12 +147,14 @@ namespace DCLF::ScenePublish
 		ListMap sorted;        // ordered or fade node -> geometries with an ordinal under it
 		KeyMap placementKeys;  // move key -> watched geometries it names (StructureKeys), for the placements a writer's publish takes again
 		std::vector<const void*> structureDirty;
+		KeySet structuresDeparted;  // the structures that are not the world's: what a prune looks at
 
 		// ---- The bound keys: the watched nodes each writer's publish key moves ----
 
 		std::shared_mutex boundLock;
 		ListMap boundKeys;  // a writer's key -> the watched nodes it moves, and the lights (their address with the low bit set)
 		ankerl::unordered_dense::map<const void*, BoundNode> boundNodes;
+		KeySet boundDeparted;  // the bound nodes that are not the world's
 
 		// ---- Placements: the in-world geometries' transform halves, taken in write hooks ----
 
@@ -317,6 +319,15 @@ namespace DCLF::ScenePublish
 			}
 		}
 
+		/** @brief a_key's world mark as a_world into a_departed, under the lock of the map the key is in. */
+		static void NoteWorld(KeySet& a_departed, const void* a_key, bool a_world)
+		{
+			if (a_world)
+				a_departed.erase(a_key);
+			else
+				a_departed.insert(a_key);
+		}
+
 		// ---- Operations. They take the locks they need ----
 
 		/**
@@ -336,6 +347,7 @@ namespace DCLF::ScenePublish
 					walked.structure.world |= it->second.world;
 				}
 				it->second = std::move(walked.structure);
+				NoteWorld(structuresDeparted, walked.geometry, it->second.world);
 				MarkStructure(walked.geometry);
 			}
 			for (const auto& [node, ordinals] : a_ordinals)
@@ -372,6 +384,7 @@ namespace DCLF::ScenePublish
 					if (it == structures.end())
 						continue;
 					it->second.world = false;
+					structuresDeparted.insert(geometry);
 					if (!it->second.kept)
 						EraseStructure(it, released);
 					else if (a_leaving.root)
@@ -389,6 +402,7 @@ namespace DCLF::ScenePublish
 					if (it == boundNodes.end())
 						continue;
 					it->second.world = false;
+					boundDeparted.insert(node);
 					if (!it->second.kept && !sorting.contains(node) && nodes.DropUnkept(node))
 						EraseBoundNode(it, released);
 				}
@@ -416,45 +430,109 @@ namespace DCLF::ScenePublish
 			return cut;
 		}
 
-		/**
-		* @brief The records, structures and bound nodes that are not the world's go, unless a_live names them or a kept set from
-		* a_version on watches them. A node also stays while a structure sorts under it. a_release as Leave's. Returns how many went.
-		*/
-		template <class Release>
-		std::size_t Prune(std::uint64_t a_version, const KeySet& a_live, Release&& a_release)
+		/** @brief A prune under way: what had left the world at its start. Run in slices, so no lock is held for more than one. */
+		class Pruning
 		{
-			std::size_t dropped = properties.Prune(a_version, a_live) + alphas.Prune(a_version, a_live) + geometries.Prune(a_version, a_live);
-			Released released;
-			struct Keep
+			friend SceneIndex;
+			enum Kind : std::size_t
 			{
-				const KeySet& live;
-				KeySet sorting;
-				bool contains(const void* a_node) const { return live.contains(a_node) || sorting.contains(a_node); }
-			} keep{ a_live };
+				kStructures,  // before the nodes, which stay while a structure sorts under them
+				kBoundNodes,
+				kNodes,
+				kProperties,
+				kAlphas,
+				kGeometries,
+				kKinds
+			};
+			std::uint64_t version = 0;  // what no kept set from it on watches may go
+			std::array<std::vector<const void*>, kKinds> keys;
+			std::size_t kind = 0, at = 0;
+			std::vector<const void*> slice;
+		};
+		static constexpr std::size_t kPruneSlice = 64;
+
+		/** @brief Starts a prune of what no kept set from a_version on watches. */
+		void StartPrune(Pruning& a_pruning, std::uint64_t a_version)
+		{
+			a_pruning = {};
+			a_pruning.version = a_version;
 			{
-				const std::unique_lock lock(structureLock);
-				for (auto it = structures.begin(); it != structures.end();)
-					if (it->second.kept < a_version && !it->second.world && !a_live.contains(it->first)) {
-						DropPlacement(it->first);
-						it = EraseStructure(it, released);
-						++dropped;
-					} else
-						++it;
-				for (const auto& [node, members] : sorted)
-					keep.sorting.insert(node);
+				const std::shared_lock lock(structureLock);
+				a_pruning.keys[Pruning::kStructures].assign(structuresDeparted.begin(), structuresDeparted.end());
 			}
-			dropped += nodes.Prune(a_version, keep);
 			{
-				const std::unique_lock lock(boundLock);
-				for (auto it = boundNodes.begin(); it != boundNodes.end();)
-					if (it->second.kept < a_version && !it->second.world && !keep.contains(it->first)) {
-						it = EraseBoundNode(it, released);
-						++dropped;
-					} else
-						++it;
+				const std::shared_lock lock(boundLock);
+				a_pruning.keys[Pruning::kBoundNodes].assign(boundDeparted.begin(), boundDeparted.end());
+			}
+			nodes.Departed(a_pruning.keys[Pruning::kNodes]);
+			properties.Departed(a_pruning.keys[Pruning::kProperties]);
+			alphas.Departed(a_pruning.keys[Pruning::kAlphas]);
+			geometries.Departed(a_pruning.keys[Pruning::kGeometries]);
+		}
+
+		/**
+		* @brief The next kPruneSlice objects of a_pruning: those still not the world's go, unless a kept set reads them or a structure
+		* sorts under them (nodes). a_unread(keys) takes the keys the installed kept set reads out of its list; a_release as Leave's. Both
+		* are called with no lock held. a_dropped counts what went. False when the prune is done.
+		*/
+		template <class Unread, class Release>
+		bool PruneSlice(Pruning& a_pruning, Unread&& a_unread, Release&& a_release, std::size_t& a_dropped)
+		{
+			while (a_pruning.kind < Pruning::kKinds && a_pruning.at >= a_pruning.keys[a_pruning.kind].size()) {
+				++a_pruning.kind;
+				a_pruning.at = 0;
+			}
+			if (a_pruning.kind == Pruning::kKinds)
+				return false;
+			const auto& keys = a_pruning.keys[a_pruning.kind];
+			const std::size_t end = (std::min)(keys.size(), a_pruning.at + kPruneSlice);
+			auto& slice = a_pruning.slice;
+			slice.assign(keys.begin() + static_cast<std::ptrdiff_t>(a_pruning.at), keys.begin() + static_cast<std::ptrdiff_t>(end));
+			a_pruning.at = end;
+			a_unread(slice);
+			if (a_pruning.kind == Pruning::kBoundNodes || a_pruning.kind == Pruning::kNodes) {
+				const std::shared_lock lock(structureLock);
+				std::erase_if(slice, [&](const void* a_node) { return sorted.contains(a_node); });
+			}
+			Released released;
+			const auto gone = [&](const auto& a_entry) { return a_entry.kept < a_pruning.version && !a_entry.world; };
+			switch (a_pruning.kind) {
+			case Pruning::kStructures:
+				{
+					const std::unique_lock lock(structureLock);
+					for (const void* geometry : slice)
+						if (const auto it = structures.find(geometry); it != structures.end() && gone(it->second)) {
+							DropPlacement(geometry);
+							EraseStructure(it, released);
+							++a_dropped;
+						}
+				}
+				break;
+			case Pruning::kBoundNodes:
+				{
+					const std::unique_lock lock(boundLock);
+					for (const void* node : slice)
+						if (const auto it = boundNodes.find(node); it != boundNodes.end() && gone(it->second)) {
+							EraseBoundNode(it, released);
+							++a_dropped;
+						}
+				}
+				break;
+			case Pruning::kNodes:
+				a_dropped += DropOlder(nodes, a_pruning);
+				break;
+			case Pruning::kProperties:
+				a_dropped += DropOlder(properties, a_pruning);
+				break;
+			case Pruning::kAlphas:
+				a_dropped += DropOlder(alphas, a_pruning);
+				break;
+			case Pruning::kGeometries:
+				a_dropped += DropOlder(geometries, a_pruning);
+				break;
 			}
 			released.Give(a_release);
-			return dropped;
+			return true;
 		}
 
 		// ---- The checks ----
@@ -496,6 +574,18 @@ namespace DCLF::ScenePublish
 					if (record.values.alpha)
 						++alphaUsers[record.values.alpha];
 				}
+			{
+				const std::shared_lock lock(structureLock);
+				a_report.Departed("departed: structure", structures, structuresDeparted);
+			}
+			{
+				const std::shared_lock lock(boundLock);
+				a_report.Departed("departed: bound node", boundNodes, boundDeparted);
+			}
+			nodes.CheckDeparted(a_report, "departed: node record");
+			properties.CheckDeparted(a_report, "departed: property record");
+			alphas.CheckDeparted(a_report, "departed: alpha record");
+			geometries.CheckDeparted(a_report, "departed: geometry record");
 			a_report.Users("users: property", properties.Copy(), propertyUsers);
 			a_report.Users("users: alpha", alphas.Copy(), alphaUsers);
 		}
@@ -621,10 +711,18 @@ namespace DCLF::ScenePublish
 			return true;
 		}
 
+		/** @brief The records of a_pruning's slice that no kept set from its version on watches go, each under its shard's lock alone. */
+		template <class V>
+		static std::size_t DropOlder(Records<V>& a_records, const Pruning& a_pruning)
+		{
+			return static_cast<std::size_t>(std::ranges::count_if(a_pruning.slice, [&](const void* a_key) { return a_records.DropOlder(a_key, a_pruning.version); }));
+		}
+
 		/** @brief A structure and its links go. structureLock held unique. Returns the next one. */
 		auto EraseStructure(typename ankerl::unordered_dense::map<const void*, Structure>::iterator a_it, Released& a_released)
 		{
 			UnlinkStructure(a_it->first, a_it->second);
+			structuresDeparted.erase(a_it->first);
 			a_released.geometries.emplace_back(std::move(a_it->second.geometry));
 			return structures.erase(a_it);
 		}
@@ -634,6 +732,7 @@ namespace DCLF::ScenePublish
 		{
 			for (const void* key : a_it->second.keys)
 				Unlink(boundKeys, key, a_it->first);
+			boundDeparted.erase(a_it->first);
 			a_released.nodes.emplace_back(std::move(a_it->second.node));
 			return boundNodes.erase(a_it);
 		}

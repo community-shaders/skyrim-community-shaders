@@ -1232,7 +1232,7 @@ namespace DCLF::Scene
 			for (auto& owner : a_batch.imports)
 				retiredImports.push_back(std::move(owner));
 			referencesReleased += a_batch.references.size() + a_batch.owners.size();
-			EngineReleases::PushRetired(a_batch.lastPublication, std::move(a_batch.references), std::move(a_batch.owners));
+			EngineReleases::PushRetired(a_batch.lastPublication, std::move(a_batch.references), std::move(a_batch.owners), std::move(a_batch.plain));
 		});
 		// Past the last slot alive or retiring nothing names a pipeline slot, so the columns and every GPU table sized from them are cut there.
 		if (const auto top = tables.pipelineSlots.TrimTop(); top < tables.pipelines.size()) {

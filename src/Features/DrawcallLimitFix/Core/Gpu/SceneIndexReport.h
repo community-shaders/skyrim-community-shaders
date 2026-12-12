@@ -108,6 +108,18 @@ namespace DCLF::ScenePublish
 			});
 		}
 
+		/** @brief a_departed against a_map: it should name exactly the entries that are not the world's. */
+		template <class Map, class Set>
+		void Departed(const std::string& a_kind, const Map& a_map, const Set& a_departed)
+		{
+			for (const auto& [key, value] : a_map)
+				if (value.world == a_departed.contains(key))
+					Add(a_kind, key, value.world ? "the world's, listed" : "not the world's, not listed");
+			for (const void* key : a_departed)
+				if (!a_map.contains(key))
+					Add(a_kind, key, "listed, gone");
+		}
+
 		/** @brief The records' user counts against a_users, counted from the geometries. */
 		template <class Map, class Users>
 		void Users(const std::string& a_kind, const Map& a_records, const Users& a_users)

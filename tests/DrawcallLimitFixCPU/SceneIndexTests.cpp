@@ -174,6 +174,7 @@ namespace
 			const std::unique_lock lock(index.boundLock);
 			auto [it, fresh] = index.boundNodes.try_emplace(&a_node);
 			it->second.world |= a_world;
+			Index::NoteWorld(index.boundDeparted, &a_node, it->second.world);
 			if (!fresh)
 				return;
 			it->second.node = { a_node.shared_from_this() };
@@ -270,7 +271,12 @@ namespace
 
 		void Prune(std::uint64_t a_version, const KeySet& a_live)
 		{
-			index.Prune(a_version, a_live, [&](Ref&& a_reference) { released.push_back(std::move(a_reference)); });
+			Index::Pruning pruning;
+			index.StartPrune(pruning, a_version);
+			std::size_t dropped = 0;
+			while (index.PruneSlice(
+				pruning, [&](std::vector<const void*>& a_keys) { std::erase_if(a_keys, [&](const void* a_key) { return a_live.contains(a_key); }); },
+				[&](Ref&& a_reference) { released.push_back(std::move(a_reference)); }, dropped)) {}
 		}
 
 		void Keep(const void* a_geometry, std::uint64_t a_version)

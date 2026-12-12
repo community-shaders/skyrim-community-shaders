@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneIndexReport.h"
+
 #include <ankerl/unordered_dense.h>
 
 #include <algorithm>
@@ -54,6 +56,8 @@ namespace DCLF::ScenePublish
 			const std::scoped_lock lock(shard.lock);
 			auto [it, added] = shard.map.try_emplace(a_key);
 			it->second.kept = (std::max)(it->second.kept, a_kept);
+			if (added)
+				shard.departed.insert(a_key);
 			return added;
 		}
 
@@ -114,7 +118,7 @@ namespace DCLF::ScenePublish
 			auto& shard = ShardOf(a_key);
 			const std::scoped_lock lock(shard.lock);
 			if (const auto it = shard.map.find(a_key); it != shard.map.end())
-				it->second.world = a_world;
+				MarkWorld(shard, it, a_world);
 		}
 
 		/** @brief One more in-world geometry uses a_key (watched): it is the world's. */
@@ -126,7 +130,7 @@ namespace DCLF::ScenePublish
 			const std::scoped_lock lock(shard.lock);
 			if (const auto it = shard.map.find(a_key); it != shard.map.end()) {
 				++it->second.users;
-				it->second.world = true;
+				MarkWorld(shard, it, true);
 			}
 		}
 
@@ -142,7 +146,7 @@ namespace DCLF::ScenePublish
 				return false;
 			if (it->second.users && --it->second.users)
 				return false;
-			it->second.world = false;
+			MarkWorld(shard, it, false);
 			return true;
 		}
 
@@ -154,7 +158,7 @@ namespace DCLF::ScenePublish
 			const auto it = shard.map.find(a_key);
 			if (it == shard.map.end() || it->second.kept)
 				return false;
-			shard.map.erase(it);
+			Erase(shard, it);
 			return true;
 		}
 
@@ -172,9 +176,9 @@ namespace DCLF::ScenePublish
 			const bool was = it->second.world && it->second.seq;
 			if (was)
 				a_out = it->second.values;
-			it->second.world = false;
+			MarkWorld(shard, it, false);
 			if (!it->second.kept)
-				shard.map.erase(it);
+				Erase(shard, it);
 			return was;
 		}
 
@@ -225,21 +229,25 @@ namespace DCLF::ScenePublish
 			}
 		}
 
-		/** @brief Drops the records older than a_kept that a_keep does not name. Returns how many went. */
-		template <class Keep>
-		std::size_t Prune(std::uint64_t a_kept, const Keep& a_keep)
+		/** @brief The keys of the records that are not the world's, for a prune to look at. */
+		void Departed(std::vector<const void*>& a_out)
 		{
-			std::size_t dropped = 0;
 			for (auto& shard : shards) {
-				const std::scoped_lock lock(shard.lock);
-				for (auto it = shard.map.begin(); it != shard.map.end();)
-					if (it->second.kept < a_kept && !it->second.world && !a_keep.contains(it->first)) {
-						it = shard.map.erase(it);
-						++dropped;
-					} else
-						++it;
+				const std::shared_lock lock(shard.lock);
+				a_out.insert(a_out.end(), shard.departed.begin(), shard.departed.end());
 			}
-			return dropped;
+		}
+
+		/** @brief Drops a_key's record when it is not the world's and no kept set from a_version on watched it. True when it went. */
+		bool DropOlder(const void* a_key, std::uint64_t a_version)
+		{
+			auto& shard = ShardOf(a_key);
+			const std::scoped_lock lock(shard.lock);
+			const auto it = shard.map.find(a_key);
+			if (it == shard.map.end() || it->second.kept >= a_version || it->second.world)
+				return false;
+			Erase(shard, it);
+			return true;
 		}
 
 		std::size_t Size()
@@ -264,13 +272,40 @@ namespace DCLF::ScenePublish
 			return out;
 		}
 
+		/** @brief Whether the departed keys are the records that are not the world's (the index checks'). */
+		void CheckDeparted(IndexReport& a_report, const char* a_what)
+		{
+			for (auto& shard : shards) {
+				const std::shared_lock lock(shard.lock);
+				a_report.Departed(a_what, shard.map, shard.departed);
+			}
+		}
+
 	private:
 		struct Shard
 		{
 			std::shared_mutex lock;  // the seal's parallel compose reads shared
 			ankerl::unordered_dense::map<const void*, Record> map;
 			std::vector<const void*> dirty, fadeDirty;
+			KeySet departed;  // the records that are not the world's: what a prune looks at
 		};
+		using Entry = typename ankerl::unordered_dense::map<const void*, Record>::iterator;
+		/** @brief The shard's lock held, as for Erase. */
+		static void MarkWorld(Shard& a_shard, Entry a_it, bool a_world)
+		{
+			if (a_it->second.world == a_world)
+				return;
+			a_it->second.world = a_world;
+			if (a_world)
+				a_shard.departed.erase(a_it->first);
+			else
+				a_shard.departed.insert(a_it->first);
+		}
+		static void Erase(Shard& a_shard, Entry a_it)
+		{
+			a_shard.departed.erase(a_it->first);
+			a_shard.map.erase(a_it);
+		}
 		Shard& ShardOf(const void* a_key) { return shards[(reinterpret_cast<std::uintptr_t>(a_key) >> 5) % shards.size()]; }
 		/** @brief a_key goes on its shard's dirty list (the shard's lock held) and the shard is marked; a changed key wakes the composer. */
 		void Mark(Shard& a_shard, const void* a_key, bool a_fade)

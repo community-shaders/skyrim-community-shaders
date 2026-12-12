@@ -230,7 +230,7 @@ namespace DCLF::ScenePublish
 			std::atomic<std::uint64_t> seals{ 0 }, sealNs{ 0 }, sealMaxNs{ 0 }, sealComposed{ 0 }, installs{ 0 }, installNs{ 0 }, installMaxNs{ 0 }, installComposed{ 0 }, sealLightsNs{ 0 }, sealDirtyNs{ 0 };
 			std::atomic<std::uint64_t> sealObserveNs{ 0 }, sealComposeNs{ 0 }, sealCopyNs{ 0 }, sealWaitNs{ 0 }, sealWaitMaxNs{ 0 }, sealInstalls{ 0 }, takeWaitNs{ 0 }, takeWaitMaxNs{ 0 };
 			std::atomic<std::uint64_t> composerPasses{ 0 }, composerNs{ 0 }, composerMaxNs{ 0 }, composerComposed{ 0 }, composerInstalls{ 0 }, composerInstallNs{ 0 };
-			std::atomic<std::uint64_t> tablesMade{ 0 }, changed{ 0 }, missing{ 0 }, pruned{ 0 };
+			std::atomic<std::uint64_t> tablesMade{ 0 }, changed{ 0 }, missing{ 0 }, pruned{ 0 }, pruneNs{ 0 }, pruneSliceMaxNs{ 0 };
 			std::atomic<std::uint64_t> mainEntries{ 0 }, takes{ 0 }, takeNs{ 0 }, takeComposed{ 0 }, mainTables{ 0 }, mainChanged{ 0 };
 			std::atomic<std::uint64_t> fadeNotes{ 0 }, fadeNotesOff{ 0 }, updates{ 0 }, boundPublishes{ 0 }, boundsRead{ 0 };
 			std::atomic<std::uint64_t> edits{ 0 }, editWalks{ 0 }, editOrdinals{ 0 }, editNs{ 0 }, editMaxNs{ 0 }, watchedLate{ 0 };
@@ -355,6 +355,7 @@ namespace DCLF::ScenePublish
 			auto [it, fresh] = a_index.boundNodes.try_emplace(a_node);
 			it->second.kept = (std::max)(it->second.kept, a_kept);
 			it->second.world |= a_world;
+			Index::NoteWorld(a_index.boundDeparted, a_node, it->second.world);
 			if (!fresh)
 				return;
 			it->second.node.reset(const_cast<RE::NiAVObject*>(a_node));
@@ -695,6 +696,8 @@ namespace DCLF::ScenePublish
 			std::vector<const void*> requeue;  // keys the composer drained for a set that was replaced before it applied them
 		};
 		// The composer, the seal and the takes share the state under this lock. The composer composes outside it and applies under it.
+		// Changed keys wait in the lists, or a prune is due: a pass is wanted.
+		std::atomic<bool> g_dirtyPending{ false }, g_pruneDue{ false };
 		std::mutex g_stateLock;
 		State& MainState()
 		{
@@ -946,20 +949,15 @@ namespace DCLF::ScenePublish
 			next.mainEntries = std::move(mainEntries);
 			g_stats.installComposed.fetch_add(compose.size(), std::memory_order_relaxed);
 			g_stats.mainEntries.store(next.mainEntries.size(), std::memory_order_relaxed);
-			const auto version = next.kept->version;
 			state = std::move(next);
-			// The records no entry of this set reads and no newer set watches go, every few sets (a set mostly carries the last one's).
+			// Every few sets, since a set mostly carries the last one's entries. The next pass does it: never the seal.
 			static std::uint64_t installs = 0;
-			KeySet live;
 			if (++installs % 8 == 0) {
-				live.reserve(state.index.size());
-				for (const auto& [key, entries] : state.index)
-					live.insert(key);
+				g_pruneDue.store(true, std::memory_order_release);
+				g_dirtyPending.store(true, std::memory_order_release);
 			}
 			if (!a_locked)
 				lock.unlock();
-			if (!live.empty())
-				ForIndexes([&](Index& a_index) { g_stats.pruned.fetch_add(a_index.Prune(version, live, kToEngineLane), std::memory_order_relaxed); });
 			const auto ns = NowNs() - start;
 			g_stats.installs.fetch_add(1, std::memory_order_relaxed);
 			(a_locked ? g_stats.installNs : g_stats.composerInstallNs).fetch_add(ns, std::memory_order_relaxed);
@@ -976,8 +974,8 @@ namespace DCLF::ScenePublish
 		std::atomic<bool> g_sealing{ false };
 		// Composer passes between their drain and their apply. The seal waits for them: the keys they drained are in no list.
 		std::atomic<std::uint32_t> g_inFlight{ 0 };
-		// A pass is queued; changed keys wait in the lists; a pass left its drain to the seal.
-		std::atomic<bool> g_woken{ false }, g_dirtyPending{ false }, g_leftToSeal{ false };
+		// A pass is queued; a pass left its drain to the seal.
+		std::atomic<bool> g_woken{ false }, g_leftToSeal{ false };
 		// The last pass's start. Writes within kPassGapNs of it wait for a later write, the next take or the seal, so a burst of writes
 		// makes a few passes, not one per write.
 		std::atomic<std::uint64_t> g_lastPassNs{ 0 };
@@ -1043,6 +1041,61 @@ namespace DCLF::ScenePublish
 		}
 
 		/**
+		* @brief A composer pass's share of the prune an install asked for: what left the world, the installed set does not read and no newer
+		* set watches goes. Outside the seal's window (g_inFlight) and in slices, so the main thread waits for one slice of an index lock at
+		* most. A long prune gives the lane back between its shares.
+		*/
+		void PrunePass()
+		{
+			constexpr std::uint64_t kShareNs = 1'000'000;
+			static Index::Pruning pruning;  // the lane's: one pass at a time
+			static bool running = false;
+			if (!running && !g_pruneDue.exchange(false, std::memory_order_acq_rel))
+				return;
+			const auto start = NowNs();
+			std::uint64_t version = 0;
+			if (!running) {
+				const std::scoped_lock lock(g_stateLock);
+				const auto& kept = MainState().kept;
+				if (!kept)
+					return;
+				version = kept->version;
+			}
+			const auto unread = [](std::vector<const void*>& a_keys) {
+				const std::scoped_lock lock(g_stateLock);
+				const auto& read = MainState().index;
+				std::erase_if(a_keys, [&](const void* a_key) { return read.contains(a_key); });
+			};
+			std::size_t dropped = 0;
+			const auto slice = [&](Index& a_index, Index::Pruning& a_pruning) {
+				const auto at = NowNs();
+				const bool more = a_index.PruneSlice(a_pruning, unread, kToEngineLane, dropped);
+				AddMax(g_stats.pruneSliceMaxNs, NowNs() - at);
+				return more;
+			};
+			if (g_check)
+				// Both indexes at once: a comparison may come between two edits, not between two prunes.
+				ForIndexes([&](Index& a_index) {
+					Index::Pruning whole;
+					a_index.StartPrune(whole, version);
+					while (slice(a_index, whole)) {}
+				});
+			else {
+				if (!running)
+					g_index.StartPrune(pruning, version);
+				running = true;
+				while (running && NowNs() - start < kShareNs)
+					running = slice(g_index, pruning);
+				if (running) {
+					g_dirtyPending.store(true, std::memory_order_release);
+					WakeWaiting();
+				}
+			}
+			g_stats.pruned.fetch_add(dropped, std::memory_order_relaxed);
+			g_stats.pruneNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+		}
+
+		/**
 		* @brief One composer pass, on a worker: a newer kept set is installed, then the entries whose records changed since the last drain are
 		* composed outside the state lock and applied under it. The fade-dirty keys stay for the takes and the seal.
 		*/
@@ -1097,6 +1150,7 @@ namespace DCLF::ScenePublish
 				SweepLights();
 			ComposeLights();
 			g_inFlight.fetch_sub(1, std::memory_order_seq_cst);
+			PrunePass();
 			const auto ns = NowNs() - start;
 			g_stats.composerPasses.fetch_add(1, std::memory_order_relaxed);
 			g_stats.composerNs.fetch_add(ns, std::memory_order_relaxed);
@@ -1652,7 +1706,15 @@ namespace DCLF::ScenePublish
 		if (entries.empty())
 			return;
 		// The last step holding the set may go on any thread: the references go to the engine lane.
-		EngineReleases::PushOwner(std::make_shared<std::vector<Entry>>(std::move(entries)));
+		std::vector<RE::NiPointer<RE::NiRefObject>> references;
+		references.reserve(entries.size());
+		for (auto& entry : entries) {
+			if (entry.geometry)
+				references.emplace_back(std::move(entry.geometry));
+			if (entry.listedRoot)
+				references.emplace_back(std::move(entry.listedRoot));
+		}
+		EngineReleases::PushReferences(std::move(references));
 	}
 
 	const OtherHalf* SceneTable::Find(const void* a_geometry, const void* a_listedRoot) const
@@ -3024,11 +3086,12 @@ namespace DCLF::ScenePublish
 		const auto mean = [](std::uint64_t a_ns, std::uint64_t a_count) { return a_count ? a_ns / 1000.0 / a_count : 0.0; };
 		const auto seals = load(g_stats.seals), keptSets = load(g_stats.keptSets), installs = load(g_stats.installs), takes = load(g_stats.takes);
 		const auto sealInstalls = load(g_stats.sealInstalls), composerInstalls = load(g_stats.composerInstalls), passes = load(g_stats.composerPasses);
-		std::string out = fmt::format("{} kept sets handed over ({:.1f} us mean, {:.1f} us max to make and adopt records; {} geometries in the last, {} kept twice, {} entries from their attach's records, {} with a record missing (read live)), "
-									  "{} seals ({:.1f} us mean, {:.1f} us max on the main thread: {:.1f} us observing, {:.1f} us waiting for the composer ({:.1f} us max), {:.1f} us the lights, {:.1f} us the dirty keys, {:.1f} us composing, {:.1f} us the table; "
-									  "{} entries composed there), {} kept sets installed ({} at the seal, {:.1f} us mean, {:.1f} us max; {} by the composer, {:.1f} us mean; {} entries composed), "
-									  "composer: {} passes ({:.1f} us mean, {:.1f} us max), {} entries composed; {} tables made, {} keys changed, "
-									  "{} compositions missing a record, {} records pruned",
+		std::string out = fmt::format(
+			"{} kept sets handed over ({:.1f} us mean, {:.1f} us max to make and adopt records; {} geometries in the last, {} kept twice, {} entries from their attach's records, {} with a record missing (read live)), "
+			"{} seals ({:.1f} us mean, {:.1f} us max on the main thread: {:.1f} us observing, {:.1f} us waiting for the composer ({:.1f} us max), {:.1f} us the lights, {:.1f} us the dirty keys, {:.1f} us composing, {:.1f} us the table; "
+			"{} entries composed there), {} kept sets installed ({} at the seal, {:.1f} us mean, {:.1f} us max; {} by the composer, {:.1f} us mean; {} entries composed), "
+			"composer: {} passes ({:.1f} us mean, {:.1f} us max), {} entries composed; {} tables made, {} keys changed, "
+			"{} compositions missing a record, {} records pruned ({:.1f} ms, {:.1f} us the longest slice)",
 			keptSets, mean(load(g_stats.keptNs), keptSets), load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), load(g_stats.seeded), load(g_stats.keptUnseeded), seals,
 			mean(load(g_stats.sealNs), seals), load(g_stats.sealMaxNs) / 1000.0, mean(load(g_stats.sealObserveNs), seals), mean(load(g_stats.sealWaitNs), seals),
 			load(g_stats.sealWaitMaxNs) / 1000.0, mean(load(g_stats.sealLightsNs), seals), mean(load(g_stats.sealDirtyNs), seals), mean(load(g_stats.sealComposeNs), seals), mean(load(g_stats.sealCopyNs), seals),
@@ -3036,7 +3099,7 @@ namespace DCLF::ScenePublish
 			mean(load(g_stats.installNs), sealInstalls), load(g_stats.installMaxNs) / 1000.0, composerInstalls, mean(load(g_stats.composerInstallNs), composerInstalls),
 			load(g_stats.installComposed), passes, mean(load(g_stats.composerNs), passes),
 			load(g_stats.composerMaxNs) / 1000.0, load(g_stats.composerComposed), load(g_stats.tablesMade), load(g_stats.changed), load(g_stats.missing),
-			load(g_stats.pruned));
+			load(g_stats.pruned), load(g_stats.pruneNs) / 1e6, load(g_stats.pruneSliceMaxNs) / 1000.0);
 		out += fmt::format("; takes: {} ({:.1f} us mean, {:.2f} us waiting for the composer's apply ({:.1f} us max); {} entries composed again, the player's and projectiles' {}), "
 						   "{} tables made, {} keys changed",
 			takes, mean(load(g_stats.takeNs), takes), mean(load(g_stats.takeWaitNs), takes), load(g_stats.takeWaitMaxNs) / 1000.0, load(g_stats.takeComposed),
