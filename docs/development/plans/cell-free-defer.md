@@ -267,9 +267,12 @@ its task boundary) before the fix can claim to cover it.
 
 - **Any dropping thread.** The plan restricted deferral to the main thread. In lockstep the grid purge runs on CS's simulation
   lane (seven different threads over one census run), in decoupled on the main thread. The epoch argument does not depend on
-  the dropping thread, so `DropCell` defers on any thread; the pending list is a short vector under a mutex taken only by
-  dropping threads and the exit report (never by the loader, which shares only the slots), and `DrainLocked` frees every
-  entry no slot covers rather than popping in stamp order. `off_main` counts drops off the thread that ran `Install` and is
+  the dropping thread, so `DropCell` defers on any thread; the pending list is a lock-free stack (crashsweep) that only
+  dropping threads and the exit report touch; the loader shares only the slots. A drop pushes its entry with one
+  compare-exchange; `Drain` takes the whole stack with one exchange, frees every entry no slot covers, and pushes the rest
+  back. Nothing pops a single entry, so there is no ABA, and an entry is in one thread's hands from the exchange until it is
+  freed or pushed back. The stamp and the slots, not the list, decide when a block may be freed; the ordering argument is in
+  the comment on `Drain`. `off_main` counts drops off the thread that ran `Install` and is
   informational.
 - **Only the exterior data's block is kept.** The walk reads only `cellData+0x18/+0x1c` (AE 19091), so the hook frees the
   data's two sub-blocks at the vanilla time and keeps the 0x28-byte block: AE calls `19300(data, 0)` in place of
@@ -305,8 +308,32 @@ Fix-off baseline: lanehang's `1211-124251-...-race150-decoupled` and `1211-12435
 Every absorbed hit logged the kept cell with lock words 0 0 and capacity 0: the walker found a released lock and an empty
 table, as section 1 predicts. `temporary` and `slot_overflow` were 0 in every run; `freed_late` equalled `deferred` after the
 exit drain. `1211-134623-...-lockstep-4` crashed 625 frames after world-ready in the GarbageCollector's biped destructor
-(AE 15656 -> 15208, a weapon bone lookup on a flattened bone tree, `BipedRootLifetimeFix` on the stack), not in cell code; it is
-kept for whoever owns that path.
+(AE 15656 -> 15208, `BipedRootLifetimeFix` on the stack), not in cell code; it is
+`BipedRootLifetimeFix`'s pin on the wrong node (`oneoff-crashes.md`, section 3).
+
+Lock-free list (crashsweep, RX 7800 XT, native D3D12, the same probe and flight):
+
+| Run (`...\runs\1211-...-crashsweep-fix-...`) | Walks | Stale | Absorbed | Drops | Deferred = freed late | `pending_max` | At exit / after drain |
+|---|---|---|---|---|---|---|---|
+| `182234` race150 lockstep-1 | 186 | 0 | 1 | 103 | 76 | 17 | 1 / 0 |
+| `182940` race150 lockstep-2 | 171 | 0 | 1 | 103 | 78 | 17 | 1 / 0 |
+| `182827` race150 decoupled-1 | 205 | 0 | 1 | 103 | 70 | 17 | 1 / 0 |
+| `183049` race150 decoupled-2 | 225 | 0 | 0 | 103 | 74 | 19 | 1 / 0 |
+
+Without the probe (`1211-184101-crashsweep-final-native-d3d12-cellplain-cs-final-plain-lock`, lockstep): 127 drops, 16 deferred,
+0 pending at exit.
+
+The hang's original configuration, unwidened (crashsweep, native D3D12, decoupled, the 12 s of the flight around the point where
+it hung): three runs passed. The hang was on an RTX 5080 and these ran on an RX 7800 XT; the race is between engine threads, but
+the GPU changes their timing. It was seen once in the original configuration, so three clean runs prove little by themselves.
+The counters say more: 79 of 180 drops came while a loader task ran, so each of those cells was freed under a task that could
+still have held it before the fix. All 79 were freed after the task; `temporary` and `slot_overflow` stayed 0.
+
+| Run (`...\runs\1211-...-crashsweep-native-d3d12-gridhang-...`) | Drops | Deferred = freed late | `pending_max` | At exit / after drain |
+|---|---|---|---|---|
+| `182100` cs-grid-1 | 60 | 28 | 4 | 1 / 0 |
+| `182624` cs-grid-2 | 60 | 10 | 2 | 1 / 0 |
+| `182721` cs-grid-3 | 60 | 41 | 5 | 1 / 0 |
 
 Census (`135254` lockstep, `135424` decoupled): 146k and 145k calls of AE 13641 / 20504 / 20554 / 19069 from 16 threads; at
 each of 334 drops per run, no thread other than the dropping thread and the loader was inside one of them.

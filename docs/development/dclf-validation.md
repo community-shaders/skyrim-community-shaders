@@ -550,7 +550,10 @@ not reach `CommunityShaders.log`: write them to a file with `VK_LAYER_DEBUG_ACTI
 
 -   GPU-assisted validation disables itself on DCLF's indirect-bindable pipelines ("Unable to instrument shader using
     VkIndirectExecutionSetEXT"), and synchronization validation does not see descriptor-heap accesses. Neither checks DCLF's
-    passes.
+    passes. `CS_ORG_DEVICE_GENERATED=0` (lab: `org.device_generated=false`) turns those pipelines off and keeps GPU-AV on.
+-   With `org.validation` on, BasicRHI makes every pipeline from SPIR-V: the module identifier and pipeline binary stores are off,
+    since the layer can't check or instrument a pipeline made from either. Builds from before that change need
+    `BASICRHI_VK_MODULE_IDENTIFIERS=0` on NVIDIA.
 -   Messages that are not DCLF's and appear in every run: `VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-03328`,
     `VUID-vkCreatePrivateDataSlot-privateData-04564`, `VUID-VkImageMemoryBarrier-newLayout-01198` (Streamline's barrier to an
     undefined layout at startup), `VUID-vkQueueSubmit2-semaphore-03868` (swapchain semaphore reuse) and

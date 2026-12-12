@@ -185,7 +185,8 @@ detach is about 19 ms leaving, 14 ms walking, 9 ms linking, 6 ms of ordinals and
     (gpuav5), frames had fallen to a handful a second.
   - The layer still timed out 3 times inside `vkGetSemaphoreCounterValue`, but only the polling thread waited.
   - It ended in a driver crash in `vkCreateGraphicsPipelines` under GPU-AV, logged in `dclf-open-defects.md`. No thread was
-    in a timeline call at the hang.
+    in a timeline call at the hang. The pipeline was being made from module identifiers; BasicRHI no longer uses them when the
+    validation layer is on.
   - An earlier attempt (`cp-gpuav`, the reloc-sync tour) ran into reloc-sync's 120 s load limit during GPU-AV's slow
     load, with no hang report.
 

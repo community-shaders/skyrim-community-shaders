@@ -1,0 +1,25 @@
+# The start location for 12000 frames under GPU-assisted validation (gpuav): the repeat of the NVIDIA driver crash in
+# dclf-open-defects.md, which came about 9000 frames into the world at 51 fps on an RTX 5080. Pipelines are built on demand.
+# It is for an NVIDIA card: an RX 7800 XT draws 3 to 5 frames a second here and would hit the time limit.
+extends = ["native-vulkan", "gpuav"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "world-ready"
+frames = 12000
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 50
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start"]

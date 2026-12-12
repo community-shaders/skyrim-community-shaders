@@ -99,6 +99,63 @@ NiObject queue would. The destructor's hook goes in first: a pin is never taken 
 **Not covered.** A biped destroyed outside the queue (direct `BipedAnim::Dtor` calls from Reset3D, the actor destructor) after
 its root was released elsewhere. None was seen.
 
+## 3. D3D12 crash in the Garbage job: the pin held the wrong node (crashsweep, 2026-12-11)
+
+Run `1211-134623-cellfix-native-d3d12-cellrace150-fix-race150-lockstep-4`, 625 frames after world-ready. There is only Crash
+Logger's log, no dump, and the stage was rebuilt while the game ran, so the log's CommunityShaders source lines are not used.
+What follows rests on engine frames, raw return addresses, registers and stack slots.
+
+| Frame | Id | What |
+|---|---|---|
+| 0 | AE 15208 +0x5E | BGSDecalManager: looks for a decal node among a node's children: `mov rdi,[rax+rcx*8]`, rax = 0x448059FA445C8844, two floats |
+| 1 | AE 15212 +0x3F | picks that node: the geometry's parent, or for a skinned geometry its shader property's fade node (property +0x60, raw) |
+| 2, 3 | AE 15723 | `NiAVObject::RemoveDecals`, recursive, on `Weapon (00013985)`, then its `BowMesh:0` (rdi) |
+| 4 | AE 15660 +0x38 | detaches a part: calls RemoveDecals only while the part has a parent |
+| 5-7 | AE 15661, 15659, 15656 | the biped's part removal, RemoveAllParts, `BipedAnim::Dtor` |
+| 8 | CommunityShaders | between the destructor and AE 36477 +0x6A, which calls it directly: the detour on 15656, and `BipedRootLifetimeFix` has the only one |
+| 9 | AE 36477 | the GarbageCollector's biped queue pop |
+
+- **It is not the weapon bone lookup of section 2.** The node searched (rdx, rbp) was `0x198D13C6F80`, by then a `BSTriShape`
+  named "trunk", a tree's. `BowMesh:0`'s parent was alive, so the node came from the skinned branch: the shader property's
+  fade node, freed and reused.
+- **What was freed.** The engine names the actor's 3D root, a fade node, in the shader property of every part it attaches
+  (`BipedAnim::UpdateParts3D` AE 15678 and the weapon attach AE 15683 call `SetShaderFadeNode`, AE 105542, with the actor's
+  `Get3D`). The skeleton root `NPC Root` sits below that fade node.
+- **Who kept the rest.** The pin held `BipedAnim::root`, which is `NPC Root`, not the 3D root. The detour's frame holds
+  `NPC Root`'s address, and the parent chain from the bow ends there: its own parent was already gone. Set3D gives the Garbage job the
+  fade node, not `NPC Root`. When that came off the queue first, the fade node was freed and the pin kept the skeleton with
+  the weapon attached. In vanilla the skeleton goes with it, the weapon loses its parent and 15660 skips RemoveDecals.
+- **So decision 507's fix caused this one.** `held_below_root` is 0 in every run of 2026-12-11 that has the counter, so no other
+  holder was involved. The state is routine (2 to 9 `weapon_lookups` in each lockstep probe flight), but only a skinned weapon (a bow)
+  reads the fade node, and the read faults only once the memory has been reused.
+
+**Fix.** The pin takes both roots the destructor reads: the 3D root, which is the nearest fade node at or above `BipedAnim::root`,
+and `BipedAnim::root` itself. The walk up is safe because Set3D holds the old 3D while it calls `SetBiped`, and it stops at the
+fade node because the 3D may still be attached to its cell. The exit report adds
+`fade_node_reads`: destructors where the pin was the 3D root's last reference and a skinned weapon named that root, which is
+this crash's state, now with the node alive. `no_fade_node` counts pins that fell back to the skeleton root, and
+`skeleton_detached` last references whose skeleton had been taken off the 3D root (0 so far, so the second pin is a precaution).
+
+**Checked in one flight** (`1211-185516-crashsweep-fix-native-vulkan-cellfly-cs-diag-fly`, native Vulkan, RX 7800 XT): a
+diagnostic build gave half the bipeds the old pin, by address, and logged each destructor.
+
+| Pin | Destructors with an attached weapon | 3D root no longer above the skeleton |
+|---|---|---|
+| skeleton root only (old) | 240 | 18 |
+| 3D root and skeleton root (new) | 225 | 0 |
+
+So the old pin left weapons attached under a skeleton whose 3D root was gone, about once in 13. Two of those 18 were bows
+(`0003B562`, on `WeaponBow`), which is the crash's state; by the path above the decal removal then read the
+freed node, and the game did not crash, presumably because the memory had not been reused yet. With the new pin, every skinned weapon logged here and in an earlier diagnostic flight named the
+pinned 3D root in its shader (13, among them `0003B562` six times and `00013985`, the crash's bow, three times), so the pin holds
+the node that the decal removal reads.
+
+The fix's counters understate this: in every run with the new pin `weapon_lookups` and `fade_node_reads` were 0. With the 3D root
+pinned, each armed biped's root still had at least one more reference at the destructor, from a holder that was not identified. It may be
+section 2's holder.
+
+**Still open.** The holder of section 2's bone, before there was any pin. This crash does not name it.
+
 ## Runs
 
 | Run | Build | Result |
