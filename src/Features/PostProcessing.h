@@ -55,6 +55,8 @@ struct PostProcessing : Feature
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
+	/** @brief The views of every active effect, grouped by effect and keyed "<effect type>.<id>". */
+	virtual std::vector<ViewMode::Definition> GetViewModes() override;
 
 	/** @brief The effect whose settings page is open when it has debug views, or null (the debug tabs then show Post Processing only). */
 	PostProcessFeature* GetOpenEffectWithDebug() const;

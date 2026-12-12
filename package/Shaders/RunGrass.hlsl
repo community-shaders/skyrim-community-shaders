@@ -414,6 +414,23 @@ cbuffer AlphaTestRefCB : register(b11)
 	float AlphaTestRefRS : packoffset(c0);
 }
 
+#	if !defined(RENDER_DEPTH)
+// View Modes' Grass LOD Tiers view (ViewMode::DrawView::GrassLODTiers): replaces the albedo with
+// the colour of the tier the instance was drawn with. Grass that Grass Optimizations does not draw
+// (its permutation is off) shows grey. Mirrors the legend in GrassOptimizations.cpp.
+void ApplyLODTierView(inout float3 a_albedo, float a_tier)
+{
+	if (SharedData::viewModesSettings.DrawView != 1)
+		return;
+#		if defined(GRASS_OPTIMIZATIONS)
+	a_albedo = a_tier > 1.5 ? float3(0.85, 0.15, 0.15) : a_tier > 0.5 ? float3(1.00, 0.70, 0.15) :
+	                                                                    float3(0.20, 0.55, 1.00);
+#		else
+	a_albedo = 0.35;
+#		endif
+}
+#	endif
+
 #	if defined(GRASS_OPTIMIZATIONS) && !defined(RENDER_DEPTH)
 float GetLODBrightness(float tier)
 {
@@ -582,6 +599,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	grassBrightness *= GetLODBrightness(input.LodTier);
 #				endif
 	baseColor.xyz *= grassBrightness;
+
+#				ifdef GRASS_OPTIMIZATIONS
+	ApplyLODTierView(baseColor.xyz, input.LodTier);
+#				else
+	ApplyLODTierView(baseColor.xyz, 0);
+#				endif
 
 	// Blend clump shading after constructing the normal-map basis.
 	if (!sphereNormal) {
@@ -971,6 +994,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #				ifdef GRASS_OPTIMIZATIONS
 	baseColor.xyz *= GetLODBrightness(input.LodTier);
+	ApplyLODTierView(baseColor.xyz, input.LodTier);
+#				else
+	ApplyLODTierView(baseColor.xyz, 0);
 #				endif
 
 	float roughness = saturate(1.0 - specColor.w);
@@ -1299,6 +1325,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 #			ifdef GRASS_OPTIMIZATIONS
 	baseColor.xyz *= GetLODBrightness(input.LodTier);
+	ApplyLODTierView(baseColor.xyz, input.LodTier);
+#			else
+	ApplyLODTierView(baseColor.xyz, 0);
 #			endif
 
 	if (SharedData::lodBlendingSettings.DisableTerrainVertexColors)

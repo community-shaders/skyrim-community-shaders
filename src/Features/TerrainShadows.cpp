@@ -216,13 +216,11 @@ void TerrainShadows::DrawDebugSection()
 		ImGui::TextUnformatted(fmt::format("PxSize: ({}, {})", shadowUpdateCBData.PxSize.x, shadowUpdateCBData.PxSize.y).c_str());                 // i18n-ignore: field name
 	}
 	ImGui::Unindent();
+}
 
-	static float debugRescale = .1f;
-	ImGui::SliderFloat(T(TKEY("view_resize"), "View Resize"), &debugRescale, 0.f, 1.f);
-
-	if (texShadowHeight) {
-		BUFFER_VIEWER_NODE_BULLET(texShadowHeight, debugRescale)
-	}
+std::vector<ViewMode::Definition> TerrainShadows::GetViewModes()
+{
+	return { ViewMode::MakeTextureView("shadow_height", T(TKEY("view_shadow_height"), "Shadow Height Map"), T(TKEY("view_shadow_height_description"), "The heights the sun's shadow starts and ends at across the loaded terrain, as red and green. Gaps or seams here show as shadow errors on the ground."), [this]() { return texShadowHeight ? texShadowHeight->srv.get() : nullptr; }, ViewMode::Extent::Whole) };
 }
 
 void TerrainShadows::ClearShaderCache()

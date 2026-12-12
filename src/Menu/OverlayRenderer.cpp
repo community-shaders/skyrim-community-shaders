@@ -32,6 +32,7 @@
 
 #include "Features/PerformanceOverlay.h"
 #include "Features/PerformanceOverlay/ABTesting/ABTesting.h"
+#include "Features/ViewModes.h"
 namespace
 {
 	std::unordered_map<ImGuiID, float> s_windowOverlapAlpha;
@@ -375,6 +376,7 @@ bool OverlayRenderer::ShouldSkipRendering()
 			 effectFailed ||
 			 globals::features::performanceOverlay.IsOverlayVisible() ||
 			 globals::features::performanceOverlay.settings.ShowWeatherPicker ||
+			 (globals::features::viewModes.loaded && globals::features::viewModes.IsOverlayVisible()) ||
 			 renderDoc->ShouldShowOverlay());
 }
 

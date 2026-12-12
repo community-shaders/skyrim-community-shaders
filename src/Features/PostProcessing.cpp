@@ -84,6 +84,23 @@ namespace
 	int pipelineFeatIdx = 0;
 }
 
+std::vector<ViewMode::Definition> PostProcessing::GetViewModes()
+{
+	std::vector<ViewMode::Definition> views;
+	for (const auto& effect : pipeline) {
+		if (!effect || !effect->IsActive())
+			continue;
+		const std::string type = effect->GetType();
+		const std::string group = effect->GetDisplayName();
+		for (auto& view : effect->GetViewModes()) {
+			view.id = type + "." + view.id;
+			view.group = group;
+			views.push_back(std::move(view));
+		}
+	}
+	return views;
+}
+
 PostProcessFeature* PostProcessing::GetOpenEffectWithDebug() const
 {
 	if (pipelinePageNum != 1 || pipelineFeatIdx < 0 || pipelineFeatIdx >= static_cast<int>(pipeline.size()))

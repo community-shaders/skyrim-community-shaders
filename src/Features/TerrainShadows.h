@@ -84,6 +84,8 @@ public:
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
+	/** @brief The terrain shadow height map, for View Modes. */
+	virtual std::vector<ViewMode::Definition> GetViewModes() override;
 
 	/** @brief Loads heightmaps, precomputes shadow textures, and updates shadows in the early prepass. */
 	virtual void EarlyPrepass() override;

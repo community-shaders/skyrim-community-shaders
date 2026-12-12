@@ -1,5 +1,8 @@
 #include "FeatureListRenderer.h"
 
+#include "Features/ViewModes.h"
+#include "Utils/DebugSection.h"
+
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -1699,8 +1702,16 @@ void FeatureListRenderer::DrawFeatureBody(Feature* feat)
 		const bool editedBefore = context.ActiveIdHasBeenEditedThisFrame;
 		SettingReveal::BeginFeatureBody(feat);
 		feat->DrawSettings();
-		if (feat->HasDebugSection())
-			feat->DrawDebugSection();
+		{
+			// The Debug section lists the feature's View Modes views; a feature with views but no
+			// Debug section of its own gets one holding only those. Neither shows while a Scene
+			// Manager replica borrows the page, since views are not scene settings.
+			Util::DebugSectionViewsScope viewsScope(feat);
+			if (feat->HasDebugSection())
+				feat->DrawDebugSection();
+			else if (feat != &globals::features::viewModes && !SceneWidgetInterceptor::IsArmed() && !feat->GetViewModes().empty())
+				Util::DebugSection section;  // View Modes lists its own views in its page, not a Debug section
+		}
 		SettingReveal::EndFeatureBody();
 		if (feat->UsesMainSettings()) {
 			auto* state = globals::state;

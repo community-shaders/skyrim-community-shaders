@@ -172,6 +172,264 @@ void LightLimitFix::DrawDebugSection()
 	}
 }
 
+const char* LightLimitFix::GetLightDebugStatusText(LightDebugStatus a_status)
+{
+	switch (a_status) {
+	case LightDebugStatus::Uploaded:
+		return T(TKEY("light_status_uploaded"), "Uploaded");
+	case LightDebugStatus::Hidden:
+		return T(TKEY("light_status_hidden"), "Hidden");
+	case LightDebugStatus::NoShadowMap:
+		return T(TKEY("light_status_no_shadow_map"), "Dropped: no shadow map");
+	case LightDebugStatus::TooDim:
+		return T(TKEY("light_status_too_dim"), "Dropped: faded out");
+	case LightDebugStatus::OverLimit:
+		return T(TKEY("light_status_over_limit"), "Dropped: over light limit");
+	}
+	return "";
+}
+
+const char* LightLimitFix::GetCasterDebugStateText(CasterDebugState a_state)
+{
+	switch (a_state) {
+	case CasterDebugState::Rendered:
+		return T(TKEY("caster_state_rendered"), "Rendered");
+	case CasterDebugState::Scheduled:
+		return T(TKEY("caster_state_scheduled"), "Scheduled, not rendered");
+	case CasterDebugState::NoFreeSlot:
+		return T(TKEY("caster_state_no_free_slot"), "No free cache slot");
+	case CasterDebugState::EngineRejected:
+		return T(TKEY("caster_state_engine_rejected"), "Engine rejected (backing off)");
+	case CasterDebugState::OutOfRange:
+		return T(TKEY("caster_state_out_of_range"), "Out of shadow range");
+	case CasterDebugState::Cached:
+		return T(TKEY("caster_state_cached"), "Cached");
+	case CasterDebugState::Waiting:
+		return T(TKEY("caster_state_waiting"), "Waiting for a turn");
+	default:
+		return "";
+	}
+}
+
+ImVec4 LightLimitFix::GetLightDebugStatusColor(LightDebugStatus a_status)
+{
+	switch (a_status) {
+	case LightDebugStatus::Uploaded:
+		return Util::Colors::GetSuccess();
+	case LightDebugStatus::Hidden:
+		return Util::Colors::GetDisabled();
+	case LightDebugStatus::TooDim:
+		return Util::Colors::GetWarning();
+	default:
+		return Util::Colors::GetError();
+	}
+}
+
+bool LightLimitFix::IsLightDebugProblem(const LightDebugEntry& a_entry)
+{
+	if (a_entry.status == LightDebugStatus::NoShadowMap || a_entry.status == LightDebugStatus::OverLimit)
+		return true;
+	return a_entry.casterState == CasterDebugState::NoFreeSlot || a_entry.casterState == CasterDebugState::EngineRejected ||
+	       a_entry.casterState == CasterDebugState::Waiting;
+}
+
+void LightLimitFix::DrawLightDebugTables()
+{
+	lightDebugRequested = true;
+
+	std::array<uint32_t, 5> statusCounts{};
+	uint32_t casterCount = 0;
+	for (const auto& entry : lightDebugEntries) {
+		statusCounts[static_cast<size_t>(entry.status)]++;
+		casterCount += entry.shadowCaster ? 1 : 0;
+	}
+
+	ImGui::SeparatorText(T(TKEY("light_debug_header"), "Scene Lights"));
+	ImGui::Text(T(TKEY("light_debug_summary"), "%u scene lights: %u uploaded, %u hidden, %u faded out, %u without shadow map, %u over limit"),
+		static_cast<uint32_t>(lightDebugEntries.size()), statusCounts[0], statusCounts[1], statusCounts[3], statusCounts[2], statusCounts[4]);
+	ImGui::Text(T(TKEY("light_debug_buffer"), "Light buffer: %u of %u (scene, particle and lightning lights)"), lightDebugTotalUploaded, MAX_LIGHTS);
+	if (IsLocalShadowCacheActive()) {
+		uint32_t slotsUsed = 0;
+		for (auto owner : localShadowSliceOwner)
+			slotsUsed += owner ? 1 : 0;
+		ImGui::Text(T(TKEY("light_debug_shadow_budget"), "Shadow casters: %u, engine renders %u per frame, cache slots %u of %u in use"),
+			casterCount, localShadowEngineBudget, slotsUsed, static_cast<uint32_t>(localShadowSliceOwner.size()));
+	} else {
+		ImGui::Text(T(TKEY("light_debug_shadow_budget_vanilla"), "Shadow casters: %u, engine shadows at most %u (local shadow cache off)"),
+			casterCount, GetEngineLocalShadowBudget());
+	}
+	ImGui::Checkbox(T(TKEY("light_debug_problems_only"), "Problems only"), &lightDebugProblemsOnly);
+
+	std::vector<const LightDebugEntry*> rows;
+	rows.reserve(lightDebugEntries.size());
+	for (const auto& entry : lightDebugEntries) {
+		if (!lightDebugProblemsOnly || IsLightDebugProblem(entry))
+			rows.push_back(&entry);
+	}
+	std::sort(rows.begin(), rows.end(), [](const LightDebugEntry* a_lhs, const LightDebugEntry* a_rhs) { return a_lhs->distance < a_rhs->distance; });
+
+	constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit;
+	const float tableHeight = ImGui::GetTextLineHeightWithSpacing() * 16.0f;
+	if (ImGui::BeginTable("##LLFLightDebug", 8, kFlags, ImVec2(0.0f, tableHeight))) {
+		ImGui::TableSetupScrollFreeze(0, 1);
+		ImGui::TableSetupColumn(T(TKEY("light_debug_col_name"), "Light"), ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn(T(TKEY("light_debug_col_plugin"), "Plugin"));
+		ImGui::TableSetupColumn(T(TKEY("light_debug_col_ref"), "Reference"));
+		ImGui::TableSetupColumn(T(TKEY("light_debug_col_distance"), "Distance"));
+		ImGui::TableSetupColumn(T(TKEY("light_debug_col_radius"), "Radius"));
+		ImGui::TableSetupColumn(T(TKEY("light_debug_col_fade"), "Fade"));
+		ImGui::TableSetupColumn(T(TKEY("light_debug_col_status"), "Status"));
+		ImGui::TableSetupColumn(T(TKEY("light_debug_col_shadow"), "Shadow"));
+		ImGui::TableHeadersRow();
+
+		ImGuiListClipper clipper;
+		clipper.Begin(static_cast<int>(rows.size()));
+		while (clipper.Step()) {
+			for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++) {
+				const auto& entry = *rows[row];
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(entry.name.c_str());
+				if (entry.portalStrict) {
+					ImGui::SameLine();
+					ImGui::TextDisabled("%s", T(TKEY("light_debug_strict"), "(strict)"));
+				}
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(entry.plugin.c_str());
+				ImGui::TableNextColumn();
+				if (entry.refFormId)
+					ImGui::Text("%08X", entry.refFormId);
+				ImGui::TableNextColumn();
+				ImGui::Text("%.0f", entry.distance);
+				ImGui::TableNextColumn();
+				ImGui::Text("%.0f", entry.radius);
+				ImGui::TableNextColumn();
+				ImGui::Text("%.2f", entry.fade);
+				ImGui::TableNextColumn();
+				ImGui::TextColored(GetLightDebugStatusColor(entry.status), "%s", GetLightDebugStatusText(entry.status));
+				ImGui::TableNextColumn();
+				if (entry.shadowCaster) {
+					if (entry.shadowMaskIndex != NO_SHADOW_MASK_INDEX)
+						ImGui::Text(T(TKEY("light_debug_shadow_mask"), "Mask %u"), entry.shadowMaskIndex);
+					else if (entry.localSlice >= 0)
+						ImGui::Text(T(TKEY("light_debug_shadow_slice"), "Cache slot %d"), entry.localSlice);
+					else
+						ImGui::TextDisabled("%s", T(TKEY("light_debug_shadow_none"), "None"));
+					if (entry.casterState != CasterDebugState::None) {
+						ImGui::SameLine();
+						ImGui::TextDisabled("(%s)", GetCasterDebugStateText(entry.casterState));
+					}
+				}
+			}
+		}
+		ImGui::EndTable();
+	}
+
+	if (!IsLocalShadowCacheActive())
+		return;
+
+	// The cache rotation in score order: the top localShadowEngineBudget are the ones the engine renders next.
+	std::vector<const LightDebugEntry*> casters;
+	for (const auto& entry : lightDebugEntries) {
+		if (entry.casterState != CasterDebugState::None)
+			casters.push_back(&entry);
+	}
+	std::sort(casters.begin(), casters.end(), [](const LightDebugEntry* a_lhs, const LightDebugEntry* a_rhs) { return a_lhs->casterScore > a_rhs->casterScore; });
+
+	ImGui::SeparatorText(T(TKEY("caster_debug_header"), "Shadow Caster Rotation"));
+	if (ImGui::BeginTable("##LLFCasterDebug", 6, kFlags, ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * 10.0f))) {
+		ImGui::TableSetupScrollFreeze(0, 1);
+		ImGui::TableSetupColumn(T(TKEY("light_debug_col_name"), "Light"), ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn(T(TKEY("caster_debug_col_state"), "State"));
+		ImGui::TableSetupColumn(T(TKEY("caster_debug_col_score"), "Score"));
+		ImGui::TableSetupColumn(T(TKEY("caster_debug_col_age"), "Frames since render"));
+		ImGui::TableSetupColumn(T(TKEY("caster_debug_col_actor"), "Actor nearby"));
+		ImGui::TableSetupColumn(T(TKEY("caster_debug_col_slot"), "Slot"));
+		ImGui::TableHeadersRow();
+		for (const auto* entry : casters) {
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(entry->name.c_str());
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(GetCasterDebugStateText(entry->casterState));
+			ImGui::TableNextColumn();
+			if (entry->casterScore >= 0.0f)
+				ImGui::Text("%.1f", entry->casterScore);
+			ImGui::TableNextColumn();
+			if (entry->casterAge != UINT32_MAX)
+				ImGui::Text("%u", entry->casterAge);
+			else
+				ImGui::TextDisabled("%s", T(TKEY("caster_debug_never"), "Never"));
+			ImGui::TableNextColumn();
+			if (entry->casterDynamic)
+				ImGui::TextUnformatted(T(TKEY("caster_debug_yes"), "Yes"));
+			ImGui::TableNextColumn();
+			if (entry->localSlice >= 0)
+				ImGui::Text("%d", entry->localSlice);
+		}
+		ImGui::EndTable();
+	}
+}
+
+void LightLimitFix::RecordLightDebug(RE::BSLight* a_bsLight, RE::NiLight* a_niLight, const LightData* a_light, LightDebugStatus a_status, uint32_t a_bufferIndex)
+{
+	auto& entry = lightDebugEntries.emplace_back();
+	entry.status = a_status;
+	entry.bufferIndex = a_bufferIndex;
+	entry.position = a_niLight->world.translate;
+	entry.distance = a_niLight->world.translate.GetDistance(eyePositionCached);
+	entry.radius = a_light ? a_light->radius : a_niLight->GetLightRuntimeData().radius.x;
+	entry.fade = a_light ? a_light->fade : 0.0f;
+	entry.portalStrict = !IsGlobalLight(a_bsLight);
+
+	// A placed light's NiLight carries its reference; an attached light carries the reference it is attached to.
+	if (auto* refr = a_niLight->GetUserData()) {
+		entry.refFormId = refr->GetFormID();
+		if (auto* base = refr->GetBaseObject())
+			entry.name = clib_util::editorID::get_editorID(base);
+		if (auto* file = refr->GetDescriptionOwnerFile())
+			entry.plugin = file->fileName;
+	}
+	if (entry.name.empty() && a_niLight->name.c_str())
+		entry.name = a_niLight->name.c_str();
+
+	if (!a_bsLight->IsShadowLight())
+		return;
+
+	auto* shadowLight = static_cast<RE::BSShadowLight*>(a_bsLight);
+	entry.shadowCaster = true;
+	entry.frustumLight = shadowLight->GetIsFrustumLight();
+	entry.shadowMaskIndex = a_light && a_light->lightFlags.any(LightFlags::Shadow) ? a_light->shadowMaskIndex : NO_SHADOW_MASK_INDEX;
+	entry.localSlice = a_light && a_light->lightFlags.any(LightFlags::LocalShadow) ? static_cast<int32_t>(a_light->localShadowIndex) : -1;
+
+	if (!IsLocalShadowCacheActive())
+		return;
+	const auto* caster = FindLocalShadowCaster(shadowLight);
+	if (!caster)
+		return;
+
+	const uint32_t frame = localShadowFrame;
+	entry.casterScore = caster->score;
+	entry.casterDynamic = caster->dynamic;
+	entry.casterAge = caster->lastRenderedFrame != 0 ? frame - caster->lastRenderedFrame : UINT32_MAX;
+
+	const bool allowed = std::find(localShadowAllowed.begin(), localShadowAllowed.end(), shadowLight) != localShadowAllowed.end();
+	if (caster->lastRenderedFrame == frame)
+		entry.casterState = CasterDebugState::Rendered;
+	else if (caster->slotDeniedFrame == frame)
+		entry.casterState = CasterDebugState::NoFreeSlot;
+	else if (frame < caster->rejectUntilFrame)
+		entry.casterState = CasterDebugState::EngineRejected;
+	else if (allowed)
+		entry.casterState = CasterDebugState::Scheduled;
+	else if (!IsLocalShadowCasterInView(*caster, frame))
+		entry.casterState = CasterDebugState::OutOfRange;
+	else if (caster->slice >= 0 && caster->lastRenderedFrame != 0)
+		entry.casterState = CasterDebugState::Cached;
+	else
+		entry.casterState = CasterDebugState::Waiting;
+}
+
 void LightLimitFix::DrawOverlay()
 {
 	if (!settings.EnableLightsVisualisation)
@@ -219,6 +477,7 @@ void LightLimitFix::SetupResources()
 	clusterSize[0] = ((uint)screenSize.x + 63) / 64;
 	clusterSize[1] = ((uint)screenSize.y + 63) / 64;
 	clusterSize[2] = 32;
+	lightCountViewCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<LightCountViewCB>(), "LightLimitFix::LightCountViewCB");
 	uint clusterCount = clusterSize[0] * clusterSize[1] * clusterSize[2];
 
 	{
@@ -655,6 +914,11 @@ void LightLimitFix::UpdateLights()
 	lightsData.clear();
 	lightsData.reserve(MAX_LIGHTS);
 
+	// The Debug section asks for a record every frame it is drawn, so closing it stops the cost.
+	const bool recordDebug = std::exchange(lightDebugRequested, false);
+	if (recordDebug)
+		lightDebugEntries.clear();
+
 	// Process point lights
 
 	roomNodes.clear();
@@ -673,7 +937,10 @@ void LightLimitFix::UpdateLights()
 	auto addLight = [&](const RE::NiPointer<RE::BSLight>& e) {
 		if (auto bsLight = e.get()) {
 			if (auto niLight = bsLight->light.get()) {
-				if (IsValidLight(bsLight)) {
+				if (!IsValidLight(bsLight)) {
+					if (recordDebug)
+						RecordLightDebug(bsLight, niLight, nullptr, LightDebugStatus::Hidden, 0);
+				} else {
 					auto light = ProcessLight(bsLight, niLight);
 
 					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater);
@@ -719,14 +986,21 @@ void LightLimitFix::UpdateLights()
 							TryAssignShadowMask(light, shadowLight);
 						}
 						// Shadowless spots would light their whole radius, so drop them; with the cache, other casters render unshadowed.
-						if (light.lightFlags.none(LightFlags::LocalShadow, LightFlags::Shadow) && (!IsLocalShadowCacheActive() || shadowLight->GetIsFrustumLight()))
+						if (light.lightFlags.none(LightFlags::LocalShadow, LightFlags::Shadow) && (!IsLocalShadowCacheActive() || shadowLight->GetIsFrustumLight())) {
+							if (recordDebug)
+								RecordLightDebug(bsLight, niLight, &light, LightDebugStatus::NoShadowMap, 0);
 							return;
+						}
 					}
 
 					SetLightPosition(light, niLight->world.translate);
 
 					if ((light.color.x + light.color.y + light.color.z) * light.fade > 1e-4 && light.radius > 1e-4) {
+						if (recordDebug)
+							RecordLightDebug(bsLight, niLight, &light, LightDebugStatus::Uploaded, static_cast<uint32_t>(lightsData.size()));
 						lightsData.push_back(light);
+					} else if (recordDebug) {
+						RecordLightDebug(bsLight, niLight, &light, LightDebugStatus::TooDim, 0);
 					}
 				}
 			}
@@ -768,6 +1042,14 @@ void LightLimitFix::UpdateLights()
 	auto context = globals::d3d::context;
 
 	lightCount = std::min((uint)lightsData.size(), MAX_LIGHTS);
+
+	if (recordDebug) {
+		lightDebugTotalUploaded = static_cast<uint32_t>(lightsData.size());
+		for (auto& entry : lightDebugEntries) {
+			if (entry.status == LightDebugStatus::Uploaded && entry.bufferIndex >= MAX_LIGHTS)
+				entry.status = LightDebugStatus::OverLimit;
+		}
+	}
 
 	D3D11_MAPPED_SUBRESOURCE mapped;
 	DX::ThrowIfFailed(context->Map(lights->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
@@ -2058,6 +2340,103 @@ void LightLimitFix::Hooks::InstallLocalShadows()
 	stl::detour_thunk<Main_RenderFirstPersonView>(REL::RelocationID(100411, 107129));
 
 	logger::info("[LLF] Installed local shadow hooks");
+}
+
+std::vector<ViewMode::Definition> LightLimitFix::GetViewModes()
+{
+	std::vector<ViewMode::Definition> views;
+
+	{
+		ViewMode::Definition view;
+		view.id = "light_count";
+		view.name = T(TKEY("view_light_count"), "Light Count");
+		view.description = T(TKEY("view_light_count_description"), "Colours every surface by how many lights reach it. Hot spots are where lighting costs the most.");
+		view.kind = ViewMode::Kind::ScreenPass;
+		view.pass.shaderPath = L"Data\\Shaders\\LightLimitFix\\ViewModes\\LightCountCS.hlsl";
+		view.pass.bind = [this](ID3D11DeviceContext* a_context) { return BindLightCountView(a_context); };
+		view.pass.drawLegend = [this]() { DrawLightCountLegend(); };
+		view.drawOptions = [this]() {
+			static constexpr uint32_t kScaleMin = 1, kScaleMax = 64;
+			ImGui::SliderScalar(T(TKEY("view_light_count_scale"), "Scale Top"), ImGuiDataType_U32, &lightCountViewScale, &kScaleMin, &kScaleMax, "%u", ImGuiSliderFlags_AlwaysClamp);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::Text("%s", T(TKEY("view_light_count_scale_tooltip"), "Light count shown as the top colour of the scale. Lower it to tell small counts apart."));
+		};
+		views.push_back(std::move(view));
+	}
+
+	{
+		ViewMode::Definition view;
+		view.id = "light_markers";
+		view.name = T(TKEY("view_light_markers"), "Light Markers");
+		view.description = T(TKEY("view_light_markers_description"), "Marks every scene light on screen, coloured by whether it is on and why. Diamonds cast shadows.");
+		view.kind = ViewMode::Kind::Markers;
+		view.onActive = [this]() { lightDebugRequested = true; };
+		view.markers.collect = [this](std::vector<ViewMode::Marker>& a_markers) {
+			for (const auto& entry : lightDebugEntries) {
+				ViewMode::Marker marker;
+				marker.position = entry.position;
+				marker.color = GetLightDebugStatusColor(entry.status);
+				marker.shape = entry.shadowCaster ? ViewMode::MarkerShape::Diamond : ViewMode::MarkerShape::Circle;
+				marker.problem = IsLightDebugProblem(entry);
+				marker.label = entry.name.empty() ? T(TKEY("unnamed_light"), "Unnamed light") : entry.name;
+				marker.label += "\n";
+				marker.label += GetLightDebugStatusText(entry.status);
+				if (const char* casterState = GetCasterDebugStateText(entry.casterState); *casterState) {
+					marker.label += " | ";
+					marker.label += casterState;
+				}
+				a_markers.push_back(std::move(marker));
+			}
+		};
+		for (auto status : { LightDebugStatus::Uploaded, LightDebugStatus::TooDim, LightDebugStatus::NoShadowMap, LightDebugStatus::OverLimit, LightDebugStatus::Hidden })
+			view.markers.legend.push_back({ GetLightDebugStatusColor(status), GetLightDebugStatusText(status) });
+		views.push_back(std::move(view));
+	}
+
+	{
+		ViewMode::Definition view;
+		view.id = "light_tables";
+		view.name = T(TKEY("view_light_tables"), "Scene Lights");
+		view.description = T(TKEY("view_light_tables_description"), "Every light near the camera with its status, and the shadow caster rotation.");
+		view.kind = ViewMode::Kind::Panel;
+		view.panel.draw = [this]() { DrawLightDebugTables(); };
+		views.push_back(std::move(view));
+	}
+
+	return views;
+}
+
+bool LightLimitFix::BindLightCountView(ID3D11DeviceContext* a_context)
+{
+	if (!lightGrid || !lights || !lightIndexList || !lightCountViewCB)
+		return false;
+
+	// The planes and grid size this frame's clusters were built with.
+	LightCountViewCB data{};
+	data.ClusterSize[0] = clusterSize[0];
+	data.ClusterSize[1] = clusterSize[1];
+	data.ClusterSize[2] = clusterSize[2];
+	data.LightsNear = lightsNear;
+	data.LightsFar = lightsFar;
+	data.ScaleMax = static_cast<float>(lightCountViewScale);
+	lightCountViewCB->Update(&data, sizeof(data));
+
+	std::array<ID3D11ShaderResourceView*, 3> srvs{ lightGrid->srv.get(), lights->srv.get(), lightIndexList->srv.get() };
+	ID3D11Buffer* cb = lightCountViewCB->CB();
+	a_context->CSSetShaderResources(1, static_cast<UINT>(srvs.size()), srvs.data());
+	a_context->CSSetConstantBuffers(1, 1, &cb);
+	return true;
+}
+
+void LightLimitFix::DrawLightCountLegend() const
+{
+	const uint32_t top = lightCountViewScale;
+	// Count 0 is drawn grey, so the scale starts at 1.
+	ViewMode::DrawGradientLegend(T(TKEY("view_light_count_legend"), "Lights reaching each surface"), true, "1", std::to_string(std::max(top / 2, 1u)), std::to_string(top) + "+");
+	ViewMode::DrawLegendSwatch(ViewMode::kNoDataColor, T(TKEY("view_legend_no_lights"), "No lights"));
+	// Mirrors the magenta in LightCountCS.hlsl and MAX_CLUSTER_LIGHTS in LightLimitFix/Common.hlsli.
+	ViewMode::DrawLegendSwatch(ImVec4(1.0f, 0.0f, 1.0f, 1.0f), T(TKEY("view_legend_cluster_full"), "Cluster full (256): further lights skipped"));
+	ViewMode::DrawLegendSwatch(ViewMode::kSkyColor, T(TKEY("view_legend_sky"), "Sky"));
 }
 
 #undef I18N_KEY_PREFIX

@@ -640,6 +640,14 @@ namespace SharedData
 		float3 BodyDisplayColor;  // main curtain color in display space
 	};
 
+	// Mirrors ViewModes::DrawViewData. DrawView names the per-draw View Modes view that is on
+	// (ViewModes::Draw below), so a shader that knows that view can change its output.
+	struct ViewModesSettings
+	{
+		uint DrawView;
+		uint3 pad0;
+	};
+
 	cbuffer FeatureData : register(b6)
 	{
 		GrassLightingSettings grassLightingSettings;
@@ -667,6 +675,7 @@ namespace SharedData
 		ViewAtmosphereSettings viewAtmosphereSettings;
 		ProceduralSunSettings proceduralSunSettings;
 		ProceduralAuroraSettings proceduralAuroraSettings;
+		ViewModesSettings viewModesSettings;
 	};
 
 	Texture2D<float4> DepthTexture : register(t17);

@@ -19,6 +19,9 @@ public:
 	/** @brief Returns true only for the Grass shader type. */
 	bool HasShaderDefine(RE::BSShader::Type shaderType) override;
 
+	/** @brief The LOD Tiers view: grass tinted by the mesh tier each instance is drawn with. */
+	std::vector<ViewMode::Definition> GetViewModes() override;
+
 	/** @brief Returns a description and list of key features for the UI summary. */
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
