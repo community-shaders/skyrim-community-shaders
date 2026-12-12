@@ -2537,7 +2537,6 @@
     "feature.physical_sky.supercell_scene_hint": "Добавьте экземпляры, сохранённые в разделе Экземпляры бурь Физического неба. Изменения погоды и сцены наращивают и рассеивают их облачные поля.",
     "feature.physical_sky.supercell_storms": "Бури-суперячейки",
     "feature.physical_sky.texture_load_failed": "Не удалось загрузить текстуру; перезагрузите после исправления файла",
-    "feature.physical_sky.textures": "Текстуры",
     "feature.physical_sky.the_composition_and_physical_properties_of_the_atmosphere": "Состав и физические свойства атмосферы.",
     "feature.physical_sky.the_ozone_layer_high_up_in_the_sky": "Слой озона высоко в атмосфере. Он в основном поглощает определённые длины волн света, что сохраняет небо в зените синим, особенно на рассвете и закате.",
     "feature.physical_sky.the_sun_and_moons_and_their_lights": "Солнце и луны, а также их свет.",

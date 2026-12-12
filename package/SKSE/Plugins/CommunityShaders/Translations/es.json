@@ -2537,7 +2537,6 @@
     "feature.physical_sky.supercell_scene_hint": "Añada instancias guardadas en Instancias de tormenta de Physical Sky. Los cambios de clima y de escena acumulan y disipan sus campos de nubes.",
     "feature.physical_sky.supercell_storms": "Tormentas supercélula",
     "feature.physical_sky.texture_load_failed": "Error al cargar la textura; recargue después de corregir el archivo",
-    "feature.physical_sky.textures": "Texturas",
     "feature.physical_sky.the_composition_and_physical_properties_of_the_atmosphere": "La composición y las propiedades físicas de la atmósfera.",
     "feature.physical_sky.the_ozone_layer_high_up_in_the_sky": "La capa de ozono en lo alto de la atmósfera. Absorbe sobre todo ciertas longitudes de onda de la luz, lo que mantiene azul el cielo cenital, sobre todo al amanecer y al atardecer.",
     "feature.physical_sky.the_sun_and_moons_and_their_lights": "El sol y las lunas, y sus luces.",

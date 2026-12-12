@@ -2535,7 +2535,6 @@
     "feature.physical_sky.supercell_scene_hint": "添加已在物理天空的「风暴实例」中保存的实例。天气和场景切换时，这些风暴的云场会逐渐成形或消散。",
     "feature.physical_sky.supercell_storms": "超级单体风暴",
     "feature.physical_sky.texture_load_failed": "贴图加载失败；修正文件后请重新加载",
-    "feature.physical_sky.textures": "纹理",
     "feature.physical_sky.the_composition_and_physical_properties_of_the_atmosphere": "大气的组成和物理属性。",
     "feature.physical_sky.the_ozone_layer_high_up_in_the_sky": "高空臭氧层主要吸收特定波长的光。它会让天顶天空保持蓝色，尤其是在日出或日落时。",
     "feature.physical_sky.the_sun_and_moons_and_their_lights": "太阳和月亮，以及它们的光照。",

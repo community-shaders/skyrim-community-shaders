@@ -2535,7 +2535,6 @@
     "feature.physical_sky.supercell_scene_hint": "Physical Sky の嵐のインスタンスに保存されたインスタンスを追加します。天候とシーンの変化により、雲の範囲が蓄積され、消散します。",
     "feature.physical_sky.supercell_storms": "スーパーセルの嵐",
     "feature.physical_sky.texture_load_failed": "テクスチャの読み込みに失敗しました。ファイルを修正してから再読み込みしてください",
-    "feature.physical_sky.textures": "テクスチャ",
     "feature.physical_sky.the_composition_and_physical_properties_of_the_atmosphere": "大気の組成と物理的な特性です。",
     "feature.physical_sky.the_ozone_layer_high_up_in_the_sky": "大気の上層にあるオゾン層です。主に特定の波長の光を吸収し、特に日の出と日没の時間帯に、天頂の空を青く保ちます。",
     "feature.physical_sky.the_sun_and_moons_and_their_lights": "太陽と月、およびそれらの光です。",

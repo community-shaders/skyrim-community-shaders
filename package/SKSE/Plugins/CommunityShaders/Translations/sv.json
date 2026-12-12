@@ -2537,7 +2537,6 @@
     "feature.physical_sky.supercell_scene_hint": "Lägg till instanser som sparats under Fysisk himmels Storminstanser. Väder- och scenändringar bygger upp och löser upp deras molnfält.",
     "feature.physical_sky.supercell_storms": "Superceller-stormar",
     "feature.physical_sky.texture_load_failed": "Inläsningen av texturen misslyckades; ladda om efter att filen har rättats",
-    "feature.physical_sky.textures": "Texturer",
     "feature.physical_sky.the_composition_and_physical_properties_of_the_atmosphere": "Atmosfärens sammansättning och fysikaliska egenskaper.",
     "feature.physical_sky.the_ozone_layer_high_up_in_the_sky": "Ozonlagret högt upp i atmosfären. Det absorberar främst vissa våglängder av ljus, vilket håller zenitens himmel blå, särskilt vid soluppgång och solnedgång.",
     "feature.physical_sky.the_sun_and_moons_and_their_lights": "Solen och månarna, samt deras ljus.",
