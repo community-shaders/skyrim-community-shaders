@@ -176,7 +176,8 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 	auto state = globals::state;
 	auto shaderCache = globals::shaderCache;
 
-	// Landscape Seams: draw the vanilla terrain permutation while the seams one is compiling or failed.
+	// Landscape Seams: vanilla has no shader for the seams bit, so drop it and draw the vanilla terrain shader
+	// while the landscape shader is compiling or failed.
 	constexpr auto landscapeSeamsFlag = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::LandscapeSeams);
 	if (shader->shaderType.get() == RE::BSShader::Type::Lighting && (pixelDescriptor & landscapeSeamsFlag) != 0) {
 		auto probeVertexDescriptor = vertexDescriptor;

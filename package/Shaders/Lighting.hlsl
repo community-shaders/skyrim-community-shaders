@@ -422,7 +422,7 @@ SamplerState SampWorldMapOverlaySnowSampler : register(s13);
 
 #	endif
 
-#	if defined(LOD_LAND_BLEND)
+#	if defined(LANDSCAPE)
 SamplerState SampLandLodBlend1Sampler : register(s13);
 SamplerState SampLandLodBlend2Sampler : register(s15);
 #	elif defined(LODLANDNOISE)
@@ -523,7 +523,7 @@ Texture2D<float4> TexWorldMapOverlaySnowSampler : register(t13);
 
 #	endif
 
-#	if defined(LOD_LAND_BLEND)
+#	if defined(LANDSCAPE)
 Texture2D<float4> TexLandLodBlend1Sampler : register(t13);
 Texture2D<float4> TexLandLodBlend2Sampler : register(t15);
 #	elif defined(LODLANDNOISE)
@@ -806,7 +806,7 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 #		include "Common/PBR.hlsli"
 #	endif
 
-#	if defined(LANDSCAPE) && defined(LANDSCAPE_SEAMS)
+#	if defined(LANDSCAPE)
 #		include "Common/LandscapeSeams.hlsli"
 #	endif
 
@@ -891,6 +891,19 @@ bool HasBackLighting()
 	return HasLightingFlag(Permutation::LightingFlags::BackLighting);
 #	endif
 }
+
+#	if defined(LANDSCAPE)
+// MTLandLODBlend draws share the MTLand pixel shader (State::ModifyShaderLookup folds the technique), and the
+// technique survives in the uploaded descriptor. The alpha-tested LOD blend keeps its own LOD_LAND_BLEND shader.
+bool IsLodLandBlend()
+{
+#		if defined(LOD_LAND_BLEND)
+	return true;
+#		else
+	return ((Permutation::PixelShaderDescriptor >> 24) & 0x3F) == Permutation::LightingTechnique::MTLandLODBlend;
+#		endif
+}
+#	endif
 
 bool UseSkylightingShadowVisibility()
 {
@@ -1015,16 +1028,20 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	endif  // defined (SKINNED) || !defined (MODELSPACENORMALS)
 
-#	if defined(LANDSCAPE) && defined(LANDSCAPE_SEAMS)
-	LandscapeSeams::Load(input.WorldPosition.xy + FrameBuffer::CameraPosAdjust.xy, input.LandBlendWeights1, input.LandBlendWeights2);
+#	if defined(LANDSCAPE)
+	const bool lodLandBlend = IsLodLandBlend();
+	const bool landscapeSeams = LandscapeSeams::IsActive();
+	[branch] if (landscapeSeams)
+	{
+		LandscapeSeams::Load(input.WorldPosition.xy + FrameBuffer::CameraPosAdjust.xy, input.LandBlendWeights1, input.LandBlendWeights2);
+	}
 #	endif
 
 #	if !defined(TRUE_PBR)
 #		if defined(LANDSCAPE)
 	float shininess = dot(input.LandBlendWeights1, LandscapeTexture1to4IsSpecPower) + input.LandBlendWeights2.x * LandscapeTexture5to6IsSpecPower.x + input.LandBlendWeights2.y * LandscapeTexture5to6IsSpecPower.y;
-#			if defined(LANDSCAPE_SEAMS)
-	shininess += dot(LandscapeSeams::ExtraWeights, LandscapeSeams::Data.SpecPower);
-#			endif
+	if (landscapeSeams)
+		shininess += dot(LandscapeSeams::ExtraWeights, LandscapeSeams::Data.SpecPower);
 #		else
 	float shininess = HasSpecular() ? SpecularColor.w : 0.0;
 #		endif  // defined (LANDSCAPE)
@@ -1318,11 +1335,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// Normalise blend weights
 	float totalWeight = input.LandBlendWeights1.x + input.LandBlendWeights1.y + input.LandBlendWeights1.z +
 	                    input.LandBlendWeights1.w + input.LandBlendWeights2.x + input.LandBlendWeights2.y;
-#		if defined(LANDSCAPE_SEAMS)
-	totalWeight += dot(LandscapeSeams::ExtraWeights, 1.0);
-	if (totalWeight > 0.0)
-		LandscapeSeams::ExtraWeights /= totalWeight;
-#		endif
+	if (landscapeSeams) {
+		totalWeight += dot(LandscapeSeams::ExtraWeights, 1.0);
+		if (totalWeight > 0.0)
+			LandscapeSeams::ExtraWeights /= totalWeight;
+	}
 	if (totalWeight > 0.0) {
 		input.LandBlendWeights1 /= totalWeight;
 		input.LandBlendWeights2.xy /= totalWeight;
@@ -1381,15 +1398,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			input.LandBlendWeights1.w = weights[3];
 			input.LandBlendWeights2.x = weights[4];
 			input.LandBlendWeights2.y = weights[5];
-#			if defined(LANDSCAPE_SEAMS)
 			// Height blending covers only the engine layers; scale them back to their share beside the borrowed ones.
 			const float engineWeight = dot(input.LandBlendWeights1, 1.0) + input.LandBlendWeights2.x + input.LandBlendWeights2.y;
-			if (engineWeight > 0.0) {
+			if (landscapeSeams && engineWeight > 0.0) {
 				const float engineScale = saturate(1.0 - dot(LandscapeSeams::ExtraWeights, 1.0)) / engineWeight;
 				input.LandBlendWeights1 *= engineScale;
 				input.LandBlendWeights2.xy *= engineScale;
 			}
-#			endif
 		}
 		hasTerrainParallaxShadow =
 			viewPosition.z < ExtendedMaterials::ParallaxCheapDistance &&
@@ -1462,9 +1477,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	LIGHTING_LANDSCAPE_BLEND_ONE_LAYER(4, TexLandColor5Sampler, SampLandColor5Sampler, TexLandNormal5Sampler, SampLandNormal5Sampler, input.LandBlendWeights2.x)
 	LIGHTING_LANDSCAPE_BLEND_ONE_LAYER(5, TexLandColor6Sampler, SampLandColor6Sampler, TexLandNormal6Sampler, SampLandNormal6Sampler, input.LandBlendWeights2.y)
 #		endif
-#		if defined(LANDSCAPE_SEAMS)
-	LANDSCAPE_SEAMS_BLEND_EXTRAS
-#		endif
+	// clang-format off
+	[branch] if (landscapeSeams)
+	{
+		LANDSCAPE_SEAMS_BLEND_EXTRAS
+	}
+	// clang-format on
 #		undef SampleTerrain
 #		undef SampleTerrainColor
 
@@ -1618,45 +1636,50 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #	endif
 
-#	if defined(LOD_LAND_BLEND)
-	float4 lodLandColor;
-	float4 sampledLodLandColor;
+#	if defined(LANDSCAPE)
+	float4 lodLandColor = 0;
+	float lodLandFadeFactor = 0;
+	float lodLandBlendFactor = 0;
+	[branch] if (lodLandBlend)
+	{
+		float4 sampledLodLandColor;
 
 #		if defined(TERRAIN_VARIATION)
-	float2 blendColorUV = input.TexCoord0.zw;
-	[branch] if (SharedData::terrainVariationSettings.enableLODTerrainTilingFix)
-		lodLandColor = StochasticSampleLOD(screenNoise, TexLandLodBlend1Sampler, SampLandLodBlend1Sampler, blendColorUV, sampledLodLandColor);
-	else
-	{
-		sampledLodLandColor = TexLandLodBlend1Sampler.SampleBias(SampLandLodBlend1Sampler, blendColorUV, SharedData::MipBias);
-		lodLandColor = ColorManagement::DiffuseToWorking(sampledLodLandColor);
-	}
+		float2 blendColorUV = input.TexCoord0.zw;
+		[branch] if (SharedData::terrainVariationSettings.enableLODTerrainTilingFix)
+			lodLandColor = StochasticSampleLOD(screenNoise, TexLandLodBlend1Sampler, SampLandLodBlend1Sampler, blendColorUV, sampledLodLandColor);
+		else
+		{
+			sampledLodLandColor = TexLandLodBlend1Sampler.SampleBias(SampLandLodBlend1Sampler, blendColorUV, SharedData::MipBias);
+			lodLandColor = ColorManagement::DiffuseToWorking(sampledLodLandColor);
+		}
 #		else
-	sampledLodLandColor = TexLandLodBlend1Sampler.Sample(SampLandLodBlend1Sampler, input.TexCoord0.zw);
-	lodLandColor = ColorManagement::DiffuseToWorking(sampledLodLandColor);
+		sampledLodLandColor = TexLandLodBlend1Sampler.Sample(SampLandLodBlend1Sampler, input.TexCoord0.zw);
+		lodLandColor = ColorManagement::DiffuseToWorking(sampledLodLandColor);
 #		endif
-	// Matches the LOD terrain shader, which applies Color::Albedo to its non-PBR base color.
-	lodLandColor.xyz = Color::LambertAlbedo(lodLandColor.xyz);
+		// Matches the LOD terrain shader, which applies Color::Albedo to its non-PBR base color.
+		lodLandColor.xyz = Color::LambertAlbedo(lodLandColor.xyz);
 
 #		if defined(LOD_BLENDING)
-	lodLandColor.xyz = pow(abs(lodLandColor.xyz), SharedData::lodBlendingSettings.LODTerrainGamma) * SharedData::lodBlendingSettings.LODTerrainBrightness;
+		lodLandColor.xyz = pow(abs(lodLandColor.xyz), SharedData::lodBlendingSettings.LODTerrainGamma) * SharedData::lodBlendingSettings.LODTerrainBrightness;
 #		endif  // LOD_BLENDING
 #		if defined(ENABLE_LL)
-	float lodBlendParameter = GetLodLandBlendParameter(sampledLodLandColor.xyz);
+		float lodBlendParameter = GetLodLandBlendParameter(sampledLodLandColor.xyz);
 #		else
-	float lodBlendParameter = GetLodLandBlendParameter(lodLandColor.xyz);
+		float lodBlendParameter = GetLodLandBlendParameter(lodLandColor.xyz);
 #		endif
-	float lodBlendMask = TexLandLodBlend2Sampler.Sample(SampLandLodBlend2Sampler, 3.0.xx * input.TexCoord0.zw).x;
-	float lodLandFadeFactor = GetLodLandBlendMultiplier(lodBlendParameter, lodBlendMask);
-	float lodLandBlendFactor = LODTexParams.z * input.LandBlendWeights2.w;
-	normal.xyz = lerp(normal.xyz, float3(0, 0, 1), lodLandBlendFactor);
+		const float lodBlendMask = TexLandLodBlend2Sampler.Sample(SampLandLodBlend2Sampler, 3.0.xx * input.TexCoord0.zw).x;
+		lodLandFadeFactor = GetLodLandBlendMultiplier(lodBlendParameter, lodBlendMask);
+		lodLandBlendFactor = LODTexParams.z * input.LandBlendWeights2.w;
+		normal.xyz = lerp(normal.xyz, float3(0, 0, 1), lodLandBlendFactor);
 
 #		if !defined(TRUE_PBR)
-	baseColor.w = 0;
-	baseColor = lerp(baseColor, lodLandColor * lodLandFadeFactor, lodLandBlendFactor);
-	glossiness = lerp(glossiness, 0, lodLandBlendFactor);
+		baseColor.w = 0;
+		baseColor = lerp(baseColor, lodLandColor * lodLandFadeFactor, lodLandBlendFactor);
+		glossiness = lerp(glossiness, 0, lodLandBlendFactor);
 #		endif
-#	endif  // LOD_LAND_BLEND
+	}
+#	endif  // LANDSCAPE
 
 #	if defined(DO_ALPHA_TEST) && !defined(SPARKLE) && !(defined(LANDSCAPE) && !defined(LOD_LAND_BLEND))
 	float alpha = baseColor.w;
@@ -2515,8 +2538,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	lightsSpecularColor += dirLightOutput.specular;
 #	if defined(TRUE_PBR)
 	coatLightsDiffuseColor += dirLightOutput.coatDiffuse;
-#		if defined(LOD_LAND_BLEND)
-	lodLandDiffuseColor += dirLightColor / Math::PI * LightDisk::DiffuseCosine(dirLightAngle, dirLightContext.lightDisk) * dirDetailedShadow;
+#		if defined(LANDSCAPE)
+	if (lodLandBlend)
+		lodLandDiffuseColor += dirLightColor / Math::PI * LightDisk::DiffuseCosine(dirLightAngle, dirLightContext.lightDisk) * dirDetailedShadow;
 #		endif
 #	endif
 	transmissionColor += dirLightOutput.transmission;
@@ -2847,8 +2871,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float3 reflectionDiffuseColor = diffuseColor + directionalAmbientColor;
 
-#	if defined(TRUE_PBR) && defined(LOD_LAND_BLEND) && !defined(DEFERRED)
-	lodLandDiffuseColor += directionalAmbientColor;
+#	if defined(TRUE_PBR) && defined(LANDSCAPE) && !defined(DEFERRED)
+	if (lodLandBlend)
+		lodLandDiffuseColor += directionalAmbientColor;
 #	endif
 
 	float2 screenMotionVector = MotionBlur::GetSSMotionVector(input.WorldPosition, input.PreviousWorldPosition);
@@ -2969,7 +2994,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	specularColor *= complexSpecular;
 #	endif  // defined (EMAT) && defined(ENVMAP)
 
-#	if defined(LOD_LAND_BLEND) && defined(TRUE_PBR)
+#	if defined(LANDSCAPE) && defined(TRUE_PBR)
+	[branch] if (lodLandBlend)
 	{
 		lodLandDiffuseColor += directionalAmbientColor;
 		float3 litLodLandColor = vertexColor * lodLandColor.xyz * lodLandFadeFactor * lodLandDiffuseColor;
@@ -2980,10 +3006,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		indirectLobeWeights.specular = lerp(indirectLobeWeights.specular, 0, lodLandBlendFactor);
 		material.Roughness = lerp(material.Roughness, 1, lodLandBlendFactor);
 	}
-#	elif defined(TRUE_PBR)
-	color.xyz *= Color::PBRLightingScale;
-	specularColor *= Color::PBRLightingScale;
-	indirectLobeWeights.diffuse *= Color::PBRLightingScale;
+	else
+#	endif
+#	if defined(TRUE_PBR)
+	{
+		color.xyz *= Color::PBRLightingScale;
+		specularColor *= Color::PBRLightingScale;
+		indirectLobeWeights.diffuse *= Color::PBRLightingScale;
+	}
 #	endif
 
 	float3 outputAlbedo = indirectLobeWeights.diffuse * vertexColor.xyz;
@@ -3107,114 +3137,121 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	color.xyz = 0;
 #	endif
 
-#	if defined(LANDSCAPE) && !defined(LOD_LAND_BLEND)
+#	if defined(LANDSCAPE) && !defined(LOD_LAND_BLEND) && defined(DO_ALPHA_TEST)
 	psout.Diffuse.w = 0;
 #	else
+#		if defined(LANDSCAPE) && !defined(LOD_LAND_BLEND)
+	// Only the LOD blend ring writes alpha; detail terrain writes 0.
+	psout.Diffuse.w = 0;
+	[branch] if (lodLandBlend)
+#		endif
+	{
 #		if !defined(DO_ALPHA_TEST) || defined(SPARKLE)
-	float alpha = baseColor.w;
+		float alpha = baseColor.w;
 #			if defined(EMAT) && !defined(LANDSCAPE)
 #				if defined(PARALLAX)
-	alpha = TexColorSampler.SampleBias(SampColorSampler, uvOriginal, SharedData::MipBias).w;
-#				elif defined(TRUE_PBR)
-	[branch] if (PBRParallax)
-	{
 		alpha = TexColorSampler.SampleBias(SampColorSampler, uvOriginal, SharedData::MipBias).w;
-	}
+#				elif defined(TRUE_PBR)
+		[branch] if (PBRParallax)
+		{
+			alpha = TexColorSampler.SampleBias(SampColorSampler, uvOriginal, SharedData::MipBias).w;
+		}
 #				endif
 #			endif
 #			if defined(DO_ALPHA_TEST)
-	[branch] if ((Permutation::PixelShaderDescriptor & Permutation::LightingFlags::AdditionalAlphaMask) != 0)
-	{
-		uint2 alphaMask = input.Position.xy;
-		alphaMask.x = ((alphaMask.x << 2) & 12);
-		alphaMask.x = (alphaMask.y & 3) | (alphaMask.x & ~3);
-		const float maskValues[16] = {
-			0.003922,
-			0.533333,
-			0.133333,
-			0.666667,
-			0.800000,
-			0.266667,
-			0.933333,
-			0.400000,
-			0.200000,
-			0.733333,
-			0.066667,
-			0.600000,
-			0.996078,
-			0.466667,
-			0.866667,
-			0.333333,
-		};
+		[branch] if ((Permutation::PixelShaderDescriptor & Permutation::LightingFlags::AdditionalAlphaMask) != 0)
+		{
+			uint2 alphaMask = input.Position.xy;
+			alphaMask.x = ((alphaMask.x << 2) & 12);
+			alphaMask.x = (alphaMask.y & 3) | (alphaMask.x & ~3);
+			const float maskValues[16] = {
+				0.003922,
+				0.533333,
+				0.133333,
+				0.666667,
+				0.800000,
+				0.266667,
+				0.933333,
+				0.400000,
+				0.200000,
+				0.733333,
+				0.066667,
+				0.600000,
+				0.996078,
+				0.466667,
+				0.866667,
+				0.333333,
+			};
 
-		float testTmp = 0;
-		if (MaterialData.z - maskValues[alphaMask.x] < 0) {
-			discard;
+			float testTmp = 0;
+			if (MaterialData.z - maskValues[alphaMask.x] < 0) {
+				discard;
+			}
 		}
-	}
-	else
+		else
 #			endif  // defined(DO_ALPHA_TEST)
-	{
-		alpha *= MaterialData.z;
-	}
+		{
+			alpha *= MaterialData.z;
+		}
 #			if !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
-	alpha *= input.Color.w;
+		alpha *= input.Color.w;
 #			endif  // !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
 #			if defined(DO_ALPHA_TEST)
 #				if defined(DEPTH_WRITE_DECALS)
-	if (alpha - 0.0156862754 < 0) {
-		discard;
-	}
-	alpha = saturate(1.05 * alpha);
+		if (alpha - 0.0156862754 < 0) {
+			discard;
+		}
+		alpha = saturate(1.05 * alpha);
 #				endif  // DEPTH_WRITE_DECALS
-	if (alpha - AlphaTestRefRS < 0) {
-		discard;
-	}
+		if (alpha - AlphaTestRefRS < 0) {
+			discard;
+		}
 #			endif      // DO_ALPHA_TEST
 #		endif
 
 #		if defined(ANISOTROPIC_ALPHA)
-	// Uniform alpha material settings
-	uint AlphaMaterialModel = ExtendedTranslucency::GetMaterialModelFromDescriptor(Permutation::ExtraFeatureDescriptor);
-	float AlphaMaterialReduction = 0.f;
-	float AlphaMaterialSoftness = 0.f;
-	float AlphaMaterialStrength = 0.f;
-	[branch] if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::Default)
-	{
-		AlphaMaterialModel = SharedData::extendedTranslucencySettings.MaterialModel;
-		AlphaMaterialReduction = SharedData::extendedTranslucencySettings.Reduction;
-		AlphaMaterialSoftness = SharedData::extendedTranslucencySettings.Softness;
-		AlphaMaterialStrength = SharedData::extendedTranslucencySettings.Strength;
-	}
-
-	[branch] if (ExtendedTranslucency::IsValidMaterial(AlphaMaterialModel))
-	{
-		if (alpha >= 0.0156862754 && alpha < 1.0) {
-			float originalAlpha = alpha;
-			alpha = alpha * (1.0 - AlphaMaterialReduction);
-			[branch] if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::AnisotropicFabric)
-			{
-#			if defined(SKINNED) || !defined(MODELSPACENORMALS)
-				alpha = ExtendedTranslucency::GetViewDependentAlphaFabric2D(alpha, viewDirection, tbnTr);
-#			else
-				alpha = ExtendedTranslucency::GetViewDependentAlphaFabric1D(alpha, viewDirection, worldNormal.xyz);
-#			endif
-			}
-			else if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFabric)
-			{
-				alpha = ExtendedTranslucency::GetViewDependentAlphaFabric1D(alpha, viewDirection, worldNormal.xyz);
-			}
-			else
-			{
-				alpha = ExtendedTranslucency::GetViewDependentAlphaNaive(alpha, viewDirection, worldNormal.xyz);
-			}
-			alpha = saturate(ExtendedTranslucency::SoftClamp(alpha, 2.0f - AlphaMaterialSoftness));
-			alpha = lerp(alpha, originalAlpha, AlphaMaterialStrength);
+		// Uniform alpha material settings
+		uint AlphaMaterialModel = ExtendedTranslucency::GetMaterialModelFromDescriptor(Permutation::ExtraFeatureDescriptor);
+		float AlphaMaterialReduction = 0.f;
+		float AlphaMaterialSoftness = 0.f;
+		float AlphaMaterialStrength = 0.f;
+		[branch] if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::Default)
+		{
+			AlphaMaterialModel = SharedData::extendedTranslucencySettings.MaterialModel;
+			AlphaMaterialReduction = SharedData::extendedTranslucencySettings.Reduction;
+			AlphaMaterialSoftness = SharedData::extendedTranslucencySettings.Softness;
+			AlphaMaterialStrength = SharedData::extendedTranslucencySettings.Strength;
 		}
-	}
+
+		[branch] if (ExtendedTranslucency::IsValidMaterial(AlphaMaterialModel))
+		{
+			if (alpha >= 0.0156862754 && alpha < 1.0) {
+				float originalAlpha = alpha;
+				alpha = alpha * (1.0 - AlphaMaterialReduction);
+				[branch] if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::AnisotropicFabric)
+				{
+#			if defined(SKINNED) || !defined(MODELSPACENORMALS)
+					alpha = ExtendedTranslucency::GetViewDependentAlphaFabric2D(alpha, viewDirection, tbnTr);
+#			else
+					alpha = ExtendedTranslucency::GetViewDependentAlphaFabric1D(alpha, viewDirection, worldNormal.xyz);
+#			endif
+				}
+				else if (AlphaMaterialModel == ExtendedTranslucency::MaterialModel::IsotropicFabric)
+				{
+					alpha = ExtendedTranslucency::GetViewDependentAlphaFabric1D(alpha, viewDirection, worldNormal.xyz);
+				}
+				else
+				{
+					alpha = ExtendedTranslucency::GetViewDependentAlphaNaive(alpha, viewDirection, worldNormal.xyz);
+				}
+				alpha = saturate(ExtendedTranslucency::SoftClamp(alpha, 2.0f - AlphaMaterialSoftness));
+				alpha = lerp(alpha, originalAlpha, AlphaMaterialStrength);
+			}
+		}
 #		endif  // ANISOTROPIC_ALPHA
 
-	psout.Diffuse.w = alpha;
+		psout.Diffuse.w = alpha;
+	}
 #	endif
 
 #	if defined(LIGHT_LIMIT_FIX) && defined(LLFDEBUG)
