@@ -20,7 +20,6 @@ RWTexture3D<float> DensityRW : register(u0);
 #	include "Common/SharedData.hlsli"
 
 #	include "Common/ShadowSampling.hlsli"
-#	include "Common/WindowShadow.hlsli"
 
 #	if defined(PHYSICAL_SKY)
 #		include "PhysicalSky/Common.hlsli"
@@ -50,54 +49,6 @@ cbuffer PerTechnique : register(b0)
 	float DensityContribution : packoffset(c23.z);
 }
 
-static const uint InteriorCellSampleCount = 4;
-static const float3 InteriorCellOffsets[InteriorCellSampleCount] = {
-	float3(-3, -1, -2) / 8, float3(3, 1, -2) / 8,
-	float3(1, -3, 2) / 8, float3(-1, 3, 2) / 8
-};
-
-float4 ReconstructPosition(float2 uv, float depth)
-{
-	float4 world = mul(CameraViewProjInverse, float4(2 * uv.x - 1, 1 - 2 * uv.y, depth, 1));
-	return world * rcp(world.w);
-}
-
-// Interior cells are dark unless the sun reaches the point through an open mapped window.
-float SunVisibility(float3 positionWS, float shadowMapDepth)
-{
-	bool lit = !SharedData::InInterior;
-	if (EndSplitDistances.z >= shadowMapDepth) {
-		uint cascade = ShadowMapCount >= 3.0f && shadowMapDepth > EndSplitDistances.y ? 2 : shadowMapDepth > EndSplitDistances.x ? 1 :
-		                                                                                                                           0;
-		float3 positionLS = mul(transpose(ShadowMapProj[cascade]), float4(positionWS, 1)).xyz;
-		[branch] if (SharedData::InInterior)
-		{
-			lit = WindowShadow::Visibility(cascade, positionLS, false) != 0;
-		}
-		[branch] if (lit)
-		{
-			float receiver = positionLS.z - (cascade == 0 ? 0.01f : 0.0f);
-			lit = ShadowmapTex.SampleLevel(ShadowmapSampler, float3(positionLS.xy, cascade), 0) >= receiver;
-			if (EnableShadowCasting < 0.5)
-				lit = lit && ShadowmapVLTex.SampleLevel(ShadowmapVLSampler, float3(positionLS.xy, cascade), 0) >= receiver;
-		}
-	}
-	return lit;
-}
-
-// Window shafts are narrower than a froxel, so interior cells average several jittered samples.
-float InteriorSunCoverage(float3 cellCenter, float3 cellSize)
-{
-	float coverage = 0;
-	[unroll] for (uint i = 0; i < InteriorCellSampleCount; ++i)
-	{
-		float3 sampleUV = cellCenter + InteriorCellOffsets[i] * cellSize;
-		float depth = InverseRepartitionTex.SampleLevel(InverseRepartitionSampler, saturate(sampleUV.z), 0);
-		coverage += SunVisibility(ReconstructPosition(saturate(sampleUV.xy), depth).xyz, depth);
-	}
-	return coverage / InteriorCellSampleCount;
-}
-
 [numthreads(32, 32, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
 	const float3 StepCoefficients[] = {
 		{ 0, 0, 0 },
@@ -110,25 +61,34 @@ float InteriorSunCoverage(float3 cellCenter, float3 cellSize)
 		{ 0.001, 0.001, 0.001 }
 	};
 
-	float3 cellSize = rcp(TextureDimensions.xyz);
-	float3 normalizedCoordinates = float3(dispatchID.xy + 0.5, dispatchID.z - 1.0) * cellSize;
+	float3 normalizedCoordinates = float3(dispatchID.xy + 0.5, dispatchID.z - 1.0) * rcp(TextureDimensions.xyz);
 	float3 depthUv = normalizedCoordinates + StepCoefficients[IterationIndex];
 	float depth = InverseRepartitionTex.SampleLevel(InverseRepartitionSampler, depthUv.z, 0);
-	float4 positionWS = ReconstructPosition(depthUv.xy, depth);
-	float shadowContribution;
-	[branch] if (SharedData::InInterior && SharedData::HasDirectionalShadows)
-	{
-		shadowContribution = InteriorSunCoverage(normalizedCoordinates, cellSize);
-		[branch] if (shadowContribution == 0.0)
-		{
-			DensityRW[dispatchID.xyz] = 0.0;
-			return;
+	float4 positionCS = float4(2 * depthUv.x - 1, 1 - 2 * depthUv.y, depth, 1);
+
+	float4 positionWS = mul(CameraViewProjInverse, positionCS);
+	positionWS *= rcp(positionWS.w);
+
+	float4 positionCSShifted = mul(CameraViewProj, positionWS);
+	positionCSShifted *= rcp(positionCSShifted.w);
+
+	float shadowMapDepth = positionCSShifted.z;
+
+	bool noShadow = !SharedData::InInterior;
+	if (EndSplitDistances.z >= shadowMapDepth) {
+		uint cascadeIndex = ShadowMapCount >= 3.0f && shadowMapDepth > EndSplitDistances.y ? 2 : shadowMapDepth > EndSplitDistances.x ? 1 :
+		                                                                                                                                0;
+		float shadowMapThreshold = cascadeIndex == 0 ? 0.01f : 0.0f;
+		float4x3 lightProjectionMatrix = ShadowMapProj[cascadeIndex];
+
+		float3 positionLS = mul(transpose(lightProjectionMatrix), float4(positionWS.xyz, 1)).xyz;
+		float shadowMapValue = ShadowmapTex.SampleLevel(ShadowmapSampler, float3(positionLS.xy, cascadeIndex), 0);
+		noShadow = shadowMapValue >= positionLS.z - shadowMapThreshold;
+
+		if (EnableShadowCasting < 0.5) {
+			float shadowMapVLValue = ShadowmapVLTex.SampleLevel(ShadowmapVLSampler, float3(positionLS.xy, cascadeIndex), 0);
+			noShadow = noShadow & shadowMapVLValue >= positionLS.z - shadowMapThreshold;
 		}
-	}
-	else
-	{
-		float4 positionCSShifted = mul(CameraViewProj, positionWS);
-		shadowContribution = SunVisibility(positionWS.xyz, positionCSShifted.z * rcp(positionCSShifted.w));
 	}
 
 	float3 noiseUv = 0.0125 * (InverseDensityScale * (positionWS.xyz + WindInput));
@@ -139,6 +99,8 @@ float InteriorSunCoverage(float3 cellCenter, float3 cellSize)
 	float LdotN = dot(normalize(-positionWS.xyz), DirLightDirection);
 	float phaseFactor = (1 - PhaseScattering * PhaseScattering) * rcp(4 * Math::PI * (1 - LdotN * PhaseScattering));
 	float phaseContribution = lerp(1, phaseFactor, PhaseContribution);
+
+	float shadowContribution = noShadow;
 
 #	if defined(TERRAIN_SHADOWS) || defined(CLOUD_SHADOWS)
 	shadowContribution *= sqrt(ShadowSampling::GetWorldShadow(positionWS.xyz, PosAdjust));
