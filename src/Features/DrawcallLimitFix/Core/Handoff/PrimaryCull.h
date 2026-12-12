@@ -160,7 +160,6 @@ namespace DCLF
 			std::uint64_t excluded = 0;  // owned geometries the engine's cull reached and did not register
 			std::uint64_t mixed = 0;  // admitted entries with engine-drawn parts
 			std::uint64_t engineMembers = 0;
-			std::uint64_t switchStale = 0;  // culled by the engine because a switch's selected child was stale
 			std::uint64_t unselected = 0;
 			std::uint64_t liveAll = 0;
 			std::uint64_t liveEntries = 0;
@@ -173,8 +172,8 @@ namespace DCLF
 		struct ListCounters
 		{
 			std::uint64_t frames = 0, published = 0, built = 0;
-			std::uint64_t notToggled = 0, notCurrent = 0, noExclusion = 0, noOcclusion = 0;
-			std::uint64_t restored = 0, restoreDetached = 0, unexcluded = 0, lostWhileOut = 0, engineFrames = 0, notKeepable = 0;
+			std::uint64_t notToggled = 0, notCurrent = 0, noExclusion = 0;
+			std::uint64_t unexcluded = 0, lostWhileOut = 0, engineFrames = 0, notKeepable = 0;
 			std::array<std::uint64_t, 5> notKeepableBy{};
 			std::uint64_t filtered = 0, entries = 0, removed = 0, kept = 0, rebuilt = 0, lateRebuilds = 0, rebuildTicks = 0, rebuildEntries = 0;
 			std::uint64_t rebuildStructure = 0, rebuildFilter = 0, rebuildWitness = 0, rebuildDirty = 0;
@@ -216,11 +215,6 @@ namespace DCLF
 		void PublishListFilter();
 		/** @brief Render thread. Whether this frame's scene lists leave DCLF's roots out. */
 		bool ListsFiltered() const { return listsFiltered.load(std::memory_order_acquire); }
-		/**
-		 * @brief Render thread. The engine is drawing an occlusion map whose Precipitation::SetupMask culls the lists, so put the left-out
-		 * roots back first.
-		 */
-		void RestoreSceneLists();
 		/** @brief Any thread. A root attached or detached under a category node is queued. Anything higher rebuilds the kept lists. */
 		void NoteListStructure(const RE::NiNode* a_parent, RE::NiAVObject* a_child, bool a_attached);
 		/** @brief Render thread. A hidden bit on a structure node rebuilds the kept lists. */
@@ -248,7 +242,7 @@ namespace DCLF
 		bool MemberShown(std::uint32_t a_m, const RE::NiAVObject* a_root) const
 		{
 			const auto& member = cut.members[a_m];
-			if (!(cut.liveEvents ? cut.memberLive[a_m] != 0 : PathSelected(member)))
+			if (!cut.memberLive[a_m])
 				return false;
 			for (const RE::NiAVObject* object = member.geometry; object; object = object == a_root ? nullptr : object->parent)
 				if (object->GetFlags().any(RE::NiAVObject::Flag::kHidden))
@@ -360,9 +354,7 @@ namespace DCLF
 		struct ListStats
 		{
 			std::uint64_t frames = 0, published = 0, built = 0;
-			std::uint64_t notToggled = 0, notCurrent = 0, noExclusion = 0, noOcclusion = 0;
-			std::uint64_t restored = 0;
-			std::uint64_t restoreDetached = 0;  // roots detached since the snapshot, not restored
+			std::uint64_t notToggled = 0, notCurrent = 0, noExclusion = 0;
 			std::uint64_t unexcluded = 0;  // must be 0: filtered lists without a full-frustum exclusion
 			std::uint64_t lostWhileOut = 0;
 			std::uint64_t engineFrames = 0, notKeepable = 0;
@@ -438,7 +430,6 @@ namespace DCLF
 			// Per member, whether every switch above it selects its path. Kept current by switch events.
 			std::vector<std::uint8_t> memberLive;
 			ankerl::unordered_dense::map<const RE::NiAVObject*, std::uint32_t> switchEntry;
-			bool liveEvents = false;  // otherwise the jobs read the switches
 			std::vector<const RE::NiAVObject*> roots;
 			ankerl::unordered_dense::map<const RE::NiAVObject*, std::uint32_t> eligible;  // plan not Rejected
 			std::vector<std::uint8_t> admitted;  // DCLF draws all of it
@@ -464,7 +455,7 @@ namespace DCLF
 		{
 			std::uint64_t inView = 0;
 			std::uint64_t seen = 0, skipped = 0, visibleEntries = 0, notSettled = 0, notAdmitted = 0, walked = 0;
-			std::uint64_t hidden = 0, engineMembers = 0, switchStale = 0, unselected = 0;
+			std::uint64_t hidden = 0, engineMembers = 0, unselected = 0;
 			std::uint64_t unbound = 0;  // not bound yet, handed to the engine
 			std::uint64_t undrawable = 0;
 			std::uint64_t excluded = 0;

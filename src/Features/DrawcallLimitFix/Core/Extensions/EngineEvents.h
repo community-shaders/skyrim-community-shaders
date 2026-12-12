@@ -74,8 +74,6 @@ namespace DCLF::Extensions
 	void WakeChannel(Api::EngineChannelId a_channel);
 	/** @brief Reports a feature's own store to a_object's kHidden bit as a hidden event on a_site. Call after the store. */
 	void PushReservedHidden(const RE::NiAVObject* a_object, std::uint32_t a_site);
-	/** @brief Whether the hidden-node source is installed, so hidden events flow. Features that follow them engage only then. */
-	bool HiddenEventsLive();
 	/** @brief Reports a feature's own store to a ranged geometry's segments, after the store and in order with this thread's earlier pushes. */
 	void PushRangesUpdate(const RE::BSGeometry* a_geometry);
 	/**
@@ -88,16 +86,8 @@ namespace DCLF::Extensions
 	/**
 	 * @brief Main thread, before DCLF's threads start and before the writer's hooks go in. Reserves a named move writer.
 	 * Core's writers keep slots 0, 1, 5, 6 and 9, and reserved ones fill the free slots in order, so report order stays stable.
-	 * Scene::MoveEventsLive stays false until MoveWriterInstalled.
 	 */
 	Api::MoveWriterId ReserveMoveWriter(std::string_view a_name);
-	/** @brief Main thread. Reports that a_writer's hooks are in. */
-	void MoveWriterInstalled(Api::MoveWriterId a_writer);
-	/**
-	 * @brief Main thread, after Core's scene events. Whether Core's own move writers are in.
-	 * A feature whose writers complete Core's movers must install them only then, so they are all in or all out.
-	 */
-	bool CoreMoveWritersLive();
 	/** @brief Any thread, in a reserved writer's hook after the write. Reports that a_key moved. A null key is counted but not pushed. */
 	void PushReservedMove(Api::MoveWriterId a_writer, const void* a_key, Api::MoveReach a_reach);
 

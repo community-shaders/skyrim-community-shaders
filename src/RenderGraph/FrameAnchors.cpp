@@ -165,32 +165,16 @@ namespace FrameAnchors
 			return RenderGraph::Engine::Native::Active();
 		}
 
-		/** @brief Fails the clients of a failed build that are still registered as they were in a_failed. Render thread.
-		*  Release builds remove them and rebuild their anchors without them. */
-		void DropFailedClients(std::uint32_t a_anchors, const char* a_name, const std::shared_ptr<const Snapshot>& a_failed, const std::string& a_error)
+		/** @brief A stage's graph failed to build. Stops the game, naming the clients of the build that are still registered. Render thread. */
+		[[noreturn]] void FailBuild(std::uint32_t a_declared, const Snapshot& a_failed, const std::string& a_error)
 		{
 			auto lock = Guard();
-			auto& state = Anchors();
-			std::vector<std::shared_ptr<const ClientDesc>> dropped;
-			std::uint32_t mask = a_anchors;
-			if (a_failed)
-				for (const auto& client : a_failed->clients) {
-					if (!(AnchorMask(*client) & a_anchors))
-						continue;
-					const auto found = std::ranges::find_if(state.clients, [&](const Client& a_client) { return a_client.desc == client; });
-					if (found == state.clients.end())
-						continue;
-					mask |= AnchorMask(*client);
-					dropped.push_back(client);
-					state.clients.erase(found);
-				}
-			FailClients(fmt::format("the {} graph failed to build with the clients [{}]", a_name, IdsOf(dropped)), a_error);
-			if (dropped.empty())
-				return;
-			Publish(state);
-			for (const auto& client : dropped)
-				RetireGates(state, *client);
-			Rebuild(state, mask, "clients dropped after a failed build");
+			std::vector<std::shared_ptr<const ClientDesc>> clients;
+			for (const auto& client : a_failed.clients)
+				if (SegmentHolds(a_declared, *client) && std::ranges::find(Anchors().clients, client, &Client::desc) != Anchors().clients.end())
+					clients.push_back(client);
+			RenderGraph::Fatal("frame anchors", fmt::format("the {} graph failed to build with the clients [{}]: {}", declaredInfo[a_declared].names.label,
+													IdsOf(clients), a_error));
 		}
 
 		/** @brief Whether one of a declared segment's steps holds the client. */
@@ -224,7 +208,6 @@ namespace FrameAnchors
 				key = Anchors().nextKeys[declared].load(std::memory_order_acquire);
 				const auto commit = [declared, built = snapshot, passes = declaredPasses, built_key = key] {
 					auto& anchors = Anchors();
-					anchors.declaredPrevious[declared].store(anchors.declaredSnapshots[declared].load(std::memory_order_acquire), std::memory_order_release);
 					anchors.declaredSnapshots[declared].store(built, std::memory_order_release);
 					anchors.declaredPasses[declared].store(passes, std::memory_order_release);
 					anchors.declaredKeys[declared].store(built_key, std::memory_order_release);
@@ -242,9 +225,7 @@ namespace FrameAnchors
 							anchors.built[i].store(serial == UINT64_MAX ? 0 : serial, std::memory_order_release);
 						}
 				};
-				const auto onFailed = [declared, built = snapshot](const std::string& a_error) {
-					DropFailedClients(StepAnchorsOf(declared), declaredInfo[declared].names.label, built, a_error);
-				};
+				const auto onFailed = [declared, built = snapshot](const std::string& a_error) { FailBuild(declared, *built, a_error); };
 				// A staged build: its snapshot and passes describe the frames it is recorded for before its attach.
 				(void)RenderGraph::Builds::DeferStaged([declared, built = snapshot, passes = declaredPasses, built_key = key] {
 					auto& anchors = Anchors();
@@ -720,17 +701,6 @@ namespace FrameAnchors
 			return ids.empty() ? std::string("none still registered") : ids;
 		}
 
-		/** @brief Reports failed clients. Development builds stop, since a graph mode has no D3D11 path to return them to.
-		*  Release builds log it, and the already removed clients draw nothing. */
-		void FailClients(std::string_view a_what, std::string_view a_why)
-		{
-			const auto message = fmt::format("{}: {}", a_what, a_why);
-			if (RenderGraph::Frame::Driver::MismatchFatal())
-				RenderGraph::Fatal("frame anchors", fmt::format("{}. Development builds stop here (CS_ORG_MISMATCH_FATAL=0 logs it instead).", message));
-			logger::error("[ORG] frame anchors: {}. The clients are removed and draw nothing.", message);
-			RenderGraph::Frame::Driver::RaiseViolationWarning("frame anchors: failed clients");
-		}
-
 		/** @brief A declared segment's clients in registration order, which is the order of the clientsOn bits. */
 		const std::vector<std::shared_ptr<const ClientDesc>>& SegmentClients(const Snapshot& a_snapshot, std::uint32_t a_declared)
 		{
@@ -840,10 +810,8 @@ namespace FrameAnchors
 			names.push_back(pass.name);
 		}
 		// The shared constants are made at setup (Engine::Setup), before any client registers. No client waits for them.
-		if (a_client.sharedConstants && !SharedConstants::Ready()) {
-			FailClients(fmt::format("the client '{}' could not register", a_client.id), "it reads the shared constants, which were not made at setup");
-			return false;
-		}
+		if (a_client.sharedConstants && !SharedConstants::Ready())
+			RenderGraph::Fatal("frame anchors", fmt::format("the client '{}' reads the shared constants, which were not made at setup", a_client.id));
 		Client client;
 		client.desc = std::make_shared<const ClientDesc>(std::move(a_client));
 		client.frames = RenderGraph::TestSupport::GraphFrames::CountsOf(client.desc->id);
@@ -930,21 +898,6 @@ namespace FrameAnchors
 		else
 			logger::error("[ORG] frame anchors: graphs built at {}, but {} clients are still not in their anchors' graphs", a_caller, left);
 		return left == 0;
-	}
-
-	void OnEpochFailed(std::uint32_t a_epoch, const std::string& a_error, bool a_keptGraph)
-	{
-		auto lock = Guard();
-		auto& state = Anchors();
-		const auto declared = DeclaredOfEpoch(a_epoch);
-		if (declared == kDeclared)
-			return;
-		// A stage's epoch drops its steps' clients from the failed build.
-		const auto failed = state.declaredSnapshots[declared].load(std::memory_order_acquire);
-		if (a_keptGraph)
-			state.declaredSnapshots[declared].store(state.declaredPrevious[declared].load(std::memory_order_acquire), std::memory_order_release);
-		DropStaged(state, declared);
-		DropFailedClients(StepAnchorsOf(declared), declaredInfo[declared].names.label, failed, a_error);
 	}
 
 	void AddToFrame(std::vector<std::uint32_t>& a_epochs)

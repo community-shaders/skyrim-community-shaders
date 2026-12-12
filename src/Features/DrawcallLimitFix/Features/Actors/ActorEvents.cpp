@@ -74,21 +74,12 @@ namespace DCLF::Features::Actors
 
 	void InstallEngineEvents()
 	{
-		// PostPostLoad already required these calls, so a refusal here is fatal.
-		if (!SceneWriter::SubscribeCall(SWF_HOOK_ACTOR_SET_ALPHA, &OnSetAlpha))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused Actor::SetAlpha after reporting it installed");
-		// All move writers or none, so only when Core's are installed.
-		if (!Extensions::CoreMoveWritersLive())
-			return;
+		SceneWriter::FollowCall(SWF_HOOK_ACTOR_SET_ALPHA, &OnSetAlpha);
 		actor3DPosition = Extensions::ReserveMoveWriter("actor 3D position");
 		skyCellSkin = Extensions::ReserveMoveWriter("sky cell skin");
 		ragdoll = Extensions::ReserveMoveWriter("ragdoll");
-		const bool subscribed = SceneWriter::SubscribeCall(SWF_HOOK_ACTOR_UPDATE_3D_POSITION, &OnUpdate3DPosition, SWF_PHASE_POST) &&
-		                        SceneWriter::SubscribeCall(SWF_HOOK_ACTOR_SKY_CELL_SKIN, &OnSkyCellSkin, SWF_PHASE_POST) &&
-		                        SceneWriter::SubscribeCall(SWF_HOOK_ACTOR_RAGDOLL_JOB, &OnRagdollJob, SWF_PHASE_POST);
-		if (!subscribed)
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the actors' move writers after reporting them installed");
-		for (const auto writer : { actor3DPosition, skyCellSkin, ragdoll })
-			Extensions::MoveWriterInstalled(writer);
+		SceneWriter::FollowCall(SWF_HOOK_ACTOR_UPDATE_3D_POSITION, &OnUpdate3DPosition, SWF_PHASE_POST);
+		SceneWriter::FollowCall(SWF_HOOK_ACTOR_SKY_CELL_SKIN, &OnSkyCellSkin, SWF_PHASE_POST);
+		SceneWriter::FollowCall(SWF_HOOK_ACTOR_RAGDOLL_JOB, &OnRagdollJob, SWF_PHASE_POST);
 	}
 }

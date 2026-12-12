@@ -444,8 +444,8 @@ namespace DCLF::Scene
 		DrainEmittanceEvents(lodFadeChanged);
 		shadingStats.emittanceEvents += lodFadeChanged.size() - lodFades;
 		MaterialWrites::DrainShadingChanges(lodFadeChanged);
-		if (!shadingNamedAll || !lodFadeEventsInstalled) {
-			// The events are not installed, so every walk names every slot.
+		if (!shadingNamedAll) {
+			// The events name changes only, so the first walk names every slot.
 			shadingNamedAll = true;
 			for (std::uint32_t o = 0; o < tables.objects.size() && o < tables.objectGeometry.size(); ++o) {
 				NameShading(o, IsResidentSlot(o));

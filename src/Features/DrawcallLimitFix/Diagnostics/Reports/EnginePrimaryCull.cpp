@@ -36,9 +36,10 @@ namespace DCLF::Reports
 			const auto l = PrimaryCull::Get().TakeListCounters();
 			const double toMs = MsPerTick();
 			const bool bad = l.unexcluded != 0;
-			logger::info("[DCLF] scene lists: {} frames: {} kept, {} built by DCLF ({} late; by cause: {} structure or hidden ({}), {} filter, {} globals, {} not DCLF's), {} the engine's ({} not keepable: {}; {} filtered); "
-						 "per DCLF build {:.0f} entries ({:.3f} ms), {:.0f} DCLF roots left out a build or filtered frame; filter sets built {} (not published: {} toggled off, {} occlusion maps native, {} snapshot not current, {} no exclusion); "
-						 "put back for an occlusion map the engine drew on {} frames ({} detached roots left out); filtered frames without the sun's exclusion {}, members lost while out {}; {}{}",
+			logger::info(
+				"[DCLF] scene lists: {} frames: {} kept, {} built by DCLF ({} late; by cause: {} structure or hidden ({}), {} filter, {} globals, {} not DCLF's), {} the engine's ({} not keepable: {}; {} filtered); "
+				"per DCLF build {:.0f} entries ({:.3f} ms), {:.0f} DCLF roots left out a build or filtered frame; filter sets built {} (not published: {} toggled off, {} snapshot not current, {} no exclusion); "
+				"filtered frames without the sun's exclusion {}, members lost while out {}; {}{}",
 				l.frames, l.kept, l.rebuilt, l.lateRebuilds, l.rebuildStructure,
 				fmt::format("events: {} object root children, {} category nodes, {} roots ({} applied: {} added, {} removed, {} rebuilt), {} hidden bits", l.structureBy[0],
 					l.structureBy[1], l.structureBy[2], l.eventsApplied, l.eventsAdded, l.eventsRemoved, l.eventsRebuilt, l.structureBy[3]),
@@ -46,8 +47,8 @@ namespace DCLF::Reports
 				fmt::format("{} no hidden events or call site, {} scene, {} not unbound space, {} interior, {} scene children", l.notKeepableBy[0], l.notKeepableBy[1],
 					l.notKeepableBy[2], l.notKeepableBy[3], l.notKeepableBy[4]),
 				l.filtered, l.rebuilt ? double(l.rebuildEntries) / l.rebuilt : 0.0, l.rebuilt ? l.rebuildTicks * toMs / l.rebuilt : 0.0,
-				(l.rebuilt + l.filtered) ? double(l.removed) / double(l.rebuilt + l.filtered) : 0.0, l.built, l.notToggled, l.noOcclusion, l.notCurrent,
-				l.noExclusion, l.restored, l.restoreDetached, l.unexcluded,
+				(l.rebuilt + l.filtered) ? double(l.removed) / double(l.rebuilt + l.filtered) : 0.0, l.built, l.notToggled, l.notCurrent,
+				l.noExclusion, l.unexcluded,
 				l.lostWhileOut,
 				ListReasons(l), bad ? " <- LIST FILTER" : " <- OK");
 		}
@@ -121,14 +122,15 @@ namespace DCLF::Reports
 		const auto s = cull.TakeCutCounters();
 		const double toMs = MsPerTick();
 		const double applied = std::max<double>(static_cast<double>(s.appliedFrames), 1.0);
-		logger::info("[DCLF] primary exclusion: applied on {} of {} frames ({} without candidates, {} preconditions), {:.1f} entries planned again a frame as their candidates moved ({} pool gatherings); per frame {:.0f} eligible entries reached, "
-					 "{:.0f} stood in for ({:.0f} walked, {:.0f} of them in view), {:.1f} cross-fading LOD (stood in), {:.1f} not yet admitted ({:.1f} admitted); {:.0f} members in view, {:.1f} not bound yet (the engine's), "
-					 "{:.1f} bound but not in the set (the engine's), {:.1f} hidden;  {:.1f} owned geometries left out of the engine's registration; "
-					 "{:.0f} of the engine's members in view registered by it; switches: {:.1f} entries culled by the engine (stale child), {:.0f} members unselected, selection read from every switch on {} frames and from {} events' entries; render thread: prepare {:.3f} ms, after the jobs {:.3f} ms; plans: {} spliced from the candidates, {} of them rejected for a node the mirror had no record of",
+		logger::info(
+			"[DCLF] primary exclusion: applied on {} of {} frames ({} without candidates, {} preconditions), {:.1f} entries planned again a frame as their candidates moved ({} pool gatherings); per frame {:.0f} eligible entries reached, "
+			"{:.0f} stood in for ({:.0f} walked, {:.0f} of them in view), {:.1f} cross-fading LOD (stood in), {:.1f} not yet admitted ({:.1f} admitted); {:.0f} members in view, {:.1f} not bound yet (the engine's), "
+			"{:.1f} bound but not in the set (the engine's), {:.1f} hidden;  {:.1f} owned geometries left out of the engine's registration; "
+			"{:.0f} of the engine's members in view registered by it; switches: {:.0f} members unselected, selection read from every switch on {} frames and from {} events' entries; render thread: prepare {:.3f} ms, after the jobs {:.3f} ms; plans: {} spliced from the candidates, {} of them rejected for a node the mirror had no record of",
 			s.appliedFrames, s.frames, s.skippedStale, s.skippedPreconditions, double(s.entriesPlanned) / applied, s.compactions, s.seen / applied, s.skipped / applied, s.walked / applied, s.visibleEntries / applied,
 			s.notSettled / applied, s.notAdmitted / applied, s.admittedNow / applied, s.members / applied, s.unbound / applied,
 			s.undrawable / applied, s.hiddenSkipped / applied, s.excluded / applied,
-			s.engineMembers / applied, s.switchStale / applied, s.unselected / applied, s.liveAll, s.liveEntries, s.prepareTicks * toMs / applied, s.afterTicks * toMs / applied,
+			s.engineMembers / applied, s.unselected / applied, s.liveAll, s.liveEntries, s.prepareTicks * toMs / applied, s.afterTicks * toMs / applied,
 			s.plansSpliced, s.plansUnrecorded);
 		// The membership, registration and resident lines come from the coordinator's pass.
 		SceneListsLine();

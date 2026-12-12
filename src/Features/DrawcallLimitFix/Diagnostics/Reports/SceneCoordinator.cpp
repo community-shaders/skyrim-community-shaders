@@ -314,12 +314,13 @@ namespace DCLF::Reports
 			auto& stats = V::stats(s);
 			{
 				const std::uint32_t span = ps.any ? ps.lastFrame - ps.firstFrame + 1 : 0u;
-				logger::info("[DCLF] scene pump (T6b3d): {} passes over {} frames ({:.2f} a frame, at most {} in one, {} frames without one); {} whole ({} walks took the "
-							 "per-frame entries, {} their events alone), {} applying the events alone (DCLF not running), {} under a load screen, "
-							 "{} threw; pass ms (avg/p95/max) {}; events a pass (p50/p95/max) {}; {} publications, {} passes changed nothing (none published); event to "
-							 "publication: ms (p50/p95/max) {}, frames (p50/p95/max) {}",
+				logger::info(
+					"[DCLF] scene pump (T6b3d): {} passes over {} frames ({:.2f} a frame, at most {} in one, {} frames without one); {} whole ({} walks took the "
+					"per-frame entries, {} their events alone), {} applying the events alone (DCLF not running), {} under a load screen; "
+					"pass ms (avg/p95/max) {}; events a pass (p50/p95/max) {}; {} publications, {} passes changed nothing (none published); event to "
+					"publication: ms (p50/p95/max) {}, frames (p50/p95/max) {}",
 					ps.passes, span, span ? double(ps.passes) / double(span) : 0.0, ps.maxPassesInFrame, span > ps.framesWithPass ? span - ps.framesWithPass : 0u,
-					ps.passes - ps.eventsOnly, ps.perFrameWalks, ps.eventWalks, ps.eventsOnly, ps.loading, ps.failed, Spread(ps.passMs),
+					ps.passes - ps.eventsOnly, ps.perFrameWalks, ps.eventWalks, ps.eventsOnly, ps.loading, Spread(ps.passMs),
 					Percentiles(ps.passEvents), ps.published, ps.unchanged, Percentiles(ps.publishMs), Percentiles(ps.publishFrames));
 				// Passes woken by each source and how many changed nothing. A pass counts under every source it took.
 				// "none" means a burst's continuation.
@@ -500,15 +501,17 @@ namespace DCLF::Reports
 				for (std::size_t i = 0; i < stats.lightByTrait.size(); ++i)
 					if (stats.lightByTrait[i])
 						traits += fmt::format("{}{} {:.0f}", traits.empty() ? "" : ", ", kTraitNames[i], stats.lightByTrait[i] / fullPasses);
-				logger::info("[DCLF] scene tables' light path per pass: kept by trait: {}; movers listed for the frame values {:.0f} ({:.0f} move events{}), kept skins {:.0f}; "
-							 "the per-frame set looked up again on {} of {} passes",
-					traits.empty() ? "-" : traits, stats.lightPlaced / fullPasses, stats.moveEvents / fullPasses, Scene::MoveEventsLive() ? "" : ", not installed",
+				logger::info(
+					"[DCLF] scene tables' light path per pass: kept by trait: {}; movers listed for the frame values {:.0f} ({:.0f} move events), kept skins {:.0f}; "
+					"the per-frame set looked up again on {} of {} passes",
+					traits.empty() ? "-" : traits, stats.lightPlaced / fullPasses, stats.moveEvents / fullPasses,
 					stats.lightSkins / fullPasses, stats.perFrameRelookups, wholePasses);
 				if (stats.verdictsChecked || stats.verdictsSkipped)
-					logger::info("[DCLF] actor frame verdicts per pass: {:.0f} taken again, {:.0f} left for want of a hidden event ({:.0f} hidden events, {:.1f} statics classified again for one, "
-								 "{} announced again at a newer frame capture{})",
+					logger::info(
+						"[DCLF] actor frame verdicts per pass: {:.0f} taken again, {:.0f} left for want of a hidden event ({:.0f} hidden events, {:.1f} statics classified again for one, "
+						"{} announced again at a newer frame capture)",
 						stats.verdictsChecked / fullPasses, stats.verdictsSkipped / fullPasses, stats.hiddenEvents / fullPasses, stats.hiddenRetaken / fullPasses,
-						stats.hiddenAheadAnnounced, Scene::HiddenStoresLive() ? "" : ", not installed");
+						stats.hiddenAheadAnnounced);
 				if (const auto line = PlacementLine(s); !line.empty())
 					logger::info("{}", line);
 				if (Diagnostics::Observe().profile) {

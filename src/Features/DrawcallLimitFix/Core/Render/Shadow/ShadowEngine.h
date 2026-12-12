@@ -78,7 +78,6 @@ namespace DCLF
 		{
 			PendingView view;
 			std::uint32_t capturedFrame = ~0u;
-			std::uint32_t rasterState = 0;
 			DXGI_FORMAT dsvFormat = DXGI_FORMAT_UNKNOWN;
 			std::uint32_t inputs = 0, skipped = 0;
 		};
@@ -147,10 +146,15 @@ namespace DCLF
 		std::size_t PlacementOf(const PendingView& a_view) const;
 		std::uint32_t placementDefectsLogged = 0;
 		/**
-		 * @brief The occlusion maps' layouts as last set up, only the maps DCLF draws with a_onlyOn.
-		 * Without it every set-up map, which is what the revision input uses.
+		 * @brief Places occlusion map a_view over its whole target: imports the target and fills the view's layout, so the shadow shape
+		 * holds the view before the map first draws. False while the target or the rasterizer state does not exist.
 		 */
-		std::vector<ShadowViewLayout> PredictedOcclusion(bool a_onlyOn) const;
+		bool PlaceOcclusion(std::uint32_t a_view);
+		/** @brief At setup: places every map DCLF draws, in the maps' import order. Repeated until each is placed. */
+		void PlaceOcclusionMaps();
+		bool occlusionPlaced = false;
+		/** @brief The placed occlusion maps' layouts, for the revision inputs. */
+		std::vector<ShadowViewLayout> OcclusionLayouts() const;
 		// How many recent sets of drawn views get their own variant.
 		static constexpr std::size_t kRecentActiveViews = 4;
 		/** @brief The buckets of a rasterizer state's map row, cached. */

@@ -8,17 +8,21 @@
 namespace DCLF::SceneWriter
 {
 	/**
-	 * @brief The capabilities DCLF cannot run without, since the mirror follows these writers by event alone. Moves and hidden bits
-	 * are optional, at the cost of per-frame placement and verdicts. Cell placement calls serve only a diagnostic, so they are
-	 * optional too. The always-render lists' writers put a portal graph's parentless roots in the world (AlwaysRender).
+	 * @brief The capabilities DCLF cannot run without, since it follows these writers by event alone: every family but the cell
+	 * placement calls, which serve only a diagnostic. The always-render lists' writers put a portal graph's parentless roots in the
+	 * world (AlwaysRender).
 	 */
 	inline constexpr SWF_Caps kRequiredCaps = SWF_CAP_SWITCH_INDEX | SWF_CAP_FADE_RESET | SWF_CAP_STRUCTURE | SWF_CAP_SWITCH_STRUCTURAL |
 	                                          SWF_CAP_FADE_CALLS | SWF_CAP_NODE_CALLS | SWF_CAP_PROPERTY_CALLS | SWF_CAP_GEOMETRY_CALLS |
 	                                          SWF_CAP_MATERIAL_CALLS | SWF_CAP_ACTOR_CALLS | SWF_CAP_DECAL_CALLS | SWF_CAP_EFFECT_CALLS |
-	                                          SWF_CAP_ALWAYS_RENDER;
+	                                          SWF_CAP_ALWAYS_RENDER | SWF_CAP_HIDDEN | SWF_CAP_MOVES | SWF_CAP_LOD_SEGMENT_CALLS |
+	                                          SWF_CAP_TREE_LOD_CALLS | SWF_CAP_TREE_ANIM_CALLS | SWF_CAP_LOADED_3D;
 
 	/** @brief CS's kPostLoad, when DCLF will install. The newest SWF copy in the process patches the engine. */
 	void Elect();
+
+	/** @brief CS's kPostPostLoad, after every plugin's election. Finds the provider another plugin elected when CS's copy did not. */
+	void Connect();
 
 	/** @brief The elected provider's API, or null. */
 	const SWF_Api* Api();
@@ -31,6 +35,14 @@ namespace DCLF::SceneWriter
 
 	/** @brief Subscribes a_fn to a_event. False, logged, when the provider refuses. */
 	bool Subscribe(std::uint32_t a_event, SWF_EventFn a_fn, std::uint32_t a_phases = SWF_PHASE_POST, std::int32_t a_priority = 0);
+
+	/** @brief Subscribes a_fn to a_event of a family in kRequiredCaps. Fatal when the provider refuses. */
+	void Follow(std::uint32_t a_event, SWF_EventFn a_fn, std::uint32_t a_phases = SWF_PHASE_POST);
+	/** @brief Follow for an engine call hook's event, PRE and POST by default. */
+	inline void FollowCall(std::uint32_t a_hook, SWF_EventFn a_fn, std::uint32_t a_phases = SWF_PHASE_PRE | SWF_PHASE_POST)
+	{
+		Follow(SWF_EVENT_CALL(a_hook), a_fn, a_phases);
+	}
 
 	/** @brief Called around every handler on its thread. */
 	struct HandlerTimer
@@ -67,8 +79,8 @@ namespace DCLF::SceneWriter
 	/** @brief The provider's installed families' names. */
 	std::string CapsLine();
 
-	/** @brief Adds a filter. False, logged, when the provider refuses. */
-	bool AddFilter(std::uint32_t a_filter, SWF_FilterFn a_fn, std::int32_t a_priority = 0);
+	/** @brief Adds a filter of a family in kRequiredCaps. Fatal when the provider refuses. */
+	void AddFilter(std::uint32_t a_filter, SWF_FilterFn a_fn);
 
 	/** @brief Whether the provider installed every family in a_caps. */
 	inline bool Has(SWF_Caps a_caps) { return (Caps() & a_caps) == a_caps; }

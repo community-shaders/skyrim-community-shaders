@@ -51,7 +51,7 @@ namespace DCLF::Scene
 			std::vector<std::uint32_t> passEvents;     // tracker events and queue entries drained
 			std::vector<double> publishMs;             // oldest unpublished event to its publication
 			std::vector<std::uint32_t> publishFrames;  // the same in render-thread frames
-			std::uint64_t passes = 0, eventsOnly = 0, loading = 0, unchanged = 0, published = 0, failed = 0;
+			std::uint64_t passes = 0, eventsOnly = 0, loading = 0, unchanged = 0, published = 0;
 			std::array<std::uint64_t, static_cast<std::size_t>(SceneWake::Count) + 1> bySource{}, unchangedBySource{};
 			std::uint64_t perFrameWalks = 0, eventWalks = 0;
 			double fullMs = 0.0, fullMaxMs = 0.0;  // whole passes (not events alone)

@@ -17,7 +17,6 @@ namespace DCLF::WholeCull
 		SpotNotCovered,
 		SpotPastMask,
 		PrimaryNoSnapshot,  // no candidates yet
-		OcclusionNotTaken,  // the engine's SetupMask over every scene list
 		Count
 	};
 

@@ -52,7 +52,7 @@ namespace DCLF::Family
 		// A line is the family's tag, a tab, then the key's words.
 		constexpr std::size_t kKeyWords = 6 + 4 + kBlendWords + kDepthStencilWords + kRasterWords;
 		// Cap the keys per family, so a broken file or a mod changing states every frame cannot make startup build without bound.
-		constexpr std::size_t kMaxManifestKeys = 512;
+		constexpr std::size_t kMaxManifestKeys = 4096;
 
 		/** @brief The family's name as a manifest tag, with no spaces or tabs. */
 		std::string TagOf(std::string_view a_family)
@@ -224,7 +224,13 @@ namespace DCLF::Family
 				std::scoped_lock lock(mutex);
 				LoadOnce();
 				auto& set = keys[a_tag];
-				return set.size() < kMaxManifestKeys && set.insert(a_key).second;
+				if (set.size() < kMaxManifestKeys)
+					return set.insert(a_key).second;
+				if (set.contains(a_key) || !full.insert(a_tag).second)
+					return false;
+				logger::warn("[DCLF] {}: the program manifest holds {} keys, its most; a program past them builds at its first draw in every session", a_tag,
+					kMaxManifestKeys);
+				return false;
 			}
 
 			/** @brief Writes every key to a temporary file, then renames it over the manifest. One save at a time: the pool runs jobs at once. */
@@ -307,13 +313,14 @@ namespace DCLF::Family
 					// A key the local manifest listed already is not counted again.
 					read += set.insert(*key).second ? 1u : 0u;
 				}
-				logger::info("[DCLF] engine draw programs: {} lists {} new keys{}", a_label, read, skipped ? std::format(" ({} malformed lines skipped)", skipped) : std::string());
+				logger::info("[DCLF] engine draw programs: {} lists {} new keys{}", a_label, read, skipped ? std::format(" ({} lines skipped: malformed, or past the limit of a family)", skipped) : std::string());
 			}
 
 			std::mutex mutex;
 			std::mutex saveMutex;
 			bool loaded = false;
 			std::map<std::string, std::set<ProgramKey>> keys;
+			std::set<std::string> full;  // the tags whose limit was logged
 		};
 	}
 

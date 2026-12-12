@@ -315,18 +315,13 @@ namespace DCLF::LoadedCapture
 
 	void Install()
 	{
-		if (!SceneWriter::Has(SWF_CAP_LOADED_3D) || !SceneWriter::Subscribe(SWF_EVENT_3D_LOADED, &OnLoaded)) {
-			logger::warn("[DCLF] loaded capture: SceneWriterFramework has no 3D loaded event; every attach captures its subtree");
-			return;
-		}
+		SceneWriter::Follow(SWF_EVENT_3D_LOADED, &OnLoaded);
 		Enable(!Switches::Off("CS_DCLF_LOADED_CAPTURE"));
 		::Testing::RegisterExitReport(&Report);
 	}
 
 	void Enable(bool a_on)
 	{
-		if (!SceneWriter::Has(SWF_CAP_LOADED_3D))
-			return;
 		Detail::on.store(a_on, std::memory_order_relaxed);
 		logger::info("[DCLF] loaded capture: {}", a_on ? "references are captured on their loader threads" : "off; every attach captures its subtree");
 	}

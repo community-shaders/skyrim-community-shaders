@@ -299,8 +299,7 @@ namespace DCLF
 		{
 			// Never destroyed, because completions may still arrive while the process tears down.
 			static auto& lane = ::RenderGraph::Frame::MakeLane(
-				{ "DCLF pipeline lane", ::RenderGraph::Frame::Executor::Coordinator, org::async::TaskDispatch::Cpu,
-					[] { logger::error("[DCLF] the pipeline lane was refused by the executor; no Lighting pipeline is admitted from here on"); } },
+				{ "DCLF pipeline lane", ::RenderGraph::Frame::Executor::Coordinator, org::async::TaskDispatch::Cpu },
 				[] {
 					if (auto* drain = laneDrain.load(std::memory_order_acquire))
 						drain();

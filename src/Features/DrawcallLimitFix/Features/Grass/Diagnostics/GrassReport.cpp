@@ -52,14 +52,15 @@ namespace DCLF::Features::Grass
 			const auto missed = missedCommits;
 			// Engine grass draws seen on frames DCLF owned grass, which means grass was drawn twice.
 			const auto doubled = GrassShared::TakeNativeDrawsWhileOwned();
-			a_text += fmt::format("[DCLF] grass draws: {} ({} depth commits, {} shape slots and {} buckets sent; tables {} instance, {} shape, {} bucket and {} mesh "
-								  "slots; {} buckets waiting for a texture, {} commits past {} buckets, {} drawing the tables' last changes while they grow; {} commits "
-								  "that could not draw a withheld frame; {} engine grass draws while DCLF's){}{}\n",
+			a_text += fmt::format(
+				"[DCLF] grass draws: {} ({} depth commits, {} shape slots and {} buckets sent; tables {} instance, {} shape, {} bucket and {} mesh "
+				"slots; {} buckets waiting for a texture, {} drawing the tables' last changes while they grow; {} commits "
+				"that could not draw a withheld frame; {} engine grass draws while DCLF's){}{}\n",
 				IndirectDraws::Get().DrawFamilyOwned(Api::DrawFamily::Grass) ? "DCLF's" : "the engine's", tables->uploads, tables->shapesSent, tables->bucketsSent,
 				Draws::NamedUnits(adopted, tables->instances), Draws::NamedUnits(adopted, tables->shapes), Draws::NamedUnits(adopted, tables->buckets),
-				Draws::NamedUnits(adopted, tables->meshes), tables->unboundBuckets, tables->overBuckets, GrassInstances::kMaxBuckets, tables->outgrown, missed,
+				Draws::NamedUnits(adopted, tables->meshes), tables->unboundBuckets, tables->outgrown, missed,
 				doubled, missed ? " <- GRASS HOLES" : "", doubled ? " <- GRASS DRAWN TWICE" : "");
-			tables->uploads = tables->shapesSent = tables->bucketsSent = tables->unboundBuckets = tables->overBuckets = tables->outgrown = 0;
+			tables->uploads = tables->shapesSent = tables->bucketsSent = tables->unboundBuckets = tables->outgrown = 0;
 			if (auto& counts = tables->counts)
 				CullLine(*counts, a_text);
 		}
@@ -68,10 +69,10 @@ namespace DCLF::Features::Grass
 		{
 			const auto s = a_mirror.TakeStats();
 			const auto ready = a_mirror.ReadinessOf();
-			return fmt::format("[DCLF] grass mirror: {} shapes, {} instances, {} buckets ({} drawable), {} meshes ({} leased, {} failed, {} pending){}; {} adds, {} shape removes, {} group removes, {} stale-seq drops, {} rejected ({} live)\n",
+			return fmt::format("[DCLF] grass mirror: {} shapes, {} instances, {} buckets ({} drawable), {} meshes ({} leased, {} failed, {} pending){}; {} adds, {} shape removes, {} group removes, {} stale-seq drops\n",
 				a_mirror.Size(), a_mirror.InstanceCount(), a_mirror.BucketCount(), ready.bucketsDrawable, a_mirror.MeshCount(), ready.meshesResolved, ready.meshesFailed,
 				ready.meshesPending, installed ? "" : ", sink not installed", s.adds, s.removes, s.groupRemoves,
-				s.stale, s.rejected, a_mirror.RejectedLive());
+				s.stale);
 		}
 
 		void MirrorText(std::string& a_text)

@@ -170,15 +170,9 @@ namespace DCLF::Features::TreeWind::TreeAnimation
 		if (installed)
 			return;
 		// The add takes the lock at +0x18 (`lea rcx, [rdi + 0x18]`) and the array at +0x50.
-		if (!SceneWriter::Has(SWF_CAP_TREE_ANIM_CALLS)) {
-			logger::warn("[DCLF] tree animation list: the scene writer framework has no tree animation calls; owned trees stay on the list");
-			return;
-		}
-		const bool subscribed = SceneWriter::SubscribeCall(SWF_HOOK_TREE_ANIM_ADD, &Hooks::Add, SWF_PHASE_POST) &&
-		                        SceneWriter::AddFilter(SWF_FILTER_CALL(SWF_HOOK_TREE_ANIM_REMOVE), &Hooks::Remove) &&
-		                        SceneWriter::SubscribeCall(SWF_HOOK_TREE_ANIM_CLEAR, &Hooks::Clear, SWF_PHASE_POST);
-		if (!subscribed)
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the tree animation calls after reporting them installed");
+		SceneWriter::FollowCall(SWF_HOOK_TREE_ANIM_ADD, &Hooks::Add, SWF_PHASE_POST);
+		SceneWriter::AddFilter(SWF_FILTER_CALL(SWF_HOOK_TREE_ANIM_REMOVE), &Hooks::Remove);
+		SceneWriter::FollowCall(SWF_HOOK_TREE_ANIM_CLEAR, &Hooks::Clear, SWF_PHASE_POST);
 		installed = enabled = true;
 		logger::info("[DCLF] tree animation list: owned trees are taken off the tree manager's animation list");
 	}

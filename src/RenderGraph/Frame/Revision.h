@@ -226,8 +226,6 @@ namespace RenderGraph::Frame::Revision
 		std::function<void(std::uint64_t a_frame)> frameStart;
 		// Whether it draws the world in the frame Begin describes (Description::sceneDraws). May be empty.
 		std::function<bool()> drawsWorld;
-		// Owner thread: one of its epochs failed (RenderGraphRuntime::OnEpochFailed). May be empty.
-		std::function<void(std::string_view a_label, std::string_view a_error)> epochFailed;
 	};
 
 	/**
@@ -247,9 +245,6 @@ namespace RenderGraph::Frame::Revision
 	* its inputs label. Null when no source owns it or gave none. Valid for the session.
 	*/
 	const char* FragmentSegmentLabel(std::uint32_t a_segment, bool a_inputs);
-
-	/** @brief Owner thread. Hands a failed epoch to the source that owns a_segment. False when no source does. */
-	bool FragmentEpochFailed(std::uint32_t a_segment, std::string_view a_label, std::string_view a_error);
 
 	/** @brief Render owner. Native mode's frame start for every source (FragmentSource::frameStart). */
 	void FragmentFrameStart(std::uint64_t a_frame);

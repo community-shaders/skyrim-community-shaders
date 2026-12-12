@@ -347,8 +347,6 @@ namespace DCLF::Scene
 	private:
 		Channels& channels = Channels::Get();
 		void CaptureCategories(bool a_force);
-		/** @brief Must run every frame to drain the fixed-capacity buffer. Only the observers read its contents. */
-		void DrainCapture();
 		void CaptureLightingShader();
 		/** @brief Posts only when the map's generation moves. */
 		void PostAncestorMap();

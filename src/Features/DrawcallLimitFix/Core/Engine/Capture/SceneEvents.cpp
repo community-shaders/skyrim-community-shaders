@@ -618,6 +618,7 @@ namespace DCLF::Scene
 			{ SWF_HOOK_WEAPON_BLOOD_GEOMETRY, &OnWeaponBloodGeometry, kPost },
 			{ SWF_HOOK_LAND_SETUP_PROPERTIES, &OnLandSetupProperties, kPost },
 			{ SWF_HOOK_LAND_BLEND_PARAMS, &OnLandBlendParams, kPost },
+			{ SWF_HOOK_DISMEMBER_SHOW_ALL, &OnDismemberShowAll, kPost },
 		};
 	}
 }
@@ -667,50 +668,25 @@ namespace DCLF::Scene
 		SceneTracker::Get().PushUpdate(std::move(update));
 	}
 
-	bool HiddenStoresLive()
-	{
-		return hiddenEventsInstalled;
-	}
-
-	void InstallMoveEvents()
-	{
-		// Without SWF's movers every mover is placed every frame.
-		if (!(SceneWriter::Caps() & SWF_CAP_MOVES) || !SceneWriter::Subscribe(SWF_EVENT_MOVED, &OnMoved)) {
-			logger::warn("[DCLF] move events: SceneWriterFramework has no movers (see the [SWF] log lines); every mover is placed every frame");
-			return;
-		}
-		moveEventsInstalled = true;
-		logger::info("[DCLF] move events installed (animation, 3D positions, ragdolls, the cells' update passes, projectiles)");
-	}
-
 	void InstallSceneEvents()
 	{
 		static bool installed = false;
 		if (installed)
 			return;
 		installed = true;
-		// PostPostLoad required these capabilities before any hook was written, so a refused subscription means SWF contradicted itself.
+		// PostPostLoad required these families before any hook was written.
 		for (const auto& call : kCalls)
-			if (!SceneWriter::SubscribeCall(call.hook, call.handler, call.phases))
-				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the scene writer framework refused engine call hook {} after reporting it installed", call.hook));
-		// A provider before ABI minor 13 lacks it: partitions that it shows reach the mirror with the next capture.
-		if (const auto* api = SceneWriter::Api(); api && api->abiMinor >= 13 && !SceneWriter::SubscribeCall(SWF_HOOK_DISMEMBER_SHOW_ALL, &OnDismemberShowAll, kPost))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the dismember partitions' hook at ABI minor 13");
-		lodFadeEventsInstalled = true;
+			SceneWriter::FollowCall(call.hook, call.handler, call.phases);
 		// Switch selections are followed by event alone, and currentFade takes the inline resets through SWF's stores.
-		if (!SceneWriter::Subscribe(SWF_EVENT_SWITCH_INDEX, &OnSwitchIndex) || !SceneWriter::Subscribe(SWF_EVENT_FADE_RESET, &OnFadeReset) ||
-			!SceneWriter::Subscribe(SWF_EVENT_SWITCH_STRUCTURAL, &OnSwitchStructural))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the switch or fade-reset subscriptions after reporting them installed");
-		switchEventsInstalled = true;
-		// A provider before ABI minor 2 has no scene writes, and every writer stores itself.
-		if (const auto* api = SceneWriter::Api(); api && api->abiMinor >= 2 && !SceneWriter::Subscribe(SWF_EVENT_SCENE_WRITE, &OnSceneWrite))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused its scene write events at ABI minor 2");
-		// Every ABI has NotifyWritten reports.
-		if (!SceneWriter::Subscribe(SWF_EVENT_WRITTEN, &OnWritten))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused its written events");
-		logger::info("[DCLF] scene events subscribed to SceneWriterFramework ({} engine calls: fades, property flags, materials and material alpha, LOD fades, emittance, Havok node transforms, controllers)",
+		SceneWriter::Follow(SWF_EVENT_SWITCH_INDEX, &OnSwitchIndex);
+		SceneWriter::Follow(SWF_EVENT_FADE_RESET, &OnFadeReset);
+		SceneWriter::Follow(SWF_EVENT_SWITCH_STRUCTURAL, &OnSwitchStructural);
+		SceneWriter::Follow(SWF_EVENT_SCENE_WRITE, &OnSceneWrite);
+		SceneWriter::Follow(SWF_EVENT_WRITTEN, &OnWritten);
+		// The movers: animation, 3D positions, ragdolls, the cells' update passes and projectiles.
+		SceneWriter::Follow(SWF_EVENT_MOVED, &OnMoved);
+		logger::info("[DCLF] scene events subscribed to SceneWriterFramework ({} engine calls: fades, property flags, materials and material alpha, LOD fades, emittance, Havok node transforms, controllers) and its moves",
 			std::size(kCalls));
-		InstallMoveEvents();
 		// The simulation publication's object family: the material controllers and Animated cell object update.
 		WriterPublish::SubscribeObjectWriters();
 		ScenePublish::SubscribeWriters();
@@ -740,13 +716,8 @@ namespace DCLF::Extensions
 	void PushReservedHidden(const RE::NiAVObject* a_object, std::uint32_t a_site)
 	{
 		// A feature's own stores as events, on its reserved site.
-		if (Scene::hiddenEventsInstalled && a_object)
+		if (a_object)
 			Scene::PushHiddenUpdate(a_object, a_site);
-	}
-
-	bool HiddenEventsLive()
-	{
-		return Scene::hiddenEventsInstalled;
 	}
 
 	void PushRangesUpdate(const RE::BSGeometry* a_geometry)
@@ -775,21 +746,9 @@ namespace DCLF::Extensions
 				continue;
 			reservedMoveWriterNames[slot] = a_name;
 			Scene::moveWriterNames[slot] = reservedMoveWriterNames[slot];
-			++Scene::moveWritersPending;
 			return { slot };
 		}
 		::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the move writer {} is past Extensions::kMoveWriterSlots", a_name));
-	}
-
-	void MoveWriterInstalled(Api::MoveWriterId a_writer)
-	{
-		if (a_writer && Scene::moveWritersPending)
-			--Scene::moveWritersPending;
-	}
-
-	bool CoreMoveWritersLive()
-	{
-		return Scene::moveEventsInstalled;
 	}
 
 	void PushReservedMove(Api::MoveWriterId a_writer, const void* a_key, Api::MoveReach a_reach)

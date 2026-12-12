@@ -124,7 +124,7 @@ namespace DCLF::LoadHold
 		// Render thread. While a hold lasts, log what it waits on at most every kHoldStatusMs.
 		constexpr double kHoldStatusMs = 10000.0;
 
-		// Render thread. After a hold, log what is still withheld or handed to the engine at most every kAfterLogMs.
+		// Render thread. After a hold, log what is still withheld or not in the scene yet at most every kAfterLogMs.
 		constexpr double kAfterLogMs = 10000.0;
 		struct After
 		{
@@ -310,7 +310,7 @@ namespace DCLF::LoadHold
 
 	namespace
 	{
-		/** @brief Render thread. Logs what of DCLF's classes was withheld or handed to the engine, at most every kAfterLogMs. */
+		/** @brief Render thread. Logs what of DCLF's classes was withheld or not in the scene yet, at most every kAfterLogMs. */
 		void WatchAfterHold()
 		{
 			const auto& stats = PassCapture::Get().GetStats();
@@ -335,23 +335,23 @@ namespace DCLF::LoadHold
 						peaks += fmt::format("{}{} {}", peaks.empty() ? "" : ", ", kSetWaitReasonNames[why], after.peakWaiting[why]);
 				logger::info(
 					"[DCLF] not ready, withheld: {} passes of waiting objects (objects waiting, at most: {}), {} passes waiting for base mips, {} of {} "
-					"frames with a draw family waiting; handed to the engine: {} passes of DCLF's classes (refused, or not bound yet); last {:.0f} ms",
+					"frames with a draw family waiting; not in the scene yet: {} passes of new objects of DCLF's classes; last {:.0f} ms",
 					after.pending, peaks.empty() ? "none" : peaks, after.baseMips, after.familyFrames, after.frames, after.kept, ms);
 			}
 			// The registration's values are from when the passes registered; the light's state is read now, frames later.
 			for (const auto& uncovered : PassCapture::Get().TakeUncoveredAccumulators())
 				logger::info(
-					"[DCLF] handed to the engine: a shadow view DCLF did not cover when it registered: render mode {:#x}, {} passes of DCLF's classes in "
+					"[DCLF] not in the scene yet: a shadow view DCLF did not cover when it registered: render mode {:#x}, {} passes of DCLF's classes in "
 					"scene frames {}-{}; now (scene frame {}): {}",
 					uncovered.renderMode, uncovered.passes, uncovered.firstFrame, uncovered.lastFrame, SceneClock::Step(),
 					ShadowViews::Get().DescribeAccumulator(uncovered.accumulator));
 			for (const auto& sample : PassCapture::Get().TakeKeptSamples(after.kept ? 12 : 0))
 				logger::info(
-					"[DCLF] handed to the engine: '{}' ({}{}{}), {} passes into {} ({}), shader {}; set phases {:#x}, waiting phases {:#x}", sample.name,
+					"[DCLF] not in the scene yet: '{}' ({}{}{}), {} passes into {} ({}), shader {}; set phases {:#x}, waiting phases {:#x}", sample.name,
 					sample.owner.empty() ? "no reference" : sample.owner, sample.hidden ? ", hidden" : "", sample.skinned ? ", skinned" : "", sample.passes,
 					sample.where,
 					sample.renderMode != ~0u ? fmt::format("accumulator render mode {:#x}", sample.renderMode) :
-					                           std::string("render mode unknown: not the shadow modes' registration"),
+											   std::string("render mode unknown: not the shadow modes' registration"),
 					sample.shader, sample.phases, sample.pending);
 			after = {};
 			after.logged = any;
@@ -493,8 +493,6 @@ namespace DCLF::LoadHold
 		const std::lock_guard lock(HoldLock());
 		reentryThisFrame = true;
 		const auto now = state.load(std::memory_order_acquire);
-		// The first world frames after a load's hold can still need a re-entry, because the graph rebuilds for re-made targets
-		// and shadow views and occlusion maps are not DCLF's for a frame.
 		if ((now == HoldState::Idle || now == HoldState::Releasing) && !reentryBlocked && !Scene::FrameView::Get().NotDrawingYet() &&
 			!Scene::FrameView::LoadShownIn(a_frame)) {
 			hold = {};
@@ -586,7 +584,7 @@ namespace DCLF::LoadHold
 		if (!reentry)
 			reentryBlocked = false;
 		if (now != HoldState::Holding) {
-			// Outside a load, what is not ready is withheld, never handed to the engine.
+			// Outside a load, what is not ready is withheld.
 			if (now == HoldState::Idle && !Scene::FrameView::LoadShownIn(Snapshot::Current().get())) {
 				WatchAfterHold();
 				if (after.actorsWithout3D) {
@@ -768,26 +766,12 @@ namespace DCLF::LoadHold
 		const auto coordinator = REL::RelocationID(13214, 13363).address();
 		const auto start = coordinator + 0x11A, close = coordinator + 0x211, mistFade = coordinator + 0x2E5, mistHide = coordinator + 0x3C0;
 		// Each thunk calls on, the close and the Mist Menu's ends later while a hold keeps them, so another plugin's hook there is called
-		// through. A call to any other game function means this runtime's code differs.
-		const auto chains = [](std::uintptr_t a_site, std::uintptr_t a_engine, const char* a_what) {
-			namespace CodeCheck = ::RenderGraph::Engine::CodeCheck;
-			if (CodeCheck::IsCallTo(a_site, a_engine))
-				return true;
-			if (*reinterpret_cast<const std::uint8_t*>(a_site) != 0xE8 || !CodeCheck::IsHook(CodeCheck::BranchTarget(a_site)))
-				return false;
-			logger::info("[DCLF] load hold: {} is hooked by {}; DCLF's thunk calls through it (a hold delays it to the hold's end)", a_what,
-				CodeCheck::ModuleName(CodeCheck::BranchTarget(a_site)));
-			return true;
-		};
-		if (!chains(start, REL::RelocationID(34552, 35407).address(), "the loading screen's start") ||
-			!chains(close, REL::RelocationID(13530, 13631).address(), "the loading menu's close") ||
-			!chains(mistFade, REL::RelocationID(51456, 52317).address(), "the Mist Menu's fade-out") ||
-			!chains(mistHide, REL::RelocationID(80077, 82180).address(), "the Mist Menu's hide")) {
-			logger::warn(
-				"[DCLF] load hold: the load coordinator's calls are not the engine's (this runtime's code differs); loads are not held, and their "
-				"objects show as they join");
-			return;
-		}
+		// through, delayed to the hold's end.
+		namespace CodeCheck = ::RenderGraph::Engine::CodeCheck;
+		CodeCheck::RequireChainedCall("load hold", "the loading screen's start", start, REL::RelocationID(34552, 35407).address());
+		CodeCheck::RequireChainedCall("load hold", "the loading menu's close", close, REL::RelocationID(13530, 13631).address());
+		CodeCheck::RequireChainedCall("load hold", "the Mist Menu's fade-out", mistFade, REL::RelocationID(51456, 52317).address());
+		CodeCheck::RequireChainedCall("load hold", "the Mist Menu's hide", mistHide, REL::RelocationID(80077, 82180).address());
 		stl::write_thunk_call<LoadingScreenStart>(start);
 		stl::write_thunk_call<LoadingMenuClose>(close);
 		stl::write_thunk_call<MistMenuFadeOut>(mistFade);

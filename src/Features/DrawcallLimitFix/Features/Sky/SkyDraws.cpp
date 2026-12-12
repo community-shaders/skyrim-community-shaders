@@ -509,7 +509,7 @@ namespace DCLF::Features::Sky::SkyDraws
 				logger::warn("[DCLF] sky: the depth target {} cannot be imported; the sky stays the engine's", a_shape.depth);
 				return nullptr;
 			}
-			const bool faceClouds = a_shape.view == View::Face && a_shape.cloudShadows && a_shape.clouds;
+			const bool faceClouds = a_shape.view == View::Face && a_shape.cloudShadows;
 			if (faceClouds) {
 				for (std::uint32_t l = 0; l < kCloudLayers; ++l) {
 					client->layers[l] = ORGCloudShadows::ImportLayer(static_cast<int>(l));
@@ -533,7 +533,7 @@ namespace DCLF::Features::Sky::SkyDraws
 		bool MakeDesc(const std::shared_ptr<Client>& a_client, FrameAnchors::ClientDesc& a_desc)
 		{
 			const auto& shape = a_client->shape;
-			const bool faceClouds = shape.view == View::Face && shape.cloudShadows && shape.clouds;
+			const bool faceClouds = shape.view == View::Face && shape.cloudShadows;
 			a_desc.id = a_client->id;
 			a_desc.sharedConstants = true;
 			a_desc.gates = { a_client->gate };
@@ -602,9 +602,9 @@ namespace DCLF::Features::Sky::SkyDraws
 				a_desc.instances = [n = a_client->instances] { return n; };
 			}
 			const auto late = a_client->inputs.Unregistered();
-			logger::info("[DCLF] sky: the {} client is made (targets {} {} {}, depth {}, cloud shadows {}, cloud layers {}, published inputs it may read: {}{})",
+			logger::info("[DCLF] sky: the {} client is made (targets {} {} {}, depth {}, cloud shadows {}, published inputs it may read: {}{})",
 				a_client->id, shape.colours[0], shape.colours[1], shape.colours[2], shape.depth, shape.cloudShadows ? "on" : "off",
-				shape.clouds ? "the graph's" : "the engine's", a_client->inputs.Describe(), late.empty() ? std::string() : std::format("; not published yet: {}", late));
+				a_client->inputs.Describe(), late.empty() ? std::string() : std::format("; not published yet: {}", late));
 			return true;
 		}
 	}
@@ -638,12 +638,10 @@ namespace DCLF::Features::Sky::SkyDraws
 			static_cast<std::int32_t>(NORMALROUGHNESS) };
 		main.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 		main.cloudShadows = cloudShadows;
-		main.clouds = Address::kCloudGroup.Known();
 		Shape face;
 		face.view = View::Face;
 		face.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS);
 		face.cloudShadows = cloudShadows;
-		face.clouds = Address::kCloudGroup.Known();
 		std::vector<Shape> shapes{ main, face };
 		if (::RenderGraph::Engine::OcclusionQueries::Active()) {
 			Shape sun;
@@ -688,8 +686,8 @@ namespace DCLF::Features::Sky::SkyDraws
 		// No client is registered for other targets during play, so a batch with other targets stays the engine's.
 		if (client->shape != a_shape) {
 			if (!std::exchange(client->shapeLogged, true))
-				logger::warn("[DCLF] sky: a {} batch draws into targets {} {} {} with depth {} (cloud shadows {}, cloud layers {}), not its client's; those batches stay the engine's",
-					client->id, a_shape.colours[0], a_shape.colours[1], a_shape.colours[2], a_shape.depth, a_shape.cloudShadows, a_shape.clouds);
+				logger::warn("[DCLF] sky: a {} batch draws into targets {} {} {} with depth {} (cloud shadows {}), not its client's; those batches stay the engine's",
+					client->id, a_shape.colours[0], a_shape.colours[1], a_shape.colours[2], a_shape.depth, a_shape.cloudShadows);
 			return false;
 		}
 		return state.clients.Held(*client,

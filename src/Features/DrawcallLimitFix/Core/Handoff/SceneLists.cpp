@@ -115,7 +115,7 @@ namespace DCLF
 			++listStats.notKeepableBy[a_reason];
 			return false;
 		};
-		if (!Scene::HiddenStoresLive() || !listsKeepInstalled)
+		if (!listsKeepInstalled)
 			return fail(0);
 		const auto* sceneNode = SceneNode();
 		auto** processes = Global<RE::NiCullingProcess**>(Engine::Address::kListProcesses);
@@ -147,15 +147,6 @@ namespace DCLF
 		}
 		if (!Policy::WithholdFromEngine()) {
 			++listStats.notToggled;
-			return false;
-		}
-		// Precipitation::SetupMask culls every list when the engine draws an occlusion map, so every map that can render must be DCLF's.
-		bool everyMap = true;
-		for (std::uint32_t v = 0; v < kOcclusionViews && everyMap; ++v)
-			if (const auto& map = Extensions::OcclusionMapOf(v); map.registered && *map.available)
-				everyMap = Extensions::OcclusionOn(v);
-		if (!everyMap) {
-			++listStats.noOcclusion;
 			return false;
 		}
 		// The cut brought up to the frame's candidates. Only entries that moved are planned again.
@@ -606,32 +597,6 @@ namespace DCLF
 		return true;
 	}
 
-	void PrimaryCull::RestoreSceneLists()
-	{
-		if (!listsFiltered.exchange(false, std::memory_order_acq_rel))
-			return;
-		const auto filter = listFilter.load(std::memory_order_acquire);
-		const std::uint32_t count = Global<std::uint32_t>(Engine::Address::kSceneListCount);
-		auto* lists = Global<SceneList*>(Engine::Address::kSceneLists);
-		if (!filter || !lists || !count)
-			return;
-		// The filter's candidates hold its roots alive. Never take a reference to a root the snapshot did not hold, which once put freed roots into the lists.
-		const auto* scene = SceneNode();
-		std::uint32_t l = 0;
-		for (const auto* root : filter->roots) {
-			const RE::NiAVObject* above = root;
-			for (std::uint32_t depth = 0; above && above != scene && depth < 64; ++depth)
-				above = above->parent;
-			if (!scene || above != scene) {
-				++listStats.restoreDetached;
-				continue;
-			}
-			lists[l++ % count].push_back(RE::NiPointer<RE::NiAVObject>(const_cast<RE::NiAVObject*>(root)));
-		}
-		listsDirty.store(true, std::memory_order_relaxed);
-		++listStats.restored;
-	}
-
 	void PrimaryCull::NoteListStructure(const RE::NiNode* a_parent, RE::NiAVObject* a_child, bool a_attached)
 	{
 		Extensions::StandInStructure(a_parent);
@@ -806,12 +771,12 @@ namespace DCLF
 		l.filterJudged = l.filterInserted = l.filterErased = l.reasonFrames = 0;
 		l.keptBy = {};
 		c.frames = l.frames, c.published = l.published, c.built = l.built, c.notToggled = l.notToggled, c.notCurrent = l.notCurrent;
-		c.noExclusion = l.noExclusion, c.noOcclusion = l.noOcclusion;
-		c.restored = l.restored, c.restoreDetached = l.restoreDetached, c.unexcluded = l.unexcluded, c.lostWhileOut = l.lostWhileOut;
+		c.noExclusion = l.noExclusion;
+		c.unexcluded = l.unexcluded, c.lostWhileOut = l.lostWhileOut;
 		c.engineFrames = l.engineFrames, c.notKeepable = l.notKeepable, c.notKeepableBy = l.notKeepableBy;
 		c.rebuildStructure = l.rebuildStructure, c.rebuildFilter = l.rebuildFilter, c.rebuildWitness = l.rebuildWitness, c.rebuildDirty = l.rebuildDirty;
-		l.frames = l.published = l.built = l.notToggled = l.notCurrent = l.noExclusion = l.noOcclusion = 0;
-		l.restored = l.restoreDetached = l.unexcluded = l.lostWhileOut = l.engineFrames = l.notKeepable = 0;
+		l.frames = l.published = l.built = l.notToggled = l.notCurrent = l.noExclusion = 0;
+		l.unexcluded = l.lostWhileOut = l.engineFrames = l.notKeepable = 0;
 		l.notKeepableBy = {};
 		l.rebuildStructure = l.rebuildFilter = l.rebuildWitness = l.rebuildDirty = 0;
 		return c;

@@ -7,6 +7,7 @@
 
 #include "GrassShared/GrassFrame.h"
 #include "GrassShared/GrassMeshLibrary.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 
 #include <algorithm>
 #include <bit>
@@ -126,16 +127,14 @@ namespace DCLF::Features::Grass
 			return;
 		}
 		groupTombstones.erase(key);
+		if (freeBuckets.empty() && buckets.size() >= GrassInstances::kMaxBuckets && !bucketIndex.contains(a_event.key)) {
+			::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::DrawInputs, ::RenderGraph::Frame::SegmentId::Count,
+				fmt::format("a grass group needs a kind of grass past DCLF's {}; it is left out", GrassInstances::kMaxBuckets));
+			return;
+		}
 		auto& shape = shapes[a_event.shape];
 		if (shape.slots.contains(a_event.group))
 			RemoveGroup(shape, a_event.group);
-		if (a_event.kind == Event::Kind::Rejected) {
-			// The engine still draws this group, so the family stays the engine's while it lives.
-			++stats.rejected;
-			++rejectedGroups;
-			shape.slots[a_event.group] = { Shape::kRejected, a_event.seq };
-			return;
-		}
 		++stats.adds;
 		const std::uint32_t slot = AcquireSlot();
 		slotShapes[slot] = a_event.shape;
@@ -182,10 +181,6 @@ namespace DCLF::Features::Grass
 			return;
 		const std::uint32_t slot = it->second.slot;
 		a_shape.slots.erase(it);
-		if (slot == Shape::kRejected) {
-			--rejectedGroups;
-			return;
-		}
 		a_shape.records -= static_cast<std::uint32_t>(groups[slot].instances.size());
 		ReleaseGroup(groups[slot]);
 		slotShapes[slot] = nullptr;

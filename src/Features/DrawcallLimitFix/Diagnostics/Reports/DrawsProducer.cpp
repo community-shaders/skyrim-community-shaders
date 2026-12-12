@@ -162,13 +162,14 @@ namespace DCLF
 			for (std::uint32_t e = 0, count = EpochCount(); e < count; ++e)
 				uncovered += fmt::format("{}{} {}", e ? ", " : "", EpochTraitsOf(e).name, std::exchange(rv.uncovered[e], 0));
 			const std::uint64_t unbuiltTotal = unbuilt[kAsyncZPrepass] + unbuilt[kAsyncColour] + shadowUnbuilt;
-			text += fmt::format("[DCLF] strict epochs: {} frames without the adopted snapshot's main recordings (DCLF not drawing yet, or a load screen up); "
-								"{} graph builds at the "
-								"build point, {} tickets of epochs not submitted given back for recordings; frames whose revision lacked an epoch's current recordings: {}; "
-								"shadow views left to the engine: {} frames without the revision's shadow recording or the installed shadow payload; occlusion maps "
-								"left to the engine for want of the revision's shape: {}; covered epochs without the installed publication's payload: Z-prepass {}, "
-								"colour {}, shadow {}{}\n",
-				std::exchange(rv.uncoveredFrames, 0), std::exchange(rv.builds, 0), std::exchange(rv.ticketsReleased, 0), uncovered, std::exchange(shadowUnrecorded, 0), std::exchange(occlusionUnrecorded, 0),
+			text += fmt::format(
+				"[DCLF] strict epochs: {} frames without the adopted snapshot's main recordings (DCLF not drawing yet, or a load screen up); "
+				"{} graph builds at the "
+				"build point, {} tickets of epochs not submitted given back for recordings; frames whose revision lacked an epoch's current recordings: {}; "
+				"shadow views left to the engine: {} frames without the revision's shadow recording or the installed shadow payload; "
+				"covered epochs without the installed publication's payload: Z-prepass {}, "
+				"colour {}, shadow {}{}\n",
+				std::exchange(rv.uncoveredFrames, 0), std::exchange(rv.builds, 0), std::exchange(rv.ticketsReleased, 0), uncovered, std::exchange(shadowUnrecorded, 0),
 				unbuilt[kAsyncZPrepass], unbuilt[kAsyncColour], shadowUnbuilt, unbuiltTotal ? " <- UNBUILT" : "");
 			// Why the first of those frames had no main recordings.
 			if (!rv.firstUncovered.empty())

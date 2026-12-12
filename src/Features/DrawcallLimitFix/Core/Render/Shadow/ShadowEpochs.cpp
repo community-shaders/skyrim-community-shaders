@@ -176,71 +176,37 @@ namespace DCLF
 		}
 	}
 
-	bool IndirectDraws::OcclusionReady(std::uint32_t a_view) const
+	bool IndirectDraws::OcclusionReady(std::uint32_t a_view, std::string_view& a_missing) const
 	{
-		// Called before the engine draws the map. This frame's view layout is not set up yet, so the check uses last frame's.
-		// If the layout changes anyway, LatchOcclusionViews skips the map and the engine renders it.
 		const auto& engine = *impl->shadowEngine;
-		if (a_view >= kOcclusionViews || !Extensions::OcclusionOn(a_view) || !engine.shadow ||
-			!engine.shadow->depth[OcclusionDepthTarget(a_view)])
-			return false;
-		// The built graph may lack the map's import while a rebuild is pending.
-		auto* host = RenderGraphRuntime::Get().Host();
-		if (!host || RenderGraphRuntime::Get().RebuildRequestedUnstaged())
-			return false;
-		std::optional<ShadowViewLayout> predicted;
-		for (const auto& layout : engine.PredictedOcclusion(true))
-			if (layout.slot == OcclusionSlot(a_view))
-				predicted = layout;
-		bool shaped = false;
-		const std::uint32_t epoch = EpochOfShape(ShapeKind::Shadow, kShadowShape);
-		if (predicted && impl->EpochCovered(epoch) && impl->installedDraws && impl->installedDraws->shadow)
-			if (const auto& active = impl->revisions.active)
-				if (const auto& fragment = active->Fragment(Impl::SceneRevisions::kShapeSlot + epoch))
-					if (const auto variants = fragment->Value<ShadowVariants>(); variants && !variants->shapes.empty() && variants->shapes.front())
-						for (const auto& layout : LayoutOf(*variants->shapes.front()))
-							shaped = shaped || layout == *predicted;
-		if (!shaped) {
-			++impl->occlusionUnrecorded;
+		a_missing = {};
+		if (!engine.shadow || !engine.shadow->depth[OcclusionDepthTarget(a_view)]) {
+			a_missing = "its target is not on the graph";
 			return false;
 		}
-		return true;
-	}
-
-	bool IndirectDraws::OcclusionPending(std::uint32_t a_view) const
-	{
-		// The first few maps judged not pending are logged with why: each is a map the engine renders at once.
-		const auto settled = [&](const char* a_why) {
-			static std::atomic<std::uint32_t> logged{ 0 };
-			if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
-				logger::info("[DCLF] occlusion map {} not ready and nothing in flight makes it so ({}): the engine renders it", a_view, a_why);
+		// The built graph may lack the map's import while a rebuild is pending.
+		if (auto* host = RenderGraphRuntime::Get().Host(); !host || RenderGraphRuntime::Get().RebuildRequestedUnstaged()) {
+			a_missing = "it waits for an unstaged graph rebuild";
 			return false;
-		};
-		const auto& engine = *impl->shadowEngine;
-		if (a_view >= kOcclusionViews || !Extensions::OcclusionOn(a_view))
-			return settled("off");
-		if (!engine.shadow || !engine.shadow->depth[OcclusionDepthTarget(a_view)])
-			return settled("no depth target");
-		if (!RenderGraphRuntime::Get().Host())
-			return settled("no graph host");
-		if (RenderGraphRuntime::Get().RebuildRequestedUnstaged())
-			return true;
-		std::optional<ShadowViewLayout> predicted;
-		for (const auto& layout : engine.PredictedOcclusion(true))
-			if (layout.slot == OcclusionSlot(a_view))
-				predicted = layout;
-		// The map's first frame: the engine renders it now, and the capture before its draw (IndirectDraws::OcclusionView) records the layout
-		// and posts it.
-		if (!predicted)
-			return true;
-		const auto& posted = impl->postedOcclusion;
-		const auto it = std::ranges::find(posted, predicted->slot, [](const auto& a_posted) { return a_posted.layout.slot; });
-		// The next inputs post it.
-		if (it == posted.end() || !(it->layout == *predicted))
-			return true;
-		if (impl->revisions.activeInputs < it->generation)
-			return true;
-		return settled("the installed revision saw its layout and has no shape for it");
+		}
+		const std::uint32_t epoch = EpochOfShape(ShapeKind::Shadow, kShadowShape);
+		if (!impl->EpochCovered(epoch)) {
+			a_missing = "the shadow epoch is not recorded";
+			return false;
+		}
+		// A scene with nothing to draw into a map has no payload: the map stays empty.
+		if (!impl->installedDraws || !impl->installedDraws->shadow)
+			return false;
+		const auto layout = LayoutOf(engine.occlusion[a_view].view, OcclusionSlot(a_view), OcclusionModeOf(a_view), OcclusionDepthTarget(a_view));
+		if (const auto& active = impl->revisions.active)
+			if (const auto& fragment = active->Fragment(Impl::SceneRevisions::kShapeSlot + epoch))
+				if (const auto variants = fragment->Value<ShadowVariants>(); variants && !variants->shapes.empty() && variants->shapes.front()) {
+					const auto layouts = LayoutOf(*variants->shapes.front());
+					if (std::ranges::find(layouts, layout) != layouts.end())
+						return true;
+				}
+		a_missing = "the installed revision's shadow shape has no view of it";
+		return false;
 	}
 
 	namespace Draws
@@ -672,7 +638,6 @@ namespace DCLF
 		auto& engine = *impl->shadowEngine;
 		auto& pending = engine.pendingViews;
 		const std::uint32_t frameNumber = Scene::FrameView::Get().SceneStep();
-		// The engine renders any occlusion map this epoch does not draw. Those are counted here.
 		const std::uint32_t maps = engine.OcclusionSetUp(a_maps, frameNumber);
 		auto mapsNotDrawn = [&](std::uint32_t a_drawn) {
 			for (std::uint32_t v = 0; v < kOcclusionViews; ++v)

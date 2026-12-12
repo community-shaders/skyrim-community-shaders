@@ -27,14 +27,15 @@
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 
-#include "RenderGraph/RenderGraphRuntime.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DxilStages.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/SpirvReflection.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
-#include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Lookups.h"
+#include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
+#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 #include "Features/DrawcallLimitFix/Core/Shading/VertexInput.h"
+#include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/RenderGraphRuntime.h"
 #include "ShaderCache.h"
 
 #include <Tracy/Tracy.hpp>
@@ -938,8 +939,15 @@ namespace DCLF
 			std::array<std::uint32_t, Extensions::kProgramFamilies> familyLoggedFailures{};
 			FamilyCounters counters;
 
-			/** @brief At capacity, counting queued builds. */
-			bool Full() const { return entries.size() - failedEntries >= kMaxPipelines; }
+			/** @brief At capacity, counting queued builds: no pipeline of another key is made, which is a frame error. */
+			bool Full() const
+			{
+				if (entries.size() - failedEntries < kMaxPipelines)
+					return false;
+				::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::DrawInputs, ::RenderGraph::Frame::SegmentId::Count,
+					fmt::format("the scene needs more than the {} pipelines a set holds; the objects of any other are not drawn", kMaxPipelines));
+				return true;
+			}
 			/** @brief a_key's program can never be made, so its objects stay native. */
 			void FailForGood(const Key& a_key)
 			{

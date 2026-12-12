@@ -86,7 +86,7 @@ namespace DCLF::Features::Grass
 		// Slot counts as of the last commit that fit. An outgrown commit draws these until growth is adopted.
 		std::uint32_t sentInstanceSlots = 0, sentShapeSlots = 0, sentBucketSlots = 0;
 		// Since the last report.
-		std::uint64_t uploads = 0, shapesSent = 0, bucketsSent = 0, unboundBuckets = 0, overBuckets = 0, outgrown = 0;
+		std::uint64_t uploads = 0, shapesSent = 0, bucketsSent = 0, unboundBuckets = 0, outgrown = 0;
 		GrassInstances::DrawRow row{};
 	};
 

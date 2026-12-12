@@ -104,13 +104,13 @@ namespace GrassShared
 		}
 
 		/**
-		 * @brief Reads one group's records and the shape's state now, under the engine's group lock, and hands it to the add sinks
-		 * (or the rejected ones, when the engine draws a group this cannot read).
+		 * @brief Reads one group's records and the shape's state now, under the engine's group lock, and hands it to the add sinks.
+		 * A group it cannot read is logged and left out.
 		 */
 		void CaptureGroup(RE::BSMultiStreamInstanceTriShape* shape, uint32_t index, AddEvent::Source source)
 		{
 			bool wanted = false;
-			ForEachSink([&](const Sink& sink) { wanted |= sink.add || sink.rejected; });
+			ForEachSink([&](const Sink& sink) { wanted |= sink.add != nullptr; });
 			if (!wanted)
 				return;
 
@@ -133,12 +133,12 @@ namespace GrassShared
 			auto* rendererData = geometry.rendererData;
 			if (!vertexBuffer || !vertexBuffer->m_data || stride != kGrassStride || !tex || !material ||
 				material->GetType() != RE::BSShaderMaterial::Type::kLighting || !rendererData || !rendererData->vertexBuffer || !rendererData->indexBuffer) {
-				logger::debug("[GRASS SHARED] group rejected: count={} stride={} desc={:016X} shape={:p} group={}", count, stride, descVal, (void*)shape, index);
-				const uint64_t seq = TakeSeq();
-				ForEachSink([&](const Sink& sink) {
-					if (sink.rejected)
-						sink.rejected(shape, index, seq);
-				});
+				// Once a shape: every cell adds a group.
+				static std::unordered_set<const void*> logged;
+				if (logged.insert(shape).second)
+					logger::warn("[GRASS SHARED] '{}' is not drawn: group {} has {} records of {} bytes (expected {}), texture {}, material {}, mesh {}, vertex layout {:016X}",
+						shape->name.c_str() ? shape->name.c_str() : "", index, count, stride, kGrassStride, tex != nullptr,
+						material && material->GetType() == RE::BSShaderMaterial::Type::kLighting, rendererData && rendererData->vertexBuffer && rendererData->indexBuffer, descVal);
 				return;
 			}
 

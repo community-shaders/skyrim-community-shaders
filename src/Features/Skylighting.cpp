@@ -698,13 +698,14 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 	const bool native = RenderGraph::Engine::Native::Active();
 
 	auto& dclf = globals::features::drawcallLimitFix;
-	// Held by a Drawcall Limit Fix load hold: rendered here without the engine's cull, as DCLF's own variant is.
-	const bool held = !a_dclf && dclf.OcclusionHeld(DrawcallLimitFix::kSkyOcclusion);
+	// Without Drawcall Limit Fix the engine culls and draws the map. With it the map is only set up and cleared here, and a map its
+	// shadow epoch did not draw (a_dclf false) holds no occluders.
+	const bool engine = !dclf.DrawsOcclusionMaps();
 	// With the probe update on the graph, the zenith capture goes into texOcclusion, whoever draws it, and the graph copies it.
 	// On D3D11 it needs the engine's own draw into its own map: Drawcall Limit Fix and native mode draw into texOcclusion only.
 	auto& graph = ORGSkylighting::Get();
 	const bool onGraph = graph.IsActive();
-	const bool zenith = zenithDue && (onGraph ? graph.ZenithReady() : !a_dclf && !held && !native && texZenithOcclusion);
+	const bool zenith = zenithDue && (onGraph ? graph.ZenithReady() : engine && !native && texZenithOcclusion);
 	zenithFrame = zenith;
 	// The frame's sky direction (BeginOcclusionFrame), whichever point renders the map; straight down for the zenith capture.
 	const float3 direction = zenith ? float3{ 0.0f, 0.0f, -1.0f } : occlusionDirection;
@@ -778,10 +779,8 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 	PrecipitationShaderDirection = { direction.x, direction.y, direction.z };
 
 	static REL::Relocation<void(RE::Precipitation*, RE::NiPointer<RE::NiCamera>)> _computeProjection{ REL::RelocationID(25643, 26185) };
-	// With Drawcall Limit Fix drawing it (a_dclf), its native variant of this map: DCLF draws every occluder from its own tables,
-	// GPU-culled, in its shadow epoch, so the engine's cull and registration (SetupMask) are skipped and RenderMask only sets the camera
-	// and clears the map. Otherwise, or on a frame DCLF did not draw it, the engine does.
-	const bool engine = !a_dclf && !held;
+	// Drawcall Limit Fix draws every occluder from its own tables, GPU-culled, in its shadow epoch, so with it the engine's cull and
+	// registration (SetupMask) are skipped and RenderMask only sets the camera and clears the map.
 	{
 		ZoneScopedN("Skylighting - Setup Projection");
 		// The engine positions the precipitation camera using its previous world
@@ -880,7 +879,7 @@ void Skylighting::RenderOcclusionAtShadowMaps()
 	if (precip)
 		precipObject = precip->currentPrecip ? precip->currentPrecip : precip->lastPrecip;
 	const bool hasObject = native ? block->object : precipObject != nullptr;
-	// The maps DCLF draws in this frame's shadow epoch; the others the engine renders at its occlusion point (RenderOcclusion).
+	// The maps DCLF draws in this frame's shadow epoch. Any other is cleared at the engine's occlusion point (RenderOcclusion).
 	const bool precipitationMask = hasObject && dclf.OcclusionReady(DrawcallLimitFix::kPrecipitationOcclusion);
 	const bool skyMap = dclf.OcclusionReady(DrawcallLimitFix::kSkyOcclusion);
 	if (!precipitationMask && !skyMap)
@@ -929,8 +928,7 @@ void Skylighting::RenderOcclusion()
 	auto state = globals::state;
 	const bool native = RenderGraph::Engine::Native::Active();
 
-	// Native makes no engine render call here: the maps DCLF did not draw this frame are drawn without the engine's cull (no occluders),
-	// as a held map is.
+	// Native makes no engine render call here.
 	if (!shaderCache->IsEnabled() && !native) {
 		CS_GPU_ZONE(globals::state->tracyCtx, "Precipitation Mask");
 		state->BeginPerfEvent("Precipitation Mask");
@@ -943,8 +941,8 @@ void Skylighting::RenderOcclusion()
 	if (!present || Util::IsInterior())
 		return;
 
-	// The maps Drawcall Limit Fix drew in its shadow epoch (RenderOcclusionAtShadowMaps) are done: the engine renders the others
-	// whole here (OcclusionNeedsEngine), every map without it.
+	// The maps Drawcall Limit Fix drew in its shadow epoch (RenderOcclusionAtShadowMaps) are done. One it did not draw is cleared here.
+	// Without it the engine renders both.
 	auto& dclf = globals::features::drawcallLimitFix;
 	BeginOcclusionFrame();
 
@@ -955,15 +953,14 @@ void Skylighting::RenderOcclusion()
 		state->BeginPerfEvent("Precipitation Mask");
 
 		if (native) {
-			// The capture placed the mask's camera, so only DCLF's view is left.
-			if (block->object && dclf.OcclusionNeedsEngine(DrawcallLimitFix::kPrecipitationOcclusion))
-				dclf.OcclusionView(DrawcallLimitFix::kPrecipitationOcclusion);
+			if (block->object)
+				(void)dclf.OcclusionDrawn(DrawcallLimitFix::kPrecipitationOcclusion);
 		} else {
 			auto precipObject = precip->currentPrecip;
 			if (!precipObject) {
 				precipObject = precip->lastPrecip;
 			}
-			if (precipObject && dclf.OcclusionNeedsEngine(DrawcallLimitFix::kPrecipitationOcclusion))
+			if (precipObject && !dclf.OcclusionDrawn(DrawcallLimitFix::kPrecipitationOcclusion))
 				dclf.RenderPrecipitationMask(precip, precipObject.get(), false);
 		}
 
@@ -974,7 +971,7 @@ void Skylighting::RenderOcclusion()
 		CS_GPU_ZONE(globals::state->tracyCtx, "Skylighting Mask");
 		state->BeginPerfEvent("Skylighting Mask");
 
-		if (dclf.OcclusionNeedsEngine(DrawcallLimitFix::kSkyOcclusion))
+		if (!dclf.OcclusionDrawn(DrawcallLimitFix::kSkyOcclusion))
 			RenderSkyOcclusionMap(precip, false);
 
 		state->EndPerfEvent();

@@ -128,13 +128,11 @@ namespace DCLF::Features::Effects
 
 	void InstallWrites()
 	{
-		// Installed whatever the toggle. SceneWriterFramework's effect calls were required at PostPostLoad.
-		const bool subscribed = SceneWriter::SubscribeCall(SWF_HOOK_EFFECT_FLOAT_CONTROLLER_UPDATE, &OnEffectFloatController) &&
-		                        SceneWriter::SubscribeCall(SWF_HOOK_EFFECT_COLOR_CONTROLLER_UPDATE, &OnEffectColorController) &&
-		                        SceneWriter::SubscribeCall(SWF_HOOK_EFFECT_MATERIAL_COPY_MEMBERS, &OnEffectCopyMembers, SWF_PHASE_POST) &&
-		                        SceneWriter::SubscribeCall(SWF_HOOK_EFFECT_SET_MATERIAL_ALPHA, &OnEffectSetMaterialAlpha);
-		if (!subscribed)
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the effect write hooks after reporting them installed");
+		// Installed whatever the toggle.
+		SceneWriter::FollowCall(SWF_HOOK_EFFECT_FLOAT_CONTROLLER_UPDATE, &OnEffectFloatController);
+		SceneWriter::FollowCall(SWF_HOOK_EFFECT_COLOR_CONTROLLER_UPDATE, &OnEffectColorController);
+		SceneWriter::FollowCall(SWF_HOOK_EFFECT_MATERIAL_COPY_MEMBERS, &OnEffectCopyMembers, SWF_PHASE_POST);
+		SceneWriter::FollowCall(SWF_HOOK_EFFECT_SET_MATERIAL_ALPHA, &OnEffectSetMaterialAlpha);
 		logger::info("[DCLF] effect write hooks subscribed: the effect controllers, material and material alpha");
 	}
 }

@@ -493,10 +493,6 @@ namespace FrameAnchors
 	/** @brief Inserts the CS stages' epochs into a_epochs at their place in the frame. The first call fixes the stages for the session. */
 	void AddToFrame(std::vector<std::uint32_t>& a_epochs);
 
-	/** @brief A stage's epoch failed to build or prepare. Its clients fail, since a graph mode has no D3D11 path. Render thread.
-	*  Development builds stop. Release builds unregister them and rebuild their stages. */
-	void OnEpochFailed(std::uint32_t a_epoch, const std::string& a_error, bool a_keptGraph);
-
 	/** @brief Initialize, once, with the host made and no graph built: adds the anchors' extension. */
 	void Attach(org::GraphHost& a_host);
 }

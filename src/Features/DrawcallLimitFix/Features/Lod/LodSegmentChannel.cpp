@@ -52,8 +52,8 @@ namespace DCLF::Features::Lod
 				const std::uint32_t whole = LodSegments::At<std::uint16_t>(shape, LodSegments::kTriangleCount) * 3u;
 				partial += shapeRanges.size() != 1 || shapeRanges[0].firstIndex != 0 || shapeRanges[0].indexCount != whole ? 1 : 0;
 			}
-			a_text += fmt::format("[DCLF] object LOD segments: {} shapes ({} partly hidden){}; {} segment events, {} drawn-range changes\n",
-				ranges.size(), partial, SegmentHooksInstalled() ? "" : ", events not installed", l.events, l.changed);
+			a_text += fmt::format("[DCLF] object LOD segments: {} shapes ({} partly hidden); {} segment events, {} drawn-range changes\n",
+				ranges.size(), partial, l.events, l.changed);
 			l = {};
 		}
 	}

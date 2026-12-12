@@ -918,11 +918,7 @@ namespace DCLF::LoadedCheck
 	{
 		if (!On())
 			return;
-		if (!SceneWriter::Has(SWF_CAP_LOADED_3D) || !SceneWriter::Subscribe(SWF_EVENT_3D_LOADED, &OnLoaded)) {
-			Detail::on = false;
-			logger::warn("[DCLF] loaded check: SceneWriterFramework has no 3D loaded event; off");
-			return;
-		}
+		SceneWriter::Follow(SWF_EVENT_3D_LOADED, &OnLoaded);
 		::Testing::RegisterExitReport(&Report);
 		logger::info("[DCLF] loaded check: captures taken at the load are compared at the attach{}{}", g_edits ? ", with deliberate edits" : "", g_strict ? ", strict" : "");
 	}
