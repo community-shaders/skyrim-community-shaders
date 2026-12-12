@@ -13,6 +13,7 @@
 #include "Features/Effects11/PresetManager.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
+#include "Menu/ThemeManager.h"
 #include "PostProcessingMode.h"
 #include "Presets/PostProcessingPresets.h"
 #include "Presets/PresetCompatibility.h"
@@ -20,6 +21,7 @@
 #include "Utils/D3D.h"
 #include "Utils/FileSystem.h"
 #include "Utils/Format.h"
+#include "Utils/Notifications.h"
 #include "Utils/UI.h"
 
 #include <algorithm>
@@ -27,6 +29,7 @@
 #include <format>
 #include <fstream>
 #include <imgui.h>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <ranges>
 #include <span>
@@ -378,7 +381,7 @@ void UnifiedPresetCatalog::LoadActiveState()
 		}
 		if (const auto seen = state->find(kDefaultPacksSeenKey); seen != state->end() && seen->is_array()) {
 			for (const auto& id : *seen)
-				if (id.is_string() && IsDefaultPackId(id.get<std::string>()))
+				if (id.is_string() && IsPackFolderId(id.get_ref<const std::string&>()))
 					defaultPacksSeen.push_back(id.get<std::string>());
 		}
 	} catch (...) {
@@ -799,7 +802,7 @@ std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
 
 	// Another default pack in use is replaced by a better one; anything the user picked is left alone.
 	const bool otherPresetInUse = (!activePackId.empty() && !IsDefaultPackId(activePackId)) ||
-	                              !std::ranges::all_of(baselinePackIds, IsDefaultPackId) ||
+	                              !std::ranges::all_of(baselinePackIds, [this](const auto& id) { return std::ranges::contains(defaultPacksSeen, id); }) ||
 	                              PresetManager::GetSingleton().HasLegacyInstall();
 	if (!bestIsNew || otherPresetInUse) {
 		SaveActiveState();
@@ -817,6 +820,88 @@ std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
 
 	const auto disableAtBoot = bestManifest->find(kDisableAtBootKey);
 	return disableAtBoot != bestManifest->end() && disableAtBoot->is_object() ? *disableAtBoot : json::object();
+}
+
+void UnifiedPresetCatalog::AutoEnableNewBaselines(std::optional<json>& bootToggles)
+{
+	static bool checked = false;
+	if (std::exchange(checked, true))
+		return;
+
+	DiscoverUnifiedPacks();
+	std::vector<std::string> added;
+	bool seenChanged = false;
+	for (const auto& pack : packs) {
+		if (!pack.valid || !pack.hasBaseline || pack.HasReplaceablePayload() || !pack.compat.missingFeatures.empty() ||
+			pack.compat.versionGap == PresetCompatibility::VersionGap::Major || std::ranges::contains(defaultPacksSeen, pack.id))
+			continue;
+		defaultPacksSeen.push_back(pack.id);
+		seenChanged = true;
+		if (!IsBaselineEnabled(pack.id))
+			added.push_back(pack.id);
+	}
+
+	const auto isPreset = [this](const std::string& id) {
+		const auto* pack = FindPack(id);
+		return pack && pack->HasReplaceablePayload();
+	};
+	baselinePackIds.insert(std::ranges::find_if(baselinePackIds, isPreset), added.begin(), added.end());
+
+	// Pack id -> every setting it sets, to find two Baseline-only packs that disagree.
+	std::unordered_map<std::string, std::map<std::string, json>> settings;
+	auto* baselines = BaselineManager::GetSingleton();
+	baselines->DiscoverFiles();
+	for (const auto& file : baselines->GetFiles()) {
+		const auto flat = file.values.flatten();
+		for (const auto& [path, value] : flat.items())
+			settings[file.packId][file.featureName + path] = value;
+	}
+	for (const auto& pack : packs)
+		for (const auto& [featureName, disabled] : pack.disableAtBoot)
+			settings[pack.id][std::string(kDisableAtBootKey) + '/' + featureName] = disabled;
+
+	const auto conflicts = [&](const std::string& id) {
+		return std::ranges::any_of(baselinePackIds, [&](const auto& other) {
+			return other != id && !isPreset(other) && std::ranges::any_of(settings[id], [&](const auto& setting) {
+				const auto found = settings[other].find(setting.first);
+				return found != settings[other].end() && found->second != setting.second;
+			});
+		});
+	};
+	std::vector<std::string> conflicting;
+	std::ranges::copy_if(added, std::back_inserter(conflicting), conflicts);
+
+	std::string names;
+	for (const auto& id : added) {
+		const auto* pack = FindPack(id);
+		if (std::ranges::contains(conflicting, id)) {
+			std::erase(baselinePackIds, id);
+			names += (names.empty() ? "" : ", ") + (pack->name.empty() ? id : pack->name);
+			continue;
+		}
+		logger::info("[Presets] Auto-enabled Baseline pack '{}'", id);
+		for (const auto& [featureName, disabled] : pack->disableAtBoot) {
+			// A CS or E11 pack sits above, so its toggle wins.
+			if (std::ranges::any_of(baselinePackIds, [&](const auto& other) { return isPreset(other) && FindPack(other)->disableAtBoot.contains(featureName); }))
+				continue;
+			if (!bootToggles)
+				bootToggles = json::object();
+			bootToggles->emplace(featureName, disabled);
+		}
+	}
+	if (!names.empty()) {
+		baselineConflictMessage = I18n::GetSingleton()->Format("menu.presets.baseline_conflict", { { "packs", names } },
+			"Baseline presets not enabled because their settings conflict: {packs}. Enable the one you want on the Presets page.");
+		logger::warn("[Presets] {}", baselineConflictMessage);
+	}
+	if (seenChanged)
+		SaveActiveState();
+}
+
+void UnifiedPresetCatalog::ShowBaselineConflicts() const
+{
+	if (!baselineConflictMessage.empty())
+		Util::Notifications::Show(baselineConflictMessage, Util::Colors::GetWarning(), ThemeManager::Constants::BASELINE_CONFLICT_TOAST_SECONDS);
 }
 
 bool UnifiedPresetCatalog::IsBaselineEnabled(const std::string& id) const
@@ -937,6 +1022,9 @@ bool UnifiedPresetCatalog::RemoveBaseline(const std::string& id)
 {
 	if (std::erase(baselinePackIds, id) == 0)
 		return false;
+	// A removed pack must not be auto-enabled again.
+	if (!std::ranges::contains(defaultPacksSeen, id))
+		defaultPacksSeen.push_back(id);
 	SaveActiveState();
 
 	BaselineManager::GetSingleton()->Refresh();

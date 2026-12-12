@@ -562,7 +562,8 @@ void State::Load(bool a_allowReload)
 	}
 
 	// Before the layering below, so a newly applied default pack's Baseline and boot toggles take effect this launch.
-	const auto defaultPackBootToggles = UnifiedPresetCatalog::GetSingleton().ApplyDefaultPackIfNew();
+	auto packBootToggles = UnifiedPresetCatalog::GetSingleton().ApplyDefaultPackIfNew();
+	UnifiedPresetCatalog::GetSingleton().AutoEnableNewBaselines(packBootToggles);
 
 	// Step 3: Layer each feature's settings; the user's edits win over Baseline packs
 	BaselineManager::GetSingleton()->DiscoverFiles();
@@ -609,8 +610,8 @@ void State::Load(bool a_allowReload)
 		}
 
 		json& disabledFeaturesJson = settings["Disable at Boot"];
-		if (defaultPackBootToggles)
-			disabledFeaturesJson.update(*defaultPackBootToggles);
+		if (packBootToggles)
+			disabledFeaturesJson.update(*packBootToggles);
 		logger::info("Loading 'Disable at Boot' settings");
 
 		// Load runs again on config switches; stale entries would otherwise outlive the config that set them.
@@ -661,7 +662,7 @@ void State::Load(bool a_allowReload)
 		if (settings["Version"].is_string() && settings["Version"].get<std::string>() != Plugin::VERSION.string()) {
 			logger::info("Found older config for version {}; upgrading to {}", (std::string)settings["Version"], Plugin::VERSION.string());
 			Save();
-		} else if (defaultPackBootToggles) {
+		} else if (packBootToggles) {
 			// Unsaved, the pack's boot toggles would fall back to the feature defaults next launch.
 			Save();
 		}

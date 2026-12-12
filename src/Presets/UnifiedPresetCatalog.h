@@ -168,6 +168,13 @@ public:
 	 *  @return The applied pack's disableAtBoot object for the caller to merge, or nullopt when none was applied. */
 	std::optional<nlohmann::json> ApplyDefaultPackIfNew();
 
+	/** @brief Enables each newly installed Baseline-only pack below the CS and E11 packs, unless it sets a setting
+	 *  differently from another Baseline-only pack. Runs once per session, before features load.
+	 *  @param bootToggles Gains the enabled packs' disableAtBoot entries. */
+	void AutoEnableNewBaselines(std::optional<nlohmann::json>& bootToggles);
+	/** @brief Toasts the packs AutoEnableNewBaselines left off; call once ImGui is initialised. */
+	void ShowBaselineConflicts() const;
+
 	/** @brief Ids of packs whose Baseline overwrites are enabled, in layering order (a later pack wins conflicts). */
 	const std::vector<std::string>& GetBaselinePackIds() const { return baselinePackIds; }
 	/** @brief Whether a pack's Baseline overwrites are enabled. */
@@ -259,10 +266,11 @@ private:
 	std::vector<PackInfo> packs;
 	std::string activePackId;
 	std::vector<std::string> baselinePackIds;
-	/// Shipped default packs already available at a past boot, so each is applied at most once.
+	/// Default and Baseline-only packs seen before, so each is auto-enabled at most once.
 	std::vector<std::string> defaultPacksSeen;
 	std::optional<PostProcessingMode::Mode> activePipeline;
 	uint32_t pipelineRevision = 0;
+	std::string baselineConflictMessage;
 	/// Pack id → the user's Effects 11 handoff choices for it, over the pack's own sceneControl.
 	nlohmann::json sceneControlOverrides = nlohmann::json::object();
 
