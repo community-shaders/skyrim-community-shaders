@@ -1908,7 +1908,9 @@ above on the LOD stores and on which trees each list holds.
     exact `NiRTTI`: `0x14332a2d8` (`BSTreeNode`, OnVisible `0x14147d3c0`, size `0x1B8`) to `FUN_140437200`, the tree list;
     `0x14332a2c8` (`BSLeafAnimNode`, OnVisible `0x14147c9c0`, size `0x170`) to `FUN_1404376f0`, the animation list.
     `FUN_140437200` also makes the node's fade type 4 (`FUN_14147aa00(node, 4)`) and sorts its bones (`+0x1A0`). The
-    animation add copies the form's `+0xB0`/`+0xB4` to `+0x15C`/`+0x160`. The listed node is the reference's 3D root (its
+    animation add copies the form's `+0xB0`/`+0xB4` to `+0x15C`/`+0x160`. Neither checks the form's type, and needs no check:
+    both are `QueuedTree`'s, which loads only tree forms' references. A static or activator that uses such a model is on neither
+    list, and its node keeps its constructor's values (a random clock, amplitude and leaf frequency 1). The listed node is the reference's 3D root (its
     userData is the reference), so it is the fade root DCLF lists (T7b0's "a node inside the tree's model" is wrong).
 -   **What the culls feed it:** the multibound cache for the tree list (any cull with a mode other than 1 and 3 writes it, in
     `BSMultiBoundNode::OnVisible`; the loop sees the last before `Main::Update`, normally the main camera's list cull of the
