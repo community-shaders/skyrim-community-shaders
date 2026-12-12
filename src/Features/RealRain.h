@@ -236,6 +236,8 @@ struct RealRain : Feature
 	 * each drop's path and lean from it at the drop's fall time, one interpolated lookup instead of three history walks.
 	 */
 	void UpdateDriftTable(const PerFrame& a_data);
+	/** @brief Creates the drift table if needed and uploads this frame's. False on a D3D failure, which skips the shells. */
+	bool PrepareDriftTable();
 	/** @brief After the engine's rain draw: restores the pixel slots ModifyParticle bound for it. */
 	void RestoreParticleResources();
 	virtual void ClearShaderCache() override;
@@ -318,6 +320,7 @@ private:
 	/// sample apart
 	std::array<float4, kDriftTableSize> driftTableUpload{};
 	std::unique_ptr<StructuredBuffer> driftTableBuffer;
+	bool driftTableFailed = false;  ///< The last upload failed; its warning is logged once
 	winrt::com_ptr<ID3D11VertexShader> layersVS;
 	winrt::com_ptr<ID3D11PixelShader> layersPS;
 	// Shell fields: what the shells take only from the view direction, at 1 / kShellFieldScale of render size. Mirrors

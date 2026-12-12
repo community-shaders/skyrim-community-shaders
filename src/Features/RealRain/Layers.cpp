@@ -406,6 +406,28 @@ void RealRain::UpdateDriftTable(const PerFrame& a_data)
 	}
 }
 
+bool RealRain::PrepareDriftTable()
+{
+	try {
+		// Kept only once its view exists, so a failed creation is retried on a later frame
+		if (!driftTableBuffer) {
+			auto buffer = std::make_unique<StructuredBuffer>(StructuredBufferDesc<float4>(uint64_t{ kDriftTableSize }, false, true), kDriftTableSize, "RealRain::DriftTable");
+			buffer->CreateSRV();
+			driftTableBuffer = std::move(buffer);
+		}
+		UpdateDriftTable(perFrameCache);
+		driftTableBuffer->Update(driftTableUpload.data(), sizeof(driftTableUpload));
+		driftTableFailed = false;
+		return true;
+	} catch (const std::exception& e) {
+		// Once per run of failures, not every frame
+		if (!std::exchange(driftTableFailed, true))
+			logger::warn("[Real Rain] Drift table upload failed, so the rain shells are skipped: {}", e.what());
+		driftTableBuffer.reset();
+		return false;
+	}
+}
+
 void RealRain::DrawRainLayers()
 {
 	// The engine draws the rain volume once per frame
@@ -415,7 +437,9 @@ void RealRain::DrawRainLayers()
 	UpdateLayerShaders(settings.Layers, curtains);
 	const bool skyTable = skyTableTexture && skyTableVS && skyTablePS;
 	const bool drawCurtains = skyTable && curtains && curtainsVS && curtainsTracePS && curtainsCompositePS && curtainSampler;
-	const bool drawShells = skyTable && settings.Layers && layersVS && layersPS && shellFieldsVS && shellFieldsPS && curtainSampler;
+	// The drift table is uploaded before any state changes, so a failure skips the shells without leaving the engine's
+	// state half changed
+	const bool drawShells = skyTable && settings.Layers && layersVS && layersPS && shellFieldsVS && shellFieldsPS && curtainSampler && PrepareDriftTable();
 	if (!drawCurtains && !drawShells)
 		return;
 
@@ -510,12 +534,6 @@ void RealRain::DrawRainLayers()
 		context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), readOnlyDepthView ? readOnlyDepthView : depthView.get());
 		ID3D11ShaderResourceView* fields = shellFieldTexture->srv.get();
 		context->PSSetShaderResources(kShellFieldSlot, 1, &fields);
-		if (!driftTableBuffer) {
-			driftTableBuffer = std::make_unique<StructuredBuffer>(StructuredBufferDesc<float4>(uint64_t{ kDriftTableSize }, false, true), kDriftTableSize, "RealRain::DriftTable");
-			driftTableBuffer->CreateSRV();
-		}
-		UpdateDriftTable(perFrameCache);
-		driftTableBuffer->Update(driftTableUpload.data(), sizeof(driftTableUpload));
 		ID3D11ShaderResourceView* history = driftTableBuffer->SRV();
 		context->PSSetShaderResources(kLayerHistorySlot, 1, &history);
 		context->VSSetShader(layersVS.get(), nullptr, 0);
