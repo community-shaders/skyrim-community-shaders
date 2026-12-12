@@ -23,6 +23,9 @@ valid. No rule knows a pass or a host by name.
 -   **Wait groups.** A wait group is a run of passes in one batch where no pass depends on another. All their barriers are recorded
     together before the first of them, so the GPU waits once. A pass that is skipped at run time gives its barriers to the next pass
     of its list that runs.
+-   **No split barriers.** A split barrier lets other work run between its two halves, but here nearly every wait directly follows
+    the pass it waits for, so there is nothing to put between them. Waiting for one pass of a group instead of all of it could
+    gain a little. It would need events for each recorded list, and the host's estimate of each pass's time.
 -   **Submissions.** A submission costs the GPU some time. While the GPU still has work queued, the submission thread keeps tickets
     back and submits them together (`SubmitHold` in ORG). It never waits for a fixed time, and never keeps back work that something
     waits for, such as a present. `CS_ORG_HOLD_SUBMITS=0` turns this off.
