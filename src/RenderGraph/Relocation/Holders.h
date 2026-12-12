@@ -56,11 +56,14 @@ namespace RenderGraph::Relocation
 	 */
 	void FollowBufferMoves();
 
-	/** @brief The journal's head: the sequence its next entry gets. Keep it beside a cached index to ask MovedSince later. Any thread. */
-	std::uint64_t JournalHead();
+	/**
+	 * @brief The journal's sequence after the last move in place, the only kind that gives a resource other indices. Cached indices
+	 * hold while it stands, and MovedSince takes it. A resource replaced by a new one (a streaming window) leaves it alone. Any thread.
+	 */
+	std::uint64_t InPlaceHead();
 
 	/**
-	 * @brief Whether the journal moved a_resourceID at or after sequence a_from, or lost entries from there (then it may have).
+	 * @brief Whether a_resourceID moved in place at or after sequence a_from, or the journal lost entries from there (then it may have).
 	 * For a rare check, such as a mismatch already found: it copies the entries. Any thread.
 	 */
 	bool MovedSince(std::uint64_t a_from, std::uint64_t a_resourceID);

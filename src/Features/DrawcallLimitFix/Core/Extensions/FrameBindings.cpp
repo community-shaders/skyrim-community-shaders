@@ -262,7 +262,7 @@ namespace DCLF::Extensions
 
 			void Refresh()
 			{
-				const std::array<std::uint64_t, 4> now{ PublishedResources::Serial(), RenderGraph::Relocation::JournalHead(),
+				const std::array<std::uint64_t, 4> now{ PublishedResources::Serial(), RenderGraph::Relocation::InPlaceHead(),
 					s_declaredGeneration.load(std::memory_order_acquire), RenderGraphRuntime::Get().IsActive() ? 1ull : 0ull };
 				if (now == holdsFor)
 					return;
@@ -317,7 +317,7 @@ namespace DCLF::Extensions
 
 	struct DeclaredReads::Entry
 	{
-		/** @brief The index the check compares with, and the journal's head when it was taken. A relocation gives the resource a new index. */
+		/** @brief The index the check compares with, and Relocation::InPlaceHead when it was taken. A relocation gives the resource a new index. */
 		struct Latch
 		{
 			std::atomic<std::uint32_t> index{ UINT32_MAX };  // UINT32_MAX means withdrawn at build, so nothing to compare
@@ -340,7 +340,7 @@ namespace DCLF::Extensions
 		// reference for it. ORG checks those readers' version currency instead.
 		RenderGraph::UndeclaredAccess::DeclaredIndexScope declared;
 		// The head before the index, so a move between the two counts as after the latch.
-		entry.latched->journalAt.store(RenderGraph::Relocation::JournalHead(), std::memory_order_relaxed);
+		entry.latched->journalAt.store(RenderGraph::Relocation::InPlaceHead(), std::memory_order_relaxed);
 		std::uint32_t latched = UINT32_MAX;
 		if (PublishedResources::IsVersioned(a_id) || !PublishedResources::ShaderResourceIndex(a_id, latched))
 			latched = UINT32_MAX;
@@ -372,7 +372,7 @@ namespace DCLF::Extensions
 				continue;
 			// A relocation since the latch gave the resource a new index. The commit reads the live index, so only the latch is old:
 			// the declared view's index becomes the latch. The head is read first, so a move after it is checked next time.
-			const auto head = RenderGraph::Relocation::JournalHead();
+			const auto head = RenderGraph::Relocation::InPlaceHead();
 			const auto journalAt = entry.latched->journalAt.load(std::memory_order_acquire);
 			if (entry.resourceID && RenderGraph::Relocation::MovedSince(journalAt, entry.resourceID)) {
 				entry.latched->index.store(declared, std::memory_order_release);

@@ -109,13 +109,13 @@ namespace RenderGraph::Relocation
 	{
 		const auto& journal = org::relocation::Service::Get().Journal();
 		static std::uint64_t cursor = journal.Head();
-		if (journal.Head() == cursor)
+		if (!journal.MovedInPlace(cursor))
 			return;
 		static std::vector<org::relocation::JournalEntry> entries;
 		entries.clear();
 		const bool complete = journal.Read(cursor, entries);
-		// A texture has no address, so its entry carries 0 for both.
-		const auto buffers = std::ranges::count_if(entries, [](const auto& a_entry) { return a_entry.oldAddress != a_entry.newAddress; });
+		// A texture has no address, so its entry carries 0 for both. A replaced buffer keeps its own.
+		const auto buffers = std::ranges::count_if(entries, [](const auto& a_entry) { return !a_entry.replacementID && a_entry.oldAddress != a_entry.newAddress; });
 		if (complete && buffers == 0)
 			return;
 		std::vector<std::function<void()>> listeners;
@@ -132,19 +132,19 @@ namespace RenderGraph::Relocation
 			listener();
 	}
 
-	std::uint64_t JournalHead()
+	std::uint64_t InPlaceHead()
 	{
-		return org::relocation::Service::Get().Journal().Head();
+		return org::relocation::Service::Get().Journal().InPlaceHead();
 	}
 
 	bool MovedSince(std::uint64_t a_from, std::uint64_t a_resourceID)
 	{
 		const auto& journal = org::relocation::Service::Get().Journal();
-		if (journal.Head() == a_from)
+		if (!journal.MovedInPlace(a_from))
 			return false;
 		std::vector<org::relocation::JournalEntry> entries;
 		if (!journal.Read(a_from, entries))
 			return true;
-		return std::ranges::any_of(entries, [&](const auto& a_entry) { return a_entry.resourceID == a_resourceID; });
+		return std::ranges::any_of(entries, [&](const auto& a_entry) { return a_entry.resourceID == a_resourceID && !a_entry.replacementID; });
 	}
 }

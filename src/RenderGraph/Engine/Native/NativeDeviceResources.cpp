@@ -1142,7 +1142,7 @@ namespace RenderGraph::Engine::Native
 		const auto& journal = org::relocation::Service::Get().Journal();
 		// From 0, so the first read covers every move before it.
 		static std::uint64_t cursor = 0;
-		if (journal.Head() == cursor) {
+		if (!journal.MovedInPlace(cursor)) {
 			::RenderGraph::ImageRegistry::RekeyAll(rekeys);
 			return;
 		}
@@ -1150,7 +1150,8 @@ namespace RenderGraph::Engine::Native
 		const bool complete = journal.Read(cursor, entries);
 		std::unordered_set<std::uint64_t> moved;
 		for (const auto& entry : entries)
-			moved.insert(entry.resourceID);
+			if (!entry.replacementID)  // a replaced texture keeps its image
+				moved.insert(entry.resourceID);
 		// The tracked records whose texture moved. Without a complete journal, every tracked record is checked.
 		std::vector<std::shared_ptr<NativeResource>> records;
 		{

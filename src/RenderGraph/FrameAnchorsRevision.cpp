@@ -385,4 +385,25 @@ namespace FrameAnchors
 		}
 		return dropped;
 	}
+
+	void DropSupersededRecordings()
+	{
+		auto& state = Anchors();
+		if (!state.host)
+			return;
+		static std::uint64_t checkedAt = 0;
+		const auto serial = org::BackingVersion::SupersededSerial();
+		if (serial == checkedAt)
+			return;
+		checkedAt = serial;
+		auto lock = Guard();
+		auto& host = *state.host;
+		for (std::uint32_t d = 0; d < kDeclared; ++d)
+			if (state.declaredEpochs[d])
+				state.declaredRecordings[d].cache.EraseIf([&](const SegmentRecording& a_kept) {
+					const auto& status = a_kept.LockedStatus();
+					return status.Ready() && !status.recordings.empty() && status.recordings.front() &&
+					       !host.EpochRecordingBackingsCurrent(*status.recordings.front(), a_kept.key.slot);
+				});
+	}
 }
