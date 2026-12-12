@@ -581,23 +581,9 @@ namespace DCLF
 		// The sampling jobs, one per ticket. Game half.
 		std::uint64_t sampleSeq = 0;
 		std::atomic<std::uint64_t> sampleKicked{ 0 };
-		// Sampling and upload jobs run one at a time on one chain, so the kept rows need no lock. A job takes its chain place when it is
-		// dispatched (ChainPumpLocked), in kick order, except that an upload of an older ticket passes a sampling job whose copy group
-		// has not started: a render's upload never waits for a newer update's render-safe barrier.
+		// Sampling and upload jobs run one at a time on one chain, so the kept rows need no lock.
 		std::atomic<std::uint64_t> chainDone{ 0 };
-		struct ChainEntry
-		{
-			bool sampling = false;
-			bool ready = false;     // a sampling job: its copy group started
-			std::uint64_t seq = 0;  // a sampling job's seq, or an upload's ticket sample
-			std::function<void(std::uint64_t)> dispatch;  // dispatches the job with its chain place
-		};
-		std::mutex chainLock;
-		std::deque<ChainEntry> chainQueue;  // under chainLock, in kick order
-		std::uint64_t chainPlaced = 0;      // under chainLock: the last chain place given
-		void ChainPush(ChainEntry a_entry);
-		void ChainReady(std::uint64_t a_seq, std::function<void(std::uint64_t)> a_dispatch);
-		void ChainPumpLocked();
+		ValuesChain chain;
 		// The most object slots a sampling kick's shading rows held. perRender row sets' kicks get it with the upload.
 		std::atomic<std::uint64_t> shadingSlots{ 0 };
 		// Chain: the floors the last upload opened its builds at. Applying staged tickets outside an upload opens the drawn builds at them. Floors
@@ -1016,6 +1002,8 @@ namespace DCLF
 			std::uint64_t npcGeneration = 0;
 			// The simulation publication's step the ticket's snapshot took (CS_SIM_SNAPSHOT), else null.
 			std::shared_ptr<const Simulation::Publication::Step> sim;
+			// That step's scene table, set before the job is dispatched (ValuesChain::Condition::Table). Null when the family does not publish.
+			std::shared_ptr<const ScenePublish::SceneTable> scene;
 			// A sampling job's sample times (its snapshot's capture time, its step's lane time) for the presentation blend.
 			SampleTimes times;
 			// An upload's presentation values: its render's (PresentationClock::Current at Kick).
@@ -2025,7 +2013,7 @@ namespace DCLF
 		}
 		// Free: the rows' other half follows the scene family's records. A table made from the one the producer saw last lists the keys
 		// whose record changed; after a missed table every kept row comes due once.
-		if (const auto* scene = ScenePublish::Read(a_job.sim.get()); scene && scene->version != sceneVersionSeen) {
+		if (const auto* scene = ScenePublish::Read(a_job.scene); scene && scene->version != sceneVersionSeen) {
 			if (scene->after == sceneVersionSeen && scene->changed) {
 				for (const void* key : *scene->changed)
 					markKey(key);
@@ -2198,8 +2186,8 @@ namespace DCLF
 		const bool observeScene = Simulation::Publication::Observes(Simulation::Publication::Family::Scene);
 		const SampleOut sampleOut{ out, paletteOut, rowPrevious, rowClock, Snapshot::FrameCamera::Owned(), hiddenRoot, WriterPublish::ReadActors(simStep),
 			observeActors && simStep ? simStep->Table<WriterPublish::ActorTable>() : nullptr, observeActors, WriterPublish::ReadObjects(simStep),
-			observeObjects && simStep ? simStep->Table<WriterPublish::ObjectTable>() : nullptr, observeObjects, ScenePublish::Read(simStep),
-			ScenePublish::Observed(simStep), observeScene, a_job.mainOnly, &watchedPartitions };
+			observeObjects && simStep ? simStep->Table<WriterPublish::ObjectTable>() : nullptr, observeObjects, ScenePublish::Read(a_job.scene),
+			ScenePublish::Observed(a_job.scene), observeScene, a_job.mainOnly, &watchedPartitions };
 		std::uint64_t rootViewMarked = 0, rootViewPaletteMarked = 0;
 		ApplyRootViewSamples(a_job, sampleOut, rootViewMarked, rootViewPaletteMarked);
 		auto& changed = sampleChanged;
@@ -4811,64 +4799,33 @@ namespace DCLF
 		auto pending = std::make_shared<Impl::PendingSample>();
 		pending->job = std::move(job);
 		pending->snapshotId = snapshotId;
-		// Its place in kick order first, then the copy group: once the group has started, the chain dispatches it in its turn.
-		s.ChainPush({ .sampling = true, .ready = false, .seq = seq, .dispatch = {} });
-		const bool joined = Snapshot::CopyGroup::Join([&s, seq, pending](Snapshot::CopyGroup::Member a_member) {
+		// Its place in kick order first, then its two conditions, which may already hold: the step's scene table and the copy group's start.
+		s.chain.PushSampling(seq, [&s, pending](std::uint64_t a_chain) {
+			pending->job.chain = a_chain;
+			if (pending->snapshotId)
+				pending->dispatchNs = StallProbe::ClockNs();
+			// RunSample ends the member once the engine reads are done; the release here covers a job that never reached them.
+			if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values sampling", [&s, pending](const auto&) {
+					s.RunPendingSample(*pending);
+					pending->member.Release();
+				}))
+				::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' sampling was refused by DCLF's executor");
+		});
+		const auto meet = [&s, seq](ValuesChain::Condition a_condition) {
+			if (!s.chain.Meet(seq, a_condition))
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the frame values' sampling job {} is not on the chain when its conditions are met", seq));
+		};
+		ScenePublish::WhenMade(pending->job.sim.get(), [pending, meet](const std::shared_ptr<const ScenePublish::SceneTable>& a_table) {
+			pending->job.scene = a_table;
+			meet(ValuesChain::Condition::Table);
+		});
+		const bool joined = Snapshot::CopyGroup::Join([pending, meet](Snapshot::CopyGroup::Member a_member) {
 			pending->member = std::move(a_member);
-			s.ChainReady(seq, [&s, pending](std::uint64_t a_chain) {
-				pending->job.chain = a_chain;
-				if (pending->snapshotId)
-					pending->dispatchNs = StallProbe::ClockNs();
-				// RunSample ends the member once the engine reads are done; the release here covers a job that never reached them.
-				if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values sampling", [&s, pending](const auto&) {
-						s.RunPendingSample(*pending);
-						pending->member.Release();
-					}))
-					::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' sampling was refused by DCLF's executor");
-			});
+			meet(ValuesChain::Condition::Group);
 		});
 		if (!joined)
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' sampling was kicked while no copy group collected (the game half opens one first)");
 		return seq;
-	}
-
-	void FrameValues::Impl::ChainPush(ChainEntry a_entry)
-	{
-		std::scoped_lock lock(chainLock);
-		chainQueue.push_back(std::move(a_entry));
-		ChainPumpLocked();
-	}
-
-	void FrameValues::Impl::ChainReady(std::uint64_t a_seq, std::function<void(std::uint64_t)> a_dispatch)
-	{
-		std::scoped_lock lock(chainLock);
-		const auto entry = std::ranges::find_if(chainQueue, [a_seq](const ChainEntry& a_entry) { return a_entry.sampling && a_entry.seq == a_seq; });
-		if (entry == chainQueue.end())
-			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the frame values' sampling job {} is not on the chain at its copy group's start", a_seq));
-		entry->ready = true;
-		entry->dispatch = std::move(a_dispatch);
-		ChainPumpLocked();
-	}
-
-	void FrameValues::Impl::ChainPumpLocked()
-	{
-		// In kick order. A sampling job waits for its group's start, and every sampling job after it waits behind it. An upload waits
-		// only for the sampling jobs of its ticket and older ones, so an upload of an older ticket passes a sampling job still waiting.
-		// Uploads keep their order among themselves.
-		std::optional<std::uint64_t> waiting;  // the oldest sampling job not ready
-		bool uploadHeld = false;
-		for (auto it = chainQueue.begin(); it != chainQueue.end();) {
-			const bool run = it->sampling ? (it->ready && !waiting) : (!uploadHeld && (!waiting || it->seq < *waiting));
-			if (!run) {
-				if (it->sampling && !waiting)
-					waiting = it->seq;
-				uploadHeld = uploadHeld || !it->sampling;
-				++it;
-				continue;
-			}
-			it->dispatch(++chainPlaced);
-			it = chainQueue.erase(it);
-		}
 	}
 
 	void FrameValues::Impl::RunPendingSample(PendingSample& a_pending)
@@ -4929,7 +4886,7 @@ namespace DCLF
 		Impl::Job job;
 		job.upload = true;
 		job.seq = seq;
-		// Its shading slots were raised by every sampling job kicked before it. Its chain place comes at its dispatch (ChainPumpLocked).
+		// Its shading slots were raised by every sampling job kicked before it. Its chain place comes at its dispatch.
 		job.fieldResources = s.frameFieldOwners = std::make_shared<Impl::ResourceOwners>();
 		job.shadingSlots = s.shadingSlots.load(std::memory_order_acquire);
 		job.globals = a_globals;
@@ -4989,13 +4946,13 @@ namespace DCLF
 		host->SetFrameWaitValue(seq);
 		s.kicked = true;
 		auto upload = std::make_shared<Impl::Job>(std::move(job));
-		s.ChainPush({ .sampling = false, .ready = true, .seq = a_ticketSample, .dispatch = [&s, upload](std::uint64_t a_chain) {
-						 upload->chain = a_chain;
-						 if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values", [&s, upload](const auto&) {
-								 s.RunUpload(*upload);
-							 }))
-							 ::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' producer was refused by DCLF's executor");
-					 } });
+		s.chain.PushUpload(a_ticketSample, [&s, upload](std::uint64_t a_chain) {
+			upload->chain = a_chain;
+			if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values", [&s, upload](const auto&) {
+					s.RunUpload(*upload);
+				}))
+				::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' producer was refused by DCLF's executor");
+		});
 		return true;
 	}
 
@@ -5258,6 +5215,7 @@ namespace DCLF
 		c.moveKeys = s.moveKeys.exchange(0);
 		c.moveNodes = s.moveNodes.exchange(0);
 		c.npcSettlesSkipped = s.npcSettlesSkipped.exchange(0);
+		c.tableWaits = s.chain.TakeTableWaits();
 		c.stillRows = s.stillRows.exchange(0);
 		c.stillBlocks = s.stillBlocks.exchange(0);
 		c.staleBlocks = s.staleBlocks.exchange(0);
