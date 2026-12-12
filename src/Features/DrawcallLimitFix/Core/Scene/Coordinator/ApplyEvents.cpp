@@ -272,10 +272,11 @@ namespace DCLF::Scene
 		}
 		// Its events hold detached subtrees a published table may still name, so it is retired through the chain.
 		if (batch->head || !batch->switches.empty()) {
-			// Its events' references go to the batch's references, in their order, and each event becomes its own owner, so the retire
-			// queue lets go of a cell's teardown over several updates (EngineReleases::PushRetired) instead of in one release.
+			// Its events' references go to the batch's references, in their order. The events hold no engine reference after that, so
+			// their memory, a cell's teardown at once, goes on a worker.
 			auto& retiring = retirement.Open();
-			for (auto* event = std::exchange(batch->head, nullptr); event;) {
+			auto* const events = std::exchange(batch->head, nullptr);
+			for (auto* event = events; event; event = event->next) {
 				if (event->node)
 					retiring.references.emplace_back(std::move(event->node));
 				for (auto& pin : event->pins)
@@ -286,10 +287,9 @@ namespace DCLF::Scene
 						retiring.references.emplace_back(std::move(pin));
 					event->captured->pins.clear();
 				}
-				auto* next = std::exchange(event->next, nullptr);
-				retiring.owners.push_back(std::shared_ptr<SceneTracker::Event>(event, [](SceneTracker::Event* a_event) { SceneTracker::FreeEvents(a_event); }));
-				event = next;
 			}
+			if (events)
+				retiring.plain.push_back(std::shared_ptr<SceneTracker::Event>(events, [](SceneTracker::Event* a_events) { SceneTracker::FreeEvents(a_events); }));
 			batch->tail = nullptr;
 			retiring.owners.push_back(std::move(batch));
 		}

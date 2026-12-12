@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <typeinfo>
+#include <vector>
 
 namespace RE
 {
@@ -13,7 +14,7 @@ namespace RE
 }
 
 /**
-* @brief Snapshot lifetimes (render-thread roadmap, phase 6). Notes: docs/development/plans/snap6-life.md.
+* @brief Snapshot lifetimes.
 *
 * A snapshot, and anything the render side keeps for it, may outlive the game frame that made it: rendered later, rendered again,
 * or replaced unrendered. What it references stays alive until the render side is done with it, and is then let go through the
@@ -22,7 +23,8 @@ namespace RE
 *   the last reference to an engine object runs the engine's destructors (NiRefObject counts atomically, but DeleteThis runs on
 *   the thread that drops it, and the destructors touch scene graph, renderer and texture database state with no lock). The main
 *   thread drains it once a game update's frame jobs are joined (the frame-job wait right after Main::DrawFrame), where no engine
-*   job runs beside it and the update's copy group has ended.
+*   job runs beside it and the update's copy group has ended. Plain references are only decremented, which any thread may do: the
+*   drain hands them to a worker, and the last ones come back to the lane (ReleaseOnWorker).
 * - The frame lane holds what each frame lets go once on the main thread: snapshots (their blocks may hold engine references),
 *   DCLF's frame tickets and installed frames. Each holds a frame's state (scene publications, captures), a few entries an
 *   update. The main thread drains it right before the engine lane, without the engine lane's budget, so the engine lane's
@@ -83,6 +85,23 @@ namespace Snapshot
 		{
 			GatherKept(std::move(a_object));
 		}
+
+		/** @brief Gather, for one engine reference, which the drain hands to the worker (ReleaseOnWorker). */
+		void Gather(RE::NiPointer<RE::NiRefObject>&& a_reference);
+
+		/**
+		* @brief Any thread. Drops a_reference unless it is the last one to its object, and empties it when it did. The test and the
+		* decrement are one exchange, so whoever else drops a reference at the same moment, the last one is never dropped here. The object
+		* is not touched after the exchange: another thread may free it by then.
+		*/
+		bool ReleaseUnlessLast(RE::NiPointer<RE::NiRefObject>& a_reference);
+
+		/**
+		* @brief Main thread, in the engine lane's drain: a worker drops a_references (ReleaseUnlessLast) and a_plain, owners of memory
+		* that holds no engine reference, once the drain is over. The references that turn out to be the last go back to the lane, so the
+		* engine's destructors run in a later drain.
+		*/
+		void ReleaseOnWorker(std::vector<RE::NiPointer<RE::NiRefObject>>&& a_references, std::vector<std::shared_ptr<void>>&& a_plain = {});
 
 		/**
 		* @brief Main thread, in the engine lane's drain: drops one reference to a_object. A node's last reference first hands its

@@ -72,7 +72,7 @@ namespace StallProbe
 			float yaw = 0.0f, pitch = 0.0f;
 			// The camera the render drew: the snapshot's, or late look's turn of it (Camera Latency Fix).
 			float drawnYaw = 0.0f, drawnPitch = 0.0f;
-			// The presentation measurement (presentation-interpolation.md phase 0): the drawn eye, the clock's blend factors (NaN: none),
+			// The presentation measurement: the drawn eye, the clock's blend factors (NaN: none),
 			// and the frame values upload whose watched rows the report joins in.
 			RE::NiPoint3 drawnEye{};
 			bool haveEye = false;

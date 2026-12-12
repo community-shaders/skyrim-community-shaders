@@ -1,14 +1,17 @@
 # async-detach: take DCLF's detach work off the detaching thread
 
-Written 2026-12-11 against 9e08f9f62f. Design only, nothing is built.
+**Steps 1 to 3 of section 9 are built; steps 4 to 6 are not.** A detach is still synchronous, but cheaper, and what it
+leaves behind is cleaned up without stalling the main thread.
 
 Claims are marked **[code]** (read in this tree, or in the engine through Ghidra), **[run]** (measured, section 12) or
 **[assumed]** (neither).
 
 ## 1. Summary
 
-- **Today** DCLF spends 570 ms of main-thread time in detach handlers over a 31 s flight, and 79 ms in the worst
-  update. It is 89% of the engine's "Cell detach" time [run].
+Sections 1 to 3 give the costs before step 1.
+
+- **Before this work** DCLF spent 570 ms of main-thread time in detach handlers over a 31 s flight, and 79 ms in the worst
+  update. It was 89% of the engine's "Cell detach" time [run].
 - **Two more costs sit outside "Cell detach"** [run]:
   - The prune that finishes a detach holds the index locks on a worker. One prune stalled the main thread's seal for
     12.6 ms.
@@ -23,7 +26,7 @@ Claims are marked **[code]** (read in this tree, or in the engine through Ghidra
 - **Why it can work.** The job needs no engine read, because the index already holds every answer the live
   walks find. Over 45 000 detaches and 245 000 geometries the stored data and the live walk never disagreed on what
   leaves or how chains are cut (section 8.1) [run].
-- **Order of work.** Six steps, each landing alone. The first three are small and need no new threading.
+- **Order of work.** Six steps, each landing alone. The first three need no tickets and keep the detach synchronous.
 
 ## 2. Inventory: what a detach costs today
 
@@ -191,8 +194,9 @@ between them and the job would take a live object out. So:
 - **Holding the root is not enough for a live walk.** A reference keeps memory alive, not its children list.
 - **No new holds.** `g_structures` already holds its geometries and `g_boundNodes` its nodes. They keep them until the
   job runs, so those addresses cannot be reused before that. A geometry holds its current properties.
-- **Release.** Today the handler pushes every one of these references to the main thread's engine lane. `Release`
-  sends only last references there, so engine destructors still run on the game thread with its budget.
+- **Release.** The handler pushes these references to the main thread's engine lane, whose drain gives them to a worker.
+  The job can use `Release`, which sends only last references there, so engine destructors still run on the game thread
+  with its budget.
 - **Deferred cell frees** are not touched: they concern the cell's own block, which DCLF does not read.
 - **Cell 3D usually outlives the job anyway.** A detached cell keeps its node in `loadedData` until the cell buffer
   purges it [code].
@@ -273,27 +277,40 @@ The temporary build compared, at every detach, the live walk with DCLF's own dat
 | The stored chain cut at the root equals the new walk: nodes, gates, fade nodes, owners | 196 220 structures | 0 different |
 | Ordinals keep their order | 233 440 ordinals | 0 out of order |
 
-Two observations to settle in step 1:
+Two observations needed an explanation. Both were traced object by object [run]:
 
-- **The mirror's 3777 extra objects.** The live walk names only geometries and nodes, so a light or camera in the
-  subtree is never named. The same keys came back under later detaches, so their mirror records leak today. Their
-  class was not checked [assumed]. Listing from the mirror would end the leak.
-- **40 582 geometries in the live walk (17%) had no structure.** The job has nothing to clean for them. The common
-  share of two thirds suggests one child reported up to three times [assumed].
+- **40 582 geometries in the live walk (17%) had no structure.** Every one had left the world in an earlier detach: the
+  same child is reported again when its subtree is taken apart outside the world. About two thirds of all detaches are
+  such repeats. The job has nothing to clean for them.
+- **The mirror's extra objects have two causes.** In one flight segment there were 3509.
+  - 237 were lights and cameras. The live walk names only geometries and nodes, so their mirror records leak. Listing
+    from the mirror ends the leak.
+  - 3272 were shapes, all out of the world. 3245 had a detach of their own, numbered before the root's but applied
+    after it, because a held detach can be overtaken. The other 27 were not traced.
 
-### 8.2 The index dump
+So the mirror can still list a child whose own detach is on its way. Step 5 must accept both orders (section 9.2).
 
-A diagnostic switch (`dclf.detach_check`) keeps two copies of the index in one process: one fed by the old handler,
-one by the job. At a quiet point (a test command, every queue empty) both are written out in sorted order and
-compared:
+### 8.2 The index check
 
-- structures (chain, gates, owners, fade nodes, world, kept);
-- `g_under`, `g_placementKeys`, `g_sorted`, `g_boundNodes`, `g_boundKeys`;
-- records with their world flags and user counts, and the placement keys;
-- ordinals by order only.
+`dclf.detach_check` keeps a second index in the process (`SceneIndex.h`). Both get the same edits, one at a time. The
+first is fed by the handlers in use, the second by handlers that walk the live graph at every detach. A number asks for
+a comparison after that many in-world detaches, and the test command `dclf:index-check` asks for one at once. The
+comparison covers:
 
-Each index is also rebuilt from its structures alone and compared. That covers `RelinkStructure`'s equivalence, which
-no test has confirmed yet. To allow two copies, the maps move into one class first.
+- structures (chain, gates, owners, fade nodes, world and kept marks);
+- the maps from nodes and keys to objects, and the bound nodes;
+- records with their world marks and user counts, and the placements' and left objects' keys;
+- ordinals, by order only.
+
+Each index is also compared with one rebuilt from its structures alone. That confirmed that `RelinkStructure`, which
+changes only the links that differ, gives the same result as unlinking and linking again.
+
+**One difference is expected.** The engine can clear a node's reference after its subtree left the world. A live walk
+at a later, repeated detach then finds no owner, while the index keeps the one the object left with. The check counts
+such structures (fewer than 80 at once in the flight) and does not call them different. Writers publish only for objects
+in the world, so nothing reads the difference.
+
+Step 4 compares the same way, with the leave job feeding one of the two.
 
 ### 8.3 Tests
 
@@ -306,24 +323,70 @@ no test has confirmed yet. To allow two copies, the maps move into one class fir
 
 ## 9. Migration
 
-Each step lands alone. Savings are main-thread time over the 31 s span.
+Savings are main-thread time over the 31 s span. Steps 1 to 3 are built and measured; the rest are estimates from the
+table in 2.1.
 
-| Step | Change | Expected saving |
-|---|---|---|
-| 1 | Index class, dump and check switch | none |
-| 2 | Still synchronous: cut stored chains instead of walking, leave ordinals alone, no dirty keys for left objects | about 170 ms; worst update -28 ms |
-| 3 | Prune from a departed list in slices; release applied events' references on the worker unless last | the 12 ms seal stalls, and most of the 1007 ms drain (about 0.4 ms an update) |
-| 4 | Tickets in every record; left marks; the leave job | about 345 ms; worst update -48 ms |
-| 5 | Scene events carry the root only; the pass lists from the mirror | about 35 ms; worst update -2.7 ms |
-| 6 | First-person subtree by root; skip `Restructure` for an in-world attach, which `SeedAttached` repeats | about 10 ms |
+| Step | Change | Expected | Measured |
+|---|---|---:|---:|
+| 1 | Index class and check switch | none | none |
+| 2 | Cut stored chains instead of walking, leave ordinals alone, no dirty keys for left objects | 170 ms; worst update -28 ms | about 175 ms; worst detach time in an update -28 to -43 ms |
+| 3 | Prune from a departed list in slices; release on a worker unless last | the seal stalls; most of the drain | the drain from 1081 to 487 ms (p95 from 2.2 to 0.6 ms); the longest seal 2.0 ms |
+| 4 | Tickets in every record; left marks; the leave job | about 345 ms; worst update -48 ms | not built |
+| 5 | Scene events carry the root only; the pass lists from the mirror | about 35 ms; worst update -2.7 ms | not built |
+| 6 | First-person subtree by root; skip `Restructure` for an in-world attach, which `SeedAttached` repeats | about 10 ms | not built |
 
-After step 5 the worst measured detach falls from 79 ms to about 0.02 ms. Its update falls from about 111 to about 32
-ms: the engine's own detach (about 17 ms) and the rest of the update stay. All savings are estimates from the table in
-2.1.
+After step 5 the worst measured detach should fall from 79 ms to about 0.02 ms, and its update from about 111 to about
+32 ms: the engine's own detach (about 17 ms) and the rest of the update stay.
 
-Step 3's release must keep `releasedThrough` in order: it moves before a batch's first release, on whichever thread
-that now is. Readers rely on releases not happening inside the copy group [code], so a worker may only decrement
-there, never free. The compare-and-swap in `Release` gives exactly that.
+### 9.1 Steps 2 and 3 as built
+
+**The cut.** A detach finds the structures under the child in the index and ends their chains at it. Two rules came out
+of the tests:
+
+- A geometry detached by itself keeps its own reference.
+- A bound node stays while any structure still sorts under it. Otherwise a prune takes a node that a cut structure needs.
+
+**The prune.** Each map keeps the keys of its entries that are out of the world. Every eighth installed kept set asks
+for a prune. A composer pass does it after it has left the window the seal waits for (`g_inFlight`), 64 keys at a
+time, and gives the lane back after about 1 ms. A slice held an index lock for 0.06 ms on average and 0.28 ms at most.
+That is the most the main thread can wait for one.
+
+Before, 2 of 7 flights had a seal of 14 to 16 ms, when a seal met a prune. The 3 flights after it had none above
+2.0 ms. The stall was too rare for three runs to prove it gone; the short lock holds are the stronger evidence.
+
+The prune needs no frame and no later kept set to make progress. If DCLF stops handing over kept sets, a detach erases
+at once everything no set has watched, so what can stay is limited to what the last sets named. The lane itself stops
+only with the process.
+
+**The release.** A worker must not decrement as soon as a batch retires: a reader that checked `Alive` may still be
+reading, and only the point where the main thread drains the lane is known to come after the update's copy group. So:
+
+1. The main thread's drain stays where it was, after the update's frame jobs and once the GPU is done. It moves
+   `releasedThrough` there, in order, before anything of the batch is let go.
+2. The drain hands plain references to one worker task. Applied events hold no reference by then, and their memory goes
+   the same way.
+3. The worker drops a reference with a compare-and-swap that fails when the count is 1. The test and the decrement are
+   one operation, so the last reference is never dropped there, even when the engine drops another at that moment. If
+   the engine's drop comes second, the engine frees the object on its own thread, as it always could.
+4. A last reference goes back to the lane, and a later drain on the main thread runs the destructor.
+
+In a tour with a load and two cell changes the worker dropped 1.18 million references and handed back 8988. If the
+executor refuses the task, the main thread does the work itself.
+
+**What is left of the drain** is mostly not references. In a diagnostic flight (390 ms in all), frame snapshots and
+installed frames took 142 ms, and last references with the engine's destructors 79 ms. Handing over to the worker took
+36 ms. The rest is the queue walk and the probe's own timing.
+
+### 9.2 What this changes for steps 4 to 6
+
+- **Most detaches are repeats** of a child that already left. Step 4 must find that out from the index in constant
+  time, and must not queue an entry for them.
+- **A repeated detach must not read owners again**: the engine may have cleared the reference. The stored owner is the
+  right one.
+- **The departed lists and the slices are what the leave job needs.** Its entries only have to mark objects as departed,
+  and the prune erases them.
+- **Step 5 must accept a child's own detach applied after its root's.** The mirror then still lists the child under the
+  root, and the later event must find nothing to do.
 
 ## 10. Should attach follow?
 
@@ -350,19 +413,18 @@ there, never free. The compare-and-swap in `Release` gives exactly that.
 
 Risks:
 
-- **A missed edit.** If SWF ever misses a child edit, the index and the live graph differ. Today's live walk hides
+- **A missed edit.** If SWF ever misses a child edit, the index and the live graph differ. Before step 2 a live walk hid
   that at the next detach; the job would not. No case appeared in 45 000 detaches. The check stays available as a
   switch.
-- **Lock time on the main thread.** The job takes the index locks more often, for less time. The slice size needs
-  measuring.
+- **Lock time on the main thread.** The job takes the index locks more often, for less time. The prune's slices of 64
+  objects held one for 0.28 ms at most; the job's need the same measurement.
 - **Ticket memory**: 8 bytes in each record.
 - **SE was not run.** The design needs no new engine address.
 
 ## 12. Evidence
 
-Build: 9e08f9f62f with temporary timers and checks, not committed (`_notes/asyncdetach/detach-diag.patch`, with the
-scripts that read its output). RX 7800 XT, 1080p, native Vulkan. Other leads' runs shared the machine, so the sums
-matter more than single maxima.
+The builds had temporary timers and checks that are not in the repository. RX 7800 XT, 1080p, native Vulkan. Other
+runs shared the machine, so the sums matter more than single maxima.
 
 | Run | What |
 |---|---|
@@ -370,6 +432,15 @@ matter more than single maxima.
 | `1211-190026-asyncdetach-native-vulkan-cpuperf-fly-plain-ad-parity` | the checks in 8.1, flight |
 | `1211-190756-asyncdetach-native-vulkan-lane-tour-ad-parity-tour` | the checks in 8.1, loads and cell changes |
 | `1211-165711-cpuperf-fix-native-vulkan-cpuperf-fly-plain-cp-diag6` | cpuperf's whole flight (RTX 5080) |
+| `1211-205216-…-db-s1-hist` | the two observations in 8.1 |
+| `1211-204056-…-db-s1-check`, `1211-204330-…-db-s1-tour` | the index check after step 1, flight and tour |
+| `1211-212127-…-db-s2-check`, `1211-212246-…-db-s2-tour` | the index check after step 2, flight and tour |
+| `1211-214733-…-db-s3-check`, `1211-214849-…-db-s3-tour` | the index check after step 3, flight and tour |
+| `1211-215040-…-db-s3-d3d12`, `1211-215214-…-db-s3-guest` | the same tour on native D3D12 and as a guest |
+| `1211-215350-…-db-s3-combat`, `1211-215449-…-db-s3-lockstep`, `1211-215620-…-db-s3-toggles` | the same check in combat, with the lane in lockstep, and over cull and pipeline switches |
+| `1211-213341-…-db-t2-s2a`, `1211-213710-…-db-t2-s2b` against `1211-213555-…-db-t2-b1`, `1211-213822-…-db-t2-b2` | timings of step 2 |
+| `1211-220757-…-db-t3-s3a`, `1211-221037-…-db-t3-s3b` against `1211-220643-…-db-t3-b1`, `1211-220921-…-db-t3-b2` | timings of step 3 |
+| `1211-221358-…-db-t3-d` | lock holds of the slices, and what is left of the drain |
 
 Engine: `TESObjectCELL::Detach` (AE 19130) calls AE 18978 for the cell's node, detaches it from the object root, then
 runs `TESObjectCELL::DetachReference` for each reference; AE 19056 releases the cell's 3D at the purge. SE was not
