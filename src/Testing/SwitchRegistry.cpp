@@ -148,6 +148,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_FOG_DEBUG" },
 			{ .name = "CS_ORG_GRAPH_RESOURCES_FRAME" },
 			{ .name = "CS_ORG_HOLD_SUBMITS", .key = "org.hold_submits", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: the submission thread hands each group of epochs to the queue at once, also while the GPU has work ahead of it. Unset: it keeps them back meanwhile and submits them together (native mode)" },
+			{ .name = "CS_ORG_LEVEL_ORDER", .key = "org.level_order", .type = Bool, .defaultValue = "0", .description = "1: every graph runs its passes by how many others they have to wait for, so that independent ones share their waits and overlap on the GPU. Unset: in authored order" },
 			{ .name = "CS_ORG_MISMATCH_FATAL", .key = "org.mismatch_fatal", .description = "0: a frame anchor mismatch is not fatal (it is in every build but the Release profile)" },
 			{ .name = "CS_ORG_NATIVE", .key = "org.native", .type = Bool, .defaultValue = "0", .description = "true: native mode, no DXVK; BasicRHI's device and ORG present (render-graph.md, \"Native mode\")" },
 			{ .name = "CS_ORG_NATIVE_BACKEND", .key = "org.backend", .type = Enum, .defaultValue = "vulkan", .choices = "vulkan|d3d12", .description = "native mode's backend; d3d12 needs org.native" },
