@@ -488,7 +488,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "dclf",
-			"description": "1: the scene index is checked (Core/Gpu/SceneIndex.h): a second one is fed with the same scene edits by the handlers that walk the live graph, and the two are compared, each also against maps made again from its structures, by the test command dclf:index-check. <n> over 1: also after every n-th in-world detach. Each difference is logged as an error. Serializes the edits: not for timing"
+			"description": "1: the scene index is checked (Core/Gpu/SceneIndex.h): a second one is fed with the same scene edits by handlers that walk the live graph and take a detached subtree out at once, and the two are compared, each also against maps made again from its structures, by the test command dclf:index-check. <n> over 1: also after every n-th in-world detach. Each difference is logged as an error. Serializes the edits: not for timing"
 		},
 		{
 			"name": "CS_DCLF_EFFECT_RIGID_SKINS",
@@ -532,6 +532,16 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "0: the player's parts Improved Camera hides after the shadow maps are not looked for; 1: they are looked for in first person without the plugin too"
+		},
+		{
+			"name": "CS_DCLF_LEAVE_PROBE",
+			"key": "dclf.leave_probe",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "the scene index's late leaves are delayed by this many milliseconds and attaches off the main thread are slowed by 1 ms with their number held open (Core/Gpu/ScenePublish.cpp, LeavePass), to widen every window between a detach and the work it leaves for later. 0: off"
 		},
 		{
 			"name": "CS_DCLF_LIFETIME_CHECK",

@@ -3,7 +3,9 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneIndexReport.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneRecords.h"
 
+#include <chrono>
 #include <deque>
+#include <span>
 
 namespace DCLF::ScenePublish
 {
@@ -24,7 +26,13 @@ namespace DCLF::ScenePublish
 	* references in its structures and bound nodes, and every operation that lets one go gives it to the caller.
 	*
 	* Any thread, and no operation assumes one. The locks are the members' own: structureLock, boundLock, leftLock and the shards'. No
-	* operation takes a second one while it holds one, except a shard's under structureLock or boundLock.
+	* operation takes a second one while it holds one, except leftLock or a shard's under structureLock or boundLock.
+	*
+	* A detach is two steps. NoteLeave is the detaching thread's: it numbers the detach and marks its root, whatever the subtree's size.
+	* LeaveSlice takes the subtree out later, on any thread, from the index alone. Edits are ordered by their numbers (tickets), not by when
+	* they arrive: a leave takes only what an edit numbered before it seeded, so an object attached again in between stays. An attach takes
+	* its number before it reads the scene.
+	* A subtree out of the world stays in the index as it left: edits inside it are not followed, and its next in-world attach seeds it again.
 	*
 	* Check and Compare are the diagnostics' (dclf.detach_check, tests/DrawcallLimitFixCPU/SceneIndexTests.cpp).
 	*
@@ -67,9 +75,11 @@ namespace DCLF::ScenePublish
 			std::vector<GateAt> gates;        // the rooms, portal shared nodes and multibound nodes in chain, nearest first
 			std::vector<const void*> owners;  // the references on its chain, its own included, nearest first (keys)
 			std::vector<std::uint16_t> ownersAt;  // by owner: how many of the chain's nodes it takes to reach it (0: the geometry's own)
+			std::vector<std::pair<FormType, FormID>> ownerForms;  // by owner
 			FormType ownerType{};             // the nearest reference's form type
 			FormID ownerID{};                 // and its form ID
 			bool mainOwned = false;           // its reference is the player or a projectile (written on the main thread)
+			std::uint64_t ticket = 0;         // the newest edit that set `world`
 			bool world = false;               // seeded at an in-world attach and not detached since: kept from a prune
 			std::uint64_t kept = 0;
 		};
@@ -89,9 +99,12 @@ namespace DCLF::ScenePublish
 		{
 			NodeRef node{};  // held: a publish reads its bound
 			std::vector<const void*> keys;
+			std::vector<const void*> chain;  // its parents, nearest first
 			const void* owner = nullptr;  // the nearest reference on its chain, its own included (a key)
+			std::uint16_t ownerAt = 0;    // how many of the chain's nodes it takes to reach it (0: its own)
 			FormType ownerType{};
 			FormID ownerID{};
+			std::uint64_t ticket = 0;  // the newest edit that set `world`
 			std::uint64_t kept = 0;
 			bool world = false;  // seeded at an in-world attach and not detached since: kept from a prune
 		};
@@ -105,19 +118,39 @@ namespace DCLF::ScenePublish
 			FormID ownerID{};
 		};
 
-		/** @brief The objects an in-world detach takes out. */
+		/** @brief The objects an in-world detach takes out, from a walk of the live graph (the check's and the tests'). */
 		struct Leaving
 		{
+			const void* root = nullptr;
 			std::vector<const void*> geometries, nodes;
 			std::vector<std::pair<const void*, LeftObject>> left;  // both, with their owners
-			// The detached root: the structures that stay for a kept set end their chains at it. Null: the caller relinks them (LinkWalked).
+		};
+
+		/** @brief A root that left the world. */
+		struct LeftMark
+		{
+			std::uint64_t left = 0;  // its newest detach
+			std::uint64_t back = 0;  // the newest in-world attach it came back with
+		};
+
+		/** @brief A detach whose subtree is still to be taken out. */
+		struct PendingLeave
+		{
 			const void* root = nullptr;
+			std::uint64_t ticket = 0;
+			std::uint64_t time = 0;
+			bool cut = false;  // the root stays drawn without its parent: its subtree stays the world's, and only its chains end at it
+		};
+
+		struct Placed : Types::PlacementEntry
+		{
+			std::uint64_t ticket = 0;  // the attach that seeded it
 		};
 
 		struct PlacementShard
 		{
 			std::mutex lock;
-			ankerl::unordered_dense::map<const void*, typename Types::PlacementEntry> map;
+			ankerl::unordered_dense::map<const void*, Placed> map;
 		};
 
 		// The objects in-world detaches took out in the last kLeftKeptNs, until an in-world attach brings them back. Kept for a time, not a
@@ -128,7 +161,7 @@ namespace DCLF::ScenePublish
 
 		/** @brief As Records' constructor. */
 		SceneIndex(std::atomic<std::uint64_t>& a_order, void (*a_wake)()) :
-			nodes(a_order, a_wake), properties(a_order, a_wake), alphas(a_order, a_wake), geometries(a_order, a_wake), marks(a_wake != nullptr) {}
+			nodes(a_order, a_wake), properties(a_order, a_wake), alphas(a_order, a_wake), geometries(a_order, a_wake), dirtyKept(a_wake != nullptr) {}
 		SceneIndex(const SceneIndex&) = delete;
 		SceneIndex& operator=(const SceneIndex&) = delete;
 
@@ -154,17 +187,29 @@ namespace DCLF::ScenePublish
 		std::shared_mutex boundLock;
 		ListMap boundKeys;  // a writer's key -> the watched nodes it moves, and the lights (their address with the low bit set)
 		ankerl::unordered_dense::map<const void*, BoundNode> boundNodes;
+		KeyMap boundUnder;     // node -> bound nodes with it on their chain
 		KeySet boundDeparted;  // the bound nodes that are not the world's
 
 		// ---- Placements: the in-world geometries' transform halves, taken in write hooks ----
 
 		std::array<PlacementShard, 32> placements;
 		PlacementShard& PlacementShardOf(const void* a_geometry) { return placements[(reinterpret_cast<std::uintptr_t>(a_geometry) >> 5) % placements.size()]; }
-		void DropPlacement(const void* a_geometry)
+		/** @brief a_geometry's placement goes, unless an attach after a_ticket seeded it. */
+		void DropPlacement(const void* a_geometry, std::uint64_t a_ticket)
 		{
 			auto& shard = PlacementShardOf(a_geometry);
 			const std::scoped_lock lock(shard.lock);
-			shard.map.erase(a_geometry);
+			if (const auto it = shard.map.find(a_geometry); it != shard.map.end() && it->second.ticket <= a_ticket)
+				shard.map.erase(it);
+		}
+		/**
+		* @brief Whether the attach numbered a_ticket still has a_geometry in the world and may take its placement. With structureLock held
+		* until the placement is in: a leave that came after the link finds it there, or keeps it from coming.
+		*/
+		bool SeedsPlacement(const void* a_geometry, std::uint64_t a_ticket) const
+		{
+			const auto it = structures.find(a_geometry);
+			return it != structures.end() && it->second.world && it->second.ticket == a_ticket;
 		}
 
 		// ---- Objects that left the world: a kept item the sampling job's plans still name for a few frames after its detach ----
@@ -173,16 +218,27 @@ namespace DCLF::ScenePublish
 		ankerl::unordered_dense::map<const void*, LeftObject> left;
 		std::deque<std::pair<std::uint64_t, const void*>> leftOrder;  // (detach time, object), oldest first
 
+		ankerl::unordered_dense::map<const void*, LeftMark> marks;  // the roots of the detaches below
+		std::atomic<std::uint32_t> markCount{ 0 };                  // marks' size, read without the lock
+		std::deque<PendingLeave> pendingLeaves;                     // not begun, oldest first
+		std::deque<PendingLeave> settlingLeaves;                    // done once, while an older attach was at work: done again after it
+		std::atomic<std::uint32_t> leaves{ 0 };                     // both, and the ones under way
+
 		void NoteLeft(const std::vector<std::pair<const void*, LeftObject>>& a_objects, std::uint64_t a_now)
 		{
 			const std::scoped_lock lock(leftLock);
 			for (auto [object, entry] : a_objects) {
 				entry.time = a_now;
-				left.insert_or_assign(object, entry);
+				auto [it, added] = left.try_emplace(object, entry);
+				if (!added) {
+					if (it->second.time == a_now)
+						continue;
+					it->second = entry;
+				}
 				leftOrder.emplace_back(a_now, object);
 			}
 			// An entry whose object came back, or left again later, no longer names its marker.
-			while (!leftOrder.empty() && (leftOrder.size() > kLeftMost || a_now - leftOrder.front().first > kLeftKeptNs)) {
+			while (!leftOrder.empty() && (leftOrder.size() > kLeftMost || (a_now > leftOrder.front().first && a_now - leftOrder.front().first > kLeftKeptNs))) {
 				const auto [time, object] = leftOrder.front();
 				if (const auto it = left.find(object); it != left.end() && it->second.time == time)
 					left.erase(it);
@@ -190,10 +246,94 @@ namespace DCLF::ScenePublish
 			}
 		}
 
-		void NoteBack(const void* a_object)
+		/** @brief The in-world attach numbered a_ticket brought a_objects. */
+		void NoteBack(std::span<const void* const> a_objects, std::uint64_t a_ticket)
 		{
 			const std::scoped_lock lock(leftLock);
-			left.erase(a_object);
+			for (const void* object : a_objects) {
+				left.erase(object);
+				if (!marks.empty())
+					if (const auto it = marks.find(object); it != marks.end())
+						it->second.back = (std::max)(it->second.back, a_ticket);
+			}
+		}
+
+		/**
+		* @brief An in-world detach of a_root, on its thread before the engine's, whatever the subtree's size: the subtree is no longer the
+		* world's from now (Away), and goes at a LeaveSlice. a_number() gives the detach's number. It is taken under the lock that shows the
+		* mark, so an attach numbered later sees the mark. a_cut: see PendingLeave::cut. Returns the number.
+		*/
+		template <class Number>
+		std::uint64_t NoteLeave(const void* a_root, std::uint64_t a_now, bool a_cut, Number&& a_number)
+		{
+			const std::scoped_lock lock(leftLock);
+			const std::uint64_t ticket = a_number();
+			if (!a_cut) {
+				marks[a_root].left = ticket;
+				markCount.store(static_cast<std::uint32_t>(marks.size()), std::memory_order_release);
+			}
+			pendingLeaves.push_back({ a_root, ticket, a_now, a_cut });
+			leaves.fetch_add(1, std::memory_order_acq_rel);
+			return ticket;
+		}
+
+		/** @brief Whether a_held, a_object's structure or bound node, left the world by a detach whose leave has not taken it yet. Its lock held. */
+		template <class Held>
+		bool Away(const void* a_object, const Held& a_held)
+		{
+			if (!markCount.load(std::memory_order_acquire))
+				return false;
+			const std::scoped_lock lock(leftLock);
+			const auto away = [&](const void* a_key) {
+				const auto it = marks.find(a_key);
+				return it != marks.end() && it->second.left > a_held.ticket;
+			};
+			return away(a_object) || std::ranges::any_of(a_held.chain, away);
+		}
+
+		/** @brief Whether one of a_ancestors left the world and has not come back: what is attached under it is not in the world. */
+		bool AnyAway(std::span<const void* const> a_ancestors)
+		{
+			const std::scoped_lock lock(leftLock);
+			return std::ranges::any_of(a_ancestors, [&](const void* a_key) {
+				const auto it = marks.find(a_key);
+				return it != marks.end() && it->second.left > it->second.back;
+			});
+		}
+
+		/** @brief Whether a_geometry is the world's now. a_ticket takes the edit that brought it. */
+		bool InWorld(const void* a_geometry, std::uint64_t* a_ticket = nullptr)
+		{
+			const std::shared_lock lock(structureLock);
+			const auto it = structures.find(a_geometry);
+			if (it == structures.end() || !it->second.world || Away(a_geometry, it->second))
+				return false;
+			if (a_ticket)
+				*a_ticket = it->second.ticket;
+			return true;
+		}
+
+		/** @brief Whether a_root, or the first geometry listed under it, is the world's. Constant time. */
+		bool HoldsWorld(const void* a_root)
+		{
+			const std::shared_lock lock(structureLock);
+			const auto world = [&](const void* a_geometry) {
+				const auto it = structures.find(a_geometry);
+				return it != structures.end() && it->second.world && !Away(a_geometry, it->second);
+			};
+			if (world(a_root))
+				return true;
+			const auto it = under.find(a_root);
+			return it != under.end() && world(*it->second.begin());
+		}
+
+		/** @brief The time of the oldest detach still to be finished, 0 for none. */
+		std::uint64_t OldestLeave()
+		{
+			const std::scoped_lock lock(leftLock);
+			if (!settlingLeaves.empty())
+				return settlingLeaves.front().time;
+			return pendingLeaves.empty() ? 0 : pendingLeaves.front().time;
 		}
 
 		bool Left(const void* a_object, LeftObject* a_out = nullptr)
@@ -308,8 +448,11 @@ namespace DCLF::ScenePublish
 				if (it == structures.end())
 					continue;
 				auto& structure = it->second;
+				// One that is no longer under the node has left: it keeps the row it left with.
 				const auto ordinal = a_ordinals.find(geometry);
-				const std::uint32_t index = ordinal != a_ordinals.end() ? ordinal->second : kNotFound;
+				if (ordinal == a_ordinals.end())
+					continue;
+				const std::uint32_t index = ordinal->second;
 				if (structure.ordered == a_node)
 					structure.orderedIndex = index;
 				for (auto& [fade, fadeIndex] : structure.fadeNodes)
@@ -332,7 +475,8 @@ namespace DCLF::ScenePublish
 
 		/**
 		* @brief Links a_walked (made outside the lock: the seal's compose waits only for the link) in place of the structures they replace,
-		* their kept version and world mark carried, and applies the ordinals under the sort nodes.
+		* their kept version and world mark carried, and applies the ordinals under the sort nodes. A structure a newer edit decided stays.
+		* A walked structure with no ticket is an edit that decides no mark.
 		*/
 		void LinkWalked(std::vector<Walked>& a_walked, const SortNodes& a_ordinals)
 		{
@@ -342,8 +486,11 @@ namespace DCLF::ScenePublish
 				if (added)
 					LinkStructure(walked.geometry, walked.structure);
 				else {
+					if (walked.structure.ticket && it->second.ticket > walked.structure.ticket)
+						continue;
 					RelinkStructure(walked.geometry, it->second, walked.structure);
 					walked.structure.kept = it->second.kept;
+					walked.structure.ticket = (std::max)(it->second.ticket, walked.structure.ticket);
 					walked.structure.world |= it->second.world;
 				}
 				it->second = std::move(walked.structure);
@@ -355,79 +502,261 @@ namespace DCLF::ScenePublish
 		}
 
 		/**
-		* @brief a_leaving stops being the world's. What no kept set watched goes now; the rest goes at a prune once no kept set reads it.
-		* a_release takes each engine reference let go, with no lock held.
+		* @brief The bound nodes among a_objects that are the world's: an attach brings a root back that a list kept in the world without its
+		* parent, and these need the chain above it again (Bind), whether a geometry is under them or not.
+		*/
+		std::vector<const void*> BoundInWorld(std::span<const void* const> a_objects)
+		{
+			std::vector<const void*> out;
+			const std::shared_lock lock(boundLock);
+			for (const void* object : a_objects)
+				if (const auto it = boundNodes.find(object); it != boundNodes.end() && it->second.world && !Away(object, it->second))
+					out.push_back(object);
+			return out;
+		}
+
+		/** @brief Whether the in-world attach numbered a_ticket, or a newer edit, decided the bound node a_node. */
+		bool BoundSince(const void* a_node, std::uint64_t a_ticket)
+		{
+			const std::shared_lock lock(boundLock);
+			const auto it = boundNodes.find(a_node);
+			return it != boundNodes.end() && it->second.ticket >= a_ticket;
+		}
+
+		/**
+		* @brief Watches a_node with a_bound's keys, chain and owner, read now. One held already takes them when a_bound is an in-world
+		* attach's, unless a newer edit decided it.
+		*/
+		void Bind(const void* a_node, BoundNode&& a_bound)
+		{
+			const std::unique_lock lock(boundLock);
+			auto [it, fresh] = boundNodes.try_emplace(a_node);
+			auto& bound = it->second;
+			if (!fresh && (!a_bound.world || bound.ticket > a_bound.ticket))
+				return;
+			if (fresh)
+				bound.node = std::move(a_bound.node);
+			Rekey(a_node, bound, std::move(a_bound.keys));
+			if (bound.chain != a_bound.chain) {
+				for (const void* node : bound.chain)
+					Unlink(boundUnder, node, a_node);
+				bound.chain = std::move(a_bound.chain);
+				for (const void* node : bound.chain)
+					boundUnder[node].insert(a_node);
+			}
+			bound.owner = a_bound.owner;
+			bound.ownerAt = a_bound.ownerAt;
+			bound.ownerType = a_bound.ownerType;
+			bound.ownerID = a_bound.ownerID;
+			bound.ticket = a_bound.ticket;
+			bound.world = a_bound.world;
+			NoteWorld(boundDeparted, a_node, bound.world);
+		}
+
+		/** @brief a_bound's writers' keys become a_keys. boundLock held unique. */
+		void Rekey(const void* a_node, BoundNode& a_bound, std::vector<const void*>&& a_keys)
+		{
+			if (a_bound.keys == a_keys)
+				return;
+			for (const void* key : a_bound.keys)
+				Unlink(boundKeys, key, a_node);
+			a_bound.keys = std::move(a_keys);
+			for (const void* key : a_bound.keys)
+				boundKeys[key].push_back(a_node);
+		}
+
+		/** @brief a_node was watched for a geometry that left the world meanwhile: not the world's, unless an edit after a_ticket decided it. */
+		void Unbind(const void* a_node, std::uint64_t a_ticket)
+		{
+			nodes.Exit(a_node, a_ticket);
+			const std::unique_lock lock(boundLock);
+			if (const auto it = boundNodes.find(a_node); it != boundNodes.end() && it->second.ticket <= a_ticket) {
+				it->second.world = false;
+				boundDeparted.insert(a_node);
+			}
+		}
+
+		/** @brief What leaves did. */
+		struct LeaveWork
+		{
+			std::uint64_t leaves = 0;  // finished
+			std::uint64_t geometries = 0, nodes = 0;
+			std::uint64_t newer = 0;      // objects listed under a root that a newer edit had brought back
+			std::uint64_t again = 0;      // leaves done again after an older attach ended
+			std::uint64_t late = 0;       // geometries only that second time found
+			std::uint64_t heldMaxNs = 0;  // the longest hold of structureLock or boundLock
+		};
+
+		/** @brief A leave under way, its caller's. */
+		class LeaveRun
+		{
+			friend SceneIndex;
+			PendingLeave leave;
+			bool active = false;
+			bool settled = false;  // no older attach was at work when it began
+			bool again = false;
+			bool bound = false;  // past the structures
+			bool begun = false;  // the phase's first slice ran
+			std::size_t at = 0;
+			std::vector<const void*> slice;
+			KeySet noted;                                          // the nodes noted as left
+			std::vector<std::pair<const void*, LeftObject>> left;  // a slice's
+		};
+		enum class LeaveState : std::uint8_t
+		{
+			Idle,     // no leave is left
+			Waiting,  // those left are too young, or wait for an older attach
+			More
+		};
+		static constexpr std::size_t kLeaveSlice = 64;
+
+		/**
+		* @brief a_leaving, listed from the live graph, stops being the world's at once, by a detach numbered a_ticket. What no kept set
+		* watched goes now; the rest goes at a prune once no kept set reads it. The caller ends the chains of the structures that stay. a_release
+		* takes each engine reference let go, with no lock held.
 		*/
 		template <class Release>
-		void Leave(const Leaving& a_leaving, std::uint64_t a_now, Release&& a_release)
+		void Leave(const Leaving& a_leaving, std::uint64_t a_ticket, std::uint64_t a_now, Release&& a_release)
 		{
 			NoteLeft(a_leaving.left, a_now);
-			for (const void* geometry : a_leaving.geometries)
-				DropPlacement(geometry);
-			for (const void* geometry : a_leaving.geometries) {
-				GeometryValues values;
-				// A shared property or alpha goes only when no in-world geometry uses it any more.
-				if (geometries.Leave(geometry, values)) {
-					for (const void* key : { values.property, values.layer })
-						if (properties.RemoveUser(key))
-							properties.DropUnkept(key);
-					if (alphas.RemoveUser(values.alpha))
-						alphas.DropUnkept(values.alpha);
-				}
-			}
+			LeaveWork work;
 			Released released;
-			KeySet sorting;  // the sort nodes of the structures that stay, which stay with them
 			{
 				const std::unique_lock lock(structureLock);
-				for (const void* geometry : a_leaving.geometries) {
-					const auto it = structures.find(geometry);
-					if (it == structures.end())
-						continue;
-					it->second.world = false;
-					structuresDeparted.insert(geometry);
-					if (!it->second.kept)
-						EraseStructure(it, released);
-					else if (a_leaving.root)
-						CutStructure(geometry, it->second, a_leaving.root);
-				}
-				for (const void* node : a_leaving.nodes)
-					if (sorted.contains(node))
-						sorting.insert(node);
+				for (const void* geometry : a_leaving.geometries)
+					TakeStructure(geometry, a_ticket, nullptr, released, work);
 			}
-			{
-				const std::unique_lock lock(boundLock);
-				for (const void* node : a_leaving.nodes) {
-					nodes.SetWorld(node, false);
-					const auto it = boundNodes.find(node);
-					if (it == boundNodes.end())
-						continue;
-					it->second.world = false;
-					boundDeparted.insert(node);
-					if (!it->second.kept && !sorting.contains(node) && nodes.DropUnkept(node))
-						EraseBoundNode(it, released);
-				}
-			}
+			for (const void* geometry : a_leaving.geometries)
+				TakeRecords(geometry, a_ticket);
+			std::vector<const void*> bound = a_leaving.nodes;
+			bound.insert(bound.end(), a_leaving.geometries.begin(), a_leaving.geometries.end());
+			TakeBound(bound, a_ticket, a_leaving.root, a_now, released, work);
 			released.Give(a_release);
 		}
 
 		/**
-		* @brief a_root leaves its parent: the structures under it end their chains at it. Ordinals stay as they are, since only their order is
-		* read and taking geometries away keeps the order of the rest. Returns how many structures it changed.
+		* @brief The next kLeaveSlice objects of a_run's leave, or of the oldest one when it has none. Any thread, with an a_run of its own.
+		*
+		* a_floor() gives a number: every attach numbered below it has ended. A leave that begins before all its older attaches have ended
+		* is done all the same, and done again after them, so a slow attach holds back nothing but that second time.
+		* Leaves noted after a_before are left for later. a_release as Leave's.
+		*/
+		template <class Floor, class Release>
+		LeaveState LeaveSlice(LeaveRun& a_run, Floor&& a_floor, std::uint64_t a_before, Release&& a_release, LeaveWork& a_work)
+		{
+			if (!a_run.active) {
+				if (!leaves.load(std::memory_order_acquire))
+					return LeaveState::Idle;
+				const std::uint64_t floor = a_floor();
+				const std::scoped_lock lock(leftLock);
+				a_run.again = !settlingLeaves.empty() && floor > settlingLeaves.front().ticket;
+				if (!a_run.again && (pendingLeaves.empty() || pendingLeaves.front().time > a_before))
+					return pendingLeaves.empty() && settlingLeaves.empty() ? LeaveState::Idle : LeaveState::Waiting;
+				auto& from = a_run.again ? settlingLeaves : pendingLeaves;
+				a_run.leave = from.front();
+				from.pop_front();
+				a_run.active = true;
+				a_run.settled = floor > a_run.leave.ticket;
+				a_run.bound = a_run.begun = false;
+				a_run.noted.clear();
+			}
+			const auto& leave = a_run.leave;
+			Released released;
+			bool more = false;
+			if (!a_run.bound) {
+				const auto before = a_work.geometries;
+				{
+					const std::unique_lock lock(structureLock);
+					const Hold hold(a_work);
+					more = NextSlice(a_run, under, structures);
+					if (leave.cut) {
+						for (const void* geometry : a_run.slice)
+							if (const auto it = structures.find(geometry); it != structures.end() && it->second.world && it->second.ticket < leave.ticket)
+								CutStructure(geometry, it->second, leave.root);
+						a_run.slice.clear();
+					} else {
+						a_run.left.clear();
+						std::erase_if(a_run.slice, [&](const void* a_geometry) { return !TakeStructure(a_geometry, leave.ticket, &a_run, released, a_work); });
+						// Before the lock goes: a reader finds an object's structure or that it left, never neither.
+						if (!a_run.left.empty())
+							NoteLeft(a_run.left, leave.time);
+					}
+				}
+				for (const void* geometry : a_run.slice)
+					TakeRecords(geometry, leave.ticket);
+				if (a_run.again)
+					a_work.late += a_work.geometries - before;
+				if (!more) {
+					a_run.bound = true;
+					a_run.begun = false;
+					more = true;
+				}
+			} else {
+				{
+					const std::shared_lock lock(boundLock);
+					more = NextSlice(a_run, boundUnder, boundNodes);
+				}
+				if (leave.cut) {
+					const std::unique_lock lock(boundLock);
+					for (const void* node : a_run.slice)
+						if (const auto it = boundNodes.find(node); it != boundNodes.end() && it->second.world && it->second.ticket < leave.ticket)
+							CutBound(node, it->second, leave.root);
+				} else
+					TakeBound(a_run.slice, leave.ticket, leave.root, leave.time, released, a_work);
+			}
+			released.Give(a_release);
+			if (!more) {
+				a_run.active = false;
+				a_work.again += a_run.again;
+				const std::scoped_lock lock(leftLock);
+				if (a_run.settled) {
+					if (const auto it = marks.find(leave.root); it != marks.end() && it->second.left == leave.ticket) {
+						marks.erase(it);
+						markCount.store(static_cast<std::uint32_t>(marks.size()), std::memory_order_release);
+					}
+					++a_work.leaves;
+					leaves.fetch_sub(1, std::memory_order_acq_rel);
+				} else
+					settlingLeaves.push_back(leave);
+			}
+			return LeaveState::More;
+		}
+
+		/**
+		* @brief a_root leaves its parent and stays the world's: the structures and bound nodes under it end their chains at it. Ordinals stay as they are, since only
+		* their order is read and taking geometries away keeps the order of the rest. Returns how many structures it changed.
 		*/
 		std::size_t Cut(const void* a_root)
 		{
-			const std::unique_lock lock(structureLock);
 			std::size_t cut = 0;
-			if (const auto it = structures.find(a_root); it != structures.end())
-				cut += CutStructure(a_root, it->second, a_root);
-			const auto it = under.find(a_root);
-			if (it == under.end())
-				return cut;
-			// Copied: an unlink can move the map's entries.
-			const std::vector<const void*> members(it->second.begin(), it->second.end());
-			for (const void* geometry : members)
-				cut += CutStructure(geometry, structures.find(geometry)->second, a_root);
+			{
+				const std::unique_lock lock(structureLock);
+				if (const auto it = structures.find(a_root); it != structures.end() && it->second.world)
+					cut += CutStructure(a_root, it->second, a_root);
+				if (const auto it = under.find(a_root); it != under.end()) {
+					// Copied: an unlink can move the map's entries.
+					const std::vector<const void*> members(it->second.begin(), it->second.end());
+					for (const void* geometry : members)
+						if (auto& structure = structures.find(geometry)->second; structure.world)
+							cut += CutStructure(geometry, structure, a_root);
+				}
+			}
+			CutBoundUnder(a_root);
 			return cut;
+		}
+
+		/** @brief Cut's, for the bound nodes alone. */
+		void CutBoundUnder(const void* a_root)
+		{
+			const std::unique_lock lock(boundLock);
+			if (const auto it = boundNodes.find(a_root); it != boundNodes.end() && it->second.world)
+				CutBound(a_root, it->second, a_root);
+			if (const auto it = boundUnder.find(a_root); it != boundUnder.end()) {
+				const std::vector<const void*> members(it->second.begin(), it->second.end());
+				for (const void* node : members)
+					if (auto& bound = boundNodes.find(node)->second; bound.world)
+						CutBound(node, bound, a_root);
+			}
 		}
 
 		/** @brief A prune under way: what had left the world at its start. Run in slices, so no lock is held for more than one. */
@@ -502,7 +831,7 @@ namespace DCLF::ScenePublish
 					const std::unique_lock lock(structureLock);
 					for (const void* geometry : slice)
 						if (const auto it = structures.find(geometry); it != structures.end() && gone(it->second)) {
-							DropPlacement(geometry);
+							DropPlacement(geometry, it->second.ticket);
 							EraseStructure(it, released);
 							++a_dropped;
 						}
@@ -559,11 +888,15 @@ namespace DCLF::ScenePublish
 			}
 			{
 				const std::shared_lock lock(boundLock);
-				for (const auto& [node, bound] : boundNodes)
+				for (const auto& [node, bound] : boundNodes) {
 					for (const void* key : bound.keys)
 						again.boundKeys[key].push_back(node);
+					for (const void* above : bound.chain)
+						again.boundUnder[above].insert(node);
+				}
 				a_report.checked += boundNodes.size();
 				a_report.Members("links: bound keys", boundKeys, again.boundKeys);
+				a_report.Members("links: bound under", boundUnder, again.boundUnder);
 			}
 			ankerl::unordered_dense::map<const void*, std::uint32_t> propertyUsers, alphaUsers;
 			for (const auto& [geometry, record] : geometries.Copy())
@@ -593,10 +926,13 @@ namespace DCLF::ScenePublish
 		/**
 		* @brief This index against a_other, which another handler fed with the same edits: the structures with their chains, the maps, the
 		* records' keys with their marks and user counts, the placements' and left objects' keys. Ordinals are compared by the order they
-		* give each sort node's geometries. No operation may run beside it on either.
+		* give each sort node's in-world geometries. No operation may run beside it on either.
 		* The engine can clear a node's reference after its subtree left the world. A handler that walks the live graph at a later detach
 		* outside it then loses the reference, where a cut keeps the one the geometry left with. So such a structure's references and
 		* placement keys are only counted (leftOwners): writers publish for the world's alone.
+		* An object whose reference was cleared while it was still the world's counts with them.
+		* Left objects are compared by the answer a reader gets: an entry for an object the index holds is never read. A late leave also notes
+		* the nodes between a part that stayed out and a root that came back, which with nothing left under them are the world's but unknown.
 		*/
 		void Compare(SceneIndex& a_other, IndexReport& a_report)
 		{
@@ -636,17 +972,73 @@ namespace DCLF::ScenePublish
 						a_report.Add("bound node: marks", a_key);
 				});
 				a_report.Members("bound keys", boundKeys, a_other.boundKeys);
+				a_report.Members("bound under", boundUnder, a_other.boundUnder);
 			}
 			a_report.Marks("node record", nodes.Copy(), a_other.nodes.Copy());
 			a_report.Marks("property record", properties.Copy(), a_other.properties.Copy());
 			a_report.Marks("alpha record", alphas.Copy(), a_other.alphas.Copy());
 			a_report.Marks("geometry record", geometries.Copy(), a_other.geometries.Copy());
 			a_report.Both("placement", PlacementKeys(), a_other.PlacementKeys(), [](auto&&...) {});
-			const std::scoped_lock lock(leftLock, a_other.leftLock);
-			a_report.Both("left object", left, a_other.left, [&](const void* a_key, const LeftObject& a_a, const LeftObject& a_b) {
-				if (a_a.owner != a_b.owner || a_a.ownerType != a_b.ownerType || a_a.ownerID != a_b.ownerID)
-					a_report.Add("left object: owner", a_key);
-			});
+			KeySet objects;
+			for (auto* index : { this, &a_other }) {
+				const std::scoped_lock lock(index->leftLock);
+				for (const auto& [object, entry] : index->left)
+					objects.insert(object);
+			}
+			a_report.checked += objects.size();
+			for (const void* object : objects) {
+				LeftObject one, two;
+				const auto a = AnswerOf(object, one), b = a_other.AnswerOf(object, two);
+				if (a == Answer::Left && b == Answer::Unknown)
+					continue;
+				if (a != b)
+					a_report.Add("left object: answer", object, std::to_string(static_cast<int>(a)) + " against " + std::to_string(static_cast<int>(b)));
+				else if (a == Answer::Left && one.owner && !two.owner)
+					++a_report.leftOwners;
+				else if (a == Answer::Left && (one.owner != two.owner || one.ownerType != two.ownerType || one.ownerID != two.ownerID))
+					a_report.Add("left object: owner", object, std::to_string(one.ownerID) + " against " + std::to_string(two.ownerID));
+			}
+		}
+
+		enum class Answer : std::uint8_t
+		{
+			Unknown,
+			Left,
+			Held
+		};
+		/** @brief Whether the index holds a_object by something in the world: what a leave notes as left (the checks'). */
+		bool HeldInWorld(const void* a_object)
+		{
+			{
+				const std::shared_lock lock(structureLock);
+				const auto world = [&](const void* a_geometry) {
+					const auto it = structures.find(a_geometry);
+					return it != structures.end() && it->second.world;
+				};
+				if (world(a_object))
+					return true;
+				if (const auto it = under.find(a_object); it != under.end() && std::ranges::any_of(it->second, world))
+					return true;
+			}
+			const std::shared_lock lock(boundLock);
+			const auto it = boundNodes.find(a_object);
+			return it != boundNodes.end() && it->second.world;
+		}
+
+		/** @brief What the index tells a reader of a_object (the checks'). */
+		Answer AnswerOf(const void* a_object, LeftObject& a_left)
+		{
+			{
+				const std::shared_lock lock(structureLock);
+				if (structures.contains(a_object) || under.contains(a_object))
+					return Answer::Held;
+			}
+			{
+				const std::shared_lock lock(boundLock);
+				if (boundNodes.contains(a_object))
+					return Answer::Held;
+			}
+			return Left(a_object, &a_left) ? Answer::Left : Answer::Unknown;
 		}
 
 	private:
@@ -664,6 +1056,159 @@ namespace DCLF::ScenePublish
 					a_release(std::move(reference));
 			}
 		};
+
+		/** @brief Notes how long the lock taken just before it is held. */
+		struct Hold
+		{
+			LeaveWork& work;
+			std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+			explicit Hold(LeaveWork& a_work) :
+				work(a_work) {}
+			~Hold()
+			{
+				const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+				work.heldMaxNs = (std::max)(work.heldMaxNs, static_cast<std::uint64_t>(ns));
+			}
+		};
+
+		/**
+		* @brief a_run's next keys into its slice: the root itself when a_held has it, then a_under's members. False with the last.
+		* From the last member to the first: a member that goes takes the last one into its place, and that one is done.
+		*/
+		template <class Held>
+		static bool NextSlice(LeaveRun& a_run, const KeyMap& a_under, const Held& a_held)
+		{
+			auto& slice = a_run.slice;
+			slice.clear();
+			const auto it = a_under.find(a_run.leave.root);
+			const std::size_t size = it != a_under.end() ? it->second.size() : 0;
+			if (!a_run.begun) {
+				a_run.begun = true;
+				a_run.at = size;
+				if (a_held.contains(a_run.leave.root))
+					slice.push_back(a_run.leave.root);
+			}
+			a_run.at = (std::min)(a_run.at, size);
+			while (a_run.at && slice.size() < kLeaveSlice)
+				slice.push_back(*(it->second.begin() + static_cast<std::ptrdiff_t>(--a_run.at)));
+			return a_run.at != 0;
+		}
+
+		/** @brief The reference an object of a_structure leaves with: a_at is 0 for the geometry, i + 1 for its chain's node i. */
+		static LeftObject LeftOf(const Structure& a_structure, std::size_t a_at)
+		{
+			for (std::size_t i = 0; i < a_structure.owners.size(); ++i)
+				if (a_structure.ownersAt[i] >= a_at)
+					return { 0, a_structure.owners[i], a_structure.ownerForms[i].first, a_structure.ownerForms[i].second };
+			return {};
+		}
+
+		/**
+		* @brief a_geometry's structure leaves the world by the detach numbered a_ticket: a_run's, which notes it and its nodes up to the
+		* root as left, or with none the caller's, which ends its chain. False when it is not the world's or a newer edit decided it.
+		* structureLock held unique.
+		*/
+		bool TakeStructure(const void* a_geometry, std::uint64_t a_ticket, LeaveRun* a_run, Released& a_released, LeaveWork& a_work)
+		{
+			const auto it = structures.find(a_geometry);
+			if (it == structures.end() || !it->second.world)
+				return false;
+			auto& structure = it->second;
+			if (structure.ticket > a_ticket) {
+				++a_work.newer;
+				return false;
+			}
+			const void* root = a_run ? a_run->leave.root : nullptr;
+			if (a_run) {
+				a_run->left.push_back({ a_geometry, LeftOf(structure, 0) });
+				// The nodes above a noted one are noted too.
+				for (std::size_t i = 0; a_geometry != root && i < structure.chain.size() && a_run->noted.insert(structure.chain[i]).second; ++i) {
+					a_run->left.push_back({ structure.chain[i], LeftOf(structure, i + 1) });
+					if (structure.chain[i] == root)
+						break;
+				}
+			}
+			++a_work.geometries;
+			structure.world = false;
+			structure.ticket = a_ticket;
+			structuresDeparted.insert(a_geometry);
+			if (!structure.kept)
+				EraseStructure(it, a_released);
+			else if (root)
+				CutStructure(a_geometry, structure, root);
+			return true;
+		}
+
+		/** @brief a_geometry's placement and records leave the world by a detach numbered a_ticket. */
+		void TakeRecords(const void* a_geometry, std::uint64_t a_ticket)
+		{
+			DropPlacement(a_geometry, a_ticket);
+			GeometryValues values;
+			if (!geometries.Leave(a_geometry, a_ticket, values))
+				return;
+			// A shared property or alpha goes only when no in-world geometry uses it any more.
+			properties.RemoveUser(values.property);
+			properties.RemoveUser(values.layer);
+			alphas.RemoveUser(values.alpha);
+		}
+
+		/** @brief The bound nodes among a_nodes leave the world by the detach of a_root, as TakeStructure. No lock held. */
+		void TakeBound(const std::vector<const void*>& a_nodes, std::uint64_t a_ticket, const void* a_root, std::uint64_t a_now, Released& a_released, LeaveWork& a_work)
+		{
+			if (a_nodes.empty())
+				return;
+			KeySet sorting;  // the sort nodes of the structures that stay, which stay with them
+			{
+				const std::shared_lock lock(structureLock);
+				for (const void* node : a_nodes)
+					if (sorted.contains(node))
+						sorting.insert(node);
+			}
+			std::vector<std::pair<const void*, LeftObject>> gone;
+			const std::unique_lock lock(boundLock);
+			const Hold hold(a_work);
+			for (const void* node : a_nodes) {
+				const auto it = boundNodes.find(node);
+				if (it == boundNodes.end() || !it->second.world)
+					continue;
+				auto& bound = it->second;
+				if (bound.ticket > a_ticket) {
+					++a_work.newer;
+					continue;
+				}
+				++a_work.nodes;
+				gone.push_back({ node, { 0, bound.owner, bound.ownerType, bound.ownerID } });
+				nodes.Exit(node, a_ticket);
+				bound.world = false;
+				bound.ticket = a_ticket;
+				boundDeparted.insert(node);
+				if (!bound.kept && !sorting.contains(node) && nodes.DropUnkept(node))
+					EraseBoundNode(it, a_released);
+				else
+					CutBound(node, bound, a_root);
+			}
+			if (!gone.empty())
+				NoteLeft(gone, a_now);
+		}
+
+		/**
+		* @brief a_bound's chain ends at a_root, a node on it or the node itself. One still the world's lets go of a reference above a_root. One
+		* that left keeps the reference it left with. boundLock held unique.
+		*/
+		void CutBound(const void* a_node, BoundNode& a_bound, const void* a_root)
+		{
+			auto& chain = a_bound.chain;
+			const std::size_t keep = a_node == a_root ? 0 : static_cast<std::size_t>(std::ranges::find(chain, a_root) - chain.begin()) + 1;
+			for (std::size_t i = keep; i < chain.size(); ++i)
+				Unlink(boundUnder, chain[i], a_node);
+			if (keep < chain.size())
+				chain.resize(keep);
+			if (a_bound.world && a_bound.owner && a_bound.ownerAt > keep) {
+				a_bound.owner = nullptr;
+				a_bound.ownerType = {};
+				a_bound.ownerID = {};
+			}
+		}
 
 		/**
 		* @brief a_structure's chain ends at a_root, a node on it or the geometry itself: the nodes, gates, sort nodes and references above go,
@@ -695,6 +1240,7 @@ namespace DCLF::ScenePublish
 			std::erase_if(a_structure.gates, [&](const GateAt& a_gate) { return a_gate.at >= keep; });
 			while (!a_structure.ownersAt.empty() && a_structure.ownersAt.back() > keep) {
 				a_structure.ownersAt.pop_back();
+				a_structure.ownerForms.pop_back();
 				a_structure.owners.pop_back();
 			}
 			if (a_structure.owners.empty()) {
@@ -732,6 +1278,8 @@ namespace DCLF::ScenePublish
 		{
 			for (const void* key : a_it->second.keys)
 				Unlink(boundKeys, key, a_it->first);
+			for (const void* node : a_it->second.chain)
+				Unlink(boundUnder, node, a_it->first);
 			boundDeparted.erase(a_it->first);
 			a_released.nodes.emplace_back(std::move(a_it->second.node));
 			return boundNodes.erase(a_it);
@@ -746,7 +1294,7 @@ namespace DCLF::ScenePublish
 		/** @brief A structure changed: the entries that read it are composed again. structureLock held unique. */
 		void MarkStructure(const void* a_geometry)
 		{
-			if (marks)
+			if (dirtyKept)
 				structureDirty.push_back(a_geometry);
 		}
 
@@ -777,7 +1325,7 @@ namespace DCLF::ScenePublish
 			return kNotFound;
 		}
 
-		/** @brief Whether both indexes' ordinals put each sort node's geometries in the same order. Both structureLocks held. */
+		/** @brief Whether both indexes' ordinals put each sort node's in-world geometries in the same order. Both structureLocks held. */
 		void CompareOrder(const SceneIndex& a_other, IndexReport& a_report) const
 		{
 			std::vector<std::pair<std::uint32_t, std::uint32_t>> ordinals;
@@ -786,7 +1334,7 @@ namespace DCLF::ScenePublish
 				for (const void* geometry : members) {
 					const auto a = structures.find(geometry);
 					const auto b = a_other.structures.find(geometry);
-					if (a != structures.end() && b != a_other.structures.end())
+					if (a != structures.end() && a->second.world && b != a_other.structures.end())
 						ordinals.emplace_back(OrdinalUnder(a->second, node), OrdinalUnder(b->second, node));
 				}
 				std::ranges::sort(ordinals);
@@ -813,6 +1361,6 @@ namespace DCLF::ScenePublish
 			return keys;
 		}
 
-		const bool marks;  // dirty keys are kept
+		const bool dirtyKept;
 	};
 }

@@ -162,7 +162,7 @@ namespace DCLF
 		 * @brief Counts a child edit (a_attached: after an attach; else before a detach). Returns whether a_parent is the unheld roots' owner.
 		 * With a_categoryEdit, a category edit is reported there instead of counted, for the caller to count after its push.
 		 */
-		static bool NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached, bool* a_categoryEdit = nullptr);
+		static bool NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached, std::uint64_t a_ticket, bool* a_categoryEdit = nullptr);
 		static void CountCategoryEdit();
 
 		std::atomic<Event*> head{ nullptr };
