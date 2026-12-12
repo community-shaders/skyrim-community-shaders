@@ -54,6 +54,14 @@ public:
 	void SetShaderResources(ID3D11DeviceContext* a_context);
 
 	/**
+	 * @brief Returns the Terrain Helper displacement map of landscape layer `layer` (t92 + layer)
+	 * for the current draw.
+	 * @param layer Landscape layer, 0-5.
+	 * @return The SRV, or nullptr when the layer has none.
+	 */
+	ID3D11ShaderResourceView* GetDisplacementSRV(uint32_t layer) const;
+
+	/**
 	 * @brief Extracts parallax textures from a land object's texture sets and caches them by material hash.
 	 * @param land The land object whose quad textures are processed.
 	 * @return True if the land object was valid and processed, false otherwise.
