@@ -704,18 +704,21 @@ namespace RenderGraph::Engine::Native
 			return value;
 		}
 
-		/** @brief The use a clear writes, as render target or as depth on both planes. */
+		/**
+		 * @brief The use a clear outside a pass writes, as render target or as depth on both planes. The clear layouts, not the attachment ones:
+		 * Vulkan clears the image as a transfer. D3D12 maps both to the same state.
+		 */
 		Use ClearUse(NativeResource& a_record, const rhi::TextureSubresourceRange& a_range, bool a_depth)
 		{
 			const rhi::TextureSubresourceRange range{ a_range.baseMip, a_range.mipCount, a_range.baseLayer, a_range.layerCount, 0, PlanesOf(a_record) };
 			if (a_depth)
-				return { &a_record, range, rhi::ResourceLayout::DepthReadWrite, rhi::ResourceAccessType::DepthReadWrite, rhi::ResourceSyncState::DepthStencil };
-			return { &a_record, range, rhi::ResourceLayout::RenderTarget, rhi::ResourceAccessType::RenderTarget, rhi::ResourceSyncState::RenderTarget };
+				return { &a_record, range, rhi::ResourceLayout::DepthStencilClear, rhi::ResourceAccessType::DepthStencilClear, rhi::ResourceSyncState::DepthStencil };
+			return { &a_record, range, rhi::ResourceLayout::RenderTargetClear, rhi::ResourceAccessType::RenderTargetClear, rhi::ResourceSyncState::RenderTarget };
 		}
 
 		Use UnorderedUse(NativeResource& a_record, const rhi::TextureSubresourceRange& a_range)
 		{
-			return { &a_record, a_range, rhi::ResourceLayout::UnorderedAccess, rhi::ResourceAccessType::UnorderedAccess, rhi::ResourceSyncState::ClearUnorderedAccessView };
+			return { &a_record, a_range, rhi::ResourceLayout::UnorderedAccess, rhi::ResourceAccessType::UnorderedAccessClear, rhi::ResourceSyncState::ClearUnorderedAccessView };
 		}
 
 		/** @brief Clears image subresources through an RTV or DSV. The image must already be in its clear state. */

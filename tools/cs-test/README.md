@@ -198,6 +198,7 @@ The shipped configs:
 | `dragonsreach-bursts` | Dragonsreach and eight 300-frame bursts, scored for one-frame breaks (F2, broken repeat renders); compose it, `native-vulkan+dragonsreach-bursts`, and with `--set dclf.cull=frustum` it breaks more often |
 | `cap30` | the update-rate cap at 30, no steps: compose it after a scenario, `native-vulkan+flicker-scenes+cap30` |
 | `cadence-still` | the cadence shot comparison's steps: god mode, AI off, time stopped, a shot in Dragonsreach and one in Whiterun once each settled; `cadence.py` (below) runs it with the cadence off and on |
+| `core-validation` | Vulkan's core validation over the start location, the menus, the upscalers, a resize, cell loads and a short flight; any validation error fails the run (dclf-validation.md, "The Vulkan validation layer"); compose it, `native-vulkan+core-validation` |
 | `latch-census-short`, `vram-all`, `native-tour`, `native-d3d12-tour`, `native-validation` | ORG tours |
 | `rx6600-*`, `sky-river-org1` | the perf and sky scenarios |
 
