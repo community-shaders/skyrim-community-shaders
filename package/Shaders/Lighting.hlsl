@@ -806,7 +806,7 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 #		include "Common/PBR.hlsli"
 #	endif
 
-#	if defined(LANDSCAPE) && defined(LANDSCAPE_SEAMS)
+#	if defined(LANDSCAPE)
 #		include "Common/LandscapeSeams.hlsli"
 #	endif
 
@@ -1015,16 +1015,19 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	endif  // defined (SKINNED) || !defined (MODELSPACENORMALS)
 
-#	if defined(LANDSCAPE) && defined(LANDSCAPE_SEAMS)
-	LandscapeSeams::Load(input.WorldPosition.xy + FrameBuffer::CameraPosAdjust.xy, input.LandBlendWeights1, input.LandBlendWeights2);
+#	if defined(LANDSCAPE)
+	const bool landscapeSeams = LandscapeSeams::IsActive();
+	[branch] if (landscapeSeams)
+	{
+		LandscapeSeams::Load(input.WorldPosition.xy + FrameBuffer::CameraPosAdjust.xy, input.LandBlendWeights1, input.LandBlendWeights2);
+	}
 #	endif
 
 #	if !defined(TRUE_PBR)
 #		if defined(LANDSCAPE)
 	float shininess = dot(input.LandBlendWeights1, LandscapeTexture1to4IsSpecPower) + input.LandBlendWeights2.x * LandscapeTexture5to6IsSpecPower.x + input.LandBlendWeights2.y * LandscapeTexture5to6IsSpecPower.y;
-#			if defined(LANDSCAPE_SEAMS)
-	shininess += dot(LandscapeSeams::ExtraWeights, LandscapeSeams::Data.SpecPower);
-#			endif
+	if (landscapeSeams)
+		shininess += dot(LandscapeSeams::ExtraWeights, LandscapeSeams::Data.SpecPower);
 #		else
 	float shininess = HasSpecular() ? SpecularColor.w : 0.0;
 #		endif  // defined (LANDSCAPE)
@@ -1321,11 +1324,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// Normalise blend weights
 	float totalWeight = input.LandBlendWeights1.x + input.LandBlendWeights1.y + input.LandBlendWeights1.z +
 	                    input.LandBlendWeights1.w + input.LandBlendWeights2.x + input.LandBlendWeights2.y;
-#		if defined(LANDSCAPE_SEAMS)
-	totalWeight += dot(LandscapeSeams::ExtraWeights, 1.0);
-	if (totalWeight > 0.0)
-		LandscapeSeams::ExtraWeights /= totalWeight;
-#		endif
+	if (landscapeSeams) {
+		totalWeight += dot(LandscapeSeams::ExtraWeights, 1.0);
+		if (totalWeight > 0.0)
+			LandscapeSeams::ExtraWeights /= totalWeight;
+	}
 	if (totalWeight > 0.0) {
 		input.LandBlendWeights1 /= totalWeight;
 		input.LandBlendWeights2.xy /= totalWeight;
@@ -1384,15 +1387,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			input.LandBlendWeights1.w = weights[3];
 			input.LandBlendWeights2.x = weights[4];
 			input.LandBlendWeights2.y = weights[5];
-#			if defined(LANDSCAPE_SEAMS)
 			// Height blending covers only the engine layers; scale them back to their share beside the borrowed ones.
 			const float engineWeight = dot(input.LandBlendWeights1, 1.0) + input.LandBlendWeights2.x + input.LandBlendWeights2.y;
-			if (engineWeight > 0.0) {
+			if (landscapeSeams && engineWeight > 0.0) {
 				const float engineScale = saturate(1.0 - dot(LandscapeSeams::ExtraWeights, 1.0)) / engineWeight;
 				input.LandBlendWeights1 *= engineScale;
 				input.LandBlendWeights2.xy *= engineScale;
 			}
-#			endif
 		}
 		hasTerrainParallaxShadow =
 			viewPosition.z < ExtendedMaterials::ParallaxCheapDistance &&
@@ -1474,9 +1475,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	LIGHTING_LANDSCAPE_BLEND_ONE_LAYER(4, TexLandColor5Sampler, SampLandColor5Sampler, TexLandNormal5Sampler, SampLandNormal5Sampler, input.LandBlendWeights2.x)
 	LIGHTING_LANDSCAPE_BLEND_ONE_LAYER(5, TexLandColor6Sampler, SampLandColor6Sampler, TexLandNormal6Sampler, SampLandNormal6Sampler, input.LandBlendWeights2.y)
 #		endif
-#		if defined(LANDSCAPE_SEAMS)
-	LANDSCAPE_SEAMS_BLEND_EXTRAS
-#		endif
+	// clang-format off
+	[branch] if (landscapeSeams)
+	{
+		LANDSCAPE_SEAMS_BLEND_EXTRAS
+	}
+	// clang-format on
 #		undef SampleTerrain
 #		undef SampleTerrainColor
 
