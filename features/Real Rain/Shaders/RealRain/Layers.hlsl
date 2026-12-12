@@ -375,6 +375,10 @@ PS_OUTPUT main(VS_OUTPUT input)
 	const float upFade = 1.0 - smoothstep(RainLayers::UpFadeStart, RainLayers::UpFadeEnd, direction.z);  // Streaks' share
 	const float4x4 occlusionTransform = float4x4(input.Occlusion0, input.Occlusion1, input.Occlusion2, input.Occlusion3);
 	const float underwater = TexUnderwaterMask.Sample(SampUnderwaterMask, TextureSize.yz * input.Position.xy).x;
+	// Fully underwater pixels take no rain, as for the curtains. The cover test can't exclude them past the occlusion
+	// map, where points count as open sky
+	if (underwater >= 1.0)
+		discard;
 	const float coverJitter = Random::InterleavedGradientNoise(input.Position.xy);  // Offsets the cover samples (see the shell loop)
 
 	// The scene's horizontal distance along the ray, scaled from the drawn point's by the ratio of view depths.
