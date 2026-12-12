@@ -201,6 +201,10 @@ jobs:
                     exit 1
                   fi
                   hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml --max-warnings 0 --suppress-warnings X1519
+                  # Runtime-compiled shaders (Util::CompileShader) are outside the hlslkit config. Report-only
+                  # until the sweep has passed on dev; then drop the fallback so a failure fails the job.
+                  python tools/validate-runtime-shaders.py --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders ||
+                    echo "::warning title=Runtime shader validation::tools/validate-runtime-shaders.py reported failures (report-only)"
 
             - name: Upload shader validation logs
               if: failure() && steps.check-hlsl.outputs.skip != 'true'

@@ -39,6 +39,10 @@ hlslkit-buffer-scan --features-dir features/
 
 CI validates the full shader suite with `--max-warnings 0 --suppress-warnings X1519`.
 
+Shaders compiled at runtime (`Util::CompileShader`, `CompileComputeShadersAsync`) are not in the hlslkit config, and a failure there only disables the feature. Check them with
+`python tools/validate-runtime-shaders.py --from-source` (Windows, needs fxc). Variants whose defines C++ builds dynamically go in `.github/configs/runtime-shader-variants.json`.
+To validate only what a diff touches: `python tools/validate_changed_shaders.py --base HEAD -- hlslkit-compile ...`.
+
 When refactoring an existing shader (especially decompile-transcription shaders like
 `ISTemporalAA.hlsl`), prove the change is behavior-preserving with
 `pwsh tools/verify-shader-refactor.ps1 package/Shaders/Foo.hlsl` (bash: `tools/verify-shader-refactor.sh`).

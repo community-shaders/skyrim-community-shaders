@@ -1,5 +1,8 @@
 #include "Common/GrassInstance.hlsli"
 #include "Common/Random.hlsli"
+#ifdef GRASS_WIND
+#	include "GrassCollision/GrassWind.hlsli"
+#endif
 
 cbuffer CullParams : register(b0)
 {
@@ -321,6 +324,9 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		flags |= GrassInstance::FlagSimpleShading;
 
 	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
+#ifdef GRASS_WIND
+	wind = ApplyGrassWind(wind, data1.xy, world.xy, dv.xy);
+#endif
 
 	return tier;
 }

@@ -1291,7 +1291,7 @@ void State::CheckTypedUAVLoadSupport()
 	static const FormatEntry kFormats[] = {
 		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "Dynamic Cubemaps (envCapture/Raw/Position) — non-HDR" },
 		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "Dynamic Cubemaps (HDR), Skylighting outProbeArray" },
-		{ DXGI_FORMAT_R16G16B16A16_UNORM, "R16G16B16A16_UNORM", "Grass Collision (collisionTexture)" },
+		{ DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", "Grass Collision (collisionTexture)" },
 		{ DXGI_FORMAT_R16G16_UNORM, "R16G16_UNORM", "Terrain Shadows (RWTexShadowHeights)" },
 		{ DXGI_FORMAT_R8G8B8A8_UNORM, "R8G8B8A8_UNORM", "HDR Display UI brightness (uiTexture)" },
 		{ DXGI_FORMAT_R8_UINT, "R8_UINT", "Skylighting accumulation frames (outAccumFramesArray)" },
@@ -1595,19 +1595,21 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		const auto shaderManager = globals::game::smState;
 		const RE::NiTransform& dalcTransform = shaderManager->directionalAmbientTransform;
 
-		auto shadowSceneNode = shaderManager->shadowSceneNode[0];
-		auto dirLight = skyrim_cast<RE::NiDirectionalLight*>(shadowSceneNode->GetRuntimeData().sunLight->light.get());
+		// Menu frames reach this while a load has the sun light torn down; a zero direction would normalize to NaN in shaders.
+		data.DirLightDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
+		const auto* sunLight = shaderManager->shadowSceneNode[0]->GetRuntimeData().sunLight;
+		if (auto* dirLight = sunLight ? skyrim_cast<RE::NiDirectionalLight*>(sunLight->light.get()) : nullptr) {
+			auto& lightRuntimeData = dirLight->GetLightRuntimeData();
+			lighting.directionalLight = dirLight;
+			lighting.directional.color = lightRuntimeData.diffuse;
+			lighting.directional.intensity = lightRuntimeData.fade;
+			lighting.directional.intensity *= globals::features::linearLighting.GetSunlightScale(dirLight);
+			lighting.directional.alpha = lighting.directional.intensity;
 
-		auto& lightRuntimeData = dirLight->GetLightRuntimeData();
-		lighting.directionalLight = dirLight;
-		lighting.directional.color = lightRuntimeData.diffuse;
-		lighting.directional.intensity = lightRuntimeData.fade;
-		lighting.directional.intensity *= globals::features::linearLighting.GetSunlightScale(dirLight);
-		lighting.directional.alpha = lighting.directional.intensity;
-
-		const auto& direction = dirLight->GetWorldDirection();
-		data.DirLightDirection = { -direction.x, -direction.y, -direction.z, 0.0f };
-		data.DirLightDirection.Normalize();
+			const auto& direction = dirLight->GetWorldDirection();
+			data.DirLightDirection = { -direction.x, -direction.y, -direction.z, 0.0f };
+			data.DirLightDirection.Normalize();
+		}
 
 		data.CameraData = Util::GetCameraData();
 		data.BufferDim = { (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight, 1.0f / (float)globals::game::graphicsState->screenWidth, 1.0f / (float)globals::game::graphicsState->screenHeight };

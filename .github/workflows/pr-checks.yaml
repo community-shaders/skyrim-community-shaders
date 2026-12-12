@@ -99,6 +99,11 @@ jobs:
                         - '**.hlsli'
                         - 'package/Shaders/**'
                         - 'features/**/Shaders/**'
+                        # The runtime-shader sweep runs from the PR checkout and reads its
+                        # shader paths, entry points and defines from the C++ compile calls.
+                        - 'tools/validate-runtime-shaders.py'
+                        - 'tools/validate_changed_shaders.py'
+                        - 'src/**'
                   base_sha: ${{ github.event.pull_request.base.sha }}
                   sha: ${{ github.event.pull_request.head.sha }}
 
