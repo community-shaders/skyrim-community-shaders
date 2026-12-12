@@ -209,50 +209,45 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 
 #if !defined(LANDSCAPE)
 // https://advances.realtimerendering.com/s2006/Tatarchuk-POM.pdf
+// Horizon-tested soft shadow; see ParallaxShadowRay. Heights are normalized (AdjustDisplacementNormalized),
+// matching the POM march, whose UV offset per height unit is 0.1 * HeightScale.
 // With EM_PARALLAX_CUSTOM_HEIGHT the taps read EMParallaxCustomHeight, and the caller passes sh0 from it.
 float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, float sh0, Texture2D<float4> tex, SamplerState texSampler, uint channel, float quality, float noise, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset)
 {
-	[branch] if (quality > 0.0)
+	[branch] if (quality > 0.0 && params.HeightScale > 1e-4)
 	{
 		sh0 = AdjustDisplacementNormalized(sh0, params);
+		float2 texDims;
+		tex.GetDimensions(texDims.x, texDims.y);
+		float texelUV = exp2(mipLevel) * rcp(max(texDims.x, texDims.y));
+		float hTop = max(AdjustDisplacementNormalized(0.0, params), AdjustDisplacementNormalized(1.0, params));
+		float hRange = max(abs(params.DisplacementScale), 1e-3);
+		ParallaxShadowRay ray = MakeParallaxShadowRay(L, 0.1 * params.HeightScale, sh0, hTop, hRange, texelUV);
+		[branch] if (!ParallaxShadowRayIsUseful(ray)) return 1.0;
+
 		uint tapCount = ParallaxShadowTapCount(quality);
-		float shadowStrength = ShadowIntensity * (4.0 / tapCount);
-		float2 rayDir = L.xy * 0.1 * params.HeightScale;
-		float4 multipliers = rcp((float4(1, 2, 3, 4) + noise));
-		float4 sh = sh0.xxxx;
+		float visibility = 1.0;
+		[unroll] for (uint i = 0; i < 4; i++)
+		{
+			[branch] if (i < tapCount)
+			{
+				float t = ParallaxShadowTapRise(ray, i, tapCount, noise);
+				float2 tapUV = coords + ray.uvPerRise * t;
+				float h;
 #	if defined(EM_PARALLAX_CUSTOM_HEIGHT)
-		sh.x = AdjustDisplacementNormalized(EMParallaxCustomHeight(coords + rayDir * multipliers.x, mipLevel), params);
-		if (quality > 0.25)
-			sh.y = AdjustDisplacementNormalized(EMParallaxCustomHeight(coords + rayDir * multipliers.y, mipLevel), params);
-		if (quality > 0.5)
-			sh.z = AdjustDisplacementNormalized(EMParallaxCustomHeight(coords + rayDir * multipliers.z, mipLevel), params);
-		if (quality > 0.75)
-			sh.w = AdjustDisplacementNormalized(EMParallaxCustomHeight(coords + rayDir * multipliers.w, mipLevel), params);
+				h = EMParallaxCustomHeight(tapUV, mipLevel);
 #	else
 #		if defined(TERRAIN_VARIATION)
-		[branch] if (applyMeshTV)
-		{
-			sh.x = AdjustDisplacementNormalized(StochasticHeightChannel(tex, texSampler, coords + rayDir * multipliers.x, mipLevel, channel, meshOffset), params);
-			if (quality > 0.25)
-				sh.y = AdjustDisplacementNormalized(StochasticHeightChannel(tex, texSampler, coords + rayDir * multipliers.y, mipLevel, channel, meshOffset), params);
-			if (quality > 0.5)
-				sh.z = AdjustDisplacementNormalized(StochasticHeightChannel(tex, texSampler, coords + rayDir * multipliers.z, mipLevel, channel, meshOffset), params);
-			if (quality > 0.75)
-				sh.w = AdjustDisplacementNormalized(StochasticHeightChannel(tex, texSampler, coords + rayDir * multipliers.w, mipLevel, channel, meshOffset), params);
-		}
-		else
+				[branch] if (applyMeshTV)
+					h = StochasticHeightChannel(tex, texSampler, tapUV, mipLevel, channel, meshOffset);
+				else
 #		endif
-		{
-			sh.x = AdjustDisplacementNormalized(tex.SampleLevel(texSampler, coords + rayDir * multipliers.x, mipLevel)[channel], params);
-			if (quality > 0.25)
-				sh.y = AdjustDisplacementNormalized(tex.SampleLevel(texSampler, coords + rayDir * multipliers.y, mipLevel)[channel], params);
-			if (quality > 0.5)
-				sh.z = AdjustDisplacementNormalized(tex.SampleLevel(texSampler, coords + rayDir * multipliers.z, mipLevel)[channel], params);
-			if (quality > 0.75)
-				sh.w = AdjustDisplacementNormalized(tex.SampleLevel(texSampler, coords + rayDir * multipliers.w, mipLevel)[channel], params);
-		}
+					h = tex.SampleLevel(texSampler, tapUV, mipLevel)[channel];
 #	endif
-		return 1.0 - saturate(dot(max(0, sh - sh0), shadowStrength));
+				visibility = min(visibility, ParallaxShadowTapVisibility(ray, sh0, t, AdjustDisplacementNormalized(h, params)));
+			}
+		}
+		return ParallaxShadowFinish(visibility);
 	}
 	return 1.0;
 }
