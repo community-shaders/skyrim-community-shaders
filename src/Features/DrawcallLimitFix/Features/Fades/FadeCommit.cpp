@@ -1,5 +1,5 @@
-// The depth commit hook for fades. It uploads root rows and FadeStateCS's per-frame inputs,
-// harvests and re-arms the write-back readback, and uploads each root's portal program.
+// The fades' commit hook. The shadow and the depth commit upload root rows. The depth commit also uploads FadeStateCS's per-frame
+// inputs, harvests and re-arms the write-back readback, and uploads each root's portal program.
 
 #include <Tracy/Tracy.hpp>
 
@@ -105,11 +105,14 @@ namespace DCLF::Features::Fades
 			return a_scene.fadeStatesCarry.version ? a_scene.fadeStatesCarry.srvIndex : 0u;
 		}
 
-		/** @brief Uploads the static rows the sealed version is missing, and the frame row. */
-		void UploadFadeRoots(const Draws::NamedVersions& a_sealed, const SceneTables& a_tables, std::uint32_t a_frame, const FadeFrame& a_inputs,
-			FadeScene& a_scene, Draws::CommitUploads& a_uploads)
+		/**
+		 * @brief Uploads the static rows the sealed version is missing. A build pairs a root's state and seed with its row by the
+		 * row's generation, so the rows land before the first epoch that culls a new publication's inputs. A row still naming the slot's
+		 * previous root matches that root's state, and the build would take that root's fade for the new one.
+		 */
+		void UploadFadeRootRows(const Draws::NamedVersions& a_sealed, const SceneTables& a_tables, FadeScene& a_scene, Draws::CommitUploads& a_uploads)
 		{
-			if (!a_scene.fadeState || !a_scene.fadeRoots)
+			if (!a_scene.fadeRoots)
 				return;
 			const auto list = Extensions::RootListOf(a_tables);
 			const auto* family = Draws::RootFamilyOf(a_tables);
@@ -125,6 +128,15 @@ namespace DCLF::Features::Fades
 				a_scene.fadeRootsFilled.Filled(roots, current);
 			}
 			a_scene.fadeRootCount = a_scene.FadeRootsContentEpoch(a_sealed) == current ? static_cast<std::uint32_t>(list.rows.size()) : 0u;
+			Extensions::TableFamilySent(Extensions::RootStatesFamily(), a_scene.FadeRootsContentEpoch(a_sealed));
+		}
+
+		/** @brief Uploads FadeStateCS's frame row. */
+		void UploadFadeFrame(const Draws::NamedVersions& a_sealed, std::uint32_t a_frame, const FadeFrame& a_inputs, FadeScene& a_scene,
+			Draws::CommitUploads& a_uploads)
+		{
+			if (!a_scene.fadeRoots)
+				return;
 			if (a_scene.fadeFrameNumber != a_frame) {
 				a_scene.fadeFrameNumber = a_frame;
 				a_scene.fadeFrame = a_inputs;
@@ -256,7 +268,7 @@ namespace DCLF::Features::Fades
 
 		void CommitFadeRoots(const Api::CommitContext& a_commit)
 		{
-			if (a_commit.kind != Api::CommitKind::Depth)
+			if (a_commit.kind == Api::CommitKind::Colour)
 				return;
 			auto* fades = SceneOf(a_commit.scene);
 			if (!fades || !fades->fadeState)
@@ -264,18 +276,20 @@ namespace DCLF::Features::Fades
 			const auto& adopted = a_commit.adopted;
 			auto& uploads = a_commit.uploads;
 			auto& buffers = *fades;
+			{
+				ZoneScopedN("CS.DCLF.Fade.UploadRoots");
+				UploadFadeRootRows(adopted, a_commit.tables, buffers, uploads);
+			}
+			// The depth commit's graph runs FadeStateCS.
+			if (a_commit.kind != Api::CommitKind::Depth)
+				return;
 			const auto rootSlots = static_cast<std::uint32_t>(adopted.Of(buffers.fadeRoots).units);
 			FadeFrame inputs = buffers.fadeFrame;
 			if (buffers.fadeFrameNumber != a_commit.frame) {
 				ZoneScopedN("CS.DCLF.Fade.SampleInputs");
 				SampleFadeInputs(adopted, uploads, buffers, rootSlots, inputs);
 			}
-			{
-				ZoneScopedN("CS.DCLF.Fade.UploadRoots");
-				UploadFadeRoots(adopted, a_commit.tables, a_commit.frame, inputs, buffers, uploads);
-			}
-
-			Extensions::TableFamilySent(Extensions::RootStatesFamily(), buffers.FadeRootsContentEpoch(adopted));
+			UploadFadeFrame(adopted, a_commit.frame, inputs, buffers, uploads);
 			{
 				ZoneScopedN("CS.DCLF.Fade.ArmReadback");
 				ArmFadeReadback(buffers, uploads);
