@@ -4505,8 +4505,8 @@ pushes until the user is back.
      - **FSR and 4 frames in flight:** FidelityFX's Vulkan backend destroys dispatch N - 3's image views while it records dispatch N.
        Its other rings hold 4 frames at our use: one upscaler dispatch a frame, descriptor sets rewritten after 40 dispatches and
        constants after 691. So the frame clock stays at 4, and `sl.fsr` keeps the views for 8 evaluated frames (Streamline
-       455ce89, branch `fix/fsr-view-retire`). **Not pinned yet:** it waits for a push to the Streamline fork, and
-       `core-validation` fails on `01026` until then. With the pin, assert `FrameClock::kSlots` against `sl::kFSRHostFramesInFlight`.
+       455ce89). Streamline is pinned to the fork's `main`, which now holds everything the pins used from its branches, and
+       `Streamline.cpp` asserts `FrameClock::kSlots` against `sl::kFSRHostFramesInFlight`.
      - Not measured: frame generation's rings, which advance twice a frame and which the wrapper does not cover. Open defects: frame
        generation's and guest's layout errors, both also on the base.
      - A default `TextureSubresourceRange` means the first mip of the first slice. Only the relocation batch had been caught by

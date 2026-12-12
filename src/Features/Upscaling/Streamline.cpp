@@ -15,6 +15,7 @@
 #include "../../RenderGraph/Backend.h"
 #include "../../RenderGraph/Engine/Native/Native.h"
 #include "../../RenderGraph/Engine/Native/RenderThread.h"
+#include "../../RenderGraph/FrameClock.h"
 #include "../../RenderGraph/Backend.h"
 #include "../../RenderGraph/RenderGraphRuntime.h"
 #include "ORGUpscaling.h"
@@ -36,6 +37,9 @@
 #include "StreamlineInternal.h"
 
 using namespace StreamlineDetail;
+
+// FidelityFX's Vulkan backend assumes 3 frames in flight for its image views, and sl.fsr keeps them for this many.
+static_assert(RenderGraph::FrameClock::kSlots <= sl::kFSRHostFramesInFlight, "raise kFSRHostFramesInFlight in sl_fsr.h");
 
 namespace
 {

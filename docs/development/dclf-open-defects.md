@@ -600,8 +600,8 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 -   **FidelityFX destroys image views a frame too early** (`vkDestroyImageView-imageView-01026`, 2026-12-11). Its Vulkan backend
     destroys dispatch N - 3's views while it records dispatch N, and CS allows 4 frames in flight, so the GPU may still use them.
-    The fix is in the Streamline fork, not yet pinned: `sl.fsr` keeps the views for 8 evaluated frames (branch
-    `fix/fsr-view-retire`). Until it is pinned, `core-validation` fails on this id.
+    Fixed for the upscaler: `sl.fsr` keeps the views for 8 evaluated frames (Streamline 455ce89, decision 544). Open for frame
+    generation.
     - The upscaler's other rings hold 4 frames. Measured on AMD's DLL (RX 7800 XT, native Vulkan, run
       `1211-201307-vkcore-fsr-native-vulkan-tour-vkcore-ring-native2`): one dispatch a frame and at most 3 earlier ones unfinished
       when the next is recorded; a descriptor set is rewritten after 40 dispatches at the least, constants after 691, and a view is
@@ -610,7 +610,7 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     - Not measured: the D3D12 backend, whose source destroys nothing per frame, and frame generation. `sl.fsr_g` hands the same
       Vulkan backend to frame generation, whose interpolation context moves the view ring twice a frame, and `sl.fsr`'s wrapper does
       not cover it; no run has shown the error there.
-    - **Next:** pin the fix, then measure frame generation's rings the same way.
+    - **Next:** measure frame generation's rings the same way.
 
 -   BasicRHI held `timelinesMutex` across `vkGetSemaphoreCounterValue` / `vkSignalSemaphore`, a lock cycle with GPU-AV's
     queue thread. Both calls now run unlocked on a pinned timeline (BasicRHI 991c2aa). The layer's own semaphore timeouts
