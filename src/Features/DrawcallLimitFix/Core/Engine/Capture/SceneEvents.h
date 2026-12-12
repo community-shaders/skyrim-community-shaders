@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
@@ -99,7 +100,19 @@ namespace DCLF::Scene
 	// No wake, since Havok writes movers' transforms every frame. The next pass takes them.
 	inline RenderGraph::Frame::EventQueue<RE::NiPointer<RE::NiAVObject>> nodeEvents;
 
-	inline void PushProperty(const void* a_property) { propertyEvents.Push(a_property); }
+	/** @brief A property's changed values and the key that has the entries naming it classified again. */
+	inline void PushPropertyChange(const RE::BSShaderProperty* a_property, std::uint32_t a_fields)
+	{
+		if (a_property)
+			ChangeOrder::Push([&] { PushPropertyUpdate(a_property, a_fields); }, [&] { propertyEvents.Push(a_property); });
+	}
+
+	/** @brief PushPropertyChange for an alpha property. */
+	inline void PushAlphaChange(const RE::NiAlphaProperty* a_alpha, std::uint32_t a_fields)
+	{
+		if (a_alpha)
+			ChangeOrder::Push([&] { PushAlphaUpdate(a_alpha, a_fields); }, [&] { propertyEvents.Push(a_alpha); });
+	}
 
 	inline void PushNode(RE::NiAVObject* a_node)
 	{
@@ -212,8 +225,7 @@ namespace DCLF::Scene
 	/** @brief After one of NiSwitchNode's own child edits. */
 	inline void PushSwitchStructural(RE::NiNode* a_switch)
 	{
-		PushNodeUpdate(a_switch, SceneCapture::NodeRecord::kSwitch);
-		PushSwitch(a_switch, SwitchIndexOf(a_switch), true);
+		ChangeOrder::Push([&] { PushNodeUpdate(a_switch, SceneCapture::NodeRecord::kSwitch); }, [&] { PushSwitch(a_switch, SwitchIndexOf(a_switch), true); });
 	}
 
 	inline bool switchEventsInstalled = false;

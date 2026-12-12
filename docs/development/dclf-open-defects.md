@@ -311,10 +311,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 ## Parity checks and tooling
 
--   **Strict runs stop now and then on a joined material with no capture** (`no record of ... for material: unnamed`, native
-    Vulkan, about 1 in 17 `core-validation` runs). `Coordinator::BindJoinMaterial` finds no capture from the material's
-    hooks after the snapshot window. In play it is a counted miss. **Next:** log the geometry, its source and the
-    material's last write at the miss, then repeat `native-vulkan+core-validation` with `dclf.mirror_strict=true`.
 -   **No lab config makes a scene mirror miss fatal.** `CS_DCLF_MIRROR_STRICT` is set by hand (`--set
     dclf.mirror_strict=true`, `engine-mirror.md`). A normal run only counts and logs misses. **Next:** set it in the lab's
     base config once a run of each mode is clean with it.

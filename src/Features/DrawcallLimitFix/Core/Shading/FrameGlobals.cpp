@@ -197,7 +197,7 @@ namespace DCLF
 			auto& events = SceneTracker::SubtreeEvents();
 			if (a_root != subtree.root) {
 				// Drop the old root's events, then watch the new root before walking it. A store after the watch raises an event, one before is in the walk.
-				events.Discard();
+				events.Drain([](SceneTracker::SubtreeEvent&&) {});
 				SceneTracker::WatchSubtree(a_root);
 				SceneTracker::WatchSubtreeMembers({});
 				subtree = {};

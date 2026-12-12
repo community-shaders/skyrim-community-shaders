@@ -505,6 +505,11 @@ times in 1,200 steady frames.
     detour on vtable `0x2A` (`LodFadeRenderPasses`) pushes the property when `specularLODFade` or `envmapLODFade` moved. The
     `Sky::SetColor` detour pushes an external emittance colour that moved (`emittanceEvents`). `SetExternalEmittance`'s re-point of
     an effect property is a property event.
+-   **A change that is a record and a key** (a property's, a node's or a switch's, and the features' channels) is pushed record
+    first, and a pass drains the keys before the records (`ChangeOrder.h`). A key used up before its record arrives would leave the
+    object classified by the old values until its next write. The records go on a stack (`PushStack`, `SceneTracker`'s), which shows
+    a pass every finished push. An `EventQueue` can hide one behind a cell that another thread has claimed and not filled, so it
+    carries only keys, and other events that lose nothing by coming a pass later.
 -   **Node events**: Havok node writes and controller additions. A mirror update of a node's body or controllers, or of a
     geometry's dismember or skin, reclassifies its dependents (`ApplyMotionUpdate`). A sun entry node's membership change takes its
     other dependents (`rootDependents`).
@@ -697,9 +702,11 @@ A write captures the material (`MaterialPort::PushCapture`), and the scene lane 
 (`Core/Shading/MaterialWrites.h`, `MaterialSources.h`). The hooks: `BSLightingShaderPropertyFloatController` and
 `ColorController::Update`, the engine material vtables' `CopyMembers`, `OnLoadTextureSet`, `ClearTextures` and
 `ReceiveValuesFromRootMaterial`, the effect controllers (`Features/Effects/EffectWrites.cpp`), and CS's PBR writers through
-`NoteMaterialWritten` / `MaterialWriteScope`. A capture holds a reference and goes through a lock-free queue; the lane keeps the
-newest per material. A material the lane has never seen is asked of the render thread (`FrameView::ServeMaterialRequests`, at
-EarlyPrepass), whose answer wakes a pass. A capture or controller write confined to the frame-owned bytes (the texture transforms
+`NoteMaterialWritten` / `MaterialWriteScope`. A capture holds a reference and goes onto a lock-free stack (`PushStack`); the lane
+keeps the newest per material. The event that names a material, an attach's or a swap's, is pushed after the material's capture, and
+the lane takes the events first and the captures after. So it needs a container where a finished push is always visible: in a ring
+queue, a thread stopped in the middle of a push hides the finished ones behind it. A join whose material has no capture is counted as
+a mirror miss (`LiveReads::Miss::Material`) and tried again each pass until one arrives. A capture or controller write confined to the frame-owned bytes (the texture transforms
 and a port's declared frame spans, `Extensions::DifferOutsideFrameSpans`) captures nothing and rewrites no record.
 
 **Report, never repair.** A record found stale points to a write the events do not cover; repairing it silently is what hid the
