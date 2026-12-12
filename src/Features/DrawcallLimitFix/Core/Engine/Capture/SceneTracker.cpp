@@ -297,7 +297,9 @@ namespace DCLF
 		// The child's parent now, or for a parentless root the node whose array took it. A category edit is counted after the push, so a
 		// category capture that sees it is taken after the event is on the stack, and the pass that applies the capture has the event.
 		bool categoryEdit = false;
+		times.IndexBegins();
 		NoteEdit(a_child, a_parent ? a_parent : a_child->parent, event->captured != nullptr, true, ticket, event->captured.get(), &categoryEdit);
+		times.IndexEnds();
 		if (const auto* root = watchedRoot.load(std::memory_order_acquire); root && a_child != root && Under(a_child, root))
 			SubtreeEvents().Push(SubtreeEvent{ a_child, SubtreeEvent::Kind::Attached });
 		// The held detach of this child goes with its attach, so the scene pass applies them together as a move.

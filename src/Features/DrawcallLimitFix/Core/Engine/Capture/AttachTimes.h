@@ -42,6 +42,9 @@ namespace DCLF::AttachTimes
 			used = a_records && a_records->loaded;
 			geometries = a_records ? static_cast<std::uint32_t>(a_records->geometries.size()) : 0u;
 		}
+		/** @brief Around the scene index's part of the hook. */
+		void IndexBegins() { indexAt = child ? Now() : 0; }
+		void IndexEnds() { indexNs = child ? Now() - indexAt : 0; }
 
 	private:
 		static std::uint64_t Now();
@@ -49,7 +52,7 @@ namespace DCLF::AttachTimes
 
 		const RE::NiAVObject* child = nullptr;
 		const RE::NiAVObject* parent = nullptr;
-		std::uint64_t start = 0, capturedAt = 0;
+		std::uint64_t start = 0, capturedAt = 0, indexAt = 0, indexNs = 0;
 		std::uint32_t geometries = 0;
 		bool inWorld = false, used = false;
 	};
