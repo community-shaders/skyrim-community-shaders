@@ -1125,9 +1125,11 @@ namespace DCLF
 		};
 		/**
 		 * @brief Writes a skin's palette block if it changes: a_current and a_previous. Lists the block in a_blocks with its clock, natively
-		 * with a continued block's previous half to come from what was drawn. Returns whether it wrote.
+		 * with a continued block's previous half to come from what was drawn. A block that is not a_own's yet (a new owner) is listed even
+		 * when its sampled rows match: the drawn rows can hold a class block's last expansion, which the sampled rows never do. Returns
+		 * whether it listed the block.
 		 */
-		static bool WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_continued, std::uint8_t a_clock, const void* a_current,
+		static bool WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_own, bool a_continued, std::uint8_t a_clock, const void* a_current,
 			const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs);
 		struct PaletteRun
 		{
@@ -2536,7 +2538,7 @@ namespace DCLF
 			} else {
 				// A new owner's first palette has no motion either.
 				const auto* previous = block.continued ? sample.previous.data() : sample.current.data();
-				written = WritePalette(a_out, sample.boneOffset, sample.boneRows, block.continued, clock, sample.current.data(), previous, sampledBlocks, paletteRuns);
+				written = WritePalette(a_out, sample.boneOffset, sample.boneRows, block.own, block.continued, clock, sample.current.data(), previous, sampledBlocks, paletteRuns);
 			}
 			if (written) {
 				palettes.MarkRange(at.current, 2 * sample.boneRows);
@@ -2545,7 +2547,7 @@ namespace DCLF
 		}
 	}
 
-	bool FrameValues::Impl::WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_continued, std::uint8_t a_clock,
+	bool FrameValues::Impl::WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_own, bool a_continued, std::uint8_t a_clock,
 		const void* a_current, const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs)
 	{
 		auto& paletteOut = a_out.paletteOut;
@@ -2553,7 +2555,7 @@ namespace DCLF
 		const std::size_t bytes = std::size_t(a_rows) * sizeof(PaletteRow);
 		const bool previousChanges = std::memcmp(&paletteOut[at.previous], a_previous, bytes) != 0;
 		const bool currentChanges = std::memcmp(&paletteOut[at.current], a_current, bytes) != 0;
-		if (!previousChanges && !currentChanges)
+		if (a_own && !previousChanges && !currentChanges)
 			return false;
 		// The previous rows first: they may be read from the current ones.
 		if (previousChanges)
@@ -2940,7 +2942,7 @@ namespace DCLF
 		thread_local std::vector<PaletteRow> t_zeros;
 		if (t_zeros.size() < a_item.boneRows)
 			t_zeros.resize(a_item.boneRows, PaletteRow{});
-		return WritePalette(a_out, a_item.boneOffset, a_item.boneRows, false, kNoClock, t_zeros.data(), t_zeros.data(), a_mine.blocks, a_mine.paletteRuns);
+		return WritePalette(a_out, a_item.boneOffset, a_item.boneRows, a_own, false, kNoClock, t_zeros.data(), t_zeros.data(), a_mine.blocks, a_mine.paletteRuns);
 	}
 
 	bool FrameValues::Impl::SamplePalette(const Plan::Item& a_item, bool a_continued, bool a_own, const SampleOut& a_out, Changed& a_mine,
@@ -3007,7 +3009,7 @@ namespace DCLF
 		++a_mine.skins;
 		PoseWatch::OnPaletteSampled(geometry, current, item.boneRows);
 		PoseWatch::OnItem(&geometry, PoseWatch::ItemStep::Sampled);
-		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_continued, clock, current, previous, a_mine.blocks, a_mine.paletteRuns);
+		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_own, a_continued, clock, current, previous, a_mine.blocks, a_mine.paletteRuns);
 		if (parts) {
 			g_paletteUpdateNs.fetch_add(updated - begin, std::memory_order_relaxed);
 			g_paletteWriteNs.fetch_add(StallProbe::ClockNs() - updated, std::memory_order_relaxed);
