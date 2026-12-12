@@ -635,8 +635,6 @@ namespace DCLF
 	void PrimaryCull::NoteListStructure(const RE::NiNode* a_parent, RE::NiAVObject* a_child, bool a_attached)
 	{
 		Extensions::StandInStructure(a_parent);
-		if (const auto* input = Extensions::MainCullInput())
-			input->contribution.structure(a_parent);
 		const auto* objectRoot = listObjectRoot.load(std::memory_order_acquire);
 		if (!a_parent || !objectRoot)
 			return;

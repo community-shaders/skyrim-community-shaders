@@ -25,7 +25,6 @@ namespace DCLF::Engine::LiveReads
 		Ancestors,         // FrameValues: the ordered node and fade node on a parent chain
 		Under,             // FrameValues: the hidden third-person body's subtree test (parent chain)
 		WrittenOwner,      // FrameValues: a written item's owner (parent chain, user data)
-		IndexOwner,        // WriterPublish::Index: a target's owner (parent chain, user data)
 		OwnedByPlayer,     // FrameValues: the player's ownership of a due key (parent chain)
 		ListedRootBound,   // FrameValues: a listed root's world bound
 		FadeNode,          // FrameValues: a property's fade node row (fade node, parent chain)
@@ -59,11 +58,11 @@ namespace DCLF::Engine::LiveReads
 	{
 		ChainFacts,  // an object's owner and move keys (ScenePublish::ChainFactsOf)
 		OnChain,     // whether a node is on a geometry's chain (ScenePublish::OnChainOf)
-		Placement,   // a listed geometry's transform half with no actor, object or placement record (ScenePublish::PlacementOf)
-		OtherHalf,   // a row's other half (sun entry, fade node, forward sort) with no scene record (ScenePublish::ComposeNow)
+		Placement,   // a listed geometry's transform half with no actor, object or placement record (ScenePublish::SceneTable::PlacementOf)
+		OtherHalf,   // a row's other half (sun entry, fade node, forward sort) that the scene table lacks a value for (ScenePublish::SceneTable::Compose)
 		Palette,     // a skin's palette with no actor record and no placement palette of its size (ScenePublish::Placement::palette)
-		Shading,     // a property's shading inputs with no scene record (ScenePublish::ShadingOf)
-		Bound,       // a fade root's world bound with no node record (ScenePublish::BoundOf)
+		Shading,     // a property's shading inputs with no scene record (ScenePublish::SceneTable::ShadingOf)
+		Bound,       // a fade root's world bound with no node record (ScenePublish::SceneTable::BoundOf)
 		Unmirrored,  // a category node or a classified object with no mirror record (Coordinator)
 		Unpinned,    // a tracked geometry the coordinator found with no pin to take its reference from (Coordinator::AddGeometry)
 		FadeNode,    // a fade node on the geometry's mirror chain with no pin (Coordinator::AcquireFadeNode)

@@ -476,7 +476,7 @@ namespace DCLF
 			}
 			rootDumpInput = std::move(input);
 		}
-		structure.fetch_add(1, std::memory_order_relaxed);
+		dumps.fetch_add(1, std::memory_order_relaxed);
 
 		if (dump.log)
 			for (const auto& line : dump.lines)
@@ -609,7 +609,8 @@ namespace DCLF
 			if (everyRoot) {
 				// One short line per root, so two runs can be compared root by root.
 				float listed[4]{};
-				ScenePublish::BoundOf(root, listed);
+				if (const auto table = ScenePublish::NewestTable())
+					(void)table->BoundOf(root, listed);
 				std::int64_t room = -1;
 				const void* shared = nullptr;
 				const auto rootChain = DumpFacts(root).chain;
@@ -641,7 +642,8 @@ namespace DCLF
 			ScenePublish::ChainFacts facts;
 			const auto factsState = ScenePublish::ChainFactsOf(root, facts);
 			float bound[4]{};
-			const auto boundState = ScenePublish::BoundOf(root, bound);
+			const auto table = ScenePublish::NewestTable();
+			const auto boundState = table ? table->BoundOf(root, bound) : ScenePublish::ChainState::Unknown;
 			const auto gates = DumpFacts(root);
 			const auto& chain = gates.chain;
 			std::size_t roomDepth = chain.size();

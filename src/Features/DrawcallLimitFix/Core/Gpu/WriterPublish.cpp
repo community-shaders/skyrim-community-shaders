@@ -1214,7 +1214,7 @@ namespace DCLF::WriterPublish
 					if (it == index.end())
 						return;
 					for (const auto& target : it->second) {
-						if (!target.geometry || target.actor)
+						if (!target.geometry || target.actorID)
 							continue;
 						auto& [geometry, record] = batch.emplace_back();
 						geometry = target.geometry;
@@ -2080,37 +2080,18 @@ namespace DCLF::WriterPublish
 	{
 		if (!Indexing())
 			return 0;
-		// The owner's form type and ID: from the scene family's chain facts when it publishes, else read live.
-		RE::FormID ownerID = 0;
-		bool actor = false;
-		if (a_target.geometry && ScenePublish::Publishing()) {
-			ScenePublish::ChainFacts facts;
-			if (ScenePublish::ChainFactsOf(a_target.geometry, facts) != ScenePublish::ChainState::Unknown) {
-				ownerID = facts.ownerID;
-				actor = facts.ownerType == RE::FormType::ActorCharacter;
-			} else
-				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, a_target.geometry,
-					[&] { return Engine::LiveReads::Describe(a_target.geometry, "writer index owner"); });
-		} else if (a_target.geometry) {
-			Engine::LiveReads::Note(Engine::LiveReads::Site::IndexOwner);
-			const auto* reference = OwnerOf(a_target.geometry);
-			ownerID = reference ? reference->GetFormID() : 0;
-			actor = reference && reference->GetFormType() == RE::FormType::ActorCharacter;
-		}
 		std::uint64_t generation;
 		{
-			auto target = a_target;
-			target.actor = actor;
 			std::unique_lock guard(indexLock);
 			for (const void* key : a_keys)
-				index[key].push_back(target);
-			if (target.geometry && !a_keys.empty())
-				keyedTargets[target.geometry] += static_cast<std::uint32_t>(a_keys.size());
+				index[key].push_back(a_target);
+			if (a_target.geometry && !a_keys.empty())
+				keyedTargets[a_target.geometry] += static_cast<std::uint32_t>(a_keys.size());
 			generation = indexGeneration;
 		}
 		// An actor's geometry FrameValues starts drawing: the actor publishes it at the next sync point.
-		if (PublishesActors() && actor)
-			Actors::MarkDirty(ownerID, false);
+		if (PublishesActors() && a_target.actorID)
+			Actors::MarkDirty(a_target.actorID, false);
 		return generation;
 	}
 

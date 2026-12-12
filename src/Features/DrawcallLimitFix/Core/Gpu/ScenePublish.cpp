@@ -1,11 +1,11 @@
-// The simulation publication's scene family: the placement rows' other half, kept from events and composed at the lane's seal. See
-// ScenePublish.h.
+// The simulation publication's scene family: the scene's records, kept from events, and the tables a lane makes of them. See ScenePublish.h.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/AttachSeed.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneIndex.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeCheck.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneValues.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
@@ -18,7 +18,6 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 #include "Globals.h"
@@ -60,12 +59,6 @@ namespace DCLF::ScenePublish
 			while (at < a_value && !a_max.compare_exchange_weak(at, a_value, std::memory_order_relaxed)) {}
 		}
 
-		/** @brief Records are seeded at in-world attaches whenever the publication runs: the sampling job reads no engine (observe checks them). */
-		bool SeedsAtAttach()
-		{
-			return Publishing();
-		}
-
 		// ---- The records: the other half's inputs, written by the events on their threads ----
 
 		// The order of writes to a record: taken before the values are read, so a slow read never comes out newest.
@@ -74,7 +67,7 @@ namespace DCLF::ScenePublish
 		// Observe's diagnostics: what is publishing bounds on this thread (2 a writer's publish, 3 the particles job's end, 0 a root update).
 		thread_local std::uint8_t t_boundSource = 2;
 
-		/** @brief A record changed: the composer composes the entries that read it, off the main thread. Defined with the composer. */
+		/** @brief A record changed: the lane copies it and composes the entries that read it. Defined with the lane. */
 		void Wake();
 
 		/** @brief A watched node: its world bound and, for a BSFadeNode, its fade values. */
@@ -106,7 +99,6 @@ namespace DCLF::ScenePublish
 		struct PlacementEntry
 		{
 			Placement values;
-			bool read = false;  // read since its last take: a second read finds it settled
 			// The take holds the place the engine's world update wrote. A seed taken before that update (SeedAttached) does not: it
 			// is Pending until a write hook takes it again.
 			bool worldUpdated = true;
@@ -229,23 +221,26 @@ namespace DCLF::ScenePublish
 			if (Walks(a_index))
 				return;
 			BindlessPlacement row{};
-			auto& values = it->second.values;
+			Placement values;
 			values.previousTransform = sample(a_geometry, row, values.moving, values.drawnIsWorld);
 			std::memcpy(values.transform, &row, sizeof(values.transform));
-			if (a_palette && PaletteReadable(a_geometry)) {
-				// Readers copy the pointer under this shard's lock, so a palette only this entry holds is written in place.
-				std::shared_ptr<std::vector<std::array<float, 4>>> palette;
-				if (values.palette && values.palette.use_count() == 1)
-					palette = std::const_pointer_cast<std::vector<std::array<float, 4>>>(std::move(values.palette));
-				else
-					palette = std::make_shared<std::vector<std::array<float, 4>>>();
-				values.palette.reset();
-				if (WriterPublish::SamplePaletteRows(a_geometry, *palette))
-					values.palette = std::move(palette);
-			} else
-				values.palette.reset();
-			it->second.read = false;
+			static thread_local std::vector<std::array<float, 4>> palette;
+			palette.clear();
+			const bool skinned = a_palette && PaletteReadable(a_geometry) && WriterPublish::SamplePaletteRows(a_geometry, palette);
+			auto& held = it->second.values;
+			// Several keys name a geometry, so most takes find what the last one found. The same world with the same previous world is
+			// the same write: the engine's next update would have copied the one to the other.
+			const bool samePalette = skinned ? held.palette && *held.palette == palette : !held.palette;
+			if (held.write && samePalette && held.previousTransform == values.previousTransform && held.moving == values.moving && held.drawnIsWorld == values.drawnIsWorld &&
+				it->second.worldUpdated == a_worldUpdated && !std::memcmp(held.transform, values.transform, sizeof(values.transform)))
+				return;
+			values.write = ++shard.writes;
+			// A new one for new rows: the tables have the last ones.
+			if (skinned)
+				values.palette = samePalette ? held.palette : std::make_shared<const std::vector<std::array<float, 4>>>(palette);
+			held = std::move(values);
 			it->second.worldUpdated = a_worldUpdated;
+			a_index.MarkPlacement(shard, &a_geometry, it->second);
 		}
 
 		std::atomic<std::uint64_t> g_leftReads{ 0 }, g_awayWrites{ 0 };
@@ -266,33 +261,92 @@ namespace DCLF::ScenePublish
 
 		struct Counters
 		{
-			std::atomic<std::uint64_t> keptSets{ 0 }, entries{ 0 }, duplicates{ 0 }, keptNs{ 0 }, keptMaxNs{ 0 }, seeded{ 0 };
-			std::atomic<std::uint64_t> seals{ 0 }, sealNs{ 0 }, sealMaxNs{ 0 }, sealComposed{ 0 }, installs{ 0 }, installNs{ 0 }, installMaxNs{ 0 }, installComposed{ 0 }, sealLightsNs{ 0 }, sealDirtyNs{ 0 };
-			/** @brief The lane at the seals' or takes' cuts: from a cut's sending to its start, and the table's making. */
-			struct Cuts
-			{
-				std::atomic<std::uint64_t> waitNs{ 0 }, waitMaxNs{ 0 }, makeNs{ 0 }, makeMaxNs{ 0 };
-			} sealCuts, takeCuts;
+			std::atomic<std::uint64_t> keptSets{ 0 }, entries{ 0 }, duplicates{ 0 }, keptNs{ 0 }, keptMaxNs{ 0 };
+			std::atomic<std::uint64_t> seals{ 0 }, takes{ 0 }, takeNs{ 0 }, takeMaxNs{ 0 }, sealObserveNs{ 0 }, sealLightsNs{ 0 };
+			// The cuts: on the main thread, from its sending to the lane's start, and the table's making by its parts.
+			std::atomic<std::uint64_t> cuts{ 0 }, cutNs{ 0 }, cutMaxNs{ 0 }, waitNs{ 0 }, waitMaxNs{ 0 }, makeNs{ 0 }, makeMaxNs{ 0 }, makeTreeNs{ 0 };
 			std::atomic<std::uint64_t> cutsShared{ 0 }, cutsSharedMax{ 0 };  // cuts that got another one's table, and the most cuts one table was made for
-			std::atomic<std::uint64_t> sealObserveNs{ 0 }, sealComposeNs{ 0 }, sealCopyNs{ 0 }, takeMaxNs{ 0 };
-			std::atomic<std::uint64_t> composerPasses{ 0 }, composerNs{ 0 }, composerMaxNs{ 0 }, composerComposed{ 0 }, composerInstalls{ 0 };
-			std::atomic<std::uint64_t> tablesMade{ 0 }, changed{ 0 }, missing{ 0 }, pruned{ 0 }, pruneNs{ 0 }, pruneSliceMaxNs{ 0 };
-			std::atomic<std::uint64_t> mainEntries{ 0 }, takes{ 0 }, takeNs{ 0 }, takeComposed{ 0 }, mainTables{ 0 }, mainChanged{ 0 };
+			std::atomic<std::uint64_t> installs{ 0 }, installNs{ 0 }, installMaxNs{ 0 };
+			std::atomic<std::uint64_t> passes{ 0 }, passNs{ 0 }, passMaxNs{ 0 }, copyNs{ 0 }, composeNs{ 0 }, composed{ 0 };
+			std::atomic<std::uint64_t> tablesMade{ 0 }, changed{ 0 }, placed{ 0 }, missing{ 0 }, pruned{ 0 }, pruneNs{ 0 }, pruneSliceMaxNs{ 0 };
+			std::array<std::atomic<std::uint64_t>, 6> written{};  // values copied from the records, by SceneValues::Kind
+			// The lane's copies of the values: how many, how often one was made whole, and the values copied from one to another.
+			std::atomic<std::uint64_t> copies{ 0 }, wholes{ 0 }, copied{ 0 }, values{ 0 };
 			std::atomic<std::uint64_t> fadeNotes{ 0 }, fadeNotesOff{ 0 }, updates{ 0 }, boundPublishes{ 0 }, boundsRead{ 0 };
 			std::atomic<std::uint64_t> watchedLate{ 0 };
-			std::atomic<std::uint64_t> readRecord{ 0 }, readLive{ 0 };
-			// Free and observe: records seeded at in-world attaches, subtrees leaving the world, rows composed at their sample from them.
+			std::atomic<std::uint64_t> readComposed{ 0 }, readMissing{ 0 };
+			std::array<std::atomic<std::uint64_t>, 3> readMissingBy{};  // by ReadKind
+			// Records seeded at in-world attaches.
 			std::atomic<std::uint64_t> worldAttaches{ 0 }, worldGeometries{ 0 }, worldNs{ 0 }, worldMaxNs{ 0 };
 			std::atomic<std::uint64_t> placementReads{ 0 };
-			// GateFactsOf answers: a geometry's own structure, or a node's from a geometry under it.
-			std::atomic<std::uint64_t> gateGeometries{ 0 }, gateNodes{ 0 };
+			// GateFactsOf's answers, and the ones that had to wait for the lane.
+			std::atomic<std::uint64_t> gates{ 0 }, gatesPending{ 0 };
 			// Seeds taken before the world update wrote their place, and reads that found one still Pending.
 			std::atomic<std::uint64_t> seedsBeforeUpdate{ 0 }, placementPending{ 0 };
-			std::atomic<std::uint64_t> composedNow{ 0 }, composedNowMissing{ 0 }, seedChecked{ 0 }, seedDiffer{ 0 }, setsFromRecords{ 0 }, keptUnseeded{ 0 };
-			std::array<std::atomic<std::uint64_t>, 3> readLiveBy{};  // by ReadKind
 			// Observe, by site and pass kind (lane pass, main-only pass).
 			std::array<std::array<std::atomic<std::uint64_t>, 2>, 2> checked{}, noRecord{}, mismatched{};
 		} g_stats;
+
+		/** @brief What something took in each of the last updates. */
+		class UpdateTimes
+		{
+		public:
+			/** @brief Any thread: more of it in this update. */
+			void Add(std::uint64_t a_ns) { now.fetch_add(a_ns, std::memory_order_relaxed); }
+			/** @brief One thread: the update is over. */
+			void Next()
+			{
+				const auto ns = now.exchange(0, std::memory_order_relaxed);
+				const std::scoped_lock guard(lock);
+				if (samples.size() < kMost)
+					samples.push_back(ns);
+				else
+					samples[at++ % kMost] = ns;
+			}
+			/** @brief The median, the 99th percentile and the worst in microseconds. */
+			std::string Line()
+			{
+				std::vector<std::uint64_t> sorted;
+				{
+					const std::scoped_lock guard(lock);
+					sorted = samples;
+				}
+				if (sorted.empty())
+					return "-";
+				std::ranges::sort(sorted);
+				const auto part = [&](double a_part) { return sorted[static_cast<std::size_t>(a_part * static_cast<double>(sorted.size() - 1))] / 1000.0; };
+				return fmt::format("{:.1f}/{:.1f}/{:.1f}", part(0.5), part(0.99), part(1.0));
+			}
+
+		private:
+			static constexpr std::size_t kMost = 1u << 14;
+			std::atomic<std::uint64_t> now{ 0 };
+			std::mutex lock;
+			std::vector<std::uint64_t> samples;
+			std::size_t at = 0;
+		};
+		// The lane's passes and the tree's part of them. On the main thread: the takes and cuts, the hooks of attaches and detaches, and the
+		// tree's messages among those.
+		UpdateTimes g_laneTimes, g_treeTimes, g_mainTimes, g_hookTimes, g_messageTimes;
+
+		/** @brief Its scope's time is the update's when it is on the main thread. */
+		class MainTime
+		{
+		public:
+			explicit MainTime(UpdateTimes& a_times) :
+				times(FrameAnchors::IsMainThread() ? &a_times : nullptr), start(times ? NowNs() : 0) {}
+			MainTime(const MainTime&) = delete;
+			MainTime& operator=(const MainTime&) = delete;
+			~MainTime()
+			{
+				if (times)
+					times->Add(NowNs() - start);
+			}
+
+		private:
+			UpdateTimes* const times;
+			const std::uint64_t start;
+		};
 
 		// ---- Engine reads: on the writer's thread at an event, or in the sampling job's seed. Never at the seal ----
 
@@ -568,7 +622,33 @@ namespace DCLF::ScenePublish
 			}
 		}
 
-		// ---- Composing an entry's other half from the records (main thread, no engine reads) ----
+	}
+
+	/** @brief What composing reads of a geometry: its pointers, its ordered node and the fade nodes on its chain, with its ordinal under each. */
+	struct GeometryInputs
+	{
+		GeometryValues pointers;
+		const void* ordered = nullptr;
+		std::uint32_t orderedIndex = kNotFound;
+		std::vector<std::pair<const void*, std::uint32_t>> fadeNodes;
+	};
+
+	struct SceneValues : KeyedValues<NodeValues, PropertyValues, AlphaValues, GeometryInputs, PlacementEntry, std::array<float, 3>>
+	{
+		enum Kind : std::size_t
+		{
+			kNodes,
+			kProperties,
+			kAlphas,
+			kGeometries,
+			kPlacements,
+			kColours  // Sky's, which external emittance may point at
+		};
+	};
+
+	namespace
+	{
+		// ---- Composing an entry's other half from the values (no engine reads) ----
 
 		/** @brief The keys an entry's other half reads, by role. */
 		struct EntryKeys
@@ -589,111 +669,109 @@ namespace DCLF::ScenePublish
 			bool operator==(const EntryKeys&) const = default;
 		};
 
-		/** @brief The fade node row of a property's record (LodFadeNodeOf). False when its fade node has no record. */
-		bool FadeRow(const PropertyValues* a_property, float (&a_out)[4])
+		/** @brief The fade node row of a property (LodFadeNodeOf). False when its fade node has no values. */
+		bool FadeRow(const SceneValues& a_values, const PropertyValues* a_property, float (&a_out)[4])
 		{
 			if (!a_property || !a_property->fadeNode) {
 				a_out[0] = a_out[1] = a_out[2] = 0.0f;
 				a_out[3] = -1.0f;
 				return true;
 			}
-			NodeValues fade;
-			if (!g_index.nodes.Get(a_property->fadeNode, fade))
+			const auto* fade = a_values.Find<SceneValues::kNodes>(a_property->fadeNode);
+			if (!fade)
 				return false;
-			const auto row = LodFadeNodeRow(a_property->flags, fade.bound, fade.lodType, fade.ignoreFade);
+			const auto row = LodFadeNodeRow(a_property->flags, fade->bound, fade->lodType, fade->ignoreFade);
 			std::memcpy(a_out, row.data(), sizeof(a_out));
 			return true;
 		}
 
 		/**
-		* @brief An entry's other half from the records: false when one it needs is missing. a_place is the geometry's. Mirrors
-		* FrameValues' StoreListedRoot, StoreFadeNode and StoreForwardSort.
+		* @brief An entry's other half from a_values: false when one it needs is missing. Mirrors FrameValues' StoreListedRoot, StoreFadeNode
+		* and StoreForwardSort.
 		*/
-		bool Compose(const void* a_geometry, const void* a_listedRoot, bool a_layer, const Index::SortPlace& a_place, OtherHalf& a_out, EntryKeys& a_keys)
+		bool Compose(const SceneValues& a_values, const void* a_geometry, const void* a_listedRoot, bool a_layer, OtherHalf& a_out, EntryKeys& a_keys)
 		{
 			a_keys = {};
 			a_keys.keys[EntryKeys::kGeometry] = a_geometry;
 			a_keys.keys[EntryKeys::kRoot] = a_listedRoot;
 			std::memset(&a_out, 0, sizeof(a_out));
-			GeometryValues geometry;
-			if (!a_place.held || !g_index.geometries.Get(a_geometry, geometry))
+			const auto* inputs = a_values.Find<SceneValues::kGeometries>(a_geometry);
+			if (!inputs)
 				return false;
+			const auto& geometry = inputs->pointers;
 			a_keys.keys[EntryKeys::kProperty] = geometry.property;
 			a_keys.keys[EntryKeys::kAlpha] = geometry.alpha;
 			// The sun entry: the listed root's bound, or an unbounded sphere.
-			NodeValues root;
-			if (a_listedRoot) {
-				if (!g_index.nodes.Get(a_listedRoot, root))
-					return false;
-			}
-			if (a_listedRoot && root.bound[3] >= 0.0f)
-				std::memcpy(a_out.half, root.bound, sizeof(root.bound));
+			const auto* root = a_listedRoot ? a_values.Find<SceneValues::kNodes>(a_listedRoot) : nullptr;
+			if (a_listedRoot && !root)
+				return false;
+			if (root && root->bound[3] >= 0.0f)
+				std::memcpy(a_out.half, root->bound, sizeof(root->bound));
 			else
 				a_out.half[3] = std::numeric_limits<float>::max();
 			// The fade node.
-			PropertyValues property;
-			const bool hasProperty = geometry.property && g_index.properties.Get(geometry.property, property);
-			if (geometry.property && !hasProperty)
+			const auto* property = geometry.property ? a_values.Find<SceneValues::kProperties>(geometry.property) : nullptr;
+			if (geometry.property && !property)
 				return false;
-			a_keys.keys[EntryKeys::kFade] = hasProperty ? property.fadeNode : nullptr;
+			const void* fadeNode = property ? property->fadeNode : nullptr;
+			a_keys.keys[EntryKeys::kFade] = fadeNode;
 			float fadeRow[4];
-			if (!FadeRow(hasProperty ? &property : nullptr, fadeRow))
+			if (!FadeRow(a_values, property, fadeRow))
 				return false;
 			std::memcpy(a_out.half + 4, fadeRow, sizeof(fadeRow));
 			// The forward sort: a blended or fading part sorts at its ordered node's centre, or with its root's parts at the fade node's
 			// centre, last child first.
 			bool blended = false;
 			if (geometry.alpha) {
-				AlphaValues alpha;
-				if (!g_index.alphas.Get(geometry.alpha, alpha))
+				const auto* alpha = a_values.Find<SceneValues::kAlphas>(geometry.alpha);
+				if (!alpha)
 					return false;
-				blended = (alpha.flags & 1) != 0;
+				blended = (alpha->flags & 1) != 0;
 			}
-			if (!blended && hasProperty && property.lighting)
-				blended = property.materialAlpha < 1.0f;
-			const void* fadeNode = hasProperty ? property.fadeNode : nullptr;
+			if (!blended && property && property->lighting)
+				blended = property->materialAlpha < 1.0f;
 			std::uint32_t fadeIndex = kNotFound;
 			bool fadeOnChain = false;
-			for (const auto& [node, index] : a_place.fadeNodes)
+			for (const auto& [node, index] : inputs->fadeNodes)
 				if (node == fadeNode) {
 					fadeOnChain = true;
 					fadeIndex = index;
 				}
 			bool fading = false;
 			if (fadeOnChain) {
-				NodeValues fade;
-				if (!g_index.nodes.Get(fadeNode, fade))
+				const auto* fade = a_values.Find<SceneValues::kNodes>(fadeNode);
+				if (!fade)
 					return false;
-				fading = fade.currentFade < 1.0f;
+				fading = fade->currentFade < 1.0f;
 			}
 			if (blended || fading) {
-				const void* sort = a_place.ordered;
+				const void* sort = inputs->ordered;
 				if (!sort && fading)
 					sort = fadeNode;
-				const std::uint32_t index = a_place.ordered ? a_place.orderedIndex : fadeIndex;
+				const std::uint32_t index = inputs->ordered ? inputs->orderedIndex : fadeIndex;
 				a_keys.keys[EntryKeys::kSort] = sort;
 				if (sort && index != kNotFound) {
-					NodeValues node;
-					if (!g_index.nodes.Get(sort, node))
+					const auto* node = a_values.Find<SceneValues::kNodes>(sort);
+					if (!node)
 						return false;
 					std::uint32_t key = index;
-					if (sort == fadeNode && !a_place.ordered)
+					if (sort == fadeNode && !inputs->ordered)
 						key = 0xFFFFu - (std::min)(key, 0xFFFEu);
-					a_out.half[8] = node.bound[0];
-					a_out.half[9] = node.bound[1];
-					a_out.half[10] = node.bound[2];
+					a_out.half[8] = node->bound[0];
+					a_out.half[9] = node->bound[1];
+					a_out.half[10] = node->bound[2];
 					a_out.half[11] = std::bit_cast<float>(key + 1);
 				}
 			} else
-				a_keys.keys[EntryKeys::kSort] = a_place.ordered;
+				a_keys.keys[EntryKeys::kSort] = inputs->ordered;
 			// The layer's fade node.
 			if (a_layer && geometry.layer) {
 				a_keys.keys[EntryKeys::kLayer] = geometry.layer;
-				PropertyValues layer;
-				if (!g_index.properties.Get(geometry.layer, layer))
+				const auto* layer = a_values.Find<SceneValues::kProperties>(geometry.layer);
+				if (!layer)
 					return false;
-				a_keys.keys[EntryKeys::kLayerFade] = layer.fadeNode;
-				if (!FadeRow(&layer, a_out.layerFade))
+				a_keys.keys[EntryKeys::kLayerFade] = layer->fadeNode;
+				if (!FadeRow(a_values, layer, a_out.layerFade))
 					return false;
 			} else if (a_layer) {
 				a_out.layerFade[3] = -1.0f;
@@ -701,25 +779,23 @@ namespace DCLF::ScenePublish
 			return true;
 		}
 
-		// ---- The composed state: the kept set, its values and the index from record keys to entries ----
+		// ---- The lane's state: its copy of the values, and the kept set composed from it ----
 
-		/** @brief The composer's lane's own: only its pass has one (ComposerPass), and everything that reads or changes it takes it from there. */
+		/** @brief The lane's own: only its pass has one (ComposerPass), and everything that reads or changes it takes it from there. */
 		struct State
 		{
+			ValueCopies<SceneValues> copies;
+			std::shared_ptr<const SceneValues> sealed;  // the last one
 			std::shared_ptr<const Kept> kept;
 			std::vector<OtherHalf> values;  // by entry, as composed last
 			std::vector<std::uint8_t> valid;
 			// Kept across sets, updated by what a set adds and drops: each entry's record keys, and a record's key -> the entries that read it.
 			ankerl::unordered_dense::map<EntryKey, EntryKeys, EntryKeyHash> keys;
 			ankerl::unordered_dense::map<const void*, std::vector<EntryKey>> index;
-			std::vector<std::uint32_t> mainEntries;
-			std::shared_ptr<const SceneTable::MainValues> overlay;  // entries composed at takes that differ from the sealed values
-			ankerl::unordered_dense::set<const void*> changed;  // move keys of entries whose value changed since the last seal's table
-			std::vector<const void*> requeue;  // a take's fade keys that its table couldn't show: the next seal's
-			std::shared_ptr<const SceneTable> table;  // the last one made
-			std::uint64_t version = 0;                // its version
+			ankerl::unordered_dense::set<const void*> changed;  // move keys of entries whose value changed since the last table
+			std::uint64_t number = 0;                           // the last table's
 		};
-		// Changed keys wait in the lists, leaves wait, or a prune is due: a pass is wanted.
+		// Records wait to be copied, leaves wait, a prune is due, or messages for the tree wait: a pass is wanted.
 		std::atomic<bool> g_dirtyPending{ false }, g_leavesDue{ false }, g_pruneDue{ false }, g_treeDue{ false };
 		// The newest kept set the sampling job handed over. Never destroyed, as above.
 		std::atomic<std::shared_ptr<const Kept>>& KeptSlot()
@@ -727,11 +803,10 @@ namespace DCLF::ScenePublish
 			static auto* slot = new std::atomic<std::shared_ptr<const Kept>>();
 			return *slot;
 		}
-		// The sampling job's last kept set: SeedKept adopts records for what it did not hold.
-		std::shared_ptr<const Kept>& SeededSet()
+		std::atomic<std::shared_ptr<const SceneTable>>& NewestSlot()
 		{
-			static auto* kept = new std::shared_ptr<const Kept>();
-			return *kept;
+			static auto* slot = new std::atomic<std::shared_ptr<const SceneTable>>();
+			return *slot;
 		}
 
 		void IndexEntry(State& a_state, const EntryKey& a_entry, const EntryKeys& a_keys, int a_delta)
@@ -772,22 +847,15 @@ namespace DCLF::ScenePublish
 		};
 
 		/** @brief a_entries of a_kept composed into a_out, in parallel when many. */
-		void ComposeAll(const Kept& a_kept, const std::vector<std::uint32_t>& a_entries, std::vector<Composed>& a_out)
+		void ComposeAll(const SceneValues& a_values, const Kept& a_kept, const std::vector<std::uint32_t>& a_entries, std::vector<Composed>& a_out)
 		{
 			a_out.resize(a_entries.size());
-			const auto entryOf = [&](std::size_t a_at) -> const Entry& { return a_kept.entries[a_entries[a_at]]; };
 			const auto run = [&](std::size_t a_begin, std::size_t a_end) {
-				g_index.ForSortPlaces(
-					a_begin, a_end, [&](std::size_t a_at) -> const void* { return entryOf(a_at).geometry.get(); },
-					[&](std::size_t a_at, const Index::SortPlace& a_place) {
-						const auto& entry = entryOf(a_at);
-						auto& out = a_out[a_at];
-						if (!entry.geometry) {
-							out = {};
-							return;
-						}
-						out.valid = Compose(entry.geometry.get(), entry.listedRoot.get(), entry.layer, a_place, out.value, out.keys);
-					});
+				for (std::size_t at = a_begin; at < a_end; ++at) {
+					const auto& entry = a_kept.entries[a_entries[at]];
+					auto& out = a_out[at];
+					out.valid = Compose(a_values, entry.geometry.get(), entry.listedRoot.get(), entry.layer, out.value, out.keys);
+				}
 			};
 			if (a_entries.size() > 64)
 				RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", a_entries.size(), 32, run);
@@ -795,40 +863,29 @@ namespace DCLF::ScenePublish
 				run(0, a_entries.size());
 		}
 
-		/** @brief a_composed into the state. True when the entry's value or validity changed. */
+		/**
+		* @brief a_composed into the state. True when the entry's value changed. One that can't be composed keeps its last value: so do its rows,
+		* and there is nothing to sample them again for.
+		*/
 		bool Apply(State& a_state, std::uint32_t a_entry, const Composed& a_composed)
 		{
 			const auto& entry = a_state.kept->entries[a_entry];
 			SetKeys(a_state, EntryKey{ entry.geometry.get(), entry.listedRoot.get() }, a_composed.keys);
-			const bool changed = (a_state.valid[a_entry] != 0) != a_composed.valid ||
-			                     (a_composed.valid && std::memcmp(&a_state.values[a_entry], &a_composed.value, sizeof(OtherHalf)) != 0);
-			if (!a_composed.valid && a_state.kept->entries[a_entry].geometry)
+			if (!a_composed.valid) {
 				g_stats.missing.fetch_add(1, std::memory_order_relaxed);
-			a_state.valid[a_entry] = a_composed.valid ? 1 : 0;
+				return false;
+			}
+			const bool changed = !std::exchange(a_state.valid[a_entry], std::uint8_t{ 1 }) || std::memcmp(&a_state.values[a_entry], &a_composed.value, sizeof(OtherHalf)) != 0;
 			a_state.values[a_entry] = a_composed.value;
 			return changed;
 		}
 
-		void AddKeys(const Entry& a_entry, std::vector<const void*>& a_changed)
+		void AddKeys(State& a_state, std::uint32_t a_entry)
 		{
-			a_changed.push_back(a_entry.geometry.get());
-			if (a_entry.listedRoot)
-				a_changed.push_back(a_entry.listedRoot.get());
-		}
-		void AddKeys(const Entry& a_entry, KeySet& a_changed)
-		{
-			a_changed.insert(a_entry.geometry.get());
-			if (a_entry.listedRoot)
-				a_changed.insert(a_entry.listedRoot.get());
-		}
-
-		/** @brief Compositions into the state. The move keys of the entries whose value changed go to a_changed. */
-		template <class Keys>
-		void ApplyAll(State& a_state, const std::vector<std::uint32_t>& a_entries, const std::vector<Composed>& a_composed, Keys& a_changed)
-		{
-			for (std::size_t i = 0; i < a_entries.size(); ++i)
-				if (Apply(a_state, a_entries[i], a_composed[i]))
-					AddKeys(a_state.kept->entries[a_entries[i]], a_changed);
+			const auto& entry = a_state.kept->entries[a_entry];
+			a_state.changed.insert(entry.geometry.get());
+			if (entry.listedRoot)
+				a_state.changed.insert(entry.listedRoot.get());
 		}
 
 		/** @brief The entries of a_state's set that read the keys, sorted and once each. */
@@ -843,114 +900,72 @@ namespace DCLF::ScenePublish
 			a_out.erase(std::ranges::unique(a_out).begin(), a_out.end());
 		}
 
-		/** @brief The entries that read a_keys, or the keys an earlier table left over, composed again. Returns how many. */
-		std::size_t ComposeKeys(State& a_state, std::vector<const void*>& a_keys, ankerl::unordered_dense::set<const void*>& a_changed)
+		/** @brief The entries that read a_keys, composed again. */
+		void ComposeAgain(State& a_state, const std::vector<const void*>& a_keys)
 		{
-			a_keys.insert(a_keys.end(), a_state.requeue.begin(), a_state.requeue.end());
-			a_state.requeue.clear();
 			std::vector<std::uint32_t> entries;
 			EntriesOf(a_state, a_keys, entries);
 			std::vector<Composed> composed;
-			ComposeAll(*a_state.kept, entries, composed);
-			ApplyAll(a_state, entries, composed, a_changed);
-			return entries.size();
+			ComposeAll(a_state.copies.Written(), *a_state.kept, entries, composed);
+			for (std::size_t i = 0; i < entries.size(); ++i)
+				if (Apply(a_state, entries[i], composed[i]))
+					AddKeys(a_state, entries[i]);
+			g_stats.composed.fetch_add(entries.size(), std::memory_order_relaxed);
 		}
 
 		/** @brief An engine reference the index let go of, to the engine lane. */
 		constexpr auto kToEngineLane = [](auto&& a_reference) { EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(a_reference))); };
 
 		/**
-		* @brief Installs a new kept set. Entries the last set held keep their values unless a_dirty names one of their records; the rest are
-		* composed. The records nothing reads any more go every few sets.
+		* @brief Installs a new kept set. An entry the last set held keeps its value unless a_keys has one of its records. The rest are
+		* composed, and count as changed: their rows may have been sampled from a table before this one.
 		*/
-		void Install(State& a_state, std::shared_ptr<const Kept> a_kept, std::vector<const void*>& a_dirty)
+		void Install(State& a_state, std::shared_ptr<const Kept> a_kept, const std::vector<const void*>& a_keys)
 		{
 			const auto start = NowNs();
-			const std::size_t count = a_kept->entries.size();
-			// The last set's entries whose records changed: composed again, not carried.
-			ankerl::unordered_dense::set<EntryKey, EntryKeyHash> dirty;
-			const auto previous = a_state.kept;
-			a_dirty.insert(a_dirty.end(), a_state.requeue.begin(), a_state.requeue.end());
-			a_state.requeue.clear();
-			if (previous) {
-				std::vector<std::uint32_t> touched;
-				EntriesOf(a_state, a_dirty, touched);
-				for (const auto i : touched) {
-					const auto& entry = previous->entries[i];
-					dirty.insert(EntryKey{ entry.geometry.get(), entry.listedRoot.get() });
-				}
-			}
-			std::vector<std::uint32_t> compose;
-			for (std::size_t i = 0; i < count; ++i) {
-				const auto& entry = a_kept->entries[i];
-				if (!entry.geometry)
-					continue;
-				const EntryKey key{ entry.geometry.get(), entry.listedRoot.get() };
-				if (!previous || dirty.contains(key) || !previous->at.contains(key))
-					compose.push_back(static_cast<std::uint32_t>(i));
-			}
-			std::vector<Composed> composed;
-			ComposeAll(*a_kept, compose, composed);
-			std::vector<std::uint32_t> mainEntries;
-			constexpr std::size_t kSlice = 64;  // a hold's share, as in ForSortPlaces
-			for (std::size_t begin = 0; begin < count; begin += kSlice) {
-				const std::shared_lock structures(g_index.structureLock);
-				for (std::size_t i = begin; i < (std::min)(count, begin + kSlice); ++i)
-					if (const auto& entry = a_kept->entries[i]; entry.geometry)
-						if (const auto it = g_index.structures.find(entry.geometry.get()); it != g_index.structures.end() && it->second.mainOwned)
-							mainEntries.push_back(static_cast<std::uint32_t>(i));
-			}
-			State next;
-			next.kept = std::move(a_kept);
-			next.keys = std::move(a_state.keys);
-			next.index = std::move(a_state.index);
-			next.changed = std::move(a_state.changed);
-			next.table = std::move(a_state.table);
-			next.version = a_state.version;
-			next.values.resize(count);
-			next.valid.assign(count, 0);
-			// Carried entries: their values as composed last.
-			for (std::size_t i = 0; i < count; ++i) {
-				const auto& entry = next.kept->entries[i];
-				if (!entry.geometry || !previous)
-					continue;
-				if (const auto old = previous->at.find(EntryKey{ entry.geometry.get(), entry.listedRoot.get() }); old != previous->at.end()) {
-					next.values[i] = a_state.values[old->second];
-					next.valid[i] = a_state.valid[old->second];
-				}
+			if (a_state.kept)
+				ComposeAgain(a_state, a_keys);
+			const auto previous = std::exchange(a_state.kept, std::move(a_kept));
+			const auto& entries = a_state.kept->entries;
+			const auto values = std::exchange(a_state.values, std::vector<OtherHalf>(entries.size()));
+			const auto valid = std::exchange(a_state.valid, std::vector<std::uint8_t>(entries.size(), 0));
+			std::vector<std::uint32_t> fresh;
+			for (std::uint32_t i = 0; i < entries.size(); ++i) {
+				if (previous)
+					if (const auto last = previous->at.find(EntryKey{ entries[i].geometry.get(), entries[i].listedRoot.get() }); last != previous->at.end()) {
+						a_state.values[i] = values[last->second];
+						a_state.valid[i] = valid[last->second];
+						continue;
+					}
+				fresh.push_back(i);
 			}
 			// The last set's entries this one drops leave the index.
 			if (previous)
 				for (const auto& entry : previous->entries) {
 					const EntryKey key{ entry.geometry.get(), entry.listedRoot.get() };
-					if (next.kept->at.contains(key))
+					if (a_state.kept->at.contains(key))
 						continue;
-					if (const auto it = next.keys.find(key); it != next.keys.end()) {
-						IndexEntry(next, key, it->second, -1);
-						next.keys.erase(it);
+					if (const auto it = a_state.keys.find(key); it != a_state.keys.end()) {
+						IndexEntry(a_state, key, it->second, -1);
+						a_state.keys.erase(it);
 					}
 				}
-			// New and dirty entries.
-			for (std::size_t c = 0; c < compose.size(); ++c) {
-				const auto i = compose[c];
-				Apply(next, i, composed[c]);
-				AddKeys(next.kept->entries[i], next.changed);
+			std::vector<Composed> composed;
+			ComposeAll(a_state.copies.Written(), *a_state.kept, fresh, composed);
+			for (std::size_t i = 0; i < fresh.size(); ++i) {
+				(void)Apply(a_state, fresh[i], composed[i]);
+				AddKeys(a_state, fresh[i]);
 			}
-			next.mainEntries = std::move(mainEntries);
-			g_stats.installComposed.fetch_add(compose.size(), std::memory_order_relaxed);
-			g_stats.mainEntries.store(next.mainEntries.size(), std::memory_order_relaxed);
-			a_state = std::move(next);
+			g_stats.composed.fetch_add(fresh.size(), std::memory_order_relaxed);
 			// Every few sets, since a set mostly carries the last one's entries. A pass does it when no cut waits.
-			static std::uint64_t installs = 0;
-			if (++installs % 8 == 0)
+			if (g_stats.installs.fetch_add(1, std::memory_order_relaxed) % 8 == 7)
 				g_pruneDue.store(true, std::memory_order_release);
 			const auto ns = NowNs() - start;
-			g_stats.installs.fetch_add(1, std::memory_order_relaxed);
 			g_stats.installNs.fetch_add(ns, std::memory_order_relaxed);
 			AddMax(g_stats.installMaxNs, ns);
 		}
 
-		// ---- The composer: composes the entries whose records changed, off the main thread ----
+		// ---- The lane: copies the written records, composes what reads them and makes the tables, off the main thread ----
 
 		// A pass is queued.
 		std::atomic<bool> g_woken{ false };
@@ -1005,12 +1020,12 @@ namespace DCLF::ScenePublish
 		/** @brief A message for the scene tree was sent. Any thread. */
 		void WakeTree() { WakeFor(g_treeDue); }
 
-		/** @brief The main thread's seal or take, on its way to the lane: the step that gets the table the lane makes for it. */
+		/** @brief The main thread's cut, on its way to the lane. */
 		struct Cut
 		{
-			bool seal = false;
-			std::shared_ptr<SceneStep> step;
+			std::shared_ptr<Promised<SceneTable>> table;
 			std::uint64_t sentNs = 0;
+			bool update = false;  // the first one since an update's seal
 		};
 		org::async::InboxQueue<Cut>& Cuts()
 		{
@@ -1022,22 +1037,84 @@ namespace DCLF::ScenePublish
 		std::atomic<std::uint32_t> g_cutsWaiting{ 0 };
 		bool CutsWait() { return g_cutsWaiting.load(std::memory_order_relaxed) != 0; }
 
-		/** @brief Every record's dirty key a_drain names, sorted and once each (the structure's with the changed ones). */
-		std::vector<const void*> TakeDirty(Drain a_drain)
+		// Sky's colours, which external emittance may point at (FUN_141480fc0). Sky::SetColor writes them in place. A few fixed addresses.
+		std::shared_mutex g_skyColourLock;
+		ankerl::unordered_dense::map<const void*, std::array<float, 3>> g_skyColours;
+		std::atomic<bool> g_skyColoursWritten{ false };
+
+		/**
+		* @brief Every record written since the last call into the lane's copy. What was written before the call is in it, and what comes
+		* meanwhile is too or is taken by the next call. Returns the keys that an other half reads.
+		*/
+		std::vector<const void*> TakeWrites(State& a_state)
 		{
-			std::vector<const void*> keys;
-			g_index.nodes.TakeDirty(keys, a_drain);
-			if (a_drain != Drain::Fade) {
-				g_index.properties.TakeDirty(keys, a_drain);
-				g_index.alphas.TakeDirty(keys, a_drain);
-				g_index.geometries.TakeDirty(keys, a_drain);
+			std::vector<const void*> all;
+			auto& copies = a_state.copies;
+			// Out of the records first, so that their locks are held for the copying alone.
+			const auto into = [&]<std::size_t Kind, class V>(std::integral_constant<std::size_t, Kind>, std::type_identity<V>, auto&& a_take, bool a_composed) {
+				static thread_local std::vector<std::pair<const void*, std::optional<V>>> taken;
+				a_take([](const void* a_key, const V* a_values) { taken.emplace_back(a_key, a_values ? std::optional<V>(*a_values) : std::nullopt); });
+				for (auto& [key, values] : taken) {
+					if (values)
+						copies.Write<Kind>(key, std::move(*values));
+					else
+						copies.Remove<Kind>(key);
+					if (a_composed)
+						all.push_back(key);
+				}
+				g_stats.written[Kind].fetch_add(taken.size(), std::memory_order_relaxed);
+				taken.clear();
+			};
+			const auto records = [](auto& a_records) { return [&a_records](auto&& a_to) { a_records.TakeWritten(a_to); }; };
+			into(std::integral_constant<std::size_t, SceneValues::kNodes>{}, std::type_identity<NodeValues>{}, records(g_index.nodes), true);
+			into(std::integral_constant<std::size_t, SceneValues::kProperties>{}, std::type_identity<PropertyValues>{}, records(g_index.properties), true);
+			into(std::integral_constant<std::size_t, SceneValues::kAlphas>{}, std::type_identity<AlphaValues>{}, records(g_index.alphas), true);
+			into(std::integral_constant<std::size_t, SceneValues::kPlacements>{}, std::type_identity<PlacementEntry>{}, [](auto&& a_to) { g_index.TakeWrittenPlacements(a_to); }, false);
+			// A geometry's structure and its pointers change on their own, so both are read again.
+			std::vector<const void*> geometries;
+			g_index.geometries.TakeWritten([&](const void* a_key, const GeometryValues*) { geometries.push_back(a_key); });
+			{
 				const std::unique_lock lock(g_index.structureLock);
-				keys.insert(keys.end(), g_index.structureDirty.begin(), g_index.structureDirty.end());
+				geometries.insert(geometries.end(), g_index.structureDirty.begin(), g_index.structureDirty.end());
 				g_index.structureDirty.clear();
 			}
-			std::ranges::sort(keys);
-			keys.erase(std::ranges::unique(keys).begin(), keys.end());
-			return keys;
+			std::ranges::sort(geometries);
+			geometries.erase(std::ranges::unique(geometries).begin(), geometries.end());
+			g_index.ForSortPlaces(
+				0, geometries.size(), [&](std::size_t a_at) { return geometries[a_at]; },
+				[&](std::size_t a_at, const Index::SortPlace& a_place) {
+					GeometryValues pointers;
+					if (a_place.held && g_index.geometries.Get(geometries[a_at], pointers))
+						copies.Write<SceneValues::kGeometries>(geometries[a_at], GeometryInputs{ pointers, a_place.ordered, a_place.orderedIndex, a_place.fadeNodes });
+					else
+						copies.Remove<SceneValues::kGeometries>(geometries[a_at]);
+				});
+			g_stats.written[SceneValues::kGeometries].fetch_add(geometries.size(), std::memory_order_relaxed);
+			all.insert(all.end(), geometries.begin(), geometries.end());
+			if (g_skyColoursWritten.exchange(false, std::memory_order_acq_rel)) {
+				const std::shared_lock lock(g_skyColourLock);
+				for (const auto& [key, colour] : g_skyColours)
+					if (const auto* held = copies.Written().Find<SceneValues::kColours>(key); !held || *held != colour) {
+						copies.Write<SceneValues::kColours>(key, colour);
+						g_stats.written[SceneValues::kColours].fetch_add(1, std::memory_order_relaxed);
+					}
+			}
+			return all;
+		}
+
+		/** @brief What was written since the last call, copied and composed. */
+		void TakeAndCompose(State& a_state)
+		{
+			const auto start = NowNs();
+			g_dirtyPending.store(false, std::memory_order_release);
+			const auto keys = TakeWrites(a_state);
+			const auto copied = NowNs();
+			if (auto kept = KeptSlot().load(std::memory_order_acquire); kept != a_state.kept)
+				Install(a_state, std::move(kept), keys);
+			else if (kept)
+				ComposeAgain(a_state, keys);
+			g_stats.copyNs.fetch_add(copied - start, std::memory_order_relaxed);
+			g_stats.composeNs.fetch_add(NowNs() - copied, std::memory_order_relaxed);
 		}
 
 		std::string KindsOf(const IndexReport& a_report)
@@ -1207,7 +1284,10 @@ namespace DCLF::ScenePublish
 			if (CutsWait() || !g_treeDue.exchange(false, std::memory_order_acq_rel))
 				return;
 			g_lastPassNs.store(NowNs(), std::memory_order_relaxed);
-			if (!TreeLane::Pass([] { return !CutsWait(); })) {
+			const auto start = NowNs();
+			const bool done = TreeLane::Pass([] { return !CutsWait(); }, true);
+			g_treeTimes.Add(NowNs() - start);
+			if (!done) {
 				g_treeDue.store(true, std::memory_order_release);
 				WakeWaiting();
 			}
@@ -1228,7 +1308,7 @@ namespace DCLF::ScenePublish
 			const auto checked = FinishLeavesToCheck();
 			if (!g_check)
 				(void)RunLeaves(~std::uint64_t{ 0 }, [] { return true; });
-			(void)TreeLane::Pass([] { return true; });
+			(void)TreeLane::Pass([] { return true; }, false);
 			IndexReport report;
 			if (const auto tree = TreeLane::Read())
 				CompareTree(g_index, *tree, Engine::kMaxParentDepth, TreeLane::FirstCapture(), Engine::EmptyFadeNode(), report);
@@ -1245,45 +1325,30 @@ namespace DCLF::ScenePublish
 			}
 		}
 
-		/**
-		* @brief One composer pass: the tables of the cuts that wait, then a newer kept set is installed or the entries whose records changed
-		* since the last drain are composed. The fade-dirty keys stay for the cuts.
-		*/
+		/** @brief One pass of the lane: the tables of the cuts that wait, then what was written since, the tree's messages, the leaves and a prune. */
 		void ComposerPass()
 		{
 			// Never destroyed: nothing may release engine objects at the process's end.
 			static auto& state = *new State();
+			const auto start = NowNs();
+			// Before the work is looked for: what comes later wakes another pass.
 			g_woken.store(false, std::memory_order_seq_cst);
 			MakeTables(state);
-			if (!g_dirtyPending.load(std::memory_order_seq_cst)) {
-				TreePass();
-				LeavePass();
-				PrunePass(state);
-				return;
+			if (g_dirtyPending.load(std::memory_order_seq_cst)) {
+				g_lastPassNs.store(start, std::memory_order_relaxed);
+				TakeAndCompose(state);
+				static std::uint64_t passes = 0;
+				if (++passes % 256 == 0)
+					SweepLights();
 			}
-			g_dirtyPending.store(false, std::memory_order_release);
-			const auto start = NowNs();
-			g_lastPassNs.store(start, std::memory_order_relaxed);
-			auto keys = TakeDirty(Drain::Changed);
-			auto kept = KeptSlot().load(std::memory_order_acquire);
-			std::size_t composedCount = 0;
-			if (kept && kept != state.kept) {
-				Install(state, std::move(kept), keys);
-				g_stats.composerInstalls.fetch_add(1, std::memory_order_relaxed);
-			} else if (state.kept && !keys.empty()) {
-				composedCount = ComposeKeys(state, keys, state.changed);
-			}
-			static std::uint64_t passes = 0;
-			if (++passes % 256 == 0)
-				SweepLights();
 			TreePass();
 			LeavePass();
 			PrunePass(state);
 			const auto ns = NowNs() - start;
-			g_stats.composerPasses.fetch_add(1, std::memory_order_relaxed);
-			g_stats.composerNs.fetch_add(ns, std::memory_order_relaxed);
-			g_stats.composerComposed.fetch_add(composedCount, std::memory_order_relaxed);
-			AddMax(g_stats.composerMaxNs, ns);
+			g_laneTimes.Add(ns);
+			g_stats.passes.fetch_add(1, std::memory_order_relaxed);
+			g_stats.passNs.fetch_add(ns, std::memory_order_relaxed);
+			AddMax(g_stats.passMaxNs, ns);
 		}
 
 		// ---- Lights: the shadow scene node's lights, kept from SWF's light queue calls and the writers' events ----
@@ -1588,151 +1653,91 @@ namespace DCLF::ScenePublish
 			}
 		}
 
-		/**
-		* @brief A seal's table: every write before the cut, and any that came since, composed and copied. The last table again when nothing
-		* changed.
-		*/
-		void SealTable(State& a_state)
+		/** @brief The table of the writes before the cuts that were taken, and of any that came since. */
+		std::shared_ptr<const SceneTable> MakeTable(State& a_state)
 		{
+			// The tree first, then the records: an attach's records are written before its message is sent, so what the tree has in the world
+			// below the floor has its records here.
 			const auto start = NowNs();
-			auto kept = KeptSlot().load(std::memory_order_acquire);
-			g_dirtyPending.store(false, std::memory_order_release);
-			auto dirty = TakeDirty(Drain::All);
-			const auto drained = NowNs();
-			if (kept && kept != a_state.kept)
-				Install(a_state, std::move(kept), dirty);
-			else if (a_state.kept)
-				g_stats.sealComposed.fetch_add(ComposeKeys(a_state, dirty, a_state.changed), std::memory_order_relaxed);
-			const auto composed = NowNs();
-			auto changed = std::make_shared<std::vector<const void*>>(std::move(a_state.changed).extract());
-			a_state.changed.clear();
-			const auto* previous = a_state.table.get();
-			if (!previous || previous->kept != a_state.kept || !changed->empty() || previous->mainValues) {
-				auto table = std::make_shared<SceneTable>();
-				if (a_state.kept) {
-					// Entries with no record are left out: their rows read live.
-					auto values = std::make_shared<std::vector<OtherHalf>>(a_state.values);
-					for (std::size_t i = 0; i < a_state.valid.size(); ++i)
-						if (!a_state.valid[i])
-							(*values)[i].half[3] = std::numeric_limits<float>::quiet_NaN();
-					table->values = std::move(values);
-				}
-				a_state.overlay = nullptr;
-				table->kept = a_state.kept;
-				g_stats.changed.fetch_add(changed->size(), std::memory_order_relaxed);
-				table->changed = std::move(changed);
-				table->version = ++a_state.version;
-				table->after = previous ? previous->version : 0;
+			(void)TreeLane::Pass([] { return true; }, false);
+			const auto treeNs = NowNs() - start;
+			g_treeTimes.Add(treeNs);
+			g_stats.makeTreeNs.fetch_add(treeNs, std::memory_order_relaxed);
+			auto table = std::make_shared<SceneTable>();
+			table->floor = TreeLane::Applied();
+			TakeAndCompose(a_state);
+			const auto last = NewestSlot().load(std::memory_order_acquire);
+			if (!last || a_state.copies.Changed() || !a_state.changed.empty()) {
+				auto [values, written] = a_state.copies.Seal();
+				a_state.sealed = std::move(values);
+				++a_state.number;
+				table->placed = { written, &written->keys[SceneValues::kPlacements] };
+				table->changed = std::make_shared<const std::vector<const void*>>(std::exchange(a_state.changed, {}).extract());
 				g_stats.tablesMade.fetch_add(1, std::memory_order_relaxed);
-				a_state.table = std::move(table);
+				g_stats.changed.fetch_add(table->changed->size(), std::memory_order_relaxed);
+				g_stats.placed.fetch_add(table->placed->size(), std::memory_order_relaxed);
+				g_stats.copies.store(a_state.copies.Copies(), std::memory_order_relaxed);
+				g_stats.wholes.store(a_state.copies.wholes, std::memory_order_relaxed);
+				g_stats.copied.store(a_state.copies.copied, std::memory_order_relaxed);
+				g_stats.values.store(a_state.sealed->Size(), std::memory_order_relaxed);
+			} else {
+				// The same one, with the later floor.
+				table->placed = last->placed;
+				table->changed = last->changed;
 			}
-			g_stats.sealDirtyNs.fetch_add(drained - start, std::memory_order_relaxed);
-			g_stats.sealComposeNs.fetch_add(composed - drained, std::memory_order_relaxed);
-			g_stats.sealCopyNs.fetch_add(NowNs() - composed, std::memory_order_relaxed);
-		}
-
-		/**
-		* @brief A take's table: the player's and projectiles' entries (written on the main thread when decoupled) and the entries under a fade
-		* node whose fade changed, composed again into an overlay on the last table. That table again when nothing changed.
-		*/
-		void TakeTable(State& a_state)
-		{
-			const auto dirty = TakeDirty(Drain::Fade);
-			const auto current = a_state.table;
-			if (!current || !current->values || current->kept != a_state.kept || !a_state.kept) {
-				// No table of this set yet (it was installed after the last seal): the fade keys wait for the next one.
-				a_state.requeue.insert(a_state.requeue.end(), dirty.begin(), dirty.end());
-				return;
-			}
-			std::vector<std::uint32_t> entries;
-			EntriesOf(a_state, dirty, entries);
-			entries.insert(entries.end(), a_state.mainEntries.begin(), a_state.mainEntries.end());
-			std::ranges::sort(entries);
-			entries.erase(std::ranges::unique(entries).begin(), entries.end());
-			std::vector<Composed> composed;
-			ComposeAll(*a_state.kept, entries, composed);
-			std::vector<const void*> applied;
-			ApplyAll(a_state, entries, composed, applied);
-			g_stats.takeComposed.fetch_add(entries.size(), std::memory_order_relaxed);
-			// Compared with the last table, not the state: the composer may have applied a value since the seal, which only this
-			// table's overlay carries to the readers before the next seal.
-			std::vector<const void*> changed;
-			std::shared_ptr<SceneTable::MainValues> overlay;
-			for (const auto i : entries) {
-				OtherHalf value = a_state.values[i];
-				if (!a_state.valid[i])
-					value.half[3] = std::numeric_limits<float>::quiet_NaN();
-				const OtherHalf* shown = &(*current->values)[i];
-				if (current->mainValues)
-					if (const auto it = current->mainValues->find(i); it != current->mainValues->end())
-						shown = &it->second;
-				if (std::memcmp(shown, &value, sizeof(value)) == 0)
-					continue;
-				AddKeys(a_state.kept->entries[i], changed);
-				if (!overlay)
-					overlay = a_state.overlay ? std::make_shared<SceneTable::MainValues>(*a_state.overlay) : std::make_shared<SceneTable::MainValues>();
-				if (std::memcmp(&(*current->values)[i], &value, sizeof(value)) != 0)
-					overlay->insert_or_assign(i, value);
-				else
-					overlay->erase(i);
-			}
-			if (changed.empty())
-				return;
-			std::ranges::sort(changed);
-			changed.erase(std::ranges::unique(changed).begin(), changed.end());
-			auto table = std::make_shared<SceneTable>(*current);
-			if (overlay->empty())
-				table->mainValues = nullptr;
-			else
-				table->mainValues = overlay;
-			a_state.overlay = std::move(overlay);
-			g_stats.mainChanged.fetch_add(changed.size(), std::memory_order_relaxed);
-			table->changed = std::make_shared<const std::vector<const void*>>(std::move(changed));
-			table->after = current->version;
-			table->version = ++a_state.version;
-			g_stats.mainTables.fetch_add(1, std::memory_order_relaxed);
-			a_state.table = std::move(table);
+			table->values = a_state.sealed;
+			table->number = a_state.number;
+			NewestSlot().store(table, std::memory_order_release);
+			return table;
 		}
 
 		// dclf.index_lane, set at install: each table is held back this many milliseconds.
 		std::uint32_t g_heldBackMs = 0;
 
-		/** @brief The lane: one table for the cuts that wait. Their steps' readers start from here. */
+		/** @brief The lane: one table for the cuts that wait. Their readers start from here. */
 		void MakeTables(State& a_state)
 		{
 			std::size_t cuts = 0;
-			(void)ShareTable(Cuts(), [&](bool a_seal, const std::vector<Cut>& a_cuts) {
-				cuts += a_cuts.size();
-				if (a_seal)
-					TreeLane::NoteSeal();
-				g_cutsWaiting.fetch_sub(static_cast<std::uint32_t>(a_cuts.size()), std::memory_order_relaxed);
+			(void)ShareTable(Cuts(), [&](const std::vector<Cut>& a_cuts) {
+				cuts = a_cuts.size();
+				for (const auto& cut : a_cuts)
+					if (cut.update) {
+						TreeLane::NoteSeal();
+						for (auto* times : { &g_laneTimes, &g_treeTimes, &g_mainTimes, &g_hookTimes, &g_messageTimes })
+							times->Next();
+					}
+				g_cutsWaiting.fetch_sub(static_cast<std::uint32_t>(cuts), std::memory_order_relaxed);
 				if (g_heldBackMs)
 					std::this_thread::sleep_for(std::chrono::milliseconds(g_heldBackMs));
 				const auto start = NowNs();
-				a_seal ? SealTable(a_state) : TakeTable(a_state);
-				const auto made = NowNs();
+				auto table = MakeTable(a_state);
+				const auto ns = NowNs() - start;
 				for (const auto& cut : a_cuts) {
-					auto& stats = cut.seal ? g_stats.sealCuts : g_stats.takeCuts;
-					stats.waitNs.fetch_add(start - cut.sentNs, std::memory_order_relaxed);
-					AddMax(stats.waitMaxNs, start - cut.sentNs);
-					stats.makeNs.fetch_add(made - start, std::memory_order_relaxed);
-					AddMax(stats.makeMaxNs, made - start);
+					g_stats.waitNs.fetch_add(start - cut.sentNs, std::memory_order_relaxed);
+					AddMax(g_stats.waitMaxNs, start - cut.sentNs);
 				}
-				g_stats.cutsShared.fetch_add(a_cuts.size() - 1, std::memory_order_relaxed);
-				AddMax(g_stats.cutsSharedMax, a_cuts.size());
-				return a_state.table;
+				g_stats.makeNs.fetch_add(ns, std::memory_order_relaxed);
+				AddMax(g_stats.makeMaxNs, ns);
+				g_stats.cutsShared.fetch_add(cuts - 1, std::memory_order_relaxed);
+				AddMax(g_stats.cutsSharedMax, cuts);
+				return table;
 			});
 			CheckTree(cuts);
 		}
 
+		// Every attach whose objects the main thread had adopted at its last cut is numbered below it.
+		std::atomic<std::uint64_t> g_cutNumber{ 0 };
+		bool g_sealedSinceCut = false;  // the main thread's
+
 		/**
-		* @brief The family's part of a step (Publication::Hooks::take): the lights now, the table once the lane made it. Main thread, at the
-		* lane's seal and at the takes between seals. No engine reads, and no wait for the lane.
+		* @brief The family's part of a step (Publication::Hooks::take): the lights. Main thread, at the lane's seal and at the takes between
+		* seals. No engine reads.
 		*/
 		std::shared_ptr<const void> Take(bool a_seal, [[maybe_unused]] std::uint64_t a_step)
 		{
 			const auto start = NowNs();
 			if (a_seal) {
+				g_sealedSinceCut = true;
 				if (Simulation::Publication::Observes(Family::Scene))
 					ObserveBounds();
 				const auto observed = NowNs();
@@ -1742,15 +1747,11 @@ namespace DCLF::ScenePublish
 			}
 			auto step = std::make_shared<SceneStep>();
 			step->lights = SealedLights();
-			g_cutsWaiting.fetch_add(1, std::memory_order_relaxed);
-			Cuts().Push({ a_seal, step, NowNs() });
-			// Frame-critical, as the job that waits for the table: the lane's own wakes are Preparation jobs, which can wait behind long ones.
-			if (!RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "CS.SimPub.Scene cut", [](const auto&) { RunLaneNow(ComposerLane()); }))
-				RenderGraph::Fatal("scene publication", "the scene table's cut was refused by the executor");
 			const auto ns = NowNs() - start;
+			g_mainTimes.Add(ns);
 			(a_seal ? g_stats.seals : g_stats.takes).fetch_add(1, std::memory_order_relaxed);
-			(a_seal ? g_stats.sealNs : g_stats.takeNs).fetch_add(ns, std::memory_order_relaxed);
-			AddMax(a_seal ? g_stats.sealMaxNs : g_stats.takeMaxNs, ns);
+			g_stats.takeNs.fetch_add(ns, std::memory_order_relaxed);
+			AddMax(g_stats.takeMaxNs, ns);
 			return step;
 		}
 
@@ -1836,19 +1837,125 @@ namespace DCLF::ScenePublish
 		EngineReleases::PushReferences(std::move(references));
 	}
 
-	const OtherHalf* SceneTable::Find(const void* a_geometry, const void* a_listedRoot) const
+	ChainState SceneTable::Missing(const void* a_object) const
 	{
-		if (!kept || !values)
+		const auto tree = TreeLane::Read();
+		const auto* entry = tree ? tree->Find(a_object) : nullptr;
+		if (!entry)
+			return ChainState::Unknown;
+		return entry->link >= floor || !tree->InWorld(*entry) ? ChainState::OutOfWorld : ChainState::Unknown;
+	}
+
+	ChainState SceneTable::Compose(const void* a_geometry, const void* a_listedRoot, bool a_layer, OtherHalf& a_out) const
+	{
+		EntryKeys keys;
+		if (ScenePublish::Compose(*values, a_geometry, a_listedRoot, a_layer, a_out, keys))
+			return ChainState::Known;
+		if (Missing(a_geometry) == ChainState::OutOfWorld)
+			return ChainState::OutOfWorld;
+		// The geometry came to hang elsewhere, and its old root left: the next plan names the new one.
+		return a_listedRoot && !values->Find<SceneValues::kNodes>(a_listedRoot) ? Missing(a_listedRoot) : ChainState::Unknown;
+	}
+
+	namespace
+	{
+		std::string ExplainPlace(const SceneTable& a_table, const void* a_object)
+		{
+			const auto tree = TreeLane::Read();
+			const auto* entry = tree ? tree->Find(a_object) : nullptr;
+			return fmt::format("table {}", a_table.number) + (!entry ? std::string(", not in the tree") : fmt::format(", {} the world, its link {} against {}", tree->InWorld(*entry) ? "in" : "out of", entry->link, a_table.floor));
+		}
+	}
+
+	std::string SceneTable::ExplainBound(const void* a_node) const
+	{
+		const auto* node = values->Find<SceneValues::kNodes>(a_node);
+		return ExplainPlace(*this, a_node) + fmt::format(", {} (a record: {}, the world's: {})", node ? "no bound yet" : "no values", g_index.nodes.Watched(a_node) ? "yes" : "no", g_index.nodes.IsWorld(a_node) ? "yes" : "no");
+	}
+
+	std::string SceneTable::ExplainCompose(const void* a_geometry, const void* a_listedRoot) const
+	{
+		std::string out = ExplainPlace(*this, a_geometry);
+		const auto* geometry = values->Find<SceneValues::kGeometries>(a_geometry);
+		if (!geometry)
+			return out + fmt::format(", no geometry values (a record: {})", g_index.geometries.Watched(a_geometry) ? "yes" : "no");
+		if (a_listedRoot && !values->Find<SceneValues::kNodes>(a_listedRoot))
+			out += fmt::format(", no values of the listed root {:p}", a_listedRoot);
+		for (const void* key : { geometry->pointers.property, geometry->pointers.layer }) {
+			if (!key)
+				continue;
+			const auto* property = values->Find<SceneValues::kProperties>(key);
+			if (!property)
+				out += fmt::format(", no values of the property {:p}", key);
+			else if (property->fadeNode && !values->Find<SceneValues::kNodes>(property->fadeNode))  // lifetime-ok: CS's record, a key
+				out += fmt::format(", no values of the fade node {:p}", property->fadeNode);        // lifetime-ok: CS's record, printed
+		}
+		if (geometry->pointers.alpha && !values->Find<SceneValues::kAlphas>(geometry->pointers.alpha))
+			out += ", no alpha values";
+		return out;
+	}
+
+	ChainState SceneTable::PlacementOf(const void* a_geometry, const Placement*& a_out) const
+	{
+		a_out = nullptr;
+		const auto* placement = values->Find<SceneValues::kPlacements>(a_geometry);
+		if (!placement)
+			return Missing(a_geometry);
+		// Seeded before the world update: its transform is the one it was loaded with (identity at the origin) or an earlier place, and its
+		// bones were read before it too, so nothing is drawn from it.
+		if (!placement->worldUpdated) {
+			g_stats.placementPending.fetch_add(1, std::memory_order_relaxed);
+			return ChainState::Pending;
+		}
+		g_stats.placementReads.fetch_add(1, std::memory_order_relaxed);
+		a_out = &placement->values;
+		return ChainState::Known;
+	}
+
+	ChainState SceneTable::ShadingOf(const void* a_property, const void* a_geometry, LightingShadingInputs& a_out) const
+	{
+		const auto* property = values->Find<SceneValues::kProperties>(a_property);
+		if (!property || !property->shading.read)
+			return a_geometry ? Missing(a_geometry) : ChainState::Unknown;
+		a_out = property->shading;
+		if (a_out.emissiveKey)
+			if (const auto* colour = values->Find<SceneValues::kColours>(a_out.emissiveKey))
+				std::copy(colour->begin(), colour->end(), a_out.emissive);
+		return ChainState::Known;
+	}
+
+	ChainState SceneTable::BoundOf(const void* a_node, float (&a_out)[4]) const
+	{
+		const auto* node = values->Find<SceneValues::kNodes>(a_node);
+		if (!node || node->bound[3] < 0.0f)
+			return Missing(a_node);
+		std::copy(std::begin(node->bound), std::end(node->bound), a_out);
+		return ChainState::Known;
+	}
+
+	std::shared_ptr<const SceneTable> NewestTable()
+	{
+		return NewestSlot().load(std::memory_order_acquire);
+	}
+
+	std::shared_ptr<const Promised<SceneTable>> SendCut()
+	{
+		if (!Publishing())
 			return nullptr;
-		const auto it = kept->at.find(EntryKey{ a_geometry, a_listedRoot });
-		if (it == kept->at.end())
-			return nullptr;
-		const OtherHalf* value = &(*values)[it->second];
-		if (mainValues)
-			if (const auto main = mainValues->find(it->second); main != mainValues->end())
-				value = &main->second;
-		// An entry whose records were missing when it was composed has none.
-		return std::isnan(value->half[3]) ? nullptr : value;
+		const auto start = NowNs();
+		auto table = std::make_shared<Promised<SceneTable>>();
+		g_cutNumber.store(SceneCapture::NextSequence(), std::memory_order_release);
+		g_cutsWaiting.fetch_add(1, std::memory_order_relaxed);
+		Cuts().Push({ table, start, std::exchange(g_sealedSinceCut, false) });
+		// Frame-critical, as the job that waits for the table: the lane's own wakes are Preparation jobs, which can wait behind long ones.
+		if (!RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "CS.SimPub.Scene cut", [](const auto&) { RunLaneNow(ComposerLane()); }))
+			RenderGraph::Fatal("scene publication", "the scene table's cut was refused by the executor");
+		const auto ns = NowNs() - start;
+		g_mainTimes.Add(ns);
+		g_stats.cuts.fetch_add(1, std::memory_order_relaxed);
+		g_stats.cutNs.fetch_add(ns, std::memory_order_relaxed);
+		AddMax(g_stats.cutMaxNs, ns);
+		return table;
 	}
 
 	bool Publishing() noexcept
@@ -1873,162 +1980,51 @@ namespace DCLF::ScenePublish
 		if (const auto probe = Switches::Number("CS_DCLF_LEAVE_PROBE"))
 			g_probeNs = static_cast<std::uint64_t>(probe) * 1'000'000;
 		Simulation::Publication::RegisterFamily(Family::Scene, { .take = &Take, .beforeSeal = nullptr, .stats = &Stats });
-		logger::info("[SimPub] scene: the placement rows' other half (sun entry, fade node, forward sort) of FrameValues' kept geometries, kept from DCLF's "
-					 "scene events and the writers' publishes, composed on a lane at each seal and take");
-	}
-
-	namespace
-	{
-		/**
-		* @brief a_kept's new entries take the records their attach seeded, with no engine read. Each record is stamped with the set, so a
-		* detach leaves it to a prune. An entry with a record missing (attached before the publication ran, or its listed root not found at
-		* the attach) takes none: its composition fails, so its row is read live at its sample, and the index's geometry key composes it
-		* again when an attach seeds it later. Returns the entries adopted; a_missing counts the rest.
-		*/
-		std::uint32_t AdoptSeeded(Index& a_index, const Kept& a_kept, const Kept* a_previous, std::uint32_t& a_missing)
-		{
-			const auto version = a_kept.version;
-			a_missing = 0;
-			std::vector<const Entry*> fresh;
-			for (const auto& entry : a_kept.entries) {
-				if (!entry.geometry || (a_previous && a_previous->at.contains(EntryKey{ entry.geometry.get(), entry.listedRoot.get() })))
-					continue;
-				GeometryValues values;
-				if (!a_index.geometries.Get(entry.geometry.get(), values) || (entry.listedRoot && !a_index.nodes.Watched(entry.listedRoot.get())) ||
-					(values.property && !a_index.properties.Watched(values.property)) || (values.alpha && !a_index.alphas.Watched(values.alpha))) {
-					++a_missing;
-					continue;
-				}
-				fresh.push_back(&entry);
-			}
-			{
-				const std::shared_lock lock(a_index.structureLock);
-				const auto before = fresh.size();
-				std::erase_if(fresh, [&](const Entry* a_entry) { return !a_index.structures.contains(a_entry->geometry.get()); });
-				a_missing += static_cast<std::uint32_t>(before - fresh.size());
-			}
-			// Only the new entries are stamped: the carried ones were by an earlier set, and an installed set's index keeps them from a prune.
-			for (const auto* at : fresh) {
-				const auto& entry = *at;
-				GeometryValues values;
-				a_index.geometries.Watch(entry.geometry.get(), version);
-				if (a_index.geometries.Get(entry.geometry.get(), values)) {
-					if (values.property)
-						a_index.properties.Watch(values.property, version);
-					if (values.layer)
-						a_index.properties.Watch(values.layer, version);
-					if (values.alpha)
-						a_index.alphas.Watch(values.alpha, version);
-					PropertyValues property;
-					if (values.property && a_index.properties.Get(values.property, property) && property.fadeNode)
-						a_index.nodes.Watch(property.fadeNode, version);
-				}
-				if (entry.listedRoot)
-					a_index.nodes.Watch(entry.listedRoot.get(), version);
-			}
-			{
-				const std::unique_lock lock(a_index.structureLock);
-				for (const auto* entry : fresh)
-					if (const auto it = a_index.structures.find(entry->geometry.get()); it != a_index.structures.end())
-						it->second.kept = (std::max)(it->second.kept, version);
-			}
-			const std::unique_lock lock(a_index.boundLock);
-			for (const auto* entry : fresh)
-				if (const auto it = entry->listedRoot ? a_index.boundNodes.find(entry->listedRoot.get()) : a_index.boundNodes.end(); it != a_index.boundNodes.end())
-					it->second.kept = (std::max)(it->second.kept, version);
-			return static_cast<std::uint32_t>(fresh.size());
-		}
-	}
-
-	void SeedKept(Kept& a_kept)
-	{
-		if (!Publishing())
-			return;
-		// Nothing holds the engine's writers while this job runs, so it reads no engine: the new entries take the records seeded at their
-		// attaches, and nothing seeds the rest later.
-		std::uint32_t missing = 0;
-		const auto checked = FinishLeavesToCheck();
-		ForIndexes([&](Index& a_index) { a_kept.seeded = AdoptSeeded(a_index, a_kept, SeededSet().get(), missing); });
-		g_stats.keptUnseeded.fetch_add(missing, std::memory_order_relaxed);
-		if (!missing)
-			g_stats.setsFromRecords.fetch_add(1, std::memory_order_relaxed);
-	}
-
-	std::string ExplainCompose(const void* a_geometry, const void* a_listedRoot)
-	{
-		std::string out;
-		{
-			const std::shared_lock lock(g_index.structureLock);
-			const auto it = g_index.structures.find(a_geometry);
-			out += it == g_index.structures.end() ? "no structure" : fmt::format("structure (world {}, kept {})", it->second.world, it->second.kept);
-		}
-		GeometryValues geometry;
-		if (!g_index.geometries.Get(a_geometry, geometry))
-			return out + ", no geometry record (watched " + (g_index.geometries.Watched(a_geometry) ? "yes" : "no") + ")";
-		NodeValues root;
-		if (a_listedRoot && !g_index.nodes.Get(a_listedRoot, root))
-			out += fmt::format(", no listed root record {:p}", a_listedRoot);
-		PropertyValues property;
-		if (geometry.property && !g_index.properties.Get(geometry.property, property))
-			out += ", no property record";
-		else if (geometry.property && property.fadeNode && !g_index.nodes.Get(property.fadeNode, root))  // lifetime-ok: CS's record, a key
-			out += fmt::format(", no fade node record {:p}", property.fadeNode);                     // lifetime-ok: CS's record, printed
-		AlphaValues alpha;
-		if (geometry.alpha && !g_index.alphas.Get(geometry.alpha, alpha))
-			out += ", no alpha record";
-		return out;
-	}
-
-	bool ComposeNow(const RE::BSGeometry& a_geometry, const void* a_listedRoot, bool a_layer, OtherHalf& a_out)
-	{
-		if (!SeedsAtAttach())
-			return false;
-		EntryKeys keys;
-		bool composed = false;
-		g_index.ForSortPlaces(
-			0, 1, [&](std::size_t) -> const void* { return &a_geometry; },
-			[&](std::size_t, const Index::SortPlace& a_place) { composed = Compose(&a_geometry, a_listedRoot, a_layer, a_place, a_out, keys); });
-		(composed ? g_stats.composedNow : g_stats.composedNowMissing).fetch_add(1, std::memory_order_relaxed);
-		return composed;
+		logger::info(
+			"[SimPub] scene: the placement rows' other half (sun entry, fade node, forward sort) of FrameValues' kept geometries, kept from DCLF's "
+			"scene events and the writers' publishes, in a table a lane makes for each sampling job");
 	}
 
 	ChainState ChainFactsOf(const void* a_object, ChainFacts& a_out)
 	{
+		a_out = {};
 		if (!a_object || !Publishing())
 			return ChainState::Unknown;
-		{
-			const std::shared_lock lock(g_index.structureLock);
-			if (const auto it = g_index.structures.find(a_object); it != g_index.structures.end()) {
-				const auto& structure = it->second;
-				a_out.owner = structure.owners.empty() ? nullptr : structure.owners.front();
-				a_out.ownerType = structure.ownerType;
-				a_out.ownerID = structure.ownerID;
-				Index::StructureKeys(a_object, structure, a_out.keys);
-				return ChainState::Known;
-			}
-		}
-		{
-			const std::shared_lock lock(g_index.boundLock);
-			if (const auto it = g_index.boundNodes.find(a_object); it != g_index.boundNodes.end()) {
-				a_out.owner = it->second.owner;
-				a_out.ownerType = it->second.ownerType;
-				a_out.ownerID = it->second.ownerID;
-				a_out.keys = it->second.keys;
-				return ChainState::Known;
-			}
-		}
-		Index::LeftObject left;
-		if (!g_index.Left(a_object, &left))
+		const auto tree = TreeLane::Read();
+		const auto* entry = tree ? tree->Find(a_object) : nullptr;
+		if (!entry)
 			return ChainState::Unknown;
-		// Out of the world: it keeps the owner it left with, and answers to itself and that owner.
-		g_leftReads.fetch_add(1, std::memory_order_relaxed);
-		a_out.owner = left.owner;
-		a_out.ownerType = left.ownerType;
-		a_out.ownerID = left.ownerID;
-		a_out.keys.assign(1, a_object);
-		if (left.owner)
-			a_out.keys.push_back(left.owner);
-		return ChainState::OutOfWorld;
+		const auto owner = tree->OwnerOf(*entry);
+		a_out.owner = owner.reference;
+		a_out.ownerType = static_cast<RE::FormType>(owner.formType);
+		a_out.ownerID = owner.formID;
+		std::vector<const void*> above;
+		const void* ordered = nullptr;
+		a_out.keys.push_back(a_object);
+		if (entry->reference)
+			a_out.keys.push_back(entry->reference);
+		const bool world = tree->Above(*entry, ~std::size_t{ 0 }, [&](const auto& a_node) {
+			above.push_back(a_node.key);
+			if (a_node.reference)
+				a_out.keys.push_back(a_node.reference);
+			if (!ordered && (a_node.kind & SceneCapture::kKindOrdered))
+				ordered = a_node.key;
+		});
+		if (!world) {
+			g_leftReads.fetch_add(1, std::memory_order_relaxed);
+			a_out.keys.assign(1, a_object);
+			if (a_out.owner)
+				a_out.keys.push_back(a_out.owner);
+			return ChainState::OutOfWorld;
+		}
+		// No reference: its writers publish it under the nodes above it.
+		if (a_out.keys.size() == 1)
+			a_out.keys.insert(a_out.keys.end(), above.begin(), above.end());
+		if (ordered)
+			a_out.keys.push_back(ordered);
+		std::ranges::sort(a_out.keys);
+		a_out.keys.erase(std::ranges::unique(a_out.keys).begin(), a_out.keys.end());
+		return ChainState::Known;
 	}
 
 	void PublishPlacementsUnder(const void* a_node)
@@ -2054,74 +2050,32 @@ namespace DCLF::ScenePublish
 		g_placementSampler.store(a_sample, std::memory_order_release);
 	}
 
-	ChainState PlacementOf(const void* a_geometry, Placement& a_out)
-	{
-		if (!a_geometry || !Publishing())
-			return ChainState::Unknown;
-		{
-			auto& shard = g_index.PlacementShardOf(a_geometry);
-			const std::scoped_lock lock(shard.lock);
-			if (const auto it = shard.map.find(a_geometry); it != shard.map.end()) {
-				auto& entry = it->second;
-				// Seeded before the world update: its transform is the one it was loaded with (identity at the origin) or an earlier
-				// place, so nothing is drawn from it.
-				if (!entry.worldUpdated) {
-					g_stats.placementPending.fetch_add(1, std::memory_order_relaxed);
-					return ChainState::Pending;
-				}
-				a_out = entry.values;
-				if (entry.read) {
-					// No writer moved it since the last read: the engine's next update copied world into its previous world.
-					a_out.moving = false;
-					if (a_out.previousTransform)
-						std::memcpy(a_out.transform + 12, a_out.transform, 12 * sizeof(float));
-				}
-				entry.read = true;
-				g_stats.placementReads.fetch_add(1, std::memory_order_relaxed);
-				return ChainState::Known;
-			}
-		}
-		if (!g_index.Left(a_geometry))
-			return ChainState::Unknown;
-		g_leftReads.fetch_add(1, std::memory_order_relaxed);
-		return ChainState::OutOfWorld;
-	}
-
-	ChainState PaletteOf(const void* a_geometry, std::shared_ptr<const std::vector<std::array<float, 4>>>& a_out)
-	{
-		a_out.reset();
-		if (!a_geometry || !Publishing())
-			return ChainState::Unknown;
-		{
-			auto& shard = g_index.PlacementShardOf(a_geometry);
-			const std::scoped_lock lock(shard.lock);
-			if (const auto it = shard.map.find(a_geometry); it != shard.map.end()) {
-				// Its bones were read before the world update too.
-				if (!it->second.worldUpdated)
-					return ChainState::Pending;
-				a_out = it->second.values.palette;
-				return ChainState::Known;
-			}
-		}
-		return g_index.Left(a_geometry) ? ChainState::OutOfWorld : ChainState::Unknown;
-	}
-
 	ChainState OnChainOf(const void* a_geometry, const void* a_node, bool& a_under)
 	{
 		a_under = false;
 		if (!a_geometry || !Publishing())
 			return ChainState::Unknown;
-		{
-			const std::shared_lock lock(g_index.structureLock);
-			if (const auto it = g_index.structures.find(a_geometry); it != g_index.structures.end()) {
-				a_under = a_geometry == a_node || std::ranges::find(it->second.chain, a_node) != it->second.chain.end();
-				return ChainState::Known;
-			}
-		}
-		if (!g_index.Left(a_geometry))
+		const auto tree = TreeLane::Read();
+		const auto* entry = tree ? tree->Find(a_geometry) : nullptr;
+		if (!entry)
 			return ChainState::Unknown;
-		g_leftReads.fetch_add(1, std::memory_order_relaxed);
-		return ChainState::OutOfWorld;
+		bool under = a_geometry == a_node;
+		if (!tree->Above(*entry, ~std::size_t{ 0 }, [&](const auto& a_above) { under |= a_above.key == a_node; })) {
+			g_leftReads.fetch_add(1, std::memory_order_relaxed);
+			return ChainState::OutOfWorld;
+		}
+		a_under = under;
+		return ChainState::Known;
+	}
+
+	std::uint64_t GatesVersion()
+	{
+		if (!Publishing())
+			return 0;
+		// An answer that had to wait for the lane is to be asked for again too.
+		const auto pending = g_stats.gatesPending.load(std::memory_order_relaxed);
+		const auto tree = TreeLane::Read();
+		return (tree ? tree->gates : 0) + pending;
 	}
 
 	ChainState GateFactsOf(const void* a_object, GateFacts& a_out)
@@ -2130,43 +2084,30 @@ namespace DCLF::ScenePublish
 		a_out.gates.clear();
 		if (!a_object || !Publishing())
 			return ChainState::Unknown;
-		{
-			// a_structure's chain from a_from on, with a_object at a_from (a geometry's own chain starts above it).
-			const auto take = [&](const Structure& a_structure, std::size_t a_from) {
-				a_out.chain.insert(a_out.chain.end(), a_structure.chain.begin() + static_cast<std::ptrdiff_t>(a_from), a_structure.chain.end());
-				for (const auto& gate : a_structure.gates)
-					if (gate.at >= a_from)
-						a_out.gates.push_back({ a_structure.chain[gate.at], gate.kind, gate.cullingMode, gate.shape });
-			};
-			const std::shared_lock lock(g_index.structureLock);
-			if (const auto it = g_index.structures.find(a_object); it != g_index.structures.end()) {
-				a_out.chain.push_back(a_object);
-				take(it->second, 0);
-				g_stats.gateGeometries.fetch_add(1, std::memory_order_relaxed);
-				return ChainState::Known;
-			}
-			// A node: the in-world geometries under it share its chain above it, since an attach above it seeds them all again. One that left
-			// keeps the chain it left with, so the newest in the world answers. They differ only around a move, so a few are enough.
-			if (const auto under = g_index.under.find(a_object); under != g_index.under.end()) {
-				constexpr std::size_t kLooked = 64;
-				const Structure* newest = nullptr;
-				for (std::size_t i = 0; i < (std::min)(under->second.size(), kLooked); ++i)
-					if (const auto it = g_index.structures.find(under->second[i]); it != g_index.structures.end())
-						if (!newest || std::pair(it->second.world, it->second.ticket) > std::pair(newest->world, newest->ticket))
-							newest = &it->second;
-				if (newest)
-					if (const auto at = std::ranges::find(newest->chain, a_object); at != newest->chain.end()) {
-						take(*newest, static_cast<std::size_t>(at - newest->chain.begin()));
-						g_stats.gateNodes.fetch_add(1, std::memory_order_relaxed);
-						return ChainState::Known;
-					}
-			}
+		// Before the version: whoever finds the last cut applied finds its objects in the version read after.
+		const bool applied = TreeLane::Applied() >= g_cutNumber.load(std::memory_order_acquire);
+		const auto tree = TreeLane::Read();
+		const auto* entry = tree ? tree->Find(a_object) : nullptr;
+		if (!entry) {
+			if (applied)
+				return ChainState::Unknown;
+			g_stats.gatesPending.fetch_add(1, std::memory_order_relaxed);
+			return ChainState::Pending;
 		}
-		if (!g_index.Left(a_object))
-			return ChainState::Unknown;
-		g_leftReads.fetch_add(1, std::memory_order_relaxed);
-		a_out.chain.assign(1, a_object);
-		return ChainState::OutOfWorld;
+		const auto take = [&](const auto& a_node) {
+			a_out.chain.push_back(a_node.key);
+			if (a_node.gate)
+				a_out.gates.push_back({ a_node.key, static_cast<GateNode::Kind>(a_node.gate - 1), a_node.cullingMode, a_node.shape });
+		};
+		take(*entry);
+		if (!tree->Above(*entry, Engine::kMaxParentDepth, take)) {
+			g_leftReads.fetch_add(1, std::memory_order_relaxed);
+			a_out.chain.assign(1, a_object);
+			a_out.gates.clear();
+			return ChainState::OutOfWorld;
+		}
+		g_stats.gates.fetch_add(1, std::memory_order_relaxed);
+		return ChainState::Known;
 	}
 
 	void Keep(std::shared_ptr<const Kept> a_kept)
@@ -2176,20 +2117,10 @@ namespace DCLF::ScenePublish
 		g_stats.keptSets.fetch_add(1, std::memory_order_relaxed);
 		g_stats.entries.store(a_kept->entries.size(), std::memory_order_relaxed);
 		g_stats.duplicates.store(a_kept->duplicates, std::memory_order_relaxed);
-		g_stats.seeded.fetch_add(a_kept->seeded, std::memory_order_relaxed);
 		g_stats.keptNs.fetch_add(a_kept->buildNs, std::memory_order_relaxed);
 		AddMax(g_stats.keptMaxNs, a_kept->buildNs);
-		SeededSet() = a_kept;
 		KeptSlot().store(std::move(a_kept), std::memory_order_release);
 		Wake();
-	}
-
-	void WhenMade(const Simulation::Publication::Step* a_step, TableReader a_reader)
-	{
-		if (const auto* step = a_step ? a_step->Table<SceneStep>() : nullptr)
-			step->table.WhenMade(std::move(a_reader));
-		else
-			a_reader(nullptr);
 	}
 
 	const SceneTable* Read(const std::shared_ptr<const SceneTable>& a_table)
@@ -2202,11 +2133,11 @@ namespace DCLF::ScenePublish
 		return Simulation::Publication::Observes(Family::Scene) ? a_table.get() : nullptr;
 	}
 
-	void NoteRead(bool a_record, ReadKind a_kind) noexcept
+	void NoteRead(bool a_composed, ReadKind a_kind) noexcept
 	{
-		(a_record ? g_stats.readRecord : g_stats.readLive).fetch_add(1, std::memory_order_relaxed);
-		if (!a_record)
-			g_stats.readLiveBy[static_cast<std::size_t>(a_kind)].fetch_add(1, std::memory_order_relaxed);
+		(a_composed ? g_stats.readComposed : g_stats.readMissing).fetch_add(1, std::memory_order_relaxed);
+		if (!a_composed)
+			g_stats.readMissingBy[static_cast<std::size_t>(a_kind)].fetch_add(1, std::memory_order_relaxed);
 	}
 
 	void NoteFade(const void* a_fadeNode)
@@ -2229,7 +2160,7 @@ namespace DCLF::ScenePublish
 				a_values.ignoreFade = ignore;
 				return changed;
 			},
-			true);
+			false);
 	}
 
 	namespace
@@ -2272,7 +2203,7 @@ namespace DCLF::ScenePublish
 						a_values.layer = layer;
 					return before.property != a_values.property || before.alpha != a_values.alpha || before.layer != a_values.layer;
 				},
-				false, &world);
+				true, &world);
 			const auto release = [&](auto& a_records, std::uint32_t a_field, const void* a_old, const void* a_new) {
 				if (!(a_fields & a_field))
 					return;
@@ -2324,7 +2255,7 @@ namespace DCLF::ScenePublish
 						a_values.ignoreFade = (node->flags & static_cast<std::uint32_t>(RE::NiAVObject::Flag::kIgnoreFade)) != 0;
 					return std::memcmp(&before, &a_values, sizeof(before)) != 0;
 				},
-				fade || type);
+				!(fade || type));
 			return;
 		}
 		if (const auto* property = std::get_if<SceneCapture::PropertyRecord>(&a_update.record)) {
@@ -2609,13 +2540,6 @@ namespace DCLF::ScenePublish
 			RefreshLight(light);
 	}
 
-	namespace
-	{
-		// Sky's colours, which external emittance may point at (FUN_141480fc0). Sky::SetColor writes them in place. A few fixed addresses.
-		std::shared_mutex g_skyColourLock;
-		ankerl::unordered_dense::map<const void*, std::array<float, 3>> g_skyColours;
-	}
-
 	void PublishShading(const RE::BSShaderProperty* a_property)
 	{
 		if (LoadedCheck::On())
@@ -2623,7 +2547,10 @@ namespace DCLF::ScenePublish
 		if (!a_property || !Publishing())
 			return;
 		const Engine::LiveReads::HookScope hook;
-		g_index.properties.TouchWorld(a_property, [&](PropertyValues& a_values) { a_values.shading = ReadShadingInputs(*a_property); });
+		g_index.properties.TouchWorld(a_property, [&](PropertyValues& a_values) {
+			const auto shading = ReadShadingInputs(*a_property);
+			return std::exchange(a_values.shading, shading) != shading;
+		});
 	}
 
 	std::optional<GateNode::Kind> GateKindOf(const RE::NiAVObject& a_node)
@@ -2652,18 +2579,6 @@ namespace DCLF::ScenePublish
 		return seed;
 	}
 
-	ChainState BoundOf(const void* a_node, float (&a_out)[4])
-	{
-		if (!a_node || !Publishing())
-			return ChainState::Unknown;
-		NodeValues values;
-		if (g_index.nodes.Get(a_node, values) && values.bound[3] >= 0.0f) {
-			std::copy(std::begin(values.bound), std::end(values.bound), a_out);
-			return ChainState::Known;
-		}
-		return g_index.Left(a_node) ? ChainState::OutOfWorld : ChainState::Unknown;
-	}
-
 	void PublishSkyColour(const RE::NiColor* a_colour)
 	{
 		if (LoadedCheck::On())
@@ -2672,22 +2587,7 @@ namespace DCLF::ScenePublish
 			return;
 		const std::unique_lock lock(g_skyColourLock);
 		g_skyColours[a_colour] = { a_colour->red, a_colour->green, a_colour->blue };
-	}
-
-	ChainState ShadingOf(const void* a_property, const void* a_geometry, LightingShadingInputs& a_out)
-	{
-		if (!a_property || !Publishing())
-			return ChainState::Unknown;
-		PropertyValues values;
-		if (!g_index.properties.Get(a_property, values) || !values.shading.read)
-			return a_geometry && g_index.Left(a_geometry) ? ChainState::OutOfWorld : ChainState::Unknown;
-		a_out = values.shading;
-		if (a_out.emissiveKey) {
-			const std::shared_lock lock(g_skyColourLock);
-			if (const auto it = g_skyColours.find(a_out.emissiveKey); it != g_skyColours.end())
-				std::copy(it->second.begin(), it->second.end(), a_out.emissive);
-		}
-		return ChainState::Known;
+		g_skyColoursWritten.store(true, std::memory_order_release);
 	}
 
 	void NoteMaterialAlpha(const void* a_property, float a_alpha)
@@ -2932,7 +2832,7 @@ namespace DCLF::ScenePublish
 				}
 			});
 			a_index.NoteReturning(objects, a_ticket);
-			for (const void* node : a_index.BoundInWorld(objects))
+			for (const void* node : a_index.BoundBefore(objects))
 				WatchNode(a_index, static_cast<const RE::NiAVObject*>(node), a_ticket);
 			if (geometries.empty()) {
 				a_index.NoteBack(objects, a_ticket);
@@ -3082,8 +2982,7 @@ namespace DCLF::ScenePublish
 				checked = std::unique_lock(g_check->lock);
 			const auto ticket = g_index.NoteLeave(&a_root, start, a_cut, [] { return SceneCapture::NextSequence(); });
 			if (a_cut) {
-				// The portal judge must not cull it by its old room's gates, so its chains end now. The leave does it again after the attaches
-				// that were at work.
+				// Its chains end now. The leave does it again after the attaches that were at work.
 				g_index.Cut(&a_root);
 				Wake();
 			}
@@ -3132,19 +3031,6 @@ namespace DCLF::ScenePublish
 
 	namespace
 	{
-		/**
-		* @brief The primary cull noted an edit under a_parent before this family changed the gates the portal judge reads (GateFactsOf). Noted
-		* again now, so a judge that read the old gates in between judges again.
-		*/
-		void NoteGatesChanged(const RE::NiAVObject* a_parent)
-		{
-			if (const auto* input = a_parent ? Extensions::MainCullInput() : nullptr; input && input->contribution.structure)
-				input->contribution.structure(a_parent);
-		}
-	}
-
-	namespace
-	{
 		// The detach this thread is in took a listed child from a parent out of the world.
 		thread_local const RE::NiAVObject* t_listedEnters = nullptr;
 	}
@@ -3153,17 +3039,19 @@ namespace DCLF::ScenePublish
 	{
 		if (!a_child || !Publishing())
 			return;
+		const MainTime time(g_hookTimes);
 		const auto edit = TreeEdit();
 		// A child in a portal graph's always-render list stays in the world without a parent: the engine draws it from the list.
 		const bool listed = AlwaysRender::Listed(a_child);
 		t_listedEnters = listed && !a_inWorld ? a_child : nullptr;
 		// A child in a_parent's array that has another parent keeps that one. The particle manager's masters have none.
-		if (const auto* parent = a_child->parent; !parent || parent == a_parent)  // lifetime-ok: in the detach's hook
+		if (const auto* parent = a_child->parent; !parent || parent == a_parent) {  // lifetime-ok: in the detach's hook
+			const MainTime message(g_messageTimes);
 			TreeLane::Leaving(*a_child, listed && a_inWorld);
+		}
 		if (listed) {
 			if (a_inWorld)
 				NoteLeave(*a_child, true);
-			NoteGatesChanged(a_parent);
 			return;
 		}
 		// A reference's 3D leaves the world whole, then its subtree is taken apart outside it: those detaches have nothing left to take out. One
@@ -3184,6 +3072,7 @@ namespace DCLF::ScenePublish
 	{
 		if (!a_child || !Publishing())
 			return;
+		const MainTime time(g_hookTimes);
 		const auto edit = TreeEdit();
 		RekeyLightsUnder(a_child);
 		// BSParticleSystemManager's AttachChild sets no parent, so a master particle system it takes looks out of the world at its attach.
@@ -3191,12 +3080,7 @@ namespace DCLF::ScenePublish
 		static const REL::Relocation<const RE::NiRTTI*> managerRtti{ RE::BSParticleSystemManager::Ni_RTTI };
 		if (!a_inWorld && a_parent && const_cast<RE::NiAVObject*>(a_parent)->GetRTTI() == managerRtti.get())
 			a_inWorld = true;
-		if (a_inWorld) {
-			if (const auto* parent = a_child->parent)  // lifetime-ok: in the attach's hook
-				TreeLane::Attached(*a_child, *parent, a_slot, a_ticket, a_captured);
-			else
-				TreeLane::Attached(*a_child, AlwaysRender::Listed(a_child) ? TreeLane::Root::Listed : TreeLane::Root::Particles, a_ticket, a_captured);
-		}
+		const bool toTree = a_inWorld;
 		// A node above may be leaving on another thread, noted but still in the engine's graph.
 		if (a_inWorld && g_index.markCount.load(std::memory_order_acquire)) {
 			std::vector<const void*> above;
@@ -3216,12 +3100,22 @@ namespace DCLF::ScenePublish
 				if (!a_captured || &a_index != &g_index || !SeedCaptured(a_index, *a_child, *a_captured, a_ticket))
 					SeedAttached(a_index, *a_child, a_ticket);
 			});
-		NoteGatesChanged(a_parent);
+		// After the records: whoever finds the object in the tree's world finds them written.
+		if (toTree) {
+			const MainTime message(g_messageTimes);
+			if (const auto* parent = a_child->parent)  // lifetime-ok: in the attach's hook
+				TreeLane::Attached(*a_child, *parent, a_slot, a_ticket, a_captured);
+			else
+				TreeLane::Attached(*a_child, AlwaysRender::Listed(a_child) ? TreeLane::Root::Listed : TreeLane::Root::Particles, a_ticket, a_captured);
+		}
 	}
 
 	void NoteDetached(const RE::NiAVObject& a_child, const RE::NiAVObject& a_parent)
 	{
-		TreeLane::Left(a_child, a_parent);
+		{
+			const MainTime time(g_hookTimes), message(g_messageTimes);
+			TreeLane::Left(a_child, a_parent);
+		}
 		// It came into the world with this detach: the list alone draws it now.
 		if (std::exchange(t_listedEnters, nullptr) == &a_child)
 			NoteAlwaysRender(a_child, true);
@@ -3231,7 +3125,7 @@ namespace DCLF::ScenePublish
 	{
 		// A root with a parent joins and leaves the world by its child edits: a cell's category nodes, which the list also holds, or a
 		// reference whose detach from its room is still queued (NoteDetaching keeps it in the world at that detach).
-		if (!SeedsAtAttach() || a_root.parent)  // lifetime-ok: in the list writer's event, which holds the root
+		if (!Publishing() || a_root.parent)  // lifetime-ok: in the list writer's event, which holds the root
 			return;
 		const auto edit = TreeEdit();
 		if (!a_listed) {
@@ -3241,8 +3135,8 @@ namespace DCLF::ScenePublish
 		}
 		const SceneCapture::SequenceHold hold;
 		const auto ticket = SceneCapture::NextSequence();
-		TreeLane::Attached(a_root, TreeLane::Root::Listed, ticket);
 		ForIndexes([&](Index& a_index) { SeedAttached(a_index, a_root, ticket); });
+		TreeLane::Attached(a_root, TreeLane::Root::Listed, ticket);
 	}
 
 	namespace
@@ -3265,17 +3159,12 @@ namespace DCLF::ScenePublish
 		const auto site = static_cast<std::size_t>(a_site);
 		const std::size_t pass = a_mainOnly ? 1 : 0;
 		g_stats.checked[site][pass].fetch_add(1, std::memory_order_relaxed);
-		const auto* record = a_table ? a_table->Find(&a_geometry, a_listedRoot) : nullptr;
-		// A row the step has no entry for is checked against what its attach's records compose (free's first samples).
-		OtherHalf seeded;
-		const bool seedCheck = !record;
-		if (!record) {
+		OtherHalf composed;
+		if (!a_table || a_table->Compose(&a_geometry, a_listedRoot, a_layerFade != nullptr, composed) != ChainState::Known) {
 			g_stats.noRecord[site][pass].fetch_add(1, std::memory_order_relaxed);
-			if (!ComposeNow(a_geometry, a_listedRoot, a_layerFade != nullptr, seeded))
-				return;
-			g_stats.seedChecked.fetch_add(1, std::memory_order_relaxed);
-			record = &seeded;
+			return;
 		}
+		const auto* record = &composed;
 		std::array<bool, kFields> differs{};
 		differs[kSunBound] = Differs(a_half + kSun, record->half + kSun, 4);
 		differs[kFadeCentre] = Differs(a_half + kFade, record->half + kFade, 3);
@@ -3288,14 +3177,10 @@ namespace DCLF::ScenePublish
 			differs[kLayerFade] = Differs(a_layerFade, record->layerFade, 4);
 		if (std::ranges::none_of(differs, [](bool a_differs) { return a_differs; }))
 			return;
-		if (seedCheck)
-			g_stats.seedDiffer.fetch_add(1, std::memory_order_relaxed);
-		else {
-			g_stats.mismatched[site][pass].fetch_add(1, std::memory_order_relaxed);
-			for (std::size_t f = 0; f < kFields; ++f)
-				if (differs[f])
-					g_fields[f][pass].fetch_add(1, std::memory_order_relaxed);
-		}
+		g_stats.mismatched[site][pass].fetch_add(1, std::memory_order_relaxed);
+		for (std::size_t f = 0; f < kFields; ++f)
+			if (differs[f])
+				g_fields[f][pass].fetch_add(1, std::memory_order_relaxed);
 		// Examples name lane passes only: a main-only pass's difference is the sealed step's lag.
 		if (a_mainOnly)
 			return;
@@ -3321,10 +3206,11 @@ namespace DCLF::ScenePublish
 				fmt::ptr(fadeNode), NameOf(&a_geometry), *reinterpret_cast<const float*>(node + 0x130), watched ? fmt::format("{:.3f}", kept.currentFade) : std::string("none"),
 				*reinterpret_cast<const std::uint8_t*>(node + 0x153), kept.lodType, kept.bound[0], kept.bound[1], kept.bound[2]);
 		}
-		logger::info("[SimPub] scene observe: {}{} '{}' under '{}' ({}) differs from the step in {} ({} pass): live sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} "
-					 "{:.3f} {:.2f}) sort ({:.3f} {:.3f} {:.3f} {:08X}); record sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} {:.3f} {:.2f}) sort ({:.3f} "
-					 "{:.3f} {:.3f} {:08X})",
-			seedCheck ? "attach-seeded " : "", a_site == Site::Item ? "item" : "root dependent", NameOf(&a_geometry), NameOf(static_cast<const RE::NiAVObject*>(a_listedRoot)), OwnerOf(&a_geometry), fields,
+		logger::info(
+			"[SimPub] scene observe: {} '{}' under '{}' ({}) differs from the step in {} ({} pass): live sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} "
+			"{:.3f} {:.2f}) sort ({:.3f} {:.3f} {:.3f} {:08X}); record sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} {:.3f} {:.2f}) sort ({:.3f} "
+			"{:.3f} {:.3f} {:08X})",
+			a_site == Site::Item ? "item" : "root dependent", NameOf(&a_geometry), NameOf(static_cast<const RE::NiAVObject*>(a_listedRoot)), OwnerOf(&a_geometry), fields,
 			a_mainOnly ? "main-only" : "lane", a_half[0], a_half[1], a_half[2], a_half[3], a_half[4], a_half[5], a_half[6], a_half[7], a_half[8], a_half[9],
 			a_half[10], std::bit_cast<std::uint32_t>(a_half[11]), record->half[0], record->half[1], record->half[2], record->half[3], record->half[4],
 			record->half[5], record->half[6], record->half[7], record->half[8], record->half[9], record->half[10], std::bit_cast<std::uint32_t>(record->half[11]));
@@ -3411,35 +3297,35 @@ namespace DCLF::ScenePublish
 	{
 		const auto load = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
 		const auto mean = [](std::uint64_t a_ns, std::uint64_t a_count) { return a_count ? a_ns / 1000.0 / a_count : 0.0; };
-		const auto seals = load(g_stats.seals), keptSets = load(g_stats.keptSets), installs = load(g_stats.installs), takes = load(g_stats.takes);
-		const auto composerInstalls = load(g_stats.composerInstalls), passes = load(g_stats.composerPasses);
+		const auto seals = load(g_stats.seals), takes = load(g_stats.takes), keptSets = load(g_stats.keptSets), cuts = load(g_stats.cuts), installs = load(g_stats.installs),
+				   passes = load(g_stats.passes), tables = load(g_stats.tablesMade);
 		std::string out = fmt::format(
-			"{} kept sets handed over ({:.1f} us mean, {:.1f} us max to make and adopt records; {} geometries in the last, {} kept twice, {} entries from their attach's records, {} with a record missing (read live)), "
-			"{} seals ({:.1f} us mean, {:.1f} us max on the main thread: {:.1f} us observing, {:.1f} us the lights), their tables: {:.1f} us mean until the lane starts ({:.1f} us max), {:.1f} us mean to make ({:.1f} us max: "
-			"{:.1f} us the dirty keys, {:.1f} us composing, {:.1f} us the table); "
-			"{} entries composed there, {} kept sets installed ({} between cuts, {:.1f} us mean, {:.1f} us max; {} entries composed), "
-			"composer: {} passes ({:.1f} us mean, {:.1f} us max), {} entries composed; {} tables made, {} keys changed, "
-			"{} compositions missing a record, {} records pruned ({:.1f} ms, {:.1f} us the longest slice)",
-			keptSets, mean(load(g_stats.keptNs), keptSets), load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), load(g_stats.seeded), load(g_stats.keptUnseeded), seals,
-			mean(load(g_stats.sealNs), seals), load(g_stats.sealMaxNs) / 1000.0, mean(load(g_stats.sealObserveNs), seals), mean(load(g_stats.sealLightsNs), seals),
-			mean(load(g_stats.sealCuts.waitNs), seals), load(g_stats.sealCuts.waitMaxNs) / 1000.0, mean(load(g_stats.sealCuts.makeNs), seals), load(g_stats.sealCuts.makeMaxNs) / 1000.0,
-			mean(load(g_stats.sealDirtyNs), seals), mean(load(g_stats.sealComposeNs), seals), mean(load(g_stats.sealCopyNs), seals),
-			load(g_stats.sealComposed), installs, composerInstalls, mean(load(g_stats.installNs), installs), load(g_stats.installMaxNs) / 1000.0,
-			load(g_stats.installComposed), passes, mean(load(g_stats.composerNs), passes),
-			load(g_stats.composerMaxNs) / 1000.0, load(g_stats.composerComposed), load(g_stats.tablesMade), load(g_stats.changed), load(g_stats.missing),
-			load(g_stats.pruned), load(g_stats.pruneNs) / 1e6, load(g_stats.pruneSliceMaxNs) / 1000.0);
-		out += fmt::format("; takes: {} ({:.1f} us mean, {:.1f} us max on the main thread), their tables: {:.1f} us mean until the lane starts ({:.1f} us max), {:.1f} us mean to make ({:.1f} us max); "
-						   "{} entries composed again, the player's and projectiles' {}, {} tables made, {} keys changed; {} cuts shared another's table ({} at most)",
-			takes, mean(load(g_stats.takeNs), takes), load(g_stats.takeMaxNs) / 1000.0, mean(load(g_stats.takeCuts.waitNs), takes), load(g_stats.takeCuts.waitMaxNs) / 1000.0,
-			mean(load(g_stats.takeCuts.makeNs), takes), load(g_stats.takeCuts.makeMaxNs) / 1000.0, load(g_stats.takeComposed),
-			load(g_stats.mainEntries), load(g_stats.mainTables), load(g_stats.mainChanged), load(g_stats.cutsShared), load(g_stats.cutsSharedMax));
+			"per update (median/99%/worst us): the lane {}, of it the tree {}; the main thread: takes and cuts {}, attach and detach hooks {}, of them the tree's messages {}",
+			g_laneTimes.Line(), g_treeTimes.Line(), g_mainTimes.Line(), g_hookTimes.Line(), g_messageTimes.Line());
+		out += fmt::format("; {} seals and {} takes ({:.1f} us mean, {:.1f} us max: {:.1f} us a seal observing, {:.1f} us its lights)", seals, takes, mean(load(g_stats.takeNs), seals + takes),
+			load(g_stats.takeMaxNs) / 1000.0, mean(load(g_stats.sealObserveNs), seals), mean(load(g_stats.sealLightsNs), seals));
+		out += fmt::format(
+			"; {} cuts ({:.1f} us mean, {:.1f} us max on the main thread), {:.1f} us mean until the lane starts ({:.1f} us max), {:.1f} us mean to make the table ({:.1f} us max, "
+			"{:.1f} us the tree), {} shared another's table ({} at most)",
+			cuts, mean(load(g_stats.cutNs), cuts), load(g_stats.cutMaxNs) / 1000.0, mean(load(g_stats.waitNs), cuts), load(g_stats.waitMaxNs) / 1000.0, mean(load(g_stats.makeNs), cuts),
+			load(g_stats.makeMaxNs) / 1000.0, mean(load(g_stats.makeTreeNs), cuts), load(g_stats.cutsShared), load(g_stats.cutsSharedMax));
+		out += fmt::format(
+			"; the lane: {} passes ({:.1f} us mean, {:.1f} us max; {:.1f} ms copying, {:.1f} ms composing), {} nodes, {} properties, {} alphas, {} geometries, {} placements and {} colours written, {} entries composed ({} with a value missing), {} tables ({} values in {} "
+			"copies, {} copied between them, {} whole), {} keys changed, {} placements listed",
+			passes, mean(load(g_stats.passNs), passes), load(g_stats.passMaxNs) / 1000.0, load(g_stats.copyNs) / 1e6, load(g_stats.composeNs) / 1e6, load(g_stats.written[0]), load(g_stats.written[1]), load(g_stats.written[2]), load(g_stats.written[3]), load(g_stats.written[4]), load(g_stats.written[5]), load(g_stats.composed),
+			load(g_stats.missing), tables, load(g_stats.values), load(g_stats.copies), load(g_stats.copied), load(g_stats.wholes), load(g_stats.changed), load(g_stats.placed));
+		out += fmt::format(
+			"; {} kept sets ({:.1f} us mean, {:.1f} us max to make; {} geometries in the last, {} kept twice), {} installed ({:.1f} us mean, {:.1f} us max), {} records pruned ({:.1f} ms, {:.1f} us the "
+			"longest slice)",
+			keptSets, mean(load(g_stats.keptNs), keptSets), load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), installs, mean(load(g_stats.installNs), installs),
+			load(g_stats.installMaxNs) / 1000.0, load(g_stats.pruned), load(g_stats.pruneNs) / 1e6, load(g_stats.pruneSliceMaxNs) / 1000.0);
 		out += fmt::format(
 			"; events: {} scene updates, {} fade notes ({} off the main thread), {} bound publishes ({} bounds read), {} watched late; records: {} nodes, {} properties, {} alphas, {} geometries",
 			load(g_stats.updates), load(g_stats.fadeNotes), load(g_stats.fadeNotesOff), load(g_stats.boundPublishes), load(g_stats.boundsRead),
 			load(g_stats.watchedLate), g_index.nodes.Size(), g_index.properties.Size(), g_index.alphas.Size(), g_index.geometries.Size());
 		if (Simulation::Publication::Reads(Family::Scene))
-			out += fmt::format(", read {} other halves from records and {} live (no record: movers {}, written or settling {}, roots' dependents {}); lights: {} from records, {} the main thread's read live, {} with no record read live",
-				load(g_stats.readRecord), load(g_stats.readLive), load(g_stats.readLiveBy[0]), load(g_stats.readLiveBy[1]), load(g_stats.readLiveBy[2]),
+			out += fmt::format("; read {} other halves, {} with a value missing (movers {}, written or settling {}, roots' dependents {}); lights: {} from records, {} the main thread's read live, {} with no record read live",
+				load(g_stats.readComposed), load(g_stats.readMissing), load(g_stats.readMissingBy[0]), load(g_stats.readMissingBy[1]), load(g_stats.readMissingBy[2]),
 				load(g_lights.readRecord) + load(g_lightReadTracked), load(g_lights.readMain), load(g_lights.readNoRecord));
 		if (Simulation::Publication::Free())
 			out += fmt::format(" (of the records, {} from the tracked lights after the seal)", load(g_lightReadTracked));
@@ -3460,7 +3346,7 @@ namespace DCLF::ScenePublish
 		out += fmt::format("; {} placements held ({} pending the world update; {} seeded before it, {} pending reads), {} read", placements, pending,
 			load(g_stats.seedsBeforeUpdate), load(g_stats.placementPending), g_stats.placementReads.load(std::memory_order_relaxed));
 		out += "; " + Engine::LiveReads::Line() + fmt::format(" ({} chain reads of objects out of the world)", g_leftReads.load(std::memory_order_relaxed));
-		out += fmt::format("; portal gate chains from records: {} of geometries, {} of nodes", load(g_stats.gateGeometries), load(g_stats.gateNodes));
+		out += fmt::format("; {} portal gate chains, {} asked before the lane had the object", load(g_stats.gates), load(g_stats.gatesPending));
 		out += fmt::format("; particles jobs {} ({} keys published at their end), {} watched root updates", g_particleJobs.load(std::memory_order_relaxed),
 			g_particleKeysPublished.load(std::memory_order_relaxed), g_rootUpdates.load(std::memory_order_relaxed));
 		out += fmt::format("; in-world attaches and detaches while an update's copy group ran: {} on the main thread, {} on others", load(g_groupEdits.main),
@@ -3468,13 +3354,13 @@ namespace DCLF::ScenePublish
 		{
 			const auto oldest = g_index.OldestLeave();
 			const auto now = NowNs();
-			const auto noted = load(g_leaves.noted), cuts = load(g_leaves.cuts);
+			const auto noted = load(g_leaves.noted), listed = load(g_leaves.cuts);
 			out += fmt::format(
 				"; leaves: {} detaches from the world and {} of roots a list keeps drawn ({:.2f} us mean, {:.1f} us max on the detaching thread), {} repeats with nothing to take "
 				"out, {} the index alone had in the world; {} finished ({} geometries, {} nodes, {:.1f} ms in {} slices, {:.1f} us the longest index lock), {} waiting ({} at most, "
 				"{:.1f} ms the oldest, {:.1f} ms at most); {} objects a newer attach had brought back, {} leaves done again after an older attach ({} geometries found only then), "
 				"{} attaches under a root that had left, {} writes of a left geometry skipped",
-				noted, cuts, mean(load(g_leaves.noteNs), noted + cuts), load(g_leaves.noteMaxNs) / 1000.0, load(g_leaves.repeats), load(g_leaves.unseen), load(g_leaves.finished),
+				noted, listed, mean(load(g_leaves.noteNs), noted + listed), load(g_leaves.noteMaxNs) / 1000.0, load(g_leaves.repeats), load(g_leaves.unseen), load(g_leaves.finished),
 				load(g_leaves.geometries), load(g_leaves.nodes), load(g_leaves.ns) / 1e6, load(g_leaves.slices), load(g_leaves.heldMaxNs) / 1000.0,
 				g_index.leaves.load(std::memory_order_relaxed), load(g_leaves.queueMax), oldest && now > oldest ? (now - oldest) / 1e6 : 0.0, load(g_leaves.waitMaxNs) / 1e6,
 				load(g_leaves.newer), load(g_leaves.again), load(g_leaves.late), load(g_leaves.underLeft), g_awayWrites.load(std::memory_order_relaxed));
@@ -3485,13 +3371,8 @@ namespace DCLF::ScenePublish
 		if (g_treeCheck)
 			out += fmt::format("; tree checks: {} ({} values, {:.1f} ms each), {} differences, {} geometries from before the first edit", load(g_treeCheck->checks), load(g_treeCheck->values),
 				mean(load(g_treeCheck->ns), load(g_treeCheck->checks)) / 1000.0, load(g_treeCheck->differences), load(g_treeCheck->early));
-		if (SeedsAtAttach())
-			out += fmt::format(
-				"; seeded at in-world attaches: {} attaches ({} geometries, {:.1f} us mean, {:.1f} us max on the attaching thread); "
-				"rows composed at their sample from them {} ({} missing a record); kept sets with every new entry from them {}; observe: {} checked, {} differ",
-				load(g_stats.worldAttaches), load(g_stats.worldGeometries), mean(load(g_stats.worldNs), load(g_stats.worldAttaches)), load(g_stats.worldMaxNs) / 1000.0,
-				load(g_stats.composedNow), load(g_stats.composedNowMissing), load(g_stats.setsFromRecords),
-				load(g_stats.seedChecked), load(g_stats.seedDiffer));
+		out += fmt::format("; seeded at in-world attaches: {} attaches ({} geometries, {:.1f} us mean, {:.1f} us max on the attaching thread)", load(g_stats.worldAttaches), load(g_stats.worldGeometries),
+			mean(load(g_stats.worldNs), load(g_stats.worldAttaches)), load(g_stats.worldMaxNs) / 1000.0);
 		if (Simulation::Publication::Observes(Family::Scene)) {
 			static constexpr std::array<const char*, 2> kSites{ "items", "root dependents" };
 			for (std::size_t site = 0; site < 2; ++site)

@@ -301,16 +301,17 @@ namespace DCLF::Integrations::AdvancedSkin
 			if (!a_geometry || !WriterPublish::PublishesActorRecords())
 				return;
 			a_slot.keyed = RE::NiPointer(a_geometry);
+			RE::FormID actorID = 0;
 			// The nearest reference above the geometry names its owner. A detached node can outlive its reference, so only attached
 			// nodes are asked (ReferenceOf).
 			for (const RE::NiAVObject* at = a_geometry; at; at = at->parent)
 				if (const auto* owner = DCLF::Engine::Lifetime::ReferenceOf(*at)) {
 					if (owner->GetFormType() == RE::FormType::ActorCharacter)
-						a_slot.keyedActor = owner;
+						a_slot.keyedActor = owner, actorID = owner->GetFormID();
 					break;
 				}
 			if (a_slot.keyedActor)
-				a_slot.keyedGeneration = WriterPublish::Index({ &a_slot.keyedActor, 1 }, { a_geometry, nullptr, false, false });
+				a_slot.keyedGeneration = WriterPublish::Index({ &a_slot.keyedActor, 1 }, { a_geometry, nullptr, false, false, actorID });
 		}
 
 		void LeaveSlot(MaterialState& a_state, std::uint32_t a_slot)

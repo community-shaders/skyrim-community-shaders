@@ -19,7 +19,9 @@ namespace DCLF::ScenePublish::TreeLane
 	{
 		using Ref = RE::NiPointer<RE::NiAVObject>;
 		static constexpr std::size_t kObjectBuckets = 1u << 17, kReferenceBuckets = 1u << 12;
+		static constexpr std::uint64_t kKeptFor = 60'000, kRound = 250;                                             // milliseconds
 		static Ref Hold(const void* a_key) { return Ref(static_cast<RE::NiAVObject*>(const_cast<void*>(a_key))); }  // lifetime-ok: the message's records hold it
+		static bool OnlyHolder(const Ref& a_ref) { return a_ref->GetRefCount() == 1; }
 	};
 	using Tree = SceneTree<Types>;
 
@@ -57,12 +59,17 @@ namespace DCLF::ScenePublish::TreeLane
 
 	// ---- The lane ----
 
-	/** @brief The messages sent so far, then a version of what they changed, while a_more(). False with messages left. */
-	bool Pass(const std::function<bool()>& a_more);
+	/**
+	* @brief The messages sent so far, then a version of what they changed, while a_more(). False with messages left. a_tidy: what left the world
+	* is taken apart as well, which no reader waits for.
+	*/
+	bool Pass(const std::function<bool()>& a_more, bool a_tidy);
 	/** @brief An update's seal was taken: the busiest update is counted from one to the next. */
 	void NoteSeal();
 	/** @brief Any thread. */
 	Tree::Reader Read();
+	/** @brief Every attach numbered below it is in the newest version. Any thread: read it before the version. */
+	std::uint64_t Applied();
 	/** @brief The number of the world root's own capture, 0 before it. */
 	std::uint64_t FirstCapture();
 	/** @brief A writer's publish named a_key: counts whether the tree has it (the check's). Any thread. */
