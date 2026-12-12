@@ -7,6 +7,36 @@
 #include "Common/Shading.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
+
+#include "Common/Game.hlsli"
+
+#if defined(WATER_EFFECTS)
+SamplerState SampColorSampler : register(s2);
+// Per-frame caustics data. Every tunable value is baked in ShoreCaustics.hlsli.
+cbuffer ShoreCausticsParams : register(b1)
+{
+	// x = flowmap width, y = height, z = offsetX, w = offsetY
+	float4 ShoreCausticsFlowMap;
+	// x = sun shadow bound, y = world-locked data bound (both 0/1)
+	float2 ShoreCausticsFrame;
+};
+// b7. Absolute world space; the shader adds CameraPosAdjust.
+cbuffer ShorePointLightParams : register(b7)
+{
+	// x = active light count, y = active surface count
+	float4 ShorePointCounts;
+	// xyz = light position, w = reach
+	float4 ShorePointLight[4];
+	// xyz = linear colour times fade
+	float4 ShorePointLightColor[4];
+	// x = surface centre X, y = centre Y, z = half extent X, w = half extent Y
+	float4 ShorePointSurface[4];
+	// One absolute water surface Z per component.
+	float4 ShorePointSurfaceHeights;
+};
+#	include "WaterEffects/ShoreCaustics.hlsli"
+#endif
+
 Texture2D<float3> SpecularTexture : register(t0);
 Texture2D<unorm float3> AlbedoTexture : register(t1);
 Texture2D<unorm float3> NormalRoughnessTexture : register(t2);
@@ -94,6 +124,52 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 #	define PS_DEFERRED_SAMPLERS
 // t16 TexApLut, t17 TexApShadow, t18 TexVolTr, t19 TexVolLum, t20 TexShadowVolume, s1 SampSv
 #	include "PhysicalSky/Common.hlsli"
+#endif
+
+// Direct sunlight at the water point: 1 lit, 0 shadowed.
+#if defined(WATER_EFFECTS)
+Texture2DArray<float4> ShoreShadowMap : register(t23);
+SamplerComparisonState ShoreShadowSampler : register(s3);
+
+struct ShoreDirShadowLightData
+{
+	column_major float4x4 ShadowProj[2];
+	column_major float4x4 InvShadowProj[2];
+	float2 EndSplitDistances;
+	float2 StartSplitDistances;
+};
+StructuredBuffer<ShoreDirShadowLightData> ShoreShadowLights : register(t98);
+
+float ShoreDirectionalShadow(float3 positionWS)
+{
+	// No shadow data: assume lit.
+	if (ShoreCausticsFrame.x < 0.5)
+		return 1.0;
+	if (SharedData::InInterior || SharedData::HideSky || SharedData::InMapMenu)
+		return 1.0;
+
+	ShoreDirShadowLightData data = ShoreShadowLights[0];
+	float3 absolutePositionWS = positionWS + FrameBuffer::CameraPosAdjust.xyz;
+
+	// Light-space cascade pick: camera-independent, unlike view depth.
+	for (uint cascade = 0; cascade < 2; ++cascade) {
+		float3 positionLS = mul(data.ShadowProj[cascade], float4(absolutePositionWS, 1.0)).xyz;
+		bool inside = all(positionLS.xy >= 0.0) && all(positionLS.xy <= 1.0) &&
+		              positionLS.z >= 0.0 && positionLS.z <= 1.0;
+		if (!inside)
+			continue;
+
+		float compareDepth = positionLS.z - 0.0015;
+		float shadow = ShoreShadowMap.SampleCmpLevelZero(ShoreShadowSampler, float3(positionLS.xy, cascade), compareDepth);
+
+		// Distance fade (not view depth): turning must not move it.
+		float fade = saturate(length(positionWS) / max(data.EndSplitDistances.y, 1.0));
+		float fadeFactor = 1.0 - pow(fade * fade, 8.0);
+		return lerp(1.0, shadow, fadeFactor);
+	}
+
+	return 1.0;
+}
 #endif
 
 [numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
@@ -314,6 +390,31 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 #endif
 
 	color = ColorManagement::LinearToScene(color);
+
+#if defined(WATER_EFFECTS)
+	// Exterior only: interiors have no world water data and the flowmap
+	// fallback would read exterior water at interior coordinates.
+	if (depth < 1.0 && !SharedData::InInterior) {
+		const float4 receiverWaterData = SharedData::GetWaterData(positionWS.xyz);
+		const float estimatedWaterZ = (receiverWaterData.w > WaterEffects::NO_WATER_SENTINEL / 2.0) ? receiverWaterData.w : (positionWS.z - 70.0);
+
+		float3 shoreWaterPos;
+		float3 shoreCaustics = WaterEffects::ComputeCausticsAboveWater(
+			positionWS.xyz,
+			normalWS,
+			estimatedWaterZ,
+			shoreWaterPos);
+
+		if (any(shoreCaustics > 0.0))
+			shoreCaustics *= ShoreDirectionalShadow(shoreWaterPos);
+
+		color += shoreCaustics;
+	}
+
+	// After the sun shadow gate: the shadow map must not multiply this term.
+	if (depth < 1.0)
+		color += WaterEffects::ComputePointLightCaustics(positionWS.xyz, normalWS);
+#endif
 
 #if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled && depth < 1 - 1e-6) {

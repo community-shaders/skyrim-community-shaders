@@ -518,6 +518,30 @@ void UnifiedWater::SetFlowmapTex() const
 	logger::debug("[Unified Water] [Flowmap] Texture set");
 }
 
+bool UnifiedWater::TryGetFlowmapShaderData(ID3D11ShaderResourceView*& outSRV, float4& outParams) const
+{
+	outSRV = nullptr;
+	if (!flowmap || !IsExteriorWorldspaceActive())
+		return false;
+
+	RE::NiPointer<RE::NiSourceTexture> tex;
+	if (!flowmap->TryGetFlowmap(tex))
+		return false;
+
+	const auto* renderer = tex->rendererTexture;
+	if (!renderer || !renderer->texture || !renderer->resourceView)
+		return false;
+
+	// NiTexture stores the engine's REX::W32 view type; the consumer wants the SDK one.
+	outSRV = REX::W32::AsReal(renderer->resourceView);
+	outParams = float4(
+		static_cast<float>(flowmap->GetWidth()),
+		static_cast<float>(flowmap->GetHeight()),
+		static_cast<float>(flowmap->GetOffsetX()),
+		static_cast<float>(flowmap->GetOffsetY()));
+	return true;
+}
+
 void UnifiedWater::PostPostLoad()
 {
 	stl::detour_thunk<TES_SetWorldSpace>(REL::RelocationID(13170, 13315));

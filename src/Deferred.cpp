@@ -19,6 +19,7 @@
 #include "Features/SubsurfaceScattering.h"
 #include "Features/TerrainBlending.h"
 #include "Features/Upscaling.h"
+#include "Features/WaterEffects.h"
 
 #include "Hooks.h"
 
@@ -169,6 +170,13 @@ void Deferred::SetupResources()
 		samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
 		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, &pointSampler));
 		Util::SetResourceName(pointSampler, "Deferred::PointSampler");
+
+		// Comparison sampler for the captured sun shadow map. The engine stores
+		// shadows with LESS_EQUAL, matching ExponentialHeightFog's shadow sampler.
+		samplerDesc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;
+		samplerDesc.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, &shadowSampler));
+		Util::SetResourceName(shadowSampler, "Deferred::ShadowSampler");
 	}
 
 	// Directional shadow structured buffer (t98): CPU-written each frame, read-only on GPU.
@@ -382,7 +390,7 @@ void Deferred::DeferredPasses()
 			REX::W32::AsReal(albedo.SRV),                                                         // t1  AlbedoTexture
 			REX::W32::AsReal(normalRoughness.SRV),                                                // t2  NormalRoughnessTexture
 			REX::W32::AsReal(masks.SRV),                                                          // t3  MasksTexture
-			dynamicCubemaps.loaded ? Util::GetCurrentSceneDepthSRV(false) : nullptr,              // t4  DepthTexture (24/32-bit; HLSL type baked at compile via TERRAIN_BLENDING)
+			Util::GetCurrentSceneDepthSRV(false),                                                 // t4  DepthTexture (24/32-bit; HLSL type baked at compile via TERRAIN_BLENDING)
 			dynamicCubemaps.loaded ? REX::W32::AsReal(reflectance.SRV) : nullptr,                 // t5  ReflectanceTexture
 			dynamicCubemaps.loaded ? dynamicCubemaps.envTexture->srv.get() : nullptr,             // t6  EnvTexture
 			dynamicCubemaps.loaded ? dynamicCubemaps.envReflectionsTexture->srv.get() : nullptr,  // t7  EnvReflectionsTexture
@@ -410,10 +418,20 @@ void Deferred::DeferredPasses()
 			physSky.loaded ? physSky.sampSv.get() : nullptr,
 		};
 		context->CSSetSamplers(0, ARRAYSIZE(samplers), samplers);
+		context->CSSetSamplers(3, 1, samplers);
+		context->CSSetSamplers(3, 1, &shadowSampler);
 
 		context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 		context->CSSetShaderResources(SKYLIGHTING_COVERAGE_SLOT, ARRAYSIZE(skylightingCoverageSrvs), skylightingCoverageSrvs);
+		ID3D11ShaderResourceView* shadowMapSrv = GetDirectionalShadowMap();
+		context->CSSetShaderResources(23, 1, &shadowMapSrv);
+		ID3D11ShaderResourceView* shadowLightsSrv = directionalShadowLights ? directionalShadowLights->srv.get() : nullptr;
+		context->CSSetShaderResources(98, 1, &shadowLightsSrv);
+		globals::features::waterEffects.BindCompute();
 		globals::features::viewAtmosphere.Bind(true);
+
+		ID3D11Buffer* sharedBuffers[2]{ globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB() };
+		context->CSSetConstantBuffers(5, 2, sharedBuffers);
 
 		ID3D11UnorderedAccessView* uavs[3]{ REX::W32::AsReal(main.UAV), REX::W32::AsReal(normals.UAV), REX::W32::AsReal(motionVectors.UAV) };
 		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
@@ -434,6 +452,9 @@ void Deferred::DeferredPasses()
 		ID3D11ShaderResourceView* views[21]{};
 		context->CSSetShaderResources(0, ARRAYSIZE(views), views);
 		context->CSSetShaderResources(SKYLIGHTING_COVERAGE_SLOT, 2, views);
+		ID3D11ShaderResourceView* nullShadowViews[2]{ nullptr, nullptr };
+		context->CSSetShaderResources(23, 1, nullShadowViews);
+		context->CSSetShaderResources(98, 1, nullShadowViews);
 
 		ID3D11UnorderedAccessView* uavs[3]{ nullptr, nullptr, nullptr };
 		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
@@ -737,6 +758,9 @@ ID3D11ComputeShader* Deferred::GetComputeMainComposite()
 		if (globals::features::physicalSky.loaded)
 			defines.push_back({ "PHYSICAL_SKY", nullptr });
 
+		if (globals::features::waterEffects.loaded)
+			defines.push_back({ "WATER_EFFECTS", nullptr });
+
 		// TERRAIN_BLENDING flips DepthTexture's HLSL type from `Texture2D<unorm float>`
 		// (R24_UNORM_X8_TYPELESS game depth) to `Texture2D<float>` (R32_FLOAT blendedDepth).
 		if (globals::features::terrainBlending.loaded)
@@ -775,6 +799,9 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 
 		if (globals::features::ibl.loaded)
 			defines.push_back({ "IBL", nullptr });
+
+		if (globals::features::waterEffects.loaded)
+			defines.push_back({ "WATER_EFFECTS", nullptr });
 
 		// TERRAIN_BLENDING flips DepthTexture's HLSL type from `Texture2D<unorm float>`
 		// (R24_UNORM_X8_TYPELESS game depth) to `Texture2D<float>` (R32_FLOAT blendedDepth).
