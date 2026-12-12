@@ -517,9 +517,11 @@ namespace PostProcessingExtensions
 								vx = (wx * c - wy * sn) * scale - wx;
 								vy = (wx * sn + wy * c) * scale - wy;
 							}
-							// Same gate as the shifts: snow counts only when windy, so a still snowfall stays calm.
-							const double t = std::clamp((wind.baseSpeed - 0.3) / 0.3, 0.0, 1.0);
-							const double gate = type == 1 ? 1.0 : t * t * (3.0 - 2.0 * t);
+							// Gated by the weather's wind speed, so still snow and windless drizzle stay calm: snow fades in from
+							// 0.3 to 0.6 (the shifts' snow gate), rain from a lower 0.1 to 0.3 (rain is pushed in moderate wind too).
+							const double lo = type == 1 ? 0.1 : 0.3, hi = type == 1 ? 0.3 : 0.6;
+							const double t = std::clamp((wind.baseSpeed - lo) / (hi - lo), 0.0, 1.0);
+							const double gate = t * t * (3.0 - 2.0 * t);
 							const double push = gustSetting * gate * std::clamp(Wind::GetCameraGust(), 0.0f, 1.0f) * kPrecipGustSpeed;
 							vx += wind.rawDirection.x * push;
 							vy += wind.rawDirection.y * push;
@@ -529,8 +531,10 @@ namespace PostProcessingExtensions
 								hasOffset = true;
 							step[type][0] = vx * dt;
 							step[type][1] = vy * dt;
-							extra[type][0] = std::fmod(extra[type][0] + step[type][0], cubeSize);
-							extra[type][1] = std::fmod(extra[type][1] + step[type][1], cubeSize);
+							// Kept unwrapped: two emitters of a type (outgoing and incoming weather) can share it with different cube
+							// sizes, and wrapped() below wraps per draw with that draw's own cube size.
+							extra[type][0] += step[type][0];
+							extra[type][1] += step[type][1];
 						}
 						// The shader wraps each axis with a signed fmod over the cube size, so the added offset must keep the
 						// sign of the engine's offset on that axis; shifting by whole cubes is invisible.

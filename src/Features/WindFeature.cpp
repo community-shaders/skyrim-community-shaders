@@ -73,7 +73,7 @@ void WindFeature::DrawSettings()
 	ImGui::SeparatorText(T(TKEY("precipitation"), "Snow and Rain"));
 	ImGui::SliderFloat(T(TKEY("precipitation_gust"), "Precipitation Gust"), &settings.PrecipitationGust, 0.0f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("precipitation_gust_tooltip"), "Snow and rain are pushed along the wind during a gust, so they surge with the grass. Light, still snowfall is not pushed. 0 = off. Not in VR yet."));
+		ImGui::Text("%s", T(TKEY("precipitation_gust_tooltip"), "Snow and rain are pushed along the wind during a gust, so they surge with the grass. Still snowfall and windless rain are not pushed. 0 = off. Not in VR yet."));
 	}
 }
 

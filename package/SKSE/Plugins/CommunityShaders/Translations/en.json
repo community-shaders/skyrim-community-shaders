@@ -4756,7 +4756,7 @@
     "feature.wind.name": "Wind",
     "feature.wind.precipitation": "Snow and Rain",
     "feature.wind.precipitation_gust": "Precipitation Gust",
-    "feature.wind.precipitation_gust_tooltip": "Snow and rain are pushed along the wind during a gust, so they surge with the grass. Light, still snowfall is not pushed. 0 = off. Not in VR yet.",
+    "feature.wind.precipitation_gust_tooltip": "Snow and rain are pushed along the wind during a gust, so they surge with the grass. Still snowfall and windless rain are not pushed. 0 = off. Not in VR yet.",
     "feature.wind.shift_status": "Storm shift: {:+.0f} deg   speed x{:.2f}   turn {:.2f}",
     "feature.wind.shifts": "Storm Wind Shifts",
     "feature.wind.shifts_enable": "Wind Shifts",

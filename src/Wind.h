@@ -58,7 +58,7 @@ namespace Wind
 
 	/**
 	 * @brief Storm wind shifts. Only rainy weather and windy snow shift; calm and cloudy weather never do.
-	 * Off by default; the Wind settings page turns it on.
+	 * Off until a caller sets it; the Wind settings page sets it from its Wind Shifts setting (on by default).
 	 */
 	struct ShiftTuning
 	{
