@@ -2,13 +2,16 @@
 
 // The scene's records: engine values the scene work reads, captured by hooks or frame requests and carried into the coordinator's mirror.
 
+#include <ankerl/unordered_dense.h>
+
+#include <algorithm>
 #include <array>
-#include <d3d11.h>
-#include <winrt/base.h>
 #include <cstdint>
+#include <d3d11.h>
 #include <memory>
 #include <variant>
 #include <vector>
+#include <winrt/base.h>
 
 #include "Features/DrawcallLimitFix/Api/EntryRanges.h"
 
@@ -289,7 +292,7 @@ namespace DCLF::SceneCapture
 		void Assign(const AlphaRecord& a_from, std::uint32_t a_fields);
 	};
 
-	/** @brief What one capture took: nodes, geometries and the properties they name. */
+	/** @brief What one capture took: nodes, geometries and the properties they name, each object once. */
 	struct Records
 	{
 		std::vector<NodeRecord> nodes;
@@ -392,8 +395,54 @@ namespace DCLF::SceneCapture
 	 */
 	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_material, bool a_readMaterial = true);
 	AlphaRecord CaptureAlpha(const RE::NiAlphaProperty& a_alpha);
-	/** @brief The geometry's records into a_out. With a_pins its properties are held there. */
-	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins = nullptr);
+	/**
+	 * @brief What one capture has taken of the objects its leaves share: copies of a model share properties, and properties share materials.
+	 * Each is read, pinned and copied once. One thread, and inside one SequenceHold: the materials' captures are pushed at its end.
+	 */
+	class SharedLeaves
+	{
+	public:
+		SharedLeaves() = default;
+		~SharedLeaves();
+		SharedLeaves(const SharedLeaves&) = delete;
+		SharedLeaves& operator=(const SharedLeaves&) = delete;
+		/** @brief Whether a_object, a property, an alpha property or a fade node, is new to this capture. */
+		bool First(const void* a_object) { return objects.Insert(a_object); }
+		/** @brief Whether this capture holds a reference on a_material, so it may be read. */
+		bool Holds(const void* a_material) const { return a_material && held.Contains(a_material); }
+		/** @brief Takes the caller's reference on a_material. */
+		void Hold(RE::BSShaderMaterial* a_material);
+
+	private:
+		/** @brief Most captures have a leaf or two, so the first keys need no allocation and are compared one by one. Only a larger set is hashed. */
+		class Keys
+		{
+		public:
+			bool Contains(const void* a_key) const;
+			bool Insert(const void* a_key);
+			template <class Visit>
+			void ForEach(Visit&& a_visit) const
+			{
+				if (hashed)
+					std::ranges::for_each(*hashed, a_visit);
+				else
+					std::ranges::for_each(listed.begin(), listed.begin() + count, a_visit);
+			}
+
+		private:
+			std::array<const void*, 16> listed;  // the first `count` are set
+			std::size_t count = 0;
+			std::unique_ptr<ankerl::unordered_dense::set<const void*>> hashed;
+		};
+		Keys objects;
+		Keys held;  // one reference each
+	};
+	/**
+	 * @brief The geometry's records into a_out. With a_pins its properties are held there. With a_shared, an object an earlier leaf of the
+	 * same capture took is not taken again.
+	 */
+	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins = nullptr,
+		SharedLeaves* a_shared = nullptr);
 
 	/** @brief Whether a_object reaches Main::WorldRootNode by its parent chain, or its top is in a portal graph's always-render list. */
 	bool InWorld(const RE::NiAVObject* a_object);

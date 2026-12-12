@@ -101,11 +101,12 @@ namespace DCLF::SceneCapture
 
 		void Visit(const RE::NiAVObject& a_root, Records& a_out)
 		{
+			SharedLeaves shared;
 			Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
 				if (a_out.pinning)
 					a_out.pins.emplace_back(&a_object);
 				if (const auto* geometry = a_object.AsGeometry()) {
-					CaptureLeaf(*geometry, a_out, a_out.pinning ? &a_out.pins : nullptr);
+					CaptureLeaf(*geometry, a_out, a_out.pinning ? &a_out.pins : nullptr, &shared);
 					return;
 				}
 				a_out.nodes.push_back(CaptureNode(a_object));
@@ -729,20 +730,53 @@ namespace DCLF::SceneCapture
 		return r;
 	}
 
-	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins)
+	bool SharedLeaves::Keys::Contains(const void* a_key) const
 	{
+		const auto end = listed.begin() + count;
+		return hashed ? hashed->contains(a_key) : std::find(listed.begin(), end, a_key) != end;
+	}
+
+	bool SharedLeaves::Keys::Insert(const void* a_key)
+	{
+		if (hashed)
+			return hashed->insert(a_key).second;
+		if (Contains(a_key))
+			return false;
+		if (count < listed.size()) {
+			listed[count++] = a_key;
+			return true;
+		}
+		hashed = std::make_unique<ankerl::unordered_dense::set<const void*>>(listed.begin(), listed.end());
+		hashed->insert(a_key);
+		return true;
+	}
+
+	void SharedLeaves::Hold(RE::BSShaderMaterial* a_material)
+	{
+		if (!held.Insert(a_material))
+			MaterialPort::PushHeldCapture(a_material);
+	}
+
+	SharedLeaves::~SharedLeaves()
+	{
+		held.ForEach([](const void* a_material) { MaterialPort::PushHeldCapture(static_cast<RE::BSShaderMaterial*>(const_cast<void*>(a_material))); });  // lifetime-ok: held
+	}
+
+	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins, SharedLeaves* a_shared)
+	{
+		const auto first = [&](const void* a_object) { return a_object && (!a_shared || a_shared->First(a_object)); };
 		a_out.nodes.push_back(CaptureNode(a_geometry));
 		a_out.geometries.push_back(CaptureGeometry(a_geometry));
 		const auto& g = a_out.geometries.back();
+		const bool takesProperty = first(g.property), takesLayer = first(g.layerProperty), takesAlpha = first(g.alpha);
 		if (a_pins)
-			for (const void* property : { g.property, g.layerProperty, g.alpha })
+			for (const void* property : { takesProperty ? g.property : nullptr, takesLayer ? g.layerProperty : nullptr, takesAlpha ? g.alpha : nullptr })
 				if (property)
 					a_pins->emplace_back(static_cast<RE::NiRefObject*>(const_cast<void*>(property)));
 		// Pin the property's fade node too, but only when it is on the geometry's chain. One off the chain is not known to be alive.
 		if (a_pins && g.property)
-			if (auto* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, static_cast<const RE::BSShaderProperty*>(g.property)))
+			if (auto* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, static_cast<const RE::BSShaderProperty*>(g.property)); first(fadeNode))
 				a_pins->emplace_back(fadeNode);
-		// A material shared by several leaves is pushed by each. The scene work keeps the newest.
 		// Another thread may swap the property's material and free the old one meanwhile, such as the loading thread's texture swaps.
 		// So a pinning capture takes the material's reference first, under the material database's lock, and reads it only while held.
 		auto captureProperty = [&](const void* a_property) {
@@ -753,6 +787,11 @@ namespace DCLF::SceneCapture
 				a_out.properties.push_back(CaptureProperty(property));
 				return;
 			}
+			if (a_shared && MaterialPort::NamesMaterial(property))
+				if (const auto* material = property.material; a_shared->Holds(material)) {
+					a_out.properties.push_back(CaptureProperty(property, material));
+					return;
+				}
 			// Only a referenced material is read. A freed one is not recorded at all; one with count zero is recorded as a key.
 			const auto taken = MaterialPort::TakeMaterial(property);
 			if (taken.freed)
@@ -760,14 +799,18 @@ namespace DCLF::SceneCapture
 			else if (taken.material && !taken.referenced)
 				materialsUncounted.fetch_add(1, std::memory_order_relaxed);
 			a_out.properties.push_back(CaptureProperty(property, taken.freed ? nullptr : taken.material, taken.referenced));
-			if (taken.referenced)
+			if (!taken.referenced)
+				return;
+			if (a_shared)
+				a_shared->Hold(taken.material);
+			else
 				MaterialPort::PushHeldCapture(taken.material);
 		};
-		if (g.property)
+		if (takesProperty)
 			captureProperty(g.property);
-		if (g.layerProperty)
+		if (takesLayer)
 			captureProperty(g.layerProperty);
-		if (g.alpha)
+		if (takesAlpha)
 			a_out.alphas.push_back(CaptureAlpha(*static_cast<const RE::NiAlphaProperty*>(g.alpha)));
 	}
 

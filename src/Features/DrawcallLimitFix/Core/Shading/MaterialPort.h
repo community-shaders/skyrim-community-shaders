@@ -120,6 +120,8 @@ namespace DCLF
 		 * material goes to PushHeldCapture. Only a referenced material may be read.
 		 */
 		TakenMaterial TakeMaterial(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected = nullptr);
+		/** @brief Whether TakeMaterial takes a_property's material, not the property itself (a port whose snapshot is the property's). */
+		bool NamesMaterial(const RE::BSShaderProperty& a_property);
 		/** @brief Pushes the snapshot of a material referenced by TakeMaterial. The reference moves to the capture. */
 		void PushHeldCapture(RE::BSShaderMaterial* a_referenced);
 		/** @brief TakeMaterial, then PushHeldCapture. Returns whether it pushed. */
