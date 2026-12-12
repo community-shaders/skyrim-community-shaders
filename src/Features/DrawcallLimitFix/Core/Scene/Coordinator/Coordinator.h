@@ -576,6 +576,8 @@ namespace DCLF
 		 * An attach event's root without one was out of the world, and its world attach brings its own event.
 		 */
 		void AddSubtree(RE::NiAVObject* a_root, SubtreeSource a_source = SubtreeSource::AttachEvent);
+		/** @brief Where AddGeometry's unpinned geometry was found, from the mirror's records. */
+		std::string DescribeUnpinned(const void* a_geometry, const void* a_categoryNode) const;
 		/** @brief With neither a pin nor a_live the geometry is left out and counted. */
 		void AddGeometry(RE::BSGeometry* a_geometry, RE::NiNode* a_categoryNode, Ineligible a_parentReason, bool a_live, GeometryPrep& a_prep);
 		HeldKeys HeldKeysOf(const void* a_geometry) const;
@@ -589,7 +591,7 @@ namespace DCLF
 		std::string TakeAttachLine();
 		void HoldProperties(Tracked& a_entry) { HoldProperties(a_entry, HeldKeysOf(a_entry.geometry.get())); }
 		void HoldProperties(Tracked& a_entry, const HeldKeys& a_keys);
-		void ValidateSlice();
+		void ValidateSlice(const EventBatch& a_batch);
 		void EraseTracked(RE::BSGeometry* a_geometry);
 
 		/**

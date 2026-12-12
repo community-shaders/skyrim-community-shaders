@@ -405,6 +405,9 @@ namespace DCLF::Scene
 						++a_captures;
 						auto* event = new SceneTracker::Event{};
 						event->type = SceneTracker::EventType::Attached;
+						// Named as an attach's is: a scene pass can drain this before the category capture is posted, and the coordinator then
+						// keeps the pins of the named root's subtree for the pass that walks it.
+						event->node.reset(const_cast<RE::NiAVObject*>(root));
 						event->captured = std::move(records);
 						tracker.PushCaptured(event, root);
 					}
@@ -534,8 +537,8 @@ namespace DCLF::Scene
 			if (!capture->unheld.contains(node))
 				capture->held.emplace_back(node);
 		PushCategoryRoots(*capture, categoryCapture.get(), categoryMirrorRecords, categoryMirrorCaptures);
-		// Posted latest-wins after the roots' pushes, so the pass that takes it drains them too. A new category node's content comes from
-		// the mirror and its references from the attaches' pins the coordinator keeps (Coordinator::KeepRecentPins).
+		// Posted latest-wins after the roots' pushes, so the pass that takes it, or one before it, drains them. A new category node's content comes from
+		// the mirror and its references from the attaches' pins the coordinator keeps (Coordinator::KeepUncategorizedPins).
 		channels.categoryPosted.Post(std::make_unique<std::shared_ptr<const CategoryCapture>>(capture));
 		WakeScenePass(SceneWake::Capture);
 		categoryCapturesHeld.push_back(capture);

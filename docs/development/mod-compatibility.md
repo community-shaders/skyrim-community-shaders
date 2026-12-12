@@ -281,7 +281,7 @@ label names one mod:
 - `ca-d3d11`, `ca-guest`, `ca-nvk`, `ca-nd12`: the four modes, all passed.
 - `ca-obs`, `ca-obs-nomods`: `cs.sim_snapshot=observe`, with and without the batch.
 - `ca-par`, `ca-par-nomods`, `ca-par-sds`, `ca-par-ied`: DCLF's mirror parity and compatibility monitor (`dclf.parity`,
-  `dclf.player_parity`, `org.mismatch_fatal=false`; a CritterMarker missed-detach mismatch fails these without the batch too).
+  `dclf.player_parity`, `org.mismatch_fatal=false`).
 - `ca-sds`, `ca-sds-fix*`: Simple Dual Sheath alone.
 - `ca-read` (`cs.sim_snapshot=read`), `ca-async`, `ca-async-nb`, `ca-async2` (`cs.havok_split=async`).
 

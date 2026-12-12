@@ -237,7 +237,7 @@ namespace DCLF::Scene
 			DCLF_SCENE_PART(Validate, "CS.DCLF.Scene.Validate");
 			if (Policy::ValidateTrackedSlice() && !channels.loadingSeen.load(std::memory_order_acquire) &&
 				std::exchange(validatedFrame, PassStamp()) != PassStamp())
-				ValidateSlice();
+				ValidateSlice(*batch);
 		}
 		DCLF_SCENE_PART(StructuralEvents, "CS.DCLF.Scene.StructuralEvents");
 		ComponentsChannelKeys(Api::ChannelApply::BeforeStructural, *batch);
@@ -849,16 +849,35 @@ namespace DCLF::Scene
 		}, kMaxEventNodes);
 	}
 
-	void Coordinator::ValidateSlice()
+	void Coordinator::ValidateSlice(const EventBatch& a_batch)
 	{
 		// Missed-detach net. A slice per frame keeps the cost flat.
 		if (tracked.empty())
 			return;
 		std::vector<RE::BSGeometry*> stale;
-		// A recent detach differs until the next batch erases it, so only a suspect still differing a batch later counts.
-		for (auto* geometry : std::exchange(validationSuspects, {}))
-			if (const auto it = tracked.find(geometry); it != tracked.end() && FindCategoryNodeLive(geometry, nullptr) != it->second.categoryNode)
-				stale.push_back(geometry);
+		// The engine is ahead of the events: a detach is held for a re-attach until the game update's capture, many passes later, and a
+		// hook may still be running on another thread. So a suspect counts only once every event from before it was found is applied:
+		// the batch's floor is past it and the held detaches were pushed twice (the push in progress may have missed one). One captured
+		// again meanwhile has moved, and any difference now is a new one.
+		const auto suspect = [this](RE::BSGeometry* a_geometry) {
+			const auto* record = mirror.Node(a_geometry);
+			validationSuspects.push_back({ a_geometry, record ? record->sequence : 0, SceneCapture::NextSequence(), SceneTracker::HeldDetachRounds() });
+		};
+		ankerl::unordered_dense::set<const RE::BSGeometry*> waiting;
+		for (const auto& entry : std::exchange(validationSuspects, {})) {
+			const auto it = tracked.find(entry.geometry);
+			if (it == tracked.end() || FindCategoryNodeLive(entry.geometry, nullptr) == it->second.categoryNode)
+				continue;
+			const auto* record = mirror.Node(entry.geometry);
+			if ((record ? record->sequence : 0) != entry.captured) {
+				suspect(entry.geometry);
+			} else if (a_batch.floor <= entry.number || a_batch.heldDetachRounds < entry.round + 2) {
+				validationSuspects.push_back(entry);
+			} else {
+				stale.push_back(entry.geometry);
+			}
+			waiting.insert(entry.geometry);
+		}
 		const std::size_t size = tracked.size();
 		const std::size_t count = std::min(kValidationSlice, size);
 		for (std::size_t i = 0; i < count; ++i) {
@@ -866,7 +885,8 @@ namespace DCLF::Scene
 			auto it = tracked.begin() + static_cast<std::ptrdiff_t>(validationCursor);
 			Ineligible reason = Ineligible::None;
 			if (FindCategoryNodeLive(it->first, &reason) != it->second.categoryNode) {
-				validationSuspects.push_back(it->first);
+				if (!waiting.contains(it->first))
+					suspect(it->first);
 			} else if (it->second.parentReason != reason) {
 				it->second.parentReason = reason;
 				it->second.candidateFrame = 0;
