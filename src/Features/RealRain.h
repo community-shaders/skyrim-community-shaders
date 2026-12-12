@@ -123,8 +123,8 @@ struct RealRain : Feature
 		float RainVisibilityFactor = 1.5f;  ///< Multiplies Rain Visibility at every time of day
 		float RainContrast = 1.5f;          ///< Contrast between the ground and sky a drop shows; 1 is physical
 		int DropDensity = 8;                ///< Rain volume copies at kReferenceRainRate, including the engine's own
-		float ShellVisibility = 4.0f;       ///< Opacity gain on shell streaks; 1 is physical. Scene Manager sets it per time of day
-		float ShellDensity = 0.5f;          ///< Share of real rain's drop count the shells draw
+		float ShellVisibility = 2.0f;       ///< Opacity gain on shell streaks; 1 is physical. Scene Manager sets it per time of day
+		float ShellDensity = 0.25f;         ///< Share of real rain's drop count the shells draw
 		int ShellQuality = 2;               ///< 0 low, 1 medium, 2 high: how many streaks a shell pixel tests per drop size
 		float WindGusts = 1.0f;             ///< Gust strength; scaled by the weather's wind
 		float WindSensitivity = 1.0f;       ///< Multiplies how far the wind and gusts drive the rain sideways
