@@ -212,6 +212,8 @@ public:
 		float intervalEma = 1.0f;
 		/** @brief LIGH flicker/pulse movement amplitude; the shadow renders from the parent node the light jitters around. */
 		float flickerAmplitude = 0.0f;
+		/** @brief LIGH form flickerAmplitude was read from; 0 until the light is initialised. */
+		RE::FormID flickerLighFormId = 0;
 		bool pinned = false;
 		bool hidden = false;
 		bool dynamic = false;

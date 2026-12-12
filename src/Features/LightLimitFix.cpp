@@ -1367,7 +1367,11 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 		}
 
 		const bool newLight = caster->niLight != niLight;
-		const float flickerAmplitude = newLight ? GetFlickerAmplitude(niLight) : caster->flickerAmplitude;
+		// The light editor can swap an attached bulb's LIGH without replacing its NiLight, and a light seen before
+		// it is initialised has no LIGH yet, so the cached amplitude is keyed by the initialised LIGH form.
+		const auto* runtimeData = LLFCommon::RuntimeLightDataExt::Get(niLight);
+		const RE::FormID flickerLighFormId = runtimeData->flags.any(LightFlags::Initialised) ? runtimeData->lighFormId : 0;
+		const float flickerAmplitude = newLight || flickerLighFormId != caster->flickerLighFormId ? GetFlickerAmplitude(niLight) : caster->flickerAmplitude;
 		RE::NiPoint3 origin = niLight->world.translate;
 		bool pinned = false;
 		if (flickerAmplitude > 0.0f && niLight->parent) {
@@ -1390,6 +1394,7 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 		}
 		caster->niLight = niLight;
 		caster->flickerAmplitude = flickerAmplitude;
+		caster->flickerLighFormId = flickerLighFormId;
 		caster->pinned = pinned;
 
 		caster->lastSeenFrame = frame;
