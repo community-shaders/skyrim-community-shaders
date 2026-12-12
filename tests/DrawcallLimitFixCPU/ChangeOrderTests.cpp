@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/PushStack.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <semaphore>
@@ -71,6 +72,29 @@ namespace
 		writer.join();
 		return scene.classified == kNew;
 	}
+
+	// A texture's load is stored and reported after a capture read the texture without it. The capture may reach the pass first, with
+	// the report, or one pass after it.
+	bool LateValueReaches(int a_capturePass)
+	{
+		constexpr std::uint64_t kCapture = 5, kLoad = 6;
+		DCLF::ChangeOrder::LateValues<int> loads;
+		int held = 0;
+		for (int pass = 0; pass <= a_capturePass; ++pass) {
+			if (pass == a_capturePass)
+				held = kOld;
+			if (pass == 0)
+				loads.Add(kNew, kLoad);
+			// The capture's number holds the floor down until it is pushed.
+			loads.Apply(pass < a_capturePass ? kCapture : kLoad + 1, [&](int a_view) {
+				if (held)
+					held = a_view;
+			});
+		}
+		bool kept = false;
+		loads.Apply(kLoad + 1, [&](int) { kept = true; });
+		return held == kNew && !kept;
+	}
 }
 
 int main()
@@ -82,8 +106,13 @@ int main()
 				++failed;
 				std::fprintf(stderr, "ChangeOrderTests: %d pushes before a pass and %d between its drains: the object kept its old values\n", before, between);
 			}
+	for (int pass = 0; pass < 3; ++pass)
+		if (!LateValueReaches(pass)) {
+			++failed;
+			std::fprintf(stderr, "ChangeOrderTests: a capture taken %d passes after its texture's load did not get the view, or the load was kept\n", pass);
+		}
 	if (failed)
 		return EXIT_FAILURE;
-	std::printf("ChangeOrderTests: every order of two pushes and two drains: passed\n");
+	std::printf("ChangeOrderTests: every order of two pushes and two drains, and captures after their texture's load: passed\n");
 	return EXIT_SUCCESS;
 }

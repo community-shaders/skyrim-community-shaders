@@ -25,6 +25,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/SharedBindings.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialSources.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Core/Shading/GeometryPort.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
 #include "Features/DrawcallLimitFix/Api/EntryRanges.h"

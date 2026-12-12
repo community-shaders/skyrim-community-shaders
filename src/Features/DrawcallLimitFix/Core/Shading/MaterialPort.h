@@ -126,7 +126,8 @@ namespace DCLF
 		/** @brief Pushes the snapshot of a material referenced by TakeMaterial. The reference moves to the capture. */
 		void PushHeldCapture(RE::BSShaderMaterial* a_referenced);
 		/**
-		 * @brief PushHeldCapture's snapshot, for a caller that pushes it onto captures itself. a_sequence was taken before this call, or the
+		 * @brief PushHeldCapture's snapshot, for a caller that pushes it onto captures itself, inside one SequenceHold with the number it has
+		 * then. a_sequence was taken before this call, or the
 		 * caller numbers the snapshot when it knows that nothing was written since.
 		 */
 		std::unique_ptr<HeldSnapshot> HoldSnapshot(RE::BSShaderMaterial* a_referenced, std::uint64_t a_sequence);

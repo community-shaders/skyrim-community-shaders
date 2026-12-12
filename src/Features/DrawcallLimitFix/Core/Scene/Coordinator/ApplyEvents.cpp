@@ -266,6 +266,7 @@ namespace DCLF::Scene
 			unpublishedNs = batch->oldestNs;
 			unpublishedFrame = batch->oldestFrame;
 		}
+		materialCaptureFloor = batch->floor;
 		LetGoUnnamedMaterials(batch->floor);
 		{
 			const auto letGo = mirror.TakeRecordsLetGo();
