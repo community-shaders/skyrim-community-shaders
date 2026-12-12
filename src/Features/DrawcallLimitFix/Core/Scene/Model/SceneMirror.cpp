@@ -182,8 +182,20 @@ namespace DCLF
 				recordsLetGo.push_back(a.key);
 				alphas.erase(it);
 			}
-		for (std::size_t i = 0; i < a_records.nodes.size(); ++i)
-			take(nodes[a_records.nodes[i].key], a_records.nodes[i], a_prepared ? &a_prepared->nodes[i] : nullptr);
+		for (std::size_t i = 0; i < a_records.nodes.size(); ++i) {
+			const auto& captured = a_records.nodes[i];
+			auto& record = nodes[captured.key];
+			const void* before = record.key ? record.parent : nullptr;
+			take(record, captured, a_prepared ? &a_prepared->nodes[i] : nullptr);
+			// Its detach from the old parent may come later, and then keeps this newer record.
+			if (before && record.parent != before)
+				Unlist(before, captured.key);
+		}
+		// A detach numbered after this capture was applied first, so the capture put back what had left.
+		if (sequence && sequence < leftNewest)
+			for (const auto& n : a_records.nodes)
+				if (const auto it = left.find(n.key); it != left.end() && it->second > sequence)
+					returned.emplace_back(n.key, it->second);
 		Diagnostics::Notify(Diagnostics::MirrorCaptureApplied{ a_records });
 	}
 
@@ -222,19 +234,56 @@ namespace DCLF
 		return subtree;
 	}
 
-	void SceneMirror::Detach(const void* a_root, const Subtree& a_subtree)
+	void SceneMirror::Unlist(const void* a_parent, const void* a_child)
+	{
+		const auto parent = nodes.find(a_parent);
+		if (parent == nodes.end())
+			return;
+		auto& children = parent->second.children;
+		std::replace(children.begin(), children.end(), a_child, static_cast<const void*>(nullptr));
+		while (!children.empty() && !children.back())
+			children.pop_back();
+	}
+
+	void SceneMirror::EditChild(NodeRecord& a_record, const SceneCapture::Update& a_update)
+	{
+		// A child that left or moved on after the attach is listed elsewhere or nowhere.
+		if (Parent(a_update.child) != a_record.key)
+			return;
+		auto& children = a_record.children;
+		std::replace(children.begin(), children.end(), a_update.child, static_cast<const void*>(nullptr));
+		if (a_update.childSlot >= children.size())
+			children.resize(a_update.childSlot + 1);
+		const void* displaced = std::exchange(children[a_update.childSlot], a_update.child);
+		if (displaced)
+			dropped.push_back({ displaced, a_record.key, a_update.sequence });
+		while (!children.back())
+			children.pop_back();
+	}
+
+	std::uint64_t SceneMirror::LeftAfter(std::span<const void* const> a_keys, std::uint64_t a_sequence) const
+	{
+		std::uint64_t newest = 0;
+		if (leftNewest > a_sequence)
+			for (const void* key : a_keys)
+				if (const auto it = left.find(key); it != left.end() && it->second > a_sequence)
+					newest = std::max(newest, it->second);
+		return newest;
+	}
+
+	void SceneMirror::Detach(const void* a_root, const Subtree& a_subtree, std::uint64_t a_sequence)
 	{
 		++writes;
 		++detached;
+		if (a_sequence) {
+			auto& newest = left[a_root];
+			newest = std::max(newest, a_sequence);
+			leftNewest = std::max(leftNewest, a_sequence);
+		}
 		if (a_subtree.geometries.empty() && a_subtree.nodes.empty())
 			return;
 		if (const auto root = nodes.find(a_root); root != nodes.end())
-			if (const auto parent = nodes.find(root->second.parent); parent != nodes.end()) {
-				auto& children = parent->second.children;
-				std::replace(children.begin(), children.end(), a_root, static_cast<const void*>(nullptr));
-				while (!children.empty() && !children.back())
-					children.pop_back();
-			}
+			Unlist(root->second.parent, a_root);
 		for (auto* geometry : a_subtree.geometries) {
 			if (const auto it = geometries.find(geometry); it != geometries.end()) {
 				Use(it->second.property, it->second.layerProperty, it->second.alpha, -1);
@@ -254,8 +303,7 @@ namespace DCLF
 
 	void SceneMirror::NoteDropped(const NodeRecord& a_before, const NodeRecord& a_after, std::uint64_t a_sequence)
 	{
-		// Every attach captures its ancestors again, and a cell's category nodes hold thousands of children. The engine's lists keep a
-		// child's slot, so few slots differ.
+		// A cell's category nodes hold thousands of children. The engine's lists keep a child's slot, so few slots differ.
 		const auto& after = a_after.children;
 		std::vector<const void*> moved;
 		for (std::size_t i = 0; i < a_before.children.size(); ++i)
@@ -271,7 +319,7 @@ namespace DCLF
 
 	std::vector<std::pair<const void*, std::uint64_t>> SceneMirror::TakeOrphans(std::uint64_t a_round)
 	{
-		std::vector<std::pair<const void*, std::uint64_t>> orphans;
+		auto orphans = std::exchange(returned, {});
 		std::erase_if(dropped, [&](Dropped& a_dropped) {
 			const auto* child = Node(a_dropped.child);
 			const auto* parent = Node(a_dropped.parent);
@@ -304,7 +352,7 @@ namespace DCLF
 		if (rtti && rtti->name && std::string_view(rtti->name).starts_with("Ni") &&
 			(std::string_view(rtti->name).ends_with("Light") || std::string_view(rtti->name) == "NiCamera")) {
 			++lightEvictions;
-			Detach(a_key, subtree);
+			Detach(a_key, subtree, 0);
 			--detached;
 			return;
 		}
@@ -318,7 +366,7 @@ namespace DCLF
 			firstEviction = fmt::format("{} held as a {} {} deep (captured frame {}, {} records under it), now {}", a_key, rtti && rtti->name ? rtti->name : "?", depth,
 				root->capturedFrame, records, a_what);
 		}
-		Detach(a_key, subtree);
+		Detach(a_key, subtree, 0);
 		--detached;
 	}
 
@@ -333,10 +381,15 @@ namespace DCLF
 			a_update.record);
 	}
 
-	void SceneMirror::BeginBatch()
+	void SceneMirror::BeginBatch(std::uint64_t a_floor)
 	{
 		++batch;
-		while (!recent.empty() && recent.front().batch + 2 < batch) {
+		// The floor of the batch before, all of which has been applied.
+		const std::uint64_t settled = std::exchange(floor, a_floor);
+		std::erase_if(left, [settled](const auto& a_left) { return a_left.second < settled; });
+		if (left.empty())
+			leftNewest = 0;
+		while (!recent.empty() && recent.front().batch + 2 < batch && recent.front().update.sequence < settled) {
 			if (const auto it = recentLast.find(recent.front().key); it != recentLast.end() && it->second == recentBase)
 				recentLast.erase(it);
 			recent.pop_front();
@@ -377,7 +430,14 @@ namespace DCLF
 			kept.leaf = a_update.leaf;
 			kept.sequence = a_update.sequence;
 			kept.hiddenSite = a_update.hiddenSite;
+			kept.child = a_update.child;
+			kept.childSlot = a_update.childSlot;
+			const std::uint64_t sequence = kept.sequence;
+			const bool edit = kept.child != nullptr;
 			Remember(Key(object, type), std::move(kept));
+			// Two threads can push their attaches to one node in the other order. The newer child keeps its slot.
+			if (edit && sequence < recentNewest)
+				Replay(Key(object, type), sequence);
 		}
 		return result;
 	}
@@ -427,7 +487,10 @@ namespace DCLF
 							return;
 						}
 						if (!a_update.leaf)
-							record.Assign(a_record, a_update.fields);
+							record.Assign(a_record, a_update.child ? a_update.fields & ~NodeRecord::kChildren : a_update.fields);
+						if constexpr (std::is_same_v<T, NodeRecord>)
+							if (a_update.child)
+								EditChild(record, a_update);
 					}
 				};
 				if constexpr (std::is_same_v<T, NodeRecord>) {

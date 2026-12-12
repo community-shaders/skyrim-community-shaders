@@ -893,14 +893,33 @@ namespace DCLF::SceneCapture
 		out->sequence = NextSequence();
 		out->pinning = true;
 		Visit(a_root, *out);
-		// Ancestors' children lists changed, and every node a chain walks needs a record.
-		for (const auto* ancestor = a_root.parent; ancestor; ancestor = ancestor->parent) {
-			out->nodes.push_back(CaptureNode(*ancestor));
+		// A geometry's owner and the fade node its property names can be above the root, and the scene work takes their references here.
+		for (const auto* ancestor = a_root.parent; ancestor; ancestor = ancestor->parent)
 			out->pins.emplace_back(const_cast<RE::NiNode*>(ancestor));
-		}
 		NoteCapture(out->nodes.size() + out->geometries.size() + out->properties.size() + out->alphas.size(),
 			static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()));
 		return out;
+	}
+
+	Update CaptureChildEdit(const RE::NiNode& a_parent, const RE::NiAVObject& a_child, std::uint64_t a_sequence)
+	{
+		// A switch's selected child and a contributed node's list are read through the children.
+		std::uint32_t fields = NodeRecord::kChildren;
+		if (const_cast<RE::NiNode&>(a_parent).AsSwitchNode())
+			fields |= NodeRecord::kSwitch;
+		if (Extensions::NodeCaptureOf(const_cast<RE::NiNode&>(a_parent).GetRTTI()))
+			fields |= NodeRecord::kCaptured;
+		Update update{ fields, CaptureNodeFields(a_parent, fields & ~NodeRecord::kChildren) };
+		update.sequence = a_sequence;
+		const auto children = Engine::Children(a_parent);
+		const auto at = std::ranges::find(children, &a_child, [](const auto& a_slot) { return static_cast<const RE::NiAVObject*>(a_slot.get()); });
+		if (at != children.end()) {
+			update.child = &a_child;
+			update.childSlot = static_cast<std::uint32_t>(at - children.begin());
+		} else {
+			std::get<NodeRecord>(update.record).children = CaptureNode(a_parent).children;
+		}
+		return update;
 	}
 
 	void NoteCapture(std::uint64_t a_records, std::uint64_t a_ns)

@@ -357,6 +357,9 @@ namespace DCLF::SceneCapture
 		std::uint64_t sequence = 0;
 		// A hidden store's site index, else ~0u.
 		std::uint32_t hiddenSite = ~0u;
+		// With kChildren, the child an attach put into childSlot of the node's list. Null when the record carries the whole list.
+		const void* child = nullptr;
+		std::uint32_t childSlot = 0;
 	};
 
 	/**
@@ -451,8 +454,13 @@ namespace DCLF::SceneCapture
 	 * inside a SceneTracker::SetRead.
 	 */
 	void SetDrawnRoots(std::vector<const void*> a_roots);
-	/** @brief An attach's capture of a_root's subtree and ancestors. Null when a_root is not in the world yet. */
+	/**
+	 * @brief An attach's capture of a_root's subtree. Its ancestors are held but not recorded: the mirror has them, and CaptureChildEdit
+	 * says where the subtree hangs. Null when a_root is not in the world yet.
+	 */
 	std::unique_ptr<Records> CaptureAttached(const RE::NiAVObject& a_root);
+	/** @brief An attach's write of its parent: a_child in its slot of a_parent's list, and the fields that follow from that list. */
+	Update CaptureChildEdit(const RE::NiNode& a_parent, const RE::NiAVObject& a_child, std::uint64_t a_sequence);
 
 	/** @brief Capture counters since the last call. */
 	struct Counters

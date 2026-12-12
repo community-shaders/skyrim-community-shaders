@@ -462,6 +462,13 @@ the changed value on the writer's thread; the event applies it, in order, to the
 -   `SceneMirror::Prepare` copies an attach capture's records by kind on the pool; `Apply` moves them into the maps. A capture's
     replays of the updates numbered after it walk an update log (`SceneMirror::Recent`), and a capture numbered after every kept
     update looks nothing up. One walk of the batch indexes it for the steps after the mirror (`BatchIndex`).
+-   **An attach writes its parent.** The capture records the attached subtree alone. Its event also carries an update of the
+    parent's record (`CaptureChildEdit`): the child in its slot, with the capture's number, so the two are applied together and
+    the edit is replayed onto an older capture of the parent like any other update. A child is listed only under the parent its own
+    record names. The ancestors are pinned, not recorded. The world root, which nothing attaches, is captured by the first
+    attach in the world. An attach whose parent has no record waits until every older capture is in; then the parent came by no
+    hook, which is a counted miss (fatal under `CS_DCLF_MIRROR_STRICT=1`), and the render thread captures it at a frame's start
+    (`ResolveUnparented`, `AttachRetake`).
 -   **Stale records.** An out-of-world attach naming an object the mirror holds means it left by no hooked detach
     (ShadowSceneNode's queued light removal): the record and subtree are evicted (`SceneMirror::Evict`).
 -   **Fade nodes without a pin.** Clones point shared properties at the newest clone's fade node, and a property's fade node is

@@ -59,6 +59,15 @@ namespace DCLF::Scene
 		{
 			std::uint64_t missing = 0, rescheduled = 0;
 		} leafStats;
+		/** @brief An attach whose parent the mirror holds no record of yet (ResolveUnparented). */
+		struct Unparented
+		{
+			RE::NiPointer<RE::NiAVObject> root;
+			const void* parent = nullptr;
+			std::vector<const void*> ancestors;  // the parent first
+			std::uint64_t sequence = 0, round = 0;
+		};
+		std::vector<Unparented> unparented;
 		SceneMirror mirror;
 	};
 }

@@ -113,6 +113,13 @@ namespace DCLF::Scene
 		std::vector<SwitchEvent> switches;                  // caught up if their index moved, or always when structural
 	};
 
+	/** @brief An attach whose ancestor `missing` came into the world by no attach a hook saw: the render thread takes that one again. */
+	struct AttachRetake
+	{
+		RE::NiPointer<RE::NiAVObject> root;
+		const void* missing = nullptr;
+	};
+
 	struct AccumulateInputCounters
 	{
 		std::atomic<std::uint64_t> ancestorMapsPosted{ 0 }, ancestorMapsTaken{ 0 }, pipelineFramesPosted{ 0 }, pipelineFramesTaken{ 0 };
@@ -145,8 +152,8 @@ namespace DCLF::Scene
 		// Coordinator -> render thread.
 		org::async::PublicationLog<PublicationDeltas> publicationLog;  // every publication's deltas, walked by the frame's start
 		RenderGraph::Frame::EventQueue<PrimaryNote> primaryNotes;
-		// Tracked geometries the mirror held no record of, captured at the next frame start.
 		RenderGraph::Frame::EventQueue<std::shared_ptr<SwitchCatchUp>, 64> switchCatchUps;
+		RenderGraph::Frame::EventQueue<AttachRetake, 64> attachRetakes;
 		std::atomic<bool> worldCatchUpWanted{ false };  // a load began: the next catch-up lists every switch in the world
 		// Tells the render thread which category captures it may let go of.
 		std::atomic<std::uint64_t> categoryAppliedGeneration{ 0 };

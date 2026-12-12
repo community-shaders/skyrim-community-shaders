@@ -60,14 +60,15 @@ namespace DCLF
 		 * A child whose own detach is still to come is listed under the root. Its detach then finds no record.
 		 */
 		Subtree Below(const void* a_root, std::uint64_t a_sequence) const;
-		/** @brief Erases a detached subtree's records, as Below listed them. */
-		void Detach(const void* a_root, const Subtree& a_subtree);
+		/** @brief Erases a detached subtree's records, as Below listed them. a_sequence is the detach's number, or 0. */
+		void Detach(const void* a_root, const Subtree& a_subtree, std::uint64_t a_sequence);
 		/** @brief The geometries whose records a detach or an eviction erased since the last call. */
 		std::vector<RE::BSGeometry*> TakeDetachedGeometries() { return std::exchange(detachedGeometries, {}); }
 		/**
 		 * @brief The children that no record lists any more, though theirs still names the parent: taken out of a subtree outside the world
 		 * that then came back without them, so no detach of theirs comes. a_round counts the pushes of the held detaches. A child is named
 		 * once every detach older than the capture that dropped it has been applied. Each with that capture's number.
+		 * Also the objects a capture brought back after a newer detach of theirs had been applied, at once and with the detach's number.
 		 */
 		std::vector<std::pair<const void*, std::uint64_t>> TakeOrphans(std::uint64_t a_round);
 		/** @brief Whether a capture numbered after a_sequence took a_key's record. False for a_sequence 0. */
@@ -98,11 +99,16 @@ namespace DCLF
 			std::uint64_t replaysSkipped = 0;  // captures numbered at or after every kept update: no key looked up
 			std::uint64_t replaysWalked = 0;   // captures whose keys were looked up in the kept updates
 			std::uint64_t remembered = 0;      // updates kept for the replays
-			std::uint64_t forgotten = 0;       // updates two batches old let go
+			std::uint64_t forgotten = 0;       // updates let go (BeginBatch)
 		};
 		Work TakeWork() { return std::exchange(work, {}); }
-		/** @brief Updates older than two batches go. */
-		void BeginBatch();
+		/** @brief The newest detach numbered after a_sequence of any of a_keys, or 0. Only detaches a capture still to come can be older than. */
+		std::uint64_t LeftAfter(std::span<const void* const> a_keys, std::uint64_t a_sequence) const;
+		/**
+		 * @brief Forgets the updates older than two batches and the detaches that no capture still to come can be older than. Everything
+		 * numbered below a_floor is in the batch that begins or an earlier one.
+		 */
+		void BeginBatch(std::uint64_t a_floor);
 		void Clear();
 
 		const SceneCapture::NodeRecord* Node(const void* a_key) const;
@@ -180,8 +186,18 @@ namespace DCLF
 		};
 		std::vector<Dropped> dropped;
 		void NoteDropped(const SceneCapture::NodeRecord& a_before, const SceneCapture::NodeRecord& a_after, std::uint64_t a_sequence);
+		/** @brief Puts an update's child into its slot, if the child's own record still names the node. */
+		void EditChild(SceneCapture::NodeRecord& a_record, const SceneCapture::Update& a_update);
+		/** @brief Takes a child that now has another parent out of a_parent's list. */
+		void Unlist(const void* a_parent, const void* a_child);
+		// Detached roots and the newest detach of each, kept while a capture numbered before it may still arrive.
+		ankerl::unordered_dense::map<const void*, std::uint64_t> left;
+		std::uint64_t leftNewest = 0;
+		std::vector<std::pair<const void*, std::uint64_t>> returned;  // TakeOrphans: captures applied after a newer detach
+		std::uint64_t floor = 0;                                      // BeginBatch
 		void IndexMaterial(const void* a_property, const void* a_before, const void* a_after);
-		// The last two batches' updates, replayed onto captures numbered before them. Each entry links to the previous one of its key.
+		// The last two batches' updates, and older ones a capture still to come may be numbered before. They are replayed onto captures
+		// numbered before them. Each entry links to the previous one of its key.
 		// A capture numbered at or after recentNewest replays nothing.
 		struct Recent
 		{

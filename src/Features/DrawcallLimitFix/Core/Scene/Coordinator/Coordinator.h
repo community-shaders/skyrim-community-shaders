@@ -526,6 +526,11 @@ namespace DCLF
 		void ApplyMirrorEvents(const EventBatch& a_batch, BatchIndex& a_index);
 		void KeepUncategorizedPins(const EventBatch& a_batch, std::span<const void* const> a_letGo);
 		void ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo);
+		/**
+		 * @brief Settles the attaches whose parent the mirror holds no record of. A parent still missing once every older capture is in came
+		 * by no hook: a miss, and the render thread captures from there.
+		 */
+		void ResolveUnparented(const EventBatch& a_batch);
 		void LetGoCategorizedPins();
 		void PinMirrorBatch(const EventBatch& a_batch, std::vector<const SceneCapture::Records*>& a_captures, std::size_t& a_records);
 		void CountMirrorWork();
