@@ -55,7 +55,7 @@ publishes new versions. The trouble is what has grown beside them.
 
 | Question | Mechanisms today |
 |---|---|
-| What stands for "this version"? (4) | [`BackingVersion`](../../../extern/OpenRenderGraph/include/Resources/BackedResource.h#L39), which holds only the allocation; [`VersionedResource`](../../../extern/OpenRenderGraph/include/Resources/VersionedResource.h), whose version is a whole resource; the named versions of [`GrowableBufferSet`](../../../extern/ORGModuleServices/include/ORGModuleServices/GrowableBufferSet.h#L103); DCLF's [`GpuResources`](../../../src/Features/DrawcallLimitFix/Core/Gpu/GpuResources.cpp#L92) entries |
+| What stands for "this version"? (4) | [`BackingVersion`](../../../extern/OpenRenderGraph/include/Resources/BackedResource.h#L39), which holds only the allocation; [`VersionedResource`](../../../extern/OpenRenderGraph/include/Resources/VersionedResource.h), whose version is a whole resource; the named versions of [`GrowableBufferSet`](../../../extern/ORGModuleServices/include/ORGModuleServices/GrowableBufferSet.h#L103); DCLF's [`GpuResources`](../../../src/Features/DrawcallLimitFix/Core/Gpu/GpuResources.cpp#L103) entries |
 | What keeps memory alive? (5) | Allocation lease, descriptor lease, follow hold, a D3D11 reference, a registration with DXVK |
 | What says "don't move"? (4) | The class `Pinned`, an allocation with no record, the memory group, an upload hold |
 | How is a move announced? (4) | The relocation journal, the moved-away flag, the owner's re-version callback, a listener in CS |
