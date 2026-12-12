@@ -150,7 +150,7 @@ float4 FinishTerrainHeightQuadBlend(float heightBlend, float4 w1, float2 w2,
 	float baseWeights[6];
 	GetNormalizedTerrainWeights(w1, w2, baseWeights);
 
-	float4 result;
+	float4 result = 0.0;
 	[branch] if (heightBlend > 1.0)
 	{
 		float logHeightBlend = log2(heightBlend);
