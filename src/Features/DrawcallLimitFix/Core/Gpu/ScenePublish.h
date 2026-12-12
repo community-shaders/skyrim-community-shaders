@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneSteps.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "Simulation/Publication.h"
 
@@ -49,20 +50,20 @@ namespace DCLF::SceneCapture
 * - **Let go after the detach.** An in-world detach only marks its root and queues it (NoteDetaching). The composer's lane takes the
 *   subtree's records and structures out of the index later, in slices (SceneIndex::LeaveSlice). Until then they answer with the values
 *   the subtree left with. Attaches and detaches are numbered, so one that comes late never undoes a newer one.
-* - **The composer, off the main thread.** A changed record wakes a lane on the workers that composes the entries reading it again from
-*   the records, outside the state lock, and applies them under it (a burst of writes makes a pass every 0.1 ms at most; a wake is
-*   posted for the gap's end). A newer kept set is installed there too. Each composition is stamped when it starts, so an older one never
-*   overwrites a newer one.
-* - **The seal and the takes read no engine memory.** At the lane's seal (main thread) the seal waits for a composer pass between its
-*   drain and its apply, composes what changed since the composer's last drain, and copies the values into the step's table. At a take
-*   between seals the player's and projectiles' entries (written on the main thread between seals) and the entries under a fade node
-*   whose fade changed are composed again, into an overlay against the table.
-* - **Free** (CS_SIM_SNAPSHOT=free, the default): FrameValues' sampling takes a kept geometry's other half from the job's step. A geometry
+* - **The composer, off the main thread.** A lane on the workers owns the composed values. A changed record wakes it, and it composes the
+*   entries reading that record again from the records (a burst of writes makes a pass every 0.1 ms at most; a wake is posted for the gap's
+*   end). A newer kept set is installed there too.
+* - **The seal and the takes send a cut** and return a step whose table is not made yet, so the main thread neither composes nor waits. The
+*   lane makes the tables in the order of their cuts. A seal's holds every write before its cut. A write that comes before the lane gets
+*   to it may be in it too, since the records hold the newest values only. Between seals a take's table adds the player's and projectiles'
+*   entries (written on the main thread between seals) and the entries under a fade node whose fade changed, as an overlay.
+* - **The sampling job is called with the table** (WhenMade): it is not dispatched before.
+* - **Free** (CS_SIM_SNAPSHOT=free, the default): FrameValues' sampling takes a kept geometry's other half from the job's table. A geometry
 *   with no record is read live and counted. A new table makes the rows whose record changed due.
-* - **Observe**: the sampling job reads live as before and compares with the job's step, counting by field and naming examples.
+* - **Observe**: the sampling job reads live as before and compares with the job's table, counting by field and naming examples.
 * - **Lights** (Light Limit Fix): the shadow scene node's lights, kept from SceneWriterFramework's light queue calls (add and remove, on the
 *   calling thread) and refreshed by the publishes of the keys their writers move them under, the hidden bit's scene updates and each
-*   light's own world update (a flicker). The seal copies them when one changed.
+*   light's own world update (a flicker). The seal copies them when one changed, for the main thread reads them at once.
 */
 namespace DCLF::ScenePublish
 {
@@ -127,24 +128,30 @@ namespace DCLF::ScenePublish
 		bool mainOwned;     // its reference is the player or a projectile: the main thread writes it between seals
 	};
 
-	/** @brief The scene family's table in a step. */
+	/** @brief The rows' other halves at one cut. Reached through WhenMade alone. */
 	struct SceneTable
 	{
-		static constexpr auto kFamily = Simulation::Publication::Family::Scene;
 		std::shared_ptr<const Kept> kept;
 		std::shared_ptr<const std::vector<OtherHalf>> values;  // by entry of kept, as of the seal
 		// The move keys of the records that changed since `after` (geometries and listed roots).
 		std::shared_ptr<const std::vector<const void*>> changed;
 		using MainValues = ankerl::unordered_dense::map<std::uint32_t, OtherHalf>;  // by entry
 		std::shared_ptr<const MainValues> mainValues;  // entries composed again at a take that differ from the seal's, as of the last take
-		// The shadow scene node's lights as of the seal, by BSLight (a key): those queued for its lists and not queued for removal.
-		using Lights = ankerl::unordered_dense::map<const void*, LightRecord>;
-		std::shared_ptr<const Lights> lights;
 		std::uint64_t version = 0;  // one more for every table made
 		std::uint64_t after = 0;    // the version this table was compared with
 
 		/** @brief a_geometry's record when it was kept under a_listedRoot, or null. */
 		const OtherHalf* Find(const void* a_geometry, const void* a_listedRoot) const;
+	};
+
+	/** @brief The scene family's part of a step. */
+	struct SceneStep
+	{
+		static constexpr auto kFamily = Simulation::Publication::Family::Scene;
+		// The shadow scene node's lights as of the seal, by BSLight (a key): those queued for its lists and not queued for removal.
+		using Lights = ankerl::unordered_dense::map<const void*, LightRecord>;
+		std::shared_ptr<const Lights> lights;  // null before the first seal
+		Promised<SceneTable> table;            // null before the first seal's
 	};
 
 	/** @brief At plugin load, after Simulation::Publication::Install: registers the family when it publishes. */
@@ -243,10 +250,17 @@ namespace DCLF::ScenePublish
 	*/
 	ChainState GateFactsOf(const void* a_object, GateFacts& a_out);
 
-	/** @brief The step's table when the family reads, else null. */
-	const SceneTable* Read(const Simulation::Publication::Step* a_step);
-	/** @brief The step's table when the family observes, else null. */
-	const SceneTable* Observed(const Simulation::Publication::Step* a_step);
+	using TableReader = Promised<SceneTable>::Reader;
+	/**
+	* @brief Any thread: a_reader is called with the step's table once the lane made it: here when it has, else on the lane. Here with null when
+	* the step has none (the family does not publish). It must only dispatch.
+	*/
+	void WhenMade(const Simulation::Publication::Step* a_step, TableReader a_reader);
+
+	/** @brief The table when the family reads, else null. */
+	const SceneTable* Read(const std::shared_ptr<const SceneTable>& a_table);
+	/** @brief The table when the family observes, else null. */
+	const SceneTable* Observed(const std::shared_ptr<const SceneTable>& a_table);
 
 	/**
 	* @brief With dclf.detach_check: the scene index compared with the one its walking handlers feed, and each with maps made again from its

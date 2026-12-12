@@ -1099,6 +1099,17 @@ scene event is pushed, so no publication can name an object the index lacks.
 -   **Some seeds walk the live graph instead** (`SeedAttached`): the particle manager's children and always-render roots, which have no
     capture, and the detach check's second index, so that it does not depend on the code it checks.
 
+**The composed table** (each kept row's sun entry, fade node and forward sort) belongs to the composer's lane alone. It composes during the
+update, as records change. The seal and the takes on the main thread only **send a cut** and return a step whose table is promised
+(`Core/Gpu/SceneSteps.h`); they don't compose, and nothing on the main thread waits for the table or can ask for it.
+-   **The sampling job waits on its chain** (`Core/Gpu/ValuesChain.h`), without a thread: for its copy group's start and for the table, in
+    either order. It is called with the table, so it can't run before there is one.
+-   **A cut runs the lane itself.** The lane's own wakes are Preparation jobs, which can wait behind long ones. So each cut dispatches a
+    frame-critical job that runs the lane, or has the thread that runs it look again (`RunLaneNow`).
+-   **A seal's table holds every write before its cut**, and may hold one that came right after it, because the records keep only their newest
+    values. Tables are made in the order of their cuts, and one that changed nothing is the last one again.
+-   **Lights are not in it.** Light Limit Fix reads them on the main thread right after the seal, which therefore copies them itself.
+
 **A detach** costs the detaching thread the same for a leaf and for a cell (`NoteLeave`): a number, a mark on the root, and an entry
 on the composer lane's queue. A walk of the subtree on a worker is not an option: after `TESObjectCELL::Detach` (AE 19130) takes
 the cell's node off the object root it detaches the cell's references in the same call, and a reference keeps a node's memory alive,
@@ -1119,8 +1130,8 @@ not its children. The job (`LeaveSlice`) therefore lists the subtree from the in
 -   **What a leave does not do.** It writes no ordinals: the forward sort reads only their order, which a removal keeps, and the engine
     counts geometries DCLF does not track, so they are not dense either. It names no row for composing. It does not read an object's
     reference again: the engine clears it after the subtree left, and the index keeps the one it left with.
--   **Lock time.** A job holds an index lock for a slice of 64 objects and gives its lane back after about 1 ms. It runs outside the
-    window the seal waits for (`g_inFlight`). Leaves and the prune have wake flags of their own, because the seal clears the lane's.
+-   **Lock time.** A job holds an index lock for a slice of 64 objects and gives its lane back after about 1 ms, or after the slice when a
+    cut waits. Leaves and the prune have wake flags of their own, because a cut clears the composer's.
 -   **The prune** walks only the entries that left the world, in the same slices, every eighth kept set. A watched node stays while a
     structure sorts under it.
 -   **The mirror** keeps its own copy by the same numbers: the scene pass lists a detached subtree from the mirror at the event's place

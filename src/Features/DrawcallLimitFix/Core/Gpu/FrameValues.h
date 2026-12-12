@@ -3,6 +3,7 @@
 #include "RenderGraph/BufferRef.h"
 
 #include "Features/DrawcallLimitFix/Api/FrameValues.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ValuesChain.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include <array>
@@ -266,6 +267,8 @@ namespace DCLF
 			std::uint64_t movers = 0, moversDue = 0, roots = 0, rootsDue = 0, moveKeys = 0, moveNodes = 0;
 			// Movers and roots whose settling re-sample was skipped between two main-only passes of one lane step (only the player moves).
 			std::uint64_t npcSettlesSkipped = 0;
+			// Sampling jobs whose copy group had started before the index lane had made their table.
+			ValuesChain::Waits tableWaits;
 			// Skin palettes taken from the actor's record while its publish saw the skin replaced and the plan held the older one.
 			std::uint64_t unplannedSkins = 0;
 			std::uint64_t plans = 0, planResets = 0, planItems = 0;
