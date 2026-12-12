@@ -1687,6 +1687,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_SHUFFLE_PASSES",
+			"key": "org.shuffle_passes",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "a number: every graph runs the passes that nothing orders in an order shuffled by this seed, to find passes that use something they do not declare. An image that changes with the seed names one. Unset or 0: off"
+		},
+		{
 			"name": "CS_ORG_SSS_KEEP_APART",
 			"key": "",
 			"type": "string",

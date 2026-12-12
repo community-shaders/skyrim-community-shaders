@@ -162,6 +162,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_SHARED_CONSTANTS_CHECK", .type = Bool, .defaultValue = "0" },
 			{ .name = "CS_ORG_SHOT_PHYSSKY" },
 			{ .name = "CS_ORG_SHOT_TARGET" },
+			{ .name = "CS_ORG_SHUFFLE_PASSES", .key = "org.shuffle_passes", .kind = Diagnostic, .description = "a number: every graph runs the passes that nothing orders in an order shuffled by this seed, to find passes that use something they do not declare. An image that changes with the seed names one. Unset or 0: off" },
 			{ .name = "CS_ORG_SSS_KEEP_APART" },
 			{ .name = "CS_ORG_TAP_ERROR_TEST" },
 			{ .name = "CS_ORG_TRIPWIRE_LOG", .key = "org.tripwire_log", .type = Bool, .defaultValue = "0", .description = "1: Tripwire logs every call site with its count" },

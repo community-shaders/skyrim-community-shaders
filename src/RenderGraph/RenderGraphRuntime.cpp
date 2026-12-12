@@ -586,8 +586,11 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			const bool asyncCompute = Switches::On("CS_ORG_ASYNC_COMPUTE") || (VendorId() != 0x1002 && !Switches::Off("CS_ORG_ASYNC_COMPUTE"));
 			auto settings = org::runtime::GetOpenRenderGraphSettings();
 			settings.useAsyncCompute = asyncCompute;
+			settings.passShuffleSeed = std::strtoull(Switches::Value("CS_ORG_SHUFFLE_PASSES").c_str(), nullptr, 10);
 			org::runtime::SetOpenRenderGraphSettings(settings);
 			logger::info("[ORG] passes for the compute queue run on the {} queue", asyncCompute ? "compute" : "graphics");
+			if (settings.passShuffleSeed)
+				logger::info("[ORG] passes that nothing orders are shuffled by seed {}", settings.passShuffleSeed);
 		}
 		org::GraphHost::Desc desc{};
 		// Barriers order the graph against DXVK's work before and after each epoch on the shared queue.
