@@ -236,7 +236,6 @@ namespace DCLF
 			s_buildPointFrame = a_frame;
 		};
 		source.drawsWorld = [] { return DrawsWorld(); };
-		source.epochFailed = [](std::string_view a_label, std::string_view a_error) { DrawcallLimitFix::OnGraphEpochFailed(a_label, std::string(a_error)); };
 		s_sceneSource = Revision::RegisterFragmentSource(std::move(source));
 		Revision::OnVersionsAdopted([] { FollowEngineTargetVersions(); });
 	}

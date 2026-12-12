@@ -211,7 +211,6 @@ struct DrawcallLimitFix : Feature
 	/**
 	 * @brief Render thread. One of DCLF's epochs failed to build or prepare. Graph mode draws the world through DCLF, so this is fatal.
 	 */
-	static void OnGraphEpochFailed(std::string_view a_epoch, const std::string& a_error);
 
 	/** @brief The feature's state for the diagnostic capture. */
 	struct CaptureInfo

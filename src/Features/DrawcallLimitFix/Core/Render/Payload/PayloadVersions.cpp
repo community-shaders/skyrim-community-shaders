@@ -4,9 +4,10 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
 
-#include <ORGModuleServices/ElasticCapacity.h>
-#include "RenderGraph/Async/Retirement.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
+#include "RenderGraph/Async/Retirement.h"
+#include "RenderGraph/Fatal.h"
+#include <ORGModuleServices/ElasticCapacity.h>
 
 #include <ORGModuleServices/BackingPool.h>
 #include <ORGModuleServices/BufferChains.h>
@@ -104,7 +105,6 @@ namespace DCLF::Draws
 		struct PartsState
 		{
 			org::services::BufferChains chains{ ChainsDesc() };  // the snapshot builder's, apart from the any-thread reads
-			std::array<bool, kPayloadParts> reported{};        // the snapshot builder's: a part's failure logged
 			std::uint64_t sources = 0;                          // the snapshot builder's: MakeSource's serials
 			bool uploaderReported = false;                      // the snapshot builder's
 			std::shared_ptr<const ScenePayload> installed;      // render thread: the frame's (Install)
@@ -116,12 +116,10 @@ namespace DCLF::Draws
 			return *state;
 		}
 
-		/** @brief Snapshot builder. A part's build failed. No fallback: the part keeps its last version and the next source builds it again. */
+		/** @brief Snapshot builder. A part's build failed, and no frame can draw without it. */
 		void ReportFailure(std::size_t a_part, std::uint64_t a_version, std::string_view a_error)
 		{
-			if (!std::exchange(Parts().reported[a_part], true))
-				logger::error("[DCLF] the scene payload's {} version {} failed: {}; its snapshot has no payload, the next publication builds it again",
-					PayloadPools::kPartNames[a_part], a_version, a_error);
+			::RenderGraph::Fatal("DCLF scene payload", fmt::format("version {} of its {} failed: {}", a_version, PayloadPools::kPartNames[a_part], a_error));
 		}
 
 		/** @brief A part's rows in elements. Geometries and Inputs count words. */

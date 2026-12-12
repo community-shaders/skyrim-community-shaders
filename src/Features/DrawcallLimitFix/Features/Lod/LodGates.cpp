@@ -507,7 +507,7 @@ namespace DCLF::Features::Lod::LodGates
 
 		bool Active()
 		{
-			return installed && Extensions::HiddenEventsLive();
+			return installed;
 		}
 
 		Gate* AllocateGate(EngineSide& a_side)

@@ -7,12 +7,13 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "RenderGraph/Async/Lanes.h"
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
+#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "RenderGraph/Async/Lanes.h"
+#include "RenderGraph/Fatal.h"
 
 #include <ORGModuleServices/Async/SerializedTaskPump.h>
 
@@ -38,8 +39,6 @@ namespace DCLF
 			std::byte padding[64 - sizeof(std::atomic<std::uint64_t>)]{};  // a line each, explicit (C4324)
 		};
 		std::array<DeferredCount, static_cast<std::size_t>(SceneWake::Count)> scenePassDeferred{};
-		// The pump is closed for good, logged once.
-		std::atomic<bool> scenePumpFailed{ false };
 		// The pass running now, for a stall report: its thread (0 between passes) and GetTickCount64 at its start. The last pass's end too.
 		std::atomic<std::uint32_t> passThread{ 0 };
 		std::atomic<std::uint64_t> passStartTick{ 0 };
@@ -125,11 +124,7 @@ namespace DCLF::Scene
 	{
 		// Never destroyed. The lane is the scene work's alone, so a long pass never holds up the frame's builds.
 		static auto* pump = &::RenderGraph::Frame::MakeLane(
-			{ "DCLF scene pass", ::RenderGraph::Frame::Executor::Scene, org::async::TaskDispatch::Controlled,
-				[] {
-					if (!scenePumpFailed.exchange(true, std::memory_order_acq_rel))
-						logger::error("[DCLF] the scene pump stopped (its task refused by the serial lane, or a pass threw past its handler); no scene pass runs from here on");
-				} },
+			{ "DCLF scene pass", ::RenderGraph::Frame::Executor::Scene, org::async::TaskDispatch::Controlled },
 			[this] { ScenePass(); });
 		// A returned retirement does not wake, since that could wake a pass whose drop returns the next one.
 		scenePump.store(pump, std::memory_order_release);
@@ -140,11 +135,6 @@ namespace DCLF::Scene
 	void Coordinator::SetScenePassMode(bool a_full)
 	{
 		passesFull.store(a_full, std::memory_order_release);
-	}
-
-	bool Coordinator::ScenePumpFailed() const
-	{
-		return scenePumpFailed.load(std::memory_order_acquire);
 	}
 
 	bool Coordinator::SceneTaskInFlight() const
@@ -170,9 +160,9 @@ namespace DCLF::Scene
 				st.requestedEpoch, st.drainedEpoch, st.runnerActive ? "active" : "inactive", pump->IsIdle(), st.notifications, st.coalescedNotifications, st.drainPasses,
 				st.handoffRetries, st.handoffResubmissions, st.delayedRequests, st.delayedArmed, st.rejected);
 		}
-		state.text = std::format("scene pump: pass {}; last pass ended {}; queued wake reasons {:#x}, loading {}, failed {}; lane: {}", pass,
+		state.text = std::format("scene pump: pass {}; last pass ended {}; queued wake reasons {:#x}, loading {}; lane: {}", pass,
 			ended ? std::format("{:.1f} s ago", (now - ended) / 1000.0) : std::string("never"), scenePassReasons.load(std::memory_order_relaxed),
-			scenePassesLoading.load(std::memory_order_relaxed), scenePumpFailed.load(std::memory_order_relaxed), lane);
+			scenePassesLoading.load(std::memory_order_relaxed), lane);
 		return state;
 	}
 
@@ -214,12 +204,7 @@ namespace DCLF::Scene
 			// This lane owns the census state.
 			DCLF::Capture::RunSceneLaneWork();
 		} catch (const std::exception& e) {
-			// Never throw out of the drain, or the pump closes for good.
-			if (pumpStats.failed++ < 4)
-				logger::error("[DCLF] a scene pass threw: {}; the tables are whatever it left, and the next wake runs another", e.what());
-			holdPrimaryNotes = false;
-			holdLostMembers = false;
-			inSceneTask = false;
+			::RenderGraph::Fatal("DCLF scene pass", fmt::format("it threw: {}", e.what()));
 		}
 		Snapshot::CopyGroup::sceneWork = marked;
 		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

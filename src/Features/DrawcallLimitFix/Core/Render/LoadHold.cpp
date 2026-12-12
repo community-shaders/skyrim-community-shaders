@@ -768,26 +768,12 @@ namespace DCLF::LoadHold
 		const auto coordinator = REL::RelocationID(13214, 13363).address();
 		const auto start = coordinator + 0x11A, close = coordinator + 0x211, mistFade = coordinator + 0x2E5, mistHide = coordinator + 0x3C0;
 		// Each thunk calls on, the close and the Mist Menu's ends later while a hold keeps them, so another plugin's hook there is called
-		// through. A call to any other game function means this runtime's code differs.
-		const auto chains = [](std::uintptr_t a_site, std::uintptr_t a_engine, const char* a_what) {
-			namespace CodeCheck = ::RenderGraph::Engine::CodeCheck;
-			if (CodeCheck::IsCallTo(a_site, a_engine))
-				return true;
-			if (*reinterpret_cast<const std::uint8_t*>(a_site) != 0xE8 || !CodeCheck::IsHook(CodeCheck::BranchTarget(a_site)))
-				return false;
-			logger::info("[DCLF] load hold: {} is hooked by {}; DCLF's thunk calls through it (a hold delays it to the hold's end)", a_what,
-				CodeCheck::ModuleName(CodeCheck::BranchTarget(a_site)));
-			return true;
-		};
-		if (!chains(start, REL::RelocationID(34552, 35407).address(), "the loading screen's start") ||
-			!chains(close, REL::RelocationID(13530, 13631).address(), "the loading menu's close") ||
-			!chains(mistFade, REL::RelocationID(51456, 52317).address(), "the Mist Menu's fade-out") ||
-			!chains(mistHide, REL::RelocationID(80077, 82180).address(), "the Mist Menu's hide")) {
-			logger::warn(
-				"[DCLF] load hold: the load coordinator's calls are not the engine's (this runtime's code differs); loads are not held, and their "
-				"objects show as they join");
-			return;
-		}
+		// through, delayed to the hold's end.
+		namespace CodeCheck = ::RenderGraph::Engine::CodeCheck;
+		CodeCheck::RequireChainedCall("load hold", "the loading screen's start", start, REL::RelocationID(34552, 35407).address());
+		CodeCheck::RequireChainedCall("load hold", "the loading menu's close", close, REL::RelocationID(13530, 13631).address());
+		CodeCheck::RequireChainedCall("load hold", "the Mist Menu's fade-out", mistFade, REL::RelocationID(51456, 52317).address());
+		CodeCheck::RequireChainedCall("load hold", "the Mist Menu's hide", mistHide, REL::RelocationID(80077, 82180).address());
 		stl::write_thunk_call<LoadingScreenStart>(start);
 		stl::write_thunk_call<LoadingMenuClose>(close);
 		stl::write_thunk_call<MistMenuFadeOut>(mistFade);

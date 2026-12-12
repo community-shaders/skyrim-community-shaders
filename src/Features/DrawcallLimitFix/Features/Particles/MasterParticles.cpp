@@ -256,10 +256,8 @@ namespace DCLF::Features::Particles::MasterParticles
 			}
 			logger::info("[DCLF] master particles: the master removal at {:#x} is hooked by {}; DCLF's thunk chains onto it", removal, module);
 		}
-		if (!SceneWriter::Subscribe(SWF_EVENT_CHILD_ATTACHED, &OnAttached) || !SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHING, &OnDetaching)) {
-			logger::warn("[DCLF] master particles: the scene writer framework refused the child-edit subscriptions; they stay the engine's");
-			return;
-		}
+		SceneWriter::Follow(SWF_EVENT_CHILD_ATTACHED, &OnAttached);
+		SceneWriter::Follow(SWF_EVENT_CHILD_DETACHING, &OnDetaching);
 		stl::write_thunk_call<RemovalHook>(removal);
 		a_context.RegisterUnheldRoots({ .owner = &Manager, .enter = &Enter, .leave = &Leave, .gather = &Gather });
 		installed = true;

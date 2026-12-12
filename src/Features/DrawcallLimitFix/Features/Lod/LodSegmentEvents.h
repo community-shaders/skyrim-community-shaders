@@ -20,9 +20,8 @@ namespace DCLF::Features::Lod
 		} stats;
 	};
 
-	/** @brief Patches every segment writer's call, or none. */
+	/** @brief Follows every segment writer. */
 	void InstallSegmentHooks();
-	bool SegmentHooksInstalled();
 	/** @brief Scene lane, the queue's only consumer. */
 	std::size_t DrainSegmentEvents(Api::KeySink& a_sink);
 

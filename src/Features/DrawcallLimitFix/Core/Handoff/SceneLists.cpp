@@ -115,7 +115,7 @@ namespace DCLF
 			++listStats.notKeepableBy[a_reason];
 			return false;
 		};
-		if (!Scene::HiddenStoresLive() || !listsKeepInstalled)
+		if (!listsKeepInstalled)
 			return fail(0);
 		const auto* sceneNode = SceneNode();
 		auto** processes = Global<RE::NiCullingProcess**>(Engine::Address::kListProcesses);

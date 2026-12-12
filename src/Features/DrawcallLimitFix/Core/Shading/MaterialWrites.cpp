@@ -351,14 +351,11 @@ namespace DCLF::MaterialWrites
 
 	void Install()
 	{
-		// SceneWriterFramework's material call family, which PostPostLoad requires.
-		bool subscribed = SceneWriter::SubscribeCall(SWF_HOOK_FLOAT_CONTROLLER_UPDATE, &OnFloatController) &&
-		                  SceneWriter::SubscribeCall(SWF_HOOK_COLOR_CONTROLLER_UPDATE, &OnColorController);
+		SceneWriter::FollowCall(SWF_HOOK_FLOAT_CONTROLLER_UPDATE, &OnFloatController);
+		SceneWriter::FollowCall(SWF_HOOK_COLOR_CONTROLLER_UPDATE, &OnColorController);
 		for (const std::uint32_t hook : { SWF_HOOK_MATERIAL_COPY_MEMBERS, SWF_HOOK_MATERIAL_LOAD_TEXTURE_SET, SWF_HOOK_MATERIAL_CLEAR_TEXTURES,
 				 SWF_HOOK_MATERIAL_RECEIVE_VALUES })
-			subscribed = subscribed && SceneWriter::SubscribeCall(hook, &OnMaterialRewrite, SWF_PHASE_POST);
-		if (!subscribed)
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the material write hooks after reporting them installed");
+			SceneWriter::FollowCall(hook, &OnMaterialRewrite, SWF_PHASE_POST);
 		logger::info("[DCLF] material write hooks subscribed: float and colour controllers, 14 material classes");
 		if (!RenderGraph::Engine::Native::Requested()) {
 			stl::detour_thunk<FaceTintUpdate>(REL::RelocationID(26455, 27041));

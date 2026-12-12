@@ -656,10 +656,9 @@ How it runs:
     (`DrawcallLimitFix::PostLoad`). The newest copy that supports the game hooks the engine and serves the API to everyone.
 -   The provider checks every site before it writes any of them: store bytes, call-site bytes, and each vtable's RTTI name. A family
     whose sites another plugin changed is not installed, and its capability bit stays clear.
--   `PostPostLoad` requires `SceneWriter::kRequiredCaps`: every family except the movers, the hidden stores, the LOD segment calls,
-    the tree LOD calls, the tree animation calls and the cell placement calls. Without them DCLF stays off and the game renders natively. The optional ones
-    degrade as before: without moves every mover is placed (`moveEventsInstalled`); without hidden events every verdict is taken
-    (`Scene::hiddenEventsInstalled`); object LOD and tree LOD stay native; owned trees stay on the animation list.
+-   `PostPostLoad` requires `SceneWriter::kRequiredCaps`: every family except the cell placement calls, which serve a diagnostic, and
+    interface 1.14 or newer. Without them a graph mode stops at load with the missing families' names. `SceneWriter::Follow` subscribes
+    a handler, and a refusal is fatal.
 -   SWF dispatches events synchronously on the writing thread, so DCLF's handlers push the same mirror updates its own hooks pushed.
 -   At `kDataLoaded` (`DrawcallLimitFix::DataLoaded`), once every plugin has installed, SWF's integrity check reads every patch back.
     It logs each one another plugin rewrote, with the module the new bytes lead into. The DCLF menu's "Scene writer framework" node

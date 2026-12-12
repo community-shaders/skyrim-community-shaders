@@ -1066,6 +1066,6 @@ namespace DCLF::Scene
 				pendingEvaluation.push_back(geometry);
 			}
 		stats.hiddenRetaken += retake.size();
-		hiddenGating = hiddenEventsInstalled && sceneFrame > moveUngatedThrough;
+		hiddenGating = sceneFrame > moveUngatedThrough;
 	}
 }

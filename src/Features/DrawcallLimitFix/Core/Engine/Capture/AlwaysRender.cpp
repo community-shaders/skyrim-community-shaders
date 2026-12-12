@@ -48,9 +48,7 @@ namespace DCLF::AlwaysRender
 		if (installed)
 			return;
 		installed = true;
-		// PostPostLoad required SWF_CAP_ALWAYS_RENDER before any hook was written.
-		if (!SceneWriter::Subscribe(SWF_EVENT_ALWAYS_RENDER, &OnAlwaysRender))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the always-render list events after reporting them installed");
+		SceneWriter::Follow(SWF_EVENT_ALWAYS_RENDER, &OnAlwaysRender);
 		logger::info("[DCLF] always-render lists followed from SceneWriterFramework's portal graph writers");
 	}
 

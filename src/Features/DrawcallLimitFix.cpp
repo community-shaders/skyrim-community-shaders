@@ -177,6 +177,7 @@ namespace
 
 void DrawcallLimitFix::PostPostLoad()
 {
+	DCLF::SceneWriter::Connect();
 	if (!SupportedGame()) {
 		const auto game = REL::Module::get().version();
 		unavailableReason = fmt::format("DCLF supports Skyrim SE 1.5.97, AE 1.6.1170 and AE 1.7.104 only (this game is {})", game.string("."));
@@ -378,14 +379,6 @@ void DrawcallLimitFix::BeginSceneFrame()
 	DCLF::FrameDriver::Get().SceneFrameStart();
 }
 
-void DrawcallLimitFix::OnGraphEpochFailed(std::string_view a_epoch, const std::string& a_error)
-{
-	// A failed epoch draws nothing, and DCLF would wait for it forever. Graph mode draws the world through DCLF, so it cannot hand drawing back.
-	const auto failure = fmt::format("its render graph epoch '{}' failed: {}", a_epoch, a_error);
-	logger::error("[DCLF] {}", failure);
-	stl::report_and_fail(fmt::format("Drawcall Limit Fix: {}. Graph mode draws the world through DCLF, so it cannot switch off", failure));
-}
-
 void DrawcallLimitFix::WatchScenePump()
 {
 	// Every game frame posts its inputs to the scene pump, and a pass for them ends a frame or two behind. Inputs left with no pass ending
@@ -396,9 +389,7 @@ void DrawcallLimitFix::WatchScenePump()
 	const auto frame = DCLF::Scene::FrameView::Get().PostedStep();
 	const auto done = DCLF::IndirectDraws::Get().ScenePassDoneFrame();
 	std::string reason;
-	if (DCLF::Scene::Coordinator::Get().ScenePumpFailed())
-		reason = "the scene pump stopped (see the [DCLF] error above)";
-	else if (frame > done) {
+	if (frame > done) {
 		const auto now = std::chrono::steady_clock::now();
 		if (!std::exchange(pumpLagging, true) || std::exchange(pumpLagDone, done) != done)
 			pumpLagSince = now;
@@ -1079,11 +1070,15 @@ void DrawcallLimitFix::NoteMaterialWritten(const RE::BSShaderMaterial* a_materia
 
 namespace
 {
-	/** @brief SceneWriterFramework's Write, when the provider serves it at ABI minor 2. False means the caller stores. */
+	/** @brief SceneWriterFramework's Write. False when no plugin hosts it, in plain D3D11, and the caller stores. */
 	bool SceneWrite(std::uint32_t a_kind, void* a_object, std::uint64_t a_value)
 	{
 		const auto* api = DCLF::SceneWriter::Api();
-		return api && api->abiMinor >= 2 && api->size > offsetof(SWF_Api, Write) && api->Write && api->Write(a_kind, a_object, a_value) == SWF_OK;
+		if (!api)
+			return false;
+		if (const auto result = api->Write(a_kind, a_object, a_value); result != SWF_OK)
+			RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("SceneWriterFramework refused a scene write of kind {} (result {})", a_kind, result));
+		return true;
 	}
 }
 

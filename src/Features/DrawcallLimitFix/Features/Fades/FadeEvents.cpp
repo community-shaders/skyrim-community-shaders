@@ -119,8 +119,7 @@ namespace DCLF::Features::Fades
 	void InstallEarlyHooks()
 	{
 		// The primary cull will not install without NoteRootStatesInstalled.
-		if (!SceneWriter::SubscribeCall(SWF_HOOK_FADE_SNAP, &OnFadeSnap, SWF_PHASE_POST))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the fade snap after reporting it installed");
+		SceneWriter::FollowCall(SWF_HOOK_FADE_SNAP, &OnFadeSnap, SWF_PHASE_POST);
 		Extensions::NoteRootStatesInstalled();
 	}
 }

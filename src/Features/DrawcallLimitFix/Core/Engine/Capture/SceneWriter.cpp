@@ -3,6 +3,8 @@
 #include <swf/swf.hpp>
 #include <swf/swf_embed.h>
 
+#include "RenderGraph/Fatal.h"
+
 namespace DCLF::SceneWriter
 {
 	namespace
@@ -10,8 +12,6 @@ namespace DCLF::SceneWriter
 		std::atomic<const SWF_Api*> api{ nullptr };
 		// The oldest provider DCLF runs on: SWF_EVENT_CHILD_DETACHED.
 		constexpr std::uint32_t kMinAbiMinor = 14;
-		// When the next connect may run, in steady-clock ticks.
-		std::atomic<std::int64_t> nextConnect{ 0 };
 
 		void LogSink(std::int32_t a_level, const char* a_message)
 		{
@@ -60,22 +60,13 @@ namespace DCLF::SceneWriter
 		api.store(provider ? provider : SWF_Connect(kMinAbiMinor), std::memory_order_release);
 	}
 
-	const SWF_Api* Api()
+	void Connect()
 	{
-		if (const auto* provider = api.load(std::memory_order_acquire))
-			return provider;
-		// Another host's election may have run without CS's. A connect walks the process's modules, and the scene writes call
-		// this per object on job threads, so without a provider it is tried at most once a second.
-		const std::int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
-		std::int64_t next = nextConnect.load(std::memory_order_relaxed);
-		const auto wait = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(1)).count();
-		if (now < next || !nextConnect.compare_exchange_strong(next, now + wait, std::memory_order_relaxed))
-			return nullptr;
-		const auto* provider = SWF_Connect(kMinAbiMinor);
-		if (provider)
-			api.store(provider, std::memory_order_release);
-		return provider;
+		if (!Api())
+			api.store(SWF_Connect(kMinAbiMinor), std::memory_order_release);
 	}
+
+	const SWF_Api* Api() { return api.load(std::memory_order_acquire); }
 
 	SWF_Caps Caps()
 	{
@@ -172,10 +163,16 @@ namespace DCLF::SceneWriter
 		return result == SWF_OK;
 	}
 
+	void Follow(std::uint32_t a_event, SWF_EventFn a_fn, std::uint32_t a_phases)
+	{
+		if (!Subscribe(a_event, a_fn, a_phases))
+			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("SceneWriterFramework refused the {} event ({}) after reporting its family installed", EventName(a_event), a_event));
+	}
+
 	void CheckIntegrity()
 	{
 		const auto* provider = Api();
-		if (!provider || provider->abiMinor < 1)
+		if (!provider)
 			return;
 		integrityChanges.clear();
 		provider->CheckIntegrity(
@@ -207,13 +204,12 @@ namespace DCLF::SceneWriter
 		return names.empty() ? "none" : names;
 	}
 
-	bool AddFilter(std::uint32_t a_filter, SWF_FilterFn a_fn, std::int32_t a_priority)
+	void AddFilter(std::uint32_t a_filter, SWF_FilterFn a_fn)
 	{
 		const auto* provider = Api();
 		SWF_Subscription filter = 0;
-		const SWF_Result result = provider ? provider->AddFilter(a_filter, a_priority, a_fn, nullptr, &filter) : SWF_E_NOT_READY;
+		const SWF_Result result = provider ? provider->AddFilter(a_filter, 0, a_fn, nullptr, &filter) : SWF_E_NOT_READY;
 		if (result != SWF_OK)
-			logger::warn("[DCLF] scene writer filter {} not added (SWF result {})", a_filter, result);
-		return result == SWF_OK;
+			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("SceneWriterFramework refused filter {} (result {}) after reporting its family installed", a_filter, result));
 	}
 }
