@@ -1,10 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 project(DclfCpuTests LANGUAGES CXX)
 enable_testing()
-add_executable(DclfPortalBytecodeTests PortalBytecodeTests.cpp)
-target_compile_features(DclfPortalBytecodeTests PRIVATE cxx_std_20)
-target_include_directories(DclfPortalBytecodeTests PRIVATE ../../src)
-add_test(NAME DclfPortalBytecodeTests COMMAND DclfPortalBytecodeTests)
 add_executable(DclfPortalProgramModelTests PortalProgramModelTests.cpp)
 target_compile_features(DclfPortalProgramModelTests PRIVATE cxx_std_20)
 target_include_directories(DclfPortalProgramModelTests PRIVATE ../../src)
@@ -37,10 +33,16 @@ add_executable(DclfOwnerValuesTests OwnerValuesTests.cpp ../../src/Features/Draw
 target_compile_features(DclfOwnerValuesTests PRIVATE cxx_std_20)
 target_include_directories(DclfOwnerValuesTests PRIVATE ../../src)
 add_test(NAME DclfOwnerValuesTests COMMAND DclfOwnerValuesTests)
-# The scene index against a plain model. ankerl's unordered_dense comes from a build's vcpkg tree: configure with
+# These need headers of a build's vcpkg tree, ankerl's unordered_dense among them: configure with
 # -DCMAKE_PREFIX_PATH=<build>/vcpkg_installed/x64-windows-static-md-release.
 find_package(unordered_dense CONFIG)
 if(unordered_dense_FOUND)
+    add_executable(DclfPortalBytecodeTests PortalBytecodeTests.cpp)
+    target_compile_features(DclfPortalBytecodeTests PRIVATE cxx_std_20)
+    target_include_directories(DclfPortalBytecodeTests PRIVATE ../../src)
+    add_test(NAME DclfPortalBytecodeTests COMMAND DclfPortalBytecodeTests)
+    target_link_libraries(DclfPortalBytecodeTests PRIVATE unordered_dense::unordered_dense)
+    # The scene index against a plain model.
     add_executable(DclfSceneIndexTests SceneIndexTests.cpp)
     target_compile_features(DclfSceneIndexTests PRIVATE cxx_std_20)
     target_include_directories(DclfSceneIndexTests PRIVATE ../../src)
