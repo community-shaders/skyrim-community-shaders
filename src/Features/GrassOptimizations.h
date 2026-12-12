@@ -489,14 +489,6 @@ private:
 			inline static REL::Relocation<decltype(thunk)> func;
 		};
 
-		// Optimized draws upload their own buffers, so captured groups need only a CPU copy.
-		// GrassShared's add hooks mark the engine's group adds (GrassShared::InGroupAdd).
-		struct CreateVertexBuffer
-		{
-			static RE::BSGraphics::VertexBuffer* thunk(void* manager, std::uint32_t byteWidth, void* data, std::uint64_t vertexDesc);
-			inline static REL::Relocation<decltype(thunk)> func;
-		};
-
 		static void Install();
 	};
 };

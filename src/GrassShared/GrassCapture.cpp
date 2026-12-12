@@ -2,6 +2,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "GrassMeshLibrary.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "Utils/VersionedRelocation.h"
@@ -32,7 +33,7 @@ namespace GrassShared
 		std::atomic<uint64_t> nextSeq{ 1 };
 		std::atomic<RE::BSShader*> grassShader{ nullptr };
 
-		// Set while this thread runs one of the engine's group adds (InGroupAdd).
+		// Set while this thread runs one of the engine's group adds (AddGroup, the GID buffer and file loaders, their queued forms).
 		thread_local bool inGroupAdd = false;
 
 		/** @brief Marks the engine's group add on this thread, restoring the outer state when nested. */
@@ -245,6 +246,31 @@ namespace GrassShared
 				static inline REL::Relocation<decltype(thunk)> func;
 			};
 
+			// BSShaderResourceManager's vertex buffer, as a group add makes one for the group's records. Grass and tree LOD groups are drawn
+			// from DCLF's or Grass Optimizations' copy of them, so the group keeps the records only: the engine accepts a null GPU
+			// buffer, and frees both CPU allocations.
+			struct CreateGroupBuffer
+			{
+				static RE::BSGraphics::VertexBuffer* thunk(void* manager, std::uint32_t byteWidth, void* data, std::uint64_t vertexDesc)
+				{
+					if (!inGroupAdd || !data)
+						return func(manager, byteWidth, data, vertexDesc);
+					bool owned = RenderGraph::Engine::GraphMode();
+					ForEachSink([&](const Sink& sink) { owned = owned || (sink.ownsRecords && sink.ownsRecords()); });
+					if (!owned)
+						return func(manager, byteWidth, data, vertexDesc);
+
+					auto* vertexBuffer = static_cast<RE::BSGraphics::VertexBuffer*>(RE::malloc(sizeof(RE::BSGraphics::VertexBuffer)));
+					void* copy = RE::malloc(byteWidth);
+					std::memcpy(copy, data, byteWidth);
+					vertexBuffer->buffer = nullptr;
+					vertexBuffer->m_data = copy;
+					vertexBuffer->byteWidth = byteWidth;
+					return vertexBuffer;
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
 			// DoneAddingInstances adds each chunk of generated instances through this virtual, which returns the group index.
 			struct AddGroup
 			{
@@ -425,6 +451,7 @@ namespace GrassShared
 					}
 
 				stl::write_vfunc<0x0, BSMultiStreamInstanceTriShape_dtor>(RE::VTABLE_BSMultiStreamInstanceTriShape[0]);
+				stl::write_vfunc<0x1E, CreateGroupBuffer>(RE::VTABLE_BSShaderResourceManager[0]);
 				stl::write_vfunc<0x3A, DoneAddingInstances>(RE::VTABLE_BSMultiStreamInstanceTriShape[0]);
 				stl::write_vfunc<0x3C, AddGroup>(RE::VTABLE_BSMultiStreamInstanceTriShape[0]);
 				stl::write_vfunc<0x3D, RemoveGroup>(RE::VTABLE_BSMultiStreamInstanceTriShape[0]);
@@ -476,8 +503,6 @@ namespace GrassShared
 	}
 
 	bool CaptureDetourAttached() { return Hooks::AttachQueuedGroups::func.address() != 0; }
-
-	bool InGroupAdd() { return inGroupAdd; }
 
 	RE::BSShader* GrassShader()
 	{
