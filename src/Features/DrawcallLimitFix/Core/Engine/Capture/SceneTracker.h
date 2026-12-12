@@ -1,7 +1,7 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/PushStack.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "RenderGraph/Async/EventQueue.h"
 
 #include <atomic>
 #include <memory>
@@ -114,8 +114,11 @@ namespace DCLF
 		 * object may be under construction, so the hook looks it up instead of walking its parents.
 		 */
 		static void WatchSubtreeMembers(std::vector<const void*> a_members);
-		/** @brief The watched subtree's edits, for their one consumer on the render thread. */
-		static RenderGraph::Frame::EventQueue<SubtreeEvent>& SubtreeEvents();
+		/**
+		 * @brief The watched subtree's edits, for their one consumer on the game thread. A stack, because the consumer takes every edit
+		 * finished before its drain as applied: it reads live bits beside them, and starts a new root by dropping what was pushed before.
+		 */
+		static PushStack<SubtreeEvent>& SubtreeEvents();
 
 		/** @brief Render thread. The nodes the category capture finds category nodes through. Their edits count CategoryEdits. */
 		static void WatchCategoryNodes(std::vector<const void*> a_nodes);
