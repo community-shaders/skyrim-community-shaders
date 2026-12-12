@@ -1,0 +1,736 @@
+#pragma once
+
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/NodeKinds.h"
+
+#include <ORGModuleServices/Async/PagedArray.h>
+#include <ORGModuleServices/Async/PinnedVersions.h>
+
+#include <ankerl/unordered_dense.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+// The scene graph as one lane keeps it from the engine hooks' messages, and as any thread reads it from versions. No engine types, no engine
+// reads and no locks: an object's address is a key.
+namespace DCLF::ScenePublish
+{
+	/** @brief An object as an attach's message brings it. */
+	struct TreeObject
+	{
+		const void* key = nullptr;
+		const void* reference = nullptr;
+		std::uint32_t formID = 0;
+		std::uint32_t parent = 0;  // its parent's place in the message. The first object's parent is the message's
+		std::uint32_t slot = 0;    // in its parent's child list
+		std::uint16_t kind = 0;    // SceneCapture::NodeKind
+		std::uint8_t formType = 0;
+		std::uint8_t gate = 0;  // as NodeRecord::gate
+		std::uint8_t cullingMode = 0;
+		bool shape = false;      // its gate tests its shape
+		bool mainOwned = false;  // the main thread writes what its reference owns
+		bool loose = false;      // captured without a parent in the engine
+	};
+
+	/** @brief One change of the graph. Its number orders it among all others. */
+	struct TreeMessage
+	{
+		enum class Kind : std::uint8_t
+		{
+			// root's whole subtree, as objects with each parent before its children, hangs under parent. Numbered before the subtree is read.
+			Attached,
+			// root leaves the parent it has, or is about to. parent is what it hangs under from now: null, or the named root that keeps it in the
+			// world. Numbered before the engine's detach.
+			Leaving,
+			// The engine has taken root out of parent. Numbered after it: a capture on another thread that still found root there has a higher
+			// number than Leaving's and a lower one than this. The root is alive when the number is taken, so it can't be a later object's end,
+			// and the engine doesn't edit one child list from two threads, so it can't be back under the same parent by then.
+			Left
+		};
+		Kind kind = Kind::Attached;
+		std::uint64_t number = 0;
+		const void* root = nullptr;
+		const void* parent = nullptr;
+		std::uint32_t slot = 0;
+		std::vector<TreeObject> objects;
+	};
+
+	/** @brief What the attach's hook reads of a portal gate in its subtree. */
+	struct TreeGate
+	{
+		std::uint32_t at = 0;  // its record's place in the capture
+		std::uint8_t cullingMode = 0;
+		bool shape = false;
+	};
+
+	/**
+	* @brief a_nodes' objects for a message. a_nodes is a capture's node list: the root first, then its subtree depth first, with a node's
+	* children in descending slot order (Engine::ForEachLive). a_gates are in the records' order. a_mainOwned(reference, form type) is whether
+	* the main thread writes what the reference owns. False when the list is not such a walk.
+	*/
+	template <class Nodes, class MainOwned>
+	bool TreeObjectsOf(const Nodes& a_nodes, const std::vector<TreeGate>& a_gates, MainOwned&& a_mainOwned, std::vector<TreeObject>& a_out)
+	{
+		struct Level
+		{
+			std::uint32_t at;    // its place in the list
+			std::size_t before;  // the next child is in a slot below this one
+		};
+		std::vector<Level> levels;
+		a_out.clear();
+		a_out.reserve(std::size(a_nodes));
+		auto gate = a_gates.begin();
+		for (const auto& record : a_nodes) {
+			const auto at = static_cast<std::uint32_t>(a_out.size());
+			auto& object = a_out.emplace_back();
+			object.key = record.key;
+			if (at) {
+				for (;; levels.pop_back()) {
+					if (levels.empty())
+						return false;
+					auto& level = levels.back();
+					const auto& children = a_nodes[level.at].children;
+					auto slot = level.before;
+					while (slot && children[slot - 1] != record.key)
+						--slot;
+					if (slot) {
+						level.before = slot - 1;
+						object.parent = level.at;
+						object.slot = static_cast<std::uint32_t>(slot - 1);
+						break;
+					}
+				}
+			}
+			object.loose = !record.parent;
+			if (record.userData) {
+				object.reference = record.userData;
+				object.formType = record.formType;
+				object.formID = record.formID;
+				object.mainOwned = a_mainOwned(record.userData, record.formType);
+			}
+			object.kind = record.kind;
+			object.gate = record.gate;
+			if (gate != a_gates.end() && gate->at == at) {
+				object.cullingMode = gate->cullingMode;
+				object.shape = gate->shape;
+				++gate;
+			}
+			if (!record.children.empty())
+				levels.push_back({ at, record.children.size() });
+		}
+		return true;
+	}
+
+	inline constexpr std::uint32_t kNoEntry = ~std::uint32_t{ 0 };
+
+	/** @brief Items found by their key, in pages with versions. Item has `key` and `hashed`, the next of its bucket. */
+	template <class Item, std::size_t PageItems, std::size_t Buckets>
+	class KeyedPages
+	{
+		static_assert((Buckets & (Buckets - 1)) == 0);
+		static std::size_t BucketOf(const void* a_key) { return (reinterpret_cast<std::uintptr_t>(a_key) * 0x9E3779B97F4A7C15ull >> 32) & (Buckets - 1); }
+		template <class Heads, class Items>
+		static std::uint32_t FindIn(const Heads& a_heads, const Items& a_items, const void* a_key)
+		{
+			std::uint32_t at = a_heads.size() ? a_heads[BucketOf(a_key)] : kNoEntry;
+			while (at != kNoEntry && a_items[at].key != a_key)
+				at = a_items[at].hashed;
+			return at;
+		}
+
+	public:
+		class View
+		{
+		public:
+			std::uint32_t Find(const void* a_key) const { return FindIn(heads, items, a_key); }
+			const Item& operator[](std::uint32_t a_at) const { return items[a_at]; }
+			std::uint32_t Size() const { return static_cast<std::uint32_t>(items.size()); }
+
+		private:
+			friend class KeyedPages;
+			typename org::async::PagedArray<Item, PageItems>::View items;
+			typename org::async::PagedArray<std::uint32_t, 256>::View heads;
+		};
+
+		KeyedPages() { heads.Grow(Buckets, kNoEntry); }
+		std::uint32_t Find(const void* a_key) const { return FindIn(heads, items, a_key); }
+		const Item& operator[](std::uint32_t a_at) const { return items[a_at]; }
+		/** @brief The item to write, good until the next Add. */
+		Item& Edit(std::uint32_t a_at) { return items.Edit(a_at); }
+		std::uint32_t Add(const void* a_key)
+		{
+			if (free.empty()) {
+				const auto from = static_cast<std::uint32_t>(items.size());
+				items.Grow(from + 1, Item{});
+				for (auto at = static_cast<std::uint32_t>(items.size()); at-- > from;)
+					free.push_back(at);
+			}
+			const auto at = free.back();
+			free.pop_back();
+			auto& head = heads.Edit(BucketOf(a_key));
+			auto& item = items.Edit(at);
+			item = {};
+			item.key = a_key;
+			item.hashed = std::exchange(head, at);
+			return at;
+		}
+		void Remove(std::uint32_t a_at)
+		{
+			const auto bucket = BucketOf(items[a_at].key);
+			if (heads[bucket] == a_at)
+				heads.Edit(bucket) = items[a_at].hashed;
+			else {
+				auto before = heads[bucket];
+				while (items[before].hashed != a_at)
+					before = items[before].hashed;
+				items.Edit(before).hashed = items[a_at].hashed;
+			}
+			items.Edit(a_at) = {};
+			free.push_back(a_at);
+		}
+		/** @brief The slots there are, the free ones too. */
+		std::size_t Slots() const { return items.size(); }
+		std::size_t Size() const { return items.size() - free.size(); }
+		bool Changed() const { return items.Changed() || heads.Changed(); }
+		View Seal()
+		{
+			View view;
+			view.items = items.Seal();
+			view.heads = heads.Seal();
+			return view;
+		}
+		void Published(std::uint64_t a_epoch)
+		{
+			items.Published(a_epoch);
+			heads.Published(a_epoch);
+		}
+		std::size_t Bytes() const { return items.Uses().bytes + heads.Uses().bytes; }
+		std::size_t CurrentBytes() const { return items.Uses().current * PageItems * sizeof(Item) + Buckets * sizeof(std::uint32_t); }
+
+	private:
+		org::async::PagedArray<Item, PageItems> items;
+		org::async::PagedArray<std::uint32_t, 256> heads;
+		std::vector<std::uint32_t> free;
+	};
+
+	/**
+	* @brief The graph and its versions. Messages may come in any order, with the same result as in the order of their numbers:
+	* - An object keeps the parent of its highest-numbered link, or that it has none.
+	* - A capture's child list has a number too. A link numbered below its parent's list is over, because the capture would have named the child.
+	* - The engine's end of a link (Left) ends what that parent's captures said below its number, and no link to another parent: the object may
+	*   have been attached elsewhere before the end got its number. Only the newest end is kept. An older one's parent needs none, since the
+	*   newer detach's Leaving is above every capture that still found the object there.
+	* So there is never a cycle either, at any moment: what puts a subtree under an object brings the subtree's lists.
+	*
+	* Types names what the tree holds of an engine object while it knows it: Ref, and Hold(key), called while the message keeps the object alive.
+	* Its kObjectBuckets and kReferenceBuckets, powers of two, are about as many as the objects and the references there will be.
+	*
+	* One owner at a time calls everything but Read.
+	*/
+	template <class Types>
+	class SceneTree
+	{
+	public:
+		using Ref = typename Types::Ref;
+
+		struct Entry
+		{
+			const void* key = nullptr;
+			const void* reference = nullptr;
+			std::uint64_t link = 0;  // the number of the message that set its parent, or that it has none
+			std::uint64_t list = 0;  // the number of the newest capture it was in: its children, and what it is. 0: no capture yet
+			std::uint32_t hashed = kNoEntry;
+			std::uint32_t parent = kNoEntry;
+			std::uint32_t child = kNoEntry, next = kNoEntry, before = kNoEntry;  // its children, in no order
+			std::uint32_t slot = 0;
+			std::uint32_t formID = 0;
+			std::uint16_t kind = 0;
+			std::uint8_t formType = 0;
+			std::uint8_t gate = 0;
+			std::uint8_t cullingMode = 0;
+			bool shape = false;
+			bool mainOwned = false;
+			bool loose = false;  // its last capture found it without a parent: Engine::Lifetime::ReferenceOf gives it no reference, its writers do
+			bool world = false;  // a named root (AddRoot): what hangs under it is in the world
+			bool Geometry() const { return (kind & SceneCapture::kKindGeometry) != 0; }
+		};
+		/** @brief A reference and the geometries that answer to it: the reference is theirs or a node's above them. */
+		struct Reference
+		{
+			const void* key = nullptr;
+			const void* const* members = nullptr;
+			std::uint32_t count = 0;
+			std::uint32_t hashed = kNoEntry;
+			std::uint32_t carrier = kNoEntry;  // the owner's: the first object that has it
+			bool dirty = false;                // the owner's
+		};
+		using Entries = KeyedPages<Entry, 32, Types::kObjectBuckets>;
+		using References = KeyedPages<Reference, 64, Types::kReferenceBuckets>;
+
+		struct Version
+		{
+			typename Entries::View entries;
+			typename References::View references;
+			std::uint64_t number = 0;
+
+			const Entry* Find(const void* a_key) const
+			{
+				const auto at = entries.Find(a_key);
+				return at == kNoEntry ? nullptr : &entries[at];
+			}
+			/** @brief a_visit(entry) for each parent of a_entry, nearest first, at most a_most. A named root isn't one. Whether it is in the world. */
+			template <class Visit>
+			bool Above(const Entry& a_entry, std::size_t a_most, Visit&& a_visit) const
+			{
+				const Entry* at = &a_entry;
+				for (std::size_t n = 0;; ++n) {
+					if (at->parent == kNoEntry)
+						return at->world;
+					at = &entries[at->parent];
+					if (n < a_most && !at->world)
+						a_visit(*at);
+				}
+			}
+			bool InWorld(const Entry& a_entry) const
+			{
+				return Above(a_entry, 0, [](const Entry&) {});
+			}
+			/** @brief a_visit(entry) for a_entry and everything under it, in the order of the slots. */
+			template <class Visit>
+			void Under(const Entry& a_entry, Visit&& a_visit) const
+			{
+				std::vector<std::uint32_t> toVisit;
+				const auto list = [&](const Entry& a_node) {
+					const auto from = toVisit.size();
+					for (auto at = a_node.child; at != kNoEntry; at = entries[at].next)
+						toVisit.push_back(at);
+					std::sort(toVisit.begin() + static_cast<std::ptrdiff_t>(from), toVisit.end(), [&](std::uint32_t a_a, std::uint32_t a_b) { return entries[a_a].slot > entries[a_b].slot; });
+				};
+				a_visit(a_entry);
+				list(a_entry);
+				while (!toVisit.empty()) {
+					const auto& entry = entries[toVisit.back()];
+					toVisit.pop_back();
+					a_visit(entry);
+					list(entry);
+				}
+			}
+			/** @brief The geometries that answer to a_reference, null for one that nothing has. In the world or not. */
+			const Reference* MembersOf(const void* a_reference) const
+			{
+				const auto at = references.Find(a_reference);
+				return at == kNoEntry ? nullptr : &references[at];
+			}
+		};
+		using Reader = typename org::async::PinnedVersion<Version>::Reader;
+
+		SceneTree() = default;
+		/** @brief No reader may be left. */
+		~SceneTree()
+		{
+			for (std::uint32_t row = 0; row < references.Slots(); ++row)
+				KeepMembers(row);
+		}
+		SceneTree(const SceneTree&) = delete;
+		SceneTree& operator=(const SceneTree&) = delete;
+
+		/** @brief What the owner's calls did. */
+		struct Counts
+		{
+			std::uint64_t objects = 0;       // brought by messages
+			std::uint64_t behind = 0;        // brought or ended by a message older than what the tree had
+			std::uint64_t leftOut = 0;       // links that ended because a newer child list didn't name them
+			std::uint64_t foundLeaving = 0;  // links that a capture made while their end was under way
+			std::uint64_t slotsMoved = 0;    // children a newer message found in another slot of the same parent
+			std::uint64_t removed = 0;
+			std::uint64_t strangers = 0;  // removed without a capture, though something was attached to it: a parent that no message brought
+			std::uint64_t versions = 0;
+			std::uint64_t memberBuilds = 0, membersBuilt = 0;
+			std::size_t longest = 0;  // the most members of one reference
+		};
+		Counts counts;
+
+		/** @brief a_key is a place in the world that no capture brings: what has no parent in the engine but is drawn hangs under one. */
+		void AddRoot(const void* a_key)
+		{
+			const auto at = Known(a_key);
+			if (!std::exchange(entries.Edit(at).world, true))
+				--strangers;
+		}
+
+		void Apply(const TreeMessage& a_message)
+		{
+			if (a_message.kind == TreeMessage::Kind::Left) {
+				End(Known(a_message.root), a_message.parent, a_message.number);
+				return;
+			}
+			if (a_message.kind == TreeMessage::Kind::Leaving) {
+				Link(Known(a_message.root), a_message.parent ? Known(a_message.parent) : kNoEntry, 0, a_message.number);
+				return;
+			}
+			counts.objects += a_message.objects.size();
+			places.clear();
+			for (const auto& object : a_message.objects) {
+				const auto at = Known(object.key);
+				places.push_back(at);
+				if (entries[at].list <= a_message.number)
+					Describe(at, object);
+				else
+					++counts.behind;
+			}
+			// The root's new parent last, with its old one gone first: an object that was above the root may be under it now, and links that
+			// are over may still say so. In between there would be a cycle.
+			const auto root = places.front();
+			if (entries[root].link <= a_message.number && entries[root].parent != kNoEntry && entries[entries[root].parent].key != a_message.parent)
+				Unlink(root);
+			for (std::size_t n = 1; n < places.size(); ++n)
+				Link(places[n], places[a_message.objects[n].parent], a_message.objects[n].slot, a_message.number);
+			// The children the lists don't name have an older link.
+			for (const auto at : places)
+				if (entries[at].list <= a_message.number)
+					EndUnnamed(at, a_message.number);
+			Link(root, a_message.parent ? Known(a_message.parent) : kNoEntry, a_message.slot, a_message.number);
+		}
+
+		/**
+		* @brief Takes apart what hangs under no named root, at most a_most objects. Every message numbered below a_floor that gives a parent has
+		* to be applied: the caller reads the floor before it takes the messages. A plain end that comes later finds nothing left to end. False when there is more to
+		* do at this floor.
+		*/
+		bool Collect(std::uint64_t a_floor, std::size_t a_most)
+		{
+			for (std::size_t looked = ended.size(); looked && a_most; --looked) {
+				const auto at = ended.back();
+				ended.pop_back();
+				if (entries[at].parent != kNoEntry || entries[at].world) {
+					sides[at].ended = false;
+					continue;
+				}
+				// An older message may still come: for the object, and would find nothing that says it left, or what brings it back with the
+				// children it got since.
+				if ((std::max)({ entries[at].link, sides[at].from, sides[at].named }) >= a_floor) {
+					waiting.push_back(at);
+					continue;
+				}
+				// Its children first: each is an end of its own now, and may have come later than it.
+				const auto children = ended.size();
+				while (entries[at].child != kNoEntry)
+					Unlink(entries[at].child);
+				looked += ended.size() - children;
+				Remove(at);
+				--a_most;
+			}
+			const bool done = ended.empty();
+			ended.insert(ended.end(), waiting.begin(), waiting.end());
+			waiting.clear();
+			return done;
+		}
+
+		/** @brief Makes what changed since the last call a version. a_letGo(Ref) for the objects no reader can have any more. */
+		template <class LetGo>
+		void Publish(LetGo&& a_letGo)
+		{
+			for (const auto at : dirty)
+				if (references[at].dirty)
+					ListMembers(at);
+			dirty.clear();
+			if (entries.Changed() || references.Changed() || !last) {
+				auto next = std::make_unique<Version>(Version{ entries.Seal(), references.Seal(), ++counts.versions });
+				const auto epoch = current.Publish(next.get());
+				retired.Add(epoch, Gone{ std::move(last), std::move(goneMembers), std::move(goneRefs) });
+				goneMembers.clear();
+				goneRefs.clear();
+				last = std::move(next);
+				entries.Published(epoch);
+				references.Published(epoch);
+			}
+			retired.Collect([&](Gone&& a_gone) {
+				for (auto& ref : a_gone.refs)
+					a_letGo(std::move(ref));
+			});
+		}
+
+		/** @brief Any thread. Null before the first Publish. */
+		Reader Read() const { return current.Read(); }
+
+		std::size_t Size() const { return entries.Size(); }
+		/** @brief The ends that wait for an older message, or for their turn. */
+		std::size_t Ending() const { return ended.size(); }
+		/** @brief The objects that only a link named so far. */
+		std::size_t Strangers() const { return strangers; }
+		std::size_t Bytes() const { return entries.Bytes() + references.Bytes(); }
+		std::size_t VersionBytes() const { return entries.CurrentBytes() + references.CurrentBytes(); }
+		/** @brief Versions that wait for a reader. */
+		std::size_t Waiting() const { return retired.Size(); }
+
+	private:
+		struct Side
+		{
+			Ref ref{};
+			std::uint32_t carrierNext = kNoEntry, carrierBefore = kNoEntry;
+			const void* parent = nullptr;  // the newest Left's
+			std::uint64_t from = 0;        // and its number: that parent's links below it are over
+			std::uint64_t named = 0;       // the newest message that made it a parent
+			bool ended = false;            // listed
+			bool described = false;
+		};
+		struct Gone
+		{
+			std::unique_ptr<Version> version;
+			std::vector<std::unique_ptr<const void*[]>> members;
+			std::vector<Ref> refs;
+		};
+
+		std::uint32_t Known(const void* a_key)
+		{
+			auto at = entries.Find(a_key);
+			if (at == kNoEntry) {
+				at = entries.Add(a_key);
+				sides.resize(entries.Slots());
+				sides[at] = {};
+				++strangers;
+				Ends(at);
+			}
+			return at;
+		}
+		/** @brief a_at has no parent: Collect looks at it. */
+		void Ends(std::uint32_t a_at)
+		{
+			if (!std::exchange(sides[a_at].ended, true))
+				ended.push_back(a_at);
+		}
+
+		void Link(std::uint32_t a_at, std::uint32_t a_parent, std::uint32_t a_slot, std::uint64_t a_number)
+		{
+			if (entries[a_at].link > a_number) {
+				++counts.behind;
+				return;
+			}
+			if (a_parent != kNoEntry && entries[a_parent].list > a_number) {
+				a_parent = kNoEntry;
+				++counts.leftOut;
+			} else if (a_parent != kNoEntry && sides[a_at].from > a_number && sides[a_at].parent == entries[a_parent].key) {
+				a_parent = kNoEntry;
+				++counts.foundLeaving;
+			}
+			if (a_parent != kNoEntry)
+				sides[a_parent].named = (std::max)(sides[a_parent].named, a_number);
+			const bool same = a_parent != kNoEntry && entries[a_at].parent == a_parent;
+			if (entries[a_at].parent != a_parent) {
+				if (entries[a_at].parent != kNoEntry)
+					Unlink(a_at);
+				if (a_parent != kNoEntry) {
+					const auto next = entries[a_parent].child;
+					entries.Edit(a_parent).child = a_at;
+					if (next != kNoEntry)
+						entries.Edit(next).before = a_at;
+					auto& entry = entries.Edit(a_at);
+					entry.parent = a_parent;
+					entry.next = next;
+					MarkAbove(a_parent);
+				}
+			}
+			auto& entry = entries.Edit(a_at);
+			counts.slotsMoved += same && entry.slot != a_slot;
+			entry.link = a_number;
+			entry.slot = a_slot;
+			if (a_parent == kNoEntry)
+				Ends(a_at);
+		}
+		/** @brief a_at leaves its parent's children. Its link keeps its number. */
+		void Unlink(std::uint32_t a_at)
+		{
+			const auto [parent, next, before] = std::tuple(entries[a_at].parent, entries[a_at].next, entries[a_at].before);
+			MarkAbove(parent);
+			if (before != kNoEntry)
+				entries.Edit(before).next = next;
+			else
+				entries.Edit(parent).child = next;
+			if (next != kNoEntry)
+				entries.Edit(next).before = before;
+			auto& entry = entries.Edit(a_at);
+			entry.parent = entry.next = entry.before = kNoEntry;
+			Ends(a_at);
+		}
+		/** @brief The engine took a_at out of a_parent before a_number was taken. */
+		void End(std::uint32_t a_at, const void* a_parent, std::uint64_t a_number)
+		{
+			auto& side = sides[a_at];
+			if (side.from < a_number) {
+				side.from = a_number;
+				side.parent = a_parent;
+			}
+			const auto parent = entries[a_at].parent;
+			if (parent != kNoEntry && entries[parent].key == a_parent && entries[a_at].link < a_number) {
+				Unlink(a_at);
+				++counts.foundLeaving;
+			}
+		}
+		/** @brief a_at's child list is the capture's numbered a_number, whose children are linked. */
+		void EndUnnamed(std::uint32_t a_at, std::uint64_t a_number)
+		{
+			entries.Edit(a_at).list = a_number;
+			for (auto child = entries[a_at].child; child != kNoEntry;) {
+				const auto next = entries[child].next;
+				if (entries[child].link < a_number) {
+					Unlink(child);
+					++counts.leftOut;
+				}
+				child = next;
+			}
+		}
+		void Describe(std::uint32_t a_at, const TreeObject& a_object)
+		{
+			auto& side = sides[a_at];
+			if (!std::exchange(side.described, true)) {
+				side.ref = Types::Hold(a_object.key);
+				--strangers;
+			}
+			const void* const held = entries[a_at].reference;
+			const bool was = entries[a_at].Geometry();
+			auto& entry = entries.Edit(a_at);
+			entry.reference = a_object.reference;
+			entry.formID = a_object.formID;
+			entry.formType = a_object.formType;
+			entry.kind = a_object.kind;
+			entry.gate = a_object.gate;
+			entry.cullingMode = a_object.cullingMode;
+			entry.shape = a_object.shape;
+			entry.mainOwned = a_object.mainOwned;
+			entry.loose = a_object.loose;
+			if (held != a_object.reference) {
+				LetGoOf(a_at, held);
+				Carry(a_at, a_object.reference);
+			}
+			if (was != entry.Geometry())
+				MarkAbove(a_at);
+		}
+		void Remove(std::uint32_t a_at)
+		{
+			auto& side = sides[a_at];
+			LetGoOf(a_at, entries[a_at].reference);
+			if (side.described)
+				goneRefs.push_back(std::move(side.ref));
+			else {
+				--strangers;
+				counts.strangers += side.named != 0;
+			}
+			side = {};
+			entries.Remove(a_at);
+			++counts.removed;
+		}
+
+		void Mark(const void* a_reference)
+		{
+			if (!a_reference)
+				return;
+			const auto at = references.Find(a_reference);
+			if (references[at].dirty)
+				return;
+			references.Edit(at).dirty = true;
+			dirty.push_back(at);
+		}
+		/** @brief What is under a_at changed: so did the members of its reference and of those above it. */
+		void MarkAbove(std::uint32_t a_at)
+		{
+			const void* same = nullptr;
+			for (; a_at != kNoEntry; a_at = entries[a_at].parent)
+				if (const void* reference = entries[a_at].reference; reference != same)
+					Mark(same = reference);
+		}
+		void Carry(std::uint32_t a_at, const void* a_reference)
+		{
+			if (!a_reference)
+				return;
+			auto row = references.Find(a_reference);
+			if (row == kNoEntry)
+				row = references.Add(a_reference);
+			const auto next = std::exchange(references.Edit(row).carrier, a_at);
+			if (next != kNoEntry)
+				sides[next].carrierBefore = a_at;
+			sides[a_at].carrierNext = next;
+			sides[a_at].carrierBefore = kNoEntry;
+			Mark(a_reference);
+		}
+		void LetGoOf(std::uint32_t a_at, const void* a_reference)
+		{
+			if (!a_reference)
+				return;
+			const auto row = references.Find(a_reference);
+			auto& side = sides[a_at];
+			if (side.carrierBefore != kNoEntry)
+				sides[side.carrierBefore].carrierNext = side.carrierNext;
+			else
+				references.Edit(row).carrier = side.carrierNext;
+			if (side.carrierNext != kNoEntry)
+				sides[side.carrierNext].carrierBefore = side.carrierBefore;
+			side.carrierNext = side.carrierBefore = kNoEntry;
+			if (references[row].carrier != kNoEntry) {
+				Mark(a_reference);
+				return;
+			}
+			KeepMembers(row);
+			references.Remove(row);
+		}
+		/** @brief The row's members stay for the readers of the versions that have them. */
+		void KeepMembers(std::uint32_t a_row)
+		{
+			if (const auto* list = references[a_row].members)
+				goneMembers.emplace_back(const_cast<const void**>(list));
+		}
+		/** @brief The row's members, again. */
+		void ListMembers(std::uint32_t a_row)
+		{
+			const void* const reference = references[a_row].key;
+			members.clear();
+			for (auto carrier = references[a_row].carrier; carrier != kNoEntry; carrier = sides[carrier].carrierNext) {
+				// One above it has the reference as well, and lists what is under this one.
+				bool listed = false;
+				for (auto up = entries[carrier].parent; up != kNoEntry && !listed; up = entries[up].parent)
+					listed = entries[up].reference == reference;
+				if (listed)
+					continue;
+				walk.assign(1, carrier);
+				while (!walk.empty()) {
+					const auto at = walk.back();
+					walk.pop_back();
+					if (entries[at].Geometry())
+						members.push_back(entries[at].key);
+					for (auto child = entries[at].child; child != kNoEntry; child = entries[child].next)
+						walk.push_back(child);
+				}
+			}
+			KeepMembers(a_row);
+			auto& row = references.Edit(a_row);
+			row.dirty = false;
+			row.count = static_cast<std::uint32_t>(members.size());
+			row.members = nullptr;
+			if (!members.empty()) {
+				auto list = std::make_unique<const void*[]>(members.size());
+				std::ranges::copy(members, list.get());
+				row.members = list.release();
+			}
+			++counts.memberBuilds;
+			counts.membersBuilt += members.size();
+			counts.longest = (std::max)(counts.longest, members.size());
+		}
+
+		Entries entries;
+		References references;
+		std::vector<Side> sides;           // by entry
+		std::vector<std::uint32_t> ended;  // the objects that had no parent when they were listed
+		std::vector<std::uint32_t> dirty;  // references, some of them gone since
+		std::size_t strangers = 0;
+		std::vector<std::unique_ptr<const void*[]>> goneMembers;  // since the last version
+		std::vector<Ref> goneRefs;
+		std::unique_ptr<Version> last;
+		org::async::PinnedVersion<Version> current;
+		org::async::Retired<Gone> retired;
+		// Kept for their memory.
+		std::vector<std::uint32_t> places, waiting, walk;
+		std::vector<const void*> members;
+	};
+}

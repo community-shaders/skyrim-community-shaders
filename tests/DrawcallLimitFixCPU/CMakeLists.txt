@@ -47,12 +47,18 @@ if(unordered_dense_FOUND)
     target_include_directories(DclfMemberSetTests PRIVATE ../../src)
     target_link_libraries(DclfMemberSetTests PRIVATE unordered_dense::unordered_dense)
     add_test(NAME DclfMemberSetTests COMMAND DclfMemberSetTests)
-    # The scene index against a plain model.
+    # The scene index against a plain model, and the scene tree against the index.
     add_executable(DclfSceneIndexTests SceneIndexTests.cpp)
     target_compile_features(DclfSceneIndexTests PRIVATE cxx_std_20)
-    target_include_directories(DclfSceneIndexTests PRIVATE ../../src)
+    target_include_directories(DclfSceneIndexTests PRIVATE ../../src ../../extern/ORGModuleServices/include)
     target_link_libraries(DclfSceneIndexTests PRIVATE unordered_dense::unordered_dense)
     add_test(NAME DclfSceneIndexTests COMMAND DclfSceneIndexTests)
+    # The scene tree: every order of a small engine's messages.
+    add_executable(DclfSceneTreeTests SceneTreeTests.cpp)
+    target_compile_features(DclfSceneTreeTests PRIVATE cxx_std_20)
+    target_include_directories(DclfSceneTreeTests PRIVATE ../../src ../../extern/ORGModuleServices/include)
+    target_link_libraries(DclfSceneTreeTests PRIVATE unordered_dense::unordered_dense)
+    add_test(NAME DclfSceneTreeTests COMMAND DclfSceneTreeTests)
     # The scene mirror's source itself, over stand-ins for the engine's names. It comes with fmt from the same vcpkg tree.
     find_package(fmt CONFIG)
     if(fmt_FOUND AND WIN32)

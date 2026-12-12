@@ -31,7 +31,7 @@ namespace DCLF
 			Event* next = nullptr;
 			EventType type = EventType::Attached;
 			RE::NiPointer<RE::NiAVObject> node;
-			std::unique_ptr<SceneCapture::Records> captured;
+			std::shared_ptr<SceneCapture::Records> captured;  // its nodes are also the scene tree's (ScenePublish::TreeLane)
 			// Identity only. The scene pass lists what it takes with it from the mirror (SceneMirror::Below).
 			const void* detachedRoot = nullptr;
 			// A detach's number (SceneCapture::NextSequence at its hook). The mirror keeps the records a capture took after it.
@@ -167,7 +167,7 @@ namespace DCLF
 		 * With a_categoryEdit, a category edit is reported there instead of counted, for the caller to count after its push.
 		 */
 		static bool NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached, std::uint64_t a_ticket,
-			const SceneCapture::Records* a_captured = nullptr, bool* a_categoryEdit = nullptr);
+			const std::shared_ptr<SceneCapture::Records>& a_captured = nullptr, std::uint32_t a_slot = 0, bool* a_categoryEdit = nullptr);
 		static void CountCategoryEdit();
 
 		std::atomic<Event*> head{ nullptr };

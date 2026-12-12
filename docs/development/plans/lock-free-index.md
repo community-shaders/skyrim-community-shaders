@@ -58,7 +58,7 @@ has one entry per object:
 -   a key of a reference (an actor's, say) keeps a list of its watched members, because walking a whole skeleton per call is too slow.
 
 **A parent link keeps the highest-numbered change.** An attach gives its nodes a parent at number n, a detach gives "no parent" at n. Messages
-can then be applied in any order with the same result, under the two conditions of step L2 (the child list's number, and the repeated end).
+can then be applied in any order with the same result, because a child list has a number too and a detach sends a second end after the engine's change.
 
 ### 3.3 Messages
 
@@ -152,29 +152,19 @@ so a cut's table holds every write before the cut and may hold a few that came r
 
 ### L2: the new index as a check
 
-It can only be a check if the messages are complete. These belong to it:
+`SceneTree` runs beside the old index when `dclf.tree_index` is set. How it works, its rules for messages in any order and the check are in
+[dclf-architecture.md](../dclf-architecture.md), "The scene tree". What the later steps have to know:
 
--   **A child that a new capture doesn't list keeps its old link** (hole 4). A child was taken out of a subtree while that was out of the world,
-    and nothing said so. The subtree comes back without it, but the child's own link still says it is there. *Fix:* each entry keeps the number
-    of its newest child list. A link to a parent counts only if its number is at least that list's, or if the list names the child. The test
-    is made whenever either of them changes, so the order doesn't matter. **Every** detach is sent, in the world or not.
--   **Nodes above a subtree that no attach named** (hole 8). The world root and what was under it before its first capture have no entry, so every
-    chain would end short. *Fix:* the world root's capture goes to the index too, before the attach that caused it. A parent that the lane
-    doesn't know is reported as an error, not taken for "out of the world".
--   **An attach above and a detach below it, on two threads** (hole 9). The detach takes its number before the engine's change, the attach takes a higher
-    one and still finds the child. *Fix:* after the engine's change the detach hook sends the end once more with a new number.
--   **Roots without a capture** (hole 10): particle masters, whose manager sets no parent, and parentless roots on an always-render list. *Fix:* both
-    send an attach with a capture made for them and a link to a named root. Being unlisted ends the link only if it still names the list.
--   **The capture's references are moved out by the scene lane** (hole 11), so the index lane could take a reference on a freed object. *Fix:* the scene's
-    batch gives its pins back only when the index lane has passed its position, and the records are kept by the same rule.
--   **First values.** Counters are copied before a capture taken on a loader thread is checked against its own, or a write between the two is lost.
-    "No value yet" and "a value from before the first world update" are states of their own in the entry, and neither counts as a value.
-
-Also to settle here, because it shapes the pages: whether the hook's side prepares page contents, so that the owner only links them. One update can bring
-more than a thousand geometries, and putting them in is the owner's work alone.
-
-**To measure:** how many `PublishBounds` calls find nothing, how many values are owed an update, the longest member list, the versions' real size, and
-whether engine code moves children to other slots without a hook.
+-   **The capture's records are shared** between the scene's event and the index lane, and the last of them gives the references back. So this step has no
+    positions. Step L3 needs them for 3.7.
+-   **A message holds no values and no counters.** They come with L4. "No value yet" and "a value from before the first world update" have to be
+    states of their own in the entry then, and the counters have to be copied before a loader thread's capture is checked.
+-   **A detach that gives a parent** (the root stays in the world by a list) must be sent under a `SequenceHold`, as every attach. The
+    hook opens one for every detach.
+-   **A parentless root's reference counts for its writers' keys and for watched nodes, not in a geometry's structure** (`Entry::loose`). The old index
+    differs in the same way. L3 and L4 have to keep the two apart, or make them one on purpose.
+-   **The hook's side prepares no pages.** The lane turns records into entries in a fraction of the time it takes to link them, and linking is the
+    owner's alone.
 
 ### L3: jobs read versions
 

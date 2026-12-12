@@ -12,6 +12,7 @@
 
 #include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
@@ -98,6 +99,12 @@ namespace DCLF
 			SceneTracker::Get().PushDetached(child, static_cast<const RE::NiAVObject*>(event.parent));
 		}
 
+		void OnChildDetached(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+		{
+			const auto& event = *reinterpret_cast<const SWF_ChildEvent*>(a_event);
+			ScenePublish::NoteDetached(*static_cast<const RE::NiAVObject*>(event.child), *static_cast<const RE::NiAVObject*>(event.parent));
+		}
+
 		// Compared by the hooks, never dereferenced except for descendants' parent chains.
 		std::atomic<const RE::NiAVObject*> watchedRoot{ nullptr };
 
@@ -143,6 +150,8 @@ namespace DCLF
 		// PostPostLoad required SWF's structure capability before any hook was written.
 		if (!SceneWriter::Subscribe(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached) || !SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHING, &OnChildDetaching))
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the child-edit subscriptions after reporting them installed");
+		if (ScenePublish::TreeLane::On() && !SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHED, &OnChildDetached, SWF_PHASE_POST))
+			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the subscription to its child detached event");
 		installed = true;
 		logger::info("[DCLF] Scene tracking subscribed to SceneWriterFramework's child edits");
 		// The parentless roots the portal graphs draw join and leave the world through their list, not a child edit.
@@ -267,7 +276,9 @@ namespace DCLF
 		auto* event = new Event{};
 		event->type = EventType::Attached;
 		event->node.reset(root);
-		event->captured = std::move(records);
+		event->captured = ScenePublish::TreeLane::Share(std::move(records));
+		if (ScenePublish::TreeLane::On())
+			ScenePublish::TreeLane::Attached(*root, ScenePublish::TreeLane::Root::World, event->captured->sequence, event->captured);
 		PushCaptured(event, root);
 	}
 
@@ -287,7 +298,7 @@ namespace DCLF
 		CollectAncestors(a_child, event->ancestors);
 		// Before the capture looks whether the child is in the world: a detach above it on another thread then has the later number.
 		const std::uint64_t ticket = SceneCapture::NextSequence();
-		event->captured = LoadedCheck::CaptureAttached(*a_child, a_parent);
+		event->captured = ScenePublish::TreeLane::Share(LoadedCheck::CaptureAttached(*a_child, a_parent));
 		times.Captured(event->captured.get());
 		if (event->captured) {
 			PushWorldRoot();
@@ -297,7 +308,7 @@ namespace DCLF
 		// The child's parent now, or for a parentless root the node whose array took it. A category edit is counted after the push, so a
 		// category capture that sees it is taken after the event is on the stack, and the pass that applies the capture has the event.
 		bool categoryEdit = false;
-		NoteEdit(a_child, a_parent ? a_parent : a_child->parent, event->captured != nullptr, true, ticket, event->captured.get(), &categoryEdit);
+		NoteEdit(a_child, a_parent ? a_parent : a_child->parent, event->captured != nullptr, true, ticket, event->captured, event->update.childSlot, &categoryEdit);
 		if (const auto* root = watchedRoot.load(std::memory_order_acquire); root && a_child != root && Under(a_child, root))
 			SubtreeEvents().Push(SubtreeEvent{ a_child, SubtreeEvent::Kind::Attached });
 		// The held detach of this child goes with its attach, so the scene pass applies them together as a move.
@@ -468,11 +479,11 @@ namespace DCLF
 	}
 
 	bool SceneTracker::NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached, std::uint64_t a_ticket,
-		const SceneCapture::Records* a_captured, bool* a_categoryEdit)
+		const std::shared_ptr<SceneCapture::Records>& a_captured, std::uint32_t a_slot, bool* a_categoryEdit)
 	{
 		// The simulation publication's scene family.
 		if (a_attached)
-			ScenePublish::NoteAttached(a_child, a_parent, a_inWorld, a_ticket, a_captured);
+			ScenePublish::NoteAttached(a_child, a_parent, a_inWorld, a_ticket, a_captured, a_slot);
 		else
 			ScenePublish::NoteDetaching(a_child, a_parent, a_inWorld);
 		// The particle manager holds its masters without being their parent, so its edits are counted apart.
