@@ -12,6 +12,7 @@
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/Backend.h"
+#include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
@@ -440,12 +441,19 @@ namespace
 		org::ResourceBindingToken depth, motion, hudless;
 	};
 
+	struct InputsFrame
+	{
+		std::shared_ptr<const EvaluateShared> shared;
+		VkImageLayout hudlessRests = VK_IMAGE_LAYOUT_GENERAL;
+	};
+
 	/**
 	* @brief Records FSR-FG's tags and prepare on this pass's command list, after the hudless copy. Its three images are legacy interop
-	* uses in the common state, which the tags name, and the hudless stays in that state until the present reads it. Recorded at
+	* uses in the common state, which the tags name, except the hudless: the present reads it, so its tag names the layout it rests in
+	* after the epoch (common in native; in guest the one DXVK keeps it in). Recorded at
 	* execution from the run's stored prepare, so a replayed recording records it again. Rebinds the graph's heaps after.
 	*/
-	class FrameGenInputsPass final : public org::TypedRenderGraphPass<FrameGenInputsPass, EvaluateFrame, InputsBindings>
+	class FrameGenInputsPass final : public org::TypedRenderGraphPass<FrameGenInputsPass, InputsFrame, InputsBindings>
 	{
 	public:
 		FrameGenInputsPass(std::shared_ptr<const EvaluateShared> a_shared, FrameAnchors::Texture a_depth, FrameAnchors::Texture a_motion,
@@ -465,14 +473,22 @@ namespace
 		// Recorded at execution from the run's prepare, so nothing here prevents reuse.
 		void Revision(std::vector<std::uint64_t>&) const {}
 
-		EvaluateFrame Prepare(const InputsBindings&, const org::PassPrepareContext&) const { return { shared }; }
+		InputsFrame Prepare(const InputsBindings&, const org::PassPrepareContext&) const
+		{
+			InputsFrame frame{ shared };
+			if (hudless.Slot()) {
+				if (const auto texture = std::dynamic_pointer_cast<org::ExternalTextureResource>(hudless.Slot()->CurrentResource()))
+					frame.hudlessRests = RenderGraph::RestingLayoutOf(texture->GetDescription().initialLayout);
+			}
+			return frame;
+		}
 
-		static bool SkipsAtExecution(const InputsBindings&, const EvaluateFrame& a_frame, const org::PassRecordContext& a_recording)
+		static bool SkipsAtExecution(const InputsBindings&, const InputsFrame& a_frame, const org::PassRecordContext& a_recording)
 		{
 			return !a_frame.shared || !a_frame.shared->runs.Find(a_recording.Run());
 		}
 
-		static void Record(const InputsBindings& a_bindings, const EvaluateFrame& a_frame, org::PassRecordContext& a_recording)
+		static void Record(const InputsBindings& a_bindings, const InputsFrame& a_frame, org::PassRecordContext& a_recording)
 		{
 			const auto work = a_frame.shared ? a_frame.shared->runs.Take(a_recording.Run()) : nullptr;
 			if (!work || !work->record)
@@ -488,6 +504,8 @@ namespace
 				a_recording.Retain(std::move(views));
 			if (!described)
 				RenderGraph::Fatal(ORGUpscaling::kName, fmt::format("{} cannot be recorded ({})", work->label, why));
+			if (!RenderGraph::Backend::IsD3D12())
+				infos.back().state = static_cast<std::uint64_t>(a_frame.hudlessRests);
 			const bool prepared = work->record(nativeList, infos);
 			// Streamline may bind its own descriptor heaps, so restore the frame's.
 			a_recording.RestoreDescriptorHeaps();

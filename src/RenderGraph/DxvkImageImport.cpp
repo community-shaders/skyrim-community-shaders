@@ -51,6 +51,16 @@ namespace RenderGraph
 		}
 	}
 
+	VkImageLayout RestingLayoutOf(rhi::ResourceLayout a_home)
+	{
+		for (const auto layout : { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+				 VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL }) {
+			if (HomeLayoutOf(layout) == a_home)
+				return layout;
+		}
+		return VK_IMAGE_LAYOUT_GENERAL;
+	}
+
 	namespace
 	{
 		rhi::ResourcePtr ImportImage(rhi::Device a_device, const DxvkOrgInteropImageInfo& a_image, const char* a_name, bool a_exclusive)
