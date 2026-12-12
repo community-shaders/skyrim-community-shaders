@@ -177,10 +177,15 @@ Each step lands alone, and can be compared with the one before it.
 |---|---|---:|---|
 | 1 | **Check mode.** The early capture is taken and compared with the attach's, field by field, and not used. With the event in SceneWriterFramework, material bytes, bounds and shading inputs, and figures by source and by update | 0 | Finds an edit made on purpose to every kind of record. No unnamed difference below a root over flight, loads, combat and equipment changes |
 | 2 | **Cheaper capture** (section 4) | 105 ms, plus duplicates | Mirror parity over loads and cell changes |
-| 3 | **Prepared capture** for loaded references (section 3) | 210 ms | Check mode clean in strict runs. The dirty test's cost is known and small. No growth of memory held after a tour |
+| 3 | **Prepared capture** for loaded references (section 3) | 210 ms; measured 50 to 70 ms after step 2 | Check mode clean in strict runs. The dirty test's cost is known and small. No growth of memory held after a tour |
 | 4 | **Seed from the capture** (section 5) | 80 ms | The check index agrees; CPU tests cover it |
 | 5 | **Chain once per root, and the prepared seed** (section 6): a design, reviewed, then the code | 200 ms | Set by the design |
 | 6 | **Measure.** Attach hooks and the write hooks of the world update that follows, in total and by update | | Decides section 8 |
+
+**Why step 3 gives less than estimated.** Step 2 had already brought the live capture of loaded references from some 300 ms to 180 ms. Of
+that, 113 ms are left: 82 ms for 19,000 captures that are used (4 to 6 us each, spread over the look-up, the counters, the root's record, the
+shared records read again and the event), and 31 ms for the 1.4% that are refused, mostly actors. The seed still reads the live subtree, so
+it now takes the cache misses that the capture used to take. Step 4 removes those reads.
 
 Steps 1 and 2 don't depend on each other. Step 3 needs 1, step 4 builds on 2, and step 5 needs 3 and 4.
 
@@ -189,8 +194,8 @@ A switch turns the prepared capture off at run time. Entries in the table then g
 ### Checks
 
 -   **Check mode** compares at the attach, against a capture taken there. Fatal in strict runs for an unnamed difference below the root.
--   **Forced orders**, in unit tests: a write between registering and reading, between reading and completing, between the attach's number and
-    the test, and after the test; a property shared by several entries; an address reused after release; a root attached twice; a child
+-   **Forced orders**, in unit tests: every order of writes against copying the counters, reading, the attach's number and the test; a
+    property that names another material, with a write of either material; a property shared by several entries; an address reused after release; a root attached twice; a child
     attached below a waiting root; release by age against an attach at the same moment.
 -   **Runs:** the flight, the tour, combat and equipment, native D3D12, guest, the simulation lane in lockstep, and SE for the hook.
 -   **Timing:** pairs on one card, checks off. Main-thread time of the hook and of the write hooks, p50, p95, p99 and the worst update; loader
@@ -200,7 +205,7 @@ A switch turns the prepared capture off at run time. Entries in the table then g
 
 | Failure | Result |
 |---|---|
-| A hooked write before the attach | Dirty, captured as today. 4.6% of roots in the flight, 21% in the tour of loads |
+| A hooked write before the attach | Seen by its counter. Shared records are read again: 26% of the captures in the flight, 36% in the tour of loads. A node, geometry or skin: captured as today, 1.4% and 1% |
 | An engine write below the root that no hook sees | Drawn from a stale record. None found so far; the check mode looks for it. The same write after an attach is missed today too |
 | Another plugin writes directly in its object-loaded handler | The same. Accepted without a comparison at each attach, which would cost some 20 to 40 ms in the flight. Document it for plugin authors |
 | A plugin hooks `Load3D` | It runs before the capture, so it is covered |
