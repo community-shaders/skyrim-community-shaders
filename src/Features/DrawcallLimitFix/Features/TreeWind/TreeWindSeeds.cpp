@@ -54,18 +54,24 @@ namespace DCLF::Features::TreeWind
 			// node: a read racing it gets the old value or the new.
 			a_out.previousTimer = SeedNodeFloat(node, 0x168);
 			a_out.amplitude = SeedNodeFloat(node, 0x15c);
-			// The manager puts a node on one of its lists by exact class. A BSTreeNode goes on the tree list and is advanced only in the near
-			// loop, when its model (reference +0xF8, base form +0x40) has bones (+0xB8); the near list's count cap is not replicated. A
-			// BSLeafAnimNode goes on the animation list and is advanced whenever its reference has a base form. The engine also wants it
-			// accumulated by the last main cull, which no cull of a stood-in root sets, so its clock runs while hidden too: that only
-			// shifts its phase. A node not advanced keeps its clock, and its +0xB0 is never read and can be garbage.
+			// Only a tree form's reference (+0xF8, base form +0x40) loads through QueuedTree, which alone puts nodes on the tree manager's
+			// lists. Other forms can use the same models. The engine never advances those nodes, and their forms end before +0xB0, so a read
+			// there would return another allocation's bytes as the sway's size.
+			// The manager picks the list by exact class. A BSTreeNode goes on the tree list and is advanced only in the near loop, when
+			// its form has bones (+0xB8); the near list's count cap is not replicated. A BSLeafAnimNode goes on the animation list. The
+			// engine also wants it accumulated by the last main cull, which no cull of a stood-in root sets, so its clock runs while hidden
+			// too: that only shifts its phase. A node not advanced keeps its clock and amplitude.
 			const auto* holder = *reinterpret_cast<const std::byte* const*>(bytes + 0xF8);
-			const auto* model = holder ? *reinterpret_cast<const std::byte* const*>(holder + 0x40) : nullptr;
+			const auto* form = holder ? *reinterpret_cast<const RE::TESForm* const*>(holder + 0x40) : nullptr;
+			if (!form || form->GetFormType() != RE::FormType::Tree)
+				return;
+			const auto* tree = reinterpret_cast<const std::byte*>(form);
 			if (Engine::RttiIs(node, "BSTreeNode"))
-				a_out.animated = model && *reinterpret_cast<const void* const*>(model + 0xB8) && NearListSelectable(node) ? 1u : 0u;
+				a_out.animated = *reinterpret_cast<const void* const*>(tree + 0xB8) && NearListSelectable(node) ? 1u : 0u;
 			else
-				a_out.animated = model && Engine::RttiIs(node, "BSLeafAnimNode") ? 1u : 0u;
-			a_out.modelAmplitude = a_out.animated ? *reinterpret_cast<const float*>(model + 0xB0) : 0.0f;
+				a_out.animated = Engine::RttiIs(node, "BSLeafAnimNode") ? 1u : 0u;
+			if (a_out.animated)
+				a_out.modelAmplitude = *reinterpret_cast<const float*>(tree + 0xB0);
 		}
 
 		Api::FrameRowSetId pool;  // install

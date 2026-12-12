@@ -32,8 +32,8 @@ namespace DCLF::Features::Fades
 			std::shared_ptr<const FrameGlobals> globals;  // for StaticOf's LOD scale
 			std::uint32_t row = 0, generation = 0;
 			bool treeLod = false;
-			// The first OnVisible's snap of the node's fade and flags (FadeState::FirstUpdateSnap), when it changes them.
-			bool snapped = false;
+			// The node's fade and flags after its first OnVisible (FadeState::FirstUpdate), when it changes them.
+			bool updated = false;
 			float fade = 0.0f;
 			std::uint32_t flags = 0;
 		};
@@ -67,8 +67,9 @@ namespace DCLF::Features::Fades
 			const DCLF::Engine::LiveReads::HookScope hook;
 			auto seeds = Scene::FrameView::Get().TakeComponentSeeds(Scene::FadeRootComponentId());
 			// A seed is drawn before FadeStateCS has stepped its generation, so it takes what the engine's OnVisible does before the
-			// node's first draw: a node last visible more than a frame ago goes straight to 1 or 0 by its fade value. FadeStateCS's first
-			// step on the seed gives the same.
+			// node's first draw: a node last visible more than a frame ago goes straight to 1 or 0 by its fade value, and a tree or plant
+			// takes its first step. A fade of 0 would hide it for that render, when its LOD is already gone. FadeStateCS's first update,
+			// drawn by the next render, continues from the seed.
 			const FadeFrame frame = seeds.empty() ? FadeFrame{} : FadeState::FrameNow();
 			for (auto& seed : seeds) {
 				if (!seed.node)
@@ -84,8 +85,8 @@ namespace DCLF::Features::Fades
 					const FadeRootStatic root = FadeState::StaticOf(*seed.node, copy.treeLod);
 					const auto& centre = seed.node->worldBound.center;
 					const float c[3] = { centre.x, centre.y, centre.z };
-					if (FadeState::FirstUpdateSnap(state, root, c, frame)) {
-						copy.snapped = true;
+					if (FadeState::FirstUpdate(state, root, c, frame)) {
+						copy.updated = true;
 						copy.fade = state.currentFade;
 						copy.flags = state.flags;
 					}
@@ -134,7 +135,7 @@ namespace DCLF::Features::Fades
 					FrameGlobals::Scope scope(copy.globals);
 					FadeRootStatic row = FadeState::StaticOf(*reinterpret_cast<const RE::NiAVObject*>(copy.bytes.data()), copy.treeLod);
 					row.generation = copy.generation;
-					if (copy.snapped) {
+					if (copy.updated) {
 						row.initial.currentFade = copy.fade;
 						row.initial.flags = copy.flags;
 					}

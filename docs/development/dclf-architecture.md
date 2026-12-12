@@ -2536,9 +2536,12 @@ frame.
     GPU writes.
 -   **Per-object TreeParams and WindTimers are required**: under the per-pipeline PerGeometry block a template tree's wind would be
     handed to every tree on its pipeline.
--   **Which trees are gusted.** A tree is animated (its clock advances and its gust is scaled by model `+0xB0`) only when its model
-    has bones (`+0xB8`) and the engine's near-list check selects it (`FUN_14147d640`, evaluated when the tree is listed). Never read
-    model `+0xB0` for other nodes: the engine never reads it there, and it can hold garbage (2.29e36 turned the terrain black).
+-   **Which trees are gusted.** A tree is animated (its clock advances and its gust is scaled by its form's `+0xB0`) only when its
+    reference's base form is a tree form (`TESObjectTREE`). A `BSTreeNode` also needs bones (form `+0xB8`) and the engine's near-list
+    check (`FUN_14147d640`, evaluated when the tree is listed); a `BSLeafAnimNode` needs nothing more. Never read `+0xB0` of another
+    form. Statics and activators can use tree models, but the engine puts only tree forms' references on the tree manager's lists, and
+    the other forms are smaller than `0xB0` bytes, so the read returns another allocation's bytes. A garbage scale stretches the leaves
+    across the map: they shade large areas, or cover the view.
 -   **The distance** uses the engine's `0x5f3759df` fast inverse square root with one Newton step and its arithmetic shift, bit for
     bit (`FastSqrt` in `TreeWindCS.hlsl`, `LightingDescriptors.cpp`); with `std::sqrt`, 0.7% of trees disagree. Never call the
     engine's `SetupGeometry` per tree: case 0xc mutates the node (`+0x168 = +0x164`).

@@ -54,11 +54,11 @@ namespace DCLF
 		/** @brief Game half, while no cull runs: the engine's fade inputs now, with the main camera's eye and LOD factor. */
 		FadeFrame FrameNow();
 		/**
-		 * @brief What the next OnVisible does to the fade and faded-in flag of a node last visible more than a frame ago, whose fade
-		 * then goes straight to its target with no step (not a leaf or tree node, whose LOD step stamps the frame first). A seed
-		 * carries the result, so a listing's first render draws the fade the engine would. Returns whether it changed.
+		 * @brief What the engine's next OnVisible does to a node's fade and faded-in flag: a jump to the target for one last visible
+		 * more than a frame ago, one step for a leaf or tree node, whose LOD step stamps the frame first. The engine updates before it
+		 * draws, so a seed carries the result and a listing's first render draws the fade the engine would. Returns whether it changed.
 		 */
-		bool FirstUpdateSnap(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame);
+		bool FirstUpdate(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame);
 
 		FadeNodeState ReadNode(const RE::NiAVObject& a_node);
 		/**

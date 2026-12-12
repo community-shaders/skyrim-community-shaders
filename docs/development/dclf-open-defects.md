@@ -318,14 +318,12 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **The scene mirror seems to keep records of detached objects that are neither nodes nor geometry** (lights, cameras):
     the live walk at a detach never names them (3777 over 45 000 detaches). Their class was not checked. Listing the
     subtree from the mirror ([async-detach.md](plans/async-detach.md), step 5) would end it.
--   **Native: one-render shading and shadow changes on a flight** (FlickerScope, `flickerscope-cellfly`, segment 6). A
-    rock drawn tan, without its snow, for one render while it stays in place (event `fe6e68c2c4e2d45d`, the first render
-    of a snapshot), and a rock coming into view drawn dark, without its snow, for one render between frames with snow
-    (`eda2f26d9df5f382`). Tree shadows on snow that show for one render and tree trunks lit lighter or darker for one
-    render are most of the hold-1 events left on segment 2. Not attributed: the hold frame falls on both first and
-    repeated renders of a snapshot, and the fade track sees nothing on those frames. **Next:** replay segment 6 (`--set
-    fly.segment=6` on `flickerscope-cellfly`) with a DCLF capture armed at the event's present, and compare the rock's
-    material and the shadow cascade's casters on the hold render against the frames around it.
+-   **Native: small one-render changes left on a flight** (FlickerScope, `flickerscope-cellfly`, segments 2 and 6). Most
+    hold-1 events are branches passing near the camera. Not attributed: dark streaks on a river's rapids for one render
+    (segment 2, eye x 95500 to 97900, the same places in every run). **Next:** replay both segments on an RTX 5080, where
+    a rock without its snow was first seen: the fixes for the large shadow and snow flickers (tree sway read only from
+    tree forms, root rows uploaded before the shadows, reused palette blocks restarted) were confirmed on an RX 7800 XT
+    only. The tree sway flicker depended on the heap's contents, so compare runs of the same lab slot.
 -   **FlickerScope** (`src/FlickerScope/`, steps `flicker-scope`/`flicker-scope-stop`, `cstest.flickerscope`). Injector
     recall: static scene 0.968 (0 false events), camera sweep 0.935, cellfly flight 0.834. The flight misses its blip
     target: 35 of 96 8x8-pixel blips are found, 37 never pass the GPU threshold at analysis scale 0.5, and the CPU gates
@@ -480,8 +478,8 @@ was last seen, and it disappears on the next frame.
 above 0, and 1,291 of them snapped out on that frame, each a one-frame draw under DCLF. At a fixed position, none snapped.
 
 **Not covered here.** A root listed or reseeded is not drawn with a stale fade: its seed carries what the engine's OnVisible does
-before the first draw when that update jumps (a node last visible more than a frame ago, not a leaf or tree node;
-`FadeState::FirstUpdateSnap`), and a row without a seed reads a fade of 1 without the faded-in or settled flag as faded out
+before the first draw (a jump for a node last visible more than a frame ago, one step for a leaf or tree node;
+`FadeState::FirstUpdate`), and a row without a seed reads a fade of 1 without the faded-in or settled flag as faded out
 (BuildDrawsCS's `SeedState`). That case entered by distance in mid-screen,
 where the reason below does not hold.
 

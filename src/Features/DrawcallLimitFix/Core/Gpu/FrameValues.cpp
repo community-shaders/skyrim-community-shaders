@@ -455,8 +455,7 @@ namespace DCLF
 
 		/**
 		 * @brief Where the uploads' own staging regions live (CS_DCLF_FV_STAGING): the arena's memory, device-local where the device
-		 * has it, unless the switch says host. Measured on an RTX 5080 at 1.6-2.5 MB a frame: the scatter took 0.015-0.018 ms reading
-		 * video memory and 0.035-0.056 ms reading host memory, and the job wrote either in the same time.
+		 * has it, unless the switch says host. The scatter reads video memory faster than host memory, and the job writes either equally fast.
 		 */
 		org::FrameArena::OversizeMemory StagingMemory()
 		{
@@ -624,7 +623,7 @@ namespace DCLF
 		std::vector<std::uint8_t> shadingListed;
 		// Written slots whose previous transform still differs from the current. Resampled until equal.
 		std::vector<Plan::Item> settling;
-		// The actor family (snapact2.md): written items under an actor that are not movers (a guard's shield and its symbol, which follow
+		// The actor family: written items under an actor that are not movers (a guard's shield and its symbol, which follow
 		// the body and stay listed while it moves) are keyed under the actor while listed, so its records hold them. The item holds its
 		// geometry while keyed. Geometries under no actor are kept with a null actor so the owner walk runs once.
 		struct WrittenItem
@@ -661,7 +660,7 @@ namespace DCLF
 		};
 		// By slot, written by the sampling job for the rows it writes. Staging moves them into the staged rows and clears them.
 		std::vector<std::uint8_t> rowPrevious;
-		// Which clock a written row's values step on, for the presentation blend (presentation-interpolation.md section 4). No clock: the
+		// Which clock a written row's values step on, for the presentation blend. No clock: the
 		// row is read live or is a class item's, and draws its newest value. A first-person member's row blends in the first-person
 		// camera's space. The player's third-person rows and skins take the render's body turn (FrameCamera::PlayerBodyTurn).
 		enum RowClock : std::uint8_t
@@ -843,7 +842,7 @@ namespace DCLF
 		std::atomic<std::uint64_t> fieldsHeld{ 0 }, rowsPastVersion{ 0 };
 		void DrawStill();
 
-		// The presentation blend (presentation-interpolation.md section 4). Native, with Motion Interpolation on. Chain owned.
+		// The presentation blend. Native, with Motion Interpolation on. Chain owned.
 		// A row or palette block applied with its previous value taken from what was drawn, and with a clock, gets an entry: up to three
 		// timed samples and the value the last upload drew. Each upload draws the pair around its presentation time, lerped, with the
 		// last drawn value as previous. An entry leaves once the newest sample was drawn twice (previous == current).
@@ -939,7 +938,7 @@ namespace DCLF
 		std::vector<const void*> lastKeys;  // the gate is this frame or the last
 		// Keys due at the next producer, because their sample changed a row and must settle.
 		std::vector<const void*> owedKeys;
-		// The simulation lane's NPC generation of the last sampling job when it was a main-only pass's, else 0 (rw-b5b). Two main-only
+		// The simulation lane's NPC generation of the last sampling job when it was a main-only pass's, else 0. Two main-only
 		// jobs of one generation have no lane step between them, so only the player can have changed.
 		std::uint64_t lastMainOnlyGeneration = 0;
 		// Free: each actor's record the last job saw, so a newly sealed record makes the actor's movers due.
@@ -1125,9 +1124,11 @@ namespace DCLF
 		};
 		/**
 		 * @brief Writes a skin's palette block if it changes: a_current and a_previous. Lists the block in a_blocks with its clock, natively
-		 * with a continued block's previous half to come from what was drawn. Returns whether it wrote.
+		 * with a continued block's previous half to come from what was drawn. A block that is not a_own's yet (a new owner) is listed even
+		 * when its sampled rows match: the drawn rows can hold a class block's last expansion, which the sampled rows never do. Returns
+		 * whether it listed the block.
 		 */
-		static bool WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_continued, std::uint8_t a_clock, const void* a_current,
+		static bool WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_own, bool a_continued, std::uint8_t a_clock, const void* a_current,
 			const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs);
 		struct PaletteRun
 		{
@@ -2536,7 +2537,7 @@ namespace DCLF
 			} else {
 				// A new owner's first palette has no motion either.
 				const auto* previous = block.continued ? sample.previous.data() : sample.current.data();
-				written = WritePalette(a_out, sample.boneOffset, sample.boneRows, block.continued, clock, sample.current.data(), previous, sampledBlocks, paletteRuns);
+				written = WritePalette(a_out, sample.boneOffset, sample.boneRows, block.own, block.continued, clock, sample.current.data(), previous, sampledBlocks, paletteRuns);
 			}
 			if (written) {
 				palettes.MarkRange(at.current, 2 * sample.boneRows);
@@ -2545,7 +2546,7 @@ namespace DCLF
 		}
 	}
 
-	bool FrameValues::Impl::WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_continued, std::uint8_t a_clock,
+	bool FrameValues::Impl::WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_own, bool a_continued, std::uint8_t a_clock,
 		const void* a_current, const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs)
 	{
 		auto& paletteOut = a_out.paletteOut;
@@ -2553,7 +2554,7 @@ namespace DCLF
 		const std::size_t bytes = std::size_t(a_rows) * sizeof(PaletteRow);
 		const bool previousChanges = std::memcmp(&paletteOut[at.previous], a_previous, bytes) != 0;
 		const bool currentChanges = std::memcmp(&paletteOut[at.current], a_current, bytes) != 0;
-		if (!previousChanges && !currentChanges)
+		if (a_own && !previousChanges && !currentChanges)
 			return false;
 		// The previous rows first: they may be read from the current ones.
 		if (previousChanges)
@@ -2686,15 +2687,15 @@ namespace DCLF
 		bool changes = false;
 		// A billboard row's PreviousWorld holds its base rotation, bound radius and face mode (BillboardRow.h), never a previous transform.
 		bool previousTransform = false;
-		// Free: an actor's transform half and palette come from the simulation publication's record (snapact.md).
+		// Free: an actor's transform half and palette come from the simulation publication's record.
 		const WriterPublish::ActorRecord* record = nullptr;
 		const WriterPublish::ActorGeometry* published = a_out.actors && !firstPerson && paletteClass == 0 ? a_out.actors->Find(item.geometry.get(), &record) : nullptr;
 		// A surface-only geometry (a skin slot keyed before FrameValues listed it) has no row in the record yet: read live.
 		if (published && !published->rows)
 			published = nullptr;
-		// Free: another mover's transform half comes from its object record (snapobj.md).
+		// Free: another mover's transform half comes from its object record.
 		const WriterPublish::ObjectRecord* object = !published && a_out.objects && !firstPerson && paletteClass == 0 ? a_out.objects->Find(item.geometry.get()) : nullptr;
-		// Free: the row's other half comes from the scene family's record (snapscene.md).
+		// Free: the row's other half comes from the scene family's record.
 		const ScenePublish::OtherHalf* scene = a_out.scene && !firstPerson ? a_out.scene->Find(item.geometry.get(), item.listedRoot.get()) : nullptr;
 		// Free: the transform half of a row no actor or object record carries.
 		ScenePublish::Placement placement;
@@ -2940,7 +2941,7 @@ namespace DCLF
 		thread_local std::vector<PaletteRow> t_zeros;
 		if (t_zeros.size() < a_item.boneRows)
 			t_zeros.resize(a_item.boneRows, PaletteRow{});
-		return WritePalette(a_out, a_item.boneOffset, a_item.boneRows, false, kNoClock, t_zeros.data(), t_zeros.data(), a_mine.blocks, a_mine.paletteRuns);
+		return WritePalette(a_out, a_item.boneOffset, a_item.boneRows, a_own, false, kNoClock, t_zeros.data(), t_zeros.data(), a_mine.blocks, a_mine.paletteRuns);
 	}
 
 	bool FrameValues::Impl::SamplePalette(const Plan::Item& a_item, bool a_continued, bool a_own, const SampleOut& a_out, Changed& a_mine,
@@ -3007,7 +3008,7 @@ namespace DCLF
 		++a_mine.skins;
 		PoseWatch::OnPaletteSampled(geometry, current, item.boneRows);
 		PoseWatch::OnItem(&geometry, PoseWatch::ItemStep::Sampled);
-		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_continued, clock, current, previous, a_mine.blocks, a_mine.paletteRuns);
+		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_own, a_continued, clock, current, previous, a_mine.blocks, a_mine.paletteRuns);
 		if (parts) {
 			g_paletteUpdateNs.fetch_add(updated - begin, std::memory_order_relaxed);
 			g_paletteWriteNs.fetch_add(StallProbe::ClockNs() - updated, std::memory_order_relaxed);
@@ -3169,7 +3170,7 @@ namespace DCLF
 		constexpr std::size_t kGrain = 128;
 		std::vector<std::vector<std::uint32_t>> changed((items.size() + kGrain - 1) / kGrain);
 		// The simulation publication's object family: free takes the controllers' inputs from the newest property records, observe
-		// mode compares the live inputs with them (snapobj.md).
+		// mode compares the live inputs with them.
 		const auto* simStep = a_job.sim.get();
 		const bool readProperties = WriterPublish::ReadObjects(simStep) != nullptr;
 		const bool observeProperties = Simulation::Publication::Observes(Simulation::Publication::Family::Objects);
@@ -4138,7 +4139,7 @@ namespace DCLF
 		heldUs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 	}
 
-	// Native, once per upload, after DrawStill: every blend entry draws its pair around the render's presentation time. Rule 9 holds: the
+	// Native, once per upload, after DrawStill: every blend entry draws its pair around the render's presentation time. The
 	// previous value is what the last upload drew. A render draws its ticket's row set, with values blended to presentation time.
 	void FrameValues::Impl::BlendDrawn(const Job& a_job)
 	{
@@ -4712,7 +4713,7 @@ namespace DCLF
 		Impl::FrameStartRegistered(a_globals, false);
 		TracyCZoneEnd(kStart);
 		// The perRender row sets' frame starts feed only the renders' uploads, so they run after the sampling job is dispatched: the copy
-		// group's start does not wait for them (texture transforms read every installed entry, about 0.8 ms at 4 CPUs; rw-a5.md).
+		// group's start does not wait for them (texture transforms read every installed entry, which is slow).
 		struct PerRenderFrameStarts
 		{
 			const std::shared_ptr<const FrameGlobals>& globals;

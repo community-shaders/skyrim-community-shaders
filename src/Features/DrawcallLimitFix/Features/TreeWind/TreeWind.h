@@ -41,7 +41,7 @@ namespace DCLF::Features::TreeWind
 	{
 		float position[3]{};       // the node's world translate (+0xA0)
 		float leafFrequency = 1.0f;  // +0x160
-		float modelAmplitude = 0.0f; // the model's +0xB0
+		float modelAmplitude = 0.0f;  // the tree form's +0xB0, read only while animated
 		float timer = 0.0f;          // the node's clock when listed: +0x164, +0x168, +0x15C
 		float previousTimer = 0.0f;
 		float amplitude = 1.0f;
