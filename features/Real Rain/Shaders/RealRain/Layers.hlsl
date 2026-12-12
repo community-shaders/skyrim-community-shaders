@@ -491,13 +491,14 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const float veilFar = min(sceneDistance, RainLayers::Edges[shell + 1]);
 
 		// Cover is tested along the stretch, not at the shell, which can lie out in the open past an arch or eave while the
-		// rain drawn in front of it is under that cover. The nearest shell carries cover out past the occlusion map's edge,
-		// where nearly all of its stretch lies: looking up into an arch, the stretch leaves the map still under the vault.
-		// The far shell takes points past the edge as open sky, so standing under a roof or bridge that reaches the edge
-		// doesn't hide the rain out in the open beyond it. The haze keeps the open share of the whole stretch. The nearest
-		// shell's streaks stand only for drops past its inner edge, so they keep the open share of that part: looking into
-		// an arch from the rain, the stretch from the camera to the arch is open but the drops past the inner edge can all
-		// be under it
+		// rain drawn in front of it is under that cover (see OpenShare). Without Skylighting, the nearest shell carries cover
+		// out past the precipitation occlusion map's edge, where nearly all of its stretch lies: looking up into an arch, the
+		// stretch leaves the map still under the vault. The far shell takes points past the edge as open sky, so standing
+		// under a roof or bridge that reaches the edge doesn't hide the rain out in the open beyond it. With Skylighting its
+		// wider capture tests both shells' points and neither carries cover. The haze keeps the open share of the whole
+		// stretch. The nearest shell's streaks stand only for drops past its inner edge, so they keep the open share of that
+		// part: looking into an arch from the rain, the stretch from the camera to the arch is open but the drops past the
+		// inner edge can all be under it
 		const bool carryCover = shell == 0;
 		const float hazeOpen = OpenShare(occlusionTransform, direction, horizontal, veilNear, veilFar, coverJitter, underwater, carryCover);
 		float streakOpen = hazeOpen;
