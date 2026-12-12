@@ -4483,3 +4483,16 @@ pushes until the user is back.
      index locks stalled one seal for 12.6 ms; 1007 ms of reference drops on the main thread. Over 45 000 detaches the index
      held everything the live walks find. Six steps, each landing alone; the savings are estimates. Building it and moving
      attach's `SeedAttached` after it are the user's decisions.
+
+543. **Relocation batches are submitted straight from the ledgers, and phase 5 is not built** (lead relocwritten,
+     `window-relocation.md`, `relocation-design.md` section 12).
+     - `ExternalClient::SubmitExclusive` (ORG 3c5cce1) takes a batch's barriers and waits from the state and access ledgers and
+       builds no publication. Average pickup on an RX 7800 XT, three pairs a mode: Vulkan 3.4-4.5 -> 1.8-2.1 ms, D3D12 3.2-4.6 ->
+       1.6-2.4 ms, guest 3.3-3.5 -> 1.3-1.6 ms. Flights show no measurable change. The ordering rules of 539 are unchanged.
+       Submitting on the submission thread was rejected: the uploader lock-out could deadlock behind the queued batch.
+     - The batch's texture barriers had named no range since the first moves, so mips and slices past the first were copied in
+       the wrong layout: 776 core validation errors in a run, now 0. Compare validation messages by resource name, not by id.
+     - Phase 5 (moving written resources) would free 0-3 blocks, at most about 190 MB, now that the windows move. It stays a
+       design until something other than memory needs it.
+     - Not confirmed: why one batch in six costs 1.5-2 ms more. Base 9e08f9f62f exited silently once in flight
+       (`1211-182007-relocwritten-base-...-b2`), with no dump and no repeat. Guest ran on the DXVK DLLs of 9 December.
