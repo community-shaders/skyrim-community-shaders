@@ -3,7 +3,7 @@
 #include <cstdint>
 
 /**
-* @brief The input thread (native only; plan: docs/development/plans/presentation-interpolation.md section 1).
+* @brief The input thread (native only).
 *
 * One thread reads the mouse and the gamepad at the devices' own rate and publishes running totals that any thread reads without
 * blocking. The mouse comes from Raw Input on a message-only window (RIDEV_INPUTSINK, never RIDEV_NOLEGACY). Counts and buttons

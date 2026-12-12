@@ -169,7 +169,7 @@ namespace Snapshot
 
 	/**
 	* @brief Game thread, after a routed update's publish while the render thread renders: waits for the next slot of the update-rate cap
-	* (State::updateRateCap, decision 2). Updates the game thread renders itself are paced by their own Present.
+	* (State::updateRateCap). Updates the game thread renders itself are paced by their own Present.
 	*/
 	void PaceGameUpdate();
 

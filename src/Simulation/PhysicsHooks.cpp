@@ -383,7 +383,7 @@ namespace Simulation::Physics
 			logger::info("[Physics] runtime {} is not {}: the Havok split is not installed", REL::Module::get().version().string(), Util::Runtime::Names(Util::Runtime::kAll));
 			return;
 		}
-		// The step's cost pieces (S3): before the lane, so the lease's tick wait runs before the lane's Player3D.
+		// Before the lane, so the lease's tick wait runs before the lane's Player3D.
 		PhysicsCost::Install();
 		g_asyncSwitch = true;
 		g_queue = true;

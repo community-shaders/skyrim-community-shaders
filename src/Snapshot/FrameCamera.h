@@ -10,7 +10,7 @@ namespace globals
 }
 
 /**
-* @brief The frame camera (render-thread roadmap, phase 2; notes: docs/development/plans/snap2-camera.md).
+* @brief The frame camera.
 *
 * The capture computes each view's camera matrices from the game camera, as BSGraphics::State::SetCameraData does
 * (CameraView::view, proj, viewProj, eye). The render side turns the main view into the engine's per-frame block

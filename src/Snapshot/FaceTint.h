@@ -16,7 +16,7 @@ struct ID3D11ShaderResourceView;
 struct ID3D11Texture2D;
 
 /**
-* @brief The face tint bakes (side effect S18) in native mode, split into a game half and a render half (decision 8).
+* @brief The face tint bakes in native mode, split into a game half and a render half.
 *
 * The engine queues a job when an actor's head needs a tint texture (BSFaceGenManager::PrepareHeadPartForShaders, the race menu).
 * Its FaceGen::UpdatePending (SE 26455, AE 27041), called by Main::DrawFrame and the loading loop, draws each job's sixteen masks with

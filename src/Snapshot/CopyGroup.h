@@ -6,8 +6,7 @@
 #include <string>
 
 /**
-* @brief The copy group: the one place per game update where CS's workers read engine memory
-* (docs/development/plans/read-window-elimination.md, Stage A; docs/development/plans/rw-stagea.md).
+* @brief The copy group: the one place per game update where CS's workers read engine memory.
 *
 * A group collects members from the game half's start (Open) to the update's game-side end (Seal). It starts at the render-safe
 * barrier (Scheduling::EngineJobs: the update's list 3 is done and list 4's entries before its shadow-culling wait have run), or

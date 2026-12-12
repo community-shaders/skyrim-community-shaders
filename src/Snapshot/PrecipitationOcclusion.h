@@ -9,7 +9,7 @@
 #include <array>
 
 /**
-* @brief The precipitation occlusion maps' cameras and projections as values (phase 7: no render-time engine reads).
+* @brief The precipitation occlusion maps' cameras and projections as values, so the render side reads no engine state.
 *
 * The engine's Precipitation::ComputeProjection (SE 25643, AE 26185) places the precipitation's occlusion camera from the
 * precipitation shader's direction and cube size (written by Precipitation::Update in Sky::Update, on the game thread), the world

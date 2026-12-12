@@ -5,7 +5,7 @@
 
 // The dumps are written out of process, by CommunityShadersCrashDump.exe beside this DLL (tools/crash-dump-helper). MiniDumpWriteDump
 // suspends every other thread and then allocates from the process heap and takes loader locks: called in here, a thread suspended
-// while holding the heap's lock hung the game in the dump (2026-10-11). The crash handler only writes the faulting thread and its
+// while holding the heap's lock would hang the game in the dump. The crash handler only writes the faulting thread and its
 // exception pointers into a shared section (CrashDumpShared.h), signals the helper and waits for it: no allocation, no lock.
 
 #include <cstring>

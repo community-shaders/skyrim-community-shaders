@@ -120,7 +120,7 @@ namespace Simulation::Physics
 			std::atomic<std::uint64_t> steps{ 0 }, stepNs{ 0 }, stepMaxNs{ 0 }, warm{ 0 }, warmNs{ 0 }, psi{ 0 };
 			std::atomic<std::uint64_t> cellJobs{ 0 }, cellNs{ 0 }, ragdollJobs{ 0 }, ragdollNs{ 0 };
 			std::atomic<std::uint64_t> tailBesideSteps{ 0 };
-			// Main-only passes' fronts against a split step (S2's predicted waits).
+			// Main-only passes' fronts against a split step: the waits an overlapped step would cause.
 			std::atomic<std::uint64_t> passes{ 0 }, mainOnly{ 0 }, firstAfterStep{ 0 }, firstWithLock{ 0 }, gapNs{ 0 };
 			std::atomic<std::uint64_t> waits{ 0 }, waitNs{ 0 }, waitMaxNs{ 0 };
 			std::array<std::atomic<std::uint64_t>, 6> waitHist{};  // 0, <0.1, <0.5, <1, <2, >=2 ms
@@ -130,7 +130,7 @@ namespace Simulation::Physics
 			std::atomic<std::uint64_t> drainEntries{ 0 };
 			// Lane steps' game time against what the steps advanced (decoupled), in microseconds, and the lane steps whose cap was raised.
 			std::atomic<std::uint64_t> laneUs{ 0 }, advanceUs{ 0 }, capRaised{ 0 };
-			// S2: steps in the tail, their start's wait for a player phase to end, and the main thread's waits for them.
+			// Steps in the tail, their start's wait for a player phase to end, and the main thread's waits for them.
 			std::atomic<std::uint64_t> tailSteps{ 0 }, gateWaits{ 0 }, gateNs{ 0 }, gateMaxNs{ 0 }, gateAtJoin{ 0 }, gateIdle{ 0 };
 			std::atomic<std::uint64_t> fronts{ 0 }, frontWaits{ 0 }, frontWaitNs{ 0 }, frontWaitMaxNs{ 0 };
 			std::atomic<std::uint64_t> ticks{ 0 }, tickWaits{ 0 }, stepStartWaits{ 0 }, stepStartNs{ 0 }, stepStartMaxNs{ 0 }, tickWaitNs{ 0 }, tickWaitMaxNs{ 0 }, quietMisses{ 0 }, mainLocksBeside{ 0 }, mainLockBesideNs{ 0 };

@@ -2,7 +2,6 @@
 
 // FlickerScope's CPU half: the readback's layout, the gates that turn flagged cells into events, event keys and JSON, and the
 // feature dump's records for offline replay. Plain C++ with no CS, ORG or D3D includes, so tests/FlickerScopeCore builds it alone.
-// docs/development/plans/flickerscope.md describes the detector.
 
 #include <array>
 #include <cstdint>

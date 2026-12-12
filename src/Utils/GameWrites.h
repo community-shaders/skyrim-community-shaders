@@ -8,7 +8,7 @@
 /**
 * @brief The catalogue of CS's game-state writes: every write CS makes to engine or game state goes through
 * GameThread::Write with one of these, and its row says when it lands. A new write needs a new row, so its timing is
-* chosen once, here, where it is reviewed. docs/development/plans/present-writes.md has the rules and the audit.
+* chosen once, here, where it is reviewed. tools/check-game-writes.py finds writes that go around it.
 */
 namespace GameThread
 {

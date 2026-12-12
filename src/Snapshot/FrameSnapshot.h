@@ -16,7 +16,7 @@ namespace Simulation::Publication
 }
 
 /**
-* @brief The frame snapshot contract (render-thread roadmap, phase 0). Notes: docs/development/plans/snap0-contract.md.
+* @brief The frame snapshot contract.
 *
 * A FrameSnapshot is everything a produced frame reads of the game, copied out of the game on the game thread. It is
 * immutable once published and handed around as std::shared_ptr<const FrameSnapshot>. It holds no pointer into live engine
@@ -189,7 +189,7 @@ namespace Snapshot
 	{
 		TreeWind,   // Features/TreeWind.h, TreeWind::Block
 		CoreFrame,  // Snapshot/CoreFrame.h, the shared frame state's game data
-		// Sky, atmosphere and lighting (snap1-sky)
+		// Sky, atmosphere and lighting.
 		SkySync,               // Features/SkySync.h, SkySync::Block
 		PhysicalSky,           // Features/PhysicalSky.h, PhysicalSky::Block
 		ProceduralSun,         // Features/ProceduralSun.h, ProceduralSun::Block
@@ -206,19 +206,19 @@ namespace Snapshot
 		PostProcessing,      // Features/PostProcessing.h, PostProcessing::Block
 		Effects11,           // Features/Effects11.h, Effects11::Block
 		ImageSpace,          // RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h, RenderGraph::Engine::ImageSpace::Block
-		// The scene (snap3-world)
+		// The scene.
 		ScreenBlood,  // Features/DrawcallLimitFix/Features/BloodSplatter/BloodSplatter.h, DCLF::Features::BloodSplatter::Block
 		SunQuery,     // Features/DrawcallLimitFix/Features/Sky/Sky.h, DCLF::Features::Sky::SunQueryBlock
 		RenderWorld,  // RenderGraph/Engine/Native/WorldPass.h, RenderGraph::Engine::Native::WorldPass::Block
 		FaceTint,     // Snapshot/FaceTint.h, Snapshot::FaceTint::Block
 		WaterPort,    // Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h, DCLF::Features::Water::Port::GameBlock
-		// The post (snap3-post)
+		// The post.
 		VolumetricLightingRender,  // Features/VolumetricLighting/ORGVolumetricLighting.h, ORGVolumetricLighting::Block
-		// Characters (rel-writes)
+		// Characters.
 		SkinWetness,  // Features/Skin.h, Skin::WetnessBlock
-		// Camera Latency Fix (rel-camfix)
+		// Camera Latency Fix.
 		LookCamera,  // Features/CameraLatencyFix/LateLook.h, CameraLatency::LateLook::LookCamera
-		// Scene settings (psky18)
+		// Scene settings.
 		SceneSettings,  // CSEditor/SceneManager/SceneSettingsManager.h, SceneSettingsManager::ContextBlock
 		Count
 	};
@@ -231,7 +231,7 @@ namespace Snapshot
 							   { a == b } -> std::convertible_to<bool>;
 						   };
 
-	/** @brief The UI command stream (phase 4's native UI renderer, Snapshot/UiCommandStream.h). Native only. */
+	/** @brief The UI command stream (Snapshot/UiCommandStream.h). Native only. */
 	struct UiCommandStream;
 
 	/**

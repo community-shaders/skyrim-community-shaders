@@ -172,7 +172,7 @@ namespace
 		const auto deletingDtor = GetDeletingDtor(a_cell);
 		// A kTemporary cell's destructor skips the locked reference release (it empties the table later without the cell's
 		// lock), so the kept block alone would not cover a walker inside the lock. No engine code marks a cell temporary;
-		// only a defining record with flag 0x4000 could (see the plan). Counted, not handled.
+		// only a defining record with flag 0x4000 could. Counted, not handled.
 		if (*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uintptr_t>(a_cell) + 0x10) & kTemporaryFlag)
 			g_temporary.fetch_add(1, std::memory_order_relaxed);
 		if (GetCurrentThreadId() != g_mainThread)

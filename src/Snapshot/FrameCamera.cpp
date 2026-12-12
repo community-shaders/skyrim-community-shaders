@@ -320,7 +320,7 @@ namespace Snapshot::FrameCamera
 		}
 
 		/**
-		* @brief The presentation blend of the camera (presentation-interpolation.md, section 3): a_view, the newest snapshot's camera, is
+		* @brief The presentation blend of the camera: a_view, the newest snapshot's camera, is
 		* placed between the two main-pass samples around the main clock's presentation time. Rotation is the newest's turned back by the
 		* game-driven turn (LateLook::LookCamera::gameTurn, heading and elevation) the newest holds beyond the blended pair, so the game's
 		* turns blend like the position while the look input's part stays the newest's (late look adds what came after it next; without
@@ -468,7 +468,7 @@ namespace Snapshot::FrameCamera
 			if (StallProbe::On()) {
 				const auto& r = a_drawn.rotation.entry;
 				StallProbe::OnDrawnCamera(std::atan2(r[0][0], r[1][0]), std::asin(std::clamp(r[2][0], -1.0f, 1.0f)), a_drawn.position);
-				// The camera's blend factor, and the lane clock's on its newest step pair (nothing blends on the lane before phase 3).
+				// The camera's blend factor, and the lane clock's on its newest step pair.
 				if (const auto& frame = PresentationClock::Current(); frame.active)
 					StallProbe::OnPresentationAlpha(PresentationClock::CameraAlpha(), frame.NewestAlpha(PresentationClock::Clock::Lane));
 			}

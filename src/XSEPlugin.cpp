@@ -366,7 +366,7 @@ bool Load()
 		Scheduling::EngineJobs::Install();
 		// The Havok split. Before the lane: the lane reads whether it is installed.
 		Simulation::Physics::Install();
-		// B5's simulation lane: Main::Update's split (its hooks pass through in lockstep).
+		// The simulation lane: Main::Update's split (its hooks pass through in lockstep).
 		Simulation::Lane::Install();
 		// The simulation publication (CS_SIM_SNAPSHOT); nothing is hooked with it off.
 		Simulation::Publication::Install();

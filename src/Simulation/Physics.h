@@ -4,7 +4,7 @@
 #include <string_view>
 
 /**
-* @brief The Havok world split (havok-design.md, phase 4), stages S0 to S2.
+* @brief The Havok world split.
 *
 * Installed on AE 1.6.1170 and SE 1.5.97 (not VR). Two parts:
 * - the input set (queue): keyframed-body drives (SE 76268 / AE 78100) from any thread but the stepping one go into an input set.
@@ -14,10 +14,10 @@
 *   tail (Simulation::Lane). The step starts once the next main pass's player phase has ended, the main thread sleeps in the
 *   update-rate cap, or a join waits. The main thread's player phase and main tick never run beside the step proper: the step
 *   waits for them, and they wait for it (counted). Off below 8 CPUs, outside native, in lockstep, and while a
-*   Havok plugin that is not checked is loaded (U-H3, Compat::HavokAsyncBlock); then it acts as queue. See havokasync.md.
+*   Havok plugin that is not checked is loaded (Compat::HavokAsyncBlock); then it acts as queue.
 *   Contact results written on the step's thread (the player's water state and underwater camera, collision damage and trap
 *   hits on the player, telekinesis contacts) reach game code at the join, up to one lane period (16.7 ms at 60 Hz) later than
-*   in lockstep (U-H1, accepted).
+*   in lockstep.
 * CS_HAVOK_PROBES=1 adds diagnostics: the step's length and its parts, the world lock's users by thread and caller, contact
 * callbacks by thread, keyframed-body and body-setter calls, and with CS_HAVOK_WATCH=1 data breakpoints on a few bodies and the
 * step time. Tables go to the log at each test mark and at exit.

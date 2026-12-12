@@ -155,8 +155,7 @@ namespace StallProbe
 	void OnDrawnCamera(float a_yaw, float a_pitch, const RE::NiPoint3& a_position) noexcept;
 
 	/**
-	* @brief The thread that renders: the presentation clock's blend factors this render drew with (presentation-interpolation.md
-	* phase 2): a_main for the main-pass sources (player, camera position), a_lane for the lane's. Each in [0, 1], 1 = the newest
+	* @brief The thread that renders: the presentation clock's blend factors this render drew with: a_main for the main-pass sources (player, camera position), a_lane for the lane's. Each in [0, 1], 1 = the newest
 	* sample. Not called while nothing blends: the columns stay blank.
 	*/
 	void OnPresentationAlpha(float a_main, float a_lane) noexcept;
@@ -176,7 +175,7 @@ namespace StallProbe
 	std::uint32_t WatchedNpc() noexcept;
 
 	/**
-	* @brief Points on the watched actors each render records beside their bodies (presentation-interpolation.md phase 4): a light the
+	* @brief Points on the watched actors each render records beside their bodies: a light the
 	* actor carries and the centre of its grass collision bodies, each as drawn and as its newest sample.
 	*/
 	enum class WatchedPoint : std::uint8_t

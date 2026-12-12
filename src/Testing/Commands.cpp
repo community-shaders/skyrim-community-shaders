@@ -1091,7 +1091,7 @@ namespace Testing
 			directory = directory.empty() ? logger::log_directory().value_or(std::filesystem::path{}) / "dclf-shots" : directory / "shots";
 			std::error_code error;
 			std::filesystem::create_directories(directory, error);
-			// Decision 51: inside a game update the shot renders the next update's snapshot, the first with this step's work in it (the
+			// Inside a game update the shot renders the next update's snapshot, the first with this step's work in it (the
 			// steps' game work runs after the update). A repeated or older snapshot is not shot. Outside an update (the main menu, a
 			// loading screen), the next frame.
 			const std::uint64_t minSnapshot = Snapshot::InGameUpdate() ? Snapshot::LastGameId() + 1 : 0;
@@ -1758,7 +1758,7 @@ namespace Testing
 				return true;
 			});
 			// "watch": <n>[,<speedmult>[,<item>]]. The n-th nearest living NPC becomes the stall probe's watched NPC (stall-renders.csv's npc_*
-			// columns, presentation-interpolation.md phase 0). A speed multiplier sets its SpeedMult, applied by a carry weight change as the
+			// columns). A speed multiplier sets its SpeedMult, applied by a carry weight change as the
 			// console does (0 leaves it). An item (a form id in hex, such as a torch, 1d4ec) is given to it and equipped.
 			RegisterCommand("watch", [](const std::string& a_arg, std::string&) {
 				std::size_t index = 0;

@@ -1,5 +1,5 @@
-// The simulation lane: its state, the pass rule, the lane step's time, the sync point and the public API. See Lane.h and
-// docs/development/plans/rw-b5.md. Main::Update's call sites are in LaneSites.cpp, the overlapped tail in LaneTail.cpp.
+// The simulation lane: its state, the pass rule, the lane step's time, the sync point and the public API. See Lane.h. Main::Update's
+// call sites are in LaneSites.cpp, the overlapped tail in LaneTail.cpp.
 
 #include "Simulation/Lane.h"
 #include "Simulation/LaneInternal.h"

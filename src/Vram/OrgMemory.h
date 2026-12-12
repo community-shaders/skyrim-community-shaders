@@ -7,7 +7,7 @@
 
 /**
  * @brief VRAM attribution's view of BasicRHI and ORG: the device's memory through BasicRHI's memory budget
- * (VK_EXT_memory_budget, P0.7), and ORG's allocator by owner label (P0.13), in place of DXVK's heap reports.
+ * (VK_EXT_memory_budget), and ORG's allocator by owner label, in place of DXVK's heap reports.
  *
  * CS_ORG_VRAM_SOURCE=org selects it for the heaps of Vram::Current and for texture streaming's budget. DXVK's snapshot still lists
  * D3D11's resources while DXVK is loaded, and DXVK's own totals still go into the reconciliation. The default stays DXVK's reports,

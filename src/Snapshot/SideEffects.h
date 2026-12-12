@@ -6,27 +6,26 @@
 #include <string>
 
 /**
-* @brief The engine render half's side effects that game code reads, produced by CS on the game thread in native mode
-* (docs/development/plans/render-side-effects.md, decisions 9-14 in render-thread-decisions.md).
+* @brief The engine render half's side effects that game code reads, produced by CS on the game thread in native mode.
 *
 * Native only. Guest and D3D11 keep the engine's writes. In native the engine's own writes are turned off where that is
 * safe, so each value has one producer, and the cadence test mode's skipped updates get the same values as rendered ones.
 *
-* - S1: render stages 5 to 9 of the main thread's set are signalled at the update's copy group's seal, the capture's end (or at
+* - Render stages 5 to 9 of the main thread's set are signalled at the update's copy group's seal, the capture's end (or at
 *   the group's end where it gates, Snapshot/CopyGroup.h), not inside the render half. "The group's end" below means that point.
-* - S2: gFrameCounter (State+0x4C, AE 1.7.104 +0x54) moves once per game update, at the group's end, not in Renderer::End.
-* - S4: the main thread's render-unsafe bit is cleared at the group's end, not after the world draw.
-* - S5: the fade enable globals come back on 20 world updates after a teleport, counted here, not in Main::Draw.
-* - S6: the actor pre-cull (kNotVisible, Actor+0x27C) is decided by a CPU frustum test here; the engine's culler is skipped.
-* - S7: kAccumulated for the animated references' roots DCLF has no verdict for, from a CPU frustum test, written at the group's
+* - gFrameCounter (State+0x4C, AE 1.7.104 +0x54) moves once per game update, at the group's end, not in Renderer::End.
+* - The main thread's render-unsafe bit is cleared at the group's end, not after the world draw.
+* - The fade enable globals come back on 20 world updates after a teleport, counted here, not in Main::Draw.
+* - The actor pre-cull (kNotVisible, Actor+0x27C) is decided by a CPU frustum test here; the engine's culler is skipped.
+* - kAccumulated for the animated references' roots DCLF has no verdict for, from a CPU frustum test, written at the group's
 *   end so the next update's animation jobs read it, after the group's fade seeds.
-* - S6 and S7 test the capture's main camera and every main camera the render side drew since the last capture (PostDrawnView).
+* - Both of those test the capture's main camera and every main camera the render side drew since the last capture (PostDrawnView).
 *   The engine's culler decides the next update's animation from the camera it drew, so this keeps its one-update lag.
-* - S8: the fade step the main camera's cull gave those roots in view (BSFadeNode::OnVisible's fade part), once per update.
+* - The fade step the main camera's cull gave those roots in view (BSFadeNode::OnVisible's fade part), once per update.
 * - The main camera's list culls (DrawWorld_BuildSceneLists, the list accumulation jobs, FirstPersonCulling, the list clears)
-*   are not run: S7, S8 and DCLF produce what game code read of them.
-* - S12/S13: the stealth light level's light membership (Snapshot/StealthLights.h).
-* - S17: queued decal occlusion tests are answered "visible" here; the pending array is cleared before the render half.
+*   are not run: the effects above and DCLF produce what game code read of them.
+* - The stealth light level's light membership (Snapshot/StealthLights.h).
+* - Queued decal occlusion tests are answered "visible" here; the pending array is cleared before the render half.
 * - The post-render list's Sky, Shared particles and Update grass jobs run on the main thread after the frame-job wait, once per
 *   main iteration (AtFrameJobsJoined); on job threads they only count.
 * - The current camera (414580), which the depth-of-field modifier instances read, is the world camera after the render half.
@@ -58,7 +57,7 @@ namespace Snapshot::SideEffects
 
 	/**
 	* @brief Main thread, at the update's frame-job wait, first of its callbacks: the post-render list's Sky, Shared particles and
-	* Update grass jobs that job threads reached in the update, run here instead (render-effects.md 5.4). Native only.
+	* Update grass jobs that job threads reached in the update, run here instead. Native only.
 	*/
 	void AtFrameJobsJoined();
 
@@ -66,7 +65,7 @@ namespace Snapshot::SideEffects
 	void AtSeal(std::uint32_t a_renders);
 
 	/**
-	* @brief The main thread at the update's copy group's seal (or, where the group gates, the thread that ends it): S7 and S8, the
+	* @brief The main thread at the update's copy group's seal (or, where the group gates, the thread that ends it): kAccumulated and the fade step, the
 	* main thread's render-unsafe bit, the frame counter, then stage events 5-9 of the main thread's set, in that order. Native only. It runs once per update, after AtSeal's update's
 	* capture, and the main thread does not pass the update's frame-job wait before it.
 	*/

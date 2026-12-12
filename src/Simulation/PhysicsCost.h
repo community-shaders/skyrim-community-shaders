@@ -3,10 +3,10 @@
 #include <string_view>
 
 /**
-* @brief The Havok step's timing and the plugin lease (havok-design.md, stage S3; docs/development/plans/havokcost.md).
+* @brief The Havok step's timing and the plugin lease.
 *
 * - The lease: with Improved Camera loaded, the main tick and HUDMenu::PostDisplay wait while a step runs, so its collision bumper
-*   never swaps the player's shape beside a step (U-H2).
+*   never swaps the player's shape beside a step.
 * - CS_HAVOK_TIMING=1: the ragdoll loop's timings, for baselines. They go to the log with Physics' segment tables.
 */
 namespace Simulation::PhysicsCost
