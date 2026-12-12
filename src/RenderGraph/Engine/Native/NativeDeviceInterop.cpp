@@ -282,6 +282,7 @@ namespace RenderGraph::Engine::Native
 				window = record->window;
 			}
 			record = window ? Resolve(window.get()) : nullptr;
+			a_out.streamed = true;
 		}
 		if (!record)
 			return false;

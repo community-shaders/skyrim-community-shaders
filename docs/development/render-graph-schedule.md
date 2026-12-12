@@ -15,13 +15,17 @@ a trace yet.
 The order, the batches and the barriers depend on the compiled structure only, never on the frame, so recorded command lists stay
 valid. No rule knows a pass or a host by name.
 
--   **Order.** Passes run as authored, as far as their dependencies allow. Passes that conflict on a resource always keep their
-    authored order.
+-   **Order.** Passes that conflict on a resource always keep their authored order. The others run as authored too, or level by
+    level (`PassOrder`, described in ORG's `docs/persistent-epochs.md`): independent passes then wait together, once, and overlap
+    on the GPU. CS runs them as authored. `CS_ORG_LEVEL_ORDER=1` orders them by level, to compare the two.
 -   **Read groups.** Reads of a texture in the same layout on one queue do not wait for each other. They share one barrier, which
     names every stage that reads. The same goes for reads of a buffer.
 -   **Wait groups.** A wait group is a run of passes in one batch where no pass depends on another. All their barriers are recorded
     together before the first of them, so the GPU waits once. A pass that is skipped at run time gives its barriers to the next pass
     of its list that runs.
+-   **No split barriers.** A split barrier lets other work run between its two halves, but here nearly every wait directly follows
+    the pass it waits for, so there is nothing to put between them. Waiting for one pass of a group instead of all of it could
+    gain a little. It would need events for each recorded list, and the host's estimate of each pass's time.
 -   **Submissions.** A submission costs the GPU some time. While the GPU still has work queued, the submission thread keeps tickets
     back and submits them together (`SubmitHold` in ORG). It never waits for a fixed time, and never keeps back work that something
     waits for, such as a present. `CS_ORG_HOLD_SUBMITS=0` turns this off.
@@ -44,6 +48,9 @@ A pass can do something its declarations do not show. These passes keep their au
 image changes, or synchronization validation reports a hazard, some pass uses something it does not declare. Try a few seeds, and
 look at the passes that use the resource in the schedule window. The `undeclared access` warnings in `CommunityShaders.log` name raw
 bindless indices that no pass declared.
+
+A resource that no pass writes cannot be read too early, wherever the reader runs, so a read of it needs no declaration. The
+warnings still name one such read: the interface movies' dynamic textures, which the engine writes between the graphs.
 
 ## The window
 
