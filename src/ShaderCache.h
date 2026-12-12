@@ -752,7 +752,7 @@ namespace SIE
 			// Community Shaders start
 			TruePbr = 1 << 3,
 			Deferred = 1 << 4,
-			LandscapeSeams = 1 << 5,
+			LandscapeSeams = 1 << 5,  // Runtime pixel bit: stripped from lookups, read by Lighting.hlsl
 			// Community Shaders end
 			Specular = 1 << 9,
 			SoftLighting = 1 << 10,
