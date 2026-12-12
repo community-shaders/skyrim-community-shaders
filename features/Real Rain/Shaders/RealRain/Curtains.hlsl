@@ -46,6 +46,7 @@ namespace RainCurtains
 	static const float HistoryWeight = 0.9;
 	static const float HistoryDistance = 200.0;  // m: reprojection distance for rays with no sheet
 	static const float DepthSharpness = 8.0;     // Upsampling depth falloff: 10% depth difference keeps ~half the weight
+	static const float DepthMatch = 0.1;         // Depth weight a tap needs for full curtain: ~33% depth difference
 }
 
 struct VS_OUTPUT
@@ -265,6 +266,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 	const float ownDistance = CappedDistance(scene);
 	float2 curtains = 0.0;
 	float weightSum = 0.0;
+	float bestMatch = 0.0;  // Closest depth among the taps, as a depth weight
 	[unroll] for (uint tap = 0; tap < 9; ++tap)
 	{
 		const int2 corner = int2(tap % 3u, tap / 3u) - 1;
@@ -272,13 +274,17 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const float2 bilinear = max(1.5 - abs(float2(base + corner) - traced), 0.0);
 		// Depth at the full-res pixel the trace read, as in CURTAINS_TRACE
 		const float tapDistance = CappedDistance(ScenePosition(min((texel + 0.5) * RainCurtains::Scale, SharedData::BufferDim.xy - 1.0)));
-		const float weight = bilinear.x * bilinear.y * (exp(-RainCurtains::DepthSharpness * abs(log(tapDistance / ownDistance))) + 1e-3);
+		const float match = exp(-RainCurtains::DepthSharpness * abs(log(tapDistance / ownDistance)));
+		bestMatch = max(bestMatch, match);
+		const float weight = bilinear.x * bilinear.y * (match + 1e-3);
 		curtains += weight * TexCurtains.Load(int3(texel, 0)).xy;
 		weightSum += weight;
 	}
 	curtains /= max(weightSum, 1e-6);
 	const float meanDistance = curtains.y / max(curtains.x, 1e-6);
-	float alpha = saturate(curtains.x);
+	// Where every tap traced a different depth, such as a thin silhouette that fell between them all, their curtains lie
+	// behind or in front of this pixel's scenery: the normalisation above would restore them in full, so they fade out
+	float alpha = saturate(curtains.x) * saturate(bestMatch / RainCurtains::DepthMatch);
 	if (alpha <= 1e-4)
 		discard;
 	const float3 direction = normalize(scene);
