@@ -724,7 +724,9 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 	const ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
 	ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSizeConstraints(ImVec2(DIALOG_MIN_WIDTH * uiScale, 0), ImVec2(DIALOG_MAX_WIDTH * uiScale, FLT_MAX));
-	ImGui::SetNextWindowFocus();
+	// Keep the dialog on top, but not while a popup (the language combo) is open: focusing the parent closes it
+	if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		ImGui::SetNextWindowFocus();
 
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, DIALOG_CORNER_ROUNDING * uiScale);
 
@@ -888,8 +890,8 @@ void HomePageRenderer::MarkFirstTimeSetupComplete()
 	menu->GetSettings().FirstTimeSetupCompleted = true;
 	menu->settingToggleKey = false;  // never leave a hotkey capture running behind the closed dialog
 
-	// Saved at once so the welcome screen cannot return, with the hotkeys it sets
-	constexpr std::array<std::string_view, 3> setupSettings{ "/Menu/FirstTimeSetupCompleted", "/Menu/ToggleKey", "/Menu/CSEditorToggleKey" };
+	// Saved at once so the welcome screen cannot return, with the hotkeys and language it sets
+	constexpr std::array<std::string_view, 4> setupSettings{ "/Menu/FirstTimeSetupCompleted", "/Menu/ToggleKey", "/Menu/CSEditorToggleKey", "/General/Language" };
 	globals::state->SaveCoreSettings(setupSettings);
 
 	isFirstTimeSetupShown = true;
