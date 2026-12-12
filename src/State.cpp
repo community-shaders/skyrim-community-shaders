@@ -1429,6 +1429,13 @@ void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescr
 				// Improved snow is unsupported (forced off in Reset), and Lighting.hlsl has no SNOW permutation.
 				a_pixelDescriptor &= ~((uint32_t)SIE::ShaderCache::LightingShaderFlags::Snow);
 
+				// MTLandLODBlend shares the MTLand pixel shader: Lighting.hlsl reads the technique from the uploaded
+				// descriptor and runs the LOD blend at runtime. Alpha-tested LOD blend keeps its own shader so the
+				// shared one carries no discard.
+				if (SIE::ShaderCache::GetLightingTechnique(a_pixelDescriptor) == SIE::ShaderCache::LightingShaderTechniques::MTLandLODBlend &&
+					(a_pixelDescriptor & (uint32_t)SIE::ShaderCache::LightingShaderFlags::DoAlphaTest) == 0)
+					a_pixelDescriptor = (a_pixelDescriptor & ~(0x3Fu << 24)) | ((uint32_t)SIE::ShaderCache::LightingShaderTechniques::MTLand << 24);
+
 				if (deferred->deferredPass || a_forceDeferred)
 					a_pixelDescriptor |= (uint32_t)SIE::ShaderCache::LightingShaderFlags::Deferred;
 
