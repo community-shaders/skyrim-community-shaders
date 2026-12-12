@@ -20,6 +20,16 @@ configure_file(
 )
 
 configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildInfo.cpp.in
+    ${CMAKE_CURRENT_BINARY_DIR}/cmake/BuildInfo.cpp
+    @ONLY
+)
+set_source_files_properties(
+    ${CMAKE_CURRENT_BINARY_DIR}/cmake/BuildInfo.cpp
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON SKIP_UNITY_BUILD_INCLUSION ON
+)
+
+configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Version.rc.in
     ${CMAKE_CURRENT_BINARY_DIR}/cmake/version.rc
     @ONLY
@@ -29,6 +39,7 @@ target_sources(
     "${PROJECT_NAME}"
     PRIVATE
         ${CMAKE_CURRENT_BINARY_DIR}/cmake/Plugin.h
+        ${CMAKE_CURRENT_BINARY_DIR}/cmake/BuildInfo.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/cmake/version.rc
 )
 
