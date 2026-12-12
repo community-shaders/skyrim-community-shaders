@@ -13,6 +13,7 @@
 #include "FeatureIssues.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
+#include "Integrity.h"
 #include "Menu.h"
 #include "Menu/ThemeManager.h"
 #include "Util.h"
@@ -126,9 +127,15 @@ namespace IssuesPageRenderer
 		return GetActiveConstraints().size();
 	}
 
+	size_t GetIntegrityIssueCount()
+	{
+		const auto* report = Integrity::GetReport();
+		return report ? report->IssueCount() : 0;
+	}
+
 	size_t GetIssueCount()
 	{
-		return GetFeatureIssueCount() + GetConstraintCount();
+		return GetFeatureIssueCount() + GetConstraintCount() + GetIntegrityIssueCount();
 	}
 
 	bool HasIssues()
