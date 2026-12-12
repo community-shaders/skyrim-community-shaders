@@ -145,20 +145,23 @@ namespace DCLF::MaterialPort
 			PushHeldCapture(material);
 	}
 
+	bool NamesMaterial(const RE::BSShaderProperty& a_property)
+	{
+		static const bool any = Extensions::AnyPortSnapshotsProperty();
+		return !any || !Extensions::PortSnapshotsProperty(Extensions::PortOfRtti(const_cast<RE::BSShaderProperty&>(a_property).GetRTTI()));
+	}
+
 	TakenMaterial TakeMaterial(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected)
 	{
 		static auto* lock = reinterpret_cast<RE::BSSpinLock*>(REL::Offset(Engine::Address::kMaterialDatabaseLock).address());
 		TakenMaterial taken;
 		const void* vtable = nullptr;
 		// A property-snapshot port's key is the property: the caller holds it alive, and the database lock guards only materials.
-		if (static const bool any = Extensions::AnyPortSnapshotsProperty(); any) {
-			auto& property = const_cast<RE::BSShaderProperty&>(a_property);
-			if (Extensions::PortSnapshotsProperty(Extensions::PortOfRtti(property.GetRTTI()))) {
-				taken.material = reinterpret_cast<RE::BSShaderMaterial*>(&property);
-				if (!a_expected || taken.material == a_expected)
-					taken.referenced = TakeCount(taken.material);
-				return taken;
-			}
+		if (!NamesMaterial(a_property)) {
+			taken.material = reinterpret_cast<RE::BSShaderMaterial*>(&const_cast<RE::BSShaderProperty&>(a_property));
+			if (!a_expected || taken.material == a_expected)
+				taken.referenced = TakeCount(taken.material);
+			return taken;
 		}
 		{
 			RE::BSSpinLockGuard guard(*lock);

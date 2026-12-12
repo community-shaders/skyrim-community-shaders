@@ -554,7 +554,7 @@ namespace DCLF::Scene
 	void Coordinator::ApplyMirrorEvents(const EventBatch& a_batch, BatchIndex& a_index)
 	{
 		DCLF_ZONE("CS.DCLF.Scene.Mirror");
-		mirror.BeginBatch();
+		mirror.BeginBatch(a_batch.floor);
 		std::vector<const SceneCapture::Records*> captures;
 		std::size_t records = 0;
 		PinMirrorBatch(a_batch, captures, records);
@@ -594,6 +594,13 @@ namespace DCLF::Scene
 											                                                      4));
 				if (event->type == SceneTracker::EventType::Attached) {
 					ApplyMirrorAttach(mirror, mirrorPreps, *event, nextPrep);
+					// The parent's record takes the new child after the child's own, in this same event, so no batch parts the two.
+					if (event->update.fields) {
+						const void* parent = SceneMirror::TypeOf(event->update).second;
+						ApplyMirrorUpdate(mirror, *event, mirrorMotionNodes, mirrorSkinGeometries, batchHidden, propertyChanged);
+						if (!mirror.Node(parent))
+							unparented.push_back({ event->node, parent, event->ancestors, event->update.sequence, a_batch.heldDetachRounds });
+					}
 				} else if (event->type == SceneTracker::EventType::Detached) {
 					DetachFromMirror(event->detachedRoot, event->sequence);
 				} else if (event->type == SceneTracker::EventType::Stacked) {
@@ -610,6 +617,7 @@ namespace DCLF::Scene
 			++attach.orphans;
 			DetachFromMirror(orphan, sequence);
 		}
+		ResolveUnparented(a_batch);
 		if (kind != AttachStats::kMirrorKinds)
 			attach.mirrorKindMs[kind] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - runStart).count();
 		CountMirrorWork();
@@ -625,8 +633,43 @@ namespace DCLF::Scene
 		// Must run before the records go.
 		if (!rootMarks.empty())
 			UnmarkDetached(a_root, subtree.nodes, a_sequence);
-		mirror.Detach(a_root, subtree);
+		mirror.Detach(a_root, subtree, a_sequence);
 		attachStats.detachKeptNewer += subtree.keptNewer;
+	}
+
+	void Coordinator::ResolveUnparented(const EventBatch& a_batch)
+	{
+		std::erase_if(unparented, [&](Unparented& a_entry) {
+			const void* root = a_entry.root.get();
+			const auto* record = mirror.Node(root);
+			const bool waiting = record && record->sequence == a_entry.sequence && !mirror.Node(a_entry.parent);
+			if (waiting) {
+				// A node above it left after the attach, and took it along.
+				if (const auto sequence = mirror.LeftAfter(a_entry.ancestors, a_entry.sequence)) {
+					DetachFromMirror(root, sequence);
+				} else {
+					// The parent's own capture may be on its way: every one numbered before the floor has been applied, and a thread between
+					// the engine's attach and its hook has had two game updates to push.
+					if (a_entry.sequence >= a_batch.floor || a_batch.heldDetachRounds < a_entry.round + 2)
+						return false;
+					const void* missing = nullptr;
+					bool recorded = false;
+					for (const void* ancestor : a_entry.ancestors) {
+						if ((recorded = mirror.Node(ancestor) != nullptr))
+							break;
+						missing = ancestor;
+					}
+					// With nothing above it recorded, its parentless root joins the world with the next category capture.
+					if (!recorded)
+						return false;
+					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unmirrored, missing);
+					channels.attachRetakes.Push(AttachRetake{ std::move(a_entry.root), missing });
+					return true;
+				}
+			}
+			HandBack(std::move(a_entry.root));
+			return true;
+		});
 	}
 
 	void Coordinator::ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo)
@@ -644,18 +687,29 @@ namespace DCLF::Scene
 		for (const auto* event = a_batch.head; event; event = event->next) {
 			if (event->type != SceneTracker::EventType::Attached || !event->captured)
 				continue;
-			for (const auto& record : event->captured->nodes) {
-				if (!(record.kind & SceneCapture::kKindSwitch) || !mirror.Node(record.key))
-					continue;
-				auto* pin = PinOf(record.key);
-				if (!pin) {
-					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unpinned, record.key);
-					continue;
+			auto list = [&](const void* a_key) {
+				const auto* record = mirror.Node(a_key);
+				if (!record || !(record->kind & SceneCapture::kKindSwitch))
+					return;
+				auto it = worldSwitches.find(a_key);
+				if (it == worldSwitches.end()) {
+					auto* pin = PinOf(a_key);
+					if (!pin) {
+						Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unpinned, a_key);
+						return;
+					}
+					it = worldSwitches.emplace(a_key, RE::NiPointer<RE::NiAVObject>(static_cast<RE::NiAVObject*>(pin))).first;  // lifetime-ok: the attach's pin holds it
 				}
-				const auto [it, inserted] = worldSwitches.try_emplace(record.key, RE::NiPointer<RE::NiAVObject>(static_cast<RE::NiAVObject*>(pin)));  // lifetime-ok: the attach's pin holds it
 				if (!event->mirrorOnly)
 					catchUp->listed.push_back(it->second);
-			}
+			};
+			for (const auto& record : event->captured->nodes)
+				if (record.kind & SceneCapture::kKindSwitch)
+					list(record.key);
+			// The child may be what a switch above it selects.
+			const void* above = event->node ? mirror.Parent(event->node.get()) : nullptr;
+			for (std::uint32_t depth = 0; above && depth < Engine::kMaxParentDepth; ++depth, above = mirror.Parent(above))
+				list(above);
 		}
 		// A switch that left the world has nothing to catch up.
 		for (auto& event : std::exchange(catchUpSwitches, {})) {

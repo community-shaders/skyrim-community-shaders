@@ -429,6 +429,18 @@ namespace DCLF::Scene
 			for (const auto& request : requests)
 				CatchUpSwitches(*request);
 		}
+		channels.attachRetakes.Drain([](AttachRetake&& a_retake) {
+			const SceneCapture::SequenceHold hold;
+			auto* node = a_retake.root.get();
+			if (SceneCapture::InWorld(node))
+				for (RE::NiAVObject* at = node; at; at = at->parent)  // lifetime-ok: in the world, under the held root
+					if (at == a_retake.missing) {
+						node = at;
+						break;
+					}
+			// Out of the world, the root's event carries no capture and the mirror lets go of its records.
+			SceneTracker::Get().PushAttached(node, node->parent);  // lifetime-ok: as above
+		});
 		{
 			// Forced after a detach, which can take a category node before the signature sees its cell go, or after a load.
 			const bool detached = channels.categoryDetachSeen.exchange(false, std::memory_order_acq_rel);

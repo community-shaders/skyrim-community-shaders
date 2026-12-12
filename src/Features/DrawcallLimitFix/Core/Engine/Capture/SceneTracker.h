@@ -38,6 +38,7 @@ namespace DCLF
 			std::uint64_t sequence = 0;
 			// The node's ancestors at the hook, identities only. Sun candidates among them are planned again.
 			std::vector<const void*> ancestors;
+			// An Updated event's values, or an attach's write of its parent (SceneCapture::CaptureChildEdit), applied after its capture.
 			SceneCapture::Update update;
 			// The event's own references, released with the batch on the render thread. They belong to the event, not the update, because
 			// the mirror keeps copies of updates whose last release would otherwise land on the scene work.
@@ -157,6 +158,8 @@ namespace DCLF
 
 	private:
 		void Push(Event* a_event);
+		/** @brief The first attach in the world pushes the world root's capture before its own, under its SequenceHold. */
+		void PushWorldRoot();
 		/** @brief Links a chain onto the stack at once, then wakes the pump. */
 		void PushChain(Event* a_oldest, Event* a_newest, std::uint32_t a_wakes);
 		/**

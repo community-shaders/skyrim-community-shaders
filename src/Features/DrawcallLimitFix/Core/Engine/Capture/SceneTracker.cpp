@@ -249,6 +249,26 @@ namespace DCLF
 			a_out.push_back(parent);
 	}
 
+	void SceneTracker::PushWorldRoot()
+	{
+		// Every other node in the world came by an attach, which captured it. The world root has none of its own.
+		static std::atomic<const RE::NiAVObject*> pushed{ nullptr };
+		auto* root = static_cast<RE::NiAVObject*>(CS_ENGINE_READ(Data, CapturePoint, RE::Main::WorldRootNode()));  // lifetime-ok: never freed
+		// Relaxed: the numbers order this capture among the others, so a second thread need not wait for it.
+		if (!root || pushed.load(std::memory_order_relaxed) == root || pushed.exchange(root, std::memory_order_relaxed) == root)
+			return;
+		auto records = SceneCapture::CaptureAttached(*root);
+		if (!records)
+			return;
+		logger::info("[DCLF] scene tracker: the world root '{}' captured with {} nodes and {} geometries under it", root->name.c_str(), records->nodes.size(),
+			records->geometries.size());
+		auto* event = new Event{};
+		event->type = EventType::Attached;
+		event->node.reset(root);
+		event->captured = std::move(records);
+		PushCaptured(event, root);
+	}
+
 	void SceneTracker::PushAttached(RE::NiAVObject* a_child, const RE::NiAVObject* a_parent)
 	{
 		if (!a_child)
@@ -265,6 +285,11 @@ namespace DCLF
 		const std::uint64_t ticket = SceneCapture::NextSequence();
 		event->captured = LoadedCheck::CaptureAttached(*a_child, a_parent);
 		times.Captured(event->captured.get());
+		if (event->captured) {
+			PushWorldRoot();
+			if (const auto* parent = a_child->parent)  // lifetime-ok: in the attach's hook
+				event->update = SceneCapture::CaptureChildEdit(*parent, *a_child, event->captured->sequence);
+		}
 		// The child's parent now, or for a parentless root the node whose array took it. A category edit is counted after the push, so a
 		// category capture that sees it is taken after the event is on the stack, and the pass that applies the capture has the event.
 		bool categoryEdit = false;
