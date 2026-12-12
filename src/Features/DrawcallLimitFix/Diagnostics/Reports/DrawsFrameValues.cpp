@@ -33,6 +33,8 @@ namespace DCLF::Reports
 			line += fmt::format("; {:.1f} skin palettes a frame taken while the plan held an older skin", c.unplannedSkins / n);
 		if (c.npcSettlesSkipped)
 			line += fmt::format("; {:.1f} NPC settling re-samples skipped a frame between lane steps", c.npcSettlesSkipped / n);
+		if (const auto& waits = c.tableWaits; waits.count)
+			line += fmt::format("; {} sampling jobs waited for their scene table ({:.1f} us mean, {:.1f} us max)", waits.count, waits.ns / 1000.0 / waits.count, waits.maxNs / 1000.0);
 		if (c.stillRows || c.stillBlocks || c.staleBlocks || c.aheadUploads || c.heldBack)
 			line += fmt::format("; {} rows and {} palette blocks drawn still (repeats), {} still entries of retired blocks dropped, {} uploads sent a later ticket's rows, {} held a later ticket's back",
 				c.stillRows, c.stillBlocks, c.staleBlocks, c.aheadUploads, c.heldBack);

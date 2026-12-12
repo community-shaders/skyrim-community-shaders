@@ -62,10 +62,11 @@ namespace DCLF
 			return true;
 		}
 
-		[[nodiscard]] Waits TableWaits() const
+		/** @brief Since the last call. */
+		[[nodiscard]] Waits TakeTableWaits()
 		{
 			const std::scoped_lock guard(lock);
-			return waits;
+			return std::exchange(waits, {});
 		}
 
 	private:
@@ -105,8 +106,8 @@ namespace DCLF
 			}
 		}
 
-		mutable std::mutex lock;
-		std::deque<Job> queue;  // in kick order
+		std::mutex lock;
+		std::deque<Job> queue;     // in kick order
 		std::uint64_t placed = 0;  // the last place given
 		Waits waits;
 	};

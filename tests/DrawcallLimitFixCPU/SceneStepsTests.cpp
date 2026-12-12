@@ -303,11 +303,11 @@ namespace
 			c.chain.PushSampling(1, c.Job("s1"));
 			(void)c.chain.Meet(1, Condition::Table);
 			(void)c.chain.Meet(1, Condition::Group);
-			Require(c.chain.TableWaits().count == 0, "a table that was there isn't a wait");
+			Require(c.chain.TakeTableWaits().count == 0, "a table that was there isn't a wait");
 			c.chain.PushSampling(2, c.Job("s2"));
 			(void)c.chain.Meet(2, Condition::Group);
 			(void)c.chain.Meet(2, Condition::Table);
-			Require(c.chain.TableWaits().count == 1, "a started group waited for its table");
+			Require(c.chain.TakeTableWaits().count == 1, "a started group waited for its table");
 		}
 	}
 }

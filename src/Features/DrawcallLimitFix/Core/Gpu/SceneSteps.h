@@ -19,7 +19,7 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief A value that one thread makes once and others are called with. There is no way to ask for it or to wait for it, so a reader can't
-	* use it too early or hold up its thread.
+	* use it too early or hold up its thread. Who has it const can only read.
 	*/
 	template <class T, class Points = NoStops>
 	class Promised
@@ -38,7 +38,7 @@ namespace DCLF::ScenePublish
 		}
 
 		/** @brief Any thread: a_reader is called with the value, here when it is made already, else on the thread that makes it. */
-		void WhenMade(Reader a_reader)
+		void WhenMade(Reader a_reader) const
 		{
 			// Acquire, here and below: pairs with Make's exchange, so a reader that finds the value made sees it.
 			Node* head = readers.load(std::memory_order_acquire);
@@ -87,7 +87,7 @@ namespace DCLF::ScenePublish
 			return &made;
 		}
 
-		std::atomic<Node*> readers{ nullptr };
+		mutable std::atomic<Node*> readers{ nullptr };
 		Value value;  // written before readers becomes Made, read after it was seen so
 	};
 
