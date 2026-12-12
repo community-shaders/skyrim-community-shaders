@@ -739,3 +739,25 @@ void GrassOptimizations::Hooks::Install()
 
 	logger::info("[GRASS OPTIMIZATIONS] Installed hooks");
 }
+
+std::vector<ViewMode::Definition> GrassOptimizations::GetViewModes()
+{
+	ViewMode::Definition view;
+	view.id = "lod_tiers";
+	view.name = T(TKEY("view_lod_tiers"), "LOD Tiers");
+	view.description = T(TKEY("view_lod_tiers_description"),
+		"Tints grass by the mesh it is drawn with: the full mesh, or the middle or far LOD mesh. Tiers switch by projected size on screen, so the bands move with resolution and field of view.");
+	view.kind = ViewMode::Kind::Draw;
+	view.draw.view = ViewMode::DrawView::GrassLODTiers;
+	view.draw.drawLegend = [this]() {
+		// Mirror ApplyLODTierView in RunGrass.hlsl.
+		ImGui::TextUnformatted(T(TKEY("legend_lod_tiers"), "Grass mesh tier"));
+		ViewMode::DrawLegendSwatch({ 0.20f, 0.55f, 1.00f, 1.0f }, T(TKEY("legend_lod_full"), "Full mesh"));
+		ViewMode::DrawLegendSwatch({ 1.00f, 0.70f, 0.15f, 1.0f }, T(TKEY("legend_lod_mid"), "Middle LOD"));
+		ViewMode::DrawLegendSwatch({ 0.85f, 0.15f, 0.15f, 1.0f }, T(TKEY("legend_lod_far"), "Far LOD"));
+		ViewMode::DrawLegendSwatch(ViewMode::kNoDataColor, T(TKEY("legend_lod_unmanaged"), "Not drawn by Grass Optimizations"));
+		if (!settings.EnableMeshLOD)
+			ImGui::TextDisabled("%s", T(TKEY("legend_lod_disabled"), "Mesh LOD is off: all grass uses the full mesh."));
+	};
+	return { std::move(view) };
+}
