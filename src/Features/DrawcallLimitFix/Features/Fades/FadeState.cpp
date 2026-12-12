@@ -381,14 +381,10 @@ namespace DCLF::FadeState
 		return frame;
 	}
 
-	bool FirstUpdateSnap(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame)
+	bool FirstUpdate(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame)
 	{
-		// OnVisible on a copy, when its fade update goes straight to its target: the node was last visible more than a frame ago
-		// (the long-unseen snap, then a fade in or out that jumps rather than steps). A leaf or tree node's LOD step stamps the frame
-		// first, so its fade steps and is left to FadeStateCS. The copy keeps the metric and LOD fields out.
-		const std::uint32_t plan = a_root.bits & kFadeRootPlanMask;
-		if (!a_frame.fadesOn || a_frame.lodAdjust == 0.0f || SinceVisible(a_state, a_frame) <= 1 ||
-			((plan == kFadeRootLeaf || plan == kFadeRootTree) && a_frame.lodUpdates))
+		// OnVisible on a copy, which keeps the metric and LOD fields out.
+		if (!a_frame.fadesOn || a_frame.lodAdjust == 0.0f)
 			return false;
 		FadeNodeState next = a_state;
 		OnVisible(next, a_root, a_centre, a_frame);
