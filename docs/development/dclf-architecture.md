@@ -2793,6 +2793,10 @@ into 32-byte records (position, scale - or 0 when hidden and `allVisible` is cle
 `AddGroup` and `RemoveGroup` are vfuncs `0x1E0` and `0x1E8`, run on the terrain manager's threads; `OnVisible` tests each group's
 AABB. The engine's draws use the worldspace's atlas, sampler address mode 0 and filter 2, and alpha reference 128/255.
 
+In the graph modes a group, of trees or grass, has no GPU buffer: `GrassShared`'s hook of the resource manager's vertex buffer
+(vfunc `0x1E`) keeps only the engine's CPU copy of the records. DCLF's copy of them is the only one drawn. An engine draw of a group
+is a gap: the engine's context drops it and reports a tap error.
+
 #### Tree instance hiding
 
 An instance's hidden byte's bit 0 is hidden (bits 1 and 2 are the reference cache; Engine Fixes' `bTreeLodReferenceCaching` writes it

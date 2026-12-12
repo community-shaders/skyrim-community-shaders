@@ -35,7 +35,7 @@ namespace DCLF::Api
 		}
 		const bool failed = catalog && catalog->families[static_cast<std::size_t>(family)].failed;
 		drawPipelines.NoteFamilyWait(family, !built && !failed);
-		// Drawable but not ready, and nothing failed, so the family waits. A failed build leaves it to the engine.
+		// Drawable but not ready, and nothing failed, so the family waits. A failed build leaves its passes to the engine, whose context drops and reports them.
 		if (waits)
 			*waits = a_drawable && !owned && !failed;
 		return owned;

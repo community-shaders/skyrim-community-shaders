@@ -758,7 +758,8 @@ Scaleform):
 
 In graph mode the engine's context (the guest or native handle) keeps every bind and drops every draw and dispatch
 (`src/RenderGraph/Engine/Flush/Flush.h`). So work left to the engine is not drawn. The engine draw census names each dropped
-draw once per caller chain. With `CS_ORG_ENGINE_DRAW_TAP=1` each one is a tap error. A game draw outside the engine's draw
+draw once per caller chain. With `CS_ORG_ENGINE_DRAW_TAP=1` each one is a tap error. A draw of grass or tree LOD groups
+(`DrawInstancedTriShape`) always is, except under the capture check (`CS_DCLF_PARITY_BOTH`). A game draw outside the engine's draw
 functions is a tap error by default; `CS_ORG_ENGINE_CENSUS_TAP=0` logs it instead.
 
 ### Rebuilds during play

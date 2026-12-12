@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
 #include "Features/DrawcallLimitFix/Core/Render/DrawFamilies/FamilySlots.h"
+#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 
 #include "ShaderCache.h"
 #include <Render/RenderGraph/RenderGraph.h>
@@ -29,7 +30,23 @@ namespace DCLF::Features::TreeLod
 			RenderMirror().Drain(a_frame.frame);
 		}
 
-		// DCLF's while there is something to draw, its pipelines are built and the atlas exists. Until then the engine draws tree LOD.
+		/** @brief Logs each run of frames whose tree LOD groups nobody drew, and how many of them a load's hold did not cover. */
+		void NoteUndrawn(bool a_undrawn, const char* a_why)
+		{
+			static std::uint32_t frames = 0, outsideHold = 0;
+			static const char* why = "";
+			if (a_undrawn) {
+				++frames;
+				outsideHold += LoadHold::Active() ? 0 : 1;
+				why = a_why;
+				return;
+			}
+			if (frames)
+				logger::info("[DCLF] tree LOD: nobody drew it for {} frames ({} of them outside a load's hold), last because {}", frames, outsideHold, why);
+			frames = outsideHold = 0;
+		}
+
+		// DCLF's while there is something to draw, its pipelines are built and the atlas exists. Nothing else draws tree LOD.
 		bool Decide(const Api::DrawFamilyFrame& a_frame)
 		{
 			if (!RenderMirror().Size())
@@ -39,6 +56,7 @@ namespace DCLF::Features::TreeLod
 			const bool owned = a_frame.Pipelines(ready);
 			if (!ready && a_frame.waits)
 				*a_frame.waits = true;
+			NoteUndrawn(!owned, ready ? "its pipelines are not in the adopted revision" : "its tables or atlas are not there");
 			return owned;
 		}
 
@@ -62,7 +80,7 @@ namespace DCLF::Features::TreeLod
 			.label = "tree LOD",
 			.keyName = "tree-lod",
 			.sourcePath = "Data/Shaders/DistantTree.hlsl",
-			.nativeNote = "tree LOD stays native",
+			.nativeNote = "nobody draws tree LOD",
 			.descriptors = { .colour = static_cast<std::uint32_t>(TreeFlag::Deferred) | kTreeAlphaTest,
 				.depth = static_cast<std::uint32_t>(TreeTechnique::Depth) | kTreeAlphaTest,
 				.forward = kTreeAlphaTest },
