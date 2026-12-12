@@ -1030,4 +1030,46 @@ void ScreenSpaceGI::DrawSSGI()
 	context->CSSetShader(nullptr, nullptr, 0);
 }
 
+std::vector<ViewMode::Definition> ScreenSpaceGI::GetViewModes()
+{
+	std::vector<ViewMode::Definition> views;
+	// The buffers are only written while SSGI runs; outside that the view shows nothing rather than a stale frame.
+	auto source = [this](Texture2D* a_texture) -> ViewMode::TextureSource {
+		if (!loaded || !settings.Enabled || !a_texture)
+			return {};
+		return { a_texture->srv.get(), ViewMode::DynamicResolutionUV() };
+	};
+
+	{
+		ViewMode::Definition view;
+		view.id = "ambient_visibility";
+		view.name = T(TKEY("view_ambient_visibility"), "Ambient Visibility");
+		view.description = T(TKEY("view_ambient_visibility_description"), "How open each surface is to its surroundings after denoising. Dark is occluded, white is open.");
+		view.kind = ViewMode::Kind::Texture;
+		view.texture.getSource = [source, this]() { return source(texAoOutput.get()); };
+		view.texture.channels = ViewMode::Channels::R;
+		// The buffer stores occlusion; the composite uses 1 - value, so the view shows the same.
+		view.texture.invert = true;
+		view.texture.valueLabel = T(TKEY("view_ambient_visibility_legend"), "Ambient visibility");
+		views.push_back(std::move(view));
+	}
+
+	{
+		ViewMode::Definition view;
+		view.id = "indirect_light";
+		view.name = T(TKEY("view_indirect_light"), "Indirect Light");
+		view.description = T(TKEY("view_indirect_light_description"), "Brightness of the bounced light SSGI found for each surface, before it is applied. Needs Indirect Lighting on.");
+		view.kind = ViewMode::Kind::Texture;
+		view.texture.getSource = [source, this]() { return settings.EnableGI ? source(texIlY[outputIlIdx].get()) : ViewMode::TextureSource{}; };
+		// The first spherical harmonic coefficient: the average brightness over all directions.
+		view.texture.channels = ViewMode::Channels::R;
+		view.texture.encoding = ViewMode::Encoding::Heatmap;
+		view.texture.rangeMax = 0.5f;
+		view.texture.valueLabel = T(TKEY("view_indirect_light_legend"), "Indirect light brightness");
+		views.push_back(std::move(view));
+	}
+
+	return views;
+}
+
 #undef I18N_KEY_PREFIX

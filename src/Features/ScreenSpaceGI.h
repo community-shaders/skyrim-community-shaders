@@ -32,6 +32,8 @@ public:
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
+	/** @brief Ambient visibility and indirect light buffers, for View Modes. */
+	virtual std::vector<ViewMode::Definition> GetViewModes() override;
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
