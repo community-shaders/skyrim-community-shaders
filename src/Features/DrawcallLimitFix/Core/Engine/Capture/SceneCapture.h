@@ -14,6 +14,7 @@
 #include <winrt/base.h>
 
 #include "Features/DrawcallLimitFix/Api/EntryRanges.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/NodeKinds.h"
 
 struct ID3D11Buffer;
 
@@ -26,22 +27,6 @@ namespace DCLF::SceneCapture
 	 * Only what holds still between writer events is a record. Per-frame values belong to FrameValues. Records hold no references.
 	 */
 
-	enum NodeKind : std::uint16_t
-	{
-		kKindGeometry = 1u << 0,
-		kKindNode = 1u << 1,
-		kKindSwitch = 1u << 2,
-		kKindBillboard = 1u << 3,
-		kKindOrdered = 1u << 4,
-		kKindMultiBound = 1u << 5,
-		kKindFadeNode = 1u << 6,
-		kKindFaceGen = 1u << 7,
-		kKindTree = 1u << 8,
-		kKindCaptured = 1u << 9,  // a node capture contribution's exact RTTI, whose list is captured
-		kKindLeafAnim = 1u << 10,  // a BSLeafAnimNode or a BSTreeNode (which derives from it): a node whose leaves the tree manager clocks
-		// With kKindBillboard, the face mode (userFlags & 7, +0x128) in bits 13-15.
-		kKindBillboardModeShift = 13,
-	};
 	/** @brief A billboard node record's face mode. */
 	inline constexpr std::uint32_t BillboardModeOf(std::uint16_t a_kind) { return (a_kind >> kKindBillboardModeShift) & 7u; }
 
@@ -86,9 +71,11 @@ namespace DCLF::SceneCapture
 		const void* rtti = nullptr;
 		std::uintptr_t onVisible = 0;  // the class's OnVisible (vtable slot 0x34), taken with rtti
 		std::uint16_t kind = 0;
+		std::uint8_t gate = 0;  // the portal culls' node by its exact class: 0 for none, else 1 + ScenePublish::GateNode::Kind. Goes with kind.
 		std::uint32_t flags = 0;
 		const void* userData = nullptr;
 		std::uint8_t formType = 0;
+		std::uint32_t formID = 0;
 		bool actor = false;
 		/** @brief Whether the record's reference is an ActorCharacter. */
 		bool IsActorCharacter() const { return userData && formType == static_cast<std::uint8_t>(RE::FormType::ActorCharacter); }

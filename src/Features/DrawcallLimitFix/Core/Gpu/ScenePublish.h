@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,7 @@ namespace RE
 namespace DCLF::SceneCapture
 {
 	struct Update;
+	struct Records;
 }
 
 /**
@@ -211,6 +213,9 @@ namespace DCLF::ScenePublish
 		bool shape = false;             // a multibound node with a multibound shape and without kAlwaysDraw
 	};
 
+	/** @brief a_node's kind if the portal culls act on it. By its vtable, which tells the exact class. Any thread. */
+	std::optional<GateNode::Kind> GateKindOf(const RE::NiAVObject& a_node);
+
 	/** @brief What an in-world attach reads of one node for the index, beside the capture's records (LoadedCheck). */
 	struct SeedNode
 	{
@@ -385,8 +390,10 @@ namespace DCLF::ScenePublish
 	* structure (their ordered node, the fade nodes on their chain, their ordinals, the portal gates on it), read on this thread. Then the
 	* main cull input's structure note runs again for a_parent, so a judge that read the old gates during this edit judges again.
 	* a_ticket: the attach's number (SceneCapture::NextSequence), taken under an open SequenceHold before a_inWorld was read.
+	* a_captured: the attach's capture of a_child, taken under a_ticket. Null for none: the subtree is then walked again.
 	*/
-	void NoteAttached(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, std::uint64_t a_ticket);
+	void NoteAttached(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, std::uint64_t a_ticket,
+		const SceneCapture::Records* a_captured);
 
 	/** @brief Any thread, right before the engine detaches a_child from a_parent. The cost does not depend on the subtree's size. */
 	void NoteDetaching(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld);

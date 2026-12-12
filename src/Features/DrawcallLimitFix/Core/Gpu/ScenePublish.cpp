@@ -2,6 +2,7 @@
 // ScenePublish.h.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/AttachSeed.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneIndex.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
@@ -415,44 +416,54 @@ namespace DCLF::ScenePublish
 			});
 		}
 
+		/** @brief a_property's, and a_alpha's, values now into a record's. Whether they changed. */
+		bool ReadPropertyInto(const void* a_property, PropertyValues& a_values)
+		{
+			const auto before = a_values;
+			a_values = ReadProperty(*static_cast<const RE::BSShaderProperty*>(a_property), true);
+			return std::memcmp(&before, &a_values, sizeof(before)) != 0;
+		}
+		bool ReadAlphaInto(const void* a_alpha, AlphaValues& a_values)
+		{
+			const auto flags = static_cast<const RE::NiAlphaProperty*>(a_alpha)->alphaFlags;
+			return std::exchange(a_values.flags, flags) != flags;
+		}
+
 		/** @brief One more in-world geometry uses a_property, read now when a_read or when the index does not hold it. */
 		void UseProperty(Index& a_index, const RE::BSShaderProperty* a_property, bool a_read)
 		{
-			if (!a_property || (!a_read && a_index.properties.AddUser(a_property)))
-				return;
-			const auto seq = NextSeq();
-			a_index.properties.Use(a_property, seq, ReadProperty(*a_property, true));
+			if (a_property && (a_read || !a_index.properties.AddUser(a_property)))
+				a_index.properties.Use(a_property, [&](PropertyValues& a_values) { return ReadPropertyInto(a_property, a_values); });
 		}
 
 		void UseAlpha(Index& a_index, const RE::NiAlphaProperty* a_alpha, bool a_read)
 		{
-			if (!a_alpha || (!a_read && a_index.alphas.AddUser(a_alpha)))
-				return;
-			const auto seq = NextSeq();
-			a_index.alphas.Use(a_alpha, seq, AlphaValues{ a_alpha->alphaFlags });
+			if (a_alpha && (a_read || !a_index.alphas.AddUser(a_alpha)))
+				a_index.alphas.Use(a_alpha, [&](AlphaValues& a_values) { return ReadAlphaInto(a_alpha, a_values); });
 		}
 
 		/**
 		* @brief a_node's part in the portal culls, if any, as the engine's OnVisible of its exact class acts: a room, a portal shared node, or
 		* a multibound node with its cull mode and whether its shape is tested. On the editing thread.
 		*/
-		void NoteGate(const RE::NiAVObject& a_node, std::size_t a_at, std::vector<Index::GateAt>& a_out)
+		std::optional<Index::GateAt> GateOf(const RE::NiAVObject& a_node)
 		{
-			static const std::uintptr_t room = RE::VTABLE_BSMultiBoundRoom[0].address();
-			static const std::uintptr_t shared = RE::VTABLE_BSPortalSharedNode[0].address();
-			static const std::uintptr_t multiBound = RE::VTABLE_BSMultiBoundNode[0].address();
 			constexpr std::uint32_t kAlwaysDraw = 1u << 11;
-			const auto at = static_cast<std::uint16_t>(a_at);
-			if (Engine::VtableIs(&a_node, shared)) {
-				a_out.push_back({ at, GateNode::Kind::Shared });
-				return;
-			}
-			const bool isRoom = Engine::VtableIs(&a_node, room);
-			if (!isRoom && !Engine::VtableIs(&a_node, multiBound))
-				return;
+			const auto kind = GateKindOf(a_node);
+			if (!kind)
+				return std::nullopt;
+			if (*kind == GateNode::Kind::Shared)
+				return Index::GateAt{ 0, *kind };
 			const auto& data = static_cast<const RE::BSMultiBoundNode&>(a_node).GetRuntimeData();
-			a_out.push_back({ at, isRoom ? GateNode::Kind::Room : GateNode::Kind::MultiBound, static_cast<std::uint8_t>(data.cullingMode),
-				!isRoom && data.multiBound && !(Engine::FlagsOf(&a_node) & kAlwaysDraw) });
+			return Index::GateAt{ 0, *kind, static_cast<std::uint8_t>(data.cullingMode),
+				*kind == GateNode::Kind::MultiBound && data.multiBound && !(Engine::FlagsOf(&a_node) & kAlwaysDraw) };
+		}
+
+		/** @brief Whether the main thread writes what a_reference, of form type a_type, owns: the player's parts and the projectiles. */
+		bool MainOwner(const void* a_reference, RE::FormType a_type)
+		{
+			static const void* const player = RE::PlayerCharacter::GetSingleton();
+			return a_reference == player || (a_type >= RE::FormType::ProjectileMissile && a_type <= RE::FormType::ProjectileBarrier);
 		}
 
 		/**
@@ -462,7 +473,6 @@ namespace DCLF::ScenePublish
 		void WalkChain(const RE::BSGeometry& a_geometry, Structure& a_out, const void* a_detaching = nullptr)
 		{
 			static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
-			static const void* const player = RE::PlayerCharacter::GetSingleton();
 			a_out.chain.clear();
 			a_out.gates.clear();
 			a_out.fadeNodes.clear();
@@ -481,8 +491,7 @@ namespace DCLF::ScenePublish
 				if (a_out.owners.empty()) {
 					a_out.ownerType = owner->GetFormType();
 					a_out.ownerID = owner->GetFormID();
-					const auto type = a_out.ownerType;
-					a_out.mainOwned = owner == player || (type >= RE::FormType::ProjectileMissile && type <= RE::FormType::ProjectileBarrier);
+					a_out.mainOwned = MainOwner(owner, a_out.ownerType);
 				}
 				a_out.owners.push_back(owner);
 				a_out.ownerForms.push_back({ owner->GetFormType(), owner->GetFormID() });
@@ -494,7 +503,10 @@ namespace DCLF::ScenePublish
 				return;
 			for (RE::NiAVObject* node = a_geometry.parent; node && a_out.chain.size() < Engine::kMaxParentDepth; node = node == a_detaching ? nullptr : node->parent) {
 				a_out.chain.push_back(node);
-				NoteGate(*node, a_out.chain.size() - 1, a_out.gates);
+				if (auto gate = GateOf(*node)) {
+					gate->at = static_cast<std::uint16_t>(a_out.chain.size() - 1);
+					a_out.gates.push_back(*gate);
+				}
 				if (!a_out.ordered && node->GetRTTI() == orderedRtti.get())
 					a_out.ordered = node;
 				if (node->AsFadeNode())
@@ -1257,12 +1269,9 @@ namespace DCLF::ScenePublish
 		/** @brief Whether a_object's nearest reference is the player or a projectile, which the main thread writes between seals. */
 		bool MainOwned(const RE::NiAVObject* a_object)
 		{
-			static const void* const player = RE::PlayerCharacter::GetSingleton();
 			for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
-				if (const auto* owner = Engine::Lifetime::ReferenceOf(*a_object)) {
-					const auto type = owner->GetFormType();
-					return owner == player || (type >= RE::FormType::ProjectileMissile && type <= RE::FormType::ProjectileBarrier);
-				}
+				if (const auto* owner = Engine::Lifetime::ReferenceOf(*a_object))
+					return MainOwner(owner, owner->GetFormType());
 			return false;
 		}
 
@@ -2583,6 +2592,17 @@ namespace DCLF::ScenePublish
 		g_index.properties.TouchWorld(a_property, [&](PropertyValues& a_values) { a_values.shading = ReadShadingInputs(*a_property); });
 	}
 
+	std::optional<GateNode::Kind> GateKindOf(const RE::NiAVObject& a_node)
+	{
+		static const std::uintptr_t room = RE::VTABLE_BSMultiBoundRoom[0].address();
+		static const std::uintptr_t shared = RE::VTABLE_BSPortalSharedNode[0].address();
+		static const std::uintptr_t multiBound = RE::VTABLE_BSMultiBoundNode[0].address();
+		return Engine::VtableIs(&a_node, shared)     ? std::optional(GateNode::Kind::Shared) :
+		       Engine::VtableIs(&a_node, room)       ? std::optional(GateNode::Kind::Room) :
+		       Engine::VtableIs(&a_node, multiBound) ? std::optional(GateNode::Kind::MultiBound) :
+		                                               std::nullopt;
+	}
+
 	SeedNode ReadSeedNode(const RE::NiAVObject& a_node)
 	{
 		SeedNode seed;
@@ -2590,12 +2610,10 @@ namespace DCLF::ScenePublish
 		std::copy(std::begin(values.bound), std::end(values.bound), seed.bound);
 		seed.lodType = values.lodType;
 		seed.ignoreFade = values.ignoreFade;
-		std::vector<Index::GateAt> gates;
-		NoteGate(a_node, 0, gates);
-		if (!gates.empty()) {
-			seed.gate = static_cast<std::uint8_t>(1 + static_cast<std::uint8_t>(gates[0].kind));
-			seed.cullingMode = gates[0].cullingMode;
-			seed.shape = gates[0].shape;
+		if (const auto gate = GateOf(a_node)) {
+			seed.gate = static_cast<std::uint8_t>(1 + static_cast<std::uint8_t>(gate->kind));
+			seed.cullingMode = gate->cullingMode;
+			seed.shape = gate->shape;
 		}
 		return seed;
 	}
@@ -2753,20 +2771,114 @@ namespace DCLF::ScenePublish
 			return updated;
 		}
 
+		GeometryValues PointersOf(const RE::BSGeometry& a_geometry)
+		{
+			const auto& data = a_geometry.GetGeometryRuntimeData();
+			return { data.shaderProperty.get(), data.alphaProperty.get(), LayerPropertyOf(a_geometry) };
+		}
+
+		/** @brief An attach's end: its geometries' placements, and the counts. */
+		void SeedPlacements(Index& a_index, const RE::NiAVObject& a_root, std::span<const void* const> a_geometries, std::uint64_t a_ticket, std::uint64_t a_start)
+		{
+			{
+				// The attach is a write hook: the geometries' transform halves are taken now, and their writers' publishes take them again.
+				// A geometry the world update has not placed yet is Pending until the update's hook (NiAVObject::Update's POST,
+				// PublishPlacementsUnder) or a writer's publish takes it again.
+				const Engine::LiveReads::HookScope hook;
+				const std::shared_lock structures(a_index.structureLock);
+				ankerl::unordered_dense::map<const RE::NiAVObject*, bool> updated;
+				for (const void* key : a_geometries) {
+					const auto it = a_index.structures.find(key);
+					if (it == a_index.structures.end() || !a_index.Seeds(it->second, a_ticket))
+						continue;
+					const auto& geometry = *static_cast<const RE::BSGeometry*>(key);
+					const bool worldUpdated = WorldUpdated(geometry, a_root, updated);
+					if (!worldUpdated)
+						g_stats.seedsBeforeUpdate.fetch_add(1, std::memory_order_relaxed);
+					TakePlacement(a_index, geometry, a_ticket, CarriesPalette(it->second), worldUpdated);
+				}
+			}
+			Wake();
+			const auto ns = NowNs() - a_start;
+			g_stats.worldAttaches.fetch_add(1, std::memory_order_relaxed);
+			g_stats.worldGeometries.fetch_add(a_geometries.size(), std::memory_order_relaxed);
+			g_stats.worldNs.fetch_add(ns, std::memory_order_relaxed);
+			AddMax(g_stats.worldMaxNs, ns);
+		}
+
+		/** @brief The probe: an attach off the main thread is slow, with its number held open. */
+		void ProbeSlowAttach()
+		{
+			if (g_probeNs && !FrameAnchors::IsMainThread())
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+
+		/** @brief InstallAttach's engine reads, in the attach hook. */
+		struct AttachReads
+		{
+			Index& index;
+			std::uint64_t ticket;
+
+			static const RE::NiAVObject& At(const void* a_object) { return *static_cast<const RE::NiAVObject*>(a_object); }
+			std::uint64_t Order() const { return NextSeq(); }
+			GeometryValues Pointers(const void* a_geometry) const { return PointersOf(static_cast<const RE::BSGeometry&>(At(a_geometry))); }
+			bool ReadProperty(const void* a_property, PropertyValues& a_values) const { return ReadPropertyInto(a_property, a_values); }
+			bool ReadAlpha(const void* a_alpha, AlphaValues& a_values) const { return ReadAlphaInto(a_alpha, a_values); }
+			void Watch(const void* a_node) const { WatchNode(index, &At(a_node), ticket); }
+			bool SharedFadeNode(const void* a_node) const { return a_node == Engine::EmptyFadeNode(); }
+			Index::GateAt Gate(const void* a_node) const { return GateOf(At(a_node)).value_or(Index::GateAt{}); }
+			Index::GeometryRef Reference(const void* a_geometry) const { return Index::GeometryRef(const_cast<RE::BSGeometry*>(static_cast<const RE::BSGeometry*>(&At(a_geometry)))); }
+			void Ordinals(const void* a_node, Index::Ordinals& a_out) const { OrdinalsUnder(static_cast<const RE::NiNode&>(At(a_node)), nullptr, a_out); }
+			template <class Visit>
+			void Above(const void* a_root, Visit&& a_visit) const
+			{
+				static const REL::Relocation<const RE::NiRTTI*> ordered{ RE::BSOrderedNode::Ni_RTTI };
+				static const REL::Relocation<const RE::NiRTTI*> multiBound{ RE::BSMultiBoundNode::Ni_RTTI };
+				for (RE::NiAVObject* node = At(a_root).parent; node; node = node->parent) {
+					const auto* reference = Engine::Lifetime::ReferenceAtHook(*node);
+					const auto type = reference ? reference->GetFormType() : RE::FormType::None;
+					const auto* rtti = node->GetRTTI();
+					a_visit(AboveNode<IndexTypes>{ node, reference, Engine::Lifetime::ReferenceOf(*node) != nullptr, reference && MainOwner(reference, type), type,
+						reference ? reference->GetFormID() : 0, rtti == ordered.get(), node->AsFadeNode() != nullptr, rtti == multiBound.get(), GateOf(*node) });
+				}
+			}
+		};
+
 		/**
 		* @brief An in-world attach, on the attaching thread right after the engine's attach: every geometry under a_root gets its records
-		* (geometry, properties, alpha, fade node, listed root) and its structure, read now, marked as the world's. The records then follow the
-		* writers' events like a kept set's, so a geometry kept later composes from them with no engine read.
+		* (geometry, properties, alpha, fade node, listed root) and its structure, marked as the world's. The records then follow the writers'
+		* events like a kept set's, so a geometry kept later composes from them with no engine read. False, and nothing done, when a_captured
+		* cannot be used.
+		*/
+		bool SeedCaptured(Index& a_index, const RE::NiAVObject& a_root, const SceneCapture::Records& a_captured, std::uint64_t a_ticket)
+		{
+			static const REL::Relocation<const RE::NiRTTI*> multiBound{ RE::BSMultiBoundNode::Ni_RTTI };
+			const auto start = NowNs();
+			auto prepared = PrepareAttach<IndexTypes>(a_captured.nodes, multiBound.get(), Engine::kMaxParentDepth, &MainOwner);
+			if (!prepared || prepared->root != &a_root)
+				return false;
+			ProbeSlowAttach();
+			const auto geometries = InstallAttach(a_index, std::move(*prepared), a_ticket, AttachReads{ a_index, a_ticket });
+			if (!geometries.empty())
+				SeedPlacements(a_index, a_root, geometries, a_ticket, start);
+			return true;
+		}
+
+		/**
+		* @brief As SeedCaptured, from a walk of the live graph: for an attach with no capture, and the check's index, so that the check does not
+		* depend on the code it checks.
 		*/
 		void SeedAttached(Index& a_index, const RE::NiAVObject& a_root, std::uint64_t a_ticket)
 		{
 			const auto start = NowNs();
 			std::vector<RE::BSGeometry*> geometries;
-			std::vector<const void*> objects;
+			std::vector<const void*> objects, keys;
 			Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
 				objects.push_back(&a_object);
-				if (auto* geometry = a_object.AsGeometry())
+				if (auto* geometry = a_object.AsGeometry()) {
 					geometries.push_back(geometry);
+					keys.push_back(geometry);
+				}
 			});
 			a_index.NoteBack(objects, a_ticket);
 			for (const void* node : a_index.BoundInWorld(objects))
@@ -2778,20 +2890,18 @@ namespace DCLF::ScenePublish
 			walked.reserve(geometries.size());
 			std::vector<const void*> sortNodes;
 			for (auto* geometry : geometries) {
-				const auto& data = geometry->GetGeometryRuntimeData();
 				const RE::BSShaderProperty *property = nullptr, *layer = nullptr;
 				// Properties and alphas are shared between geometries (a model's copies): each stays the world's while one in-world geometry uses
 				// it. The new ones are used before the record names them, and the ones it named let go after.
 				auto seeded = Seeded::Outdated;
 				while (seeded == Seeded::Outdated) {
 					const auto seq = NextSeq();
-					property = data.shaderProperty.get();
-					layer = LayerPropertyOf(*geometry);
-					const auto* alpha = data.alphaProperty.get();
+					const auto values = PointersOf(*geometry);
+					property = static_cast<const RE::BSShaderProperty*>(values.property);
+					layer = static_cast<const RE::BSShaderProperty*>(values.layer);
 					UseProperty(a_index, property, true);
 					UseProperty(a_index, layer, true);
-					UseAlpha(a_index, alpha, true);
-					const GeometryValues values{ property, alpha, layer };
+					UseAlpha(a_index, static_cast<const RE::NiAlphaProperty*>(values.alpha), true);
 					GeometryValues before;
 					seeded = a_index.geometries.Seed(geometry, a_ticket, seq, values, before);
 					if (seeded != Seeded::Entered) {
@@ -2800,6 +2910,9 @@ namespace DCLF::ScenePublish
 						a_index.properties.RemoveUser(gone.layer);
 						a_index.alphas.RemoveUser(gone.alpha);
 					}
+					// A new record: a swap since the read found none to write (AttachSeed.h).
+					if (seeded == Seeded::Entered && !(PointersOf(*geometry) == values))
+						seeded = Seeded::Outdated;
 				}
 				if (seeded == Seeded::Stale)
 					continue;
@@ -2822,9 +2935,7 @@ namespace DCLF::ScenePublish
 				for (const auto& [node, index] : at.structure.fadeNodes)
 					sortNodes.push_back(node);
 			}
-			// The probe: an attach off the main thread is slow, with its number held open.
-			if (g_probeNs && !FrameAnchors::IsMainThread())
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			ProbeSlowAttach();
 			std::ranges::sort(sortNodes);
 			sortNodes.erase(std::ranges::unique(sortNodes).begin(), sortNodes.end());
 			Index::SortNodes ordinals(sortNodes.size());
@@ -2833,28 +2944,7 @@ namespace DCLF::ScenePublish
 				OrdinalsUnder(*static_cast<const RE::NiNode*>(sortNodes[i]), nullptr, ordinals[i].second);
 			}
 			a_index.LinkWalked(walked, ordinals);
-			{
-				// The attach is a write hook: the geometries' transform halves are taken now, and their writers' publishes take them again.
-				// A geometry the world update has not placed yet is Pending until the update's hook (NiAVObject::Update's POST,
-				// PublishPlacementsUnder) or a writer's publish takes it again.
-				const Engine::LiveReads::HookScope hook;
-				const std::shared_lock structures(a_index.structureLock);
-				ankerl::unordered_dense::map<const RE::NiAVObject*, bool> updated;
-				for (const auto* geometry : geometries) {
-					if (!a_index.SeedsPlacement(geometry, a_ticket))
-						continue;
-					const bool worldUpdated = WorldUpdated(*geometry, a_root, updated);
-					if (!worldUpdated)
-						g_stats.seedsBeforeUpdate.fetch_add(1, std::memory_order_relaxed);
-					TakePlacement(a_index, *geometry, a_ticket, CarriesPalette(a_index.structures.find(geometry)->second), worldUpdated);
-				}
-			}
-			Wake();
-			const auto ns = NowNs() - start;
-			g_stats.worldAttaches.fetch_add(1, std::memory_order_relaxed);
-			g_stats.worldGeometries.fetch_add(geometries.size(), std::memory_order_relaxed);
-			g_stats.worldNs.fetch_add(ns, std::memory_order_relaxed);
-			AddMax(g_stats.worldMaxNs, ns);
+			SeedPlacements(a_index, a_root, keys, a_ticket, start);
 		}
 
 		// ---- The check's detaches: the live graph walked before the engine's detach, and the subtree taken out at once ----
@@ -3029,7 +3119,8 @@ namespace DCLF::ScenePublish
 		CheckAfterLeave();
 	}
 
-	void NoteAttached(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, std::uint64_t a_ticket)
+	void NoteAttached(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, std::uint64_t a_ticket,
+		const SceneCapture::Records* a_captured)
 	{
 		if (!a_child || !Publishing())
 			return;
@@ -3055,7 +3146,8 @@ namespace DCLF::ScenePublish
 				// A watched node attached elsewhere (an arrow stuck in an actor) answers to its new parent's references: keyed again, read now.
 				RekeyNode(a_index, a_child);
 				// The records are seeded here, on the attaching thread, so a geometry's first sample reads no engine.
-				SeedAttached(a_index, *a_child, a_ticket);
+				if (!a_captured || &a_index != &g_index || !SeedCaptured(a_index, *a_child, *a_captured, a_ticket))
+					SeedAttached(a_index, *a_child, a_ticket);
 			});
 		NoteGatesChanged(a_parent);
 	}

@@ -11,6 +11,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Snapshot/CopyGroup.h"
@@ -120,10 +121,10 @@ namespace DCLF::SceneCapture
 		std::uint32_t d = 0;
 		d |= parent != a_o.parent ? kParent : 0u;
 		d |= rtti != a_o.rtti ? kRtti : 0u;
-		d |= kind != a_o.kind ? kKind : 0u;
+		d |= (kind != a_o.kind || gate != a_o.gate) ? kKind : 0u;
 		d |= ((flags ^ a_o.flags) & 1u) ? kHidden : 0u;
 		d |= ((flags ^ a_o.flags) & RecordFlags(kind)) ? kFlags : 0u;
-		d |= (userData != a_o.userData || formType != a_o.formType || actor != a_o.actor) ? kUserData : 0u;
+		d |= (userData != a_o.userData || formType != a_o.formType || formID != a_o.formID || actor != a_o.actor) ? kUserData : 0u;
 		d |= controllers != a_o.controllers ? kControllers : 0u;
 		d |= body != a_o.body ? kBody : 0u;
 		d |= children != a_o.children ? kChildren : 0u;
@@ -197,8 +198,10 @@ namespace DCLF::SceneCapture
 			rtti = a_o.rtti;
 			onVisible = a_o.onVisible;
 		}
-		if (a_f & kKind)
+		if (a_f & kKind) {
 			kind = a_o.kind;
+			gate = a_o.gate;
+		}
 		if (a_f & kHidden)
 			flags = (flags & ~1u) | (a_o.flags & 1u);
 		if (a_f & kFlags)
@@ -206,6 +209,7 @@ namespace DCLF::SceneCapture
 		if (a_f & kUserData) {
 			userData = a_o.userData;
 			formType = a_o.formType;
+			formID = a_o.formID;
 			actor = a_o.actor;
 		}
 		if (a_f & kControllers)
@@ -424,6 +428,7 @@ namespace DCLF::SceneCapture
 		if (const auto* reference = a_object.GetUserData()) {
 			r.userData = reference;
 			r.formType = static_cast<std::uint8_t>(reference->GetFormType());
+			r.formID = reference->GetFormID();
 			r.actor = const_cast<RE::TESObjectREFR*>(reference)->IsActor();
 			r.emittance = EmittanceOf(*reference);
 		}
@@ -436,6 +441,8 @@ namespace DCLF::SceneCapture
 		if (!node)
 			return r;
 		r.kind |= kKindNode;
+		if (const auto gate = ScenePublish::GateKindOf(a_object))
+			r.gate = static_cast<std::uint8_t>(1 + static_cast<std::uint8_t>(*gate));
 		const auto& children = node->GetChildren();
 		for (std::uint16_t i = 0; i < children.free_idx(); ++i)
 			r.children.push_back(children[i].get());
@@ -451,7 +458,8 @@ namespace DCLF::SceneCapture
 		}
 		if (netimmerse_cast<RE::NiBillboardNode*>(node))
 			r.kind |= kKindBillboard | static_cast<std::uint16_t>(PlacementRows::BillboardFaceMode(node) << kKindBillboardModeShift);
-		r.kind |= netimmerse_cast<RE::BSOrderedNode*>(node) ? kKindOrdered : 0u;
+		static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
+		r.kind |= r.rtti == orderedRtti.get() ? kKindOrdered : 0u;
 		r.kind |= netimmerse_cast<RE::BSMultiBoundNode*>(node) ? kKindMultiBound : 0u;
 		r.kind |= netimmerse_cast<RE::BSFaceGenNiNode*>(node) ? kKindFaceGen : 0u;
 		// Use the engine's own test, the AsFadeNode vtable call every fade writer uses, not the RTTI chain.

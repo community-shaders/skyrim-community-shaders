@@ -186,7 +186,7 @@ namespace DCLF::ScenePublish
 			MarkWorld(shard, it, false);
 		}
 
-		/** @brief One more in-world geometry uses a_key, which makes it the world's. False when it has no record: Use makes one. */
+		/** @brief One more in-world geometry uses a_key, which makes it the world's. False, and nothing done, when it has no record. */
 		bool AddUser(const void* a_key)
 		{
 			auto& shard = ShardOf(a_key);
@@ -199,8 +199,12 @@ namespace DCLF::ScenePublish
 			return true;
 		}
 
-		/** @brief AddUser, with a_values read just now and the record made when missing. */
-		void Use(const void* a_key, std::uint64_t a_seq, const V& a_values)
+		/**
+		* @brief AddUser with the record made when missing, then a_read(values), under the record's lock and newest by definition as in
+		* Refresh: a_read reads the values live and returns whether they changed. A writer that found no record wrote before this read.
+		*/
+		template <class F>
+		void Use(const void* a_key, F&& a_read)
 		{
 			auto& shard = ShardOf(a_key);
 			const std::scoped_lock lock(shard.lock);
@@ -209,11 +213,10 @@ namespace DCLF::ScenePublish
 				shard.departed.insert(a_key);
 			++it->second.users;
 			MarkWorld(shard, it, true);
-			if (it->second.seq > a_seq)
-				return;
-			it->second.seq = a_seq;
-			it->second.values = a_values;
-			Mark(shard, a_key, false);
+			const bool unread = !it->second.seq;
+			it->second.seq = order.fetch_add(1, std::memory_order_acq_rel) + 1;
+			if (a_read(it->second.values) || unread)
+				Mark(shard, a_key, false);
 		}
 
 		/**
