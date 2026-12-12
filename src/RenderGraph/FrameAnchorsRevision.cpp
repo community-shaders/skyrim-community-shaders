@@ -391,19 +391,26 @@ namespace FrameAnchors
 		auto& state = Anchors();
 		if (!state.host)
 			return;
+		// One epoch with recordings a frame: a check walks everything a recording bound, and nothing waits for the memory.
 		static std::uint64_t checkedAt = 0;
+		static std::uint32_t next = 0, left = 0;
 		const auto serial = org::BackingVersion::SupersededSerial();
-		if (serial == checkedAt)
+		if (std::exchange(checkedAt, serial) != serial)
+			left = kDeclared;
+		if (!left)
 			return;
-		checkedAt = serial;
 		auto lock = Guard();
 		auto& host = *state.host;
-		for (std::uint32_t d = 0; d < kDeclared; ++d)
+		for (bool checked = false; left && !checked; --left) {
+			const auto d = next;
+			next = (next + 1) % kDeclared;
 			if (state.declaredEpochs[d])
 				state.declaredRecordings[d].cache.EraseIf([&](const SegmentRecording& a_kept) {
+					checked = true;
 					const auto& status = a_kept.LockedStatus();
 					return status.Ready() && !status.recordings.empty() && status.recordings.front() &&
 					       !host.EpochRecordingBackingsCurrent(*status.recordings.front(), a_kept.key.slot);
 				});
+		}
 	}
 }
