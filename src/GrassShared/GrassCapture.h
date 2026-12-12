@@ -97,15 +97,12 @@ namespace GrassShared
 		// The engine attached queued groups (generated grass, queued cache groups) to their shapes, without AddGroup: a sink that
 		// takes indices finds them itself (as Grass Optimizations' store scans its registered shapes); add sinks get them as adds.
 		void (*attached)() = nullptr;
-		// A group added to a grass shape, read: its records and the shape's state now.
+		// A group added to a grass shape, read: its records and the shape's state now. A group that cannot be read is logged, not added.
 		void (*add)(const AddEvent&) = nullptr;
 		// A group the engine removed from a shape (a cell's unload), after the removal; any shape, grass or not.
 		void (*removeGroup)(RE::BSMultiStreamInstanceTriShape*, uint32_t group, uint64_t seq) = nullptr;
 		// Every BSMultiStreamInstanceTriShape destruction, grass or not, captured or not.
 		void (*remove)(RE::BSMultiStreamInstanceTriShape*, uint64_t seq) = nullptr;
-		// A grass shape's group whose records could not be read for add (no CPU records, stride != kGrassStride, no texture,
-		// lighting material or mesh). The engine still draws it, so a consumer that hides grass wholesale must not.
-		void (*rejected)(RE::BSMultiStreamInstanceTriShape*, uint32_t group, uint64_t seq) = nullptr;
 		// The sink draws every group from its own copy of the records now, so a group added gets no GPU buffer.
 		bool (*ownsRecords)() = nullptr;
 	};

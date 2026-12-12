@@ -26,31 +26,13 @@ namespace DCLF
 	 * A member of the frame's DCLF set, or an object waiting to join, has its passes withheld from every view DCLF draws.
 	 * During a load's hold, every pass of DCLF's classes into those views is withheld. Runs on whatever thread the engine registers on.
 	 *
-	 * Lighting passes are also recorded for observers only, since DCLF draws nothing from registrations. The hook is on
-	 * BSBatchRenderer::RegisterPass (vfunc 0x02), because only there do technique and subPass exist.
-	 * Registration is concurrent, so entries go into a fixed buffer with an atomic cursor that the render thread drains once a frame.
+	 * Registration is concurrent, so the counts are atomics that the render thread takes once a frame.
 	 */
 	class PassCapture
 	{
 	public:
-		struct Entry
-		{
-			const RE::BSGeometry* geometry = nullptr;
-			const RE::BSRenderPass* pass = nullptr;
-			const RE::BSBatchRenderer* batch = nullptr;
-			std::uint32_t technique = 0;  // techniqueID, the batch group's key
-			std::uint32_t subPass = 0;
-			std::uint32_t passEnum = 0;
-			bool withheld = false;
-			std::uint8_t fadeState = 0xFF;  // the fade node's LOD state (+0x153), 0xFF without one
-			std::uint8_t hint = 0;
-		};
-
 		struct Stats
 		{
-			std::uint32_t captured = 0;  // entries the last drain saw
-			std::uint32_t overflowed = 0;
-			std::uint32_t threads = 0;
 			// Casters' Utility passes withheld from shadow views, by render mode (0xD plain, 0xE clamped, 0xF paraboloid).
 			std::array<std::uint32_t, 3> shadowWithheld{};
 			std::uint32_t volumetricWithheld = 0;  // volumetric-only passes (hint 8) kept out of batch group 15
@@ -64,7 +46,7 @@ namespace DCLF
 			std::uint32_t pendingWithheld = 0;
 			// Passes of lit objects withheld until their base mips are in.
 			std::uint32_t baseMipsWithheld = 0;
-			// Passes of DCLF's classes handed to the engine. Menu scenes are not counted.
+			// Passes of DCLF's classes whose objects the scene does not hold, mostly new ones it has yet to take. Nobody draws them. Menu scenes are not counted.
 			std::uint32_t dclfKept = 0;
 			// Lit objects' passes into the main views that nobody draws.
 			std::uint32_t mainNobodyWaiting = 0;
@@ -156,7 +138,7 @@ namespace DCLF
 		void PublishSet(std::shared_ptr<const SetSnapshot> a_set);
 		std::shared_ptr<const SetSnapshot> CurrentSet() const { return std::atomic_load(&frameSet); }
 
-		/** @brief A geometry of DCLF's classes whose passes went to the engine, as first seen in the window. */
+		/** @brief A geometry of DCLF's classes that the scene did not hold yet when its passes registered, as first seen in the window. */
 		struct KeptSample
 		{
 			std::string name;
@@ -172,7 +154,7 @@ namespace DCLF
 		};
 		/** @brief Render thread. The kept geometries since the last call, most passes first. */
 		std::vector<KeptSample> TakeKeptSamples(std::size_t a_max);
-		/** @brief One class of pass the map census saw, withheld or handed to the engine. */
+		/** @brief One class of pass the map census saw, withheld or not. */
 		struct MapClass
 		{
 			std::string shader;
@@ -263,11 +245,8 @@ namespace DCLF
 		/** @brief The render graph draws the shadow views and CS_DCLF_PARITY_BOTH is off. */
 		static bool ShadowWithholdingEnabled();
 
-		/** @brief Render thread. Takes everything registered since the last call. */
-		std::span<const Entry> Drain();
-		/** @brief Render thread. The last Drain's entries, for diagnostics. */
-		std::span<const Entry> LastDrain() const { return lastDrain; }
-
+		/** @brief Render thread, once a frame. Moves the registrations' counts since the last call into GetStats. */
+		void TakeFrameStats();
 		const Stats& GetStats() const { return stats; }
 		Stats& MutableStats() { return stats; }
 
@@ -281,17 +260,9 @@ namespace DCLF
 
 	private:
 		PassCapture();
-		static constexpr std::size_t kCapacity = 32768;
 
 		bool installed = false;
-		std::vector<Entry> entries{ kCapacity };
-		std::atomic<std::size_t> cursor{ 0 };
-		std::atomic<std::uint32_t> overflow{ 0 };
-		std::atomic<std::uint32_t> lastThread{ 0 };
-		std::atomic<std::uint32_t> threadCount{ 0 };
 		Stats stats;
-		// Valid until the next frame's registrations.
-		std::span<const Entry> lastDrain;
 		std::shared_ptr<const ShadowRendererMap> shadowRenderers;
 		std::shared_ptr<const ShadowAccumulatorMap> shadowAccumulators;
 		std::array<std::atomic<std::uint32_t>, kShadowModes> shadowWithheld{};
@@ -392,9 +363,8 @@ namespace DCLF
 
 		struct Hook;
 		friend struct Hook;
-		void Record(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass, std::uint32_t a_technique, bool a_withheld);
 		bool Withhold(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass);
-		/** @brief Counts a pass handed to the engine, with a sample by geometry. Nothing is vouched for: the engine's context drops its draws. */
+		/** @brief Counts a pass of an object the scene does not hold yet, with a sample by geometry. The engine's context drops its draws. */
 		void KeepForEngine(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass) const;
 		/**
 		 * @brief Whether a_batch is a main-view renderer now, read live. The engine makes a group's renderer at its first pass, after the

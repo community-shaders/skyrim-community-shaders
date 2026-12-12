@@ -47,13 +47,12 @@ namespace DCLF::Features::Grass
 			return node && (*reinterpret_cast<const std::uint32_t*>(node + 0xF4) & 1u) == 0;
 		}
 
-		// DCLF takes grass only when it can draw all of it. A rejected group is still engine-drawn, and withholding grass would hide it.
 		bool Decide(const Api::DrawFamilyFrame& a_frame)
 		{
 			const auto& mirror = RenderMirror();
 			if (!a_frame.scene || !TablesOf(*a_frame.scene) || !mirror.BucketSlots())
 				return false;
-			return a_frame.Pipelines(mirror.BucketSlots() <= GrassInstances::kMaxBuckets && !mirror.RejectedLive() && EngineGrassShown());
+			return a_frame.Pipelines(EngineGrassShown());
 		}
 
 		// Grass Optimizations and Grass Collision must stand down on exactly the frames whose grass passes are withheld.

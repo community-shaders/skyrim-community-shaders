@@ -44,11 +44,9 @@ namespace DCLF::Features::Lod
 			TreeWind::CaptureLodShape(a_geometry);
 		}
 
-		// A view's faces can draw the LOD roots in the engine's place only while swaps are gated. Without gates, newly shown
-		// LOD takes a few frames to bind, so the engine must keep drawing those roots.
 		bool LodRootsOwned(const Api::ViewRootFrame&)
 		{
-			return Extensions::ShowVetoRegistered() && Extensions::ObjectClassOn(Api::ObjectClass::LodObjects) && Extensions::ObjectClassOn(Api::ObjectClass::LodTerrain);
+			return Extensions::ObjectClassOn(Api::ObjectClass::LodObjects) && Extensions::ObjectClassOn(Api::ObjectClass::LodTerrain);
 		}
 
 		void Install(Api::InstallContext& a_context)

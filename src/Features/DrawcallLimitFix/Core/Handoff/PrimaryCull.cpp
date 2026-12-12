@@ -450,23 +450,20 @@ namespace DCLF
 			SyncCut(candidates, changedEntries);
 		}
 		// Switch events name the entries to read again. A resync or skipped frame reads all.
-		cut.liveEvents = Scene::SwitchEventsLive();
-		if (cut.liveEvents) {
-			if (liveStale) {
-				std::fill(cut.memberLive.begin(), cut.memberLive.end(), std::uint8_t(1));
-				for (std::uint32_t e = 0; e < cut.switchBegin.size(); ++e)
-					if (cut.switchBegin[e] != cut.switchEnd[e])
-						RefreshLive(e);
-				++cutStats.liveAll;
-			} else {
-				for (const auto* node : switchChanges)
-					if (const auto it = cut.switchEntry.find(node); it != cut.switchEntry.end()) {
-						RefreshLive(it->second);
-						++cutStats.liveEntries;
-					}
-			}
-			liveStale = false;
+		if (liveStale) {
+			std::fill(cut.memberLive.begin(), cut.memberLive.end(), std::uint8_t(1));
+			for (std::uint32_t e = 0; e < cut.switchBegin.size(); ++e)
+				if (cut.switchBegin[e] != cut.switchEnd[e])
+					RefreshLive(e);
+			++cutStats.liveAll;
+		} else {
+			for (const auto* node : switchChanges)
+				if (const auto it = cut.switchEntry.find(node); it != cut.switchEntry.end()) {
+					RefreshLive(it->second);
+					++cutStats.liveEntries;
+				}
 		}
+		liveStale = false;
 		cutStats.entriesPlanned += changedEntries.size();
 		standInLive = true;
 		for (const std::uint32_t e : std::exchange(walkRefresh, {}))
@@ -904,17 +901,6 @@ namespace DCLF
 			++out.notAdmitted;
 			return true;
 		}
-		// NiSwitchNode::OnVisible updates a stale selected child before culling. Switch events do that on change, and without them the engine culls this entry.
-		if (!cut.liveEvents) {
-			for (std::uint32_t w = cut.switchBegin[e]; w < cut.switchEnd[e]; ++w) {
-				const auto* switchNode = cut.switches[w];
-				if (const auto selection = Engine::SelectionOf(*switchNode, Engine::ReadSwitch(*switchNode)); selection.child && !selection.current) {
-					++out.switchStale;
-					EngineProcess1(a_process, a_object, a_arg);
-					return true;
-				}
-			}
-		}
 		// Engine-drawn parts: the engine culls the entry whole, and the AppendVirtual hook keeps DCLF's members out.
 		if (cut.mixed[e]) {
 			EngineProcess1(a_process, a_object, a_arg);
@@ -935,8 +921,7 @@ namespace DCLF
 		for (std::uint32_t m = cut.memberBegin[e]; m < cut.memberEnd[e]; ++m) {
 			const auto& member = cut.members[m];
 			const auto* geometry = member.geometry;
-			const bool selected = cut.liveEvents ? cut.memberLive[m] != 0 : PathSelected(member);
-			if (!selected) {
+			if (!cut.memberLive[m]) {
 				++out.unselected;
 				continue;
 			}
@@ -988,7 +973,6 @@ namespace DCLF
 			s.undrawable += out.undrawable;
 			s.excluded += out.excluded;
 			s.mixed += out.mixed;
-			s.switchStale += out.switchStale;
 			s.unselected += out.unselected;
 		}
 		// No activeLightMask clear, since the shadow lights' registrations leave an owned geometry's at 0.

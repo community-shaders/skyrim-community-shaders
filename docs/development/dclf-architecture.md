@@ -332,8 +332,8 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     publication N frames, waiting objects N frames (at most: pipeline N, ...), claims changing N frames, draw families N
     frames, a view not covered N frames`; `[DCLF] load prewarm: N diffuse textures asked for during the load, ...`. Outside
     loads, at most every 10 s while anything is: `[DCLF] not ready, withheld: N passes of waiting objects (...), N passes
-    waiting for base mips, N of M frames with a draw family waiting; handed to the engine: N passes of DCLF's classes
-    (refused, or not bound yet)`.
+    waiting for base mips, N of M frames with a draw family waiting; not in the scene yet: N passes of new objects of DCLF's
+    classes`.
 -   One line a load: `[DCLF] load hold: N frames, T ms (the loading menu kept open), settled; ...`. The test harness's frame counts
     skip the hold (`FrameView::LoadShown`), so a run and its `CS_DCLF=0` baseline stay in step.
 

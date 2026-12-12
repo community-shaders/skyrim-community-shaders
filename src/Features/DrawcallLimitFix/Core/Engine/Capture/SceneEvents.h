@@ -228,12 +228,9 @@ namespace DCLF::Scene
 		ChangeOrder::Push([&] { PushNodeUpdate(a_switch, SceneCapture::NodeRecord::kSwitch); }, [&] { PushSwitch(a_switch, SwitchIndexOf(a_switch), true); });
 	}
 
-	inline bool switchEventsInstalled = false;
 	inline bool moveEventsInstalled = false;
 	inline std::uint32_t moveWritersPending = 0;
 
 	/** @brief Whether Core's and every reserved move writer are hooked. */
 	inline bool MoveEventsLive() { return moveEventsInstalled && moveWritersPending == 0; }
-	/** @brief Whether the switch events are installed. False when the engine's writers are not the expected code. */
-	inline bool SwitchEventsLive() { return switchEventsInstalled; }
 }

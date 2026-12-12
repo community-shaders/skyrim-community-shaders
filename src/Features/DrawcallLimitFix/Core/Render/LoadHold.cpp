@@ -124,7 +124,7 @@ namespace DCLF::LoadHold
 		// Render thread. While a hold lasts, log what it waits on at most every kHoldStatusMs.
 		constexpr double kHoldStatusMs = 10000.0;
 
-		// Render thread. After a hold, log what is still withheld or handed to the engine at most every kAfterLogMs.
+		// Render thread. After a hold, log what is still withheld or not in the scene yet at most every kAfterLogMs.
 		constexpr double kAfterLogMs = 10000.0;
 		struct After
 		{
@@ -310,7 +310,7 @@ namespace DCLF::LoadHold
 
 	namespace
 	{
-		/** @brief Render thread. Logs what of DCLF's classes was withheld or handed to the engine, at most every kAfterLogMs. */
+		/** @brief Render thread. Logs what of DCLF's classes was withheld or not in the scene yet, at most every kAfterLogMs. */
 		void WatchAfterHold()
 		{
 			const auto& stats = PassCapture::Get().GetStats();
@@ -335,23 +335,23 @@ namespace DCLF::LoadHold
 						peaks += fmt::format("{}{} {}", peaks.empty() ? "" : ", ", kSetWaitReasonNames[why], after.peakWaiting[why]);
 				logger::info(
 					"[DCLF] not ready, withheld: {} passes of waiting objects (objects waiting, at most: {}), {} passes waiting for base mips, {} of {} "
-					"frames with a draw family waiting; handed to the engine: {} passes of DCLF's classes (refused, or not bound yet); last {:.0f} ms",
+					"frames with a draw family waiting; not in the scene yet: {} passes of new objects of DCLF's classes; last {:.0f} ms",
 					after.pending, peaks.empty() ? "none" : peaks, after.baseMips, after.familyFrames, after.frames, after.kept, ms);
 			}
 			// The registration's values are from when the passes registered; the light's state is read now, frames later.
 			for (const auto& uncovered : PassCapture::Get().TakeUncoveredAccumulators())
 				logger::info(
-					"[DCLF] handed to the engine: a shadow view DCLF did not cover when it registered: render mode {:#x}, {} passes of DCLF's classes in "
+					"[DCLF] not in the scene yet: a shadow view DCLF did not cover when it registered: render mode {:#x}, {} passes of DCLF's classes in "
 					"scene frames {}-{}; now (scene frame {}): {}",
 					uncovered.renderMode, uncovered.passes, uncovered.firstFrame, uncovered.lastFrame, SceneClock::Step(),
 					ShadowViews::Get().DescribeAccumulator(uncovered.accumulator));
 			for (const auto& sample : PassCapture::Get().TakeKeptSamples(after.kept ? 12 : 0))
 				logger::info(
-					"[DCLF] handed to the engine: '{}' ({}{}{}), {} passes into {} ({}), shader {}; set phases {:#x}, waiting phases {:#x}", sample.name,
+					"[DCLF] not in the scene yet: '{}' ({}{}{}), {} passes into {} ({}), shader {}; set phases {:#x}, waiting phases {:#x}", sample.name,
 					sample.owner.empty() ? "no reference" : sample.owner, sample.hidden ? ", hidden" : "", sample.skinned ? ", skinned" : "", sample.passes,
 					sample.where,
 					sample.renderMode != ~0u ? fmt::format("accumulator render mode {:#x}", sample.renderMode) :
-					                           std::string("render mode unknown: not the shadow modes' registration"),
+											   std::string("render mode unknown: not the shadow modes' registration"),
 					sample.shader, sample.phases, sample.pending);
 			after = {};
 			after.logged = any;
@@ -586,7 +586,7 @@ namespace DCLF::LoadHold
 		if (!reentry)
 			reentryBlocked = false;
 		if (now != HoldState::Holding) {
-			// Outside a load, what is not ready is withheld, never handed to the engine.
+			// Outside a load, what is not ready is withheld.
 			if (now == HoldState::Idle && !Scene::FrameView::LoadShownIn(Snapshot::Current().get())) {
 				WatchAfterHold();
 				if (after.actorsWithout3D) {

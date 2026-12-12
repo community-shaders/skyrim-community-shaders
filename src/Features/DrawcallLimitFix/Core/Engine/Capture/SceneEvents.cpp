@@ -701,7 +701,6 @@ namespace DCLF::Scene
 		if (!SceneWriter::Subscribe(SWF_EVENT_SWITCH_INDEX, &OnSwitchIndex) || !SceneWriter::Subscribe(SWF_EVENT_FADE_RESET, &OnFadeReset) ||
 			!SceneWriter::Subscribe(SWF_EVENT_SWITCH_STRUCTURAL, &OnSwitchStructural))
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the switch or fade-reset subscriptions after reporting them installed");
-		switchEventsInstalled = true;
 		// A provider before ABI minor 2 has no scene writes, and every writer stores itself.
 		if (const auto* api = SceneWriter::Api(); api && api->abiMinor >= 2 && !SceneWriter::Subscribe(SWF_EVENT_SCENE_WRITE, &OnSceneWrite))
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused its scene write events at ABI minor 2");

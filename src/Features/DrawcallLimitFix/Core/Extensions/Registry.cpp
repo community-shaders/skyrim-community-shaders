@@ -1257,7 +1257,6 @@ namespace DCLF::Extensions
 	std::span<const Api::StandInObserver> RegisteredStandInObservers() { return Registered().standInObservers; }
 	std::span<const EngineChannelEntry> RegisteredEngineChannels() { return Registered().engineChannels; }
 	const Api::ShowVeto& RegisteredShowVeto() { return Registered().showVeto; }
-	bool ShowVetoRegistered() { return Registered().showVetoRegistered; }
 	std::uint32_t ReservedHiddenSites() { return Registered().reservedHiddenSites; }
 	std::span<const TableFamilyEntry> RegisteredTableFamilies() { return Registered().tableFamilies; }
 	std::span<const CoordinatorComponentEntry> RegisteredCoordinatorComponents() { return Registered().coordinatorComponents; }

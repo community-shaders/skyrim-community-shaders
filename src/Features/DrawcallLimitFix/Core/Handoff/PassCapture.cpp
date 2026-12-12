@@ -1,4 +1,4 @@
-// The registration hooks, the withholding tests by view, the per-pass record the render thread drains, and the renderer sets.
+// The registration hooks, the withholding tests by view, their counts, and the renderer sets.
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Snapshot/EngineReads.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
@@ -26,16 +26,6 @@
 
 namespace DCLF
 {
-	namespace
-	{
-		/** @brief The fade node's LOD byte (+0x153), or 0xFF without a live one. */
-		std::uint8_t FadeLodByte(const RE::BSGeometry& a_geometry, const RE::BSShaderProperty* a_property)
-		{
-			const auto* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, a_property);
-			return fadeNode ? const_cast<RE::BSFadeNode*>(fadeNode)->GetRuntimeData().unk153 : std::uint8_t{ 0xFF };
-		}
-	}
-
 	namespace
 	{
 		// BSShaderProperty::EShaderPropertyFlag bits the engine's batch-group classifier reads.
@@ -109,35 +99,8 @@ namespace DCLF
 		return subPass;
 	}
 
-	void PassCapture::Record(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass, std::uint32_t a_technique, bool a_withheld)
+	void PassCapture::TakeFrameStats()
 	{
-		if (!a_pass || !a_pass->geometry || !a_pass->shader)
-			return;
-		if (a_pass->shader->shaderType.get() != RE::BSShader::Type::Lighting)
-			return;
-
-		// The classifier takes a mutex and the scene lists build on a job list, so several threads register.
-		const auto thread = static_cast<std::uint32_t>(GetCurrentThreadId());
-		if (lastThread.exchange(thread, std::memory_order_relaxed) != thread)
-			threadCount.fetch_add(1, std::memory_order_relaxed);
-
-		const auto slot = cursor.fetch_add(1, std::memory_order_relaxed);
-		if (slot >= kCapacity) {
-			overflow.fetch_add(1, std::memory_order_relaxed);
-			return;
-		}
-		auto* property = a_pass->geometry->GetGeometryRuntimeData().shaderProperty.get();
-		entries[slot] = Entry{ a_pass->geometry, a_pass, a_batch, a_technique,
-			SubPassOf(a_pass->geometry, property ? property->flags.underlying() : 0ull), a_pass->passEnum, a_withheld,
-			FadeLodByte(*a_pass->geometry, property), static_cast<std::uint8_t>(a_pass->accumulationHint) };
-	}
-
-	std::span<const PassCapture::Entry> PassCapture::Drain()
-	{
-		const auto count = std::min(cursor.exchange(0, std::memory_order_relaxed), kCapacity);
-		stats.captured = static_cast<std::uint32_t>(count);
-		stats.overflowed = overflow.exchange(0, std::memory_order_relaxed);
-		stats.threads = threadCount.exchange(0, std::memory_order_relaxed);
 		for (std::uint32_t m = 0; m < kShadowModes; ++m)
 			stats.shadowWithheld[m] = shadowWithheld[m].exchange(0, std::memory_order_relaxed);
 		stats.volumetricWithheld = volumetricWithheld.exchange(0, std::memory_order_relaxed);
@@ -161,8 +124,6 @@ namespace DCLF
 		stats.mainNobodyWaiting = mainNobodyWaiting.exchange(0, std::memory_order_relaxed);
 		stats.mainNobodyKept = mainNobodyKept.exchange(0, std::memory_order_relaxed);
 		stats.mainNobodyFirst = mainNobodyFirst.exchange(nullptr, std::memory_order_relaxed);
-		lastDrain = { entries.data(), count };
-		return lastDrain;
 	}
 
 	namespace
@@ -949,7 +910,6 @@ namespace DCLF
 				capture.baseMipsWithheld.fetch_add(1, std::memory_order_relaxed);
 				withheld = true;
 			}
-			capture.Record(a_this, a_pass, a_techniqueID, withheld);
 			capture.NoteMapPass(a_this, a_pass, withheld);
 			if (withheld)
 				return;

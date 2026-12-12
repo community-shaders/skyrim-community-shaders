@@ -47,8 +47,6 @@ namespace DCLF
 	{
 		auto& c = a_out;
 		c = {};
-		// Use the newest toggles, not the frame's, because this is for the coordinator's next commit.
-		c.toggles = SceneToggles();
 		// The builds ahead are for the resources the next scenes are made for: a new display size's once they are handed over.
 		const auto& main = AheadMain();
 		if (!main || !main->scene)
@@ -287,12 +285,6 @@ namespace DCLF
 		// Draws embed buffer addresses and SRV indices. They must come from the sealed set, never from the context, or a draw may
 		// read a version that was released after a growth, which loses the device.
 		AheadContext context = work.context;
-		// A context made under other toggles has a stale shadow part, so drop it and leave the shadow views to the engine.
-		if (context.toggles != publication.toggles) {
-			context.shadow = false;
-			context.shadowTarget.reset();
-			context.valid = context.build[kAsyncZPrepass] || context.build[kAsyncColour];
-		}
 		if (a_sealed && a_layout) {
 			for (const std::size_t j : { kAsyncZPrepass, kAsyncColour })
 				if (context.build[j] && context.target && context.target->scene)
@@ -706,7 +698,7 @@ namespace DCLF
 		}
 		// Remember what this snapshot was built from, so a deltas-only publication can pass through to it.
 		auto& posted = b.posted;
-		if (snapshot->revision && snapshot->drawsComplete && snapshot->payload && b.work->context.toggles == b.work->publication->toggles) {
+		if (snapshot->revision && snapshot->drawsComplete && snapshot->payload) {
 			const auto& context = b.work->context;
 			posted.publication = b.work->publication;
 			posted.sun = b.work->sun;

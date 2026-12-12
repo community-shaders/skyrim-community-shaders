@@ -355,8 +355,6 @@ void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 				gpu.supersededAtImport, treeGpu.relocated, treeGpu.supersededAtImport);
 			logger::info("[DCLF] superseded imports: {}", GpuTextures::Get().DescribeSuperseded());
 		}
-		const auto& capture = DCLF::PassCapture::Get().GetStats();
-		logger::info("[DCLF] pass capture: {} registrations from {} threads ({} overflowed)", capture.captured, capture.threads, capture.overflowed);
 		// Render thread scene time per frame. The scene passes themselves are the coordinator's.
 		logger::info("[DCLF] render thread scene CPU per frame (T6b3d): Present and the frame start's requests and captures {:.3f} ms; BeforeShadowMaps' views {:.3f} "
 					 "(max {:.3f}); EarlyPrepass's posts and material serving {:.3f} (max {:.3f})",

@@ -160,7 +160,6 @@ namespace DCLF
 			std::uint64_t excluded = 0;  // owned geometries the engine's cull reached and did not register
 			std::uint64_t mixed = 0;  // admitted entries with engine-drawn parts
 			std::uint64_t engineMembers = 0;
-			std::uint64_t switchStale = 0;  // culled by the engine because a switch's selected child was stale
 			std::uint64_t unselected = 0;
 			std::uint64_t liveAll = 0;
 			std::uint64_t liveEntries = 0;
@@ -248,7 +247,7 @@ namespace DCLF
 		bool MemberShown(std::uint32_t a_m, const RE::NiAVObject* a_root) const
 		{
 			const auto& member = cut.members[a_m];
-			if (!(cut.liveEvents ? cut.memberLive[a_m] != 0 : PathSelected(member)))
+			if (!cut.memberLive[a_m])
 				return false;
 			for (const RE::NiAVObject* object = member.geometry; object; object = object == a_root ? nullptr : object->parent)
 				if (object->GetFlags().any(RE::NiAVObject::Flag::kHidden))
@@ -438,7 +437,6 @@ namespace DCLF
 			// Per member, whether every switch above it selects its path. Kept current by switch events.
 			std::vector<std::uint8_t> memberLive;
 			ankerl::unordered_dense::map<const RE::NiAVObject*, std::uint32_t> switchEntry;
-			bool liveEvents = false;  // otherwise the jobs read the switches
 			std::vector<const RE::NiAVObject*> roots;
 			ankerl::unordered_dense::map<const RE::NiAVObject*, std::uint32_t> eligible;  // plan not Rejected
 			std::vector<std::uint8_t> admitted;  // DCLF draws all of it
@@ -464,7 +462,7 @@ namespace DCLF
 		{
 			std::uint64_t inView = 0;
 			std::uint64_t seen = 0, skipped = 0, visibleEntries = 0, notSettled = 0, notAdmitted = 0, walked = 0;
-			std::uint64_t hidden = 0, engineMembers = 0, switchStale = 0, unselected = 0;
+			std::uint64_t hidden = 0, engineMembers = 0, unselected = 0;
 			std::uint64_t unbound = 0;  // not bound yet, handed to the engine
 			std::uint64_t undrawable = 0;
 			std::uint64_t excluded = 0;
