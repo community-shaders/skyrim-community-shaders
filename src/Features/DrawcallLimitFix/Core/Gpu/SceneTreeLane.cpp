@@ -119,8 +119,6 @@ namespace DCLF::ScenePublish::TreeLane
 		g_lane = lane;
 	}
 
-	bool On() noexcept { return g_lane != nullptr; }
-
 	void Attached(const RE::NiAVObject& a_root, const RE::NiAVObject& a_parent, std::uint32_t a_slot, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured)
 	{
 		SendAttached(a_root, &a_parent, a_slot, a_number, std::move(a_captured));
@@ -161,7 +159,7 @@ namespace DCLF::ScenePublish::TreeLane
 
 	std::shared_ptr<SceneCapture::Records> Share(std::unique_ptr<SceneCapture::Records> a_records)
 	{
-		if (!a_records || !On())
+		if (!a_records || !g_lane)
 			return a_records;
 		return { a_records.release(), [](SceneCapture::Records* a_last) {
 					EngineReleases::PushReferences(std::move(a_last->pins));
@@ -260,7 +258,7 @@ namespace DCLF::ScenePublish::TreeLane
 
 	std::string Stats()
 	{
-		if (!On())
+		if (!g_lane)
 			return {};
 		const auto load = [](const auto& a_stat) { return a_stat.load(std::memory_order_relaxed); };
 		const auto each = [](std::uint64_t a_ns, std::uint64_t a_count) { return a_count ? a_ns / 1000.0 / static_cast<double>(a_count) : 0.0; };

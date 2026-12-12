@@ -10,8 +10,8 @@
 #include <vector>
 
 /**
-* The scene tree in the plugin (dclf.tree_index): the engine hooks send it messages, the composer's lane (ScenePublish.cpp) owns it, and any
-* thread reads its versions. No frame reads it: it can be compared with the scene index (SceneTreeCheck.h).
+* The scene tree in the plugin: the engine hooks send it messages, the composer's lane (ScenePublish.cpp) owns it, and any
+* thread reads its versions. dclf.tree_index compares it with the scene index (SceneTreeCheck.h).
 */
 namespace DCLF::ScenePublish::TreeLane
 {
@@ -28,7 +28,6 @@ namespace DCLF::ScenePublish::TreeLane
 
 	/** @brief Once, before any hook sends. a_wake asks for a pass of the lane. */
 	void Install(MainOwned a_mainOwned, void (*a_wake)());
-	bool On() noexcept;
 
 	/** @brief What else is in the world than what hangs under the world root, and has no parent in the engine. */
 	enum class Root
@@ -53,7 +52,7 @@ namespace DCLF::ScenePublish::TreeLane
 	/** @brief After the engine took a_child from a_parent, with a_child held by the caller. It isn't destroyed on this thread for that hold. */
 	void Left(const RE::NiAVObject& a_child, const RE::NiAVObject& a_parent);
 
-	/** @brief a_records for the scene's events and, when on, for the tree too: whoever lets go last gives their references to the engine lane. */
+	/** @brief a_records for the scene's events and the tree: whoever lets go last gives their references to the engine lane. */
 	std::shared_ptr<SceneCapture::Records> Share(std::unique_ptr<SceneCapture::Records> a_records);
 
 	// ---- The lane ----
@@ -66,7 +65,7 @@ namespace DCLF::ScenePublish::TreeLane
 	Tree::Reader Read();
 	/** @brief The number of the world root's own capture, 0 before it. */
 	std::uint64_t FirstCapture();
-	/** @brief A writer's publish named a_key: counts whether the tree has it. Any thread. */
+	/** @brief A writer's publish named a_key: counts whether the tree has it (the check's). Any thread. */
 	void NotePublish(const void* a_key, bool a_indexHas);
 
 	std::string Stats();

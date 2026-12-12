@@ -160,7 +160,7 @@ namespace DCLF::ScenePublish
 		}
 
 		/**
-		* @brief The scene tree's comparison with the index (dclf.tree_index over 1), at the cuts. Both get an edit under one lock, outside every
+		* @brief The scene tree's comparison with the index (dclf.tree_index), at the cuts. Both get an edit under one lock, outside every
 		* other, so at a cut they have the same edits.
 		*/
 		struct TreeCheck
@@ -1703,7 +1703,7 @@ namespace DCLF::ScenePublish
 			std::size_t cuts = 0;
 			(void)ShareTable(Cuts(), [&](bool a_seal, const std::vector<Cut>& a_cuts) {
 				cuts += a_cuts.size();
-				if (a_seal && TreeLane::On())
+				if (a_seal)
 					TreeLane::NoteSeal();
 				g_cutsWaiting.fetch_sub(static_cast<std::uint32_t>(a_cuts.size()), std::memory_order_relaxed);
 				if (g_heldBackMs)
@@ -1865,13 +1865,11 @@ namespace DCLF::ScenePublish
 			g_check->every = every > 1 ? every : 0;
 		}
 		g_heldBackMs = static_cast<std::uint32_t>(Switches::Number("CS_DCLF_INDEX_LANE"));
-		if (const auto tree = Switches::Number("CS_DCLF_TREE_INDEX")) {
-			if (tree > 1) {
-				g_treeCheck = new TreeCheck();
-				g_treeCheck->every = static_cast<std::uint64_t>(tree) - 1;
-			}
-			TreeLane::Install(&MainOwner, &WakeTree);
+		if (const auto every = Switches::Number("CS_DCLF_TREE_INDEX")) {
+			g_treeCheck = new TreeCheck();
+			g_treeCheck->every = every;
 		}
+		TreeLane::Install(&MainOwner, &WakeTree);
 		if (const auto probe = Switches::Number("CS_DCLF_LEAVE_PROBE"))
 			g_probeNs = static_cast<std::uint64_t>(probe) * 1'000'000;
 		Simulation::Publication::RegisterFamily(Family::Scene, { .take = &Take, .beforeSeal = nullptr, .stats = &Stats });
@@ -2712,7 +2710,7 @@ namespace DCLF::ScenePublish
 			return;
 		// A write hook: its reads are on the writer's thread.
 		const Engine::LiveReads::HookScope hook;
-		if (TreeLane::On()) {
+		if (g_treeCheck) {
 			bool known = false;
 			{
 				const std::shared_lock structures(g_index.structureLock);
@@ -3158,12 +3156,10 @@ namespace DCLF::ScenePublish
 		const auto edit = TreeEdit();
 		// A child in a portal graph's always-render list stays in the world without a parent: the engine draws it from the list.
 		const bool listed = AlwaysRender::Listed(a_child);
-		if (TreeLane::On()) {
-			t_listedEnters = listed && !a_inWorld ? a_child : nullptr;
-			// A child in a_parent's array that has another parent keeps that one. The particle manager's masters have none.
-			if (const auto* parent = a_child->parent; !parent || parent == a_parent)  // lifetime-ok: in the detach's hook
-				TreeLane::Leaving(*a_child, listed && a_inWorld);
-		}
+		t_listedEnters = listed && !a_inWorld ? a_child : nullptr;
+		// A child in a_parent's array that has another parent keeps that one. The particle manager's masters have none.
+		if (const auto* parent = a_child->parent; !parent || parent == a_parent)  // lifetime-ok: in the detach's hook
+			TreeLane::Leaving(*a_child, listed && a_inWorld);
 		if (listed) {
 			if (a_inWorld)
 				NoteLeave(*a_child, true);
@@ -3195,7 +3191,7 @@ namespace DCLF::ScenePublish
 		static const REL::Relocation<const RE::NiRTTI*> managerRtti{ RE::BSParticleSystemManager::Ni_RTTI };
 		if (!a_inWorld && a_parent && const_cast<RE::NiAVObject*>(a_parent)->GetRTTI() == managerRtti.get())
 			a_inWorld = true;
-		if (a_inWorld && TreeLane::On()) {
+		if (a_inWorld) {
 			if (const auto* parent = a_child->parent)  // lifetime-ok: in the attach's hook
 				TreeLane::Attached(*a_child, *parent, a_slot, a_ticket, a_captured);
 			else
@@ -3239,15 +3235,13 @@ namespace DCLF::ScenePublish
 			return;
 		const auto edit = TreeEdit();
 		if (!a_listed) {
-			if (TreeLane::On())
-				TreeLane::Leaving(a_root, false);
+			TreeLane::Leaving(a_root, false);
 			NoteLeave(a_root, false);
 			return;
 		}
 		const SceneCapture::SequenceHold hold;
 		const auto ticket = SceneCapture::NextSequence();
-		if (TreeLane::On())
-			TreeLane::Attached(a_root, TreeLane::Root::Listed, ticket);
+		TreeLane::Attached(a_root, TreeLane::Root::Listed, ticket);
 		ForIndexes([&](Index& a_index) { SeedAttached(a_index, a_root, ticket); });
 	}
 

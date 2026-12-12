@@ -101,6 +101,8 @@ namespace DCLF
 
 		void OnChildDetached(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
+			if (!ScenePublish::Publishing())
+				return;
 			const auto& event = *reinterpret_cast<const SWF_ChildEvent*>(a_event);
 			ScenePublish::NoteDetached(*static_cast<const RE::NiAVObject*>(event.child), *static_cast<const RE::NiAVObject*>(event.parent));
 		}
@@ -148,10 +150,9 @@ namespace DCLF
 		LoadedCheck::Init();
 		AttachTimes::Init();
 		// PostPostLoad required SWF's structure capability before any hook was written.
-		if (!SceneWriter::Subscribe(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached) || !SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHING, &OnChildDetaching))
+		if (!SceneWriter::Subscribe(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached) || !SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHING, &OnChildDetaching) ||
+			!SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHED, &OnChildDetached, SWF_PHASE_POST))
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the child-edit subscriptions after reporting them installed");
-		if (ScenePublish::TreeLane::On() && !SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHED, &OnChildDetached, SWF_PHASE_POST))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the subscription to its child detached event");
 		installed = true;
 		logger::info("[DCLF] Scene tracking subscribed to SceneWriterFramework's child edits");
 		// The parentless roots the portal graphs draw join and leave the world through their list, not a child edit.
@@ -277,7 +278,7 @@ namespace DCLF
 		event->type = EventType::Attached;
 		event->node.reset(root);
 		event->captured = ScenePublish::TreeLane::Share(std::move(records));
-		if (ScenePublish::TreeLane::On())
+		if (ScenePublish::Publishing())
 			ScenePublish::TreeLane::Attached(*root, ScenePublish::TreeLane::Root::World, event->captured->sequence, event->captured);
 		PushCaptured(event, root);
 	}
