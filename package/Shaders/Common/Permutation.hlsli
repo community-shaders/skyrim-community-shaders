@@ -111,6 +111,10 @@ namespace Permutation
 		uint BaseTextureIsWorking;
 		uint RenderToUI;
 		float GrassCanopyHeight;  // Model-space height of the grass mesh being drawn
+
+		// Extended Materials height pyramid slices of the draw's height sources, two 16-bit
+		// slices per component (ExtendedMaterials::HeightPyramidSlice).
+		uint4 HeightPyramidSlices;
 	};
 
 }

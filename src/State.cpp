@@ -19,6 +19,7 @@
 #include "Features/CloudShadows.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
+#include "Features/ExtendedMaterials.h"
 #include "Features/HDRDisplay.h"
 #include "Features/InteriorSun.h"
 #include "Features/LinearLighting.h"
@@ -174,6 +175,11 @@ void State::Draw(bool a_isCompute)
 		if (globals::features::treeWind.loaded) {
 			ZoneScopedN("TreeWind::SetShaderResources");
 			globals::features::treeWind.SetShaderResources(context);
+		}
+
+		if (globals::features::extendedMaterials.loaded) {
+			ZoneScopedN("ExtendedMaterials::PrepareHeightPyramids");
+			globals::features::extendedMaterials.PrepareHeightPyramids(context);
 		}
 
 		if (permutationData != permutationDataPrevious) {

@@ -2023,6 +2023,11 @@ void TruePBR::SetupDefaultPBRLandTextureSet()
 	}
 }
 
+ID3D11ShaderResourceView* TruePBR::GetLandscapeDisplacementSRV(uint32_t layer) const
+{
+	return layer < BSLightingShaderMaterialPBRLandscape::NumTiles ? extendedRendererState.PSTexture[layer] : nullptr;
+}
+
 void TruePBR::SetShaderResources(ID3D11DeviceContext* a_context)
 {
 	uint32_t mask = extendedRendererState.PSResourceModifiedBits;
