@@ -8,6 +8,8 @@ namespace DCLF::SceneWriter
 	namespace
 	{
 		std::atomic<const SWF_Api*> api{ nullptr };
+		// The oldest provider DCLF runs on. What came later is optional and asked for by its capability (SWF_CAP_LOADED_3D).
+		constexpr std::uint32_t kMinAbiMinor = 12;
 		// When the next connect may run, in steady-clock ticks.
 		std::atomic<std::int64_t> nextConnect{ 0 };
 
@@ -41,7 +43,7 @@ namespace DCLF::SceneWriter
 				{ SWF_CAP_PROPERTY_CALLS, "property-calls" }, { SWF_CAP_GEOMETRY_CALLS, "geometry-calls" }, { SWF_CAP_MATERIAL_CALLS, "material-calls" },
 				{ SWF_CAP_ACTOR_CALLS, "actor-calls" }, { SWF_CAP_DECAL_CALLS, "decal-calls" }, { SWF_CAP_LOD_SEGMENT_CALLS, "lod-segment-calls" },
 				{ SWF_CAP_TREE_LOD_CALLS, "tree-lod-calls" }, { SWF_CAP_TREE_ANIM_CALLS, "tree-anim-calls" }, { SWF_CAP_EFFECT_CALLS, "effect-calls" },
-				{ SWF_CAP_CELL_PLACEMENT_CALLS, "cell-placement-calls" }, { SWF_CAP_ALWAYS_RENDER, "always-render" } };
+				{ SWF_CAP_CELL_PLACEMENT_CALLS, "cell-placement-calls" }, { SWF_CAP_ALWAYS_RENDER, "always-render" }, { SWF_CAP_LOADED_3D, "loaded-3d" } };
 			std::string names;
 			for (const auto& [cap, name] : kNames)
 				if (a_caps & cap)
@@ -53,7 +55,9 @@ namespace DCLF::SceneWriter
 	void Elect()
 	{
 		SWF_Embed_SetLogSink(&LogSink);
-		api.store(SWF_Embed_OnPostLoad(), std::memory_order_release);
+		// The embedded copy's answer is null for a provider older than this build, which another plugin may host.
+		const auto* provider = SWF_Embed_OnPostLoad();
+		api.store(provider ? provider : SWF_Connect(kMinAbiMinor), std::memory_order_release);
 	}
 
 	const SWF_Api* Api()
@@ -67,7 +71,7 @@ namespace DCLF::SceneWriter
 		const auto wait = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(1)).count();
 		if (now < next || !nextConnect.compare_exchange_strong(next, now + wait, std::memory_order_relaxed))
 			return nullptr;
-		const auto* provider = SWF_Connect(SWF_ABI_MINOR);
+		const auto* provider = SWF_Connect(kMinAbiMinor);
 		if (provider)
 			api.store(provider, std::memory_order_release);
 		return provider;

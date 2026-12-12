@@ -171,7 +171,7 @@ namespace DCLF::Scene
 			WriterPublish::OnHavokNode(collision->sceneObject);
 		}
 
-		// BSDismemberSkinInstance::UpdateDismemberPartion (0x14021a530), the only writer of editorVisible after load. The mirror finds the geometry by its skin.
+		// BSDismemberSkinInstance::UpdateDismemberPartion (0x14021a530) and the two writers below store editorVisible after a load. The mirror finds the geometry by its skin.
 		void PushSkinShown(const RE::BSDismemberSkinInstance* a_skin)
 		{
 			if (!a_skin)
@@ -194,6 +194,15 @@ namespace DCLF::Scene
 		void OnBipedDismemberPartitions(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
 			PushSkinShown(Arg<RE::BSDismemberSkinInstance*>(a_event, 2));
+		}
+
+		// FUN_140d31df0 shows every partition under an object inline, on a loader thread for a head attach. It calls itself for each child, so
+		// each geometry has its own event.
+		void OnDismemberShowAll(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+		{
+			auto* object = Arg<RE::NiAVObject*>(a_event, 0);
+			if (const auto* geometry = object ? object->AsGeometry() : nullptr)
+				PushSkinShown(netimmerse_cast<const RE::BSDismemberSkinInstance*>(geometry->GetGeometryRuntimeData().skinInstance.get()));
 		}
 
 		// The four quads' first geometry of a TESObjectLAND's loaded nodes (+0x40).
@@ -693,6 +702,9 @@ namespace DCLF::Scene
 		for (const auto& call : kCalls)
 			if (!SceneWriter::SubscribeCall(call.hook, call.handler, call.phases))
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the scene writer framework refused engine call hook {} after reporting it installed", call.hook));
+		// A provider before ABI minor 13 lacks it: partitions that it shows reach the mirror with the next capture.
+		if (const auto* api = SceneWriter::Api(); api && api->abiMinor >= 13 && !SceneWriter::SubscribeCall(SWF_HOOK_DISMEMBER_SHOW_ALL, &OnDismemberShowAll, kPost))
+			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the dismember partitions' hook at ABI minor 13");
 		lodFadeEventsInstalled = true;
 		// Switch selections are followed by event alone, and currentFade takes the inline resets through SWF's stores.
 		if (!SceneWriter::Subscribe(SWF_EVENT_SWITCH_INDEX, &OnSwitchIndex) || !SceneWriter::Subscribe(SWF_EVENT_FADE_RESET, &OnFadeReset) ||
