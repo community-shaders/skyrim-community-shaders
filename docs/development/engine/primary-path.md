@@ -68,7 +68,7 @@ loading-screen.md, each under "The primary path"). Shared pieces:
 
 ## Proven ports
 
-The ports that matched their D3D11 runs (org-full-port.md, Status): the frame skeleton, engine constants, the sky's main
+The ports that matched their D3D11 runs: the frame skeleton, engine constants, the sky's main
 view and faces, water, screen blood, shadow masks, ImageSpace's taken effects, Bink, Scaleform's graph draws, the
 loading thread. Not yet proven, so they keep their current switches and logic until they are: the sky's cloud layers
 (`CS_ORG_SKY_CLOUDS`), the menu 3D and map views (a probe only).

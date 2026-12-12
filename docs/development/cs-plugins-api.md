@@ -6,8 +6,7 @@ needs document, not a plan or a design. It builds on ORG's contributor ABI for p
 
 Related pages, not repeated here:
 
-- [mod-compatibility.md](mod-compatibility.md): the Phase 5 batches, each mod's hooks, its category and the runs (decision 350 in
-  [plans/render-thread-decisions.md](plans/render-thread-decisions.md)).
+- [mod-compatibility.md](mod-compatibility.md): each mod's hooks, its category and the runs.
 - [org-extension-api-notes.md](org-extension-api-notes.md): the GPU needs collected while porting, one entry per need.
 - [external-mod-requirements.md](external-mod-requirements.md): what a mod changes to report its scene writes through SWF.
 - [known-mod-issues.md](known-mod-issues.md): mod issues found in depth (Improved Camera in native).
@@ -23,10 +22,8 @@ Related pages, not repeated here:
   thread through a borrowed BasicRHI recorder. It also has a pipeline service (`org.pipelines`: `create_pipeline` against the
   host's bindless layouts), `QueueBufferUpload` during prepare, `GetRuntimeInfo` (backend, capability bits), device-lost and
   shutdown callbacks, and per-contributor diagnostics.
-- **CS does not host it now.** CS exported `ORG_GetRenderGraphAPI` during ORG's rebuild (phase 6, a smoke host with `cs.*` epochs
-  and no exports). The cleanup in c16928f01 removed it, because it exported nothing a plugin could use. The rebuild plan
-  (`extern/OpenRenderGraph/docs/rebuild-plan.md`, phase 6) left the export table of game targets "to a follow-up CS plugin-API
-  project". This is that project. CommunityShaders.dll exports only its SKSE entry points today.
+- **CS does not host it now.** An earlier host exported nothing a plugin could use, so it was removed. A table of exported
+  game targets has to come first. CommunityShaders.dll exports only its SKSE entry points today.
 - **CS's internal extension points**, which a public API would expose a part of:
   - frame anchors and anchor passes (`src/RenderGraph/FrameAnchors.h`, `AnchorPasses.h`): `Overlay` runs CS's ImGui at order
     key 1000; `Present`, `HDROutput` and `Capture` follow;
@@ -45,7 +42,7 @@ Every capability must keep these. The numbers are the rules in [render-thread-ha
 
 - **Three modes, one plugin.** Plain D3D11 (`CS_ORG=0`), guest (DXVK hosts the engine's D3D11; CS's passes run beside it) and
   native (`CS_ORG_NATIVE=1`: no D3D11 device; Vulkan or D3D12). A plugin should use one API in all three.
-  - Guest keeps D3D11 working. A plugin's D3D11 draws still order with CS's work there (decision 5), so the API is optional in
+  - Guest keeps D3D11 working. A plugin's D3D11 draws still order with CS's work there, so the API is optional in
     guest.
   - Native has only tripwire handles where the engine's D3D11 objects were. A plugin's creation calls, maps and copies succeed;
     its draws and binds fail ([org-extension-api-notes.md, "Calling D3D11 in the DXVK-free build"](org-extension-api-notes.md#calling-d3d11-in-the-dxvk-free-build)).
@@ -76,13 +73,13 @@ guest-only fix, 3 needs an API integration.
 | Detection Meter | ImGui with `imgui_impl_dx11` on the game's device, set up at the engine's D3D init; draws in `HUDMenu::PostDisplay` | may be missing like FLICK's window (not shown in a run) | B3: ImGui set up, draws fail; never shown in a run | an ImGui draw-data hand-off after the UI; texture upload for its font atlas | same |
 | dMenu (+ imGui Icons) | ImGui, `imgui_impl_dx11`; draws at AE 77246 +0x9; keys from the device poll | works (not opened in a run) | B3: never opened | ImGui hand-off; input forwarding; icon textures | same |
 | FLICK | ImGui, `imgui_impl_dx11`; draws in HUDMenu and CursorMenu PostDisplay or its Present hook | A: works (ForeignDraws) | A: works on the side device, Vulkan and D3D12 (2026-12-07) | nothing; the ImGui hand-off would drop the side device's frame of lag | mod-compatibility.md, "ImGui overlays of other plugins" |
-| Precision | debug draws through a Present vtable hook (`bDebug`); trails are engine geometry (`BSTempEffectParticle`); own colliders and a contact listener in the ragdoll post-physics job, under the world lock | works | A for what was checked; debug draws would fail | world-space debug lines; Havok-world rules so it can leave the async block list | same; [plans/havok-design.md](plans/havok-design.md) U-H3 |
-| PLANCK (VR, not in the lab) | Havok bodies, contact listeners and ragdoll drives from its own jobs | - | - | Havok-world rules (on the block list today) | havok-design.md U-H3 |
+| Precision | debug draws through a Present vtable hook (`bDebug`); trails are engine geometry (`BSTempEffectParticle`); own colliders and a contact listener in the ragdoll post-physics job, under the world lock | works | A for what was checked; debug draws would fail | world-space debug lines; Havok-world rules so it can leave the async block list | same |
+| PLANCK (VR, not in the lab) | Havok bodies, contact listeners and ragdoll drives from its own jobs | - | - | Havok-world rules (on the block list today) | `src/Simulation/Physics.cpp` |
 | Immersive Equipment Displays, Open Animation Replacer | ImGui windows on the engine's device (D3D11 creation, `Renderer::End`'s timer call); IED hides nodes with direct stores and writes node transforms from its workers | works | A as tested; windows not opened | ImGui hand-off; SWF `Write(SWF_WRITE_HIDDEN)` and `NotifyWritten(SWF_FIELD_TRANSFORM)` for IED | [mod-compatibility.md, actors](mod-compatibility.md#actors-animation-and-the-scene-graph-lead-compat-actors-2026-12-02); [external-mod-requirements.md, IED](external-mod-requirements.md#immersive-equipment-displays) |
 | Simple Dual Sheath | shows the left weapon with a direct hidden store, several updates after the attach | works with CS's workaround | same | SWF `Write(SWF_WRITE_HIDDEN)` | [external-mod-requirements.md, Simple Dual Sheath](external-mod-requirements.md#simple-dual-sheath) |
 | RaceMenu (skee64), OBody | replace skin partitions and store override values directly; bake overlays and tint masks with D3D11 | works with DCLF's workarounds | same | SWF reports; render to texture for baking | [external-mod-requirements.md, RaceMenu](external-mod-requirements.md#racemenu-skee64) |
 | Improved Camera SE | first-person body: hides parts by a 0.001 local scale from its hook at `RenderShadowMaps`'s call (runs on native's render thread); collision bumpers widen the player's controller shape; its own D3D11 draws on the immediate context | works | body parts flicker; bumpers missing | view masks per view (hide in the main view, keep in shadows); a game-side hook point for its per-frame work; Havok shape writes beside an async step (U-H2 lease) | [known-mod-issues.md](known-mod-issues.md); [org-extension-api-notes.md, Improved Camera](org-extension-api-notes.md#improved-camera-se-incompatible-with-native-mode) |
-| CBPC, HDT-SMP | write NPC physics bones on the main thread (CBPC at Main::Update's entry, HDT-SMP at AE +0x9DC) | works | works; with `free` publication they keep a plugin read window | a declared bone-writer phase, or a per-actor bone report | `src/Simulation/Lane.cpp` (`Free()`); [plans/snapsim-design.md](plans/snapsim-design.md) U1 |
+| CBPC, HDT-SMP | write NPC physics bones on the main thread (CBPC at Main::Update's entry, HDT-SMP at AE +0x9DC) | works | works; with `free` publication they keep a plugin read window | a declared bone-writer phase, or a per-actor bone report | `src/Simulation/Lane.cpp` (`Free()`) |
 | TrueHUD, Better Third Person Selection | Scaleform only; project world points with the engine's world-to-camera globals from `AdvanceMovie` | works | A | nothing now. A camera query would keep them working if native stops writing those globals | mod-compatibility.md, render batch |
 | SSE Display Tweaks | frame limiter and window state | works | works with CS's external limits (`src/Features/Upscaling/ExternalLimits.cpp`) | present notification and frame pacing state | [org-extension-api-notes.md, "Present notification"](org-extension-api-notes.md#present-notification) |
 | Any ImGui or Present-hook plugin not in the lab | `imgui_impl_dx11` or its own D3D11 in a Present hook | works | draws nothing, silently or with a tripwire line | as Detection Meter or SmoothCam | org-extension-api-notes.md, "Calling D3D11 in the DXVK-free build" |

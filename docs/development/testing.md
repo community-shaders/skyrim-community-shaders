@@ -230,7 +230,7 @@ With `CS_TEST_LIST_SWITCHES=1` the game writes every switch it knows and exits; 
 
 `tools/re/address_audit.py` checks every Address Library id the source uses against each runtime's library before a game runs.
 CommonLib stops the game at the lookup of an id the running library lacks, and a 1.7.104 id that is only missing on 1.7.104
-shows up on that runtime alone (decision 492).
+shows up on that runtime alone.
 
 ```bash
 python tools/re/address_audit.py --library-dir "C:/Modding/MO2 1.7.104/mods/Address Library for SKSE Plugins/SKSE/Plugins"

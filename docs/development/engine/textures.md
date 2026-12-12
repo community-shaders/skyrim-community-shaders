@@ -1,6 +1,6 @@
 # P4.3: engine textures
 
-RE results and the design for moving the engine's textures onto ORG (`org-full-port.md` P4.3). The
+RE results and the design for moving the engine's textures onto ORG. The
 code is `src/RenderGraph/Engine/Textures/`, behind `CS_ORG_ENGINE_TEXTURES=1`. Addresses were checked in Ghidra on SE 1.5.97
 and AE 1.6.1170; the functions below are named there.
 

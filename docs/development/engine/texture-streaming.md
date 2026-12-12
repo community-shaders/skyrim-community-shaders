@@ -1,6 +1,6 @@
 # P4.4 and P4.7: texture streaming and VRAM tooling on ORG
 
-Plan rows P4.4 and P4.7 of `org-full-port.md`. The streamer's design is in
+The streamer's design is in
 [texture-streaming.md](../texture-streaming.md); this file covers what changes when its windows are ORG textures, what the
 engine side needs, and where the VRAM tooling reads ORG's allocator.
 

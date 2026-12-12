@@ -13,15 +13,14 @@
 - **[Engine mirror rule](./engine-mirror.md)** - Engine memory is read only in its write hooks; downstream reads CS records. Where values come from, missing records and strict mode, the live-read census, adding a value, observe mode and the ratchet
 - **[DCLF validation](./dclf-validation.md)** - DCLF's switches, parity checks, diagnostics and probes, how to validate a change, crash triage, and the bugs parity found
 - **[DCLF open defects](./dclf-open-defects.md)** - Defects and failing parity checks under investigation, with their evidence
-- **[Mod compatibility](./mod-compatibility.md)** - Phase 5's mods per batch: install, load checks without CS, categories, and the `src/Compat` home
+- **[Mod compatibility](./mod-compatibility.md)** - The mods checked, per group: install, load checks without CS, categories, and the `src/Compat` home
 - **[External mod requirements](./external-mod-requirements.md)** - Per mod, what it would change for DCLF to draw it without workarounds (RaceMenu first)
 - **[Engine D3D11 surface](./engine-d3d11-surface.md)** - Where the engine issues D3D11 (SE and AE addresses): draws, the state flush, constants, ImageSpace, Scaleform, Bink, threads, the swap chain
 - **[ORG extension API notes](./org-extension-api-notes.md)** - What external mods will need from an ORG extension API, collected while porting
 - **[CS plugins API needs](./cs-plugins-api.md)** - What a CS plugins API needs, built on ORG's contributor ABI and SWF: the consumers per mode, the capabilities, the constraints, the `src/Compat` workarounds it would remove, open questions
 - **[Skyrim engine notes](./skyrim-engine-notes.md)** - What the decompiled game binary does, where features depend on it
 - **[Engine ports](./engine/)** - The engine subsystems the render graph took over (Scaleform, ImageSpace, menus, sky, water, Bink, loading screen, shadow mask, the guest context, buffers and textures): the RE behind each and how the code drives it
-- **[Render thread handoff](./render-thread-handoff.md)** - Start here for native mode's render thread: frame snapshots, the game and render halves, where each part lives, the rules that keep it correct, how to test it, and what is open
-- **[Render thread roadmap](./plans/render-thread-snapshots.md)** - The plan for native rendering on its own thread from published frame snapshots, with the decisions taken
+- **[Native render thread](./render-thread-handoff.md)** - Native mode's render thread: frame snapshots, the game and render halves, where each part lives, the rules that keep it correct, how to test it, and what is open
 - **[Testing](./testing.md)** - How CS is tested: cs-test, the lab slots, configs and what a run checks
 - **[DCLF hot reload](./dclf-hot-reload.md)** - How a shader edit reaches the render graph's live pipelines without a restart
 - **[Portal query batches](./dclf-portal-query-batches.md)** - The portal programs DCLF culls with, and strict point-light gates

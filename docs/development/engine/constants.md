@@ -1,6 +1,6 @@
 # P5.7: the engine's constants, captured per use
 
-RE and design for plan task P5.7 (`org-full-port.md`, Phase 5): every engine constant-buffer write
+RE and design: every engine constant-buffer write
 and bind tracked, and the uses a consumer asks for captured into graph memory, so the ORG passes that draw the engine's work (sky, ImageSpace, menus, DCLF) read the
 constants of that exact use instead of the engine's pooled D3D11 buffers. Found with Ghidra (GhidraMCP) and the Address
 Library on 2026-11-10, SE 1.5.97 and AE 1.6.1170. It extends R2 and R3 of

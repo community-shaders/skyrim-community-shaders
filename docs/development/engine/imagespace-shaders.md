@@ -1,8 +1,8 @@
 # P5.6 ImageSpace shaders: a CS source for every slot
 
-Every ImageSpace shader needs CS HLSL before the ImageSpace chain can run on ORG (`org-full-port.md`
-P5.6, [engine-d3d11-surface.md](../engine-d3d11-surface.md) R4). This is the shader-source half: the sources, how each was
-checked against the vanilla shader, and the switch that runs them. It does not move any pass to ORG.
+Every ImageSpace shader needs CS HLSL before the ImageSpace chain can run on ORG (R4 in
+[engine-d3d11-surface.md](../engine-d3d11-surface.md)). This is the shader-source half: the sources, how each was checked
+against the vanilla shader, and the switch that runs them. It does not move any pass to ORG.
 
 ## Result
 
@@ -204,8 +204,8 @@ described. The ISBlurCS and ISLensFlare/CopySubRegion sources were written by ha
 | 149 | ISDisplayDepth | BSImagespaceShaderISDisplayDepth | ISSimpleColor | 99099 / 105743 | DISPLAY_DEPTH | src-unmapped | matches (x*(1/y) vs x/y); GPU equal |
 | 150 | ISSnowSSS | BSImagespaceShaderISSnowSSS | ISSnowSSS | 99130 / 105768 | - | src-unmapped | matches (operand order); GPU equal |
 | 151 | ISTemporalAA | BSImagespaceShaderISTemporalAA | ISTemporalAA | 99131 / 105769 | - | active | differs on random inputs (CS changes, not reviewed) |
-| 152 | ISTemporalAA_UI | BSImagespaceShaderISTemporalAA_UI | ISTemporalAA | 99132 / 105770 | TAA_UI | src-unmapped | transcribed (ISTemporalAAForms.hlsli); equal to vanilla in a DXBC interpreter (parity/imagespace.md) |
-| 153 | ISTemporalAA_Water | BSImagespaceShaderISTemporalAA_Water | ISTemporalAA | 99133 / 105771 | TAA_BLEND_WATER | src-unmapped | transcribed (ISTemporalAAForms.hlsli); equal to vanilla in a DXBC interpreter (parity/imagespace.md) |
+| 152 | ISTemporalAA_UI | BSImagespaceShaderISTemporalAA_UI | ISTemporalAA | 99132 / 105770 | TAA_UI | src-unmapped | transcribed (ISTemporalAAForms.hlsli); equal to vanilla in a DXBC interpreter |
+| 153 | ISTemporalAA_Water | BSImagespaceShaderISTemporalAA_Water | ISTemporalAA | 99133 / 105771 | TAA_BLEND_WATER | src-unmapped | transcribed (ISTemporalAAForms.hlsli); equal to vanilla in a DXBC interpreter |
 | 154 | ISUpsampleDynamicResolution | BSImagespaceShaderISUpsampleDynamicResolution | ISUpsampleDynamicResolution | 99135 / inlined | - | src-unmapped | matches: exact |
 | 155 | ISWaterBlend | BSImagespaceShaderISWaterBlend | ISWaterBlend | 99138 / 105774 | - | active | differs on random inputs (CS changes, not reviewed) |
 | 156 | ISUnderwaterMask | BSImagespaceShaderISUnderwaterMask | Water | 99134 / inlined | UNDERWATERMASK | src-unmapped | matches: exact |

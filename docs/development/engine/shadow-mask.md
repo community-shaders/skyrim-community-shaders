@@ -1,7 +1,7 @@
 # P5.13 residue: the shadow mask passes on the render graph
 
 > 2026-11-25: the capture described below (the latch at DrawTriShape, the SetupGeometry watcher, `ShadowMaskCapture.cpp`) is gone.
-> The draws are computed from the shadow lights and the engine's call does not run: `perf2-shadow.md`.
+> The draws are computed from the shadow lights and the engine's call does not run.
 > The client, the pass, the published inputs and the shader's ORG build below are unchanged.
 
 The engine's shadow mask passes, the residue census's `RT kSHADOW_MASK DS none` classes (1-2.5 draws a frame in the world, about 1.7 in
@@ -117,8 +117,9 @@ t5, the main depth's stencil view (DXGI 47, X24_TYPELESS_G8_UINT), and takes the
   Blending's depth). Vulkan returns that view's stencil in red, so the SPIR-V build reads `.x`. For a light with focus shadows it
   also writes FocusShadowFadeParam (SetupTechnique's distance fade), FocusShadowMapProj (each focus descriptor projected as a
   cascade) and binds kSHADOWMAPS at t6 with a comparison sampler at s6, as FUN_1414fbab0 and FUN_1414fbd30 do.
-- **The marks.** In guest and native no pass draws the focus targets' stencil marks yet (plans/focusshadow2.md), so the stencil
-  reads 0 there and the focus branch is not taken.
+- **The marks.** DCLF redraws each focus target's members over the main depth and sets the stencil to the
+  target's index + 1 (`MainPipelines.cpp`, the focus mark pipelines). The engine's own marks can't be used: they are redraws
+  of its geometry, whose depth doesn't match DCLF's.
 
 ### The shadow map at t3 and t4
 
@@ -202,7 +203,8 @@ render thread at its first draw`). Constants come from the engine constants capt
 
 ### What stays the engine's
 
-- A view kept off by `CS_ORG_SHADOW_MASK_VIEWS`. (Parity wave: kSHADOW_MASK made again is its slot's next version, or a new slot the client takes; parity/families.md.)
+- A view kept off by `CS_ORG_SHADOW_MASK_VIEWS`. (Parity wave: kSHADOW_MASK made again is its slot's next version, or a new
+  slot the client takes.)
 - Per draw: not BSUtilityShader, a target other than kSHADOW_MASK alone (or a depth target bound), a state with no description or no
   ORG form, geometry that is not a static triangle-list TriShape within its buffers, a read slot holding a published texture not
   listed (or published during play), a texture that cannot be imported, (more than 32 draws now continue in a new run) an inactive engine constants capture.

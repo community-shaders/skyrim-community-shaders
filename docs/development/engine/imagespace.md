@@ -1,6 +1,6 @@
 # P5.6: the ImageSpace chain on the render graph
 
-Plan task P5.6 (`org-full-port.md`, Phase 5). The engine's ImageSpace effects drawn by ORG passes in the
+The engine's ImageSpace effects drawn by ORG passes in the
 engine's place, with the CS HLSL of [imagespace-shaders.md](./imagespace-shaders.md) built for ORG and the constants of
 [constants.md](./constants.md). R4 of [engine-d3d11-surface.md](../engine-d3d11-surface.md) is the effect list; this file adds
 what R4 left open, designs the whole chain effect by effect, and describes the part that is built.
@@ -72,7 +72,7 @@ mechanism below unless the row says otherwise.
 | DOF (3: 58, 11 or the CS blur 112/113, 45-47) and the distant blur (49-51) | 99023 slot 3 | downsample, swap, depth, underwater mask | the chain's target | **Built** (w3-slots): ISDepthOfField*/ISDistantBlur* and the compute blur 112/113 (ISBlurCS's DOF build), each call a scope of its own. The downsample (58) and the raster blur (11) are Next. |
 | Radial blur (5: 52-54), full-screen blur (6), get hit (7: 34, 10, 40) | 99023 slots 5-7 | | | **Built**: the radial blur (w3-slots), and since 5.5.4 the blur composites' draws (ISBlur 65-71, ISNonHDRBlur 72-78), ISCopy and ISDoubleVision (dual-target), each draw outside a scope a scope of its own |
 | Refraction (1: 39) | 99023 slot 1 | src, `kREFRACTION_NORMALS` | the chain's target | **Built** (w3-slots, its own scope) |
-| FXAA (2) | 99023 slot 2 | | | **Built** (round 2): ISFXAA.hlsl's ORG pixel stage, each call a scope of its own (parity wave: `parity/imagespace.md`) |
+| FXAA (2) | 99023 slot 2 | | | **Built** (round 2): ISFXAA.hlsl's ORG pixel stage, each call a scope of its own |
 | World map (0: 43/44), Map (8: 42) | 99023 slot 0, the map menu | | | ISWorldMap built. ISMap (parity wave): taken with no pass, its vanilla VS writes no SV_Position so its draw rasterizes nothing (inferred) |
 | Local map (98) | 16094 | `kLOCAL_MAP_SWAP` | `kLOCAL_MAP` | **Built** (parity wave): ISLocalMap.hlsl dual-target, each call a scope of its own |
 | Water displacement (31: 86-94) | 31385 / 32176, the water system's displacement update | its own simulation targets | `kWATER_DISPLACEMENT*` | **Built** (5.5.4): 31385 / 32176 is a scope (`ScopeKind::Water`, two runs), ISWaterDisplacement.hlsl dual-target (the heightmaps' four neighbour coordinates made in the pixel shader). The ripple makers (88, 89) draw their own quads: their vertex stage (ISWaterDisplacement.hlsl's ORG build, `PullRippleVertex`) pulls the shape DrawTriShape gets by device address (`EffectInfo::geometry`, TakeDraw's `LatchGeometry`: the addresses ride the latch's PerFrame words, which they do not read), and the gate opens the draw with its index count. A ripple each run: more than the scope's runs in a frame are refused. |
@@ -124,7 +124,7 @@ is where the set of shapes comes from: it is known before the session's first fr
 
 ### Where the shapes come from: the shape manifest
 
-Deleted on 2026-11-18 (org-native-frame-graph.md, "Cleanup C1 and C2"): every ImageSpace draw is now a CS stage's step, in
+Deleted on 2026-11-18: every ImageSpace draw is now a CS stage's step, in
 both graph modes. This section is the history of the guest client.
 
 - **Value keys.** A shape names everything by value: the effect by its `kEffects` index (never the engine's shader object), targets
@@ -144,7 +144,7 @@ both graph modes. This section is the history of the guest client.
   never reached) is built on first sight (parity wave): a client of its own with one pass, registered at once; the build manager
   builds the anchor's graph off the render thread while the main registration keeps running. Draws of the shape before that graph
   is attached stay with the engine (lost under the latch, a frame or two); after it each is a run of its own. The shape goes into the
-  manifest as before. See `parity/imagespace.md`.
+  manifest as before.
 
 ### Programs before the first world frame
 
@@ -245,7 +245,7 @@ the frame never use up the runs of the ones after them; the second run of SSAO, 
 a draw the graph does not take. A draw whose scope used its share is refused (`its scope used its runs this frame`). Each scope's
 batch still runs at the scope's end: CS code around these calls uses D3D11 and runs other anchors (the Tonemap anchor in
 `Main_HDRTonemapBlendCinematic_Render`, Upscaling's and HDR Display's hooks around the end-of-frame chain). The frame slots this
-costs: 19 runs times 4 frames in flight, 76 slots, within CS's budget of 512 (render-graph.md, "The slot budget"). Before
+costs: 19 runs times 4 frames in flight, 76 slots, within CS's budget of 512. Before
 `org-port/frame-slots` ORG's slot index was 8-bit, the budget 255, and this anchor had 4 runs.
 
 **Own-scope effects (w3-slots).** The end-of-frame chain's effects (99023: depth of field and the distant blur, refraction, the
@@ -389,11 +389,11 @@ are passes from Setup. By class:
 | The VL dispatches from AE 107023 (SE 100306) | **Volumetric Lighting's port**: the VL render is detoured, its dispatches withheld at Hooks.cpp's DispatchCSShader seam, and the generate and raymarch run at the VolumetricLighting anchor with the engine's PerTechnique latched. This port's 107023 detour and the reason `imagespace: volumetric lighting compute` are deleted. |
 | ISCopySubRegionCS from `Main::RenderWaterEffects` (BGSAutoWater's queue) | Taken (5.5.4): the flow map is an import made at Setup, and each copy's loaded texture is read by its heap index from the latch. |
 | The tonemap (55, 56) | Stays: CS's tonemap owners (Effects11, Post Processing, HDR Display). |
-| A fractional viewport, the dynamic-resolution quad (`unk58`), a manager rectangle (menu 3D) | Taken since the parity wave's round 2, except the dynamic-resolution quad (still refused, now by the quad itself rather than the flag): a fractional viewport is the draw's own viewport, the manager's rectangle a scissor (`parity/imagespace.md`). |
+| A fractional viewport, the dynamic-resolution quad (`unk58`), a manager rectangle (menu 3D) | Taken since the parity wave's round 2, except the dynamic-resolution quad (still refused, now by the quad itself rather than the flag): a fractional viewport is the draw's own viewport, the manager's rectangle a scissor. |
 
 ## 5.5.4: the remainder
 
-Plan item 5.5.4 (org-full-port.md, Phase 5.5) without the volumetric lighting (5.5.3's lane owns VolumetricLighting,
+Plan item 5.5.4 (Phase 5.5) without the volumetric lighting (5.5.3's lane owns VolumetricLighting,
 ISApplyVolumetricLighting and the VL blurs).
 
 **The SAO composite.** RenderSSAO (SE `0x1412ebd70`) binds seven engine targets before the composite's explicit-target Render: t0 the

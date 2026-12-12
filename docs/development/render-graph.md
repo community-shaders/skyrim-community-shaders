@@ -59,8 +59,7 @@ wait on another queue splits that list:
 
 1.  At the epoch's point, `ExecuteEpoch` commits the ticket (`SubmitEpoch`) on the render thread. ORG's submission thread
     finishes it (admission, upload lists, handoffs, ledger commits, the compute queue's batches); the graphics batches come back
-    as an `ExternalEpochExecution` of ordered segments, handed out at the commit and filled in on that thread (2026-11-25,
-    perf2-finish.md).
+    as an `ExternalEpochExecution` of ordered segments, handed out at the commit and filled in on that thread (2026-11-25).
 2.  `Impl::EmitEpoch` puts one deferred command in DXVK's stream (`dxvkEmitDeferredExternalCommands`) at the epoch's place.
     DXVK's CS thread runs `RecordDeferredEpoch` there: it waits until the execution is finished
     (`ExternalEpochExecution::WaitFinished`; the submission thread is normally done long before), then records each segment as
@@ -107,13 +106,13 @@ A pass that touches a resource only DXVK's families may use (an exclusive import
     no compute queue. Its present runs on DXVK's submission thread, which holds DXVK's submission lock through it, and waits
     there for the frame's GPU work. Until 2026-11-26 ORG's compute submitter took that lock (`LockSubmissionQueue`, which also
     waits for DXVK's queued submissions), so a compute batch the frame's graphics work waited for could not be submitted until
-    the present returned: guest+fg hung 8 runs of 8 with async compute on (perf2-finish.md). With that fixed, the uploader
+    the present returned: guest+fg hung 8 runs of 8 with async compute on. With that fixed, the uploader
     (same lock) closed the same cycle. ORG's compute, copy and upload queues are ones DXVK never submits to, so their submitters
     now take `dxvkLockQueueSubmissions` (DXVK holds it around each of its own `vkQueueSubmit` calls, never across a present)
     instead of DXVK's submission lock (a submission beside one of DXVK's once faulted the GPU, dclf-architecture.md).
     The compute queue's batches may wait for an entry point DXVK has not submitted yet (the CS thread recorded it, the
     submission thread has not reached it). So nothing may wait for the whole device while it holds DXVK's submissions back:
-    that wait never ends. Two did until 2026-11-26 (perf3-fg.md): DXVK's `waitForIdle` at a swapchain rebuild, which held
+    that wait never ends. Two did until 2026-11-26: DXVK's `waitForIdle` at a swapchain rebuild, which held
     DXVK's queue lock through `vkDeviceWaitIdle`, and FFX's frame generation swapchain, which ends `waitForPresents` with
     `vkDeviceWaitIdle` inside its present on DXVK's submission thread. DXVK now waits for its own queues only, and sl.fsr_g
     points FFX's `vkDeviceWaitIdle` import at a function that does nothing (FFX has waited for its own queues by then).
@@ -141,8 +140,8 @@ A pass that touches a resource only DXVK's families may use (an exclusive import
     -   A batch blocked on the queue holds back whatever is behind it. A graph copy ahead of the frame values' signal
         deadlocked the GPU (seen on 2026-11-01).
     -   So both threads waited for a submission's points on the CPU (`WaitForPoints`) before submitting.
-    -   Guest's copy submitter then had almost nothing to submit (0-1 context switches a second in the 2026-11-29 census), so
-        the copy kind now aliases the graphics queue there instead (sched-p5.md): no CPU waits, no shared queue, one thread
+    -   Guest's copy submitter then had almost nothing to submit, so the copy kind
+        aliases the graphics queue there instead: no CPU waits, no shared queue, one thread
         fewer. With a spare transfer queue the copy submitter submits with the batch's waits, for the GPU.
 -   **Which queues can be the copy queue.** The RTX 5080's transfer family has two queues, DXVK's and the uploader's.
     -   DXVK's cannot be shared: its relocation barrier (`setSubmissionBarrier`) blocks that queue on the graphics queue.
@@ -182,8 +181,7 @@ present (SARP and BasicRenderer only).
 epoch's command buffer. That covers Streamline's DLSS, FSR, XeSS, DLSS-G and FSR-FG, and any future FidelityFX, NRD or vendor SDK.
 DXVK work that binds image descriptors must sit between them. Today that is `Upscaling::SeparateFromGraphEpochs()`
 (`src/Features/Upscaling.cpp`): call it, or a shared helper if it ever moves, immediately before such work. Found at the Sleeping
-Giant Inn, 2026-10-12/13; the investigation record is in `dclf-open-defects.md` ("the Sleeping Giant Inn's black or garbage
-upscaler output").
+Giant Inn, 2026-10-12/13.
 
 **Mechanism, as far as it is known.** This is inferred from black-box experiments, not proven.
 
@@ -224,7 +222,7 @@ upscaler output").
 -   **The upscaler evaluate:** covered. In graph modes it is the post stage's pass, recorded inside that stage's epoch, so no
     command buffer of its own follows an epoch. Outside the stage (`ORGUpscaling` inactive), `Upscaling::Upscale` calls
     `SeparateFromGraphEpochs()` before `EvaluateDLSS`/`EvaluateFSR`/XeSS.
--   **Frame generation:** covered by the frame's order, with no call of its own (fginn.md, 2026-12-01).
+-   **Frame generation:** covered by the frame's order, with no call of its own.
     -   Its inputs (FSR-FG's prepare, DLSS-G's tags) are a pass in the UI stage's epoch at the `FrameGeneration` anchor in both
         graph modes. Their interop-ring paths run only when `ORGUpscaling` is inactive, which in a graph mode is never: its setup
         failing is fatal there.
@@ -394,8 +392,8 @@ stream order, on its own command buffer, outside any render pass. DCLF's CPU-dri
 
 -   **Graph side.** Each twin owns an ORG resource named as the D3D11 wrapper names its resource, `Feature::Name` (ORG reads the
     `::` as namespaces). The client registers it in `registerResources` (`tex.Register(graph)`), and its passes declare `Graph()`.
--   **Lifetime.** `Options::lifetime` is `Transient`, `History` or `Persistent` (org-aliasing-port-priorities.md, "Lifetime
-    classes"). A transient resource is aliasable: an unmaterialized `PixelBuffer` or buffer with `allowAlias`, placed by the graph.
+-   **Lifetime.** `Options::lifetime` is `Transient`, `History` or `Persistent`. A transient resource is aliasable: an
+    unmaterialized `PixelBuffer` or buffer with `allowAlias`, placed by the graph.
     Its first use in each frame must be a write. The others are materialized when made.
 -   **D3D11 export.** `Options::d3d11` (`Export::SRV`, `UAV`, `RTV`) adds D3D11 views of the same memory for readers not ported
     yet: an engine draw that binds the output as a PS SRV, or another feature. They are named `Feature::Name SRV` / `UAV` / `RTV`
@@ -413,7 +411,7 @@ stream order, on its own command buffer, outside any render pass. DCLF's CPU-dri
     and the query still follows the release in the stream. DXVK keeps its own objects alive for in-flight work, but not the image's memory, which the graph owns.
     A twin keeps its size for life. A texture whose size follows a variable is declared (`Frame::DeclareTexture2D`,
     `src/RenderGraph/Frame/Declare.h`): a new extent is a new version of the same slot, made on the revision lane and adopted
-    at a frame's Begin with every stage that declares it (docs/development/plans/frame-revision-plan.md). Passes declare the
+    at a frame's Begin with every stage that declares it. Passes declare the
     slot (`Versioned()`), so no build follows. A pass reads `Graph()` when it is made, never across builds.
 
 ```cpp
@@ -967,7 +965,7 @@ On the C++ side (`src/RenderGraph/ShaderBindings.h`, over ORG's `Render/ShaderBi
     `BASICRHI_SHADER_API_VULKAN`).
 ## Native mode
 
-`CS_ORG_NATIVE=1` runs without DXVK (`org-full-port.md`, Phase 6). CS creates a BasicRHI Vulkan device
+`CS_ORG_NATIVE=1` runs without DXVK. CS creates a BasicRHI Vulkan device
 itself, the engine's device, immediate context and swap chain are tripwire handles over it, the graph host runs natively,
 and ORG presents. A development option: the DXVK build stays the default. The code is in `src/RenderGraph/Engine/Native/`.
 
@@ -1009,7 +1007,7 @@ A native device handle answers through the native services instead of failing:
     for the context's own GPU work that last used the memory, `DO_NOT_WAIT` returns `DXGI_ERROR_WAS_STILL_DRAWING`,
     `WRITE_NO_OVERWRITE` never waits), `UpdateSubresource`, `CopyResource`, `CopySubresourceRegion`, `GenerateMips` (a
     compute mip chain with ORGModuleServices' `GenerateMips.hlsl`), `ClearRenderTargetView`, `ClearDepthStencilView` and both UAV clears.
-    They are BasicRHI commands on both backends (`parity/native-context.md`). Once the graph is
+    They are BasicRHI commands on both backends. Once the graph is
     up each goes through ORG's external client when the call is made: an image the graph tracks takes its barriers from its
     ledger, every other resource moves from Common into its command's state and back. Before the graph is up they go on the
     context's own lists. Nothing waits for the GPU unless Map needs the memory. `Flush` does nothing.
@@ -1026,7 +1024,7 @@ A native device handle answers through the native services instead of failing:
 -   **Commands outside the graph**: `RenderGraphRuntime::EmitCommands` records the client's BasicRHI commands into a command
     list of native mode's own and submits it on the graphics queue at the call, with the client's timeline waits and signals,
     between full memory barriers, on Vulkan and D3D12. `EmitExternalCommands` (Vulkan command buffers) is refused. Work that
-    belongs to an epoch is a pass recorded at execution, recorded inline (`parity/inline-exec.md`).
+    belongs to an epoch is a pass recorded at execution, recorded inline.
 -   **Device features**: every supported core and Vulkan 1.1-1.3 feature (but robustBufferAccess, sparse binding and
     protected memory) is enabled, as DXVK enables them; DCLF's counted indirect draws need `drawIndirectCount`.
 -   **Binds**: the native context stores what D3D11 code binds (shaders, shader resources, constant buffers, samplers, compute
@@ -1076,7 +1074,7 @@ copy is ordered after the frame's last write by submission order. No DXVK queue 
 
 In native mode `RenderGraphRuntime::Initialize` takes `Native::Device()` and resolves no DXVK export. The host has no queue
 boundaries, no in-stream or external epochs and no stream points. A pass recorded at execution is recorded inline into its epoch's own command
-list (`org::GraphHost::SetInlineAtExecution`, `parity/inline-exec.md`). Its submissions go to BasicRHI's queues directly
+list (`org::GraphHost::SetInlineAtExecution`). Its submissions go to BasicRHI's queues directly
 (BasicRHI's queue lock orders them against the present's). `ReleaseAfterD3D11` keeps an owner until the graph's
 submissions made before its release have retired (the host's retired callback). DXC loads from CS's runtime directory
 (`Native::RuntimeDirectory`, `CommunityShaders/bin`). `WrapTexture` and `WrapBuffer` make native handles over the graph's
@@ -1103,7 +1101,6 @@ shaders build to DXIL. The rest of native mode is the same code, except:
     then `FrameSource::Rewrite`), and its stages are reflected from DXIL (`DxilStages`). D3D12 sets no DCLF switch: DCLF reads the
     device's indirect-command features at setup, and without pipeline sets it draws colour with plain draws only. Shaders read DCLF's buffers through buffer view refs (`DeviceLoad`, `Common/DeviceRef.hlsli`: a raw view's
     heap slot and a byte offset, BasicRHI's `Device::GetBufferViewRef`), the same code on SPIR-V and DXIL.
-    `org-full-port.md`, "DCLF on D3D12".
 
 cs-test configs: `native-d3d12-tour`, and `native-validation` with the debug layer and GPU-based validation.
 
@@ -1122,15 +1119,15 @@ cs-test configs: `native-d3d12-tour`, and `native-validation` with the debug lay
     native buffers yet. Copies of a depth-stencil image through staging memory carry the depth aspect only.
 -   **HDR**: the colour space follows HDR Display (`Native::SetSwapChainColorSpace`, through `Engine::ConfigureSwapchain`), and
     the output reaches the swap chain through the back buffer: ORGHDRDisplay copies it there on the graph, and the present copies
-    the back buffer. Not checked on an HDR display yet (`parity/hdr-tooling.md`).
+    the back buffer. Not checked on an HDR display yet.
 -   **Upscaling and frame generation**: off (stage 2).
 
 ## Tripwire handles
 
-Phase 4 of `org-full-port.md` puts these in the engine's `ID3D11*` and `IDXGISwapChain` fields once ORG
-owns what is behind them (`src/RenderGraph/Engine/Tripwire/Tripwire.h`). P4.2-P4.6 install them, each for its creation
+These stand in the engine's `ID3D11*` and `IDXGISwapChain` fields once ORG owns what is behind
+them (`src/RenderGraph/Engine/Tripwire/Tripwire.h`). P4.2-P4.6 install them, each for its creation
 functions. The engine side of P4.1 (which interfaces the engine asks for, the guest device's pointers) is in
-[p4/p4.1-tripwire.md](engine/p4.1-tripwire.md).
+[engine/p4.1-tripwire.md](engine/p4.1-tripwire.md).
 
 -   **What a handle does.** IUnknown works (atomic count, Release from any thread). `QueryInterface` answers only the
     handle's interface chain. `GetDesc` returns the creation description, and debug names are kept. Every other method
@@ -1150,7 +1147,7 @@ functions. The engine side of P4.1 (which interfaces the engine asks for, the gu
     the guest goes in. The other state tables and the query pools come after it. So the handles for objects made before
     the guest go in at one later point: the hook on `Renderer::Init`'s last call (SE 75445+0x310, AE 77226+0x9C3). It
     wraps the state tables, the query pools and the startup targets once. Objects made after the guest get their handles
-    at creation. The order is in [p4/p4.1-tripwire.md](engine/p4.1-tripwire.md) ("Startup order").
+    at creation. The order is in [engine/p4.1-tripwire.md](engine/p4.1-tripwire.md) ("Startup order").
 -   **ORG resource lookup.** `Tripwire::GraphResourceOf(pointer)` returns the ORG resource behind a handle, or behind a
     plain DXVK object that `AttachGraphResource` tagged (private data). A guest handle tags its wrapped object, so the
     lookup also works on what a forwarded getter returns.
@@ -1196,7 +1193,7 @@ commas) is read with `Switches::List`: each item trimmed, empty items left out, 
 | `CS_ORG_FOG_DEBUG=<n>` | A diagnostic of Exponential Height Fog's graph path (`ORGExponentialHeightFog`). 1: the volumes ignore the scene depth (no conservative-depth culling); 2: the engine's draws and DCLF's get no volume at t19 and t22, while the graph readers (post-water composite, SSAO composite) still read them by id; 3 and 4: retired (they ran the D3D11 path in graph mode, and handed out volume versions before a run wrote them; the draws get null until a submitted run wrote it, logged as `[ORG] Exponential Height Fog: a run wrote the volumes at frame N`); 5: only the draws that still run on D3D11 get no volume (the t19 and t22 slots Prepass binds), while every DCLF colour draw still reads them; 6: the reverse, every DCLF draw gets no volume (its frame textures give null instead of keeping the captured slot), while the D3D11 draws still read them; 7: the far volume is cleared to no fog every run instead of computed, so every reader sees only the near volume; 8: no temporal history (the volumes neither read nor copy one); 9: every run clears each volume's scattering, conservative depth and both histories to zero before its steps, so the history reads stay but read zeros (the fog looks faint, since 96% of each froxel is the zero history); 10: the same clears as one-shot passes of a second client (`cs.exp-height-fog.reset`): they run at the first run after each build, then again every 600 frames (`FrameAnchors::Rearm`, logged as `debug mode 10 clears the histories again at frame N`). Modes 9 and 10 also turn off the scattering's history check (`historyParameters.w`), so the original symptom shows. Reading them: 9 clean means the history contents are bad, not the reads or the reprojection; 10 clean from the first clear on means bad data got in once (a history read before anything was copied into it) and the blend kept it; 10 going bad again within frames of each clear means the copies keep bringing it in. The fog's textures are versioned, so ORG never aliases them. Outside these modes the scattering treats a history texel that is not finite or is above 65504 (where the half-float integrated volume overflows) as no history, on every path. The first graph frame logs its constants once (`[ORG] Exponential Height Fog: the first graph frame: ...`). |
 | `org:refresh[=<graph id>]` | A test command (`src/RenderGraph/Testing/OrgCommands.h`), not a variable: at the next adoption point, the graphs that looked that id up are built again (every graph without one), through `Builds::Ask`. For stress runs. `org:rebuild` builds every graph again. |
 | `CS_ORG_VRAM_SOURCE=org` | VRAM attribution (`Vram::Current`, the memory window, `dclf:vram-json`) and texture streaming's budget read the device's memory from BasicRHI (`VK_EXT_memory_budget`: video and system memory, with AMD's clamp flagged) and ORG's allocator by owner label (`Vram/OrgMemory.cpp`), instead of DXVK's heap reports. DXVK's resources are still listed while it is loaded. The JSON's `heapSource` says which applied. |
-| `ORG_RELOCATION_STRESS=<n>` | ORG moves n resources marked ReadOnly at each relocation commit: a new backing, a copy, and new bindless indices, to test the follow path (`org-relocation.md`, step 3). ORG reads it, and `RenderGraphRuntime::Initialize` passes the switch on (`Service::SetStress`). CS marks a resource ReadOnly once its last write was submitted (`RenderGraph::Relocation::Seal`: Terrain Shadows' heightmap, Volumetric Lighting's noise volume). The VRAM JSON's `relocation` object counts moves, ignored moves by reason and retirements; the ledger shows "Relocations awaiting retirement". Screenshots should match a run without it. |
+| `ORG_RELOCATION_STRESS=<n>` | ORG moves n resources marked ReadOnly at each relocation commit: a new backing, a copy, and new bindless indices, to test the follow path. ORG reads it, and `RenderGraphRuntime::Initialize` passes the switch on (`Service::SetStress`). CS marks a resource ReadOnly once its last write was submitted (`RenderGraph::Relocation::Seal`: Terrain Shadows' heightmap, Volumetric Lighting's noise volume). The VRAM JSON's `relocation` object counts moves, ignored moves by reason and retirements; the ledger shows "Relocations awaiting retirement". Screenshots should match a run without it. |
 | `CS_UPDATE_RATE_CAP=1` | The game thread waits after each update's render half for the next slot of the update-rate cap (Advanced "Update Rate Cap", default 60 per second; `Snapshot::PaceGameUpdate`). Test only until the render thread exists (render-thread roadmap phase 7); the engine's Present still paces the game. |
 | `CS_UPSCALE_UNFOCUSED`, `CS_SL_VERBOSE`, `CS_FORCE_FSR_FG` | Upscaling and frame generation diagnostics, read through `Switches`: frame generation and HDR while unfocused (dclf-validation.md), Streamline's verbose log, and forcing the FSR frame generation path. |
 | `CS_VK_DRIVER_TRACE`, `CS_VK_PRIORITY`, `CS_VK_CLIENT_PRIORITY`, `CS_VK_SPILL` | The Vulkan driver trace and residency experiments (`Upscaling/VkDriverTrace.cpp`), described in [vram-spill-lab.md](./vram-spill-lab.md). |
@@ -1204,7 +1201,7 @@ commas) is read with `Switches::List`: each item trimmed, empty items left out, 
 | `CS_ORG_TRIPWIRE_WATCH_ALL=1` | Guest resource, view, shader, state and query handles log the first use of every method per call site. |
 | `CS_ORG_TRIPWIRE_SELFTEST=1` | At startup, make every handle type standalone and check refcounting, `QueryInterface`, `GetDesc`, debug names, forbidden calls (fail, zeroed outputs, counted), guest forwarding and unwrapping (handle arguments recorded at their site), refusal of other D3D11 object interfaces without a trip, device and context pairing, `AttachGraphResource` lifetime, Release from several threads, and caller naming. Logs `[ORG] tripwire self-test: PASS (<n> checks, 20 interfaces)` or a `FAIL` line per check. |
 | `CS_ORG_BUFFER_CENSUS=1` | Graph modes: counts, per thread, the calls of the engine's eight vertex and index buffer creators (`src/RenderGraph/Engine/Buffers/`), the buffers served on ORG, and the engine's releases (`ReleaseTriShape`, `ReleaseDynamicTriShapeData`, `ReleaseSharedVertexBuffer`) with those that drop the last reference of a shape whose buffers ORG owns. Logs `[ORG] engine buffers census:` lines every 600 frames when something changed. |
-| `CS_ORG_DEFRAG=1` | Native: at loading screens, ORG compacts its device-local memory after each frame's seal (`GraphHost::DefragmentAtIdle`, org-relocation.md step 5). Each pass logs `ORG defragmenter: pass ...` with its moves, megabytes and milliseconds; a campaign logs its start and end. Moved textures keep their bindless indices; their native records follow through the relocation journal (`Native::FollowRelocations`). Buffers move too, unless pinned (raw views, DXVK or native wraps, ImGui, mapped memory, per-frame memory). A moved buffer keeps its buffer view ref slot. CS follows moved device addresses through `Relocation::FollowBufferMoves`: DCLF's scene buffer set reads its addresses again at its next seal, and frames wait for that set (`[DCLF] buffers moved` lines). |
+| `CS_ORG_DEFRAG=1` | Native: at loading screens, ORG compacts its device-local memory after each frame's seal (`GraphHost::DefragmentAtIdle`). Each pass logs `ORG defragmenter: pass ...` with its moves, megabytes and milliseconds; a campaign logs its start and end. Moved textures keep their bindless indices; their native records follow through the relocation journal (`Native::FollowRelocations`). Buffers move too, unless pinned (raw views, DXVK or native wraps, ImGui, mapped memory, per-frame memory). A moved buffer keeps its buffer view ref slot. CS follows moved device addresses through `Relocation::FollowBufferMoves`: DCLF's scene buffer set reads its addresses again at its next seal, and frames wait for that set (`[DCLF] buffers moved` lines). |
 | `CS_ORG_RAW_ACCESS_CHECK=1` | Native: logs `[ORG raw access] ...` for each raw use of an image the graph tracks (the immediate context's own path, DCLF's GENERAL views), flags races, and logs counts every 600 frames. |
 | `CS_ORG_BINK_SHOT=<n>[,<n>...]` | Saves the Present of each listed decoded Bink frame (main thread, either path) as `dclf-shots/bink-<n>.png`. |
 | `CS_DISABLE_FEATURES=<short name>,...` | Not a graph switch, but read through `Switches::List` (`State.cpp`): those features are disabled at boot for this run only. See dclf-validation.md, "Test harness". |

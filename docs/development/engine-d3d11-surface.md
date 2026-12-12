@@ -1,7 +1,7 @@
 # Engine D3D11 surface
 
-Where Skyrim SE 1.5.97 and AE 1.6.1170 issue D3D11, for the native ORG port (`org-full-port.md`,
-Phase R). Found with Ghidra (GhidraMCP over HTTP) and the Address Library on 2026-11-09. IDs are Address Library IDs.
+Where Skyrim SE 1.5.97 and AE 1.6.1170 issue D3D11, for the native ORG port. Found with Ghidra (GhidraMCP over
+HTTP) and the Address Library on 2026-11-09. IDs are Address Library IDs.
 _(inferred)_ marks conclusions not checked on every path. AE 1.7.104 is not verified anywhere in this file.
 
 Functions confirmed here were renamed in the Ghidra databases (CommonLib-style names, only where the name was `FUN_`).

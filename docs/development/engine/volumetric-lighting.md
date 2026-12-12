@@ -1,6 +1,6 @@
 # P5.5.3: Volumetric Lighting on the render graph
 
-Plan items 5.5.3 and 5.5.4's VL apply (`org-full-port.md`, Phase 5.5). Volumetric Lighting's GPU work runs on
+Volumetric Lighting's GPU work runs on
 ORG, so no VL dispatch or draw reaches D3D11. This deletes the census reason `imagespace: volumetric lighting compute`, and the VL
 apply and VL blur never reach ImageSpace's hooks (that reason, `imagespace: effect not on the graph`, is deleted since).
 

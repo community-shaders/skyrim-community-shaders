@@ -1,6 +1,6 @@
 # P5.8 and P5.9: the menu scenes as DCLF views
 
-Plan tasks P5.8 (menu 3D) and P5.9 (map menu) (`org-full-port.md`, Phase 5). Reverse engineered with GhidraMCP on
+Reverse engineered with GhidraMCP on
 SE 1.5.97 and AE 1.6.1170 (2026-11-10). IDs are Address Library IDs. The code is `src/Features/DrawcallLimitFix/Features/MenuViews/` and
 the switches are `CS_ORG_MENU3D=1` and `CS_ORG_MAP=1` (default off).
 

@@ -1,6 +1,6 @@
 # P4.2: the engine's render targets on ORG
 
-Task P4.2 of `org-full-port.md`. The code is `src/RenderGraph/Engine/Targets/EngineTargets.{h,cpp}`, behind
+The code is `src/RenderGraph/Engine/Targets/EngineTargets.{h,cpp}`, behind
 `CS_ORG_ENGINE_TARGETS=1`. This file holds the RE it rests on and how the port works. Addresses are image addresses, IDs are
 Address Library IDs. SE is 1.5.97, AE is 1.6.1170. Functions marked **renamed** were renamed in both Ghidra databases.
 

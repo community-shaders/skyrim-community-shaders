@@ -1,6 +1,6 @@
 # P5.3: the sky on the render graph
 
-Plan task P5.3 (`org-full-port.md`, Phase 5): the BSSkyShader draw family drawn by ORG through Drawcall Limit
+The BSSkyShader draw family drawn by ORG through Drawcall Limit
 Fix, in the main view and the water reflection's faces, with Cloud Shadows' fourth render target (its layers) an output of the ORG pass.
 Reverse engineered with GhidraMCP on SE 1.5.97 and AE 1.6.1170 (2026-11-10). IDs are Address Library IDs. The code is
 `src/Features/DrawcallLimitFix/Features/Sky/` and the switch is `CS_ORG_SKY=1` (default off).
@@ -217,7 +217,7 @@ made once with the faces' client.
 - **The moon masks' depth** is written into the Z-prepass copy as on D3D11, by the anchor's pass at the same point.
 - **The sun glare** is drawn by the `cs.sky.glare` client at the EngineDraws anchor: guest builds it from the registered pass at the
   post-resolve's last RenderBatches (SE 99939 +0x616, AE 106584 +0x605), which the engine reaches after the world's blended draws and
-  again when first person submits the glare's node; native from the frame ticket (plans/sunglare.md). The engine's context drops the
+  again when first person submits the glare's node; native from the frame ticket. The engine's context drops the
   engine's own draw. The sun occlusion query is the graph's with `CS_ORG_OCCLUSION_QUERIES=1`
   ([occlusion-queries.md](./occlusion-queries.md)).
 
