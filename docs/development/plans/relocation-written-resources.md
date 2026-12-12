@@ -115,15 +115,8 @@ revision is an error
 
 ## The GPU being idle is not the full condition
 
-`Written` resources may move when the GPU is idle. The idle defragmenter drains submissions and waits for the GPU, then
-commits with `gpuIdle` set
-([GraphHost.cpp:2166-2218](../../../extern/OpenRenderGraph/src/Host/GraphHost.cpp#L2166-L2218)). But an idle GPU says nothing
-about tickets that are prepared and not yet submitted, or about recordings that will be submitted again. From reading the
-code, the same lost write is possible there.
-
-Nothing in CS calls `DefragmentAtIdle` today, since the mover replaced it
-([RenderGraphRuntimeFrame.cpp:133-141](../../../src/RenderGraph/RenderGraphRuntimeFrame.cpp#L133-L141)). Check this before
-using that path again.
+An idle GPU would not make the move safe either. It says nothing about tickets that are prepared and not yet submitted, or about
+recordings that will be submitted again, so the same lost write is possible. ORG has no idle path.
 
 ## What a fix needs
 

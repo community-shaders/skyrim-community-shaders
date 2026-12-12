@@ -161,7 +161,7 @@ Register a **producer family**, not individual rows. Examples are a geometry sto
 
 For a strict change every family in scope must report unaffected, ready with an output, pending, or unsupported. Unknown means unsupported. A registered family that disappears must relinquish its outputs or cancel the transaction. New registrations, new raw escapes and newly reachable dependencies invalidate the readiness proof if they affect the group. Revalidate the owner/producer serial at commit. This closes the gap where a row starts referencing a target after planning.
 
-There is one participant interface. Today's `adopt` callback and `IReversion` become its publish and prepare steps in stage 6. `BeforeAdopt` and `AfterAdopt` go with the idle path in stage 2. The interface, with optional revision fragments, expresses the following contract.
+There is one participant interface. Today's `adopt` callback and `IReversion` become its publish and prepare steps in stage 6. Sources hear what became of their moves in `EndCommit`, which stage 3 folds into the single capture. The interface, with optional revision fragments, expresses the following contract.
 
 | Phase | Obligation |
 |---|---|

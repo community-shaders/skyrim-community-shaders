@@ -872,7 +872,7 @@ The third pass's serial-based adoption check is dropped. That makes it about 25 
 
    **As implemented:**
    - **The mover** (`relocation::Mover`, ORG `Resources/Mover.h`), started by `org.defrag` (native only, off by default).
-     It replaces the loading-screen defragmentation, which CS no longer calls (`GraphHost::DefragmentAtIdle` stays in ORG).
+     It is ORG's only one: the loading-screen defragmentation is gone.
      - A worker thread at below-normal priority looks every 250 ms. It snapshots the device-local blocks with
        `rhi::ma::Allocator::VisitBlocks`, which holds a block vector's read lock for one block at a time and copies only
        allocation pointers and sizes. Records are read after the lock, under a `ReleaseHold`, so no allocation or record is
