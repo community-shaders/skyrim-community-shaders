@@ -78,6 +78,11 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 		uint numStepsTemp = numSteps;
 		bool contactRefinement = false;
 
+#if defined(LANDSCAPE)
+		// Every step blends with the same weights, so their normalization and log2 terms are hoisted out of the march.
+		TerrainHeightBlend heightBlendSetup = PrepareTerrainHeightBlend(blendFactor, w1, w2, params);
+#endif
+
 		[loop] while (numSteps > 0)
 		{
 			float4 currentOffset[2];
@@ -88,9 +93,9 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 			float4 currHeight;
 #if defined(LANDSCAPE)
 #	if defined(TRUE_PBR)
-			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, mipLevels, params, blendFactor, w1, w2, sharedOffset, weights) * scalercp + 0.5;
+			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, mipLevels, params, heightBlendSetup, w1, w2, sharedOffset, weights) * scalercp + 0.5;
 #	else
-			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, mipLevels, params, blendFactor, w1, w2, sharedOffset, weights) + 0.5;
+			currHeight = GetTerrainHeightQuadRayMarch(noise, input, currentOffset[0].xy, currentOffset[0].zw, currentOffset[1].xy, currentOffset[1].zw, mipLevels, params, heightBlendSetup, w1, w2, sharedOffset, weights) + 0.5;
 #	endif
 #else
 #	if defined(EM_PARALLAX_CUSTOM_HEIGHT)
