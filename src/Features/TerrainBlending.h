@@ -85,8 +85,21 @@ public:
 		uint32_t a_renderFlags;
 	};
 
+	/** Distance from the eye within which terrain gets a separate depth pass and can blend over objects. */
+	static constexpr float kBlendDistance = 1024.0f;
+
+	/**
+	 * @brief True when a landscape pass lies within kBlendDistance of the eye, as its bounding sphere says.
+	 * @note The depth prepass and the main pass both use this test, so they agree on which terrain can blend.
+	 */
+	bool IsNearTerrain(const RE::BSRenderPass* a_pass) const;
+
 	std::vector<RenderPass> renderPasses;
+	/** Landscape passes within kBlendDistance, drawn with alpha blending. */
 	std::vector<RenderPass> terrainRenderPasses;
+	/** Landscape passes beyond kBlendDistance. They have no separate terrain depth, so every pixel they draw
+	 *  has blend alpha 1, and they are drawn without alpha blending to save the render-target reads. */
+	std::vector<RenderPass> farTerrainRenderPasses;
 
 	/** @brief Applies terrain-specific vertex shader overrides and render target swaps during depth rendering. */
 	void TerrainShaderHacks();
