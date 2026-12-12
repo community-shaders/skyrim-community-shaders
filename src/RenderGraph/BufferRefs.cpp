@@ -39,7 +39,7 @@ namespace RenderGraph
 		auto* host = RenderGraphRuntime::Get().Host();
 		if (!host)
 			return {};
-		// A ref keeps its slot through a move while the GPU is idle (BasicRHI retargets it), and only then.
+		// The ref names a slot whose descriptors name this native buffer, so the buffer must not move while the ref is out.
 		Relocation::FollowAtIdle(a_buffer);
 		return MakeBufferRef(host->Device(), const_cast<org::Buffer&>(a_buffer).GetAPIResource().GetHandle(), a_offset, a_where);
 	}

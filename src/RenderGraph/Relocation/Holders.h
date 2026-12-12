@@ -27,11 +27,11 @@ namespace RenderGraph::Relocation
 	void Pin(const org::Resource& a_resource);
 
 	/**
-	 * @brief Marks a_resource Written: ORG moves it only while the GPU is idle (a defragmentation at a loading screen), and CS
-	 * follows the move through the relocation journal (FollowBufferMoves). For a buffer whose device address or buffer view ref
-	 * went out to code that follows: a view ref keeps its slot through an idle move, and an address holder registers with
-	 * AddBufferMovesListener. A pinned resource stays pinned, also when ORG pinned it by its memory (mapped or shared heaps).
-	 * Skipped for a resource with no backing yet or none of its own. Seal leaves it Written. Any thread.
+	 * @brief Marks a_resource Written, so ORG's mover leaves it where it is. For a buffer whose device address or buffer view ref
+	 * went out: its holders could follow a move only while the GPU is idle, and the mover works while it runs. An address holder
+	 * registers with AddBufferMovesListener, which tells it to read its addresses again. A pinned resource stays pinned, also when
+	 * ORG pinned it by its memory (mapped or shared heaps). Skipped for a resource with no backing yet or none of its own. Seal
+	 * leaves it Written. Any thread.
 	 */
 	void FollowAtIdle(const org::Resource& a_resource);
 

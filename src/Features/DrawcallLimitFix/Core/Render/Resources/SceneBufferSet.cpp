@@ -42,7 +42,7 @@ namespace DCLF::Draws
 			return hooks;
 		}())
 	{
-		// The set names its versions' device addresses (DeviceAddressOf marks them FollowAtIdle). After an idle move its next
+		// The set names its versions' device addresses (DeviceAddressOf marks them FollowAtIdle). After a move its next
 		// seal reads them again, and frames wait for a set sealed after the move (AddressesCurrent).
 		::RenderGraph::Relocation::AddBufferMovesListener([this] {
 			const auto epoch = set.NoteBuffersMoved();

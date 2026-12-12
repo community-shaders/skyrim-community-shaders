@@ -169,7 +169,7 @@ namespace DCLF::Draws
 		name = a_name;
 		buffer = MakeVersioned(DeviceBuffer(std::uint64_t(std::max(a_rows, 1u)) * stride, a_name),
 			{ .extent = { 0, a_stride, 0 }, .policy = a_policy, .contents = a_contents, .capture = std::move(a_capture) });
-		// Readers take the address from the sealed set, which follows idle moves.
+		// Readers take the address from the sealed set, which reads it again when buffers moved.
 		return PooledBackings::DeviceAddressOf(*buffer->Get()) != 0;
 	}
 

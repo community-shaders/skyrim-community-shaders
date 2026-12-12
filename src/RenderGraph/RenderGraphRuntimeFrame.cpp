@@ -134,8 +134,7 @@ namespace
 	/**
 	* @brief The relocation mover (org::relocation::Mover). Its worker prepares moves out of the sparsest blocks, and each frame's
 	* relocation commit copies and switches up to 32 MB and 64 of them. Render owner.
-	* - CS_ORG_DEFRAG=1, native mode: every device-local block vector, Static backings. It replaces the loading-screen defragmentation
-	*   (GraphHost::DefragmentAtIdle).
+	* - CS_ORG_DEFRAG=1, native mode: every device-local block vector, Static backings.
 	* - CS_ORG_WINDOW_MOVES, on unless 0, any graph mode: the spill pool, planned by the allocator's drain rule
 	*   (org::memory::PlanSpillDrain), whose texture streaming windows move by re-version. It is the pool's only compaction.
 	*/
