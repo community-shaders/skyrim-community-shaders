@@ -455,8 +455,7 @@ namespace DCLF
 
 		/**
 		 * @brief Where the uploads' own staging regions live (CS_DCLF_FV_STAGING): the arena's memory, device-local where the device
-		 * has it, unless the switch says host. Measured on an RTX 5080 at 1.6-2.5 MB a frame: the scatter took 0.015-0.018 ms reading
-		 * video memory and 0.035-0.056 ms reading host memory, and the job wrote either in the same time.
+		 * has it, unless the switch says host. The scatter reads video memory faster than host memory, and the job writes either equally fast.
 		 */
 		org::FrameArena::OversizeMemory StagingMemory()
 		{
@@ -624,7 +623,7 @@ namespace DCLF
 		std::vector<std::uint8_t> shadingListed;
 		// Written slots whose previous transform still differs from the current. Resampled until equal.
 		std::vector<Plan::Item> settling;
-		// The actor family (snapact2.md): written items under an actor that are not movers (a guard's shield and its symbol, which follow
+		// The actor family: written items under an actor that are not movers (a guard's shield and its symbol, which follow
 		// the body and stay listed while it moves) are keyed under the actor while listed, so its records hold them. The item holds its
 		// geometry while keyed. Geometries under no actor are kept with a null actor so the owner walk runs once.
 		struct WrittenItem
@@ -661,7 +660,7 @@ namespace DCLF
 		};
 		// By slot, written by the sampling job for the rows it writes. Staging moves them into the staged rows and clears them.
 		std::vector<std::uint8_t> rowPrevious;
-		// Which clock a written row's values step on, for the presentation blend (presentation-interpolation.md section 4). No clock: the
+		// Which clock a written row's values step on, for the presentation blend. No clock: the
 		// row is read live or is a class item's, and draws its newest value. A first-person member's row blends in the first-person
 		// camera's space. The player's third-person rows and skins take the render's body turn (FrameCamera::PlayerBodyTurn).
 		enum RowClock : std::uint8_t
@@ -843,7 +842,7 @@ namespace DCLF
 		std::atomic<std::uint64_t> fieldsHeld{ 0 }, rowsPastVersion{ 0 };
 		void DrawStill();
 
-		// The presentation blend (presentation-interpolation.md section 4). Native, with Motion Interpolation on. Chain owned.
+		// The presentation blend. Native, with Motion Interpolation on. Chain owned.
 		// A row or palette block applied with its previous value taken from what was drawn, and with a clock, gets an entry: up to three
 		// timed samples and the value the last upload drew. Each upload draws the pair around its presentation time, lerped, with the
 		// last drawn value as previous. An entry leaves once the newest sample was drawn twice (previous == current).
@@ -939,7 +938,7 @@ namespace DCLF
 		std::vector<const void*> lastKeys;  // the gate is this frame or the last
 		// Keys due at the next producer, because their sample changed a row and must settle.
 		std::vector<const void*> owedKeys;
-		// The simulation lane's NPC generation of the last sampling job when it was a main-only pass's, else 0 (rw-b5b). Two main-only
+		// The simulation lane's NPC generation of the last sampling job when it was a main-only pass's, else 0. Two main-only
 		// jobs of one generation have no lane step between them, so only the player can have changed.
 		std::uint64_t lastMainOnlyGeneration = 0;
 		// Free: each actor's record the last job saw, so a newly sealed record makes the actor's movers due.
@@ -2688,15 +2687,15 @@ namespace DCLF
 		bool changes = false;
 		// A billboard row's PreviousWorld holds its base rotation, bound radius and face mode (BillboardRow.h), never a previous transform.
 		bool previousTransform = false;
-		// Free: an actor's transform half and palette come from the simulation publication's record (snapact.md).
+		// Free: an actor's transform half and palette come from the simulation publication's record.
 		const WriterPublish::ActorRecord* record = nullptr;
 		const WriterPublish::ActorGeometry* published = a_out.actors && !firstPerson && paletteClass == 0 ? a_out.actors->Find(item.geometry.get(), &record) : nullptr;
 		// A surface-only geometry (a skin slot keyed before FrameValues listed it) has no row in the record yet: read live.
 		if (published && !published->rows)
 			published = nullptr;
-		// Free: another mover's transform half comes from its object record (snapobj.md).
+		// Free: another mover's transform half comes from its object record.
 		const WriterPublish::ObjectRecord* object = !published && a_out.objects && !firstPerson && paletteClass == 0 ? a_out.objects->Find(item.geometry.get()) : nullptr;
-		// Free: the row's other half comes from the scene family's record (snapscene.md).
+		// Free: the row's other half comes from the scene family's record.
 		const ScenePublish::OtherHalf* scene = a_out.scene && !firstPerson ? a_out.scene->Find(item.geometry.get(), item.listedRoot.get()) : nullptr;
 		// Free: the transform half of a row no actor or object record carries.
 		ScenePublish::Placement placement;
@@ -3171,7 +3170,7 @@ namespace DCLF
 		constexpr std::size_t kGrain = 128;
 		std::vector<std::vector<std::uint32_t>> changed((items.size() + kGrain - 1) / kGrain);
 		// The simulation publication's object family: free takes the controllers' inputs from the newest property records, observe
-		// mode compares the live inputs with them (snapobj.md).
+		// mode compares the live inputs with them.
 		const auto* simStep = a_job.sim.get();
 		const bool readProperties = WriterPublish::ReadObjects(simStep) != nullptr;
 		const bool observeProperties = Simulation::Publication::Observes(Simulation::Publication::Family::Objects);
@@ -4714,7 +4713,7 @@ namespace DCLF
 		Impl::FrameStartRegistered(a_globals, false);
 		TracyCZoneEnd(kStart);
 		// The perRender row sets' frame starts feed only the renders' uploads, so they run after the sampling job is dispatched: the copy
-		// group's start does not wait for them (texture transforms read every installed entry, about 0.8 ms at 4 CPUs; rw-a5.md).
+		// group's start does not wait for them (texture transforms read every installed entry, which is slow).
 		struct PerRenderFrameStarts
 		{
 			const std::shared_ptr<const FrameGlobals>& globals;

@@ -165,7 +165,8 @@ bool RootFading(uint a_root)
 uint LodPartitions(uint a_partitions, uint a_lod, uint a_root, bool a_main, out uint a_copy)
 {
 	a_copy = 0;
-	// One compare for every null guard (AGENTS.md shader rule). ~a_root is zero only for the no-root sentinel.
+	// One compare for every null guard, because AMD's compiler for RDNA2 can fold a value to 0 past an early exit on an || of == 0 tests.
+	// ~a_root is zero only for the no-root sentinel.
 	if (min(min(a_lod, ~a_root), min(FadeRootsIndex, FadeStatesIndex)) == 0u)
 		return a_partitions;
 	StructuredBuffer<FadeRootStatic> fadeRoots = ResourceDescriptorHeap[FadeRootsIndex];
