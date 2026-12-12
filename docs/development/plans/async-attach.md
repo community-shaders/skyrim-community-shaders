@@ -179,11 +179,8 @@ each geometry's lists. Two changes, each on its own:
     dirty in the same critical section, so an entry composed from an older value is composed again. One publication can then hold some
     siblings' old ordinals and some new ones, as it already can between the drain and the compose.
 
-Two larger changes wait for the measurement in step 6:
-
--   **The chain above a root held once, in the root's entry.** Half of the attaches with geometry have a single one, so this saves about 20 ms.
--   **A seed prepared on the loader thread:** 80 to 130 ms. It needs another design for how objects leave the index, and an answer for the
-    values that only a live read can give (section 5).
+Both are stopgaps. The index is to be replaced by one that a single lane owns, with no locks and no per-geometry lists, and an attach then only
+sends a message. That work also covers what the shared chain above a root and a seed prepared on the loader thread would have saved.
 
 ## 7. Steps
 
@@ -198,7 +195,7 @@ Each step lands alone, and can be compared with the one before it.
 | 5a | **Containers** (section 6) | 60 ms, and the stalls of 4 to 9 ms when a map grows | The index's maps take at most 60 ms. No attach of a few geometries over 2 ms in the maps. Memory not higher. The check index agrees |
 | 5b | **Shorter holds by readers** (section 6) | about 25 ms of the 58 ms that attaches still wait | The check index agrees. Lock wait and the longest single wait, before and after |
 | 5c | **Fewer lists per structure** (section 6) | not known: at most the 84 ms that making and extending them takes | As 5a |
-| 6 | **Measure.** Attach hooks and the write hooks of the world update that follows, in total and by update | | Decides the two larger changes in section 6, and section 8 |
+| 6 | **Measure.** Attach hooks and the write hooks of the world update that follows, in total and by update | | Decides section 8 |
 
 **Why step 3 gives less than estimated.** Step 2 had already brought the live capture of loaded references from some 300 ms to 180 ms. Of
 that, 113 ms are left: 82 ms for 19,000 captures that are used (4 to 6 us each, spread over the look-up, the counters, the root's record, the
