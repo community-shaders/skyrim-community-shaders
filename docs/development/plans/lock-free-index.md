@@ -131,7 +131,8 @@ passes the position. Both count down one counter from two.
 
 ## 4. Steps
 
-Each step lands alone, has a switch until the next one has landed, and leaves the tree working.
+Each step lands alone and leaves the tree working. The path it replaces goes with it: no switch brings it back, and a question that the new index
+can't answer is an error to fix, not a reason to read the old index or the engine. The side-by-side check of L2 is only a check, and goes at L5.
 
 | Step | What | Gate |
 |---|---|---|
