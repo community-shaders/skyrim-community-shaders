@@ -7,6 +7,9 @@ extends = ["native-vulkan"]
 
 [env]
 VK_KHRONOS_VALIDATION_VALIDATE_SYNC = "1"
+# Core checks too: layouts. Compare the messages by resource name, not by id: one id covers a move's errors and others'.
+VK_KHRONOS_VALIDATION_VALIDATE_CORE = "1"
+VK_KHRONOS_VALIDATION_DUPLICATE_MESSAGE_LIMIT = "400"
 
 [org]
 validation = true
