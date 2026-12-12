@@ -595,9 +595,9 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 ## Parity checks and tooling
 
--   **Lab runs are probably not strict about unknown mirror rows.** `CS_DCLF_MIRROR_STRICT` makes an `Unknown` row fatal and its
-    description says cs-test sets it, but no lab config does (`plans/async-detach.md`, section 6). **Next:** turn it on in
-    the lab's base config, fix what it finds, or correct the description.
+-   **No lab config makes a scene mirror miss fatal.** `CS_DCLF_MIRROR_STRICT` is set by hand
+    (`--set dclf.mirror_strict=true`, `engine-mirror.md`), though its comments say cs-test sets it. A normal run only counts and logs
+    misses. **Next:** set it in the lab's base config once a run of each mode is clean with it, or correct the comments.
 -   **The scene mirror seems to keep records of detached objects that are neither nodes nor geometry** (lights, cameras): the
     live walk at a detach never names them (3777 over 45 000 detaches; `plans/async-detach.md`, 8.1). Their class was not
     checked. Listing the subtree from the mirror (step 5 there) would end it.
