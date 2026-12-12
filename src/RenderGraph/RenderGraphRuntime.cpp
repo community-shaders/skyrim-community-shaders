@@ -581,6 +581,14 @@ bool RenderGraphRuntime::AdoptGuestDevice(std::unique_ptr<Impl>& state, DxvkOrgI
 bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::function<bool(std::string)>& disable)
 {
 	try {
+		// The compute queue's few passes overlap the depth passes, but on AMD the extra submissions and waits cost more than that gains.
+		{
+			const bool asyncCompute = Switches::On("CS_ORG_ASYNC_COMPUTE") || (VendorId() != 0x1002 && !Switches::Off("CS_ORG_ASYNC_COMPUTE"));
+			auto settings = org::runtime::GetOpenRenderGraphSettings();
+			settings.useAsyncCompute = asyncCompute;
+			org::runtime::SetOpenRenderGraphSettings(settings);
+			logger::info("[ORG] passes for the compute queue run on the {} queue", asyncCompute ? "compute" : "graphics");
+		}
 		org::GraphHost::Desc desc{};
 		// Barriers order the graph against DXVK's work before and after each epoch on the shared queue.
 		desc.queueBoundary = { .entry = !state->native, .exit = !state->native };

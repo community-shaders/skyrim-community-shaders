@@ -1394,6 +1394,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_ASYNC_COMPUTE",
+			"key": "org.async_compute",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "feature",
+			"family": "org",
+			"description": "1|0: passes that ask for the compute queue run there, or on the graphics queue. Unset: the graphics queue on AMD, where the split submissions cost more than the overlap gains"
+		},
+		{
 			"name": "CS_ORG_AUTO_ALIAS",
 			"key": "org.auto_alias",
 			"type": "bool",

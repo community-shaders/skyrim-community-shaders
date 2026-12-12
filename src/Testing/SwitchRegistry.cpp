@@ -133,6 +133,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_NVPERF_TEMPLATE" },
 			{ .name = "CS_ORG", .key = "org.enabled", .type = Bool, .defaultValue = "1", .description = "0: the render graph is off; features: only its interop device features, without the graph" },
 			{ .name = "CS_ORG_ALIAS_LOG", .type = Bool, .defaultValue = "0" },
+			{ .name = "CS_ORG_ASYNC_COMPUTE", .key = "org.async_compute", .type = Bool, .kind = Feature, .description = "1|0: passes that ask for the compute queue run there, or on the graphics queue. Unset: the graphics queue on AMD, where the split submissions cost more than the overlap gains" },
 			{ .name = "CS_ORG_AUTO_ALIAS", .key = "org.auto_alias", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: the render graph places every transient in its own memory (no automatic aliasing; manual pools still alias)" },
 			{ .name = "CS_ORG_BINK_SHOT", .key = "org.bink_shot" },
 			{ .name = "CS_ORG_BUFFER_CENSUS", .key = "org.buffer_census", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: graph modes log which threads run the engine's buffer creators and releases, and which releases drop the last reference of a shape whose buffers ORG owns, every 600 frames" },
