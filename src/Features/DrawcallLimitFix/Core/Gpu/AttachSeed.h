@@ -185,7 +185,8 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief The install of the attach numbered a_ticket, in its hook: the records, the watched nodes and the structures of its geometries,
-	* as the world's. Returns its geometries: their placements are the caller's, after it. a_engine reads the engine, on this thread:
+	* as the world's. Returns its geometries: their placements are the caller's, after it, and then NoteBack with a_attach's objects.
+	* a_engine reads the engine, on this thread:
 	* - Order(): the number of a read or write, as SceneIndex's constructor takes them.
 	* - Pointers(geometry): its GeometryValues.
 	* - ReadProperty(property, values), ReadAlpha(alpha, values): the values into a record's. False when they are the same.
@@ -197,11 +198,11 @@ namespace DCLF::ScenePublish
 	* - Ordinals(node, out): the geometries' ordinals under a sort node.
 	*/
 	template <class Types, class EngineReads>
-	std::vector<const void*> InstallAttach(SceneIndex<Types>& a_index, PreparedAttach<Types>&& a_attach, std::uint64_t a_ticket, EngineReads&& a_engine)
+	std::vector<const void*> InstallAttach(SceneIndex<Types>& a_index, PreparedAttach<Types>& a_attach, std::uint64_t a_ticket, EngineReads&& a_engine)
 	{
 		using Index = SceneIndex<Types>;
 		using Seeded = Records<GeometryValues>::Seeded;
-		a_index.NoteBack(a_attach.objects, a_ticket);
+		a_index.NoteReturning(a_attach.objects, a_ticket);
 		for (const void* node : a_index.BoundInWorld(a_attach.objects))
 			a_engine.Watch(node);
 		if (a_attach.geometries.empty())

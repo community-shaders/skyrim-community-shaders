@@ -2862,9 +2862,10 @@ namespace DCLF::ScenePublish
 			if (!prepared || prepared->root != &a_root)
 				return false;
 			ProbeSlowAttach();
-			const auto geometries = InstallAttach(a_index, std::move(*prepared), a_ticket, AttachReads{ a_index, a_ticket });
+			const auto geometries = InstallAttach(a_index, *prepared, a_ticket, AttachReads{ a_index, a_ticket });
 			if (!geometries.empty())
 				SeedPlacements(a_index, a_root, geometries, a_ticket, start);
+			a_index.NoteBack(prepared->objects, a_ticket);
 			return true;
 		}
 
@@ -2884,11 +2885,13 @@ namespace DCLF::ScenePublish
 					keys.push_back(geometry);
 				}
 			});
-			a_index.NoteBack(objects, a_ticket);
+			a_index.NoteReturning(objects, a_ticket);
 			for (const void* node : a_index.BoundInWorld(objects))
 				WatchNode(a_index, static_cast<const RE::NiAVObject*>(node), a_ticket);
-			if (geometries.empty())
+			if (geometries.empty()) {
+				a_index.NoteBack(objects, a_ticket);
 				return;
+			}
 			using Seeded = Records<GeometryValues>::Seeded;
 			std::vector<Index::Walked> walked;
 			walked.reserve(geometries.size());
@@ -2949,6 +2952,7 @@ namespace DCLF::ScenePublish
 			}
 			a_index.LinkWalked(walked, ordinals);
 			SeedPlacements(a_index, a_root, keys, a_ticket, start);
+			a_index.NoteBack(objects, a_ticket);
 		}
 
 		// ---- The check's detaches: the live graph walked before the engine's detach, and the subtree taken out at once ----

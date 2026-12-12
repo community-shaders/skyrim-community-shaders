@@ -264,18 +264,28 @@ namespace DCLF::ScenePublish
 			}
 		}
 
-		/** @brief The in-world attach numbered a_ticket brought a_objects. */
+		/** @brief The in-world attach numbered a_ticket brings a_objects: what is attached under them is in the world again (AnyAway). At its start. */
+		void NoteReturning(std::span<const void* const> a_objects, std::uint64_t a_ticket)
+		{
+			const std::scoped_lock lock(leftLock);
+			if (marks.empty())
+				return;
+			for (const void* object : a_objects)
+				if (const auto it = marks.find(object); it != marks.end())
+					it->second.back = (std::max)(it->second.back, a_ticket);
+		}
+
+		/**
+		* @brief The in-world attach numbered a_ticket has brought a_objects. At its end, with their structures, bound nodes and placements in: a
+		* reader finds one of those or that the object left, never neither.
+		*/
 		void NoteBack(std::span<const void* const> a_objects, std::uint64_t a_ticket)
 		{
 			const std::scoped_lock lock(leftLock);
-			for (const void* object : a_objects) {
-				// A leave can be done before an attach older than its detach gets here.
+			// A leave can be done before an attach older than its detach gets here.
+			for (const void* object : a_objects)
 				if (const auto it = left.find(object); it != left.end() && it->second.ticket < a_ticket)
 					left.erase(it);
-				if (!marks.empty())
-					if (const auto it = marks.find(object); it != marks.end())
-						it->second.back = (std::max)(it->second.back, a_ticket);
-			}
 		}
 
 		/**
