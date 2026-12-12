@@ -404,13 +404,17 @@ namespace DCLF::ScenePublish
 	* structure (their ordered node, the fade nodes on their chain, their ordinals, the portal gates on it), read on this thread. Then the
 	* main cull input's structure note runs again for a_parent, so a judge that read the old gates during this edit judges again.
 	* a_ticket: the attach's number (SceneCapture::NextSequence), taken under an open SequenceHold before a_inWorld was read.
-	* a_captured: the attach's capture of a_child, taken under a_ticket. Null for none: the subtree is then walked again.
+	* a_captured: the attach's capture of a_child, taken under a_ticket, and a_slot the child's in its parent then. Null for none: the subtree
+	* is then walked again.
 	*/
 	void NoteAttached(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, std::uint64_t a_ticket,
-		const SceneCapture::Records* a_captured);
+		const std::shared_ptr<SceneCapture::Records>& a_captured, std::uint32_t a_slot);
 
 	/** @brief Any thread, right before the engine detaches a_child from a_parent. The cost does not depend on the subtree's size. */
 	void NoteDetaching(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld);
+
+	/** @brief With the scene tree on: right after the engine detached a_child from a_parent, on the same thread. The caller holds a_child. */
+	void NoteDetached(const RE::NiAVObject& a_child, const RE::NiAVObject& a_parent);
 
 	/**
 	* @brief Any thread, at a portal graph's always-render list write (AlwaysRender, on the writer's thread): a_root entered the lists

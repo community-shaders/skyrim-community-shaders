@@ -24,6 +24,7 @@ namespace DCLF::ScenePublish
 		};
 		std::vector<Kind> kinds;
 		std::uint64_t checked = 0;
+		std::uint64_t early = 0;       // geometries attached before the index heard of any edit, which only the scene tree has (CompareTree)
 		std::uint64_t leftOwners = 0;  // structures out of the world whose references the engine cleared after they left (SceneIndex::Compare)
 
 		std::uint64_t Differences() const
