@@ -3213,6 +3213,20 @@ namespace SIE
 		return SIE::SShaderCache::MergeDefinesString(defines, true);
 	}
 
+	std::vector<std::pair<const char*, const char*>> ShaderCache::GetTechniqueDefines(const RE::BSShader& shader, uint32_t descriptor)
+	{
+		// The macro strings live in static storage owned by SShaderCache, so the pointers outlive this array.
+		std::array<D3D_SHADER_MACRO, kMaxShaderDefines> macros{};
+		SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ macros });
+		std::vector<std::pair<const char*, const char*>> defines;
+		for (const auto& macro : macros) {
+			if (!macro.Name)
+				break;
+			defines.emplace_back(macro.Name, macro.Definition);
+		}
+		return defines;
+	}
+
 	uint64_t ShaderCache::GetCachedHitTasks()
 	{
 		return compilationSet.cacheHitTasks;

@@ -292,4 +292,7 @@ namespace Util
 	{
 		return s[0] | s[1] << 8 | s[2] << 16 | s[3] << 24;
 	}
+
+	/** @brief Writes a transform's rotation and translation into row-major 3x4 form, without its uniform scale. */
+	void StoreTransform3x4NoScale(DirectX::XMFLOAT3X4& Dest, const RE::NiTransform& Source);
 }  // namespace Util

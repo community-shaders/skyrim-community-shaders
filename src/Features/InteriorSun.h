@@ -19,6 +19,11 @@ public:
 
 	/** @brief Draws the ImGui settings UI for Interior Sun configuration. */
 	virtual void DrawSettings() override;
+	bool HasDebugSection() const override { return true; }
+	/** Shows the interior shadow map with admitted openings highlighted. */
+	void DrawDebugSection() override;
+	/** Releases preview resources after the last frame that displays them. */
+	void Reset() override;
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
@@ -26,17 +31,50 @@ public:
 	virtual void PostPostLoad() override;
 	/** @brief Updates the interior sun state based on the current cell during the early prepass. */
 	virtual void EarlyPrepass() override;
+	bool WantsPreShadowMapsHook() const override { return true; }
+	/** @brief Collects the cell's mapped window panes and prepares their pipeline before the sun cascades render. */
+	void PreShadowMaps() override;
+	bool WantsPostShadowMapsHook() const override { return true; }
+	/** @brief Binds the window entry maps written during the cascades for lighting and compute passes. */
+	void PostShadowMaps() override;
+	bool WantsDrawHook() const override { return true; }
+	/** @brief Swaps in the window caster pixel shader for draws into the cascade that has window entries. */
+	void OnDraw() override;
+	bool WantsRenderPassSkipHook() const override { return true; }
+	/** @brief Skips mapped window panes in the cascade they were rasterized into, so the panes never block the sun. */
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* pass) override;
+	void ClearShaderCache() override;
+	/** @brief Flags the window pipeline for a rebuild on the next shadow pass after a watched shader edit. */
+	void OnShaderSourceChanged(const std::filesystem::path& path) override;
+	void OnSceneTransitionReset(bool opening) override;
 
-	/** @brief Registers the menu open/close event handler for tracking main menu state. */
+	/** @brief Registers the menu open/close event handler and loads the window texture mappings. */
 	virtual void DataLoaded() override
 	{
 		MenuOpenCloseEventHandler::Register();
+		LoadWindowTextures();
 	}
 
 	struct Settings
 	{
 		bool ForceDoubleSidedRendering = true;
 		float InteriorShadowDistance = 5000;
+		float WindowGlowMultiplier = 1.0f;
+		bool DetectOpenings = false;
+		bool TraceOpeningRims = false;
+		float MinimumOpeningWidth = 16.0f;
+		float MaximumOpeningWidth = 0.0f;
+		float MinimumDepthDrop = 64.0f;
+		int MinimumRimCoverage = 60;
+		float GlobalDirectionalIntensity = 1.0f;
+		float InteriorDirectionalIntensity = 1.0f;
+		float GlobalVolumetricIntensity = 1.0f;
+		float InteriorVolumetricIntensity = 1.0f;
+
+		/** @brief Directional multiplier for a cell: global times scene-preset intensity when interior sun is active, else 1. */
+		float GetDirectionalIntensity(bool active) const { return active ? GlobalDirectionalIntensity * InteriorDirectionalIntensity : 1.0f; }
+		/** @brief Volumetric multiplier for a cell: global times scene-preset intensity when interior sun is active, else 1. */
+		float GetVolumetricIntensity(bool active) const { return active ? GlobalVolumetricIntensity * InteriorVolumetricIntensity : 1.0f; }
 	};
 
 	Settings settings;
@@ -115,9 +153,28 @@ public:
 	static bool IsInteriorWithSun(const RE::TESObjectCELL* cell);
 	/** @brief Returns whether this feature is loaded and the current cell has interior sun enabled. */
 	bool IsActiveInteriorSun() const { return loaded && isInteriorWithSun.load(); }
+	/** @brief Directional-light multiplier for the current cell, folded into Linear Lighting's directional multiplier. */
+	float GetDirectionalIntensity() const { return settings.GetDirectionalIntensity(IsActiveInteriorSun()); }
+	/** @brief Volumetric multiplier for the current cell, applied to vanilla volumetric lighting and height-fog scattering. */
+	float GetVolumetricIntensity() const { return settings.GetVolumetricIntensity(IsActiveInteriorSun()); }
+	/** @brief Scales the game's volumetric lighting intensity after Sky::UpdateColors blends it for the frame. */
+	void OnSkyUpdateColors();
 	virtual bool IsCore() const override { return true; };
 
 private:
+	std::atomic<bool> windowShadersChanged{ false };
+	/** @brief Rasterizes the mapped window panes into the cascade the shadow camera is about to render. */
+	struct StartShadowCamera
+	{
+		static void thunk(RE::BSShaderAccumulator* accumulator, RE::NiCamera* camera);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	/** @brief Reads Data/SKSE/Plugins/CommunityShaders/InteriorSun/InteriorSunWindows.json. */
+	void LoadWindowTextures();
+	/** @brief Deepens the sun cascades so physical openings behind the player stay inside the shadow depth range. */
+	void ExtendOpeningDepth(RE::TESObjectCELL* cell, RE::BSShadowDirectionalLight& light);
+	void InstallWindowGlowHooks();
+
 	enum class CellFlagExt : uint16_t
 	{
 		kSunlightShadows = 1 << 15,
@@ -146,5 +203,6 @@ private:
 
 	void PopulateReplacementJobArrays(RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays);
 
-	static void SetShadowDistance(bool inInterior);
+	/** @brief Writes the interior shadow distance and refreshes the engine's current distance when it changed. */
+	void ApplyInteriorShadowDistance();
 };
