@@ -33,7 +33,7 @@ namespace Snapshot
 			std::uint64_t doneSince = 0;  // the drain that first found its GPU work done
 		};
 
-		// The engine lane's time per game update. What is left waits for the next update (the main thread, rule 14: engine destructors
+		// The engine lane's time per game update. What is left waits for the next update (the main thread: engine destructors
 		// touch Havok and renderer state unlocked, so they cannot move to a worker). A load screen's updates drain everything.
 		constexpr std::int64_t kEngineBudgetUs = 2000;
 		// A done entry waits at most this many drains for the budget; then it is let go whatever the time.

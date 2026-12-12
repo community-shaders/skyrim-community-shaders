@@ -25,8 +25,8 @@ namespace DCLF::SceneCapture
 }
 
 /**
-* @brief The simulation publication's scene family (family C, snapsim-design.md section 2.4; snapscene.md, snapscene2.md, snapevent.md):
-* the placement rows' other half, kept from events.
+* @brief The simulation publication's scene family: the placement rows' other half, kept from events, so the sampling job reads
+* no engine memory while the engine edits the scene.
 *
 * A placement row has two halves. The actor and object families publish the transform half (world, previous world, bound). This
 * family publishes the rest: the sun entry (the listed root's bound), the LOD fade node (its centre and LOD bits) and the forward
@@ -36,7 +36,7 @@ namespace DCLF::SceneCapture
 *   publishes (WriterPublish calls PublishBounds with the key it publishes). Fade values (current fade, LOD type, kIgnoreFade) come
 *   from DCLF's scene events (the values each SceneTracker update carries, and NoteFade from writers with no update). Property flags,
 *   fade node and material alpha, alpha flags and a geometry's properties come from the same updates. The structure (ordered node,
-*   the fade node on the chain, the ordinals) is computed on the editing thread at each in-world attach and detach (NoteStructure).
+*   the fade node on the chain, the ordinals) is computed on the editing thread at each in-world attach, and cut at each detach (NoteStructure).
 * - **The kept set.** FrameValues' sampling job hands its kept geometries (movers and the roots' dependents, with their listed roots)
 *   to Keep whenever its plans change the set. Before it does, the geometries new to the set take the records their attach seeded
 *   (SeedKept), with no engine read.

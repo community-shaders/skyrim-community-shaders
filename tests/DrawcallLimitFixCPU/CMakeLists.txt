@@ -33,7 +33,6 @@ if(DCLF_TEST_SHARED_GRAPH)
     add_test(NAME DclfSceneGraphTests COMMAND DclfSceneGraphTests)
     set_tests_properties(DclfSceneGraphTests PROPERTIES TIMEOUT 30)
 endif()
-# The kept-state, slot-table and retirement tests moved to ORGModuleServices (tests/Async).
 add_executable(DclfOwnerValuesTests OwnerValuesTests.cpp ../../src/Features/DrawcallLimitFix/Integrations/AdvancedSkin/OwnerValues.h)
 target_compile_features(DclfOwnerValuesTests PRIVATE cxx_std_20)
 target_include_directories(DclfOwnerValuesTests PRIVATE ../../src)

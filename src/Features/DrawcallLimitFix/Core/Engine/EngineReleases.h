@@ -12,7 +12,7 @@
 namespace DCLF::EngineReleases
 {
 	/**
-	 * DCLF's engine references go through the snapshot retire queue's engine lane (Snapshot/Retire.h, roadmap phase 6). The main
+	 * DCLF's engine references go through the snapshot retire queue's engine lane (Snapshot/Retire.h). The main
 	 * thread's drain takes them after the update's frame jobs, once the GPU finished the newest render frame begun when they were
 	 * pushed, and hands them to a worker, which only decrements. Dropping the last reference to a scene graph object runs the engine's
 	 * destructors, which belong on its main thread with no engine job running beside them: the last ones go back to the lane.

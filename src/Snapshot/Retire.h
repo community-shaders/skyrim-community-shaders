@@ -14,7 +14,7 @@ namespace RE
 }
 
 /**
-* @brief Snapshot lifetimes (render-thread roadmap, phase 6). Notes: docs/development/plans/snap6-life.md.
+* @brief Snapshot lifetimes.
 *
 * A snapshot, and anything the render side keeps for it, may outlive the game frame that made it: rendered later, rendered again,
 * or replaced unrendered. What it references stays alive until the render side is done with it, and is then let go through the

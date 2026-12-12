@@ -1,5 +1,5 @@
 // The simulation publication's scene family: the placement rows' other half, kept from events and composed at the lane's seal. See
-// ScenePublish.h and docs/development/plans/snapevent.md.
+// ScenePublish.h.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneIndex.h"
