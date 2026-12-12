@@ -108,11 +108,9 @@ namespace DCLF::Scene
 			const auto emissiveOf = port ? Extensions::MaterialPorts()[port].emissiveOf : nullptr;
 			if (property && property->emissiveColor != before) {
 				ScenePublish::PublishShading(property);
-				PushProperty(property);
-				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kEmissive);
+				PushPropertyChange(property, SceneCapture::PropertyRecord::kEmissive);
 			} else if (emissiveOf && emissiveOf(*shaderProperty) != before) {
-				PushProperty(shaderProperty);
-				PushPropertyUpdate(shaderProperty, SceneCapture::PropertyRecord::kEmissive);
+				PushPropertyChange(shaderProperty, SceneCapture::PropertyRecord::kEmissive);
 			}
 		}
 
@@ -153,12 +151,12 @@ namespace DCLF::Scene
 			if (!target)
 				return;
 			if (auto* object = netimmerse_cast<RE::NiAVObject*>(target)) {
-				PushNode(object);
+				ChangeOrder::Push([&] { PushNodeUpdate(object, SceneCapture::NodeRecord::kControllers); }, [&] { PushNode(object); });
 				FrameValueMoves::PushNode(object);
-				PushNodeUpdate(object, SceneCapture::NodeRecord::kControllers);
 			} else {
-				PushProperty(target);
-				PushPropertyUpdate(netimmerse_cast<RE::BSShaderProperty*>(target), SceneCapture::PropertyRecord::kControllers);
+				// An alpha property has no controllers in its record, and its entries are classified again all the same.
+				ChangeOrder::Push([&] { PushPropertyUpdate(netimmerse_cast<RE::BSShaderProperty*>(target), SceneCapture::PropertyRecord::kControllers); },
+					[&] { propertyEvents.Push(target); });
 			}
 		}
 
@@ -273,8 +271,7 @@ namespace DCLF::Scene
 			}
 			if (alpha->alphaThreshold == a_scratch[0])
 				return;
-			PushProperty(alpha);
-			PushAlphaUpdate(alpha, SceneCapture::AlphaRecord::kThreshold);
+			PushAlphaChange(alpha, SceneCapture::AlphaRecord::kThreshold);
 		}
 
 		// BSNiAlphaPropertyTestRefController::Update (slot 0x27) stores its target's threshold (+0x32) inline, on the thread of the update
@@ -294,8 +291,7 @@ namespace DCLF::Scene
 			static std::atomic_flag logged;
 			if (!logged.test_and_set(std::memory_order_relaxed))
 				logger::info("[DCLF] scene events: first alpha test-ref controller write ({} to {})", a_scratch[0], alpha->alphaThreshold);
-			PushProperty(alpha);
-			PushAlphaUpdate(alpha, SceneCapture::AlphaRecord::kThreshold);
+			PushAlphaChange(alpha, SceneCapture::AlphaRecord::kThreshold);
 		}
 
 		// NiAVObject::SetRefraction (AE 106513, recursive, one call per geometry): kTempRefraction goes through SetFlags, which has its
@@ -329,8 +325,7 @@ namespace DCLF::Scene
 		{
 			if (auto* geometry = GeometryArg(a_event, 0)) {
 				if (const auto* alpha = geometry->GetGeometryRuntimeData().alphaProperty.get()) {
-					PushProperty(alpha);
-					PushAlphaUpdate(alpha, SceneCapture::AlphaRecord::kFlags);
+					PushAlphaChange(alpha, SceneCapture::AlphaRecord::kFlags);
 				}
 				PushNodeUpdate(geometry, SceneCapture::NodeRecord::kHidden);
 			}
@@ -453,9 +448,8 @@ namespace DCLF::Scene
 				a_scratch[0] = property->flags.underlying();
 			else if (property->flags.underlying() != a_scratch[0]) {
 				ScenePublish::PublishShading(property);
-				PushProperty(property);
 				// The glints follow kVertexLighting.
-				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kFlags | SceneCapture::PropertyRecord::kMaterialOther);
+				PushPropertyChange(property, SceneCapture::PropertyRecord::kFlags | SceneCapture::PropertyRecord::kMaterialOther);
 			}
 		}
 
@@ -472,8 +466,7 @@ namespace DCLF::Scene
 				if (netimmerse_cast<const RE::BSLightingShaderProperty*>(property) || Extensions::PortOn(Extensions::PortOfRtti(property->GetRTTI())))
 					MaterialPort::PushCaptureOf(*property, property->material);
 				ScenePublish::PublishShading(property);
-				PushProperty(property);
-				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kMaterial | SceneCapture::PropertyRecord::kMaterialAlpha |
+				PushPropertyChange(property, SceneCapture::PropertyRecord::kMaterial | SceneCapture::PropertyRecord::kMaterialAlpha |
 												 SceneCapture::PropertyRecord::kMaterialOther);
 			}
 		}
@@ -487,8 +480,7 @@ namespace DCLF::Scene
 				a_scratch[0] = Bits(material ? material->materialAlpha : 0.0f);
 			else if (material && Bits(material->materialAlpha) != a_scratch[0]) {
 				ScenePublish::PublishShading(property);
-				PushProperty(property);
-				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kMaterialAlpha);
+				PushPropertyChange(property, SceneCapture::PropertyRecord::kMaterialAlpha);
 			}
 		}
 
@@ -518,8 +510,7 @@ namespace DCLF::Scene
 				if (auto* geometry = static_cast<RE::NiAVObject*>(write.object)->AsGeometry())
 					PushLeafUpdate(*geometry);
 			} else if (write.kind == SWF_WRITE_ALPHA_FLAGS) {
-				PushProperty(write.object);
-				PushAlphaUpdate(static_cast<const RE::NiAlphaProperty*>(write.object), SceneCapture::AlphaRecord::kFlags);
+				PushAlphaChange(static_cast<const RE::NiAlphaProperty*>(write.object), SceneCapture::AlphaRecord::kFlags);
 			}
 		}
 
@@ -535,8 +526,7 @@ namespace DCLF::Scene
 				MaterialWrites::NoteShading(a_property);
 			}
 			ScenePublish::PublishShading(a_property);
-			PushProperty(a_property);
-			PushPropertyUpdate(a_property, (1u << SceneCapture::PropertyRecord::kFieldCount) - 1);
+			PushPropertyChange(a_property, (1u << SceneCapture::PropertyRecord::kFieldCount) - 1);
 		}
 
 		// A plugin's report of its own direct store, such as RaceMenu's NiOverride values and body morphs.
@@ -666,8 +656,7 @@ namespace DCLF::Scene
 		const auto& event = *reinterpret_cast<const SWF_SwitchIndexEvent*>(a_event);
 		auto* node = static_cast<RE::NiAVObject*>(event.node);
 		// The mirror's value is safe on any thread. The tracking event is the render thread's alone.
-		PushNodeUpdate(node, SceneCapture::NodeRecord::kSwitch);
-		PushSwitch(node, event.before, false);
+		ChangeOrder::Push([&] { PushNodeUpdate(node, SceneCapture::NodeRecord::kSwitch); }, [&] { PushSwitch(node, event.before, false); });
 	}
 
 	void PushHiddenUpdate(const void* a_object, std::uint32_t a_site)

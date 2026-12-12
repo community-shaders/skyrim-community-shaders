@@ -1,0 +1,89 @@
+// A change reaches the scene pass as a record and a key on two queues. However a pass falls between the writer's two pushes, and the
+// pushes between the pass's two drains, the key must be used with the record it names.
+
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/PushStack.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <semaphore>
+#include <thread>
+#include <vector>
+
+namespace
+{
+	constexpr int kOld = 1, kNew = 2, kPushes = 2;
+
+	struct Scene
+	{
+		DCLF::PushStack<int> records, keys;
+		int value = kOld;       // the pass's record of the object
+		int classified = kOld;  // what its last classification read
+
+		// a_between runs between the pass's two drains.
+		template <class Between>
+		void Pass(Between&& a_between)
+		{
+			std::vector<int> batch;
+			std::size_t named = 0;
+			int drains = 0;
+			const auto drained = [&] {
+				if (++drains == 1)
+					a_between();
+			};
+			DCLF::ChangeOrder::Drain(
+				[&] {
+					named = keys.Drain([](int) {});
+					drained();
+				},
+				[&] {
+					records.Drain([&](int a_value) { batch.push_back(a_value); });
+					drained();
+				});
+			for (const int record : batch)
+				value = record;
+			if (named)
+				classified = value;
+		}
+	};
+
+	// a_before of the writer's pushes are made before a pass, a_between between its drains, and the rest after it.
+	bool Classified(int a_before, int a_between)
+	{
+		Scene scene;
+		std::counting_semaphore<kPushes> allowed{ 0 }, made{ 0 };
+		const auto step = [&](DCLF::PushStack<int>& a_queue, int a_value) {
+			allowed.acquire();
+			a_queue.Push(a_value);
+			made.release();
+		};
+		std::thread writer([&] { DCLF::ChangeOrder::Push([&] { step(scene.records, kNew); }, [&] { step(scene.keys, 0); }); });
+		const auto let = [&](int a_pushes) {
+			for (int i = 0; i < a_pushes; ++i) {
+				allowed.release();
+				made.acquire();
+			}
+		};
+		let(a_before);
+		scene.Pass([&] { let(a_between); });
+		let(kPushes - a_before - a_between);
+		scene.Pass([] {});
+		writer.join();
+		return scene.classified == kNew;
+	}
+}
+
+int main()
+{
+	int failed = 0;
+	for (int before = 0; before <= kPushes; ++before)
+		for (int between = 0; before + between <= kPushes; ++between)
+			if (!Classified(before, between)) {
+				++failed;
+				std::fprintf(stderr, "ChangeOrderTests: %d pushes before a pass and %d between its drains: the object kept its old values\n", before, between);
+			}
+	if (failed)
+		return EXIT_FAILURE;
+	std::printf("ChangeOrderTests: every order of two pushes and two drains: passed\n");
+	return EXIT_SUCCESS;
+}

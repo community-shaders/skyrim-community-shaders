@@ -405,12 +405,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 DCLF fixes do not wait a number of frames or seconds; each wait ends on an event or an ordering. These are left.
 
--   **A property's write can be reclassified too early (read in the code, not seen).** The write hooks push the property's key
-    (`PushProperty`) and then its record (`PushPropertyUpdate`), and `Coordinator::CollectEvents` drains the event stack
-    before the keys. If the stack's drain falls before both pushes and the keys' drain between them, the key is used up
-    against the old record and nothing classifies the object again when the record arrives, so it keeps its old material,
-    flags or alpha until the property's next write. **Next:** push the record before the key in every hook, and drain the
-    keys before the stack, as the `BeforeStructural` channels are.
 -   **A load's hold releases after two settled frames in a row** (`kSettledFrames` in `Core/Render/LoadHold.cpp`). A frame
     is settled when the load's publication is fresh, no object waits on a transient reason, the claims are the same as
     last frame's, and nothing else waits. The second frame is a debounce against claims that change once more. **Fix:**

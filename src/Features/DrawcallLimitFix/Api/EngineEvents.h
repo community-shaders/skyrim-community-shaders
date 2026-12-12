@@ -43,7 +43,8 @@ namespace DCLF::Api
 	};
 
 	/**
-	 * @brief Where in a scene pass a channel's keys are drained and applied. Keys pushed after the drain wait for the next pass.
+	 * @brief Where in a scene pass a channel's keys are applied. Every key is drained at the pass's start, before the scene's events, so a
+	 * writer that also pushes a mirror update pushes the update before the key. Keys pushed after the drain wait for the next pass.
 	 *
 	 * - BeforeStructural: after Core's fade snaps and amounts, before property and node events.
 	 * - AfterSwitches: after the switch events, before the leaf holds.

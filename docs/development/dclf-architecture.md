@@ -505,6 +505,11 @@ times in 1,200 steady frames.
     detour on vtable `0x2A` (`LodFadeRenderPasses`) pushes the property when `specularLODFade` or `envmapLODFade` moved. The
     `Sky::SetColor` detour pushes an external emittance colour that moved (`emittanceEvents`). `SetExternalEmittance`'s re-point of
     an effect property is a property event.
+-   **A change that is a record and a key** (a property's, a node's or a switch's, and the features' channels) is pushed record
+    first, and a pass drains the keys before the records (`ChangeOrder.h`). A key used up before its record arrives would leave the
+    object classified by the old values until its next write. The records go on a stack (`PushStack`, `SceneTracker`'s), which shows
+    a pass every finished push. An `EventQueue` can hide one behind a cell that another thread has claimed and not filled, so it
+    carries only keys, and other events that lose nothing by coming a pass later.
 -   **Node events**: Havok node writes and controller additions. A mirror update of a node's body or controllers, or of a
     geometry's dismember or skin, reclassifies its dependents (`ApplyMotionUpdate`). A sun entry node's membership change takes its
     other dependents (`rootDependents`).

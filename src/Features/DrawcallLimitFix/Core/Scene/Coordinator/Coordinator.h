@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "Features/DrawcallLimitFix/Api/Reports.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/MaterialBindings.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/SharedBindings.h"

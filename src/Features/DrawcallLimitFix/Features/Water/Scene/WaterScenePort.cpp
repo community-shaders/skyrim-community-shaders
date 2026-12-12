@@ -332,8 +332,7 @@ namespace DCLF::Features::Water::WaterScene
 			const auto* property = geometry ? geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
 			if (!property || !netimmerse_cast<const RE::BSWaterShaderProperty*>(property))
 				return;
-			Scene::PushProperty(property);
-			Scene::PushPropertyUpdate(property, SceneCapture::PropertyRecord::kFlags | SceneCapture::PropertyRecord::kMaterialOther |
+			Scene::PushPropertyChange(property, SceneCapture::PropertyRecord::kFlags | SceneCapture::PropertyRecord::kMaterialOther |
 													SceneCapture::PropertyRecord::kProjected);
 		}
 
