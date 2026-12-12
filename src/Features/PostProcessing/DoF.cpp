@@ -256,33 +256,59 @@ void DoF::DrawDebugSection()
 													   { T("feature.post_processing.do_f.debug_focus_plane", "Focus Plane"), Util::DebugNum(debugFocusPlane) },
 												   });
 	}
+}
 
-	Util::SectionCard card("##DoFBuffers", ICON_TI_EYE, T("feature.post_processing.do_f.debug_card_buffers", "Buffers"));
-	static float debugRescale = .3f;
-	ImGui::SliderFloat(T("feature.post_processing.do_f.view_resize", "View Resize"), &debugRescale, 0.f, 1.f);
-	Util::SettingHint(T("feature.post_processing.do_f.debug_buffers_hint", "Expand a buffer to see it. View Resize scales the previews."), false);
+std::vector<ViewMode::Definition> DoF::GetViewModes()
+{
+	using ViewMode::MakeTextureView;
+	std::vector<ViewMode::Definition> views;
+	auto srv = [](const eastl::unique_ptr<Texture2D>& a_texture) -> ID3D11ShaderResourceView* { return a_texture ? a_texture->srv.get() : nullptr; };
+	// CoC is signed, in screen widths: negative in front of the focus plane, positive behind it.
+	auto cocView = [&](std::string a_id, std::string a_name, std::string a_description, std::function<ID3D11ShaderResourceView*()> a_get) {
+		auto view = MakeTextureView(std::move(a_id), std::move(a_name), std::move(a_description), std::move(a_get));
+		view.texture.channels = ViewMode::Channels::R;
+		view.texture.encoding = ViewMode::Encoding::Heatmap;
+		view.texture.rangeMin = -0.02f;
+		view.texture.rangeMax = 0.02f;
+		view.texture.valueLabel = T("feature.post_processing.do_f.view_coc_legend", "Circle of confusion (screen widths; negative = near)");
+		return view;
+	};
 
-	BUFFER_VIEWER_NODE(texFocus, 64.0f)
-	BUFFER_VIEWER_NODE(texPreFocus, 64.0f)
+	views.push_back(cocView("coc", T("feature.post_processing.do_f.view_coc", "Circle of Confusion"),
+		T("feature.post_processing.do_f.view_coc_description", "Blur size at full resolution. The focus plane sits in the middle of the scale; near blur below it, far blur above."),
+		[this, srv]() { return srv(texCoC); }));
+	views.push_back(cocView("coc_half", T("feature.post_processing.do_f.view_coc_half", "Circle of Confusion (half-res)"),
+		T("feature.post_processing.do_f.view_coc_half_description", "The half-resolution CoC the gather passes read."),
+		[this, srv]() { return srv(texCoCHalf); }));
+	for (int i = 0; i < 3; i++) {
+		views.push_back(cocView(std::format("gather_coc_{}", i), std::format("{} {}", T("feature.post_processing.do_f.view_gather_coc", "Gather CoC"), i + 1),
+			T("feature.post_processing.do_f.view_gather_description", "One level of the gather pyramid."),
+			[this, srv, i]() { return srv(texGatherCoC[i]); }));
+	}
+	auto tile = [&](std::string a_id, std::string a_name, const eastl::unique_ptr<Texture2D>& a_texture) {
+		auto view = MakeTextureView(std::move(a_id), std::move(a_name),
+			T("feature.post_processing.do_f.view_tile_description", "Per-tile CoC range the gather uses to pick its sample count, before and after dilation."),
+			[srv, &a_texture]() { return srv(a_texture); });
+		view.texture.rangeMin = -0.02f;
+		view.texture.rangeMax = 0.02f;
+		return view;
+	};
+	views.push_back(tile("coc_tile", T("feature.post_processing.do_f.view_coc_tile", "CoC Tiles"), texCoCTile));
+	views.push_back(tile("coc_tile_temporary", T("feature.post_processing.do_f.view_coc_tile_temporary", "CoC Tiles (first pass)"), texCoCTileTmp));
+	views.push_back(tile("coc_tile_dilated", T("feature.post_processing.do_f.view_coc_tile_dilated", "CoC Tiles (dilated)"), texCoCTileDilated));
 
-	BUFFER_VIEWER_NODE(texCoC, debugRescale)
-	BUFFER_VIEWER_NODE(texCoCHalf, debugRescale)
-	BUFFER_VIEWER_NODE(texCoCTile, debugRescale)
-	BUFFER_VIEWER_NODE(texCoCTileTmp, debugRescale)
-	BUFFER_VIEWER_NODE(texCoCTileDilated, debugRescale)
-	BUFFER_VIEWER_NODE(texPreBlurred, debugRescale)
-	BUFFER_VIEWER_NODE(texGatherColor[0], debugRescale)
-	BUFFER_VIEWER_NODE(texGatherColor[1], debugRescale)
-	BUFFER_VIEWER_NODE(texGatherColor[2], debugRescale)
-	BUFFER_VIEWER_NODE(texGatherCoC[0], debugRescale)
-	BUFFER_VIEWER_NODE(texGatherCoC[1], debugRescale)
-	BUFFER_VIEWER_NODE(texGatherCoC[2], debugRescale)
-	BUFFER_VIEWER_NODE(texFarBlurred, debugRescale)
-	BUFFER_VIEWER_NODE(texNearBlurred, debugRescale)
-
-	BUFFER_VIEWER_NODE(texBlurredFiltered, debugRescale)
-	BUFFER_VIEWER_NODE(texPostSmooth, debugRescale)
-	BUFFER_VIEWER_NODE(texPostSmooth2, debugRescale)
+	const std::string colorDescription = T("feature.post_processing.do_f.view_color_description", "A colour stage of the blur, before exposure.");
+	views.push_back(MakeTextureView("pre_blurred", T("feature.post_processing.do_f.view_pre_blurred", "Setup Colour"), colorDescription, [this, srv]() { return srv(texPreBlurred); }));
+	for (int i = 0; i < 3; i++) {
+		views.push_back(MakeTextureView(std::format("gather_color_{}", i), std::format("{} {}", T("feature.post_processing.do_f.view_gather_color", "Gather Colour"), i + 1),
+			colorDescription, [this, srv, i]() { return srv(texGatherColor[i]); }));
+	}
+	views.push_back(MakeTextureView("far_blurred", T("feature.post_processing.do_f.view_far_blurred", "Far Layer"), colorDescription, [this, srv]() { return srv(texFarBlurred); }));
+	views.push_back(MakeTextureView("near_blurred", T("feature.post_processing.do_f.view_near_blurred", "Near Layer"), colorDescription, [this, srv]() { return srv(texNearBlurred); }));
+	views.push_back(MakeTextureView("far_filtered", T("feature.post_processing.do_f.view_far_filtered", "Far Layer (filtered)"), colorDescription, [this, srv]() { return srv(texBlurredFiltered); }));
+	views.push_back(MakeTextureView("post_smooth", T("feature.post_processing.do_f.view_post_smooth", "Post Smooth"), colorDescription, [this, srv]() { return srv(texPostSmooth); }));
+	views.push_back(MakeTextureView("post_smooth_2", T("feature.post_processing.do_f.view_post_smooth_2", "Post Smooth 2"), colorDescription, [this, srv]() { return srv(texPostSmooth2); }));
+	return views;
 }
 
 void DoF::RestoreDefaultSettings()

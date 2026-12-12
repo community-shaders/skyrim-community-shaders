@@ -137,6 +137,8 @@ struct PostProcessFeature : public std::enable_shared_from_this<PostProcessFeatu
 	virtual bool HasDebugSection() const { return false; }
 	/** @brief Draws this effect's debug views (cards, buffer viewers). Called inside the Debug section's tab, so it draws no heading of its own. */
 	virtual void DrawDebugSection() {}
+	/** @brief This effect's View Modes views; Post Processing lists them under the effect's name. Ids need only be unique within the effect. */
+	virtual std::vector<ViewMode::Definition> GetViewModes() { return {}; }
 
 	struct TextureInfo
 	{

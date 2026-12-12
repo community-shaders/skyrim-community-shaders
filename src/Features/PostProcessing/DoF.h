@@ -139,6 +139,8 @@ struct DoF : public PostProcessFeature
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
+	/** @brief CoC, tile and blur-stage buffers, for View Modes. */
+	virtual std::vector<ViewMode::Definition> GetViewModes() override;
 
 	virtual void Draw(TextureInfo&) override;
 	void UpdateProceduralBokehSamples(int bladeCount, float bladeRoundness, bool force = false);

@@ -41,14 +41,15 @@ void CODBloom::DrawSettings()
 	}
 }
 
-void CODBloom::DrawDebugSection()
+std::vector<ViewMode::Definition> CODBloom::GetViewModes()
 {
-	Util::SectionCard card("##CODBloomMips", ICON_TI_SPARKLES, T("feature.post_processing.codbloom.debug_card_mips", "Bloom Mips"));
-	static int mip = 0;
-	ImGui::SliderInt(T("feature.post_processing.codbloom.debug_mip_level", "Debug Mip Level"), &mip, 0, (int)mipCount - 1, "%d", ImGuiSliderFlags_NoInput | ImGuiSliderFlags_AlwaysClamp);
-	Util::SettingHint(T("feature.post_processing.codbloom.debug_mip_hint", "Shows one mip of the bloom texture, from full size down to the smallest."), false);
-	if (texBloomMipSRVs[mip] && texBloom)
-		ImGui::Image(texBloomMipSRVs[mip].get(), { texBloom->desc.Width * .2f, texBloom->desc.Height * .2f });
+	std::vector<ViewMode::Definition> views;
+	for (uint mip = 0; mip < mipCount; mip++) {
+		views.push_back(ViewMode::MakeTextureView(std::format("mip_{}", mip), std::format("{} {}", T("feature.post_processing.codbloom.view_mip", "Bloom Mip"), mip),
+			T("feature.post_processing.codbloom.debug_mip_hint", "Shows one mip of the bloom texture, from full size down to the smallest."),
+			[this, mip]() -> ID3D11ShaderResourceView* { return outputReady && texBloom ? texBloomMipSRVs[mip].get() : nullptr; }));
+	}
+	return views;
 }
 
 void CODBloom::RestoreDefaultSettings()

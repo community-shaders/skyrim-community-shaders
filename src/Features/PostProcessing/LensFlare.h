@@ -168,6 +168,8 @@ struct LensFlare : public PostProcessFeature
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
+	/** @brief Flare stage buffers, for View Modes. */
+	virtual std::vector<ViewMode::Definition> GetViewModes() override;
 
 	virtual void Draw(TextureInfo&) override;
 
