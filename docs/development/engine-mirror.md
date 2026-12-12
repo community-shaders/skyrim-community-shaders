@@ -67,6 +67,10 @@ reads beside it, and names the hook behind every difference (`Core/Engine/Captur
 - A difference below the root with no hook is logged as `<- UNNAMED`, and is fatal with `dclf.mirror_strict=true`.
 - `dclf.loaded_check=2` also edits one field of each kind with no hook told, checks that each edit is found, and puts the value back.
 
+`--set dclf.attach_times=true` writes what attaches cost: `attach-times.csv` (a row per attach in the world), `hook-times.csv`
+(every SWF handler) and `hook-steps.csv` (the main thread's by scene step) in the run folder. Don't combine it with the check,
+whose own work is in those times.
+
 ## Observe mode
 
 `cs.sim_snapshot=observe` makes the readers read the engine and compare each value with its record (the `[SimPub]`

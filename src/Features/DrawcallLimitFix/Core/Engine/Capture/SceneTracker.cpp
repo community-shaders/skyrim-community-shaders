@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/AttachTimes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
@@ -137,6 +138,7 @@ namespace DCLF
 		if (installed)
 			return;
 		LoadedCheck::Init();
+		AttachTimes::Init();
 		// PostPostLoad required SWF's structure capability before any hook was written.
 		if (!SceneWriter::Subscribe(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached) || !SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHING, &OnChildDetaching))
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the child-edit subscriptions after reporting them installed");
@@ -145,6 +147,7 @@ namespace DCLF
 		// The parentless roots the portal graphs draw join and leave the world through their list, not a child edit.
 		AlwaysRender::Install();
 		LoadedCheck::Install();
+		AttachTimes::Install();
 	}
 
 	void SceneTracker::Push(Event* a_event)
@@ -250,6 +253,7 @@ namespace DCLF
 	{
 		if (!a_child)
 			return;
+		AttachTimes::Scope times(a_child, a_parent);
 		// Until the push: the capture names materials whose captures it pushes on their own queue.
 		const SceneCapture::SequenceHold hold;
 		auto* event = new Event{};
@@ -260,6 +264,7 @@ namespace DCLF
 		// Before the capture looks whether the child is in the world: a detach above it on another thread then has the later number.
 		const std::uint64_t ticket = SceneCapture::NextSequence();
 		event->captured = LoadedCheck::CaptureAttached(*a_child, a_parent);
+		times.Captured(event->captured.get());
 		// The child's parent now, or for a parentless root the node whose array took it. A category edit is counted after the push, so a
 		// category capture that sees it is taken after the event is on the stack, and the pass that applies the capture has the event.
 		bool categoryEdit = false;

@@ -417,6 +417,16 @@
 			"description": "0: DCLF does not install"
 		},
 		{
+			"name": "CS_DCLF_ATTACH_TIMES",
+			"key": "dclf.attach_times",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: attach-times.csv, hook-times.csv and hook-steps.csv in the run folder at exit: the attach hook's time for every attach in the world with its root, source and the hooks of the world update after it, every SceneWriterFramework handler's calls and time, and the main thread's by scene step (Core/Engine/Capture/AttachTimes.h)"
+		},
+		{
 			"name": "CS_DCLF_CAPTURE",
 			"key": "",
 			"type": "string",
