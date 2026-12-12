@@ -54,91 +54,120 @@ float TerrainWeightedHeightSum(float heights[6], float weights[6])
 	return totalHeight;
 }
 
-// Normalize landscape weights; if heightBlend > 1, sharpen by height.
-// Sharpening is skipped when all heights are nearly equal, so pow() is not applied to
-// vertex weights alone (which hardens triangle borders).
-void ProcessTerrainHeightWeights(float heightBlend, float4 w1, float2 w2, float heights[6], inout float weights[6], out float totalHeight)
+// Scales the six layer weights to sum to 1.
+void NormalizeTerrainWeights(inout float weights[6])
 {
-	totalHeight = 0.0;
+	float wsum = 0;
+	[unroll] for (int i = 0; i < 6; i++)
+	{
+		wsum += weights[i];
+	}
+	float invwsum = rcp(max(wsum, 1e-6));
+	[unroll] for (int j = 0; j < 6; j++)
+	{
+		weights[j] *= invwsum;
+	}
+}
+
+// The landscape vertex weights w1.xyzw, w2.xy as six weights summing to 1.
+void GetNormalizedTerrainWeights(float4 w1, float2 w2, out float weights[6])
+{
 	weights[0] = w1.x;
 	weights[1] = w1.y;
 	weights[2] = w1.z;
 	weights[3] = w1.w;
 	weights[4] = w2.x;
 	weights[5] = w2.y;
+	NormalizeTerrainWeights(weights);
+}
 
-	float wsum = 0;
-	[unroll] for (int j = 0; j < 6; j++)
+void CopyTerrainWeights(float src[6], out float dst[6])
+{
+	[unroll] for (int i = 0; i < 6; i++)
 	{
-		wsum += weights[j];
+		dst[i] = src[i];
 	}
-	float invwsum = rcp(max(wsum, 1e-6));
-	[unroll] for (int k = 0; k < 6; k++)
+}
+
+// Height-sharpened weights for one tap, heightBlend > 1:
+// pow(w * heightBlend^(HEIGHT_MULT * h), heightBlend), renormalized.
+// When all heights are nearly equal the base weights come back unchanged, so pow() is not
+// applied to vertex weights alone (which hardens triangle borders).
+// logHeightBlend = log2(heightBlend), shared by every tap of a quad.
+void SharpenTerrainWeights(float heightBlend, float logHeightBlend, float heights[6], float baseWeights[6], out float weights[6])
+{
+	float hMin = heights[0];
+	float hMax = heights[0];
+	[unroll] for (int i = 1; i < 6; i++)
 	{
-		weights[k] *= invwsum;
+		hMin = min(hMin, heights[i]);
+		hMax = max(hMax, heights[i]);
 	}
 
-	bool sharpen = heightBlend > 1.0;
-	[branch] if (sharpen)
-	{
-		float hMin = heights[0];
-		float hMax = heights[0];
-		[unroll] for (int hi = 1; hi < 6; hi++)
-		{
-			hMin = min(hMin, heights[hi]);
-			hMax = max(hMax, heights[hi]);
-		}
-		sharpen = (hMax - hMin) > 1e-3;
-	}
-
-	[branch] if (sharpen)
+	[branch] if ((hMax - hMin) > 1e-3)
 	{
 		// pow(w * heightBlend^(HEIGHT_MULT * h), heightBlend)
 		// = exp2(heightBlend * (log2(w) + HEIGHT_MULT * h * log2(heightBlend)))
-		float clampedHeightBlend = max(abs(heightBlend), 0.0001);
-		float logHeightBlend = log2(clampedHeightBlend);
-		[unroll] for (int hbIdx = 0; hbIdx < 6; hbIdx++)
+		[unroll] for (int j = 0; j < 6; j++)
 		{
-			float logWeight = log2(abs(weights[hbIdx])) + (HEIGHT_MULT * heights[hbIdx]) * logHeightBlend;
-			weights[hbIdx] = min(100, exp2(clampedHeightBlend * logWeight));
+			float logWeight = log2(abs(baseWeights[j])) + (HEIGHT_MULT * heights[j]) * logHeightBlend;
+			weights[j] = min(100, exp2(heightBlend * logWeight));
 		}
-
-		wsum = 0;
-		[unroll] for (int k = 0; k < 6; k++)
-		{
-			wsum += weights[k];
-		}
-		invwsum = rcp(max(wsum, 1e-6));
-		[unroll] for (int l = 0; l < 6; l++)
-		{
-			weights[l] *= invwsum;
-		}
+		NormalizeTerrainWeights(weights);
 	}
-
-	[unroll] for (int t = 0; t < 6; t++)
+	else
 	{
-		totalHeight += heights[t] * weights[t];
+		CopyTerrainWeights(baseWeights, weights);
 	}
+}
+
+// Normalized landscape weights for one tap, height-sharpened when heightBlend > 1,
+// and the height they blend to.
+void ProcessTerrainHeightWeights(float heightBlend, float4 w1, float2 w2, float heights[6], out float weights[6], out float totalHeight)
+{
+	float baseWeights[6];
+	GetNormalizedTerrainWeights(w1, w2, baseWeights);
+
+	[branch] if (heightBlend > 1.0)
+	{
+		SharpenTerrainWeights(heightBlend, log2(heightBlend), heights, baseWeights, weights);
+	}
+	else
+	{
+		CopyTerrainWeights(baseWeights, weights);
+	}
+
+	totalHeight = TerrainWeightedHeightSum(heights, weights);
 }
 
 // Four per-layer height vectors → one float4, matching four GetTerrainHeight calls.
 // weights come from the last UV (tap 3).
+// The vertex weights are normalized once for the quad. Without sharpening every tap blends
+// with them; with it, each tap sharpens them by its own heights.
 float4 FinishTerrainHeightQuadBlend(float heightBlend, float4 w1, float2 w2,
 	float qh0[6], float qh1[6], float qh2[6], float qh3[6], out float weights[6])
 {
+	float baseWeights[6];
+	GetNormalizedTerrainWeights(w1, w2, baseWeights);
+
 	float4 result = 0.0;
-	if (heightBlend <= 1.0) {
-		float t3 = 0.0;
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh3, weights, t3);
-		result = float4(TerrainWeightedHeightSum(qh0, weights), TerrainWeightedHeightSum(qh1, weights), TerrainWeightedHeightSum(qh2, weights), t3);
-	} else {
-		float wTmp[6];
-		float t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh0, wTmp, t0);
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh1, wTmp, t1);
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh2, wTmp, t2);
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh3, weights, t3);
-		result = float4(t0, t1, t2, t3);
+	[branch] if (heightBlend > 1.0)
+	{
+		float logHeightBlend = log2(heightBlend);
+		float tapWeights[6];
+		SharpenTerrainWeights(heightBlend, logHeightBlend, qh0, baseWeights, tapWeights);
+		result.x = TerrainWeightedHeightSum(qh0, tapWeights);
+		SharpenTerrainWeights(heightBlend, logHeightBlend, qh1, baseWeights, tapWeights);
+		result.y = TerrainWeightedHeightSum(qh1, tapWeights);
+		SharpenTerrainWeights(heightBlend, logHeightBlend, qh2, baseWeights, tapWeights);
+		result.z = TerrainWeightedHeightSum(qh2, tapWeights);
+		SharpenTerrainWeights(heightBlend, logHeightBlend, qh3, baseWeights, weights);
+		result.w = TerrainWeightedHeightSum(qh3, weights);
+	}
+	else
+	{
+		CopyTerrainWeights(baseWeights, weights);
+		result = float4(TerrainWeightedHeightSum(qh0, weights), TerrainWeightedHeightSum(qh1, weights), TerrainWeightedHeightSum(qh2, weights), TerrainWeightedHeightSum(qh3, weights));
 	}
 	return result;
 }
