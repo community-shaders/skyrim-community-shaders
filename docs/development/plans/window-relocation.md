@@ -256,8 +256,9 @@ About one batch in six costs 1.5-2 ms more. The extra time is in the parts that 
 was not found. Driver command memory is a guess, not measured. The batch's body no longer depends on the ledgers, so the
 mover could record it on its own thread if the rest matters.
 
-Window moves come in bursts after a load or a warp (10-20 commits in 10 s). None came in the 60 s flight segments. The
-cost is therefore at loads, not in steady play.
+Window moves come in bursts after a load or a warp (10-20 commits in 10 s). None came in the 60 s flight segments
+on the RTX 5080. On the RX 7800 XT they also come in flight: 1-5 batches in 10 s in guest
+(`1211-200224-relocwritten-guest-cellfly-f2-gs-fix`). So the cost is mostly at loads, not only there.
 
 ## Measurements (1080p, RTX 5080)
 
