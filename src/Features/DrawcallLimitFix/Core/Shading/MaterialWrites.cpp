@@ -323,6 +323,7 @@ namespace DCLF::MaterialWrites
 					TextureLoaded loaded;
 					loaded.texture = a_texture;
 					loaded.view.copy_from(MaterialPort::ViewOf(a_texture));
+					loaded.sequence = SceneCapture::NextSequence();
 					textureLoads.Push(std::move(loaded));
 				}
 				return result;

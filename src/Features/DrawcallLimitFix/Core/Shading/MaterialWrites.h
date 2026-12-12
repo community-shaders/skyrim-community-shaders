@@ -31,12 +31,14 @@ namespace DCLF::MaterialWrites
 	{
 		const void* texture = nullptr;  // the NiSourceTexture, an identity
 		winrt::com_ptr<ID3D11ShaderResourceView> view;
+		std::uint64_t sequence = 0;  // SceneCapture::NextSequence after the store: a capture that missed the view has a lower number
 	};
 	/** @brief The watched textures' loads, for the scene work, which gives each held capture that names one its view. */
 	inline RenderGraph::Frame::EventQueue<TextureLoaded, 1024> textureLoads;
 	/**
 	 * @brief Any thread. A capture found a_texture (an NiSourceTexture) in a texture field with no renderer view. The next time the
-	 * engine stores its renderer texture (BSShaderResourceManager::LoadTexture), its view is pushed on textureLoads.
+	 * engine stores its renderer texture (BSShaderResourceManager::LoadTexture), its view is pushed on textureLoads. The capture reads
+	 * the view again after this call, since a store just before it is not reported.
 	 */
 	void WatchTextureLoad(const void* a_texture);
 

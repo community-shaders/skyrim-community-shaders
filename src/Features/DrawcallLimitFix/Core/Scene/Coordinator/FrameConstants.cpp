@@ -111,8 +111,11 @@ namespace DCLF::Scene
 		// A texture captured before the engine stored its renderer texture has a view now. Each held capture naming it takes the view
 		// (and a reference on it), and its slots are evaluated again.
 		MaterialWrites::textureLoads.Drain([&](MaterialWrites::TextureLoaded&& a_loaded) {
-			if (!a_loaded.view)
-				return;  // the load failed: the null view the captures hold is the texture's
+			// A failed load has no view: the null one the captures hold is the texture's.
+			if (const auto sequence = a_loaded.sequence; a_loaded.view)
+				textureLoaded.Add(std::move(a_loaded), sequence);
+		});
+		textureLoaded.Apply(materialCaptureFloor, [&](const MaterialWrites::TextureLoaded& a_loaded) {
 			for (auto& [material, entry] : materialSnapshots) {
 				if (!entry.held)
 					continue;

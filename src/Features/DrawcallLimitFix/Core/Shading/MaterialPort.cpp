@@ -113,8 +113,10 @@ namespace DCLF::MaterialPort
 
 	void PushHeldCapture(RE::BSShaderMaterial* a_referenced)
 	{
-		if (a_referenced)
-			captures.Push(HoldSnapshot(a_referenced, SceneCapture::NextSequence()));
+		if (!a_referenced)
+			return;
+		const SceneCapture::SequenceHold hold;
+		captures.Push(HoldSnapshot(a_referenced, SceneCapture::NextSequence()));
 	}
 
 	std::unique_ptr<HeldSnapshot> HoldSnapshot(RE::BSShaderMaterial* a_referenced, std::uint64_t a_sequence)
@@ -125,11 +127,13 @@ namespace DCLF::MaterialPort
 		held->sequence = a_sequence;
 		Capture(*a_referenced, held->snapshot);  // uncovered, so the scene work keeps it native by its reason
 		for (std::uint32_t i = 0; i < held->snapshot.textureCount; ++i) {
-			const auto& field = held->snapshot.textures[i];
-			held->views[i].copy_from(field.view);
+			auto& field = held->snapshot.textures[i];
 			// A texture with no renderer texture yet: its load gives the held capture its view (MaterialWrites::textureLoads).
-			if (!field.view)
-				MaterialWrites::WatchTextureLoad(held->snapshot.At<const void*>(field.offset));
+			if (const auto* texture = held->snapshot.At<const void*>(field.offset); texture && !field.view) {
+				MaterialWrites::WatchTextureLoad(texture);
+				field.view = ViewOf(texture);
+			}
+			held->views[i].copy_from(field.view);
 		}
 		return held;
 	}

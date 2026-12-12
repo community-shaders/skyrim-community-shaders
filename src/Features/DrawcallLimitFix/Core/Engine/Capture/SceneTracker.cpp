@@ -522,10 +522,10 @@ namespace DCLF
 		subtreeCurrent = std::move(set);
 	}
 
-	RenderGraph::Frame::EventQueue<SceneTracker::SubtreeEvent>& SceneTracker::SubtreeEvents()
+	PushStack<SceneTracker::SubtreeEvent>& SceneTracker::SubtreeEvents()
 	{
-		static RenderGraph::Frame::EventQueue<SubtreeEvent> queue;
-		return queue;
+		static PushStack<SubtreeEvent> edits;
+		return edits;
 	}
 
 	void SceneTracker::WatchCategoryNodes(std::vector<const void*> a_nodes)
