@@ -446,14 +446,14 @@ struct GeometryRecord
 	bool landscapeTex = false;
 	bool pavingTex = false;
 	// The geometry's name facts (GeometryNameFacts), copied in so a draw reads one table slot.
-	bool nameEngineDecal : 1 = false;
-	bool nameBloodPool : 1 = false;
-	bool nameMountainCliff : 1 = false;
-	bool nameDrift : 1 = false;
-	bool nameBridge : 1 = false;
-	bool nameRoad : 1 = false;
+	bool nameEngineDecal: 1 = false;
+	bool nameBloodPool: 1 = false;
+	bool nameMountainCliff: 1 = false;
+	bool nameDrift: 1 = false;
+	bool nameBridge: 1 = false;
+	bool nameRoad: 1 = false;
 	// Set once the capture log line for this geometry's name has been looked up.
-	bool captureLogChecked : 1 = false;
+	bool captureLogChecked: 1 = false;
 	MatoClass mato = MatoClass::kNoReference;
 	bool seasonsProj = false;
 	bool seasonsStatic = false;
