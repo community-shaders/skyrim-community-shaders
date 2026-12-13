@@ -34,7 +34,7 @@ sample of each source. It draws each source one of its own periods late, blended
 
 - **Two clocks** (`Snapshot/PresentationClock`): Main (the camera position, the player, the mount, first person) and Lane
   (everything the lane writes). Each maps source time to wall time from arrivals and presents at now - (period + jitter margin).
-  In lockstep or with the lane off both use one delay. A history break, teleport, cut, load, pause or non-world frame resets them
+  Without the lane both use one delay. A history break, teleport, cut, load, pause or non-world frame resets them
   (the frame is inactive and draws the newest samples).
 - **What blends**: the camera position (`FrameCamera`, before late look), the game-driven part of the camera's heading,
   DCLF's rows and palette blocks (`FrameValues::BlendDrawn`), Light Limit Fix's captured lights, Grass Collision's bodies and
@@ -155,9 +155,9 @@ All paths are under `src/`.
 
 | What | Where | Notes |
 |---|---|---|
-| Simulation lane | `Simulation/Lane.h` | Runs the NPCs' and the world's job lists at their own rate, beside the main iterations. |
+| Simulation lane | `Simulation/Lane/Lane.h` | Runs the NPCs' and the world's job lists at their own rate, beside the main iterations. |
 | Simulation publication | `Simulation/Publication.h` | Engine writers publish what CS draws, so CS's readers read a sealed step and never engine memory the lane is writing. |
-| Physics | `Simulation/Physics.h` | The Havok step and what may run beside it. |
+| Physics | `Simulation/Lane/Physics.h` | The Havok step and what may run beside it. |
 
 ## 3. One routed update, step by step
 

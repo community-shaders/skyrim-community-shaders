@@ -211,7 +211,7 @@ IED shows and hides its displays and skeleton nodes with direct stores (`ObjectE
 None showed with the default configuration in the compat-actors runs. **Needed:** the same `Write(SWF_WRITE_HIDDEN, ...)` as
 Simple Dual Sheath. Its node-override transforms are written from its worker threads inside its own main-thread task, after the
 engine's actor update; reporting them with `NotifyWritten(node, SWF_FIELD_TRANSFORM)` would keep the simulation publication's
-actor records exact (`cs.sim_snapshot` read and free).
+actor records exact.
 
 ## IED and Simple Dual Sheath: the epilogue read window
 
@@ -226,7 +226,7 @@ writes actor 3D directly:
 local and world transforms, and their child lists. The epilogue comes after CS's capture and after the frame-job wait, so these
 writes land beside the running tail. Nothing in the engine orders them.
 
-**CS's workaround** (`src/Simulation/Lane.cpp`, `Tail::LastCall`, `Plugins()`; detection through `src/Compat`): while
+**CS's workaround** (`src/Simulation/Lane/Lane.cpp`, `Tail::LastCall`, `Plugins()`; detection through `src/Compat`): while
 `ImmersiveEquipmentDisplays.dll` or `SimpleDualSheath.dll` is loaded, a read window opens after `Main::Update`'s last call
 (SE +0x754 / AE +0xC37). It closes when `Main::Update` returns. The tail's writers wait while it is open, and the window waits for
 the writers already running. Without a tail, nothing opens. This costs main-thread waits at high NPC counts, on every update that
@@ -256,7 +256,7 @@ temp effects call (AE `Main::Update` +0x8E6) until CS's capture. With CS's simul
 pass for the same skeletons can still run on worker threads beside these writes. CS reads the bones from its published records,
 so the race is between the plugin and the engine, not CS.
 
-**CS's workaround** (`src/Simulation/Lane.cpp`, `Free()`; detection through `src/Compat`): while `cbp.dll` or `hdtSMP64.dll` is
+**CS's workaround** (`src/Simulation/Lane/Lane.cpp`, `Free()`; detection through `src/Compat`): while `cbp.dll` or `hdtSMP64.dll` is
 loaded, a narrow read window covers those two spots, so the tail's world-pass writers wait while the plugin writes
 (always on while one is loaded; the user kept the windows on 2026-12-02). It costs waits on the main thread at high NPC counts.
 

@@ -2,7 +2,7 @@
 # lane's 60 Hz). God mode, combat AI off. Fast travel to Riverwood through Game.FastTravel (the map's own path, with its fade,
 # travel time and loading screen), a dialogue with the nearest non-hostile actor there (the Dialogue Menu, lip sync), the sky with
 # time sped up, and a look turn with the HUD's compass. A shot after each (by elapsed time: uncapped passes outrun frame counts).
-# Compose it with a mode: native-vulkan+lane-tour2; add `--set env.CS_SIM_LANE=lockstep` for the base.
+# Compose it with a mode: native-vulkan+lane-tour2; add `--set cs.sim_lane=off` for the base.
 extends = ["base"]
 
 [run]

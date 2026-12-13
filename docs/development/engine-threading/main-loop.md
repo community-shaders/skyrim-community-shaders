@@ -320,7 +320,7 @@ process" job's body). The second offset is identical. So:
 
 ### 1.11 The simulation lane's split (rw-b5) [V-ghidra + V-code]
 
-CS's `Simulation::Lane` (`src/Simulation/Lane.cpp`) makes each Main::Update a pass: every unpaused
+CS's `Simulation::Lane` (`src/Simulation/Lane/Lane.cpp`) makes each Main::Update a pass: every unpaused
 pass runs the main iteration; lane passes (60 Hz by default) also start the frame jobs and run Main::Update's NPC and world calls.
 Its call sites are in `LaneSites.cpp`. Ids found for it:
 

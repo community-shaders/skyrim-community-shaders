@@ -36,24 +36,13 @@ value, or a new row is not drawn until its record arrives, and the reader calls 
 `--set dclf.mirror_strict=true` (`CS_DCLF_MIRROR_STRICT=1`) makes a miss fatal. Use it on every cs-test run of a change to
 the scene path: a miss is a write hook coverage gap.
 
-## The census
-
-`Engine::LiveReads::Note(site)` counts each remaining read outside a hook. The `[SimPub]` exit line prints
-`live engine reads outside write hooks: N (site counts)`. A site's count must not grow, and a change that moves values to
-records should take its site to zero and delete it.
-
-Remaining sites, and why:
-
-- **The sampler's live branches** (`FrameValues.cpp`): used only where there is no publication, such as on a runtime without
-  the simulation lane, where the copy group's gate holds the engine instead.
-
 ## Adding a value
 
 1. Find the engine's writer. If SWF has no hook for it, add one to SWF as a hook family (`include/swf/swf.h`, the family plan
    in `src/families/Calls.cpp`, `tests/abi_layout.cpp`, the CHANGELOG, an `SWF_ABI_MINOR` bump), not a CS-local detour.
 2. Subscribe to it, compare the value before and after, and on a change write the record and name the rows that read it.
 3. Read the record downstream. Handle `OutOfWorld`, and count `Unknown` with a `Miss` kind.
-4. Run `native-vulkan+guestfault-cocs` and `native-vulkan+quick` with `dclf.mirror_strict=true`, and check the census line.
+4. Run `native-vulkan+guestfault-cocs` and `native-vulkan+quick` with `dclf.mirror_strict=true`.
 
 ## Writes between a load and its attach
 
@@ -88,17 +77,15 @@ second) in the run folder. An attach's row has the hook's time, the parts of it 
 handlers up to the end of the world update that follows. The exit report's `[DCLF] loaded capture:` lines have the loaders' time and the totals.
 Don't combine it with the check, whose own work is in those times.
 
-## Observe mode
+## Comparing with the engine
 
-`cs.sim_snapshot=observe` makes the readers read the engine and compare each value with its record (the `[SimPub]`
-compare lines). Those reads are exactly what this rule forbids: they race the writers and can crash on a freed object. Observe
-therefore runs only with `--set cs.mirror_observe_live=true` (`CS_MIRROR_OBSERVE_LIVE=1`). Without it the run is free and
-logs why. Use it only to find writers that have no hook. The same switch runs the shot audits (`AuditFrameRows`,
-`AuditFramePalettes`), which compare every drawn row and palette with the engine on the render thread.
+`--set cs.mirror_observe_live=true` (`CS_MIRROR_OBSERVE_LIVE=1`) runs the shot audits (`AuditFrameRows`, `AuditFramePalettes`), which
+compare every drawn row and palette with the engine on the render thread. Those reads are exactly what this rule forbids: they
+race the writers and can crash on a freed object. Use it only to find writers that have no hook.
 
 ## The ratchet
 
 `python tools/check-engine-lifetimes.py` (CI) counts, per file, raw reads of unowned engine pointers: fade nodes, user data,
-skin bones, emissive colours, key casts, parent chain walks and live-read census sites. A count may not grow past
+skin bones, emissive colours, key casts and parent chain walks. A count may not grow past
 `tools/engine-lifetimes-baseline.json`. A safe line ends with `// lifetime-ok: <why the object is alive>`, for example a read
 inside the hook that passed the object. Lower the baseline with `--update` when a count drops.

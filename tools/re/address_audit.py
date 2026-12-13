@@ -68,9 +68,9 @@ BARE_IDS = {
     ("src/Features/UnifiedWater.cpp", 564236): ("ae17",),  # inside IsAE() && IsAtLeast(1.7.99)
     ("src/RenderGraph/Engine/Native/WaterEffects.cpp", 415082): AE_BOTH,  # IsAE() ? REL::ID : REL::Offset
     ("src/Scheduling/EngineJobs.cpp", 68058): ("se",),  # se ? REL::ID(68058) : 0
-    ("src/Simulation/LaneListWatch.cpp", 41453): AE_BOTH,  # Install returns unless IsAE
-    ("src/Simulation/LaneListWatch.cpp", 20122): AE_BOTH,
-    ("src/Simulation/LaneListWatch.cpp", 19858): AE_BOTH,
+    ("src/Simulation/Lane/LaneListWatch.cpp", 41453): AE_BOTH,  # Install returns unless IsAE
+    ("src/Simulation/Lane/LaneListWatch.cpp", 20122): AE_BOTH,
+    ("src/Simulation/Lane/LaneListWatch.cpp", 19858): AE_BOTH,
     ("src/StallProbe.cpp", 40522): AE_BOTH,  # inside IsAE()
     ("src/Utils/Game.cpp", 15443): AE_BOTH,  # inside IsAE()
     ("src/Utils/Game.cpp", 25746): ("se",),  # the else of IsAE()
@@ -89,9 +89,9 @@ class Table:
 
 TABLES = (
     Table("src/EngineZones.cpp", "kSites", {0: ("se",), 2: ("se",), 3: AE_BOTH, 5: AE_BOTH}, ("REL::ID(parent)", "REL::ID(callee)")),
-    Table("src/Simulation/LaneListWatch.cpp", "g_releaseSites", {0: AE_BOTH}, ("REL::ID(site.id)",)),  # Install is AE only
-    Table("src/Simulation/LaneTailReads.cpp", "kReadSites", {0: ("se",), 1: AE_BOTH}, ("REL::RelocationID(site.se, site.ae)",)),
-    Table("src/Simulation/LaneTailReads.cpp", "kAsyncReadSites", {0: ("se",), 1: AE_BOTH}, ("REL::RelocationID(site.se, site.ae)",)),
+    Table("src/Simulation/Lane/LaneListWatch.cpp", "g_releaseSites", {0: AE_BOTH}, ("REL::ID(site.id)",)),  # Install is AE only
+    Table("src/Simulation/Lane/LaneTailReads.cpp", "kReadSites", {0: ("se",), 1: AE_BOTH}, ("REL::RelocationID(site.se, site.ae)",)),
+    Table("src/Simulation/Lane/LaneTailReads.cpp", "kAsyncReadSites", {0: ("se",), 1: AE_BOTH}, ("REL::RelocationID(site.se, site.ae)",)),
     # Compared with the id Tripwire finds for a caller, not resolved: a miss means the function is never recognised.
     Table("src/RenderGraph/Engine/Flush/Flush.cpp", "kDrawFunctions", {0: ("se",), 1: AE_BOTH}, ()),
 )

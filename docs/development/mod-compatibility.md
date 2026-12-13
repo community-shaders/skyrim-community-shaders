@@ -138,13 +138,13 @@ mod's workaround goes in its own file in `src/Compat/` and reads `IsLoaded` ther
 These mod checks are spread across CS today. The batch leads move the ones their mods touch:
 
 - Moved (actors batch), detection through the registry; the workarounds stay where they are:
-  - `src/Simulation/Lane.cpp` (`Free()`): the free publication's read windows for CBPC (`cbp.dll`) and HDT-SMP (`hdtSMP64.dll`).
+  - `src/Simulation/Lane/Lane.cpp` (`Free()`): the free publication's read windows for CBPC (`cbp.dll`) and HDT-SMP (`hdtSMP64.dll`).
   - `src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp`: the same two, logged at install.
-  - `src/Simulation/Physics.cpp` (data loaded): the Havok async block list is `Compat::HavokAsyncBlock()` (PLANCK;
+  - `src/Simulation/Lane/Physics.cpp` (data loaded): the Havok async block list is `Compat::HavokAsyncBlock()` (PLANCK;
     SmoothCam, True Directional Movement and Precision left it, see the render and actors findings and `src/Compat/Precision.cpp`). While one is loaded,
     async acts as queue.
-  - `src/Simulation/PhysicsCost.cpp`: Improved Camera for the lease wait.
-- Moved (render batch), now `Compat::IsLoaded`: Improved Camera in `src/Simulation/PhysicsCost.cpp` and in DCLF's
+  - `src/Simulation/Lane/PhysicsCost.cpp`: Improved Camera for the lease wait.
+- Moved (render batch), now `Compat::IsLoaded`: Improved Camera in `src/Simulation/Lane/PhysicsCost.cpp` and in DCLF's
   `Integrations/ImprovedCamera/`, EVLaS in `src/Features/SkySync.cpp`, K747's LOD wind in `src/Features/TreeWind.cpp`, SSE
   Display Tweaks in `src/Features/Upscaling/ExternalLimits.cpp`, Splashes of Storms in `src/Features/WetnessEffects.cpp`, po3's
   Moon mod in `src/Utils/Moon.h`, Flat Map Markers in `src/XSEPlugin.cpp`. Their workarounds stay where they are: each is part
@@ -303,10 +303,9 @@ were the checks for writes CS does not see.
 | NPC AI Process Position Fix | works everywhere | no engine hooks: wait, sleep, fast travel and map menu event sinks that move NPCs with the engine's MoveTo functions | the fast travel to Riverwood and the shots after it match; its log shows the sinks registered and no move (the travel was under its 2-hour trigger) | none |
 | Actor Limit Fix | works everywhere | closed source: raises the face morph (128) and mover (256) limits and the distance-ordered actor array (512) | face shots with bandits and in Dragonsreach match; DCLF copies morphs per head, with no fixed limit | none |
 
-**Switches.** With `cs.sim_snapshot=read` the batch passes with the same shots and bursts (`ca-read`). With
+**Switches.** With the readers taking published records (`ca-read`) the batch passes with the same shots and bursts. With
 `cs.havok_split=async` it passes; TDM's presence made async act as queue (`ca-async`), and now it runs (`ca-async2`).
-`cs.sim_snapshot=observe` with the batch differs from without it only in the two IED rows above, which matter only for `read`
-and `free`.
+Comparing the records with the engine (`ca-obs`), the batch differs from without it only in the two IED rows above.
 
 **Proposed decision-log line:** "Phase 5 actors batch: True Directional Movement leaves the Havok async block list (its one world
 cast is read-locked; no TDM world lock beside 4,729 tail steps). CBPC, HDT-SMP, Improved Camera and the block list are detected

@@ -235,7 +235,7 @@ attaches 5 or 9 cells, in one update or a few, and with each cell the references
 -   **Forced orders**, in unit tests: every order of writes against copying the counters, reading, the attach's number and the test; a
     property that names another material, with a write of either material; a property shared by several entries; an address reused after release; a root attached twice; a child
     attached below a waiting root; release by age against an attach at the same moment.
--   **Runs:** the flight, the tour, combat and equipment, native D3D12, guest, the simulation lane in lockstep, and SE for the hook.
+-   **Runs:** the flight, the tour, combat and equipment, native D3D12, guest, the simulation lane off, and SE for the hook.
 -   **Timing:** pairs on one card, checks off. Main-thread time of the hook and of the write hooks, p50, p95, p99 and the worst update; loader
     thread time; entries, bytes and pins held.
 

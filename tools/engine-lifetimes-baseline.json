@@ -3,7 +3,7 @@
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.cpp": 5,
     "src/Features/DrawcallLimitFix/Core/Engine/SkinPartitions.h": 1,
     "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 3,
-    "src/Features/DrawcallLimitFix/Core/Gpu/ScenePublish.cpp": 14,
+    "src/Features/DrawcallLimitFix/Core/Gpu/ScenePublish.cpp": 4,
     "src/Features/DrawcallLimitFix/Core/Render/Direct/Cull.cpp": 3,
     "src/Features/DrawcallLimitFix/Core/Scene/Coordinator/AccumulatePhase.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Scene/Coordinator/Classification.cpp": 5,
@@ -17,8 +17,7 @@
   },
   "userData": {
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.cpp": 2,
-    "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 3,
-    "src/Features/DrawcallLimitFix/Core/Gpu/ScenePublish.cpp": 8,
+    "src/Features/DrawcallLimitFix/Core/Gpu/ScenePublish.cpp": 2,
     "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 8,
     "src/Features/DrawcallLimitFix/Core/Handoff/PassCapture.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Scene/Coordinator/ApplyEvents.cpp": 2,
@@ -29,11 +28,10 @@
     "src/Features/DrawcallLimitFix/Diagnostics/Scene/SceneMirrorParity.cpp": 1,
     "src/Features/DrawcallLimitFix/Features/Fades/FadeRoots.cpp": 1,
     "src/Features/DrawcallLimitFix/Features/TreeWind/TreeWalk.cpp": 1,
-    "src/Features/DrawcallLimitFix/Integrations/AdvancedSkin/Diagnostics/WetnessParity.cpp": 1,
-    "src/Features/DrawcallLimitFix/Integrations/AdvancedSkin/SkinMaterials.cpp": 1
+    "src/Features/DrawcallLimitFix/Integrations/AdvancedSkin/Diagnostics/WetnessParity.cpp": 1
   },
   "bones": {
-    "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 7,
+    "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 5,
     "src/Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.cpp": 2,
     "src/Features/DrawcallLimitFix/Diagnostics/Draws/SetParity.cpp": 2,
     "src/Features/DrawcallLimitFix/Diagnostics/Scene/FrameAudit.cpp": 1
@@ -41,7 +39,7 @@
   "emissiveColor": {
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.cpp": 2,
-    "src/Features/DrawcallLimitFix/Core/Shading/LightingConstants.cpp": 2,
+    "src/Features/DrawcallLimitFix/Core/Shading/LightingConstants.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Shading/MaterialWrites.cpp": 3
   },
   "parent": {
@@ -50,10 +48,10 @@
     "src/Features/DrawcallLimitFix/Core/Engine/LiveReads.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Engine/Walkers.h": 1,
     "src/Features/DrawcallLimitFix/Core/Gpu/FrameValueMoves.h": 1,
-    "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 6,
+    "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.cpp": 2,
-    "src/Features/DrawcallLimitFix/Core/Gpu/ScenePublish.cpp": 15,
-    "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 4,
+    "src/Features/DrawcallLimitFix/Core/Gpu/ScenePublish.cpp": 1,
+    "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Handoff/PassCapture.cpp": 4,
     "src/Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h": 2,
@@ -82,12 +80,8 @@
     "src/Features/DrawcallLimitFix/Features/Sky/SkyNative.cpp": 1,
     "src/Features/DrawcallLimitFix/Features/Water/Scene/WaterSceneCensus.cpp": 2,
     "src/Features/DrawcallLimitFix/Features/Water/WaterNative.cpp": 1,
-    "src/Features/DrawcallLimitFix/Integrations/AdvancedSkin/SkinMaterials.cpp": 4,
+    "src/Features/DrawcallLimitFix/Integrations/AdvancedSkin/SkinMaterials.cpp": 2,
     "src/Features/DrawcallLimitFix/Integrations/LightLimitFix/Diagnostics/LightDataParity.cpp": 2
-  },
-  "liveRead": {
-    "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 12,
-    "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 1
   },
   "keyCast": {
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.cpp": 16,
@@ -97,8 +91,8 @@
     "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Gpu/Pipelines/MainPipelines.cpp": 2,
     "src/Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelinePrecompile.cpp": 1,
-    "src/Features/DrawcallLimitFix/Core/Gpu/ScenePublish.cpp": 11,
-    "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 5,
+    "src/Features/DrawcallLimitFix/Core/Gpu/ScenePublish.cpp": 6,
+    "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 2,
     "src/Features/DrawcallLimitFix/Core/Handoff/PassCapture.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.cpp": 1,
