@@ -577,20 +577,24 @@ namespace DCLF::SceneCapture
 		// A particle geometry builds its vertices from the particle data at each draw (FUN_1414f2ad0). Its particles are ParticleSnapshots'.
 		if (r.type == static_cast<std::uint8_t>(RE::BSGeometry::Type::kParticles) || r.type == static_cast<std::uint8_t>(RE::BSGeometry::Type::kStripParticles)) {
 			static const REL::Relocation<const RE::NiRTTI*> systemRtti{ RE::NiParticleSystem::Ni_RTTI };
+			static const REL::Relocation<const RE::NiRTTI*> stripRtti{ RE::BSStripParticleSystem::Ni_RTTI };
+			const bool strips = geometry.GetRTTI() == stripRtti.get();
 			r.vertexDesc = std::bit_cast<std::uint64_t>(data.vertexDesc);
 			auto& p = r.particles;
-			p.system = geometry.GetRTTI() == systemRtti.get();
+			p.system = strips || geometry.GetRTTI() == systemRtti.get();
 			p.palette = p.system;
 			if (p.system)
 				p.worldSpace = static_cast<const RE::NiParticleSystem&>(a_geometry).GetParticleSystemRuntimeData().isWorldspace;
 			if (const auto* particleData = static_cast<const RE::NiParticles&>(a_geometry).GetParticlesRuntimeData().particleData.get()) {
 				const auto& d = static_cast<const RE::NiParticlesData*>(particleData)->GetParticlesRuntimeData();
 				p.data = true;
-				p.aligned = d.unk88 || d.unk89;
+				p.aligned = !strips && (d.unk88 || d.unk89);
 				// FUN_140e51320 reads NiPSysData's particle info (+0x90) for aligned quads' velocities.
 				p.velocities = netimmerse_cast<RE::NiPSysData*>(const_cast<RE::NiObject*>(static_cast<const RE::NiObject*>(particleData))) &&
 				               static_cast<const RE::NiPSysData*>(particleData)->GetPSysRuntimeData().particleInfo;
 				p.capacity = d.maxNumVertices;
+				if (strips)
+					p.capacity *= At<std::uint16_t>(particleData, Engine::kStripDataMaxPoints);
 				p.subtextures = d.subtextureOffsets ? d.subTextureOffsetsCount : 0u;
 			}
 		}

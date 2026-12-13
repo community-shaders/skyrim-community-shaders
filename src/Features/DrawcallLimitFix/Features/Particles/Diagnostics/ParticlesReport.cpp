@@ -24,7 +24,8 @@ namespace DCLF::Features::Particles
 					if ((object.flags & (kObjectFree | kObjectNoBindings)) || !(object.flags & kObjectMember) || object.pipelineIndex >= installedTables.pipelines.size())
 						continue;
 					const auto& pipeline = installedTables.pipelines[object.pipelineIndex];
-					const bool particlePass = (pipeline.passDescriptor & static_cast<std::uint32_t>(SIE::ShaderCache::EffectShaderFlags::Particles)) != 0;
+					const bool particlePass = (pipeline.passDescriptor & (static_cast<std::uint32_t>(SIE::ShaderCache::EffectShaderFlags::Particles) |
+																				   static_cast<std::uint32_t>(SIE::ShaderCache::EffectShaderFlags::StripParticles))) != 0;
 					members += KeyFamily(pipeline.rasterFlags) == Api::ProgramFamily::Effect && particlePass ? 1u : 0u;
 				}
 			}
@@ -37,6 +38,10 @@ namespace DCLF::Features::Particles
 				"held for the renders to expand ({} copies made); {} tables published, {} records pruned\n",
 				members, c.followed, c.captures, c.unchanged, c.contended, c.expansions, c.expandedParticles, c.withoutSnapshot, c.frozen,
 				ParticleSnapshots::kFrozenRuns, c.aligned, c.holds, c.copies, c.published, c.pruned);
+			const auto s = ParticleSnapshots::Strips().Take();
+			text += fmt::format("[DCLF] particle strips: {} systems followed; {} snapshots taken ({} passes with nothing new skipped, {} while another update wrote); "
+								"{} copies of {} points ({} without a snapshot yet)\n",
+				s.followed, s.captures, s.unchanged, s.contended, s.expansions, s.expandedParticles, s.withoutSnapshot);
 			// The master particle systems' lifetime and references (MasterParticles.cpp).
 			MasterParticles::Lines(text);
 			a_text += text;

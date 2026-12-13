@@ -18,6 +18,7 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <utility>
 
 namespace DCLF::Features::Particles
 {
@@ -132,6 +133,7 @@ namespace DCLF::Features::Particles
 		struct Slot
 		{
 			std::vector<Particle> particles;
+			std::vector<float> strips;  // a strip system's points, as CopyStrips hands them out
 			RE::NiTransform world;
 			float worldBound[4]{};
 			float modelCentre[3]{};
@@ -190,14 +192,102 @@ namespace DCLF::Features::Particles
 
 	namespace
 	{
+		// A direction in 32 bits: its octahedral map, two snorm16.
+		std::uint32_t PackDirection(const float (&a_direction)[3])
+		{
+			const float sum = std::abs(a_direction[0]) + std::abs(a_direction[1]) + std::abs(a_direction[2]);
+			if (!(sum > 0.0f))
+				return 0;
+			float x = a_direction[0] / sum, y = a_direction[1] / sum;
+			if (a_direction[2] < 0.0f) {
+				const float folded = (1.0f - std::abs(y)) * (x < 0.0f ? -1.0f : 1.0f);
+				y = (1.0f - std::abs(x)) * (y < 0.0f ? -1.0f : 1.0f);
+				x = folded;
+			}
+			const auto snorm = [](float a_value) { return static_cast<std::uint16_t>(static_cast<std::int16_t>(std::lround(std::clamp(a_value, -1.0f, 1.0f) * 32767.0f))); };
+			return snorm(x) | std::uint32_t(snorm(y)) << 16;
+		}
+
+		// The texture rect FUN_1414bde90's TexCoordIndex applies to a particle: IndexedTexCoord[index], the identity without subtextures.
+		void RectOf(const RE::NiParticlesData& a_data, std::uint32_t a_particle, float (&a_rect)[4])
+		{
+			const auto& p = a_data.GetParticlesRuntimeData();
+			if (!p.subTextureOffsetsCount) {
+				a_rect[0] = a_rect[2] = 0.0f;
+				a_rect[1] = a_rect[3] = 1.0f;
+				return;
+			}
+			const std::uint32_t subtextures = p.subtextureOffsets ? std::min(p.subTextureOffsetsCount, kSubtextureRows) : 0u;
+			const std::uint32_t index = p.textureIndices ? p.textureIndices[a_particle] : 0u;
+			if (index < subtextures) {
+				const auto& offset = p.subtextureOffsets[index];
+				a_rect[0] = offset.red;
+				a_rect[1] = offset.green;
+				a_rect[2] = offset.blue;
+				a_rect[3] = offset.alpha;
+			} else {
+				std::fill_n(a_rect, 4, 0.0f);
+			}
+		}
+
+		// FUN_140e51f00: each particle's ring of points from its oldest, a strip of fewer than two drawing nothing.
+		void FillStrips(const RE::NiParticlesData& a_data, std::vector<float>& a_rows)
+		{
+			const auto* strips = At<const RE::StripData*>(&a_data, Engine::kStripDataStrips);
+			const auto& p = a_data.GetParticlesRuntimeData();
+			std::uint32_t first = 0;
+			for (std::uint32_t i = 0; strips && i < p.numVertices; ++i) {
+				const auto& strip = strips[i];
+				const std::uint32_t points = strip.pointCount;
+				if (points < 2 || !strip.ptRingBuffer || strip.ptCapacity <= 0)
+					continue;
+				if (first + points > ParticleSnapshots::kMaxStripPoints)
+					break;
+				float rect[4];
+				RectOf(a_data, i, rect);
+				const float step = 1.0f / (static_cast<float>(strip.segmentCount) - 1.0f);
+				float u = 0.0f;
+				a_rows.resize(std::size_t(first + points) * ParticleSnapshots::kRowsPerStripPoint * 4);
+				auto* row = a_rows.data() + std::size_t(first) * ParticleSnapshots::kRowsPerStripPoint * 4;
+				for (std::uint32_t k = 0; k < points; ++k) {
+					const auto& point = strip.ptRingBuffer[(static_cast<std::uint16_t>(strip.headIndex) + k) % static_cast<std::uint32_t>(strip.ptCapacity)];
+					for (int v = 0; v < 4; ++v) {
+						row[v * 4 + 0] = point.verts[v].x;
+						row[v * 4 + 1] = point.verts[v].y;
+						row[v * 4 + 2] = point.verts[v].z;
+					}
+					const float white[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
+					const float colour[4]{ point.pointColor.red, point.pointColor.green, point.pointColor.blue, point.pointColor.alpha };
+					row[3] = std::bit_cast<float>(PackColour(p.color ? colour : white, 1.0f));
+					row[7] = rect[1] * u + rect[0];
+					// The vertex stage expands the normal as it does a mesh's unorm one, so the direction it shades with is the expanded one's.
+					for (int ribbon = 0; ribbon < 2; ++ribbon) {
+						const auto& side = point.tangentSideVectors[ribbon];
+						row[11 + ribbon * 4] = std::bit_cast<float>(PackDirection({ side.x * 2.0f - 1.0f, side.y * 2.0f - 1.0f, side.z * 2.0f - 1.0f }));
+					}
+					row[16] = rect[2];
+					row[17] = rect[3] + rect[2];
+					row[18] = std::bit_cast<float>(first);
+					row[19] = std::bit_cast<float>(points);
+					u += step;
+					row += ParticleSnapshots::kRowsPerStripPoint * 4;
+				}
+				first += points;
+			}
+		}
+
 		/** @brief A system's state as a snapshot slot holds it, read now. */
 		void FillSlot(const RE::NiParticleSystem& a_system, ParticleSnapshots::Record::Slot& a_slot)
 		{
 			const auto& system = static_cast<const RE::NiParticles&>(a_system);
 			const auto* data = system.GetParticlesRuntimeData().particleData.get();
+			const bool strips = a_system.GetType().get() == RE::BSGeometry::Type::kStripParticles;
 			a_slot.particles.clear();
+			a_slot.strips.clear();
 			a_slot.rotations = a_slot.aligned = a_slot.alignVelocity = a_slot.speedAspect = false;
-			if (data) {
+			if (data && strips) {
+				FillStrips(*static_cast<const RE::NiParticlesData*>(data), a_slot.strips);
+			} else if (data) {
 				const auto& p = static_cast<const RE::NiParticlesData*>(data)->GetParticlesRuntimeData();
 				const std::uint32_t count = std::min<std::uint32_t>(p.numVertices, ParticleSnapshots::kMaxQuads);
 				if (p.positions && p.radii && p.sizes) {
@@ -214,7 +304,6 @@ namespace DCLF::Features::Particles
 					if (a_slot.aligned)
 						if (const auto* psys = netimmerse_cast<RE::NiPSysData*>(const_cast<RE::NiObject*>(static_cast<const RE::NiObject*>(data))))
 							info = psys->GetPSysRuntimeData().particleInfo;
-					const std::uint32_t subtextures = p.subtextureOffsets ? std::min(p.subTextureOffsetsCount, kSubtextureRows) : 0u;
 					for (std::uint32_t i = 0; i < count; ++i) {
 						auto& out = a_slot.particles[i];
 						out.position[0] = p.positions[i].x;
@@ -233,24 +322,7 @@ namespace DCLF::Features::Particles
 						out.velocity[0] = info ? info[i].velocity.x : 0.0f;
 						out.velocity[1] = info ? info[i].velocity.y : 0.0f;
 						out.velocity[2] = info ? info[i].velocity.z : 0.0f;
-						// Apply IndexedTexCoord[index] when the data has subtextures (FUN_1414bde90's TexCoordIndex).
-						if (p.subTextureOffsetsCount) {
-							const std::uint32_t index = p.textureIndices ? p.textureIndices[i] : 0u;
-							if (index < subtextures) {
-								const auto& offset = p.subtextureOffsets[index];
-								out.rect[0] = offset.red;
-								out.rect[1] = offset.green;
-								out.rect[2] = offset.blue;
-								out.rect[3] = offset.alpha;
-							} else {
-								out.rect[0] = out.rect[1] = out.rect[2] = out.rect[3] = 0.0f;
-							}
-						} else {
-							out.rect[0] = 0.0f;
-							out.rect[1] = 1.0f;
-							out.rect[2] = 0.0f;
-							out.rect[3] = 1.0f;
-						}
+						RectOf(*static_cast<const RE::NiParticlesData*>(data), i, out.rect);
 					}
 				}
 			}
@@ -260,43 +332,39 @@ namespace DCLF::Features::Particles
 			a_slot.worldBound[1] = bound.center.y;
 			a_slot.worldBound[2] = bound.center.z;
 			a_slot.worldBound[3] = bound.radius;
-			const auto& model = a_system.GetModelData().modelBound;
-			a_slot.modelCentre[0] = model.center.x;
-			a_slot.modelCentre[1] = model.center.y;
-			a_slot.modelCentre[2] = model.center.z;
+			// Strips keep their space: SetupGeometry (0x1414eab10) folds the bound's centre into the world for quads only.
+			const auto centre = strips ? RE::NiPoint3{} : a_system.GetModelData().modelBound.center;
+			a_slot.modelCentre[0] = centre.x;
+			a_slot.modelCentre[1] = centre.y;
+			a_slot.modelCentre[2] = centre.z;
 			for (std::size_t d = 0; d < 4; ++d)
 				a_slot.fadeDistances[d] = static_cast<float>(At<std::uint16_t>(&a_system, kParticlesFadeDistances + 2 * d));
 		}
 	}
 
+	template <std::size_t kSlot, bool kStrips>
 	struct ParticleSnapshots::UpdateHook
 	{
 		static void thunk(RE::NiParticleSystem* a_system, RE::NiUpdateData* a_data, std::uint32_t a_arg)
 		{
 			func(a_system, a_data, a_arg);
 			if (a_system)
-				Get().Capture(*a_system);
+				(kStrips ? Strips() : Get()).Capture(*a_system);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
-		static constexpr std::size_t size = kUpdateDownwardSlot;
-	};
-
-	struct ParticleSnapshots::SelectedHook
-	{
-		static void thunk(RE::NiParticleSystem* a_system, RE::NiUpdateData* a_data, std::uint32_t a_arg)
-		{
-			func(a_system, a_data, a_arg);
-			if (a_system)
-				Get().Capture(*a_system);
-		}
-		static inline REL::Relocation<decltype(thunk)> func;
-		static constexpr std::size_t size = kUpdateSelectedSlot;
+		static constexpr std::size_t size = kSlot;
 	};
 
 	ParticleSnapshots::ParticleSnapshots() = default;
 	ParticleSnapshots::~ParticleSnapshots() = default;
 
 	ParticleSnapshots& ParticleSnapshots::Get()
+	{
+		static ParticleSnapshots snapshots;
+		return snapshots;
+	}
+
+	ParticleSnapshots& ParticleSnapshots::Strips()
 	{
 		static ParticleSnapshots snapshots;
 		return snapshots;
@@ -318,20 +386,26 @@ namespace DCLF::Features::Particles
 
 	void ParticleSnapshots::Install(Api::InstallContext& a_context)
 	{
-		if (installed)
+		static bool installed = false;
+		if (std::exchange(installed, true))
 			return;
-		// Both thunks call what the slots held first, so another plugin's hook there is chained.
-		REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_NiParticleSystem[0] };
-		const auto* slots = reinterpret_cast<const std::uintptr_t*>(vtable.address());
-		if (slots[kUpdateDownwardSlot] != REL::Offset(kUpdateDownward).address())
-			logger::info("[DCLF] particle snapshots: NiParticleSystem::UpdateDownwardPass is hooked by {}; DCLF's thunk chains onto it", HookSites::ModuleOf(slots[kUpdateDownwardSlot]));
-		if (slots[kUpdateSelectedSlot] != REL::Offset(kUpdateSelected).address())
-			logger::info("[DCLF] particle snapshots: NiParticleSystem::UpdateSelectedDownwardPass is hooked by {}; DCLF's thunk chains onto it", HookSites::ModuleOf(slots[kUpdateSelectedSlot]));
 		moveWriter = a_context.ReserveMoveWriter("particle update");
-		stl::write_vfunc<kUpdateDownwardSlot, UpdateHook>(RE::VTABLE_NiParticleSystem[0]);
-		stl::write_vfunc<kUpdateSelectedSlot, SelectedHook>(RE::VTABLE_NiParticleSystem[0]);
-		installed = true;
-		logger::info("[DCLF] particle snapshots installed on NiParticleSystem's update");
+		// The thunks call what the slots held first, so another plugin's hook there is chained.
+		const auto note = [](const char* a_class, const REL::VariantID& a_vtable) {
+			const auto* slots = reinterpret_cast<const std::uintptr_t*>(a_vtable.address());
+			if (slots[kUpdateDownwardSlot] != REL::Offset(kUpdateDownward).address())
+				logger::info("[DCLF] particle snapshots: {}::UpdateDownwardPass is hooked by {}; DCLF's thunk chains onto it", a_class, HookSites::ModuleOf(slots[kUpdateDownwardSlot]));
+			if (slots[kUpdateSelectedSlot] != REL::Offset(kUpdateSelected).address())
+				logger::info("[DCLF] particle snapshots: {}::UpdateSelectedDownwardPass is hooked by {}; DCLF's thunk chains onto it", a_class, HookSites::ModuleOf(slots[kUpdateSelectedSlot]));
+		};
+		note("NiParticleSystem", RE::VTABLE_NiParticleSystem[0]);
+		stl::write_vfunc<kUpdateDownwardSlot, UpdateHook<kUpdateDownwardSlot, false>>(RE::VTABLE_NiParticleSystem[0]);
+		stl::write_vfunc<kUpdateSelectedSlot, UpdateHook<kUpdateSelectedSlot, false>>(RE::VTABLE_NiParticleSystem[0]);
+		// BSStripParticleSystem inherits both updates in a vtable of its own.
+		note("BSStripParticleSystem", RE::VTABLE_BSStripParticleSystem[0]);
+		stl::write_vfunc<kUpdateDownwardSlot, UpdateHook<kUpdateDownwardSlot, true>>(RE::VTABLE_BSStripParticleSystem[0]);
+		stl::write_vfunc<kUpdateSelectedSlot, UpdateHook<kUpdateSelectedSlot, true>>(RE::VTABLE_BSStripParticleSystem[0]);
+		logger::info("[DCLF] particle snapshots installed on NiParticleSystem's and BSStripParticleSystem's updates");
 	}
 
 	ParticleSnapshots::QuadBuffers ParticleSnapshots::EngineQuads() const
@@ -399,7 +473,7 @@ namespace DCLF::Features::Particles
 				record->writing.store(false, std::memory_order_release);
 				captures.fetch_add(1, std::memory_order_relaxed);
 				// The move event lets the scene pass's light path take the system only when it moves.
-				if (Extensions::GeometryTypeOn(static_cast<std::uint8_t>(RE::BSGeometry::Type::kParticles))) {
+				if (Extensions::GeometryTypeOn(static_cast<std::uint8_t>(a_system.GetType().get()))) {
 					Extensions::PushReservedMove(moveWriter, &a_system, Api::MoveReach::ScenePass);
 				}
 				// The simulation publication's scene family: the bounds above the system.
@@ -627,6 +701,28 @@ namespace DCLF::Features::Particles
 		expandedParticles.fetch_add(a_out.particles, std::memory_order_relaxed);
 		if (alignedQuads)
 			aligned.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void ParticleSnapshots::CopyStrips(Record& a_record, std::uint32_t a_points, float* a_rows, Expanded& a_out)
+	{
+		a_out = {};
+		if (a_record.latest.load(std::memory_order_acquire) & kFresh)
+			a_record.readSlot = a_record.latest.exchange(a_record.readSlot, std::memory_order_acq_rel) & kSlotMask;
+		const auto& slot = a_record.slots[a_record.readSlot];
+		const std::size_t floats = std::size_t(a_points) * kRowsPerStripPoint * 4;
+		// A block smaller than the snapshot belongs to a record the walk is about to write again.
+		const std::size_t used = slot.sequence && slot.strips.size() <= floats ? slot.strips.size() : 0;
+		std::copy_n(slot.strips.data(), used, a_rows);
+		std::fill(a_rows + used, a_rows + floats, 0.0f);
+		if (!slot.sequence) {
+			withoutSnapshot.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		PlacementOf(slot, a_out);
+		a_out.particles = static_cast<std::uint32_t>(used / (kRowsPerStripPoint * 4));
+		a_out.snapshot = true;
+		expansions.fetch_add(1, std::memory_order_relaxed);
+		expandedParticles.fetch_add(a_out.particles, std::memory_order_relaxed);
 	}
 
 	std::shared_ptr<const void> ParticleSnapshots::Hold(Record& a_record, std::uint32_t a_quads, Expanded& a_out)
