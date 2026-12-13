@@ -183,6 +183,18 @@ Known gaps in the ORG ports of Community Shaders features.
 -   **World membranes are not complete in graph modes.** A membrane that is lit, uses projected UVs or has a block-out
     texture is refused and logged once (`MenuScenesNative.cpp`), and first person draws none, so an enchanted weapon in
     first person has no glow. **Next:** draw them in the first-person colour epoch with its own camera.
+-   **Hand overlays go missing after gloves come off.** RaceMenu removes a hand overlay while gloves cover the hands and
+    makes a new geometry, which shares the hands' skin instance, when they come off. The new overlay is then often not
+    drawn, and stays missing for as long as it was watched (about 120 frames). Putting gloves on and off a second time
+    brought it back every time. D3D11 is right. **Shown by:** the config `racemenu-hands`, shots `after` and `after2`. Native
+    Vulkan on an RX 7800 XT lost it in 7 of 8 runs. Guest kept it in both runs of this config, but lost it in others, so
+    timing plays a part. Native D3D12 was not tried. **Known:** in the one native run that drew it, the scene mirror agreed
+    with the engine's objects and the overlay was in the main set, with a pipeline, a material slot, a decal ordinal and a
+    palette block. It had waited about 8 ms for its material, so that wait alone does not cause the fault. Nothing has been
+    recorded yet of an overlay that is missing. Extra logging may hide the fault, so check the picture of the same run.
+    **Next:** log the same state in a run whose `after` shot lacks the overlay. If it is in the main set there too, compare
+    what the main payload holds for its slot (draw input, object record, material row, the decal at its ordinal, palette
+    rows) between `after` and `again`.
 -   **After a window drag, the post schedule lacks `cs.upscaling` for tens of frames** (native). Those frames take the
     engine's upsample instead of the SDK upscaler. **Next:** find why the post build without it is taken first.
 -   **Turning Color Grading on again in a session is fatal.** It imports its curve ramp again outside a revision start
