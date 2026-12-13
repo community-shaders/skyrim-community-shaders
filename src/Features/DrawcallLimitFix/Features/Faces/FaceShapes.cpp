@@ -295,9 +295,8 @@ namespace DCLF::Features::Faces
 			a_write.generation = face.generation;
 			a_write.owner = std::move(face.owner);
 			a_write.region = region;
-			// No region is room the stream rows lack now: refused, and retried at the head's next publication.
 			if (face.positions)
-				return region != kNoFaceRegion ? Resolution::Ready : Resolution::Refused;
+				return Resolution::Ready;
 			return face.waiting ? Resolution::Waiting : Resolution::Refused;
 		}
 
