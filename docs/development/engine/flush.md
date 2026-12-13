@@ -170,9 +170,8 @@ other ports' to vouch for, at their refusal points, with `EngineDraws`. Passes t
 hook (the reflection cube's render mode 0x19, `FUN_1414b2b90`; `RenderPersistentPassList`'s persistent passes, the cloud layers) are
 not vouched by DCLF.
 
-**Menu views** (`Features/MenuViews/`): no vouch. A menu model's depth and colour batches and the local map's two are the menu scenes
-family's (menus.md), drawn on the graph with `CS_ORG_MENU3D=1` and `CS_ORG_MAP=1`; a refused batch's rest, like every family's, is
-handed back unvouched, so the census names it.
+**Menu views** (`Features/MenuViews/`): no vouch. CS draws the menu models and the local map in the engine's place (menus.md), and a draw
+it cannot compute is fatal.
 
 What the other lanes call, at each place they leave a draw to the engine:
 
@@ -394,7 +393,7 @@ The census classes of `1111-072658-p35-p5-all-census-w3` that are not DCLF's, an
 | Utility into `kSHADOW_MASK` (AE 107141, 52728) | 1-2.5, 1.7 in the inventory | `CS_ORG_SHADOW_MASK=1` (shadow-mask.md), both the world's and a menu scene's |
 | Water into `kRAW_WATER` and `kMAIN` | 3-8 | The water family's published material slots (water.md) |
 | Utility into `kREFRACTION_NORMALS` | 1-3 | DCLF's refraction class (above): not the water's |
-| Menu 3D's Utility in the inventory (AE 52728 under UI3DSceneManager::Render) | 1.7 | The menu scene's shadow masks: `CS_ORG_SHADOW_MASK=1`. The menu model's own Lighting draws are P5.8's view (menus.md, not written) |
+| Menu 3D's Utility in the inventory (AE 52728 under UI3DSceneManager::Render) | 1.7 | The menu scene's shadow masks: `CS_ORG_SHADOW_MASK=1`. The menu model's own draws are CS's (menus.md) |
 | Bink's startup logo, frame 1 of 166 | | The logo's first tick claims rendering and builds the joining client's graph at its start (bink.md, "The first frame") |
 | ImageSpace (Refraction, ISWaterBlend, the SAO chain, the water displacement's dispatches, the HDR chain in menus) | | P5.6's lanes (imagespace.md) |
 | Sky into the reflection cube (DS `kCUBEMAP_REFLECTIONS`) | 15-55 | P5.3 (sky.md) |
