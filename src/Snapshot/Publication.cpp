@@ -520,7 +520,7 @@ namespace Snapshot
 					return;
 				}
 				// The render thread stops before the unrouted snapshot is published: it renders the newest publish, and this one has no
-				// routed payload. Main::DrawFrame's own park would come after the publish. A menu that pauses the game can open in the
+				// routed payload. Main::DrawFrame's own park would come after the publish. A menu that freezes its background can open in the
 				// same update's UI pump, which runs on the main thread when no frame jobs run (the simulation lane's main-only pass).
 				Routed::Park(Routed::ParkReason::DrawFrame);
 				Publish(fresh);

@@ -353,8 +353,8 @@ namespace RenderGraph::Engine::Native::Scene
 			// A routed render: DCLF's frame start renders the game half's ticket.
 			if (a_frame.sceneTicket)
 				globals::features::drawcallLimitFix.BeginNativeRenderHalf();
-			// The water work the captures queued up to the adopted snapshot draws where Main::Draw's SetupSunAndSky point ran it, also in an
-			// update drawn on Main::DrawFrame (a paused menu over the world, the camera path), so the queue does not grow while one shows.
+			// The water work the captures queued up to the adopted snapshot draws where Main::Draw's SetupSunAndSky point ran it, also under a
+			// menu that pauses or freezes its background, so the queue does not grow while one shows.
 			WaterEffects::Render();
 			ZoneScopedN("CS.Native.RenderScene.Render");
 			const Snapshot::EngineReads::RenderHalfScope half(Snapshot::EngineReads::Half::Record);
