@@ -550,7 +550,7 @@ What Core keeps that a feature alone uses, and why. The first is the largest.
     `Handoff/ShadowViews`, listed by Core in the engine's shadow-light selection: begun before `CalculateAndDrawShadowCasterLights`, each
     light added at its keep, rebuilt from DCLF's selection when it returns, `Draws::ListShadowViews`): everything a frame's set and revision decide
     before an epoch runs, read by Core's own producer, coverage and capture;
-  - the captures (`IndirectDraws::CaptureShadowView`, `CaptureOcclusion`, at the shell's FinishAccumulating hook): the scene side's input;
+  - the captures (`IndirectDraws::CaptureShadowView` from `DrawLightMaps`, `CaptureOcclusion`): the scene side's input;
   - the shadow pipelines (`DrawPipelines`' shadow set, published into the shapes like refraction's: see above);
   - the shadow extension and its resources' registration (`Passes/Shadow.cpp`, added from `Resources.cpp`, rule 6), as the main and view
     extensions';

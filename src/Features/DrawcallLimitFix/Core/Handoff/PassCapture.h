@@ -171,14 +171,6 @@ namespace DCLF
 		std::vector<MapClass> TakeMapCensus();
 		/** @brief Render thread. Of the kept geometries under the LOD root, how many the frame's set now holds and how many wait. */
 		std::size_t MapKeptMembersNow(std::size_t& a_kept, std::size_t& a_waiting) const;
-		/** @brief Render thread, before the frame's shadow registrations. Forgets which shadow accumulators kept passes for the engine. */
-		void ResetShadowKept();
-		/**
-		 * @brief Render thread, once the shadow registrations are done. Whether a shadow registration into a_accumulator kept a pass for
-		 * the engine, covered at that time or not. Such a light is drawn by the engine, whose Render also takes the passes out of its
-		 * batch renderer: a pass left in it outlives the frame and may be freed before the engine draws that accumulator again.
-		 */
-		bool ShadowKept(const void* a_accumulator) const;
 		/** @brief What a shadow registration into a view DCLF did not cover recorded about it, at registration time. */
 		struct UncoveredAccumulator
 		{
@@ -294,12 +286,6 @@ namespace DCLF
 		ankerl::unordered_dense::set<const RE::BSGeometry*> holdNobodySeen;
 		mutable ankerl::unordered_dense::map<const RE::BSGeometry*, KeptSample> keptSamples;
 		mutable ankerl::unordered_dense::map<const void*, UncoveredAccumulator> uncoveredAccumulators;  // under keptLock
-		// The shadow accumulators that kept a pass this frame, under shadowKeptLock. Each registering thread remembers the last one it
-		// added for this generation, so a run of kept passes into one accumulator takes the lock once.
-		mutable std::mutex shadowKeptLock;
-		mutable std::vector<const void*> shadowKept;
-		mutable std::atomic<bool> anyShadowKept{ false };
-		std::atomic<std::uint32_t> shadowKeptGeneration{ 0 };
 		// Under mapLock.
 		std::atomic<bool> mapCensus{ false };
 		mutable std::mutex mapLock;
@@ -360,8 +346,11 @@ namespace DCLF
 		struct Hook;
 		friend struct Hook;
 		bool Withhold(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass);
-		/** @brief Counts a pass of an object the scene does not hold yet, with a sample by geometry. The engine's context drops its draws. */
-		void KeepForEngine(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass) const;
+		/**
+		 * @brief Counts a pass of an object the scene does not hold yet, with a sample by geometry. Whether the batch renderer gets it:
+		 * a world light's never does.
+		 */
+		bool KeepForEngine(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass) const;
 		/**
 		 * @brief Whether a_batch is a main-view renderer now, read live. The engine makes a group's renderer at its first pass, after the
 		 * render thread built the sets, and that frame's passes must still be withheld.

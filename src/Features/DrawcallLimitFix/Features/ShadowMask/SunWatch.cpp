@@ -68,8 +68,8 @@ namespace DCLF::Features::ShadowMask
 			// The set: lights, whether the sun is kept, its values, and whether its maps were drawn.
 			bool haveSet = false;
 			std::uint32_t lights = 0;
-			bool sunKept = false, sunDrawn = false, sunHidden = false, sunCoverageLeft = false;
-			std::uint32_t sunMask = 0xFF, sunMaps = 0, sunVerdict = 0, sunDraws = 0;
+			bool sunKept = false, sunDrawn = false, sunHidden = false;
+			std::uint32_t sunMask = 0xFF, sunMaps = 0, sunDraws = 0;
 			float sunFade = 0.0f, sunDiffuse = 0.0f;
 			// The cascades the masks and Deferred read.
 			bool splitsLight = false;
@@ -135,10 +135,8 @@ namespace DCLF::Features::ShadowMask
 					in.sunKept = true;
 					in.sunDrawn = Shadows::Native::DrewMaps(kept->light);
 					in.sunHidden = kept->hidden;
-					in.sunCoverageLeft = kept->coverageLeft;
 					in.sunMask = kept->maskIndex;
 					in.sunMaps = kept->maps;
-					in.sunVerdict = kept->verdict;
 					in.sunDraws = static_cast<std::uint32_t>(kept->draws.size());
 					in.sunFade = kept->fade;
 					in.sunDiffuse = Sum(kept->diffuse.data(), kept->diffuse.size());
@@ -189,10 +187,8 @@ namespace DCLF::Features::ShadowMask
 			discrete("sunKept", a_old.sunKept, a_new.sunKept);
 			discrete("sunDrawn", a_old.sunDrawn, a_new.sunDrawn);
 			discrete("sunHidden", a_old.sunHidden, a_new.sunHidden);
-			discrete("sunCoverageLeft", a_old.sunCoverageLeft, a_new.sunCoverageLeft);
 			discrete("sunMask", a_old.sunMask, a_new.sunMask);
 			discrete("sunMaps", a_old.sunMaps, a_new.sunMaps);
-			discrete("sunVerdict", a_old.sunVerdict, a_new.sunVerdict);
 			discrete("sunDraws", a_old.sunDraws, a_new.sunDraws);
 			discrete("splitsLight", a_old.splitsLight, a_new.splitsLight);
 			discrete("splitsMaps", a_old.splitsMaps, a_new.splitsMaps);
@@ -794,7 +790,6 @@ namespace DCLF::Features::ShadowMask
 			for (const auto& draw : sunLight->draws)
 				drawList += std::format("{}{}:{:x}:{}:{}:{}", drawList.empty() ? "" : " ", draw.view, draw.mode, draw.target, draw.slice, draw.clear ? "clear" : "keep");
 		row.Add("sun_draws", drawList);
-		row.Add("sun_verdict", sunLight ? static_cast<std::uint32_t>(sunLight->verdict) : 0u);
 		row.Add("sun_drawn", sunLight && Shadows::Native::DrewMaps(sunLight->light) ? 1 : 0);
 
 		const bool bad = !problems.empty();

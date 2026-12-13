@@ -45,10 +45,10 @@ namespace DCLF::Draws
 		RE::NiPoint3 eye;
 		bool hasViewProj = false;
 		std::array<float, 16> viewProj{};
-		// The engine's caster volume, when its culling process has one.
+		// The camera's caster volume.
 		float cullPlanes[6][4] = {};
 		std::uint32_t cullPlaneMask = 0;
-		// Taken at cull mode 1, which the Utility shader sets for every pass except two-sided ones.
+		// The placement's, at cull mode 1, which the Utility shader sets for every pass except two-sided ones.
 		std::uint32_t rasterState = 0;
 		// 0 for ordinary casters, 1 for the volumetric lighting copy, which draws only volumetric-only casters.
 		std::uint32_t casterClass = 0;
