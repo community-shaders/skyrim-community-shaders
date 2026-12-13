@@ -1,7 +1,7 @@
 // The RenderWorld scopes as CS passes, wherever the deferred+water stage runs.
 //
 // The reflections, SAO, snow pass and water blend are passes CS declares here from its ports of the effect shaders.
-// The engine's draw is withheld. Its hook only stages the constants the engine computed (TakeWorldStep).
+// NativeWorld.cpp stages them with CS's constants; the engine's functions are not entered.
 
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
@@ -564,14 +564,6 @@ namespace RenderGraph::Engine::ImageSpace
 		World().described = WorldFieldsNow();
 	}
 
-	WorldScope WorldStepScope()
-	{
-		const auto& world = World();
-		if (!IS().on || !world.group.Registered())
-			return WorldScope::None;
-		return world.scope;
-	}
-
 	bool StageWorldKey(const StepKey& a_key, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups)
 	{
 		auto& state = IS();
@@ -604,58 +596,5 @@ namespace RenderGraph::Engine::ImageSpace
 			return true;
 		}
 		return StageStep(client, entry, part.SpecOf(entry), a_effect, a_compute, a_groups);
-	}
-
-	bool TakeWorldStep(WorldScope a_scope, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups)
-	{
-		auto& world = World();
-		const auto id = kEffects[a_effect].id;
-		using E = Effects;
-		std::uint16_t variant = 0;
-		const auto parity = static_cast<std::uint16_t>(Frame::Driver::Current().parity);
-		switch (id) {
-		case E::ISDownsampleIgnoreBrightest:
-		case E::ISDownsampleIgnoreBrightestCS:
-			variant = Variant::Parity(EngineNormalsParity());
-			break;
-		case E::ISReflectionsRayTracing:
-			{
-				static REL::Relocation<const bool*> downsample{ REL::RelocationID(513568, 391448) };
-				static REL::Relocation<const std::int32_t*> mode{ REL::RelocationID(513454, 391287) };
-				// Only the raster downsample (divider 2 or 3) moves the ray march's input to the mask.
-				variant = (*downsample.get() && *mode.get() > 1 && *mode.get() != 4) ? Variant::kRayMarchMask : Variant::Parity(EngineNormalsParity());
-				break;
-			}
-		case E::ISMinify:
-		case E::ISMinifyContrast:
-			// RenderSSAO draws levels 1 to count - 1 in order, once each.
-			variant = static_cast<std::uint16_t>(++world.minifyLevel);
-			break;
-		case E::ISSAORawAO:
-		case E::ISSAORawAONoTemporal:
-			variant = Variant::SaoRawAo(EngineNormalsParity(), parity);
-			break;
-		case E::ISSAOBlurH:
-			variant = Variant::SaoBlurH(parity);
-			break;
-		case E::ISSAOCompositeSAO:
-		case E::ISSAOCompositeSAOFog:
-		case E::ISSAOCompositeFog:
-			{
-				static REL::Relocation<const bool*> blur{ REL::RelocationID(528114, 415059) };
-				const std::uint16_t form = id == E::ISSAOCompositeSAO ? 0 : id == E::ISSAOCompositeSAOFog ? 1 : 2;
-				variant = Variant::SaoComposite(form, *blur.get(), EngineNormalsParity());
-				break;
-			}
-		case E::ISCopy:
-			variant = Variant::kSaoCompositeCopy;
-			break;
-		case E::ISWaterBlend:
-			variant = Variant::WaterBlend(EngineFrameCounter() & 1u, EngineNormalsParity());
-			break;
-		default:
-			break;
-		}
-		return StageWorldKey({ a_scope, id, variant }, a_effect, a_compute, a_groups);
 	}
 }

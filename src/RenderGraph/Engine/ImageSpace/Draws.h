@@ -87,15 +87,10 @@ namespace RenderGraph::Engine::ImageSpace
 		const auto index = EffectOf(a_shader);
 		const auto id = index >= 0 ? kEffects[static_cast<std::size_t>(index)].id : Effects::ISCopy;
 		const bool flowCopy = index >= 0 && id == Effects::ISCopySubRegionCS && FlowCopyBound();
-		const bool lensFlare = index >= 0 && (id == Effects::ISLensFlare || id == Effects::ISLensFlareVisibility);
-		EnterScope(flowCopy ? ScopeKind::FlowMap : lensFlare ? ScopeKind::LensFlare : ScopeKind::Effect);
+		EnterScope(flowCopy ? ScopeKind::FlowMap : ScopeKind::Effect);
 		const FlowCopyGuard flow(flowCopy);
-		const WorldScope world = index >= 0 && id == Effects::ISWaterBlend ? WorldScope::WaterBlend : WorldScope::None;
-		{
-			const WorldScopeGuard guard(world);
-			a_call();
-			LeaveScope();
-		}
+		a_call();
+		LeaveScope();
 	}
 
 	/**

@@ -397,7 +397,6 @@ namespace RenderGraph::Engine::ImageSpace
 		std::map<std::uint32_t, D3D11_DEPTH_STENCIL_DESC> depthDescs;
 		const ID3D11Texture2D* publishedFlowMap = nullptr;
 		std::uint32_t scope = 0;
-		std::uint32_t drawIndex = 0;
 		std::uint32_t frame = UINT32_MAX;
 		std::uint32_t scopeDepth = 0;
 		std::optional<EffectScope> current;

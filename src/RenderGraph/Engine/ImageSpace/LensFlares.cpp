@@ -337,7 +337,10 @@ namespace RenderGraph::Engine::ImageSpace
 					NativeSteps::Get().rowsAt = {};
 					{
 						const ArmedStep armed(a_effect, a_shader);
-						TakeDraw();
+						if (LensFlareStepNow(a_effect))
+							TakeLensFlareStep(a_effect);
+						else
+							NoPassDraw(a_shader, false, "the post chain's steps are not registered");
 					}
 					state.current = previous;
 					LeaveScope();

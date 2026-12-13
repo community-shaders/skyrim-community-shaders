@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <d3d11_4.h>
+#include <functional>
 #include <winrt/base.h>
 
 /** @brief Provides Vulkan-backed temporal upscaling and frame generation. */
@@ -259,6 +260,12 @@ public:
 	JitterCB DepthUpscaleConstants();
 
 	static double GetRefreshRate(HWND a_window);
+
+	/**
+	 * @brief Runs a_effects, the world's end-of-frame effects, with the upscaler before them and the scene's copies after. Plain D3D11 has
+	 * the engine's call site for it; CS's own post chain calls it. Render thread.
+	 */
+	static void AroundEndOfFrame(const std::function<void()>& a_effects);
 
 private:
 	static constexpr size_t kUpscaleMethodCount = static_cast<size_t>(UpscaleMethod::kXeSS) + 1;

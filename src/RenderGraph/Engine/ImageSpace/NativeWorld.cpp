@@ -1,9 +1,8 @@
 // The native post chain's deferred families: the reflections pass (SE 100428 / AE 107146), RenderSSAO's two calls (100520 / 107245)
 // and the water blend (100550 / 107285).
 //
-// Their containers are not called. CS reads the values the containers read, at the container's own hook, computes each step's rows
-// from them and stages the steps of the world steps' build (WorldSteps.cpp). Then it writes back the engine state the containers
-// leave behind. A container stays the engine's only when another mod hooks it or the world steps have no build yet.
+// Their containers are not called. CS reads the values the containers read, computes each step's rows from them and stages the steps
+// of the world steps' build (WorldSteps.cpp). Then it writes back the engine state the containers leave behind.
 //
 // The globals are SE/AE pairs, matched in Ghidra by the order of their references in each SE/AE function pair.
 // SE is untested at runtime.
@@ -545,11 +544,11 @@ namespace RenderGraph::Engine::ImageSpace
 			ReadGameB(block.inputs);
 			block.world = ReadWorldSettings();
 			block.lensFlares = ReadLensFlares();
-			if (Native(Family::kHdr) && a_builder.Built().kind == Snapshot::FrameKind::World && *G().adaptReset) {
+			if (a_builder.Built().kind == Snapshot::FrameKind::World && *G().adaptReset) {
 				*G().adaptReset = false;
 				++s_adaptResets;
 			}
-			if (Native(Family::kEof) && *G().taaReset) {
+			if (*G().taaReset) {
 				*G().taaReset = false;
 				++s_taaResets;
 			}
@@ -645,37 +644,33 @@ namespace RenderGraph::Engine::ImageSpace
 			Field<bool>(ssr, 0x11) = true;
 		}
 
-		std::uint64_t RunSsao(void* a_helper, bool a_composite, std::uint64_t a_destination)
+		void RunSsao(bool a_composite)
 		{
 			ZoneScopedN("CS.PostNative.Ssao");
-			auto& r = R();
-			const auto sao = reinterpret_cast<std::uintptr_t>(a_helper);
-			++r.native[5];
-			if (!a_composite) {
-				auto& counter = Field<std::int32_t>(sao, 0x54);
-				counter = counter + 1 > 1 ? 0 : counter + 1;
-				const auto in = ReadSsao();
-				StageScope(ScopeKind::SSAO, SsaoSteps(in));
-			} else {
+			const auto sao = Field<std::uintptr_t>(ManagerBase(), 0x1c8);
+			++R().native[5];
+			if (a_composite) {
 				StageScope(ScopeKind::SSAO, { CompositeStep(ReadComposite(sao)) });
+				return;
 			}
-			return a_destination & 0xffffffff;
+			auto& counter = Field<std::int32_t>(sao, 0x54);
+			counter = counter + 1 > 1 ? 0 : counter + 1;
+			StageScope(ScopeKind::SSAO, SsaoSteps(ReadSsao()));
 		}
 
-		std::int32_t RunWaterBlend(void* a_blend, std::int32_t a_source, std::int32_t a_destination)
+		void RunWaterBlend()
 		{
 			ZoneScopedN("CS.PostNative.WaterBlend");
-			const auto blend = reinterpret_cast<std::uintptr_t>(a_blend);
+			const auto blend = Field<std::uintptr_t>(ManagerBase(), 0x200);
 			++R().native[6];
 			if (!Field<bool>(blend, 0x08))
-				return a_source;
+				return;
 			if (auto& clear = Field<std::int32_t>(blend, 0x0c); clear != 0) {
 				if (clear & 1)
 					ClearWaterTargets();
 				clear = 0;
 			}
 			StageScope(ScopeKind::Effect, { WaterBlendStep() });
-			return a_destination;
 		}
 	}
 }
