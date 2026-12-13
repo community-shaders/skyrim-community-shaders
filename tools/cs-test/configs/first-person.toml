@@ -3,8 +3,8 @@
 extends = ["base"]
 
 [game]
-# Improved Camera SE shows the third-person body in first person (its SetFirstPerson detour patches the hide). Native runs
-# turn it off (native-vulkan), so guest turns it off here too: both modes then draw the same player.
+# Improved Camera SE shows the third-person body in first person (its SetFirstPerson detour patches the hide),
+# and parts of that body flicker in native (known-mod-issues.md): off in every mode, so all draw the same player.
 mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
 
 [run]

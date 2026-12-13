@@ -1672,7 +1672,7 @@ Two needs a menu scene's view brings that the graph API does not cover yet:
   system DXGI vtable, which native mode never calls: they get no tripwire line and silently draw nothing. They need the
   overlay pass ("An overlay pass after the UI").
 
-### Improved Camera SE (incompatible with native mode)
+### Improved Camera SE
 
 - **Need:** draw the player's body in first person with the game's own shaders, through D3D11 on the game's immediate context.
 - **Who:** `ImprovedCameraSE.dll` (MO2 mod `ImprovedCameraSE`). On its own render path it saves and restores the context's
@@ -1682,8 +1682,9 @@ Two needs a menu scene's view brings that the graph API does not cover yet:
   `RSSetScissorRects`, `OMSetDepthStencilState`, `PSSetShaderResources`, `PSSetSamplers`, the GS/HS/DS/CS shader unbinds).
   Its first calls come from a worker thread during startup (native3 run, 2026-11-12).
 - **Where it fits:** an engine draw family a plugin adds geometry to (DCLF's first-person family would draw it), or "Render
-  to texture" plus an overlay pass. Until then it is **incompatible with native mode**: its calls fail, and nothing it draws
-  appears. `native.env` disables the mod. With DXVK it keeps working.
+  to texture" plus an overlay pass. Until then native records its calls on ForeignDraws' side device
+  ([mod-compatibility.md](mod-compatibility.md)), so they don't fail. The body itself is the game's third-person one, which DCLF
+  draws; parts of it flicker in native ([known-mod-issues.md](known-mod-issues.md)).
 - **Found by:** P6.3, the first native runs (the `[ORG native] ImprovedCameraSE.dll calls ...` error lines).
 
 ### Passing engine resources to a plugin's own D3D11 code

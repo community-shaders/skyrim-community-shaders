@@ -3,23 +3,19 @@
 // - header rows 0-10: SetupGeometry's VS PerGeometry fVars0-4, Color1-3, Velocity, Acceleration and Wind (Particle.hlsl's order),
 // - header row 11: SetupTechnique's ScaleAdjust.xy, SetupGeometry's PS ColorScale, and the snapshot's quad count (asuint),
 // - from row 12: the quads' vertices as the engine wrote them, 0x30 bytes (three rows) each.
-// The draw's geometry is a DCLF-owned quad pattern per block size: its indices name the vertices, the shader pulls them from the block.
+// The draw's geometry is a quad pattern (QuadPattern.h): its indices name the vertices, the shader pulls them from the block.
 
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShaderSnapshots.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PaletteRows.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/QuadPattern.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Utils/D3D.h"
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
 #include <limits>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <vector>
 
 namespace DCLF::Features::ParticleShader
 {
@@ -38,11 +34,9 @@ namespace DCLF::Features::ParticleShader
 			.pow2 = true,
 			.octaveSteps = 4 };
 
-		// Core's draws take 16-bit indices, so a quad pattern names at most this many quads.
-		constexpr std::uint32_t kIndexedQuads = 0x10000 / 4;
 		// The most quads the engine gives a glow: the quad writer (AE 107058, SE 100342) grows the allocation up to this and no further.
 		constexpr std::uint32_t kEngineMaxQuads = 0x3FFF;
-		static_assert(kEngineMaxQuads <= kIndexedQuads, "a glow the engine can make must fit one quad pattern");
+		static_assert(kEngineMaxQuads <= Extensions::kIndexedQuads, "a glow the engine can make must fit one quad pattern");
 
 		namespace Address
 		{
@@ -95,76 +89,11 @@ namespace DCLF::Features::ParticleShader
 			return std::max(quads, 1u) + 1;
 		}
 
-		/** @brief One block size's quad pattern: quad q's indices 4q + {0, 1, 2, 0, 2, 3}, and a vertex buffer the stages never read. */
-		struct QuadPattern
-		{
-			winrt::com_ptr<ID3D11Buffer> indices, vertices;
-			std::uint32_t quads = 0;
-		};
-		std::mutex patternsLock;
-		std::map<std::uint32_t, std::unique_ptr<QuadPattern>> patterns;  // by block units
-
-		const QuadPattern* PatternFor(std::uint32_t a_units)
-		{
-			std::scoped_lock guard(patternsLock);
-			auto& pattern = patterns[a_units];
-			if (pattern)
-				return pattern->indices ? pattern.get() : nullptr;
-			pattern = std::make_unique<QuadPattern>();
-			// Past the engine's maximum, a block cannot come from the engine's quad writer. Its record waits for a geometry slot
-			// and nothing is drawn cut short.
-			if (a_units - 1 > kIndexedQuads) {
-				logger::error("[DCLF] particle shader: a block of {} quads is past what 16-bit indices name ({}); the engine makes at most {}",
-					a_units - 1, kIndexedQuads, kEngineMaxQuads);
-				return nullptr;
-			}
-			pattern->quads = a_units - 1;
-			std::vector<std::uint16_t> indices(std::size_t(pattern->quads) * 6);
-			for (std::uint32_t q = 0; q < pattern->quads; ++q) {
-				const auto base = static_cast<std::uint16_t>(q * 4);
-				const std::uint16_t quad[6]{ base, static_cast<std::uint16_t>(base + 1), static_cast<std::uint16_t>(base + 2), base,
-					static_cast<std::uint16_t>(base + 2), static_cast<std::uint16_t>(base + 3) };
-				std::memcpy(&indices[std::size_t(q) * 6], quad, sizeof(quad));
-			}
-			D3D11_BUFFER_DESC desc{};
-			desc.Usage = D3D11_USAGE_IMMUTABLE;
-			desc.ByteWidth = static_cast<UINT>(indices.size() * sizeof(std::uint16_t));
-			desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
-			D3D11_SUBRESOURCE_DATA initial{ indices.data(), desc.ByteWidth, 0 };
-			// The vertex buffer only gives the slot a stream of the right size (4 bytes a vertex, kSlotVertexDesc's stride).
-			std::vector<std::uint32_t> zero(std::size_t(pattern->quads) * 4, 0u);
-			D3D11_BUFFER_DESC vertexDesc{};
-			vertexDesc.Usage = D3D11_USAGE_IMMUTABLE;
-			vertexDesc.ByteWidth = static_cast<UINT>(zero.size() * sizeof(std::uint32_t));
-			vertexDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-			D3D11_SUBRESOURCE_DATA vertexInitial{ zero.data(), vertexDesc.ByteWidth, 0 };
-			if (!globals::d3d::device || FAILED(globals::d3d::device->CreateBuffer(&desc, &initial, pattern->indices.put())) ||
-				FAILED(globals::d3d::device->CreateBuffer(&vertexDesc, &vertexInitial, pattern->vertices.put()))) {
-				pattern->indices = nullptr;
-				logger::error("[DCLF] particle shader: the quad pattern for {} quads could not be made", pattern->quads);
-				return nullptr;
-			}
-			Util::SetResourceName(pattern->indices.get(), "DCLF::ParticleShader::QuadPatternIndices");
-			Util::SetResourceName(pattern->vertices.get(), "DCLF::ParticleShader::QuadPatternVertices");
-			return pattern.get();
-		}
-
 		bool GeometrySource(Api::PaletteGeometrySource& a_source)
 		{
-			if (a_source.units < 2)
-				return false;
-			const auto* pattern = PatternFor(a_source.units);
-			if (!pattern)
-				return false;
-			// Position only, 4 bytes a vertex (Particles' kSlotVertexDesc): the stages pull everything from the block.
-			constexpr std::uint64_t kVertexDesc = 0x0000200000000001ull;
-			a_source.key = pattern;
-			a_source.vertexBuffer = pattern->vertices.get();
-			a_source.indexBuffer = pattern->indices.get();
-			a_source.vertexDesc = kVertexDesc;
-			a_source.vertexCount = pattern->quads * 4;
-			a_source.indexCount = pattern->quads * 6;
-			return true;
+			// The first unit is the header. Past the engine's maximum a block cannot come from its quad writer, and has no pattern: its
+			// record waits for a geometry slot and nothing is drawn cut short.
+			return a_source.units >= 2 && Extensions::QuadPatternSource(a_source.units - 1, a_source);
 		}
 
 		void Kick(const Api::PaletteRowsKick& a_kick)

@@ -239,6 +239,10 @@ namespace DCLF::Engine
 	/** @brief Whether a node is app-culled. */
 	inline bool IsHidden(const void* a_node) { return (FlagsOf(a_node) & kFlagHidden) != 0; }
 
+	// BSStripPSysData's members by offset: CommonLib's class leaves out its base's members in a build that also targets VR.
+	constexpr std::size_t kStripDataStrips = 0xA8;     // StripData*: one per particle
+	constexpr std::size_t kStripDataMaxPoints = 0xBC;  // std::uint16_t: the most points a strip holds
+
 	// NiAVObject's OnVisible vtable slot, which tells the fade node classes apart.
 	constexpr std::size_t kOnVisibleSlot = 0x34;
 

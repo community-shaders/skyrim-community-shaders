@@ -76,12 +76,14 @@ namespace DCLF::Api
 
 	/**
 	 * @brief A class of FrameValues items. ParticleSystem is a skinless particle system whose block holds its quads.
+	 * ParticleStrips is one whose particles trail strips (BSStripParticleSystem), and its block holds the strips' points.
 	 * EffectParticles is a shader effect's particle shader geometry, whose block holds its header and vertices.
 	 */
 	enum class FrameValueItemClass : std::uint8_t
 	{
 		None,
 		ParticleSystem,
+		ParticleStrips,
 		EffectParticles,
 		Count,
 	};

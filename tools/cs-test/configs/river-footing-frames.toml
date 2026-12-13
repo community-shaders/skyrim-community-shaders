@@ -1,7 +1,7 @@
 # Riverwood's dock (river-flicker's setpos steps), settled, then dropped 3 units with `setpos z -150`: the footing is logged on every
 # frame for 12 frames, then every 30. The place step logs the controller's shape (its list shape's children), the proxy's position
-# and every contact. The player's convex shape is Improved Camera's widened bumper in D3D11 and guest, and the
-# engine's narrow one in native (and in D3D11 with Improved Camera off), which slides off this dock's edge to the river bed.
+# and every contact. The player's convex shape is Improved Camera's widened bumper with that plugin on and the
+# engine's narrow one without it, which slides off this dock's edge to the river bed.
 # Compose it: d3d11+river-footing-frames, native-vulkan+river-footing-frames.
 extends = ["base"]
 [run]

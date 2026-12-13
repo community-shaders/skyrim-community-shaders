@@ -111,8 +111,8 @@ def test_run_passed_in_a_slot(fake, game):
     assert game.seen_test_file["env"]["CS_DCLF_PLAIN_SNOW_SPARKLE"] == "0"
     assert game.seen_test_file["env"]["CS_UPSCALE_UNFOCUSED"] == "1"  # a lab run is a background run
     assert game.seen_test_file["expect"]["live_frames"] == 0  # the frozen-image check is off by default
-    # native-vulkan turns ImprovedCameraSE off; base turns Telemetry off. The staged build, not the other CS mod.
-    assert "SKSE/Plugins/ImprovedCameraSE.dll" not in game.seen_data and "SKSE/Plugins/Telemetry.dll" not in game.seen_data
+    # base turns Telemetry off. The staged build, not the other CS mod.
+    assert "SKSE/Plugins/ImprovedCameraSE.dll" in game.seen_data and "SKSE/Plugins/Telemetry.dll" not in game.seen_data
     assert "SKSE/Plugins/!CSTestLab.dll" in game.seen_data and "TerrainHelper.esp" in game.seen_data
     assert "bAlwaysActive=1" in game.seen_ini
     assert game.seen_saves == ["Newest.ess", "Newest.skse"]

@@ -40,11 +40,13 @@ namespace DCLF::Features::Particles
 	class ParticleSnapshots
 	{
 	public:
+		/** @brief The store of the particle systems drawn as quads. */
 		static ParticleSnapshots& Get();
+		/** @brief The store of the strip particle systems. Their snapshots are the rows their vertex stage pulls (CopyStrips). */
+		static ParticleSnapshots& Strips();
 
-		/** @brief Installs the writer's thunks in NiParticleSystem's vtable after checking them. Render thread, at install. */
-		void Install(Api::InstallContext& a_context);
-		bool Installed() const { return installed; }
+		/** @brief Installs the writer's thunks in both systems' vtables after checking them. Render thread, at install. */
+		static void Install(Api::InstallContext& a_context);
 
 		// Four corner rows per particle, relative to the model bound's centre with the colour in w, then the subtexture rect.
 		static constexpr std::uint32_t kRowsPerParticle = 5;
@@ -60,6 +62,16 @@ namespace DCLF::Features::Particles
 		 * NiParticles' own description puts position and colour on stream 1, which DCLF reserves for face streams.
 		 */
 		static constexpr std::uint64_t kSlotVertexDesc = 0x0000200000000001ull;
+		/**
+		 * @brief A strip point's rows. The engine builds two ribbons from a point's four vertices (FUN_140e51f00): the first two, then the last two.
+		 * Rows 0 to 3 hold the vertices' positions, with the packed colour, the texture's u, and each ribbon's packed normal in w. Row 4 holds
+		 * the texture's v at each ribbon's first and second vertex, then (as uints) the strip's first point in the block and its count.
+		 */
+		static constexpr std::uint32_t kRowsPerStripPoint = 5;
+		// Each point starts a quad in both ribbons, and 16-bit indices name 0x4000 quads.
+		static constexpr std::uint32_t kMaxStripPoints = 0x2000;
+		static constexpr Api::PaletteRowsContribution::BlockRule kStripBlockRule{ .rowsPerUnit = kRowsPerStripPoint, .minUnits = kMinQuads,
+			.maxUnits = kMaxStripPoints, .pow2 = true, .octaveSteps = kOctaveSteps };
 		/** @brief The quads a system of a_capacity particles is drawn with. */
 		static std::uint32_t QuadsOf(std::uint32_t a_capacity);
 		/** @brief The geometry slot key for a_quads quads: an address of DCLF's own, never an engine object's. */
@@ -97,6 +109,8 @@ namespace DCLF::Features::Particles
 		};
 		/** @brief Expands a record's newest snapshot faced to a_camera into a_rows, back to front. One thread per record. */
 		void Expand(Record& a_record, const Camera& a_camera, std::uint32_t a_quads, float* a_rows, Expanded& a_out);
+		/** @brief Copies a strip record's newest snapshot into a_rows, a block of a_points points, and zeroes the rest. One thread per record. */
+		void CopyStrips(Record& a_record, std::uint32_t a_points, float* a_rows, Expanded& a_out);
 		/**
 		 * @brief A record's newest snapshot as an immutable copy for the renders to expand (ExpandHeld), and its placement in a_out
 		 * (world, bound and particles; no rows). The record hands out one copy while its snapshot is unchanged. Null, with
@@ -137,14 +151,13 @@ namespace DCLF::Features::Particles
 	private:
 		ParticleSnapshots();
 		struct Table;
+		template <std::size_t kSlot, bool kStrips>
 		struct UpdateHook;
-		struct SelectedHook;
 
 		/** @brief Captures a_system after the engine updated it. Any thread. */
 		void Capture(const RE::NiParticleSystem& a_system);
 		const Table* PinTable() const;
 
-		bool installed = false;
 		std::atomic<const Table*> current{ nullptr };
 		mutable std::atomic<std::uint32_t> writersInside{ 0 };
 		std::atomic<ID3D11Buffer*> quadVertices{ nullptr }, quadIndices{ nullptr };
