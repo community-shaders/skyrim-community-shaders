@@ -1303,6 +1303,9 @@ void Menu::ProcessInputEventQueue()
 					{ &settings.Effects11ToggleKey, &settingEffects11ToggleKey, [this](std::vector<InputCombo> keys) { settings.Effects11ToggleKey = keys; settingEffects11ToggleKey = false; } },
 					{ &settings.Effects11EditorKey, &settingEffects11EditorKey, [this](std::vector<InputCombo> keys) { settings.Effects11EditorKey = keys; settingEffects11EditorKey = false; } },
 				};
+				// Single-key hotkeys fire on key-up; skip them if this key's key-down was already consumed,
+				// even if that press closed the popup that owned it. Every release clears the record.
+				const bool pressConsumed = _consumedPressKeys.erase(key) > 0;
 				bool handled = false;
 				for (auto& h : hotkeyActions) {
 					if (*(h.settingFlag)) {
@@ -1346,12 +1349,8 @@ void Menu::ProcessInputEventQueue()
 						break;
 					}
 				}
-				if (!handled) {
-					// Single-key hotkeys fire on key-up; skip them if this key's key-down was already consumed,
-					// even if that press closed the popup that owned it.
-					if (_consumedPressKeys.erase(key) == 0)
-						dispatchHotkeyActions(false);
-				}
+				if (!handled && !pressConsumed)
+					dispatchHotkeyActions(false);
 
 				// Handle ESC key for menu and editor window
 				auto* editorWindow = EditorWindow::GetSingleton();
@@ -1382,6 +1381,8 @@ void Menu::ProcessInputEventQueue()
 				// trigger only once instead of every frame the key is held.
 				if (dispatchHotkeyActions(true) || setupPopupOwnsKey)
 					_consumedPressKeys.insert(key);
+				else
+					_consumedPressKeys.erase(key);  // a record left by a lost release (e.g. alt-tab) must not swallow this one
 			}
 
 			// Don't forward hotkey events to ImGui when input is captured (prevents e.g. End key scrolling the feature list)
