@@ -383,6 +383,9 @@ namespace FrameAnchors
 			std::array<std::uint64_t, kDeclared> stagedFrame{};
 			std::array<org::RunRef, kDeclared> stagingRun{};
 			std::array<std::vector<std::pair<std::shared_ptr<const ClientDesc>, Point>>, kDeclared> stagedExecuted{};
+			// What each stage's commits hold for the run (HoldForRun). Submitted with it as its resource owner. Null without any.
+			std::array<std::shared_ptr<std::vector<std::shared_ptr<const void>>>, kDeclared> stagedOwners{};
+			std::uint32_t commitStage = kDeclared;  // the stage whose commits are running now, or kDeclared
 			// Per segment and frame slot, the description, recording and snapshot the slot's frames run on.
 			// A frame takes its slot's schedule at Begin and keeps it to the end. Render owner.
 			struct Scheduled

@@ -451,11 +451,6 @@ namespace DCLF::Family
 		return HeaderResult::Ok;
 	}
 
-	std::uint32_t KeptFrames()
-	{
-		return RenderGraphRuntime::kGameFramesInFlight + 2;
-	}
-
 	bool RunClient(std::string_view a_family, std::string_view a_client, FrameAnchors::Anchor a_anchor, bool& a_pending)
 	{
 		a_pending = true;
@@ -500,12 +495,13 @@ namespace DCLF::Family
 		return true;
 	}
 
-	void KeptOwners::Keep(Owners&& a_owners)
+	void RecentOwners::Add(std::shared_ptr<const Owners> a_owners)
 	{
-		const std::uint32_t frame = RenderFrame();
-		while (!kept.empty() && frame - kept.front().first > KeptFrames())
-			kept.pop_front();
-		if (!a_owners.empty())
-			kept.emplace_back(frame, std::move(a_owners));
+		if (const std::uint32_t now = RenderFrame(); frame != now) {
+			previous = std::exchange(current, {});
+			frame = now;
+		}
+		if (a_owners && !a_owners->empty())
+			current.push_back(std::move(a_owners));
 	}
 }

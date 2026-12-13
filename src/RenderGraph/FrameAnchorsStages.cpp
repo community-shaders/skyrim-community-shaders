@@ -8,6 +8,9 @@
 #include "RenderGraph/FrameAnchorsInternal.h"
 #include "RenderGraph/FrameClock.h"
 
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/Runtime/ResourceCleanupQueue.h>
+
 #include "EngineZones.h"
 #include "Globals.h"
 #include "RenderGraph/Frame/BoundaryCheck.h"
@@ -406,6 +409,7 @@ namespace FrameAnchors
 			const auto& built = a_state.frameBuilt[a_declared];
 			a_state.stepTaps[a_declared].fill(0);
 			a_state.stagedExecuted[a_declared].clear();
+			a_state.stagedOwners[a_declared].reset();
 			if (!built)
 				return;
 			ZoneScopedN("CS.Stage.OpenInputs");
@@ -433,6 +437,7 @@ namespace FrameAnchors
 			const auto built = a_state.frameBuilt[a_declared];
 			const auto staging = a_state.stagingRun[a_declared];
 			auto executed = std::exchange(a_state.stagedExecuted[a_declared], {});
+			std::shared_ptr<const void> owners = std::exchange(a_state.stagedOwners[a_declared], nullptr);
 			const auto mismatch = [&](Driver::TapError a_error, std::string_view a_what) {
 				Driver::NoteTapError(a_error, segment, a_what);
 				DropStaged(a_state, a_declared);
@@ -477,7 +482,7 @@ namespace FrameAnchors
 						org::RunReadback::MoveStagingRun(staging, run);
 					}
 					host.UseEpochRecording(recording);
-				});
+				}, std::move(owners));
 			} catch (const std::exception& e) {
 				RenderGraph::Fatal("frame segments", fmt::format("the {} could not be submitted: {}", declaredInfo[a_declared].names.label, e.what()));
 			}
@@ -632,6 +637,7 @@ namespace FrameAnchors
 					SharedConstants::Commit(segment, a_step);
 				}
 				a_state.tapInstance = instance;
+				a_state.commitStage = a_declared;
 				for (std::uint32_t k = 0; k < committedCount; ++k) {
 					const ClientDesc& client = *clients[committed[k].index];
 					ZoneScopedN("CS.Anchors.ClientCommit");
@@ -641,6 +647,7 @@ namespace FrameAnchors
 					RenderGraph::TestSupport::GraphFrames::NoteGraph(committed[k].frames, frame.frame);
 				}
 				a_state.tapInstance = 0;
+				a_state.commitStage = kDeclared;
 			}
 			if (!end) {
 				// A staged tap counts as run. Its values reach the GPU with the stage's commit, before later work reads them.
@@ -833,6 +840,7 @@ namespace FrameAnchors
 		{
 			a_state.stagedFrame[a_declared] = 0;
 			a_state.stagedExecuted[a_declared].clear();
+			a_state.stagedOwners[a_declared].reset();
 			UpdateStagesOpen(a_state);
 		}
 
@@ -919,6 +927,19 @@ namespace FrameAnchors
 	std::uint32_t TapInstance()
 	{
 		return Anchors().tapInstance;
+	}
+
+	void HoldForRun(std::shared_ptr<const void> a_owner)
+	{
+		if (!a_owner)
+			return;
+		auto& state = Anchors();
+		if (state.commitStage >= kDeclared)
+			RenderGraph::Fatal("frame segments", "a run's owners were handed over outside a commit at a stage's tap, so no submission would hold them");
+		auto& owners = state.stagedOwners[state.commitStage];
+		if (!owners)
+			owners = org::host::ResourceCleanup(*state.host)->Make<std::vector<std::shared_ptr<const void>>>();
+		owners->push_back(std::move(a_owner));
 	}
 
 	bool HeldByStage(Anchor a_anchor)

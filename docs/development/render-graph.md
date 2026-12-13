@@ -875,8 +875,10 @@ lanes; new code uses them from the start.
     - `RunDraws` (`DrawStorage.h`): the runs a client's commits stored, with the storage their draws' constants and counts are in. The
       commit takes storage that holds the whole run, larger than the last when needed, and the pass reads the run at execution. So a
       family has no draw limit, and more draws never register its client again.
-    - `KeptOwners` (a run's leases and imports for `KeptFrames()` game frames) and `RunClient(family, client,
-      anchor, pending)`: the run of a batch's client, a tap error for any status but `Ran`.
+    - A run's leases and imports (`Run::owners`) go with the submission that reads them: the client's commit hands them to
+      `FrameAnchors::HoldForRun`, and they are let go once the GPU is done. `RecentOwners` keeps the last two frames' besides, only so
+      the registries, which hold them weakly, do not import the same resources each frame.
+    - `RunClient(family, client, anchor, pending)`: the run of a batch's client, a tap error for any status but `Ran`.
     The pattern, per batch: the draws computed, `Client::CanTake` before the run, `RunClient`, and `executed` to count runs that drew.
     - `RefusalLog`: why a draw or a batch is not drawn. Nothing else draws it, so a report is a tap error (`Refused`) that names the
       family and the object. The exception is a draw that only lags (its program still builds, or its texture still streams in): it is

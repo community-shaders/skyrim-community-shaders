@@ -415,6 +415,10 @@ namespace FrameAnchors
 	/** @brief Inside a commit at a stage's tap, the instance it writes, counted from 0 per step. 0 outside a segment commit. Render owner. */
 	std::uint32_t TapInstance();
 
+	/** @brief Inside a commit at a stage's tap: holds a_owner until the GPU is done with the stage's run this frame, or until the
+	*  stage's work is dropped when it is never submitted. Released on any thread. Render owner. */
+	void HoldForRun(std::shared_ptr<const void> a_owner);
+
 	/** @brief Whether a CS stage holds a_anchor wholly, rather than sharing it with other stages. False before init. Any thread. */
 	bool HeldByStage(Anchor a_anchor);
 
