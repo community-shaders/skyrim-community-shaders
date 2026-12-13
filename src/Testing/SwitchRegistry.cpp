@@ -143,6 +143,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_ENGINE_CONSTANTS_LOG_FRAMES", .type = Int },
 			{ .name = "CS_ORG_ENGINE_DRAW_TAP", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: in graph mode an engine draw that no port takes (it is dropped) is a tap error, not a log line" },
 			{ .name = "CS_ORG_FOG_DEBUG" },
+			{ .name = "CS_ORG_GEOMETRY_MOVES", .key = "org.geometry_moves", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "native modes: the engine's static geometry moves all the time, needed or not, to test who keeps its place. With org.relocation_poison a reader of the old place reads the pattern" },
 			{ .name = "CS_ORG_GRAPH_RESOURCES_FRAME" },
 			{ .name = "CS_ORG_HOLD_SUBMITS", .key = "org.hold_submits", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: the submission thread hands each group of epochs to the queue at once, also while the GPU has work ahead of it. Unset: it keeps them back meanwhile and submits them together (native mode)" },
 			{ .name = "CS_ORG_LEVEL_ORDER", .key = "org.level_order", .type = Bool, .defaultValue = "1", .description = "0: every graph runs its passes in authored order. Unset: by how many others they have to wait for, so that independent ones share their waits and overlap on the GPU" },

@@ -585,13 +585,19 @@ bool RenderGraphRuntime::AdoptGuestDevice(std::unique_ptr<Impl>& state, DxvkOrgI
 
 namespace
 {
-	/** @brief The pool of the engine's static vertex and index buffers. */
-	std::shared_ptr<org::RangePool> MakeGeometryPool()
+	/**
+	* @brief The pool of the engine's static vertex and index buffers.
+	* - Native modes: objects lie in pages, and the pool's worker empties pages with many holes.
+	* - Guest mode: a buffer for each object, so nothing is moved. A D3D11 buffer over a graph buffer starts at its first byte, and DXVK
+	*   can't take new memory for one.
+	*/
+	std::shared_ptr<org::RangePool> MakeGeometryPool(bool a_native)
 	{
 		org::RangePool::Desc desc;
 		desc.name = "Engine::Geometry";
-		// A buffer for each object, so nothing is moved. Guest mode needs that: a D3D11 buffer over a graph buffer starts at its first byte.
-		desc.largestInPage = 0;
+		if (!a_native)
+			desc.largestInPage = 0;
+		desc.always = Switches::On("CS_ORG_GEOMETRY_MOVES");
 		if (Switches::IsSet("ORG_RELOCATION_OVERLAP_CHECK"))
 			desc.check = Switches::On("ORG_RELOCATION_OVERLAP_CHECK");
 		if (Switches::IsSet("ORG_RELOCATION_POISON"))
@@ -698,7 +704,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			org::relocation::Service::Get().SetOverlapCheck(Switches::On("ORG_RELOCATION_OVERLAP_CHECK"));
 		if (Switches::IsSet("ORG_RELOCATION_POISON"))
 			org::relocation::Service::Get().SetPoison(Switches::On("ORG_RELOCATION_POISON"));
-		state->geometry = MakeGeometryPool();
+		state->geometry = MakeGeometryPool(state->native);
 		// The sealed-write check: a write to a sealed (Static) resource stops development builds, as a mismatch does.
 		org::relocation::SetSealedWriteHandler([](std::string_view a_message) {
 			logger::error("[ORG] {}", a_message);

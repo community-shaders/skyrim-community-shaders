@@ -1484,6 +1484,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_GEOMETRY_MOVES",
+			"key": "org.geometry_moves",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "native modes: the engine's static geometry moves all the time, needed or not, to test who keeps its place. With org.relocation_poison a reader of the old place reads the pattern"
+		},
+		{
 			"name": "CS_ORG_GRAPH_RESOURCES_FRAME",
 			"key": "",
 			"type": "string",
