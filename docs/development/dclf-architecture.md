@@ -1735,7 +1735,8 @@ sun exclusion nor local shadow lights are preconditions of the stand-in (`Primar
 
 ### The scene lists without DCLF's roots
 
-Guest only: native builds no scene lists and runs no cull over them, so it makes no filter.
+CS's frame driver builds no scene lists and runs no cull over them, so while it runs the frame (both graph modes) no filter is
+made and nothing below is reached.
 
 Roots that are admitted, not mixed, with `Cut::walk` clear, and removed from the cascades by the frame's sun exclusion are left out
 of the six scene lists, since DCLF draws both occlusion maps (`PrimaryCull::PublishListFilter`, `Core/Handoff/SceneLists.cpp`).
@@ -2930,8 +2931,8 @@ the parities.
 -   **Targets and slices** are predicted at Rebuild (`ShadowViews::PredictTargets`). `RenderShadowmap` binds the target only for a
     descriptor that clears, so a point light's hemisphere 1 draws into hemisphere 0's slice; focus views go to their own slices.
 -   **Capture.** A shadow light's `Render` never runs for the world's shadow maps. `PrepareLightMaps` does its bookkeeping and
-    `DrawLightMaps` captures each of its views (`Features/Shadows/Engine/ShadowMapsNative.cpp`; guest calls both from the `Render`
-    hooks, native from its two halves): target and slice, viewport (views can be sub-rectangles of a slice), camera and PerTechnique,
+    `DrawLightMaps` captures each of its views (`Features/Shadows/Engine/ShadowMapsNative.cpp`; the frame's two halves
+    call them): target and slice, viewport (views can be sub-rectangles of a slice), camera and PerTechnique,
     from DCLF's own light cameras (`Core/Render/Shadow/ShadowCapture.cpp`). The shadow epoch then draws every captured view. A view
     that cannot be captured is a tap error naming the light and the reason, and the light has no shadow that frame.
 -   **Slots.** Skylighting's map draws through view slot 0 and the frame's shadow views through the slots after it. A slot is a
@@ -2939,7 +2940,6 @@ the parities.
     passes declare, so the render thread makes them (`ShadowSlotsRequest`) and builds the graph with them. Either growth is a new
     shadow latch layout. A view is never left native for want of a slot.
 -   **Rasterizer state** is the view's placement's. A device without `depthClamp` fails DCLF's setup.
--   **Guest's menu scenes** (the loading screen's model) still take their shadow draws from the engine's `Render`.
 
 #### Local shadow masks
 
@@ -3027,7 +3027,7 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
     its mask write (`WriteMaskOnly`), and no pass is built only to be withheld.
 -   **The entry exclusion** (always on). Entries all of whose geometries DCLF draws, or whose geometries
     build no shadow pass anyway, are sun candidates (`Coordinator::UpdateSunCandidates`, `SunEntryAllows`; judged again only for
-    entries a change touched). In guest the exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
+    entries a change touched). Where the engine runs the light's cull, the exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
     `Features/Shadows/Local/`; the contribution's types in `SunExclusion.h`, which Core's payload holds opaquely) and linked forward
     to later candidates (`ForwardExclusion`). It is applied as a veto while the full-frustum processes insert entries
     (`BSGeometryListCullingProcess::AppendNonAccum`, `0x140e30520`, vtable slot 0x19), armed for the light's processes only, not by
@@ -3088,7 +3088,7 @@ the layout grows (`ReserveMainLatch`). A frame where the sun did not accumulate 
 #### Point lights' shadow culls without DCLF's entries
 
 `Features/Shadows/Local/LocalLightCull` (AE only):
--   **The exclusion** (guest) is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
+-   **The exclusion**, where the engine runs the light's cull, is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
     built on the shadow worker and published after the shadow epoch that drew the paraboloid views (`ParabolicExclusionSlot`).
     `SelectFrame` chooses it at the scene frame's start; it applies only while the set withholds that mode's casters and the exclusion
     was built for the current candidates.
