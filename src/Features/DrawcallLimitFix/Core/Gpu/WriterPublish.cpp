@@ -1124,13 +1124,16 @@ namespace DCLF::WriterPublish
 				delete held;
 			}
 
-			// ---- Texcoord records: a material's two TexcoordOffset buffers after a controller wrote one. ----
+			// ---- Texcoord records: the two TexcoordOffset buffers of each material DCLF holds. ----
 			//
 			// The Lighting float controller's types above 0x13 and the effect float controller's types from 6 write one texcoord
 			// component into buffer (index ^ flip mode), the one readers do not read until the next flip. Each publish keeps both buffers and
 			// the flip count it ran under. A reader that captured the index with a flip count takes the newest record stamped at or
 			// before that count: that record's buffer at the index holds the value the index named then, even while the next step's
 			// controllers write. Two records a material are kept, so a reader one flip behind the controllers still finds its record.
+			//
+			// A history lives from the first reference DCLF takes on the material to the last it gives back. Nothing can free the material in
+			// between, so its address names no other one, and the last record of a controller that stopped stays right.
 			struct TexcoordRecord
 			{
 				std::uint64_t flips = 0;  // Simulation::TextureFlips() at the publish; 0 for none
@@ -1139,6 +1142,7 @@ namespace DCLF::WriterPublish
 			struct TexcoordHistory
 			{
 				TexcoordRecord newest, older;
+				std::uint32_t references = 0;  // DCLF's, on the material
 			};
 			struct TexcoordShard
 			{
@@ -1150,11 +1154,35 @@ namespace DCLF::WriterPublish
 			{
 				return g_texcoords[(reinterpret_cast<std::uintptr_t>(a_material) >> 6) % kShards];
 			}
-			// A record more flips older than this is not used: its controller stopped (the material reads the same in both buffers
-			// then), or the material was freed and its address may hold another one.
-			constexpr std::uint64_t kTexcoordStaleFlips = 4;
 			std::atomic<std::uint64_t> g_texcoordPublishes{ 0 }, g_texcoordUnchanged{ 0 }, g_texcoordReads{ 0 }, g_texcoordOlder{ 0 }, g_texcoordTooNew{ 0 },
-				g_texcoordStale{ 0 };
+				g_texcoordMissing{ 0 };
+
+			/** @brief a_material's two buffers into its history. Under the shard's lock, so a later read never ends up under an earlier one. */
+			void RecordTexcoords(TexcoordHistory& a_history, const RE::BSShaderMaterial& a_material)
+			{
+				TexcoordRecord record;
+				record.flips = Simulation::TextureFlips();
+				for (std::size_t b = 0; b < 2; ++b) {
+					record.values[b][0] = a_material.texCoordOffset[b].x;
+					record.values[b][1] = a_material.texCoordOffset[b].y;
+					record.values[b][2] = a_material.texCoordScale[b].x;
+					record.values[b][3] = a_material.texCoordScale[b].y;
+				}
+				auto& [newest, older, references] = a_history;
+				if (newest.flips == record.flips) {
+					// Another component's controller in the same step: the newest record grows.
+					newest = record;
+				} else if (newest.flips && std::memcmp(newest.values, record.values, sizeof(record.values)) == 0 &&
+						   std::memcmp(record.values[0], record.values[1], sizeof(record.values[0])) == 0) {
+					// At rest: both buffers hold the newest record's value.
+					g_texcoordUnchanged.fetch_add(1, std::memory_order_relaxed);
+					return;
+				} else {
+					older = newest;
+					newest = record;
+				}
+				g_texcoordPublishes.fetch_add(1, std::memory_order_relaxed);
+			}
 
 			/** @brief A float controller's texcoord write published: on the controller's thread, after the write. */
 			void PublishTexcoords(const RE::BSShaderProperty* a_property)
@@ -1163,52 +1191,25 @@ namespace DCLF::WriterPublish
 				if (!material)
 					return;
 				const Times::HookTime time(Times::Hook::Texcoords);
-				TexcoordRecord record;
-				record.flips = Simulation::TextureFlips();
-				for (std::size_t b = 0; b < 2; ++b) {
-					record.values[b][0] = material->texCoordOffset[b].x;
-					record.values[b][1] = material->texCoordOffset[b].y;
-					record.values[b][2] = material->texCoordScale[b].x;
-					record.values[b][3] = material->texCoordScale[b].y;
-				}
 				auto& shard = TexcoordShardOf(material);
 				std::scoped_lock guard(shard.lock);
-				auto& history = shard.materials[material];
-				if (history.newest.flips == record.flips) {
-					// Another component's controller in the same step: the newest record grows.
-					history.newest = record;
-				} else if (history.newest.flips && std::memcmp(history.newest.values, record.values, sizeof(record.values)) == 0 &&
-						   std::memcmp(record.values[0], record.values[1], sizeof(record.values[0])) == 0) {
-					// A controller at rest: both buffers hold its value. The record goes stale, and readers read the material, which no
-					// controller changes.
-					g_texcoordUnchanged.fetch_add(1, std::memory_order_relaxed);
-					return;
-				} else {
-					history.older = history.newest;
-					history.newest = record;
-				}
-				g_texcoordPublishes.fetch_add(1, std::memory_order_relaxed);
+				// A material DCLF does not hold has no reader. The reference that starts its history reads what this write left.
+				if (const auto it = shard.materials.find(material); it != shard.materials.end())
+					RecordTexcoords(it->second, *material);
 			}
 
-			/** @brief The record a reader at a_flips takes, or null. Under the shard's lock. */
-			const TexcoordRecord* TexcoordRecordAt(const TexcoordHistory& a_history, std::uint64_t a_flips)
+			/** @brief The record a reader at a_flips takes. Under the shard's lock. */
+			const TexcoordRecord& TexcoordRecordAt(const TexcoordHistory& a_history, std::uint64_t a_flips)
 			{
-				const TexcoordRecord* record = nullptr;
-				if (a_history.newest.flips && a_history.newest.flips <= a_flips)
-					record = &a_history.newest;
-				else if (a_history.older.flips && a_history.older.flips <= a_flips) {
-					record = &a_history.older;
+				if (a_history.newest.flips <= a_flips)
+					return a_history.newest;
+				if (a_history.older.flips && a_history.older.flips <= a_flips) {
 					g_texcoordOlder.fetch_add(1, std::memory_order_relaxed);
-				} else if (a_history.older.flips || a_history.newest.flips) {
-					// The reader is more than one record behind the controllers: the oldest kept is the nearest.
-					record = a_history.older.flips ? &a_history.older : &a_history.newest;
-					g_texcoordTooNew.fetch_add(1, std::memory_order_relaxed);
+					return a_history.older;
 				}
-				if (record && a_flips > record->flips && a_flips - record->flips > kTexcoordStaleFlips) {
-					g_texcoordStale.fetch_add(1, std::memory_order_relaxed);
-					return nullptr;
-				}
-				return record;
+				// The reader is behind every record kept: the oldest is the nearest.
+				g_texcoordTooNew.fetch_add(1, std::memory_order_relaxed);
+				return a_history.older.flips ? a_history.older : a_history.newest;
 			}
 
 			std::string TexcoordStats()
@@ -1219,9 +1220,9 @@ namespace DCLF::WriterPublish
 					std::scoped_lock guard(shard.lock);
 					materials += shard.materials.size();
 				}
-				return fmt::format("; texcoords: {} publishes, {} unchanged, {} materials; read {} (older record {}, behind both {}, stale {})",
+				return fmt::format("; texcoords: {} publishes, {} unchanged, {} materials; read {} (older record {}, behind both {}, not held {})",
 					get(g_texcoordPublishes), get(g_texcoordUnchanged), materials, get(g_texcoordReads), get(g_texcoordOlder), get(g_texcoordTooNew),
-					get(g_texcoordStale));
+					get(g_texcoordMissing));
 			}
 
 			// NiTimeController's target and the property float controllers' type.
@@ -1266,14 +1267,7 @@ namespace DCLF::WriterPublish
 						::RenderGraph::Fatal("simulation snapshot", fmt::format("SceneWriterFramework refused the objects family's call hook {}", call.hook));
 			}
 
-			void Cleared()
-			{
-				g_records.Clear();
-				for (auto& shard : g_texcoords) {
-					std::scoped_lock guard(shard.lock);
-					shard.materials.clear();
-				}
-			}
+			void Cleared() { g_records.Clear(); }
 
 			std::shared_ptr<const void> Take(bool a_seal, std::uint64_t) { return g_records.Take(a_seal); }
 
@@ -1834,32 +1828,51 @@ namespace DCLF::WriterPublish
 		return a_step ? a_step->Table<ObjectTable>() : nullptr;
 	}
 
+	void HoldTexcoords(const RE::BSShaderMaterial* a_material)
+	{
+		auto& shard = Objects::TexcoordShardOf(a_material);
+		std::scoped_lock guard(shard.lock);
+		auto& history = shard.materials[a_material];
+		if (++history.references == 1)
+			Objects::RecordTexcoords(history, *a_material);
+	}
+
+	void NoteTexcoords(const RE::BSShaderMaterial* a_material)
+	{
+		auto& shard = Objects::TexcoordShardOf(a_material);
+		std::scoped_lock guard(shard.lock);
+		if (const auto it = shard.materials.find(a_material); it != shard.materials.end())
+			Objects::RecordTexcoords(it->second, *a_material);
+	}
+
+	void ReleaseTexcoords(const RE::BSShaderMaterial* a_material)
+	{
+		auto& shard = Objects::TexcoordShardOf(a_material);
+		std::scoped_lock guard(shard.lock);
+		if (const auto it = shard.materials.find(a_material); it != shard.materials.end() && --it->second.references == 0)
+			shard.materials.erase(it);
+	}
+
 	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out)
 	{
-		if (!a_flips)
-			return false;  // a frame capture with no flip count (not sampled)
 		auto& shard = Objects::TexcoordShardOf(a_material);
 		std::scoped_lock guard(shard.lock);
 		const auto it = shard.materials.find(a_material);
-		if (it == shard.materials.end())
+		if (it == shard.materials.end()) {
+			Objects::g_texcoordMissing.fetch_add(1, std::memory_order_relaxed);
 			return false;
-		const auto* record = Objects::TexcoordRecordAt(it->second, a_flips);
-		if (!record)
-			return false;
-		std::memcpy(a_out.data(), record->values[a_buffer & 1], sizeof(float) * 4);
+		}
+		std::memcpy(a_out.data(), Objects::TexcoordRecordAt(it->second, a_flips).values[a_buffer & 1], sizeof(float) * 4);
 		Objects::g_texcoordReads.fetch_add(1, std::memory_order_relaxed);
 		return true;
 	}
 
-	int TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material)
+	bool TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material)
 	{
 		auto& shard = Objects::TexcoordShardOf(a_material);
 		std::scoped_lock guard(shard.lock);
 		const auto it = shard.materials.find(a_material);
-		if (it == shard.materials.end() || !it->second.newest.flips)
-			return -1;
-		const auto& values = it->second.newest.values;
-		return std::memcmp(values[0], values[1], sizeof(values[0])) != 0 ? 1 : 0;
+		return it != shard.materials.end() && std::memcmp(it->second.newest.values[0], it->second.newest.values[1], sizeof(it->second.newest.values[0])) != 0;
 	}
 
 	void NoteObjectRead()

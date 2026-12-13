@@ -209,7 +209,12 @@ namespace DCLF::Scene
 				continue;
 			}
 			++s.aged;
-			HandBackHeld(std::move(held->second.held));
+			// The last reference, perhaps. A publication may still name the material as a caster's.
+			if (auto& capture = held->second.held; capture && capture->reference) {
+				MaterialReference reference;
+				reference.Adopt(std::exchange(capture->reference, nullptr));
+				ReleaseMaterial(std::move(reference));
+			}
 			materialSnapshots.erase(held);
 			it = materialsUnnamed.erase(it);
 		}

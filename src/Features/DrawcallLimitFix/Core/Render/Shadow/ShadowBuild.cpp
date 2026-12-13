@@ -58,19 +58,6 @@ namespace DCLF::Draws
 		}
 
 		/**
-		 * @brief The material's texcoord offset in xy and scale in zw. Read it now, not during the walk, because the float
-		 * controllers move it between Main::Draw and BeforeShadowMaps. They write the buffer the frame does not read.
-		 */
-		std::array<float, 4> ShadowTexcoord(const RE::BSShaderMaterial& a_material, std::uint32_t a_buffer, const ShadowInputs& a_in)
-		{
-			// A material a float controller wrote in the last few flips reads its record; any other holds one value in both buffers.
-			if (std::array<float, 4> recorded; WriterPublish::TexcoordsAt(&a_material, a_buffer, a_in.textureFlips, recorded))
-				return recorded;
-			return { a_material.texCoordOffset[a_buffer].x, a_material.texCoordOffset[a_buffer].y, a_material.texCoordScale[a_buffer].x,
-				a_material.texCoordScale[a_buffer].y };
-		}
-
-		/**
 		 * @brief Marks rows whose texture transform moved. A slot stays watched while its two buffers differ or for 2 builds
 		 * after its last move, so the value from both buffers reaches the row.
 		 */
@@ -97,14 +84,8 @@ namespace DCLF::Draws
 				}
 			for (std::size_t w = 0; w < k.transformWatch.size();) {
 				const std::uint32_t slot = k.transformWatch[w];
-				const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(k.slotMaterial[slot]);
-				// The newest record says whether the buffers differ; a material without one is not moving.
-				const auto buffersDiffer = [&] {
-					if (const int differ = WriterPublish::TexcoordBuffersDiffer(material); differ >= 0)
-						return differ == 1;
-					return material->texCoordOffset[0] != material->texCoordOffset[1] || material->texCoordScale[0] != material->texCoordScale[1];
-				};
-				const bool keep = material && k.transformWatchBuild[slot] && (a_build - k.transformWatchBuild[slot] <= 2 || buffersDiffer());
+				const auto* material = k.slotMaterial[slot];
+				const bool keep = material && k.transformWatchBuild[slot] && (a_build - k.transformWatchBuild[slot] <= 2 || WriterPublish::TexcoordBuffersDiffer(material));
 				if (!keep) {
 					k.transformWatchBuild[slot] = 0;
 					k.transformWatch[w] = k.transformWatch.back();
@@ -158,16 +139,16 @@ namespace DCLF::Draws
 			}
 			bool MaterialRow(std::uint32_t a_slot)
 			{
-				const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(k.slotMaterial[a_slot]);
 				auto* diffuse = k.slotDiffuse[a_slot].get();
 				const auto textureIt = diffuse ? lookups.shadowTextures.find(diffuse) : lookups.shadowTextures.end();
-				const bool ready = textureIt != lookups.shadowTextures.end() && textureIt->second != Lookups::kNone;
+				ShadowMaterialRow row;
+				// A material not captured yet has no texcoord records, and its row waits as for a texture.
+				const bool ready = textureIt != lookups.shadowTextures.end() && textureIt->second != Lookups::kNone &&
+				                   WriterPublish::TexcoordsAt(k.slotMaterial[a_slot], transformBuffer, in.textureFlips, row.texcoord);
 				// A slot whose diffuse changed keeps drawing its written row, whose owner holds the old texture, until the new one resolves.
 				k.slotReady[a_slot] = ready || k.slotOwner[a_slot] ? 1 : 0;
 				if (!ready)
 					return false;
-				ShadowMaterialRow row;
-				row.texcoord = ShadowTexcoord(*material, transformBuffer, in);
 				row.diffuse = textureIt->second;
 				WriteRow(a_slot, row);
 				const auto owner = lookups.shadowTextureOwners.find(diffuse);
@@ -222,8 +203,11 @@ namespace DCLF::Draws
 					k.slotDiffuse[slot].copy_from(tables.shadowDiffuse[o]);
 					k.slotReady[slot] = 0;
 					MarkRow(slot);
-				} else if (k.slotDiffuse[it->second].get() != tables.shadowDiffuse[o]) {
-					k.slotDiffuse[it->second].copy_from(tables.shadowDiffuse[o]);
+				} else {
+					// The address may name another material than at the last build, if the tables between let the old one go. Its row is
+					// written again, which changes nothing for the same one.
+					if (k.slotDiffuse[it->second].get() != tables.shadowDiffuse[o])
+						k.slotDiffuse[it->second].copy_from(tables.shadowDiffuse[o]);
 					MarkRow(it->second);
 				}
 				return it->second;
@@ -901,7 +885,10 @@ namespace DCLF::Draws
 					continue;
 				}
 				ShadowMaterialRow row;
-				row.texcoord = ShadowTexcoord(*material, a_in.textureBuffer, a_in);
+				if (!WriterPublish::TexcoordsAt(material, a_in.textureBuffer, a_in.textureFlips, row.texcoord)) {
+					++a_out.skippedTexture;
+					continue;
+				}
 				row.diffuse = textureIt->second;
 				if (const auto owner = a_lookups.shadowTextureOwners.find(srv); owner != a_lookups.shadowTextureOwners.end())
 					a_out.bindingOwners.push_back(owner->second);

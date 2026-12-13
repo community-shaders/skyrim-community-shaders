@@ -322,14 +322,21 @@ namespace DCLF::WriterPublish
 	/** @brief The sampling job: a listed geometry's row came from an object record. */
 	void NoteObjectRead();
 	/**
+	* @brief DCLF took a reference on a_material: its texcoord records start with the first one, at the values its buffers hold now. Any
+	* thread. Each call is paired with a ReleaseTexcoords before the reference is given back.
+	*/
+	void HoldTexcoords(const RE::BSShaderMaterial* a_material);
+	/** @brief A held material is captured, perhaps because it was rewritten: its buffers' values go into its records. Any thread. */
+	void NoteTexcoords(const RE::BSShaderMaterial* a_material);
+	void ReleaseTexcoords(const RE::BSShaderMaterial* a_material);
+	/**
 	* @brief a_material's texcoord offset (xy) and scale (zw) in TexcoordOffset buffer a_buffer, as a reader that captured
-	* a_buffer with a_flips (Simulation::TextureFlips) sees it: from the newest record a float controller published at or before
-	* that flip. False when no controller wrote the material in the last few flips: read it live (its buffers hold the same values). Any
-	* thread.
+	* a_buffer with a_flips (Simulation::TextureFlips) sees it: from the newest record made at or before that flip. The address is only a
+	* key. False when DCLF holds no reference on the material. Any thread.
 	*/
 	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out);
-	/** @brief Whether a_material's newest texcoord record holds different values in its two buffers: 1 or 0, -1 without a record. Any thread. */
-	int TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material);
+	/** @brief Whether a_material's newest texcoord record holds different values in its two buffers. The address is only a key. Any thread. */
+	bool TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material);
 	/** @brief The sampling job: movers made due by changed records; a_all when the job missed a table and marked every record. */
 	void NoteObjectMarks(std::uint64_t a_changed, bool a_all);
 }
