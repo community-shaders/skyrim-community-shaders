@@ -1712,6 +1712,8 @@ sun exclusion nor local shadow lights are preconditions of the stand-in (`Primar
 
 ### The scene lists without DCLF's roots
 
+Guest only: native builds no scene lists and runs no cull over them, so it makes no filter.
+
 Roots that are admitted, not mixed, with `Cut::walk` clear, and removed from the cascades by the frame's sun exclusion are left out
 of the six scene lists, since DCLF draws both occlusion maps (`PrimaryCull::PublishListFilter`, `Core/Handoff/SceneLists.cpp`).
 -   `ListReason` records why a root stays: not eligible, not admitted, mixed, walked, or not sun-excluded.
@@ -3001,7 +3003,7 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
     its mask write (`WriteMaskOnly`), and no pass is built only to be withheld.
 -   **The entry exclusion** (always on). Entries all of whose geometries DCLF draws, or whose geometries
     build no shadow pass anyway, are sun candidates (`Coordinator::UpdateSunCandidates`, `SunEntryAllows`; judged again only for
-    entries a change touched). The exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
+    entries a change touched). In guest the exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
     `Features/Shadows/Local/`; the contribution's types in `SunExclusion.h`, which Core's payload holds opaquely) and linked forward
     to later candidates (`ForwardExclusion`). It is applied as a veto while the full-frustum processes insert entries
     (`BSGeometryListCullingProcess::AppendNonAccum`, `0x140e30520`, vtable slot 0x19), armed for the light's processes only, not by
@@ -3062,7 +3064,7 @@ the layout grows (`ReserveMainLatch`). A frame where the sun did not accumulate 
 #### Point lights' shadow culls without DCLF's entries
 
 `Features/Shadows/Local/LocalLightCull` (AE only):
--   **The exclusion** is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
+-   **The exclusion** (guest) is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
     built on the shadow worker and published after the shadow epoch that drew the paraboloid views (`ParabolicExclusionSlot`).
     `SelectFrame` chooses it at the scene frame's start; it applies only while the set withholds that mode's casters and the exclusion
     was built for the current candidates.

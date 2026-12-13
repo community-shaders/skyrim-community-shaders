@@ -11,7 +11,7 @@ namespace DCLF
 {
 	namespace
 	{
-		/** @brief Builds a mode's exclusion through the exclusion contribution. Null when there is no contribution. */
+		/** @brief Builds a mode's exclusion through the exclusion contribution. */
 		std::shared_ptr<void> BuildExclusion(Api::ShadowSource a_source, const std::shared_ptr<const EntrySpace>& a_candidates,
 			const ShadowPayload& a_payload, std::uint32_t a_mode, const SceneTables& a_tables)
 		{
@@ -318,7 +318,7 @@ namespace DCLF
 		auto payload = std::move(a.payload);
 		// Epochs may keep the payload longer than the publication, so it must not hold the stream views.
 		payload->streams.reset();
-		if (PassCapture::ShadowWithholdingEnabled()) {
+		if (Extensions::ShadowViewsSet().exclusion && PassCapture::ShadowWithholdingEnabled()) {
 			DCLF_ZONE("CS.DCLF.BuildShadow.Exclusions");
 			const auto exclusionsStart = std::chrono::steady_clock::now();
 			// The two exclusions use separate caches, so they can run in parallel.

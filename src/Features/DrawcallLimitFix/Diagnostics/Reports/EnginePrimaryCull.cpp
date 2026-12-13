@@ -34,6 +34,8 @@ namespace DCLF::Reports
 		void SceneListsLine()
 		{
 			const auto l = PrimaryCull::Get().TakeListCounters();
+			if (!l.frames)
+				return;
 			const double toMs = MsPerTick();
 			const bool bad = l.unexcluded != 0;
 			logger::info(
