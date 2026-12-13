@@ -25,7 +25,6 @@
 #include "Util.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
 #include <rhi_helpers.h>
 

@@ -8,6 +8,8 @@
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowEpochs.h"
 #include "Snapshot/EngineReads.h"
 
+#include <OpenRenderGraph/Host/HostOptions.h>
+
 namespace DCLF
 {
 	namespace Draws

@@ -5,6 +5,8 @@
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
 
+#include <Render/PassBuilders.h>
+
 namespace DCLF::Draws
 {
 	struct IndexPoolBindings

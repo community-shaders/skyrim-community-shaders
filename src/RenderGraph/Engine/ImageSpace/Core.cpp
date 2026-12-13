@@ -42,6 +42,8 @@
 #include "Utils/D3D.h"
 #include "Utils/Logging.h"
 
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/LatchBlock.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <rhi_helpers.h>
@@ -963,7 +965,7 @@ namespace RenderGraph::Engine::ImageSpace
 	void CommitBatch(const std::vector<Pending>& a_batch, org::LatchBlock& a_latch, RunGate& a_gate)
 	{
 		auto& state = IS();
-		const org::RunRef run = RenderGraphRuntime::Get().Host()->CurrentRun();
+		const org::RunRef run = org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
 		// Batches of the same run share one list. A new run of the index drops the previous one's.
 		std::shared_ptr<std::vector<std::shared_ptr<const void>>> held;
 		for (const auto& pending : a_batch)

@@ -26,7 +26,7 @@
 #include "Features/RemoteControl/GpuCounters.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include <OpenRenderGraph/GraphHost.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
 #include <Render/PreparedTablePublisher.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>

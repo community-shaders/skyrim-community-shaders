@@ -10,6 +10,7 @@
 
 #include <ORGModuleServices/Async/InboxQueue.h>
 #include <ORGModuleServices/VersionedBufferBuild.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Resources/Buffers/Buffer.h>
 
 #include <algorithm>
@@ -237,7 +238,7 @@ namespace DCLF::Draws::detail
 			const auto& version = a_payload.versions[static_cast<std::size_t>(a_part)];
 			auto* host = RenderGraphRuntime::Get().Host();
 			return host && version && version->lease->buffer ?
-			           RenderGraph::MakeBufferRef(host->Device(), version->lease->buffer->GetAPIResource().GetHandle(), 0, std::source_location::current()) :
+			           RenderGraph::MakeBufferRef(org::host::Device(*host), version->lease->buffer->GetAPIResource().GetHandle(), 0, std::source_location::current()) :
 			           RenderGraph::BufferRef{};
 		}
 		/** @brief A main input's rows. The draw later resolves an animated row to the frame's copy. */

@@ -15,7 +15,6 @@
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include <OpenRenderGraph/GraphHost.h>
 
 #include <algorithm>
 #include <cstdint>

@@ -22,6 +22,9 @@
 #include "Snapshot/EngineReads.h"
 #include "Utils/Switches.h"
 
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+
 namespace DCLF
 {
 	namespace Draws
@@ -725,7 +728,7 @@ namespace DCLF
 
 			TracyCZoneN(shadowViewsZone, "CS.DCLF.ShadowInputs.BuildViews", true);
 			const auto blocksStart = std::chrono::steady_clock::now();
-			const org::RunRef latchRun = RenderGraphRuntime::Get().Host()->CurrentRun();
+			const org::RunRef latchRun = org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
 			// On the CPU pipeline, the shadow site culls from the latched views collected here.
 			std::vector<Direct::ShadowSiteView> directViews;
 			TracyCZoneN(latchViewsZone, "CS.DCLF.ShadowInputs.LatchViews", true);
@@ -925,7 +928,7 @@ namespace DCLF
 		if (!host || !readback)
 			return;
 		auto& armed = readback->armed;
-		const std::uint32_t frameSlot = readback->RangeOf(host->CurrentRun());
+		const std::uint32_t frameSlot = readback->RangeOf(org::host::CurrentRun(*host));
 		if (frameSlot == org::RunReadback::kNoRegion)
 			return;
 		const auto epoch = shadowCullEpochs++;
@@ -963,7 +966,7 @@ namespace DCLF
 		const auto& view = shadow->labels[(epoch / 127) % shadow->labels.size()];
 		if (view.slot >= readback->sources)
 			return;
-		armed = { true, frameSlot, view.slot, CounterReadback::StampOf(a_frame), view.viewId, view.renderMode, host->SubmittedPoint() };
+		armed = { true, frameSlot, view.slot, CounterReadback::StampOf(a_frame), view.viewId, view.renderMode, org::host::SubmittedPoint(*host) };
 	}
 
 	void ShadowEngine::ShadowsNotDrawn(IndirectDraws::ShadowStats& a_stats)

@@ -15,7 +15,7 @@
 #include "RenderGraph/RunGate.h"
 
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/Buffers/VersionedBuffer.h>

@@ -27,11 +27,11 @@ ORGCloudMaps::~ORGCloudMaps() = default;
 #include "State.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <Resources/ExternalTextureResource.h>
 #include <ORGModuleServices/Passes/GenerateMipsPass.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 
 #include <algorithm>
 #include <deque>
@@ -247,7 +247,7 @@ struct ORGCloudMaps::Impl
 		auto* host = RenderGraphRuntime::Get().Host();
 		if (!host)
 			return;
-		const auto run = host->CurrentRun();
+		const auto run = org::host::CurrentRun(*host);
 		const auto holds = [&](const PendingStep& a_pending) {
 			const auto found = a_registration.steps.find(a_pending.step->name);
 			// A newer desc of the step serves too: its own work runs after this one, and Run leaves this one's dispatch out.

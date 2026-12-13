@@ -18,9 +18,9 @@
 
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
-#include <Render/MemoryIntrospectionAPI.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/RenderGraph/RenderGraph.h>
+#include <Render/MemoryIntrospectionAPI.h>
 #include <Render/Runtime/IStatisticsService.h>
 #include <OpenRenderGraph/DeviceMemory.h>
 #include <Resources/Relocation.h>
@@ -145,7 +145,7 @@ namespace Vram
 			auto* host = RenderGraphRuntime::Get().Host();
 			if (!host)
 				return;
-			const auto live = host->Device().LiveMemoryStats();
+			const auto live = org::host::Device(*host).LiveMemoryStats();
 			if (!live.counted)
 				return;
 			a_part.hasLedger = true;
@@ -198,7 +198,7 @@ namespace Vram
 		{
 			OrgPart part;
 			auto* host = RenderGraphRuntime::Get().Host();
-			auto* graph = host ? host->Graph() : nullptr;
+			auto* graph = host ? org::host::Graph(*host) : nullptr;
 			if (!graph)
 				return part;
 			part.present = true;

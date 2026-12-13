@@ -18,7 +18,6 @@
 #include <ORGModuleServices/Passes/PrefixSumPass.h>
 #include <ORGModuleServices/Passes/SortScatter.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <rhi.h>
@@ -28,6 +27,11 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+
+namespace org
+{
+	class RenderGraph;
+}
 
 namespace DCLF::Draws
 {
@@ -217,12 +221,8 @@ namespace DCLF::Draws
 			return sort;
 		}
 
-		void Register(org::RenderGraph& a_graph) const
-		{
-			// Staging and ranks are versioned and their passes declare them.
-			for (const auto& buffer : { counts, offsets, blockSums })
-				a_graph.RegisterResource(org::ResourceIdentifier(buffer->GetName()), buffer);
-		}
+		/** @brief Registers the sort's plain buffers. Staging and ranks are versioned and their passes declare them. */
+		void Register(org::RenderGraph& a_graph) const;
 
 		/**
 		 * @brief The scan pass, which also clears the counts so they stay zero whether or not a build ran. An inactive execution

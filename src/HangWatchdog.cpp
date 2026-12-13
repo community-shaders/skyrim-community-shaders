@@ -4,7 +4,7 @@
 #include "CrashDump.h"
 #include "Testing/Testing.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <rhi_interop_vulkan.h>
 #include <rhi_interop.h>
 // After volk (rhi_interop_vulkan.h): DXVK's interop header includes vulkan.h only when no Vulkan header is in.

@@ -48,7 +48,7 @@
 #include "State.h"
 #include "Utils/SharedShaderStore.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/Runtime/IUploadService.h>
 #include <Render/Runtime/OpenRenderGraphSettings.h>
@@ -61,6 +61,7 @@
 #if defined(ORG_MODULE_SERVICES_HAS_DXC)
 #include <ORGModuleServices/ShaderCompiler.h>
 #endif
+#include <Render/RenderGraph/RenderGraphTypes.h>
 #include <Render/RenderGraph/RhiExecution.h>
 #include <Resources/Mover.h>
 #include <Resources/Relocation.h>
@@ -332,7 +333,7 @@ struct RenderGraphRuntime::Impl
 	std::shared_ptr<rhi::DevicePtr> device = std::make_shared<rhi::DevicePtr>();
 	// The kept recordings' timestamp mode chosen at startup, and whether the profiler's consumers have it per pass now
 	// (FollowProfilerTimestamps). profilerIdleFrames counts frames since the profiler was last active.
-	org::RenderGraph::RecordingTimestampMode startupTimestampMode = org::RenderGraph::RecordingTimestampMode::Off;
+	org::RecordingTimestampMode startupTimestampMode = org::RecordingTimestampMode::Off;
 	bool timestampModeForced = false;  // CS_ORG_RECORDING_TIMESTAMPS was set: the profiler leaves the mode alone
 	bool profilerTimestamps = false;
 	std::uint32_t profilerIdleFrames = 0;

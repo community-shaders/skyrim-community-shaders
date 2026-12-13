@@ -17,7 +17,7 @@
 #include "RenderGraph/SharedConstants.h"
 #include "RenderGraph/Testing/GraphFrames.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/EpochRecording.h>
 #include <Render/PassExecutionContext.h>
 #include <Render/RunRef.h>
 #include <Resources/TextureDescription.h>
@@ -390,12 +390,12 @@ namespace FrameAnchors
 			struct Scheduled
 			{
 				RenderGraph::Frame::SegmentFields fields;
-				std::shared_ptr<const org::GraphHost::EpochRecording> recording;
+				std::shared_ptr<const org::EpochRecording> recording;
 				std::shared_ptr<const Snapshot> built;
 			};
 			std::array<std::array<Scheduled, RenderGraphRuntime::kGameFramesInFlight>, kDeclared> schedule{};
 			// This frame's schedule. Null when the segment is absent. Render owner.
-			std::array<std::shared_ptr<const org::GraphHost::EpochRecording>, kDeclared> frameRecording{};
+			std::array<std::shared_ptr<const org::EpochRecording>, kDeclared> frameRecording{};
 			std::array<std::shared_ptr<const Snapshot>, kDeclared> frameBuilt{};
 			std::array<RenderGraph::Frame::SegmentFields, kDeclared> frameWanted{};
 			// The description a slot last began to wait for, per segment, and the frame it did: a switch's lag counts from it.

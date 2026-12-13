@@ -42,9 +42,9 @@
 // The handle tables' names, in the shaders' order.
 #include "../../../features/Atmosphere and Fog/Shaders/ViewAtmosphere/MediumTableList.hlsli"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Resources/GloballyIndexedResource.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 
 #include <array>
 #include <cstddef>
@@ -439,7 +439,7 @@ void ORGViewAtmosphereVolume::Commit(const Inputs* a_held, ViewAtmosphere::Param
 	auto* host = RenderGraphRuntime::Get().Host();
 	if (!host)
 		return;
-	state.latch->WriteValue(host->CurrentRun(), 0, staged->latch);
+	state.latch->WriteValue(org::host::CurrentRun(*host), 0, staged->latch);
 	for (std::uint32_t grid = 0; grid < kGrids; ++grid) {
 		const auto size = a_parameters.grids[grid].size;
 		state.gate->OpenDispatch(Entry(staged->history, false, grid), (size.x + 7u) / 8u, (size.y + 7u) / 8u, (size.z + 3u) / 4u);

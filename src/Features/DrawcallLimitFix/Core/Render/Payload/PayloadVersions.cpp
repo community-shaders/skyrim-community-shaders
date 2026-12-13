@@ -12,6 +12,7 @@
 #include <ORGModuleServices/BackingPool.h>
 #include <ORGModuleServices/BufferChains.h>
 #include <ORGModuleServices/VersionedBufferBuild.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/Runtime/IUploadService.h>
 
 namespace DCLF::Draws
@@ -428,7 +429,7 @@ namespace DCLF::Draws
 		bool Available()
 		{
 			auto* host = RenderGraphRuntime::Get().Host();
-			auto uploads = host ? host->RetainUploads() : nullptr;
+			auto uploads = host ? org::host::RetainUploads(*host) : nullptr;
 			return uploads && uploads->HasDedicatedStreamingQueue();
 		}
 

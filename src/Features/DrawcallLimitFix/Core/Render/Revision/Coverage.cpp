@@ -18,6 +18,10 @@
 #include "RenderGraph/Frame/VariablesLane.h"
 #include "Snapshot/FrameCamera.h"
 
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <Render/Runtime/IDescriptorService.h>
+#include <Render/Runtime/IUploadService.h>
+
 namespace DCLF
 {
 	void IndirectDraws::BuildPoint()

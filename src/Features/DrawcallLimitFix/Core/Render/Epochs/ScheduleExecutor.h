@@ -8,7 +8,7 @@
 #include "Features/DrawcallLimitFix/Api/Views.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/RenderGraph/RenderGraphExtension.h>
 #include <rhi.h>
 
 #include <cstdint>
@@ -57,7 +57,7 @@ namespace DCLF::Draws
 	 * epoch also makes its hosted views' passes. Only a_graphEpoch's passes are made, UINT32_MAX for every epoch.
 	 */
 	void GatherScheduled(Api::EpochShape a_shape, Api::EngineView a_view, const Api::PassContext& a_base, std::uint32_t a_graphEpoch,
-		std::vector<org::RenderGraph::ExternalPassDesc>& a_out);
+		std::vector<org::ExternalPassDesc>& a_out);
 	/** @brief Render thread: the graph epochs an extension gathering a_shape is made into, including the Main epochs hosting a view. */
 	std::vector<std::uint32_t> ExtensionEpochs(Api::EpochShape a_shape, Api::EngineView a_view = {});
 	/** @brief Any thread, after InstallFeatures: whether epoch row a_epoch has CPU pipeline passes, which its site then executes. */

@@ -28,7 +28,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <rhi_helpers.h>
 
 #include <array>

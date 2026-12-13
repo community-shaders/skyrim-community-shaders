@@ -7,7 +7,7 @@
 #include "RenderGraph/Relocation/Holders.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/PassBuilders.h>
 #include <Render/PreparedPass.h>
 #include <Resources/BackedResource.h>
@@ -29,7 +29,7 @@ namespace RenderGraph
 	BufferRef BufferRefOf(rhi::ResourceHandle a_buffer, std::uint64_t a_offset, std::source_location a_where)
 	{
 		auto* host = RenderGraphRuntime::Get().Host();
-		return host ? BufferRefOf(host->Device(), a_buffer, a_offset, a_where) : BufferRef{};
+		return host ? BufferRefOf(org::host::Device(*host), a_buffer, a_offset, a_where) : BufferRef{};
 	}
 
 	namespace
@@ -209,7 +209,7 @@ namespace RenderGraph
 		rhi::Device device = a_preparation.device;
 		if (!device)
 			if (auto* host = RenderGraphRuntime::Get().Host())
-				device = host->Device();
+				device = org::host::Device(*host);
 		return MakeBufferRef(device, resource.GetHandle(), a_offset, std::source_location::current());
 	}
 

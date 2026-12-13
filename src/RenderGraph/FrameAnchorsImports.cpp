@@ -40,11 +40,11 @@
 #include "Utils/Hash.h"
 
 #include <DirectXTex.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/LatchBlock.h>
 #include <Render/PassExecutionContext.h>
 #include <Render/PreparedPass.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <Render/RunReadback.h>
 #include <RenderPasses/Base/RenderGraphPass.h>
 
@@ -259,7 +259,7 @@ namespace FrameAnchors
 				}
 			}
 			DescribeSubresources(a_desc, a_image);
-			auto resource = RenderGraph::ImportDxvkTexture(runtime.Host()->Device(), a_image, a_desc, a_id.c_str());
+			auto resource = RenderGraph::ImportDxvkTexture(org::host::Device(*runtime.Host()), a_image, a_desc, a_id.c_str());
 			if (!resource)
 				logger::warn("[ORG] frame anchors: {} could not be imported", a_id);
 			a_imported = resource != nullptr;
@@ -450,7 +450,7 @@ namespace FrameAnchors
 			if (current)
 				RenderGraph::ImageRegistry::Retire(current.get());
 			auto& runtime = RenderGraphRuntime::Get();
-			auto next = RenderGraph::ImportDxvkTexture(runtime.Host()->Device(), a_import->info, merged, a_import->id.c_str());
+			auto next = RenderGraph::ImportDxvkTexture(org::host::Device(*runtime.Host()), a_import->info, merged, a_import->id.c_str());
 			// A loose slot's versions keep its entry, and with it the D3D11 texture.
 			std::shared_ptr<const void> owner;
 			if (!a_import->slot)

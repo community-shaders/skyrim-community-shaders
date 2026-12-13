@@ -16,9 +16,9 @@
 #include "RenderGraph/SharedConstants.h"
 
 #include <ORGModuleServices/Passes/UavClearPass.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/ResourceIdentifier.h>
@@ -503,7 +503,7 @@ namespace RenderGraph::AnchorPasses
 		/** @brief Queues the depth copy program for a format, or nothing when the format has stencil and shaders cannot write stencil. */
 		void QueueDepthCopy(rhi::Format a_depthFormat)
 		{
-			const auto device = RenderGraphRuntime::Get().Host()->Device();
+			const auto device = org::host::Device(*RenderGraphRuntime::Get().Host());
 			const bool stencil = HasStencil(a_depthFormat);
 			::FixedFunctionFeatureInfo features{};
 			if (stencil && (!rhi::IsOk(device.QueryFeatureInfo(&features.header)) || !features.stencilExport))

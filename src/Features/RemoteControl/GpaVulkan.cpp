@@ -10,7 +10,7 @@
 #include "RenderGraph/BuildManager.h"
 #include "RenderGraph/DxvkOrgInterop.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <gpu_performance_api/gpu_perf_api_vk.h>
 
 #include <atomic>

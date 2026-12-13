@@ -58,7 +58,7 @@ namespace DCLF::Diagnostics
 		Point point;
 		const std::shared_ptr<Draws::Resources>& resources;
 		std::uint32_t epoch;  // RenderGraphRuntime::EpochOf
-		std::vector<org::RenderGraph::ExternalPassDesc>& out;
+		std::vector<org::ExternalPassDesc>& out;
 	};
 
 	// ---- Stores the builds keep, on the builder's thread or the render thread while the builder is idle.

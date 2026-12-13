@@ -18,7 +18,7 @@
 #include "Vram/Debug.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/Relocation.h>
 #include <Resources/RelocationRecord.h>
@@ -253,7 +253,7 @@ namespace TextureStreaming::ORG
 			for (UINT mip = 0; mip < a_desc.MipLevels; ++mip)
 				desc.imageDimensions.push_back({ (std::max)(a_desc.Width >> mip, 1u), (std::max)(a_desc.Height >> mip, 1u), 0, 0 });
 			// No graph pass names it, so the graph never moves it out of DXVK's resting layout.
-			window->texture = RenderGraph::ImportDxvkTexture(host->Device(), info.image, desc, name.c_str());
+			window->texture = RenderGraph::ImportDxvkTexture(org::host::Device(*host), info.image, desc, name.c_str());
 			if (!window->texture)
 				return nullptr;
 			// A deferred native wrap left the image Undefined, so the copy into it discards rather than reads a layout it never had.

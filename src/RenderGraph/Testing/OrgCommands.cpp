@@ -1,6 +1,8 @@
 // The render graph's test commands (owner "org"), moved out of DCLF's test harness. Not in Release builds.
 #include "RenderGraph/Testing/OrgCommands.h"
 
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+
 #if !defined(CS_RELEASE_PROFILE)
 
 #	include "RenderGraph/Testing/GraphFrames.h"
@@ -13,7 +15,7 @@
 #	include "RenderGraph/RenderGraphRuntime.h"
 
 #	include <ORGModuleServices/PipelineRegistry.h>
-#	include <OpenRenderGraph/GraphHost.h>
+#	include <OpenRenderGraph/Host/GraphHostClass.h>
 #	include <Render/RenderGraph/FrameAliasArena.h>
 #	include <Render/RenderGraph/RhiExecution.h>
 #	include <rhi.h>

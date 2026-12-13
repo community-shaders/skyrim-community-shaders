@@ -20,7 +20,7 @@
 #include "RenderGraph/UndeclaredAccess.h"
 #include "Utils/Align.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/ResourceUseDeclaration.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/Buffers/VersionedBuffer.h>
@@ -103,7 +103,7 @@ namespace RenderGraph::Engine::Buffers
 				buffer->SetName(a_name);
 				// Staged on this thread. The next graph submission copies it behind a full barrier before its own work, so the
 				// submission that first draws the buffer finds it filled.
-				auto& uploads = host->GetRuntime().Uploads();
+				auto& uploads = org::host::GetRuntime(*host).Uploads();
 				if (!uploads)
 					RenderGraph::Fatal("engine buffers", "the graph has no upload service");
 				const auto target = org::runtime::UploadTarget::FromShared(buffer);
@@ -312,7 +312,7 @@ namespace RenderGraph::Engine::Buffers
 		direct.vkBuffer = reinterpret_cast<std::uint64_t>(rhi::vulkan::from_native_void<VkBuffer>(info.resource));
 		direct.size = buffer->GetBufferSize();
 		if (auto* host = RenderGraphRuntime::Get().Host()) {
-			direct.address = host->Device().GetBufferDeviceAddress({ api.GetHandle(), 0 });
+			direct.address = org::host::Device(*host).GetBufferDeviceAddress({ api.GetHandle(), 0 });
 			if (detail::IsRingChunk(buffer.get())) {
 				// Every pass that reads a ring ref must declare the ring with DeclareRingRead.
 				direct.ref = DeclaredRefOf(*buffer);

@@ -18,7 +18,7 @@
 #include "Utils/D3D.h"
 #include "Vram/Debug.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/MemoryIntrospectionAPI.h>
 #include <Render/Runtime/IUploadService.h>
@@ -163,7 +163,7 @@ namespace RenderGraph::Engine::Textures
 			auto& runtime = RenderGraphRuntime::Get();
 			auto* host = runtime.Host();
 			const auto desc = RenderGraph::ImageDescOf(rhi::ContentLifetime::Persistent, a_info, a_format, a_info.name.c_str());
-			if (host->Device().CreateCommittedResource(desc, a_record->image) != rhi::Result::Ok || !a_record->image)
+			if (org::host::Device(*host).CreateCommittedResource(desc, a_record->image) != rhi::Result::Ok || !a_record->image)
 				return "BasicRHI could not create the image";
 			a_texture = runtime.WrapTexture(a_record->image.Get(), a_wrap, a_out, a_info.name.c_str(), a_info.initialData);
 			if (!a_texture) {
@@ -171,7 +171,7 @@ namespace RenderGraph::Engine::Textures
 				Abandon(std::move(a_record));
 				return "DXVK could not wrap the image";
 			}
-			a_record->graph = RenderGraph::ImportDxvkTexture(host->Device(), a_out.image, a_graphDesc, a_info.name.c_str());
+			a_record->graph = RenderGraph::ImportDxvkTexture(org::host::Device(*host), a_out.image, a_graphDesc, a_info.name.c_str());
 			if (!a_record->graph) {
 				DropWithTexture(a_texture, std::move(a_record));
 				return "the graph cannot import the layout DXVK rests it in";
@@ -206,7 +206,7 @@ namespace RenderGraph::Engine::Textures
 				return "native mode could not wrap the ORG texture";
 			if (contents) {
 				auto* host = RenderGraphRuntime::Get().Host();
-				const auto& uploads = host ? host->GetRuntime().Uploads() : nullptr;
+				const auto& uploads = host ? org::host::GetRuntime(*host).Uploads() : nullptr;
 				if (!uploads)
 					return "the graphs have no upload service";
 				const UINT subresources = a_info.MipCount() * layers;
@@ -256,7 +256,7 @@ namespace RenderGraph::Engine::Textures
 		const auto format = rhi::helpers::ToRHI(a_info.format);
 		rhi::FormatSupport support{};
 		const std::uint32_t needed = rhi::FU_ShaderResource | ((a_info.bindFlags & D3D11_BIND_UNORDERED_ACCESS) ? rhi::FU_UnorderedAccess : rhi::FU_None);
-		if (host->Device().QueryFormatSupport(format, support) != rhi::Result::Ok || (support.usage & needed) != needed) {
+		if (org::host::Device(*host).QueryFormatSupport(format, support) != rhi::Result::Ok || (support.usage & needed) != needed) {
 			g_left.fetch_add(1, std::memory_order_relaxed);
 			LogOnce(g_loggedFormat, a_info.name, "the device cannot sample (or store to) its format");
 			return false;

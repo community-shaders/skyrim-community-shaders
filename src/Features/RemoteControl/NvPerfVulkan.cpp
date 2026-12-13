@@ -11,7 +11,7 @@
 #	include "RenderGraph/DxvkOrgInterop.h"
 #	include "RenderGraph/Engine/Native/Native.h"
 
-#	include <OpenRenderGraph/GraphHost.h>
+#	include <OpenRenderGraph/Host/GraphHostClass.h>
 #	include <Telemetry/NvPerfCapture.h>
 
 #	include <atomic>

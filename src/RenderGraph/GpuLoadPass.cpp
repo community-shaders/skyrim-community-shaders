@@ -10,7 +10,6 @@
 #include "RenderGraph/ProgramService.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
 #include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/PixelBuffer.h>

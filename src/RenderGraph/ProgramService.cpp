@@ -9,7 +9,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <ORGModuleServices/PipelineRegistry.h>
 #include <ORGModuleServices/Programs/ProgramBuild.h>
 
@@ -55,7 +55,7 @@ namespace RenderGraph::Programs
 		environment.debugInfo = [] { return ::RenderGraph::ShaderDebugInfo(); };
 		environment.spirvBoundPushTables = [] {
 			const auto* host = RenderGraphRuntime::Get().Host();
-			return host && rhi::vulkan::BoundUniformBuffers(host->Device());
+			return host && rhi::vulkan::BoundUniformBuffers(org::host::Device(*host));
 		};
 		environment.labelPipelines = [](const char* a_label) { rhi::vulkan::set_pipeline_statistics_label(a_label); };
 		environment.log = [](org::services::ProgramLogLevel a_level, std::string_view a_message) {

@@ -6,8 +6,7 @@
 #include "RenderGraph/Frame/Recipe.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
-#include <Render/RenderGraph/RenderGraph.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 
 #include <atomic>
 #include <mutex>

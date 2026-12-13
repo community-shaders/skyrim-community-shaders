@@ -7,7 +7,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/RunRef.h>
 
 #include <string>
@@ -28,7 +28,7 @@ namespace RenderGraph
 
 	org::RunRef RunGate::Current()
 	{
-		return RenderGraphRuntime::Get().Host()->CurrentRun();
+		return org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
 	}
 
 	void RunGate::Dispatch(org::RecordingContext& a_recording, const ComputeProgram& a_program, std::span<const std::uint32_t> a_constants, std::uint32_t a_entry) const

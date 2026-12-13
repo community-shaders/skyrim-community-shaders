@@ -50,9 +50,11 @@ bool ORGScreenshot::Crop(const Pixels& a_pixels, std::uint32_t a_x, std::uint32_
 #include "Snapshot/Publication.h"
 #include "State.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/PassBuilders.h>
 #include <OpenRenderGraph/Runtime.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <Resources/Buffers/Buffer.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
@@ -92,7 +94,7 @@ namespace
 		bool taken = false;          // a run committed it, so the copy is in that run's recording
 		std::uint64_t takenAt = 0;
 		bool submitted = false;      // that run was submitted, so point is set
-		org::GraphHost::GpuPoint point;
+		org::GpuPoint point;
 	};
 
 	/** @brief What the capture copy's registration depends on: the source SetSource last set. */
@@ -528,7 +530,7 @@ void ORGScreenshot::Poll()
 	if (auto* host = RenderGraphRuntime::Get().Host())
 		for (const auto& request : state.outstanding)
 			if (request->taken && !request->submitted && request->takenAt < state.points) {
-				request->point = host->SubmittedPoint();
+				request->point = org::host::SubmittedPoint(*host);
 				request->submitted = true;
 			}
 	std::vector<std::shared_ptr<Request>> done;

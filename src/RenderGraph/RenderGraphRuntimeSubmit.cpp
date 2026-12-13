@@ -3,6 +3,8 @@
 // and describes it for stall reports.
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 
 #include "RenderGraphRuntimeInternal.h"
 

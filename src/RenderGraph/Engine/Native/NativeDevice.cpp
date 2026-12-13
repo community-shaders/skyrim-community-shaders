@@ -4,6 +4,8 @@
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
 
+#include <OpenRenderGraph/Host/HostOptions.h>
+
 namespace RenderGraph::Engine::Native
 {
 	namespace detail

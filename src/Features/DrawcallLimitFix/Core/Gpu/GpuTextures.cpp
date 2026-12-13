@@ -31,7 +31,10 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "TextureStreaming/Streamer.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/Runtime/ResourceCleanupQueue.h>
 #include <Render/BindingTable.h>
 #include <Render/Runtime/DescriptorServiceAccess.h>
 #include <Render/Runtime/IDescriptorService.h>
@@ -412,21 +415,21 @@ namespace DCLF
 			if (auto* active = org::runtime::GetActiveDescriptorService())
 				return active;
 			auto* host = RenderGraphRuntime::Get().Host();
-			if (!host || !host->Graph())
+			if (!host || !org::host::Graph(*host))
 				return nullptr;
-			a_retained = host->Graph()->RetainDescriptorService();
+			a_retained = org::host::Graph(*host)->RetainDescriptorService();
 			return a_retained.get();
 		}
 
 		static bool MakeContext(ImportContext& a_context)
 		{
 			auto* host = RenderGraphRuntime::Get().Host();
-			if (!host || !host->Graph())
+			if (!host || !org::host::Graph(*host))
 				return false;
-			a_context.service = host->Graph()->RetainDescriptorService();
+			a_context.service = org::host::Graph(*host)->RetainDescriptorService();
 			auto* active = org::runtime::GetActiveDescriptorService();
-			a_context.cleanup = active ? active->GetResourceCleanupQueue() : host->ResourceCleanup();
-			a_context.device = host->Device();
+			a_context.cleanup = active ? active->GetResourceCleanupQueue() : org::host::ResourceCleanup(*host);
+			a_context.device = org::host::Device(*host);
 			a_context.deviceOwner = RenderGraphRuntime::Get().DeviceOwner();
 			return a_context.service && a_context.cleanup && a_context.deviceOwner;
 		}

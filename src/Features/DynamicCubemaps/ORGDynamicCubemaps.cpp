@@ -25,10 +25,10 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/SharedConstants.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
 #include <Render/OwnedDescriptorBinding.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/ExternalTextureResource.h>

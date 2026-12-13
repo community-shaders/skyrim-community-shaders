@@ -18,9 +18,8 @@
 #include "RenderGraph/ShaderBindings.h"
 
 #include <DirectXTex.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/VersionedTexture.h>
 

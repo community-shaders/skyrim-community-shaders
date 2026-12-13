@@ -12,8 +12,6 @@
 #include "RenderGraph/SharedConstants.h"
 #include "State.h"
 
-#include <OpenRenderGraph/GraphHost.h>
-
 #include <algorithm>
 #include <atomic>
 #include <cmath>

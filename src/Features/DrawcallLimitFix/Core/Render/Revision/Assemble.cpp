@@ -13,6 +13,8 @@
 #include <ORGModuleServices/ComposedVersions.h>
 
 #include <optional>
+#include <OpenRenderGraph/Host/EpochBuilds.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 
 namespace DCLF
 {
@@ -108,7 +110,7 @@ namespace DCLF
 		{
 			RenderGraphRuntime::Segment segment{};
 			std::uint64_t named = 0;   // the build the inputs name
-			org::GraphHost::Builds builds;  // the host's attached and staged builds
+			org::EpochBuilds builds;   // the host's attached and staged builds
 		};
 
 		/**

@@ -4,6 +4,7 @@
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include <Resources/GloballyIndexedResource.h>
 
 #include "Features/PhysicalSky/ORGVolumetricCloudsInternal.h"
 

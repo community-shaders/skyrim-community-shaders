@@ -13,9 +13,10 @@
 #include "State.h"
 #include "Utils/Switches.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 
@@ -282,7 +283,7 @@ namespace SharedConstants
 		auto& state = Shared();
 		const auto& buffers = *state.buffers;
 		// This run's own region, which nothing else reads.
-		const auto run = RenderGraphRuntime::Get().Host()->CurrentRun();
+		const auto run = org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
 		const auto sources = Sources(a_segment);
 		// Only the check reads back what was committed.
 		const bool keep = CheckRequested();

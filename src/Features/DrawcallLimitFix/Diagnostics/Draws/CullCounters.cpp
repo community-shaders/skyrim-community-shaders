@@ -16,6 +16,9 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "RenderGraph/Fatal.h"
 
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/RenderGraph/RenderGraphExtension.h>
+
 namespace DCLF::Diagnostics
 {
 	namespace
@@ -117,7 +120,7 @@ namespace DCLF::Diagnostics
 			return out;
 		});
 		// Graphics queue, after the draws it counts. On the copy queue its wait would split DXVK's command list.
-		a_passes.out.push_back(org::RenderGraph::ExternalPassDesc::Copy("cs.dclf.cull-counters", std::move(pass))
+		a_passes.out.push_back(org::ExternalPassDesc::Copy("cs.dclf.cull-counters", std::move(pass))
 				.PreferQueue(org::QueueKind::Graphics)
 				.Epoch(a_passes.epoch));
 	}
@@ -137,7 +140,7 @@ namespace DCLF::Diagnostics
 		if (!host)
 			return;
 		const auto readback = Draws::CullCounterReadback(Draws::CullCounterView::kColour);
-		counters.colourSlot = readback ? readback->RangeOf(host->CurrentRun()) : org::RunReadback::kNoRegion;
+		counters.colourSlot = readback ? readback->RangeOf(org::host::CurrentRun(*host)) : org::RunReadback::kNoRegion;
 		counters.colourStamp = a_written.latch.visibilityStamp;
 		counters.colourNoted = true;
 		auto& sample = counters.sample;

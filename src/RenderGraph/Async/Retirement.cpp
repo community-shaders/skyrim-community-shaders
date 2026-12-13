@@ -7,6 +7,7 @@
 #include <ORGModuleServices/GraphHostRetirement.h>
 
 #include <utility>
+#include <OpenRenderGraph/Host/GpuPoint.h>
 
 namespace RenderGraph::Frame::Retirement
 {
@@ -29,7 +30,7 @@ namespace RenderGraph::Frame::Retirement
 		return State().Join().SubmittedPoint();
 	}
 
-	org::GraphHost::GpuPoint SubmittedGpuPoint()
+	org::GpuPoint SubmittedGpuPoint()
 	{
 		return State().SubmittedGpuPoint();
 	}
@@ -39,12 +40,12 @@ namespace RenderGraph::Frame::Retirement
 		State().Join().SealCpuFrames();
 	}
 
-	org::GraphHost::GpuPoint SealedGpuPoint()
+	org::GpuPoint SealedGpuPoint()
 	{
 		return State().SealedGpuPoint();
 	}
 
-	bool Sealed(const org::GraphHost::GpuPoint& a_point)
+	bool Sealed(const org::GpuPoint& a_point)
 	{
 		return State().Sealed(a_point);
 	}

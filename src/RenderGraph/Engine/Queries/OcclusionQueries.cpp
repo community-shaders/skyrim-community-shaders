@@ -19,7 +19,8 @@
 #include "RenderGraph/FrameStaging.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Render/RunRef.h>
 #include <Resources/Buffers/Buffer.h>
 
@@ -157,7 +158,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 			std::uint64_t generation = 0;
 			bool committed = false, submitted = false, harvested = false;
 			bool unresolved = false;         // its pass had not declared the readback, so nothing was resolved into it
-			org::GraphHost::GpuPoint point;
+			org::GpuPoint point;
 			std::uint64_t seals = 0;
 			bool sealed = false;  // point is a seal's, taken after the run was submitted (Harvest)
 		};

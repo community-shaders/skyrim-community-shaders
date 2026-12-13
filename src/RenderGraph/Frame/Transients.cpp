@@ -1,6 +1,7 @@
 #include "RenderGraph/Frame/Transients.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <OpenRenderGraph/Host/HostFramePlacement.h>
 #include <Render/RenderGraph/FrameAliasArena.h>
 #include <Resources/PixelBuffer.h>
 
@@ -44,7 +45,7 @@ namespace RenderGraph::Frame::Transients
 	{
 		// Every world recipe epoch gets a position, DCLF's too, since they bind the G-buffer from the Z-prepass to first person.
 		// Only CS's stages put their own transients in the arena, since DCLF's epochs run a varying number of times a frame.
-		std::vector<org::GraphHost::FramePosition> positions;
+		std::vector<org::FramePosition> positions;
 		std::string list;
 		for (const auto& entry : Recipes::PositionedEpochs()) {
 			const bool own = entry.owner == Recipes::Owner::Cs;

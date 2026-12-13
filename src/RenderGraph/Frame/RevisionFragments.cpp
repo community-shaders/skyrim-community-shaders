@@ -4,6 +4,8 @@
 */
 #include "RenderGraph/Frame/RevisionInternal.h"
 
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+
 namespace RenderGraph::Frame::Revision
 {
 	namespace

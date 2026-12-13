@@ -40,11 +40,11 @@
 #include "Utils/Hash.h"
 
 #include <DirectXTex.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <Render/RenderGraph/RenderGraph.h>
 #include <Render/LatchBlock.h>
 #include <Render/PassExecutionContext.h>
 #include <Render/PreparedPass.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <Render/RunReadback.h>
 #include <RenderPasses/Base/RenderGraphPass.h>
 
@@ -186,7 +186,7 @@ namespace FrameAnchors
 			return false;
 		}
 
-		class AnchorExtension final : public org::RenderGraph::IRenderGraphExtension
+		class AnchorExtension final : public org::IRenderGraphExtension
 		{
 		public:
 			explicit AnchorExtension(std::shared_ptr<const Snapshot> a_snapshot) :
@@ -246,7 +246,7 @@ namespace FrameAnchors
 				::RenderGraph::Frame::Detail::LogBuildTransients(declaredInfo[declared].names.label);
 			}
 
-			void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::RenderGraph::ExternalPassDesc>& a_out) override
+			void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::ExternalPassDesc>& a_out) override
 			{
 				if (!snapshot)
 					return;
@@ -260,7 +260,7 @@ namespace FrameAnchors
 			* @brief A declared segment's graph, with its steps' passes in order and one shared-constants upload ahead of them.
 			* atExecution passes record late, inline at the segment's submission, unless their draws are GPU-gated.
 			*/
-			void GatherDeclared(org::RenderGraph& a_graph, std::uint32_t a_declared, std::uint32_t a_epoch, std::vector<org::RenderGraph::ExternalPassDesc>& a_out) const
+			void GatherDeclared(org::RenderGraph& a_graph, std::uint32_t a_declared, std::uint32_t a_epoch, std::vector<org::ExternalPassDesc>& a_out) const
 			{
 				const auto& clients = SegmentClients(*snapshot, a_declared);
 				const auto& info = declaredInfo[a_declared];
@@ -274,7 +274,7 @@ namespace FrameAnchors
 				// Logs the stage's pass count once per build, to check a frame kind's stage carries only its own passes.
 				struct CountLine
 				{
-					const std::vector<org::RenderGraph::ExternalPassDesc>& out;
+					const std::vector<org::ExternalPassDesc>& out;
 					std::size_t first;
 					const char* label;
 					~CountLine() { logger::info("[ORG] frame segments: a build of the {} holds {} passes", label, out.size() - first); }
@@ -289,7 +289,7 @@ namespace FrameAnchors
 				if (uploads) {
 					auto upload = SharedConstants::MakeUploadPass(segment, uploads);
 					note(upload);
-					a_out.push_back(std::move(org::RenderGraph::ExternalPassDesc::Copy("cs.shared.upload", std::move(upload))
+					a_out.push_back(std::move(org::ExternalPassDesc::Copy("cs.shared.upload", std::move(upload))
 							.PreferQueue(org::QueueKind::Graphics)
 							.Epoch(a_epoch)));
 				}
@@ -324,9 +324,9 @@ namespace FrameAnchors
 						if (!live)
 							note(made);
 						std::string name = instanced ? fmt::format("{}.i{}", pass.name, instance) : pass.name;
-						auto desc = pass.kind == PassKind::Compute ? org::RenderGraph::ExternalPassDesc::Compute(std::move(name), std::move(made)) :
-						            pass.kind == PassKind::Copy    ? org::RenderGraph::ExternalPassDesc::Copy(std::move(name), std::move(made)) :
-						                                             org::RenderGraph::ExternalPassDesc::Render(std::move(name), std::move(made));
+						auto desc = pass.kind == PassKind::Compute ? org::ExternalPassDesc::Compute(std::move(name), std::move(made)) :
+						            pass.kind == PassKind::Copy    ? org::ExternalPassDesc::Copy(std::move(name), std::move(made)) :
+						                                             org::ExternalPassDesc::Render(std::move(name), std::move(made));
 						if (pass.queue == PassQueue::Compute)
 							desc.PreferQueue(org::QueueKind::Compute);
 						else if (pass.kind != PassKind::Render)
@@ -922,7 +922,7 @@ namespace FrameAnchors
 		state.host = &a_host;
 		Publish(state);
 		// Made at every graph build from the snapshot published then; with no graph built yet, adding it rebuilds nothing.
-		a_host.AddExtension(kExtensionId, [&state]() -> std::unique_ptr<org::RenderGraph::IRenderGraphExtension> {
+		a_host.AddExtension(kExtensionId, [&state]() -> std::unique_ptr<org::IRenderGraphExtension> {
 			return std::make_unique<AnchorExtension>(state.snapshot.load(std::memory_order_acquire));
 		});
 		std::string anchors;

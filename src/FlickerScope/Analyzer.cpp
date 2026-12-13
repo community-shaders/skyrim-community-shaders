@@ -1,5 +1,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 
 #include "FlickerScope/FlickerScope.h"
 
@@ -28,7 +30,7 @@
 #	include "State.h"
 #	include "Testing/Testing.h"
 
-#	include <OpenRenderGraph/GraphHost.h>
+#	include <OpenRenderGraph/Host/HostAccess.h>
 #	include <Render/LatchBlock.h>
 #	include <Render/RenderGraph/RenderGraph.h>
 #	include <Render/RunReadback.h>
@@ -541,7 +543,7 @@ namespace FlickerScope::Graph
 			if (!bytes.empty())
 				OnRead(inst, readStamp, bytes);
 		}
-		const std::uint32_t stamp = gpu.readback->Commit(host->CurrentRun());
+		const std::uint32_t stamp = gpu.readback->Commit(org::host::CurrentRun(*host));
 		if (stamp == 0)
 			++inst.unstamped;
 		// Crops that came back, then this run's stamp: every run commits, and only a run that crops writes the stamp, so the harvest
@@ -568,7 +570,7 @@ namespace FlickerScope::Graph
 			while (inst.cropStamps.size() > 16)
 				inst.cropStamps.erase(inst.cropStamps.begin());
 		}
-		const std::uint32_t cropStamp = gpu.cropReadback->Commit(host->CurrentRun());
+		const std::uint32_t cropStamp = gpu.cropReadback->Commit(org::host::CurrentRun(*host));
 
 		const std::uint64_t serial = inst.frames++;
 		const std::uint32_t present = globals::state->frameCount;

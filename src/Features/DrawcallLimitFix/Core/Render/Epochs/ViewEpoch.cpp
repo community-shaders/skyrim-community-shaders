@@ -10,6 +10,8 @@
 
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 
+#include <OpenRenderGraph/Host/HostAccess.h>
+
 namespace DCLF
 {
 
@@ -282,7 +284,7 @@ namespace DCLF
 	{
 		const auto& traits = TraitsOf(a_shape.kind);
 		const auto& labels = traits.labels;
-		const org::RunRef latchRun = RenderGraphRuntime::Get().Host()->CurrentRun();
+		const org::RunRef latchRun = org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
 		const auto& latchBlock = *a_shape.latch;
 		const auto& layout = a_shape.latchLayout;
 		const auto& map = *a_shape.map;

@@ -22,10 +22,11 @@
 #include "RenderGraph/DxgiFormats.h"
 
 #include <ORGModuleServices/TexelEncoding.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/RenderGraph.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/PassBuilders.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <Render/Runtime/IUploadService.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
@@ -295,7 +296,7 @@ namespace GraphResources
 			auto* host = RenderGraphRuntime::Get().Host();
 			if (!a_texture || a_subresources.empty() || !host)
 				return refuse(!a_texture ? "the texture was not created" : a_subresources.empty() ? "no contents" : "the render graph is not running");
-			const auto& uploads = host->GetRuntime().Uploads();
+			const auto& uploads = org::host::GetRuntime(*host).Uploads();
 			if (!uploads)
 				return refuse("the graph has no upload service");
 			std::vector<rhi::helpers::SubresourceData> sources;
@@ -336,7 +337,7 @@ namespace GraphResources
 			if (a_concurrent)
 				desc.queueSharing = rhi::QueueSharing::Concurrent;
 			TwinExportImage made;
-			if (RenderGraphRuntime::Get().Host()->Device().CreateCommittedResource(desc, made.image) != rhi::Result::Ok || !made.image)
+			if (org::host::Device(*RenderGraphRuntime::Get().Host()).CreateCommittedResource(desc, made.image) != rhi::Result::Ok || !made.image)
 				throw std::runtime_error("the image could not be created");
 			made.wrap = RenderGraph::WrapOf(a_shape);
 			made.graphDesc = RenderGraph::DescribeTexture(ContentLifetimeOf(a_lifetime), a_shape, views, RenderGraph::ImageEntries::PerMip);
@@ -365,7 +366,7 @@ namespace GraphResources
 					rhi::ResourcePtr image;
 					std::shared_ptr<org::ExternalTextureResource> texture;
 				};
-				auto imported = RenderGraph::ImportDxvkTexture(RenderGraphRuntime::Get().Host()->Device(), a_info, a_graphDesc, a_name.c_str());
+				auto imported = RenderGraph::ImportDxvkTexture(org::host::Device(*RenderGraphRuntime::Get().Host()), a_info, a_graphDesc, a_name.c_str());
 				if (!imported)
 					return nullptr;
 				auto kept = std::make_shared<Kept>(Kept{ std::move(a_image), std::move(imported) });

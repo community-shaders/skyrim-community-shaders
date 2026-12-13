@@ -18,7 +18,7 @@
 #include "RenderGraph/SharedConstants.h"
 #include "State.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <ORGModuleServices/Passes/GenerateMipsPass.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/LatchBlock.h>
@@ -764,8 +764,7 @@ namespace ORGPostChain
 					a_dependencies.push_back(dependency);
 				// The atlas's mip program has no inputs, so it is built once, before the first revision.
 				if (auto* host = RenderGraphRuntime::Get().Host())
-					generateMips = RF::DeclareProgram("PostProcessing::PhysicalLens::GenerateMips", RF::Dependencies{},
-						[](const RF::Inputs&) { return 0u; }, [device = host->Device()](const unsigned&) { return ComputeProgram::Load(device, ComputeProgram::GenerateMips(false)); });
+					generateMips = RF::DeclareProgram("PostProcessing::PhysicalLens::GenerateMips", RF::Dependencies{}, [](const RF::Inputs&) { return 0u; }, [device = org::host::Device(*host)](const unsigned&) { return ComputeProgram::Load(device, ComputeProgram::GenerateMips(false)); });
 			}
 
 			void Key(const RenderGraph::Frame::Inputs& a_values, PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override

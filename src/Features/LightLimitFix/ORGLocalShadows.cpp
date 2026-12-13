@@ -19,9 +19,9 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "Utils/Switches.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/ExternalTextureResource.h>
@@ -290,7 +290,7 @@ namespace
 			auto* graphHost = RenderGraphRuntime::Get().Host();
 			if (!graphHost)
 				return;
-			const org::RunRef run = graphHost->CurrentRun();
+			const org::RunRef run = org::host::CurrentRun(*graphHost);
 			// A frame that staged nothing opens no copy, since the engine's slices are not this frame's. The data stays as last staged.
 			if (std::exchange(a_shared->staged, false)) {
 				a_shared->latch->Write(run, 0, std::as_bytes(std::span(a_shared->copies)));

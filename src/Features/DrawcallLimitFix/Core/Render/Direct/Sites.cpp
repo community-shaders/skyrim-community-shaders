@@ -30,6 +30,10 @@
 #include "RenderGraph/Frame/FrameDriver.h"
 
 #include <ORGModuleServices/BackingPool.h>
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/Runtime/IDescriptorService.h>
 #include <Render/RenderGraph/ExternalEpochExecution.h>
 #include <Render/Runtime/ScopedActiveGraphServices.h>
 #include <Resources/Buffers/Buffer.h>

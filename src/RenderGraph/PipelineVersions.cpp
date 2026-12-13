@@ -25,7 +25,6 @@ namespace RenderGraph::PipelineVersions
 
 #include <ORGModuleServices/PipelinePins.h>
 #include <ORGModuleServices/PipelineRegistry.h>
-#include <OpenRenderGraph/GraphHost.h>
 
 #include <functional>
 #include <utility>

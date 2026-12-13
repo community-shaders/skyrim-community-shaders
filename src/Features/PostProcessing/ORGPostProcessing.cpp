@@ -28,9 +28,9 @@
 #include "Utils/Format.h"
 #include "Utils/Game.h"
 
-#include <OpenRenderGraph/GraphHost.h>
-#include <Render/LatchBlock.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/RenderGraph/RenderGraph.h>
+#include <Render/LatchBlock.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/ExternalTextureResource.h>
@@ -1091,7 +1091,7 @@ void ORGPostProcessing::Setup()
 	if (!host)
 		return;
 	auto state = std::make_unique<Impl>();
-	state->device = host->Device();
+	state->device = org::host::Device(*host);
 	std::string ported;
 	auto& pp = globals::features::postProcessing;
 	for (std::size_t i = 0; i < kSlots; ++i) {

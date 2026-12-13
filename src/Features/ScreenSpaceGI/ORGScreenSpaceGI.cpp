@@ -24,7 +24,7 @@
 #	include "RenderGraph/ProgramBuild.h"
 #endif
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/LatchBlock.h>
 #include <Render/OwnedDescriptorBinding.h>
 #include <Resources/ExternalTextureResource.h>
@@ -711,10 +711,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 			Fatal("the noise texture is not loaded or could not be imported");
 		// The define settings choose the programs. The first is built here, the others on the programs lane, before the
 		// revision that needs them starts.
-		next->programs = Frame::DeclareProgram("ScreenSpaceGI::Chain",
-			DependsOn(s.ResolutionMode, s.EnableTemporalDenoiser, s.EnableGI, s.EnableExperimentalSpecularGI),
-			[](const Frame::Inputs& a_in) { return ProgramConfig::Of(Config::For(a_in)); },
-			[device = host->Device(), defines = ResolveDefines()](const ProgramConfig& a_config) { return LoadPrograms(device, *defines, a_config); });
+		next->programs = Frame::DeclareProgram("ScreenSpaceGI::Chain", DependsOn(s.ResolutionMode, s.EnableTemporalDenoiser, s.EnableGI, s.EnableExperimentalSpecularGI), [](const Frame::Inputs& a_in) { return ProgramConfig::Of(Config::For(a_in)); }, [device = org::host::Device(*host), defines = ResolveDefines()](const ProgramConfig& a_config) { return LoadPrograms(device, *defines, a_config); });
 		if (!next->programs)
 			Fatal("its programs could not be built");
 		auto* self = next.get();

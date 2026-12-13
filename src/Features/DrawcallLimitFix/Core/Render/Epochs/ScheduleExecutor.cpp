@@ -539,7 +539,7 @@ namespace DCLF::Draws
 	}
 
 	void GatherScheduled(Api::EpochShape a_shape, Api::EngineView a_view, const Api::PassContext& a_base, std::uint32_t a_graphEpoch,
-		std::vector<org::RenderGraph::ExternalPassDesc>& a_out)
+		std::vector<org::ExternalPassDesc>& a_out)
 	{
 		const auto& state = State();
 		// Build from the build state's views, pass states and conditions, never the live resources or the attached conditions.

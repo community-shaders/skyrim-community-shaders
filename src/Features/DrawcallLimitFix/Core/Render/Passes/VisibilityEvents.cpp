@@ -3,6 +3,8 @@
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
 
+#include <Render/PassBuilders.h>
+
 namespace DCLF::Draws
 {
 	struct VisibilityEventsBindings

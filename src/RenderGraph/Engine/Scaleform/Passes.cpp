@@ -33,10 +33,11 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/UndeclaredAccess.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/RenderGraph.h>
 #include <Render/LatchBlock.h>
 #include <Render/PreparedPass.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/ExternalTextureResource.h>
@@ -700,7 +701,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			auto* host = RenderGraphRuntime::Get().Host();
 			if (!host)
 				return;
-			const org::RunRef run = host->CurrentRun();
+			const org::RunRef run = org::host::CurrentRun(*host);
 			const std::uint32_t instance = FrameAnchors::TapInstance();
 			if (instance >= kInstances) {
 				state.commitReason = "an Interface run past the UI stage's instances";

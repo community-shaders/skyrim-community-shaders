@@ -81,7 +81,8 @@ namespace RenderGraph::Engine::Bink
 #include "Utils/Logging.h"
 #include "Utils/Align.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/FrameArena.h>
 #include <Render/PreparedPass.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
@@ -377,7 +378,7 @@ namespace RenderGraph::Engine::Bink::Graph
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host)
 					return;
-				const org::RunRef run = host->CurrentRun();
+				const org::RunRef run = org::host::CurrentRun(*host);
 				// Empty every target's entry for this run first, so nothing older is left there.
 				current.framebufferSlots->Store(run, nullptr);
 				current.hdrUiSlots->Store(run, nullptr);

@@ -7,7 +7,8 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/RenderGraph/RenderGraph.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/Runtime/DescriptorServiceAccess.h>
 #include <Render/Runtime/IDescriptorService.h>
@@ -34,10 +35,10 @@ namespace ShaderBindings
 			auto* host = RenderGraphRuntime::Get().Host();
 			if (!host)
 				return nullptr;
-			if (host->Graph())
-				a_retained = host->Graph()->RetainDescriptorService();
+			if (org::host::Graph(*host))
+				a_retained = org::host::Graph(*host)->RetainDescriptorService();
 			if (!a_retained)
-				a_retained = host->GetRuntime().Descriptors();
+				a_retained = org::host::GetRuntime(*host).Descriptors();
 			return a_retained.get();
 		}
 	}

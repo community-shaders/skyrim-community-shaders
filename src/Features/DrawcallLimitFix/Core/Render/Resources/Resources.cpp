@@ -24,6 +24,9 @@
 
 #include <cassert>
 #include <cstddef>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/RenderGraphExtension.h>
 
 namespace DCLF::Draws
 {

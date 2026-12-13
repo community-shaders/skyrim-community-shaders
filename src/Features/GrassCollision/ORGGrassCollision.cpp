@@ -21,9 +21,9 @@
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 
 namespace
@@ -272,7 +272,7 @@ bool ORGGrassCollision::Setup(const Limits& a_limits)
 			return;
 		const auto& latch = *current->resources->latch;
 		const auto& slotLayout = current->resources->layout;
-		const org::RunRef run = graphHost->CurrentRun();
+		const org::RunRef run = org::host::CurrentRun(*graphHost);
 		const std::span<const std::byte> staged(current->staged);
 		latch.Write(run, 0, staged.subspan(0, current->perFrameBytes));
 		if (current->boxesBytes)

@@ -9,7 +9,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 
 namespace Vram::Org
 {
@@ -55,7 +55,7 @@ namespace Vram::Org
 			return heaps;
 		rhi::ma::Budget local{}, system{};
 		const bool hasAllocator = org::memory::AllocatorBudget(local, system);
-		const auto device = host->Device();
+		const auto device = org::host::Device(*host);
 		heaps.local = ReadSegment(device, rhi::MemorySegmentGroup::Local, local, hasAllocator);
 		heaps.system = ReadSegment(device, rhi::MemorySegmentGroup::NonLocal, system, hasAllocator);
 		return heaps;

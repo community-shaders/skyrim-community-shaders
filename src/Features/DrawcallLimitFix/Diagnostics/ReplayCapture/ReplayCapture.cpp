@@ -7,7 +7,9 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <rhi_interop.h>
 
 #if defined(CS_ORG_HAS_D3D12)
@@ -1085,7 +1087,7 @@ namespace DCLF::ReplayCapture
 		auto* host = RenderGraphRuntime::Get().Host();
 		if (!host)
 			return;
-		a_pass.device = host->Device();
+		a_pass.device = org::host::Device(*host);
 		auto* device = NativeDevice(a_pass.device);
 		rhi::D3D12CmdListInfo listInfo{};
 		if (!device || !rhi::QueryNativeCmdList(a_commands, rhi::RHI_IID_D3D12_CMD_LIST, &listInfo, sizeof(listInfo)) || !listInfo.cmdList) {
@@ -1241,7 +1243,7 @@ namespace DCLF::ReplayCapture
 		if (!host)
 			return;
 		runtime.DrainSubmissions("the DCLF pass capture", true);
-		if (!host->SubmittedPoint().Wait(10000)) {
+		if (!org::host::SubmittedPoint(*host).Wait(10000)) {
 			logger::warn("[DCLF] pass capture: the GPU did not go idle in 10 s; trying again next frame");
 			return;
 		}
@@ -1286,7 +1288,7 @@ namespace DCLF::ReplayCapture
 		}
 		const std::filesystem::path directory = std::filesystem::path(Directory()) / fmt::format("capture-{}", frame);
 		std::string summary;
-		Dump dump(host->Device(), NativeDevice(host->Device()), ran, directory);
+		Dump dump(org::host::Device(*host), NativeDevice(org::host::Device(*host)), ran, directory);
 		const bool written = dump.Write(frame, summary);
 		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		if (written)

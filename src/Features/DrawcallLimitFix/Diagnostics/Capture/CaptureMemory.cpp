@@ -19,7 +19,7 @@
 #include "Vram/OrgMemory.h"
 #include "Vram/ProcessMemory.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 
 #include <dxgi1_6.h>
 
@@ -41,7 +41,7 @@ namespace DCLF::Capture
 			auto* host = runtime.IsActive() ? runtime.Host() : nullptr;
 			if (!host)
 				return std::nullopt;
-			return host->Device();
+			return org::host::Device(*host);
 		}
 
 		/** @brief The game's D3D11 device's DXGI adapter. */

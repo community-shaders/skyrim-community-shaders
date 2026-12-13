@@ -13,7 +13,8 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/RenderGraph/RenderGraph.h>
 #include <Resources/Buffers/VersionedBuffer.h>
 #include <Resources/GloballyIndexedResource.h>
@@ -170,7 +171,7 @@ namespace PublishedResources
 		}
 
 		/** @brief Registers every entry with each graph built. */
-		class PublishedExtension final : public org::RenderGraph::IRenderGraphExtension
+		class PublishedExtension final : public org::IRenderGraphExtension
 		{
 		public:
 			explicit PublishedExtension(std::shared_ptr<const Snapshot> a_snapshot) :
@@ -201,7 +202,7 @@ namespace PublishedResources
 				}
 			}
 
-			void GatherStructuralPasses(org::RenderGraph&, std::vector<org::RenderGraph::ExternalPassDesc>&) override {}
+			void GatherStructuralPasses(org::RenderGraph&, std::vector<org::ExternalPassDesc>&) override {}
 
 		private:
 			std::shared_ptr<const Snapshot> snapshot;
@@ -225,7 +226,7 @@ namespace PublishedResources
 		{
 			StoreSnapshot(a_state);
 			if (!a_host.HasExtension(kExtensionId)) {
-				a_host.AddExtension(kExtensionId, [&a_state]() -> std::unique_ptr<org::RenderGraph::IRenderGraphExtension> {
+				a_host.AddExtension(kExtensionId, [&a_state]() -> std::unique_ptr<org::IRenderGraphExtension> {
 					return std::make_unique<PublishedExtension>(a_state.snapshot.load(std::memory_order_acquire));
 				});
 				return;

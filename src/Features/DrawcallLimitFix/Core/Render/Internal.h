@@ -52,12 +52,11 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "ShaderCache.h"
 #include "State.h"
-#include <OpenRenderGraph/GraphHost.h>
 #include <Render/BindingTable.h>
 #include <Render/LatchBlock.h>
 #include <Render/Runtime/ExternalSignalReservation.h>
 #include <Render/Runtime/StagedUploadBatch.h>
-#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/RenderGraph/RenderGraphExtension.h>
 #include <Render/Runtime/DescriptorServiceAccess.h>
 #include <Render/Runtime/IDescriptorService.h>
 #include <Render/Runtime/UploadServiceAccess.h>

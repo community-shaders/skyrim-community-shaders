@@ -7,6 +7,8 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
 
+#include <Render/RenderGraph/RenderGraph.h>
+
 namespace DCLF::Draws
 {
 	/** @brief The buffers a main commit may latch into, which its latched copies declare. */
@@ -33,7 +35,7 @@ namespace DCLF::Draws
 		return out;
 	}
 
-	class MainOpaqueExtension final : public org::RenderGraph::IRenderGraphExtension
+	class MainOpaqueExtension final : public org::IRenderGraphExtension
 	{
 	public:
 		explicit MainOpaqueExtension(std::shared_ptr<const BuildState> a_build) :
@@ -77,7 +79,7 @@ namespace DCLF::Draws
 				resources->sort->Register(a_graph);
 		}
 
-		void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::RenderGraph::ExternalPassDesc>& a_out) override
+		void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::ExternalPassDesc>& a_out) override
 		{
 			Api::PassContext context{};
 			context.main = &build->main;
@@ -90,7 +92,7 @@ namespace DCLF::Draws
 		std::shared_ptr<Resources> resources;
 	};
 
-	std::unique_ptr<org::RenderGraph::IRenderGraphExtension> MakeMainOpaqueExtension(std::shared_ptr<const BuildState> a_build)
+	std::unique_ptr<org::IRenderGraphExtension> MakeMainOpaqueExtension(std::shared_ptr<const BuildState> a_build)
 	{
 		if (!a_build || !a_build->main)
 			return nullptr;

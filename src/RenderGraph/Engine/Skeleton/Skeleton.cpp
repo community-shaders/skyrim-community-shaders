@@ -31,10 +31,11 @@
 #include "Utils/Logging.h"
 #include "RenderGraph/DxgiFormats.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/RenderGraph.h>
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/VersionedTexture.h>
@@ -993,13 +994,13 @@ namespace RenderGraph::Engine::Skeleton
 		* @brief Puts the skeleton's clears at the start of each DCLF host's graph, before DCLF's own writes.
 		* A tap hands a clear to a host only once that host's graph holds the pass.
 		*/
-		class HostedExtension final : public org::RenderGraph::IRenderGraphExtension
+		class HostedExtension final : public org::IRenderGraphExtension
 		{
 		public:
 			explicit HostedExtension(std::shared_ptr<const HostedSet> a_set) :
 				set(std::move(a_set)) {}
 
-			void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::RenderGraph::ExternalPassDesc>& a_out) override
+			void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::ExternalPassDesc>& a_out) override
 			{
 				if (!set)
 					return;
@@ -1011,7 +1012,7 @@ namespace RenderGraph::Engine::Skeleton
 					std::array<std::uint32_t, kGroups> built{};
 					for (std::size_t g = 0; g < kGroups; ++g) {
 						for (const auto& spec : set->specs[g][h])
-							a_out.push_back(std::move(org::RenderGraph::ExternalPassDesc::Render(spec->name, std::make_shared<ClearPass>(spec))
+							a_out.push_back(std::move(org::ExternalPassDesc::Render(spec->name, std::make_shared<ClearPass>(spec))
 									.At(org::ExternalInsertPoint::Begin())
 									.Epoch(epoch)));
 						built[g] = set->specs[g][h].empty() ? 0 : set->generation[g];
@@ -1050,9 +1051,7 @@ namespace RenderGraph::Engine::Skeleton
 					}
 			}
 			std::shared_ptr<const HostedSet> published = std::move(set);
-			host->AddExtension(kHostedExtensionId, [published]() -> std::unique_ptr<org::RenderGraph::IRenderGraphExtension> {
-				return std::make_unique<HostedExtension>(published);
-			}, epochs);
+			host->AddExtension(kHostedExtensionId, [published]() -> std::unique_ptr<org::IRenderGraphExtension> { return std::make_unique<HostedExtension>(published); }, epochs);
 		}
 
 		/** @brief The build of a_facts, if the group still keeps it. */

@@ -13,6 +13,8 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 
+#include <OpenRenderGraph/Host/HostAccess.h>
+
 namespace DCLF
 {
 	const ViewEpochState* IndirectDraws::ViewState(Api::EngineView a_view) const
@@ -383,7 +385,7 @@ namespace DCLF
 			else if (const auto frame = revision.shape->Value<ViewFrame>(); frame && frame->latch) {
 				// No faces, so nothing commits the view's latch. Its block keeps unwritten values, so the run's region is
 				// zeroed: a pass that reads it gets zeros, not an earlier submission's values. Zero writes only what was written.
-				frame->latch->Zero(RenderGraphRuntime::Get().Host()->CurrentRun());
+				frame->latch->Zero(org::host::CurrentRun(*RenderGraphRuntime::Get().Host()));
 			}
 			impl->SubmitRevisionRecording(epoch, *revision.recordings, 0);
 			owners.Seal(impl->scene.get());

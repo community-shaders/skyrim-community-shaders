@@ -8,6 +8,8 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatch.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatchLayout.h"
 
+#include <Render/PassBuilders.h>
+
 namespace DCLF::Features::Portals
 {
 	namespace

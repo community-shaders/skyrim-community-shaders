@@ -11,6 +11,8 @@
 #include "Features/RemoteControl/GpuCounters.h"
 #include "RenderGraph/DxvkImageImport.h"
 
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/RenderGraph/RenderGraph.h>
 #include <Resources/ExternalTextureResource.h>
 
 namespace DCLF::Draws
@@ -18,13 +20,13 @@ namespace DCLF::Draws
 	std::uint64_t RecordingBufferAddress(rhi::ResourceHandle a_buffer)
 	{
 		auto* host = RenderGraphRuntime::Get().Host();
-		return host ? host->Device().GetBufferDeviceAddress({ a_buffer, 0 }) : 0;
+		return host ? org::host::Device(*host).GetBufferDeviceAddress({ a_buffer, 0 }) : 0;
 	}
 
 	RenderGraph::BufferRef RecordingBufferRef(const org::RecordingContext& a_recording, const org::ResourceBindingToken& a_binding)
 	{
 		auto* host = RenderGraphRuntime::Get().Host();
-		return host ? RenderGraph::MakeBufferRef(host->Device(), a_recording.Resolve(a_binding).GetHandle(), 0, std::source_location::current()) :
+		return host ? RenderGraph::MakeBufferRef(org::host::Device(*host), a_recording.Resolve(a_binding).GetHandle(), 0, std::source_location::current()) :
 		              RenderGraph::BufferRef{};
 	}
 
@@ -40,6 +42,27 @@ namespace DCLF::Draws
 		// Share the image's one graph resource with every other importer, so the graph orders all uses and one tracker follows
 		// its layout.
 		return FrameAnchors::ShareImage(a_texture, a_image, a_desc, a_name ? a_name : "DCLF image");
+	}
+
+	void RegisterPlain(org::RenderGraph& a_graph, org::ResourceIdentifier a_id, std::shared_ptr<org::Resource> a_resource)
+	{
+		a_graph.RegisterResource(std::move(a_id), std::move(a_resource));
+	}
+
+	void Register(org::RenderGraph& a_graph, org::ResourceIdentifier a_id, const FrameAnchors::Texture& a_texture)
+	{
+		if (const auto& slot = a_texture.Slot()) {
+			if (!a_graph._resolverMap.contains(a_id))
+				a_graph.RegisterResolver(std::move(a_id), slot);
+		} else if (a_texture.Plain()) {
+			a_graph.RegisterResource(std::move(a_id), a_texture.Plain());
+		}
+	}
+
+	void DrawSort::Register(org::RenderGraph& a_graph) const
+	{
+		for (const auto& buffer : { counts, offsets, blockSums })
+			a_graph.RegisterResource(org::ResourceIdentifier(buffer->GetName()), buffer);
 	}
 
 	void RegisterSceneBuffers(org::RenderGraph& a_graph, const SceneBuffers& a_scene)

@@ -45,9 +45,8 @@ void ORGVolumetricClouds::SetInputSource(InputSource a_source) { inputs = std::m
 // The handle table's names, in the shader's order.
 #include "../../../features/Physical Sky/Shaders/PhysicalSky/CloudTableList.hlsli"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 
 #include <algorithm>
 #include <cstddef>

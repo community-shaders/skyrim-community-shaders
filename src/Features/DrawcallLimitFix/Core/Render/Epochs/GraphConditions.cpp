@@ -18,6 +18,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 
 namespace DCLF::Draws
 {

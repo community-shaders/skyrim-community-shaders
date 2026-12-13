@@ -38,9 +38,9 @@
 #include "State.h"
 #include "Utils/Game.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Resources/GloballyIndexedResource.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 
 #include <algorithm>
 #include <cstddef>

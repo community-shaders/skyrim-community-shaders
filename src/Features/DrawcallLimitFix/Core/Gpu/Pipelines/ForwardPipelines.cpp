@@ -28,7 +28,6 @@
 
 #include <Tracy/Tracy.hpp>
 
-#include <OpenRenderGraph/GraphHost.h>
 #include <ORGModuleServices/PipelineRegistry.h>
 #include <rhi_helpers.h>
 

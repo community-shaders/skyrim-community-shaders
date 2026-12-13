@@ -18,7 +18,7 @@
 #include "GrassShared/GrassFrame.h"
 
 #include "ShaderCache.h"
-#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/PassBuilders.h>
 #include <rhi.h>
 
 #include <cstdint>

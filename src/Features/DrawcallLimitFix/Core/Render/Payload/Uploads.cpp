@@ -33,6 +33,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 
 namespace DCLF
 {
@@ -683,7 +685,7 @@ namespace DCLF
 		const org::LatchBlock& latchBlock = *shape.latch;
 		const MainLatchLayout& latchLayout = shape.latchLayout;
 		// Per-frame values go through the latch. The epoch's first pass copies them.
-		auto latched = LatchedUploads(shape.latched, uploads, RenderGraphRuntime::Get().Host()->CurrentRun());
+		auto latched = LatchedUploads(shape.latched, uploads, org::host::CurrentRun(*RenderGraphRuntime::Get().Host()));
 		auto lap = [&, last = std::chrono::steady_clock::now()](std::size_t a_part) mutable {
 			const auto now = std::chrono::steady_clock::now();
 			a_stats.commitUs[a_part] += std::chrono::duration<double, std::micro>(now - last).count();
@@ -741,7 +743,7 @@ namespace DCLF
 
 		BuildDrawsLatch latch{};
 		FillCullLatch(commit, cull, latch);
-		const org::RunRef latchRun = RenderGraphRuntime::Get().Host()->CurrentRun();
+		const org::RunRef latchRun = org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
 		std::uint32_t poolCopies = 0;
 		if (depthOnly && a_resources->pool)
 			poolCopies = WriteDepthBuckets(commit, latchRun, latch);

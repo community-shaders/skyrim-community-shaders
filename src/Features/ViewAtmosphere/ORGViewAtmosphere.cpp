@@ -36,9 +36,10 @@
 #include "State.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 
@@ -363,7 +364,7 @@ struct ORGViewAtmosphere::Impl
 			const auto* inputs = held && held->volume ? &*held->volume : nullptr;
 			auto values = frameParameters;
 			volume.Commit(inputs, values);
-			latch->WriteValue(host->CurrentRun(), 0, values);
+			latch->WriteValue(org::host::CurrentRun(*host), 0, values);
 		};
 		a_client.executed = [this](const FrameAnchors::Point&) { volume.Executed(); };
 		if (const auto& v = a_key.volume)

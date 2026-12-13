@@ -4,6 +4,10 @@
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
 
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+
 namespace RenderGraph::Engine::Native
 {
 	namespace
@@ -857,7 +861,7 @@ namespace RenderGraph::Engine::Native
 			auto* host = RenderGraphRuntime::Get().Host();
 			if (!host)
 				return S_OK;
-			const auto sealed = host->SealedPoint();
+			const auto sealed = org::host::SealedPoint(*host);
 			if (sealed.Reached())
 				return S_OK;
 			if (a_doNotWait)

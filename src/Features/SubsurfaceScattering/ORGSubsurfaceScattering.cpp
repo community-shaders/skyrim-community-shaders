@@ -24,9 +24,8 @@
 #	include "RenderGraph/ProgramBuild.h"
 #endif
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/VersionedTexture.h>
 
@@ -301,7 +300,7 @@ bool ORGSubsurfaceScattering::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 		made->program = DeclareProgram(
 			"SubsurfaceScattering::Programs", DependsOn(settings.SSMode),
 			[](const Inputs& a_in) { return ModeOf(a_in.Get(globals::features::subsurfaceScattering.settings.SSMode)); },
-			[device = host->Device(), common = ResolveCommonDefines()](const int& a_mode) { return LoadModePrograms(device, a_mode, common); });
+			[device = org::host::Device(*host), common = ResolveCommonDefines()](const int& a_mode) { return LoadModePrograms(device, a_mode, common); });
 		if (!made->program)
 			Fatal("its programs could not be made");
 		const std::shared_ptr<const Fixed> shared = fixed;

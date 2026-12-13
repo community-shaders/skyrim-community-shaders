@@ -67,7 +67,8 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesScatter.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Render/LatchBlock.h>
 #include <Render/Runtime/IUploadService.h>
 #include <Resources/Buffers/Buffer.h>

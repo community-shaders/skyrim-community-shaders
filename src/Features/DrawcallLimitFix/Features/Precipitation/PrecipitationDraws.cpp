@@ -28,9 +28,9 @@
 #include "Utils/Logging.h"
 #include "Utils/Switches.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 
@@ -316,7 +316,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host)
 					return;
-				const org::RunRef latchRun = host->CurrentRun();
+				const org::RunRef latchRun = org::host::CurrentRun(*host);
 				// Each draw is a run, so a later draw this frame follows the ones committed before, and the pass records them all.
 				const auto frame = ::RenderGraph::Frame::Driver::Current().frame;
 				const std::uint32_t capacity = storage->capacity;

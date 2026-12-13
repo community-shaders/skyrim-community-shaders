@@ -7,7 +7,9 @@
 #include "RenderGraph/UndeclaredAccess.h"
 #include "State.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Runtime.h>
+#include <Render/PassBuilders.h>
 #include <Render/RunReadback.h>
 #include <Render/Runtime/IUploadService.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
@@ -97,9 +99,9 @@ namespace DCLF::TextureFeedback
 		if (buffer)
 			return;
 		auto* host = RenderGraphRuntime::Get().Host();
-		if (!host || !host->Graph())
+		if (!host || !org::host::Graph(*host))
 			return;
-		const auto& uploads = host->GetRuntime().Uploads();
+		const auto& uploads = org::host::GetRuntime(*host).Uploads();
 		if (!uploads) {
 			logger::warn("[DCLF] Texture streaming's feedback buffer has no upload service: no feedback");
 			return;
@@ -147,7 +149,7 @@ namespace DCLF::TextureFeedback
 		if (!into || !host)
 			return;
 		// Inside the colour commit the run's last execution is done, and this one is not yet submitted.
-		const std::uint32_t region = into->RegionOf(host->CurrentRun());
+		const std::uint32_t region = into->RegionOf(org::host::CurrentRun(*host));
 		if (region >= kRegions)
 			return;
 		if (copied[region])

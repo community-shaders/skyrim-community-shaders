@@ -40,11 +40,11 @@
 #include "Utils/Hash.h"
 
 #include <DirectXTex.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/EpochRecording.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Render/LatchBlock.h>
 #include <Render/PassExecutionContext.h>
 #include <Render/PreparedPass.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <Render/RunReadback.h>
 #include <RenderPasses/Base/RenderGraphPass.h>
 
@@ -134,7 +134,7 @@ namespace FrameAnchors
 		* @brief The serial of the older revision whose named versions a_recording holds, or 0. Such a recording holds that
 		* revision's whole version set through its host data, also the versions later revisions replaced. Render owner.
 		*/
-		std::uint64_t HeldOlderRevision(const std::shared_ptr<const org::GraphHost::EpochRecording>& a_recording)
+		std::uint64_t HeldOlderRevision(const std::shared_ptr<const org::EpochRecording>& a_recording)
 		{
 			const auto* data = a_recording && a_recording->revision ? a_recording->revision->Get<SegmentHostData>() : nullptr;
 			if (!data || !data->versions)

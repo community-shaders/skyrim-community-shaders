@@ -30,9 +30,9 @@
 #include "Utils/Hash.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 
@@ -572,7 +572,7 @@ namespace DCLF::Features::Sky::SkyDraws
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host)
 					return;
-				const org::RunRef latchRun = host->CurrentRun();
+				const org::RunRef latchRun = org::host::CurrentRun(*host);
 				// The k-th face the start stage's run draws this frame, 0 on an anchor's own epoch.
 				const std::uint32_t instance = (std::min)(FrameAnchors::TapInstance(), client->instances - 1);
 				client->runs[instance].Store(latchRun, run);

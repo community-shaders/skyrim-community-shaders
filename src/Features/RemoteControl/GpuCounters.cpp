@@ -26,6 +26,7 @@
 #include <utility>
 #include <vector>
 
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/Runtime/IStatisticsService.h>
 
 // The hardware counter front end: requests, status, results, the CS_GPU_COUNTERS_* switches (CS_NVPERF_* still read), and

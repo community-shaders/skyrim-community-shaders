@@ -42,9 +42,8 @@
 #include "Utils/Game.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <Resources/ExternalTextureResource.h>
 #include <rhi_helpers.h>
 

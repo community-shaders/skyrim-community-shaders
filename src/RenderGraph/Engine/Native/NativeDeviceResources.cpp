@@ -3,6 +3,11 @@
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
 
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <OpenRenderGraph/Runtime.h>
+#include <Render/Runtime/IUploadService.h>
+
 namespace RenderGraph::Engine::Native
 {
 	namespace
@@ -948,7 +953,7 @@ namespace RenderGraph::Engine::Native
 				return false;
 			}
 			auto* host = RenderGraphRuntime::Get().Host();
-			auto* uploads = host ? host->GetRuntime().Uploads().get() : nullptr;
+			auto* uploads = host ? org::host::GetRuntime(*host).Uploads().get() : nullptr;
 			if (!uploads) {
 				LogOnce(loggedService, a_request.name, "the graphs have no upload service");
 				return false;

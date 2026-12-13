@@ -22,7 +22,6 @@
 #include "RenderGraph/KeptBindings.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
 #include <rhi_helpers.h>
 
 #include <optional>

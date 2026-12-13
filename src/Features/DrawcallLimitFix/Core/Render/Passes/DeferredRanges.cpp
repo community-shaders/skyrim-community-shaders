@@ -18,7 +18,8 @@
 
 #include "RenderGraph/FrameStaging.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <rhi.h>
 
@@ -292,7 +293,7 @@ namespace DCLF::Draws
 		}
 		const auto store = [](void* a_choice) {
 			if (auto* host = RenderGraphRuntime::Get().Host())
-				DeferredChoices().Store(host->CurrentRun(), std::make_shared<const DeferredChoice>(*static_cast<const DeferredChoice*>(a_choice)));
+				DeferredChoices().Store(org::host::CurrentRun(*host), std::make_shared<const DeferredChoice>(*static_cast<const DeferredChoice*>(a_choice)));
 		};
 		return IndirectDraws::Get().SubmitSharedEpoch(a_epoch, { .context = &choice, .empty = &NoDeferredBuckets, .commit = store }).submitted;
 	}

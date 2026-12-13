@@ -24,8 +24,8 @@ ORGTerrainBlending::~ORGTerrainBlending() = default;
 #include "State.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
-#include <Render/RenderGraph/RenderGraph.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 

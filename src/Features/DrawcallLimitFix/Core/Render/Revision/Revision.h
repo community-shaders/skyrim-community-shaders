@@ -4,6 +4,11 @@
 
 // What a scene revision is made from and what it holds. Included by Internal.h, in its order.
 
+namespace org
+{
+	struct EpochRecording;
+}
+
 namespace DCLF::Draws
 {
 	/** @brief The shadow view slot sizes the revision code asks the frame to make buffers for. The latest request wins. */
@@ -150,7 +155,7 @@ namespace DCLF::Draws
 	 */
 	struct RevisionRecordings
 	{
-		std::vector<std::shared_ptr<const org::GraphHost::EpochRecording>> recordings;
+		std::vector<std::shared_ptr<const org::EpochRecording>> recordings;
 		std::uint32_t hosted = 0;
 		/** @brief The number of the host's own variants. */
 		std::size_t Variants() const { return recordings.size() >> std::popcount(hosted); }

@@ -22,7 +22,7 @@
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/RenderGraph/RenderGraphExtension.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/PixelBuffer.h>
@@ -202,7 +202,7 @@ namespace DCLF::Draws
 	struct SceneBuffers;
 
 	/** @brief Makes view a_kind's graph extension. Null when the view is not made. */
-	std::unique_ptr<org::RenderGraph::IRenderGraphExtension> MakeViewExtension(std::shared_ptr<const BuildState> a_build, ViewKind a_kind);
+	std::unique_ptr<org::IRenderGraphExtension> MakeViewExtension(std::shared_ptr<const BuildState> a_build, ViewKind a_kind);
 	/** @brief The view epochs' passes. */
 	std::span<const Api::PassDef> ViewPassDefs();
 	/** @brief At graph build, whether a view's passes can be added, in its own epochs or hosted by a main epoch. */

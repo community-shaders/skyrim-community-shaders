@@ -21,6 +21,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <Render/LatchBlock.h>
+#include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <rhi.h>
 

@@ -2,7 +2,7 @@
 
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 
 #include <atomic>
 #include <iterator>

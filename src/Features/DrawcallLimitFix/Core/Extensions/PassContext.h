@@ -10,7 +10,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include <Render/PreparedPass.h>
-#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/RenderGraph/RenderGraphExtension.h>
 #include <Resources/Buffers/VersionedBuffer.h>
 #include <Resources/VersionedTexture.h>
 #include <rhi.h>
@@ -123,16 +123,16 @@ namespace DCLF::Api
 	class PassOut
 	{
 	public:
-		PassOut(std::vector<org::RenderGraph::ExternalPassDesc>& a_out, std::uint32_t a_epoch) :
+		PassOut(std::vector<org::ExternalPassDesc>& a_out, std::uint32_t a_epoch) :
 			out(a_out), epoch(a_epoch) {}
 
 		/** @brief Adds a_pass to the anchor's epoch. A null pass is added as given. a_recordAtExecution records it in the epoch's late batch. */
 		void Add(std::string a_name, PassKind a_kind, std::shared_ptr<org::RenderPass> a_pass, PassQueue a_queue = PassQueue::Default, bool a_recordAtExecution = false);
 		// Diagnostics observers append finished descs here, and the executor keeps their order.
-		std::vector<org::RenderGraph::ExternalPassDesc>& Descs() { return out; }
+		std::vector<org::ExternalPassDesc>& Descs() { return out; }
 
 	private:
-		std::vector<org::RenderGraph::ExternalPassDesc>& out;
+		std::vector<org::ExternalPassDesc>& out;
 		std::uint32_t epoch;
 	};
 }
@@ -143,24 +143,17 @@ namespace DCLF::Draws
 	 * @brief Registers a graph resource under a_id. The graph then holds it strongly, tracks it and tags its memory with the id.
 	 * Versioned buffers are not registered, because that would pin the registered version for the graph's life. Their passes declare them.
 	 */
+	void RegisterPlain(org::RenderGraph& a_graph, org::ResourceIdentifier a_id, std::shared_ptr<org::Resource> a_resource);
 	template <class T>
 	void Register(org::RenderGraph& a_graph, org::ResourceIdentifier a_id, const std::shared_ptr<T>& a_resource)
 	{
 		if constexpr (!std::is_same_v<T, org::VersionedBuffer>)
 			if (a_resource)
-				a_graph.RegisterResource(std::move(a_id), a_resource);
+				RegisterPlain(a_graph, std::move(a_id), a_resource);
 	}
 
 	/** @brief Register for an import handle. An engine target's slot resolves the id, so the id follows the slot's versions. */
-	inline void Register(org::RenderGraph& a_graph, org::ResourceIdentifier a_id, const FrameAnchors::Texture& a_texture)
-	{
-		if (const auto& slot = a_texture.Slot()) {
-			if (!a_graph._resolverMap.contains(a_id))
-				a_graph.RegisterResolver(std::move(a_id), slot);
-		} else if (a_texture.Plain()) {
-			a_graph.RegisterResource(std::move(a_id), a_texture.Plain());
-		}
-	}
+	void Register(org::RenderGraph& a_graph, org::ResourceIdentifier a_id, const FrameAnchors::Texture& a_texture);
 
 	/** @brief One compute dispatch of a_program with its push constants. */
 	template <class Constants>

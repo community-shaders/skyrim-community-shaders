@@ -9,7 +9,8 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/FileSystem.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <rhi_helpers.h>
 
 #include <DirectXTex.h>
@@ -189,7 +190,7 @@ namespace RenderGraph::Engine::Scaleform::UiTrace
 				{ "BC1_UNORM", DXGI_FORMAT_BC1_UNORM }, { "BC2_UNORM", DXGI_FORMAT_BC2_UNORM }, { "BC3_UNORM", DXGI_FORMAT_BC3_UNORM } };
 			for (const auto& [name, format] : formats) {
 				rhi::FormatSupport support{};
-				if (host->Device().QueryFormatSupport(rhi::helpers::ToRHI(format), support) != rhi::Result::Ok) {
+				if (org::host::Device(*host).QueryFormatSupport(rhi::helpers::ToRHI(format), support) != rhi::Result::Ok) {
 					out += fmt::format("  {}: no support reported\n", name);
 					continue;
 				}

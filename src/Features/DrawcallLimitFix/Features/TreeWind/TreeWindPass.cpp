@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
 
 #include "RenderGraph/ComputeProgram.h"
+#include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <rhi.h>
 

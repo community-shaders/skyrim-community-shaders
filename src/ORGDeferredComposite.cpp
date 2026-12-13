@@ -31,8 +31,8 @@
 #include "RenderGraph/SharedConstants.h"
 #include "Utils/D3D.h"
 
-#include <OpenRenderGraph/GraphHost.h>
-#include <Render/RenderGraph/RenderGraph.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 
@@ -380,7 +380,7 @@ struct ORGDeferredComposite::Impl
 				}
 				Commit();
 				if (auto* host = RenderGraphRuntime::Get().Host())
-					shared->executions.Store(host->CurrentRun(), composited ? shared->execution.load(std::memory_order_acquire) : nullptr);
+					shared->executions.Store(org::host::CurrentRun(*host), composited ? shared->execution.load(std::memory_order_acquire) : nullptr);
 				if (composited)
 					gate->OpenDispatch(0, 1);
 			},

@@ -2,6 +2,8 @@
 // recorded on DXVK's CS thread), external epochs left open, and recordings into DXVK's own command buffer (EmitCommands).
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <Render/RenderGraph/ExternalEpochExecution.h>
 
 #include "RenderGraphRuntimeInternal.h"
 

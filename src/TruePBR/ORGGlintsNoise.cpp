@@ -16,9 +16,6 @@
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
 
-#include <OpenRenderGraph/GraphHost.h>
-#include <Render/RenderGraph/RenderGraph.h>
-
 #include <optional>
 #include <utility>
 

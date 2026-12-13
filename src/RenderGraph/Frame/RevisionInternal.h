@@ -34,7 +34,6 @@
 #include <ORGModuleServices/TexelEncoding.h>
 #include <ORGModuleServices/Variables.h>
 #include <ORGModuleServices/VersionedTextureGrowth.h>
-#include <OpenRenderGraph/GraphHost.h>
 #include <Render/Runtime/IUploadService.h>
 #include <Resources/Buffers/VersionedBuffer.h>
 #include <Resources/VersionedTexture.h>

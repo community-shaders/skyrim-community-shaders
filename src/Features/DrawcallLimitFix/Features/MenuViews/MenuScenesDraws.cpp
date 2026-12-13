@@ -31,9 +31,10 @@
 #include "Utils/Hash.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 
@@ -392,7 +393,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host)
 					return;
-				const org::RunRef latchRun = host->CurrentRun();
+				const org::RunRef latchRun = org::host::CurrentRun(*host);
 				client->runs.Store(latchRun, run);
 				if (!run)
 					return;

@@ -36,7 +36,8 @@
 
 #include <Tracy/Tracy.hpp>
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <rhi_helpers.h>
 
 #include <algorithm>
@@ -133,7 +134,7 @@ namespace DCLF
 		if (attempted || !RenderGraphRuntime::Get().IsActive() || !RenderGraphRuntime::Get().Host())
 			return false;
 		attempted = true;
-		device = RenderGraphRuntime::Get().Host()->Device();
+		device = org::host::Device(*RenderGraphRuntime::Get().Host());
 		// On D3D12 every layout is root constants alone and the stages read the rest themselves. Only plain indirect draws exist there.
 		d3d12 = ::RenderGraph::Backend::IsD3D12();
 		instanceWord = ::RenderGraph::Backend::D3D12InstanceWord();

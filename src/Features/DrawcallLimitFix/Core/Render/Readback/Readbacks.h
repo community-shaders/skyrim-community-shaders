@@ -10,7 +10,7 @@
 #include "RenderGraph/Fatal.h"
 #include <Render/RunReadback.h>
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GpuPoint.h>
 #include <Render/LatchBlock.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
@@ -271,7 +271,7 @@ namespace DCLF::Draws
 			bool armed = false;
 			std::uint32_t range = 0, source = 0, stamp = 0;
 			std::uint32_t view = 0, mode = 0;              // a shadow view's labels, for the report
-			org::GraphHost::GpuPoint done;       // the execution's end, for when the range is not read in its next commit
+			org::GpuPoint done;                            // the execution's end, for when the range is not read in its next commit
 		} armed;
 		std::uint64_t harvested = 0, missed = 0;  // render thread
 

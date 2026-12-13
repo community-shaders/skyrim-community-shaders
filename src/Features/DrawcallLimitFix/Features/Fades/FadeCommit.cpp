@@ -1,6 +1,7 @@
 // The fades' commit hook. The shadow and the depth commit upload root rows. The depth commit also uploads FadeStateCS's per-frame
 // inputs, harvests and re-arms the write-back readback, and uploads each root's portal program.
 
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Tracy/Tracy.hpp>
 
 #include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
@@ -241,7 +242,7 @@ namespace DCLF::Features::Fades
 			if (!host)
 				return;
 			// If the epoch did not run for the armed run, FadeStateCS did not report either, so the next run reports those changes.
-			const auto commit = writeBack.list->CommitList(host->CurrentRun(), [&](const org::RunReadback::ListRead& a_read) {
+			const auto commit = writeBack.list->CommitList(org::host::CurrentRun(*host), [&](const org::RunReadback::ListRead& a_read) {
 				if (a_read.region >= writeBack.armed.size() || !std::exchange(writeBack.armed[a_read.region].armed, false) || !a_read.words)
 					return;
 				if (const std::uint32_t events = std::min(a_read.count, a_read.capacity)) {

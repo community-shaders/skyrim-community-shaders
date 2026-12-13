@@ -2,6 +2,10 @@
 // and the build points.
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include <OpenRenderGraph/Host/EpochBuilds.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <OpenRenderGraph/Host/HostStatistics.h>
+#include <Render/RenderGraph/ExternalEpochExecution.h>
 
 #include "RenderGraphRuntimeInternal.h"
 
@@ -307,7 +311,7 @@ RenderGraphRuntime::EpochResult RenderGraphRuntime::TryExecuteEpoch(Segment a_se
 		}
 		impl->submittedSegments |= std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_segment);
 		return EpochResult::Submitted;
-	} catch (const org::GraphHost::EpochCopiesBusyError& e) {
+	} catch (const org::EpochCopiesBusyError& e) {
 		// A revision-driven epoch ran more often since Present than it has published copies.
 		// Nothing was submitted or failed, so the caller falls back for this run.
 		closeSkipped();

@@ -36,7 +36,7 @@
 #include "RenderGraph/RasterProgram.h"
 #include "State.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
 #include <rhi_helpers.h>
 
 #include <algorithm>

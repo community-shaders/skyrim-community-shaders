@@ -36,9 +36,10 @@
 #include "State.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/ExternalTextureResource.h>
@@ -1991,7 +1992,7 @@ struct ORGFxRuntime::Impl
 		// The first plan is empty (nothing is observed yet), so the declaration builds nothing. Later plans build on the lane.
 		programs = RF::DeclareProgram(
 			"Effects11::FxChain", dependencies, [this](const RF::Inputs& a_in) { return PlanFor(a_in); },
-			[store = store, device = RenderGraphRuntime::Get().Host()->Device()](const FxPlanKey& a_plan) { return BuildPlan(*store, device, a_plan); });
+			[store = store, device = org::host::Device(*RenderGraphRuntime::Get().Host())](const FxPlanKey& a_plan) { return BuildPlan(*store, device, a_plan); });
 		client = RF::DeclareClient<Shape, Frame>(
 			kClientId, dependencies, [this](const RF::Inputs& a_in) { return KeyFor(a_in); },
 			[this](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) -> std::shared_ptr<Frame> { return Make(a_shape, a_client); });

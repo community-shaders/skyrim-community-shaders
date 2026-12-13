@@ -20,6 +20,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatches.h"
 #include "RenderGraph/BufferRefs.h"
 
+#include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 
 #include <algorithm>

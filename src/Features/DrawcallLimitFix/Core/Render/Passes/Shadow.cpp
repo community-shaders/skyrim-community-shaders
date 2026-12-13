@@ -5,9 +5,11 @@
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
 
+#include <Render/RenderGraph/RenderGraph.h>
+
 namespace DCLF::Draws
 {
-	class ShadowExtension final : public org::RenderGraph::IRenderGraphExtension
+	class ShadowExtension final : public org::IRenderGraphExtension
 	{
 	public:
 		explicit ShadowExtension(std::shared_ptr<const BuildState> a_build) :
@@ -35,7 +37,7 @@ namespace DCLF::Draws
 			}
 		}
 
-		void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::RenderGraph::ExternalPassDesc>& a_out) override
+		void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::ExternalPassDesc>& a_out) override
 		{
 			Api::PassContext context{};
 			context.shadow = &build->shadow;
@@ -57,7 +59,7 @@ namespace DCLF::Draws
 		}));
 	}
 
-	std::unique_ptr<org::RenderGraph::IRenderGraphExtension> MakeShadowExtension(std::shared_ptr<const BuildState> a_build)
+	std::unique_ptr<org::IRenderGraphExtension> MakeShadowExtension(std::shared_ptr<const BuildState> a_build)
 	{
 		if (!a_build || !a_build->shadow || !a_build->shadowSlots)
 			return nullptr;

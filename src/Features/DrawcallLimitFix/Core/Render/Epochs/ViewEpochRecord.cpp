@@ -7,6 +7,8 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 
+#include <Render/RenderGraph/RenderGraph.h>
+
 namespace DCLF
 {
 	namespace Draws
@@ -305,8 +307,7 @@ namespace DCLF
 				DrawMode mode;
 			};
 
-
-			class ViewExtension final : public org::RenderGraph::IRenderGraphExtension
+			class ViewExtension final : public org::IRenderGraphExtension
 			{
 			public:
 				ViewExtension(std::shared_ptr<const BuildState> a_build, ViewBuild a_view) :
@@ -336,7 +337,7 @@ namespace DCLF
 								Register(a_graph, id(fmt::format("{}{}", Extensions::DrawFamilies()[d].rowName, f)), resources->faceRows[d][f]);
 				}
 
-				void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::RenderGraph::ExternalPassDesc>& a_out) override
+				void GatherStructuralPasses(org::RenderGraph& a_graph, std::vector<org::ExternalPassDesc>& a_out) override
 				{
 					if (!view.main || !ViewPassesReady(view, *view.main))
 						return;
@@ -435,7 +436,7 @@ namespace DCLF
 			return out;
 		}
 
-		std::unique_ptr<org::RenderGraph::IRenderGraphExtension> MakeViewExtension(std::shared_ptr<const BuildState> a_build, ViewKind a_kind)
+		std::unique_ptr<org::IRenderGraphExtension> MakeViewExtension(std::shared_ptr<const BuildState> a_build, ViewKind a_kind)
 		{
 			if (!a_build)
 				return nullptr;

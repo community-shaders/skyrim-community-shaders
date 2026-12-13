@@ -20,9 +20,7 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/AnchorPasses.h"
 
-#include <OpenRenderGraph/GraphHost.h>
 #include <Render/OwnedDescriptorBinding.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <Resources/ExternalTextureResource.h>
 
 namespace

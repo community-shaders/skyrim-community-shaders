@@ -10,13 +10,18 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/Runtime/IDescriptorService.h>
+
 namespace DCLF::Draws
 {
 	std::shared_ptr<const FrameBlockViews> FrameBlockViews::Create(rhi::Device a_device, const std::shared_ptr<org::Buffer>& a_frameConstants,
 		const std::shared_ptr<org::Buffer>& a_faceBlocks, std::uint32_t a_faceStride, std::uint32_t a_faces)
 	{
 		auto* host = RenderGraphRuntime::Get().Host();
-		auto service = host && host->Graph() ? host->Graph()->RetainDescriptorService() : nullptr;
+		auto service = host && org::host::Graph(*host) ? org::host::Graph(*host)->RetainDescriptorService() : nullptr;
 		const std::uint32_t faces = a_faceBlocks ? std::max(a_faces, 1u) : 1u;
 		if (!service || !a_frameConstants) {
 			logger::error("[DCLF] frame block views: no descriptor service");
@@ -76,7 +81,7 @@ namespace DCLF::Draws
 		const char* a_what)
 	{
 		auto* host = RenderGraphRuntime::Get().Host();
-		auto service = host && host->Graph() ? host->Graph()->RetainDescriptorService() : nullptr;
+		auto service = host && org::host::Graph(*host) ? org::host::Graph(*host)->RetainDescriptorService() : nullptr;
 		if (!service || !a_buffer || a_blocks.size() > kFrameBlocks) {
 			logger::error("[DCLF] {} views: no descriptor service", a_what);
 			return nullptr;

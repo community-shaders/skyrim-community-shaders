@@ -35,9 +35,9 @@
 #include "State.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 
@@ -311,7 +311,7 @@ struct ORGViewAtmosphereReflection::Impl
 				gate->OpenDispatch(kClearEntry, 1, 1, 1);
 		}
 		// Every run copies the parameters, so the faces read no medium on runs without one.
-		latch->WriteValue(host->CurrentRun(), 0, words);
+		latch->WriteValue(org::host::CurrentRun(*host), 0, words);
 	}
 
 	/** @brief The registration for a key, when a revision starts. */

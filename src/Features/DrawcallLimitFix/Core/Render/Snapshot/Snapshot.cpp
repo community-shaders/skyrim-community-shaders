@@ -27,6 +27,8 @@
 #include <algorithm>
 #include <thread>
 
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Tracy/TracyC.h>
 
 namespace DCLF

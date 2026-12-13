@@ -8,9 +8,9 @@
 #include "Vram/VramLedger.h"
 
 #include <DebugUI/MemoryIntrospectionWidget.h>
-#include <OpenRenderGraph/GraphHost.h>
-#include <Render/MemoryIntrospectionAPI.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/RenderGraph/RenderGraph.h>
+#include <Render/MemoryIntrospectionAPI.h>
 #include <implot.h>
 
 #include <algorithm>
@@ -30,7 +30,7 @@ namespace RenderGraphMemory
 		org::RenderGraph* Graph()
 		{
 			auto* host = RenderGraphRuntime::Get().Host();
-			return host ? host->Graph() : nullptr;
+			return host ? org::host::Graph(*host) : nullptr;
 		}
 
 		const char* MajorCategory(rhi::ResourceType a_type)

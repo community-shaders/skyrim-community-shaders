@@ -11,6 +11,7 @@
 #include <span>
 #include <type_traits>
 #include <vector>
+#include <Render/PassBuilders.h>
 
 namespace DCLF::Draws
 {

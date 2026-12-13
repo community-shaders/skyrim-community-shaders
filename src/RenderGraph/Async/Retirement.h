@@ -1,6 +1,6 @@
 #pragma once
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GpuPoint.h>
 
 #include <cstdint>
 #include <string>
@@ -28,7 +28,7 @@ namespace RenderGraph::Frame::Retirement
 	std::uint64_t SubmittedPoint();
 
 	/** @brief Submitting thread. The GPU points behind SubmittedPoint, for a GPU wait on it. */
-	org::GraphHost::GpuPoint SubmittedGpuPoint();
+	org::GpuPoint SubmittedGpuPoint();
 
 	/** @brief Render thread, at the frame's start. Joins the CPU frames signalled so far, all before the last present, into the sealed point. */
 	void SealCpuFrames();
@@ -38,10 +38,10 @@ namespace RenderGraph::Frame::Retirement
 	 * A producer whose signal later work of the frame waits for may wait only on these. Work submitted since may only reach the device
 	 * at the frame's present, which waits for that very signal. Use SubmittedGpuPoint for binds, not for those waits.
 	 */
-	org::GraphHost::GpuPoint SealedGpuPoint();
+	org::GpuPoint SealedGpuPoint();
 
 	/** @brief Any thread. Whether every point of a_point is reached or covered by SealedGpuPoint. */
-	bool Sealed(const org::GraphHost::GpuPoint& a_point);
+	bool Sealed(const org::GpuPoint& a_point);
 
 	/** @brief The graph host's retired callback (RenderGraphRuntime), any thread. Every host submission up to a_submissions is complete. */
 	void NoteGraphSubmissionsRetired(std::uint64_t a_submissions);

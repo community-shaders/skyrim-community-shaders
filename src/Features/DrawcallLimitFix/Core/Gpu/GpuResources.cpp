@@ -16,7 +16,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 
 namespace DCLF
@@ -199,7 +199,7 @@ namespace DCLF
 		held->tracked = a_tracked != nullptr;
 		if (!entry.buffer.ref)
 			if (auto* host = RenderGraphRuntime::Get().Host())
-				entry.buffer.ref = RenderGraph::ImportBufferRef(host->Device(), entry.buffer.vkBuffer, entry.buffer.offset, entry.buffer.size, entry.buffer.address, held->refKeep);
+				entry.buffer.ref = RenderGraph::ImportBufferRef(org::host::Device(*host), entry.buffer.vkBuffer, entry.buffer.offset, entry.buffer.size, entry.buffer.address, held->refKeep);
 		if (a_tracked) {
 			// The registration holds the old storage of each later move, and the entry goes at the next BeginFrame.
 			const auto moveOf = [moved = moved, key = a_buffer, generation = entry.generation] { moved->Push({ key, generation }); };

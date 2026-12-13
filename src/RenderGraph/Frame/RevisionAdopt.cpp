@@ -4,6 +4,9 @@
 */
 #include "RenderGraph/Frame/RevisionInternal.h"
 
+#include <OpenRenderGraph/Host/GpuPoint.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+
 namespace RenderGraph::Frame::Revision
 {
 	namespace

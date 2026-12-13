@@ -4,6 +4,9 @@
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
 
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+
 namespace RenderGraph::Engine::Native
 {
 	namespace
@@ -160,7 +163,7 @@ namespace RenderGraph::Engine::Native
 #endif
 			if (!d3d12) {
 				// Native mode's own device, or in guest mode the one over DXVK's VkDevice.
-				const VkDevice device = rhi::vulkan::get_device(RenderGraphRuntime::Get().Host()->Device());
+				const VkDevice device = rhi::vulkan::get_device(org::host::Device(*RenderGraphRuntime::Get().Host()));
 				const auto getDeviceProc = rhi::vulkan::get_device_proc_addr();
 				auto create = getDeviceProc ? reinterpret_cast<PFN_vkCreateImageView>(getDeviceProc(device, "vkCreateImageView")) : nullptr;
 				a_views.device = device;

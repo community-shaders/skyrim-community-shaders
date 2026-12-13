@@ -11,6 +11,7 @@
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 #include <bit>
+#include <OpenRenderGraph/Host/HostAccess.h>
 
 namespace DCLF
 {
@@ -1192,7 +1193,7 @@ namespace DCLF
 			return;
 		// Reads the run's region, whose last copy is done because the lease retired, and stamps this run.
 		const std::size_t harvested = readback.pending.size();
-		const auto commit = readback.list->CommitList(host->CurrentRun(), [&](const org::RunReadback::ListRead& a_read) { Harvest(readback, a_read); });
+		const auto commit = readback.list->CommitList(org::host::CurrentRun(*host), [&](const org::RunReadback::ListRead& a_read) { Harvest(readback, a_read); });
 		const std::uint32_t frameSlot = commit.region;
 		if (frameSlot >= readback.armed.size())
 			return;

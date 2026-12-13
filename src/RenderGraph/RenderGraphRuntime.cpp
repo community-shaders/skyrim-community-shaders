@@ -2,6 +2,11 @@
 // the graph host, its epochs and build manager, the shader compiler), Shutdown, and the runtime's state accessors.
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include <OpenRenderGraph/Host/EpochBuilds.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <OpenRenderGraph/Host/HostFramePlacement.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/RenderGraphTypes.h>
 
 #include "RenderGraphRuntimeInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
@@ -593,7 +598,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			if (settings.passShuffleSeed)
 				logger::info("[ORG] passes that nothing orders are shuffled by seed {}", settings.passShuffleSeed);
 		}
-		org::GraphHost::Desc desc{};
+		org::HostDesc desc{};
 		// Barriers order the graph against DXVK's work before and after each epoch on the shared queue.
 		desc.queueBoundary = { .entry = !state->native, .exit = !state->native };
 		// Game frames in flight, for frame pacing and published copies. Every run takes its own run lease.
@@ -649,7 +654,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		// Whole-frame placement of graph transients (ORG_FRAME_PLACEMENT). Off by default.
 		// The host packs every epoch's transients over the frame instead of each graph packing its own.
 		{
-			org::GraphHost::FramePlacementSettings placement{};
+			org::FramePlacementSettings placement{};
 			placement.enabled = Switches::On("ORG_FRAME_PLACEMENT");
 			placement.logLifetimes = Switches::On("ORG_FRAME_PLACEMENT_LOG");
 			// Heaps exactly their need: a version that needs more grows one rarely (twice in a vram-loads run), and headroom cost
@@ -703,10 +708,10 @@ void RenderGraphRuntime::InstallHostCallbacks(std::unique_ptr<Impl>& state)
 	// CS_ORG_RECORDING_TIMESTAMPS also times the recordings kept across frames. Native stages are all kept recordings,
 	// so without it they report nothing while GPU timings are collected.
 	if (Switches::Equals("CS_ORG_RECORDING_TIMESTAMPS", "1") || Switches::EqualsNoCase("CS_ORG_RECORDING_TIMESTAMPS", "passes"))
-		state->startupTimestampMode = org::RenderGraph::RecordingTimestampMode::Passes;
+		state->startupTimestampMode = org::RecordingTimestampMode::Passes;
 	else if (Switches::EqualsNoCase("CS_ORG_RECORDING_TIMESTAMPS", "lists") ||
 			 (!Switches::Equals("CS_ORG_RECORDING_TIMESTAMPS", "0") && GpuTimingSource::Collecting()))
-		state->startupTimestampMode = org::RenderGraph::RecordingTimestampMode::Lists;
+		state->startupTimestampMode = org::RecordingTimestampMode::Lists;
 	state->timestampModeForced = Switches::IsSet("CS_ORG_RECORDING_TIMESTAMPS");
 	state->host->SetRecordingTimestampMode(state->startupTimestampMode);
 	state->host->SetCompletedFrameCallback([self = state.get()](std::uint64_t a_frameNumber, const org::runtime::IStatisticsService& a_stats) {
@@ -720,7 +725,7 @@ void RenderGraphRuntime::InstallHostCallbacks(std::unique_ptr<Impl>& state)
 		RenderGraph::Frame::Retirement::NoteGraphSubmissionsRetired(a_submissions);
 	});
 	// One epoch failed to build or prepare.
-	state->host->SetEpochFailedCallback([this](const org::GraphHost::EpochFailure& a_failure) {
+	state->host->SetEpochFailedCallback([this](const org::EpochFailure& a_failure) {
 		OnEpochFailed(a_failure.epoch, a_failure.error);
 	});
 	// Every graph build pins the pipeline versions its recordings bind, so a shader reload never changes what a graph or a kept

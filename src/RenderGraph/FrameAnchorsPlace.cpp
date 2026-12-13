@@ -39,11 +39,10 @@
 #include "Utils/Hash.h"
 
 #include <DirectXTex.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Render/LatchBlock.h>
 #include <Render/PassExecutionContext.h>
 #include <Render/PreparedPass.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <Render/RunReadback.h>
 #include <RenderPasses/Base/RenderGraphPass.h>
 

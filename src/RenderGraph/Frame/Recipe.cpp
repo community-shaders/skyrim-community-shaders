@@ -11,9 +11,10 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
 
-#include <OpenRenderGraph/GraphHost.h>
-#include <Render/RenderGraph/ReadOrderCheck.h>
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <OpenRenderGraph/Host/HostFramePlacement.h>
 #include <Render/RenderGraph/RenderGraph.h>
+#include <Render/RenderGraph/ReadOrderCheck.h>
 #include <Render/RenderGraph/ScheduleTrace.h>
 
 #include <algorithm>

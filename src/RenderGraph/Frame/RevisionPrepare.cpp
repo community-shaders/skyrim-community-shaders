@@ -4,6 +4,9 @@
 */
 #include "RenderGraph/Frame/RevisionInternal.h"
 
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <Render/Runtime/IUploadService.h>
+
 namespace RenderGraph::Frame::Revision
 {
 	namespace

@@ -36,9 +36,9 @@
 #	include "RenderGraph/ProgramBuild.h"
 #endif
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 #include <rhi_helpers.h>
@@ -888,9 +888,7 @@ void ORGSunRays::Setup()
 	// the descriptions ResolveDefines resolved for it. The revision that needs them starts once they are built.
 	state->descs = std::make_shared<DescsSlot>();
 	state->descs->Set(ResolveDescs());
-	state->programs = RF::DeclareProgram("Effects11::Rays", RF::DependsOn(effects11.shaderCacheClears),
-		[](const RF::Inputs& a_in) { return ProgramKey{ MainFormat(), a_in.Get(globals::features::effects11.shaderCacheClears) }; },
-		[device = host->Device(), descs = state->descs](const ProgramKey& a_key) { return BuildPrograms(device, *descs->Get(), a_key); });
+	state->programs = RF::DeclareProgram("Effects11::Rays", RF::DependsOn(effects11.shaderCacheClears), [](const RF::Inputs& a_in) { return ProgramKey{ MainFormat(), a_in.Get(globals::features::effects11.shaderCacheClears) }; }, [device = org::host::Device(*host), descs = state->descs](const ProgramKey& a_key) { return BuildPrograms(device, *descs->Get(), a_key); });
 	if (!state->programs)
 		Fatal("the programs could not be built");
 	state->fixed = fixed;

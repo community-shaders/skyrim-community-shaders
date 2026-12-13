@@ -25,9 +25,9 @@
 #include "Utils/Hash.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 
@@ -203,7 +203,7 @@ namespace DCLF::Features::BloodSplatter::BloodSplatterDraws
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host)
 					return;
-				const org::RunRef latchRun = host->CurrentRun();
+				const org::RunRef latchRun = org::host::CurrentRun(*host);
 				// Null means nothing is drawn this run.
 				client->runs.Store(latchRun, run);
 				if (!run)

@@ -50,8 +50,8 @@ namespace DCLF::Draws
 
 	// The graph extensions that add DCLF's passes, made from a build state. Null when the state has no resources for them.
 	struct BuildState;
-	std::unique_ptr<org::RenderGraph::IRenderGraphExtension> MakeMainOpaqueExtension(std::shared_ptr<const BuildState> a_build);
-	std::unique_ptr<org::RenderGraph::IRenderGraphExtension> MakeShadowExtension(std::shared_ptr<const BuildState> a_build);
+	std::unique_ptr<org::IRenderGraphExtension> MakeMainOpaqueExtension(std::shared_ptr<const BuildState> a_build);
+	std::unique_ptr<org::IRenderGraphExtension> MakeShadowExtension(std::shared_ptr<const BuildState> a_build);
 
 	/** @brief Registers the scene tables. Every extension does, and a second registration is an update. */
 	void RegisterSceneBuffers(org::RenderGraph& a_graph, const SceneBuffers& a_scene);
@@ -60,10 +60,10 @@ namespace DCLF::Draws
 	using PassKind = Api::PassKind;
 	using PassQueue = Api::PassQueue;
 	template <class Epoch>
-	void AddPass(std::vector<org::RenderGraph::ExternalPassDesc>& a_out, PassKind a_kind, std::string a_name, std::shared_ptr<org::RenderPass> a_pass, Epoch a_epoch,
+	void AddPass(std::vector<org::ExternalPassDesc>& a_out, PassKind a_kind, std::string a_name, std::shared_ptr<org::RenderPass> a_pass, Epoch a_epoch,
 		PassQueue a_queue = PassQueue::Default, bool a_recordAtExecution = false)
 	{
-		using Desc = org::RenderGraph::ExternalPassDesc;
+		using Desc = org::ExternalPassDesc;
 		auto desc = a_kind == PassKind::Copy ? Desc::Copy(std::move(a_name), std::move(a_pass)) :
 		            a_kind == PassKind::Compute ? Desc::Compute(std::move(a_name), std::move(a_pass)) :
 		                                          Desc::Render(std::move(a_name), std::move(a_pass));

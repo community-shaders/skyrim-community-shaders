@@ -24,9 +24,9 @@
 #	include "RenderGraph/ProgramBuild.h"
 #endif
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/VersionedTexture.h>
@@ -312,9 +312,7 @@ void ORGScreenSpaceShadows::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 			Fatal("the z-prepass copy has no slot");
 		// The sample count follows the multiplier and the render size. Its programs are built on the programs lane, before the
 		// revision that needs them starts.
-		made->program = DeclareProgram("ScreenSpaceShadows::Raymarch", DependsOn(Vars::DisplaySize(), Vars::DynamicRatios(), bend.SampleCount),
-			[](const Inputs& a_in) { return SampleCountFor(a_in); },
-			[device = host->Device(), defines = ResolveDefines()](const std::uint32_t& a_sampleCount) { return LoadProgram(device, a_sampleCount, defines); });
+		made->program = DeclareProgram("ScreenSpaceShadows::Raymarch", DependsOn(Vars::DisplaySize(), Vars::DynamicRatios(), bend.SampleCount), [](const Inputs& a_in) { return SampleCountFor(a_in); }, [device = org::host::Device(*host), defines = ResolveDefines()](const std::uint32_t& a_sampleCount) { return LoadProgram(device, a_sampleCount, defines); });
 		if (!made->program)
 			Fatal("its program could not be made");
 		const std::shared_ptr<const Fixed> shared = fixed;

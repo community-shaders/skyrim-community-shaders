@@ -7,6 +7,10 @@
 #include "RenderGraphRuntimeInternal.h"
 #include "Vram/BlockTrim.h"
 
+#include <OpenRenderGraph/Host/GraphHostClass.h>
+#include <Render/FrameArena.h>
+#include <Render/RenderGraph/RenderGraphTypes.h>
+#include <Render/Runtime/IUploadService.h>
 #include <OpenRenderGraph/Runtime.h>
 
 std::shared_ptr<rhi::TimelinePtr> RenderGraphRuntime::FrameWaitTimeline() const
@@ -83,7 +87,7 @@ namespace
 			a_state.profilerIdleFrames = 0;
 			if (!a_state.profilerTimestamps) {
 				a_state.profilerTimestamps = true;
-				a_state.host->SetRecordingTimestampMode(org::RenderGraph::RecordingTimestampMode::Passes);
+				a_state.host->SetRecordingTimestampMode(org::RecordingTimestampMode::Passes);
 				logger::info("[ORG] {}: the kept recordings record a timestamp per pass", capture ? "a diagnostic capture times epochs" : "the profiler is in use");
 				// Only epochs submitted from here count toward the capture's readiness.
 				if (capture && globals::state)

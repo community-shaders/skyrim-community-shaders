@@ -7,7 +7,7 @@
 #include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/TextureDescription.h>
 
@@ -262,7 +262,7 @@ namespace RenderGraph::Relocation
 		if (!host || move.next.kind != DXVK_ORG_INTEROP_RESOURCE_IMAGE || !home || *home != description.initialLayout)
 			return stay();
 		// Only the image fields matter to the import. A view's own fields never change in a move.
-		auto next = ImportDxvkImage(host->Device(), move.next.image, resource->GetName().c_str());
+		auto next = ImportDxvkImage(org::host::Device(*host), move.next.image, resource->GetName().c_str());
 		if (!next)
 			return stay();
 		org::relocation::Relocation relocation;

@@ -53,7 +53,6 @@
 #include "Utils/Logging.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
-#include <OpenRenderGraph/GraphHost.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/Runtime/IUploadService.h>
 

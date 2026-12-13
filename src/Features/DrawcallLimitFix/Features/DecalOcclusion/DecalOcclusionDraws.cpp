@@ -29,9 +29,10 @@
 #include "Utils/Hash.h"
 #include "Utils/Logging.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 
@@ -288,7 +289,7 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host)
 					return;
-				const org::RunRef latchRun = host->CurrentRun();
+				const org::RunRef latchRun = org::host::CurrentRun(*host);
 				// 0 on the anchor's own epoch.
 				const std::uint32_t instance = (std::min)(FrameAnchors::TapInstance(), kInstances - 1);
 				client->runs[instance].Store(latchRun, run);

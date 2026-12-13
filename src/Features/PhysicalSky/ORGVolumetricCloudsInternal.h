@@ -49,9 +49,7 @@
 // The handle table's names, in the shader's order.
 #include "../../../features/Physical Sky/Shaders/PhysicalSky/CloudTableList.hlsli"
 
-#include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
-#include <Render/RenderGraph/RenderGraph.h>
 
 #include <algorithm>
 #include <cstddef>

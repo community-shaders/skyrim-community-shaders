@@ -15,7 +15,7 @@
 #include <ORGModuleServices/BackingPool.h>
 #include <ORGModuleServices/GrowthPolicy.h>
 #include <ORGModuleServices/VersionedBufferBuild.h>
-#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Render/Runtime/IUploadService.h>
 
@@ -36,7 +36,7 @@ namespace DCLF::Draws
 		{
 			auto* host = RenderGraphRuntime::Get().Host();
 			const auto& buffer = a_version.lease ? a_version.lease->buffer : nullptr;
-			return host && buffer ? RenderGraph::MakeBufferRef(host->Device(), buffer->GetAPIResource().GetHandle(), 0, std::source_location::current()) :
+			return host && buffer ? RenderGraph::MakeBufferRef(org::host::Device(*host), buffer->GetAPIResource().GetHandle(), 0, std::source_location::current()) :
 			                        RenderGraph::BufferRef{};
 		}
 
