@@ -16,6 +16,7 @@ SCHEMA = Schema({
         "cs.hang_watchdog": {"env": "CS_HANG_WATCHDOG", "type": "int"},
         "cs.disable_features": {"env": "CS_DISABLE_FEATURES", "type": "string", "use_instead": "[features]"},
         "org.native": {"env": "CS_ORG_NATIVE", "type": "bool"},
+        "org.enabled": {"env": "CS_ORG", "type": "bool"},
         "org.sky": {"env": "CS_ORG_SKY", "type": "bool", "sweep": True},
         "org.water": {"env": "CS_ORG_WATER", "type": "bool", "sweep": True},
         "org.ports": {"type": "preset", "values": {"all": {"CS_ORG_SKY": "1", "CS_ORG_WATER": "1"}, "none": {}}},
@@ -320,6 +321,12 @@ def test_frame_generation_is_read_from_the_steps_and_settings(configs):
     assert not r("base", configs, [step % "off"])[1]["frame_gen"]
     (configs / "g.toml").write_text('extends = ["base"]\n[saved_settings.Upscaling]\nframeGeneration = true\n', encoding="utf-8")
     assert r("g", configs)[1]["frame_gen"]
+
+
+def test_a_guest_run_is_one_with_the_graph_on_dxvks_device(configs):
+    assert r("base", configs)[1]["guest"]
+    assert not r("base", configs, ["org.native=true"])[1]["guest"]
+    assert not r("base", configs, ["org.enabled=false"])[1]["guest"]
 
 
 def test_profile_window_needs_uprof(configs):

@@ -463,8 +463,9 @@ def flatten(merged, schema, name):
         "presentmon": presentmon,
         # A timing run (uncapped, PresentMon, the census) is exclusive too: other games would take GPU and CPU time from it.
         "exclusive": bool(run.get("exclusive", False)) or uncapped or presentmon or census or presents or profiling,
-        # Only one such run goes at a time (lab.take_slots).
+        # Only one run of each of these kinds goes at a time (lab.take_slots).
         "frame_gen": generates_frames(steps, merged.get("saved_settings", {})),
+        "guest": env.get("CS_ORG", "1") != "0" and env.get("CS_ORG_NATIVE", "0") == "0",
         "census": census,
         "presents": presents,
         # The census and the presents list measure timing, so they are timing runs too.

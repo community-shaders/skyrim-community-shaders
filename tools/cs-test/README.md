@@ -619,7 +619,8 @@ It is not part of Community Shaders: a run may stage another branch or an old re
 go at once. A run takes the first free slot (`lab\slot-<n>.lock`); `--wait S` waits for one. An exclusive run takes every slot,
 so no other game runs beside it: `run.exclusive = true` (the perf and VRAM configs, `fg-dlss`), and every run with `game.uncapped` or
 `fg.presentmon`. A run that turns frame generation on (an `fg` step or the saved setting, such as `core-validation`) also takes
-`lab\frame-gen.lock`, so only one goes at a time: two games that present generated frames at once hang each other in AMD's driver.
+`lab\frame-gen.lock`, so only one goes at a time: two games that present generated frames at once hang each other in AMD's driver. A guest run takes
+`lab\guest.lock` in the same way, as two guest games side by side can hang the GPU too; a guest run beside a native or D3D11 one is fine.
 Only an exclusive run focuses its game, and not with `CS_TEST_BACKGROUND=1`.
 
 **Power.** A run keeps the system awake but lets the displays sleep: perf-taa runs at the same frame rate with the monitors
