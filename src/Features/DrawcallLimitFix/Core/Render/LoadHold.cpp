@@ -8,12 +8,14 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "Features/DrawcallLimitFix/Core/Render/SceneCoverage.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Publication.h"
+#include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Frame/FrameDriver.h"
@@ -95,6 +97,7 @@ namespace DCLF::LoadHold
 		struct Hold
 		{
 			std::chrono::steady_clock::time_point start, progress;
+			std::uint64_t firstSequence = 0;  // SceneCapture::NextSequence at its start
 			std::uint32_t firstFrame = 0, lastScene = 0, frames = 0, settled = 0;  // frames: game updates under the hold
 			std::uint64_t loadEpoch = 0;  // the load epoch whose snapshots count
 			std::uint32_t held = 0, heldSun = 0, heldOcclusion = 0, heldShadow = 0;
@@ -103,12 +106,12 @@ namespace DCLF::LoadHold
 			// The pool reuses claim objects, so compare by object and publication frame.
 			const void* claims = nullptr;
 			std::uint32_t claimsFrame = 0;
-			std::uint64_t withheld = 0;
 			bool heldThisFrame = false;
 			// Frames each condition was unmet, and the most objects that waited by reason.
-			std::uint32_t waitedPublication = 0, waitedObjects = 0, waitedClaims = 0, waitedFamilies = 0, waitedViews = 0, waitedUndrawn = 0, waitedPrecompile = 0;
-			std::uint32_t peakUndrawn = 0, undrawn = 0;
-			std::vector<std::string> undrawnSamples;  // the last frame's, logged at the release  // lit main-view passes the claims did not draw: the most, and this frame's
+			std::uint32_t waitedPublication = 0, waitedObjects = 0, waitedClaims = 0, waitedFamilies = 0, waitedViews = 0, waitedMissing = 0, waitedPrecompile = 0;
+			// The geometries in the world that the adopted scene does not hold (SceneCoverage): the most, and the last comparison.
+			std::uint32_t peakMissing = 0;
+			SceneCoverage::Result coverage;
 			std::array<std::uint32_t, kSetWaitReasons> peakWaiting{};
 			std::uint64_t builds = 0;  // any finished build counts as progress
 			std::uint64_t baseWindows = 0;  // so does any finished base window
@@ -124,12 +127,32 @@ namespace DCLF::LoadHold
 		// Render thread. While a hold lasts, log what it waits on at most every kHoldStatusMs.
 		constexpr double kHoldStatusMs = 10000.0;
 
-		// Render thread. After a hold, log what is still withheld or not in the scene yet at most every kAfterLogMs.
+		// Render thread. After a hold, log what still waits or is not in the scene yet at most every kAfterLogMs.
 		constexpr double kAfterLogMs = 10000.0;
+		// In the first such window the world is compared with the scene this often, on a background job.
+		constexpr double kCoverageEveryMs = 100.0;
+		constexpr std::size_t kCoverageSamples = 12;
+		struct Coverage
+		{
+			std::mutex lock;
+			std::uint32_t hold = 0;  // the holds released so far: an older one's job says nothing
+			std::uint64_t released = 0;  // SceneCapture::NextSequence at the release
+			std::uint32_t checks = 0, missingChecks = 0, peak = 0;
+			double lastMs = 0.0;  // the last comparison with something missing, after the release
+			std::vector<std::string> samples;
+			ankerl::unordered_dense::set<const void*> seen;
+			std::atomic<bool> running{ false };
+		};
+		// Never destroyed: a job may still use it while the process tears down.
+		Coverage& AfterCoverage()
+		{
+			static auto* coverage = new Coverage();
+			return *coverage;
+		}
 		struct After
 		{
-			std::chrono::steady_clock::time_point since{};
-			std::uint64_t pending = 0, baseMips = 0, kept = 0;
+			std::chrono::steady_clock::time_point since{}, compared{};
+			bool comparing = false;  // the first window after a hold
 			std::uint32_t frames = 0, familyFrames = 0;
 			std::array<std::uint32_t, kSetWaitReasons> peakWaiting{};
 			bool logged = false;  // log the next window even when quiet, to say so
@@ -183,6 +206,8 @@ namespace DCLF::LoadHold
 			hold = {};
 			hold.start = hold.progress = std::chrono::steady_clock::now();
 			hold.loadEpoch = Snapshot::LoadEpoch();
+			hold.firstSequence = SceneCapture::NextSequence();
+			SceneCoverage::Want(true);
 			withMenu.store(menu, std::memory_order_relaxed);
 			// Without a menu the main thread renders next, so hold the presents now.
 			StoreState(menu ? HoldState::Closing : HoldState::Holding);
@@ -217,9 +242,42 @@ namespace DCLF::LoadHold
 					peaks += fmt::format("{}{} {}", peaks.empty() ? "" : ", ", kSetWaitReasonNames[why], hold.peakWaiting[why]);
 			return fmt::format(
 				"the load's publication {} frames, waiting objects {} frames (at most: {}), claims changing {} frames, draw families {} frames, a view not "
-				"covered {} frames, passes the claims did not draw {} frames (at most {} a frame), the startup pipeline step {} frames",
+				"covered {} frames, geometries not in the scene yet {} frames (at most {}), the startup pipeline step {} frames",
 				hold.waitedPublication, hold.waitedObjects, peaks.empty() ? "none" : peaks, hold.waitedClaims, hold.waitedFamilies, hold.waitedViews,
-				hold.waitedUndrawn, hold.peakUndrawn, hold.waitedPrecompile);
+				hold.waitedMissing, hold.peakMissing, hold.waitedPrecompile);
+		}
+
+		/** @brief A geometry the scene does not hold, for the logs. Reads its name, which the tree's reference allows. */
+		std::string MissingText(const SceneCoverage::Missing& a_missing, std::uint64_t a_since, const char* a_before, const char* a_after)
+		{
+			const Snapshot::EngineReads::CaptureScope capture;
+			const auto* geometry = static_cast<const RE::NiAVObject*>(a_missing.geometry);
+			return fmt::format("'{}' ({:08X}, attached {})", geometry->name.c_str() ? geometry->name.c_str() : "", a_missing.formID, a_missing.attached < a_since ? a_before : a_after);
+		}
+
+		std::string Joined(const std::vector<std::string>& a_texts)
+		{
+			std::string text;
+			for (const auto& one : a_texts)
+				text += (text.empty() ? "" : "; ") + one;
+			return text.empty() ? "none" : text;
+		}
+
+		/** @brief Render thread, at a release: the window after the hold begins. */
+		void BeginAfter()
+		{
+			after = {};
+			after.since = std::chrono::steady_clock::now();
+			after.actorsWithout3D = hold.actorsWithout3DLast;
+			after.comparing = after.logged = true;
+			auto& coverage = AfterCoverage();
+			const std::scoped_lock lock(coverage.lock);
+			++coverage.hold;
+			coverage.released = SceneCapture::NextSequence();
+			coverage.checks = coverage.missingChecks = coverage.peak = 0;
+			coverage.lastMs = 0.0;
+			coverage.samples.clear();
+			coverage.seen.clear();
 		}
 
 		/** @brief Render thread. Ends the hold. a_warn logs what still waits. */
@@ -241,32 +299,31 @@ namespace DCLF::LoadHold
 				PostMistEnd();
 			}
 			hold.actorsWithout3DLast = ActorsWithout3DInFrame();
-			if (const auto& samples = hold.undrawnSamples; !samples.empty()) {
-				std::string text;
-				for (const auto& sample : samples)
-					text += (text.empty() ? "" : "; ") + sample;
-				logger::info("[DCLF] load hold: passes the claims did not draw in its last frame, first geometries: {}", text);
+			if (!hold.coverage.first.empty()) {
+				std::vector<std::string> texts;
+				for (const auto& missing : hold.coverage.first)
+					texts.push_back(MissingText(missing, hold.firstSequence, "before the hold", "during it"));
+				logger::info("[DCLF] load hold: {} of the world's {} geometries were not in the scene yet at the last comparison, the first: {}", hold.coverage.missing,
+					hold.coverage.world, Joined(texts));
 			}
-			after = {};
-			after.since = std::chrono::steady_clock::now();
-			after.actorsWithout3D = hold.actorsWithout3DLast;
+			BeginAfter();
 			if (!a_warn) {
 				logger::info(
-					"[DCLF] load hold: {} frames, {:.0f} ms ({}), {}; {} passes of DCLF's classes withheld; {} frames with a view DCLF did not cover yet "
+					"[DCLF] load hold: {} frames, {:.0f} ms ({}), {}; {} frames with a view DCLF did not cover yet "
 					"(its engine cull skipped: {} sun, {} occlusion maps; {} frames with no shadow view DCLF's{}{}); waited for: {}; actors without 3D: {} at "
-					"the first world frame, {} now",
-					hold.frames, ms, mode, a_why, hold.withheld, hold.held, hold.heldSun, hold.heldOcclusion, hold.heldShadow, hold.reentry ? ": " : "",
-					hold.reentry ? hold.reentry : "", WaitedText(), hold.actorsWithout3DFirst, hold.actorsWithout3DLast);
+					"the first world frame, {} now; the world's {} geometries are in the scene",
+					hold.frames, ms, mode, a_why, hold.held, hold.heldSun, hold.heldOcclusion, hold.heldShadow, hold.reentry ? ": " : "",
+					hold.reentry ? hold.reentry : "", WaitedText(), hold.actorsWithout3DFirst, hold.actorsWithout3DLast, hold.coverage.world);
 				return;
 			}
 			const auto& view = Scene::FrameView::Get();
 			const auto* publication = view.InstalledPublication();
 			const auto claims = PassCapture::Get().CurrentSet();
 			logger::warn(
-				"[DCLF] load hold: released after {} frames, {:.0f} ms ({}), {}; {} passes of DCLF's classes withheld. Still waiting: objects by reason: {}; "
+				"[DCLF] load hold: released after {} frames, {:.0f} ms ({}), {}. Still waiting: objects by reason: {}; "
 				"draw families {}; claims {}; the installed publication {} (built {}, committed at frame {}, the world's first frame {}); a view held this frame: "
 				"{}; waited for: {}; actors without 3D: {} at the first world frame, {} now. What is not ready stays withheld until it is. Claims gate: {}",
-				hold.frames, ms, mode, a_why, hold.withheld, WaitingText(publication), IndirectDraws::Get().DrawFamiliesWaiting(),
+				hold.frames, ms, mode, a_why, WaitingText(publication), IndirectDraws::Get().DrawFamiliesWaiting(),
 				claims ? (hold.settled ? "installed, unchanged" : "installed, changing") : "not installed", publication ? publication->sequence : 0ull,
 				publication && publication->built, publication ? publication->commitFrame : 0u, hold.firstFrame, hold.heldThisFrame ? "yes" : "no", WaitedText(),
 				hold.actorsWithout3DFirst, hold.actorsWithout3DLast, FrameDriver::Get().DescribeClaimsGate());
@@ -288,15 +345,21 @@ namespace DCLF::LoadHold
 			const std::uint32_t families = IndirectDraws::Get().DrawFamiliesWaiting();
 			// The startup pipeline step still building: the world shows once every object it lists can draw.
 			const bool precompiling = DrawPipelines::Get().PrecompileHoldsLoads();
-			a_waits = transient + families + (hold.heldThisFrame ? 1u : 0u) + hold.undrawn + (precompiling ? 1u : 0u);
+			const bool others = fresh && objectsSettled && stable && !families && !hold.heldThisFrame && !precompiling;
+			// Last, since it walks the world: nobody draws what the scene does not hold.
+			const bool compared = others && publication->tracked;
+			if (compared)
+				hold.coverage = SceneCoverage::Compare(*publication->tracked, kCoverageSamples);
+			const std::uint32_t missing = compared ? hold.coverage.missing : 0u;
+			a_waits = transient + families + (hold.heldThisFrame ? 1u : 0u) + missing + (precompiling ? 1u : 0u);
 			hold.waitedPublication += fresh ? 0u : 1u;
 			hold.waitedObjects += fresh && !objectsSettled ? 1u : 0u;
 			hold.waitedClaims += stable ? 0u : 1u;
 			hold.waitedFamilies += families ? 1u : 0u;
 			hold.waitedViews += hold.heldThisFrame ? 1u : 0u;
-			hold.waitedUndrawn += hold.undrawn ? 1u : 0u;
+			hold.waitedMissing += missing ? 1u : 0u;
 			hold.waitedPrecompile += precompiling ? 1u : 0u;
-			hold.peakUndrawn = (std::max)(hold.peakUndrawn, hold.undrawn);
+			hold.peakMissing = (std::max)(hold.peakMissing, missing);
 			if (fresh)
 				for (std::size_t why = 0; why < kSetWaitReasons; ++why)
 					if ((kSetTransientWaits >> why) & 1u)
@@ -304,55 +367,80 @@ namespace DCLF::LoadHold
 			// The load's objects are not in the tables yet, so nothing counts as progress or stall.
 			if (!fresh)
 				a_waits = ~0u;
-			return fresh && objectsSettled && stable && !families && !hold.heldThisFrame && !hold.undrawn && !precompiling;
+			return compared && !missing;
 		}
 	}
 
 	namespace
 	{
-		/** @brief Render thread. Logs what of DCLF's classes was withheld or not in the scene yet, at most every kAfterLogMs. */
+		/** @brief Render thread, in the window after a hold: posts a comparison of the world with the adopted scene, one at a time. */
+		void CompareAfterHold(const ScenePublication* a_publication)
+		{
+			auto& coverage = AfterCoverage();
+			if (!a_publication || !a_publication->tracked || MillisecondsSince(after.compared) < kCoverageEveryMs || coverage.running.exchange(true, std::memory_order_acq_rel))
+				return;
+			after.compared = std::chrono::steady_clock::now();
+			// Only the tracked keys cross: the publication's last release belongs to the frame's path.
+			const bool posted = ::RenderGraph::Frame::Detach(::RenderGraph::Frame::Executor::Background, "DCLF scene coverage",
+				[tracked = a_publication->tracked, since = after.since, hold = coverage.hold] {
+					auto& coverage = AfterCoverage();
+					const double ms = MillisecondsSince(since);
+					const auto result = SceneCoverage::Compare(*tracked, kCoverageSamples);
+					{
+						const std::scoped_lock lock(coverage.lock);
+						if (coverage.hold == hold) {
+							++coverage.checks;
+							coverage.peak = (std::max)(coverage.peak, result.missing);
+							if (result.missing) {
+								++coverage.missingChecks;
+								coverage.lastMs = ms;
+							}
+							for (const auto& missing : result.first)
+								if (coverage.samples.size() < kCoverageSamples && coverage.seen.insert(missing.geometry).second)
+									coverage.samples.push_back(MissingText(missing, coverage.released, "before the release", "after it"));
+						}
+					}
+					coverage.running.store(false, std::memory_order_release);
+				});
+			if (!posted)
+				coverage.running.store(false, std::memory_order_release);
+		}
+
+		/** @brief Render thread. Logs what waited to be drawn, and after a hold what was not in the scene yet, at most every kAfterLogMs. */
 		void WatchAfterHold()
 		{
-			const auto& stats = PassCapture::Get().GetStats();
 			if (after.since == std::chrono::steady_clock::time_point{})
 				after.since = std::chrono::steady_clock::now();
-			after.pending += stats.pendingWithheld;
-			after.baseMips += stats.baseMipsWithheld;
-			after.kept += stats.dclfKept;
 			++after.frames;
 			after.familyFrames += IndirectDraws::Get().DrawFamiliesWaiting() ? 1u : 0u;
-			if (const auto* publication = Scene::FrameView::Get().InstalledPublication())
+			const auto* publication = Scene::FrameView::Get().InstalledPublication();
+			if (publication)
 				for (std::size_t why = 0; why < kSetWaitReasons; ++why)
 					after.peakWaiting[why] = (std::max)(after.peakWaiting[why], publication->waiting[why]);
 			const double ms = MillisecondsSince(after.since);
-			if (ms < kAfterLogMs)
+			if (ms < kAfterLogMs) {
+				if (after.comparing)
+					CompareAfterHold(publication);
 				return;
-			const bool any = after.pending || after.baseMips || after.kept || after.familyFrames;
-			if (any || after.logged) {
-				std::string peaks;
-				for (std::size_t why = 0; why < kSetWaitReasons; ++why)
-					if (after.peakWaiting[why])
-						peaks += fmt::format("{}{} {}", peaks.empty() ? "" : ", ", kSetWaitReasonNames[why], after.peakWaiting[why]);
-				logger::info(
-					"[DCLF] not ready, withheld: {} passes of waiting objects (objects waiting, at most: {}), {} passes waiting for base mips, {} of {} "
-					"frames with a draw family waiting; not in the scene yet: {} passes of new objects of DCLF's classes; last {:.0f} ms",
-					after.pending, peaks.empty() ? "none" : peaks, after.baseMips, after.familyFrames, after.frames, after.kept, ms);
 			}
-			// The registration's values are from when the passes registered; the light's state is read now, frames later.
-			for (const auto& uncovered : PassCapture::Get().TakeUncoveredAccumulators())
-				logger::info(
-					"[DCLF] not in the scene yet: a shadow view DCLF did not cover when it registered: render mode {:#x}, {} passes of DCLF's classes in "
-					"scene frames {}-{}; now (scene frame {}): {}",
-					uncovered.renderMode, uncovered.passes, uncovered.firstFrame, uncovered.lastFrame, SceneClock::Step(),
-					ShadowViews::Get().DescribeAccumulator(uncovered.accumulator));
-			for (const auto& sample : PassCapture::Get().TakeKeptSamples(after.kept ? 12 : 0))
-				logger::info(
-					"[DCLF] not in the scene yet: '{}' ({}{}{}), {} passes into {} ({}), shader {}; set phases {:#x}, waiting phases {:#x}", sample.name,
-					sample.owner.empty() ? "no reference" : sample.owner, sample.hidden ? ", hidden" : "", sample.skinned ? ", skinned" : "", sample.passes,
-					sample.where,
-					sample.renderMode != ~0u ? fmt::format("accumulator render mode {:#x}", sample.renderMode) :
-											   std::string("render mode unknown: not the shadow modes' registration"),
-					sample.shader, sample.phases, sample.pending);
+			std::string peaks;
+			for (std::size_t why = 0; why < kSetWaitReasons; ++why)
+				if (after.peakWaiting[why])
+					peaks += fmt::format("{}{} {}", peaks.empty() ? "" : ", ", kSetWaitReasonNames[why], after.peakWaiting[why]);
+			const bool any = !peaks.empty() || after.familyFrames;
+			if (any || after.logged)
+				logger::info("[DCLF] not ready, not drawn: objects waiting, at most: {}; {} of {} frames with a draw family waiting; last {:.0f} ms",
+					peaks.empty() ? "none" : peaks, after.familyFrames, after.frames, ms);
+			if (after.comparing) {
+				SceneCoverage::Want(false);
+				auto& coverage = AfterCoverage();
+				const std::scoped_lock lock(coverage.lock);
+				if (coverage.missingChecks)
+					logger::info("[DCLF] not in the scene yet after the load hold: at most {} geometries, in {} of {} comparisons, the last {:.0f} ms after the release; the first: {}",
+						coverage.peak, coverage.missingChecks, coverage.checks, coverage.lastMs, Joined(coverage.samples));
+				else
+					logger::info("[DCLF] after the load hold the scene held every geometry of the world in {} comparisons", coverage.checks);
+			}
 			after = {};
 			after.logged = any;
 			after.since = std::chrono::steady_clock::now();
@@ -498,6 +586,8 @@ namespace DCLF::LoadHold
 			hold = {};
 			hold.start = hold.progress = std::chrono::steady_clock::now();
 			hold.reentry = a_why;
+			hold.firstSequence = SceneCapture::NextSequence();
+			SceneCoverage::Want(true);
 			hold.loadEpoch = a_frame ? a_frame->loadEpoch : Snapshot::LoadEpoch();
 			withMenu.store(false, std::memory_order_relaxed);
 			StoreState(HoldState::Holding);
@@ -541,12 +631,12 @@ namespace DCLF::LoadHold
 			logger::info(
 				"[DCLF] load hold: still held after {:.0f} ms: {} game updates counted; frames skipped: scene repeated {}, no snapshot {}, render "
 				"repeat {}, sub-step {}, other load epoch {} (hold's {}, last seen {}); waits {} (best {}), {:.0f} ms since progress{}; unmet: "
-				"publication {}, objects {}, claims {}, families {}, views {}, undrawn {}, precompile {}",
+				"publication {}, objects {}, claims {}, families {}, views {}, not in the scene {}, precompile {}",
 				MillisecondsSince(hold.start), hold.frames, hold.skippedScene, hold.skippedSnapshot, hold.skippedRepeat, hold.skippedSub,
 				hold.skippedEpoch, hold.loadEpoch, hold.lastEpochSeen, a_waits == ~0u ? std::string("none") : std::to_string(a_waits),
 				hold.best == ~0u ? std::string("none") : std::to_string(hold.best), MillisecondsSince(hold.progress),
 				a_compiling ? ", compiling" : "", hold.waitedPublication, hold.waitedObjects, hold.waitedClaims, hold.waitedFamilies,
-				hold.waitedViews, hold.waitedUndrawn, hold.waitedPrecompile);
+				hold.waitedViews, hold.waitedMissing, hold.waitedPrecompile);
 		}
 
 		void LogHoldStatus(bool a_compiling) { LogHoldStatus(a_compiling, ~0u); }
@@ -636,10 +726,6 @@ namespace DCLF::LoadHold
 			hold.actorsWithout3DFirst = ActorsWithout3DInFrame();
 		}
 		hold.frames += snapshot->events.gameUpdates;
-		const auto& passes = PassCapture::Get().GetStats();
-		hold.withheld += passes.holdWithheld;
-		hold.undrawn = passes.holdNobody;
-		hold.undrawnSamples = PassCapture::Get().TakeHoldNobodySamples();
 		std::uint32_t waits = 0;
 		hold.settled = Settled(waits) ? hold.settled + 1 : 0;
 		// A cold shader cache builds for many seconds while the counts stand still, so every finished build counts as progress.

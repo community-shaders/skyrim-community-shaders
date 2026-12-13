@@ -549,6 +549,10 @@ namespace DCLF::Scene
 			if (!capture->unheld.contains(node))
 				capture->held.emplace_back(node);
 		PushCategoryRoots(*capture, categoryCapture.get(), categoryMirrorRecords, categoryMirrorCaptures);
+		std::vector<const void*> keys(capture->nodes.begin(), capture->nodes.end());
+		for (const auto& [root, entry] : capture->roots)
+			keys.push_back(root);
+		SceneCoverage::SetCategories(std::move(keys));
 		// Posted latest-wins after the roots' pushes, so the pass that takes it, or one before it, drains them. A new category node's content comes from
 		// the mirror and its references from the attaches' pins the coordinator keeps (Coordinator::KeepUncategorizedPins).
 		channels.categoryPosted.Post(std::make_unique<std::shared_ptr<const CategoryCapture>>(capture));
