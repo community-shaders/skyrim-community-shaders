@@ -186,6 +186,12 @@ namespace Snapshot::FrameCamera
 	*/
 	inline constexpr float kJumpDistance = 1024.0f;
 
+	/**
+	* @brief The jittered main block this module built for the render frame, whoever the passes read theirs from. Null before BeginRender,
+	* or without a game camera. For the diagnostics that compare it with the engine's block. Render owner.
+	*/
+	const globals::FrameBufferCache* BuiltMain();
+
 	/** @brief The render frame's jitter as BeginRender got it. Render owner. */
 	std::array<float, 2> Jitter();
 
