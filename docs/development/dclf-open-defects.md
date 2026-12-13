@@ -441,6 +441,16 @@ These differences from the engine are known, measured and left as they are. Each
     exposure settled, turning or pitching the game camera moves the frame and the main target by no more than their noise,
     indoors and out, in native Vulkan and D3D12. Exposure still adapting after a load, or the player's torch light, which turns
     with the player, can look like it.
+-   **With the sky hidden (console `ts`), shade stays lit in guest and native and is nearly black in D3D11.** The command sets
+    the sky's mode to none, so Skylighting's prepass does not run. D3D11 then draws with no probes bound: visibility reads 0
+    and takes the ambient light away. The graph keeps the last probes bound, so shade stays as lit as with the sky. D3D11 is
+    the wrong one. No worldspace of the game and its add-ons shows it: those whose lighting template turns the sky off
+    count as interiors, where Skylighting does not darken.
+-   **Detect Life's particles (spell shader 146) are brighter in guest and native than in D3D11.** Particle.hlsl leaves the
+    vertex colour of a greyscale technique alone, because it is a coordinate of the palette. The engine draws every Particle
+    technique from 0 to 3 with vertex shader 0, so D3D11's vertex stage has no greyscale define and converts the coordinate
+    to linear, which reads a darker part of the palette. DCLF builds the vertex stage with the technique. D3D11 is the wrong
+    one.
 
 ### Reflection faces take the main pass's lighting
 
