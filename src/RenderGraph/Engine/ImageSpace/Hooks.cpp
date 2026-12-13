@@ -320,7 +320,7 @@ namespace RenderGraph::Engine::ImageSpace
 				if (!InModule(target, OwnModule()))
 					check(Family::kEof, fmt::format("the HDR effect's call site in RenderEndOfFrameEffects leads to {:#x}, outside Community Shaders", target));
 			}
-			// The slot effects CS stages natively: Render (slot 1) and UpdateParams (slot 7) must be the game's or CS's (Legacy Graphics
+			// The slot effects CS stages: Render (slot 1) and UpdateParams (slot 7) must be the game's or CS's (Legacy Graphics
 			// Compatibility wraps the depth of field's Render).
 			const auto foreignSlot = [&](std::uint32_t a_slot, std::string a_why) {
 				config.foreignSlots |= static_cast<std::uint8_t>(1u << a_slot);
@@ -336,7 +336,7 @@ namespace RenderGraph::Engine::ImageSpace
 					foreignSlot(6, why);
 					foreignSlot(7, why);
 				}
-			for (const std::uint32_t slot : { 1u, 3u, 5u, 6u, 7u }) {
+			for (const std::uint32_t slot : { 0u, 1u, 2u, 3u, 5u, 6u, 7u }) {
 				const auto* object = effect(slot);
 				if (!object)
 					continue;
