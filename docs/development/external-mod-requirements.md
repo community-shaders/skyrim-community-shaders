@@ -303,17 +303,6 @@ contact listener to the main update without a read-then-clear gap.
 **Not exercised:** its `Collision_*` annotations, recoil animations and pitch modifier need Nemesis or Pandora output, which is
 not installed. Its default weapon collisions (vanilla swing events) ran in lane-combat and compat-render.
 
-## Improved Camera SE
-
-Its collision bumpers widen the player's character controller shape once per controller, and tell a new controller from the old
-one by its address alone (`BodyBumper::Update`). A load frees the controller and makes another, often at the same address, and then
-the new one keeps the engine's narrow shape.
-
-**Needed:** hold a reference to the controller it widened (`NiPointer<bhkCharacterController>`), or check that the controller's shape
-is still the one it made.
-
-**CS's workaround until then** (`src/Compat/ImprovedCamera.cpp`): the player's last four controllers stay referenced.
-
 ## CinematicDoF (CinematicDoFStandalone)
 
 CinematicDoF runs its depth of field
