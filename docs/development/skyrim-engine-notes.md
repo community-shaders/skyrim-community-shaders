@@ -2111,6 +2111,10 @@ AE 1.6.1170, decompiled for DCLF's particles.
     temporary effect (`0x1431374b0`, a `BSTArray<BSTempEffect>`, count `0x1431374c0`: `NiAVObject::Update` of the effect's 3D) and one
     a child of `BSParticleSystemManager` (`UpdateParticleSystemManagerJob` `0x1402c7470` -> `FUN_140e2a520`: the child's vfunc
     `0x160`), under the read lock `0x143284b90`. The "Shared particles" job (`0x1406d3720`) is in the post render stage.
+-   **Emission by distance.** `BSPSysLODModifier::Update` (`0x141511440`, slot `0x25`) takes the LOD metric (`+0x144`) of the fade node of
+    the system's shader property, which `BSFadeNode::OnVisible` writes in the cull: between the modifier's begin (`+0x30`) and end (`+0x34`)
+    it goes from 1 to the scales at `+0x38` and `+0x3c`, and stores them on the system as the emission scale (`+0x180`, the last one at
+    `+0x184`) and the size scale (`+0x188`). Without a property, or with the node's flags bit 15 set, it leaves or takes 1.
 -   **The draw.** `FUN_1414f2ad0` (the per-type draw of `SetupAndDrawPass`), type 1: count = `min(GetActiveVertexCount(), 0x800)`;
     maps `20 * 4 * count` bytes of the renderer's dynamic ring (`FUN_140e46cd0`, `FUN_140e46ed0`), fills them with `FUN_140e51320`, then
     `FUN_140e46f20`: index buffer `0x143286a40` (R16), stream 0 the static texture coordinates `0x143286a48` (stride 4), stream 1 the
@@ -2143,6 +2147,16 @@ AE 1.6.1170, decompiled for DCLF's particles.
     `R c s + T` (the model bound's centre folded in, which the vertices had subtracted), PreviousWorld the same; with `IndexedTexture`,
     VS b11 = the data's subtexture offsets (count * 16 bytes, zero to 0x80 rows), which `Effect.hlsl`'s `TEXCOORD_INDEX` applies to the
     corner's coordinates (`u' = o.y u + o.x`, `v' = o.w v + o.z`).
+-   **Strip particles** (`BSStripParticleSystem`, its data `BSStripPSysData`). The updates are `NiParticleSystem`'s, in a vtable of its own.
+    Each particle has a `StripData` (data `+0xa8`, stride 0x28): a ring of `StripPointData` (stride 0xb8), the point count `+0x08`, the
+    count the texture is spread over `+0x0c`, the ring's size `+0x10` and the oldest point `+0x14` (a word). The load makes every ring
+    three points longer than the file's maximum (data `+0xbc`). `FUN_140e51f00` (SE `0x140d76d80`) builds all strips into one triangle
+    strip of 0x28-byte vertices (position, a float3 texture coordinate, normal, RGBA8 colour), four a point: two ribbons, from the
+    point's vertices 0 and 1 and from 2 and 3, with degenerate triangles between the ribbons and between the strips. u goes from 0 in
+    steps of `1 / (count - 1)`, v is 0 and 1, the third coordinate is the particle's texture index, and the normal is the ribbon's side
+    vector. A strip of fewer than two points is left out. There is no sort, no distance fade and no turn to the camera.
+    `BSEffectShader::SetupGeometry` takes the geometry's plain world, without the bound's centre. `Falloff` is kept, unlike for quads,
+    and reads the normal as the vertex stage expands a mesh's (`n * 2 - 1`).
 -   **Precipitation** ("Particle: BSTriShape" in the census) is `BSParticleShaderProperty` (`GetRenderPasses` `0x1414c6890`, the Particle
     shader `0x14150da30`...) on its own geometry, the Precipitation feature's: not this path.
 
@@ -2210,6 +2224,11 @@ AE 1.6.1170, decompiled for DCLF's billboards.
     `0x140d3e650` runs: slot `0x2C` of `NiParticleSystem` (vtable `0x1419c3898`) is the system's update (`NiPSysUpdateCtlr`, the writer of its
     data, world and bound). `NiParticleSystem::UpdateWorldData` (slot `0x30`, `0x140dd4c90`) is empty. So the draw takes the
     system's world and particles as its last update (an update pass or a cull's turn) left them; nothing turns them per view afterwards.
+-   **A lagging bone under a billboard.** `BSLagBoneController` (NiRTTI AE id 411338) makes a bone trail behind its parent: the draugr's
+    eye trails. `+0x28` is the time of its last update (`-FLT_MAX` before the first, which takes the rest translation), `+0x58` the rest
+    translation, `+0x64` and `+0x68` the linear and rotation velocities, `+0x6c` the largest distance. It works in the world and writes
+    the bone's local translation through the parent's world rotation, which under a billboard is the last cull's turn. `local - rest`
+    through that same rotation is the lag in the world. A billboard that no cull has turned has the identity there.
 
 ## The empty fade node: the property's "no fade node" (T7f item 7)
 

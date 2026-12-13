@@ -2183,6 +2183,10 @@ milestones are written back onto them (`Features/Fades/FadeRecords.h`, `FadeScen
 -   `WriteFadeStores` makes the stores on the main thread at `Main::Update`'s entry: the fade, the flags' fade bits
     (`kFadeFlagMask`, atomically), and for leaf and tree roots the blend and levels (`+0x14C`, `+0x152`, `+0x153`). It pushes a
     mirror update, not a fade event. With DCLF off the stores are dropped.
+-   **The LOD metric** (`+0x144`) changes with every step of the camera, so it is no event. Its one reader left in the engine,
+    `BSPSysLODModifier::Update`, scales a particle system's emission and sizes by it: the modifier's hook (`Features/Fades/FadeWriters.cpp`)
+    stores the metric for the last frame start's main camera on the node first (`FadeState::MetricNow`). Left stale, a system whose node
+    was last written from afar would never emit.
 
 ### LOD cross-fades
 
@@ -2410,7 +2414,7 @@ engine blends it and DCLF does not, as with the opaque effects.
 ### Particles
 
 Effect-shaded `NiParticleSystem`s are drawn in the forward sort (Features/Particles: `ParticleSnapshots.*`, `ParticleRows.cpp`).
--   **Taken** (`ParticleRejectionOf`): exactly an `NiParticleSystem` with particle data, a blending alpha property, no decal flags and
+-   **Taken** (`ParticleRejectionOf`): exactly an `NiParticleSystem` or a `BSStripParticleSystem` with particle data, a blending alpha property, no decal flags and
     none of the unported effect variants; aligned systems only with `NiPSysData` velocities; local and world space alike.
     Rejections are census causes (`particle: not ported | class | no data | aligned | unblended | decal`).
 -   **Writer side.** Thunks after the update slots `0x2C`/`0x2D` copy what the quads need (positions, size, colour, rotation,
@@ -2427,6 +2431,13 @@ Effect-shaded `NiParticleSystem`s are drawn in the forward sort (Features/Partic
 -   **Draw**: `Effect.hlsl` `PARTICLES` under `DCLF_PARTICLE_PULL`: no vertex input but `SV_VertexID`, corners pulled
     (`DCLFParticleInput`). A forward object culled with the snapshot's bound and sorted by its centre.
 -   First-person particle members are expanded faced to the first-person eye.
+-   **Strip particle systems** (`BSStripParticleSystem`, `StripRows.cpp`): a second store (`ParticleSnapshots::Strips`) with the same
+    writer, and a palette rows class of its own. The writer turns each strip's ring of points into five rows a point: the point's
+    four vertices with the packed colour, the texture's u and two packed normals beside them, then v and the strip's place in the
+    block. The strips do not face the camera, so every render draws the rows as they are. The index list is a quad pattern with two
+    quads a point (`Core/Extensions/QuadPattern.h`, shared with the particle shader's class); `Effect.hlsl` joins point to point in
+    the engine's order, the first ribbon's quads before the second's, and folds what is left over to a point. A block holds at most
+    0x2000 points, what 16-bit indices name. Capacity is the system's particles times the points a strip keeps.
 -   **Master particle systems** (`Features/Particles/MasterParticles.cpp`):
     the particle manager's `BSMasterParticleSystem`s are parentless children of its array. They are unheld roots
     (`Api::UnheldRootsContribution`): category nodes filed under themselves, held by key alone, because the engine removes an
@@ -2471,16 +2482,21 @@ epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census
 What hangs under an `NiBillboardNode` is turned by DCLF, on the CPU, to the camera the render draws with
 (`Core/Gpu/PlacementRows/BillboardRow.h`; Features/Billboards has the toggle). Every pass then reads a finished placement row and knows
 nothing of billboards. Particle systems under billboard nodes take the particle path.
--   **Classification**: any leaf that is neither skinned nor a particle system, with any shader and under any number of billboard nodes,
+-   **Classification**: any leaf that is not a particle system, skinned or not, with any shader and under any number of billboard nodes,
     first-person entries included. The face mode is read at AE's `+0x128` (`PlacementRows::BillboardFaceMode`), not CommonLib's
     `NiBillboardNode::userFlags` (the wrong offset in this build).
 -   **Sample** (`PlacementRows::SampleTurn`, with every transform half): the outermost node's world before its turn (parent world x
-    local), the transform from each billboard to the next and to the leaf, the face modes and the model bound (`TurnRows`). It reads
-    nothing a cull writes, so a still object is sampled once, however the camera moves. The row's own transform half holds the unturned
+    local), the transform from each billboard to the next and to the leaf, the face modes and the model bound (`TurnRows`). A skin adds
+    one matrix a bone, from the innermost billboard to the bone's skin space: a draugr's eye trails are skinned to bones under the
+    billboard. A bone that a `BSLagBoneController` makes trail behind is put at rest in the matrix, and its lag goes beside it as an
+    offset in the world, where it doesn't depend on the turn. The skin's sphere encloses the bones' own at rest, grown by each lag's
+    length, because such a skin's model bound is empty in the file. Apart from the rotation the lag was written through, the sample
+    reads nothing a cull writes, so a still object is sampled once, however the camera moves. The row's own transform half holds the unturned
     values until the upload.
 -   **The turn** (`FrameValues::Impl::TurnDrawn`): each upload's last step on the rows, after the presentation blend, with the render's
     drawn camera. For each billboard from the outermost: the port of `0x140d3e650` (`TurnedRotation`, all six modes), then the transform
-    to the one below. The blend interpolates the turn's matrices, not the turned world. PreviousWorld is the world the last upload sent.
+    to the one below. A skin's palette block gets the last billboard's turned world times its bones, each moved by its lag. The blend interpolates the turn's
+    matrices, not the turned world. PreviousWorld is the world the last upload sent.
     A row is turned again only when its sample, its blend or the camera changed. The live sphere follows the turned bound.
 -   **Shadows** read the same row: no light's cull has camera-related updates, so the engine's shadows have the main camera's turn too.
 -   **A particle system under a billboard** needs no turn: the engine draws the world and particles of its last update, which the
@@ -3327,8 +3343,8 @@ Nothing of the world in the graph modes: `Main::RenderWorld`, `RenderDepth`, `Re
 entered. CS draws what is not an object of DCLF's set with families of its own (water, sky, grass, precipitation, blood splatter, the
 menus' scenes; `Features/`), and what no one draws yet is a gap:
 -   **Classes DCLF refuses**: the effect variants not ported (sky objects,
-    wireframe, the effect Lighting variant without Light Limit Fix, projected UV, unrecognised blend pairs, membrane, strip and mesh
-    particle systems, skins under billboards), and an object whose geometry
+    wireframe, the effect Lighting variant without Light Limit Fix, projected UV, unrecognised blend pairs, membrane, mesh
+    particle systems), and an object whose geometry
     buffer the game can map (`UnstableBuffer`; none in Whiterun with this load order, a RaceMenu body morph elsewhere). The log names
     them, each name once and up to 16 a reason, hidden objects apart (`RefusedNames`). A name may be of an object of which nothing
     would show, such as an unused overlay slot.
