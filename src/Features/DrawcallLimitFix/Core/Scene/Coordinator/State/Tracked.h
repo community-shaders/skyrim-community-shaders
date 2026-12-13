@@ -108,17 +108,14 @@ namespace DCLF::Scene
 			// perFrame means its inputs change every frame. It is set by a classifying evaluation and kept.
 			bool perFrame = false;
 			bool perFrameListed = false;
-			// Why it is per frame: it moves, is skinned or is an actor's. While its classification stands the light path retakes only an
-			// actor's verdict and a skin's partitions, and only when an event names it.
+			// Why it is per frame: it moves, is skinned or is an actor's. Never 0 while perFrame. While its classification stands the light
+			// path retakes only a skin's partitions, and only when an event names it.
 			std::uint32_t lightTraits = 0;
 			std::uint32_t movedWalk = 0;
 			// With several references on its chain, the innermost is here and the outermost in moveKeyOuter. With none, its category node.
 			const void* moveKey = nullptr;
 			const void* moveKeyOuter = nullptr;
-			// Owed to the next per-frame walk, since the event walk skips per-frame entries. Otherwise the first-person switch's hide
-			// of the third-person skeleton would be lost.
-			std::vector<const RE::NiAVObject*> hiddenChain;
-			bool hiddenEventOwed = false;
+			std::vector<const RE::NiAVObject*> hiddenChain;  // the nodes whose hidden stores name it (DrainHiddenEvents)
 			const void* listedProperty = nullptr;
 			const void* listedAlpha = nullptr;
 			const void* listedEmittance = nullptr;  // external emittance's shared colour (emittanceEvents)

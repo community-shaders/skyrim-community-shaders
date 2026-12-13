@@ -38,7 +38,6 @@ namespace DCLF::Scene
 			std::array<std::uint32_t, 16> notTriShapeByType{};  // NotTriShape verdicts by the geometry's type byte (+0x150)
 			std::uint32_t classifyHits = 0;
 			std::uint32_t rootAdmitted = 0;  // records of objects Coordinator::RootAdmitted takes without their flags
-			std::uint64_t verdictsChecked = 0, verdictsSkipped = 0;
 			std::uint64_t leafMissing = 0;  // leafStats.missing
 			std::array<double, static_cast<std::size_t>(BuildPart::Count)> partMs{};  // the chunk's PartTimer (CS_DCLF_PROFILE)
 			std::array<double, static_cast<std::size_t>(EvaluateKind::Count)> evaluateKindMs{};
@@ -137,7 +136,7 @@ namespace DCLF::Scene
 			std::uint32_t walks = 0, full = 0;
 			std::uint64_t evaluated = 0, perFrame = 0, pending = 0, property = 0, node = 0, roots = 0, geometryDirty = 0, restored = 0, moved = 0, kept = 0;
 			std::uint64_t propertyEvents = 0, nodeEvents = 0;
-			std::uint64_t switchEvents = 0, switchChanges = 0, switchCatchUps = 0, switchReclassified = 0, attachCatchUps = 0;
+			std::uint64_t switchChanges = 0, switchCatchUps = 0, switchReclassified = 0;
 			std::uint64_t live = 0;
 			std::uint32_t evaluatedMax = 0;
 		} delta;

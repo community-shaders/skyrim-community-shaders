@@ -171,7 +171,7 @@ namespace DCLF
 	void SceneTracker::Push(Event* a_event)
 	{
 		// Only edits that should reach the frame at once wake the pump and are stamped for latency: world attaches, detaches, hidden bits,
-		// leaf swaps, property and alpha values. Per-frame node and geometry values wake nothing.
+		// leaf swaps, a switch's selection, property and alpha values. Per-frame node and geometry values wake nothing.
 		SceneWake source = SceneWake::Count;
 		switch (a_event->type) {
 		case EventType::Attached:
@@ -191,6 +191,8 @@ namespace DCLF
 				source = SceneWake::PropertyUpdate;
 			else if (std::holds_alternative<SceneCapture::AlphaRecord>(a_event->update.record))
 				source = SceneWake::AlphaUpdate;
+			else if (a_event->update.fields & SceneCapture::NodeRecord::kSwitch)
+				source = SceneWake::SwitchEvent;
 			break;
 		case EventType::Stacked:
 			if (a_event->stackedWakes)

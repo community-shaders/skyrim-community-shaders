@@ -91,12 +91,8 @@ namespace DCLF::Scene
 		GeometryConstants constants{};
 	};
 
-	/** @brief The switches the render thread brings up to date at frame start (Coordinator::ListSwitchCatchUps). */
-	struct SwitchCatchUp
-	{
-		std::vector<RE::NiPointer<RE::NiAVObject>> listed;  // caught up if their selection is not current
-		std::vector<SwitchEvent> switches;                  // caught up if their index moved, or always when structural
-	};
+	/** @brief The switches the render thread brings up to date at frame start if their selection is not current (Coordinator::ListSwitchCatchUps). */
+	using SwitchCatchUp = std::vector<RE::NiPointer<RE::NiAVObject>>;
 
 	/** @brief An attach whose ancestor `missing` came into the world by no attach a hook saw: the render thread takes that one again. */
 	struct AttachRetake
@@ -146,6 +142,6 @@ namespace DCLF::Scene
 		std::atomic<bool> categoryDetachSeen{ false };  // a pass drained a detach: the next frame start's category capture is forced
 
 		AccumulateInputCounters accumulateInputs;
-		std::atomic<std::uint64_t> catchUpsBySwitch{ 0 }, catchUpsByAttach{ 0 }, catchUpNs{ 0 };
+		std::atomic<std::uint64_t> catchUps{ 0 }, catchUpNs{ 0 };
 	};
 }

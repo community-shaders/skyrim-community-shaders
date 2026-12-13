@@ -903,10 +903,9 @@ namespace DCLF::Scene
 				// Diagnostic only. Pointers are never dereferenced.
 				if (Diagnostics::Armed<Diagnostics::RootViewHidden>() && FirstViewRoot()) {
 					const auto& globals = FrameGlobals::Current();
-					const auto& skeleton = globals.firstPersonGeometry;
 					const bool sameRoot = ViewRootEntry(a_tracked.categoryNode);
-					if (sameRoot ||
-						std::binary_search(skeleton.begin(), skeleton.end(), static_cast<const RE::NiAVObject*>(static_cast<const void*>(a_tracked.geometry.get()))))
+					if (sameRoot || (globals.firstPersonGeometry &&
+						std::ranges::binary_search(*globals.firstPersonGeometry, static_cast<const RE::NiAVObject*>(static_cast<const void*>(a_tracked.geometry.get())))))
 						Diagnostics::Notify(Diagnostics::RootViewHidden{ *this, a_tracked.geometry.get(), a_tracked.categoryNode, FirstViewRoot(), sameRoot, key, depth,
 							(record->flags & static_cast<std::uint32_t>(RE::NiAVObject::Flag::kHidden)) != 0, globals.cullHidden });
 				}

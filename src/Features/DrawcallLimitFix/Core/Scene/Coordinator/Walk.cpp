@@ -188,11 +188,10 @@ namespace DCLF::Scene
 			d.ownerSet = true;
 			d.owner = Extensions::OwnerClassOf(*leaf.node);
 		}
-		// A classification stands until an event writes the entry again. Per-frame entry classes and actors' frame verdicts are retaken every frame.
-		const bool rereads = entry.perFrame && (!entry.lightTraits || (entry.lightTraits & kTraitOwnerClass));
-		bool cached = !classifiedEveryFrame && entry.candidateFrame != 0;
+		// A classification stands until an event writes the entry again. A per-frame entry class is classified every time.
+		const bool cached = !classifiedEveryFrame && entry.candidateFrame != 0;
 		if (cached) {
-			if (!EvaluateKeptVerdict(entry, leaf, rereads, c, a_out))
+			if (!EvaluateKeptVerdict(entry, leaf, c, a_out))
 				return;
 		} else if (!EvaluateStaticVerdict(entry, leaf, c, a_out, timer)) {
 			return;
@@ -208,22 +207,11 @@ namespace DCLF::Scene
 		a_out.skinLodWord = a_out.lodChain ? 0u : SkinPartitions::LodOf(leaf);
 	}
 
-	bool Coordinator::EvaluateKeptVerdict(const Tracked& entry, const SceneCapture::LeafView& leaf, bool rereads, EvalCounters& a_counters, EvalResult& a_out) const
+	bool Coordinator::EvaluateKeptVerdict(const Tracked& entry, const SceneCapture::LeafView& leaf, EvalCounters& a_counters, EvalResult& a_out) const
 	{
 		auto& c = a_counters;
-		auto& d = a_out.delta;
-		Ineligible reason;
 		bool shadowOnly = false;  // not the main pass's, but a caster the shadow epochs draw (kObjectShadowOnly)
-		reason = entry.candidateReason;
-		// Under a switch the verdict follows the selection, which changes without an event, as for a harvested plant. So it is retaken every frame.
-		const bool frameVerdict = reason == Ineligible::None || reason == Ineligible::Switch ||
-		                          (rereads && (reason == Ineligible::Hidden || reason == Ineligible::Actor));
-		if ((entry.parentReason == Ineligible::Switch || rereads) && frameVerdict) {
-			reason = ClassifyFrame(entry);
-			d.candidateSet = true;
-			d.candidateFrame = reason != entry.candidateReason ? PassStamp() : entry.candidateFrame;
-			d.candidateReason = reason;
-		}
+		const Ineligible reason = entry.candidateReason;
 		++c.ineligible[static_cast<std::size_t>(reason)];
 		a_out.reason = reason;
 		if (reason == Ineligible::NotTriShape)
@@ -1333,22 +1321,14 @@ namespace DCLF::Scene
 		return traits;
 	}
 
-	std::pair<bool, std::uint32_t> Coordinator::PerFrameFrom(std::uint32_t a_traits, Ineligible a_reason, bool a_mayRecord)
+	std::pair<bool, std::uint32_t> Coordinator::PerFrameFrom(std::uint32_t a_traits, bool a_mayRecord)
 	{
-		// Per frame when a frame can change its record. An actor's equipment is shown, hidden and swapped with no event.
+		// Per frame when its placement or palette may change each frame. An actor's skeleton moves with nothing on its chain to say so.
 		// Root-bound motion and animated shading are not per frame, since the root pass and shading events cover them.
 		const std::uint32_t traits = a_traits;
 		const std::uint32_t moving = traits & ~kTraitAnimatedShading;
-		const bool frameVerdict = a_reason == Ineligible::Hidden || a_reason == Ineligible::Switch || a_reason == Ineligible::Actor;
-		const bool perFrame = (a_mayRecord && moving && moving != kTraitRootMoves && moving != kTraitEntryClass) || (traits & kTraitOwnerClass) ||
-		                      (frameVerdict && (traits & kTraitMoves));
-		// The light path takes only an actor's verdict recheck and a skin's partitions, when an event names the entry.
-		// An entry that cannot have a record is written in full.
-		const std::uint32_t light = perFrame && a_mayRecord &&
-		                                    !(traits & ~(kTraitMoves | kTraitRootMoves | kTraitAnimatedShading | kTraitSkin | kTraitOwnerClass | kTraitEntryClass)) ?
-		                                traits :
-		                                0u;
-		return { perFrame, light };
+		const bool perFrame = a_mayRecord && moving && moving != kTraitRootMoves && moving != kTraitEntryClass;
+		return { perFrame, perFrame ? traits : 0u };
 	}
 
 	std::pair<bool, std::uint32_t> Coordinator::PerFrameMerge(const Tracked& a_tracked, const EvalResult& a_result)
@@ -1359,25 +1339,7 @@ namespace DCLF::Scene
 			if (RootMoves(a_tracked.entryRoot, now))
 				traits |= kTraitRootMoves;
 		}
-		return PerFrameFrom(traits, a_tracked.candidateReason, a_result.mayRecord);
-	}
-
-	bool Coordinator::FrameVerdictKept(const Tracked& a_tracked, EvalCounters& a_counters) const
-	{
-		// Pure. The same verdict writes the same record except placement and palette, which the light path takes.
-		const Ineligible cached = a_tracked.candidateReason;
-		const bool frameVerdict = cached == Ineligible::None || cached == Ineligible::Switch || cached == Ineligible::Hidden || cached == Ineligible::Actor;
-		if (!frameVerdict)
-			return true;
-		// Its inputs all have events or are retaken here, so without one it stands.
-		const bool announced = a_tracked.hiddenEventOwed || a_tracked.parentReason == Ineligible::Switch || !hiddenGating || a_tracked.hiddenChain.empty() ||
-		                       ViewRootEntry(a_tracked.categoryNode);
-		if (!announced) {
-			++a_counters.verdictsSkipped;
-			return true;
-		}
-		++a_counters.verdictsChecked;
-		return ClassifyFrame(a_tracked) == cached;
+		return PerFrameFrom(traits, a_result.mayRecord);
 	}
 
 	std::uint32_t Coordinator::FanoutMode(std::size_t a_count, std::size_t a_least) const
@@ -1413,11 +1375,7 @@ namespace DCLF::Scene
 		} kindSample{ profileKinds ? &a_counters : nullptr, r.kind, profileKinds ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{} };
 		if (a_light && entry.lightTraits && entry.perFrame && entry.fullWalk != walkSerial && entry.candidateFrame != 0) {
 			const bool recorded = entry.slot != kNoObjectSlot && entry.objectStamp == objectStamp;
-			bool kept = true;
-			if (entry.lightTraits & kTraitOwnerClass)
-				kept = recorded && FrameVerdictKept(entry, a_counters);
-			else
-				kept = recorded;
+			bool kept = recorded;
 			if (kept && recorded && (entry.lightTraits & kTraitSkin)) {
 				const auto* record = mirror.Geometry(geometry);
 				const std::uint32_t rows = record ? SkinPalettes::RowsOf(*record) : 0u;
@@ -1490,8 +1448,6 @@ namespace DCLF::Scene
 				++stats->evaluateKindCount[static_cast<std::size_t>(kind)];
 			}
 		} kindSample{ a_profileKinds ? &stats : nullptr, r.kind, a_profileKinds ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{} };
-		// Evaluated after the pass's hidden events drained, so what they owed is paid.
-		entry.hiddenEventOwed = false;
 		if (r.light && MergeLight(geometry, entry, r, a_timer)) {
 			NoteMover(geometry, entry, false);
 			return;
@@ -1586,8 +1542,6 @@ namespace DCLF::Scene
 			stats.notTriShapeByType[i] += c.notTriShapeByType[i];
 		stats.classifyHits += c.classifyHits;
 		stats.rootAdmitted += c.rootAdmitted;
-		stats.verdictsChecked += c.verdictsChecked;
-		stats.verdictsSkipped += c.verdictsSkipped;
 		leafStats.missing += c.leafMissing;
 		for (std::size_t p = 0; p < c.partMs.size(); ++p)
 			stats.partMs[p] += c.partMs[p];
@@ -1798,7 +1752,7 @@ namespace DCLF::Scene
 		scheduleScope.reset();
 		{
 			DCLF_SCENE_PART(SwitchEvents, "CS.DCLF.Scene.SwitchEvents");
-			ApplySwitchEvents(full);
+			ApplySwitchesSelected(full);
 		}
 		{
 			DCLF_SCENE_PART(Evaluate, "CS.DCLF.Scene.Evaluate");
@@ -1898,19 +1852,12 @@ namespace DCLF::Scene
 				perFrameSet.pop_back();
 				continue;
 			}
-			std::uint32_t why = 0;
-			if (gating && !MoverDue(*entry, item.geometry, why)) {
+			if (gating && !MoverDue(*entry, item.geometry)) {
 				++gate.skipped;
 				++i;
 				continue;
 			}
-			if (gating) {
-				++gate.due;
-				gate.moved += why == 1 || why == 5 ? 1u : 0u;
-				gate.owed += why == 2 ? 1u : 0u;
-				gate.firstPerson += why == 3 ? 1u : 0u;
-				gate.fullEveryFrame += why == 4 ? 1u : 0u;
-			}
+			gate.due += gating ? 1u : 0u;
 			Schedule(item.geometry, *entry, false);
 			++i;
 		}
