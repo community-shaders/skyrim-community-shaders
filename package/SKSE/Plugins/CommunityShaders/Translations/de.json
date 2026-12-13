@@ -3110,7 +3110,6 @@
     "feature.post_processing.lut.map_per_channel": "Pro Kanal abbilden",
     "feature.post_processing.lut.name": "LUT",
     "feature.post_processing.lut.relative_path_starts_from_game_executable_directory_supports": "Der relative Pfad beginnt im Verzeichnis der Spiel-Executable. Unterstützt das Format dds/bmp/png.",
-    "feature.post_processing.lut.scene_scope_tooltip": "LUTs können nicht überblendet werden, daher lassen sie sich nur für Nur Innenbereich und Orte ohne Tageszeit festlegen.",
     "feature.post_processing.lut.scene_texture": "Szenentextur: %s",
     "feature.post_processing.lut.scene_texture_inherited": "Szenentextur: übernommen",
     "feature.post_processing.lut.section_mapping": "Abbildung",
@@ -5677,5 +5676,6 @@
     "ui.table_filter.search_in": "Suchen in",
     "ui.worldspace_list.add_current": "Aktuelle Welt hinzufügen ({name})",
     "ui.worldspace_list.editor_id": "Editor-ID der Welt",
-    "ui.worldspace_list.remove_tooltip": "Aus der Liste entfernen"
+    "ui.worldspace_list.remove_tooltip": "Aus der Liste entfernen",
+    "feature.post_processing.lut.scene_scope_tooltip": "LUTs können nicht überblendet werden, daher lassen sie sich nur für Nur Innenbereich und Orte ohne Tageszeit festlegen."
 }

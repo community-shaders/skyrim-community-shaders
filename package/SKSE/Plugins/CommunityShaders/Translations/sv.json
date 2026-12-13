@@ -3110,7 +3110,6 @@
     "feature.post_processing.lut.map_per_channel": "Mappa per kanal",
     "feature.post_processing.lut.name": "LUT",
     "feature.post_processing.lut.relative_path_starts_from_game_executable_directory_supports": "Relativ sökväg börjar i spelets körbara katalog. Stöder formaten dds, bmp och png.",
-    "feature.post_processing.lut.scene_scope_tooltip": "LUT:ar kan inte blandas och kan därför bara anges för Endast interiör och platser utan tid på dygnet.",
     "feature.post_processing.lut.scene_texture": "Scentextur: %s",
     "feature.post_processing.lut.scene_texture_inherited": "Scentextur: ärvd",
     "feature.post_processing.lut.section_mapping": "Mappning",
@@ -5677,5 +5676,6 @@
     "ui.table_filter.search_in": "Sök i",
     "ui.worldspace_list.add_current": "Lägg till aktuellt världsområde ({name})",
     "ui.worldspace_list.editor_id": "Redigerar-ID för världsområde",
-    "ui.worldspace_list.remove_tooltip": "Ta bort från listan"
+    "ui.worldspace_list.remove_tooltip": "Ta bort från listan",
+    "feature.post_processing.lut.scene_scope_tooltip": "LUT:ar kan inte blandas och kan därför bara anges för Endast interiör och platser utan tid på dygnet."
 }

@@ -3110,7 +3110,6 @@
     "feature.post_processing.lut.map_per_channel": "Mapper par canal",
     "feature.post_processing.lut.name": "LUT",
     "feature.post_processing.lut.relative_path_starts_from_game_executable_directory_supports": "Le chemin relatif commence dans le dossier de l'exécutable du jeu. Prend en charge les formats dds/bmp/png.",
-    "feature.post_processing.lut.scene_scope_tooltip": "Les LUT ne peuvent pas se mélanger ; elles ne peuvent donc être définies que pour les ensembles Intérieur uniquement et de lieu sans moment de la journée.",
     "feature.post_processing.lut.scene_texture": "Texture de scène : %s",
     "feature.post_processing.lut.scene_texture_inherited": "Texture de scène : héritée",
     "feature.post_processing.lut.section_mapping": "Mapping",
@@ -5677,5 +5676,6 @@
     "ui.table_filter.search_in": "Rechercher dans",
     "ui.worldspace_list.add_current": "Ajouter le monde actuel ({name})",
     "ui.worldspace_list.editor_id": "ID d'éditeur du monde",
-    "ui.worldspace_list.remove_tooltip": "Retirer de la liste"
+    "ui.worldspace_list.remove_tooltip": "Retirer de la liste",
+    "feature.post_processing.lut.scene_scope_tooltip": "Les LUT ne peuvent pas se mélanger ; elles ne peuvent donc être définies que pour les ensembles Intérieur uniquement et de lieu sans moment de la journée."
 }

@@ -3108,7 +3108,6 @@
     "feature.post_processing.lut.map_per_channel": "逐通道映射",
     "feature.post_processing.lut.name": "LUT",
     "feature.post_processing.lut.relative_path_starts_from_game_executable_directory_supports": "相对路径从游戏可执行文件目录开始。支持 dds/bmp/png 格式。",
-    "feature.post_processing.lut.scene_scope_tooltip": "LUT 无法混合，因此只能设置为仅室内，或设置为不含日夜时段的地点集合。",
     "feature.post_processing.lut.scene_texture": "场景纹理：%s",
     "feature.post_processing.lut.scene_texture_inherited": "场景纹理：继承",
     "feature.post_processing.lut.section_mapping": "映射",
@@ -5675,5 +5674,6 @@
     "ui.table_filter.search_in": "搜索范围",
     "ui.worldspace_list.add_current": "添加当前世界空间（{name}）",
     "ui.worldspace_list.editor_id": "世界空间编辑器 ID",
-    "ui.worldspace_list.remove_tooltip": "从列表中移除"
+    "ui.worldspace_list.remove_tooltip": "从列表中移除",
+    "feature.post_processing.lut.scene_scope_tooltip": "LUT 无法混合，因此只能设置为仅室内，或设置为不含日夜时段的地点集合。"
 }

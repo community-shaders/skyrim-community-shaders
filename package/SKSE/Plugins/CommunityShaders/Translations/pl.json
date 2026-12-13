@@ -3110,7 +3110,6 @@
     "feature.post_processing.lut.map_per_channel": "Mapuj dla każdego kanału",
     "feature.post_processing.lut.name": "LUT",
     "feature.post_processing.lut.relative_path_starts_from_game_executable_directory_supports": "Ścieżka względna zaczyna się od katalogu pliku wykonywalnego gry. Obsługuje format dds/bmp/png.",
-    "feature.post_processing.lut.scene_scope_tooltip": "LUT-y nie mogą się mieszać, więc można je ustawić tylko dla Tylko wnętrz i zestawów lokacji bez pory dnia.",
     "feature.post_processing.lut.scene_texture": "Tekstura sceny: %s",
     "feature.post_processing.lut.scene_texture_inherited": "Tekstura sceny: dziedziczona",
     "feature.post_processing.lut.section_mapping": "Mapowanie",
@@ -5677,5 +5676,6 @@
     "ui.table_filter.search_in": "Szukaj w",
     "ui.worldspace_list.add_current": "Dodaj bieżący świat ({name})",
     "ui.worldspace_list.editor_id": "ID edytora świata",
-    "ui.worldspace_list.remove_tooltip": "Usuń z listy"
+    "ui.worldspace_list.remove_tooltip": "Usuń z listy",
+    "feature.post_processing.lut.scene_scope_tooltip": "LUT-y nie mogą się mieszać, więc można je ustawić tylko dla Tylko wnętrz i zestawów lokacji bez pory dnia."
 }

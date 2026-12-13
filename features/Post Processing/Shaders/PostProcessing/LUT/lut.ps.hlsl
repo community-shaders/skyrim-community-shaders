@@ -113,8 +113,7 @@ float3 ApplyLut(float3 color, int type, Texture2D<float3> lut, Texture3D<float3>
 	float3 result;
 	[branch] if (type <= 1)
 		result = ApplyLut1D(color, type == 1, lut, dims.x);
-	else
-		result = ApplyLut3D(color, type == 2, lut, lut3D, dims);
+	else result = ApplyLut3D(color, type == 2, lut, lut3D, dims);
 	return result;
 }
 
