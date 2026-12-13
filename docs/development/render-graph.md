@@ -863,7 +863,8 @@ lanes; new code uses them from the start.
 -   **Engine draw families: `DCLF::Family`** (`src/Features/DrawcallLimitFix/Core/Engine/Family/`). What a family that computes the
     engine's draws of a batch needs (the sky, the water, the shadow masks and the screen blood use it):
     - `BeginBatch()` at each batch: once a game frame it runs `GpuResources::Frame().BeginFrame()` (dropped leases, DXVK's buffer
-      moves), which grass and tree LOD otherwise ran alone.
+      moves), which grass and tree LOD otherwise ran alone. A family leases its buffers at each batch, so it follows a move by itself;
+      whoever keeps refs across frames reads the moves with its own cursor (`MovedSince`).
     - `LatchGeometry` (both buffers leased, the index range checked to its last byte and the stride against them, a triangle list only; an odd range's last index word reads 2 bytes past the buffer, inside DXVK's padded allocation; a refusal's numbers in its detail), `LatchViewport`
       (the camera's depth range less the depth bias mode's offset), `SlotTexture` (an
       import, a published export refused, an empty slot a null view of its declared kind: `GpuTextures::NullOf`), `SlotSampler`,

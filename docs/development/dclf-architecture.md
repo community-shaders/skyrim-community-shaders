@@ -427,6 +427,17 @@ for while no group collects joins the next one, so nothing is refused or dropped
     and `GpuResources::Frame()` (the render thread's tree LOD meshes), each its maps' only user. Lookup and texture owners are
     cleanup-queue owners (`ResourceCleanupQueue::Make`, `ExecutionResourceLease`), so the last drop anywhere destroys nothing
     there.
+-   **Moved buffers** (`Core/Gpu/MovedBuffers.h`). A buffer under a lease can get a new place in memory; the old one keeps the same
+    contents until its last lease goes. Each registry logs the moves, and every user that keeps refs across frames reads the log with
+    a cursor of its own; one that fell behind the log checks all it keeps. The scene tables (`FollowMovedGeometry`, through
+    `BufferSlots`, buffer to slots) and the grass and tree LOD mirrors (`FollowMoves`, every commit, also when their tables do not
+    fit) lease again, write the new refs into their rows in place and retire the old leases behind whatever still names them.
+    - Only the geometry row changes. The objects' draw templates (`SceneTables::draws`) keep the place they were made with, and
+      nothing may take it from there: a mesh shared by thousands of objects costs one row.
+    - The index pool keeps the slot's range and copies nothing, since `GeometryBuffers::indexContents` did not change. It takes the new source
+      first, because a relayout copies every range again.
+    - A kept revision stays (`SceneTables::geometryShapes`, the witness's word, does not change). The CPU pipeline's scene lists do embed
+      the refs and the index address, so they write every sequence of the slot's objects again.
 
 ### Messages, not shared state
 
