@@ -863,7 +863,7 @@
     "feature.category.materials": "マテリアル",
     "feature.category.other": "その他",
     "feature.category.post_processing": "ポストプロセス",
-    "feature.category.sky": "空",
+    "feature.category.sky": "空と天候",
     "feature.category.utility": "ユーティリティ",
     "feature.category.water": "水",
     "feature.cloud_shadows.description": "地形の上を移動するリアルな雲の影を追加します。雲が頭上を通過するたびに照明が動的に変化し、大気の没入感を高めます。",

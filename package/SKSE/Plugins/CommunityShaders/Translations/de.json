@@ -865,7 +865,7 @@
     "feature.category.materials": "Materialien",
     "feature.category.other": "Sonstiges",
     "feature.category.post_processing": "Nachbearbeitung",
-    "feature.category.sky": "Himmel",
+    "feature.category.sky": "Himmel "feature.category.sky": "Himmel" Wetter",
     "feature.category.utility": "Hilfsmittel",
     "feature.category.water": "Wasser",
     "feature.cloud_shadows.description": "Fügt realistische Wolkenschatten hinzu, die über die Landschaft ziehen. Wenn Wolken vorüberziehen, entstehen dynamische Lichtwechsel, die die Atmosphäre verstärken.",
