@@ -465,7 +465,8 @@ namespace DCLF::ScenePublish::ValueLane
 		const auto tree = TreeLane::Read();
 		std::uint64_t gone = 0;
 		for (const auto& [key, place] : owed)
-			if (const auto* entry = tree->Find(key); entry && (!place || entry->Geometry()) && SceneCapture::InWorld(&At(key))) {
+			// The tree holds a kept entry's object. One that ended since it was owed may be freed.
+			if (const auto* entry = tree->Find(key); entry && tree->Kept(*entry) && (!place || entry->Geometry()) && SceneCapture::InWorld(&At(key))) {
 				if (place)
 					reads.Place(static_cast<const RE::BSGeometry&>(At(key)));
 				else
