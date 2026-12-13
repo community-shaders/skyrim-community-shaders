@@ -1,13 +1,10 @@
-// The engine's occlusion queries answered by the render graph. See OcclusionQueries.h.
+// Occlusion queries the render graph counts. See OcclusionQueries.h.
 
 #include "RenderGraph/Engine/Queries/OcclusionQueries.h"
 #include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameClock.h"
 
-#include "Utils/Switches.h"
 #include "Utils/Logging.h"
 
 #include <algorithm>
@@ -33,7 +30,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 {
 	namespace
 	{
-		// The first answers are logged one by one, then a summary per ring slot every kSummaryReads answers.
+		// The first answers are logged one by one, then a summary per slot every kSummaryReads answers.
 		constexpr std::uint32_t kLoggedAnswers = 12;
 		constexpr std::uint32_t kSummaryReads = 100;
 
@@ -41,27 +38,23 @@ namespace RenderGraph::Engine::OcclusionQueries
 
 		struct Slot
 		{
-			bool graph = false;  // the graph answers it: from its first BeginQuery on
-			bool begun = false;
+			bool begun = false;   // a Bracket began it
 			bool ready = false;
-			bool taken = false;   // a CS-owned slot's answer was taken (Take)
-			std::uint64_t tag = 0;  // a CS-owned slot's tag from Begin
+			bool taken = false;   // its answer was taken (Take)
+			std::uint64_t tag = 0;
 			std::uint32_t value = 0;
 			std::uint32_t last = 0;
-			// Set at BeginQuery from the bracket.
-			bool hasSkipAnswer = false;
-			std::uint32_t skipAnswer = 0;
 			std::shared_ptr<Ring> ring;
 			std::uint32_t range = 0;
 			std::uint64_t generation = 0;
 			std::uint32_t query = 0;
-			std::uint32_t reads = 0, notReady = 0, minimum = kNotReady, maximum = 0;
+			std::uint32_t reads = 0, notReady = 0, minimum = UINT32_MAX, maximum = 0;
 			std::uint64_t sum = 0;
 		};
 
 		struct Counters
 		{
-			std::atomic<std::uint64_t> graphAnswers{ 0 }, notReady{ 0 }, skipped{ 0 }, waits{ 0 };
+			std::atomic<std::uint64_t> answers{ 0 }, notReady{ 0 }, skipped{ 0 };
 		};
 
 		struct Globals
@@ -79,28 +72,10 @@ namespace RenderGraph::Engine::OcclusionQueries
 			return globals;
 		}
 
-		thread_local Bracket* current = nullptr;
-
 		Util::ReasonLog& Skips()
 		{
 			static Util::ReasonLog log("[ORG] occlusion queries: a query answers its last count", spdlog::level::warn);
 			return log;
-		}
-
-		/** @brief The ring slot of a pointer into the engine's ring, or kNoSlot. */
-		std::int32_t SlotOf(ID3D11Query** a_entry)
-		{
-			static REL::Relocation<ID3D11Query**> ring{ REL::RelocationID(524740, 411344) };
-			if (!a_entry)
-				return kNoSlot;
-			const auto index = a_entry - ring.get();
-			return index >= 0 && index < static_cast<std::ptrdiff_t>(kRingSlots) ? static_cast<std::int32_t>(index) : kNoSlot;
-		}
-
-		/** @brief Low 32 bits, never the not-ready value. */
-		std::uint32_t Answer(std::uint64_t a_count)
-		{
-			return static_cast<std::uint32_t>((std::min)(a_count, std::uint64_t{ kNotReady - 1 }));
 		}
 
 		/** @brief Mutex held. */
@@ -113,27 +88,22 @@ namespace RenderGraph::Engine::OcclusionQueries
 		}
 
 		/** @brief Mutex held. */
-		void NoteRead(Globals& a_globals, std::int32_t a_index, Slot& a_slot, std::uint32_t a_value, bool a_graph)
+		void NoteAnswer(Globals& a_globals, std::int32_t a_index, Slot& a_slot)
 		{
-			if (a_value == kNotReady) {
-				++a_slot.notReady;
-				return;
-			}
 			++a_slot.reads;
-			a_slot.sum += a_value;
-			a_slot.minimum = (std::min)(a_slot.minimum, a_value);
-			a_slot.maximum = (std::max)(a_slot.maximum, a_value);
-			const char* path = a_graph ? "the graph's" : "D3D11's";
+			a_slot.sum += a_slot.value;
+			a_slot.minimum = (std::min)(a_slot.minimum, a_slot.value);
+			a_slot.maximum = (std::max)(a_slot.maximum, a_slot.value);
 			if (a_globals.logged < kLoggedAnswers) {
 				++a_globals.logged;
-				logger::info("[ORG] occlusion queries: ring slot {} read {} samples ({} count)", a_index, a_value, path);
+				logger::info("[ORG] occlusion queries: slot {} read {} samples", a_index, a_slot.value);
 			}
 			if (a_slot.reads >= kSummaryReads) {
-				logger::info("[ORG] occlusion queries: ring slot {} ({} count): {} reads, samples last {}, min {}, max {}, mean {:.1f}; {} not-ready polls", a_index, path,
-					a_slot.reads, a_value, a_slot.minimum, a_slot.maximum, static_cast<double>(a_slot.sum) / a_slot.reads, a_slot.notReady);
+				logger::info("[ORG] occlusion queries: slot {}: {} reads, samples last {}, min {}, max {}, mean {:.1f}; {} not-ready polls", a_index, a_slot.reads,
+					a_slot.value, a_slot.minimum, a_slot.maximum, static_cast<double>(a_slot.sum) / a_slot.reads, a_slot.notReady);
 				a_slot.reads = a_slot.notReady = 0;
 				a_slot.sum = 0;
-				a_slot.minimum = kNotReady;
+				a_slot.minimum = UINT32_MAX;
 				a_slot.maximum = 0;
 			}
 		}
@@ -141,7 +111,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 		/** @brief Mutex held. */
 		void SkipSlot(Globals& a_globals, Slot& a_slot, std::string_view a_why)
 		{
-			Deliver(a_slot, a_slot.hasSkipAnswer ? a_slot.skipAnswer : a_slot.last);
+			Deliver(a_slot, a_slot.last);
 			a_globals.counters.skipped.fetch_add(1, std::memory_order_relaxed);
 			Skips().Report(a_why);
 		}
@@ -294,7 +264,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 					continue;
 				auto& slot = a_globals.slots[index];
 				if (counts)
-					Deliver(slot, Answer(sums[index]));
+					Deliver(slot, static_cast<std::uint32_t>((std::min)(sums[index], std::uint64_t{ UINT32_MAX })));
 				else
 					SkipSlot(a_globals, slot, "its readback could not be mapped");
 			}
@@ -439,7 +409,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 			if (index < 0 || index >= static_cast<std::int32_t>(kSlots))
 				continue;
 			auto& slot = globals.slots[index];
-			if (!slot.graph)
+			if (!slot.begun)
 				continue;
 			slot.ring = state;
 			slot.range = range;
@@ -511,188 +481,33 @@ namespace RenderGraph::Engine::OcclusionQueries
 		return Get().active;
 	}
 
-	namespace
-	{
-		/** @brief Every query of the engine's ring is the graph's, so D3D11 has no count for one that was never begun. */
-		void NoteNeverBegun(std::int32_t a_index, std::string_view a_call)
-		{
-			RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::EngineWork, RenderGraph::Frame::SegmentId::Count,
-				std::format("occlusion query ring slot {}: {} on a query never begun", a_index, a_call));
-		}
-	}
-
-	struct Hooks
-	{
-		struct BeginQuery
-		{
-			static void thunk(void* a_renderer, ID3D11Query** a_entry)
-			{
-				const auto index = SlotOf(a_entry);
-				if (index == kNoSlot) {
-					func(a_renderer, a_entry);
-					return;
-				}
-				auto& globals = Get();
-				bool second = false;
-				{
-					const std::scoped_lock lock(globals.mutex);
-					auto& slot = globals.slots[index];
-					if (current && current->slot == kNoSlot) {
-						current->slot = index;
-						slot.graph = true;
-						slot.begun = true;
-						slot.ready = false;
-						slot.hasSkipAnswer = current->hasSkipAnswer;
-						slot.skipAnswer = current->skipAnswer;
-						slot.ring.reset();
-						return;
-					}
-					// Graph mode has no place for a query outside a bracket. It answers its last count, and D3D11 never sees it.
-					second = current != nullptr;
-					slot.graph = true;
-					slot.begun = false;
-					slot.hasSkipAnswer = false;
-					slot.ring.reset();
-					SkipSlot(globals, slot, second ? "a second query begun inside one bracket" : "a query begun outside a bracket");
-				}
-				RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::EngineWork, RenderGraph::Frame::SegmentId::Count,
-					std::format("occlusion query ring slot {}: {}", index, second ? "a second query begun inside one bracket" : "a query begun outside a bracket"));
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct EndQuery
-		{
-			static void thunk(void* a_renderer, ID3D11Query** a_entry)
-			{
-				const auto index = SlotOf(a_entry);
-				if (index != kNoSlot) {
-					auto& globals = Get();
-					const std::scoped_lock lock(globals.mutex);
-					auto& slot = globals.slots[index];
-					if (slot.graph) {
-						slot.begun = false;
-						return;
-					}
-				} else {
-					func(a_renderer, a_entry);
-					return;
-				}
-				NoteNeverBegun(index, "EndQuery");
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct GetQueryData
-		{
-			static std::uint32_t thunk(void* a_renderer, ID3D11Query** a_entry, bool a_wait, bool a_flush)
-			{
-				const auto index = SlotOf(a_entry);
-				auto& globals = Get();
-				if (index == kNoSlot) {
-					return func(a_renderer, a_entry, a_wait, a_flush);
-				}
-				std::unique_lock lock(globals.mutex);
-				auto& slot = globals.slots[index];
-				if (!slot.graph && globals.active) {
-					lock.unlock();
-					NoteNeverBegun(index, "GetQueryData");
-					return kNotReady;
-				}
-				if (!slot.graph) {
-					lock.unlock();
-					const auto value = func(a_renderer, a_entry, a_wait, a_flush);
-					lock.lock();
-					NoteRead(globals, index, slot, value, false);
-					return value;
-				}
-				const auto value = Read(globals, lock, slot, a_wait);
-				if (value != kNotReady)
-					globals.counters.graphAnswers.fetch_add(1, std::memory_order_relaxed);
-				else
-					globals.counters.notReady.fetch_add(1, std::memory_order_relaxed);
-				NoteRead(globals, index, slot, value, true);
-				return value;
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-
-			/** @brief Mutex held through a_lock. Ready, read from the run's readback, or not ready. */
-			static std::uint32_t Read([[maybe_unused]] Globals& a_globals, [[maybe_unused]] std::unique_lock<std::mutex>& a_lock, Slot& a_slot,
-				[[maybe_unused]] bool a_wait)
-			{
-				if (a_slot.ready)
-					return a_slot.value;
-				// D3D11 would not have the count yet either.
-				if (a_slot.begun || !a_slot.ring)
-					return kNotReady;
-				auto ring = a_slot.ring;
-				const auto range = a_slot.range;
-				if (Harvest(a_globals, *ring, range, false))
-					return a_slot.ready ? a_slot.value : kNotReady;
-				if (!a_wait)
-					return kNotReady;
-				// Only wait once the host sealed the run. Before that it may sit in DXVK's stream behind this very frame, and the wait would never end.
-				auto* host = RenderGraphRuntime::Get().Host();
-				const auto& run = ring->runs[range];
-				if (!host || host->Seals() <= run.seals) {
-					Skips().Report("a blocking read of a query its frame has not sealed yet was answered not-ready");
-					return kNotReady;
-				}
-				const auto point = run.point;
-				const auto generation = run.generation;
-				a_globals.counters.waits.fetch_add(1, std::memory_order_relaxed);
-				a_lock.unlock();
-				const bool waited = point.Wait();
-				a_lock.lock();
-				if (ring->runs[range].generation == generation && waited)
-					Harvest(a_globals, *ring, range, false);
-				return a_slot.ready ? a_slot.value : kNotReady;
-			}
-		};
-	};
-
 	void Install()
 	{
-		// With only CS_ORG_OCCLUSION_QUERY_LOG=1, log D3D11's answers for comparison.
-		if (!Engine::GraphMode()) {
-			if (REL::Module::IsVR() || !Switches::On("CS_ORG_OCCLUSION_QUERY_LOG"))
-				return;
-			stl::detour_thunk<Hooks::GetQueryData>(REL::RelocationID(75569, 77370));
-			if (Hooks::GetQueryData::func.address())
-				logger::info("[ORG] occlusion queries: logging D3D11's answers (CS_ORG_OCCLUSION_QUERY_LOG=1); the queries stay on D3D11");
+		if (!Engine::GraphMode())
 			return;
-		}
-		stl::detour_thunk<Hooks::BeginQuery>(REL::RelocationID(75567, 77368));
-		stl::detour_thunk<Hooks::EndQuery>(REL::RelocationID(75568, 77369));
-		stl::detour_thunk<Hooks::GetQueryData>(REL::RelocationID(75569, 77370));
-		if (!Hooks::BeginQuery::func.address() || !Hooks::EndQuery::func.address() || !Hooks::GetQueryData::func.address())
-			RenderGraph::Fatal("occlusion queries", "a detour failed");
 		Get().active = true;
-		logger::info("[ORG] occlusion queries: on: the queries a port brackets are answered by the graph");
+		logger::info("[ORG] occlusion queries: on");
 	}
 
-	Bracket::Bracket()
+	Bracket::Bracket(std::int32_t a_slot, std::uint64_t a_tag) :
+		slot(a_slot)
 	{
-		outer = current;
-		current = this;
-	}
-
-	Bracket::Bracket(std::uint32_t a_skipAnswer) :
-		Bracket()
-	{
-		hasSkipAnswer = true;
-		skipAnswer = a_skipAnswer;
+		auto& globals = Get();
+		const std::scoped_lock lock(globals.mutex);
+		auto& entry = globals.slots[slot];
+		entry.begun = true;
+		entry.ready = false;
+		entry.taken = false;
+		entry.tag = a_tag;
+		entry.ring.reset();
 	}
 
 	Bracket::~Bracket()
 	{
-		current = outer;
-		if (slot == kNoSlot)
-			return;
 		auto& globals = Get();
 		const std::scoped_lock lock(globals.mutex);
 		auto& entry = globals.slots[slot];
-		if (!entry.graph || entry.ready)
+		if (entry.ready)
 			return;
 		bool submitted = false;
 		// A stage run is submitted at the stage's commit, after the bracket. Its count comes then, or the slot skips when the lease comes round.
@@ -706,100 +521,50 @@ namespace RenderGraph::Engine::OcclusionQueries
 
 	void Bracket::Skip(std::string_view a_why)
 	{
-		if (slot == kNoSlot)
-			return;
 		auto& globals = Get();
 		const std::scoped_lock lock(globals.mutex);
 		auto& entry = globals.slots[slot];
-		if (entry.graph && !entry.ready)
+		if (!entry.ready)
 			SkipSlot(globals, entry, a_why);
-	}
-
-	void Bracket::Answer(std::uint32_t a_count)
-	{
-		if (slot == kNoSlot)
-			return;
-		auto& globals = Get();
-		const std::scoped_lock lock(globals.mutex);
-		auto& entry = globals.slots[slot];
-		// The member hides the file's Answer helper.
-		if (entry.graph && !entry.ready)
-			Deliver(entry, (std::min)(a_count, kNotReady - 1));
-	}
-
-	bool Bracket::Begin(std::int32_t a_slot, std::uint64_t a_tag)
-	{
-		if (slot != kNoSlot || a_slot < static_cast<std::int32_t>(kRingSlots) || a_slot >= static_cast<std::int32_t>(kSlots))
-			return false;
-		auto& globals = Get();
-		const std::scoped_lock lock(globals.mutex);
-		auto& entry = globals.slots[a_slot];
-		slot = a_slot;
-		entry.graph = true;
-		entry.ready = false;
-		entry.taken = false;
-		entry.tag = a_tag;
-		entry.hasSkipAnswer = hasSkipAnswer;
-		entry.skipAnswer = skipAnswer;
-		entry.ring.reset();
-		// The draw is in the bracket: the query ends with it, as EndQuery would.
-		entry.begun = false;
-		return true;
 	}
 
 	bool Pending(std::int32_t a_slot)
 	{
-		if (a_slot < 0 || a_slot >= static_cast<std::int32_t>(kSlots))
-			return false;
 		auto& globals = Get();
 		const std::scoped_lock lock(globals.mutex);
 		const auto& entry = globals.slots[a_slot];
-		return entry.graph && !entry.taken;
+		return entry.begun && !entry.taken;
 	}
 
 	bool Take(std::int32_t a_slot, std::uint32_t& a_count, std::uint64_t& a_tag)
 	{
-		if (a_slot < static_cast<std::int32_t>(kRingSlots) || a_slot >= static_cast<std::int32_t>(kSlots))
-			return false;
 		auto& globals = Get();
-		std::unique_lock lock(globals.mutex);
+		const std::scoped_lock lock(globals.mutex);
 		auto& entry = globals.slots[a_slot];
-		if (!entry.graph || entry.taken)
+		if (!entry.begun || entry.taken)
 			return false;
-		const auto value = Hooks::GetQueryData::Read(globals, lock, entry, false);
-		if (value == kNotReady) {
+		if (!entry.ready && entry.ring) {
+			const auto ring = entry.ring;
+			Harvest(globals, *ring, entry.range, false);
+		}
+		if (!entry.ready) {
+			++entry.notReady;
 			globals.counters.notReady.fetch_add(1, std::memory_order_relaxed);
 			return false;
 		}
-		globals.counters.graphAnswers.fetch_add(1, std::memory_order_relaxed);
-		NoteRead(globals, a_slot, entry, value, true);
+		globals.counters.answers.fetch_add(1, std::memory_order_relaxed);
+		NoteAnswer(globals, a_slot, entry);
 		entry.taken = true;
-		a_count = value;
+		a_count = entry.value;
 		a_tag = entry.tag;
 		return true;
-	}
-
-	std::uint32_t ReadRingEntry(void* a_entry)
-	{
-		const auto index = SlotOf(static_cast<ID3D11Query**>(a_entry));
-		if (index == kNoSlot)
-			return kNotReady;
-		auto& globals = Get();
-		std::unique_lock lock(globals.mutex);
-		auto& slot = globals.slots[index];
-		if (!slot.graph)
-			return kNotReady;
-		const auto value = Hooks::GetQueryData::Read(globals, lock, slot, false);
-		NoteRead(globals, index, slot, value, true);
-		return value;
 	}
 
 	std::string Status()
 	{
 		if (!Active())
-			return Engine::GraphMode() ? "graph mode, not installed" : "off (not graph mode)";
+			return "off (not graph mode)";
 		const auto& c = Get().counters;
-		return std::format("{} answers from the graph, {} not-ready polls, {} skipped, {} blocking waits", c.graphAnswers.load(), c.notReady.load(),
-			c.skipped.load(), c.waits.load());
+		return std::format("{} answers, {} not-ready polls, {} skipped", c.answers.load(), c.notReady.load(), c.skipped.load());
 	}
 }

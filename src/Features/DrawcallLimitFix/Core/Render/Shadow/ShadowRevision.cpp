@@ -1,34 +1,13 @@
 // The shadow engine's revision participant steps. Most run on the snapshot builder: buffer requirements, the shadow shapes,
-// and the build ahead's shadow payload with its exclusions. PostInputs and PrepareAhead run on the render thread.
+// and the build ahead's shadow payload. PostInputs and PrepareAhead run on the render thread.
 
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowExclusionBuild.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Snapshot/EngineReads.h"
 
 namespace DCLF
 {
-	namespace
-	{
-		/** @brief Builds a mode's exclusion through the exclusion contribution. */
-		std::shared_ptr<void> BuildExclusion(Api::ShadowSource a_source, const std::shared_ptr<const EntrySpace>& a_candidates,
-			const ShadowPayload& a_payload, std::uint32_t a_mode, const SceneTables& a_tables)
-		{
-			Api::ShadowExclusionBuild build(a_source, a_candidates, a_tables, a_payload.regionInputs, a_payload.inputList);
-			build.modeBits = a_payload.modeBits[a_mode];
-			build.membership = a_payload.kept ? a_payload.membership[a_mode] : 0;
-			build.frameNumber = a_payload.inputs.frameNumber;
-			build.tablesGeneration = a_payload.inputs.tablesGeneration;
-			build.keptBuild = a_payload.keptBuild;
-			build.movesValid = a_payload.movesValid[a_mode];
-			build.joined = a_payload.joined[a_mode];
-			build.left = a_payload.left[a_mode];
-			Extensions::BuildShadowExclusion(build);
-			return std::move(build.result);
-		}
-	}
-
 	void ShadowEngine::RequireSequences(RevisionMake& a_make, GrowthBuild& a_build)
 	{
 		auto& producer = a_make.producer.producer;
@@ -165,7 +144,7 @@ namespace DCLF
 		slotLayouts->reserve(lookups.shadowSlotKeys.size());
 		for (const auto& key : lookups.shadowSlotKeys)
 			slotLayouts->push_back({ key.vertexLayout, key.technique | kShadowSlotTechniqueKnown, 0 });
-		// Every placement is required. An occlusion map whose slot does not exist yet is left out, and the engine draws it.
+		// Every placement is required. An occlusion map whose slot does not exist yet is left out.
 		std::vector<ShadowViewLayout> layouts = inputs.shadowPlacements;
 		if (std::any_of(layouts.begin(), layouts.end(), [&](const auto& a_view) { return a_view.slot >= shadowSlotCount || a_view.slot >= capacity.viewSlots; }))
 			return;
@@ -280,8 +259,6 @@ namespace DCLF
 		in.frameNumber = a_build.frame;
 		in.tablesGeneration = a_build.generation;
 		in.lookupGeneration = a_build.lookups.shadowGeneration;
-		in.sunCandidates = a_build.sunCandidates;
-		in.lightCandidates = a_build.lightCandidates;
 		in.tablesOldestContentEpochs = a_build.oldestTables;
 		in.materialRowsOldestContentEpoch = oldest(PayloadPart::ShadowRows);
 		in.inputsOldestContentEpoch = oldest(PayloadPart::Inputs);
@@ -314,33 +291,9 @@ namespace DCLF
 			pairStats.shadowMs += msSince(shadowStart);
 		}
 		a.publication = nullptr;
-		const auto& in = a.in;
 		auto payload = std::move(a.payload);
 		// Epochs may keep the payload longer than the publication, so it must not hold the stream views.
 		payload->streams.reset();
-		if (Extensions::ShadowViewsSet().exclusion && PassCapture::ShadowWithholdingEnabled()) {
-			DCLF_ZONE("CS.DCLF.BuildShadow.Exclusions");
-			const auto exclusionsStart = std::chrono::steady_clock::now();
-			// The two exclusions use separate caches, so they can run in parallel.
-			const bool sun = in.modeUsed[kSunShadowMode], parabolic = in.modeUsed[kParabolicShadowMode];
-			const auto exclusion = [&](std::size_t a_which) {
-				if (a_which == 0 && sun)
-					payload->sunExclusion = BuildExclusion(Api::ShadowSource::Sun, in.sunCandidates, *payload, kSunShadowMode, tables);
-				else if (a_which == 1 && parabolic)
-					payload->parabolicExclusion = BuildExclusion(Api::ShadowSource::Point, in.lightCandidates, *payload, kParabolicShadowMode, tables);
-			};
-			if (sun && parabolic) {
-				::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.BuildShadow.Exclusions", 2, 1, [&](std::size_t a_begin, std::size_t a_end) {
-					DCLF_ZONE("CS.DCLF.BuildShadow.ExclusionsShards");
-					for (std::size_t x = a_begin; x < a_end; ++x)
-						exclusion(x);
-				});
-			} else {
-				exclusion(0);
-				exclusion(1);
-			}
-			pairStats.exclusionsMs += msSince(exclusionsStart);
-		}
 		a_build.out.shadow = std::move(payload);
 	}
 }

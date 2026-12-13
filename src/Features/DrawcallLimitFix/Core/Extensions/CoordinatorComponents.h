@@ -118,7 +118,7 @@ namespace DCLF::Api
 		// The commit's vetoes, one byte per entry.
 		/** @brief Sets a_entry's veto. Observe resets its observed slots. Set during settle, it applies in the same commit. */
 		void SetEntryVeto(const void* a_entry, std::uint8_t a_veto) const;
-		/** @brief What the commit recorded of a_slot while Observe withheld it. */
+		/** @brief What the commit recorded of a_slot while Observe kept it out of the set. */
 		ObservedState ObservedSlot(std::uint32_t a_slot) const;
 		/** @brief Whether a_slot is a layer's. A publication claims a layer with its base geometry. */
 		bool LayerSlot(std::uint32_t a_slot) const;

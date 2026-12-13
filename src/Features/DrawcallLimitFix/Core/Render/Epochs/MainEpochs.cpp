@@ -1,5 +1,5 @@
-// The main epochs on the render thread: the Z-prepass and colour pass captures at their engine hooks, epochs that share
-// a main epoch's shape such as Forward's, each epoch's commit of the installed payload, and the frame blocks from the capture.
+// The main epochs on the render thread: the Z-prepass and colour pass captures at their points in the frame, epochs that share
+// a main epoch's shape such as Forward's, each epoch's commit of the installed payload, and the frame blocks.
 
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
@@ -30,72 +30,20 @@ namespace DCLF
 		return draws;
 	}
 
-	namespace
-	{
-		/**
-		* @brief Whether a_bound is the engine's kMAIN depth in the version the frame runs. In guest mode the context answers the
-		* D3D11 object of the current version, and the field holds a handle over it. In native mode the context answers a handle,
-		* the field's or a port's around the same resource.
-		*/
-		bool IsEngineMainDepth(ID3D11Texture2D* a_bound)
-		{
-			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-			if (!renderer || !a_bound)
-				return false;
-			auto* field = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture;
-			if (a_bound == field)
-				return true;
-			namespace Tripwire = RenderGraph::Engine::Tripwire;
-			if (auto* object = Tripwire::Unwrap(field); object && Tripwire::Unwrap(a_bound) == object)
-				return true;
-			const auto graph = Tripwire::GraphResourceOf(field);
-			return graph && Tripwire::GraphResourceOf(a_bound) == graph;
-		}
-	}
-
 	void IndirectDraws::CaptureMainPass()
 	{
 		if (impl->pending)
 			impl->pending->Release();
 		impl->pending = CaptureBindings();
-		// Checked now, in this frame's version. A later frame may run a new version of kMAIN after a resize.
-		if (CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer))
-			impl->mainPassBindsMainDepth = IsEngineMainDepth(impl->pending->depth.get());
 		impl->mainMinDepth = impl->pending->minDepth;
 		impl->mainMaxDepth = impl->pending->maxDepth;
 	}
 
 	void IndirectDraws::CaptureDepthPass(const std::function<void()>& a_hostedWork)
 	{
-		// Only a native draw flushes the engine's pending world depth target and viewport to D3D11. With every such draw withheld,
-		// RSGetViewports can still return the last shadow map's 4096x4096 viewport, which gives an out-of-bounds render area and can
-		// lose the device. So apply the pending state here, before the first-person camera replaces it, as BeforeOpaquePass does.
-		// Native's RenderDepth binds nothing through the engine: the capture takes the main depth from CS's frame.
-		if (!RenderGraph::Engine::Native::WorldPass::InRenderDepth())
-			Engine::ApplyPendingState();
-		auto capture = CaptureBindings();
-		// Use the engine's main depth, not whatever is bound. Terrain Blending swaps the bound target while terrain draws.
-		if (auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)) {
-			// The field can hold a tripwire handle, so unwrap it to DXVK's texture.
-			if (auto* main = RenderGraph::Engine::Tripwire::Unwrap(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture)) {
-				capture.depth = nullptr;
-				capture.depth.copy_from(main);
-			}
-		}
-		// The Z-prepass must write the depth the main pass tests against, or nothing reads DCLF's objects. It writes kMAIN, so the
-		// main pass must bind kMAIN. This asks about the slot, not last frame's D3D11 object. After a resize the frame runs a new
-		// version, and the Z-prepass must still run with the main opaque epoch: it hosts the main depth clear.
-		if (!capture.depth || (impl->mainPassBindsMainDepth && !*impl->mainPassBindsMainDepth)) {
-			if (!impl->loggedDepthMismatch) {
-				impl->loggedDepthMismatch = true;
-				logger::warn("[DCLF] The depth pass and the main pass bind different depth textures; the Z-prepass stays with the main pass");
-			}
-			capture.Release();
-			return;
-		}
 		if (impl->pending)
 			impl->pending->Release();
-		impl->pending = std::move(capture);
+		impl->pending = CaptureBindings();
 		// The depth commit runs the hosted epochs' work, the reflection faces and first-person depth, inside its execution.
 		impl->hostedWork = a_hostedWork ? &a_hostedWork : nullptr;
 		RunEpoch(true);
@@ -228,9 +176,9 @@ namespace DCLF
 		stats.missingTextures = {};
 		stats.missingVertexConstants = stats.missingPixelConstants = 0;
 
-		// The per-frame constant blocks from the capture's mirrors. Their slot mask feeds the build, and the commit uploads their bytes.
+		// The per-frame constant blocks. Their slot mask feeds the build, and the commit uploads their bytes.
 		FrameBlocks blocks;
-		impl->PackFrameBlocks(capture, depthOnly, blocks);
+		impl->PackFrameBlocks(depthOnly, blocks);
 		// Revision inputs only the capture has: the viewport, the depth range and the largest frame block sizes seen. A smaller block
 		// is zeroed past its bytes. Taken whether or not the epoch is submitted, so revisions never wait for a commit.
 		{
@@ -253,15 +201,12 @@ namespace DCLF
 			if (!knownBefore || !(viewportBefore == parity.viewport[shape]) || !(sizesBefore == parity.blockSizes[shape]))
 				impl->PostRevisionInputs();
 		}
-		// The frame slots and Z-prepass vertex inputs the builds ahead are made for. Taken on frames without claims too,
+		// The frame slots the builds ahead are made for. Taken on frames without claims too,
 		// so the first publication's payloads exist before any frame is DCLF's.
 		auto& masks = impl->epochMasks[jobIndex];
 		masks.vsMask = blocks.vsMask;
 		masks.psMask = blocks.psMask;
 		masks.known = true;
-		if (depthOnly) {
-			impl->prepassInputs = true;
-		}
 		// Post new resources' context for the snapshot builder now, so the next frame's wait needs nothing posted after its adoption.
 		const bool newResources = resources != resourcesBefore && resourcesBefore;
 		if (newResources)
@@ -353,7 +298,7 @@ namespace DCLF
 			const auto camera = std::as_bytes(std::span(&Snapshot::FrameCamera::Main().data, 1));
 			a_out.vs[kPerFrameVertexRegister].assign(camera.begin(), camera.end());
 			a_out.ps[kPerFrameVertexRegister].assign(camera.begin(), camera.end());
-			// CS writes b5 through its ConstantBuffer helper, so the mirror never sees it. Pack the struct CS uploaded instead.
+			// The shared data CS uploaded this frame.
 			// The Z-prepass needs these too, since its depth-only pixel stage reads them before the alpha test.
 			if (auto* state = globals::state) {
 				const auto* shared = reinterpret_cast<const std::byte*>(&state->lastSharedData);
@@ -370,14 +315,10 @@ namespace DCLF
 		}
 	}
 
-	void IndirectDraws::Impl::PackFrameBlocks(const Capture& a_capture, bool a_depthOnly, FrameBlocks& a_out)
+	void IndirectDraws::Impl::PackFrameBlocks(bool a_depthOnly, FrameBlocks& a_out)
 	{
 		RenderThreadBudget::Part budget(RenderThreadBudget::Bucket::Capture);
-		// The colour epoch replays the Z-prepass's vertex-stage bytes, so both agree to the bit and EQUAL passes.
-		const bool replayVertexInputs = !a_depthOnly && prepassInputs;
-		MirrorFrameBlocks(a_capture, a_depthOnly, replayVertexInputs, a_out);
 		SupplyFixedBlocks(a_out);
-		CarryMissingBlocks(a_depthOnly, replayVertexInputs, a_out);
 		// The forward epoch draws at the blended draw, which the post-resolve (SE 99939, AE 106584) runs right after writing the per-frame
 		// block with flag 4 (AE 0x140e45680): FrameParams.z is 1 there. Lighting's forward stage needs it for fog and fade. The colour
 		// epoch's Lighting is all deferred, so it does not notice. A constant: no bound block is read.
@@ -388,82 +329,6 @@ namespace DCLF
 				a_out.vsMask |= 1u << slot;
 			if (!a_out.ps[slot].empty())
 				a_out.psMask |= 1u << slot;
-		}
-
-		// Log once per pixel register whether it was bound and mirrored. Bound but not mirrored becomes a null address
-		// and drops every object that reads it.
-		if (!a_depthOnly && !loggedFrameConstants) {
-			loggedFrameConstants = true;
-			std::string text;
-			const std::uint32_t perDrawPS = Extensions::PerDrawMask(Api::ShaderStage::Pixel);
-			for (std::uint32_t slot = 0; slot < kConstantBufferRegisters; ++slot) {
-				if ((perDrawPS >> slot) & 1)
-					continue;
-				text += fmt::format("{}b{}={}/{}", text.empty() ? "" : " ", slot, a_capture.psBuffers[slot] ? "bound" : "unbound",
-					((a_out.psMask >> slot) & 1) ? "supplied" : "empty");
-			}
-			logger::info("[DCLF] main-pass per-frame pixel constants: {}", text);
-		}
-	}
-
-	void IndirectDraws::Impl::MirrorFrameBlocks(const Capture& a_capture, bool a_depthOnly, bool a_replayVertexInputs, FrameBlocks& a_out)
-	{
-		// Per-frame constant buffers are whatever the main pass binds outside the per-draw slots. The Z-prepass skips the pixel
-		// stage's, because the depth pass has not bound them yet and the depth-only build does not read them.
-		auto& mirror = ConstantMirror::Get();
-		// Core's and the features' per-draw registers, such as Light Limit Fix's PS b3.
-		const std::uint32_t perDrawVS = Extensions::PerDrawMask(Api::ShaderStage::Vertex);
-		const std::uint32_t perDrawPS = Extensions::PerDrawMask(Api::ShaderStage::Pixel);
-		if (a_depthOnly)
-			for (auto& bytes : prepassVS)
-				bytes.clear();
-		for (std::uint32_t slot = 0; slot < kConstantBufferRegisters; ++slot) {
-			if (a_replayVertexInputs && !((perDrawVS >> slot) & 1)) {
-				const auto& bytes = prepassVS[slot];
-				if (!bytes.empty())
-					a_out.vs[slot].assign(bytes.begin(), bytes.end());
-			}
-			for (auto [buffers, perDraw, out] : { std::tuple{ &a_capture.vsBuffers, perDrawVS, &a_out.vs }, std::tuple{ &a_capture.psBuffers, perDrawPS, &a_out.ps } }) {
-				if (a_depthOnly && out == &a_out.ps)
-					continue;
-				if (a_replayVertexInputs && out == &a_out.vs)
-					continue;
-				auto* buffer = (*buffers)[slot];
-				if (!buffer || ((perDraw >> slot) & 1))
-					continue;
-				mirror.Watch(buffer);
-				const auto contents = mirror.Contents(buffer);
-				if (!contents.empty())
-					(*out)[slot].assign(contents.begin(), contents.end());
-				if (a_depthOnly && out == &a_out.vs && !contents.empty())
-					prepassVS[slot].assign(contents.begin(), contents.end());
-			}
-		}
-	}
-
-	void IndirectDraws::Impl::CarryMissingBlocks(bool a_depthOnly, bool a_replayVertexInputs, FrameBlocks& a_out)
-	{
-		// Some feature blocks are bound only in some frames, such as VS b7. A missing one is supplied from its last capture,
-		// so the slots stay the same every frame and builds made ahead stay usable.
-		auto& carry = carriedBlocks[a_depthOnly ? 0 : 1];
-		for (std::uint32_t slot = 0; slot < kConstantBufferRegisters; ++slot) {
-			for (auto [out, kept, vertex] : { std::tuple{ &a_out.vs[slot], &carry.vs[slot], true }, std::tuple{ &a_out.ps[slot], &carry.ps[slot], false } }) {
-				if (!out->empty()) {
-					kept->assign(out->begin(), out->end());
-					continue;
-				}
-				if (kept->empty() || (vertex && a_replayVertexInputs) || (!vertex && a_depthOnly))
-					continue;
-				out->assign(kept->begin(), kept->end());
-				++frameSlotsCarried;
-				if (const std::uint32_t bit = 1u << (slot + (vertex ? 0 : 16) + (a_depthOnly ? 0 : 8)); !(carriedLogged & bit)) {
-					carriedLogged |= bit;
-					logger::info("[DCLF] {} epoch, frame {}: {} b{} not bound at the capture, supplied from an earlier one ({} bytes)", a_depthOnly ? "zprepass" : "colour",
-						Scene::FrameView::Get().SceneStep(), vertex ? "VS" : "PS", slot, out->size());
-				}
-				if (vertex && a_depthOnly)
-					prepassVS[slot] = *out;
-			}
 		}
 	}
 

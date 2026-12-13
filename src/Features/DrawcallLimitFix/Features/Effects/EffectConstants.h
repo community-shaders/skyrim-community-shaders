@@ -121,7 +121,6 @@ namespace DCLF::Features::Effects
 	namespace Address
 	{
 		inline constexpr Engine::Offset kEffectShader{ { 415166 }, { 528216 } };  // BSEffectShader*
-		inline constexpr Engine::Offset kEffectCamera{ { 414580 }, { 527667 } };  // NiCamera*, near and far at +0x160 and +0x164
 		inline constexpr Engine::Offset kEffectBlood{ { 415167 }, { 528217 } };   // float[2]: BSEffectShader's blood globals
 	}
 }

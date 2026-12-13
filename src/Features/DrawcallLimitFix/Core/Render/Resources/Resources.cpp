@@ -348,8 +348,7 @@ namespace DCLF::Draws
 			}
 		}
 
-		/** @brief Imports the engine's screen-space shadow mask (kSHADOW_MASK), which the colour draws read as t14.
-		 * The engine draws it whole, DCLF's pixels included. */
+		/** @brief Imports the engine's screen-space shadow mask (kSHADOW_MASK), which the colour draws read as t14. */
 		void ImportShadowMask(Resources& a_state, rhi::Device a_device)
 		{
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);

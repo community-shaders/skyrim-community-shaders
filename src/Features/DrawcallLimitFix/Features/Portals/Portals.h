@@ -3,7 +3,7 @@
 // Portals: DCLF's port of the main camera's portal and occluder walk (PortalViews), Main::IsRoomVisible answered from it
 // (RoomVisibility). The feature is the main cull input. Its programs buffer is uploaded with the depth commit and
 // read by FadeStateCS and BuildDraws' phase 1.
-// Its early hooks thunk Main::Update's call of FUN_1401a43c0. The primary cull requires this, so without this feature it stays off.
+// Its early hooks thunk Main::Update's call of FUN_1401a43c0. The entry ownership requires this, so without this feature DCLF owns no scene entry.
 // Features/LocalLights calls PortalViews directly for per-light walks. Included by the feature's sources only.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"

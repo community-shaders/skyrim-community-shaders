@@ -178,13 +178,11 @@ namespace FrameAnchors
 		// The engine draw families DCLF draws at their own calls, such as shadow masks, water, precipitation and screen blood.
 		// Several runs a frame, so it is listed out of frame order.
 		EngineDraws,
-		// The sun occlusion queries the graph answers, up to three a frame. A client of its own, so every run's queries are that client's.
+		// The sun's occlusion query. An anchor of its own: an inactive client's passes run in other clients' runs, and their query reset
+		// and resolve would overwrite unread counts.
 		EngineQueries,
 		// Appended. Volumetric Lighting's GPU work, once a frame where the engine's VL blur would dispatch.
 		VolumetricLighting,
-		// Appended. The decal occlusion tests at the frame's start (SE 35563, AE 36562). Not EngineQueries, because an inactive
-		// client's passes run in other clients' runs, and their query reset and resolve would overwrite unread counts.
-		DecalQueries,
 		// Appended, native mode only. The engine's copy of kMAIN into "kMAIN Copy", once or twice a frame.
 		EngineCopy,
 		Count

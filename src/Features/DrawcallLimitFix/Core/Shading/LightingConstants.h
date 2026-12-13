@@ -58,10 +58,6 @@ namespace DCLF
 	inline constexpr std::uint32_t kVSFirstVariable[3] = { kVSHighDetailRange, kVSLeftEyeCenter, kVSWorld };
 	inline constexpr std::uint32_t kPSFirstVariable[3] = { kPSFogColor, kPSLODTexParams, kPSDirLightDirection };
 
-	/** @brief Per-object light assignment, which the Light Limit Fix shaders never read. */
-	inline constexpr std::uint64_t kPSLightAssignment = (1ull << kPSNumLights) | (1ull << kPSPointLightPosition) | (1ull << kPSPointLightColor) |
-	                                                    (1ull << kPSShadowLightMaskSelect);
-
 	// PerGeometry variables that are frame globals, the same in every pipeline: DirLightDirection, DirLightColor, DirectionalAmbient,
 	// AmbientSpecularTintAndFresnelPower and AmbientColor. CS_DCLF_PERSISTENT_PARITY checks this. For EyePosition see WritesEyePosition.
 	inline constexpr std::uint32_t kVSEyePosition = 2;
@@ -107,15 +103,8 @@ namespace DCLF
 	/** @brief Copies a_from's fog floats into a_to, so a technique row keeps the fog it was made with. */
 	void KeepTechniqueFog(const TechniqueConstants& a_from, TechniqueConstants& a_to);
 
-	/**
-	 * @brief An object's PerGeometry values as its native draw binds them. The eyes are passed in,
-	 * because by packing time the engine has moved the camera on.
-	 */
 	struct BindlessPlacement;
 	struct BindlessShading;
-	struct ExtrasFrame;
-	GeometryConstants ObjectGeometryConstants(const SceneTables& a_tables, const FrameTables& a_frame, std::uint32_t a_objectIndex, const BindlessPlacement& a_placement,
-		const BindlessShading& a_shading, const ExtrasFrame& a_extrasFrame, const RE::NiPoint3& a_eye, const RE::NiPoint3& a_previousEye);
 
 	/** @brief Packs a constant group into a cbuffer layout using the reflected constant table. Unwritten components become 0. Returns bytes spanned. */
 	std::size_t PackConstantGroup(const ConstantBlock& a_block, const StageLayout& a_layout, std::span<const std::uint8_t> a_table, std::uint64_t a_variables,
@@ -166,8 +155,6 @@ namespace DCLF
 	 * ProjectedUV and land blend never coexist, so this rides in the static land-blend row's x.
 	 */
 	inline constexpr float kTextureProjWorld = 0.0f, kTextureProjProjection = 1.0f, kTextureProjShape = 2.0f;
-	/** @brief An object's extras rows as its draw completes them. a_world is absolute row-major 3x4. */
-	void CompleteExtras(const float* a_static, std::uint32_t a_objectFlags, const float (&a_world)[12], const ExtrasFrame& a_frame, float* a_out);
 
 	GeometryPatchOffsets GeometryPatchOffsetsOf(std::span<const std::uint8_t> a_vsTable, std::span<const std::uint8_t> a_psTable);
 

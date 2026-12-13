@@ -41,9 +41,9 @@ namespace DCLF::Diagnostics
 	{
 		const Draws::PassFrame& shape;
 		const Draws::Capture& capture;
-		bool depthOnly, hasViewProj, replay;
+		bool depthOnly;
 		std::uint32_t frame, liveObjects;
-		std::span<const std::byte> replayPerFrame;
+		const std::array<float, 16>& viewProj;
 	};
 
 	/** @brief The main epochs' graph passes are being listed. An observer may append its own at `point`. */

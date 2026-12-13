@@ -2,12 +2,12 @@
 
 #include "RenderGraph/BufferRef.h"
 
-// Shadow mask, in graph mode: the render graph draws the shadow mask passes in the engine's place.
-// Each shadow-casting light is one BSUtilityShader screen-quad pass into kSHADOW_MASK. The world's run at Main::Draw (AE 107141,
-// SE 100423) and a menu scene's at UI3DSceneManager::Render (AE 52728, SE 51856). Details are in docs/development/engine/shadow-mask.md.
-// At each call the draws are computed from the shadow lights (ShadowMaskNative.cpp), the call's own bookkeeping is done
-// (ShadowMaskHooks.cpp), and an ORG pass at the EngineDraws anchor draws them in engine order with CS's Utility.hlsl
-// (ShadowMaskDraws.cpp). The engine's call does not run. A batch the native build cannot compute is the engine's, logged once.
+// Shadow mask, in graph mode: the render graph draws the shadow masks.
+// Each shadow-casting light is one BSUtilityShader screen-quad pass into kSHADOW_MASK: the world's at Main::RenderShadowMasks (AE 107141,
+// SE 100423) and a menu scene's at its render (AE 52728, SE 51856). Details are in docs/development/engine/shadow-mask.md.
+// The driver and CS's menu scenes draw them at ShadowMaskPoints.cpp's points: the draws are computed from the shadow lights
+// (ShadowMaskNative.cpp), and an ORG pass at the EngineDraws anchor draws them in engine order with CS's Utility.hlsl
+// (ShadowMaskDraws.cpp).
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -27,17 +27,9 @@
 
 namespace DCLF::Features::ShadowMask
 {
-	namespace Address
-	{
-		// Main::RenderShadowMasks (AE 107140, SE 100422) calls the world's shadow masks when a light casts.
-		inline constexpr Engine::Offset kWorldMasks{ { 107140, 0x7E }, { 100422, 0x90 } };
-		// UI3DSceneManager::Render (AE 52727, SE 51855) calls the menu scene's shadow masks.
-		inline constexpr Engine::Offset kMenuMasks{ { 52727, 0x461 }, { 51855, 0x466 }, { 52727, 0x47C } };
-	}
-
 	enum class View : std::uint8_t
 	{
-		World,  // Main::Draw's, after the depth pass: the sun's cascades and the world's shadow-casting lights
+		World,  // the world's, after the depth pass: the sun's cascades and the world's shadow-casting lights
 		Menu,   // a menu scene's (UI3DSceneManager::Render): the menu lights of the model's light scheme
 		Count
 	};
@@ -124,8 +116,7 @@ namespace DCLF::Features::ShadowMask
 		/**
 		 * @brief Render thread, at a view's shadow masks. The draws of a_lights (the view's caster array, in the engine's order: the
 		 * world's from the light set, a menu scene's read at the call), computed from each light's values, its maps, the
-		 * settings and the camera. False, with a_why, when a light cannot be computed (the engine then draws the batch). a_menuEye, for a
-		 * menu scene CS renders natively: the menu camera's eye, and the draws start from CS's own states rather than the engine's.
+		 * settings and the camera. False, with a_why, when a light cannot be computed. a_menuEye, for a menu scene: the menu camera's eye.
 		 */
 		bool Build(View a_view, Run& a_run, std::span<const Light> a_lights, const Shadows::Native::MaskSettings& a_settings, const Shadows::Native::SunSplits& a_sun,
 			std::string& a_why, const RE::NiPoint3* a_menuEye = nullptr);
@@ -133,17 +124,14 @@ namespace DCLF::Features::ShadowMask
 		/** @brief FUN_1415221e0: the vertex descriptor of a raw Utility technique (the technique less 0x2B). */
 		std::uint32_t VertexDescriptorOf(std::uint32_t a_raw);
 
-		/** @brief The shadow scene node whose caster array a_view's masks walk (read where the view is drawn), or null. */
-		const RE::ShadowSceneNode* SceneNodeOf(View a_view);
+		/** @brief The menu scenes' shadow scene node, whose caster array their masks walk, or null. */
+		const RE::ShadowSceneNode* MenuSceneNode();
 
 		/** @brief The world scene node's sun light, which the cascaded mask reads, read now. */
 		Shadows::Native::SunSplits ReadSun();
 
-		/** @brief FUN_1414f4350: ends the technique the engine left open, as the masks' call does first. */
-		void EndTechnique();
-
 		/** @brief The world's sun cascade map (the map its mask draw binds at t4), or null. */
-		ID3D11ShaderResourceView* SunMap(View a_view, std::span<const Light> a_lights);
+		ID3D11ShaderResourceView* SunMap(std::span<const Light> a_lights);
 	}
 
 	/**

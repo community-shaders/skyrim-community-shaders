@@ -132,7 +132,7 @@ namespace DCLF::Direct
 	 */
 	bool RecordWaterDraws(void* a_run, rhi::CommandList& a_list, std::span<const WaterTarget> a_colours, const WaterTarget& a_depth);
 
-	/** @brief Whether a view's site draws in CPU mode. An epoch whose site is not live is not covered, and the engine draws it. */
+	/** @brief Whether a view's site draws in CPU mode. An epoch whose site is not live is not covered. */
 	bool ViewSiteLive(std::uint32_t a_view);
 
 	/*

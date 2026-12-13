@@ -390,8 +390,9 @@ namespace DCLF::Scene
 		if (d.candidateSet) {
 			trackedEntry->candidateFrame = d.candidateFrame;
 			trackedEntry->candidateReason = d.candidateReason;
-			if (r.write != EvalResult::Write::Record)
-				NoteRefusedCaster(geometry, d.candidateReason);
+			// The accumulate phase takes a deferred verdict again.
+			if (r.write != EvalResult::Write::Record || (r.shadowOnly && !Eligibility::DeferredToAccumulate(d.candidateReason)))
+				NoteRefused(geometry, d.candidateReason, r.write == EvalResult::Write::Record);
 		}
 		if (r.write != EvalResult::Write::Record)
 			return false;
@@ -405,8 +406,8 @@ namespace DCLF::Scene
 		const auto resolution = r.entryTaken ? ComponentsResolve(face, trackedEntry->entryClass) : Resolution::Ready;
 		trackedEntry->streamWaiting = resolution != Resolution::Ready;
 		trackedEntry->streamRefused = resolution == Resolution::Refused;
-		// Withheld from the engine while it waits, as a bound object waiting for its pipeline is. A refused one has no record and
-		// is not withheld, so the engine draws it until an event of its component retries it.
+		// Claimed while it waits, as a bound object waiting for its pipeline is. A refused one has no record and is not drawn until an
+		// event of its component retries it.
 		if (resolution == Resolution::Waiting) {
 			if (streamWaiting.insert(geometry).second)
 				setPendingDirty = true;
@@ -539,7 +540,7 @@ namespace DCLF::Scene
 			described += fmt::format("{}{} B usage {} CPU access {:#x}", described.empty() ? "" : ", ", desc.ByteWidth, static_cast<int>(desc.Usage), desc.CPUAccessFlags);
 		});
 		constexpr std::array<const char*, 3> kCauses{ "a buffer the game can map", "a buffer DXVK refused to describe", "no buffers to resolve (no renderer data or particle palette)" };
-		logger::info("[DCLF] unstable buffer: '{}' stays the engine's: {} ({}){}", a_geometry && a_geometry->name.c_str() ? a_geometry->name.c_str() : "",
+		logger::info("[DCLF] unstable buffer: '{}' is not drawn: {} ({}){}", a_geometry && a_geometry->name.c_str() ? a_geometry->name.c_str() : "",
 			kCauses[cause], described.empty() ? "none" : described, unstableLogged == kMaxLogged ? "; no more such lines this session" : "");
 	}
 
@@ -1175,14 +1176,6 @@ namespace DCLF::Scene
 		a_tracked.listedLayerProperty = nullptr;
 		if (a_root)
 			UnlistHiddenChain(a_geometry, a_tracked);
-		if (a_root && a_tracked.lightRoot) {
-			// Until the candidates update rewrites it, the snapshots naming it hold its node.
-			MarkLightEntryDirty(a_tracked.lightRoot);
-			if (!Unlist(lightDependents, lightDependentsAt, a_tracked.lightRoot, a_geometry))
-				lightEntryChanges.push_back({ a_tracked.lightRoot, -1 });
-			ReleaseRootOwner(a_tracked.lightRoot);
-			a_tracked.lightRoot = nullptr;
-		}
 		if (a_root && a_tracked.listedRoot) {
 			MarkListedRootDirty(a_tracked.listedRoot);
 			TouchPlacedDependent(a_tracked.listedRoot, a_geometry);
@@ -1228,7 +1221,7 @@ namespace DCLF::Scene
 
 	void Coordinator::ReleaseRootOwner(const RE::NiAVObject* a_root)
 	{
-		if (!a_root || rootDependents.contains(a_root) || lightDependents.contains(a_root))
+		if (!a_root || rootDependents.contains(a_root))
 			return;
 		if (const auto it = rootOwners.find(a_root); it != rootOwners.end()) {
 			HandBack(std::move(it->second));
@@ -1522,10 +1515,8 @@ namespace DCLF::Scene
 				tables.NoteChange(entry.slot, kChangeAll);
 			}
 		}
-		if (hadSlot != (entry.slot != kNoObjectSlot) || reasonBefore != entry.candidateReason || written) {
+		if (hadSlot != (entry.slot != kNoObjectSlot) || reasonBefore != entry.candidateReason || written)
 			MarkListedRootDirty(entry.entryRoot);
-			MarkLightEntryDirty(entry.lightRoot);
-		}
 		if (!(ShadowInputsOf(written ? entry.slot : kNoObjectSlot) == shadowBefore)) {
 			shadowSetsDirty = true;
 			if (slotBefore != kNoObjectSlot)
@@ -1827,9 +1818,8 @@ namespace DCLF::Scene
 			SweepObjectSlots();
 		}
 		{
-			DCLF_SCENE_PART(SunCandidates, "CS.DCLF.Scene.SunCandidates");
-			UpdateSunCandidates(full);
-			UpdateLightCandidates(full);
+			DCLF_SCENE_PART(EntryCandidates, "CS.DCLF.Scene.EntryCandidates");
+			UpdateEntryCandidates(full);
 		}
 		{
 			DCLF_SCENE_PART(FaceWalk, "CS.DCLF.Scene.FaceWalk");

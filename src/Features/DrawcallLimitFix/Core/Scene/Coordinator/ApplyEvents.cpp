@@ -332,13 +332,13 @@ namespace DCLF::Scene
 		double mergeMs = 0.0;
 		double ancestorMs = 0.0, serialMs = 0.0;
 		for (auto* event : a_index.structural) {
-			// Its subtree changed, which its primary-cut plan reads.
-			if (!event->ancestors.empty() && !sunTable.index.empty()) {
+			// Its subtree changed, which its plan reads.
+			if (!event->ancestors.empty() && !entryTable.index.empty()) {
 				const auto ancestorStart = std::chrono::steady_clock::now();
 				for (const void* ancestor : event->ancestors)
-					if (const auto it = sunTable.index.find(static_cast<const RE::NiAVObject*>(ancestor)); it != sunTable.index.end()) {
-						sunEntriesForced.insert(it->first);
-						sunEntriesDirty.push_back(it->first);
+					if (const auto it = entryTable.index.find(static_cast<const RE::NiAVObject*>(ancestor)); it != entryTable.index.end()) {
+						entriesForced.insert(it->first);
+						entriesDirty.push_back(it->first);
 					}
 				ancestorMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ancestorStart).count();
 			}
@@ -1003,7 +1003,6 @@ namespace DCLF::Scene
 	void Coordinator::DrainHiddenEvents()
 	{
 		// Keys only. The addresses are never read.
-		auto& primary = PrimaryCull::Get();
 		ankerl::unordered_dense::set<RE::BSGeometry*> retake;
 		ankerl::unordered_dense::set<const void*> categoryEvents;
 		auto announce = [&](RE::BSGeometry* a_geometry, Tracked& a_entry) {
@@ -1048,11 +1047,6 @@ namespace DCLF::Scene
 				auto& sequence = hiddenAhead[a_key];
 				sequence = std::max(sequence, a_event.sequence);
 			}
-			// Held while the scene list job may run.
-			if (holdPrimaryNotes)
-				channels.primaryNotes.Push({ PrimaryNote::Kind::HiddenKey, a_key });
-			else
-				primary.NoteHiddenKey(a_key);
 			announceKey(a_key);
 		}
 		for (const void* key : categoryEvents)

@@ -29,8 +29,6 @@ namespace DCLF
 		// Parity checks: a live path against a from-scratch reference, logging each mismatch.
 		Parity,
 		PlayerParity,
-		CaptureParity,
-		ParityBoth,
 
 		// Diagnostics: stats, shader debugging, and probes. See dclf-validation.md, "Probes and diagnostics".
 		Stats,

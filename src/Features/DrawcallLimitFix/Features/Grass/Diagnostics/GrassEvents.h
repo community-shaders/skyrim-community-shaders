@@ -6,7 +6,7 @@
 
 namespace DCLF::Features::Grass
 {
-	/** @brief The depth commit could not draw grass on a frame that withheld the engine's passes, leaving a hole. */
+	/** @brief The depth commit could not draw grass on a frame DCLF owns it, leaving a hole. */
 	struct GrassMissed
 	{
 		std::uint32_t frame;

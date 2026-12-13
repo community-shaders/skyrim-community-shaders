@@ -222,8 +222,7 @@ Appended as found. Each item: what, where, evidence, mark.
   after unrouted DrawFrame calls); guest closes at its Present (`CloseAtPresent`). `Close` waits for the frame values sampling the
   window kicked, then refuses new leases and drains those in flight.
 - Leased readers (each takes a `Lease` per item or chunk): `FrameValues` sampling (placements: `world`; skin palettes: bone
-  `world`s; shading), `PrimaryCull`, `Classification`, `FrameRequests`, `FadeSeeds`, `FadeRootBounds`, `LocalLightCull`,
-  `CullCounters`.
+  `world`s; shading), `Classification`, `FrameRequests`, `FadeSeeds`, `FadeRootBounds`.
 - Writers that run inside the window and are fenced: `Job_Cell_animations`' update call and the animated cell object update's
   queue/wait calls (`WindowWriters.cpp`) wait for the sampling, then `Suspend()` the window until they finish.
 - Unfenced engine writes during the window are kept out by the mask: the IO job's attaches into live parents and queued 3D updates

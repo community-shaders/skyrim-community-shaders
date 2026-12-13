@@ -21,17 +21,17 @@ namespace RE
 namespace DCLF
 {
 	/**
-	 * @brief DCLF's port of CalculateActiveShadowCasterLights (0x1414cc570): which shadow lights draw this frame.
-	 * The engine keeps at most four lights, the sun first, each visible and sharing a room with the camera. Render thread.
+	 * @brief Which shadow lights draw, in place of CalculateActiveShadowCasterLights (0x1414cc570). Game half.
+	 * The engine keeps at most four lights, the sun first, each visible and sharing a room with the camera.
 	 *
 	 * DCLF does the room test on its own portal walk of this frame. The engine instead tests each light's rooms as its
 	 * last walk left them, so the two can differ for a light that moved.
 	 * The focus-shadow flag (+0x558) persists across frames, so DCLF keeps its own copy per light.
 	 *
-	 * Native's game half does not test the lights against its camera. The render side draws with its own camera (late look, the
-	 * presentation blend), so the game half keeps candidates instead: every light that passes its own tests and the room test, up to
-	 * kMaxCandidates. The lights its camera sees come first, then the rest by how near they are to its view. Each render then keeps
-	 * the candidates its drawn camera sees, at most four lights with the sun, in the engine's order (LightSet.cpp, PickLights).
+	 * The lights are not tested against the game half's camera. The render side draws with its own camera (late look, the
+	 * presentation blend), so the selection keeps candidates instead: every light that passes its own tests and the room test, up to
+	 * kMaxCandidates. The lights the game camera sees come first, then the rest by how near they are to its view. Each render then
+	 * keeps the candidates its drawn camera sees, at most four lights with the sun, in the engine's order (LightSet.cpp, PickLights).
 	 */
 	class LightSelection
 	{
@@ -48,8 +48,8 @@ namespace DCLF
 			bool seen = true;                        // The game camera sees it (a candidate may be kept unseen).
 		};
 		/**
-		 * @brief A light kept by any selection this frame. The engine can select twice in a frame, and lights kept by the
-		 * first call still draw, so the frame's atlas holds the contexts of every call.
+		 * @brief A light kept by any selection of the scene frame. When a frame selects more than once the atlas holds the contexts of
+		 * every selection.
 		 */
 		struct FrameLight
 		{
@@ -72,14 +72,12 @@ namespace DCLF
 			}
 			const RE::BSShadowLight* sun = nullptr;  // Null when the sun does not draw.
 			std::uint32_t sunSlots = 0;
-			std::vector<Selected> locals;                 // Kept lights after the sun, in the engine's order.
+			std::vector<Selected> locals;                 // The candidates after the sun.
 			std::vector<const RE::BSShadowLight*> slots;  // shadowLightsAccum. Null marks a slot a light took but did not fill.
 			std::vector<const RE::BSShadowLight*> focusHosts;
 			std::uint32_t focusCount = 0;               // At most 4.
 			std::vector<std::uint32_t> portalContexts;  // The camera's context, then frameLights' strict contexts.
-			// Native's game half: locals are candidates, and each render keeps those its drawn camera sees.
-			bool candidates = false;
-			// CS_DCLF_STATS, with candidates: the spot lights left out by the candidates' cap, with their cameras. The render side counts
+			// CS_DCLF_STATS: the spot lights left out by the candidates' cap, with their cameras. The render side counts
 			// the renders whose drawn view meets one.
 			struct MissedSpot
 			{
@@ -91,39 +89,35 @@ namespace DCLF
 			bool valid = false;
 		};
 
-		/** @brief The most lights a selection keeps, with the sun: the shadow mask's four channels. */
+		/** @brief The most lights a render keeps, with the sun: the shadow mask's four channels. */
 		static constexpr std::uint32_t kMaxLights = 4;
-		/** @brief The most lights native's game half keeps as candidates, with the sun. */
+		/** @brief The most lights a selection keeps as candidates, with the sun. */
 		static constexpr std::uint32_t kMaxCandidates = 8;
 
 		static LightSelection& Get();
-		void Install();
 		/**
-		 * @brief Native mode, in place of CalculateActiveShadowCasterLights: the same selection, with the engine's camera updates, focus
-		 * cameras, keeps and bookkeeping done by CS (Features/Shadows/Native) and lights not kept released.
+		 * @brief Selects the frame's candidates. The camera updates, focus cameras, keeps and bookkeeping the engine's selection does are
+		 * Features/Shadows/Native's, and lights not kept are released.
 		 */
-		void SelectNative();
+		void Select();
 
 		/**
-		 * @brief This frame's selection, or null before CalculateActiveShadowCasterLights has run this frame. Native's render side reads
+		 * @brief This frame's selection, or null before Select ran this frame. The render side reads
 		 * the copy its light set carries (the selection its game half made), whatever a_sceneFrame.
 		 */
 		const Frame* Current(std::uint32_t a_sceneFrame) const;
-		/** @brief Native's game half, at the light set: a copy of the selection's frame for the render side, or null. */
+		/** @brief At the light set: a copy of the selection's frame for the render side, or null. */
 		std::shared_ptr<const Frame> CopyFrame() const { return frame.valid ? std::make_shared<const Frame>(frame) : nullptr; }
 
 	private:
 		LightSelection() = default;
-		struct Hooks;
-		friend struct Hooks;
 		bool SharesRoomWithCamera(const RE::BSShadowLight* a_light);
-		void Select(bool a_native = false);
 		static void TellKeptLights(const Frame& a_frame);
 		/** @brief The light rooms probe (CS_DCLF_PORTAL_DUMP): the engine's light rooms against DCLF's walk, logged periodically. */
-		void ProbeLightRooms(bool a_native);
+		void ProbeLightRooms();
 		/**
-		 * @brief A shadow light the selection weighed, for the capture's portal history. In native's game half the verdict is the
-		 * candidate's reason: kept as a candidate (seen or not by the game camera), or why not.
+		 * @brief A shadow light the selection weighed, for the capture's portal history. The verdict is why it was
+		 * kept as a candidate (seen or not by the game camera), or why not.
 		 */
 		struct Candidate
 		{
@@ -152,7 +146,5 @@ namespace DCLF
 		// DCLF's copy of +0x558 per light, and last frame's focus host (0x1433dcfb8).
 		std::unordered_map<const RE::BSShadowLight*, bool> focusFlags;
 		const RE::BSShadowLight* lastFocusHost = nullptr;
-
-		bool installed = false;
 	};
 }

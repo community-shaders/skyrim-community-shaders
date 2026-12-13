@@ -11,7 +11,6 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
@@ -31,16 +30,6 @@ namespace DCLF::MaterialWrites
 {
 	namespace
 	{
-		// ---- The write queue, only for CS_DCLF_CAPTURE_PARITY diagnostics. The render thread drains it once a frame and producers never block.
-		RenderGraph::Frame::EventQueue<const RE::BSShaderMaterial*, 8192>& GetQueue()
-		{
-			static RenderGraph::Frame::EventQueue<const RE::BSShaderMaterial*, 8192> queue;
-			return queue;
-		}
-		bool WritesQueued()
-		{
-			return Diagnostics::Observe().capture;
-		}
 		RenderGraph::Frame::EventQueue<const void*, 8192>& ShadingQueue()
 		{
 			// The scene pass drains this for the next frame's shading sample. It is per frame, so it wakes no pass.
@@ -400,8 +389,6 @@ namespace DCLF::MaterialWrites
 	{
 		if (!a_material)
 			return;
-		if (WritesQueued())
-			GetQueue().Push(a_material);
 		MaterialPort::PushCapture(a_material);
 	}
 
@@ -409,13 +396,6 @@ namespace DCLF::MaterialWrites
 	{
 		if (a_property)
 			QueueShading(a_property);
-	}
-
-	bool Drain(ankerl::unordered_dense::set<const RE::BSShaderMaterial*>& a_out)
-	{
-		// The queue spills when full and loses nothing, so a drain is always complete.
-		GetQueue().Drain([&](const RE::BSShaderMaterial* a_material) { a_out.insert(a_material); });
-		return true;
 	}
 
 	void DrainShadingChanges(std::vector<const void*>& a_out)

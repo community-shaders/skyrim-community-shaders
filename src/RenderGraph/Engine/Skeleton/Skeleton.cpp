@@ -1,5 +1,4 @@
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
-#include "Features/DrawcallLimitFix/Features/DecalOcclusion/DecalOcclusion.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
@@ -102,7 +101,6 @@ namespace RenderGraph::Engine::Skeleton
 		// Dropped: nothing in the graph reads what these clears leave.
 		constexpr std::array kDroppedClears{
 			PasslessClear{ true, DepthTarget::kBOOK_TEXT, "the book's displays test no depth, and each mask clears the stencil first" },
-			PasslessClear{ true, DepthTarget::kDECAL_OCCLUSION, "the decal tests' pass clears it with a load operation" },
 			PasslessClear{ false, ColourTarget::kSAVE_GAME_SCREENSHOT, "the copy after it writes the whole target" },
 			PasslessClear{ false, ColourTarget::kSAO_DOWNSCALED, "the image-space port draws SAO into textures of its own" },
 			PasslessClear{ false, ColourTarget::kTEMPORAL_AA_WATER_1, "TAA's water history is ImageSpace's own" },
@@ -1701,9 +1699,6 @@ namespace RenderGraph::Engine::Skeleton
 			auto& copy = CopyOf(a_kind);
 			if (!Usable())
 				return false;
-			// A decal occlusion test renders through the frame's functions. Its count reads no copy, and the frame makes its own later.
-			if (DCLF::Features::DecalOcclusion::InTest())
-				return true;
 			// RenderDepth's copy is its last act, so the pre-depth stage commits here at the latest.
 			if (a_kind == CopyKind::Depth && !a_hostable && WorldFrame())
 				(void)FrameAnchors::TapPoint(RenderGraph::Frame::SegmentId::PreDepth);

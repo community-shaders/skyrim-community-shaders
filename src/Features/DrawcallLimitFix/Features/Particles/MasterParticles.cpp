@@ -7,7 +7,6 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/FrameClock.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -195,7 +194,6 @@ namespace DCLF::Features::Particles::MasterParticles
 				const auto& children = manager->GetChildren();
 				if (RE::NiAVObject* master = a_index < children.free_idx() ? children[static_cast<std::remove_cvref_t<decltype(children)>::size_type>(a_index)].get() : nullptr) {
 					counts.removals.fetch_add(1, std::memory_order_relaxed);
-					PrimaryCull::Get().NoteListStructure(manager, master, false);
 					SceneTracker::Get().PushDetached(master, manager);
 					if (observing)
 						exits.Push(master);

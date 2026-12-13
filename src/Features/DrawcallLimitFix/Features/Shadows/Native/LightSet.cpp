@@ -413,12 +413,12 @@ namespace DCLF::Features::Shadows::Native
 		 * @brief a_set as this render frame draws it. The render side draws with its own camera (Snapshot::FrameCamera::View),
 		 * which late look and the presentation blend move away from the camera the game half fitted the sun's cascades to. The copy
 		 * carries the cascades refitted to the drawn camera (RefitSun): the board the maps, the caster culls and the colour pass read,
-		 * and the light transforms the masks, Deferred and volumetric lighting read. Of a set of candidates it keeps the lights the
+		 * and the light transforms the masks, Deferred and volumetric lighting read. Of the candidates it keeps those the
 		 * drawn camera sees (PickLights). Every reader of the frame reads the one copy.
 		 */
 		std::shared_ptr<const LightSet> Drawn(std::shared_ptr<const LightSet> a_set)
 		{
-			if (!a_set || Scene::FrameView::InGameHalf())
+			if (!a_set)
 				return a_set;
 			const auto& drawn = Snapshot::FrameCamera::View();
 			std::shared_ptr<LightSet> set;
@@ -447,13 +447,10 @@ namespace DCLF::Features::Shadows::Native
 					}
 				}
 			}
-			// A set of candidates always takes a pick: it may hold more lights than the masks have channels.
-			if (a_set->candidates) {
-				if (!set)
-					set = std::make_shared<LightSet>(*a_set);
-				PickLights(*set, drawn);
-			}
-			return set ? set : a_set;
+			if (!set)
+				set = std::make_shared<LightSet>(*a_set);
+			PickLights(*set, drawn);
+			return set;
 		}
 	}
 

@@ -2,7 +2,7 @@
 
 // The single producer of the listed fade roots' OnVisible state, which decides whether and how faded the objects under them draw.
 // The producer lists roots in a table family, steps their states on the GPU and binds the buffers Core's cull reads.
-// Core owns the shared layouts in Records.h and every reader. Without a producer the primary cull stays off.
+// Core owns the shared layouts in Records.h and every reader. Without a producer DCLF owns no scene entry (Core/Handoff/EntryOwnership).
 
 #include "Features/DrawcallLimitFix/Api/TableFamilies.h"
 

@@ -13,9 +13,7 @@ namespace DCLF::Features::TreeWind
 
 		void RegisterSettings(Api::InstallContext& a_context)
 		{
-			listAllSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_TREE_LIST_ALL", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Never,
-				.description = "1 (T7f; off by default): the tree manager's list loop given DCLF's verdict for every BSTreeNode DCLF lists; off: the stood-in trees alone (T7b5's fix)",
-				.after = "CS_DCLF_PLAIN_SNOW_SPARKLE" });
+			listAllSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_TREE_LIST_ALL", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Never, .description = "1 (T7f; off by default): the tree manager's list loop given DCLF's verdict for every BSTreeNode DCLF lists; off: the owned trees alone (T7b5's fix)", .after = "CS_DCLF_PLAIN_SNOW_SPARKLE" });
 		}
 
 		void Install(Api::InstallContext& a_context)

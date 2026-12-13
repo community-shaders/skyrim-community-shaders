@@ -118,7 +118,6 @@ namespace RenderGraph::Frame::Driver
 		Uncovered,             // an epoch the recipe has a fragment source cover was not covered while the source draws
 		SceneMismatch,         // a DCLF scene check found tracked state the scene does not match (a missed detach, a record naming a freed slot)
 		DrawInputs,            // a DCLF draw's inputs were incomplete (past its buffers, a frame buffer not filled, a frame texture not resolved)
-		EngineLeak,            // the engine drew a main-view pass of an object DCLF's frame set holds
 		OutsideLedgers,        // native mode: the immediate context ran work no graph pass or graph resource orders
 		UndeclaredAccess,      // development builds: CS handed a shader a raw index or ref of a resource no pass declared
 		D3D11Path,             // a ported client ran its D3D11 path in a graph mode

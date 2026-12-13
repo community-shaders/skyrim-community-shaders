@@ -48,7 +48,7 @@ namespace DCLF::Features::Lod::Gates
 	{
 		enum class State : std::uint8_t
 		{
-			Open,     // incoming withheld, outgoing still members
+			Open,     // incoming not in the set, outgoing still members
 			Flipped,  // incoming applied, outgoing held out until the outcome arrives
 		};
 		State state = State::Open;

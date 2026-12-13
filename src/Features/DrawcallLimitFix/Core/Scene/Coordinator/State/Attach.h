@@ -47,12 +47,10 @@ namespace DCLF::Scene
 			bool ranged = false;
 			bool resolved = false;
 			const void* sunEntry = nullptr;
-			const RE::NiAVObject* lightActorRoot = nullptr;  // the category node's child above it whose reference has an owner class
 			RE::NiRefObject* geometryPin = nullptr;
 			RE::NiRefObject* sourcePin = nullptr;
 			HeldKeys held;
 			const RE::TESObjectREFR* sunEntryReference = nullptr;
-			bool sunEntryCategory = false;
 			Api::Mark mark;
 			std::vector<Api::EntryRange> ranges;
 		};

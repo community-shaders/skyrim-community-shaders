@@ -22,8 +22,6 @@ namespace DCLF::Extensions
 	void InstallEarlyHooks(std::span<const Api::Feature> a_features);
 	/** @brief Main thread, before any DCLF hook is written. Every feature's preflight. Conflicts land in HookSites::Conflicts(). */
 	void PreflightFeatures(std::span<const Api::Feature> a_features);
-	/** @brief Main thread, once, before InstallFeatures. Every feature's source hooks, source by source in Api::ShadowSource order. */
-	void InstallSourceHooks(std::span<const Api::Feature> a_features);
 	/** @brief The frame's epoch order as RenderGraphRuntime::Segment values, also the async order, and its revision-driven subset. */
 	struct FrameOrders
 	{
@@ -112,7 +110,7 @@ namespace DCLF::Extensions
 	struct ReportLinesEntry
 	{
 		std::string name;
-		Api::ReportPoint point = Api::ReportPoint::PrimaryCull;
+		Api::ReportPoint point = Api::ReportPoint::RenderThread;
 		decltype(Api::ReportLines::lines) lines = nullptr;
 		decltype(Api::ReportLines::text) text = nullptr;
 		Api::CoordinatorComponentId component;
@@ -187,7 +185,7 @@ namespace DCLF::Extensions
 	std::span<const FrameConstantRowEntry> RegisteredFrameConstantRows();
 	std::span<const FrameTextureEntry> RegisteredFrameTextures();
 	std::span<const ReportLinesEntry> RegisteredReportLines();
-	std::span<const Api::StandInObserver> RegisteredStandInObservers();
+	std::span<const Api::OwnedRootsObserver> RegisteredOwnedRootsObservers();
 	std::span<const EngineChannelEntry> RegisteredEngineChannels();
 	/** @brief The show veto cells at a fixed address the stubs load. Defaults never open and never veto when none is registered. */
 	const Api::ShowVeto& RegisteredShowVeto();

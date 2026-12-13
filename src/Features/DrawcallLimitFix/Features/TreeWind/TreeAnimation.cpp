@@ -50,7 +50,7 @@ namespace DCLF::Features::TreeWind::TreeAnimation
 		auto& added = *new RenderGraph::Frame::EventQueue<const RE::NiAVObject*>();
 		std::atomic<std::uint32_t> held{ 0 };
 
-		// The stood-in tree nodes, each held while stood in, and the results written for the running loop.
+		// The owned tree nodes, each held while owned, and the results written for the running loop.
 		ankerl::unordered_dense::map<const RE::NiAVObject*, RE::NiPointer<RE::NiAVObject>> ownedTrees;
 		void ReleaseTree(RE::NiPointer<RE::NiAVObject>& a_tree)
 		{
@@ -179,46 +179,6 @@ namespace DCLF::Features::TreeWind::TreeAnimation
 
 	bool Installed() { return installed; }
 
-	void SetOwned(const std::vector<const RE::NiAVObject*>& a_roots, const std::vector<const RE::NiAVObject*>& a_trees)
-	{
-		if (!installed)
-			return;
-		ankerl::unordered_dense::map<const RE::NiAVObject*, RE::NiPointer<RE::NiAVObject>> trees;
-		for (const auto* tree : a_trees) {
-			const auto it = ownedTrees.find(tree);
-			trees.try_emplace(tree, it != ownedTrees.end() ? std::move(it->second) : RE::NiPointer<RE::NiAVObject>(const_cast<RE::NiAVObject*>(tree)));
-		}
-		for (auto& [tree, tracked] : ownedTrees)
-			ReleaseTree(tracked);
-		ownedTrees = std::move(trees);
-		auto* manager = Manager();
-		DrainAdds(manager);
-		ankerl::unordered_dense::set<const RE::NiAVObject*> next(a_roots.begin(), a_roots.end());
-		++stats.syncs;
-		if (!manager) {
-			owned = std::move(next);
-			return;
-		}
-		std::vector<RE::NiAVObject*> putBack;
-		auto& lock = Lock(manager);
-		lock.Lock();
-		auto& list = AnimationList(manager);
-		for (auto it = detached.begin(); it != detached.end();) {
-			if (next.contains(it->first)) {
-				++it;
-				continue;
-			}
-			list.push_back(it->second);
-			putBack.push_back(it->second);
-			it = detached.erase(it);
-		}
-		held.store(static_cast<std::uint32_t>(detached.size()), std::memory_order_relaxed);
-		stats.takenOff += TakeOff(list, next);
-		lock.Unlock();
-		stats.putBack += putBack.size();
-		owned = std::move(next);
-	}
-
 	void UpdateOwned(const std::vector<const RE::NiAVObject*>& a_left, const std::vector<const RE::NiAVObject*>& a_joined)
 	{
 		if (!installed)
@@ -272,13 +232,13 @@ namespace DCLF::Features::TreeWind::TreeAnimation
 			return;
 		using FirstMultiBound = std::byte* (*)(const void*);
 		static const auto firstMultiBound = reinterpret_cast<FirstMultiBound>(REL::Module::get().base() + TreeWind::Address::kTreeFirstMultiBound);
-		// A stood-in tree on the list is alive while the lock is held. The reference taken keeps it alive until AfterListLoop.
+		// An owned tree on the list is alive while the lock is held. The reference taken keeps it alive until AfterListLoop.
 		auto& lock = Lock(a_manager, kTreeLock);
 		lock.Lock();
-		const auto write = [&](RE::NiAVObject* a_tree, bool a_stoodIn) {
+		const auto write = [&](RE::NiAVObject* a_tree, bool a_owned) {
 			bool visible = true;
-			if (a_stoodIn) {
-				visible = Extensions::StandInVerdict(a_tree);
+			if (a_owned) {
+				visible = Extensions::OwnedRootVerdict(a_tree);
 			} else if (!Extensions::ListedVerdictOf(a_tree, visible)) {
 				++stats.wideNoVerdict;
 				return;
@@ -287,11 +247,11 @@ namespace DCLF::Features::TreeWind::TreeAnimation
 			auto* bound = multiBound ? At<std::byte*>(multiBound, kMultiBound) : nullptr;
 			auto* shape = bound ? At<std::byte*>(bound, kMultiBoundShape) : nullptr;
 			if (!shape) {
-				++(a_stoodIn ? stats.noMultiBound : stats.wideNoMultiBound);
+				++(a_owned ? stats.noMultiBound : stats.wideNoMultiBound);
 				return;
 			}
 			auto* result = &At<std::int32_t>(shape, kShapeResult);
-			if (!a_stoodIn) {
+			if (!a_owned) {
 				// The engine's result is the last scene frame's cull. DCLF's is the conservative rule's, a frame or more behind.
 				const std::int32_t engine = *result;
 				++(engine == 0 ? stats.dryStale : (engine == 1) == visible ? stats.drySame :
@@ -299,8 +259,8 @@ namespace DCLF::Features::TreeWind::TreeAnimation
 																			 stats.dryOutIn);
 			}
 			written.push_back({ RE::NiPointer<RE::NiAVObject>(a_tree), result, *result });
-			++(a_stoodIn ? stats.replaced : stats.wideReplaced)[std::clamp<std::int32_t>(*result, 0, 2)];
-			if (a_stoodIn)
+			++(a_owned ? stats.replaced : stats.wideReplaced)[std::clamp<std::int32_t>(*result, 0, 2)];
+			if (a_owned)
 				++(visible ? stats.treesIn : stats.treesOut);
 			else
 				++(visible ? stats.wideIn : stats.wideOut);
@@ -362,20 +322,15 @@ namespace DCLF::Features::TreeWind
 {
 	namespace
 	{
-		void RootsChanged(const Api::StandInRootsChange& a_change)
+		void RootsChanged(const Api::OwnedRootsChange& a_change)
 		{
 			TreeAnimation::UpdateOwned(a_change.left, a_change.joined);
-		}
-
-		void RootsCleared()
-		{
-			TreeAnimation::SetOwned({}, {});
 		}
 	}
 
 	void RegisterAnimation(Api::InstallContext& a_context)
 	{
-		if (a_context.RegisterStandInObserver({ .changed = &RootsChanged, .cleared = &RootsCleared, .updateEntry = &TreeAnimation::AtUpdateEntry }))
+		if (a_context.RegisterOwnedRootsObserver({ .changed = &RootsChanged, .updateEntry = &TreeAnimation::AtUpdateEntry }))
 			TreeAnimation::Install();
 		TreeList::Install();
 		TreeWalk::Install(a_context);

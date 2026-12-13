@@ -38,8 +38,8 @@ namespace DCLF::Scene
 		const auto flags = tables.objects[a_slot].flags;
 		if (flags & kObjectFree)
 			return 0;
-		// A first-person slot takes part in its view alone, since the engine draws the skeleton in no world view. Decals, refraction and
-		// shadow-only objects stay the engine's there.
+		// A first-person slot takes part in its view alone: the skeleton is in no world view. That view draws no decals, refraction or
+		// shadow-only objects.
 		if (const auto view = ViewRootOfSlot(a_slot); view != Api::EngineView::Count) {
 			const auto p = tables.objects[a_slot].pipelineIndex;
 			const bool forward = (flags & kObjectForward) && p < tables.pipelines.size() && RasterForward(tables.pipelines[p].rasterFlags);
@@ -194,13 +194,12 @@ namespace DCLF::Scene
 
 	void Coordinator::RefreshPending()
 	{
-		// The hooks withhold waiting slots from the engine until they join. Made whole only when a waiting slot was decided.
+		// The slots waiting to join, for the claims. Made whole only when a waiting slot was decided.
 		if (!streamWaiting.empty())
 			setPendingDirty = true;
 		if (!std::exchange(setPendingDirty, false))
 			return;
-		PendingMap next, nextWhy;
-		const bool observe = Diagnostics::Observe().stats;
+		PendingMap next;
 		for (auto it = streamWaiting.begin(); it != streamWaiting.end();) {
 			const auto found = tracked.find(const_cast<RE::BSGeometry*>(*it));
 			if (found == tracked.end() || !found->second.streamWaiting || found->second.streamRefused) {
@@ -208,11 +207,8 @@ namespace DCLF::Scene
 				continue;
 			}
 			if (sceneBuilt)
-				if (const std::uint8_t phases = static_cast<std::uint8_t>(kCoreSetPhases & setPhaseMask)) {
+				if (const std::uint8_t phases = static_cast<std::uint8_t>(kCoreSetPhases & setPhaseMask))
 					next.try_emplace(*it, phases);
-					if (observe)
-						nextWhy.try_emplace(*it, kPendingComponentWhy);
-				}
 			++it;
 		}
 		if (sceneBuilt) {
@@ -221,11 +217,8 @@ namespace DCLF::Scene
 				if (slot >= setWaitingMark.size() || !setWaitingMark[slot] || slot >= tables.objects.size() || tables.IsLayer(slot))
 					continue;
 				const auto* geometry = tables.objectGeometry[slot];
-				if (const std::uint8_t phases = geometry ? SetParticipation(slot, drawn) : std::uint8_t{ 0 }) {
+				if (const std::uint8_t phases = geometry ? SetParticipation(slot, drawn) : std::uint8_t{ 0 })
 					next.insert_or_assign(geometry, phases);
-					if (observe)
-						nextWhy.insert_or_assign(geometry, slot < setWaitWhy.size() ? setWaitWhy[slot] : std::uint8_t{ 0 });
-				}
 			}
 		}
 		const auto same = [](const PendingMap& a_next, const PendingMap& a_last) {
@@ -234,10 +227,9 @@ namespace DCLF::Scene
 				return it != a_last.end() && it->second == a_entry.second;
 			});
 		};
-		if (same(next, setPending) && same(nextWhy, setPendingWhy))
+		if (same(next, setPending))
 			return;
 		setPending = std::move(next);
-		setPendingWhy = std::move(nextWhy);
 		setPendingChanged = true;
 	}
 
@@ -285,7 +277,6 @@ namespace DCLF::Scene
 		entry.snapshot->frame = sceneFrame;
 		entry.snapshot->drawn = drawn;
 		entry.snapshot->pending = setPending;
-		entry.snapshot->pendingWhy = setPendingWhy;
 		setPendingChanged = false;
 		publicationClaims = entry.snapshot;
 		claimsPublished = index;
@@ -712,7 +703,6 @@ namespace DCLF::Scene
 		setPhasesApplied.resize(objects, 0);
 		setGeometryApplied.resize(objects, nullptr);
 		auto& joined = publicationJoined;
-		auto& left = publicationLeft;
 		for (const auto& [slot, geometry] : setApply) {
 			if (slot < setApplyMark.size())
 				setApplyMark[slot] = 0;
@@ -726,12 +716,8 @@ namespace DCLF::Scene
 			setPhasesApplied[slot] = phases;
 			setGeometryApplied[slot] = phases && !tables.IsLayer(slot) ? geometry : nullptr;
 			const auto* claimed = (phases & kSetMain) ? setGeometryApplied[slot] : nullptr;
-			if (wasClaimed != claimed) {
-				if (wasClaimed)
-					left.push_back(wasClaimed);
-				if (claimed)
-					joined.push_back(claimed);
-			}
+			if (claimed && wasClaimed != claimed)
+				joined.push_back(claimed);
 			if (lacking != setLacking[slot]) {
 				for (std::uint32_t v = 0; v < 3; ++v) {
 					const std::uint8_t bit = Extensions::ResolvedViewBits().lackingPhases[v];
@@ -852,8 +838,8 @@ namespace DCLF::Scene
 		DCLF_ZONE("CS.DCLF.Scene.PublishScene");
 		// A pass whose only changes are frame deltas publishes the last tables again. The snapshot builder then reposts the last snapshot.
 		const auto& pace = paceStats;
-		bool deltasOnly = publishedKeyValid && !publishForced && publishedTables && setApply.empty() && !setSnapshotDirty && !nodeSetsDirty &&
-		                  publicationJoined.empty() && publicationLeft.empty() &&
+		bool deltasOnly = publishedKeyValid && !publishForced && publishedTables && setApply.empty() && !setSnapshotDirty &&
+		                  publicationJoined.empty() &&
 		                  componentSeedRequests.empty() && switchesApplied.empty() && !switchResync && !tables.ClassMemberChangesPending() &&
 		                  componentDeltaRequests.empty() && CurrentPublishKey() == publishedKey;
 		const auto sharedBefore = pace.claimsShared, wholeBefore = pace.claimsWhole;
@@ -909,14 +895,7 @@ namespace DCLF::Scene
 		}
 		publication->catalog = publishedCatalog;
 		// The frame reads candidates only from the publication, never the coordinator.
-		publication->sunCandidates = sunCandidates;
-		publication->lightCandidates = lightCandidates;
-		publication->lightEntriesAppeared = lightEntriesAppeared;
-		if (std::exchange(nodeSetsDirty, false) || !publishedCategoryNodes) {
-			DCLF_ZONE("CS.DCLF.Scene.PublishCategoryNodes");
-			publishedCategoryNodes = std::make_shared<const ankerl::unordered_dense::set<RE::NiNode*>>(categoryNodes);
-		}
-		publication->categoryNodes = publishedCategoryNodes;
+		publication->entryCandidates = entryCandidates;
 		auto& revision = publication->revision;
 		revision.pipelines = static_cast<std::uint32_t>(tables.pipelines.size());
 		revision.shadowSlotKeys = lookups.shadowSlotKeys.size();
@@ -945,7 +924,6 @@ namespace DCLF::Scene
 	void Coordinator::TakeDeltas(PublicationDeltas& a_deltas)
 	{
 		a_deltas.joined = std::exchange(publicationJoined, {});
-		a_deltas.left = std::exchange(publicationLeft, {});
 		for (auto& held : placementPlansHeld)
 			a_deltas.plans.push_back(std::move(held));
 		placementPlansHeld.clear();
@@ -953,13 +931,12 @@ namespace DCLF::Scene
 			a_deltas.plans.push_back(std::exchange(placementPlanReady, nullptr));
 		a_deltas.shading = std::exchange(shadingNamed, {});
 		a_deltas.componentSeeds = std::exchange(componentSeedRequests, {});
-		// No cap, since PrimaryCull reads them all only on a full walk.
+		// No cap, since EntryOwnership reads them all only on a full walk.
 		a_deltas.switches = std::exchange(switchesApplied, {});
 		a_deltas.switchResync = std::exchange(switchResync, false);
 		a_deltas.retiredImports = std::exchange(retiredImports, {});
 		for (std::size_t c = 0; c < a_deltas.classMembers.size(); ++c)
 			a_deltas.classMembers[c] = std::exchange(tables.classMembers[c].changes, {});
-		a_deltas.lightEntries = std::exchange(lightEntryChanges, {});
 		// The LOD gates' observers read the pending flips before the deltas are taken.
 		ComponentsPublished();
 		a_deltas.componentDeltas = std::exchange(componentDeltaRequests, {});
@@ -992,9 +969,9 @@ namespace DCLF::Scene
 	void Coordinator::TakeCoordinatorInputs()
 	{
 		DCLF_ZONE("CS.DCLF.Scene.TakeCoordinatorInputs");
-		// Order matters. The journaled families' sent epochs first, then PrimaryCull's admitted roots, which force a publication.
+		// Order matters. The journaled families' sent epochs first, then the owned roots, which force a publication.
 		tables.families.TakeSent();
-		if (const auto roots = channels.standInRootsPosted.Take()) {
+		if (const auto roots = channels.ownedRootsPosted.Take()) {
 			ComponentsAdmitted(*roots);
 			publishForced = true;
 		}
@@ -1041,7 +1018,6 @@ namespace DCLF::Scene
 	{
 		// A record bound in this pass is committed in it and published with it or the next publishing pass.
 		inSceneTask = true;
-		holdPrimaryNotes = true;
 		const auto workStart = std::chrono::steady_clock::now();
 		{
 			DCLF_ZONE("CS.DCLF.Scene.TakeAheadContext");
@@ -1082,7 +1058,6 @@ namespace DCLF::Scene
 		}
 		if (!full) {
 			++pumpStats.eventsOnly;
-			holdPrimaryNotes = false;
 			inSceneTask = false;
 			return;
 		}
@@ -1100,8 +1075,6 @@ namespace DCLF::Scene
 			DCLF_ZONE("CS.DCLF.Scene.Walk");
 			BuildFrame(Phase::Scene);
 		}
-		// Members the joins drop from PrimaryCull are held until the publication.
-		holdLostMembers = true;
 		{
 			DCLF_SCENE_PART(Joins, "CS.DCLF.Scene.Joins");
 			{
@@ -1123,7 +1096,6 @@ namespace DCLF::Scene
 			CommitSet();
 		}
 		PublishIfDue();
-		holdLostMembers = false;
 		{
 			DCLF_ZONE("CS.DCLF.Scene.EndSceneFrame");
 			Diagnostics::Notify<Diagnostics::ScenePoint::MirrorCheckPoint>();
@@ -1131,7 +1103,6 @@ namespace DCLF::Scene
 		}
 		[[maybe_unused]] const double workMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - workStart).count();
 		TracyPlot("CS.DCLF.SceneWorkMs", workMs);
-		holdPrimaryNotes = false;
 		inSceneTask = false;
 	}
 

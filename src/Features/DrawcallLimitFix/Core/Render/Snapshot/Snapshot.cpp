@@ -58,8 +58,7 @@ namespace DCLF
 			return true;
 		for (const std::size_t j : { kAsyncZPrepass, kAsyncColour }) {
 			const auto& masks = epochMasks[j];
-			// The colour build replays the Z-prepass's vertex inputs, so it needs them first.
-			if (!masks.known || (j == kAsyncColour && !prepassInputs))
+			if (!masks.known)
 				continue;
 			DCLF_ZONE("CS.DCLF.Ahead.MainInputs");
 			c.inputs[j] = PrepareMainInputs(j == kAsyncZPrepass, *main, masks.vsMask, masks.psMask);
@@ -169,8 +168,6 @@ namespace DCLF
 		work->publication = std::move(publication);
 		work->context = s.aheadTaken.context;
 		work->frame = store.SceneStep();
-		work->sun = store.CoordinatorSunCandidates();
-		work->light = store.CoordinatorLightCandidates();
 		work->aheadNumber = s.aheadKicked.fetch_add(1, std::memory_order_acq_rel) + 1;
 		// Latest wins, so publications made while the builder is busy coalesce here. The replaced one is dropped on this thread.
 		s.snapshotWorkSlot.Post(std::move(work));
@@ -209,15 +206,12 @@ namespace DCLF
 				return false;
 			const auto& next = *a_work.publication;
 			const auto& prior = *a_posted.publication;
-			if (next.tables != prior.tables || next.lookups != prior.lookups || next.catalog != prior.catalog || next.claims != prior.claims ||
-				next.sunCandidates != prior.sunCandidates || next.lightCandidates != prior.lightCandidates || next.categoryNodes != prior.categoryNodes)
+			if (next.tables != prior.tables || next.lookups != prior.lookups || next.catalog != prior.catalog || next.claims != prior.claims)
 				return false;
 			if (next.tablesGeneration != prior.tablesGeneration || next.togglesGeneration != prior.togglesGeneration || next.lackingCount != prior.lackingCount ||
 				next.TransientWaiting() != prior.TransientWaiting() || next.built != prior.built ||
-				next.lightEntriesAppeared != prior.lightEntriesAppeared || next.revision.pipelines != prior.revision.pipelines ||
+				next.revision.pipelines != prior.revision.pipelines ||
 				next.revision.shadowSlotKeys != prior.revision.shadowSlotKeys || next.revision.shadowKeys != prior.revision.shadowKeys)
-				return false;
-			if (a_work.sun != a_posted.sun || a_work.light != a_posted.light)
 				return false;
 			const auto& c = a_work.context;
 			if (c.valid != a_posted.valid || c.shadow != a_posted.shadow || c.build != a_posted.build || c.target.get() != a_posted.target ||
@@ -297,7 +291,7 @@ namespace DCLF
 		b.drawsSerial = a_sealed ? a_sealed->Serial() : 0;
 		std::shared_ptr<const DrawPublication> built;
 		if (publication.tables && publication.lookups)
-			built = RunAhead(publication.tables, context, *publication.lookups, publication.tablesGeneration, work.frame, work.sun, work.light);
+			built = RunAhead(publication.tables, context, *publication.lookups, publication.tablesGeneration, work.frame);
 		aheadDone.store(work.aheadNumber, std::memory_order_release);
 		aheadDone.notify_all();
 		b.draws = std::move(built);
@@ -311,8 +305,7 @@ namespace DCLF
 	}
 
 	std::shared_ptr<const IndirectDraws::Impl::DrawPublication> IndirectDraws::Impl::RunAhead(std::shared_ptr<const SceneTables> a_tables,
-		const AheadContext& a_context, const Lookups& a_lookups, std::uint32_t a_generation, std::uint32_t a_frame,
-		std::shared_ptr<const EntrySpace> a_sunCandidates, std::shared_ptr<const EntrySpace> a_lightCandidates)
+		const AheadContext& a_context, const Lookups& a_lookups, std::uint32_t a_generation, std::uint32_t a_frame)
 	{
 		DCLF_ZONE("CS.DCLF.BuildAhead");
 		auto out = std::make_shared<DrawPublication>();
@@ -354,7 +347,7 @@ namespace DCLF
 		const auto stagesStart = std::chrono::steady_clock::now();
 		Draws::MainBuildStages mainBuild(segmentIn, *a_tables, Scene::FrameView::Get().GetFrameTables(), a_lookups, segmentOut, mainRows, &mainCache);
 		static constexpr PayloadFloors kPayloadFloors{};
-		const AheadBuild build{ *out, c, *a_tables, a_lookups, a_generation, a_frame, a_sunCandidates, a_lightCandidates, oldestTables, kPayloadFloors, mainCache.region,
+		const AheadBuild build{ *out, c, *a_tables, a_lookups, a_generation, a_frame, oldestTables, kPayloadFloors, mainCache.region,
 			pairStats };
 		const auto stage = [&](std::size_t a_stage) {
 			const auto start = std::chrono::steady_clock::now();
@@ -688,8 +681,6 @@ namespace DCLF
 		if (snapshot->revision && snapshot->drawsComplete && snapshot->payload) {
 			const auto& context = b.work->context;
 			posted.publication = b.work->publication;
-			posted.sun = b.work->sun;
-			posted.light = b.work->light;
 			posted.draws = b.draws;
 			posted.payload = b.payload;
 			posted.viewBatches = snapshot->viewBatches;

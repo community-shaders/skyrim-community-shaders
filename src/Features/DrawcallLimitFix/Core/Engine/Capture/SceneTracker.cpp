@@ -13,7 +13,6 @@
 #include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "RenderGraph/Fatal.h"
@@ -78,9 +77,6 @@ namespace DCLF
 		{
 			const auto& event = *reinterpret_cast<const SWF_ChildEvent*>(a_event);
 			auto* child = static_cast<RE::NiAVObject*>(event.child);
-			// A SetAt of the child the slot already held is no structure change.
-			if (!event.unchanged)
-				PrimaryCull::Get().NoteListStructure(static_cast<const RE::NiNode*>(event.parent), child, true);
 			SceneTracker::Get().PushAttached(child, static_cast<const RE::NiAVObject*>(event.parent));
 		}
 
@@ -95,7 +91,6 @@ namespace DCLF
 						::GetCurrentThreadId(), static_cast<const void*>(t_move.child)));
 				t_move.child = child;
 			}
-			PrimaryCull::Get().NoteListStructure(static_cast<const RE::NiNode*>(event.parent), child, false);
 			SceneTracker::Get().PushDetached(child, static_cast<const RE::NiAVObject*>(event.parent));
 		}
 

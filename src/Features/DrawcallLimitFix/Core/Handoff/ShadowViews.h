@@ -9,7 +9,6 @@
 
 namespace RE
 {
-	class BSBatchRenderer;
 	class BSGeometry;
 	class BSShaderProperty;
 	class BSShadowLight;
@@ -114,6 +113,8 @@ namespace DCLF
 
 	/** @brief The technique bits one accumulator render mode contributes, 0xC RenderDepth to 0xF Pb. */
 	std::uint32_t ShadowModeBits(std::uint32_t a_renderMode);
+	/** @brief The shadow views' render modes: 0xD plain, 0xE clamped, 0xF paraboloid. */
+	inline constexpr std::uint32_t kFirstShadowMode = 0xD, kShadowModes = 3;
 
 	/**
 	 * @brief The shadow light selection's slots, as the array GetShadowCasterLightArrayEntry indexes, plus the focus shadow hosts.
@@ -127,7 +128,6 @@ namespace DCLF
 		std::span<const RE::BSShadowLight* const> focusHosts;
 		std::uint32_t focusCount = 0;  // at most 4
 		bool valid = false;
-		bool published = false;  // once set, the views' renderers may be published light by light
 
 		void Invalidate()
 		{
@@ -144,22 +144,17 @@ namespace DCLF
 			focusHosts = a_focusHosts;
 			focusCount = a_focusCount;
 			valid = true;
-			published = true;
 		}
 		/** @brief This frame's slots, or null before the selection has run this frame. */
 		const LightSlotFrame* Current(std::uint32_t a_sceneFrame) const { return valid && sceneFrame == a_sceneFrame ? this : nullptr; }
 	};
 
 	/**
-	 * @brief The frame's shadow views, as the engine is about to draw them.
+	 * @brief The frame's shadow views, one per ShadowmapDescriptor: a sun cascade, a spot light frustum, a paraboloid hemisphere or a
+	 * focus shadow. Downstream a view is identified by its accumulator.
 	 *
-	 * One view per ShadowmapDescriptor: a sun cascade, a spot light frustum, a paraboloid hemisphere or a focus shadow. The list is
-	 * rebuilt in the engine's own order when CalculateAndDrawShadowCasterLights returns. Before that, each light's views are covered
-	 * as the engine keeps it, so its registrations are already withheld.
-	 * Downstream a view is identified by its accumulator and its batch renderer.
-	 * Render thread only, valid from the end of CalculateAndDrawShadowCasterLights to the end of the frame's shadow draws.
-	 * Native's game half lists the views on an instance of its own (Get inside FrameView's game half): no coverage, no renderers
-	 * published. The light set carries a copy, which the render half adopts and covers (AdoptList, CoverAdopted).
+	 * There are two instances. The game half lists the views once CS has selected the casters (Rebuild), and the light set carries a
+	 * copy. The render half adopts that copy at the shadow maps and decides which views it draws (AdoptList, CoverAdopted).
 	 */
 	class ShadowViews
 	{
@@ -189,7 +184,6 @@ namespace DCLF
 			std::uint32_t descriptor = 0;  // index in the light's descriptor array
 			bool focus = false;
 			const RE::BSShaderAccumulator* accumulator = nullptr;
-			const RE::BSBatchRenderer* batch = nullptr;
 			std::uint32_t renderTarget = 0;  // ~0u until the draw assigns one
 			std::uint32_t slice = 0;
 			Port port;
@@ -211,47 +205,34 @@ namespace DCLF
 			bool dropped = false;  // native's render side: its light is not drawn this render, so it is never covered
 		};
 
-		/** @brief Native's game half: its own list. Anywhere else: the render side's. */
+		/** @brief In the game half: its list. Anywhere else: the render side's. */
 		static ShadowViews& Get();
 		/** @brief The render side's list, from any thread (the revision inputs read its candidate count). */
 		static const ShadowViews& Rendered();
 		/** @brief Render thread. The selection's slots the list is rebuilt from. */
 		static LightSlotFrame& LightSlots();
 
-		/** @brief How many shadow views DCLF's buffers can hold this frame. Call before BeginCasters. */
+		/** @brief How many shadow views DCLF's buffers can hold this frame. Call before CoverAdopted. */
 		void SetViewCapacity(std::uint32_t a_views) { viewCapacity = a_views; }
 		/** @brief The frame's shadow-mode views DCLF would draw given enough slots. Its slots grow to this. */
 		std::uint32_t Candidates() const { return candidates; }
 
-		/** @brief Before the engine keeps its first shadow light. Drops the list and publishes no renderer. */
-		void BeginCasters();
-		/** @brief After BeginCasters. Whether DCLF draws the frame's views. When not, none is drawn. */
-		void SetDrawable(bool a_drawable);
+		/** @brief After AdoptList. Whether DCLF draws the frame's views. When not, none is drawn. */
+		void SetDrawable(bool a_drawable) { drawable = a_drawable; }
 		/** @brief Whether DCLF draws this frame's shadow views. */
 		bool DclfDraws() const { return drawable && viewCapacity != 0; }
-		/** @brief The engine kept a_light (FUN_1414a3fb0) and accumulates it next. Covers its views and publishes their renderers first. */
-		void AddCaster(const RE::BSShadowLight* a_light, std::uint32_t a_firstSlot, std::uint32_t a_slots);
-		/**
-		 * @brief The engine is about to register a_light's focus targets. Lists and covers those views and publishes their renderers.
-		 * Returns whether any is covered.
-		 */
-		bool AddFocusHost(const RE::BSShadowLight* a_light);
-		/** @brief Rebuilds the list from DCLF's selection and publishes its renderers, once the engine's selection is done. */
+		/** @brief Game half. Rebuilds the list from this frame's selection. */
 		void Rebuild();
-		/** @brief Render thread, for logs. Which shadow light holds a_accumulator and whether this frame's list has it. */
-		std::string DescribeAccumulator(const void* a_accumulator) const;
 		/** @brief Drops the list. */
 		void Clear();
-		/** @brief Render side, native: this render's list, a copy of the game half's (no coverage yet). Call SetViewCapacity next. */
+		/** @brief Render side: this render's list, a copy of the game half's (no coverage yet). Call SetViewCapacity next. */
 		void AdoptList(const ShadowViews& a_list);
-		/** @brief Render side, after AdoptList, the capacity and the drawable decision: covers the views and publishes their renderers. */
+		/** @brief Render side, after AdoptList, the capacity and the drawable decision: covers the views. */
 		void CoverAdopted();
 		/** @brief Native's render side, on a copy of the game half's list: a_light's views are not drawn this render. */
 		void DropLight(const RE::BSShadowLight* a_light);
 		/** @brief Native's render side, on a copy: a_light's views that draw into kSHADOWMAPS slice a_from draw into a_to instead. */
 		void MoveSlice(const RE::BSShadowLight* a_light, std::uint32_t a_from, std::uint32_t a_to);
-		/** @brief Whether this list was adopted from a game half's for the current render (native), not made by the selection here. */
-		bool Adopted() const { return adopted; }
 		/** @brief The list has views DCLF would draw, but not this frame. */
 		bool Unrecorded() const { return unrecorded; }
 
@@ -269,24 +250,18 @@ namespace DCLF
 				return 0;
 			return captures[a_id]++;
 		}
+
 	private:
 		std::vector<View> views;
 		std::vector<std::uint32_t> captures;
 		void PredictTargets();
 		/** @brief Appends a light's descriptor views, then its focus views. */
-		void AddLightViews(RE::BSShadowLight& a_light, std::uint32_t a_lightIndex, std::uint32_t a_focusCount, bool a_focusOnly = false);
-		/** @brief Decides coverage from a_first on. Returns whether one is covered. */
-		bool CoverFrom(std::size_t a_first);
-		/** @brief Publishes the covered views' renderers to PassCapture, whole. */
-		void PublishRenderers();
-		ankerl::unordered_dense::map<const RE::BSBatchRenderer*, std::uint32_t> batchToView;
+		void AddLightViews(RE::BSShadowLight& a_light, std::uint32_t a_lightIndex, std::uint32_t a_focusCount);
 		ankerl::unordered_dense::map<const void*, std::uint32_t> accumulatorToView;
 		bool valid = false;
 		std::uint32_t viewCapacity = UINT32_MAX;
 		std::uint32_t candidates = 0;
 		bool drawable = true;
-		bool unrecorded = false;  // a view would be covered but the frame's are not DCLF's
-		bool gameSide = false;    // native's game half instance: lists only
-		bool adopted = false;     // AdoptList made it
+		bool unrecorded = false;  // a view would be covered but the frame's shadow epoch is not recorded
 	};
 }

@@ -17,7 +17,7 @@ namespace DCLF::Draws
 	/** @brief The technique bits a mode adds to an object's base technique. Occlusion techniques are already complete. */
 	inline std::uint32_t ModeBitsOf(std::uint32_t a_mode)
 	{
-		return IsOcclusionMode(a_mode) ? 0u : ShadowModeBits(PassCapture::kFirstShadowMode + a_mode);
+		return IsOcclusionMode(a_mode) ? 0u : ShadowModeBits(kFirstShadowMode + a_mode);
 	}
 
 	/**
@@ -173,8 +173,6 @@ namespace DCLF::Draws
 			std::vector<std::uint8_t> waitingMark;
 			std::vector<std::uint32_t> faces;    // objects the per-frame list writes
 			std::vector<std::uint8_t> faceMark;
-			// The build at which an object last joined or left this mode. The sun exclusion reuse reads it.
-			std::uint64_t membership = 0;
 			/** @brief Empty, for every object to be read again. */
 			void Reset() { *this = Mode{}; }
 		};

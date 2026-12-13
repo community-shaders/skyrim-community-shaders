@@ -11,8 +11,6 @@ namespace DCLF::Diagnostics
 		{
 			Observation o;
 			o.parity = SwitchEnabled(Switch::Parity);
-			o.capture = SwitchEnabled(Switch::CaptureParity);
-			o.engineDrawsAll = SwitchEnabled(Switch::ParityBoth);
 			o.stats = SwitchEnabled(Switch::Stats);
 			o.passStats = SwitchEnabled(Switch::PassStats);
 			o.profile = SwitchEnabled(Switch::Profile);

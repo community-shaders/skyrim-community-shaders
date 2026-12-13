@@ -1,4 +1,4 @@
-// The render thread's frame report, written at Present. Culling, leaks and GPU timings always, full statistics with CS_DCLF_STATS.
+// The render thread's frame report, written at Present. Culling and GPU timings always, full statistics with CS_DCLF_STATS.
 // volk must come before every Vulkan header in this translation unit (DxvkSource.h includes vulkan.h).
 #include <rhi_interop_vulkan.h>
 
@@ -25,8 +25,6 @@
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
@@ -46,7 +44,7 @@ namespace DCLF::Reports
 	void RenderThread(std::uint32_t a_frame)
 	{
 		DCLF::Extensions::ReportLinesAt(DCLF::Api::ReportPoint::RenderThread, a_frame);
-		PrimaryCullLines(a_frame);
+		EntryOwnershipLines(a_frame);
 		Stats(a_frame, FrameDriver::Get().ReportCounters());
 	}
 }
@@ -54,25 +52,8 @@ namespace DCLF::Reports
 void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 {
 	auto& store = DCLF::Scene::Coordinator::Get();
-	auto& leaks = Leaks();
 	auto& timing = c.timing;
 	const bool due = Due(frame);
-	// Lit passes into the main views that nobody drew, summed per frame over the window.
-	static struct
-	{
-		std::uint64_t waiting = 0, kept = 0;
-		std::uint32_t framesWith = 0, most = 0;
-		const void* first = nullptr;
-	} nobody;
-	{
-		const auto& capture = DCLF::PassCapture::Get().GetStats();
-		const std::uint32_t passes = capture.mainNobodyWaiting + capture.mainNobodyKept;
-		nobody.waiting += capture.mainNobodyWaiting;
-		nobody.kept += capture.mainNobodyKept;
-		nobody.framesWith += passes ? 1u : 0u;
-		nobody.most = (std::max)(nobody.most, passes);
-		nobody.first = nobody.first ? nobody.first : capture.mainNobodyFirst;
-	}
 	// DCLF's render-thread time. Always reported.
 	if (due)
 		if (const auto line = DCLF::RenderThreadBudget::Get().Report(); !line.empty())
@@ -119,45 +100,6 @@ void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 		if (draws.rowTableConflicts)
 			logger::warn("[DCLF] main rows: {} (material, pipeline) pairs met a pipeline whose constant tables differ from their material row's; those draws stay native",
 				draws.rowTableConflicts);
-	}
-	if (due) {
-		// The engine's side of the set. What the registrations withheld, and any native draw of a member, which is a leak.
-		const auto& capture = DCLF::PassCapture::Get().GetStats();
-		std::string samples;
-		for (const auto& sample : leaks.samples)
-			samples += fmt::format("{}{}", samples.empty() ? "" : ", ", sample);
-		const auto leaked = leaks.leakedInDepth + leaks.leakedInOpaque;
-		// Per taken draw family, its engine shapes' passes withheld.
-		std::string familiesWithheld;
-		for (std::size_t f = 0; f < DCLF::Extensions::kDrawFamilies; ++f)
-			if (const auto& family = DCLF::Extensions::DrawFamilies()[f]; family.taken)
-				familiesWithheld += fmt::format("; {} {} passes withheld", capture.familyWithheld[f], family.label);
-		logger::info("[DCLF] main camera since the last report: {} native passes drawn, {} of them set members' ({} depth, {} opaque){}{}; last frame's registrations: {} "
-					 "member passes withheld{}; drawn by nobody: {} lit passes in {} frames, at most {} a frame ({} waiting, {} kept by the engine with nothing to draw them){}",
-			leaks.offered, leaked, leaks.leakedInDepth, leaks.leakedInOpaque, leaked ? " <- LEAK" : " <- OK", samples.empty() ? "" : "; first: " + samples,
-			capture.mainWithheld, familiesWithheld, nobody.waiting + nobody.kept, nobody.framesWith, nobody.most, nobody.waiting, nobody.kept,
-			nobody.first ? fmt::format(" <- NOBODY (first geometry {})", nobody.first) : std::string());
-		nobody = {};
-		leaks = {};
-		// How long lit objects the engine wanted drawn waited for DCLF, by what they were at their first undrawn frame.
-		auto admission = DCLF::PassCapture::Get().TakeAdmissionStats();
-		const auto spread = [](std::vector<std::uint32_t>& a_steps) {
-			if (a_steps.empty())
-				return std::string("none");
-			std::sort(a_steps.begin(), a_steps.end());
-			const auto at = [&](std::size_t a_percent) { return a_steps[(std::min)(a_steps.size() - 1, a_steps.size() * a_percent / 100)]; };
-			return fmt::format("{} objects, steps p50 {}, p95 {}, max {}", a_steps.size(), at(50), at(95), a_steps.back());
-		};
-		if (!admission.untracked.empty() || !admission.waiting.empty() || admission.open || admission.abandoned)
-			logger::info("[DCLF] admission latency (lit objects the engine registered into the main views and nobody drew, until DCLF drew them): "
-						 "not tracked yet {}; waiting to join {}; {} still undrawn, {} dropped after {} steps",
-				spread(admission.untracked), spread(admission.waiting), admission.open, admission.abandoned, 900);
-		if (!admission.slowest.empty()) {
-			std::string slow;
-			for (const auto& [steps, what] : admission.slowest)
-				slow += fmt::format("{}{} steps: {}", slow.empty() ? "" : "; ", steps, what);
-			logger::info("[DCLF] admission latency, the slowest: {}", slow);
-		}
 	}
 	// GPU time per segment, measured by the graph. The menu shows the latest window. A flush ends a window early, so the
 	// window's own frame count divides it. Its detailed line is logged with full statistics (a diagnostic capture too).
@@ -277,12 +219,9 @@ void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 							 "{} below the size threshold ({} texels); {} tested, {} drawn, {} rejected by the frustum, {} lost for want of a caster row",
 					shadow.cullSampledView, shadow.cullSampledMode, shadow.cullClass, shadow.cullSunEntryOut, shadow.cullMinRadius, shadow.cullRootFading,
 					shadow.cullBelowTexels, DCLF::Draws::shadowMinTexels.load(std::memory_order_relaxed), shadow.cullTested, shadow.cullDrawn, shadow.cullRejected, shadow.cullRowsLost);
-			if (DCLF::PassCapture::ShadowWithholdingEnabled()) {
-				const auto& captured = DCLF::PassCapture::Get().GetStats();
-				logger::info("[DCLF] shadow views by the set: withheld plain {} / clamped {} / paraboloid {} passes, {} volumetric-only passes and {} of hints 11, 7 and 3 (last frame); the set's casters {} / {} / {} (last epoch); {} members a shadow build could not draw{}{}; {} face regions uploaded; {} views not ready, {} of them with withheld casters{}",
-					captured.shadowWithheld[0], captured.shadowWithheld[1], captured.shadowWithheld[2], captured.volumetricWithheld, captured.directWithheld, shadow.casters[0], shadow.casters[1],
-					shadow.casters[2], shadow.setWaiting, shadow.setWaiting ? " <- SET SHADOW" : "", shadow.setWaitingFirst.empty() ? "" : " (first: " + shadow.setWaitingFirst + ")", shadow.faceUploads, shadow.notReady, shadow.notReadyWithheld, shadow.notReadyWithheld ? " <- HOLES" : "");
-			}
+			logger::info("[DCLF] shadow views by the set: the set's casters {} / {} / {} (plain / clamped / paraboloid, last epoch); {} members a shadow build could not draw{}{}; {} face regions uploaded",
+				shadow.casters[0], shadow.casters[1], shadow.casters[2], shadow.setWaiting, shadow.setWaiting ? " <- SET SHADOW" : "",
+				shadow.setWaitingFirst.empty() ? "" : " (first: " + shadow.setWaitingFirst + ")", shadow.faceUploads);
 			// Feature lines, before the shadow counters' reset.
 			DCLF::Extensions::ReportLinesAt(DCLF::Api::ReportPoint::ShadowViews, frame);
 			DCLF::IndirectDraws::Get().ResetShadowStats();
@@ -307,14 +246,9 @@ void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 				!draws.terrainCpu ? std::string() :
 				fmt::format("; the CPU over the same inputs: {} tested, {} near{}", draws.terrainCpuTested, draws.terrainCpuNear,
 					(draws.terrainNearTested == draws.terrainCpuTested && draws.terrainNear == draws.terrainCpuNear) ? " <- OK" : " <- TB NEAR"));
-		// Every blended pass of a member the engine would draw is a forward input in view, since the engine cull is looser than the GPU's.
-		// So fewer in view than registered means DCLF dropped a member.
-		if (draws.forwardTested || draws.forwardDrawn || draws.forwardEngine)
-			logger::info("[DCLF] forward (T7d, sampled frame): {} forward inputs tested, {} in the frustum, {} occluded, {} draws sorted for the forward epoch{}",
-				draws.forwardTested, draws.forwardInView, draws.forwardOccluded, draws.forwardDrawn,
-				!draws.forwardObserved ? std::string() :
-				fmt::format("; the engine registered {} blended passes of members{}", draws.forwardEngine,
-					draws.forwardInView >= draws.forwardEngine ? " <- OK" : " <- FORWARD"));
+		if (draws.forwardTested || draws.forwardDrawn)
+			logger::info("[DCLF] forward (T7d, sampled frame): {} forward inputs tested, {} in the frustum, {} occluded, {} draws sorted for the forward epoch",
+				draws.forwardTested, draws.forwardInView, draws.forwardOccluded, draws.forwardDrawn);
 		// Colour draws dropped for want of a state class sub-range. There must be none.
 		if (indirect.stateClasses)
 			logger::info("[DCLF] state classes (sampled frame): {} colour draws without a class sub-range, {} past their sub-range's capacity{}", draws.classUnplanned,
@@ -323,14 +257,10 @@ void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 		if (indirect.classParityChecks)
 			logger::info("[DCLF] set classes (CPU, published versions so far): {} checks, {} failed{}", indirect.classParityChecks, indirect.classParityMismatches,
 				indirect.classParityMismatches ? " <- SET CLASS" : " <- OK");
-		// Same for refraction. Every hint 4 pass of a registered member is a refraction input in view.
-		if (draws.refractionTested || draws.refractionDrawn || draws.refractionEngine)
+		if (draws.refractionTested || draws.refractionDrawn)
 			logger::info("[DCLF] refraction (T7d, sampled frame): {} refraction inputs tested, {} in the frustum, {} occluded or under a faded root, {} draws "
-						 "into the refraction normals{}",
-				draws.refractionTested, draws.refractionInView, draws.refractionOccluded, draws.refractionDrawn,
-				!draws.refractionObserved ? std::string() :
-				fmt::format("; the engine registered {} refraction passes of members{}", draws.refractionEngine,
-					draws.refractionInView >= draws.refractionEngine ? " <- OK" : " <- REFRACTION"));
+						 "into the refraction normals",
+				draws.refractionTested, draws.refractionInView, draws.refractionOccluded, draws.refractionDrawn);
 		// Printed only while a deferred range has inputs.
 		if (draws.deferredTested || draws.deferredDropped)
 			logger::info("[DCLF] deferred ranges (sampled frame): {} inputs tested, {} in the frustum, {} occluded, {} draws dropped (no bucket or no room){}",

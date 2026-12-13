@@ -13,7 +13,7 @@ namespace DCLF::Scene
 		using DependentsAt = ankerl::unordered_dense::map<std::pair<const void*, const RE::BSGeometry*>, std::uint32_t>;
 		DependentsAt propertyDependentsAt;
 		// Unused until those lists' insertions go through List. Until then their Unlist searches.
-		DependentsAt rootDependentsAt, lightDependentsAt, hiddenDependentsAt;
+		DependentsAt rootDependentsAt, hiddenDependentsAt;
 		/** @brief Lets a cell that goes away, or a category hidden event, take its members without a walk over every entry. */
 		ankerl::unordered_dense::map<const RE::NiNode*, std::vector<RE::BSGeometry*>> categoryMembers;
 		DependentsAt categoryMembersAt;

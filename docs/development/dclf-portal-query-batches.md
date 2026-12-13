@@ -97,8 +97,7 @@ Both hierarchical scan shaders reject surplus groups in a two-dimensional dispat
 
 ### Strict point-light traversal (AE)
 
-Mapped from the AE executable for `CS_DCLF_STRICT_LIGHT_PARITY` (`Features/Shadows/Local/Diagnostics/StrictLightParity.cpp`), which
-models it on the CPU and compares every append with the engine's on the parity frames.
+Mapped from the AE executable. DCLF makes the same choices itself (below); the engine's cull of these lights does not run.
 
 -   **The request** (`BSShadowParabolicLight::Accumulate`, `0x14151b960`): cull mode `portalStrict + 3` (4 for a strict light),
     `ignorePreprocess` set, `cameraRelatedUpdates` clear, no initial compound frustum, and the light's room process's portal graph
@@ -131,18 +130,6 @@ models it on the CPU and compares every append with the engine's on the parity f
 -   **Shared portal geometry**: `Traverse` stores each crossed portal's shared node with a newly allocated, empty frustum
     (`0x1414a4804`), so its subtree takes the sphere alone; a shared node the walk did not cross is skipped. The light contexts
     carry the crossed shared nodes (`Context::sharedNodes`); a shared node reached from two rooms appends its geometry twice.
--   **Ordering**: the lights' `Accumulate` runs inside `CalculateActiveShadowCasterLights`, before DCLF's selection walks the
-    lights, so the parity compares at `LightSelectionMade` from a snapshot of each traced cull.
-
-**In-game parity** (AE 1.6.1170, `CS_DCLF_STRICT_LIGHT_PARITY=1`, Bleak Falls Barrow, Dragonsreach and the Bannered Mare, 3,900
-frames, camera turning): every traced portal-strict light's appends agreed with the model, 30,136 engine appends with their
-hemisphere codes and repeats, no room or shared node membership differing from the engine's own visibility map; 0 to 8 geometries
-a window of 10 lights were left out under `BSOrderedNode` and `BGSDecalNode` subtrees. No `kAllPass` multibound and no untested
-append occurred, and the per-object predicate (a geometry's own bound in its room's frustum, with the structural gates: hidden,
-zero-radius nodes, inactive switch children, unsettled fades, the tree height test, unreached rooms and shared nodes, and no
-ancestor bound test) agreed with the engine on every append. Dragonsreach's strict lights cull their `sceneAccumArray`; the
-Bannered Mare's lights have no rooms to walk. Not yet run: SE, exteriors with strict lights, scenes with `kAllPass` multibounds.
-
 ### Strict point-light gates
 
 The per-object predicate above is what DCLF applies in place of a portal-strict light's native cull (`Portals/StrictGates.h`). An
@@ -154,8 +141,7 @@ pass (none: the sphere alone, which every consumer already tests).
 
 -   **GPU column** (`LightContextResources`, cull binding `ObjectGates`): a versioned `uint` per object slot, its gate (an interned
     chain id; gate 0 is the empty chain). An object takes its fade root's chain; an object without a listed root takes its own
-    geometry's chain. The column is rebuilt only when the objects, the roots or the gating structure move (`PortalViews::NoteStructure`
-    counts room, shared-node and multibound parents), and only differing words are uploaded to the adopted version. It is declared by
+    geometry's chain. The column is rebuilt only when the objects, the roots or the gating structure move, and only differing words are uploaded to the adopted version. It is declared by
     the shadow views' and the colour segment's BuildDraws passes and reaches them as `BuildDrawsConstants::objectGatesIndex`.
 -   **Verdicts** (cull binding `StrictGates`): per frame, a pooled publication of every gate's verdict per atlas context, under the
     atlas identity (`kStrictGateClosed`, `kPortalNoProgram`, or the program). `StrictGateRejects` (`PortalPrograms.hlsli`) reads the
@@ -163,8 +149,7 @@ pass (none: the sphere alone, which every consumer already tests).
     the column gates nothing.
 -   **Consumers:** a strict light's paraboloid views carry its atlas entry (`ShadowCameras::Camera::portalContext`,
     `BuildDrawsLatch::strictContext`) and reject casters by their gate. The colour segment's shadow volumes carry it too
-    (`GpuShadowVolume::portalContext`, 240 bytes) and gate the receivers' shadow mask. The engine's own receivers take the light's
-    bit from `NoteMainRegistration` through `Admit` on the geometry's own chain.
+    (`GpuShadowVolume::portalContext`, 240 bytes) and gate the receivers' shadow mask.
 -   **The frame's lights:** `CalculateActiveShadowCasterLights` can run twice in a scene frame, and the first call's lights
     accumulate and capture their views with that call's atlas entries. The selection keeps every light any call of the frame kept
     (`Frame::frameLights`), and the atlas holds all their contexts with stable entries.
@@ -172,17 +157,9 @@ pass (none: the sphere alone, which every consumer already tests).
     other covered light. A strict light in a cell without a portal graph has no
     context and nothing to gate (`PortalViews::kLightNoGraph`, reported apart from a light without a context).
 
-**Coverage diagnostics** (`CS_DCLF_STRICT_LIGHT_PARITY=1`, the parity frames culling natively): for every geometry in a traced
-light's sphere under the structural gates, rooms and shared nodes descended whatever their verdict, DCLF's gates are compared with
-whether the engine appended it: by geometry (the receivers' bits) and by object column (the GPU's), each counting engine-only
-(a caster or receiver DCLF drops) and gates-only (one it adds) geometries, with the first difference's path and chain. The point
-lights' report line counts strict lights culled empty, their bits' gate tests and refusals, tests without a portal graph and
-without a context (`<- STRICT CONTEXT`).
-
-**In-game result** (the same route, 3,900 frames): strict lights culled empty on every non-parity frame; every window agreed
-exactly by geometry and by object column (0 engine-only, 0 gates-only; 15-138 rootless objects a window gated by their own chain),
-with 0 lights without a context: the Bannered Mare's strict lights have no portal graph. A first column keyed by fade root alone
-admitted rootless objects under unreached rooms (1-9 a window), which the object column fixed.
+The gates were compared with the engine's own cull of these lights over 3,900 frames on AE 1.6.1170 (Bleak Falls Barrow, Dragonsreach and
+the Bannered Mare): no caster or receiver differed. An object without a fade root needs its own chain: gated by fade root alone, such
+objects under unreached rooms were admitted. Not compared: SE, exteriors with strict lights, scenes with `kAllPass` multibounds.
 
 **The hemisphere code is not needed** (the ordered prefix stage, `ParabolicStateCS`, stays a replay kernel). A tested append's
 code is never 0 or back-only: `FUN_14151a1e0` returns 1 for a bound wholly in front of the plane and 3 for any other bound inside the

@@ -21,7 +21,7 @@ namespace DCLF::Features::Grass
 		void LogMissed(const GrassMissed& a_missed)
 		{
 			if (missedCommits++ < 8)
-				logger::warn("[DCLF] grass: frame {} withheld the engine's passes but the depth commit could not draw (tables {} of {} instance slots, {} of {} bucket "
+				logger::warn("[DCLF] grass: frame {}: the depth commit could not draw (tables {} of {} instance slots, {} of {} bucket "
 							 "slots, {} of {} shape slots, {} of {} mesh slots)",
 					a_missed.frame, a_missed.instanceSlots, a_missed.bufferInstances, a_missed.bucketSlots, a_missed.bufferBuckets, a_missed.shapeSlots,
 					a_missed.bufferShapes, a_missed.meshSlots, a_missed.bufferMeshes);
@@ -50,16 +50,14 @@ namespace DCLF::Features::Grass
 				return;
 			const auto& adopted = impl->Adopted();
 			const auto missed = missedCommits;
-			// Engine grass draws seen on frames DCLF owned grass, which means grass was drawn twice.
-			const auto doubled = GrassShared::TakeNativeDrawsWhileOwned();
 			a_text += fmt::format(
 				"[DCLF] grass draws: {} ({} depth commits, {} shape slots and {} buckets sent; tables {} instance, {} shape, {} bucket and {} mesh "
 				"slots; {} buckets waiting for a texture, {} drawing the tables' last changes while they grow; {} commits "
-				"that could not draw a withheld frame; {} engine grass draws while DCLF's){}{}\n",
-				IndirectDraws::Get().DrawFamilyOwned(Api::DrawFamily::Grass) ? "DCLF's" : "the engine's", tables->uploads, tables->shapesSent, tables->bucketsSent,
+				"that could not draw){}\n",
+				IndirectDraws::Get().DrawFamilyOwned(Api::DrawFamily::Grass) ? "drawn" : "not drawn", tables->uploads, tables->shapesSent, tables->bucketsSent,
 				Draws::NamedUnits(adopted, tables->instances), Draws::NamedUnits(adopted, tables->shapes), Draws::NamedUnits(adopted, tables->buckets),
 				Draws::NamedUnits(adopted, tables->meshes), tables->unboundBuckets, tables->outgrown, missed,
-				doubled, missed ? " <- GRASS HOLES" : "", doubled ? " <- GRASS DRAWN TWICE" : "");
+				missed ? " <- GRASS HOLES" : "");
 			tables->uploads = tables->shapesSent = tables->bucketsSent = tables->unboundBuckets = tables->outgrown = 0;
 			if (auto& counts = tables->counts)
 				CullLine(*counts, a_text);

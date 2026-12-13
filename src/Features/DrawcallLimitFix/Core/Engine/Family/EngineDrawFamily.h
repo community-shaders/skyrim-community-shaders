@@ -1,9 +1,7 @@
 #pragma once
 
-// What every DCLF family that draws the engine's own draws on the graph shares: the DrawTriShape detour they latch through, the
-// SetupGeometry watch, and the reads of a latched draw's geometry, constants, textures and headers.
-// A batch is withheld when its anchor can run. A draw the family cannot take ends the latched part of the batch, so the latched
-// draws run there and the engine draws the rest, in order.
+// What the DCLF families that compute and draw the engine's own draws (the sky, water, precipitation, shadow masks and others) share:
+// the reads of a draw's geometry, textures and headers, its viewport, its client's published inputs, and the families' setups.
 // Render thread unless a function says otherwise.
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -11,8 +9,6 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "RenderGraph/BufferRef.h"
 
-#include "RenderGraph/Engine/Constants/EngineConstants.h"
-#include "RenderGraph/Engine/Flush/Flush.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Utils/Logging.h"
 
@@ -46,12 +42,6 @@ namespace DCLF::Family
 	/** @brief Leases and imports a latched draw holds until its run's GPU work is done. */
 	using Owners = std::vector<std::shared_ptr<const void>>;
 
-	namespace Address
-	{
-		// BSGraphics::Renderer::DrawTriShape(renderer, TriShape*, startIndex, triangleCount).
-		inline constexpr Engine::Offset kDrawTriShape{ { 77263 }, { 75477 } };
-	}
-
 	/** @brief BSGraphics::TriShape's head: the static vertex and index buffers and the VertexDesc. */
 	struct TriShape
 	{
@@ -59,66 +49,6 @@ namespace DCLF::Family
 		ID3D11Buffer* indexBuffer;
 		std::uint64_t vertexDesc;
 	};
-
-	/** @brief A family's DrawTriShape taker. Returns true when it latched the draw, so the engine skips it. */
-	using DrawTaker = bool (*)(const TriShape* a_shape, std::uint32_t a_start, std::uint32_t a_triangles);
-
-	/**
-	 * @brief Adds a taker to the DrawTriShape detour, which the first call installs. Takers are asked in order and the first that
-	 * takes the draw ends it. Install time, main thread. False when this runtime has no address for DrawTriShape.
-	 */
-	bool AddDrawTaker(std::string_view a_family, DrawTaker a_taker);
-
-	/** @brief Whether the DrawTriShape detour is installed. */
-	bool DrawTakersInstalled();
-
-	/** @brief A family's SetupGeometry watcher, run after the shader's own SetupGeometry. */
-	using SetupWatcher = void (*)(RE::BSRenderPass* a_pass);
-
-	namespace Detail
-	{
-		/** @brief The most watchers one shader type takes. */
-		inline constexpr std::size_t kSetupWatchers = 4;
-
-		template <RE::BSShader::Type kType>
-		struct SetupGeometry
-		{
-			static void thunk(RE::BSShader* a_this, RE::BSRenderPass* a_pass, std::uint32_t a_flags)
-			{
-				func(a_this, a_pass, a_flags);
-				for (const auto watcher : watchers) {
-					if (!watcher)
-						break;
-					watcher(a_pass);
-				}
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-			static inline std::array<SetupWatcher, kSetupWatchers> watchers{};
-		};
-	}
-
-	/**
-	 * @brief Watches a shader type's SetupGeometry (vtable slot 6), where the draw's constants are written. Watchers run in order.
-	 * Install time, main thread. False when the type has no room left.
-	 */
-	template <RE::BSShader::Type kType>
-	bool WatchSetupGeometry(REL::VariantID a_vtable, SetupWatcher a_watcher)
-	{
-		using Thunk = Detail::SetupGeometry<kType>;
-		for (auto& watcher : Thunk::watchers) {
-			if (watcher == a_watcher)
-				return true;
-			if (watcher)
-				continue;
-			const bool first = &watcher == Thunk::watchers.data();
-			watcher = a_watcher;
-			if (first)
-				stl::write_vfunc<0x6, Thunk>(a_vtable);
-			return true;
-		}
-		logger::warn("[DCLF] engine draw families: shader type {} has no room for another SetupGeometry watcher", static_cast<std::uint32_t>(kType));
-		return false;
-	}
 
 	/**
 	 * @brief Adds a family's setup, which registers its clients. It runs at CS's setup, before the setup's graph build, so clients are
@@ -138,38 +68,6 @@ namespace DCLF::Family
 
 	/** @brief Any thread. The render frame (RenderGraph::FrameClock::BeginFrame), which moves at each Renderer::Begin. */
 	std::uint32_t RenderFrame();
-
-	/**
-	 * @brief A batch's passes against its draws. A pass that drew through another function than DrawTriShape was the engine's,
-	 * at its place in the batch, ahead of the graph's draws.
-	 */
-	struct Passes
-	{
-		static constexpr std::uint32_t kNone = 0xFF;
-
-		std::uint32_t passes = 0;
-		std::uint32_t drawn = 0;
-		std::uint32_t pendingType = kNone;  // the last pass's geometry type while its draw has not reached DrawTriShape
-		std::uint32_t otherTypes = 0;  // a bit each
-
-		void Begin() { *this = {}; }
-		/**
-		 * @brief A pass set up. False when it will not draw through DrawTriShape, so the family ends its latched part before the engine draws it.
-		 */
-		bool OnSetup(const RE::BSRenderPass* a_pass);
-		void OnDraw()
-		{
-			++drawn;
-			pendingType = kNone;
-		}
-		/** @brief After the batch. True when every pass drew through DrawTriShape. */
-		bool End();
-		/** @brief The shortfall in words, for a log. */
-		std::string Describe(std::string_view a_what) const;
-	};
-
-	/** @brief Whether the engine's geometry-type dispatcher draws a_pass through DrawTriShape. */
-	bool DrawsThroughTriShape(const RE::BSRenderPass* a_pass);
 
 	/** @brief A latched draw's geometry, read through its buffer view refs while its leases are held. */
 	struct Geometry
@@ -228,27 +126,6 @@ namespace DCLF::Family
 	/** @brief What depth bias mode a_depthBias takes off a viewport's maximum depth (CreateDepthBiasViewportOffsets' table). */
 	float DepthBiasViewportOffset(std::uint32_t a_depthBias);
 
-	namespace Constants = ::RenderGraph::Engine::Constants;
-	namespace Flush = ::RenderGraph::Engine::Flush;
-
-	/**
-	 * @brief The constant buffers bound for the draw about to be latched, as the engine constants capture saw them.
-	 * Invalid unless CS_ORG_ENGINE_CONSTANTS=1, which the families require.
-	 */
-	Constants::UseId CaptureConstants();
-
-	/** @brief The bytes of a_slot of a_stage the use bound, 0 if nothing. */
-	std::uint32_t ConstantBytes(Constants::UseId a_use, Constants::Stage a_stage, std::uint32_t a_slot);
-
-	/** @brief Copies a slot's constants into a_out, zero-filled past them. True for nothing bound, false for an invalid use. */
-	bool CopyConstants(Constants::UseId a_use, Constants::Stage a_stage, std::uint32_t a_slot, std::span<std::byte> a_out);
-
-	/** @brief CopyConstants into whole 16-byte rows. */
-	inline bool CopyRows(Constants::UseId a_use, Constants::Stage a_stage, std::uint32_t a_slot, float (*a_rows)[4], std::uint32_t a_count)
-	{
-		return CopyConstants(a_use, a_stage, a_slot, { reinterpret_cast<std::byte*>(a_rows), a_count * std::size_t{ 16 } });
-	}
-
 	/** @brief What a texture slot of a latched draw reads. */
 	enum class SlotResult : std::uint8_t
 	{
@@ -287,7 +164,7 @@ namespace DCLF::Family
 	const char* ReasonOf(InputResult a_result);
 
 	/**
-	 * @brief Why the engine drew work a family should have taken. Each reason is logged once. In graph
+	 * @brief Why a family left out work it should have drawn. Each reason is logged once. In graph
 	 * mode CS_ORG_ENGINE_DRAW_TAP=1 makes a report a tap error (TapError::Refused); a texture a later batch takes is never one.
 	 */
 	class RefusalLog
@@ -405,7 +282,7 @@ namespace DCLF::Family
 	 * @brief Runs a_anchor for a client whose latched draws are ready. True when the run was submitted.
 	 * Any other status is an error, logged once per status, and nothing is retried.
 	 */
-	bool RunWithheld(std::string_view a_family, std::string_view a_client, FrameAnchors::Anchor a_anchor, bool& a_pending);
+	bool RunClient(std::string_view a_family, std::string_view a_client, FrameAnchors::Anchor a_anchor, bool& a_pending);
 
 	/**
 	 * @brief Whether the graph draws a client's batch now. A batch while no open stage holds the client is a tap error.

@@ -25,12 +25,12 @@ namespace DCLF::Schedule
 		// The engine points the epochs are submitted at, in the order a frame reaches them.
 		constexpr Api::TriggerDef kTriggers[] = {
 			{ .id = "shadow-maps.after", .owner = "Features/Shadows/Engine", .where = "Main::RenderShadowMaps returned, the shadow views drawn and the occlusion maps set up before it (Deferred's Main_RenderShadowMaps hook)" },
-			{ .id = "depth.committed", .owner = "Core", .where = "Main::RenderDepth's world draw done (the shell's Main_RenderDepth_WorldDrawn hook), the views' work there with it" },
-			{ .id = "opaque.after", .owner = "Features/MainView", .where = "the main pass's opaque batches done (Deferred's Main_RenderWorld_BlendedDecals hook)" },
-			{ .id = "water.mask-batch", .owner = "Features/Water", .where = "the main pass's water mask batch, before the engine runs it (WaterCapture.cpp's WaterBatch, FinishAccumulating)" },
-			{ .id = "water.surface-batch", .owner = "Features/Water", .where = "the main pass's water batch, before the engine runs it (WaterCapture.cpp's WaterBatch, FinishAccumulatingPostResolveDepth)" },
-			{ .id = "blended.draw", .owner = "Features/Forward", .where = "the main pass's blended draw for the main accumulator (both its call sites, ForwardHooks.cpp)" },
-			{ .id = "fp.colour-render", .owner = "Features/FirstPerson", .where = "Main::RenderFirstPersonView's accumulator render (FirstPersonHooks.cpp)" },
+			{ .id = "depth.committed", .owner = "Core", .where = "the depth pass's world point (Main_RenderDepth, DepthPassDrawn), the views' work there with it" },
+			{ .id = "opaque.after", .owner = "Features/MainView", .where = "the main pass's opaque batches done (Deferred::WorldOpaqueEnd)" },
+			{ .id = "water.mask-batch", .owner = "Features/Water", .where = "the main pass's water mask batch (Water's NativeMaskBatch)" },
+			{ .id = "water.surface-batch", .owner = "Features/Water", .where = "the main pass's water batch (Water's NativeSurfaceBatch)" },
+			{ .id = "blended.draw", .owner = "Features/Forward", .where = "the main pass's blended draw (Forward's NativeBlendedDraw)" },
+			{ .id = "fp.colour-render", .owner = "Features/FirstPerson", .where = "the first-person view (FirstPerson's ColourDrawPoint)" },
 		};
 
 		// The depth epoch. Ordering constraints that are not obvious from the list:

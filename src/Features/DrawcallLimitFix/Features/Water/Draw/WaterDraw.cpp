@@ -22,7 +22,6 @@ namespace DCLF::Features::Water::Indirect
 	namespace
 	{
 		Api::ClassifyInputId drawnInput;
-		std::atomic<bool> waterDrawer{ false };
 
 		// The engine targets the ranges draw into (RE::RENDER_TARGET values, Water.h's kMaskTargets and kSurfaceTargets).
 		constexpr std::uint32_t kMainTarget = 1, kNormalMaskTarget = 4, kNormalMaskSwapTarget = 5, kMotionVectorTarget = 7, kRawWaterTarget = 88;
@@ -123,7 +122,7 @@ namespace DCLF::Features::Water::Indirect
 		bool SampleDrawn()
 		{
 			// Both pipelines draw claimed water once the water family's client is up, which also draws what is not claimed.
-			return waterDrawer.load(std::memory_order_acquire) && WaterDraws::Available();
+			return Enabled() && WaterDraws::Available();
 		}
 
 		void* ColourView(RE::RENDER_TARGET a_target)
@@ -260,10 +259,5 @@ namespace DCLF::Features::Water::Indirect
 	Api::ClassifyInputId DrawnInput()
 	{
 		return drawnInput;
-	}
-
-	void SetDrawer(bool a_drawer)
-	{
-		waterDrawer.store(a_drawer, std::memory_order_release);
 	}
 }

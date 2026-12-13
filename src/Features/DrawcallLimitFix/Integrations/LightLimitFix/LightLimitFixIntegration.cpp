@@ -86,7 +86,7 @@ namespace DCLF::Integrations::LightLimitFix
 				.graphResources = { ORGLocalShadows::kDataId } });
 			a_context.RegisterFrameTexture({ .name = "light limit fix local shadow maps", .textureRegister = kLocalShadowMapsRegister,
 				.graphResources = { ORGLocalShadows::kCacheId } });
-			// StrictLightData, bound per draw, so frame blocks and capture checks leave PS b3 out.
+			// StrictLightData, bound per draw, so frame blocks leave PS b3 out.
 			a_context.DeclarePerDrawBuffer({ .name = "StrictLightData", .stage = Api::ShaderStage::Pixel, .constantRegister = kStrictLightDataRegister });
 		}
 	}
@@ -95,13 +95,10 @@ namespace DCLF::Integrations::LightLimitFix
 	{
 		a_out.clear();
 		const auto& views = ShadowViews::Get();
-		// This frame's list only: the selection publishes the light slots for its scene frame, and the list is rebuilt from them. Native's
-		// render side adopted this render's list from its game half.
-		if (!DrawsShadowViews() || !views.Valid() || (!views.Adopted() && !ShadowViews::LightSlots().Current(Scene::FrameView::Get().SceneStep())))
+		if (!DrawsShadowViews() || !views.Valid())
 			return;
 		for (const auto& view : views.All()) {
 			const bool local = view.kind == ShadowViews::Kind::Frustum || view.kind == ShadowViews::Kind::Parabolic;
-			// Uncovered views are the engine's, which draws them from its own selection.
 			if (!local || view.focus || !view.covered || view.descriptor != 0 || !view.light)
 				continue;
 			// A light's views repeat per slot it takes, but it draws once.

@@ -19,7 +19,7 @@ namespace DCLF
 		Sampler,
 		Constants,  // a constant buffer the shaders read is not available
 		Capacity,
-		NotInSet,  // bound but not in this frame's DCLF set, so the engine draws it
+		NotInSet,  // bound but not in this frame's DCLF set, so not drawn
 		CandidateOnly,       // kept for the GPU culling to reject, but not drawable, so it has no bindings
 		Count
 	};
@@ -66,12 +66,10 @@ namespace DCLF
 		// Terrain inputs within Terrain Blending's near distance, against the CPU's test (CS_DCLF_PARITY).
 		std::uint32_t terrainNearTested = 0, terrainNear = 0, terrainCpuTested = 0, terrainCpuNear = 0;
 		bool terrainCpu = false;
-		// Forward inputs through the culling. forwardEngine counts blended passes the engine handed in under CS_DCLF_PARITY.
-		std::uint32_t forwardTested = 0, forwardInView = 0, forwardOccluded = 0, forwardDrawn = 0, forwardEngine = 0;
-		bool forwardObserved = false;
-		// Refraction inputs through the culling. refractionEngine counts hint 4 passes the engine handed in under CS_DCLF_PARITY.
-		std::uint32_t refractionTested = 0, refractionInView = 0, refractionOccluded = 0, refractionDrawn = 0, refractionEngine = 0;
-		bool refractionObserved = false;
+		// Forward inputs through the culling.
+		std::uint32_t forwardTested = 0, forwardInView = 0, forwardOccluded = 0, forwardDrawn = 0;
+		// Refraction inputs through the culling.
+		std::uint32_t refractionTested = 0, refractionInView = 0, refractionOccluded = 0, refractionDrawn = 0;
 		// Colour draws dropped for lack of a state class sub-range, either unplanned or past its capacity.
 		std::uint32_t classUnplanned = 0, classOverflow = 0;
 		// Deferred range inputs through the culling, and their draws dropped for want of a bucket or room.
@@ -126,7 +124,6 @@ namespace DCLF
 		std::uint32_t retainedViews = 0;   // view slots kept in an epoch's shape with no work (a view that comes and goes)
 		std::uint32_t epochs = 0;          // shadow epochs run (one per frame with views)
 		std::uint32_t notReady = 0;        // captured views no epoch drew
-		std::uint32_t notReadyWithheld = 0;  // of those, views whose casters the engine withheld this frame: holes
 		std::array<std::uint32_t, static_cast<std::size_t>(ShadowViewNotReady::Count)> notReadyReasons{};
 		std::uint32_t faceUploads = 0;        // face position regions uploaded (a head's snapshot changed), per report interval
 		// GPU culling counters of one sampled view, read back a few frames after its epoch.

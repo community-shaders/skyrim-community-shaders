@@ -1,6 +1,5 @@
 // The culling's own counters, always on. The colour epoch's count words are copied to the host every execution and sampled
-// every 120th epoch, then compared with the CPU's side of the sun test. Set parity adds the terrain near test and the forward
-// and refraction registrations.
+// every 120th epoch, then compared with the CPU's side of the sun test. Set parity adds the terrain near test.
 
 #include "CullCounters.h"
 #include "DrawsState.h"
@@ -8,7 +7,6 @@
 #include "Events.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Engine/Registrations.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Observers.h"
@@ -88,8 +86,7 @@ namespace DCLF::Diagnostics
 		{
 			std::weak_ptr<Draws::CounterReadback> on;  // a graph build makes another
 			std::shared_ptr<CpuSide> cpu;
-			std::uint32_t forwardEngine = 0, refractionEngine = 0;
-			bool forwardObserved = false, refractionObserved = false, terrainCpu = false;
+			bool terrainCpu = false;
 			bool read = false;
 			std::array<std::uint32_t, Draws::kCountWords> words{};
 		};
@@ -168,9 +165,6 @@ namespace DCLF::Diagnostics
 		const auto& impl = DrawsView::Get();
 		auto& counters = State();
 		const bool noted = std::exchange(counters.colourNoted, false);
-		// The engine's blended member registrations, taken every colour epoch so each sample has its own frame's.
-		const std::uint32_t forwardEngine = Registrations::TakeForward();
-		const std::uint32_t refractionEngine = Registrations::TakeRefraction();  // likewise for refraction
 		const auto readback = Draws::CullCounterReadback(Draws::CullCounterView::kColour);
 		if (auto& sample = counters.sample) {
 			if (!sample->read) {
@@ -229,8 +223,6 @@ namespace DCLF::Diagnostics
 				a_stats.forwardTested = words[kCountForwardTestedWord];
 				a_stats.forwardInView = words[kCountForwardInViewWord];
 				a_stats.forwardOccluded = words[kCountForwardOccludedWord];
-				a_stats.forwardEngine = sample->forwardEngine;
-				a_stats.forwardObserved = sample->forwardObserved;
 				a_stats.refractionDrawn = words[kCountRefractionWord];
 				a_stats.refractionTested = words[kCountRefractionTestedWord];
 				a_stats.refractionInView = words[kCountRefractionInViewWord];
@@ -241,8 +233,6 @@ namespace DCLF::Diagnostics
 				a_stats.deferredInView = words[kCountDeferredInViewWord];
 				a_stats.deferredOccluded = words[kCountDeferredOccludedWord];
 				a_stats.deferredDropped = words[kCountDeferredDroppedWord];
-				a_stats.refractionEngine = sample->refractionEngine;
-				a_stats.refractionObserved = sample->refractionObserved;
 			}
 			sample.reset();
 			return;
@@ -256,11 +246,6 @@ namespace DCLF::Diagnostics
 		readback->armed = { true, counters.colourSlot, 0, counters.colourStamp, 0, 0, {} };
 		auto& sample = counters.sample.emplace();
 		sample.on = readback;
-		sample.forwardEngine = forwardEngine;
-		sample.forwardObserved = Diagnostics::Observe().parity && Extensions::ObjectClassOn(Api::ObjectClass::Forward);
-		sample.refractionEngine = refractionEngine;
-		sample.refractionObserved = Diagnostics::Observe().parity && Extensions::ObjectClassOn(Api::ObjectClass::Forward) &&
-		                            Extensions::ObjectClassOn(Api::ObjectClass::Refraction);
 		const auto& terrainNearUpload = DrawsState::Get().terrainNearUpload;
 		sample.terrainCpu = Diagnostics::Observe().parity && terrainNearUpload[3] > 0.0f;
 		// The CPU side, off the render thread, in the collecting copy group or the next one.

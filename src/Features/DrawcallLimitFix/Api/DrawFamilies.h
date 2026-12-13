@@ -74,12 +74,6 @@ namespace DCLF::Api
 		DrawFamilySignature signature = DrawFamilySignature::DrawInstanced;
 	};
 
-	/** @brief The engine shapes a family replaces. Their passes are withheld while the family is DCLF's. */
-	struct DrawFamilyEngineShapes
-	{
-		const void* (*propertyVtable)() = nullptr;
-	};
-
 	/**
 	 * @brief A draw family's per-frame decisions and its part of each pass. A family no feature takes adds no passes.
 	 *
@@ -108,7 +102,7 @@ namespace DCLF::Api
 			void (*declare)(DrawFamilyDeclare& a_declare) = nullptr;
 			void (*revision)(const DrawFamilyRevision& a_revision, std::vector<std::uint64_t>& a_out) = nullptr;
 			void (*record)(const DrawFamilyRecord& a_record) = nullptr;
-			// Optional main draw for the CPU-driven pipeline. Without it the engine draws the family in CPU frames.
+			// Optional main draw for the CPU-driven pipeline. Without it CPU frames leave the family out.
 			bool (*direct)(DrawFamilyDirect& a_direct) = nullptr;
 		} main;
 		struct Faces
@@ -123,7 +117,6 @@ namespace DCLF::Api
 			void (*face)(DrawFamilyFaceWrite& a_face) = nullptr;
 		} faces;
 		DrawFamilyProgram program;
-		DrawFamilyEngineShapes engineShapes;
 	};
 
 	/** @brief Core's fixed slot per program family, with its own key bits beside Lighting's keys. */

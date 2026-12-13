@@ -6,7 +6,6 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
-#include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 #include "Globals.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
@@ -22,27 +21,16 @@ namespace DCLF::Features::Effects
 {
 	namespace
 	{
-		/** @brief Far, near and far - near, as SetupTechnique (0x1414ea2c0) passes them for a Soft pass. Zero without a camera. */
+		/** @brief Far, near and far - near, as SetupTechnique (0x1414ea2c0) passes them for a Soft pass. */
 		std::array<float, 4> SampleEffectCamera()
 		{
 			namespace WorldPass = ::RenderGraph::Engine::Native::WorldPass;
 			// RenderWorld: the world camera StartAccumulating made current, its far plane nearer inside a depth shift window.
 			if (const auto planes = WorldPass::CurrentCameraPlanes())
 				return { (*planes)[1], (*planes)[0], (*planes)[1] - (*planes)[0], 0.0f };
-			// Elsewhere: the world camera, which the engine made current at the depth pass, the masks and the post chain. A
-			// reflection face's draws keep the face camera the engine's face render made current.
-			if (!Reflection::ReflectionFaces::InFace()) {
-				const auto world = WorldPass::CameraPlanes(false);
-				return { world[1], world[0], world[1] - world[0], 0.0f };
-			}
-			static const REL::Relocation<const std::byte* const*> camera{ REL::Offset(Address::kEffectCamera) };
-			const std::byte* current = *camera.get();
-			if (!current)
-				return {};
-			float nearPlane = 0.0f, farPlane = 0.0f;
-			std::memcpy(&nearPlane, current + 0x160, sizeof(nearPlane));
-			std::memcpy(&farPlane, current + 0x164, sizeof(farPlane));
-			return { farPlane, nearPlane, farPlane - nearPlane, 0.0f };
+			// Elsewhere: the world camera.
+			const auto world = WorldPass::CameraPlanes(false);
+			return { world[1], world[0], world[1] - world[0], 0.0f };
 		}
 
 		/** @brief Weapon blood's AlphaTestRef.yz globals (0x1433dccf0, 0x1433dccf4), written only by BSTempEffectWeaponBlood. Game side. */

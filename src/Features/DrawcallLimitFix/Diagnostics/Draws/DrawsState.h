@@ -88,7 +88,7 @@ namespace DCLF::Diagnostics
 			std::vector<std::array<float, 4>> bound;
 			// The walk's portal program words. A rejection in view is judged again on the CPU against them.
 			std::vector<std::uint32_t> programWords;
-			// Per object, its phases in the registration hooks' claims. The main claim must equal the set, or an object is drawn twice or not at all.
+			// Per object, its phases in the frame's claims. The main claim must equal the set.
 			std::vector<std::uint8_t> claims;
 		};
 		std::deque<SetParityFrame> setParityFrames;
@@ -97,9 +97,9 @@ namespace DCLF::Diagnostics
 		struct SetParityCounts
 		{
 			std::uint32_t frames = 0, framesWithDamage = 0, skipped = 0;
-			std::uint32_t depthOnly = 0, colourOnly = 0, colourUnpublished = 0, withheldUndrawn = 0, withheldCulled = 0;
+			std::uint32_t depthOnly = 0, colourOnly = 0, colourUnpublished = 0, memberUndrawn = 0, memberCulled = 0;
 			std::uint32_t colourDrawnTotal = 0, depthDrawnTotal = 0;
-			std::uint32_t alphaDepthOnly = 0, alphaColourOnly = 0, alphaWithheldUndrawn = 0;
+			std::uint32_t alphaDepthOnly = 0, alphaColourOnly = 0, alphaMemberUndrawn = 0;
 			// Double draws outside the set, and records whose kObjectMember disagrees with the set.
 			std::uint32_t outsideDrawn = 0, recordDisagrees = 0;
 			std::uint32_t samples = 0;
@@ -107,7 +107,7 @@ namespace DCLF::Diagnostics
 			std::uint32_t gaps = 0, gapsRetest = 0, gapsRejected = 0, gapsTree = 0, gapSamples = 0;
 			std::array<std::uint32_t, 3> gapsByLength{};
 			std::array<std::uint32_t, 7> gapsByClass{};
-			std::uint32_t gapsInView = 0, gapsNew = 0, gapsAfterNative = 0, gapsBeforeNative = 0;
+			std::uint32_t gapsInView = 0, gapsNew = 0, gapsAfterOutside = 0, gapsBeforeOutside = 0;
 			// Members rejected with their live bound in view, by frustum and by fade, and how many were skinned.
 			std::uint32_t rejectedInView = 0, fadeHiddenInView = 0, skinnedInView = 0, inViewSamples = 0, fadeSamples = 0;
 			// The frustum's in-view rejections judged again on the CPU with this frame's program words.
@@ -119,12 +119,12 @@ namespace DCLF::Diagnostics
 			// Main claims outside the set are drawn by nobody. Unclaimed members are drawn twice.
 			std::uint32_t claimedOutside = 0, unclaimedMembers = 0, claimSamples = 0;
 		} setParity;
-		// Gap detector per geometry. State 0 is not resident, 1 drawn, 2 withheld and GPU-culled.
+		// Gap detector per geometry. State 0 is not resident, 1 drawn, 2 in the set and GPU-culled.
 		struct GapHistory
 		{
 			std::uint32_t frame = 0, first = 0;
 			std::uint8_t last = 0;
-			// The current withheld run. drawnBy is 1 for outside the set, 2 for DCLF.
+			// The current culled run. drawnBy is 1 for outside the set, 2 for DCLF.
 			std::uint8_t run = 0, runClass = 0, runVerdict = 0, runInView = 0, drawnBy = 0, runDrawnBy = 0;
 		};
 		ankerl::unordered_dense::map<const RE::BSGeometry*, GapHistory> gapHistory;

@@ -111,12 +111,4 @@ namespace DCLF::Reports
 	/** @brief The frame's report lines. Render thread, Present, while DCLF runs. */
 	void RenderThread(std::uint32_t a_frame);
 
-	/** @brief The main camera's native passes since the last report, and set members among them, which must be 0. */
-	struct LeakStats
-	{
-		std::uint64_t offered = 0, leakedInDepth = 0, leakedInOpaque = 0;
-		std::vector<std::string> samples;  // the first few leaks
-	};
-	/** @brief The leak counts. Render thread. */
-	LeakStats& Leaks();
 }

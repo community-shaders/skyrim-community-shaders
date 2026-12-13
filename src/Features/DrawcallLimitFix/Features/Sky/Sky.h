@@ -4,12 +4,11 @@
 
 // Sky, in graph mode: the render graph draws the engine's BSSkyShader passes in the main pass and the water reflection faces.
 // Details are in docs/development/engine/sky.md.
-// At the engine's sky batch the draws of the sky and its cloud layers are computed, the main view's from the sky root
-// (SkyNative.cpp), and the engine's calls find nothing of the sky to draw (SkyHooks.cpp). An ORG pass at the Sky or SkyReflections
-// anchor then draws the batch in engine order (SkyDraws.cpp).
+// The draws of the sky and its cloud layers are computed from the sky root (SkyNative.cpp) at the driver's sky points
+// (SkyBatches.cpp). An ORG pass at the Sky or SkyReflections anchor then draws the batch in engine order (SkyDraws.cpp).
 // Cloud Shadows keeps per-layer occlusion in its layer cubemaps, and layer L holds the occlusion of layers up to L. Graph cloud
 // draws write the same layers.
-// In graph mode the sun's occlusion query draw is the graph's too (docs/development/engine/occlusion-queries.md).
+// The sun's occlusion query draw is the graph's too (docs/development/engine/occlusion-queries.md).
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -28,23 +27,11 @@
 
 namespace DCLF::Features::Sky
 {
-	namespace Address
-	{
-		// FinishAccumulating's RenderBatches of the sky techniques (SE 99938, AE 106583).
-		inline constexpr Engine::Offset kSkyBatch{ { 106583, 0x237 }, { 99938, 0x247 } };
-		// Sun::SubmitOcclusionQuery's draw (SE 25799 +0xAD, AE 26353 +0xAF). Read back for the sun glare by Sun::UpdateOcclusionQueries.
-		// SE 99958 at 0x1412ccad0, AE 106604 at 0x1414b4c00.
-		inline constexpr Engine::Offset kSunOcclusionQuery{ { 106604 }, { 99958 } };
-	}
-
 	/** @brief The sun glare's pass id (raw technique 1, SunGlare), outside the sky batch's range. The post-resolve draws it last. */
 	inline constexpr std::uint32_t kGlarePass = 0x5C006072;
 
 	/** @brief The scene depth the main view imports for t17: the Z-prepass copy. */
 	inline constexpr auto kSceneDepth = RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY;
-
-	/** @brief The geometry group the cloud layers are registered into (accumulation hint 0x11). */
-	inline constexpr std::uint32_t kCloudGeometryGroup = 13;
 
 	/** @brief Cloud Shadows' layer cubemaps (CloudShadows::kMaxCloudLayers). */
 	inline constexpr std::uint32_t kCloudLayers = 32;
@@ -183,12 +170,9 @@ namespace DCLF::Features::Sky
 	/** @brief Submits a prepared face at the SkyReflections anchor. False when it could not be drawn (logged). */
 	bool SubmitFace(std::shared_ptr<Run> a_run, const FaceInputs& a_inputs);
 
-	void InstallHooks();
-	void PreflightHooks();
-
 	/**
 	 * @brief The frame driver's sun occlusion query (SunQuery.cpp): what Sun::SubmitOcclusionQuery's gate reads, captured on the game thread after
-	 * the game side took the last answer (as Sun::UpdateOcclusionQueries, which native does not call).
+	 * the game side took the last answer (as Sun::UpdateOcclusionQueries, which the driver does not call).
 	 */
 	struct SunQueryBlock
 	{
@@ -202,25 +186,24 @@ namespace DCLF::Features::Sky
 	RE::BSGeometry* SunQueryGeometryNow();
 
 	/**
-	* @brief The main pass's sky batch in native's RenderWorld, at the pre-resolve's sky techniques (SE 99938 +0x247, AE 106583 +0x237):
-	* the sky root's draws with their cloud layers, with no engine call. a_flags are the pre-resolve's render flags. Render owner.
+	* @brief The main pass's sky batch in the driver's RenderWorld, at the pre-resolve's sky techniques (SE 99938 +0x247, AE 106583
+	* +0x237): the sky root's draws with their cloud layers. Render owner.
 	*/
-	void MainBatch(RE::BSShaderAccumulator* a_accumulator, std::uint32_t a_flags);
+	void MainBatch();
 
 	/**
-	 * @brief Native, render thread: Main::RenderWorld's sun occlusion draw (the engine's Sun::SubmitOcclusionQuery(1, ...)) into CS's own
-	 * query slot, tagged a_tag (the snapshot id). Skipped while the last answer has not reached the game side. The world camera's data is
-	 * already the frame's (inside RenderWorld), so no camera is set. The draw reads the sun the frame's ticket took (TicketPart::SkyRoot)
-	 * while it is still the block's query geometry.
+	 * @brief Render thread: Main::RenderWorld's sun occlusion draw (the engine's Sun::SubmitOcclusionQuery(1, ...)) into CS's own
+	 * query slot, tagged a_tag (the snapshot id). Skipped while the last answer has not reached the game side. The draw reads the sun the
+	 * frame's ticket took (TicketPart::SkyRoot) while it is still the block's query geometry.
 	 */
-	void SubmitSunQuery(RE::BSShaderAccumulator* a_accumulator, const SunQueryBlock& a_block, std::uint64_t a_tag);
+	void SubmitSunQuery(const SunQueryBlock& a_block, std::uint64_t a_tag);
 
 	/**
 	 * @brief Render thread, inside a point of the driver's RenderWorld: the sun glare's draw (BuildGlare) at the EngineDraws anchor, as
 	 * the post-resolve's last RenderBatches (0x5C006072) and first person's glare draw make it. Nothing is drawn while the glare's node
 	 * is hidden.
 	 */
-	void SubmitGlare(RE::BSShaderAccumulator* a_accumulator);
+	void SubmitGlare();
 
 	/** @brief Registers the sun query's capture. */
 	void InstallSunQuery();

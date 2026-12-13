@@ -161,7 +161,7 @@ namespace DCLF::Draws
 			}
 			bindings.visibility = a_builder.UnorderedAccess(*resources->visibility).View();
 			bindings.poolFirsts = a_builder.ShaderResource(*resources->pool->firsts).View();
-			// Casters under stood-in roots follow FadeStateCS's state, occluders their roots' OnVisible. The states are last frame's.
+			// Casters under owned roots follow FadeStateCS's state, occluders their roots' OnVisible. The states are last frame's.
 			if (const auto& roots = Extensions::CullBindingBuffer(Api::CullBindingSlot::RootRows, *resources->scene))
 				bindings.fadeRoots = a_builder.ShaderResource(*roots).View();
 			if (const auto& gates = Extensions::CullBindingBuffer(Api::CullBindingSlot::ObjectGates, *resources->scene))

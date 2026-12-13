@@ -38,18 +38,16 @@ namespace DCLF::Features::FirstPerson
 					.frustumCull = false },
 				.life = Api::ViewShapeLife::DropWhenNone,
 				.area = Api::ViewArea::MainColourViewport,
-				.withholding = Api::ViewWithholding::InMainRenderers,
 				.targetImport = Api::ViewTargetImport::DepthTarget,
 				.coveredInitially = false,
 				.covered = &Covered,
-				.captureRoot = &CaptureRoot,
-				.accumulators = &Accumulators };
+				.captureRoot = &CaptureRoot };
 		}
 
 		void Install(Api::InstallContext& a_context)
 		{
 			a_context.RegisterView(Contribution());
-			// The game half reads the engine; the render half's start must run before the coverage, which decides whether the members are withheld.
+			// The game half reads the engine; the render half's start must run before the coverage, which decides whether the members are drawn.
 			a_context.RegisterViewWork({ .view = Api::EngineView::FirstPerson, .point = Api::ViewPoint::FrameStartGame, .run = &BeginGameFrame });
 			RegisterTicketPart(TicketPart::FirstPerson, &TakeTicketPart);
 			a_context.RegisterViewWork({ .view = Api::EngineView::FirstPerson, .point = Api::ViewPoint::FrameStartBeforeCoverage, .run = &BeginFrame });

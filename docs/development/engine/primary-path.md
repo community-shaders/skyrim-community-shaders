@@ -3,10 +3,10 @@
 Phase 5's ports were built as optional replacements: each one takes an engine pass when its graph program is built, its
 client has joined, its inputs are declared and its constants are captured, and otherwise leaves the pass to the engine.
 That made each port safe to switch on before it was proven. It also means every port carries a readiness state machine,
-and every readiness miss is an engine draw that reaches D3D11, so the flush latch (P5.13, flush.md) cannot be on.
+and every readiness miss is a pass nobody draws: in graph mode the engine's draws are dropped (flush.md).
 
 From here, a port that is proven correct is the primary path while its switch is on. The engine's D3D11 path for that pass
-runs only when the switch is off. DCLF's own deferral (objects not yet claimed, flush.md "DCLF's share") is unchanged.
+runs only when the switch is off.
 
 ## The rules
 
@@ -113,7 +113,7 @@ do: a user action, not a readiness state.
 ## The engine draw families (sky, water, screen blood, shadow masks: `org-port/primary-families`)
 
 Done on 2026-11-11 (code in `src/Features/DrawcallLimitFix/Core/Engine/Family/` and `Features/{Sky,Water,BloodSplatter,ShadowMask}/`;
-each family doc has a "Primary path" section with its own "What stays the engine's").
+each family has its own doc).
 
 - **Stages at shader load (rule 1).** `BSShader::LoadShaders` (Hooks.cpp, every descriptor the engine loaded, in CS's lookup form,
   whatever CS's own precompile does) -> `DrawcallLimitFix::PrecompileFamilyStages`, and `ShaderCompilationTask` ->
@@ -141,32 +141,24 @@ each family doc has a "Primary path" section with its own "What stays the engine
   enumeration nor the manifest is built on the render thread at its first draw (`was not prebuilt: built on the render thread at its
   first draw in N ms`, a warning, once per key). `ProgramState::Building` is gone; `EngineDrawPrograms` no longer uses ProgramCache's
   map (it keeps its own, with the wait), only its build thread and `Load`.
-- **Producers trusted (rule 3).** Every client registers at CS's setup with its fixed published inputs and is in the setup's graph build. The engine targets a family lists are imported at setup (`PublishedInputs::AddEngine`),
-  which publishes them before that build. A batch is taken when `FrameAnchors::CanRun` says the run will draw (else the engine draws it,
-  logged as an error once); there is no per-batch `RequestJoin`, probe, settle, clean flag or cloud backoff. A listed id first published
-  during play is `InputResult::PublishedLate`: its producer's Publish rebuilds every graph (not the family), and until then that
-  batch is the engine's, logged as an error. Constants come from the engine constants capture (`Family::CaptureConstants`; the
-  families need `CS_ORG_ENGINE_CONSTANTS=1`), which tracks every buffer from startup; ConstantMirror is no longer used by them.
-- **Refusals keep the engine's order.** A draw a family cannot take runs the latched part at that point (`FlushLatched`) and leaves
-  the rest of the batch to the engine. That rest is not vouched for under the flush latch (the families' `left to the engine`
-  reasons and `Family::EngineRest` are deleted): the latch skips it and the census counts it, as a defect of the family. A pass the
-  geometry-type dispatcher draws through another function (`Family::DrawsThroughTriShape`: types 3, 5, 8 and 9, and 6 and 7 unless
-  the pass's accumulation hint is 12, from Ghidra of AE 107637) is refused at its SetupGeometry, before its draw. (The first version
-  took TriShape alone and refused the water's sub-index land shapes, type 9 at the dispatcher's +0x430/+0x4CE: 12 water draws a frame.) A run that does not submit is an error, logged
-  once; nothing is retried.
+- **Producers trusted (rule 3).** Every client registers at CS's setup with its fixed published inputs and is in the setup's graph
+  build. The engine targets a family lists are imported at setup (`PublishedInputs::AddEngine`), which publishes them before that build.
+  A listed id first published during play is `InputResult::PublishedLate`: its producer's Publish rebuilds every graph (not the
+  family), and until then the batch is not drawn, logged as an error. The constants are computed by CS, not read from the engine's
+  buffers.
+- **Failures.** The engine's batch never runs, so a batch or draw a family cannot compute is not drawn and names why once; what must
+  always be computable (the world's shadow masks) is fatal. A run that does not submit is an error, logged once; nothing is retried.
 
 ### D3D11 state reads
 
-The families read the engine's slots (t0-t15) from the shadow state (`RSS.PSTexture`). `Family::ResolveHeader` still reads
-`PSGetShaderResources` for its header registers, which are CS's (t16 and up: IBL, Dynamic Cubemaps, the fog, Light Limit Fix...): CS
-binds them on DXVK's own context, which the latch never filters, so the read stays true under it (flush.md's readers table rates
-`FrameRecords.cpp`'s identical read "fine" for the same reason). It refuses a register below 16. The water's directional shadow
-record (t98) is now Deferred's CPU data (`Deferred::GetDirectionalShadowLightData`), not a buffer read back.
+`Family::ResolveHeader` reads `PSGetShaderResources` for its header registers, which are CS's (t16 and up: IBL, Dynamic Cubemaps, the
+fog, Light Limit Fix...), bound on DXVK's own context. It refuses a register below 16. The water's directional shadow record (t98) is
+Deferred's CPU data (`Deferred::GetDirectionalShadowLightData`).
 
 ### What can trigger a graph rebuild
 
 The families' client registrations at CS's setup (in its one graph build). Nothing during play: no client registers,
-refreshes or imports again; a batch of other targets is an inherent refusal. A producer publishing an input for the first time during
+refreshes or imports again. A producer publishing an input for the first time during
 play rebuilds every graph through its own Publish.
 
 ### Stage filters and the first world frame (2026-11-11, `org-port/primary-families-3`)
@@ -192,16 +184,8 @@ play rebuilds every graph through its own Publish.
   and readers declare engine imports by pointer (`FrameAnchors::EngineTarget`), which ORG does not track by graph
   (`GraphHost::RequestRebuildFor` covers names looked up). Scoping it needs ORG to record pointer-declared resources per graph.
 
-### Streamed textures and the latch's vouch (2026-11-11, `org-port/primary-families-5`)
+### Streamed textures
 
-- Run `1111-161326-p35-latch-census-vouch`: a water surface draw (Water 0x35e into kRAW_WATER) was refused once for `a streamed texture
-  without its full window yet`, then reached D3D11 every frame. Two causes:
-  - The texture never got its full window. `TextureStreaming::PinFull` asked for it once; the controller's later requests (a smaller
-    step, a release under pressure) are later revisions that replace that ask, and a pinned texture's upgrade back to full counted as
-    off screen, so the allowance skipped it. PinFull now asks again every second while the window is missing, and the controller counts a
-    pinned texture as on screen (Streamer.cpp). The families ask on every batch (`GpuTextures::ResolveBinding` calls PinFull), so the
-    draw returns to the graph once the window is resident.
-  - The refused batch's rest was not vouched for under the latch. It was an `EngineDraws` scope opened at the refusal and closed after
-    the batch, but the latch's `RenderPassImmediately` detour, for a pass DCLF vouched for (`dclf-vouch`), restores the reason it saw at
-    the pass's start when the pass ends, which ended the family's scope for every later pass. `Family::EngineRest` now uses
-    `Flush::BeginEngineRest` / `EndEngineRest`, a thread-local reason outside the scopes' nesting (an open scope's reason counts first).
+A texture a family draws is pinned at its full window (`TextureStreaming::PinFull`), asked again every second while the window is
+missing, since the controller's later requests replace the ask. The controller counts a pinned texture as on screen, so the allowance
+does not skip it. Until the window is resident the draw is left out.

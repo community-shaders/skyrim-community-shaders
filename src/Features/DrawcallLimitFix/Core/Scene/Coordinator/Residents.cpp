@@ -39,13 +39,6 @@ namespace DCLF::Scene
 		residentPos[a_slot] = kNotResident;
 		UnstageBinding(a_slot);
 		ComponentsLeft(a_slot);
-		// Scene work drops reach PrimaryCull as set changes. The accumulate phase's reach it at once.
-		if (a_slot < tables.objectGeometry.size() && tables.objectGeometry[a_slot]) {
-			if (!holdPrimaryNotes)
-				PrimaryCull::Get().NoteMemberLost(tables.objectGeometry[a_slot]);
-			else if (holdLostMembers)
-				channels.primaryNotes.Push({ PrimaryNote::Kind::MemberLost, tables.objectGeometry[a_slot] });
-		}
 		if (a_slot < tables.residentSlot.size()) {
 			tables.residentSlot[a_slot] = 0;
 			tables.NoteChange(a_slot, kChangeMembership);
@@ -61,10 +54,6 @@ namespace DCLF::Scene
 	void Coordinator::EndAllResidency()
 	{
 		residentMaintenanceDirty = true;
-		if (holdPrimaryNotes)
-			channels.primaryNotes.Push({ PrimaryNote::Kind::AllMembersLost, nullptr });
-		else
-			PrimaryCull::Get().NoteAllMembersLost();
 		ComponentsAllLeft();
 		for (const std::uint32_t slot : residents) {
 			ComponentsLeft(slot);

@@ -22,7 +22,7 @@ namespace DCLF::Features::Shadows::Local
 {
 	/**
 	 * @brief The focus shadows' views, per focus descriptor below the target count: the camera and target i's node.
-	 * The focus accumulation (FUN_1414f0b90) culls nothing, so there is no caster volume. Render thread.
+	 * The engine's focus accumulation (FUN_1414f0b90) culls nothing, so there is no caster volume. Game half.
 	 */
 	struct FocusFrame
 	{
@@ -55,27 +55,22 @@ namespace DCLF::Features::Shadows::Local
 		}
 	};
 
-	/** @brief The board. Render thread. Its storage is reused in place. */
+	/** @brief The board. Game half. Its storage is reused in place. */
 	FocusFrame& FocusBoard();
 
 	/**
-	 * @brief Hooks BSShadowDirectionalLight::sub (0x1414f0480) and records the focus views from the cameras it just aimed.
-	 * The targets are at 0x14332a488 ({distance, node}) with the count at 0x14332a498. Render thread.
+	 * @brief Records the focus views from the cameras Native::UpdateFocusCameras just aimed.
+	 * The targets are at 0x14332a488 ({distance, node}) with the count at 0x14332a498. Game half.
 	 */
 	class FocusViews
 	{
 	public:
 		static FocusViews& Get();
-		void Install();
-		/** @brief Records a_light's focus views from its focus cameras, after they were aimed (the engine's sub, or native mode's port). */
+		/** @brief Records a_light's focus views from its focus cameras, after they were aimed. */
 		void Update(const RE::BSShadowLight* a_light);
 
 	private:
 		FocusViews() = default;
-		struct Hooks;
-		friend struct Hooks;
-
-		bool installed = false;
 	};
 
 	/** @brief The engine's focus target a_index's node, or null past the count. */

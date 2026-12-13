@@ -1,6 +1,6 @@
 // The frame driver's sun occlusion query (Main::RenderWorld's, query index 1). The render side draws it into CS's own query slot
 // (SubmitSunQuery); the game side reads the answer here and writes the sun's results as Sun::UpdateOcclusionQueries does, so the
-// engine's query functions are not called.
+// engine's query functions are not called. The engine's other two queries of an accumulator are never submitted.
 
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 
@@ -63,20 +63,13 @@ namespace DCLF::Features::Sky
 				auto* entry = accumulator + kEntries + i * kEntryStride;
 				auto& visibility = Engine::At<float>(entry, 0x8);
 				auto& count = Engine::At<std::uint32_t>(entry, 0xC);
-				auto& waits = Engine::At<std::uint32_t>(entry, 0x10);
-				auto& pending = Engine::At<bool>(entry, 0x14);
-				const auto wait = [&] {
-					++waits;
-					settled = false;
-					Engine::At<bool>(accumulator, kAnyPending) = true;
-				};
 				if (main && i == kMainQuery) {
 					std::uint32_t answer = 0;
 					std::uint64_t tag = 0;
 					if (Queries::Take(Queries::kSunSlot, answer, tag)) {
 						visibility = visibilityOf(answer);
 						count = answer;
-						pending = false;
+						Engine::At<bool>(entry, 0x14) = false;
 						++stats.answers;
 						stats.lagSum += a_snapshot > tag ? a_snapshot - tag : 0;
 						if (!std::exchange(stats.logged, true))
@@ -84,16 +77,11 @@ namespace DCLF::Features::Sky
 						if (stats.answers % 1000 == 0)
 							logger::info("[DCLF] sky: {} sun occlusion answers, {:.2f} snapshots late on average", stats.answers,
 								static_cast<double>(stats.lagSum) / static_cast<double>(stats.answers));
-					} else if (Queries::Pending(Queries::kSunSlot))
-						wait();
-				} else if (pending) {
-					const auto answer = Engine::At<void*>(entry, 0) ? Queries::ReadRingEntry(Engine::At<void*>(entry, 0)) : Queries::kNotReady;
-					if (answer != Queries::kNotReady) {
-						visibility = visibilityOf(answer);
-						count = answer;
-						pending = false;
-					} else
-						wait();
+					} else if (Queries::Pending(Queries::kSunSlot)) {
+						++Engine::At<std::uint32_t>(entry, 0x10);
+						settled = false;
+						Engine::At<bool>(accumulator, kAnyPending) = true;
+					}
 				}
 				if (visibility > 0.0f || count != 0) {
 					best = (std::max)(best, visibility);

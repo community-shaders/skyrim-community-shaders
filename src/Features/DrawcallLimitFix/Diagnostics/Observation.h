@@ -13,8 +13,6 @@ namespace DCLF::Diagnostics
 	{
 		// Parity checks compare a live path against a reference and flag each mismatch with "<-".
 		bool parity = false;          // CS_DCLF_PARITY: set parity, the kept stores against a rebuild, and the mirror's probe every frame
-		bool capture = false;         // CS_DCLF_CAPTURE_PARITY, the tables against the engine's own lighting draws
-		bool engineDrawsAll = false;  // CS_DCLF_PARITY_BOTH, nothing is withheld from the engine
 
 		// Statistics.
 		bool stats = false;         // CS_DCLF_STATS, the periodic report

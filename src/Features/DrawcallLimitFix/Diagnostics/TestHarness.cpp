@@ -18,7 +18,6 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Capture/Capture.h"
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
@@ -258,7 +257,7 @@ namespace DCLF
 						auto* root = player ? player->Get3D(false) : nullptr;
 						if (!root)
 							return;
-						const auto set = PassCapture::Get().CurrentSet();
+						const auto set = Scene::FrameView::Get().FrameClaims();
 						std::uint32_t count = 0;
 						RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) {
 							const auto* property = a_geometry->GetGeometryRuntimeData().shaderProperty.get();

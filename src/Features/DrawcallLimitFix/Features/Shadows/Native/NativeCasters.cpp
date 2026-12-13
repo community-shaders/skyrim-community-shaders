@@ -1,10 +1,10 @@
-// Native mode's shadow light selection and shadow maps without the engine's shadow functions (see NativeCasters.h). Ports of
-// Main::CalculateAndDrawShadowCasterLights (AE 0x1414cbb90, SE 0x1412e2660 with its sun part 0x1412e2e10), CalculateActiveShadowCasterLights
-// (AE 0x1414cc570, SE 0x1412e2f60; its loop is LightSelection's) and Main::RenderShadowMaps (AE 0x1414cbff0, SE 0x1412e2a60).
-// The sun's full-frustum culls and every light's cull and registration are not run: DCLF draws every shadow view from its own tables.
-// Neither are the main camera's list accumulation jobs nor its registration jobs: the scene lists are DCLF's, and the game-visible
-// effects of the list culls are produced on the game thread (Snapshot/SideEffects.h). The selection and the shadow maps' bookkeeping
-// run on the game side and hand the render side the light set (LightSet.h); RenderShadowMaps reads only the set.
+// The frame's shadow light selection and shadow maps (see NativeCasters.h). Ports of Main::CalculateAndDrawShadowCasterLights
+// (AE 0x1414cbb90, SE 0x1412e2660 with its sun part 0x1412e2e10), CalculateActiveShadowCasterLights (AE 0x1414cc570, SE 0x1412e2f60; its
+// loop is LightSelection's) and Main::RenderShadowMaps (AE 0x1414cbff0, SE 0x1412e2a60).
+// Of those functions' work only what DCLF or the game reads is here: DCLF draws every shadow view from its own tables, so no light's
+// casters are culled or registered, and the main camera's scene lists are neither built nor registered. The game-visible effects of the
+// main culls are Snapshot/SideEffects.h's. The selection and the shadow maps' bookkeeping run in the game half and hand the render side
+// the light set (LightSet.h); RenderShadowMaps reads only the set.
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 
@@ -19,14 +19,12 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowEpochs.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
+#include "Features/DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/RenderScene.h"
 #include "Snapshot/EngineReads.h"
 #include "State.h"
 
@@ -95,7 +93,6 @@ namespace DCLF::Features::Shadows::Native
 					old->GetRuntimeData().maskIndex = 0xFF;
 				accumulated[slot] = a_light;
 			}
-			FrameDriver::Get().ShadowCasterKept(a_light, a_first, a_slots);
 		}
 
 		SunFit lastFit;  // game side: the sun trace's record of this update's sun camera, copied into the set
@@ -166,7 +163,7 @@ namespace DCLF::Features::Shadows::Native
 			auto& data = sun->GetRuntimeData();
 			data.drawFocusShadows = a_focusOn;
 			UpdateSunCamera(*sun, a_world);
-			Sun::SunViews::Get().Update(sun, &a_world);
+			Sun::SunViews::Get().Update(sun, a_world);
 			if (SunTraceActive())
 				ReadFit(*sun, a_world);
 			if (a_focusOn) {
@@ -181,9 +178,7 @@ namespace DCLF::Features::Shadows::Native
 			// CalculateActive's sun: the cascades' bookkeeping, the focus accumulators, the lens flare.
 			AccumulateBookkeeping(*sun, LightCount(), 0);
 			if (a_focusOn) {
-				FrameDriver::Get().ShadowFocusAccumulating(sun, true);
 				PrepareFocusAccumulators(*sun);
-				FrameDriver::Get().ShadowFocusAccumulating(sun, false);
 				data.drawFocusShadows = true;
 				FocusFound() = 1;
 				LastFocusHost() = nullptr;
@@ -191,8 +186,8 @@ namespace DCLF::Features::Shadows::Native
 		}
 
 		/**
-		 * @brief 107132's call right after the full-frustum cull (AE 106323, the culling globals the frame reads), through whatever hooks
-		 * that call: DCLF's primary cull prepares its frame there. No list job follows: the main camera's list culls are not run in native.
+		 * @brief 107132's call right after the full-frustum cull (AE 106323, the culling globals the frame reads), through the call site, so
+		 * another plugin's hook on that call still runs.
 		 */
 		void AfterFullFrustum()
 		{
@@ -204,7 +199,7 @@ namespace DCLF::Features::Shadows::Native
 	{
 		if (a_light.GetIsDirectionalLight()) {
 			const bool visible = UpdateSunCamera(static_cast<RE::BSShadowDirectionalLight&>(a_light), a_worldCamera);
-			Sun::SunViews::Get().Update(&a_light, &a_worldCamera);
+			Sun::SunViews::Get().Update(&a_light, a_worldCamera);
 			if (a_inView)
 				*a_inView = visible;
 			return visible;
@@ -220,9 +215,7 @@ namespace DCLF::Features::Shadows::Native
 	{
 		UpdateFocusCameras(a_light, a_worldCamera);
 		Local::FocusViews::Get().Update(&a_light);
-		FrameDriver::Get().ShadowFocusAccumulating(&a_light, true);
 		PrepareFocusAccumulators(a_light);
-		FrameDriver::Get().ShadowFocusAccumulating(&a_light, false);
 		a_light.GetRuntimeData().drawFocusShadows = true;
 		FocusFound() = 1;
 		LastFocusHost() = &a_light;
@@ -246,10 +239,8 @@ namespace DCLF::Features::Shadows::Native
 		// AE 106342, called at AE 0x1414cc7c9): PlaceShadowLight walks the portal graph from the light and rewrites its rooms (+0xD8),
 		// portals (+0xF0) and shared nodes (+0x108), and the rooms' light lists. Light Limit Fix's room flags read those lists, so
 		// without this a light keeps the rooms its add found, which depend on load order (a light added while the graph had no rooms
-		// is not placed at all). Engine writes: the game half only.
+		// is not placed at all).
 		const auto lights = std::exchange(keptLocals, {});
-		if (!Scene::FrameView::InGameHalf())
-			return;
 		using UpdateLight = void (*)(RE::ShadowSceneNode*, RE::BSLight*);
 		static REL::Relocation<UpdateLight> updateLight{ REL::RelocationID(99708, 106342) };
 		const bool history = Features::Portals::History::Active();
@@ -264,9 +255,6 @@ namespace DCLF::Features::Shadows::Native
 
 	void SelectCasters()
 	{
-		// A frame the engine's own skeleton draws selects on the render owner: the last render's boards are not this frame's.
-		if (!Scene::FrameView::InGameHalf())
-			AdoptSet(nullptr);
 		auto* node = SceneNode();
 		auto* world = WorldCamera();
 		if (!node || !world)
@@ -280,12 +268,12 @@ namespace DCLF::Features::Shadows::Native
 		keptThisFrame = 0;
 		lastFit.valid = false;
 		SelectSun(*node, *world, focusOn);
+		EntryOwnership::Get().Update();
 		AfterFullFrustum();
 		keptLocals.clear();
-		LightSelection::Get().SelectNative();
+		LightSelection::Get().Select();
 		PlaceKeptLights(*node);
 		node->GetRuntimeData().firstPersonShadowMask = InsideMask();
-		PrimaryCull::Get().NoListJobs();
 		KeptLights() = keptThisFrame;
 	}
 
@@ -296,19 +284,13 @@ namespace DCLF::Features::Shadows::Native
 		auto* node = SceneNode();
 		set->mask = ReadMaskSettings();
 		set->sun = ReadSun(node ? node->GetRuntimeData().sunShadowDirLight : nullptr);
-		if (node) {
-			// The light walk RenderShadowMaps and the masks make: each kept light once, from its first slot. A selection of candidates
-			// may keep more lights than shadowLightsAccum holds, so its own copy of the slots is walked.
+		if (const auto* selection = node ? LightSelection::Get().Current(Scene::FrameView::Get().SceneStep()) : nullptr) {
+			// The light walk RenderShadowMaps and the masks make: each kept light once, from its first slot. The selection may keep more
+			// lights than shadowLightsAccum holds, so its own copy of the slots is walked.
 			const DCLF::Engine::ScopedMemoryContext context(kMemoryContext);
-			const auto* selection = LightSelection::Get().Current(Scene::FrameView::Get().SceneStep());
-			const bool candidates = selection && selection->candidates;
 			std::vector<RE::BSShadowLight*> slots;
-			if (candidates)
-				for (const auto* light : selection->slots)
-					slots.push_back(const_cast<RE::BSShadowLight*>(light));
-			else
-				slots.assign(node->GetRuntimeData().shadowLightsAccum.begin(), node->GetRuntimeData().shadowLightsAccum.end());
-			set->candidates = candidates;
+			for (const auto* light : selection->slots)
+				slots.push_back(const_cast<RE::BSShadowLight*>(light));
 			set->freeSlices = Global<std::uint32_t>(513748, 391715);  // 0x142035798: the free slices of kSHADOWMAPS
 			const bool lensFlares = LensFlaresOn() != 0;
 			std::uint32_t index = 0;
@@ -320,15 +302,13 @@ namespace DCLF::Features::Shadows::Native
 				// The selection queues a kept light with lens flare data for the gather (AE 0x1414cec70).
 				if (lensFlares)
 					captured.lensFlare = light->lensFlareData;
-				if (candidates) {
-					const auto kept = std::ranges::find(selection->locals, light, &LightSelection::Selected::light);
-					captured.order = kept != selection->locals.end() ? kept->order : 0;
-					const auto& descriptors = light->GetRuntimeData().shadowmapDescriptors;
-					if (const auto* camera = light->GetIsFrustumLight() && !descriptors.empty() ? descriptors[0].camera.get() : nullptr) {
-						captured.hasCamera = true;
-						captured.cameraWorld = camera->world;
-						captured.cameraFrustum = const_cast<RE::NiCamera*>(camera)->GetRuntimeData2().viewFrustum;
-					}
+				const auto kept = std::ranges::find(selection->locals, light, &LightSelection::Selected::light);
+				captured.order = kept != selection->locals.end() ? kept->order : 0;
+				const auto& descriptors = light->GetRuntimeData().shadowmapDescriptors;
+				if (const auto* camera = light->GetIsFrustumLight() && !descriptors.empty() ? descriptors[0].camera.get() : nullptr) {
+					captured.hasCamera = true;
+					captured.cameraWorld = camera->world;
+					captured.cameraFrustum = const_cast<RE::NiCamera*>(camera)->GetRuntimeData2().viewFrustum;
 				}
 				if (index == before)
 					++index;
@@ -343,86 +323,46 @@ namespace DCLF::Features::Shadows::Native
 				set->sun.descriptors = kept ? kept->descriptors : ReadDescriptors(*sun);
 			}
 		}
-		// The main accumulator keeps the camera and flag RenderShadowMaps gave it before RenderWorld's batches. Its registration jobs
-		// are not run: native draws nothing from the main camera's registered passes, so the engine's batch calls that still mark CS's
-		// stage points find nothing to draw.
+		// The main accumulator keeps the camera and flag the engine's RenderShadowMaps gave it. FrameGlobals reads the accumulator. Nothing
+		// registers passes into it.
 		if (auto* main = DCLF::Engine::Global<RE::BSShaderAccumulator*>(DCLF::Engine::Address::kMainAccumulator); main && WorldCamera()) {
 			auto* mainBytes = reinterpret_cast<std::byte*>(main);
 			DCLF::Engine::At<std::uint8_t>(mainBytes, 0x5C) = 1;
 			DCLF::Engine::At<RE::NiCamera*>(mainBytes, 0x10) = WorldCamera();
 		}
-		// Native's game half: the selection's working storage stays here; the render side reads copies.
-		if (Scene::FrameView::InGameHalf()) {
-			set->boards.views = std::make_shared<const ShadowViews>(ShadowViews::Get());
-			set->boards.selection = LightSelection::Get().CopyFrame();
-			set->boards.sun = std::make_shared<const Sun::SunFrame>(Sun::SunBoard());
-			set->boards.lights = std::make_shared<const Local::LightFrame>(Local::LightsBoard());
-			set->boards.focus = std::make_shared<const Local::FocusFrame>(Local::FocusBoard());
-			set->fit = lastFit;
-		}
+		// The selection's working storage stays in the game half; the render side reads copies.
+		set->boards.views = std::make_shared<const ShadowViews>(ShadowViews::Get());
+		set->boards.selection = LightSelection::Get().CopyFrame();
+		set->boards.sun = std::make_shared<const Sun::SunFrame>(Sun::SunBoard());
+		set->boards.lights = std::make_shared<const Local::LightFrame>(Local::LightsBoard());
+		set->boards.focus = std::make_shared<const Local::FocusFrame>(Local::FocusBoard());
+		set->fit = lastFit;
 		MadeSet(std::move(set));
 	}
 
 	void AdoptShadowViews()
 	{
-		// Only the native driver's render half draws from a game half's set.
 		const auto* set = RenderSet();
-		if (!::RenderGraph::Engine::Native::Scene::Current().valid || !set || !set->boards.views)
+		if (!set || !set->boards.views)
 			return;
 		auto& views = ShadowViews::Get();
 		views.AdoptList(*set->boards.views);
 		views.SetViewCapacity(IndirectDraws::Get().ShadowViewCapacity());
 		if (const auto* epochs = Extensions::ShadowEpochs())
-			epochs->beforeShadowCasters();
+			epochs->beforeViewCoverage();
 		views.CoverAdopted();
-	}
-
-	/** @brief The capture's portal history: the render side's shadow lights this frame (PortalHistory.h's NoteShadowPicks). */
-	static void NoteShadowPicks(const LightSet& a_set)
-	{
-		// The capture's portal history. The game half picked these lights (LightSelection, lights.csv); the render side draws them all,
-		// so each is picked here with whether DCLF drew its maps. A render-side pick reports its own candidates and reasons instead.
-		std::vector<Features::Portals::History::ShadowPick> picks;
-		picks.reserve(a_set.lights.size());
-		for (const auto& light : a_set.lights) {
-			auto& pick = picks.emplace_back();
-			pick.light = light.light;
-			pick.kind = light.kind == LightKind::Directional ? "directional" : light.kind == LightKind::Parabolic ? "point" :
-			                                                                                                        "spot";
-			pick.picked = true;
-			pick.drawn = DrewMaps(light.light);
-			pick.maskIndex = light.maskIndex;
-			pick.reason = fmt::format("kept by the game half{}", light.hidden ? ", hidden" : "");
-			pick.position = light.position;
-			pick.radius = light.radius;
-			pick.fade = light.fade;
-			for (const auto& map : light.descriptors)
-				pick.slices += fmt::format("{}{}:{}", pick.slices.empty() ? "" : " ", map.target, map.slice);
-		}
-		const std::uint64_t renderFrame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
-		Features::Portals::History::NoteShadowPicks(renderFrame, Scene::FrameView::Get().SceneStep(), "game half", picks);
 	}
 
 	void RenderShadowMaps()
 	{
 		drawnMaps.clear();
-		// The native driver's render half adopted its game half's set. A frame the engine's own skeleton draws selected just before, on
-		// this thread: it draws that set.
-		if (!::RenderGraph::Engine::Native::Scene::Current().valid)
-			AdoptSet(LastSet());
 		const auto* set = RenderSet();
 		if (!set)
 			return;
 		for (const auto& light : set->lights)
 			if (Engine::DrawLightMaps(light))
 				drawnMaps.push_back(light.light);
-		// The capture's portal history: a render pick reports its own candidates; a set the game half picked reports its lights.
-		if (Features::Portals::History::Active()) {
-			if (set->candidates)
-				NotePicks();
-			else
-				NoteShadowPicks(*set);
-		}
+		NotePicks();
 		if (SunTraceActive())
 			TraceSunMaps();
 	}

@@ -24,17 +24,11 @@ namespace DCLF::Features::MainView
 		Api::TriggerId opaqueAfter;
 
 		/** @brief The main pass's bindings for this frame's colour epoch. Its formats were fixed at setup (DeclaredTargets). */
-		bool CaptureMainPass()
+		void BeforeOpaque()
 		{
 			IndirectDraws::Get().CaptureMainPass();
 			// Read here because inside the deferred pass the blend table holds the deferred variants.
 			DrawPipelines::Get().CaptureEngineStates();
-			return true;
-		}
-
-		bool BeforeOpaque()
-		{
-			return CaptureMainPass();
 		}
 
 		void AfterOpaque()

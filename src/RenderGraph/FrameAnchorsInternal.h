@@ -86,12 +86,10 @@ namespace FrameAnchors
 			{ "ImageSpace", true },
 			// Runs a frame: the world's shadow masks, the water mask, the water, a menu scene's shadow masks and the screen blood.
 			{ "EngineDraws", true },
-			// Runs once per sun occlusion query. Usually two a frame.
+			// Runs once per sun occlusion query, one a frame at most.
 			{ "EngineQueries", false },
 			// Runs once, at the VL blur call in RenderWorldPostProcess.
 			{ "VolumetricLighting", false },
-			// Runs once per decal occlusion test. Most frames have none.
-			{ "DecalQueries", false },
 			// Runs once per engine copy of kMAIN into its copy texture. Native mode only.
 			{ "EngineCopy", true },
 		} };

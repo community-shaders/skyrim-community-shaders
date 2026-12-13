@@ -38,7 +38,7 @@ namespace DCLF::Api
 	};
 
 	/**
-	 * @brief Entry vetoes, which make the commit withhold the entry's slots. Hold applies nothing.
+	 * @brief Entry vetoes, which keep the entry's slots out of the set. Hold applies nothing.
 	 * Observe also records what the commit would have applied. The veto is one byte, so the two exclude each other.
 	 */
 	inline constexpr std::uint8_t kVetoHold = 1, kVetoObserve = 2;
@@ -88,13 +88,6 @@ namespace DCLF::Api
 		const void* geometry = nullptr;  // null if not evaluated since the Observe veto
 		std::uint8_t phases = 0;
 		bool ready = false;  // all phases present and not waiting
-	};
-
-	/** @brief A root the primary cull admitted. standIn means DCLF draws all of it and the engine draws none. */
-	struct StandInRoot
-	{
-		const void* node = nullptr;
-		bool standIn = false;
 	};
 
 	/**
@@ -181,8 +174,8 @@ namespace DCLF::Api
 		enum class Resolution : std::uint8_t
 		{
 			Ready,    // filled: the record is written
-			Waiting,  // a publication of the component will come and rewrite it: withheld from the engine until then
-			Refused,  // none can come for now (no source, no room): the engine draws it; the component's events still retry it
+			Waiting,  // a publication of the component will come and rewrite it: claimed, not drawn until then
+			Refused,  // none can come for now (no source, no room): not drawn; the component's events still retry it
 		};
 
 		/**
@@ -207,7 +200,7 @@ namespace DCLF::Api
 		 *
 		 * - keys: called every pass, possibly with no keys. Never dereference a key unless the coordinator tracks it.
 		 * - detached, underMark: only for the component that made the mark. The mark is already erased when detached runs.
-		 * - admitted: the primary cull's whole admitted set, latest wins. Forces a publication.
+		 * - admitted: every owned fade root, latest wins. Forces a publication.
 		 */
 		struct Events
 		{
@@ -216,7 +209,7 @@ namespace DCLF::Api
 			void (*detached)(const CoordinatorComponentContext& a_context, const void* a_key, const Mark& a_mark) = nullptr;
 			void (*underMark)(const CoordinatorComponentContext& a_context, const void* a_geometry, const Mark& a_mark) = nullptr;
 			void (*switched)(const CoordinatorComponentContext& a_context, const void* a_switch) = nullptr;
-			void (*admitted)(const CoordinatorComponentContext& a_context, std::span<const StandInRoot> a_roots) = nullptr;
+			void (*admitted)(const CoordinatorComponentContext& a_context, std::span<const void* const> a_roots) = nullptr;
 		};
 
 		/**

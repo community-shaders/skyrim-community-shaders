@@ -539,8 +539,6 @@ namespace RenderGraph::Frame::Driver
 			return "scene mismatch";
 		case TapError::DrawInputs:
 			return "draw inputs incomplete";
-		case TapError::EngineLeak:
-			return "engine leak";
 		case TapError::OutsideLedgers:
 			return "work outside the ledgers";
 		case TapError::UndeclaredAccess:
@@ -607,8 +605,6 @@ namespace RenderGraph::Frame::Driver
 			return "a Drawcall Limit Fix scene check found tracked state that the scene does not match";
 		case TapError::DrawInputs:
 			return "a Drawcall Limit Fix draw's inputs were incomplete";
-		case TapError::EngineLeak:
-			return "the engine drew a main-view pass of an object that Drawcall Limit Fix's frame set holds";
 		case TapError::OutsideLedgers:
 			return "the native immediate context ran work on a resource no graph pass or graph resource orders";
 		case TapError::UndeclaredAccess:

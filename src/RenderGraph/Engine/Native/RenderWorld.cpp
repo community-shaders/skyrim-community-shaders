@@ -32,7 +32,7 @@ namespace RenderGraph::Engine::Native
 		using Access::Global;
 
 		/** @brief The pre-resolve (SE 99938, AE 106583) for the main accumulator with render flags a_flags. */
-		void PreResolve(RE::BSShaderAccumulator* a_accumulator, std::uint32_t a_flags)
+		void PreResolve(std::uint32_t a_flags)
 		{
 			{
 				// The first depth shift window: the opaque batches start.
@@ -40,16 +40,15 @@ namespace RenderGraph::Engine::Native
 				globals::deferred->WorldStart();
 			}
 			// The sky techniques' batch and the cloud group, outside a window.
-			DCLF::Features::Sky::MainBatch(a_accumulator, a_flags);
+			DCLF::Features::Sky::MainBatch();
 			// The second window, to the end: the opaque batches end, the water mask, the reflections.
 			const WorldPass::ShiftWindow window;
 			globals::deferred->WorldOpaqueEnd(nullptr);
-			// The water mask block (SE +0x3C5, AE +0x3B4) runs when the batch renderer holds mask passes, which means when DCLF's
-			// mask epoch wants it: the stencil clear, the mask batch, and TAA's form 1 (the engine's ImageSpaceManager +0x1f0 +0x2c, CS's
+			// The water mask block (SE +0x3C5, AE +0x3B4) runs when DCLF's mask epoch is live: the stencil clear, the mask batch, and TAA's form 1 (the engine's ImageSpaceManager +0x1f0 +0x2c, CS's
 			// WorldPass::TaaForm), which the post chain reads and the water blend's test needs.
-			if (DCLF::Features::Water::Indirect::MaskBatchWanted(a_accumulator->GetRuntimeData()->batchRenderer)) {
+			if (DCLF::Features::Water::Indirect::MaskBatchWanted()) {
 				Access::MustTake(Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_STENCIL), "the water mask's stencil clear");
-				DCLF::Features::Water::NativeMaskBatch(a_accumulator);
+				DCLF::Features::Water::NativeMaskBatch();
 				WorldPass::SetTaaForm(1);
 			}
 			// With flag 0x40, the reflections pass.
@@ -92,7 +91,7 @@ namespace RenderGraph::Engine::Native
 			// (sun-glare's sun-fp shot), so first person leaves it to RenderFirstPersonView.
 			if (!a_firstPerson) {
 				const WorldPass::Scope glare(WorldPass::Point::SunGlare);
-				DCLF::Features::Sky::SubmitGlare(a_accumulator);
+				DCLF::Features::Sky::SubmitGlare();
 			}
 		}
 	}
@@ -108,7 +107,7 @@ namespace RenderGraph::Engine::Native
 		// native does not run; and the reflections' camera (415299), which Main::RenderScene already set to this camera.
 		// Sun::UpdateOcclusionQueries is not called: the game side takes the sun query's answer in its capture (Sky's SunQuery.cpp).
 		// StartAccumulating's render flags (p0 << 4 | 0x41), RenderWorld's ImageSpace calls, then the post-resolve's flags.
-		PreResolve(accumulator, (a_firstPerson ? 0x10u : 0u) | 0x41u);
+		PreResolve((a_firstPerson ? 0x10u : 0u) | 0x41u);
 		ImageSpace::RenderWorldImageSpace();
 		PostResolve(accumulator, (Scene::Current().postResolveFlag ? 1u : 0u) | 0x40u, Scene::Current().firstPerson);
 		// The shadow state the resolve functions leave (RT1 and RT2 unbound, slots 3 and 4 in restore mode, the full depth range, the alpha
@@ -118,7 +117,7 @@ namespace RenderGraph::Engine::Native
 		// Sun::SubmitOcclusionQuery(1, ...): the sun's occlusion draw into CS's query slot, tagged with the snapshot it is drawn for.
 		if (const auto& snapshot = Snapshot::Current()) {
 			if (const auto* block = snapshot->Block<DCLF::Features::Sky::SunQueryBlock>())
-				DCLF::Features::Sky::SubmitSunQuery(accumulator, *block, snapshot->id);
+				DCLF::Features::Sky::SubmitSunQuery(*block, snapshot->id);
 		}
 		// Not written: Main::RenderWorld's clears of 414748 and 414749, which nothing reads (Main::Draw's setup sets them, no xref reads them).
 		globals::state->EndPerfEvent();

@@ -2,21 +2,20 @@
 // claims installed, and load screens noted. Render thread.
 
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
+#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/Events.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
-#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -107,9 +106,8 @@ namespace DCLF::Scene
 		auto inputs = std::make_unique<FrameInputs>();
 		inputs->globals = frameGlobals;
 		inputs->frame = gameStep;
-		// Sampled here so PrimaryCull reads the same sample this frame.
 		// The frame's own capture: native's game half has bound none yet here, and the render owner's latest moves on its thread.
-		inputs->membershipWitness = PrimaryCull::Get().SampleMembershipWitness(*frameGlobals);
+		inputs->membershipWitness = frameGlobals->membershipWitness;
 		inputs->toggles = Toggles::Get().Active();
 		inputs->togglesGeneration = Toggles::Get().Generation();
 		inputs->verdictsGeneration = verdictsRequested;
@@ -138,13 +136,7 @@ namespace DCLF::Scene
 		frame->lookups = frameLookups;
 		frame->catalog = frameCatalog;
 		frame->tablesGeneration = frameTablesGeneration;
-		frame->sunCandidates = frameSunCandidates;
-		frame->lightCandidates = frameLightCandidates;
-		frame->lightEntriesAppeared = frameLightEntriesAppeared;
-		frame->categoryNodes = frameCategoryNodes;
-		if (std::exchange(lightEntriesChanged, false) || !lightEntriesCopy)
-			lightEntriesCopy = std::make_shared<const ankerl::unordered_dense::set<const RE::NiAVObject*>>(frameLightEntrySet);
-		frame->lightEntries = lightEntriesCopy;
+		frame->entryCandidates = frameEntryCandidates;
 		frame->claims = std::atomic_load(&frameClaims);
 		frame->toggles = installed ? installed->toggles : Toggles::Get().Active();
 		frame->notDrawing = NotDrawingYet();
@@ -169,7 +161,6 @@ namespace DCLF::Scene
 	{
 		DCLF_ZONE("CS.DCLF.Scene.HandOverAtFrameStart");
 		// Nothing of the coordinator's is read here.
-		DeliverPrimaryNotes();
 		ApplyAskedStops();
 		// A snapshot remade for the installed publication brings no new one.
 		auto adopted = std::static_pointer_cast<const ScenePublication>(std::move(a_adopted));
@@ -199,16 +190,6 @@ namespace DCLF::Scene
 					Extensions::ForwardClassMembers(static_cast<Api::EntryClass>(c), deltas.classMembers[c]);
 				deltas.classMembers[c].clear();
 			}
-			lightEntriesChanged = lightEntriesChanged || !deltas.lightEntries.empty();
-			for (const auto& change : deltas.lightEntries) {
-				if (change.kind > 0)
-					frameLightEntrySet.insert(change.node);
-				else if (change.kind < 0)
-					frameLightEntrySet.erase(change.node);
-				else
-					frameLightEntrySet.clear();
-			}
-			deltas.lightEntries.clear();
 		}
 		deltasCursor = at;
 		frameSwitchResync = frameSwitchResync || std::exchange(switchResyncNext, false);
@@ -225,7 +206,7 @@ namespace DCLF::Scene
 					break;
 				note = next;
 				auto& deltas = note->value;
-				installNotes.emplace_back(std::move(deltas.joined), std::move(deltas.left));
+				installNotes.push_back(std::move(deltas.joined));
 				if (frameComponentDeltas.size() < deltas.componentDeltas.size())
 					frameComponentDeltas.resize(deltas.componentDeltas.size());
 				for (std::size_t c = 0; c < deltas.componentDeltas.size(); ++c)
@@ -259,10 +240,7 @@ namespace DCLF::Scene
 		// A toggle takes effect for the frames with the first publication committed under it, which came with the adopted scene.
 		if (installed) {
 			Toggles::Get().InstallFrame(installed->toggles);
-			frameSunCandidates = installed->sunCandidates;
-			frameLightCandidates = installed->lightCandidates;
-			frameLightEntriesAppeared = installed->lightEntriesAppeared;
-			frameCategoryNodes = installed->categoryNodes;
+			frameEntryCandidates = installed->entryCandidates;
 		}
 	}
 
@@ -275,24 +253,20 @@ namespace DCLF::Scene
 		if (!whole && !installPending)
 			return;
 		installPending = false;
-		auto& primary = PrimaryCull::Get();
+		auto& ownership = EntryOwnership::Get();
 		PublishFrameClaims(installed->claims);
 		frameLackingCount = installed->lackingCount;
 		if (whole) {
-			// Before the first installation the engine's hooks hold no claim, so every main claim joins.
 			std::vector<const RE::BSGeometry*> joined;
 			for (const auto& [geometry, phases] : installed->claims->phases)
 				if (phases & kSetMain)
 					joined.push_back(geometry);
-			if (!joined.empty())
-				primary.NoteSetChanges(joined, {});
+			ownership.NoteJoined(joined);
 		} else {
-			for (const auto& [joined, left] : installNotes)
-				if (!joined.empty() || !left.empty())
-					primary.NoteSetChanges(joined, left);
+			for (const auto& joined : installNotes)
+				ownership.NoteJoined(joined);
 		}
 		installNotes.clear();
-		notedClaims = installed->claims;
 	}
 
 	void FrameView::StopDrawing()
@@ -309,7 +283,7 @@ namespace DCLF::Scene
 			return;
 		}
 		if (drawing)
-			logger::info("[DCLF] frame {}: a frame revision left DCLF's scene on old versions, so the engine draws until DCLF's next scene", SceneStep());
+			logger::info("[DCLF] frame {}: a frame revision left DCLF's scene on old versions, so nothing of it draws until DCLF's next scene", SceneStep());
 	}
 
 	void FrameView::ApplyAskedStops()
@@ -318,23 +292,14 @@ namespace DCLF::Scene
 		if (asked == std::exchange(stopsApplied, asked) || !drawingStarted.load(std::memory_order_acquire) || stopped)
 			return;
 		stopped = true;
-		// Every claimed main member leaves, so the engine's culls take the whole scene again.
-		std::vector<const RE::BSGeometry*> left;
-		if (notedClaims)
-			for (const auto& [geometry, phases] : notedClaims->phases)
-				if (phases & kSetMain)
-					left.push_back(geometry);
 		PublishFrameClaims(nullptr);
-		if (!left.empty())
-			PrimaryCull::Get().NoteSetChanges({}, left);
 		installNotes.clear();
 		if (!t_gameHalf)
-			logger::info("[DCLF] frame {}: a frame revision left DCLF's scene on old versions, so the engine draws until DCLF's next scene", SceneStep());
+			logger::info("[DCLF] frame {}: a frame revision left DCLF's scene on old versions, so nothing of it draws until DCLF's next scene", SceneStep());
 	}
 
 	void FrameView::PublishFrameClaims(std::shared_ptr<const SetSnapshot> a_claims)
 	{
-		PassCapture::Get().PublishSet(a_claims);
 		std::atomic_store(&frameClaims, std::move(a_claims));
 	}
 
@@ -342,24 +307,6 @@ namespace DCLF::Scene
 	{
 		// The coordinator drops it, so nothing is retired on the render thread. Only the coordinator writes the table pool.
 		channels.retiredPublications.Push(std::move(a_publication));
-	}
-
-	void FrameView::DeliverPrimaryNotes()
-	{
-		auto& primary = PrimaryCull::Get();
-		channels.primaryNotes.Drain([&primary](PrimaryNote&& a_note) {
-			switch (a_note.kind) {
-			case PrimaryNote::Kind::HiddenKey:
-				primary.NoteHiddenKey(a_note.key);
-				break;
-			case PrimaryNote::Kind::MemberLost:
-				primary.NoteMemberLost(static_cast<const RE::BSGeometry*>(a_note.key));
-				break;
-			case PrimaryNote::Kind::AllMembersLost:
-				primary.NoteAllMembersLost();
-				break;
-			}
-		});
 	}
 
 	std::vector<ShadingItem> FrameView::PeekShadingItems() const
@@ -373,7 +320,7 @@ namespace DCLF::Scene
 
 	const SetSnapshot* FrameView::AdoptedClaims() const
 	{
-		// Before the first installation the engine draws everything.
+		// Before the first installation DCLF draws nothing.
 		return !NotDrawingYet() && installed && installed->claims ? installed->claims.get() : nullptr;
 	}
 

@@ -79,8 +79,6 @@ namespace DCLF
 		 */
 		void StampMainStep(std::uint32_t a_step);
 		const Frame& Current() const { return frame; }
-		/** @brief Whether this frame's walk reached unbound space. A frame with no graph keeps the last answer, as the engine does. */
-		bool VisibleUnbound() const { return visibleUnbound.load(std::memory_order_acquire); }
 		/** @brief a_room's program this frame, or null when the room was not reached. */
 		const Program* RoomProgram(const void* a_room) const;
 		/**
@@ -423,7 +421,6 @@ namespace DCLF
 		std::uint64_t graphVersion = 0;             // bumped with every new graph or room list
 		Portals::ContextHold mainContext;
 		std::uint64_t contextGeneration = 0;
-		std::atomic<bool> visibleUnbound{ true };  // VisibleUnbound (the engine entry's initial value)
 
 		// Replaced VisibleSets are freed at a publish that sees no reader. Readers count themselves before loading.
 		std::atomic<bool> publishVisible{ false };

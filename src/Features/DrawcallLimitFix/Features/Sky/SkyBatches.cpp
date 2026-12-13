@@ -1,14 +1,11 @@
-// Engine-side hooks for the sky family (docs/development/engine/sky.md). At the main pass's sky batch the sky's and the cloud
-// layers' draws are computed from the sky root (SkyNative.cpp), and the engine's calls find nothing of the sky to draw. A reflection
-// face the engine renders takes them from the passes it registered. The sun's occlusion query draw is computed in place of the
-// engine's call. A water reflection face drawn without the engine's face render gets its run from PrepareFace and SubmitFace. Render
-// thread only.
+// The sky family's runs (docs/development/engine/sky.md): the main pass's sky batch, the sun's occlusion query draw and the sun glare
+// at the driver's points inside RenderWorld, and the water reflection faces, which PrepareFace and SubmitFace draw. The draws are
+// computed in SkyNative.cpp. Render thread only.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraph/Engine/Native/WorldPass.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
@@ -31,8 +28,6 @@
 #include <rhi_helpers.h>
 
 #include <format>
-#include <functional>
-#include <optional>
 #include <utility>
 
 namespace DCLF::Features::Sky
@@ -57,7 +52,7 @@ namespace DCLF::Features::Sky
 
 		Family::RefusalLog& Refusals()
 		{
-			static Family::RefusalLog log("[DCLF] sky: the engine draws");
+			static Family::RefusalLog log("[DCLF] sky: the sky is not drawn");
 			return log;
 		}
 
@@ -147,15 +142,11 @@ namespace DCLF::Features::Sky
 			return true;
 		}
 
-		/**
-		 * @brief Reads the batch's view, targets and inputs, for a water reflection face or the main GBuffer pass.
-		 * Returns false for anything else, which stays the engine's.
-		 */
-		bool CurrentShape(const void* a_accumulator, Shape& a_shape, Run& a_run, PublishedInputIds& a_published, TargetFormats& a_formats)
+		/** @brief Reads the main batch's targets and inputs at its RenderWorld point. False, logged, when the graph cannot take it. */
+		bool MainShape(Shape& a_shape, Run& a_run, PublishedInputIds& a_published, TargetFormats& a_formats)
 		{
-			// Native's RenderWorld: the main pass's targets come from CS's frame, not the shadow state.
-			const auto* world = ::RenderGraph::Engine::Native::WorldPass::Current();
-			const auto& rss = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
+			// The targets are the driver's, not the shadow state's.
+			const auto& world = *::RenderGraph::Engine::Native::WorldPass::Current();
 			auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
 			const auto& depths = renderer->GetDepthStencilData().depthStencils;
 			auto& cloudShadows = globals::features::cloudShadows;
@@ -167,29 +158,19 @@ namespace DCLF::Features::Sky
 			a_shape.cloudShadows = cloudShadows.loaded;
 			if (!ResolveHeaders(a_run.headerIndices, a_run.owners, a_published))
 				return false;
-			a_shape.depth = world ? world->depth : static_cast<std::int32_t>(rss.depthStencil);
+			a_shape.depth = world.depth;
 			if (!IsDepth(a_shape.depth))
 				return false;
 			a_formats.colours = {};
 			a_formats.depth = FormatOf(depths[a_shape.depth].views[0]);
 
-			if (!world && rss.cubeMapRenderTarget == static_cast<std::uint32_t>(RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS)) {
-				a_shape.view = View::Face;
-				a_run.face = rss.cubeMapRenderTargetView;
-				const auto& cube = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS];
-				a_formats.colours[0] = FormatOf(cube.cubeSideRTV[0]);
-				return a_run.face < 6 && a_formats.colours[0] && a_shape.depth == static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS);
-			}
-			if (!world && rss.cubeMapRenderTarget != static_cast<std::uint32_t>(-1))
-				return false;
-			// The main camera's accumulator, inside CS's deferred pass.
-			static REL::Relocation<void**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
-			if (a_accumulator != *mainAccumulator || !globals::deferred || !globals::deferred->deferredPass)
+			// CS's deferred pass binds the targets the batch draws into.
+			if (!globals::deferred || !globals::deferred->deferredPass)
 				return false;
 			a_shape.view = View::Main;
 			const auto& targets = renderer->GetRuntimeData().renderTargets;
 			for (std::size_t i = 0; i < a_shape.colours.size(); ++i) {
-				a_shape.colours[i] = world ? world->colours[i] : static_cast<std::int32_t>(rss.renderTargets[i]);
+				a_shape.colours[i] = world.colours[i];
 				if (!IsTarget(a_shape.colours[i]))
 					return false;
 				a_formats.colours[i] = FormatOf(targets[a_shape.colours[i]].RTV);
@@ -230,7 +211,7 @@ namespace DCLF::Features::Sky
 
 		/**
 		 * @brief Reads a batch's published inputs by id and Physical Sky's handles. False when the client cannot read one, and the batch
-		 * stays the engine's.
+		 * is not drawn.
 		 */
 		bool ReadInputs(View a_view, const PublishedInputIds& a_published, std::array<std::uint32_t, 4>& a_headerIndices, std::uint32_t& a_sceneDepthIndex,
 			Integrations::PhysicalSky::OrgHandles& a_physSky, Family::Owners& a_owners)
@@ -276,93 +257,15 @@ namespace DCLF::Features::Sky
 			SkyDraws::Submit(std::move(a_run));
 		}
 
-		/**
-		 * @brief The sky batch: FinishAccumulating's RenderBatches of the sky techniques (SE 99938 +0x247, AE 106583 +0x237) for the main
-		 * GBuffer pass and the engine's reflection faces, or native's RenderWorld driver for the main pass (a_engine null). The sky's draws
-		 * and its cloud layers' are computed here, the main view's from the sky root and a face's from the registered passes. The engine's
-		 * sky batch and the cloud group's call right after it (SE +0x284, AE +0x274) find no sky pass to draw.
-		 */
-		void SkyBatchPoint(void* a_accumulator, std::uint32_t a_flags, const std::function<void()>* a_engine)
-		{
-			static REL::Relocation<void**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
-			std::optional<::RenderGraph::Engine::Native::WorldPass::Scope> world;
-			if (a_accumulator == *mainAccumulator)
-				world.emplace(::RenderGraph::Engine::Native::WorldPass::Point::SkyBatch);
-			// Native's driver makes no engine call: a batch the graph cannot take draws nothing there.
-			const auto engineDraws = [&] {
-				if (a_engine)
-					(*a_engine)();
-				else
-					Refusals().Report("a main batch in native's RenderWorld", "not drawn");
-			};
-			if (!FrameAnchors::IsRenderOwner() || !SkyDraws::Available())
-				return engineDraws();
-			Family::BeginBatch();
-			Shape shape;
-			auto run = std::make_shared<Run>();
-			PublishedInputIds published;
-			TargetFormats formats;
-			if (!CurrentShape(a_accumulator, shape, *run, published, formats) || !SkyDraws::CanTake(shape) ||
-				!ReadInputs(shape.view, published, run->headerIndices, run->sceneDepthIndex, run->physSky, run->owners)) {
-				SkyDraws::Keep(std::move(run->owners));
-				return engineDraws();
-			}
-			run->view = shape.view;
-			auto* accumulator = static_cast<RE::BSShaderAccumulator*>(a_accumulator);
-			const Native::BatchInputs inputs{ shape.view, formats.colours, formats.depth, a_flags, run->physSky };
-			std::string why;
-			// The leases go straight to the run: a failed build's leases are only held a frame longer.
-			const bool built = shape.view == View::Main ? Native::BuildMain(accumulator, inputs, run->draws, run->owners, why) :
-			                                              Native::BuildRegisteredFace(accumulator, inputs, run->draws, run->owners, why);
-			if (!built || run->draws.size() > kMaxRunDraws) {
-				Refusals().Report(std::format("a {} batch", NameOf(shape.view)), why.empty() ? std::string("more draws than one run holds") : why);
-				SkyDraws::Keep(std::move(run->owners));
-				return engineDraws();
-			}
-			if (a_engine) {
-				// The engine's cloud call comes next: its list keeps only the sky-object effects, which are not the sky family's.
-				Native::DetachClouds(accumulator);
-				auto detached = Native::DetachBatch(accumulator);
-				(*a_engine)();
-				Native::Reattach(detached);
-			}
-			auto& cloudShadows = globals::features::cloudShadows;
-			for (const auto& draw : run->draws)
-				if (draw.occlusion)
-					cloudShadows.NoteGraphCloudLayer(static_cast<int>(run->face), draw.layer);
-			SubmitRun(std::move(run));
-		}
-
-		/** @brief The engine's sky batch call (SkyBatchPoint). */
-		struct SkyBatch
-		{
-			static void thunk(void* a_accumulator, std::uint32_t a_first, std::uint32_t a_last, std::uint32_t a_flags, std::int32_t a_group)
-			{
-				const std::function<void()> engine = [&] { func(a_accumulator, a_first, a_last, a_flags, a_group); };
-				SkyBatchPoint(a_accumulator, a_flags, &engine);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/** @brief The sun occlusion draw's targets from the shadow state. Returns null when taken, else why not. */
+		/** @brief The sun occlusion draw's targets, the driver's at its RenderWorld point. Returns null when taken, else why not. */
 		const char* SunShape(Native::BatchInputs& a_inputs, Run& a_run)
 		{
 			auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
 			constexpr auto kMain = static_cast<std::int32_t>(RE::RENDER_TARGETS::kMAIN);
-			std::int32_t depth = 0;
-			// Native's RenderWorld: CS's frame's targets.
-			if (const auto* world = ::RenderGraph::Engine::Native::WorldPass::Current()) {
-				if (world->colours[0] != kMain)
-					return "its first target is not kMAIN";
-				depth = world->depth;
-			} else {
-				const auto& rss = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-				if (rss.cubeMapRenderTarget != static_cast<std::uint32_t>(-1))
-					return "it draws into a cubemap";
-				if (static_cast<std::int32_t>(rss.renderTargets[0]) != kMain)
-					return "its first target is not kMAIN";
-				depth = static_cast<std::int32_t>(rss.depthStencil);
-			}
+			const auto& world = *::RenderGraph::Engine::Native::WorldPass::Current();
+			if (world.colours[0] != kMain)
+				return "its first target is not kMAIN";
+			const auto depth = world.depth;
 			if (depth == static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN))
 				a_run.sunCopyDepth = false;
 			else if (depth == static_cast<std::int32_t>(kSceneDepth))
@@ -388,112 +291,76 @@ namespace DCLF::Features::Sky
 			return refusal;
 		}
 
-		/**
-		 * @brief The sun's occlusion draw inside a bracket whose query has begun, as FUN_1414b4c00 draws it: the query's camera, then the
-		 * draw computed for the graph's query. Returns null when the run was submitted, else why it was skipped (the bracket is skipped).
-		 */
-		template <class EndQuery>
-		const char* DrawSun(RE::BSShaderAccumulator* a_accumulator, const Native::PassObject& a_object, RE::NiCamera* a_camera, Queries::Bracket& a_bracket,
-			EndQuery&& a_endQuery)
+		/** @brief The sun's occlusion draw into the query a_bracket began, as FUN_1414b4c00 draws it. A draw that cannot run skips the bracket. */
+		void DrawSun(const Native::PassObject& a_object, Queries::Bracket& a_bracket)
 		{
 			Family::BeginBatch();
 			auto run = std::make_shared<Run>();
 			run->view = View::Sun;
-			// The engine's call sets the query's camera before its draw, and later code keeps it. Native's RenderWorld sets none: the
-			// world camera's data is already the shadow state's (without jitter in native, flag 0's data is the same).
-			if (!::RenderGraph::Engine::Native::WorldPass::InRenderWorld())
-				CS_ENGINE_READ(GraphicsState, CapturePoint, RE::BSGraphics::State::GetSingleton())->SetCameraData(a_camera, 0);
 			Native::BatchInputs inputs;
 			std::string why;
 			const char* skip = SunRefusal(inputs, *run);
 			if (!skip) {
 				inputs.physSky = run->physSky;
-				const auto built = Native::BuildSun(a_accumulator, a_object, inputs, run->draws.emplace_back(), run->owners, why);
+				const auto built = Native::BuildSun(a_object, inputs, run->draws.emplace_back(), run->owners, why);
 				if (built != Native::PassResult::Drawn) {
 					skip = built == Native::PassResult::LeftOut ? "its program is still building or a texture is still streaming in" : "its draw cannot be computed";
 					SunSkips().Report(skip, why);
 				}
 			}
-			a_endQuery();
-			if (!skip && a_bracket.Slot() == Queries::kNoSlot)
-				skip = "a draw with no query begun";
 			if (skip) {
 				SkyDraws::Keep(std::move(run->owners));
 				a_bracket.Skip(skip);
-				return skip;
+				return;
 			}
 			run->query = a_bracket.Slot();
-			if (!SkyDraws::Submit(std::move(run))) {
+			if (!SkyDraws::Submit(std::move(run)))
 				a_bracket.Skip("its run was not submitted");
-				return "its run was not submitted";
-			}
-			return nullptr;
 		}
-
-		/**
-		 * @brief Hook on BSShaderAccumulator's occlusion query draw (SE 99958, AE 106604, FUN_1414b4c00). Only in graph mode. The
-		 * query's bookkeeping as the engine keeps it, and the sun's occlusion draw computed for the graph's query, which answers the
-		 * engine's GetQueryData. The engine's call is not made. A draw the graph cannot take is skipped. Native's main sun query does
-		 * not come here (SubmitSunQuery).
-		 */
-		struct SunOcclusionQuery
-		{
-			static void thunk(void* a_accumulator, RE::BSGeometry* a_geometry, std::uint32_t a_query, RE::NiCamera* a_camera)
-			{
-				if (!Queries::Active() || !SkyDraws::HasSunClient()) {
-					func(a_accumulator, a_geometry, a_query, a_camera);
-					return;
-				}
-				// The accumulator's three query entries at +0x70, 0x18 apart: the ring entry, two counts and the pending flag (+0x14).
-				// The engine skips a disabled accumulator (+0x64) and an entry whose last result is still pending.
-				auto* bytes = static_cast<std::byte*>(a_accumulator);
-				if (!a_geometry || static_cast<bool>(bytes[0x64]) || a_query >= 3)
-					return;
-				auto* entry = bytes + 0x70 + std::size_t(a_query) * 0x18;
-				auto& pending = *reinterpret_cast<bool*>(entry + 0x14);
-				if (pending)
-					return;
-				auto& query = *reinterpret_cast<void**>(entry);
-				// The engine's occlusion query entries (the ring's), as FUN_1414b4c00 calls them.
-				static const REL::Relocation<void* (*)(void*)> createQuery{ REL::RelocationID(75565, 77366) };
-				static const REL::Relocation<void (*)(void*, void*)> beginQuery{ REL::RelocationID(75567, 77368) };
-				static const REL::Relocation<void (*)(void*, void*)> endQuery{ REL::RelocationID(75568, 77369) };
-				auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
-				if (!query) {
-					query = createQuery(renderer);
-					if (!query) {
-						pending = false;
-						*reinterpret_cast<std::uint32_t*>(entry + 0x8) = 0;
-						*reinterpret_cast<std::uint32_t*>(entry + 0x10) = 0;
-						return;
-					}
-				}
-				Queries::Bracket bracket;
-				beginQuery(renderer, query);
-				CS_ENGINE_READ_MARK(Scene, RecordTime);
-				(void)DrawSun(static_cast<RE::BSShaderAccumulator*>(a_accumulator), Native::TakeSunPass(a_geometry), a_camera, bracket, [&] { endQuery(renderer, query); });
-				pending = true;
-				*reinterpret_cast<std::uint32_t*>(entry + 0x10) = 0;
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
 	}
 
-	void SubmitSunQuery(RE::BSShaderAccumulator* a_accumulator, const SunQueryBlock& a_block, std::uint64_t a_tag)
+	void MainBatch()
+	{
+		const ::RenderGraph::Engine::Native::WorldPass::Scope world(::RenderGraph::Engine::Native::WorldPass::Point::SkyBatch);
+		const auto notDrawn = [] { Refusals().Report("a main batch in native's RenderWorld", "not drawn"); };
+		if (!FrameAnchors::IsRenderOwner() || !SkyDraws::Available())
+			return notDrawn();
+		Family::BeginBatch();
+		Shape shape;
+		auto run = std::make_shared<Run>();
+		run->view = View::Main;
+		PublishedInputIds published;
+		TargetFormats formats;
+		if (!MainShape(shape, *run, published, formats) || !SkyDraws::CanTake(shape) ||
+			!ReadInputs(View::Main, published, run->headerIndices, run->sceneDepthIndex, run->physSky, run->owners)) {
+			SkyDraws::Keep(std::move(run->owners));
+			return notDrawn();
+		}
+		const Native::BatchInputs inputs{ View::Main, formats.colours, formats.depth, run->physSky };
+		std::string why;
+		// The leases go straight to the run: a failed build's leases are only held a frame longer.
+		if (!Native::BuildMain(inputs, run->draws, run->owners, why) || run->draws.size() > kMaxRunDraws) {
+			Refusals().Report("a main batch", why.empty() ? std::string("more draws than one run holds") : why);
+			SkyDraws::Keep(std::move(run->owners));
+			return notDrawn();
+		}
+		SubmitRun(std::move(run));
+	}
+
+	void SubmitSunQuery(const SunQueryBlock& a_block, std::uint64_t a_tag)
 	{
 		if (!Queries::Active() || !SkyDraws::HasSunClient()) {
 			SunSkips().Report("the graph does not answer the sun's occlusion query");
 			return;
 		}
-		// The engine skips an entry whose last answer the game has not read yet; CS's slot is that entry.
-		// The ticket's sun while it is still the block's query geometry.
+		// The ticket's sun while it is still the block's query geometry. As the engine does, nothing is drawn while the game has not read
+		// the last answer.
 		const auto* sun = a_block.submit ? Native::TicketSunPass(a_block.geometry) : nullptr;
 		if (!sun || Queries::Pending(Queries::kSunSlot))
 			return;
 		const ::RenderGraph::Engine::Native::WorldPass::Scope world(::RenderGraph::Engine::Native::WorldPass::Point::SunQuery);
-		Queries::Bracket bracket;
-		bracket.Begin(Queries::kSunSlot, a_tag);
-		(void)DrawSun(a_accumulator, *sun, nullptr, bracket, [] {});
+		Queries::Bracket bracket(Queries::kSunSlot, a_tag);
+		DrawSun(*sun, bracket);
 	}
 
 	namespace
@@ -537,7 +404,7 @@ namespace DCLF::Features::Sky
 		}
 	}
 
-	void SubmitGlare(RE::BSShaderAccumulator* a_accumulator)
+	void SubmitGlare()
 	{
 		// Nothing to draw while the glare's node is hidden, as the engine's batch would hold no glare pass.
 		if (!Native::GlareVisible())
@@ -547,7 +414,7 @@ namespace DCLF::Features::Sky
 		if (!run)
 			return;
 		std::string why;
-		const auto built = Native::BuildGlare(a_accumulator, inputs, run->draws.emplace_back(), run->owners, why);
+		const auto built = Native::BuildGlare(inputs, run->draws.emplace_back(), run->owners, why);
 		if (built != Native::PassResult::Drawn) {
 			GlareSkips().Report(built == Native::PassResult::LeftOut ? "its program is still building or a texture is still streaming in" : "its draw cannot be computed", why);
 			SkyDraws::Keep(std::move(run->owners));
@@ -595,7 +462,6 @@ namespace DCLF::Features::Sky
 			return nullptr;
 		}
 		Family::BeginBatch();
-		// The face's shape, as CurrentShape reads it from the shadow state inside the engine's face render.
 		Shape shape;
 		shape.view = View::Face;
 		shape.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS);
@@ -662,37 +528,5 @@ namespace DCLF::Features::Sky
 				cloudShadows.NoteGraphCloudLayer(static_cast<int>(a_run->face), draw.layer);
 		}
 		return SkyDraws::Submit(std::move(a_run));
-	}
-
-	void PreflightHooks()
-	{
-		if (!Enabled())
-			return;
-		const bool known = Address::kSkyBatch.Known();
-		HookSites::RequireKnown("the sky batch", known);
-		if (!known)
-			return;
-		HookSites::RequireCall("the sky batch (FinishAccumulating's RenderBatches of the sky techniques)", REL::Offset(Address::kSkyBatch).address());
-	}
-
-	void MainBatch(RE::BSShaderAccumulator* a_accumulator, std::uint32_t a_flags)
-	{
-		SkyBatchPoint(a_accumulator, a_flags, nullptr);
-	}
-
-	void InstallHooks()
-	{
-		if (!Address::kSkyBatch.Known()) {
-			logger::warn("[DCLF] sky: this runtime has no address for the sky batch; the sky stays the engine's");
-			return;
-		}
-		stl::write_thunk_call<SkyBatch>(REL::Offset(Address::kSkyBatch).address());
-		if (::RenderGraph::Engine::GraphMode() && Address::kSunOcclusionQuery.Known()) {
-			stl::detour_thunk<SunOcclusionQuery>(REL::Offset(Address::kSunOcclusionQuery).address());
-			HookSites::NoteDetour("BSShaderAccumulator's occlusion query draw (the sun's, on the graph)", SunOcclusionQuery::func.address());
-		}
-		InstallSunQuery();
-		Family::AddSetup("sky", [] { return SkyDraws::Setup(); });
-		logger::info("[DCLF] sky: hooks installed (the sky batch)");
 	}
 }

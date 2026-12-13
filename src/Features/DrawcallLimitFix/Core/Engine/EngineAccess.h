@@ -125,20 +125,6 @@ namespace DCLF::Engine
 	}
 
 	/**
-	 * @brief Render thread. BSGraphics::SetDirtyStates(false): applies the engine's pending render state as its next draw would. It takes
-	 * the vertex layout from the engine's current vertex shader, which is null until the engine's first draw. CS draws the menus and the
-	 * loading screens, so that can come after this call. There is no layout to apply then, and SetDirtyStates would read the null shader.
-	 */
-	inline void ApplyPendingState()
-	{
-		auto& rss = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-		if (!rss.currentVertexShader)
-			rss.stateUpdateFlags.reset(RE::BSGraphics::ShaderFlags::DIRTY_VERTEX_DESC);
-		static REL::Relocation<void (*)(bool)> setDirtyStates{ REL::RelocationID(75580, 77386) };
-		setDirtyStates(false);
-	}
-
-	/**
 	 * @brief The engine's "no fade node", a parentless BSFadeNode (0x14332a2a0) alive for the whole process. Every shader property's
 	 * fadeNode starts pointing at it, and the engine's readers treat it as null. Terrain, object LOD and non-fade-root references keep it.
 	 */
@@ -151,13 +137,10 @@ namespace DCLF::Engine
 	// Engine addresses DCLF reads or calls. The comments' addresses are AE 1.6.1170's.
 	namespace Address
 	{
-		inline constexpr Offset kDepthAccumulator{ { 415008 }, { 528063 } };  // BSShaderAccumulator*: the main camera's depth pass (render mode 0xC)
 		inline constexpr Offset kMainAccumulator{ { 415009 }, { 528064 } };  // BSShaderAccumulator*: the main camera's (render mode 0)
-		inline constexpr Offset kFirstPersonAccumulator{ { 415011 }, { 528066 } };  // BSShaderAccumulator*: the first-person view's
 		inline constexpr Offset kSceneListCount{ { 415016 }, { 528071 } };  // std::uint32_t: the scene lists
 		inline constexpr Offset kSceneLists{ { 415017 }, { 528072 } };  // BSTArray<NiPointer<NiAVObject>>*: the scene lists
 		inline constexpr Offset kExtraList{ { 415020 }, { 528075 } };  // BSTArray<NiPointer<NiAVObject>>: culled by the first list job only
-		inline constexpr Offset kListCullJobs{ { 414944 }, { 527999 } };  // JobList*: _gJobList_SceneListAccumCulling (null: the list culls run inline)
 		inline constexpr Offset kListProcesses{ { 415022 }, { 528077 } };  // BSGeometryListCullingProcess**: one per scene list
 		inline constexpr Offset kDrawWorldEye{ { 415027 }, { 528082 } };  // Main::DrawWorld's camera position (float[3])
 		inline constexpr Offset kWorldSceneGraph{ { 415032 }, { 528087 } };  // the world scene graph; its camera at +0x128
@@ -200,7 +183,6 @@ namespace DCLF::Engine
 		inline constexpr Offset kColorControllerTargets{ { 415344 }, { 528398 } };  // std::uint32_t per type: the colour controller's material byte offset
 
 		// The feature's hook sites, each checked with CallsTo before it is patched.
-		inline constexpr Offset kGeometryGroupDraw{ { 107630, 0xfd }, {} };     // a geometry group's pass list draw (FUN_1414f19d0; SE: the loop is RenderPassImmediately<1>'s)
 		inline constexpr Offset kRenderPassImmediately{ { 107644 }, { 100854 } };  // what it calls: BSBatchRenderer::RenderPassImmediately
 		inline constexpr Offset kStagesReset{ { 69510 }, { 68163 } };             // Main::Update's first call's function (its only caller)
 		inline constexpr Offset kCellAnimationsCall{ { 39067, 0xa2 }, { 38111, 0xaa } };      // the cell animations job's update call (FUN_1406d29d0, FUN_140640300)
@@ -289,16 +271,6 @@ namespace DCLF::Engine
 				a_visit(*cell);
 	}
 
-	/** @brief A cell node's visible category nodes. */
-	template <class Visit>
-	void ForEachCategory(RE::NiNode& a_cell, Visit&& a_visit)
-	{
-		const auto& categories = a_cell.GetChildren();
-		for (std::uint16_t j = 0; j < categories.free_idx(); ++j)
-			if (auto* category = categories[j] ? categories[j]->AsNode() : nullptr; category && !IsHidden(category))
-				a_visit(j, *category);
-	}
-
 	/** @brief The loaded cells TES draws: the interior cell, else every grid cell, empty slots passed as null. */
 	template <class Visit>
 	void ForEachLoadedCell(const RE::TES& a_tes, Visit&& a_visit)
@@ -336,9 +308,6 @@ namespace DCLF::Engine
 		return vtables;
 	}
 
-	// BSShaderProperty's light data, holding the mask of the shadow lights the geometry is registered with.
-	constexpr std::size_t kPropertyLightData = 0x70;
-	constexpr std::size_t kLightDataActiveMask = 0x1C;
 
 	/**
 	 * @brief An NiSwitchNode's own fields at their AE offsets. CommonLib declares them after NiNode, whose size in a multi-runtime

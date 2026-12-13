@@ -17,7 +17,6 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/Events.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
@@ -458,7 +457,7 @@ namespace DCLF::Scene
 		if (a_request.listed.empty() && a_request.switches.empty())
 			return;
 		DCLF_ZONE("CS.DCLF.Ingest.SwitchCatchUps");
-		// The stood-in NiSwitchNode::OnVisible's write, on the cull's thread before the culls: its own writer, so it reads the held switch's
+		// The write NiSwitchNode::OnVisible makes, in the game half: its own writer, so it reads the held switch's
 		// state here. The coordinator listed the switches and judged them in the world from its mirror.
 		const Engine::LiveReads::HookScope hook;
 		const auto start = std::chrono::steady_clock::now();
@@ -563,17 +562,9 @@ namespace DCLF::Scene
 		timed();
 	}
 
-	void FrameView::PrepareAccumulatePhase()
-	{
-		DCLF_ZONE("CS.DCLF.Accumulate.Prepare");
-		Diagnostics::Notify<Diagnostics::ScenePoint::AccumulatePrepared>();
-	}
-
 	void FrameView::PostAccumulateInputs()
 	{
 		DCLF_ZONE("CS.DCLF.Accumulate.Inputs");
-		if (auto& capture = PassCapture::Get(); capture.Installed())
-			capture.TakeFrameStats();
 		PostAncestorMap();
 	}
 

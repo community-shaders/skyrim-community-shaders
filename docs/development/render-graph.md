@@ -577,10 +577,9 @@ of adding a `Segment` and editing the epoch order. Each anchor is one of CS's ho
 | `EngineDepthCopy` | the engine skeleton's `kPOST_ZPREPASS_COPY` copies: `Main::RenderDepth`, FinishAccumulating, `Deferred::DeferredPasses` |
 | `Interface` | each Scaleform `EndDisplay` the graph draws (`RenderGraph/Engine/Scaleform`), inside `UI::DrawInterface`, several times a frame |
 | `ImageSpace` | a batch of the engine's ImageSpace draws the graph draws in the engine's place (`RenderGraph/Engine/ImageSpace`): at the end of the HDR effect's or the pre-tonemap composites' render, or before the first engine draw that is not the graph's; up to 4 times a frame (`engine/imagespace.md`) |
-| `EngineDraws` | DCLF's engine draw families drawn at their own call, up to five runs a frame: the world's shadow masks (Main::RenderShadowMasks) and a menu scene's (UI3DSceneManager::Render), the water mask (FinishAccumulating's Stencil batch) and the water (FinishAccumulatingPostResolveDepth's water batch), the screen blood (FinishAccumulatingScreenSplatter). It is the 32nd segment, the most `TakeSubmittedSegments`' mask holds |
-| `EngineQueries` | the engine's occlusion queries the graph answers: the sun's occlusion draw at `Sun::SubmitOcclusionQuery`'s call, up to three runs a frame (two seen). A client of its own (`cs.sky.sun`), so every run's queries are that client's |
+| `EngineDraws` | DCLF's engine draw families, up to five runs a frame where the engine would draw them: the world's shadow masks and a menu scene's, the water mask and the water, the screen blood. It is the 32nd segment, the most `TakeSubmittedSegments`' mask holds |
+| `EngineQueries` | the sun's occlusion draw, where the engine submits it (`Sun::SubmitOcclusionQuery`). A client of its own (`cs.sky.sun`), so every run's queries are that client's |
 | `VolumetricLighting` | the engine's VL blur call in RenderWorldPostProcess (SE 100486, AE 107206), detoured by `Features/VolumetricLighting/ORGVolumetricLighting`: once a frame, the generate, raymarch, apply, blurs and the depth copy (docs/development/engine/volumetric-lighting.md) |
-| `DecalQueries` | the engine's decal occlusion tests (SE 35563, AE 36562) at the frame's start, one run per decal tested, only while decals wait to be placed (DCLF's decal occlusion family). Its own anchor, not `EngineQueries`: an inactive client's passes run in another client's runs, and their query reset and resolve would overwrite counts its own last run left unread |
 
 Each anchor's ordering rule is in [org-extension-api-notes.md](./org-extension-api-notes.md), "Attaching passes to the frame".
 
@@ -754,7 +753,7 @@ Scaleform):
 3.  **Run** with `FrameAnchors::Run(point)`, which returns a `RunResult`: `RunStatus::Ran` (submitted), `Idle` (nothing active,
     or no epoch), `Refused` (not the render owner, or no runtime) or `Failed` (the epoch failed; its clients
     are dropped at the next poll). It converts to true only for `Ran`. Anything else after withholding: the withheld work is not
-    drawn this frame, and the caller logs it as an error (`ReasonLog`; DCLF's families do it in `RunWithheld`).
+    drawn this frame, and the caller logs it as an error (`ReasonLog`; DCLF's families do it in `RunClient`).
 4.  **Count it done** in the client's `executed` callback, which runs only for a run that was submitted with this registration's
     passes in its graph. It is the standard signal that withheld work reached submission.
 
@@ -763,7 +762,7 @@ Scaleform):
 In graph mode the engine's context (the guest or native handle) keeps every bind and drops every draw and dispatch
 (`src/RenderGraph/Engine/Flush/Flush.h`). So work left to the engine is not drawn. The engine draw census names each dropped
 draw once per caller chain. With `CS_ORG_ENGINE_DRAW_TAP=1` each one is a tap error. A draw of grass or tree LOD groups
-(`DrawInstancedTriShape`) always is, except under the capture check (`CS_DCLF_PARITY_BOTH`). A game draw outside the engine's draw
+(`DrawInstancedTriShape`) always is. A game draw outside the engine's draw
 functions is a tap error by default; `CS_ORG_ENGINE_CENSUS_TAP=0` logs it instead.
 
 ### Rebuilds during play
@@ -872,25 +871,21 @@ lanes; new code uses them from the start.
     under one prefix and counts the rest (`Count`). For per-frame fallbacks ("the engine draws this batch: ...").
 -   **Engine startup: `RenderGraph::Engine::InstallGameHooks`, `Reserve`, `Setup`** (`src/RenderGraph/Engine/Engine.h`). The
     one call each from `Hooks::Install` and `State::Setup` into the engine subsystems; a new subsystem is added there.
--   **Engine draw families: `DCLF::Family`** (`src/Features/DrawcallLimitFix/Core/Engine/Family/`). What a family that latches the
-    engine's draws at a batch needs (the sky, the water and the screen blood use it):
-    - `AddDrawTaker(family, taker)`: the one `DrawTriShape` detour (SE 75477, AE 77263); a taker returns true when it latched the
-      draw. ImageSpace keeps its own detour for now and can become a taker. `WatchSetupGeometry<Type>(vtable, watcher)`: one
-      SetupGeometry (slot 6) watch per shader type, run after the shader's own.
+-   **Engine draw families: `DCLF::Family`** (`src/Features/DrawcallLimitFix/Core/Engine/Family/`). What a family that computes the
+    engine's draws of a batch needs (the sky, the water, the shadow masks and the screen blood use it):
     - `BeginBatch()` at each batch: once a game frame it runs `GpuResources::Frame().BeginFrame()` (dropped leases, DXVK's buffer
-      moves), which grass and tree LOD otherwise ran alone. `Passes`: every pass SetupGeometry set up must reach `DrawTriShape`.
+      moves), which grass and tree LOD otherwise ran alone.
     - `LatchGeometry` (both buffers leased, the index range checked to its last byte and the stride against them, a triangle list only; an odd range's last index word reads 2 bytes past the buffer, inside DXVK's padded allocation; a refusal's numbers in its detail), `LatchViewport`
-      (the camera's depth range less the depth bias mode's offset), `CopyConstants`/`CopyRows` (ConstantMirror), `SlotTexture` (an
+      (the camera's depth range less the depth bias mode's offset), `SlotTexture` (an
       import, a published export refused, an empty slot a null view of its declared kind: `GpuTextures::NullOf`), `SlotSampler`,
       and `ResolveHeader`, the one header resolver (a published resource's id first, else a D3D11 view's import or the kind's null
       view, a D3D11 buffer refused).
     - `EngineDrawPrograms`: a family's programs keyed by `ProgramKey` (descriptor and its stage, the engine's blend, depth-stencil and
       rasterizer objects, the formats, a variant, write-masked targets), described from `Pipeline::FindBlend`, `FindDepthStencil`
       and `FindRaster` and ShaderCache's defines, built by `ProgramCache`: null while building, so the engine draws meanwhile.
-    - `KeptOwners` (a run's or a probe's leases and imports for `KeptFrames()` game frames) and `RunWithheld(family, client,
-      anchor, pending)`: the run of a withheld batch, logging any status but `Ran` once.
-    The pattern, per batch: `RequestJoin` (the client is made once), a probe while the view is not clean, `CanRun` before
-    withholding, `RunWithheld` after, `executed` to count runs that drew.
+    - `KeptOwners` (a run's leases and imports for `KeptFrames()` game frames) and `RunClient(family, client,
+      anchor, pending)`: the run of a batch's client, logging any status but `Ran` once.
+    The pattern, per batch: the draws computed, `HeldForBatch` before the run, `RunClient`, and `executed` to count runs that drew.
 
 ## Raster programs
 

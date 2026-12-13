@@ -3,7 +3,6 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineExpander.h"
 
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
 
@@ -219,32 +218,32 @@ namespace DCLF
 		 */
 		void ExpandShadowModes(const ExpandView& a_view, ExpandEmitter& a_out, const PipelineCombinationExpander::StateBitsOf&)
 		{
-			std::array<std::uint32_t, PassCapture::kShadowModes> modeBits{};
+			std::array<std::uint32_t, kShadowModes> modeBits{};
 			std::uint32_t modeMask = 0;
-			for (std::uint32_t m = 0; m < PassCapture::kShadowModes; ++m) {
-				modeBits[m] = ShadowModeBits(PassCapture::kFirstShadowMode + m);
+			for (std::uint32_t m = 0; m < kShadowModes; ++m) {
+				modeBits[m] = ShadowModeBits(kFirstShadowMode + m);
 				modeMask |= modeBits[m];
 			}
 			const auto modeOf = [&](std::uint32_t a_technique) -> std::uint32_t {
-				for (std::uint32_t m = 0; m < PassCapture::kShadowModes; ++m)
+				for (std::uint32_t m = 0; m < kShadowModes; ++m)
 					if ((a_technique & modeMask) == modeBits[m])
 						return m;
-				return PassCapture::kShadowModes;
+				return kShadowModes;
 			};
 			// Each mode's listed format and rasterizer state words.
-			std::array<std::set<PipelineWords>, PassCapture::kShadowModes> states;
+			std::array<std::set<PipelineWords>, kShadowModes> states;
 			for (const auto* identity : a_view.shadow)
-				if (const auto m = modeOf((*identity)[kExpandShadowTechnique]); m < PassCapture::kShadowModes)
+				if (const auto m = modeOf((*identity)[kExpandShadowTechnique]); m < kShadowModes)
 					states[m].insert(PipelineWords(identity->begin() + kExpandShadowFormat, identity->end()));
 			const std::string tag(kShadowPipelineTag);
 			for (const auto* identity : a_view.shadow) {
 				if (a_out.Full())
 					return;
 				const std::uint32_t technique = (*identity)[kExpandShadowTechnique];
-				if (modeOf(technique) == PassCapture::kShadowModes)
+				if (modeOf(technique) == kShadowModes)
 					continue;
 				const std::uint32_t base = technique & ~modeMask;
-				for (std::uint32_t m = 0; m < PassCapture::kShadowModes; ++m) {
+				for (std::uint32_t m = 0; m < kShadowModes; ++m) {
 					const std::uint32_t viewTechnique = CanonicalShadowTechnique(base | modeBits[m]);
 					for (const auto& state : states[m]) {
 						if (state[0] != (*identity)[kExpandShadowFormat])

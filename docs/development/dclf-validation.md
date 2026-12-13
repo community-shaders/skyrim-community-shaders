@@ -59,7 +59,7 @@ only `0` turns it off. Parity, diagnostic and test switches are off unless set.
 | `CS_DCLF_CPU_RECORD` | `indirect` on every vendor | `serial`: the CS thread records each draw. `indirect`: the cull jobs write draws (needs pulled colour, 0.21 ms of GPU time on an RTX 5080). Live: `dclf:cpu-record=indirect\|serial`. |
 | `CS_DCLF_CPU_BATCH` | 4096 | The CPU pipeline's batch lanes, rounded up to a multiple of 8. Live: `dclf:cpu-batch=`. |
 | `CS_DCLF_PLAIN_SNOW_SPARKLE` | on (unless 1) | `0`: a snow layer with a plain material (vanilla glaciers and ice) draws without sparkle instead of the Snow class's default. See [the engine bugs](#in-the-engine). |
-| `CS_DCLF_TREE_LIST_ALL` | **off** | `1`: the tree manager's list loop gets DCLF's verdict for every `BSTreeNode` DCLF lists; off: for the stood-in trees alone. |
+| `CS_DCLF_TREE_LIST_ALL` | **off** | `1`: the tree manager's list loop gets DCLF's verdict for every `BSTreeNode` DCLF lists; off: for the trees DCLF owns alone. |
 | `CS_DCLF_WORLD_MEMBRANES` | **on** | CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite; native from the game half's copy (`TicketPart::WorldMembranes`). `0`: graph modes draw none. |
 | `CS_DCLF_TEX_STREAM` | on (unless 0) | `0`: the game's textures stay whole, not shells with streamed mip windows. Read at the first texture load ([texture-streaming.md](./texture-streaming.md)). |
 | `CS_DCLF_TEX_DISTANCE` | the menu's | `0`: texture streaming has no distance floor, over the menu's setting. |
@@ -74,8 +74,6 @@ Each compares a live path with a reference built from scratch and flags every mi
 | --- | --- |
 | `CS_DCLF_PARITY` | `1`: set parity (the claims against the engine's registrations, and the visibility words read back after the colour epoch against the CPU's decisions), the kept stores against a rebuild every 60 frames, and the scene mirror against the live objects every frame. |
 | `CS_DCLF_PLAYER_PARITY` | `1`: the [compatibility monitor](#the-compatibility-monitor) starts on. The menu switches it live. |
-| `CS_DCLF_CAPTURE_PARITY` | `1`: the tables against the engine's own Lighting draws. Run with `CS_DCLF_PARITY_BOTH=1`. |
-| `CS_DCLF_PARITY_BOTH` | `1`: nothing is withheld from the engine, which draws everything while DCLF draws its set too (double draws). |
 | `CS_DCLF_ENGINE_WALK` | `1`: native keeps the engine's main camera walk in `Main::Update` and its room and multibound world bound refreshes, which native otherwise skips (DCLF's walk answers `Main::IsRoomVisible`). |
 
 ### Probes and diagnostics
@@ -178,16 +176,15 @@ The render graph's own switches, and BasicRHI's `BASICRHI_VK_CRASH_MARKERS`, are
     `Diagnostics::Install()`, before DCLF's threads start (`Diagnostics/Observation.h`, `Hooks.h`). The main path knows the
     observers only through `Diagnostics::Observe()` and the questions in `Diagnostics/Policy.h`, whose answers with every switch
     off are the normal path's.
--   **Some checks change what the main path does,** and `Diagnostics/Policy.cpp` names each change:
-    -   `CS_DCLF_PARITY_BOTH` withholds nothing (`WithholdFromEngine`), so the engine draws what DCLF draws;
-    -   `CS_DCLF_PARITY` checks a slice of the tracked set against the scene graph and drops entries whose detach was missed
-        (`ValidateTrackedSlice`), and neutralises a bound record that names a slot no member holds (`NeutraliseDanglingSlots`).
+-   **One check changes what the main path does,** and `Diagnostics/Policy.cpp` names it: `CS_DCLF_PARITY` checks a slice of the
+    tracked set against the scene graph and drops entries whose detach was missed (`ValidateTrackedSlice`), and neutralises a bound
+    record that names a slot no member holds (`NeutraliseDanglingSlots`).
 -   **Schedule.** The rebuild checks run every 60 frames or scene passes, each at its own offset so their rebuilds do not share
     a frame (`Diagnostics::ParityDue`). Report lines come every 300 frames (`Reports::kInterval`). GPU readbacks are read a few
     frames after their epoch: set parity three frames later.
 -   **Verdicts.** A line ends in ` <- OK`, or in a tag naming what differed, often followed by `first: ...` naming the first
     case. A line with nothing checked carries no verdict. `<- DIFFER` is the generic tag of many stores' checks
-    (`Diagnostics/ParityCounter.h`). Some capture-parity lines use `OK` or `MISMATCH` in place of a tag.
+    (`Diagnostics/ParityCounter.h`).
 
 Reading a log:
 -   Read every report interval, not only the tail. A run that visits two cells reports two answers.
@@ -202,14 +199,10 @@ them and read back three frames later (`Diagnostics/Draws/SetParity.cpp`).
 
 | Line | Tag | Means |
 | --- | --- | --- |
-| `[DCLF] set parity over N frames (...): depth without colour, colour without depth, in the set and drawn by nobody, in the set and GPU-culled, ...` | `<- SET PARITY` | A member drawn by nobody, an object drawn outside the set, the depth and colour segments disagreeing, or a record disagreeing with the set. |
+| `[DCLF] set parity over N frames (...): depth without colour, colour without depth, in the set and drawn by nobody, in the set and GPU-culled, ...` | `<- SET PARITY` | A member nobody drew, an object drawn outside the set, the depth and colour segments disagreeing, or a record disagreeing with the set. |
 | `[DCLF] set parity over N frames: members rejected with their live bound in view: ... by the frustum, ... by the fade test ...` | `<- FADE` | A member the fade test rejected while the engine's fade says it is shown. |
-| `[DCLF] set parity over N frames: the registration hooks' main claims against the set: ...` | `<- CLAIMS` | A claim outside the set (drawn by nobody), or a member left unclaimed. |
+| `[DCLF] set parity over N frames: the main claims against the set: ...` | `<- CLAIMS` | A claim outside the set (drawn by nobody), or a member left unclaimed. |
 | `[DCLF] terrain under Terrain Blending (sampled frame): ...` | `<- TB NEAR` | The GPU's near test for Terrain Blending's terrain against the CPU's over the same inputs. |
-| `[DCLF] forward (T7d, sampled frame): ...` | `<- FORWARD` | Fewer forward inputs in the frustum than blended passes of members the engine registered: a member DCLF dropped. |
-| refraction line | `<- REFRACTION` | The same for refraction passes. |
-| `[DCLF] first person's registrations ...` | `<- FIRST PERSON` | A first-person member's registration the engine kept while DCLF drew the view. |
-| first-person filing line | `<- FIRST-PERSON FILING` | A first-person slot filed under another category node. |
 
 Set parity also checks the main set's state classes: an indirect execution set's pipelines must agree in everything but their
 shaders, so DCLF keeps one set and signature per state class (both variants' fixed-function state and fragment interface) and draws
@@ -258,58 +251,22 @@ as `compat.txt` while the monitor is on, and `dclf:compat-report` writes `Commun
 reference, base object and plugin, the load order and the SKSE DLLs. Turning the monitor on starts a fresh list.
 `dclf:foreign-write=<n>` makes offenders to check it with.
 
-### Capture parity
-
-`CS_DCLF_CAPTURE_PARITY=1` with `CS_DCLF_PARITY_BOTH=1` (`Diagnostics/Scene/CaptureParity.cpp`). The engine draws everything, and
-every native main-pass Lighting draw is compared with the tables DCLF draws the same object with. Reported every 300 frames at
-the end of the prepass.
-
-| Line | Means |
-| --- | --- |
-| `[DCLF] location: cell ...` | Where the window was. |
-| `[DCLF] capture parity OK\|MISMATCH: N native main-pass lighting draws, N checked against the tables, N mismatched (material, per-geometry, technique), N untracked eligible, N tracked but excluded, N native-only passes of DCLF objects, N whose pass differs only in the bits the draw decides ...` | The summary. |
-| `[DCLF] capture parity by technique (mismatched/checked): ...` and `first <technique> mismatch: ...` | Per technique. |
-| `[DCLF] parity mismatches by variable: ...` | The constants that differ, by stage, block and variable. |
-| `[DCLF] mismatched materials: ...` | Materials that mismatched, with `written after its last mismatch` when a write event explains it. |
-| `[DCLF] capture parity: tracked but excluded, by the verdict now: ...`, `untracked and ineligible, by the verdict: ...` | Draws DCLF does not model, by reason. An `eligible` entry is a verdict DCLF kept stale. |
-| `[DCLF] capture parity: N draws' shading changed since the frame's start sampled it (accepted: ...)` | Shading written during the frame (see the accepted differences). |
-| `[DCLF] draw parity OK\|MISMATCH: ...` | Draw arguments and bound buffers. |
-| `[DCLF] permutation parity OK\|MISMATCH: ...` | The permutation buffer's bits Lighting reads. `IsBeastRace` is compared on face techniques only. |
-| `[DCLF] feature binding parity OK\|MISMATCH: ...` | Feature bindings that differ within a frame's eligible draws. |
-| `[DCLF] bone palette parity OK\|MISMATCH: ...` | Skinned draws' palettes. |
-| `[DCLF] skin parity OK\|MISMATCH: ...` | Advanced Skin's t71/t74 and wetness. |
-| `[DCLF] light data parity ...`, `[DCLF] TruePBR texture parity ...` | The integrations' checks (`Integrations/LightLimitFix/Diagnostics`, `Integrations/TruePBR/Diagnostics`). Its `light data parity, shadow lights` part read build parity's readback, which is gone, so it checks nothing. A room mismatch prints up to four `light data room` lines: the live parent chain to the native room node, and the node DCLF's index names. |
-| `[DCLF] face capture parity: ...` | Reflection face Lighting draws against their objects' main rows (`CaptureParity::OnFaceLightingDraw`). |
-| `[DCLF] constant block coverage: ...`, `[DCLF] variables the native shaders have that DCLF leaves unwritten: ...` | What was compared, and what DCLF leaves unwritten. |
-| `[DCLF] render state ... (VARIES)` | Render states seen, flagged when they vary. |
-
-Rules of the comparison:
--   Only components the engine writes are compared. Constant blocks compare bit for bit (`ConstantBlock::SameBits`); unwritten
-    components hold `kUnwrittenBits`, a NaN.
--   Bits the draw decides (`PerDrawBits`: the sun bits on a cascade miss, LOD-faded features) are left to their own checks. Such
-    a draw is counted as "differs only in the bits the draw decides" and compared on descriptors alone.
--   Hair's ProjectedUV bit is left out (`HairProjection`; see [the engine bugs](#in-the-engine)).
-
-Clean is `OK` on every line. Today's known mismatches (IBLParams, `TexcoordOffset`, fog, terrain LOD techniques) are in
-[dclf-open-defects.md](./dclf-open-defects.md), "Parity checks and tooling".
-
 ### Lines in every report
 
 These need no parity switch. Most come with `CS_DCLF_STATS=1`.
 
 | Line | Tag | Means |
 | --- | --- | --- |
-| `[DCLF] main camera since the last report: N native passes drawn, N of them set members' ...` | `<- LEAK` | A set member the engine drew in the main camera. Must be 0. Printed in every run. |
-| the same line's `drawn by nobody: N lit passes in N frames, at most N a frame (N waiting, N kept by the engine with nothing to draw them)` | `<- NOBODY` | Lit passes into the main views that nobody drew: a waiting object's (withheld) and, in graph mode, a kept one's. Nonzero after a load and for the few frames before a newly attached object's publication is installed (dclf-open-defects.md). Anything else is a regression. |
+| `[DCLF] '<name>' under '<parent>' is not drawn: <reason>; ...` | | An object the scene refused, named for the first four of each reason, and whether its shadow is drawn. Nothing else draws it. A hidden one says `is hidden now and would not be drawn` and has four names of its own. |
 | `[DCLF] split move: 'name' ... erased by a detach at frame N and tracked again at frame N` | | A geometry a detach erased and an attach tracked again within two frames outside a load. Its parts were drawn by nobody in between. Must not appear in play. |
 | `[DCLF] persistent draws (last frame, colour): N kept inputs, N sequences, ...` | | Sequences must be thousands in a populated cell, never 0. |
 | `[DCLF] claims published that their records do not draw: N (first: ...)` | `<- UNDRAWN CLAIM` | A claim its publication's tables do not draw (`CheckClaimsDrawable`). Printed only when N > 0. Must never appear: such an object is drawn by nobody until the next publication. |
 | `[DCLF] indirect draws (last frame): N candidates ..., skipped: ...` | | Per reason: `pipeline`, `geometry`, `texture`, `sampler`, `constants`, `capacity`, `not-in-set`, `candidate-only`. `constants` and `texture` must be 0. |
-| `[DCLF] N pairs read constant registers no frame slot supplies (...): their members are not drawn` | (warning) | Every pair of a pipeline whose constant register the commit does not supply is rejected: its members are withheld and drawn by nobody. |
+| `[DCLF] N pairs read constant registers no frame slot supplies (...): their members are not drawn` | (warning) | Every pair of a pipeline whose constant register the commit does not supply is rejected: its members are not drawn. |
 | `[DCLF] frame textures (last colour epoch): N reads of registers the commit could not resolve, which read zero: ...` | (warning) | A frame texture a pipeline reads that the commit could not resolve. |
 | `[DCLF] SPIR-V programs: ...`, `[DCLF] indirect pipelines: ...` | `<- FAILED` | Program and pipeline builds; a failed one is flagged. |
 | `[DCLF] on-demand SPIR-V compile ...`, `[DCLF] on-demand pipeline build ...` | | Precompile misses. Expected only in the first frames. |
-| `[DCLF] shadow views by the set: ...` | `<- SET SHADOW`, `<- HOLES` | Members a shadow build could not draw; views not ready that have withheld casters (a missing shadow). |
+| `[DCLF] shadow views by the set: ...` | `<- SET SHADOW` | Members a shadow build could not draw. |
 | `[DCLF] shadow capability: ...` | `<- PHASES` | A shadow view the capability did not foresee. |
 | `[DCLF] colour sun test: N of 300 frames without the sun's cascades` | `<- NO CASCADES` | Expect 0 outdoors. |
 | `[DCLF] sun on the GPU (sampled frame): ...` | `<- DIFFERS` | The GPU's cascade test against the CPU's over the same inputs and rows. A sphere within the rounding of a cascade's plane may go either way; the line counts them, and they alone may differ. |
@@ -317,9 +274,7 @@ These need no parity switch. Most come with `CS_DCLF_STATS=1`.
 | `[DCLF] the <epoch> epoch of frame N has no payload ... not submitted <- UNBUILT` | (warning) | The same, per epoch. |
 | first person, forward and reflection lines | `<- EPOCH FAILED`, `<- NO DEPTH EPOCH`, `<- NO FORWARD RECORDING`, `<- NO REFRACTION DRAW`, `<- LATE FACES`, `<- FIRST-PERSON PARTICLE SPACE` | A view epoch that failed or had no depth epoch, a forward epoch without a recording, refraction members with nothing drawn, reflection faces captured late, and first-person particles placed more than 2000 units away. |
 | `[DCLF] effects ...` | `<- EFFECT PIPELINE FAILED` | An effect pipeline that failed to build. |
-| `[DCLF] tree LOD draws: ...` | `<- TREE LOD HOLES` | Tree LOD commits that could not draw a frame whose tree LOD was withheld. |
-| `[DCLF] sun whole skip ...`, `[DCLF] point lights' empty culls ...` | `<- STAMPS` | Geometry given DCLF's light bits without a stamp. |
-| `[DCLF] sun entry exclusion: ...` | `<- VETO` (warning) | Excluded entries left in the full-frustum arrays after the veto. |
+| `[DCLF] tree LOD draws: ...` | `<- TREE LOD HOLES` | Tree LOD commits that could not draw a frame. |
 | `[Snapshot] copy group: ...` | `engine reads outside a member on scene work <n>` | Engine memory read by the scene lane outside a copy group member. Must be 0. |
 | `[DCLF] release guard (T6b3e, CS_DCLF_RELEASE_GUARD): ...` | `<- LANE ENGINE RELEASE` | An engine object's last release on a DCLF thread. |
 | `[DCLF] scene pump (T6b3d): ...`, `[DCLF] scene pump wakes by source ...`, `[DCLF] event to adoption ...` | | Passes a frame, passes that changed nothing, publications, and the delay from an event to the frame that installs it. |
@@ -333,12 +288,12 @@ the measurement and what would remove each; this list says how each shows in the
 | Difference | How it shows |
 | --- | --- |
 | A root seen again is drawn for one frame with its old fade (`FadeStateCS` runs a frame ahead). Fade verdicts lag one frame by design. | One-frame draws of roots that snap out; no flag. |
-| Shading written during a frame (a controller on the animation job, a cull's `GetRenderPasses`) is drawn from the next frame. | Capture parity's "shading changed since the frame's start sampled it" line. |
+| Shading written during a frame (a controller on the animation job, a cull's `GetRenderPasses`) is drawn from the next frame. | No flag. |
 | Tree LOD instances the engine leaves hidden after `allVisible`: DCLF draws by the intended rule. | The tree LOD mirror line's `shown by allVisible without a refill`. |
-| Reflection faces render early in the frame (`Main::Draw`, before the world), so they light with another moment's sun. | Face capture parity differs on PS PerGeometry `DirLightDirection` in about the fifth digit; everything else is equal. DCLF reads the sun direction from the frame lighting block (PS b13), not from a row. |
+| Reflection faces render early in the frame (`Main::Draw`, before the world), so they light with another moment's sun. | No flag: `DirLightDirection` differs in about the fifth digit. DCLF reads the sun direction from the frame lighting block (PS b13), not from a row. |
 | Terrain Blending leaks write mode 1 into the blended decals after its hook; DCLF derives write mode 11. | An RT0 alpha difference the composite never reads. |
-| `IsBeastRace` and Hair's ProjectedUV (see [Bugs found by parity](#bugs-found-by-parity)). | Not compared outside faces, and left out for hair. |
-| Hint-10 passes DCLF does not model. | Capture parity's "native-only passes". |
+| `IsBeastRace` and Hair's ProjectedUV (see [Bugs found by parity](#bugs-found-by-parity)). | No flag. |
+| Hint-10 passes DCLF does not model. | Not drawn; no flag. |
 
 ## Diagnostics and probes
 
@@ -488,15 +443,13 @@ One run of about 60 seconds validates a step:
     few cases.
 -   `CS_DCLF_PARITY=1` with `CS_DCLF_STATS=1`.
 -   The full featureset: the log shows `[DCLF] featureset: full`, and no `UNKNOWN` switch.
--   Clean: every flag `<- OK`, or listed in [dclf-open-defects.md](./dclf-open-defects.md); `<- LEAK` 0; no member drawn by the
-    engine; no validation messages about generated commands when the layer is on.
-
-Add capture parity when the change touches shading.
+-   Clean: every flag `<- OK`, or listed in [dclf-open-defects.md](./dclf-open-defects.md); no object named as not drawn that
+    the scene should show; no validation messages about generated commands when the layer is on.
 
 ### Before trusting parity or performance: DCLF draws
 
-A run in which DCLF draws nothing can look clean and fast: every store's parity can say "0 differ" while the members are
-withheld and drawn by nobody. Before reading parity or timing, check in each run's log:
+A run in which DCLF draws nothing can look clean and fast: every store's parity can say "0 differ" while nobody draws the members.
+Before reading parity or timing, check in each run's log:
 -   `[DCLF] persistent draws (last frame, colour)`: sequences in the thousands in a populated cell, not 0;
 -   `[DCLF] indirect draws (last frame) ... skipped:`: no `constants` or `texture` skips, and no `pairs read constant registers no
     frame slot supplies` warning;
@@ -582,7 +535,6 @@ and state); with the shadow site on it loses the device (dclf-architecture.md, "
 
 ### Other runs
 
--   **Capture parity:** `CS_DCLF_CAPTURE_PARITY=1 CS_DCLF_PARITY_BOTH=1`. It double-draws, so it is never a timing run.
 -   **Cell-load stress:** a flight across cells (a `move` step), or `console` steps with
     `coc` (for example `coc WhiterunDragonsreach`, then `coc Riverwood`).
 -   **Graph rebuild:** an `org:rebuild` step. Expect one frame-start wait line, no withdrawal, and sequences
@@ -691,13 +643,13 @@ Bugs DCLF's parity checks found in other Community Shaders features, in the engi
     (`prevOwnerRefID != 0 && prevOwnerRefID != ref && materialObjectData != pbrData`). A material nobody has claimed has owner 0,
     so it is written in place, and every reference sharing it picks up this reference's values. The write runs on a loader thread
     in the middle of a frame.
--   Evidence: capture parity's `PS PerMaterial 22` (`ParallaxOccData`, filled from the projected material's roughness and specular
+-   Evidence: compared with the engine's own draws, `PS PerMaterial 22` (`ParallaxOccData`, filled from the projected material's roughness and specular
     level) differed on terrain cliffs that shared a material with a newly loaded reference: DCLF 1, native 0.7.
 -   Proposed fix: fork whenever the material is not exclusively this reference's (its reference count, or
     `BSLightingShaderMaterialPBR::All`). A fresh copy is drawn by nothing until the clone is attached, so writing it from the
     loader thread is then safe.
 -   DCLF's side: nothing to change. `ApplyMaterialObjectData` reports the write (`NoteWritten`) and DCLF corrects the record on the
-    next frame. Capture parity reports a remaining case as `mismatched materials: ... written after its last mismatch`.
+    next frame.
 
 **Subsurface Scattering: `IsBeastRace` stays set from the previous face draw.** Still present.
 -   Where: `SubsurfaceScattering::BSLightingShader_SetupSkin` in `src/Features/SubsurfaceScattering.cpp` sets or clears
@@ -708,8 +660,7 @@ Bugs DCLF's parity checks found in other Community Shaders features, in the engi
 -   Proposed fix: decide the bit for every Lighting draw in the deferred pass: skin by the owning actor's race (walking up to the
     reference), everything else cleared.
 -   DCLF's rule: the bit is per object, decided as SSS decides it today, for faces only
-    (`Integrations/SubsurfaceScattering`: `kObjectBeastRace`, `kRecordBeastRace`). Capture parity compares `IsBeastRace` on face
-    techniques only (`CaptureParity::ComparePermutation`). Once SSS decides it per draw, DCLF needs the per-object bit for skin
+    (`Integrations/SubsurfaceScattering`: `kObjectBeastRace`, `kRecordBeastRace`). Once SSS decides it per draw, DCLF needs the per-object bit for skin
     objects too.
 
 **Advanced Skin: the RFAOS and wetness textures are never loaded.** Fixed.
@@ -719,7 +670,7 @@ Bugs DCLF's parity checks found in other Community Shaders features, in the engi
     (`src/Features/Skin/Runtime/Renderer.cpp`) gives their views and `materialFlags` (t71 bound, t74 bound), which Lighting.hlsl
     reads as `hasSkinExtra` and `hasSkinWetness`.
 -   DCLF's rule: bind what Skin's own resolve gives the material (`Integrations/AdvancedSkin/SkinMaterials.cpp`, through
-    `ResolveGeometryMaterial`). Capture parity's `skin parity` line compares t71, t74 and t72.
+    `ResolveGeometryMaterial`).
 
 **Wetness Effects: the shore term darkens menu and loading-screen models in D3D11.** Still present. Left as it is for now
 (decided 2026-11-18).
@@ -786,19 +737,17 @@ generation, not by a parity check.
 
 | Bug | DCLF's rule |
 | --- | --- |
-| Hair with ProjectedUV shades another object's snow: `BSLightingShader::SetupGeometry` (`0x1414dd040`) writes `TextureProj` (VS PerGeometry 6) and `ProjectedUVParams` 1-3 (PS PerGeometry 12-14) for every technique but Hair (6), while hair passes can carry bit 15. The draw reads the previous projected draw's constants. | Hair draws without the projection: `DrawnPassDescriptor` drops bit 15 from a Hair pass (`HairProjection`, `Core/Shading/LightingDescriptors.h`). Capture parity leaves that bit out for such passes. |
+| Hair with ProjectedUV shades another object's snow: `BSLightingShader::SetupGeometry` (`0x1414dd040`) writes `TextureProj` (VS PerGeometry 6) and `ProjectedUVParams` 1-3 (PS PerGeometry 12-14) for every technique but Hair (6), while hair passes can carry bit 15. The draw reads the previous projected draw's constants. | Hair draws without the projection: `DrawnPassDescriptor` drops bit 15 from a Hair pass (`HairProjection`, `Core/Shading/LightingDescriptors.h`). |
 | `BSOcclusionPlane::WithinFrustumDistFirst` (`0x140e23e10`) tests the camera's foot point against the plane's rectangle along rows 1 and 2 of its rotation, while the corners (`BSPortal::sub`) lie along columns 0 and 2: an axis-aligned plane's rectangle is an infinite horizontal band. After a failed frustum test the walk then takes a plane wholly outside the view, with the stale edge flags of an earlier test; with all four clipped, its occluder is the infinite plane, and everything behind it is culled. The engine's frames rarely show it: the actor culler (`FUN_1414a8ba0`) judges the graph's planes first, with no rescue, and the walk skips those it rejected. Found 2026-10-23 in Whiterun (SurWR): two planes 8 and 26 units beside the camera hid the wall, the floor and about 5,000 objects a frame; set parity's in-view rejections and portal parity's "matching with the engine's occluder states" counted it without flagging it. | Judge every graph plane at the walk's start as the actor culler does (`PortalViews::PlaneJudged`: the corners against the camera-relative frustum, a one-sided plane only from behind), and a start room's untested planes the same way. Portal parity rebuilds the engine's program with its states and its walk's test before counting a difference. |
 | Glacier and ice snow layers read SparkleParams past their material's end: vanilla `Landscape\Ice\*.nif` (IcebergLedge01, GlacierRubbleTrim01/02, GlacierSlab01, GlacierEndLg01, GlacierStraightLg01, IcePileL01) are BSMultiIndexTriShapes whose snow layer property (kMultiIndexSnow and kProjectedUV: MultiIndexSparkle, technique 0xe) carries a plain `BSLightingShaderMaterial` (NIF shader type 0; the loader, SE `FUN_1412cfbc0` / AE `0x1414b7f70`, makes the 0xb0-byte Snow class only for types 10 and 0xe). `SetupMaterial` (AE `0x1414dc310`) reads SparkleParams at +0xa0..+0xac on any class, so it takes the next heap object's bytes (pointers, reference counts, once a float moving every frame); the sparkle test (`z * sparkleColor >= 0.5`) is off for nearly every value seen, so the engine draws them without sparkle, by accident, on both runtimes. Found 2026-10-23 by the material port's `<- MATERIAL PORT` on an SE route past the glaciers. | Toggle `plain snow sparkle` (`CS_DCLF_PLAIN_SNOW_SPARKLE`, default on): a plain material at technique 0xe gets the Snow class's constructor default (1, 1, 1, 1: the sparkle intended); off, zeros (the engine's look without the bug). `MaterialPortVanilla`, technique 0xe. |
 | `bhkWorld::InitHavok` (`0x140e86ad0`, `Hazard::InitHavok`'s: a projectile or a quiver) moves a collision object between nodes: `SetCollisionObject` on the new one, the old one's `+0x40` cleared inline (`0x140e86fb7`, `0x140e870c6`). | SWF's `SWF_HOOK_HAVOK_INIT`; both nodes' bodies after the call. Mirror parity's 7-12 missed `node body` a window (`ArrowQuiver`, the soul gem) went to 0. |
 | A flora's harvested look (`FUN_1401e95a0`, from the harvest `FUN_1401e8ef0` and the harvestable 3D's setup `FUN_1401e9450`) swaps each alpha's threshold (+0x32) inline between the unharvested and harvested values (128 -> 160), recursing over the 3D's geometries. | SWF's `SWF_HOOK_FLORA_HARVEST_ALPHAS`; each geometry's alpha threshold after the call. Missed `alpha threshold` (35-60 a window) went to 0; `alphas:` named the writer. The flowers still drew unharvested until a rebuild: an alpha update reached only the mirror, and the join's binding check (`MemberBindingStands`, the derivation's witnesses) did not cover the alpha. Now each alpha writer also pushes a property event on the alpha's key on a change (its dependents joined again), and the witnesses hold `LeafView::AlphaState` (flags and threshold). Harvests show at once (in game, 2026-10-23). |
 | Papyrus `Disable` with a fade (`FUN_140a3db90`) sets the 3D's LOD type to 9 inline before queueing the disable; the script command `Enable` (`0x14034c9f0`) resets a type of 9 to the model's. Critter scripts disable themselves with a fade. | SWF's `SWF_HOOK_REFERENCE_DISABLE` and `SWF_HOOK_ENABLE_COMMAND`; the fade node's LOD type after each. Missed `node fade type` (critters, 1 -> 9) went to 0. |
-| The main registration reads `activeLightMask` and then clears it (`+0x160 == 0xFFFF`). | Write sun and point-light bits only until a geometry's first clearing registration of the frame (`FrameAddressSet`); keep owned members' masks 0. |
 | `SetupMask` culls without `cameraRelatedUpdates`, so faded-out roots and new cells' roots are missing from the engine's occlusion maps. | Apply the same rule (`kCullFadeOnVisible`). |
 | Utility's cull mode is per pass (0 for two-sided), so the engine's state after a view is the last pass's. | A shadow or occlusion view's raster state is its table entry with back-face culling; two-sided casters draw unculled by key. |
 | The engine alternates a shadow viewport's max depth (1, 0.99997, 0.999985). | The depth range is a value in the view block (`DCLFDepthRange`), not part of the shape. |
 | `RenderShadowmap` binds the target only for a descriptor that clears. | A point light's hemisphere 1 draws into hemisphere 0's slice (`PredictTargets`). |
-| Indoors the sun does not draw (`0x14338c911`), so no full-frustum cull runs. | Clear the sun's frame state on such frames (`EndFullFrustumWindow`); do not require the sun's exclusion when the sun is off. |
-| Main::Draw's light-mask clear (`FUN_1414cb640`) runs only while the player's third-person 3D is drawn. | Key the frame's lights on the selection, not on the clear. |
+| Indoors the sun does not draw (`0x14338c911`), so no full-frustum cull runs. | Make no sun views on such frames. |
 | The engine stamps actors' animation frame only from depth and shadow registrations. | DCLF stamps it from its own shadow views (`UpdateActorRate`). |
 | `SetupGeometry` case 0xc advances a tree node's previous timer; the sway scale at form `+0xB0` exists only in tree forms, and statics can use tree models. | Never evaluate tree setup per tree: the GPU's tree wind does the write's job. Animate, and scale the gust of, only a tree form's node, and a `BSTreeNode` only if its form has bones and `FUN_14147d640` selects it. |
 | A tree's near-list test reads a cull result (`FUN_14147d640`); a fade root sampled during the frame is a step ahead (its cull updated the node). | Tree seeds (`TreeStaticOfNode`) and fade seeds are read on the render thread at `Kick`, before the culls. |
@@ -814,7 +763,7 @@ generation, not by a parity check.
 | The behaviour graph shows and hides an actor's parts during `Main::Draw`. | A hidden actor part, or a fading non-member, blocks its light and sun entry's exclusion (`Core/Scene/Model/Eligibility.h`). |
 | The engine moves the first-person skeleton into root space mid-frame (`FUN_1414cb020`). | First-person rows and palettes are sampled at `Kick`, before the shift. |
 | `Skin::GetWetness` advances an actor's fade on its first call each frame and is not thread-safe. | Wetness is captured on the render thread at the frame start, once per actor. |
-| Detached roots are freed before the frame starts while a list filter made earlier names them. | Readers keyed by sun candidates may dereference them only because the candidates hold their entry nodes; the last owners release through `EngineReleases` at Present. |
+| Detached roots are freed before the frame starts while a list filter made earlier names them. | Readers keyed by entry candidates may dereference them only because the candidates hold their entry nodes; the last owners release through `EngineReleases` at Present. |
 | Engine destructors run Havok teardown and crash off the main thread. | No last release of an engine reference on a DCLF thread (`HandBack`, `EngineReleases`; observer `CS_DCLF_RELEASE_GUARD`). |
 | A `BSTSmartPointer` release of an engine material deletes it without removing it from the material database. | Release through the engine's manager (`MaterialReference`, `kMaterialRelease`). |
 | `FUN_14147a430` takes the LOD output as a float in XMM1. | Pass a float. |
@@ -828,7 +777,7 @@ generation, not by a parity check.
 | A decal with no z-write and bit 18 would cast into a paraboloid light by the code, but never does. | Its own reason, `ShadowReject::DecalPointLight`; parity reports any registration of one. |
 | Box corners' grouping (`FUN_140e209e0`): corners 0 and 4 are `((X + C) + Y) +- Z` in the disassembly; the decompiler showed another order. | Port float arithmetic from the disassembly when the decompiler's order differs. |
 | The address of a freed buffer is reused at once (DXVK). | A buffer address is never an identity (index pool ranges per slot; `GpuResources::Prefetch` holds a reference). |
-| `FogFarColor.w` is copied from uninitialised stack memory; the permutation buffer's `IsSun` and `GrassSphereNormal` stay set from the last sky or grass draw. | Harmless: Lighting reads none of them. Capture parity's permutation check covers only the bits Lighting reads. |
+| `FogFarColor.w` is copied from uninitialised stack memory; the permutation buffer's `IsSun` and `GrassSphereNormal` stay set from the last sky or grass draw. | Harmless: Lighting reads none of them. |
 
 Engine screen blood (`BloodSplatter`) and the first-person fire's changing size are engine behaviour, not DCLF defects.
 

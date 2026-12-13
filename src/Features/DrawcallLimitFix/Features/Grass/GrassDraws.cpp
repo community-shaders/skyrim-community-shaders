@@ -55,11 +55,11 @@ namespace DCLF::Features::Grass
 			return a_frame.Pipelines(EngineGrassShown());
 		}
 
-		// Grass Optimizations and Grass Collision must stand down on exactly the frames whose grass passes are withheld.
+		// Grass Optimizations and Grass Collision stand down on the frames DCLF draws grass.
 		// On those frames Grass Collision's update runs from here instead, before the depth commit reads it.
 		void Owned(bool a_owned)
 		{
-			// A load hold withholds every grass pass, even before DCLF owns the family.
+			// Nothing draws grass during a load hold either, even before DCLF owns the family.
 			const bool standDown = a_owned || LoadHold::Active();
 			GrassShared::SetDclfOwned(standDown);
 			if (!standDown)
@@ -78,11 +78,6 @@ namespace DCLF::Features::Grass
 			if (auto* shader = Engine::Global<RE::BSShader*>(Address::kGrassShader))
 				return shader;
 			return GrassShared::GrassShader();
-		}
-
-		const void* EngineShapeVtable()
-		{
-			return reinterpret_cast<const void*>(RE::VTABLE_BSGrassShaderProperty[0].address());
 		}
 
 		// Colour has no AlphaTest because the EQUAL depth test already decides coverage. Grass has no forward program.
@@ -179,7 +174,6 @@ namespace DCLF::Features::Grass
 			.colourRange = "cs.dclf.colour.grass",
 			.frame = { .serve = &Serve, .decide = &Decide, .owned = &Owned, .programSource = &ProgramSource },
 			.main = { .declare = &MainDeclare, .revision = &MainRevision, .record = &MainRecord, .direct = &MainDirect },
-			.program = kProgram,
-			.engineShapes = { .propertyVtable = &EngineShapeVtable } });
+			.program = kProgram });
 	}
 }

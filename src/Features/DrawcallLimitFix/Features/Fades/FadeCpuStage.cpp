@@ -229,7 +229,7 @@ namespace DCLF::Features::Fades
 			if (!arm.observer)
 				input->previousStamp = Direct::MainStampBefore(arm.sceneFrame);
 			input->visibilityReset = arm.visibilityReset;
-			input->candidates = view.GetSunCandidates();
+			input->candidates = view.GetEntryCandidates();
 			input->publication = view.InstalledSequence();
 			input->retirement = view.InstalledRetirement();
 			input->scene = SharedSceneOf(*scene);
@@ -290,13 +290,13 @@ namespace DCLF::Features::Fades
 		}
 
 		/**
-		 * @brief Matches FadeStateCS's FadeMilestone. The engine still draws parts of a root that is not stood in,
+		 * @brief Matches FadeStateCS's FadeMilestone. A root that is not owned keeps the engine's fade fields,
 		 * so while it fades each of 32 fade steps also counts as a milestone.
 		 */
 		std::uint32_t Milestone(const FadeNodeState& a_state, std::uint32_t a_rootBits)
 		{
 			const std::uint32_t fade = a_state.currentFade <= 0.0f ? 0u : (a_state.currentFade >= 1.0f ? 2u : 1u);
-			const std::uint32_t step = fade == 1u && !(a_rootBits & kFadeRootStoodIn) ? std::min(static_cast<std::uint32_t>(a_state.currentFade * 32.0f), 31u) : 0u;
+			const std::uint32_t step = fade == 1u && !(a_rootBits & kFadeRootEntryOwned) ? std::min(static_cast<std::uint32_t>(a_state.currentFade * 32.0f), 31u) : 0u;
 			return fade | ((a_state.levels & 0xFu) << 2) | (((a_state.levels >> 12) & 0x7u) << 6) | (step << 9);
 		}
 		// Milestone never returns this, so the next milestone always differs.

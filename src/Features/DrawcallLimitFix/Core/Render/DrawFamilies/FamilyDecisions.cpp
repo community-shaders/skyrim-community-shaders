@@ -69,16 +69,14 @@ namespace DCLF
 			if (!entry.taken)
 				continue;
 			const auto family = static_cast<Api::DrawFamily>(f);
-			// A frame without claims is entirely the engine's, and so is a family that is off or not set up.
+			// A frame without claims draws no family, and neither is a family drawn that is off or not set up.
 			bool owned = false, waits = false;
-			// The CPU pipeline draws a family only through its main.direct. One without it is the engine's there.
+			// The CPU pipeline draws a family only through its main.direct. One without it is not drawn there.
 			if (scene && Draws::FamilySetUp(*scene, family) && Extensions::DrawFamilyOn(family) && !Scene::FrameView::Get().NotDrawingYet() &&
 				(!Direct::CpuFrame() || entry.contribution.main.direct))
 				owned = entry.contribution.frame.decide({ a_frame, scene, family, &waits });
 			impl->familyOwned[f].store(owned, std::memory_order_release);
 			impl->familyWaiting[f].store(!owned && waits, std::memory_order_release);
-			// The engine passes the family replaces are withheld whether it is owned or still waiting.
-			PassCapture::Get().SetFamilyWithheld(family, owned || waits);
 			if (entry.contribution.frame.owned)
 				entry.contribution.frame.owned(owned);
 		}

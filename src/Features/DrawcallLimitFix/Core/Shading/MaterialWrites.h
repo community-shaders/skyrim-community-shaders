@@ -6,8 +6,6 @@
 
 #include <vector>
 
-#include <ankerl/unordered_dense.h>
-
 #include "RenderGraph/Async/EventQueue.h"
 
 struct ID3D11ShaderResourceView;
@@ -52,7 +50,5 @@ namespace DCLF::MaterialWrites
 		~NoteWrittenOnExit() { NoteWritten(material); }
 	};
 
-	/** @brief Render thread, CS_DCLF_CAPTURE_PARITY only. Every material written since the last call. Always complete. */
-	bool Drain(ankerl::unordered_dense::set<const RE::BSShaderMaterial*>& a_out);
 	void DrainShadingChanges(std::vector<const void*>& a_out);
 }

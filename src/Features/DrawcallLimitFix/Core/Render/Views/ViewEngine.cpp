@@ -410,7 +410,7 @@ namespace DCLF
 	bool IndirectDraws::ViewDrawable(Api::EngineView a_view) const
 	{
 		// A capability, not a per-frame state. It reads the published targets, never the render thread's own copy.
-		// Each member still waits for its own pipelines, and the engine draws it until the epochs are covered.
+		// Each member still waits for its own pipelines.
 		return impl && Extensions::ViewRegistered(a_view) && impl->View(a_view).LaneTargets().colour != DXGI_FORMAT_UNKNOWN;
 	}
 

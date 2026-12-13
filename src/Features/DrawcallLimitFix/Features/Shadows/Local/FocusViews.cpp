@@ -1,10 +1,8 @@
-// FocusViews: the BSShadowDirectionalLight::sub detour (render thread) and the focus views it records (FocusBoard), the Focus source's
-// camera over them, and the engine's focus targets.
+// FocusViews: the focus views' board, the Focus source's camera over it, and the engine's focus targets.
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/FocusViews.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 
@@ -15,12 +13,6 @@
 
 namespace DCLF::Features::Shadows::Local
 {
-	namespace
-	{
-		// Engine::Offsets (Address Library ids).
-		constexpr DCLF::Engine::Offset kFocusCameras{ { 107601 }, { 100817 } };  // BSShadowDirectionalLight::sub: the focus cameras, any host
-	}
-
 	std::uint32_t EngineFocusTargetCount()
 	{
 		return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount);
@@ -77,7 +69,7 @@ namespace DCLF::Features::Shadows::Local
 			hosts.clear();
 			board.sceneFrame = frame;
 		}
-		// The targets as sub read them.
+		// The targets the cameras were aimed at.
 		constexpr std::uint32_t kMaxFocus = FocusFrame::kMaxFocus;
 		const std::uint32_t targetCount = board.targetCount = std::min(EngineFocusTargetCount(), kMaxFocus);
 		for (std::uint32_t i = 0; i < kMaxFocus; ++i)
@@ -102,32 +94,5 @@ namespace DCLF::Features::Shadows::Local
 			// No caster volume and no cull: the focus accumulation registers the target's subtree whole.
 			view.valid = true;
 		}
-	}
-
-	struct FocusViews::Hooks
-	{
-		struct Cameras
-		{
-			static void thunk(RE::BSShadowLight* a_light, RE::NiCamera* a_camera)
-			{
-				func(a_light, a_camera);
-				FocusViews::Get().Update(a_light);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-	};
-
-	void FocusViews::Install()
-	{
-		if (installed)
-			return;
-		if (!kFocusCameras.Known()) {
-			logger::warn("[DCLF] focus views: BSShadowDirectionalLight::sub is not known for this runtime; no focus views");
-			return;
-		}
-		stl::detour_thunk<Hooks::Cameras>(REL::Offset(kFocusCameras.Get()).address());
-		HookSites::NoteDetour("the focus views' BSShadowDirectionalLight camera detour", Hooks::Cameras::func.address());
-		installed = true;
-		logger::info("[DCLF] focus views: BSShadowDirectionalLight::sub detoured (T3c)");
 	}
 }

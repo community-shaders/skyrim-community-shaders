@@ -1,6 +1,5 @@
 // LocalLights feature registration: the light selection and the light volumes.
 
-#include "Features/DrawcallLimitFix/Features/LocalLights/LightSelection.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LightContextResources.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LocalLights.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LocalShadowLights.h"
@@ -15,13 +14,6 @@ namespace DCLF::Features::LocalLights
 {
 	namespace
 	{
-		// Installed from the Spot source's hooks, to keep the install log in engine order.
-		void SourceHooks(Api::ShadowSourceHooks& a_hooks)
-		{
-			if (a_hooks.source == Api::ShadowSource::Spot)
-				LightSelection::Get().Install();
-		}
-
 		Api::ClassifyInputId lightLimitFix;
 
 		// Without Light Limit Fix the Lighting draws use the frame's point light table. This is fixed for the session.
@@ -66,6 +58,6 @@ namespace DCLF::Features::LocalLights
 
 	Api::Feature Feature()
 	{
-		return { .name = "local lights", .install = &Install, .sourceHooks = &SourceHooks };
+		return { .name = "local lights", .install = &Install };
 	}
 }

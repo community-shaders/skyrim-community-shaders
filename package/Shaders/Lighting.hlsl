@@ -366,8 +366,8 @@ cbuffer VS_PerFrame : register(b12)
 // Tree animation is per object for the same reason World is: with DCLF_BINDLESS the PerGeometry
 // buffer is one block for the whole pipeline, and a tree's wind amplitude and clock are its own.
 // Likewise the landscape blend parameters (MTLand) and the ProjectedUV texture matrix: the object's extras rows (its static parts)
-// completed from the frame's inputs (DCLFFrameFog c3-c7) and its placement, as the engine's SetupGeometry makes them (CPU:
-// LightingConstants.cpp, CompleteExtras). An object without extras points at row 0, which nothing reads for it.
+// completed from the frame's inputs (DCLFFrameFog c3-c7) and its placement, as the engine's SetupGeometry makes them.
+// An object without extras points at row 0, which nothing reads for it.
 float4 DCLFLandBlendParamsOf(uint a_object)
 {
 	const float4 own = DCLFExtras[DCLFObjects[a_object].DCLFExtraOffset];

@@ -471,7 +471,7 @@ namespace DCLF::Scene
 		const auto* property = tables.IsLayer(a_object) ? leaf.layer : leaf.property;
 		if (!geometry || !leaf || !property || (object.flags & kObjectNoBindings))
 			return false;
-		// What of the rows is the object's alone. CompleteExtras adds the frame's part.
+		// What of the rows is the object's alone. The shader adds the frame's part (Lighting.hlsl, DCLFLandBlendParamsOf).
 		std::array<float, kExtraRows * 4> rows{};
 		if (object.flags & kObjectLandBlend) {
 			rows[kExtraRowLandBlend * 4 + 0] = property->landBlend[0];  // the landscape material's landBlendParams

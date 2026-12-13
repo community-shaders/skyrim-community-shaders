@@ -112,7 +112,6 @@ namespace DCLF::Scene
 		const auto* capture = categoryTaken.get();
 		if (!capture || (!a_force && capture->generation == channels.categoryAppliedGeneration.load(std::memory_order_relaxed)))
 			return;
-		const std::uint8_t cause = a_force ? 1 : 0;
 		channels.categoryAppliedGeneration.store(capture->generation, std::memory_order_release);
 		// Pins are taken only at a capture's first application. A forced diff of an applied capture finds them let go of.
 		if (capture->generation > categoryPinsGeneration) {
@@ -156,15 +155,13 @@ namespace DCLF::Scene
 				added.push_back(node);
 		}
 		categoryNodes = current;
-		nodeSetsDirty = true;  // the publication's copy made again (IsCategoryNode)
 		for (auto& [root, entry] : alwaysRenderRoots)
 			HandBack(std::move(entry.root));
 		// Copies of the capture's references, never made from a key.
 		alwaysRenderRoots.clear();
 		for (const auto& [root, entry] : currentRoots)
 			alwaysRenderRoots.emplace(root, AlwaysRenderRoot{ entry.root, entry.category, entry.object });
-		std::erase_if(categoryFound, [&](const auto& a_entry) { return !categoryNodes.contains(const_cast<RE::NiNode*>(a_entry.first)); });
-		TrackAppearedCategories(added, addedRoots, cause);
+		TrackAppearedCategories(added, addedRoots);
 	}
 
 	void Coordinator::DropRemovedCategories(const CategoryCapture& a_capture, bool a_removedRoot)
@@ -215,13 +212,12 @@ namespace DCLF::Scene
 	}
 
 	void Coordinator::TrackAppearedCategories(const std::vector<RE::NiNode*>& a_added,
-		const std::vector<RE::NiAVObject*>& a_addedRoots, std::uint8_t a_cause)
+		const std::vector<RE::NiAVObject*>& a_addedRoots)
 	{
 		const TrackSource previousSource = addSource;
 		addSource = TrackSource::CategoryAppeared;
 		std::vector<std::pair<RE::NiAVObject*, SubtreeSource>> walked;
 		for (auto* node : a_added) {
-			categoryFound[node] = { sceneFrame, a_cause };
 			// Its children from its mirror record, written by the attaches that made them. Their references come from those attaches'
 			// pins, kept while they were under no category node (KeepUncategorizedPins).
 			const auto* record = mirror.Node(node);
@@ -492,8 +488,6 @@ namespace DCLF::Scene
 			entry.entryClassResolved = false;
 		}
 		if (inserted) {
-			entry.trackedFrame = sceneFrame;
-			entry.trackedBy = addSource;
 			if (const auto erased = erasedByDetach.find(a_geometry); erased != erasedByDetach.end()) {
 				// A load moves many at once, so the lines are capped.
 				constexpr std::uint32_t kSplitMoveLines = 2, kSplitMoveWindow = 600;
@@ -570,46 +564,12 @@ namespace DCLF::Scene
 				dirtyRoots.push_back(entry.entryRoot);
 				MarkListedRootDirty(entry.entryRoot);
 			}
-			const RE::NiAVObject* lightEntry = nullptr;
-			if (!prepared) {
-				lightEntry = LightEntryOf(entry, *a_geometry);
-			} else {
-				if (entry.categoryNode)
-					++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::LightEntry)];
-				lightEntry = a_prep.lightActorRoot ? a_prep.lightActorRoot : entry.entryRoot && !a_prep.sunEntryCategory ? entry.entryRoot : nullptr;
-			}
-			if (lightEntry && OwnRoot(lightEntry, a_live)) {
-				auto& dependents = lightDependents[lightEntry];
-				lightEntriesAppeared += dependents.empty() ? 1 : 0;
-				if (dependents.empty())
-					lightEntryChanges.push_back({ lightEntry, 1 });  // a light entry new to the frame's set (IsLightEntry, through the log)
-				List(lightDependents, lightDependentsAt, lightEntry, a_geometry);
-				entry.lightRoot = lightEntry;
-				MarkLightEntryDirty(lightEntry);
-			}
 		}
 		if (a_prep.ranged)
 			entryRanges[a_geometry] = std::move(a_prep.ranges);
 		pendingEvaluation.push_back(a_geometry);
 		if (a_prep.mark)
 			ComponentsUnderMark(a_geometry, a_prep.mark);
-	}
-
-	const RE::NiAVObject* Coordinator::LightEntryOf(const Tracked& a_tracked, const RE::BSGeometry& a_geometry) const
-	{
-		// An actor's root is the light entry for everything under it, carried items too.
-		if (const auto* category = a_tracked.categoryNode) {
-			++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::LightEntry)];
-			const void* root = &a_geometry;
-			for (const void* node = mirror.Parent(&a_geometry); node && node != category; node = mirror.Parent(node))
-				root = node;
-			const auto* record = root != &a_geometry ? mirror.Node(root) : nullptr;
-			const bool actorRoot = record && record->parent == category && Extensions::OwnerClassOf(*record).ownerClass != Api::EntryClass::None;
-			// The mirror's: the scene lane reads no engine memory.
-			if (actorRoot)
-				return static_cast<const RE::NiAVObject*>(root);
-		}
-		return a_tracked.entryRoot && !CategoryNodeOwn(a_tracked.entryRoot) ? a_tracked.entryRoot : nullptr;
 	}
 
 	void Coordinator::AddSubtree(RE::NiAVObject* a_root, SubtreeSource a_source)
@@ -660,7 +620,7 @@ namespace DCLF::Scene
 
 	void Coordinator::PrepareGeometry(RE::BSGeometry* a_geometry, Ineligible a_reason, const RE::NiNode* a_category, GeometryPrep& a_out) const
 	{
-		// Keys only. Sun and light entry reads are counted at the merge.
+		// Keys only. Entry reads are counted at the merge.
 		a_out = GeometryPrep{};
 		a_out.geometry = a_geometry;
 		a_out.reason = a_reason;
@@ -698,15 +658,6 @@ namespace DCLF::Scene
 		if (a_out.sunEntry) {
 			const auto* rootRecord = mirror.Node(a_out.sunEntry);
 			a_out.sunEntryReference = rootRecord ? static_cast<const RE::TESObjectREFR*>(rootRecord->userData) : nullptr;
-			a_out.sunEntryCategory = CategoryNodeOwn(static_cast<const RE::NiAVObject*>(a_out.sunEntry));
-		}
-		if (a_category) {
-			const void* root = a_geometry;
-			for (const void* node = mirror.Parent(a_geometry); node && node != a_category; node = mirror.Parent(node))
-				root = node;
-			const auto* rootRecord = root != static_cast<const void*>(a_geometry) ? mirror.Node(root) : nullptr;
-			if (rootRecord && rootRecord->parent == a_category && Extensions::OwnerClassOf(*rootRecord).ownerClass != Api::EntryClass::None)
-				a_out.lightActorRoot = static_cast<const RE::NiAVObject*>(root);
 		}
 	}
 
