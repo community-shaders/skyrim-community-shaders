@@ -1,7 +1,6 @@
 #include "ORGSkylighting.h"
 #include "Snapshot/EngineReads.h"
 
-#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameClock.h"
 
@@ -178,14 +177,11 @@ namespace
 	struct ClientState
 	{
 		std::optional<Shadows> pending;
-		// Render thread. DCLF drew the map since its last graph clear.
-		bool occlusionDrawn = false;
 		// The next run clears the map after the update read it.
 		bool clearOcclusion = false;
-		bool occlusionCleared = false;
 		// This frame's map is the zenith capture, so the next run copies it before the update.
 		bool copyZenith = false;
-		// Native mode: a run with the clear executed, so the map holds no unwritten memory and the update may read it.
+		// A run with the clear executed, so the map holds no unwritten memory and the update may read it.
 		bool mapCleared = false;
 		// A commit ran, so the frame's graph holds the client. The zenith copy and the map's clear are in it from then on.
 		bool committed = false;
@@ -244,10 +240,8 @@ namespace
 		{
 			if (!a_frame.program)
 				return;
-			// Native mode: the map is Skylighting's alone and its render pass clears it with a load op every run.
-			// Guest mode: the draw clears it when the gate entry is open.
-			const bool native = RenderGraph::Engine::Native::Active();
-			const RasterProgram::Depth depth{ .view = &a_bindings.depth, .readOnly = false, .load = native ? rhi::LoadOp::Clear : rhi::LoadOp::Load, .clear = 1.0f };
+			// The map is Skylighting's alone, so its render pass clears it with the load op, whatever the gated draw does.
+			const RasterProgram::Depth depth{ .view = &a_bindings.depth, .readOnly = false, .load = rhi::LoadOp::Clear, .clear = 1.0f };
 			RasterProgram::DrawDesc draw{};
 			draw.depth = &depth;
 			draw.viewport = { .x = 0, .y = 0, .width = a_frame.width, .height = a_frame.height };
@@ -363,7 +357,6 @@ struct ORGSkylighting::Impl
 				resources->gate->OpenDraw(kZenithEntry);
 			if (std::exchange(state->clearOcclusion, false)) {
 				resources->gate->OpenDraw(kClearEntry);
-				state->occlusionCleared = true;
 				state->mapCleared = true;
 			}
 			if (!state->pending)
@@ -538,9 +531,9 @@ Texture2D* ORGSkylighting::MakeZenithMap()
 
 bool ORGSkylighting::ZenithReady() const
 {
-	// Native mode: the map holds unwritten memory until a run with the clear has executed.
+	// The map holds unwritten memory until a run with the clear has executed.
 	// The copy is in the frame's graph once a commit of the client ran: an adopted client stays in it.
-	return IsActive() && (!RenderGraph::Engine::Native::Active() || impl->state->mapCleared) && impl->state->committed;
+	return IsActive() && impl->state->mapCleared && impl->state->committed;
 }
 
 std::shared_ptr<org::ExternalTextureResource> ORGSkylighting::OcclusionMap() const
@@ -555,35 +548,14 @@ bool ORGSkylighting::Update(const Skylighting& a_feature)
 		return false;
 	auto& state = *impl->state;
 	// A reset is a new version of the volumes, adopted with the reset count (QueueReset) and born in the reset state.
-	// Native mode: until a run with the clear has executed, the map holds unwritten memory, so the update waits.
-	const bool native = RenderGraph::Engine::Native::Active();
+	// Until a run with the clear has executed, the map holds unwritten memory, so the update waits.
 	// Without an input the gate stays closed and the volumes hold this frame.
-	if (impl->ResolveInputs(MakeInputs(a_feature)) && (!native || state.mapCleared))
+	if (impl->ResolveInputs(MakeInputs(a_feature)) && state.mapCleared)
 		state.pending = MakeShadows(a_feature);
 	// ZenithReady held when this frame's capture was taken, so the map holds it.
 	state.copyZenith = a_feature.zenithFrame && a_feature.occlusionFrame == RenderGraph::FrameClock::BeginFrame();
-	if (native) {
-		state.clearOcclusion = static_cast<bool>(impl->resources->clearProgram);
-		return true;
-	}
-	// Clear the map DCLF drew after the update reads it, once the frame's graph holds the clear.
-	if (state.occlusionDrawn && impl->resources->clearProgram && state.committed) {
-		state.occlusionDrawn = false;
-		state.occlusionCleared = false;
-		state.clearOcclusion = true;
-	}
+	state.clearOcclusion = static_cast<bool>(impl->resources->clearProgram);
 	return true;
-}
-
-void ORGSkylighting::NoteOcclusionDrawn()
-{
-	if (IsActive())
-		impl->state->occlusionDrawn = true;
-}
-
-bool ORGSkylighting::TakeOcclusionCleared()
-{
-	return IsActive() && std::exchange(impl->state->occlusionCleared, false);
 }
 
 ID3D11ShaderResourceView* ORGSkylighting::SRV(Volume a_volume) const

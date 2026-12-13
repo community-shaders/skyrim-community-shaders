@@ -1497,16 +1497,16 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 
 void Upscaling::Main_RenderPrecipitation::thunk()
 {
-	// Native's occlusion maps make no engine render call (Snapshot::PrecipitationOcclusion), so they need no lock. The unlock is still
+	// Graph mode's occlusion maps make no engine render call (Snapshot::PrecipitationOcclusion), so they need no lock. The unlock is still
 	// needed: ConfigureUpscaling locks dynamic resolution at the frame's start, and the world drawn after this point is scaled.
-	// Native readers of the lock (ImageSpace, Util::ConvertToDynamic) would take the frame as full resolution otherwise.
-	if (RenderGraph::Engine::Native::Active()) {
+	// Readers of the lock (ImageSpace, Util::ConvertToDynamic) would take the frame as full resolution otherwise.
+	if (RenderGraph::Engine::GraphMode()) {
 		func();
 		CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData().dynamicResolutionLock = 0;
 		Snapshot::FrameCamera::SetLocked(false);
 		return;
 	}
-	// Guest: locks dynamic resolution in engine state around the engine's precipitation render.
+	// D3D11: locks dynamic resolution in engine state around the engine's precipitation render.
 	auto& runtimeData = CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData();
 	runtimeData.dynamicResolutionLock = 1;
 	func();

@@ -1521,7 +1521,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			constexpr auto kVertexInputs = static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::VC) | static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned);
 			draw.key.descriptor = (r.pixel & ~kVertexInputs) | (r.vertex & kVertexInputs);
 			draw.key.defineStage = Family::DefineStage::Pixel;
-			// The local map's land and the menu models keep Linear Lighting's pipeline, as plain D3D11 draws them (MenuScenesCapture.cpp).
+			// The local map's land and the menu models keep Linear Lighting's pipeline, as plain D3D11 draws them.
+			// kLOCAL_MAP_SWAP stores the shader's output, and ISHDR passes a main or loading menu's model through untonemapped under
+			// Linear Lighting, so the vanilla build's output would show untonemapped.
 			if (a_run.view == View::LocalMap || a_run.view == View::MenuColour)
 				draw.key.variant = kLightingLinearVariant;
 			if (const char* why = MapColours(a_run.view, a_targets, kMaxColours, draw))
@@ -1623,8 +1625,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			a_constants.vertexRef = {};
 			a_constants.vertexStride = 0;
 			a_constants.vertexLayout[0] = a_constants.vertexLayout[1] = 0;
-			a_constants.streamRef = {};
-			a_constants.streamStride = 0;
 			a_constants.indexRef = leased->buffer.ref;
 			a_constants.firstIndex = 0;
 			a_draw.indexCount = expanded.particles * 6;
@@ -1878,9 +1878,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 	Family::Viewport MenuViewport(std::int32_t a_target, const DrawState& a_state)
 	{
-		auto viewport = Family::FrameViewport(a_target, static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), 0);
-		viewport.depthRange = { 0.0f, 1.0f - Family::DepthBiasViewportOffset(a_state.depthBias) };
-		return viewport;
+		return Family::MenuViewport(a_target, static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), a_state.depthBias);
 	}
 
 	bool LeftOut(const char* a_why)
@@ -1969,8 +1967,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 	bool Owns(std::int32_t a_scheme)
 	{
-		static const bool native = ::RenderGraph::Engine::Native::Active();
-		if (!native)
+		if (!::RenderGraph::Engine::GraphMode())
 			return false;
 		// The schemes whose draws CS computes as the engine does (draw order included): the inventory's item (1, 2) with its
 		// enchantment membranes, the book (3, its pages sample the kBOOK_TEXT targets), MistMenu (4: the main menu, a loading screen, and a
@@ -2396,7 +2393,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			in.eye = { eye.x, eye.y, eye.z };
 			in.previousEye = { previous.x, previous.y, previous.z };
 			in.havePrevious = true;
-			if (::RenderGraph::Engine::Native::Active())
+			if (::RenderGraph::Engine::DrivesFrame())
 				in.technique = FrameGlobals::Current().technique;
 			else {
 				in.sceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
@@ -2563,7 +2560,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		 */
 		std::shared_ptr<const void> CaptureWorldMembranes()
 		{
-			if (!::RenderGraph::Engine::Native::Active() || !ViewEnabled(View::WorldMembrane))
+			if (!::RenderGraph::Engine::DrivesFrame() || !ViewEnabled(View::WorldMembrane))
 				return nullptr;
 			static std::deque<std::shared_ptr<WorldMembraneCapture>> retained;
 			while (!retained.empty() && retained.front().use_count() == 1)
@@ -2652,7 +2649,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return;
 		// Native reads the game half's copy (TicketPart::WorldMembranes). Guest renders on the game thread and walks the effects' roots
 		// now: the effect data's attach walk (AE 17330) gave their Lighting geometries the shared effect data, which adds their membrane pass.
-		const bool native = ::RenderGraph::Engine::Native::Active();
+		const bool native = ::RenderGraph::Engine::DrivesFrame();
 		const auto* captured = native ? static_cast<const WorldMembraneCapture*>(TicketPartOf(TicketPart::WorldMembranes)) : nullptr;
 		std::vector<RE::NiPointer<RE::NiAVObject>> roots;
 		if (!native) {

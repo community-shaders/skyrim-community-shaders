@@ -425,7 +425,7 @@ namespace RenderGraph::Engine::Native::Scene
 		{
 			static void thunk(RE::Main* a_main, std::uint32_t a_target)
 			{
-				if (Native::Active())
+				if (DrivesFrame())
 					RenderScene(a_main, a_target);
 				else
 					func(a_main, a_target);
@@ -436,7 +436,7 @@ namespace RenderGraph::Engine::Native::Scene
 
 	void InstallHooks()
 	{
-		if (REL::Module::IsVR() || !Native::Requested() || !Util::Runtime::Gate("native frame skeleton", Util::Runtime::kAll))
+		if (REL::Module::IsVR() || !DrivesFrame() || !Util::Runtime::Gate("native frame skeleton", Util::Runtime::kAll))
 			return;
 		const auto site = REL::RelocationID(35556, 36555).address() + REL::Relocate(0x2DC, 0x4C8);
 		CodeCheck::RequireSkippingCall("native frame skeleton", "Main::DrawFrame's world call of Main::RenderScene", site, REL::RelocationID(35559, 36558).address(),

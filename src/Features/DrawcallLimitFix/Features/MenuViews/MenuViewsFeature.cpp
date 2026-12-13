@@ -1,13 +1,15 @@
-// MenuViews: the menu scene renders as DCLF views (on in graph mode).
+// MenuViews: the detours that put CS's menu scenes in place of the engine's renders (graph mode).
 
-#include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
+#include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
+#include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Engine/Scaleform/Scaleform.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 
+#include "RenderGraph/Fatal.h"
 #include "Utils/Switches.h"
 
 #include <atomic>
@@ -25,7 +27,7 @@ namespace DCLF::Features::MenuViews
 			static DWORD thunk(RE::UI3DSceneManager* a_manager, int a_scheme, RE::NiCamera* a_camera, bool a_arg4)
 			{
 				RenderGraph::Engine::Scaleform::NoteOtherUiWork("a menu scene");
-				// A scheme CS draws natively: the engine's function is not entered.
+				// A scheme CS draws: the engine's function is not entered.
 				if (a_manager) {
 					const auto current = static_cast<std::int32_t>(a_manager->currentlightScheme);
 					if (Scenes::Native::Owns(current) && (a_scheme == 0 || a_scheme == current))
@@ -38,34 +40,26 @@ namespace DCLF::Features::MenuViews
 		};
 
 		/**
-		 * @brief LocalMapRenderer::Render (SE 16094, AE 16335): the local map's land, objects and fog of war. Native draws it from the scene
-		 * (Scenes::Native::RenderLocalMap) and the engine's function is not entered; guest keeps the engine's render with its batches latched.
+		 * @brief LocalMapRenderer::Render (SE 16094, AE 16335): the local map's land, objects and fog of war. CS draws it from the scene
+		 * (Scenes::Native::RenderLocalMap), and the engine's function is not entered.
 		 */
 		struct LocalMapRender
 		{
 			static void thunk(void* a_renderer)
 			{
 				RenderGraph::Engine::Scaleform::NoteOtherUiWork("the local map's render");
-				if (::RenderGraph::Engine::Native::Active()) {
-					Scenes::Native::RenderLocalMap(a_renderer);
-					return;
-				}
-				PassCapture::MenuSceneScope menuScene;
-				func(a_renderer);
+				Scenes::Native::RenderLocalMap(a_renderer);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief The menu scenes' scopes for a load's hold, whether or not the menu scenes are on. */
 		void InstallSceneHooks()
 		{
 			stl::detour_thunk<Menu3DRender>(REL::RelocationID(51855, 52727));
 			stl::detour_thunk<LocalMapRender>(REL::RelocationID(16094, 16335));
 			if (!Menu3DRender::func.address() || !LocalMapRender::func.address())
-				logger::warn(
-					"[DCLF] menu views: a menu scene detour did not attach (menu 3D {}, local map {}); a load's hold withholds that scene's "
-					"world-class passes, and the flush latch skips its draws",
-					Menu3DRender::func.address() != 0, LocalMapRender::func.address() != 0);
+				::RenderGraph::Fatal("menu views", fmt::format("a menu scene detour did not attach (menu 3D {}, local map {}), and nothing else draws that scene",
+													   Menu3DRender::func.address() != 0, LocalMapRender::func.address() != 0));
 		}
 
 		/** @brief CS_DCLF_WORLD_MEMBRANES as read at install: whether graph modes draw the world's membranes. */
@@ -86,33 +80,16 @@ namespace DCLF::Features::MenuViews
 			if (g_worldMembranes)
 				Scenes::Native::RegisterWorldMembranesCapture();
 			InstallSceneHooks();
-			Scenes::InstallHooks();
+			Family::AddSetup("menu scenes", [] { return Scenes::SceneDraws::Setup(); });
 		}
 	}
 
 	namespace
 	{
-		void Preflight()
-		{
-			Scenes::PreflightHooks();
-		}
-
 		std::string Status()
 		{
 			return std::string("menu scenes: ") + Scenes::SceneDraws::Status();
 		}
-	}
-
-	bool Menu3DEnabled()
-	{
-		static const bool enabled = ::RenderGraph::Engine::GraphMode();
-		return enabled;
-	}
-
-	bool MapEnabled()
-	{
-		static const bool enabled = ::RenderGraph::Engine::GraphMode();
-		return enabled;
 	}
 
 	bool WorldMembranesEnabled()
@@ -127,6 +104,6 @@ namespace DCLF::Features::MenuViews
 
 	Api::Feature Feature()
 	{
-		return { .name = "menu views", .install = &Install, .preflight = &Preflight, .status = &Status };
+		return { .name = "menu views", .install = &Install, .status = &Status };
 	}
 }

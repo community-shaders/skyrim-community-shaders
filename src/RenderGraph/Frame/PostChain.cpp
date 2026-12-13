@@ -284,8 +284,8 @@ namespace RenderGraph::Frame::PostChain
 		const auto base = reinterpret_cast<std::uintptr_t>(manager);
 		fields.read = true;
 		const auto volumetric = Member<std::uintptr_t>(base, kVolumetricEffect);
-		fields.volumetric = Engine::Native::Active() ? ORGVolumetricLighting::NativeActive() :
-		                                               Global<bool>(kVolumetricEnabled) && volumetric && Member<bool>(volumetric, 0x08);
+		fields.volumetric = Engine::DrivesFrame() ? ORGVolumetricLighting::NativeActive() :
+		                                            Global<bool>(kVolumetricEnabled) && volumetric && Member<bool>(volumetric, 0x08);
 		if (const auto sil = Member<std::uintptr_t>(base, kSil))
 			fields.sil = Member<bool>(sil, 0x10);
 		if (const auto lens = Member<std::uintptr_t>(base, kLensFlares))
@@ -305,7 +305,7 @@ namespace RenderGraph::Frame::PostChain
 		fields.lumLevels = static_cast<std::uint8_t>(Levels());
 		if (const auto taa = Member<std::uintptr_t>(base, kTemporal)) {
 			fields.taa = Member<bool>(taa, 0x18);
-			fields.taaMode = static_cast<std::uint8_t>(Engine::Native::Active() ? Engine::Native::WorldPass::TaaForm() : Member<std::int32_t>(taa, 0x2c));
+			fields.taaMode = static_cast<std::uint8_t>(Engine::DrivesFrame() ? Engine::Native::WorldPass::TaaForm() : Member<std::int32_t>(taa, 0x2c));
 			fields.taaWater = Member<bool>(taa, 0x38);
 		}
 		// The dynamic-resolution upsample (100548) is not read: a ratio is no build input. Its group is always on, gated.
@@ -354,7 +354,7 @@ namespace RenderGraph::Frame::PostChain
 	std::uint32_t VolumetricParity()
 	{
 		// Native: CS's VL counter (the engine's VL render does not run).
-		if (Engine::Native::Active())
+		if (Engine::DrivesFrame())
 			return ORGVolumetricLighting::NativeParity();
 		static REL::Relocation<std::uintptr_t (*)()> volumetricState{ kVolumetricState };
 		const auto vl = volumetricState();

@@ -6,8 +6,6 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Native/WorldPass.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
@@ -16,8 +14,10 @@
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
 #include "Features/DrawcallLimitFix/Features/Water/Scene/WaterScene.h"
 #include "Features/DrawcallLimitFix/Features/Water/WaterNative.h"
-#include "Snapshot/FrameCamera.h"
+#include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Engine/Native/WorldPass.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 
 #include "Features/LightLimitFix.h"
@@ -733,7 +733,7 @@ namespace DCLF::Features::Water::Native
 		/** @brief The game half's capture (TicketPart::WaterScene): every tracked water shape under the world root, not hidden. Native only. */
 		std::shared_ptr<const void> CaptureSceneShapes()
 		{
-			if (!::RenderGraph::Engine::Native::Active())
+			if (!::RenderGraph::Engine::DrivesFrame())
 				return nullptr;
 			// Game half: kept between updates. The census copies its shapes only when they changed.
 			static std::vector<const void*> tracked;

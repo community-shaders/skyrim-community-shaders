@@ -19,7 +19,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowFrame.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Skeleton/SkeletonSites.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 
@@ -167,7 +167,7 @@ namespace DCLF::Features::Shadows::Engine
 			left.accumulator = descriptor.shaderAccumulator.get();
 			left.mode = a_last.mode;
 			// Guest's volumetric lighting render reads the current camera next. Native reads its cameras from the snapshot.
-			if (!::RenderGraph::Engine::Native::Active())
+			if (!::RenderGraph::Engine::DrivesFrame())
 				left.camera = descriptor.camera.get();
 			return left;
 		}

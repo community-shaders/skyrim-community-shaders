@@ -60,7 +60,7 @@ namespace Snapshot::FrameCamera
 	*/
 	void BeginRender(std::array<float, 2> a_jitter, const Ratios& a_ratios);
 
-	/** @brief Whether the render side builds the frame camera itself (native mode). Guest and D3D11 read the engine's block. */
+	/** @brief Whether the render side builds the frame camera itself, where CS drives the frame. Else the engine's block is read. */
 	bool Owned();
 
 	/**
@@ -185,6 +185,12 @@ namespace Snapshot::FrameCamera
 	* a pair the presentation blend does not blend.
 	*/
 	inline constexpr float kJumpDistance = 1024.0f;
+
+	/**
+	* @brief The jittered main block this module built for the render frame, whoever the passes read theirs from. Null before BeginRender,
+	* or without a game camera. For the diagnostics that compare it with the engine's block. Render owner.
+	*/
+	const globals::FrameBufferCache* BuiltMain();
 
 	/** @brief The render frame's jitter as BeginRender got it. Render owner. */
 	std::array<float, 2> Jitter();

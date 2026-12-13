@@ -4,7 +4,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Queries/OcclusionQueries.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
@@ -111,7 +111,7 @@ namespace DCLF::Features::Sky
 
 		void CaptureBlock(Snapshot::Builder& a_builder)
 		{
-			if (!::RenderGraph::Engine::Native::Active() || a_builder.Built().kind != Snapshot::FrameKind::World)
+			if (!::RenderGraph::Engine::DrivesFrame() || a_builder.Built().kind != Snapshot::FrameKind::World)
 				return;
 			auto* sun = Engine::Global<std::byte*>(kSun);
 			if (!sun)

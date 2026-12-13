@@ -184,7 +184,7 @@ namespace Snapshot::FrameCamera
 
 	bool Owned()
 	{
-		return RenderGraph::Engine::Native::Requested();
+		return RenderGraph::Engine::DrivesFrame();
 	}
 
 	namespace
@@ -613,6 +613,12 @@ namespace Snapshot::FrameCamera
 		if (Owned())
 			return Built().main;
 		return CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached);
+	}
+
+	const globals::FrameBufferCache* BuiltMain()
+	{
+		const auto& render = Render();
+		return render.built && render.wrote && render.builtFrame == Snapshot::Render().frame ? &render.main : nullptr;
 	}
 
 	const globals::FrameBufferCache& Post()

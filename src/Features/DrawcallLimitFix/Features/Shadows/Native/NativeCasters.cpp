@@ -25,7 +25,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "Snapshot/EngineReads.h"
 #include "State.h"
@@ -202,7 +202,7 @@ namespace DCLF::Features::Shadows::Native
 
 	bool Replaces()
 	{
-		return ::RenderGraph::Engine::Native::Requested();
+		return ::RenderGraph::Engine::DrivesFrame();
 	}
 
 	bool UpdateLightCamera(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera, bool* a_inView)

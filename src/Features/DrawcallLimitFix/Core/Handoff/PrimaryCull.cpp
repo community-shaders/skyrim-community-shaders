@@ -31,18 +31,18 @@
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
+#include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Fatal.h"
+#include "Snapshot/FrameCamera.h"
+#include "Utils/Switches.h"
 #include <algorithm>
-#include <ranges>
 #include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
-#include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Fatal.h"
-#include "Snapshot/FrameCamera.h"
-#include "Utils/Switches.h"
+#include <ranges>
 
 namespace DCLF
 {
@@ -1172,7 +1172,7 @@ namespace DCLF
 		stl::write_vfunc<0x18, Hooks::AppendVirtual>(RE::VTABLE_BSGeometryListCullingProcess[0]);
 		InstallSceneLists();
 		Extensions::NoteStandInInstalled();
-		mixedStoodIn = ::RenderGraph::Engine::Native::Requested();
+		mixedStoodIn = ::RenderGraph::Engine::DrivesFrame();
 		engineLists = !mixedStoodIn;
 		REL::Relocation<std::uintptr_t> triShape{ RE::VTABLE_BSTriShape[0] };
 		geometryOnVisible = reinterpret_cast<const std::uintptr_t*>(triShape.address())[0x34];

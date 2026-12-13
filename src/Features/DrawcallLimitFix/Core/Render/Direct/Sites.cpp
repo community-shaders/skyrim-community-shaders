@@ -1963,7 +1963,7 @@ namespace DCLF::Direct
 
 	bool WaterInStageAnchor()
 	{
-		return ::RenderGraph::Engine::Native::Requested();
+		return ::RenderGraph::Engine::DrivesFrame();
 	}
 
 	bool WaterReached(std::uint32_t a_range, std::uint32_t a_variant)

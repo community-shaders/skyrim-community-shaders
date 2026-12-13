@@ -1,0 +1,79 @@
+"""Give a worktree another worktree's finished build, so it compiles only what differs between them.
+
+    python tools/seed-build.py <from worktree> <to worktree> [--build-dir build/Opt] [--replace]
+
+Both build folders must be made under W: (tools/build-root.py, which lab-build.cmd uses). Check out the target's commit and its
+submodules first. The build folder is copied with its file times. ninja compares times, not contents, so each source file that
+is the same in both worktrees gets the time it has in the first, and each one that differs gets the current time.
+"""
+
+import argparse
+import filecmp
+import os
+import subprocess
+import sys
+import time
+
+
+def files(worktree):
+    out = subprocess.check_output(["git", "-C", worktree, "ls-files", "-z", "--recurse-submodules"])
+    return [name for name in out.decode("utf-8").split("\0") if name]
+
+
+def cache_home(build):
+    try:
+        with open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8") as cache:
+            for line in cache:
+                if line.startswith("CMAKE_HOME_DIRECTORY:"):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("source")
+    parser.add_argument("target")
+    parser.add_argument("--build-dir", default="build/Opt")
+    parser.add_argument("--replace", action="store_true", help="replace the target's build folder if it has one")
+    args = parser.parse_args()
+    source, target = os.path.abspath(args.source), os.path.abspath(args.target)
+    if os.path.normcase(source) == os.path.normcase(target):
+        return "seed-build: the two worktrees are the same"
+    for worktree in (source, target):
+        if not os.path.isfile(os.path.join(worktree, "CMakeLists.txt")):
+            return f"seed-build: {worktree} is not a Community Shaders worktree"
+    build, seeded = os.path.join(source, args.build_dir), os.path.join(target, args.build_dir)
+    home = cache_home(build)
+    if not home or home.rstrip("/\\").upper() != "W:":
+        return f"seed-build: {build} was not configured under W: (it has {home}); configure it with lab-build.cmd --configure"
+    if os.path.exists(seeded) and not args.replace:
+        return f"seed-build: {seeded} exists; pass --replace to replace it"
+
+    started = time.time()
+    code = subprocess.call(
+        ["robocopy", os.path.normpath(build), os.path.normpath(seeded), "/MIR", "/COPY:DAT", "/DCOPY:DAT", "/MT:16", "/R:2", "/W:1",
+         "/XJ", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]
+    )  # fmt: skip
+    if code >= 8:
+        return f"seed-build: robocopy failed ({code}); the target's build folder is incomplete"
+
+    same = changed = 0
+    for name in files(target):
+        ours, theirs = os.path.join(target, name), os.path.join(source, name)
+        if not os.path.isfile(ours):
+            continue
+        if os.path.isfile(theirs) and filecmp.cmp(theirs, ours, shallow=False):
+            stat = os.stat(theirs)
+            os.utime(ours, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            same += 1
+        else:
+            os.utime(ours)
+            changed += 1
+    print(f"seed-build: {same} files the same, {changed} differ, {time.time() - started:.0f} s")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

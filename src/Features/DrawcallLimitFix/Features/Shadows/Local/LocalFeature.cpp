@@ -10,7 +10,7 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/Local.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/LocalLightCull.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/SunExclusion.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 
 namespace DCLF::Features::Shadows::Local
 {
@@ -76,7 +76,7 @@ namespace DCLF::Features::Shadows::Local
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Point, .camera = &LightCamera, .lightKept = &LightKept, .frameStart = &PointFrameStart });
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Focus, .camera = &FocusCamera, .focusTargets = &FocusTargets });
 			// The exclusions shorten the engine's culls for the sun and point lights, which only guest runs.
-			if (!::RenderGraph::Engine::Native::Requested())
+			if (!::RenderGraph::Engine::DrivesFrame())
 				a_context.RegisterShadowExclusion({ .name = "entry exclusions", .build = &BuildExclusion, .publish = &PublishExclusion, .frameStart = &ExclusionFrameStart, .listExclusion = &ListExclusion });
 			a_context.RegisterStandInObserver({ .structure = &LocalLightCull::NoteStructure });
 			a_context.RegisterReportLines({ .name = "point light culls", .point = Api::ReportPoint::PrimaryCullSources, .lines = &PointCullLines });

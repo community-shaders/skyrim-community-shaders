@@ -10,6 +10,7 @@
 #include <intrin.h>
 #include <memory>
 
+#include "Snapshot/EngineReads.h"
 #include "Utils/Runtime.h"
 
 namespace DCLF::Engine
@@ -123,9 +124,16 @@ namespace DCLF::Engine
 		return value.QuadPart;
 	}
 
-	/** @brief Render thread. BSGraphics::SetDirtyStates(false): applies the engine's pending render state as its next draw would. */
+	/**
+	 * @brief Render thread. BSGraphics::SetDirtyStates(false): applies the engine's pending render state as its next draw would. It takes
+	 * the vertex layout from the engine's current vertex shader, which is null until the engine's first draw. CS draws the menus and the
+	 * loading screens, so that can come after this call. There is no layout to apply then, and SetDirtyStates would read the null shader.
+	 */
 	inline void ApplyPendingState()
 	{
+		auto& rss = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
+		if (!rss.currentVertexShader)
+			rss.stateUpdateFlags.reset(RE::BSGraphics::ShaderFlags::DIRTY_VERTEX_DESC);
 		static REL::Relocation<void (*)(bool)> setDirtyStates{ REL::RelocationID(75580, 77386) };
 		setDirtyStates(false);
 	}

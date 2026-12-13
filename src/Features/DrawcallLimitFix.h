@@ -130,7 +130,7 @@ struct DrawcallLimitFix : Feature
 	/**
 	 * @brief The occlusion maps, Skylighting's sky map and the precipitation mask, which DCLF draws in its shadow epoch.
 	 * OcclusionReady, before the shadow maps, asks for a map this frame. OcclusionDrawn, at the engine's occlusion point, tells whether it
-	 * was drawn; one that was not is cleared there and holds no occluders. The engine renders both maps only without DCLF.
+	 * was drawn; one that was not holds no occluders. The engine renders both maps only on D3D11.
 	 */
 	enum OcclusionMap : std::uint32_t
 	{
@@ -141,29 +141,11 @@ struct DrawcallLimitFix : Feature
 	bool OcclusionReady(OcclusionMap a_map);
 	/** @brief At the engine's occlusion point. Whether the shadow epoch drew the map this frame. */
 	bool OcclusionDrawn(OcclusionMap a_map);
-	/** @brief Whether the maps are DCLF's to draw, so that the engine culls nothing for them. */
-	bool DrawsOcclusionMaps() const;
-	/** @brief Once the map's camera is set up, before RenderMask. DCLF's view of the map, from that camera. */
+	/** @brief Once the map's camera is set up. DCLF's view of the map, from that camera. */
 	void OcclusionView(OcclusionMap a_map);
 	/** @brief Render thread, at Present. Whether to skip the present and keep the last frame, during a load without a loading menu. */
 	bool LoadHoldsPresents() const;
-	/**
-	 * @brief Guest: renders the precipitation mask, for Skylighting at its two points or for DCLF alone without Skylighting.
-	 * While the maps are DCLF's the engine's cull and registration are skipped, and RenderMask sets the camera and clears it. a_dclf: this
-	 * frame's shadow epoch draws it.
-	 * Native makes no engine call: the capture places the mask's camera and sets the rain emitter's projection (Snapshot::PrecipitationOcclusion),
-	 * so its callers only set up DCLF's view (OcclusionView).
-	 */
-	void RenderPrecipitationMask(RE::Precipitation* a_precip, RE::BSGeometry* a_precipObject, bool a_dclf);
-	/**
-	 * @brief Guest, after RenderMask into the occlusion slot (depth target 10). RenderMask arms a depth clear that the engine runs at
-	 * its next state flush, normally its first draw. With no draw, the clear stays armed, and a later flush (the first VL render of a
-	 * session flushes state for its noise step) would clear whatever view the slot holds then, at a point graph mode has no place
-	 * for. With a_engine (the engine drew the map) the clear runs on a_view now, as its first draw would have; otherwise it is
-	 * dropped, since DCLF's variant or its caller clears the map.
-	 */
-	void DropArmedOcclusionClear(ID3D11DepthStencilView* a_view, bool a_engine);
-	/** @brief After Skylighting's maps. Without Skylighting, sets up and clears the precipitation mask DCLF draws this frame. */
+	/** @brief Before the shadow maps. Without Skylighting, sets up the precipitation mask DCLF draws this frame. */
 	void RenderPrecipitationAtShadowMaps();
 
 	// ---- Calls from the rest of CS. Each is inert in a build without DCLF.

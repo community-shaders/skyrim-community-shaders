@@ -9,24 +9,24 @@
 // The globals are SE/AE pairs. SE's were matched statically and are untested at runtime.
 
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
-#include "RenderGraph/Engine/ImageSpace/StepSource.h"
-#include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
-#include "RenderGraph/Engine/ImageSpace/Core.h"
-#include "RenderGraph/Engine/ImageSpace/Draws.h"
-#include "RenderGraph/Engine/ImageSpace/Hooks.h"
-#include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
-#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
-#include "RenderGraph/Engine/ImageSpace/StartSteps.h"
-#include "RenderGraph/Engine/ImageSpace/Steps.h"
-#include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "EngineZones.h"
 #include "Features/PostProcessing.h"
 #include "Features/VolumetricLighting/ORGVolumetricLighting.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/CodeCheck.h"
+#include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
+#include "RenderGraph/Engine/ImageSpace/Core.h"
+#include "RenderGraph/Engine/ImageSpace/Draws.h"
+#include "RenderGraph/Engine/ImageSpace/Hooks.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
+#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
+#include "RenderGraph/Engine/ImageSpace/StartSteps.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
+#include "RenderGraph/Engine/ImageSpace/Steps.h"
+#include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
@@ -1140,7 +1140,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 		const Block* NativeBlock()
 		{
-			if (!RenderGraph::Engine::Native::Requested())
+			if (!RenderGraph::Engine::DrivesFrame())
 				return nullptr;
 			return Snapshot::CurrentBlock<Block>();
 		}

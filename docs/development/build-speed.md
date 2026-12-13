@@ -79,6 +79,28 @@ A one-file edit outside DCLF still pays the catalog generator (about 7 s before 
 link. A one-file edit now recompiles its batch, which takes about as long as one file did
 (the batch shares one header parse).
 
+## One build for several worktrees
+
+A change that rebuilds everything (a new submodule pin, an edit to a header in the PCH) needs one full
+build, not one per worktree:
+
+1. Build one worktree with `tools\lab-build.cmd <worktree>`.
+2. Check out the same commit and submodules in the next worktree. It may have commits or edits of its
+   own on top.
+3. `python tools/seed-build.py <built worktree> <next worktree> --replace` copies the build folder.
+4. Build the next worktree. It compiles only what differs from the first: stop it if the step count it
+   starts with says otherwise. A dry run (`ninja -n`) can't tell, because it assumes that the source
+   file lists changed and ends at the CMake step.
+
+The compiler writes absolute paths into the PCH, the objects and ninja's records, so a build folder
+normally works only where it was made. `lab-build.cmd --configure` therefore runs the build through
+`tools/build-root.py`, which shows each build its own worktree as `W:\`, on a drive letter that no other
+process sees. Build folders configured at their real path still build, but can't be copied.
+
+Paths in the PDB, in `__FILE__` and in compiler messages start with `W:\`. To step through sources in a
+debugger, map `W:\` to the worktree in its source settings. Don't use `subst W:` for that while you
+build: `build-root.py` stops when the PC already has a drive `W:`.
+
 ## Tried and dropped
 
 - **Batches of 16.** It exposed more name clashes, and the estimated gain on a header touch was

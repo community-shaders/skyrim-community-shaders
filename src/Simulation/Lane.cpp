@@ -6,12 +6,12 @@
 #include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
 
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "Utils/Switches.h"
 #include "Snapshot/CopyGroup.h"
 #include "Utils/FrameTiming.h"
+#include "Utils/Switches.h"
 
 #include <algorithm>
 #include <atomic>
@@ -354,7 +354,7 @@ namespace Simulation::Lane
 
 	void BeforePresent()
 	{
-		if (!g_pass.active || !g_pass.lane || RenderGraph::Engine::Native::Active() || !::FrameAnchors::IsMainThread())
+		if (!g_pass.active || !g_pass.lane || RenderGraph::Engine::DrivesFrame() || !::FrameAnchors::IsMainThread())
 			return;
 		// SetJobTaskEvent (SE 68165 / AE 69514) on the main thread sets its own set's event: 1:9, as Main::DrawFrame does after the present.
 		using SetJobTaskEvent = void (*)(std::uint32_t);

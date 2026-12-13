@@ -150,7 +150,7 @@ public:
 	// The frame the occlusion maps' frame state was begun for (BeginOcclusionFrame: the render frame, RenderGraph::FrameClock), and the sky direction it chose.
 	std::uint64_t occlusionFrame = UINT64_MAX;
 	float3 occlusionDirection;
-	// Native: the sky map's camera, computed in RenderSkyOcclusionMap from the precipitation block (DCLF's sky map view reads it).
+	// Graph mode: the sky map's camera (PlaceSkyOcclusionMap), which DCLF's view of the map reads.
 	Snapshot::PrecipitationOcclusion::MapCamera occlusionCamera;
 
 	/**
@@ -159,11 +159,23 @@ public:
 	 * the sky direction (r2 sequence over the zenith disc).
 	 */
 	void BeginOcclusionFrame();
+	/** @brief A frame's sample of the sky map: the direction it looks along and its box's size. */
+	struct SkyMapSample
+	{
+		float3 direction;
+		float cubeSize;
+	};
+	/** @brief The frame's sample, the zenith one when it is due and a_zenithReady (zenithFrame). */
+	SkyMapSample BeginSkyMap(bool a_zenithReady);
+	/** @brief Keeps the projection of the sample BeginSkyMap gave, for the probe update. */
+	void KeepSkyProjection(const REX::W32::XMFLOAT4X4& a_projection);
 	/**
-	 * @brief The sky occlusion map's render, into texOcclusion swapped in for the precipitation target (a_dclf: as the mask's). Native
-	 * makes no engine call and reads no engine state: the camera and projection come from the precipitation block (a_precip is null).
+	 * @brief Graph mode: the sky map's camera and projection from the frame's precipitation block, and DCLF's view of the map. No engine
+	 * call and no engine state. ORGSkylighting clears the map after the probe update read it.
 	 */
-	void RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf);
+	void PlaceSkyOcclusionMap();
+	/** @brief D3D11: the engine culls and draws the sky map, into texOcclusion or texZenithOcclusion swapped in for the precipitation target. */
+	void RenderSkyOcclusionMap(RE::Precipitation* a_precip);
 	/** @brief The frame's quarter of the sky map (frameCount), which SetViewFrustum applies inside the engine's ComputeProjection. */
 	static void QuarterFrustum(RE::NiFrustum& a_frustum);
 
@@ -198,15 +210,14 @@ public:
 	};
 
 	/**
-	 * @brief Renders the skylighting occlusion map (and the precipitation mask before it) using the precipitation rendering system, at
-	 * the engine's occlusion point (Main::Draw's Precipitation::RenderOcclusion call). With Drawcall Limit Fix, which draws both in the
-	 * frame's shadow epoch (RenderOcclusionAtShadowMaps), only a map it did not draw is cleared here.
+	 * @brief At the engine's occlusion point (Main::Draw's Precipitation::RenderOcclusion call). On D3D11 the engine renders the
+	 * precipitation mask and the sky map. In graph mode Drawcall Limit Fix drew both in the frame's shadow epoch.
 	 */
 	void RenderOcclusion();
 	/**
-	 * @brief With Drawcall Limit Fix running, before the engine draws the shadow maps (Deferred's Main_RenderShadowMaps hook): the maps
-	 * it draws this frame (DrawcallLimitFix::OcclusionReady) set up and cleared here (their camera, DCLF's view, RenderMask), so its shadow
-	 * epoch at the shadow maps' end draws them, and RenderOcclusion leaves them alone. Nothing reads either map before the Prepass.
+	 * @brief Graph mode, before the shadow maps (Deferred's Main_RenderShadowMaps hook): sets up the maps Drawcall Limit Fix draws this
+	 * frame (DrawcallLimitFix::OcclusionReady), so its shadow epoch at the shadow maps' end draws them. Nothing reads either map before
+	 * the Prepass.
 	 */
 	void RenderOcclusionAtShadowMaps();
 	/** @brief The probe grid's bottom (probeGridBottomZ) for an eye at height a_eyeZ: the grid's snapped origin less half its height. */

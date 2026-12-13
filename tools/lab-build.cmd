@@ -6,6 +6,7 @@ rem   tools\lab-build.cmd [--configure] <worktree> [build dir] [-j N]
 rem
 rem The build dir defaults to build\Opt and N to 4 (three leads share 16 cores with the game). --configure first runs the Dev-Fast preset into the build dir
 rem (optimized, no Aftermath, no Tracy). From bash: cmd //c "tools\lab-build.cmd C:\path\to\worktree".
+rem A build dir configured here sees its worktree as W:\ (build-root.py), so seed-build.py can copy it to another worktree.
 rem Run it from the main checkout (cs-org-dxvk\tools\lab-build.cmd) for any worktree: the hold is read by the cs-test beside
 rem this script, and the hold file is the lab's (<CS-AB root>\lab\hold.json), the same from every worktree.
 rem CS_TEST_MAIN names another checkout whose cs-test to use.
@@ -95,7 +96,7 @@ if errorlevel 1 (
 
 if defined CONFIGURE (
     echo lab-build: configuring %BUILDDIR%
-    start "" /belownormal /wait /b cmake --preset=Dev-Fast -B "%BUILDDIR%" -DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF
+    start "" /belownormal /wait /b python "%SCRIPTDIR%build-root.py" "%WORKTREE%" cmake --preset=Dev-Fast -B "%BUILDDIR%" -DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF
     if errorlevel 1 (
         echo lab-build: configure failed
         popd
@@ -104,7 +105,10 @@ if defined CONFIGURE (
 )
 
 echo lab-build: building %WORKTREE%\%BUILDDIR% with %JOBS% jobs at below-normal priority
-start "" /belownormal /wait /b cmake --build "%BUILDDIR%" -j %JOBS% -- -k 0
+rem An older build dir was configured at its real path and only builds there.
+set "ROOT="
+findstr /b /i /c:"CMAKE_HOME_DIRECTORY:INTERNAL=W:" "%BUILDDIR%\CMakeCache.txt" >nul 2>&1 && set ROOT=python "%SCRIPTDIR%build-root.py" "%WORKTREE%"
+start "" /belownormal /wait /b %ROOT% cmake --build "%BUILDDIR%" -j %JOBS% -- -k 0
 set "CODE=%ERRORLEVEL%"
 popd
 exit /b %CODE%

@@ -2,16 +2,11 @@
 
 #include "RenderGraph/BufferRef.h"
 
-// Menu scenes as an engine draw family (docs/development/engine/menus.md). Batches are the local map (LocalMapRenderer::Render,
-// SE 16094, AE 16335) with its fog of war, and a menu model's shadow, depth and colour passes (UI3DSceneManager::Render, SE 51855,
-// AE 52727). An ORG pass at the EngineDraws anchor draws each batch in engine order (MenuScenesDraws.cpp). Programs are ORG builds of
+// Menu scenes (docs/development/engine/menus.md): the local map (LocalMapRenderer::Render, SE 16094, AE 16335) with its fog of war, and
+// a menu model's shadow, depth and colour passes (UI3DSceneManager::Render, SE 51855, AE 52727). In graph mode CS computes every draw
+// from the scene graph, its lights and camera (MenuScenesNative.cpp). No engine render function runs, and a draw CS cannot compute is
+// fatal. An ORG pass at the EngineDraws anchor draws each batch in draw order (MenuScenesDraws.cpp). Programs are ORG builds of
 // Utility.hlsl, Lighting.hlsl, Effect.hlsl and Water.hlsl, with the world's CS features off.
-// Native mode computes and draws the scenes itself (MenuScenesNative.cpp): each draw comes from the scene graph, its lights and camera,
-// no engine render function runs, and a draw CS cannot compute is fatal.
-// Guest mode keeps the engine's render (MenuScenesCapture.cpp): the engine culls and sets up every pass, and DrawTriShape latches each
-// draw. In local map mode a Lighting property makes a BSUtilityShader RENDER_BASE_TEXTURE pass instead (SE 0x1412c7cd0), while
-// landscape keeps its Lighting passes. A draw with no ORG build, such as tree LOD, or a refused draw ends its batch's latched part,
-// and the engine draws the rest.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -44,7 +39,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		MenuColour,   // its colour pass (UI3DSceneManager::Render's SubmitAccumulator)
 		MenuShadow,   // the loading screen model's shadow maps (UI3DSceneManager::Render's call that renders its shadow lights)
 		// The world's membrane passes (the main pass's membrane group, FUN_1414b3d50): enchantment glows, hit shaders, Detect Life. CS
-		// computes them in both graph modes (Native::RenderWorldMembranes), because DCLF's objects never reach the engine's accumulator.
+		// computes them too (Native::RenderWorldMembranes), because DCLF's objects never reach the engine's accumulator.
 		WorldMembrane,
 		Count
 	};
@@ -222,13 +217,13 @@ namespace DCLF::Features::MenuViews::Scenes
 		std::uint32_t vertexStride;
 		std::uint32_t firstIndex;
 		std::uint32_t nullTexture;
-		std::uint32_t streamStride;  // a DrawData copy's stream 1 (the dynamic ring), with streamRef; 0 for a static draw
+		std::uint32_t pad0;
 		std::uint32_t textures[kEffectSlots];
 		std::uint32_t samplers[kEffectSlots];
 		RenderGraph::BufferRef vertexRef;  // the vertex buffer view ref the vertex stage pulls through
 		RenderGraph::BufferRef indexRef;   // the index buffer's
 		std::uint32_t vertexLayout[2];
-		RenderGraph::BufferRef streamRef;  // stream 1's (null for a static draw)
+		std::uint32_t pad1[2];
 	};
 	static_assert(sizeof(EffectSceneConstants) == 752 && sizeof(EffectSceneConstants) % 16 == 0, "EffectOrgDraw's layout");
 	/** @brief A TEXCOORD_INDEX draw's indexed texture coordinates (VS b11), latched right after its constants. */
@@ -311,17 +306,10 @@ namespace DCLF::Features::MenuViews::Scenes
 		std::uint64_t Hash() const;
 	};
 
-	/** @brief Whether the local map's batches are the family's (graph mode). */
-	bool Enabled();
-	/** @brief Whether a_view's batches are the family's, per MapEnabled or Menu3DEnabled. */
+	/** @brief Whether a_view's batches are drawn: graph mode, and for the world's membranes their switch too. */
 	bool ViewEnabled(View a_view);
-	/** @brief Whether any view is the family's. */
-	bool AnyEnabled();
 	/** @brief The stage whose step holds a_view's client: the world stage for the world's membranes, the UI stage for the rest. */
 	std::uint32_t SegmentOf(View a_view);
-
-	void InstallHooks();
-	void PreflightHooks();
 
 	/**
 	 * @brief The native menu scenes (MenuScenesNative.cpp): a menu scene's draws computed by CS from the menu's scene graph, lights and
@@ -504,7 +492,7 @@ namespace DCLF::Features::MenuViews::Scenes
 			std::span<const ScenePass> a_passes);
 
 		/**
-		 * @brief LocalMapRenderer::Render (AE 16335) in native mode: the land and objects, their water and the fog of war computed from the
+		 * @brief LocalMapRenderer::Render (AE 16335) by CS: the land and objects, their water and the fog of war computed from the
 		 * scene (CollectLocalMap, LocalMapVisible) into kLOCAL_MAP_SWAP, then ISLocalMap staged into kLOCAL_MAP. No engine render function
 		 * runs. Fatal when a draw CS cannot compute is met.
 		 */
@@ -512,7 +500,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		/** @brief Render thread, at setup: queues the programs the local map's draws take, so its first render draws them all. */
 		void QueueLocalMapPrograms();
 
-		/** @brief Whether CS draws a light scheme's menu scene natively (native mode, a scheme whose draws CS computes). */
+		/** @brief Whether CS draws a light scheme's menu scene: graph mode, and a scheme whose draws CS computes. */
 		bool Owns(std::int32_t a_scheme);
 
 		/**
@@ -527,7 +515,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		void RegisterWorldMembranesCapture();
 
 		/**
-		 * @brief UI3DSceneManager::Render (AE 52727) in native mode for a scheme CS owns: its update half (lights, the root's update, the
+		 * @brief UI3DSceneManager::Render (AE 52727) by CS, for a scheme it owns: its update half (lights, the root's update, the
 		 * scene node's light update) as the engine runs it, then the colour pass CS builds from the scene graph into its own frame.
 		 */
 		DWORD Render(RE::UI3DSceneManager* a_manager, std::int32_t a_scheme, RE::NiCamera* a_camera, bool a_keepDepth);
