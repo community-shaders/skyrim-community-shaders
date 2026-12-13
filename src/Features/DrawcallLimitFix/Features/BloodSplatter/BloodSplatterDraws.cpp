@@ -6,7 +6,6 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Engine.h"
 #include "Features/DrawcallLimitFix/Features/BloodSplatter/BloodSplatter.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
@@ -14,6 +13,7 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -221,28 +221,16 @@ namespace DCLF::Features::BloodSplatter::BloodSplatterDraws
 			};
 			a_desc.active = [client = a_client] { return client->pending; };
 			// The anchor has no epoch of its own.
-			a_desc.segmentOnly = FrameAnchors::NamedByStage(kClientId);
+			a_desc.segmentOnly = true;
 			logger::info("[DCLF] blood splatter: the {} client is made for the back buffer {}", kClientId, a_target.Id());
 			return true;
 		}
 	}
 
-	bool Available()
-	{
-		return GetState().clients.Available();
-	}
-
-	bool Setup()
+	void Setup()
 	{
 		auto& state = GetState();
-		if (const auto result = state.clients.BeginSetup())
-			return *result;
-		Family::StartStagePrecompile();
 		state.programs.Prebuild();
-		if (!::RenderGraph::Engine::GraphMode()) {
-			logger::warn("[DCLF] blood splatter: needs graph mode; the screen blood stays the engine's");
-			return true;
-		}
 		auto client = std::make_shared<Client>();
 		client->id = kClientId;
 		client->latch = std::make_shared<org::LatchBlock>(std::string(kClientId) + ".latch", kMaxDraws * kDrawStride);
@@ -250,30 +238,25 @@ namespace DCLF::Features::BloodSplatter::BloodSplatterDraws
 		// The flare's t3, the adapted luminance, is one of the HDR effect's luminance targets.
 		for (auto t = static_cast<std::int32_t>(RE::RENDER_TARGET::kHDR_DOWNSAMPLE1); t <= static_cast<std::int32_t>(RE::RENDER_TARGET::kHDR_DOWNSAMPLE13); ++t)
 			client->inputs.AddEngine(static_cast<RE::RENDER_TARGET>(t));
-		if (!FrameAnchors::EngineTexture(FrameAnchors::Colour(0))) {
-			logger::warn("[DCLF] blood splatter: the back buffer cannot be imported; the screen blood stays the engine's");
-			return true;
-		}
+		if (!FrameAnchors::EngineTexture(FrameAnchors::Colour(0)))
+			::RenderGraph::Fatal("blood splatter", "the back buffer cannot be imported");
 		namespace RF = ::RenderGraph::Frame;
 		// The key imports the back buffer when a revision starts. A revision that carries a new slot registers the client again
 		// and waits for the UI stage's build, so a batch never meets a graph built for another back buffer.
 		state.clients.Declare<TargetKey>(
 			0, client, RF::DependsOn(RF::Vars::DisplaySize(), RF::Vars::PresenterFormat()),
 			[](const RF::Inputs&) -> std::optional<TargetKey> { return TargetKey{ FrameAnchors::EngineTexture(FrameAnchors::Colour(0)) }; },
-			[client](const TargetKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key.target, a_desc); },
-			"the screen blood stays the engine's");
-		return true;
+			[client](const TargetKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key.target, a_desc); });
 	}
 
 	bool CanTake()
 	{
-		// Until a revision registers the client, the engine draws the batch.
 		return GetState().clients.CanTake(0, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Ui));
 	}
 
-	std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader)
+	std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building)
 	{
-		return GetState().programs.Get(a_key, a_shader);
+		return GetState().programs.Get(a_key, a_shader, a_building);
 	}
 
 	void Keep(Family::Owners&& a_owners)
@@ -295,8 +278,6 @@ namespace DCLF::Features::BloodSplatter::BloodSplatterDraws
 	std::string Status()
 	{
 		const auto& state = GetState();
-		if (!Enabled())
-			return "off (not graph mode)";
 		return fmt::format("{} runs ({} drawn), {} draws, {} programs", state.clients.Runs(), state.clients.Executed(), state.clients.Draws(),
 			state.programs.Built());
 	}

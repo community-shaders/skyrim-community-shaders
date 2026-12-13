@@ -136,10 +136,10 @@ namespace DCLF::Features::Precipitation
 			float vParams = 0.0f;
 		};
 
-		/** @brief Why a precipitation draw stays undrawn, logged once per reason. */
-		Util::ReasonLog& NativeRefusals()
+		/** @brief Why a precipitation draw is not drawn. */
+		Family::RefusalLog& NativeRefusals()
 		{
-			static Util::ReasonLog log("[DCLF] precipitation: a rain or snow draw is not drawn", spdlog::level::warn);
+			static Family::RefusalLog log("[DCLF] precipitation: a rain or snow draw is not drawn");
 			return log;
 		}
 
@@ -400,9 +400,9 @@ namespace DCLF::Features::Precipitation
 			return true;
 		}
 
-		/** @brief Layer a_layer of a captured fall as a Draw, or why not. The run's headers are resolved already. */
+		/** @brief Layer a_layer of a captured fall as a Draw, or why not (with a_detail when there is more to say). The run's headers are resolved already. */
 		const char* BuildDraw(const Fall& a_fall, std::uint32_t a_layer, const Captured& a_captured, const Frame& a_frame, std::uint32_t a_raindrop, Draw& a_draw,
-			Family::Owners& a_owners)
+			Family::Owners& a_owners, std::string& a_detail)
 		{
 			// Refractive rain takes Rain Refraction's alpha blending in place of SetupGeometry's additive mode.
 			ID3D11BlendState* blend = globals::features::rainRefraction.RefractiveRainBlendStateFor(a_fall.technique, a_frame.rainRefraction);
@@ -449,18 +449,16 @@ namespace DCLF::Features::Precipitation
 			const auto* shader = Global<const RE::BSShader*>(Address::kParticleShader);
 			if (!shader)
 				return "no particle shader";
-			a_draw.program = PrecipitationDraws::Program(a_draw.key, *shader);
+			bool building = false;
+			a_draw.program = PrecipitationDraws::Program(a_draw.key, *shader, &building);
 			if (!a_draw.program)
-				return "its ORG program is not built yet";
+				return building ? Family::kProgramBuilding : "its program cannot be built";
 
 			// The vertex stage reads every attribute the precipitation geometry has (position, the two texture coordinates).
 			Family::Geometry geometry;
-			std::string detail;
-			if (const auto result = Family::LatchGeometry(a_fall.shape, 0, a_fall.triangles, ~0ull, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, a_owners, &detail);
-				result != Family::GeometryResult::Ok) {
-				NativeRefusals().Report(std::format("geometry: {}", Family::ReasonOf(result)), detail);
-				return "its geometry could not be read";
-			}
+			if (const auto result = Family::LatchGeometry(a_fall.shape, 0, a_fall.triangles, ~0ull, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, a_owners, &a_detail);
+				result != Family::GeometryResult::Ok)
+				return Family::ReasonOf(result);
 			c.vertexRef = geometry.vertexRef;
 			c.indexRef = geometry.indexRef;
 			c.vertexLayout[0] = static_cast<std::uint32_t>(geometry.layout);
@@ -481,6 +479,7 @@ namespace DCLF::Features::Precipitation
 					if (PrecipitationDraws::ReadPublished(id, c.textures[t]) != Family::InputResult::Graph)
 						return "a texture slot holds a published graph texture its client cannot read";
 				} else if (slot != Family::SlotResult::Ok) {
+					a_detail = GpuTextures::DescribeFailure(view, t, failure);
 					return "a texture it samples could not be imported";
 				}
 				c.samplers[t] = Family::SlotSampler(kSamplers[t][0], kSamplers[t][1], a_owners);
@@ -505,15 +504,9 @@ namespace DCLF::Features::Precipitation
 		const auto* captured = static_cast<const Captured*>(TicketPartOf(TicketPart::Precipitation));
 		if (!captured || captured->falls.empty())
 			return;
-		if (!FrameAnchors::IsRenderOwner() || !PrecipitationDraws::Available()) {
-			NativeRefusals().Report("the render thread does not own the frame, or the client is not made");
+		if (!PrecipitationDraws::CanTake())
 			return;
-		}
 		Family::BeginBatch();
-		if (!PrecipitationDraws::CanTake()) {
-			NativeRefusals().Report("the client's stage does not hold it at the blended draw");
-			return;
-		}
 		Frame frame;
 		if (const char* reason = ReadFrame(frame)) {
 			NativeRefusals().Report(reason);
@@ -521,12 +514,7 @@ namespace DCLF::Features::Precipitation
 		}
 		auto run = std::make_shared<Run>();
 		DrawConstants headerConstants{};
-		if (const char* reason = ResolveRunHeaders(*run, headerConstants)) {
-			NativeRefusals().Report(reason);
-			PrecipitationDraws::Keep(std::move(run->owners));
-			return;
-		}
-		if (!ResolveRaindrops(frame, *run, headerConstants)) {
+		if (!ResolveRunHeaders(*run, headerConstants) || !ResolveRaindrops(frame, *run, headerConstants)) {
 			PrecipitationDraws::Keep(std::move(run->owners));
 			return;
 		}
@@ -535,8 +523,9 @@ namespace DCLF::Features::Precipitation
 			for (std::uint32_t layer = 0; layer < fall.layers; ++layer) {
 				Draw draw{};
 				Family::Owners owners;
-				if (const char* reason = BuildDraw(fall, layer, *captured, frame, headerConstants.raindropNormals, draw, owners)) {
-					NativeRefusals().Report(std::format("technique {}: {}", fall.technique, reason));
+				std::string detail;
+				if (const char* reason = BuildDraw(fall, layer, *captured, frame, headerConstants.raindropNormals, draw, owners, detail)) {
+					NativeRefusals().Report(std::format("technique {}: {}", fall.technique, reason), detail);
 					PrecipitationDraws::Keep(std::move(owners));
 					continue;
 				}

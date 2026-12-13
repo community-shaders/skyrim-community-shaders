@@ -6,7 +6,6 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Engine.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
@@ -17,9 +16,7 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
-#include "Utils/Hash.h"
-#include "Utils/Logging.h"
-#include "Utils/Switches.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Observed.h"
@@ -30,6 +27,9 @@
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/SharedConstants.h"
+#include "Utils/Hash.h"
+#include "Utils/Logging.h"
+#include "Utils/Switches.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/PassBuilders.h>
@@ -337,12 +337,9 @@ namespace DCLF::Features::Water::WaterDraws
 			return state;
 		}
 
-		/** @brief Makes the client for a_shape's view. Null, logged, when a target cannot be imported. */
+		/** @brief Makes the client for a_shape's view. Fatal when a target cannot be imported. */
 		std::shared_ptr<Client> MakeClient(const Shape& a_shape)
 		{
-			auto* host = RenderGraphRuntime::Get().Host();
-			if (!host)
-				return nullptr;
 			auto client = std::make_shared<Client>();
 			client->shape = a_shape;
 			client->id = a_shape.view == View::Mask ? "cs.water.mask" : "cs.water.surface";
@@ -354,16 +351,12 @@ namespace DCLF::Features::Water::WaterDraws
 				if (targets[i] < 0)
 					continue;
 				client->colours[i] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(targets[i])));
-				if (!client->colours[i]) {
-					logger::warn("[DCLF] water: the engine target {} cannot be imported; the {} stays the engine's", targets[i], client->id);
-					return nullptr;
-				}
+				if (!client->colours[i])
+					::RenderGraph::Fatal("water", std::format("the engine target {} cannot be imported for {}", targets[i], client->id));
 			}
 			client->depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN)));
-			if (!client->depth) {
-				logger::warn("[DCLF] water: the main depth cannot be imported; the {} stays the engine's", client->id);
-				return nullptr;
-			}
+			if (!client->depth)
+				::RenderGraph::Fatal("water", std::format("the main depth cannot be imported for {}", client->id));
 			ListInputs(a_shape.view, client->inputs);
 			return client;
 		}
@@ -487,7 +480,7 @@ namespace DCLF::Features::Water::WaterDraws
 					logger::info("[DCLF] water: the first {} run drawn by the graph", client->id);
 			};
 			a_desc.active = [client = a_client] { return client->pending; };
-			a_desc.segmentOnly = FrameAnchors::NamedByStage(a_desc.id);
+			a_desc.segmentOnly = true;
 			const auto late = a_client->inputs.Unregistered();
 			logger::info("[DCLF] water: the {} client is made (published inputs it may read: {}{})", a_client->id, a_client->inputs.Describe(),
 				late.empty() ? std::string() : std::format("; not published yet: {}", late));
@@ -495,27 +488,13 @@ namespace DCLF::Features::Water::WaterDraws
 		}
 	}
 
-	bool Available()
-	{
-		return GetState().clients.Available();
-	}
-
-	bool Setup()
+	void Setup()
 	{
 		auto& state = GetState();
-		if (const auto result = state.clients.BeginSetup())
-			return *result;
-		Family::StartStagePrecompile();
 		state.programs.Prebuild();
-		if (!::RenderGraph::Engine::GraphMode()) {
-			logger::warn("[DCLF] water: needs graph mode; the water stays the engine's");
-			return true;
-		}
 		namespace RF = ::RenderGraph::Frame;
 		for (const auto view : { View::Mask, View::Surface }) {
-			auto client = MakeClient({ .view = view });
-			if (!client)
-				continue;
+			const auto client = MakeClient({ .view = view });
 			// The targets are the engine's, made once with its other targets, and imported above. Only the capacity registers it again.
 			state.clients.Declare<ClientKey>(
 				static_cast<std::size_t>(view), client, RF::DependsOn(client->capacity->Var()),
@@ -523,14 +502,12 @@ namespace DCLF::Features::Water::WaterDraws
 					const auto* capacity = client->capacity->Get(a_in);
 					return ClientKey{ capacity ? *capacity : InitialExecutionDraws() };
 				},
-				[client](const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key, a_desc); }, "the water stays the engine's");
+				[client](const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key, a_desc); });
 		}
-		return true;
 	}
 
 	bool CanTake(View a_view)
 	{
-		// Until a revision registers the client, the engine draws the batch.
 		// The mask and the above-water surface are the deferred+water stage's. Under water the surface is the sun stage's.
 		return GetState().clients.CanTake(static_cast<std::size_t>(a_view), static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Deferred));
 	}
@@ -541,10 +518,10 @@ namespace DCLF::Features::Water::WaterDraws
 		return client ? client->inputs.Resolve(a_id, a_index) : Family::InputResult::NotListed;
 	}
 
-	std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader)
+	std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building)
 	{
 		DCLF_ZONE("CS.DCLF.Water.Program");
-		return GetState().programs.Get(a_key, a_shader);
+		return GetState().programs.Get(a_key, a_shader, a_building);
 	}
 
 	std::uint64_t ProgramEpoch()
@@ -568,8 +545,6 @@ namespace DCLF::Features::Water::WaterDraws
 	std::string Status()
 	{
 		const auto& state = GetState();
-		if (!Enabled())
-			return "off (not graph mode)";
 		return fmt::format("{} runs ({} drawn), {} draws, {} programs", state.clients.Runs(), state.clients.Executed(), state.clients.Draws(), state.programs.Built());
 	}
 }

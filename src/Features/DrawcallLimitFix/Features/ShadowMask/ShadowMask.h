@@ -182,19 +182,14 @@ namespace DCLF::Features::ShadowMask
 
 	Api::Feature Feature();
 
-	/** @brief Whether the family is on, which is graph mode (read at install). */
-	bool Enabled();
-
 	void InstallHooks();
 	void PreflightHooks();
 
 	namespace ShadowMaskDraws
 	{
-		/** @brief Whether the anchor and runtime are up. False for good once a client failed. */
-		bool Available();
-		/** @brief Makes both views' clients and queues their programs. Main thread. False while the graph has no host. */
-		bool Setup();
-		/** @brief Whether a_view's batch is taken now. Its client follows kSHADOW_MASK to a new slot after a format change. */
+		/** @brief Makes both views' clients and queues their programs. Main thread, at CS's setup. */
+		void Setup();
+		/** @brief Whether a_view's batch is taken now; a tap error when not. Its client follows kSHADOW_MASK to a new slot after a format change. */
 		bool CanTake(View a_view);
 		/** @brief How a_view's client reads the published id a bound slot exports. */
 		Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index);

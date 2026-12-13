@@ -53,17 +53,13 @@ namespace DCLF::Features::ShadowMask
 	void DrawWorldMasks(const float a_clear[4])
 	{
 		DCLF_ZONE("CS.DCLF.ShadowMask.Native");
-		static Util::ReasonLog skipped("[DCLF] shadow mask: the world masks are only cleared");
 		Family::BeginBatch();
 		// SetCurrentRenderTarget(0, kSHADOW_MASK, SRTM_CLEAR) with the clear colour RenderShadowMasks set: the clear lands before the
 		// anchor's run.
 		if (!::RenderGraph::Engine::Skeleton::ClearColour(RE::RENDER_TARGET::kSHADOW_MASK, a_clear))
-			skipped.Report("the skeleton did not take kSHADOW_MASK's clear");
-		// Until a revision registers the client, the masks are not drawn.
-		if (!ShadowMaskDraws::Available() || !ShadowMaskDraws::CanTake(View::World)) {
-			skipped.Report("the family cannot take them yet");
+			::RenderGraph::Fatal("shadow masks", "kSHADOW_MASK's clear at the world's masks was not taken");
+		if (!ShadowMaskDraws::CanTake(View::World))
 			return;
-		}
 		auto run = std::make_shared<Run>();
 		run->view = View::World;
 		// The light set the render half adopted. Its lights gave their maps back on the game side once it was made.
@@ -89,7 +85,7 @@ namespace DCLF::Features::ShadowMask
 		constexpr float kClear[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
 		if (!::RenderGraph::Engine::Skeleton::ClearColour(RE::RENDER_TARGET::kSHADOW_MASK, kClear))
 			::RenderGraph::Fatal("shadow masks", "kSHADOW_MASK's clear at a native menu scene render was not taken");
-		if (!ShadowMaskDraws::Available() || !ShadowMaskDraws::CanTake(View::Menu))
+		if (!ShadowMaskDraws::CanTake(View::Menu))
 			return;
 		auto run = std::make_shared<Run>();
 		run->view = View::Menu;
@@ -104,14 +100,12 @@ namespace DCLF::Features::ShadowMask
 
 	void PreflightHooks()
 	{
-		if (!Enabled())
-			return;
 		HookSites::RequireSkippingCall("Main::RenderPlayerView's shadow masks call", RenderShadowMasksSite(), "in graph mode");
 	}
 
 	void InstallHooks()
 	{
 		stl::write_thunk_call<RenderShadowMasks>(RenderShadowMasksSite());
-		Family::AddSetup("shadow mask", [] { return ShadowMaskDraws::Setup(); });
+		Family::AddSetup("shadow mask", &ShadowMaskDraws::Setup);
 	}
 }

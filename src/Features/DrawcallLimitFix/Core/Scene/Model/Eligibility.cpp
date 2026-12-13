@@ -71,7 +71,7 @@ namespace DCLF::Eligibility
 			return Ineligible::None;
 		}
 
-		/** @brief Logs a refused skin once per geometry, a few times a session. The engine keeps such a shape, so its shadow is the engine's alone. */
+		/** @brief Logs a refused skin once per geometry, a few times a session. Nothing draws such a shape. */
 		void NoteSkinShape(const SceneCapture::LeafView& a_leaf)
 		{
 			constexpr std::size_t kMax = 64;
@@ -90,8 +90,9 @@ namespace DCLF::Eligibility
 				lod = std::max<std::uint32_t>(lod, p.lodByte);
 			}
 			static const REL::Relocation<const RE::NiRTTI*> dismemberSkinInstance{ RE::BSDismemberSkinInstance::Ni_RTTI };
-			logger::info("[DCLF] skin shape left to the engine: '{}' under '{}': {} bones ({} palette rows fit: {}), {} partitions (max {}), {} vertex layouts, LOD byte "
-						 "max {}, {} instance, {} shown flags",
+			logger::info(
+				"[DCLF] skin shape not drawn: '{}' under '{}': {} bones ({} palette rows fit: {}), {} partitions (max {}), {} vertex layouts, LOD byte "
+				"max {}, {} instance, {} shown flags",
 				a_leaf.node->name ? a_leaf.node->name : "", a_leaf.parent && a_leaf.parent->name ? a_leaf.parent->name : "", g.boneCount,
 				g.boneCount * SkinPalettes::kRowsPerBone, SkinPalettes::Fits(g.boneCount * SkinPalettes::kRowsPerBone), g.partitions.size(), kMaxSkinPartitions,
 				layouts.size(), lod, g.skinRtti == dismemberSkinInstance.get() ? "dismember" : "other", g.shown.size());

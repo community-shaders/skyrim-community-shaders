@@ -1,9 +1,6 @@
-// Blood splatter feature entry. On in graph mode.
+// Blood splatter: the screen blood drawn by the render graph.
 
 #include "Features/DrawcallLimitFix/Features/BloodSplatter/BloodSplatter.h"
-
-#include "RenderGraph/Engine/Engine.h"
-#include "Utils/Switches.h"
 
 #include <string>
 
@@ -13,22 +10,14 @@ namespace DCLF::Features::BloodSplatter
 	{
 		void Install(Api::InstallContext&)
 		{
-			if (!Enabled())
-				return;
 			InstallHooks();
-			logger::info("[DCLF] blood splatter: on (graph mode): the screen blood is drawn at the EngineDraws anchor");
+			logger::info("[DCLF] blood splatter: the screen blood is drawn at the EngineDraws anchor");
 		}
 
 		std::string Status()
 		{
 			return BloodSplatterDraws::Status();
 		}
-	}
-
-	bool Enabled()
-	{
-		static const bool enabled = ::RenderGraph::Engine::GraphMode();
-		return enabled;
 	}
 
 	Api::Feature Feature()

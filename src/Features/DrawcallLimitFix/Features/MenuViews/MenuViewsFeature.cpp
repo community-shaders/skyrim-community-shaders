@@ -60,7 +60,7 @@ namespace DCLF::Features::MenuViews
 													   Menu3DRender::func.address() != 0, LocalMapRender::func.address() != 0));
 		}
 
-		/** @brief CS_DCLF_WORLD_MEMBRANES as read at install: whether graph modes draw the world's membranes. */
+		/** @brief CS_DCLF_WORLD_MEMBRANES as read at install: whether CS draws the world's membranes. */
 		bool g_worldMembranes = true;
 
 		void Install(Api::InstallContext& a_context)
@@ -78,7 +78,7 @@ namespace DCLF::Features::MenuViews
 			if (g_worldMembranes)
 				Scenes::Native::RegisterWorldMembranesCapture();
 			InstallSceneHooks();
-			Family::AddSetup("menu scenes", [] { return Scenes::SceneDraws::Setup(); });
+			Family::AddSetup("menu scenes", &Scenes::SceneDraws::Setup);
 		}
 	}
 
@@ -92,7 +92,7 @@ namespace DCLF::Features::MenuViews
 
 	bool WorldMembranesEnabled()
 	{
-		return g_worldMembranes && ::RenderGraph::Engine::GraphMode();
+		return g_worldMembranes;
 	}
 
 	void DrawWorldMembranes()

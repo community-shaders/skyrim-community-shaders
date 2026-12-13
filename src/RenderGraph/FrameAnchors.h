@@ -313,7 +313,7 @@ namespace FrameAnchors
 		Failed,    // the epoch failed (its clients are dropped at the next poll), or the graph stopped
 	};
 
-	/** @brief Run's result. True only for Ran. For any other status, a caller that withheld the engine's work draws it through the engine. */
+	/** @brief Run's result. True only for Ran. For any other status, the work it was run for is not drawn. */
 	struct RunResult
 	{
 		RunStatus status = RunStatus::Idle;

@@ -153,9 +153,15 @@ namespace DCLF::Features::BloodSplatter
 		return true;
 	}
 
+	/** @brief Whether a frame can show blood: the world's, and a menu's over it, whose frozen background keeps the blood. */
+	bool ShowsBlood(Snapshot::FrameKind a_kind)
+	{
+		return a_kind == Snapshot::FrameKind::World || a_kind == Snapshot::FrameKind::MenuOverWorld;
+	}
+
 	void CaptureBlock(Snapshot::Builder& a_builder)
 	{
-		if (a_builder.Built().kind != Snapshot::FrameKind::World)
+		if (!ShowsBlood(a_builder.Built().kind))
 			return;
 		auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::Main::WorldRootCamera());
 		if (!camera)
@@ -195,6 +201,10 @@ namespace DCLF::Features::BloodSplatter
 		a_out.clear();
 		const Block* block = Snapshot::CurrentBlock<Block>();
 		if (!block) {
+			// The main menu's frames run the point too.
+			const auto snapshot = Snapshot::Current();
+			if (snapshot && !ShowsBlood(snapshot->kind))
+				return true;
 			a_why = "no screen blood block in the adopted snapshot";
 			return false;
 		}
@@ -313,9 +323,10 @@ namespace DCLF::Features::BloodSplatter
 					continue;
 				}
 				draw.key.colourFormats[0] = format;
-				draw.program = BloodSplatterDraws::Program(draw.key, *shader);
+				bool building = false;
+				draw.program = BloodSplatterDraws::Program(draw.key, *shader, &building);
 				if (!draw.program) {
-					Refusals().Report(std::format("descriptor {:#x}: its program is not built yet", pixelDescriptor));
+					Refusals().Report(std::format("descriptor {:#x}", pixelDescriptor), building ? Family::kProgramBuilding : "its program cannot be built");
 					continue;
 				}
 				Family::Owners owners;
@@ -380,8 +391,9 @@ namespace DCLF::Features::BloodSplatter
 		{
 			static void thunk()
 			{
-				if (!BloodSplatterDraws::Available() || (Family::BeginBatch(), !BloodSplatterDraws::CanTake()))
+				if (!BloodSplatterDraws::CanTake())
 					return;
+				Family::BeginBatch();
 				auto run = BuildRun();
 				if (!run)
 					return;
@@ -403,8 +415,6 @@ namespace DCLF::Features::BloodSplatter
 
 	void PreflightHooks()
 	{
-		if (!Enabled())
-			return;
 		HookSites::RequireSkippingCall("Main::Draw's call of RenderScreenSplatter", ScreenSplatterSite(), "in the render graph modes");
 	}
 
@@ -413,7 +423,7 @@ namespace DCLF::Features::BloodSplatter
 		Snapshot::RegisterCapture(&CaptureBlock);
 		stl::write_thunk_call<RenderScreenSplatter>(ScreenSplatterSite());
 		// The client is made on the main thread once the graph runs, before any blood is drawn.
-		Family::AddSetup("blood splatter", [] { return BloodSplatterDraws::Setup(); });
+		Family::AddSetup("blood splatter", &BloodSplatterDraws::Setup);
 		logger::info("[DCLF] blood splatter: drawn from ScreenSplatter's root at Main::Draw's RenderScreenSplatter call");
 	}
 }

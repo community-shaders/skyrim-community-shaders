@@ -1996,8 +1996,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 	bool Owns(std::int32_t a_scheme)
 	{
-		if (!::RenderGraph::Engine::GraphMode())
-			return false;
 		// The schemes whose draws CS computes as the engine does (draw order included): the inventory's item (1, 2) with its
 		// enchantment membranes, the book (3, its pages sample the kBOOK_TEXT targets), MistMenu (4: the main menu, a loading screen, and a
 		// loading model with its shadow maps, depth pass and masks), the stats menu's constellations and the lockpicking menu's lock (7).
@@ -2169,8 +2167,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 	void RenderLocalMap(const void* a_renderer)
 	{
 		auto& state = GetLocalMap();
-		// Outside the UI stage that holds its clients (a frame that closes the map) nothing of the local map can be drawn.
-		if (!SceneDraws::Available() || !SceneDraws::CanTake(View::LocalMap))
+		if (!SceneDraws::CanTake(View::LocalMap))
 			return;
 		const auto scene = CollectLocalMap(a_renderer);
 		if (!scene.camera)
@@ -2573,7 +2570,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		 */
 		std::shared_ptr<const void> CaptureWorldMembranes()
 		{
-			if (!ViewEnabled(View::WorldMembrane))
+			if (!WorldMembranesEnabled())
 				return nullptr;
 			static std::deque<std::shared_ptr<WorldMembraneCapture>> retained;
 			while (!retained.empty() && retained.front().use_count() == 1)
@@ -2708,7 +2705,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				logger::info("[DCLF] world membranes: a frame draws none: {} ({} shader effects)", a_why, a_effects);
 			}
 		};
-		if (!ViewEnabled(View::WorldMembrane) || !SceneDraws::Available())
+		if (!WorldMembranesEnabled())
 			return;
 		// The game half's copy: the effect data's attach walk (AE 17330) gave the effects' Lighting geometries the shared effect data,
 		// which adds their membrane pass.
@@ -2722,7 +2719,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				logger::info("[DCLF] world membranes: the first frame with shader effects ({})", effects);
 		}
 		if (!SceneDraws::CanTake(View::WorldMembrane))
-			return skipped("its client cannot take a batch now", effects);
+			return;
 		const auto in = SampleWorldInputs();
 		ShadowCameras::Planes planes;
 		RE::NiTransform camera;

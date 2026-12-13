@@ -36,7 +36,7 @@ namespace DCLF::Features::Water
 
 		const char* NameOf(View a_view) { return a_view == View::Mask ? "mask" : "surface"; }
 
-		/** @brief The batches left out, each logged once per reason. */
+		/** @brief The batches not drawn. */
 		Family::RefusalLog& Refusals()
 		{
 			static Family::RefusalLog log("[DCLF] water: a batch is not drawn");
@@ -58,8 +58,10 @@ namespace DCLF::Features::Water
 			constexpr auto main = RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
 			const auto& depths = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils;
 			a_depthFormat = FormatOf(depths[main].views[0]);
-			if (!a_depthFormat)
+			if (!a_depthFormat) {
+				Refusals().Report("the main depth has no format");
 				return false;
+			}
 
 			for (std::size_t h = 0; h < kHeaderRegisters.size(); ++h) {
 				if (!HeadersRead(a_view)) {
@@ -162,11 +164,6 @@ namespace DCLF::Features::Water
 			std::uint32_t cpuVariant = 0;
 			if (a_epoch)
 				Indirect::ReachBatch(view, cpuWater, cpuVariant);
-			if (!FrameAnchors::IsRenderOwner() || !WaterDraws::Available()) {
-				if (cpuWater)
-					Refusals().Report(std::format("a CPU-driven frame's {} batch", NameOf(view)), "the water family cannot draw");
-				return;
-			}
 			const ::RenderGraph::Engine::Native::WorldPass::Scope world(
 				view == View::Mask ? ::RenderGraph::Engine::Native::WorldPass::Point::WaterMask : ::RenderGraph::Engine::Native::WorldPass::Point::WaterSurface);
 			Native::BatchInputs inputs{ .view = view, .first = a_batch.first, .last = a_batch.last, .group = a_batch.group };
@@ -177,8 +174,6 @@ namespace DCLF::Features::Water
 			Run run;
 			run.view = view;
 			if (!ReadInputs(view, run, inputs.depthFormat) || !WaterDraws::CanTake(view)) {
-				if (cpuWater)
-					Refusals().Report(std::format("a CPU-driven frame's {} batch", NameOf(view)), "the water family does not take it yet");
 				WaterDraws::Keep(std::move(run.owners));
 				return;
 			}

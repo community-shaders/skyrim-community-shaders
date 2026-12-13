@@ -572,7 +572,7 @@ namespace DCLF::Features::Sky::Native
 				a_draw.key.descriptor = programInputs.descriptor;
 				a_draw.key.defineStage = Family::DefineStage::Pixel;
 				a_draw.key.variant = programInputs.variant;
-				// Cloud Shadows binds no depth target for its occlusion draws (SkyShaderHacks).
+				// Cloud Shadows' occlusion draws have no depth target.
 				if (!Family::DescribeStates(a_draw.key, blend, cloud.occlusion ? nullptr : depthStencil, raster)) {
 					a_why = "a state with no description";
 					return PassResult::Failed;
@@ -582,7 +582,7 @@ namespace DCLF::Features::Sky::Native
 				bool building = false;
 				a_draw.program = SkyDraws::Program(a_draw.key, shader, &building);
 				if (!a_draw.program) {
-					a_why = building ? "its program is still building" : "a program that cannot be built";
+					a_why = building ? Family::kProgramBuilding : "its program cannot be built";
 					return building ? PassResult::LeftOut : PassResult::Failed;
 				}
 				if (cloud.occlusion) {
@@ -590,7 +590,7 @@ namespace DCLF::Features::Sky::Native
 					occlusionKey.maskedTargets = 1;
 					a_draw.occlusionProgram = SkyDraws::Program(occlusionKey, shader, &building);
 					if (!a_draw.occlusionProgram) {
-						a_why = building ? "its occlusion program is still building" : "an occlusion program that cannot be built";
+						a_why = building ? Family::kProgramBuilding : "its occlusion program cannot be built";
 						return building ? PassResult::LeftOut : PassResult::Failed;
 					}
 				}
@@ -704,8 +704,7 @@ namespace DCLF::Features::Sky::Native
 			std::array<ID3D11ShaderResourceView*, 3> views{};
 			for (std::uint32_t t = 0; t < 3; ++t)
 				views[t] = used[t] ? textures[t] : nullptr;
-			// A texture still streaming in leaves the draw out, as a building program does: handed to the engine, a face's cloud
-			// layer would reach Cloud Shadows' D3D11 path.
+			// A texture still streaming in leaves the draw out, as a building program does.
 			bool streaming = false;
 			auto* slots = SlotsOf(views, used, a_why, streaming);
 			if (!slots)
@@ -743,7 +742,7 @@ namespace DCLF::Features::Sky::Native
 
 		/**
 		 * @brief Takes a pass's result for the draw it built last: a draw whose program still builds or whose texture still streams in
-		 * is dropped (a_why says which, and is cleared), and the rest of the batch is drawn. False when it failed.
+		 * is dropped and the rest of the batch is drawn; a_why then says why the last one was dropped. False when it failed.
 		 */
 		bool Take(PassResult a_result, std::vector<Draw>& a_draws, View a_view, std::uint32_t a_technique, std::string& a_why)
 		{
@@ -751,7 +750,6 @@ namespace DCLF::Features::Sky::Native
 				a_draws.pop_back();
 				const char* view = a_view == View::Main ? "main" : a_view == View::Face ? "face" : a_view == View::Glare ? "glare" : "sun";
 				LeftOut().Report(std::format("a {} draw of technique {}", view, a_technique), a_why);
-				a_why.clear();
 			}
 			return a_result != PassResult::Failed;
 		}
@@ -1235,9 +1233,8 @@ namespace DCLF::Features::Sky::Native
 			const ShadowCameras::Planes* planes = nullptr;
 			const std::vector<RootObject>* objects = nullptr;
 			std::vector<FacePass> passes;
-			std::string why;
-			// The main camera's cull leaves sky-object effects out (they are not the sky family's); a face fails on them.
-			bool skipEffects = false;
+			// The sky-object effects in view. The main camera's are not the sky family's.
+			std::vector<std::string_view> effects;
 			// The main camera's cull registers every sky object that is not hidden, whatever its bound (parity: the engine's main
 			// accumulator held exactly these). A face tests each object's bound.
 			bool noBounds = false;
@@ -1245,7 +1242,7 @@ namespace DCLF::Features::Sky::Native
 			/** @brief An always-drawn object skips its own bound test; its children test theirs (as the engine's cull does). */
 			void Visit(std::uint32_t a_index, bool a_always)
 			{
-				if (a_index >= objects->size() || !why.empty())
+				if (a_index >= objects->size())
 					return;
 				const auto& object = (*objects)[a_index];
 				const bool always = a_always || object.always;
@@ -1257,8 +1254,7 @@ namespace DCLF::Features::Sky::Native
 						Visit(child, false);
 					break;
 				case RootObject::Kind::Effect:
-					if (!skipEffects)
-						why = std::format("a sky-object effect is in view ({})", object.name);
+					effects.push_back(object.name);
 					break;
 				case RootObject::Kind::Pass:
 					passes.push_back({ &object.pass, object.passId, object.sub, object.billboard, &object.relative });
@@ -1300,8 +1296,8 @@ namespace DCLF::Features::Sky::Native
 
 		/**
 		 * @brief The passes the engine's face cull of the sky root would register, in the engine's draw order: the sky batch by
-		 * technique, sub-group and newest first, then the cloud layers (geometry group 13) in registration order. False, with a_why,
-		 * when the face shows something the native face cannot draw (a sky-object effect).
+		 * technique, sub-group and newest first, then the cloud layers (geometry group 13) in registration order. A face's
+		 * sky-object effects are left out, reported. False, with a_why, without a sky root.
 		 */
 		bool RootPasses(const RE::NiFrustum& a_frustum, const RE::NiTransform& a_world, bool a_face, std::vector<FacePass>& a_batch,
 			std::vector<FacePass>& a_clouds, std::string& a_why)
@@ -1320,14 +1316,14 @@ namespace DCLF::Features::Sky::Native
 			cull.planes = &planes;
 			cull.objects = &root->objects;
 			cull.passes.clear();
-			cull.why.clear();
-			cull.skipEffects = !a_face;
+			cull.effects.clear();
 			cull.noBounds = !a_face;
 			// TESWaterReflections::Update holds the sky root always drawn while it renders the faces (AE 0x140520570).
 			cull.Visit(0, a_face);
-			if (!cull.why.empty()) {
-				a_why = cull.why;
-				return false;
+			if (a_face) {
+				static Family::RefusalLog leftOut("[DCLF] sky: a reflection face is drawn without a sky-object effect");
+				for (const auto effect : cull.effects)
+					leftOut.Report(effect);
 			}
 			Order(cull.passes, a_batch, a_clouds);
 			return true;

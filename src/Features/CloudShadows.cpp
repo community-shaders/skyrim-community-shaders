@@ -69,37 +69,13 @@ CloudShadows::Settings CloudShadows::GetCommonBufferData()
 	return data;
 }
 
-void CloudShadows::FlushQueuedLayerOps()
-{
-	if (auto ops = ORGCloudShadows::Get().TakeLayerOps(); !ops.empty())
-		ApplyLayerOps(ops);
-}
-
-void CloudShadows::ApplyLayerOps(const std::vector<ORGCloudShadows::LayerOp>& a_ops)
-{
-	// In graph mode only an engine-drawn face's ops get here (QueueLayerOp is fatal for the rest).
-	if (!a_ops.empty())
-		ORGCloudShadows::NoteD3D11Work();
-	auto context = globals::d3d::context;
-	float black[4] = { 0, 0, 0, 0 };
-	for (const auto& op : a_ops) {
-		if (op.src == ORGCloudShadows::kClearOp) {
-			context->ClearRenderTargetView(cloudShadowLayerRTVs[op.dst][op.face], black);
-			continue;
-		}
-		UINT subresource = D3D11CalcSubresource(0, op.face, cubemapMipLevels);
-		context->CopySubresourceRegion(texCloudShadowLayers[op.dst]->resource.get(), subresource, 0, 0, 0,
-			texCloudShadowLayers[op.src]->resource.get(), subresource, nullptr);
-	}
-}
-
 void CloudShadows::ClearLayerFace(int a_layer, int a_face, LayerOpPoint a_point)
 {
 	const ORGCloudShadows::LayerOp op{ static_cast<std::uint8_t>(a_layer), ORGCloudShadows::kClearOp, static_cast<std::uint8_t>(a_face) };
 	if (ORGCloudShadows::Get().QueueLayerOp(a_point, op))
 		return;
-	FlushQueuedLayerOps();
-	ApplyLayerOps({ op });
+	const float black[4] = { 0, 0, 0, 0 };
+	globals::d3d::context->ClearRenderTargetView(cloudShadowLayerRTVs[a_layer][a_face], black);
 }
 
 void CloudShadows::CopyLayerFace(int a_to, int a_from, int a_face, LayerOpPoint a_point)
@@ -107,8 +83,9 @@ void CloudShadows::CopyLayerFace(int a_to, int a_from, int a_face, LayerOpPoint 
 	const ORGCloudShadows::LayerOp op{ static_cast<std::uint8_t>(a_to), static_cast<std::uint8_t>(a_from), static_cast<std::uint8_t>(a_face) };
 	if (ORGCloudShadows::Get().QueueLayerOp(a_point, op))
 		return;
-	FlushQueuedLayerOps();
-	ApplyLayerOps({ op });
+	const UINT subresource = D3D11CalcSubresource(0, a_face, cubemapMipLevels);
+	globals::d3d::context->CopySubresourceRegion(texCloudShadowLayers[a_to]->resource.get(), subresource, 0, 0, 0,
+		texCloudShadowLayers[a_from]->resource.get(), subresource, nullptr);
 }
 
 void CloudShadows::CheckResourcesSide(int side, LayerOpPoint a_point)
@@ -180,12 +157,9 @@ void CloudShadows::SkyShaderHacks()
 {
 	auto context = globals::d3d::context;
 
-	// Outside the capture, a cloud layer reads the occlusion of the layers up to and including itself. In graph mode this
-	// runs only for a cloud draw the engine makes on D3D11 (DCLF clears the flags of the draws it takes).
+	// Outside the capture, a cloud layer reads the occlusion of the layers up to and including itself.
 	if (bindLayerSelfShadow) {
 		bindLayerSelfShadow = false;
-		ORGCloudShadows::NoteD3D11Work();
-		FlushQueuedLayerOps();
 		ID3D11ShaderResourceView* selfShadowSRV = texCloudShadowLayers[currentLayerForDraw]->srv.get();
 		context->PSSetShaderResources(26, 1, &selfShadowSRV);
 	}
@@ -198,8 +172,7 @@ void CloudShadows::SkyShaderHacks()
 
 	auto reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS];
 
-	// The draw's targets, from the engine's shadow state (the flush has just applied it; in graph mode its binds stay in the
-	// engine's context handle). A reflection face is the cube target with its face as the view, and SetDirtyStates then binds that face alone.
+	// The draw's targets, from the engine's shadow state (the flush has just applied it). A reflection face is the cube target with its face as the view, and SetDirtyStates then binds that face alone.
 	// The faces can be tripwire handles: DXVK's context takes what they wrap.
 	using RenderGraph::Engine::Tripwire::Unwrap;
 	const auto& shadowState = CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState)->GetRuntimeData();
@@ -212,10 +185,7 @@ void CloudShadows::SkyShaderHacks()
 	}
 
 	if (side >= 0) {
-		// The engine draws this face's cloud layer on D3D11: what the graph has queued for the layers comes first.
-		ORGCloudShadows::NoteD3D11Work();
-		FlushQueuedLayerOps();
-		CheckResourcesSide(side);
+		CheckResourcesSide(side, LayerOpPoint::SkyReflections);
 
 		int layer = currentLayerForDraw;
 
@@ -346,7 +316,6 @@ void CloudShadows::ReflectionsPrepass()
 			if (graphCopy)
 				occlusionChanged = false;
 		} else if (std::exchange(occlusionChanged, false)) {
-			FlushQueuedLayerOps();
 			context->CopyResource(OcclusionCopy()->resource.get(), texCloudShadowLayers[kMaxCloudLayers - 1]->resource.get());
 		}
 		globals::profiler->EndPass();
@@ -384,7 +353,6 @@ Texture2D* CloudShadows::OcclusionCopy()
 	texCubemapCloudOccCopy = new Texture2D(firstLayer->desc, "CloudShadows::CubemapCloudOccCopy");
 	texCubemapCloudOccCopy->CreateSRV(srvDesc);
 	// Bound for self shadowing before the first reflections prepass fills it
-	FlushQueuedLayerOps();
 	globals::d3d::context->CopyResource(texCubemapCloudOccCopy->resource.get(), firstLayer->resource.get());
 	return texCubemapCloudOccCopy;
 }
@@ -414,7 +382,6 @@ void CloudShadows::EarlyPrepass()
 	// Draws outside the reflections pass read t25 too. The graph's copy runs only at the ReflectionsPrepass anchor.
 	if (!ORGCloudShadows::Get().IsActive() && OcclusionCurrent() && std::exchange(occlusionChanged, false)) {
 		globals::profiler->BeginPass("CloudShadows::OcclusionCopy");
-		FlushQueuedLayerOps();
 		globals::d3d::context->CopyResource(OcclusionCopy()->resource.get(), texCloudShadowLayers[kMaxCloudLayers - 1]->resource.get());
 		globals::profiler->EndPass();
 	}

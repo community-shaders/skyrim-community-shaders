@@ -927,7 +927,7 @@ namespace DCLF
 			(*requested)->done.wait(false, std::memory_order_acquire);
 			const auto& artifact = *(*requested)->artifact;
 			if (!artifact) {
-				// A failed build is a shader bug: DCLF would quietly leave the draws to the engine.
+				// A failed build is a shader bug, and nothing else draws what needs it.
 				RenderGraph::Fatal("DCLF shaders", fmt::format("ORG precompile {} {} {:08X} failed: {}", type == RE::BSShader::Type::Lighting ? "Lighting" : "Utility",
 						a_pixel ? "PS" : "VS", a_descriptor, artifact.diagnostics.substr(0, 1500)));
 			}
@@ -1311,7 +1311,7 @@ namespace DCLF
 		const auto& family = Extensions::DrawFamilies()[f];
 		if (IsDrawFamilyForward(user)) {
 			FinishEntry(*drawFamilyForwardEntries[f], nullptr, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
-				// A failed build is a shader bug: DCLF would quietly leave the draws to the engine.
+				// A failed build is a shader bug, and nothing else draws what needs it.
 				RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of the forward {} {} failed:\n{}", family.name, a_stage ? "PS" : "VS", a_artifact.diagnostics.substr(0, 1500)));
 			});
 			a_finished.drawFamilyForward[f] = true;
@@ -1320,7 +1320,7 @@ namespace DCLF
 		auto& entry = *drawFamilyEntries[f];
 		FinishEntry(entry, nullptr, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
 			static constexpr const char* kStages[] = { "VS", "PS", "VS (depth)", "PS (depth)", "VS (colour 2)", "PS (colour 2)" };
-			// A failed build is a shader bug: DCLF would quietly leave the draws to the engine.
+			// A failed build is a shader bug, and nothing else draws what needs it.
 			RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of {} {} failed; {}:\n{}", family.name, kStages[a_stage], family.nativeNote, a_artifact.diagnostics.substr(0, 1500)));
 		});
 		if (entry.program) {
@@ -1368,7 +1368,7 @@ namespace DCLF
 					OnDemandOutcome(fmt::format("Utility technique {:08X}", technique).c_str(), entry.onDemand, entry.requested,
 						{ { kOnDemandVertex, &ArtifactOf(entry.stages[0]) }, { kOnDemandPixel, &ArtifactOf(entry.stages[1]) } });
 					FinishEntry(entry, &laneStats.shadowReady, laneStats.shadowFailed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
-						// A failed build is a shader bug: DCLF would quietly leave the draws to the engine.
+						// A failed build is a shader bug, and nothing else draws what needs it.
 						RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of Utility {} {:08X} failed:\n{}", a_stage ? "PS" : "VS", technique, a_artifact.diagnostics.substr(0, 1500)));
 					});
 					a_finished.shadow.push_back(technique);
@@ -1376,7 +1376,7 @@ namespace DCLF
 				continue;
 			case StageUser::Forward:
 				FinishEntry(*forwardEntries.find(id)->second, nullptr, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
-					// A failed build is a shader bug: DCLF would quietly leave the draws to the engine.
+					// A failed build is a shader bug, and nothing else draws what needs it.
 					RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of the forward {} {} failed:\n{}", fmt::format("Lighting VS {:08X} PS {:08X}", vertex, pixel), a_stage ? "PS" : "VS",
 							a_artifact.diagnostics.substr(0, 1500)));
 				});
@@ -1394,7 +1394,7 @@ namespace DCLF
 					const auto& family = Extensions::ProgramFamilies()[f];
 					auto& entry = *familyEntries[f].find(id)->second;
 					FinishEntry(entry, &laneStats.ready, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
-						// A failed build is a shader bug: DCLF would quietly leave the draws to the engine.
+						// A failed build is a shader bug, and nothing else draws what needs it.
 						RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of {} {}{} {:08X} failed; its {}:\n{}", family.name, a_stage == 0 || a_stage == 3 ? "VS" : "PS",
 								a_stage >= 3 ? " (pulled)" : "", a_stage == 0 || a_stage == 3 ? vertex : pixel,
 								family.nativeNote, a_artifact.diagnostics.substr(0, 1500)));
@@ -1415,7 +1415,7 @@ namespace DCLF
 			FinishEntry(entry, &laneStats.ready, laneStats.failed, [&](std::size_t a_stage, const org::services::ShaderArtifact& a_artifact) {
 				static constexpr const char* kStages[] = { "VS", "PS", "PS (depth)", "VS (pulled)", "PS (pulled depth)", "PS (pulled)", "VS (pulled depth)",
 					"VS (pulled depth texture)" };
-				// A failed build is a shader bug: DCLF would quietly leave the draws to the engine.
+				// A failed build is a shader bug, and nothing else draws what needs it.
 				RenderGraph::Fatal("DCLF shaders", fmt::format("SPIR-V build of Lighting {} {:08X} failed:\n{}", kStages[a_stage], a_stage == 0 || a_stage == 3 || a_stage == 6 || a_stage == 7 ? vertex : pixel,
 						a_artifact.diagnostics.substr(0, 1500)));
 			});

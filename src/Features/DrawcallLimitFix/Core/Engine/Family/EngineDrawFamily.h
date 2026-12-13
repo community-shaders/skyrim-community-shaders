@@ -51,13 +51,12 @@ namespace DCLF::Family
 	};
 
 	/**
-	 * @brief Adds a family's setup, which registers its clients. It runs at CS's setup, before the setup's graph build, so clients are
-	 * in their anchors' graphs before any world frame. A setup that returns false is retried on the main thread after every frame-job
-	 * wait until it succeeds. Install time, main thread.
+	 * @brief Install time, main thread. Adds a family's setup, which declares its clients. It runs at CS's setup, before the setup's
+	 * graph build, so the clients are in their anchors' graphs before any world frame.
 	 */
-	bool AddSetup(std::string_view a_family, std::function<bool()> a_setup);
+	void AddSetup(std::string_view a_family, std::function<void()> a_setup);
 
-	/** @brief Main thread, after every feature's SetupResources. Runs every family's setup once. */
+	/** @brief Main thread, once, after every feature's SetupResources. Runs every family's setup. The render graph must be up. */
 	void RunSetups();
 
 	/**
@@ -164,26 +163,34 @@ namespace DCLF::Family
 	const char* ReasonOf(InputResult a_result);
 
 	/**
-	 * @brief Why a family left out work it should have drawn. Each reason is logged once. In graph
-	 * mode CS_ORG_ENGINE_DRAW_TAP=1 makes a report a tap error (TapError::Refused); a texture a later batch takes is never one.
+	 * @brief Why a family left out work it should have drawn. Nothing else draws it, so a report is a tap error (TapError::Refused) that
+	 * names the family and the object. A program still building or a texture still streaming in is not one: its reason holds
+	 * GpuTextures::kLaterBatch, it is logged once, and a load hold waits for it (LoadHold::NoteLag).
 	 */
 	class RefusalLog
 	{
 	public:
 		explicit RefusalLog(std::string a_prefix) :
-			log(std::move(a_prefix), spdlog::level::warn) {}
+			prefix(a_prefix), later(std::move(a_prefix), spdlog::level::warn) {}
 
 		/** @brief Render thread. Reports a_reason, with a_detail when given. */
 		void Report(std::string_view a_reason, std::string_view a_detail = {});
 
 	private:
-		Util::ReasonLog log;
+		std::string prefix;
+		Util::ReasonLog later;
 	};
+
+	/** @brief Whether a refusal's reason says that a later batch draws the object (GpuTextures::kLaterBatch). */
+	bool DrawnLater(std::string_view a_why);
+
+	/** @brief The reason for a draw whose program the program service has not built yet. */
+	inline constexpr const char* kProgramBuilding = "its program is still building (a later batch takes it)";
 
 	/**
 	 * @brief The published ids a family client's draws can read, fixed when the client is made at setup.
 	 * Each graph build declares a read of every listed id that is registered, for ordering. The set only grows.
-	 * An id first published during play is an error until the graphs rebuild, and that batch goes to the engine.
+	 * An id first published during play is an error until the graphs rebuild.
 	 */
 	class PublishedInputs
 	{
@@ -279,14 +286,14 @@ namespace DCLF::Family
 	std::uint32_t KeptFrames();
 
 	/**
-	 * @brief Runs a_anchor for a client whose latched draws are ready. True when the run was submitted.
-	 * Any other status is an error, logged once per status, and nothing is retried.
+	 * @brief Runs a_anchor for a client whose latched draws are ready. True when the run was submitted. Anything else is a tap error, and
+	 * nothing is retried.
 	 */
 	bool RunClient(std::string_view a_family, std::string_view a_client, FrameAnchors::Anchor a_anchor, bool& a_pending);
 
 	/**
-	 * @brief Whether the graph draws a client's batch now. A batch while no open stage holds the client is a tap error.
-	 * One the stage's schedule does not hold yet lags, and nothing is drawn.
+	 * @brief Whether the graph draws a client's batch now: a revision registered it (a_registered), an open stage holds it, and the
+	 * stage's schedule has it on. Anything else is a tap error that names the family and the client, and nothing draws the batch.
 	 */
-	bool HeldForBatch(std::string_view a_family, std::string_view a_client, std::uint32_t a_segment, FrameAnchors::Anchor a_anchor = FrameAnchors::Anchor::EngineDraws);
+	bool HeldForBatch(std::string_view a_family, std::string_view a_client, bool a_registered, std::uint32_t a_segment, FrameAnchors::Anchor a_anchor);
 }

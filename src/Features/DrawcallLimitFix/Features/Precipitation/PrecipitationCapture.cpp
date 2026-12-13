@@ -16,7 +16,7 @@ namespace DCLF::Features::Precipitation
 	{
 		using Kind = GpuTextures::ViewKind;
 
-		/** @brief The inherent refusals, each logged once per reason. */
+		/** @brief The headers that cannot be read. */
 		Family::RefusalLog& Refusals()
 		{
 			static Family::RefusalLog log("[DCLF] precipitation: the rain and snow are not drawn");
@@ -24,7 +24,7 @@ namespace DCLF::Features::Precipitation
 		}
 	}
 
-	const char* ResolveRunHeaders(Run& a_run, DrawConstants& a_constants)
+	bool ResolveRunHeaders(Run& a_run, DrawConstants& a_constants)
 	{
 		for (std::size_t h = 0; h <= Water::kHeaderRegisters.size(); ++h) {
 			const bool raindrop = h == Water::kHeaderRegisters.size();
@@ -38,18 +38,18 @@ namespace DCLF::Features::Precipitation
 			if (result == Family::HeaderResult::Buffer) {
 				// A D3D11 buffer, as on Light Limit Fix's D3D11 path, cannot be imported, so nothing is drawn.
 				Refusals().Report(std::format("t{} is a D3D11 buffer the graph cannot read", reg), "turn on its feature's ORG path");
-				return "a header is a D3D11 buffer";
+				return false;
 			}
 			if (result != Family::HeaderResult::Ok) {
 				Refusals().Report(std::format("t{} could not be imported", reg), GpuTextures::DescribeFailure(view, reg, failure));
-				return "a header could not be imported";
+				return false;
 			}
 			std::uint32_t index = header.index;
 			if (!header.publishedId.empty()) {
 				const auto read = PrecipitationDraws::ReadPublished(header.publishedId, index);
 				if (read != Family::InputResult::Graph) {
 					Refusals().Report(std::format("t{} holds '{}'", reg, header.publishedId), Family::ReasonOf(read));
-					return "a header holds a published resource its client cannot read";
+					return false;
 				}
 			}
 			if (raindrop)
@@ -57,11 +57,11 @@ namespace DCLF::Features::Precipitation
 			else
 				a_run.headerIndices[h] = index;
 		}
-		return nullptr;
+		return true;
 	}
 
 	void InstallSetup()
 	{
-		Family::AddSetup("precipitation", [] { return PrecipitationDraws::Setup(); });
+		Family::AddSetup("precipitation", &PrecipitationDraws::Setup);
 	}
 }

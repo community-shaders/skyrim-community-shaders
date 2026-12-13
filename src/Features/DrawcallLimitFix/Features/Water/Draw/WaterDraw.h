@@ -56,12 +56,6 @@ namespace DCLF::Features::Water::Indirect
 	 */
 	void Register(Api::InstallContext& a_context);
 
-	/**
-	 * @brief The classify input "water drawn by dclf": on in graph mode once the water family's client is up, whichever pipeline
-	 * draws the cell. The port's derive must refuse to claim water while it is off.
-	 */
-	Api::ClassifyInputId DrawnInput();
-
 	/** @brief Install time. Finds the water epochs' triggers and registers their report lines. Only with Register. */
 	void RegisterEpochs(Api::InstallContext& a_context);
 

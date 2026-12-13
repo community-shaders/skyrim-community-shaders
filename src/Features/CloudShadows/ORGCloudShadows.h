@@ -34,8 +34,7 @@ namespace FrameAnchors
 * reflections prepass of a frame a changed last layer is copied into the occlusion cubemap every reader samples. A copy has no
 * indirect form, so this is a gated compute copy and the recording stays the same.
 * The clears and copies of layer faces between draws are queued as layer operations and run at the next anchor as a gather
-* pass then a scatter pass. Before any D3D11 use of the layers, whatever is queued is done on D3D11 first.
-* Graph mode never draws a face on D3D11. NoteD3D11Work raises a tap error when one comes.
+* pass then a scatter pass.
 * In graph mode a setup failure, and any other refusal of the occlusion copy or a layer operation, is fatal. Render thread
 * throughout. Free of ORG/Vulkan includes.
 */
@@ -73,10 +72,9 @@ public:
 	/** @brief t25 and t26. Null when inactive. */
 	ID3D11ShaderResourceView* OcclusionSRV() const;
 
-	/** @brief The anchor whose next run does the operation, or D3D11 for an engine-drawn face. */
+	/** @brief The anchor whose next run does the operation. */
 	enum class LayerOpPoint : std::uint8_t
 	{
-		D3D11,
 		ReflectionsPrepass,
 		SkyReflections,
 		EarlyPrepass,
@@ -92,17 +90,11 @@ public:
 	static constexpr std::uint8_t kClearOp = 0xFF;
 
 	/**
-	* @brief Render thread. False means the caller does it on D3D11 after doing what TakeLayerOps returns: outside graph mode,
-	* or for an engine-drawn face (point D3D11). In graph mode every other refusal is fatal: no setup, an op out of range,
-	* another anchor's ops still queued, no scheduled run of the anchor, or a full scratch array.
+	* @brief Render thread. False outside graph mode, where the caller does it on D3D11. In graph mode a refusal is fatal: no
+	* setup, an op out of range, another anchor's ops still queued, no scheduled run of the anchor, or a full scratch array.
 	*/
 	bool QueueLayerOp(LayerOpPoint a_point, LayerOp a_op);
 
-	/** @brief In call order, for the caller to do on D3D11. Render thread. */
-	std::vector<LayerOp> TakeLayerOps();
-
-	/** @brief In graph mode, counts this frame as one where Cloud Shadows' work ran on D3D11 (GraphFrames). Render thread. */
-	static void NoteD3D11Work();
 	~ORGCloudShadows();
 
 	struct Impl;

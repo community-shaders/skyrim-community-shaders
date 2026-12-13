@@ -17,7 +17,6 @@
 
 #include "Deferred.h"
 #include "Features/CloudShadows.h"
-#include "Features/CloudShadows/ORGCloudShadows.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Queries/OcclusionQueries.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -43,7 +42,7 @@ namespace DCLF::Features::Sky
 
 		namespace Queries = ::RenderGraph::Engine::OcclusionQueries;
 
-		/** @brief Why a sun occlusion draw was skipped, each logged once. */
+		/** @brief Why a sun occlusion draw was skipped. */
 		Family::RefusalLog& SunSkips()
 		{
 			static Family::RefusalLog log("[DCLF] sky: a sun occlusion draw is skipped, its query answers its last count");
@@ -63,13 +62,6 @@ namespace DCLF::Features::Sky
 			std::uint32_t depth = 0;
 		};
 
-		/** @brief The face draws that could not be submitted, each reason logged once. */
-		Family::RefusalLog& FaceFailures()
-		{
-			static Family::RefusalLog log("[DCLF] sky: a native reflection face's sky is not drawn");
-			return log;
-		}
-
 		std::uint32_t FormatOf(ID3D11RenderTargetView* a_rtv)
 		{
 			if (!a_rtv)
@@ -88,8 +80,6 @@ namespace DCLF::Features::Sky
 			return static_cast<std::uint32_t>(rhi::helpers::ToRHI(desc.Format));
 		}
 
-		bool IsTarget(std::int32_t a_target) { return a_target >= 0 && a_target < static_cast<std::int32_t>(RE::RENDER_TARGETS::kTOTAL); }
-		bool IsDepth(std::int32_t a_depth) { return a_depth >= 0 && a_depth < static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL); }
 
 		/** @brief The engine depth target whose depth SRV is a_view, or -1. */
 		std::int32_t DepthOfView(ID3D11ShaderResourceView* a_view)
@@ -142,57 +132,47 @@ namespace DCLF::Features::Sky
 			return true;
 		}
 
-		/** @brief Reads the main batch's targets and inputs at its RenderWorld point. False, logged, when the graph cannot take it. */
-		bool MainShape(Shape& a_shape, Run& a_run, PublishedInputIds& a_published, TargetFormats& a_formats)
+		/** @brief Reads the main batch's targets and inputs at its RenderWorld point. False, reported, when one cannot be read. */
+		bool ReadMain(Run& a_run, PublishedInputIds& a_published, TargetFormats& a_formats)
 		{
 			// The targets are the driver's, not the shadow state's.
 			const auto& world = *::RenderGraph::Engine::Native::WorldPass::Current();
 			auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
 			const auto& depths = renderer->GetDepthStencilData().depthStencils;
-			auto& cloudShadows = globals::features::cloudShadows;
-			// The sky's pixel stages read Cloud Shadows' occlusion (t25), which the graph has only on its ORG path.
-			if (cloudShadows.loaded && !ORGCloudShadows::Get().IsActive()) {
-				Refusals().Report("a batch while Cloud Shadows runs on D3D11", "its occlusion (t25) is not on the graph");
-				return false;
-			}
-			a_shape.cloudShadows = cloudShadows.loaded;
 			if (!ResolveHeaders(a_run.headerIndices, a_run.owners, a_published))
 				return false;
-			a_shape.depth = world.depth;
-			if (!IsDepth(a_shape.depth))
+			// CS's deferred pass binds the targets the batch draws into, which the client imported at setup.
+			if (!globals::deferred || !globals::deferred->deferredPass) {
+				Refusals().Report("a main batch outside CS's deferred pass");
 				return false;
-			a_formats.colours = {};
-			a_formats.depth = FormatOf(depths[a_shape.depth].views[0]);
-
-			// CS's deferred pass binds the targets the batch draws into.
-			if (!globals::deferred || !globals::deferred->deferredPass)
-				return false;
-			a_shape.view = View::Main;
+			}
 			const auto& targets = renderer->GetRuntimeData().renderTargets;
-			for (std::size_t i = 0; i < a_shape.colours.size(); ++i) {
-				a_shape.colours[i] = world.colours[i];
-				if (!IsTarget(a_shape.colours[i]))
-					return false;
-				a_formats.colours[i] = FormatOf(targets[a_shape.colours[i]].RTV);
-				if (!a_formats.colours[i])
-					return false;
+			a_formats.depth = FormatOf(depths[world.depth].views[0]);
+			bool formats = a_formats.depth != 0;
+			for (std::size_t i = 0; i < a_formats.colours.size(); ++i) {
+				a_formats.colours[i] = FormatOf(targets[world.colours[i]].RTV);
+				formats = formats && a_formats.colours[i];
+			}
+			if (!formats) {
+				Refusals().Report("a main batch with a target that has no format");
+				return false;
 			}
 			// t17 is the scene depth CS binds. Any engine depth other than the prepass copy, the depth target or Terrain Blending's is refused.
 			auto* sceneDepth = Util::GetCurrentSceneDepthSRV(true);
 			const auto engineDepth = DepthOfView(sceneDepth);
 			if (engineDepth == static_cast<std::int32_t>(kSceneDepth))
-				return a_formats.depth != 0;
+				return true;
 			if (engineDepth >= 0) {
-				if (engineDepth != a_shape.depth) {
+				if (engineDepth != world.depth) {
 					Refusals().Report(std::format("a main batch whose scene depth (t17) is engine depth {}", engineDepth), "the client imports the Z-prepass copy");
 					return false;
 				}
 				a_run.sceneDepthNull = true;
-				return a_formats.depth != 0;
+				return true;
 			}
 			if (!sceneDepth) {
 				a_run.sceneDepthNull = true;
-				return a_formats.depth != 0;
+				return true;
 			}
 			a_published.sceneDepth = PublishedResources::ExportedId(sceneDepth);
 			// Terrain Blending's D3D11 depth is read by heap index. Without it the sun's depth test read zero and hid the sun.
@@ -206,7 +186,7 @@ namespace DCLF::Features::Sky
 				a_run.sceneDepthIndex = binding.index;
 				a_run.owners.push_back(std::move(binding.owner));
 			}
-			return a_formats.depth != 0;
+			return true;
 		}
 
 		/**
@@ -278,14 +258,12 @@ namespace DCLF::Features::Sky
 			return a_inputs.colourFormats[0] && a_inputs.depthFormat ? nullptr : "a target format cannot be read";
 		}
 
-		/** @brief The sun query's targets, or why the graph cannot take its draw now (logged once each). */
+		/** @brief The sun query's targets, or why the graph cannot take its draw now (reported). */
 		const char* SunRefusal(Native::BatchInputs& a_inputs, Run& a_run)
 		{
+			if (!SkyDraws::CanTake(View::Sun))
+				return "its client is not ready";
 			const char* refusal = SunShape(a_inputs, a_run);
-			if (!refusal && (!FrameAnchors::IsRenderOwner() || !SkyDraws::Available()))
-				refusal = "the graph cannot draw now";
-			if (!refusal && !SkyDraws::CanTakeSun())
-				refusal = "its anchor cannot run now";
 			if (refusal)
 				SunSkips().Report(refusal);
 			return refusal;
@@ -322,37 +300,31 @@ namespace DCLF::Features::Sky
 	void MainBatch()
 	{
 		const ::RenderGraph::Engine::Native::WorldPass::Scope world(::RenderGraph::Engine::Native::WorldPass::Point::SkyBatch);
-		const auto notDrawn = [] { Refusals().Report("a main batch in native's RenderWorld", "not drawn"); };
-		if (!FrameAnchors::IsRenderOwner() || !SkyDraws::Available())
-			return notDrawn();
+		if (!SkyDraws::CanTake(View::Main))
+			return;
 		Family::BeginBatch();
-		Shape shape;
 		auto run = std::make_shared<Run>();
 		run->view = View::Main;
 		PublishedInputIds published;
 		TargetFormats formats;
-		if (!MainShape(shape, *run, published, formats) || !SkyDraws::CanTake(shape) ||
+		if (!ReadMain(*run, published, formats) ||
 			!ReadInputs(View::Main, published, run->headerIndices, run->sceneDepthIndex, run->physSky, run->owners)) {
 			SkyDraws::Keep(std::move(run->owners));
-			return notDrawn();
+			return;
 		}
 		const Native::BatchInputs inputs{ View::Main, formats.colours, formats.depth, run->physSky };
 		std::string why;
 		// The leases go straight to the run: a failed build's leases are only held a frame longer.
 		if (!Native::BuildMain(inputs, run->draws, run->owners, why) || run->draws.size() > kMaxRunDraws) {
-			Refusals().Report("a main batch", why.empty() ? std::string("more draws than one run holds") : why);
+			Refusals().Report("a main batch", run->draws.size() > kMaxRunDraws ? std::string("more draws than one run holds") : why);
 			SkyDraws::Keep(std::move(run->owners));
-			return notDrawn();
+			return;
 		}
 		SubmitRun(std::move(run));
 	}
 
 	void SubmitSunQuery(const SunQueryBlock& a_block, std::uint64_t a_tag)
 	{
-		if (!Queries::Active() || !SkyDraws::HasSunClient()) {
-			SunSkips().Report("the graph does not answer the sun's occlusion query");
-			return;
-		}
 		// The ticket's sun while it is still the block's query geometry. As the engine does, nothing is drawn while the game has not read
 		// the last answer.
 		const auto* sun = a_block.submit ? Native::TicketSunPass(a_block.geometry) : nullptr;
@@ -372,15 +344,13 @@ namespace DCLF::Features::Sky
 		}
 
 		/**
-		 * @brief A glare run with its inputs read, and the inputs its draw is built with. Null, logged, when its client cannot draw now
+		 * @brief A glare run with its inputs read, and the inputs its draw is built with. Null, reported, when its client cannot draw now
 		 * or an input cannot be read.
 		 */
 		std::shared_ptr<Run> GlareRun(Native::BatchInputs& a_inputs)
 		{
-			if (!FrameAnchors::IsRenderOwner() || !SkyDraws::Available() || !SkyDraws::CanTakeGlare()) {
-				GlareSkips().Report("its client cannot draw now");
+			if (!SkyDraws::CanTake(View::Glare))
 				return nullptr;
-			}
 			Family::BeginBatch();
 			auto run = std::make_shared<Run>();
 			run->view = View::Glare;
@@ -390,7 +360,6 @@ namespace DCLF::Features::Sky
 			std::uint32_t sceneDepth = GpuTextures::kInvalid;
 			if (!ResolveHeaders(run->headerIndices, run->owners, published) ||
 				!ReadInputs(View::Glare, published, run->headerIndices, sceneDepth, run->physSky, run->owners)) {
-				GlareSkips().Report("its inputs cannot be read", "see the sky's refusals");
 				SkyDraws::Keep(std::move(run->owners));
 				return nullptr;
 			}
@@ -452,24 +421,11 @@ namespace DCLF::Features::Sky
 	std::shared_ptr<Run> PrepareFace(const FaceView& a_view, std::string& a_why)
 	{
 		DCLF_ZONE("CS.DCLF.Sky.PrepareFace");
-		if (!FrameAnchors::IsRenderOwner() || !SkyDraws::Available()) {
-			a_why = "the sky family does not draw now";
-			return nullptr;
-		}
-		auto& cloudShadows = globals::features::cloudShadows;
-		if (cloudShadows.loaded && !ORGCloudShadows::Get().IsActive()) {
-			a_why = "Cloud Shadows runs on D3D11";
+		if (!SkyDraws::CanTake(View::Face)) {
+			a_why = "the faces' client is not ready";
 			return nullptr;
 		}
 		Family::BeginBatch();
-		Shape shape;
-		shape.view = View::Face;
-		shape.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS);
-		shape.cloudShadows = cloudShadows.loaded;
-		if (!SkyDraws::CanTake(shape)) {
-			a_why = "the faces' client does not take a face now";
-			return nullptr;
-		}
 		static FaceTargets targets;
 		targets.Read();
 		const Native::BatchInputs inputs{ View::Face, { targets.colourFormat, 0u, 0u }, targets.depthFormat };
@@ -481,14 +437,15 @@ namespace DCLF::Features::Sky
 		run->view = View::Face;
 		run->face = a_view.face;
 		if (!Native::BuildFace(a_view, inputs, run->draws, run->owners, a_why) || run->draws.size() > kMaxRunDraws) {
-			if (a_why.empty())
+			if (run->draws.size() > kMaxRunDraws)
 				a_why = "more draws than one run holds";
 			SkyDraws::Keep(std::move(run->owners));
 			return nullptr;
 		}
 		// The sky pass's first draw clears the face and its depth, so a face needs one.
 		if (run->draws.empty()) {
-			a_why = "a face without sky draws";
+			if (a_why.empty())
+				a_why = "a face without sky draws";
 			SkyDraws::Keep(std::move(run->owners));
 			return nullptr;
 		}
@@ -505,7 +462,6 @@ namespace DCLF::Features::Sky
 		inputs.readable = ResolveHeaders(inputs.headerIndices, inputs.owners, published) &&
 		                  ReadInputs(View::Face, published, inputs.headerIndices, sceneDepth, inputs.physSky, inputs.owners);
 		if (!inputs.readable) {
-			FaceFailures().Report("its inputs cannot be read", "see the sky's refusals");
 			SkyDraws::Keep(std::move(inputs.owners));
 		}
 		return inputs;

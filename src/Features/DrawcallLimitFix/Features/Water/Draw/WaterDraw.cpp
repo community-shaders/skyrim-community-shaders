@@ -21,7 +21,6 @@ namespace DCLF::Features::Water::Indirect
 {
 	namespace
 	{
-		Api::ClassifyInputId drawnInput;
 
 		// The engine targets the ranges draw into (RE::RENDER_TARGET values, Water.h's kMaskTargets and kSurfaceTargets).
 		constexpr std::uint32_t kMainTarget = 1, kNormalMaskTarget = 4, kNormalMaskSwapTarget = 5, kMotionVectorTarget = 7, kRawWaterTarget = 88;
@@ -117,12 +116,6 @@ namespace DCLF::Features::Water::Indirect
 		std::uint32_t SurfaceVariant()
 		{
 			return ::RenderGraph::Engine::Native::WorldPass::RawWater() ? 1u : 0u;
-		}
-
-		bool SampleDrawn()
-		{
-			// Both pipelines draw claimed water once the water family's client is up, which also draws what is not claimed.
-			return Enabled() && WaterDraws::Available();
 		}
 
 		void* ColourView(RE::RENDER_TARGET a_target)
@@ -252,12 +245,6 @@ namespace DCLF::Features::Water::Indirect
 			.view = &GlobalCubeView,
 			.graphResources = { kGlobalCubeId },
 			.graphId = &GlobalCubeId });
-		drawnInput = a_context.RegisterClassifyInput({ .name = "water drawn by dclf", .sample = &SampleDrawn });
 		logger::info("[DCLF] water: the Water program family and the water-mask and water-surface deferred ranges are registered");
-	}
-
-	Api::ClassifyInputId DrawnInput()
-	{
-		return drawnInput;
 	}
 }

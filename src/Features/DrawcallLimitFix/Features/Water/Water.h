@@ -176,9 +176,6 @@ namespace DCLF::Features::Water
 
 	Api::Feature Feature();
 
-	/** @brief Whether the family is on, which is graph mode (read at install). */
-	bool Enabled();
-
 	/** @brief The driver's RenderWorld: the main camera's water mask batch. Render owner. */
 	void NativeMaskBatch();
 
@@ -187,16 +184,14 @@ namespace DCLF::Features::Water
 
 	namespace WaterDraws
 	{
-		/** @brief Whether the anchor and runtime are up. False for good once a client failed. */
-		bool Available();
-		/** @brief Makes both views' clients and queues their programs. Main thread. False while the graph has no host. */
-		bool Setup();
-		/** @brief Whether a_view's batch is taken now. False is logged once, and the batch is not drawn. */
+		/** @brief Makes both views' clients and queues their programs. Main thread, at CS's setup. */
+		void Setup();
+		/** @brief Whether a_view's batch is taken now. A tap error when not. */
 		bool CanTake(View a_view);
 		/** @brief How a_view's client reads the published id a bound header or slot exports. */
 		Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index);
-		/** @brief The program for a key, or null when it cannot be built. */
-		std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader);
+		/** @brief The program for a key, or null. a_building is set true when null means it is still building on the program service. */
+		std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building);
 		/** @brief Changes when a program Program returned may be replaced (Family::EngineDrawPrograms::Epoch), so a kept one is dropped. */
 		std::uint64_t ProgramEpoch();
 		/** @brief Keeps a batch's imports and leases alive when it ran nothing, so the next batches find them. */

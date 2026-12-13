@@ -8,7 +8,7 @@ namespace DCLF
 	struct ImplStats
 	{
 		std::uint64_t shadowUnbuilt = 0;  // covered frames whose publication had no shadow payload
-		// Frames whose views were left to the engine because there was no shape or payload yet.
+		// Frames whose views were not drawn because there was no shape or payload yet.
 		std::uint64_t shadowUnrecorded = 0;
 		// Atomic because the report exchanges them.
 		std::atomic<std::uint64_t> snapshotsBuilt{ 0 }, snapshotsCoalesced{ 0 }, snapshotsWithoutDraws{ 0 };

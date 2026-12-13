@@ -312,8 +312,6 @@ namespace DCLF::Features::MenuViews::Scenes
 		std::uint64_t Hash() const;
 	};
 
-	/** @brief Whether a_view's batches are drawn: graph mode, and for the world's membranes their switch too. */
-	bool ViewEnabled(View a_view);
 	/** @brief The stage whose step holds a_view's client: the world stage for the world's membranes, the UI stage for the rest. */
 	std::uint32_t SegmentOf(View a_view);
 
@@ -529,11 +527,9 @@ namespace DCLF::Features::MenuViews::Scenes
 
 	namespace SceneDraws
 	{
-		/** @brief Whether the anchor and runtime are up. False for good once a client failed. */
-		bool Available();
-		/** @brief Makes the stages, programs and clients. Main thread. */
-		bool Setup();
-		/** @brief Whether a_view's batch is taken now. Its targets must still be its client's imports. */
+		/** @brief Makes the programs and clients. Main thread, at CS's setup. */
+		void Setup();
+		/** @brief Whether a_view's batch is taken now. A tap error when not. */
 		bool CanTake(View a_view);
 		/** @brief How a_view's client reads the published id a bound slot exports. */
 		Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index);

@@ -7,23 +7,24 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
 #include "Snapshot/EngineReads.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/MainTick.h"
-#include "RenderGraph/FrameClock.h"
 #include "RenderGraph/Engine/Native/Native.h"
-#include "Utils/Switches.h"
-#include "RenderGraph/PublishedResources.h"
-#include "RenderGraph/RenderGraphRuntime.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Targets/TargetRef.h"
+#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"
+#include "RenderGraph/FrameClock.h"
+#include "RenderGraph/PublishedResources.h"
+#include "RenderGraph/RenderGraphRuntime.h"
 #include "Snapshot/FrameCamera.h"
 #include "Utils/Logging.h"
 
@@ -50,41 +51,30 @@ namespace DCLF::Family
 		struct Setup
 		{
 			std::string family;
-			std::function<bool()> run;
-			bool done = false;
+			std::function<void()> run;
 		};
 
 		// Added at install and run on the main thread, never by two threads at once.
-		std::vector<std::shared_ptr<Setup>>& Setups()
+		std::vector<Setup>& Setups()
 		{
-			static std::vector<std::shared_ptr<Setup>> setups;
+			static std::vector<Setup> setups;
 			return setups;
 		}
 	}
 
-	bool AddSetup(std::string_view a_family, std::function<bool()> a_setup)
+	void AddSetup(std::string_view a_family, std::function<void()> a_setup)
 	{
-		auto setup = std::make_shared<Setup>(Setup{ std::string(a_family), std::move(a_setup) });
-		Setups().push_back(setup);
-		const bool added = ::RenderGraph::Engine::MainTick::AddIdle(std::format("the {} family's setup", a_family), [setup] {
-			if (!setup->done)
-				setup->done = setup->run();
-		});
-		if (!added)
-			logger::error("[DCLF] {}: the main-thread tick could not be installed; the family's setup runs only at CS's setup", a_family);
-		return added;
+		Setups().push_back({ std::string(a_family), std::move(a_setup) });
 	}
 
 	void RunSetups()
 	{
+		if (!RenderGraphRuntime::Get().Host() || !FrameAnchors::IsRenderOwner())
+			::RenderGraph::Fatal("draw families", "CS's setup ran without the render graph, so no family could declare its clients");
+		StartStagePrecompile();
 		for (const auto& setup : Setups()) {
-			if (setup->done)
-				continue;
-			setup->done = setup->run();
-			if (!setup->done)
-				logger::warn("[DCLF] {}: the render graph was not ready at CS's setup; the family's clients are made at the first main-thread tick that has it, "
-							 "and join at that frame's build point",
-					setup->family);
+			setup.run();
+			logger::info("[DCLF] {}: its clients are declared; they register with the next frame revision", setup.family);
 		}
 	}
 
@@ -274,22 +264,17 @@ namespace DCLF::Family
 		return ids;
 	}
 
+	bool DrawnLater(std::string_view a_why) { return a_why.find(GpuTextures::kLaterBatch) != std::string_view::npos; }
+
 	void RefusalLog::Report(std::string_view a_reason, std::string_view a_detail)
 	{
-		(void)log.Report(a_reason, a_detail);
-		if (!::RenderGraph::Engine::GraphMode())
+		if (DrawnLater(a_reason) || DrawnLater(a_detail)) {
+			(void)later.Report(a_reason, a_detail);
+			LoadHold::NoteLag();
 			return;
-		// A texture still importing or streaming its window in is asked for, and a later frame takes it: that draw lags. The log
-		// above names it once.
-		if (a_detail.find(GpuTextures::kLaterBatch) != std::string_view::npos)
-			return;
-		// Routine refusals (the sun query's depth, menu views) have no classification rule yet. They are logged, and the engine's
-		// call is left out as before, unless CS_ORG_ENGINE_DRAW_TAP=1 makes them tap errors.
-		static const bool strict = ::Switches::On("CS_ORG_ENGINE_DRAW_TAP");
-		if (!strict)
-			return;
+		}
 		::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::Refused, ::RenderGraph::Frame::SegmentId::Count,
-			a_detail.empty() ? fmt::format("DCLF: {}", a_reason) : fmt::format("DCLF: {}, {}", a_reason, a_detail));
+			a_detail.empty() ? fmt::format("{}: {}", prefix, a_reason) : fmt::format("{}: {}, {}", prefix, a_reason, a_detail));
 	}
 
 	const char* ReasonOf(InputResult a_result)
@@ -492,33 +477,26 @@ namespace DCLF::Family
 		default:
 			break;
 		}
-		static Util::ReasonLog log("[DCLF] engine draw families: latched draws were not drawn this frame (their anchor's run did not submit)", spdlog::level::err);
-		log.Report(std::format("{} {}: {}", a_family, a_client, why));
+		::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::Refused, ::RenderGraph::Frame::SegmentId::Count,
+			std::format("the {} batch of {} is not drawn: {}", a_family, a_client, why));
 		return false;
 	}
 
-	bool HeldForBatch(std::string_view a_family, std::string_view a_client, std::uint32_t a_segment, FrameAnchors::Anchor a_anchor)
+	bool HeldForBatch(std::string_view a_family, std::string_view a_client, bool a_registered, std::uint32_t a_segment, FrameAnchors::Anchor a_anchor)
 	{
 		namespace Driver = ::RenderGraph::Frame::Driver;
-		if (FrameAnchors::NamedByStage(a_client)) {
-			const auto hold = FrameAnchors::Place(a_client, a_anchor);
-			if (!hold.InStage()) {
-				Driver::NoteTapError(Driver::TapError::NotDeclared, static_cast<::RenderGraph::Frame::SegmentId>(a_segment),
-					std::format("the {} batch of {} came while no open stage holds the client; it draws nothing", a_family, a_client));
-				return false;
-			}
-			if (!hold.draws) {
-				static Util::ReasonLog log("[DCLF] engine draw families: a batch lags (its stage's schedule does not hold its client yet); nothing is drawn");
-				log.Report(std::format("{} {}", a_family, a_client));
-				return false;
-			}
-			return true;
-		}
-		if (!FrameAnchors::Place(a_client, a_anchor).draws) {
-			static Util::ReasonLog log("[DCLF] engine draw families: the engine draws a batch (the anchor's built graph does not hold its client yet)", spdlog::level::err);
-			log.Report(std::format("{} {}", a_family, a_client));
+		const auto refuse = [&](Driver::TapError a_error, std::string_view a_why) {
+			Driver::NoteTapError(a_error, static_cast<::RenderGraph::Frame::SegmentId>(a_segment),
+				std::format("the {} batch of {} is not drawn: {}", a_family, a_client, a_why));
 			return false;
-		}
+		};
+		if (!a_registered)
+			return refuse(Driver::TapError::NotDeclared, "no frame revision has registered the client");
+		const auto hold = FrameAnchors::Place(a_client, a_anchor);
+		if (!hold.InStage())
+			return refuse(Driver::TapError::NotDeclared, "no open stage holds the client");
+		if (!hold.draws)
+			return refuse(Driver::TapError::NotInDescription, "its stage's schedule does not have the client on");
 		return true;
 	}
 

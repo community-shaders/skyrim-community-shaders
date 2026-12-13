@@ -63,8 +63,8 @@ namespace RenderGraph::Frame::Recipes::Table
 	struct Epoch
 	{
 		Segment segment = Segment::Count;
-		// A fragment source's stage epoch it must cover whenever it draws. The source names each frame the
-		// engine draws it instead, by an engine state set at the adoption point. Any other uncovered frame is TapError::Uncovered.
+		// A fragment source's stage epoch it must cover whenever it draws. At the adoption point the source names each frame without it
+		// (not drawing yet, a load screen up). Any other uncovered frame is TapError::Uncovered.
 		bool covered = false;
 	};
 

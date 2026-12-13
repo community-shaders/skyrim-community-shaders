@@ -169,7 +169,7 @@ namespace DCLF::Features::ShadowMask::Native
 					a_rows[r][c] = m[c * 4 + r];
 		}
 
-		/** @brief Focus masks drawn without the stencil, each reason logged once. */
+		/** @brief Focus masks drawn without the stencil. */
 		Family::RefusalLog& StencilRefusals()
 		{
 			static Family::RefusalLog log("[DCLF] shadow mask: focus shadows are drawn without the focus targets' stencil");
@@ -479,7 +479,7 @@ namespace DCLF::Features::ShadowMask::Native
 				bool building = false;
 				entry.program = ShadowMaskDraws::Program(entry.key, *a_frame.shader, &building);
 				if (!entry.program) {
-					a_why = std::format("descriptor {:#x}", pixelDescriptor);
+					a_why = std::format("descriptor {:#x}: {}", pixelDescriptor, building ? Family::kProgramBuilding : "its program cannot be built");
 					return building ? PassResult::LeftOut : PassResult::Failed;
 				}
 				// Bounded: the inputs come from fixed engine tables, so only a changed target format makes new entries.
