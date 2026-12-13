@@ -905,8 +905,6 @@ namespace DCLF::Scene
 		publication->catalog = publishedCatalog;
 		// The frame reads candidates only from the publication, never the coordinator.
 		publication->sunCandidates = sunCandidates;
-		publication->lightCandidates = lightCandidates;
-		publication->lightEntriesAppeared = lightEntriesAppeared;
 		if (std::exchange(nodeSetsDirty, false) || !publishedCategoryNodes) {
 			DCLF_ZONE("CS.DCLF.Scene.PublishCategoryNodes");
 			publishedCategoryNodes = std::make_shared<const ankerl::unordered_dense::set<RE::NiNode*>>(categoryNodes);
@@ -953,7 +951,6 @@ namespace DCLF::Scene
 		a_deltas.retiredImports = std::exchange(retiredImports, {});
 		for (std::size_t c = 0; c < a_deltas.classMembers.size(); ++c)
 			a_deltas.classMembers[c] = std::exchange(tables.classMembers[c].changes, {});
-		a_deltas.lightEntries = std::exchange(lightEntryChanges, {});
 		// The LOD gates' observers read the pending flips before the deltas are taken.
 		ComponentsPublished();
 		a_deltas.componentDeltas = std::exchange(componentDeltaRequests, {});

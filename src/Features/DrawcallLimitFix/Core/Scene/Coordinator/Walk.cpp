@@ -1175,14 +1175,6 @@ namespace DCLF::Scene
 		a_tracked.listedLayerProperty = nullptr;
 		if (a_root)
 			UnlistHiddenChain(a_geometry, a_tracked);
-		if (a_root && a_tracked.lightRoot) {
-			// Until the candidates update rewrites it, the snapshots naming it hold its node.
-			MarkLightEntryDirty(a_tracked.lightRoot);
-			if (!Unlist(lightDependents, lightDependentsAt, a_tracked.lightRoot, a_geometry))
-				lightEntryChanges.push_back({ a_tracked.lightRoot, -1 });
-			ReleaseRootOwner(a_tracked.lightRoot);
-			a_tracked.lightRoot = nullptr;
-		}
 		if (a_root && a_tracked.listedRoot) {
 			MarkListedRootDirty(a_tracked.listedRoot);
 			TouchPlacedDependent(a_tracked.listedRoot, a_geometry);
@@ -1228,7 +1220,7 @@ namespace DCLF::Scene
 
 	void Coordinator::ReleaseRootOwner(const RE::NiAVObject* a_root)
 	{
-		if (!a_root || rootDependents.contains(a_root) || lightDependents.contains(a_root))
+		if (!a_root || rootDependents.contains(a_root))
 			return;
 		if (const auto it = rootOwners.find(a_root); it != rootOwners.end()) {
 			HandBack(std::move(it->second));
@@ -1522,10 +1514,8 @@ namespace DCLF::Scene
 				tables.NoteChange(entry.slot, kChangeAll);
 			}
 		}
-		if (hadSlot != (entry.slot != kNoObjectSlot) || reasonBefore != entry.candidateReason || written) {
+		if (hadSlot != (entry.slot != kNoObjectSlot) || reasonBefore != entry.candidateReason || written)
 			MarkListedRootDirty(entry.entryRoot);
-			MarkLightEntryDirty(entry.lightRoot);
-		}
 		if (!(ShadowInputsOf(written ? entry.slot : kNoObjectSlot) == shadowBefore)) {
 			shadowSetsDirty = true;
 			if (slotBefore != kNoObjectSlot)
@@ -1829,7 +1819,6 @@ namespace DCLF::Scene
 		{
 			DCLF_SCENE_PART(SunCandidates, "CS.DCLF.Scene.SunCandidates");
 			UpdateSunCandidates(full);
-			UpdateLightCandidates(full);
 		}
 		{
 			DCLF_SCENE_PART(FaceWalk, "CS.DCLF.Scene.FaceWalk");

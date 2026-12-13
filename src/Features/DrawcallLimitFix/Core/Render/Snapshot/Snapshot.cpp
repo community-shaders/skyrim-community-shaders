@@ -212,7 +212,7 @@ namespace DCLF
 				return false;
 			if (next.tablesGeneration != prior.tablesGeneration || next.togglesGeneration != prior.togglesGeneration || next.lackingCount != prior.lackingCount ||
 				next.TransientWaiting() != prior.TransientWaiting() || next.built != prior.built ||
-				next.lightEntriesAppeared != prior.lightEntriesAppeared || next.revision.pipelines != prior.revision.pipelines ||
+				next.revision.pipelines != prior.revision.pipelines ||
 				next.revision.shadowSlotKeys != prior.revision.shadowSlotKeys || next.revision.shadowKeys != prior.revision.shadowKeys)
 				return false;
 			const auto& c = a_work.context;

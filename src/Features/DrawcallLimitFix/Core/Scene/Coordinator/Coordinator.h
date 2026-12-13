@@ -331,8 +331,6 @@ namespace DCLF
 		std::uint32_t SceneStep() const;
 		/** @brief The pass as a 32-bit stamp. Never 0, which means never, nor Tables::kSlotFree. */
 		std::uint32_t PassStamp() const { return static_cast<std::uint32_t>(passSerial % 0xFFFFFFFEull) + 1u; }
-		std::shared_ptr<const EntrySpace> CoordinatorSunCandidates() const { return sunCandidates; }
-		std::shared_ptr<const EntrySpace> CoordinatorLightCandidates() const { return lightCandidates; }
 
 
 		/** @brief The geometry's object slot in this walk's tables, or -1 when DCLF does not draw it. */
@@ -620,16 +618,6 @@ namespace DCLF
 			if (a_entry)
 				sunEntriesDirty.push_back(a_entry);
 		}
-		void MarkLightEntryDirty(const RE::NiAVObject* a_entry)
-		{
-			if (a_entry)
-				lightEntriesDirty.push_back(a_entry);
-		}
-		/** @brief Its actor's root, since actors have no sun entry. Otherwise its sun entry unless that is a category node. */
-		const RE::NiAVObject* LightEntryOf(const Tracked& a_tracked, const RE::BSGeometry& a_geometry) const;
-		void UpdateLightCandidates(bool a_full);
-		/** @brief Null also for a node that became a category node, which would otherwise take every entry under it. */
-		const std::vector<RE::BSGeometry*>* LightDependentsOf(const RE::NiAVObject* a_root) const;
 
 		void TouchPlacedDependent(const RE::NiAVObject* a_root, const void* a_geometry)
 		{

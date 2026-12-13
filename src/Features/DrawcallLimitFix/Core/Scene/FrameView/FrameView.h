@@ -92,10 +92,8 @@ namespace DCLF::Scene
 			std::shared_ptr<const Lookups> lookups;
 			std::shared_ptr<const PipelineCatalog> catalog;
 			std::uint32_t tablesGeneration = 0;
-			std::shared_ptr<const EntrySpace> sunCandidates, lightCandidates;
-			std::uint64_t lightEntriesAppeared = 0;
+			std::shared_ptr<const EntrySpace> sunCandidates;
 			std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> categoryNodes;
-			std::shared_ptr<const ankerl::unordered_dense::set<const RE::NiAVObject*>> lightEntries;
 			std::shared_ptr<const SetSnapshot> claims;
 			ToggleSet toggles{};      // the installed publication's toggles (Toggles::Frame on the render side)
 			bool notDrawing = true;   // NotDrawingYet as the game half left it
@@ -243,17 +241,6 @@ namespace DCLF::Scene
 		/** @brief 0 before the first. Moves on a slot table reset or InvalidateVerdicts. */
 		std::uint32_t GetTablesGeneration() const { return RenderSide() ? renderFrame->tablesGeneration : frameTablesGeneration; }
 		std::shared_ptr<const EntrySpace> GetSunCandidates() const { return RenderSide() ? renderFrame->sunCandidates : frameSunCandidates; }
-		/** @brief Entries whose every tracked geometry is a table object, so DCLF can take them out of the point lights' culls. */
-		std::shared_ptr<const EntrySpace> GetLightCandidates() const { return RenderSide() ? renderFrame->lightCandidates : frameLightCandidates; }
-		/** @brief An entry LocalLightCull cut for holding no geometry is judged again when this moves. */
-		std::uint64_t GetLightEntriesAppeared() const { return RenderSide() ? renderFrame->lightEntriesAppeared : frameLightEntriesAppeared; }
-		/** @brief Written only at frame start, from the publication log. */
-		bool IsLightEntry(const RE::NiAVObject* a_node) const
-		{
-			if (RenderSide())
-				return renderFrame->lightEntries && renderFrame->lightEntries->contains(a_node) && !IsCategoryNode(a_node);
-			return frameLightEntrySet.contains(a_node) && !IsCategoryNode(a_node);
-		}
 		bool IsCategoryNode(const RE::NiAVObject* a_node) const
 		{
 			const auto& nodes = RenderSide() ? renderFrame->categoryNodes : frameCategoryNodes;
@@ -375,8 +362,7 @@ namespace DCLF::Scene
 		std::uint64_t ancestorMapPostedGeneration = ~0ull;  // render thread: the ancestor map's generation last posted
 		// The first frame after a load catches up every switch and forces a category capture.
 		bool categoryCapturePending = false;
-		std::shared_ptr<const EntrySpace> frameSunCandidates, frameLightCandidates;
-		std::uint64_t frameLightEntriesAppeared = 0;
+		std::shared_ptr<const EntrySpace> frameSunCandidates;
 		std::uint32_t frameTablesGeneration = 0;  // GetTablesGeneration
 		std::vector<const RE::NiAVObject*> frameSwitchChanges;
 		bool frameSwitchResync = true;
@@ -385,7 +371,6 @@ namespace DCLF::Scene
 		std::vector<std::shared_ptr<const PlacementPlan>> framePlans;
 		std::vector<ShadingItem> frameShading;
 		std::vector<std::vector<FadeSeedItem>> frameComponentSeeds;  // by coordinator component
-		ankerl::unordered_dense::set<const RE::NiAVObject*> frameLightEntrySet;
 		std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> frameCategoryNodes;  // the installed publication's (IsCategoryNode)
 		RE::BSGraphics::BSShaderAccumulator* latchedAccumulator = nullptr;
 		std::shared_ptr<const Lookups> frameLookups;
@@ -399,9 +384,6 @@ namespace DCLF::Scene
 		// Render side (native): the installed frame its ticket carried, and its claims for FrameClaims from any thread.
 		std::shared_ptr<const InstalledFrame> renderFrame;
 		std::shared_ptr<const SetSnapshot> renderClaims;
-		// Game half: the light entries' copy for the tickets, made again when the set changed.
-		std::shared_ptr<const ankerl::unordered_dense::set<const RE::NiAVObject*>> lightEntriesCopy;
-		bool lightEntriesChanged = true;
 		// Cursors into the log. The notes cursor never passes the deltas cursor. Null means the log's first node.
 		org::async::PublicationLog<PublicationDeltas>::Node* deltasCursor = nullptr;
 		org::async::PublicationLog<PublicationDeltas>::Node* notesCursor = nullptr;

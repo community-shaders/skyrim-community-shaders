@@ -57,13 +57,11 @@ namespace DCLF::Diagnostics
 		static const auto& categoryTaken(const Store& s) { return s.categoryTaken; }
 		static const auto& alwaysRenderRoots(const Store& s) { return s.alwaysRenderRoots; }
 		static auto& sunTable(Store& s) { return s.sunTable; }
-		static auto& lightTable(Store& s) { return s.lightTable; }
 		static auto& rootMotion(Store& s) { return s.rootMotion; }
 		using SlotDecision = Scene::Coordinator::SlotDecision;
 		using MirrorRead = Scene::Coordinator::MirrorRead;
 		static const auto& stats(const Store& s) { return s.stats; }
 		static const auto& sunTable(const Store& s) { return s.sunTable; }
-		static const auto& lightTable(const Store& s) { return s.lightTable; }
 		static auto& fanoutStats(Store& s) { return s.fanoutStats; }
 		static std::string attachLine(Store& s) { return s.TakeAttachLine(); }
 		static auto& placementStats(Store& s) { return s.placementStats; }

@@ -138,12 +138,7 @@ namespace DCLF::Scene
 		frame->catalog = frameCatalog;
 		frame->tablesGeneration = frameTablesGeneration;
 		frame->sunCandidates = frameSunCandidates;
-		frame->lightCandidates = frameLightCandidates;
-		frame->lightEntriesAppeared = frameLightEntriesAppeared;
 		frame->categoryNodes = frameCategoryNodes;
-		if (std::exchange(lightEntriesChanged, false) || !lightEntriesCopy)
-			lightEntriesCopy = std::make_shared<const ankerl::unordered_dense::set<const RE::NiAVObject*>>(frameLightEntrySet);
-		frame->lightEntries = lightEntriesCopy;
 		frame->claims = std::atomic_load(&frameClaims);
 		frame->toggles = installed ? installed->toggles : Toggles::Get().Active();
 		frame->notDrawing = NotDrawingYet();
@@ -197,16 +192,6 @@ namespace DCLF::Scene
 					Extensions::ForwardClassMembers(static_cast<Api::EntryClass>(c), deltas.classMembers[c]);
 				deltas.classMembers[c].clear();
 			}
-			lightEntriesChanged = lightEntriesChanged || !deltas.lightEntries.empty();
-			for (const auto& change : deltas.lightEntries) {
-				if (change.kind > 0)
-					frameLightEntrySet.insert(change.node);
-				else if (change.kind < 0)
-					frameLightEntrySet.erase(change.node);
-				else
-					frameLightEntrySet.clear();
-			}
-			deltas.lightEntries.clear();
 		}
 		deltasCursor = at;
 		frameSwitchResync = frameSwitchResync || std::exchange(switchResyncNext, false);
@@ -258,8 +243,6 @@ namespace DCLF::Scene
 		if (installed) {
 			Toggles::Get().InstallFrame(installed->toggles);
 			frameSunCandidates = installed->sunCandidates;
-			frameLightCandidates = installed->lightCandidates;
-			frameLightEntriesAppeared = installed->lightEntriesAppeared;
 			frameCategoryNodes = installed->categoryNodes;
 		}
 	}

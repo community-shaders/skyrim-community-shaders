@@ -1,4 +1,4 @@
-// The coordinator's sun and point-light candidate sets. Dirty entries are judged across the preparation pool, written into
+// The coordinator's sun candidates. Dirty entries are judged across the preparation pool, written into
 // their EntrySpaceTable, and published when an entry moved.
 
 #include "Internal.h"
@@ -59,99 +59,12 @@ namespace DCLF::Scene
 		sunTable.Reset(candidateVersions);
 		sunCandidates.reset();
 		++sunCandidatesGeneration;
-		lightCandidateSet.clear();
-		lightSignature.clear();
-		lightEntriesDirty.clear();
-		lightTable.Reset(candidateVersions);
-		lightCandidates.reset();
-		++lightCandidatesGeneration;
 	}
 
 	std::uint8_t Coordinator::PrimaryVerdictOf(RE::BSGeometry* a_geometry) const
 	{
 		const auto entry = tracked.find(a_geometry);
 		return entry != tracked.end() ? Eligibility::PrimaryVerdict(VerdictOf(entry->second), [&] { return mirror.Leaf(a_geometry); }) : Eligibility::kPrimaryEngine;
-	}
-
-	const std::vector<RE::BSGeometry*>* Coordinator::LightDependentsOf(const RE::NiAVObject* a_root) const
-	{
-		const auto it = lightDependents.find(a_root);
-		if (it == lightDependents.end() || it->second.empty() || CategoryNodeOwn(a_root))
-			return nullptr;
-		return &it->second;
-	}
-
-	void Coordinator::UpdateLightCandidates(bool a_full)
-	{
-		bool changed = a_full;
-		if (a_full) {
-			lightTable.Reset(candidateVersions);
-			lightCandidateSet.clear();
-			lightSignature.clear();
-			lightEntriesDirty.clear();
-			for (const auto& [root, dependents] : lightDependents)
-				lightEntriesDirty.push_back(root);
-		}
-		if (!lightEntriesDirty.empty()) {
-			std::sort(lightEntriesDirty.begin(), lightEntriesDirty.end());
-			lightEntriesDirty.erase(std::unique(lightEntriesDirty.begin(), lightEntriesDirty.end()), lightEntriesDirty.end());
-			const bool switchNodes = Extensions::ParentAdmits(Api::EngineParent::Switch, Api::ParentLeaves::SelectedLeaves);
-			std::vector<std::pair<bool, std::uint64_t>> verdicts;
-			DirtyVerdicts(inSceneTask, lightEntriesDirty.size(), verdicts, [this] { return ShardScope(*this, true); }, [&](std::size_t a_index) {
-				const auto* dependents = LightDependentsOf(lightEntriesDirty[a_index]);
-				bool candidate = dependents != nullptr;
-				std::uint64_t signature = 0;
-				if (dependents)
-					for (auto* geometry : *dependents) {
-						const auto entry = tracked.find(geometry);
-						if (entry == tracked.end() || !Eligibility::Light(VerdictOf(entry->second), switchNodes, [&] { return mirror.Leaf(geometry); })) {
-							candidate = false;
-							break;
-						}
-						Util::Fnv1a member;
-						member.Mix(reinterpret_cast<std::uintptr_t>(geometry));
-						member.Mix(entry->second.slot);
-						signature += member.value;
-					}
-				return std::pair{ candidate, signature };
-			});
-			for (std::size_t i = 0; i < lightEntriesDirty.size(); ++i) {
-				const auto* root = lightEntriesDirty[i];
-				const auto [candidate, signature] = verdicts[i];
-				bool written = false;
-				if (candidate ? lightCandidateSet.insert(root).second : lightCandidateSet.erase(root) != 0) {
-					changed = true;
-					written = true;
-				}
-				if (candidate) {
-					const auto [slot, inserted] = lightSignature.try_emplace(root, signature);
-					if (!inserted && slot->second != signature) {
-						slot->second = signature;
-						changed = true;
-						written = true;
-					}
-				} else {
-					lightSignature.erase(root);
-				}
-				if (written)
-					lightTable.Set(root, candidate ? LightDependentsOf(root) : nullptr, candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), std::uint8_t{ 0 } }; });
-			}
-			lightEntriesDirty.clear();
-		}
-		// A geometry moved between entries, its new entry written before the old one let go of it.
-		WriteReleasedRoots(
-			lightTable, [this](const RE::BSGeometry* a_geometry) {
-				const auto it = tracked.find(const_cast<RE::BSGeometry*>(a_geometry));
-				return it != tracked.end() ? it->second.lightRoot : nullptr;
-			},
-			[this](const RE::NiAVObject* a_root) {
-				lightTable.Set(a_root, LightDependentsOf(a_root), candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), std::uint8_t{ 0 } }; });
-			});
-		if (lightTable.changed || !lightCandidates)
-			lightCandidates = lightTable.Publish(lightCandidatesGeneration, publicationSequence + 1, [this](const RE::NiAVObject* a_root) { return OwnedRoot(a_root); });
-		for (auto& root : lightTable.TakeRetiredRoots())
-			HandBack(std::move(root));
-		(void)changed;
 	}
 
 	void Coordinator::NoteRefusedCaster(RE::BSGeometry* a_geometry, Ineligible a_reason)

@@ -570,46 +570,12 @@ namespace DCLF::Scene
 				dirtyRoots.push_back(entry.entryRoot);
 				MarkListedRootDirty(entry.entryRoot);
 			}
-			const RE::NiAVObject* lightEntry = nullptr;
-			if (!prepared) {
-				lightEntry = LightEntryOf(entry, *a_geometry);
-			} else {
-				if (entry.categoryNode)
-					++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::LightEntry)];
-				lightEntry = a_prep.lightActorRoot ? a_prep.lightActorRoot : entry.entryRoot && !a_prep.sunEntryCategory ? entry.entryRoot : nullptr;
-			}
-			if (lightEntry && OwnRoot(lightEntry, a_live)) {
-				auto& dependents = lightDependents[lightEntry];
-				lightEntriesAppeared += dependents.empty() ? 1 : 0;
-				if (dependents.empty())
-					lightEntryChanges.push_back({ lightEntry, 1 });  // a light entry new to the frame's set (IsLightEntry, through the log)
-				List(lightDependents, lightDependentsAt, lightEntry, a_geometry);
-				entry.lightRoot = lightEntry;
-				MarkLightEntryDirty(lightEntry);
-			}
 		}
 		if (a_prep.ranged)
 			entryRanges[a_geometry] = std::move(a_prep.ranges);
 		pendingEvaluation.push_back(a_geometry);
 		if (a_prep.mark)
 			ComponentsUnderMark(a_geometry, a_prep.mark);
-	}
-
-	const RE::NiAVObject* Coordinator::LightEntryOf(const Tracked& a_tracked, const RE::BSGeometry& a_geometry) const
-	{
-		// An actor's root is the light entry for everything under it, carried items too.
-		if (const auto* category = a_tracked.categoryNode) {
-			++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::LightEntry)];
-			const void* root = &a_geometry;
-			for (const void* node = mirror.Parent(&a_geometry); node && node != category; node = mirror.Parent(node))
-				root = node;
-			const auto* record = root != &a_geometry ? mirror.Node(root) : nullptr;
-			const bool actorRoot = record && record->parent == category && Extensions::OwnerClassOf(*record).ownerClass != Api::EntryClass::None;
-			// The mirror's: the scene lane reads no engine memory.
-			if (actorRoot)
-				return static_cast<const RE::NiAVObject*>(root);
-		}
-		return a_tracked.entryRoot && !CategoryNodeOwn(a_tracked.entryRoot) ? a_tracked.entryRoot : nullptr;
 	}
 
 	void Coordinator::AddSubtree(RE::NiAVObject* a_root, SubtreeSource a_source)
@@ -698,15 +664,6 @@ namespace DCLF::Scene
 		if (a_out.sunEntry) {
 			const auto* rootRecord = mirror.Node(a_out.sunEntry);
 			a_out.sunEntryReference = rootRecord ? static_cast<const RE::TESObjectREFR*>(rootRecord->userData) : nullptr;
-			a_out.sunEntryCategory = CategoryNodeOwn(static_cast<const RE::NiAVObject*>(a_out.sunEntry));
-		}
-		if (a_category) {
-			const void* root = a_geometry;
-			for (const void* node = mirror.Parent(a_geometry); node && node != a_category; node = mirror.Parent(node))
-				root = node;
-			const auto* rootRecord = root != static_cast<const void*>(a_geometry) ? mirror.Node(root) : nullptr;
-			if (rootRecord && rootRecord->parent == a_category && Extensions::OwnerClassOf(*rootRecord).ownerClass != Api::EntryClass::None)
-				a_out.lightActorRoot = static_cast<const RE::NiAVObject*>(root);
 		}
 	}
 

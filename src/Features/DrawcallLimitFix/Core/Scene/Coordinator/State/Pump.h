@@ -37,7 +37,7 @@ namespace DCLF::Scene
 			std::array<std::uint64_t, static_cast<std::size_t>(PublishReason::Count)> byReason{};
 			std::array<std::uint64_t, 5> neededBy{};
 			std::array<std::uint64_t, std::tuple_size_v<decltype(PublishKey::words)> + 2> keyMoved{};
-			std::array<std::uint64_t, 11> deltaPending{};
+			std::array<std::uint64_t, 10> deltaPending{};
 			std::array<std::uint64_t, 6> lookupsMoved{};
 			std::uint32_t frames = 0, lastFrame = ~0u, passesThisFrame = 0, maxPasses = 0, publishedThisFrame = 0, maxPublished = 0;
 			std::uint64_t claimsReplayed = 0, claimsKeys = 0, claimsWhole = 0, claimsShared = 0;

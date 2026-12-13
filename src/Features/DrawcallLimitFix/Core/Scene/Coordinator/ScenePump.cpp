@@ -268,13 +268,13 @@ namespace DCLF::Scene
 				p.claimsShared, p.restMs / publications);
 			static constexpr std::array<const char*, std::tuple_size_v<decltype(PublishKey::words)> + 2> kKeyNames{ "tables generation", "change log",
 				"geometry log", "material log", "extras log", "version counter", "constants stamp", "family stamps", "objects", "geometries", "pipelines",
-				"materials", "sun candidates", "light candidates", "light entries appeared", "commit toggles", "pipelines applied", "lookups", "catalog" };
+				"materials", "sun candidates", "commit toggles", "pipelines applied", "lookups", "catalog" };
 			std::string moved;
 			for (std::size_t w = 0; w < kKeyNames.size(); ++w)
 				if (p.keyMoved[w])
 					moved += fmt::format("{}{} {}", moved.empty() ? "" : ", ", kKeyNames[w], p.keyMoved[w]);
-			static constexpr std::array<const char*, 11> kDeltaNames{ "joined", "placement plan", "plans held", "shading named", "seed requests",
-				"switches applied", "switch resync", "retired imports", "class member changes", "light entry changes", "component deltas" };
+			static constexpr std::array<const char*, 10> kDeltaNames{ "joined", "placement plan", "plans held", "shading named", "seed requests",
+				"switches applied", "switch resync", "retired imports", "class member changes", "component deltas" };
 			static constexpr std::array<const char*, 6> kLookupsNames{ "instance", "versions/generation", "shadow/shared", "material log", "changes",
 				"chunk writes" };
 			std::string deltas, lookupsWords;
@@ -342,7 +342,7 @@ namespace DCLF::Scene
 	{
 		return !publicationJoined.empty() || placementPlanReady || !placementPlansHeld.empty() || !shadingNamed.empty() ||
 		       !componentSeedRequests.empty() || !switchesApplied.empty() || switchResync || !retiredImports.empty() ||
-		       tables.ClassMemberChangesPending() || !lightEntryChanges.empty() || !componentDeltaRequests.empty();
+		       tables.ClassMemberChangesPending() || !componentDeltaRequests.empty();
 	}
 
 	Coordinator::PublishKey Coordinator::CurrentPublishKey() const
@@ -350,7 +350,7 @@ namespace DCLF::Scene
 		PublishKey key;
 		key.words = { tablesGeneration, tables.changeLog.End(), tables.geometryLog.End(), tables.materialLog.End(), tables.extrasBlockLog.End(),
 			tables.versionCounter, tables.constantsStamp, tables.families.StampSum(), tables.objects.size(), tables.geometries.size(),
-			tables.pipelines.size(), tables.materials.size(), sunCandidatesGeneration, lightCandidatesGeneration, lightEntriesAppeared, setCommitToggles,
+			tables.pipelines.size(), tables.materials.size(), sunCandidatesGeneration, setCommitToggles,
 			constantsPostStats.pipelinesApplied };
 		key.lookups = lookups.ChangeKey();
 		key.catalog = lookupsCatalog.get();
@@ -374,9 +374,9 @@ namespace DCLF::Scene
 			return false;
 		}
 		if (causes[3]) {
-			const std::array<bool, 11> deltas{ !publicationJoined.empty(), static_cast<bool>(placementPlanReady), !placementPlansHeld.empty(),
+			const std::array<bool, 10> deltas{ !publicationJoined.empty(), static_cast<bool>(placementPlanReady), !placementPlansHeld.empty(),
 				!shadingNamed.empty(), !componentSeedRequests.empty(), !switchesApplied.empty(), switchResync, !retiredImports.empty(),
-				tables.ClassMemberChangesPending(), !lightEntryChanges.empty(), !componentDeltaRequests.empty() };
+				tables.ClassMemberChangesPending(), !componentDeltaRequests.empty() };
 			for (std::size_t d = 0; d < deltas.size(); ++d)
 				paceStats.deltaPending[d] += deltas[d];
 		}

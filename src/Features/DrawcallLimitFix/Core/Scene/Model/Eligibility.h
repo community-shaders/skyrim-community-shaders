@@ -148,16 +148,6 @@ namespace DCLF::Eligibility
 	}
 
 	/**
-	 * @brief Whether a tracked geometry lets its light entry leave the point lights' culls. A non-record must give the light's
-	 * registration no pass. LocalLightCull owns the light's bit in activeLightMask.
-	 */
-	template <class Leaf>
-	bool Light(const EntryVerdict& a_entry, bool a_switchNodes, Leaf&& a_leaf)
-	{
-		return Sun(a_entry, a_switchNodes, a_leaf) || (a_entry.classified && !SceneCapture::LeafView::Lighting(a_leaf().property));
-	}
-
-	/**
 	 * @brief Whether a tracked geometry lets its entry leave the primary cull. Only a main-pass table object that is not a decal and not
 	 * blended, whose main pass the synthetic pass reproduces.
 	 */

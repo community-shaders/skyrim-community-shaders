@@ -102,7 +102,6 @@ namespace DCLF::Scene
 			// Kept apart from listedRoot, which is cleared when the entry is unlisted.
 			const RE::NiAVObject* entryRoot = nullptr;
 			bool sunEntryResolved = false;
-			const RE::NiAVObject* lightRoot = nullptr;
 			// Lives and dies with the base.
 			std::uint32_t layerSlot = kNoObjectSlot;
 			Derived layerDerived;

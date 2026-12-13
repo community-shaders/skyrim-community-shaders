@@ -86,9 +86,8 @@ namespace DCLF
 		// The lookups the draws were built with and the catalog they were resolved from.
 		std::shared_ptr<const Lookups> lookups;
 		std::shared_ptr<const PipelineCatalog> catalog;
-		std::shared_ptr<const EntrySpace> sunCandidates, lightCandidates;
-		std::uint64_t lightEntriesAppeared = 0;
-		// Copied only when a cell attaches or detaches. The light entries change with every tracked root, so they travel as log changes instead.
+		std::shared_ptr<const EntrySpace> sunCandidates;
+		// Copied only when a cell attaches or detaches.
 		std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> categoryNodes;
 		RevisionRequest revision;
 		// The oldest event this is the first publication of, for event-to-adoption latency. 0 for none.
@@ -193,13 +192,6 @@ namespace DCLF
 
 	using ShadingFieldValue = Api::ShadingFieldValue;
 
-	// Light entry changes rather than copies of the set, since the set changes with every root tracked and every frame in motion.
-	struct LightEntryChange
-	{
-		const RE::NiAVObject* node = nullptr;
-		std::int8_t kind = 0;  // 1 added, -1 removed, 0 every entry cleared
-	};
-
 	/**
 	 * @brief What one publication's passes made for the frame, carried by the publication log in order. Claims changes are taken up
 	 * to the installed publication, frame inputs up to the newest one taken.
@@ -218,14 +210,13 @@ namespace DCLF
 		bool switchResync = false;
 		std::vector<std::shared_ptr<const void>> retiredImports;
 		std::array<std::vector<Api::ClassMemberChange>, Extensions::kPublishedEntryClasses> classMembers;
-		std::vector<LightEntryChange> lightEntries;
 		std::vector<std::vector<std::shared_ptr<const void>>> componentDeltas;
 	};
 
 	/** @brief A pass that changed none of these publishes nothing. */
 	struct PublishKey
 	{
-		std::array<std::uint64_t, 17> words{};
+		std::array<std::uint64_t, 15> words{};
 		std::array<std::uint64_t, 6> lookups{};
 		const void* catalog = nullptr;
 		bool operator==(const PublishKey&) const = default;
