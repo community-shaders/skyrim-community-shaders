@@ -56,6 +56,7 @@ namespace org
 {
 	class ExternalEpochExecution;
 	class GraphHost;
+	class RangePool;
 	class RenderGraph;
 	class Resource;
 	class Runtime;
@@ -155,6 +156,9 @@ public:
 
 	/** @brief The persistent graph host; null when inactive. */
 	org::GraphHost* Host();
+
+	/** @brief Where the engine's static vertex and index buffers lie (Engine/Buffers/EngineBuffers.h). Null while inactive. Any thread. */
+	org::RangePool* GeometryPool();
 
 	/** @brief The host's build manager. Null before the host exists. Request rebuilds through RenderGraph::Builds instead. */
 	RenderGraph::BuildManager* Builds();

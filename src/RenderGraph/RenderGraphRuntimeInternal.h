@@ -64,6 +64,7 @@
 #include <Render/RenderGraph/RenderGraphTypes.h>
 #include <Render/RenderGraph/RhiExecution.h>
 #include <Resources/Mover.h>
+#include <Resources/RangePool.h>
 #include <Resources/Relocation.h>
 #include <Resources/Resource.h>
 
@@ -340,6 +341,8 @@ struct RenderGraphRuntime::Impl
 	// ORG's runtime on the adopted device: outlives the host, goes before the device.
 	std::shared_ptr<org::Runtime> orgRuntime;
 	std::unique_ptr<org::GraphHost> host;
+	// Closed after the host, since the host commits its moves, and before the runtime it allocates from.
+	std::shared_ptr<org::RangePool> geometry;
 	// The host's structural builds, off the render thread. Destroyed before the host, so its thread stops and its graphs drop first.
 	std::unique_ptr<RenderGraph::BuildManager> builds;
 	std::shared_ptr<rhi::TimelinePtr> frameWaitTimeline;  // FrameWaitTimeline

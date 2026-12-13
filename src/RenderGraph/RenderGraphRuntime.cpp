@@ -583,6 +583,23 @@ bool RenderGraphRuntime::AdoptGuestDevice(std::unique_ptr<Impl>& state, DxvkOrgI
 	return true;
 }
 
+namespace
+{
+	/** @brief The pool of the engine's static vertex and index buffers. */
+	std::shared_ptr<org::RangePool> MakeGeometryPool()
+	{
+		org::RangePool::Desc desc;
+		desc.name = "Engine::Geometry";
+		// A buffer for each object, so nothing is moved. Guest mode needs that: a D3D11 buffer over a graph buffer starts at its first byte.
+		desc.largestInPage = 0;
+		if (Switches::IsSet("ORG_RELOCATION_OVERLAP_CHECK"))
+			desc.check = Switches::On("ORG_RELOCATION_OVERLAP_CHECK");
+		if (Switches::IsSet("ORG_RELOCATION_POISON"))
+			desc.poison = Switches::On("ORG_RELOCATION_POISON");
+		return org::RangePool::Create(std::move(desc));
+	}
+}
+
 bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::function<bool(std::string)>& disable)
 {
 	try {
@@ -681,6 +698,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			org::relocation::Service::Get().SetOverlapCheck(Switches::On("ORG_RELOCATION_OVERLAP_CHECK"));
 		if (Switches::IsSet("ORG_RELOCATION_POISON"))
 			org::relocation::Service::Get().SetPoison(Switches::On("ORG_RELOCATION_POISON"));
+		state->geometry = MakeGeometryPool();
 		// The sealed-write check: a write to a sealed (Static) resource stops development builds, as a mismatch does.
 		org::relocation::SetSealedWriteHandler([](std::string_view a_message) {
 			logger::error("[ORG] {}", a_message);
@@ -907,6 +925,9 @@ void RenderGraphRuntime::Shutdown()
 	} catch (const std::exception& e) {
 		logger::error("[ORG] Render graph shutdown failed: {}", e.what());
 	}
+	if (state->geometry)
+		state->geometry->Close();
+	state->geometry.reset();
 	// The pipeline versions no graph pins any more, while the device is still there (its work is done).
 	PipelineRegistry()->DrainRetired();
 	if (state->streamPoint) {
@@ -982,6 +1003,11 @@ const std::string& RenderGraphRuntime::GetDisabledReason() const
 org::GraphHost* RenderGraphRuntime::Host()
 {
 	return IsActive() ? impl->host.get() : nullptr;
+}
+
+org::RangePool* RenderGraphRuntime::GeometryPool()
+{
+	return IsActive() ? impl->geometry.get() : nullptr;
 }
 
 RenderGraph::BuildManager* RenderGraphRuntime::Builds()
