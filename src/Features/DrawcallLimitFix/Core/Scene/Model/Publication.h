@@ -86,9 +86,7 @@ namespace DCLF
 		// The lookups the draws were built with and the catalog they were resolved from.
 		std::shared_ptr<const Lookups> lookups;
 		std::shared_ptr<const PipelineCatalog> catalog;
-		std::shared_ptr<const EntrySpace> sunCandidates;
-		// Copied only when a cell attaches or detaches.
-		std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> categoryNodes;
+		std::shared_ptr<const EntrySpace> entryCandidates;
 		RevisionRequest revision;
 		// The oldest event this is the first publication of, for event-to-adoption latency. 0 for none.
 		std::uint64_t eventNs = 0;

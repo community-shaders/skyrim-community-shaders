@@ -136,8 +136,7 @@ namespace DCLF::Scene
 		frame->lookups = frameLookups;
 		frame->catalog = frameCatalog;
 		frame->tablesGeneration = frameTablesGeneration;
-		frame->sunCandidates = frameSunCandidates;
-		frame->categoryNodes = frameCategoryNodes;
+		frame->entryCandidates = frameEntryCandidates;
 		frame->claims = std::atomic_load(&frameClaims);
 		frame->toggles = installed ? installed->toggles : Toggles::Get().Active();
 		frame->notDrawing = NotDrawingYet();
@@ -241,8 +240,7 @@ namespace DCLF::Scene
 		// A toggle takes effect for the frames with the first publication committed under it, which came with the adopted scene.
 		if (installed) {
 			Toggles::Get().InstallFrame(installed->toggles);
-			frameSunCandidates = installed->sunCandidates;
-			frameCategoryNodes = installed->categoryNodes;
+			frameEntryCandidates = installed->entryCandidates;
 		}
 	}
 

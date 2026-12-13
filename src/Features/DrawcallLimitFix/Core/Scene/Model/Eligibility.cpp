@@ -200,7 +200,7 @@ namespace DCLF::Eligibility
 		return reason;
 	}
 
-	bool Primary(const EntryVerdict& a_entry, const SceneCapture::LeafView& a_leaf)
+	bool Owned(const EntryVerdict& a_entry, const SceneCapture::LeafView& a_leaf)
 	{
 		if (!a_entry.record || !a_entry.classified || a_entry.reason != Ineligible::None || !a_leaf.property)
 			return false;

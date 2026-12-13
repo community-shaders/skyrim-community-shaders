@@ -7,7 +7,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 
-// The engine area's report lines, except the primary cull's.
+// The engine area's report lines.
 
 namespace DCLF::Reports
 {

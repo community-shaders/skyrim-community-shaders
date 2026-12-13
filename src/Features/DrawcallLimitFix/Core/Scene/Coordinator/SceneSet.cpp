@@ -838,7 +838,7 @@ namespace DCLF::Scene
 		DCLF_ZONE("CS.DCLF.Scene.PublishScene");
 		// A pass whose only changes are frame deltas publishes the last tables again. The snapshot builder then reposts the last snapshot.
 		const auto& pace = paceStats;
-		bool deltasOnly = publishedKeyValid && !publishForced && publishedTables && setApply.empty() && !setSnapshotDirty && !nodeSetsDirty &&
+		bool deltasOnly = publishedKeyValid && !publishForced && publishedTables && setApply.empty() && !setSnapshotDirty &&
 		                  publicationJoined.empty() &&
 		                  componentSeedRequests.empty() && switchesApplied.empty() && !switchResync && !tables.ClassMemberChangesPending() &&
 		                  componentDeltaRequests.empty() && CurrentPublishKey() == publishedKey;
@@ -895,12 +895,7 @@ namespace DCLF::Scene
 		}
 		publication->catalog = publishedCatalog;
 		// The frame reads candidates only from the publication, never the coordinator.
-		publication->sunCandidates = sunCandidates;
-		if (std::exchange(nodeSetsDirty, false) || !publishedCategoryNodes) {
-			DCLF_ZONE("CS.DCLF.Scene.PublishCategoryNodes");
-			publishedCategoryNodes = std::make_shared<const ankerl::unordered_dense::set<RE::NiNode*>>(categoryNodes);
-		}
-		publication->categoryNodes = publishedCategoryNodes;
+		publication->entryCandidates = entryCandidates;
 		auto& revision = publication->revision;
 		revision.pipelines = static_cast<std::uint32_t>(tables.pipelines.size());
 		revision.shadowSlotKeys = lookups.shadowSlotKeys.size();

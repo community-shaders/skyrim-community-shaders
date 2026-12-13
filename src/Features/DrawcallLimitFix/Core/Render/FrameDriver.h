@@ -183,7 +183,7 @@ namespace DCLF
 		bool OcclusionReady(std::uint32_t a_map);
 		/** @brief At the engine's occlusion point, whether the shadow epoch drew the map. One it did not draw is left without occluders. */
 		bool OcclusionDrawn(std::uint32_t a_map);
-		/** @brief Start of the main pass's opaque batches. Applies the engine's pending state, then captures the main view. */
+		/** @brief Start of the main pass's opaque batches: captures the main view. */
 		void BeforeOpaquePass();
 		/** @brief End of the opaque batches. Runs the main view's colour epoch. */
 		void AfterOpaquePass();

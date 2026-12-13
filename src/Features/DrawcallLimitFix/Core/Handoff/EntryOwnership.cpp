@@ -100,11 +100,11 @@ namespace DCLF
 				const auto* geometry = static_cast<const RE::BSGeometry*>(a_key);  // lifetime-ok: a key, not followed
 				const auto [object, verdict] = a_geometry(geometry);
 				// A hidden static's geometry is neither. Unhiding it replans the entry.
-				if (verdict == Eligibility::kPrimaryHiddenStatic) {
+				if (verdict == Eligibility::kEntryHiddenStatic) {
 					++hidden;
 					return;
 				}
-				const bool mine = verdict == Eligibility::kPrimaryMember;
+				const bool mine = verdict == Eligibility::kEntryMember;
 				const auto begin = static_cast<std::uint32_t>(out.switchPaths.size());
 				out.switchPaths.insert(out.switchPaths.end(), path.begin(), path.end());
 				out.members.push_back({ geometry, mine, mine ? object : -1, begin, static_cast<std::uint32_t>(out.switchPaths.size()) });
@@ -160,7 +160,7 @@ namespace DCLF
 		// A frame without candidates drops the switch changes, so the next one reads every switch.
 		const bool switchResync = Scene::FrameView::Get().TakeSwitchChanges(switchChanges);
 		liveStale = switchResync || liveStale;
-		const auto candidates = Scene::FrameView::Get().GetSunCandidates();
+		const auto candidates = Scene::FrameView::Get().GetEntryCandidates();
 		if (!candidates) {
 			liveStale = true;
 			return;

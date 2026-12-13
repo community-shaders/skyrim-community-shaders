@@ -1123,7 +1123,7 @@ namespace DCLF
 	void PortalViews::Build()
 	{
 		// FUN_1401a43c0 at the game camera, as the engine walks: its rooms answer the engine's questions (Main::IsRoomVisible,
-		// VisibleUnbound, SharesRoom, the shared nodes). The render side walks the graph's copy again
+		// SharesRoom, the shared nodes). The render side walks the graph's copy again
 		// at the drawn camera (PortalViews::WalkCopy).
 		DCLF_ZONE("CS.DCLF.PortalViews");
 		walkThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
@@ -1236,7 +1236,6 @@ namespace DCLF
 			DumpHeader(nearPoint, At<float>(cam, kCameraFrustum + 0x10));
 		WalkFrom(graph, nearPoint);
 		frame.valid = true;
-		visibleUnbound.store(frame.visibleUnbound, std::memory_order_release);
 	}
 
 	RE::NiPoint3 PortalViews::SetCamera(const std::byte* a_camera)

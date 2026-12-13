@@ -206,8 +206,7 @@ namespace DCLF
 				return false;
 			const auto& next = *a_work.publication;
 			const auto& prior = *a_posted.publication;
-			if (next.tables != prior.tables || next.lookups != prior.lookups || next.catalog != prior.catalog || next.claims != prior.claims ||
-				next.categoryNodes != prior.categoryNodes)
+			if (next.tables != prior.tables || next.lookups != prior.lookups || next.catalog != prior.catalog || next.claims != prior.claims)
 				return false;
 			if (next.tablesGeneration != prior.tablesGeneration || next.togglesGeneration != prior.togglesGeneration || next.lackingCount != prior.lackingCount ||
 				next.TransientWaiting() != prior.TransientWaiting() || next.built != prior.built ||

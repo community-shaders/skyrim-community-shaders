@@ -24,7 +24,5 @@ namespace DCLF::Scene
 		std::array<const RE::NiNode*, Extensions::kEngineViews> viewRoots{};
 		CoordinatorTracked::TrackSource addSource = CoordinatorTracked::TrackSource::AttachEvent;
 		std::size_t validationCursor = 0;
-		std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> publishedCategoryNodes;
-		bool nodeSetsDirty = true;  // the category nodes changed
 	};
 }

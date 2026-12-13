@@ -1,4 +1,4 @@
-// The coordinator's sun candidates. Dirty entries are judged across the preparation pool, written into
+// The coordinator's entry candidates. Dirty entries are judged across the preparation pool, written into
 // their EntrySpaceTable, and published when an entry moved.
 
 #include "Internal.h"
@@ -22,13 +22,13 @@ namespace DCLF::Scene
 		{
 			a_out.resize(a_count);
 			auto run = [&](std::size_t a_begin, std::size_t a_end) {
-				DCLF_ZONE("CS.DCLF.Scene.SunCandidates.Verdicts");
+				DCLF_ZONE("CS.DCLF.Scene.EntryCandidates.Verdicts");
 				const auto scope = a_scope();
 				for (std::size_t i = a_begin; i < a_end; ++i)
 					a_out[i] = a_verdict(i);
 			};
 			if (a_parallel)
-				::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.Scene.SunCandidates.Verdicts", a_count, 128, run);
+				::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.Scene.EntryCandidates.Verdicts", a_count, 128, run);
 			else
 				run(0, a_count);
 		}
@@ -51,71 +51,74 @@ namespace DCLF::Scene
 		}
 	}
 
-	void Coordinator::DropSunCandidates()
+	void Coordinator::DropEntryCandidates()
 	{
-		sunCandidateSet.clear();
-		primarySignature.clear();
-		sunEntriesDirty.clear();
-		sunTable.Reset(candidateVersions);
-		sunCandidates.reset();
-		++sunCandidatesGeneration;
+		entryCandidateSet.clear();
+		ownSignature.clear();
+		entriesDirty.clear();
+		entryTable.Reset(candidateVersions);
+		entryCandidates.reset();
+		++entryCandidatesGeneration;
 	}
 
-	std::uint8_t Coordinator::PrimaryVerdictOf(RE::BSGeometry* a_geometry) const
+	std::uint8_t Coordinator::OwnVerdictOf(RE::BSGeometry* a_geometry) const
 	{
 		const auto entry = tracked.find(a_geometry);
-		return entry != tracked.end() ? Eligibility::PrimaryVerdict(VerdictOf(entry->second), [&] { return mirror.Leaf(a_geometry); }) : Eligibility::kPrimaryEngine;
+		return entry != tracked.end() ? Eligibility::OwnVerdict(VerdictOf(entry->second), [&] { return mirror.Leaf(a_geometry); }) : Eligibility::kEntryNotOurs;
 	}
 
-	void Coordinator::NoteRefusedCaster(RE::BSGeometry* a_geometry, Ineligible a_reason)
+	void Coordinator::NoteRefused(RE::BSGeometry* a_geometry, Ineligible a_reason, bool a_shadowOnly)
 	{
-		if (!Eligibility::EngineCasterReason(a_reason))
+		if (!Eligibility::LastingReason(a_reason))
+			return;
+		constexpr std::uint32_t kNamesPerReason = 4;
+		static std::array<std::atomic<std::uint32_t>, static_cast<std::size_t>(Ineligible::Count)> logged{};
+		const auto i = static_cast<std::size_t>(a_reason);
+		if (i >= logged.size() || logged[i].load(std::memory_order_relaxed) >= kNamesPerReason)
 			return;
 		const auto leaf = mirror.Leaf(a_geometry);
-		const auto reject = leaf ? ShadowCasterReject(leaf) : ShadowReject::None;
-		if (!leaf || (reject != ShadowReject::None && reject != ShadowReject::VolumetricOnly))
+		if (!leaf || logged[i].fetch_add(1, std::memory_order_relaxed) >= kNamesPerReason)
 			return;
-		// Nothing else draws the refused caster's shadow. Logged at the first refusal of each reason.
-		static std::array<std::atomic<bool>, static_cast<std::size_t>(Ineligible::Count)> logged{};
-		if (const auto i = static_cast<std::size_t>(a_reason); i < logged.size() && !logged[i].exchange(true, std::memory_order_relaxed))
-			logger::info("[DCLF] '{}' is not drawn ({}, caster rule {}) and casts no shadow (logged once per reason)",
-				a_geometry->name.c_str(), kIneligibleNames[i], ShadowRejectName(reject));
+		const auto reject = ShadowCasterReject(leaf);
+		const bool caster = reject == ShadowReject::None || reject == ShadowReject::VolumetricOnly;
+		logger::info("[DCLF] '{}' under '{}' is not drawn: {}; {} (the first {} of each reason are named)", leaf.node->name ? leaf.node->name : "",
+			leaf.parent && leaf.parent->name ? leaf.parent->name : "", kIneligibleNames[i],
+			a_shadowOnly ? "its shadow is" : caster ? "nor is its shadow" : "it casts no shadow", kNamesPerReason);
 	}
 
-	void Coordinator::UpdateSunCandidates(bool a_full)
+	void Coordinator::UpdateEntryCandidates(bool a_full)
 	{
 		// A written candidate's plan, from the mirror. Structural events under an entry write it again (ApplyEvents).
 		const auto geometryOf = [this](const RE::BSGeometry* a_geometry) {
-			return std::pair{ FindObject(a_geometry), PrimaryVerdictOf(const_cast<RE::BSGeometry*>(a_geometry)) };
+			return std::pair{ FindObject(a_geometry), OwnVerdictOf(const_cast<RE::BSGeometry*>(a_geometry)) };
 		};
 		const auto planOf = [&](const RE::NiAVObject* a_root) { return EntryOwnership::Get().PlanFromMirror(mirror, a_root, geometryOf); };
-		bool changed = a_full;
 		if (a_full) {
-			sunTable.Reset(candidateVersions);
-			sunCandidateSet.clear();
-			primarySignature.clear();
-			sunEntriesDirty.clear();
+			entryTable.Reset(candidateVersions);
+			entryCandidateSet.clear();
+			ownSignature.clear();
+			entriesDirty.clear();
 			for (const auto& [root, dependents] : rootDependents)
-				sunEntriesDirty.push_back(root);
+				entriesDirty.push_back(root);
 		}
-		if (!sunEntriesDirty.empty()) {
-			std::sort(sunEntriesDirty.begin(), sunEntriesDirty.end());
-			sunEntriesDirty.erase(std::unique(sunEntriesDirty.begin(), sunEntriesDirty.end()), sunEntriesDirty.end());
+		if (!entriesDirty.empty()) {
+			std::sort(entriesDirty.begin(), entriesDirty.end());
+			entriesDirty.erase(std::unique(entriesDirty.begin(), entriesDirty.end()), entriesDirty.end());
 			const bool switchNodes = Extensions::ParentAdmits(Api::EngineParent::Switch, Api::ParentLeaves::SelectedLeaves);
 			std::vector<std::pair<bool, std::uint64_t>> verdicts;
-			DirtyVerdicts(inSceneTask, sunEntriesDirty.size(), verdicts, [this] { return ShardScope(*this, true); }, [&](std::size_t a_index) {
+			DirtyVerdicts(inSceneTask, entriesDirty.size(), verdicts, [this] { return ShardScope(*this, true); }, [&](std::size_t a_index) {
 				bool candidate = false;
 				// A sum of hashes, so a geometry listed again at the end changes nothing.
 				std::uint64_t signature = 0;
-				if (const auto it = rootDependents.find(sunEntriesDirty[a_index]); it != rootDependents.end() && !it->second.empty()) {
+				if (const auto it = rootDependents.find(entriesDirty[a_index]); it != rootDependents.end() && !it->second.empty()) {
 					candidate = true;
 					for (auto* geometry : it->second) {
 						const auto entry = tracked.find(geometry);
-						if (entry == tracked.end() || !Eligibility::Sun(VerdictOf(entry->second), switchNodes, [&] { return mirror.Leaf(geometry); })) {
+						if (entry == tracked.end() || !Eligibility::Candidate(VerdictOf(entry->second), switchNodes, [&] { return mirror.Leaf(geometry); })) {
 							candidate = false;
 							break;
 						}
-						const std::uint64_t allows = Eligibility::PrimaryVerdict(VerdictOf(entry->second), [&] { return mirror.Leaf(geometry); });
+						const std::uint64_t allows = Eligibility::OwnVerdict(VerdictOf(entry->second), [&] { return mirror.Leaf(geometry); });
 						Util::Fnv1a member;
 						member.Mix(reinterpret_cast<std::uintptr_t>(geometry) * 4 + allows);
 						member.Mix(entry->second.slot);
@@ -124,50 +127,47 @@ namespace DCLF::Scene
 				}
 				return std::pair{ candidate, signature };
 			});
-			for (std::size_t i = 0; i < sunEntriesDirty.size(); ++i) {
-				const auto* root = sunEntriesDirty[i];
+			for (std::size_t i = 0; i < entriesDirty.size(); ++i) {
+				const auto* root = entriesDirty[i];
 				const auto [candidate, signature] = verdicts[i];
 				bool written = false;
-				if (candidate ? sunCandidateSet.insert(root).second : sunCandidateSet.erase(root) != 0) {
-					changed = true;
+				if (candidate ? entryCandidateSet.insert(root).second : entryCandidateSet.erase(root) != 0) {
 					written = true;
 				}
 				if (candidate) {
-					const auto [slot, inserted] = primarySignature.try_emplace(root, signature);
+					const auto [slot, inserted] = ownSignature.try_emplace(root, signature);
 					if (!inserted && slot->second != signature) {
 						slot->second = signature;
-						changed = true;
 						written = true;
 					}
 				} else {
-					primarySignature.erase(root);
+					ownSignature.erase(root);
 				}
-				written = written || (candidate && sunEntriesForced.contains(root));
+				written = written || (candidate && entriesForced.contains(root));
 				if (written) {
 					const auto dependents = candidate ? rootDependents.find(root) : rootDependents.end();
 					const bool listed = dependents != rootDependents.end();
-					sunTable.Set(root, listed ? &dependents->second : nullptr, candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), PrimaryVerdictOf(a_geometry) }; },
+					entryTable.Set(root, listed ? &dependents->second : nullptr, candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), OwnVerdictOf(a_geometry) }; },
 						listed ? planOf(root) : nullptr);
 				}
 			}
-			sunEntriesDirty.clear();
-			sunEntriesForced.clear();
+			entriesDirty.clear();
+			entriesForced.clear();
 		}
 		WriteReleasedRoots(
-			sunTable, [this](const RE::BSGeometry* a_geometry) {
+			entryTable, [this](const RE::BSGeometry* a_geometry) {
 				const auto it = tracked.find(const_cast<RE::BSGeometry*>(a_geometry));
 				return it != tracked.end() ? it->second.listedRoot : nullptr;
 			},
 			[&](const RE::NiAVObject* a_root) {
 				const auto dependents = rootDependents.find(a_root);
 				const bool listed = dependents != rootDependents.end();
-				sunTable.Set(a_root, listed ? &dependents->second : nullptr, candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), PrimaryVerdictOf(a_geometry) }; },
+				entryTable.Set(a_root, listed ? &dependents->second : nullptr, candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), OwnVerdictOf(a_geometry) }; },
 					listed ? planOf(a_root) : nullptr);
 			});
-		if (sunTable.changed || !sunCandidates)
-			sunCandidates = sunTable.Publish(sunCandidatesGeneration, publicationSequence + 1, [this](const RE::NiAVObject* a_root) { return OwnedRoot(a_root); });
-		for (auto& root : sunTable.TakeRetiredRoots())
+		if (entryTable.changed || !entryCandidates)
+			entryCandidates = entryTable.Publish(entryCandidatesGeneration, publicationSequence + 1, [this](const RE::NiAVObject* a_root) { return OwnedRoot(a_root); });
+		for (auto& root : entryTable.TakeRetiredRoots())
 			HandBack(std::move(root));
-		(void)changed;
 	}
 }

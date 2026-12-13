@@ -81,7 +81,7 @@ namespace DCLF::Scene
 		static bool GameSide();
 		/**
 		 * @brief What the frame start installed, as the render side reads it: the publication and its tables, lookups, catalog,
-		 * candidates, light entries and claims. Native's game half installs into FrameView's own members; its frame start ends with
+		 * entry candidates and claims. Native's game half installs into FrameView's own members; its frame start ends with
 		 * a copy for its ticket (TakeInstalledFrame), which the render half adopts (AdoptInstalledFrame). The accessors below read the
 		 * game half's members inside the game half, the adopted frame anywhere else, and the members while none is adopted (guest).
 		 */
@@ -92,8 +92,7 @@ namespace DCLF::Scene
 			std::shared_ptr<const Lookups> lookups;
 			std::shared_ptr<const PipelineCatalog> catalog;
 			std::uint32_t tablesGeneration = 0;
-			std::shared_ptr<const EntrySpace> sunCandidates;
-			std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> categoryNodes;
+			std::shared_ptr<const EntrySpace> entryCandidates;
 			std::shared_ptr<const SetSnapshot> claims;
 			ToggleSet toggles{};      // the installed publication's toggles (Toggles::Frame on the render side)
 			bool notDrawing = true;   // NotDrawingYet as the game half left it
@@ -240,12 +239,7 @@ namespace DCLF::Scene
 		const FrameCapture& GetFrameCapture() const { return frameCapture; }
 		/** @brief 0 before the first. Moves on a slot table reset or InvalidateVerdicts. */
 		std::uint32_t GetTablesGeneration() const { return RenderSide() ? renderFrame->tablesGeneration : frameTablesGeneration; }
-		std::shared_ptr<const EntrySpace> GetSunCandidates() const { return RenderSide() ? renderFrame->sunCandidates : frameSunCandidates; }
-		bool IsCategoryNode(const RE::NiAVObject* a_node) const
-		{
-			const auto& nodes = RenderSide() ? renderFrame->categoryNodes : frameCategoryNodes;
-			return nodes && nodes->contains(static_cast<RE::NiNode*>(const_cast<RE::NiAVObject*>(a_node)));
-		}
+		std::shared_ptr<const EntrySpace> GetEntryCandidates() const { return RenderSide() ? renderFrame->entryCandidates : frameEntryCandidates; }
 		/** @brief Made by the scene lane and immutable. */
 		const Lookups& GetLookups() const
 		{
@@ -360,7 +354,7 @@ namespace DCLF::Scene
 		std::uint64_t ancestorMapPostedGeneration = ~0ull;  // render thread: the ancestor map's generation last posted
 		// The first frame after a load catches up every switch and forces a category capture.
 		bool categoryCapturePending = false;
-		std::shared_ptr<const EntrySpace> frameSunCandidates;
+		std::shared_ptr<const EntrySpace> frameEntryCandidates;
 		std::uint32_t frameTablesGeneration = 0;  // GetTablesGeneration
 		std::vector<const RE::NiAVObject*> frameSwitchChanges;
 		bool frameSwitchResync = true;
@@ -369,7 +363,6 @@ namespace DCLF::Scene
 		std::vector<std::shared_ptr<const PlacementPlan>> framePlans;
 		std::vector<ShadingItem> frameShading;
 		std::vector<std::vector<FadeSeedItem>> frameComponentSeeds;  // by coordinator component
-		std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> frameCategoryNodes;  // the installed publication's (IsCategoryNode)
 		RE::BSGraphics::BSShaderAccumulator* latchedAccumulator = nullptr;
 		std::shared_ptr<const Lookups> frameLookups;
 		std::shared_ptr<const PipelineCatalog> frameCatalog;

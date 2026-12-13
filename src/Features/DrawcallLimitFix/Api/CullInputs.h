@@ -1,7 +1,7 @@
 #pragma once
 
 // The main cull input: what the main camera's cull reads besides the frustum, from a walk a feature makes after Main::Update's own.
-// Features/Portals provides it. Without it the primary cull stays off, because the scene lists depend on whether the walk reached unbound space.
+// Features/Portals provides it. Without it DCLF owns no scene entry (Core/Handoff/EntryOwnership).
 // Each fade root gets a program index into the feature's programs. Core never decodes it; the GPU cull shaders do.
 // Cull bindings: the buffers Core's cull reads at fixed descriptor words, each one supplied by a feature.
 
@@ -29,7 +29,6 @@ namespace DCLF::Api
 	{
 		std::string_view name;
 		std::uint32_t noProgram = ~0u;
-		bool (*unboundVisible)() = nullptr;
 		std::uint64_t (*programsVersion)() = nullptr;
 		void (*judge)(RootProgramsJudge& a_roots) = nullptr;
 		int (*test)(std::span<const std::uint32_t> a_programs, std::uint32_t a_program, const float a_centre[3], float a_radius, std::uint32_t a_nodeFlags,

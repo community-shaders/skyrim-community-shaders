@@ -141,7 +141,6 @@ namespace DCLF::Engine
 		inline constexpr Offset kSceneListCount{ { 415016 }, { 528071 } };  // std::uint32_t: the scene lists
 		inline constexpr Offset kSceneLists{ { 415017 }, { 528072 } };  // BSTArray<NiPointer<NiAVObject>>*: the scene lists
 		inline constexpr Offset kExtraList{ { 415020 }, { 528075 } };  // BSTArray<NiPointer<NiAVObject>>: culled by the first list job only
-		inline constexpr Offset kListCullJobs{ { 414944 }, { 527999 } };  // JobList*: _gJobList_SceneListAccumCulling (null: the list culls run inline)
 		inline constexpr Offset kListProcesses{ { 415022 }, { 528077 } };  // BSGeometryListCullingProcess**: one per scene list
 		inline constexpr Offset kDrawWorldEye{ { 415027 }, { 528082 } };  // Main::DrawWorld's camera position (float[3])
 		inline constexpr Offset kWorldSceneGraph{ { 415032 }, { 528087 } };  // the world scene graph; its camera at +0x128
@@ -272,16 +271,6 @@ namespace DCLF::Engine
 				a_visit(*cell);
 	}
 
-	/** @brief A cell node's visible category nodes. */
-	template <class Visit>
-	void ForEachCategory(RE::NiNode& a_cell, Visit&& a_visit)
-	{
-		const auto& categories = a_cell.GetChildren();
-		for (std::uint16_t j = 0; j < categories.free_idx(); ++j)
-			if (auto* category = categories[j] ? categories[j]->AsNode() : nullptr; category && !IsHidden(category))
-				a_visit(j, *category);
-	}
-
 	/** @brief The loaded cells TES draws: the interior cell, else every grid cell, empty slots passed as null. */
 	template <class Visit>
 	void ForEachLoadedCell(const RE::TES& a_tes, Visit&& a_visit)
@@ -319,9 +308,6 @@ namespace DCLF::Engine
 		return vtables;
 	}
 
-	// BSShaderProperty's light data, holding the mask of the shadow lights the geometry is registered with.
-	constexpr std::size_t kPropertyLightData = 0x70;
-	constexpr std::size_t kLightDataActiveMask = 0x1C;
 
 	/**
 	 * @brief An NiSwitchNode's own fields at their AE offsets. CommonLib declares them after NiNode, whose size in a multi-runtime

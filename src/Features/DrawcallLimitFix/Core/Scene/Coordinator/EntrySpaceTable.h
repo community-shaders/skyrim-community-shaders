@@ -33,7 +33,7 @@ namespace DCLF::Scene
 		std::vector<const RE::BSGeometry*> geometryNodes;
 		std::vector<std::uint32_t> geometryEntry;
 		std::vector<std::int32_t> geometrySlot;
-		std::vector<std::uint8_t> primaryGeometry;
+		std::vector<std::uint8_t> geometryVerdicts;
 		std::vector<std::shared_ptr<const EntryCutPlan>> plans;  // per entry
 		std::vector<std::uint32_t> geometryFree;
 		struct Pooled
@@ -85,8 +85,8 @@ namespace DCLF::Scene
 			return taken;
 		}
 		/**
-		 * @brief a_dependents null means not a candidate. a_geometry(geometry) gives a new geometry's object slot and primary verdict.
-		 * a_plan is the entry's primary-cut plan, if the table carries them.
+		 * @brief a_dependents null means not a candidate. a_geometry(geometry) gives a new geometry's object slot and own verdict.
+		 * a_plan is the entry's plan.
 		 */
 		template <class Geometry>
 		void Set(const RE::NiAVObject* a_root, const std::vector<RE::BSGeometry*>* a_dependents, std::uint32_t& a_versions, Geometry&& a_geometry,
@@ -187,13 +187,13 @@ namespace DCLF::Scene
 					geometryNodes.push_back(nullptr);
 					geometryEntry.push_back(EntrySpace::kNone);
 					geometrySlot.push_back(-1);
-					primaryGeometry.push_back(0);
+					geometryVerdicts.push_back(0);
 				}
 				geometryIndex.emplace(geometry, g);
 				geometryNodes[g] = geometry;
 				geometryEntry[g] = e;
 			}
-			std::tie(geometrySlot[g], primaryGeometry[g]) = a_geometry(geometry);
+			std::tie(geometrySlot[g], geometryVerdicts[g]) = a_geometry(geometry);
 			list.push_back(g);
 		}
 	}

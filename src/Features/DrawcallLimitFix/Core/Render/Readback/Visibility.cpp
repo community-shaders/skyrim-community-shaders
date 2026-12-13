@@ -1216,7 +1216,7 @@ namespace DCLF
 		armed.tables = Scene::FrameView::Get().AcceptedTables();
 		armed.publication = Scene::FrameView::Get().InstalledSequence();
 		armed.retirement = Scene::FrameView::Get().InstalledRetirement();
-		armed.candidates = Scene::FrameView::Get().GetSunCandidates();
+		armed.candidates = Scene::FrameView::Get().GetEntryCandidates();
 		// Decode a harvested batch now so its writes reach the next Main::Update, a frame sooner.
 		if (readback.pending.size() > harvested)
 			Dispatch(a_scene.visibilityReadback);
@@ -1316,7 +1316,7 @@ namespace DCLF
 		// The installed publication's tables and candidates, alive while installed. Replaced every call, so nothing older is kept past a frame.
 		r.writtenTables = Scene::FrameView::Get().AcceptedTables();
 		r.writtenRoots = r.writtenTables ? Extensions::RootListOf(*r.writtenTables) : Api::RootListView{};
-		r.writtenCandidates = Scene::FrameView::Get().GetSunCandidates();
+		r.writtenCandidates = Scene::FrameView::Get().GetEntryCandidates();
 		// On a new camera cut, set every listed root, its geometry and the plain entry roots visible now.
 		if (cut && r.cutWritten != cut && r.writtenTables) {
 			r.cutWritten = cut;

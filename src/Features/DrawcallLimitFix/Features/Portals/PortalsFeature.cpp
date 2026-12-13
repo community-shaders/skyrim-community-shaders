@@ -177,11 +177,6 @@ namespace DCLF::Features::Portals
 			RoomVisibility::Preflight();
 		}
 
-		bool UnboundVisible()
-		{
-			return PortalViews::Get().VisibleUnbound();
-		}
-
 		std::uint64_t ProgramsVersion()
 		{
 			return PortalViews::Get().ProgramsVersion();
@@ -209,7 +204,6 @@ namespace DCLF::Features::Portals
 				.description = "1: log the main camera's portal walk every 300 walks: start rooms, portals, occluders, programs; 2: also one line per root with its room, and one line per room placement of a reference in an interior with rooms. A diagnostic capture writes one dump with every root to its portals.txt whatever this is set to" });
 			a_context.RegisterMainCullInput({ .name = "portals",
 				.noProgram = kPortalNoProgram,
-				.unboundVisible = &UnboundVisible,
 				.programsVersion = &ProgramsVersion,
 				.judge = &Judge,
 				.test = &PortalTest,

@@ -383,6 +383,7 @@ namespace DCLF::Scene
 				trackedEntry->accumulateReasonFrame = sceneFrame;
 				trackedEntry->accumulateReasonPass = passSerial;
 			}
+			NoteRefused(a_entry.geometry, reason, true);
 			derived.valid = false;
 			return;
 		}

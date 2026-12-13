@@ -113,15 +113,6 @@ namespace DCLF::Draws
 			kWrittenClear,
 			kWrittenSet,
 		};
-		// Categories of the observer's finds.
-		enum Category : std::uint8_t
-		{
-			kRootDclfOnly,
-			kRootEngineOnly,
-			kGeometryDclfOnly,
-			kGeometryEngineOnly,
-			kCategories,
-		};
 		/** @brief A frame's events, and what the decoder found for the render thread. */
 		struct Batch
 		{
@@ -201,16 +192,6 @@ namespace DCLF::Draws
 		std::vector<std::string> animatedNames;
 		// Decode report counters since the last report.
 		std::atomic<std::uint64_t> batches{ 0 }, events{ 0 }, stale{ 0 }, busy{ 0 }, decodeNs{ 0 };
-		// Observer counters (<- ACCUMULATED).
-		struct Counts
-		{
-			std::atomic<std::uint64_t> both{ 0 }, dclfOnly{ 0 }, engineOnly{ 0 }, neither{ 0 };
-		};
-		Counts rootCounts, geometryCounts, ownedRootCounts, ownedGeometryCounts;
-		std::atomic<std::uint64_t> framesCompared{ 0 }, framesIncomplete{ 0 }, samplesUnmatched{ 0 }, moved{ 0 }, staleGeometry{ 0 };
-		std::atomic<std::uint64_t> noVerdictEngine{ 0 }, noVerdictNeither{ 0 }, hiddenDclfOnly{ 0 };
-		// Render thread. The first finds' names since the last report, per category.
-		std::array<std::string, kCategories> firstNames;
 
 		~VisibilityReadback()
 		{

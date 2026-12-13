@@ -559,10 +559,6 @@ namespace DCLF
 					return root;
 			return nullptr;
 		}
-		bool CategoryNodeOwn(const RE::NiAVObject* a_node) const
-		{
-			return categoryNodes.contains(static_cast<RE::NiNode*>(const_cast<RE::NiAVObject*>(a_node)));
-		}
 
 		/**
 		 * @brief Tracks the geometries under a_root. A root with no mirror chain is captured at the next frame start and retried once.
@@ -595,18 +591,17 @@ namespace DCLF
 		const void* MirrorSunEntry(const void* a_geometry) const;
 
 		/**
-		 * @brief The sun entries DCLF can take wholly out of the cascade culls. The snapshot is rebuilt only on a walk that changed nothing,
-		 * so an exclusion for an older generation is never applied and cell loads do not rebuild it every frame.
+		 * @brief Updates the entries whose whole subtree DCLF can own, and publishes their space when one moved.
 		 */
-		void UpdateSunCandidates(bool a_full);
-		void DropSunCandidates();
-		/** @brief kPrimaryEngine when the geometry is not tracked. */
-		std::uint8_t PrimaryVerdictOf(RE::BSGeometry* a_geometry) const;
+		void UpdateEntryCandidates(bool a_full);
+		void DropEntryCandidates();
+		/** @brief kEntryNotOurs when the geometry is not tracked. */
+		std::uint8_t OwnVerdictOf(RE::BSGeometry* a_geometry) const;
 		static Eligibility::EntryVerdict VerdictOf(const Tracked& a_tracked) { return { a_tracked.slot != kNoObjectSlot, a_tracked.candidateFrame != 0, a_tracked.candidateReason }; }
 		void MarkListedRootDirty(const RE::NiAVObject* a_entry)
 		{
 			if (a_entry)
-				sunEntriesDirty.push_back(a_entry);
+				entriesDirty.push_back(a_entry);
 		}
 
 		void TouchPlacedDependent(const RE::NiAVObject* a_root, const void* a_geometry)
@@ -876,11 +871,8 @@ namespace DCLF
 		/** @brief True when the kept record stands. Otherwise the entry is evaluated in full for the write. */
 		bool MergeLight(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer);
 		bool MergeWrite(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer, Ineligible& a_bucket);
-		/**
-		 * @brief Logs a permanent refusal of a geometry that casts a shadow, once per reason. Nothing
-		 * draws its shadow.
-		 */
-		void NoteRefusedCaster(RE::BSGeometry* a_geometry, Ineligible a_reason);
+		/** @brief Names the first objects the main passes do not take, per lasting reason. Nothing else draws them. a_shadowOnly: its shadow has a record. */
+		void NoteRefused(RE::BSGeometry* a_geometry, Ineligible a_reason, bool a_shadowOnly);
 		void NoteUnstable(RE::BSGeometry* a_geometry, const SceneCapture::GeometryRecord& a_record);
 		std::uint32_t unstableLogged = 0;  // NoteUnstable's lines, this session
 		// Cached per geometry slot key so the buffer descriptions are read once, not every walk.

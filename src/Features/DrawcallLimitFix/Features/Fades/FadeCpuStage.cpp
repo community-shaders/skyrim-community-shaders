@@ -229,7 +229,7 @@ namespace DCLF::Features::Fades
 			if (!arm.observer)
 				input->previousStamp = Direct::MainStampBefore(arm.sceneFrame);
 			input->visibilityReset = arm.visibilityReset;
-			input->candidates = view.GetSunCandidates();
+			input->candidates = view.GetEntryCandidates();
 			input->publication = view.InstalledSequence();
 			input->retirement = view.InstalledRetirement();
 			input->scene = SharedSceneOf(*scene);

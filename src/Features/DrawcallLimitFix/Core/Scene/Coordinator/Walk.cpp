@@ -390,8 +390,9 @@ namespace DCLF::Scene
 		if (d.candidateSet) {
 			trackedEntry->candidateFrame = d.candidateFrame;
 			trackedEntry->candidateReason = d.candidateReason;
-			if (r.write != EvalResult::Write::Record)
-				NoteRefusedCaster(geometry, d.candidateReason);
+			// The accumulate phase takes a deferred verdict again.
+			if (r.write != EvalResult::Write::Record || (r.shadowOnly && !Eligibility::DeferredToAccumulate(d.candidateReason)))
+				NoteRefused(geometry, d.candidateReason, r.write == EvalResult::Write::Record);
 		}
 		if (r.write != EvalResult::Write::Record)
 			return false;
@@ -1817,8 +1818,8 @@ namespace DCLF::Scene
 			SweepObjectSlots();
 		}
 		{
-			DCLF_SCENE_PART(SunCandidates, "CS.DCLF.Scene.SunCandidates");
-			UpdateSunCandidates(full);
+			DCLF_SCENE_PART(EntryCandidates, "CS.DCLF.Scene.EntryCandidates");
+			UpdateEntryCandidates(full);
 		}
 		{
 			DCLF_SCENE_PART(FaceWalk, "CS.DCLF.Scene.FaceWalk");

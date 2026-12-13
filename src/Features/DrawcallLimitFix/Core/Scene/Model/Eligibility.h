@@ -96,31 +96,34 @@ namespace DCLF::Eligibility
 		Ineligible reason = Ineligible::None;  // that classification's (Tracked::candidateReason)
 	};
 
-	inline constexpr std::uint8_t kPrimaryEngine = 0, kPrimaryMember = 1, kPrimaryHiddenStatic = 2;
+	inline constexpr std::uint8_t kEntryNotOurs = 0, kEntryMember = 1, kEntryHiddenStatic = 2;
 
 	/** @brief A hidden leaf whose hidden bit changes only by events. An actor's parts change it through the behaviour graph instead. */
 	inline bool HiddenStatic(const SceneCapture::LeafView& a_leaf) { return !(a_leaf.node && Extensions::OwnerClassOf(*a_leaf.node).everyFrame); }
 
-	/** @brief Whether a tracked geometry lets its sun entry leave the cascade culls. a_leaf() is called only where a rule reads it. */
+	/**
+	 * @brief Whether a tracked geometry lets its scene entry be a candidate (EntrySpace): DCLF draws it, or no cascade draws it. a_leaf()
+	 * is called only where a rule reads it.
+	 */
 	template <class Leaf>
-	bool Sun(const EntryVerdict& a_entry, bool a_switchNodes, Leaf&& a_leaf)
+	bool Candidate(const EntryVerdict& a_entry, bool a_switchNodes, Leaf&& a_leaf)
 	{
 		// A table object's shadow belongs to the shadow epoch.
 		if (a_entry.record)
 			return true;
 		if (!a_entry.classified)
 			return false;
-		// The exclusion is a promise about culls a frame or two later. A fading non-member blocks it, since its fade advances only in those
-		// culls. So does an actor's hidden part, since the behaviour graph can show it during Main::Draw, as a shield every 150-360 ms.
+		// The answer must hold for a frame or two. A fading non-member's does not, nor an actor's hidden part's: the behaviour graph can
+		// show it during Main::Draw, as a shield every 150-360 ms.
 		switch (a_entry.reason) {
 		case Ineligible::NotLightingShader:  // no class but Lighting casts into the cascades (measured)
 		case Ineligible::AlphaBlend:         // the caster rule: no pass for an alpha-blended property
 			return true;
-		case Ineligible::Hidden:  // the cull skips app-culled nodes
+		case Ineligible::Hidden:  // app-culled, so no view draws it
 			return HiddenStatic(a_leaf());
 		case Ineligible::Fading:
 			return false;
-		case Ineligible::Switch:  // an unselected child: the switch node culls only the selected one
+		case Ineligible::Switch:  // an unselected child: only the selected one is drawn
 			return a_switchNodes;
 		default:
 			// A property no shadow view takes, such as refraction.
@@ -129,18 +132,20 @@ namespace DCLF::Eligibility
 	}
 
 	/**
-	 * @brief Whether a refusal is permanent, leaving the shadow to the engine, whose draws graph mode skips. Reasons that settle within a
-	 * few frames, or that the engine's shadows skip anyway, are not counted.
+	 * @brief Whether a refusal leaves an object undrawn until it changes. A hidden, fading, unselected or loading one is drawn again by
+	 * itself, and the water, grass, sky and other shaders' objects are their own families' to draw.
 	 */
-	inline bool EngineCasterReason(Ineligible a_reason)
+	inline bool LastingReason(Ineligible a_reason)
 	{
 		switch (a_reason) {
 		case Ineligible::None:
-		case Ineligible::Fading:
 		case Ineligible::Hidden:
-		case Ineligible::NotLightingShader:
-		case Ineligible::AlphaBlend:
+		case Ineligible::Fading:
 		case Ineligible::Switch:
+		case Ineligible::NoRendererData:
+		case Ineligible::NotLightingShader:
+		case Ineligible::WaterUnclaimed:
+		case Ineligible::WaterVariant:
 			return false;
 		default:
 			return true;
@@ -148,17 +153,17 @@ namespace DCLF::Eligibility
 	}
 
 	/**
-	 * @brief Whether a tracked geometry lets its entry leave the primary cull. Only a main-pass table object that is not a decal and not
-	 * blended, whose main pass the synthetic pass reproduces.
+	 * @brief Whether a tracked geometry lets DCLF own its scene entry. Only a main-pass table object whose main pass the synthetic pass
+	 * reproduces.
 	 */
-	bool Primary(const EntryVerdict& a_entry, const SceneCapture::LeafView& a_leaf);
+	bool Owned(const EntryVerdict& a_entry, const SceneCapture::LeafView& a_leaf);
 
 	/** @brief A hidden static's unhiding is an event that changes this verdict, so its entry is planned again. */
 	template <class Leaf>
-	std::uint8_t PrimaryVerdict(const EntryVerdict& a_entry, Leaf&& a_leaf)
+	std::uint8_t OwnVerdict(const EntryVerdict& a_entry, Leaf&& a_leaf)
 	{
-		if (a_entry.record && a_entry.classified && a_entry.reason == Ineligible::None && Primary(a_entry, a_leaf()))
-			return kPrimaryMember;
-		return a_entry.classified && a_entry.reason == Ineligible::Hidden && HiddenStatic(a_leaf()) ? kPrimaryHiddenStatic : kPrimaryEngine;
+		if (a_entry.record && a_entry.classified && a_entry.reason == Ineligible::None && Owned(a_entry, a_leaf()))
+			return kEntryMember;
+		return a_entry.classified && a_entry.reason == Ineligible::Hidden && HiddenStatic(a_leaf()) ? kEntryHiddenStatic : kEntryNotOurs;
 	}
 }

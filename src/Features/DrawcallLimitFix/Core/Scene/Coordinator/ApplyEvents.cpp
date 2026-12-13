@@ -332,13 +332,13 @@ namespace DCLF::Scene
 		double mergeMs = 0.0;
 		double ancestorMs = 0.0, serialMs = 0.0;
 		for (auto* event : a_index.structural) {
-			// Its subtree changed, which its primary-cut plan reads.
-			if (!event->ancestors.empty() && !sunTable.index.empty()) {
+			// Its subtree changed, which its plan reads.
+			if (!event->ancestors.empty() && !entryTable.index.empty()) {
 				const auto ancestorStart = std::chrono::steady_clock::now();
 				for (const void* ancestor : event->ancestors)
-					if (const auto it = sunTable.index.find(static_cast<const RE::NiAVObject*>(ancestor)); it != sunTable.index.end()) {
-						sunEntriesForced.insert(it->first);
-						sunEntriesDirty.push_back(it->first);
+					if (const auto it = entryTable.index.find(static_cast<const RE::NiAVObject*>(ancestor)); it != entryTable.index.end()) {
+						entriesForced.insert(it->first);
+						entriesDirty.push_back(it->first);
 					}
 				ancestorMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ancestorStart).count();
 			}

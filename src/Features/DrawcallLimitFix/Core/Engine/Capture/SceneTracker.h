@@ -36,7 +36,7 @@ namespace DCLF
 			const void* detachedRoot = nullptr;
 			// A detach's number (SceneCapture::NextSequence at its hook). The mirror keeps the records a capture took after it.
 			std::uint64_t sequence = 0;
-			// The node's ancestors at the hook, identities only. Sun candidates among them are planned again.
+			// The node's ancestors at the hook, identities only. Entry candidates among them are planned again.
 			std::vector<const void*> ancestors;
 			// An Updated event's values, or an attach's write of its parent (SceneCapture::CaptureChildEdit), applied after its capture.
 			SceneCapture::Update update;

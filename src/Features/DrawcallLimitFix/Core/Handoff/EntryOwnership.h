@@ -50,7 +50,7 @@ namespace DCLF
 		void NoteJoined(const std::vector<const RE::BSGeometry*>& a_joined);
 		/**
 		 * @brief Coordinator thread, as it writes a candidate: the entry's plan from a walk of a_mirror's records under a_root.
-		 * a_geometry(geometry) gives a geometry's object slot and primary verdict. Null before Install. Reads no engine memory.
+		 * a_geometry(geometry) gives a geometry's object slot and own verdict. Null before Install. Reads no engine memory.
 		 */
 		std::shared_ptr<const EntryCutPlan> PlanFromMirror(const SceneMirror& a_mirror, const RE::NiAVObject* a_root,
 			const std::function<std::pair<std::int32_t, std::uint8_t>(const RE::BSGeometry*)>& a_geometry) const;

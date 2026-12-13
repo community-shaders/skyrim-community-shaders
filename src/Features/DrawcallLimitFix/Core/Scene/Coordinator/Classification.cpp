@@ -155,7 +155,6 @@ namespace DCLF::Scene
 				added.push_back(node);
 		}
 		categoryNodes = current;
-		nodeSetsDirty = true;  // the publication's copy made again (IsCategoryNode)
 		for (auto& [root, entry] : alwaysRenderRoots)
 			HandBack(std::move(entry.root));
 		// Copies of the capture's references, never made from a key.
@@ -621,7 +620,7 @@ namespace DCLF::Scene
 
 	void Coordinator::PrepareGeometry(RE::BSGeometry* a_geometry, Ineligible a_reason, const RE::NiNode* a_category, GeometryPrep& a_out) const
 	{
-		// Keys only. Sun and light entry reads are counted at the merge.
+		// Keys only. Entry reads are counted at the merge.
 		a_out = GeometryPrep{};
 		a_out.geometry = a_geometry;
 		a_out.reason = a_reason;

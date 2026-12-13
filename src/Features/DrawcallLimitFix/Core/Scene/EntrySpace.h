@@ -1,6 +1,6 @@
 #pragma once
 
-// A published entry space, the sun's or the point lights' candidate set, and its change log. Immutable once published, any thread.
+// A published entry space, the entries whose whole subtree DCLF can own, and its change log. Immutable once published, any thread.
 
 #include <cstdint>
 #include <memory>
@@ -61,9 +61,9 @@ namespace DCLF
 		std::vector<std::uint32_t> geometryEntry;                                       // geometry index -> entry index (kNone: free)
 		// -1 when there is no record. The frame reads this, not the tracked set.
 		std::vector<std::int32_t> geometrySlot;
-		// Per geometry, Eligibility::PrimaryVerdict.
-		std::vector<std::uint8_t> primaryGeometry;
-		// Per entry index, its plan. The sun's candidates only; null elsewhere.
+		// Per geometry, Eligibility::OwnVerdict.
+		std::vector<std::uint8_t> geometryVerdicts;
+		// Per entry index, its plan.
 		std::vector<std::shared_ptr<const EntryCutPlan>> entryPlans;
 		// Which indices moved since earlier generations. Null for a snapshot no table published.
 		std::shared_ptr<const EntrySpaceChanges> changes;

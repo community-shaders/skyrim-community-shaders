@@ -268,7 +268,7 @@ namespace DCLF::Scene
 				p.claimsShared, p.restMs / publications);
 			static constexpr std::array<const char*, std::tuple_size_v<decltype(PublishKey::words)> + 2> kKeyNames{ "tables generation", "change log",
 				"geometry log", "material log", "extras log", "version counter", "constants stamp", "family stamps", "objects", "geometries", "pipelines",
-				"materials", "sun candidates", "commit toggles", "pipelines applied", "lookups", "catalog" };
+				"materials", "entry candidates", "commit toggles", "pipelines applied", "lookups", "catalog" };
 			std::string moved;
 			for (std::size_t w = 0; w < kKeyNames.size(); ++w)
 				if (p.keyMoved[w])
@@ -350,7 +350,7 @@ namespace DCLF::Scene
 		PublishKey key;
 		key.words = { tablesGeneration, tables.changeLog.End(), tables.geometryLog.End(), tables.materialLog.End(), tables.extrasBlockLog.End(),
 			tables.versionCounter, tables.constantsStamp, tables.families.StampSum(), tables.objects.size(), tables.geometries.size(),
-			tables.pipelines.size(), tables.materials.size(), sunCandidatesGeneration, setCommitToggles,
+			tables.pipelines.size(), tables.materials.size(), entryCandidatesGeneration, setCommitToggles,
 			constantsPostStats.pipelinesApplied };
 		key.lookups = lookups.ChangeKey();
 		key.catalog = lookupsCatalog.get();
@@ -361,7 +361,7 @@ namespace DCLF::Scene
 	{
 		// A pass that changed none of these publishes nothing, and the last publication's snapshot stands.
 		const PublishKey key = CurrentPublishKey();
-		const std::array<bool, 5> causes{ !publishedKeyValid || publishForced, !setApply.empty(), setSnapshotDirty || nodeSetsDirty, DeltasPending(),
+		const std::array<bool, 5> causes{ !publishedKeyValid || publishForced, !setApply.empty(), setSnapshotDirty, DeltasPending(),
 			!(key == publishedKey) };
 		bool needed = false;
 		for (std::size_t c = 0; c < causes.size(); ++c)
