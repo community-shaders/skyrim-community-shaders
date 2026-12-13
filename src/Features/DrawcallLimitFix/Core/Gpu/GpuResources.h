@@ -37,7 +37,7 @@ namespace DCLF
 	public:
 		struct Buffer
 		{
-			std::uint64_t vkBuffer = 0;  // VkBuffer
+			std::uint64_t vkBuffer = 0;  // VkBuffer or ID3D12Resource; 0 for a buffer of the graph's, whose ref is made from it
 			std::uint64_t offset = 0;  // offset of the D3D11 buffer within vkBuffer
 			std::uint64_t size = 0;
 			std::uint64_t address = 0;   // device address of the first byte

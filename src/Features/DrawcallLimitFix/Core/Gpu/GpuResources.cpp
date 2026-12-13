@@ -123,7 +123,7 @@ namespace DCLF
 			}
 			winrt::com_ptr<ID3D11Buffer> reference;
 			reference.copy_from(a_buffer);
-			return Insert(a_buffer, std::move(reference), Buffer{ direct->vkBuffer, 0, direct->size, direct->address, direct->ref }, nullptr);
+			return Insert(a_buffer, std::move(reference), Buffer{ 0, 0, direct->size, direct->address, direct->ref }, nullptr);
 		}
 
 		// A prefetch from this pass or the last was taken under its own reference, so the description still matches this buffer.
@@ -197,6 +197,7 @@ namespace DCLF
 		auto* held = new Held;
 		held->reference = std::move(a_reference);
 		held->tracked = a_tracked != nullptr;
+		// Only a buffer the graph did not make has no ref yet.
 		if (!entry.buffer.ref)
 			if (auto* host = RenderGraphRuntime::Get().Host())
 				entry.buffer.ref = RenderGraph::ImportBufferRef(org::host::Device(*host), entry.buffer.vkBuffer, entry.buffer.offset, entry.buffer.size, entry.buffer.address, held->refKeep);

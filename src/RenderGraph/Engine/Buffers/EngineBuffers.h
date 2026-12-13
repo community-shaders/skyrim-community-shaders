@@ -34,7 +34,6 @@ namespace RenderGraph::Engine::Buffers
 
 	struct Direct
 	{
-		std::uint64_t vkBuffer = 0;
 		std::uint64_t size = 0;
 		std::uint64_t address = 0;   // 0 without a graph host
 		BufferRef ref;               // null without a graph host

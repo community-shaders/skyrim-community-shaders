@@ -6,9 +6,6 @@
 
 #include "Utils/Switches.h"
 
-// volk must precede every Vulkan header in this translation unit.
-#include <rhi_interop_vulkan.h>
-
 #include "RenderGraph/BufferRefs.h"
 #include <Render/FrameArena.h>
 
@@ -307,11 +304,9 @@ namespace RenderGraph::Engine::Buffers
 		if (!buffer)
 			return std::nullopt;
 		const auto api = buffer->GetAPIResource();
-		rhi::VulkanResourceInfo info{};
-		if (!rhi::vulkan::get_resource_info(api, info) || !info.resource)
+		if (!api)
 			return std::nullopt;
 		Direct direct;
-		direct.vkBuffer = reinterpret_cast<std::uint64_t>(rhi::vulkan::from_native_void<VkBuffer>(info.resource));
 		direct.size = buffer->GetBufferSize();
 		if (auto* host = RenderGraphRuntime::Get().Host()) {
 			direct.address = org::host::Device(*host).GetBufferDeviceAddress({ api.GetHandle(), 0 });
