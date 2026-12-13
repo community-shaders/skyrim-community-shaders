@@ -20,6 +20,14 @@ def files(worktree):
     return [name for name in out.decode("utf-8").split("\0") if name]
 
 
+def same_text(one, other):
+    """Whether two files hold the same text. Worktrees can have the same commit with other line endings."""
+    if filecmp.cmp(one, other, shallow=False):
+        return True
+    with open(one, "rb") as a, open(other, "rb") as b:
+        return a.read().replace(b"\r\n", b"\n") == b.read().replace(b"\r\n", b"\n")
+
+
 def cache_home(build):
     try:
         with open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8") as cache:
@@ -54,7 +62,7 @@ def main():
     started = time.time()
     code = subprocess.call(
         ["robocopy", os.path.normpath(build), os.path.normpath(seeded), "/MIR", "/COPY:DAT", "/DCOPY:DAT", "/MT:16", "/R:2", "/W:1",
-         "/XJ", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]
+         "/XJ", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"], stdout=subprocess.DEVNULL
     )  # fmt: skip
     if code >= 8:
         return f"seed-build: robocopy failed ({code}); the target's build folder is incomplete"
@@ -64,7 +72,7 @@ def main():
         ours, theirs = os.path.join(target, name), os.path.join(source, name)
         if not os.path.isfile(ours):
             continue
-        if os.path.isfile(theirs) and filecmp.cmp(theirs, ours, shallow=False):
+        if os.path.isfile(theirs) and same_text(theirs, ours):
             stat = os.stat(theirs)
             os.utime(ours, ns=(stat.st_atime_ns, stat.st_mtime_ns))
             same += 1
