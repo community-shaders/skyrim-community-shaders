@@ -170,8 +170,9 @@ public:
 
 	/** @brief Enables each newly installed Baseline-only pack below the CS and E11 packs, unless it sets a setting
 	 *  differently from another Baseline-only pack. Runs once per session, before features load.
+	 *  @param defaults Every feature's default settings, which the packs are compared over.
 	 *  @param bootToggles Gains the enabled packs' disableAtBoot entries. */
-	void AutoEnableNewBaselines(std::optional<nlohmann::json>& bootToggles);
+	void AutoEnableNewBaselines(const nlohmann::json& defaults, std::optional<nlohmann::json>& bootToggles);
 	/** @brief Toasts the packs AutoEnableNewBaselines left off; call once ImGui is initialised. */
 	void ShowBaselineConflicts() const;
 

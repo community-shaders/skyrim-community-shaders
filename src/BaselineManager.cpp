@@ -189,7 +189,7 @@ size_t BaselineManager::DiscoverDirectory(const std::filesystem::path& directory
 	return filesProcessed;
 }
 
-size_t BaselineManager::ApplyBaselines(const std::string& featureName, json& featureJson)
+size_t BaselineManager::ApplyBaselines(const std::string& featureName, json& featureJson, std::string_view packId)
 {
 	if (!discovered) {
 		return 0;
@@ -203,6 +203,8 @@ size_t BaselineManager::ApplyBaselines(const std::string& featureName, json& fea
 	if (it != featureFileMap.end()) {
 		for (size_t index : it->second) {
 			auto& file = files[index];
+			if (!packId.empty() && file.packId != packId)
+				continue;
 			PruneUnknownKeys(file, canonicalShape);
 			try {
 				Util::Settings::MergeSettings(featureJson, file.values);

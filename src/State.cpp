@@ -605,7 +605,7 @@ void State::Load(bool a_allowReload)
 
 	// Before the layering below, so a newly applied default pack's Baseline and boot toggles take effect this launch.
 	auto packBootToggles = UnifiedPresetCatalog::GetSingleton().ApplyDefaultPackIfNew();
-	UnifiedPresetCatalog::GetSingleton().AutoEnableNewBaselines(packBootToggles);
+	UnifiedPresetCatalog::GetSingleton().AutoEnableNewBaselines(defaultSettings, packBootToggles);
 
 	// Step 3: Layer each feature's settings; the user's edits win over Baseline packs
 	BaselineManager::GetSingleton()->DiscoverFiles();

@@ -29,7 +29,6 @@
 #include <format>
 #include <fstream>
 #include <imgui.h>
-#include <map>
 #include <nlohmann/json.hpp>
 #include <ranges>
 #include <span>
@@ -802,7 +801,6 @@ std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
 
 	// Another default pack in use is replaced by a better one; anything the user picked is left alone.
 	const bool otherPresetInUse = (!activePackId.empty() && !IsDefaultPackId(activePackId)) ||
-	                              !std::ranges::all_of(baselinePackIds, [this](const auto& id) { return std::ranges::contains(defaultPacksSeen, id); }) ||
 	                              PresetManager::GetSingleton().HasLegacyInstall();
 	if (!bestIsNew || otherPresetInUse) {
 		SaveActiveState();
@@ -822,7 +820,7 @@ std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
 	return disableAtBoot != bestManifest->end() && disableAtBoot->is_object() ? *disableAtBoot : json::object();
 }
 
-void UnifiedPresetCatalog::AutoEnableNewBaselines(std::optional<json>& bootToggles)
+void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::optional<json>& bootToggles)
 {
 	static bool checked = false;
 	if (std::exchange(checked, true))
@@ -847,24 +845,31 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(std::optional<json>& bootToggl
 	};
 	baselinePackIds.insert(std::ranges::find_if(baselinePackIds, isPreset), added.begin(), added.end());
 
-	// Pack id -> every setting it sets, to find two Baseline-only packs that disagree.
-	std::unordered_map<std::string, std::map<std::string, json>> settings;
 	auto* baselines = BaselineManager::GetSingleton();
 	baselines->DiscoverFiles();
-	for (const auto& file : baselines->GetFiles()) {
-		const auto flat = file.values.flatten();
-		for (const auto& [path, value] : flat.items())
-			settings[file.packId][file.featureName + path] = value;
-	}
-	for (const auto& pack : packs)
-		for (const auto& [featureName, disabled] : pack.disableAtBoot)
-			settings[pack.id][std::string(kDisableAtBootKey) + '/' + featureName] = disabled;
 
+	// Two Baseline-only packs conflict when what they apply depends on which one layers last.
 	const auto conflicts = [&](const std::string& id) {
-		return std::ranges::any_of(baselinePackIds, [&](const auto& other) {
-			return other != id && !isPreset(other) && std::ranges::any_of(settings[id], [&](const auto& setting) {
-				const auto found = settings[other].find(setting.first);
-				return found != settings[other].end() && found->second != setting.second;
+		const auto* pack = FindPack(id);
+		return std::ranges::any_of(baselinePackIds, [&](const std::string& otherId) {
+			const auto* other = FindPack(otherId);
+			if (otherId == id || !other || other->HasReplaceablePayload())
+				return false;
+			const auto togglesDiffer = std::ranges::any_of(pack->disableAtBoot, [&](const auto& toggle) {
+				const auto found = other->disableAtBoot.find(toggle.first);
+				return found != other->disableAtBoot.end() && found->second != toggle.second;
+			});
+			return togglesDiffer || std::ranges::any_of(Feature::GetFeatureList(), [&](Feature* feature) {
+				if (!feature->UsesMainSettings())
+					return false;
+				const auto shape = defaults.value(feature->GetName(), json::object());
+				const auto layered = [&](const std::string& first, const std::string& second) {
+					auto result = shape;
+					baselines->ApplyBaselines(feature->GetShortName(), result, first);
+					baselines->ApplyBaselines(feature->GetShortName(), result, second);
+					return result;
+				};
+				return layered(id, otherId) != layered(otherId, id);
 			});
 		});
 	};
