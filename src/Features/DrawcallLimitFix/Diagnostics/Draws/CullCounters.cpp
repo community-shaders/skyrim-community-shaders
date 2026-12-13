@@ -2,37 +2,37 @@
 // every 120th epoch, then compared with the CPU's side of the sun test. Set parity adds the terrain near test and the forward
 // and refraction registrations.
 
+#include "CullCounters.h"
 #include "DrawsState.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "DrawsView.h"
 #include "Events.h"
-#include "Observers.h"
-#include "CullCounters.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Engine/Registrations.h"
-#include "Snapshot/CopyGroup.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Engine/Registrations.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
+#include "Observers.h"
 #include "RenderGraph/Fatal.h"
+#include "Snapshot/CopyGroup.h"
 
 namespace DCLF::Diagnostics
 {
 	namespace
 	{
 		/**
-		 * @brief The CPU's side of a sample, a copy group member (the collecting group's, or the next update's). It reads geometry bounds
-		 * and releases the tables through EngineReleases. The render thread reads the results once `done` is set.
+		 * @brief The CPU's side of a sample, a copy group member (the collecting group's, or the next update's). It tests the bounds of the
+		 * rows the GPU read. The render thread reads the results once `done` is set.
 		 */
 		struct CpuSide
 		{
 			decltype(KeptView<Draws::DrawInput>::elements) resident;  // immutable
 			std::vector<Draws::DrawInput> inputs;                           // its input list, copied
-			std::shared_ptr<const SceneTables> tables;                      // the frame's, owning the geometries
+			org::async::KeptElements<BindlessPlacement> rows;               // the frame's, as the GPU has them
 			std::vector<Draws::GpuCascade> cascades;
 			bool sunOn = false, terrain = false;
+			float margin = 0.0f;
 			std::array<float, 4> terrainNear{};
-			std::uint32_t sunTested = 0, sunMissed = 0, terrainTested = 0, terrainNearCount = 0;
+			std::uint32_t sunTested = 0, sunMissed = 0, sunBorderMissed = 0, sunBorderMet = 0, terrainTested = 0, terrainNearCount = 0;
 			std::atomic<bool> done{ false };
 
 			void Run()
@@ -44,31 +44,36 @@ namespace DCLF::Diagnostics
 					const bool sun = sunOn && (a_input.view.mask & Draws::kColourViewBits) && (a_input.flags & kObjectSunTest);
 					// Terrain Blending's near test over terrain group 1 depth inputs, with the latch's eye and distance.
 					const bool nearTest = terrain && (a_input.view.mask & Draws::kDepthViewBits) && ObjectTerrainGroup(a_input.flags) == 1;
-					if (!sun && !nearTest)
+					if ((!sun && !nearTest) || a_input.objectIndex >= rows->size())
 						return;
-					sunTested += sun ? 1 : 0;
-					terrainTested += nearTest ? 1 : 0;
-					const auto* geometry = tables && a_input.objectIndex < tables->objectGeometry.size() ? tables->objectGeometry[a_input.objectIndex] : nullptr;
-					if (!geometry)
-						return;
-					const auto bound = geometry->worldBound;
+					const auto& bound = (*rows)[a_input.objectIndex].bound;
+					if (bound[3] < 0.0f)
+						return;  // its ticket hides it, so the shader drops it first
 					if (sun) {
-						const float center[3]{ bound.center.x, bound.center.y, bound.center.z };
-						bool inside = false;
-						for (std::size_t c = 0; c < cascades.size() && !inside; ++c)
-							inside = Draws::InSunCascade(cascades[c], center, bound.radius);
-						sunMissed += inside ? 0 : 1;
+						++sunTested;
+						bool met = false, surely = false, border = false;
+						for (const auto& cascade : cascades) {
+							double slack = 0.0;
+							const auto side = Draws::SunCascadeSide(cascade, bound, bound[3] + margin, slack);
+							met |= slack >= 0.0;
+							surely |= side == Draws::CascadeSide::In;
+							border |= side == Draws::CascadeSide::Border;
+						}
+						sunMissed += met ? 0 : 1;
+						if (border && !surely)
+							++(met ? sunBorderMet : sunBorderMissed);
 					}
-					if (nearTest)
-						terrainNearCount += bound.center.GetDistance(eye) - bound.radius <= terrainNear[3] ? 1 : 0;
+					if (nearTest) {
+						++terrainTested;
+						terrainNearCount += RE::NiPoint3{ bound[0], bound[1], bound[2] }.GetDistance(eye) - bound[3] <= terrainNear[3] ? 1 : 0;
+					}
 				};
 				if (resident)
 					for (const auto& input : *resident)
 						test(input);
 				for (const auto& input : inputs)
 					test(input);
-				// Engine references are released on the main thread.
-				EngineReleases::PushOwner(std::shared_ptr<void>(std::const_pointer_cast<SceneTables>(std::move(tables))));
+				rows = {};
 				resident.reset();
 				inputs = {};
 				done.store(true, std::memory_order_release);
@@ -210,6 +215,8 @@ namespace DCLF::Diagnostics
 				}
 				a_stats.sunCpuTested = cpu.sunTested;
 				a_stats.sunCpuMissed = cpu.sunMissed;
+				a_stats.sunBorderMissed = cpu.sunBorderMissed;
+				a_stats.sunBorderMet = cpu.sunBorderMet;
 				a_stats.terrainNearTested = words[kCountTerrainNearTestedWord];
 				a_stats.terrainNear = words[kCountTerrainNearWord];
 				a_stats.terrainCpu = sample->terrainCpu;
@@ -239,6 +246,9 @@ namespace DCLF::Diagnostics
 		}
 		if ((counters.epochs++ % 120) != 0 || !readback || !noted || counters.colourSlot == org::RunReadback::kNoRegion)
 			return;
+		const auto rows = FrameValues::Get().SharedRowsIfDone();
+		if (!rows)
+			return;
 		// Armed on this execution's range and stamp.
 		readback->armed = { true, counters.colourSlot, 0, counters.colourStamp, 0, 0, {} };
 		auto& sample = counters.sample.emplace();
@@ -254,8 +264,9 @@ namespace DCLF::Diagnostics
 		auto cpu = std::make_shared<CpuSide>();
 		cpu->resident = a_payload.resident.elements;
 		cpu->inputs = a_payload.body->inputList;
-		cpu->tables = Scene::FrameView::Get().AcceptedTables();
+		cpu->rows = rows;
 		cpu->cascades = impl.sunCascades;
+		cpu->margin = DrawsState::Get().sunUpload.cullEye[3];
 		cpu->sunOn = (DrawsState::Get().sunUpload.sunState & kSunTestOn) != 0;
 		cpu->terrain = sample.terrainCpu;
 		cpu->terrainNear = terrainNearUpload;

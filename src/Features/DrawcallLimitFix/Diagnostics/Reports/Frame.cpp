@@ -290,10 +290,17 @@ void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 		if (draws.decalsDrawn || draws.decalsTested)
 			logger::info("[DCLF] decals (last frame; the candidates are the coordinator's line): {} submitted to the second pass, {} of {} tested were culled",
 				draws.decalsDrawn, draws.decalsCulled, draws.decalsTested);
-		if (draws.sunTested || draws.sunCpuTested)
-			logger::info("[DCLF] sun on the GPU (sampled frame): {} synthetic draws tested, {} missed every cascade; the CPU over the same inputs: {} tested, {} missed{}",
-				draws.sunTested, draws.sunMissed, draws.sunCpuTested, draws.sunCpuMissed,
-				(draws.sunTested == draws.sunCpuTested && draws.sunMissed == draws.sunCpuMissed) ? " <- OK" : " <- DIFFERS");
+		if (draws.sunTested || draws.sunCpuTested) {
+			const bool same = draws.sunTested == draws.sunCpuTested && draws.sunMissed + draws.sunBorderMissed >= draws.sunCpuMissed &&
+			                  draws.sunMissed <= draws.sunCpuMissed + draws.sunBorderMet;
+			logger::info(
+				"[DCLF] sun on the GPU (sampled frame): {} synthetic draws tested, {} missed every cascade; the CPU over the same inputs: {} tested, {} missed, "
+				"{} within the rounding of a plane{}",
+				draws.sunTested, draws.sunMissed, draws.sunCpuTested, draws.sunCpuMissed, draws.sunBorderMissed + draws.sunBorderMet,
+				!same                                 ? " <- DIFFERS" :
+				draws.sunMissed == draws.sunCpuMissed ? " <- OK" :
+														fmt::format(" <- OK ({} of those decided the other way)", (std::max)(draws.sunMissed, draws.sunCpuMissed) - (std::min)(draws.sunMissed, draws.sunCpuMissed)));
+		}
 		if (draws.terrainNearTested || draws.terrainCpuTested)
 			logger::info("[DCLF] terrain under Terrain Blending (sampled frame): {} group 1 inputs, {} near (its terrain depth, and offset into the main depth){}",
 				draws.terrainNearTested, draws.terrainNear,

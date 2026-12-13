@@ -5141,6 +5141,8 @@ namespace DCLF
 		return s.renderRows.get();
 	}
 
+	org::async::KeptElements<BindlessPlacement> FrameValues::SharedRowsIfDone() const { return RowsIfDone() ? impl->renderRows : nullptr; }
+
 	const float* FrameValues::NewestWorld(std::uint32_t a_slot) const
 	{
 		auto& s = *impl;
