@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/Core/Gpu/ObjectRecords.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "Simulation/Publication.h"
 
@@ -85,6 +86,7 @@ namespace DCLF::WriterPublish
 		// The skin as the plan captured it, which the actor's publish compares with the skin it reads (null and 0 without a skin).
 		const void* skinPartition = nullptr;
 		std::uint32_t boneRows = 0;
+		std::uint64_t serial = 0;  // Index's: one for each stay of the geometry in the index, under whatever keys
 	};
 
 	/** @brief A mover's row as SampleItem makes it, and what the items' loop reads beside it. */
@@ -307,46 +309,6 @@ namespace DCLF::WriterPublish
 		DynamicPass,     // SWF_MOVE_SELECTIVE_UPDATE with a node key: the Dynamic node's pass, published for each of its children
 		CellNode,        // SWF_HOOK_UPDATE_CELL_NODE: an animated reference root's world update, a job Animated cell object update queues
 		kCount
-	};
-
-	/** @brief One geometry's published values. */
-	struct ObjectRecord
-	{
-		float transform[28]{};           // BindlessPlacement's world, previousWorld and bound
-		std::uint64_t seq = 0;           // publish order, across all objects
-		bool previousTransform = false;  // false for a billboard leaf
-		bool moving = false;             // world differs from the previous world the draw uses
-		bool drawnIsWorld = false;       // the draw's previous world is the current one (LOD)
-		ObjectSource source = ObjectSource::WorldPass;
-		// The rate its values step at: Main for a main-thread write in a pass that runs no lane step, Lane otherwise (the lane's jobs,
-		// and the main thread's own lane work: projectiles, the sync point).
-		Simulation::Publication::Clock clock = Simulation::Publication::Clock::Lane;
-	};
-
-	/** @brief The object family's table in a Simulation::Publication::Step. */
-	struct ObjectTable
-	{
-		static constexpr auto kFamily = Simulation::Publication::Family::Objects;
-		using Records = ankerl::unordered_dense::map<const RE::BSGeometry*, ObjectRecord>;
-		using Removed = ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint64_t>;
-		std::shared_ptr<const Records> sealed;   // as of the last seal
-		std::shared_ptr<const Records> main;     // the main thread's records since the last seal (projectiles)
-		std::shared_ptr<const Removed> removed;  // geometries FrameValues stopped drawing since the last seal, with the order at removal
-		std::uint64_t version = 0;               // one more for every table made
-		std::uint64_t after = 0;                 // the version this table was made from
-		std::shared_ptr<const std::vector<const RE::BSGeometry*>> changed;  // geometries whose record is new since `after`
-
-		/** @brief a_geometry's newest record, or null. */
-		const ObjectRecord* Find(const RE::BSGeometry* a_geometry) const;
-		/** @brief Calls a_visit(geometry) for every geometry with a record. */
-		template <class F>
-		void ForEach(F&& a_visit) const
-		{
-			for (const auto* map : { sealed.get(), main.get() })
-				if (map)
-					for (const auto& [geometry, record] : *map)
-						a_visit(geometry);
-		}
 	};
 
 	/** @brief At plugin load, after Simulation::Publication::Install: the object family's hooks. */

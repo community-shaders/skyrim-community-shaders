@@ -66,7 +66,13 @@ namespace DCLF::WriterPublish
 		std::shared_mutex indexLock;
 		ankerl::unordered_dense::map<const void*, std::vector<Target>> index;
 		// Per geometry, the targets index holds for it under all keys. A geometry leaves the families only when none is left.
-		ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint32_t> keyedTargets;
+		struct Keyed
+		{
+			std::uint32_t targets = 0;
+			std::uint64_t serial = 0;  // Target::serial
+		};
+		ankerl::unordered_dense::map<const RE::BSGeometry*, Keyed> keyedTargets;
+		std::uint64_t indexSerials = 0;     // under indexLock
 		std::uint64_t indexGeneration = 1;  // steps at every Clear, under indexLock
 		// Unindex calls whose geometry another source (a mover, a written item, a skin slot) still keys: no removal is pushed.
 		std::atomic<std::uint64_t> g_unindexKept{ 0 };
@@ -958,34 +964,18 @@ namespace DCLF::WriterPublish
 			constexpr std::array<const char*, kSources> kSourceNames{ "graph-animation", "world-pass", "reference-3d", "projectile", "havok-job", "havok-other", "feature-move", "graph-place", "dynamic-pass",
 				"cell-node" };
 
-			std::atomic<std::uint64_t> g_seq{ 0 };
-
-			// Records published since the last take: the lane's (sealed at the sync point) and the main thread's (taken at every take).
-			// Geometries FrameValues stopped drawing, with the publish order at their removal.
-			struct Pending
-			{
-				std::mutex lock;
-				std::vector<std::pair<const RE::BSGeometry*, ObjectRecord>> lane, main;
-				std::vector<std::pair<const RE::BSGeometry*, std::uint64_t>> removed;
-				bool cleared = false;
-			};
-			Pending g_pending;
-
-			// The table the last take made, and the version counter. Main thread.
-			std::shared_ptr<const ObjectTable> g_table;
-			std::uint64_t g_version = 0;
+			ObjectRecords g_records;
 
 			struct SourceCounts
 			{
 				std::atomic<std::uint64_t> publishes{ 0 }, records{ 0 }, ns{ 0 };
 			};
 			std::array<SourceCounts, kSources> sourceCounts;
-			std::atomic<std::uint64_t> g_takes{ 0 }, g_merged{ 0 }, g_mergedSame{ 0 }, g_copies{ 0 }, g_copiedRecords{ 0 }, g_removedApplied{ 0 };
 			// Animated cell object update: jobs, Havok node writes inside them and outside, and the keys published at the jobs' ends.
 			std::atomic<std::uint64_t> g_havokJobs{ 0 }, g_havokInJob{ 0 }, g_havokOutside{ 0 }, g_havokKeys{ 0 };
 			std::atomic<std::uint64_t> g_readRows{ 0 }, g_markedChanged{ 0 }, g_markedAll{ 0 };
 
-			thread_local std::vector<std::pair<const RE::BSGeometry*, ObjectRecord>> t_batch;
+			thread_local std::vector<ObjectRecords::Sent> t_batch;
 
 			/** @brief The movers a_key names that no actor owns, sampled now. On the thread that just wrote them, after the write. */
 			void PublishKey(const void* a_key, ObjectSource a_source)
@@ -1002,10 +992,9 @@ namespace DCLF::WriterPublish
 				c.publishes.fetch_add(1, std::memory_order_relaxed);
 				auto& batch = t_batch;
 				batch.clear();
-				// The order is taken before the rows are read: a write that ends before this read is in these records, and a writer still
-				// writing publishes after it with a later order. Taken after the read, a slow read of a row another writer was changing could
-				// come out newest.
-				const auto seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+				const bool main = FrameAnchors::IsMainThread();
+				const auto clock = main && Simulation::Lane::MainOnlyPass() ? Simulation::Publication::Clock::Main : Simulation::Publication::Clock::Lane;
+				std::size_t read = 0;
 				// The scene family's watched nodes a_key moves (listed roots, fade and ordered nodes): their bounds, now.
 				time.Enter(Times::HookPart::Lane);
 				ScenePublish::PublishBounds(a_key);
@@ -1017,31 +1006,27 @@ namespace DCLF::WriterPublish
 					const auto it = index.find(a_key);
 					if (it == index.end())
 						return;
+					const auto seq = g_records.NextPublish();
 					for (const auto& target : it->second) {
 						if (!target.geometry || target.actorID)
 							continue;
-						auto& [geometry, record] = batch.emplace_back();
-						geometry = target.geometry;
-						record.source = a_source;
+						++read;
+						ObjectRecord record;
+						record.seq = seq;
+						record.clock = clock;
+						// The order is taken before the row is read: a write that ends before this read is in this record, and a writer still
+						// writing publishes after it with a later order. Taken after the read, a slow read of a row another writer was changing
+						// could come out newest.
+						record.order = g_records.NextRead(target.geometry);
 						BindlessPlacement row;
 						record.previousTransform = Actors::g_transform(*target.geometry, row, record.moving, record.drawnIsWorld);
 						std::memcpy(record.transform, &row, sizeof(record.transform));
+						g_records.Found(target.geometry, record, target.serial, main, batch);
 					}
 				}
 				time.Enter(Times::HookPart::Rest);
-				if (batch.empty())
-					return;
-				const auto clock = FrameAnchors::IsMainThread() && Simulation::Lane::MainOnlyPass() ? Simulation::Publication::Clock::Main : Simulation::Publication::Clock::Lane;
-				for (auto& entry : batch) {
-					entry.second.seq = seq;
-					entry.second.clock = clock;
-				}
-				{
-					const auto guard = Times::Locked(Times::Lock::ObjectsPending, [] { return std::unique_lock(g_pending.lock); });
-					auto& to = FrameAnchors::IsMainThread() ? g_pending.main : g_pending.lane;
-					to.insert(to.end(), batch.begin(), batch.end());
-				}
-				c.records.fetch_add(batch.size(), std::memory_order_relaxed);
+				g_records.Send(batch, main);
+				c.records.fetch_add(read, std::memory_order_relaxed);
 				c.ns.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
 					std::memory_order_relaxed);
 			}
@@ -1299,132 +1284,29 @@ namespace DCLF::WriterPublish
 						::RenderGraph::Fatal("simulation snapshot", fmt::format("SceneWriterFramework refused the objects family's call hook {}", call.hook));
 			}
 
-			/** @brief a_geometry left the index at record order a_seq: the next seal drops records not newer than that. */
-			void Removed(const RE::BSGeometry* a_geometry, std::uint64_t a_seq)
-			{
-				std::scoped_lock guard(g_pending.lock);
-				g_pending.removed.emplace_back(a_geometry, a_seq);
-			}
-
 			void Cleared()
 			{
-				{
-					std::scoped_lock guard(g_pending.lock);
-					g_pending.lane.clear();
-					g_pending.main.clear();
-					g_pending.removed.clear();
-					g_pending.cleared = true;
-				}
+				g_records.Clear();
 				for (auto& shard : g_texcoords) {
 					std::scoped_lock guard(shard.lock);
 					shard.materials.clear();
 				}
 			}
 
-			/**
-			* @brief The family's take (Simulation::Publication::Hooks). A take between seals copies only the main-thread map and the
-			* removals; a seal folds the lane's records, the main map and the removals into the sealed map. Main thread.
-			*/
-			std::shared_ptr<const void> Take(bool a_seal, std::uint64_t)
-			{
-				Times::SealTime time(Times::SealPart::ObjectsTaken, a_seal);
-				g_takes.fetch_add(1, std::memory_order_relaxed);
-				std::vector<std::pair<const RE::BSGeometry*, ObjectRecord>> merge;
-				std::vector<std::pair<const RE::BSGeometry*, std::uint64_t>> removed;
-				bool cleared = false;
-				{
-					std::scoped_lock guard(g_pending.lock);
-					if (a_seal)
-						merge.swap(g_pending.lane);
-					removed.swap(g_pending.removed);
-					merge.insert(merge.end(), g_pending.main.begin(), g_pending.main.end());
-					g_pending.main.clear();
-					cleared = std::exchange(g_pending.cleared, false);
-				}
-				if (!g_table || cleared) {
-					auto empty = std::make_shared<ObjectTable>();
-					empty->sealed = std::make_shared<const ObjectTable::Records>();
-					empty->main = std::make_shared<const ObjectTable::Records>();
-					empty->removed = std::make_shared<const ObjectTable::Removed>();
-					empty->changed = std::make_shared<const std::vector<const RE::BSGeometry*>>();
-					empty->after = g_table ? g_table->version : 0;
-					empty->version = ++g_version;
-					g_table = std::move(empty);
-				}
-				time.Enter(Times::SealPart::ObjectsCopied);
-				const auto old = g_table;
-				const bool fold = a_seal && (!old->main->empty() || !old->removed->empty());
-				if (merge.empty() && removed.empty() && !fold)
-					return g_table;
-				auto changed = std::make_shared<std::vector<const RE::BSGeometry*>>();
-				std::shared_ptr<ObjectTable::Records> sealed, main;
-				std::shared_ptr<ObjectTable::Removed> gone;
-				if (a_seal) {
-					// Lane records go straight into the sealed map; the main map and the removals since the last seal fold in.
-					sealed = std::make_shared<ObjectTable::Records>(*old->sealed);
-					g_copies.fetch_add(1, std::memory_order_relaxed);
-					g_copiedRecords.fetch_add(sealed->size(), std::memory_order_relaxed);
-					for (const auto& [geometry, record] : *old->main)
-						if (auto& slot = (*sealed)[geometry]; slot.seq < record.seq)
-							slot = record;
-					main = std::make_shared<ObjectTable::Records>();
-					gone = std::make_shared<ObjectTable::Removed>(*old->removed);
-				} else {
-					main = std::make_shared<ObjectTable::Records>(*old->main);
-					gone = std::make_shared<ObjectTable::Removed>(*old->removed);
-				}
-				time.Enter(Times::SealPart::ObjectsMerged);
-				for (const auto& [geometry, seq] : removed)
-					if (auto& at = (*gone)[geometry]; at < seq)
-						at = seq;
-				auto& target = a_seal ? *sealed : *main;
-				for (auto& [geometry, record] : merge) {
-					auto& slot = target[geometry];
-					if (slot.seq > record.seq)
-						continue;
-					// A record equal to the one it replaces (a banner republished at rest) changes no row: its mover does not come due.
-					const bool same = slot.seq && std::memcmp(slot.transform, record.transform, sizeof(record.transform)) == 0 &&
-					                  slot.previousTransform == record.previousTransform && slot.moving == record.moving && slot.drawnIsWorld == record.drawnIsWorld;
-					slot = record;
-					g_merged.fetch_add(1, std::memory_order_relaxed);
-					if (same)
-						g_mergedSame.fetch_add(1, std::memory_order_relaxed);
-					else
-						changed->push_back(geometry);
-				}
-				time.Enter(Times::SealPart::ObjectsFinished);
-				if (a_seal) {
-					// A geometry FrameValues no longer draws leaves the map, unless a record published after its removal names it again.
-					for (const auto& [geometry, seq] : *gone)
-						if (const auto it = sealed->find(geometry); it != sealed->end() && it->second.seq <= seq) {
-							sealed->erase(it);
-							g_removedApplied.fetch_add(1, std::memory_order_relaxed);
-						}
-					gone->clear();
-				}
-				std::ranges::sort(*changed);
-				changed->erase(std::ranges::unique(*changed).begin(), changed->end());
-				auto table = std::make_shared<ObjectTable>();
-				table->sealed = sealed ? std::shared_ptr<const ObjectTable::Records>(std::move(sealed)) : old->sealed;
-				table->main = std::move(main);
-				table->removed = std::move(gone);
-				table->changed = std::move(changed);
-				table->after = old->version;
-				table->version = ++g_version;
-				g_table = std::move(table);
-				return g_table;
-			}
+			std::shared_ptr<const void> Take(bool a_seal, std::uint64_t) { return g_records.Take(a_seal); }
 
 			std::string Stats()
 			{
 				const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
-				const auto takes = get(g_takes), copies = get(g_copies);
-				std::string out = fmt::format("{} takes, {} records merged ({} equal to the one replaced), {} sealed copies ({:.0f} records each), {} removals applied; "
-											  "Animated cell object update: {} jobs, {} Havok node writes inside, {} outside, {} keys published at the end",
-					takes, get(g_merged), get(g_mergedSame), copies, copies ? double(get(g_copiedRecords)) / copies : 0.0, get(g_removedApplied), get(g_havokJobs), get(g_havokInJob),
+				const auto& all = g_records.counts;
+				const auto copies = get(all.copies);
+				std::string out = fmt::format(
+					"{} takes, {} records sent and {} left out that repeat the one before, {} merged ({} equal to the one replaced), {} sealed copies ({:.0f} records each), {} removals applied; "
+					"Animated cell object update: {} jobs, {} Havok node writes inside, {} outside, {} keys published at the end",
+					get(all.takes), get(all.sent), get(all.leftOut), get(all.merged), get(all.mergedSame), copies, copies ? double(get(all.copiedRecords)) / copies : 0.0, get(all.removalsApplied), get(g_havokJobs), get(g_havokInJob),
 					get(g_havokOutside), get(g_havokKeys));
-				if (g_table)
-					out += fmt::format("; {} sealed records, {} main", g_table->sealed->size(), g_table->main->size());
+				if (const auto& table = g_records.Table())
+					out += fmt::format("; {} sealed records, {} main", table->sealed->size(), table->main->size());
 				for (std::size_t s = 0; s < kSources; ++s) {
 					const auto& c = sourceCounts[s];
 					const auto publishes = get(c.publishes);
@@ -1597,10 +1479,16 @@ namespace DCLF::WriterPublish
 		std::uint64_t generation;
 		{
 			const auto guard = Times::Locked(Times::Lock::IndexChanged, [] { return std::unique_lock(indexLock); });
+			Target target = a_target;
+			if (a_target.geometry && !a_keys.empty()) {
+				auto [it, added] = keyedTargets.try_emplace(a_target.geometry);
+				if (added)
+					it->second.serial = ++indexSerials;
+				it->second.targets += static_cast<std::uint32_t>(a_keys.size());
+				target.serial = it->second.serial;
+			}
 			for (const void* key : a_keys)
-				index[key].push_back(a_target);
-			if (a_target.geometry && !a_keys.empty())
-				keyedTargets[a_target.geometry] += static_cast<std::uint32_t>(a_keys.size());
+				index[key].push_back(target);
 			generation = indexGeneration;
 		}
 		// An actor's geometry FrameValues starts drawing: the actor publishes it at the next sync point.
@@ -1632,15 +1520,15 @@ namespace DCLF::WriterPublish
 						index.erase(it);
 				}
 			if (const auto it = keyedTargets.find(a_geometry); it != keyedTargets.end()) {
-				it->second -= std::min(it->second, erased);
-				keyed = it->second != 0;
+				it->second.targets -= std::min(it->second.targets, erased);
+				keyed = it->second.targets != 0;
 				if (!keyed)
 					keyedTargets.erase(it);
 			}
 			// Read after the erase, under the lock. A writer has its order before it lets go of the index's lock, so a record that saw
 			// the geometry is not newer than this removal.
 			actorSeq = Actors::g_seq.load(std::memory_order_acquire);
-			objectSeq = Objects::g_seq.load(std::memory_order_acquire);
+			objectSeq = Objects::g_records.LastPublish();
 		}
 		// Another source still keys the geometry: its records stay. A removal now would drop it from the actor table's geometry index
 		// for good, because the actor's next records list the same geometries and the merge rebuilds the index only on a change.
@@ -1649,7 +1537,7 @@ namespace DCLF::WriterPublish
 			return;
 		}
 		Actors::Removed(a_geometry, actorSeq);
-		Objects::Removed(a_geometry, objectSeq);
+		Objects::g_records.Remove(a_geometry, objectSeq);
 		auto& shard = ShardOf(a_geometry);
 		std::scoped_lock guard(shard.lock);
 		shard.records.erase(a_geometry);
@@ -1663,14 +1551,15 @@ namespace DCLF::WriterPublish
 
 	void Clear()
 	{
-		Actors::Cleared();
-		Objects::Cleared();
 		{
 			std::unique_lock guard(indexLock);
 			index.clear();
 			keyedTargets.clear();
 			++indexGeneration;
 		}
+		// After the index: a hook that still finds a geometry there may stand on the records that go here.
+		Actors::Cleared();
+		Objects::Cleared();
 		for (auto& shard : shards) {
 			std::scoped_lock guard(shard.lock);
 			shard.records.clear();
@@ -1939,20 +1828,6 @@ namespace DCLF::WriterPublish
 		Actors::g_readRows.fetch_add(1, std::memory_order_relaxed);
 		if (a_skinned)
 			(a_paletteFromRecord ? Actors::g_readPalettes : Actors::g_livePalettes).fetch_add(1, std::memory_order_relaxed);
-	}
-
-	const ObjectRecord* ObjectTable::Find(const RE::BSGeometry* a_geometry) const
-	{
-		const ObjectRecord* best = nullptr;
-		for (const auto* map : { sealed.get(), main.get() })
-			if (map)
-				if (const auto it = map->find(a_geometry); it != map->end() && (!best || best->seq < it->second.seq))
-					best = &it->second;
-		// A geometry FrameValues stopped drawing since the last seal: its older records may name another object at a reused address.
-		if (best && removed && !removed->empty())
-			if (const auto it = removed->find(a_geometry); it != removed->end() && best->seq <= it->second)
-				return nullptr;
-		return best;
 	}
 
 	void InstallObjects()

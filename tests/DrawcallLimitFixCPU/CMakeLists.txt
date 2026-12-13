@@ -54,6 +54,12 @@ if(unordered_dense_FOUND)
     target_include_directories(DclfSceneWritesTests PRIVATE ../../src ../../extern/ORGModuleServices/include)
     target_link_libraries(DclfSceneWritesTests PRIVATE unordered_dense::unordered_dense)
     add_test(NAME DclfSceneWritesTests COMMAND DclfSceneWritesTests)
+    # The object records with the repeats left out, against every one of them sent.
+    add_executable(DclfObjectRecordsTests ObjectRecordsTests.cpp)
+    target_compile_features(DclfObjectRecordsTests PRIVATE cxx_std_20)
+    target_include_directories(DclfObjectRecordsTests PRIVATE ../../src ../../extern/ORGModuleServices/include)
+    target_link_libraries(DclfObjectRecordsTests PRIVATE unordered_dense::unordered_dense)
+    add_test(NAME DclfObjectRecordsTests COMMAND DclfObjectRecordsTests)
     # What the write hooks share without a lock.
     add_executable(DclfHookStateTests HookStateTests.cpp)
     target_compile_features(DclfHookStateTests PRIVATE cxx_std_20)
