@@ -158,8 +158,8 @@ namespace DCLF::Features::MenuViews::Scenes
 	}
 
 	/**
-	 * @brief The Lighting program variant that keeps Linear Lighting's pipeline (LIGHTING_ORG_LINEAR). The local map's land takes it: its
-	 * swap target stores what the shader outputs, so the pipeline sets the image, and plain D3D11 draws it with Linear Lighting's.
+	 * @brief The Lighting program variant that keeps Linear Lighting's pipeline (LIGHTING_ORG_LINEAR), for the menu models, as plain D3D11
+	 * draws them. The local map's land takes the plain one, in the engine's own units: its target stores the shader's output.
 	 */
 	inline constexpr std::uint32_t kLightingLinearVariant = 1;
 
@@ -314,7 +314,7 @@ namespace DCLF::Features::MenuViews::Scenes
 			bool havePrevious = false;
 			bool shadowMaps = false;  // the render renders shadow maps (scheme 4 with a depth pass): shadow lights add their descriptor bits
 			bool closestPoint = false;  // the colour accumulator sorts by closest point (SortsByClosestPoint), which moves the blended groups' bias mode
-			// The local map's draws (SampleLocalMapInputs): no previous camera (FrameBuffer c16-c19 and c41 zero, PreviousWorld from a zero
+			// The local map's draws (SampleLocalMapInputs), lit in the engine's own units: no previous camera (FrameBuffer c16-c19 and c41 zero, PreviousWorld from a zero
 			// eye), the sun as the only light, and the land's descriptor bits as the engine's local map passes carry them.
 			bool localMap = false;
 			// The scene node's shadow lights' dimmers as MistMenu's shadow render sets them (ShadowLightDimmers); empty outside scheme 4.
@@ -322,7 +322,8 @@ namespace DCLF::Features::MenuViews::Scenes
 		};
 		Inputs SampleInputs(const RE::UI3DSceneManager& a_manager, const RE::NiCamera& a_camera, const PreviousCamera& a_previous, bool a_shadowMaps);
 		/** @brief The inputs a scene node and a camera give, with a_hdrOverride the ImageSpace HDR row to light by (null: the current data's). */
-		Inputs SampleSceneInputs(const RE::ShadowSceneNode* a_sceneNode, const RE::NiCamera& a_camera, const PreviousCamera& a_previous, const float* a_hdrOverride);
+		Inputs SampleSceneInputs(const RE::ShadowSceneNode* a_sceneNode, const RE::NiCamera& a_camera, const PreviousCamera& a_previous, const float* a_hdrOverride,
+			GeometryPort::Units a_units = GeometryPort::Units::Scene);
 
 		/**
 		 * @brief A root of the local map's culls. A cell's node children (FUN_140243ea0) are culled by the frustum (cull mode 3) from their

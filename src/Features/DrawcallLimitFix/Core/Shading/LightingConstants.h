@@ -216,8 +216,10 @@ namespace DCLF
 	 * @brief An object's shading from its property now, as SetupGeometry writes it for a_pass. Wetness is left as is.
 	 * With a_member, fades are DCLF's and stay out of alpha. Any thread in a copy group member. Port properties use SamplePortShading.
 	 * a_geometry is the property's geometry, so the derives get its fade node only while it is alive. Null gives them none.
+	 * With a_engineUnits the emissive colour stays the engine's rather than Linear Lighting's.
 	 */
-	void SampleShading(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
+	void SampleShading(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out,
+		bool a_engineUnits = false);
 
 	/**
 	 * @brief What a property's shading row reads: its own values, its material's and its emissive colour's. A Lighting property fills
@@ -248,7 +250,7 @@ namespace DCLF
 	 * passed to the derives only, as a key. Reads no engine memory itself.
 	 */
 	void SampleShadingFrom(const LightingShadingInputs& a_inputs, const RE::BSShaderProperty& a_property, const RE::BSFadeNode* a_fadeNode,
-		std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
+		std::uint32_t a_pass, bool a_member, BindlessShading& a_out, bool a_engineUnits = false);
 
 	// BindlessObject::recordFlags: bit 0 is a Lighting object flag's record bit, such as SubsurfaceScattering's beast race,
 	// and the alpha-blended bit marks an alpha-tested object whose alpha property blends.

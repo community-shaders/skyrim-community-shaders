@@ -478,6 +478,9 @@ These differences from the engine are known, measured and left as they are. Each
     and takes the ambient light away. The graph keeps the last probes bound, so shade stays as lit as with the sky. D3D11 is
     the wrong one. No worldspace of the game and its add-ons shows it: those whose lighting template turns the sky off
     count as interiors, where Skylighting does not darken.
+-   **The local map's land is black in D3D11** with Physical Sky on, and moderately lit, with its roads, in guest and native.
+    Physical Sky's transmittance table (`TexTrLut`, t61) is not bound where `LocalMapRenderer::Render` draws, so Lighting.hlsl
+    multiplies the sun by zero. D3D11 is the wrong one: with the lighting features off it draws the land as guest and native do.
 -   **Detect Life's particles (spell shader 146) are brighter in guest and native than in D3D11.** Particle.hlsl leaves the
     vertex colour of a greyscale technique alone, because it is a coordinate of the palette. The engine draws every Particle
     technique from 0 to 3 with vertex shader 0, so D3D11's vertex stage has no greyscale define and converts the coordinate

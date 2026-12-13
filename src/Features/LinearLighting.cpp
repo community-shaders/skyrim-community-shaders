@@ -349,15 +349,41 @@ void LinearLighting::SetSunlightColor(RE::NiLight* light, RE::NiColor color)
 {
 	if (!light)
 		return;
-	light->GetLightRuntimeData().diffuse = color;
+	auto& diffuse = light->GetLightRuntimeData().diffuse;
+	if (!IsSunlightOverridden(light))
+		engineSunlightColor = diffuse;
+	diffuse = color;
 	workingSunlight = light;
 	workingSunlightColor = color;
 }
 
-void LinearLighting::ClearSunlightColor(const RE::NiLight* light)
+void LinearLighting::ClearSunlightColor(RE::NiLight* light)
 {
+	if (IsSunlightOverridden(light))
+		light->GetLightRuntimeData().diffuse = engineSunlightColor;
 	if (workingSunlight == light)
 		workingSunlight = nullptr;
+}
+
+RE::NiColor LinearLighting::EngineLightColor(const RE::NiLight* light) const
+{
+	if (!light)
+		return {};
+	return IsSunlightOverridden(light) ? engineSunlightColor : light->GetLightRuntimeData().diffuse;
+}
+
+namespace
+{
+	LinearLighting::EngineAmbient ReadShaderManagerAmbient()
+	{
+		const auto* state = CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState);
+		return { state->directionalAmbientTransform, state->ambientSpecular };
+	}
+}
+
+LinearLighting::EngineAmbient LinearLighting::GetEngineAmbient() const
+{
+	return engineAmbient ? *engineAmbient : ReadShaderManagerAmbient();
 }
 
 namespace
@@ -593,6 +619,9 @@ namespace
 		{
 			auto& linearLighting = globals::features::linearLighting;
 			if (linearLighting.IsLinearLightingActive()) {
+				// The engine's own transform for what shades in its units; the converted one replaces it in the shader manager below.
+				func(DirectionalAmbientColors, AmbientSpecularTint, AmbientSpecularFresnel);
+				linearLighting.SetEngineAmbient(ReadShaderManagerAmbient());
 				Effects11::DirectionalAmbientColors converted = DirectionalAmbientColors;
 				for (auto& axis : converted.directionalAmbientColors) {
 					for (auto& color : axis)
@@ -609,6 +638,7 @@ namespace
 				func(converted, specularTint, AmbientSpecularFresnel);
 				return;
 			}
+			linearLighting.SetEngineAmbient(std::nullopt);
 			func(DirectionalAmbientColors, AmbientSpecularTint, AmbientSpecularFresnel);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

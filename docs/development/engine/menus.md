@@ -103,8 +103,13 @@ No stencil.
   after a resolution change leaves its batch undrawn until the next start.
 - **What CS runs of the engine's render**: the update half (the scheme's lights into the menu's scene node, the root's update, the scene
   node's light update). The cull, the passes and their order, the constants, the states and the clears are CS's.
+- **The local map is lit in the engine's own units** (`GeometryPort::Units::Engine`). `kLOCAL_MAP_SWAP` is 8-bit and ISLocalMap reads it
+  as it is, with no exposure or tonemapping, so Sky Sync's physical sun would turn the land white. The sun is the light's colour before
+  Sky Sync's override, the ambient the one before Linear Lighting's conversion, and the land's and water's programs go without Linear
+  Lighting. The objects are unlit. Menu models have lights of their own, which nothing puts in physical units, and keep Linear Lighting.
 - **A draw CS cannot compute is fatal**, since nothing else would draw it. One whose program still builds or whose texture still
-  streams in is left out of that render.
+  streams in is left out of that render. The local map's draws read whatever window of a streamed texture is loaded, so streaming leaves
+  none of them out; the menu models pin the full one.
 - **After the colour batch**: the HDR effect for a scheme with an ImageSpace override (step 12), as an ImageSpace step.
 - **Programs**, keyed by a descriptor whose defines serve both stages: Utility.hlsl's `UTILITY_ORG_SCENE`, Lighting.hlsl's `LIGHTING_ORG`
   and Effect.hlsl's `EFFECT_ORG`, Water.hlsl's for the local map. The world's CS features are off in them, since a menu scene has none

@@ -56,6 +56,13 @@ namespace DCLF::GeometryPort
 		bool SamePipelineInputs(const PipelineFrame& a_other) const;
 	};
 
+	/** @brief The units lighting colours are in. */
+	enum class Units : std::uint8_t
+	{
+		Scene,   // what the world is lit in: Linear Lighting's working space while it is on, Sky Sync's physical sun
+		Engine,  // the engine's own, for a target that shows the shader's output with no exposure or tonemapping after it
+	};
+
 	/**
 	 * @brief The world's sun (ShadowSceneNode 0). The frame start's game half takes it with a_eyeZero
 	 * (FrameGlobals::pipeline): Prepass runs inside RenderWorld, where the eye less posAdjust is zero. Without it the eye and posAdjust
@@ -65,9 +72,9 @@ namespace DCLF::GeometryPort
 	/**
 	 * @brief The same for another scene's sun, such as a menu scene node's. With a_eyeZero, EyePosition is zero: the camera that set
 	 * posAdjust is the scene's own, so its eye less posAdjust is zero. a_hdr, when given, is the HDR multiplier DirLightColor scales by
-	 * in place of the ImageSpace manager's current one.
+	 * in place of the ImageSpace manager's current one. a_units chooses the colours' units for the sun and the ambient.
 	 */
-	PipelineFrame SamplePipelineFrame(const RE::BSLight* a_sun, bool a_eyeZero, const float* a_hdr = nullptr);
+	PipelineFrame SamplePipelineFrame(const RE::BSLight* a_sun, bool a_eyeZero, const float* a_hdr = nullptr, Units a_units = Units::Scene);
 
 	/**
 	 * @brief What SetupGeometry on a pipeline's template pass, the sun alone, writes into its PerGeometry block. kUnwrittenBits mark the rest.

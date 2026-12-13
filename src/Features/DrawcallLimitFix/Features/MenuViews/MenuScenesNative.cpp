@@ -30,6 +30,7 @@
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
 #include "Features/DrawcallLimitFix/Features/Particles/ParticleSnapshots.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
+#include "Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h"
 
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
@@ -296,7 +297,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		return in;
 	}
 
-	Inputs SampleSceneInputs(const RE::ShadowSceneNode* a_sceneNode, const RE::NiCamera& a_camera, const PreviousCamera& a_previous, const float* a_hdrOverride)
+	Inputs SampleSceneInputs(const RE::ShadowSceneNode* a_sceneNode, const RE::NiCamera& a_camera, const PreviousCamera& a_previous, const float* a_hdrOverride,
+		GeometryPort::Units a_units)
 	{
 		Inputs in;
 		in.eye = a_camera.world.translate;
@@ -304,12 +306,14 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		in.technique = SampleTechniqueInputs();
 		// The engine's render makes the menu's scene node the current scene graph for its draws; SetupTechnique's fog is that node's.
 		SampleFog(in.sceneNode, in.technique);
-		in.pipeline = GeometryPort::SamplePipelineFrame(in.sceneNode ? in.sceneNode->GetRuntimeData().sunLight : nullptr, true, a_hdrOverride);
+		in.pipeline = GeometryPort::SamplePipelineFrame(in.sceneNode ? in.sceneNode->GetRuntimeData().sunLight : nullptr, true, a_hdrOverride, a_units);
 		// The material port reads the engine's Lighting shader object, which DCLF captures only in a world frame.
 		if (!EngineShaders::Lighting())
 			if (auto* lighting = LightingShader(); lighting && lighting->shaderType.get() == RE::BSShader::Type::Lighting)
 				EngineShaders::SetLighting(lighting);
 		in.material = MaterialPort::SampleFrame();
+		if (a_units == GeometryPort::Units::Engine)
+			Integrations::LinearLighting::DropWorkingSpace(in.material.contributors);
 		Snapshot::FrameCamera::Capture(a_camera, in.camera);
 		// The previous camera is the menu scene's last one; the first render has none and takes its own, as the engine's first does not.
 		in.previous = a_previous.valid ? a_previous.camera : Snapshot::FrameCamera::Previous{ in.camera.viewProj, in.eye };
@@ -444,7 +448,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 																									 a_in.eye,
 				&geometry.vs.floats[vsLayout.offset[kVSPreviousWorld]]);
 			BindlessShading shading{};
-			SampleShading(&a_geometry, *property, a_out.pass, false, shading);
+			SampleShading(&a_geometry, *property, a_out.pass, false, shading, a_in.localMap);
 			for (std::uint32_t i = 0; i < 4; ++i)
 				if (shading.written & (1u << i))
 					geometry.ps.floats[psLayout.offset[kPSMaterialData] + i] = shading.shading.materialData[i];
@@ -1547,10 +1551,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			constexpr auto kVertexInputs = static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::VC) | static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned);
 			draw.key.descriptor = (r.pixel & ~kVertexInputs) | (r.vertex & kVertexInputs);
 			draw.key.defineStage = Family::DefineStage::Pixel;
-			// The local map's land and the menu models keep Linear Lighting's pipeline, as plain D3D11 draws them.
-			// kLOCAL_MAP_SWAP stores the shader's output, and ISHDR passes a main or loading menu's model through untonemapped under
-			// Linear Lighting, so the vanilla build's output would show untonemapped.
-			if (a_run.view == View::LocalMap || a_run.view == View::MenuColour)
+			// ISHDR passes a main or loading menu's model through untonemapped under Linear Lighting, so the menu models keep its pipeline:
+			// the vanilla build's output would show untonemapped.
+			if (a_run.view == View::MenuColour)
 				draw.key.variant = kLightingLinearVariant;
 			if (const char* why = MapColours(a_run.view, a_targets, kMaxColours, draw))
 				return why;
@@ -2126,7 +2129,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 					for (const std::uint32_t glint : { 0u, static_cast<std::uint32_t>(LF::AnisoLighting) })
 						if (pbr || !glint)
 							queue(View::LocalMap, Shader::Lighting, (technique << 24) | static_cast<std::uint32_t>(LF::VC) | pbr | seams | glint, Family::DefineStage::Pixel,
-								kLightingLinearVariant, DrawState{ .write = 1, .depth = 3, .cull = 1, .stencil = 0 });
+								0, DrawState{ .write = 1, .depth = 3, .cull = 1, .stencil = 0 });
 		// The water's LOD pass, with and without vertex colours.
 		for (const std::uint32_t descriptor : { 0x4802u, 0x4803u })
 			queue(View::LocalMap, Shader::Water, descriptor, Family::DefineStage::Vertex, 0, DrawState{ .write = 1, .depth = 1, .cull = 0, .stencil = 30, .stencilRef = 1 });

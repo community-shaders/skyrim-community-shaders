@@ -12,7 +12,8 @@
 // engine's batch, so they hold the camera the engine's draw would have read.
 // The world's CS features are off in this build: a menu scene has none of their frame inputs (light clusters, skylighting, the
 // cubemaps, the world's shadows, fog, wetness, Physical Sky's LUTs), so it shades as the vanilla shader with CS's material path.
-// LIGHTING_ORG_LINEAR (the local map's land) keeps Linear Lighting's pipeline, as the engine's own draw has it in plain D3D11.
+// LIGHTING_ORG_LINEAR (the menu models) keeps Linear Lighting's pipeline, as the engine's own draws have it in plain D3D11. The local
+// map's land goes without: its target shows the shader's output with no exposure or tonemapping after it.
 #	define LIGHTING_ORG
 #	undef LIGHT_LIMIT_FIX
 #	undef SKYLIGHTING
