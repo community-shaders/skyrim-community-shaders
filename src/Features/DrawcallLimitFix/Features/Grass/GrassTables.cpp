@@ -22,6 +22,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
 #include "Features/DrawcallLimitFix/Features/Grass/Diagnostics/GrassEvents.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Draws/LeaseEvents.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/PresentationClock.h"
@@ -415,6 +416,7 @@ namespace DCLF::Features::Grass
 			}
 			for (const std::uint32_t mesh : changes.meshes) {
 				const auto& row = a_mirror.MeshSlotRow(mesh);
+				Diagnostics::NoteMeshRowSent("grass", mesh, a_mirror.MeshIn(mesh));
 				a_uploads(a_tables.meshes, &row, sizeof(row), std::uint64_t(mesh) * sizeof(MeshRow));
 			}
 			for (const std::uint32_t slot : changes.buckets) {

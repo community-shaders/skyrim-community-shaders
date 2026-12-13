@@ -268,6 +268,10 @@ namespace DCLF
 			store->updates = store->rewritten = store->resyncs = 0;
 			kept.geometry.Reset();
 		}
+		if (auto& leases = Diagnostics::DrawsState::Get().leases; leases.posts.load(std::memory_order_relaxed))
+			text += fmt::format("[DCLF] geometry leases: {} snapshots, {} geometry rows and {} grass and tree LOD mesh rows lie in what they lease\n",
+				leases.posts.exchange(0, std::memory_order_relaxed), leases.geometryRows.exchange(0, std::memory_order_relaxed),
+				leases.meshRows.exchange(0, std::memory_order_relaxed));
 		return text;
 	}
 }

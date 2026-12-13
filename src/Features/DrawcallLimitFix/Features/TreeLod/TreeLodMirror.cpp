@@ -267,9 +267,15 @@ namespace DCLF::Features::TreeLod
 	const TreeInstances::MeshRow& Mirror::MeshSlotRow(std::uint32_t a_slot) const
 	{
 		static const TreeInstances::MeshRow kNone{};
+		const auto* mesh = MeshIn(a_slot);
+		return mesh ? mesh->row : kNone;
+	}
+
+	const Mesh* Mirror::MeshIn(std::uint32_t a_slot) const
+	{
 		const auto* key = a_slot < meshSlots.size() ? meshSlots[a_slot] : nullptr;
 		const auto it = key ? meshes.find(key) : meshes.end();
-		return it != meshes.end() ? it->second.row : kNone;
+		return it != meshes.end() ? &it->second : nullptr;
 	}
 
 	std::size_t Mirror::InstanceCount() const

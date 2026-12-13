@@ -213,6 +213,8 @@ namespace DCLF::Features::Grass
 		const GrassInstances::ShapeRow& SlotRow(std::uint32_t a_slot) const;
 		const std::vector<GrassInstances::Instance>* SlotInstances(std::uint32_t a_slot) const;
 		const GrassInstances::MeshRow& MeshSlotRow(std::uint32_t a_slot) const;
+		/** @brief The slot's mesh, or null when it is free. */
+		const Mesh* MeshIn(std::uint32_t a_slot) const;
 		/** @brief Null when the slot is free. */
 		Bucket* SlotBucket(std::uint32_t a_slot);
 		/** @brief Resend a bucket row at the next commit. */

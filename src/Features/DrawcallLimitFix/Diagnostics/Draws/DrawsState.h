@@ -151,6 +151,11 @@ namespace DCLF::Diagnostics
 			// Differing rows in blocks no live object owns. They are never read, so not compared.
 			std::uint64_t extrasFreedRows = 0;
 		} kept;
+		// The lease check's work since the last report. Its threads are the snapshot builder's and the render thread.
+		struct Leases
+		{
+			std::atomic<std::uint64_t> posts{ 0 }, geometryRows{ 0 }, meshRows{ 0 };
+		} leases;
 		// Main commit log state, kept by CommitLog.cpp.
 		std::uint32_t fadeInputsVaried = 0;
 		bool cullingSetupLogged = false;
