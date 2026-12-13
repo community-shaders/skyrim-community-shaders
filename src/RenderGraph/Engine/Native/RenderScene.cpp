@@ -362,6 +362,10 @@ namespace RenderGraph::Engine::Native::Scene
 			WaterEffects::Render();
 			ZoneScopedN("CS.Native.RenderScene.Render");
 			const Snapshot::EngineReads::RenderHalfScope half(Snapshot::EngineReads::Half::Record);
+			// Guest: a plugin that draws on the engine's D3D11 context expects the world camera in its per-frame buffer (b12) and its camera
+			// data. Only this call sets them. CS reads neither.
+			if (!Active())
+				globals::game::graphicsState->SetCameraData(a_camera, 1);
 			// The points below read a_frame through Current().
 			struct Rendering
 			{
