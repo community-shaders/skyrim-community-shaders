@@ -60,8 +60,9 @@ namespace DCLF
 		std::uint32_t decalsDrawn = 0;
 		std::uint32_t decalsCulled = 0;
 		std::uint32_t decalsTested = 0;
-		// The GPU sun test's tested and missed counts, against the same test run on the CPU.
-		std::uint32_t sunTested = 0, sunMissed = 0, sunCpuTested = 0, sunCpuMissed = 0;
+		// The GPU sun test's tested and missed counts, against the same test run on the CPU. sunBorder: of the CPU's, those that another
+		// rounding may decide the other way, missed and not.
+		std::uint32_t sunTested = 0, sunMissed = 0, sunCpuTested = 0, sunCpuMissed = 0, sunBorderMissed = 0, sunBorderMet = 0;
 		// Terrain inputs within Terrain Blending's near distance, against the CPU's test (CS_DCLF_PARITY).
 		std::uint32_t terrainNearTested = 0, terrainNear = 0, terrainCpuTested = 0, terrainCpuNear = 0;
 		bool terrainCpu = false;

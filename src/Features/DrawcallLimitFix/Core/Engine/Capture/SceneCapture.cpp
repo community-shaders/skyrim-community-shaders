@@ -999,7 +999,8 @@ namespace DCLF::SceneCapture
 
 	std::uint64_t SequenceFloor()
 	{
-		std::uint64_t floor = ~std::uint64_t{ 0 };
+		// Before the slots: a hold that opens after its slot was looked at takes its numbers above this.
+		std::uint64_t floor = sequence.load(std::memory_order_seq_cst) + 1;
 		const std::uint32_t used = std::min(g_holdSlotsUsed.load(std::memory_order_acquire), kHoldSlots);
 		for (std::uint32_t i = 0; i < used; ++i)
 			if (const std::uint64_t held = g_holds[i].load(std::memory_order_seq_cst))
@@ -1009,7 +1010,7 @@ namespace DCLF::SceneCapture
 			if (!g_holdOverflow.empty())
 				floor = std::min(floor, *g_holdOverflow.begin());
 		}
-		return std::min(floor, sequence.load(std::memory_order_seq_cst) + 1);
+		return floor;
 	}
 
 	void SetMainThread(std::uint32_t a_thread)

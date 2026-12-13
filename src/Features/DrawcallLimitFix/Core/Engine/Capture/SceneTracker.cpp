@@ -268,6 +268,7 @@ namespace DCLF
 		// Relaxed: the numbers order this capture among the others, so a second thread need not wait for it.
 		if (!root || pushed.load(std::memory_order_relaxed) == root || pushed.exchange(root, std::memory_order_relaxed) == root)
 			return;
+		const SceneCapture::SequenceHold hold;
 		auto records = SceneCapture::CaptureAttached(*root);
 		if (!records)
 			return;
@@ -277,8 +278,7 @@ namespace DCLF
 		event->type = EventType::Attached;
 		event->node.reset(root);
 		event->captured = ScenePublish::TreeLane::Share(std::move(records));
-		if (ScenePublish::Publishing())
-			ScenePublish::TreeLane::Attached(*root, ScenePublish::TreeLane::Root::World, event->captured->sequence, event->captured);
+		ScenePublish::NoteWorldRoot(*root, event->captured);
 		PushCaptured(event, root);
 	}
 

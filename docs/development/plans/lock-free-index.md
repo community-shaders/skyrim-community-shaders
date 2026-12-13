@@ -1,9 +1,8 @@
 # A scene index without locks
 
-DCLF keeps an index of the engine's scene graph (`SceneIndex`, `SceneRecords`, `ScenePublish`): which geometry is under which node, the
-newest value of each bound, fade, placement and property, and a composed table with the rows' other half. Engine hooks write it on
-many threads, and workers, the main thread and other hooks read it. Today five kinds of locks guard it. An attach that brings in many
-geometries holds them for long, and the main thread waits for other threads' index work, sometimes for milliseconds.
+DCLF keeps an index of the engine's scene graph (`SceneIndex`, `ScenePublish`): which geometry is under which node, and where it sorts. Engine
+hooks write it on many threads under locks. An attach that brings in many geometries holds them for long. The values of the scene (bounds,
+fades, placements, properties) and the graph itself already have one owner (L1 to L4), and what is left of the index goes with L5.
 
 This plan replaces the index by one that a single lane owns. The lane is the only code that changes it. Everybody else sends it a
 message, or reads a version that it published and no longer changes.
@@ -66,32 +65,28 @@ can then be applied in any order with the same result, because a child list has 
 
 | Message | Holds |
 |---|---|
-| Attach | Number; the captured records, which the scene's event carries too; the first values, with the write counters copied before they were read |
+| Attach | Number; the captured records, which the scene's event carries too; the first values, each with its ticket |
 | Detach | Number, object |
 | Cut from a list | Number, object, which list or none |
-| Property or alpha swapped, reference keyed again | Number, object, the new pointer with a reference, its counters and values |
 
-**Values** go to a log per thread: slot, generation, kind, number and value. Only its thread appends, and only the lane reads. A log outlives its
-thread until the lane has read it.
+**Values** go to a log per thread: object, number, ticket and value. Only its thread appends, and only the lane reads. A log outlives its
+thread until the lane has read it. A swapped property is a value of its geometry.
 
-**All numbers come from one counter**, so that a value can be compared with a detach. A hook takes its number after the engine's write and
-before it reads the value. Of two hooks that race, the one with the higher number has read both writes, so the lane keeps the higher number.
+**A value has its own counter of tickets.** A hook takes a ticket after the engine's write and before it reads the value. Of two hooks that race, the
+one with the higher ticket has read both writes, so the lane keeps the higher one.
 
 ### 3.4 No write is lost
 
-An attach may have read a value that is then written before the lane has put the object in. The write finds nothing to write to. Counters
-by address (`WriteStamps`) close this gap:
+An attach may have read a value that is then written before the lane has put the object in. A hook that names the object logs the new value, and
+its ticket decides. One that names only a key (a reference, or a node above) asks the tree what answers to it, and the tree may lack the object:
 
-1.  **Hook:** after the engine's write, move the key's counters. Then look the key up in the structure version. If it is there, read the value and
-    log it.
-2.  **Attach:** copy the counters of the keys in the subtree and above it, then read the values, then send.
-3.  **Lane:** put the object in, publish the version, then compare the counters. Where one moved, the value is **owed**.
+1.  **Attach:** say that an attach is under way, then read the values, then send.
+2.  **Hook:** after the engine's write, ask whether any attach is under way that the newest version lacks. If so, log the key with the version.
+3.  **Lane:** put the object in and publish the version, then take the logs. An object that a key's version lacked, and whose value is older than the
+    key, is **owed** a read.
 
-The hook moves a counter and then looks for the version. The lane publishes the version and then looks at the counter. With a full barrier between
-the two halves on both sides, one of them sees the other.
-
-An owed value is read by the next hook that names it, or at the next sync point on the main thread. A geometry without a place isn't drawn until
-then. A newly attached object can so appear one update later than it does now.
+With a full barrier between the two halves of 1 and of 2, either the hook finds the attach or the attach reads what the hook's thread wrote. An owed
+value is read by the next hook that names it, or at the next sync point on the main thread. A geometry without a place isn't drawn until then.
 
 ### 3.5 Versions
 
@@ -158,8 +153,6 @@ so a cut's table holds every write before the cut and may hold a few that came r
 
 -   **The capture's records are shared** between the scene's event and the index lane, and the last of them gives the references back. So this step has no
     positions, and 3.7 needs none.
--   **A message holds no values and no counters.** They come with L4. "No value yet" and "a value from before the first world update" have to be
-    states of their own in the entry then, and the counters have to be copied before a loader thread's capture is checked.
 -   **A detach that gives a parent** (the root stays in the world by a list) must be sent under a `SequenceHold`, as every attach. The
     hook opens one for every detach.
 -   **A parentless root's reference** counts for its writers' keys and for watched nodes in the old index, but not in a geometry's structure. The tree
@@ -173,8 +166,6 @@ so a cut's table holds every write before the cut and may hold a few that came r
 How it works is in [dclf-architecture.md](../dclf-architecture.md), "The scene index" and "The scene tree". Where it differs from section 3, and what the
 later steps have to know:
 
--   **The values come from the records**, which list their writes, until L4 brings the logs. The lane copies them, so a job reads nothing that
-    a hook writes.
 -   **"Settled" is the job's, not the lane's.** The lane can't know whether a job sampled a placement: jobs skip tables, and two rows can read one
     write. A lane that listed each placement a second time would settle a row that never moved, or miss one that was sampled late.
 -   **Kept ended entries** (geometries) go when nobody but the tree holds the engine object, and 60 seconds later. No list of publications and kept sets
@@ -182,20 +173,16 @@ later steps have to know:
 -   **`Pending` exists in one place**, the portal judge's question. Everybody else asks in a job that comes after its cut.
 -   **A node can come back with nothing under it** while a list still names it as a fade root. It is in the world, so its bound has to be known. The
     attach therefore watches again what was watched in the last 60 seconds. Once the tree holds the values (L5), they live as long as the entry does.
--   **Nothing stamps the old index's structures for kept rows any more.** Its `kept` fields are dead and go with it at L5.
 
 ### L4: write hooks log
 
--   **Three kinds of change bring in objects without values or counters** (hole 6): a swapped property or alpha, a new fade node on a property, and
-    a changed reference on a node. *Fix:* any message that can bring in an object or a key carries its counters and values, taken in the order
-    of 3.4. For a changed reference, the members whose place must be read again are owed.
--   **The update-cell-node hook asks the index before the engine's write** (hole 7) and then does nothing afterwards if it found nothing. No counter moves, so
-    the write is lost. *Fix:* the hook's first half only keeps addresses. The second half moves the counters and then asks. The question takes a token that
-    only moving a counter returns, so no hook can ask first.
--   **Values written while the object was away** (hole 12) have a higher number than the detach and would win when the object comes back. *Fix:* an entry
-    keeps the interval it was away, and the lane refuses values numbered inside it. An end above the object counts too.
--   **The attaching thread samples its own attaches** in its update hook, which follows within microseconds. Otherwise nearly every attached
-    geometry is owed, and the main thread would read them all at the sync point.
+How it works is in [dclf-architecture.md](../dclf-architecture.md), "The scene index". What the later steps have to know:
+
+-   **The old index only says where a geometry sorts** (its ordered and fade nodes, and its ordinal under each). The lane takes that after each attach
+    and puts it beside the geometry's values (`TakeSortPlaces`).
+-   **A key names what hangs there now.** The hook looks at the live parents, because the engine may already have taken an object out on another thread. Reading the tree alone
+    would read properties that the new owner swaps.
+-   **The value check stays after L5**, since it compares with the engine and not with the old index.
 
 ### L5 and L6
 
@@ -224,7 +211,7 @@ attach takes to key the lights below it again.
 ## 6. Shared pieces
 
 These know nothing of the engine and belong in ORGModuleServices with their own tests: pinned versions, the paged table, logs per thread with a cut,
-the inbox with positions, and `WriteStamps`.
+and the inbox with positions.
 
 ## 7. Checks
 
@@ -239,6 +226,6 @@ the inbox with positions, and `WriteStamps`.
 
 ## 8. Risks
 
-1.  **A lost or old value that nobody notices.** The counters, the forced orders and the check are for this.
+1.  **A lost or old value that nobody notices.** The tickets, the forced orders and the check are for this.
 2.  **The lane falls behind at a cell change**, and the frame's values wait for the cut. L3 measures the worst cut.
 3.  **Two indexes at once from L2 to L4** cost time and memory, so those steps shouldn't be left half-way.

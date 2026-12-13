@@ -4,7 +4,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneValueLane.h"
 
 #include <ORGModuleServices/Async/SingleConsumerInbox.h>
 
@@ -20,6 +20,7 @@ namespace DCLF::ScenePublish::TreeLane
 		{
 			TreeMessage message;
 			std::shared_ptr<const SceneCapture::Records> records;
+			std::shared_ptr<const AttachValues> values;
 			std::vector<TreeGate> gates;
 			RE::NiPointer<RE::NiRefObject> held;  // Left's root
 		};
@@ -50,7 +51,6 @@ namespace DCLF::ScenePublish::TreeLane
 			// The update that brought the most objects, and the one that took longest.
 			std::atomic<std::uint64_t> updateObjects{ 0 }, updateMessages{ 0 }, updateReadNs{ 0 }, updateLinkNs{ 0 }, updateVersionNs{ 0 }, updateMaxNs{ 0 };
 			std::atomic<std::uint64_t> behindMax{ 0 }, versionBytes{ 0 }, bytes{ 0 }, entries{ 0 }, ending{ 0 }, kept{ 0 }, strangersNow{ 0 }, versionsWaiting{ 0 };
-			std::atomic<std::uint64_t> publishes{ 0 }, publishesOfNothing{ 0 }, publishesOwed{ 0 };
 			// The tree's own counts, copied after each pass.
 			std::atomic<std::uint64_t> objects{ 0 }, behind{ 0 }, leftOut{ 0 }, foundLeaving{ 0 }, slotsMoved{ 0 }, removed{ 0 }, strangers{ 0 }, versions{ 0 }, memberBuilds{ 0 },
 				membersBuilt{ 0 }, longestMembers{ 0 };
@@ -85,24 +85,19 @@ namespace DCLF::ScenePublish::TreeLane
 			return gates;
 		}
 
-		void SendAttached(const RE::NiAVObject& a_root, const void* a_parent, std::uint32_t a_slot, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records>&& a_captured)
+		void SendAttached(const RE::NiAVObject& a_root, const void* a_parent, std::uint32_t a_slot, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records>&& a_captured,
+			std::shared_ptr<const AttachValues>&& a_values)
 		{
 			const auto start = NowNs();
-			if (!a_captured) {
-				auto records = std::make_unique<SceneCapture::Records>();
-				Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
-					records->nodes.push_back(SceneCapture::CaptureNode(a_object));
-					records->pins.emplace_back(&a_object);
-				});
-				a_captured = Share(std::move(records));
-			}
 			Edit edit;
 			edit.gates = GatesOf(*a_captured);
 			edit.records = std::move(a_captured);
+			edit.values = std::move(a_values);
 			edit.message.number = a_number;
 			edit.message.root = &a_root;
 			edit.message.parent = a_parent;
 			edit.message.slot = a_slot;
+			edit.message.thread = ::GetCurrentThreadId();
 			Send(std::move(edit));
 			g_stats.attached.fetch_add(1, std::memory_order_relaxed);
 			g_stats.hookNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
@@ -119,16 +114,27 @@ namespace DCLF::ScenePublish::TreeLane
 		g_lane = lane;
 	}
 
-	void Attached(const RE::NiAVObject& a_root, const RE::NiAVObject& a_parent, std::uint32_t a_slot, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured)
+	std::shared_ptr<const SceneCapture::Records> Capture(const RE::NiAVObject& a_root)
 	{
-		SendAttached(a_root, &a_parent, a_slot, a_number, std::move(a_captured));
+		auto records = std::make_unique<SceneCapture::Records>();
+		Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
+			records->nodes.push_back(SceneCapture::CaptureNode(a_object));
+			records->pins.emplace_back(&a_object);
+		});
+		return Share(std::move(records));
 	}
 
-	void Attached(const RE::NiAVObject& a_root, Root a_under, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured)
+	void Attached(const RE::NiAVObject& a_root, const RE::NiAVObject& a_parent, std::uint32_t a_slot, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured,
+		std::shared_ptr<const AttachValues> a_values)
+	{
+		SendAttached(a_root, &a_parent, a_slot, a_number, std::move(a_captured), std::move(a_values));
+	}
+
+	void Attached(const RE::NiAVObject& a_root, Root a_under, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured, std::shared_ptr<const AttachValues> a_values)
 	{
 		if (a_under == Root::World)
 			g_first.store(a_number, std::memory_order_relaxed);
-		SendAttached(a_root, &g_roots[static_cast<std::size_t>(a_under)], 0, a_number, std::move(a_captured));
+		SendAttached(a_root, &g_roots[static_cast<std::size_t>(a_under)], 0, a_number, std::move(a_captured), std::move(a_values));
 	}
 
 	void Leaving(const RE::NiAVObject& a_child, bool a_listed)
@@ -167,12 +173,11 @@ namespace DCLF::ScenePublish::TreeLane
 				} };
 	}
 
-	bool Pass(const std::function<bool()>& a_more, bool a_tidy)
+	bool Pass(std::uint64_t a_floor, const std::function<bool()>& a_more, const std::function<void(const AttachValues&)>& a_values, bool a_tidy)
 	{
 		auto& tree = g_lane->tree;
 		auto& waiting = g_lane->waiting;
-		// Before the messages are taken: every attach numbered below it is among them or was applied.
-		const auto floor = SceneCapture::SequenceFloor();
+		std::vector<std::shared_ptr<const SceneCapture::Records>> applied;
 		(void)g_lane->inbox.TakeAll([&](Edit&& a_edit) { waiting.push_back(std::move(a_edit)); });
 		Max(g_stats.behindMax, waiting.size());
 		g_stats.passes.fetch_add(1, std::memory_order_relaxed);
@@ -187,6 +192,9 @@ namespace DCLF::ScenePublish::TreeLane
 			const auto objects = edit.message.objects.size();
 			tree.Apply(edit.message);
 			const auto linked = NowNs();
+			if (edit.values)
+				a_values(*edit.values);
+			applied.push_back(std::move(edit.records));
 			if (edit.held && !Snapshot::Retire::ReleaseUnlessLast(edit.held)) {
 				g_stats.last.fetch_add(1, std::memory_order_relaxed);
 				EngineReleases::Push(std::move(edit.held));
@@ -205,13 +213,14 @@ namespace DCLF::ScenePublish::TreeLane
 		// A share at a time: a cut waits for one.
 		constexpr std::size_t kShare = 256;
 		if (waiting.empty() && a_tidy)
-			while (!tree.Collect(floor, kShare, start / 1'000'000) && a_more()) {}
+			while (!tree.Collect(a_floor, kShare, start / 1'000'000) && a_more()) {}
 		const auto collected = NowNs();
 		std::vector<RE::NiPointer<RE::NiRefObject>> gone;
 		tree.Publish([&](Types::Ref&& a_ref) { gone.emplace_back(std::move(a_ref)); });
 		// Release: pairs with Applied's acquire, so whoever reads the floor finds this version or a newer one.
 		if (waiting.empty())
-			g_applied.store(floor, std::memory_order_release);
+			g_applied.store(a_floor, std::memory_order_release);
+		applied.clear();
 		EngineReleases::PushReferences(std::move(gone));
 		const auto end = NowNs();
 		g_lane->update.versionNs += end - start;
@@ -246,19 +255,10 @@ namespace DCLF::ScenePublish::TreeLane
 		g_stats.updateVersionNs.store(update.versionNs, std::memory_order_relaxed);
 	}
 
+	Tree& LaneTree() { return g_lane->tree; }
 	Tree::Reader Read() { return g_lane->tree.Read(); }
 	std::uint64_t Applied() { return g_applied.load(std::memory_order_acquire); }
 	std::uint64_t FirstCapture() { return g_first.load(std::memory_order_relaxed); }
-
-	void NotePublish(const void* a_key, bool a_indexHas)
-	{
-		g_stats.publishes.fetch_add(1, std::memory_order_relaxed);
-		const auto version = Read();
-		if (version && (version->Find(a_key) || version->MembersOf(a_key)))
-			return;
-		// The index has it and the tree not yet: the value would be read again once the tree has the object.
-		(a_indexHas ? g_stats.publishesOwed : g_stats.publishesOfNothing).fetch_add(1, std::memory_order_relaxed);
-	}
 
 	std::string Stats()
 	{
@@ -272,14 +272,13 @@ namespace DCLF::ScenePublish::TreeLane
 			"the longest message {} objects in {:.1f} + {:.1f} us; the update with the most: {} objects in {} messages, {:.1f} us to read, {:.1f} us to link, {:.1f} us for versions and taking apart, the "
 			"longest update {:.1f} us; {} versions ({:.1f} us mean, {:.1f} us max), {:.1f} ms taking apart; {} objects of older messages, {} left out of a capture, "
 			"{} found while they left, {} slots moved, {} removed, {} strangers were parents, {} strangers, {} ends and {} that left now; {} objects, a version {:.1f} MB, {:.1f} MB with the old ones, {} versions waited for readers; "
-			"{} member lists made ({} members, the longest {}); {} bound publishes, {} of nothing the tree has, {} of what it doesn't have yet",
+			"{} member lists made ({} members, the longest {})",
 			messages, objects, each(load(g_stats.hookNs), messages), load(g_stats.leaving), load(g_stats.left), load(g_stats.last), load(g_stats.refused), load(g_stats.passes), load(g_stats.behindMax),
 			each(load(g_stats.readNs), objects) * 1000.0, each(load(g_stats.linkNs), objects) * 1000.0, load(g_stats.longestObjects), load(g_stats.longestReadNs) / 1000.0, load(g_stats.longestLinkNs) / 1000.0,
 			load(g_stats.updateObjects), load(g_stats.updateMessages), load(g_stats.updateReadNs) / 1000.0, load(g_stats.updateLinkNs) / 1000.0, load(g_stats.updateVersionNs) / 1000.0,
 			load(g_stats.updateMaxNs) / 1000.0,
 			load(g_stats.versions), each(load(g_stats.versionNs), load(g_stats.versions)), load(g_stats.versionMaxNs) / 1000.0, load(g_stats.collectNs) / 1e6, load(g_stats.behind), load(g_stats.leftOut),
 			load(g_stats.foundLeaving), load(g_stats.slotsMoved), load(g_stats.removed), load(g_stats.strangers), load(g_stats.strangersNow), load(g_stats.ending), load(g_stats.kept), load(g_stats.entries),
-			load(g_stats.versionBytes) / 1048576.0, load(g_stats.bytes) / 1048576.0, load(g_stats.versionsWaiting), load(g_stats.memberBuilds), load(g_stats.membersBuilt), load(g_stats.longestMembers),
-			load(g_stats.publishes), load(g_stats.publishesOfNothing), load(g_stats.publishesOwed));
+			load(g_stats.versionBytes) / 1048576.0, load(g_stats.bytes) / 1048576.0, load(g_stats.versionsWaiting), load(g_stats.memberBuilds), load(g_stats.membersBuilt), load(g_stats.longestMembers));
 	}
 }
