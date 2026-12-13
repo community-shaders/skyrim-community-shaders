@@ -834,7 +834,6 @@ namespace DCLF
 		const auto start = std::chrono::steady_clock::now();
 		auto& view = Scene::FrameView::Get();
 		view.PostAccumulateInputs();
-		view.PrepareAccumulatePhase();
 		const double ms = MillisecondsSince(start);
 		counters.timing.buildMs += ms;
 		counters.timing.buildMaxMs = std::max(counters.timing.buildMaxMs, ms);
@@ -848,7 +847,6 @@ namespace DCLF
 		view.LatchAccumulator();
 		// The main camera's shadow state is current here.
 		view.RefreshFrameConstants();
-		Diagnostics::Notify<Diagnostics::FramePoint::PrepassEnd>();
 	}
 
 	bool FrameDriver::OcclusionReady(std::uint32_t a_map)
@@ -899,25 +897,13 @@ namespace DCLF
 
 	void FrameDriver::BeforeOpaquePass()
 	{
-		if (const auto* view = Extensions::PrimaryView(); view && view->beforeOpaque())
-			captureFrame = Scene::FrameView::Get().SceneStep();
+		if (const auto* view = Extensions::PrimaryView())
+			view->beforeOpaque();
 	}
 
 	void FrameDriver::AfterOpaquePass()
 	{
 		if (const auto* view = Extensions::PrimaryView())
 			view->afterOpaque();
-	}
-
-	void FrameDriver::NativeLightingDraw(RE::BSRenderPass* a_pass, std::uint32_t a_renderFlags)
-	{
-		auto& view = Scene::FrameView::Get();
-		// A ProjectedUV draw has SetupGeometry's four projected textures bound here. Hair binds none.
-		if (globals::deferred->deferredPass && (PassDescriptorOf(a_pass->passEnum) & 0x8000u) && ((PassDescriptorOf(a_pass->passEnum) >> 24) & 0x3f) != 6)
-			view.NoteProjectedTextures();
-		if (Diagnostics::Armed<Diagnostics::NativeLightingDraw>()) {
-			const std::uint32_t frame = view.SceneStep();
-			Diagnostics::Notify(Diagnostics::NativeLightingDraw{ a_pass, a_renderFlags, frame, globals::deferred->deferredPass, captureFrame == frame });
-		}
 	}
 }

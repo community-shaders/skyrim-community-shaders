@@ -335,9 +335,6 @@ namespace DCLF
 
 		/** @brief The geometry's object slot in this walk's tables, or -1 when DCLF does not draw it. */
 		std::int32_t FindObject(const RE::BSGeometry* a_geometry) const;
-		std::int32_t FindLayerObject(const RE::BSGeometry* a_geometry) const;
-		const AccumulatedPass* FindAccumulatedLayerPass(const RE::BSGeometry* a_geometry) const;
-		RE::BSShaderProperty* SlotPropertyOf(std::uint32_t a_slot) const { return SlotProperty(a_slot); }
 		/** @brief Decides the DCLF set after the joins. An object joins only once everything its phases draw with is ready. */
 		void CommitSet();
 		/** @brief Applies the set commits since the last publication. A slot freed or reassigned since then takes no phase. */
@@ -366,8 +363,6 @@ namespace DCLF
 		};
 		SetStats TakeSetStats() { return std::exchange(setStats, {}); }
 		void NoteFadeRootUnmirrored() { ++placementStats.fadeRootsUnmirrored; }
-		/** @brief Reads the tracked map on the caller's thread. */
-		bool IsTracked(const RE::BSGeometry* a_geometry) const;
 		/** @brief The index ranges a ranged geometry draws, such as object LOD's visible segments, or null. */
 		const std::vector<Api::EntryRange>* EntryRangesOf(const RE::BSGeometry* a_shape) const
 		{
@@ -376,16 +371,11 @@ namespace DCLF
 		}
 
 		using TrackSource = CoordinatorTracked::TrackSource;
-		bool GetTrackInfo(const RE::BSGeometry* a_geometry, std::uint32_t& a_frame, TrackSource& a_source) const;
-		RE::NiNode* CategoryNodeOf(RE::NiAVObject* a_object) const { return FindCategoryNodeLive(a_object, nullptr); }
-		/** @brief a_cause is 0 for a signature change, 1 when a detach forced it. */
-		bool GetCategoryInfo(const RE::NiNode* a_node, std::uint32_t& a_frame, std::uint8_t& a_cause) const;
 
 
 		Ineligible Classify(RE::BSGeometry* a_geometry) const;
 
 
-		const AccumulatedPass* FindAccumulatedPass(const RE::BSGeometry* a_geometry) const;
 
 
 		using PlacementPlan = DCLF::PlacementPlan;
@@ -546,7 +536,7 @@ namespace DCLF
 		void RefreshCategoryNodes(bool a_force = false);
 		void DropRemovedCategories(const CategoryCapture& a_capture, bool a_removedRoot);
 		void TrackAppearedCategories(const std::vector<RE::NiNode*>& a_added,
-			const std::vector<RE::NiAVObject*>& a_addedRoots, std::uint8_t a_cause);
+			const std::vector<RE::NiAVObject*>& a_addedRoots);
 		/** @brief Runs first in the pass, before the drains. */
 		void TakeCategoryCapture();
 		/** @brief From the mirror's chain. The result is a key only. CS_DCLF_PARITY checks it against the live chain. */

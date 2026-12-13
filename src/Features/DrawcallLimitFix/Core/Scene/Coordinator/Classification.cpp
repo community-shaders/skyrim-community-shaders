@@ -112,7 +112,6 @@ namespace DCLF::Scene
 		const auto* capture = categoryTaken.get();
 		if (!capture || (!a_force && capture->generation == channels.categoryAppliedGeneration.load(std::memory_order_relaxed)))
 			return;
-		const std::uint8_t cause = a_force ? 1 : 0;
 		channels.categoryAppliedGeneration.store(capture->generation, std::memory_order_release);
 		// Pins are taken only at a capture's first application. A forced diff of an applied capture finds them let go of.
 		if (capture->generation > categoryPinsGeneration) {
@@ -163,8 +162,7 @@ namespace DCLF::Scene
 		alwaysRenderRoots.clear();
 		for (const auto& [root, entry] : currentRoots)
 			alwaysRenderRoots.emplace(root, AlwaysRenderRoot{ entry.root, entry.category, entry.object });
-		std::erase_if(categoryFound, [&](const auto& a_entry) { return !categoryNodes.contains(const_cast<RE::NiNode*>(a_entry.first)); });
-		TrackAppearedCategories(added, addedRoots, cause);
+		TrackAppearedCategories(added, addedRoots);
 	}
 
 	void Coordinator::DropRemovedCategories(const CategoryCapture& a_capture, bool a_removedRoot)
@@ -215,13 +213,12 @@ namespace DCLF::Scene
 	}
 
 	void Coordinator::TrackAppearedCategories(const std::vector<RE::NiNode*>& a_added,
-		const std::vector<RE::NiAVObject*>& a_addedRoots, std::uint8_t a_cause)
+		const std::vector<RE::NiAVObject*>& a_addedRoots)
 	{
 		const TrackSource previousSource = addSource;
 		addSource = TrackSource::CategoryAppeared;
 		std::vector<std::pair<RE::NiAVObject*, SubtreeSource>> walked;
 		for (auto* node : a_added) {
-			categoryFound[node] = { sceneFrame, a_cause };
 			// Its children from its mirror record, written by the attaches that made them. Their references come from those attaches'
 			// pins, kept while they were under no category node (KeepUncategorizedPins).
 			const auto* record = mirror.Node(node);
@@ -492,8 +489,6 @@ namespace DCLF::Scene
 			entry.entryClassResolved = false;
 		}
 		if (inserted) {
-			entry.trackedFrame = sceneFrame;
-			entry.trackedBy = addSource;
 			if (const auto erased = erasedByDetach.find(a_geometry); erased != erasedByDetach.end()) {
 				// A load moves many at once, so the lines are capped.
 				constexpr std::uint32_t kSplitMoveLines = 2, kSplitMoveWindow = 600;

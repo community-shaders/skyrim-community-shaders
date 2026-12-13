@@ -879,7 +879,7 @@ namespace DCLF::Extensions
 						a_shading.vsVariables.size() > a_shading.blockWords)
 						return false;
 					for (const auto& variable : a_shading.vsVariables)
-						if (variable.variable >= 64 || !variable.floats || variable.compared > variable.floats ||
+						if (variable.variable >= 64 || !variable.floats ||
 							std::uint32_t(variable.firstWord) + variable.floats > a_shading.blockWords)
 							return false;
 					return true;

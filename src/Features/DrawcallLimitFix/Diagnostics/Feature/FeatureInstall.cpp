@@ -1,15 +1,12 @@
-// Observers of the frame events, all on the render thread. The capture parity and the leak count.
+// Observers of the frame events, on the render thread: the leak count.
 #include "Features/DrawcallLimitFix/Diagnostics/Install.h"
 
 #include "Deferred.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/CaptureParity.h"
 #include "Globals.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 
@@ -64,17 +61,6 @@ namespace DCLF::Diagnostics
 
 	void InstallFeature()
 	{
-		const auto& o = Observe();
-		if (o.capture)
-			Subscribe<FramePoint::PrepassEnd>([](const On<FramePoint::PrepassEnd>&) { CaptureParity::Get().Report(Scene::FrameView::Get().SceneStep(), 300); });
-		if (o.capture)
-			Subscribe<NativeLightingDraw>([](const NativeLightingDraw& a_event) {
-				// Inside a reflection face render.
-				if (PassCapture::Get().OwnViewRendering())
-					CaptureParity::Get().OnFaceLightingDraw(a_event.pass, a_event.renderFlags);
-				else
-					CaptureParity::Get().OnNativeLightingDraw(a_event.pass, a_event.renderFlags);
-			});
 		Subscribe<NativePassOffered>(&NoteLeak);
 	}
 }

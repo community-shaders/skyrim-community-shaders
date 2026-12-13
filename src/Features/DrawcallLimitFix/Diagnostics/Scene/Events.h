@@ -19,7 +19,6 @@ namespace DCLF::Diagnostics
 	{
 		MirrorCheckPoint,        // at a pass's end (its events all drained)
 		MirrorProbePoint,        // render thread, frame start, the live scene captured for the mirror's observers
-		AccumulatePrepared,      // render thread, EarlyPrepass, the material captures served
 	};
 
 	// Scene hook points. Each runs on its Notify's thread, which is the coordinator's pass unless noted, and reads the

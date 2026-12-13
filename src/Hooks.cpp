@@ -331,8 +331,6 @@ namespace LightingExtensions
 		{
 			globals::state->UpdateLightingShaderPermutation(pass);
 			func(shader, pass, renderFlags);
-			if (globals::features::drawcallLimitFix.loaded)
-				globals::features::drawcallLimitFix.OnNativeLightingDraw(pass, renderFlags);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};

@@ -267,8 +267,6 @@ namespace DCLF::Scene
 		 * Everything else arrives as a message.
 		 */
 		void BeginFrame();
-		/** @brief Render thread, EarlyPrepass. Reads nothing of the coordinator's, since a scene pass may be running. */
-		void PrepareAccumulatePhase();
 		/** @brief Render thread, or any thread between commits. */
 		std::uint8_t SetPhasesOf(std::int32_t a_object) const
 		{

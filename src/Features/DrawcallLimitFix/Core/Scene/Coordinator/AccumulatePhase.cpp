@@ -82,18 +82,6 @@ namespace DCLF::Scene
 
 	}
 
-	const AccumulatedPass* Coordinator::FindAccumulatedPass(const RE::BSGeometry* a_geometry) const
-	{
-		auto it = accumulatedPasses.find(a_geometry);
-		return it == accumulatedPasses.end() ? nullptr : &it->second;
-	}
-
-	const AccumulatedPass* Coordinator::FindAccumulatedLayerPass(const RE::BSGeometry* a_geometry) const
-	{
-		auto it = accumulatedLayerPasses.find(a_geometry);
-		return it == accumulatedLayerPasses.end() ? nullptr : &it->second;
-	}
-
 	void Coordinator::ApplyAccumulatePatch(const AccumulatePatch& a_patch)
 	{
 		const std::uint32_t objectId = a_patch.object;

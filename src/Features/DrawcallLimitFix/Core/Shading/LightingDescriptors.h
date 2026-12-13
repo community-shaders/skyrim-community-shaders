@@ -183,11 +183,6 @@ namespace DCLF
 	/** @brief LodFadeNodeOf from values: the property's flags, the fade node's centre, its LOD type byte (+0x153) and kIgnoreFade. */
 	std::array<float, 4> LodFadeNodeRow(std::uint64_t a_propertyFlags, const float* a_centre, std::uint8_t a_lodTypeByte, bool a_ignoreFade);
 	inline constexpr float kLodFadeHeld = 16.0f;
-	/** @brief Whether a LodFadeNodeOf row means the draw fades the property's LOD fades. */
-	inline bool LodFadesApply(const std::array<float, 4>& a_node) { return a_node[3] >= 0.0f && a_node[3] < kLodFadeHeld; }
-
-	/** @brief A BSRenderPass's pass descriptor: passEnum minus the Lighting shader's base. */
-	inline constexpr std::uint32_t PassDescriptorOf(std::uint32_t a_passEnum) { return a_passEnum - 0x4800002Du; }
 
 	/** @brief The technique GetRenderPasses selects from the property flags. */
 	std::uint32_t SelectLightingTechnique(std::uint64_t a_flags);

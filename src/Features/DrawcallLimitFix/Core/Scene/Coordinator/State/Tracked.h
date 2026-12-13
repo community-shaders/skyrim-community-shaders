@@ -29,8 +29,6 @@ namespace DCLF::Scene
 			std::int32_t ancestorValue = -1;
 			RE::NiNode* categoryNode = nullptr;
 			Ineligible parentReason = Ineligible::None;
-			std::uint32_t trackedFrame = 0;
-			TrackSource trackedBy = TrackSource::AttachEvent;
 
 			/**
 			 * @brief A cached negative verdict, checked in full against its witnesses each evaluation. A stale negative would leave an object

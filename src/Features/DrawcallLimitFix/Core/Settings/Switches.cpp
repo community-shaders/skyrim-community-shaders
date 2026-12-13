@@ -58,7 +58,6 @@ namespace DCLF
 			// Parity checks: a live path against a from-scratch reference, logging each mismatch.
 			{ Parity, "CS_DCLF_PARITY", N },
 			{ PlayerParity, "CS_DCLF_PLAYER_PARITY", N },
-			{ CaptureParity, "CS_DCLF_CAPTURE_PARITY", N },
 			{ ParityBoth, "CS_DCLF_PARITY_BOTH", N },
 			// Diagnostics. See dclf-validation.md, "Probes and diagnostics".
 			{ Stats, "CS_DCLF_STATS", N },

@@ -109,9 +109,6 @@ struct DrawcallLimitFix : Feature
 	/** @brief After Main_RenderShadowMaps returns. Runs the shadow epoch with the occlusion maps OcclusionReady took. */
 	void AfterShadowMaps();
 
-	/** @brief Called after the Lighting shader's SetupGeometry for every native lighting draw. */
-	void OnNativeLightingDraw(RE::BSRenderPass* a_pass, std::uint32_t a_renderFlags);
-
 	/** @brief Native, game thread: the start of the skeleton driver's game half (PrepareFrame), once per routed update. */
 	void OnNativeGameHalfStart();
 	/**
@@ -176,7 +173,7 @@ struct DrawcallLimitFix : Feature
 	static void QueueProgramStages(const RE::BSShader& a_shader, bool a_pixel, std::uint32_t a_descriptor);
 	/** @brief DCLF's own Utility stage batch: the shadow, occlusion and refraction techniques it composes. a_utility is the engine's Utility shader. */
 	static void PrecompileDerivedStages(const RE::BSShader& a_utility);
-	/** @brief The D3D11 context's Map, Unmap and UpdateSubresource, for DCLF's constant buffer mirror and capture parity. */
+	/** @brief The D3D11 context's Map, Unmap and UpdateSubresource, for DCLF's constant buffer mirror. */
 	static void OnMap(ID3D11Resource* a_resource, void* a_data);
 	static void OnUnmap(ID3D11Resource* a_resource);
 	static void OnUpdateSubresource(ID3D11Resource* a_resource, const D3D11_BOX* a_box, const void* a_data);

@@ -7,7 +7,6 @@ namespace DCLF::Policy
 {
 	bool WithholdFromEngine()
 	{
-		// The capture check compares DCLF's draws with the engine's draws of the same objects.
 		return !Diagnostics::Observe().engineDrawsAll;
 	}
 

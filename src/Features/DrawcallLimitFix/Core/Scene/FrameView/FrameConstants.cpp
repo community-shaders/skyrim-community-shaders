@@ -22,7 +22,6 @@ namespace DCLF::Scene
 		const Tables& view = View();
 		DCLF_ZONE_NAMED(frameConstantsZone, "CS.DCLF.FrameConstants", true);
 		RefreshCharacterLightView();
-		// Every frame. Once a ProjectedUV object waits for them the engine draws none, so they cannot come from a native draw alone.
 		NoteProjectedTextures();
 		if (!EngineShaders::Lighting())
 			return;

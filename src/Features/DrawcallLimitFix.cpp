@@ -81,7 +81,6 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
 #include "DrawcallLimitFix/Core/Engine/Capture/ConstantMirror.h"
-#include "DrawcallLimitFix/Diagnostics/Scene/CaptureParity.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
@@ -648,12 +647,6 @@ void DrawcallLimitFix::OnNativeGameHalfEnd()
 		DCLF::FrameDriver::Get().GameHalfEnd();
 }
 
-void DrawcallLimitFix::OnNativeLightingDraw(RE::BSRenderPass* a_pass, std::uint32_t a_renderFlags)
-{
-	if (installed)
-		DCLF::FrameDriver::Get().NativeLightingDraw(a_pass, a_renderFlags);
-}
-
 void DrawcallLimitFix::BeforeOpaquePass()
 {
 	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::BeforeOpaque);
@@ -982,16 +975,12 @@ void DrawcallLimitFix::PostSetupResources()
 
 void DrawcallLimitFix::OnMap(ID3D11Resource* a_resource, void* a_data)
 {
-	if (DCLF::CaptureParity::Enabled())
-		DCLF::CaptureParity::Get().OnMap(a_resource, a_data);
 	if (auto& mirror = DCLF::ConstantMirror::Get(); mirror.Any())
 		mirror.OnMap(a_resource, a_data);
 }
 
 void DrawcallLimitFix::OnUnmap(ID3D11Resource* a_resource)
 {
-	if (DCLF::CaptureParity::Enabled())
-		DCLF::CaptureParity::Get().OnUnmap(a_resource);
 	if (auto& mirror = DCLF::ConstantMirror::Get(); mirror.Any())
 		mirror.OnUnmap(a_resource);
 }

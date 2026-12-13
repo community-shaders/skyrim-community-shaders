@@ -563,12 +563,6 @@ namespace DCLF::Scene
 		timed();
 	}
 
-	void FrameView::PrepareAccumulatePhase()
-	{
-		DCLF_ZONE("CS.DCLF.Accumulate.Prepare");
-		Diagnostics::Notify<Diagnostics::ScenePoint::AccumulatePrepared>();
-	}
-
 	void FrameView::PostAccumulateInputs()
 	{
 		DCLF_ZONE("CS.DCLF.Accumulate.Inputs");

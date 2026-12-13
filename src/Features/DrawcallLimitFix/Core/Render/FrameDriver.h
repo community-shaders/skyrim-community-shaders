@@ -194,8 +194,6 @@ namespace DCLF
 		void BeforeOpaquePass();
 		/** @brief End of the opaque batches. Runs the main view's colour epoch. */
 		void AfterOpaquePass();
-		/** @brief A native lighting draw in the main pass. */
-		void NativeLightingDraw(RE::BSRenderPass* a_pass, std::uint32_t a_renderFlags);
 
 	private:
 		/** @brief Makes the next ticket. The last one retires, unused when no render took it. */
@@ -225,7 +223,6 @@ namespace DCLF
 		std::uint32_t occlusionWanted = 0;  // until AfterShadowMaps
 		std::uint32_t occlusionTaken = 0;   // the maps AfterShadowMaps asked the shadow epoch for, this frame
 		std::uint32_t occlusionDrawn = 0;
-		std::uint32_t captureFrame = ~0u;
 		std::shared_ptr<const FrameTicket> gameTicket;  // game side: the newest ticket made
 		std::shared_ptr<const FrameTicket> ticket;      // render side: the ticket the frame renders
 		std::shared_ptr<const FrameTicket> expected;    // render side: the routed render's ticket, from ExpectTicket to its frame start

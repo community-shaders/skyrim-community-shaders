@@ -224,7 +224,7 @@ namespace DCLF::Extensions
 	inline constexpr std::uint32_t CorePerDrawMask(Api::ShaderStage a_stage) { return a_stage == Api::ShaderStage::Vertex ? kCorePerDrawVS : kCorePerDrawPS; }
 	/**
 	 * @brief Any thread, after InstallFeatures. a_stage's per-draw constant buffer registers, Core's and declared ones.
-	 * Frame block mirroring and capture checks skip these.
+	 * Frame block mirroring skips these.
 	 */
 	std::uint32_t PerDrawMask(Api::ShaderStage a_stage);
 }
