@@ -17,7 +17,8 @@ kept scabbard's parent chain to a freed fade node.
   A handler runs under `Engine::LiveReads::HookScope`, so its reads are not counted.
 - **Records.** `ScenePublish` keeps records by address: nodes (transform, bound, fade), properties (flags, fade node, shading
   inputs), alphas, geometries, placements (with skin palettes), and each geometry's structure (its parent chain keys, ordered
-  node, fade nodes, owner). `WriterPublish` keeps the actor and object families, sealed per lane step. The coordinator's
+  node, fade nodes, owner). `WriterPublish` keeps the actor and object families, sealed per lane step; an object record that
+  repeats the one before it isn't sent (`Core/Gpu/ObjectRecords.h` says when that is safe). The coordinator's
   `SceneMirror` holds the scene's node, geometry and property records, built from the same events.
 - **Write points on the main thread.** State the engine writes only on the main thread can be read on the main thread at the
   frame's start or at the frame values' input point (`FrameDriver::BuildFrame`), where none of its writers runs. Those reads
@@ -76,6 +77,10 @@ difference (`Core/Engine/Capture/LoadedCheck.h`).
 second) in the run folder. An attach's row has the hook's time, the parts of it in the capture and in the scene index, and the
 handlers up to the end of the world update that follows. The exit report's `[DCLF] loaded capture:` lines have the loaders' time and the totals.
 Don't combine it with the check, whose own work is in those times.
+
+`--set dclf.publish_times=true` writes what publishing costs: `publish-times.csv` in the run folder has a row a step, with each write hook's
+time over all threads (the scene lane's reads, the writer's own reads and the rest), the parts of the seal, and the waits for the
+writers' locks. Their percentiles are in the log's `[SimPub] publish times:` line.
 
 ## Comparing with the engine
 
