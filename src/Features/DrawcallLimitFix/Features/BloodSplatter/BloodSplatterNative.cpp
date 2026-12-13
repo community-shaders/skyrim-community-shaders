@@ -153,9 +153,15 @@ namespace DCLF::Features::BloodSplatter
 		return true;
 	}
 
+	/** @brief Whether a frame can show blood: the world's, and a menu's over it, whose frozen background keeps the blood. */
+	bool ShowsBlood(Snapshot::FrameKind a_kind)
+	{
+		return a_kind == Snapshot::FrameKind::World || a_kind == Snapshot::FrameKind::MenuOverWorld;
+	}
+
 	void CaptureBlock(Snapshot::Builder& a_builder)
 	{
-		if (a_builder.Built().kind != Snapshot::FrameKind::World)
+		if (!ShowsBlood(a_builder.Built().kind))
 			return;
 		auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::Main::WorldRootCamera());
 		if (!camera)
