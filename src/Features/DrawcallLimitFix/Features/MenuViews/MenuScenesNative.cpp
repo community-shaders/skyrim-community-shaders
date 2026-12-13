@@ -1963,26 +1963,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		return accumulator && reinterpret_cast<const std::uint8_t*>(accumulator)[0x51] != 0;
 	}
 
-	bool Owns(std::int32_t a_scheme)
-	{
-		// The schemes whose draws CS computes as the engine does (draw order included): the inventory's item (1, 2) with its
-		// enchantment membranes, the book (3, its pages sample the kBOOK_TEXT targets), MistMenu (4: the main menu, a loading screen, and a
-		// loading model with its shadow maps, depth pass and masks), the stats menu's constellations and the lockpicking menu's lock (7).
-		// The journal's scheme (0) has no 3D scene, and no menu pushes scheme 5 (the light scheme push, AE 0x1409738f0, has callers for
-		// 0 to 4, 6 and 7 only).
-		switch (a_scheme) {
-		case 1:
-		case 2:
-		case 3:
-		case 4:
-		case 6:
-		case 7:
-			return true;
-		default:
-			return false;
-		}
-	}
-
 	namespace
 	{
 		/** @brief A local map water draw (ComputeWater) into kLOCAL_MAP_SWAP, with the local map camera's FrameBuffer rows. */
@@ -2230,9 +2210,19 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		static const REL::Relocation<bool (*)(void*)> uiShowing{ RELOCATION_ID(79939, 82076) };
 		if ((scheme != a_scheme && a_scheme != 0) || !uiShowing(RE::UI::GetSingleton()))
 			return 0;
+		if (scheme < 0 || scheme >= static_cast<std::int32_t>(std::size(a_manager->menuObjects)))
+			return 0;
 		auto* root = a_manager->menuObjects[scheme].get();
 		if (!root)
 			return 0;
+		// The journal's scheme (0) has no 3D scene, and no menu pushes scheme 5 (the light scheme push, AE 0x1409738f0, has callers for 0 to
+		// 4, 6 and 7 only). What the engine would set for a scene of theirs (its targets, its TAA) is not known here.
+		if (scheme == 0 || scheme == 5) {
+			if (!root->GetChildren().empty())
+				::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::NoPass, ::RenderGraph::Frame::SegmentId::Ui,
+					std::format("a menu's 3D scene has light scheme {}, which no menu of the game draws one with; it is not drawn", scheme));
+			return 0;
+		}
 
 		// The update half, as UI3DSceneManager::Render (AE 52727) runs it before it draws: the scheme's lights into the menu's
 		// scene node, the root's update, the camera, and the scene node's light update.
@@ -2700,13 +2690,5 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 		if (draws && !std::exchange(state.drawnLogged, true))
 			logger::info("[DCLF] world membranes: the first render with membranes: {} of {} geometries drawn{}", draws, geometries.size(), taken ? "" : " (its client cannot take them; nothing drawn)");
-	}
-}
-
-namespace DCLF::Features::MenuViews
-{
-	bool NativeOwns(std::int32_t a_scheme)
-	{
-		return Scenes::Native::Owns(a_scheme);
 	}
 }

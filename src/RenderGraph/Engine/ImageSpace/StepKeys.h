@@ -17,7 +17,7 @@ namespace RenderGraph::Engine::ImageSpace
 		None,
 		Reflections,    // 100428 / 107146
 		Ssao,           // RenderSSAO's first call (100520 / 107245)
-		Snow,           // RenderSnowSSS (100537 / 107267), or the kMAIN copy into kSNOW_SWAP
+		Snow,           // the kMAIN copy into kSNOW_SWAP, which the composite reads
 		SsaoComposite,  // RenderSSAO's second call
 		WaterBlend,
 		// The world post chain's steps (ChainSteps.cpp).

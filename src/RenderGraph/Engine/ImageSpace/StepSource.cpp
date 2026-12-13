@@ -17,14 +17,13 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 	}
 
-	ArmedStep::ArmedStep(std::size_t a_effect, const RE::BSImagespaceShader* a_shader, bool a_computeRows, bool a_fullViewport, bool a_boundTargets)
+	ArmedStep::ArmedStep(std::size_t a_effect, const RE::BSImagespaceShader* a_shader, bool a_computeRows, bool a_fullViewport)
 	{
 		auto& native = NativeSteps::Get();
 		native.effect = a_effect;
 		native.shader = a_shader;
 		native.computeRows = a_computeRows;
 		native.fullViewport = a_fullViewport;
-		native.boundTargets = a_boundTargets;
 	}
 
 	ArmedStep::~ArmedStep()
@@ -32,7 +31,6 @@ namespace RenderGraph::Engine::ImageSpace
 		auto& native = NativeSteps::Get();
 		native.computeRows = false;
 		native.fullViewport = false;
-		native.boundTargets = false;
 		native.flowSource = nullptr;
 		native.masks = nullptr;
 	}
@@ -45,19 +43,6 @@ namespace RenderGraph::Engine::ImageSpace
 			native.rows = a_rows;
 			native.rowsAt = {};
 			native.sprite = {};
-		}
-
-		void DrawTargets(std::int32_t& a_input, std::int32_t& a_output)
-		{
-			const auto& native = NativeSteps::Get();
-			if (native.shader && !native.boundTargets) {
-				NativeSteps::TextureTargets(*native.shader, a_input, a_output);
-				return;
-			}
-			// An explicit Render's caller set them in the shadow state before the call (the TAA helper's).
-			const auto& shadow = Shadow();
-			a_input = InputOfView(shadow.PSTexture[0]);
-			a_output = static_cast<std::int32_t>(shadow.renderTargets[0]);
 		}
 
 		void SlotSource(std::uint32_t a_slot, std::int32_t& a_target, ID3D11ShaderResourceView*& a_view)

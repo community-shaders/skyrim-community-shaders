@@ -350,7 +350,8 @@ namespace RenderGraph::Engine::ImageSpace
 				}
 				SetId(rows, 3, camera.frustum.fNear, camera.frustum.fFar);
 				SetId(rows, 4, s.sunDirection[0], s.sunDirection[1], s.sunDirection[2]);
-				SetId(rows, 5, camera.position[0], camera.position[1], camera.position[2], s.improvedSnow ? 1.0f : 0.0f);
+				// w is the shader's improved snow switch, which CS keeps off.
+				SetId(rows, 5, camera.position[0], camera.position[1], camera.position[2], 0.0f);
 				const bool noise = s.sparkleNoise;
 				SetId(rows, 6, s.sparkle[0], s.sparkle[5], s.sparkle[2], noise ? s.sparkle[1] + kSparkleNoiseDensity : s.sparkle[1]);
 				SetId(rows, 7, noise ? s.sparkle[3] + 1.0f : s.sparkle[3], s.sparkle[4], s.sparkleToggle ? 1.0f : 0.0f, s.sparkleOnly ? 1.0f : 0.0f);
@@ -454,7 +455,6 @@ namespace RenderGraph::Engine::ImageSpace
 			w.saoReflections = At<bool>(528127, 415072);
 			w.saoLevels = At<std::uint32_t>(528105, 415050);
 			w.saoTemporal = At<bool>(513569, 391450);
-			w.improvedSnow = At<bool>(513332, 391105);
 			w.sparkleToggle = At<bool>(513589, 391479);
 			w.sparkleOnly = At<bool>(513591, 391482);
 			w.sparkle = { At<float>(513593, 391485), At<float>(513595, 391488), At<float>(513597, 391491), At<float>(513599, 391494), At<float>(513601, 391497),
@@ -491,7 +491,6 @@ namespace RenderGraph::Engine::ImageSpace
 			s.saoContrastOn = *w.saoContrastOn;
 			s.saoFog = *w.saoFog;
 			s.saoTemporal = *w.saoTemporal;
-			s.improvedSnow = *w.improvedSnow;
 			s.blurCameraGate = *G().blurCameraGate;
 			s.saoLevels = *w.saoLevels;
 			s.sparkleToggle = *w.sparkleToggle;
@@ -526,8 +525,6 @@ namespace RenderGraph::Engine::ImageSpace
 				s.ssrOn = reflections && Field<bool>(reflections, 0x10);
 				const auto sao = Field<std::uintptr_t>(base, 0x1c8);
 				s.saoOn = sao && Field<bool>(sao, 0x50);
-				const auto snow = Field<std::uintptr_t>(base, 0x1e8);
-				s.snowOn = snow && Field<bool>(snow, 0x08);
 			}
 			if (const auto fog = w.portalFog(*w.portalIndex)) {
 				s.portalFog = true;
@@ -608,9 +605,15 @@ namespace RenderGraph::Engine::ImageSpace
 			return step;
 		}
 
-		bool WorldNative(std::uint8_t a_family)
+		bool HasWorld(std::string_view a_what)
 		{
-			return Usable() && World().group.Registered() && Native(a_family) && G().ready;
+			const char* why = !Usable()                   ? "the ImageSpace steps can't be taken now" :
+			                  !World().group.Registered() ? "the world's steps are not registered" :
+			                  !G().ready                  ? "the engine's settings were not found" :
+			                                                nullptr;
+			if (why)
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post, fmt::format("{}: {}; nothing is drawn", a_what, why));
+			return !why;
 		}
 
 		void StageScope(ScopeKind a_kind, const std::vector<NativeStep>& a_steps)

@@ -73,7 +73,7 @@ namespace RenderGraph::Engine::ImageSpace
 		Frame::WorldFields WorldFieldsNow()
 		{
 			Frame::WorldFields fields{};
-			for (const auto scope : { Frame::PostChain::Scope::Reflections, Frame::PostChain::Scope::Ssao, Frame::PostChain::Scope::Snow, Frame::PostChain::Scope::SsaoComposite })
+			for (const auto scope : { Frame::PostChain::Scope::Reflections, Frame::PostChain::Scope::Ssao, Frame::PostChain::Scope::SsaoComposite })
 				fields = Frame::PostChain::ReadWorld(scope, fields);
 			return fields;
 		}
@@ -109,8 +109,6 @@ namespace RenderGraph::Engine::ImageSpace
 				if (a_key.effect == Effects::ISSAORawAO || a_key.effect == Effects::ISSAORawAONoTemporal || a_key.effect == Effects::ISSAOBlurH)
 					return a_buildKey || Variant::SaoHistory(a_key.variant) == a_parity;
 				return true;
-			case WorldScope::Snow:
-				return a_buildKey || (a_key.effect == Effects::ISSnowSSS ? a_fields.snow : !a_fields.snow);
 			case WorldScope::SsaoComposite:
 				if (Variant::SaoCompositeForm(a_key.variant) != a_fields.saoForm)
 					return false;
@@ -246,22 +244,12 @@ namespace RenderGraph::Engine::ImageSpace
 				}
 			}
 
-			/** @brief The snow pass, or its copy of kMAIN into kSNOW_SWAP. */
+			/** @brief The copy of kMAIN into kSNOW_SWAP, which the composite reads. */
 			void AddSnow()
 			{
-				// The snow pass (SE 0x1412ee8d0) or a copy of kMAIN into kSNOW_SWAP. No test scene reaches the snow pass.
-				{
-					StepDesc d{ .name = "snow.sss", .output = Engine(T::kSNOW_SWAP) };
-					d.inputs[0] = Engine(T::kSAO_CAMERAZ, 0);
-					d.inputs[1] = Engine(T::kMAIN);
-					d.inputs[2] = Engine(T::kSNOW_SPECALPHA);
-					d.samplers[0] = { 0, 1 };
-					d.samplers[1] = { 0, 1 };
-					Add(WorldScope::Snow, E::ISSnowSSS, 0, std::move(d));
-					StepDesc c{ .name = "snow.copy", .output = Engine(T::kSNOW_SWAP) };
-					c.inputs[0] = Engine(T::kMAIN);
-					Add(WorldScope::Snow, E::ISCopySubRegionCS, 0, std::move(c));
-				}
+				StepDesc d{ .name = "snow.copy", .output = Engine(T::kSNOW_SWAP) };
+				d.inputs[0] = Engine(T::kMAIN);
+				Add(WorldScope::Snow, E::ISCopySubRegionCS, 0, std::move(d));
 			}
 
 			/** @brief RenderSSAO's second call: the composite into kMAIN, of each form, or its copy. */

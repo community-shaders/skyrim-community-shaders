@@ -28,7 +28,6 @@ namespace RenderGraph::Frame::PostChain
 	{
 		Reflections,    // 100428 / 107146
 		Ssao,           // RenderSSAO's first call, up to the raw AO and its blur
-		Snow,           // RenderSnowSSS (100537 / 107267), or the copy of kMAIN
 		SsaoComposite,  // RenderSSAO's second call, the composite into kMAIN
 		WaterBlend,     // ISWaterBlend
 		Count,

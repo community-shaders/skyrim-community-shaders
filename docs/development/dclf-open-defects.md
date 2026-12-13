@@ -103,12 +103,6 @@ Known gaps in the ORG ports of Community Shaders features.
     compiles about 75 ImageSpace programs one by one through `GetNow` at the graph's build ("Setup did not queue it").
     That took 40 s once, and a frame of the loading screen had a kMAIN clear with no place in the schedule. Warm stores do
     not show it. **Next:** queue the programs at Setup and compile them in parallel.
--   **Menu scenes with TAA on are not ported.** CS keeps the engine's TAA flag off while menus draw, so this does not run.
-    With it on (forced by giving the startup loading screen TAA), UI3DSceneManager::Render's mask fill clears rt85
-    (`kTEMPORAL_AA_MASK`) with no place in the loading screen frame, and a loading model (scheme 4) runs the world TAA
-    form (the helper from kMAIN into the framebuffer, or inside the menu's end-of-frame effects), which MenuSteps has no
-    step for. `taa-ui.toml` does not exercise the UI form for the same reason. **Next:** only if a mode wants TAA in
-    menus.
 -   **Intermittent crash in DCLF's material capture during a load (guest).** Once in three `guest+resize` runs, at the
     loading screen: the render thread executed `0x1ffff`, with `MaterialPort.cpp` (`Capture(*a_material, ...)`) under
     `SceneCapture.cpp` on the scanned stack. A guess, not proven: a material whose reference count is still above zero

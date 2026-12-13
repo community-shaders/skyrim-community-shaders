@@ -218,17 +218,10 @@ namespace RenderGraph::Engine::ImageSpace
 		{ Effects::ISUnderwaterMask, "ISUnderwaterMask", "Water.hlsl", 0, 0, 0, 0, false, 1, false, false, true },
 		// t0 image, t1 history, t2 motion vectors, t3 depth, t4 TAA mask, t5 alpha. Writes the image and the next history.
 		{ Effects::ISTemporalAA, "ISTemporalAA", "ISTemporalAA.hlsl", 6, 0b111111, 6, 0, false, 2 },
-		// Vanilla's UI form (ISTemporalAAForms.hlsli), in a menu's 3D scene: t0 the scene, t1 the UI history, t2 motion vectors,
-		// t3 depth, t4 the mask ISSimpleColor wrote. Writes the image and the next UI history.
-		{ Effects::ISTemporalAA_UI, "ISTemporalAA_UI", "ISTemporalAA.hlsl", 5, 0b11111, 5, 0, false, 2 },
 		// Vanilla's water form, in the world TAA's place with bTAAWater: the world form's slots, then t5 the normals (water in z)
 		// and t6 the water history. Writes the image, the next history and the next water history.
 		{ Effects::ISTemporalAA_Water, "ISTemporalAA_Water", "ISTemporalAA.hlsl", 7, 0x7F, 7, 0, false, 3 },
 		{ Effects::ISLocalMap, "ISLocalMap", "ISLocalMap.hlsl", 1, 0b1, 1, 0, false },
-		// t0 depth, t1 snow diffuse, t2 snow alpha and specular.
-		// t1 the snow's diffuse, t2 its alpha and specular.
-		{ Effects::ISSnowSSS, "ISSnowSSS", "ISSnowSSS.hlsl", 3, 0b111, 3, 0, false },
-		{ Effects::ISSimpleColor, "ISSimpleColor", "ISSimpleColor.hlsl", 0, 0, 0, 0, false },
 		// Sixteen loaded tint masks, read by heap index from the latch.
 		{ Effects::ISAlphaBlend, "ISAlphaBlend", "ISAlphaBlend.hlsl", 16, 0xFFFF, 16, 0, false, 1, false, false, false, false, false, 0xFFFF },
 		// t0 blurred reflections, t1 water mask, t2 image.
@@ -417,8 +410,6 @@ namespace RenderGraph::Engine::ImageSpace
 		// The engine has made its ImageSpace manager, effects and blend states. Until then each Begin raises the shape (RaiseShape).
 		bool shapeMade = false;
 		std::array<PostClient, 10> post{};
-		// Between RenderSSAO's two calls, an own-scope copy-subregion call is the snow copy.
-		bool snowWindow = false;
 		std::vector<std::shared_ptr<const void>> postKeep;
 		std::uint64_t taken = 0, batches = 0, lost = 0;
 	};
@@ -560,7 +551,7 @@ namespace RenderGraph::Engine::ImageSpace
 		Composites,
 		Hdr,
 		Final,
-		WorldScopes,  // reflections, SAO, the snow pass or its copy
+		WorldScopes,  // reflections, SAO, the kMAIN copy before its composite
 		WorldWater,   // water blend, after the water draws
 		Start,        // displacement simulation and flow copies
 		Menu,         // menu scene composites

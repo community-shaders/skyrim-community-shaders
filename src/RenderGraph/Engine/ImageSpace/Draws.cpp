@@ -311,7 +311,7 @@ namespace RenderGraph::Engine::ImageSpace
 		auto* shader = const_cast<RE::BSImagespaceShader*>(a_shader);
 		shader->PreRender();
 		{
-			const ArmedStep armed(IS().current->effect, native.shader, false, false, a_explicit);
+			const ArmedStep armed(IS().current->effect, native.shader);
 			TakeDraw();
 		}
 		shader->PostRender();

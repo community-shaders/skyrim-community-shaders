@@ -498,9 +498,6 @@ namespace DCLF::Features::MenuViews::Scenes
 		/** @brief Render thread, at setup: queues the programs the local map's draws take, so its first render draws them all. */
 		void QueueLocalMapPrograms();
 
-		/** @brief Whether CS draws a light scheme's menu scene: graph mode, and a scheme whose draws CS computes. */
-		bool Owns(std::int32_t a_scheme);
-
 		/**
 		 * @brief The main pass's membrane group (FUN_1414b3d50, after the opaque pass and the deferred composite, before the water) in both
 		 * graph modes: the membrane passes of the shader effects' targets (every ShaderReferenceEffect's attach root), computed as the menu
@@ -513,7 +510,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		void RegisterWorldMembranesCapture();
 
 		/**
-		 * @brief UI3DSceneManager::Render (AE 52727) by CS, for a scheme it owns: its update half (lights, the root's update, the
+		 * @brief UI3DSceneManager::Render (AE 52727) by CS: its update half (lights, the root's update, the
 		 * scene node's light update) as the engine runs it, then the colour pass CS builds from the scene graph into its own frame.
 		 */
 		DWORD Render(RE::UI3DSceneManager* a_manager, std::int32_t a_scheme, RE::NiCamera* a_camera, bool a_keepDepth);
