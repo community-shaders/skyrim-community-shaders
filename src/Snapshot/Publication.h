@@ -29,6 +29,13 @@ namespace Snapshot
 	/** @brief Adds a feature capture. Call at load (PostPostLoad); captures run in registration order. A capture that has nothing to say sets nothing. */
 	void RegisterCapture(CaptureFn a_capture);
 
+	/**
+	* @brief Adds a capture for the main-thread and loading-screen frames before the first game update: the main menu's own loading screen can
+	* start first, and then no snapshot has a block yet. It runs on the frame's thread, so a_capture may read only what its frame reads.
+	* Call at load (PostPostLoad).
+	*/
+	void RegisterFirstFramesCapture(CaptureFn a_capture);
+
 	/** @brief The game half of an update the cadence test mode renders no frame for. Main thread, after the update's capture. */
 	using UnrenderedFn = void (*)(const FrameSnapshot& a_snapshot);
 

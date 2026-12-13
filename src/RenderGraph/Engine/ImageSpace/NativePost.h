@@ -490,6 +490,12 @@ namespace RenderGraph::Engine::ImageSpace
 		*/
 		void CaptureBlock(Snapshot::Builder& a_builder);
 
+		/**
+		* @brief The block of a frame before the first game update, with only read point A's inputs: the main menu's loading screen draws its
+		* menu scene through the HDR effect. Any thread that renders.
+		*/
+		void CaptureFirstFrames(Snapshot::Builder& a_builder);
+
 		/** @brief ImageSpace::TaaResetDue: the first native world render after the snapshot's TAA reset count moved. Render owner. */
 		bool TaaResetDue();
 

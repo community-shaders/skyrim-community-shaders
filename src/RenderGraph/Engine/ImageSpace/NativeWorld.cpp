@@ -562,6 +562,15 @@ namespace RenderGraph::Engine::ImageSpace
 			a_builder.Set(block);
 		}
 
+		void CaptureFirstFrames(Snapshot::Builder& a_builder)
+		{
+			if (!G().ready)
+				return;
+			Block block;
+			ReadGameA(block.inputs);
+			a_builder.Set(block);
+		}
+
 		bool TaaResetDue()
 		{
 			auto& r = R();

@@ -92,6 +92,7 @@ namespace Snapshot
 		struct Producer
 		{
 			std::vector<CaptureFn> captures;
+			std::vector<CaptureFn> firstFrames;  // RegisterFirstFramesCapture
 			std::vector<UnrenderedFn> unrendered;
 			std::vector<UpdateEndFn> updateEnds;
 			std::shared_ptr<const FrameSnapshot> previous;  // the last published, adopted or not
@@ -622,6 +623,11 @@ namespace Snapshot
 		Game().captures.push_back(a_capture);
 	}
 
+	void RegisterFirstFramesCapture(CaptureFn a_capture)
+	{
+		Game().firstFrames.push_back(a_capture);
+	}
+
 	void RegisterUnrenderedUpdate(UnrenderedFn a_fn)
 	{
 		Game().unrendered.push_back(a_fn);
@@ -759,6 +765,12 @@ namespace Snapshot
 		case FrameSource::Movie:
 			fresh->kind = FrameKind::Movie;
 			break;
+		}
+		// A game update's snapshots have an id, and those after it keep its blocks.
+		if (fresh->id == 0 && a_source != FrameSource::Movie) {
+			Builder builder(*fresh, previous);
+			for (const auto capture : game.firstFrames)
+				capture(builder);
 		}
 		// Native: the frame's UI stream, set once its DrawInterface finished it. Never the copied snapshot's holder.
 		static const bool native = RenderGraph::Engine::Native::Requested();
