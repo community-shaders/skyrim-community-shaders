@@ -25,6 +25,12 @@ When asked to check that a C++ change compiles, use `./BuildDevFast.bat`.
 
 Formatting: `pre-commit run --all-files` (clang-format, prettier, gersemi), or `cmake --build ./build/ALL --target FORMAT_CODE` for C++/HLSL only.
 
+## Debugging and testing in game
+
+Start with `docs/development/debugging.md`: the workflow, which tool to use for which problem, and how to set up and read automated
+game runs (`tools/cs-test`). Prefer a cs-test run to starting the game by hand, and reproduce a problem in the smallest run that
+shows it before changing code.
+
 ## Shader validation
 
 ```bash

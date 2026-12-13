@@ -2055,7 +2055,6 @@ namespace DCLF::Scene
 		DCLF_ZONE("CS.DCLF.Scene.FollowMovedGeometry");
 		if (reached) {
 			bufferSlots.Under(movedBuffers, movedSlots);
-			gpu.Prefetch(movedBuffers);
 		} else {
 			movedSlots.clear();
 			for (std::uint32_t g = 0; g < tables.geometries.size(); ++g)
