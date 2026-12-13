@@ -88,8 +88,9 @@ build, not one per worktree:
 2. Check out the same commit and submodules in the next worktree. It may have commits or edits of its
    own on top.
 3. `python tools/seed-build.py <built worktree> <next worktree> --replace` copies the build folder.
-4. Build the next worktree. It compiles only what differs from the first. `ninja -n` in its build
-   folder, run through `tools/build-root.py`, shows that before anything is compiled.
+4. Build the next worktree. It compiles only what differs from the first: stop it if the step count it
+   starts with says otherwise. A dry run (`ninja -n`) can't tell, because it assumes that the source
+   file lists changed and ends at the CMake step.
 
 The compiler writes absolute paths into the PCH, the objects and ninja's records, so a build folder
 normally works only where it was made. `lab-build.cmd --configure` therefore runs the build through
