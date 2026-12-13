@@ -84,11 +84,7 @@ namespace RenderGraph::Engine::ImageSpace
 		std::array<OwnedTarget, 2> taaWaterHistory;
 		// From ImageSpaceEffectBlur's HDR flag at +0x95. True for ISBlurN, false for ISNonHDRBlurN.
 		std::array<bool, 7> blurHdr{};
-		bool inComposites = false, inEndOfFrame = false, inHdr = false, hdrCopy = false, copyDrawn = false;
-		std::uint32_t lumLevel = 0;
-		// Slot 6 or 7 while inside the full-screen blur or get-hit effect, -1 elsewhere.
-		std::int32_t slotScope = -1;
-		std::map<Effects::ImageSpaceEffectEnum, std::uint8_t> slotDraws;
+		bool inEndOfFrame = false, inHdr = false;
 		bool captureFrame = false;
 		bool scratchWritten = false, taaRouted = false;
 		// The frame's lens flare sprites so far and the vertices each draws (StageLensFlareSprite). Render owner.
@@ -228,20 +224,13 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 	}
 
-	bool ChainStepNow();
-
 	/**
-	* @brief Stages the armed step for its pass in the build the frame runs. A draw with no pass, or of a group the frame's description at Begin has off, is a mismatch.
-	*/
-	bool TakeChainStep(std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
-
-	/**
-	* @brief Stages a chain step by its key in the build the frame runs: an effect's draw (TakeChainStep) or a native step
-	* (NativePost.cpp). The tonemap and TAA take their routed form when the held build has it.
+	* @brief Stages a chain step by its key in the build the frame runs (NativePost.cpp). The tonemap and TAA take their routed
+	* form when the held build has it.
 	*/
 	bool StageChainKey(StepKey a_key, std::uint8_t a_group, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
 
-	/** @brief Whether a draw is a lens flare step: BSLensFlare's frame function runs inside RenderWorldPostProcess. Render owner. */
+	/** @brief Whether a lens flare step can be taken now: inside the world post chain, with its steps registered. Render owner. */
 	bool LensFlareStepNow(std::size_t a_effect);
 
 	/**
@@ -281,56 +270,17 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief Runs the frozen background copy last in the post stage. Without it in the schedule this capture is lost and logged. Render owner. */
 	void OpenCapture();
 
-	struct ChainCompositesGuard
-	{
-		ChainCompositesGuard() : active(IS().on && Frame::PostChain::InChain() && FrameAnchors::IsRenderOwner())
-		{
-			if (active)
-				Chain().inComposites = true;
-		}
-		~ChainCompositesGuard()
-		{
-			if (!active)
-				return;
-			Chain().inComposites = false;
-			// Tap now, before the PostProcessing and Upscale steps. A scope still open around the composites would tap it after them.
-			if (!IS().post[static_cast<std::size_t>(PostPart::Composites)].batch.empty())
-				Flush();
-		}
-		bool active = false;
-	};
-
 	struct ChainHdrGuard
 	{
 		ChainHdrGuard() : active(Chain().inEndOfFrame)
 		{
-			if (active) {
+			if (active)
 				Chain().inHdr = true;
-				Chain().lumLevel = 0;
-			}
 		}
 		~ChainHdrGuard()
 		{
 			if (active)
 				Chain().inHdr = false;
-		}
-		bool active = false;
-	};
-
-	/** @brief Hooks the Render of the full-screen blur and get-hit effects (vtable slot 1). */
-	struct ChainSlotGuard
-	{
-		explicit ChainSlotGuard(std::int32_t a_slot) : active(Chain().inEndOfFrame && !Chain().inHdr)
-		{
-			if (active) {
-				Chain().slotScope = a_slot;
-				Chain().slotDraws.clear();
-			}
-		}
-		~ChainSlotGuard()
-		{
-			if (active)
-				Chain().slotScope = -1;
 		}
 		bool active = false;
 	};

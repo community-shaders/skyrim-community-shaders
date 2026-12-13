@@ -3,17 +3,15 @@
 // Family 0 is the snapshot (ImageSpaceFrame), read once at Renderer::Begin (read point A) and at RenderWorldPostProcess's entry
 // (read point B), and CS's post state (the parities and the adapted luminance). Families 1 to 4 are the HDR effect, the end-of-frame
 // effects, the pre-tonemap composites and RenderWorldPostProcess's body. Their containers are not called: CS stages the steps from the
-// snapshot and writes back what engine code after the chain reads. A family stays on the engine's container only under another mod's
-// hook.
+// snapshot and writes back what engine code after the chain reads.
 //
 // The globals are SE/AE pairs. SE's were matched statically and are untested at runtime.
 
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
-#include "EngineZones.h"
 #include "Features/PostProcessing.h"
+#include "Features/Upscaling.h"
 #include "Features/VolumetricLighting/ORGVolumetricLighting.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
@@ -750,12 +748,6 @@ namespace RenderGraph::Engine::ImageSpace
 				return steps;
 			}
 
-			/** @brief Whether another mod hooks a slot's effect: the engine's RenderEffect then draws it. */
-			bool SlotIsForeign(std::uint32_t a_slot)
-			{
-				return (Settings().foreignSlots >> a_slot & 1u) != 0;
-			}
-
 			/** @brief Why CS has no steps for an active slot this frame, or null. */
 			const char* SlotGap(const ImageSpaceFrame& a_f, std::uint32_t a_slot)
 			{
@@ -898,19 +890,12 @@ namespace RenderGraph::Engine::ImageSpace
 
 			/**
 			* @brief One end-of-frame slot: its steps staged natively, then what its Render writes that engine code reads (refraction's drawn
-			* flags, the underwater mask's flag), or the engine's RenderEffect for a slot another mod hooks.
+			* flags, the underwater mask's flag).
 			*/
 			void RunSlot(const SlotCall& a_call, bool a_ldr)
 			{
 				auto& r = R();
 				const auto& g = G();
-				if (SlotIsForeign(a_call.slot)) {
-					ZoneScopedN("CS.PostNative.SlotEffect (engine RenderEffect)");
-					static REL::Relocation<void (*)(void*, std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t)> renderEffect{ REL::RelocationID(99025, 105676) };
-					renderEffect(RE::ImageSpaceManager::GetSingleton(), a_call.slot, static_cast<std::uint64_t>(a_call.source), static_cast<std::uint64_t>(a_call.destination), 0);
-					++r.slotEngine;
-					return;
-				}
 				ZoneScopedN("CS.PostNative.SlotEffect");
 				const auto steps = SlotSteps(r.frame, a_call, a_ldr);
 				bool composite = false;
@@ -946,25 +931,11 @@ namespace RenderGraph::Engine::ImageSpace
 				}
 				++r.slotNative;
 			}
-			using ::RenderGraph::Engine::CodeCheck::FollowJumps;
-			using ::RenderGraph::Engine::CodeCheck::InModule;
-			using ::RenderGraph::Engine::CodeCheck::OwnModule;
 		}
 	}
 
 	namespace NativePost
 	{
-		Config& Settings()
-		{
-			static Config config;
-			return config;
-		}
-
-		bool Native(std::uint8_t a_family)
-		{
-			return !(Settings().foreign & a_family);
-		}
-
 		Globals& G()
 		{
 			static Globals globals;
@@ -1005,8 +976,6 @@ namespace RenderGraph::Engine::ImageSpace
 			g.worldSceneGraph = At<std::uintptr_t>(528087, 415032);
 			g.frameCounter = At<std::uint32_t>(525008, 411489);
 			g.targets = At<RE::BSGraphics::RenderTargetManager>(524970, 411451);
-			g.composites = reinterpret_cast<decltype(g.composites)>(REL::RelocationID(99024, 105675).address());
-			g.eofCallSite = REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7);
 			g.refractionDrawn = At<bool>(528345, 415291);
 			g.underwater = At<std::int32_t>(513267, 391008);
 			for (std::uint64_t i = 0; i < 7; ++i) {
@@ -1166,7 +1135,6 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto base = ManagerBase();
 			if (!g.ready || !base)
 				return;
-			CheckForeignHooksOnce();
 			const auto* block = NativeBlock();
 			if (!block)
 				return;
@@ -1189,11 +1157,9 @@ namespace RenderGraph::Engine::ImageSpace
 			f.screenshot = SaveScreenshotDue();
 			if (Frame::Driver::Current().frame % 300 == 0)
 				logger::info(
-					"[ORG] native post chain: {} steps staged natively; native frames hdr {} eof {} composites {} post {}, "
-					"end-of-frame frames on the engine {} (last slots {:#x}); slot effects native {}, through RenderEffect {}; "
-					"native reflections {} SSAO calls {} water blends {}, on the engine {} {} {}",
-					r.staged, r.native[0], r.native[1], r.native[2], r.native[3], r.engine[1], r.lastSlots, r.slotNative, r.slotEngine, r.native[4],
-					r.native[5], r.native[6], r.engine[4], r.engine[5], r.engine[6]);
+					"[ORG] post chain: {} steps staged; HDR effect {}, end of frame {} (last slots {:#x}, slot effects {}), composites {}, "
+					"chain {}, reflections {}, SSAO parts {}, water blends {}",
+					r.staged, r.native[0], r.native[1], r.lastSlots, r.slotNative, r.native[2], r.native[3], r.native[4], r.native[5], r.native[6]);
 			r.frameNumber = Frame::Driver::Current().frame;
 		}
 
@@ -1463,7 +1429,7 @@ namespace RenderGraph::Engine::ImageSpace
 			auto& f = r.frame;
 			const auto base = ManagerBase();
 			for (std::uint32_t slot = 0; slot < 8; ++slot)
-				if (const char* why = (f.slots >> slot & 1u) && !SlotIsForeign(slot) ? SlotGap(f, slot) : nullptr) {
+				if (const char* why = (f.slots >> slot & 1u) ? SlotGap(f, slot) : nullptr) {
 					Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post, fmt::format("end-of-frame slot {} is not drawn: {}", slot, why));
 					f.slots &= static_cast<std::uint8_t>(~(1u << slot));
 				}
@@ -1521,49 +1487,47 @@ namespace RenderGraph::Engine::ImageSpace
 			++r.native[1];
 		}
 
+		/**
+		* @brief The pre-tonemap composites. The engine's indirect lighting and image-based lens flares have no steps: either one on is an
+		* error.
+		*/
+		void RunComposites()
+		{
+			auto& r = R();
+			if (!HasFrame("the pre-tonemap composites"))
+				return;
+			if (r.frame.sil || r.frame.iblf)
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post,
+					fmt::format("{} on, which no graph mode draws", r.frame.sil ? "the engine's screen-space indirect lighting (SIL) is" :
+																				  "the engine's image-based lens flares (ToggleIBLF) are"));
+			StageScope(ScopeKind::Composites, CompositeSteps(r.frame));
+			// The composite (AE 107213) unbinds its target and resets the blend mode.
+			KeepTargets(-1);
+			auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
+			if (shadow.alphaBlendMode != 0) {
+				shadow.alphaBlendMode = 0;
+				shadow.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
+			}
+			++r.native[2];
+		}
+
 		void RunNativeBody(std::uint32_t a_target)
 		{
 			ZoneScopedN("CS.PostNative.Body");
 			auto& r = R();
-			const auto& g = G();
 			if (r.frame.volumetric)
 				ORGVolumetricLighting::Get().ApplyNative();
 			{
 				ZoneScopedN("CS.PostNative.LensFlares");
 				RunLensFlares();
 			}
-			g.composites(RE::ImageSpaceManager::GetSingleton(), 1, 1);
-			using EndOfFrame = void (*)(void*, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t);
-			const auto endOfFrame = reinterpret_cast<EndOfFrame>(EngineZones::CallTarget(g.eofCallSite));
-			endOfFrame(RE::ImageSpaceManager::GetSingleton(), 1, a_target, 1, 0);
+			RunComposites();
+			const auto endOfFrame = [&] { Frame::PostChain::RunEndOfFrame(RE::RENDER_TARGET::kMAIN, static_cast<std::int32_t>(a_target)); };
+			if (globals::features::upscaling.loaded)
+				Upscaling::AroundEndOfFrame(endOfFrame);
+			else
+				endOfFrame();
 			++r.native[3];
-		}
-
-		std::string ForeignAt(std::string_view a_name, std::uintptr_t a_entry, std::uintptr_t a_original)
-		{
-			const auto game = GetModuleHandleW(nullptr);
-			const auto own = OwnModule();
-			const auto entry = FollowJumps(a_entry);
-			if (!InModule(entry, own))
-				return fmt::format("{} (entry {:#x}) leads to {:#x}, outside Community Shaders", a_name, a_entry, entry);
-			if (a_original) {
-				const auto original = FollowJumps(a_original);
-				const auto* code = reinterpret_cast<const std::uint8_t*>(a_original);
-				const bool jumps = code[0] == 0xE9 || code[0] == 0xEB || (code[0] == 0xFF && code[1] == 0x25);
-				if (jumps && !InModule(original, game) && !InModule(original, own))
-					return fmt::format("{}'s original code jumps to {:#x}, another module", a_name, original);
-			}
-			return {};
-		}
-
-		std::string ForeignSlot(std::string_view a_name, const void* a_object, std::uint32_t a_slot, std::uintptr_t a_expected)
-		{
-			if (!a_object)
-				return {};
-			const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(a_object);
-			if (vtable[a_slot] == a_expected)
-				return {};
-			return fmt::format("{}'s vtable slot {} is {:#x}, not the engine's {:#x}", a_name, a_slot, vtable[a_slot], a_expected);
 		}
 	}
 }

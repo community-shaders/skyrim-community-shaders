@@ -36,34 +36,6 @@ namespace RenderGraph::Engine::ImageSpace
 
 	namespace NativePost
 	{
-		namespace Family
-		{
-			inline constexpr std::uint8_t kHdr = 1;
-			inline constexpr std::uint8_t kEof = 2;
-			inline constexpr std::uint8_t kComposites = 4;
-			inline constexpr std::uint8_t kPost = 8;
-			// The deferred containers (NativeWorld.cpp).
-			inline constexpr std::uint8_t kReflections = 16;
-			inline constexpr std::uint8_t kSsao = 32;
-			inline constexpr std::uint8_t kWaterBlend = 64;
-		}
-	}
-
-	namespace NativePost
-	{
-		struct Config
-		{
-			// Families whose container or effect holds another mod's hook. They stay on the engine path.
-			std::uint8_t foreign = 0;
-			// Slot effects whose Render or UpdateParams holds another mod's hook: the engine's RenderEffect draws them.
-			std::uint8_t foreignSlots = 0;
-		};
-
-		Config& Settings();
-
-		/** @brief Whether a family runs natively: unless another mod hooks it. */
-		bool Native(std::uint8_t a_family);
-
 		/** @brief The engine globals the families read and write back, resolved once at Install. The comments give the AE ids. */
 		struct Globals
 		{
@@ -102,10 +74,6 @@ namespace RenderGraph::Engine::ImageSpace
 			const std::uintptr_t* worldSceneGraph = nullptr;  // 415032, its camera at +0x128
 			const std::uint32_t* frameCounter = nullptr;  // 411489
 			const RE::BSGraphics::RenderTargetManager* targets = nullptr;  // 411451, the object itself
-			// Engine functions: the composites,
-			// SetRenderTarget and SetCurrentDepthStencilTarget.
-			void (*composites)(void*, std::uintptr_t, std::uintptr_t) = nullptr;              // 105675
-			std::uintptr_t eofCallSite = 0;            // 107148 + 0x1E7, a call to RenderEndOfFrameEffects that Upscaling and HDR hook
 			// The slot effects.
 			bool* refractionDrawn = nullptr;           // 415291 and 415292: refraction geometry was drawn; IsActive reads +1, Render clears both
 			const std::int32_t* underwater = nullptr;  // 391008: 1 or 2 under water, which picks the depth of field's underwater forms
@@ -170,8 +138,8 @@ namespace RenderGraph::Engine::ImageSpace
 		};
 
 		/**
-		* @brief CS's post state: what the containers kept between frames. It starts each frame from the engine's copy at A, which CS's
-		* write-back keeps current, so a frame whose family runs on the engine continues it.
+		* @brief CS's post state: what the engine's containers kept between frames. It starts each frame from the engine's copy at A, which
+		* CS's write-back keeps current.
 		*/
 		struct PostState
 		{
@@ -202,10 +170,10 @@ namespace RenderGraph::Engine::ImageSpace
 			PostState state;
 			std::uint64_t frameNumber = UINT64_MAX;
 			std::uint64_t staged = 0;
-			// Per-family counts of frames run natively and on the engine path, for the log: hdr, eof, composites, post, then the
-			// reflections, RenderSSAO's calls and the water blend.
-			std::array<std::uint64_t, 7> native{}, engine{};
-			std::uint64_t slotNative = 0, slotEngine = 0;  // slot effects staged natively, and run through the engine's RenderEffect
+			// Counts for the log: the HDR effect, the end-of-frame effects, the composites, the post chain, then the reflections,
+			// RenderSSAO's two parts and the water blend.
+			std::array<std::uint64_t, 7> native{};
+			std::uint64_t slotNative = 0;  // slot effects staged
 			std::uint8_t lastSlots = 0;  // the last B read's, for the log
 			std::uint32_t adaptResets = 0;  // the snapshot's adaptation reset count the HDR effect last applied (native)
 			// The snapshot's TAA reset count last applied, and whether the render frame taaResetFrame applies one (TaaResetDue, native).
@@ -221,9 +189,6 @@ namespace RenderGraph::Engine::ImageSpace
 		* render side's due test and the capture on the game thread (Screenshots.cpp).
 		*/
 		extern std::atomic<std::uint32_t> g_saveShotsDone;
-
-		/** @brief Done once, at the first frame with the ImageSpace manager (ImageSpace.cpp, after the hooks it checks). */
-		void CheckForeignHooksOnce();
 
 		Runtime& R();
 
@@ -296,7 +261,7 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief The shadow state's render targets as a container leaves them: a_target as RT0 (none for -1), nothing else bound. */
 		void KeepTargets(std::int32_t a_target);
 
-		/** @brief The native HDR effect from a_source into a_output, in its own scope, as the HDR effect's hook runs it. */
+		/** @brief The native HDR effect from a_source into a_output, in its own scope, as the engine's end-of-frame effects ran it. */
 		void RunHdr(std::int32_t a_source, std::int32_t a_output);
 
 		/**
@@ -312,112 +277,22 @@ namespace RenderGraph::Engine::ImageSpace
 		bool RunLocalMap(float a_texelX, float a_texelY);
 	}
 
-	/** @brief The HDR effect's hook: CS's, or the engine's container under another mod's hook. */
-	template <class Engine>
-	void HdrFamily(void* a_effect, Engine&& a_engine)
-	{
-		using namespace NativePost;
-		auto& chain = Chain();
-		auto& r = R();
-		if (Native(Family::kHdr)) {
-			if (!chain.inEndOfFrame) {
-				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post, "the engine runs its HDR effect outside the world's end-of-frame effects; nothing is drawn");
-				return;
-			}
-			if (!HasFrame("the HDR effect"))
-				return;
-			// The effect's texture list names the source and the output (RenderEffect set them): texture 1 and texture 0.
-			std::int32_t input = -1, output = -1;
-			NativeSteps::TextureTargets(*static_cast<const RE::BSImagespaceShader*>(static_cast<const RE::ImageSpaceEffect*>(a_effect)), input, output);
-			RunHdr(input >= 0 ? input : RE::RENDER_TARGET::kMAIN, output);
-			return;
-		}
-		a_engine();
-		if (chain.inEndOfFrame)
-			r.state = EngineState();
-	}
-
 	namespace NativePost
 	{
 		/**
 		* @brief The native end-of-frame effects (AE 105674) from a_source into a_final. CS routes the frame and stages the HDR effect, TAA,
-		* the screenshot copy, the upsample and the slot effects from the snapshot. A slot another mod hooks goes through the engine's
-		* RenderEffect. A slot CS has no steps for is an error, and the image goes past it.
+		* the screenshot copy, the upsample and the slot effects from the snapshot. A slot CS has no steps for is an error, and the image
+		* goes past it.
 		*/
 		void RunEndOfFrame(std::int32_t a_source, std::int32_t a_final);
 
 		/**
 		* @brief RenderPostProcess (SE 100430, AE 107148) driven by CS. The engine's function is not entered: CS calls its points in
 		* its order, with no flush and no render-target, depth-of-field or camera writes (nothing native reads them): VL's apply and blur, the
-		* lens flares (CS's port of the gather, LensFlares.cpp), the pre-tonemap composites and the end-of-frame effects through their call
-		* site, so the hooks there run in their order. Render owner.
+		* lens flares (CS's port of the gather, LensFlares.cpp), the pre-tonemap composites, then the upscaler and the end-of-frame effects.
+		* Render owner.
 		*/
 		void RunNativeBody(std::uint32_t a_target);
-	}
-
-	/** @brief The world chain's end-of-frame effects: CS's, or the engine's under another mod's hook. Between OnEndOfFrame's begin and end. */
-	template <class Engine>
-	void EofFamily(std::int32_t a_source, std::int32_t a_final, Engine&& a_engine)
-	{
-		using namespace NativePost;
-		auto& r = R();
-		ReadEndOfFrame();
-		if (Native(Family::kEof)) {
-			if (HasFrame("the end-of-frame effects"))
-				RunEndOfFrame(a_source, a_final);
-			return;
-		}
-		++r.engine[1];
-		a_engine();
-		r.state = EngineState();
-	}
-
-	/**
-	* @brief The pre-tonemap composites: CS's, or the engine's under another mod's hook. The engine's indirect lighting and image-based
-	* lens flares have no steps: either one on is an error.
-	*/
-	template <class Engine>
-	void CompositesFamily(Engine&& a_engine)
-	{
-		using namespace NativePost;
-		auto& r = R();
-		if (Native(Family::kComposites)) {
-			if (!HasFrame("the pre-tonemap composites"))
-				return;
-			if (r.frame.sil || r.frame.iblf)
-				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post,
-					fmt::format("{} on, which no graph mode draws", r.frame.sil ? "the engine's screen-space indirect lighting (SIL) is" :
-																				  "the engine's image-based lens flares (ToggleIBLF) are"));
-			EnterScope(ScopeKind::Composites);
-			{
-				const ChainCompositesGuard chain;
-				for (const auto& step : CompositeSteps(r.frame))
-					Stage(step);
-				LeaveScope();
-			}
-			// The composite (AE 107213) unbinds its target and resets the blend mode.
-			KeepTargets(-1);
-			auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-			if (shadow.alphaBlendMode != 0) {
-				shadow.alphaBlendMode = 0;
-				shadow.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
-			}
-			++r.native[2];
-			return;
-		}
-		a_engine();
-	}
-
-	namespace NativePost
-	{
-		/**
-		* @brief Why a CS-detoured container holds another mod's hook, or empty: its entry must lead to CS's module, and the original code
-		* CS's detour calls (a_original) must not start with a jump out of the game.
-		*/
-		std::string ForeignAt(std::string_view a_name, std::uintptr_t a_entry, std::uintptr_t a_original);
-
-		/** @brief Why an effect's vtable slot is not the engine's function a_expected, or empty. */
-		std::string ForeignSlot(std::string_view a_name, const void* a_object, std::uint32_t a_slot, std::uintptr_t a_expected);
 		/** @brief The lens flares' game inputs. Game thread (the snapshot capture). */
 		LensFlareInputs ReadLensFlares();
 
@@ -493,9 +368,9 @@ namespace RenderGraph::Engine::ImageSpace
 		WorldSettings ReadWorldSettings();
 
 		/**
-		* @brief The ImageSpace block, in the snapshot capture (game thread). In a native world snapshot it also takes the adaptation reset
-		* Sky::Update asks for, which the HDR effect cleared when it ran, unless another mod keeps the HDR effect on the engine. In any
-		* native snapshot it takes TAA's reset, which TAA's helper cleared, unless another mod keeps the end-of-frame effects on the engine.
+		* @brief The ImageSpace block, in the snapshot capture (game thread). In a world snapshot it also takes the adaptation reset
+		* Sky::Update asks for, which the engine's HDR effect cleared when it ran. In any snapshot it takes TAA's reset, which TAA's helper
+		* cleared.
 		*/
 		void CaptureBlock(Snapshot::Builder& a_builder);
 
@@ -531,17 +406,16 @@ namespace RenderGraph::Engine::ImageSpace
 		void RunReflections();
 
 		/**
-		* @brief RenderSSAO without its container. The first call bumps the SAO counter (+0x54) and leaves kSAO bound; the composite leaves
-		* its destination bound with the main depth target. Returns a_destination, as the engine does.
+		* @brief RenderSSAO without its container: its first call (the SAO and its blur, which bumps the SAO counter at +0x54), or with
+		* a_composite its second, the composite into kMAIN.
 		*/
-		std::uint64_t RunSsao(void* a_helper, bool a_composite, std::uint64_t a_destination);
+		void RunSsao(bool a_composite);
 
 		/**
-		* @brief The water blend without its container: the clear request, then the blend into a_destination and the water history of the
-		* frame's parity. Write-back: no targets bound, depth test off, blend mode 0 and write mode 1, as it leaves them. Returns the target
-		* the frame continues in: a_source when the blend is off.
+		* @brief The water blend without its container: the clear request, then the blend into kMAIN and the water history of the frame's
+		* parity. Nothing when the blend is off.
 		*/
-		std::int32_t RunWaterBlend(void* a_blend, std::int32_t a_source, std::int32_t a_destination);
+		void RunWaterBlend();
 	}
 
 	namespace NativeStart

@@ -398,7 +398,7 @@ original bytes).
   sees the other's bit and `ShouldUseTaskQueue` sends both their 3D edits to the task queue, which only "Post process" and the
   end of Main::Update drain. That is safe but changes timing for every 3D edit (inferred from the mask code in 2.2; not run). This is map-mainloop's and map-animation's
   blocker; the render-side state here inherits it through light transforms and actor-attached effects.
-- **Menus and the map** (3.9): unrouted frames still draw on the main thread.
+- **Menus and the map** (3.9): their frames still draw on the main thread.
 - **The player body versus its camera** (3.8): one job pass apart in every mode. Decoupling does not fix or worsen it.
 
 ### 5.6 Recommendation for this area

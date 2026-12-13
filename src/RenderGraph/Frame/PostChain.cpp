@@ -19,7 +19,6 @@
 #include "Utils/VersionedRelocation.h"
 
 #include <algorithm>
-#include <functional>
 #include <array>
 #include <unordered_map>
 
@@ -90,9 +89,7 @@ namespace RenderGraph::Frame::PostChain
 
 		struct State
 		{
-			bool installed = false;
-			bool inChain = false;     // from RenderWorldPostProcess's entry to its return
-			bool endOfFrame = false;
+			bool inChain = false;  // while RunWorld runs
 			// UpdateJitter's index into the State tables.
 			std::uint32_t jitterIndex = 0;
 			bool jitterIndexRead = false;
@@ -135,76 +132,25 @@ namespace RenderGraph::Frame::PostChain
 			return a_effect && const_cast<RE::ImageSpaceEffect*>(a_effect)->IsActive();
 		}
 
-		/**
-		 * @brief ImageSpaceManager::RenderEndOfFrameEffects (SE 99023, AE 105674).
-		 * In the world chain its return ends the post stage.
-		 */
-		struct RenderEndOfFrameEffects
-		{
-			static void thunk(void* a_manager, std::uint64_t a_source, std::uint64_t a_final, std::uint64_t a_arg4, std::uint64_t a_arg5)
-			{
-				auto& state = Get();
-				// The engine passes the two render targets in the registers' low byte only; the bits above hold whatever the caller's
-				// earlier code left there (seen as target 0x10F900 for kFRAMEBUFFER), so only the low byte is a target.
-				const auto source = static_cast<std::int32_t>(static_cast<std::uint8_t>(a_source));
-				const auto final = static_cast<std::int32_t>(static_cast<std::uint8_t>(a_final));
-				const bool world = state.inChain && !state.endOfFrame && FrameAnchors::IsRenderOwner();
-				if (world) {
-					state.endOfFrame = true;
-					Engine::ImageSpace::OnEndOfFrame(true, source, final);
-				}
-				if (world)
-					Engine::ImageSpace::WorldEndOfFrame(source, final,
-						[&] { func(a_manager, a_source, a_final, a_arg4, a_arg5); });
-				else
-					func(a_manager, a_source, a_final, a_arg4, a_arg5);
-				if (world) {
-					Engine::ImageSpace::OnEndOfFrame(false, 0, 0);
-					state.endOfFrame = false;
-					(void)FrameAnchors::TapPoint(SegmentId::Post);
-				}
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/** @brief ImageSpaceManager::RenderWorldPostProcess (SE 100430, AE 107148), the world post chain. */
-		struct RenderWorldPostProcess
-		{
-			static void thunk(std::uint32_t a_target)
-			{
-				auto& state = Get();
-				const bool owner = FrameAnchors::IsRenderOwner();
-				if (owner) {
-					state.inChain = true;
-					// End the sun stages here at the latest, before the chain's D3D11 work reaches the GPU. Sun water follows sun.
-					(void)FrameAnchors::TapPoint(SegmentId::Sun);
-					(void)FrameAnchors::TapPoint(SegmentId::SunWater);
-				}
-				if (owner)
-					Engine::ImageSpace::WorldPostProcess(a_target, [&] { func(a_target); });
-				else
-					func(a_target);
-				if (owner)
-					state.inChain = false;
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
 	}
 
-	void Install()
+	void RunWorld(std::uint32_t a_target)
 	{
 		auto& state = Get();
-		if (state.installed || !Engine::GraphMode())
-			return;
-		stl::detour_thunk<RenderWorldPostProcess>(REL::RelocationID(100430, 107148));
-		stl::detour_thunk<RenderEndOfFrameEffects>(REL::RelocationID(99023, 105674));
-		state.installed = true;
-		logger::info("[ORG] post chain: the world post chain's entries are hooked");
+		state.inChain = true;
+		// End the sun stages here at the latest, before the chain's D3D11 work reaches the GPU. Sun water follows sun.
+		(void)FrameAnchors::TapPoint(SegmentId::Sun);
+		(void)FrameAnchors::TapPoint(SegmentId::SunWater);
+		Engine::ImageSpace::WorldPostProcess(a_target);
+		state.inChain = false;
 	}
 
-	bool On()
+	void RunEndOfFrame(std::int32_t a_source, std::int32_t a_final)
 	{
-		return Get().installed;
+		Engine::ImageSpace::OnEndOfFrame(true, a_source, a_final);
+		Engine::ImageSpace::WorldEndOfFrame(a_source, a_final);
+		Engine::ImageSpace::OnEndOfFrame(false, 0, 0);
+		(void)FrameAnchors::TapPoint(SegmentId::Post);
 	}
 
 	bool OwnsJitter()
@@ -329,7 +275,7 @@ namespace RenderGraph::Frame::PostChain
 
 	void OnBegin(Description& a_frame)
 	{
-		if (!On())
+		if (!Engine::GraphMode())
 			return;
 		// A frame without the chain keeps the last one's fields. The post stage's schedules are recorded ahead from them when a build
 		// attaches behind a menu, and the first world frame after the menu runs those. Recorded for a chain that is off, they hold only

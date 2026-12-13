@@ -91,15 +91,14 @@ namespace RenderGraph::Engine::ImageSpace
 	bool LocalMapEffect(float a_texelX, float a_texelY);
 
 	/**
-	* @brief RenderWorldPostProcess's hook: reads the snapshot's B fields, then runs CS's native body
-	* or a_engine, the engine's. Render owner.
+	* @brief The world post chain (Frame::PostChain::RunWorld): volumetric lighting, the snapshot's B fields, then CS's steps in the
+	* engine's order. Render owner.
 	*/
-	void WorldPostProcess(std::uint32_t a_target, const std::function<void()>& a_engine);
+	void WorldPostProcess(std::uint32_t a_target);
 
 	/**
 	* @brief Native: Main::RenderWorld's ImageSpace calls in its order (SE 100424, AE 107142): RenderSSAO, the copy of kMAIN
-	* into kSNOW_SWAP, then RenderSSAO's composite. CS's native RenderWorld calls it; the RenderSSAO calls take CS's route, not the engine's
-	* call sites. Render owner.
+	* into kSNOW_SWAP, then RenderSSAO's composite. CS's native RenderWorld calls it. Render owner.
 	*/
 	void RenderWorldImageSpace();
 
@@ -141,10 +140,9 @@ namespace RenderGraph::Engine::ImageSpace
 	void StageNativeWater(const Native::WaterEffects::Work& a_work);
 
 	/**
-	* @brief The world chain's RenderEndOfFrameEffects, between OnEndOfFrame's begin and end (family 2): CS's native end-of-frame effects,
-	* or a_engine for a frame CS does not draw. Render owner.
+	* @brief The world chain's end-of-frame effects from a_source into a_final, between OnEndOfFrame's begin and end. Render owner.
 	*/
-	void WorldEndOfFrame(std::int32_t a_source, std::int32_t a_final, const std::function<void()>& a_engine);
+	void WorldEndOfFrame(std::int32_t a_source, std::int32_t a_final);
 
 	/** @brief Renderer::Begin, after the frame's schedule was chosen. Render owner. */
 	void OnFrameBegin();

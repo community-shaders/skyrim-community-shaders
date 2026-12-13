@@ -57,14 +57,12 @@ namespace RenderGraph::Engine::ImageSpace
 		if (std::error_code error; !std::filesystem::exists(std::filesystem::path(RenderGraphRuntime::kShaderDirectory) / "Common/OrgEngineConstants.hlsli", error))
 			RenderGraph::Fatal("ImageSpace", "Data/Shaders has no Common/OrgEngineConstants.hlsli: the staged shaders predate the ORG builds of ISHDR, ISBlur and the VL composite");
 		state.heldSources.Clear();
-		// Hooked here, not at Install. Legacy Graphics Compatibility checks the original vfunc at load, and this wraps its patch.
-		InstallSlotHooks();
 		// Every ImageSpace draw is a CS stage step, so every stage with ImageSpace steps must run.
 		const auto epochs = FrameAnchors::SegmentEpochs();
 		const auto runs = [&](Frame::SegmentId a_stage) {
 			return std::ranges::find(epochs, RenderGraphRuntime::EpochOf(RenderGraphRuntime::StageSegment(static_cast<std::uint32_t>(a_stage)))) != epochs.end();
 		};
-		if (!Frame::PostChain::On() || !runs(Frame::SegmentId::Post) || !runs(Frame::SegmentId::Deferred) || !runs(Frame::SegmentId::Start) || !runs(Frame::SegmentId::Ui))
+		if (!runs(Frame::SegmentId::Post) || !runs(Frame::SegmentId::Deferred) || !runs(Frame::SegmentId::Start) || !runs(Frame::SegmentId::Ui))
 			RenderGraph::Fatal("ImageSpace", "not every CS stage with ImageSpace steps runs in this mode");
 		for (std::size_t p = 0; p < state.post.size(); ++p) {
 			auto& client = state.post[p];
@@ -102,7 +100,6 @@ namespace RenderGraph::Engine::ImageSpace
 			if (Usable())
 				Flush();
 			CheckEndOfFrame(a_source, a_final);
-			chain.copyDrawn = false;
 			chain.scratchWritten = false;
 			chain.taaRouted = false;
 			chain.inEndOfFrame = true;
@@ -189,32 +186,25 @@ namespace RenderGraph::Engine::ImageSpace
 		return a_out.input && a_out.output;
 	}
 
-	void WorldPostProcess(std::uint32_t a_target, const std::function<void()>& a_engine)
+	void WorldPostProcess(std::uint32_t a_target)
 	{
-		// The engine's body is never entered, unless another mod hooks it. Its steps' families decide themselves whether CS draws them.
+		CheckOtherPluginsHooksOnce();
 		// VL's render comes first: Main::Draw ran it before RenderPostProcess, whose reads take its activity, colour and targets.
-		if (NativePost::Native(NativePost::Family::kPost)) {
-			ORGVolumetricLighting::Get().RenderNative();
-			NativePost::ReadB();
-			NativePost::RunNativeBody(a_target);
-			return;
-		}
+		ORGVolumetricLighting::Get().RenderNative();
 		NativePost::ReadB();
-		a_engine();
+		NativePost::RunNativeBody(a_target);
 	}
 
 	void NativeReflections()
 	{
-		if (NativePost::Native(NativePost::Family::kReflections) && NativePost::HasWorld("the reflections pass"))
+		if (NativePost::HasWorld("the reflections pass"))
 			NativePost::RunReflections();
 	}
 
 	void NativeWaterBlend()
 	{
-		// The blend object is ImageSpaceManager +0x200; the engine blends kWATER_1's parity (0x58) into kMAIN.
-		const auto base = NativePost::ManagerBase();
-		if (base && NativePost::Native(NativePost::Family::kWaterBlend) && NativePost::HasWorld("the water blend"))
-			(void)NativePost::RunWaterBlend(NativePost::Field<void*>(base, 0x200), 0x58, 1);
+		if (NativePost::ManagerBase() && NativePost::HasWorld("the water blend"))
+			NativePost::RunWaterBlend();
 	}
 
 	void StageNativeWater(const Native::WaterEffects::Work& a_work)
@@ -222,9 +212,11 @@ namespace RenderGraph::Engine::ImageSpace
 		NativeStart::Stage(a_work);
 	}
 
-	void WorldEndOfFrame(std::int32_t a_source, std::int32_t a_final, const std::function<void()>& a_engine)
+	void WorldEndOfFrame(std::int32_t a_source, std::int32_t a_final)
 	{
-		EofFamily(a_source, a_final, a_engine);
+		NativePost::ReadEndOfFrame();
+		if (NativePost::HasFrame("the end-of-frame effects"))
+			NativePost::RunEndOfFrame(a_source, a_final);
 	}
 
 	bool TaaResetDue()
