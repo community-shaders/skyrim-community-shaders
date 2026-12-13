@@ -1,13 +1,8 @@
-# Engine occlusion queries on the graph (Phase 5.5.5)
+# Engine occlusion queries on the graph
 
-`CS_ORG_OCCLUSION_QUERIES=1` (default off for now) moves both users of the engine's occlusion queries to the render graph: the
-sun's glare query and the decal occlusion test. Each draw is drawn by an ORG pass, ORG occlusion queries count it, and the engine's
-`GetQueryData` answers from that count. Neither the draws nor their `BeginQuery`, `EndQuery` and `GetData` reach D3D11. The flush
-reason `sky: sun occlusion query` and its `EngineDraws` scope are deleted (d89148df8).
-
-The sun needs the sky family (`CS_ORG_SKY=1`, `CS_ORG_ENGINE_CONSTANTS=1`). Without the sky family's sun client the sun's queries
-stay on D3D11, as with the switch off. The decal test needs neither: its family (`Features/DrawcallLimitFix/Features/DecalOcclusion`)
-is on with the switch alone.
+In the graph modes, the render graph answers both users of the engine's occlusion queries: the sun's glare query and the decal
+occlusion test. An ORG pass draws each draw, ORG occlusion queries count it, and the engine's `GetQueryData` answers from that
+count. The whole query ring is the graph's. Neither the draws nor their `BeginQuery`, `EndQuery` and `GetData` reach D3D11.
 
 ## The engine's queries (RE, AE 1.6.1170 and SE 1.5.97)
 
@@ -40,10 +35,12 @@ copy). The census saw both: "into kMAIN with DS kMAIN and with kPOST_ZPREPASS_CO
 
 ## How it works
 
-**The query mirror** (`src/RenderGraph/Engine/Queries/OcclusionQueries.{h,cpp}`). The switch detours `BeginQuery`, `EndQuery`
+**The query mirror** (`src/RenderGraph/Engine/Queries/OcclusionQueries.{h,cpp}`). Graph modes detour `BeginQuery`, `EndQuery`
 and `GetQueryData`. A port opens an `OcclusionQueries::Bracket` (a render-thread scope) around the engine call that begins, draws
 and ends a query. The first `BeginQuery` inside a bracket takes its ring slot for the graph: that call and its `EndQuery` go
-nowhere. A query begun outside any bracket is D3D11's, as before.
+nowhere. Each of these is an
+error (`EngineWork`): a query begun outside any bracket, a second query in one bracket, and an `EndQuery` or `GetQueryData` on a
+ring query that was never begun.
 
 **The ORG queries.** A `QueryRing` holds `PerRun()` occlusion queries per frame slot and a readback buffer of their counts. The
 client's pass resets its frame slot's range, counts each draw with one query, and resolves the range into the readback:
@@ -73,7 +70,7 @@ A frame slot's counts are also read at that slot's next commit, since the host h
 draw the graph did not draw (skipped, below) answers its last count at once.
 
 **The sun's draw** (`Features/DrawcallLimitFix/Features/Sky`). The sky family detours the sun's draw (SE 99958 / AE 106604)
-only with the switch on. Inside the bracket the engine's code runs unchanged; its SunOcclude pass reaches the families'
+in the graph modes. Inside the bracket the engine's code runs unchanged; its SunOcclude pass reaches the families'
 DrawTriShape taker, and the sky's capture latches it as it latches a batch's draws (`TryLatchDraw`: the shadow state, the
 engine constants, the geometry). The program is `Sky.hlsl` built for ORG with `SKY_ORG_FACES` (one target), keyed by kMAIN's
 format and the depth target's. A third client, `cs.sky.sun` at the new `EngineQueries` anchor, has two passes:
@@ -81,7 +78,7 @@ format and the depth target's. A third client, `cs.sky.sun` at the new `EngineQu
 a null view at t17, as D3D11 unbinds a view of the bound depth target). The run's depth picks the pass that records. The
 headers and Cloud Shadows are null views: SunOcclude samples none of them. The draw goes through the client's run gate.
 
-**Skips.** With the switch on and the sun's client made, nothing of the sun's draw reaches D3D11. A draw the graph cannot take
+**Skips.** Nothing of the sun's draw reaches D3D11. A draw the graph cannot take
 is skipped and its query answers its last count, logged once per reason (`[DCLF] sky: a sun occlusion draw is skipped, its
 query answers its last count: ...`). Reasons: a view other than kMAIN with kMAIN's depth or the Z-prepass copy, the graph not
 able to draw now (not the render owner, the anchor not in the built graph or its ring full), a draw `TryLatchDraw` refuses
@@ -105,86 +102,64 @@ The read (SE 29262 / AE 30117, from the decal manager's update, AE `0x1401faca0`
 Not ready (0xFFFFFFFF) keeps the decal in state 4. A count is stored at `+0x40` and the entry released: a count of 0 drops the decal
 (state 7), any other count places it (state 5). Only zero against non-zero matters.
 
-**How it works** (`Features/DrawcallLimitFix/Features/DecalOcclusion`). The family detours the test with the switch on. Inside a
+**How it works** (`Features/DrawcallLimitFix/Features/DecalOcclusion`). The family detours the test. Inside a
 query bracket (`Bracket(1)`: a skipped test answers 1) the engine's test runs unchanged. Its passes' `SetupGeometry` (a second
 BSUtilityShader watcher: `Family::WatchSetupGeometry` now takes up to four per shader type) keeps the pass, and each draw reaches
 the family's DrawTriShape taker, which latches the geometry (leased) and the decal camera's view-projection
 (`ShadowCameras::CameraMatrices`, SetCameraData's port) times the shape's world, both relative to the camera. The viewport is the
-shadow state's. The test's run goes to the `DecalQueries` anchor, where the `cs.decals.occlusion` pass draws each shape's positions
+whole target: the shadow state's is still the last target's when the first shape is latched. The test's run goes to the `DecalQueries` anchor, where the `cs.decals.occlusion` pass draws each shape's positions
 into `kDECAL_OCCLUSION` (imported) with `RenderGraph/DecalOcclusion.hlsl` (depth test LessEqual and write, both faces, no pixel stage
-work), clearing it first when the decal asks. Each draw is counted by its own query of the run's range (up to 16), and the ring slot
+work), clearing it first when the decal asks. Each draw is counted by its own query (up to 8 a test), and the ring slot
 answers their sum (`QueryRing::Commit` with the slot named once per draw; `Harvest` sums a slot's queries). A test whose cull drew
 nothing answers 0 at once (`Bracket::Answer`), as D3D11 would.
+
+The engine tests every waiting decal in one frame, and its ring has 64 queries to give. Each test taps the anchor, the tap adds it
+to the frame's tests, and one pass draws them all in order (up to 256 draws a frame).
+
+The engine renders the target through the functions it renders the frame with, so the post-resolve's water blend and its kMAIN copy
+run in a test too. `DecalOcclusion::InTest` tells them apart from the frame's, and they do nothing there.
+
+**A test inside a test.** The engine calls the test once per decal and never inside another. A plugin's hook could. The inner test
+has its own draws, its own bracket and its own count. Both draw into the same depth target, so the outer test's draws so far run
+first. On D3D11 the outer query would also count the inner test's samples. Here it counts its own draws only, so an outer test that
+draws nothing of its own answers 0 where D3D11 would answer the inner test's count.
+
+**When tests run.** The engine makes `kDECAL_OCCLUSION` and tests decals only with `bDecalOcclusionQuery:Decals` on. It is off by
+default. Without the target there is no client, and a test is an error that names the setting.
+
+**Its parts.** The target's format and size come from the engine target set. A part that cannot be made (the hooks, the program, the
+depth target, the query ring, the client) stops the game and names it.
+
+**Native mode** runs no test. The game thread accepts each decal that waits for one, as a visible answer would
+(`SideEffects.cpp`, `AcceptQueuedDecals`).
 
 **Why its own anchor.** At a shared anchor an inactive client's passes still run in another client's runs. Their recorded query
 reset and resolve replay there and write zeros over the counts the inactive client's last run at that lease index left unread. So
 the decal tests are not at `EngineQueries`.
 
 **Skips** (logged once each, `[DCLF] decal occlusion: a decal test is skipped, its query answers visible`): the graph not able to
-draw now, the anchor not able to run, more than 16 draws, a shader other than BSUtilityShader, a skinned target (the bones are not
-latched), a draw that is not its pass's shape, an empty viewport, the geometry refused (`Family::LatchGeometry`), and a run not
+draw now, the anchor not able to run, more than 8 draws, more than 256 in the frame's tests, a shader other than BSUtilityShader, a skinned target (the bones are not
+latched), a draw that is not its pass's shape, the geometry refused (`Family::LatchGeometry`), and a run not
 submitted. A skipped test answers 1, so the engine places the decal as a visible one. Every DrawTriShape of a test is taken, latched
 or dropped, so none reaches D3D11. The one exception: a pass the dispatcher draws through another function than DrawTriShape still
 reaches D3D11 (logged once, `that draw reaches D3D11`), and the test is skipped.
 
-**Approximations.** Alpha-tested targets count as solid (no pixel stage), and back faces are drawn. Both only add samples, and the
-engine's read only asks whether there are any.
-
-## What stays the engine's
-
-- With the switch off, or without the sky's sun client (the sky family off, failed, or refused at setup), the sun's draw is the
-  engine's on D3D11. There is no vouch for it any more: under the flush latch that draw is skipped as unvouched, and its D3D11
-  query counts nothing (no glare).
-- With the switch off, or without the decal client (refused at setup), the decal test is the engine's on D3D11. Under the flush
-  latch its draws are skipped as unvouched, its D3D11 query counts nothing, and every tested decal is dropped.
+**Approximations.** Alpha-tested targets count as solid (no pixel stage), and back faces are drawn, so the counts are not
+D3D11's. The engine's read only asks whether there are any.
 
 ## Graph rebuilds
 
 The sun's client registers once at CS's setup, with the sky's clients, and joins at the setup's build. The decal client does the
-same at its family's setup. Nothing in play registers or imports again. The sun run's depth choice and a decal run's draw count,
-viewports and clear change the recording (its revision), not the graph.
+same at its family's setup. Nothing in play registers or imports again. The sun run's depth choice and a decal run's draw count
+and clear change the recording (its revision), not the graph.
 
 ## Switches and log lines
 
-- `CS_ORG_OCCLUSION_QUERIES=1`: the detours, the `EngineQueries` anchor and the sun's client, the `DecalQueries` anchor and the
-  decal client. The decal family logs `[DCLF] decal occlusion: on`, `the cs.decals.occlusion client registered at setup`, `the
-  first cs.decals.occlusion run drawn by the graph`; its status line counts tests, runs drawn and draws. The sun logs
-  `[ORG] occlusion queries: on`,
-  `[ORG] occlusion queries: cs.sky.sun.queries: 1 queries a run over N frame slots`, `[DCLF] sky: the cs.sky.sun client
-  registered at setup`, `[DCLF] sky: the first cs.sky.sun run drawn by the graph`.
-- `CS_ORG_OCCLUSION_QUERY_LOG=1` (alone): only the `GetQueryData` detour, which forwards to D3D11 and logs its answers. It is
-  the reference for a comparison.
+- The decal family logs `[DCLF] decal occlusion: on`, `the cs.decals.occlusion client is made` and `the first cs.decals.occlusion run
+  drawn by the graph`. Its status line counts tests, runs drawn and draws. The sun logs `[ORG] occlusion queries: on`, `cs.sky.sun.queries:
+  1 queries a run` and `[DCLF] sky: the first cs.sky.sun run drawn by the graph`.
+- `CS_ORG_OCCLUSION_QUERY_LOG=1` in plain D3D11 mode: only the `GetQueryData` detour, which forwards to D3D11 and logs its answers. It
+  is the reference for a comparison.
 - Both modes log the first 12 answers (`[ORG] occlusion queries: ring slot N read M samples (the graph's count)` or `(D3D11's
   count)`), then a summary per ring slot every 100 answers (`... N reads, samples last, min, max, mean; K not-ready polls`).
-- The sky's status line ends with the mirror's counters: answers from the graph and from D3D11, not-ready polls, skips, waits.
-
-## Testing
-
-`tools/cs-ab/scenarios/sun-query-org1.env` (the latch census switches with the queries on) against `sun-query-org0.env` (the
-queries off, the flush latch off so D3D11 draws and counts the sun, `CS_ORG_OCCLUSION_QUERY_LOG=1`). Whiterun at 16:00 in clear
-weather: shots facing the sun (`sun-240`, `sun-200`, `sun-280`), away from it (`sun-away`) and up (`sun-high`), then
-Dragonsreach. Look for:
-
-- the same glare in the shots facing the sun, and none facing away;
-- the per-slot summaries: counts of the same order in both runs at the same camera (exact equality is not expected: the
-  frames differ), zero or near zero facing away;
-- org1's census without the sun's draw (no entry "through AE 106604"), and no `[E] [ORG] flush latch: engine ...` line for it;
-- no `a sun occlusion draw is skipped` line in a world frame, no device loss, no `Render graph disabled`.
-
-Not verified without a build and a run: everything here. Risks to look at first: the readback's layout against the resolve's
-offsets, the Vulkan query begun inside RasterProgram's pass with a secondary list, the second call's depth target (assumed the
-Z-prepass copy from the census), and the sun program's first build at the first sun draw (no manifest entry on a first run).
-
-The decal test: `tools/cs-ab/scenarios/decal-query-org1.env` against `decal-query-org0.env` (the same pair of switch sets, a melee
-fight in Riverwood whose hits leave blood decals, then the camera on the ground). Look for:
-
-- blood decals on the ground in both runs (their placement is random: compare that there are some);
-- `[DCLF] decal occlusion: the first cs.decals.occlusion run drawn by the graph` in org1, and the graph's counts above 0 for most
-  tests (org0's D3D11 counts for comparison);
-- org1's census without a draw "through AE 36562", and no `[E] [ORG] flush latch: engine ...` line for it;
-- the `a decal test is skipped` reasons, if any, and no device loss.
-
-Risks for the decal test: whether melee blood decals are tested at all (the state-3 decals are those with the decal's `+0x30` set;
-if the fight makes none, impact decals from arrows or spells at a wall are the next try); the clip rows' convention (a transposed
-product puts every draw off screen, so every count reads 0 and every tested decal is dropped); the depth range the shadow state
-holds at the test, which runs before `Main::Draw`; and the viewport, read from the shadow state.
+- The sky's status line ends with the mirror's counters: answers from the graph, not-ready polls, skips, waits.

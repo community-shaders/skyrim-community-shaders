@@ -64,7 +64,7 @@ mechanism below unless the row says otherwise.
 | Tonemap (55, 56) | HDR Render | bloom, source, luminance | the HDR output (`kIMAGESPACE_TEMP_COPY` when TAA or an upscaler follows, else the destination) | **Built** (5.5.4, ISHDR's `BLEND` build): the draw the engine makes when Effects11 does not replace the HDR effect, with Post Processing's passthrough or the vanilla tonemap. The fade form implies the plain one's shapes and back. |
 | VL / lens flare composite (114-116) | 99024 (+0x190 helper, 100493) | VL target, lens flare target | the pre-tonemap source | **Built** (ISCompositeLensFlareVolumetricLighting) |
 | SIL composite (146 / 147) | 99024 (+0x1d8, 100528) | | | **Built** (parity wave): ISSILComposite in the composites' scope; ISSILRawInd since round 2 |
-| IB lens flares (105, 119-122, 124) | 99024 (+0x180, 100481) | | `kIBLENSFLARES_*` | **Built** (round 2): ISDownsample (119), ISBlur (105) and ISIBLensFlares (124); the compute downsamples 121/122 and ISExp (123) Next |
+| IB lens flares (105, 119-122, 124) | 99024 (+0x180, 100481) | | `kIBLENSFLARES_*` | Not drawn. CS turns them off when the engine starts. Turned on (the console's `ToggleIBLF`), they are an error that names them. |
 | ISCopy (34, 35, 37, 38) | 99024, 99023, and the callers in R4's table | an engine target | an engine target | **Built** (5.5.4, ISCopy.hlsl dual-target): inside a scope as part of it, else each call a scope of its own. Since the parity wave a copy from `kFRAMEBUFFER` reads the back buffer's import (the engine's SRV of it), and ISCopyScaleBias (36) and ISCopyTextureMask (41) draw through ISCopy.hlsl's ORG vertex stage. |
 | VL apply (103) and the VL CS blur (106/107 via +0x188) | RenderWorldPostProcess (100430) | depth, shadow maps | `kVOLUMETRIC_LIGHTING_*` | Next. 106/107 and CS's own `ISVolumetricLightingGenerateCS` / `RaymarchCS` / `BlurHCS` / `BlurVCS` are compute: `DispatchCSShader` (75532 / 77329) with CS's replacement chosen in `CSShadersSupport::Renderer_DispatchCSShader` (Hooks.cpp). The compute form of this mechanism latches the dispatch there: CS b0 from the capture (`Find(Current(), Compute, 0)` after `OnDispatch`), the CS SRVs/UAVs from the shadow state's CS slots, group counts into a gate entry (`OpenDispatch`). |
 | SSAO (SAO 132-145, `RenderSSAO` 100520 / 107245; compute set 134/135/137/145 via 100526) | RenderWorld | depth, normals, motion vectors, last frame's AO | SAO targets, then composite into kMAIN | **Built** (wave 3): CameraZ, Minify, MinifyContrast, RawAO, RawAONoTemporal, BlurH, BlurV through the explicit-target Render. The composites 138-140 since 5.5.4 (below, "5.5.4: the remainder"): the feature inputs CS's headers read are bound by published id. The compute set is not used by a vanilla frame (the census saw none) and is not taken. |
@@ -72,7 +72,7 @@ mechanism below unless the row says otherwise.
 | DOF (3: 58, 11 or the CS blur 112/113, 45-47) and the distant blur (49-51) | 99023 slot 3 | downsample, swap, depth, underwater mask | the chain's target | **Built** (w3-slots): ISDepthOfField*/ISDistantBlur* and the compute blur 112/113 (ISBlurCS's DOF build), each call a scope of its own. The downsample (58) and the raster blur (11) are Next. |
 | Radial blur (5: 52-54), full-screen blur (6), get hit (7: 34, 10, 40) | 99023 slots 5-7 | | | **Built**: the radial blur (w3-slots), and since 5.5.4 the blur composites' draws (ISBlur 65-71, ISNonHDRBlur 72-78), ISCopy and ISDoubleVision (dual-target), each draw outside a scope a scope of its own |
 | Refraction (1: 39) | 99023 slot 1 | src, `kREFRACTION_NORMALS` | the chain's target | **Built** (w3-slots, its own scope) |
-| FXAA (2) | 99023 slot 2 | | | **Built** (round 2): ISFXAA.hlsl's ORG pixel stage, each call a scope of its own |
+| FXAA (2) | 99023 slot 2 | the chain's source | the chain's target | **Built**: ISFXAA.hlsl's ORG pixel stage. Its constants are one over the source's size. Upscaling turns the engine's FXAA off, but only while that feature is loaded. |
 | World map (0: 43/44), Map (8: 42) | 99023 slot 0, the map menu | | | ISWorldMap built. ISMap (parity wave): taken with no pass, its vanilla VS writes no SV_Position so its draw rasterizes nothing (inferred) |
 | Local map (98) | 16094 | `kLOCAL_MAP_SWAP` | `kLOCAL_MAP` | **Built** (parity wave): ISLocalMap.hlsl dual-target, each call a scope of its own |
 | Water displacement (31: 86-94) | 31385 / 32176, the water system's displacement update | its own simulation targets | `kWATER_DISPLACEMENT*` | **Built** (5.5.4): 31385 / 32176 is a scope (`ScopeKind::Water`, two runs), ISWaterDisplacement.hlsl dual-target (the heightmaps' four neighbour coordinates made in the pixel shader). The ripple makers (88, 89) draw their own quads: their vertex stage (ISWaterDisplacement.hlsl's ORG build, `PullRippleVertex`) pulls the shape DrawTriShape gets by device address (`EffectInfo::geometry`, TakeDraw's `LatchGeometry`: the addresses ride the latch's PerFrame words, which they do not read), and the gate opens the draw with its index count. A ripple each run: more than the scope's runs in a frame are refused. |
@@ -200,7 +200,8 @@ engine's draw uses, whether Render set it (the whole target), the caller did (th
 the reflections draw into the top-left part of their targets). The viewport must be whole pixels (within 1/64, as the
 dynamic-resolution sizes are float products), inside the output, with depth 0 to 1. All of that is the draw's shape. A shape
 with a pass takes the draw's constants (`Constants::Capture(kDrawStages)`, then `Find(use, Pixel, 2)` and `Find(use, Pixel,
-12)`) and joins the batch instead of drawing. Anything else is drawn by the engine, after the pending batch runs.
+12)`) and joins the batch instead of drawing. A draw with no pass is an error that names the effect and
+the reason ("Failure" below). The engine never draws it.
 
 **Mip targets.** The SAO camera-Z levels (`kSAO_CAMERAZ_MIP_LEVEL_*`) have no texture of their own: each is an RTV and an SRV of
 one mip of another target's texture. A shape names such a target as the texture's target with the mip (`WithMip`; logged as
@@ -283,24 +284,28 @@ own, which is what the capture does already.
 | The engine's targets made again (a resize) | The new import (`FrameAnchors::EngineTarget`) already asks every anchor's graph to be built again; the client registers the same shapes on the new imports into that build. No build of its own. |
 | Registration itself | Once, at Setup, before the main menu's first build point. |
 
-## Fallbacks and failure
+## Failure
 
-- Per draw, to the engine (each reason logged once per effect, `Util::ReasonLog`): not selected, ineligible (above), a shape the
-  shadow state does not describe fully, a shape the session did not register, a scope that used its runs, an anchor whose graph
-  does not hold the registration yet (before the first build, or for one build point after a resize) or whose ring is full. These
-  are inherent refusals, at info.
-- Failures, at error (`<effect> failed on the graph and stays with the engine`): constants the capture does not hold for the draw,
-  or a ring chunk missing. On the primary path these should not happen.
-- Per shape, at Setup: an import that fails, a viewport entirely outside this resolution's target, a blend without an ORG form
-  (blend factor, dual source): `<effect> into <target> has no pass this session (<reason>)`. A program that does not build leaves
-  its pass out of the graph (error).
-- Under the flush latch (flush.md) no ImageSpace draw is vouched for: a draw the engine still makes (an effect the port does not
-  cover, any refusal or failure above) is skipped with its `[E]` line and counted by the census. Draws of effects the port does not
-  cover are named every 300 frames (the summary line, "5.5.4: the remainder"). Volumetric Lighting's render, apply and blurs are its own port's (5.5.3). 5.5.3 deleted `imagespace: volumetric
-  lighting compute`; 5.5.4 deleted `shape refused`, `shape not in the manifest`, `failed on the graph` and `effect not on the
-  graph`.
-- A failed anchor epoch (`onFailed`) returns every effect to the engine for the session. A batch that does not draw after `CanRun`
-  allowed it loses those draws for that frame (counted as `missed`, logged as an error).
+Each image-space effect is one of CS's steps. When it cannot be one, it is a tap error (`NoPass`) that names the effect and why:
+no pass for the effect, a shape the shadow state does not describe, constants the capture does not hold, a step the recipe did not
+arm. Development builds stop there. Release builds log it once and leave the draw out.
+
+An effect that rasterizes nothing (ISMap, whose vanilla vertex shader writes no position) sets its targets and draws nothing.
+
+A batch that does not draw after `CanRun` allowed it loses those draws for that frame (counted as `missed`, logged as an error).
+
+The end-of-frame chain works the same way in each graph mode. The world map, the pre-tonemap composites, HDR and each slot are
+steps. A frame without its inputs, steps that were not registered, and a slot whose effect has no steps are errors. So are the
+engine's indirect lighting (SIL) and the image-based lens flares when something turns them on.
+
+### What still calls the engine's functions
+
+- **Another DLL's hook.** When another DLL hooks an effect, a composite, HDR or an end-of-frame slot, CS calls the engine's
+  function so that the hook runs. The effects inside it are still CS's steps.
+- **The snow pass** (`RenderWorldImageSpace`'s improved snow, SE 100537, AE 107267). The engine's function runs, and its
+  effects are taken where they are drawn.
+- **Guest's menu 3D scenes**: their HDR runs in the engine's container.
+- Calls before CS's setup.
 
 ## Switches and log lines
 
@@ -469,12 +474,6 @@ until published. A draw without PerGeometry constants bound (ISCopy into kFRAMEB
 that call's shader, with `not covered` or `covered, <the refusal or failure>`; outside them, when the technique is an ImageSpace shader
 (`State::currentShader`, such as a BSBatchRenderer pass), with `outside the hooked ImageSpace calls`; and `during a batch's run` or
 `not the render owner` when the port did not look at the draw.
-
-**Left with the engine, by reason:** ISCopyScaleBias and ISCopyTextureMask (their vertex shaders move the coordinates); a copy
-from `kFRAMEBUFFER` (no SRV: the main frame's screenshot copies); ISSimpleColor and the menu 3D chain (the menu views lane, a
-manager rectangle); ISMap and ISLocalMap (the map views, p5-menus; ISWorldMap and ISWorldMapNoSkyBlur are covered, each call a scope of its own); ISAlphaBlend (the race menu's tint masks, loaded
-textures, not engine targets); the lens flares, IB lens flares, SIL composite, FXAA, noise, snow SSS, TAA forms, the
-dynamic-resolution upsample, ISUnderwaterMask until the 300-frame line names them in play.
 
 **Rebuilds.** None during play from this work. A feature id the composite declares that is published after the graph's first build
 builds every graph once (`PublishedResources::IsDeclarable`), at that publish (in the main menu for the ported features).

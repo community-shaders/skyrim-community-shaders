@@ -28,7 +28,7 @@ which maps BSLensFlare to `ISLensFlare.hlsl` and the misspelled `ISLigthingCompo
 (+0x128), so that field holds leftover heap bytes (an AE crash dump showed `0x001000f208000036`) and is never read for it.
 Its fxp name (+0x88) is `LensFlare`; its cache key uses `ISLensFlare` instead.
 
-The A/B scenarios (`is-sources-0.env`, `is-sources-1.env`) went with the switch. FXAA runs only with the game's FXAA setting on.
+The A/B scenarios (`is-sources-0.env`, `is-sources-1.env`) went with the switch. FXAA runs only with the game's FXAA setting on and Upscaling not loaded.
 
 ## How each source was checked
 

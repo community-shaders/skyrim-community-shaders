@@ -1,18 +1,19 @@
 // The engine functions ImageSpace detours in graph mode, and the check for other mods' hooks on them.
 
 #include "RenderGraph/Engine/ImageSpace/Hooks.h"
+#include "Features/DrawcallLimitFix/Features/DecalOcclusion/DecalOcclusion.h"
+#include "RenderGraph/Engine/CodeCheck.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
+#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
 #include "RenderGraph/Engine/ImageSpace/StartSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
-#include "RenderGraph/Engine/CodeCheck.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/PostChain.h"
@@ -44,13 +45,9 @@ namespace RenderGraph::Engine::ImageSpace
 				const auto* effect = static_cast<const RE::ImageSpaceEffect*>(a_effect);
 				const auto* shader = static_cast<const RE::BSImagespaceShader*>(effect);
 				const bool covered = EffectOf(shader) >= 0;
-				EngineCall(shader, [&] {
-					const bool scoped = InScope(shader, [&] {
-						WithEffect(shader, false, covered ? Ineligible(a_quad, kEffects[static_cast<std::size_t>(EffectOf(shader))].geometry) : std::string_view{},
-							[&] { RenderOrNative(shader, a_param, a_quad, [&] { func(a_effect, a_quad, a_param); }); });
-					});
-					if (!scoped)
-						func(a_effect, a_quad, a_param);
+				InScope(shader, [&] {
+					WithEffect(shader, false, covered ? Ineligible(a_quad, kEffects[static_cast<std::size_t>(EffectOf(shader))].geometry) : std::string_view{},
+						[&] { RenderStep(shader, a_param, a_quad); });
 				});
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -66,19 +63,15 @@ namespace RenderGraph::Engine::ImageSpace
 					return;
 				}
 				const bool covered = EffectOf(a_shader) >= 0;
-				EngineCall(a_shader, [&] {
-					const bool scoped = InScope(a_shader, [&] {
-						WithEffect(a_shader, false, covered ? IneligibleExplicit(a_geometry, kEffects[static_cast<std::size_t>(EffectOf(a_shader))].geometry) : std::string_view{},
-							[&] { RenderOrNative(a_shader, nullptr, a_geometry, [&] { func(a_shader, a_geometry); }, true); });
-					});
-					if (!scoped)
-						func(a_shader, a_geometry);
+				InScope(a_shader, [&] {
+					WithEffect(a_shader, false, covered ? IneligibleExplicit(a_geometry, kEffects[static_cast<std::size_t>(EffectOf(a_shader))].geometry) : std::string_view{},
+						[&] { RenderStep(a_shader, nullptr, a_geometry, true); });
 				});
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief BSImagespaceShader::DispatchComputeShader (100952 / 107734). Taken at DispatchCSShader. */
+		/** @brief BSImagespaceShader::DispatchComputeShader (100952 / 107734). */
 		struct DispatchComputeShader
 		{
 			static void thunk(RE::BSImagespaceShader* a_shader, std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z)
@@ -87,13 +80,7 @@ namespace RenderGraph::Engine::ImageSpace
 					func(a_shader, a_x, a_y, a_z);
 					return;
 				}
-				EngineCall(a_shader, [&] {
-					const bool scoped = InScope(a_shader, [&] {
-						WithEffect(a_shader, true, IneligibleDispatch(), [&] { DispatchOrNative(a_shader, { a_x, a_y, a_z }, [&] { func(a_shader, a_x, a_y, a_z); }); });
-					});
-					if (!scoped)
-						func(a_shader, a_x, a_y, a_z);
-				});
+				InScope(a_shader, [&] { WithEffect(a_shader, true, IneligibleDispatch(), [&] { DispatchStep(a_shader, { a_x, a_y, a_z }); }); });
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -224,6 +211,10 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			static std::int32_t thunk(void* a_blend, std::int32_t a_source, std::int32_t a_destination)
 			{
+				// A decal occlusion test renders its target through the same post-resolve, before the frame has drawn anything. The count
+				// needs no blend, and as the frame's blend it would end the frame's first stage before the test's own draws.
+				if (Usable() && DCLF::Features::DecalOcclusion::InTest())
+					return a_source;
 				if (NativePost::WorldNative(NativePost::Family::kWaterBlend))
 					return NativePost::RunWaterBlend(a_blend, a_source, a_destination);
 				if (IS().on)
@@ -283,46 +274,13 @@ namespace RenderGraph::Engine::ImageSpace
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief DrawTriShape (75477 / 77263). Any draw other than the current effect's runs the batch first. */
+		/** @brief DrawTriShape (75477 / 77263). An engine draw runs the batch first. */
 		struct DrawTriShape
 		{
 			static void thunk(void* a_renderer, void* a_shape, std::uint32_t a_start, std::uint32_t a_triangles)
 			{
-				auto& state = IS();
-				if (state.on && !state.flushing && FrameAnchors::IsRenderOwner()) {
-					// Only the manager's quad is an effect's draw. Other shapes in the scope go to the engine and must not reach TakeDraw.
-					// DrawTriShape gets the renderer data, not the geometry, so compare against the quads' renderer data.
-					const auto* manager = CS_ENGINE_READ(ImageSpace, CapturePoint, RE::ImageSpaceManager::GetSingleton());
-					const auto* base = reinterpret_cast<const std::byte*>(manager);
-					const auto rendererDataOf = [&](std::size_t a_offset) -> const void* {
-						auto* geometry = manager ? *reinterpret_cast<RE::BSGeometry* const*>(base + a_offset) : nullptr;
-						return geometry ? geometry->GetGeometryRuntimeData().rendererData : nullptr;
-					};
-					const bool quad = a_shape && (a_shape == rendererDataOf(0x48) || a_shape == rendererDataOf(0x50));
-					const bool geometry = a_shape && state.current && kEffects[state.current->effect].geometry;
-					state.drawShape = a_shape;
-					state.drawStart = a_start;
-					state.drawTriangles = a_triangles;
-					// The underwater mask draws several shapes in one call. One whose pass is already batched starts a new run.
-					if ((quad || geometry) && state.scopeDepth > 0 && state.current && state.current->eligible && !state.current->compute &&
-						(!state.current->drew || geometry)) {
-						// TakeDraw applies state before DrawTriShape would, so set this shape's vertex description first.
-						// Otherwise the input layout uses the previous draw's. VertexDesc is at +0x10 of BSGraphics::TriShape.
-						const auto shapeDesc = *reinterpret_cast<const std::uint64_t*>(static_cast<const std::byte*>(a_shape) + 0x10);
-						auto& shadow = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-						if (shadow.vertexDesc != shapeDesc) {
-							shadow.vertexDesc = shapeDesc;
-							shadow.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_VERTEX_DESC);
-						}
-						if (TakeDraw())
-							return;
-					} else if ((quad || geometry) && state.current && !state.current->compute) {
-						NoPassDraw(state.current->shader, false, state.current->covered ? state.lastRefusal.empty() ? "not taken" : state.lastRefusal.c_str() : "an effect CS does not cover");
-						return;
-					} else
-						Flush();
-				}
-				// What CS did not take is the engine's own draw.
+				if (const auto& state = IS(); state.on && !state.flushing && FrameAnchors::IsRenderOwner())
+					Flush();
 				func(a_renderer, a_shape, a_start, a_triangles);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -367,7 +325,7 @@ namespace RenderGraph::Engine::ImageSpace
 				if (!InModule(target, OwnModule()))
 					check(Family::kEof, fmt::format("the HDR effect's call site in RenderEndOfFrameEffects leads to {:#x}, outside Community Shaders", target));
 			}
-			// The slot effects CS stages natively: Render (slot 1) and UpdateParams (slot 7) must be the game's or CS's (Legacy Graphics
+			// The slot effects CS stages: Render (slot 1) and UpdateParams (slot 7) must be the game's or CS's (Legacy Graphics
 			// Compatibility wraps the depth of field's Render).
 			const auto foreignSlot = [&](std::uint32_t a_slot, std::string a_why) {
 				config.foreignSlots |= static_cast<std::uint8_t>(1u << a_slot);
@@ -383,7 +341,7 @@ namespace RenderGraph::Engine::ImageSpace
 					foreignSlot(6, why);
 					foreignSlot(7, why);
 				}
-			for (const std::uint32_t slot : { 1u, 3u, 5u, 6u, 7u }) {
+			for (const std::uint32_t slot : { 0u, 1u, 2u, 3u, 5u, 6u, 7u }) {
 				const auto* object = effect(slot);
 				if (!object)
 					continue;
@@ -405,23 +363,13 @@ namespace RenderGraph::Engine::ImageSpace
 			logger::info("[ORG] native post chain: foreign hook check done (families on the engine path for a foreign hook: {:#x})", config.foreign);
 		}
 
-		/** @brief DispatchCSShader (75532 / 77329). Any other engine dispatch runs the batch first. */
+		/** @brief DispatchCSShader (75532 / 77329). An engine dispatch runs the batch first. */
 		struct DispatchCSShader
 		{
 			static void thunk(void* a_renderer, void* a_shader, std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z)
 			{
-				auto& state = IS();
-				if (state.on && !state.flushing && FrameAnchors::IsRenderOwner()) {
-					if (state.scopeDepth > 0 && state.current && state.current->eligible && state.current->compute && !state.current->drew) {
-						if (TakeDispatch(a_x, a_y, a_z))
-							return;
-					} else if (state.current && state.current->compute) {
-						NoPassDraw(state.current->shader, true, state.current->covered ? "not taken" : "an effect CS does not cover");
-						return;
-					} else
-						Flush();
-				}
-				// What CS did not take is the engine's own dispatch.
+				if (const auto& state = IS(); state.on && !state.flushing && FrameAnchors::IsRenderOwner())
+					Flush();
 				func(a_renderer, a_shader, a_x, a_y, a_z);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

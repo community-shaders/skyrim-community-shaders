@@ -10,7 +10,6 @@
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <string_view>
 
 namespace RenderGraph::Engine::ImageSpace
@@ -35,14 +34,14 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief Setup. The kept textures and every step client, declared on their variables. A missing engine target is fatal. */
 	void DeclareSteps();
 
-	/** @brief An ImageSpace draw with no CS pass in native mode. Fatal in development builds, logged once in release. Draws nothing. */
+	/** @brief An ImageSpace draw with no CS pass. Fatal in development builds, logged once in release. Draws nothing. */
 	void NoPassDraw(const RE::BSImagespaceShader* a_shader, bool a_compute, std::string_view a_why);
 
-	/** @brief True when a CS step takes the draw and the caller should skip the engine's. */
-	bool TakeDraw();
+	/** @brief Stages the current effect's draw, from the armed step's rows, as the step of the scope it is in. A draw in none is an error. */
+	void TakeDraw();
 
-	/** @brief True when a CS step takes the dispatch and the caller should skip the engine's. */
-	bool TakeDispatch(std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z);
+	/** @brief TakeDraw for a dispatch. */
+	void TakeDispatch(std::array<std::uint32_t, 3> a_groups);
 
 	std::string_view Ineligible(const void* a_geometry, bool a_geometryEffect);
 
@@ -59,7 +58,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void LeaveScope();
 
-	/** @brief The draw is taken when the effect is covered and a_ineligible gives no reason. */
+	/** @brief Runs a_call with a_shader's effect as the current one. A reason in a_ineligible refuses its step. */
 	template <class Call>
 	void WithEffect(const RE::BSImagespaceShader* a_shader, bool a_compute, std::string_view a_ineligible, Call&& a_call)
 	{
@@ -68,38 +67,28 @@ namespace RenderGraph::Engine::ImageSpace
 		EffectScope scope{ .shader = a_shader, .effect = index >= 0 ? static_cast<std::size_t>(index) : 0, .compute = a_compute };
 		if (index >= 0 && kEffects[scope.effect].compute == a_compute) {
 			scope.covered = true;
-			scope.eligible = a_ineligible.empty();
-			if (!scope.eligible)
-				Refuse(a_ineligible, scope.effect);
+			scope.refusal = a_ineligible;
 		}
 		const auto previous = state.current;
 		state.current = scope;
 		a_call();
-		if (state.current->eligible && !state.current->drew)
-			state.fallbacks[scope.effect]->Report(a_compute ? "it ran without DispatchCSShader; its dispatches stay the engine's" :
-															  "it drew without DrawTriShape; its draws stay the engine's");
 		state.current = previous;
 	}
 
-	/**
-	* @brief Runs a_call in the enclosing scope, or in one of its own outside every scope.
-	* False when no scope could be entered, and a_call did not run.
-	*/
+	/** @brief Runs a_call in the enclosing scope, or in one of its own outside every scope. */
 	template <class Call>
-	bool InScope(const RE::BSImagespaceShader* a_shader, Call&& a_call)
+	void InScope(const RE::BSImagespaceShader* a_shader, Call&& a_call)
 	{
 		auto& state = IS();
 		if (state.scopeDepth > 0) {
 			a_call();
-			return true;
+			return;
 		}
 		const auto index = EffectOf(a_shader);
 		const auto id = index >= 0 ? kEffects[static_cast<std::size_t>(index)].id : Effects::ISCopy;
 		const bool flowCopy = index >= 0 && id == Effects::ISCopySubRegionCS && FlowCopyBound();
 		const bool lensFlare = index >= 0 && (id == Effects::ISLensFlare || id == Effects::ISLensFlareVisibility);
 		EnterScope(flowCopy ? ScopeKind::FlowMap : lensFlare ? ScopeKind::LensFlare : ScopeKind::Effect);
-		if (state.scopeDepth == 0)
-			return false;
 		const FlowCopyGuard flow(flowCopy);
 		const WorldScope world = index < 0                     ? WorldScope::None :
 		                         id == Effects::ISWaterBlend                                                                 ? WorldScope::WaterBlend :
@@ -112,29 +101,18 @@ namespace RenderGraph::Engine::ImageSpace
 			a_call();
 			LeaveScope();
 		}
-		return true;
-	}
-
-	template <class Call>
-	void EngineCall(const RE::BSImagespaceShader* a_shader, Call&& a_call)
-	{
-		auto& state = IS();
-		state.callShaders.push_back(a_shader);
-		a_call();
-		state.callShaders.pop_back();
 	}
 
 	/**
-	* @brief The engine's Render for the current effect, or its native step: the step staged from the param's rows, without the
-	* engine's call.
+	* @brief The current effect's Render as a CS step: its rows from the param, or from the buffer an explicit Render's caller bound,
+	* with no engine state applied. An effect that cannot be built is an error naming it and draws nothing.
 	*/
-	void RenderOrNative(const RE::BSImagespaceShader* a_shader, const void* a_param, const void* a_geometry, const std::function<void()>& a_render,
-		bool a_explicit = false);
+	void RenderStep(const RE::BSImagespaceShader* a_shader, const void* a_param, const void* a_geometry, bool a_explicit = false);
 
 	/**
-	* @brief The engine's DispatchComputeShader (AE 0x1414f8be0: PreRender, the compute shader's Dispatch, PostRender), or its native
-	* step: the effect wrote its CS b0 rows before the call, and Renderer::DispatchCSShader (AE 0x140e49cb0) only applies state, binds
+	* @brief The current effect's DispatchComputeShader (AE 0x1414f8be0: PreRender, the compute shader's Dispatch, PostRender) as a CS
+	* step. The effect wrote its CS b0 rows before the call, and Renderer::DispatchCSShader (AE 0x140e49cb0) only applies state, binds
 	* that buffer and dispatches, so the step is staged from the buffer with neither.
 	*/
-	void DispatchOrNative(RE::BSImagespaceShader* a_shader, std::array<std::uint32_t, 3> a_groups, const std::function<void()>& a_dispatch);
+	void DispatchStep(RE::BSImagespaceShader* a_shader, std::array<std::uint32_t, 3> a_groups);
 }

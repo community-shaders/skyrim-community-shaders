@@ -268,7 +268,7 @@ namespace RenderGraph::Engine::ImageSpace
 		bool UiSceneKeyOf(Effects::ImageSpaceEffectEnum a_effect, StepKey& a_key, std::int32_t& a_source)
 		{
 			std::int32_t bound = -1, destination = -1;
-			StepSource::DrawTargets(false, bound, destination);
+			StepSource::DrawTargets(bound, destination);
 			a_source = -1;
 			if (destination < 0 || destination > 0xff)
 				return false;
@@ -441,9 +441,6 @@ namespace RenderGraph::Engine::ImageSpace
 				logger::info("[ORG] ImageSpace: {} waits for the build with the menu composites; it draws nothing until then (counted)", kEffects[a_effect].effectName);
 			return true;
 		}
-		if (IsUiSceneEffect(id))
-			if (const auto* spec = find.Part().SpecOf(entry))
-				CheckStepState(a_effect, *spec, { spec->key.output, spec->key.output1, -1 });
 		const auto before = client.batch.size();
 		const auto* spec = find.Part().SpecOf(entry);
 		StageStep(client, entry, spec, a_effect, a_compute, a_groups);

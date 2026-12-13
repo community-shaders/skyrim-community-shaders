@@ -108,7 +108,7 @@ namespace RenderGraph::Engine::ImageSpace
 	WorldScope WorldStepScope();
 
 	/**
-	* @brief Stages a world step by its key in the build the frame runs: the engine's draw (TakeWorldStep) or a native step
+	* @brief Stages a world step by its key in the build the frame runs: an effect's draw (TakeWorldStep) or a native step
 	* (NativeWorld.cpp). A step the frame's description at Begin has off, or that has no pass, is a mismatch.
 	*/
 	bool StageWorldKey(const StepKey& a_key, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);

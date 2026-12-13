@@ -177,11 +177,10 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			const auto draw = StepSource::DrawGeometry();
 			const auto* shape = static_cast<const DCLF::Family::TriShape*>(draw.shape);
-			const auto start = draw.start, triangles = draw.triangles, topology = draw.topology;
 			DCLF::Family::Geometry geometry;
 			auto owners = std::make_shared<DCLF::Family::Owners>();
 			std::string detail;
-			const auto result = DCLF::Family::LatchGeometry(shape, start, triangles, ~std::uint64_t(0), topology, geometry, *owners, &detail);
+			const auto result = DCLF::Family::LatchGeometry(shape, 0, draw.triangles, ~std::uint64_t(0), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, *owners, &detail);
 			if (result != DCLF::Family::GeometryResult::Ok)
 				return fmt::format("{} ({})", DCLF::Family::ReasonOf(result), detail);
 			if (geometry.firstIndex > 0xFFFF || geometry.stride > 0xFFFF)
@@ -289,14 +288,6 @@ namespace RenderGraph::Engine::ImageSpace
 			instance = start.masks++;
 			limit = kUnderwaterMaskInstances;
 			variant = instance;
-		}
-		// Checked once a session. A difference means our RE of the update is wrong.
-		if (start.scope == WorldScope::WaterDisplacement && StepSource::EngineStateBound()) {
-			const auto bound = static_cast<std::int32_t>(RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData().renderTargets[0]);
-			const auto planned = Variant::DisplacementTarget(variant);
-			static bool logged = false;
-			if (bound != planned && !std::exchange(logged, true))
-				logger::error("[ORG] ImageSpace: the water update's {} writes rt{}, and CS planned rt{}", kEffects[a_effect].effectName, bound, planned);
 		}
 		auto& client = state.post[static_cast<std::size_t>(PostPart::Start)];
 		const auto what = [&] { return fmt::format("water step {} (variant {:#x})", kEffects[a_effect].effectName, variant); };

@@ -3,8 +3,8 @@
 // Family 0 is the snapshot (ImageSpaceFrame), read once at Renderer::Begin (read point A) and at RenderWorldPostProcess's entry
 // (read point B), and CS's post state (the parities and the adapted luminance). Families 1 to 4 are the HDR effect, the end-of-frame
 // effects, the pre-tonemap composites and RenderWorldPostProcess's body. Their containers are not called: CS stages the steps from the
-// snapshot and writes back what engine code after the chain reads. A family stays on the engine's container only for a case CS does
-// not draw: another mod's hook, FXAA, SIL or the image-based flares.
+// snapshot and writes back what engine code after the chain reads. A family stays on the engine's container only under another mod's
+// hook.
 //
 // The globals are SE/AE pairs. SE's were matched statically and are untested at runtime.
 
@@ -361,7 +361,7 @@ namespace RenderGraph::Engine::ImageSpace
 				return rows;
 			}
 
-			/** @brief One end-of-frame slot effect the engine's RenderEffect draws: the slot, its source and its destination. */
+			/** @brief One end-of-frame slot effect's draw: the slot, its source and its destination. */
 			struct SlotCall
 			{
 				std::uint32_t slot = 0;
@@ -500,14 +500,25 @@ namespace RenderGraph::Engine::ImageSpace
 				return steps;
 			}
 
-			/** @brief The radial blur (ImageSpaceEffectRadialBlur::UpdateParams, AE 107752): two rows of the ImageSpace data, copied. */
-			std::vector<NativeStep> RadialSteps(const ImageSpaceFrame& a_f, bool a_ldr, bool& a_supported)
+			/**
+			* @brief FXAA (slot 2, bFXAAEnabled:Display). The engine's effect fills its four rows once, at construction, from the display size.
+			* Its pixel shader reads the first: one texel of the image.
+			*/
+			std::vector<NativeStep> FxaaSteps(const ImageSpaceFrame& a_f, const SlotCall& a_call)
 			{
 				std::vector<NativeStep> steps;
-				if (a_f.radialEffect < 0) {
-					a_supported = false;
-					return steps;
-				}
+				auto step = SlotStep(2, false, Effects::ISFXAA);
+				const auto [w, h] = a_f.Size(a_call.source);
+				SetId(step.rows, 0, 1.0f / w, 1.0f / h);
+				SetLegacySelector(step, false);
+				steps.push_back(std::move(step));
+				return steps;
+			}
+
+			/** @brief The radial blur (ImageSpaceEffectRadialBlur::UpdateParams, AE 107752): two rows of the ImageSpace data, copied. */
+			std::vector<NativeStep> RadialSteps(const ImageSpaceFrame& a_f, bool a_ldr)
+			{
+				std::vector<NativeStep> steps;
 				auto step = SlotStep(5, a_ldr, kEffects[static_cast<std::size_t>(a_f.radialEffect)].id);
 				SetId(step.rows, 0, a_f.D(0x130), a_f.D(0x134), a_f.D(0x138), a_f.D(0x13c));
 				SetId(step.rows, 1, a_f.D(0x144), a_f.D(0x148), a_f.D(0x140), 0.0f);
@@ -526,12 +537,17 @@ namespace RenderGraph::Engine::ImageSpace
 				return step;
 			}
 
+			/** @brief Whether the underwater data overrides the depth of field's param (mode 1). */
+			bool DofOverride(const ImageSpaceFrame& a_f)
+			{
+				return a_f.underwater == 1 && a_f.underwaterData;
+			}
+
 			/**
 			* @brief The depth of field (ImageSpaceEffectDepthOfField::Render and UpdateParams, AE 107385 and 107388; the underwater form
-			* 0x1414e5610): the downsample, the compute blur and the composites its step flags turn on. a_supported is false when a step needs
-			* what CS does not stage: the raster blur, or a composite whose param UpdateParams leaves as an earlier frame wrote it.
+			* 0x1414e5610): the downsample, the compute blur and the composites its step flags turn on. SlotGap says which flags it draws.
 			*/
-			std::vector<NativeStep> DofSteps(const ImageSpaceFrame& a_f, const SlotCall& a_call, bool a_ldr, bool& a_supported)
+			std::vector<NativeStep> DofSteps(const ImageSpaceFrame& a_f, const SlotCall& a_call, bool a_ldr)
 			{
 				using E = Effects;
 				std::vector<NativeStep> steps;
@@ -558,9 +574,8 @@ namespace RenderGraph::Engine::ImageSpace
 					distance = c[3];
 					range = c[2];
 				}
-				// UpdateParams writes one composite's param, picked by the flags, and points list entry 2 at the form of the mode.
-				const std::uint32_t written = flags[3] ? 3u : flags[4] ? 4u : 2u;
-				const bool override = a_f.underwater == 1 && a_f.underwaterData;
+				// UpdateParams points list entry 2 at the form of the mode.
+				const bool override = DofOverride(a_f);
 				E::ImageSpaceEffectEnum entry2 = flags[3] ? (form == 2 ? E::ISDistantBlurFogged : E::ISDepthOfFieldFogged) :
 				                                 flags[4] ? (form == 2 ? E::ISDistantBlurMaskedFogged : E::ISDepthOfFieldMaskedFogged) :
 				                                            (form == 2 ? E::ISDistantBlur : E::ISDepthOfField);
@@ -580,10 +595,6 @@ namespace RenderGraph::Engine::ImageSpace
 					steps.push_back(std::move(down));
 				}
 				if (flags[1]) {
-					if (!a_f.dofCompute) {
-						a_supported = false;
-						return {};
-					}
 					// BorrowTextures: the blur pair is rt26 and rt22 (rt25 and rt23 with usesLDR).
 					const std::int32_t blur = 0x1a - (a_ldr ? 1 : 0), swap = 0x16 + (a_ldr ? 1 : 0);
 					steps.push_back(DofBlurStep(a_f, a_ldr, false, blur, swap));
@@ -592,10 +603,6 @@ namespace RenderGraph::Engine::ImageSpace
 				for (std::uint32_t k = 2; k < 5; ++k) {
 					if (!flags[k])
 						continue;
-					if (k != written || (override && k != 4)) {
-						a_supported = false;
-						return {};
-					}
 					auto step = SlotStep(3, a_ldr, composites[k - 2]);
 					const auto [w, h] = a_f.Size(a_call.destination);
 					SetId(step.rows, 0, 1.0f / w, 1.0f / h);
@@ -727,13 +734,9 @@ namespace RenderGraph::Engine::ImageSpace
 			* @brief The world map (ImageSpaceEffectWorldMap::UpdateParams, AE 107802): the far blur from the camera's near and far, the blur row
 			* MapMenu writes, and half a texel of the destination.
 			*/
-			std::vector<NativeStep> WorldMapSteps(const ImageSpaceFrame& a_f, const SlotCall& a_call, bool& a_supported)
+			std::vector<NativeStep> WorldMapSteps(const ImageSpaceFrame& a_f, const SlotCall& a_call)
 			{
 				std::vector<NativeStep> steps;
-				if (a_f.worldMapEffect < 0) {
-					a_supported = false;
-					return steps;
-				}
 				auto step = SlotStep(0, false, kEffects[static_cast<std::size_t>(a_f.worldMapEffect)].id);
 				SetId(step.rows, 0, kDofNoRange, a_f.cameraNear, a_f.cameraFar - a_f.cameraNear, a_f.cameraFar * a_f.cameraNear);
 				const auto& dof = a_f.worldMapDof;
@@ -747,34 +750,60 @@ namespace RenderGraph::Engine::ImageSpace
 				return steps;
 			}
 
-			/**
-			* @brief The slots CS stages natively: the world map (0), refraction (1), the depth of field (3), the radial blur (5), the full-screen
-			* blur (6), get hit (7).
-			*/
-			bool SlotIsNative(std::uint32_t a_slot)
+			/** @brief Whether another mod hooks a slot's effect: the engine's RenderEffect then draws it. */
+			bool SlotIsForeign(std::uint32_t a_slot)
 			{
-				return a_slot != 2 && a_slot != 4 && a_slot < 8 && !(Settings().foreignSlots >> a_slot & 1u);
+				return (Settings().foreignSlots >> a_slot & 1u) != 0;
 			}
 
-			/** @brief A native slot's steps. a_supported is false when the frame's slot needs the engine's RenderEffect. */
-			std::vector<NativeStep> SlotSteps(const ImageSpaceFrame& a_f, const SlotCall& a_call, bool a_ldr, bool& a_supported)
+			/** @brief Why CS has no steps for an active slot this frame, or null. */
+			const char* SlotGap(const ImageSpaceFrame& a_f, std::uint32_t a_slot)
 			{
-				a_supported = SlotIsNative(a_call.slot);
-				if (!a_supported)
-					return {};
+				const auto& flags = a_f.dofSteps;
+				switch (a_slot) {
+				case 0:
+					return a_f.worldMapEffect < 0 ? "the world map's shader is not one CS covers" : nullptr;
+				case 3:
+					if (flags[1] && !a_f.dofCompute)
+						return "the depth of field's blur is set to its pixel shaders, and only the compute blur has steps";
+					{
+						// UpdateParams writes one composite's param, picked by the flags. Another one's holds an earlier frame's values.
+						const std::uint32_t written = flags[3] ? 3u : flags[4] ? 4u :
+						                                                         2u;
+						for (std::uint32_t k = 2; k < 5; ++k)
+							if (flags[k] && (k != written || (DofOverride(a_f) && k != 4)))
+								return "the depth of field draws a composite whose parameters this frame did not set";
+					}
+					return nullptr;
+				case 4:
+					return "the slot has no effect";
+				case 5:
+					return a_f.radialEffect < 0 ? "the radial blur's shader is not one CS covers" : nullptr;
+				default:
+					return nullptr;
+				}
+			}
+
+			/** @brief A slot's steps. SlotGap has said CS has them. */
+			std::vector<NativeStep> SlotSteps(const ImageSpaceFrame& a_f, const SlotCall& a_call, bool a_ldr)
+			{
 				switch (a_call.slot) {
 				case 0:
-					return WorldMapSteps(a_f, a_call, a_supported);
+					return WorldMapSteps(a_f, a_call);
 				case 1:
 					return RefractionSteps(a_f);
+				case 2:
+					return FxaaSteps(a_f, a_call);
 				case 3:
-					return DofSteps(a_f, a_call, a_ldr, a_supported);
+					return DofSteps(a_f, a_call, a_ldr);
+				case 5:
+					return RadialSteps(a_f, a_ldr);
 				case 6:
 					return FullBlurSteps(a_f, a_call, a_ldr);
 				case 7:
 					return GetHitSteps(a_f, a_ldr);
 				default:
-					return RadialSteps(a_f, a_ldr, a_supported);
+					return {};
 				}
 			}
 
@@ -869,15 +898,13 @@ namespace RenderGraph::Engine::ImageSpace
 
 			/**
 			* @brief One end-of-frame slot: its steps staged natively, then what its Render writes that engine code reads (refraction's drawn
-			* flags, the underwater mask's flag), or the engine's RenderEffect for a slot CS does not stage.
+			* flags, the underwater mask's flag), or the engine's RenderEffect for a slot another mod hooks.
 			*/
 			void RunSlot(const SlotCall& a_call, bool a_ldr)
 			{
 				auto& r = R();
 				const auto& g = G();
-				bool supported = false;
-				const auto steps = SlotSteps(r.frame, a_call, a_ldr, supported);
-				if (!supported) {
+				if (SlotIsForeign(a_call.slot)) {
 					ZoneScopedN("CS.PostNative.SlotEffect (engine RenderEffect)");
 					static REL::Relocation<void (*)(void*, std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t)> renderEffect{ REL::RelocationID(99025, 105676) };
 					renderEffect(RE::ImageSpaceManager::GetSingleton(), a_call.slot, static_cast<std::uint64_t>(a_call.source), static_cast<std::uint64_t>(a_call.destination), 0);
@@ -885,6 +912,7 @@ namespace RenderGraph::Engine::ImageSpace
 					return;
 				}
 				ZoneScopedN("CS.PostNative.SlotEffect");
+				const auto steps = SlotSteps(r.frame, a_call, a_ldr);
 				bool composite = false;
 				for (const auto& step : steps) {
 					Stage(step);
@@ -1160,9 +1188,10 @@ namespace RenderGraph::Engine::ImageSpace
 			r.state.resetPending = false;
 			f.screenshot = SaveScreenshotDue();
 			if (Frame::Driver::Current().frame % 300 == 0)
-				logger::info("[ORG] native post chain: {} steps staged natively; native frames hdr {} eof {} composites {} post {}, "
-							 "end-of-frame frames on the engine {} (last slots {:#x}); slot effects native {}, through RenderEffect {}; "
-							 "native reflections {} SSAO calls {} water blends {}, on the engine {} {} {}",
+				logger::info(
+					"[ORG] native post chain: {} steps staged natively; native frames hdr {} eof {} composites {} post {}, "
+					"end-of-frame frames on the engine {} (last slots {:#x}); slot effects native {}, through RenderEffect {}; "
+					"native reflections {} SSAO calls {} water blends {}, on the engine {} {} {}",
 					r.staged, r.native[0], r.native[1], r.native[2], r.native[3], r.engine[1], r.lastSlots, r.slotNative, r.slotEngine, r.native[4],
 					r.native[5], r.native[6], r.engine[4], r.engine[5], r.engine[6]);
 			r.frameNumber = Frame::Driver::Current().frame;
@@ -1415,9 +1444,16 @@ namespace RenderGraph::Engine::ImageSpace
 			return taken;
 		}
 
-		bool EofNativeFrame(const ImageSpaceFrame& a_f)
+		bool HasFrame(std::string_view a_what)
 		{
-			return a_f.read && a_f.readB && (a_f.slots & 0b100) == 0 && Chain().group.Registered();
+			const auto& f = R().frame;
+			const char* why = !f.read                     ? "the frame has no ImageSpace inputs from the game" :
+			                  !f.readB                    ? "the frame's inputs at the post chain's start were not read" :
+			                  !Chain().group.Registered() ? "the post chain's steps are not registered" :
+			                                                nullptr;
+			if (why)
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post, fmt::format("{}: {}; nothing is drawn", a_what, why));
+			return !why;
 		}
 
 		void RunEndOfFrame(std::int32_t a_source, std::int32_t a_final)
@@ -1426,6 +1462,11 @@ namespace RenderGraph::Engine::ImageSpace
 			auto& r = R();
 			auto& f = r.frame;
 			const auto base = ManagerBase();
+			for (std::uint32_t slot = 0; slot < 8; ++slot)
+				if (const char* why = (f.slots >> slot & 1u) && !SlotIsForeign(slot) ? SlotGap(f, slot) : nullptr) {
+					Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post, fmt::format("end-of-frame slot {} is not drawn: {}", slot, why));
+					f.slots &= static_cast<std::uint8_t>(~(1u << slot));
+				}
 			const auto route = RouteOf(f, a_source, a_final, SpareTarget());
 			// The active slot count and the last slot, as the engine counts them.
 			Field<std::int32_t>(base, 0x3c) = route.slotCount;

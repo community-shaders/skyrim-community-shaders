@@ -35,9 +35,8 @@ namespace RenderGraph::Engine::ImageSpace
 		inline constexpr std::uint8_t kUpsample = 29;
 		inline constexpr std::uint8_t kCapture = 30;  // a frozen world's capture frame copies the final target into kMENUBG
 		inline constexpr std::uint8_t kLensFlare = 31;  // the lens flares' visibility and sprite passes
-		inline constexpr std::uint8_t kIblf = 32;       // the image-based lens flares' downsamples, flares, blurs and sums
-		inline constexpr std::uint8_t kSaoCs = 33;      // the compute SAO, which Main::Draw runs before the chain
-		inline constexpr std::uint8_t kCount = 34;
+		inline constexpr std::uint8_t kSaoCs = 32;      // the compute SAO, which Main::Draw runs before the chain
+		inline constexpr std::uint8_t kCount = 33;
 	}
 
 	/**
@@ -95,13 +94,9 @@ namespace RenderGraph::Engine::ImageSpace
 		// The frame's lens flare sprites so far and the vertices each draws (StageLensFlareSprite). Render owner.
 		std::uint64_t lensFrame = UINT64_MAX;
 		std::uint32_t lensSprites = 0, lensVerticesPerSprite = 0;
-		// Whether the engine's target and blend at each lens flare pass were checked against the step's. Once a session.
-		bool lensVisibilityChecked = false, lensSpriteChecked = false;
 		// The kLENSFLAREVIS channel the visibility pass writes: native's gather sets it for its pass (LensFlares.cpp); the engine's draw
 		// takes channel 0.
 		std::uint16_t lensVisibilityChannel = 0;
-		// The image-based flares' draws this frame so far, by effect, t0 and output target (IblfVariantNow). Cleared as the composites start.
-		std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t>, std::uint32_t> iblfDraws;
 		// The compute SAO's helper (ImageSpaceManager+0x1d0) while its render function runs, else null (SaoCsGuard). Render owner.
 		const std::byte* saoCsHelper = nullptr;
 		// Whether the engine's bindings at each compute SAO dispatch were checked against its step's. Once a session per effect.
@@ -236,13 +231,12 @@ namespace RenderGraph::Engine::ImageSpace
 	bool ChainStepNow();
 
 	/**
-	* @brief Captures the constants the engine bound and stages them for the step's pass in the build the frame runs, then withholds
-	* the engine's draw. A draw with no pass, or of a group the frame's description at Begin has off, is a mismatch.
+	* @brief Stages the armed step for its pass in the build the frame runs. A draw with no pass, or of a group the frame's description at Begin has off, is a mismatch.
 	*/
 	bool TakeChainStep(std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
 
 	/**
-	* @brief Stages a chain step by its key in the build the frame runs: the engine's draw (TakeChainStep) or a native step
+	* @brief Stages a chain step by its key in the build the frame runs: an effect's draw (TakeChainStep) or a native step
 	* (NativePost.cpp). The tonemap and TAA take their routed form when the held build has it.
 	*/
 	bool StageChainKey(StepKey a_key, std::uint8_t a_group, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
@@ -252,7 +246,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	/**
 	* @brief Matches a lens flare draw to its pass in the build the frame runs. The visibility pass stages like any step. Each sprite
-	* stages a record for the one sprite pass. Withholds the engine's draw.
+	* stages a record for the one sprite pass.
 	*/
 	bool TakeLensFlareStep(std::size_t a_effect);
 
@@ -261,7 +255,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	/**
 	* @brief Matches a compute SAO dispatch to its pass in the build the frame runs, by the downscale flag and the helper's parity, and
-	* stages its constants and group counts. Withholds the engine's dispatch. Its batch runs with the composites' (LeaveScope).
+	* stages its constants and group counts. Its batch runs with the composites' (LeaveScope).
 	*/
 	bool TakeSaoCsStep(std::size_t a_effect, std::array<std::uint32_t, 3> a_groups);
 
@@ -291,10 +285,8 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		ChainCompositesGuard() : active(IS().on && Frame::PostChain::InChain() && FrameAnchors::IsRenderOwner())
 		{
-			if (active) {
+			if (active)
 				Chain().inComposites = true;
-				Chain().iblfDraws.clear();
-			}
 		}
 		~ChainCompositesGuard()
 		{

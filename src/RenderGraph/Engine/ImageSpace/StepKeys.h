@@ -31,7 +31,6 @@ namespace RenderGraph::Engine::ImageSpace
 		LdrSlot,     // after the tonemap (usesLDR)
 		Upsample,
 		LensFlare,   // BSLensFlare's frame function (SE 100274), before the composites
-		Iblf,        // the image-based lens flares (AE 0x1414d21b0), inside the composites
 		SaoCs,       // the compute SAO (100526 / 107252), from Main::Draw before the post chain
 		// The start stage's water effects (StartSteps.cpp).
 		WaterDisplacement,  // 31385 / 32176
@@ -109,18 +108,6 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief The read target an InOut variant names. */
 		constexpr std::int32_t InOf(std::uint16_t a_variant) { return a_variant >> 8; }
 
-		/** @brief No image-based flare step has this variant: it names target 127, which does not exist. */
-		inline constexpr std::uint16_t kIblfNoStep = 0xffff;
-
-		/**
-		* @brief An image-based flare step: its t0 and output targets (RE::RENDER_TARGET below 127), and which repeat of that pair in the
-		* frame it is. The blur loops draw the same pair several times, and each repeat is its own pass.
-		*/
-		constexpr std::uint16_t Iblf(std::int32_t a_in, std::int32_t a_out, std::uint32_t a_repeat)
-		{
-			return static_cast<std::uint16_t>((a_out & 0x7f) | ((a_in & 0x7f) << 7) | ((a_repeat & 3u) << 14));
-		}
-
 		/**
 		* @brief A draw inside slot 6 (the full-screen blur) or 7 (get hit), by the occurrence of its shader in the slot, and whether the
 		* full-screen blur's last draw blends. Bit 10 marks an inner draw, so none shares a key with a slot's own draws.
@@ -170,7 +157,6 @@ namespace RenderGraph::Engine::ImageSpace
 			return static_cast<std::uint16_t>((a_target << 8) | a_instance);
 		}
 
-		constexpr std::int32_t DisplacementTarget(std::uint16_t a_variant) { return a_variant >> 8; }
 
 		// The menu composites (MenuSteps.cpp).
 
