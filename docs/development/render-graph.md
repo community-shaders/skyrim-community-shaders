@@ -385,6 +385,31 @@ stream order, on its own command buffer, outside any render pass. DCLF's CPU-dri
     uploaded as copies (LLF's light list) or, for future passes, imported each epoch with the handle DXVK
     currently uses.
 
+## Static geometry
+
+The engine's static vertex and index buffers (`Engine/Buffers/EngineBuffers.h`) lie in one `org::RangePool`,
+`RenderGraphRuntime::GeometryPool()`. `MakeGeometryPool` (`RenderGraphRuntime.cpp`) makes it with the graph host and is the only
+place that says how objects are packed: today each has a buffer of its own, so nothing moves.
+
+Each buffer the engine makes is one object, a `RangeItem`. The object's `Current()` is a `Range`: bytes at a place, which never change
+and never move. A moved object gets another range, with the same bytes.
+
+-   **The D3D11 buffer holds the object.** In native mode it is a handle over nothing else. In guest mode it is DXVK's buffer over the
+    range's buffer, which must start at byte 0, since DXVK's wrap takes no offset.
+-   **Who reads the bytes holds the range.** `Engine::Buffers::Resolve` gives the range with its ref and address, and those are right
+    exactly as long as it is held. DCLF holds it through `GpuResources` leases, which go behind the frames in flight.
+-   **The ref has an offset.** A shader gets the view slot and the byte offset together. Nothing may assume that a buffer starts at
+    byte 0 of its view, or that the view ends with it.
+-   **The size is the object's**, rounded up to 4 bytes, not the range's and not the view's. A read past it is not caught: it can
+    return another object's bytes.
+-   **Bytes are named by `Contents()`**, which no other object has and which a move keeps. Whoever caches something made from the bytes
+    (the index pool) keys it by that. Who caches a ref asks the pool what moved (`ReadMoves`). `GpuResources` does that for DCLF and
+    passes it on with `MovedSince`, together with the moves of DXVK's own buffers.
+-   **A range given to somebody who keeps no lease stays where it is.** `Native::DescribeResource` calls `HandOut` on it and keeps it
+    for the life of the D3D11 buffer. The log names each module that asks.
+-   **Every build but a release profile checks the rows** that go to the GPU (`Diagnostics/Draws/LeaseCheck.cpp`): each ref and address
+    must lie in what the same snapshot's leases hold. A miss stops the game, as other mismatches do (`CS_ORG_MISMATCH_FATAL`).
+
 ## Graph-backed feature resources
 
 `src/RenderGraph/GraphResources.h` has graph twins of `Buffer.h`'s wrappers for ported features: `Texture2D`, `Texture3D`,
