@@ -101,7 +101,7 @@ namespace DCLF::Scene
 				continue;
 			if (vertex->generation == import.vertexGeneration && index->generation == import.indexGeneration)
 				continue;
-			// indexContents stays, since the lease kept the buffer alive: it is the same buffer with the same indices.
+			// indexContents stays, since it names the indices and not their place.
 			record.vertexAddress = vertex->buffer.address;
 			record.vertexRef = vertex->buffer.ref;
 			record.vertexBytes = vertex->buffer.size;

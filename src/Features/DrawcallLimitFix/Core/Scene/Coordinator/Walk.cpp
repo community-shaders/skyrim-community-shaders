@@ -921,7 +921,7 @@ namespace DCLF::Scene
 				record.indexAddress = indexLease->buffer.address;
 				record.indexRef = indexLease->buffer.ref;
 				record.indexBytes = indexLease->buffer.size;
-				record.indexContents = indexLease->generation;
+				record.indexContents = indexLease->contents;
 			}
 			const std::uint32_t slot = staleGeometry ? geometryIt->second : AllocateGeometrySlot();
 			// Other objects' draws copied the old record, so the delta walk re-evaluates the ones it kept.
