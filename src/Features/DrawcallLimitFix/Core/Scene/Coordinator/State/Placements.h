@@ -50,7 +50,7 @@ namespace DCLF::Scene
 		ankerl::unordered_dense::set<const void*> mirrorMotionNodes, mirrorSkinGeometries;
 		struct MoverGateStats
 		{
-			std::uint64_t perFrameWalks = 0, ungatedWalks = 0, due = 0, moved = 0, owed = 0, firstPerson = 0, fullEveryFrame = 0, skipped = 0;
+			std::uint64_t perFrameWalks = 0, ungatedWalks = 0, due = 0, skipped = 0;
 			std::uint64_t plans = 0, plansWritten = 0, plansChanged = 0, candidatesSame = 0, perFrameWithoutPlan = 0;
 			std::uint64_t mirrorNodes = 0, mirrorGeometries = 0;
 		} moverGateStats;

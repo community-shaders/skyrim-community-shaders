@@ -53,10 +53,6 @@
 
 namespace DCLF
 {
-	namespace Scene
-	{
-		struct SwitchEvent;
-	}
 	namespace Diagnostics
 	{
 		struct SceneView;
@@ -184,8 +180,9 @@ namespace DCLF
 			std::uint64_t lightPlaced = 0, lightSkins = 0;
 			std::uint64_t moveEvents = 0;
 			std::uint64_t perFrameRelookups = 0;
-			std::uint64_t hiddenEvents = 0, verdictsChecked = 0, verdictsSkipped = 0;
-			std::uint64_t hiddenRetaken = 0;  // statics classified again for a hidden event on their chain
+			std::uint64_t hiddenEvents = 0;
+			std::uint64_t verdictsChecked = 0;  // actors' verdicts taken again for a hidden event on their chain
+			std::uint64_t hiddenRetaken = 0;    // entries classified again for one
 			std::uint64_t hiddenAheadAnnounced = 0;  // hidden events announced again at a capture newer than them (hiddenAhead)
 			// CS_DCLF_PROFILE only.
 			std::array<double, static_cast<std::size_t>(EvaluateKind::Count)> evaluateKindMs{};
@@ -208,7 +205,7 @@ namespace DCLF
 			stats.lightByTrait = {};
 			stats.lightPlaced = stats.lightSkins = 0;
 			stats.moveEvents = stats.perFrameRelookups = 0;
-			stats.hiddenEvents = stats.verdictsChecked = stats.verdictsSkipped = 0;
+			stats.hiddenEvents = stats.verdictsChecked = 0;
 			stats.hiddenRetaken = stats.hiddenAheadAnnounced = 0;
 			stats.evaluateKindMs = {};
 			stats.evaluateKindCount = {};
@@ -514,7 +511,7 @@ namespace DCLF
 		const void* AncestorKeyOf(const void* a_object) const;
 		void ApplyMirrorEvents(const EventBatch& a_batch, BatchIndex& a_index);
 		void KeepUncategorizedPins(const EventBatch& a_batch, std::span<const void* const> a_letGo);
-		void ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo);
+		void ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo, std::span<const void* const> a_selected);
 		/**
 		 * @brief Settles the attaches whose parent the mirror holds no record of. A parent still missing once every older capture is in came
 		 * by no hook: a miss, and the render thread captures from there.
@@ -628,7 +625,7 @@ namespace DCLF
 		bool NoteMover(RE::BSGeometry* a_geometry, const Tracked& a_tracked, bool a_written = true);
 		void SyncPlacementSet();
 		/** @brief The light path's gate. a_why is 1 moved, 2 hidden event owed, 3 first person, 4 no light path. */
-		bool MoverDue(const Tracked& a_tracked, const RE::BSGeometry* a_geometry, std::uint32_t& a_why) const;
+		bool MoverDue(const Tracked& a_tracked, const RE::BSGeometry* a_geometry) const;
 		void ReportMoverGate();
 		void QueueRoots();
 		PlacementPlan::Item PlanItemOf(RE::BSGeometry* a_geometry, Tracked& a_tracked);
@@ -661,7 +658,7 @@ namespace DCLF
 		{
 			return (a_switch.kind & SceneCapture::kKindSwitch) && a_switch.switchChild && a_switch.switchChild == a_child && a_switch.switchCurrent;
 		}
-		void ApplySwitchEvents(bool a_full);
+		void ApplySwitchesSelected(bool a_full);
 		/** @brief Drains each engine queue only up to where it stood when the pass began. */
 		std::shared_ptr<EventBatch> CollectEvents();
 		void ApplyEvents(std::shared_ptr<EventBatch> a_batch);
@@ -840,7 +837,6 @@ namespace DCLF
 		void Schedule(RE::BSGeometry* a_geometry, Tracked& a_tracked, bool a_full = true);
 		bool KeepSkin(RE::BSGeometry* a_geometry, Tracked& a_tracked, const EvalResult& a_result);
 		/** @brief Whether an actor's earlier record still stands except for placement and palette. */
-		bool FrameVerdictKept(const Tracked& a_tracked, EvalCounters& a_counters) const;
 		void Reclassify(RE::BSGeometry* a_geometry, Tracked& a_tracked);
 		void MoveBucket(Tracked& a_tracked, Ineligible a_bucket);
 		void FinishDeltaWalk(PartTimer& a_timer);
@@ -859,7 +855,7 @@ namespace DCLF
 		void EvaluateEntry(std::size_t a_index, bool a_light, EvalCounters& a_counters, EvalResult& a_out, PartTimer& a_timer) const;
 		void EvaluateWrite(RE::BSGeometry* a_geometry, const Tracked& a_tracked, EvalCounters& a_counters, EvalResult& a_out, PartTimer& a_timer) const;
 		/** @brief False when rejected with no record. */
-		bool EvaluateKeptVerdict(const Tracked& a_tracked, const SceneCapture::LeafView& a_leaf, bool a_rereads, EvalCounters& a_counters, EvalResult& a_out) const;
+		bool EvaluateKeptVerdict(const Tracked& a_tracked, const SceneCapture::LeafView& a_leaf, EvalCounters& a_counters, EvalResult& a_out) const;
 		/** @brief False when rejected with no record. */
 		bool EvaluateStaticVerdict(const Tracked& a_tracked, const SceneCapture::LeafView& a_leaf,
 			EvalCounters& a_counters, EvalResult& a_out, PartTimer& a_timer) const;
@@ -867,7 +863,7 @@ namespace DCLF
 		void EvaluateShadowInputs(const SceneCapture::LeafView& a_leaf, bool a_rootAdmitted, EvalResult& a_out) const;
 		void EvaluateClassified(RE::BSGeometry* a_geometry, const Tracked& a_tracked, EvalCounters& a_counters, EvalResult& a_out) const;
 		std::pair<bool, std::uint32_t> PerFrameMerge(const Tracked& a_tracked, const EvalResult& a_result);
-		static std::pair<bool, std::uint32_t> PerFrameFrom(std::uint32_t a_traits, Ineligible a_reason, bool a_mayRecord);
+		static std::pair<bool, std::uint32_t> PerFrameFrom(std::uint32_t a_traits, bool a_mayRecord);
 		void MergeEntry(std::size_t a_index, bool a_profileKinds, EvalResult& a_result, PartTimer& a_timer);
 		/** @brief True when the kept record stands. Otherwise the entry is evaluated in full for the write. */
 		bool MergeLight(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer);

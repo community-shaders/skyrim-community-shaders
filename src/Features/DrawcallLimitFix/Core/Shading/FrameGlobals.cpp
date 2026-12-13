@@ -123,7 +123,10 @@ namespace DCLF
 			bool culled = false;                          // the culls were seen for this root
 			std::uint64_t changes = 0;                    // bits or membership changed
 			std::uint64_t walks = 0;
+			std::uint64_t capturedChanges = ~0ull;                             // changes as capturedBits was taken
+			std::vector<std::pair<const RE::NiAVObject*, bool>> capturedBits;  // the bits the last capture listed, in node order
 		} subtree;
+		std::uint64_t rootBitsSerial = 0;  // FrameGlobals::viewRootBits, with subtree
 
 		bool CulledBit(const SubtreeNode& a_node) { return subtree.culled && a_node.saved ? a_node.culled : a_node.hidden; }
 
@@ -378,12 +381,20 @@ namespace DCLF
 				for (const auto& node : subtree.nodes)
 					if (node.key)
 						g->cullHidden.emplace_back(node.key, CulledBit(node));
+				if (std::exchange(subtree.capturedChanges, subtree.changes) != subtree.changes) {
+					const std::span bits(g->cullHidden.begin() + listed, g->cullHidden.end());
+					if (!std::ranges::equal(bits, subtree.capturedBits)) {
+						subtree.capturedBits.assign(bits.begin(), bits.end());
+						++rootBitsSerial;
+					}
+				}
 				std::inplace_merge(g->cullHidden.begin(), g->cullHidden.begin() + listed, g->cullHidden.end());
 				g->firstPersonGeometry = subtree.geometry;
 				// The root view's diagnostics, with the membership just synced.
 				NoteSubtreeSynced("at the frame's start", true);
 			}
 		}
+		g->viewRootBits = rootBitsSerial;
 		// The snapshot's bit, taken before the water update hides the player's current root for its faces.
 		if (auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton())) {
 			g->thirdPersonRoot = player->Get3D1(false);

@@ -263,7 +263,6 @@ namespace DCLF
 		SceneTracker::Event* tail = nullptr;
 		std::vector<const void*> properties;
 		std::vector<RE::NiPointer<RE::NiAVObject>> nodes;
-		std::vector<SwitchEvent> switches;
 		std::array<std::vector<const void*>, Extensions::kEngineChannelSlots> channelKeys;
 		std::uint64_t oldestNs = 0;
 		std::uint32_t oldestFrame = 0;

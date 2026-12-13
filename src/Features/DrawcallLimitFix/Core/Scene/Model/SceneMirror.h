@@ -90,6 +90,8 @@ namespace DCLF
 		std::vector<const void*> TakeMaterialsLetGo() { return std::exchange(materialsLetGo, {}); }
 		/** @brief The keys whose node, geometry, property or alpha record went since the last call. */
 		std::vector<const void*> TakeRecordsLetGo() { return std::exchange(recordsLetGo, {}); }
+		/** @brief The recorded switches that selected another child since the last call, or whose selected child became or ceased to be current. */
+		std::vector<const void*> TakeSwitchesSelected() { return std::exchange(switchesSelected, {}); }
 		/** @brief Whether any record has a_key. */
 		bool Recorded(const void* a_key) const { return nodes.contains(a_key) || properties.contains(a_key) || alphas.contains(a_key); }
 		/** @brief Returns a copy, since an update may change the set. */
@@ -175,6 +177,7 @@ namespace DCLF
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> propertiesByMaterial;
 		std::vector<const void*> materialsLetGo;
 		std::vector<const void*> recordsLetGo;
+		std::vector<const void*> switchesSelected;
 		std::vector<RE::BSGeometry*> detachedGeometries;
 		// Children a capture's record no longer lists.
 		struct Dropped

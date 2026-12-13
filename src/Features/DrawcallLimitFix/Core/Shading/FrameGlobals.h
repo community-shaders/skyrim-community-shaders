@@ -95,6 +95,9 @@ namespace DCLF
 		std::array<float, Extensions::kFrameGlobalsFloats> features{};
 		// Roots whose hidden bit the culls change around the scene's views, as each view sees it. Sorted.
 		std::vector<std::pair<const RE::NiAVObject*, bool>> cullHidden;
+		// Changes with any bit under a view root in cullHidden. The hidden events cannot stand for them: the bits are the last culls', so
+		// a store after those culls is first seen by a capture later than its event.
+		std::uint64_t viewRootBits = 0;
 		// The sequence just before cullHidden was read. A hidden event numbered after it may be newer than the captured bit,
 		// so it is announced again at a newer capture.
 		std::uint64_t cullHiddenSequence = 0;
