@@ -1,4 +1,5 @@
 #include "Compat/Compat.h"
+#include "Compat/ImprovedCamera.h"
 #include "Compat/SimpleDualSheath.h"
 #include "Deferred.h"
 #include "Features/DrawcallLimitFix.h"
@@ -183,6 +184,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				// Run feature PostPostLoad() first so features can disable themselves if needed
 				Feature::ForEachLoadedFeature("PostPostLoad", [](Feature* feature) { feature->PostPostLoad(); });
+				Compat::ImprovedCamera::Install();
 				// Mods whose scene writes DCLF's mirror would miss, once DCLF subscribed to SceneWriterFramework.
 				if (globals::features::drawcallLimitFix.loaded)
 					Compat::SimpleDualSheath::Install();
