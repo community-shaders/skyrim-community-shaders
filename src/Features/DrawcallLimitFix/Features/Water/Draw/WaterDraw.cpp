@@ -8,18 +8,14 @@
 #include "Snapshot/Publication.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
 #include "Features/DrawcallLimitFix/Features/Water/Scene/WaterScene.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
-#include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "State.h"
 
 #include <atomic>
-#include <functional>
 
 namespace DCLF::Features::Water::Indirect
 {
@@ -27,8 +23,6 @@ namespace DCLF::Features::Water::Indirect
 	{
 		Api::ClassifyInputId drawnInput;
 		std::atomic<bool> waterDrawer{ false };
-		// The adopted Interior variable, which the drawn input may read off the render thread.
-		std::atomic<bool> waterInterior{ false };
 
 		// The engine targets the ranges draw into (RE::RENDER_TARGET values, Water.h's kMaskTargets and kSurfaceTargets).
 		constexpr std::uint32_t kMainTarget = 1, kNormalMaskTarget = 4, kNormalMaskSwapTarget = 5, kMotionVectorTarget = 7, kRawWaterTarget = 88;
@@ -131,12 +125,8 @@ namespace DCLF::Features::Water::Indirect
 
 		bool SampleDrawn()
 		{
-			if (!waterDrawer.load(std::memory_order_acquire))
-				return false;
-			// CPU-driven frames draw claimed water in the water family's anchor pass (Draws::TakeCpuRange), once its client is up.
-			if (WaterDraws::Available())
-				return true;
-			return !Draws::CpuPipelineForced() && !Draws::GraphBuiltForCpu() && !CpuPipelineFor(Toggles::Get().Active(), waterInterior.load(std::memory_order_relaxed));
+			// Both pipelines draw claimed water once the water family's client is up, which also draws what is not claimed.
+			return waterDrawer.load(std::memory_order_acquire) && WaterDraws::Available();
 		}
 
 		void* ColourView(RE::RENDER_TARGET a_target)
@@ -268,8 +258,6 @@ namespace DCLF::Features::Water::Indirect
 			.graphResources = { kGlobalCubeId },
 			.graphId = &GlobalCubeId });
 		drawnInput = a_context.RegisterClassifyInput({ .name = "water drawn by dclf", .sample = &SampleDrawn });
-		::RenderGraph::Frame::Vars::OnAdopted(::RenderGraph::Frame::Vars::Interior(),
-			std::function<void(const bool&, const bool&)>([](const bool&, const bool& a_now) { waterInterior.store(a_now, std::memory_order_relaxed); }));
 		logger::info("[DCLF] water: the Water program family and the water-mask and water-surface deferred ranges are registered");
 	}
 

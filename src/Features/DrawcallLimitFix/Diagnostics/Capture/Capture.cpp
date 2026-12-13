@@ -292,9 +292,8 @@ namespace DCLF::Capture
 
 		std::string ToggleText(const ToggleSet& a_set)
 		{
-			std::string text = fmt::format("cull {}, pipeline {}, interiors {}, exteriors {}, cpu record {}", a_set.cullMode,
-				a_set.pipelineMode == PipelineMode::Manual ? "manual" : "auto", CpuPipelineFor(a_set, true) ? "cpu" : "gpu",
-				CpuPipelineFor(a_set, false) ? "cpu" : "gpu", a_set.cpuRecord);
+			std::string text = fmt::format("cull {}, pipeline {}, interiors {}, exteriors {}, cpu record {}", a_set.cullMode, PipelineName(a_set.pipeline),
+				Draws::CpuPipelineForCell(a_set, true) ? "cpu" : "gpu", Draws::CpuPipelineForCell(a_set, false) ? "cpu" : "gpu", a_set.cpuRecord);
 			for (const auto& toggle : ToggleTable())
 				text += fmt::format(", {} {}", toggle.name, ToggleValue(a_set, toggle) ? 1 : 0);
 			return text;
@@ -333,7 +332,7 @@ namespace DCLF::Capture
 			if (dclf.installed) {
 				j["toggles"] = { { "requested", ToggleText(Toggles::Get().Requested()) }, { "active", ToggleText(ActiveToggles()) } };
 				const auto& conditions = Draws::AttachedGraphConditions();
-				j["graph"] = { { "cpuPipeline", conditions.cpuPipeline }, { "interior", conditions.interior }, { "cpuForced", Draws::CpuPipelineForced() } };
+				j["graph"] = { { "cpuPipeline", conditions.cpuPipeline }, { "interior", conditions.interior }, { "cpuForced", Draws::GpuPipelineSupported() == Draws::GpuPipelineSupport::None } };
 				j["frame"] = Scene::FrameView::Get().SceneStep();
 			}
 			FILETIME created{}, exited{}, kernel{}, user{};

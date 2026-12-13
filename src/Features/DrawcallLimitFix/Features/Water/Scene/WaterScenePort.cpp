@@ -209,8 +209,7 @@ namespace DCLF::Features::Water::WaterScene
 			out.vertex = passes.lookupDescriptor;
 			out.pixel = passes.lookupDescriptor;
 			out.familyKeyBits = static_cast<std::uint8_t>(StencilIndexOf(c.stencilBit));
-			// Plain water is drawn by DCLF only with the claim switch and while its epochs draw it. The CPU-driven pipeline has no
-			// water range, so the input is off there and the batch hooks keep the water.
+			// Until DCLF can draw plain water, the batch hooks keep it.
 			a_derivation.reason = Extensions::ClassifyInputOn(Indirect::DrawnInput()) ? Ineligible::None : Ineligible::WaterUnclaimed;
 		}
 

@@ -1443,7 +1443,7 @@ depth and the draw families use plain indirect draws, and so do the colour range
     are ignored, and a key whose pulled colour pipeline fails fails its build and stays native (`BuildPulledColour`), so every set
     index with draws has a bucket. A class call reaching a recording is skipped and logged (`CallDrawable`). The first-person forward
     part has no buckets; the CPU pipeline's forward site draws it. Without counted draws (`GpuDriven`, BasicRHI's
-    `IndirectCommandsFeatureInfo::countedDraws`) every cell draws CPU-driven (`CpuPipelineForced`).
+    `IndirectCommandsFeatureInfo::countedDraws`) every cell draws CPU-driven (`GpuPipelineSupported`).
 -   **The pulled colour stages index descriptors per draw without `NonUniformResourceIndex`** (the instance names the draw). On an
     RX 6600 (driver 2.0.353) a probe that marked every pixel wave holding several draws' pixels marked none, in 171 Lighting
     pipelines over a view of many abutting draws (2026-11-08), GPU-driven and CPU-driven alike: the driver does not pack draws into
@@ -2562,7 +2562,7 @@ its mask, range 1 its surface.
     trigger `water.surface-batch`), both sharing `main.colour`'s shape and both claims epochs. The triggers are the water batch
     thunks (`Features/Water/WaterCapture.cpp`), before the engine runs the batch, so the latch path draws the unclaimed water right
     after. `Draws::SubmitDeferredEpoch(epoch)` is `SubmitSharedEpoch` without the forward site's hand-off, skipped while no range has
-    a bucket and in the CPU-driven graph.
+    a bucket. In the CPU-driven graph it submits the CPU pipeline's water site where the stage is not recorded inline.
 -   **Dormant.** With nobody registering the ranges, their pass keys report themselves absent (`Api::PassDef::present`), so both
     epochs are dormant (`EpochTraits::dormant`): no recording, no submission, coverage `EngineState::Dormant`, and no part in the
     frame's claims. Their graphs are built empty.
@@ -2573,7 +2573,8 @@ its mask, range 1 its surface.
     (`commitBeforeIfStaged`), and sun water takes the rest. In frames with no water epoch nothing splits.
 -   **With no members** nothing is planned, no sequence is written and no pass records, and the colour commit zeroes four more count
     words.
--   **Not in the CPU-driven pipeline.** Its lanes take no `kViewWater` input, so a member would draw nowhere there.
+-   **In the CPU-driven pipeline** claimed water draws in the water family's anchor pass (`Draws::TakeCpuRange`), or in the CPU
+    pipeline's water site (`Direct::WaterSitesOpen`) where the stage is not recorded inline.
 
 ### Decals and pass layers
 
@@ -3300,9 +3301,9 @@ unwalked light keeps its entry.
 
 ## The CPU-driven pipeline (experiment)
 
-A second pipeline, switched live against the GPU one (`dclf:pipeline=auto|manual|gpu|cpu`; Auto draws exteriors GPU-driven and interiors
-CPU-driven, Manual takes a choice per kind of cell, `ToggleSet::interiorCpu` and `exteriorCpu`, resolved at the Begin that adopts the
-toggles or the cell kind by `UpdateGraphConditions`), to measure how much of DCLF's GPU overhead goes
+A second pipeline, switched live against the GPU one (`dclf:pipeline=auto|gpu|cpu`; Auto draws exteriors GPU-driven and interiors
+CPU-driven, and every cell CPU-driven on a GPU with the legacy binding model; `CpuPipelineForCell`, resolved at the Begin that adopts
+the toggles or the cell kind by `UpdateGraphConditions`), to measure how much of DCLF's GPU overhead goes
 when the CPU culls and records instead: the GPU cull (BuildDrawsCS, the HZB, the sorts), the epochs' entry and exit barriers and
 DXVK's list splits at each epoch. The GPU path does not depend on it, but for its forward family, which goes through this pipeline
 ([The forward epoch](#the-forward-epoch), "The forward family on the CPU"). The contract is `Core/Render/Direct/Direct.h`.

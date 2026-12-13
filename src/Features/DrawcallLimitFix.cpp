@@ -878,29 +878,20 @@ void DrawcallLimitFix::DrawSettings()
 		if (ImGui::Combo(T("feature.dclf.draws.gpu_culling", "GPU culling"), &cull, "off\0frustum\0frustum + occlusion\0"))
 			toggles.cullMode = static_cast<std::uint8_t>(cull);
 		// The pipeline choice and the CPU-driven pipeline's options. Save Settings keeps the pipeline choice. The CPU options are seeded by their switches only.
-		int pipelineMode = toggles.pipelineMode == DCLF::PipelineMode::Manual ? 1 : 0;
-		if (ImGui::Combo(T("feature.dclf.draws.pipeline", "Pipeline"), &pipelineMode, "Auto\0Manual\0"))
-			toggles.pipelineMode = pipelineMode == 1 ? DCLF::PipelineMode::Manual : DCLF::PipelineMode::Auto;
+		int pipeline = static_cast<int>(toggles.pipeline);
+		if (ImGui::Combo(T("feature.dclf.draws.pipeline", "Pipeline"), &pipeline, "Auto\0GPU-driven\0CPU-driven\0"))
+			toggles.pipeline = static_cast<DCLF::Pipeline>(pipeline);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextUnformatted(T("feature.dclf.draws.pipeline_tooltip",
 				"GPU-driven: the draws culled and recorded on the GPU. CPU-driven: culled on DCLF's worker threads and drawn with direct draws "
-				"recorded into DXVK's command buffer. Auto draws exteriors GPU-driven and interiors CPU-driven; Manual chooses for each. Takes "
+				"recorded into DXVK's command buffer. Auto draws exteriors GPU-driven and interiors CPU-driven. Takes "
 				"effect at the next graph build (entering or leaving an interior builds it); Save Settings keeps it (CS_DCLF_PIPELINE seeds it)."));
-		if (toggles.pipelineMode == DCLF::PipelineMode::Manual) {
-			ImGui::Indent();
-			int interior = toggles.interiorCpu ? 1 : 0, exterior = toggles.exteriorCpu ? 1 : 0;
-			if (ImGui::Combo(T("feature.dclf.draws.interiors", "Interiors"), &interior, "GPU-driven\0CPU-driven\0"))
-				toggles.interiorCpu = interior == 1;
-			if (ImGui::Combo(T("feature.dclf.draws.exteriors", "Exteriors"), &exterior, "GPU-driven\0CPU-driven\0"))
-				toggles.exteriorCpu = exterior == 1;
-			ImGui::Unindent();
-		}
 		ImGui::Text(T("feature.dclf.draws.now", "Now: %s-driven (%s)"), DCLF::Draws::AttachedGraphConditions().cpuPipeline ? "CPU" : "GPU",
 			DCLF::Draws::AttachedGraphConditions().interior ? T("feature.dclf.draws.interior", "interior") : T("feature.dclf.draws.exterior", "exterior"));
-		if (DCLF::Draws::CpuPipelineForced())
+		if (DCLF::Draws::GpuPipelineSupported() == DCLF::Draws::GpuPipelineSupport::None)
 			ImGui::TextWrapped("%s", T("feature.dclf.draws.cpu_forced", "This GPU or driver has no counted indirect draws: every cell draws CPU-driven."));
 		// The CPU-driven pipeline's options, while it draws some kind of cell.
-		if (toggles.pipelineMode == DCLF::PipelineMode::Auto || toggles.interiorCpu || toggles.exteriorCpu) {
+		if (toggles.pipeline != DCLF::Pipeline::Gpu) {
 			ImGui::Indent();
 			// The combo lists serial then indirect. The toggle stores 0 and 2.
 			int record = toggles.cpuRecord == 0 ? 0 : 1;
@@ -973,9 +964,9 @@ void DrawcallLimitFix::SaveSettings(json& o_json)
 		o_json["CullMode"] = requested.cullMode;
 	else
 		o_json.erase("CullMode");
-	o_json["Pipeline"] = requested.pipelineMode == DCLF::PipelineMode::Manual ? "manual" : "auto";
-	o_json["InteriorPipeline"] = requested.interiorCpu ? "cpu" : "gpu";
-	o_json["ExteriorPipeline"] = requested.exteriorCpu ? "cpu" : "gpu";
+	o_json["Pipeline"] = std::string(DCLF::PipelineName(requested.pipeline));
+	o_json.erase("InteriorPipeline");
+	o_json.erase("ExteriorPipeline");
 	o_json["CompatibilityMonitor"] = DCLF::Diagnostics::PlayerParity::Requested();
 	savedSettings = o_json;
 }
@@ -1008,23 +999,11 @@ void DrawcallLimitFix::ApplySavedSettings()
 		applied += fmt::format("{}cull {}", applied.empty() ? "" : ", ", requested.cullMode);
 	}
 	// The pipeline choice, unless CS_DCLF_PIPELINE set it.
-	if (DCLF::SwitchValue(DCLF::Switch::CpuPipeline).empty()) {
-		const auto stringOf = [&](const char* a_key) {
-			const auto found = savedSettings.find(a_key);
-			return found != savedSettings.end() && found->is_string() ? found->get<std::string>() : std::string();
-		};
-		const auto mode = stringOf("Pipeline"), interior = stringOf("InteriorPipeline"), exterior = stringOf("ExteriorPipeline");
-		const auto before = std::tuple(requested.pipelineMode, requested.interiorCpu, requested.exteriorCpu);
-		if (mode == "auto" || mode == "manual")
-			requested.pipelineMode = mode == "manual" ? DCLF::PipelineMode::Manual : DCLF::PipelineMode::Auto;
-		if (interior == "cpu" || interior == "gpu")
-			requested.interiorCpu = interior == "cpu";
-		if (exterior == "cpu" || exterior == "gpu")
-			requested.exteriorCpu = exterior == "cpu";
-		if (std::tuple(requested.pipelineMode, requested.interiorCpu, requested.exteriorCpu) != before)
-			applied += fmt::format("{}pipeline {} (interiors {}, exteriors {})", applied.empty() ? "" : ", ", requested.pipelineMode == DCLF::PipelineMode::Manual ? "manual" : "auto",
-				requested.interiorCpu ? "cpu" : "gpu", requested.exteriorCpu ? "cpu" : "gpu");
-	}
+	if (const auto saved = savedSettings.find("Pipeline"); saved != savedSettings.end() && saved->is_string() && DCLF::SwitchValue(DCLF::Switch::CpuPipeline).empty())
+		if (const auto pipeline = DCLF::PipelineOf(saved->get<std::string>()); pipeline && *pipeline != requested.pipeline) {
+			requested.pipeline = *pipeline;
+			applied += fmt::format("{}pipeline {}", applied.empty() ? "" : ", ", DCLF::PipelineName(*pipeline));
+		}
 	if (const auto monitor = savedSettings.find("CompatibilityMonitor"); monitor != savedSettings.end() && monitor->is_boolean() &&
 																		 DCLF::SwitchValue(DCLF::Switch::PlayerParity).empty() && monitor->get<bool>() != DCLF::Diagnostics::PlayerParity::Requested()) {
 		DCLF::Diagnostics::PlayerParity::Request(monitor->get<bool>());

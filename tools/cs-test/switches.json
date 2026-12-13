@@ -641,7 +641,7 @@
 			"choices": [],
 			"kind": "feature",
 			"family": "dclf",
-			"description": "auto (default: exteriors GPU-driven, interiors CPU-driven)|manual|gpu|cpu: the draws culled and recorded on the GPU, or culled on the CPU and recorded as direct draws into DXVK's command buffer; gpu and cpu are manual with both kinds of cell (live toggle's seed)"
+			"description": "auto (default: exteriors GPU-driven, interiors CPU-driven)|gpu|cpu: the draws culled and recorded on the GPU, or culled on the CPU and recorded as direct draws into DXVK's command buffer; gpu and cpu hold for both kinds of cell (live toggle's seed)"
 		},
 		{
 			"name": "CS_DCLF_PIPELINE_PRECOMPILE",
