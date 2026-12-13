@@ -1,0 +1,254 @@
+# Harvests three plants: a lavender (its threshold hides the flower) and two mushroom stumps (a switch selects another child).
+extends = ["base"]
+
+[game]
+# Improved Camera SE shows the third-person body in first person (its SetFirstPerson detour patches the hide). Native runs
+# turn it off (native-vulkan), so guest turns it off here too: both modes then draw the same player.
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 420
+
+# A pinned scene, so the shots compare with references: god mode, AI off (the save is a guard fight), time
+# stopped at 13:00, the weather locked (SkyrimClear).
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game and keeps the steps below
+# from moving the player: health back up, the tutorial closed.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The player put back where the save has it (Save95's player location), facing one way: the fight moves and turns the
+# player before AI goes off.
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 31624"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16447"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4452"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "lavender-before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "activate"
+arg = "000D9A27"
+
+[[steps]]
+at = "previous"
+frames = 3
+do = "shot"
+arg = "lavender-3"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "lavender-after"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 27138"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -19609"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -3834"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "stump1-before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "activate"
+arg = "000EC855"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "shot"
+arg = "stump1-2"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "shot"
+arg = "stump1-7"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "stump1-after"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 23849"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16425"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4411"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "stump2-before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "activate"
+arg = "000EC857"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "shot"
+arg = "stump2-2"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "shot"
+arg = "stump2-7"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "stump2-after"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["lavender-before", "lavender-3", "lavender-after", "stump1-before", "stump1-2", "stump1-7", "stump1-after", "stump2-before", "stump2-2", "stump2-7", "stump2-after"]

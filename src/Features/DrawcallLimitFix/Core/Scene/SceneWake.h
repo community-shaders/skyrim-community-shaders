@@ -21,7 +21,7 @@ namespace DCLF
 		PropertyUpdate,  // the tracker: a property's values
 		AlphaUpdate,     // the tracker: an alpha property's values
 		PropertyEvent,   // a property's flags, material or controller (SceneEvents)
-		SwitchEvent,     // a switch's selection (the render thread's)
+		SwitchEvent,     // the tracker: a switch's selection
 		TextureReply,    // a binding's texture answered (GpuTextures)
 		Catalog,         // the pipeline lane's new catalog
 		LoadDrain,       // a Present or frame start under a load screen (the queues drained once a call)
@@ -39,7 +39,6 @@ namespace DCLF
 	 */
 	void WakeScenePass(SceneWake a_source);
 	inline void WakeScenePropertyEvent() { WakeScenePass(SceneWake::PropertyEvent); }
-	inline void WakeSceneSwitchEvent() { WakeScenePass(SceneWake::SwitchEvent); }
 	inline void WakeSceneTextureReply() { WakeScenePass(SceneWake::TextureReply); }
 	/** @brief Render thread. Engine event wakes are held while a load screen is up. */
 	void SetScenePassLoading(bool a_loading);

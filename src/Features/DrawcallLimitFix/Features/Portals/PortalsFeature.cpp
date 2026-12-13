@@ -5,6 +5,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
 #include "Features/DrawcallLimitFix/Features/Portals/RoomVisibility.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
@@ -121,6 +122,35 @@ namespace DCLF::Features::Portals
 			}
 		}
 
+		/** @brief The writers of a portal graph's lists that Build reads: its rooms' (a reference's 3D attached or released), and its always-render children's. */
+		namespace GraphLists
+		{
+			/** @brief BSPortalGraph::AddRoom and RemoveRoom, the only writers of the graph's rooms (+0x40) besides its destructor. */
+			template <int Writer>
+			struct RoomWrite
+			{
+				static void thunk(void* a_graph, void* a_room)
+				{
+					func(a_graph, a_room);
+					PortalViews::Get().NoteGraphLists();
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+			using AddRoom = RoomWrite<0>;
+			using RemoveRoom = RoomWrite<1>;
+
+			void OnGraphEvent(const SWF_EventHeader*, std::uintptr_t*, void*) { PortalViews::Get().NoteGraphLists(); }
+
+			void Install()
+			{
+				stl::detour_thunk<AddRoom>(REL::RelocationID(74405, 76129));
+				stl::detour_thunk<RemoveRoom>(REL::RelocationID(74406, 76130));
+				SceneWriter::Follow(SWF_EVENT_ALWAYS_RENDER, &OnGraphEvent);
+				// A new graph may have the address of one that went.
+				SceneWriter::FollowCall(SWF_HOOK_PORTAL_GRAPH_DESTROY, &OnGraphEvent, SWF_PHASE_POST);
+			}
+		}
+
 		/** @brief The game half's main portal context, for its ticket. */
 		std::shared_ptr<const void> TakeTicketPart()
 		{
@@ -212,6 +242,7 @@ namespace DCLF::Features::Portals
 			RegisterPrograms(a_context);
 			a_context.RegisterOwnedRootsObserver({ .updateEntry = &RoomVisibility::SetLive });
 			RoomVisibility::Install();
+			GraphLists::Install();
 			InstallRoomPlacementTrace();
 		}
 	}

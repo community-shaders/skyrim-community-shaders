@@ -309,8 +309,8 @@ namespace DCLF::Scene
 		const std::shared_ptr<const FrameGlobals>& FrameGlobalsOfFrame() const { return frameGlobals; }
 		std::vector<ShadingItem> TakeShadingItems() { return std::exchange(frameShading, {}); }
 		std::span<const ShadingItem> ShadingChanges() const { return frameShading; }
-		/** @brief Held by the newest publication until the next install. */
-		std::span<RE::BSGeometry* const> NewestObjectGeometry() const;
+		/** @brief The newest publication's tables, or null. Held until the next install. */
+		const Tables* NewestTables() const;
 		/** @brief Oldest first. FrameValues draws with the newest. */
 		std::vector<std::shared_ptr<const PlacementPlan>> TakePlacementPlans() { return std::exchange(framePlans, {}); }
 		/** @brief Call when a classification toggle changes or the feature comes back on. */

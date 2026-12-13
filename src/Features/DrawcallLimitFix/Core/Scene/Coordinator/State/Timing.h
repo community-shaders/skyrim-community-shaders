@@ -40,7 +40,7 @@ namespace DCLF
 		SweepSlots,        // UpdateSlotReferences and the slot expiry
 		CullHiddenBits,    // CaptureCullHiddenBits
 		Schedule,          // BeginWalk and the order: the per-frame set and the events' dependents
-		SwitchEvents,      // ApplySwitchEvents
+		SwitchEvents,      // ApplySwitchesSelected
 		Evaluate,          // the first round: per-frame entries and those the events scheduled
 		GeometryScan,      // FinishDeltaWalk's geometry slot touches and the stale-slot object scan
 		LaterRounds,       // the rounds for stale and refreshed geometry slots

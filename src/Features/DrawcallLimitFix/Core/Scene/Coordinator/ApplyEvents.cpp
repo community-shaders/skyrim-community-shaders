@@ -73,7 +73,6 @@ namespace DCLF::Scene
 				DrainChannels(batch->channelKeys);
 				DrainPropertyEvents(batch->properties);
 				DrainNodeEvents(batch->nodes);
-				switchEvents.Drain([&](SwitchEvent&& a_event) { batch->switches.push_back(std::move(a_event)); });
 			},
 			[&] { return tracker.Drain(); });
 		batch->Append(drained);
@@ -90,7 +89,7 @@ namespace DCLF::Scene
 			if (event->type == SceneTracker::EventType::Detached && !event->unheldExit)
 				channels.categoryDetachSeen.store(true, std::memory_order_relaxed);
 		}
-		events += static_cast<std::uint32_t>(batch->properties.size() + batch->nodes.size() + batch->switches.size() + ChannelKeyCount(batch->channelKeys));
+		events += static_cast<std::uint32_t>(batch->properties.size() + batch->nodes.size() + ChannelKeyCount(batch->channelKeys));
 		pumpStats.passEvents.push_back(events);
 		return batch;
 	}
@@ -246,16 +245,6 @@ namespace DCLF::Scene
 		for (auto& node : batch->nodes)
 			nodeChanged.push_back(std::move(node));
 		batch->nodes.clear();
-		// Its index before the oldest event decides whether the selection changed.
-		for (auto& event : batch->switches) {
-			++delta.switchEvents;
-			catchUpSwitches.push_back(SwitchEvent{ event.node, event.before, event.structural });
-			const auto [at, inserted] = switchPendingIndex.try_emplace(event.node.get(), static_cast<std::uint32_t>(switchPending.size()));
-			if (inserted)
-				switchPending.push_back({ std::move(event.node), event.before, event.structural });
-			else
-				switchPending[at->second].structural |= event.structural;
-		}
 		ComponentsChannelKeys(Api::ChannelApply::AfterSwitches, *batch);
 
 		stats.tracked = static_cast<std::uint32_t>(tracked.size());
@@ -271,10 +260,10 @@ namespace DCLF::Scene
 		{
 			const auto letGo = mirror.TakeRecordsLetGo();
 			KeepUncategorizedPins(*batch, letGo);
-			ListSwitchCatchUps(*batch, letGo);
+			ListSwitchCatchUps(*batch, letGo, mirror.TakeSwitchesSelected());
 		}
 		// Its events hold detached subtrees a published table may still name, so it is retired through the chain.
-		if (batch->head || !batch->switches.empty()) {
+		if (batch->head) {
 			// Its events' references go to the batch's references, in their order. The events hold no engine reference after that, so
 			// their memory, a cell's teardown at once, goes on a worker.
 			auto& retiring = retirement.Open();
@@ -675,11 +664,11 @@ namespace DCLF::Scene
 		});
 	}
 
-	void Coordinator::ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo)
+	void Coordinator::ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo, std::span<const void* const> a_selected)
 	{
 		// NiSwitchNode::OnVisible brings a newly selected child up to date on the cull's thread. DCLF's culls stand in for it, so the render
-		// thread does that write at frame start for the switches listed here: those an attach brought into the world, those whose index
-		// was written, and after a load every switch in the world. Their references come from the attaches' pins, held while the mirror
+		// thread does that write at frame start for the switches listed here: those whose selected child is not current as an attach brings
+		// them into the world or as their selection changes, and after a load every switch in the world. Their references come from the attaches' pins, held while the mirror
 		// records them.
 		for (const void* key : a_letGo)
 			if (const auto it = worldSwitches.find(key); it != worldSwitches.end()) {
@@ -687,6 +676,10 @@ namespace DCLF::Scene
 				worldSwitches.erase(it);
 			}
 		auto catchUp = std::make_shared<SwitchCatchUp>();
+		const auto stale = [this](const void* a_key) {
+			const auto* record = mirror.Node(a_key);
+			return record && record->switchChild && !record->switchCurrent;
+		};
 		for (const auto* event = a_batch.head; event; event = event->next) {
 			if (event->type != SceneTracker::EventType::Attached || !event->captured)
 				continue;
@@ -703,28 +696,24 @@ namespace DCLF::Scene
 					}
 					it = worldSwitches.emplace(a_key, RE::NiPointer<RE::NiAVObject>(static_cast<RE::NiAVObject*>(pin))).first;  // lifetime-ok: the attach's pin holds it
 				}
-				if (!event->mirrorOnly)
-					catchUp->listed.push_back(it->second);
+				if (!event->mirrorOnly && stale(a_key))
+					catchUp->push_back(it->second);
 			};
 			for (const auto& record : event->captured->nodes)
 				if (record.kind & SceneCapture::kKindSwitch)
 					list(record.key);
-			// The child may be what a switch above it selects.
-			const void* above = event->node ? mirror.Parent(event->node.get()) : nullptr;
-			for (std::uint32_t depth = 0; above && depth < Engine::kMaxParentDepth; ++depth, above = mirror.Parent(above))
-				list(above);
 		}
-		// A switch that left the world has nothing to catch up.
-		for (auto& event : std::exchange(catchUpSwitches, {})) {
-			if (event.node && mirror.Node(event.node.get()))
-				catchUp->switches.push_back(std::move(event));
-			else
-				HandBack(std::move(event.node));
+		// One outside the world is still its loader's. Its attach lists it.
+		for (const void* key : a_selected) {
+			switchesSelected.insert(key);
+			if (stale(key) && FindCategoryNode(static_cast<RE::NiAVObject*>(const_cast<void*>(key)), nullptr))
+				if (const auto it = worldSwitches.find(key); it != worldSwitches.end())
+					catchUp->push_back(it->second);
 		}
 		if (channels.worldCatchUpWanted.exchange(false, std::memory_order_acq_rel))
 			for (const auto& [key, node] : worldSwitches)
-				catchUp->listed.push_back(node);
-		if (!catchUp->listed.empty() || !catchUp->switches.empty())
+				catchUp->push_back(node);
+		if (!catchUp->empty())
 			channels.switchCatchUps.Push(std::move(catchUp));
 	}
 
@@ -815,17 +804,14 @@ namespace DCLF::Scene
 		attach.updatesForgotten += work.forgotten;
 	}
 
-	void Coordinator::ApplySwitchEvents(bool a_full)
+	void Coordinator::ApplySwitchesSelected(bool a_full)
 	{
 		if (a_full)
 			switchResync = true;
-		for (auto& pending : switchPending) {
-			auto* node = pending.node.get();
-			const auto* record = node ? mirror.Node(node) : nullptr;
-			// Only the covered scene. A switch still loading is caught up by its attach.
-			if (!record || !(record->kind & SceneCapture::kKindSwitch) || !FindCategoryNode(node, nullptr))
-				continue;
-			if (!pending.structural && record->switchIndex == pending.before)
+		for (const void* key : switchesSelected) {
+			auto* node = static_cast<RE::NiAVObject*>(const_cast<void*>(key));  // lifetime-ok: a key
+			// Only the covered scene.
+			if (!mirror.Node(node) || !FindCategoryNode(node, nullptr))
 				continue;
 			++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::SwitchEvent)];
 			++delta.switchChanges;
@@ -842,11 +828,7 @@ namespace DCLF::Scene
 				return true;
 			}, kMaxEventNodes);
 		}
-		// The switches' references are the render thread's to drop.
-		for (auto& pending : switchPending)
-			HandBack(std::move(pending.node));
-		switchPending.clear();
-		switchPendingIndex.clear();
+		switchesSelected.clear();
 	}
 
 	void Coordinator::ApplyNodeEvent(RE::NiAVObject* a_node)
@@ -854,12 +836,12 @@ namespace DCLF::Scene
 		if (!a_node || !FindCategoryNode(a_node, nullptr))
 			return;
 		const auto* record = mirror.Node(a_node);
-		// An actor's entries are per frame and its sun entry is never tested.
+		// An actor's entries are placed every frame and its sun entry is never tested.
 		if (Extensions::OwnerClassOf(*record).ownMotion)
 			return;
 		++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::NodeEvent)];
 		auto placedEveryFrame = [](const Tracked& a_tracked) {
-			return a_tracked.perFrame && (!a_tracked.lightTraits || (a_tracked.lightTraits & (kTraitMoves | kTraitRootMoves)));
+			return a_tracked.perFrame && (a_tracked.lightTraits & (kTraitMoves | kTraitRootMoves));
 		};
 		// A root known to move is already handled by QueueRoots.
 		for (const void* key = a_node; key;) {
@@ -1003,12 +985,14 @@ namespace DCLF::Scene
 	void Coordinator::DrainHiddenEvents()
 	{
 		// Keys only. The addresses are never read.
-		ankerl::unordered_dense::set<RE::BSGeometry*> retake;
+		ankerl::unordered_dense::set<RE::BSGeometry*> announced;
 		ankerl::unordered_dense::set<const void*> categoryEvents;
-		auto announce = [&](RE::BSGeometry* a_geometry, Tracked& a_entry) {
-			a_entry.hiddenEventOwed = true;
-			if (!(a_entry.lightTraits & kTraitOwnerClass))
-				retake.insert(a_geometry);
+		auto announceMembers = [&](const void* a_category) {
+			const auto* node = static_cast<const RE::NiNode*>(a_category);  // lifetime-ok: a key
+			if (const auto members = categoryMembers.find(node); members != categoryMembers.end())
+				for (auto* geometry : members->second)
+					if (const auto entry = tracked.find(geometry); entry != tracked.end() && entry->second.categoryNode == node)
+						announced.insert(geometry);
 		};
 		auto announceKey = [&](const void* a_key) {
 			// The first-person root is toggled within every frame, so its events are skipped.
@@ -1017,13 +1001,20 @@ namespace DCLF::Scene
 			const auto dependents = hiddenDependents.find(a_key);
 			if (dependents == hiddenDependents.end())
 				return;
-			for (auto* geometry : dependents->second)
-				if (const auto entry = tracked.find(geometry); entry != tracked.end())
-					announce(entry->first, entry->second);
+			announced.insert(dependents->second.begin(), dependents->second.end());
 		};
 		// Nodes in the frame's capture are judged by the capture's bit. An event after the capture may be newer, as when first person hides
 		// the third-person skeleton (FUN_140736150). Such a key is announced again at the first pass with a newer capture.
 		const auto& globals = FrameGlobals::Current();
+		if (std::exchange(verdictViewRootBits, globals.viewRootBits) != globals.viewRootBits)
+			for (const auto* root : viewRoots)
+				if (root)
+					announceMembers(root);
+		if (const void* root = globals.thirdPersonRoot; root != verdictThirdPersonRoot) {
+			announceKey(verdictThirdPersonRoot);
+			announceKey(root);
+			verdictThirdPersonRoot = root;
+		}
 		for (auto it = hiddenAhead.begin(); it != hiddenAhead.end();) {
 			if (it->second < globals.cullHiddenSequence) {
 				announceKey(it->first);
@@ -1050,16 +1041,21 @@ namespace DCLF::Scene
 			announceKey(a_key);
 		}
 		for (const void* key : categoryEvents)
-			if (const auto members = categoryMembers.find(static_cast<const RE::NiNode*>(key)); members != categoryMembers.end())
-				for (auto* geometry : members->second)
-					if (const auto entry = tracked.find(geometry); entry != tracked.end() && entry->second.categoryNode == key)
-						announce(entry->first, entry->second);
-		for (auto* geometry : retake)
+			announceMembers(key);
+		for (auto* geometry : announced)
 			if (const auto entry = tracked.find(geometry); entry != tracked.end()) {
-				entry->second.candidateFrame = 0;  // Reclassify, scheduled with the pending ones (DeltaWalk)
+				auto& kept = entry->second;
+				// The engine stores an actor's bits again and again, so an actor's entry is written again only for another verdict.
+				if (kept.owner.everyFrame && kept.candidateFrame) {
+					const auto reason = kept.candidateReason;
+					const bool frameVerdict = reason == Ineligible::None || reason == Ineligible::Switch || reason == Ineligible::Hidden || reason == Ineligible::Actor;
+					stats.verdictsChecked += frameVerdict ? 1u : 0u;
+					if (!frameVerdict || ClassifyFrame(kept) == reason)
+						continue;
+				}
+				kept.candidateFrame = 0;  // Reclassify, scheduled with the pending ones (DeltaWalk)
 				pendingEvaluation.push_back(geometry);
+				++stats.hiddenRetaken;
 			}
-		stats.hiddenRetaken += retake.size();
-		hiddenGating = sceneFrame > moveUngatedThrough;
 	}
 }

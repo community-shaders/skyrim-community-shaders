@@ -283,18 +283,17 @@ namespace DCLF::Reports
 			if (auto& t = delta; t.walks) {
 				const double n = t.walks;
 				// Catch-ups are the render thread's, at frame start.
-				t.switchCatchUps = Scene::Channels::Get().catchUpsBySwitch.exchange(0, std::memory_order_relaxed);
-				t.attachCatchUps = Scene::Channels::Get().catchUpsByAttach.exchange(0, std::memory_order_relaxed);
+				t.switchCatchUps = Scene::Channels::Get().catchUps.exchange(0, std::memory_order_relaxed);
 				const double catchUpUs = static_cast<double>(Scene::Channels::Get().catchUpNs.exchange(0, std::memory_order_relaxed)) / 1000.0 / n;
 				text += fmt::format("[DCLF] candidates: sun {} entries ({} indices, {} geometry rows), {} written in {} snapshots ({} again for a geometry moved "
 									"from another entry); pooled snapshots: {} (+{} -{})\n",
 					V::entryTable(s).index.size(), V::entryTable(s).nodes.size(), V::entryTable(s).geometryIndex.size(), std::exchange(V::entryTable(s).entriesWritten, 0), std::exchange(V::entryTable(s).snapshots, 0),
 					std::exchange(V::entryTable(s).rowsTakenBack, 0), V::entryTable(s).pool.size(),
 					std::exchange(V::entryTable(s).poolGrowths, 0), std::exchange(V::entryTable(s).poolTrimmed, 0));
-				text += fmt::format("[DCLF] scene delta: {} walks ({} full), evaluated {:.0f}/frame (max {}; per-frame {:.0f}, of them {:.0f} kept by the light path and {:.0f} moved by it; pending {:.0f}, property {:.1f}, node {:.1f}, sun entry node {:.1f}, geometry {:.1f}), lapsed {:.0f}, {:.0f} live slots; events per frame: {:.1f} property, {:.1f} node; switch events {:.2f}/frame: {:.2f} changed, {:.2f} caught up by the render thread at ingestion ({:.2f} under attached subtrees or the world after a load; {:.2f} us/frame), {:.1f} entries classified again",
+				text += fmt::format("[DCLF] scene delta: {} walks ({} full), evaluated {:.0f}/frame (max {}; per-frame {:.0f}, of them {:.0f} kept by the light path and {:.0f} moved by it; pending {:.0f}, property {:.1f}, node {:.1f}, sun entry node {:.1f}, geometry {:.1f}), lapsed {:.0f}, {:.0f} live slots; events per frame: {:.1f} property, {:.1f} node; switches {:.2f}/frame selected another child, {:.2f} caught up by the render thread at ingestion ({:.2f} us/frame), {:.1f} entries classified again",
 					t.walks, t.full, t.evaluated / n, t.evaluatedMax, t.perFrame / n, t.kept / n, t.moved / n, t.pending / n, t.property / n, t.node / n, t.roots / n,
 					t.geometryDirty / n, t.restored / n, t.live / n, t.propertyEvents / n, t.nodeEvents / n,
-					t.switchEvents / n, t.switchChanges / n, t.switchCatchUps / n, t.attachCatchUps / n, catchUpUs, t.switchReclassified / n);
+					t.switchChanges / n, t.switchCatchUps / n, catchUpUs, t.switchReclassified / n);
 				V::componentsReportText(s, Api::ReportPoint::SceneCoordinatorDelta, text);
 				text += '\n';
 				if (auto& rootMotion = V::rootMotion(s); rootMotion.size() > (1u << 16))
@@ -504,11 +503,11 @@ namespace DCLF::Reports
 					"the per-frame set looked up again on {} of {} passes",
 					traits.empty() ? "-" : traits, stats.lightPlaced / fullPasses, stats.moveEvents / fullPasses,
 					stats.lightSkins / fullPasses, stats.perFrameRelookups, wholePasses);
-				if (stats.verdictsChecked || stats.verdictsSkipped)
+				if (stats.hiddenEvents)
 					logger::info(
-						"[DCLF] actor frame verdicts per pass: {:.0f} taken again, {:.0f} left for want of a hidden event ({:.0f} hidden events, {:.1f} statics classified again for one, "
-						"{} announced again at a newer frame capture)",
-						stats.verdictsChecked / fullPasses, stats.verdictsSkipped / fullPasses, stats.hiddenEvents / fullPasses, stats.hiddenRetaken / fullPasses,
+						"[DCLF] frame verdicts per pass: {:.0f} hidden events, {:.0f} actor verdicts taken again for one, {:.1f} entries classified again "
+						"({} events announced again at a newer frame capture)",
+						stats.hiddenEvents / fullPasses, stats.verdictsChecked / fullPasses, stats.hiddenRetaken / fullPasses,
 						stats.hiddenAheadAnnounced);
 				if (const auto line = PlacementLine(s); !line.empty())
 					logger::info("{}", line);

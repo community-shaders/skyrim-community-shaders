@@ -63,6 +63,9 @@ namespace DCLF
 
 		static PortalViews& Get();
 
+		/** @brief Any thread, after its write: a portal graph's rooms or always-render children changed. The next Build reads them again. */
+		void NoteGraphLists() { graphListWrites.fetch_add(1, std::memory_order_release); }
+
 		/** @brief Builds this frame's programs. Render thread, after Main::Update's walk. */
 		void Build();
 		/** @brief A walker of graph copies (WalkCopy), with its own walk state. */
@@ -251,7 +254,7 @@ namespace DCLF
 		 * graphVersion, since the programs' numbers or ProgramOf's answers move. a_roomsChanged: the room index was just rebuilt (and
 		 * graphVersion bumped). Render thread, in Build.
 		 */
-		void IndexGraph(const void* a_graph, bool a_roomsChanged);
+		void IndexGraph(const void* a_graph, bool a_roomsChanged, bool a_listsWritten);
 		/** @brief The shared nodes' frustums, as DrawWorld_BuildSceneLists builds them for the popped rooms' portals. After the walks. */
 		void BuildShared();
 		void BuildRoom(const void* a_room, std::uint32_t a_parent, bool a_parentUnbound, const void* a_portal, const void* a_startRoom);
@@ -419,6 +422,8 @@ namespace DCLF
 		std::vector<const void*> alwaysRenderList;                 // the graph's always-render children alwaysRender was built from
 		std::shared_ptr<const ankerl::unordered_dense::set<const void*>> alwaysRender;
 		std::uint64_t graphVersion = 0;             // bumped with every new graph or room list
+		std::atomic<std::uint64_t> graphListWrites{ 1 };  // NoteGraphLists
+		std::uint64_t graphListsRead = 0;                 // graphListWrites when Build last read the lists
 		Portals::ContextHold mainContext;
 		std::uint64_t contextGeneration = 0;
 

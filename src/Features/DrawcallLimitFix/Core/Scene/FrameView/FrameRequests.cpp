@@ -454,27 +454,22 @@ namespace DCLF::Scene
 
 	void FrameView::CatchUpSwitches(const SwitchCatchUp& a_request)
 	{
-		if (a_request.listed.empty() && a_request.switches.empty())
-			return;
 		DCLF_ZONE("CS.DCLF.Ingest.SwitchCatchUps");
 		// The write NiSwitchNode::OnVisible makes, in the game half: its own writer, so it reads the held switch's
 		// state here. The coordinator listed the switches and judged them in the world from its mirror.
 		const Engine::LiveReads::HookScope hook;
 		const auto start = std::chrono::steady_clock::now();
-		std::uint64_t byAttach = 0, bySwitch = 0;
-		for (const auto& node : a_request.listed)
-			if (auto* switchNode = node ? node->AsSwitchNode() : nullptr; switchNode && CatchUpSwitch(*switchNode))
-				++byAttach;
-		for (const auto& event : a_request.switches) {
-			auto* node = event.node.get();
+		std::uint64_t caughtUp = 0;
+		for (const auto& node : a_request) {
 			auto* switchNode = node ? node->AsSwitchNode() : nullptr;
-			if (!switchNode || (!event.structural && SwitchIndexOf(node) == event.before))
+			if (!switchNode)
 				continue;
-			if (CatchUpSwitch(*switchNode))
-				++bySwitch;
+			caughtUp += CatchUpSwitch(*switchNode) ? 1u : 0u;
+			// Nothing else says that the selected child is current now: neither this write nor the engine's own update of the switch,
+			// which may have come first, raises an event. Until the mirror has it the child stays out of the scene.
+			PushSwitch(switchNode);
 		}
-		channels.catchUpsByAttach.fetch_add(byAttach, std::memory_order_relaxed);
-		channels.catchUpsBySwitch.fetch_add(bySwitch, std::memory_order_relaxed);
+		channels.catchUps.fetch_add(caughtUp, std::memory_order_relaxed);
 		channels.catchUpNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
 			std::memory_order_relaxed);
 	}

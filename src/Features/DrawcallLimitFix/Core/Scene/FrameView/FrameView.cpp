@@ -55,8 +55,6 @@ namespace DCLF::Scene
 
 	void FrameView::BeginFrame()
 	{
-		// Switch events are taken on the render thread only.
-		switchEventThread.store(::GetCurrentThreadId(), std::memory_order_relaxed);
 		gameStep = stepCounter.fetch_add(1, std::memory_order_acq_rel) + 1;
 		// Guest and native's frames on one thread render the step right after: their render half reads it before StepRender.
 		if (!t_gameHalf)
@@ -369,8 +367,6 @@ namespace DCLF::Scene
 
 	bool FrameView::NoteLoadingScreen(bool a_loading)
 	{
-		// Switch events are taken on the render thread only.
-		switchEventThread.store(::GetCurrentThreadId(), std::memory_order_relaxed);
 		// Nothing may walk the scene graph while a load screen is up. A load tears down and rebuilds TES::objRoot, so a live walk
 		// gives a stale or garbage pointer. No table is written while the load is up.
 		if (!a_loading) {
@@ -397,11 +393,10 @@ namespace DCLF::Scene
 		return true;
 	}
 
-	std::span<RE::BSGeometry* const> FrameView::NewestObjectGeometry() const
+	const SceneTables* FrameView::NewestTables() const
 	{
 		const auto* publication = InstalledPublication();
-		const Tables* source = publication ? publication->tables.get() : nullptr;
-		return source ? std::span<RE::BSGeometry* const>(source->objectGeometry) : std::span<RE::BSGeometry* const>{};
+		return publication ? publication->tables.get() : nullptr;
 	}
 }
 

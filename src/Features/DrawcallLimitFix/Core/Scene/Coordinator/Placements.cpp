@@ -85,28 +85,9 @@ namespace DCLF::Scene
 		return { inner, outer != inner ? outer : nullptr };
 	}
 
-	bool Coordinator::MoverDue(const Tracked& a_tracked, const RE::BSGeometry* a_geometry, std::uint32_t& a_why) const
+	bool Coordinator::MoverDue(const Tracked& a_tracked, const RE::BSGeometry* a_geometry) const
 	{
-		// Without a light path there is no kept record, so it is written in full every frame.
-		if (!a_tracked.lightTraits) {
-			a_why = 4;
-			return true;
-		}
-		if (a_tracked.hiddenEventOwed) {
-			a_why = 2;
-			return true;
-		}
-		// First-person chains are recaptured every frame.
-		if ((a_tracked.lightTraits & kTraitOwnerClass) && ViewRootEntry(a_tracked.categoryNode)) {
-			a_why = 3;
-			return true;
-		}
-		if (!a_tracked.moveKey) {
-			a_why = 5;
-			return true;
-		}
-		a_why = 1;
-		return MovedRecently(a_geometry) || MovedRecently(a_tracked.moveKey) || (a_tracked.moveKeyOuter && MovedRecently(a_tracked.moveKeyOuter));
+		return !a_tracked.moveKey || MovedRecently(a_geometry) || MovedRecently(a_tracked.moveKey) || (a_tracked.moveKeyOuter && MovedRecently(a_tracked.moveKeyOuter));
 	}
 
 

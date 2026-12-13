@@ -188,38 +188,14 @@ namespace DCLF::Scene
 	}
 
 	/**
-	 * @brief An NiSwitchNode's selection may have changed. NiSwitchNode::index (+0x12C) has no setter. Outside construction its only
-	 * stores (AE 1.6.1170) are BSTreeManager's LOD selection, the local map's, and harvesting. All go through SWF_EVENT_SWITCH_INDEX.
-	 * The tree manager can store twice in a pass, so events are judged by net change.
-	 * AttachChild, DetachChild and SetAt leave the selected child stale without an index store, so they push a structural event.
+	 * @brief Any thread. An NiSwitchNode's selection may have changed. NiSwitchNode::index (+0x12C) has no setter. Outside construction its
+	 * only stores (AE 1.6.1170) are BSTreeManager's LOD selection, the local map's, and harvesting. All go through SWF_EVENT_SWITCH_INDEX.
+	 * AttachChild, DetachChild and SetAt leave the selected child stale without an index store and raise SWF_EVENT_SWITCH_STRUCTURAL.
+	 * The mirror tells which of them changed the selection (SceneMirror::TakeSwitchesSelected).
 	 */
-	struct SwitchEvent
+	inline void PushSwitch(const RE::NiAVObject* a_switch)
 	{
-		RE::NiPointer<RE::NiAVObject> node;
-		std::int32_t before = 0;
-		bool structural = false;
-	};
-	inline RenderGraph::Frame::EventQueue<SwitchEvent> switchEvents{ &WakeSceneSwitchEvent };
-	constexpr std::size_t kSwitchIndex = 0x12C;
-
-	inline std::int32_t& SwitchIndexOf(RE::NiAVObject* a_switch)
-	{
-		return *reinterpret_cast<std::int32_t*>(reinterpret_cast<std::byte*>(a_switch) + kSwitchIndex);
-	}
-
-	// The render thread, recorded at every Present and frame start. Switch events are taken only there, because a reference to a
-	// node a loader is still assembling is unsafe (a QueuedTree load crashed on a freed child under a tree's switch).
-	inline std::atomic<std::uint32_t> switchEventThread{ 0 };
-
-	inline void PushSwitch(RE::NiAVObject* a_switch, std::int32_t a_before, bool a_structural)
-	{
-		if (a_switch && ::GetCurrentThreadId() == switchEventThread.load(std::memory_order_relaxed))
-			switchEvents.Push(SwitchEvent{ RE::NiPointer<RE::NiAVObject>(a_switch), a_before, a_structural });
-	}
-
-	/** @brief After one of NiSwitchNode's own child edits. */
-	inline void PushSwitchStructural(RE::NiNode* a_switch)
-	{
-		ChangeOrder::Push([&] { PushNodeUpdate(a_switch, SceneCapture::NodeRecord::kSwitch); }, [&] { PushSwitch(a_switch, SwitchIndexOf(a_switch), true); });
+		if (a_switch)
+			PushNodeUpdate(a_switch, SceneCapture::NodeRecord::kSwitch);
 	}
 }
