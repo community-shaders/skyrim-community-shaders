@@ -1107,12 +1107,13 @@ namespace DCLF
 			state->frameConstantsRef = RenderGraph::DeclaredRefOf(device, *state->frameConstants);
 			if (!state->frameConstantsAddress || !state->frameConstantsRef)
 				return fail("frame constants have no device address or buffer view ref");
-			// A table per face, each with the face's camera block at VS and PS b12.
-			state->frameBlocks = FrameBlockViews::Create(device, state->frameConstants, state->blocks, kViewBlockBytes, traits.faces);
-			if (!state->frameBlocks)
-				return fail("the frame blocks' views could not be made");
 			MatchViewFrameBuffers(*state, resources->frameBuffers);
 		}
+		// A table per face, each with the face's camera block at VS and PS b12.
+		state->frameBlocks = FrameBlockViews::Create(device, state->frameConstants ? state->frameConstants : resources->frameConstants, state->blocks, kViewBlockBytes,
+			traits.faces);
+		if (!state->frameBlocks)
+			return fail("the frame blocks' views could not be made");
 		resources->views[ViewIndex(a_kind)] = state;
 		if (pendingResources)
 			pendingResources->views[ViewIndex(a_kind)] = state;
