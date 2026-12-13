@@ -20,9 +20,11 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneSet.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
+#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
+#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -64,19 +66,13 @@ namespace DCLF::Features::FirstPerson
 			return IndirectDraws::Get().SetViewTargets(kView, targets);
 		}
 
-		/** @brief The game half's walk of the skeleton, kept between updates (game thread only). */
-		struct SkeletonWalk
+		/** @brief The object slots of the skeleton's geometry, kept between updates (game thread only). */
+		struct SkeletonSlots
 		{
-			std::vector<std::uint8_t> slotsWanted;
-			std::uint32_t slotsFrame = 0;
-			std::uint32_t forwardMembersNow = 0;
-		};
-
-		SkeletonWalk& Walk()
-		{
-			static SkeletonWalk walk;
-			return walk;
-		}
+			std::shared_ptr<const std::vector<const RE::NiAVObject*>> geometry;  // the membership the slots were found for
+			LogCursor changes;                                                   // tables.changeLog
+			std::vector<std::uint32_t> slots;
+		} skeletonSlots;
 
 		/** @brief What the game half's frame start took, for the render half's (a ticket part). */
 		struct GamePart
@@ -89,26 +85,52 @@ namespace DCLF::Features::FirstPerson
 		// Game thread: BeginGameFrame's part until the ticket takes it.
 		std::shared_ptr<const GamePart> pendingPart;
 
-		void WalkFirstPersonSkeleton(SkeletonWalk& a_walk, const SceneTables& a_tables, std::uint32_t a_frame)
+		/** @brief Brings skeletonSlots up to the skeleton's membership and the objects' slots. */
+		void UpdateSkeletonSlots(const SceneTables& a_tables)
 		{
-			auto& f = a_walk;
-			const auto& tables = a_tables;
-			f.slotsFrame = a_frame;
-			f.slotsWanted.assign(tables.pipelines.size(), 0);
-			std::vector<RE::BSGeometry*> geometry;
-			if (auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))
-				if (auto* root = player->Get3D(true); root && root != player->Get3D(false))
-					SceneTracker::CollectGeometry(root, geometry);
-			const ankerl::unordered_dense::set<const RE::BSGeometry*> skeleton(geometry.begin(), geometry.end());
-			const auto claims = Scene::FrameView::Get().FrameClaims();
-			f.forwardMembersNow = 0;
-			for (std::size_t o = 0; o < tables.objects.size() && !skeleton.empty(); ++o)
-				if (o < tables.objectGeometry.size() && tables.objectGeometry[o] && skeleton.contains(tables.objectGeometry[o]) &&
-					!(tables.objects[o].flags & kObjectFree) && tables.objects[o].pipelineIndex < f.slotsWanted.size()) {
-					f.slotsWanted[tables.objects[o].pipelineIndex] = 1;
-					if ((tables.objects[o].flags & kObjectForward) && claims && (claims->PhasesOf(tables.objectGeometry[o]) & kSetFirstPerson))
-						++f.forwardMembersNow;
+			auto& kept = skeletonSlots;
+			const auto& geometry = FrameGlobals::Current().firstPersonGeometry;
+			const auto holds = [&](std::uint32_t a_slot) {
+				return a_slot < a_tables.objectGeometry.size() && a_tables.objectGeometry[a_slot] &&
+				       std::ranges::binary_search(*geometry, static_cast<const RE::NiAVObject*>(static_cast<const void*>(a_tables.objectGeometry[a_slot])));
+			};
+			const bool follows = kept.changes.Continues(a_tables.changeLog, 0u);
+			if (!follows)
+				kept.changes.Restart(0u);
+			if (!follows || kept.geometry != geometry) {
+				kept.geometry = geometry;
+				kept.slots.clear();
+				for (std::uint32_t o = 0; geometry && !geometry->empty() && o < a_tables.objects.size(); ++o)
+					if (holds(o))
+						kept.slots.push_back(o);
+			} else if (geometry && !geometry->empty()) {
+				for (const auto& change : kept.changes.Unread(a_tables.changeLog)) {
+					if (!(change.causes & kChangeGeometry))
+						continue;
+					const auto listed = std::ranges::find(kept.slots, change.slot);
+					if (!holds(change.slot)) {
+						if (listed != kept.slots.end())
+							kept.slots.erase(listed);
+					} else if (listed == kept.slots.end())
+						kept.slots.push_back(change.slot);
 				}
+			}
+			kept.changes.Advance(a_tables.changeLog);
+		}
+
+		/** @brief The pipelines the skeleton's members draw with, and how many of them the view draws in its forward part. */
+		void TakeSkeletonPipelines(const SceneTables& a_tables, GamePart& a_part)
+		{
+			a_part.slotsWanted.assign(a_tables.pipelines.size(), 0);
+			const auto claims = Scene::FrameView::Get().FrameClaims();
+			for (const std::uint32_t o : skeletonSlots.slots) {
+				const auto& object = a_tables.objects[o];
+				if ((object.flags & kObjectFree) || object.pipelineIndex >= a_part.slotsWanted.size())
+					continue;
+				a_part.slotsWanted[object.pipelineIndex] = 1;
+				if ((object.flags & kObjectForward) && claims && (claims->PhasesOf(a_tables.objectGeometry[o]) & kSetFirstPerson))
+					++a_part.forwardMembersNow;
+			}
 		}
 	}
 
@@ -120,13 +142,8 @@ namespace DCLF::Features::FirstPerson
 			return;
 		auto part = std::make_shared<GamePart>();
 		part->latch = FirstPersonLatch();
-		// Walk the skeleton again every 16 frames or when the slot table grows. This runs before Main::Draw touches the root.
-		auto& walk = Walk();
-		const auto& tables = *a_context.tables;
-		if (a_context.frame - walk.slotsFrame >= 16 || walk.slotsWanted.size() != tables.pipelines.size())
-			WalkFirstPersonSkeleton(walk, tables, a_context.frame);
-		part->slotsWanted = walk.slotsWanted;
-		part->forwardMembersNow = walk.forwardMembersNow;
+		UpdateSkeletonSlots(*a_context.tables);
+		TakeSkeletonPipelines(*a_context.tables, *part);
 		pendingPart = std::move(part);
 	}
 
@@ -171,7 +188,7 @@ namespace DCLF::Features::FirstPerson
 			logger::info("[DCLF] first-person forward part: the main depth format {} and kPOST_ZPREPASS_COPY's {}: {}", static_cast<int>(formats->depth),
 				static_cast<int>(state.targets.depth), forwardCompatible ? "drawn by DCLF" : "the engine's");
 		f.forwardMembers += part->forwardMembersNow;
-		// A slot table that grew since the game half's walk wants none of its new slots yet.
+		// A slot table that grew since the game half wants none of its new slots yet.
 		std::vector<std::uint8_t> wanted = part->slotsWanted;
 		wanted.resize(tables.pipelines.size(), 0);
 		const auto pipelines = draws.ResolveViewPipelines(kView, tables, catalog, wanted);

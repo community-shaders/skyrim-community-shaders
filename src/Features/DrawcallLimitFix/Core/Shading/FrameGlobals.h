@@ -98,8 +98,9 @@ namespace DCLF
 		// The sequence just before cullHidden was read. A hidden event numbered after it may be newer than the captured bit,
 		// so it is announced again at a newer capture.
 		std::uint64_t cullHiddenSequence = 0;
-		// Geometry keys under the first-person root as the frame's start walked them. Sorted. Used by a diagnostic.
-		std::vector<const RE::NiAVObject*> firstPersonGeometry;
+		// Geometry keys under the first-person root, sorted. Null without a root or while loading. A new list for each change of the
+		// membership, so a reader compares pointers.
+		std::shared_ptr<const std::vector<const RE::NiAVObject*>> firstPersonGeometry;
 		// The player's third-person root and its reference (keys, never dereferenced), and whether the update's snapshot hides the
 		// root. The walk keeps the root's members whatever its bit, and the ticket's rows hide them (kHiddenBoundRadius), so a pov
 		// switch shows or hides the body with the camera of the same update.

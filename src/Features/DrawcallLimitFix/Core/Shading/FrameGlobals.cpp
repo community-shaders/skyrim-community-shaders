@@ -117,7 +117,7 @@ namespace DCLF
 			const RE::NiAVObject* root = nullptr;  // compared, and dereferenced only on the game thread inside the frame
 			std::vector<SubtreeNode> nodes;        // an entry's index is stable until the next walk
 			ankerl::unordered_dense::map<const RE::NiAVObject*, std::uint32_t> index;
-			std::vector<const RE::NiAVObject*> geometry;  // sorted
+			std::shared_ptr<const std::vector<const RE::NiAVObject*>> geometry;  // sorted, a new list for each walk
 			std::vector<std::uint32_t> saved;             // entries whose culled bit was saved since the last culls
 			bool edited = false;                          // an attach or detached key since the last walk
 			bool culled = false;                          // the culls were seen for this root
@@ -158,16 +158,17 @@ namespace DCLF
 			}
 			subtree.nodes = std::move(next);
 			subtree.index.clear();
-			subtree.geometry.clear();
 			subtree.saved.clear();
+			auto geometry = std::make_shared<std::vector<const RE::NiAVObject*>>();
 			for (std::uint32_t i = 0; i < subtree.nodes.size(); ++i) {
 				const auto& node = subtree.nodes[i];
 				subtree.index.emplace(node.key, i);
 				if (node.geometry)
-					subtree.geometry.push_back(node.key);
+					geometry->push_back(node.key);
 				if (node.saved)
 					subtree.saved.push_back(i);
 			}
+			subtree.geometry = std::move(geometry);
 			subtree.edited = false;
 			++subtree.changes;
 			++subtree.walks;
