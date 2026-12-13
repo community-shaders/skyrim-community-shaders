@@ -1,7 +1,7 @@
 # Unified GPU memory and relocation
 
 **Implementation plan · OpenRenderGraph, ORGModuleServices and Community Shaders**  
-Committed 11 December 2026 · Stages 1 to 4 and 7 approved · Stage 5 not decided · Stage 6 dropped for now
+Committed 11 December 2026 · Stages 1 to 5 and 7 approved · Stage 6 dropped for now
 
 This is the plan of record for memory and relocation. It builds on the lost-write analysis in `relocation-written-resources.md`. It is intended to stand alone. Proposed API names illustrate responsibilities, not a required public ABI.
 
@@ -321,7 +321,7 @@ Each stage must preserve existing behavior for unsupported clients. Enable new e
 | 7. Drain all eligible pools | Factor placement constraints and reservations from spill-only policy. Can start after stage 4 in parallel with 5–6. | Remove misplaced speculative destinations and special planner paths after equivalent window results and real block release. |
 | 8. Optional reach | Engine targets with fixed-layout contracts, foreign wrapper handshake, narrower waits for fully covered resources. | Remove a permanent hold only with an explicit replacement guarantee and corresponding test. |
 
-Stages 5 and 6 can share OMS work without making written history depend on geometry. A synthetic history test needs no DCLF. Stages 1 to 4 and 7 are committed. Stage 6 is dropped for now: with everything written able to move, the block report releases one more 64 MB block of about 2.4 GB, both in a stress tour and after ordinary loads. "Known limitation: resources the graph writes don't move" in `render-graph.md` describes what that leaves. Parts of this plan about strict moves (3.1, 5.1 to 5.4, 7.3) are kept as the design to start from if the numbers change. The same report says that the engine's static geometry (95 to 175 MB, spread over about 20 blocks) releases no block when it alone may move, because other memory that stays shares its blocks. Guest support for new work comes last (stage 8). Allow public renames at the stage replacing an API, updating in-tree clients and tests together. Avoid maintaining parallel old and new protocols indefinitely.
+Stages 5 and 6 can share OMS work without making written history depend on geometry. A synthetic history test needs no DCLF. Stages 1 to 5 and 7 are committed. Stage 5 moves the engine's geometry in native Vulkan first, then in native D3D12, and gives it memory blocks of its own if measurements support that. Stage 6 is dropped for now: with everything written able to move, the block report releases one more 64 MB block of about 2.4 GB, both in a stress tour and after ordinary loads. "Known limitation: resources the graph writes don't move" in `render-graph.md` describes what that leaves. Parts of this plan about strict moves (3.1, 5.1 to 5.4, 7.3) are kept as the design to start from if the numbers change. The same report says that the engine's static geometry (95 to 175 MB, spread over about 20 blocks) releases no block when it alone may move, because other memory that stays shares its blocks. That is one world: geometry is expected to grow, as DCLF allows many more objects than the engine. Guest support for new work comes last (stage 8). Allow public renames at the stage replacing an API, updating in-tree clients and tests together. Avoid maintaining parallel old and new protocols indefinitely.
 
 ## 10. Verification plan
 
