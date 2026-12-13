@@ -16,6 +16,8 @@ struct LUT : PostProcessFeature
 
 	std::string errMsg = "";
 	std::string tempPath = "";
+	/// Which page (baseline or one scene context) tempPath was last filled for.
+	std::string tempPathPage;
 	/// Source of the last disk read, so scene applies reload only when the path or active pack changes.
 	std::string attemptedPath;
 	std::string attemptedPackId;

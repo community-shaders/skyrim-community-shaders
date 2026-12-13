@@ -61,6 +61,12 @@ namespace
 
 void LUT::DrawSettings()
 {
+	// The path box is shared by every page, so refill it when the page changes.
+	if (auto [page, path] = CustomSceneControls::GetLutPage(*this); page != tempPathPage) {
+		tempPathPage = std::move(page);
+		tempPath = std::move(path);
+	}
+
 	ImGui::SeparatorText(T("feature.post_processing.lut.section_texture", "Texture"));
 	ImGui::InputText(T("feature.post_processing.lut.lut_texture_path", "LUT Texture Path"), &tempPath);
 	if (auto _tt = Util::HoverTooltipWrapper())

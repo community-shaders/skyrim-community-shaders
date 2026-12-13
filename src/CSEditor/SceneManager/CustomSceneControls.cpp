@@ -1,5 +1,6 @@
 #include "CustomSceneControls.h"
 
+#include <format>
 #include <imgui.h>
 
 #include "../../I18n/I18n.h"
@@ -115,6 +116,27 @@ namespace CustomSceneControls
 			return false;
 		DrawLutContextControls(lut, scene->contextId);
 		return true;
+	}
+
+	std::pair<std::string, std::string> GetLutPage(const LUT& lut)
+	{
+		const auto* scene = SceneWidgetInterceptor::GetArmedContext();
+		if (!scene || scene->baseline)
+			return { {}, lut.settings.LutPath };
+
+		const auto& context = scene->contextId;
+		auto key = std::format("{}|{}|{:X}|{}|{}", static_cast<int>(context.type), static_cast<int>(context.period),
+			context.weatherId, static_cast<int>(context.locationType), context.locationFormKey);
+
+		auto* manager = SceneSettingsManager::GetSingleton();
+		const auto rules = SceneSettingsContextRules::GetSceneContextRules(context);
+		const auto& setting = IsAllowed(rules, kLutPathSetting) ? kLutPathSetting : kLutBlendSetting;
+		const auto index = manager->FindContextUserEntry(context, setting.featureShortName, setting.settingPath, setting.settingKey);
+		const auto entries = manager->GetContextEntries(context);
+		std::string path;
+		if (index && *index < entries.size() && !entries[*index].deleted)
+			path = EntryLutPath(entries[*index].value);
+		return { std::move(key), std::move(path) };
 	}
 
 	void RecordLutBaselineEdit(const LUT& lut)
