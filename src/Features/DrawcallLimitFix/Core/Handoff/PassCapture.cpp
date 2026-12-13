@@ -259,7 +259,7 @@ namespace DCLF
 			for (std::uint32_t i = 0; i < mainViews.mainRendererCount; ++i)
 				drawnPhases |= mainViews.views[static_cast<std::size_t>(mainViews.mainRendererViews[i])].phase;
 			// As the report after the hold counts them: an object waiting to join is drawn by nobody, and one outside the set only
-			// where the engine's lit draws draw nothing (native); in guest mode the engine draws it.
+			// where the engine's lit draws draw nothing.
 			const bool drawn = set && (set->PhasesOf(a_pass->geometry) & drawnPhases);
 			const bool waiting = set && (set->WithheldPhasesOf(a_pass->geometry) & drawnPhases);
 			// The player's own parts are no load content: some stay the engine's (head parts other plugins draw), so they never join.

@@ -734,7 +734,7 @@ void PhysicalSky::Capture(Snapshot::Builder& a_builder)
 {
 	if (!globals::features::physicalSky.loaded)
 		return;
-	// The culls after this capture (the shadow casters' in native, DrawFrame's in guest) read the replacement Reset published.
+	// The culls after this capture (the shadow casters' in the graph modes) read the replacement Reset published.
 	globals::features::physicalSky.ResolveSkyReplacement();
 	Block block{};
 	block.worldspace = GetCurrentWorldspaceEditorID();

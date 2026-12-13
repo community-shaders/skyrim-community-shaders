@@ -24,7 +24,7 @@ namespace Snapshot
 		static constexpr BlockId kId = BlockId::CoreFrame;
 
 		/**
-		* @brief The main camera's near and far planes. Native: the world camera's frustum. Guest: the high actor culler's copy of it,
+		* @brief The main camera's near and far planes. Graph modes: the world camera's frustum. Plain D3D11: the high actor culler's copy of it,
 		* which the render half makes (one update late).
 		*/
 		float cameraNear = 0.0f;

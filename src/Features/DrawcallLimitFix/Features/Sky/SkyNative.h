@@ -87,7 +87,7 @@ namespace DCLF::Features::Sky::Native
 
 	/**
 	 * @brief Render thread, at the main pass's sky batch. The sky batch's and cloud layers' draws from the sky root, in the engine's
-	 * draw order, without the engine's registrations. Native draws the values the game half took, guest reads each object now.
+	 * draw order, without the engine's registrations. It draws the values the game half took.
 	 * Sky-object effects are not the family's and are left out. False, with a_why, when a pass cannot be computed.
 	 */
 	bool BuildMain(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why);
@@ -106,23 +106,12 @@ namespace DCLF::Features::Sky::Native
 	 */
 	bool BuildFace(const FaceView& a_view, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why);
 
-	/** @brief Guest, render thread: whether the accumulator registered a sun glare pass (its node was culled and not hidden). */
-	bool HasRegisteredGlare(RE::BSShaderAccumulator* a_accumulator);
-
-	/**
-	 * @brief Guest, render thread, at the post-resolve's glare batch, before it: the draws of the glare passes the accumulator registered,
-	 * as RenderBatches(0x5C006072) draws them. The engine's cull turned the glare's billboard. False, with a_why, when a pass cannot be
-	 * computed.
-	 */
-	bool BuildRegisteredGlare(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
-		std::string& a_why);
-
-	/** @brief Native, render thread: whether the frame's ticket holds the sun glare (its node was not hidden at the capture). */
+	/** @brief Render thread: whether the frame's ticket holds the sun glare (its node was not hidden at the capture). */
 	bool GlareVisible();
 
 	/**
-	 * @brief Native, render thread: the sun glare's draw (raw technique 1, SunGlare) from the ticket's sky root, as the post-resolve's last
-	 * RenderBatches (0x5C006072) draws it: depth off, additive, over kMAIN. Inside a native RenderWorld point (WorldPass), whose camera is
+	 * @brief Render thread: the sun glare's draw (raw technique 1, SunGlare) from the ticket's sky root, as the post-resolve's last
+	 * RenderBatches (0x5C006072) draws it: depth off, additive, over kMAIN. Inside a point of the driver's RenderWorld (WorldPass), whose camera is
 	 * the frame's.
 	 */
 	PassResult BuildGlare(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, Draw& a_draw, Family::Owners& a_owners, std::string& a_why);
@@ -145,8 +134,6 @@ namespace DCLF::Features::Sky::Native
 
 	/** @brief Takes the sky sub-groups out, as the engine's auto clear would after drawing them. */
 	Detached DetachBatch(RE::BSShaderAccumulator* a_accumulator);
-	/** @brief The glare's sub-groups taken out, so the engine's glare batch finds nothing to draw. */
-	Detached DetachGlare(RE::BSShaderAccumulator* a_accumulator);
 	/** @brief Puts them back when the engine would have kept them. After the engine's call. */
 	void Reattach(Detached& a_detached);
 }

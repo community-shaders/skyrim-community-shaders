@@ -12,8 +12,8 @@ struct LODBlendRingFix : EngineFix
 	static LODBlendRingFix& GetInstance();
 
 	/**
-	 * @brief Owns the engine's ring center. Main thread, a_seconds the game time to slide by. Native calls it once per game update after
-	 * the capture (Snapshot/SideEffects), guest at each frame's end.
+	 * @brief Owns the engine's ring center. Main thread, a_seconds the game time to slide by. Graph modes call it once per game update
+	 * after the capture (Snapshot/SideEffects), plain D3D11 at each frame's end.
 	 */
 	void Update(float a_seconds);
 

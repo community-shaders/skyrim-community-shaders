@@ -84,7 +84,7 @@ namespace Snapshot
 		CoreFrame core{};
 		const auto& main = a_builder.GameCamera();
 		if (FrameCamera::Owned() && main.valid) {
-			// Native: the world camera's own frustum, as the frame camera's projection reads it.
+			// CS's frame: the world camera's own frustum, as the frame camera's projection reads it.
 			core.cameraNear = main.frustum.fNear;
 			core.cameraFar = main.frustum.fFar;
 		} else {

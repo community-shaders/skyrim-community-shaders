@@ -920,8 +920,8 @@ void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 	// setup follows): DCLF's shadow epoch below draws them with the shadow views.
 	globals::features::skylighting.RenderOcclusionAtShadowMaps();
 	globals::features::drawcallLimitFix.RenderPrecipitationAtShadowMaps();
-	// Native mode renders the kept lights' shadow maps itself (DCLF's Features/Shadows/Native); the engine's function is not entered.
-	if (DCLF::Features::Shadows::Native::Replaces())
+	// CS renders the kept lights' shadow maps itself where it drives the frame (DCLF's Features/Shadows/Native).
+	if (RenderGraph::Engine::DrivesFrame())
 		DCLF::Features::Shadows::Native::RenderShadowMaps();
 	else
 		func();

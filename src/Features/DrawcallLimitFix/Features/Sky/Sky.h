@@ -35,8 +35,6 @@ namespace DCLF::Features::Sky
 		// Sun::SubmitOcclusionQuery's draw (SE 25799 +0xAD, AE 26353 +0xAF). Read back for the sun glare by Sun::UpdateOcclusionQueries.
 		// SE 99958 at 0x1412ccad0, AE 106604 at 0x1414b4c00.
 		inline constexpr Engine::Offset kSunOcclusionQuery{ { 106604 }, { 99958 } };
-		// The post-resolve's last RenderBatches, the sun glare's (SE 99939 +0x616, AE 106584 +0x605, in FUN_1414b3390).
-		inline constexpr Engine::Offset kGlareBatch{ { 106584, 0x605 }, { 99939, 0x616 } };
 	}
 
 	/** @brief The sun glare's pass id (raw technique 1, SunGlare), outside the sky batch's range. The post-resolve draws it last. */
@@ -189,7 +187,7 @@ namespace DCLF::Features::Sky
 	void PreflightHooks();
 
 	/**
-	 * @brief Native's sun occlusion query (SunQuery.cpp): what Sun::SubmitOcclusionQuery's gate reads, captured on the game thread after
+	 * @brief The frame driver's sun occlusion query (SunQuery.cpp): what Sun::SubmitOcclusionQuery's gate reads, captured on the game thread after
 	 * the game side took the last answer (as Sun::UpdateOcclusionQueries, which native does not call).
 	 */
 	struct SunQueryBlock
@@ -218,7 +216,7 @@ namespace DCLF::Features::Sky
 	void SubmitSunQuery(RE::BSShaderAccumulator* a_accumulator, const SunQueryBlock& a_block, std::uint64_t a_tag);
 
 	/**
-	 * @brief Native, render thread, inside a native RenderWorld point: the sun glare's draw (BuildGlare) at the EngineDraws anchor, as
+	 * @brief Render thread, inside a point of the driver's RenderWorld: the sun glare's draw (BuildGlare) at the EngineDraws anchor, as
 	 * the post-resolve's last RenderBatches (0x5C006072) and first person's glare draw make it. Nothing is drawn while the glare's node
 	 * is hidden.
 	 */

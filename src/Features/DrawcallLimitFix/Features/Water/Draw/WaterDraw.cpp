@@ -112,15 +112,12 @@ namespace DCLF::Features::Water::Indirect
 		}
 
 		/**
-		 * @brief The global SetupTechnique reads (528167 / 415112): set, the surface draws into kRAW_WATER. Native: the RenderWorld driver's
-		 * water blend test, which the post-resolve wrote into that global. Render thread.
+		 * @brief The global SetupTechnique reads (528167 / 415112): set, the surface draws into kRAW_WATER. The
+		 * RenderWorld driver's water blend test decides it, as the post-resolve did for that global. Render thread.
 		 */
 		std::uint32_t SurfaceVariant()
 		{
-			if (::RenderGraph::Engine::DrivesFrame())
-				return ::RenderGraph::Engine::Native::WorldPass::RawWater() ? 1u : 0u;
-			const auto offset = Port::Address::kRawWater.Get();
-			return offset && *reinterpret_cast<const bool*>(REL::Module::get().base() + offset) ? 1u : 0u;
+			return ::RenderGraph::Engine::Native::WorldPass::RawWater() ? 1u : 0u;
 		}
 
 		bool SampleDrawn()
@@ -162,10 +159,9 @@ namespace DCLF::Features::Water::Indirect
 		 */
 		bool GlobalCubeUnbound()
 		{
-			// Native: the test as the update's capture took it (the water port's game block).
-			if (Snapshot::FrameCamera::Owned())
-				if (const auto* block = Snapshot::CurrentBlock<Port::GameBlock>())
-					return block->inputs.cubemapFixInterior && !(globals::state && globals::state->isMapMenuOpen);
+			// The test as the update's capture took it (the water port's game block).
+			if (const auto* block = Snapshot::CurrentBlock<Port::GameBlock>())
+				return block->inputs.cubemapFixInterior && !(globals::state && globals::state->isMapMenuOpen);
 			auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
 			if (!tes || (globals::state && globals::state->isMapMenuOpen))
 				return false;

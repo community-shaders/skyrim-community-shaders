@@ -39,26 +39,18 @@ namespace DCLF::Features::FirstPerson
 			auto& f = a_f;
 			ShadowCameras::Camera view;
 			std::array<float, 3> eyeWorld{};
-			// The engine's own skeleton (guest) leaves its camera in place.
-			if (const auto& prepared = RenderGraph::Engine::Native::Scene::Current(); prepared.valid) {
-				const auto& taken = prepared.firstPersonCamera;
-				if (!taken.valid)
-					return false;
-				RE::NiTransform world = taken.world;
-				eyeWorld = taken.eye;
-				if (const auto& drawn = Snapshot::FrameCamera::View(); Snapshot::FrameCamera::Owned() && drawn.valid) {
-					world.rotate = drawn.rotation;
-					const RE::NiPoint3 eye = drawn.position + drawn.rotation * taken.eyeOffset;
-					eyeWorld = { eye.x, eye.y, eye.z };
-				}
-				ShadowCameras::CameraMatrices(world, taken.frustum, taken.port, view);
-			} else {
-				auto* camera = *REL::Relocation<RE::NiCamera**>{ REL::Offset(kFirstPersonCamera) };
-				if (!camera)
-					return false;
-				ShadowCameras::CameraMatrices(*camera, view);
-				std::memcpy(eyeWorld.data(), REL::Relocation<const float*>{ REL::Offset(Engine::Address::kDrawWorldEye) }.get(), sizeof(eyeWorld));
+			const auto& prepared = RenderGraph::Engine::Native::Scene::Current();
+			const auto& taken = prepared.firstPersonCamera;
+			if (!prepared.valid || !taken.valid)
+				return false;
+			RE::NiTransform world = taken.world;
+			eyeWorld = taken.eye;
+			if (const auto& drawn = Snapshot::FrameCamera::View(); drawn.valid) {
+				world.rotate = drawn.rotation;
+				const RE::NiPoint3 eye = drawn.position + drawn.rotation * taken.eyeOffset;
+				eyeWorld = { eye.x, eye.y, eye.z };
 			}
+			ShadowCameras::CameraMatrices(world, taken.frustum, taken.port, view);
 			const RE::NiPoint3 eye{ eyeWorld[0], eyeWorld[1], eyeWorld[2] };
 			// The rows were sampled before the first-person shift, so the eye must be the world eye too.
 			view.eye = { eye.x, eye.y, eye.z };

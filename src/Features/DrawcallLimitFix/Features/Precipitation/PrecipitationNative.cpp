@@ -1,4 +1,4 @@
-// The rain and snow in native (Precipitation.h). The game half takes the sky's precipitation geometries (Precipitation::currentPrecip
+// The rain and snow (Precipitation.h). The game half takes the sky's precipitation geometries (Precipitation::currentPrecip
 // and lastPrecip, under the scene's "Weather" node) into the frame ticket (TicketPart::Precipitation): the geometry, held, its cube
 // emitter's values and its property's texture and depth flags. The render half computes each pass's constants as
 // BSParticleShaderProperty::GetRenderPasses, BSParticleShader::SetupTechnique and SetupGeometry make them for the ENVCUBE techniques,
@@ -23,7 +23,6 @@
 #include "Features/LightLimitFix.h"
 #include "Features/RainRefraction.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/Engine/Targets/TargetRef.h"
@@ -137,10 +136,10 @@ namespace DCLF::Features::Precipitation
 			float vParams = 0.0f;
 		};
 
-		/** @brief Why a native precipitation draw stays undrawn, logged once per reason. */
+		/** @brief Why a precipitation draw stays undrawn, logged once per reason. */
 		Util::ReasonLog& NativeRefusals()
 		{
-			static Util::ReasonLog log("[DCLF] precipitation: a native rain or snow draw is not drawn", spdlog::level::warn);
+			static Util::ReasonLog log("[DCLF] precipitation: a rain or snow draw is not drawn", spdlog::level::warn);
 			return log;
 		}
 
@@ -223,11 +222,9 @@ namespace DCLF::Features::Precipitation
 			a_vParams = Global<float>(Address::kVParams);
 		}
 
-		/** @brief The game half (TicketPart::Precipitation). Native only. */
+		/** @brief The game half (TicketPart::Precipitation). */
 		std::shared_ptr<const void> Capture()
 		{
-			if (!::RenderGraph::Engine::DrivesFrame())
-				return nullptr;
 			auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
 			auto* precip = sky ? sky->precip : nullptr;
 			if (!precip)
@@ -338,7 +335,7 @@ namespace DCLF::Features::Precipitation
 			a_frame.inverseHeight = shape.height ? 1.0f / static_cast<float>(shape.height) : 0.0f;
 		}
 
-		/** @brief Reads the frame's targets, camera and CS state. Null when read, else why the draws stay undrawn. Render owner, native. */
+		/** @brief Reads the frame's targets, camera and CS state. Null when read, else why the draws stay undrawn. Render owner. */
 		const char* ReadFrame(Frame& a_frame)
 		{
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
@@ -384,7 +381,7 @@ namespace DCLF::Features::Precipitation
 
 		/**
 		 * @brief Refractive rain's raindrop texture (t80), from Rain Refraction. Its ModifyParticle binds it at the engine's rain setup,
-		 * which native does not make, so ResolveRunHeaders found t80 empty. False, logged, when it cannot be read.
+		 * which CS's frame does not make, so ResolveRunHeaders found t80 empty. False, logged, when it cannot be read.
 		 */
 		bool ResolveRaindrops(const Frame& a_frame, Run& a_run, DrawConstants& a_constants)
 		{
@@ -491,7 +488,7 @@ namespace DCLF::Features::Precipitation
 					return "its sampler modes have no graph sampler";
 			}
 
-			// Native's RenderWorld writes no shadow state: the viewport is the world pass's, from CS's frame (the render size and the
+			// The driver's RenderWorld writes no shadow state: the viewport is the world pass's, from CS's frame (the render size and the
 			// post-resolve's depth shift window).
 			a_draw.viewport = Family::FrameViewport(kTargets[0], static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), kDepthBias, WorldPass::InShiftWindow());
 			return nullptr;
@@ -505,8 +502,6 @@ namespace DCLF::Features::Precipitation
 
 	void NativePrecipitation()
 	{
-		if (!::RenderGraph::Engine::DrivesFrame())
-			return;
 		const auto* captured = static_cast<const Captured*>(TicketPartOf(TicketPart::Precipitation));
 		if (!captured || captured->falls.empty())
 			return;
@@ -556,7 +551,7 @@ namespace DCLF::Features::Precipitation
 		}
 		static bool logged = false;
 		if (!std::exchange(logged, true))
-			logger::info("[DCLF] precipitation: the first native precipitation run ({} draws, from the frame ticket)", run->draws.size());
+			logger::info("[DCLF] precipitation: the first precipitation run ({} draws, from the frame ticket)", run->draws.size());
 		PrecipitationDraws::Submit(std::move(run));
 	}
 }

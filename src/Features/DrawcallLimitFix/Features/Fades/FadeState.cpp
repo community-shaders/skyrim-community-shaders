@@ -347,9 +347,9 @@ namespace DCLF::FadeState
 
 	FadeFrame SampleFrame(const RE::NiCamera* a_camera)
 	{
+		// Only the ticket is read: before the first one a zero LOD factor updates nothing.
 		const auto* ticket = Ticketed();
-		// Native reads only the ticket: before the first one a zero LOD factor updates nothing.
-		FadeFrame frame = ::RenderGraph::Engine::Native::Active() ? (ticket ? ticket->frame : FadeFrame{}) : EngineFrame();
+		FadeFrame frame = ticket ? ticket->frame : FadeFrame{};
 		if (a_camera) {
 			frame.eye[0] = a_camera->world.translate.x;
 			frame.eye[1] = a_camera->world.translate.y;
@@ -435,16 +435,8 @@ namespace DCLF::FadeState
 
 	bool MainCameraFrustum(ShadowCameras::Planes& a_out)
 	{
-		// Native: the camera the render frame is drawn with.
-		if (::RenderGraph::Engine::Native::Active())
-			return Portals::DrawnPlanes(a_out);
-		const auto* camera = MainCameraNow();
-		if (!camera)
-			return false;
-		ShadowCameras::Camera matrices;
-		ShadowCameras::CameraMatrices(*camera, matrices);
-		a_out = matrices.frustum;
-		return true;
+		// The camera the render frame is drawn with.
+		return Portals::DrawnPlanes(a_out);
 	}
 
 	FadeNodeState ReadNode(const RE::NiAVObject& a_node)

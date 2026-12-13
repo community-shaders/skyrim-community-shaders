@@ -31,13 +31,9 @@ namespace DCLF::Features::OcclusionMaps
 			const auto& skylighting = globals::features::skylighting;
 			float bottom = skylighting.probeGridBottomZ;
 			if (bottom > -FLT_MAX) {
-				// The world camera's height: native's the render frame's (the adopted snapshot's, turned by late look), guest's read now.
-				const auto& snapshot = Snapshot::Current();
-				if (const auto* view = snapshot && Snapshot::FrameCamera::Owned() ? &Snapshot::FrameCamera::View() : nullptr) {
-					if (view->valid)
-						bottom = std::min(bottom, skylighting.ProbeGridBottomZ(view->position.z));
-				} else if (const auto* camera = CS_ENGINE_READ(Camera, RecordTime, RE::Main::WorldRootCamera()))
-					bottom = std::min(bottom, skylighting.ProbeGridBottomZ(camera->world.translate.z));
+				// The render frame's camera: the adopted snapshot's, turned by late look.
+				if (const auto& view = Snapshot::FrameCamera::View(); Snapshot::Current() && view.valid)
+					bottom = std::min(bottom, skylighting.ProbeGridBottomZ(view.position.z));
 			}
 			return bottom - Skylighting::OCCLUSION_BELOW_GRID_MARGIN;
 		}

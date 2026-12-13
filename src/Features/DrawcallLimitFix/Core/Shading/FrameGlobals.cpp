@@ -337,8 +337,7 @@ namespace DCLF
 			g->lodAdjust = camera->GetRuntimeData2().lodAdjust;
 		}
 		CaptureExtrasInputs(g->landBlend, g->projectedGlobals);
-		if (::Snapshot::FrameCamera::Owned())
-			g->pipeline = std::make_shared<const GeometryPort::PipelineFrame>(GeometryPort::SamplePipelineFrame(true));
+		g->pipeline = std::make_shared<const GeometryPort::PipelineFrame>(GeometryPort::SamplePipelineFrame(true));
 		Extensions::CaptureFrameGlobals(g->features);
 		// Roots whose hidden bit the frame changes around the scene's views, as the views see it, at the frame's start.
 		if (!g->loading) {

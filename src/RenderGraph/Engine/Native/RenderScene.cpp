@@ -195,14 +195,13 @@ namespace RenderGraph::Engine::Native::Scene
 		*/
 		void ClearWorldTargets(const Prepared& a_frame)
 		{
-			static Access::UntakenLog untaken("[ORG native] skeleton: a clear before RenderWorld was not taken by the skeleton; it is not made");
 			const float normals[4]{ a_frame.normalsClear, a_frame.normalsClear, 0.0f, 0.0f };
-			untaken(Skeleton::ClearColour(static_cast<RE::RENDER_TARGET>(a_frame.normalsTarget), normals), "the normals target");
+			Access::MustTake(Skeleton::ClearColour(static_cast<RE::RENDER_TARGET>(a_frame.normalsTarget), normals), "the normals target's clear");
 			const float main[4]{ a_frame.mainClear[0], a_frame.mainClear[1], a_frame.mainClear[2], 1.0f };
-			untaken(Skeleton::ClearColour(RE::RENDER_TARGET::kMAIN, main), "kMAIN");
+			Access::MustTake(Skeleton::ClearColour(RE::RENDER_TARGET::kMAIN, main), "kMAIN's clear");
 			if (a_frame.snowClear) {
 				constexpr float zero[4]{};
-				untaken(Skeleton::ClearColour(static_cast<RE::RENDER_TARGET>(0x70), zero), "the snow target");
+				Access::MustTake(Skeleton::ClearColour(static_cast<RE::RENDER_TARGET>(0x70), zero), "the snow target's clear");
 			}
 		}
 
@@ -363,6 +362,10 @@ namespace RenderGraph::Engine::Native::Scene
 			WaterEffects::Render();
 			ZoneScopedN("CS.Native.RenderScene.Render");
 			const Snapshot::EngineReads::RenderHalfScope half(Snapshot::EngineReads::Half::Record);
+			// Guest: a plugin that draws on the engine's D3D11 context expects the world camera in its per-frame buffer (b12) and its camera
+			// data. Only this call sets them. CS reads neither.
+			if (!Active())
+				globals::game::graphicsState->SetCameraData(a_camera, 1);
 			// The points below read a_frame through Current().
 			struct Rendering
 			{

@@ -1,6 +1,6 @@
 // The particle systems' palette rows class: five rows per particle of the capacity bucket, expanded from the snapshots each frame,
-// plus placement rows, the quads' geometry slot and the frame's cameras. Natively each render expands them with the camera it draws
-// with (Expand below), from the copies the sampling job holds; guest and D3D11 expand them in the sampling job with the game's camera.
+// plus placement rows, the quads' geometry slot and the frame's cameras. Each render expands them with the camera it draws
+// with (Expand below), from the copies the sampling job holds.
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PaletteRows.h"

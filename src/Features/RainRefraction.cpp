@@ -226,14 +226,6 @@ void RainRefraction::ModifyParticle()
 	context->PSSetShaderResources(80, 1, &srv);
 }
 
-ID3D11BlendState* RainRefraction::RefractiveRainBlendState()
-{
-	auto state = globals::state;
-	if (!state->currentShader || state->currentShader->shaderType.get() != RE::BSShader::Type::Particle || !IsRefractiveRainPass())
-		return nullptr;
-	return alphaBlendState.get();
-}
-
 ID3D11BlendState* RainRefraction::RefractiveRainBlendStateFor(std::uint32_t a_technique, const PerFrame& a_frame) const
 {
 	if (a_technique != static_cast<std::uint32_t>(SIE::ShaderCache::ParticleShaderTechniques::EnvCubeRain) || !a_frame.Enable)

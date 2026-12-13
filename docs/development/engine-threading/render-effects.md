@@ -120,7 +120,7 @@ Order inside `Main::Update` (AE 0x140645ea0; SE 35565 at 0x1405b2ff0). Main thre
    `ModelReferenceEffect`, `BSTempEffectSimpleDecal` and the hit effects age, fade and move their 3D. Then the projectile manager
    and TES (AE 13292).
 9. The engine's scene cull with the world camera (AE 13409, `NiCullingProcess::SetFrustum`, AE 13408); CS's portal walk.
-10. **Main::DrawFrame** (+0xA97): CS's capture and game half (native), or the engine's render (D3D11, guest).
+10. **Main::DrawFrame** (+0xA97): CS's capture and game half (graph modes), or the engine's render (D3D11).
 11. `WaitForFrameJobs` (+0xAAD) joins the serving thread's lists, which ran from `StartFrameJobs` (+0x29F) on, gated by the stage
     events: the post-render list (Sky, Shared particles, Update grass, Post reset) is the last to run.
 

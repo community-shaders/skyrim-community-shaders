@@ -53,7 +53,7 @@ namespace RenderGraph::Frame::PostChain
 	 */
 	std::uint32_t LuminanceParity();
 
-	/** @brief The VL target this frame is kIMAGESPACE_VOLUMETRIC_LIGHTING + (~counter & 1). 0 when the VL state does not exist. */
+	/** @brief The VL target this frame is kIMAGESPACE_VOLUMETRIC_LIGHTING + (~counter & 1), by CS's counter. */
 	std::uint32_t VolumetricParity();
 
 	/**
@@ -64,8 +64,8 @@ namespace RenderGraph::Frame::PostChain
 
 	/**
 	 * @brief The engine's jitter sequence, computed by CS: with TAA on, the next of the eight State table entries (State +0xC0 the
-	 * index, +0xC4 and +0xE4 the tables) scaled to the screen; else zero. Returns it. Outside native it also writes State +0x44 /
-	 * +0x48 and the index (AE 1.7.104: also JitterCopy); native keeps it render-side (Snapshot::FrameCamera). Render thread.
+	 * index, +0xC4 and +0xE4 the tables) scaled to the screen; else zero. Returns it. The engine's
+	 * State stays unjittered: the jitter is kept render-side (Snapshot::FrameCamera). Render thread.
 	 */
 	std::array<float, 2> UpdateJitter(RE::BSGraphics::State* a_state);
 

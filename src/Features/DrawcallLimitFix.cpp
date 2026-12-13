@@ -411,9 +411,8 @@ void DrawcallLimitFix::BeforeShadowMaps()
 	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::BeforeShadowMaps);
 	if (!installed)
 		return;
-	// Native: the render half covers its game half's shadow view list before anything reads it.
-	if (DCLF::Features::Shadows::Native::Replaces())
-		DCLF::Features::Shadows::Native::AdoptShadowViews();
+	// The render half covers its game half's shadow view list before anything reads it.
+	DCLF::Features::Shadows::Native::AdoptShadowViews();
 	DCLF::FrameDriver::Get().BeforeShadowMaps();
 }
 
@@ -502,11 +501,8 @@ void DrawcallLimitFix::Hooks::Main_RenderDepth::thunk(bool a_firstPerson, bool a
 	auto& passes = DCLF::ShellState::Passes();
 	passes.inDepthPass = true;
 	passes.depthControlDriven = a_a2;
-	// Native drives Main::RenderDepth's work itself; the engine's function is not entered.
-	if (RenderGraph::Engine::DrivesFrame())
-		RenderGraph::Engine::Native::RenderDepth(a_firstPerson, a_a2);
-	else
-		func(a_firstPerson, a_a2);
+	// CS's frame does Main::RenderDepth's work itself; the engine's function is not entered.
+	RenderGraph::Engine::Native::RenderDepth(a_firstPerson, a_a2);
 	passes.inDepthPass = false;
 }
 
@@ -549,9 +545,9 @@ void DrawcallLimitFix::Hooks::Preflight()
 	// Chained, so another plugin's target, such as Terrain Blending's or ShadowBoost's, runs before or around DCLF's thunk. The depth
 	// pass and the first call are skipped on native paths, and a hook there with them.
 	// DCLF cannot run without any of these: the depth pass and its commit point, the frame's start, and Main::Update's entry.
-	DCLF::HookSites::RequireSkippingCall("Main::Draw's depth pass call", DepthPassSite(), "in native mode");
+	DCLF::HookSites::RequireSkippingCall("Main::Draw's depth pass call", DepthPassSite(), "in graph mode");
 	DCLF::HookSites::RequireCall("Main::RenderDepth's world-drawn call", WorldDrawnSite());
-	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "while native owns the water effects");
+	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "while CS owns the water effects");
 	// On frames DCLF drew the mask the engine's call is skipped, and any hook another plugin put there with it. Skylighting, which
 	// drives the mask itself, takes the call instead.
 	if (!globals::features::skylighting.loaded)

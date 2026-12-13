@@ -1,5 +1,5 @@
-// Precipitation: the engine's rain and snow drawn by the render graph in graph mode.
-// The engine side is PrecipitationCapture.cpp and the graph side PrecipitationDraws.cpp.
+// Precipitation: the rain and snow drawn by the render graph in graph mode. The capture and each pass's constants are
+// PrecipitationNative.cpp, the graph side PrecipitationDraws.cpp.
 
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
 #include "RenderGraph/Engine/Native/Native.h"
@@ -14,9 +14,9 @@ namespace DCLF::Features::Precipitation
 		{
 			if (!Enabled())
 				return;
-			InstallHooks();
+			InstallSetup();
 			RegisterNativeCapture();
-			logger::info("[DCLF] precipitation: on (graph mode): the rain and snow are drawn at the EngineDraws anchor, each draw at its place");
+			logger::info("[DCLF] precipitation: on (graph mode): the rain and snow are drawn at the EngineDraws anchor after the forward epoch");
 		}
 
 		std::string Status()
@@ -33,6 +33,6 @@ namespace DCLF::Features::Precipitation
 
 	Api::Feature Feature()
 	{
-		return { .name = "precipitation", .install = &Install, .preflight = &PreflightHooks, .status = &Status };
+		return { .name = "precipitation", .install = &Install, .status = &Status };
 	}
 }

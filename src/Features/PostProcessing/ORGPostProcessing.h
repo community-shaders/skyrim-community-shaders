@@ -25,7 +25,7 @@ public:
 
 	/**
 	* @brief Before the anchor runs. Decides whether the graph runs the chain, rebuilds when its shape changed, and leaves the values for the commit.
-	* @param a_refraction Guest: refraction routed the scene through kMAIN_COPY although the input does not say so.
+	* @param a_refraction Outside the world chain: refraction routed the scene through kMAIN_COPY although the input does not say so.
 	*/
 	void BeforeTonemap(const RenderGraph::Engine::TonemapTargets& a_targets, bool a_refraction);
 

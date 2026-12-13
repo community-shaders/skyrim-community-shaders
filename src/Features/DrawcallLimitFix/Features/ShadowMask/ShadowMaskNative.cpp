@@ -103,7 +103,7 @@ namespace DCLF::Features::ShadowMask::Native
 			}
 
 			/**
-			 * @brief Native: the modes the world masks' loop starts from, as RenderDepth leaves them (observed constant over every native
+			 * @brief The modes the world masks' loop starts from, as RenderDepth leaves them (observed constant over every native
 			 * world frame: back-face culling and the write mode 1, the rest 0).
 			 */
 			static Modes WorldStart()
@@ -294,10 +294,10 @@ namespace DCLF::Features::ShadowMask::Native
 						offset = node->GetRuntimeData().lightingOffset;
 					offset = { -offset.x, -offset.y, -offset.z };
 				}
-				// Native: the world view's camera is the snapshot's main camera, which RenderShadowMasks would set (SetCameraData, the
+				// The world view's camera is the snapshot's main camera, which RenderShadowMasks would set (SetCameraData, the
 				// current camera). The scene's shadows are on whenever the world view's masks draw, so there is no lighting offset.
-				// A menu scene with its eye given is CS's in every graph mode; the world's masks are in native.
-				const bool native = a_menuEye || (Snapshot::FrameCamera::Owned() && a_view == View::World);
+				// The world's masks are CS's, and so is a menu scene with its eye given.
+				const bool native = a_menuEye || a_view == View::World;
 				if (a_menuEye) {
 					// CS's menu scene: the menu camera's eye, which its SetCameraData would make the posAdjust. A menu has no cascades,
 					// so the camera's planes are not read.
@@ -638,7 +638,7 @@ namespace DCLF::Features::ShadowMask::Native
 		Frame frame;
 		if (!frame.Read(a_view, a_settings, a_sun, a_menuEye, a_why))
 			return false;
-		const bool native = Snapshot::FrameCamera::Owned() && a_view == View::World;
+		const bool native = a_view == View::World;
 		// CS's menu scene starts from the same modes: nothing engine-side ran before it.
 		auto modes = native || a_menuEye ? Modes::WorldStart() : Modes::Current();
 		for (const auto& light : a_lights) {
@@ -646,7 +646,7 @@ namespace DCLF::Features::ShadowMask::Native
 				a_why = "a shadow light with no maps";
 				return false;
 			}
-			// Native: a kept light whose maps RenderShadowMaps did not draw casts no shadow this frame; its channel stays lit.
+			// A kept light whose maps RenderShadowMaps did not draw casts no shadow this frame; its channel stays lit.
 			if (native && !Shadows::Native::DrewMaps(light.light))
 				continue;
 			if (a_run.draws.size() >= kMaxDraws) {

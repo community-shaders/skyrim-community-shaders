@@ -57,9 +57,9 @@ namespace DCLF::GeometryPort
 	};
 
 	/**
-	 * @brief The world's sun (ShadowSceneNode 0). Guest samples it at Prepass, not the frame's start, because only there are the accumulator's
-	 * eye and posAdjust the main camera's; earlier they still belong to the shadow-map camera. Native takes it in the frame start's game half
-	 * with a_eyeZero (FrameGlobals::pipeline): its Prepass runs inside RenderWorld, where the eye less posAdjust is zero.
+	 * @brief The world's sun (ShadowSceneNode 0). The frame start's game half takes it with a_eyeZero
+	 * (FrameGlobals::pipeline): Prepass runs inside RenderWorld, where the eye less posAdjust is zero. Without it the eye and posAdjust
+	 * are the engine's, which belong to the shadow-map camera until Prepass.
 	 */
 	PipelineFrame SamplePipelineFrame(bool a_eyeZero);
 	/**

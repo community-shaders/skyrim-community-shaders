@@ -127,7 +127,6 @@ In guest and native mode an engine clear of a view without a pass stops a develo
   | the ping-pong pairs of `kIBLENSFLARES_*` | 0x1414d21b0, before the flares' first draw | the pairs are born zero (`EngineTargetDeclare.cpp`) |
 
 - **Unbacked targets**: the context drops the clear.
-- **On D3D11 in guest mode** (`kGuestD3D11Clears`): `kWATER_DISPLACEMENT`. The engine's own D3D11 work on it follows.
 - `kFRAMEBUFFER`, the window's.
 
 The TAA reset also clears `kTEMPORAL_AA_UI_ACCUMULATION_1/2`, the TAA mask and `kMAIN_ONLY_ALPHA`. The first TAA draw after a

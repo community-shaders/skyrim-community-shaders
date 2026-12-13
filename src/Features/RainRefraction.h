@@ -84,11 +84,6 @@ public:
 	/** @brief Switches refractive rain passes to alpha blending. */
 	void ParticleShaderHacks();
 	/**
-	 * @brief The blend state ParticleShaderHacks binds for the current pass: its alpha blending for a refractive rain pass, else null (the
-	 * engine's applies). Drawcall Limit Fix's precipitation family draws with it in the engine's place.
-	 */
-	ID3D11BlendState* RefractiveRainBlendState();
-	/**
 	 * @brief The blend state a draw of particle technique a_technique takes with this frame's data a_frame (GetCommonBufferData): the
 	 * refractive alpha blending for EnvCubeRain while a_frame enables refraction, else null. For draws CS makes without the engine's pass.
 	 */

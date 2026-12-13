@@ -29,6 +29,13 @@ namespace Snapshot
 	/** @brief Adds a feature capture. Call at load (PostPostLoad); captures run in registration order. A capture that has nothing to say sets nothing. */
 	void RegisterCapture(CaptureFn a_capture);
 
+	/**
+	* @brief Adds a capture for the main-thread and loading-screen frames before the first game update: the main menu's own loading screen can
+	* start first, and then no snapshot has a block yet. It runs on the frame's thread, so a_capture may read only what its frame reads.
+	* Call at load (PostPostLoad).
+	*/
+	void RegisterFirstFramesCapture(CaptureFn a_capture);
+
 	/** @brief The game half of an update the cadence test mode renders no frame for. Main thread, after the update's capture. */
 	using UnrenderedFn = void (*)(const FrameSnapshot& a_snapshot);
 
@@ -131,7 +138,7 @@ namespace Snapshot
 	* @brief Whether this render frame breaks temporal histories (TAA and the upscalers, SSGI, water SSR, clouds): its snapshot
 	* carries a camera cut, a teleport, a load start or the first frame after a load, counting the events of the snapshots it
 	* replaced, and this is its first render. So a cut resets histories even when the snapshot that carried it was never
-	* rendered, and a repeat does not reset them again. Native only: guest keeps its own reset triggers. Render owner.
+	* rendered, and a repeat does not reset them again. Graph modes only. Render owner.
 	*/
 	bool HistoryBreak();
 
@@ -142,9 +149,9 @@ namespace Snapshot
 	bool InGameUpdate();
 
 	/**
-	* @brief Main thread, in guest, right before the swap chain's present inside an unrouted update's last render: the engine's draw
-	* is done, so the update's copy group is sealed here instead of after Main::DrawFrame returns. Its end releases the engine's held
-	* stage 5, and lists 4-7 run during the present's wait rather than after it, where the main thread would wait for them. A member
+	* @brief Main thread, in guest, right before the swap chain's present inside an unrouted update's last render: the frame is
+	* drawn, so the update's copy group is sealed here instead of after Main::DrawFrame returns. Lists 4-7 then run during the present's wait
+	* rather than after it, where the main thread would wait for them. A member
 	* that joins after this joins the next group. No-op elsewhere.
 	*/
 	void SealBeforePresent();

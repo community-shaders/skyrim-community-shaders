@@ -108,7 +108,7 @@ housekeeping round robin, TES grid update
 late ProcessLists, projectiles, TES late node update (TES +0x98 Update)
 scene cull setup, room walk
 0x140646937 Main::DrawFrame (SE 35556 / AE 36555)
-  vanilla/guest: Main::Draw:
+  D3D11: Main::Draw:
     sun cull, set (1,5) --------------------------->  list 4 "Main render scene" (after list 3 ends):
     primary culls, world draw, set (1,6)               Quest for events, UI (sets (0,2)), process lists, ...
     first person, set (1,7)                            Wait For Shadow Culling waits (1,5)
@@ -689,8 +689,9 @@ and the counter on the same clock.
   straight into `WaitForFrameJobs` (uncapped).
 - `WindowWriters` (DCLF) makes Cell animations (SE 38111 / AE 39067) and Animated cell object update (SE 38143 / AE 39100) wait for
   the sampling job and suspend the window while they write.
-- In guest and d3d11 the engine's own order holds: Main::Draw sets 5 after the sun cull, so Cell animations' world pass runs beside
-  the main view's culls and draw (F6), and DCLF samples at the game half's start, before it.
+- In d3d11 the engine's own order holds: Main::Draw sets 5 after the sun cull, so Cell animations' world pass runs beside
+  the main view's culls and draw (F6). In guest CS's two halves run
+  in Main::Draw's place and stages 5 to 9 are set together right before the present, so those jobs start once the frame is drawn.
 
 ## Appendix B. Raw notes
 

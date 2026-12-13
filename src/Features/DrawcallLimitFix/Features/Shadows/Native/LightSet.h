@@ -83,7 +83,6 @@ namespace DCLF::Features::Shadows::Native
 		RE::NiFrustum frustum;
 		const RE::BSShaderAccumulator* accumulator = nullptr;  // written into the current accumulator global, never read
 		std::uint32_t mode = 0;
-		RE::NiCamera* camera = nullptr;  // guest: written into the current camera global
 	};
 
 	/** @brief A kept shadow light, as values. */
@@ -214,7 +213,7 @@ namespace DCLF::Features::Shadows::Native
 	 */
 	void TraceSunMaps();
 
-	/** @brief a_light's values (no maps' bookkeeping): for a scene drawn where it is read (a menu scene, guest). */
+	/** @brief a_light's values (no maps' bookkeeping): for a scene drawn where it is read (a menu scene). */
 	ShadowLight ReadLight(const RE::BSShadowLight& a_light);
 
 	/** @brief a_light's shadowmapDescriptors' values, in order, read now (ReadLight's descriptors). */
@@ -254,12 +253,12 @@ namespace DCLF::Features::Shadows::Native
 	 */
 	void NotePicks();
 
-	/** @brief Render side: the adopted set, or null (guest; before the first native world frame). */
+	/** @brief Render side: the adopted set, or null (before the first world frame). */
 	const LightSet* RenderSet();
 
 	/**
-	 * @brief The adopted set's boards when the calling thread owns rendering and is not inside native's game half (which writes the
-	 * working storage), and the set has them. Null otherwise: the caller reads the working storage, as guest does.
+	 * @brief The adopted set's boards when the calling thread owns rendering and is not inside the game half (which writes the
+	 * working storage), and the set has them. Null otherwise: the caller reads the working storage.
 	 */
 	const CasterBoards* AdoptedBoards();
 }

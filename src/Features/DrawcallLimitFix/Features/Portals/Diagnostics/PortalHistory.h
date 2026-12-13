@@ -130,7 +130,7 @@ namespace DCLF::Features::Portals::History
 		std::array<float, 3> eye{}, forward{};
 		RE::NiFrustum frustum{};
 		RE::NiMatrix3 rotation{};
-		// Native: the walk at the drawn camera whose words the frame uploaded. Null: the frame uploaded its context's (guest).
+		// The walk at the drawn camera whose words the frame uploaded. Null: the frame uploaded its context's (no valid view).
 		std::shared_ptr<const ::DCLF::Portals::DrawnWalk> drawn;
 	};
 	void NoteView(const ViewRow& a_row);

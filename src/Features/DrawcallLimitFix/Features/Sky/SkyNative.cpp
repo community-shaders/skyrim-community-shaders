@@ -79,14 +79,13 @@ namespace DCLF::Features::Sky::Native
 		}
 
 		/**
-		 * @brief The ImageSpace data's sky brightness (ImageSpaceManager +0xE4), PParams.y's other factor. Native: the update's ImageSpace
-		 * block; guest reads the manager.
+		 * @brief The ImageSpace data's sky brightness (ImageSpaceManager +0xE4), PParams.y's other factor: the update's ImageSpace
+		 * block, or the manager while the block holds none.
 		 */
 		float SkyBrightness()
 		{
-			if (::RenderGraph::Engine::DrivesFrame())
-				if (const auto* block = Snapshot::CurrentBlock<::RenderGraph::Engine::ImageSpace::Block>(); block && block->inputs.read)
-					return block->inputs.At(0xE4);
+			if (const auto* block = Snapshot::CurrentBlock<::RenderGraph::Engine::ImageSpace::Block>(); block && block->inputs.read)
+				return block->inputs.At(0xE4);
 			const auto* ism = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
 			return ism ? Field<float>(ism, 0xE4) : 0.0f;
 		}
@@ -396,7 +395,7 @@ namespace DCLF::Features::Sky::Native
 			std::uint32_t reflection = 0;
 			std::uint32_t stencilRef = 0;
 
-			/** @brief a_sky: the ticket's globals (native), or null to read them now. */
+			/** @brief a_sky: the ticket's globals, or null to read them now. */
 			bool Read(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, const SkyGlobals* a_sky, std::string& a_why)
 			{
 				inputs = a_inputs;
@@ -412,10 +411,10 @@ namespace DCLF::Features::Sky::Native
 				}
 				// Native's RenderWorld points read nothing of the shadow state.
 				const auto* world = ::RenderGraph::Engine::Native::WorldPass::Current();
-				const bool frameCamera = Snapshot::FrameCamera::Owned() && a_inputs.view != View::Face;
+				const bool frameCamera = a_inputs.view != View::Face;
 				auto* const rss = world && frameCamera ? nullptr : &CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
 				if (frameCamera) {
-					// Native: the frame camera, with the render side's last drawn camera as the previous one. The sun's query is unjittered.
+					// The frame camera, with the render side's last drawn camera as the previous one. The sun's query is unjittered.
 					const auto& block = a_inputs.view == View::Sun ? Snapshot::FrameCamera::Post() : Snapshot::FrameCamera::Main();
 					const auto eyes = Snapshot::FrameCamera::EyesOf(block);
 					posAdjust = eyes.eye;
@@ -921,25 +920,6 @@ namespace DCLF::Features::Sky::Native
 		}
 	}
 
-	bool HasRegisteredGlare(RE::BSShaderAccumulator* a_accumulator)
-	{
-		auto* batch = BatchOf(a_accumulator);
-		auto* group = batch ? PassGroupOf(batch, kGlarePass) : nullptr;
-		if (!group)
-			return false;
-		for (std::uint32_t sub = 0; sub < 5; ++sub)
-			if (Field<RE::BSRenderPass*>(group, sub * 8))
-				return true;
-		return false;
-	}
-
-	bool BuildRegisteredGlare(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
-		std::string& a_why)
-	{
-		DCLF_ZONE("CS.DCLF.Sky.Native.BuildRegisteredGlare");
-		return BuildRange(a_accumulator, a_inputs, kGlarePass, kGlarePass, a_draws, a_owners, a_why);
-	}
-
 	namespace
 	{
 		/** @brief The accumulator's cloud layers: geometry group 13 while it is a pass list, else null. */
@@ -1008,9 +988,8 @@ namespace DCLF::Features::Sky::Native
 		std::string& a_why)
 	{
 		DCLF_ZONE("CS.DCLF.Sky.Native.BuildSun");
-		// Native reads the globals the frame's ticket took.
-		const SkyGlobals* sky = nullptr;
-		if (::RenderGraph::Engine::DrivesFrame() && !(sky = TicketGlobals())) {
+		const SkyGlobals* sky = TicketGlobals();
+		if (!sky) {
 			a_why = "the frame's ticket holds no sky";
 			return PassResult::Failed;
 		}
@@ -1042,13 +1021,11 @@ namespace DCLF::Features::Sky::Native
 		/** @brief A face's sky pass: what the engine's face cull would register for a sky object. */
 		struct FacePass
 		{
-			RE::BSGeometry* geometry = nullptr;  // guest reads the pass from these at the draw
-			RE::BSShaderProperty* property = nullptr;
-			const PassObject* object = nullptr;  // native: what the game half took
+			const PassObject* object = nullptr;  // what the game half took
 			std::uint32_t passId = 0;
 			std::uint32_t sub = 0;  // the batch sub-group (FindTechniqueGroup), or the cloud list
-			std::int32_t billboard = -1;              // native: the billboard node above it (RootObjects::billboards), or -1
-			const RE::NiTransform* relative = nullptr;  // native: its transform relative to that node
+			std::int32_t billboard = -1;              // the billboard node above it (RootObjects::billboards), or -1
+			const RE::NiTransform* relative = nullptr;  // its transform relative to that node
 		};
 
 		/**
@@ -1261,10 +1238,10 @@ namespace DCLF::Features::Sky::Native
 			bool always = false;  // kAlwaysDraw: skips its own bound test
 			std::uint32_t end = 0;  // the index past its subtree
 			RE::NiBound bound;
-			// Pass: the draw's geometry and property, which guest reads when its draw is built. Held, since that is after the capture.
+			// Pass: held, since the draw is built after the capture.
 			RE::NiPointer<RE::BSGeometry> geometry;
 			RE::NiPointer<RE::BSShaderProperty> property;
-			PassObject pass;  // Pass: what native's draw reads
+			PassObject pass;  // Pass: what the draw reads
 			std::uint32_t passId = 0;
 			std::uint32_t sub = 0;
 			std::string name;  // Effect: the geometry's name, for the refusal
@@ -1406,8 +1383,7 @@ namespace DCLF::Features::Sky::Native
 		}
 
 		/**
-		 * @brief The game half's capture (TicketPart::SkyRoot): the sky root flattened, with each object's bound and pass. Both modes:
-		 * the reflection faces cull it in guest too.
+		 * @brief The game half's capture (TicketPart::SkyRoot): the sky root flattened, with each object's bound and pass.
 		 */
 		std::shared_ptr<const void> CaptureRootObjects()
 		{
@@ -1465,7 +1441,7 @@ namespace DCLF::Features::Sky::Native
 						why = std::format("a sky-object effect is in view ({})", object.name);
 					break;
 				case RootObject::Kind::Pass:
-					passes.push_back({ object.geometry.get(), object.property.get(), &object.pass, object.passId, object.sub, object.billboard, &object.relative });
+					passes.push_back({ &object.pass, object.passId, object.sub, object.billboard, &object.relative });
 					break;
 				case RootObject::Kind::None:
 					break;
@@ -1492,20 +1468,14 @@ namespace DCLF::Features::Sky::Native
 		}
 
 		/**
-		 * @brief What a root pass's draw reads: native the game half's values, guest the geometry and property now (as the engine's
-		 * GetRenderPasses pass holds them). a_live holds guest's.
+		 * @brief What a root pass's draw reads: the game half's values. A leaf below a billboard is turned to the view's camera, as the
+		 * engine's cull of the view would turn it (a_turned holds the copy).
 		 */
-		const PassObject& ObjectOf(const FacePass& a_pass, bool a_captured, const Viewer& a_camera, PassObject& a_live)
+		const PassObject& ObjectOf(const FacePass& a_pass, const Viewer& a_camera, PassObject& a_turned)
 		{
-			if (a_captured) {
-				// Native: a leaf below a billboard is turned to the view's camera, as the engine's cull of the view would turn it.
-				const auto* root = TicketRoot();
-				const auto* billboard = root && a_pass.relative ? root->BillboardAt(a_pass.billboard) : nullptr;
-				return Turned(*a_pass.object, billboard, billboard ? *a_pass.relative : RE::NiTransform(), a_camera, a_live);
-			}
-			CS_ENGINE_READ_MARK(Scene, RecordTime);
-			a_live = TakePass(a_pass.geometry, a_pass.property, Global<const RE::BSShader*>(Address::kSkyShader));
-			return a_live;
+			const auto* root = TicketRoot();
+			const auto* billboard = root && a_pass.relative ? root->BillboardAt(a_pass.billboard) : nullptr;
+			return Turned(*a_pass.object, billboard, billboard ? *a_pass.relative : RE::NiTransform(), a_camera, a_turned);
 		}
 
 		/**
@@ -1556,10 +1526,10 @@ namespace DCLF::Features::Sky::Native
 		 * cloud layers as RenderPersistentPassList walks geometry group 13, the clouds starting from a_cloudModes.
 		 */
 		bool DrawRootPasses(const Frame& a_frame, const std::vector<FacePass>& a_batch, const std::vector<FacePass>& a_clouds, View a_view,
-			std::uint32_t a_renderFlags, Modes a_modes, Modes a_cloudModes, bool a_captured, const Viewer& a_camera, std::vector<Draw>& a_draws, Family::Owners& a_owners,
+			std::uint32_t a_renderFlags, Modes a_modes, Modes a_cloudModes, const Viewer& a_camera, std::vector<Draw>& a_draws, Family::Owners& a_owners,
 			std::string& a_why)
 		{
-			PassObject live;
+			PassObject turned;
 			a_draws.reserve(a_batch.size() + a_clouds.size());
 			a_owners.reserve(a_owners.size() + 8 * (a_batch.size() + a_clouds.size()));
 			Modes modes = a_modes;
@@ -1576,7 +1546,7 @@ namespace DCLF::Features::Sky::Native
 					modes.Setup(technique);
 					current = technique;
 				}
-				const auto& object = ObjectOf(facePass, a_captured, a_camera, live);
+				const auto& object = ObjectOf(facePass, a_camera, turned);
 				// SetupGeometry: the sun and the moons blend additively.
 				if (object.type == 0 || object.type == 6)
 					modes.blend = 2;
@@ -1587,7 +1557,7 @@ namespace DCLF::Features::Sky::Native
 			current = UINT32_MAX;
 			std::int32_t lastLayer = -1;
 			for (const auto& facePass : a_clouds) {
-				const auto& object = ObjectOf(facePass, a_captured, a_camera, live);
+				const auto& object = ObjectOf(facePass, a_camera, turned);
 				if (!(a_renderFlags & 0x108))
 					modes.cull = object.twoSided ? 0u : 1u;
 				modes.alphaTest = object.alphaTest;
@@ -1654,15 +1624,12 @@ namespace DCLF::Features::Sky::Native
 		static std::vector<FacePass> batch, clouds;
 		if (!RootPasses(frustum, world, false, batch, clouds, a_why))
 			return false;
-		// Native reads the ticket's globals and passes; guest reads them now, after the engine's cull turned its billboards.
-		const bool captured = ::RenderGraph::Engine::DrivesFrame();
 		Frame frame;
-		if (!frame.Read(a_accumulator, a_inputs, captured ? TicketGlobals() : nullptr, a_why))
+		if (!frame.Read(a_accumulator, a_inputs, TicketGlobals(), a_why))
 			return false;
-		if (captured)
-			frame.eye = eye;
+		frame.eye = eye;
 		const Modes atBatch = Modes::Current();
-		return DrawRootPasses(frame, batch, clouds, View::Main, a_inputs.renderFlags, atBatch, CloudModes(atBatch, !batch.empty()), captured, Viewer::Of(world.rotate, eye),
+		return DrawRootPasses(frame, batch, clouds, View::Main, a_inputs.renderFlags, atBatch, CloudModes(atBatch, !batch.empty()), Viewer::Of(world.rotate, eye),
 			a_draws, a_owners, a_why);
 	}
 
@@ -1674,12 +1641,10 @@ namespace DCLF::Features::Sky::Native
 		static std::vector<FacePass> batch, clouds;
 		if (!FacePasses(a_view, batch, clouds, a_why))
 			return false;
-		// Native reads the ticket's globals and passes; guest reads them now, at its face render.
-		const bool captured = ::RenderGraph::Engine::DrivesFrame();
 		Frame frame;
-		if (!frame.ReadFace(a_view, a_inputs, captured ? TicketGlobals() : nullptr, a_why))
+		if (!frame.ReadFace(a_view, a_inputs, TicketGlobals(), a_why))
 			return false;
-		return DrawRootPasses(frame, batch, clouds, View::Face, kFaceRenderFlags, Modes::FaceBatch(), Modes::FaceClouds(), captured, Viewer::Of(a_view.world.rotate, a_view.eye),
+		return DrawRootPasses(frame, batch, clouds, View::Face, kFaceRenderFlags, Modes::FaceBatch(), Modes::FaceClouds(), Viewer::Of(a_view.world.rotate, a_view.eye),
 			a_draws, a_owners, a_why);
 	}
 
@@ -1790,11 +1755,6 @@ namespace DCLF::Features::Sky::Native
 	Detached DetachBatch(RE::BSShaderAccumulator* a_accumulator)
 	{
 		return DetachRange(a_accumulator, kFirstPass, kLastPass);
-	}
-
-	Detached DetachGlare(RE::BSShaderAccumulator* a_accumulator)
-	{
-		return DetachRange(a_accumulator, kGlarePass, kGlarePass);
 	}
 
 	void Reattach(Detached& a_detached)
