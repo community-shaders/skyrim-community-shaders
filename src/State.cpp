@@ -53,6 +53,55 @@ static thread_local std::vector<TracyCZoneCtx> s_tracyPerfZones;
 #endif
 static thread_local std::vector<bool> s_perfEventEmitted;
 
+namespace
+{
+	class LoadingMenuEvents final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+	{
+	public:
+		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+		{
+			if (event && event->menuName == RE::LoadingMenu::MENU_NAME) {
+				std::scoped_lock lock(mutex);
+				pending.push_back(event->opening);
+			}
+			return RE::BSEventNotifyControl::kContinue;
+		}
+
+		std::vector<bool> TakePending()
+		{
+			std::scoped_lock lock(mutex);
+			return std::exchange(pending, {});
+		}
+
+	private:
+		std::mutex mutex;
+		std::vector<bool> pending;
+	};
+
+	LoadingMenuEvents loadingMenuEvents;
+}
+
+void State::RegisterSceneTransitions()
+{
+	if (auto* ui = globals::game::ui)
+		ui->AddEventSink<RE::MenuOpenCloseEvent>(&loadingMenuEvents);
+	else
+		logger::error("Cannot register scene transitions: UI event source not found");
+}
+
+void State::DispatchSceneTransitions()
+{
+	// Never invalidate caches between shadow and world passes in one frame.
+	if (!sceneTransitionFrame.IsNewFrame(frameCount))
+		return;
+
+	for (bool opening : loadingMenuEvents.TakePending()) {
+		isLoadingMenuOpen = opening;
+		logger::debug("Dispatching loading menu {} on frame {}", opening ? "open" : "close", frameCount);
+		Feature::ForEachLoadedFeature("OnSceneTransitionReset", [opening](Feature* feature) { feature->OnSceneTransitionReset(opening); });
+	}
+}
+
 void State::UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass)
 {
 	constexpr auto additiveLighting = static_cast<uint32_t>(ExtraShaderDescriptors::AdditiveLighting);
@@ -355,13 +404,6 @@ void State::Reset()
 		isLoadingMenuOpen = false;
 		isMapMenuOpen = false;
 		isStatsMenuOpen = false;
-	}
-
-	// The first frame the Loading Menu is open, and the first frame it is closed again, bracket a scene transition
-	if (isLoadingMenuOpen != wasLoadingMenuOpen) {
-		wasLoadingMenuOpen = isLoadingMenuOpen;
-		const bool opening = isLoadingMenuOpen;
-		Feature::ForEachLoadedFeature("OnSceneTransitionReset", [opening](Feature* feature) { feature->OnSceneTransitionReset(opening); });
 	}
 
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
