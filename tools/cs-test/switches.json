@@ -2440,6 +2440,16 @@
 			"description": "<n>: ORG moves n ReadOnly graph backings at each relocation commit, to test the follow path"
 		},
 		{
+			"name": "ORG_RELOCATION_STRESS_FRAMES",
+			"key": "org.relocation_stress_frames",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "<n>: the stress switch stops after n frames, so a run shows whether what its moves left behind is freed; 0: it never stops"
+		},
+		{
 			"name": "ORG_RELOCATION_STRESS_SEED",
 			"key": "org.relocation_stress_seed",
 			"type": "int",

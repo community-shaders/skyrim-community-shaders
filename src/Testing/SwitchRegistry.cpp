@@ -238,6 +238,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "ORG_RELOCATION_OVERLAP_CHECK", .key = "org.relocation_overlap_check", .type = Bool, .defaultValue = "0", .description = "log every relocation batch admitted out of GPU order, taken without waiting for an earlier access on another queue, or raced by an uploader copy" },
 			{ .name = "ORG_RELOCATION_POISON", .key = "org.relocation_poison", .type = Bool, .defaultValue = "0", .description = "fill the memory each relocation leaves with 0x7FC00000 when it is freed, and keep it 8 commits, so a late reader reads the pattern" },
 			{ .name = "ORG_RELOCATION_STRESS", .key = "org.relocation_stress", .type = Int, .defaultValue = "0", .description = "<n>: ORG moves n ReadOnly graph backings at each relocation commit, to test the follow path" },
+			{ .name = "ORG_RELOCATION_STRESS_FRAMES", .key = "org.relocation_stress_frames", .type = Int, .defaultValue = "0", .description = "<n>: the stress switch stops after n frames, so a run shows whether what its moves left behind is freed; 0: it never stops" },
 			{ .name = "ORG_RELOCATION_STRESS_SEED", .key = "org.relocation_stress_seed", .type = Int, .description = "where the stress switch's turn through its candidates starts; logged at each run, so a run can be repeated" },
 			{ .name = "SARP_D3D12_DRED" },
 			{ .name = "SARP_D3D12_GPU_VALIDATION", .type = Bool },
