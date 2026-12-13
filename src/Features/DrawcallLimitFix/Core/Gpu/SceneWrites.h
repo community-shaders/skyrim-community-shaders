@@ -49,18 +49,17 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief The orders of the reads of each value, and whether a read found what the one before it found. Values share slots by their address:
-	* another value in between only makes a read look new. The kinds of one object have neighbouring slots, up to kNear of them: they are often
+	* another value in between only makes a read look new. The kinds of one object have neighbouring slots, up to Near of them: they are often
 	* read together, and the table is much larger than the cache.
 	*
 	* A read that repeats its predecessor's can be left out: going back from the newest read, each one left out equals the one before it, so
 	* the last one that wasn't left out has the newest value. That needs no agreement between the threads. Whoever may hold nothing for the value
 	* yet (an attach, a swapped-in property, a read that the lane asked for) has to log it all the same.
 	*/
-	template <std::size_t Slots>
+	template <std::size_t Slots, std::size_t Near = 4>
 	class ReadOrders
 	{
-		static constexpr std::size_t kNear = 4;
-		static_assert((Slots & (Slots - 1)) == 0 && Slots >= kNear);
+		static_assert((Slots & (Slots - 1)) == 0 && (Near & (Near - 1)) == 0 && Slots >= Near);
 
 	public:
 		/** @brief The order of a read of a_key's value of a_kind that follows this call. */
@@ -72,11 +71,20 @@ namespace DCLF::ScenePublish
 		/** @brief The read numbered a_order found a value with a_hash, 64 bits that depend on the whole value. Whether the one before it did too. */
 		bool Repeats(const void* a_key, std::size_t a_kind, std::uint32_t a_order, std::uint64_t a_hash)
 		{
-			auto& last = SlotOf(a_key, a_kind).last;
-			// Relaxed: a mark says by itself which read it is of. One that a slower read overwrote only makes the next read look new.
-			const bool repeats = last.load(std::memory_order_relaxed) == Mark(a_key, a_kind, a_order - 1, a_hash);
-			last.store(Mark(a_key, a_kind, a_order, a_hash), std::memory_order_relaxed);
+			const bool repeats = Follows(a_key, a_kind, a_order, a_hash);
+			Note(a_key, a_kind, a_order, a_hash);
 			return repeats;
+		}
+		/** @brief Repeats, with nothing noted yet. */
+		bool Follows(const void* a_key, std::size_t a_kind, std::uint32_t a_order, std::uint64_t a_hash)
+		{
+			// Acquire, and release below: whoever goes by a read comes after what was done before it was noted.
+			return SlotOf(a_key, a_kind).last.load(std::memory_order_acquire) == Mark(a_key, a_kind, a_order - 1, a_hash);
+		}
+		/** @brief What the read numbered a_order found, for the next one. One that a slower read overwrites only makes the next read look new. */
+		void Note(const void* a_key, std::size_t a_kind, std::uint32_t a_order, std::uint64_t a_hash)
+		{
+			SlotOf(a_key, a_kind).last.store(Mark(a_key, a_kind, a_order, a_hash), std::memory_order_release);
 		}
 
 	private:
@@ -95,7 +103,7 @@ namespace DCLF::ScenePublish
 		{
 			return Mix(a_hash ^ Mix(reinterpret_cast<std::uintptr_t>(a_key) ^ Mix((std::uint64_t{ a_order } << 8) | a_kind)));
 		}
-		Slot& SlotOf(const void* a_key, std::size_t a_kind) { return slots[(Mix(reinterpret_cast<std::uintptr_t>(a_key)) & (Slots - 1) & ~(kNear - 1)) + a_kind % kNear]; }
+		Slot& SlotOf(const void* a_key, std::size_t a_kind) { return slots[(Mix(reinterpret_cast<std::uintptr_t>(a_key)) & (Slots - 1) & ~(Near - 1)) + a_kind % Near]; }
 		alignas(64) std::array<Slot, Slots> slots{};
 	};
 

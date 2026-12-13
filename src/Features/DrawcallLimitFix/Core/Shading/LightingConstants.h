@@ -250,42 +250,6 @@ namespace DCLF
 	void SampleShadingFrom(const LightingShadingInputs& a_inputs, const RE::BSShaderProperty& a_property, const RE::BSFadeNode* a_fadeNode,
 		std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
 
-	/**
-	 * @brief The shading inputs the material controllers write: a Lighting property's emissive multiplier and its material's
-	 * alpha, or an effect property's material base alpha. The simulation publication's object family publishes them after each controller
-	 * update. The emissive colour isn't here: the shading rows take it from the scene family's property record
-	 * (ScenePublish::SceneTable::ShadingOf), which follows Sky's colour writes too.
-	 */
-	struct ControlledShading
-	{
-		const void* material = nullptr;  // the property's material when read: a key, never followed
-		float emissiveMult = 0.0f;       // Lighting only
-		float materialAlpha = 0.0f;      // Lighting: materialAlpha; effect: baseColor's alpha
-		bool effect = false;
-
-		bool operator==(const ControlledShading&) const = default;
-	};
-
-	/** @brief a_property's controlled inputs now. a_effect: a BSEffectShaderProperty. Any thread. */
-	ControlledShading ReadControlledShading(const RE::BSShaderProperty& a_property, bool a_effect);
-
-	/**
-	 * @brief Free: SampleShading and the effect port's sampler on this thread take the controlled inputs from a_values (a published
-	 * record) instead of the property while the scope lives. Null reads the property.
-	 */
-	struct ControlledShadingScope
-	{
-		explicit ControlledShadingScope(const ControlledShading* a_values);
-		~ControlledShadingScope();
-		ControlledShadingScope(const ControlledShadingScope&) = delete;
-		ControlledShadingScope& operator=(const ControlledShadingScope&) = delete;
-
-	private:
-		const ControlledShading* previous;
-	};
-
-	/** @brief The scope's values for a_property, or null: the scope's record when its material is the property's. */
-	const ControlledShading* ControlledShadingFor(const RE::BSShaderProperty& a_property);
 	// BindlessObject::recordFlags: bit 0 is a Lighting object flag's record bit, such as SubsurfaceScattering's beast race,
 	// and the alpha-blended bit marks an alpha-tested object whose alpha property blends.
 	inline constexpr std::uint32_t kRecordAlphaBlended = 1u << 1;
