@@ -197,6 +197,13 @@ Known gaps in the ORG ports of Community Shaders features.
 -   **A shadow caster DCLF refuses casts no shadow.** In Dragonsreach no caster was refused in normal play. **Next:** find which
     shapes are refused in users' load orders (the log's `'...' under '...' is not drawn: <reason>; nor is its shadow` lines and `skin
     shape left to the engine`), and fix each reason.
+-   **Placed lights that cast shadows do not light the first-person arms** in guest and native. A draw takes such a light only
+    through its shadow mask, which the cull makes from the frame's shadow volumes, and first person's cull view
+    (`FirstPersonCullView`, and the view latch's `localShadowOffset` on the GPU) has none. In HelgenKeep01's fire room the
+    fire's light rims the arms in D3D11 only, likely for this reason (the light itself was not checked). Lights without
+    shadows reach them. **Next:** give first person's view the main
+    colour view's volumes. They are laid out for the colour commit and first person's list is culled at the depth commit, so
+    check that they are final by then.
 -   **The sky never knows the camera's room in guest and native.** `Sky::Update` (AE `0x14040ab40`, SE id 25682) asks
     `0x140649ee0` (AE id 36616) for the room the camera stands in, to light the place with that room's lighting template. The
     answer comes from the engine's portal walk, which the graph modes skip, so it stays null and a room with its own
