@@ -97,7 +97,7 @@ namespace DCLF::ScenePublish::TreeLane
 			edit.message.root = &a_root;
 			edit.message.parent = a_parent;
 			edit.message.slot = a_slot;
-			edit.message.thread = ::GetCurrentThreadId();
+			edit.message.thread = ThreadNumber();
 			Send(std::move(edit));
 			g_stats.attached.fetch_add(1, std::memory_order_relaxed);
 			g_stats.hookNs.fetch_add(NowNs() - start, std::memory_order_relaxed);

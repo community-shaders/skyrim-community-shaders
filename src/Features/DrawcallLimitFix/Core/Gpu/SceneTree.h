@@ -55,7 +55,7 @@ namespace DCLF::ScenePublish
 		const void* root = nullptr;
 		const void* parent = nullptr;
 		std::uint32_t slot = 0;
-		std::uint32_t thread = 0;  // whose hook sent it
+		std::uint32_t thread = 0;  // whose hook sent it (ThreadNumber)
 		std::vector<TreeObject> objects;
 	};
 	/** @brief The messages that brought an object. */

@@ -97,8 +97,16 @@ namespace DCLF::ScenePublish
 		std::array<Slot, Slots> slots{};
 	};
 
+	/** @brief The calling thread's number. No other thread of the process ever has it: the system gives an ended thread's id to a new one. */
+	inline std::uint32_t ThreadNumber()
+	{
+		static std::atomic<std::uint32_t> last{ 0 };
+		thread_local const std::uint32_t number = last.fetch_add(1, std::memory_order_relaxed) + 1;
+		return number;
+	}
+
 	/**
-	* @brief A hook of thread read what version's tree lists for key, and what that thread had attached itself, after number. under: everything
+	* @brief A hook of thread (ThreadNumber) read what version's tree lists for key, and what that thread had attached itself, after number. under: everything
 	* below the object key, whatever it answers to.
 	*/
 	struct KeyWrite

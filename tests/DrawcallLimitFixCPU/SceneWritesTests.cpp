@@ -20,6 +20,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -889,6 +890,19 @@ namespace
 		}
 	}
 
+	/** @brief A thread whose number an ended one had would pass for the one that sent that one's attach (Wrong::NotItsOwn). */
+	void ThreadNumbers()
+	{
+		g_case = "thread numbers";
+		std::set<std::uint32_t> numbers{ ThreadNumber() };
+		// Enough that the system gives ids again.
+		for (int n = 0; n < 4000; ++n)
+			std::thread([&] {
+				const auto number = ThreadNumber();
+				Require(number == ThreadNumber() && numbers.insert(number).second, "two threads have one number");
+			}).join();
+	}
+
 	void EveryOrder(unsigned a_from, unsigned a_to, bool a_narrow)
 	{
 		LatestValues<Types>::Counts all;
@@ -922,6 +936,7 @@ int main(int a_count, char** a_arguments)
 		g_wrong = static_cast<Wrong>(std::atoi(a_arguments[1]));
 	(void)ConvertThreadToFiber(nullptr);
 	const unsigned from = a_count > 2 ? std::atoi(a_arguments[2]) : 0, to = a_count > 3 ? std::atoi(a_arguments[3]) : 4000;
+	ThreadNumbers();
 	LateRead();
 	PlacedMeanwhile();
 	EveryOrder(from, to, true);

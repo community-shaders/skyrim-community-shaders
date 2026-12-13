@@ -321,7 +321,7 @@ namespace DCLF::ScenePublish::ValueLane
 			const bool whole = g_attaching.None(TreeLane::Applied());
 			const auto tree = TreeLane::Read();
 			const auto write = ScenePublish::PublishKey(
-				a_key, a_under, reads.number, ::GetCurrentThreadId(), tree ? &*tree : nullptr,
+				a_key, a_under, reads.number, ThreadNumber(), tree ? &*tree : nullptr,
 				[&](auto&& a_visit) {
 					for (const auto& attach : t_attaches)
 						a_visit(attach.objects), ++own;
