@@ -749,8 +749,8 @@ missing events before.
 -   **Shadow-only objects.** A walked object that fails main eligibility only for a reason the shadow views ignore becomes a table
     object with `kObjectShadowOnly`, when the caster rule accepts it (`Eligibility::ShadowOnlyReason`): `Technique` (a technique
     the main pass does not take), `UnsupportedParent` (a blended leaf under a `BSOrderedNode` the forward epoch
-    does not take) and `MultiIndex`. Billboards are never shadow-only: `NiBillboardNode` turns to the culling camera, which for a
-    shadow view is the light.
+    does not take) and `MultiIndex`. A geometry refused under a billboard is never shadow-only: it has no turned
+    place to cast from.
 -   **The engine's empty fade node is no root** (`Engine::EmptyFadeNode`). `BSShaderProperty`'s
     constructor points `fadeNode` at a static `BSFadeNode` (the pointer at `0x14332a2a0`) that the engine reads as null; terrain,
     object LOD and some references keep it. Such geometry takes its plain entry root instead, and every reader compares the value,
@@ -1687,7 +1687,7 @@ runs for the main camera, so DCLF makes what the engine's cull of a root would l
 update. It makes them only for a root it knows whole.
 -   **The plan** is made on the coordinator from the mirror (`PlanFromMirror`) and travels with the candidate. It judges nodes and
     geometry by their `OnVisible` slot (vtable `0x34`, read at install: `WideOnVisible`). Accepted: `NiNode`'s (and subclasses that keep
-    it), `BSMultiBoundNode`, `NiSwitchNode` (non-root, followed by event), `NiBillboardNode` (DCLF turns billboards on the GPU),
+    it), `BSMultiBoundNode`, `NiSwitchNode` (non-root, followed by event), `NiBillboardNode` (DCLF turns what is under one itself),
     `BSOrderedNode` (DCLF orders forward members itself), a fade, leaf or tree node at the root only; geometry: `BSGeometry`,
     `BSDynamicTriShape`, `BSSubIndexTriShape`, `BSSegmentedTriShape`. Anything else is rejected, and the report names the class.
 -   **Admission by readiness alone.** An entry is admitted once every DCLF member it shows is in the frame's set (`RunAdmission`,
@@ -2341,14 +2341,8 @@ Lighting geometry with `kRefraction` or `kTempRefraction` (heat haze, streams, i
     material row's `TexcoordOffset` and t0 (the refraction normal map), skins with the record's palette, computes the refraction LOD
     fade from the frame's `LodFadeFrame` and emits nothing past its end; `RefractionPower` is folded into `TexCoord0.w`. The pixel
     stage is the engine's; it discards a one-sided object's back faces.
--   **Under a billboard node** (heat haze cards over fires and forges: `L2_warp`, `Plane05` under an `NiBillboardNode`; the census's
-    `lighting: billboard` class before): a skinless BSTriShape refraction leaf under exactly one billboard node is admitted with the
-    billboards' turned shapes (`Extensions::BillboardTurnedRefraction`, `Coordinator::BillboardModeOf`). Its placement row is the
-    billboard row (`BillboardRow.h`: the unturned world, the base and pivot, and the face mode in `PreviousWorld[1].w`, since the
-    refraction record has no bits left for it). The key's spare bits hold the mode + 1 (`kRasterRefractionBillboardShift`: the
-    Lighting key bits mean nothing for a key whose Lighting pipeline is never drawn), which sets `kRecordRefractionBillboard` (bit 8,
-    free on a refraction record: no refraction object is a decal). The vertex stage then turns the world to `CameraView`'s axes about
-    the pivot (`DCLFBillboardWorldOfMode`), as Effect.hlsl turns an effect billboard.
+-   **Under a billboard node** (heat haze cards over fires and forges: `L2_warp`, `Plane05`) a refraction leaf reads its placement row as
+    any other: the row is turned already ("Billboards and aligned particles").
 
 ### The Effect shader in the forward epoch
 
@@ -2472,19 +2466,21 @@ epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census
 
 ### Billboards and aligned particles
 
-Effect meshes under one billboard node are turned per draw on the GPU (Features/Billboards; `Core/Gpu/PlacementRows/BillboardRow.h`;
-particle systems under billboard nodes take the particle path).
--   **Classification**: an effect `BSTriShape` without a skin with exactly one billboard node between it and its category node,
+What hangs under an `NiBillboardNode` is turned by DCLF, on the CPU, to the camera the render draws with
+(`Core/Gpu/PlacementRows/BillboardRow.h`; Features/Billboards has the toggle). Every pass then reads a finished placement row and knows
+nothing of billboards. Particle systems under billboard nodes take the particle path.
+-   **Classification**: any leaf that is neither skinned nor a particle system, with any shader and under any number of billboard nodes,
     first-person entries included. The face mode is read at AE's `+0x128` (`PlacementRows::BillboardFaceMode`), not CommonLib's
-    `NiBillboardNode::userFlags` (the wrong offset in this build). The key holds `mode + 1` in raster bits 21-23
-    (`kRasterEffectBillboardShift`); the record gets `kRecordEffectBillboard` with the mode.
--   **Row** (`PlacementRows::SampleBillboardRow`): World is the leaf's unturned world (node base = parent world x local, times locals
-    down to the leaf); PreviousWorld's rotation is R0 and `[0].w` the leaf's world bound radius; Bound is the pivot with a radius
-    covering every orientation. It reads nothing a cull writes.
--   **Turned on the GPU from the drawing view's camera** (`DCLFEffectWorld`, `DCLFBillboardWorld`, `DCLFBillboardRotation` in
-    `DCLFObjects.hlsli`): camera axes from VS_PerFrame c0-c2, eye c40; a port of `0x140d3e650` (all six modes). One row, one
-    record, every view; no per-view CPU work. PreviousWorld gets the same turn. Measured: 0 of about 11,000 leaves differing from the
-    engine's turn (largest rotation 3e-7).
+    `NiBillboardNode::userFlags` (the wrong offset in this build).
+-   **Sample** (`PlacementRows::SampleTurn`, with every transform half): the outermost node's world before its turn (parent world x
+    local), the transform from each billboard to the next and to the leaf, the face modes and the model bound (`TurnRows`). It reads
+    nothing a cull writes, so a still object is sampled once, however the camera moves. The row's own transform half holds the unturned
+    values until the upload.
+-   **The turn** (`FrameValues::Impl::TurnDrawn`): each upload's last step on the rows, after the presentation blend, with the render's
+    drawn camera. For each billboard from the outermost: the port of `0x140d3e650` (`TurnedRotation`, all six modes), then the transform
+    to the one below. The blend interpolates the turn's matrices, not the turned world. PreviousWorld is the world the last upload sent.
+    A row is turned again only when its sample, its blend or the camera changed. The live sphere follows the turned bound.
+-   **Shadows** read the same row: no light's cull has camera-related updates, so the engine's shadows have the main camera's turn too.
 -   **A particle system under a billboard** needs no turn: the engine draws the world and particles of its last update, which the
     snapshot copies. A billboard DCLF draws whole is no longer turned by any cull, so such a system keeps the turn its last update
     left.
@@ -3146,8 +3142,7 @@ decals on its entries draw in its forward part).
     (no Deferred, the blended group's blend mode, depth tested); `forwardDecalGroup` carries the group's bias mode in the key.
 -   **The frame's culled bits**: `FrameGlobals::cullHidden` holds the first-person subtree's live bits, taken at RenderDepth's
     first-person draw after both first-person culls (`FrameGlobals::NoteFirstPersonCulled`), used by the next frame's capture.
--   First-person refraction (`HeatRefraction`, the Flames hand) stays the engine's: DCLF has no billboard turn in the Utility
-    refraction stage and no refraction pass in the first-person colour epoch.
+-   First-person refraction (`HeatRefraction`, the Flames hand) is not drawn: the first-person colour epoch has no refraction pass.
 
 ### Portals
 
@@ -3331,7 +3326,7 @@ entered. CS draws what is not an object of DCLF's set with families of its own (
 menus' scenes; `Features/`), and what no one draws yet is a gap:
 -   **Classes DCLF refuses**: the effect variants not ported (sky objects,
     wireframe, the effect Lighting variant without Light Limit Fix, projected UV, unrecognised blend pairs, membrane, strip and mesh
-    particle systems, skins or nested billboards under billboards, Lighting leaves under billboards), and an object whose geometry
+    particle systems, skins under billboards), and an object whose geometry
     buffer the game can map (`UnstableBuffer`; none in Whiterun with this load order, a RaceMenu body morph elsewhere). The log names
     them, each name once and up to 16 a reason, hidden objects apart (`RefusedNames`). A name may be of an object of which nothing
     would show, such as an unused overlay slot.

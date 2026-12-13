@@ -66,18 +66,18 @@ namespace DCLF::ScenePublish
 		void Shared(Visit&& a_visit) const;
 	};
 
-	/** @brief A geometry's transform half, as Placement has it. Its palette's rows come with it as bytes, none for a geometry without one. */
+	/** @brief A geometry's transform half, as Placement has it. Its turn's rows and then its palette's come with it as bytes, none for a geometry without them. */
 	struct PlacementWrite
 	{
 		float transform[28]{};
-		bool previousTransform = false;
+		std::uint16_t turnRows = 0;  // how many of the bytes' rows are its turn's
 		bool moving = false;
 		bool drawnIsWorld = false;
 		bool worldUpdated = false;
-		std::uint32_t unused = 0;  // no padding: the bytes up to here are hashed
-		std::uint64_t hash = 0;    // and the palette's
+		std::uint8_t unused[3]{};  // no padding: the bytes up to here are hashed
+		std::uint64_t hash = 0;    // and the rows'
 	};
-	static_assert(offsetof(PlacementWrite, unused) == 116 && sizeof(PlacementWrite) == 128);
+	static_assert(offsetof(PlacementWrite, unused) == 117 && sizeof(PlacementWrite) == 128);
 	/** @brief Which placement the lane has. The placement itself is in its readers' copies alone. */
 	struct PlacementSeen
 	{
@@ -87,19 +87,20 @@ namespace DCLF::ScenePublish
 	{
 		PlacementEntry() = default;
 		/** @brief The lane's alone: its writes are numbered. */
-		PlacementEntry(const PlacementWrite& a_write, std::span<const std::byte> a_palette) :
+		PlacementEntry(const PlacementWrite& a_write, std::span<const std::byte> a_rows) :
 			worldUpdated(a_write.worldUpdated)
 		{
 			static std::uint64_t writes = 0;
 			std::memcpy(values.transform, a_write.transform, sizeof(values.transform));
-			values.previousTransform = a_write.previousTransform;
 			values.moving = a_write.moving;
 			values.drawnIsWorld = a_write.drawnIsWorld;
 			values.write = ++writes;
-			if (a_palette.empty())
-				return;
-			const auto* rows = reinterpret_cast<const std::array<float, 4>*>(a_palette.data());
-			values.palette = std::make_shared<const std::vector<std::array<float, 4>>>(rows, rows + a_palette.size() / sizeof(*rows));
+			const auto* rows = reinterpret_cast<const std::array<float, 4>*>(a_rows.data());
+			const std::size_t count = a_rows.size() / sizeof(*rows);
+			if (a_write.turnRows)
+				values.turn = std::make_shared<const PlacementRows::TurnRows>(rows, rows + a_write.turnRows);
+			if (count > a_write.turnRows)
+				values.palette = std::make_shared<const std::vector<std::array<float, 4>>>(rows + a_write.turnRows, rows + count);
 		}
 
 		Placement values;

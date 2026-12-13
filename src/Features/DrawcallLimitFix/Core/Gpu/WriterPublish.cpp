@@ -194,7 +194,7 @@ namespace DCLF::WriterPublish
 		bool SameTransform(const Sample& a_a, const Sample& a_b, bool a_layer)
 		{
 			return std::memcmp(&a_a.row, &a_b.row, kTransformBytes) == 0 && (!a_layer || std::memcmp(&a_a.layer, &a_b.layer, kTransformBytes) == 0) &&
-			       a_a.previousTransform == a_b.previousTransform && a_a.moving == a_b.moving && a_a.drawnIsWorld == a_b.drawnIsWorld;
+			       a_a.moving == a_b.moving && a_a.drawnIsWorld == a_b.drawnIsWorld;
 		}
 
 		bool SameOther(const Sample& a_a, const Sample& a_b, bool a_layer)
@@ -665,7 +665,7 @@ namespace DCLF::WriterPublish
 						const auto* before = previous ? previous->Find(target) : nullptr;
 						if (rows) {
 							BindlessPlacement row;
-							geometry.previousTransform = g_transform(*target, row, geometry.moving, geometry.drawnIsWorld);
+							geometry.turn = g_transform(*target, row, geometry.moving, geometry.drawnIsWorld);
 							std::memcpy(geometry.transform, &row, sizeof(geometry.transform));
 							// A geometry kept from the actor's earlier 3D names bones in that 3D's freed skeleton: no palette for it.
 							geometry.bonesStale = target->GetGeometryRuntimeData().skinInstance && !Engine::Lifetime::SkinBonesReadable(*target, *a_actor);
@@ -1014,7 +1014,7 @@ namespace DCLF::WriterPublish
 						// could come out newest.
 						record.order = g_records.NextRead(target.geometry);
 						BindlessPlacement row;
-						record.previousTransform = Actors::g_transform(*target.geometry, row, record.moving, record.drawnIsWorld);
+						record.turn = Actors::g_transform(*target.geometry, row, record.moving, record.drawnIsWorld);
 						std::memcpy(record.transform, &row, sizeof(record.transform));
 						g_records.Found(target.geometry, record, target.serial, main, batch);
 					}

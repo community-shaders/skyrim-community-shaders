@@ -55,7 +55,7 @@ namespace Snapshot::CopyGroup
 	/** @brief Runs at the group's start with the member's place, which it hands to the member's job. It must only dispatch, never wait. */
 	using StartFn = std::function<void(Member)>;
 
-	/** @brief Main thread, at plugin load, with DCLF's hooks: sets the barrier's callback. */
+	/** @brief Main thread, at plugin load, with the snapshot's hooks: sets the barrier's callback. */
 	void Install();
 
 	/** @brief Main thread (or the serving thread's loading screen), at the game half's start: the update's group collects from here. */

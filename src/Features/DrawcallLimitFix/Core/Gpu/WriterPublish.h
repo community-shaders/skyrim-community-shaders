@@ -93,7 +93,6 @@ namespace DCLF::WriterPublish
 	struct Sample
 	{
 		BindlessPlacement row{}, layer{};
-		bool previousTransform = false;  // false for a billboard leaf
 		bool moving = false;             // world differs from the previous world the draw uses
 		bool drawnIsWorld = false;       // the draw's previous world is the current one (LOD)
 	};
@@ -104,9 +103,9 @@ namespace DCLF::WriterPublish
 
 	/**
 	* @brief FrameValues' transform half sampler, set once at its construction: a_row's world, previousWorld and bound, as SampleRow
-	* writes them, and the flags. Returns previousTransform. Reads the engine.
+	* writes them, and the flags. Returns the turn of a geometry under billboards. Reads the engine.
 	*/
-	using TransformFn = bool (*)(const RE::BSGeometry&, BindlessPlacement& a_row, bool& a_moving, bool& a_drawnIsWorld);
+	using TransformFn = PlacementRows::Turn (*)(const RE::BSGeometry&, BindlessPlacement& a_row, bool& a_moving, bool& a_drawnIsWorld);
 	void SetTransformSampler(TransformFn a_sample);
 
 	/** @brief The frame values chain: a keyed mover's keys and target. Returns the index generation the keys are in. */
@@ -171,7 +170,7 @@ namespace DCLF::WriterPublish
 	{
 		const RE::BSGeometry* geometry = nullptr;  // a key
 		float transform[28]{};                     // BindlessPlacement's world, previousWorld and bound
-		bool previousTransform = false;            // false for a billboard leaf
+		PlacementRows::Turn turn;                  // under billboards, whose unturned values transform holds then
 		bool moving = false;                       // world differs from the previous world the draw uses
 		bool drawnIsWorld = false;                 // the draw's previous world is the current one (LOD)
 		std::uint32_t paletteAt = 0;               // the first palette row in ActorRecord::palette

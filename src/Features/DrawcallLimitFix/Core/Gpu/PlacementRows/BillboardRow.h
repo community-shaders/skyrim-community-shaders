@@ -1,6 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 namespace RE
 {
@@ -12,15 +15,13 @@ namespace DCLF
 	struct BindlessPlacement;
 
 	/**
-	 * @brief Placement rows for billboards, effect leaves under an NiBillboardNode that DCLF turns to each view's camera on the GPU.
+	 * @brief Placement rows for geometry under NiBillboardNodes, which DCLF turns to the camera each render draws with.
 	 *
-	 * The engine turns a billboard during culling (NiBillboardNode::OnVisible, 0x140d3f720), so a leaf's world is whichever camera
-	 * culled it last. DCLF reads none of that. The row holds the node's unturned base and the leaf's unturned world, and the vertex
-	 * stage builds the turn from the drawing view's camera, so one row serves every view.
+	 * The engine turns a billboard during culling (NiBillboardNode::OnVisible, 0x140d3f720), so the worlds below one are those of
+	 * whichever camera culled it last. DCLF reads none of them. A sample holds what the turn starts from, and the frame values' upload
+	 * turns it, after the presentation blend and with the render's drawn camera, so every pass reads one finished row.
 	 *
-	 * The row layout is decoded by Effect.hlsl's DCLFBillboardWorld and must not change without it.
-	 * PreviousWorld holds the base rotation, the leaf's bound radius and the face mode. Bound is the pivot with a radius that covers
-	 * every orientation.
+	 * Only a camera's cull turns a billboard in the engine, never a light's, so shadows use the main camera's turn there too.
 	 */
 	namespace PlacementRows
 	{
@@ -30,10 +31,38 @@ namespace DCLF
 		 */
 		std::uint32_t BillboardFaceMode(const void* a_node);
 
+		/** @brief A camera's world axes and position, as 0x140d3e650 reads them: its rotation's columns are forward, up and right. */
+		struct Viewer
+		{
+			RE::NiPoint3 forward, up, right, eye;
+
+			static Viewer Of(const RE::NiMatrix3& a_rotation, const RE::NiPoint3& a_eye)
+			{
+				const auto& r = a_rotation.entry;
+				return { { r[0][0], r[1][0], r[2][0] }, { r[0][1], r[1][1], r[2][1] }, { r[0][2], r[1][2], r[2][2] }, a_eye };
+			}
+		};
+
+		/** @brief A billboard node's rotation as 0x140d3e650 turns it to a camera, from its rotation and place before the turn. */
+		RE::NiMatrix3 TurnedRotation(const RE::NiMatrix3& a_base, const RE::NiPoint3& a_pivot, std::uint32_t a_mode, const Viewer& a_camera);
+
 		/**
-		 * @brief Writes a billboard leaf's row into a_out and returns true. Returns false and leaves a_out alone for any other geometry.
-		 * Call in a copy group member. Nothing a cull writes is read.
+		 * @brief What a geometry under n billboards is turned from, as rows of four floats with no padding, so it compares and hashes by
+		 * its bytes: n + 1 matrices of three rows (the outermost billboard's world before its turn, then from each billboard to the next
+		 * one below it, and from the last to the geometry), the model bound, and a row for each billboard whose x is its face mode.
 		 */
-		bool SampleBillboardRow(const RE::BSGeometry& a_geometry, BindlessPlacement& a_out);
+		using TurnRows = std::vector<std::array<float, 4>>;
+		using Turn = std::shared_ptr<const TurnRows>;
+		inline std::uint32_t TurnMatrices(const TurnRows& a_turn) { return static_cast<std::uint32_t>(a_turn.size() / 4); }
+		inline bool SameTurn(const Turn& a_a, const Turn& a_b) { return a_a == a_b || (a_a && a_b && *a_a == *a_b); }
+
+		/**
+		 * @brief A geometry's turn, or null when no billboard is above it or it is not placed by its own world (a skin, a particle system).
+		 * With one, a_out's world and bound are the unturned ones, which no cull changes. Reads the engine.
+		 */
+		Turn SampleTurn(const RE::BSGeometry& a_geometry, BindlessPlacement& a_out);
+
+		/** @brief The world and bound of a_turn's geometry seen from a_camera. a_matrices: its matrices, or blended ones in their place. */
+		void TurnTo(const TurnRows& a_turn, const float* a_matrices, const Viewer& a_camera, float (&a_world)[12], float (&a_bound)[4]);
 	}
 }
