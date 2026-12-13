@@ -23,6 +23,18 @@ namespace TreeShapes
 		constexpr float kEvictSeconds = 60.0f;
 		// A build whose buffer could not be created is retried after this many game seconds
 		constexpr float kRetrySeconds = 5.0f;
+		// LOD8 and LOD16 shapes have a world scale of 8 and 16, LOD4 shapes 4
+		constexpr float kFarRingScale = 6.0f;
+		// Leaf pieces are grouped through a grid of their centres with cells this share of the crown radius
+		constexpr float kGroupCell = 0.16f;
+		// A group wider than this many crown radii spans several trees; its pieces then bend one by one
+		constexpr float kMaxTreeWidth = 2.5f;
+		// A trunk segment is narrower than this share of the crown radius
+		constexpr float kSegmentWidth = 0.35f;
+		// A segment belongs to a tree when its centre lies within this share of the crown radius of the tree's
+		// centre, or within kSegmentShare of the tree's own radius if that is more
+		constexpr float kSegmentReach = 0.25f;
+		constexpr float kSegmentShare = 0.6f;
 
 		bool IsTreeShapeName(const RE::BSGeometry* a_geometry)
 		{
@@ -238,6 +250,76 @@ namespace TreeShapes
 			return widthLow > 0.5f && widthLow < height && widthHigh <= widthLow * 1.5f + 1.0f && std::hypot(offsetX, offsetY) < 0.25f * height + 1.0f;
 		}
 
+		// The random and sway scale of a tree from its centre and height, the same for the crown and the trunk
+		float TreeRandom(float a_x, float a_y)
+		{
+			return Hash01(std::round(a_x / 8.0f), std::round(a_y / 8.0f));
+		}
+
+		float TreeScaleAt(float a_x, float a_y, float a_height, float a_worldScale)
+		{
+			const float rx = std::round(a_x / 8.0f), ry = std::round(a_y / 8.0f);
+			return TreeScale(std::max(a_height, 1.0f), a_worldScale, Hash01(ry * 1.37f + 11.0f, rx * 0.71f - 5.0f));
+		}
+
+		// Calls a_visit(index) for every entry of a grid of kCellSize cells within a_reach of (a_x, a_y)
+		template <class Visit>
+		void ForCells(const std::unordered_map<int64_t, std::vector<int>>& a_grid, float a_x, float a_y, float a_reach, Visit&& a_visit)
+		{
+			const int x0 = CellOf(a_x - a_reach), x1 = CellOf(a_x + a_reach);
+			const int y0 = CellOf(a_y - a_reach), y1 = CellOf(a_y + a_reach);
+			for (int cy = y0; cy <= y1; ++cy) {
+				for (int cx = x0; cx <= x1; ++cx) {
+					const auto it = a_grid.find(CellKey(cx, cy));
+					if (it == a_grid.end())
+						continue;
+					for (const int i : it->second)
+						a_visit(i);
+				}
+			}
+		}
+
+		float SegmentReach(float a_treeRadius, float a_crownRadius)
+		{
+			return std::max(kSegmentReach * a_crownRadius, kSegmentShare * a_treeRadius);
+		}
+
+		// Does the segment belong to the tree: under its centre and starting below its top
+		bool SegmentOfTree(const BendWeights::Segment& a_segment, const BendWeights::CrownTree& a_tree, float a_crownRadius)
+		{
+			const float reach = SegmentReach(a_tree.radius, a_crownRadius);
+			return a_segment.base < a_tree.top && (a_segment.x - a_tree.x) * (a_segment.x - a_tree.x) + (a_segment.y - a_tree.y) * (a_segment.y - a_tree.y) < reach * reach;
+		}
+
+		// The tree's ground: the foot of the lowest segment under it, or the bottom of its crown
+		float TreeGround(const BendWeights::Block& a_block, const BendWeights::CrownTree& a_tree, float a_crownRadius)
+		{
+			float ground = a_tree.crownBase;
+			ForCells(a_block.segmentGrid, a_tree.x, a_tree.y, SegmentReach(a_tree.radius, a_crownRadius), [&](int a_index) {
+				const auto& segment = a_block.segments[a_index];
+				if (SegmentOfTree(segment, a_tree, a_crownRadius))
+					ground = std::min(ground, segment.base);
+			});
+			return ground;
+		}
+
+		// The tree a segment belongs to, or -1: the nearest whose reach holds it
+		int TreeOfSegment(const BendWeights::Block& a_block, const BendWeights::Segment& a_segment, float a_crownRadius)
+		{
+			int best = -1;
+			float bestDistance = FLT_MAX;
+			// A tree's reach is at most kSegmentShare of half the widest tree group
+			ForCells(a_block.treeGrid, a_segment.x, a_segment.y, std::max(kSegmentReach, kSegmentShare * 0.5f * kMaxTreeWidth) * a_crownRadius, [&](int a_index) {
+				const auto& tree = a_block.trees[a_index];
+				const float distance = (a_segment.x - tree.x) * (a_segment.x - tree.x) + (a_segment.y - tree.y) * (a_segment.y - tree.y);
+				if (distance < bestDistance && SegmentOfTree(a_segment, tree, a_crownRadius)) {
+					bestDistance = distance;
+					best = a_index;
+				}
+			});
+			return best;
+		}
+
 		struct QuadBounds
 		{
 			float base = FLT_MAX, top = -FLT_MAX, cx = 0.0f, cy = 0.0f;
@@ -307,10 +389,9 @@ namespace TreeShapes
 			auto& entry = it->second;
 			if (entry.vertexCount == vertices.count && entry.firstVertex[0] == firstVertex.x && entry.firstVertex[1] == firstVertex.y && entry.firstVertex[2] == firstVertex.z) {
 				entry.lastSeen = now;
-				// Crowns rebuild when their block gains trunk cards: tree-mod crowns always, others while they wait for the first
+				// Shapes that follow their block rebuild when it gains cards, trees or segments
 				const auto generation = blockGenerations.find(entry.blockKey);
-				const bool stale = entry.crown && (a_treeModSupport || entry.waitsForCards) &&
-				                   (generation == blockGenerations.end() ? 0u : generation->second) != entry.generation;
+				const bool stale = entry.followsBlock && (generation == blockGenerations.end() ? 0u : generation->second) != entry.generation;
 				// A build whose buffer could not be created is tried again a little later, stale or not
 				const bool failed = entry.retryAt > 0.0f;
 				const bool waitingToRetry = failed && now < entry.retryAt;
@@ -332,7 +413,6 @@ namespace TreeShapes
 		entry.firstVertex[2] = firstVertex.z;
 		entry.lastSeen = now;
 		entry.blockKey = BlockKey(a_geometry);
-		entry.crown = a_kind == Kind::Crown;
 		entry.pendingJob = Queue(a_geometry, vertices.vertexBuffer, CopyPositions(vertices), a_kind, a_treeModSupport);
 		entries.insert_or_assign(vertices.vertexBuffer, std::move(entry));
 		return nullptr;
@@ -381,10 +461,12 @@ namespace TreeShapes
 		result.epoch = a_job.epoch;
 		result.vertexBuffer = a_job.vertexBuffer;
 		result.blockKey = a_job.blockKey;
-		// A shape without bend data stays still; one waiting for its block's trunk cards is rebuilt once they arrive
-		const auto finish = [&](bool a_waitsForCards) {
+		// A shape without bend data stays still; one that follows its block is rebuilt when the block gains
+		// cards, trees or segments
+		bool followsBlock = false;
+		const auto finish = [&]() {
 			result.generation = block.generation;
-			result.waitsForCards = a_waitsForCards;
+			result.followsBlock = followsBlock;
 			return std::move(result);
 		};
 
@@ -449,6 +531,8 @@ namespace TreeShapes
 			std::vector<BendWeights::TrunkCard> trunks;
 			std::vector<uint32_t> roots;
 			std::unordered_map<uint32_t, size_t> trunkOfPiece;
+			std::vector<BendWeights::Segment> segments;
+			std::unordered_map<uint32_t, size_t> segmentOfPiece;
 			if (!allQuads && indices) {
 				const float crownRadius = kCrownRadius * 4.0f / std::max(worldScale, 0.01f);
 				std::vector<bool> onCard(vertices.count, false);
@@ -483,12 +567,17 @@ namespace TreeShapes
 					if (!box.card && box.count >= 6 && width < 0.6f * crownRadius && height > 64.0f && height > 3.0f * width) {
 						trunkOfPiece[root] = trunks.size();
 						trunks.push_back({ box.sumX / box.count, box.sumY / box.count, box.minZ, box.maxZ });
+					} else if (!box.card && worldScale < kFarRingScale && box.count >= 3 && width < kSegmentWidth * crownRadius) {
+						// Part of a 3D trunk the merge cut into short pieces, or a small object: it bends with the
+						// 3D crown above it, if there is one
+						segmentOfPiece[root] = segments.size();
+						segments.push_back({ box.sumX / box.count, box.sumY / box.count, box.minZ, box.maxZ });
 					}
 				}
 			}
 
 			// Each trunk registers its tree for the crowns of this block, once per shape
-			if (block.trunkShapes.insert(vertices.vertexBuffer).second && (!cardStarts.empty() || !trunks.empty())) {
+			if (block.trunkShapes.insert(vertices.vertexBuffer).second && (!cardStarts.empty() || !trunks.empty() || !segments.empty())) {
 				++block.generation;
 				for (const auto& trunk : trunks)
 					AddCard(block, trunk, worldScale);
@@ -496,9 +585,55 @@ namespace TreeShapes
 					const auto q = GetQuadBounds(vertices, c);
 					AddCard(block, { q.cx, q.cy, q.base, q.top }, worldScale);
 				}
+				for (const auto& segment : segments) {
+					block.segmentGrid[CellKey(CellOf(segment.x), CellOf(segment.y))].push_back(static_cast<int>(block.segments.size()));
+					block.segments.push_back(segment);
+				}
 			}
-			if (cardStarts.empty() && trunks.empty())
-				return finish(false);
+			// Segments wait for the crowns of their block
+			followsBlock = !segments.empty();
+
+			// Each segment bends with its tree, as the tree's crown does
+			uint32_t segmentsBent = 0;
+			if (!segments.empty()) {
+				const float crownRadius = kCrownRadius * 4.0f / std::max(worldScale, 0.01f);
+				// Per segment: the foot and top it bends between, and its tree's random and scale
+				struct Bend
+				{
+					float base = 0.0f, top = 0.0f, random = 0.5f, scale = 0.0f;
+				};
+				std::vector<Bend> bendOfSegment(segments.size());
+				std::unordered_map<int, Bend> bendOfTree;
+				for (size_t s = 0; s < segments.size(); ++s) {
+					const int treeIndex = TreeOfSegment(block, segments[s], crownRadius);
+					if (treeIndex < 0)
+						continue;
+					++segmentsBent;
+					const auto [it, added] = bendOfTree.try_emplace(treeIndex);
+					if (added) {
+						const auto& tree = block.trees[treeIndex];
+						if (tree.card >= 0) {
+							const auto& card = block.cards[tree.card];
+							it->second = { card.base, card.top, card.random, card.scale };
+						} else {
+							const float ground = TreeGround(block, tree, crownRadius);
+							it->second = { ground, tree.top, TreeRandom(tree.x, tree.y), TreeScaleAt(tree.x, tree.y, tree.top - ground, worldScale) };
+						}
+					}
+					bendOfSegment[s] = it->second;
+				}
+				for (uint32_t i = 0; i < vertices.count && segmentsBent > 0; ++i) {
+					const auto it = segmentOfPiece.find(roots[i]);
+					if (it == segmentOfPiece.end())
+						continue;
+					const auto& bend = bendOfSegment[it->second];
+					// A segment without a tree keeps scale 0, so the shader leaves it still
+					if (bend.scale > 0.0f)
+						put(i, (vertices(i).z - bend.base) / std::max(bend.top - bend.base, 1.0f), bend.random, bend.scale, 0.0f);
+				}
+			}
+			if (cardStarts.empty() && trunks.empty() && segmentsBent == 0)
+				return finish();
 
 			for (uint32_t i = 0; i < vertices.count && !trunks.empty(); ++i) {
 				const auto it = trunkOfPiece.find(roots[i]);
@@ -528,11 +663,162 @@ namespace TreeShapes
 				for (uint32_t k = 0; k < 4; ++k)
 					put(c + k, (vertices(c + k).z - q.base) / height, random, scale, 0.6f);
 			}
+		} else if ((a_job.treeShapeName || a_job.treeModSupport) && worldScale < kFarRingScale && indices) {
+			// 3D crowns in the LOD4 ring (DynDOLOD's 'treepassthru' shape and tree-mod crowns): a crown is many
+			// small leaf pieces, so the pieces whose boxes overlap form one tree that bends as a whole, from its
+			// trunk card when it has one, otherwise from its ground. A group too wide to be one tree bends piece
+			// by piece.
+			const float crownRadius = kCrownRadius * 4.0f / std::max(worldScale, 0.01f);
+			const auto roots = PieceRoots(indices, triangleCount, vertices.count);
+			struct Piece
+			{
+				float sumX = 0.0f, sumY = 0.0f, minX = FLT_MAX, maxX = -FLT_MAX, minY = FLT_MAX, maxY = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX;
+				int count = 0;
+			};
+			std::unordered_map<uint32_t, uint32_t> pieceOfRoot;
+			std::vector<Piece> pieces;
+			std::vector<uint32_t> pieceOfVertex(vertices.count);
+			for (uint32_t i = 0; i < vertices.count; ++i) {
+				const auto [it, added] = pieceOfRoot.try_emplace(roots[i], static_cast<uint32_t>(pieces.size()));
+				if (added)
+					pieces.emplace_back();
+				pieceOfVertex[i] = it->second;
+				const auto p = vertices(i);
+				auto& piece = pieces[it->second];
+				piece.sumX += p.x;
+				piece.sumY += p.y;
+				piece.minX = std::min(piece.minX, p.x);
+				piece.maxX = std::max(piece.maxX, p.x);
+				piece.minY = std::min(piece.minY, p.y);
+				piece.maxY = std::max(piece.maxY, p.y);
+				piece.minZ = std::min(piece.minZ, p.z);
+				piece.maxZ = std::max(piece.maxZ, p.z);
+				++piece.count;
+			}
+
+			// Pieces whose boxes overlap join one group, found through a grid of their centres
+			std::vector<uint32_t> group(pieces.size());
+			std::iota(group.begin(), group.end(), 0u);
+			const auto find = [&](uint32_t a) {
+				while (group[a] != a) {
+					group[a] = group[group[a]];
+					a = group[a];
+				}
+				return a;
+			};
+			const float groupCell = std::max(kGroupCell * crownRadius, 1.0f);
+			const auto groupCellOf = [groupCell](float a_value) { return static_cast<int>(std::floor(a_value / groupCell)); };
+			std::unordered_map<int64_t, std::vector<uint32_t>> centres;
+			for (uint32_t a = 0; a < pieces.size(); ++a)
+				centres[CellKey(groupCellOf(pieces[a].sumX / pieces[a].count), groupCellOf(pieces[a].sumY / pieces[a].count))].push_back(a);
+			for (uint32_t a = 0; a < pieces.size(); ++a) {
+				const auto& pa = pieces[a];
+				const int cx = groupCellOf(pa.sumX / pa.count), cy = groupCellOf(pa.sumY / pa.count);
+				for (int dy = -2; dy <= 2; ++dy) {
+					for (int dx = -2; dx <= 2; ++dx) {
+						const auto it = centres.find(CellKey(cx + dx, cy + dy));
+						if (it == centres.end())
+							continue;
+						for (const uint32_t b : it->second) {
+							const auto& pb = pieces[b];
+							if (b != a && pa.minX <= pb.maxX && pb.minX <= pa.maxX && pa.minY <= pb.maxY && pb.minY <= pa.maxY)
+								group[find(b)] = find(a);
+						}
+					}
+				}
+			}
+
+			struct Tree
+			{
+				float sumX = 0.0f, sumY = 0.0f, minX = FLT_MAX, maxX = -FLT_MAX, minY = FLT_MAX, maxY = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX;
+				int count = 0;
+				bool tooWide = false;
+				BendWeights::CrownTree crown{};
+				float ground = 0.0f, random = 0.5f, scale = 1.0f;
+			};
+			std::unordered_map<uint32_t, Tree> trees;
+			for (uint32_t a = 0; a < pieces.size(); ++a) {
+				const auto& piece = pieces[a];
+				auto& tree = trees[find(a)];
+				tree.sumX += piece.sumX;
+				tree.sumY += piece.sumY;
+				tree.minX = std::min(tree.minX, piece.minX);
+				tree.maxX = std::max(tree.maxX, piece.maxX);
+				tree.minY = std::min(tree.minY, piece.minY);
+				tree.maxY = std::max(tree.maxY, piece.maxY);
+				tree.minZ = std::min(tree.minZ, piece.minZ);
+				tree.maxZ = std::max(tree.maxZ, piece.maxZ);
+				tree.count += piece.count;
+			}
+
+			// Each tree follows the card under its crown, or bends from its ground
+			const bool newShape = block.crownShapes.insert(vertices.vertexBuffer).second;
+			bool cardsMissing = false;
+			for (auto& [root, tree] : trees) {
+				const float width = std::max(tree.maxX - tree.minX, tree.maxY - tree.minY);
+				tree.tooWide = width > kMaxTreeWidth * crownRadius;
+				if (tree.tooWide)
+					continue;
+				auto& crown = tree.crown;
+				crown = { tree.sumX / tree.count, tree.sumY / tree.count, 0.5f * width, tree.minZ, tree.maxZ };
+				if (const auto* card = NearestCardWithin(block, crown.x, crown.y, std::clamp(crown.radius, 0.3f * crownRadius, 1.2f * crownRadius))) {
+					crown.card = static_cast<int>(card - block.cards.data());
+					tree.ground = card->base;
+					tree.random = card->random;
+					tree.scale = card->scale;
+				} else {
+					cardsMissing = true;
+					tree.ground = TreeGround(block, crown, crownRadius);
+					tree.random = TreeRandom(crown.x, crown.y);
+					tree.scale = TreeScaleAt(crown.x, crown.y, crown.top - tree.ground, worldScale);
+				}
+			}
+			// Each crown registers its trees for the trunk segments of this block, once per shape
+			if (newShape) {
+				bool added = false;
+				for (const auto& [root, tree] : trees) {
+					if (tree.tooWide)
+						continue;
+					block.treeGrid[CellKey(CellOf(tree.crown.x), CellOf(tree.crown.y))].push_back(static_cast<int>(block.trees.size()));
+					block.trees.push_back(tree.crown);
+					added = true;
+				}
+				if (added)
+					++block.generation;
+			}
+			// Trunk cards or segments drawn later change the trees' feet
+			followsBlock = cardsMissing || std::ranges::any_of(trees, [](const auto& a_tree) { return a_tree.second.tooWide; });
+
+			std::vector<const Tree*> treeOfPiece(pieces.size());
+			for (uint32_t a = 0; a < pieces.size(); ++a)
+				treeOfPiece[a] = &trees.at(find(a));
+			for (uint32_t i = 0; i < vertices.count; ++i) {
+				const auto p = vertices(i);
+				const uint32_t a = pieceOfVertex[i];
+				const auto& tree = *treeOfPiece[a];
+				if (!tree.tooWide) {
+					const float top = tree.crown.card >= 0 ? block.cards[tree.crown.card].top : tree.crown.top;
+					const float radial = std::sqrt((p.x - tree.crown.x) * (p.x - tree.crown.x) + (p.y - tree.crown.y) * (p.y - tree.crown.y)) / crownRadius;
+					put(i, (p.z - tree.ground) / std::max(top - tree.ground, 1.0f), tree.random, tree.scale, radial);
+					continue;
+				}
+				// A piece of a group that spans several trees follows the nearest card, or bends from its own foot
+				const auto& piece = pieces[a];
+				const float cx = piece.sumX / piece.count, cy = piece.sumY / piece.count;
+				if (const auto* card = NearestCardWithin(block, cx, cy, 1.2f * crownRadius)) {
+					const float radial = std::sqrt((p.x - card->x) * (p.x - card->x) + (p.y - card->y) * (p.y - card->y)) / crownRadius;
+					put(i, (p.z - card->base) / std::max(card->top - card->base, 1.0f), card->random, card->scale, radial);
+				} else {
+					const float height = piece.maxZ - piece.minZ;
+					// Flat bits stay still
+					put(i, height > 8.0f ? (p.z - piece.minZ) / height : 0.0f, TreeRandom(cx, cy), TreeScaleAt(cx, cy, height, worldScale), 0.6f);
+				}
+			}
 		} else if (a_job.treeShapeName) {
 			// A 'treepassthru' shape that is not all quads (external billboards, LOD tree models): each connected
 			// piece bends from its own foot, and the pieces of one tree share the random through their rounded centre
 			if (!indices)
-				return finish(false);
+				return finish();
 			const auto roots = PieceRoots(indices, triangleCount, vertices.count);
 			struct Piece
 			{
@@ -565,9 +851,10 @@ namespace TreeShapes
 			// centre, so a piece never tears between two trees; a piece with no card near stays still (full 3D LOD trees
 			// with real trunks). In the far rings tree-mod billboards are not plain quads and have no trunk cards, so
 			// each piece there bends from its own foot.
-			const bool farRing = worldScale >= 6.0f;
+			const bool farRing = worldScale >= kFarRingScale;
+			followsBlock = true;
 			if (block.cards.empty() && !farRing)
-				return finish(true);
+				return finish();
 			const float crownRadius = kCrownRadius * 4.0f / std::max(worldScale, 0.01f);
 			const float maxDistance = 1.2f * crownRadius;
 			const auto roots = PieceRoots(indices, triangleCount, vertices.count);
@@ -628,11 +915,13 @@ namespace TreeShapes
 				}
 			}
 			if (matched == 0)
-				return finish(false);
+				return finish();
 		} else {
 			// 3D crowns follow the nearest trunk card of their block; until those trunks are drawn, the crown stays still
-			if (block.cards.empty())
-				return finish(true);
+			if (block.cards.empty()) {
+				followsBlock = true;
+				return finish();
+			}
 			const float crownRadius = kCrownRadius * 4.0f / std::max(worldScale, 0.01f);
 			for (uint32_t i = 0; i < vertices.count; ++i) {
 				const auto p = vertices(i);
@@ -655,7 +944,7 @@ namespace TreeShapes
 		winrt::com_ptr<ID3D11Buffer> buffer;
 		if (FAILED(globals::d3d::device->CreateBuffer(&bufferDesc, &initData, buffer.put()))) {
 			result.gpuFailed = true;
-			return finish(false);
+			return finish();
 		}
 		Util::SetResourceName(buffer.get(), "TreeWind::BendWeights");
 
@@ -665,10 +954,10 @@ namespace TreeShapes
 		srvDesc.Buffer.NumElements = vertices.count;
 		if (FAILED(globals::d3d::device->CreateShaderResourceView(buffer.get(), &srvDesc, result.srv.put()))) {
 			result.gpuFailed = true;
-			return finish(false);
+			return finish();
 		}
 		Util::SetResourceName(result.srv.get(), "TreeWind::BendWeights SRV");
-		return finish(false);
+		return finish();
 	}
 
 	void BendWeights::Commit()
@@ -696,7 +985,7 @@ namespace TreeShapes
 			}
 			entry.srv = std::move(result.srv);
 			entry.generation = result.generation;
-			entry.waitsForCards = result.waitsForCards;
+			entry.followsBlock = result.followsBlock;
 			entry.pendingJob = 0;
 		}
 	}

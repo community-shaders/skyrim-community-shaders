@@ -11,8 +11,13 @@
  * from its own foot. Builds run on one worker thread, so new LOD blocks do not stall the frame.
  *
  * Tree-mod support covers 3D LOD built differently from DynDOLOD's own models (Happy Little Trees,
- * Nature of the Wild Lands, Ulvenwald): trunk cards mixed with 3D trunks and stumps in one shape,
- * and crowns without rim or soft lighting.
+ * Nature of the Wild Lands, Ulvenwald, Enhanced Vanilla Trees): trunk cards mixed with 3D trunks and
+ * stumps in one shape, and crowns without rim or soft lighting.
+ *
+ * In the LOD4 ring a 3D crown is many small leaf pieces, so the pieces whose boxes overlap are grouped
+ * into one tree that bends as a whole: from its trunk card when it has one, otherwise from its ground,
+ * the foot of the 3D trunk below it. The merge cuts such trunks into short pieces (segments); each
+ * segment bends with the tree above it.
  */
 namespace TreeShapes
 {
@@ -62,12 +67,30 @@ namespace TreeShapes
 			float scale = 1.0f;   // sway scale from the tree height
 		};
 
+		/** @brief A 3D crown, grouped from its leaf pieces, that trunk segments of other shapes join. */
+		struct CrownTree
+		{
+			float x, y, radius, crownBase, top;
+			int card = -1;  // index of the card the tree follows, -1 for none
+		};
+
+		/** @brief A short, narrow piece of a mixed trunk shape: part of a 3D trunk the merge cut into pieces. */
+		struct Segment
+		{
+			float x, y, base, top;
+		};
+
 		struct Block
 		{
 			std::vector<TrunkCard> cards;
 			std::unordered_map<int64_t, std::vector<int>> grid;  // cell -> card indices
 			std::unordered_set<const void*> trunkShapes;
-			uint32_t generation = 0;  // bumped when cards are added, so tree-mod crowns built before rebuild
+			std::vector<CrownTree> trees;
+			std::unordered_map<int64_t, std::vector<int>> treeGrid;
+			std::unordered_set<const void*> crownShapes;
+			std::vector<Segment> segments;
+			std::unordered_map<int64_t, std::vector<int>> segmentGrid;
+			uint32_t generation = 0;  // bumped when cards, trees or segments are added, so shapes that follow them rebuild
 		};
 
 	private:
@@ -93,9 +116,9 @@ namespace TreeShapes
 			uint32_t epoch = 0;
 			const void* vertexBuffer = nullptr;
 			uint64_t blockKey = 0;
-			uint32_t generation = 0;  // the block's generation after this build
-			bool waitsForCards = false;
-			bool gpuFailed = false;  // the buffer or its view could not be created
+			uint32_t generation = 0;    // the block's generation after this build
+			bool followsBlock = false;  // rebuild when the block gains cards, trees or segments
+			bool gpuFailed = false;     // the buffer or its view could not be created
 			winrt::com_ptr<ID3D11ShaderResourceView> srv;
 		};
 
@@ -109,8 +132,7 @@ namespace TreeShapes
 			uint64_t pendingJob = 0;  // the build in flight, 0 for none
 			float retryAt = 0.0f;     // game seconds; after a failed buffer creation, 0 for none
 			uint32_t generation = 0;
-			bool crown = false;
-			bool waitsForCards = false;  // a crown built before its block had trunk cards
+			bool followsBlock = false;  // its bend data depends on other shapes of its block, so it rebuilds when they add to it
 		};
 
 		/** @brief Queues a shape's build, with its positions already copied. @return the job id. */
