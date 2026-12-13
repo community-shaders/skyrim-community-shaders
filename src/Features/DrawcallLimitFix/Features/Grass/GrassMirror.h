@@ -13,6 +13,7 @@
 
 #include <winrt/base.h>
 
+#include "Features/DrawcallLimitFix/Core/Gpu/MovedBuffers.h"
 #include "Features/DrawcallLimitFix/Features/Grass/GrassLayout.h"
 #include "RenderGraph/Async/EventQueue.h"
 
@@ -24,7 +25,7 @@ namespace DCLF::Features::Grass
 	struct MeshSource
 	{
 		const void* key = nullptr;  // the BSGraphics::TriShape, or the LOD mesh entry
-		winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;  // held from the sink until the render thread leases them
+		winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;  // held from the sink on, and leased again after a move
 		std::uint64_t vertexDesc = 0;
 		std::uint32_t indexCount = 0;
 		float canopyHeight = 1.0f;
@@ -218,6 +219,11 @@ namespace DCLF::Features::Grass
 		void MarkBucket(std::uint32_t a_slot);
 		/** @brief Leases no table names any more. The next execution holds them until it retires. */
 		std::vector<std::shared_ptr<const void>> TakeRetired() { return std::exchange(retired, {}); }
+		/**
+		 * @brief Leases meshes whose buffers moved again and marks their rows changed. Once per commit, before TakeRetired and
+		 * TakeChanges, also when the tables do not fit, since the registry's log of moves does not wait.
+		 */
+		void FollowMoves();
 
 	private:
 		bool Stale(const Event& a_event) const;
@@ -260,6 +266,7 @@ namespace DCLF::Features::Grass
 		ankerl::unordered_dense::map<GroupKey, std::pair<std::uint64_t, std::uint32_t>, GroupKeyHash> groupTombstones;
 		std::uint32_t lodPending = 0;
 		std::vector<std::shared_ptr<const void>> retired;
+		MovedBuffers::Cursor moves;  // GpuResources::Frame()'s
 		std::uint32_t drains = 0;
 		float fadeClock = 0.0f;
 		Stats stats;

@@ -527,6 +527,7 @@ namespace DCLF::Features::Grass
 			if (!a_tables.cull || !a_tables.instances)
 				return;
 			a_tables.owned = a_owned;
+			a_mirror.FollowMoves();
 			const bool fits = Fits(a_sealed, a_mirror, a_tables);
 			if (fits) {
 				for (auto& owner : a_mirror.TakeRetired())

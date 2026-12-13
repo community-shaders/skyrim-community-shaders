@@ -141,6 +141,7 @@ namespace DCLF::Features::TreeLod
 			a_tables.ready.store(false, std::memory_order_release);
 			if (!a_tables.cull || !a_tables.shapes)
 				return;
+			a_mirror.FollowMoves();
 			for (auto& owner : a_mirror.TakeRetired())
 				a_owners.push_back(std::move(owner));
 			const auto &shapes = a_sealed.Of(a_tables.shapes), &records = a_sealed.Of(a_tables.instances), &meshRows = a_sealed.Of(a_tables.meshes),

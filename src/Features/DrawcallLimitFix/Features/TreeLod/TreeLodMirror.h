@@ -12,6 +12,7 @@
 
 #include <winrt/base.h>
 
+#include "Features/DrawcallLimitFix/Core/Gpu/MovedBuffers.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeInstancesLayout.h"
 #include "RenderGraph/Async/EventQueue.h"
 
@@ -30,7 +31,7 @@ namespace DCLF::Features::TreeLod
 	struct MeshSource
 	{
 		const void* key = nullptr;  // the BSGraphics::TriShape
-		winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;  // held from the hook until the render thread leases them
+		winrt::com_ptr<ID3D11Buffer> vertexBuffer, indexBuffer;  // held from the hook on, and leased again after a move
 		std::uint64_t vertexDesc = 0;
 		std::uint32_t indexCount = 0;
 	};
@@ -127,6 +128,11 @@ namespace DCLF::Features::TreeLod
 		std::uint32_t MaxIndices() const { return maxIndices; }
 		/** @brief Leases of meshes no shape draws any more. The next execution holds them until it retires. */
 		std::vector<std::shared_ptr<const void>> TakeRetired() { return std::exchange(retired, {}); }
+		/**
+		 * @brief Leases meshes whose buffers moved again and marks their rows changed. Once per commit, before TakeRetired and
+		 * TakeChanges, also when the tables do not fit, since the registry's log of moves does not wait.
+		 */
+		void FollowMoves();
 
 	private:
 		std::uint32_t AcquireSlot();
@@ -145,6 +151,7 @@ namespace DCLF::Features::TreeLod
 		std::vector<std::uint32_t> freeMeshSlots;
 		std::vector<std::uint32_t> changedMeshes;
 		std::vector<std::shared_ptr<const void>> retired;
+		MovedBuffers::Cursor moves;  // GpuResources::Frame()'s
 		std::uint32_t maxIndices = 0;
 		Stats stats;
 	};

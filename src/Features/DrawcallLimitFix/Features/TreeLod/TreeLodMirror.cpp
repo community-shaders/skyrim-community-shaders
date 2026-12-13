@@ -197,11 +197,18 @@ namespace DCLF::Features::TreeLod
 			changedMeshes.push_back(slot);
 	}
 
+	void Mirror::FollowMoves()
+	{
+		auto& gpu = GpuResources::Frame();
+		gpu.BeginFrame();
+		if (gpu.Enabled())
+			FollowMovedMeshes(gpu, moves, meshes, changedMeshes, retired);
+	}
+
 	void Mirror::TakeChanges(std::vector<std::uint32_t>& a_slots, std::vector<std::uint32_t>& a_meshes)
 	{
 		// The scene work leases the geometry slots' buffers from its own registry on its own thread.
 		auto& gpu = GpuResources::Frame();
-		gpu.BeginFrame();
 		// A mesh that cannot be leased has no indices.
 		std::vector<std::uint32_t> pending;
 		for (const std::uint32_t slot : changedMeshes) {
@@ -231,8 +238,6 @@ namespace DCLF::Features::TreeLod
 				} else {
 					mesh.failed = true;
 				}
-				mesh.source.vertexBuffer = nullptr;
-				mesh.source.indexBuffer = nullptr;
 			}
 			a_meshes.push_back(slot);
 		}

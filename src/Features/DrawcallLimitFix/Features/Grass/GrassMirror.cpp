@@ -475,11 +475,18 @@ namespace DCLF::Features::Grass
 			freedRanges.emplace_back(first, count);
 	}
 
+	void Mirror::FollowMoves()
+	{
+		auto& gpu = GpuResources::Frame();
+		gpu.BeginFrame();
+		if (gpu.Enabled())
+			FollowMovedMeshes(gpu, moves, meshes, changedMeshes, retired);
+	}
+
 	void Mirror::TakeChanges(Changes& a_changes)
 	{
 		// The render thread's registry. The scene work uses its own on its own thread.
 		auto& gpu = GpuResources::Frame();
-		gpu.BeginFrame();
 		// Leases stay pinned while the mesh lives. A mesh that cannot be leased is drawn by no tier.
 		std::vector<std::uint32_t> pending;
 		bool settled = false;
@@ -505,8 +512,6 @@ namespace DCLF::Features::Grass
 				} else {
 					mesh.failed = true;
 				}
-				mesh.source.vertexBuffer = nullptr;
-				mesh.source.indexBuffer = nullptr;
 				settled = true;
 			}
 			a_changes.meshes.push_back(slot);
