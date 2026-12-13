@@ -33,13 +33,14 @@ namespace FrameAnchors
 * Only resources the graph never aliases may be published. A reader earlier in the frame than the producer reads the previous frame.
 * A versioned twin is published as its slot, so its new versions need no build. Publishing never rebuilds a graph that holds the
 * id: another resource under a published id is fatal. Publish ids once, at setup, as declared textures whose
-* versions follow the owner's settings; an id that is off is one texel, never gone. A dependent reads the owner's adopted
+* versions follow the owner's settings; an id that is off is one texel, never gone. A new id after the first graph build is fatal,
+* since the passes that read it were built without it. A dependent reads the owner's adopted
 * setting to learn whether it is on, not whether the id is published.
 * Everything here runs on the render thread.
 */
 namespace PublishedResources
 {
-	/** @brief Publishes a_resource under a_id for every epoch's graph from the next build on. Call after creating the twin.
+	/** @brief Publishes a_resource under a_id for every epoch's graph. Call at setup, after creating the twin.
 	*  Fatal when the twin is empty or aliasable, or the runtime is inactive. */
 	void Publish(std::string_view a_id, const GraphResources::Resource& a_resource);
 
@@ -57,12 +58,9 @@ namespace PublishedResources
 	/** @brief Whether a_id is published. */
 	bool IsPublished(std::string_view a_id);
 
-	/** @brief Whether a_id was ever published, so every graph built since registers it. */
+	/** @brief Whether a_id is published, so every graph registers it and a pass may declare it. False when its feature is not loaded.
+	*  Any thread. */
 	bool IsRegistered(std::string_view a_id);
-
-	/** @brief IsRegistered for a pass's Declare at a build. An unregistered id is remembered, and its first publish rebuilds every graph.
-	*  Use this, not IsRegistered, for an id published later. */
-	bool IsDeclarable(std::string_view a_id);
 
 	/** @brief Whether a_view is the D3D11 export of a_id's twin while a_id is published. Does not allocate. */
 	bool IsExportOf(const ID3D11ShaderResourceView* a_view, std::string_view a_id);

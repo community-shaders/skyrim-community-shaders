@@ -3,7 +3,6 @@
 
 #include "RenderGraph/PublishedResources.h"
 
-#include "RenderGraph/BuildManager.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/LoadingScreen/LoadingScreen.h"
 #include "RenderGraph/Fatal.h"
@@ -24,7 +23,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -88,9 +86,7 @@ namespace PublishedResources
 			std::vector<Entry> entries;
 			// Each entry's position. Entries are only appended, so a position stays valid.
 			ankerl::unordered_dense::map<std::string, std::uint32_t, IdHash, std::equal_to<>> entryIndex;
-			// Ids a build skipped before they were published. Their publish rebuilds every graph. Locked, since builds run on another thread.
-			std::vector<std::string> skipped;
-			std::mutex skippedMutex;
+			std::atomic<bool> built{ false };  // a graph was built, so no id may be added any more
 			// Atomic so an extension made off the render thread still reads a whole snapshot.
 			std::atomic<std::shared_ptr<const Snapshot>> snapshot;
 			// Bumped after each snapshot store, so a thread can keep its last load while it holds.
@@ -122,13 +118,9 @@ namespace PublishedResources
 			return s_state;
 		}
 
-		/** @brief The snapshot this thread's lookups read: the build's, or the latest on a thread that built. Null: the live entries. */
-		std::shared_ptr<const Snapshot> ThreadSnapshot()
+		/** @brief The snapshot of the last publish. Any thread. Null before the first. */
+		std::shared_ptr<const Snapshot> LatestSnapshot()
 		{
-			if (auto building = t_building.lock())
-				return building;
-			if (!t_buildThread)
-				return nullptr;
 			// The atomic load locks, and the frame textures ask hundreds of times a frame. Keep the last one while it is current.
 			thread_local std::uint64_t t_generation = ~0ull;
 			thread_local std::shared_ptr<const Snapshot> t_latest;
@@ -139,6 +131,14 @@ namespace PublishedResources
 				t_generation = generation;
 			}
 			return t_latest;
+		}
+
+		/** @brief The snapshot this thread's lookups read: the build's, or the latest on a thread that built. Null: the live entries. */
+		std::shared_ptr<const Snapshot> ThreadSnapshot()
+		{
+			if (auto building = t_building.lock())
+				return building;
+			return t_buildThread ? LatestSnapshot() : nullptr;
 		}
 
 		/**
@@ -187,6 +187,7 @@ namespace PublishedResources
 			void PrepareForBuild(org::RenderGraph& a_graph) override
 			{
 				t_building = snapshot;
+				Published().built.store(true, std::memory_order_release);
 				if (!snapshot)
 					return;
 				for (const auto& entry : snapshot->resources) {
@@ -208,7 +209,7 @@ namespace PublishedResources
 			std::shared_ptr<const Snapshot> snapshot;
 		};
 
-		/** @brief Stores the entries for the next builds, and requests none. */
+		/** @brief Stores the entries for the next builds. */
 		void StoreSnapshot(State& a_state)
 		{
 			auto snapshot = std::make_shared<Snapshot>();
@@ -219,29 +220,6 @@ namespace PublishedResources
 				snapshot->index.try_emplace(snapshot->resources[i].id, i);
 			a_state.snapshot.store(std::move(snapshot), std::memory_order_release);
 			a_state.snapshotGeneration.fetch_add(1, std::memory_order_acq_rel);
-		}
-
-		/** @brief Stores the entries for the next builds. A new id rebuilds only the graphs that looked it up, never a running one's shape. */
-		void Store(State& a_state, org::GraphHost& a_host, std::string_view a_what)
-		{
-			StoreSnapshot(a_state);
-			if (!a_host.HasExtension(kExtensionId)) {
-				a_host.AddExtension(kExtensionId, [&a_state]() -> std::unique_ptr<org::IRenderGraphExtension> {
-					return std::make_unique<PublishedExtension>(a_state.snapshot.load(std::memory_order_acquire));
-				});
-				return;
-			}
-			const auto& added = a_state.entries.back().id;
-			bool wasSkipped = false;
-			{
-				std::scoped_lock lock(a_state.skippedMutex);
-				wasSkipped = std::erase(a_state.skipped, added) != 0;
-			}
-			// Every request waits for the next adoption point. An added id changes nothing a running recording binds.
-			if (wasSkipped)
-				RenderGraph::Builds::Ask({ .all = true }, fmt::format("published resource {} added, which a build skipped", a_what));
-			else
-				RenderGraph::Builds::Ask({ .ids = { added } }, fmt::format("published resource {} added", a_what));
 		}
 
 		/** @brief The D3D11 export of an entry's twin. A versioned twin's export changes with each adopted version. */
@@ -316,6 +294,8 @@ namespace PublishedResources
 				RenderGraph::Fatal("published resources", fmt::format("'{}' is already published as {}; {} cannot replace it (declare the id once, at setup)", a_id,
 					held ? held->GetName() : std::string("another resource"), a_source.name));
 			}
+			if (state.built.load(std::memory_order_acquire))
+				RenderGraph::Fatal("published resources", fmt::format("'{}' is published after the first graph build, so the passes that read it were built without it (publish it at setup)", a_id));
 			++state.entriesSerial;
 			entry = &state.entries.emplace_back(Entry{ .id = std::string(a_id) });
 			state.entryIndex.try_emplace(entry->id, static_cast<std::uint32_t>(state.entries.size() - 1));
@@ -327,7 +307,11 @@ namespace PublishedResources
 			entry->srv = a_source.srv;
 			entry->twin = a_source.twin;
 			entry->alive = a_source.alive;
-			Store(state, *host, fmt::format("'{}'", a_id));
+			StoreSnapshot(state);
+			if (!host->HasExtension(kExtensionId))
+				host->AddExtension(kExtensionId, [&state]() -> std::unique_ptr<org::IRenderGraphExtension> {
+					return std::make_unique<PublishedExtension>(state.snapshot.load(std::memory_order_acquire));
+				});
 			logger::info("[ORG] '{}' published to every epoch's graph ({})", a_id, a_source.name);
 			return true;
 		}
@@ -455,24 +439,10 @@ namespace PublishedResources
 
 	bool IsRegistered(std::string_view a_id)
 	{
-		if (const auto building = InBuildingSnapshot(a_id))
-			return *building && RenderGraphRuntime::Get().IsActive();
-		return Find(Published(), a_id) && RenderGraphRuntime::Get().IsActive();
-	}
-
-	bool IsDeclarable(std::string_view a_id)
-	{
-		// Builds may run on another thread, so read the building snapshot or the latest one, never the live entries.
-		auto& state = Published();
 		auto snapshot = t_building.lock();
 		if (!snapshot)
-			snapshot = state.snapshot.load(std::memory_order_acquire);
-		if (snapshot && snapshot->Find(a_id))
-			return RenderGraphRuntime::Get().IsActive();
-		std::scoped_lock lock(state.skippedMutex);
-		if (std::ranges::find(state.skipped, a_id) == state.skipped.end())
-			state.skipped.emplace_back(a_id);
-		return false;
+			snapshot = LatestSnapshot();
+		return snapshot && snapshot->Find(a_id) && RenderGraphRuntime::Get().IsActive();
 	}
 
 	bool IsExportOf(const ID3D11ShaderResourceView* a_view, std::string_view a_id)

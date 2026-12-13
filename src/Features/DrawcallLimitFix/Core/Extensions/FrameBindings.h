@@ -116,7 +116,7 @@ namespace DCLF::Extensions
 
 	/**
 	 * @brief Graph build. Declares a read of a_id with the same view whose index the commit latches, and adds it to a_out.
-	 * Check PublishedResources::IsDeclarable first.
+	 * Check PublishedResources::IsRegistered first.
 	 */
 	void DeclarePublishedRead(org::RenderPassBuilder& a_builder, std::string_view a_id, DeclaredReads& a_out);
 
@@ -180,7 +180,6 @@ namespace DCLF::Extensions
 
 	/**
 	 * @brief GraphTextureIndex for a view of an engine render target. The view may be a tripwire handle, so it is matched as the wrapped D3D11 view.
-	 * On a miss with a new view, publishes the target if ORG owns it, so the next build declares it.
 	 */
 	bool EngineTargetTextureIndex(GraphTextureReader a_reader, std::uint32_t a_register, std::string_view a_name, ID3D11ShaderResourceView* a_view,
 		std::span<const std::string_view> a_ids, std::uint32_t& a_index);
@@ -190,12 +189,6 @@ namespace DCLF::Extensions
 
 	/** @brief The published id of the engine's precipitation occlusion map, a depth target. */
 	std::span<const std::string_view> PrecipitationOcclusionGraphTextureIds();
-
-	/**
-	 * @brief GraphTextureIndex for the precipitation occlusion map. On a miss with a new view, imports the depth target and publishes it under
-	 * the same id so the next colour build declares it. Any other view there is left to the caller's import.
-	 */
-	bool PrecipitationOcclusionTextureIndex(GraphTextureReader a_reader, std::uint32_t a_register, ID3D11ShaderResourceView* a_view, std::uint32_t& a_index);
 
 	/** @brief Most frame graph buffers registrations, because a commit keeps their indices in a fixed array. Grow this first. */
 	inline constexpr std::size_t kFrameGraphBufferSlots = 2;

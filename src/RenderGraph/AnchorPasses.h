@@ -71,7 +71,7 @@ namespace RenderGraph::AnchorPasses
 		std::shared_ptr<org::Resource> resource;
 		std::uint32_t value = 0;             // Handle: the descriptor index; Latch: the region's offset
 		std::uint32_t mip = kAllMips;        // Srv and Uav: the one mip the view covers, or the default view
-		std::string id;                      // Published: the id (PublishedResources::IsDeclarable at the build)
+		std::string id;                      // Published: the id
 		// Srv and Published: the view variant (org::SRVViewType); Uav: org::UAVViewType. UINT32_MAX for the default view.
 		std::uint32_t variant = UINT32_MAX;
 		// A versioned twin's slot, declared in place of resource, so a resize is a new version.

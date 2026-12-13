@@ -282,8 +282,8 @@ namespace DCLF::Family
 		switch (a_result) {
 		case InputResult::NotListed:
 			return "it is not among the view's published inputs";
-		case InputResult::PublishedLate:
-			return "it was first published after its client's graph was built (its producer publishes during play)";
+		case InputResult::NotPublished:
+			return "no loaded feature publishes it";
 		case InputResult::NoView:
 			return "it has no whole-resource shader resource view";
 		default:
@@ -333,8 +333,8 @@ namespace DCLF::Family
 		const auto known = declared.load(std::memory_order_acquire);
 		std::vector<std::string_view> added;
 		for (const auto& id : ids) {
-			// Declaring an id not every graph registers would fail the build. A skipped one is built in once published.
-			if (!PublishedResources::IsDeclarable(id))
+			// A feature that is not loaded publishes none, and declaring an id no graph registers fails the build.
+			if (!PublishedResources::IsRegistered(id))
 				continue;
 			Extensions::DeclarePublishedRead(a_builder, id, reads);
 			if (!known || !known->contains(id))
@@ -377,7 +377,7 @@ namespace DCLF::Family
 		if (const std::uint64_t frame = ::RenderGraph::Frame::Driver::Current().frame; answer.frame != frame) {
 			answer.frame = frame;
 			if (!answer.declared)
-				answer.result = InputResult::PublishedLate;
+				answer.result = InputResult::NotPublished;
 			else
 				answer.result = Extensions::PublishedIndex(a_id, answer.index) ? InputResult::Graph : InputResult::NoView;
 		}

@@ -141,8 +141,7 @@ each family has its own doc).
   map and uses only ProgramCache's build thread and `Load`.
 - **Producers trusted (rule 3).** Every client registers at CS's setup with its fixed published inputs and is in the setup's graph
   build. The engine targets a family lists are imported at setup (`PublishedInputs::AddEngine`), which publishes them before that build.
-  A listed id first published during play is `InputResult::PublishedLate`: its producer's Publish rebuilds every graph (not the
-  family), and until then the batch is not drawn, logged as an error. The constants are computed by CS, not read from the engine's
+  A new id published after the first graph build is fatal. The constants are computed by CS, not read from the engine's
   buffers.
 - **Failures.** The engine's batch never runs, so a batch or draw a family cannot compute is not drawn and names why once; what must
   always be computable (the world's shadow masks) is fatal. Every other report is a tap error that names the family and the object

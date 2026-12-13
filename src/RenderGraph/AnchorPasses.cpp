@@ -688,7 +688,7 @@ namespace RenderGraph::AnchorPasses
 				Fail(std::format("{}: a table input is missing", a_name));
 				return false;
 			}
-			if (bind.kind == Bind::Kind::Published && !PublishedResources::IsDeclarable(bind.id)) {
+			if (bind.kind == Bind::Kind::Published && !PublishedResources::IsRegistered(bind.id)) {
 				Fail(std::format("{}: {} is not published", a_name, bind.id));
 				return false;
 			}
@@ -698,7 +698,7 @@ namespace RenderGraph::AnchorPasses
 				Fail(std::format("{}: an input is missing", a_name));
 				return false;
 			}
-			if (bind.kind == Bind::Kind::Published && !PublishedResources::IsDeclarable(bind.id)) {
+			if (bind.kind == Bind::Kind::Published && !PublishedResources::IsRegistered(bind.id)) {
 				Fail(std::format("{}: {} is not published", a_name, bind.id));
 				return false;
 			}

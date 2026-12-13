@@ -79,6 +79,7 @@ namespace DCLF::Api
 	 * - entry: the entry class its objects get when under a parent of entry.parentKind.
 	 *   perFrame entries are classified every frame. holdsParent keeps the parent node alive as the entry's source.
 	 * - ranges: fills the index ranges to draw. Called on the capturing thread in a copy group member, once per record capture.
+	 * - copy: what the feature keeps of the geometry's renderer data (GeometryRecord::copy), null for nothing. Called where ranges is.
 	 * - paletteUnits: the palette block units the geometry needs, 0 for none. Called where ranges is. Without it, only a particle
 	 *   system has a block, sized by its capacity. A geometry that outgrows its block asks for a new capture with
 	 *   Extensions::PushPaletteUnitsUpdate.
@@ -101,6 +102,7 @@ namespace DCLF::Api
 		bool moves = false;
 		EntryRule entry;
 		void (*ranges)(const void* a_geometry, std::vector<EntryRange>& a_out) = nullptr;
+		std::shared_ptr<const GeometryCopy> (*copy)(const void* a_geometry) = nullptr;
 		std::uint32_t (*paletteUnits)(const void* a_geometry) = nullptr;
 	};
 

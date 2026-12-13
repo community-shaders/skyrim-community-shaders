@@ -111,7 +111,7 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 				// Every registered input is declared, read this frame or not, so a new Publish needs no new client.
 				bindings.inputs = client->inputs.Declare(a_builder);
 				// The main depth's stencil plane too: the focus masks read it at t5, and on D3D12 it is a subresource of its own.
-				if (const auto id = MainDepthId(); PublishedResources::IsDeclarable(id)) {
+				if (const auto id = MainDepthId(); PublishedResources::IsRegistered(id)) {
 					const org::SrvView stencil{ .variant = static_cast<std::uint32_t>(org::SRVViewType::Texture2DStencil) };
 					(void)a_builder.ShaderResource(org::ResourceIdentifier(id), stencil);
 					client->stencilDeclared.store(true, std::memory_order_release);

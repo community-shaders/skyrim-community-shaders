@@ -11,17 +11,19 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace DCLF::Features::Faces
 {
 	namespace
 	{
-		// Power of two, far above the number of heads loaded at once.
-		constexpr std::uint32_t kCapacity = 2048;
+		// The first table's entries. A power of two.
+		constexpr std::uint32_t kFirstEntries = 1024;
 		// latest holds the slot index in bits 0-1, plus a flag for a snapshot the reader has not taken.
 		constexpr std::uint32_t kSlotMask = 3;
 		constexpr std::uint32_t kFresh = 4;
@@ -41,13 +43,13 @@ namespace DCLF::Features::Faces
 			return count ? count : a_shape.GetDynamicTrishapeRuntimeData().dataSize / 16u;
 		}
 
-		std::uint32_t HashOf(const void* a_pointer)
+		std::size_t HashOf(const void* a_pointer)
 		{
 			auto value = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(a_pointer));
 			value ^= value >> 33;
 			value *= 0xff51afd7ed558ccdull;
 			value ^= value >> 33;
-			return static_cast<std::uint32_t>(value) & (kCapacity - 1);
+			return static_cast<std::size_t>(value);
 		}
 	}
 
@@ -76,11 +78,9 @@ namespace DCLF::Features::Faces
 			std::uint32_t publishedSlot = 0;
 			std::vector<const void*> publishedData;
 			std::uint32_t readSlot = 2;
-			// Asks the stage join for a first snapshot. Cleared once any capture publishes.
-			std::atomic<bool> wantsCapture{ true };
-			// One writer of the triple buffer at a time: a morph job, the stage join or the walk's first capture. A writer that finds it
-			// taken skips; the next capture catches up.
-			std::atomic<bool> writing{ false };
+			// The captures asked for and not taken yet. Whoever raises it from 0 is the triple buffer's writer until it is 0 again, and
+			// takes the captures asked for meanwhile too, so no writer waits and the last data is always published.
+			std::atomic<std::uint32_t> captures{ 0 };
 			// Set when a capture sees a changed shape. The walk then rebuilds the record.
 			std::atomic<bool> stale{ false };
 			std::uint32_t seenWalk = 0;
@@ -94,7 +94,22 @@ namespace DCLF::Features::Faces
 			std::atomic<Record*> record{ nullptr };
 		};
 
-		std::array<Entry, kCapacity> table;
+		/**
+		 * @brief Only the scene walk changes a table. It makes a new one before half the entries are used, so a probe always ends at an
+		 * unused one, and frees the old one like a retired record, since a morph job may still be in it.
+		 */
+		struct Table
+		{
+			explicit Table(std::size_t a_entries) :
+				entries(a_entries) {}
+			std::vector<Entry> entries;
+			std::size_t used = 0;  // entries with a key or a tombstone
+			std::uint64_t retiredAtStage = 0;
+		};
+		std::unique_ptr<Table> table = std::make_unique<Table>(kFirstEntries);
+		std::atomic<Table*> current{ table.get() };
+		std::vector<std::unique_ptr<Table>> retiredTables;
+
 		std::atomic<std::uint64_t> generation{ 0 };
 		std::uint64_t nextRecordId = 1; // scene-walk thread only
 		std::atomic<std::uint64_t> stagesCompleted{ 0 };
@@ -108,14 +123,14 @@ namespace DCLF::Features::Faces
 
 		Entry* Find(const RE::NiNode* a_head)
 		{
-			for (std::uint32_t i = 0, h = HashOf(a_head); i < kCapacity; ++i, h = (h + 1) & (kCapacity - 1)) {
-				const auto* key = table[h].key.load(std::memory_order_acquire);
+			auto& entries = current.load(std::memory_order_acquire)->entries;
+			for (std::size_t h = HashOf(a_head) & (entries.size() - 1);; h = (h + 1) & (entries.size() - 1)) {
+				const auto* key = entries[h].key.load(std::memory_order_acquire);
 				if (!key)
 					return nullptr;
 				if (key == a_head)
-					return &table[h];
+					return &entries[h];
 			}
-			return nullptr;
 		}
 
 		Record* Lookup(const RE::NiNode* a_head)
@@ -124,29 +139,35 @@ namespace DCLF::Features::Faces
 			return entry ? entry->record.load(std::memory_order_acquire) : nullptr;
 		}
 
-		// The record goes in before the key, so a writer that finds the key also finds the record.
-		bool Insert(const RE::NiNode* a_head, Record* a_record)
+		// The record goes in before the key, so a writer that finds the key also finds the record. a_head has no entry.
+		static void Insert(Table& a_table, const RE::NiNode* a_head, Record* a_record)
 		{
-			Entry* free = nullptr;
-			for (std::uint32_t i = 0, h = HashOf(a_head); i < kCapacity; ++i, h = (h + 1) & (kCapacity - 1)) {
-				const auto* key = table[h].key.load(std::memory_order_relaxed);
-				if (key == a_head) {
-					table[h].record.store(a_record, std::memory_order_release);
-					return true;
-				}
-				if (!key) {
-					if (!free)
-						free = &table[h];
-					break;
-				}
-				if (key == kTombstone && !free)
-					free = &table[h];
+			auto& entries = a_table.entries;
+			std::size_t h = HashOf(a_head) & (entries.size() - 1);
+			for (;; h = (h + 1) & (entries.size() - 1)) {
+				const auto* key = entries[h].key.load(std::memory_order_relaxed);
+				if (key && key != kTombstone)
+					continue;
+				a_table.used += key ? 0 : 1;
+				break;
 			}
-			if (!free)
-				return false;
-			free->record.store(a_record, std::memory_order_release);
-			free->key.store(a_head, std::memory_order_release);
-			return true;
+			entries[h].record.store(a_record, std::memory_order_release);
+			entries[h].key.store(a_head, std::memory_order_release);
+		}
+
+		/** @brief Adds a record to the live ones and to the table. */
+		void Add(Record* a_record)
+		{
+			if ((table->used + 1) * 2 > table->entries.size()) {
+				auto larger = std::make_unique<Table>(std::bit_ceil((std::max)((live.size() + 1) * 4, std::size_t{ kFirstEntries })));
+				for (auto* record : live)
+					Insert(*larger, record->head.get(), record);
+				current.store(larger.get(), std::memory_order_release);
+				table->retiredAtStage = stagesCompleted.load(std::memory_order_acquire);
+				retiredTables.push_back(std::exchange(table, std::move(larger)));
+			}
+			Insert(*table, a_record->head.get(), a_record);
+			live.push_back(a_record);
 		}
 
 		void Remove(const RE::NiNode* a_head)
@@ -165,10 +186,11 @@ namespace DCLF::Features::Faces
 		 */
 		bool Capture(Record& a_record, bool a_locked = false, bool a_changedOnly = false)
 		{
-			if (a_record.writing.exchange(true, std::memory_order_acquire))
+			if (a_record.captures.fetch_add(1, std::memory_order_acq_rel))
 				return false;
-			const bool captured = (!a_changedOnly || Changed(a_record, a_locked)) && CaptureOwned(a_record, a_locked);
-			a_record.writing.store(false, std::memory_order_release);
+			bool captured = false;
+			for (std::uint32_t asked = 1, taken = 0; asked; taken = asked, asked = a_record.captures.fetch_sub(taken, std::memory_order_acq_rel) - taken)
+				captured = ((!a_changedOnly || Changed(a_record, a_locked)) && CaptureOwned(a_record, a_locked)) || captured;
 			return captured;
 		}
 
@@ -220,7 +242,6 @@ namespace DCLF::Features::Faces
 			a_record.slotGeneration[a_record.writeSlot] = generation.fetch_add(1, std::memory_order_relaxed) + 1;
 			const auto previous = a_record.latest.exchange(a_record.writeSlot | kFresh, std::memory_order_acq_rel);
 			a_record.writeSlot = previous & kSlotMask;
-			a_record.wantsCapture.store(false, std::memory_order_relaxed);
 			return true;
 		}
 
@@ -261,6 +282,7 @@ namespace DCLF::Features::Faces
 				++stats.freed;
 				return true;
 			});
+			std::erase_if(retiredTables, [&](const std::unique_ptr<Table>& a_table) { return a_table->retiredAtStage < completed; });
 		}
 
 		std::vector<Record::Shape> scratch;
@@ -294,6 +316,9 @@ namespace DCLF::Features::Faces
 			if (!a_head)
 				return;
 			auto& impl = *Get().impl;
+			// Pairs with the walk's fence before a head's first copy (Shape). The morph resets the positions without the shape's lock,
+			// so the engine orders nothing here. Either this lookup finds the record, or the walk's copy reads this morph's data.
+			std::atomic_thread_fence(std::memory_order_seq_cst);
 			if (auto* record = impl.Lookup(a_head); record && impl.Capture(*record))
 				impl.jobCaptures.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -307,21 +332,16 @@ namespace DCLF::Features::Faces
 		{
 			func(a_jobList);
 			auto& impl = *Get().impl;
-			for (auto& entry : impl.table) {
+			for (auto& entry : impl.current.load(std::memory_order_acquire)->entries) {
 				auto* record = entry.record.load(std::memory_order_acquire);
-				if (!record)
-					continue;
-				const bool first = record->wantsCapture.load(std::memory_order_relaxed);
-				if (record->morphed && !first)
+				if (!record || record->morphed)
 					continue;
 				const auto start = std::chrono::steady_clock::now();
 				// An overlay shares its head's data, which only the joined jobs write. Another shape's writer may be on any thread.
-				if (impl.Capture(*record, !record->morphed, !first))
+				if (impl.Capture(*record, true, true))
 					impl.stageCaptures.fetch_add(1, std::memory_order_relaxed);
-				if (!record->morphed) {
-					impl.compared.fetch_add(1, std::memory_order_relaxed);
-					impl.compareNs.fetch_add(static_cast<std::uint64_t>((std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
-				}
+				impl.compared.fetch_add(1, std::memory_order_relaxed);
+				impl.compareNs.fetch_add(static_cast<std::uint64_t>((std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
 			}
 			impl.stages.fetch_add(1, std::memory_order_relaxed);
 			impl.stagesCompleted.fetch_add(1, std::memory_order_release);
@@ -447,24 +467,16 @@ namespace DCLF::Features::Faces
 					d.Retire(record);
 					++d.stats.rebuilt;
 				}
-				// A full table: no record, so no capture will come.
-				if (!d.Insert(a_head, rebuilt)) {
-					d.Free(rebuilt);
-					// Hand the scratch copies to the render thread too, so they are never the last release here.
-					for (auto& shape : d.scratch)
-						d.released.emplace_back(std::move(shape.shape));
-					d.scratch.clear();
-					return {};
-				}
-				d.live.push_back(rebuilt);
+				d.Add(rebuilt);
 				record = rebuilt;
 			}
 			d.scratch.clear();  // the record now holds these references
 			record->seenWalk = d.walk;
-			// A head with no snapshot yet takes its first one here, rather than waiting for the morph stage to reach it: the stage
-			// does not run while a load's hold pauses the game, and afterwards only for some heads a frame.
-			if (record->slotGeneration[record->readSlot] == 0 && record->wantsCapture.load(std::memory_order_relaxed) && d.Capture(*record, true)) {
-				++d.stats.walkCaptured;
+			// The first snapshot, after the record is in the table: a morph job that missed the record had already written the data.
+			// The fence keeps the copy's reads behind the table's stores (MorphHook has the other one).
+			if (record->slotGeneration[record->readSlot] == 0) {
+				std::atomic_thread_fence(std::memory_order_seq_cst);
+				d.stats.walkCaptured += d.Capture(*record, true);
 				if (record->latest.load(std::memory_order_relaxed) & kFresh) {
 					const auto previous = record->latest.exchange(record->readSlot, std::memory_order_acq_rel);
 					record->readSlot = previous & kSlotMask;

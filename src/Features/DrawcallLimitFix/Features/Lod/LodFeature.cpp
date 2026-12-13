@@ -36,14 +36,6 @@ namespace DCLF::Features::Lod
 			return tes ? tes->lodLandRoot : nullptr;
 		}
 
-		// Runs in a copy group member.
-		// Tree Wind copies DynDOLOD's tree shapes here too, while the capture holds the shape.
-		void CaptureDrawnRanges(const void* a_geometry, std::vector<Api::EntryRange>& a_out)
-		{
-			LodSegments::DrawnRanges(a_geometry, a_out);
-			TreeWind::CaptureLodShape(a_geometry);
-		}
-
 		bool LodRootsOwned(const Api::ViewRootFrame&)
 		{
 			return Extensions::ObjectClassOn(Api::ObjectClass::LodObjects) && Extensions::ObjectClassOn(Api::ObjectClass::LodTerrain);
@@ -59,8 +51,9 @@ namespace DCLF::Features::Lod
 			// and stay out of the water reflection, which the engine draws with the LOD techniques only. DCLF draws no other sub-index shape.
 			for (const auto technique : { Technique::LODObjects, Technique::LODObjectHD })
 				a_context.RegisterTechnique({ .technique = static_cast<std::uint32_t>(technique), .propertyFlags = kObjectLodFlags, .geometryType = kSubIndexTriShape });
-			a_context.RegisterGeometryType({ .geometryType = kSubIndexTriShape, .ported = true, .propertyFlags = kObjectLodFlags,
-				.rootClass = static_cast<std::uint8_t>(Api::ObjectClass::LodObjects), .ranges = &CaptureDrawnRanges });
+			a_context.RegisterGeometryType({ .geometryType = kSubIndexTriShape, .ported = true, .propertyFlags = kObjectLodFlags, .rootClass = static_cast<std::uint8_t>(Api::ObjectClass::LodObjects), .ranges = &LodSegments::DrawnRanges,
+				// Tree Wind sways DynDOLOD's tree shapes.
+				.copy = &TreeWind::CopyLodShape });
 			for (const auto technique : { Technique::LODLand, Technique::LODLandNoise })
 				a_context.RegisterTechnique({ .technique = static_cast<std::uint32_t>(technique), .propertyFlags = kTerrainLodFlags, .geometryType = kTriShape });
 			// The gates register first, so their component runs before the segments' and every later feature's.

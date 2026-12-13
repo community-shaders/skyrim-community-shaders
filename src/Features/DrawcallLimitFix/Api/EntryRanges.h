@@ -4,6 +4,7 @@
 // One whole range uses the entry's own geometry slot, no ranges draw nothing, and anything else becomes a chain of range slots.
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace DCLF::Api
@@ -18,6 +19,21 @@ namespace DCLF::Api
 		// Compares triangles only. When the engine rebuilds the runs (FUN_140e31180), the same range can come back with another key.
 		bool operator==(const EntryRange& a_other) const { return firstIndex == a_other.firstIndex && indexCount == a_other.indexCount; }
 	};
+
+	/** @brief What a feature copies of a geometry's renderer data for itself. The geometry's record owns it, so it lives as long as the record. */
+	class GeometryCopy
+	{
+	public:
+		virtual ~GeometryCopy() = default;
+		/** @brief Whether a_other, made by the same contribution, is a copy of the same data. */
+		virtual bool Same(const GeometryCopy& a_other) const = 0;
+	};
+
+	/** @brief Whether two records' copies are of the same data, or both missing. */
+	inline bool SameCopies(const std::shared_ptr<const GeometryCopy>& a_left, const std::shared_ptr<const GeometryCopy>& a_right)
+	{
+		return a_left == a_right || (a_left && a_right && a_left->Same(*a_right));
+	}
 
 	/** @brief Whether a_ranges is the entry's whole index list as one range. */
 	inline bool EntryRangesWhole(std::uint32_t a_triangles, const std::vector<EntryRange>& a_ranges)

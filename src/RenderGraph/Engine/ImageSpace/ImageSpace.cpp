@@ -79,8 +79,8 @@ namespace RenderGraph::Engine::ImageSpace
 		RaiseShape("ImageSpace::Setup");
 		logger::info("[ORG] ImageSpace: on; every covered effect; every ImageSpace draw is a CS step's pass");
 		// Make the flow map now if the engine has not, so the flow copies' pass can name it at registration.
-		// Unified Water puts its own flow map in the slot at DataLoaded, which comes later. Ours would then be a second
-		// texture under the published id, which is fatal. So the build publishes Unified Water's when it first sees it.
+		// Unified Water puts its own flow map in the slot at DataLoaded. No pass writes that one, so it is never published and the
+		// water draws read it by its view, as any file texture.
 		if (EffectNamed("ISCopySubRegionCS") >= 0 && !globals::features::unifiedWater.loaded) {
 			MakeFlowMap();
 			PublishFlowMap();

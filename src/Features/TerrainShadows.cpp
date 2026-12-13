@@ -377,13 +377,11 @@ void TerrainShadows::SetupResources()
 
 	CompileComputeShaders();
 
-	// The render graph's update, in graph mode with a heightmap installed. Each heightmap gets textures of its own size there.
-	if (ORGTerrainShadows::On()) {
-		if (heightmaps.empty())
-			logger::info("[ORG] Terrain Shadows: no heightmap is installed, so the render graph has nothing to update");
-		else
-			ORGTerrainShadows::Get().Setup();
-	}
+	// The render graph's update, in graph mode. Set up without a heightmap too: the volumetric lighting declares the shadow height
+	// map whenever this feature is loaded.
+	ORGTerrainShadows::Get().Setup();
+	if (ORGTerrainShadows::On() && heightmaps.empty())
+		logger::info("[ORG] Terrain Shadows: no heightmap is installed, so the render graph has nothing to update");
 }
 
 void TerrainShadows::CompileComputeShaders()

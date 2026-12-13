@@ -138,7 +138,7 @@ namespace
 	/** @brief What the composite reads besides its own resources. */
 	struct CompositeInputs
 	{
-		bool fogNear = false, fogFar = false;  // the fog's published volumes, else the no-fog volume
+		bool fog = false;  // the fog's published volumes, else the no-fog volume
 		bool ibl = false;
 		bool cubemap = false;
 		bool skyLut = false;  // Physical Sky's transmittance LUT, read with Physical Sky loaded
@@ -160,7 +160,7 @@ namespace
 	/** @brief What the last Prepass found that is no variable yet. The engine targets are stable slots, so the key adds them. */
 	struct CompositeSeen
 	{
-		std::optional<CompositeInputs> inputs;  // empty while an input is missing
+		std::optional<CompositeInputs> inputs;  // empty without the fog and Physical Sky, which the composite is for
 		bool sky = false;                       // Physical Sky would render if it were on
 
 		bool operator==(const CompositeSeen&) const = default;
@@ -401,36 +401,18 @@ struct ORGViewAtmosphere::Impl
 		return CompositeKeyAt(a_in).has_value();
 	}
 
-	/** @brief What the composite reads now. Empty while an input it needs is not on the graph yet. */
-	static std::optional<CompositeInputs> InputsNow()
+	/** @brief What the composite reads now. */
+	static CompositeInputs InputsNow()
 	{
 		CompositeInputs inputs;
-		const auto& fog = globals::features::exponentialHeightFog;
-		if (fog.loaded) {
-			inputs.fogNear = PublishedResources::IsDeclarable(ORGExponentialHeightFog::kNearIntegratedId);
-			inputs.fogFar = PublishedResources::IsDeclarable(ORGExponentialHeightFog::kFarIntegratedId);
-		}
-		if (globals::features::ibl.loaded) {
-			if (!PublishedResources::IsDeclarable(ORGIBL::kEnvId) || !PublishedResources::IsDeclarable(ORGIBL::kSkyId))
-				return std::nullopt;
-			inputs.ibl = true;
-		}
-		if (fog.loaded && globals::features::dynamicCubemaps.loaded) {
-			if (!PublishedResources::IsDeclarable(ORGDynamicCubemaps::kEnvBC6HId))
-				return std::nullopt;
-			inputs.cubemap = true;
-		}
 		const auto& sky = globals::features::physicalSky;
-		if (sky.loaded) {
-			if (!PublishedResources::IsDeclarable(ORGPhysicalSky::kTransmittanceLutId))
-				return std::nullopt;
-			inputs.skyLut = true;
-			// The clouds ran at Physical Sky's Prepass this frame. Until a run wrote their targets, nothing may read them (its plan,
-			// open question 24). The key also needs the clouds on in its revision.
-			inputs.clouds = sky.VolumetricCloudsEnabled() && ORGVolumetricClouds::OutputsWritten() && PublishedResources::IsDeclarable(ORGVolumetricClouds::kVolTrId) &&
-			                PublishedResources::IsDeclarable(ORGVolumetricClouds::kVolLumId) && PublishedResources::IsDeclarable(ORGVolumetricClouds::kVolAuxId) &&
-			                PublishedResources::IsDeclarable(ORGVolumetricClouds::kLightningChannelsId);
-		}
+		inputs.fog = globals::features::exponentialHeightFog.loaded;
+		inputs.ibl = globals::features::ibl.loaded;
+		inputs.cubemap = inputs.fog && globals::features::dynamicCubemaps.loaded;
+		inputs.skyLut = sky.loaded;
+		// The clouds ran at Physical Sky's Prepass this frame. Until a run wrote their targets, nothing may read them. The key also
+		// needs the clouds on in its revision.
+		inputs.clouds = sky.loaded && sky.VolumetricCloudsEnabled() && ORGVolumetricClouds::OutputsWritten();
 		return inputs;
 	}
 
@@ -452,7 +434,7 @@ struct ORGViewAtmosphere::Impl
 		return { .source = kCompositeShader, .constantWords = kCompositeWords, .defines = RenderGraph::AnchorPasses::Defines(defines) };
 	}
 
-	/** @brief What the composite can read this frame, for its key. No inputs while one is missing. Physical Sky is the key's (its toggle). */
+	/** @brief What the composite can read this frame, for its key. Physical Sky is the key's (its toggle). */
 	CompositeSeen Observe()
 	{
 		CompositeSeen seen;
@@ -495,7 +477,7 @@ struct ORGViewAtmosphere::Impl
 	/** @brief The composite's registration for a key, when a revision starts. */
 	bool MakeComposite(const CompositeKey& a_key, FrameAnchors::ClientDesc& a_client)
 	{
-		const auto fogVolume = [&](bool a_published, std::string_view a_id) { return a_published ? Bind::Published(a_id) : Bind::Srv(*noFog); };
+		const auto fogVolume = [&](std::string_view a_id) { return a_key.inputs.fog ? Bind::Published(a_id) : Bind::Srv(*noFog); };
 		const auto& inputs = a_key.inputs;
 		MakeNull();
 		const auto null = Bind::Handle(nullIndex);
@@ -504,8 +486,8 @@ struct ORGViewAtmosphere::Impl
 		builder.Add(RenderGraph::AnchorPasses::Dispatch{ .name = "dispatch",
 			.program = a_key.program,
 			.bindings = { Bind::Shared(), Bind::Handle(sampler.Index()), Bind::Srv(a_key.depth), Bind::Uav(a_key.main), Bind::Published(kLuminanceId),
-				Bind::Published(kTransmittanceId), Bind::Published(kParametersId), fogVolume(inputs.fogNear, ORGExponentialHeightFog::kNearIntegratedId),
-				fogVolume(inputs.fogFar, ORGExponentialHeightFog::kFarIntegratedId), inputs.ibl ? Bind::Published(ORGIBL::kEnvId) : Bind::Unused(),
+				Bind::Published(kTransmittanceId), Bind::Published(kParametersId), fogVolume(ORGExponentialHeightFog::kNearIntegratedId),
+				fogVolume(ORGExponentialHeightFog::kFarIntegratedId), inputs.ibl ? Bind::Published(ORGIBL::kEnvId) : Bind::Unused(),
 				inputs.ibl ? Bind::Published(ORGIBL::kSkyId) : Bind::Unused(), inputs.cubemap ? Bind::Published(ORGDynamicCubemaps::kEnvBC6HId) : Bind::Unused(),
 				// Physical Sky's, as CompositeAfterWater binds them on D3D11: the filtered cloud targets, not the reprojected ones.
 				cloud(ORGVolumetricClouds::kVolAuxId), inputs.skyLut ? Bind::Published(ORGPhysicalSky::kTransmittanceLutId) : null,
@@ -525,8 +507,8 @@ struct ORGViewAtmosphere::Impl
 		a_client.registerResources = [this](org::RenderGraph& a_graph) { noCloud->Register(a_graph); };
 		// Every registration keeps the gate and commits the same run, so a registration for new inputs lets the older one
 		// compose until the revision that holds the new one is adopted (it taps by id). No frame goes without it.
-		logger::info("[ORG] Atmosphere and Fog: a post-water composite for the next revision (fog {}/{}, IBL {}, cubemap {}, Physical Sky {}, clouds {})",
-			inputs.fogNear ? "near" : "-", inputs.fogFar ? "far" : "-", inputs.ibl, inputs.cubemap, inputs.skyLut, inputs.clouds);
+		logger::info("[ORG] Atmosphere and Fog: a post-water composite for the next revision (fog {}, IBL {}, cubemap {}, Physical Sky {}, clouds {})",
+			inputs.fog, inputs.ibl, inputs.cubemap, inputs.skyLut, inputs.clouds);
 		return true;
 	}
 

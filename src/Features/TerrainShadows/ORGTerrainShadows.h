@@ -35,8 +35,8 @@ public:
 	static constexpr std::string_view kShadowHeightId = "TerrainShadows::ShadowHeight";
 
 	/**
-	* @brief At SetupResources with a heightmap installed. Declares the shadow height map and the client. Outside graph mode it
-	* does nothing; in graph mode a failure is fatal.
+	* @brief At SetupResources, with or without an installed heightmap. Declares the shadow height map, one texel until the first
+	* heightmap, and the client. Outside graph mode it does nothing; in graph mode a failure is fatal.
 	*/
 	void Setup();
 

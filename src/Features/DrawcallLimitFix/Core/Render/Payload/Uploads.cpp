@@ -470,7 +470,8 @@ namespace DCLF
 			}
 			// Wetness Effects' precipitation occlusion at t70 is the engine's depth target, which the colour passes declare.
 			if (t == Extensions::kPrecipitationOcclusionRegister &&
-				Extensions::PrecipitationOcclusionTextureIndex(Extensions::GraphTextureReader::Colour, t, view, graphIndex)) {
+				Extensions::EngineTargetTextureIndex(Extensions::GraphTextureReader::Colour, t, "precipitation occlusion", view,
+					Extensions::PrecipitationOcclusionGraphTextureIds(), graphIndex)) {
 				HoldFrameTexture(held.view, held.binding, nullptr, t, 0u, a_commit.bindingOwners);
 				a_frameTextures[t] = graphIndex;
 				continue;

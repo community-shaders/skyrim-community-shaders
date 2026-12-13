@@ -253,8 +253,8 @@ struct ORGViewAtmosphereReflection::Impl
 		ReflectionInputs inputs;
 		inputs.clouds = CloudsOnGraph();
 		const auto& ibl = globals::features::ibl;
-		inputs.ibl = ibl.loaded && ibl.settings.EnableIBL.Get() != 0 && PublishedResources::IsDeclarable(ORGIBL::kEnvId);
-		inputs.probes = globals::features::skylighting.loaded && PublishedResources::IsDeclarable(ORGSkylighting::kProbeArrayId);
+		inputs.ibl = ibl.loaded && ibl.settings.EnableIBL.Get() != 0;
+		inputs.probes = globals::features::skylighting.loaded;
 		auto& terrain = globals::features::terrainShadows;
 		inputs.terrain = terrain.IsShadowMapReady() && PublishedResources::IsExportOf(terrain.GetShadowHeightSRV(), ORGTerrainShadows::kShadowHeightId);
 		if (globals::features::cloudShadows.loaded)

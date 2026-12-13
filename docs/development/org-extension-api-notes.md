@@ -1806,7 +1806,7 @@ at the cost of the graph not ordering that write.
 `AnchorPasses::Bind` could name only a resource object and a mip. A port reading another feature's output by its published id, or a
 `Texture2DArray` (whose default view is its first slice), wrote a pass class of its own. `Bind::Published(id[, variant])` and
 `Bind::SrvArray` now cover both (5.5.3 and 5.5.4 added one each; merged into one kind). `Builder::Check` refuses a published id that
-is not declarable at the build (`PublishedResources::IsDeclarable`), so the caller's `make` leaves that pass out.
+is not registered at the build (`PublishedResources::IsRegistered`), so the caller's `make` leaves that pass out.
 
 
 ### CS-owned textures as graph-owned twins exported to D3D11

@@ -20,8 +20,9 @@ namespace DCLF::Features::Faces
 	 * @brief Dynamic shapes' positions: an NPC's face shapes, copied out by hooks in the engine's own face morph job, and the dynamic
 	 * shapes under any other node, such as RaceMenu's face overlays.
 	 *
-	 * This way DCLF never reads BSDynamicTriShape::dynamicData or takes its spin lock. One hook runs after each head's morph job
-	 * (0x1404334f3). Another runs after the stage join (0x1406d36fd) to give a first snapshot to heads the stage never queues.
+	 * This way no draw or upload reads BSDynamicTriShape::dynamicData. One hook runs after each head's morph job
+	 * (0x1404334f3). Another runs after the stage join (0x1406d36fd), for the shapes no morph job writes. The first snapshot is the
+	 * scene walk's, when it adds the shapes: the morph stage does not run while a load's hold pauses the game, and never queues some heads.
 	 * See docs/development/skyrim-engine-notes.md, "Face morphing".
 	 *
 	 * A record holds the dynamic shapes directly under one node (its head). No morph job runs for a node that is not a face node, and
@@ -47,7 +48,7 @@ namespace DCLF::Features::Faces
 		struct ShapeView
 		{
 			// Without positions: whether a capture will publish them (a morph job holds the head, or the shape's data is not set yet and
-			// the engine's morph or the stage join captures it), or none can (no head, no dynamic shape, no room in the table).
+			// the walk captures it once it is), or none can (no head, no dynamic shape).
 			bool waiting = false;
 			const float* positions = nullptr;
 			std::uint32_t vertexCount = 0;

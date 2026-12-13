@@ -128,13 +128,13 @@ list cannot come from what is published at setup.
 - **The mask:** none.
 
 At each build of the EngineDraws graph the client's pass declares a read, for order only, of every listed id that every graph
-registers (`PublishedResources::IsRegistered`). An id stays registered once published, so the set only grows, and it grows on an id's
-first Publish, which rebuilds every graph anyway: the client is never registered again for it. DCLF's frame textures follow the same
+registers (`PublishedResources::IsRegistered`). Every id is published before the first graph build, so the client is never registered
+again for one. DCLF's frame textures follow the same
 rule (`Extensions::DeclareGraphTextures`).
 
 A header or slot bound to a published export is read by its id's index (`PublishedResources::ShaderResourceIndex`) once a build
-declared the id; the pass re-records when a header's index changes (the run's revision). A published input not listed, or first
-published during play (`InputResult::PublishedLate`), is an error that names the id; a listed id belongs in `ListInputs`.
+declared the id; the pass re-records when a header's index changes (the run's revision). A published input not listed
+is an error that names the id; it belongs in `ListInputs`.
 
 **Not the water's:** the engine's Utility draws into `kREFRACTION_NORMALS` (vs `0x61b`) are Lighting objects' refraction pass, DCLF's
 refraction class.

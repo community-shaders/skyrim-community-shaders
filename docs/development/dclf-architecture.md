@@ -1972,10 +1972,9 @@ rule then decides each read:
 the registration's `view`, or the captured view when it has none or its null view leaves the captured one. Nothing reads the
 producer's state at resolve time: a commit resolves after the capture, and by then the producer may have bound something else.
 
--   **Declared by registration.** The colour passes declare every registered id that was ever published
-    (`Extensions::DeclareGraphTextures`, `PublishedResources::IsRegistered`). A withdrawn id stays registered with every graph, so it
-    stays declared. A producer's Publish or Withdraw changes only the commit's choice, never DCLF's main resources. The declared set
-    grows only on an id's first Publish, which rebuilds every graph through the published extension anyway.
+-   **Declared by registration.** The colour passes declare every registered id that is published
+    (`Extensions::DeclareGraphTextures`, `PublishedResources::IsRegistered`). Every id is published before the first graph build, so
+    the set never grows during play.
 -   **The faces** declare only the ids of frame textures with a view (`FacesGraphTextureIds`). A registration without a view reads
     null there. Their epoch is earlier in the frame than most producers', so they read the previous frame's contents.
 -   **Grass** reads Grass Collision's texture (t100) from its draw row. Its main passes declare `GrassShared::kCollisionGraphId`
@@ -2654,14 +2653,13 @@ Advanced Skin's `SkinPerGeometry` (b7) is the owning actor's wetness, captured o
 Dynamic shapes are DCLF's in every view under any node: NPC face shapes (a `BSDynamicTriShape` under a `BSFaceGenNiNode`: head,
 mouth, hair, brows) and others, such as RaceMenu's face overlays, which hang on the skeleton's root. No draw reads their positions
 from the shape (Features/Faces).
--   **Snapshots.** A thunk on each head's morph call (`0x1404334f3`) copies the head's face shapes on the job's thread; a thunk after
-    the stage's `JobList::Finish` (`0x1406d36fd`) captures heads that want a first snapshot. Each head has a lock-free triple buffer,
-    so every shape of a head is read from one job run. A head the walk finds with no snapshot yet takes its first one on the walk,
-    reading each shape's `dynamicData` under the shape's own lock as the engine's renderer does: the morph stage does not run while
-    a load's hold pauses the game, and afterwards only for some heads a frame. One writer fills a head's buffer at a time (a
-    morph job, the stage join or the walk); the others skip.
+-   **Snapshots.** A thunk on each head's morph call (`0x1404334f3`) copies the head's face shapes on the job's thread; each
+    head has a lock-free triple buffer, so every shape of a head is read from one job run. The first snapshot is the walk's, when it
+    adds the head: it reads each shape's `dynamicData` under the shape's own lock as the engine's renderer does, since the morph stage
+    does not run while a load's hold pauses the game, and afterwards only for some heads a frame. One writer fills a head's buffer at
+    a time, and takes the snapshots another writer asks for meanwhile.
 -   **Under another node** no morph job runs and nothing says when a shape's positions change: a face overlay uses the covered
-    head's own data, which the head's morph writes. The thunk after the stage compares such a record with its last snapshot and takes
+    head's own data, which the head's morph writes. A thunk after the stage's `JobList::Finish` (`0x1406d36fd`) compares such a record with its last snapshot and takes
     a new one when they differ, in the frame the head takes its own. The log's "face snapshots" line gives the comparison's time. An
     overlay's `vertexCount` is 0, so its count comes from the size of its data.
 -   **An entry class, not a verdict** (`Api::EntryClass::DynamicShape`): classified like any shape, every frame, its record given the

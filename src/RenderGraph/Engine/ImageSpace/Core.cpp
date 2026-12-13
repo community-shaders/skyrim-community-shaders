@@ -326,48 +326,11 @@ namespace RenderGraph::Engine::ImageSpace
 			return AnchorPasses::Defines(defines);
 		}
 
-		/** @brief Made on first use. UINT32_MAX if it could not be made. Render thread. */
-		std::uint32_t NoFogVolume()
-		{
-			auto& state = IS();
-			if (state.noFogTried)
-				return state.noFogIndex;
-			state.noFogTried = true;
-			auto* device = globals::d3d::device;
-			if (!device)
-				return UINT32_MAX;
-			D3D11_TEXTURE3D_DESC desc{};
-			desc.Width = desc.Height = desc.Depth = 1;
-			desc.MipLevels = 1;
-			desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-			desc.Usage = D3D11_USAGE_IMMUTABLE;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			const std::array<float, 4> texel{ 0.0f, 0.0f, 0.0f, 1.0f };
-			D3D11_SUBRESOURCE_DATA data{ .pSysMem = texel.data(), .SysMemPitch = sizeof(texel), .SysMemSlicePitch = sizeof(texel) };
-			winrt::com_ptr<ID3D11Texture3D> texture;
-			if (FAILED(device->CreateTexture3D(&desc, &data, texture.put())) ||
-				FAILED(device->CreateShaderResourceView(texture.get(), nullptr, state.noFogView.put()))) {
-				logger::warn("[ORG] ImageSpace: the no-fog volume could not be made");
-				return UINT32_MAX;
-			}
-			Util::SetResourceName(texture.get(), "ImageSpace::NoFogVolume");
-			Util::SetResourceName(state.noFogView.get(), "ImageSpace::NoFogVolume SRV");
-			// Immutable and never written, so the graph exempts it from declarations.
-			auto binding = ::DCLF::GpuTextures::Get().ResolveBinding(state.noFogView.get(), kImageSpaceTag);
-			if (!binding) {
-				logger::warn("[ORG] ImageSpace: the no-fog volume has no heap index");
-				return UINT32_MAX;
-			}
-			state.noFogIndex = binding.index;
-			state.noFogOwner = std::move(binding.owner);
-			return state.noFogIndex;
-		}
-
 		/**
 		* @brief Binds for an effect that reads CS's feature headers. Each included header reads its feature's published output,
-		* which orders the pass after that feature. False with a_missing when the feature is not on the graph.
+		* which orders the pass after that feature.
 		*/
-		bool FeatureBinds(std::size_t a_effect, std::vector<AnchorPasses::Bind>& a_out, std::string& a_missing)
+		void FeatureBinds(std::size_t a_effect, std::vector<AnchorPasses::Bind>& a_out)
 		{
 			auto& state = IS();
 			const auto defines = LiveDefinesOf(a_effect);
@@ -385,51 +348,27 @@ namespace RenderGraph::Engine::ImageSpace
 				state.defaultSampler = ShaderBindings::CreateSamplerFromD3D11(desc);
 			}
 			a_out.push_back(fog && state.defaultSampler ? AnchorPasses::Bind::Handle(state.defaultSampler.Index()) : AnchorPasses::Bind::Unused());
-			const auto read = [&](bool a_included, std::string_view a_id, bool a_fogVolume) {
-				if (!a_included) {
-					a_out.push_back(AnchorPasses::Bind::Unused());
-					return true;
-				}
-				// IsDeclarable notes a refused id. Its later publish rebuilds every graph and this pass then reads it.
-				if (PublishedResources::IsDeclarable(a_id)) {
-					a_out.push_back(AnchorPasses::Bind::Published(a_id));
-					return true;
-				}
-				// The fog publishes its volumes at its first graph frame, and never while volumetric fog is off.
-				// Until then read the no-fog volume, as D3D11 reads a null view.
-				if (a_fogVolume) {
-					if (const auto index = NoFogVolume(); index != UINT32_MAX) {
-						a_out.push_back(AnchorPasses::Bind::Handle(index));
-						return true;
-					}
-				}
-				a_missing = std::string(a_id);
-				return false;
+			const auto read = [&](bool a_included, std::string_view a_id) {
+				a_out.push_back(a_included ? AnchorPasses::Bind::Published(a_id) : AnchorPasses::Bind::Unused());
 			};
+			read(has("IBL"), ORGIBL::kEnvId);
+			read(has("IBL"), ORGIBL::kSkyId);
+			read(fog, ORGExponentialHeightFog::kNearIntegratedId);
+			read(fog, ORGExponentialHeightFog::kFarIntegratedId);
+			read(fog && has("DYNAMIC_CUBEMAPS"), ORGDynamicCubemaps::kEnvBC6HId);
 			// The fog header reads Physical Sky's transmittance LUT for the directional light's inscattering.
-			return read(has("IBL"), ORGIBL::kEnvId, false) && read(has("IBL"), ORGIBL::kSkyId, false) && read(fog, ORGExponentialHeightFog::kNearIntegratedId, true) &&
-			       read(fog, ORGExponentialHeightFog::kFarIntegratedId, true) && read(fog && has("DYNAMIC_CUBEMAPS"), ORGDynamicCubemaps::kEnvBC6HId, false) &&
-			       read(fog && has("PHYSICAL_SKY"), ORGPhysicalSky::kTransmittanceLutId, false);
+			read(fog && has("PHYSICAL_SKY"), ORGPhysicalSky::kTransmittanceLutId);
 		}
 
 		/**
 		* @brief The composite's transmittance LUT handle. Only a form that draws the rays with Physical Sky reads it, and reading the
-		* published LUT orders the pass after its writer. False with a_missing when the LUT is not on the graph.
+		* published LUT orders the pass after its writer.
 		*/
-		bool SkyTransmittanceBind(std::size_t a_effect, std::vector<AnchorPasses::Bind>& a_out, std::string& a_missing)
+		void SkyTransmittanceBind(std::size_t a_effect, std::vector<AnchorPasses::Bind>& a_out)
 		{
 			const auto defines = LiveDefinesOf(a_effect);
 			const auto has = [&](std::string_view a_name) { return std::ranges::any_of(defines, [&](const auto& a_define) { return a_define.first == a_name; }); };
-			if (!has("VOLUMETRIC_LIGHTING") || !has("PHYSICAL_SKY")) {
-				a_out.push_back(AnchorPasses::Bind::Unused());
-				return true;
-			}
-			if (!PublishedResources::IsDeclarable(ORGPhysicalSky::kTransmittanceLutId)) {
-				a_missing = std::string(ORGPhysicalSky::kTransmittanceLutId);
-				return false;
-			}
-			a_out.push_back(AnchorPasses::Bind::Published(ORGPhysicalSky::kTransmittanceLutId));
-			return true;
+			a_out.push_back(has("VOLUMETRIC_LIGHTING") && has("PHYSICAL_SKY") ? AnchorPasses::Bind::Published(ORGPhysicalSky::kTransmittanceLutId) : AnchorPasses::Bind::Unused());
 		}
 
 		/** @brief False when the engine's table has not had the entry yet. */
@@ -672,8 +611,7 @@ namespace RenderGraph::Engine::ImageSpace
 		static REL::Relocation<const std::int32_t*> sizeSetting{ REL::RelocationID(501245, 359676) };
 		const auto cells = *sizeSetting;
 		if (cells <= 0 || cells > 64) {
-			logger::warn("[ORG] ImageSpace: the flow map's size setting is {}; the flow map is left for the engine to make", cells);
-			return;
+			RenderGraph::Fatal("ImageSpace", fmt::format("the flow map's size setting is {}", cells));
 		}
 		const auto size = static_cast<std::uint32_t>(cells) << 6;
 		using CreateTexture2D = RE::BSGraphics::Texture*(RE::BSGraphics::Renderer*, std::uint32_t, std::uint32_t, const void*, D3D11_USAGE, DXGI_FORMAT, bool);
@@ -684,18 +622,16 @@ namespace RenderGraph::Engine::ImageSpace
 		static REL::Relocation<MakeSourceTexture*> makeSourceTexture{ REL::RelocationID(69335, 70717) };
 		auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 		if (!renderer)
-			return;
+			RenderGraph::Fatal("ImageSpace", "the engine's renderer is not there at setup, so the flow map cannot be made");
 		const std::vector<std::uint8_t> zeros(static_cast<std::size_t>(size) * size * 4, 0);
 		auto* texture = createTexture(renderer, size, size, zeros.data(), D3D11_USAGE_DEFAULT, DXGI_FORMAT_R8G8B8A8_UNORM, true);
-		if (!texture) {
-			logger::warn("[ORG] ImageSpace: the flow map could not be made; it is left for the engine to make");
-			return;
-		}
+		if (!texture)
+			RenderGraph::Fatal("ImageSpace", "the flow map could not be made");
 		createUav(renderer, texture, DXGI_FORMAT_R8G8B8A8_UNORM);
 		const RE::BSFixedString name{ "FlowMap" };
 		auto* source = makeSourceTexture(&name);
 		if (!source)
-			return;
+			RenderGraph::Fatal("ImageSpace", "the flow map's source texture could not be made");
 		source->IncRefCount();
 		source->rendererTexture = texture;
 		FlowMapSlot() = source;
@@ -712,10 +648,8 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		auto* map = FlowMap();
 		const auto import = FlowMapImport();
-		if (!map || !import || !PublishedResources::PublishImport(kFlowMapId, import, Tripwire::Unwrap(map->resourceView))) {
-			logger::warn("[ORG] ImageSpace: the flow map is not published; the water's draws import its view");
-			return;
-		}
+		if (!map || !import || !PublishedResources::PublishImport(kFlowMapId, import, Tripwire::Unwrap(map->resourceView)))
+			RenderGraph::Fatal("ImageSpace", "the flow map could not be published");
 		IS().publishedFlowMap = FlowMapTexture();
 	}
 
@@ -873,18 +807,10 @@ namespace RenderGraph::Engine::ImageSpace
 		for (std::uint32_t slot = 0; slot < effect.samplers; ++slot)
 			bindings.push_back(SlotRead(spec, slot) ? AnchorPasses::Bind::Handle(samplers[slot]) : AnchorPasses::Bind::Unused());
 		if (ListsSkyTransmittance(effect)) {
-			std::string missing;
-			if (!SkyTransmittanceBind(spec.key.effect, bindings, missing)) {
-				logger::info("[ORG] ImageSpace: {}: {} is not published (its feature's ORG path is off or has not run yet); its pass is left out until it is", spec.name, missing);
-				return nullptr;
-			}
+			SkyTransmittanceBind(spec.key.effect, bindings);
 		}
 		if (effect.features) {
-			std::string missing;
-			if (!FeatureBinds(spec.key.effect, bindings, missing)) {
-				logger::info("[ORG] ImageSpace: {}: {} is not published (its feature's ORG path is off or has not run yet); its pass is left out until it is", spec.name, missing);
-				return nullptr;
-			}
+			FeatureBinds(spec.key.effect, bindings);
 		}
 		if (effect.compute) {
 			const std::array<std::pair<FrameAnchors::Texture, std::int32_t>, 3> uavs{ { { spec.output, spec.key.output }, { spec.output1, spec.key.output1 },

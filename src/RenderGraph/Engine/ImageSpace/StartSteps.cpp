@@ -89,13 +89,9 @@ namespace RenderGraph::Engine::ImageSpace
 			a_build.displacementSize = a_key.displacementSize;
 			a_build.flowSize = a_key.flowCopySize;
 			a_build.heightmapInstances = static_cast<std::uint16_t>(a_key.heightmaps);
-			// The first texture seen in the flow map's slot is published for the water draws: Unified Water's, or the engine's
-			// when Setup did not make one. The id is published once, so a later texture in the slot is fatal (PublishedResources).
-			if (a_key.flowMap && a_key.flowMap != reinterpret_cast<std::uint64_t>(state.publishedFlowMap)) {
-				logger::info("[ORG] ImageSpace: {} the flow map's slot; it is published{}", state.publishedFlowMap ? "another texture took" : "a texture is in",
-					a_key.flowCopySize ? "" : " (it has no UAV, so there are no flow copies)");
-				PublishFlowMap();
-			}
+			// The water draws are ordered after the copies by the published id, which names the map made at setup.
+			if (a_key.flowCopySize && a_key.flowMap != reinterpret_cast<std::uint64_t>(state.publishedFlowMap))
+				RenderGraph::Fatal("ImageSpace", "another texture with a UAV took the flow map's slot after setup");
 			const auto engine = [](std::int32_t a_target) { return StepTexture::Engine(a_target); };
 			constexpr StepSampler kPoint{ 0, 0 }, kLinear{ 0, 1 };
 			struct Pending

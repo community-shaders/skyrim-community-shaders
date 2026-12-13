@@ -557,17 +557,10 @@ struct ORGVolumetricLighting::Impl
 		return index;
 	}
 
-	/**
-	* @brief The feature's published id, when it is on the graph. Empty otherwise, since a D3D11 import is not ordered after
-	* its producer and an id nobody publishes would hold the generate back for good.
-	*/
-	static std::string FeatureInput(bool a_loaded, bool a_orgPath, std::string_view a_id)
+	/** @brief The feature's published id. Empty when the feature is not loaded. */
+	static std::string FeatureInput(bool a_loaded, std::string_view a_id)
 	{
-		if (!a_loaded)
-			return {};
-		if (a_orgPath || PublishedResources::IsRegistered(a_id))
-			return std::string(a_id);
-		return {};
+		return a_loaded ? std::string(a_id) : std::string();
 	}
 
 	/** @brief Null, logged, when it cannot be made. */
@@ -673,8 +666,8 @@ struct ORGVolumetricLighting::Impl
 		seen.noiseGradient = NoiseGradientView();
 		auto& terrainShadows = globals::features::terrainShadows;
 		auto& cloudShadows = globals::features::cloudShadows;
-		seen.shadowHeights = FeatureInput(!fixed->vanilla && terrainShadows.loaded, ORGTerrainShadows::On(), ORGTerrainShadows::kShadowHeightId);
-		seen.cloudShadows = FeatureInput(!fixed->vanilla && cloudShadows.loaded, ORGCloudShadows::On(), ORGCloudShadows::kOcclusionId);
+		seen.shadowHeights = FeatureInput(!fixed->vanilla && terrainShadows.loaded, ORGTerrainShadows::kShadowHeightId);
+		seen.cloudShadows = FeatureInput(!fixed->vanilla && cloudShadows.loaded, ORGCloudShadows::kOcclusionId);
 		// As D3D11 binds them (VolumetricLighting::SetGenerateResources): the shadow volume Physical Sky's clouds wrote last frame,
 		// since they write it after the generate. Until a cloud run wrote them the generate reads the null texture, which is no cloud.
 		const auto& physicalSky = globals::features::physicalSky;
@@ -739,16 +732,8 @@ struct ORGVolumetricLighting::Impl
 			});
 		});
 		add("generate", FrameAnchors::PassKind::Compute, [this, shared, twin]() -> std::shared_ptr<org::RenderPass> {
-			// A published input not declarable yet leaves the generate out of this build. Its first publish builds every graph again.
 			const std::string cloudIds[] = { shared->clouds ? std::string(ORGVolumetricClouds::kShadowVolumeId) : std::string(),
 				shared->clouds ? std::string(ORGVolumetricClouds::kCloudShadowMeanId) : std::string() };
-			for (const auto* input : { &shared->shadowHeights, &shared->cloudShadows, &cloudIds[0], &cloudIds[1] })
-				if (!input->empty() && !PublishedResources::IsDeclarable(*input)) {
-					logger::info("{}: the generate waits for {} to be published; its frames have no volumetric lighting until the graph is built with it",
-						kLogPrefix, *input);
-					shared->passMade[kGenerateEntry] = false;
-					return nullptr;
-				}
 			std::array<AnchorPasses::Bind, 3> samplers{};
 			if (!Samplers(std::array{ kClampPoint, kClampLinear, kNoiseModes }, samplers, "generate")) {
 				shared->passMade[kGenerateEntry] = false;

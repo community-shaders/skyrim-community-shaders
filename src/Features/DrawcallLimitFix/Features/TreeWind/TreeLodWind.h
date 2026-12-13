@@ -5,7 +5,10 @@
 // builds their bend data on a background lane, and its Lighting vertex stages read it, with the frame's wind, from one buffer at t99.
 // This header is light, so the LOD feature's capture can call in.
 
+#include "Features/DrawcallLimitFix/Api/EntryRanges.h"
+
 #include <cstdint>
+#include <memory>
 
 namespace DCLF::Features::TreeWind
 {
@@ -17,9 +20,8 @@ namespace DCLF::Features::TreeWind
 	inline constexpr std::uint32_t kLodRecordWord = 6;
 
 	/**
-	 * @brief Copies an object LOD sub-index shape's positions and indices when Tree Wind classifies it as a tree shape.
-	 * Called by every capture of a sub-index shape (the LOD feature's ranges capture), on the capturing thread, while the capture holds
-	 * the shape. A shape already copied with the same vertex buffer is not copied again.
+	 * @brief A copy of an object LOD sub-index shape's positions and indices when Tree Wind classifies it as a tree shape, else null.
+	 * For the shape's record, so it is called on the capturing thread, while the capture holds the shape.
 	 */
-	void CaptureLodShape(const void* a_geometry);
+	std::shared_ptr<const Api::GeometryCopy> CopyLodShape(const void* a_geometry);
 }

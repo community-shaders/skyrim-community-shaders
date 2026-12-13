@@ -466,10 +466,8 @@ session read at a draw, or the manifest's (`blends`, written with the shapes): t
 
 **From the census `1112-041507-p35-latch-census-nomap-menus2`.** Exponential Height Fog publishes its integrated volumes at its first
 graph frame, and never while its volumetric fog is off (that run's settings), so the composite's pass was left out for the whole
-session. A fog volume not published yet is now read as a 1x1x1 volume of (0, 0, 0, 1) by heap index (`NoFogVolume`): no in-scatter,
-full transmittance, what the header's sample of D3D11's null view gives. The fog's later publish builds the graphs again
-(`IsDeclarable` notes the id) and the pass then reads the real volume. IBL's and Dynamic Cubemaps' ids still leave the pass out
-until published. A draw without PerGeometry constants bound (ISCopy into kFRAMEBUFFER) is taken with an empty constant window
+session. Every loaded feature now publishes its ids at setup, the fog's as one texel while its volumes are off, so no pass is left
+out. A draw without PerGeometry constants bound (ISCopy into kFRAMEBUFFER) is taken with an empty constant window
 (reads 0, as D3D11 does) instead of failing.
 
 **The summary line.** `[ORG] ImageSpace: draws and dispatches left to D3D11 in <n> frames: <shader> into rt<i> depth <d> (<why>):
@@ -478,11 +476,9 @@ that call's shader, with `not covered` or `covered, <the refusal or failure>`; o
 (`State::currentShader`, such as a BSBatchRenderer pass), with `outside the hooked ImageSpace calls`; and `during a batch's run` or
 `not the render owner` when the port did not look at the draw.
 
-**Rebuilds.** None during play from this work. A feature id the composite declares that is published after the graph's first build
-builds every graph once (`PublishedResources::IsDeclarable`), at that publish (in the main menu for the ported features).
+**Rebuilds.** None from this work: every id the composite declares is published before the first graph build.
 
-**Not verified without a run:** the flow map made at Setup (that the setting is loaded by then, and that the engine's flow path
-accepts the early texture); the ordering between the flow copy's write (the anchor's import) and the water's read of the same image
+**Not verified without a run:** the ordering between the flow copy's write (the anchor's import) and the water's read of the same image
 through Drawcall Limit Fix's import (two graph resources on one image); the SAO composite's s9 (D3D11 leaves whatever an earlier draw
 bound there).
 
