@@ -2340,6 +2340,16 @@
 			"description": ""
 		},
 		{
+			"name": "ORG_BLOCK_REPORT",
+			"key": "org.block_report",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "seconds between logs of what each block of ORG's video memory holds, what keeps it there, and which blocks more movable memory would free (0: none). The frame that logs takes milliseconds longer"
+		},
+		{
 			"name": "ORG_FRAME_PLACEMENT",
 			"key": "org.frame_placement",
 			"type": "bool",

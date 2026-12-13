@@ -228,6 +228,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "DXVK_PIPELINE_STATS", .type = Bool, .description = "1: log each Vulkan graphics pipeline's driver statistics (registers, spills) as PipelineStats lines, under DCLF's pipeline names (pipelines.csv); the AMD GPU capture's profile modes set it" },
 			{ .name = "DXVK_SHADER_DUMP_PATH" },
 			{ .name = "DXVK_VIEW_TRACE" },
+			{ .name = "ORG_BLOCK_REPORT", .key = "org.block_report", .type = Int, .defaultValue = "0", .kind = Diagnostic, .description = "seconds between logs of what each block of ORG's video memory holds, what keeps it there, and which blocks more movable memory would free (0: none). The frame that logs takes milliseconds longer" },
 			{ .name = "ORG_FRAME_PLACEMENT", .key = "org.frame_placement", .type = Bool, .defaultValue = "0", .description = "true: ORG places graph transients across the whole frame" },
 			{ .name = "ORG_FRAME_PLACEMENT_LOG", .key = "org.frame_placement_log", .type = Bool, .defaultValue = "0", .description = "true: log every frame-placement resource and slot" },
 			{ .name = "ORG_GRAPH_REPLAY_OUTPUT" },
