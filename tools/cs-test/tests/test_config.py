@@ -318,7 +318,8 @@ def test_frame_generation_is_read_from_the_steps_and_settings(configs):
     step = 'steps=[{at="world-ready", do="fg", arg="%s"}]'
     assert r("base", configs, [step % "fsr"])[1]["frame_gen"]
     assert not r("base", configs, [step % "off"])[1]["frame_gen"]
-    assert r("base", configs, ["saved_settings.Upscaling.frameGeneration=true"])[1]["frame_gen"]
+    (configs / "g.toml").write_text('extends = ["base"]\n[saved_settings.Upscaling]\nframeGeneration = true\n', encoding="utf-8")
+    assert r("g", configs)[1]["frame_gen"]
 
 
 def test_profile_window_needs_uprof(configs):
