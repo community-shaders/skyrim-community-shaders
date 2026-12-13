@@ -12,6 +12,7 @@
 
 #include <winrt/base.h>
 
+#include "Features/DrawcallLimitFix/Core/Gpu/MovedBuffers.h"
 #include "RenderGraph/BufferRef.h"
 #include "RenderGraph/Async/EventQueue.h"
 
@@ -87,8 +88,11 @@ namespace DCLF
 		/** @brief Call before leases are taken. Drops prefetched descriptions and removes entries whose last lease went. */
 		void BeginFrame();
 
-		/** @brief The owner's thread, after BeginFrame. Buffers moved by the last relocations, for their holders to acquire again. */
-		std::vector<ID3D11Buffer*> TakeRelocated() { return std::exchange(relocatedBuffers, {}); }
+		/**
+		 * @brief The owner's thread, after BeginFrame. The moves since a_cursor last read, for users that keep refs across frames to
+		 * acquire again. False: the log no longer reaches back that far, so the user checks everything it keeps.
+		 */
+		bool MovedSince(MovedBuffers::Cursor& a_cursor, std::vector<ID3D11Buffer*>& a_moved) const { return moves.Read(a_cursor, a_moved); }
 
 		/** @brief Any thread. The counters as the owner last wrote them. */
 		Stats GetStats() const;
@@ -151,7 +155,7 @@ namespace DCLF
 		ankerl::unordered_dense::map<ID3D11Buffer*, Prefetched> prefetched, prefetchedBefore;
 		std::shared_ptr<Released> released = std::make_shared<Released>();
 		std::shared_ptr<Moved> moved = std::make_shared<Moved>();
-		std::vector<ID3D11Buffer*> relocatedBuffers;
+		MovedBuffers moves;
 		Counters counters;
 	};
 }

@@ -21,9 +21,11 @@
 #include "Features/DrawcallLimitFix/Api/Reports.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/MovedBuffers.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/MaterialBindings.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/RefusedNames.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/SharedBindings.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/State/BufferSlots.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialSources.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
@@ -158,7 +160,7 @@ namespace DCLF
 			std::uint32_t derivedHits = 0;
 			std::uint32_t slotsSwept = 0;
 			std::uint32_t geometriesRefreshed = 0;
-			std::uint32_t geometriesRelocated = 0;  // slots made stale by a move of their buffers (pinless imports), since the start
+			std::uint32_t geometriesRelocated = 0;  // slots given their moved buffers' new places, since the start
 			// Ineligible::UnstableBuffer objects by UnstableCause.
 			std::array<std::uint32_t, 3> unstableCauses{};
 			std::uint32_t slotViolations = 0;  // objects whose slots failed CheckObjectSlots (the gate: 0)
@@ -838,8 +840,8 @@ namespace DCLF
 		void MoveBucket(Tracked& a_tracked, Ineligible a_bucket);
 		void FinishDeltaWalk(PartTimer& a_timer);
 		void ScheduleStaleGeometry();
-		/** @brief Marks stale the slots drawing a buffer whose import DXVK moved. */
-		void NoteRelocatedGeometry(const std::vector<ID3D11Buffer*>& a_buffers);
+		/** @brief Gives the slots whose buffers moved their new leases, refs and addresses, in place. Their objects are not evaluated. */
+		void FollowMovedGeometry();
 		void ScheduleRefreshedGeometry(PartTimer& a_timer);
 		/**
 		 * @brief Evaluations are pure and merges run in index order. Fan-out mode 0 runs each in turn, 1 evaluates all then merges,

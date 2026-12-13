@@ -79,9 +79,10 @@ namespace DCLF::Scene
 			DCLF_SCENE_PART(Prologue, "CS.DCLF.Scene.Prologue");
 			auto& gpu = GpuResources::Scene();
 			gpu.BeginFrame();
-			NoteRelocatedGeometry(gpu.TakeRelocated());
 			const bool resolveBuffers = gpu.Enabled();
 			frameResolveBuffers = resolveBuffers;
+			if (resolveBuffers)
+				FollowMovedGeometry();
 			if (resolveBuffers != graphWasActive) {
 				logger::info("[DCLF] tables frame {}: the render graph is {} (slots alive {} geometries / {} pipelines / {} materials)", sceneFrame,
 					resolveBuffers ? "active from this frame" : "inactive from this frame", stats.geometriesAlive, stats.pipelinesAlive, stats.materialsAlive);
@@ -133,6 +134,8 @@ namespace DCLF::Scene
 
 	namespace
 	{
+		// A move of the buffers changes the geometry row alone, never the templates copied from it, so a mesh shared by thousands of
+		// objects costs one row. Whoever needs the buffers' place takes it from the row (SetSequenceGeometry).
 		DrawSequence DrawTemplateOf(const GeometryBuffers& a_geometry, std::uint32_t a_pipeline)
 		{
 			DrawSequence draw{};
@@ -874,12 +877,11 @@ namespace DCLF::Scene
 		                               tables.geometries[geometryIt->second].indexCount != a_source.indexCount ||
 		                               (resolveBuffers && (!tables.geometryImports[geometryIt->second].vertexOwner || !tables.geometryImports[geometryIt->second].indexOwner)) ||
 		                               tables.geometries[geometryIt->second].vertexBuffer != a_source.vertexBuffer ||
-		                               tables.geometries[geometryIt->second].indexBuffer != a_source.indexBuffer ||
-		                               (resolveBuffers && relocatedGeometrySlots.contains(geometryIt->second)));
+		                               tables.geometries[geometryIt->second].indexBuffer != a_source.indexBuffer);
 		if (staleGeometry)
 			++stats.geometriesRefreshed;
 		if (newGeometry || staleGeometry) {
-			// The leases keep the buffers resolved and unmoved while the slot lives, since the graph reads them in place.
+			// The leases keep the buffers and the place they were resolved at while the slot lives, since the graph reads them in place.
 			std::optional<GpuResources::LeasedBuffer> vertexLease, indexLease;
 			if (resolveBuffers) {
 				vertexLease = gpu.Acquire(a_source.vertexBuffer);
@@ -923,10 +925,12 @@ namespace DCLF::Scene
 			}
 			const std::uint32_t slot = staleGeometry ? geometryIt->second : AllocateGeometrySlot();
 			// Other objects' draws copied the old record, so the delta walk re-evaluates the ones it kept.
-			if (staleGeometry)
+			if (staleGeometry) {
 				refreshedGeometry.push_back(slot);
+				bufferSlots.Remove(slot, tables.geometries[slot].vertexBuffer, tables.geometries[slot].indexBuffer);
+			}
 			tables.geometries[slot] = record;
-			relocatedGeometrySlots.erase(slot);
+			bufferSlots.Add(slot, record.vertexBuffer, record.indexBuffer);
 			// Publications still out name the old buffers, so the old leases wait for them, as a freed slot's do.
 			for (auto* owner : { &tables.geometryImports[slot].vertexOwner, &tables.geometryImports[slot].indexOwner })
 				if (*owner)
@@ -1989,8 +1993,6 @@ namespace DCLF::Scene
 		geometryResolvedLastWalk = resolveBuffers;
 		staleGeometrySlots.insert(staleGeometrySlots.end(), freedGeometry.begin(), freedGeometry.end());
 		freedGeometry.clear();
-		staleGeometrySlots.insert(staleGeometrySlots.end(), relocatedGeometry.begin(), relocatedGeometry.end());
-		relocatedGeometry.clear();
 		if (!staleGeometrySlots.empty()) {
 			std::sort(staleGeometrySlots.begin(), staleGeometrySlots.end());
 			staleGeometrySlots.erase(std::unique(staleGeometrySlots.begin(), staleGeometrySlots.end()), staleGeometrySlots.end());
@@ -2044,20 +2046,28 @@ namespace DCLF::Scene
 		}
 	}
 
-	void Coordinator::NoteRelocatedGeometry(const std::vector<ID3D11Buffer*>& a_buffers)
+	void Coordinator::FollowMovedGeometry()
 	{
-		if (a_buffers.empty())
+		auto& gpu = GpuResources::Scene();
+		const bool reached = gpu.MovedSince(movedGeometry, movedBuffers);
+		if (reached && movedBuffers.empty())
 			return;
-		const ankerl::unordered_dense::set<ID3D11Buffer*> moved(a_buffers.begin(), a_buffers.end());
-		for (std::uint32_t g = 0; g < tables.geometries.size(); ++g) {
-			if (!tables.geometrySlots.Alive(g))
-				continue;
-			const auto& record = tables.geometries[g];
-			if ((moved.contains(record.vertexBuffer) || moved.contains(record.indexBuffer)) && relocatedGeometrySlots.insert(g).second) {
-				relocatedGeometry.push_back(g);
-				++stats.geometriesRelocated;
-			}
+		DCLF_ZONE("CS.DCLF.Scene.FollowMovedGeometry");
+		if (reached) {
+			bufferSlots.Under(movedBuffers, movedSlots);
+			gpu.Prefetch(movedBuffers);
+		} else {
+			movedSlots.clear();
+			for (std::uint32_t g = 0; g < tables.geometries.size(); ++g)
+				if (tables.geometrySlots.Alive(g))
+					movedSlots.push_back(g);
 		}
+		auto& retired = retirement.Open().imports;
+		FollowMovedSlots(gpu, movedSlots, tables.geometries, tables.geometryImports, [&](auto&& a_owner) { retired.push_back(std::move(a_owner)); },
+			[&](std::uint32_t a_slot) {
+				tables.NoteGeometryMoved(a_slot);
+				++stats.geometriesRelocated;
+			});
 	}
 
 	void Coordinator::ScheduleRefreshedGeometry(PartTimer& a_timer)

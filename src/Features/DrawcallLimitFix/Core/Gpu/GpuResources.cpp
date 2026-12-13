@@ -225,13 +225,13 @@ namespace DCLF
 
 	void GpuResources::TakeMoved()
 	{
-		relocatedBuffers.clear();  // Frame()'s holders never re-acquire
+		moves.Trim();
 		moved->Drain([this](MovedImport&& a_moved) {
 			// An entry made since at the same key is another import.
 			const auto e = entries.find(a_moved.buffer);
 			if (e == entries.end() || e->second.generation != a_moved.generation)
 				return;
-			relocatedBuffers.push_back(a_moved.buffer);
+			moves.Note(a_moved.buffer);
 			entries.erase(e);
 			Bump(counters.cached, -1);
 			Bump(counters.relocated, 1);
@@ -351,7 +351,7 @@ namespace DCLF
 		prefetchedBefore.clear();
 		released->Discard();
 		moved->Discard();
-		relocatedBuffers.clear();
+		moves.Invalidate();
 		for (auto* counter : { &counters.cached, &counters.rejected })
 			counter->store(0, std::memory_order_relaxed);
 		for (auto* counter : { &counters.resolvedTotal, &counters.prefetchBatches, &counters.prefetched, &counters.prefetchTaken, &counters.prefetchReleased,

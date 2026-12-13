@@ -283,7 +283,15 @@ namespace DCLF
 				++changeCounts[std::countr_zero(bits)];
 		}
 		SharedEventLog<std::uint32_t> geometryLog;
-		void NoteGeometry(std::uint32_t a_slot) { geometryLog.Push(a_slot); }
+		// Changes with every noted write but a move, so whoever only sizes or plans from the records need not look again after one.
+		std::uint64_t geometryShapes = 0;
+		void NoteGeometry(std::uint32_t a_slot)
+		{
+			geometryLog.Push(a_slot);
+			++geometryShapes;
+		}
+		/** @brief Only the buffers' place in the record changed. */
+		void NoteGeometryMoved(std::uint32_t a_slot) { geometryLog.Push(a_slot); }
 		SharedEventLog<std::uint32_t> materialLog;
 		void NoteMaterial(std::uint32_t a_slot) { materialLog.Push(a_slot); }
 		// Object slots whose published columns changed with no change-log note. Only the publication's replay reads it.
