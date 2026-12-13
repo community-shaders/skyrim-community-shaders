@@ -343,6 +343,7 @@ namespace DCLF::ScenePublish::ValueLane
 	void PublishNode(const RE::NiAVObject& a_node) { HookReads(SceneCapture::NextSequence()).Node(a_node); }
 	void PublishIfFade(const void* a_object)
 	{
+		// Only the tree may say what it is: a flag write's address can be something else than a scene object.
 		{
 			const auto tree = TreeLane::Read();
 			if (const auto* entry = tree ? tree->Find(a_object) : nullptr; entry && !entry->gone) {
@@ -405,9 +406,9 @@ namespace DCLF::ScenePublish::ValueLane
 		};
 		AttachedObjects objects(a_records->nodes);
 		for (const RE::NiAVObject* at = a_root.parent; at; at = at->parent) {  // lifetime-ok: in the attach's hook
-			objects.above.push_back(at);
+			objects.AddAbove(at);
 			if (const void* reference = at->GetUserData())
-				objects.above.push_back(reference);
+				objects.AddAbove(reference);
 		}
 		const auto sample = g_sampler.load(std::memory_order_acquire);
 		ankerl::unordered_dense::set<const RE::NiAVObject*> placed;

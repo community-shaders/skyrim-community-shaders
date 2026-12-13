@@ -171,7 +171,6 @@ namespace DCLF::ScenePublish
 		};
 		std::vector<Object> objects;           // in the capture's order: an object, then everything below it
 		std::vector<const void*> references;  // of the objects, sorted
-		std::vector<const void*> above;       // the parents above the root and their references
 
 		/** @brief a_nodes as TreeObjectsOf takes them, with the parent's key in each. */
 		template <class Nodes>
@@ -188,8 +187,11 @@ namespace DCLF::ScenePublish
 					leave();
 				const void* const reference = record.userData;
 				const bool first = reference && (levels.empty() || levels.back().second != reference);
-				if (first)
+				if (first) {
 					references.push_back(reference);
+					Name(reference);
+				}
+				Name(record.key);
 				levels.emplace_back(static_cast<std::uint32_t>(objects.size()), reference);
 				const bool geometry = (record.kind & SceneCapture::kKindGeometry) != 0;
 				objects.push_back({ record.key, 0, geometry, first || (record.kind & kWatchedKinds) });
@@ -200,10 +202,20 @@ namespace DCLF::ScenePublish
 			references.erase(std::ranges::unique(references).begin(), references.end());
 		}
 
+		/** @brief a_key is a parent above the root, or one's reference. */
+		void AddAbove(const void* a_key)
+		{
+			above.push_back(a_key);
+			Name(a_key);
+		}
+
 		/** @brief a_visit(object) for at least those that answer to a_key, or that are under it. */
 		template <class Visit>
 		void Answering(const void* a_key, Visit&& a_visit) const
 		{
+			const auto [word, bit] = NameOf(a_key);
+			if (!(names[word] & bit))
+				return;
 			const auto within = [&](std::size_t a_begin, std::size_t a_end) { std::for_each(objects.begin() + static_cast<std::ptrdiff_t>(a_begin), objects.begin() + static_cast<std::ptrdiff_t>(a_end), a_visit); };
 			if (std::ranges::find(above, a_key) != above.end() || std::ranges::binary_search(references, a_key))
 				within(0, objects.size());
@@ -212,6 +224,17 @@ namespace DCLF::ScenePublish
 		}
 
 	private:
+		/** @brief a_key's bit in names. */
+		static std::pair<std::size_t, std::uint64_t> NameOf(const void* a_key)
+		{
+			const auto hash = (reinterpret_cast<std::uintptr_t>(a_key) >> 4) * 0x9E3779B97F4A7C15ull;
+			return { hash >> 62, 1ull << ((hash >> 56) & 63) };
+		}
+		void Name(const void* a_key)
+		{
+			const auto [word, bit] = NameOf(a_key);
+			names[word] |= bit;
+		}
 		/** @brief a_key's place in objects, or past the end. */
 		std::size_t Find(const void* a_key) const
 		{
@@ -226,6 +249,9 @@ namespace DCLF::ScenePublish
 			const auto it = places.find(a_key);
 			return it != places.end() ? it->second : objects.size();
 		}
+		std::vector<const void*> above;  // the parents above the root and their references
+		// A bit for each key there is. A load's hooks ask each attach that waits for the lane, and almost all have nothing for the key.
+		std::array<std::uint64_t, 4> names{};
 		mutable ankerl::unordered_dense::map<const void*, std::uint32_t> places;  // made when a large attach is first asked: its thread's alone
 	};
 

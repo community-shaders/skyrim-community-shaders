@@ -589,9 +589,9 @@ namespace
 				attaching.Begin(a_number);
 			AttachedObjects attached(records);
 			for (const auto* at = a_root.parent; at; at = at->parent) {
-				attached.above.push_back(at);
+				attached.AddAbove(at);
 				if (at->own)
-					attached.above.push_back(at->own);
+					attached.AddAbove(at->own);
 			}
 			ankerl::unordered_dense::set<const Object*> placed, no;
 			for (const auto& [key, end, geometry, watched] : attached.objects) {
@@ -903,6 +903,33 @@ namespace
 			}).join();
 	}
 
+	/** @brief Each key of an attach finds its objects, one that isn't its own finds none. */
+	void AttachNames()
+	{
+		g_case = "attach names";
+		std::array<std::uint64_t, 64> memory{};
+		const auto key = [&](std::size_t a_at) { return static_cast<const void*>(&memory[2 * a_at]); };
+		for (std::size_t count : { 1, 5, 9 }) {
+			// A chain: the third object has a reference, so the ones below it have too.
+			std::vector<Record> records;
+			for (std::size_t n = 0; n < count; ++n)
+				records.push_back({ key(n), key(n ? n - 1 : 20), n == 2 ? key(21) : nullptr, SceneCapture::kKindGeometry });
+			AttachedObjects attached(records);
+			attached.AddAbove(key(20));
+			attached.AddAbove(key(22));
+			const auto found = [&](const void* a_key) {
+				std::size_t objects = 0;
+				attached.Answering(a_key, [&](const auto&) { ++objects; });
+				return objects;
+			};
+			for (std::size_t n = 0; n < count; ++n)
+				Require(found(key(n)) == count - n, "an object's key doesn't find what is below it");
+			Require(found(key(21)) == (count > 2 ? count : 0), "a reference doesn't find its objects");
+			Require(found(key(20)) == count && found(key(22)) == count, "what is above doesn't find the objects");
+			Require(!found(key(23)) && !found(nullptr), "a key that isn't there finds objects");
+		}
+	}
+
 	void EveryOrder(unsigned a_from, unsigned a_to, bool a_narrow)
 	{
 		LatestValues<Types>::Counts all;
@@ -937,6 +964,7 @@ int main(int a_count, char** a_arguments)
 	(void)ConvertThreadToFiber(nullptr);
 	const unsigned from = a_count > 2 ? std::atoi(a_arguments[2]) : 0, to = a_count > 3 ? std::atoi(a_arguments[3]) : 4000;
 	ThreadNumbers();
+	AttachNames();
 	LateRead();
 	PlacedMeanwhile();
 	EveryOrder(from, to, true);
