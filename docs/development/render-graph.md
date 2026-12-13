@@ -441,13 +441,10 @@ colour passes reading a feature's output), the producer publishes it (`src/Rende
 -   Only a resource the graph never aliases can be published: `History`, `Persistent`, or exported. An aliased transient keeps no
     contents across executions, and the reader's epoch is another execution. Publish refuses an aliasable twin.
 -   A reader in an epoch earlier in the frame than the producer's reads the previous frame's contents.
--   The host extension `cs.org.published-resources` is added once and registers the latest entries at every build. A new id
-    rebuilds only the graphs that looked it up (`GraphHost::RequestRebuildFor`); a reader that registers with it builds its own
-    epoch. A pass that skips an id until it is published declares it through `PublishedResources::IsDeclarable`: its publish
-    then rebuilds every graph once, since the skipping build never looked it up. A new resource under a known id rebuilds
-    every graph, since each holds the old one. A versioned twin is published as its slot, so its new versions need nothing.
--   `Withdraw(id)` when the producer leaves its ORG path (a setting that turns it off, a runtime that stopped). Readers then go back to D3D11.
-    The resource stays registered until the next `Publish` under that id, because a graph built earlier may still declare it.
+-   Publish every id at setup, also one whose feature is off: it is then one texel. The host extension
+    `cs.org.published-resources` registers the entries at every build. A new id after the first graph build is fatal, since the
+    passes that read it were built without it, and so is another resource under a known id. A versioned twin is published as its
+    slot, so its new versions need nothing. `PublishedResources::IsRegistered` is false only for a feature that is not loaded.
 -   `ShaderResourceIndex(id, index)` gives the bindless index of the whole-resource SRV (every mip; a cube's `TextureCube` view, a 2D
     array's full array view), false while it is not published. That index is what a frame record holds for a bindless reader.
 
@@ -456,8 +453,6 @@ colour passes reading a feature's output), the producer publishes it (`src/Rende
 out = std::make_unique<GraphResources::Texture2D>(desc, "MyFeature::Output",
 	GraphResources::Options{ .lifetime = GraphResources::Lifetime::History, .d3d11 = GraphResources::Export::SRV });
 PublishedResources::Publish(*out);  // id "MyFeature::Output"
-// When a setting turns the producer off:
-PublishedResources::Withdraw("MyFeature::Output");
 ```
 
 DCLF reads a published texture through its frame texture contract (`Api::FrameTexture::graphResources`; dclf-architecture.md,
@@ -788,15 +783,14 @@ shadow passes declare.
 -   Every request names its cause. The log line is `GraphHost: epoch N's graph built again (build B) in T ms; the other epochs'
     graphs kept; why: <reason> (xcount); ...`, and a build point that builds several graphs adds `GraphHost: K epochs' graphs built
     at one build point in T ms`. Reasons: `extension 'id' added again`, `frame anchors: client 'id' registered`, `frame anchors:
-    import 'id' added`, `published resource 'id' added`, `Drawcall Limit Fix's graph conditions changed`, `its alias placements are
+    import 'id' added`, `Drawcall Limit Fix's graph conditions changed`, `its alias placements are
     in a pool another epoch's build grew`, `shader reload: pipelines staged`, and others.
 -   Drawcall Limit Fix's extensions are made only into their own epochs' graphs (`AddExtension(id, factory, epochs)`,
     `Draws::ExtensionEpochs`): main into the main epochs, shadow into the shadow epochs, a view into its epochs and the main epochs
     hosting them. Adding one again rebuilds only those. In a graph of one epoch they make only that epoch's passes
     (`GatherScheduled`'s graph epoch), so an epoch's rebuild costs its own passes, not the whole frame's.
--   A new published id or a new frame-anchors import rebuilds only the graphs that looked its name up (`RenderGraph::LookedUp`,
-    `GraphHost::RequestRebuildFor`); a reader registering with it rebuilds its own epoch anyway. A pass that skips an id until it
-    is published uses `PublishedResources::IsDeclarable`, whose publish rebuilds every graph once.
+-   A new frame-anchors import rebuilds only the graphs that looked its name up (`RenderGraph::LookedUp`,
+    `GraphHost::RequestRebuildFor`); a reader registering with it rebuilds its own epoch anyway.
 
 **What remains, and why it stays synchronous.**
 

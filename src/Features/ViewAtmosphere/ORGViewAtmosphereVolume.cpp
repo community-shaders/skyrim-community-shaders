@@ -236,7 +236,7 @@ ORGViewAtmosphereVolume::Inputs ORGViewAtmosphereVolume::KeyAt(const RenderGraph
 	const auto& ibl = globals::features::ibl;
 	inputs.ibl = ibl.loaded && a_in.Get(ibl.settings.EnableIBL) != 0;
 	inputs.probes = globals::features::skylighting.loaded;
-	inputs.environment = globals::features::dynamicCubemaps.loaded && PublishedResources::IsDeclarable(ORGDynamicCubemaps::kEnvBC6HId);
+	inputs.environment = globals::features::dynamicCubemaps.loaded;
 	return inputs;
 }
 

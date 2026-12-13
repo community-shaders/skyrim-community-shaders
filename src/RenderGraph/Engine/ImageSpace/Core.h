@@ -392,11 +392,6 @@ namespace RenderGraph::Engine::ImageSpace
 		RunSlots<std::vector<std::shared_ptr<const void>>> heldSources;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, org::OwnedDescriptorBinding> samplers;  // (address, filter)
 		org::OwnedDescriptorBinding defaultSampler;  // D3D11's default sampler, for the SAO composite's s9
-		// A 1x1x1 volume of (0, 0, 0, 1). The SAO composite reads it before the fog publishes its volumes, as D3D11 binds none then.
-		winrt::com_ptr<ID3D11ShaderResourceView> noFogView;
-		std::uint32_t noFogIndex = UINT32_MAX;
-		std::shared_ptr<const void> noFogOwner;
-		bool noFogTried = false;
 		// Kept so a build still has the description when the engine's table entry is empty.
 		std::map<std::uint32_t, D3D11_BLEND_DESC> blendDescs;
 		std::map<std::uint32_t, D3D11_DEPTH_STENCIL_DESC> depthDescs;

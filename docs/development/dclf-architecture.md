@@ -1971,10 +1971,9 @@ rule then decides each read:
 the registration's `view`, or the captured view when it has none or its null view leaves the captured one. Nothing reads the
 producer's state at resolve time: a commit resolves after the capture, and by then the producer may have bound something else.
 
--   **Declared by registration.** The colour passes declare every registered id that was ever published
-    (`Extensions::DeclareGraphTextures`, `PublishedResources::IsRegistered`). A withdrawn id stays registered with every graph, so it
-    stays declared. A producer's Publish or Withdraw changes only the commit's choice, never DCLF's main resources. The declared set
-    grows only on an id's first Publish, which rebuilds every graph through the published extension anyway.
+-   **Declared by registration.** The colour passes declare every registered id that is published
+    (`Extensions::DeclareGraphTextures`, `PublishedResources::IsRegistered`). Every id is published before the first graph build, so
+    the set never grows during play.
 -   **The faces** declare only the ids of frame textures with a view (`FacesGraphTextureIds`). A registration without a view reads
     null there. Their epoch is earlier in the frame than most producers', so they read the previous frame's contents.
 -   **Grass** reads Grass Collision's texture (t100) from its draw row. Its main passes declare `GrassShared::kCollisionGraphId`

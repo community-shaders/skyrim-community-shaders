@@ -155,7 +155,7 @@ namespace DCLF::Family
 	{
 		Graph,  // by the id's bindless index, the client's graph declares the id
 		NotListed,  // not among the client's inputs, so the family's list should name it
-		PublishedLate,  // first published after the client's graph was built, an error
+		NotPublished,  // no loaded feature publishes it, an error
 		NoView,  // no whole-resource view
 	};
 
@@ -189,8 +189,7 @@ namespace DCLF::Family
 
 	/**
 	 * @brief The published ids a family client's draws can read, fixed when the client is made at setup.
-	 * Each graph build declares a read of every listed id that is registered, for ordering. The set only grows.
-	 * An id first published during play is an error until the graphs rebuild.
+	 * Each graph build declares a read of every listed id that is registered, for ordering.
 	 */
 	class PublishedInputs
 	{

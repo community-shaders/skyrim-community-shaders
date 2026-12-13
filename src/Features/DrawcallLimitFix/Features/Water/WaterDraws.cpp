@@ -264,7 +264,7 @@ namespace DCLF::Features::Water::WaterDraws
 			a_inputs.AddEngine(RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS);
 			// The refraction at t1, kMAIN's copy, which the engine fills before the water draws.
 			a_inputs.AddEngineCopy(Colour::kMAIN);
-			// The flow map at t8, written by the ImageSpace port's flow copies. Absent without the port.
+			// The flow map at t8, written by the ImageSpace port's flow copies. Not published with Unified Water, whose map is a file's.
 			a_inputs.Add(::RenderGraph::Engine::ImageSpace::kFlowMapId);
 		}
 

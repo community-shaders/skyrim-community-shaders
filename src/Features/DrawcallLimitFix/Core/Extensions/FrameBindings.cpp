@@ -397,8 +397,8 @@ namespace DCLF::Extensions
 		const auto& declared = DeclaredNow();
 		std::vector<std::string_view> added;
 		for (const auto id : a_ids) {
-			// Only ids every graph registers, since declaring another fails the build. A skipped id is built in once published.
-			if (!PublishedResources::IsDeclarable(id))
+			// A feature that is not loaded publishes none, and declaring an id no graph registers fails the build.
+			if (!PublishedResources::IsRegistered(id))
 				continue;
 			DeclarePublishedRead(a_builder, id, a_out);
 			if (!declared || !declared->Has(id))
@@ -601,59 +601,5 @@ namespace DCLF::Extensions
 	{
 		static constexpr std::array<std::string_view, 1> s_ids{ "Engine::Depth::kPRECIPITATION_OCCLUSION_MAP" };
 		return s_ids;
-	}
-
-	bool PrecipitationOcclusionTextureIndex(GraphTextureReader a_reader, std::uint32_t a_register, ID3D11ShaderResourceView* a_view, std::uint32_t& a_index)
-	{
-		if (!a_view)
-			return false;
-		// Match the D3D11 view a handle wraps. A native handle is the view itself.
-		auto* view = RenderGraph::Engine::Tripwire::Unwrap(a_view);
-		if (!view)
-			view = a_view;
-		const auto ids = PrecipitationOcclusionGraphTextureIds();
-		if (GraphTextureIndex(a_reader, a_register, "precipitation occlusion", view, ids, a_index))
-			return true;
-		// Only the engine's own map. Skylighting swaps its map into the field while it draws, but Wetness Effects binds the engine's after that.
-		auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-		if (!renderer)
-			return false;
-		constexpr auto target = RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP;
-		ID3D11ShaderResourceView* field = renderer->GetDepthStencilData().depthStencils[target].depthSRV;
-		ID3D11ShaderResourceView* engineView = RenderGraph::Engine::Tripwire::Unwrap(field);
-		if (!engineView)
-			engineView = field;
-		if (!engineView || view != engineView)
-			return false;
-		// Once per new view. The first publish rebuilds every graph off the render thread, and the next build declares the id.
-		static std::array<const void*, static_cast<std::size_t>(GraphTextureReader::Count)> s_served{};
-		static bool s_publishedHere = false;
-		auto& served = s_served[static_cast<std::size_t>(a_reader)];
-		if (served == view)
-			return false;
-		served = view;
-		// Skylighting's twin map swapped into the field is not the engine's map. It has its own id.
-		// Publishing it under this id would replace the engine map's slot whenever the two take turns.
-		namespace Targets = RenderGraph::Engine::Targets;
-		const auto fieldTarget = RenderGraph::Engine::Tripwire::IsHandle(field) ? Targets::Identify(static_cast<const ID3D11View*>(field)) : std::nullopt;
-		const bool engineMap = fieldTarget && fieldTarget->kind == Targets::Kind::Depth && fieldTarget->index == static_cast<std::uint16_t>(target);
-		winrt::com_ptr<ID3D11Resource> resource;
-		view->GetResource(resource.put());
-		DxvkOrgInteropResourceInfo info{};
-		const auto madeImage = [&] {
-			const auto entry = RenderGraph::ImageRegistry::Find(reinterpret_cast<std::uint64_t>(info.image.image));
-			return entry && entry->kind == RenderGraph::ImageRegistry::Kind::Made && entry->resource;
-		};
-		if (resource && !engineMap && RenderGraphRuntime::Get().DescribeResource(resource.get(), info) &&
-			info.kind == DXVK_ORG_INTEROP_RESOURCE_IMAGE && madeImage())
-			return false;
-		const auto import = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(target)));
-		if (!import)
-			return false;
-		// Engine::Targets publishes ORG's own target under this id. Otherwise publish the import here, again with each new view.
-		if (PublishedResources::IsPublished(ids[0]) && !s_publishedHere)
-			return false;
-		s_publishedHere = PublishedResources::PublishImport(ids[0], import, view) || s_publishedHere;
-		return false;
 	}
 }

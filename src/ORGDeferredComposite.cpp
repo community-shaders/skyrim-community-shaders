@@ -186,7 +186,7 @@ namespace
 			bindings.motionVectors = a_builder.UnorderedAccess(t.motionVectors).View();
 			for (std::size_t i = 0; i < t.inputs.size(); ++i) {
 				const auto& input = t.inputs[i];
-				if (!input.published.empty() && PublishedResources::IsDeclarable(input.published)) {
+				if (!input.published.empty() && PublishedResources::IsRegistered(input.published)) {
 					const org::SrvView view{ .variant = input.cube ? static_cast<std::uint32_t>(org::SRVViewType::TextureCube) : UINT32_MAX };
 					bindings.inputs[i] = a_builder.ShaderResource(org::ResourceIdentifier(input.published), view).View();
 					bindings.declared[i] = true;
