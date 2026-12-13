@@ -872,7 +872,7 @@ namespace DCLF::Scene
 		const bool underBillboardIsOurs = !underBillboard || [&] {
 			const auto leaf = mirror.Leaf(a_tracked.geometry.get());
 			const bool particles = leaf && ParticleGeometryType(leaf.Type());
-			return leaf && (particles || !leaf.Skinned()) &&
+			return leaf &&
 			       Extensions::ParentAdmits(Api::EngineParent::Billboard, particles ? Api::ParentLeaves::ParticleSystems : Api::ParentLeaves::TurnedShapes);
 		}();
 		if (!underBillboardIsOurs)

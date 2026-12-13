@@ -49,20 +49,30 @@ namespace DCLF
 		/**
 		 * @brief What a geometry under n billboards is turned from, as rows of four floats with no padding, so it compares and hashes by
 		 * its bytes: n + 1 matrices of three rows (the outermost billboard's world before its turn, then from each billboard to the next
-		 * one below it, and from the last to the geometry), the model bound, and a row for each billboard whose x is its face mode.
+		 * one below it, and from the last to the geometry), for a skin whose bones hang under the last billboard two matrices a bone
+		 * (from that billboard to the skin's space with every lag at rest, then the lag as a translation in the world), the model bound, and
+		 * a row for each billboard whose x is its face mode and whose y is n.
 		 */
 		using TurnRows = std::vector<std::array<float, 4>>;
 		using Turn = std::shared_ptr<const TurnRows>;
-		inline std::uint32_t TurnMatrices(const TurnRows& a_turn) { return static_cast<std::uint32_t>(a_turn.size() / 4); }
+		inline std::uint32_t TurnBillboards(const TurnRows& a_turn) { return static_cast<std::uint32_t>(a_turn.back()[1]); }
+		/** @brief The rows that blend, all of them matrices. */
+		inline std::uint32_t TurnBlendedRows(const TurnRows& a_turn) { return static_cast<std::uint32_t>(a_turn.size()) - 1 - TurnBillboards(a_turn); }
+		inline std::uint32_t TurnBones(const TurnRows& a_turn) { return (TurnBlendedRows(a_turn) - 3 * (TurnBillboards(a_turn) + 1)) / 6; }
+		/** @brief The palette rows a_turn gives, three a bone. 0 when the geometry has no skin or its bones don't all hang under its last billboard. */
+		inline std::uint32_t TurnPaletteRows(const TurnRows& a_turn) { return 3 * TurnBones(a_turn); }
 		inline bool SameTurn(const Turn& a_a, const Turn& a_b) { return a_a == a_b || (a_a && a_b && *a_a == *a_b); }
 
 		/**
-		 * @brief A geometry's turn, or null when no billboard is above it or it is not placed by its own world (a skin, a particle system).
+		 * @brief A geometry's turn, or null when no billboard is above it or it is a particle system, which is not placed by its own world.
 		 * With one, a_out's world and bound are the unturned ones, which no cull changes. Reads the engine.
 		 */
 		Turn SampleTurn(const RE::BSGeometry& a_geometry, BindlessPlacement& a_out);
 
-		/** @brief The world and bound of a_turn's geometry seen from a_camera. a_matrices: its matrices, or blended ones in their place. */
-		void TurnTo(const TurnRows& a_turn, const float* a_matrices, const Viewer& a_camera, float (&a_world)[12], float (&a_bound)[4]);
+		/**
+		 * @brief The world and bound of a_turn's geometry seen from a_camera, and its TurnPaletteRows rows in a_palette (four floats each).
+		 * a_rows: its TurnBlendedRows rows, or blended ones in their place.
+		 */
+		void TurnTo(const TurnRows& a_turn, const float* a_rows, const Viewer& a_camera, float (&a_world)[12], float (&a_bound)[4], float* a_palette);
 	}
 }
