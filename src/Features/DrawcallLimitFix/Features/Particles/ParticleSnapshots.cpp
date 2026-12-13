@@ -280,15 +280,15 @@ namespace DCLF::Features::Particles
 		void FillSlot(const RE::NiParticleSystem& a_system, ParticleSnapshots::Record::Slot& a_slot)
 		{
 			const auto& system = static_cast<const RE::NiParticles&>(a_system);
-			const auto* data = system.GetParticlesRuntimeData().particleData.get();
+			const auto* data = static_cast<const RE::NiParticlesData*>(system.GetParticlesRuntimeData().particleData.get());
 			const bool strips = a_system.GetType().get() == RE::BSGeometry::Type::kStripParticles;
 			a_slot.particles.clear();
 			a_slot.strips.clear();
 			a_slot.rotations = a_slot.aligned = a_slot.alignVelocity = a_slot.speedAspect = false;
 			if (data && strips) {
-				FillStrips(*static_cast<const RE::NiParticlesData*>(data), a_slot.strips);
+				FillStrips(*data, a_slot.strips);
 			} else if (data) {
-				const auto& p = static_cast<const RE::NiParticlesData*>(data)->GetParticlesRuntimeData();
+				const auto& p = data->GetParticlesRuntimeData();
 				const std::uint32_t count = std::min<std::uint32_t>(p.numVertices, ParticleSnapshots::kMaxQuads);
 				if (p.positions && p.radii && p.sizes) {
 					a_slot.particles.resize(count);
@@ -322,7 +322,7 @@ namespace DCLF::Features::Particles
 						out.velocity[0] = info ? info[i].velocity.x : 0.0f;
 						out.velocity[1] = info ? info[i].velocity.y : 0.0f;
 						out.velocity[2] = info ? info[i].velocity.z : 0.0f;
-						RectOf(*static_cast<const RE::NiParticlesData*>(data), i, out.rect);
+						RectOf(*data, i, out.rect);
 					}
 				}
 			}
