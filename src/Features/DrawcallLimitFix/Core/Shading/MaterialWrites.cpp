@@ -47,10 +47,14 @@ namespace DCLF::MaterialWrites
 			static RenderGraph::Frame::EventQueue<const void*, 8192> queue;
 			return queue;
 		}
-		/** @brief In a write hook: a_property's shading inputs changed. Its scene record takes them before the sample is queued. */
+		/**
+		 * @brief In a write hook: a_property's shading inputs changed. Its scene record takes them before the sample is queued, and the
+		 * material's alpha, which is among them, for the forward sort.
+		 */
 		void QueueShading(const RE::BSShaderProperty* a_property)
 		{
 			ScenePublish::PublishShading(a_property);
+			ScenePublish::NoteMaterialAlpha(*a_property);
 			ShadingQueue().Push(a_property);
 		}
 		// The transform moves, for the kept shadow build.

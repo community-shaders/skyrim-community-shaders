@@ -323,16 +323,6 @@ namespace DCLF::WriterPublish
 		Simulation::Publication::Clock clock = Simulation::Publication::Clock::Lane;
 	};
 
-	/** @brief The material controllers that publish a property's controlled shading inputs, at their SWF call events' POST (slot 0x27). */
-	enum class Controller : std::uint8_t
-	{
-		LightingFloat,   // BSLightingShaderPropertyFloatController::Update (SE 101371 / AE 108364)
-		LightingColour,  // BSLightingShaderPropertyColorController::Update (SE 101405 / AE 108398)
-		EffectFloat,     // BSEffectShaderPropertyFloatController::Update (SE 101422 / AE 108415)
-		EffectColour,    // BSEffectShaderPropertyColorController::Update (SE 101439 / AE 108432)
-		kCount
-	};
-
 	/** @brief The object family's table in a Simulation::Publication::Step. */
 	struct ObjectTable
 	{
@@ -370,11 +360,6 @@ namespace DCLF::WriterPublish
 	/** @brief The sampling job: a listed geometry's row came from an object record. */
 	void NoteObjectRead();
 	/**
-	* @brief a_property's newest published controlled inputs, sealed or not (latest wins, as ParticleSnapshots). False when it has
-	* none. Any thread.
-	*/
-	bool NewestProperty(const RE::BSShaderProperty* a_property, ControlledShading& a_out);
-	/**
 	* @brief a_material's texcoord offset (xy) and scale (zw) in TexcoordOffset buffer a_buffer, as a reader that captured
 	* a_buffer with a_flips (Simulation::TextureFlips) sees it: from the newest record a float controller published at or before
 	* that flip. False when no controller wrote the material in the last few flips: read it live (its buffers hold the same values). Any
@@ -383,8 +368,6 @@ namespace DCLF::WriterPublish
 	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out);
 	/** @brief Whether a_material's newest texcoord record holds different values in its two buffers: 1 or 0, -1 without a record. Any thread. */
 	int TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material);
-	/** @brief The shading sample: a slot's controlled inputs came from a property record. */
-	void NotePropertyRead();
 	/** @brief The sampling job: movers made due by changed records; a_all when the job missed a table and marked every record. */
 	void NoteObjectMarks(std::uint64_t a_changed, bool a_all);
 }

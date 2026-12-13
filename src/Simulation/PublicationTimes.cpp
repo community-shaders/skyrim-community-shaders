@@ -18,7 +18,7 @@ namespace Simulation::Publication::Times
 	namespace
 	{
 		constexpr std::array<const char*, kHooks> kHookNames{ "actor-job", "player-3d", "republish", "foreign", "graph-animation", "world-pass", "reference-3d", "projectile",
-			"havok-job", "havok-other", "feature-move", "graph-place", "dynamic-pass", "cell-node", "property", "texcoords" };
+			"havok-job", "havok-other", "feature-move", "graph-place", "dynamic-pass", "cell-node", "texcoords" };
 		constexpr std::array<const char*, kHookParts> kHookPartNames{ "lane", "read", "rest" };
 		constexpr std::array<const char*, kSealParts> kSealPartNames{ "republish", "actors", "objects-taken", "objects-copied", "objects-merged", "objects-finished", "scene" };
 		constexpr std::array<const char*, kLocks> kLockNames{ "index", "index-changed", "actors-pending", "objects-pending" };

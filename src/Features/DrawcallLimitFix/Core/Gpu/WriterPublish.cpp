@@ -1146,51 +1146,6 @@ namespace DCLF::WriterPublish
 				delete held;
 			}
 
-			std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Controller::kCount)> g_propertyPublishes{}, g_propertyNs{};
-			std::atomic<std::uint64_t> g_propertiesRead{ 0 };
-			constexpr std::array<const char*, static_cast<std::size_t>(Controller::kCount)> kControllerKindNames{ "lighting float", "lighting colour",
-				"effect float", "effect colour" };
-
-			// The values each property published last, the readers' source (latest wins). Most controller updates leave the shading
-			// inputs as they were (a UV scroll, a colour at rest), and those publish nothing.
-			struct LastShard
-			{
-				std::mutex lock;
-				ankerl::unordered_dense::map<const RE::BSShaderProperty*, ControlledShading> values;
-			};
-			std::array<LastShard, kShards> g_lastProperties;
-			std::atomic<std::uint64_t> g_propertiesUnchanged{ 0 };
-
-			/** @brief A material controller's target published: on the controller's thread, after its update wrote. */
-			void PublishProperty(const RE::BSShaderProperty* a_property, Controller a_controller)
-			{
-				Times::HookTime time(Times::Hook::Property);
-				const auto start = std::chrono::steady_clock::now();
-				const ControlledShading values = ReadControlledShading(*a_property, a_controller == Controller::EffectFloat || a_controller == Controller::EffectColour);
-				{
-					auto& shard = g_lastProperties[(reinterpret_cast<std::uintptr_t>(a_property) >> 6) % kShards];
-					std::scoped_lock guard(shard.lock);
-					auto [it, added] = shard.values.try_emplace(a_property, values);
-					if (!added) {
-						if (it->second == values) {
-							g_propertiesUnchanged.fetch_add(1, std::memory_order_relaxed);
-							return;
-						}
-						it->second = values;
-					}
-				}
-				// The scene family's forward sort reads a Lighting property's material alpha.
-				if (!values.effect) {
-					time.Enter(Times::HookPart::Lane);
-					ScenePublish::NoteMaterialAlpha(*a_property);
-					time.Enter(Times::HookPart::Rest);
-				}
-				const auto k = static_cast<std::size_t>(a_controller);
-				g_propertyPublishes[k].fetch_add(1, std::memory_order_relaxed);
-				g_propertyNs[k].fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
-					std::memory_order_relaxed);
-			}
-
 			// ---- Texcoord records: a material's two TexcoordOffset buffers after a controller wrote one. ----
 			//
 			// The Lighting float controller's types above 0x13 and the effect float controller's types from 6 write one texcoord
@@ -1302,42 +1257,24 @@ namespace DCLF::WriterPublish
 					get(g_texcoordStale));
 			}
 
+			// NiTimeController's target and the property float controllers' type.
+			constexpr std::size_t kControllerTarget = 0x38, kControllerType = 0x50;
+
 			/**
-			* @brief A material controller's update (NiTimeController slot 0x27), at its SWF call event's POST: its target (+0x38) is the
-			* property it writes. Publishes the property.
+			* @brief A property float controller's update (NiTimeController slot 0x27), at its SWF call event's POST. Its types from FirstTransform on
+			* write one TexcoordOffset buffer of its target's material.
 			*/
-			template <std::size_t N>
-			void OnControllerUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+			template <std::uint32_t FirstTransform>
+			void OnFloatController(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 			{
 				const auto* controller = SceneWriter::Arg<const std::byte*>(a_event, 0);
-				if (!controller)
+				if (!controller || *reinterpret_cast<const std::uint32_t*>(controller + kControllerType) < FirstTransform)
 					return;
-				const auto* target = *reinterpret_cast<const RE::BSShaderProperty* const*>(controller + 0x38);
-				if (!target)
-					return;
-				PublishProperty(target, static_cast<Controller>(N));
-				// The float controllers' texture transform types write one TexcoordOffset buffer (types above 0x13, effect types from 6).
-				if constexpr (N == static_cast<std::size_t>(Controller::LightingFloat) || N == static_cast<std::size_t>(Controller::EffectFloat)) {
-					const auto type = *reinterpret_cast<const std::uint32_t*>(controller + 0x50);
-					if (N == static_cast<std::size_t>(Controller::LightingFloat) ? type > 0x13 : type >= 6)
-						PublishTexcoords(target);
-				}
+				if (const auto* target = *reinterpret_cast<const RE::BSShaderProperty* const*>(controller + kControllerTarget))
+					PublishTexcoords(target);
 			}
 
-			std::string PropertyStats()
-			{
-				const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
-				std::string out = fmt::format("; properties: {} unchanged, {} slots read from records", get(g_propertiesUnchanged), get(g_propertiesRead));
-				for (std::size_t k = 0; k < g_propertyPublishes.size(); ++k) {
-					const auto publishes = get(g_propertyPublishes[k]);
-					if (!publishes)
-						continue;
-					out += fmt::format("; {}: {} publishes, {:.2f} us each", kControllerKindNames[k], publishes, get(g_propertyNs[k]) / 1000.0 / publishes);
-				}
-				return out;
-			}
-
-			/** @brief The objects family's SceneWriterFramework call events: the material controllers and Animated cell object update. */
+			/** @brief The objects family's SceneWriterFramework call events: the float controllers and Animated cell object update. */
 			void SubscribeWriters()
 			{
 				struct Call
@@ -1347,10 +1284,8 @@ namespace DCLF::WriterPublish
 					std::uint32_t phases;
 				};
 				const Call calls[] = {
-					{ SWF_HOOK_FLOAT_CONTROLLER_UPDATE, &OnControllerUpdate<0>, SWF_PHASE_POST },
-					{ SWF_HOOK_COLOR_CONTROLLER_UPDATE, &OnControllerUpdate<1>, SWF_PHASE_POST },
-					{ SWF_HOOK_EFFECT_FLOAT_CONTROLLER_UPDATE, &OnControllerUpdate<2>, SWF_PHASE_POST },
-					{ SWF_HOOK_EFFECT_COLOR_CONTROLLER_UPDATE, &OnControllerUpdate<3>, SWF_PHASE_POST },
+					{ SWF_HOOK_FLOAT_CONTROLLER_UPDATE, &OnFloatController<0x14>, SWF_PHASE_POST },
+					{ SWF_HOOK_EFFECT_FLOAT_CONTROLLER_UPDATE, &OnFloatController<6>, SWF_PHASE_POST },
 					// SWF's detour of the job is installed after the lane's, so its POST runs outside the lane's writer span: the publish
 					// does not hold the read window.
 					{ SWF_HOOK_ANIMATED_CELL_OBJECTS, &OnAnimatedCellObjects, SWF_PHASE_PRE | SWF_PHASE_POST },
@@ -1379,10 +1314,6 @@ namespace DCLF::WriterPublish
 					g_pending.main.clear();
 					g_pending.removed.clear();
 					g_pending.cleared = true;
-				}
-				for (auto& shard : g_lastProperties) {
-					std::scoped_lock guard(shard.lock);
-					shard.values.clear();
 				}
 				for (auto& shard : g_texcoords) {
 					std::scoped_lock guard(shard.lock);
@@ -1502,7 +1433,6 @@ namespace DCLF::WriterPublish
 					out += fmt::format("; {}: {} publishes, {} records, {:.2f} us a publish", kSourceNames[s], publishes, get(c.records), get(c.ns) / 1000.0 / publishes);
 				}
 				out += fmt::format("; read: rows from records {}, due on a changed record {}, full marks {}", get(g_readRows), get(g_markedChanged), get(g_markedAll));
-				out += PropertyStats();
 				out += TexcoordStats();
 				return out;
 			}
@@ -2029,8 +1959,9 @@ namespace DCLF::WriterPublish
 	{
 		using Simulation::Publication::Family;
 		Simulation::Publication::RegisterFamily(Family::Objects, { .take = &Objects::Take, .stats = &Objects::Stats });
-		logger::info("[SimPub] objects: publishing at graph animation, the cells' world pass, reference moves and projectiles (SWF moved events), at "
-					 "Animated cell object update's end and after the material controllers' updates (SWF call events)");
+		logger::info(
+			"[SimPub] objects: publishing at graph animation, the cells' world pass, reference moves and projectiles (SWF moved events), at "
+			"Animated cell object update's end; the float controllers publish their texture transforms (SWF call events)");
 	}
 
 	void SubscribeObjectWriters()
@@ -2044,17 +1975,6 @@ namespace DCLF::WriterPublish
 	const ObjectTable* ReadObjects(const Simulation::Publication::Step* a_step)
 	{
 		return a_step ? a_step->Table<ObjectTable>() : nullptr;
-	}
-
-	bool NewestProperty(const RE::BSShaderProperty* a_property, ControlledShading& a_out)
-	{
-		auto& shard = Objects::g_lastProperties[(reinterpret_cast<std::uintptr_t>(a_property) >> 6) % kShards];
-		std::scoped_lock guard(shard.lock);
-		const auto it = shard.values.find(a_property);
-		if (it == shard.values.end())
-			return false;
-		a_out = it->second;
-		return true;
 	}
 
 	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out)
@@ -2083,11 +2003,6 @@ namespace DCLF::WriterPublish
 			return -1;
 		const auto& values = it->second.newest.values;
 		return std::memcmp(values[0], values[1], sizeof(values[0])) != 0 ? 1 : 0;
-	}
-
-	void NotePropertyRead()
-	{
-		Objects::g_propertiesRead.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	void NoteObjectRead()

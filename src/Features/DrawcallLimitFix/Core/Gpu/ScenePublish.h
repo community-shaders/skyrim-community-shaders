@@ -316,7 +316,7 @@ namespace DCLF::ScenePublish
 	/** @brief With the scene events (SceneWriterFramework elected): the family's SWF call events when it publishes. */
 	void SubscribeWriters();
 
-	/** @brief Any thread, after a material controller wrote a Lighting property's material alpha (WriterPublish). */
+	/** @brief Any thread, after a write that may have changed a Lighting property's material alpha (MaterialWrites). */
 	void NoteMaterialAlpha(const RE::BSShaderProperty& a_property);
 
 	/**
