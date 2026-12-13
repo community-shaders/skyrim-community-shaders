@@ -316,6 +316,9 @@ namespace DCLF::Features::Faces
 			if (!a_head)
 				return;
 			auto& impl = *Get().impl;
+			// Pairs with the walk's fence before a head's first copy (Shape). The morph resets the positions without the shape's lock,
+			// so the engine orders nothing here. Either this lookup finds the record, or the walk's copy reads this morph's data.
+			std::atomic_thread_fence(std::memory_order_seq_cst);
 			if (auto* record = impl.Lookup(a_head); record && impl.Capture(*record))
 				impl.jobCaptures.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -470,7 +473,9 @@ namespace DCLF::Features::Faces
 			d.scratch.clear();  // the record now holds these references
 			record->seenWalk = d.walk;
 			// The first snapshot, after the record is in the table: a morph job that missed the record had already written the data.
+			// The fence keeps the copy's reads behind the table's stores (MorphHook has the other one).
 			if (record->slotGeneration[record->readSlot] == 0) {
+				std::atomic_thread_fence(std::memory_order_seq_cst);
 				d.stats.walkCaptured += d.Capture(*record, true);
 				if (record->latest.load(std::memory_order_relaxed) & kFresh) {
 					const auto previous = record->latest.exchange(record->readSlot, std::memory_order_acq_rel);
