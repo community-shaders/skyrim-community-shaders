@@ -2462,6 +2462,10 @@ epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census
 -   **Draw.** `ProgramFamily::ParticleShader` (raster bit 19) builds Particle.hlsl's `DCLF_BINDLESS` build: techniques 0-3, no vertex
     stream, vertices pulled from the block, one 16-bit quad-pattern index buffer per capacity bucket (so at most 16384 quads a
     geometry). Keys are forward, two-sided, with the alpha property's blend mode and depth flags.
+-   **Decoded alpha.** An Effect or particle shader draw that blends by a source alpha that is not premultiplied has its alpha decoded
+    with Linear Lighting on (`LinearLighting::DecodesSourceAlpha`, the engine path's hook asks the same). The key says so in raster bit
+    20 (`kRasterSourceAlphaBlend`), because one blend mode covers several blend functions, and the pipeline's permutation row
+    gets `SourceAlphaBlend`.
 -   **Order.** Particle shader lanes draw last in the forward epoch (`kLaneForwardLast`), as the engine draws them last among its
     grouped alphas.
 -   **Rain and snow** stay with the precipitation family (Features/Precipitation): `DrawTriShape`'s ENVCUBE draws latched and drawn

@@ -15,6 +15,7 @@
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MembershipPass.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Features/LinearLighting.h"
 #include "Internal.h"
 
 #include <cassert>
@@ -506,6 +507,9 @@ namespace DCLF::Scene
 			permutation.extraShaderDescriptor = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::InWorld);
 			permutation.extraFeatureDescriptor = 0u;
 		}
+		// Only ENABLE_LL shaders read it.
+		if (key.rasterFlags & kRasterSourceAlphaBlend)
+			permutation.extraShaderDescriptor |= static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SourceAlphaBlend);
 		tables.permutations[slot] = permutation;
 		tables.pipelineBindingVersion[slot] = tables.NextVersion();
 		// A slot keyed again may keep its used bit, so mark its mask for lookup.
@@ -1045,6 +1049,8 @@ namespace DCLF::Scene
 		if (family.turnedKeyBits && entry.parentReason == Ineligible::Billboard)
 			if (const std::int32_t mode = BillboardModeOf(entry); mode >= 0)
 				rasterFlags |= static_cast<std::uint32_t>(mode + 1) << family.spareShift;
+		if ((family.keyBit & (kRasterEffect | kRasterParticleShader)) && alpha && LinearLighting::DecodesSourceAlpha(a_property.flags, alpha->flags))
+			rasterFlags |= kRasterSourceAlphaBlend;
 		// The runtime descriptors are the permutation block's, as MakeJoinPipeline writes it.
 		r.key = PipelineKey{ descriptors.vertex, descriptors.pixel, rasterFlags, descriptors.pass,
 			VertexLayoutOf(tables.geometries[r.geometrySlot].vertexDesc), descriptors.rawVertex, descriptors.rawPixel & ~descriptors.pixel };

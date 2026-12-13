@@ -393,14 +393,10 @@ namespace
 				constexpr auto alphaBlend = static_cast<uint>(State::ExtraShaderDescriptors::SourceAlphaBlend);
 				auto& descriptor = globals::state->permutationData.ExtraShaderDescriptor;
 				descriptor &= ~alphaBlend;
-				if (pass && pass->geometry && pass->shaderProperty &&
-					!pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kPremultAlpha)) {
+				if (pass && pass->geometry && pass->shaderProperty) {
 					const auto* alpha = pass->geometry->GetGeometryRuntimeData().alphaProperty.get();
-					if (alpha && alpha->GetAlphaBlending() && alpha->GetSrcBlendMode() == RE::NiAlphaProperty::AlphaFunction::kSrcAlpha) {
-						if (alpha->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kInvSrcAlpha ||
-							alpha->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kOne)
-							descriptor |= alphaBlend;
-					}
+					if (alpha && LinearLighting::DecodesSourceAlpha(pass->shaderProperty->flags.underlying(), alpha->alphaFlags))
+						descriptor |= alphaBlend;
 				}
 			}
 			func(shader, pass, renderFlags);

@@ -514,9 +514,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
 			if (a_effect) {
 				const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
-				using Function = RE::NiAlphaProperty::AlphaFunction;
-				if (property && !property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kPremultAlpha) && alpha && alpha->GetAlphaBlending() &&
-					alpha->GetSrcBlendMode() == Function::kSrcAlpha && (alpha->GetDestBlendMode() == Function::kInvSrcAlpha || alpha->GetDestBlendMode() == Function::kOne))
+				if (property && alpha && LinearLighting::DecodesSourceAlpha(property->flags.underlying(), alpha->alphaFlags))
 					out.extra |= static_cast<std::uint32_t>(Extra::SourceAlphaBlend);
 			} else if (property && property->material) {
 				// With RenderToUI set only a water reflection source is in working space.
@@ -875,7 +873,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		Permutation PermutationOf(const MembraneFacts& a_facts)
 		{
 			using Extra = State::ExtraShaderDescriptors;
-			using Function = RE::NiAlphaProperty::AlphaFunction;
 			Permutation out;
 			out.extra = globals::state->permutationData.ExtraShaderDescriptor &
 			            ~(static_cast<std::uint32_t>(Extra::InWorld) | static_cast<std::uint32_t>(Extra::SourceAlphaBlend) | static_cast<std::uint32_t>(Extra::ProjectedTextureIsSRGB));
@@ -883,9 +880,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (!linear.loaded || !linear.IsLinearLightingActive())
 				return out;
 			out.renderToUI = 1;
-			constexpr auto kPremultAlpha = static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kPremultAlpha);
-			if (!(a_facts.flags & kPremultAlpha) && a_facts.AlphaBlending() && a_facts.Source() == Function::kSrcAlpha &&
-				(a_facts.Destination() == Function::kInvSrcAlpha || a_facts.Destination() == Function::kOne))
+			if (a_facts.alpha && LinearLighting::DecodesSourceAlpha(a_facts.flags, a_facts.alphaFlags))
 				out.extra |= static_cast<std::uint32_t>(Extra::SourceAlphaBlend);
 			return out;
 		}
