@@ -116,7 +116,7 @@ The seal runs on the main thread when the step's writers are done. It and the ta
 2.  Mark the cut and send it to the lane.
 3.  Return a step whose table is promised and not yet made.
 
-Nobody waits for the table. The frame values' sampling job sits on a chain already, with one condition: its copy group has started. The table is a
+The job's cut comes after the adoption of its plans (3.7). Nobody waits for the table. The frame values' sampling job sits on a chain already, with one condition: its copy group has started. The table is a
 second one. A cut also sends a frame-critical job that runs the lane at once if nobody does, because the lane's own wake has only a
 preparation job's priority.
 
@@ -125,9 +125,9 @@ little. At a cell change it can be milliseconds.
 
 ### 3.7 A publication never names what the index lacks
 
-A structure message gets a **position** as it is pushed. The scene's event is pushed after it and carries that position, and a scene publication
-keeps the highest one it was built from. Whichever comes second releases the publication: the scene lane that finishes it, or the index lane that
-passes the position. Both count down one counter from two.
+An object's structure message is sent before its scene event, and the main thread sends a frame job's cut after it has adopted the publication that
+the job's plans come from. The lane applies every message sent so far before it makes the cut's version. So the order of these calls is
+enough: messages need no positions, and no publication waits for the index.
 
 ## 4. Steps
 
@@ -138,7 +138,7 @@ can't answer is an error to fix, not a reason to read the old index or the engin
 |---|---|---|
 | **L1** | Seal and takes send a cut, the composer's lane makes the table, the sampling job waits for it on its chain. The old index and its locks stay | Nothing on the main thread waits for or reads the table. The main thread's time at the seal and takes, the start of the frame values, and p50, p99 and worst, before and after. Index check and parity clean |
 | **L2** | Messages, owner and versions beside the old index, as a check. Off by default | Both answer the same at each cut over flight, tour, combat and interiors |
-| **L3** | Frame-value jobs, fade bounds and portal judge read versions. Publications carry positions | As L2, the worst cut at a cell change, and the portal judge's memory with a late lane |
+| **L3** | Frame-value jobs, fade bounds and portal judge read versions | As L2, the worst cut at a cell change, and the portal judge's memory with a late lane |
 | *Look* | Are the answers the same? What do the lane and the second index cost? | |
 | **L4** | Write hooks ask the new version and log their values. Counters and owed values | Set after the look |
 | **L5** | Attach and detach only send. The old index, seeding, marks, leave slices and prune go | Set after the look |
@@ -153,39 +153,36 @@ so a cut's table holds every write before the cut and may hold a few that came r
 
 ### L2: the new index as a check
 
-`SceneTree` runs beside the old index when `dclf.tree_index` is set. How it works, its rules for messages in any order and the check are in
+`SceneTree` runs beside the old index, and `dclf.tree_index` compares the two. How it works, its rules for messages in any order and the check are in
 [dclf-architecture.md](../dclf-architecture.md), "The scene tree". What the later steps have to know:
 
 -   **The capture's records are shared** between the scene's event and the index lane, and the last of them gives the references back. So this step has no
-    positions. Step L3 needs them for 3.7.
+    positions, and 3.7 needs none.
 -   **A message holds no values and no counters.** They come with L4. "No value yet" and "a value from before the first world update" have to be
     states of their own in the entry then, and the counters have to be copied before a loader thread's capture is checked.
 -   **A detach that gives a parent** (the root stays in the world by a list) must be sent under a `SequenceHold`, as every attach. The
     hook opens one for every detach.
--   **A parentless root's reference counts for its writers' keys and for watched nodes, not in a geometry's structure** (`Entry::loose`). The old index
-    differs in the same way. L3 and L4 have to keep the two apart, or make them one on purpose.
+-   **A parentless root's reference** counts for its writers' keys and for watched nodes in the old index, but not in a geometry's structure. The tree
+    has one meaning: it counts everywhere. A geometry under such a root has an owner, and that owner's writers move it, so the second
+    meaning was a gap and not a rule. `Entry::loose` stays until L5, for the check alone, which has to allow for the difference.
 -   **The hook's side prepares no pages.** The lane turns records into entries in a fraction of the time it takes to link them, and linking is the
     owner's alone.
 
 ### L3: jobs read versions
 
--   **A new object is in the index but not in the step that the jobs read** (hole 1). The main thread can attach between two lane steps. *Fix:* a step
-    records the position of its cut, and a job needs a step at or past its publication's position; strict runs assert it. A take makes
-    a small step version for new entries, so a publication never waits for a lane step.
--   **A changed placement or shading isn't among a step's changes** (hole 2). Today a key or an event makes its row due. A job that reads a step could use the
-    key up on the old value, and the object would stop there. *Fix:* placements and shading go into the step's list of changes, and the job
-    marks its rows from that list. Keys and events for rows whose values come from the step are then ignored.
--   **"Settled" is worked out by the reader** (hole 3): the second read of a placement with no write between answers "not moving". A version can't
-    remember reads. *Fix:* the lane owns this state. A placement written for step N changes again in step N+1 unless a newer value came, and is listed
-    both times. A job that samples a row twice from one step settles the row itself.
--   **Ended entries go while plans still name them** (hole 5). *Fix:* an entry goes when no older attach can still come, no publication or kept set
-    that can still be adopted names it, and it has been out for 60 seconds, as now. It keeps its former owner, which walking up no longer finds,
-    and holds no engine reference meanwhile.
--   **The portal judge remembers its answers** by a number that a hook moves. With an index a moment behind it would file an old answer under the new
-    number. The number must come from the version that was read. `LocalLightCull::NoteStructure` needs the same, and so does the note to
-    the primary cull that gates changed, which moves to the lane.
--   **An object that isn't there yet** is a state of its own for the judge: it tests nothing and the object is drawn.
--   **`SeedKept`** both asks which records exist and stamps them, so it becomes a message and a question.
+How it works is in [dclf-architecture.md](../dclf-architecture.md), "The scene index" and "The scene tree". Where it differs from section 3, and what the
+later steps have to know:
+
+-   **The values come from the records**, which list their writes, until L4 brings the logs. The lane copies them, so a job reads nothing that
+    a hook writes.
+-   **"Settled" is the job's, not the lane's.** The lane can't know whether a job sampled a placement: jobs skip tables, and two rows can read one
+    write. A lane that listed each placement a second time would settle a row that never moved, or miss one that was sampled late.
+-   **Kept ended entries** (geometries) go when nobody but the tree holds the engine object, and 60 seconds later. No list of publications and kept sets
+    is needed: whatever still names an object holds a reference to it.
+-   **`Pending` exists in one place**, the portal judge's question. Everybody else asks in a job that comes after its cut.
+-   **A node can come back with nothing under it** while a list still names it as a fade root. It is in the world, so its bound has to be known. The
+    attach therefore watches again what was watched in the last 60 seconds. Once the tree holds the values (L5), they live as long as the entry does.
+-   **Nothing stamps the old index's structures for kept rows any more.** Its `kept` fields are dead and go with it at L5.
 
 ### L4: write hooks log
 
@@ -203,6 +200,13 @@ so a cut's table holds every write before the cut and may hold a few that came r
 ### L5 and L6
 
 L5 deletes more than it adds. What was read live at the attach and that nobody sends is its risk.
+
+**Slots can move without an attach.** When the engine hangs a worn model (a weapon, armour) on an actor, it closes the gaps in the model's child
+array: AE 15748 (`0x14021a330`), called by 15702, 15712 and 15746, and written out in 20257. It moves the children to lower slots and writes their
+index (`NiAVObject` +0x38). It edits no link, so no hook reports it. A weapon whose scabbard was taken off is the usual case. The order of the
+children stays, so the tree's order is right until something is attached under such a node afterwards: its slot can then be the same as
+an older sibling's old one, until the next capture of the node. Only the ordinals read the order. They come from the old index until L5, so L5
+needs an event for this function (SceneWriterFramework) before it takes them from the tree.
 
 L6 also has two locks on the hooks' path that are easy to miss: `AlwaysRender`'s, which every detach takes, and the lights' lock, which every
 attach takes to key the lights below it again.

@@ -101,6 +101,8 @@ namespace DCLF
 
 		void OnChildDetached(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
+			if (!ScenePublish::Publishing())
+				return;
 			const auto& event = *reinterpret_cast<const SWF_ChildEvent*>(a_event);
 			ScenePublish::NoteDetached(*static_cast<const RE::NiAVObject*>(event.child), *static_cast<const RE::NiAVObject*>(event.parent));
 		}
@@ -149,8 +151,7 @@ namespace DCLF
 		AttachTimes::Init();
 		SceneWriter::Follow(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached);
 		SceneWriter::Follow(SWF_EVENT_CHILD_DETACHING, &OnChildDetaching);
-		if (ScenePublish::TreeLane::On())
-			SceneWriter::Follow(SWF_EVENT_CHILD_DETACHED, &OnChildDetached);
+		SceneWriter::Follow(SWF_EVENT_CHILD_DETACHED, &OnChildDetached);
 		installed = true;
 		logger::info("[DCLF] Scene tracking subscribed to SceneWriterFramework's child edits");
 		// The parentless roots the portal graphs draw join and leave the world through their list, not a child edit.
@@ -276,7 +277,7 @@ namespace DCLF
 		event->type = EventType::Attached;
 		event->node.reset(root);
 		event->captured = ScenePublish::TreeLane::Share(std::move(records));
-		if (ScenePublish::TreeLane::On())
+		if (ScenePublish::Publishing())
 			ScenePublish::TreeLane::Attached(*root, ScenePublish::TreeLane::Root::World, event->captured->sequence, event->captured);
 		PushCaptured(event, root);
 	}

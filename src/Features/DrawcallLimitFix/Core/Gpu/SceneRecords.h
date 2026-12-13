@@ -18,18 +18,10 @@
 
 namespace DCLF::ScenePublish
 {
-	/** @brief Which dirty keys a drain takes. */
-	enum class Drain : std::uint8_t
-	{
-		Fade,     // a take's: the fade-dirty keys
-		Changed,  // the composer's: every other record change
-		All       // the seal's: both
-	};
-
 	/**
 	* @brief The scene index's records of one kind (SceneIndex.h), by key, in shards. A record exists only while the family watches its
-	* key (Watch), so the events of the rest of the scene cost a lookup. A write applies when its order is newer and marks the key dirty
-	* for the next compose.
+	* key (Watch), so the events of the rest of the scene cost a lookup. A write applies when its order is newer and lists the key for the
+	* lane, which copies the record (TakeWritten).
 	*
 	* An attach and a detach of one object can reach its record in either order, since a detach's work is done later on another thread. So
 	* a geometry's or a node's record keeps the number of the edit that decided its world mark, and an older edit changes nothing. Shared
@@ -46,10 +38,11 @@ namespace DCLF::ScenePublish
 			std::uint64_t kept = 0;   // the newest kept set that watched it
 			std::uint64_t ticket = 0;  // the newest edit that set `world` (a geometry's or a node's)
 			bool world = false;       // seeded at an in-world attach and not detached since: kept from a prune
+			bool listed = false;      // written since the lane took it last: its key is on the shard's list
 			std::uint32_t users = 0;  // in-world geometries that use it (a shared property or alpha): the world's while any does
 		};
 
-		/** @brief a_order numbers the writes. a_wake is called when a key goes on the changed list; null: no dirty keys are kept. */
+		/** @brief a_order numbers the writes. a_wake is called when a key is listed that the lane shouldn't leave to the next cut; null: no keys are listed. */
 		Records(std::atomic<std::uint64_t>& a_order, void (*a_wake)()) :
 			order(a_order), wake(a_wake) {}
 
@@ -73,30 +66,29 @@ namespace DCLF::ScenePublish
 		};
 
 		/**
-		* @brief a_write(values) when the key is watched and a_seq newer than the record's. a_fade marks it fade-dirty. a_world takes the
-		* record's mark as of the write.
+		* @brief a_write(values) when the key is watched and a_seq newer than the record's. a_wakes: the lane composes what reads it before
+		* the next cut. a_world takes the record's mark as of the write.
 		*/
 		template <class F>
-		bool Write(const void* a_key, std::uint64_t a_seq, F&& a_write, bool a_fade = false, World* a_world = nullptr)
+		bool Write(const void* a_key, std::uint64_t a_seq, F&& a_write, bool a_wakes = true, World* a_world = nullptr)
 		{
 			auto& shard = ShardOf(a_key);
 			const std::scoped_lock lock(shard.lock);
 			const auto it = shard.map.find(a_key);
 			if (it == shard.map.end() || it->second.seq > a_seq)
 				return false;
-			it->second.seq = a_seq;
+			const bool unread = !std::exchange(it->second.seq, a_seq);
 			if (a_world)
 				*a_world = { it->second.world, it->second.ticket };
-			if (!a_write(it->second.values))
-				return true;
-			Mark(shard, a_key, a_fade);
+			if (a_write(it->second.values) || unread)
+				Mark(shard, it, a_wakes);
 			return true;
 		}
 
 		/**
-		* @brief a_write(values) when the key is watched and the world's, under the record's lock, with neither an order nor a compose
-		* mark: for values no compose reads, which a_write reads live itself. Only the world's: a record kept past its object may name
-		* an address the engine reuses for one it is still constructing.
+		* @brief a_write(values) when the key is watched and the world's, under the record's lock, with no order: for values no compose
+		* reads, which a_write reads live itself. It returns whether they changed. Only the world's: a record kept past its object may name an address the engine reuses
+		* for one it is still constructing.
 		*/
 		template <class F>
 		bool TouchWorld(const void* a_key, F&& a_write)
@@ -106,7 +98,8 @@ namespace DCLF::ScenePublish
 			const auto it = shard.map.find(a_key);
 			if (it == shard.map.end() || !it->second.world)
 				return false;
-			a_write(it->second.values);
+			if (a_write(it->second.values))
+				Mark(shard, it, false);
 			return true;
 		}
 
@@ -115,16 +108,16 @@ namespace DCLF::ScenePublish
 		* itself, so two publishers of one value write in the order they read it.
 		*/
 		template <class F>
-		bool Refresh(const void* a_key, F&& a_write, bool a_fade = false)
+		bool Refresh(const void* a_key, F&& a_write, bool a_wakes = true)
 		{
 			auto& shard = ShardOf(a_key);
 			const std::scoped_lock lock(shard.lock);
 			const auto it = shard.map.find(a_key);
 			if (it == shard.map.end())
 				return false;
-			it->second.seq = order.fetch_add(1, std::memory_order_acq_rel) + 1;
-			if (a_write(it->second.values))
-				Mark(shard, a_key, a_fade);
+			const bool unread = !std::exchange(it->second.seq, order.fetch_add(1, std::memory_order_acq_rel) + 1);
+			if (a_write(it->second.values) || unread)
+				Mark(shard, it, a_wakes);
 			return true;
 		}
 
@@ -155,7 +148,7 @@ namespace DCLF::ScenePublish
 			record.ticket = a_ticket;
 			record.world = true;
 			shard.departed.erase(a_key);
-			Mark(shard, a_key, false);
+			Mark(shard, it, true);
 			return was ? Seeded::Again : Seeded::Entered;
 		}
 
@@ -212,10 +205,9 @@ namespace DCLF::ScenePublish
 				shard.departed.insert(a_key);
 			++it->second.users;
 			MarkWorld(shard, it, true);
-			const bool unread = !it->second.seq;
-			it->second.seq = order.fetch_add(1, std::memory_order_acq_rel) + 1;
+			const bool unread = !std::exchange(it->second.seq, order.fetch_add(1, std::memory_order_acq_rel) + 1);
 			if (a_read(it->second.values) || unread)
-				Mark(shard, a_key, false);
+				Mark(shard, it, true);
 		}
 
 		/**
@@ -297,22 +289,22 @@ namespace DCLF::ScenePublish
 			return true;
 		}
 
-		/** @brief Takes the dirty keys a_drain names. Only the shards marked since the last drain are locked. */
-		void TakeDirty(std::vector<const void*>& a_out, Drain a_drain)
+		/**
+		* @brief a_take(key, values) for each record written since the last call, with its values now, and with null for each that was erased.
+		* Under the shard's lock: a_take only copies. Only the shards marked since then are locked.
+		*/
+		template <class F>
+		void TakeWritten(F&& a_take)
 		{
-			const std::uint32_t mask = (a_drain != Drain::Changed ? fadeMask.exchange(0, std::memory_order_acq_rel) : 0u) |
-			                           (a_drain != Drain::Fade ? dirtyMask.exchange(0, std::memory_order_acq_rel) : 0u);
-			for (std::uint32_t bits = mask; bits; bits &= bits - 1) {
+			for (std::uint32_t bits = dirtyMask.exchange(0, std::memory_order_acq_rel); bits; bits &= bits - 1) {
 				auto& shard = shards[std::countr_zero(bits)];
 				const std::scoped_lock lock(shard.lock);
-				if (a_drain != Drain::Changed) {
-					a_out.insert(a_out.end(), shard.fadeDirty.begin(), shard.fadeDirty.end());
-					shard.fadeDirty.clear();
-				}
-				if (a_drain != Drain::Fade) {
-					a_out.insert(a_out.end(), shard.dirty.begin(), shard.dirty.end());
-					shard.dirty.clear();
-				}
+				for (const void* key : shard.dirty)
+					if (const auto it = shard.map.find(key); it == shard.map.end())
+						a_take(key, static_cast<const V*>(nullptr));
+					else if (std::exchange(it->second.listed, false) || !it->second.seq)  // without a write it was erased and made again
+						a_take(key, it->second.seq ? &std::as_const(it->second.values) : nullptr);
+				shard.dirty.clear();
 			}
 		}
 
@@ -371,9 +363,9 @@ namespace DCLF::ScenePublish
 	private:
 		struct Shard
 		{
-			std::shared_mutex lock;  // the seal's parallel compose reads shared
+			std::shared_mutex lock;
 			ankerl::unordered_dense::map<const void*, Record> map;
-			std::vector<const void*> dirty, fadeDirty;
+			std::vector<const void*> dirty;
 			KeySet departed;  // the records that are not the world's: what a prune looks at
 		};
 		using Entry = typename ankerl::unordered_dense::map<const void*, Record>::iterator;
@@ -388,31 +380,30 @@ namespace DCLF::ScenePublish
 			else
 				a_shard.departed.insert(a_it->first);
 		}
-		static void Erase(Shard& a_shard, Entry a_it)
+		void Erase(Shard& a_shard, Entry a_it)
 		{
+			a_it->second.listed = false;
+			Mark(a_shard, a_it, false);
 			a_shard.departed.erase(a_it->first);
 			a_shard.map.erase(a_it);
 		}
 		Shard& ShardOf(const void* a_key) { return shards[(reinterpret_cast<std::uintptr_t>(a_key) >> 5) % shards.size()]; }
-		/** @brief a_key goes on its shard's dirty list (the shard's lock held) and the shard is marked; a changed key wakes the composer. */
-		void Mark(Shard& a_shard, const void* a_key, bool a_fade)
+		/** @brief a_it's key is on its shard's dirty list (the shard's lock held) and the shard is marked. */
+		void Mark(Shard& a_shard, Entry a_it, bool a_wakes)
 		{
 			if (!wake)
 				return;
-			(a_fade ? a_shard.fadeDirty : a_shard.dirty).push_back(a_key);
-			const auto bit = 1u << static_cast<std::uint32_t>(&a_shard - shards.data());
-			if (a_fade) {
-				fadeMask.fetch_or(bit, std::memory_order_acq_rel);
-				return;
-			}
-			dirtyMask.fetch_or(bit, std::memory_order_acq_rel);
-			wake();
+			if (!std::exchange(a_it->second.listed, true))
+				a_shard.dirty.push_back(a_it->first);
+			dirtyMask.fetch_or(1u << static_cast<std::uint32_t>(&a_shard - shards.data()), std::memory_order_acq_rel);
+			if (a_wakes)
+				wake();
 		}
 		std::atomic<std::uint64_t>& order;
 		void (*wake)() = nullptr;
 		std::array<Shard, 32> shards;
-		// Shards with fade-dirty or changed keys since the last drain. A bit is set after the key is listed, and a drain clears it before
-		// it locks the shard, so a key listed after the drain's lock keeps its bit.
-		std::atomic<std::uint32_t> fadeMask{ 0 }, dirtyMask{ 0 };
+		// Shards with keys listed since the last drain. A bit is set after the key is listed, and a drain clears it before it locks the
+		// shard, so a key listed after the drain's lock keeps its bit.
+		std::atomic<std::uint32_t> dirtyMask{ 0 };
 	};
 }

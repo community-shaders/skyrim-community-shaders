@@ -137,6 +137,7 @@ namespace DCLF::ScenePublish
 			FormType ownerType{};
 			FormID ownerID{};
 			std::uint64_t ticket = 0;  // the detach's number
+			bool bound = false;        // it was a bound node
 		};
 
 		/** @brief The objects an in-world detach takes out, from a walk of the live graph (the check's and the tests'). */
@@ -166,12 +167,15 @@ namespace DCLF::ScenePublish
 		struct Placed : Types::PlacementEntry
 		{
 			std::uint64_t ticket = 0;  // the attach that seeded it
+			bool listed = false;       // written since the lane took it last: its key is on the shard's list
 		};
 
 		struct PlacementShard
 		{
 			std::mutex lock;
 			ankerl::unordered_dense::map<const void*, Placed> map;
+			std::vector<const void*> dirty;
+			std::uint64_t writes = 0;  // numbers the shard's writes, so that no two of one geometry have the same number
 		};
 
 		// The objects in-world detaches took out in the last kLeftKeptNs, until an in-world attach brings them back. Kept for a time, not a
@@ -218,13 +222,40 @@ namespace DCLF::ScenePublish
 
 		std::array<PlacementShard, 32> placements;
 		PlacementShard& PlacementShardOf(const void* a_geometry) { return placements[(reinterpret_cast<std::uintptr_t>(a_geometry) >> 5) % placements.size()]; }
+		/** @brief a_geometry's placement in a_shard, whose lock is held, was written. */
+		void MarkPlacement(PlacementShard& a_shard, const void* a_geometry, Placed& a_placed)
+		{
+			if (!dirtyKept)
+				return;
+			if (!std::exchange(a_placed.listed, true))
+				a_shard.dirty.push_back(a_geometry);
+			placementsMarked.fetch_or(1u << static_cast<std::uint32_t>(&a_shard - placements.data()), std::memory_order_acq_rel);
+		}
+		/** @brief As Records::TakeWritten, for the placements. */
+		template <class Take>
+		void TakeWrittenPlacements(Take&& a_take)
+		{
+			for (std::uint32_t bits = placementsMarked.exchange(0, std::memory_order_acq_rel); bits; bits &= bits - 1) {
+				auto& shard = placements[std::countr_zero(bits)];
+				const std::scoped_lock lock(shard.lock);
+				for (const void* key : shard.dirty)
+					if (const auto it = shard.map.find(key); it == shard.map.end())
+						a_take(key, static_cast<const typename Types::PlacementEntry*>(nullptr));
+					else if (std::exchange(it->second.listed, false))
+						a_take(key, static_cast<const typename Types::PlacementEntry*>(&it->second));
+				shard.dirty.clear();
+			}
+		}
 		/** @brief a_geometry's placement goes, unless an attach after a_ticket seeded it. */
 		void DropPlacement(const void* a_geometry, std::uint64_t a_ticket)
 		{
 			auto& shard = PlacementShardOf(a_geometry);
 			const std::scoped_lock lock(shard.lock);
-			if (const auto it = shard.map.find(a_geometry); it != shard.map.end() && it->second.ticket <= a_ticket)
+			if (const auto it = shard.map.find(a_geometry); it != shard.map.end() && it->second.ticket <= a_ticket) {
+				it->second.listed = false;
+				MarkPlacement(shard, a_geometry, it->second);
 				shard.map.erase(it);
+			}
 		}
 		/**
 		* @brief Whether the attach numbered a_ticket still has a_geometry in the world and may take its placement. With structureLock held
@@ -259,8 +290,11 @@ namespace DCLF::ScenePublish
 				auto [it, added] = left.try_emplace(object, entry);
 				if (!added) {
 					// Noted by this leave already, or by a newer one: a leave done again comes after newer ones.
-					if (it->second.ticket >= a_ticket)
+					if (it->second.ticket >= a_ticket) {
+						it->second.bound |= entry.bound;
 						continue;
+					}
+					entry.bound |= it->second.bound;
 					it->second = entry;
 				}
 				leftOrder.emplace_back(a_now, object);
@@ -357,7 +391,7 @@ namespace DCLF::ScenePublish
 		* @brief a_use(i, SortPlace) for each i of [a_begin, a_end), of the geometry a_geometry(i). Both run with no lock held: an attach waits
 		* for structureLock on the engine's thread, so it is held for one slice's copies at a time.
 		* An edit between two slices changes the later ones only. It marks every geometry it changes in structureDirty before it lets the lock
-		* go, so a caller that drained the list before this composes the earlier ones again after its next drain.
+		* go, so a caller that drained the list before this reads the earlier ones again after its next drain.
 		*/
 		template <class GeometryOf, class Use>
 		void ForSortPlaces(std::size_t a_begin, std::size_t a_end, GeometryOf&& a_geometry, Use&& a_use)
@@ -600,16 +634,23 @@ namespace DCLF::ScenePublish
 		}
 
 		/**
-		* @brief The bound nodes among a_objects that are the world's: an attach brings a root back that a list kept in the world without its
-		* parent, and these need the chain above it again (Bind), whether a geometry is under them or not.
+		* @brief The nodes among a_objects that an attach binds again, whether a geometry is under them or not: those still bound, since a list
+		* may have kept a root in the world without its parent, and those that left, since a list may still name them.
 		*/
-		std::vector<const void*> BoundInWorld(std::span<const void* const> a_objects)
+		std::vector<const void*> BoundBefore(std::span<const void* const> a_objects)
 		{
-			std::vector<const void*> out;
-			const std::shared_lock lock(boundLock);
-			for (const void* object : a_objects)
-				if (const auto it = boundNodes.find(object); it != boundNodes.end() && it->second.world && !Away(object, it->second))
-					out.push_back(object);
+			std::vector<const void*> out, others;
+			{
+				const std::shared_lock lock(boundLock);
+				for (const void* object : a_objects)
+					(boundNodes.contains(object) ? out : others).push_back(object);
+			}
+			// After the bound nodes: a leave notes a node as left before it lets go of boundLock.
+			const std::scoped_lock lock(leftLock);
+			if (!left.empty())
+				for (const void* object : others)
+					if (const auto it = left.find(object); it != left.end() && it->second.bound)
+						out.push_back(object);
 			return out;
 		}
 
@@ -1275,7 +1316,7 @@ namespace DCLF::ScenePublish
 					continue;
 				}
 				++a_work.nodes;
-				gone.push_back({ node, { 0, bound.owner, bound.ownerType, bound.ownerID } });
+				gone.push_back({ node, { .owner = bound.owner, .ownerType = bound.ownerType, .ownerID = bound.ownerID, .bound = true } });
 				nodes.Exit(node, a_ticket);
 				bound.world = false;
 				bound.ticket = a_ticket;
@@ -1365,6 +1406,7 @@ namespace DCLF::ScenePublish
 		/** @brief A structure and its links go. structureLock held unique. Returns the next one. */
 		auto EraseStructure(typename KeyedMap<Structure>::iterator a_it, Released& a_released)
 		{
+			MarkStructure(a_it->first);
 			UnlinkStructure(a_it->first, a_it->second);
 			structuresDeparted.erase(a_it->first);
 			a_released.geometries.emplace_back(std::move(a_it->second.geometry));
@@ -1389,7 +1431,7 @@ namespace DCLF::ScenePublish
 			a_keys.erase(std::ranges::unique(a_keys).begin(), a_keys.end());
 		}
 
-		/** @brief A structure changed: the entries that read it are composed again. structureLock held unique. */
+		/** @brief A structure changed or goes: the lane reads it again. structureLock held unique. */
 		void MarkStructure(const void* a_geometry)
 		{
 			if (dirtyKept)
@@ -1460,5 +1502,6 @@ namespace DCLF::ScenePublish
 		}
 
 		const bool dirtyKept;
+		std::atomic<std::uint32_t> placementsMarked{ 0 };  // as Records' dirtyMask
 	};
 }

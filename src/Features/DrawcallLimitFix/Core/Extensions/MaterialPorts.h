@@ -122,7 +122,7 @@ namespace DCLF::Api
 
 	/**
 	 * @brief What a port's shading gets: the property, its pass descriptor and whether it is a member, plus the row to write. inputs are
-	 * the property's recorded shading inputs (ScenePublish::ShadingOf); null when the sampler reads the property live, in a copy group
+	 * the property's recorded shading inputs (ScenePublish::SceneTable::ShadingOf); null when the sampler reads the property live, in a copy group
 	 * member.
 	 */
 	class MaterialPortShading

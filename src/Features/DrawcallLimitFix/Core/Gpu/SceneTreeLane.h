@@ -10,8 +10,8 @@
 #include <vector>
 
 /**
-* The scene tree in the plugin (dclf.tree_index): the engine hooks send it messages, the composer's lane (ScenePublish.cpp) owns it, and any
-* thread reads its versions. No frame reads it: it can be compared with the scene index (SceneTreeCheck.h).
+* The scene tree in the plugin: the engine hooks send it messages, the composer's lane (ScenePublish.cpp) owns it, and any
+* thread reads its versions. dclf.tree_index compares it with the scene index (SceneTreeCheck.h).
 */
 namespace DCLF::ScenePublish::TreeLane
 {
@@ -19,7 +19,9 @@ namespace DCLF::ScenePublish::TreeLane
 	{
 		using Ref = RE::NiPointer<RE::NiAVObject>;
 		static constexpr std::size_t kObjectBuckets = 1u << 17, kReferenceBuckets = 1u << 12;
+		static constexpr std::uint64_t kKeptFor = 60'000, kRound = 250;                                             // milliseconds
 		static Ref Hold(const void* a_key) { return Ref(static_cast<RE::NiAVObject*>(const_cast<void*>(a_key))); }  // lifetime-ok: the message's records hold it
+		static bool OnlyHolder(const Ref& a_ref) { return a_ref->GetRefCount() == 1; }
 	};
 	using Tree = SceneTree<Types>;
 
@@ -28,7 +30,6 @@ namespace DCLF::ScenePublish::TreeLane
 
 	/** @brief Once, before any hook sends. a_wake asks for a pass of the lane. */
 	void Install(MainOwned a_mainOwned, void (*a_wake)());
-	bool On() noexcept;
 
 	/** @brief What else is in the world than what hangs under the world root, and has no parent in the engine. */
 	enum class Root
@@ -53,20 +54,25 @@ namespace DCLF::ScenePublish::TreeLane
 	/** @brief After the engine took a_child from a_parent, with a_child held by the caller. It isn't destroyed on this thread for that hold. */
 	void Left(const RE::NiAVObject& a_child, const RE::NiAVObject& a_parent);
 
-	/** @brief a_records for the scene's events and, when on, for the tree too: whoever lets go last gives their references to the engine lane. */
+	/** @brief a_records for the scene's events and the tree: whoever lets go last gives their references to the engine lane. */
 	std::shared_ptr<SceneCapture::Records> Share(std::unique_ptr<SceneCapture::Records> a_records);
 
 	// ---- The lane ----
 
-	/** @brief The messages sent so far, then a version of what they changed, while a_more(). False with messages left. */
-	bool Pass(const std::function<bool()>& a_more);
+	/**
+	* @brief The messages sent so far, then a version of what they changed, while a_more(). False with messages left. a_tidy: what left the world
+	* is taken apart as well, which no reader waits for.
+	*/
+	bool Pass(const std::function<bool()>& a_more, bool a_tidy);
 	/** @brief An update's seal was taken: the busiest update is counted from one to the next. */
 	void NoteSeal();
 	/** @brief Any thread. */
 	Tree::Reader Read();
+	/** @brief Every attach numbered below it is in the newest version. Any thread: read it before the version. */
+	std::uint64_t Applied();
 	/** @brief The number of the world root's own capture, 0 before it. */
 	std::uint64_t FirstCapture();
-	/** @brief A writer's publish named a_key: counts whether the tree has it. Any thread. */
+	/** @brief A writer's publish named a_key: counts whether the tree has it (the check's). Any thread. */
 	void NotePublish(const void* a_key, bool a_indexHas);
 
 	std::string Stats();

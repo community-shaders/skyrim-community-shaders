@@ -82,7 +82,7 @@ namespace DCLF::WriterPublish
 		const RE::NiAVObject* listedRoot = nullptr;
 		bool layer = false;  // the mover has a layer row
 		bool rows = true;    // the actor family samples its row and palette; false for a surface only (a skin slot FrameValues does not list)
-		bool actor = false;  // set by Index: an actor reference owns the geometry (the actor family publishes it)
+		RE::FormID actorID = 0;  // the actor that owns the geometry (the actor family publishes it), 0 for none
 		// The skin as the plan captured it, which the actor's publish compares with the skin it reads (null and 0 without a skin).
 		const void* skinPartition = nullptr;
 		std::uint32_t boneRows = 0;

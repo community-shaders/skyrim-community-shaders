@@ -1076,7 +1076,7 @@ namespace DCLF::Extensions
 
 			void RegisterMainCullInput(const Api::MainCullInputContribution& a_input) override
 			{
-				if (a_input.name.empty() || !a_input.unboundVisible || !a_input.structure || !a_input.programsVersion || !a_input.judge || !a_input.test)
+				if (a_input.name.empty() || !a_input.unboundVisible || !a_input.programsVersion || !a_input.judge || !a_input.test)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete main cull input", feature));
 				if (!lists.mainCullInput.name.empty())
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} contributes main cull input {}, which {} has", feature, a_input.name, lists.mainCullInput.name));

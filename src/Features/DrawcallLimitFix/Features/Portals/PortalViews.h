@@ -115,10 +115,8 @@ namespace DCLF
 		std::uint32_t ProgramOf(const void* a_node) const;
 		/** @brief A walked room's program (1 + its room index), else kPortalNoProgram. FrameContext's rooms. */
 		std::uint32_t ProgramOfRoom(const void* a_room) const;
-		/** @brief Changes whenever ProgramOf's answers may have changed. */
+		/** @brief Changes whenever ProgramOf's or Portals::ChainOf's answers may have changed. Read it before them, so that they are never older than it. */
 		std::uint64_t ProgramsVersion() const;
-		/** @brief Notes that a room's, portal shared node's or multibound node's child changed. Any thread. */
-		void NoteStructure(const RE::NiNode* a_parent);
 		/**
 		 * @brief After a dump, the first full judge writes a sample of the roots with their chains, the program ProgramOf gave each,
 		 * and how the engine's culls would reach each root (Diagnostics/PortalDump.cpp). CS_DCLF_PORTAL_DUMP's go to the log, the
@@ -355,6 +353,7 @@ namespace DCLF
 		};
 		std::mutex rootDumpLock;
 		std::shared_ptr<const RootDumpInput> rootDumpInput;  // set by DumpFinish, taken by DumpJudgedRoots
+		std::atomic<std::uint64_t> dumps{ 0 };               // ProgramsVersion counts them: each has every root judged again
 		/** @brief Writes the engine's scene list entries by the room above each, and fills a_input's entry set. At DumpFinish. */
 		void DumpSceneLists(RootDumpInput& a_input);
 		/** @brief "room i" (its index in the graph's list), or "unbound". */
@@ -424,7 +423,6 @@ namespace DCLF
 		std::vector<const void*> alwaysRenderList;                 // the graph's always-render children alwaysRender was built from
 		std::shared_ptr<const ankerl::unordered_dense::set<const void*>> alwaysRender;
 		std::uint64_t graphVersion = 0;             // bumped with every new graph or room list
-		std::atomic<std::uint64_t> structure{ 0 };  // NoteStructure
 		Portals::ContextHold mainContext;
 		std::uint64_t contextGeneration = 0;
 		std::atomic<bool> visibleUnbound{ true };  // VisibleUnbound (the engine entry's initial value)

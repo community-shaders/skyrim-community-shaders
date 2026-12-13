@@ -16,6 +16,10 @@ namespace DCLF
 {
 	struct FrameGlobals;
 	struct SceneTables;
+	namespace ScenePublish
+	{
+		struct SceneTable;
+	}
 }
 
 namespace DCLF::Api
@@ -67,6 +71,8 @@ namespace DCLF::Api
 
 		std::uint64_t seq = 0;                       // the job's: a ticket's sampling job, or a perRender row set's upload
 		const FrameGlobals* globals = nullptr;       // null when none were captured
+		// A game-side sample: the job's scene table, the one its placement rows come from. Null when the rows are read live.
+		const ScenePublish::SceneTable* scene = nullptr;
 		const std::shared_ptr<const void>* input = nullptr;  // what the row set's kick handed over this frame
 		// In the upload job (a perRender row set's sample, every send): the rows the frame's version holds. Rows past it are not sent.
 		// 0 in a game-side sample, and without a version.
