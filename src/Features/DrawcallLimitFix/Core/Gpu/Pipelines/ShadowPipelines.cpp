@@ -296,7 +296,7 @@ namespace DCLF
 		const bool clampable = Enabled();
 		if (a_desc.FillMode != D3D11_FILL_SOLID || (!a_desc.DepthClipEnable && !clampable)) {
 			if (impl->loggedShadowRasterFailures++ < kMaxLoggedFailures)
-				logger::warn("[DCLF] shadow view rasterizer state not expressible (fill {}, depth clip {}; pipelines {}); the view stays native",
+				logger::warn("[DCLF] shadow view rasterizer state not expressible (fill {}, depth clip {}; pipelines {}); DCLF has no pipeline for its views",
 					static_cast<int>(a_desc.FillMode), a_desc.DepthClipEnable, clampable ? "ready" : "not ready");
 			return 0;
 		}

@@ -11,7 +11,7 @@ namespace DCLF
 	{
 		constexpr const char* kBucketNames[] = { "scene exchange (snapshot taken and adopted)", "scene captures (globals, categories, mirror, switch catch-ups)",
 			"capture", "submit", "ORG overhead", "engine boundary", "other" };
-		constexpr const char* kSiteNames[] = { "Present", "scene frame", "BeforeShadowMaps", "AfterShadowMaps (shadow epoch)", "shadow view capture",
+		constexpr const char* kSiteNames[] = { "Present", "scene frame", "BeforeShadowMaps", "AfterShadowMaps (shadow epoch)",
 			"occlusion", "EarlyPrepass", "Prepass", "Z-prepass", "BeforeOpaquePass", "AfterOpaquePass (colour epoch)", "reflection face" };
 		static_assert(std::size(kBucketNames) == static_cast<std::size_t>(RenderThreadBudget::Bucket::Count));
 		static_assert(std::size(kSiteNames) == static_cast<std::size_t>(RenderThreadBudget::Site::Count));

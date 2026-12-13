@@ -262,13 +262,6 @@ private:
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief BSShaderAccumulator::FinishAccumulatingPreResolveDepth (vfunc 0x2A), a shadow view's draw. DCLF's casters draw into the same slice after it. */
-		struct BSShaderAccumulator_FinishAccumulating
-		{
-			static void thunk(RE::BSGraphics::BSShaderAccumulator* a_accumulator, std::uint32_t a_renderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 		/** @brief The BSBatchRenderer::RenderPassImmediately call sites, as Light Limit Fix hooks them. */
 		template <int N>
 		struct BSBatchRenderer_RenderPassImmediately

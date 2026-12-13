@@ -72,7 +72,7 @@ Not in this task: `CopyResource` at AE 107193+0x466 (0x1414d1af0, the ImageSpace
   function whose sites are not all the RE's is left alone.
 - **Registered once.** At Setup every view of the fixed list above that the engine's tables hold is made a pass (its program
   built then, one per format and depth flags), and each group registers once. A clear never registers anything: a view not
-  in the list keeps the engine's call (logged once per view). A group registers again only when the engine made one of its
+  in the list is one of "Clears without a pass" below. A group registers again only when the engine made one of its
   targets again (its texture or view in the table changed: a resize), with a new gate and colour latch, so a recording of the
   old registration (its gate closed by the anchors) cannot clear the wrong view. The depth copy does the same.
 - **Clears.** A clear thunk finds the view in the engine's tables (`renderTargets[i].RTV`, `depthStencils[i].views[s]`,
@@ -111,11 +111,28 @@ With `CS_ORG_ENGINE_SKELETON=1` the graph is the only path for the clears and th
   point between frames builds it. CS keeps the window from resizing after its menu initialized, so this is a startup case.
 - The flush latch lets clears and copies through, so the skeleton's refusals need no `Flush::EngineDraws` scope.
 
-### What stays the engine's
+### Clears without a pass
 
-The views outside the skeleton's list or the engine's tables; views that are not one mip-0 slice; integer formats; clear
-values other than depth 1 and stencil 0; depth flags with no draw; calls off the render owner; a full ring; the clears between a
-resize and the next build; a failed group.
+In guest and native mode an engine clear of a view without a pass stops a development build (tap error "engine work"), except:
+
+- **Dropped** (`kDroppedClears` in `Skeleton.cpp`), because nothing in the graph reads what the clear leaves:
+
+  | Target | Engine function (AE) | Why |
+  | --- | --- | --- |
+  | depth `kBOOK_TEXT`, a slice per page | `BookMenu::PreDisplay` 0x1408f12b0 | the displays test no depth, and each mask clears the stencil first |
+  | depth `kDECAL_OCCLUSION` | `Main::DecalTest` 0x1406458a0 | DCLF's decal tests clear it with a load operation |
+  | `kSAVE_GAME_SCREENSHOT` | `RenderEndOfFrameEffects` 0x141481b80 | the copy after it writes the whole target |
+  | `kSAO_DOWNSCALED` | `RenderSSAO` 0x1414d5a50 | the port draws SAO into textures of its own |
+  | `kTEMPORAL_AA_WATER_1/2` | the TAA reset 0x1414d8e20 | the history is ImageSpace's own |
+  | the ping-pong pairs of `kIBLENSFLARES_*` | 0x1414d21b0, before the flares' first draw | the pairs are born zero (`EngineTargetDeclare.cpp`) |
+
+- **Unbacked targets**: the context drops the clear.
+- **On D3D11 in guest mode** (`kGuestD3D11Clears`): `kWATER_DISPLACEMENT`, and depth `kPOST_ZPREPASS_COPY` in a menu scene. The
+  engine's own D3D11 work on them follows.
+- `kFRAMEBUFFER`, the window's.
+
+The TAA reset also clears `kTEMPORAL_AA_UI_ACCUMULATION_1/2`, the TAA mask and `kMAIN_ONLY_ALPHA`. The first TAA draw after a
+loading menu opens makes it, and that can be a menu scene's, so these have a pass at the UI stage's menu-scene place.
 
 ## Runs per frame (the deadlock found in the first run)
 
@@ -137,20 +154,6 @@ next Present`). The skeleton has no cap of its own; `FrameAnchors::CanRun` sees 
 so those clears are the engine's from the start.
 
 This issue exists only because, in the guest phase, each anchor is a separate host epoch spliced into DXVK's stream, which DXVK submits at Present. Once ORG owns the frame (the Phase 6 cutover), these clears and the other per-call engine work are passes inside one frame graph, and the slot-per-run ring no longer applies.
-
-## Fallback
-
-Per call, the engine's D3D11 call is made (in the original order, at the flush, for taken clears) when:
-
-- the view is not in the skeleton's list or not in the engine's tables, is not one mip-0 slice, has an integer format, its
-  value is not depth 1 / stencil 0, or its depth flags have no draw (a depth-only clear of a stencil format);
-- the caller is not the render owner, or the anchor's ring is full this frame (`CanRun`);
-- the run did not submit with the pass (no `executed` signal: a failed epoch, logged as an error);
-- the engine made the view's target again: the group registers again, and clears stay the engine's until the next build point;
-- the group failed (anchor failure).
-
-Any clear value is drawn by the view's one pass (the colour is latched), so there is no per-value limit, and the old limits (4
-values a view, 128 gate entries, 16 rebuilds, 32 clears) are gone.
 
 ## Test plan
 

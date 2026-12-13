@@ -106,32 +106,27 @@ namespace DCLF
 		std::array<Async, 3> async{};
 	};
 
-	/** @brief Why a shadow view offered to the epoch was not drawn. */
+	/** @brief Why the epoch did not draw the captured shadow views. */
 	enum class ShadowViewNotReady : std::uint32_t
 	{
 		Setup,      // no render graph, no Utility shader, or the shadow resources could not be created
 		Pipelines,  // no shadow pipeline in the set yet
-		Tables,     // the scene phase has not built this frame's tables, or the view is unknown
-		Depth,      // the engine's shadow map could not be imported, or the view draws into an unknown target
+		Tables,     // the scene phase has not built this frame's tables
 		Epoch,      // the epoch itself failed
-		Placement,  // the view drew where no placement is (target, slice, viewport), under another state, or twice: a defect
-		RasterState,  // the view's rasterizer state is one no pipeline expresses (wireframe, or no depth clip without depth clamp)
 		Count
 	};
 
 	/** @brief Counters for the shadow views and occlusion maps. */
 	struct ShadowDrawStats
 	{
-		std::uint32_t views = 0;           // views offered (captured by the hook), per report interval
+		std::uint32_t views = 0;           // views captured, per report interval
 		std::uint32_t viewsDrawn = 0;      // views drawn by an epoch
 		std::uint32_t narrowedEpochs = 0;  // epochs that drew a variant recording only the placements in use (ShadowFrame::activeViews)
 		std::uint32_t retainedViews = 0;   // view slots kept in an epoch's shape with no work (a view that comes and goes)
 		std::uint32_t epochs = 0;          // shadow epochs run (one per frame with views)
-		std::uint32_t notReady = 0;        // views skipped: resources, pipelines or the depth import not ready
+		std::uint32_t notReady = 0;        // captured views no epoch drew
 		std::uint32_t notReadyWithheld = 0;  // of those, views whose casters the engine withheld this frame: holes
 		std::array<std::uint32_t, static_cast<std::size_t>(ShadowViewNotReady::Count)> notReadyReasons{};
-		std::uint32_t focusSkipped = 0;    // focus views, left native
-		std::uint32_t uncovered = 0;  // past DCLF's view slots or of a mode unknown at Rebuild, left native
 		std::uint32_t faceUploads = 0;        // face position regions uploaded (a head's snapshot changed), per report interval
 		// GPU culling counters of one sampled view, read back a few frames after its epoch.
 		std::uint32_t cullDrawn = 0, cullRejected = 0, cullTested = 0;
@@ -149,7 +144,7 @@ namespace DCLF
 		std::uint32_t deferredPipelines = 0;  // casters whose shadow pipeline the lookups had no entry for yet
 		std::uint32_t records = 0;         // material rows, last frame
 		double cpuMs = 0.0;                // per report interval, all views
-		double captureMs = 0.0;            // per report interval, the hooks' captures
+		double captureMs = 0.0;            // per report interval, the captures
 		double prepareMs = 0.0;            // of which the once-per-frame preparation
 		double inputsMs = 0.0;             // of which building (per mode) and uploading the inputs
 		double blocksMs = 0.0;             // of which the view's constant blocks and their uploads
@@ -168,7 +163,7 @@ namespace DCLF
 	};
 
 	inline constexpr std::array<const char*, static_cast<std::size_t>(ShadowViewNotReady::Count)> kShadowNotReadyNames{
-		"setup", "pipelines", "tables", "depth", "epoch", "placement", "raster-state"
+		"setup", "pipelines", "tables", "epoch"
 	};
 
 	inline constexpr std::array<const char*, static_cast<std::size_t>(DrawSkip::Count)> kSkipNames{ "pipeline", "geometry", "texture", "sampler",

@@ -251,7 +251,6 @@ namespace DCLF
 
 	void ShadowViews::CoverAdopted()
 	{
-		PassCapture::Get().ResetShadowKept();
 		(void)CoverFrom(0);
 		PublishRenderers();
 	}
@@ -265,7 +264,6 @@ namespace DCLF
 		if (gameSide)
 			return;
 		PublishRenderers();
-		PassCapture::Get().ResetShadowKept();
 	}
 
 	void ShadowViews::AddCaster(const RE::BSShadowLight* a_light, std::uint32_t a_firstSlot, std::uint32_t a_slots)

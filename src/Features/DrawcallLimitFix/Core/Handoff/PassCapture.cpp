@@ -756,22 +756,6 @@ namespace DCLF
 		return std::exchange(holdNobodySamples, {});
 	}
 
-	void PassCapture::ResetShadowKept()
-	{
-		std::scoped_lock lock(shadowKeptLock);
-		shadowKept.clear();
-		anyShadowKept.store(false, std::memory_order_release);
-		shadowKeptGeneration.fetch_add(1, std::memory_order_acq_rel);
-	}
-
-	bool PassCapture::ShadowKept(const void* a_accumulator) const
-	{
-		if (!anyShadowKept.load(std::memory_order_acquire))
-			return false;
-		std::scoped_lock lock(shadowKeptLock);
-		return std::find(shadowKept.begin(), shadowKept.end(), a_accumulator) != shadowKept.end();
-	}
-
 	std::vector<PassCapture::UncoveredAccumulator> PassCapture::TakeUncoveredAccumulators()
 	{
 		std::scoped_lock lock(keptLock);
@@ -783,23 +767,8 @@ namespace DCLF
 		return out;
 	}
 
-	void PassCapture::KeepForEngine(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass) const
+	bool PassCapture::KeepForEngine(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass) const
 	{
-		// A shadow view that kept a pass must be drawn by the engine, so its Render draws the pass and takes it out of the batch renderer.
-		// That holds for a view covered only later in the frame too (a focus accumulator the engine made during its registration).
-		if (t_shadowRegistration && t_registrationAccumulator) {
-			thread_local const void* t_lastKept = nullptr;
-			thread_local std::uint32_t t_lastKeptGeneration = ~0u;
-			const auto generation = shadowKeptGeneration.load(std::memory_order_acquire);
-			if (t_lastKept != t_registrationAccumulator || t_lastKeptGeneration != generation) {
-				std::scoped_lock lock(shadowKeptLock);
-				if (std::find(shadowKept.begin(), shadowKept.end(), t_registrationAccumulator) == shadowKept.end())
-					shadowKept.push_back(t_registrationAccumulator);
-				anyShadowKept.store(true, std::memory_order_release);
-				t_lastKept = t_registrationAccumulator;
-				t_lastKeptGeneration = generation;
-			}
-		}
 		// Counted outside loads, with a sample by geometry read while the engine registers it.
 		if (a_pass && a_pass->geometry && !t_menuScenes && DclfClass(a_pass)) {
 			dclfKept.fetch_add(1, std::memory_order_relaxed);
@@ -868,6 +837,8 @@ namespace DCLF
 				++it->second.passes;
 		}
 		// Nothing is vouched for here. Members, waiting objects and everything during a load's hold are withheld elsewhere.
+		// A world light's Render never runs, so a pass in its batch renderers would stay there and may be freed before the next use.
+		return !t_shadowRegistration || t_menuScenes;
 	}
 
 	namespace
@@ -912,8 +883,8 @@ namespace DCLF
 			capture.NoteMapPass(a_this, a_pass, withheld);
 			if (withheld)
 				return;
-			capture.KeepForEngine(a_this, a_pass);
-			func(a_this, a_pass, a_techniqueID);
+			if (capture.KeepForEngine(a_this, a_pass))
+				func(a_this, a_pass, a_techniqueID);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -946,8 +917,8 @@ namespace DCLF
 			                      capture.WithholdAtGroup(a_batch, a_pass, capture.volumetricWithheld);
 			if (withheld)
 				return;
-			capture.KeepForEngine(a_batch, a_pass);
-			func(a_batch, a_pass, a_group, a_arg);
+			if (capture.KeepForEngine(a_batch, a_pass))
+				func(a_batch, a_pass, a_group, a_arg);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -966,8 +937,8 @@ namespace DCLF
 			                      capture.WithholdAtGroup(a_batch, a_pass, capture.directWithheld);
 			if (withheld)
 				return;
-			capture.KeepForEngine(a_batch, a_pass);
-			func(a_batch, a_pass, a_group, a_arg);
+			if (capture.KeepForEngine(a_batch, a_pass))
+				func(a_batch, a_pass, a_group, a_arg);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};

@@ -1,5 +1,5 @@
-// Captures the shadow and occlusion views at the engine's hooks, on the render thread. For each view it records the target,
-// viewport, camera and constants, using DCLF's own camera where it has one. Also decides whether DCLF covers the frame's shadows.
+// Captures the shadow and occlusion views for the shadow epoch, on the render thread: each view's target, viewport, camera and
+// constants, from DCLF's own camera. Also decides whether DCLF covers the frame's shadows.
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
@@ -25,25 +25,7 @@ namespace DCLF
 			return DrawPipelines::Get().ShadowRasterStateId(desc, a_renderMode);
 		}
 
-		/** @brief Reads the depth format, viewport and eye the engine just drew a view with from the renderer's state. */
-		void CaptureViewTarget(PendingView& a_view, std::uint32_t a_target)
-		{
-			auto& shadowState = CS_ENGINE_READ(ShadowState, CapturePoint, globals::game::shadowState)->GetRuntimeData();
-			if (auto* dsv = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[a_target].views[0]) {
-				D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
-				dsv->GetDesc(&dsvDesc);
-				a_view.dsvFormat = dsvDesc.Format;
-			}
-			a_view.x = static_cast<std::uint32_t>(std::max(0.0f, shadowState.viewPort.TopLeftX));
-			a_view.y = static_cast<std::uint32_t>(std::max(0.0f, shadowState.viewPort.TopLeftY));
-			a_view.width = static_cast<std::uint32_t>(shadowState.viewPort.Width);
-			a_view.height = static_cast<std::uint32_t>(shadowState.viewPort.Height);
-			a_view.minDepth = shadowState.viewPort.MinDepth;
-			a_view.maxDepth = shadowState.viewPort.MaxDepth;
-			a_view.eye = shadowState.posAdjust.getEye();
-		}
-
-		/** @brief The depth format alone, for a view the engine did not draw. */
+		/** @brief The depth format of the view's target. */
 		void CaptureViewFormat(PendingView& a_view, std::uint32_t a_target)
 		{
 			if (auto* dsv = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[a_target].views[0]) {
@@ -53,16 +35,16 @@ namespace DCLF
 			}
 		}
 
-		/** @brief Replaces the captured viewport and eye with DCLF's own camera. Returns false and keeps the captured values if there is none. */
-		bool ApplyOwnViewport(PendingView& a_view, const ShadowCameras::Camera* a_cascade, std::uint32_t a_target)
+		/** @brief Sets the view's viewport in its slice and its eye from DCLF's camera. False if the target has no texture. */
+		bool ApplyOwnViewport(PendingView& a_view, const ShadowCameras::Camera& a_cascade, std::uint32_t a_target)
 		{
 			auto* texture = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[a_target].texture;
-			if (!a_cascade || !texture)
+			if (!texture)
 				return false;
 			D3D11_TEXTURE2D_DESC desc{};
 			texture->GetDesc(&desc);
-			const auto port = ShadowCameras::Viewport(a_cascade->port, desc.Width, desc.Height);
-			const RE::NiPoint3 eye{ a_cascade->eye[0], a_cascade->eye[1], a_cascade->eye[2] };
+			const auto port = ShadowCameras::Viewport(a_cascade.port, desc.Width, desc.Height);
+			const RE::NiPoint3 eye{ a_cascade.eye[0], a_cascade.eye[1], a_cascade.eye[2] };
 			a_view.x = port[0];
 			a_view.y = port[1];
 			a_view.width = port[2];
@@ -119,115 +101,38 @@ namespace DCLF
 			std::memcpy(a_view.viewProj.data(), block + 32, sizeof(float) * 16);
 		}
 
-		/** @brief Asks the view's shadow source for DCLF's own camera. Returns false if no source owns this kind of view. */
-		bool OwnViewOf(const ShadowViews::View& a_view, std::uint32_t a_sceneFrame, PendingView& a_pending, const ShadowCameras::Camera*& a_own)
+		/** @brief The view's camera from its shadow source, and what it decides of a_pending. Null when the source has none for it. */
+		const ShadowCameras::Camera* OwnCameraOf(const ShadowViews::View& a_view, std::uint32_t a_sceneFrame, PendingView& a_pending)
 		{
 			const auto source = Extensions::ShadowViewsSet().sourceOf[static_cast<std::size_t>(a_view.kind)][a_view.focus ? 1 : 0];
 			if (source >= Api::ShadowSource::Count)
-				return false;
+				return nullptr;
 			Api::ShadowSourceCamera request{ a_view.light, a_view.descriptor, a_sceneFrame };
-			a_own = Extensions::SourceCamera(source, request);
-			a_pending.portalContext = a_own && a_own->valid ? a_own->portalContext : 0u;
-			a_pending.parabolic = a_own && a_own->valid && a_own->parabolic;
+			const auto* own = Extensions::SourceCamera(source, request);
+			a_pending.portalContext = own && own->valid ? own->portalContext : 0u;
+			a_pending.parabolic = own && own->valid && own->parabolic;
 			if (a_pending.parabolic) {
-				a_pending.parabolicBack = a_own->parabolicBack;
-				a_pending.parabolicBothSides = a_own->parabolicBothSides;
-				a_pending.parabolicSphere = a_own->parabolicSphere;
-				a_pending.parabolicPlane = a_own->parabolicPlane;
+				a_pending.parabolicBack = own->parabolicBack;
+				a_pending.parabolicBothSides = own->parabolicBothSides;
+				a_pending.parabolicSphere = own->parabolicSphere;
+				a_pending.parabolicPlane = own->parabolicPlane;
 			}
 			if (source == Api::ShadowSource::Focus) {
 				a_pending.focusTarget = request.focusTarget;
 				a_pending.focus = true;
 			}
-			return true;
-		}
-
-		/**
-		 * @brief Copies the engine's caster volume, which BSShadowDirectionalLight::UpdateCamera builds and FUN_1414f0920 tests.
-		 * It is much tighter than the cascade box. Focus views have none, because their descriptor indexes the focus array.
-		 */
-		void CaptureCasterVolume(PendingView& a_view, const ShadowViews::View& a_shadowView)
-		{
-			if (auto& lightData = const_cast<RE::BSShadowLight*>(a_shadowView.light)->GetRuntimeData();
-				!a_shadowView.focus && a_shadowView.descriptor < lightData.shadowmapDescriptors.size()) {
-				const auto* process = lightData.shadowmapDescriptors[a_shadowView.descriptor].cullingProcess;
-				if (process && process->doCustomCullPlanes) {
-					const auto& planes = process->customCullPlanes;
-					for (std::uint32_t p = 0; p < RE::NiFrustumPlanes::Planes::kTotal; ++p) {
-						a_view.cullPlanes[p][0] = planes.cullingPlanes[p].normal.x;
-						a_view.cullPlanes[p][1] = planes.cullingPlanes[p].normal.y;
-						a_view.cullPlanes[p][2] = planes.cullingPlanes[p].normal.z;
-						a_view.cullPlanes[p][3] = planes.cullingPlanes[p].constant;
-					}
-					a_view.cullPlaneMask = planes.activePlanes.underlying() & 0x3Fu;
-				}
-			}
-		}
-
-		/**
-		 * @brief Checks the block's CameraPosAdjust (c40) against the renderer's eye, and reports every 1000 views. a_captured: the block
-		 * is the engine's (CapturePerFrame), not DCLF's own camera's; only then can it have come from the cached copy.
-		 */
-		void CheckCapturedEye(const PendingView& a_view, std::uint32_t a_viewId, std::uint32_t a_renderMode, bool a_captured)
-		{
-			static std::uint64_t views = 0, fallback = 0, differ = 0;
-			static float largest = 0.0f;
-			static std::string first;
-			++views;
-			const auto* block = reinterpret_cast<const float*>(a_view.perFrame.data());
-			if (a_view.perFrameBytes >= 164 * sizeof(float)) {
-				const float d = std::max({ std::abs(block[160] - a_view.eye.x), std::abs(block[161] - a_view.eye.y), std::abs(block[162] - a_view.eye.z) });
-				if (d > 0.01f) {
-					++differ;
-					if (first.empty())
-						first = fmt::format("view {} mode {:#x}: block ({:.1f} {:.1f} {:.1f}), renderer ({:.1f} {:.1f} {:.1f})", a_viewId, a_renderMode, block[160], block[161],
-							block[162], a_view.eye.x, a_view.eye.y, a_view.eye.z);
-				}
-				largest = std::max(largest, d);
-			}
-			if (a_captured && !ConstantMirror::Get().Contents(*CS_ENGINE_READ(BoundState, BoundState, globals::game::perFrame).get()).size())
-				++fallback;
-			if (views == 1000) {
-				logger::info("[DCLF] shadow view capture: {} views, {} from the cached copy, {} whose b12 eye is not the renderer's (largest {:.2f}){}{}", views, fallback, differ,
-					largest, differ ? " <- CAPTURE" : " <- OK", first.empty() ? "" : "; first " + first);
-				views = fallback = differ = 0;
-				largest = 0.0f;
-				first.clear();
-			}
-		}
-
-		/**
-		 * @brief Captures VS_PerFrame (b12) now, before the next view rewrites it. Uses CS's cached copy until the constant
-		 * mirror has seen a write.
-		 */
-		void CapturePerFrame(PendingView& a_view)
-		{
-			auto& mirror = ConstantMirror::Get();
-			if (auto* perFrame = *CS_ENGINE_READ(BoundState, BoundState, globals::game::perFrame).get()) {
-				mirror.Watch(perFrame);
-				const auto contents = mirror.Contents(perFrame);
-				if (contents.size() >= 48 * sizeof(float)) {
-					a_view.perFrameBytes = static_cast<std::uint32_t>(std::min<std::size_t>(contents.size(), a_view.perFrame.size()));
-					std::memcpy(a_view.perFrame.data(), contents.data(), a_view.perFrameBytes);
-				}
-			}
-			if (!a_view.perFrameBytes) {
-				const auto& cached = CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
-				static_assert(sizeof(cached) >= 48 * sizeof(float) && sizeof(cached) <= 1024);
-				a_view.perFrameBytes = sizeof(cached);
-				std::memcpy(a_view.perFrame.data(), &cached, sizeof(cached));
-			}
-			std::memcpy(a_view.viewProj.data(), reinterpret_cast<const float*>(a_view.perFrame.data()) + 32, sizeof(float) * 16);
-			a_view.hasViewProj = true;
+			return own;
 		}
 	}
 
 	std::uint32_t IndirectDraws::ShadowViewCapacity()
 	{
-		// 0 means the engine draws every view.
+		// 0 means no view is drawn this frame.
 		auto& engine = *impl->shadowEngine;
-		if (!engine.SetupShadow() || engine.shadowPlacements.empty())
+		if (!engine.SetupShadow() || engine.shadowPlacements.empty()) {
+			LoadHold::NoteUndrawable(LoadHold::View::Shadow, "the shadow views have no resources or no placements");
 			return 0;
+		}
 		// The shadow maps were imported when the placements were built. The engine target set keeps their textures for the
 		// session, so they are never replaced.
 		if (Scene::FrameView::Get().NotDrawingYet())
@@ -262,23 +167,6 @@ namespace DCLF
 		impl->shadowEngine->pendingViews.clear();
 	}
 
-	void IndirectDraws::CaptureShadowView(std::uint32_t a_viewId, std::uint32_t a_renderMode)
-	{
-		// Nothing is drawn here. ExecuteShadowFrame draws the captured views later.
-		ScopedPerfEvent event("CS DCLF: shadow view capture");
-		(void)CaptureView(a_viewId, a_renderMode, nullptr, false);
-	}
-
-	bool IndirectDraws::CaptureNativeShadowView(std::uint32_t a_viewId, std::uint32_t a_renderMode, const float* a_parabola)
-	{
-		return CaptureView(a_viewId, a_renderMode, a_parabola, true);
-	}
-
-	std::size_t IndirectDraws::CapturedShadowViews() const
-	{
-		return impl->shadowEngine->pendingViews.size();
-	}
-
 	void IndirectDraws::TraceShadowViews(std::vector<ShadowViewTrace>& a_out) const
 	{
 		for (const auto& view : impl->shadowEngine->pendingViews) {
@@ -305,49 +193,20 @@ namespace DCLF
 		}
 	}
 
-	void IndirectDraws::DropShadowViewsFrom(std::size_t a_mark)
-	{
-		auto& pending = impl->shadowEngine->pendingViews;
-		for (std::size_t i = a_mark; i < pending.size(); ++i)
-			ShadowViews::Get().UndoCapture(pending[i].viewId);
-		if (a_mark < pending.size())
-			pending.resize(a_mark);
-	}
-
-	bool IndirectDraws::CaptureView(std::uint32_t a_viewId, std::uint32_t a_renderMode, const float* a_parabola, bool a_native)
+	std::string IndirectDraws::CaptureShadowView(std::uint32_t a_viewId, std::uint32_t a_renderMode, const std::array<float, 2>& a_parabola)
 	{
 		const auto start = std::chrono::steady_clock::now();
 		auto& engine = *impl->shadowEngine;
-		if (!a_native)
-			++shadowStats.views;
-		auto& pipelines = DrawPipelines::Get();
-		// A native view that fails goes back to the engine, which captures it again, so only engine views count.
-		auto notReady = [&](ShadowNotReady a_reason) {
-			if (a_native)
-				return false;
-			++shadowStats.notReady;
-			++shadowStats.notReadyReasons[static_cast<std::size_t>(a_reason)];
-			if (a_renderMode >= PassCapture::kFirstShadowMode)
-				engine.ShadowsNotDrawn(shadowStats);
-			return false;
-		};
-		if (!pipelines.Enabled() || !TicketUtilityShader() || !engine.SetupShadow())
-			return notReady(ShadowNotReady::Setup);
+		if (!DrawPipelines::Get().Enabled() || !TicketUtilityShader() || !engine.SetupShadow())
+			return "the shadow resources or the Utility shader are not set up";
 		// The scene tables are not read here. ExecuteShadowFrame checks them.
 		const auto* shadowView = ShadowViews::Get().At(a_viewId);
 		if (!shadowView)
-			return notReady(ShadowNotReady::Tables);
-		if (a_renderMode < PassCapture::kFirstShadowMode || a_renderMode >= PassCapture::kFirstShadowMode + kShadowModeCount)
-			return notReady(ShadowNotReady::Tables);
-		// Not covered this frame, so the engine drew it.
-		if (!shadowView->covered) {
-			++shadowStats.uncovered;
-			return false;
-		}
+			return "the frame's shadow view list does not hold it";
+		if (!shadowView->covered)
+			return "the light selection dropped it, or no shadow source draws its kind";
 		// The target is predicted. A cascade's first capture each frame is its volumetric copy.
-		// A native view counts only once it is captured, since a failure hands the light back to the engine.
-		const std::uint32_t occurrence = a_native ? ShadowViews::Get().CapturesOf(a_viewId) : ShadowViews::Get().NextCapture(a_viewId);
-		const bool copyDraw = shadowView->volumetricCopy && occurrence == 0;
+		const bool copyDraw = ShadowViews::Get().NextCapture(a_viewId) == 0 && shadowView->volumetricCopy;
 		const std::uint32_t target = copyDraw ? static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kVOLUMETRIC_LIGHTING_SHADOWMAPS_ESRAM) : shadowView->drawTarget;
 		const std::uint32_t slice = shadowView->drawSlice;
 		const std::uint32_t targetIndex = target == RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM                     ? 0u :
@@ -356,54 +215,24 @@ namespace DCLF
 		                                                                                                                     ~0u;
 		// The volumetric copy holds only volumetric-only casters, batch group 15 with flag 0x100.
 		const bool volumetricCopy = target == RE::RENDER_TARGETS_DEPTHSTENCIL::kVOLUMETRIC_LIGHTING_SHADOWMAPS_ESRAM;
-		if (targetIndex == ~0u || !engine.ImportShadowDepth(targetIndex, target)) {
-			// An unexpected target. Logged once per target.
-			if (target < 32 && !((engine.shadowLoggedTargets >> target) & 1)) {
-				engine.shadowLoggedTargets |= 1u << target;
-				logger::info("[DCLF] shadow view {} ({}, light {} descriptor {}, mode {:#x}) draws into depth target {} slice {}; it stays native",
-					a_viewId, ShadowViews::KindName(shadowView->kind), shadowView->lightIndex, shadowView->descriptor, a_renderMode, target, slice);
-			}
-			return notReady(ShadowNotReady::Depth);
-		}
-		// An engine view: read the table entry now, because CS's ShadowmapCascadeRasterizerFix swaps in per-cascade bias copies only for
-		// this window. Use cull mode 1, not the renderer's, which is whatever drew last. Fall back to 0 for views like the volumetric copy.
-		// A native view takes its placement's state, which an engine view must match.
-		std::uint32_t rasterState = 0;
-		if (!a_native) {
-			auto& shadowState = CS_ENGINE_READ(ShadowState, CapturePoint, globals::game::shadowState)->GetRuntimeData();
-			rasterState = EngineRasterStateId(shadowState.rasterStateFillMode, 1, shadowState.rasterStateDepthBiasMode, shadowState.rasterStateScissorMode, a_renderMode);
-			if (rasterState == 0)
-				rasterState = EngineRasterStateId(shadowState.rasterStateFillMode, 0, shadowState.rasterStateDepthBiasMode, shadowState.rasterStateScissorMode,
-					a_renderMode);
-			if (rasterState == 0)
-				return notReady(ShadowNotReady::RasterState);
-		}
+		if (targetIndex == ~0u || !engine.ImportShadowDepth(targetIndex, target))
+			return fmt::format("the {} view draws into depth target {} slice {}, which is no shadow map the epoch imports", ShadowViews::KindName(shadowView->kind), target,
+				slice);
 
-		auto& view = engine.pendingViews.emplace_back();
-		const auto drop = [&](ShadowNotReady a_reason) {
-			engine.pendingViews.pop_back();
-			return notReady(a_reason);
-		};
+		Draws::PendingView view;
 		view.viewId = a_viewId;
 		view.renderMode = a_renderMode;
 		view.modeIndex = a_renderMode - PassCapture::kFirstShadowMode;
 		view.targetIndex = targetIndex;
 		view.slice = slice;
-		view.rasterState = rasterState;
 		view.casterClass = volumetricCopy ? 1u : 0u;
 		view.sunView = shadowView->kind == ShadowViews::Kind::Directional && !shadowView->focus;
-		if (a_native)
-			CaptureViewFormat(view, target);
-		else
-			CaptureViewTarget(view, target);
-		const std::uint32_t sceneFrame = Scene::FrameView::Get().SceneStep();
-		const ShadowCameras::Camera* ownView = nullptr;
-		const bool owned = OwnViewOf(*shadowView, sceneFrame, view, ownView) && ApplyOwnViewport(view, ownView, target);
-		// A native view has no engine camera block to fall back to.
-		if (a_native && !owned)
-			return drop(ShadowNotReady::Setup);
+		CaptureViewFormat(view, target);
+		const auto* camera = OwnCameraOf(*shadowView, Scene::FrameView::Get().SceneStep(), view);
+		if (!camera || !ApplyOwnViewport(view, *camera, target))
+			return fmt::format("its {} source has no camera for it", ShadowViews::KindName(shadowView->kind));
 		// A focus view draws over its whole slice. See FocusToSlice.
-		if (owned && shadowView->focus)
+		if (shadowView->focus)
 			if (auto* texture = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[target].texture) {
 				D3D11_TEXTURE2D_DESC desc{};
 				texture->GetDesc(&desc);
@@ -412,57 +241,30 @@ namespace DCLF
 				view.width = desc.Width;
 				view.height = desc.Height;
 			}
-		// The view must match a placement's mode and state and be the only view there this frame. Otherwise it is a defect.
-		{
-			const std::size_t placement = engine.PlacementOf(view);
-			if (a_native && placement != SIZE_MAX)
-				view.rasterState = rasterState = engine.shadowPlacements[placement].rasterState;
-			const std::span<const Draws::PendingView> others(engine.pendingViews.data(), engine.pendingViews.size() - 1);
-			std::string defect;
-			if (placement == SIZE_MAX)
-				defect = "at no placement";
-			else if (const auto& p = engine.shadowPlacements[placement]; p.rasterState != rasterState || p.modeIndex != view.modeIndex)
-				defect = fmt::format("at placement {} (mode {}, state {}) with mode {}, state {}", placement, p.modeIndex, p.rasterState, view.modeIndex, rasterState);
-			else if (std::any_of(others.begin(), others.end(), [&](const PendingView& a_other) { return a_other.slot == p.slot; }))
-				defect = fmt::format("at placement {}, which a view of the frame already drew at", placement);
-			if (!defect.empty()) {
-				if (engine.placementDefectsLogged++ < 16)
-					logger::warn("[DCLF] shadow view {} ({}, mode {:#x}) drew into target {} slice {} at ({} {}) {}x{} {} <- PLACEMENT", a_viewId,
-						ShadowViews::KindName(shadowView->kind), a_renderMode, targetIndex, slice, view.x, view.y, view.width, view.height, defect);
-				return drop(ShadowNotReady::Placement);
-			}
-			view.slot = engine.shadowPlacements[placement].slot;
-		}
-		// DCLF's own camera brings its caster volume (ApplyOwnCamera); only an engine-camera view reads the light's.
-		if (!owned)
-			CaptureCasterVolume(view, *shadowView);
-		// PerTechnique (b0). ParabolaParam comes from the same two engine globals SetupTechnique reads, or a native paraboloid's values.
-		{
-			static const REL::Relocation<float*> parabolaRadius{ REL::Offset(Engine::Address::kParabolaRadius) };
-			static const REL::Relocation<float*> parabolaSide{ REL::Offset(Engine::Address::kParabolaSide) };
-			const float radius = a_parabola ? a_parabola[0] : *parabolaRadius.get();
-			view.viewBlock[4] = radius != 0.0f ? 1.0f / radius : 0.0f;
-			view.viewBlock[5] = a_parabola ? a_parabola[1] : *parabolaSide.get();
-			// c2 is unused. Records are absolute and Utility.hlsl subtracts the view's CameraPosAdjust.
-			view.viewBlock[8] = view.viewBlock[9] = view.viewBlock[10] = 0.0f;
-			// c2.w: the sun trace's slot bits (SetShadowTraceBits), 0 outside a shot set.
-			view.viewBlock[11] = static_cast<float>(shadowTraceBits);
-		}
-		// With DCLF's own camera, the engine's block is not captured.
-		if (!owned)
-			CapturePerFrame(view);
-		if (owned)
-			ApplyOwnCamera(view, *ownView);
+		// The view must match a placement's mode and be the only view there this frame. It draws with the placement's rasterizer state.
+		const std::size_t index = engine.PlacementOf(view);
+		const auto* placement = index != SIZE_MAX ? &engine.shadowPlacements[index] : nullptr;
+		const char* defect = !placement ? "no placement is there" : placement->modeIndex != view.modeIndex                                                                            ? "the placement there has another mode" :
+		                                                        std::ranges::any_of(engine.pendingViews, [&](const PendingView& a_other) { return a_other.slot == placement->slot; }) ? "another view of the frame draws there" :
+		                                                                                                                                                                                nullptr;
+		if (defect)
+			return fmt::format("the {} view draws into target {} slice {} at ({} {}) {}x{}: {}", ShadowViews::KindName(shadowView->kind), targetIndex, slice, view.x, view.y,
+				view.width, view.height, defect);
+		view.slot = placement->slot;
+		view.rasterState = placement->rasterState;
+		// PerTechnique (b0). c2 is unused, since records are absolute and Utility.hlsl subtracts the view's CameraPosAdjust.
+		view.viewBlock[4] = a_parabola[0] != 0.0f ? 1.0f / a_parabola[0] : 0.0f;
+		view.viewBlock[5] = a_parabola[1];
+		// c2.w: the sun trace's slot bits (SetShadowTraceBits), 0 outside a shot set.
+		view.viewBlock[11] = static_cast<float>(shadowTraceBits);
+		ApplyOwnCamera(view, *camera);
 		// Must come after ApplyOwnCamera.
-		if (owned && shadowView->focus)
-			FocusToSlice(view, *ownView, target);
-		if (a_native) {
-			(void)ShadowViews::Get().NextCapture(a_viewId);
-			++shadowStats.views;
-		}
-		CheckCapturedEye(view, a_viewId, a_renderMode, !owned);
+		if (shadowView->focus)
+			FocusToSlice(view, *camera, target);
+		engine.pendingViews.push_back(std::move(view));
+		++shadowStats.views;
 		shadowStats.captureMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-		return true;
+		return {};
 	}
 
 	bool ShadowEngine::PlaceOcclusion(std::uint32_t a_view)

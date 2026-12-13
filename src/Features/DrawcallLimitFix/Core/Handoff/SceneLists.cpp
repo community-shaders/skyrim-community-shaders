@@ -302,6 +302,8 @@ namespace DCLF
 
 	void PrimaryCull::PublishListFilter()
 	{
+		if (!engineLists)
+			return;
 		++listStats.frames;
 		listsFiltered.store(false, std::memory_order_release);
 		listFilter.store(nullptr, std::memory_order_release);

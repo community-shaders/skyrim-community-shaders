@@ -648,18 +648,6 @@ void DrawcallLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE
 	func(a_pass, a_technique, a_alphaTest, a_renderFlags);
 }
 
-void DrawcallLimitFix::Hooks::BSShaderAccumulator_FinishAccumulating::thunk(RE::BSGraphics::BSShaderAccumulator* a_accumulator, std::uint32_t a_renderFlags)
-{
-	func(a_accumulator, a_renderFlags);
-	const auto mode = static_cast<std::uint32_t>(a_accumulator->GetRuntimeData().renderMode);
-	if (mode < 0xD || mode > 0xF)
-		return;  // shadow-map modes only: plain, clamped, paraboloid
-	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::ShadowViewCapture);
-	const auto view = DCLF::ShadowViews::Get().ViewOfAccumulator(a_accumulator);
-	if (view != ~0u)
-		DCLF::IndirectDraws::Get().CaptureShadowView(view, mode);
-}
-
 namespace
 {
 	// Hooks::Install's sites. Preflight checks the same ones.
@@ -687,8 +675,6 @@ void DrawcallLimitFix::Hooks::Preflight()
 
 void DrawcallLimitFix::Hooks::Install()
 {
-	stl::write_vfunc<0x2A, BSShaderAccumulator_FinishAccumulating>(RE::VTABLE_BSShaderAccumulator[0]);
-	logger::info("[DCLF] shadow view hook installed on BSShaderAccumulator::FinishAccumulatingPreResolveDepth");
 	// The diagnostics' sites may already be redirected by another plugin, so only check for a CALL rel32, as write_thunk_call needs.
 	const auto isCall = [](std::uintptr_t a_site) { return *reinterpret_cast<const std::uint8_t*>(a_site) == 0xE8; };
 	// The main camera's depth pass, hooked where Terrain Blending hooks it.

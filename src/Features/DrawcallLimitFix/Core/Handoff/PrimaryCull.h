@@ -211,6 +211,7 @@ namespace DCLF
 		 * @brief Render thread, at the scene phase's end. Publishes which roots this frame's scene lists leave out.
 		 * Admitted, unwalked entries leave the lists when the full-frustum exclusion removes them from the cascades, since DCLF draws
 		 * both occlusion maps. Depending on the mode, the lists are kept, rebuilt by DCLF, or engine-built and filtered.
+		 * Nothing without the engine's lists (native).
 		 */
 		void PublishListFilter();
 		/** @brief Render thread. Whether this frame's scene lists leave DCLF's roots out. */
@@ -286,7 +287,11 @@ namespace DCLF
 		bool MarkFilterDirty(std::uint32_t a_entries, bool a_sunOff, Api::ShadowListExclusion& a_exclusion);
 		std::shared_ptr<ListFilter> JudgeFilterEntries(std::uint32_t a_entries, bool a_sunOff, bool a_all);
 		/** @brief Render thread. An entry's verdict may have moved, so judge it again in the next filter. */
-		void NoteFilterEntry(std::uint32_t a_e) { filterDirty.push_back(a_e); }
+		void NoteFilterEntry(std::uint32_t a_e)
+		{
+			if (engineLists)
+				filterDirty.push_back(a_e);
+		}
 		/** @brief The build's job, Keep mode. Applies a filter's delta to the kept lists. False when they need a rebuild. */
 		bool ApplyFilterDelta(const ListFilter& a_filter);
 		/** @brief Whether the exterior lists can be kept, and the globals' witness. */
@@ -376,6 +381,8 @@ namespace DCLF
 		bool installed = false;
 		// Native: no engine cull runs and the engine-drawn parts are not drawn, so a mixed entry is stood in like a whole one.
 		bool mixedStoodIn = false;
+		// Guest: the engine builds its scene lists and culls over them. Native runs neither, so it makes no filter for them.
+		bool engineLists = false;
 
 		/** @brief Per candidate entry, from the snapshot's plan (PlanFromMirror). */
 		enum class EntryPlan : std::uint8_t
