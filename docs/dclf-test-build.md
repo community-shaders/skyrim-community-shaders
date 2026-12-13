@@ -120,7 +120,8 @@ background when the game starts, so a change applies at the next launch. Leave i
 - **Memory trace (RMV)**: every GPU memory allocation since the game started, written when the capture ends. It costs little
   while the game runs, but the file grows with the session and can reach hundreds of MB. A file over 512 MB stays where it is
   and the capture's `manifest.json` names it.
-- **Crash dump (RGD)**: when the GPU crashes or hangs, a dump and its summaries. The GPU runs somewhat slower with it on (on
+- **Crash dump (RGD)**: don't use it unless the developer asks for this mode by name. On an RX 7800 XT it froze or crashed the
+  game at start, and the PC once crashed while AMD's tool was starting. When it works: if the GPU crashes or hangs, a dump and its summaries. The GPU runs somewhat slower with it on (on
   native Direct3D 12 the slower, detailed analysis is left off). After a crash, start the game again and take a capture: it
   includes this session's and the previous session's dumps.
 

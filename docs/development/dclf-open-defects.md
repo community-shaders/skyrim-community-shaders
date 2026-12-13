@@ -110,7 +110,8 @@ Known gaps in the ORG ports of Community Shaders features.
     `SceneCapture`, and catch it with a hang/crash dump.
 -   **Native Vulkan: Physical Lens's ghosts and starburst lose the device on the RX 6600.** Seen in
     `cs.pp.physical-lens.request-plans` with frame generation off (`native-vulkan+fg-fx`). The lens image mapping and
-    Camera FX are fine. **Next:** reproduce with `DXVK_DEBUG=hang` and the RGD crash flow on Vulkan only.
+    Camera FX are fine. **Next:** reproduce with `DXVK_DEBUG=hang`. AMD's crash capture can't be used (see "AMD's crash
+    capture" under "Crashes and hangs").
 -   **Guest's open water is about 4 brighter than D3D11 and native, with or without SSR** (`river-match`, Dynamic
     Cubemaps' SSR off: guest 129.1-129.7, native Vulkan 124.7-126.2, D3D11 126.1). **Narrowed to Skylighting's probe
     field:** with its minimum visibilities at 1, guest and native match. The water draw's inputs, its pre-exposure,
@@ -233,6 +234,29 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     address. Last checkpoints: `command list end` and `copy Engine::kPLAYER_FACEGEN_TINT to Native::Texture2D`. **Next:**
     on a repeat, check the facegen tint copy's destination extent and lifetime. The fault report names the placed image or
     gap and any recently destroyed image.
+-   **The device is lost under heavy texture moves, in the first load (RX 7800 XT, native Vulkan and guest). Set aside.**
+    3 of 61 runs with 64 texture moves a frame (`org.move_load=64`), 0.4 to 0.5 s after the world first showed behind the
+    loading screen. None of 24 runs with normal moves or none, which is too few to clear normal play.
+    - Windows logged event 141 (a GPU engine stopped answering) within seconds of each loss, so the stuck work dates from the
+      loading screen. The graphics queue still seemed to finish frames, which points at the copy or compute queue. That is
+      inferred: the crash markers were off in all three runs (`dxvk.debug = ""`), so nothing named the work.
+    - Validation with the same load and the synchronization checks was clean.
+    - **To repeat it:** a cs-test config with `org.move_load=64`, `game.uncapped=true` and `run.exclusive=true` that exits 400
+      frames after `world-ready`, about 40 s a run. Keep `dxvk.debug = "hang"` on. About 60 runs are needed to be 95 % sure of
+      a loss. Each loss resets the GPU, so ask whoever uses the PC first.
+    - **Next:** start with native Vulkan, where every command list is ours. If the markers show every list idle, BasicRHI's Vulkan
+      backend needs a record of its last submissions for each queue, as its D3D12 backend has (`BASICRHI_DX12_SUBMIT_LOG`), and
+      more than its 1,024 marker slots, which later lists reuse.
+-   **AMD's crash capture (the menu's "Crash dump (RGD)") doesn't work with the game on Vulkan. Set aside.** RX 7800 XT, driver
+    32.0.32029.2010, RadeonDeveloperPanelCLI 3.5.1. Other cards and drivers weren't tried. No capture was ever written.
+    - With an integrated AMD GPU's Vulkan driver installed too, the game froze in `vkCreateDevice`. With only the card's driver
+      visible (`VK_DRIVER_FILES`) it got past that.
+    - Then the driver crashed under `vkCreateGraphicsPipelines`, 3 of 3 runs. A 100-line Vulkan program with one pipeline crashed
+      at the same address, so the fault isn't ours. The profile and memory modes passed with that program.
+    - The PC itself bugchecked (0x3B, in `amdfendr.sys`, AMD Crash Defender) as the tool was started again after about 30
+      sessions, nearly all ended by killing it. That the tool caused it is likely by timing, not proven.
+    - The menu still offers the mode. **Next:** only with a newer driver or tool, and not on a PC somebody needs. Try the small
+      program first. Until then use the crash markers (`DXVK_DEBUG=hang`).
 -   **NVIDIA: a thread spins in `vkResetCommandBuffer` while every queue's progress is complete.** Twice (`menu-scenes`,
     `land-cocs`), both times in the first frame after another thread took the rendering over. No ordering fault was found
     on CS's side. **Next:** on a repeat, find the hang report's "has been in vkResetCommandBuffer" line. If the submission

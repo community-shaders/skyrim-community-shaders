@@ -225,7 +225,8 @@ Report what your change adds or saves in its own passes, hooks or jobs. A whole 
   lost device: without it the loss says nothing.
 - Then run the same steps with `--set org.validation=true` (native) or `--set dxvk.debug=validation` (guest).
 - Leave the menu's "Crash dump (RGD)" mode off. On an RX 7800 XT, AMD's crash capture froze the game at start or crashed it at its
-  first pipelines. The RGP profile mode is separate and not affected.
+  first pipelines, and the PC once crashed while AMD's tool was starting ([details](./dclf-open-defects.md#crashes-and-hangs)). The
+  RGP profile mode worked in a small test program.
 - `ORG_RELOCATION_POISON=1` and `BASICRHI_VK_VIEW_REF_POISON=1` turn late reads of freed memory into visible faults.
 - An intermittent fault needs many runs. At one loss in twenty, 14 clean runs are a coin toss and about 60 are 95 % sure. Run the
   unfixed build again at the end, to show that it still fails.
