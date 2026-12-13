@@ -2182,7 +2182,7 @@ namespace Util
 			return icons.grass.texture;
 		} else if (strcmp(categoryKey, "Lighting") == 0) {
 			return icons.lighting.texture;
-		} else if (strcmp(categoryKey, "Sky") == 0) {
+		} else if (strcmp(categoryKey, "Sky & Weather") == 0) {
 			return icons.sky.texture;
 		} else if (strcmp(categoryKey, "Landscape & Textures") == 0) {
 			return icons.landscape.texture;

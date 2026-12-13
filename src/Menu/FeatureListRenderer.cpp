@@ -520,7 +520,7 @@ std::string FeatureListRenderer::TranslateCategory(std::string_view category)
 	if (category == FeatureCategories::kOther)
 		return T("feature.category.other", "Other");
 	if (category == FeatureCategories::kSky)
-		return T("feature.category.sky", "Sky");
+		return T("feature.category.sky", "Sky & Weather");
 	if (category == FeatureCategories::kUtility)
 		return T("feature.category.utility", "Utility");
 	if (category == FeatureCategories::kWater)
