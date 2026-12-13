@@ -3049,7 +3049,8 @@ DCLF draws the water reflection cube map's plain faces as a view of the one scen
 with set phase `kSetReflection` and view bit `kViewReflection`.
 -   **Members**: objects with a LOD technique (`LodLightingTechnique`: 9, 13, 15, 18), joined once their pipeline slot's forward
     pipeline is built (`PhaseReady`), and the faces' tree LOD. A face is plain (mode 0) or has no sky (mode `0x19`,
-    bReflectSky off). One with silhouettes (`0x1B`) is not drawn, a tap error that names it.
+    bReflectSky off). Without a sky, or where the sky shows nothing, it is cleared to the engine's clear colour and holds its LOD.
+    One with silhouettes (`0x1B`) is not drawn, a tap error that names it.
 -   **In the depth epoch, at the depth commit** (`Features/Reflection/ReflectionEpoch.cpp`; the `reflection` epoch is hosted by `main.depth`:
     "The schedule"). `TESWaterReflections::Update` renders one face per call, twice a frame, before the depth pass, and nothing between a
     face render and the water's read of the cube touches it, so drawing in the depth epoch is still before the water reads it; the depth
@@ -3327,11 +3328,10 @@ menus' scenes; `Features/`), and what no one draws yet is a gap:
     wireframe, the effect Lighting variant without Light Limit Fix, projected UV, unrecognised blend pairs, membrane, strip and mesh
     particle systems, skins or nested billboards under billboards, Lighting leaves under billboards), and an object whose geometry
     buffer the game can map (`UnstableBuffer`; none in Whiterun with this load order, a RaceMenu body morph elsewhere). The log names
-    them, each name once and up to 16 a reason, hidden objects apart (`RefusedNames`). An object of which nothing would show is not
-    named: its blend or alpha test hides transparent texels, and its material's alpha or its diffuse texture is clear everywhere, as in
-    an unused overlay slot. It is looked at again while it is refused, so a slot that gets a texture is named then.
+    them, each name once and up to 16 a reason, hidden objects apart (`RefusedNames`). A name may be of an object of which nothing
+    would show, such as an unused overlay slot.
 -   **Objects still waiting**: not yet a member, a pair a register is missing for, a texture still importing.
--   **By view**: first-person refraction; the reflection's modes `0x19` and `0x1B`; a shadow view whose
+-   **By view**: first-person refraction; the reflection's mode `0x1B`; a shadow view whose
     rasterizer state no pipeline expresses (wireframe, or no depth clip without depth clamp).
 
 In plain D3D11 DCLF is not installed and the engine draws everything.

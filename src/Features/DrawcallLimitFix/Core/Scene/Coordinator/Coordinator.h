@@ -872,15 +872,8 @@ namespace DCLF
 		/** @brief True when the kept record stands. Otherwise the entry is evaluated in full for the write. */
 		bool MergeLight(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer);
 		bool MergeWrite(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer, Ineligible& a_bucket);
-		/**
-		 * @brief Names an object the main passes do not take for a lasting reason, since nothing else draws it. One that shows nothing
-		 * waits in refusedNames until it does. a_shadowOnly: its shadow has a record.
-		 */
+		/** @brief Names an object the main passes do not take for a lasting reason, since nothing else draws it. a_shadowOnly: its shadow has a record. */
 		void NoteRefused(RE::BSGeometry* a_geometry, Ineligible a_reason, bool a_shadowOnly);
-		/** @brief False when it shows nothing now, or its texture is not read yet. */
-		bool NameRefused(const SceneCapture::LeafView& a_leaf, const RE::BSGeometry* a_geometry, Ineligible a_reason, bool a_shadowOnly);
-		/** @brief A walk's end: the waiting objects, every few walks. */
-		void LookAtRefusedAgain();
 		RefusedNames refusedNames;
 		void NoteUnstable(RE::BSGeometry* a_geometry, const SceneCapture::GeometryRecord& a_record);
 		std::uint32_t unstableLogged = 0;  // NoteUnstable's lines, this session

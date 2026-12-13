@@ -236,8 +236,6 @@ namespace DCLF::SceneCapture
 		const void* diffuseView = nullptr;
 		// Held because a texture swap may free the view before the scene work binds it. Not compared.
 		winrt::com_ptr<ID3D11ShaderResourceView> diffuseHeld;
-		// The diffuse texture's path. Changes with the view. Not compared.
-		RE::BSFixedString diffuseName;
 		const void* fadeNode = nullptr;
 		const void* emissive = nullptr;
 		bool controllers = false;
