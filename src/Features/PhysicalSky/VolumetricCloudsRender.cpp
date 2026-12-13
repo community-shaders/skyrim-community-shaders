@@ -877,7 +877,7 @@ void PhysicalSky::RenderVolumetricCloudMainTrace(VolumetricCloudRenderState& f)
 		auto& cloudShadows = globals::features::cloudShadows;
 		auto* cloudShadowLayer = cloudShadows.loaded ? cloudShadows.texCloudShadowLayers[CloudShadows::kMaxCloudLayers - 1] : nullptr;
 		std::array<ID3D11ShaderResourceView*, 2> apShadowSrvs = {
-			terrainShadows.IsShadowMapReady() ? terrainShadows.texShadowHeight->srv.get() : nullptr,
+			terrainShadows.IsShadowMapReady() ? terrainShadows.GetShadowHeightSRV() : nullptr,
 			cloudShadowLayer ? cloudShadowLayer->srv.get() : nullptr
 		};
 		ID3D11ShaderResourceView* directionalShadowLights = globals::deferred->directionalShadowLights ?

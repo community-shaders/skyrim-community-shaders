@@ -408,17 +408,16 @@ bool TerrainShadows::IsHeightMapReady()
 
 bool TerrainShadows::IsShadowMapReady()
 {
-	// The D3D11 shadow height map: callers bind texShadowHeight. On the render graph it is the graph's (GetShadowHeightSRV).
-	return loaded && settings.EnableTerrainShadow && IsHeightMapReady() && texShadowHeight && !needPrecompute;
+	// On the render graph, the shadow height map is not the heightmap's until its first refresh ran there.
+	return loaded && settings.EnableTerrainShadow && IsHeightMapReady() && GetShadowHeightSRV() && !needPrecompute && !ORGTerrainShadows::Get().NeedsRefresh();
 }
 
 TerrainShadows::PerFrame TerrainShadows::GetCommonBufferData()
 {
 	bool isHeightmapReady = IsHeightMapReady();
 
-	// On the render graph, the shadow height map is not the heightmap's until its first refresh ran there.
 	PerFrame data = {
-		.EnableTerrainShadow = settings.EnableTerrainShadow && isHeightmapReady && GetShadowHeightSRV() && !needPrecompute && !ORGTerrainShadows::Get().NeedsRefresh(),
+		.EnableTerrainShadow = IsShadowMapReady(),
 	};
 
 	if (isHeightmapReady) {
