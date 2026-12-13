@@ -112,9 +112,7 @@ the shell runs after Core's scene events and before DCLF's own engine hooks and 
 An integration (a CS feature DCLF supports) is an `Api::Feature` too, listed in `Integrations/IntegrationList.cpp` (`Integrations::List`,
 ordered as `Features/FeatureList.cpp` is) and installed by `Extensions::InstallFeatures(features, integrations)` after every feature and
 before the resolutions, so what it registers may name what a feature registered (Integrations/AdvancedSkin's wetness: Features/Actors'
-published actor-owned class). It has no early or source hooks (the install fails otherwise). Its parities are in
-`Integrations/<X>/Diagnostics/`, called from the Diagnostics observers that report them (CaptureParity's skin line, SceneFrameLines'
-shading line), their text unchanged.
+published actor-owned class). It has no early or source hooks (the install fails otherwise).
 
 | Contract | Header | What a feature gets |
 | --- | --- | --- |
