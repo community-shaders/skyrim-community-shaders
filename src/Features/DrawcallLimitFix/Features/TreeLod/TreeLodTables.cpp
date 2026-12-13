@@ -18,6 +18,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/Diagnostics/TreeLodEvents.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Draws/LeaseEvents.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Features/TreeWind.h"
 
@@ -173,6 +174,7 @@ namespace DCLF::Features::TreeLod
 			}
 			for (const std::uint32_t mesh : meshes) {
 				const auto& row = a_mirror.MeshSlotRow(mesh);
+				Diagnostics::NoteMeshRowSent("tree LOD", mesh, a_mirror.MeshIn(mesh));
 				a_uploads(a_tables.meshes, &row, sizeof(row), std::uint64_t(mesh) * sizeof(MeshRow));
 			}
 			a_tables.slotsSent += slots.size();

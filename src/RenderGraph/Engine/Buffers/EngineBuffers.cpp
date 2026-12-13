@@ -10,19 +10,20 @@
 #include <Render/FrameArena.h>
 
 #include "RenderGraph/Engine/Buffers/BufferBacking.h"
+#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "RenderGraph/UndeclaredAccess.h"
 #include "Utils/Align.h"
+#include "Utils/Logging.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/ResourceUseDeclaration.h>
+#include <Resources/RangePool.h>
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/Buffers/VersionedBuffer.h>
 #include <rhi.h>
-#include <rhi_allocator.h>
 #include <rhi_feature_info.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/Runtime/IUploadService.h>
@@ -38,7 +39,7 @@ namespace RenderGraph::Engine::Buffers
 		namespace
 		{
 			/** @brief Raw views load whole words, so a buffer is a whole number of them. */
-			UINT WholeWords(UINT a_bytes) { return Util::AlignUp<UINT>(a_bytes, 4); }
+			std::uint64_t WholeWords(std::uint64_t a_bytes) { return Util::AlignUp<std::uint64_t>(a_bytes, 4); }
 
 			/** @brief The D3D11 buffer over a graph buffer. A failure is fatal. */
 			winrt::com_ptr<ID3D11Buffer> Wrap(RenderGraphRuntime& a_runtime, org::Buffer& a_buffer, const D3D11_BUFFER_DESC& a_desc)
@@ -71,7 +72,7 @@ namespace RenderGraph::Engine::Buffers
 				return std::nullopt;
 			try {
 				org::Resource::ScopedECSRegistrationSuppression suppressECS;
-				const UINT bytes = WholeWords(a_desc.ByteWidth);
+				const std::uint64_t bytes = WholeWords(a_desc.ByteWidth);
 				auto buffer = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, RingHeap(*host), bytes);
 				buffer->SetName(a_name);
 				void* data = nullptr;
@@ -87,35 +88,26 @@ namespace RenderGraph::Engine::Buffers
 			}
 		}
 
-		std::optional<Backing> MakeStaticBacking(const D3D11_BUFFER_DESC& a_desc, const void* a_contents, const char* a_name)
+		winrt::com_ptr<ID3D11Buffer> GeometryView(const D3D11_BUFFER_DESC& a_desc, std::shared_ptr<org::RangeItem> a_item)
 		{
 			auto& runtime = RenderGraphRuntime::Get();
-			auto* host = runtime.Host();
-			if (!runtime.IsActive() || !host || !a_desc.ByteWidth)
-				return std::nullopt;
-			try {
-				// Also made on loader threads, but the host's world belongs to the render thread.
-				org::Resource::ScopedECSRegistrationSuppression suppressECS;
-				const UINT bytes = WholeWords(a_desc.ByteWidth);
-				const rhi::ma::AllocationOwnerScope owner("Game/Engine/Geometry");
-				auto buffer = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, bytes);
-				buffer->SetName(a_name);
-				// Staged on this thread. The next graph submission copies it behind a full barrier before its own work, so the
-				// submission that first draws the buffer finds it filled.
-				auto& uploads = org::host::GetRuntime(*host).Uploads();
-				if (!uploads)
-					RenderGraph::Fatal("engine buffers", "the graph has no upload service");
-				const auto target = org::runtime::UploadTarget::FromShared(buffer);
-				uploads->UploadData(a_contents, a_desc.ByteWidth, target, 0, __FILE__, __LINE__);
-				if (bytes > a_desc.ByteWidth) {
-					static constexpr std::uint32_t kZero = 0;
-					uploads->UploadData(&kZero, bytes - a_desc.ByteWidth, target, a_desc.ByteWidth, __FILE__, __LINE__);
-				}
-				auto guest = Wrap(runtime, *buffer, a_desc);
-				return Backing{ std::move(buffer), std::move(guest), nullptr };
-			} catch (const std::exception& e) {
-				RenderGraph::Fatal("engine buffers", fmt::format("a static buffer could not be made ({})", e.what()));
+			const auto range = a_item->Current();
+			const auto& name = range->Resource()->GetName();
+			if (Native::Active())
+				return Native::WrapGeometry(std::move(a_item), a_desc, name.c_str());
+			if (range->Offset())
+				RenderGraph::Fatal("engine buffers", fmt::format("'{}' starts at byte {}, and DXVK wraps a buffer from its first byte only", name, range->Offset()));
+			auto guest = Wrap(runtime, *range->Resource(), a_desc);
+			// DXVK's own context casts what it is given, so use a handle only where the engine's context unwraps it.
+			if (Tripwire::GuestContextInstalled()) {
+				Tripwire::Options options;
+				options.name = name;
+				options.geometry = std::move(a_item);
+				return Tripwire::CreateBuffer(a_desc, std::move(options), guest.get());
 			}
+			if (!Tripwire::AttachGraphResource(guest.get(), {}, {}, std::move(a_item)))
+				RenderGraph::Fatal("engine buffers", "a static buffer could not be tied to its DXVK buffer");
+			return guest;
 		}
 
 		winrt::com_ptr<ID3D11Buffer> EngineView(const D3D11_BUFFER_DESC& a_desc, const Backing& a_backing, const char* a_name)
@@ -177,18 +169,20 @@ namespace RenderGraph::Engine::Buffers
 
 		using Arg = std::uint64_t;
 
-		/** @brief The ORG buffer's name: the creator's kind of geometry, and VB or IB. */
-		const char* BufferName(detail::Creator a_creator, bool a_vertex)
+		constexpr std::uint32_t kLargeIndexBuffer = 16u << 20;
+
+		/** @brief What the pool's reports and the buffer's name call it: the creator's kind of geometry, and VB or IB. */
+		const char* KindName(detail::Creator a_creator, bool a_vertex)
 		{
 			static constexpr const char* kNames[detail::kCreators][2] = {
-				{ "Engine::TriShape IB", "Engine::TriShape VB" },
-				{ "Engine::Built IB", "Engine::Built VB" },
-				{ "Engine::Land IB", "Engine::Land VB" },
-				{ "Engine::Partition IB", "Engine::Partition VB" },
-				{ "Engine::Dynamic IB", "Engine::Dynamic VB" },
-				{ "Engine::Built dynamic IB", "Engine::Built dynamic VB" },
-				{ "Engine::Skin IB", "Engine::Skin VB" },
-				{ "Engine::Shared IB", "Engine::Shared VB" },
+				{ "TriShape IB", "TriShape VB" },
+				{ "Built IB", "Built VB" },
+				{ "Land IB", "Land VB" },
+				{ "Partition IB", "Partition VB" },
+				{ "Dynamic IB", "Dynamic VB" },
+				{ "Built dynamic IB", "Built dynamic VB" },
+				{ "Skin IB", "Skin VB" },
+				{ "Shared IB", "Shared VB" },
 			};
 			return kNames[static_cast<std::size_t>(a_creator)][a_vertex ? 1 : 0];
 		}
@@ -202,15 +196,33 @@ namespace RenderGraph::Engine::Buffers
 
 		winrt::com_ptr<ID3D11Buffer> MakeStatic(detail::Creator a_creator, const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
 		{
-			const char* name = BufferName(a_creator, a_desc.BindFlags == D3D11_BIND_VERTEX_BUFFER);
-			auto backing = detail::MakeStaticBacking(a_desc, a_contents, name);
-			if (!backing)
+			auto& runtime = RenderGraphRuntime::Get();
+			auto* host = runtime.Host();
+			auto* pool = runtime.GeometryPool();
+			if (!host || !pool)
 				return nullptr;
-			auto view = detail::EngineView(a_desc, *backing, name);
+			const bool vertex = a_desc.BindFlags == D3D11_BIND_VERTEX_BUFFER;
+			std::shared_ptr<org::RangeItem> item;
+			try {
+				// Also made on loader threads, but the host's world belongs to the render thread.
+				org::Resource::ScopedECSRegistrationSuppression suppressECS;
+				// Staged on this thread. The next graph submission copies it behind a full barrier before its own work, so the
+				// submission that first draws the buffer finds it filled.
+				auto& uploads = org::host::GetRuntime(*host).Uploads();
+				if (!uploads)
+					RenderGraph::Fatal("engine buffers", "the graph has no upload service");
+				item = pool->Create(a_contents, a_desc.ByteWidth, KindName(a_creator, vertex), *uploads);
+			} catch (const std::exception& e) {
+				RenderGraph::Fatal("engine buffers", fmt::format("a static buffer of {} bytes could not be made ({})", a_desc.ByteWidth, e.what()));
+			}
+			if (!vertex && a_desc.ByteWidth > kLargeIndexBuffer) {
+				static Util::OnceFlag logged;
+				if (logged.First())
+					logger::warn("[ORG] engine buffers: {} is an index buffer of {} bytes, larger than any the game ships; later ones are not logged", item->Kind(),
+						a_desc.ByteWidth);
+			}
+			auto view = detail::GeometryView(a_desc, std::move(item));
 			if (view) {
-				// Filled once and bound VB or IB only, so immutable from here.
-				if (RenderGraph::UndeclaredAccess::On())
-					RenderGraph::UndeclaredAccess::NoteImmutable(backing->buffer);
 				auto& counters = detail::GetCounters();
 				counters.created.fetch_add(1, std::memory_order_relaxed);
 				counters.createdBytes.fetch_add(a_desc.ByteWidth, std::memory_order_relaxed);
@@ -281,7 +293,8 @@ namespace RenderGraph::Engine::Buffers
 
 	bool Owns(ID3D11Buffer* a_buffer)
 	{
-		return a_buffer && Engine::GraphMode() && std::dynamic_pointer_cast<org::Buffer>(Tripwire::GraphResourceOf(a_buffer)) != nullptr;
+		return a_buffer && Engine::GraphMode() &&
+		       (Tripwire::GeometryOf(a_buffer) || std::dynamic_pointer_cast<org::Buffer>(Tripwire::GraphResourceOf(a_buffer)));
 	}
 
 	void DeclareRingRead(org::RenderPassBuilder& a_builder)
@@ -300,6 +313,18 @@ namespace RenderGraph::Engine::Buffers
 	{
 		if (!a_buffer || !Engine::GraphMode())
 			return std::nullopt;
+		if (const auto item = Tripwire::GeometryOf(a_buffer)) {
+			auto range = item->Current();
+			Direct direct;
+			// The object's own bytes. The range's can be more.
+			direct.size = detail::WholeWords(item->Bytes());
+			direct.address = range->Address();
+			direct.ref = ToBufferRef(range->Ref());
+			direct.contents = item->Contents();
+			direct.range = std::move(range);
+			return direct;
+		}
+		// The engine's other graph buffers are the dynamic ring's chunks.
 		const auto buffer = std::dynamic_pointer_cast<org::Buffer>(Tripwire::GraphResourceOf(a_buffer));
 		if (!buffer)
 			return std::nullopt;
@@ -310,13 +335,8 @@ namespace RenderGraph::Engine::Buffers
 		direct.size = buffer->GetBufferSize();
 		if (auto* host = RenderGraphRuntime::Get().Host()) {
 			direct.address = org::host::Device(*host).GetBufferDeviceAddress({ api.GetHandle(), 0 });
-			if (detail::IsRingChunk(buffer.get())) {
-				// Every pass that reads a ring ref must declare the ring with DeclareRingRead.
-				direct.ref = DeclaredRefOf(*buffer);
-			} else {
-				// Static geometry was noted immutable at creation.
-				direct.ref = BufferRefOf(*buffer);
-			}
+			// Every pass that reads a ring ref must declare the ring with DeclareRingRead.
+			direct.ref = DeclaredRefOf(*buffer);
 		}
 		return direct;
 	}

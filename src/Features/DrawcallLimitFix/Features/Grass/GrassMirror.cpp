@@ -548,9 +548,15 @@ namespace DCLF::Features::Grass
 	const GrassInstances::MeshRow& Mirror::MeshSlotRow(std::uint32_t a_slot) const
 	{
 		static const GrassInstances::MeshRow kNone{};
+		const auto* mesh = MeshIn(a_slot);
+		return mesh ? mesh->row : kNone;
+	}
+
+	const Mesh* Mirror::MeshIn(std::uint32_t a_slot) const
+	{
 		const auto* key = a_slot < meshSlots.size() ? meshSlots[a_slot] : nullptr;
 		const auto it = key ? meshes.find(key) : meshes.end();
-		return it != meshes.end() ? it->second.row : kNone;
+		return it != meshes.end() ? &it->second : nullptr;
 	}
 
 	Bucket* Mirror::SlotBucket(std::uint32_t a_slot)

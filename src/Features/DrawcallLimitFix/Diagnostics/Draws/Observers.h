@@ -20,6 +20,8 @@ namespace DCLF::Diagnostics
 	template <class Store>
 	struct StoreUpdated;
 	struct ShadowBuilt;
+	struct GeometryPosted;
+	struct MeshRowSent;
 	struct MainGraphPasses;
 
 	// Culling counters, every run.
@@ -28,6 +30,9 @@ namespace DCLF::Diagnostics
 	// Commit warnings and setup log, every run.
 	void LogFadeInputsVaried(const FadeInputsVaried& a_varied);
 	void LogCullingSetup(const MainCullingSetup& a_setup);
+	// Rows against the leases they read through, every development run (LeaseCheck.cpp).
+	void CheckGeometryLeases(const GeometryPosted& a_posted);
+	void CheckMeshLease(const MeshRowSent& a_sent);
 	// CS_DCLF_PARITY: set parity (SetParity.cpp).
 	void CheckSetParity(const MainEpochDone& a_epoch);
 	// CS_DCLF_PARITY. State class sub-ranges against the shape's class plan.

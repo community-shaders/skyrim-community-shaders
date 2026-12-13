@@ -173,6 +173,9 @@ namespace RenderGraph::UndeclaredAccess
 		/** @brief The subject of an access to a D3D11 resource, or why it is skipped. */
 		Outcome SubjectOf(ID3D11Resource* a_resource, const void* a_object, Subject& a_out)
 		{
+			// Static geometry is filled once, and only copied to another place after that.
+			if (Engine::Tripwire::GeometryOf(a_object) || Engine::Tripwire::GeometryOf(a_resource))
+				return Outcome::Exempt;
 			// For an ORG resource, the graph's rule first, then its creator's note. A write since it was made overrides the note.
 			for (const void* object : { a_object, static_cast<const void*>(a_resource) }) {
 				if (const auto graph = object ? Engine::Tripwire::GraphResourceOf(object) : nullptr) {

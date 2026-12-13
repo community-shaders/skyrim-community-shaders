@@ -124,6 +124,8 @@ namespace DCLF::Features::TreeLod
 		const TreeInstances::ShapeRow& SlotRow(std::uint32_t a_slot) const;
 		const std::vector<TreeInstances::Instance>* SlotInstances(std::uint32_t a_slot) const;
 		const TreeInstances::MeshRow& MeshSlotRow(std::uint32_t a_slot) const;
+		/** @brief The slot's mesh, or null when it is free. */
+		const Mesh* MeshIn(std::uint32_t a_slot) const;
 		/** @brief The largest index count of the meshes, the draw's vertices per instance. */
 		std::uint32_t MaxIndices() const { return maxIndices; }
 		/** @brief Leases of meshes no shape draws any more. The next execution holds them until it retires. */

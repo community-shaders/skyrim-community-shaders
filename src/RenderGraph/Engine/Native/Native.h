@@ -35,6 +35,8 @@ namespace org
 {
 	class ExternalTextureResource;
 	class PixelBuffer;
+	class Range;
+	class RangeItem;
 	class Runtime;
 	class VersionedTexture;
 }
@@ -276,6 +278,13 @@ namespace RenderGraph::Engine::Native
 
 	/** @brief A native buffer handle over a port's BasicRHI buffer. Null on failure. */
 	winrt::com_ptr<ID3D11Buffer> WrapBuffer(const rhi::Resource& a_buffer, const D3D11_BUFFER_DESC& a_desc, const char* a_name);
+
+	/**
+	 * @brief A native buffer handle that stands for an object in the geometry pool and holds it. DescribeResource answers with the
+	 * range the object has at its first question, and the handle holds that range from then on, since whoever asked may keep the
+	 * address. Null on failure. Any thread.
+	 */
+	winrt::com_ptr<ID3D11Buffer> WrapGeometry(std::shared_ptr<org::RangeItem> a_item, const D3D11_BUFFER_DESC& a_desc, const char* a_name);
 
 	/**
 	 * @brief Records and submits a_record now on the graphics queue, between full memory barriers, through the one path for work
