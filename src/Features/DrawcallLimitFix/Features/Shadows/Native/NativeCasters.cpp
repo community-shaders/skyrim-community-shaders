@@ -411,8 +411,8 @@ namespace DCLF::Features::Shadows::Native
 	void RenderShadowMaps()
 	{
 		drawnMaps.clear();
-		// The native driver's render half adopted its game half's set. A frame the engine's own skeleton draws (the frozen menu
-		// capture) selected just before, on this thread: it draws that set.
+		// The native driver's render half adopted its game half's set. A frame the engine's own skeleton draws selected just before, on
+		// this thread: it draws that set.
 		if (!::RenderGraph::Engine::Native::Scene::Current().valid)
 			AdoptSet(LastSet());
 		const auto* set = RenderSet();

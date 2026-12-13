@@ -39,7 +39,7 @@ namespace DCLF::Features::FirstPerson
 			auto& f = a_f;
 			ShadowCameras::Camera view;
 			std::array<float, 3> eyeWorld{};
-			// The engine's own skeleton (guest, and native's frozen-menu capture) leaves its camera in place.
+			// The engine's own skeleton (guest) leaves its camera in place.
 			if (const auto& prepared = RenderGraph::Engine::Native::Scene::Current(); prepared.valid) {
 				const auto& taken = prepared.firstPersonCamera;
 				if (!taken.valid)

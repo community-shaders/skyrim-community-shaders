@@ -17,7 +17,8 @@ struct LightLimitFixLights;
 /**
 * @brief Native's world frame skeleton driven by CS.
 *
-* Main::DrawFrame's world call of Main::RenderScene (SE 35556 +0x2DC, AE 36555 +0x4C8) goes to CS's driver in native. Neither
+* Main::DrawFrame's calls of Main::RenderScene go to CS's driver in native: the world's (SE 35556 +0x2DC, AE 36555 +0x4C8), and the one
+* that draws a freezing menu's background into kMENUBG once (SE 35558 +0x78, AE 36555 +0x284). Neither
 * Main::RenderScene (SE 35559, AE 36558) nor Main::RenderPlayerView (SE 35560, AE 36559) is entered. The driver runs, in their order:
 *
 * - the game-side work they do: the reflections' camera the game reads, the main list process's camera and frustum and
@@ -96,7 +97,7 @@ namespace RenderGraph::Engine::Native::Scene
 		} firstPersonCamera;
 	};
 
-	/** @brief Native only: Main::DrawFrame's world call of Main::RenderScene goes to CS's driver. */
+	/** @brief Native only: Main::DrawFrame's calls of Main::RenderScene go to CS's driver. */
 	void InstallHooks();
 
 	/**

@@ -408,11 +408,11 @@ namespace RenderGraph::Engine::Native::Scene
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			auto* camera = RE::Main::WorldRootCamera();
 			if (!player || !camera)
-				RenderGraph::Fatal("native frame skeleton", "Main::DrawFrame's world branch ran without the player or the world camera");
+				RenderGraph::Fatal("native frame skeleton", "Main::DrawFrame drew the world without the player or the world camera");
 			// The game half reads the update's snapshot, not the render side's adopted one.
 			const auto& snapshot = Snapshot::Building();
 			if (!snapshot)
-				RenderGraph::Fatal("native frame skeleton", "Main::DrawFrame's world branch ran before any game update's snapshot");
+				RenderGraph::Fatal("native frame skeleton", "Main::DrawFrame drew the world before any game update's snapshot");
 			ZoneScopedN("CS.Native.RenderScene");
 			globals::state->BeginPerfEvent("Player View");
 			const auto prepared = PrepareFrame(a_main, *player, camera, *snapshot);
@@ -420,7 +420,11 @@ namespace RenderGraph::Engine::Native::Scene
 			globals::state->EndPerfEvent();
 		}
 
-		/** @brief Main::DrawFrame's world call of Main::RenderScene (SE 35556 +0x2DC, AE 36555 +0x4C8). */
+		/**
+		* @brief Main::DrawFrame's calls of Main::RenderScene: the world's (SE 35556 +0x2DC, AE 36555 +0x4C8), and the one that draws the world
+		* once into kMENUBG when a menu freezes the background (SE 35558 +0x78, which DrawFrame calls, AE 36555 +0x284).
+		*/
+		template <int>
 		struct DrawFrame_RenderScene
 		{
 			static void thunk(RE::Main* a_main, std::uint32_t a_target)
@@ -438,12 +442,17 @@ namespace RenderGraph::Engine::Native::Scene
 	{
 		if (REL::Module::IsVR() || !DrivesFrame() || !Util::Runtime::Gate("native frame skeleton", Util::Runtime::kAll))
 			return;
-		const auto site = REL::RelocationID(35556, 36555).address() + REL::Relocate(0x2DC, 0x4C8);
-		CodeCheck::RequireSkippingCall("native frame skeleton", "Main::DrawFrame's world call of Main::RenderScene", site, REL::RelocationID(35559, 36558).address(),
-			"while native renders");
-		stl::write_thunk_call<DrawFrame_RenderScene>(site);
+		const auto world = REL::RelocationID(35556, 36555).address() + REL::Relocate(0x2DC, 0x4C8);
+		const auto frozen = REL::RelocationID(35558, 36555).address() + REL::Relocate(0x78, 0x284);
+		const auto check = [](std::uintptr_t a_site, const char* a_what) {
+			CodeCheck::RequireSkippingCall("native frame skeleton", a_what, a_site, REL::RelocationID(35559, 36558).address(), "while native renders");
+		};
+		check(world, "Main::DrawFrame's world call of Main::RenderScene");
+		check(frozen, "Main::DrawFrame's call of Main::RenderScene for a menu's frozen background");
+		stl::write_thunk_call<DrawFrame_RenderScene<0>>(world);
+		stl::write_thunk_call<DrawFrame_RenderScene<1>>(frozen);
 		installed = true;
-		logger::info("[ORG native] frame skeleton: Main::DrawFrame's world branch runs CS's driver; Main::RenderScene and Main::RenderPlayerView are not entered");
+		logger::info("[ORG native] frame skeleton: Main::DrawFrame's world and frozen background run CS's driver; Main::RenderScene and Main::RenderPlayerView are not entered");
 	}
 
 	bool Owns()
