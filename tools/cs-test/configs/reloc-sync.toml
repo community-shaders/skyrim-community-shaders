@@ -1,15 +1,19 @@
-# Relocation verification (plans/relocation-design.md): native Vulkan with BasicRHI's validation and the validation
-# layer's synchronization checks, the relocation stress switch, the overlap check and poisoning. A short tour: the start,
-# Whiterun, Dragonsreach, a shot at each, then exit. Read the "ORG overlap check" errors, the validation messages and the
+# Relocation verification: the validation layer's synchronization checks, the relocation stress switch, the overlap check and
+# poisoning. A short tour: the start, Whiterun, Dragonsreach, a shot at each, then exit. Read the "ORG overlap check" errors, the validation messages and the
 # "ORG relocation" lines. Validation is slow: frame counts are frames, not seconds. Compose with --set org.relocation_stress=N
 # to change the moves per commit, and --set org.relocation_stress_seed=S to repeat a run's choices (each run logs its seed).
-extends = ["native-vulkan"]
+# Compose it with the mode: native-vulkan+reloc-sync, native-d3d12+reloc-sync or guest+reloc-sync. In guest mode DXVK owns the
+# instance, so the messages are in SkyrimSE_dxgi.log.
+extends = ["base"]
 
 [env]
 VK_KHRONOS_VALIDATION_VALIDATE_SYNC = "1"
 # Core checks too: layouts. Compare the messages by resource name, not by id: one id covers a move's errors and others'.
 VK_KHRONOS_VALIDATION_VALIDATE_CORE = "1"
 VK_KHRONOS_VALIDATION_DUPLICATE_MESSAGE_LIMIT = "400"
+
+[dxvk]
+debug = "validation"
 
 [org]
 validation = true
