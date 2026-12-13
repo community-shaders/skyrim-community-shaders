@@ -343,26 +343,21 @@ void DrawcallLimitFix::Hooks::Main_Update_Entry::thunk(void* a_stages)
 		DCLF::EntryOwnership::Get().AtUpdateEntry();
 }
 
-std::int64_t DrawcallLimitFix::Hooks::Main_Draw_Early::thunk(void* a_main)
+std::int64_t DrawcallLimitFix::Hooks::Main_Draw_Early::thunk(void*)
 {
-	// Native runs Main::SetupSunAndSky's game half in the capture (Native/WaterEffects.h), and draws the water work the capture queued
-	// here, where Main::Draw would have called RenderWaterEffects: nothing in between draws in native.
+	// Main::SetupSunAndSky's game half ran in the capture (Native/WaterEffects.h). The water work the capture queued is drawn here, where
+	// Main::Draw would have called RenderWaterEffects: nothing in between draws.
 	// A routed update's game half (Native::Scene::PrepareFrame) makes DCLF's ticket only: its render half and the water work run at the
 	// render's start (Native::Scene::RecordFrame).
 	namespace Water = RenderGraph::Engine::Native::WaterEffects;
-	if (Water::Owns()) {
-		if (RenderGraph::Engine::Native::Scene::InGameHalf()) {
-			if (globals::features::drawcallLimitFix.installed)
-				DCLF::FrameDriver::Get().SceneGameStart();
-		} else {
-			globals::features::drawcallLimitFix.BeginSceneFrame();
-			Water::Render();
-		}
-		return static_cast<std::int64_t>(Water::SunAndSkyResult());
+	if (RenderGraph::Engine::Native::Scene::InGameHalf()) {
+		if (globals::features::drawcallLimitFix.installed)
+			DCLF::FrameDriver::Get().SceneGameStart();
+	} else {
+		globals::features::drawcallLimitFix.BeginSceneFrame();
+		Water::Render();
 	}
-	const auto result = func(a_main);
-	globals::features::drawcallLimitFix.BeginSceneFrame();
-	return result;
+	return static_cast<std::int64_t>(Water::SunAndSkyResult());
 }
 
 void DrawcallLimitFix::BeginSceneFrame()
@@ -495,7 +490,6 @@ void DrawcallLimitFix::Hooks::Main_RenderDepth::thunk(bool a_firstPerson, bool a
 {
 	auto& passes = DCLF::ShellState::Passes();
 	passes.inDepthPass = true;
-	passes.depthControlDriven = a_a2;
 	// CS's frame does Main::RenderDepth's work itself; the engine's function is not entered.
 	RenderGraph::Engine::Native::RenderDepth(a_firstPerson, a_a2);
 	passes.inDepthPass = false;
@@ -523,7 +517,7 @@ void DrawcallLimitFix::Hooks::Preflight()
 	// pass and the first call are skipped on native paths, and a hook there with them.
 	// DCLF cannot run without any of these: the depth pass, the frame's start, and Main::Update's entry.
 	DCLF::HookSites::RequireSkippingCall("Main::Draw's depth pass call", DepthPassSite(), "in graph mode");
-	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "while CS owns the water effects");
+	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "in graph mode");
 	// On frames DCLF drew the mask the engine's call is skipped, and any hook another plugin put there with it. Skylighting, which
 	// drives the mask itself, takes the call instead.
 	if (!globals::features::skylighting.loaded)

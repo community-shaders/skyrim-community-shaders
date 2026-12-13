@@ -28,7 +28,6 @@ namespace DCLF::Features::Forward
 		struct RefractionStats
 		{
 			std::uint64_t drawn = 0, notReady = 0;
-			std::uint32_t frame = ~0u;
 		};
 		RefractionStats refraction;
 
@@ -94,14 +93,8 @@ namespace DCLF::Features::Forward
 			.empty = [](const Draws::PassFrame& a_shape) { return !a_shape.forwardCapacity && !a_shape.refractionCapacity; }, .forwardSite = true });
 		if (!result.submitted || !result.optional)
 			return false;
-		refraction.frame = Scene::FrameView::Get().SceneStep();
 		++refraction.drawn;
 		return true;
-	}
-
-	bool RefractionDrawnThisFrame()
-	{
-		return refraction.frame == Scene::FrameView::Get().SceneStep();
 	}
 
 	void RegisterReport(Api::InstallContext& a_context)

@@ -158,7 +158,7 @@ namespace DCLF::Family
 			++runs;
 			draws += a_run->draws.size();
 			std::atomic_store(&client->run, std::shared_ptr<const Run>(std::move(a_run)));
-			return Family::RunWithheld(family, client->id, client->anchor, client->pending);
+			return Family::RunClient(family, client->id, client->anchor, client->pending);
 		}
 
 		/** @brief The runs submitted. */

@@ -230,18 +230,8 @@ namespace DCLF
 		MainRows mainRows;
 		std::array<std::uint32_t, 5> decalWords{};  // count buffer words 19-22, then 27
 
-		/** @brief Render thread. Packs an epoch's per-frame constant blocks from the capture. */
-		void PackFrameBlocks(const Draws::Capture& a_capture, bool a_depthOnly, FrameBlocks& a_out);
-		// Slots the capture lacks are filled from the last capture.
-		void MirrorFrameBlocks(const Draws::Capture& a_capture, bool a_depthOnly, bool a_replayVertexInputs, FrameBlocks& a_out);
-		void CarryMissingBlocks(bool a_depthOnly, bool a_replayVertexInputs, FrameBlocks& a_out);
-		// Per main epoch, each frame slot's last captured block, for a frame that lacks it.
-		struct CarriedBlocks
-		{
-			std::array<std::vector<std::byte>, kConstantBufferRegisters> vs, ps;
-		};
-		std::array<CarriedBlocks, 2> carriedBlocks;
-		std::uint32_t carriedLogged = 0;  // bit: slot, +8 colour, +16 pixel
+		/** @brief Render thread. Packs an epoch's per-frame constant blocks from CS's frame. */
+		void PackFrameBlocks(bool a_depthOnly, FrameBlocks& a_out);
 		/** @brief Render thread. Snapshots the build's inputs. Without a capture the replayed eye is used. */
 		MainInputs PrepareMainInputs(bool a_depthOnly, const Resources& a_resources, std::uint32_t a_vsMask, std::uint32_t a_psMask);
 
@@ -264,21 +254,12 @@ namespace DCLF
 		void WriteShadowLatch(const MainCommit& a_commit, const org::RunRef& a_latchRun, BuildDrawsLatch& a_latch);
 		void WriteClassRegion(const MainCommit& a_commit, const org::RunRef& a_latchRun, BuildDrawsLatch& a_latch);
 
-		// The engine rewrites the per-frame constants between the depth pass and the composite.
-		// The colour pass reuses these bytes so its EQUAL test matches the Z-prepass.
-		std::array<std::vector<std::byte>, kConstantBufferRegisters> prepassVS;
 		// The Z-prepass uses the main pass's viewport depth range so the main pass's EQUAL test matches.
 		float mainMinDepth = 0.0f, mainMaxDepth = 0.0f;
-		bool prepassInputs = false;
 
-		// Whether the last main pass bound the engine's kMAIN depth, checked against that frame's version. Empty before the first
-		// main pass. A slot keeps its field handle across a resize, so this answer does not change with the version.
-		std::optional<bool> mainPassBindsMainDepth;
-		bool loggedDepthMismatch = false;
 		// Colour commits whose sun test ran without the sun's cascades.
 		Reports::Window sunTestWindow;
 		std::uint32_t sunTestEmpty = 0;
-		bool loggedFrameConstants = false;
 
 		std::vector<GpuCascade> sunCascades;
 		// Unclamped, as the build parity's reference. The latch takes a count clamped to the revision's layout.

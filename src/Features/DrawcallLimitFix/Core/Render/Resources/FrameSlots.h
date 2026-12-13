@@ -7,11 +7,9 @@
 
 namespace DCLF::Draws
 {
-	// The main pass's bindings where its opaque batches start, or the depth pass's.
+	// The main pass's targets and pixel views where its opaque batches start, or the depth pass's.
 	struct Capture
 	{
-		std::array<ID3D11Buffer*, kConstantBufferRegisters> vsBuffers{};
-		std::array<ID3D11Buffer*, kConstantBufferRegisters> psBuffers{};
 		std::array<ID3D11ShaderResourceView*, kTextureRegisters> psViews{};
 		winrt::com_ptr<ID3D11Texture2D> depth;
 		std::array<winrt::com_ptr<ID3D11Texture2D>, kColorTargets> targets;
@@ -23,12 +21,6 @@ namespace DCLF::Draws
 
 		void Release()
 		{
-			for (auto* buffer : vsBuffers)
-				if (buffer)
-					buffer->Release();
-			for (auto* buffer : psBuffers)
-				if (buffer)
-					buffer->Release();
 			for (auto* view : psViews)
 				if (view)
 					view->Release();

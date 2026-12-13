@@ -119,7 +119,7 @@ namespace RenderGraph::Frame::Recipes::Table
 
 	/** @brief The world's stages in frame order. Recipe order is pass order. Each CS stage's comment names its commit point. */
 	inline constexpr std::array<Stage, kStages> kStageTable{ {
-		// The frame's start: decal tests, the face tint at a load, the cubemap faces, water effects and the shadow map clears DCLF does not host.
+		// The frame's start: the face tint at a load, the cubemap faces, water effects and the shadow map clears DCLF does not host.
 		// Commits just before the next GPU work, DCLF's shadow view or a later stage, at the latest when Main::RenderShadowMaps returns.
 		{ .id = StageId::Start,
 			.owner = Owner::Cs,
@@ -127,7 +127,6 @@ namespace RenderGraph::Frame::Recipes::Table
 			.segment = SegmentId::Start,
 			.names = { "CS stage: start", "CS stage: start inputs", "FrameSegments::Start / " },
 			.steps = { {
-				{ .anchor = Anchor::DecalQueries, .clients = { "cs.decals.occlusion" }, .whole = true },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.facetint" } },
 				{ .anchor = Anchor::ReflectionsPrepass, .clients = { "cs.cloud-shadows", "cs.cloud-shadows.layers", "cs.view-atmosphere.reflection" }, .whole = true },
 				{ .anchor = Anchor::SkyReflections, .clients = { "cs.sky.faces", "cs.cloud-shadows.layers" }, .whole = true },
@@ -222,11 +221,11 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .point = true },
 			} },
 			.commitBefore = Segments({ kWaterEpochs[0], kWaterEpochs[2], kEndsWorld[0], kEndsWorld[1], kEndsWorld[2] }),
-			.commit = "just before DCLF's water mask epoch, else the engine's blended draw (just before DCLF's forward epoch)",
-			.commitSite = "BeforeGpuWork before DCLF's water mask epoch, else the engine's blended draw for the main accumulator (Features/Forward's ForwardHooks.cpp)",
+			.commit = "just before DCLF's water mask epoch, else the main pass's blended draw (just before DCLF's forward epoch)",
+			.commitSite = "BeforeGpuWork before DCLF's water mask epoch, else the main pass's blended draw (Features/Forward's NativeBlendedDraw)",
 			.epochs = { Own(StageSegment(SegmentId::Deferred)) } },
-		// DCLF's water mask, at the engine's mask batch, in frames where DCLF has water to draw.
-		{ .id = StageId::WaterMask, .owner = Owner::Fragment, .name = "water mask", .commit = "the engine's water mask batch", .epochs = { Covered(Segment::WaterMask) } },
+		// DCLF's water mask, at the main pass's mask batch, in frames where DCLF has water to draw.
+		{ .id = StageId::WaterMask, .owner = Owner::Fragment, .name = "water mask", .commit = "the main pass's water mask batch", .epochs = { Covered(Segment::WaterMask) } },
 		// Water: the deferred+water stage's steps after the mask, once DCLF's mask epoch ended that stage. The engine's mask of the water
 		// DCLF does not claim comes first. Commits just before DCLF's water surface epoch, else at the blended draw.
 		{ .id = StageId::Water,
@@ -245,11 +244,11 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .point = true },
 			} },
 			.commitBefore = Segments({ kWaterEpochs[2], kEndsWorld[0], kEndsWorld[1], kEndsWorld[2] }),
-			.commit = "just before DCLF's water surface epoch, else the engine's blended draw",
-			.commitSite = "BeforeGpuWork before DCLF's water surface epoch, else the engine's blended draw (ForwardHooks.cpp)",
+			.commit = "just before DCLF's water surface epoch, else the main pass's blended draw",
+			.commitSite = "BeforeGpuWork before DCLF's water surface epoch, else the main pass's blended draw (NativeBlendedDraw)",
 			.epochs = { Own(StageSegment(SegmentId::Water)) } },
-		// DCLF's water surface, at the engine's water batch. Under water that batch comes after the blended draw, inside the sun stage.
-		{ .id = StageId::WaterSurface, .owner = Owner::Fragment, .name = "water surface", .commit = "the engine's water batch", .epochs = { Covered(Segment::WaterSurface) } },
+		// DCLF's water surface, at the main pass's water batch. Under water that batch comes after the blended draw, inside the sun stage.
+		{ .id = StageId::WaterSurface, .owner = Owner::Fragment, .name = "water surface", .commit = "the main pass's water batch", .epochs = { Covered(Segment::WaterSurface) } },
 		// Post-water: the steps after the water surface, once DCLF's surface epoch ended the stage before. The engine's water of the water
 		// DCLF does not claim comes first. Commits at the blended draw.
 		{ .id = StageId::PostWater,
@@ -264,12 +263,12 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .point = true },
 			} },
 			.commitBefore = Segments({ kEndsWorld[0], kEndsWorld[1], kEndsWorld[2] }),
-			.commit = "the engine's blended draw (just before DCLF's forward epoch)",
-			.commitSite = "the engine's blended draw for the main accumulator (ForwardHooks.cpp), else BeforeGpuWork",
+			.commit = "the main pass's blended draw (just before DCLF's forward epoch)",
+			.commitSite = "the main pass's blended draw (NativeBlendedDraw), else BeforeGpuWork",
 			.epochs = { Own(StageSegment(SegmentId::PostWater)) } },
-		{ .id = StageId::Forward, .owner = Owner::Fragment, .name = "forward", .commit = "the engine's blended draw", .epochs = { Covered(Segment::Forward) } },
+		{ .id = StageId::Forward, .owner = Owner::Fragment, .name = "forward", .commit = "the main pass's blended draw", .epochs = { Covered(Segment::Forward) } },
 		// Sun: precipitation draws, then the sun occlusion query, which must reach the GPU before first-person geometry occludes the sun.
-		// Commits before the first-person epoch. Under water the engine's blended draw comes first, so the water steps land here instead.
+		// Commits before the first-person epoch. Under water the main pass's blended draw comes first, so the water steps land here instead.
 		// Under water DCLF's water surface epoch ends it if it holds work, and the sun water stage takes the rest.
 		{ .id = StageId::Sun,
 			.owner = Owner::Cs,

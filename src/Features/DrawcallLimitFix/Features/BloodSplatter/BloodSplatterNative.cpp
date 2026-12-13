@@ -394,19 +394,6 @@ namespace DCLF::Features::BloodSplatter
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief Main::RenderWorld's screen splatter cull and SubmitAccumulator. The blood is drawn from the root, so they do nothing. */
-		struct SkipSplatterCull
-		{
-			static void thunk([[maybe_unused]] void* a_context) {}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct SkipSplatterSubmit
-		{
-			static void thunk([[maybe_unused]] void* a_camera, [[maybe_unused]] void* a_accumulator, [[maybe_unused]] std::uint32_t a_flags) {}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 		/** @brief Main::Draw's call of RenderScreenSplatter (SE +0xA6A, AE +0xA73, AE 1.7.104 +0xA90). */
 		std::uintptr_t ScreenSplatterSite()
 		{
@@ -419,18 +406,12 @@ namespace DCLF::Features::BloodSplatter
 		if (!Enabled())
 			return;
 		HookSites::RequireSkippingCall("Main::Draw's call of RenderScreenSplatter", ScreenSplatterSite(), "in the render graph modes");
-		const auto world = REL::RelocationID(100424, 107142).address();
-		HookSites::RequireSkippingCall("Main::RenderWorld's screen splatter cull", world + REL::Relocate(0x3D2, 0x3FE), "in the render graph modes");
-		HookSites::RequireSkippingCall("Main::RenderWorld's screen splatter submit", world + REL::Relocate(0x3E4, 0x410), "in the render graph modes");
 	}
 
 	void InstallHooks()
 	{
 		Snapshot::RegisterCapture(&CaptureBlock);
 		stl::write_thunk_call<RenderScreenSplatter>(ScreenSplatterSite());
-		const auto world = REL::RelocationID(100424, 107142).address();
-		stl::write_thunk_call<SkipSplatterCull>(world + REL::Relocate(0x3D2, 0x3FE));
-		stl::write_thunk_call<SkipSplatterSubmit>(world + REL::Relocate(0x3E4, 0x410));
 		// The client is made on the main thread once the graph runs, before any blood is drawn.
 		Family::AddSetup("blood splatter", [] { return BloodSplatterDraws::Setup(); });
 		logger::info("[DCLF] blood splatter: drawn from ScreenSplatter's root at Main::Draw's RenderScreenSplatter call");

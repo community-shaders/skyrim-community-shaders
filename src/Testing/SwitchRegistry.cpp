@@ -153,7 +153,6 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_NATIVE_DEBUG_LABELS", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: native mode: debug labels and object names without the validation layer, for profilers (RGP, Nsight); on D3D12 also AMD's marker extension; the AMD GPU capture's profile mode sets it" },
 			{ .name = "CS_ORG_NATIVE_SYNC_PRESENT", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: native: each present waits for the GPU to go idle, which tells a cross-frame memory reuse race from a GPU ordering bug" },
 			{ .name = "CS_ORG_NATIVE_VALIDATION", .key = "org.validation", .type = Bool, .defaultValue = "0", .description = "true: BasicRHI's API validation in native mode (Vulkan layers or the D3D12 debug layer)" },
-			{ .name = "CS_ORG_OCCLUSION_QUERY_LOG", .type = Bool, .defaultValue = "0" },
 			{ .name = "CS_ORG_PASS_STATISTICS", .type = Bool, .defaultValue = "1", .description = "0: the render graph records no pass timestamps and reads none back (the performance overlay's pass graph has no GPU times)" },
 			{ .name = "CS_ORG_PIPELINE_CACHE", .key = "org.pipeline_cache", .type = Bool, .defaultValue = "1", .description = "false: no on-disk pipeline cache (Data/ShaderCache/v3/pipelines-*.bin); every pipeline is built again each run" },
 			{ .name = "CS_ORG_PRESENT_COPY_SKIP", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1 (development builds): the present keeps its barriers and skips its copy to the swap chain, for timing; the screen shows garbage" },

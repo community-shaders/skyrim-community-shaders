@@ -4,9 +4,9 @@
 // ranges, the mask (the Stencil technique) and the surface (techniques 0, 9 and 11). Water.hlsl's DCLF_BINDLESS path draws both.
 // - The family's keys come from the water port (Features/Water/Scene). Each key gets one plain pipeline per range, with the engine's
 //   blend, depth and stencil state (DrawPipelines' TryRequestDeferred and BuildDeferred).
-// - A key DCLF cannot draw in both ranges fails its build, so its objects stay the batch hooks'.
+// - A key DCLF cannot draw in both ranges fails its build, so its objects stay the water batches' (WaterBatches.cpp).
 // - The ranges are culled in the colour segment and drawn by the water.mask and water.surface epochs (WaterEpochs.cpp), triggered
-//   at the engine's two water batches. Each range picks its targets by frame: the normals mask or its swap, kMAIN or kRAW_WATER.
+//   at the main pass's two water batches. Each range picks its targets by frame: the normals mask or its swap, kMAIN or kRAW_WATER.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 
@@ -57,29 +57,21 @@ namespace DCLF::Features::Water::Indirect
 	void Register(Api::InstallContext& a_context);
 
 	/**
-	 * @brief The classify input "water drawn by dclf": on once the water epochs' triggers are hooked (SetDrawer) and the water family's
-	 * client is up, whichever pipeline draws the cell. The port's derive must refuse to claim water while it is off.
+	 * @brief The classify input "water drawn by dclf": on in graph mode once the water family's client is up, whichever pipeline
+	 * draws the cell. The port's derive must refuse to claim water while it is off.
 	 */
 	Api::ClassifyInputId DrawnInput();
-
-	/** @brief Any thread. Whether something draws the deferred ranges. Set once the water epochs' triggers are hooked. */
-	void SetDrawer(bool a_drawer);
 
 	/** @brief Install time. Finds the water epochs' triggers and registers their report lines. Only with Register. */
 	void RegisterEpochs(Api::InstallContext& a_context);
 
 	/**
-	 * @brief Render thread, at the engine's mask or water batch, before the engine runs it. Submits the view's epoch inside its trigger
-	 * for the main camera's batch. Returns whether it was submitted. The latch path draws the rest of the batch after it. In a
-	 * CPU-driven frame it submits nothing and hands the colour commit's water draws to a_cpuRun (set set a_cpuVariant), for the water
-	 * family's run to carry into its anchor pass.
+	 * @brief Render thread, at the main pass's mask or water batch: submits the view's epoch inside its trigger. The batch draws the rest
+	 * of its water after it. In a CPU-driven frame it submits nothing and hands the colour commit's water draws to a_cpuRun (set set
+	 * a_cpuVariant), for the water family's run to carry into its anchor pass.
 	 */
-	bool ReachBatch(View a_view, const void* a_accumulator, void** a_cpuRun = nullptr, std::uint32_t* a_cpuVariant = nullptr);
+	void ReachBatch(View a_view, void*& a_cpuRun, std::uint32_t& a_cpuVariant);
 
-	/**
-	 * @brief Render thread, at FinishAccumulating's check for water mask passes. Whether the mask batch must run for DCLF even though the
-	 * engine holds no mask pass: the main camera's batch renderer while the mask epoch is live. The engine skips the whole mask block
-	 * (the stencil clear, the targets, the batch that triggers the epoch) when every water shape is DCLF's.
-	 */
-	bool MaskBatchWanted(const void* a_batchRenderer);
+	/** @brief Render thread. Whether the mask batch must run: the mask epoch is live. */
+	bool MaskBatchWanted();
 }

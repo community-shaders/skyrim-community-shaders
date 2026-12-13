@@ -125,20 +125,6 @@ namespace DCLF::Engine
 	}
 
 	/**
-	 * @brief Render thread. BSGraphics::SetDirtyStates(false): applies the engine's pending render state as its next draw would. It takes
-	 * the vertex layout from the engine's current vertex shader, which is null until the engine's first draw. CS draws the menus and the
-	 * loading screens, so that can come after this call. There is no layout to apply then, and SetDirtyStates would read the null shader.
-	 */
-	inline void ApplyPendingState()
-	{
-		auto& rss = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-		if (!rss.currentVertexShader)
-			rss.stateUpdateFlags.reset(RE::BSGraphics::ShaderFlags::DIRTY_VERTEX_DESC);
-		static REL::Relocation<void (*)(bool)> setDirtyStates{ REL::RelocationID(75580, 77386) };
-		setDirtyStates(false);
-	}
-
-	/**
 	 * @brief The engine's "no fade node", a parentless BSFadeNode (0x14332a2a0) alive for the whole process. Every shader property's
 	 * fadeNode starts pointing at it, and the engine's readers treat it as null. Terrain, object LOD and non-fade-root references keep it.
 	 */

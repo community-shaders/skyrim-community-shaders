@@ -4,12 +4,12 @@
 
 #include "RenderGraph/BufferRef.h"
 
-// Water, in graph mode: the render graph draws the main camera's BSWaterShader passes in the engine's place.
-// That covers the water mask (Stencil technique) and the water itself. Details are in docs/development/engine/water.md.
+// Water, in graph mode: the render graph draws the main camera's water, its mask (Stencil technique) and the water itself. Details are
+// in docs/development/engine/water.md.
 // DCLF's scene path draws the water it claims in its water epochs. The rest (the wading displacement mesh, and water the scene path
-// refuses) is computed at each water batch from the passes the engine registered and the water port's constants (WaterNative.cpp),
-// and an ORG pass at the EngineDraws anchor draws it with CS's Water.hlsl (WaterDraws.cpp). Its passes are taken out of the batch,
-// so the engine draws none of them. The water displacement simulation stays the engine's.
+// refuses) is computed at the driver's water points from the tracked water shapes and the water port's constants (WaterBatches.cpp,
+// WaterNative.cpp), and an ORG pass at the EngineDraws anchor draws it with CS's Water.hlsl (WaterDraws.cpp).
+// The water displacement simulation stays the engine's.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -27,19 +27,6 @@
 
 namespace DCLF::Features::Water
 {
-	namespace Address
-	{
-		// FinishAccumulating's RenderBatches for the water mask (SE 99938, AE 106583).
-		inline constexpr Engine::Offset kMaskBatch{ { 106583, 0x492 }, { 99938, 0x4A6 } };
-		// FinishAccumulating's check that the batch renderer holds mask passes (0x5C00006D..70), which guards the whole mask block.
-		inline constexpr Engine::Offset kMaskPassesCheck{ { 106583, 0x3B4 }, { 99938, 0x3C5 } };
-		// FinishAccumulatingPostResolveDepth's RenderBatches for the water (SE 99939, AE 106584).
-		inline constexpr Engine::Offset kSurfaceBatch{ { 106584, 0x161 }, { 99939, 0x164 } };
-		// Geometry group 10 just before it (fades and LOD cross-fades). The surface view takes its water passes. The rest are Lighting
-		// cross-fade copies, which DCLF draws or vouches for.
-		inline constexpr Engine::Offset kGroup10Batch{ { 106584, 0x143 }, { 99939, 0x146 } };
-	}
-
 	enum class View : std::uint8_t
 	{
 		Mask,     // the Stencil technique: the water's normal mask (kNORMAL_TAAMASK_SSRMASK or its swap) and motion vectors
@@ -47,7 +34,7 @@ namespace DCLF::Features::Water
 		Count
 	};
 
-	/** @brief The engine targets a view's draws may name. A draw naming any other stays the engine's. */
+	/** @brief The engine targets a view's draws may name. A draw naming any other is not drawn. */
 	inline constexpr std::array<std::int32_t, 3> kMaskTargets{ 4, 5, 7 };       // kNORMAL_TAAMASK_SSRMASK, its swap, kMOTION_VECTOR
 	inline constexpr std::array<std::int32_t, 3> kSurfaceTargets{ 1, 88, -1 };  // kMAIN, kRAW_WATER
 
@@ -192,14 +179,10 @@ namespace DCLF::Features::Water
 	/** @brief Whether the family is on, which is graph mode (read at install). */
 	bool Enabled();
 
-	/** @brief Installs the batch hooks. False when this runtime has no address for them, so nothing triggers DCLF's water epochs. */
-	bool InstallHooks();
-	void PreflightHooks();
+	/** @brief The driver's RenderWorld: the main camera's water mask batch. Render owner. */
+	void NativeMaskBatch();
 
-	/** @brief Native's RenderWorld driver: the main camera's water mask batch, with no engine call. Render owner. */
-	void NativeMaskBatch(RE::BSShaderAccumulator* a_accumulator);
-
-	/** @brief Native's RenderWorld driver: the main camera's water surface batch, with no engine call. Render owner. */
+	/** @brief The driver's RenderWorld: the main camera's water surface batch. Render owner. */
 	void NativeSurfaceBatch(RE::BSShaderAccumulator* a_accumulator);
 
 	namespace WaterDraws
@@ -208,7 +191,7 @@ namespace DCLF::Features::Water
 		bool Available();
 		/** @brief Makes both views' clients and queues their programs. Main thread. False while the graph has no host. */
 		bool Setup();
-		/** @brief Whether a_view's batch is taken now. False is logged once, and the engine draws the batch. */
+		/** @brief Whether a_view's batch is taken now. False is logged once, and the batch is not drawn. */
 		bool CanTake(View a_view);
 		/** @brief How a_view's client reads the published id a bound header or slot exports. */
 		Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index);

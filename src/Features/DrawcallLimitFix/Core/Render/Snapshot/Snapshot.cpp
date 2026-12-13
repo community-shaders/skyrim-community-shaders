@@ -58,8 +58,7 @@ namespace DCLF
 			return true;
 		for (const std::size_t j : { kAsyncZPrepass, kAsyncColour }) {
 			const auto& masks = epochMasks[j];
-			// The colour build replays the Z-prepass's vertex inputs, so it needs them first.
-			if (!masks.known || (j == kAsyncColour && !prepassInputs))
+			if (!masks.known)
 				continue;
 			DCLF_ZONE("CS.DCLF.Ahead.MainInputs");
 			c.inputs[j] = PrepareMainInputs(j == kAsyncZPrepass, *main, masks.vsMask, masks.psMask);

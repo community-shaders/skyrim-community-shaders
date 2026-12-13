@@ -7,7 +7,6 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
@@ -38,56 +37,6 @@ namespace DCLF::Family
 {
 	namespace
 	{
-		struct Taker
-		{
-			std::string family;
-			DrawTaker take = nullptr;
-		};
-
-		// Filled at install on the main thread and never changed while the game draws.
-		std::vector<Taker>& Takers()
-		{
-			static std::vector<Taker> takers;
-			return takers;
-		}
-
-		/**
-		 * @brief Sets the VertexDesc and triangle list topology the engine's draw function sets before SetDirtyStates (DrawTriShape SE
-		 * 0x140d6bfe0, AE 0x140e464d0). So a taker reads the state the engine's draw would apply, not the previous draw's.
-		 */
-		void SetDrawState(std::uint64_t a_vertexDesc)
-		{
-			using Flags = RE::BSGraphics::ShaderFlags;
-			auto& shadow = CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-			if (shadow.vertexDesc != a_vertexDesc) {
-				shadow.vertexDesc = a_vertexDesc;
-				shadow.stateUpdateFlags.set(Flags::DIRTY_VERTEX_DESC);
-			}
-			if (shadow.topology != D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
-				shadow.topology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-				shadow.stateUpdateFlags.set(Flags::DIRTY_PRIMITIVE_TOPO);
-			}
-		}
-
-		/** @brief BSGraphics::Renderer::DrawTriShape (SE 75477, AE 77263). A family's open batch takes the draw instead. */
-		struct DrawTriShape
-		{
-			static void thunk(void* a_renderer, TriShape* a_shape, std::uint32_t a_start, std::uint32_t a_triangles)
-			{
-				DCLF_ZONE("CS.DCLF.Family.DrawTriShape");
-				if (a_shape)
-					SetDrawState(a_shape->vertexDesc);
-				for (const auto& taker : Takers())
-					if (taker.take(a_shape, a_start, a_triangles)) {
-						ZoneText(taker.family.data(), taker.family.size());
-						return;
-					}
-				ZoneText("engine", 6);
-				func(a_renderer, a_shape, a_start, a_triangles);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 		// CreateDepthBiasViewportOffsets' table (SE 0x141794530, AE 0x1419db270). A bias mode takes its entry off the maximum depth.
 		constexpr std::array<float, 12> kBiasViewportOffsets{ 0.0f, 1.5e-5f, 0.0f, 0.0f, 0.0f, 0.0f, 2.6e-5f, 1.5e-5f, 2.8e-5f, 1.7e-5f, 3e-5f, 1.9e-5f };
 
@@ -97,31 +46,7 @@ namespace DCLF::Family
 			a_view->GetDesc(&desc);
 			return desc.ViewDimension == D3D11_SRV_DIMENSION_BUFFER || desc.ViewDimension == D3D11_SRV_DIMENSION_BUFFEREX;
 		}
-	}
 
-	bool AddDrawTaker(std::string_view a_family, DrawTaker a_taker)
-	{
-		if (!Address::kDrawTriShape.Known()) {
-			logger::warn("[DCLF] {}: this runtime has no address for DrawTriShape; its draws stay the engine's", a_family);
-			return false;
-		}
-		auto& takers = Takers();
-		if (takers.empty()) {
-			stl::detour_thunk<DrawTriShape>(REL::Offset(Address::kDrawTriShape).address());
-			HookSites::NoteDetour("BSGraphics::Renderer::DrawTriShape (the engine draw families)", DrawTriShape::func.address());
-		}
-		takers.push_back({ std::string(a_family), a_taker });
-		logger::info("[DCLF] {}: takes its draws at the engine draw families' DrawTriShape detour ({} families)", a_family, takers.size());
-		return true;
-	}
-
-	bool DrawTakersInstalled()
-	{
-		return !Takers().empty();
-	}
-
-	namespace
-	{
 		struct Setup
 		{
 			std::string family;
@@ -177,52 +102,6 @@ namespace DCLF::Family
 	{
 		// Not gFrameCounter: in native that moves once per game update, and a repeated render must still start a new frame.
 		return static_cast<std::uint32_t>(::RenderGraph::FrameClock::BeginFrame());
-	}
-
-	bool Passes::OnSetup(const RE::BSRenderPass* a_pass)
-	{
-		++passes;
-		if (pendingType != kNone)
-			otherTypes |= 1u << (pendingType & 31);
-		pendingType = a_pass && a_pass->geometry ? static_cast<std::uint32_t>(a_pass->geometry->GetType().underlying()) : 0xFE;
-		return DrawsThroughTriShape(a_pass);
-	}
-
-	bool DrawsThroughTriShape(const RE::BSRenderPass* a_pass)
-	{
-		if (!a_pass || !a_pass->geometry)
-			return false;
-		// The engine's geometry-type dispatcher (AE 107637, SE 100847). Types 3, 5, 8 and 9 draw through DrawTriShape. Types 6 and 7 do too,
-		// except with accumulation hint 12, which uses the alternate index buffer's draw (AE 77264). Every other type uses another function.
-		using Type = RE::BSGeometry::Type;
-		const auto type = a_pass->geometry->GetType().get();
-		const auto hint = *reinterpret_cast<const std::uint8_t*>(reinterpret_cast<const std::byte*>(a_pass) + 0x1C);
-		switch (type) {
-		case Type::kTriShape:
-		case Type::kMeshLODTriShape:
-		case Type::kSubIndexTriShape:
-		case Type::kSubIndexLandTriShape:
-			return true;
-		case Type::kLODMultiIndexTriShape:
-		case Type::kMultiIndexTriShape:
-			return hint != 12;
-		default:
-			return false;
-		}
-	}
-
-	bool Passes::End()
-	{
-		if (pendingType != kNone)
-			otherTypes |= 1u << (pendingType & 31);
-		pendingType = kNone;
-		return drawn >= passes && !otherTypes;
-	}
-
-	std::string Passes::Describe(std::string_view a_what) const
-	{
-		return std::format("{} of {} {} passes drew without DrawTriShape (geometry types {:#x}, R1's dispatcher)", passes > drawn ? passes - drawn : 0, passes,
-			a_what, otherTypes);
 	}
 
 	const char* ReasonOf(GeometryResult a_result)
@@ -342,30 +221,6 @@ namespace DCLF::Family
 		viewport.depthRange[0] = cameraDepthRange.get()[0];
 		viewport.depthRange[1] = cameraDepthRange.get()[1] - kBiasViewportOffsets[(std::min)(a_depthBias, 11u)];
 		return viewport;
-	}
-
-	Constants::UseId CaptureConstants()
-	{
-		return Constants::Active() ? Constants::Capture(Constants::kDrawStages) : Constants::UseId{};
-	}
-
-	std::uint32_t ConstantBytes(Constants::UseId a_use, Constants::Stage a_stage, std::uint32_t a_slot)
-	{
-		const auto* slot = a_use.Valid() ? Constants::Find(a_use, a_stage, a_slot) : nullptr;
-		return slot ? slot->size : 0;
-	}
-
-	bool CopyConstants(Constants::UseId a_use, Constants::Stage a_stage, std::uint32_t a_slot, std::span<std::byte> a_out)
-	{
-		std::memset(a_out.data(), 0, a_out.size());
-		if (!a_use.Valid())
-			return false;
-		const auto* slot = Constants::Find(a_use, a_stage, a_slot);
-		if (!slot)
-			return true;
-		const auto bytes = Constants::Bytes(*slot);
-		std::memcpy(a_out.data(), bytes.data(), (std::min)(bytes.size(), a_out.size()));
-		return true;
 	}
 
 	SlotResult SlotTexture(ID3D11ShaderResourceView* a_view, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, std::uint32_t& a_index, Owners& a_owners,
@@ -616,7 +471,7 @@ namespace DCLF::Family
 		return RenderGraphRuntime::kGameFramesInFlight + 2;
 	}
 
-	bool RunWithheld(std::string_view a_family, std::string_view a_client, FrameAnchors::Anchor a_anchor, bool& a_pending)
+	bool RunClient(std::string_view a_family, std::string_view a_client, FrameAnchors::Anchor a_anchor, bool& a_pending)
 	{
 		a_pending = true;
 		const auto result = FrameAnchors::Run(a_anchor);

@@ -35,25 +35,25 @@ namespace DCLF::Features::FirstPerson
 	void TakeDepthRange(bool a_controlDriven);
 	/**
 	 * @brief The first-person cull's point: the hidden bits under the first-person root as the culls left them, for the next frame's
-	 * capture. Game thread: RenderDepth's first-person block in D3D11, the game half where that block would run in the graph modes.
+	 * capture. Game thread, where RenderDepth's first-person block would run.
 	 */
 	void CullPoint();
 	/**
-	 * @brief RenderDepth's first-person draw point (its first-person block, after the first-person cull): the depth range. Native's
-	 * RenderDepth driver calls it in the engine's place, on the render thread.
+	 * @brief RenderDepth's first-person draw point (its first-person block, after the first-person cull): the depth range. The
+	 * driver's RenderDepth calls it, on the render thread.
 	 */
 	void DepthDrawPoint(bool a_controlDriven);
 	void ExecuteDepth(const Api::ViewPointContext& a_context);
 	void ExecuteColour();
 	/**
-	 * @brief Main::RenderFirstPersonView's draw point (its first-person accumulator render): the colour epoch. Native's first-person
-	 * driver calls it in the engine function's place. Render thread.
+	 * @brief Main::RenderFirstPersonView's draw point (its first-person accumulator render): the colour epoch. The
+	 * driver's RenderFirstPersonView calls it. Render thread.
 	 */
 	void ColourDrawPoint();
 	std::string Report();
 
 	void InstallHooks(Api::InstallContext& a_context);
-	// Must run before any hook is written. Both sites are CALLs, so the thunks chain.
+	// Must run before any hook is written.
 	void PreflightHooks();
 
 	/** @brief The first-person subtree's logs, subscribed to Core's root view events. */

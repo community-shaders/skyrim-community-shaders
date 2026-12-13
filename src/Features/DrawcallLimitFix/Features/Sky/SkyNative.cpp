@@ -1,4 +1,4 @@
-// The sky batch's draws: from the sky root for the main view and the faces DCLF renders, from the registered passes for an engine face.
+// The sky's draws, from the sky root the frame ticket holds.
 // Render thread.
 // The engine functions this follows (AE 1.6.1170): BSSkyShaderProperty::GetRenderPasses 0x1414e6fd0, RenderBatches 0x1414b4fe0 and
 // its group step 0x1414f39c0, BSSkyShader::SetupTechnique 0x1414e5d00 and SetupGeometry 0x1414e6030, the transform 0x1414aaf10.
@@ -59,8 +59,6 @@ namespace DCLF::Features::Sky::Native
 
 		// FinishAccumulating's alpha reference for the sky batch (AE 0x1414b2d90: 0.5019608).
 		constexpr float kFaceAlphaRef = 128.0f / 255.0f;
-		// RenderBatches' flags at a face's sky batch: SubmitAccumulator's 8 (BSCubeMapCamera::RenderFaces, AE 0x1414ed920).
-		constexpr std::uint32_t kFaceRenderFlags = 8;
 		// The shadow state's stencil reference at a face's sky batch.
 		constexpr std::uint32_t kFaceStencilRef = 255;
 
@@ -130,7 +128,7 @@ namespace DCLF::Features::Sky::Native
 			}
 		}
 
-		/** @brief Which of t0-t2 a technique samples, as the capture binds them (SkyCapture.cpp's TexturesOf). */
+		/** @brief Which of t0-t2 a technique samples. */
 		std::array<bool, 3> TexturesOf(std::uint32_t a_technique)
 		{
 			switch (a_technique) {
@@ -151,43 +149,29 @@ namespace DCLF::Features::Sky::Native
 			}
 		}
 
-		/** @brief The shadow state's mode fields a sky draw depends on, as the engine sets them pass by pass. */
+		/** @brief The render state modes a sky draw depends on, as the engine sets them pass by pass. */
 		struct Modes
 		{
 			std::uint32_t depth = 0, stencil = 0, fill = 0, cull = 0, depthBias = 0, scissor = 0;
 			std::uint32_t blend = 0, alphaToCoverage = 0, write = 0, blendExtra = 0;
 			bool alphaTest = false;
 
-			static Modes Current()
+			/** @brief The modes of the RenderWorld point in scope (WorldPass::Scope). */
+			static Modes AtPoint()
 			{
+				const auto& world = *::RenderGraph::Engine::Native::WorldPass::Current();
 				Modes m;
-				// Native's RenderWorld points draw with CS's frame's state.
-				if (const auto* world = ::RenderGraph::Engine::Native::WorldPass::Current()) {
-					m.depth = world->depthMode;
-					m.stencil = world->stencil;
-					m.fill = world->fill;
-					m.cull = world->cull;
-					m.depthBias = world->depthBias;
-					m.scissor = world->scissor;
-					m.blend = world->blend;
-					m.alphaToCoverage = world->alphaToCoverage;
-					m.write = world->write;
-					m.blendExtra = world->blendExtra;
-					m.alphaTest = world->alphaTest;
-					return m;
-				}
-				auto& rss = CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-				m.depth = static_cast<std::uint32_t>(rss.depthStencilDepthMode);
-				m.stencil = rss.depthStencilStencilMode;
-				m.fill = rss.rasterStateFillMode;
-				m.cull = rss.rasterStateCullMode;
-				m.depthBias = rss.rasterStateDepthBiasMode;
-				m.scissor = rss.rasterStateScissorMode;
-				m.blend = rss.alphaBlendMode;
-				m.alphaToCoverage = rss.alphaBlendAlphaToCoverage;
-				m.write = rss.alphaBlendWriteMode;
-				m.blendExtra = rss.alphaBlendModeExtra;
-				m.alphaTest = rss.alphaTestEnabled;
+				m.depth = world.depthMode;
+				m.stencil = world.stencil;
+				m.fill = world.fill;
+				m.cull = world.cull;
+				m.depthBias = world.depthBias;
+				m.scissor = world.scissor;
+				m.blend = world.blend;
+				m.alphaToCoverage = world.alphaToCoverage;
+				m.write = world.write;
+				m.blendExtra = world.blendExtra;
+				m.alphaTest = world.alphaTest;
 				return m;
 			}
 
@@ -264,33 +248,6 @@ namespace DCLF::Features::Sky::Native
 			}
 		};
 
-		/** @brief The batch renderer's pass group for a technique (its hash map at +0x48, the groups at +8), or null. */
-		std::byte* PassGroupOf(std::byte* a_batch, std::uint32_t a_technique)
-		{
-			auto* buckets = Field<std::byte*>(a_batch, 0x48);
-			if (!buckets)
-				return nullptr;
-			const auto capacity = Field<std::uint32_t>(a_batch, 0x2C);
-			auto* sentinel = Field<std::byte*>(a_batch, 0x38);
-			auto* entry = buckets + std::size_t((capacity - 1u) & a_technique) * 0x10;
-			if (!Field<std::byte*>(entry, 8))
-				return nullptr;
-			for (;;) {
-				if (Field<std::uint32_t>(entry, 0) == a_technique) {
-					auto* groups = Field<std::byte*>(a_batch, 8);
-					return groups ? groups + std::size_t(Field<std::uint32_t>(entry, 4)) * 0x30 : nullptr;
-				}
-				entry = Field<std::byte*>(entry, 8);
-				if (!entry || entry == sentinel)
-					return nullptr;
-			}
-		}
-
-		std::byte* BatchOf(RE::BSShaderAccumulator* a_accumulator)
-		{
-			return reinterpret_cast<std::byte*>(a_accumulator->GetRuntimeData()->batchRenderer);
-		}
-
 		/** @brief The engine's 4x4 from a transform, less a position adjustment (FUN_1414aaf10): rows are the rotation's columns. */
 		std::array<float, 16> MatrixOf(const float* a_transform, const RE::NiPoint3& a_adjust)
 		{
@@ -330,7 +287,7 @@ namespace DCLF::Features::Sky::Native
 			return renderer ? Unwrap(Field<ID3D11ShaderResourceView*>(renderer, 0x10)) : nullptr;
 		}
 
-		/** @brief The engine globals a sky draw reads (SetupGeometry, SetupTechnique). Native takes them in the game half. */
+		/** @brief The engine globals a sky draw reads (SetupGeometry, SetupTechnique). The game half takes them. */
 		struct SkyGlobals
 		{
 			float vParams = 0.0f;
@@ -356,7 +313,7 @@ namespace DCLF::Features::Sky::Native
 			}
 		};
 
-		/** @brief Native, render thread: the sky globals the frame's ticket took, or null before the first ticket. */
+		/** @brief Render thread: the sky globals the frame's ticket took, or null before the first ticket. */
 		const SkyGlobals* TicketGlobals();
 
 		/** @brief The vertex shader's VertexDesc for a raw technique: the engine keys its layout on the vanilla shader's. */
@@ -384,7 +341,7 @@ namespace DCLF::Features::Sky::Native
 			BatchInputs inputs;
 			State* state = nullptr;
 			RE::NiPoint3 posAdjust, previousPosAdjust, eye;
-			// Native's main view and sun query: the snapshot camera's position, where the ticket took the sky root. The sky root follows
+			// The main view, the sun query and the glare: the snapshot camera's position, where the ticket took the sky root. The sky root follows
 			// the camera, so each object keeps its place relative to it and is drawn around the frame's eye, the drawn camera.
 			bool anchored = false;
 			RE::NiPoint3 snapshotEye;
@@ -395,58 +352,35 @@ namespace DCLF::Features::Sky::Native
 			std::uint32_t reflection = 0;
 			std::uint32_t stencilRef = 0;
 
-			/** @brief a_sky: the ticket's globals, or null to read them now. */
-			bool Read(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, const SkyGlobals* a_sky, std::string& a_why)
+			/** @brief What a main view, sun or glare draw reads, at its RenderWorld point (WorldPass). */
+			bool Read(const BatchInputs& a_inputs, const SkyGlobals& a_sky, std::string& a_why)
 			{
 				inputs = a_inputs;
-				// The first-person accumulator adjusts the world by its camera (SetupGeometry's +0x128 branch). The sky is never drawn there.
-				if (reinterpret_cast<const std::uint8_t*>(a_accumulator)[0x128]) {
-					a_why = "a first-person accumulator";
-					return false;
-				}
 				state = globals::state;
 				if (!state) {
 					a_why = "no CS state";
 					return false;
 				}
-				// Native's RenderWorld points read nothing of the shadow state.
-				const auto* world = ::RenderGraph::Engine::Native::WorldPass::Current();
-				const bool frameCamera = a_inputs.view != View::Face;
-				auto* const rss = world && frameCamera ? nullptr : &CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-				if (frameCamera) {
-					// The frame camera, with the render side's last drawn camera as the previous one. The sun's query is unjittered.
-					const auto& block = a_inputs.view == View::Sun ? Snapshot::FrameCamera::Post() : Snapshot::FrameCamera::Main();
-					const auto eyes = Snapshot::FrameCamera::EyesOf(block);
-					posAdjust = eyes.eye;
-					previousPosAdjust = eyes.previous;
-					viewProj = Snapshot::FrameCamera::RowMajor(&block.data.CameraViewProj);
-					if (const auto& snapshot = Snapshot::Current()) {
-						// The game's camera itself: the sky objects' records hold world positions the game set from this camera
-						// (SetupSunAndSky moves the sky with it), so they are re-anchored from it onto the drawn eye.
-						const auto& camera = Snapshot::GameCameraAccess::Main(*snapshot);
-						anchored = camera.valid;
-						snapshotEye = camera.position;
-					}
-				} else {
-					posAdjust = rss->posAdjust.getEye();
-					previousPosAdjust = rss->previousPosAdjust.getEye();
-					const auto camera = rss->cameraData.getEye();
-					std::memcpy(viewProj.data(), &camera.viewProjMat, sizeof(viewProj));
+				// The frame camera, with the render side's last drawn camera as the previous one. The sun's query is unjittered.
+				const auto& block = a_inputs.view == View::Sun ? Snapshot::FrameCamera::Post() : Snapshot::FrameCamera::Main();
+				const auto eyes = Snapshot::FrameCamera::EyesOf(block);
+				posAdjust = eyes.eye;
+				previousPosAdjust = eyes.previous;
+				viewProj = Snapshot::FrameCamera::RowMajor(&block.data.CameraViewProj);
+				if (const auto& snapshot = Snapshot::Current()) {
+					// The game's camera itself: the sky objects' records hold world positions the game set from this camera
+					// (SetupSunAndSky moves the sky with it), so they are re-anchored from it onto the drawn eye.
+					const auto& camera = Snapshot::GameCameraAccess::Main(*snapshot);
+					anchored = camera.valid;
+					snapshotEye = camera.position;
 				}
-				// StartAccumulating gives the accumulator the world camera's position, which is the frame camera's eye at native's points.
-				eye = world && frameCamera ? posAdjust : a_accumulator->GetRuntimeData()->eyePosition;
-				sky = a_sky ? *a_sky : SkyGlobals::Take();
+				eye = posAdjust;
+				sky = a_sky;
 				skyScale = sky.vParams * SkyBrightness();
 				viewport = Family::LatchViewport(0);
-				// Native's RenderWorld points take the references from CS's frame.
-				if (!rss) {
-					alphaRef = world->alphaRef;
-					stencilRef = world->stencilRef;
-				} else {
-					alphaRef = rss->alphaTestRef;
-					stencilRef = rss->stencilRef;
-				}
-				reflection = a_inputs.view == View::Face ? static_cast<std::uint32_t>(State::ExtraShaderDescriptors::IsReflections) : 0u;
+				const auto& world = *::RenderGraph::Engine::Native::WorldPass::Current();
+				alphaRef = world.alphaRef;
+				stencilRef = world.stencilRef;
 				return true;
 			}
 
@@ -455,7 +389,7 @@ namespace DCLF::Features::Sky::Native
 			 * and posAdjust are the face camera's (SetCameraData), the eye is the accumulator's (the camera position), the alpha
 			 * reference is FinishAccumulating's 128/255, and the viewport is the face's.
 			 */
-			bool ReadFace(const FaceView& a_view, const BatchInputs& a_inputs, const SkyGlobals* a_sky, std::string& a_why)
+			bool ReadFace(const FaceView& a_view, const BatchInputs& a_inputs, const SkyGlobals& a_sky, std::string& a_why)
 			{
 				inputs = a_inputs;
 				state = globals::state;
@@ -467,7 +401,7 @@ namespace DCLF::Features::Sky::Native
 				posAdjust = eye = a_view.eye;
 				previousPosAdjust = {};
 				viewProj = a_view.viewProj;
-				sky = a_sky ? *a_sky : SkyGlobals::Take();
+				sky = a_sky;
 				skyScale = sky.vParams * SkyBrightness();
 				viewport = Family::LatchViewport(0);
 				viewport.rect = a_view.rect;
@@ -809,8 +743,7 @@ namespace DCLF::Features::Sky::Native
 
 		/**
 		 * @brief Takes a pass's result for the draw it built last: a draw whose program still builds or whose texture still streams in
-		 * is dropped (a_why says which, and is cleared), so the batch stays the graph's (handed to the engine, a face's cloud layer
-		 * would reach Cloud Shadows' D3D11 path). False when it failed.
+		 * is dropped (a_why says which, and is cleared), and the rest of the batch is drawn. False when it failed.
 		 */
 		bool Take(PassResult a_result, std::vector<Draw>& a_draws, View a_view, std::uint32_t a_technique, std::string& a_why)
 		{
@@ -856,82 +789,16 @@ namespace DCLF::Features::Sky::Native
 		return out;
 	}
 
-	PassObject TakeSunPass(const RE::BSGeometry* a_geometry)
-	{
-		// The pass the engine's query draw makes: the geometry's shader property (+0x128) with the sky shader.
-		return TakePass(a_geometry, a_geometry ? Field<const RE::BSShaderProperty*>(a_geometry, 0x128) : nullptr, Global<const RE::BSShader*>(Address::kSkyShader));
-	}
-
 	namespace
 	{
-		/**
-		 * @brief The draws of every pass the accumulator registered for the pass ids a_first to a_last, in the engine's order, as
-		 * RenderBatches draws them. A draw whose program still builds is left out.
-		 */
-		bool BuildRange(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::uint32_t a_first, std::uint32_t a_last, std::vector<Draw>& a_draws,
-			Family::Owners& a_owners, std::string& a_why)
+		/** @brief The pass the engine's sun query draw makes of a_geometry: its shader property (+0x128) with the sky shader. Reads the engine. */
+		PassObject TakeSunPass(const RE::BSGeometry* a_geometry)
 		{
-			a_draws.clear();
-			// Each draw leases about eight owners (geometry, textures, samplers); a batch holds a dozen draws or so.
-			a_draws.reserve(16);
-			a_owners.reserve(a_owners.size() + 128);
-			auto* batch = BatchOf(a_accumulator);
-			if (!batch) {
-				a_why = "the accumulator has no batch renderer";
-				return false;
-			}
-			Frame frame;
-			if (!frame.Read(a_accumulator, a_inputs, nullptr, a_why))
-				return false;
-			Modes modes = Modes::Current();
-			std::uint32_t current = UINT32_MAX;
-			for (std::uint32_t passId = a_first; passId <= a_last; ++passId) {
-				auto* group = PassGroupOf(batch, passId);
-				if (!group)
-					continue;
-				for (std::uint32_t sub = 0; sub < 5; ++sub) {
-					auto* head = Field<RE::BSRenderPass*>(group, sub * 8);
-					if (!head)
-						continue;
-					// BSBatchRenderer's group step: the cull, alpha test and alpha to coverage of the sub-group.
-					if (!(a_inputs.renderFlags & 0x108))
-						modes.cull = (sub == 2 || sub == 3) ? 0u : 1u;
-					modes.alphaTest = sub == 1 || sub == 3 || sub == 4;
-					modes.alphaToCoverage = 0;
-					for (auto* pass = head; pass; pass = pass->passGroupNext) {
-						const std::uint32_t technique = TechniqueOf(pass->passEnum);
-						if (technique != current) {
-							if (current != UINT32_MAX)
-								modes.Restore();
-							modes.Setup(technique);
-							current = technique;
-						}
-						CS_ENGINE_READ_MARK(Scene, RecordTime);
-						const auto object = TakePass(pass->geometry, pass->shaderProperty, pass->shader);
-						// SetupGeometry: the sun and the moons blend additively.
-						if (object.drawable && (object.type == 0 || object.type == 6))
-							modes.blend = 2;
-						if (!Take(BuildPass(frame, object, technique, modes, nullptr, a_draws.emplace_back(), a_owners, a_why), a_draws, a_inputs.view, technique, a_why))
-							return false;
-					}
-				}
-			}
-			return true;
-		}
-	}
-
-	namespace
-	{
-		/** @brief The accumulator's cloud layers: geometry group 13 while it is a pass list, else null. */
-		RE::BSBatchRenderer::GeometryGroup* CloudsOf(RE::BSShaderAccumulator* a_accumulator)
-		{
-			auto* batch = a_accumulator->GetRuntimeData()->batchRenderer;
-			auto* group = batch ? batch->geometryGroups[kCloudGeometryGroup] : nullptr;
-			return group && (group->flags & 1) ? group : nullptr;
+			return TakePass(a_geometry, a_geometry ? Field<const RE::BSShaderProperty*>(a_geometry, 0x128) : nullptr, Global<const RE::BSShader*>(Address::kSkyShader));
 		}
 
 		/**
-		 * @brief The shadow state at the cloud group, from the state at its sky batch: FinishAccumulating sets write mode 11 between
+		 * @brief The modes at the cloud group, from those at its sky batch: FinishAccumulating sets write mode 11 between
 		 * them, and a batch that drew anything ended with its last technique restored and alpha to coverage off.
 		 */
 		Modes CloudModes(Modes a_atBatch, bool a_batchDrew)
@@ -945,47 +812,7 @@ namespace DCLF::Features::Sky::Native
 		}
 	}
 
-	bool BuildRegisteredFace(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
-		std::string& a_why)
-	{
-		DCLF_ZONE("CS.DCLF.Sky.Native.BuildRegisteredFace");
-		const Modes atBatch = Modes::Current();
-		if (!BuildRange(a_accumulator, a_inputs, kFirstPass, kLastPass, a_draws, a_owners, a_why))
-			return false;
-		const auto* group = CloudsOf(a_accumulator);
-		if (!group)
-			return true;
-		Frame frame;
-		if (!frame.Read(a_accumulator, a_inputs, nullptr, a_why))
-			return false;
-		// RenderPersistentPassList (AE 0x1414f19d0): each sky pass in list order, its cull from the property's two-sided flag and its
-		// alpha test from the geometry's alpha property. The sky-object effects at the head are not the sky family's.
-		Modes modes = CloudModes(atBatch, !a_draws.empty());
-		std::uint32_t current = UINT32_MAX;
-		std::int32_t lastLayer = -1;
-		for (auto* pass = group->passList.head; pass; pass = pass->passGroupNext) {
-			if (!pass->geometry || !pass->shader || pass->shader->shaderType.get() != RE::BSShader::Type::Sky)
-				continue;
-			CS_ENGINE_READ_MARK(Scene, RecordTime);
-			const auto object = TakePass(pass->geometry, pass->shaderProperty, pass->shader);
-			if (!(a_inputs.renderFlags & 0x108))
-				modes.cull = object.twoSided ? 0u : 1u;
-			modes.alphaTest = object.alphaTest;
-			const std::uint32_t technique = TechniqueOf(pass->passEnum);
-			if (technique != current) {
-				if (current != UINT32_MAX)
-					modes.Restore();
-				modes.Setup(technique);
-				current = technique;
-			}
-			if (!Take(BuildPass(frame, object, technique, modes, &lastLayer, a_draws.emplace_back(), a_owners, a_why), a_draws, a_inputs.view, technique, a_why))
-				return false;
-		}
-		return true;
-	}
-
-	PassResult BuildSun(RE::BSShaderAccumulator* a_accumulator, const PassObject& a_object, const BatchInputs& a_inputs, Draw& a_draw, Family::Owners& a_owners,
-		std::string& a_why)
+	PassResult BuildSun(const PassObject& a_object, const BatchInputs& a_inputs, Draw& a_draw, Family::Owners& a_owners, std::string& a_why)
 	{
 		DCLF_ZONE("CS.DCLF.Sky.Native.BuildSun");
 		const SkyGlobals* sky = TicketGlobals();
@@ -994,21 +821,14 @@ namespace DCLF::Features::Sky::Native
 			return PassResult::Failed;
 		}
 		Frame frame;
-		if (!frame.Read(a_accumulator, a_inputs, sky, a_why))
+		if (!frame.Read(a_inputs, *sky, a_why))
 			return PassResult::Failed;
-		// SetupGeometry reads the eye from the shader manager's current accumulator, which after the world's render is the last one
-		// submitted (the screen splatter's), not the query's. Native's RenderWorld submits none: the main accumulator is current, and its
-		// eye is the world camera's position, the frame camera's eye.
-		if (::RenderGraph::Engine::Native::WorldPass::InRenderWorld()) {
-			const auto& camera = Snapshot::FrameCamera::Main().data;
-			frame.eye = { camera.CameraPosAdjust.x, camera.CameraPosAdjust.y, camera.CameraPosAdjust.z };
-		} else {
-			const auto* current = reinterpret_cast<RE::BSShaderAccumulator*>(*CS_ENGINE_READ(Accumulator, RecordTime, globals::game::currentAccumulator).get());
-			frame.eye = current ? current->GetRuntimeData()->eyePosition : RE::NiPoint3{};
-		}
-		// The pass the engine's call makes (BSShader::MakeRenderPass with pass id 2) is a_object (TakeSunPass).
+		// SetupGeometry reads the eye from the current accumulator: the world camera's position, the frame camera's eye. The rest of the
+		// draw is unjittered.
+		const auto& camera = Snapshot::FrameCamera::Main().data;
+		frame.eye = { camera.CameraPosAdjust.x, camera.CameraPosAdjust.y, camera.CameraPosAdjust.z };
 		// RenderPassImmediately(pass, 2, no alpha test): SetupTechnique has no case for pass id 2, so it is raw technique 0 (SunOcclude).
-		Modes modes = Modes::Current();
+		Modes modes = Modes::AtPoint();
 		modes.alphaTest = false;
 		modes.Setup(0);
 		// SetupGeometry: the sun blends additively.
@@ -1523,10 +1343,11 @@ namespace DCLF::Features::Sky::Native
 	{
 		/**
 		 * @brief The draws of the sky root's passes in draw order: the batch as RenderBatches walks the engine's registrations, then the
-		 * cloud layers as RenderPersistentPassList walks geometry group 13, the clouds starting from a_cloudModes.
+		 * cloud layers as RenderPersistentPassList walks geometry group 13, the clouds starting from a_cloudModes. A face's render flags
+		 * (0x108) keep the cull mode.
 		 */
 		bool DrawRootPasses(const Frame& a_frame, const std::vector<FacePass>& a_batch, const std::vector<FacePass>& a_clouds, View a_view,
-			std::uint32_t a_renderFlags, Modes a_modes, Modes a_cloudModes, const Viewer& a_camera, std::vector<Draw>& a_draws, Family::Owners& a_owners,
+			Modes a_modes, Modes a_cloudModes, const Viewer& a_camera, std::vector<Draw>& a_draws, Family::Owners& a_owners,
 			std::string& a_why)
 		{
 			PassObject turned;
@@ -1535,7 +1356,7 @@ namespace DCLF::Features::Sky::Native
 			Modes modes = a_modes;
 			std::uint32_t current = UINT32_MAX;
 			for (const auto& facePass : a_batch) {
-				if (!(a_renderFlags & 0x108))
+				if (a_view != View::Face)
 					modes.cull = (facePass.sub == 2 || facePass.sub == 3) ? 0u : 1u;
 				modes.alphaTest = facePass.sub == 1 || facePass.sub == 3 || facePass.sub == 4;
 				modes.alphaToCoverage = 0;
@@ -1558,7 +1379,7 @@ namespace DCLF::Features::Sky::Native
 			std::int32_t lastLayer = -1;
 			for (const auto& facePass : a_clouds) {
 				const auto& object = ObjectOf(facePass, a_camera, turned);
-				if (!(a_renderFlags & 0x108))
+				if (a_view != View::Face)
 					modes.cull = object.twoSided ? 0u : 1u;
 				modes.alphaTest = object.alphaTest;
 				const std::uint32_t technique = TechniqueOf(facePass.passId);
@@ -1609,7 +1430,7 @@ namespace DCLF::Features::Sky::Native
 		RegisterTicketPart(TicketPart::SkyRoot, &CaptureRootObjects);
 	}
 
-	bool BuildMain(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why)
+	bool BuildMain(const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why)
 	{
 		DCLF_ZONE("CS.DCLF.Sky.Native.BuildMain");
 		a_draws.clear();
@@ -1625,11 +1446,11 @@ namespace DCLF::Features::Sky::Native
 		if (!RootPasses(frustum, world, false, batch, clouds, a_why))
 			return false;
 		Frame frame;
-		if (!frame.Read(a_accumulator, a_inputs, TicketGlobals(), a_why))
+		if (!frame.Read(a_inputs, *TicketGlobals(), a_why))
 			return false;
 		frame.eye = eye;
-		const Modes atBatch = Modes::Current();
-		return DrawRootPasses(frame, batch, clouds, View::Main, a_inputs.renderFlags, atBatch, CloudModes(atBatch, !batch.empty()), Viewer::Of(world.rotate, eye),
+		const Modes atBatch = Modes::AtPoint();
+		return DrawRootPasses(frame, batch, clouds, View::Main, atBatch, CloudModes(atBatch, !batch.empty()), Viewer::Of(world.rotate, eye),
 			a_draws, a_owners, a_why);
 	}
 
@@ -1642,9 +1463,9 @@ namespace DCLF::Features::Sky::Native
 		if (!FacePasses(a_view, batch, clouds, a_why))
 			return false;
 		Frame frame;
-		if (!frame.ReadFace(a_view, a_inputs, TicketGlobals(), a_why))
+		if (!frame.ReadFace(a_view, a_inputs, *TicketGlobals(), a_why))
 			return false;
-		return DrawRootPasses(frame, batch, clouds, View::Face, kFaceRenderFlags, Modes::FaceBatch(), Modes::FaceClouds(), Viewer::Of(a_view.world.rotate, a_view.eye),
+		return DrawRootPasses(frame, batch, clouds, View::Face, Modes::FaceBatch(), Modes::FaceClouds(), Viewer::Of(a_view.world.rotate, a_view.eye),
 			a_draws, a_owners, a_why);
 	}
 
@@ -1669,7 +1490,7 @@ namespace DCLF::Features::Sky::Native
 		return TicketGlare() != nullptr;
 	}
 
-	PassResult BuildGlare(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, Draw& a_draw, Family::Owners& a_owners, std::string& a_why)
+	PassResult BuildGlare(const BatchInputs& a_inputs, Draw& a_draw, Family::Owners& a_owners, std::string& a_why)
 	{
 		DCLF_ZONE("CS.DCLF.Sky.Native.BuildGlare");
 		const auto* glare = TicketGlare();
@@ -1679,7 +1500,7 @@ namespace DCLF::Features::Sky::Native
 		}
 		const auto* root = TicketRoot();
 		Frame frame;
-		if (!frame.Read(a_accumulator, a_inputs, &root->globals, a_why))
+		if (!frame.Read(a_inputs, root->globals, a_why))
 			return PassResult::Failed;
 		// The glare's node is a billboard: turned to the frame's camera, as the engine's cull of the sky root (or first person's cull of
 		// the node) turns it.
@@ -1700,74 +1521,5 @@ namespace DCLF::Features::Sky::Native
 		modes.alphaTest = glare->sub == 1 || glare->sub == 3 || glare->sub == 4;
 		modes.Setup(TechniqueOf(kGlarePass));
 		return BuildPass(frame, object, TechniqueOf(kGlarePass), modes, nullptr, a_draw, a_owners, a_why);
-	}
-
-	void DetachClouds(RE::BSShaderAccumulator* a_accumulator)
-	{
-		auto* group = CloudsOf(a_accumulator);
-		if (!group)
-			return;
-		// Only the sky-object effects stay linked, for the engine to draw; the engine's call then empties the list.
-		RE::BSRenderPass* head = nullptr;
-		RE::BSRenderPass* tail = nullptr;
-		for (auto* pass = group->passList.head; pass;) {
-			auto* next = pass->passGroupNext;
-			if (!pass->shader || pass->shader->shaderType.get() != RE::BSShader::Type::Sky) {
-				pass->passGroupNext = nullptr;
-				if (tail)
-					tail->passGroupNext = pass;
-				else
-					head = pass;
-				tail = pass;
-			}
-			pass = next;
-		}
-		group->passList.head = head;
-		group->passList.tail = tail;
-	}
-
-	namespace
-	{
-		Detached DetachRange(RE::BSShaderAccumulator* a_accumulator, std::uint32_t a_first, std::uint32_t a_last)
-		{
-			Detached detached;
-			auto* batch = BatchOf(a_accumulator);
-			if (!batch)
-				return detached;
-			detached.restore = !Field<bool>(batch, 0x6C);
-			for (std::uint32_t passId = a_first; passId <= a_last; ++passId) {
-				auto* group = PassGroupOf(batch, passId);
-				if (!group)
-					continue;
-				Detached::Entry entry;
-				entry.group = group;
-				auto* heads = reinterpret_cast<RE::BSRenderPass**>(group);
-				for (std::uint32_t sub = 0; sub < 5; ++sub)
-					entry.heads[sub] = std::exchange(heads[sub], nullptr);
-				auto* bits = reinterpret_cast<std::uint32_t*>(group + 0x28);
-				entry.bits = std::exchange(*bits, 0u);
-				detached.entries.push_back(entry);
-			}
-			return detached;
-		}
-	}
-
-	Detached DetachBatch(RE::BSShaderAccumulator* a_accumulator)
-	{
-		return DetachRange(a_accumulator, kFirstPass, kLastPass);
-	}
-
-	void Reattach(Detached& a_detached)
-	{
-		if (!a_detached.restore)
-			return;
-		for (const auto& entry : a_detached.entries) {
-			auto* group = static_cast<std::byte*>(entry.group);
-			auto* heads = reinterpret_cast<RE::BSRenderPass**>(group);
-			for (std::uint32_t sub = 0; sub < 5; ++sub)
-				heads[sub] = entry.heads[sub];
-			*reinterpret_cast<std::uint32_t*>(group + 0x28) = entry.bits;
-		}
-		a_detached.entries.clear();
 	}
 }

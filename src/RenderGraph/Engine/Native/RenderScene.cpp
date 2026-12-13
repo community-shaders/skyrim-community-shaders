@@ -432,10 +432,7 @@ namespace RenderGraph::Engine::Native::Scene
 		{
 			static void thunk(RE::Main* a_main, std::uint32_t a_target)
 			{
-				if (DrivesFrame())
-					RenderScene(a_main, a_target);
-				else
-					func(a_main, a_target);
+				RenderScene(a_main, a_target);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
