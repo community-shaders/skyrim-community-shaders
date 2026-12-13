@@ -83,7 +83,7 @@ namespace DCLF::Integrations::PhysicalSky
 	 * imported, and ORGPhysicalSky's samplers. Those stay zero while Physical Sky is not loaded, since no shader then declares them.
 	 * The medium is the main view's, or with a_faces the reflection faces'; null views (no medium) while it is not published.
 	 * With a_cloudDepth, medium[3] is the view medium's cloud depth (t105), which only the water family reads.
-	 * False with a_why when one cannot be read. The batch then stays the engine's.
+	 * False with a_why when one cannot be read. The batch then cannot be drawn.
 	 */
 	bool ResolveOrgHandles(OrgHandles& a_out, std::vector<std::shared_ptr<const void>>& a_owners, const ReadPublished& a_read, std::string& a_why,
 		bool a_faces = false, bool a_cloudDepth = false);

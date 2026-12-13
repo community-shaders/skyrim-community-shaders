@@ -600,7 +600,7 @@ namespace RenderGraph::Frame::Driver
 		case TapError::EngineWork:
 			return "engine work (a clear, copy, map or query) reached the D3D11 context, and graph mode has no place for it";
 		case TapError::Uncovered:
-			return "an epoch a fragment source must cover was left to the engine while the source draws";
+			return "work DCLF must draw was not drawn while DCLF draws";
 		case TapError::SceneMismatch:
 			return "a Drawcall Limit Fix scene check found tracked state that the scene does not match";
 		case TapError::DrawInputs:

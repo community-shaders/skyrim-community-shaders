@@ -165,7 +165,7 @@ namespace DCLF
 				"[DCLF] strict epochs: {} frames without the adopted snapshot's main recordings (DCLF not drawing yet, or a load screen up); "
 				"{} graph builds at the "
 				"build point, {} tickets of epochs not submitted given back for recordings; frames whose revision lacked an epoch's current recordings: {}; "
-				"shadow views left to the engine: {} frames without the revision's shadow recording or the installed shadow payload; "
+				"shadow views not drawn: {} frames without the revision's shadow recording or the installed shadow payload; "
 				"covered epochs without the installed publication's payload: Z-prepass {}, "
 				"colour {}, shadow {}{}\n",
 				std::exchange(rv.uncoveredFrames, 0), std::exchange(rv.builds, 0), std::exchange(rv.ticketsReleased, 0), uncovered, std::exchange(shadowUnrecorded, 0),
