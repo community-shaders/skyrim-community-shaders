@@ -10,7 +10,6 @@
 #include "Features/Skylighting/ORGSkylighting.h"
 #include "I18n/I18n.h"
 #include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/FrameClock.h"
 #include "ShaderCache.h"
@@ -687,75 +686,62 @@ void Skylighting::BeginOcclusionFrame()
 	occlusionDirection.Normalize();
 }
 
-void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf)
+Skylighting::SkyMapSample Skylighting::BeginSkyMap(bool a_zenithReady)
+{
+	zenithFrame = zenithDue && a_zenithReady;
+	// Straight down for the zenith capture, else the frame's sky direction, whichever point sets up the map.
+	return { zenithFrame ? float3{ 0.0f, 0.0f, -1.0f } : occlusionDirection, zenithFrame ? ZENITH_OCCLUSION_EXTENT : occlusionDistance };
+}
+
+void Skylighting::KeepSkyProjection(const REX::W32::XMFLOAT4X4& a_projection)
+{
+	if (zenithFrame) {
+		ZenithTransform = a_projection;
+		zenithEyePending = true;
+		return;
+	}
+	// Every probe needs this same basis, so it is evaluated once per capture.
+	const auto basis = SphericalHarmonics::Scale(SphericalHarmonics::Evaluate(-occlusionDirection), 4.0f * std::numbers::pi_v<float>);  // 4 pi from Monte Carlo
+	OcclusionSHBasis4Pi = float4{ basis.c0, basis.c1[0], basis.c1[1], basis.c1[2] };
+	OcclusionTransform = a_projection;
+}
+
+void Skylighting::PlaceSkyOcclusionMap()
+{
+	ZoneScopedN("Skylighting - Setup Projection");
+	// The zenith capture goes into texOcclusion as well, and the graph copies it.
+	const auto sample = BeginSkyMap(ORGSkylighting::Get().ZenithReady());
+	const auto* block = Snapshot::PrecipitationOcclusion::Current();
+	const auto& drawn = Snapshot::FrameCamera::View();
+	if (!block || !block->mask.valid || !drawn.valid)
+		return;
+	// The engine's ComputeProjection reads the camera's previous forward. A sample is placed from its own direction alone.
+	const RE::NiPoint3 forward{ sample.direction.x, sample.direction.y, sample.direction.z };
+	// Placed at the drawn eye, which the probes' positions are relative to (Util::GetEyePosition), ahead along the drawn camera's
+	// forward: late look and the presentation blend move both off the game camera's.
+	auto eye = Snapshot::PrecipitationOcclusion::EyeOf(drawn);
+	eye.position = Snapshot::FrameCamera::DrawnEye();
+	const Snapshot::PrecipitationOcclusion::ProjectionInputs inputs{ forward, sample.cubeSize, forward, eye, block->fixed };
+	occlusionCamera = Snapshot::PrecipitationOcclusion::Compute(inputs, zenithFrame ? nullptr : &QuarterFrustum);
+	globals::features::drawcallLimitFix.OcclusionView(DrawcallLimitFix::kSkyOcclusion);
+	const auto projection = Snapshot::PrecipitationOcclusion::Projection(occlusionCamera, inputs.eye.position);
+	REX::W32::XMFLOAT4X4 transform;
+	static_assert(sizeof(transform) == sizeof(projection));
+	std::memcpy(&transform, projection.data(), sizeof(transform));
+	KeepSkyProjection(transform);
+}
+
+void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip)
 {
 	[[maybe_unused]] auto state = globals::state;  // Tracy only
 
-	// Native mode: nothing the engine draws reaches the GPU, so the engine has nothing to draw into the map: no slot of its depth table is
-	// lent to it, the engine culls nothing for it, and nothing clears it here. Drawcall Limit Fix draws the map, and ORGSkylighting clears it
-	// with its own pass's load operation after the probe update read it. CS places the map's camera and computes its projection from the
-	// precipitation block (Snapshot::PrecipitationOcclusion), with no engine call.
-	const bool native = RenderGraph::Engine::Native::Active();
-
-	auto& dclf = globals::features::drawcallLimitFix;
-	// Without Drawcall Limit Fix the engine culls and draws the map. With it the map is only set up and cleared here, and a map its
-	// shadow epoch did not draw (a_dclf false) holds no occluders.
-	const bool engine = !dclf.DrawsOcclusionMaps();
-	// With the probe update on the graph, the zenith capture goes into texOcclusion, whoever draws it, and the graph copies it.
-	// On D3D11 it needs the engine's own draw into its own map: Drawcall Limit Fix and native mode draw into texOcclusion only.
-	auto& graph = ORGSkylighting::Get();
-	const bool onGraph = graph.IsActive();
-	const bool zenith = zenithDue && (onGraph ? graph.ZenithReady() : engine && !native && texZenithOcclusion);
-	zenithFrame = zenith;
-	// The frame's sky direction (BeginOcclusionFrame), whichever point renders the map; straight down for the zenith capture.
-	const float3 direction = zenith ? float3{ 0.0f, 0.0f, -1.0f } : occlusionDirection;
-	const float cubeSize = zenith ? ZENITH_OCCLUSION_EXTENT : occlusionDistance;
-
-	const auto keepProjection = [&](const REX::W32::XMFLOAT4X4& a_projection) {
-		if (zenith) {
-			ZenithTransform = a_projection;
-			zenithEyePending = true;
-		} else {
-			// Every probe needs this same basis, so it is evaluated once per capture.
-			const auto basis = SphericalHarmonics::Scale(SphericalHarmonics::Evaluate(-occlusionDirection), 4.0f * std::numbers::pi_v<float>);  // 4 pi from Monte Carlo
-			OcclusionSHBasis4Pi = float4{ basis.c0, basis.c1[0], basis.c1[1], basis.c1[2] };
-			OcclusionTransform = a_projection;
-		}
-	};
-
-	if (native) {
-		const auto* block = Snapshot::PrecipitationOcclusion::Current();
-		const auto& drawn = Snapshot::FrameCamera::View();
-		if (!block || !block->mask.valid || !drawn.valid)
-			return;
-		// The engine's ComputeProjection ran twice for this map, so the camera's previous forward is the direction itself.
-		const RE::NiPoint3 forward{ direction.x, direction.y, direction.z };
-		// Placed at the drawn eye, which the probes' positions are relative to (Util::GetEyePosition), ahead along the drawn camera's
-		// forward: late look and the presentation blend move both off the game camera's.
-		auto eye = Snapshot::PrecipitationOcclusion::EyeOf(drawn);
-		eye.position = Snapshot::FrameCamera::DrawnEye();
-		const Snapshot::PrecipitationOcclusion::ProjectionInputs inputs{ forward, cubeSize, forward, eye, block->fixed };
-		{
-			ZoneScopedN("Skylighting - Setup Projection");
-			occlusionCamera = Snapshot::PrecipitationOcclusion::Compute(inputs, zenith ? nullptr : &QuarterFrustum);
-			dclf.OcclusionView(DrawcallLimitFix::kSkyOcclusion);
-		}
-		(void)graph.TakeOcclusionCleared();
-		if (a_dclf)
-			graph.NoteOcclusionDrawn();
-		const auto projection = Snapshot::PrecipitationOcclusion::Projection(occlusionCamera, inputs.eye.position);
-		REX::W32::XMFLOAT4X4 transform;
-		static_assert(sizeof(transform) == sizeof(projection));
-		std::memcpy(&transform, projection.data(), sizeof(transform));
-		keepProjection(transform);
-		return;
-	}
+	const auto sample = BeginSkyMap(texZenithOcclusion != nullptr);
 
 	auto* precipitation = &CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];
 	const RE::BSGraphics::DepthStencilData precipitationCopy = *precipitation;
-	auto* target = zenith && !onGraph ? texZenithOcclusion : texOcclusion;
+	auto* target = zenithFrame ? texZenithOcclusion : texOcclusion;
 
-	if (target == texZenithOcclusion) {
+	if (zenithFrame) {
 		// Bound to pixel shaders since the last Prepass; unbind before writing it as depth
 		ID3D11ShaderResourceView* nullSrv = nullptr;
 		globals::d3d::context->PSSetShaderResources(52, 1, &nullSrv);
@@ -771,31 +757,18 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 	RE::NiPoint3 originalParticleShaderDirection = PrecipitationShaderDirection;
 
 	inOcclusion = true;
-	PrecipitationShaderCubeSize = cubeSize;
+	PrecipitationShaderCubeSize = sample.cubeSize;
 
 	float originaLastCubeSize = a_precip->lastCubeSize;
 	a_precip->lastCubeSize = PrecipitationShaderCubeSize;
 
-	PrecipitationShaderDirection = { direction.x, direction.y, direction.z };
+	PrecipitationShaderDirection = { sample.direction.x, sample.direction.y, sample.direction.z };
 
 	static REL::Relocation<void(RE::Precipitation*, RE::NiPointer<RE::NiCamera>)> _computeProjection{ REL::RelocationID(25643, 26185) };
-	// Drawcall Limit Fix draws every occluder from its own tables, GPU-culled, in its shadow epoch, so with it the engine's cull and
-	// registration (SetupMask) are skipped and RenderMask only sets the camera and clears the map.
 	{
 		ZoneScopedN("Skylighting - Setup Projection");
-		// The engine positions the precipitation camera using its previous world
-		// forward, then publishes the new rotation. At the early shadow hook that
-		// forward can belong to a different pass. Prime it with this sample's
-		// direction before snapping the map; otherwise the probe grid can lie
-		// several map widths outside the rendered quarter.
-		if (a_dclf)
-			_computeProjection(a_precip, a_precip->occlusionData.camera);
 		_computeProjection(a_precip, a_precip->occlusionData.camera);
-		if (engine)
-			a_precip->SetupMask();
-		else if (auto* accumulator = a_precip->occlusionData.accumulator.get())
-			accumulator->camera = a_precip->occlusionData.camera.get();  // what SetupMask sets
-		dclf.OcclusionView(DrawcallLimitFix::kSkyOcclusion);
+		a_precip->SetupMask();
 	}
 
 	BSParticleShaderRainEmitter* rain = new BSParticleShaderRainEmitter;
@@ -803,23 +776,11 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 		CS_GPU_ZONE(state->tracyCtx, "Skylighting - Render Height Map");
 		globals::profiler->BeginPass("Skylighting::OcclusionMask");
 		a_precip->RenderMask((RE::BSParticleShaderRainEmitter*)rain);
-		// RenderMask defers its clear until the first engine draw. The DCLF
-		// accumulator may be empty, so explicitly discard the previous sky
-		// direction's depths before the shadow epoch draws into this map.
-		// On the ORG path the graph cleared the twin after the last probe
-		// update read it (ORGSkylighting::Update), unless the engine drew
-		// into the map since; then no D3D11 clear is needed.
-		const bool clearedOnGraph = graph.TakeOcclusionCleared();
-		if (a_dclf) {
-			if (!clearedOnGraph)
-				globals::d3d::context->ClearDepthStencilView(texOcclusion->dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-			graph.NoteOcclusionDrawn();
-		}
 		globals::profiler->EndPass();
 	}
 	inOcclusion = false;
 
-	keepProjection(((RE::BSParticleShaderRainEmitter*)rain)->occlusionProjection);
+	KeepSkyProjection(((RE::BSParticleShaderRainEmitter*)rain)->occlusionProjection);
 
 	delete rain;
 
@@ -828,8 +789,6 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 
 	PrecipitationShaderDirection = originalParticleShaderDirection;
 
-	// The slot is restored next, so a clear RenderMask left armed must not outlive the lent view.
-	dclf.DropArmedOcclusionClear(target->dsv.get(), !a_dclf);
 	*precipitation = precipitationCopy;
 
 	{
@@ -838,98 +797,47 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 	}
 }
 
-namespace
-{
-	/** @brief The frame's precipitation for the occlusion maps: native reads the capture's precipitation block, guest the sky. */
-	struct OcclusionPrecipitation
-	{
-		const Snapshot::PrecipitationOcclusion::Block* block = nullptr;  // native only
-		RE::Sky* sky = nullptr;                                          // guest only
-		bool present = false;                                            // native: the block has precipitation; guest: there is a sky
-	};
-
-	OcclusionPrecipitation ReadOcclusionPrecipitation(bool a_native)
-	{
-		OcclusionPrecipitation result;
-		if (a_native) {
-			result.block = Snapshot::PrecipitationOcclusion::Current();
-			result.present = result.block && result.block->precipitation;
-		} else {
-			result.sky = CS_ENGINE_READ(Sky, RecordTime, globals::game::sky);
-			result.present = result.sky != nullptr;
-		}
-		return result;
-	}
-}
-
 void Skylighting::RenderOcclusionAtShadowMaps()
 {
 	auto& dclf = globals::features::drawcallLimitFix;
-	if (!loaded || !dclf.loaded || !globals::shaderCache->IsEnabled() || Util::IsInterior())
+	if (!loaded || !RenderGraph::Engine::GraphMode() || !globals::shaderCache->IsEnabled() || Util::IsInterior())
 		return;
-	const bool native = RenderGraph::Engine::Native::Active();
-	const auto [block, sky, present] = ReadOcclusionPrecipitation(native);
-	if (!present)
+	const auto* block = Snapshot::PrecipitationOcclusion::Current();
+	if (!block || !block->precipitation)
 		return;
 	ZoneScoped;
 
 	BeginOcclusionFrame();
-	auto* precip = sky ? sky->precip : nullptr;
-	RE::NiPointer<RE::BSGeometry> precipObject;
-	if (precip)
-		precipObject = precip->currentPrecip ? precip->currentPrecip : precip->lastPrecip;
-	const bool hasObject = native ? block->object : precipObject != nullptr;
-	// The maps DCLF draws in this frame's shadow epoch. Any other is cleared at the engine's occlusion point (RenderOcclusion).
-	const bool precipitationMask = hasObject && dclf.OcclusionReady(DrawcallLimitFix::kPrecipitationOcclusion);
+	// The maps DCLF draws in this frame's shadow epoch. The capture placed the mask's camera, so only DCLF's view of it is left.
+	const bool precipitationMask = block->object && dclf.OcclusionReady(DrawcallLimitFix::kPrecipitationOcclusion);
 	const bool skyMap = dclf.OcclusionReady(DrawcallLimitFix::kSkyOcclusion);
-	if (!precipitationMask && !skyMap)
-		return;
-
-	auto state = globals::state;
-	CS_GPU_ZONE(state->tracyCtx, "Occlusion Maps (Drawcall Limit Fix)");
-	state->BeginPerfEvent("Occlusion Maps (Drawcall Limit Fix)");
-	// Native makes no engine call and leaves the renderer's state alone: the capture placed the mask's camera, so only DCLF's view is left.
-	if (native) {
-		if (precipitationMask)
-			dclf.OcclusionView(DrawcallLimitFix::kPrecipitationOcclusion);
-		if (skyMap)
-			RenderSkyOcclusionMap(nullptr, true);
-		state->EndPerfEvent();
-		return;
-	}
-	// Before the engine's shadow maps, so whatever RenderMask leaves of the renderer's state (its targets, viewport, camera) the shadow maps
-	// set again as they did; the camera the shadow maps begin with is put back besides (EarlyPrepasses reads its eye after them). As
-	// Upscaling's hook of the engine's occlusion point: the maps' viewport is not scaled by dynamic resolution.
-	auto& shadowState = CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState)->GetRuntimeData();
-	const auto posAdjust = shadowState.posAdjust;
-	const auto previousPosAdjust = shadowState.previousPosAdjust;
-	const auto cameraData = shadowState.cameraData;
-	auto& graphicsState = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState)->GetRuntimeData();
-	const auto dynamicResolutionLock = graphicsState.dynamicResolutionLock;
-	graphicsState.dynamicResolutionLock = 1;
-	{
-		const Snapshot::FrameCamera::LockScope fullSize;
-		if (precipitationMask)
-			dclf.RenderPrecipitationMask(precip, precipObject.get(), true);
-		if (skyMap)
-			RenderSkyOcclusionMap(precip, true);
-	}
-	graphicsState.dynamicResolutionLock = dynamicResolutionLock;
-	shadowState.posAdjust = posAdjust;
-	shadowState.previousPosAdjust = previousPosAdjust;
-	shadowState.cameraData = cameraData;
-	state->EndPerfEvent();
+	if (precipitationMask)
+		dclf.OcclusionView(DrawcallLimitFix::kPrecipitationOcclusion);
+	if (skyMap)
+		PlaceSkyOcclusionMap();
 }
 
 void Skylighting::RenderOcclusion()
 {
 	ZoneScopedS(8);
-	auto shaderCache = globals::shaderCache;
 	auto state = globals::state;
-	const bool native = RenderGraph::Engine::Native::Active();
+	auto& dclf = globals::features::drawcallLimitFix;
 
-	// Native makes no engine render call here.
-	if (!shaderCache->IsEnabled() && !native) {
+	// Drawcall Limit Fix drew the maps in its shadow epoch (RenderOcclusionAtShadowMaps). One it did not draw holds no occluders, and
+	// the sky map's projection still goes with the frame's sample.
+	if (RenderGraph::Engine::GraphMode()) {
+		const auto* block = Snapshot::PrecipitationOcclusion::Current();
+		if (!block || !block->precipitation || Util::IsInterior())
+			return;
+		BeginOcclusionFrame();
+		if (block->object)
+			(void)dclf.OcclusionDrawn(DrawcallLimitFix::kPrecipitationOcclusion);
+		if (!dclf.OcclusionDrawn(DrawcallLimitFix::kSkyOcclusion))
+			PlaceSkyOcclusionMap();
+		return;
+	}
+
+	if (!globals::shaderCache->IsEnabled()) {
 		CS_GPU_ZONE(globals::state->tracyCtx, "Precipitation Mask");
 		state->BeginPerfEvent("Precipitation Mask");
 		Main_Precipitation_RenderOcclusion::func();
@@ -937,31 +845,30 @@ void Skylighting::RenderOcclusion()
 		return;
 	}
 
-	const auto [block, sky, present] = ReadOcclusionPrecipitation(native);
-	if (!present || Util::IsInterior())
+	auto* sky = CS_ENGINE_READ(Sky, RecordTime, globals::game::sky);
+	if (!sky || Util::IsInterior())
 		return;
 
-	// The maps Drawcall Limit Fix drew in its shadow epoch (RenderOcclusionAtShadowMaps) are done. One it did not draw is cleared here.
-	// Without it the engine renders both.
-	auto& dclf = globals::features::drawcallLimitFix;
 	BeginOcclusionFrame();
 
-	auto* precip = sky ? sky->precip : nullptr;
+	auto* precip = sky->precip;
 
 	{
 		CS_GPU_ZONE(globals::state->tracyCtx, "Precipitation Mask");
 		state->BeginPerfEvent("Precipitation Mask");
 
-		if (native) {
-			if (block->object)
-				(void)dclf.OcclusionDrawn(DrawcallLimitFix::kPrecipitationOcclusion);
-		} else {
-			auto precipObject = precip->currentPrecip;
-			if (!precipObject) {
-				precipObject = precip->lastPrecip;
-			}
-			if (precipObject && !dclf.OcclusionDrawn(DrawcallLimitFix::kPrecipitationOcclusion))
-				dclf.RenderPrecipitationMask(precip, precipObject.get(), false);
+		auto precipObject = precip->currentPrecip;
+		if (!precipObject) {
+			precipObject = precip->lastPrecip;
+		}
+		if (precipObject) {
+			precip->SetupMask();
+			auto* particleShaderProperty = netimmerse_cast<RE::BSParticleShaderProperty*>(precipObject->GetGeometryRuntimeData().shaderProperty.get());
+			auto* rain = (RE::BSParticleShaderRainEmitter*)(particleShaderProperty->particleEmitter);
+
+			globals::profiler->BeginPass("Skylighting::PrecipMask");
+			precip->RenderMask(rain);
+			globals::profiler->EndPass();
 		}
 
 		state->EndPerfEvent();
@@ -971,8 +878,7 @@ void Skylighting::RenderOcclusion()
 		CS_GPU_ZONE(globals::state->tracyCtx, "Skylighting Mask");
 		state->BeginPerfEvent("Skylighting Mask");
 
-		if (!dclf.OcclusionDrawn(DrawcallLimitFix::kSkyOcclusion))
-			RenderSkyOcclusionMap(precip, false);
+		RenderSkyOcclusionMap(precip);
 
 		state->EndPerfEvent();
 	}

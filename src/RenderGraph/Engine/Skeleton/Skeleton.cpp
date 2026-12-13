@@ -117,7 +117,6 @@ namespace RenderGraph::Engine::Skeleton
 		// Guest mode: the engine's own D3D11 work on these targets follows the clear, so the clear is D3D11's too.
 		constexpr std::array kGuestD3D11Clears{
 			PasslessClear{ false, ColourTarget::kWATER_DISPLACEMENT, "the engine's ripples draw into it" },
-			PasslessClear{ true, DepthTarget::kPOST_ZPREPASS_COPY, "a menu scene's draws read it" },
 		};
 
 		/**
@@ -463,7 +462,6 @@ namespace RenderGraph::Engine::Skeleton
 			std::vector<Pending> hostedPending;
 			std::array<std::atomic<std::uint32_t>, kHosts> hostedBuilt{};
 			std::uint32_t generation = 0;
-			std::uint64_t lent = 0;   // clears that found a lent slot
 			bool failed = false;      // the cube group without an anchor: a stage's face sky clears the faces
 			std::uint64_t taken = 0;
 			std::uint64_t dropped = 0;  // clears replaced by a stage's load operations
@@ -1420,7 +1418,7 @@ namespace RenderGraph::Engine::Skeleton
 		* stays. Otherwise the clear was a tap error and is dropped. Only a patched engine site (a_engineSite) is a tap error. A
 		* clear at the native context may be CS's own, so the context records it.
 		*/
-		const ClearDraw* DrawFor(Group a_group, const GroupBuild& a_build, const Target& a_target, ID3D11View* a_view, std::uint32_t a_flags, bool a_engineSite,
+		const ClearDraw* DrawFor(const GroupBuild& a_build, const Target& a_target, ID3D11View* a_view, std::uint32_t a_flags, bool a_engineSite,
 			bool& a_engineKeeps)
 		{
 			a_engineKeeps = false;
@@ -1440,7 +1438,7 @@ namespace RenderGraph::Engine::Skeleton
 					a_engineKeeps = true;
 					return nullptr;
 				}
-				if (!Native::Active() && PasslessIn(kGuestD3D11Clears, a_target)) {
+				if (!DrivesFrame() && PasslessIn(kGuestD3D11Clears, a_target)) {
 					a_engineKeeps = true;
 					return nullptr;
 				}
@@ -1453,15 +1451,6 @@ namespace RenderGraph::Engine::Skeleton
 			// Another view in the slot means a lent slot or a remade target, so this clear is not the pass's.
 			if (spec.view != a_view || spec.texture != TextureOf(a_target)) {
 				const bool remade = spec.texture != TextureOf(a_target);
-				// Guest mode: Skylighting lends the precipitation occlusion slot, and the engine draws the map into it on D3D11.
-				// The clear stays with those draws. Native mode lends no slot.
-				if (!Native::Active() && a_target.kind == Kind::Depth && a_target.index == DepthTarget::kPRECIPITATION_OCCLUSION_MAP) {
-					if (GroupOf(a_group).lent++ == 0)
-						logger::info("[ORG] engine skeleton: a clear of {} found Skylighting's lent view in its slot; it stays with the engine's occlusion draws",
-							TargetName(a_target));
-					a_engineKeeps = true;
-					return nullptr;
-				}
 				// The next frame start observes the new texture, and the revision after it registers the view again.
 				if (remade) {
 					if (a_engineSite) {
@@ -1518,7 +1507,7 @@ namespace RenderGraph::Engine::Skeleton
 				return true;
 			}
 			bool engineKeeps = false;
-			const auto* draw = DrawFor(group, *build, a_target, a_view, a_flags, a_engineSite, engineKeeps);
+			const auto* draw = DrawFor(*build, a_target, a_view, a_flags, a_engineSite, engineKeeps);
 			if (!draw)
 				return !engineKeeps;
 			a_pending.gateEntry = draw->entry;

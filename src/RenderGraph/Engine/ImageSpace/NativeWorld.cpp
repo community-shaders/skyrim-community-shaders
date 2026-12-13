@@ -8,20 +8,20 @@
 // The globals are SE/AE pairs, matched in Ghidra by the order of their references in each SE/AE function pair.
 // SE is untested at runtime.
 
-#include "RenderGraph/Engine/ImageSpace/NativePost.h"
+#include "Globals.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
 #include "RenderGraph/Engine/ImageSpace/Hooks.h"
+#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+#include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
 #include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
+#include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
 #include "RenderGraph/Engine/ImageSpace/StartSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
-#include "Globals.h"
-#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
-#include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Skeleton/SkeletonSites.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -143,7 +143,7 @@ namespace RenderGraph::Engine::ImageSpace
 				// SetCameraData's. The ray march takes this row as the water's up direction in view space and reads depth and projection from
 				// the same drawn camera's frame block, so the snapshot's own view would tilt every reflection by late look's pitch.
 				std::array<float, 16> view{};
-				if (::RenderGraph::Engine::Native::Active()) {
+				if (::RenderGraph::Engine::DrivesFrame()) {
 					view = Snapshot::FrameCamera::View().view;
 				} else {
 					const auto data = w.cameraData(RE::BSGraphics::State::GetSingleton(), a_camera, false);
@@ -579,7 +579,7 @@ namespace RenderGraph::Engine::ImageSpace
 			ReadGameA(block.inputs);
 			ReadGameB(block.inputs);
 			block.world = ReadWorldSettings();
-			const bool native = RenderGraph::Engine::Native::Requested();
+			const bool native = RenderGraph::Engine::DrivesFrame();
 			if (native)
 				block.lensFlares = ReadLensFlares();
 			if (native && Native(Family::kHdr) && a_builder.Built().kind == Snapshot::FrameKind::World && *G().adaptReset) {

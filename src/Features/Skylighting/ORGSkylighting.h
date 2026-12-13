@@ -79,17 +79,11 @@ public:
 
 	/**
 	* @brief Render thread, at Prepass on an updating frame. Without an input the volumes hold this frame.
-	* If DCLF drew the map, the same run clears it after the update for DCLF's next draw.
+	* The same run clears the map after the update, for DCLF's next draw.
 	* On a zenith frame the same run copies the map into the zenith map before the update.
 	* @return False means the D3D11 dispatch runs.
 	*/
 	bool Update(const Skylighting& a_feature);
-
-	/** @brief Render thread. */
-	void NoteOcclusionDrawn();
-
-	/** @brief Render thread, before each draw of the map. True once per graph clear, so an engine draw also uses it up. */
-	bool TakeOcclusionCleared();
 
 	/** @brief Null when inactive. */
 	ID3D11ShaderResourceView* SRV(Volume a_volume) const;

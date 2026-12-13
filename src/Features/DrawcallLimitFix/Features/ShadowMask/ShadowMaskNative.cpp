@@ -296,9 +296,10 @@ namespace DCLF::Features::ShadowMask::Native
 				}
 				// Native: the world view's camera is the snapshot's main camera, which RenderShadowMasks would set (SetCameraData, the
 				// current camera). The scene's shadows are on whenever the world view's masks draw, so there is no lighting offset.
-				const bool native = Snapshot::FrameCamera::Owned() && (a_view == View::World || a_menuEye);
+				// A menu scene with its eye given is CS's in every graph mode; the world's masks are in native.
+				const bool native = a_menuEye || (Snapshot::FrameCamera::Owned() && a_view == View::World);
 				if (a_menuEye) {
-					// A native menu scene: the menu camera's eye, which its SetCameraData would make the posAdjust. A menu has no cascades,
+					// CS's menu scene: the menu camera's eye, which its SetCameraData would make the posAdjust. A menu has no cascades,
 					// so the camera's planes are not read.
 					adjust = *a_menuEye;
 				} else if (native) {
@@ -328,7 +329,7 @@ namespace DCLF::Features::ShadowMask::Native
 				biasScale = a_settings.biasScale;
 				sunBiasScale = a_settings.sunBiasScale;
 				secondBiasScale = a_settings.secondBiasScale;
-				// Native draws into the adopted revision's mask, whose size the engine's own target takes ahead of it at a resize.
+				// CS's frame draws into the adopted revision's mask, whose size the engine's own target takes ahead of it at a resize.
 				static REL::Relocation<const RE::BSGraphics::RenderTargetManager*> targets{ REL::Offset(Address::kRenderTargets) };
 				const auto& live = targets->renderTargetData[kShadowMaskTarget];
 				const auto adopted = ::RenderGraph::Frame::Vars::Adopted(::RenderGraph::Frame::Vars::EngineTargetShapes()).colours[kShadowMaskTarget];
@@ -352,7 +353,10 @@ namespace DCLF::Features::ShadowMask::Native
 				focusTargets = a_settings.focusTargets;
 				focusCount = a_settings.focusCount;
 				focusFade = a_settings.focusFade;
-				viewport = native ? Family::FrameViewport(static_cast<std::int32_t>(kShadowMaskTarget), -1, 1) : Family::LatchViewport(1);
+				if (a_menuEye)
+					viewport = Family::MenuViewport(static_cast<std::int32_t>(kShadowMaskTarget), -1, 1);
+				else
+					viewport = native ? Family::FrameViewport(static_cast<std::int32_t>(kShadowMaskTarget), -1, 1) : Family::LatchViewport(1);
 				return true;
 			}
 		};
@@ -635,7 +639,7 @@ namespace DCLF::Features::ShadowMask::Native
 		if (!frame.Read(a_view, a_settings, a_sun, a_menuEye, a_why))
 			return false;
 		const bool native = Snapshot::FrameCamera::Owned() && a_view == View::World;
-		// A native menu scene starts from the same modes: nothing engine-side ran before it.
+		// CS's menu scene starts from the same modes: nothing engine-side ran before it.
 		auto modes = native || a_menuEye ? Modes::WorldStart() : Modes::Current();
 		for (const auto& light : a_lights) {
 			if (!light.maps) {

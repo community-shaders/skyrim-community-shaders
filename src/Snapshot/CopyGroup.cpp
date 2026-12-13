@@ -3,17 +3,17 @@
 #include "Snapshot/CopyGroup.h"
 
 #include "RenderGraph/Async/Lanes.h"
+#include "RenderGraph/Engine/CodeCheck.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Scheduling/EngineJobs.h"
 #include "Simulation/Publication.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/Publication.h"
 #include "Snapshot/SideEffects.h"
 #include "StallProbe.h"
 #include "Testing/Testing.h"
 #include "Utils/AtomicStats.h"
-#include "RenderGraph/Engine/CodeCheck.h"
 
 #include <array>
 #include <atomic>
@@ -388,7 +388,7 @@ namespace Snapshot::CopyGroup
 			});
 		// Gated, native's side effects signal stages 5-9 at the group's end (SideEffects, which detours SetJobTaskEvent there), and guest's
 		// engine raises stage 5 itself inside Main::Draw, held until the group ends. Ungated, both come at the seal and guest holds nothing.
-		if (Gated() && !RenderGraph::Engine::Native::Requested()) {
+		if (Gated() && !RenderGraph::Engine::DrivesFrame()) {
 			// A detour, so another plugin's hook on SetJobTaskEvent is called through, except for a held stage 5: the group's end signals
 			// that stage itself.
 			const auto site = REL::RelocationID(68165, 69514).address();
@@ -398,9 +398,10 @@ namespace Snapshot::CopyGroup
 				::RenderGraph::Fatal("copy group", "SetJobTaskEvent could not be detoured");
 		}
 		if (Gated())
-			logger::info("[Snapshot] copy group: gated (no simulation publication): CS's engine reads run in one group per update, from the render-safe barrier to "
-						 "the group's end, which {}",
-				RenderGraph::Engine::Native::Requested() ? "signals stages 5-9 (native)" : "releases the engine's held stage 5 (guest)");
+			logger::info(
+				"[Snapshot] copy group: gated (no simulation publication): CS's engine reads run in one group per update, from the render-safe barrier to "
+				"the group's end, which {}",
+				RenderGraph::Engine::DrivesFrame() ? "signals stages 5-9 (native)" : "releases the engine's held stage 5 (guest)");
 		else
 			logger::info("[Snapshot] copy group: its members read the simulation publication; the engine is released at the capture's end and nothing waits for the group");
 	}

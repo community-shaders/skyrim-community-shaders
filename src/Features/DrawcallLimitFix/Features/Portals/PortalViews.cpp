@@ -16,7 +16,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 #include "Features/DrawcallLimitFix/Features/Portals/RoomVisibility.h"
 #include "Features/DrawcallLimitFix/Features/Portals/StrictGates.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Snapshot/FrameCamera.h"
 
@@ -1344,7 +1344,7 @@ namespace DCLF
 	bool PortalViews::CopyWanted()
 	{
 		// Native's render side walks the copy at the drawn camera; the parity check walks it at the game camera.
-		static const bool wanted = ::RenderGraph::Engine::Native::Requested() || ParityWanted();
+		static const bool wanted = ::RenderGraph::Engine::DrivesFrame() || ParityWanted();
 		return wanted;
 	}
 
@@ -1695,7 +1695,7 @@ namespace DCLF
 
 	const Portals::Context* PortalViews::FrameContext() const
 	{
-		if (::RenderGraph::Engine::Native::Active() && !Scene::FrameView::InGameHalf() && ::FrameAnchors::IsRenderOwner())
+		if (::RenderGraph::Engine::DrivesFrame() && !Scene::FrameView::InGameHalf() && ::FrameAnchors::IsRenderOwner())
 			return static_cast<const Portals::Context*>(TicketPartOf(TicketPart::Portals));
 		return mainContext.get();
 	}

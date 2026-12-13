@@ -1,8 +1,8 @@
 // Water's program family and deferred ranges (WaterDraw.h).
 
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Native/WorldPass.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
+#include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Engine/Native/WorldPass.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
@@ -123,7 +123,7 @@ namespace DCLF::Features::Water::Indirect
 		 */
 		std::uint32_t SurfaceVariant()
 		{
-			if (::RenderGraph::Engine::Native::Active())
+			if (::RenderGraph::Engine::DrivesFrame())
 				return ::RenderGraph::Engine::Native::WorldPass::RawWater() ? 1u : 0u;
 			const auto offset = Port::Address::kRawWater.Get();
 			return offset && *reinterpret_cast<const bool*>(REL::Module::get().base() + offset) ? 1u : 0u;

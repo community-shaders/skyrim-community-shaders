@@ -1,10 +1,10 @@
 #include "WetnessEffects.h"
-#include "Compat/Compat.h"
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
+#include "Compat/Compat.h"
 #include "Features/DrawcallLimitFix.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/PrecipitationOcclusion.h"
@@ -974,12 +974,12 @@ void WetnessEffects::Capture(Snapshot::Builder& a_builder)
 namespace
 {
 	/**
-	* @brief The rain occlusion map's projection. Native: the capture's mask (Snapshot::PrecipitationOcclusion) from the drawn eye. Guest:
-	* from the rain emitter, which the engine's precipitation occlusion render writes in the frame's render half.
+	* @brief The rain occlusion map's projection. Graph mode: the capture's mask (Snapshot::PrecipitationOcclusion) from the drawn eye.
+	* D3D11: from the rain emitter, which the engine's precipitation occlusion render writes.
 	*/
 	bool RainOcclusionProjection(REX::W32::XMFLOAT4X4& a_out)
 	{
-		if (RenderGraph::Engine::Native::Active()) {
+		if (RenderGraph::Engine::GraphMode()) {
 			const auto* block = Snapshot::PrecipitationOcclusion::Current();
 			if (!block || !block->rainEmitter || !block->mask.valid)
 				return false;

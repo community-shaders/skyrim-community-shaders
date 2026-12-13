@@ -12,15 +12,15 @@
 // request as the engine's end-of-frame effects did (+0x211 cleared, +0x218 the frame counter). Main::DrawFrame's handshake then
 // marks it ready and the pump writes the save. Native only: guest's end-of-frame effects complete the request at render.
 
-#include "RenderGraph/Engine/ImageSpace/NativePost.h"
-#include "RenderGraph/Engine/ImageSpace/Core.h"
-#include "RenderGraph/Engine/ImageSpace/Draws.h"
-#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
-#include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "Features/ScreenshotFeature.h"
 #include "Globals.h"
+#include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Engine/ImageSpace/Core.h"
+#include "RenderGraph/Engine/ImageSpace/Draws.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/ImageSpace/NativePost.h"
+#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
+#include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "Snapshot/Publication.h"
 #include "Testing/Testing.h"
 
@@ -128,7 +128,7 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			a_block.screenshots = vanilla.count;
 			a_block.screenshotPaths = vanilla.recent;
-			if (!RenderGraph::Engine::Native::Requested())
+			if (!RenderGraph::Engine::DrivesFrame())
 				return;
 
 			static std::uint32_t s_saveShots = 0, s_inFlight = 0;

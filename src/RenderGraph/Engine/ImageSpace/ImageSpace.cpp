@@ -208,7 +208,7 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		// Native never enters the engine's body, unless another mod hooks it. Its steps' families decide themselves whether CS draws them.
 		// VL's render comes first: Main::Draw ran it before RenderPostProcess, whose reads take its activity, colour and targets.
-		if (RenderGraph::Engine::Native::Active() && NativePost::Native(NativePost::Family::kPost)) {
+		if (RenderGraph::Engine::DrivesFrame() && NativePost::Native(NativePost::Family::kPost)) {
 			ORGVolumetricLighting::Get().RenderNative();
 			NativePost::ReadB();
 			NativePost::RunNativeBody(a_target);

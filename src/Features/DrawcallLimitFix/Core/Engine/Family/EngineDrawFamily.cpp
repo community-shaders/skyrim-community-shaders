@@ -88,38 +88,6 @@ namespace DCLF::Family
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		struct DynamicTaker
-		{
-			std::string family;
-			DynamicDrawTaker take = nullptr;
-		};
-
-		// Filled at install and never changed while the game draws.
-		std::vector<DynamicTaker>& DynamicTakers()
-		{
-			static std::vector<DynamicTaker> takers;
-			return takers;
-		}
-
-		/** @brief DrawDynamicTriShape's DrawData copy (SE 75488, AE 77275). A family's open batch takes the draw instead. */
-		struct DrawDynamicDrawData
-		{
-			static void thunk(void* a_renderer, DynamicDrawData* a_data, void* a_arg3, std::uint32_t a_start, std::uint32_t a_triangles)
-			{
-				DCLF_ZONE("CS.DCLF.Family.DrawDynamic");
-				if (a_data) {
-					SetDrawState(a_data->vertexDesc);
-					for (const auto& taker : DynamicTakers())
-						if (taker.take(a_data, a_start, a_triangles)) {
-							ZoneText(taker.family.data(), taker.family.size());
-							return;
-						}
-				}
-				func(a_renderer, a_data, a_arg3, a_start, a_triangles);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 		// CreateDepthBiasViewportOffsets' table (SE 0x141794530, AE 0x1419db270). A bias mode takes its entry off the maximum depth.
 		constexpr std::array<float, 12> kBiasViewportOffsets{ 0.0f, 1.5e-5f, 0.0f, 0.0f, 0.0f, 0.0f, 2.6e-5f, 1.5e-5f, 2.8e-5f, 1.7e-5f, 3e-5f, 1.9e-5f };
 
@@ -144,23 +112,6 @@ namespace DCLF::Family
 		}
 		takers.push_back({ std::string(a_family), a_taker });
 		logger::info("[DCLF] {}: takes its draws at the engine draw families' DrawTriShape detour ({} families)", a_family, takers.size());
-		return true;
-	}
-
-	bool AddDynamicDrawTaker(std::string_view a_family, DynamicDrawTaker a_taker)
-	{
-		if (!Address::kDrawDynamicDrawData.Known() || !Address::kDynamicRing.Known() || !Address::kDynamicRingCurrent.Known()) {
-			logger::warn("[DCLF] {}: this runtime has no address for DrawDynamicTriShape's DrawData copy or the dynamic ring; its dynamic draws stay the engine's",
-				a_family);
-			return false;
-		}
-		auto& takers = DynamicTakers();
-		if (takers.empty()) {
-			stl::detour_thunk<DrawDynamicDrawData>(REL::Offset(Address::kDrawDynamicDrawData).address());
-			HookSites::NoteDetour("BSGraphics::Renderer::DrawDynamicTriShape (DrawData copy, the engine draw families)", DrawDynamicDrawData::func.address());
-		}
-		takers.push_back({ std::string(a_family), a_taker });
-		logger::info("[DCLF] {}: takes its dynamic draws at the DrawDynamicTriShape (DrawData copy) detour ({} families)", a_family, takers.size());
 		return true;
 	}
 
@@ -234,8 +185,6 @@ namespace DCLF::Family
 		if (pendingType != kNone)
 			otherTypes |= 1u << (pendingType & 31);
 		pendingType = a_pass && a_pass->geometry ? static_cast<std::uint32_t>(a_pass->geometry->GetType().underlying()) : 0xFE;
-		if (dynamicDraws && pendingType == static_cast<std::uint32_t>(RE::BSGeometry::Type::kParticles))
-			return true;
 		return DrawsThroughTriShape(a_pass);
 	}
 
@@ -336,70 +285,35 @@ namespace DCLF::Family
 		return GeometryResult::Ok;
 	}
 
-	GeometryResult LatchDynamicGeometry(const DynamicDrawData* a_data, std::uint32_t a_start, std::uint32_t a_triangles, std::uint64_t a_shaderVertexDesc,
-		std::uint32_t a_topology, Geometry& a_out, Owners& a_owners, std::string* a_detail)
+	namespace
 	{
-		if (!a_data || !a_data->indexBuffer)
-			return GeometryResult::Missing;
-		if (a_topology != D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
-			if (a_detail)
-				*a_detail = std::format("topology {}", a_topology);
-			return GeometryResult::Topology;
+		/** @brief The shape of engine target a_colour, or with none of depth target a_depth, in the adopted revision. */
+		::RenderGraph::Engine::Targets::Shape AdoptedShape(std::int32_t a_colour, std::int32_t a_depth)
+		{
+			namespace Targets = ::RenderGraph::Engine::Targets;
+			namespace Vars = ::RenderGraph::Frame::Vars;
+			const auto shapes = Vars::Adopted(Vars::EngineTargetShapes());
+			if (a_colour >= 0 && static_cast<std::uint32_t>(a_colour) < Targets::kColourSlots)
+				return shapes.colours[a_colour];
+			if (a_depth >= 0 && static_cast<std::uint32_t>(a_depth) < Targets::kDepthSlots)
+				return shapes.depths[a_depth];
+			return {};
 		}
-		// The ring's current buffer, as the engine binds it for this draw.
-		auto* const* ring = reinterpret_cast<ID3D11Buffer* const*>(REL::Offset(Address::kDynamicRing).address());
-		const auto current = *reinterpret_cast<const std::uint32_t*>(REL::Offset(Address::kDynamicRingCurrent).address());
-		ID3D11Buffer* streamBuffer = current < 3 ? ring[current] : nullptr;
-		if (!streamBuffer)
-			return GeometryResult::Missing;
-		// Stream 0's stride from the VertexDesc's low nibble, stream 1's from the next, as the engine sets them.
-		const std::uint32_t stride = static_cast<std::uint32_t>(a_data->vertexDesc * 4) & 0x3C;
-		const std::uint32_t streamStride = static_cast<std::uint32_t>(a_data->vertexDesc >> 2) & 0x3C;
-		auto& buffers = GpuResources::Frame();
-		auto indices = buffers.Acquire(a_data->indexBuffer);
-		auto stream = buffers.Acquire(streamBuffer);
-		std::optional<GpuResources::LeasedBuffer> vertices;
-		if (stride && a_data->vertexBuffer)
-			vertices = buffers.Acquire(a_data->vertexBuffer);
-		if (!indices || !stream || !indices->buffer.ref || !stream->buffer.ref || (stride && a_data->vertexBuffer && (!vertices || !vertices->buffer.ref)))
-			return GeometryResult::Buffers;
-		// The four-float position must fit in a stream-1 vertex at the offset.
-		const std::uint64_t endIndexByte = (std::uint64_t(a_start) + std::uint64_t(a_triangles) * 3) * 2;
-		if (!a_triangles || streamStride < 16 || endIndexByte > indices->buffer.size || std::uint64_t(a_data->streamOffset) + streamStride > stream->buffer.size) {
-			if (a_detail)
-				*a_detail = std::format("first index {}, {} indices ({} bytes to its end) of a {}-byte index buffer; stream 1 stride {} at offset {} of a {}-byte ring "
-										"buffer (VertexDesc {:#x})",
-					a_start, std::uint64_t(a_triangles) * 3, endIndexByte, indices->buffer.size, streamStride, a_data->streamOffset, stream->buffer.size,
-					a_data->vertexDesc);
-			return GeometryResult::Bounds;
-		}
-		a_out.vertexRef = vertices ? vertices->buffer.ref : RenderGraph::BufferRef{};
-		a_out.indexRef = indices->buffer.ref;
-		// Stream 1's attributes (VertexDesc bits 54 and up) are kept whatever the shader's mask.
-		constexpr std::uint64_t kStreamOneBits = ~((std::uint64_t{ 1 } << 54) - 1);
-		a_out.layout = (a_shaderVertexDesc & a_data->vertexDesc) | (a_data->vertexDesc & kStreamOneBits);
-		a_out.stride = vertices ? stride : 0;
-		a_out.firstIndex = a_start;
-		a_out.indexCount = a_triangles * 3;
-		a_out.streamRef = stream->buffer.ref + a_data->streamOffset;
-		a_out.streamStride = streamStride;
-		if (vertices)
-			a_owners.push_back(std::move(vertices->owner));
-		a_owners.push_back(std::move(indices->owner));
-		a_owners.push_back(std::move(stream->owner));
-		return GeometryResult::Ok;
+	}
+
+	Viewport MenuViewport(std::int32_t a_colour, std::int32_t a_depth, std::uint32_t a_depthBias)
+	{
+		const auto shape = AdoptedShape(a_colour, a_depth);
+		Viewport viewport;
+		viewport.rect = { 0, 0, static_cast<std::uint32_t>(shape.width), static_cast<std::uint32_t>(shape.height) };
+		viewport.depthRange[0] = 0.0f;
+		viewport.depthRange[1] = 1.0f - DepthBiasViewportOffset(a_depthBias);
+		return viewport;
 	}
 
 	Viewport FrameViewport(std::int32_t a_colour, std::int32_t a_depth, std::uint32_t a_depthBias, bool a_shifted)
 	{
-		namespace Targets = ::RenderGraph::Engine::Targets;
-		namespace Vars = ::RenderGraph::Frame::Vars;
-		const auto shapes = Vars::Adopted(Vars::EngineTargetShapes());
-		Targets::Shape shape{};
-		if (a_colour >= 0 && static_cast<std::uint32_t>(a_colour) < Targets::kColourSlots)
-			shape = shapes.colours[a_colour];
-		else if (a_depth >= 0 && static_cast<std::uint32_t>(a_depth) < Targets::kDepthSlots)
-			shape = shapes.depths[a_depth];
+		const auto shape = AdoptedShape(a_colour, a_depth);
 		const auto ratios = Snapshot::FrameCamera::ViewportRatios();
 		Viewport viewport;
 		viewport.rect = { 0, 0, static_cast<std::uint32_t>(static_cast<float>(shape.width) * ratios[0]),

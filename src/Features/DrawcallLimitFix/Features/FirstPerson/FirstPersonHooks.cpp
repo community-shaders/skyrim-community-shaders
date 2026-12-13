@@ -9,11 +9,11 @@
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
 #include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "Utils/VersionedRelocation.h"
 
 namespace DCLF::Features::FirstPerson
@@ -71,7 +71,7 @@ namespace DCLF::Features::FirstPerson
 		{
 			static void thunk()
 			{
-				if (!::RenderGraph::Engine::Native::Active())
+				if (!::RenderGraph::Engine::DrivesFrame())
 					func();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

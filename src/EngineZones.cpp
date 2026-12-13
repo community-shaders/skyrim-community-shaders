@@ -589,7 +589,7 @@ namespace EngineZones
 			                                                                                                                  -1;
 		}
 
-		/** @brief CountsAsRender for a site: a menu scene site counts until CS draws its scheme natively. */
+		/** @brief CountsAsRender for a site: a menu scene site counts unless CS draws its scheme. */
 		bool SiteCountsAsRender(std::size_t a_site) noexcept
 		{
 			const auto role = kSites[a_site].role;

@@ -6,6 +6,9 @@
 // The heightmap steps' count is the engine's bound from its timer settings (HeightmapStepBound), part of the shape.
 
 #include "RenderGraph/Engine/ImageSpace/StartSteps.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
@@ -15,9 +18,6 @@
 #include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"
@@ -128,7 +128,7 @@ namespace RenderGraph::Engine::ImageSpace
 				}
 			}
 			// Native's displacement restart (Native/WaterEffects.h): the engine clears kWATER_DISPLACEMENT to 0.5, what ClearSimulation draws.
-			if (Native::Requested())
+			if (DrivesFrame())
 				add(WorldScope::WaterDisplacement, E::ISWaterDisplacementClearSimulation, 0,
 					StepDesc{ .name = "water.clear", .output = engine(static_cast<std::int32_t>(T::kWATER_DISPLACEMENT)) });
 			// Each reads its loaded texture by heap index, with no declared input.

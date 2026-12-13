@@ -27,7 +27,6 @@
 #include "ORGDeferredClears.h"
 #include "ORGDeferredComposite.h"
 #include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderDepth.h"
 #include "RenderGraph/Engine/Native/RenderWorld.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
@@ -936,7 +935,7 @@ void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	state->inWorld = true;
 	// Native drives Main::RenderWorld's work itself; the engine's function is not entered.
-	if (RenderGraph::Engine::Native::Active())
+	if (RenderGraph::Engine::DrivesFrame())
 		RenderGraph::Engine::Native::RenderWorld(a1);
 	else
 		func(a1);
@@ -1033,7 +1032,7 @@ void Deferred::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)
 	auto* const state = globals::state;
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	// Native draws first person itself; the engine's function is not entered.
-	if (RenderGraph::Engine::Native::Active())
+	if (RenderGraph::Engine::DrivesFrame())
 		RenderGraph::Engine::Native::RenderFirstPersonView();
 	else
 		func(a1, a2);
