@@ -988,7 +988,7 @@ namespace DCLF
 		void ComponentsSlotReleased(std::uint32_t a_slot);
 		/** @brief Runs before the entries under the switch are scheduled. */
 		void ComponentsSwitched(const void* a_switch);
-		void ComponentsAdmitted(std::span<const Api::StandInRoot> a_roots);
+		void ComponentsAdmitted(std::span<const void* const> a_roots);
 		/** @brief With a_rebuild every resident is counted again. Otherwise a_touched, sorted and unique. */
 		void ComponentsRecount(bool a_rebuild, std::span<const std::uint32_t> a_touched);
 		/** @brief Runs before the tables are cleared. */

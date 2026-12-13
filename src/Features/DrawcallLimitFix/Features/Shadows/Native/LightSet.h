@@ -114,7 +114,7 @@ namespace DCLF::Features::Shadows::Native
 		std::vector<MapDraw> draws;
 		LeftState left;
 		const RE::BSLensFlareRenderData* lensFlare = nullptr;  // set when the light has a lens flare and lens flares are on
-		// Native's game half, for the render side's pick (LightSet::candidates): the light's index in activeShadowLights, and a frustum
+		// Native's game half, for the render side's pick (PickLights): the light's index in activeShadowLights, and a frustum
 		// light's camera, which the drawn camera's frustum is tested against.
 		std::uint32_t order = 0;
 		bool hasCamera = false;
@@ -188,16 +188,17 @@ namespace DCLF::Features::Shadows::Native
 		std::shared_ptr<const Local::FocusFrame> focus;
 	};
 
-	/** @brief The frame's kept shadow lights, in shadowLightsAccum's walk (each light once, in slot order), with the masks' settings. */
+	/**
+	 * @brief The frame's shadow lights, each once in slot order, with the masks' settings. The game half's set holds the selection's
+	 * candidates; the set a render adopted holds those its drawn camera sees (AdoptSet).
+	 */
 	struct LightSet
 	{
 		std::vector<ShadowLight> lights;
 		SunSplits sun;
 		MaskSettings mask;
-		CasterBoards boards;  // native's game half only
-		SunFit fit;           // native's game half, while the sun trace is on
-		// Native's game half: lights holds the selection's candidates, and each render keeps those its drawn camera sees (AdoptSet).
-		bool candidates = false;
+		CasterBoards boards;
+		SunFit fit;                    // while the sun trace is on
 		std::uint32_t freeSlices = 0;  // kSHADOWMAPS's slices free for the local lights, a bit each
 
 		/** @brief The light a_light keys, or null. */
@@ -242,8 +243,8 @@ namespace DCLF::Features::Shadows::Native
 	std::shared_ptr<const LightSet> LastSet();
 
 	/**
-	 * @brief Render side, at the render half's start: the set this frame draws. With the game half's boards it is drawn with the render
-	 * frame's camera (Snapshot::FrameCamera::View): the sun's cascades refitted to it, and of a set of candidates the lights it sees.
+	 * @brief Render side, at the render half's start: the set this frame draws, with the render frame's camera
+	 * (Snapshot::FrameCamera::View): the sun's cascades refitted to it, and the candidates it sees.
 	 */
 	void AdoptSet(std::shared_ptr<const LightSet> a_set);
 

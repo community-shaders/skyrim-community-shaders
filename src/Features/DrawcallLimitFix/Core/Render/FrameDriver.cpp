@@ -1,40 +1,24 @@
 // FrameDriver: the render thread's DCLF work at each engine point of the frame.
 
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "StallProbe.h"
+#include "Features/DrawcallLimitFix/Core/Render/CameraCuts.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameTicket.h"
+#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/WholeCull.h"
-#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "StallProbe.h"
 
 #include "Deferred.h"
 #include "Features/DrawcallLimitFix.h"
-#include "Globals.h"
-#include "RenderGraph/Fatal.h"
-#include "RenderGraph/Frame/FrameDriver.h"
-#include "RenderGraph/Frame/Variables.h"
-#include "RenderGraph/RenderGraphRuntime.h"
-#include "Testing/Testing.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Scene.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameData.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/Segments.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Snapshot/CopyGroup.h"
+#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ClassifyInputs.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PaletteRows.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PrimaryView.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
@@ -42,24 +26,40 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowEpochs.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowPoints.h"
-#include "RenderGraph/Async/Retirement.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameData.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
-#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
+#include "Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.h"
+#include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
+#include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
+#include "Features/DrawcallLimitFix/Core/Render/Epochs/Segments.h"
+#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowPoints.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Model/Publication.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
+#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Reports/Scene.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "Globals.h"
+#include "RenderGraph/Async/Retirement.h"
+#include "RenderGraph/Fatal.h"
+#include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/Variables.h"
+#include "RenderGraph/RenderGraphRuntime.h"
+#include "Snapshot/CopyGroup.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 #include "Snapshot/Retire.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Publication.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "State.h"
+#include "Testing/Testing.h"
 
 namespace DCLF
 {
@@ -462,7 +462,7 @@ namespace DCLF
 		// The game half's readers see the update's globals.
 		const FrameGlobals::Scope globals(t->globals);
 		TracyCZoneN(bfCamera, "CS.DCLF.BF.Camera", true);
-		PrimaryCull::Get().BeginFrameCamera();
+		CameraCuts::NoteUpdate();
 		Extensions::PaletteRowsFrameStart();
 		TracyCZoneEnd(bfCamera);
 		// Load screen frames have no claims, so they are never waited for or required to be covered.
@@ -490,19 +490,17 @@ namespace DCLF
 			const StallProbe::SlowScope slow("dclf: view work", nullptr, kPartUs);
 			RunViewWork(Api::ViewPoint::FrameStartGame);
 		}
-		// Entries changed since the sun exclusion's snapshot leave it, and the engine culls them.
-		Extensions::ShadowExclusionFrameStart();
 		{
 			DCLF_ZONE("CS.DCLF.BF.Claims");
 			const StallProbe::SlowScope slow("dclf: claims", nullptr, kPartUs);
 			// While DCLF draws, the installed publication's claims install. The first installation, and the first after a stop, waits for a
-			// render whose coverage of DCLF's claims epochs passed, after the last stop: until then the engine draws everything. The render
+			// render whose coverage of DCLF's claims epochs passed, after the last stop: until then nothing of DCLF's scene draws. The render
 			// half checks coverage.
 			RenderThreadBudget::Part exchange(RenderThreadBudget::Bucket::Exchange);
 			if (view.HasInstalled() && (!view.NotDrawingYet() || coveredLast.load(std::memory_order_acquire) == view.StopsApplied() + 1))
 				view.InstallClaims();
 			Reports::GateReleases(view.SceneStep());
-			// Release the LOD gates the installed publications flipped, before the culls.
+			// Release the LOD gates the installed publications flipped.
 			Extensions::ComponentsAdopt(view.SceneStep(), view.AdoptedClaims(), view.AdoptedDeltas());
 			view.ClearAdoptedDeltas();
 		}
@@ -530,11 +528,6 @@ namespace DCLF
 			DCLF_ZONE("CS.DCLF.BF.DecideDrawFamilies");
 			const StallProbe::SlowScope slow("dclf: draw families", nullptr, kPartUs);
 			draws.DecideDrawFamilies(view.SceneStep());
-		}
-		{
-			DCLF_ZONE("CS.DCLF.BF.PublishListFilter");
-			const StallProbe::SlowScope slow("dclf: list filter", nullptr, kPartUs);
-			PrimaryCull::Get().PublishListFilter();
 		}
 		TracyCZoneEnd(bfFamilies);
 		{
@@ -753,9 +746,6 @@ namespace DCLF
 	{
 		LoadHold::OnFrameEnd();
 		const auto start = std::chrono::steady_clock::now();
-		TracyCZoneN(efCull, "CS.DCLF.EF.PrimaryCull", true);
-		PrimaryCull::Get().EndFrame();
-		TracyCZoneEnd(efCull);
 		// End the CPU pipeline's frame first, so the retirement points bound below cover it.
 		Direct::EndFrame();
 		TracyCZoneN(efBind, "CS.DCLF.EF.BindAdoptedAndValues", true);

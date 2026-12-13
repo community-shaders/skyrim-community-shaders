@@ -8,11 +8,44 @@
 #include "Snapshot/Publication.h"
 
 #include "Deferred.h"
+#include "DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
+#include "DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
+#include "DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
+#include "DrawcallLimitFix/Core/Render/CameraCuts.h"
+#include "DrawcallLimitFix/Core/Shading/MaterialSources.h"
+#include "DrawcallLimitFix/Core/Shading/MaterialWrites.h"
+#include "DrawcallLimitFix/Diagnostics/Hooks.h"
+#include "DrawcallLimitFix/Diagnostics/PlayerParity.h"
+#include "DrawcallLimitFix/Diagnostics/Reports/FrameSummary.h"
+#include "DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
+#include "DrawcallLimitFix/Diagnostics/TestHarness.h"
+#include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
+#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
+#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
+#include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DeclaredTargets.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
+#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
+#include "Features/DrawcallLimitFix/Core/Render/FrameTicket.h"
+#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
+#include "Features/DrawcallLimitFix/Features/FeatureList.h"
+#include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
+#include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
+#include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
+#include "Features/DrawcallLimitFix/Schedule/Schedule.h"
+#include "Features/Skylighting.h"
 #include "HangWatchdog.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "RenderGraph/Backend.h"
-#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderDepth.h"
@@ -20,41 +53,9 @@
 #include "RenderGraph/Engine/Native/WaterEffects.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
-#include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
-#include "Snapshot/CopyGroup.h"
-#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameTicket.h"
-#include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Features/FeatureList.h"
-#include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
-#include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
-#include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
-#include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
-#include "Features/DrawcallLimitFix/Schedule/Schedule.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
-#include "DrawcallLimitFix/Core/Gpu/WriterPublish.h"
-#include "DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "DrawcallLimitFix/Diagnostics/PlayerParity.h"
-#include "DrawcallLimitFix/Diagnostics/Reports/FrameSummary.h"
-#include "DrawcallLimitFix/Core/Shading/MaterialWrites.h"
-#include "DrawcallLimitFix/Core/Shading/MaterialSources.h"
-#include "DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
-#include "DrawcallLimitFix/Diagnostics/TestHarness.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DeclaredTargets.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
-#include "Features/Skylighting.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 #include "ShaderCache.h"
+#include "Snapshot/CopyGroup.h"
 #include "TextureStreaming/Streamer.h"
 
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
@@ -229,9 +230,7 @@ void DrawcallLimitFix::PostPostLoad()
 	// Built now, so the render thread's first frame does not pay for it.
 	(void)DCLF::MaterialSources::FramePSFloats();
 	(void)DCLF::MaterialSources::FrameVSFloats();
-	// The shadow sources' hooks, source by source. The point culls write NiNode's OnVisible slot before the primary cull reads it.
-	DCLF::Extensions::InstallSourceHooks(DCLF::Features::List());
-	DCLF::PrimaryCull::Get().Install();
+	DCLF::EntryOwnership::Get().Install();
 	// The features' extension points and engine hooks, then the integrations'. Registered before DCLF's threads start and read-only after.
 	DCLF::Extensions::InstallFeatures(DCLF::Features::List(), DCLF::Integrations::List(), DCLF::Schedule::Frame());
 	// DCLF's scene is a fragment source of the frame revision, like any other client. Its segments become lane-only build epochs
@@ -345,7 +344,7 @@ void DrawcallLimitFix::Hooks::Main_Update_Entry::thunk(void* a_stages)
 {
 	func(a_stages);
 	if (globals::features::drawcallLimitFix.installed)
-		DCLF::PrimaryCull::Get().AtUpdateEntry();
+		DCLF::EntryOwnership::Get().AtUpdateEntry();
 }
 
 std::int64_t DrawcallLimitFix::Hooks::Main_Draw_Early::thunk(void* a_main)
@@ -553,7 +552,6 @@ void DrawcallLimitFix::Hooks::Preflight()
 	if (!globals::features::skylighting.loaded)
 		DCLF::HookSites::RequireSkippingCall("Main::Draw's precipitation mask call", PrecipitationMaskSite(), "on frames DCLF drew the mask");
 	DCLF::PassCapture::Preflight();
-	DCLF::PrimaryCull::Preflight();
 }
 
 void DrawcallLimitFix::Hooks::Install()
@@ -580,7 +578,7 @@ void DrawcallLimitFix::Hooks::Install()
 	}
 	stl::write_thunk_call<Main_Draw_Early>(ScenePhaseSite());
 	logger::info("[DCLF] scene phase hook installed on Main::Draw");
-	// The stood-in roots' kAccumulated, written at Main::Update's entry. The hook is a detour on the function Main::Update's first
+	// The owned roots' kAccumulated, written at Main::Update's entry. The hook is a detour on the function Main::Update's first
 	// call goes to, which has no other caller, so a plugin's hook on the call itself (ShadowBoost's, .NET Script Framework's frame
 	// event, which rewrites the call into a jump) stays outside it.
 	// Without this hook nothing takes the decoder's write lists, which stalls the retirement chain and keeps every released engine reference.
@@ -630,7 +628,7 @@ void DrawcallLimitFix::BeginNativeRenderHalf()
 	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::SceneFrame);
 	WatchScenePump();
 	DCLF::FrameDriver::Get().SceneRenderStart();
-	DCLF::PrimaryCull::Get().BeginDrawnCamera();
+	DCLF::CameraCuts::NoteDrawn();
 }
 
 std::shared_ptr<const void> DrawcallLimitFix::NativeGameTicket() const

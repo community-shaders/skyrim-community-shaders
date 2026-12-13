@@ -15,14 +15,8 @@ namespace DCLF::Api
 	{
 		// Render thread, every frame. The lines must check Reports::Due themselves. Logged.
 		RenderThread,
-		// Primary cull lines. Only on report frames whose window had cut frames. Logged.
-		PrimaryCull,
-		// Shadow source cull lines, on the same frames as PrimaryCull. Logged.
-		PrimaryCullSources,
-		// Primary cull parity lines, on the same frames. Logged.
-		PrimaryCullParity,
-		// The primary cull's last lines, on the same frames. Logged.
-		PrimaryCullLast,
+		// After the entry ownership's line, on report frames. Logged.
+		EntryOwnership,
 		// Write-back lines in the draws' async report, every report. Text.
 		AsyncWorkWriteBack,
 		// View lines in the draws' async report, every report. Text.
@@ -85,7 +79,7 @@ namespace DCLF::Api
 	struct ReportLines
 	{
 		std::string_view name;
-		ReportPoint point = ReportPoint::PrimaryCull;
+		ReportPoint point = ReportPoint::RenderThread;
 		void (*lines)(std::uint32_t a_frame) = nullptr;
 		void (*text)(std::string& a_text) = nullptr;
 		CoordinatorComponentId component;

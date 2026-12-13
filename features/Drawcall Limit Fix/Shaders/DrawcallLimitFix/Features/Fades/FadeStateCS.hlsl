@@ -127,7 +127,7 @@ static const uint kFadeRootTreeThresholds = 1u << 17;
 // GpuLayouts.h's kLatchFadeRootBoundsOffset: the root bounds pool's descriptor in the depth latch.
 static const uint kLatchFadeRootBounds = 344;
 static const uint kNoObject = 0xFFFFFFFFu;
-static const uint kFadeRootStoodIn = 1u << 19;
+static const uint kFadeRootEntryOwned = 1u << 19;
 static const uint kFadeEventHeaderWords = 4;
 static const uint kFadeEventWords = 8;  // FadeRecords.h, FadeEvent
 
@@ -451,12 +451,12 @@ bool FrustumInView(float3 a_centre, float a_radius, uint a_rootBits)
 	return (a_rootBits & kFadeRootAlwaysDraw) != 0u || InView(a_centre, a_radius);
 }
 
-// The engine reads a stood-in root's node, so this pass reports milestones for the write-back. 0 faded out, 1 fading, 2 faded in,
-// plus LOD level and transition steps. A root that is not stood in also reports each of 32 fade steps while it fades.
+// The engine reads the root's node, so this pass reports milestones for the write-back. 0 faded out, 1 fading, 2 faded in,
+// plus LOD level and transition steps. A root DCLF does not own as a whole entry also reports each of 32 fade steps while it fades.
 uint FadeMilestone(FadeNodeState a_state, uint a_rootBits)
 {
 	const uint fade = a_state.CurrentFade <= 0.0 ? 0u : (a_state.CurrentFade >= 1.0 ? 2u : 1u);
-	const uint step = fade == 1u && (a_rootBits & kFadeRootStoodIn) == 0u ? min(uint(a_state.CurrentFade * 32.0), 31u) : 0u;
+	const uint step = fade == 1u && (a_rootBits & kFadeRootEntryOwned) == 0u ? min(uint(a_state.CurrentFade * 32.0), 31u) : 0u;
 	return fade | ((a_state.Levels & 0xFu) << 2) | (((a_state.Levels >> 12) & 0x7u) << 6) | (step << 9);
 }
 

@@ -712,7 +712,6 @@ namespace DCLF::Scene
 		setPhasesApplied.resize(objects, 0);
 		setGeometryApplied.resize(objects, nullptr);
 		auto& joined = publicationJoined;
-		auto& left = publicationLeft;
 		for (const auto& [slot, geometry] : setApply) {
 			if (slot < setApplyMark.size())
 				setApplyMark[slot] = 0;
@@ -726,12 +725,8 @@ namespace DCLF::Scene
 			setPhasesApplied[slot] = phases;
 			setGeometryApplied[slot] = phases && !tables.IsLayer(slot) ? geometry : nullptr;
 			const auto* claimed = (phases & kSetMain) ? setGeometryApplied[slot] : nullptr;
-			if (wasClaimed != claimed) {
-				if (wasClaimed)
-					left.push_back(wasClaimed);
-				if (claimed)
-					joined.push_back(claimed);
-			}
+			if (claimed && wasClaimed != claimed)
+				joined.push_back(claimed);
 			if (lacking != setLacking[slot]) {
 				for (std::uint32_t v = 0; v < 3; ++v) {
 					const std::uint8_t bit = Extensions::ResolvedViewBits().lackingPhases[v];
@@ -853,7 +848,7 @@ namespace DCLF::Scene
 		// A pass whose only changes are frame deltas publishes the last tables again. The snapshot builder then reposts the last snapshot.
 		const auto& pace = paceStats;
 		bool deltasOnly = publishedKeyValid && !publishForced && publishedTables && setApply.empty() && !setSnapshotDirty && !nodeSetsDirty &&
-		                  publicationJoined.empty() && publicationLeft.empty() &&
+		                  publicationJoined.empty() &&
 		                  componentSeedRequests.empty() && switchesApplied.empty() && !switchResync && !tables.ClassMemberChangesPending() &&
 		                  componentDeltaRequests.empty() && CurrentPublishKey() == publishedKey;
 		const auto sharedBefore = pace.claimsShared, wholeBefore = pace.claimsWhole;
@@ -945,7 +940,6 @@ namespace DCLF::Scene
 	void Coordinator::TakeDeltas(PublicationDeltas& a_deltas)
 	{
 		a_deltas.joined = std::exchange(publicationJoined, {});
-		a_deltas.left = std::exchange(publicationLeft, {});
 		for (auto& held : placementPlansHeld)
 			a_deltas.plans.push_back(std::move(held));
 		placementPlansHeld.clear();
@@ -953,7 +947,7 @@ namespace DCLF::Scene
 			a_deltas.plans.push_back(std::exchange(placementPlanReady, nullptr));
 		a_deltas.shading = std::exchange(shadingNamed, {});
 		a_deltas.componentSeeds = std::exchange(componentSeedRequests, {});
-		// No cap, since PrimaryCull reads them all only on a full walk.
+		// No cap, since EntryOwnership reads them all only on a full walk.
 		a_deltas.switches = std::exchange(switchesApplied, {});
 		a_deltas.switchResync = std::exchange(switchResync, false);
 		a_deltas.retiredImports = std::exchange(retiredImports, {});
@@ -992,9 +986,9 @@ namespace DCLF::Scene
 	void Coordinator::TakeCoordinatorInputs()
 	{
 		DCLF_ZONE("CS.DCLF.Scene.TakeCoordinatorInputs");
-		// Order matters. The journaled families' sent epochs first, then PrimaryCull's admitted roots, which force a publication.
+		// Order matters. The journaled families' sent epochs first, then the owned roots, which force a publication.
 		tables.families.TakeSent();
-		if (const auto roots = channels.standInRootsPosted.Take()) {
+		if (const auto roots = channels.ownedRootsPosted.Take()) {
 			ComponentsAdmitted(*roots);
 			publishForced = true;
 		}
@@ -1041,7 +1035,6 @@ namespace DCLF::Scene
 	{
 		// A record bound in this pass is committed in it and published with it or the next publishing pass.
 		inSceneTask = true;
-		holdPrimaryNotes = true;
 		const auto workStart = std::chrono::steady_clock::now();
 		{
 			DCLF_ZONE("CS.DCLF.Scene.TakeAheadContext");
@@ -1082,7 +1075,6 @@ namespace DCLF::Scene
 		}
 		if (!full) {
 			++pumpStats.eventsOnly;
-			holdPrimaryNotes = false;
 			inSceneTask = false;
 			return;
 		}
@@ -1100,8 +1092,6 @@ namespace DCLF::Scene
 			DCLF_ZONE("CS.DCLF.Scene.Walk");
 			BuildFrame(Phase::Scene);
 		}
-		// Members the joins drop from PrimaryCull are held until the publication.
-		holdLostMembers = true;
 		{
 			DCLF_SCENE_PART(Joins, "CS.DCLF.Scene.Joins");
 			{
@@ -1123,7 +1113,6 @@ namespace DCLF::Scene
 			CommitSet();
 		}
 		PublishIfDue();
-		holdLostMembers = false;
 		{
 			DCLF_ZONE("CS.DCLF.Scene.EndSceneFrame");
 			Diagnostics::Notify<Diagnostics::ScenePoint::MirrorCheckPoint>();
@@ -1131,7 +1120,6 @@ namespace DCLF::Scene
 		}
 		[[maybe_unused]] const double workMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - workStart).count();
 		TracyPlot("CS.DCLF.SceneWorkMs", workMs);
-		holdPrimaryNotes = false;
 		inSceneTask = false;
 	}
 

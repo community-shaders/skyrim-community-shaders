@@ -1,4 +1,4 @@
-// SunViews: the UpdateCamera hook that writes the sun's board, and what Core reads of it. Render thread.
+// SunViews: the sun's board, and what Core reads of it.
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
@@ -71,7 +71,7 @@ namespace DCLF::Features::Shadows::Sun
 		}
 	}
 
-	void SunViews::Update(const void* a_light, const RE::NiCamera* a_view)
+	void SunViews::Update(const void* a_light, const RE::NiCamera& a_view)
 	{
 		auto* node = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState) ? CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState)->shadowSceneNode[0] : nullptr;
 		const auto* sun = node ? node->GetRuntimeData().sunShadowDirLight : nullptr;
@@ -79,7 +79,6 @@ namespace DCLF::Features::Shadows::Sun
 		if (!sun || a_light != sun)
 			return;
 		auto& light = *const_cast<RE::BSShadowDirectionalLight*>(sun);
-		// Written in place on this thread. Registration threads read the cascades only after SunAccumulation's bitsReady release.
 		SunFrame& next = SunBoard();
 		next.sceneFrame = Scene::FrameView::Get().SceneStep();
 		next.valid = false;
@@ -107,8 +106,7 @@ namespace DCLF::Features::Shadows::Sun
 				if (process)
 					ShadowCameras::CullPlanes(process.get(), *camera, next.fullFrusta.emplace_back());
 		next.fit.valid = false;
-		if (a_view)
-			RecordFit(light, *a_view, next.fit);
+		RecordFit(light, a_view, next.fit);
 		next.valid = true;
 	}
 
@@ -134,8 +132,8 @@ namespace DCLF::Features::Shadows::Sun
 
 	void SampleSunCascades(Api::SunCascadeSink& a_sink)
 	{
-		// Every frame's cascades, whether or not the exclusion ran. Without them every pass with the sun's bits would draw unshadowed.
-		// None when UpdateCamera did not run for the sun, as in an interior, where no pass has the sun's bits either.
+		// Without the cascades every pass with the sun's bits would draw unshadowed.
+		// None when no sun camera was fitted, as in an interior, where no pass has the sun's bits either.
 		std::uint32_t frame = Scene::FrameView::Get().SceneStep();
 		const auto& views = ReadBoard(frame);
 		if (!views.valid || views.sceneFrame != frame)
@@ -147,36 +145,12 @@ namespace DCLF::Features::Shadows::Sun
 
 	bool SampleSunEntryPlanes(Api::SunEntryPlanesSink& a_sink, std::uint32_t a_frame)
 	{
-		// a_frame's planes at the shadow epoch, or the frame before's for the build ahead, posted before this frame's UpdateCamera.
+		// a_frame's planes at the shadow epoch, or the frame before's for the build ahead, posted before this frame's fit.
 		const auto& views = ReadBoard(a_frame);
 		if (!views.valid || (views.sceneFrame != a_frame && views.sceneFrame + 1 != a_frame) || views.fullFrusta.empty())
 			return false;
 		for (const auto& planes : views.fullFrusta)
 			a_sink.Put(planes);
 		return true;
-	}
-
-	struct SunViews::Hooks
-	{
-		/** @brief BSShadowDirectionalLight::UpdateCamera (vtable slot 0x10, 0x141512230): DCLF's views from what it set up. */
-		struct UpdateCamera
-		{
-			static bool thunk(RE::BSShadowDirectionalLight* a_light, RE::NiCamera* a_camera)
-			{
-				const bool result = func(a_light, a_camera);
-				SunViews::Get().Update(a_light);
-				return result;
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-	};
-
-	void SunViews::Install()
-	{
-		if (installed)
-			return;
-		stl::write_vfunc<0x10, Hooks::UpdateCamera>(RE::VTABLE_BSShadowDirectionalLight[0]);
-		installed = true;
-		logger::info("[DCLF] sun views: BSShadowDirectionalLight::UpdateCamera hooked (T2a)");
 	}
 }

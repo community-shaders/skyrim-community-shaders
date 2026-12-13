@@ -95,7 +95,7 @@ namespace DCLF::Features::Portals
 			{
 				if (RegisteredSwitchValue("CS_DCLF_ENGINE_WALK") == "1")
 					return false;
-				if (!Extensions::StandInInstalled() || !RoomVisibility::Installed() || !Setup::func.address()) {
+				if (!Extensions::EntryOwnershipInstalled() || !RoomVisibility::Installed() || !Setup::func.address()) {
 					logger::info("[DCLF] portals: the engine's main camera walk is kept (DCLF's room visibility is not in)");
 					return false;
 				}
@@ -149,14 +149,14 @@ namespace DCLF::Features::Portals
 				func(a_tes, a_process);
 				EngineWalk::walkNs.fetch_add(EngineWalk::NowNs() - start, std::memory_order_relaxed);
 				EngineWalk::walks.fetch_add(1, std::memory_order_relaxed);
-				// Only with the primary cull installed (written once at PostPostLoad), as when its install wrote this thunk.
-				if (Extensions::StandInInstalled())
+				// Only with the entry ownership installed (written once at PostPostLoad), which needs this thunk.
+				if (Extensions::EntryOwnershipInstalled())
 					PortalViews::Get().Build();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief Writes the walk's thunk, which the primary cull's install requires. Chained, since Preflight required a CALL. */
+		/** @brief Writes the walk's thunk, which the entry ownership's install requires. Chained, since Preflight required a CALL. */
 		void EarlyHooks()
 		{
 			const auto base = REL::Module::get().base();
@@ -216,7 +216,7 @@ namespace DCLF::Features::Portals
 				.programWords = &ProgramWords });
 			RegisterTicketPart(TicketPart::Portals, &TakeTicketPart);
 			RegisterPrograms(a_context);
-			a_context.RegisterStandInObserver({ .updateEntry = &RoomVisibility::SetLive });
+			a_context.RegisterOwnedRootsObserver({ .updateEntry = &RoomVisibility::SetLive });
 			RoomVisibility::Install();
 			InstallRoomPlacementTrace();
 		}

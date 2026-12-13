@@ -325,13 +325,8 @@ namespace DCLF::Draws
 			}
 			void Hold(std::uint32_t m, std::uint32_t o, bool a_held)
 			{
-				if (o < k.heldModes.size() && k.Holds(m, o) != a_held) {
+				if (o < k.heldModes.size() && k.Holds(m, o) != a_held)
 					k.heldModes[o] ^= static_cast<std::uint8_t>(1u << m);
-					k.modes[m].membership = build;
-					// Record the move for the exclusions. An object flips at most once per build, since Evaluate reads nothing the modes write.
-					if (out.movesValid[m])
-						(a_held ? out.joined[m] : out.left[m]).push_back(o);
-				}
 				Touch(o);
 			}
 			void Take(std::uint32_t m, std::uint32_t o)
@@ -339,10 +334,7 @@ namespace DCLF::Draws
 				auto& mode = k.modes[m];
 				const int result = o < objects ? Evaluate(m, o) : 0;
 				SetMark(mode.waiting, mode.waitingMark, o, result == 2);
-				const bool wasFace = o < mode.faceMark.size() && mode.faceMark[o];
 				SetMark(mode.faces, mode.faceMark, o, result == 3);
-				if (wasFace != (result == 3))
-					mode.membership = build;
 				Hold(m, o, result == 1);
 			}
 
@@ -521,8 +513,6 @@ namespace DCLF::Draws
 				auto& mode = k.modes[m];
 				const ModeRasterStates states = b.in.modeUsed[m] ? b.in.modeRasterStates[m] : ModeRasterStates{};
 				if (!mode.active || mode.rasterStates != states) {
-					// The exclusions must then read this mode's inputs whole instead of its moves.
-					b.out.movesValid[m] = false;
 					mode.Reset();
 					mode.active = true;
 					mode.rasterStates = states;
@@ -569,7 +559,6 @@ namespace DCLF::Draws
 					it->second |= static_cast<std::uint8_t>(1u << m);
 				}
 				mode.faces.resize(keptFaces);
-				out.membership[m] = mode.membership;
 				out.deferredPipelines += static_cast<std::uint32_t>(mode.waiting.size());
 				out.skippedPipeline += static_cast<std::uint32_t>(mode.waiting.size());
 				for (const std::uint32_t o : mode.waiting)
@@ -578,7 +567,7 @@ namespace DCLF::Draws
 			for (const std::uint32_t o : faceObjects) {
 				const std::uint32_t streamIndex = StreamGeometry(b.tables, o, b.in.addresses.streamBuffer);
 				if (streamIndex == ~0u)
-					continue;  // no positions this walk, so the engine draws it
+					continue;  // no positions this walk
 				out.inputList.push_back(ShadowEntry(b.tables, b.lookups, o, k.objectRecord[o], faceModes[o], streamIndex));
 			}
 		}
@@ -606,8 +595,6 @@ namespace DCLF::Draws
 			b.touched.clear();
 			a_split.changed.clear();
 		}
-		a_out.keptBuild = build;
-		a_out.movesValid.fill(!resync);
 		if (k.slotMaterial.empty()) {
 			k.slotMaterial.push_back(nullptr);  // slot 0 is the plain row
 			k.slotDiffuse.emplace_back();

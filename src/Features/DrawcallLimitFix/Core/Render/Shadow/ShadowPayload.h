@@ -53,10 +53,6 @@ namespace DCLF::Draws
 		// The sun's full-frustum processes as the engine's full-frustum cull (FUN_141511f30) just used them.
 		// An object whose entry is outside all of them is never a candidate for the sun's cascade culls.
 		std::vector<SunEntryProcess> sunEntryProcesses;
-		// Sun entries DCLF can remove from the cascade culls. The build turns them into next frame's exclusion.
-		std::shared_ptr<const EntrySpace> sunCandidates;
-		// The same for point-light culls.
-		std::shared_ptr<const EntrySpace> lightCandidates;
 		ResourceAddresses addresses{};
 		// Community Shaders' SharedData (b5) and FeatureData (b6).
 		std::vector<std::byte> sharedData, featureData;
@@ -93,13 +89,6 @@ namespace DCLF::Draws
 		std::vector<DrawInput> inputList;
 		std::array<std::uint32_t, kShadowModeCount> modeBits{};
 		std::array<std::uint32_t, kShadowModeCount> modeInputs{};
-		// The build at which an object last joined or left each mode. 0 without the kept state.
-		std::array<std::uint64_t, kShadowModeCount> membership{};
-		// Objects that joined or left each mode in this build, so the exclusions need not reread the region.
-		// movesValid is false for a mode that was rebuilt whole, and then its inputs must be read whole.
-		std::uint64_t keptBuild = 0;
-		std::array<std::vector<std::uint32_t>, kShadowModeCount> joined, left;
-		std::array<bool, kShadowModeCount> movesValid{};
 		// The main payloads' per-frame tail sits between the region and the shadow inputs in one buffer.
 		// Shadow views scan all of it and their view bits pick their own.
 		std::size_t mainTail = 0;
@@ -138,19 +127,14 @@ namespace DCLF::Draws
 		// A view into the published tables, which outlive the payload.
 		std::span<const Api::VertexStreamRow> streamRows;
 		std::uint32_t skippedTexture = 0, skippedPipeline = 0, deferredTextures = 0, deferredPipelines = 0;
-		// Set members a mode could not draw. This is a defect, because the engine withheld them.
+		// Set members a mode could not draw. This is a defect, because nothing else draws them.
 		std::uint32_t setWaiting = 0;
 		std::string setWaitingFirst;  // the first one, and why
-		// Next frame's exclusions, built ahead and published by the epoch. Opaque here, owned by the exclusion contribution.
-		std::shared_ptr<void> sunExclusion;
-		std::shared_ptr<void> parabolicExclusion;
 
 		void Reset()
 		{
 			setWaiting = 0;
 			setWaitingFirst.clear();
-			sunExclusion.reset();
-			parabolicExclusion.reset();
 			arena.Reset(kShadowConstantBytes);
 			frameRecord = {};
 			static std::atomic<std::uint64_t> arenaSerials{ 0 };
@@ -167,13 +151,6 @@ namespace DCLF::Draws
 			mainTail = 0;
 			modeBits = {};
 			modeInputs = {};
-			membership = {};
-			keptBuild = 0;
-			for (std::uint32_t m = 0; m < kShadowModeCount; ++m) {
-				joined[m].clear();
-				left[m].clear();
-			}
-			movesValid = {};
 			geometries.Reset();
 			streams.reset();
 			streamRows = {};

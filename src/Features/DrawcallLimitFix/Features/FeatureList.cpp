@@ -49,7 +49,7 @@ namespace DCLF::Features
 		// Toggles and switches placed at the same anchor are listed in registration order.
 		//
 		// These orders matter:
-		// - Portals is first. Its early hooks and stand-in observer run before every other feature's.
+		// - Portals is first. Its early hooks and owned-roots observer run before every other feature's.
 		// - Reflection's early hooks run right after Portals'.
 		// - Actors reserves its move writers before any other feature, which gives them slots 2-4.
 		// - Tree wind's seed pool runs before the texture transforms' pool.
@@ -62,7 +62,7 @@ namespace DCLF::Features
 		// - Menu views registers only report lines (its probe's hooks are its own), so its place sets no order either; it is before Fades.
 		// - Water, Blood splatter, Precipitation and Shadow mask are the same kind (the EngineDraws anchor's clients); they are listed after
 		//   Menu views.
-		// - Fades is last. Its pool, scene resources, commit hook, pass setups, coordinator component and stand-in observer run after every
+		// - Fades is last. Its pool, scene resources, commit hook, pass setups, coordinator component and owned-roots observer run after every
 		//   other feature's. Its channels are the last BeforeStructural ones.
 		//
 		// Requests made by name, such as Actors needing the Fades amounts channel, are bound after every install, so they set no order here.

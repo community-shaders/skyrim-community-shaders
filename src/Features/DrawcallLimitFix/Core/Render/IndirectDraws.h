@@ -236,17 +236,15 @@ namespace DCLF
 		void KickVisibilityReadback();
 		/**
 		 * @brief Main thread at Main::Update's entry, while no cull or job list runs. Writes the decoder's kAccumulated results with atomics.
-		 * kAccumulated is the engine's cull side effect that DCLF must reproduce where it stands in for the culls.
+		 * kAccumulated is what the engine's main cull would leave on a node it saw, and game code reads it.
 		 */
-		void WriteAccumulated(const std::function<bool(const void*)>& a_stoodIn);
-		/** @brief Main thread. DCLF's last verdict for a stood-in root, visible if not written yet. Reads no engine memory. */
+		void WriteAccumulated(const std::function<bool(const void*)>& a_owned);
+		/** @brief Main thread. DCLF's last verdict for an owned root, visible if not written yet. Reads no engine memory. */
 		bool AccumulatedVerdict(const void* a_root) const;
 		/** @brief Main thread. DCLF's verdict for any root it lists, false when it has none. Reads no engine memory. */
 		bool AccumulatedVerdictOf(const void* a_root, bool& a_visible) const;
-		/** @brief Render thread. After a camera cut every stood-in root counts as visible until a batch from a_frame or later. */
+		/** @brief Render thread. After a camera cut every owned root counts as visible until a batch from a_frame or later. */
 		void NoteCameraCut(std::uint32_t a_frame);
-		/** @brief Any thread. Makes the next decode write every stood-in root, because the engine overwrote them. */
-		void RequestAccumulatedRefresh();
 		/** @brief The visibility readback's report line. */
 		std::string VisibilityReport();
 		/**

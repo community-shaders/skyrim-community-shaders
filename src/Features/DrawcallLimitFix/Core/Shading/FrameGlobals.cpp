@@ -10,16 +10,16 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/EngineStates.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
+#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/EngineStates.h"
+#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MembershipPass.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/RootViewEvents.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Utils/Game.h"
 
@@ -390,7 +390,7 @@ namespace DCLF
 			const auto& snapshot = ::Snapshot::Building();
 			g->thirdPersonHidden = g->thirdPersonRoot && snapshot && !snapshot->thirdPersonShown;
 		}
-		g->membershipWitness = PrimaryCull::MembershipWitness(*g);
+		g->membershipWitness = MembershipWitness(*g);
 		g->technique = SampleTechniqueInputs();
 		g->shadowMaskHeld.copy_from(g->technique.shadowMask);  // the renderer's target holds it now, so it is alive
 		g->material = MaterialPort::SampleFrame();

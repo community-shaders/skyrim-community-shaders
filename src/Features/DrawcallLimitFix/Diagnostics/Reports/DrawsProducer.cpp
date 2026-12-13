@@ -1,6 +1,5 @@
 #include "Spread.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsState.h"
-#include "Features/DrawcallLimitFix/Features/Shadows/Local/ExclusionBuild.h"
 
 // Report lines for scene revisions and snapshots. The frame's lines, and the snapshot builder's, composed in its pass and posted
 // for the frame's report.
@@ -268,18 +267,6 @@ namespace DCLF
 				kept.geometry.Verdict(true));
 			store->updates = store->rewritten = store->resyncs = 0;
 			kept.geometry.Reset();
-		}
-		// The exclusion caches belong to the local shadow contribution, on this thread.
-		auto& sunExclusionCache = Features::Shadows::Local::ExclusionCacheOf(Api::ShadowSource::Sun);
-		for (auto* cache : { &sunExclusionCache, &Features::Shadows::Local::ExclusionCacheOf(Api::ShadowSource::Point) }) {
-			if (auto& c = *cache; c.builds) {
-				text += fmt::format("[DCLF] {} exclusion: {} builds: {} the same exclusion again (nothing moved), {} updated by what moved ({} for newer candidates), {} judged whole; "
-									"{:.4f} ms a build (max {:.3f})\n",
-					cache == &sunExclusionCache ? "sun" : "paraboloid", c.builds, c.same, c.reused - c.same, c.translated, c.builds - c.reused, c.buildMs / c.builds,
-					c.buildMaxMs);
-				c.builds = c.reused = c.translated = c.same = 0;
-				c.buildMs = c.buildMaxMs = 0.0;
-			}
 		}
 		return text;
 	}

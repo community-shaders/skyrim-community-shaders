@@ -1003,7 +1003,6 @@ namespace DCLF::Scene
 	void Coordinator::DrainHiddenEvents()
 	{
 		// Keys only. The addresses are never read.
-		auto& primary = PrimaryCull::Get();
 		ankerl::unordered_dense::set<RE::BSGeometry*> retake;
 		ankerl::unordered_dense::set<const void*> categoryEvents;
 		auto announce = [&](RE::BSGeometry* a_geometry, Tracked& a_entry) {
@@ -1048,11 +1047,6 @@ namespace DCLF::Scene
 				auto& sequence = hiddenAhead[a_key];
 				sequence = std::max(sequence, a_event.sequence);
 			}
-			// Held while the scene list job may run.
-			if (holdPrimaryNotes)
-				channels.primaryNotes.Push({ PrimaryNote::Kind::HiddenKey, a_key });
-			else
-				primary.NoteHiddenKey(a_key);
 			announceKey(a_key);
 		}
 		for (const void* key : categoryEvents)

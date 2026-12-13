@@ -173,8 +173,6 @@ namespace DCLF::Draws
 			std::vector<std::uint8_t> waitingMark;
 			std::vector<std::uint32_t> faces;    // objects the per-frame list writes
 			std::vector<std::uint8_t> faceMark;
-			// The build at which an object last joined or left this mode. The sun exclusion reuse reads it.
-			std::uint64_t membership = 0;
 			/** @brief Empty, for every object to be read again. */
 			void Reset() { *this = Mode{}; }
 		};

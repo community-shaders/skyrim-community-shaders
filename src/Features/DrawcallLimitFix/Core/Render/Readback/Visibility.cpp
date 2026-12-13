@@ -46,7 +46,7 @@ namespace DCLF
 			bool rootsHeld = false;
 			std::uint32_t cutVisited = 0;        // the cut whose pass visited everything
 			std::shared_ptr<const EntrySpace> candidates;  // the snapshot entryMembers indexes into
-			// Per root slot: class as last judged (0 not written, 1 stood in, 2 wide), node, and the object slots under it.
+			// Per root slot: class as last judged (0 not written, 1 owned, 2 wide), node, and the object slots under it.
 			std::vector<std::uint8_t> rootClass;
 			std::vector<const void*> rootNode;
 			std::vector<std::vector<std::uint32_t>> rootMembers;
@@ -266,20 +266,20 @@ namespace DCLF
 					readback.rootWritten[a_root] = Readback::kWrittenNone;
 			} else {
 				const auto& row = rootList.rows[a_root];
-				const bool stoodIn = (row.bits & kFadeRootStoodIn) != 0;
-				rootClass = stoodIn ? 1 : 2;
+				const bool entryOwned = (row.bits & kFadeRootEntryOwned) != 0;
+				rootClass = entryOwned ? 1 : 2;
 				bool visible = a_pass.cutPending;
 				const bool listed = a_root < readback.roots.size() && readback.roots[a_root].generation == row.generation && readback.roots[a_root].known;
 				if (!visible)
 					visible = !listed || readback.roots[a_root].visible || readback.roots[a_root].outFrame > a_pass.window;
 				const std::uint8_t wanted = visible ? Readback::kWrittenSet : Readback::kWrittenClear;
-				const std::uint8_t wideBit = stoodIn ? 0 : 1;
+				const std::uint8_t wideBit = entryOwned ? 0 : 1;
 				if (a_pass.full || readback.rootWritten[a_root] != wanted || readback.rootWrittenGeneration[a_root] != row.generation ||
 					readback.rootWrittenWide[a_root] != wideBit) {
 					readback.rootWritten[a_root] = wanted;
 					readback.rootWrittenGeneration[a_root] = row.generation;
 					readback.rootWrittenWide[a_root] = wideBit;
-					a_pass.list.writes.push_back({ const_cast<void*>(node), node, visible, Readback::kWriteRoot, !stoodIn });
+					a_pass.list.writes.push_back({ const_cast<void*>(node), node, visible, Readback::kWriteRoot, !entryOwned });
 				}
 			}
 			if (rootClass == decode.rootClass[a_root] && node == decode.rootNode[a_root])
@@ -319,7 +319,7 @@ namespace DCLF
 			}
 		}
 
-		/** @brief A drawn object's class (1 stood in, 2 wide) and the root it writes through. */
+		/** @brief A drawn object's class (1 owned, 2 wide) and the root it writes through. */
 		struct ObjectClass
 		{
 			std::uint8_t objectClass = 0;
@@ -1254,13 +1254,7 @@ namespace DCLF
 		impl->scene->visibilityReadback->cuts.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	void IndirectDraws::RequestAccumulatedRefresh()
-	{
-		if (impl->scene && impl->scene->visibilityReadback)
-			impl->scene->visibilityReadback->refreshWanted.store(true, std::memory_order_release);
-	}
-
-	void IndirectDraws::WriteAccumulated(const std::function<bool(const void*)>& a_stoodIn)
+	void IndirectDraws::WriteAccumulated(const std::function<bool(const void*)>& a_owned)
 	{
 		if (!impl->scene || !impl->scene->visibilityReadback)
 			return;
@@ -1303,7 +1297,7 @@ namespace DCLF
 				Store(r, write.node, write.set, write.wide);
 				if (write.kind != Readback::kWriteGeometry) {
 					r.rootVerdicts.insert_or_assign(write.node, write.set);
-					// A stood-in root with controllers, such as a water wheel or windmill: the animation gate reads this bit.
+					// An owned root with controllers, such as a water wheel or windmill: the animation gate reads this bit.
 					if (const auto* root = static_cast<const RE::NiAVObject*>(write.node); !write.wide && root->GetControllers()) {
 						(write.set ? r.animatedSet : r.animatedCleared).fetch_add(1, std::memory_order_relaxed);
 						if (const char* name = root->name.c_str(); name && r.animatedNames.size() < 8 &&
@@ -1333,9 +1327,9 @@ namespace DCLF
 				const void* node = rootList.nodes[root];
 				if (!node || root >= rootList.rows.size())
 					continue;
-				const bool stoodIn = (rootList.rows[root].bits & kFadeRootStoodIn) && a_stoodIn(node);
+				const bool entryOwned = (rootList.rows[root].bits & kFadeRootEntryOwned) && a_owned(node);
 				written[root] = 1;
-				Store(r, const_cast<void*>(node), true, !stoodIn);
+				Store(r, const_cast<void*>(node), true, !entryOwned);
 				r.rootVerdicts.insert_or_assign(node, true);
 				r.cutWrites.fetch_add(1, std::memory_order_relaxed);
 			}
@@ -1346,7 +1340,7 @@ namespace DCLF
 					continue;
 				const std::uint32_t root = rootList.RootOf(static_cast<std::uint32_t>(o));
 				if (root < written.size() && written[root]) {
-					Store(r, geometry, true, !(rootList.rows[root].bits & kFadeRootStoodIn));
+					Store(r, geometry, true, !(rootList.rows[root].bits & kFadeRootEntryOwned));
 					SetChain(r, geometry, rootList.nodes[root]);
 					continue;
 				}

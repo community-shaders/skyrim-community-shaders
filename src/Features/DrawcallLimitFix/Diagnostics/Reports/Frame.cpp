@@ -26,7 +26,6 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
@@ -46,7 +45,7 @@ namespace DCLF::Reports
 	void RenderThread(std::uint32_t a_frame)
 	{
 		DCLF::Extensions::ReportLinesAt(DCLF::Api::ReportPoint::RenderThread, a_frame);
-		PrimaryCullLines(a_frame);
+		EntryOwnershipLines(a_frame);
 		Stats(a_frame, FrameDriver::Get().ReportCounters());
 	}
 }

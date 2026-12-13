@@ -1,4 +1,4 @@
-// The CalculateActiveShadowCasterLights detour and DCLF's port of its light selection. Render thread.
+// The shadow light selection. Game half.
 
 #include "Features/DrawcallLimitFix/Features/LocalLights/LightSelection.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
@@ -7,7 +7,6 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
@@ -30,38 +29,8 @@ namespace DCLF
 		using Engine::At;
 		using Engine::Global;
 
-		constexpr Engine::Offset kCalculateActive{ { 107137 }, { 100419 } };  // CalculateActiveShadowCasterLights
 		constexpr std::size_t kPortalEntry = 0x30190;                         // A culling process's portal-graph entry.
 		constexpr std::size_t kShadowMapCount = 0x140;                        // BSShadowLight's descriptors in use.
-		constexpr std::uint32_t kMaxLights = LightSelection::kMaxLights;
-
-		// Port of vfunc 0x10 (BSShadowFrustumLight 0x14151ac50, BSShadowParabolicLight 0x14151b620). Directional lights always pass.
-		bool Visible(const RE::BSShadowLight& a_light, const RE::NiCamera& a_camera, const ShadowCameras::Planes& a_cameraPlanes)
-		{
-			auto& light = const_cast<RE::BSShadowLight&>(a_light);
-			const auto* niLight = light.light.get();
-			if (light.GetIsDirectionalLight())
-				return true;
-			if (!niLight || (niLight->GetFlags().underlying() & 1))
-				return false;
-			const bool frustum = light.GetIsFrustumLight();
-			if (!frustum && !light.GetIsParabolicLight())
-				return false;
-			const auto& position = niLight->world.translate;
-			const float radius = const_cast<RE::NiLight*>(niLight)->GetLightRuntimeData().radius.x;
-			bool visible;
-			if (frustum) {
-				const auto& descriptors = light.GetRuntimeData().shadowmapDescriptors;
-				const auto* camera = descriptors.empty() ? nullptr : descriptors[0].camera.get();
-				visible = camera && ShadowCameras::FrustaIntersect(a_camera, *camera);
-			} else {
-				const float centre[3] = { position.x, position.y, position.z };
-				visible = ShadowCameras::SphereInside(centre, radius, a_cameraPlanes);
-			}
-			if (visible && light.lodFade && ShadowCameras::LodFaded(a_camera, position, radius, frustum))
-				visible = false;
-			return visible;
-		}
 
 		RE::ShadowSceneNode* SceneNode() { return Global<RE::ShadowSceneNode*>(Engine::Address::kShadowSceneNode); }
 		const RE::NiCamera* WorldCamera()
@@ -107,12 +76,11 @@ namespace DCLF
 		};
 	}
 
-	void LightSelection::ProbeLightRooms(bool a_native)
+	void LightSelection::ProbeLightRooms()
 	{
 		// CS_DCLF_PORTAL_DUMP set: at the 30th selection in a graph with rooms and every 300th, each strict or shadow light's rooms as
 		// the engine last placed it (BSLight +0xD8, which Light Limit Fix's room flags read), the rooms holding its position and, for a
-		// walked shadow light, DCLF's walk. The engine places a kept shadow light again every frame in CalculateActiveShadowCasterLights
-		// (UpdateLight, AE 0x1414cc7c9); native's selection does not.
+		// walked shadow light, DCLF's walk. A kept shadow light is placed again every frame (PlaceKeptLights).
 		static const bool on = [] {
 			const auto& value = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP");
 			return !value.empty() && value != "0";
@@ -196,7 +164,7 @@ namespace DCLF
 		for (const auto& pointer : runtime.activeLights)
 			if (pointer)
 				describe(pointer.get(), false);
-		logger::info("[DCLF] light rooms {}: {} lights, {} differ; graph {} rooms; native {}", probe.selections, lines, differs, graphRooms, a_native);
+		logger::info("[DCLF] light rooms {}: {} lights, {} differ; graph {} rooms", probe.selections, lines, differs, graphRooms);
 	}
 
 	void LightSelection::NoteFirstSeen(const RE::BSTArray<RE::NiPointer<RE::BSShadowLight>>& a_lights)
@@ -336,12 +304,7 @@ namespace DCLF
 		return frame.valid && frame.sceneFrame == a_sceneFrame ? &frame : nullptr;
 	}
 
-	void LightSelection::SelectNative()
-	{
-		Select(true);
-	}
-
-	void LightSelection::Select(bool a_native)
+	void LightSelection::Select()
 	{
 		// Invalidate first, so an early return leaves no light views this frame.
 		ShadowViews::LightSlots().Invalidate();
@@ -380,15 +343,12 @@ namespace DCLF
 				if (const auto* light = pointer.get()) {
 					focusFound = light == lastFocusHost && !focusFound;
 					focusFlags[light] = focusFound;
-					if (a_native)
-						const_cast<RE::BSShadowLight*>(light)->GetRuntimeData().drawFocusShadows = focusFound;
+					const_cast<RE::BSShadowLight*>(light)->GetRuntimeData().drawFocusShadows = focusFound;
 				}
 			}
 		}
 		lastFocusHost = nullptr;
 		roomVerdicts.clear();
-		ShadowCameras::Planes cameraPlanes;
-		ShadowCameras::FrustumPlanes(const_cast<RE::NiCamera*>(camera)->GetRuntimeData2().viewFrustum, camera->world, cameraPlanes);
 		// The capture's portal history: each candidate's verdict, in the engine's order.
 		const bool history = Features::Portals::History::Active();
 		std::vector<Candidate> noted;
@@ -406,12 +366,10 @@ namespace DCLF
 					flag = true;
 					focusFound = true;
 					lastFocusHost = light;
-					if (a_native)
-						Features::Shadows::Native::FocusHost(*candidate, *camera);
+					Features::Shadows::Native::FocusHost(*candidate, *camera);
 				}
 			}
-			if (a_native)
-				Features::Shadows::Native::KeepLocal(*const_cast<RE::BSShadowLight*>(light), *camera, kept);
+			Features::Shadows::Native::KeepLocal(*const_cast<RE::BSShadowLight*>(light), *camera, kept);
 			// The engine writes the light into one slot but its Accumulate takes one per hemisphere or cascade.
 			// The extra slots keep stale contents, so they are null here.
 			auto* shadowLight = const_cast<RE::BSShadowLight*>(light);
@@ -424,95 +382,67 @@ namespace DCLF
 			++mask;
 			++kept;
 		};
-		// Native's game half keeps candidates for the render side (see the class comment). Elsewhere the engine's loop.
-		frame.candidates = a_native && Scene::FrameView::InGameHalf();
-		if (!frame.candidates) {
+		struct Weighed
+		{
+			const RE::BSShadowLight* light = nullptr;
 			std::uint32_t order = 0;
-			for (const auto& pointer : runtime.activeShadowLights) {
-				const auto* light = pointer.get();
-				const std::uint32_t index = order++;
-				if (!light)
-					continue;
-				// Native mode does the engine's UpdateCamera itself (its result is the visibility) and releases a light it does not keep.
-				const bool underLimit = kept < kMaxLights;
-				const bool visible = underLimit &&
-				                     (a_native ? Features::Shadows::Native::UpdateLightCamera(*const_cast<RE::BSShadowLight*>(light), *camera) : Visible(*light, *camera, cameraPlanes));
-				const bool shares = visible && SharesRoomWithCamera(light);
+			bool seen = false;     // the game camera sees it
+			float offView = 0.0f;  // radians between the game camera's view direction and the light's sphere
+		};
+		const auto& r = camera->world.rotate.entry;
+		const auto& eye = camera->world.translate;
+		const float forward[3] = { r[0][0], r[1][0], r[2][0] };
+		std::vector<Weighed> candidates;
+		std::uint32_t order = 0;
+		for (const auto& pointer : runtime.activeShadowLights) {
+			const auto* light = pointer.get();
+			const std::uint32_t index = order++;
+			if (!light)
+				continue;
+			auto* shadowLight = const_cast<RE::BSShadowLight*>(light);
+			bool seen = false;
+			if (!Features::Shadows::Native::UpdateLightCamera(*shadowLight, *camera, &seen)) {
 				if (history)
-					noted.push_back({ light, !underLimit ? "past the limit" : !visible ? "not visible" :
-																		  !shares      ? "no room shared" :
-																						 "kept",
-						visible, shares, slot, index });
-				if (!shares) {
-					if (a_native)
-						Features::Shadows::Native::ReleaseLight(*const_cast<RE::BSShadowLight*>(light));
-					continue;
-				}
-				keepLight(light, index, true);
+					noted.push_back({ light, "failed its own tests", false, false, 0, index });
+				Features::Shadows::Native::ReleaseLight(*shadowLight);
+				continue;
 			}
-		} else {
-			struct Weighed
-			{
-				const RE::BSShadowLight* light = nullptr;
-				std::uint32_t order = 0;
-				bool seen = false;     // the game camera sees it
-				float offView = 0.0f;  // radians between the game camera's view direction and the light's sphere
-			};
-			const auto& r = camera->world.rotate.entry;
-			const auto& eye = camera->world.translate;
-			const float forward[3] = { r[0][0], r[1][0], r[2][0] };
-			std::vector<Weighed> candidates;
-			std::uint32_t order = 0;
-			for (const auto& pointer : runtime.activeShadowLights) {
-				const auto* light = pointer.get();
-				const std::uint32_t index = order++;
-				if (!light)
-					continue;
-				auto* shadowLight = const_cast<RE::BSShadowLight*>(light);
-				bool seen = false;
-				if (!Features::Shadows::Native::UpdateLightCamera(*shadowLight, *camera, &seen)) {
-					if (history)
-						noted.push_back({ light, "failed its own tests", false, false, 0, index });
-					Features::Shadows::Native::ReleaseLight(*shadowLight);
-					continue;
+			float offView = 0.0f;
+			if (const auto* niLight = light->light.get(); niLight && !seen) {
+				const auto& p = niLight->world.translate;
+				const float d[3] = { p.x - eye.x, p.y - eye.y, p.z - eye.z };
+				const float distance = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+				const float radius = const_cast<RE::NiLight*>(niLight)->GetLightRuntimeData().radius.x;
+				if (distance > radius && distance > 0.0f) {
+					const float cosine = std::clamp((d[0] * forward[0] + d[1] * forward[1] + d[2] * forward[2]) / distance, -1.0f, 1.0f);
+					offView = std::max(0.0f, std::acos(cosine) - std::asin(radius / distance));
 				}
-				float offView = 0.0f;
-				if (const auto* niLight = light->light.get(); niLight && !seen) {
-					const auto& p = niLight->world.translate;
-					const float d[3] = { p.x - eye.x, p.y - eye.y, p.z - eye.z };
-					const float distance = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-					const float radius = const_cast<RE::NiLight*>(niLight)->GetLightRuntimeData().radius.x;
-					if (distance > radius && distance > 0.0f) {
-						const float cosine = std::clamp((d[0] * forward[0] + d[1] * forward[1] + d[2] * forward[2]) / distance, -1.0f, 1.0f);
-						offView = std::max(0.0f, std::acos(cosine) - std::asin(radius / distance));
-					}
-				}
-				candidates.push_back({ light, index, seen, offView });
 			}
-			std::ranges::stable_sort(candidates, [](const Weighed& a_left, const Weighed& a_right) {
-				return a_left.seen != a_right.seen ? a_left.seen : a_left.offView < a_right.offView;
-			});
-			static const bool stats = ::Switches::On("CS_DCLF_STATS");
-			for (const auto& candidate : candidates) {
-				auto* shadowLight = const_cast<RE::BSShadowLight*>(candidate.light);
-				const bool underLimit = kept < LightSelection::kMaxCandidates;
-				const bool shares = underLimit && SharesRoomWithCamera(candidate.light);
-				if (history)
-					noted.push_back({ candidate.light, !underLimit ? "past the candidates' limit" : !shares    ? "no room shared" :
-																								candidate.seen ? "kept as a candidate (seen)" :
-																												 "kept as a candidate (unseen)",
-						underLimit, shares, slot, candidate.order });
-				if (!shares) {
-					if (stats && kept >= LightSelection::kMaxCandidates && shadowLight->GetIsFrustumLight()) {
-						const auto& descriptors = shadowLight->GetRuntimeData().shadowmapDescriptors;
-						if (const auto* lightCamera = descriptors.empty() ? nullptr : descriptors[0].camera.get())
-							frame.missedSpots.push_back({ candidate.light, lightCamera->world, const_cast<RE::NiCamera*>(lightCamera)->GetRuntimeData2().viewFrustum });
-					}
-					Features::Shadows::Native::ReleaseLight(*shadowLight);
-					continue;
+			candidates.push_back({ light, index, seen, offView });
+		}
+		std::ranges::stable_sort(candidates, [](const Weighed& a_left, const Weighed& a_right) {
+			return a_left.seen != a_right.seen ? a_left.seen : a_left.offView < a_right.offView;
+		});
+		static const bool stats = ::Switches::On("CS_DCLF_STATS");
+		for (const auto& candidate : candidates) {
+			auto* shadowLight = const_cast<RE::BSShadowLight*>(candidate.light);
+			const bool underLimit = kept < kMaxCandidates;
+			const bool shares = underLimit && SharesRoomWithCamera(candidate.light);
+			if (history)
+				noted.push_back({ candidate.light, !underLimit ? "past the candidates' limit" : !shares    ? "no room shared" :
+																							candidate.seen ? "kept as a candidate (seen)" :
+																											 "kept as a candidate (unseen)",
+					underLimit, shares, slot, candidate.order });
+			if (!shares) {
+				if (stats && kept >= kMaxCandidates && shadowLight->GetIsFrustumLight()) {
+					const auto& descriptors = shadowLight->GetRuntimeData().shadowmapDescriptors;
+					if (const auto* lightCamera = descriptors.empty() ? nullptr : descriptors[0].camera.get())
+						frame.missedSpots.push_back({ candidate.light, lightCamera->world, const_cast<RE::NiCamera*>(lightCamera)->GetRuntimeData2().viewFrustum });
 				}
-				keepLight(candidate.light, candidate.order, candidate.seen);
+				Features::Shadows::Native::ReleaseLight(*shadowLight);
+				continue;
 			}
+			keepLight(candidate.light, candidate.order, candidate.seen);
 		}
 		frame.focusCount = std::min<std::uint32_t>(Global<std::uint32_t>(Engine::Address::kFocusTargetCount), 4u);
 		if (frame.sun && focusFlags[frame.sun])
@@ -570,7 +500,7 @@ namespace DCLF
 		static std::uint64_t publication = 0;
 		if (++publication == 0)
 			++publication;
-		// This runs inside the engine's detour, so a failed encode publishes nothing instead of throwing.
+		// A failed encode publishes nothing instead of throwing.
 		try {
 			frame.portalContexts = Portals::EncodeContexts(contexts, publication);
 		} catch (const std::exception& e) {
@@ -585,7 +515,7 @@ namespace DCLF
 		// The board holds spans into frame, valid until the next Select.
 		ShadowViews::LightSlots().Publish(frame.sceneFrame, frame.slots, frame.focusHosts, frame.focusCount);
 		TellKeptLights(frame);
-		ProbeLightRooms(a_native);
+		ProbeLightRooms();
 		if (history) {
 			std::ranges::stable_sort(noted, {}, &Candidate::order);
 			NoteHistory(noted);
@@ -603,33 +533,5 @@ namespace DCLF
 			if (source && source->lightKept)
 				source->lightKept({ selected.light, a_frame.sceneFrame });
 		}
-	}
-
-	struct LightSelection::Hooks
-	{
-		struct CalculateActive
-		{
-			static void thunk()
-			{
-				auto& selection = LightSelection::Get();
-				func();
-				selection.Select();
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-	};
-
-	void LightSelection::Install()
-	{
-		if (installed)
-			return;
-		if (!kCalculateActive.Known()) {
-			logger::warn("[DCLF] light selection: CalculateActiveShadowCasterLights is not known for this runtime; the engine selects the lights");
-			return;
-		}
-		stl::detour_thunk<Hooks::CalculateActive>(REL::Offset(kCalculateActive.Get()).address());
-		HookSites::NoteDetour("the light selection's CalculateActiveShadowCasterLights detour", Hooks::CalculateActive::func.address());
-		installed = true;
-		logger::info("[DCLF] light selection: CalculateActiveShadowCasterLights detoured (T3b)");
 	}
 }

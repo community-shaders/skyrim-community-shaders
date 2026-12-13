@@ -191,6 +191,15 @@ namespace DCLF
 
 	/** @brief The technique GetRenderPasses selects from the property flags. */
 	std::uint32_t SelectLightingTechnique(std::uint64_t a_flags);
+	/** @brief The batch list a Lighting or water pass goes to within its group, as the engine's registration picks it. */
+	inline std::uint32_t SubPassOf(bool a_alphaTesting, std::uint64_t a_propertyFlags)
+	{
+		constexpr std::uint64_t kFlagList4 = 1ull << 54;  // list 4 on its own
+		constexpr std::uint64_t kFlagList2 = 1ull << 36;  // adds 2
+		if (a_propertyFlags & kFlagList4)
+			return 4;
+		return ((a_propertyFlags & kFlagList2) ? 2u : 0u) | (a_alphaTesting ? 1u : 0u);
+	}
 	/**
 	 * @brief The descriptor BSLightingShader::SetupTechnique (AE 0x1414db810) draws a pass with.
 	 * LODLandNoise (18) becomes LODLand (9) unless the land noise global (0x142032fdb) is set.

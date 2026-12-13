@@ -98,7 +98,7 @@ namespace DCLF::Draws
 				bool wide = false;
 			};
 			std::uint32_t frame = 0;  // the scene frame of the batch the writes follow
-			bool full = false;        // every stood-in root and geometry, not only the changes
+			bool full = false;        // every owned root and geometry, not only the changes
 			std::uint64_t publication = 0;  // its nodes are alive while EngineReleases::Alive(publication)
 			std::shared_ptr<const SceneTables> tables;
 			std::shared_ptr<const EntrySpace> candidates;
@@ -172,8 +172,8 @@ namespace DCLF::Draws
 		std::vector<const void*> objectEntryGeometry;
 		// Decoder only. PrepareWrites' incremental state.
 		std::shared_ptr<void> decodeState;
-		// Any thread. A full write is wanted when the engine culled the stood-in roots itself or writes were dropped.
-		// cutFrame is the last camera cut. Stood-in roots stay visible until a batch of that frame or later is decoded.
+		// Any thread. A full write is wanted at first and after writes were dropped.
+		// cutFrame is the last camera cut. Owned roots stay visible until a batch of that frame or later is decoded.
 		std::atomic<bool> refreshWanted{ true };
 		std::atomic<std::uint32_t> cutFrame{ 0 };
 		// Lock-free stack of prepared writes. The task pushes and Main::Update's entry takes all.
@@ -196,7 +196,7 @@ namespace DCLF::Draws
 		// Main thread report counters for wide writes, chain walks and cell roots.
 		std::atomic<std::uint64_t> wideSet{ 0 }, wideCleared{ 0 }, wideUnchanged{ 0 }, wideNodesSet{ 0 }, wideNoChain{ 0 };
 		std::atomic<std::uint64_t> cellRootsSeen{ 0 }, cellRootsSet{ 0 };
-		// Main thread report counters for stood-in roots with controllers (water wheels, windmills), and the first names written.
+		// Main thread report counters for owned roots with controllers (water wheels, windmills), and the first names written.
 		std::atomic<std::uint64_t> animatedSet{ 0 }, animatedCleared{ 0 };
 		std::vector<std::string> animatedNames;
 		// Decode report counters since the last report.
@@ -206,7 +206,7 @@ namespace DCLF::Draws
 		{
 			std::atomic<std::uint64_t> both{ 0 }, dclfOnly{ 0 }, engineOnly{ 0 }, neither{ 0 };
 		};
-		Counts rootCounts, geometryCounts, stoodInRootCounts, stoodInGeometryCounts;
+		Counts rootCounts, geometryCounts, ownedRootCounts, ownedGeometryCounts;
 		std::atomic<std::uint64_t> framesCompared{ 0 }, framesIncomplete{ 0 }, samplesUnmatched{ 0 }, moved{ 0 }, staleGeometry{ 0 };
 		std::atomic<std::uint64_t> noVerdictEngine{ 0 }, noVerdictNeither{ 0 }, hiddenDclfOnly{ 0 };
 		// Render thread. The first finds' names since the last report, per category.

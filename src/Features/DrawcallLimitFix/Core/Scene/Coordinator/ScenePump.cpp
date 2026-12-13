@@ -273,7 +273,7 @@ namespace DCLF::Scene
 			for (std::size_t w = 0; w < kKeyNames.size(); ++w)
 				if (p.keyMoved[w])
 					moved += fmt::format("{}{} {}", moved.empty() ? "" : ", ", kKeyNames[w], p.keyMoved[w]);
-			static constexpr std::array<const char*, 12> kDeltaNames{ "joined", "left", "placement plan", "plans held", "shading named", "seed requests",
+			static constexpr std::array<const char*, 11> kDeltaNames{ "joined", "placement plan", "plans held", "shading named", "seed requests",
 				"switches applied", "switch resync", "retired imports", "class member changes", "light entry changes", "component deltas" };
 			static constexpr std::array<const char*, 6> kLookupsNames{ "instance", "versions/generation", "shadow/shared", "material log", "changes",
 				"chunk writes" };
@@ -340,7 +340,7 @@ namespace DCLF::Scene
 
 	bool Coordinator::DeltasPending() const
 	{
-		return !publicationJoined.empty() || !publicationLeft.empty() || placementPlanReady || !placementPlansHeld.empty() || !shadingNamed.empty() ||
+		return !publicationJoined.empty() || placementPlanReady || !placementPlansHeld.empty() || !shadingNamed.empty() ||
 		       !componentSeedRequests.empty() || !switchesApplied.empty() || switchResync || !retiredImports.empty() ||
 		       tables.ClassMemberChangesPending() || !lightEntryChanges.empty() || !componentDeltaRequests.empty();
 	}
@@ -374,7 +374,7 @@ namespace DCLF::Scene
 			return false;
 		}
 		if (causes[3]) {
-			const std::array<bool, 12> deltas{ !publicationJoined.empty(), !publicationLeft.empty(), static_cast<bool>(placementPlanReady), !placementPlansHeld.empty(),
+			const std::array<bool, 11> deltas{ !publicationJoined.empty(), static_cast<bool>(placementPlanReady), !placementPlansHeld.empty(),
 				!shadingNamed.empty(), !componentSeedRequests.empty(), !switchesApplied.empty(), switchResync, !retiredImports.empty(),
 				tables.ClassMemberChangesPending(), !lightEntryChanges.empty(), !componentDeltaRequests.empty() };
 			for (std::size_t d = 0; d < deltas.size(); ++d)

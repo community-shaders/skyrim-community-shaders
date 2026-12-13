@@ -91,21 +91,6 @@ namespace DCLF::Scene
 		GeometryConstants constants{};
 	};
 
-	/** @brief What the coordinator tells PrimaryCull, in the order it made them. */
-	struct PrimaryNote
-	{
-		enum class Kind : std::uint8_t
-		{
-			HiddenKey,
-			MemberLost,
-			AllMembersLost
-		};
-		Kind kind = Kind::HiddenKey;
-		const void* key = nullptr;  // the hidden store's key, or the member's geometry (keys: nothing is dereferenced)
-	};
-
-
-	/** @brief Each reference is dropped on the render thread after the catch-ups. */
 	/** @brief The switches the render thread brings up to date at frame start (Coordinator::ListSwitchCatchUps). */
 	struct SwitchCatchUp
 	{
@@ -142,8 +127,8 @@ namespace DCLF::Scene
 		std::atomic<std::shared_ptr<const GeometryPort::PipelineFrame>> pipelineFramePosted;
 		std::atomic<std::shared_ptr<const AncestorMapInput>> ancestorMapPosted;
 		std::atomic<std::shared_ptr<const SharedBindings::ProjectedCapture>> projectedPosted;
-		// PrimaryCull's admitted roots, a whole set, latest wins.
-		::RenderGraph::Frame::LatestSlot<std::vector<Api::StandInRoot>> standInRootsPosted;
+		// The owned fade roots, whole, latest wins.
+		::RenderGraph::Frame::LatestSlot<std::vector<const void*>> ownedRootsPosted;
 		RenderGraph::Frame::EventQueue<std::unique_ptr<PipelineConstantsPost>, 256> pipelineConstantsPosted;
 		// While a load screen is up the passes run no live check.
 		std::atomic<bool> loadingSeen{ false };
@@ -151,7 +136,6 @@ namespace DCLF::Scene
 
 		// Coordinator -> render thread.
 		org::async::PublicationLog<PublicationDeltas> publicationLog;  // every publication's deltas, walked by the frame's start
-		RenderGraph::Frame::EventQueue<PrimaryNote> primaryNotes;
 		RenderGraph::Frame::EventQueue<std::shared_ptr<SwitchCatchUp>, 64> switchCatchUps;
 		RenderGraph::Frame::EventQueue<AttachRetake, 64> attachRetakes;
 		std::atomic<bool> worldCatchUpWanted{ false };  // a load began: the next catch-up lists every switch in the world

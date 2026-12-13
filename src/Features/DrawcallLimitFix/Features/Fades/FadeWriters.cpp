@@ -451,8 +451,8 @@ namespace DCLF::Features::Fades
 	void RegisterWriters(Api::InstallContext& a_context)
 	{
 		// Must be the last observer, so the writer tables publish after the other observers' updateEntry.
-		// Without the primary cull no hooks go in.
-		if (!a_context.RegisterStandInObserver({ .updateEntry = &WriteFadeWriters }))
+		// Without the entry ownership no hooks go in.
+		if (!a_context.RegisterOwnedRootsObserver({ .updateEntry = &WriteFadeWriters }))
 			return;
 		InstallWriterHooks();
 		RegisterTicketPart(TicketPart::AnimatedFades, &TakeAnimatedPart, &FoldAnimatedParts);

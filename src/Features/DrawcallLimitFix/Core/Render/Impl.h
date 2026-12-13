@@ -153,7 +153,7 @@ namespace DCLF
 		std::string SnapshotReport();
 		/** @brief Builder. Makes a publication's stream views and payloads, in publication order. */
 		std::shared_ptr<const DrawPublication> RunAhead(std::shared_ptr<const SceneTables> a_tables, const AheadContext& a_context, const Lookups& a_lookups,
-			std::uint32_t a_generation, std::uint32_t a_frame, std::shared_ptr<const EntrySpace> a_sunCandidates, std::shared_ptr<const EntrySpace> a_lightCandidates);
+			std::uint32_t a_generation, std::uint32_t a_frame);
 		/** @brief Depth commit. Hands the last visibility events to the decode task and re-arms the readback range. */
 		void ArmVisibilityReadback(SceneBuffers& a_scene, CommitUploads& a_uploads);
 		std::shared_ptr<const DrawPublication> installedDraws;

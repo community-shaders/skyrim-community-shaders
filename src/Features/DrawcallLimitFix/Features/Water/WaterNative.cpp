@@ -767,7 +767,8 @@ namespace DCLF::Features::Water::Native
 				shape.geometry = geometry;
 				shape.bound = geometry->worldBound;
 				shape.cachedStencil = Field<std::uint32_t>(property, kCachedStencilPass);
-				shape.sub = PassCapture::SubPassOf(geometry, property->flags.underlying());
+				const auto* alpha = geometry->GetGeometryRuntimeData().alphaProperty.get();
+				shape.sub = SubPassOf(alpha && alpha->GetAlphaTesting(), property->flags.underlying());
 				TakeObject(geometry, property, shape.object);
 			}
 			return out;

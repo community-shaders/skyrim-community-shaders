@@ -75,7 +75,7 @@ namespace DCLF::Scene
 		static bool InGameHalf() { return t_gameHalf; }
 		/**
 		 * @brief Whether the caller reads the game half's state: inside native's game half, or on the game thread while the render
-		 * thread runs. Main::Update's DCLF hooks (PrimaryCull::AtUpdateEntry, the tree list loop) run on the game thread outside the
+		 * thread runs. Main::Update's DCLF hooks (EntryOwnership::AtUpdateEntry, the tree list loop) run on the game thread outside the
 		 * game half, and the render side's frame is the render thread's to replace.
 		 */
 		static bool GameSide();
@@ -288,7 +288,7 @@ namespace DCLF::Scene
 			const auto& phases = View().setPhases;
 			return a_object >= 0 && static_cast<std::size_t>(a_object) < phases.size() ? phases[a_object] : std::uint8_t{ 0 };
 		}
-		/** @brief An occlusion map DCLF draws leaves joining objects out, and the engine's cull is no fallback for them. */
+		/** @brief An occlusion map DCLF draws leaves joining objects out, and nothing else draws them. */
 		std::uint32_t SetLacking(std::uint8_t a_phase) const
 		{
 			const auto& lacking = Extensions::ResolvedViewBits().lackingPhases;
@@ -296,15 +296,10 @@ namespace DCLF::Scene
 			return a_phase && a_phase == lacking[0] ? frameLackingCount[0] : a_phase && a_phase == lacking[1] ? frameLackingCount[1] : lod ? frameLackingCount[2] : 0u;
 		}
 		/** @brief Render thread. Posted latest-wins for the next scene pass. */
-		void SetStandInRoots(const std::vector<Api::StandInRoot>& a_roots)
+		void PostOwnedRoots(const std::vector<const void*>& a_roots)
 		{
 			// No wake. The frame's next pass takes it.
-			channels.standInRootsPosted.Post(std::make_unique<std::vector<Api::StandInRoot>>(a_roots));
-		}
-		/** @brief A claimed geometry stays alive, because the retirement chain keeps what a held publication names. */
-		bool HeldByInstalled(const RE::BSGeometry* a_geometry) const
-		{
-			return installed && installed->claims && installed->claims->phases.contains(a_geometry);
+			channels.ownedRootsPosted.Post(std::make_unique<std::vector<const void*>>(a_roots));
 		}
 		/** @brief How many references the held category captures pin each of a_keys. Tells DCLF's holds from the engine's. */
 		void CapturePinsOf(std::span<const void* const> a_keys, std::span<std::uint32_t> a_counts) const
@@ -342,7 +337,6 @@ namespace DCLF::Scene
 		/** @brief Call when a classification toggle changes or the feature comes back on. */
 		void RequestVerdictsInvalidated() { ++verdictsRequested; }
 		std::vector<ShadingItem> PeekShadingItems() const;
-		void DeliverPrimaryNotes();
 
 	private:
 		Channels& channels = Channels::Get();
@@ -386,7 +380,7 @@ namespace DCLF::Scene
 		std::uint32_t frameTablesGeneration = 0;  // GetTablesGeneration
 		std::vector<const RE::NiAVObject*> frameSwitchChanges;
 		bool frameSwitchResync = true;
-		bool switchResyncNext = false;  // NoteLoadingScreen: PrimaryCull rereads every switch from the next frame start
+		bool switchResyncNext = false;  // NoteLoadingScreen: EntryOwnership rereads every switch from the next frame start
 		std::vector<std::shared_ptr<const void>> frameRetiredImports;
 		std::vector<std::shared_ptr<const PlacementPlan>> framePlans;
 		std::vector<ShadingItem> frameShading;
@@ -411,9 +405,8 @@ namespace DCLF::Scene
 		// Cursors into the log. The notes cursor never passes the deltas cursor. Null means the log's first node.
 		org::async::PublicationLog<PublicationDeltas>::Node* deltasCursor = nullptr;
 		org::async::PublicationLog<PublicationDeltas>::Node* notesCursor = nullptr;
-		std::vector<std::pair<std::vector<const RE::BSGeometry*>, std::vector<const RE::BSGeometry*>>> installNotes;
+		std::vector<std::vector<const RE::BSGeometry*>> installNotes;
 		bool installPending = false;
-		std::shared_ptr<const SetSnapshot> notedClaims;
 		// Written by the render thread through PublishFrameClaims, read from any thread.
 		std::shared_ptr<const SetSnapshot> frameClaims;
 		std::array<std::uint32_t, 3> frameLackingCount{};

@@ -67,8 +67,8 @@ namespace DCLF::Scene
 		struct FadeRootState
 		{
 			RootMembers members;
-			// Admitted roots by node. The value says whether the root is stood in.
-			ankerl::unordered_dense::map<const void*, bool> owned;
+			// The owned roots' nodes, as EntryOwnership posted them.
+			ankerl::unordered_dense::set<const void*> owned;
 			// Node references by root slot. Retirement keeps them alive while a published version still names the root.
 			std::vector<RE::NiPointer<RE::NiAVObject>> owners;
 			// For the diagnostic capture.
@@ -212,8 +212,8 @@ namespace DCLF::Scene
 			auto row = FadeRootFromMirror(a_context, a_node);
 			row.object = a_slot;
 			row.bits |= roots.fadeRoots[r].bits & kFadeRootSeedOdd;
-			if (const auto owned = state.owned.find(a_node); owned != state.owned.end())
-				row.bits |= kFadeRootOwned | (owned->second ? kFadeRootStoodIn | kFadeRootWritten : 0u);
+			if (state.owned.contains(a_node))
+				row.bits |= kFadeRootEntryOwned;
 			// DCLF owns and writes every listed root from the moment it is listed.
 			row.bits |= kFadeRootOwned | kFadeRootWritten;
 			roots.fadeRootNode[r] = a_node;
@@ -268,32 +268,30 @@ namespace DCLF::Scene
 			family.objectRow[a_slot] = it->second;
 		}
 
-		void MarkFadeRootOwned(const LiveRoots& a_live, const void* a_node, bool a_owned, bool a_standIn)
+		void MarkFadeRootOwned(const LiveRoots& a_live, const void* a_node, bool a_owned)
 		{
 			auto& [family, roots] = a_live;
 			const auto it = roots.fadeRootIndex.find(a_node);
 			if (it == roots.fadeRootIndex.end())
 				return;
 			auto& row = roots.fadeRoots[it->second];
-			// The GPU has owned the state since listing, so only the stood-in bit changes here.
-			row.bits = (row.bits & ~kFadeRootStoodIn) | kFadeRootOwned | kFadeRootWritten | (a_owned && a_standIn ? kFadeRootStoodIn : 0u);
+			// The GPU has owned the state since listing, so only the owner bit changes here.
+			row.bits = (row.bits & ~kFadeRootEntryOwned) | kFadeRootOwned | kFadeRootWritten | (a_owned ? kFadeRootEntryOwned : 0u);
 			family.Mark(it->second);
 		}
 
-		/** @brief Takes the primary cull's full set of admitted roots and updates the rows that changed. */
-		void ApplyAdmitted(const Api::CoordinatorComponentContext& a_context, std::span<const Api::StandInRoot> a_roots)
+		/** @brief Takes the full set of owned roots and updates the rows that changed. */
+		void ApplyAdmitted(const Api::CoordinatorComponentContext& a_context, std::span<const void* const> a_roots)
 		{
 			const auto live = LiveRootsOf(a_context);
 			auto& state = a_context.State<FadeRootState>();
-			ankerl::unordered_dense::map<const void*, bool> owned;
-			for (const auto& root : a_roots)
-				owned.insert_or_assign(root.node, root.standIn);
-			for (const auto& [node, standIn] : state.owned)
+			ankerl::unordered_dense::set<const void*> owned(a_roots.begin(), a_roots.end());
+			for (const auto* node : state.owned)
 				if (!owned.contains(node))
-					MarkFadeRootOwned(live, node, false, false);
-			for (const auto& [node, standIn] : owned)
-				if (const auto it = state.owned.find(node); it == state.owned.end() || it->second != standIn)
-					MarkFadeRootOwned(live, node, true, standIn);
+					MarkFadeRootOwned(live, node, false);
+			for (const auto* node : owned)
+				if (!state.owned.contains(node))
+					MarkFadeRootOwned(live, node, true);
 			state.owned = std::move(owned);
 		}
 
@@ -306,7 +304,7 @@ namespace DCLF::Scene
 				return;
 			auto& row = roots.fadeRoots[it->second];
 			const std::uint32_t object = row.object;
-			const std::uint32_t kept = row.bits & (kFadeRootOwned | kFadeRootStoodIn | kFadeRootSeedOdd | kFadeRootWritten);
+			const std::uint32_t kept = row.bits & (kFadeRootOwned | kFadeRootEntryOwned | kFadeRootSeedOdd | kFadeRootWritten);
 			row = FadeRootFromMirror(a_context, a_node);
 			row.object = object;
 			row.bits |= kept;
@@ -487,11 +485,9 @@ namespace DCLF::Scene
 			roots.fadeRootFree.size());
 	}
 
-	std::size_t FadeRootsStoodIn()
+	std::size_t OwnedFadeRoots()
 	{
-		if (!liveState)
-			return 0;
-		return static_cast<std::size_t>(std::count_if(liveState->owned.begin(), liveState->owned.end(), [](const auto& a_root) { return a_root.second; }));
+		return liveState ? liveState->owned.size() : 0;
 	}
 
 	std::string_view FadeRootWriterName(FadeRootWriter a_writer)
@@ -566,7 +562,7 @@ namespace DCLF::Scene
 		json BitNames(std::uint32_t a_bits)
 		{
 			json names = json::array();
-			constexpr std::pair<std::uint32_t, const char*> kBits[] = { { kFadeRootOwned, "Owned" }, { kFadeRootStoodIn, "StoodIn" }, { kFadeRootWritten, "Written" },
+			constexpr std::pair<std::uint32_t, const char*> kBits[] = { { kFadeRootOwned, "Owned" }, { kFadeRootEntryOwned, "EntryOwned" }, { kFadeRootWritten, "Written" },
 				{ kFadeRootSeedOdd, "SeedOdd" }, { kFadeRootTreeLod, "TreeLod" }, { kFadeRootAlwaysDraw, "AlwaysDraw" } };
 			for (const auto& [bit, name] : kBits)
 				if (a_bits & bit)
@@ -660,7 +656,7 @@ namespace DCLF::Scene
 		totals["rootsListed"] = listed;
 		totals["rootsFading"] = candidates.size();
 		totals["truncated"] = candidates.size() > kMaxRoots ? candidates.size() - kMaxRoots : 0;
-		totals["stoodIn"] = FadeRootsStoodIn();
+		totals["entryOwned"] = OwnedFadeRoots();
 		totals["amountEvents"] = { { "all", state.amountEvents }, { "notListed", state.amountNotListed }, { "refreshNoMirror", state.amountNoMirror },
 			{ "unchanged", state.amountUnchanged }, { "changed", state.amountChanged }, { "rechecks", state.rechecks }, { "recheckChanged", state.recheckChanged } };
 		totals["reseeds"] = state.reseeds;

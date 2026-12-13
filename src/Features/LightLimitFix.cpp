@@ -894,8 +894,8 @@ void LightLimitFix::UpdateLights()
 	static std::vector<CapturedLight> readNow;
 	const std::vector<CapturedLight>* sceneLights = nullptr;
 	bool blendLights = false;
-	// The shadow lights this render keeps, when native's render side picked them from the game half's candidates: their channels are
-	// the render's, and a candidate it did not keep has no shadow map.
+	// The shadow lights this render picked from the game half's candidates: their channels are the render's, and a candidate it did not
+	// pick has no shadow map.
 	const DCLF::Features::Shadows::Native::LightSet* pickedSet = nullptr;
 	// Native: plain lights dim by their distance from the drawn eye. The engine's dimmer (BSLight::CullAndFade, AE 0x141508eb0) is
 	// written only for lights in the game camera's frustum, so a light late look turns into view would keep a stale value.
@@ -904,8 +904,7 @@ void LightLimitFix::UpdateLights()
 		sceneLights = &prepared.pointLights->lights;
 		blendLights = SyncLightTrack(*prepared.pointLights);
 		drawnDimmers = true;
-		if (const auto* set = DCLF::Features::Shadows::Native::RenderSet(); set && set->candidates)
-			pickedSet = set;
+		pickedSet = DCLF::Features::Shadows::Native::RenderSet();
 	} else {
 		auto smState = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState);
 		ReadLights(smState->shadowSceneNode[0], readNow);

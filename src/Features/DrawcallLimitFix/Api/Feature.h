@@ -66,8 +66,8 @@ namespace DCLF::Api
 		 */
 		virtual ClassifyInputId NeedClassifyInput(std::string_view a_name) = 0;
 		virtual void RegisterReportLines(const ReportLines& a_lines) = 0;
-		/** @brief Returns false, and never calls the observer, when the primary cull's engine hooks failed to install. */
-		virtual bool RegisterStandInObserver(const StandInObserver& a_observer) = 0;
+		/** @brief Returns false, and never calls the observer, when the entry ownership failed to install. */
+		virtual bool RegisterOwnedRootsObserver(const OwnedRootsObserver& a_observer) = 0;
 		/** @brief Registers an engine channel under a unique name. */
 		virtual EngineChannelId RegisterEngineChannel(const EngineChannel& a_channel) = 0;
 		/** @brief Finds a channel registered so far under a_name. */
@@ -120,8 +120,6 @@ namespace DCLF::Api
 		virtual void RegisterOcclusionMap(const OcclusionMapContribution& a_map) = 0;
 		/** @brief Registers a shadow source. Each source belongs to one feature. */
 		virtual void RegisterShadowSource(const ShadowSourceContribution& a_source) = 0;
-		/** @brief Registers the one shadow exclusion. */
-		virtual void RegisterShadowExclusion(const ShadowExclusionContribution& a_exclusion) = 0;
 		/** @brief Registers a draw family. The faces' callbacks, sizes, names and root come all together or not at all. */
 		virtual void RegisterDrawFamily(const DrawFamilyContribution& a_family) = 0;
 		/** @brief Registers a main range. Slots and orders are unique, and an appended slot has no depth prepass. */
@@ -193,7 +191,6 @@ namespace DCLF::Api
 	 * @brief A feature DCLF installs, listed in Features/FeatureList.cpp.
 	 *
 	 * - earlyHooks: engine hooks that must be in before Core's engine side reads what they change. Registers nothing.
-	 * - sourceHooks: a shadow source's engine hooks. Called once per source in ShadowSource order, so hooks install in source order.
 	 * - preflight: checks every engine site the feature will hook, before any hook is written.
 	 *   A conflict leaves DCLF off with the site named, instead of half installed.
 	 */
@@ -202,7 +199,6 @@ namespace DCLF::Api
 		std::string_view name;
 		void (*install)(InstallContext& a_context) = nullptr;
 		void (*earlyHooks)() = nullptr;
-		void (*sourceHooks)(ShadowSourceHooks& a_hooks) = nullptr;
 		void (*preflight)() = nullptr;
 		/** @brief Optional, any thread. One short line on whether the feature is in use now. */
 		std::string (*status)() = nullptr;

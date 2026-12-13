@@ -171,11 +171,11 @@ namespace DCLF::Scene
 
 	void Coordinator::UpdateSunCandidates(bool a_full)
 	{
-		// A written candidate's primary-cut plan, from the mirror. Structural events under an entry write it again (ApplyEvents).
+		// A written candidate's plan, from the mirror. Structural events under an entry write it again (ApplyEvents).
 		const auto geometryOf = [this](const RE::BSGeometry* a_geometry) {
 			return std::pair{ FindObject(a_geometry), PrimaryVerdictOf(const_cast<RE::BSGeometry*>(a_geometry)) };
 		};
-		const auto planOf = [&](const RE::NiAVObject* a_root) { return PrimaryCull::Get().PlanFromMirror(mirror, a_root, geometryOf); };
+		const auto planOf = [&](const RE::NiAVObject* a_root) { return EntryOwnership::Get().PlanFromMirror(mirror, a_root, geometryOf); };
 		bool changed = a_full;
 		if (a_full) {
 			sunTable.Reset(candidateVersions);

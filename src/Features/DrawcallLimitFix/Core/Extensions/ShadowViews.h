@@ -141,20 +141,13 @@ namespace DCLF::Extensions
 		bool registered = false;
 		void (*camera)(Api::ShadowSourceCamera&) = nullptr;
 		void (*lightKept)(const Api::ShadowLightKept&) = nullptr;
-		bool (*fullFrustumWindowEnd)() = nullptr;  // Sun only
 		void (*frameStart)(std::uint32_t) = nullptr;
-		void (*frameEnd)() = nullptr;
 		void (*focusTargets)(Api::ShadowFocusTargets&) = nullptr;  // Focus only
 	};
 	struct ShadowViewSet
 	{
 		std::array<OcclusionMapEntry, kOcclusionMaps> maps;
 		std::array<ShadowSourceEntry, kShadowSources> sources;
-		// Null means no exclusion.
-		void (*exclusion)(Api::ShadowExclusionBuild&) = nullptr;
-		void (*exclusionPublish)(Api::ShadowSource, std::shared_ptr<void>) = nullptr;
-		void (*exclusionFrameStart)() = nullptr;
-		void (*listExclusion)(Api::ShadowListExclusion&) = nullptr;
 		std::uint8_t occluderPhases = 0;
 		std::uint32_t occluderViewBits = 0;
 		// Each mode's set phase. 0 for a map nobody takes.
@@ -204,39 +197,11 @@ namespace DCLF::Extensions
 			source.focusTargets(a_targets);
 		a_targets.count = (std::min)(a_targets.count, Api::ShadowFocusTargets::kMax);
 	}
-	/** @brief Snapshot builder. Runs the exclusion contribution's build, if any. */
-	inline void BuildShadowExclusion(Api::ShadowExclusionBuild& a_build)
-	{
-		if (const auto exclusion = ShadowViewsSet().exclusion)
-			exclusion(a_build);
-	}
-	/** @brief Render thread, after the shadow epoch drew. Hands a_source's exclusion back to the contribution, if any. */
-	inline void PublishShadowExclusion(Api::ShadowSource a_source, std::shared_ptr<void> a_exclusion)
-	{
-		if (const auto publish = ShadowViewsSet().exclusionPublish)
-			publish(a_source, std::move(a_exclusion));
-	}
-	/** @brief Render thread, once per frame. Runs the exclusion contribution's frameStart, if any. */
-	inline void ShadowExclusionFrameStart()
-	{
-		if (const auto frameStart = ShadowViewsSet().exclusionFrameStart)
-			frameStart();
-	}
-	/** @brief Render thread. The Sun's pending exclusion for the scene-list filter, or left empty. */
-	inline void ListExclusion(Api::ShadowListExclusion& a_view)
-	{
-		if (const auto listExclusion = ShadowViewsSet().listExclusion)
-			listExclusion(a_view);
-	}
 	/** @brief Main thread, once, after the features' installs. Builds the entries from the registered contributions. */
 	void ResolveShadowViews(std::span<const Api::OcclusionMapContribution, kOcclusionMaps> a_maps,
-		std::span<const Api::ShadowSourceContribution, kShadowSources> a_sources, const Api::ShadowExclusionContribution& a_exclusion);
-	/** @brief Whether a_source's feature installed its engine cull hooks. Point culls must install after the Sun's. */
-	bool SourceCullsInstalled(Api::ShadowSource a_source);
-	/** @brief Render thread, once per frame. Each registered source's frameStart, in source order. */
+		std::span<const Api::ShadowSourceContribution, kShadowSources> a_sources);
+	/** @brief Game half, once per frame. Each registered source's frameStart, in source order. */
 	void ShadowSourcesFrameStart(std::uint32_t a_frame);
-	/** @brief Render thread, at Present. Each registered source's frameEnd, in source order. */
-	void ShadowSourcesFrameEnd();
 
 	/**
 	 * @brief Whether DCLF draws occlusion map a_map: taken and available.

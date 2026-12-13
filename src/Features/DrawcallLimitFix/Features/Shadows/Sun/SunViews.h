@@ -16,9 +16,8 @@ namespace DCLF::Api
 namespace DCLF::Features::Shadows::Sun
 {
 	/**
-	 * @brief The sun's views from the cameras BSShadowDirectionalLight::UpdateCamera (0x141512230) just set up: each cascade's camera
-	 * and the planes each full-frustum process tests. Written on the render thread before the engine's culls.
-	 * The Sun source's registration threads read the cascades only after its bitsReady release.
+	 * @brief The sun's views from the cameras Native::UpdateSunCamera just set up: each cascade's camera and the planes of each
+	 * full-frustum process. Written in the game half.
 	 */
 	struct SunFrame
 	{
@@ -26,7 +25,7 @@ namespace DCLF::Features::Shadows::Sun
 
 		/**
 		 * @brief The view camera the cascades were fitted to, and the fit's own values. Native's render side reads them to fit the
-		 * cascades again to the camera it draws with (Native::RefitSun). Filled only when the update was given its view camera.
+		 * cascades again to the camera it draws with (Native::RefitSun).
 		 */
 		struct Fit
 		{
@@ -68,30 +67,24 @@ namespace DCLF::Features::Shadows::Sun
 		}
 	};
 
-	/** @brief The board. Render thread. Its storage is reused in place. */
+	/** @brief The board. Game half. Its storage is reused in place. */
 	SunFrame& SunBoard();
 
 	/**
-	 * @brief Hooks BSShadowDirectionalLight::UpdateCamera (0x141512230) and records the sun's views at its return.
-	 * Everything derived uses the engine's own arithmetic (ShadowCameras). Render thread.
+	 * @brief Records the sun's views. Everything derived uses the engine's own arithmetic (ShadowCameras). Game half.
 	 */
 	class SunViews
 	{
 	public:
 		static SunViews& Get();
-		void Install();
 		/**
-		 * @brief Records the sun's views from its cameras, after UpdateCamera (the engine's, or native mode's port). With a_view, the
-		 * camera UpdateCamera was given, it also records the fit's values (SunFrame::Fit).
+		 * @brief Records the sun's views from its cameras, after Native::UpdateSunCamera fitted them to a_view, and the fit's values
+		 * (SunFrame::Fit).
 		 */
-		void Update(const void* a_light, const RE::NiCamera* a_view = nullptr);
+		void Update(const void* a_light, const RE::NiCamera& a_view);
 
 	private:
 		SunViews() = default;
-		struct Hooks;
-		friend struct Hooks;
-
-		bool installed = false;
 	};
 
 	/** @brief The Sun source's camera, from the board. */

@@ -60,7 +60,7 @@ namespace DCLF::Extensions
 			std::vector<CommitHookEntry> commitHooks;
 			std::vector<FrameBindingEntry> frameBindings;
 			std::vector<ReportLinesEntry> reportLines;
-			std::vector<Api::StandInObserver> standInObservers;
+			std::vector<Api::OwnedRootsObserver> ownedRootsObservers;
 			std::vector<EngineChannelEntry> engineChannels;
 			// Engine channels needed by name, bound once every install has run.
 			std::vector<std::string> engineChannelNeeds;
@@ -101,7 +101,6 @@ namespace DCLF::Extensions
 			std::array<Api::OcclusionMapContribution, kOcclusionMaps> occlusionMaps{};
 			std::array<Api::ShadowSourceContribution, kShadowSources> shadowSources{};
 			// An empty name means none.
-			Api::ShadowExclusionContribution shadowExclusion{};
 			std::array<Api::DrawFamilyContribution, kDrawFamilies> drawFamilies{};
 			// Per slot, its range, including held groups' ranges.
 			std::array<Api::MainRangeContribution, kMainRangeSlots> mainRanges{};
@@ -676,12 +675,12 @@ namespace DCLF::Extensions
 				lists.reportLines.push_back({ std::string(a_lines.name), a_lines.point, a_lines.lines, a_lines.text, a_lines.component, a_lines.componentText });
 			}
 
-			bool RegisterStandInObserver(const Api::StandInObserver& a_observer) override
+			bool RegisterOwnedRootsObserver(const Api::OwnedRootsObserver& a_observer) override
 			{
-				// Without the primary cull nothing stands in, so nothing would call the observer.
-				if (!StandInInstalled())
+				// Without the entry ownership no root is owned, so nothing would call the observer.
+				if (!EntryOwnershipInstalled())
 					return false;
-				lists.standInObservers.push_back(a_observer);
+				lists.ownedRootsObservers.push_back(a_observer);
 				return true;
 			}
 
@@ -960,26 +959,15 @@ namespace DCLF::Extensions
 
 			void RegisterShadowSource(const Api::ShadowSourceContribution& a_source) override
 			{
-				// Local light sources hear about each kept light. Only the Sun ends the full-frustum window.
+				// Local light sources hear about each kept light.
 				const bool local = a_source.source == Api::ShadowSource::Spot || a_source.source == Api::ShadowSource::Point;
-				const bool sun = a_source.source == Api::ShadowSource::Sun;
-				if (a_source.source >= Api::ShadowSource::Count || !a_source.camera || (local && !a_source.lightKept) || sun != !!a_source.fullFrustumWindowEnd)
+				if (a_source.source >= Api::ShadowSource::Count || !a_source.camera || (local && !a_source.lightKept))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete shadow source contribution", feature));
 				auto& entry = lists.shadowSources[static_cast<std::size_t>(a_source.source)];
 				if (entry.source != Api::ShadowSource::Count)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} contributes shadow source {}, which another feature has", feature,
 						static_cast<std::uint32_t>(a_source.source)));
 				entry = a_source;
-			}
-
-			void RegisterShadowExclusion(const Api::ShadowExclusionContribution& a_exclusion) override
-			{
-				if (a_exclusion.name.empty() || !a_exclusion.build || !a_exclusion.publish || !a_exclusion.frameStart || !a_exclusion.listExclusion)
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete shadow exclusion contribution", feature));
-				if (!lists.shadowExclusion.name.empty())
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} contributes shadow exclusion {}, which {} has", feature, a_exclusion.name,
-						lists.shadowExclusion.name));
-				lists.shadowExclusion = a_exclusion;
 			}
 
 			void RegisterDrawFamily(const Api::DrawFamilyContribution& a_family) override
@@ -1203,10 +1191,10 @@ namespace DCLF::Extensions
 			if (feature.install)
 				feature.install(context);
 		}
-		// Integrations install after every feature, because they may name what a feature registered. They have no early or source hooks.
+		// Integrations install after every feature, because they may name what a feature registered. They have no early hooks.
 		for (const auto& integration : a_integrations) {
-			if (integration.earlyHooks || integration.sourceHooks)
-				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("integration {} has early or source hooks", integration.name));
+			if (integration.earlyHooks)
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("integration {} has early hooks", integration.name));
 			context.feature = integration.name;
 			if (integration.install)
 				integration.install(context);
@@ -1221,7 +1209,7 @@ namespace DCLF::Extensions
 		ResolveAncestorValue(lists.ancestorValue);
 		ResolveLatePoses(lists.latePoses);
 		ResolveViews(lists.views, lists.viewWork, lists.viewRoots, lists.cullHiddenSources);
-		ResolveShadowViews(lists.occlusionMaps, lists.shadowSources, lists.shadowExclusion);
+		ResolveShadowViews(lists.occlusionMaps, lists.shadowSources);
 		ResolveViewBits();
 		ResolveDrawFamilies(lists.drawFamilies);
 		ResolveMainRanges(lists.mainRanges);
@@ -1253,7 +1241,7 @@ namespace DCLF::Extensions
 	std::span<const FrameGraphBuffersEntry> RegisteredFrameGraphBuffers() { return Registered().frameGraphBuffers; }
 	std::span<const std::uint8_t> FrameTextureIndices() { return Registered().frameTextureIndices; }
 	std::span<const ReportLinesEntry> RegisteredReportLines() { return Registered().reportLines; }
-	std::span<const Api::StandInObserver> RegisteredStandInObservers() { return Registered().standInObservers; }
+	std::span<const Api::OwnedRootsObserver> RegisteredOwnedRootsObservers() { return Registered().ownedRootsObservers; }
 	std::span<const EngineChannelEntry> RegisteredEngineChannels() { return Registered().engineChannels; }
 	const Api::ShowVeto& RegisteredShowVeto() { return Registered().showVeto; }
 	std::uint32_t ReservedHiddenSites() { return Registered().reservedHiddenSites; }

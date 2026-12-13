@@ -1,6 +1,6 @@
 #pragma once
 
-// Core's side of Api/EngineEvents.h: what stand-in observers receive, the calls features' engine hooks make, and where channel keys go.
+// Core's side of Api/EngineEvents.h: what owned-roots observers receive, the calls features' engine hooks make, and where channel keys go.
 
 #include "Features/DrawcallLimitFix/Api/EngineEvents.h"
 
@@ -19,8 +19,8 @@ namespace RE
 
 namespace DCLF::Api
 {
-	/** @brief The stood-in roots that left and joined. */
-	class StandInRootsChange
+	/** @brief The owned fade roots that left and joined. */
+	class OwnedRootsChange
 	{
 	public:
 		const std::vector<const RE::NiAVObject*>& left;
@@ -91,20 +91,17 @@ namespace DCLF::Extensions
 	/** @brief Any thread, in a reserved writer's hook after the write. Reports that a_key moved. A null key is counted but not pushed. */
 	void PushReservedMove(Api::MoveWriterId a_writer, const void* a_key, Api::MoveReach a_reach);
 
-	/** @brief Main thread. Reports that the primary cull is installed, so stand-in observers will be called. */
-	void NoteStandInInstalled();
-	/** @brief Main thread, at install. Whether the primary cull is installed. */
-	bool StandInInstalled();
-	// The primary cull's calls, each to every stand-in observer in order.
-	void StandInRootsChanged(const Api::StandInRootsChange& a_change);
-	void StandInRootsCleared();
-	void StandInUpdateEntry();
-	void StandInAfterWrites();
-	/** @brief Any thread, no lock. Each observer's structure. */
-	void StandInStructure(const void* a_parent);
+	/** @brief Main thread. Reports that the entry ownership is installed, so owned-roots observers will be called. */
+	void NoteEntryOwnershipInstalled();
+	/** @brief Main thread, at install. Whether the entry ownership is installed. */
+	bool EntryOwnershipInstalled();
+	// The entry ownership's calls, each to every owned-roots observer in order.
+	void OwnedRootsChanged(const Api::OwnedRootsChange& a_change);
+	void OwnedRootsUpdateEntry();
+	void OwnedRootsAfterWrites();
 	// DCLF's main-camera verdicts as written at Main::Update's entry. Main thread, after that point. Reads no engine memory.
-	/** @brief A stood-in root's last written verdict. Visible if none is written yet. */
-	bool StandInVerdict(const void* a_root);
+	/** @brief An owned root's last written verdict. Visible if none is written yet. */
+	bool OwnedRootVerdict(const void* a_root);
 	/** @brief Writes the verdict of any root DCLF lists into a_visible. Returns false when it has none. */
 	bool ListedVerdictOf(const void* a_root, bool& a_visible);
 }

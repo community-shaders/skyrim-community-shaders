@@ -90,13 +90,6 @@ namespace DCLF::Api
 		bool ready = false;  // all phases present and not waiting
 	};
 
-	/** @brief A root the primary cull admitted. standIn means DCLF draws all of it and the engine draws none. */
-	struct StandInRoot
-	{
-		const void* node = nullptr;
-		bool standIn = false;
-	};
-
 	/**
 	 * @brief What the adoption hook receives on the render thread at the frame's start.
 	 * claims is null before DCLF's first covered frame. deltas are this component's, oldest first.
@@ -207,7 +200,7 @@ namespace DCLF::Api
 		 *
 		 * - keys: called every pass, possibly with no keys. Never dereference a key unless the coordinator tracks it.
 		 * - detached, underMark: only for the component that made the mark. The mark is already erased when detached runs.
-		 * - admitted: the primary cull's whole admitted set, latest wins. Forces a publication.
+		 * - admitted: every owned fade root, latest wins. Forces a publication.
 		 */
 		struct Events
 		{
@@ -216,7 +209,7 @@ namespace DCLF::Api
 			void (*detached)(const CoordinatorComponentContext& a_context, const void* a_key, const Mark& a_mark) = nullptr;
 			void (*underMark)(const CoordinatorComponentContext& a_context, const void* a_geometry, const Mark& a_mark) = nullptr;
 			void (*switched)(const CoordinatorComponentContext& a_context, const void* a_switch) = nullptr;
-			void (*admitted)(const CoordinatorComponentContext& a_context, std::span<const StandInRoot> a_roots) = nullptr;
+			void (*admitted)(const CoordinatorComponentContext& a_context, std::span<const void* const> a_roots) = nullptr;
 		};
 
 		/**

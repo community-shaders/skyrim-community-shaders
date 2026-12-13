@@ -855,14 +855,6 @@ namespace DCLF
 		epochStats.setWaiting += payload.setWaiting;
 		if (epochStats.setWaitingFirst.empty())
 			epochStats.setWaitingFirst = payload.setWaitingFirst;
-		if (PassCapture::ShadowWithholdingEnabled()) {
-			// The cascades' casters decide which sun entries the next frame's cascade culls may skip.
-			if (modeUsed[kSunShadowMode])
-				Extensions::PublishShadowExclusion(Api::ShadowSource::Sun, payload.sunExclusion);
-			// Same for point lights. Publish null when none drew, so a new light falls back to the engine.
-			if (Extensions::SourceCullsInstalled(Api::ShadowSource::Point))
-				Extensions::PublishShadowExclusion(Api::ShadowSource::Point, modeUsed[kParabolicShadowMode] ? payload.parabolicExclusion : nullptr);
-		}
 		pendingViews.clear();
 	}
 
@@ -878,8 +870,6 @@ namespace DCLF
 		// because it is posted before this frame's UpdateCamera.
 		Api::SunEntryPlanesSink entryPlanes(in.sunEntryProcesses);
 		(void)Extensions::SampleSunEntryPlanes(entryPlanes, in.frameNumber);
-		in.sunCandidates = Scene::FrameView::Get().GetSunCandidates();
-		in.lightCandidates = Scene::FrameView::Get().GetLightCandidates();
 		in.addresses.constants = a_resources.constantsAddress;
 		in.addresses.placementsIndex = FrameValues::Get().PlacementsIndex();
 		in.addresses.palettesIndex = FrameValues::Get().PalettesIndex();

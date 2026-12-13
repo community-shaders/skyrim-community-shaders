@@ -2,7 +2,7 @@
 
 // The shadow lights of a frame CS drives, without the engine's shadow code: CS selects the shadow casters, sets up their cameras and does the
 // bookkeeping the shadow maps and masks read, in place of Main::CalculateAndDrawShadowCasterLights (AE 107132, SE 100414) and
-// Main::RenderShadowMaps (AE 107133, SE 100415). The main camera's list accumulation and registration jobs are not run: native draws
+// Main::RenderShadowMaps (AE 107133, SE 100415). The main camera's list accumulation and registration jobs are not run: DCLF draws
 // nothing from the engine's scene lists or registered passes. The selection is game-side work; what the shadow maps, masks and lens
 // flares read of it goes to the render side as the light set (LightSet.h).
 
@@ -17,21 +17,21 @@ namespace RE
 namespace DCLF::Features::Shadows::Native
 {
 	/**
-	 * @brief Game side (the native driver's game half), in place of CalculateAndDrawShadowCasterLights: the sun's cameras and keep,
-	 * then DCLF's light selection with the engine's per-light bookkeeping. The primary cull's frame ends here, where the list jobs
-	 * were awaited. CaptureSet follows once DCLF listed the views.
+	 * @brief Game half, in place of CalculateAndDrawShadowCasterLights: the sun's cameras and keep,
+	 * then DCLF's light selection with the engine's per-light bookkeeping. DCLF's owned entries are brought up to the frame between the
+	 * two. CaptureSet follows once DCLF listed the views.
 	 */
 	void SelectCasters();
 
 	/**
 	 * @brief Render side, in place of Main::RenderShadowMaps: each kept light's native shadow maps, from the adopted light set. A light
-	 * whose views DCLF cannot draw casts no shadow; nothing reaches the engine's Render. The main camera's registration jobs are not run.
+	 * whose views DCLF cannot draw casts no shadow; nothing reaches the engine's Render.
 	 */
 	void RenderShadowMaps();
 
 	/**
-	 * @brief Render side, at the shadow maps' start (before DCLF's BeforeShadowMaps): the native driver's render half adopts its set's
-	 * shadow view list, sets this frame's capacity, decides whether DCLF draws the views and covers them. Nothing otherwise.
+	 * @brief Render side, at the shadow maps' start (before DCLF's BeforeShadowMaps): adopts the light set's shadow view list, sets this
+	 * frame's capacity, decides whether DCLF draws the views and covers them.
 	 */
 	void AdoptShadowViews();
 
@@ -58,7 +58,7 @@ namespace DCLF::Features::Shadows::Native
 
 	/**
 	 * @brief After the selection, the engine's UpdateLight on each light KeepLocal kept, as CalculateActiveShadowCasterLights does:
-	 * the light's engine rooms, portals and shared nodes follow its placement every frame. Game half only.
+	 * the light's engine rooms, portals and shared nodes follow its placement every frame.
 	 */
 	void PlaceKeptLights(RE::ShadowSceneNode& a_node);
 }

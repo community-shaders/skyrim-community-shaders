@@ -210,7 +210,7 @@ namespace DCLF
 		std::uint32_t commitFrame = 0;  // that publication's commit (the install delay)
 		std::uint64_t eventNs = 0;
 		std::uint32_t eventFrame = 0;
-		std::vector<const RE::BSGeometry*> joined, left;
+		std::vector<const RE::BSGeometry*> joined;
 		std::vector<std::shared_ptr<const PlacementPlan>> plans;
 		std::vector<ShadingItem> shading;
 		std::vector<std::vector<FadeSeedItem>> componentSeeds;  // by coordinator component (Api::CoordinatorComponentId)

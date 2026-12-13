@@ -1,4 +1,4 @@
-// The shadow-view entries: the features' contributions, what the shadow engine reads of them, and the shadow sources' hooks.
+// The shadow-view entries: the features' contributions and what the shadow engine reads of them.
 
 // Internal.h first, because volk must precede every Vulkan header in the translation unit.
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
@@ -55,7 +55,7 @@ namespace DCLF::Extensions
 	}
 
 	void ResolveShadowViews(std::span<const Api::OcclusionMapContribution, kOcclusionMaps> a_maps,
-		std::span<const Api::ShadowSourceContribution, kShadowSources> a_sources, const Api::ShadowExclusionContribution& a_exclusion)
+		std::span<const Api::ShadowSourceContribution, kShadowSources> a_sources)
 	{
 		static bool once = false;
 		if (std::exchange(once, true))
@@ -66,28 +66,10 @@ namespace DCLF::Extensions
 				FillRegistered(set.maps[v], a_maps[v]);
 		for (std::size_t s = 0; s < a_sources.size(); ++s) {
 			if (a_sources[s].source < Api::ShadowSource::Count)
-				set.sources[s] = { true, a_sources[s].camera, a_sources[s].lightKept, a_sources[s].fullFrustumWindowEnd, a_sources[s].frameStart,
-					a_sources[s].frameEnd, a_sources[s].focusTargets };
-		}
-		if (!a_exclusion.name.empty()) {
-			set.exclusion = a_exclusion.build;
-			set.exclusionPublish = a_exclusion.publish;
-			set.exclusionFrameStart = a_exclusion.frameStart;
-			set.listExclusion = a_exclusion.listExclusion;
+				set.sources[s] = { true, a_sources[s].camera, a_sources[s].lightKept, a_sources[s].frameStart, a_sources[s].focusTargets };
 		}
 		DeriveShadowOrders(set);
 		Detail::resolvedShadowViews = std::move(set);
-	}
-
-	namespace
-	{
-		// Written by the sources' hooks on the main thread, and read by the engine side's installs after them.
-		std::array<bool, kShadowSources> sourceCullsInstalled{};
-	}
-
-	bool SourceCullsInstalled(Api::ShadowSource a_source)
-	{
-		return sourceCullsInstalled[static_cast<std::size_t>(a_source)];
 	}
 
 	void ShadowSourcesFrameStart(std::uint32_t a_frame)
@@ -95,35 +77,5 @@ namespace DCLF::Extensions
 		for (const auto& source : ShadowViewsSet().sources)
 			if (source.frameStart)
 				source.frameStart(a_frame);
-	}
-
-	void ShadowSourcesFrameEnd()
-	{
-		for (const auto& source : ShadowViewsSet().sources)
-			if (source.frameEnd)
-				source.frameEnd();
-	}
-
-	void InstallSourceHooks(std::span<const Api::Feature> a_features)
-	{
-		static bool installed = false;
-		if (std::exchange(installed, true))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the shadow sources' hooks were installed twice");
-		// By source in ShadowSource order, which is also the install log's. The light selection installs at the Spot's turn.
-		for (std::size_t s = 0; s < kShadowSources; ++s) {
-			Api::ShadowSourceHooks hooks{ static_cast<Api::ShadowSource>(s) };
-			for (const auto& feature : a_features)
-				if (feature.sourceHooks)
-					feature.sourceHooks(hooks);
-		}
-	}
-}
-
-namespace DCLF::Api
-{
-	void ShadowSourceHooks::CullsInstalled()
-	{
-		if (source < ShadowSource::Count)
-			Extensions::sourceCullsInstalled[static_cast<std::size_t>(source)] = true;
 	}
 }
