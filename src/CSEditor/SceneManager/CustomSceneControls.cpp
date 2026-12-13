@@ -13,15 +13,38 @@
 namespace
 {
 	const SceneSettingsManager::SettingIdentity kLutPathSetting{ "PostProcessing", { "LUT", "settings" }, "LutPath" };
+	const SceneSettingsManager::SettingIdentity kLutBlendSetting{ "PostProcessing", { "LUT", "settings" }, "LutBlend" };
 
-	/** @brief Load/Clear acting on one scene context's LUT entry instead of the feature's own LUT. */
+	bool IsAllowed(const SceneSettingsContextRules::SceneContextRules& rules, const SceneSettingsManager::SettingIdentity& setting)
+	{
+		return SceneSettingsManager::IsSettingAllowedForType(rules.sceneType, setting.featureShortName,
+			setting.settingPath, setting.settingKey, rules.requireNumeric);
+	}
+
+	/** @brief The LUT path a scene entry holds: a plain path, or the heaviest state of a blended entry. */
+	std::string EntryLutPath(const json& value)
+	{
+		if (value.is_string())
+			return value.get<std::string>();
+		if (!SceneBlend::IsValid(value) || value["states"].empty())
+			return {};
+		const auto& states = value["states"];
+		const auto strongest = std::max_element(states.begin(), states.end(), [](const auto& lhs, const auto& rhs) {
+			return lhs["weight"].template get<float>() < rhs["weight"].template get<float>();
+		});
+		const auto& state = (*strongest)["value"];
+		return state.contains("Path") && state["Path"].is_string() ? state["Path"].template get<std::string>() : std::string{};
+	}
+
+	/** @brief Load/Clear acting on one scene context's LUT entry instead of the feature's own LUT. Scenes that
+	 *  blend (weather, time of day) store the LUT as a one-state blend, so it fades with the scene. */
 	void DrawLutContextControls(LUT& lut, const SceneSettingsManager::SceneContextId& context)
 	{
 		auto* manager = SceneSettingsManager::GetSingleton();
-		const auto& setting = kLutPathSetting;
 		const auto rules = SceneSettingsContextRules::GetSceneContextRules(context);
-		const bool allowed = SceneSettingsManager::IsSettingAllowedForType(rules.sceneType, setting.featureShortName,
-			setting.settingPath, setting.settingKey, rules.requireNumeric);
+		const bool blended = !IsAllowed(rules, kLutPathSetting);
+		const auto& setting = blended ? kLutBlendSetting : kLutPathSetting;
+		const bool allowed = IsAllowed(rules, setting);
 		const auto findEntry = [&] { return manager->FindContextUserEntry(context, setting.featureShortName, setting.settingPath, setting.settingKey); };
 		const auto isLive = [&](std::optional<size_t> index) {
 			const auto entries = manager->GetContextEntries(context);
@@ -42,7 +65,13 @@ namespace
 				}
 				const auto index = entryIndex ? entryIndex : manager->AddContextSetting(context, setting.featureShortName, setting.settingPath, setting.settingKey, true);
 				if (index) {
-					const SceneSettingsManager::EntryValueUpdate update{ *index, lut.tempPath };
+					json value = lut.tempPath;
+					if (blended) {
+						SceneBlend blend;
+						blend.states.push_back({ { "value", { { "Path", lut.tempPath } } }, { "weight", 1.f } });
+						value = blend;
+					}
+					const SceneSettingsManager::EntryValueUpdate update{ *index, std::move(value) };
 					manager->UpdateContextEntryValues(context, { &update, 1 });
 				}
 			}
@@ -55,9 +84,11 @@ namespace
 		ImGui::EndDisabled();
 		ImGui::EndGroup();
 		if (!allowed)
-			Util::AddTooltip(T("feature.post_processing.lut.scene_scope_tooltip",
-								 "LUTs cannot blend, so they can only be set for Interior Only and location sets without time of day."),
+			Util::AddTooltip(T("feature.post_processing.lut.scene_unavailable_tooltip", "This scene cannot set a LUT."),
 				Util::kTooltipWhenDisabled);
+		else if (blended)
+			Util::AddTooltip(T("feature.post_processing.lut.scene_blend_tooltip",
+				"This scene's LUT fades in and out with the scene. The base LUT fills the rest."));
 		if (!lut.errMsg.empty()) {
 			ImGui::SameLine();
 			Util::Text::Error("%s", lut.errMsg.c_str());
@@ -67,8 +98,9 @@ namespace
 		entryIndex = findEntry();
 		const auto entries = manager->GetContextEntries(context);
 		const auto* entry = entryIndex && *entryIndex < entries.size() ? &entries[*entryIndex] : nullptr;
-		if (entry && !entry->deleted && entry->value.is_string())
-			ImGui::Text(T("feature.post_processing.lut.scene_texture", "Scene Texture: %s"), entry->value.get_ref<const std::string&>().c_str());
+		const auto entryPath = entry && !entry->deleted ? EntryLutPath(entry->value) : std::string{};
+		if (!entryPath.empty())
+			ImGui::Text(T("feature.post_processing.lut.scene_texture", "Scene Texture: %s"), entryPath.c_str());
 		else
 			ImGui::TextDisabled("%s", T("feature.post_processing.lut.scene_texture_inherited", "Scene Texture: inherited"));
 	}

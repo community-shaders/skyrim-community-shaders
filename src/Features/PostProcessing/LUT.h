@@ -3,6 +3,7 @@
 #include "PostProcessFeature.h"
 
 #include "Buffer.h"
+#include "Utils/SceneBlend.h"
 
 struct LUT : PostProcessFeature
 {
@@ -25,7 +26,11 @@ struct LUT : PostProcessFeature
 		float3 InputMin{ 0.f };
 		float3 InputMax{ 1.f };
 		float Strength = 1.f;
+		/// Weather and time-of-day scene LUTs: each state's value is { "Path": ... }. LutPath takes the weight they leave.
+		SceneBlend LutBlend;
 	} settings;
+
+	static constexpr size_t kBlendSlots = 4;
 
 	struct alignas(16) LUTCB
 	{
@@ -33,11 +38,36 @@ struct LUT : PostProcessFeature
 		float Strength;
 		float3 InputMax;
 		int LutType;
+		float4 SlotWeights;
+		int SlotTypes[kBlendSlots];
+		float BaseWeight;
+		float3 pad;
 	};
+	static_assert(sizeof(LUTCB) == 80, "LUTCB must match lut.ps.hlsl");
 	eastl::unique_ptr<ConstantBuffer> lutCB = nullptr;
 
 	eastl::unique_ptr<Texture2D> texLUT2D = nullptr;
 	eastl::unique_ptr<Texture3D> texLUT3D = nullptr;
+
+	struct LoadedLut
+	{
+		int type = -1;
+		eastl::unique_ptr<Texture2D> tex2D;
+		eastl::unique_ptr<Texture3D> tex3D;
+		std::string error;
+	};
+	std::unordered_map<std::string, LoadedLut> blendCache;
+	std::string blendCachePackId;
+
+	struct BlendSlot
+	{
+		const LoadedLut* lut = nullptr;
+		float weight = 0.f;
+	};
+	/** @brief The heaviest loaded scene LUTs, at most kBlendSlots, keeping the blend's total weight. */
+	std::vector<BlendSlot> ResolveBlendSlots();
+	/** @brief Loads one LUT file, resolved against the active pack. On failure only error is set. */
+	static LoadedLut LoadLutFile(const std::string& requestedPath);
 
 	winrt::com_ptr<ID3D11PixelShader> lutPS = nullptr;
 
