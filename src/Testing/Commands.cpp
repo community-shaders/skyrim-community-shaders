@@ -2250,6 +2250,21 @@ namespace Testing
 				});
 				return true;
 			});
+			// "activate": <reference form id, hex>, as the player activates it: a plant is harvested, a door opened.
+			RegisterCommand("activate", [](const std::string& a_arg, std::string& a_error) {
+				std::uint32_t id = 0;
+				const auto parsed = std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), id, 16);
+				if (parsed.ec != std::errc{} || parsed.ptr != a_arg.data() + a_arg.size()) {
+					a_error = fmt::format("'{}' is not a hex form id", a_arg);
+					return false;
+				}
+				AddTask([id] {
+					auto* reference = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+					const bool done = reference && reference->ActivateRef(RE::PlayerCharacter::GetSingleton(), 0, nullptr, 0, false);
+					logger::info("[TEST] activate: {:08X} {}", id, !reference ? "not found" : done ? "activated" : "refused");
+				});
+				return true;
+			});
 			// "uievent": <menu>=<user event>, a user event sent to an open menu, as its input would: MapMenu=LocalMap shows or hides the
 			// local map (MapMenu::ProcessMessage, AE 0x140984a80).
 			RegisterCommand("uievent", [](const std::string& a_arg, std::string& a_error) {
