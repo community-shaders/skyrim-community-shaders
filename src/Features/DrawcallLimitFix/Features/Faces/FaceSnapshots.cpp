@@ -159,27 +159,31 @@ namespace DCLF::Features::Faces
 
 		/**
 		 * @brief Copies the head's shapes into the next slot. Called by the thread that just morphed the head, after the stage join, or
-		 * by the walk for a head's first snapshot. The walk's copy (a_locked) runs outside the morph stage's order, so it reads each
-		 * shape's dynamic data under the shape's own lock, as the engine's renderer does.
+		 * by the walk for a head's first snapshot. a_locked reads each shape's dynamic data under the shape's own lock, as the engine's
+		 * renderer does: for the walk, which runs outside the morph stage's order, and for a shape that is not a head's, whose writer
+		 * nothing orders against the stage.
 		 */
 		bool Capture(Record& a_record, bool a_locked = false, bool a_changedOnly = false)
 		{
 			if (a_record.writing.exchange(true, std::memory_order_acquire))
 				return false;
-			const bool captured = (!a_changedOnly || Changed(a_record)) && CaptureOwned(a_record, a_locked);
+			const bool captured = (!a_changedOnly || Changed(a_record, a_locked)) && CaptureOwned(a_record, a_locked);
 			a_record.writing.store(false, std::memory_order_release);
 			return captured;
 		}
 
 		/** @brief Whether a shape's data is not what the last publication copied. The record's writer only. */
-		bool Changed(const Record& a_record) const
+		bool Changed(const Record& a_record, bool a_locked) const
 		{
 			if (a_record.publishedData.size() != a_record.shapes.size())
 				return true;
 			const auto held = a_record.storage.Acquire(a_record.publishedSlot);
 			for (std::size_t i = 0; i < a_record.shapes.size(); ++i) {
 				const auto& shape = a_record.shapes[i];
-				const auto& dynamic = shape.shape->GetDynamicTrishapeRuntimeData();
+				auto& dynamic = shape.shape->GetDynamicTrishapeRuntimeData();
+				std::optional<RE::BSSpinLockGuard> guard;
+				if (a_locked)
+					guard.emplace(dynamic.lock);
 				if (dynamic.dynamicData != a_record.publishedData[i] || DataVertices(*shape.shape) != shape.vertexCount)
 					return true;
 				// Overlays of one head share its data: compared once.
@@ -311,7 +315,8 @@ namespace DCLF::Features::Faces
 				if (record->morphed && !first)
 					continue;
 				const auto start = std::chrono::steady_clock::now();
-				if (impl.Capture(*record, false, !first))
+				// An overlay shares its head's data, which only the joined jobs write. Another shape's writer may be on any thread.
+				if (impl.Capture(*record, !record->morphed, !first))
 					impl.stageCaptures.fetch_add(1, std::memory_order_relaxed);
 				if (!record->morphed) {
 					impl.compared.fetch_add(1, std::memory_order_relaxed);
