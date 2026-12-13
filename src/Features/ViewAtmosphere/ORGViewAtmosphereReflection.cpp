@@ -256,8 +256,7 @@ struct ORGViewAtmosphereReflection::Impl
 		inputs.ibl = ibl.loaded && ibl.settings.EnableIBL.Get() != 0 && PublishedResources::IsDeclarable(ORGIBL::kEnvId);
 		inputs.probes = globals::features::skylighting.loaded && PublishedResources::IsDeclarable(ORGSkylighting::kProbeArrayId);
 		auto& terrain = globals::features::terrainShadows;
-		inputs.terrain = terrain.IsShadowMapReady() && terrain.texShadowHeight &&
-		                 PublishedResources::IsExportOf(terrain.texShadowHeight->srv.get(), ORGTerrainShadows::kShadowHeightId);
+		inputs.terrain = terrain.IsShadowMapReady() && PublishedResources::IsExportOf(terrain.GetShadowHeightSRV(), ORGTerrainShadows::kShadowHeightId);
 		if (globals::features::cloudShadows.loaded)
 			inputs.cloudLayer = ORGCloudShadows::PublishedLayerId(CloudShadows::kMaxCloudLayers - 1);
 		return inputs;

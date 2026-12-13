@@ -430,7 +430,7 @@ void ViewAtmosphere::Render()
 	bind(36, localLights ? lights.lightIndexList->srv.get() : nullptr);
 	bind(37, localLights ? lights.lightGrid->srv.get() : nullptr);
 	bind(50, probes);
-	bind(60, terrainReady ? terrain.texShadowHeight->srv.get() : nullptr);
+	bind(60, terrainReady ? terrain.GetShadowHeightSRV() : nullptr);
 	bind(61, sky.texTrLut->srv.get());
 	bind(76, useIBL ? ibl.envIBLTexture->srv.get() : nullptr);
 	bind(77, useIBL ? ibl.skyIBLTexture->srv.get() : nullptr);
@@ -622,7 +622,7 @@ void ViewAtmosphere::RenderReflection()
 	bind(2, sky.texMsLut->srv.get());
 	bind(25, cloudLayer ? cloudLayer->srv.get() : nullptr);
 	bind(50, probes);
-	bind(60, terrainReady ? terrain.texShadowHeight->srv.get() : nullptr);
+	bind(60, terrainReady ? terrain.GetShadowHeightSRV() : nullptr);
 	bind(61, sky.texTrLut->srv.get());
 	bind(62, sky.texSvLut->srv.get());
 	bind(63, sky.texApLut->srv.get());

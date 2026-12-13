@@ -446,8 +446,7 @@ namespace
 					seen.shadowOther.copy_from(shadow.map);
 			}
 			auto& terrainShadows = globals::features::terrainShadows;
-			if (terrainShadows.IsShadowMapReady() && terrainShadows.texShadowHeight &&
-				PublishedResources::IsExportOf(terrainShadows.texShadowHeight->srv.get(), ORGTerrainShadows::kShadowHeightId))
+			if (terrainShadows.IsShadowMapReady() && PublishedResources::IsExportOf(terrainShadows.GetShadowHeightSRV(), ORGTerrainShadows::kShadowHeightId))
 				key.terrain = ORGTerrainShadows::kShadowHeightId;
 			if (globals::features::cloudShadows.loaded)
 				key.cloudLayer = ORGCloudShadows::PublishedLayerId(CloudShadows::kMaxCloudLayers - 1);

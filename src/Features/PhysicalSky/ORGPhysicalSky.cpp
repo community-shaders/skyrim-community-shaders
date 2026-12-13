@@ -767,7 +767,7 @@ bool ORGPhysicalSky::AccumShadow(const PhysicalSky& a_feature)
 		std::string missing;
 		auto& terrainShadows = globals::features::terrainShadows;
 		if (terrainShadows.IsShadowMapReady()) {
-			if (terrainShadows.texShadowHeight && PublishedResources::IsExportOf(terrainShadows.texShadowHeight->srv.get(), ORGTerrainShadows::kShadowHeightId))
+			if (PublishedResources::IsExportOf(terrainShadows.GetShadowHeightSRV(), ORGTerrainShadows::kShadowHeightId))
 				inputs.terrain = ORGTerrainShadows::kShadowHeightId;
 			else
 				missing = "Terrain Shadows heights";
