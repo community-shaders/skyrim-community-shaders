@@ -35,6 +35,8 @@ namespace DCLF::Family
 		FrameAnchors::Anchor anchor = FrameAnchors::Anchor::EngineDraws;
 		// Written by the render thread, read by the host's thread through Current().
 		std::shared_ptr<const Run> run;
+		// What run reads, for the commits of its submission. Null outside Client::Submit. Render thread.
+		std::shared_ptr<const Owners> owners;
 		// True while the client's anchor runs for its withheld batch. The registration's active reads it.
 		bool pending = false;
 		std::atomic<std::uint64_t> executed{ 0 };  // runs submitted with this client's passes
@@ -73,7 +75,16 @@ namespace DCLF::Family
 		void Declare(std::size_t a_index, std::shared_ptr<State> a_client, ::RenderGraph::Frame::Dependencies a_dependencies,
 			std::function<std::optional<Key>(const ::RenderGraph::Frame::Inputs&)> a_key, std::function<bool(const Key&, FrameAnchors::ClientDesc&)> a_make)
 		{
-			declarations[a_index] = ::RenderGraph::Frame::DeclareClient<Key>(a_client->id, std::move(a_dependencies), std::move(a_key), std::move(a_make));
+			auto make = [made = std::move(a_make), client = a_client](const Key& a_from, FrameAnchors::ClientDesc& a_desc) {
+				if (!made(a_from, a_desc))
+					return false;
+				a_desc.commit = [client, commit = std::move(a_desc.commit)](const FrameAnchors::Point& a_point) {
+					FrameAnchors::HoldForRun(client->owners);
+					commit(a_point);
+				};
+				return true;
+			};
+			declarations[a_index] = ::RenderGraph::Frame::DeclareClient<Key>(a_client->id, std::move(a_dependencies), std::move(a_key), std::move(make));
 			clients[a_index] = std::move(a_client);
 		}
 
@@ -91,12 +102,12 @@ namespace DCLF::Family
 			                Family::HeldForBatch(family, "its undeclared client", false, a_segment, FrameAnchors::Anchor::EngineDraws);
 		}
 
-		/** @brief Keeps a batch's imports and leases as long as a run would, when it ran nothing. */
-		void Keep(Owners&& a_owners) { kept.Keep(std::move(a_owners)); }
+		/** @brief Keeps the imports and leases of a batch that ran nothing for the next frame's batch (RecentOwners). */
+		void Keep(Owners&& a_owners) { recent.Add(std::make_shared<const Owners>(std::move(a_owners))); }
 
 		/**
-		 * @brief Hands a_run to the client at a_index and runs its anchor for the withheld batch. Keeps the run's
-		 * owners. False when there is no run or client, or the run did not submit (logged).
+		 * @brief Hands a_run to the client at a_index and runs its anchor for the withheld batch. The submission holds the run's
+		 * owners until the GPU is done. False when there is no run or client, or the run did not submit (logged).
 		 */
 		bool Submit(std::size_t a_index, std::shared_ptr<Run> a_run)
 		{
@@ -105,11 +116,14 @@ namespace DCLF::Family
 			const auto& client = At(a_index);
 			if (!client)
 				return false;
-			kept.Keep(std::move(a_run->owners));
+			client->owners = std::make_shared<const Owners>(std::move(a_run->owners));
+			recent.Add(client->owners);
 			++runs;
 			draws += a_run->draws.size();
 			std::atomic_store(&client->run, std::shared_ptr<const Run>(std::move(a_run)));
-			return Family::RunClient(family, client->id, client->anchor, client->pending);
+			const bool ran = Family::RunClient(family, client->id, client->anchor, client->pending);
+			client->owners.reset();
+			return ran;
 		}
 
 		/** @brief The runs submitted. */
@@ -139,6 +153,6 @@ namespace DCLF::Family
 		std::array<std::shared_ptr<State>, kCount> clients{};
 		std::array<::RenderGraph::Frame::DeclaredClient, kCount> declarations{};
 		std::uint64_t runs = 0, draws = 0;
-		KeptOwners kept;
+		RecentOwners recent;
 	};
 }

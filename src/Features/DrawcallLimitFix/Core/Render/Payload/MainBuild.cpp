@@ -1744,6 +1744,7 @@ namespace DCLF::Draws
 		// A CPU template of what BuildDraws writes, for the build parity. Row addresses are byte offsets that the parity rebases.
 		Mark(2);
 		auto sequence = tables.draws[o];
+		SetSequenceGeometry(sequence, geometry);
 		sequence.pipelineIndex = blocks.setIndex;
 		sequence.objectIndex = o;
 		sequence.pipelineRowAddress = std::uint64_t(recordIndex >> kRowPipelineShift) * kPipelineRowBytes;

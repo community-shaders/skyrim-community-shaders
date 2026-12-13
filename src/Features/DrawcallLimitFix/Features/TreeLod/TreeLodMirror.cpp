@@ -197,11 +197,18 @@ namespace DCLF::Features::TreeLod
 			changedMeshes.push_back(slot);
 	}
 
+	void Mirror::FollowMoves()
+	{
+		auto& gpu = GpuResources::Frame();
+		gpu.BeginFrame();
+		if (gpu.Enabled())
+			FollowMovedMeshes(gpu, moves, meshes, changedMeshes, retired);
+	}
+
 	void Mirror::TakeChanges(std::vector<std::uint32_t>& a_slots, std::vector<std::uint32_t>& a_meshes)
 	{
 		// The scene work leases the geometry slots' buffers from its own registry on its own thread.
 		auto& gpu = GpuResources::Frame();
-		gpu.BeginFrame();
 		// A mesh that cannot be leased has no indices.
 		std::vector<std::uint32_t> pending;
 		for (const std::uint32_t slot : changedMeshes) {
@@ -231,8 +238,6 @@ namespace DCLF::Features::TreeLod
 				} else {
 					mesh.failed = true;
 				}
-				mesh.source.vertexBuffer = nullptr;
-				mesh.source.indexBuffer = nullptr;
 			}
 			a_meshes.push_back(slot);
 		}
@@ -262,9 +267,15 @@ namespace DCLF::Features::TreeLod
 	const TreeInstances::MeshRow& Mirror::MeshSlotRow(std::uint32_t a_slot) const
 	{
 		static const TreeInstances::MeshRow kNone{};
+		const auto* mesh = MeshIn(a_slot);
+		return mesh ? mesh->row : kNone;
+	}
+
+	const Mesh* Mirror::MeshIn(std::uint32_t a_slot) const
+	{
 		const auto* key = a_slot < meshSlots.size() ? meshSlots[a_slot] : nullptr;
 		const auto it = key ? meshes.find(key) : meshes.end();
-		return it != meshes.end() ? it->second.row : kNone;
+		return it != meshes.end() ? &it->second : nullptr;
 	}
 
 	std::size_t Mirror::InstanceCount() const

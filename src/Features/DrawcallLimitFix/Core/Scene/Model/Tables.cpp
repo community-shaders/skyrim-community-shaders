@@ -298,6 +298,7 @@ namespace DCLF
 		objectGroup.clear();
 		geometries.clear();
 		geometryLog.Invalidate();
+		++geometryShapes;
 		pipelines.clear();
 		materials.clear();
 		materialVersion.clear();

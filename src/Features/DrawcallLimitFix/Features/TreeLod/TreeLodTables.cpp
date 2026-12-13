@@ -18,6 +18,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/Diagnostics/TreeLodEvents.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Draws/LeaseEvents.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Features/TreeWind.h"
 
@@ -141,6 +142,7 @@ namespace DCLF::Features::TreeLod
 			a_tables.ready.store(false, std::memory_order_release);
 			if (!a_tables.cull || !a_tables.shapes)
 				return;
+			a_mirror.FollowMoves();
 			for (auto& owner : a_mirror.TakeRetired())
 				a_owners.push_back(std::move(owner));
 			const auto &shapes = a_sealed.Of(a_tables.shapes), &records = a_sealed.Of(a_tables.instances), &meshRows = a_sealed.Of(a_tables.meshes),
@@ -172,6 +174,7 @@ namespace DCLF::Features::TreeLod
 			}
 			for (const std::uint32_t mesh : meshes) {
 				const auto& row = a_mirror.MeshSlotRow(mesh);
+				Diagnostics::NoteMeshRowSent("tree LOD", mesh, a_mirror.MeshIn(mesh));
 				a_uploads(a_tables.meshes, &row, sizeof(row), std::uint64_t(mesh) * sizeof(MeshRow));
 			}
 			a_tables.slotsSent += slots.size();

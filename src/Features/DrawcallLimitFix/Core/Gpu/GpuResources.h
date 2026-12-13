@@ -12,10 +12,21 @@
 
 #include <winrt/base.h>
 
+#include "Features/DrawcallLimitFix/Core/Gpu/MovedBuffers.h"
 #include "RenderGraph/BufferRef.h"
 #include "RenderGraph/Async/EventQueue.h"
 
 struct DxvkOrgInteropTrackedResource;
+
+namespace org
+{
+	class Range;
+}
+
+namespace RenderGraph::Engine::Buffers
+{
+	struct Direct;
+}
 
 namespace DCLF
 {
@@ -31,13 +42,15 @@ namespace DCLF
 	 * Each description is taken under a reference on the buffer, because the key is the game's pointer and a successor may reuse it.
 	 * With pinless imports DXVK may move a buffer. Each import is registered with Relocation::DxvkSource, which hands the lease's owner
 	 * the old storage and tells the instance. The entry goes at the next BeginFrame, and the next Acquire imports the new storage.
+	 * The engine's static geometry lies in the geometry pool instead. Its lease holds the range the bytes lie in, and BeginFrame reads
+	 * from the pool which objects have another range now.
 	 */
 	class GpuResources
 	{
 	public:
 		struct Buffer
 		{
-			std::uint64_t vkBuffer = 0;  // VkBuffer
+			std::uint64_t vkBuffer = 0;  // VkBuffer or ID3D12Resource; 0 for a buffer of the graph's, whose ref is made from it
 			std::uint64_t offset = 0;  // offset of the D3D11 buffer within vkBuffer
 			std::uint64_t size = 0;
 			std::uint64_t address = 0;   // device address of the first byte
@@ -47,7 +60,8 @@ namespace DCLF
 		{
 			Buffer buffer;
 			std::uint64_t generation = 0;  // unique on successful import, including pointer reuse
-			std::shared_ptr<const void> owner;  // pins the D3D11 buffer and keeps the entry
+			std::uint64_t contents = 0;  // names the bytes, so it stays the same when the pool moves them. Unique as generation is
+			std::shared_ptr<const void> owner;  // pins the D3D11 buffer and its range, and keeps the entry
 		};
 
 		/** @brief Totals since the instance started. */
@@ -87,8 +101,14 @@ namespace DCLF
 		/** @brief Call before leases are taken. Drops prefetched descriptions and removes entries whose last lease went. */
 		void BeginFrame();
 
-		/** @brief The owner's thread, after BeginFrame. Buffers moved by the last relocations, for their holders to acquire again. */
-		std::vector<ID3D11Buffer*> TakeRelocated() { return std::exchange(relocatedBuffers, {}); }
+		/**
+		 * @brief The owner's thread, after BeginFrame. The moves since a_cursor last read, for users that keep refs across frames to
+		 * acquire again. False: the log no longer reaches back that far, so the user checks everything it keeps.
+		 */
+		bool MovedSince(MovedBuffers::Cursor& a_cursor, std::vector<ID3D11Buffer*>& a_moved) const { return moves.Read(a_cursor, a_moved); }
+
+		/** @brief The memory a lease keeps. a_owner must be a LeasedBuffer's. Any thread. */
+		static Buffer PlaceOf(const std::shared_ptr<const void>& a_owner);
 
 		/** @brief Any thread. The counters as the owner last wrote them. */
 		Stats GetStats() const;
@@ -101,6 +121,8 @@ namespace DCLF
 		struct Held
 		{
 			winrt::com_ptr<ID3D11Buffer> reference;
+			Buffer place;
+			std::shared_ptr<const org::Range> range;  // static geometry's
 			bool tracked = false;
 			std::shared_ptr<const void> refKeep;
 			std::shared_ptr<const void> registration;
@@ -110,7 +132,9 @@ namespace DCLF
 		{
 			Buffer buffer;
 			std::uint64_t generation = 0;
+			std::uint64_t contents = 0;
 			std::weak_ptr<Held> owner;
+			bool graphMade = false;  // one of the engine's buffers on the graph, whose passes are checked where its ref is made
 		};
 		// Keys whose last lease went, pushed by whichever thread released it and drained by BeginFrame.
 		using Released = RenderGraph::Frame::EventQueue<ID3D11Buffer*, 1024>;
@@ -134,11 +158,18 @@ namespace DCLF
 
 		/** @brief A new entry for a resolved buffer, held by a_reference, and its first lease. */
 		LeasedBuffer Insert(ID3D11Buffer* a_buffer, winrt::com_ptr<ID3D11Buffer> a_reference, const Buffer& a_resolved,
-			const DxvkOrgInteropTrackedResource* a_tracked);
+			const DxvkOrgInteropTrackedResource* a_tracked, RenderGraph::Engine::Buffers::Direct* a_direct = nullptr);
 		/** @brief Called by BeginFrame. Each superseded entry goes. Its leases still read the old storage, which their owner holds. */
 		void TakeMoved();
+		/** @brief TakeMoved's, for static geometry. */
+		void TakeRangeMoves();
+		using Entries = ankerl::unordered_dense::map<ID3D11Buffer*, Entry>;
+		void Erase(Entries::iterator a_entry);
 		void NoteResolve(double a_ms, std::uint64_t a_buffers);
-		ankerl::unordered_dense::map<ID3D11Buffer*, Entry> entries;
+		Entries entries;
+		// The static geometry among the entries, by contents, as the pool names what it moved.
+		ankerl::unordered_dense::map<std::uint64_t, ID3D11Buffer*> geometry;
+		std::uint64_t rangeMoves = 0;  // what of the pool's moves was read
 		struct Batch;
 		/** @brief The owner's thread. Runs the batch itself if no worker took it, otherwise waits for it. */
 		void Finish(Batch& a_batch);
@@ -151,7 +182,7 @@ namespace DCLF
 		ankerl::unordered_dense::map<ID3D11Buffer*, Prefetched> prefetched, prefetchedBefore;
 		std::shared_ptr<Released> released = std::make_shared<Released>();
 		std::shared_ptr<Moved> moved = std::make_shared<Moved>();
-		std::vector<ID3D11Buffer*> relocatedBuffers;
+		MovedBuffers moves;
 		Counters counters;
 	};
 }

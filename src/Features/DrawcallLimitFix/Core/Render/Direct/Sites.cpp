@@ -6,6 +6,7 @@
 #include "RenderGraph/BufferRefs.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "Features/DrawcallLimitFix/Core/Render/Direct/IndexContents.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/SiteFrame.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/SiteStats.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/ViewSites.h"
@@ -55,13 +56,13 @@
 
 namespace DCLF::Direct
 {
-	std::uint64_t GeometryAddressSerials::Of(const std::vector<std::uint64_t>& a_addresses)
+	std::uint64_t IndexContentsSerials::Of(const std::vector<std::uint64_t>& a_contents)
 	{
-		// Unique across instances, so two builders never share a serial for different addresses.
+		// Unique across instances, so two builders never share a serial for different contents.
 		static std::atomic<std::uint64_t> s_serials{ 0 };
 		std::scoped_lock held(lock);
-		if (!serial || a_addresses != last) {
-			last = a_addresses;
+		if (!serial || a_contents != last) {
+			last = a_contents;
 			serial = s_serials.fetch_add(1, std::memory_order_relaxed) + 1;
 		}
 		return serial;
@@ -201,27 +202,6 @@ namespace DCLF::Direct::detail
 		return view;
 	}
 
-	namespace
-	{
-		/**
-		 * @brief A slot's first index, only while its range still holds the geometry the set was resolved against. Once streaming
-		 * reassigns a range, the old sequence would read past its vertex buffer and fault. Such draws wait for a newer set.
-		 */
-		void PoolFirstsOf(const ViewBatchSet& a_set, const Draws::IndexPool& a_pool, std::vector<std::uint32_t>& a_firsts, std::uint32_t& a_stale)
-		{
-			const auto& resolved = a_set.geometryIndexAddress;
-			a_firsts.assign(a_pool.slotFirst.size(), Draws::IndexPool::kNoRange);
-			for (std::size_t g = 0; g < a_pool.slotFirst.size(); ++g) {
-				if (a_pool.slotFirst[g] == Draws::IndexPool::kNoRange || g >= resolved.size() || !resolved[g])
-					continue;
-				if (g < a_pool.slots.size() && a_pool.slots[g].address == resolved[g])
-					a_firsts[g] = a_pool.slotFirst[g];
-				else
-					++a_stale;
-			}
-		}
-	}
-
 	/** @brief Render thread. Copies the index pool's first indices into the slot, once a frame. */
 	void TakePoolFirsts(FrameSlot& a_slot, const Draws::IndexPool* a_pool)
 	{
@@ -234,8 +214,8 @@ namespace DCLF::Direct::detail
 			return;
 		}
 		DCLF_ZONE("CS.DCLF.Cpu.TakePoolFirsts");
-		std::uint32_t stale = 0;
-		PoolFirstsOf(*a_slot.set, *a_pool, a_slot.poolFirsts, stale);
+		const auto stale = CurrentFirsts(std::span<const std::uint64_t>(a_slot.set->indexContents), std::span<const Draws::IndexPool::Range>(a_pool->slots),
+			std::span<const std::uint32_t>(a_pool->slotFirst), Draws::IndexPool::kNoRange, a_slot.poolFirsts);
 		a_slot.counters.staleGeometry += stale;
 		a_slot.poolFirstsStale = stale;
 		a_slot.poolFirstsGeometry = a_slot.set->geometrySerial;

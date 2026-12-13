@@ -16,6 +16,7 @@
 
 namespace org
 {
+	class RangeItem;
 	class Resource;
 }
 
@@ -73,6 +74,8 @@ namespace RenderGraph::Engine::Tripwire
 		std::shared_ptr<org::Resource> graph;
 		/** @brief Anything else the handle keeps alive, released with the graph resource. */
 		std::shared_ptr<const void> owner;
+		/** @brief What GeometryOf answers, for a static vertex or index buffer. Released with the graph resource. */
+		std::shared_ptr<org::RangeItem> geometry;
 	};
 
 	/** @name Factories
@@ -178,11 +181,15 @@ namespace RenderGraph::Engine::Tripwire
 	/** @brief The ORG resource behind an engine field, whether it holds a handle or a plain object with AttachGraphResource. Any thread. */
 	std::shared_ptr<org::Resource> GraphResourceOf(const void* a_object);
 
+	/** @brief The object in the geometry pool behind a static vertex or index buffer, found as GraphResourceOf finds its resource. Any thread. */
+	std::shared_ptr<org::RangeItem> GeometryOf(const void* a_object);
+
 	/**
-	 * @brief Ties an ORG resource to a plain DXVK object through private data, so GraphResourceOf finds it. Released through
-	 * ServiceRetired when the object dies. Call once at creation, before the object is shared.
+	 * @brief Ties an ORG resource or a geometry object to a plain DXVK object through private data, so GraphResourceOf and GeometryOf
+	 * find it. Released through ServiceRetired when the object dies. Call once at creation, before the object is shared.
 	 */
-	bool AttachGraphResource(void* a_object, std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner = {});
+	bool AttachGraphResource(void* a_object, std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner = {},
+		std::shared_ptr<org::RangeItem> a_geometry = {});
 
 	/** @brief An input layout handle's elements, with semantic names owned by the handle. */
 	std::span<const D3D11_INPUT_ELEMENT_DESC> InputElements(const void* a_object);

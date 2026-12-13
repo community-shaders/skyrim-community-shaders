@@ -7,6 +7,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Events.h"
 #include "CullCounters.h"
+#include "LeaseEvents.h"
 #include "Observers.h"
 
 namespace DCLF::Diagnostics
@@ -20,6 +21,10 @@ namespace DCLF::Diagnostics
 		Subscribe<MainGraphPasses>(&AppendCullCounterPass);
 		Subscribe<FadeInputsVaried>(&LogFadeInputsVaried);
 		Subscribe<MainCullingSetup>(&LogCullingSetup);
+#if !defined(CS_RELEASE_PROFILE)
+		Subscribe<GeometryPosted>(&CheckGeometryLeases);
+		Subscribe<MeshRowSent>(&CheckMeshLease);
+#endif
 		if (!o.parity)
 			return;
 		Subscribe<MainEpochDone>(&CheckSetParity);

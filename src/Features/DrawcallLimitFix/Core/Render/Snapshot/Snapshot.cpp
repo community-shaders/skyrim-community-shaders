@@ -22,6 +22,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Draws/LeaseEvents.h"
 #include "Features/DrawcallLimitFix.h"
 
 #include <algorithm>
@@ -630,6 +631,8 @@ namespace DCLF
 		snapshot->serial = ++b.serial;
 		snapshot->publication = b.work->publication;
 		snapshot->draws = b.draws;
+		if (b.draws && b.draws->streams)
+			Diagnostics::Notify(Diagnostics::GeometryPosted{ *b.draws->streams });
 		b.drawsPosted = true;
 		snapshot->payload = b.payload;
 		snapshot->revision = std::move(a_revision);

@@ -17,6 +17,7 @@
 #include "RenderGraph/UndeclaredAccess.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
+#include <Resources/RangePool.h>
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 
 namespace DCLF
@@ -25,6 +26,9 @@ namespace DCLF
 	{
 		// Shared by the instances, so a generation names one import whichever instance made it.
 		std::atomic<std::uint64_t> nextGeneration{ 1 };
+
+		// Sets the contents of a buffer that is not in the geometry pool apart from the pool's numbers.
+		constexpr std::uint64_t kOutsidePool = 1ull << 63;
 
 		// Only the owner writes these counters, so a relaxed load and store is enough.
 		template <class T, class U>
@@ -104,27 +108,32 @@ namespace DCLF
 	{
 		if (!a_buffer)
 			return std::nullopt;
-		// ORG-owned engine buffers are checked where their ref is made. Noting them here too would report ring chunks as undeclared.
-		if (RenderGraph::UndeclaredAccess::On() && !RenderGraph::Engine::Buffers::Owns(a_buffer))
-			RenderGraph::UndeclaredAccess::NoteBuffer(a_buffer, "GpuResources::Acquire", a_where);
+		// Not for the engine's buffers on the graph, which would report ring chunks as undeclared.
+		const auto note = [&] {
+			if (RenderGraph::UndeclaredAccess::On())
+				RenderGraph::UndeclaredAccess::NoteBuffer(a_buffer, "GpuResources::Acquire", a_where);
+		};
 		if (const auto it = entries.find(a_buffer); it != entries.end()) {
-			if (auto owner = it->second.owner.lock())
-				return LeasedBuffer{ it->second.buffer, it->second.generation, std::shared_ptr<const void>(std::move(owner)) };
+			if (auto owner = it->second.owner.lock()) {
+				if (!it->second.graphMade)
+					note();
+				return LeasedBuffer{ it->second.buffer, it->second.generation, it->second.contents, std::shared_ptr<const void>(std::move(owner)) };
+			}
 			// Its last lease went, so a buffer at this address now is a new one.
-			entries.erase(it);
-			Bump(counters.cached, -1);
+			Erase(it);
 		}
 
-		// An ORG-owned engine buffer is read directly and never moves. Never pass it to DXVK, since it may be a tripwire handle.
-		if (const auto direct = RenderGraph::Engine::Buffers::Resolve(a_buffer)) {
+		// The engine's buffers on the graph are read directly. Never pass one to DXVK, since it may be a tripwire handle.
+		if (auto direct = RenderGraph::Engine::Buffers::Resolve(a_buffer)) {
 			if (!direct->address) {
 				Bump(counters.rejected, 1);
 				return std::nullopt;
 			}
 			winrt::com_ptr<ID3D11Buffer> reference;
 			reference.copy_from(a_buffer);
-			return Insert(a_buffer, std::move(reference), Buffer{ direct->vkBuffer, 0, direct->size, direct->address, direct->ref }, nullptr);
+			return Insert(a_buffer, std::move(reference), Buffer{ 0, 0, direct->size, direct->address, direct->ref }, nullptr, &*direct);
 		}
+		note();
 
 		// A prefetch from this pass or the last was taken under its own reference, so the description still matches this buffer.
 		for (auto* map : { &prefetched, &prefetchedBefore }) {
@@ -186,17 +195,20 @@ namespace DCLF
 	}
 
 	GpuResources::LeasedBuffer GpuResources::Insert(ID3D11Buffer* a_buffer, winrt::com_ptr<ID3D11Buffer> a_reference, const Buffer& a_resolved,
-		const DxvkOrgInteropTrackedResource* a_tracked)
+		const DxvkOrgInteropTrackedResource* a_tracked, RenderGraph::Engine::Buffers::Direct* a_direct)
 	{
 		Entry entry;
 		entry.buffer = a_resolved;
 		entry.generation = nextGeneration.fetch_add(1, std::memory_order_relaxed);
 		if (!entry.generation)
 			std::terminate();
+		entry.contents = a_direct && a_direct->range ? a_direct->contents : entry.generation | kOutsidePool;
+		entry.graphMade = a_direct != nullptr;
 		// The lease holds the reference the description was taken under, so the address cannot be reused while it lives.
 		auto* held = new Held;
 		held->reference = std::move(a_reference);
 		held->tracked = a_tracked != nullptr;
+		// Only a buffer the graph did not make has no ref yet.
 		if (!entry.buffer.ref)
 			if (auto* host = RenderGraphRuntime::Get().Host())
 				entry.buffer.ref = RenderGraph::ImportBufferRef(org::host::Device(*host), entry.buffer.vkBuffer, entry.buffer.offset, entry.buffer.size, entry.buffer.address, held->refKeep);
@@ -211,28 +223,81 @@ namespace DCLF
 			}
 			held->registration = std::move(registration);
 		}
+		held->place = entry.buffer;
+		if (a_direct && a_direct->range) {
+			held->range = std::move(a_direct->range);
+			held->place.size = held->range->Size();
+			geometry.insert_or_assign(entry.contents, a_buffer);
+		}
 		std::shared_ptr<Held> owner(held, [released = released, key = a_buffer](Held* a_held) {
 			delete a_held;
 			released->Push(key);
 		});
 		entry.owner = owner;
-		LeasedBuffer lease{ entry.buffer, entry.generation, std::shared_ptr<const void>(std::move(owner)) };
+		LeasedBuffer lease{ entry.buffer, entry.generation, entry.contents, std::shared_ptr<const void>(std::move(owner)) };
 		entries.insert_or_assign(a_buffer, std::move(entry));
 		Bump(counters.cached, 1);
 		return lease;
 	}
 
+	GpuResources::Buffer GpuResources::PlaceOf(const std::shared_ptr<const void>& a_owner)
+	{
+		return a_owner ? static_cast<const Held*>(a_owner.get())->place : Buffer{};
+	}
+
+	void GpuResources::Erase(Entries::iterator a_entry)
+	{
+		if (!(a_entry->second.contents & kOutsidePool))
+			geometry.erase(a_entry->second.contents);
+		entries.erase(a_entry);
+		Bump(counters.cached, -1);
+	}
+
+	void GpuResources::TakeRangeMoves()
+	{
+		const auto* pool = RenderGraphRuntime::Get().GeometryPool();
+		if (!pool)
+			return;
+		const auto check = [this](ID3D11Buffer* a_buffer) {
+			const auto e = entries.find(a_buffer);
+			if (e == entries.end())
+				return;
+			// Without a lease there is nobody to tell, and the buffer may be gone. BeginFrame drops the entry.
+			const auto held = e->second.owner.lock();
+			if (!held || !held->range)
+				return;
+			if (const auto now = RenderGraph::Engine::Buffers::Resolve(a_buffer); now && now->range == held->range)
+				return;  // leased after the move
+			moves.Note(a_buffer);
+			Erase(e);
+			Bump(counters.relocated, 1);
+		};
+		const bool complete = pool->ReadMoves(rangeMoves, [&](const org::RangeMoves& a_moves) {
+			for (const auto contents : a_moves.contents)
+				if (const auto it = geometry.find(contents); it != geometry.end())
+					check(it->second);
+		});
+		if (complete)
+			return;
+		std::vector<ID3D11Buffer*> all;
+		all.reserve(geometry.size());
+		for (const auto& [contents, buffer] : geometry)
+			all.push_back(buffer);
+		for (auto* buffer : all)
+			check(buffer);
+	}
+
 	void GpuResources::TakeMoved()
 	{
-		relocatedBuffers.clear();  // Frame()'s holders never re-acquire
+		moves.Trim();
+		TakeRangeMoves();
 		moved->Drain([this](MovedImport&& a_moved) {
 			// An entry made since at the same key is another import.
 			const auto e = entries.find(a_moved.buffer);
 			if (e == entries.end() || e->second.generation != a_moved.generation)
 				return;
-			relocatedBuffers.push_back(a_moved.buffer);
-			entries.erase(e);
-			Bump(counters.cached, -1);
+			moves.Note(a_moved.buffer);
+			Erase(e);
 			Bump(counters.relocated, 1);
 		});
 	}
@@ -315,10 +380,8 @@ namespace DCLF
 		prefetched.clear();
 		released->Drain([this](ID3D11Buffer*&& a_key) {
 			// A key resolved again since has a live lease, so that entry stays.
-			if (const auto it = entries.find(a_key); it != entries.end() && it->second.owner.expired()) {
-				entries.erase(it);
-				Bump(counters.cached, -1);
-			}
+			if (const auto it = entries.find(a_key); it != entries.end() && it->second.owner.expired())
+				Erase(it);
 		});
 		TakeMoved();
 	}
@@ -346,11 +409,12 @@ namespace DCLF
 	void GpuResources::Clear()
 	{
 		entries.clear();
+		geometry.clear();
 		prefetched.clear();
 		prefetchedBefore.clear();
 		released->Discard();
 		moved->Discard();
-		relocatedBuffers.clear();
+		moves.Invalidate();
 		for (auto* counter : { &counters.cached, &counters.rejected })
 			counter->store(0, std::memory_order_relaxed);
 		for (auto* counter : { &counters.resolvedTotal, &counters.prefetchBatches, &counters.prefetched, &counters.prefetchTaken, &counters.prefetchReleased,

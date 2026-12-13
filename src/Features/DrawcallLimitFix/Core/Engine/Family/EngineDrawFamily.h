@@ -18,7 +18,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -270,19 +269,20 @@ namespace DCLF::Family
 	HeaderResult ResolveHeaderView(ID3D11ShaderResourceView* a_view, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
 		GpuTextures::ResolveFailure* a_failure = nullptr);
 
-	/** @brief Keeps leases and imports for a few frames, since the GPU may be that far behind. */
-	class KeptOwners
+	/**
+	 * @brief The leases and imports of a family's last two render frames with batches. The registries hold them weakly, so without this
+	 * each frame would import the same buffers and textures again. It says nothing about the GPU: what a run reads is held by the run's
+	 * submission (FrameAnchors::HoldForRun).
+	 */
+	class RecentOwners
 	{
 	public:
-		/** @brief Keeps a_owners until kKeptFrames game frames have passed. */
-		void Keep(Owners&& a_owners);
+		void Add(std::shared_ptr<const Owners> a_owners);
 
 	private:
-		std::deque<std::pair<std::uint32_t, Owners>> kept;  // (game frame, owners)
+		std::uint32_t frame = 0;  // current's
+		std::vector<std::shared_ptr<const Owners>> current, previous;
 	};
-
-	/** @brief Game frames a run's owners are kept: how far the graph may run behind, plus a margin. */
-	std::uint32_t KeptFrames();
 
 	/**
 	 * @brief Runs a_anchor for a client whose latched draws are ready. True when the run was submitted. Anything else is a tap error, and

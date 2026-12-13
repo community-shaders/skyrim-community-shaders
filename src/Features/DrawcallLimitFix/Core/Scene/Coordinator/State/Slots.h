@@ -37,9 +37,10 @@ namespace DCLF::Scene
 		} slotReferences;
 		std::vector<std::uint32_t> freedGeometry;
 		std::vector<std::uint32_t> staleGeometrySlots;
-		// Geometry slots drawing a buffer DXVK moved. Their leases hold the old storage until they are resolved again.
-		ankerl::unordered_dense::set<std::uint32_t> relocatedGeometrySlots;
-		std::vector<std::uint32_t> relocatedGeometry;
+		BufferSlots bufferSlots;                // the live slots' records, by buffer
+		MovedBuffers::Cursor movedGeometry;     // GpuResources::Scene()'s moves
+		std::vector<ID3D11Buffer*> movedBuffers;  // FollowMovedGeometry's scratch
+		std::vector<std::uint32_t> movedSlots;
 		/**
 		 * @brief Geometry slot to object slots, keys only and checked again at the scan. An entry may go stale but none is missing.
 		 * A stale slot's objects are those under the heads its partition links lead back to.

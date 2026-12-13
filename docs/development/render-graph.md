@@ -385,6 +385,31 @@ stream order, on its own command buffer, outside any render pass. DCLF's CPU-dri
     uploaded as copies (LLF's light list) or, for future passes, imported each epoch with the handle DXVK
     currently uses.
 
+## Static geometry
+
+The engine's static vertex and index buffers (`Engine/Buffers/EngineBuffers.h`) lie in one `org::RangePool`,
+`RenderGraphRuntime::GeometryPool()`. `MakeGeometryPool` (`RenderGraphRuntime.cpp`) makes it with the graph host and is the only
+place that says how objects are packed: today each has a buffer of its own, so nothing moves.
+
+Each buffer the engine makes is one object, a `RangeItem`. The object's `Current()` is a `Range`: bytes at a place, which never change
+and never move. A moved object gets another range, with the same bytes.
+
+-   **The D3D11 buffer holds the object.** In native mode it is a handle over nothing else. In guest mode it is DXVK's buffer over the
+    range's buffer, which must start at byte 0, since DXVK's wrap takes no offset.
+-   **Who reads the bytes holds the range.** `Engine::Buffers::Resolve` gives the range with its ref and address, and those are right
+    exactly as long as it is held. DCLF holds it through `GpuResources` leases, which go behind the frames in flight.
+-   **The ref has an offset.** A shader gets the view slot and the byte offset together. Nothing may assume that a buffer starts at
+    byte 0 of its view, or that the view ends with it.
+-   **The size is the object's**, rounded up to 4 bytes, not the range's and not the view's. A read past it is not caught: it can
+    return another object's bytes.
+-   **Bytes are named by `Contents()`**, which no other object has and which a move keeps. Whoever caches something made from the bytes
+    (the index pool) keys it by that. Who caches a ref asks the pool what moved (`ReadMoves`). `GpuResources` does that for DCLF and
+    passes it on with `MovedSince`, together with the moves of DXVK's own buffers.
+-   **A range given to somebody who keeps no lease stays where it is.** `Native::DescribeResource` calls `HandOut` on it and keeps it
+    for the life of the D3D11 buffer. The log names each module that asks.
+-   **Every build but a release profile checks the rows** that go to the GPU (`Diagnostics/Draws/LeaseCheck.cpp`): each ref and address
+    must lie in what the same snapshot's leases hold. A miss stops the game, as other mismatches do (`CS_ORG_MISMATCH_FATAL`).
+
 ## Graph-backed feature resources
 
 `src/RenderGraph/GraphResources.h` has graph twins of `Buffer.h`'s wrappers for ported features: `Texture2D`, `Texture3D`,
@@ -863,7 +888,8 @@ lanes; new code uses them from the start.
 -   **Engine draw families: `DCLF::Family`** (`src/Features/DrawcallLimitFix/Core/Engine/Family/`). What a family that computes the
     engine's draws of a batch needs (the sky, the water, the shadow masks and the screen blood use it):
     - `BeginBatch()` at each batch: once a game frame it runs `GpuResources::Frame().BeginFrame()` (dropped leases, DXVK's buffer
-      moves), which grass and tree LOD otherwise ran alone.
+      moves), which grass and tree LOD otherwise ran alone. A family leases its buffers at each batch, so it follows a move by itself;
+      whoever keeps refs across frames reads the moves with its own cursor (`MovedSince`).
     - `LatchGeometry` (both buffers leased, the index range checked to its last byte and the stride against them, a triangle list only; an odd range's last index word reads 2 bytes past the buffer, inside DXVK's padded allocation; a refusal's numbers in its detail), `LatchViewport`
       (the camera's depth range less the depth bias mode's offset), `SlotTexture` (an
       import, a published export refused, an empty slot a null view of its declared kind: `GpuTextures::NullOf`), `SlotSampler`,
@@ -875,8 +901,10 @@ lanes; new code uses them from the start.
     - `RunDraws` (`DrawStorage.h`): the runs a client's commits stored, with the storage their draws' constants and counts are in. The
       commit takes storage that holds the whole run, larger than the last when needed, and the pass reads the run at execution. So a
       family has no draw limit, and more draws never register its client again.
-    - `KeptOwners` (a run's leases and imports for `KeptFrames()` game frames) and `RunClient(family, client,
-      anchor, pending)`: the run of a batch's client, a tap error for any status but `Ran`.
+    - A run's leases and imports (`Run::owners`) go with the submission that reads them: the client's commit hands them to
+      `FrameAnchors::HoldForRun`, and they are let go once the GPU is done. `RecentOwners` keeps the last two frames' besides, only so
+      the registries, which hold them weakly, do not import the same resources each frame.
+    - `RunClient(family, client, anchor, pending)`: the run of a batch's client, a tap error for any status but `Ran`.
     The pattern, per batch: the draws computed, `Client::CanTake` before the run, `RunClient`, and `executed` to count runs that drew.
     - `RefusalLog`: why a draw or a batch is not drawn. Nothing else draws it, so a report is a tap error (`Refused`) that names the
       family and the object. The exception is a draw that only lags (its program still builds, or its texture still streams in): it is
