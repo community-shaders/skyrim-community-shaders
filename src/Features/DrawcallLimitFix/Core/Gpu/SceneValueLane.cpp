@@ -348,6 +348,18 @@ namespace DCLF::ScenePublish::ValueLane
 	}
 
 	void PublishNode(const RE::NiAVObject& a_node) { HookReads(SceneCapture::NextSequence()).Node(a_node); }
+	void PublishObject(const void* a_object)
+	{
+		{
+			const auto tree = TreeLane::Read();
+			if (const auto* entry = tree ? tree->Find(a_object) : nullptr; entry && !entry->gone) {
+				if (tree->Kept(*entry))
+					HookReads(SceneCapture::NextSequence()).Object(a_object, entry->Geometry(), tree->Watched(*entry), a_object);
+				return;
+			}
+		}
+		PublishKey(a_object, false);
+	}
 	void PublishIfFade(const void* a_object)
 	{
 		// Only the tree may say what it is: a flag write's address can be something else than a scene object.

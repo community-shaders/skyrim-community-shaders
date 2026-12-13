@@ -23,6 +23,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Simulation/Publication.h"
+#include "Snapshot/EngineReads.h"
 #include "Utils/Switches.h"
 
 #include <ORGModuleServices/Async/InboxQueue.h>
@@ -1659,25 +1660,52 @@ namespace DCLF::ScenePublish
 
 	namespace
 	{
+		struct ParticleKey
+		{
+			const void* key = nullptr;
+			bool alone = false;  // the object's own bound, else what answers to the key
+			auto operator<=>(const ParticleKey&) const = default;
+			void Publish() const
+			{
+				if (!alone) {
+					PublishBounds(key);
+					return;
+				}
+				const MainTime time(g_writeTimes);
+				const Engine::LiveReads::HookScope hook;
+				ValueLane::PublishObject(key);
+			}
+		};
+
 		// The Particles job: the keys its systems' updates named, published at its end.
 		std::atomic<std::uint32_t> g_inParticlesJob{ 0 };
 		std::mutex g_particleLock;
-		std::vector<const void*> g_particleKeys;
+		std::vector<ParticleKey> g_particleKeys;
 		std::atomic<std::uint64_t> g_particleJobs{ 0 }, g_particleKeysPublished{ 0 };
 
 		/**
-		* @brief The keys a particle system's watched ancestors answer to: its reference, or every node above it when there is none. That reads the
-		* whole scene without references again, and has to: the engine writes the bounds of the LOD blocks in it after their attach, and no hook sees it.
+		* @brief What a particle system's update wrote: the bounds of its reference's objects or, without one, its own and those of the nodes above it.
+		* Under a root outside the world it is the particle manager's, which updates all that the root holds.
 		*/
-		void ParticleKeys(const RE::NiAVObject& a_system, std::vector<const void*>& a_out)
+		void ParticleKeys(const RE::NiAVObject& a_system, std::vector<ParticleKey>& a_out)
 		{
-			for (const RE::NiAVObject* at = &a_system; at; at = at->parent)
+			const auto from = a_out.size();
+			a_out.push_back({ &a_system });
+			const RE::NiAVObject* top = nullptr;
+			for (const RE::NiAVObject* at = &a_system; at; at = at->parent) {
+				top = at;
 				if (const void* owner = at->GetUserData()) {
-					a_out.push_back(owner);
+					a_out.resize(from);
+					a_out.push_back({ owner });
 					return;
 				}
-			for (const RE::NiAVObject* at = a_system.parent; at; at = at->parent)
-				a_out.push_back(at);
+				if (at != &a_system)
+					a_out.push_back({ at, true });
+			}
+			if (top != CS_ENGINE_READ(Data, CapturePoint, RE::Main::WorldRootNode())) {
+				a_out.resize(from);
+				a_out.push_back({ top });
+			}
 		}
 
 		void OnParticlesJob(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
@@ -1688,7 +1716,7 @@ namespace DCLF::ScenePublish
 			}
 			g_inParticlesJob.fetch_sub(1, std::memory_order_acq_rel);
 			g_particleJobs.fetch_add(1, std::memory_order_relaxed);
-			std::vector<const void*> keys;
+			std::vector<ParticleKey> keys;
 			{
 				const std::scoped_lock lock(g_particleLock);
 				keys.swap(g_particleKeys);
@@ -1696,8 +1724,8 @@ namespace DCLF::ScenePublish
 			std::ranges::sort(keys);
 			keys.erase(std::ranges::unique(keys).begin(), keys.end());
 			g_particleKeysPublished.fetch_add(keys.size(), std::memory_order_relaxed);
-			for (const void* key : keys)
-				PublishBounds(key);
+			for (const auto& key : keys)
+				key.Publish();
 		}
 	}
 
@@ -1734,7 +1762,7 @@ namespace DCLF::ScenePublish
 	{
 		if (!a_system || !Publishing())
 			return;
-		thread_local std::vector<const void*> t_keys;
+		thread_local std::vector<ParticleKey> t_keys;
 		t_keys.clear();
 		ParticleKeys(*a_system, t_keys);
 		if (g_inParticlesJob.load(std::memory_order_acquire)) {
@@ -1742,8 +1770,8 @@ namespace DCLF::ScenePublish
 			g_particleKeys.insert(g_particleKeys.end(), t_keys.begin(), t_keys.end());
 			return;
 		}
-		for (const void* key : t_keys)
-			PublishBounds(key);
+		for (const auto& key : t_keys)
+			key.Publish();
 	}
 
 	namespace

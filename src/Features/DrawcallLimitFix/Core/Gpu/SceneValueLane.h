@@ -223,6 +223,8 @@ namespace DCLF::ScenePublish
 		/** @brief What answers to a_key (SceneTree::Version::Answering), or with a_under everything below the object a_key. */
 		void PublishKey(const void* a_key, bool a_under);
 		void PublishNode(const RE::NiAVObject& a_node);
+		/** @brief a_object's own values, and nothing below it. It may have gone by now. */
+		void PublishObject(const void* a_object);
 		/** @brief As PublishNode, for an object that may be no fade node, or still under construction: it isn't followed until the tree knows it. */
 		void PublishIfFade(const void* a_object);
 		void PublishFlags(const RE::BSShaderProperty& a_property);
