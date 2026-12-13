@@ -1757,6 +1757,33 @@ namespace Testing
 				});
 				return true;
 			});
+			// "graph-var": <base form, hex>,<variable>,<value>: that float variable of the animation graph of every loaded reference of the base
+			// form near the player, as Papyrus' SetAnimationVariableFloat sets it.
+			RegisterCommand("graph-var", [](const std::string& a_arg, std::string& a_error) {
+				RE::FormID base = 0;
+				char variable[64]{};
+				float value = 0.0f;
+				if (std::sscanf(a_arg.c_str(), "%x,%63[^,],%f", &base, variable, &value) != 3) {
+					a_error = fmt::format("'{}' is not <base form>,<variable>,<value>", a_arg);
+					return false;
+				}
+				AddTask([base, name = RE::BSFixedString(variable), value] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* tes = CS_ENGINE_READ(Scene, Other, RE::TES::GetSingleton());
+					std::uint32_t found = 0, set = 0;
+					if (player && tes)
+						tes->ForEachReferenceInRange(player, 4096.0f, [&](RE::TESObjectREFR* a_reference) {
+							const auto* object = a_reference ? a_reference->GetBaseObject() : nullptr;
+							if (object && object->GetFormID() == base) {
+								++found;
+								set += a_reference->SetGraphVariableFloat(name, value);
+							}
+							return RE::BSContainer::ForEachResult::kContinue;
+						});
+					logger::info("[TEST] graph-var: {} of {} references of {:08X} took {} = {}", set, found, base, name.c_str(), value);
+				});
+				return true;
+			});
 			// "watch": <n>[,<speedmult>[,<item>]]. The n-th nearest living NPC becomes the stall probe's watched NPC (stall-renders.csv's npc_*
 			// columns). A speed multiplier sets its SpeedMult, applied by a carry weight change as the
 			// console does (0 leaves it). An item (a form id in hex, such as a torch, 1d4ec) is given to it and equipped.
