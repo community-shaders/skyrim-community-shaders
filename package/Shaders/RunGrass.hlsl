@@ -1310,8 +1310,26 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float4 shadowColor = TexShadowMaskSampler.Load(int3(input.HPosition.xy, 0));
 
-	float3 dirLightColor = Color::DirectionalLight(SharedData::DirLightColor.xyz);
+	// Vanilla grass uses the draw's sun color without the shared weather sunlight scale.
+	float3 sunColor = DirLightColor;
+#			if defined(ENABLE_LL)
+	sunColor = SharedData::DirLightColor.xyz;
+#			elif defined(PHYSICAL_SKY)
+	if (SharedData::physSkyData.enabled)
+		sunColor = SharedData::DirLightColor.xyz;
+#			endif
+	float3 dirLightColor = Color::DirectionalLight(sunColor);
 
+#			if defined(EXP_HEIGHT_FOG)
+	if (SharedData::exponentialHeightFogSettings.enabled)
+		dirLightColor *= ExponentialHeightFog::GetSunlightFogAttenuation(input.WorldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz);
+#			endif
+#			if defined(PHYSICAL_SKY)
+	if (SharedData::physSkyData.enabled) {
+		dirLightColor *= PhysSky::SampleDirLightTr(SampShadowMaskSampler);
+		dirLightColor *= PhysSky::GetDirlightTransmittance(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, SampPhysicalSkyWrapSampler, true);
+	}
+#			endif
 	if (!SharedData::InInterior)
 		dirLightColor *= ShadowSampling::GetWorldShadow(input.WorldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz);
 #			if defined(WATER_EFFECTS)
@@ -1395,7 +1413,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 #			if defined(SKYLIGHTING)
 	float3 positionMSSkylight = input.WorldPosition.xyz;
-	sh2 skylightingSH = Skylighting::Sample(positionMSSkylight, normal
+	// Keep the probe bias in the upper hemisphere for downward-facing leaves.
+	float3 probeNormal = float3(normal.xy, abs(normal.z));
+	sh2 skylightingSH = Skylighting::Sample(positionMSSkylight, probeNormal
 #				if defined(SKYLIGHTING_SHADOW_VIS)
 		,
 		skylightingShadowVisibility, false
@@ -1413,7 +1433,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 albedo = baseColor.xyz * vertexColor;
 
-	diffuseColor += directionalAmbientColor;
+	diffuseColor = diffuseColor * Color::BRDFScale + directionalAmbientColor;
 
 	diffuseColor *= albedo;
 	directionalAmbientColor *= albedo;
