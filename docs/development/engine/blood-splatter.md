@@ -45,7 +45,8 @@ pieces are `Core/Engine/Family` (render-graph.md, "Shared helpers for engine fam
 - **The draws.** At Main::Draw's call of RenderScreenSplatter CS walks ScreenSplatter's root and makes the draws the engine would. The
   flare's t3 is the adapted luminance, read as a published engine target.
 - **The pass** (`BloodSplatterDraws.cpp`). The client (`cs.blood-splatter`) at the EngineDraws anchor draws them into the back buffer
-  with `BloodSplatter.hlsl` built for ORG, at most 32 a frame. It registers at setup, and a back buffer made again is
+  with `BloodSplatter.hlsl` built for ORG. The engine keeps at most `iBloodSplatterMaxCount` splatters (a game setting: 25 in
+  Skyrim.esm), each a splatter and a flare draw. The client registers at setup, and a back buffer made again is
   its slot's next version, so the first hit does not rebuild a graph mid-fight.
 - **Streamed textures.** The blood textures (`sBloodSplatterColor01OPTFilename`, `Alpha01`, `Flare01`) are streamed, and GpuTextures
   pins every view it imports at its full window. A draw whose texture has no full window yet is left out until it has.

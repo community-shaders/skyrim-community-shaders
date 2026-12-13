@@ -39,9 +39,6 @@ namespace DCLF::Features::ShadowMask
 
 	inline constexpr std::uint32_t kSlots = 8;
 
-	/** @brief The most draws a run holds: one per shadow light, which the engine caps far below this. */
-	inline constexpr std::uint32_t kMaxDraws = 32;
-
 	using Kind = GpuTextures::ViewKind;
 
 	/** @brief Each slot's declared dimension. The shadow maps (t3, t4, t6) are arrays. */
@@ -93,11 +90,7 @@ namespace DCLF::Features::ShadowMask
 	{
 		View view = View::World;
 		std::vector<Draw> draws;
-		std::uint64_t revision = 0;  // what the recording depends on (ShadowMaskDraws.cpp, Run::Hash)
 		Family::Owners owners;       // the textures' imports and the buffers' leases
-
-		/** @brief What the recording depends on: everything but the latched values and counts (ShadowMaskDraws.cpp). */
-		std::uint64_t Hash() const;
 	};
 
 	/** @brief One light's draw: built, left out while its program builds (logged once), or not computable. */

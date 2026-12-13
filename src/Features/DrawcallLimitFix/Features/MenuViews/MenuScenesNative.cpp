@@ -1459,8 +1459,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 					return why;
 				PlacePositions(a_facts, a_run, c);
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const Constants, 1>(&c, 1)));
-				if (draw.latchOffset == ~0u)
-					return "more constants than the batch's latch holds";
 				draws.push_back(std::move(draw));
 			}
 			a_run.draws.push_back(std::move(a_draw));
@@ -1526,7 +1524,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				return "a skinned draw whose palettes could not be computed";
 			}
 			a_draw.bonesOffset = a_run.Append(bones);
-			return a_draw.bonesOffset == ~0u ? "more palettes than the batch's latch holds" : nullptr;
+			return nullptr;
 		}
 
 		const char* DescribeStates(Draw& a_draw, const DrawState& a_state)
@@ -1607,8 +1605,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 					return why;
 			draw.frameOffset = FrameOffset(a_in, a_run, a_frame);
 			draw.latchOffset = a_run.Append(std::as_bytes(std::span<const LightingSceneConstants, 1>(&c, 1)));
-			if (draw.latchOffset == ~0u || draw.frameOffset == ~0u)
-				return "more constants than the batch's latch holds";
 			draw.viewport = MenuViewport(a_targets[0], state);
 			return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
 		}
@@ -1730,8 +1726,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				PlacePositions(a_facts, a_run, c);
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const EffectSceneConstants, 1>(&c, 1)));
 			}
-			if (draw.latchOffset == ~0u || draw.frameOffset == ~0u)
-				return "more constants than the batch's latch holds";
 			// A world draw takes the world pass's viewport: the render size and the depth window it draws in. The driver's RenderWorld writes
 			// no shadow state, so its viewport comes from CS's frame.
 			namespace WorldPass = ::RenderGraph::Engine::Native::WorldPass;
@@ -1898,8 +1892,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		                  std::memcmp(a_run.latch.data() + previous->frameOffset, frame.data(), frame.size()) == 0;
 		draw.frameOffset = same ? previous->frameOffset : a_run.Append(frame);
 		draw.latchOffset = a_run.Append(std::as_bytes(std::span<const UtilitySceneConstants, 1>(&c, 1)));
-		if (draw.latchOffset == ~0u || draw.frameOffset == ~0u)
-			return "more constants than the batch's latch holds";
 		draw.viewport = a_view.viewport;
 		draw.viewport.depthRange[1] -= Family::DepthBiasViewportOffset(r.state.depthBias);
 		return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
@@ -2028,8 +2020,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			const auto frame = std::as_bytes(std::span<const float[4]>(a_view.frame, kFrameRows));
 			draw.frameOffset = a_run.Append(frame);
 			draw.latchOffset = a_run.Append(std::as_bytes(std::span<const Water::DrawConstants, 1>(&c, 1)));
-			if (draw.latchOffset == ~0u || draw.frameOffset == ~0u)
-				return "more constants than the batch's latch holds";
 			draw.stencilRef = r.state.stencilRef;
 			draw.viewport = MenuViewport(kLocalMapSwapTarget, r.state);
 			a_run.draws.push_back(std::move(draw));
@@ -2654,8 +2644,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				const auto& positions = tables.streamRows[stream];
 				a_facts.positions = &positions;
 				a_facts.positionsAt = a_run.Append(std::as_bytes(std::span<const float>(positions.vertices, std::size_t(positions.count) * 4)));
-				if (a_facts.positionsAt == ~0u)
-					return "more positions than the batch's latch holds";
 			}
 			return nullptr;
 		}

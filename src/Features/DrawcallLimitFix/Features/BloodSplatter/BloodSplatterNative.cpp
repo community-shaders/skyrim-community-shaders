@@ -307,10 +307,6 @@ namespace DCLF::Features::BloodSplatter
 			viewport.rect = { 0, 0, display.width, display.height };
 			auto run = std::make_shared<Run>();
 			for (const auto& input : inputs) {
-				if (run->draws.size() >= kMaxDraws) {
-					Refusals().Report(std::format("more than {} draws in a frame", kMaxDraws));
-					break;
-				}
 				const std::uint32_t technique = input.flare ? 1u : 0u;
 				Draw draw{};
 				std::uint32_t vertexDescriptor = technique, pixelDescriptor = technique;

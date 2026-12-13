@@ -422,10 +422,10 @@ namespace DCLF::Features::Precipitation
 			a_draw.key.descriptor = a_fall.technique;
 			a_draw.key.defineStage = Family::DefineStage::Pixel;
 
-			auto& c = a_draw.latch->constants;
+			auto& c = a_draw.latch.constants;
 			ComputeRows(a_fall, a_layer, a_captured.scaleAdjust, a_captured.vParams, a_frame, c);
-			std::memcpy(a_draw.latch->strictLights, a_frame.strictLights.data(), a_frame.strictLights.size());
-			std::memcpy(a_draw.latch->directionalShadow, &a_frame.directionalShadow, Water::kDirectionalShadowBytes);
+			std::memcpy(a_draw.latch.strictLights, a_frame.strictLights.data(), a_frame.strictLights.size());
+			std::memcpy(a_draw.latch.directionalShadow, &a_frame.directionalShadow, Water::kDirectionalShadowBytes);
 			const auto& frame = Snapshot::FrameCamera::Main().data;
 			c.projection[0] = frame.CameraProj.m[0][0];
 			c.projection[1] = frame.CameraProj.m[1][1];

@@ -241,27 +241,6 @@ namespace DCLF::Features::MenuViews::Scenes
 	/** @brief The engine renders at most four of a scene's shadow lights. */
 	inline constexpr std::uint32_t kMaxShadowSlices = 4;
 
-	/** @brief The most draws and latch bytes a menu batch takes. */
-	inline constexpr std::uint32_t kMaxDraws = 2048;
-	inline constexpr std::uint32_t kLatchBytes = 1u << 20;
-	/**
-	 * @brief A batch's draw limit. The local map's land and objects draw one pass per visible shape of the loaded cells (about 1,380 in
-	 * Whiterun); a city's can pass 2048, so its batch takes four times as many.
-	 */
-	constexpr std::uint32_t MaxDrawsOf(View a_view)
-	{
-		return a_view == View::LocalMap ? 4u * kMaxDraws : kMaxDraws;
-	}
-	/**
-	 * @brief A batch's latch size: room for its draw limit's Utility constants and a share of Lighting ones. The world's membranes also
-	 * latch their dynamic shapes' positions, 16 bytes a vertex: a detailed head with its hair takes some hundred kilobytes.
-	 */
-	constexpr std::uint32_t LatchBytesOf(View a_view)
-	{
-		return a_view == View::LocalMap ? 8u * kLatchBytes : a_view == View::WorldMembrane ? 4u * kLatchBytes :
-		                                                                                     kLatchBytes;
-	}
-
 	enum class Shader : std::uint8_t
 	{
 		Utility,
@@ -291,25 +270,19 @@ namespace DCLF::Features::MenuViews::Scenes
 	{
 		View view = View::LocalMap;
 		std::vector<Draw> draws;
-		std::vector<std::byte> latch;  // every draw's constants and palettes, written into the client's latch at the run's commit
-		std::uint64_t revision = 0;    // what the recording depends on (MenuScenesDraws.cpp, Run::Hash)
+		std::vector<std::byte> latch;  // every draw's constants and palettes, written into the client's storage at the run's commit
 		Family::Owners owners;         // the textures' imports and the buffers' leases
 
 		/** @brief The offset the next Append gives. */
 		std::size_t NextOffset() const { return (latch.size() + 15) & ~std::size_t{ 15 }; }
-		/** @brief Appends a_bytes to the latch, 16-byte aligned. Returns the offset, or ~0u when full. */
+		/** @brief Appends a_bytes to the latch, 16-byte aligned. Returns the offset. */
 		std::uint32_t Append(std::span<const std::byte> a_bytes)
 		{
 			const std::size_t offset = NextOffset();
-			if (offset + a_bytes.size() > LatchBytesOf(view))
-				return ~0u;
 			latch.resize(offset + a_bytes.size());
 			std::copy(a_bytes.begin(), a_bytes.end(), latch.begin() + static_cast<std::ptrdiff_t>(offset));
 			return static_cast<std::uint32_t>(offset);
 		}
-
-		/** @brief What the recording depends on: everything but the latched values and counts (MenuScenesDraws.cpp). */
-		std::uint64_t Hash() const;
 	};
 
 	/** @brief The stage whose step holds a_view's client: the world stage for the world's membranes, the UI stage for the rest. */
@@ -544,8 +517,8 @@ namespace DCLF::Features::MenuViews::Scenes
 		/** @brief Runs a_run's view at the anchor. True when submitted. */
 		bool Submit(std::shared_ptr<Run> a_run);
 		/**
-		 * @brief Hands a run to its view's client, or keeps its imports alive when the client cannot take it now. A run past its view's
-		 * draw limit is fatal. True when submitted.
+		 * @brief Hands a run to its view's client, or keeps its imports alive when the client cannot take it now. True
+		 * when submitted.
 		 */
 		bool Hand(std::shared_ptr<Run> a_run);
 		std::string Status();

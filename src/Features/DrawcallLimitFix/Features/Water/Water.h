@@ -160,18 +160,14 @@ namespace DCLF::Features::Water
 		std::vector<Draw> draws;
 		std::array<std::uint32_t, kHeaderRegisters.size()> headerIndices{};  // every header's heap index (an import, a published id's, a null view)
 		Integrations::PhysicalSky::OrgHandles physSky{};                     // Physical Sky's resources and samplers, latched with every draw
-		std::uint64_t revision = 0;                                          // what the recording depends on (WaterDraws.cpp, Run::Hash)
 		Family::Owners owners;                                               // the textures' imports and the buffers' leases
 		// A CPU-driven frame's DCLF water draws of the batch (Draws::TakeCpuRange), drawn before the latched ones into target set
-		// cpuVariant. Null for none. Only the first run of a batch carries them.
+		// cpuVariant. Null for none.
 		void* cpuWater = nullptr;
 		std::uint32_t cpuVariant = 0;
 		// Set by the first commit that hands cpuWater on. The site run belongs to that frame, so a later commit of the same run
 		// (no new batch) must not hand it on again.
 		mutable std::atomic<bool> cpuHanded{ false };
-
-		/** @brief What the recording depends on: everything but the latched values and counts (WaterDraws.cpp). */
-		std::uint64_t Hash() const;
 	};
 
 	Api::Feature Feature();
