@@ -99,8 +99,10 @@ void LUT::RestoreDefaultSettings()
 
 void LUT::LoadSettings(json& o_json)
 {
+	const auto previousPath = settings.LutPath;
 	settings = o_json;
-	tempPath = settings.LutPath;
+	if (settings.LutPath != previousPath)
+		tempPath = settings.LutPath;
 }
 
 void LUT::UpdateTexture()
