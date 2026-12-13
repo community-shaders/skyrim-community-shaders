@@ -45,13 +45,13 @@ struct EffectOrgDraw
 	uint VertexStride;
 	uint FirstIndex;
 	uint NullTexture;
-	uint StreamStride;  // a DrawData copy's stream 1 (the dynamic ring), with StreamAddress; 0 for a static draw
+	uint Pad0;
 	uint4 Textures[2];  // t0-t7 heap indices
 	uint4 Samplers[2];  // s0-s7 sampler heap indices
 	uint2 VertexAddress;
 	uint2 IndexAddress;
 	uint2 VertexLayout;
-	uint2 StreamAddress;
+	uint2 Pad1;
 };
 // A TEXCOORD_INDEX draw's indexed texture coordinates (b11, 128 rows) follow its EffectOrgDraw (752 bytes) in the latch.
 #	define EFFECT_ORG_INDEXED_TEXCOORDS 752
@@ -770,15 +770,12 @@ VS_OUTPUT main(uint a_vertexID : SV_VertexID)
 	const uint indexWord = DeviceLoad(uint, DeviceRefAdd(EffectDraw.IndexAddress, (indexNumber * 2) & ~3u));
 	const uint index = (indexNumber & 1) ? (indexWord >> 16) : (indexWord & 0xFFFF);
 #			if defined(PARTICLES) && !defined(STRIP_PARTICLES)
-	[branch] if (EffectDraw.StreamStride == 0)
-	{
-		return DCLFShade(OrgParticleInput(index));
-	}
-#			endif
+	return DCLFShade(OrgParticleInput(index));
+#			else
 	DCLFStream first = { EffectDraw.VertexAddress, EffectDraw.VertexStride };
-	DCLFStream second = { EffectDraw.StreamAddress, EffectDraw.StreamStride };
-	const VS_INPUT input = DCLFPulledInput(index, first, second);
-	return DCLFShade(input);
+	DCLFStream second = { uint2(0, 0), 0 };
+	return DCLFShade(DCLFPulledInput(index, first, second));
+#			endif
 }
 #		else
 VS_OUTPUT main(uint index : SV_VertexID)

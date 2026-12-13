@@ -1521,7 +1521,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			constexpr auto kVertexInputs = static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::VC) | static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned);
 			draw.key.descriptor = (r.pixel & ~kVertexInputs) | (r.vertex & kVertexInputs);
 			draw.key.defineStage = Family::DefineStage::Pixel;
-			// The local map's land and the menu models keep Linear Lighting's pipeline, as plain D3D11 draws them (MenuScenesCapture.cpp).
+			// The local map's land and the menu models keep Linear Lighting's pipeline, as plain D3D11 draws them.
+			// kLOCAL_MAP_SWAP stores the shader's output, and ISHDR passes a main or loading menu's model through untonemapped under
+			// Linear Lighting, so the vanilla build's output would show untonemapped.
 			if (a_run.view == View::LocalMap || a_run.view == View::MenuColour)
 				draw.key.variant = kLightingLinearVariant;
 			if (const char* why = MapColours(a_run.view, a_targets, kMaxColours, draw))
@@ -1623,8 +1625,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			a_constants.vertexRef = {};
 			a_constants.vertexStride = 0;
 			a_constants.vertexLayout[0] = a_constants.vertexLayout[1] = 0;
-			a_constants.streamRef = {};
-			a_constants.streamStride = 0;
 			a_constants.indexRef = leased->buffer.ref;
 			a_constants.firstIndex = 0;
 			a_draw.indexCount = expanded.particles * 6;
@@ -1969,8 +1969,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 	bool Owns(std::int32_t a_scheme)
 	{
-		static const bool native = ::RenderGraph::Engine::Native::Active();
-		if (!native)
+		if (!::RenderGraph::Engine::GraphMode())
 			return false;
 		// The schemes whose draws CS computes as the engine does (draw order included): the inventory's item (1, 2) with its
 		// enchantment membranes, the book (3, its pages sample the kBOOK_TEXT targets), MistMenu (4: the main menu, a loading screen, and a

@@ -50,12 +50,6 @@ namespace DCLF::Family
 	{
 		// BSGraphics::Renderer::DrawTriShape(renderer, TriShape*, startIndex, triangleCount).
 		inline constexpr Engine::Offset kDrawTriShape{ { 77263 }, { 75477 } };
-		// DrawDynamicTriShape's DrawData copy, which particles use among others. SE 75488 calls 75489. AE 77275 (0x140e46f20) draws
-		// itself: stream 0 the static buffer, stream 1 the dynamic ring at the data's offset, 16-bit indices.
-		inline constexpr Engine::Offset kDrawDynamicDrawData{ { 77275 }, { 75488 } };
-		// The engine's dynamic ring: its three buffers and the current one.
-		inline constexpr Engine::Offset kDynamicRing{ { 411350 }, { 524731 } };
-		inline constexpr Engine::Offset kDynamicRingCurrent{ { 411351 }, { 524732 } };
 	}
 
 	/** @brief BSGraphics::TriShape's head: the static vertex and index buffers and the VertexDesc. */
@@ -68,21 +62,6 @@ namespace DCLF::Family
 
 	/** @brief A family's DrawTriShape taker. Returns true when it latched the draw, so the engine skips it. */
 	using DrawTaker = bool (*)(const TriShape* a_shape, std::uint32_t a_start, std::uint32_t a_triangles);
-
-	/** @brief The data DrawDynamicTriShape's copy draws (AE 0x140e46f20): TriShape's head, then stream 1's offset in the dynamic ring. */
-	struct DynamicDrawData
-	{
-		ID3D11Buffer* vertexBuffer;
-		ID3D11Buffer* indexBuffer;
-		std::uint64_t vertexDesc;
-		std::uint32_t streamOffset;
-	};
-
-	/** @brief A DrawData copy taker, as DrawTaker. The detour has set the VertexDesc and topology before the takers run. */
-	using DynamicDrawTaker = bool (*)(const DynamicDrawData* a_data, std::uint32_t a_start, std::uint32_t a_triangles);
-
-	/** @brief AddDrawTaker for the DrawData copy's detour, which the first call installs. */
-	bool AddDynamicDrawTaker(std::string_view a_family, DynamicDrawTaker a_taker);
 
 	/**
 	 * @brief Adds a taker to the DrawTriShape detour, which the first call installs. Takers are asked in order and the first that
@@ -172,8 +151,6 @@ namespace DCLF::Family
 		std::uint32_t drawn = 0;
 		std::uint32_t pendingType = kNone;  // the last pass's geometry type while its draw has not reached DrawTriShape
 		std::uint32_t otherTypes = 0;  // a bit each
-		// Set when the family also takes DrawData copy draws, so a particles pass is no shortfall.
-		bool dynamicDraws = false;
 
 		void Begin() { *this = {}; }
 		/**
@@ -200,9 +177,6 @@ namespace DCLF::Family
 		RenderGraph::BufferRef vertexRef, indexRef;
 		std::uint64_t layout = 0;  // the vertex shader's mask and the geometry's VertexDesc
 		std::uint32_t stride = 0, firstIndex = 0, indexCount = 0;
-		// A dynamic draw's stream 1. Null for a static draw.
-		RenderGraph::BufferRef streamRef;
-		std::uint32_t streamStride = 0;
 	};
 
 	enum class GeometryResult : std::uint8_t
@@ -221,10 +195,6 @@ namespace DCLF::Family
 	 * the stride against the R32G32B32A32 position the vertex stage pulls. a_detail gets a refusal's numbers for the log.
 	 */
 	GeometryResult LatchGeometry(const TriShape* a_shape, std::uint32_t a_start, std::uint32_t a_triangles, std::uint64_t a_shaderVertexDesc,
-		std::uint32_t a_topology, Geometry& a_out, Owners& a_owners, std::string* a_detail = nullptr);
-
-	/** @brief LatchGeometry for a DrawData copy. Call at the draw, while the ring's current buffer is the one the engine would bind. */
-	GeometryResult LatchDynamicGeometry(const DynamicDrawData* a_data, std::uint32_t a_start, std::uint32_t a_triangles, std::uint64_t a_shaderVertexDesc,
 		std::uint32_t a_topology, Geometry& a_out, Owners& a_owners, std::string* a_detail = nullptr);
 
 	/** @brief The viewport SetDirtyStates would set, and its depth range. */

@@ -117,7 +117,6 @@ namespace RenderGraph::Engine::Skeleton
 		// Guest mode: the engine's own D3D11 work on these targets follows the clear, so the clear is D3D11's too.
 		constexpr std::array kGuestD3D11Clears{
 			PasslessClear{ false, ColourTarget::kWATER_DISPLACEMENT, "the engine's ripples draw into it" },
-			PasslessClear{ true, DepthTarget::kPOST_ZPREPASS_COPY, "a menu scene's draws read it" },
 		};
 
 		/**

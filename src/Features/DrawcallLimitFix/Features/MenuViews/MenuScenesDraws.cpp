@@ -1,4 +1,4 @@
-// The menu scenes family's render graph side. One client per batch at the EngineDraws anchor draws the latched draws in engine order.
+// The menu scenes family's render graph side. One client per batch at the EngineDraws anchor draws its draws in order.
 // The menu clients are steps of the UI stage in every frame kind; the world membranes' client is a step of the deferred+water stage.
 // The draw list is a frame input stored per run, so the stage's kept recording never changes with the draws.
 // The clients are declared at setup and registered by the next frame revision (frame revision plan, 6.19).
@@ -7,9 +7,9 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
+#include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
@@ -150,7 +150,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				for (std::uint32_t slice = 0; slice < client->depthSlices; ++slice)
 					bindings.depth[slice] = declared.View(slice);
 				bindings.inputs = client->inputs.Declare(a_builder);
-				// A particles draw pulls its positions from the engine's dynamic ring (EffectSceneConstants::streamRef).
+				// A geometry's buffer may be a chunk of the engine's dynamic ring.
 				::RenderGraph::Engine::Buffers::DeclareRingRead(a_builder);
 				return bindings;
 			}
@@ -350,7 +350,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				client->colours[index] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(target)));
 				client->colourFormats[index] = FormatOf(renderer->GetRuntimeData().renderTargets[target].RTV);
 				if (!client->colours[index] || !client->colourFormats[index]) {
-					logger::warn("[DCLF] menu scenes: render target {} cannot be imported; the {} batch stays the engine's", target, client->id);
+					logger::warn("[DCLF] menu scenes: render target {} cannot be imported; the {} batch is not drawn", target, client->id);
 					return nullptr;
 				}
 			}
@@ -364,7 +364,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				client->depthSlices = (std::min)(desc.ArraySize, kMaxShadowSlices);
 			}
 			if (!client->depth || !client->depthFormat || !client->depthSlices) {
-				logger::warn("[DCLF] menu scenes: depth target {} cannot be imported; the {} batch stays the engine's", client->depthTarget, client->id);
+				logger::warn("[DCLF] menu scenes: depth target {} cannot be imported; the {} batch is not drawn", client->depthTarget, client->id);
 				return nullptr;
 			}
 			ListInputs(a_view, client->inputs);
@@ -440,7 +440,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		state.effect.Prebuild();
 		state.water.Prebuild();
 		if (!::RenderGraph::Engine::GraphMode()) {
-			logger::warn("[DCLF] menu scenes: needs graph mode; the menu scenes stay the engine's");
+			logger::warn("[DCLF] menu scenes: needs graph mode");
 			return true;
 		}
 		namespace RF = ::RenderGraph::Frame;
@@ -453,10 +453,10 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			// The targets are imported above. A target made again later is another import, which CanTake refuses.
 			state.clients.Declare<Family::NoKey>(
 				v, client, RF::DependsOn(), [](const RF::Inputs&) -> std::optional<Family::NoKey> { return Family::NoKey{}; },
-				[client](const Family::NoKey&, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_desc); }, "that batch stays the engine's");
+				[client](const Family::NoKey&, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_desc); }, "that batch is not drawn");
 		}
-		// Native draws the local map itself: its programs are queued now, so its first render draws every pass.
-		if (::RenderGraph::Engine::Native::Active() && ViewEnabled(View::LocalMap))
+		// The local map's programs are queued now, so its first render draws every pass.
+		if (ViewEnabled(View::LocalMap))
 			Native::QueueLocalMapPrograms();
 		return true;
 	}
@@ -464,18 +464,18 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 	bool CanTake(View a_view)
 	{
 		const auto& state = GetState();
-		// Until a revision registers the client, the engine draws the batch.
+		// Until a revision registers the client, nothing draws the batch.
 		const auto& client = state.clients.Registered(static_cast<std::size_t>(a_view));
 		if (!client)
 			return false;
-		// A target made again after a resolution change is another import, so the batch stays the engine's until the next start.
+		// A target made again after a resolution change is another import, so the batch is not drawn until the next start.
 		bool same = FrameAnchors::EngineTexture(FrameAnchors::Depth(client->depthTarget)) == client->depth;
 		const auto targets = TargetsOf(a_view);
 		for (std::uint32_t i = 0; i < client->colourCount && same; ++i)
 			same = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(targets[i]))) == client->colours[i];
 		if (!same) {
 			if (!std::exchange(client->targetLogged, true))
-				logger::warn("[DCLF] menu scenes: a target changed since the {} client registered; that batch stays the engine's", client->id);
+				logger::warn("[DCLF] menu scenes: a target changed since the {} client registered; that batch is not drawn", client->id);
 			return false;
 		}
 		return state.clients.Held(*client, SegmentOf(a_view));
@@ -545,7 +545,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 	std::string Status()
 	{
 		const auto& state = GetState();
-		if (!AnyEnabled())
+		if (!::RenderGraph::Engine::GraphMode())
 			return "off (not graph mode)";
 		return fmt::format("{} runs ({} drawn), {} draws, {} Utility, {} Lighting, {} Effect and {} Water programs", state.clients.Runs(), state.clients.Executed(),
 			state.clients.Draws(), state.utility.Built(), state.lighting.Built(), state.effect.Built(), state.water.Built());
@@ -554,6 +554,62 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 
 namespace DCLF::Features::MenuViews::Scenes
 {
+	namespace
+	{
+		constexpr std::array<std::int32_t, 1> kLocalMapTargets{ kLocalMapSwapTarget };
+		constexpr std::array<std::int32_t, 4> kMenuTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget };
+		// An item menu's model (scene types 0-2 and 7) draws straight into the back buffer its menu's movie drew into.
+		// UI3DSceneManager::Render (AE 0x140972590) binds no colour target for it. TAA's UI form then reads the back buffer.
+		constexpr std::array<std::int32_t, 5> kMenuColourTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget,
+			kFramebufferTarget };
+		// The world pass's forward targets after the deferred composite (Deferred::EndDeferred restores them): kMAIN, the motion vectors and
+		// the normals target, which alternates between the two TAA mask targets (WorldPass::NormalsTarget).
+		constexpr std::array<std::int32_t, 4> kWorldTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget };
+	}
+
+	const char* NameOf(View a_view)
+	{
+		switch (a_view) {
+		case View::LocalMap:
+			return "local-map";
+		case View::LocalMapFog:
+			return "local-map-fog";
+		case View::MenuDepth:
+			return "menu-depth";
+		case View::MenuColour:
+			return "menu-colour";
+		case View::MenuShadow:
+			return "menu-shadow";
+		case View::WorldMembrane:
+			return "world-membrane";
+		default:
+			return "?";
+		}
+	}
+
+	std::span<const std::int32_t> TargetsOf(View a_view)
+	{
+		if (a_view == View::LocalMap || a_view == View::LocalMapFog)
+			return kLocalMapTargets;
+		if (a_view == View::MenuShadow)
+			return {};
+		if (a_view == View::MenuColour)
+			return kMenuColourTargets;
+		if (a_view == View::WorldMembrane)
+			return kWorldTargets;
+		return kMenuTargets;
+	}
+
+	bool ViewEnabled(View a_view)
+	{
+		return a_view == View::WorldMembrane ? WorldMembranesEnabled() : ::RenderGraph::Engine::GraphMode();
+	}
+
+	std::uint32_t SegmentOf(View a_view)
+	{
+		return static_cast<std::uint32_t>(a_view == View::WorldMembrane ? ::RenderGraph::Frame::SegmentId::Deferred : ::RenderGraph::Frame::SegmentId::Ui);
+	}
+
 	std::uint64_t Run::Hash() const
 	{
 		Util::Fnv1a hash;

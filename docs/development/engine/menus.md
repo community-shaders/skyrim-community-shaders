@@ -1,19 +1,12 @@
-# P5.8 and P5.9: the menu scenes as DCLF views
+# The menu scenes
 
-Reverse engineered with GhidraMCP on
-SE 1.5.97 and AE 1.6.1170 (2026-11-10). IDs are Address Library IDs. The code is `src/Features/DrawcallLimitFix/Features/MenuViews/` and
-the switches are `CS_ORG_MENU3D=1` and `CS_ORG_MAP=1` (default off).
+Reverse engineered with GhidraMCP on SE 1.5.97 and AE 1.6.1170. IDs are Address Library IDs. The code is
+`src/Features/DrawcallLimitFix/Features/MenuViews/`.
 
-**State (2026-11-12, Phase 5.5.7):** the menu scenes are an engine draw family, as the water and the shadow masks are
-(Core/Engine/Family), not DCLF views: the local map's batches with `CS_ORG_MAP=1`, a menu model's depth and colour batches with
-`CS_ORG_MENU3D=1` (MenuScenes*.cpp, below). Neither scene is vouched for any more. The probe (stage 1) stays as a diagnostic.
-
-**Why not DCLF views.** Every census draw under the menu 3D vouch is the loading-screen and main-menu model (scheme 4). It renders on
-the serving thread during a load and at the main menu, where the probe logs `DCLF's scene has no publication`: DCLF's tables are frozen
-in a load, so a DCLF view has no members there. A menu model is a handful of draws, so latching the engine's draws costs little. The
-`ID 84959`/`84961` draws the census shows in the same windows are not menu 3D: they are Scaleform (`GFxMovieRoot::Display`, AE 83789,
-from the shared menu PostDisplay, AE 53317, which calls `uiMovie->Display()` before `UI3DSceneManager::Render`), outside the vouch's
-scope and Scaleform's (5.5.8, a movie into kMAIN).
+In graph mode CS draws every menu scene itself (`MenuScenesNative.cpp`, `MenuScenesLocalMap.cpp`, `MenuScenesShadows.cpp`): it computes
+each draw's constants and states from the scene graph, the menu's lights and its camera, and one client per batch draws them
+(`MenuScenesDraws.cpp`). `UI3DSceneManager::Render` and `LocalMapRenderer::Render` are detoured and not entered. They are no DCLF views:
+the loading-screen and main-menu model renders while DCLF's tables are frozen by a load, so a view would have no members there.
 
 ## RE
 
@@ -24,19 +17,18 @@ makes (R9). Checked again on SE: Precipitation::RenderMask, the decal occlusion 
 `Main::RenderDepth`, `Main::RenderWorld`, `LocalMapRenderer::Render` (twice), `UI3DSceneManager::Render`, `BSCubeMapCamera::RenderFaces`,
 `BSShadowLight::RenderShadowmap`. So the menu scenes are two functions, and nothing else:
 
-| Scene | Renders through | DCLF today |
+| Scene | Renders through | Drawn by |
 | --- | --- | --- |
-| Inventory, barter, container, gift, magic, crafting item previews | `Inventory3DManager::Render` (SE 50882 `0x140887750`, AE 51755 `0x140927560`) -> `UI3DSceneManager::Render(mgr, this+0x34, NULL, 0)` | not claimed |
-| Journal book, book, stats constellations, lockpicking, main menu and loading-screen model | `JournalMenu`, `BookMenu`, `StatsMenu`, `LockpickingMenu`, `MistMenu` PostDisplay -> `UI3DSceneManager::Render` | not claimed |
-| Local map | `LocalMapRenderer::Render` (SE 16094 `0x1401f5b10`, AE 16335 `0x140242e00`), from `LocalMapMenu` | not claimed |
+| Inventory, barter, container, gift, magic, crafting item previews | `Inventory3DManager::Render` (SE 50882 `0x140887750`, AE 51755 `0x140927560`) -> `UI3DSceneManager::Render(mgr, this+0x34, NULL, 0)` | CS (`Scenes::Native`) |
+| Journal book, book, stats constellations, lockpicking, main menu and loading-screen model | `JournalMenu`, `BookMenu`, `StatsMenu`, `LockpickingMenu`, `MistMenu` PostDisplay -> `UI3DSceneManager::Render` | CS (`Scenes::Native`) |
+| Local map | `LocalMapRenderer::Render` (SE 16094 `0x1401f5b10`, AE 16335 `0x140242e00`), from `LocalMapMenu` | CS (`Scenes::Native`) |
 | World map | `Main::Draw` with the map camera (no menu render path) | DCLF's main view (GeometryPort writes the WorldMap rows) |
 | Race menu | `Main::Draw` with `RaceSexCamera` (a camera state, SE `0x1408af910`..; no menu render path) | DCLF's main view (the player as an actor) |
 
 Renamed in Ghidra: `LocalMapRenderer__Render` (SE and AE), `MistMenu__PostDisplay`, `StatsMenu__PostDisplay`, `BookMenu__PostDisplay`,
 `JournalMenu__PostDisplay`, `LockpickingMenu__PostDisplay`, `ImageSpaceFill__DrawToTarget` (SE `0x1412ee4a0`, below).
 
-So the race menu and the world map need no view of their own: their geometry is the main view's. What they need is checked by the
-census (`CS_DCLF_CENSUS=1`) and the shots, below.
+So the race menu and the world map need no view of their own: their geometry is the main view's.
 
 ### Does the world frame run under a menu
 
@@ -44,7 +36,7 @@ Main's frame (SE `0x1405b1020`) calls `MenuManager::sub` (SE `0x140ebe220`): tru
 flag 0x20). Then the world is not drawn: `FUN_1405b1650` renders it once (`Main::Draw` mode 0xE, while the player has 3D) and
 `FUN_1412e2550` composites the frozen frame every frame after. Otherwise `Main::Draw` runs (`FUN_1405b1710`). `UI::Render`
 (`UI__DrawInterface`, 79947) runs after either. **DCLF's frame starts in Main::Draw**, so under a freeze-frame menu DCLF has no frame
-at all. Which menus freeze is not read here; the probe logs it per render (`world frame no (freeze-frame menu open)`).
+at all. Which menus freeze is not read here.
 
 ### UI3DSceneManager::Render (SE 51855 `0x1408d2390`, AE 52727 `0x140972590`)
 
@@ -66,7 +58,7 @@ In order:
 6. **Stencil mode 2, ref 0xFF** (write bit 0, ALWAYS REPLACE; RSS +0x90 / +0x94).
 7. With TAA and scheme 1, 2 or 7: `RT1 = kMOTION_VECTOR` cleared to 0 (`ApplyState`).
 8. Scheme 4: depth kMAIN (CLEAR, or RESTORE with keepDepth), `RT0 = kMAIN` cleared. Other schemes leave RT0 as `UI::Render` bound it.
-9. **`SubmitAccumulator(cam, acc+0x10, flags | 0x200)`** (SE +0x658, AE +0x659): the model's draws. The probe's hook.
+9. **`SubmitAccumulator(cam, acc+0x10, flags | 0x200)`** (SE +0x658, AE +0x659): the model's draws.
 10. `FUN_1412cca10(acc, 5)` (AE `0x1414b4ae0`), the accumulator's reset.
 11. With TAA: `SetDirtyStates`, **stencil mode 28 (0x1C), ref 0xFF** (NOT_EQUAL on bit 0), then `ImageSpaceFill__DrawToTarget`
     (SE `0x1412ee4a0`, AE `0x1414d8190`; SE +0x710, AE +0x713) on ImageSpaceManager+0x1E0 with the fill (1, 0, 0, 1) into **render
@@ -98,110 +90,32 @@ writing stencil bit 0 for the TAA mask fill that follows.
 3. Depth kMAIN CLEAR, `RT0 = kLOCAL_MAP_SWAP (0x11)` CLEAR, **`SubmitAccumulator(cam, acc (+0x302C8), 0)`** (SE +0x340, AE +0x342): the
    land and objects.
 4. If `DAT_141db3ec8`: render mode 0x13, the **fog-of-war root** (+0x30358, not the water) culled, depth mode 8, `RT0 = 0x11` RESTORE,
-   **`SubmitAccumulator` again** (SE +0x430, AE +0x433), then depth mode 3. The probe names this batch `local map water`; it is the fog.
+   **`SubmitAccumulator` again** (SE +0x430, AE +0x433), then depth mode 3. This batch is the fog.
 5. Unbinds depth, sets the fog-of-war parameters (+0x302D0, `FUN_1412d66f0`), **ImageSpace effect 0x62 (`BSImagespaceShaderLocalMap`)
    from 0x11 into kLOCAL_MAP (0x10)**, restores the state. ISLocalMap reads the colour's luminance and edges and the alpha's fog.
 
 No stencil.
 
-## Design, scene by scene
+## How CS draws them
 
-Rules the design keeps: a view is registered at install with a fixed shape, so opening a menu never registers a client or changes a
-shape (no graph rebuild); a scene is withheld only when its view claims every geometry of it; anything else the engine draws.
-
-### The probe (written, stage 1)
-
-At each menu scene's SubmitAccumulator (main thread only) `MenuViewsProbe.cpp` reads the targets, depth and stencil mode the engine set,
-the camera's projection, whether DCLF's frame ran since the scene's last render (its frame number moved) and whether a freeze-frame menu
-is open, and for menu 3D the scheme's root geometry: how many are Lighting, skinned, tracked by DCLF's installed tables and claimed by a
-set phase. A change logs one line with a verdict (the first input a view lacks). It never withholds and registers no graph client. It
-is a diagnostic: it runs only with `CS_ORG_MENU3D=1` or `CS_ORG_MAP=1`. DCLF's tables are scanned only when the menu root's geometry
-changes, or every 300 renders, not at every menu render. The manager's +0x38 and +0x90 are CommonLib's members, checked in Ghidra on
-both runtimes (`Render` reads both there).
-
-Expected first results: menu 3D's geometry is not tracked (no view names the menu roots as category roots yet), and the inventory may
-have no DCLF frame (if it freezes the world).
-
-### The local map as an engine draw family (written)
-
-`Features/MenuViews/MenuScenes.h`, `MenuScenesCapture.cpp`, `MenuScenesDraws.cpp`, on with `CS_ORG_MAP=1`:
-- Thunks on the two SubmitAccumulator calls (step 3 and 4) open a batch (views `local-map` and `local-map-fog`). DrawTriShape (the
-  families' one detour) latches each BSUtilityShader draw of the base texture or fog technique, and the land's Lighting draws (the
-  Lighting program, below): the engine constants, the alpha reference, the slots with their samplers, the geometry by device address,
-  the engine's blend, depth-stencil and raster states, the viewport. Then `Engine::ApplyPendingState`, so the render's clears land before the run.
-- After the batch the EngineDraws anchor runs the client of its view (`cs.menu-scenes.local-map`, `cs.menu-scenes.local-map-fog`,
-  made at setup, orders 5 and 6): one draw a latched draw into kLOCAL_MAP_SWAP with kMAIN's depth, in the engine's order.
-- A pass of a shader with no program (watched SetupGeometry of DistantTree: tree LOD), a non-TriShape pass, or a refused draw ends
-  the latched part: it runs, and the rest is handed back to the engine unvouched, as every family's is (the census names it).
-- The ImageSpace effect (step 5) is the ImageSpace port's.
-
-### Menu 3D as an engine draw family (written)
-
-The same family at `UI3DSceneManager::Render`, on with `CS_ORG_MENU3D=1`: two batches, each one engine call.
-- `menu-depth`: the depth pass with keepDepth, `StartAccumulating(camera, depth accumulator +0x18, flags | 0x20)` (SE 51855 +0x43A, AE
-  52727 +0x435): Utility RENDER_DEPTH into kMAIN's depth.
-- `menu-colour`: the colour pass, `SubmitAccumulator(camera, colour accumulator +0x10, flags | 0x200)` (SE +0x658, AE +0x659): Lighting
-  and Effect, into RT0-RT2 as UI::Render and step 8 bound them, with kMAIN's depth and the stencil write (mode 2, ref 0xFF) the
-  engine's depth-stencil state describes. The clients import kMAIN, kMOTION_VECTOR and the TAA masks (4, 5); a draw whose RT0 is the
-  framebuffer (the inventory's and the other in-game menus') is refused until the framebuffer is an import.
-- Between them the shadow masks (AE 52728, at +0x461) are the shadow mask family's batch.
-- Programs, all keyed by a descriptor whose defines serve both stages:
-  - Utility.hlsl's `UTILITY_ORG_SCENE` (the vertex descriptor): RENDER_DEPTH and the shadow maps besides the local map's techniques.
-  - Lighting.hlsl's `LIGHTING_ORG` and Effect.hlsl's `EFFECT_ORG` (the pixel descriptor, which holds the vertex one's bits): the
-    constants are latch statics by their packoffsets, VS_PerFrame is the shared FrameBuffer, CS's permutation block is latched per
-    draw (Permutation.hlsli's `ORG_LATCHED_PERMUTATION`), the slots come from the heap (the register declarations stay for DCLF's
-    source rewrite, `PulledSource.cpp`; the ORG copies sit under their own `#if`), and the vertex is pulled.
-  - A skinned draw's palettes (VS b9, b10) are latched with it and read by row (Skinned.hlsli's `ORG_LATCHED_BONES`).
-  - The world's CS features are off in the Lighting and Effect builds: a menu scene has none of their frame inputs. So a menu model
-    shades as the vanilla shader with CS's material path, which may differ from the D3D11 path where a feature still applies.
-  - Lighting and Effect programs are not precompiled per descriptor (CS loads thousands): a key is built at its first draw on the render
-    thread, then prebuilt from the manifest in the next session.
-- An Effect draw with indexed texture coordinates (b11) is refused. The TAA mask fill (step 11) and the HDR chain (step 12) are
-  ImageSpace's.
+- **Batches** (`Scenes::View`): `local-map`, `local-map-fog`, `menu-depth`, `menu-colour`, `menu-shadow`, each a client of the
+  `EngineDraws` anchor in the UI stage, made at setup. Opening a menu registers nothing and rebuilds no graph. A target made again
+  after a resolution change leaves its batch undrawn until the next start.
+- **What CS runs of the engine's render**: the update half (the scheme's lights into the menu's scene node, the root's update, the scene
+  node's light update). The cull, the passes and their order, the constants, the states and the clears are CS's.
+- **A draw CS cannot compute is fatal**, since nothing else would draw it. One whose program still builds or whose texture still
+  streams in is left out of that render.
+- **After the colour batch**: the HDR effect for a scheme with an ImageSpace override (step 12), as an ImageSpace step.
+- **Programs**, keyed by a descriptor whose defines serve both stages: Utility.hlsl's `UTILITY_ORG_SCENE`, Lighting.hlsl's `LIGHTING_ORG`
+  and Effect.hlsl's `EFFECT_ORG`, Water.hlsl's for the local map. The world's CS features are off in them, since a menu scene has none
+  of their frame inputs. A key is built at its first draw, then prebuilt from the manifest in the next session.
 
 ### World map and race menu (no view needed)
 
-Both are DCLF's main view. To check: the census's report while the menu is open (the main view's residue only: no Lighting member drawn
-by the engine), and the shots against the engine path. The world map's clouds and the race menu's face morphs are the risks to look at.
-
-### Boundary with p5-loading
-
-Scheme 4 (MistMenu: the main menu and the loading-screen model) renders on the ServingThread during loading screens. The probe skips
-renders off the main thread (counted as such); the loading model is the p5-loading lane's.
-
-## What can trigger a graph rebuild
-
-- The probe: nothing (no client, no import).
-- The local map family: two clients registered at setup with every input fixed, joined at the setup's build point; a target made
-  again (a resolution change) leaves the batches to the engine until the next start, as the shadow mask family does. Nothing
-  registers during play.
-
-## Test plan
-
-1. `menus-org0.env` and `menus-org1.env` (`tools/cs-ab/scenarios/`): Whiterun, then the inventory, magic, stats and journal menus, the
-   world map, and `showracemenu` last. The shots must match (the engine draws every menu scene on both).
-2. Log (org1): `[DCLF] menu views: probe on`, `hooks installed (menu 3D on, local map on)`, then one `[DCLF] menu views: menu 3D scheme
-   ...` line per scheme shape. Read from them: whether the inventory has a DCLF frame (`world frame yes/no`, `freeze-frame menu open`),
-   the targets (RT0 1 or 0), the stencil mode (2, ref 0xff), the geometry counts and the verdict. The local map needs its tab opened by
-   hand (no test command), then `[DCLF] menu views: local map ...` (orthographic, RT0 17, depth 0).
-3. The census (both): with the world map and the race menu open, no Lighting member drawn by the engine.
-4. The local map (org1, tab opened by hand): `[DCLF] menu scenes: the first cs.menu-scenes.local-map run drawn by the graph` and the
-   same for `local-map-fog`; the map's shot against org0's. A `[DCLF] menu scenes: the engine draws ...` line names each refusal.
-5. Menu 3D (org1 with `CS_ORG_MENU3D=1`): `the first cs.menu-scenes.menu-depth run` and `menu-colour run drawn by the graph` at the main
-   menu and the loading screens; their shots against org0's (the world's CS features are off on the menu models). The census's load
-   windows should show no Lighting, Effect or Utility depth draw under `UI3DSceneManager::Render`.
+Both are DCLF's main view.
 
 ## The menu scene's shadow masks
 
-The residue census's Utility draws in the inventory (about 1.7 a frame, `52728+0x1E5` under UI3DSceneManager::Render, RT
-`kSHADOW_MASK`, no depth) are not the model's draws: UI3DSceneManager::Render calls the menu scene's shadow masks (SE 51856 at +0x466,
-AE 52728 at +0x461), one BSUtilityShader pass over the screen quad per menu light that casts shadows, before step 6's stencil. They are
-drawn on the graph by the shadow mask family with `CS_ORG_SHADOW_MASK=1` (shadow-mask.md, its `menu` view), which needs none of
-the menu 3D view below. The model's own Lighting draws, step 9, stay the engine's until that view exists.
-
-## Not done
-
-- The framebuffer as an import, so the in-game menus' models (RT0 the framebuffer) are taken too.
-- The menu lights' shadow maps, if a menu scene draws them into kSHADOWMAPS inside a batch: a draw whose depth is not kMAIN's is refused.
-- The local map's land and tree LOD: the land's Lighting passes are taken with the Lighting program; tree LOD (DistantTree) ends the batch.
-- No item is selected in the inventory scenario (no test command selects one), and the local map tab needs opening by hand.
+`UI3DSceneManager::Render` draws the menu scene's shadow masks (SE 51856 at +0x466, AE 52728 at +0x461) before step 6's stencil: one
+BSUtilityShader pass over the screen quad per menu light that casts shadows, into `kSHADOW_MASK` without depth. The shadow mask family
+draws them (shadow-mask.md, its `menu` view).
