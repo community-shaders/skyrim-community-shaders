@@ -520,6 +520,14 @@ namespace DCLF
 		for (const auto& selected : frame.locals)
 			if (selected.light != frame.sun && focusFlags[selected.light])
 				frame.focusHosts.push_back(selected.light);
+		// The loop above can leave two hosts, as the engine's does: last frame's, and an earlier light that took the role because the loop
+		// forgot it was held. Both would draw into the same focus slices, so the first one keeps them. The other's own map still has the
+		// focus targets.
+		if (frame.focusHosts.size() > 1) {
+			for (const auto* light : std::span(frame.focusHosts).subspan(1))
+				const_cast<RE::BSShadowLight*>(light)->GetRuntimeData().drawFocusShadows = false;
+			frame.focusHosts.resize(1);
+		}
 		// Prune lights that are gone, because a freed light's address may be reused.
 		if (focusFlags.size() > 64) {
 			std::unordered_map<const RE::BSShadowLight*, bool> live;

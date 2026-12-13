@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -18,11 +19,12 @@ namespace DCLF::Direct
 
 namespace DCLF
 {
-	/** @brief How the pipeline is chosen: by the cell (Auto), or per kind of cell (Manual). */
-	enum class PipelineMode : std::uint8_t
+	/** @brief Which pipeline draws a cell (Draws::CpuPipelineForCell). A device without counted indirect draws always takes Cpu. */
+	enum class Pipeline : std::uint8_t
 	{
-		Auto,    // exteriors GPU-driven, interiors CPU-driven; both CPU-driven on a legacy-binding GPU (CpuExteriorsByDefault)
-		Manual,  // ToggleSet::interiorCpu, exteriorCpu
+		Auto,  // interiors CPU-driven, exteriors GPU-driven unless the GPU runs that pipeline badly
+		Gpu,
+		Cpu,
 	};
 
 	/**
@@ -37,11 +39,8 @@ namespace DCLF
 		std::uint8_t cullMode = 0;
 
 		// The pipeline. CPU-driven means draws culled on the CPU and recorded as direct draws into DXVK's command buffer.
-		// Changing it changes the graph's conditions at the Begin that adopts it. dclf:pipeline=auto|manual|gpu|cpu.
-		PipelineMode pipelineMode = PipelineMode::Auto;
-		// Manual's choice for interiors and exteriors. true means CPU-driven.
-		bool interiorCpu = true;
-		bool exteriorCpu = false;
+		// Changing it changes the graph's conditions at the Begin that adopts it. dclf:pipeline=auto|gpu|cpu.
+		Pipeline pipeline = Pipeline::Auto;
 		// dclf:cpu-record: the per-frame views' Direct::RecordMode, 0 Serial, 2 Indirect. 1 was Parallel and reads as Indirect.
 		std::uint8_t cpuRecord = 2;
 
@@ -58,24 +57,11 @@ namespace DCLF
 	/** @brief The CPU pipeline's state in a_set. Main is always per frame. */
 	Direct::Mode ModeOf(const ToggleSet& a_set);
 
-	/**
-	 * @brief Whether Auto draws exteriors CPU-driven too: on a GPU with the legacy binding model (D3D12 resource heap tier 1, or
-	 * Vulkan without bindless descriptors: NVIDIA Pascal and older). There the GPU pipeline's culling and pulled bindless draws cost
-	 * more than the CPU pipeline (GTX 1070 Ti, native D3D12: about 2.3 ms of the frame), and its build pass lost the device in about a
-	 * third of the perf runs. False until the render graph's device exists.
-	 */
-	bool CpuExteriorsByDefault();
+	/** @brief A pipeline's name in settings, test commands and reports: "auto", "gpu" or "cpu". */
+	std::string_view PipelineName(Pipeline a_pipeline);
 
-	/** @brief Whether a_set draws a cell of a_interior CPU-driven. Auto does interiors on the CPU and exteriors on the GPU. */
-	inline bool CpuPipelineFor(const ToggleSet& a_set, bool a_interior)
-	{
-		if (a_set.pipelineMode == PipelineMode::Auto)
-			return a_interior || CpuExteriorsByDefault();
-		return a_interior ? a_set.interiorCpu : a_set.exteriorCpu;
-	}
-
-	/** @brief Applies a pipeline value: "auto", "manual", "gpu" or "cpu". Returns false for an unknown value, leaving a_set unchanged. */
-	bool ApplyPipeline(ToggleSet& a_set, std::string_view a_value);
+	/** @brief The pipeline a_name names, or nothing. */
+	std::optional<Pipeline> PipelineOf(std::string_view a_name);
 
 	/** @brief A Direct::ViewType's name in toggles and reports, or empty past the last. */
 	std::string_view CpuViewName(std::size_t a_view);

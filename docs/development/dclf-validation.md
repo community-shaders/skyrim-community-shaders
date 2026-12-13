@@ -55,12 +55,11 @@ only `0` turns it off. Parity, diagnostic and test switches are off unless set.
 | --- | --- | --- |
 | `CS_DCLF` | on (unless 0) | `0`: DCLF does not install. Graph mode cannot run without it, and outside graph mode DCLF never installs. |
 | `CS_DCLF_CULL` | `occlusion` (`frustum` on AMD) | `off`, `frustum` or `occlusion`: GPU culling. `off` and `frustum` count as a reduced featureset. AMD defaults to `frustum` while its HZB reads back empty (dclf-open-defects.md). |
-| `CS_DCLF_PIPELINE` | `auto` | `auto`: exteriors GPU-driven, interiors CPU-driven; `manual`, `gpu` or `cpu` (dclf-architecture.md, "The CPU-driven pipeline"). Live: `dclf:pipeline=auto\|manual\|gpu\|cpu`, from the next build point. |
+| `CS_DCLF_PIPELINE` | `auto` | `auto`: exteriors GPU-driven, interiors CPU-driven; `gpu` or `cpu`: every cell (dclf-architecture.md, "The CPU-driven pipeline"). Live: `dclf:pipeline=auto\|gpu\|cpu`, from the next build point. |
 | `CS_DCLF_CPU_RECORD` | `indirect` on every vendor | `serial`: the CS thread records each draw. `indirect`: the cull jobs write draws (needs pulled colour, 0.21 ms of GPU time on an RTX 5080). Live: `dclf:cpu-record=indirect\|serial`. |
 | `CS_DCLF_CPU_BATCH` | 4096 | The CPU pipeline's batch lanes, rounded up to a multiple of 8. Live: `dclf:cpu-batch=`. |
 | `CS_DCLF_PLAIN_SNOW_SPARKLE` | on (unless 1) | `0`: a snow layer with a plain material (vanilla glaciers and ice) draws without sparkle instead of the Snow class's default. See [the engine bugs](#in-the-engine). |
 | `CS_DCLF_TREE_LIST_ALL` | **off** | `1`: the tree manager's list loop gets DCLF's verdict for every `BSTreeNode` DCLF lists; off: for the stood-in trees alone. |
-| `CS_DCLF_EFFECT_RIGID_SKINS` | **off** | `1`: effect meshes with a skin instance whose pass has no Skinned bit (the property without `kSkinned`) are DCLF's, each partition drawn with the unskinned vertex stage and the geometry's world, as the engine draws them; `0` they stay the engine's (`effect-variant (skinned)`). |
 | `CS_DCLF_WORLD_MEMBRANES` | **on** | CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite; native from the game half's copy (`TicketPart::WorldMembranes`). `0`: graph modes draw none. |
 | `CS_DCLF_TEX_STREAM` | on (unless 0) | `0`: the game's textures stay whole, not shells with streamed mip windows. Read at the first texture load ([texture-streaming.md](./texture-streaming.md)). |
 | `CS_DCLF_TEX_DISTANCE` | the menu's | `0`: texture streaming has no distance floor, over the menu's setting. |

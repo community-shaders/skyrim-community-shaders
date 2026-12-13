@@ -72,7 +72,7 @@ namespace DCLF
 				logger::info("[TextureStreaming] left to the engine: {} loads, {} of them failed", stats.passedThrough, stats.engineFailures);
 				logger::info("[TextureStreaming] builds: {} first windows (read {} ms, create {} ms in all), {} later (read {} ms, create {} ms in all)", stats.baseBuilds, stats.baseReadMicroseconds / 1000,
 					stats.baseCreateMicroseconds / 1000, stats.otherBuilds, stats.otherReadMicroseconds / 1000, stats.otherCreateMicroseconds / 1000);
-				logger::info("[TextureStreaming] render graph windows: {} made, installed in {} frames, {} built on D3D11 instead", stats.graphWindows, stats.graphInstallFrames, stats.graphRetried);
+				logger::info("[TextureStreaming] render graph windows: {} made, installed in {} frames", stats.graphWindows, stats.graphInstallFrames);
 				return true;
 			}
 			if (a_command.rfind("dclf:tex-force=", 0) == 0) {
@@ -299,16 +299,13 @@ namespace DCLF
 				a_toggles.cullMode = value == "occlusion" ? 2 : value == "frustum" ? 1 : 0;
 				return true;
 			}
-			// CPU pipeline toggles. "dclf:pipeline=auto|manual|gpu|cpu" applies with the revision that carries it, and pipeline-interior and
-			// pipeline-exterior set Manual's choice. Also cpu-record=serial|indirect and cpu-batch, which applies from the next snapshot.
+			// "dclf:pipeline=auto|gpu|cpu" applies with the revision that carries it. Also cpu-record=serial|indirect and cpu-batch, which
+			// applies from the next snapshot.
 			if (command.rfind("dclf:pipeline=", 0) == 0) {
-				if (!DCLF::ApplyPipeline(a_toggles, command.substr(14)))
-					logger::warn("[DCLF] test command {}: not a pipeline (auto, manual, gpu, cpu)", command);
-				return true;
-			}
-			if (command.rfind("dclf:pipeline-interior=", 0) == 0 || command.rfind("dclf:pipeline-exterior=", 0) == 0) {
-				const bool cpu = command.substr(command.find('=') + 1) == "cpu";
-				(command[14] == 'i' ? a_toggles.interiorCpu : a_toggles.exteriorCpu) = cpu;
+				if (const auto pipeline = DCLF::PipelineOf(command.substr(14)))
+					a_toggles.pipeline = *pipeline;
+				else
+					a_error = fmt::format("{}: not a pipeline (auto, gpu, cpu)", command);
 				return true;
 			}
 			if (command.rfind("dclf:cpu-batch=", 0) == 0) {

@@ -1,6 +1,7 @@
 #include "FrameSummary.h"
 
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
+#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -14,9 +15,9 @@ std::vector<std::string> DCLF::Reports::FrameSummary()
 	std::vector<std::string> lines;
 	const auto active = DCLF::ActiveToggles();
 	const auto& stats = DCLF::Scene::Coordinator::Get().GetStats();
-	const auto pipelineOf = [&](bool a_interior) { return DCLF::CpuPipelineFor(active, a_interior) ? (active.cpuRecord == 0 ? "cpu serial" : "cpu indirect") : "gpu"; };
+	const auto pipelineOf = [&](bool a_interior) { return DCLF::Draws::CpuPipelineForCell(active, a_interior) ? (active.cpuRecord == 0 ? "cpu serial" : "cpu indirect") : "gpu"; };
 	std::string flags = fmt::format("Active: cull {}, pipeline {} (interiors {}, exteriors {})", active.cullMode,
-		active.pipelineMode == DCLF::PipelineMode::Manual ? "manual" : "auto", pipelineOf(true), pipelineOf(false));
+		DCLF::PipelineName(active.pipeline), pipelineOf(true), pipelineOf(false));
 	for (const auto& toggle : DCLF::ToggleTable())
 		flags += fmt::format(", {} {}", toggle.name, DCLF::ToggleValue(active, toggle) ? 1 : 0);
 	lines.push_back(std::move(flags));

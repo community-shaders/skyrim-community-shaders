@@ -1,20 +1,14 @@
 // Toggles: the flag table with seeds and menu entries, the packed active set, and its writes through a setting.
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 
-// volk must precede every Vulkan header in this translation unit.
-#include <rhi_interop_vulkan.h>
-
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"
-#include "RenderGraph/Backend.h"
-#include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/GraphHost.h>
+#include <algorithm>
 #include <atomic>
-
 #include <functional>
 
 namespace DCLF
@@ -33,8 +27,9 @@ namespace DCLF
 		// The packed word's low 32 bits: cullMode in the low two, then each flag in kToggles order.
 		constexpr std::uint32_t kFirstFlagBit = 2;
 		static_assert(kFirstFlagBit + std::size(kToggles) <= 32);
-		// The high word holds the pipeline state: pipelineMode, interiorCpu, exteriorCpu, cpuRecord.
-		constexpr std::uint32_t kPipelineModeBit = 32, kInteriorCpuBit = 33, kExteriorCpuBit = 34, kCpuRecordBit = 35;  // cpuRecord takes two bits
+		// The high word holds the pipeline and cpuRecord, two bits each.
+		constexpr std::uint32_t kPipelineBit = 32, kCpuRecordBit = 34;
+		constexpr std::string_view kPipelineNames[] = { "auto", "gpu", "cpu" };
 
 		constexpr std::string_view kCpuViewNames[] = { "main", "decal", "forward", "refraction", "sun", "spot", "point", "sky", "precipitation", "reflection",
 			"first-person", "water" };
@@ -55,8 +50,12 @@ namespace DCLF
 			ToggleSet set;
 			const auto& cull = SwitchValue(Switch::Cull);
 			set.cullMode = cull.empty() ? DefaultCullMode() : cull == "occlusion" ? 2 : cull == "frustum" ? 1 : 0;
-			if (const auto& pipeline = SwitchValue(Switch::CpuPipeline); !pipeline.empty() && !ApplyPipeline(set, pipeline))
-				logger::warn("[DCLF] CS_DCLF_PIPELINE={}: not a pipeline (auto, manual, gpu, cpu); auto", pipeline);
+			if (const auto& name = SwitchValue(Switch::CpuPipeline); !name.empty()) {
+				const auto pipeline = PipelineOf(name);
+				if (!pipeline)
+					logger::warn("[DCLF] CS_DCLF_PIPELINE={}: not a pipeline (auto, gpu, cpu); auto", name);
+				set.pipeline = pipeline.value_or(Pipeline::Auto);
+			}
 			const auto& record = SwitchValue(Switch::CpuRecord);
 			set.cpuRecord = static_cast<std::uint8_t>(record == "serial"   ? Direct::RecordMode::Serial :
 													  record == "indirect" ? Direct::RecordMode::Indirect :
@@ -82,30 +81,6 @@ namespace DCLF
 		return 2;
 	}
 
-	bool CpuExteriorsByDefault()
-	{
-		// -1 until the device answers, then 0 or 1 for the session.
-		static std::atomic<int> cached{ -1 };
-		if (const int value = cached.load(std::memory_order_acquire); value >= 0)
-			return value != 0;
-		const auto* host = RenderGraphRuntime::Get().Host();
-		if (!host)
-			return false;
-		::ShaderFeatureInfo features{};
-		if (!rhi::IsOk(host->Device().QueryFeatureInfo(&features.header)))
-			return false;
-		// Vulkan: Pascal reports unbounded tables, but without mutable descriptors BasicRHI runs it on the descriptor-sets model.
-		const bool legacy = ::RenderGraph::Backend::IsD3D12() ?
-		                        !features.unifiedResourceHeaps :
-		                        (!features.unboundedDescriptorTables ||
-									rhi::vulkan::GetBindingModel(host->Device()) == rhi::vulkan::BindingModel_DescriptorSets);
-		int expected = -1;
-		if (cached.compare_exchange_strong(expected, legacy ? 1 : 0, std::memory_order_acq_rel) && legacy)
-			logger::info("[DCLF] the GPU has the legacy binding model: the pipeline's auto mode draws exteriors CPU-driven too (CS_DCLF_PIPELINE=gpu "
-						 "for the GPU pipeline)");
-		return legacy;
-	}
-
 	Direct::Mode ModeOf(const ToggleSet& a_set)
 	{
 		Direct::Mode mode;
@@ -113,17 +88,15 @@ namespace DCLF
 		return mode;
 	}
 
-	bool ApplyPipeline(ToggleSet& a_set, std::string_view a_value)
+	std::string_view PipelineName(Pipeline a_pipeline)
 	{
-		if (a_value == "auto" || a_value == "manual") {
-			a_set.pipelineMode = a_value == "auto" ? PipelineMode::Auto : PipelineMode::Manual;
-			return true;
-		}
-		if (a_value != "gpu" && a_value != "cpu")
-			return false;
-		a_set.pipelineMode = PipelineMode::Manual;
-		a_set.interiorCpu = a_set.exteriorCpu = a_value == "cpu";
-		return true;
+		return kPipelineNames[static_cast<std::size_t>(a_pipeline)];
+	}
+
+	std::optional<Pipeline> PipelineOf(std::string_view a_name)
+	{
+		const auto found = std::ranges::find(kPipelineNames, a_name);
+		return found != std::end(kPipelineNames) ? std::optional(static_cast<Pipeline>(found - std::begin(kPipelineNames))) : std::nullopt;
 	}
 
 	std::string_view CpuViewName(std::size_t a_view)
@@ -161,9 +134,7 @@ namespace DCLF
 		for (std::uint32_t i = 0; i < std::size(kToggles); ++i)
 			bits |= (a_set.*kToggles[i].member ? 1u : 0u) << (kFirstFlagBit + i);
 		std::uint64_t word = bits;
-		word |= static_cast<std::uint64_t>(a_set.pipelineMode == PipelineMode::Manual ? 1u : 0u) << kPipelineModeBit;
-		word |= static_cast<std::uint64_t>(a_set.interiorCpu ? 1u : 0u) << kInteriorCpuBit;
-		word |= static_cast<std::uint64_t>(a_set.exteriorCpu ? 1u : 0u) << kExteriorCpuBit;
+		word |= static_cast<std::uint64_t>(a_set.pipeline) << kPipelineBit;
 		word |= static_cast<std::uint64_t>(a_set.cpuRecord & 3u) << kCpuRecordBit;
 		return word;
 	}
@@ -175,9 +146,7 @@ namespace DCLF
 		set.cullMode = static_cast<std::uint8_t>(bits & 3u);
 		for (std::uint32_t i = 0; i < std::size(kToggles); ++i)
 			set.*kToggles[i].member = ((bits >> (kFirstFlagBit + i)) & 1u) != 0;
-		set.pipelineMode = ((a_word >> kPipelineModeBit) & 1u) != 0 ? PipelineMode::Manual : PipelineMode::Auto;
-		set.interiorCpu = ((a_word >> kInteriorCpuBit) & 1u) != 0;
-		set.exteriorCpu = ((a_word >> kExteriorCpuBit) & 1u) != 0;
+		set.pipeline = static_cast<Pipeline>((a_word >> kPipelineBit) & 3u);
 		set.cpuRecord = static_cast<std::uint8_t>((a_word >> kCpuRecordBit) & 3u);
 		return set;
 	}

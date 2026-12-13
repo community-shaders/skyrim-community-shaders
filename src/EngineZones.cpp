@@ -89,7 +89,7 @@ namespace EngineZones
 		// Main::RenderPlayerView's calls of RenderWorld, RenderPostProcess and RenderFirstPersonView are not listed: they go to CS's
 		// drivers in native, and the sites inside the functions count the engine's work where it still runs. Its call of ClearMasks is
 		// not listed either: native does not make it (FirstPersonHooks.cpp).
-		// Main::DrawFrame's world call of Main::RenderScene (AE +0x4C8) is not listed: it goes to CS's driver in native
+		// Main::DrawFrame's calls of Main::RenderScene (AE +0x284 and +0x4C8) are not listed: they go to CS's driver in native
 		// (Native/RenderScene.h), and the sites inside RenderScene and RenderPlayerView count the engine's skeleton wherever it still runs.
 		constexpr Site kSites[] = {
 			{ 35556, 0x39, 75458, 36555, 0x39, 77243, Role::Helper, "Renderer::Lock (in Main::DrawFrame)" },
@@ -101,7 +101,6 @@ namespace EngineZones
 			{ 35556, 0x1E6, 100856, 36555, 0x1EA, 107646, Role::Helper, "AE 107646 (in Main::DrawFrame)" },
 			{ 35556, 0x202, 51363, 36555, 0x207, 52210, Role::Helper, "AE 52210 (in Main::DrawFrame)" },
 			{ 35556, 0x211, 79938, 36555, 0x217, 82075, Role::Helper, "Main::FreezeTest #1 (in Main::DrawFrame)" },
-			{ 35556, 0x225, 35558, 36555, 0x284, 36558, Role::Render, "Main::RenderScene #1 (in Main::DrawFrame)" },
 			{ 35556, 0x252, 100412, 36555, 0x2C3, 107130, Role::Helper, "AE 107130 (in Main::DrawFrame)" },
 			{ 35556, 0x363, 99025, 36555, 0x329, 105676, Role::Render, "ImageSpaceManager::RenderEffect #1 (in Main::DrawFrame)" },
 			// Not a render function: it only reads the job serving thread's state (+0x6c) to decide whether DrawFrame waits for the UI

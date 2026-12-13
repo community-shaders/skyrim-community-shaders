@@ -1419,7 +1419,14 @@ void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 	// ConfigureUpscaling moves this frame's ratios into the previous ones.
 	const float previousWidth = upscaling.dynamicResolutionWidthRatio, previousHeight = upscaling.dynamicResolutionHeightRatio;
 	upscaling.ConfigureUpscaling(a_state, jitter);
-	Snapshot::FrameCamera::BeginRender(jitter, { upscaling.dynamicResolutionWidthRatio, upscaling.dynamicResolutionHeightRatio, previousWidth, previousHeight });
+	// A frame that does not draw the world is at full size from its start: the frozen background's composite runs before PostDisplay, and
+	// with the world's ratios it would sample only the top-left part of the image.
+	const auto& frame = RenderGraph::Frame::Driver::Current();
+	const bool world = frame.kind == RenderGraph::Frame::Kind::World || (frame.kind == RenderGraph::Frame::Kind::FrozenWorld && frame.capture);
+	Snapshot::FrameCamera::Ratios ratios;
+	if (world)
+		ratios = { upscaling.dynamicResolutionWidthRatio, upscaling.dynamicResolutionHeightRatio, previousWidth, previousHeight };
+	Snapshot::FrameCamera::BeginRender(jitter, ratios);
 }
 
 void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)

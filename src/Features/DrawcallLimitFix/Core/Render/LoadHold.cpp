@@ -454,9 +454,9 @@ namespace DCLF::LoadHold
 		const auto streaming = TextureStreaming::GetStats();
 		return fmt::format(
 			"publication {} (committed at scene frame {}, settled {}), objects waiting: {}; imports pending {}, answered {}; streamed textures {}, with a "
-			"window {}, graph windows {}, retried {}, load failures {}",
+			"window {}, graph windows {}, load failures {}",
 			publication->sequence, publication->commitFrame, publication->settled, WaitingText(publication), imports.requestsPending, imports.requestsAnswered,
-			streaming.textures, streaming.withWindow, streaming.graphWindows, streaming.graphRetried, streaming.loadFailures);
+			streaming.textures, streaming.withWindow, streaming.graphWindows, streaming.loadFailures);
 	}
 
 	bool MenuHeld()

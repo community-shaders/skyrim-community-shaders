@@ -33,10 +33,21 @@ namespace DCLF::Draws
 		bool operator==(const GraphConditions&) const = default;
 	};
 
-	/** @brief Whether the device has no counted indirect draws, which makes every cell CPU-driven. */
-	bool CpuPipelineForced();
+	/** @brief What the GPU makes of the GPU-driven pipeline. */
+	enum class GpuPipelineSupport : std::uint8_t
+	{
+		Unknown,  // the render graph's device or the draw pipelines do not exist yet
+		Full,
+		// The legacy binding model (D3D12 resource heap tier 1, or Vulkan without bindless descriptors: NVIDIA Pascal and older). Culling and
+		// pulled bindless draws cost more there than the CPU pipeline, and the build pass can lose the device.
+		Poor,
+		None,  // no counted indirect draws
+	};
 
-	/** @brief Whether a_set draws a cell of a_interior CPU-driven, or the device forces it. */
+	/** @brief Any thread. Asked of the device once, when it exists. */
+	GpuPipelineSupport GpuPipelineSupported();
+
+	/** @brief Any thread. Whether a_set draws a cell of a_interior CPU-driven on this device. */
 	bool CpuPipelineForCell(const ToggleSet& a_set, bool a_interior);
 
 	/**

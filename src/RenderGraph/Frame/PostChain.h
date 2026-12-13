@@ -75,6 +75,6 @@ namespace RenderGraph::Frame::PostChain
 	 */
 	float* JitterCopy(RE::BSGraphics::State* a_state);
 
-	/** @brief Fills a_frame.post at Renderer::Begin. Render owner. */
+	/** @brief Fills a_frame.post at Renderer::Begin: the chain as read now, or as the last frame that drew it had it. Render owner. */
 	void OnBegin(Description& a_frame);
 }

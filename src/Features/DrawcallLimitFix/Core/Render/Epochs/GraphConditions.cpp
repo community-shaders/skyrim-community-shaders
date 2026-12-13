@@ -1,13 +1,14 @@
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/BuildState.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Core/Render/Epochs/BuildState.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
+#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "RenderGraph/Backend.h"
 #include "RenderGraph/BuildManager.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/BoundaryCheck.h"
 #include "RenderGraph/Frame/Variables.h"
-#include "RenderGraph/Fatal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -41,15 +42,37 @@ namespace DCLF::Draws
 		return builtForCpu.load(std::memory_order_acquire);
 	}
 
-	bool CpuPipelineForced()
+	GpuPipelineSupport GpuPipelineSupported()
 	{
+		static std::atomic<GpuPipelineSupport> known{ GpuPipelineSupport::Unknown };
+		if (const auto support = known.load(std::memory_order_acquire); support != GpuPipelineSupport::Unknown)
+			return support;
 		const auto& pipelines = DrawPipelines::Get();
-		return pipelines.Enabled() && !pipelines.GpuDriven();
+		const auto* host = RenderGraphRuntime::Get().Host();
+		::ShaderFeatureInfo features{};
+		if (!pipelines.Enabled() || !host || !rhi::IsOk(host->Device().QueryFeatureInfo(&features.header)))
+			return GpuPipelineSupport::Unknown;
+		// Vulkan: Pascal reports unbounded tables, but without mutable descriptors BasicRHI runs it on the descriptor-sets model.
+		const bool legacy = ::RenderGraph::Backend::IsD3D12() ?
+		                        !features.unifiedResourceHeaps :
+		                        (!features.unboundedDescriptorTables ||
+									rhi::vulkan::GetBindingModel(host->Device()) == rhi::vulkan::BindingModel_DescriptorSets);
+		const auto support = !pipelines.GpuDriven() ? GpuPipelineSupport::None : legacy ? GpuPipelineSupport::Poor :
+		                                                                                  GpuPipelineSupport::Full;
+		auto expected = GpuPipelineSupport::Unknown;
+		if (known.compare_exchange_strong(expected, support, std::memory_order_acq_rel) && support != GpuPipelineSupport::Full)
+			logger::info("[DCLF] {}", support == GpuPipelineSupport::None ?
+										  "the GPU has no counted indirect draws: every cell draws CPU-driven" :
+										  "the GPU has the legacy binding model: the auto pipeline draws exteriors CPU-driven too (CS_DCLF_PIPELINE=gpu for the GPU pipeline)");
+		return support;
 	}
 
 	bool CpuPipelineForCell(const ToggleSet& a_set, bool a_interior)
 	{
-		return CpuPipelineFor(a_set, a_interior) || CpuPipelineForced();
+		const auto support = GpuPipelineSupported();
+		if (support == GpuPipelineSupport::None || a_set.pipeline != Pipeline::Auto)
+			return support == GpuPipelineSupport::None || a_set.pipeline == Pipeline::Cpu;
+		return a_interior || support == GpuPipelineSupport::Poor;
 	}
 
 	void FirstGraphConditions(org::GraphHost& a_host)

@@ -7,10 +7,11 @@
 
 #include "Globals.h"
 #include "RenderGraph/DxvkImageImport.h"
-#include "RenderGraph/ImageRegistry.h"
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/ImageRegistry.h"
 #include "RenderGraph/Relocation/Holders.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/D3D.h"
@@ -33,7 +34,7 @@ namespace TextureStreaming::ORG
 {
 	namespace
 	{
-		/** @brief Done once its window is installed, or handed back to D3D11. */
+		/** @brief Done once its window is installed. */
 		class Completion final : public PendingWindow
 		{
 		public:
@@ -95,7 +96,6 @@ namespace TextureStreaming::ORG
 		{
 			std::string path;
 			std::function<void(const std::shared_ptr<Window>&)> install;
-			std::function<void()> retry;
 			std::shared_ptr<Completion> completion;
 			std::shared_ptr<Window> window;
 		};
@@ -108,9 +108,8 @@ namespace TextureStreaming::ORG
 			std::vector<std::weak_ptr<Window>> live;      // every window made; expired ones pruned when it doubles
 			std::size_t livePruneAt = 1024;
 			std::atomic<bool> ready{ false };
-			std::atomic<bool> failed{ false };
 			std::atomic<std::uint64_t> serial{ 0 };
-			std::atomic<std::uint64_t> made{ 0 }, installFrames{ 0 }, retried{ 0 }, installMicros{ 0 }, installMaxMicros{ 0 };
+			std::atomic<std::uint64_t> made{ 0 }, installFrames{ 0 }, installMicros{ 0 }, installMaxMicros{ 0 };
 			// Re-versions (Window::PrepareReversion, the relocation mover): prepared, shown in place of their window, refused for a
 			// window no texture shows, and the bytes shown.
 			std::atomic<std::uint64_t> movesPrepared{ 0 }, movesShown{ 0 }, movesUnshown{ 0 }, movedBytes{ 0 };
@@ -171,33 +170,6 @@ namespace TextureStreaming::ORG
 		std::string GraphName(std::uint64_t a_serial)
 		{
 			return std::format("cs.texstream.window-{}", a_serial);
-		}
-
-		/** @brief Render thread. */
-		void Retry(Staged& a_item)
-		{
-			S().retried.fetch_add(1, std::memory_order_relaxed);
-			a_item.window = nullptr;
-			if (a_item.retry)
-				a_item.retry();
-			a_item.completion->Finish();
-		}
-
-		/** @brief For the session. Every window it holds is rebuilt on D3D11. Render thread. */
-		void Fail(std::string_view a_why, std::vector<std::shared_ptr<Staged>> a_staged)
-		{
-			auto& state = S();
-			if (!state.failed.exchange(true)) {
-				state.ready.store(false, std::memory_order_release);
-				logger::error("[TextureStreaming] graph windows are off for this session, windows are built on D3D11 again: {}", a_why);
-			}
-			{
-				std::scoped_lock lock(state.mutex);
-				a_staged.insert(a_staged.end(), state.staged.begin(), state.staged.end());
-				state.staged.clear();
-			}
-			for (const auto& item : a_staged)
-				Retry(*item);
 		}
 
 		/** @brief The window's memory from ORG's allocator, with an owner record so the mover sees it. Any thread. */
@@ -381,8 +353,6 @@ namespace TextureStreaming::ORG
 			return;
 		auto& state = S();
 		ServiceRetired();
-		if (state.failed.load(std::memory_order_acquire))
-			return;
 		auto& runtime = RenderGraphRuntime::Get();
 		const bool up = TextureStreaming::Enabled() && !TextureStreaming::FullMode() && runtime.IsActive();
 		if (up != state.ready.load(std::memory_order_acquire)) {
@@ -395,12 +365,6 @@ namespace TextureStreaming::ORG
 		{
 			std::scoped_lock lock(state.mutex);
 			staged.swap(state.staged);
-		}
-		if (!up) {
-			// The graph went away with windows made, so build them on D3D11.
-			if (!staged.empty())
-				Fail("the render graph is not active", std::move(staged));
-			return;
 		}
 		if (staged.empty())
 			return;
@@ -424,8 +388,7 @@ namespace TextureStreaming::ORG
 
 	bool Available()
 	{
-		const auto& state = S();
-		return state.ready.load(std::memory_order_acquire) && !state.failed.load(std::memory_order_acquire);
+		return S().ready.load(std::memory_order_acquire);
 	}
 
 	ID3D11ShaderResourceView* ViewOf(const Window& a_window)
@@ -440,28 +403,31 @@ namespace TextureStreaming::ORG
 
 	std::shared_ptr<PendingWindow> Queue(Upload a_upload)
 	{
-		if (!Available() || a_upload.mips.size() != a_upload.desc.MipLevels || a_upload.mips.empty())
+		// Gone only while the game exits.
+		if (!RenderGraphRuntime::Get().Host())
 			return nullptr;
+		const auto fail = [&](std::string_view a_why) {
+			RenderGraph::Fatal("texture streaming", std::format("{}: {} ({}x{}, {} mips, format {})", a_upload.path, a_why, a_upload.desc.Width, a_upload.desc.Height,
+														a_upload.desc.MipLevels, static_cast<std::uint32_t>(a_upload.desc.Format)));
+		};
+		if (a_upload.mips.size() != a_upload.desc.MipLevels || a_upload.mips.empty())
+			fail(std::format("a window with {} mips read", a_upload.mips.size()));
 		auto image = AllocateWindow(a_upload.desc, a_upload.path, false);
 		if (!image)
-			return nullptr;
+			fail("no memory for a window");
 
 		auto item = std::make_shared<Staged>();
 		item->path = a_upload.path;
 		// The image goes with the window.
 		item->window = MakeWindow(a_upload.path, a_upload.desc, std::move(image), &a_upload.mips, std::move(a_upload.shell));
 		if (!item->window)
-			return nullptr;
+			fail("a window could not be shared with D3D11 and the render graph");
 		item->install = std::move(a_upload.install);
-		item->retry = std::move(a_upload.retry);
 		item->completion = std::make_shared<Completion>();
 		auto completion = item->completion;
 		{
 			auto& state = S();
 			std::scoped_lock lock(state.mutex);
-			// Turned off since the check above. The window goes with item.
-			if (state.failed.load(std::memory_order_acquire))
-				return nullptr;
 			state.staged.push_back(std::move(item));
 		}
 		return completion;
@@ -470,7 +436,7 @@ namespace TextureStreaming::ORG
 	Counters GetCounters()
 	{
 		const auto& state = S();
-		return { state.made.load(std::memory_order_relaxed), state.installFrames.load(std::memory_order_relaxed), state.retried.load(std::memory_order_relaxed),
+		return { state.made.load(std::memory_order_relaxed), state.installFrames.load(std::memory_order_relaxed),
 			state.installMicros.load(std::memory_order_relaxed), state.installMaxMicros.load(std::memory_order_relaxed),
 			state.movesPrepared.load(std::memory_order_relaxed), state.movesShown.load(std::memory_order_relaxed),
 			state.movesUnshown.load(std::memory_order_relaxed), state.movedBytes.load(std::memory_order_relaxed) };

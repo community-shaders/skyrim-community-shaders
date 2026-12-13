@@ -57,9 +57,8 @@ namespace DCLF::Features::Water::Indirect
 	void Register(Api::InstallContext& a_context);
 
 	/**
-	 * @brief The classify input "water drawn by dclf": on while a draw client is set (SetDrawer), in GPU-driven frames (the deferred range
-	 * passes) and CPU-driven ones (the CPU pipeline's water sites). The port's derive must refuse to claim water
-	 * while it is off.
+	 * @brief The classify input "water drawn by dclf": on once the water epochs' triggers are hooked (SetDrawer) and the water family's
+	 * client is up, whichever pipeline draws the cell. The port's derive must refuse to claim water while it is off.
 	 */
 	Api::ClassifyInputId DrawnInput();
 

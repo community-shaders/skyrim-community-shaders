@@ -176,7 +176,7 @@ namespace DCLF::WriterPublish
 		std::uint32_t paletteAt = 0;               // the first palette row in ActorRecord::palette
 		std::uint32_t paletteRows = 0;             // 3 a bone; 0 without a skin
 		const void* skinPartition = nullptr;       // the skin's partition when sampled, a key
-		bool skinUnplanned = false;                // the skin differs from the plan's, whose capture this publish asked for
+		std::uint32_t skinUnplanned = 0;           // publishes in a row that read another skin than the plan's, whose capture the first asked for
 		bool bonesStale = false;                   // no palette: a skin kept from the actor's earlier 3D (its bones may be freed), or one with an unbound bone
 		std::uint32_t bonesAt = 0;                 // observe: the first bone in ActorRecord::bones
 		std::uint32_t bones = 0;                   // observe: the bones captured
