@@ -32,10 +32,17 @@ namespace DCLF::LoadHold
 	enum class View : std::uint8_t
 	{
 		Occlusion,
-		Shadow  // DCLF cannot draw them this frame
+		Shadow,
+		Reflection
 	};
 	/** @brief Render thread. Notes that DCLF cannot draw a view yet. */
 	void NoteHeld(View a_view);
+
+	/**
+	 * @brief Render thread. A draw family left a draw out of this frame because its program is still building or its texture still
+	 * streams in (Family::RefusalLog). A hold waits for it, so a load on an empty shader cache shows the world once the families draw.
+	 */
+	void NoteLag();
 
 	/**
 	 * @brief Starts a hold with the presents held, for a camera cut the set was not culled for (the map menu, from the game half) or a
@@ -45,8 +52,8 @@ namespace DCLF::LoadHold
 	void BeginReentry(const char* a_why, const Snapshot::FrameSnapshot* a_frame);
 
 	/**
-	 * @brief Render thread. DCLF should draw a_view's shadow or occlusion views this frame but cannot. During a hold the view
-	 * is held and the hold waits for it. In a world frame outside a hold it is a tap error (Uncovered): nothing re-enters a hold for it.
+	 * @brief Render thread. DCLF should draw a_view's views (the shadow maps, the occlusion maps, the reflection faces) this frame but
+	 * cannot. During a hold the view is held and the hold waits for it. In a world frame outside a hold it is a tap error (Uncovered): nothing re-enters a hold for it.
 	 */
 	void NoteUndrawable(View a_view, std::string_view a_why);
 

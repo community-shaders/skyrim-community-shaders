@@ -5,7 +5,6 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Engine.h"
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
@@ -17,6 +16,7 @@
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Queries/OcclusionQueries.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Observed.h"
@@ -112,7 +112,6 @@ namespace DCLF::Features::Sky::SkyDraws
 			std::uint32_t instances = 1;  // kFaceInstances for the faces' client, else 1
 			// In a CS stage the first face draw clears the face and its depth, and the engine's clears are dropped.
 			bool clearsFace = false;
-			bool shapeLogged = false;
 		};
 
 		struct Bindings
@@ -428,12 +427,9 @@ namespace DCLF::Features::Sky::SkyDraws
 			return state;
 		}
 
-		/** @brief Makes the client state for a_shape's view and imports its targets. Null, logged, when a target cannot be imported. */
+		/** @brief Makes the client state for a_shape's view and imports its targets. Fatal when one cannot be imported. */
 		std::shared_ptr<Client> MakeClient(const Shape& a_shape)
 		{
-			auto* host = RenderGraphRuntime::Get().Host();
-			if (!host)
-				return nullptr;
 			auto client = std::make_shared<Client>();
 			client->view = a_shape.view;
 			client->shape = a_shape;
@@ -446,18 +442,16 @@ namespace DCLF::Features::Sky::SkyDraws
 				client->instances = kFaceInstances;
 				client->clearsFace = true;
 			}
-			// The sun client in CS stages takes one instance per query a stage run may take. Its first tap in a run is instance 0.
-			if ((a_shape.view == View::Sun || a_shape.view == View::Glare) && FrameAnchors::NamedByStage(client->id))
+			// The sun's and the glare's clients take one instance per tap a stage run may take. The first tap in a run is instance 0.
+			if (a_shape.view == View::Sun || a_shape.view == View::Glare)
 				client->instances = kSunInstances;
 			client->latch = std::make_shared<org::LatchBlock>(client->id + ".latch", client->instances * kMaxDraws * kDrawStride);
 			client->gate = ::RenderGraph::RunGate::Create(client->id + ".gate", client->instances * kMaxDraws);
 			auto& textures = GpuTextures::Get();
 			for (const auto kind : { GpuTextures::ViewKind::Texture2D, GpuTextures::ViewKind::Cube }) {
 				auto binding = textures.NullOf(kind);
-				if (binding.index == GpuTextures::kInvalid) {
-					logger::warn("[DCLF] sky: the null views could not be made; the sky stays the engine's");
-					return nullptr;
-				}
+				if (binding.index == GpuTextures::kInvalid)
+					::RenderGraph::Fatal("sky", "the null views could not be made");
 				(kind == GpuTextures::ViewKind::Cube ? client->nullCube : client->null2D) = binding.index;
 				client->nullOwners.push_back(std::move(binding.owner));
 			}
@@ -466,38 +460,28 @@ namespace DCLF::Features::Sky::SkyDraws
 				client->copyDepth = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(kSceneDepth)));
 				client->sceneDepth = client->copyDepth;
 				client->queries = ::RenderGraph::Engine::OcclusionQueries::QueryRing::Create(client->id + ".queries", client->instances);
-				if (!client->colours[0] || !client->copyDepth || !client->queries) {
-					logger::warn("[DCLF] sky: the sun's occlusion client cannot be made (kMAIN, the Z-prepass copy or its query ring); the sun's queries stay the engine's");
-					return nullptr;
-				}
+				if (!client->colours[0] || !client->copyDepth || !client->queries)
+					::RenderGraph::Fatal("sky", "the sun's occlusion client cannot be made (kMAIN, the Z-prepass copy or its query ring)");
 				client->readbacks = std::make_unique<::RenderGraph::Frame::Observed<std::size_t>>(client->id + ".readbacks");
 				client->readbacks->Observe(client->queries->Readbacks().size());
 			} else if (a_shape.view == View::Glare) {
 				client->colours[0] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN)));
 				client->sceneDepth = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(kSceneDepth)));
-				if (!client->colours[0] || !client->sceneDepth) {
-					logger::warn("[DCLF] sky: the sun glare's client cannot import kMAIN or the Z-prepass copy; no sun glare is drawn");
-					return nullptr;
-				}
+				if (!client->colours[0] || !client->sceneDepth)
+					::RenderGraph::Fatal("sky", "the sun glare's client cannot import kMAIN or the Z-prepass copy");
 			} else if (a_shape.view == View::Main) {
 				for (std::size_t i = 0; i < client->colours.size(); ++i) {
 					client->colours[i] = a_shape.colours[i] >= 0 ? FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(a_shape.colours[i]))) : nullptr;
-					if (!client->colours[i]) {
-						logger::warn("[DCLF] sky: the main pass's target {} ({}) cannot be imported; the sky stays the engine's", i, a_shape.colours[i]);
-						return nullptr;
-					}
+					if (!client->colours[i])
+						::RenderGraph::Fatal("sky", std::format("the main pass's target {} ({}) cannot be imported", i, a_shape.colours[i]));
 				}
 				client->sceneDepth = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(kSceneDepth)));
-				if (!client->sceneDepth) {
-					logger::warn("[DCLF] sky: the Z-prepass copy CS binds at t17 cannot be imported; the sky stays the engine's");
-					return nullptr;
-				}
+				if (!client->sceneDepth)
+					::RenderGraph::Fatal("sky", "the Z-prepass copy CS binds at t17 cannot be imported");
 			} else {
 				client->cubemap = FrameAnchors::EngineTexture(FrameAnchors::Cubemap(static_cast<std::uint32_t>(RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS)));
-				if (!client->cubemap) {
-					logger::warn("[DCLF] sky: the reflection cubemap cannot be imported; the faces' sky stays the engine's");
-					return nullptr;
-				}
+				if (!client->cubemap)
+					::RenderGraph::Fatal("sky", "the reflection cubemap cannot be imported");
 			}
 			if (a_shape.view != View::Sun)
 				ListInputs(client->inputs, a_shape.view);
@@ -505,18 +489,14 @@ namespace DCLF::Features::Sky::SkyDraws
 				for (std::uint32_t l = 0; l < kCloudLayers; ++l)
 					client->inputs.Add(ORGCloudShadows::PublishedLayerId(static_cast<int>(l)));
 			client->depth = a_shape.depth >= 0 ? FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(a_shape.depth))) : nullptr;
-			if (!client->depth) {
-				logger::warn("[DCLF] sky: the depth target {} cannot be imported; the sky stays the engine's", a_shape.depth);
-				return nullptr;
-			}
+			if (!client->depth)
+				::RenderGraph::Fatal("sky", std::format("the depth target {} cannot be imported", a_shape.depth));
 			const bool faceClouds = a_shape.view == View::Face && a_shape.cloudShadows;
 			if (faceClouds) {
 				for (std::uint32_t l = 0; l < kCloudLayers; ++l) {
 					client->layers[l] = ORGCloudShadows::ImportLayer(static_cast<int>(l));
-					if (!client->layers[l]) {
-						logger::warn("[DCLF] sky: Cloud Shadows' layer {} cannot be imported; the faces' sky stays the engine's", l);
-						return nullptr;
-					}
+					if (!client->layers[l])
+						::RenderGraph::Fatal("sky", std::format("Cloud Shadows' layer {} cannot be imported", l));
 				}
 			}
 			return client;
@@ -609,27 +589,14 @@ namespace DCLF::Features::Sky::SkyDraws
 		}
 	}
 
-	bool Available()
-	{
-		return GetState().clients.Available();
-	}
-
-	bool Setup()
+	void Setup()
 	{
 		auto& state = GetState();
-		if (const auto result = state.clients.BeginSetup())
-			return *result;
-		Family::StartStagePrecompile();
 		state.programs.Prebuild();
-		if (!::RenderGraph::Engine::GraphMode()) {
-			logger::warn("[DCLF] sky: needs graph mode; the sky stays the engine's");
-			return true;
-		}
 		const bool cloudShadows = globals::features::cloudShadows.loaded;
-		if (cloudShadows && !ORGCloudShadows::Get().IsActive()) {
-			logger::warn("[DCLF] sky: Cloud Shadows is not set up on the graph (its occlusion, t25); the sky stays the engine's");
-			return true;
-		}
+		// The sky's pixel stages read Cloud Shadows' occlusion (t25) from the graph.
+		if (cloudShadows && !ORGCloudShadows::Get().IsActive())
+			::RenderGraph::Fatal("sky", "Cloud Shadows was not set up on the graph before the sky's clients");
 		// The shapes the views draw with. The main pass writes the deferred pass's first three targets with kMAIN's depth. A face writes
 		// the reflection cubemap with its cube depth.
 		Shape main;
@@ -642,26 +609,19 @@ namespace DCLF::Features::Sky::SkyDraws
 		face.view = View::Face;
 		face.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS);
 		face.cloudShadows = cloudShadows;
-		std::vector<Shape> shapes{ main, face };
-		if (::RenderGraph::Engine::OcclusionQueries::Active()) {
-			Shape sun;
-			sun.view = View::Sun;
-			sun.colours = { static_cast<std::int32_t>(RE::RENDER_TARGETS::kMAIN), -1, -1 };
-			sun.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
-			shapes.push_back(sun);
-		}
+		Shape sun;
+		sun.view = View::Sun;
+		sun.colours = { static_cast<std::int32_t>(RE::RENDER_TARGETS::kMAIN), -1, -1 };
+		sun.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 		// The sun glare, drawn from the frame's ticket (SubmitGlare).
 		Shape glare;
 		glare.view = View::Glare;
 		glare.colours = { static_cast<std::int32_t>(RE::RENDER_TARGETS::kMAIN), -1, -1 };
 		glare.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 		glare.cloudShadows = cloudShadows;
-		shapes.push_back(glare);
 		namespace RF = ::RenderGraph::Frame;
-		for (const auto& shape : shapes) {
-			auto client = MakeClient(shape);
-			if (!client)
-				continue;
+		for (const auto& shape : { main, face, sun, glare }) {
+			const auto client = MakeClient(shape);
 			// The targets are the engine's, made once with its other targets, and imported above. The key is the sun ring's
 			// readback count, so a chunk the ring makes later registers the client again with the next revision.
 			state.clients.Declare<ClientKey>(
@@ -670,48 +630,16 @@ namespace DCLF::Features::Sky::SkyDraws
 					const auto* readbacks = client->readbacks ? client->readbacks->Get(a_in) : nullptr;
 					return ClientKey{ readbacks ? *readbacks : 0 };
 				},
-				[client](const ClientKey&, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_desc); }, "the sky stays the engine's");
+				[client](const ClientKey&, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_desc); });
 		}
-		return true;
 	}
 
-	bool CanTake(const Shape& a_shape)
+	bool CanTake(View a_view)
 	{
-		const auto& state = GetState();
-		// Until a revision registers the client, the engine draws the batch.
-		const auto& client = state.clients.Registered(static_cast<std::size_t>(a_shape.view));
-		if (!client)
-			return false;
-		// No client is registered for other targets during play, so a batch with other targets stays the engine's.
-		if (client->shape != a_shape) {
-			if (!std::exchange(client->shapeLogged, true))
-				logger::warn("[DCLF] sky: a {} batch draws into targets {} {} {} with depth {} (cloud shadows {}), not its client's; those batches stay the engine's",
-					client->id, a_shape.colours[0], a_shape.colours[1], a_shape.colours[2], a_shape.depth, a_shape.cloudShadows);
-			return false;
-		}
-		return state.clients.Held(*client,
-			static_cast<std::uint32_t>(a_shape.view == View::Face ? ::RenderGraph::Frame::SegmentId::Start : ::RenderGraph::Frame::SegmentId::PreMain));
-	}
-
-	bool HasSunClient()
-	{
-		return GetState().clients.At(static_cast<std::size_t>(View::Sun)) != nullptr;
-	}
-
-	bool CanTakeSun()
-	{
-		const auto& client = GetState().clients.Registered(static_cast<std::size_t>(View::Sun));
-		if (!client)
-			return false;
-		return Family::HeldForBatch("sun", client->id, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Sun), client->anchor);
-	}
-
-	bool CanTakeGlare()
-	{
-		const auto& client = GetState().clients.Registered(static_cast<std::size_t>(View::Glare));
-		if (!client)
-			return false;
-		return Family::HeldForBatch("sun glare", client->id, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Sun), client->anchor);
+		namespace RF = ::RenderGraph::Frame;
+		const auto segment = a_view == View::Face ? RF::SegmentId::Start : a_view == View::Main ? RF::SegmentId::PreMain :
+		                                                                                          RF::SegmentId::Sun;
+		return GetState().clients.CanTake(static_cast<std::size_t>(a_view), static_cast<std::uint32_t>(segment));
 	}
 
 	Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index)
@@ -746,8 +674,6 @@ namespace DCLF::Features::Sky::SkyDraws
 	std::string Status()
 	{
 		const auto& state = GetState();
-		if (!Enabled())
-			return "off (not graph mode)";
 		return fmt::format("{} runs ({} drawn), {} draws, {} programs; occlusion queries: {}", state.clients.Runs(), state.clients.Executed(), state.clients.Draws(),
 			state.programs.Built(), ::RenderGraph::Engine::OcclusionQueries::Status());
 	}

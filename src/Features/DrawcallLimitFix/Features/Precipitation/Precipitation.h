@@ -111,13 +111,10 @@ namespace DCLF::Features::Precipitation
 		std::uint64_t Hash() const;
 	};
 
-	/** @brief Resolves a run's headers and t80 into a_run and a_constants. Null when resolved, else why not. Render thread. */
-	const char* ResolveRunHeaders(Run& a_run, DrawConstants& a_constants);
+	/** @brief Resolves a run's headers and t80 into a_run and a_constants. False, reported, when one cannot be read. Render thread. */
+	bool ResolveRunHeaders(Run& a_run, DrawConstants& a_constants);
 
 	Api::Feature Feature();
-
-	/** @brief Whether the family is on, which is graph mode (read at install). */
-	bool Enabled();
 
 	/** @brief At install: has the family's client made once the render graph is up. */
 	void InstallSetup();
@@ -133,16 +130,14 @@ namespace DCLF::Features::Precipitation
 
 	namespace PrecipitationDraws
 	{
-		/** @brief Whether the anchor and runtime are up. False for good once the client failed. */
-		bool Available();
-		/** @brief Makes the client and queues its programs. Main thread. False while the render graph has no host yet. */
-		bool Setup();
-		/** @brief Whether a draw is taken now. False is logged once. */
+		/** @brief Makes the client and queues its programs. Main thread, at CS's setup. */
+		void Setup();
+		/** @brief Whether a draw is taken now. A tap error when not. */
 		bool CanTake();
 		/** @brief How the client reads the published id a bound header or slot exports. */
 		Family::InputResult ReadPublished(std::string_view a_id, std::uint32_t& a_index);
-		/** @brief The program for a key, or null when it cannot be built. */
-		std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader);
+		/** @brief The program for a key, or null. a_building is set true when null means it is still building on the program service. */
+		std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building);
 		/** @brief Keeps a refused draw's imports and leases as long as a run's. */
 		void Keep(Family::Owners&& a_owners);
 		/** @brief Runs the anchor with a_run's draws. False means they were not drawn, and that is logged. */

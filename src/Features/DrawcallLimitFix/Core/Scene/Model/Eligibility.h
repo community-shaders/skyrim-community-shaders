@@ -144,7 +144,6 @@ namespace DCLF::Eligibility
 		case Ineligible::Switch:
 		case Ineligible::NoRendererData:
 		case Ineligible::NotLightingShader:
-		case Ineligible::WaterUnclaimed:
 		case Ineligible::WaterVariant:
 			return false;
 		default:

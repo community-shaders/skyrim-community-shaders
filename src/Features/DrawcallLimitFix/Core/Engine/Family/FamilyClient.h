@@ -18,7 +18,6 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -52,16 +51,6 @@ namespace DCLF::Family
 		bool operator==(const NoKey&) const = default;
 	};
 
-	namespace Detail
-	{
-		/** @brief Whether the render graph runs. */
-		bool GraphActive();
-		/** @brief Whether the graph has a host and this thread owns rendering. */
-		bool CanSetUp();
-		/** @brief Logs a client's declaration, or that it could not be declared and why that leaves the draws to the engine. */
-		void LogDeclared(std::string_view a_family, std::string_view a_id, bool a_declared, std::string_view a_refusal);
-	}
-
 	/**
 	 * @brief One family's clients and the state they share. Run needs draws, owners, revision and Hash(), the revision of what its
 	 * recording depends on. State derives from ClientState<Run>. kCount is the number of client slots, one per view.
@@ -76,67 +65,30 @@ namespace DCLF::Family
 		explicit Client(std::string_view a_family) :
 			family(a_family) {}
 
-		/** @brief Whether the render graph runs. Every anchor is a stage's, so a running graph runs them all. */
-		bool Available() const { return Detail::GraphActive(); }
-
-		/**
-		 * @brief Main thread, at the start of the family's Setup. Empty when setup begins now, which happens once.
-		 * Otherwise Setup's result: true once begun, false while there is no host or render owner or the graph is not running.
-		 */
-		std::optional<bool> BeginSetup()
-		{
-			if (setUp)
-				return true;
-			if (!Detail::CanSetUp() || !Available())
-				return false;
-			setUp = true;
-			return std::nullopt;
-		}
-
-		/** @brief Whether setup has begun. */
-		bool SetUp() const { return setUp; }
-
 		/**
 		 * @brief Main thread, at setup. Declares a_client at slot a_index through DeclareClient and keeps both. The client registers
-		 * with the next frame revision. a_refusal ends the log line when it cannot be declared ("the sky stays the engine's").
-		 * False, logged, when it was not declared.
+		 * with the next frame revision, which is adopted before the first world frame.
 		 */
 		template <class Key>
-		bool Declare(std::size_t a_index, std::shared_ptr<State> a_client, ::RenderGraph::Frame::Dependencies a_dependencies,
-			std::function<std::optional<Key>(const ::RenderGraph::Frame::Inputs&)> a_key, std::function<bool(const Key&, FrameAnchors::ClientDesc&)> a_make,
-			std::string_view a_refusal)
+		void Declare(std::size_t a_index, std::shared_ptr<State> a_client, ::RenderGraph::Frame::Dependencies a_dependencies,
+			std::function<std::optional<Key>(const ::RenderGraph::Frame::Inputs&)> a_key, std::function<bool(const Key&, FrameAnchors::ClientDesc&)> a_make)
 		{
-			if (a_index >= kCount || !a_client)
-				return false;
-			auto declared = ::RenderGraph::Frame::DeclareClient<Key>(a_client->id, std::move(a_dependencies), std::move(a_key), std::move(a_make));
-			Detail::LogDeclared(family, a_client->id, static_cast<bool>(declared), a_refusal);
-			if (!declared)
-				return false;
-			declarations[a_index] = std::move(declared);
+			declarations[a_index] = ::RenderGraph::Frame::DeclareClient<Key>(a_client->id, std::move(a_dependencies), std::move(a_key), std::move(a_make));
 			clients[a_index] = std::move(a_client);
-			return true;
 		}
 
 		/** @brief The client at a_index, or null when it was not declared. */
 		const std::shared_ptr<State>& At(std::size_t a_index) const { return a_index < kCount ? clients[a_index] : None(); }
 
 		/**
-		 * @brief The client at a_index once a revision registered it. Until then null, and the engine draws the batch. Registration
-		 * happens only at a revision's adoption, so this engine state switches only there.
+		 * @brief Render thread. Whether the graph draws the batch of the client at a_index now, at its anchor in segment a_segment. A batch
+		 * whose client is not ready is a tap error that names it (HeldForBatch).
 		 */
-		const std::shared_ptr<State>& Registered(std::size_t a_index) const
-		{
-			return a_index < kCount && clients[a_index] && declarations[a_index].Registered() ? clients[a_index] : None();
-		}
-
-		/** @brief Whether the graph draws a_client's batch now, at its anchor in segment a_segment (HeldForBatch). */
-		bool Held(const State& a_client, std::uint32_t a_segment) const { return Family::HeldForBatch(family, a_client.id, a_segment, a_client.anchor); }
-
-		/** @brief Registered and Held for the client at a_index. False means the engine draws the batch. */
 		bool CanTake(std::size_t a_index, std::uint32_t a_segment) const
 		{
-			const auto& client = Registered(a_index);
-			return client && Held(*client, a_segment);
+			const auto& client = At(a_index);
+			return client ? Family::HeldForBatch(family, client->id, declarations[a_index].Registered(), a_segment, client->anchor) :
+			                Family::HeldForBatch(family, "its undeclared client", false, a_segment, FrameAnchors::Anchor::EngineDraws);
 		}
 
 		/** @brief Keeps a batch's imports and leases as long as a run would, when it ran nothing. */
@@ -185,7 +137,6 @@ namespace DCLF::Family
 		}
 
 		std::string_view family;
-		bool setUp = false;
 		std::array<std::shared_ptr<State>, kCount> clients{};
 		std::array<::RenderGraph::Frame::DeclaredClient, kCount> declarations{};
 		std::uint64_t runs = 0, draws = 0;

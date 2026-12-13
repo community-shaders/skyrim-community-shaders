@@ -331,13 +331,10 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				a_inputs.AddEngine(page);
 		}
 
-		/** @brief Makes the client of a_view. Null, logged, when a target cannot be imported. */
+		/** @brief Makes the client of a_view. Fatal when a target cannot be imported. */
 		std::shared_ptr<Client> MakeClient(View a_view)
 		{
-			auto* host = RenderGraphRuntime::Get().Host();
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-			if (!host || !renderer)
-				return nullptr;
 			auto client = std::make_shared<Client>();
 			client->view = a_view;
 			client->id = std::string("cs.menu-scenes.") + NameOf(a_view);
@@ -349,10 +346,8 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				const auto index = client->colourCount++;
 				client->colours[index] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(target)));
 				client->colourFormats[index] = FormatOf(renderer->GetRuntimeData().renderTargets[target].RTV);
-				if (!client->colours[index] || !client->colourFormats[index]) {
-					logger::warn("[DCLF] menu scenes: render target {} cannot be imported; the {} batch is not drawn", target, client->id);
-					return nullptr;
-				}
+				if (!client->colours[index] || !client->colourFormats[index])
+					::RenderGraph::Fatal("menu scenes", std::format("render target {} cannot be imported for {}", target, client->id));
 			}
 			client->depthTarget = static_cast<std::uint32_t>(a_view == View::MenuShadow ? RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS : RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 			const auto& depthData = renderer->GetDepthStencilData().depthStencils[client->depthTarget];
@@ -363,10 +358,8 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				depthData.texture->GetDesc(&desc);
 				client->depthSlices = (std::min)(desc.ArraySize, kMaxShadowSlices);
 			}
-			if (!client->depth || !client->depthFormat || !client->depthSlices) {
-				logger::warn("[DCLF] menu scenes: depth target {} cannot be imported; the {} batch is not drawn", client->depthTarget, client->id);
-				return nullptr;
-			}
+			if (!client->depth || !client->depthFormat || !client->depthSlices)
+				::RenderGraph::Fatal("menu scenes", std::format("depth target {} cannot be imported for {}", client->depthTarget, client->id));
 			ListInputs(a_view, client->inputs);
 			return client;
 		}
@@ -413,7 +406,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			};
 			a_desc.active = [client = a_client] { return client->pending; };
 			// Its stage's passes only (SegmentOf). A batch while no open stage holds the client is a mismatch.
-			a_desc.segmentOnly = FrameAnchors::NamedByStage(a_desc.id);
+			a_desc.segmentOnly = true;
 			logger::info("[DCLF] menu scenes: the {} client is made", a_client->id);
 			return true;
 		}
@@ -424,51 +417,29 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		}
 	}
 
-	bool Available()
-	{
-		return GetState().clients.Available();
-	}
-
-	bool Setup()
+	void Setup()
 	{
 		auto& state = GetState();
-		if (const auto result = state.clients.BeginSetup())
-			return *result;
-		Family::StartStagePrecompile();
 		state.utility.Prebuild();
 		state.lighting.Prebuild();
 		state.effect.Prebuild();
 		state.water.Prebuild();
-		if (!::RenderGraph::Engine::GraphMode()) {
-			logger::warn("[DCLF] menu scenes: needs graph mode");
-			return true;
-		}
 		namespace RF = ::RenderGraph::Frame;
 		for (std::size_t v = 0; v < kViews; ++v) {
-			if (!ViewEnabled(static_cast<View>(v)))
+			if (static_cast<View>(v) == View::WorldMembrane && !WorldMembranesEnabled())
 				continue;
-			auto client = MakeClient(static_cast<View>(v));
-			if (!client)
-				continue;
-			// The targets are imported above. A target made again later is another import, which CanTake refuses.
+			const auto client = MakeClient(static_cast<View>(v));
 			state.clients.Declare<Family::NoKey>(
 				v, client, RF::DependsOn(), [](const RF::Inputs&) -> std::optional<Family::NoKey> { return Family::NoKey{}; },
-				[client](const Family::NoKey&, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_desc); }, "that batch is not drawn");
+				[client](const Family::NoKey&, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_desc); });
 		}
 		// The local map's programs are queued now, so its first render draws every pass.
-		if (ViewEnabled(View::LocalMap))
-			Native::QueueLocalMapPrograms();
-		return true;
+		Native::QueueLocalMapPrograms();
 	}
 
 	bool CanTake(View a_view)
 	{
-		const auto& state = GetState();
-		// Until a revision registers the client, nothing draws the batch.
-		const auto& client = state.clients.Registered(static_cast<std::size_t>(a_view));
-		if (!client)
-			return false;
-		return state.clients.Held(*client, SegmentOf(a_view));
+		return GetState().clients.CanTake(static_cast<std::size_t>(a_view), SegmentOf(a_view));
 	}
 
 	Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index)
@@ -526,7 +497,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 	{
 		if (a_run->draws.size() > MaxDrawsOf(a_run->view))
 			::RenderGraph::Fatal("menu scenes", std::format("{} draws in the {} batch, past its {}", a_run->draws.size(), NameOf(a_run->view), MaxDrawsOf(a_run->view)));
-		if (Available() && CanTake(a_run->view))
+		if (CanTake(a_run->view))
 			return Submit(std::move(a_run));
 		Keep(std::move(a_run->owners));
 		return false;
@@ -535,8 +506,6 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 	std::string Status()
 	{
 		const auto& state = GetState();
-		if (!::RenderGraph::Engine::GraphMode())
-			return "off (not graph mode)";
 		return fmt::format("{} runs ({} drawn), {} draws, {} Utility, {} Lighting, {} Effect and {} Water programs", state.clients.Runs(), state.clients.Executed(),
 			state.clients.Draws(), state.utility.Built(), state.lighting.Built(), state.effect.Built(), state.water.Built());
 	}
@@ -588,11 +557,6 @@ namespace DCLF::Features::MenuViews::Scenes
 		if (a_view == View::WorldMembrane)
 			return kWorldTargets;
 		return kMenuTargets;
-	}
-
-	bool ViewEnabled(View a_view)
-	{
-		return a_view == View::WorldMembrane ? WorldMembranesEnabled() : ::RenderGraph::Engine::GraphMode();
 	}
 
 	std::uint32_t SegmentOf(View a_view)

@@ -132,9 +132,6 @@ namespace DCLF::Features::BloodSplatter
 
 	Api::Feature Feature();
 
-	/** @brief Read at install. */
-	bool Enabled();
-
 	/** @brief The game-side capture and the screen blood at Main::Draw's call of RenderScreenSplatter. */
 	void InstallHooks();
 	void PreflightHooks();
@@ -142,17 +139,12 @@ namespace DCLF::Features::BloodSplatter
 	// Render thread, except Setup.
 	namespace BloodSplatterDraws
 	{
-		/** @brief False for good once the client failed. */
-		bool Available();
-		/**
-		 * @brief Main thread. Starts the stage precompile, queues the programs and makes the client.
-		 * True once done or refused for good. False while the render graph has no host yet.
-		 */
-		bool Setup();
-		/** @brief False means the engine draws the batch. Logged once per reason. */
+		/** @brief Makes the client and queues its programs. Main thread, at CS's setup. */
+		void Setup();
+		/** @brief Whether the batch is taken now. A tap error when not. */
 		bool CanTake();
-		/** @brief Null when the program cannot be built. */
-		std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader);
+		/** @brief The program for a key, or null. a_building is set true when null means it is still building on the program service. */
+		std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building);
 		/** @brief Keeps a batch's imports and leases alive as long as a run would, when it ran nothing. */
 		void Keep(Family::Owners&& a_owners);
 		/** @brief False means the draws were not drawn. Logged. */

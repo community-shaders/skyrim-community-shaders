@@ -413,7 +413,7 @@ namespace DCLF::Features::Water::Native
 			const auto* vs = globals::shaderCache->GetVertexShader(shader, vertexDescriptor);
 			const auto* ps = globals::shaderCache->GetPixelShader(shader, pixelDescriptor);
 			if (!vs || !ps) {
-				a_why = "a water shader CS has not compiled yet";
+				a_why = "CS has not compiled its shader yet (a later batch takes it)";
 				return false;
 			}
 
@@ -445,9 +445,10 @@ namespace DCLF::Features::Water::Native
 				}
 				a_draw.key.colourFormats = a_frame.colourFormats;
 				a_draw.key.depthFormat = a_frame.inputs.depthFormat;
-				a_draw.program = WaterDraws::Program(a_draw.key, shader);
+				bool building = false;
+				a_draw.program = WaterDraws::Program(a_draw.key, shader, &building);
 				if (!a_draw.program) {
-					a_why = "its ORG program cannot be built";
+					a_why = building ? Family::kProgramBuilding : "its program cannot be built";
 					return false;
 				}
 				// Bounded: the states come from fixed engine tables, so only a changed target format makes new entries.
@@ -753,6 +754,16 @@ namespace DCLF::Features::Water::Native
 		return !batch.ok || !batch.passes.empty();
 	}
 
+	namespace
+	{
+		/** @brief Draws left out while their program builds or a texture streams in. */
+		Family::RefusalLog& LeftOut()
+		{
+			static Family::RefusalLog log("[DCLF] water: a draw is left out until its program is built and its textures have streamed in");
+			return log;
+		}
+	}
+
 	bool BuildScene(const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why)
 	{
 		DCLF_ZONE("CS.DCLF.Water.Native.BuildScene");
@@ -768,7 +779,7 @@ namespace DCLF::Features::Water::Native
 		const auto& passes = batch.passes;
 		auto* shader = const_cast<RE::BSShader*>(ShaderPrograms::FamilyShader(Api::ProgramFamily::Water));
 		if (!passes.empty() && !shader) {
-			a_why = "no BSWaterShader handed over yet";
+			a_why = "the engine has not loaded the water shader yet (a later batch takes it)";
 			return false;
 		}
 		Modes modes = frame.start;
@@ -778,8 +789,15 @@ namespace DCLF::Features::Water::Native
 			pass.shader = shader;
 			pass.passEnum = scenePass.passEnum;
 			pass.accumulationHint = scenePass.hint;
-			if (!BuildPass(frame, &pass, scenePass.shape->object, modes, a_draws.emplace_back(), a_owners, a_why))
+			if (BuildPass(frame, &pass, scenePass.shape->object, modes, a_draws.emplace_back(), a_owners, a_why))
+				continue;
+			a_why = std::format("pass {:#x}: {}", scenePass.passEnum, a_why);
+			if (!Family::DrawnLater(a_why))
 				return false;
+			// Only this object waits; the rest of the batch is drawn.
+			a_draws.pop_back();
+			LeftOut().Report(a_inputs.view == View::Mask ? "a mask draw" : "a surface draw", a_why);
+			a_why.clear();
 		}
 		return true;
 	}

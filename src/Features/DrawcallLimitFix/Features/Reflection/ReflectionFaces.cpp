@@ -1,13 +1,14 @@
 // The water reflection's update and add-root hooks (game half) and its faces' draws (render half).
 
 // ReflectionView.h first, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Features/Reflection/ReflectionView.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
+#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Features/DrawcallLimitFix/Features/Reflection/ReflectionView.h"
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 #include "RenderGraph/Engine/Native/WaterEffects.h"
 #include "Snapshot/EngineReads.h"
@@ -18,7 +19,6 @@
 
 #include <array>
 #include <cstring>
-#include <set>
 #include <utility>
 
 namespace DCLF::Features::Reflection::ReflectionFaces
@@ -48,7 +48,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		struct FaceStats
 		{
 			std::uint32_t drawn = 0, noSky = 0, left = 0, submitFailed = 0;
-			std::string leftWhy;  // the last reason a face was not drawn, or not whole
+			std::string leftWhy;  // the last reason a face was not drawn
 		};
 		FaceStats faceStats;
 
@@ -158,53 +158,34 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 				globals::d3d::context->ClearRenderTargetView(::RenderGraph::Engine::Tripwire::Unwrap(view), a_colour.data());
 		}
 
+		/** @brief The faces that are not drawn. */
+		Family::RefusalLog& Refusals()
+		{
+			static Family::RefusalLog log("[DCLF] reflection faces: a face is not drawn");
+			return log;
+		}
+
 		/**
-		 * @brief Draws a_faces: per face, its sky computed from the Sky object list and DCLF's LOD camera,
-		 * after CS's reflection prepasses (Deferred). The prepasses and the inputs they bind are the
-		 * same for every face, so they run once a frame. With a_noSky (the engine's mode 0x19, bReflectSky off) a face has no sky: it is
-		 * cleared to a_clear and holds only its LOD. Returns the faces it could not draw.
+		 * @brief Draws a face: its sky, computed from the frame's sky root, and DCLF's LOD camera, after CS's reflection prepasses (Deferred).
+		 * With a_noSky (the engine's mode 0x19, bReflectSky off) a face has no sky: it is cleared to a_noSky and holds only its LOD. False,
+		 * reported, when it could not be drawn.
 		 */
-		std::uint32_t DrawFaces(const CubeView& a_camera, std::uint32_t a_faces, const std::array<float, 4>* a_noSky = nullptr)
+		bool DrawFace(const CubeView& a_camera, std::uint32_t a_face, const std::array<float, 4>* a_noSky)
 		{
 			DCLF_ZONE("CS.DCLF.Reflection.NativeFaces");
-			struct Prepared
-			{
-				std::uint32_t face = 0;
-				ShadowCameras::Camera camera;
-				std::shared_ptr<Sky::Run> run;
-			};
-			std::array<Prepared, 6> prepared;
-			std::uint32_t count = 0;
-			std::uint32_t left = 0;
-			const auto size = CubeSize();
-			// Each face's run first. A face the sky family cannot take is not drawn.
-			for (std::uint32_t f = 0; f < 6; ++f) {
-				const std::uint32_t bit = 1u << f;
-				if (!(a_faces & bit))
-					continue;
-				auto& face = prepared[count];
-				if (a_noSky) {
-					(void)FaceViewOf(a_camera, f, size, face.camera);
-					face.face = f;
-					++count;
-					continue;
-				}
+			ShadowCameras::Camera camera;
+			const auto view = FaceViewOf(a_camera, a_face, CubeSize(), camera);
+			std::shared_ptr<Sky::Run> run;
+			if (!a_noSky) {
 				std::string why;
-				face.run = Sky::PrepareFace(FaceViewOf(a_camera, f, size, face.camera), why);
-				if (!face.run) {
-					left |= bit;
+				run = Sky::PrepareFace(view, why);
+				if (!run) {
 					++faceStats.left;
-					static std::set<std::string> logged;
-					if (logged.size() < 32 && logged.insert(why).second)
-						logger::info("[DCLF] reflection faces: a face is not drawn ({}); logged once per reason", why);
+					Refusals().Report(fmt::format("face {}", a_face), why);
 					faceStats.leftWhy = std::move(why);
-					continue;
+					return false;
 				}
-				face.face = f;
-				++count;
 			}
-			if (!count)
-				return left;
 			// The update renders one face a call, and a frame may hold several updates. The prepasses bind the same views every time and
 			// their graph clients run only at the frame's first, so they run and are read once a frame.
 			static std::uint32_t preparedFrame = UINT32_MAX;
@@ -214,19 +195,15 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			globals::deferred->BeginReflectionFace(first);
 			if (first)
 				inputs = Sky::ReadFaceInputs();
-			for (std::uint32_t i = 0; i < count; ++i) {
-				auto& face = prepared[i];
-				if (a_noSky)
-					ClearFace(face.face, *a_noSky);
-				else if (!Sky::SubmitFace(std::move(face.run), inputs))
-					++faceStats.submitFailed;
-				if (faceOriented)
-					faceOriented(face.camera, face.face);
-			}
+			if (a_noSky)
+				ClearFace(a_face, *a_noSky);
+			else if (!Sky::SubmitFace(std::move(run), inputs))
+				++faceStats.submitFailed;
+			faceOriented(camera, a_face);
 			globals::deferred->EndReflectionFace();
-			faceStats.drawn += count;
-			faceStats.noSky += a_noSky ? count : 0u;
-			return left;
+			++faceStats.drawn;
+			faceStats.noSky += a_noSky ? 1u : 0u;
+			return true;
 		}
 	}
 
@@ -303,36 +280,29 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 
 	std::uint32_t DrawRecorded(std::span<const ::RenderGraph::Engine::Native::WaterEffects::Face> a_faces)
 	{
-		// A face is drawn only while DCLF can draw every LOD root a face shows and the sky family its sky.
-		const std::uint32_t owned = rootsOwned ? rootsOwned() : 0u;
-		const bool drawable = owned == (kLodRoots | kTreeRoot) && Sky::Enabled();
+		// A face is drawn only while DCLF can draw every LOD root a face shows. It cannot before the load's first publications.
+		const std::uint32_t owned = rootsOwned();
 		std::uint32_t drawn = 0;
-		const auto size = CubeSize();
 		for (const auto& face : a_faces) {
 			const CubeView view{ .translate = face.translate, .scale = face.scale, .frustum = face.frustum, .port = face.port };
 			faceLodRoots = face.lodRoots;
-			// A face without the sky is DCLF's LOD alone, on the clear colour.
-			if (face.noSky && owned == (kLodRoots | kTreeRoot)) {
-				if (!DrawFaces(view, 1u << face.face, &face.clear))
-					++drawn;
-				continue;
-			}
-			if (!face.plain || !drawable) {
+			if (!face.plain && !face.noSky) {
 				++faceStats.left;
-				faceStats.leftWhy = !face.plain ? (face.noSky ? "a face without the sky whose LOD roots DCLF does not draw yet" : "a face with silhouettes") :
-				                                    fmt::format("a face whose LOD roots or sky DCLF does not draw yet (roots {:#x}, sky {})", owned, Sky::Enabled());
-				static Util::ReasonLog log("[DCLF] reflection faces: a recorded face has no sky");
-				log.Report(faceStats.leftWhy);
-				// A plain face is still the view's: the view draws its LOD, and its coverage starts from those faces.
-				if (face.plain && faceOriented) {
-					ShadowCameras::Camera camera;
-					(void)FaceViewOf(view, face.face, size, camera);
-					faceOriented(camera, face.face);
-				}
+				faceStats.leftWhy = "a face with silhouettes, which CS does not draw";
+				Refusals().Report(fmt::format("face {}", face.face), faceStats.leftWhy);
 				continue;
 			}
-			if (!DrawFaces(view, 1u << face.face))
-				++drawn;
+			if (owned != (kLodRoots | kTreeRoot)) {
+				++faceStats.left;
+				faceStats.leftWhy = fmt::format("DCLF cannot draw its LOD roots yet (it can draw {:#x})", owned);
+				LoadHold::NoteUndrawable(LoadHold::View::Reflection, fmt::format("reflection face {}: {}", face.face, faceStats.leftWhy));
+				// The face is still the view's: the view's coverage starts from its camera.
+				ShadowCameras::Camera camera;
+				(void)FaceViewOf(view, face.face, CubeSize(), camera);
+				faceOriented(camera, face.face);
+				continue;
+			}
+			drawn += DrawFace(view, face.face, face.noSky ? &face.clear : nullptr) ? 1u : 0u;
 		}
 		return drawn;
 	}
@@ -340,7 +310,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	std::string TakeReport()
 	{
 		const auto s = std::exchange(faceStats, {});
-		return fmt::format("[DCLF] reflection faces: {} drawn ({} without the sky), {} sky submits failed{}, {} not drawn whole{}\n", s.drawn, s.noSky, s.submitFailed,
+		return fmt::format("[DCLF] reflection faces: {} drawn ({} without the sky), {} sky submits failed{}, {} not drawn{}\n", s.drawn, s.noSky, s.submitFailed,
 			s.submitFailed ? " <- FAILED" : "", s.left, s.leftWhy.empty() ? std::string() : fmt::format(" (last: {})", s.leftWhy));
 	}
 }

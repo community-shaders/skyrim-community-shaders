@@ -5,7 +5,6 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Engine.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
@@ -13,6 +12,7 @@
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDescription.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -232,9 +232,6 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		/** @brief Makes the client state for a_shape's view. Null, logged, when its run gate cannot be made. */
 		std::shared_ptr<Client> MakeClient(const Shape& a_shape)
 		{
-			auto* host = RenderGraphRuntime::Get().Host();
-			if (!host)
-				return nullptr;
 			auto client = std::make_shared<Client>();
 			client->shape = a_shape;
 			client->id = std::string("cs.shadow-mask.") + NameOf(a_shape.view);
@@ -284,7 +281,7 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 			};
 			a_desc.active = [client = a_client] { return client->pending; };
 			// A step of its stage only. A batch outside the stage's window is a tap error.
-			a_desc.segmentOnly = FrameAnchors::NamedByStage(a_client->id);
+			a_desc.segmentOnly = true;
 			const auto late = a_client->inputs.Unregistered();
 			logger::info("[DCLF] shadow mask: the {} client is made for {} (published inputs it may read: {}{})", a_client->id, a_target.Id(),
 				a_client->inputs.Describe(), late.empty() ? std::string() : std::format("; not published yet: {}", late));
@@ -292,45 +289,26 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		}
 	}
 
-	bool Available()
-	{
-		return GetState().clients.Available();
-	}
-
-	bool Setup()
+	void Setup()
 	{
 		auto& state = GetState();
-		if (const auto result = state.clients.BeginSetup())
-			return *result;
-		Family::StartStagePrecompile();
 		state.programs.Prebuild();
-		if (!::RenderGraph::Engine::GraphMode()) {
-			logger::warn("[DCLF] shadow mask: needs graph mode; the shadow masks stay the engine's");
-			return true;
-		}
-		if (!FrameAnchors::EngineTexture(FrameAnchors::Colour(kShadowMaskTarget))) {
-			logger::warn("[DCLF] shadow mask: kSHADOW_MASK cannot be imported; the shadow masks stay the engine's");
-			return true;
-		}
+		if (!FrameAnchors::EngineTexture(FrameAnchors::Colour(kShadowMaskTarget)))
+			::RenderGraph::Fatal("shadow masks", "kSHADOW_MASK cannot be imported");
 		namespace RF = ::RenderGraph::Frame;
 		for (const auto view : { View::World, View::Menu }) {
-			auto client = MakeClient({ .view = view });
-			if (!client)
-				continue;
+			const auto client = MakeClient({ .view = view });
 			// The engine makes kSHADOW_MASK with its other targets, which raises the display size. The key imports it when a
 			// revision starts, so a new slot registers the client again in that revision.
 			state.clients.Declare<TargetKey>(
 				static_cast<std::size_t>(view), client, RF::DependsOn(RF::Vars::DisplaySize()),
 				[](const RF::Inputs&) -> std::optional<TargetKey> { return TargetKey{ FrameAnchors::EngineTexture(FrameAnchors::Colour(kShadowMaskTarget)) }; },
-				[client](const TargetKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key.target, a_desc); },
-				"those shadow masks stay the engine's");
+				[client](const TargetKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key.target, a_desc); });
 		}
-		return true;
 	}
 
 	bool CanTake(View a_view)
 	{
-		// Until a revision registers the client, the engine draws the batch.
 		const auto segment = a_view == View::World ? ::RenderGraph::Frame::SegmentId::PreMain : ::RenderGraph::Frame::SegmentId::Ui;
 		return GetState().clients.CanTake(static_cast<std::size_t>(a_view), static_cast<std::uint32_t>(segment));
 	}
@@ -389,8 +367,6 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 	std::string Status()
 	{
 		const auto& state = GetState();
-		if (!Enabled())
-			return "off (not graph mode)";
 		return fmt::format("{} runs ({} drawn), {} draws, {} programs", state.clients.Runs(), state.clients.Executed(), state.clients.Draws(), state.programs.Built());
 	}
 }

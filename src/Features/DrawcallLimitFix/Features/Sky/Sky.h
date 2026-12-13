@@ -134,9 +134,6 @@ namespace DCLF::Features::Sky
 
 	Api::Feature Feature();
 
-	/** @brief Whether the family is on, which is graph mode (read at install). */
-	bool Enabled();
-
 	/**
 	 * @brief A water reflection face's camera, computed from engine data without the engine's face render
 	 * (its steady state): the cube camera's position, the face's orientation, its frustum and port.
@@ -153,7 +150,7 @@ namespace DCLF::Features::Sky
 
 	/**
 	 * @brief Render thread. A face's sky run, drawn without the engine's face render. PrepareFace computes its draws from the Sky
-	 * object list, before CS's reflection prepasses. Null, with a_why, means the engine renders the face.
+	 * object list, before CS's reflection prepasses. Null, with a_why, when the face cannot be drawn now.
 	 */
 	std::shared_ptr<Run> PrepareFace(const FaceView& a_view, std::string& a_why);
 
@@ -210,12 +207,10 @@ namespace DCLF::Features::Sky
 
 	namespace SkyDraws
 	{
-		/** @brief Whether the anchors and runtime are up. False for good once a client failed. */
-		bool Available();
-		/** @brief Makes both views' clients for their predicted shapes and queues their programs. Main thread. */
-		bool Setup();
-		/** @brief Whether a_shape's batch is taken now. False is logged once per reason, and the engine draws the batch. */
-		bool CanTake(const Shape& a_shape);
+		/** @brief Makes every view's client and queues their programs. Main thread, at CS's setup. */
+		void Setup();
+		/** @brief Whether a_view's batch is taken now. A tap error when not. */
+		bool CanTake(View a_view);
 		/** @brief How a_view's client reads the published id a bound header or t17 exports. */
 		Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index);
 		/** @brief The program for a key, or null. a_building is set true when null means it is still building on the program service. */
@@ -226,12 +221,6 @@ namespace DCLF::Features::Sky
 		void Keep(Family::Owners&& a_owners);
 		/** @brief Runs a_run's anchor. False means its draws were not drawn, and that is logged. */
 		bool Submit(std::shared_ptr<Run> a_run);
-		/** @brief Whether the graph answers the sun's occlusion queries. */
-		bool HasSunClient();
-		/** @brief Whether a run of the sun's anchor now would draw. False is logged once. */
-		bool CanTakeSun();
-		/** @brief Whether the glare's client is registered and a run of its anchor now would draw. */
-		bool CanTakeGlare();
 		std::string Status();
 	}
 }

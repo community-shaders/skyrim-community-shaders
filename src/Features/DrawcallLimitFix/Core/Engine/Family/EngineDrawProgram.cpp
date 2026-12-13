@@ -612,6 +612,22 @@ namespace DCLF::Family
 		}));
 	}
 
+	EngineDrawPrograms::Counts EngineDrawPrograms::ProgramCounts()
+	{
+		Counts counts;
+		auto& registry = Stages();
+		std::scoped_lock lock(registry.mutex);
+		for (auto* family : registry.families) {
+			std::scoped_lock entries(family->mutex);
+			for (const auto& [key, slot] : family->entries)
+				if (slot) {
+					++counts.requested;
+					counts.done += slot->done.load(std::memory_order_acquire) ? 1u : 0u;
+				}
+		}
+		return counts;
+	}
+
 	std::shared_ptr<const RasterProgram> EngineDrawPrograms::Get(const ProgramKey& a_key, const RE::BSShader&, bool* a_building)
 	{
 		if (a_building)
@@ -633,8 +649,9 @@ namespace DCLF::Family
 				if (a_building)
 					*a_building = true;
 				if (impl->stillBuilding.fetch_add(1, std::memory_order_relaxed) == 0)
-					logger::info("[DCLF] {}: a draw found its program for descriptor {:#x} still building on the program service; such draws stay the engine's "
-								 "until it is built (counted)",
+					logger::info(
+						"[DCLF] {}: a draw found its program for descriptor {:#x} still building on the program service; such draws are left out "
+						"until it is built (counted)",
 						impl->family, a_key.descriptor);
 				return nullptr;
 			}
@@ -650,12 +667,13 @@ namespace DCLF::Family
 			impl->entries.emplace(a_key, std::move(slot));
 		}
 		if (!posted) {
-			logger::warn("[DCLF] {}: the program for descriptor {:#x} (variant {}) cannot be built: {}; its draws stay the engine's", impl->family, a_key.descriptor,
+			logger::warn("[DCLF] {}: the program for descriptor {:#x} (variant {}) cannot be built: {}", impl->family, a_key.descriptor,
 				a_key.variant, why);
 			return nullptr;
 		}
-		logger::warn("[DCLF] {}: the program for descriptor {:#x} (variant {}, key {:08x}) was not prebuilt: it builds on the program service and its draws stay "
-					 "the engine's until then; the manifest lists it from now on",
+		logger::warn(
+			"[DCLF] {}: the program for descriptor {:#x} (variant {}, key {:08x}) was not prebuilt: it builds on the program service and its draws are "
+			"left out until then; the manifest lists it from now on",
 			impl->family, a_key.descriptor, a_key.variant, HashOf(a_key));
 		impl->Remember(a_key);
 		if (a_building)

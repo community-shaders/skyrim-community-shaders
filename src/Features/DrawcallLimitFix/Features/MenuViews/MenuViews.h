@@ -16,7 +16,7 @@ namespace DCLF::Features::MenuViews
 	/** @brief Whether CS draws a light scheme's menu scene (MenuScenesNative.cpp). */
 	bool NativeOwns(std::int32_t a_scheme);
 
-	/** @brief Whether the world's membrane passes are the family's: graph mode, unless CS_DCLF_WORLD_MEMBRANES is 0. */
+	/** @brief Whether the world's membrane passes are drawn: unless CS_DCLF_WORLD_MEMBRANES is 0. */
 	bool WorldMembranesEnabled();
 	/** @brief The world's membrane passes at the main pass's membrane group (MenuScenesNative.cpp, RenderWorldMembranes). Render thread. */
 	void DrawWorldMembranes();

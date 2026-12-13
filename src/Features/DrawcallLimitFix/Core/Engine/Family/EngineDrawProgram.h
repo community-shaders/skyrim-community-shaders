@@ -6,8 +6,8 @@
 // Every program builds on the program service (RenderGraph/ProgramService.h). Stages compile when CS loads one of the family's
 // descriptors. Every program key a session draws with is written to a manifest, and the next session queues those keys in CS's
 // setup batch, so they are built before the first frame. A key first seen in a draw is posted to the service and logged once as
-// "not prebuilt"; its draws stay the engine's until it is built, or the family leaves them out (the sky's, in graph mode). The render
-// thread never builds or waits for a program.
+// "not prebuilt"; its draws are left out until it is built, and a load hold waits for it. The render thread never builds or waits for a
+// program.
 
 #include <array>
 #include <compare>
@@ -116,6 +116,14 @@ namespace DCLF::Family
 
 		/** @brief Programs built so far. */
 		std::size_t Built() const;
+
+		/** @brief Programs asked of the program service, and those of them whose build is done. */
+		struct Counts
+		{
+			std::uint64_t requested = 0, done = 0;
+		};
+		/** @brief Every family's programs, for a load hold's progress. Render thread. */
+		static Counts ProgramCounts();
 
 		/**
 		 * @brief Render thread. For a caller that keeps the programs Get returned: they stay current while this returns the same

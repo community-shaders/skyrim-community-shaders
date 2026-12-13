@@ -6,13 +6,13 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Engine.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
 
 #include "Globals.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Observed.h"
@@ -335,7 +335,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				}
 			};
 			a_desc.repeats = true;
-			a_desc.segmentOnly = FrameAnchors::NamedByStage(a_desc.id);
+			a_desc.segmentOnly = true;
 			a_desc.executed = [client = a_client](const FrameAnchors::Point&) {
 				if (client->CountExecuted())
 					logger::info("[DCLF] precipitation: the first precipitation run drawn by the graph");
@@ -348,22 +348,10 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		}
 	}
 
-	bool Available()
-	{
-		return GetState().clients.Available();
-	}
-
-	bool Setup()
+	void Setup()
 	{
 		auto& state = GetState();
-		if (const auto result = state.clients.BeginSetup())
-			return *result;
-		Family::StartStagePrecompile();
 		state.programs.Prebuild();
-		if (!::RenderGraph::Engine::GraphMode()) {
-			logger::warn("[DCLF] precipitation: needs graph mode; the precipitation is not drawn");
-			return true;
-		}
 		auto client = std::make_shared<Client>();
 		client->id = kClientId;
 		client->capacity = std::make_unique<::RenderGraph::Frame::Observed<std::uint32_t>>(std::string("DCLF.") + kClientId + ".capacity");
@@ -371,16 +359,12 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		client->capacity->Observe(client->requested);
 		for (std::size_t i = 0; i < kTargets.size(); ++i) {
 			client->colours[i] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(kTargets[i])));
-			if (!client->colours[i] && i == 0) {
-				logger::warn("[DCLF] precipitation: kMAIN cannot be imported; the precipitation is not drawn");
-				return true;
-			}
+			if (!client->colours[i] && i == 0)
+				::RenderGraph::Fatal("precipitation", "kMAIN cannot be imported");
 		}
 		client->depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN)));
-		if (!client->depth) {
-			logger::warn("[DCLF] precipitation: the main depth cannot be imported; the precipitation is not drawn");
-			return true;
-		}
+		if (!client->depth)
+			::RenderGraph::Fatal("precipitation", "the main depth cannot be imported");
 		ListInputs(client->inputs);
 		namespace RF = ::RenderGraph::Frame;
 		// The targets are the engine's, made once with its other targets, and imported above. Only the capacity registers it again.
@@ -390,13 +374,11 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				const auto* capacity = client->capacity->Get(a_in);
 				return ClientKey{ capacity ? *capacity : InitialRunDraws() };
 			},
-			[client](const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key, a_desc); }, "the precipitation is not drawn");
-		return true;
+			[client](const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key, a_desc); });
 	}
 
 	bool CanTake()
 	{
-		// Until a revision registers the client, nothing is drawn.
 		return GetState().clients.CanTake(0, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Sun));
 	}
 
@@ -406,9 +388,9 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		return client ? client->inputs.Resolve(a_id, a_index) : Family::InputResult::NotListed;
 	}
 
-	std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader)
+	std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building)
 	{
-		return GetState().programs.Get(a_key, a_shader);
+		return GetState().programs.Get(a_key, a_shader, a_building);
 	}
 
 	void Keep(Family::Owners&& a_owners)
@@ -424,8 +406,6 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 	std::string Status()
 	{
 		const auto& state = GetState();
-		if (!Enabled())
-			return "off (not graph mode)";
 		const auto& client = state.clients.At(0);
 		return fmt::format("{} runs ({} drawn), {} draws, {} programs, capacity {}", state.clients.Runs(), state.clients.Executed(),
 			state.clients.Draws(), state.programs.Built(), client ? client->requested : 0u);
