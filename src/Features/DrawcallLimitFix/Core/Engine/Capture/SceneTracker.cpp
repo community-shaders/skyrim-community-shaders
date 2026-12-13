@@ -107,6 +107,18 @@ namespace DCLF
 			ScenePublish::NoteDetached(*static_cast<const RE::NiAVObject*>(event.child), *static_cast<const RE::NiAVObject*>(event.parent));
 		}
 
+		void OnChildrenCompacted(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+		{
+			const auto* node = static_cast<const RE::NiNode*>(reinterpret_cast<const SWF_NodeEvent*>(a_event)->node);
+			LoadedCapture::NoteWrite(node);
+			ScenePublish::NoteSlots(*node);
+		}
+
+		void OnMultiBoundMoved(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+		{
+			ScenePublish::NoteBound(*static_cast<const RE::NiAVObject*>(reinterpret_cast<const SWF_NodeEvent*>(a_event)->node));
+		}
+
 		// Compared by the hooks, never dereferenced except for descendants' parent chains.
 		std::atomic<const RE::NiAVObject*> watchedRoot{ nullptr };
 
@@ -152,6 +164,8 @@ namespace DCLF
 		SceneWriter::Follow(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached);
 		SceneWriter::Follow(SWF_EVENT_CHILD_DETACHING, &OnChildDetaching);
 		SceneWriter::Follow(SWF_EVENT_CHILD_DETACHED, &OnChildDetached);
+		SceneWriter::Follow(SWF_EVENT_CHILDREN_COMPACTED, &OnChildrenCompacted);
+		SceneWriter::Follow(SWF_EVENT_MULTIBOUND_MOVED, &OnMultiBoundMoved);
 		installed = true;
 		logger::info("[DCLF] Scene tracking subscribed to SceneWriterFramework's child edits");
 		// The parentless roots the portal graphs draw join and leave the world through their list, not a child edit.

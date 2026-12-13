@@ -11,7 +11,7 @@
 namespace DCLF::LoadedCheck
 {
 	/**
-	 * @brief What the check compares, field by field: the capture's records, the materials' bytes and texture views, and what the scene index
+	 * @brief What the check compares, field by field: the capture's records, the materials' bytes and texture views, and what the hook
 	 * reads at an attach beside them (bounds, fade type, shading inputs, portal gates, the owners' form IDs).
 	 *
 	 * Every write hook notes what it wrote on which object. A difference that a note covers is named by its hook. One that no note covers

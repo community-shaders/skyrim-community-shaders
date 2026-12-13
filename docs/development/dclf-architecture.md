@@ -1094,12 +1094,10 @@ are the scene set's.
 
 ### The scene index
 
-`ScenePublish` (`Core/Gpu/ScenePublish.cpp`) holds what the write hooks tell of the scene, so that nothing reads the engine for it. It has three parts:
+`ScenePublish` (`Core/Gpu/ScenePublish.cpp`) holds what the write hooks tell of the scene, so that nothing reads the engine for it. It has two parts:
 -   **The values**: a watched node's bound and fade, a property's flags, material alpha and shading inputs, an alpha's flags, a geometry's
     properties and its placement. Write hooks read them and log them, and the composer's lane alone keeps them (below).
--   **The scene tree**: who hangs under whom (its own section).
--   **The index** (`Core/Gpu/SceneIndex.h`, engine-free): where a geometry sorts, that is its chain, its ordered and fade nodes and its ordinal under
-    each. Only the hooks and the composer's lane touch it.
+-   **The scene tree**: who hangs under whom, and so where a geometry sorts (its own section).
 
 FrameValues' jobs and the fade bounds read **the scene table**, and the portal judge reads **the scene tree**.
 
@@ -1126,9 +1124,8 @@ FrameValues' jobs and the fade bounds read **the scene table**, and the portal j
 -   **An object that comes back** takes the attach's values and drops whatever was read while it was away.
 -   **A shared value stays while a geometry names it.** A property or alpha that no geometry in the world names any more goes. A swap of a property logs the new one's
     values before the pointer.
--   **Where its geometries sort** goes into the index: `PrepareAttach` (`Core/Gpu/AttachSeed.h`) makes it from the capture's records and reads no
-    engine memory, and `InstallAttach` reads the nodes above the attached root. The particle manager's children, always-render roots and the detach check's second
-    index have no capture, or must not depend on it, and walk the live graph.
+-   **Nothing walks up or sideways in the hook.** The nodes above it, what they are and which child comes first are the tree's knowledge. The particle
+    manager's children and always-render roots have no capture from the mirror, so the hook makes one of their nodes.
 
 **The scene table** (`SceneTable`) is the scene's values as of one cut: nodes, properties, alphas, geometries, placements and sky colours. The
 composer's lane alone makes it. A job's table doesn't change while the job runs, so two rows of one job can't see two states of a node.
@@ -1136,7 +1133,7 @@ composer's lane alone makes it. A job's table doesn't change while the job runs,
     brought up to date from the lists of what changed since.
 -   **The cut comes after the adoption** (`SendCut`). The main thread sends it when it has adopted everything the job's plans name, and goes
     on. The lane applies every message and takes every log so far before it makes the table. So a job finds each object of its plans in its table,
-    and a publication doesn't have to wait for the index. A table holds every write before its cut, and may hold one that came right after it.
+    and a publication doesn't have to wait for the lane. A table holds every write before its cut, and may hold one that came right after it.
 -   **The sampling job waits on its chain** (`Core/Gpu/ValuesChain.h`), without a thread: for its copy group's start and for the table, in
     either order. It is called with the table (`Core/Gpu/SceneSteps.h`), so it can't run before there is one.
 -   **A cut runs the lane itself.** The lane's own wakes are Preparation jobs, which can wait behind long ones. So each cut dispatches a
@@ -1153,37 +1150,30 @@ composer's lane alone makes it. A job's table doesn't change while the job runs,
     values. Anything else is `Unknown`, a counted miss that is fatal under `CS_DCLF_MIRROR_STRICT=1`.
 -   **Lights are not in it.** Light Limit Fix reads them on the main thread right after the seal, which therefore copies them itself.
 
-**A detach** costs the detaching thread the same for a leaf and for a cell (`NoteLeave`): a number, a mark on the root, and an entry
-on the composer lane's queue. A walk of the subtree on a worker is not an option: after `TESObjectCELL::Detach` (AE 19130) takes
-the cell's node off the object root it detaches the cell's references in the same call, and a reference keeps a node's memory alive,
-not its children. The job (`LeaveSlice`) therefore lists the subtree from the index and reads no engine memory.
--   **Numbers decide every race.** Each structure keeps the number of the attach that brought it, and a leave takes out only what came before
-    its own. A mark is made and numbered under one lock, so two detaches of a root are marked in the order of their numbers.
+**A detach** costs the detaching thread the same for a leaf and for a cell: its two messages to the tree. The lane takes the subtree
+apart from the tree and reads no engine memory. A walk of the subtree on a worker is not an option: after `TESObjectCELL::Detach` (AE 19130)
+takes the cell's node off the object root it detaches the cell's references in the same call, and a reference keeps a node's memory alive,
+not its children.
 -   **The detach's event is numbered last in its hook.** Another thread can still capture the subtree in place until the hook returns,
     and such a capture must not count as newer.
--   **An attach that was at work** when the detach came may still write after the leave. `SequenceFloor` tells: the leave runs at once,
-    and once more when every older number is closed, so one slow attach delays only that second look.
--   **Until the job runs** the mark answers: an attach below it counts as out of the world. With no mark set this is one atomic read.
--   **A root of an always-render list** stays in the world without its parent. Its mark is a cut: its chains end there at once, or the
-    portal judge could cull it by its old room's gates.
--   **What a leave does not do.** It writes no ordinals: the forward sort reads only their order, which a removal keeps, and the engine
-    counts geometries DCLF does not track, so they are not dense either. It names no row for composing.
--   **Lock time.** A job holds an index lock for a slice of 64 objects and gives its lane back after about 1 ms, or after the slice when a
-    cut waits. Leaves have a wake flag of their own, because a cut clears the composer's.
 -   **The mirror** keeps its own copy by the same numbers: the scene pass lists a detached subtree from the mirror at the event's place
     in the batch (`Below`). A part taken out of a subtree that is out of the world, and that then comes back without it, has no detach
     of its own: `TakeOrphans` takes it out once every older detach was applied.
--   **The check** (`dclf.detach_check`, and `dclf:index-check` at once): a second index fed by handlers that walk the live graph at
-    every detach, compared with the first. A number asks for a comparison after that many in-world detaches. It also finds a child edit
-    SceneWriterFramework missed, which the job would not.
-    `dclf.leave_probe=<ms>` holds leaves back and slows attaches on other threads, to widen the windows above.
+
+**Where a geometry sorts** (`SortPlace`) is its nearest ordered node, the fade nodes above it and its ordinal under each: how many geometries come
+before it there. After each batch of messages the lane finds the places again under the topmost sorting node above what moved, and those that
+changed are written beside the geometry's pointers (`TakeSortPlaces`).
+-   **Only the order counts.** What leaves keeps its ordinal and the others keep theirs, so there may be gaps.
+-   **The engine closes the gaps in a child list** when it hangs a worn model on an actor (AE 15747). That moves children to other slots and is no
+    child edit, so SceneWriterFramework reports it (`SWF_EVENT_CHILDREN_COMPACTED`) and the hook sends the list's slots. Without it a child
+    attached later could get the slot that the tree still has for an older one.
 
 **The value check** (`dclf.value_check=n`, off by default) finds a write that no hook reported. At every n-th seal the main thread reads everything in the world,
 each read with its ticket, and the lane compares it with what it holds once the next such read has come. A value with a higher ticket has been written since. The previous world of a placement isn't compared: the engine copies it without a write that a
-hook sees. The check also finds two others of that kind, which are known:
--   **An object LOD block's bound** is written some time after its attach. The next update of a particle system without a reference brings it, since that
-    publishes every node above it.
--   **A tree LOD group's radius** becomes 1 after its attach. Its placement keeps the attach's radius, which is the larger one.
+hook sees. The nodes above each object are compared as well, each with its parent and its slot there.
+
+**Two bounds that the engine writes away from any update of their object** have hooks of their own. A cell's multibound node takes its bound from
+whichever update passes it (`SWF_EVENT_MULTIBOUND_MOVED`). A tree LOD group's shape gets radius 1 when its instances are added (`AddGroup`).
 
 ### The scene tree
 
@@ -1194,11 +1184,13 @@ composer's lane alone changes the tree, and any thread reads it from immutable v
 touch (ORGModuleServices' `PinnedVersions.h` and `PagedArray.h`).
 
 **Messages may arrive in any order**, with the same result as in the order of their numbers:
--   **An attach** carries its capture's records. The index lane shares them with the scene's event, and whichever lets go last gives their
+-   **An attach** carries its capture's records. The lane shares them with the scene's event, and whichever lets go last gives their
     references back. A link to a parent holds only while no newer capture of that parent leaves the child out.
 -   **A detach is two messages.** `Leaving` is numbered before the engine's change. A capture on another thread can still find the child after that
     with a higher number, so `Left` is numbered after the change (SceneWriterFramework's `SWF_EVENT_CHILD_DETACHED`). It names the parent,
     and ends no link to another one.
+-   **A list of slots** names a node's children where they are after the engine moved them. It is numbered after the move and links each of them like a
+    capture, but describes none.
 -   **Every detach is sent**, in the world or not. A subtree that comes back without a child has to lose it.
 -   **Named roots** stand for what has no parent in the engine and is drawn: the world root, an always-render list's roots, the particle
     manager's masters, and the fade node that properties without one share. Only the world root has a capture, and the hooks walk the others.
@@ -1217,9 +1209,10 @@ a move key, like any reference's. Its writers publish under that reference, so n
 answered. A hook's own counter would move before the lane has applied the edit, and an old answer would be filed under the new number.
 An object whose attach isn't in the tree yet is `Pending`: it tests nothing and is drawn, and the number moves with the next cut, so it is asked for again.
 
-**The check** (`dclf.tree_index`, off by default, `Core/Gpu/SceneTreeCheck.h`) compares the tree with the scene index at the cuts: chains, sort and
-fade nodes, the order below them, and each reference's geometries. Geometries that were attached before DCLF heard of any edit
-are in the tree alone, through the world root's capture, and are counted.
+**The check** (`dclf.tree_check=n`, off by default, `Core/Gpu/SceneTreeCheck.h`) compares the tree at every n-th cut with `PlainScene`, which gets the same
+messages and applies them one after the other in the order of their numbers: what is in the world, each object's parent, slot, reference and kind,
+the members of each reference, and the places that geometries sort at. It finds a fault in the tree. A message that no hook sent is missing in both, and
+the value check finds that. The CPU tests run the same comparison on random engines.
 
 ### Texture transforms and frame variables
 

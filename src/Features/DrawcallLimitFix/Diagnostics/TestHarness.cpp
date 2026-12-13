@@ -139,11 +139,6 @@ namespace DCLF
 				Draws::FadeTrack::Report();
 				return true;
 			}
-			// "dclf:index-check" compares the scene index with its check's (needs dclf.detach_check).
-			if (command == "dclf:index-check" || command.rfind("dclf:index-check=", 0) == 0) {
-				ScenePublish::CheckIndex("test command");
-				return true;
-			}
 			if (command == "dclf:compat-report") {
 				logger::info("[DCLF] test command: compatibility report {}", Diagnostics::PlayerParity::WriteReport());
 				return true;

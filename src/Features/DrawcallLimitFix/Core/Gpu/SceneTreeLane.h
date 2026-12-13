@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneTree.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeCheck.h"
 
 #include <cstdint>
 #include <functional>
@@ -11,7 +12,7 @@
 
 /**
 * The scene tree in the plugin: the engine hooks send it messages, the composer's lane (ScenePublish.cpp) owns it, and any
-* thread reads its versions. dclf.tree_index compares it with the scene index (SceneTreeCheck.h).
+* thread reads its versions. dclf.tree_check compares it with a plain copy that gets the same messages (SceneTreeCheck.h).
 */
 namespace DCLF::ScenePublish
 {
@@ -33,8 +34,8 @@ namespace DCLF::ScenePublish::TreeLane
 	/** @brief Whether a reference of this form type is one whose objects the main thread writes. */
 	using MainOwned = bool (*)(const void* a_reference, RE::FormType a_type);
 
-	/** @brief Once, before any hook sends. a_wake asks for a pass of the lane. */
-	void Install(MainOwned a_mainOwned, void (*a_wake)());
+	/** @brief Once, before any hook sends. a_wake asks for a pass of the lane. a_checked: Compare will be called. */
+	void Install(MainOwned a_mainOwned, void (*a_wake)(), bool a_checked);
 
 	/** @brief What else is in the world than what hangs under the world root, and has no parent in the engine. */
 	enum class Root
@@ -63,6 +64,9 @@ namespace DCLF::ScenePublish::TreeLane
 	/** @brief After the engine took a_child from a_parent, with a_child held by the caller. It isn't destroyed on this thread for that hold. */
 	void Left(const RE::NiAVObject& a_child, const RE::NiAVObject& a_parent);
 
+	/** @brief After the engine moved a_node's children to other slots, in the world. */
+	void Slots(const RE::NiNode& a_node);
+
 	/** @brief a_records for the scene's events and the tree: whoever lets go last gives their references to the engine lane. */
 	std::shared_ptr<SceneCapture::Records> Share(std::unique_ptr<SceneCapture::Records> a_records);
 
@@ -76,6 +80,8 @@ namespace DCLF::ScenePublish::TreeLane
 	bool Pass(std::uint64_t a_floor, const std::function<bool()>& a_more, const std::function<void(const AttachValues&)>& a_values, bool a_tidy);
 	/** @brief Between the passes. */
 	Tree& LaneTree();
+	/** @brief The tree against the plain scene, as PlainScene::Compare. */
+	bool Compare(const std::function<const SortPlace*(const void*)>& a_place, TreeReport& a_report);
 	/** @brief An update's seal was taken: the busiest update is counted from one to the next. */
 	void NoteSeal();
 	/** @brief Any thread. */

@@ -32,7 +32,6 @@ namespace DCLF::ScenePublish
 		std::uint8_t cullingMode = 0;
 		bool shape = false;      // its gate tests its shape
 		bool mainOwned = false;  // the main thread writes what its reference owns
-		bool loose = false;      // captured without a parent in the engine
 	};
 
 	/** @brief One change of the graph. Its number orders it among all others. */
@@ -48,7 +47,9 @@ namespace DCLF::ScenePublish
 			// The engine has taken root out of parent. Numbered after it: a capture on another thread that still found root there has a higher
 			// number than Leaving's and a lower one than this. The root is alive when the number is taken, so it can't be a later object's end,
 			// and the engine doesn't edit one child list from two threads, so it can't be back under the same parent by then.
-			Left
+			Left,
+			// The engine moved root's children to other slots of its list. objects are those it has, with their slots. Numbered after the move.
+			Slots
 		};
 		Kind kind = Kind::Attached;
 		std::uint64_t number = 0;
@@ -118,7 +119,6 @@ namespace DCLF::ScenePublish
 					}
 				}
 			}
-			object.loose = !record.parent;
 			if (record.userData) {
 				object.reference = record.userData;
 				object.formType = record.formType;
@@ -140,6 +140,19 @@ namespace DCLF::ScenePublish
 
 	/** @brief The nodes whose bound or fade is read: what geometries sort by, fade nodes and multibound nodes. */
 	inline constexpr std::uint32_t kWatchedKinds = SceneCapture::kKindOrdered | SceneCapture::kKindFadeNode | SceneCapture::kKindMultiBound;
+
+	/** @brief The nodes that the geometries under them sort by: the nearest ordered one, or a property's fade node. */
+	inline constexpr std::uint32_t kSortKinds = SceneCapture::kKindOrdered | SceneCapture::kKindFadeNode;
+	inline constexpr std::uint32_t kNotFound = 0xFFFFFFFEu;
+
+	/** @brief Where a geometry sorts. Its ordinal under a node is how many geometries come before it there, in the order of the engine's walk. */
+	struct SortPlace
+	{
+		const void* ordered = nullptr;  // the nearest ordered node above it
+		std::uint32_t orderedIndex = kNotFound;
+		std::vector<std::pair<const void*, std::uint32_t>> fadeNodes;  // all above it, nearest first
+		bool operator==(const SortPlace&) const = default;
+	};
 
 	inline constexpr std::uint32_t kNoEntry = ~std::uint32_t{ 0 };
 
@@ -283,7 +296,6 @@ namespace DCLF::ScenePublish
 			std::uint8_t cullingMode = 0;
 			bool shape = false;
 			bool mainOwned = false;
-			bool loose = false;  // its last capture found it without a parent: Engine::Lifetime::ReferenceOf gives it no reference, its writers do
 			bool world = false;  // a named root (AddRoot): what hangs under it is in the world
 			bool gone = false;   // it left and no message can still bring it back: the engine may have freed it and made another object there
 			Owner former;        // without a parent: the owner its last parent gave it
@@ -353,6 +365,69 @@ namespace DCLF::ScenePublish
 					toVisit.pop_back();
 					a_visit(entry);
 					list(entry);
+				}
+			}
+			/**
+			* @brief a_visit(key, SortPlace) for each geometry in the world whose place may be another one since a_keys were moved (TakeMoved): those
+			* under the topmost node that sorts above a key, or under the key. An unknown key has none.
+			*/
+			template <class Visit>
+			void SortPlaces(const std::vector<const void*>& a_keys, Visit&& a_visit) const
+			{
+				std::vector<std::uint32_t> tops;
+				for (const void* key : a_keys) {
+					const auto found = entries.Find(key);
+					if (found == kNoEntry)
+						continue;
+					auto top = found, at = found;
+					for (; entries[at].parent != kNoEntry; at = entries[at].parent)
+						if (entries[entries[at].parent].kind & kSortKinds)
+							top = entries[at].parent;
+					if (entries[at].world)
+						tops.push_back(top);
+				}
+				std::ranges::sort(tops);
+				tops.erase(std::ranges::unique(tops).begin(), tops.end());
+				struct Sorts
+				{
+					std::size_t depth;
+					std::uint32_t node;
+					std::uint32_t before;  // the geometries the walk had passed when it got there
+				};
+				std::vector<Sorts> sorts;  // the nodes the walk is in that sort
+				std::vector<std::pair<std::uint32_t, std::size_t>> toVisit;
+				SortPlace place;
+				for (const auto top : tops) {
+					std::uint32_t geometries = 0;
+					sorts.clear();
+					toVisit.assign(1, { top, 0 });
+					while (!toVisit.empty()) {
+						const auto [at, depth] = toVisit.back();
+						toVisit.pop_back();
+						const auto& entry = entries[at];
+						while (!sorts.empty() && sorts.back().depth >= depth)
+							sorts.pop_back();
+						if (entry.Geometry()) {
+							place.ordered = nullptr;
+							place.orderedIndex = kNotFound;
+							place.fadeNodes.clear();
+							for (auto sort = sorts.rbegin(); sort != sorts.rend(); ++sort) {
+								const auto& node = entries[sort->node];
+								const auto index = geometries - sort->before;
+								if (!place.ordered && (node.kind & SceneCapture::kKindOrdered))
+									place.ordered = node.key, place.orderedIndex = index;
+								if (node.kind & SceneCapture::kKindFadeNode)
+									place.fadeNodes.emplace_back(node.key, index);
+							}
+							a_visit(entry.key, std::as_const(place));
+							++geometries;
+						} else if (entry.kind & kSortKinds)
+							sorts.push_back({ depth, at, geometries });
+						const auto from = toVisit.size();
+						for (auto child = entry.child; child != kNoEntry; child = entries[child].next)
+							toVisit.emplace_back(child, depth + 1);
+						std::sort(toVisit.begin() + static_cast<std::ptrdiff_t>(from), toVisit.end(), [&](const auto& a_a, const auto& a_b) { return entries[a_a.first].slot > entries[a_b.first].slot; });
+					}
 				}
 			}
 			/** @brief What answers to a_reference, null for one that nothing has. In the world or not. */
@@ -478,6 +553,12 @@ namespace DCLF::ScenePublish
 				Link(Known(a_message.root), a_message.parent ? Known(a_message.parent) : kNoEntry, 0, a_message.number);
 				return;
 			}
+			if (a_message.kind == TreeMessage::Kind::Slots) {
+				const auto root = Known(a_message.root);
+				for (const auto& object : a_message.objects)
+					Link(Known(object.key), root, object.slot, a_message.number);
+				return;
+			}
 			counts.objects += a_message.objects.size();
 			// What a gate does may have changed as well.
 			gates += std::ranges::any_of(a_message.objects, [](const TreeObject& a_object) { return a_object.gate != 0; });
@@ -581,6 +662,8 @@ namespace DCLF::ScenePublish
 			return at == kNoEntry ? TreeEntered{} : sides[at].entered;
 		}
 		std::uint64_t LastEntered() const { return lastEntered; }
+		/** @brief What hangs somewhere else than at the last call, or in another slot, or sorts another way (SortPlaces). What is below it isn't named. */
+		std::vector<const void*> TakeMoved() { return std::exchange(moved, {}); }
 		/** @brief The objects that were taken apart since the last call. */
 		std::vector<const void*> TakeApart() { return std::exchange(apart, {}); }
 
@@ -690,6 +773,8 @@ namespace DCLF::ScenePublish
 			}
 			auto& entry = entries.Edit(a_at);
 			counts.slotsMoved += same && entry.slot != a_slot;
+			if (a_parent != kNoEntry && (!same || entry.slot != a_slot))
+				moved.push_back(entry.key);
 			entry.link = a_number;
 			entry.slot = a_slot;
 			if (a_parent == kNoEntry)
@@ -760,14 +845,15 @@ namespace DCLF::ScenePublish
 			entry.cullingMode = a_object.cullingMode;
 			entry.shape = a_object.shape;
 			entry.mainOwned = a_object.mainOwned;
-			entry.loose = a_object.loose;
 			entry.gone = false;
 			if (held != a_object.reference) {
 				LetGoOf(a_at, held);
 				Carry(a_at, a_object.reference);
 			}
-			if ((was ^ entry.kind) & (kWatchedKinds | SceneCapture::kKindGeometry))
+			if ((was ^ entry.kind) & (kWatchedKinds | SceneCapture::kKindGeometry)) {
+				moved.push_back(entry.key);
 				MarkAbove(a_at);
+			}
 		}
 		void Remove(std::uint32_t a_at)
 		{
@@ -949,7 +1035,7 @@ namespace DCLF::ScenePublish
 		org::async::Retired<Gone> retired;
 		// Kept for their memory.
 		std::vector<std::uint32_t> places, waiting, walk, members;
-		std::vector<const void*> apart;
+		std::vector<const void*> apart, moved;
 		std::uint64_t lastEntered = 0;
 	};
 }

@@ -1,10 +1,10 @@
 # A scene index without locks
 
-DCLF keeps an index of the engine's scene graph (`SceneIndex`, `ScenePublish`): which geometry is under which node, and where it sorts. Engine
-hooks write it on many threads under locks. An attach that brings in many geometries holds them for long. The values of the scene (bounds,
-fades, placements, properties) and the graph itself already have one owner (L1 to L4), and what is left of the index goes with L5.
+DCLF keeps what the engine's scene graph holds (`ScenePublish`): which geometry is under which node, where it sorts, and the scene's values
+(bounds, fades, placements, properties). Engine hooks report it from many threads. One lane owns all of it (L1 to L5). What is left are the small
+locks on the hooks' path (L6) and the writers' own tables (L7).
 
-This plan replaces the index by one that a single lane owns. The lane is the only code that changes it. Everybody else sends it a
+This plan replaced an index that the hooks wrote under locks by one that a single lane owns. The lane is the only code that changes it. Everybody else sends it a
 message, or reads a version that it published and no longer changes.
 
 **What it gives:** the main thread does no index work at the seal and the takes, the attach hook sends one message in place of linking
@@ -127,7 +127,7 @@ enough: messages need no positions, and no publication waits for the index.
 ## 4. Steps
 
 Each step lands alone and leaves the tree working. The path it replaces goes with it: no switch brings it back, and a question that the new index
-can't answer is an error to fix, not a reason to read the old index or the engine. The side-by-side check of L2 is only a check, and goes at L5.
+can't answer is an error to fix, not a reason to read the engine.
 
 | Step | What | Gate |
 |---|---|---|
@@ -146,20 +146,14 @@ The composed table gets one owner. Its state, the kept set's installation, the c
 composer's lane, and the lock and the spin that shared them go. The cut has no logs to mark yet: the records hold the newest values,
 so a cut's table holds every write before the cut and may hold a few that came right after it.
 
-### L2: the new index as a check
+### L2: the new index
 
-`SceneTree` runs beside the old index, and `dclf.tree_index` compares the two. How it works, its rules for messages in any order and the check are in
-[dclf-architecture.md](../dclf-architecture.md), "The scene tree". What the later steps have to know:
+How the tree works and its rules for messages in any order are in [dclf-architecture.md](../dclf-architecture.md), "The scene tree". What the later
+steps have to know:
 
--   **The capture's records are shared** between the scene's event and the index lane, and the last of them gives the references back. So this step has no
-    positions, and 3.7 needs none.
 -   **A detach that gives a parent** (the root stays in the world by a list) must be sent under a `SequenceHold`, as every attach. The
     hook opens one for every detach.
--   **A parentless root's reference** counts for its writers' keys and for watched nodes in the old index, but not in a geometry's structure. The tree
-    has one meaning: it counts everywhere. A geometry under such a root has an owner, and that owner's writers move it, so the second
-    meaning was a gap and not a rule. `Entry::loose` stays until L5, for the check alone, which has to allow for the difference.
--   **The hook's side prepares no pages.** The lane turns records into entries in a fraction of the time it takes to link them, and linking is the
-    owner's alone.
+-   **A parentless root's reference** counts for everything below it, as any other. Its writers publish under it.
 
 ### L3: jobs read versions
 
@@ -171,31 +165,22 @@ later steps have to know:
 -   **Kept ended entries** (geometries) go when nobody but the tree holds the engine object, and 60 seconds later. No list of publications and kept sets
     is needed: whatever still names an object holds a reference to it.
 -   **`Pending` exists in one place**, the portal judge's question. Everybody else asks in a job that comes after its cut.
--   **A node can come back with nothing under it** while a list still names it as a fade root. It is in the world, so its bound has to be known. The
-    attach therefore watches again what was watched in the last 60 seconds. Once the tree holds the values (L5), they live as long as the entry does.
 
 ### L4: write hooks log
 
 How it works is in [dclf-architecture.md](../dclf-architecture.md), "The scene index". What the later steps have to know:
 
--   **The old index only says where a geometry sorts** (its ordered and fade nodes, and its ordinal under each). The lane takes that after each attach
-    and puts it beside the geometry's values (`TakeSortPlaces`).
 -   **A key names what hangs there now.** The hook looks at the live parents, because the engine may already have taken an object out on another thread. Reading the tree alone
     would read properties that the new owner swaps.
--   **The value check stays after L5**, since it compares with the engine and not with the old index.
+-   **The value check stays**, since it is the only one that compares with the engine.
 
-### L5 and L6
+### L5: attach and detach only send
 
-L5 deletes more than it adds. What was read live at the attach and that nobody sends is its risk.
+How it works is in [dclf-architecture.md](../dclf-architecture.md), "The scene index" and "The scene tree".
 
-**Slots can move without an attach.** When the engine hangs a worn model (a weapon, armour) on an actor, it closes the gaps in the model's child
-array: AE 15748 (`0x14021a330`), called by 15702, 15712 and 15746, and written out in 20257. It moves the children to lower slots and writes their
-index (`NiAVObject` +0x38). It edits no link, so no hook reports it. A weapon whose scabbard was taken off is the usual case. The order of the
-children stays, so the tree's order is right until something is attached under such a node afterwards: its slot can then be the same as
-an older sibling's old one, until the next capture of the node. Only the ordinals read the order. They come from the old index until L5, so L5
-needs an event for this function (SceneWriterFramework) before it takes them from the tree.
+### L6
 
-L6 also has two locks on the hooks' path that are easy to miss: `AlwaysRender`'s, which every detach takes, and the lights' lock, which every
+Two locks on the hooks' path are easy to miss: `AlwaysRender`'s, which every detach takes, and the lights' lock, which every
 attach takes to key the lights below it again.
 
 ## 5. What becomes visible later
@@ -219,7 +204,7 @@ and the inbox with positions.
     gives the same as applying them in number order.
 -   **Forced orders.** Each hand-over is stopped between each two of its steps while the other side runs: main thread and lane at a cut, lane and chain at
     a table, hook and lane (3.4), reader and retirement (3.5), scene lane and index lane (3.7).
--   **The old index is the check** of the new one from L2. After L5 the check is a second, simple owner that is fed the same messages.
+-   **The check is a second, simple owner** that is fed the same messages (`PlainScene`).
 -   **Types.** Functions that change the index exist only on what the lane's pass hands out. A step's table is reached only through the call that waits for it, a version's data only
     through a pin or a lease. A pin can't be copied or stored. A value is logged with a number that has to be made before the read.
 -   **In strict runs:** no lock is taken inside a write hook, and every event in a released publication has a position that the index has passed.
@@ -227,5 +212,4 @@ and the inbox with positions.
 ## 8. Risks
 
 1.  **A lost or old value that nobody notices.** The tickets, the forced orders and the check are for this.
-2.  **The lane falls behind at a cell change**, and the frame's values wait for the cut. L3 measures the worst cut.
-3.  **Two indexes at once from L2 to L4** cost time and memory, so those steps shouldn't be left half-way.
+2.  **The lane falls behind at a cell change**, and the frame's values wait for the cut.

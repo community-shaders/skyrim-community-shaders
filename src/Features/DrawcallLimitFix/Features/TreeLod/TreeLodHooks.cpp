@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLod.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLodMirror.h"
 #include "RenderGraph/Fatal.h"
@@ -53,6 +54,8 @@ namespace DCLF::Features::TreeLod
 			const auto count = SceneWriter::Arg<std::uint32_t>(a_event, 1);
 			const auto* data = SceneWriter::Arg<const std::uint16_t*>(a_event, 2);
 			const auto shorts = SceneWriter::Arg<std::uint32_t>(a_event, 3);
+			// The engine has set the shape's world bound to a radius of 1.
+			ScenePublish::PublishBounds(shape);
 			if (refilling.group && shorts == Layout::kInstanceShorts) {
 				Event event{ shape, refilling.block, refilling.group, std::vector<Layout::Instance>(count), Event::Kind::Add };
 				if (count)

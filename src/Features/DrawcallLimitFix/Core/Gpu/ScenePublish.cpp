@@ -1,9 +1,6 @@
 // The simulation publication's scene family: the scene's records, kept from events, and the tables a lane makes of them. See ScenePublish.h.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/AttachSeed.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneIndex.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeCheck.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneValueLane.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneValues.h"
@@ -59,62 +56,6 @@ namespace DCLF::ScenePublish
 			auto at = a_max.load(std::memory_order_relaxed);
 			while (at < a_value && !a_max.compare_exchange_weak(at, a_value, std::memory_order_relaxed)) {}
 		}
-
-		struct IndexTypes
-		{
-			using GeometryRef = RE::NiPointer<RE::BSGeometry>;
-		};
-		using Index = SceneIndex<IndexTypes>;
-
-		// Never destroyed: nothing may release engine objects at the process's end.
-		Index& g_index = *new Index(true);
-
-		/**
-		* @brief The detach check (dclf.detach_check): a second index, fed with the same edits by handlers that walk the live graph and take a
-		* detached subtree out at once, to compare the index with. Edits are serialized while it is on, so both see them in one order, and the
-		* late leaves are finished before anything reads both. The family's edit counts double.
-		*/
-		struct DetachCheck
-		{
-			Index walked{ false };
-			std::recursive_mutex lock;
-			std::uint64_t every = 0;  // a comparison after this many in-world detaches, 0: only when asked (CheckIndex)
-			std::uint64_t detaches = 0;
-			std::atomic<std::uint64_t> checks{ 0 }, differences{ 0 };
-		};
-		DetachCheck* g_check = nullptr;  // set at install, before any edit, and never changed
-
-		/** @brief a_edit(index), and with the check on the same for its second index, with no other edit between them. */
-		template <class Edit>
-		void ForIndexes(Edit&& a_edit)
-		{
-			if (!g_check) {
-				a_edit(g_index);
-				return;
-			}
-			const std::scoped_lock lock(g_check->lock);
-			a_edit(g_index);
-			a_edit(g_check->walked);
-		}
-
-		/**
-		* @brief The scene tree's comparison with the index (dclf.tree_index), at the cuts. Both get an edit under one lock, outside every
-		* other, so at a cut they have the same edits.
-		*/
-		struct TreeCheck
-		{
-			std::recursive_mutex lock;
-			std::uint64_t every = 0;  // at every so many cuts
-			std::uint64_t cuts = 0;   // the lane's
-			std::atomic<std::uint64_t> checks{ 0 }, values{ 0 }, differences{ 0 }, early{ 0 }, ns{ 0 };
-		};
-		TreeCheck* g_treeCheck = nullptr;  // set at install, before any edit, and never changed
-
-		/** @brief For the length of an edit of both. */
-		std::unique_lock<std::recursive_mutex> TreeEdit() { return g_treeCheck ? std::unique_lock(g_treeCheck->lock) : std::unique_lock<std::recursive_mutex>(); }
-
-		/** @brief Whether a_index is the check's, whose detaches walk the live graph. */
-		bool Walks(const Index& a_index) { return &a_index != &g_index; }
 
 		std::atomic<std::uint64_t> g_leftReads{ 0 };
 
@@ -253,61 +194,13 @@ namespace DCLF::ScenePublish
 			return a_reference == player || (a_type >= RE::FormType::ProjectileMissile && a_type <= RE::FormType::ProjectileBarrier);
 		}
 
-		/** @brief a_geometry's chain: its parents, its nearest ordered node and the fade nodes on it. */
-		void WalkChain(const RE::BSGeometry& a_geometry, Index::Structure& a_out, const void* a_detaching = nullptr)
-		{
-			static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
-			a_out.chain.clear();
-			a_out.fadeNodes.clear();
-			a_out.ordered = nullptr;
-			a_out.orderedIndex = kNotFound;
-			// A detaching node ends the chain: what is above it is no longer the geometry's.
-			if (&a_geometry == a_detaching)
-				return;
-			for (RE::NiAVObject* node = a_geometry.parent; node && a_out.chain.size() < Engine::kMaxParentDepth; node = node == a_detaching ? nullptr : node->parent) {
-				a_out.chain.push_back(node);
-				if (!a_out.ordered && node->GetRTTI() == orderedRtti.get())
-					a_out.ordered = node;
-				if (node->AsFadeNode())
-					a_out.fadeNodes.emplace_back(node, kNotFound);
-			}
-		}
-
-		/**
-		* @brief Every geometry's depth-first ordinal under a_node (null slots skipped), a_skip's subtree left out. Mirrors FrameValues'
-		* OrdinalUnder, which counts the geometries before one.
-		*/
-		void OrdinalsUnder(const RE::NiNode& a_node, const void* a_skip, Index::Ordinals& a_out)
-		{
-			a_out.clear();
-			std::uint32_t next = 0;
-			std::vector<std::pair<const RE::NiNode*, std::size_t>> stack{ { &a_node, 0 } };
-			while (!stack.empty()) {
-				auto& [node, at] = stack.back();
-				const auto children = Engine::Children(*node);
-				if (at >= children.size()) {
-					stack.pop_back();
-					continue;
-				}
-				auto* object = children[at++].get();
-				if (!object || object == a_skip)
-					continue;
-				if (object->AsGeometry())
-					a_out.emplace(object, next++);
-				else if (const auto* child = object->AsNode(); child && stack.size() < Engine::kMaxParentDepth)
-					stack.emplace_back(child, 0);
-			}
-		}
-
 	}
 
-	/** @brief What composing reads of a geometry: its pointers, its ordered node and the fade nodes on its chain, with its ordinal under each. */
+	/** @brief What composing reads of a geometry. */
 	struct GeometryInputs
 	{
 		GeometryValues pointers;
-		const void* ordered = nullptr;
-		std::uint32_t orderedIndex = kNotFound;
-		std::vector<std::pair<const void*, std::uint32_t>> fadeNodes;
+		SortPlace place;
 	};
 
 	struct SceneValues : KeyedValues<NodeValues, PropertyValues, AlphaValues, GeometryInputs, PlacementEntry, std::array<float, 3>>
@@ -431,7 +324,7 @@ namespace DCLF::ScenePublish
 				blended = Fades(*property);
 			std::uint32_t fadeIndex = kNotFound;
 			bool fadeOnChain = false;
-			for (const auto& [node, index] : inputs->fadeNodes)
+			for (const auto& [node, index] : inputs->place.fadeNodes)
 				if (node == fadeNode) {
 					fadeOnChain = true;
 					fadeIndex = index;
@@ -444,17 +337,17 @@ namespace DCLF::ScenePublish
 				fading = Fades(*fade);
 			}
 			if (blended || fading) {
-				const void* sort = inputs->ordered;
+				const void* sort = inputs->place.ordered;
 				if (!sort && fading)
 					sort = fadeNode;
-				const std::uint32_t index = inputs->ordered ? inputs->orderedIndex : fadeIndex;
+				const std::uint32_t index = inputs->place.ordered ? inputs->place.orderedIndex : fadeIndex;
 				a_keys.keys[EntryKeys::kSort] = sort;
 				if (sort && index != kNotFound) {
 					const auto* node = a_nodes.Find(sort);
 					if (!node)
 						return false;
 					std::uint32_t key = index;
-					if (sort == fadeNode && !inputs->ordered)
+					if (sort == fadeNode && !inputs->place.ordered)
 						key = 0xFFFFu - (std::min)(key, 0xFFFEu);
 					a_out.half[8] = node->bound[0];
 					a_out.half[9] = node->bound[1];
@@ -462,7 +355,7 @@ namespace DCLF::ScenePublish
 					a_out.half[11] = std::bit_cast<float>(key + 1);
 				}
 			} else
-				a_keys.keys[EntryKeys::kSort] = inputs->ordered;
+				a_keys.keys[EntryKeys::kSort] = inputs->place.ordered;
 			// The layer's fade node.
 			if (a_layer && geometry.layer) {
 				a_keys.keys[EntryKeys::kLayer] = geometry.layer;
@@ -507,10 +400,10 @@ namespace DCLF::ScenePublish
 			std::uint64_t number = 0;                           // the last table's
 			ValueLane::Latest latest;
 			std::vector<const void*> written;  // what latest changed that other halves read, not composed yet
-			std::vector<const void*> placed;   // the geometries whose sort place may have changed
+			std::vector<const void*> placed;   // the geometries whose values came since their sort place was looked for
 		};
-		// Messages for the tree or values from the hooks wait, or leaves wait: a pass is wanted.
-		std::atomic<bool> g_dirtyPending{ false }, g_leavesDue{ false };
+		// Messages for the tree or values from the hooks wait: a pass is wanted.
+		std::atomic<bool> g_dirtyPending{ false };
 		// The newest kept set the sampling job handed over. Never destroyed, as above.
 		std::atomic<std::shared_ptr<const Kept>>& KeptSlot()
 		{
@@ -623,9 +516,6 @@ namespace DCLF::ScenePublish
 			ComposeAll(a_state, entries);
 		}
 
-		/** @brief An engine reference the index let go of, to the engine lane. */
-		constexpr auto kToEngineLane = [](auto&& a_reference) { EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(a_reference))); };
-
 		/**
 		* @brief Installs a new kept set. An entry the last set held keeps its value unless a_keys has one of its records. The rest are
 		* composed, and count as changed: their rows may have been sampled from a table before this one.
@@ -699,11 +589,10 @@ namespace DCLF::ScenePublish
 			return lane;
 		}
 
-		/** @brief A detach, a delayed wake or a pass with more to do: a pass for what waits, whatever the gap. */
+		/** @brief A delayed wake or a pass with more to do: a pass for what waits, whatever the gap. */
 		void WakeWaiting()
 		{
-			const bool waits = g_dirtyPending.load(std::memory_order_acquire) || g_leavesDue.load(std::memory_order_acquire);
-			if (waits && !g_woken.exchange(true, std::memory_order_acq_rel))
+			if (g_dirtyPending.load(std::memory_order_acquire) && !g_woken.exchange(true, std::memory_order_acq_rel))
 				(void)ComposerLane().Notify();
 		}
 
@@ -806,29 +695,24 @@ namespace DCLF::ScenePublish
 			}
 		};
 
-		/** @brief Where the geometries sort whose structure changed, or whose values came, since the last call. */
+		/** @brief Where the geometries sort that were moved, or whose values came, since the last call. One that left sorts where it did. */
 		void TakeSortPlaces(State& a_state)
 		{
-			auto& geometries = a_state.placed;
-			{
-				const std::unique_lock lock(g_index.structureLock);
-				geometries.insert(geometries.end(), g_index.structureDirty.begin(), g_index.structureDirty.end());
-				g_index.structureDirty.clear();
-			}
-			std::ranges::sort(geometries);
-			geometries.erase(std::ranges::unique(geometries).begin(), geometries.end());
+			auto& tree = TreeLane::LaneTree();
+			auto moved = tree.TakeMoved();
+			moved.insert(moved.end(), a_state.placed.begin(), a_state.placed.end());
+			a_state.placed.clear();
+			if (moved.empty())
+				return;
 			auto& copies = a_state.copies;
-			g_index.ForSortPlaces(
-				0, geometries.size(), [&](std::size_t a_at) { return geometries[a_at]; },
-				[&](std::size_t a_at, const Index::SortPlace& a_place) {
-					// One that left sorts where it did. One whose values are still to come is looked at again then.
-					const auto* held = a_place.held ? copies.Written().Find<SceneValues::kGeometries>(geometries[a_at]) : nullptr;
-					if (!held || (held->ordered == a_place.ordered && held->orderedIndex == a_place.orderedIndex && held->fadeNodes == a_place.fadeNodes))
-						return;
-					copies.Write<SceneValues::kGeometries>(geometries[a_at], GeometryInputs{ held->pointers, a_place.ordered, a_place.orderedIndex, a_place.fadeNodes });
-					a_state.written.push_back(geometries[a_at]);
-				});
-			geometries.clear();
+			tree.Last().SortPlaces(moved, [&](const void* a_geometry, const SortPlace& a_place) {
+				// One without values yet is in placed when they come.
+				const auto* held = copies.Written().Find<SceneValues::kGeometries>(a_geometry);
+				if (!held || held->place == a_place)
+					return;
+				copies.Write<SceneValues::kGeometries>(a_geometry, GeometryInputs{ held->pointers, a_place });
+				a_state.written.push_back(a_geometry);
+			});
 		}
 
 		void TakeSkyColours(State& a_state)
@@ -889,7 +773,7 @@ namespace DCLF::ScenePublish
 			g_stats.composeNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
 		}
 
-		std::string KindsOf(const IndexReport& a_report)
+		std::string KindsOf(const TreeReport& a_report)
 		{
 			std::string kinds;
 			for (const auto& kind : a_report.kinds) {
@@ -900,138 +784,50 @@ namespace DCLF::ScenePublish
 			return kinds;
 		}
 
-		// ---- The leaves: what in-world detaches left to be taken out of the index (SceneIndex::LeaveSlice), on the composer's lane ----
-
-		constexpr std::uint64_t kShareNs = 1'000'000;  // a pass's share of the leaves before it gives the lane back
-		std::uint64_t g_probeNs = 0;                   // dclf.leave_probe, set at install
-
-		struct LeaveStats
-		{
-			std::atomic<std::uint64_t> noted{ 0 }, cuts{ 0 }, unseen{ 0 }, repeats{ 0 }, underLeft{ 0 }, noteNs{ 0 }, noteMaxNs{ 0 };
-			std::atomic<std::uint64_t> finished{ 0 }, geometries{ 0 }, newer{ 0 }, again{ 0 }, late{ 0 };
-			std::atomic<std::uint64_t> ns{ 0 }, slices{ 0 }, heldMaxNs{ 0 }, waitMaxNs{ 0 }, queueMax{ 0 };
-		} g_leaves;
-
-		/** @brief The lane's leave under way. With the check on, used under its lock. */
-		Index::LeaveRun& LaneLeave()
-		{
-			static auto* run = new Index::LeaveRun();
-			return *run;
-		}
-
-		/** @brief Slices of the index's leaves noted up to a_before, while a_more(). */
-		template <class More>
-		Index::LeaveState RunLeaves(std::uint64_t a_before, More&& a_more)
-		{
-			Index::LeaveWork work;
-			auto state = Index::LeaveState::More;
-			const auto start = NowNs();
-			std::uint64_t slices = 0;
-			do {
-				state = g_index.LeaveSlice(LaneLeave(), [] { return SceneCapture::SequenceFloor(); }, a_before, kToEngineLane, work);
-				++slices;
-			} while (state == Index::LeaveState::More && a_more());
-			g_leaves.finished.fetch_add(work.leaves, std::memory_order_relaxed);
-			g_leaves.geometries.fetch_add(work.geometries, std::memory_order_relaxed);
-			g_leaves.newer.fetch_add(work.newer, std::memory_order_relaxed);
-			g_leaves.again.fetch_add(work.again, std::memory_order_relaxed);
-			g_leaves.late.fetch_add(work.late, std::memory_order_relaxed);
-			g_leaves.slices.fetch_add(slices, std::memory_order_relaxed);
-			g_leaves.ns.fetch_add(NowNs() - start, std::memory_order_relaxed);
-			AddMax(g_leaves.heldMaxNs, work.heldMaxNs);
-			return state;
-		}
-
-		/** @brief With the check on, its lock, with every leave done: the check's index takes a subtree out at its detach. */
-		std::unique_lock<std::recursive_mutex> FinishLeavesToCheck()
-		{
-			if (!g_check)
-				return {};
-			std::unique_lock lock(g_check->lock);
-			(void)RunLeaves(~std::uint64_t{ 0 }, [] { return true; });
-			return lock;
-		}
-
-		/** @brief An in-world detach was noted. Any thread. */
-		void WakeLeaves()
-		{
-			AddMax(g_leaves.queueMax, g_index.leaves.load(std::memory_order_relaxed));
-			g_leavesDue.store(true, std::memory_order_release);
-			WakeWaiting();
-		}
-
-		/**
-		* @brief A composer pass's share of the leaves. Each slice holds an index lock for its objects alone, and a cut waits for one slice
-		* at most. Many waiting leaves are done without giving the lane back: composing can wait, since the next cut composes what is left.
-		*/
-		void LeavePass()
-		{
-			constexpr std::uint32_t kMany = 64;
-			// A waiting cut has a pass of its own coming.
-			if (CutsWait() || !g_leavesDue.exchange(false, std::memory_order_acq_rel))
-				return;
-			const auto start = NowNs();
-			if (const auto oldest = g_index.OldestLeave(); oldest && start > oldest)
-				AddMax(g_leaves.waitMaxNs, start - oldest);
-			std::unique_lock<std::recursive_mutex> checked;
-			if (g_check)
-				checked = std::unique_lock(g_check->lock);
-			const auto state = RunLeaves(g_probeNs ? start - g_probeNs : ~std::uint64_t{ 0 }, [&] {
-				return !CutsWait() && (NowNs() - start < kShareNs || g_index.leaves.load(std::memory_order_relaxed) > kMany);
-			});
-			if (state == Index::LeaveState::More) {
-				g_leavesDue.store(true, std::memory_order_release);
-				WakeWaiting();
-			} else if (state == Index::LeaveState::Waiting) {
-				// For an older attach to end: looked at again soon, and less often the longer it takes.
-				static std::atomic<bool> timer{ false };
-				const auto oldest = g_index.OldestLeave();
-				const auto age = oldest && start > oldest ? start - oldest : 0;
-				if (!timer.exchange(true, std::memory_order_acq_rel))
-					RenderGraph::Frame::DetachAfter(std::chrono::nanoseconds(std::clamp<std::uint64_t>(age / 4, 1'000'000, 100'000'000)), RenderGraph::Frame::Executor::Preparation,
-						"CS.SimPub.Scene leaves", [] {
-							timer.store(false, std::memory_order_release);
-							g_leavesDue.store(true, std::memory_order_release);
-							WakeWaiting();
-						});
-			}
-		}
-
 		void MakeTables(State& a_state);
 
-		/** @brief After a_cuts cuts: the tree against the index, when it is time. */
+		struct
+		{
+			std::uint64_t every = 0;  // dclf.tree_check, set at install: at every so many cuts
+			std::uint64_t cuts = 0;   // the lane's
+			std::atomic<std::uint64_t> checks{ 0 }, early{ 0 }, values{ 0 }, differences{ 0 }, ns{ 0 };
+		} g_treeCheck;
+
+		/** @brief After a_cuts cuts: the tree and the places made from it against the plain scene, when it is time. */
 		void CheckTree(State& a_state, std::size_t a_cuts)
 		{
-			if (!g_treeCheck)
+			auto& check = g_treeCheck;
+			if (!check.every)
 				return;
-			auto& check = *g_treeCheck;
 			const auto before = check.cuts / check.every;
 			check.cuts += a_cuts;
 			if (check.cuts / check.every == before)
 				return;
-			const std::scoped_lock edits(check.lock);
 			const auto start = NowNs();
-			const auto checked = FinishLeavesToCheck();
-			if (!g_check)
-				(void)RunLeaves(~std::uint64_t{ 0 }, [] { return true; });
-			(void)TakeWrites(a_state, [] { return true; }, false);
-			IndexReport report;
-			if (const auto tree = TreeLane::Read())
-				CompareTree(g_index, *tree, Engine::kMaxParentDepth, TreeLane::FirstCapture(), report);
+			TreeReport report;
+			const bool compared = TreeLane::Compare(
+				[&](const void* a_geometry) {
+					const auto* held = a_state.copies.Written().Find<SceneValues::kGeometries>(a_geometry);
+					return held ? &held->place : nullptr;
+				},
+				report);
+			if (!compared) {
+				check.early.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
 			const auto differences = report.Differences();
 			check.checks.fetch_add(1, std::memory_order_relaxed);
 			check.values.fetch_add(report.checked, std::memory_order_relaxed);
 			check.differences.fetch_add(differences, std::memory_order_relaxed);
-			AddMax(check.early, report.early);
 			check.ns.fetch_add(NowNs() - start, std::memory_order_relaxed);
 			static std::uint32_t logged = 0;
 			if (differences && logged < 50) {
 				++logged;
-				logger::error("[SimPub] tree check at cut {}: {} values, {} differ{}", check.cuts, report.checked, differences, KindsOf(report));
+				logger::error("[SimPub] tree check at cut {}: {} objects, {} differ{}", check.cuts, report.checked, differences, KindsOf(report));
 			}
 		}
 
-		/** @brief One pass of the lane: the tables of the cuts that wait, then what the hooks sent since, and the leaves. */
+		/** @brief One pass of the lane: the tables of the cuts that wait, then what the hooks sent since. */
 		void ComposerPass()
 		{
 			// Never destroyed: nothing may release engine objects at the process's end.
@@ -1053,7 +849,6 @@ namespace DCLF::ScenePublish
 				if (++passes % 256 == 0)
 					SweepLights();
 			}
-			LeavePass();
 			const auto ns = NowNs() - start;
 			g_laneTimes.Add(ns);
 			g_stats.passes.fetch_add(1, std::memory_order_relaxed);
@@ -1659,20 +1454,11 @@ namespace DCLF::ScenePublish
 	{
 		if (!Publishing())
 			return;
-		if (const auto every = Switches::Number("CS_DCLF_DETACH_CHECK")) {
-			g_check = new DetachCheck();
-			g_check->every = every > 1 ? every : 0;
-		}
 		g_heldBackMs = static_cast<std::uint32_t>(Switches::Number("CS_DCLF_INDEX_LANE"));
-		if (const auto every = Switches::Number("CS_DCLF_TREE_INDEX")) {
-			g_treeCheck = new TreeCheck();
-			g_treeCheck->every = every;
-		}
+		g_treeCheck.every = Switches::Number("CS_DCLF_TREE_CHECK");
 		g_checkValuesEvery = Switches::Number("CS_DCLF_VALUE_CHECK");
 		ValueLane::Install(&Wake);
-		TreeLane::Install(&MainOwner, &Wake);
-		if (const auto probe = Switches::Number("CS_DCLF_LEAVE_PROBE"))
-			g_probeNs = static_cast<std::uint64_t>(probe) * 1'000'000;
+		TreeLane::Install(&MainOwner, &Wake, g_treeCheck.every != 0);
 		Simulation::Publication::RegisterFamily(Family::Scene, { .take = &Take, .beforeSeal = nullptr, .stats = &Stats });
 		logger::info(
 			"[SimPub] scene: the placement rows' other half (sun entry, fade node, forward sort) of FrameValues' kept geometries, kept from DCLF's "
@@ -2168,187 +1954,6 @@ namespace DCLF::ScenePublish
 
 	namespace
 	{
-		void SortNodesOf(const Index::Structure& a_structure, std::vector<const void*>& a_out)
-		{
-			if (a_structure.ordered)
-				a_out.push_back(a_structure.ordered);
-			for (const auto& [node, index] : a_structure.fadeNodes)
-				a_out.push_back(node);
-		}
-		/** @brief The ordinals under each of a_nodes, a_skip's subtree left out. */
-		Index::SortNodes OrdinalsOf(std::vector<const void*>& a_nodes, const void* a_skip)
-		{
-			std::ranges::sort(a_nodes);
-			a_nodes.erase(std::ranges::unique(a_nodes).begin(), a_nodes.end());
-			Index::SortNodes ordinals(a_nodes.size());
-			for (std::size_t i = 0; i < a_nodes.size(); ++i) {
-				ordinals[i].first = a_nodes[i];
-				OrdinalsUnder(*static_cast<const RE::NiNode*>(a_nodes[i]), a_skip, ordinals[i].second);
-			}
-			return ordinals;
-		}
-
-		/** @brief The probe: an attach off the main thread is slow, with its number held open. */
-		void ProbeSlowAttach()
-		{
-			if (g_probeNs && !FrameAnchors::IsMainThread())
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
-
-		/** @brief InstallAttach's engine reads, in the attach hook. */
-		struct AttachReads
-		{
-			static const RE::NiAVObject& At(const void* a_object) { return *static_cast<const RE::NiAVObject*>(a_object); }
-			Index::GeometryRef Reference(const void* a_geometry) const { return Index::GeometryRef(const_cast<RE::BSGeometry*>(static_cast<const RE::BSGeometry*>(&At(a_geometry)))); }
-			void Ordinals(const void* a_node, Index::Ordinals& a_out) const { OrdinalsUnder(static_cast<const RE::NiNode&>(At(a_node)), nullptr, a_out); }
-			template <class Visit>
-			void Above(const void* a_root, Visit&& a_visit) const
-			{
-				static const REL::Relocation<const RE::NiRTTI*> ordered{ RE::BSOrderedNode::Ni_RTTI };
-				for (RE::NiAVObject* node = At(a_root).parent; node; node = node->parent)
-					a_visit(AboveNode{ node, node->GetRTTI() == ordered.get(), node->AsFadeNode() != nullptr });
-			}
-		};
-
-		/** @brief The structures of an in-world attach, in its hook. False, and nothing done, when a_captured cannot be used. */
-		bool LinkCaptured(Index& a_index, const RE::NiAVObject& a_root, const SceneCapture::Records& a_captured, std::uint64_t a_ticket)
-		{
-			auto prepared = PrepareAttach<IndexTypes>(a_captured.nodes, Engine::kMaxParentDepth);
-			if (!prepared || prepared->root != &a_root)
-				return false;
-			ProbeSlowAttach();
-			InstallAttach(a_index, *prepared, a_ticket, AttachReads{});
-			return true;
-		}
-
-		/**
-		* @brief As LinkCaptured, from a walk of the live graph: for a capture that cannot be used, and the check's index, so that the check does not
-		* depend on the code it checks.
-		*/
-		void LinkAttached(Index& a_index, const RE::NiAVObject& a_root, std::uint64_t a_ticket)
-		{
-			std::vector<const void*> objects;
-			std::vector<Index::Walked> walked;
-			std::vector<const void*> sortNodes;
-			Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
-				objects.push_back(&a_object);
-				if (auto* geometry = a_object.AsGeometry()) {
-					auto& [key, structure] = walked.emplace_back();
-					key = geometry;
-					structure.geometry.reset(geometry);
-					WalkChain(*geometry, structure);
-					SortNodesOf(structure, sortNodes);
-				}
-			});
-			a_index.NoteReturning(objects, a_ticket);
-			if (walked.empty())
-				return;
-			ProbeSlowAttach();
-			a_index.LinkWalked(walked, OrdinalsOf(sortNodes, nullptr), a_ticket);
-		}
-
-		// ---- The check's detaches: the live graph walked before the engine's detach, and the subtree taken out at once ----
-
-		/** @brief The chains of the structures under a_child, and the ordinals under their sort nodes, from the live graph with a_child already out of its parent. */
-		void WalkAgain(Index& a_index, const RE::NiAVObject& a_child)
-		{
-			std::vector<const void*> sortNodes;
-			std::vector<Index::Walked> walked;
-			{
-				const std::shared_lock lock(a_index.structureLock);
-				const auto name = [&](const void* a_geometry) {
-					if (const auto it = a_index.structures.find(a_geometry); it != a_index.structures.end())
-						walked.emplace_back().geometry = a_geometry, walked.back().structure.geometry = it->second.geometry;
-				};
-				name(&a_child);
-				if (const auto it = a_index.under.find(&a_child); it != a_index.under.end())
-					for (const void* geometry : it->second)
-						name(geometry);
-			}
-			for (auto& [geometry, structure] : walked) {
-				WalkChain(*structure.geometry, structure, &a_child);
-				SortNodesOf(structure, sortNodes);
-			}
-			a_index.LinkAgain(walked, OrdinalsOf(sortNodes, &a_child));
-		}
-
-		/** @brief The check's side of NoteLeave. */
-		void WalkLeave(const RE::NiAVObject& a_root, std::uint64_t a_ticket, bool a_cut)
-		{
-			auto& index = g_check->walked;
-			if (a_cut) {
-				WalkAgain(index, a_root);
-				return;
-			}
-			std::vector<const void*> geometries;
-			Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
-				if (a_object.AsGeometry())
-					geometries.push_back(&a_object);
-			});
-			index.Leave(geometries, a_ticket, kToEngineLane);
-		}
-
-		/**
-		* @brief a_root leaves its parent (a_cut false: and the world), before the engine's detach. Its subtree is taken out of the index later
-		* (LeavePass), so this costs the same for a leaf and for a cell.
-		*/
-		void NoteLeave(const RE::NiAVObject& a_root, bool a_cut)
-		{
-			const auto start = NowNs();
-			std::unique_lock<std::recursive_mutex> checked;
-			if (g_check)
-				checked = std::unique_lock(g_check->lock);
-			const auto ticket = g_index.NoteLeave(&a_root, start, a_cut, [] { return SceneCapture::NextSequence(); });
-			if (a_cut) {
-				// Its chains end now. The leave does it again after the attaches that were at work.
-				g_index.Cut(&a_root);
-				Wake();
-			}
-			if (g_check)
-				WalkLeave(a_root, ticket, a_cut);
-			WakeLeaves();
-			(a_cut ? g_leaves.cuts : g_leaves.noted).fetch_add(1, std::memory_order_relaxed);
-			const auto ns = NowNs() - start;
-			g_leaves.noteNs.fetch_add(ns, std::memory_order_relaxed);
-			AddMax(g_leaves.noteMaxNs, ns);
-		}
-	}
-
-	void CheckIndex(std::string_view a_why)
-	{
-		if (!g_check) {
-			logger::warn("[SimPub] index check ({}): off, set dclf.detach_check", a_why);
-			return;
-		}
-		const auto checked = FinishLeavesToCheck();
-		IndexReport report;
-		g_index.Check(report);
-		g_index.Compare(g_check->walked, report);
-		g_check->checks.fetch_add(1, std::memory_order_relaxed);
-		const auto differences = report.Differences();
-		if (!differences) {
-			logger::info("[SimPub] index check ({}): {} values, none differ", a_why, report.checked);
-			return;
-		}
-		g_check->differences.fetch_add(differences, std::memory_order_relaxed);
-		logger::error("[SimPub] index check ({}): {} values, {} differ{}", a_why, report.checked, differences, KindsOf(report));
-	}
-
-	namespace
-	{
-		/** @brief The check's own comparisons, every so many in-world detaches. */
-		void CheckAfterLeave()
-		{
-			if (!g_check || !g_check->every)
-				return;
-			const std::scoped_lock lock(g_check->lock);
-			if (++g_check->detaches % g_check->every == 0)
-				CheckIndex(fmt::format("after {} in-world detaches", g_check->detaches));
-		}
-	}
-
-	namespace
-	{
 		// The detach this thread is in takes a listed child from its parent.
 		thread_local const RE::NiAVObject* t_listedLeaves = nullptr;
 	}
@@ -2358,7 +1963,6 @@ namespace DCLF::ScenePublish
 		if (!a_child || !Publishing())
 			return;
 		const MainTime time(g_hookTimes);
-		const auto edit = TreeEdit();
 		// A child in a portal graph's always-render list stays in the world without a parent: the engine draws it from the list.
 		const bool listed = AlwaysRender::Listed(a_child);
 		t_listedLeaves = listed ? a_child : nullptr;
@@ -2367,22 +1971,6 @@ namespace DCLF::ScenePublish
 			const MainTime message(g_messageTimes);
 			TreeLane::Leaving(*a_child, listed && a_inWorld);
 		}
-		if (listed) {
-			if (a_inWorld)
-				NoteLeave(*a_child, true);
-			return;
-		}
-		// A reference's 3D leaves the world whole, then its subtree is taken apart outside it: those detaches have nothing left to take out. One
-		// the index holds in the world all the same leaves now.
-		if (!a_inWorld) {
-			if (!g_index.HoldsWorld(a_child)) {
-				g_leaves.repeats.fetch_add(1, std::memory_order_relaxed);
-				return;
-			}
-			g_leaves.unseen.fetch_add(1, std::memory_order_relaxed);
-		}
-		NoteLeave(*a_child, false);
-		CheckAfterLeave();
 	}
 
 	void NoteAttached(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, std::uint64_t a_ticket,
@@ -2391,42 +1979,44 @@ namespace DCLF::ScenePublish
 		if (!a_child || !Publishing())
 			return;
 		const MainTime time(g_hookTimes);
-		const auto edit = TreeEdit();
 		RekeyLightsUnder(a_child);
 		// BSParticleSystemManager's AttachChild sets no parent, so a master particle system it takes looks out of the world at its attach.
-		// It is drawn as the world's, and its detach from the manager is seen in the world, so its attach seeds like one.
+		// It is drawn as the world's, and its detach from the manager is seen in the world, so its attach is sent like one.
 		static const REL::Relocation<const RE::NiRTTI*> managerRtti{ RE::BSParticleSystemManager::Ni_RTTI };
 		if (!a_inWorld && a_parent && const_cast<RE::NiAVObject*>(a_parent)->GetRTTI() == managerRtti.get())
 			a_inWorld = true;
-		const bool toTree = a_inWorld;
-		// A node above may be leaving on another thread, noted but still in the engine's graph.
-		if (a_inWorld && g_index.markCount.load(std::memory_order_acquire)) {
-			std::vector<const void*> above;
-			for (const RE::NiAVObject* at = a_parent; at && above.size() < Engine::kMaxParentDepth; at = at->parent)
-				above.push_back(at);
-			if (g_index.AnyAway(above)) {
-				g_leaves.underLeft.fetch_add(1, std::memory_order_relaxed);
-				a_inWorld = false;
-			}
-		}
+		if (!a_inWorld)
+			return;
 		const auto start = NowNs();
-		if (a_inWorld)
-			ForIndexes([&](Index& a_index) {
-				if (!a_captured || Walks(a_index) || !LinkCaptured(a_index, *a_child, *a_captured, a_ticket))
-					LinkAttached(a_index, *a_child, a_ticket);
-			});
-		if (toTree) {
-			const std::shared_ptr<const SceneCapture::Records> records = a_captured ? a_captured : TreeLane::Capture(*a_child);
-			auto values = ValueLane::ReadAttached(*a_child, a_ticket, records);
-			const MainTime message(g_messageTimes);
-			if (const auto* parent = a_child->parent)  // lifetime-ok: in the attach's hook
-				TreeLane::Attached(*a_child, *parent, a_slot, a_ticket, records, std::move(values));
-			else
-				TreeLane::Attached(*a_child, AlwaysRender::Listed(a_child) ? TreeLane::Root::Listed : TreeLane::Root::Particles, a_ticket, records, std::move(values));
-			const auto ns = NowNs() - start;
-			g_stats.worldAttaches.fetch_add(1, std::memory_order_relaxed);
-			g_stats.worldNs.fetch_add(ns, std::memory_order_relaxed);
-			AddMax(g_stats.worldMaxNs, ns);
+		const std::shared_ptr<const SceneCapture::Records> records = a_captured ? a_captured : TreeLane::Capture(*a_child);
+		auto values = ValueLane::ReadAttached(*a_child, a_ticket, records);
+		const MainTime message(g_messageTimes);
+		if (const auto* parent = a_child->parent)  // lifetime-ok: in the attach's hook
+			TreeLane::Attached(*a_child, *parent, a_slot, a_ticket, records, std::move(values));
+		else
+			TreeLane::Attached(*a_child, AlwaysRender::Listed(a_child) ? TreeLane::Root::Listed : TreeLane::Root::Particles, a_ticket, records, std::move(values));
+		const auto ns = NowNs() - start;
+		g_stats.worldAttaches.fetch_add(1, std::memory_order_relaxed);
+		g_stats.worldNs.fetch_add(ns, std::memory_order_relaxed);
+		AddMax(g_stats.worldMaxNs, ns);
+	}
+
+	void NoteBound(const RE::NiAVObject& a_node)
+	{
+		const MainTime time(g_writeTimes);
+		if (LoadedCheck::On())
+			LoadedCheck::NoteBounds(&a_node);
+		if (!Publishing())
+			return;
+		const Engine::LiveReads::HookScope hook;
+		ValueLane::PublishNode(a_node);
+	}
+
+	void NoteSlots(const RE::NiNode& a_node)
+	{
+		if (Publishing() && SceneCapture::InWorld(&a_node)) {
+			const MainTime time(g_hookTimes), message(g_messageTimes);
+			TreeLane::Slots(a_node);
 		}
 	}
 
@@ -2434,7 +2024,6 @@ namespace DCLF::ScenePublish
 	{
 		if (!Publishing())
 			return;
-		const auto edit = TreeEdit();
 		TreeLane::Attached(a_root, TreeLane::Root::World, a_captured->sequence, a_captured, ValueLane::ReadAttached(a_root, a_captured->sequence, a_captured));
 		// Never freed, and nothing attaches it.
 		if (const auto* shared = static_cast<const RE::NiAVObject*>(Engine::EmptyFadeNode())) {
@@ -2462,15 +2051,12 @@ namespace DCLF::ScenePublish
 		// reference whose detach from its room is still queued (NoteDetaching keeps it in the world at that detach).
 		if (!Publishing() || a_root.parent)  // lifetime-ok: in the list writer's event, which holds the root
 			return;
-		const auto edit = TreeEdit();
 		if (!a_listed) {
 			TreeLane::Leaving(a_root, false);
-			NoteLeave(a_root, false);
 			return;
 		}
 		const SceneCapture::SequenceHold hold;
 		const auto ticket = SceneCapture::NextSequence();
-		ForIndexes([&](Index& a_index) { LinkAttached(a_index, a_root, ticket); });
 		const auto records = TreeLane::Capture(a_root);
 		TreeLane::Attached(a_root, TreeLane::Root::Listed, ticket, records, ValueLane::ReadAttached(a_root, ticket, records));
 	}
@@ -2672,26 +2258,10 @@ namespace DCLF::ScenePublish
 			g_particleKeysPublished.load(std::memory_order_relaxed), g_rootUpdates.load(std::memory_order_relaxed));
 		out += fmt::format("; in-world attaches and detaches while an update's copy group ran: {} on the main thread, {} on others", load(g_groupEdits.main),
 			load(g_groupEdits.other));
-		{
-			const auto oldest = g_index.OldestLeave();
-			const auto now = NowNs();
-			const auto noted = load(g_leaves.noted), listed = load(g_leaves.cuts);
-			out += fmt::format(
-				"; leaves: {} detaches from the world and {} of roots a list keeps drawn ({:.2f} us mean, {:.1f} us max on the detaching thread), {} repeats with nothing to take "
-				"out, {} the index alone had in the world; {} finished ({} geometries, {:.1f} ms in {} slices, {:.1f} us the longest index lock), {} waiting ({} at most, "
-				"{:.1f} ms the oldest, {:.1f} ms at most); {} objects a newer attach had brought back, {} leaves done again after an older attach ({} geometries found only then), "
-				"{} attaches under a root that had left",
-				noted, listed, mean(load(g_leaves.noteNs), noted + listed), load(g_leaves.noteMaxNs) / 1000.0, load(g_leaves.repeats), load(g_leaves.unseen), load(g_leaves.finished),
-				load(g_leaves.geometries), load(g_leaves.ns) / 1e6, load(g_leaves.slices), load(g_leaves.heldMaxNs) / 1000.0,
-				g_index.leaves.load(std::memory_order_relaxed), load(g_leaves.queueMax), oldest && now > oldest ? (now - oldest) / 1e6 : 0.0, load(g_leaves.waitMaxNs) / 1e6,
-				load(g_leaves.newer), load(g_leaves.again), load(g_leaves.late), load(g_leaves.underLeft));
-		}
-		if (g_check)
-			out += fmt::format("; index checks: {}, {} differences", load(g_check->checks), load(g_check->differences));
 		out += TreeLane::Stats();
-		if (g_treeCheck)
-			out += fmt::format("; tree checks: {} ({} values, {:.1f} ms each), {} differences, {} geometries from before the first edit", load(g_treeCheck->checks), load(g_treeCheck->values),
-				mean(load(g_treeCheck->ns), load(g_treeCheck->checks)) / 1000.0, load(g_treeCheck->differences), load(g_treeCheck->early));
+		if (g_treeCheck.every)
+			out += fmt::format("; tree checks: {} ({} too early; {} objects, {:.1f} ms each), {} differences", load(g_treeCheck.checks), load(g_treeCheck.early), load(g_treeCheck.values),
+				mean(load(g_treeCheck.ns), load(g_treeCheck.checks)) / 1000.0, load(g_treeCheck.differences));
 		out += fmt::format("; seeded at in-world attaches: {} attaches ({:.1f} us mean, {:.1f} us max on the attaching thread)", load(g_stats.worldAttaches),
 			mean(load(g_stats.worldNs), load(g_stats.worldAttaches)), load(g_stats.worldMaxNs) / 1000.0);
 		if (Simulation::Publication::Observes(Family::Scene)) {

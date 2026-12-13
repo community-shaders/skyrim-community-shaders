@@ -19,6 +19,7 @@ namespace RE
 	class BSGeometry;
 	class BSLight;
 	class NiAVObject;
+	class NiNode;
 }
 
 namespace DCLF::SceneCapture
@@ -39,14 +40,14 @@ namespace DCLF::SceneCapture
 *   value for the lane and takes no lock. The lane keeps the one with the highest number. Node bounds come with the actor and object families'
 *   publishes (WriterPublish calls PublishBounds with the key it publishes). Fade values (current fade, LOD type, kIgnoreFade), property flags, fade
 *   node and material alpha, alpha flags and a geometry's properties come with DCLF's scene updates (NoteUpdate), and with the calls below from
-*   writers that have no update. Where a geometry sorts (ordered node, the fade nodes on its chain, its ordinals) is computed on the editing
-*   thread at each in-world attach (SceneIndex.h).
+*   writers that have no update. Where a geometry sorts (ordered node, the fade nodes on its chain, its ordinals) the lane finds in the
+*   scene tree.
 * - **The structure's questions** (ChainFactsOf, OnChainOf, GateFactsOf) are answered by the scene tree's newest version (SceneTreeLane.h).
 * - **Read at the attach.** Every in-world attach reads the values of the objects it brings, on the attaching thread right after the engine's attach
 *   (NoteAttached), and they reach the lane with the attach's message. A write hook knows which objects a key names from the tree's newest version and
 *   from the attaches of its own thread. It can miss an object that another thread attaches meanwhile: the lane finds such a one by the numbers, and
 *   the main thread reads it at its next cut.
-* - **Let go after the detach.** An in-world detach only marks its root and queues it (NoteDetaching). The lane takes the subtree apart later. Until
+* - **Let go after the detach.** A detach only sends two messages (NoteDetaching, NoteDetached). The lane takes the subtree apart later. Until
 *   then its objects answer with the values they left with. Attaches and detaches are numbered, so one that comes late never undoes a newer one.
 * - **The lane, off the main thread,** is the only one that writes the values (SceneWrites.h) and the copies that the tables share (SceneValues.h).
 * - **The sampling job's cut** (SendCut). The main thread sends it once it has adopted the job's plans, and goes on without waiting. The lane then
@@ -281,12 +282,6 @@ namespace DCLF::ScenePublish
 	/** @brief Diagnostics, any thread: the newest table, or null. */
 	std::shared_ptr<const SceneTable> NewestTable();
 
-	/**
-	* @brief With dclf.detach_check: the scene index compared with the one its walking handlers feed, and each with maps made again from its
-	* structures. Logs the result, differences as an error. Any thread; scene edits wait for it.
-	*/
-	void CheckIndex(std::string_view a_why);
-
 	/** @brief The kind of row a read was for. */
 	enum class ReadKind : std::uint8_t
 	{
@@ -378,8 +373,8 @@ namespace DCLF::ScenePublish
 	void PublishSkyColour(const RE::NiColor* a_colour);
 
 	/**
-	* @brief Any thread, right after the engine attached a_child under a_parent. In the world, the values of the objects it brings and the places
-	* where its geometries sort are read on this thread, and the scene tree gets the message with the values.
+	* @brief Any thread, right after the engine attached a_child under a_parent. In the world, the values of the objects it brings are
+	* read on this thread, and the scene tree gets the message with them.
 	* a_ticket: the attach's number (SceneCapture::NextSequence), taken under an open SequenceHold before a_inWorld was read.
 	* a_captured: the attach's capture of a_child, taken under a_ticket, and a_slot the child's in its parent then. Null for none: the subtree
 	* is then walked again.
@@ -398,6 +393,12 @@ namespace DCLF::ScenePublish
 
 	/** @brief Right after the engine detached a_child from a_parent, on the same thread. The caller holds a_child. */
 	void NoteDetached(const RE::NiAVObject& a_child, const RE::NiAVObject& a_parent);
+
+	/** @brief Right after the engine gave a_node another world bound, on the same thread. */
+	void NoteBound(const RE::NiAVObject& a_node);
+
+	/** @brief Right after the engine moved children of a_node to other slots, on the same thread. */
+	void NoteSlots(const RE::NiNode& a_node);
 
 	/**
 	* @brief Any thread, at a portal graph's always-render list write (AlwaysRender, on the writer's thread): a_root entered the lists

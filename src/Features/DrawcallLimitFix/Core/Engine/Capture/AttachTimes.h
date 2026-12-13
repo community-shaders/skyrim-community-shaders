@@ -42,7 +42,7 @@ namespace DCLF::AttachTimes
 			used = a_records && a_records->loaded;
 			geometries = a_records ? static_cast<std::uint32_t>(a_records->geometries.size()) : 0u;
 		}
-		/** @brief Around the scene index's part of the hook. */
+		/** @brief Around ScenePublish's part of the hook. */
 		void IndexBegins() { indexAt = child ? Now() : 0; }
 		void IndexEnds() { indexNs = child ? Now() - indexAt : 0; }
 

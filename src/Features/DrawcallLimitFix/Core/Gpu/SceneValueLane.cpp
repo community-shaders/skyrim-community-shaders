@@ -281,6 +281,13 @@ namespace DCLF::ScenePublish::ValueLane
 			std::vector<ObjectWrite<MaterialAlpha>> materials;
 			std::vector<ObjectWrite<LightingShadingInputs>> shading;
 			std::vector<ObjectWrite<AlphaValues>> alphas;
+			struct Link
+			{
+				const void *key, *parent;
+				std::uint32_t slot;
+			};
+			std::vector<Link> links;
+			std::uint64_t linksNumber = 0;  // before the first was read
 		};
 		org::async::SingleConsumerInbox<std::unique_ptr<Reads>> g_reads;  // the lane takes it
 	}
@@ -491,11 +498,28 @@ namespace DCLF::ScenePublish::ValueLane
 			write.order = g_orders->Next(a_key, ValueTypes::kSlot<W>);
 			write.value = a_read();
 		};
+		reads->linksNumber = SceneCapture::NextSequence();
+		ankerl::unordered_dense::map<const RE::NiAVObject*, std::uint32_t> slots;  // of the children of the nodes in parents
+		ankerl::unordered_dense::set<const RE::NiAVObject*> linked, parents;
+		const auto link = [&](const RE::NiAVObject& a_object) {
+			for (const auto* at = &a_object; at->parent && linked.insert(at).second; at = at->parent) {  // lifetime-ok: in the world
+				if (parents.insert(at->parent).second) {
+					const auto children = Engine::Children(*at->parent);
+					for (std::uint32_t slot = 0; slot < children.size(); ++slot)
+						if (const auto* child = children[slot].get(); child && child->parent == at->parent)
+							slots[child] = slot;
+				}
+				// A particle system that is simulated in the world's space isn't in its parent's list.
+				if (const auto it = slots.find(at); it != slots.end())
+					reads->links.push_back({ at, at->parent, it->second });
+			}
+		};
 		ankerl::unordered_dense::set<const void*> shared;
 		for (std::uint32_t at = 0; at < tree->entries.Size(); ++at) {
 			const auto& entry = tree->entries[at];
 			if (!entry.key || !tree->Kept(entry) || !tree->InWorld(entry) || !SceneCapture::InWorld(&At(entry.key)))
 				continue;
+			link(At(entry.key));
 			if (tree->Watched(entry))
 				read(reads->nodes, entry.key, [&] { return ReadNode(At(entry.key)); });
 			if (!entry.Geometry())
@@ -577,6 +601,20 @@ namespace DCLF::ScenePublish::ValueLane
 					logger::error("[SimPub] value check: {} of {} {:p}: {}", a_what, name(read.key), read.key, held ? a_text(*held, read.value) : std::string("the lane has none"));
 			}
 		};
+		static ankerl::unordered_dense::set<const void*> loggedLinks;
+		for (const auto& link : reads->links) {
+			g_stats.checked.fetch_add(1, std::memory_order_relaxed);
+			const auto* entry = tree.Find(link.key);
+			if (entry && (entry->link > reads->linksNumber || !tree.InWorld(*entry)))
+				continue;
+			const void* parent = entry ? tree.entries[entry->parent].key : nullptr;
+			if (parent == link.parent && entry->slot == link.slot)
+				continue;
+			(entry ? g_stats.unreported : g_stats.missing).fetch_add(1, std::memory_order_relaxed);
+			if (loggedLinks.size() < 60 && loggedLinks.insert(link.key).second)
+				logger::error("[SimPub] value check: the place of {} {:p} in the scene: has slot {} of {:p}, is slot {} of {:p}", entry ? name(link.key) : std::string("an unknown object"), link.key,
+					entry ? entry->slot : 0u, parent, link.slot, link.parent);
+		}
 		const auto four = [](const float* a_of) { return fmt::format("({:.3f} {:.3f} {:.3f} {:.3f})", a_of[0], a_of[1], a_of[2], a_of[3]); };
 		compare(
 			reads->nodes, "the bound or fade", [](const NodeValues& a_held, const NodeValues& a_read) { return ValueTypes::Equal(a_held, a_read); },

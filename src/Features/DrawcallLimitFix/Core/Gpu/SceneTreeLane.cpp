@@ -29,6 +29,8 @@ namespace DCLF::ScenePublish::TreeLane
 		{
 			org::async::SingleConsumerInbox<Edit> inbox;
 			Tree tree;
+			std::unique_ptr<PlainScene> plain;  // the check's
+			std::uint64_t plainFloor = 0;       // the floor at the last Compare
 			// The lane's.
 			std::deque<Edit> waiting;
 			struct
@@ -44,7 +46,7 @@ namespace DCLF::ScenePublish::TreeLane
 
 		struct
 		{
-			std::atomic<std::uint64_t> attached{ 0 }, leaving{ 0 }, left{ 0 }, last{ 0 }, hookNs{ 0 }, refused{ 0 };
+			std::atomic<std::uint64_t> attached{ 0 }, leaving{ 0 }, left{ 0 }, slots{ 0 }, last{ 0 }, hookNs{ 0 }, refused{ 0 };
 			std::atomic<std::uint64_t> passes{ 0 }, readNs{ 0 }, linkNs{ 0 }, versionNs{ 0 }, versionMaxNs{ 0 }, collectNs{ 0 };
 			// The message that took longest: its objects, and what reading its records and linking them took.
 			std::atomic<std::uint64_t> longestObjects{ 0 }, longestReadNs{ 0 }, longestLinkNs{ 0 };
@@ -104,13 +106,18 @@ namespace DCLF::ScenePublish::TreeLane
 		}
 	}
 
-	void Install(MainOwned a_mainOwned, void (*a_wake)())
+	void Install(MainOwned a_mainOwned, void (*a_wake)(), bool a_checked)
 	{
 		g_mainOwned = a_mainOwned;
 		g_wake = a_wake;
 		auto* lane = new Lane();
-		for (const auto& root : g_roots)
+		if (a_checked)
+			lane->plain = std::make_unique<PlainScene>();
+		for (const auto& root : g_roots) {
 			lane->tree.AddRoot(&root);
+			if (a_checked)
+				lane->plain->AddRoot(&root);
+		}
 		g_lane = lane;
 	}
 
@@ -163,6 +170,22 @@ namespace DCLF::ScenePublish::TreeLane
 		g_stats.left.fetch_add(1, std::memory_order_relaxed);
 	}
 
+	void Slots(const RE::NiNode& a_node)
+	{
+		// It names a parent, as an attach.
+		const SceneCapture::SequenceHold hold;
+		Edit edit;
+		edit.message.kind = TreeMessage::Kind::Slots;
+		edit.message.number = SceneCapture::NextSequence();
+		edit.message.root = edit.message.parent = &a_node;
+		const auto children = Engine::Children(a_node);
+		for (std::uint32_t slot = 0; slot < children.size(); ++slot)
+			if (const auto* child = children[slot].get(); child && child->parent == &a_node)  // lifetime-ok: in the writer's hook
+				edit.message.objects.push_back({ .key = child, .slot = slot });
+		Send(std::move(edit));
+		g_stats.slots.fetch_add(1, std::memory_order_relaxed);
+	}
+
 	std::shared_ptr<SceneCapture::Records> Share(std::unique_ptr<SceneCapture::Records> a_records)
 	{
 		if (!a_records || !g_lane)
@@ -191,6 +214,8 @@ namespace DCLF::ScenePublish::TreeLane
 			const auto read = NowNs();
 			const auto objects = edit.message.objects.size();
 			tree.Apply(edit.message);
+			if (g_lane->plain)
+				g_lane->plain->Add(edit.message);
 			const auto linked = NowNs();
 			if (edit.values)
 				a_values(*edit.values);
@@ -238,6 +263,13 @@ namespace DCLF::ScenePublish::TreeLane
 		return waiting.empty();
 	}
 
+	bool Compare(const std::function<const SortPlace*(const void*)>& a_place, TreeReport& a_report)
+	{
+		// An end may be numbered below the floor and not be here yet. One from before the last call is.
+		g_lane->plain->Settle(std::exchange(g_lane->plainFloor, Applied()));
+		return g_lane->plain->Compare(g_lane->tree.Last(), a_place, a_report);
+	}
+
 	void NoteSeal()
 	{
 		const auto update = std::exchange(g_lane->update, {});
@@ -268,12 +300,12 @@ namespace DCLF::ScenePublish::TreeLane
 		const auto each = [](std::uint64_t a_ns, std::uint64_t a_count) { return a_count ? a_ns / 1000.0 / static_cast<double>(a_count) : 0.0; };
 		const auto objects = load(g_stats.objects), messages = load(g_stats.attached);
 		return fmt::format(
-			"; tree: {} attaches ({} objects, {:.2f} us each in the hook), {} leaving, {} left ({} the last reference); {} not a walk; {} passes, {} messages at most; by object {:.0f} ns to read and {:.0f} ns to link, "
+			"; tree: {} attaches ({} objects, {:.2f} us each in the hook), {} leaving, {} left ({} the last reference), {} lists with other slots; {} not a walk; {} passes, {} messages at most; by object {:.0f} ns to read and {:.0f} ns to link, "
 			"the longest message {} objects in {:.1f} + {:.1f} us; the update with the most: {} objects in {} messages, {:.1f} us to read, {:.1f} us to link, {:.1f} us for versions and taking apart, the "
 			"longest update {:.1f} us; {} versions ({:.1f} us mean, {:.1f} us max), {:.1f} ms taking apart; {} objects of older messages, {} left out of a capture, "
 			"{} found while they left, {} slots moved, {} removed, {} strangers were parents, {} strangers, {} ends and {} that left now; {} objects, a version {:.1f} MB, {:.1f} MB with the old ones, {} versions waited for readers; "
 			"{} member lists made ({} members, the longest {})",
-			messages, objects, each(load(g_stats.hookNs), messages), load(g_stats.leaving), load(g_stats.left), load(g_stats.last), load(g_stats.refused), load(g_stats.passes), load(g_stats.behindMax),
+			messages, objects, each(load(g_stats.hookNs), messages), load(g_stats.leaving), load(g_stats.left), load(g_stats.last), load(g_stats.slots), load(g_stats.refused), load(g_stats.passes), load(g_stats.behindMax),
 			each(load(g_stats.readNs), objects) * 1000.0, each(load(g_stats.linkNs), objects) * 1000.0, load(g_stats.longestObjects), load(g_stats.longestReadNs) / 1000.0, load(g_stats.longestLinkNs) / 1000.0,
 			load(g_stats.updateObjects), load(g_stats.updateMessages), load(g_stats.updateReadNs) / 1000.0, load(g_stats.updateLinkNs) / 1000.0, load(g_stats.updateVersionNs) / 1000.0,
 			load(g_stats.updateMaxNs) / 1000.0,

@@ -10,8 +10,8 @@ namespace DCLF::SceneWriter
 	namespace
 	{
 		std::atomic<const SWF_Api*> api{ nullptr };
-		// The oldest provider DCLF runs on: SWF_EVENT_CHILD_DETACHED.
-		constexpr std::uint32_t kMinAbiMinor = 14;
+		// The oldest provider DCLF runs on: SWF_EVENT_CHILDREN_COMPACTED and SWF_EVENT_MULTIBOUND_MOVED.
+		constexpr std::uint32_t kMinAbiMinor = 15;
 
 		void LogSink(std::int32_t a_level, const char* a_message)
 		{

@@ -1,6 +1,7 @@
 // The scene tree (SceneTree.h) against a small engine: whatever order its hooks' messages arrive in, the tree ends as the engine's graph.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneTree.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeCheck.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -61,7 +62,7 @@ namespace
 	int g_listed, g_reference[8];
 	const void* const kListed = &g_listed;
 
-	/** @brief The engine's graph and its hooks. An odd object is a geometry. */
+	/** @brief The engine's graph and its hooks. An odd object is a geometry. Of the nodes, some are fade nodes and some are ordered. */
 	struct Engine
 	{
 		struct Object
@@ -71,6 +72,7 @@ namespace
 			const void* reference = nullptr;
 			bool geometry = false;
 			bool listed = false;
+			std::uint16_t kind = 0;
 		};
 		std::vector<std::unique_ptr<Object>> objects;
 		std::uint64_t number = 0;
@@ -81,6 +83,10 @@ namespace
 			for (int n = 0; n < a_count; ++n) {
 				objects.push_back(std::make_unique<Object>());
 				objects.back()->geometry = n % 2;
+				objects.back()->kind = n % 2      ? SceneCapture::kKindGeometry :
+				                       n % 4 == 2 ? SceneCapture::kKindNode | SceneCapture::kKindFadeNode :
+				                       n % 8 == 4 ? SceneCapture::kKindNode | SceneCapture::kKindOrdered :
+				                                    SceneCapture::kKindNode;
 			}
 			Send(World());  // the world root, captured before anything is under it
 		}
@@ -126,7 +132,7 @@ namespace
 			object.parent = a_parent;
 			object.slot = SlotOf(a_object);
 			object.reference = a_object.reference;
-			object.kind = a_object.geometry ? SceneCapture::kKindGeometry : SceneCapture::kKindNode;
+			object.kind = a_object.kind;
 			a_out.push_back(object);
 			for (const auto* child : a_object.slots)
 				if (child)
@@ -172,6 +178,24 @@ namespace
 				a_before();
 			if (a_object.parent && InWorld(a_object))
 				Send(a_object, ticket);
+		}
+		/** @brief The engine closes the gaps in a child list, and the hook after it. a_after runs on another thread between the two. */
+		void Compact(Object& a_object, const Between& a_after = {})
+		{
+			if (!std::erase(a_object.slots, nullptr))
+				return;
+			if (a_after)
+				a_after();
+			if (!InWorld(a_object))
+				return;
+			TreeMessage message;
+			message.kind = TreeMessage::Kind::Slots;
+			message.number = ++number;
+			message.root = message.parent = &a_object;
+			for (std::uint32_t slot = 0; slot < a_object.slots.size(); ++slot)
+				if (a_object.slots[slot])
+					message.objects.push_back({ .key = a_object.slots[slot], .slot = slot });
+			sent.push_back(std::move(message));
 		}
 		void List(Object& a_object, bool a_listed)
 		{
@@ -247,6 +271,7 @@ namespace
 				expected.push_back(at);
 			Require(above == expected, "a chain isn't the engine's");
 			Require(entry->reference == object->reference, "a reference isn't the engine's");
+			Require(entry->slot == Engine::SlotOf(*object), "a slot isn't the engine's");
 			std::vector<const void*> order, slots;
 			a_version.Under(*entry, [&](const Tree::Entry& a_under) { order.push_back(a_under.key); });
 			const std::function<void(const Engine::Object&)> walk = [&](const Engine::Object& a_object) {
@@ -261,37 +286,80 @@ namespace
 		Require(a_version.entries.Size() >= world, "entries");
 	}
 
+	/** @brief The tree as the lane has it, with the plain scene beside it and the places that its geometries are given. */
 	struct Delivery
 	{
 		Tree tree;
+		PlainScene plain;
+		std::map<const void*, SortPlace> places;
 		const std::vector<TreeMessage>& sent;
 		std::set<std::uint64_t> waiting;  // what gives a parent: the floor doesn't wait for an end
+		std::set<std::uint64_t> ends;
 		std::uint64_t now = 0;
 
 		explicit Delivery(const Engine& a_engine) :
 			sent(a_engine.sent)
 		{
-			tree.AddRoot(kListed);
+			AddRoot(kListed);
 			for (const auto& message : sent)
 				if (message.kind != TreeMessage::Kind::Left && message.parent)
 					waiting.insert(message.number);
+				else
+					ends.insert(message.number);
+		}
+		void AddRoot(const void* a_key)
+		{
+			tree.AddRoot(a_key);
+			plain.AddRoot(a_key);
+		}
+		std::uint64_t Floor() const { return waiting.empty() ? ~0ull : *waiting.begin(); }
+		/** @brief False when it is too early to compare. */
+		bool Compare()
+		{
+			tree.Last().SortPlaces(tree.TakeMoved(), [&](const void* a_geometry, const SortPlace& a_place) { places[a_geometry] = a_place; });
+			// A thread sends a detach's first message before its second, so nobody ever compares with only the second.
+			for (std::size_t n = 0; n < sent.size(); ++n)
+				if (sent[n].kind == TreeMessage::Kind::Left && !ends.contains(sent[n].number)) {
+					auto leaving = n;
+					while (sent[--leaving].kind != TreeMessage::Kind::Leaving || sent[leaving].root != sent[n].root) {}
+					if (ends.contains(sent[leaving].number) || waiting.contains(sent[leaving].number))
+						return false;
+				}
+			TreeReport report;
+			const auto placeOf = [&](const void* a_geometry) {
+				const auto it = places.find(a_geometry);
+				return it == places.end() ? nullptr : &it->second;
+			};
+			const bool compared = plain.Compare(tree.Last(), placeOf, report);
+			Require(!report.Differences(), report.kinds.empty() ? "" : report.kinds.front().name.c_str());
+			for (std::uint32_t at = 0; at < tree.Last().entries.Size(); ++at)
+				if (const auto& entry = tree.Last().entries[at]; entry.key && entry.Geometry() && tree.Last().InWorld(entry))
+					Require(placeOf(entry.key), "a geometry was given no place");
+			return compared;
 		}
 		/** @brief Publishes and takes apart what may go: every message below the floor was delivered. */
 		void Step(std::size_t a_most)
 		{
-			(void)tree.Collect(waiting.empty() ? ~0ull : *waiting.begin(), a_most, now++);
+			(void)tree.Collect(Floor(), a_most, now++);
 			tree.Publish([](Types::Ref&&) {});
+			Compare();
+			// Ends aren't waited for, so the plain scene may only go as far as the first message of any kind that is still to come.
+			plain.Settle(ends.empty() ? Floor() : (std::min)(Floor(), *ends.begin()));
+			Compare();
 			CheckWhole(*tree.Read());
 		}
 		void Deliver(std::size_t a_message)
 		{
 			tree.Apply(sent[a_message]);
+			plain.Add(sent[a_message]);
 			waiting.erase(sent[a_message].number);
+			ends.erase(sent[a_message].number);
 		}
 		void Finish(Engine& a_engine)
 		{
 			while (!tree.Collect(~0ull, 3, now)) {}
 			tree.Publish([](Types::Ref&&) {});
+			Require(Compare(), "the plain scene can't be compared at the end");
 			CheckEqual(*tree.Read(), a_engine);
 			for (now += Types::kKeptFor; tree.Kept(); ++now)
 				(void)tree.Collect(~0ull, 3, now);
@@ -402,6 +470,39 @@ namespace
 				engine.List(node, false);
 			EveryOrder(engine, unlisted ? "unlisted" : "listed");
 		}
+		// The engine closes the gaps in a list, while another thread attaches above, and then another child comes and one goes.
+		{
+			Engine engine(8);
+			auto &node = *engine.objects[2], &first = *engine.objects[1], &second = *engine.objects[3], &third = *engine.objects[5];
+			engine.Attach(node, engine.World());
+			for (auto* child : { &first, &second, &third })
+				engine.Attach(*child, node);
+			engine.Detach(first);
+			engine.Compact(node);
+			EveryOrder(engine, "gaps closed");
+		}
+		{
+			Engine engine(8);
+			auto &node = *engine.objects[2], &first = *engine.objects[1], &second = *engine.objects[3], &third = *engine.objects[5];
+			engine.Attach(first, node);
+			engine.Attach(second, node);
+			engine.Attach(node, engine.World());
+			engine.Detach(first);
+			engine.Compact(node, [&] { engine.Send(node); });
+			engine.Attach(third, node);
+			EveryOrder(engine, "gaps closed beside a capture, then an attach");
+		}
+		{
+			Engine engine(8);
+			auto &node = *engine.objects[2], &first = *engine.objects[1], &second = *engine.objects[3];
+			engine.Attach(first, node);
+			engine.Attach(second, node);
+			engine.Attach(node, engine.World());
+			engine.Detach(first);
+			engine.Compact(node);
+			engine.Detach(second);
+			EveryOrder(engine, "gaps closed, then a detach");
+		}
 		// Two that change places: one under the other, and then the other way round.
 		{
 			Engine engine(5);
@@ -420,7 +521,7 @@ namespace
 				for (const auto at : order)
 					g_case += " " + std::to_string(engine.sent[at].number);
 				Delivery delivery(engine);
-				delivery.tree.AddRoot(&engine.World());
+				delivery.AddRoot(&engine.World());
 				for (const auto at : order)
 					delivery.Deliver(at);
 				delivery.tree.Publish([](Types::Ref&&) {});
@@ -463,7 +564,7 @@ namespace
 					engine.Send(object);
 			};
 			for (unsigned step = 3 + random() % 25; step; --step)
-				switch (random() % 8) {
+				switch (random() % 9) {
 				case 0:
 					if (auto& object = any(); object.parent) {
 						// Not the same parent again: two edits of one child list don't overlap.
@@ -479,6 +580,9 @@ namespace
 					break;
 				case 2:
 					capture();
+					break;
+				case 3:
+					engine.Compact(node(), random() % 3 ? Engine::Between{} : Engine::Between(capture));
 					break;
 				default:
 					attach(false);
@@ -548,7 +652,7 @@ namespace
 		const std::uint32_t parents[] = { 0, 0, 1, 1, 0, 4 }, slots[] = { 0, 2, 2, 1, 0, 0 };
 		for (std::size_t n = 0; n < 6; ++n)
 			Require(objects[n].key == records[n].key && objects[n].parent == parents[n] && objects[n].slot == slots[n], "a place in the capture");
-		Require(objects[0].reference == at(6) && objects[0].loose && !objects[1].loose, "a root without a parent");
+		Require(objects[0].reference == at(6), "a root's reference");
 		Require(objects[1].reference == at(7) && objects[1].formID == 77 && objects[1].mainOwned && objects[1].gate == 2 && objects[1].cullingMode == 4 && objects[1].shape,
 			"what a record says");
 		std::swap(records[3], records[5]);

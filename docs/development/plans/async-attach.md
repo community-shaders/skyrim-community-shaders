@@ -132,55 +132,16 @@ These help every attach, prepared or not.
     -   Recording ancestors again also repairs an edit the hooks missed. Compare full records against the mirror over loads and cell changes
         before they go.
 -   **Properties and materials once per capture.** Leaves of one subtree that share them are served by one copy.
--   **Return marks in order.** `SceneIndex::NoteBack` erases an object from `left` whatever its number. An older attach must not clear a newer
-    leave.
 
 ## 5. The seed from the capture
 
-The seed walked the live subtree a second time and read again what the capture had just read. It is now two parts that run in the hook, one
-after the other (`Core/Gpu/AttachSeed.h`):
-
-```cpp
-std::optional<PreparedAttach> PrepareAttach(capture.nodes, ...);              // no engine memory
-geometries InstallAttach(index, PreparedAttach&&, ticket, engineReads);       // the live reads that are left
-```
-
-**A value can come from the capture only if the index hears of every later write to it.** That splits the values in three:
-
-| Values | Later writes | Where they come from |
-|---|---|---|
-| Chain, owners with form type and form ID, gate nodes, sort nodes, ordinals | A child edit, which has a number | The capture |
-| A node's bound and fade values, a property's flags, fade node, material alpha and shading inputs, an alpha's flags, the properties a geometry names | A write hook, which drops the write when the index has no record | Live, once the record exists |
-| A gate's culling mode and shape | No hook | Live, at the install. A change after the attach is missed, as before |
-
--   So the capture gains only the form ID and the gate's kind. The other values are not added to it: the install could not use them.
--   Nothing the prepared part holds comes from a property, alpha or material record, so repairs to those can't leave it stale.
--   What is above the root is read once per attach and shared by its geometries.
--   Sibling order follows the engine's slots. The capture lists siblings in reverse, so an ordinal is the number of geometries listed after
-    one under the same node.
--   An ordered node is a `BSOrderedNode` by its exact class, in the capture too. No engine class derives from it, and all other readers test
-    it that way.
--   If a newer attach has put geometries under the same sort node, the install reads the ordinals there again.
--   The live walk stays as the check index's seed, so the check doesn't depend on the code it checks, and for seeds with no attach event: the
-    particle manager's children and `NoteAlwaysRender`.
-
-**For a seed prepared on the loader thread:** the second group can't be part of it while writers drop writes with no record. Either they keep
-a write to an object that is not in the index, or these values are read at the attach. Those reads take 22 ms in the flight.
+Done, and then replaced: an attach sends its capture to the scene tree, which finds chains, owners and sort places itself
+([dclf-architecture.md](../dclf-architecture.md), "The scene tree"). What the hook still reads live are the values that have a write hook, with
+their tickets. They can't come from a capture that a loader made earlier, unless every write between the two is known.
 
 ## 6. What the index costs per geometry
 
-With the live reads mostly gone, the seed's cost is the index itself: 131 ms to link structures, 58 ms of waiting for the lock, and 61 ms to make
-each geometry's lists. Two changes, each on its own:
-
--   **Containers.** Most of the sets inside the reverse maps hold a few keys, yet each is a hash set with its own storage. The outer maps move
-    all their values when they grow, which takes up to 8 ms in one attach. Use storage that is small for small sets, and that never moves
-    everything at once.
--   **Shorter holds by readers.** The composer holds the lock for a whole publication. It can take it per slice: a change marks its keys
-    dirty in the same critical section, so an entry composed from an older value is composed again. One publication can then hold some
-    siblings' old ordinals and some new ones, as it already can between the drain and the compose.
-
-Both are stopgaps. The index is to be replaced by one that a single lane owns, with no locks and no per-geometry lists, and an attach then only
-sends a message. That work also covers what the shared chain above a root and a seed prepared on the loader thread would have saved.
+The index is gone. Its measurements below say what the hook cost with it.
 
 ## 7. Steps
 

@@ -491,16 +491,6 @@
 			"description": "off|frustum|occlusion (default): GPU culling, the live toggle's seed"
 		},
 		{
-			"name": "CS_DCLF_DETACH_CHECK",
-			"key": "dclf.detach_check",
-			"type": "int",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "1: the scene index is checked (Core/Gpu/SceneIndex.h): a second one is fed with the same scene edits by handlers that walk the live graph and take a detached subtree out at once, and the two are compared, each also against maps made again from its structures, by the test command dclf:index-check. <n> over 1: also after every n-th in-world detach. Each difference is logged as an error. Serializes the edits: not for timing"
-		},
-		{
 			"name": "CS_DCLF_ENGINE_WALK",
 			"key": "",
 			"type": "bool",
@@ -542,16 +532,6 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "0: the player's parts Improved Camera hides after the shadow maps are not looked for; 1: they are looked for in first person without the plugin too"
-		},
-		{
-			"name": "CS_DCLF_LEAVE_PROBE",
-			"key": "dclf.leave_probe",
-			"type": "int",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "the scene index's late leaves are delayed by this many milliseconds and attaches off the main thread are slowed by 1 ms with their number held open (Core/Gpu/ScenePublish.cpp, LeavePass), to widen every window between a detach and the work it leaves for later. 0: off"
 		},
 		{
 			"name": "CS_DCLF_LIFETIME_CHECK",
@@ -934,14 +914,14 @@
 			"description": "over the budget, how many mips what is on screen may step down (default 0: it loads what it asks for)"
 		},
 		{
-			"name": "CS_DCLF_TREE_INDEX",
-			"key": "dclf.tree_index",
+			"name": "CS_DCLF_TREE_CHECK",
+			"key": "dclf.tree_check",
 			"type": "int",
 			"default": "0",
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "dclf",
-			"description": "n: at every n-th cut the scene tree (Core/Gpu/SceneTree.h), the scene graph as the composer's lane keeps it from the engine hooks' messages, is compared with the scene index, and each difference is logged as an error (Core/Gpu/SceneTreeCheck.h). The edits are serialized then: not for timing. 0: off"
+			"description": "n: at every n-th cut the scene tree (Core/Gpu/SceneTree.h), the scene graph as the composer's lane keeps it from the engine hooks' messages, and the places its geometries sort at are compared with a plain copy that gets the same messages one after the other (Core/Gpu/SceneTreeCheck.h), and each difference is logged as an error. Not for timing. 0: off"
 		},
 		{
 			"name": "CS_DCLF_TREE_LIST_ALL",
