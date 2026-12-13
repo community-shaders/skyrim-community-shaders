@@ -1025,8 +1025,7 @@ counts focus descriptors). It is drawn by `Render`'s third loop (gated on `unk55
 
 ### The shadow lights' selection: where each light's views are decided (AE 1.6.1170, Ghidra, 2026-10-16)
 
-Read for DCLF's round 3, phase 3: where the shadow views' coverage and the renderer map PassCapture withholds by must be decided so that
-every registration into a view tests this frame's. **There is no single point after the selection and before the first registration:**
+Where a hook could decide which lights' views DCLF draws before any registration into them. **There is no single point after the selection and before the first registration:**
 the engine selects and accumulates each light in turn, so the decision is made light by light.
 
 -   **`Main::Draw`** (`0x1406444b0`) calls `NiCamera::CalculateAndDrawShadowCasterLights` (`0x1414cbb90`) unconditionally at
@@ -1369,9 +1368,8 @@ Decompiled 2026-10-01 for moving the fade and LOD state machine to the GPU.
         and the primary's list jobs and registration (`FUN_1414cbff0`);
     -   **`Precipitation::SetupMask`** (`0x1404081c0`), which culls and registers every list from the precipitation
         camera (`FUN_1414bf320(ctx, 1)`). A root taken out of the lists drops out of the precipitation occlusion mask.
--   **`activeLightMask` for DCLF's geometry** is written by DCLF itself: `SunAccumulation`'s `WriteMaskOnly` (a claimed
-    caster's cascade bit, M1) and `ApplySunBits` (a removed entry's bits, at the main registration), plus the local
-    shadow lights' own registrations. Each frame starts from `FUN_1414cb640`'s clear.
+-   **`activeLightMask`** holds the shadow lights a geometry is registered with. Each frame starts from `FUN_1414cb640`'s clear. DCLF
+    does not read it.
 
 ### The tree manager: distance, LOD switch and wind clock
 
@@ -1843,10 +1841,9 @@ reads the bit in `FUN_14150a610`, and `IsRoomVisible` of a shared node falls bac
         so it needs no shared nodes.
     -   A `PortalViews`-backed hook needs the rooms the walk would insert. For a shared node, it can answer "either
         portal room visible".
--   **The stood-in clear (`SyncFadeOwnership`, `PrimaryCull.cpp:769-790`).** For an admitted, unmixed fade root it clears
-    bit 26 once. No list process reaches the root afterwards (it is out of the lists), and BuildSceneLists and DCLF's
-    `ListUpkeep` set only cell roots, so the bit stays clear. In `FUN_1402cff60` that moves the root from step 2 to
-    steps 3-5:
+-   **The clear for an owned root (`SyncFadeOwnership`).** For an admitted, unmixed fade root it clears bit 26 once. No list
+    process reaches the root afterwards, and only cell roots get the bit from elsewhere, so it stays clear. In `FUN_1402cff60`
+    that moves the root from step 2 to steps 3-5:
     -   Fade `+0x109 & 0x24`: unaffected.
     -   A fading root (radius != 0, kIgnoreFade clear, bit 29 clear): `FUN_14147a160` runs on the node from the job
         threads, in `UpdateAnimationJob` and again in the managed-nodes update (the `AnimatedFade` hook observes it).
@@ -1934,7 +1931,7 @@ above on the LOD stores and on which trees each list holds.
 
 ### T7f preparation: the frame's camera, the height-test byte, parent pointers
 
-Reverse engineered 2026-10-11 (Ghidra and capstone, AE 1.6.1170) for moving PrimaryCull's camera duties to BeginSceneFrame and for
+Reverse engineered 2026-10-11 (Ghidra and capstone, AE 1.6.1170) for setting the frame's camera at BeginSceneFrame and for
 DCLF's writes on the nodes between a geometry and its root.
 
 -   **The main camera at BeginSceneFrame.** `FUN_1406452c0` (Main::Draw's camera setup, at `+0xD3`: DCLF's BeginSceneFrame runs right
@@ -2035,9 +2032,8 @@ A cull reaches a node's or geometry's `OnVisible` (vtable slot
 
 -   **No geometry `OnVisible` writes anything a reader takes.** The appends are the registration's input; a skipped geometry is simply not
     registered.
--   **The slots DCLF itself replaces** (the startup line `[DCLF] culls off (T7f item 8): OnVisible slots`): `NiNode`'s is LocalLightCull's
-    category filter (a hook in `CommunityShaders.dll` that ends in the engine's function), `NiBillboardNode`'s the billboards' observer under
-    `CS_DCLF_SET_PARITY`. Subclasses that keep `NiNode`'s carry the engine's address in their own tables, so a plan compares with both.
+-   **A slot may hold another hook** that ends in the engine's function (Grass Optimizations hooks `NiNode`'s), and subclasses that keep
+    `NiNode`'s carry the engine's address in their own tables, so a comparison takes both.
 -   **CommonLib's `VTABLE_*` ids resolve to AE's tables** at run time (`REL::Relocation`); the SE offsets beside them are not AE's.
 
 ## The material database: how a material is shared and released

@@ -3,7 +3,7 @@
 The BSSkyShader draw family drawn by ORG through Drawcall Limit
 Fix, in the main view and the water reflection's faces, with Cloud Shadows' fourth render target (its layers) an output of the ORG pass.
 Reverse engineered with GhidraMCP on SE 1.5.97 and AE 1.6.1170 (2026-11-10). IDs are Address Library IDs. The code is
-`src/Features/DrawcallLimitFix/Features/Sky/` and the switch is `CS_ORG_SKY=1` (default off).
+`src/Features/DrawcallLimitFix/Features/Sky/`.
 
 ## RE
 
@@ -101,14 +101,14 @@ later, in the depth epoch, loading the face (`reflection/view.faces`).
 
 What is not in the batch: the **sun occlusion query** (SunOcclude) is drawn by `Sun::SubmitOcclusionQuery` (SE 25799, `0x1403bbf20`;
 its draw SE 99958) from `Main::RenderWorld`'s end into the sun's own accumulator (Sun+0x50) with an engine occlusion query, read back
-by `Sun::UpdateOcclusionQueries`; the **sun glare** (0x5C006072) is outside the range. The glare is the `cs.sky.glare` client's; the query is the
-graph's with `CS_ORG_OCCLUSION_QUERIES=1` ([occlusion-queries.md](./occlusion-queries.md)).
+by `Sun::UpdateOcclusionQueries`; the **sun glare** (0x5C006072) is outside the range. The glare is the `cs.sky.glare` client's; the query is
+CS's own ([occlusion-queries.md](./occlusion-queries.md)).
 
 **The depth bias viewport offsets** (`BSGraphics::CreateDepthBiasViewportOffsets`, SE 75829 `0x140d891f0`, AE `0x140e65d10`, renamed
 in SE): the table is a constant, `{0, 1.5e-5, 0, 0, 0, 0, 2.6e-5, 1.5e-5, 2.8e-5, 1.7e-5, 3e-5, 1.9e-5}` (SE `0x141794530`, AE
 `0x1419db270`). The sky takes nothing off the viewport's depth range: the graph's sky with the offset of the shadow state's bias mode
 wrote its far-plane depth short of 1, and the deferred pass lit and fogged it as geometry (grey overcast sky, darker exposure, clouds
-over the moons; sky-river-org1 on 2026-11-11). The family latches the viewport with mode 0.
+over the moons). The family's viewport takes mode 0.
 
 ### Cloud Shadows on D3D11
 
@@ -120,191 +120,53 @@ and no depth target. The last layer is copied into the occlusion cubemap at the 
 
 ## The family
 
-The engine's CPU code runs unchanged; its draw choke point latches state (Phase 5's second pattern). The pieces every engine draw
-family shares (the DrawTriShape taker, the SetupGeometry watch, the pass count, the geometry, viewport, constant, texture and header
-reads, the async programs, the kept leases, the run step) are `Core/Engine/Family` (render-graph.md, "Shared helpers for engine
-families").
+CS draws the sky in both graph modes. The engine's sky batch never runs: `SkyNative.cpp` computes the draws the engine's
+BeginPass, SetupTechnique and SetupGeometry would make, from what the game half took, and the shared pieces in `Core/Engine/Family`
+run them (render-graph.md, "Shared helpers for engine families"; programs, setup and the published inputs' rule are in
+[primary-path.md](./primary-path.md)).
 
-- **The batch** (`SkyCapture.cpp`, a thunk on the +0x247 / +0x237 call). For the main camera's accumulator inside CS's deferred pass,
-  or a face of `kREFLECTIONS`, the batch runs with its draws latched: every sky pass goes through the engine's BeginPass,
-  SetupTechnique, SetupGeometry (Cloud Shadows' and the frame annotations' hooks with it) and render state as before.
-- **Setup, withholding, running** (primary path, primary-path.md). The client is made at CS's setup (`Family::RunSetups`,
-  before the setup's graph build), so it is in its anchor's graph before any world frame. A batch is taken when the client's targets match and `FrameAnchors::CanRun` says
-  the anchor's run will draw it; otherwise the engine draws the batch, vouched for (`Flush::EngineDraws`), logged once. After the
-  batch (or at a refusal) `Family::RunWithheld` runs the anchor; any status but `Ran` is an error, logged once, and nothing is
-  retried. The client's `executed` callback counts the runs that drew.
-- **The cloud layers** are part of the sky batch's run. At the batch's call the main view's sky and cloud layers come from the sky root
-  (`Native::BuildMain`, as native's faces), a face the engine renders takes both from its registered passes
-  (`Native::BuildRegisteredFace`). The cloud passes are then unlinked from group 13's pass list, so the engine's call right after the
-  batch finds only the sky-object effects (hint `0x12`), which are not the sky family's.
-- **The choke point** (the family's taker at the shared `DrawTriShape` detour). While a batch is latched, a draw is recorded instead
-  of drawn: the shadow state SetDirtyStates would apply (`EngineDrawState::Latch`), the alpha test reference, CS's extra descriptor,
-  the PerGeometry constants SetupGeometry wrote (ConstantMirror), the technique's textures and samplers, the static vertex and index
-  buffers (`GpuResources::Frame` leases, by device address, their index range (to its last byte) and stride checked against the buffers, a refusal logged with the numbers, a triangle
-  list only: `Family::LatchGeometry`) and the viewport (`Family::LatchViewport(0)`: the sky takes no depth bias offset, see
-  "The depth bias viewport offsets"). Cloud Shadows' `overrideSky` and `bindLayerSelfShadow` are taken and cleared.
+- **Where it runs** (`SkyBatches.cpp`). The main view's sky, the sun's occlusion query and the sun glare run at the frame driver's points
+  inside RenderWorld. A water reflection face's sky runs when the reflection epoch draws the face (`PrepareFace`, `SubmitFace`).
+- **The draws.** The game half takes the sky root's objects into the frame ticket (`TicketPart::SkyRoot`): per pass the property's
+  values, its textures (held, since a weather change can release them) and its geometry. `BuildMain` makes the main view's, the sky's and
+  then the cloud layers', in the engine's order; `BuildFace` makes the passes the engine's face cull would register, with the face's
+  camera. Sky-object effects (hint `0x12`) are not the sky family's. A draw whose program still builds or whose texture streams in is
+  left out for that frame; a pass that cannot be computed is logged (`[DCLF] sky: the sky is not drawn`, `a native reflection face's
+  sky is not drawn`).
 - **The latch.** Everything per draw is in the draw's latch region (`SkyOrgDraw`, 352 bytes): the constants, the geometry, the heap
   indices of t0-t2 and their samplers, and t26. The push block (52 bytes) holds only what a client's pass declares (the shared
   constants, t17, t25, the headers) and the latch handle, so a recording is kept while textures, buffers or constants change.
-- **The pass** (`SkyDraws.cpp`). The anchor (`Sky` for the main pass, `SkyReflections` for a face) draws the batch's draws in the
-  engine's order, one RasterProgram draw each, with CS's `Sky.hlsl` built for ORG: the defines are ShaderCache's for the pixel
-  descriptor, the pipeline the engine's state objects' descriptions (`Pipeline::FindBlend`, `FindDepthStencil`, `FindRaster`),
-  built off the render thread (`Family::EngineDrawPrograms` over `ProgramCache`): a draw whose program is still building stays the
-  engine's. The vertex stage pulls the geometry (`DCLFVertexPull.hlsli`).
+- **The pass** (`SkyDraws.cpp`). The anchor (`Sky` for the main pass, `SkyReflections` for a face) draws the run's draws in the
+  engine's order, one RasterProgram draw each, with CS's `Sky.hlsl` built for ORG. The vertex stage pulls the geometry
+  (`DCLFVertexPull.hlsli`).
   - Main: the three GBuffer targets, the depth target read and written (the moon masks write depth), t17 the scene depth CS binds.
   - Faces: two passes. The draws that write no occlusion, on the face with the cube depth. Then the cloud draws Cloud Shadows
     overrides, on the face and their Cloud Shadows layer (below), without a depth target and with the cube depth at t17.
   - Every draw's index count is a run gate entry the client's commit opens for its run only.
 - **Cloud Shadows' layers.** Cloud Shadows keeps per-layer occlusion: layer L of a face holds the occlusion of the face's layers up to
-  L (SkyShaderHacks copies the layer below into it before the layer's draw). The main pass's clouds read their own layer at t26 for
-  their self shadowing, and Cloud Shadows' copy reads the last layer into the occlusion cubemap. A face's cloud draw on the graph writes
-  its layer through an import of it (`ORGCloudShadows::ImportLayer`, the D3D11 texture with its SRV and RTVs; the copy imports the
-  last layer the same way, so one graph resource serves both). The copy from the layer below cannot be made at the latch (the layer
-  below is drawn by the graph after the batch), so the layer starts cleared (`CloudShadows::NoteGraphCloudLayer`, on D3D11 at the
-  latch, with the face's bookkeeping) and each cloud draw also draws its occlusion into the face's later layers (its face target
-  write-masked, `ProgramKey::maskedTargets`). A layer then holds the occlusion of every layer up to it, on both paths; the cloud
-  layers must come in rising order (a batch where they do not is the engine's). No clear runs outside the gate: a replayed recording
-  only loads.
+  L. The main pass's clouds read their own layer at t26 for their self shadowing, and Cloud Shadows' copy reads the last layer into
+  the occlusion cubemap. A face's cloud draw writes its layer through an import of it (`ORGCloudShadows::ImportLayer`; the copy
+  imports the last layer the same way, so one graph resource serves both). A layer starts cleared (`CloudShadows::NoteGraphCloudLayer`)
+  and each cloud draw also draws its occlusion into the face's later layers (its face target write-masked,
+  `ProgramKey::maskedTargets`), so a layer holds the occlusion of every layer up to it. The cloud layers must come in rising order. No
+  clear runs outside the gate: a replayed recording only loads.
 - **Self shadowing (t26).** A main pass cloud layer reads its own layer (`texCloudShadowLayers[currentLayerForDraw]`, by heap
-  index), as SkyShaderHacks binds it; everything else reads the occlusion cubemap (t25's, `SKY_ORG_OCCLUSION`), as the face clouds do
-  on D3D11. Binding the whole occlusion to the main clouds darkened every layer by all of them: the overcast look of the graph's clouds.
-- **Refusals end the latched part.** There is no probe: every batch is latched from the first. A draw the family cannot take (its
-  inherent refusals, "What stays the engine's") runs the draws latched so far at that point and leaves the rest of the batch to the
-  engine, vouched for (`Flush::EngineDraws` until the batch returns), so the engine's draws come after the graph's in the engine's
-  order. A pass the dispatcher draws through another function than DrawTriShape
-  (`Family::DrawsThroughTriShape`) is refused at its SetupGeometry, before the engine draws it. A batch that ran nothing
-  keeps its imports (`Keep`).
-- **Refusals.** A draw the family cannot take is logged once per reason, technique and view (`[DCLF] sky: the engine draws: a main draw
-  of technique N: <reason>`, `Util::ReasonLog`). Every pass of a batch must draw through `DrawTriShape` (`Family::Passes`).
+  index); everything else reads the occlusion cubemap (t25's, `SKY_ORG_OCCLUSION`). Binding the whole occlusion to the main clouds
+  darkens every layer by all of them.
 - **Inputs.** The headers (t76, t77, t30, t31) resolve through `Family::ResolveHeader`. t17 is first matched against the engine's
-  depth targets: an engine depth is part of the shape and imported once as a target (`FrameAnchors::EngineDepth`). That import
-  publishes it, so it must be matched first: a later batch would otherwise see it as an export and differ from the shape. A published
-  graph texture (a header, or Terrain Blending's blended depth at t17) is read by its id's index once the client's graph declares the
-  id (below). A D3D11 view (Terrain Blending's D3D11 depth, a header CS binds as a D3D11 view) is read by heap index, resolved per
-  batch; an empty register reads a null view of its declared kind (`GpuTextures::NullOf`: a cube for t25, t30 and t31). A 2D null
-  read as a cube is undefined on the GPU; AMD loses the device on it. t25 is Cloud Shadows' occlusion, declared by id while the
-  feature is loaded (part of the shape).
-- **Published inputs.** As the water's (water.md, "Published inputs"): fixed when the client is made (`Family::PublishedInputs`,
-  `ListInputs` in `SkyDraws.cpp`: the ids DCLF's registry lists at t76, t77, t30, t31 and t17), declared at each build while
-  registered, and read by index once declared. A batch whose header or t17 holds an id not declared yet, or not listed, stays the
-  engine's, logged once per id (`[DCLF] sky: the engine draws: a main batch whose t30 holds '<id>', ...`). The shape keeps only the
-  targets, so a newly published input never refuses the view.
-- **Fallbacks.** No client is registered again during play: a batch whose targets differ from its client's stays the engine's
-  (logged once: `the cs.sky.main batch's targets changed since its client registered`). A draw that cannot be latched is drawn by
-  the engine where it was. A failed graph returns every batch to the engine.
-
-### What can trigger a graph rebuild
-
-The two clients' first registrations (one per view, at the first batch of each). Nothing in play registers, refreshes or imports
-again: the shape holds only targets, the published inputs are a fixed list whose newly published ids join the declared reads at the
-rebuild their first Publish causes for every graph, D3D11 inputs are heap indices in the latch or the run, and the layer imports are
-made once with the faces' client.
+  depth targets: an engine depth is imported once as a target (`FrameAnchors::EngineDepth`), which publishes it, so it must be matched
+  before the published ids. A D3D11 view (Terrain Blending's D3D11 depth, a header CS binds as a D3D11 view) is read by heap index; an
+  empty register reads a null view of its declared kind (`GpuTextures::NullOf`: a cube for t25, t30 and t31). A 2D null read as a cube
+  is undefined on the GPU; AMD loses the device on it. t25 is Cloud Shadows' occlusion, declared by id while the feature is loaded.
+- **Graph rebuilds.** The clients register at setup. Nothing in play registers, refreshes or imports again: the published inputs are a
+  fixed list whose newly published ids join the declared reads at the rebuild their first Publish causes for every graph.
 
 ### Accepted differences
 
 - **A face's cloud layer Cloud Shadows does not find** (not in `Sky::clouds`) is drawn with the face's other draws, before the
   overridden cloud layers.
 - **Up to seven anchor runs a frame** (the main pass and six faces), each an epoch.
-- **A face batch that fails partway** draws the rest of its clouds on the engine before the graph's: their layers' copies read the
-  layer below before the graph has drawn it, for that frame.
-- **A withheld batch whose run then fails** (an epoch failure, after `CanRun` passed) is not drawn that frame; the family stops at
-  the failure.
 - **The face clouds' layers are drawn again** into every later layer: n(n-1)/2 extra occlusion-only draws a face for n layers.
 - **The moon masks' depth** is written into the Z-prepass copy as on D3D11, by the anchor's pass at the same point.
-- **The sun glare** is drawn by the `cs.sky.glare` client at the EngineDraws anchor: built from the frame
-  ticket after the world's blended draws. The engine's own draw is at the post-resolve's last RenderBatches (SE 99939 +0x616,
-  AE 106584 +0x605). The sun occlusion query is the graph's with `CS_ORG_OCCLUSION_QUERIES=1`
-  ([occlusion-queries.md](./occlusion-queries.md)).
-
-## Cloud layers
-
-With `CS_ORG_SKY=1` the cloud layers are always the graph's, in the main view and the faces (Phase 5.5.2, 2026-11-11). The
-`CS_ORG_SKY_CLOUDS` switch is gone. Checked with `sky-river-org1.env` against `sky-river-org0.env` with the weather locked
-(`dclf:weather=SkyrimCloudy_A`): the sky shots match (mean 0.30 at night, 0.42 at noon), Dragonsreach 0.28.
-
-Earlier sky A/B runs compared different weathers: their `fw 12f2d` (and the census's `fw 81a`) named no weather, so each run had
-the region's own. The scenarios now use `dclf:weather=<editor id or form id>`, which sets the weather at once and holds it with the
-CS editor's weather lock; an unknown name logs every loaded weather.
-
-A face draw with a stencil test (technique 8) is drawn with the engine's depth-stencil state and the shadow state's reference per
-draw, as the water's draws are; it used to be refused. Anything the capture still refuses (below) reaches D3D11 unvouched: the flush
-latch skips it and the census counts it. The `sky: left to the engine` and `sky: cloud layers` reasons are deleted.
-
-The two causes of wrong clouds found before (t26 bound to the whole occlusion for the main clouds; the faces' graph occlusion
-leaving the D3D11 layers stale for the engine's main clouds) are fixed. Found and fixed earlier: the main view's programs were built without DEFERRED (CS looks the sky's shaders up with
-`ModifyShaderLookup`, which adds 256 in the deferred pass).
-
-## The switch
-
-`CS_ORG_SKY=1` (render-graph.md, "Switches"); default off. It needs DCLF running and, while Cloud Shadows is loaded,
-`CS_ORG_CLOUD_SHADOWS=1` (else the sky stays the engine's, logged once). The feature
-is registered in DCLF's list (`Features/FeatureList.cpp`, `Sky::Feature()`, before Fades); its status line is DCLF's `sky` entry
-(`runs (drawn), draws, programs`).
-
-## Test plan
-
-1. Build, then `sky-org0.env` and `sky-org1.env` (`tools/cs-ab/scenarios/`): Whiterun at 13:00 and 22:00 in cloudy weather (12f2d),
-   a shot up at the sky and at the horizon each time, then Dragonsreach. Then `sky-river-org0.env`, `sky-river-org1.env` and
-   `sky-river-org1-clouds.env` (`-clouds-main`, `-clouds-faces`): Riverwood's river in the same weather.
-2. Log: `[DCLF] sky: on (CS_ORG_SKY=1) ... cloud layers: main ..., faces ...`, `takes its draws at the engine draw families'
-   DrawTriShape detour`, `the cs.sky.main client registered`, `the cs.sky.faces client registered` (with water in view), `[DCLF] sky:
-   built the program for descriptor ...`, `every main sky draw can be drawn by the graph` (and `face`), `the first cs.sky.main run drawn
-   by the graph`. No `back to the engine's draws`, no `a withheld batch was not drawn this frame`, no `[E]` lines but the known
-   EFFECTS11 one. After the clients' first registrations no `frame anchors: cs.sky.* registered` line appears again.
-3. Shots against sky-org0's and sky-river-org0's: the dome, clouds, sun, moons, stars; the water's reflection of the sky; with the
-   clouds on, cloud brightness and terrain cloud shadows (t25 from the last layer).
-4. With `CS_ORG_ANCHOR_SELFTEST=1` and `CS_ORG_SKY=1` the self-test reports Sky and SkyReflections OK.
-
-Not verified without a build: everything above. Risks to look at first: the latch's layout (`SkyOrgDraw` at 352 bytes, `Load<T>`),
-the layer imports declared as render targets (192 face views) in the faces' cloud pass, the main clouds reading a layer the faces'
-epoch wrote through a heap index, and the D3D11 clear of a layer at the latch before the anchor's run.
-
-## Primary path (2026-11-11, `org-port/primary-families`)
-
-Programs (all four families, `Core/Engine/Family/EngineDrawProgram.{h,cpp}`): the family's ORG stages are compiled into the shader
-store when CS loads each of its shader's descriptors (`ShaderCompilationTask` -> `DrawcallLimitFix::PrecompileShader` ->
-`Family::PrecompileStages`; before the render graph has a compiler they wait for `Family::StartStagePrecompile` at setup). A program
-key is a value: the descriptor CS looks the shader up by (`State::modified*Descriptor`), the variant, the D3D11 descriptions of the
-blend, depth-stencil and rasterizer states field by field (`Family::DescribeStates`), the target formats. Every key drawn is written
-to `Data/ShaderCache/v3/engine-draw-programs.txt`, and the next start queues the listed keys on ProgramCache's build thread at setup
-(`EngineDrawPrograms::Prebuild`). A draw whose prebuilt key is still building waits for it (`the first draw waited N ms for its
-prebuilt program`); a key never seen is built on the render thread at its first draw and logged once (`was not prebuilt: built on the
-render thread at its first draw`). Constants come from the engine constants capture (`Family::CaptureConstants`,
-`CS_ORG_ENGINE_CONSTANTS=1`, which the families now require), so a buffer's first use has its bytes.
-
-### What stays the engine's
-
-- **The sun occlusion queries** (AE 106604 at `0x1414b4c00`, from `Sun::SubmitOcclusionQuery` at its +0xAF; SE 99958): the census's
-  "Sky, descriptor 0, through AE 106604 +0x131, into kMAIN with DS kMAIN and with kPOST_ZPREPASS_COPY", 2 a frame. Ghidra: the
-  function takes the accumulator, the sun's geometry (Sun+0x28), a query index below 3 and the camera; it acquires the accumulator's
-  occlusion query for that index (+0x70 + index * 0x18), `BeginQuery`, makes a BSSkyShader pass (SunOcclude, descriptor 0: no colour
-  write), draws it through `RenderPassImmediately`, `EndQuery`. `Sun::UpdateOcclusionQueries` reads the results back for the sun glare.
-  A graph draw is not counted by the engine's D3D11 query, so the glare would read the sun as hidden. With
-  `CS_ORG_OCCLUSION_QUERIES=1` (Phase 5.5.5, [occlusion-queries.md](./occlusion-queries.md)) the family takes it with its query: the
-  engine's `BeginQuery` and `EndQuery` are bracketed, the draw is latched, and the `cs.sky.sun` client at the `EngineQueries` anchor
-  draws it with an ORG occlusion query whose count answers `GetQueryData`. Without the switch it is not hooked, and no vouch is left
-  for it (the `sky: sun occlusion query` reason is deleted).
-- A batch whose targets are not its client's (the main view's: `kMAIN`, `kMOTION_VECTOR`, `NORMALROUGHNESS` with kMAIN's depth; the
-  faces': the reflection cubemap with `kCUBEMAP_REFLECTIONS`), or another accumulator, cubemap or the forward pass.
-- Cloud Shadows on D3D11 (its occlusion at t25 is not on the graph): no client is made.
-- A t17 that is an engine depth other than the Z-prepass copy or the depth target; a header that is a D3D11 buffer or cannot be
-  imported; a published input not listed, or first published during play (`PublishedLate`, an error).
-- Per draw: not BSSkyShader, a state with no description or no ORG form (dual source), geometry
-  that is not a static triangle-list TriShape within its buffers, a texture that cannot be imported, sampler modes with no graph
-  sampler, a face's cloud layers out of order, more than 128 draws in a face run holding cloud layers (other batches continue in a new run), an inactive engine constants capture.
-
-### What can trigger a graph rebuild (primary path)
-
-The two clients' registrations at setup (in the main menu, one build at that frame's end). Nothing in play registers, refreshes or
-imports again. A producer that publishes an input for the first time during play rebuilds every graph by its own Publish.
-
-### What to look for in the log
-
-- `[DCLF] <family>: the <id> client registered at setup (...)` once per client, at CS's setup, before `graphs built at CS's setup`, and no `frame anchors: cs.<family>.*
-  registered` line after it; `; not published yet: <ids>` names inputs no producer had published by then.
-- `[DCLF] engine draw programs: the manifest lists N keys`, `[DCLF] <family>: N programs from the manifest queued`, and on a second
-  run no `was not prebuilt` line. Each such line names a key the enumeration or the manifest missed.
-- `[DCLF] <family>: the engine draws: ...` lines name inherent refusals (once each); `[E]` `latched draws were not drawn this frame`
-  and `the engine draws a batch: ... its anchor cannot run now` are errors.
-- With the latch on, a batch the family did not take, or the rest of one, reaches D3D11 unvouched: an `[E] [ORG] flush latch: engine
-  ... nobody vouched for it` line, counted by the residue census. The `<family>: left to the engine` reasons are deleted.
+- **The sun glare** is drawn by the `cs.sky.glare` client at the EngineDraws anchor, built from the frame ticket after the world's
+  blended draws. The engine's own draw is at the post-resolve's last RenderBatches (SE 99939 +0x616, AE 106584 +0x605).

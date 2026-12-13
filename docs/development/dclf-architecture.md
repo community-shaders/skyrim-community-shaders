@@ -1,7 +1,7 @@
 # DCLF architecture
 
-How Drawcall Limit Fix (DCLF) works: the order of a frame, the data from engine events to GPU draws, how it takes objects
-away from the engine, every object class and view it draws, and the reason behind each standing decision. It describes the
+How Drawcall Limit Fix (DCLF) works: the order of a frame, the data from engine events to GPU draws, how it draws them
+in place of the engine, every object class and view it draws, and the reason behind each standing decision. It describes the
 present only.
 
 -   [dclf-layout.md](./dclf-layout.md) is the code layout as it is, the extension points and contracts features build on, and
@@ -26,7 +26,7 @@ the addresses in comments and below are AE 1.6.1170's.
 -   [Payloads, FrameValues and pooled versions](#payloads-framevalues-and-pooled-versions)
 -   [Epochs and the graph](#epochs-and-the-graph)
 -   [GPU culling](#gpu-culling)
--   [Ownership and withholding](#ownership-and-withholding)
+-   [Ownership](#ownership)
 -   [Shading: materials, constants, rows and bindless](#shading-materials-constants-rows-and-bindless)
 -   [Fades and LOD cross-fades](#fades-and-lod-cross-fades)
 -   [Object classes](#object-classes)
@@ -72,9 +72,10 @@ The CPU-driven pipeline, an experiment behind `dclf:pipeline=cpu`, suspends poli
 The game draws each object with its own draw calls after culling it on the CPU. DCLF keeps a persistent mirror of every object
 it can draw, fed by hooks on the engine's writers; a scene lane off the render thread turns the events into tables and
 publishes immutable snapshots of them; a snapshot builder turns each into GPU payloads and a scene revision (the graph epochs'
-recordings, made ahead). Each frame adopts the newest complete snapshot, tells the engine not to draw what it claims, and
+recordings, made ahead). Each frame adopts the newest complete snapshot and
 submits the revision's epochs on DXVK's Vulkan device through the render graph: a GPU cull over the one scene list per view,
-then indirect draws. Each object is drawn once, by DCLF or by the engine, never both and never neither.
+then indirect draws. The engine's render of the world is not entered: an object DCLF does not draw is drawn by nobody, and the log
+names it ([The DCLF set](#the-dclf-set)).
 
 ### What DCLF draws
 
@@ -109,12 +110,11 @@ lane and pool, and every frame draws the newest complete snapshot of it.
 
 | Point in the frame | Render thread | Scene lane and pool | GPU |
 | --- | --- | --- | --- |
-| `Main::Update`'s entry (main thread) | The frame's engine writes, at the one safe point: `kAccumulated` (`IndirectDraws::WriteAccumulated`), the fade write-back's stores, then the stand-in observers ("Main::Update's entry", below) | | |
+| `Main::Update`'s entry (main thread) | The frame's engine writes, at the one safe point: `kAccumulated` (`IndirectDraws::WriteAccumulated`), the fade write-back's stores, then the owned roots' observers ("Main::Update's entry", below) | | |
 | The game update's capture (main thread, `Snapshot::Capture`) | Pushes the held detaches | | |
 | `Main::Draw`, before the main cull (`FrameDriver::SceneFrameStart`, the shell's `Main_Draw_Early` thunk; [The frame start](#the-frame-start)) | **Game half** (`GameFrameStart`, once per game update, makes the `FrameTicket`): opens the copy group; applies the toggles; captures the frame globals and posts the frame inputs; the camera cut; hands over the snapshot the frame revision adopted at this frame's `Renderer::Begin` (`FrameView::HandOverAtFrameStart`), never waiting for a newer one; installs the claims; serves the scene lane's requests (switch catch-ups, the category capture, mirror capture requests); decides the draw families (tree LOD); publishes the scene-list filter; takes the frame values' inputs and samples first person. **Render half** (`BeginFrame`, every render, from the ticket): the graph's build point (`IndirectDraws::BuildPoint`); the coverage decision; kicks the frame values (`FrameValues::Kick`); the frame payload | **Scene pass** (`Coordinator::RunSceneWork`, whenever its producers wake the pump): events applied, walk, joins, `CommitSet`; then, at the snapshot builder's pace, `PublishScene`. **Snapshot builder** (`IndirectDraws::PostSnapshotWork`): payloads built, revision made and sealed, payload published as pooled versions. **FrameValues' producer**: placements, palettes, shading | The frame values' uploads on the upload queue; the payload's catch-up |
-| The engine's list jobs | The engine registers the passes it keeps. `PassCapture` withholds DCLF's objects; `PrimaryCull` stands in for DCLF's entries inside the list jobs; whole entries are out of the scene lists | | |
-| Inside `CalculateAndDrawShadowCasterLights` | The frame's shadow views begun and their coverage decided (`BeforeShadowCasters`), each kept light noted (`ShadowCasterKept`), the views listed from DCLF's selection (`ShadowCastersSelected`) | | |
-| `BeforeShadowMaps` | The shadow views' revision inputs and frame; then, before the engine draws the shadow maps, the occlusion maps DCLF draws this frame taken and set up (Skylighting's `RenderOcclusionAtShadowMaps`: `OcclusionReady`, the camera, `OcclusionView`) | | The maps' clears |
+| CS's caster selection (`Features/Shadows/Native/NativeCasters.cpp`, game half) | The sun's and the local lights' cameras and the lights kept; the entries DCLF has whole brought up to the frame (`EntryOwnership::Update`); the views listed from the selection (`ShadowCastersSelected`) | | |
+| `BeforeShadowMaps` | The shadow views' revision inputs and frame; then, before the shadow maps, the occlusion maps DCLF draws this frame taken and set up (Skylighting's `RenderOcclusionAtShadowMaps`: `OcclusionReady`, the camera, `OcclusionView`) | | The maps' clears |
 | Each shadow light's `Render` | `DrawLightMaps`: the engine's bookkeeping, and each of the light's views captured (`CaptureShadowView`) | | Nothing |
 | `AfterShadowMaps` | The **shadow epoch** (trigger `shadow-maps.after`), the occlusion maps taken with it | | Every view's casters, culled per view; the occlusion maps' occluders |
 | `EarlyPrepass` | Posts the accumulate inputs for the next scene pass; answers the last pass's captures | | |
@@ -150,7 +150,7 @@ owners and rules are [dclf-layout.md](./dclf-layout.md), "The schedule".
 | `fp.colour` | `fp.colour-render` | `FirstPerson` | colour, forward (shares `fp.depth`'s shape) |
 
 `main.depth`, `main.colour` and, while its class is on, `forward` decide the frame's claims (`EpochDef::claims`): a frame whose
-claims withhold an object must run the epoch that draws it.
+claims name an object must run the epoch that draws it.
 
 **A hosted epoch** (`EpochDef::hostedBy`: `reflection` and `fp.depth`, in `main.depth`) is a shape and its passes without an ORG epoch
 of its own. Its keys sit in its host's list, prefixed with its id (`reflection/view.faces`), where the host's extension makes them from
@@ -192,7 +192,7 @@ DCLF is persistent: once a frame installs claims, no frame hands drawing back to
     cleared when a revision leaves DCLF's scene), so DCLF's first drawn frame is one render after its first covered one. The render half
     decides coverage and reports an uncovered frame while drawing as a tap error, as before.
 
--   **No claims** (the engine draws everything) only before DCLF's first covered frame (`FrameView::NotDrawingYet`: the tables,
+-   **No claims** (DCLF draws nothing) only before DCLF's first covered frame (`FrameView::NotDrawingYet`: the tables,
     the main resources and the first revision being made; the first installation applies the whole set), under a load screen
     (the set does not survive a load: `NoteLoadingScreen`), or when `failed`. Every other frame draws the installed publication's
     claims (`FrameView::InstallClaims`), and after the first installation no claim is ever withdrawn: later installations replay
@@ -228,7 +228,7 @@ DCLF is persistent: once a frame installs claims, no frame hands drawing back to
 -   **Revision-driven epochs.** DCLF draws only from scene revisions' recordings, which ORG's async, revision-driven epochs
     make. They are always on in the graph modes.
 -   **A toggle withdraws nothing.** It takes effect for the frames only when a publication committed under it is installed
-    ([Ownership and withholding](#ownership-and-withholding)).
+    ([Ownership](#ownership)).
 
 ### The render thread
 
@@ -259,17 +259,15 @@ staged only in the 256-byte chunks that differ. Pool and FrameValues uploads are
 
 ### Main::Update's entry
 
-All the main thread's engine writes happen at `Main::Update`'s entry (`PrimaryCull::AtUpdateEntry`, from a detour on
-`Engine::kStagesReset`, the function Main::Update's first call goes to): the last frame's job cycle has been waited for and this one's has not started, so no list cull, cell
+All the main thread's engine writes happen at `Main::Update`'s entry (`EntryOwnership::AtUpdateEntry`, from a detour on
+`Engine::kStagesReset`, the function Main::Update's first call goes to): the last frame's job cycle has been waited for and this one's has not started, so no cell
 animation or animation job runs. In order:
 1.  `IndirectDraws::WriteAccumulated` (the `kAccumulated` bits, [below](#kaccumulated-from-visibility-events));
-2.  the stand-in observers' `updateEntry`: `RoomVisibility::SetLive`, then Features/Fades' fade writers last
+2.  the owned roots' observers' `updateEntry`: `RoomVisibility::SetLive`, then Features/Fades' fade writers last
     ([The fade write-back](#the-fade-write-back));
 3.  `afterWrites`: Features/Actors' animation stamp (`UpdateActorRate`).
 
-The hooks and order are `Api/EngineEvents.h`. `PrimaryCull::BeginFrameCamera` runs at the frame start under the frame's number
-and reads `FadeEye`, the camera cut and `TreeHeightTest` from the main camera, so it does not depend on the engine's list
-processes running.
+The hooks and order are `Api/EngineEvents.h`.
 
 ### Load screens
 
@@ -281,7 +279,7 @@ screen's frames are claims-less whatever their snapshot. The engine references t
 until the main thread's first capture after the load (it is inside the load meanwhile).
 
 **The hold** (`Core/Render/LoadHold.{h,cpp}`, 5.5.1). The loading screen stays up after every load until DCLF draws the load's
-objects, so the engine draws none of them and nothing pops in. No frame is black and none is handed to the engine.
+objects, so nothing pops in and no frame is black.
 -   **The menu is kept open.** The load coordinator (SE 13214 / AE 13363) ends a load by posting the loading menu's close
     (+0x211: `UIMessageQueue::AddMessage("Loading Menu", kHide)`, before `SetLoadingScreenActive(false)` at +0x401). The hold keeps that
     message and posts it itself when it ends. The menu keeps presenting through the engine's own path (the main thread's frames draw
@@ -291,11 +289,8 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     is done: `FrameView::IsLoadingScreenUp` answers false (`LoadHold::MenuHeld`), so those frames build the tables, the coordinator
     walks the load's cells, the culls' membership joins and the claims are published and installed as in any frame. The loading
     screen's own iterations (the serving thread's) still read as a load until then.
--   **Withheld meanwhile.** Every pass of DCLF's classes (Lighting, grass included, Effect, DistantTree, and their Utility depth and
-    shadow passes) into a view DCLF draws is withheld at registration (`PassCapture::HeldByLoad`: the main views and a group renderer made
-    this frame, any shadow-map caster pass, the reflection faces, the occlusion maps), member or not; grass's passes with them, so Grass
-    Optimizations' `DrawVanilla` is never reached. The sun's whole skip and the occlusion maps without the engine's cull are kept
-    (`NoteHeld`), as the startup hold did.
+-   **Nothing else draws them meanwhile.** The engine's render of the world is not entered, so what DCLF cannot draw yet is drawn by
+    nobody. The occlusion maps are kept without occluders (`NoteHeld`).
 -   **Settled** (`LoadHold::OnFrameEnd`, two world frames in a row): the installed publication is built and was committed two frames
     after the world's first one (its pass joined the first frame's culls; a load that changed nothing counts after eight frames); none
     of its slots waits on a transient reason (`ScenePublication::TransientWaiting`, `kSetTransientWaits`: pipeline, material, shadow
@@ -305,7 +300,7 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     that carried it. The reasons left out (decal slot, layer partner, the reflection's forward pipeline, the refraction pipeline) wait
     on what a load does not bring.
 -   **Bounded.** A hold whose waiting does not shrink for 5 s, or one that lasts 60 s, ends too, and logs what still waits by reason
-    (`[DCLF] load hold: released after ...`). It hands nothing back: what is not ready is withheld until it is (below).
+    (`[DCLF] load hold: released after ...`). It hands nothing back: what is not ready is not drawn until it is.
 -   **A load with no loading menu** (the coordinator showed none: TES +0x137/+0x138) holds the presents instead: the frame before the
     load stays on screen, the frame's work flushed as a present would send it (`DrawcallLimitFix::LoadHoldsPresents`, `Hooks.cpp`);
     not with frame generation. A loading screen that starts during a hold ends it
@@ -321,7 +316,7 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
 -   **The settled signal** is the coordinator's (`ScenePublication::settled`: its pass built the scene and no slot waits on a
     transient reason); the render thread adds the draw families, the views' coverage and the claims.
 -   **Grass stands down** during a hold (`GrassShared::SetDclfOwned`, from the family's `Owned` callback), whether or not DCLF
-    owns the family yet: Grass Optimizations and Grass Collision do not run inside withheld passes.
+    owns the family yet: Grass Optimizations and Grass Collision do not run.
 -   **The world against the scene** (`Core/Render/SceneCoverage.h`): the geometries under the scene's categories in the scene tree's
     newest version, against the ones the adopted publication's pass had tracked (`ScenePublication::tracked`, copied only while a hold
     or its first 10 s want it). One that is missing would be drawn by nobody. The hold compares last, when all else is settled; after
@@ -366,8 +361,8 @@ the graph and program builds run on it too:
     its frame values and its publications are not artifacts: the scene pump makes publications, and nothing in the graph waits on one.
 
 The render thread runs the hooks, `FrameDriver`, `Scene::FrameView` (the render thread's half of the scene), the engine-side
-views and each epoch's commit and submission. Engine threads (cull jobs, loaders, Havok, animation) run the hooked writers, which
-push events, and the list jobs `PrimaryCull` stands in for.
+views and each epoch's commit and submission. Engine threads (loaders, Havok, animation) run the hooked writers, which
+push events.
 
 ### The copy group
 
@@ -408,8 +403,7 @@ for while no group collects joins the next one, so nothing is refused or dropped
     last publication, and `EngineReleases::Alive` turns false for it only once it is let go. Why: engine
     destructors run Havok teardown and crash off the main thread.
 -   **Anything keyed by an engine node pointer holds the node** (`NiPointer`) for as long as a snapshot names it: the sun
-    candidates hold their entry nodes, the scene lists' restore re-inserts only roots its candidates hold (`EntrySpace::held`),
-    and `LocalLightCull`'s `CategoryFilter` holds its node. Detached roots are freed before the frame starts, while a filter made
+    candidates hold their entry nodes (`EntrySpace::held`). Detached roots are freed before the frame starts, while something made
     earlier may still name them.
 -   **A buffer address is never an identity.** DXVK reuses a freed address at once: index pool ranges are per geometry slot,
     and `GpuResources::Prefetch` holds a reference while a buffer is cached.
@@ -429,8 +423,8 @@ for while no group collects joins the next one, so nothing is refused or dropped
 ### Messages, not shared state
 
 What passes between the frame and the coordinator outside a publication is a message: a `LatestSlot` (latest wins,
-`RenderGraph/Async/LatestSlot.h`), an `EventQueue`, or the publication log. PrimaryCull's held notes are an `EventQueue<PrimaryNote>`
-(`DeliverPrimaryNotes`); the frame inputs, the ahead context (`TakeAheadContext`), the room map and the pipeline frame are posts
+`RenderGraph/Async/LatestSlot.h`), an `EventQueue`, or the publication log. The frame inputs, the ahead context (`TakeAheadContext`),
+the room map and the pipeline frame are posts
 the pass takes at its start. Replaced publications return to the coordinator, which drops them (`retiredPublications`).
 
 -   `EventQueue` (`src/RenderGraph/Async/EventQueue.h`) is a bounded Vyukov ring that spills to a lock-free stack when full. It never drops
@@ -541,15 +535,11 @@ What else follows its event rather than a poll:
     (`FrameComponentsWitness`) changes; `KeepResidentsAlive` refreshes the geometry template only for the pipelines whose
     membership changed.
 -   **Publication.** Each candidate snapshot carries its change log (`EntrySpaceChanges`; readers call `ChangedEntriesByLog`).
--   **Exclusions.** The exclusion build republishes the same sun exclusion while nothing it was judged from moved, and links each
-    one forward to later candidates (`ForwardExclusion`).
 -   **Visibility decode.** `PrepareWrites` visits only the slots an event, the expiry list, the change log, the fade-root journal
     or the candidate log names (`VisibilityDecode`).
 -   **First-person hidden bits** follow `SubtreeEvents`, looked up in a published member set (`WatchSubtreeMembers`), so the
     hooks never walk parents.
--   **Cull bookkeeping.** The animated fade roots go through an `EventQueue` (`PrimaryCull::AnimatedFadeRoot`). The scene-list
-    filter is applied as a delta (`ApplyFilterDelta`); fade and tree ownership take joined and left deltas
-    (`TreeAnimation::UpdateOwned`); the cut's planning (`PlanEntry`) and the local lights' filter builds run on the pool.
+-   **Ownership.** Fade and tree ownership take joined and left deltas (`TreeAnimation::UpdateOwned`).
 -   **Commit.** `SyncPipelines` skips an unchanged `pipelinesStamp`.
 -   **Stats.** The colour and shadow cull counters are read back asynchronously (`CounterReadback`), with no D3D11 `Map`.
 
@@ -634,9 +624,7 @@ Every store that can change `kHidden` (bit 0 of `NiAVObject::flags`, `+0xF4`) is
     inside the read window (`TakeScenePassDeferred` counts them).
 -   A flip that lands between the hidden drain and the walk's read is taken a frame late, not missed (the behaviour graph's
     visibility controller, `BShkVisibilityController`, toggles NPC `SHIELD` and `Symbol` nodes from behaviour jobs).
--   A hidden actor part, and a fading non-member, blocks its light and sun entry's exclusion (`Eligibility.h`): the behaviour graph
-    shows and hides an actor's parts during `Main::Draw`. A hidden static's geometry is left out of its entry
-    (`Eligibility::PrimaryVerdict`), and its unhiding is an event that reclassifies it.
+-   A hidden static's geometry is left out of its entry (`Eligibility::OwnVerdict`), and its unhiding is an event that reclassifies it.
 -   The same stubs carry the LOD gates' show veto (`Api::ShowVeto`, [LOD gates](#lod-gates-the-scene-side)), registered as SWF's
     show filter (`SWF_FILTER_SHOW`).
 -   Not hidden members keeping their records with a per-object hidden bit: the bit would travel in the same publication as
@@ -675,9 +663,8 @@ How it runs:
     lists them, along with the provider and its families. A later hook that calls on still reaches SWF; one that replaces the call
     without calling on hides those writes from DCLF, and this report is where that shows up.
 -   The hooks that take over engine behaviour, rather than observe a write, stay DCLF's. These are:
-    -   the render and pass takeovers: PassCapture, PrimaryCull, LodGates, the shadow, reflection, forward and first-person passes,
-        and the scene lists;
-    -   the fade writers' OnVisible stand-ins and the animated-fade gate (`Fades/FadeWriters.cpp`);
+    -   the LOD gates (`LodGates`);
+    -   the fade writers' `OnVisible`s and the animated-fade gate (`Fades/FadeWriters.cpp`);
     -   tree LOD's block-update repack, and the tree list's loop;
     -   the particle and face snapshot producers.
 
@@ -687,8 +674,8 @@ How it runs:
 ### Switch nodes
 
 Leaves under an `NiSwitchNode` (trees' variants, harvestables) are DCLF's while every switch on their path selects their branch
-(`Coordinator::SwitchSelects`; `Features/SwitchNodes/SwitchNodes.h`). Core keeps the selections, because the
-stand-in takes whole roots and so follows every switch below them. Selections follow events:
+(`Coordinator::SwitchSelects`; `Features/SwitchNodes/SwitchNodes.h`). Core keeps the selections, because it
+owns whole roots and so follows every switch below them. Selections follow events:
 -   **The index stores** (`NiSwitchNode +0x12C`: `BSTreeManager`'s LOD selection, the local map's, harvesting, a harvestable's 3D
     setup) are patched with Xbyak stubs that call `SwitchIndexStore`: the stub stores the index and pushes an event when the value
     changed. `NiSwitchNode`'s own child edits (vtable slots `0x35`, `0x37`-`0x3C`) push a structural event
@@ -701,14 +688,14 @@ stand-in takes whole roots and so follows every switch below them. Selections fo
     with `{ savedTime +0x130, flags bit 1 }`, for every switch an event names and every switch under an attached root.
     `Coordinator::ApplySwitchEvents` then reclassifies every tracked entry under a changed switch, so a selected child is never out
     of date when the scene work classifies it.
--   The stand-in's per-member bit `Cut::memberLive` (every switch on the member's path selects it) is read in full for a new
+-   The per-member bit `EntryOwnership::Cut::memberLive` (every switch on the member's path selects it) is read in full for a new
     snapshot or a resync, otherwise only for the entries a switch event names (`FrameView::TakeSwitchChanges`).
 -   **Read the switch fields at AE's offsets** (`Engine::ReadSwitch`, `Engine::SwitchSelects`): CommonLib's `NiSwitchNode` members,
     and any declared after a runtime-sized base, sit at the wrong offsets in a multi-runtime build (once, every tree selected
     nothing).
 -   **Child indices run to `_freeIdx`** (`NiTArray::free_idx()`), null entries included, as the engine's loops do; CommonLib's
-    `size()` counts only non-null entries. Every DCLF walk over children follows this: the scene lists, `SceneTracker`'s detach by
-    index, the stand-in's switch children, the category lookup and the decal order's child index.
+    `size()` counts only non-null entries. Every DCLF walk over children follows this: `SceneTracker`'s detach by
+    index, the ownership plan's switch children, the category lookup and the decal order's child index.
 
 ### Material writes
 
@@ -749,10 +736,9 @@ missing events before.
     (`BuildFrame(Phase::Accumulate)`) joins them to their membership passes. The scene phase decides nothing that needs the pass:
     `Eligibility::DeferredToAccumulate` defers `Ineligible::Decal` to the join (rejecting decals early dropped 452 accumulated
     objects).
--   **Membership passes.** The engine never registers a member. DCLF builds its pass from the mirror (`BindByMembership`,
-    `PrimaryCull::MembershipPass`, `MembershipLayerPass`, cached per tracked entry), never from the engine's registrations, which
-    only parity observers read. A member written again keeps its slot and membership unless what its binding reads changed
-    (`MemberBindingStands`).
+-   **Membership passes.** Nothing registers passes. DCLF builds a member's pass from the mirror (`BindByMembership`,
+    `Core/Shading/MembershipPass`: `MakeMembershipPass`, `MakeMembershipLayerPass`, cached per tracked entry). A member written again
+    keeps its slot and membership unless what its binding reads changed (`MemberBindingStands`).
 -   **Shadow-only objects.** A walked object that fails main eligibility only for a reason the shadow views ignore becomes a table
     object with `kObjectShadowOnly`, when the caster rule accepts it (`Eligibility::ShadowOnlyReason`): `Technique` (a technique
     the main pass does not take), `UnsupportedParent` (a blended leaf under a `BSOrderedNode` the forward epoch
@@ -805,22 +791,19 @@ phase (`Core/Scene/Model/SceneSet.h`, `Core/Scene/Coordinator/SceneSet.cpp`).
         whole skip), which showed as a one-frame shadow flicker. In the Bannered Mare, Havok clutter (plates, a wine bottle, a book)
         moves between the cell's nodes as it wakes and sleeps, with DCLF on or off, and every move re-tracks the object. A Whiterun
         tour revoked 20,194 claims in 30 seconds.
--   **The claims** (`SetSnapshot`, published to the hooks through `PassCapture::PublishSet` and to DCLF's readers as
-    `FrameView::FrameClaims`) are installed with the revision from the same publication, so a frame draws exactly the set its
-    claims name.
--   **An object DCLF cannot draw yet is nobody's.** A bound, eligible object that waits (`setWaiting`: a pipeline compiling, a texture
-    importing, a buffer to grow) is published with the claims as pending (`SetSnapshot::pending`, `Coordinator::FillPending`), with the
-    phases it takes part in. The stand-in hands it to the registration (`PrimaryCull::MemberDrawable`), and the registration hooks
-    withhold it there as they withhold a member (`SetSnapshot::WithheldPhasesOf`), so it shows the frame DCLF draws it: a delay, never
-    an engine draw. A draw family that waits for its pipelines is withheld the same way (`PassCapture::SetFamilyWithheld`). Until 5.5.1
-    the engine drew such an object, vouched under the flush latch (`dclf: not claimed (...)`, deleted). What the engine still gets of
-    DCLF's classes: an object DCLF refuses, and one not bound yet (attached since the last publication). In graph mode the engine's
-    context drops those draws, so such an object is drawn by nobody until
-    DCLF draws it. The main camera's report line counts them (`drawn by nobody`).
--   **A claim follows what the CPU submitted, not what the GPU rasterised.** An occluded member stays a member, and the engine
-    still does not draw it.
+-   **The claims** (`SetSnapshot`, read through `FrameView::FrameClaims`) are installed with the revision from the same publication, so a
+    frame draws exactly the set its claims name.
+-   **An object DCLF cannot draw yet is drawn by nobody.** A bound, eligible object that waits (`setWaiting`: a pipeline compiling, a
+    texture importing, a buffer to grow) is published with the claims as pending (`SetSnapshot::pending`, `Coordinator::FillPending`),
+    with the phases it takes part in. It shows the frame DCLF draws it: a delay, never an engine draw. The same goes for a draw
+    family that waits for its pipelines, and for an object attached since the last publication.
+-   **An object DCLF refuses is drawn by nobody either.** The coordinator names the first four of each lasting reason as it classifies
+    (`NoteRefused`, `Eligibility::LastingReason`: `[DCLF] '...' under '...' is not drawn: <reason>; ...`) and says whether its shadow is
+    drawn. Hidden, fading and unselected objects are not named: they come back by themselves. The menu's list counts every object by
+    reason.
+-   **A claim follows what the CPU submitted, not what the GPU rasterised.** An occluded member stays a member.
 
-The set is checked by `CS_DCLF_PARITY` and the `<- LEAK` line ([dclf-validation.md](./dclf-validation.md)).
+The set is checked by `CS_DCLF_PARITY` ([dclf-validation.md](./dclf-validation.md)).
 
 ## The scene lane and publications
 
@@ -1649,10 +1632,11 @@ rebuilds the graph there, so a frame's passes always match its conditions.
 -   **Winding.** BasicRHI's `frontCCW` has D3D's meaning on both backends; DCLF passes the engine's own winding
     (`DrawPipelines::Impl::EngineFrontCCW`, and the view's state for shadow pipelines). Cross-backend gaps are closed in the RHI.
 
-## Ownership and withholding
+## Ownership
 
-An object is withheld from the engine only while the installed publication claims it, and the publication's payloads draw every
-claim. The phases DCLF claims for are a capability (what DCLF has set up, `Coordinator::SetCapability`; the shadow
+A frame draws an object only while the installed publication claims it, and the publication's payloads draw every claim. The engine's
+render of the world is not entered (the frame driver, `RenderGraph/Engine/Native`, runs CS's own passes), so there is nothing to
+withhold. The phases DCLF claims for are a capability (what DCLF has set up, `Coordinator::SetCapability`; the shadow
 state catalog is enumerated at setup), not the views a frame happens to have.
 
 ### Toggles
@@ -1666,125 +1650,34 @@ change while the game runs, applied at adoption.
     `RunSceneWork`), and the publication carries it (`ScenePublication::toggles`), its revision made for it
     (`RevisionProducer::toggles`).
 -   The frames keep the installed publication's set (`FrameToggles`, `Toggles::InstallFrame` at `HandOverAtFrameStart`): until one
-    committed under the new toggles is installed they draw, withhold and cover exactly as the installed one's toggles say, and
+    committed under the new toggles is installed they draw and cover exactly as the installed one's toggles say, and
     nothing is withdrawn.
 -   `ActiveToggles()` is the pass's set inside a scene pass and the frame's everywhere else; the scene side's producers that run
     outside a pass read the newest (`SceneToggles`).
 -   A classify input (`Api/ClassifyInputs.h`: a CS feature switched on or off that holds objects back) drops the cached
     verdicts at the next pass.
 
-### Pass capture
+### The entries DCLF has whole
 
-`PassCapture` (`Core/Handoff/PassCapture.h`) hooks `BSBatchRenderer::RegisterPass` (vfunc `0x02`): a claimed geometry's pass never
-reaches the batch renderer, so the native loop has nothing to draw. Not calling the original is the withholding.
--   It hooks registration, not `GetRenderPasses` (vfunc `0x2A`), because `technique` (with DoAlphaTest added) and `subPass` exist
-    only there.
--   **Direct group insertions** bypass `RegisterPass` and are thunked too: the main modes' (`FUN_1414b2330`), the shadow modes'
-    (`FUN_1414b2a60`: hints 11, 7, 3 and the volumetric group 15 / hint 8; `PassCapture::VolumetricGroupHook`), and the occlusion
-    maps' (`FUN_1414b2c20`, group 14).
--   **The engine's depth pass** registers `BSUtilityShader` passes (`GetRenderDepthPass`) into renderers that are not the main
-    camera's; they are withheld through the Z-prepass accumulator's (render mode 0xC) group insertions (hints 3, 7, 8, 11), by set
-    phase.
--   **Which renderers.** Withholding covers the main views, an `InMainRenderers` view's accumulators (first person), an
-    `OwnRenderers` view's renderers (the reflection faces), the occlusion maps and the shadow views (`SetViewCovered`,
-    `SetViewRenderers`, `SetViewWithholdActive`, `SetViewFamilyOwned`, `SetFamilyOwned`).
--   **`WithholdMain`** (at `MainListHook`) withholds a member's main passes whatever its shader, the blended (hint 1), refraction
-    (hint 4), cross-fade (hint 9 and 10) copies included, so DCLF draws the object once where the engine drew it twice during a
-    cross-fade. It also withholds tree LOD's passes while the `TreeInstances` family is DCLF's.
--   Registration is concurrent (the scene lists build on `gJobList_SceneListAccumCulling`); captured entries go into a buffer with
-    an atomic cursor, drained once a frame by the render thread, for observers only: DCLF draws nothing from registrations.
--   A load's hold withholds every pass of DCLF's classes into these views, member or not ([Load screens](#load-screens)), and a waiting
-    object's passes are withheld as a member's ([The DCLF set](#the-dclf-set)): the engine draws none of DCLF's objects before DCLF does.
--   **Group renderers made mid-frame.** The engine makes a geometry group's renderer at the group's first pass, during the
-    registrations, after `RefreshMainRenderers`; `WithholdMain` reads the main accumulators' groups live for a renderer the set does not
-    hold (`MainRendererNow`).
-
-The shadow views' claims are the same, per shadow render mode, from the shadow build's claim sets; the sun's registrations and
-culls are below ([The sun's cascades without DCLF's objects](#the-suns-cascades-without-dclfs-objects)).
-
-### The main camera's stand-in
-
-`PrimaryCull` (`Core/Handoff/PrimaryCull.{h,cpp}`; always on, no switch or toggle) takes DCLF's objects
-out of the main camera's cull. The engine's list jobs still run, and the render thread still waits at their `JobList::Finish`;
-DCLF stands in inside them. Their end is the return of `CalculateAndDrawShadowCasterLights`, which DCLF detours (zone
-`CS.DCLF.ShadowCasterLights`), not the wait's call, which .NET Script Framework overwrites.
--   It hooks the list processes' `Process1` (vtable slot `0x16`, `0x140e28390`), filtered by process, on the job's thread. Entry 0
-    of each list goes through `Process2` and stays the engine's.
--   **Admission by readiness alone.** An eligible entry (`PlanOf`) is admitted once every DCLF member it shows is in the set
-    (`RunAdmission`, `Cut::pendingAdmission`). Only events check it: a new snapshot's entries, an entry a member joined, and,
-    retried each frame, an entry with a member not tracked yet. Admission carried across snapshots is keyed by the root's member set
-    (`MemberSignature`). No engine cull verdict is read.
--   **For an admitted entry in view**, the stand-in leaves the root's `OnVisible` to FadeStateCS, tests a tree's height, skips the
-    geometries in the frame's set, and hands every other geometry to the registration in traversal order (`AppendVirtual`):
-    decals, effects, blended objects and members not in the set. **Leaf exclusion** (`PrimaryCull::Owned`): wherever the engine
-    still culls, an owned geometry is not handed to the registration.
--   **Per-entry walks by event** (`Cut::walk`, `RefreshWalk`). The stand-in walks only an entry with engine-drawn members or a
-    member shown but not bound; every other admitted entry is one lookup in the list job. The walk flag is kept by events: a new
-    snapshot, `NoteMemberLost`, a member newly drawn, `NoteAllMembersLost`.
--   **`PlanOf` judges nodes and geometry by their `OnVisible` slot** (vtable `0x34`, read at install: `PrimaryCull::WideOnVisible`).
-    Accepted: `NiNode`'s (and subclasses that keep it), `BSMultiBoundNode`, `NiSwitchNode` (non-root, followed by event),
-    `NiBillboardNode` (DCLF turns billboards on the GPU), `BSOrderedNode` (DCLF orders forward members itself), a fade, leaf or tree
-    node at the root only; geometry: `BSGeometry`, `BSDynamicTriShape`, `BSSubIndexTriShape`, `BSSegmentedTriShape`. Anything else
-    is rejected and the report names the class.
--   The cut it stands in with is kept per candidate entry (`PrimaryCull::Cut`), planned again only for the entries that moved. The
-    render thread reads only the adopted publication and published tables, never the coordinator's live maps; PrimaryCull's
-    liveness questions answer from the cut's candidate snapshot (`cut.candidates`).
-
-**The culls off per entry.** Some geometry is still the engine's (water, sky, grass, precipitation, the particle manager's
-systems, untracked temporary effects, first-person refraction, whatever the census lists), so the engine's culls cannot be turned
-off globally. The switch is per entry: an entry whose every geometry DCLF draws ("whole") is skipped by every engine cull; an
-entry with any engine-drawn geometry ("mixed", `Cut::mixed`) keeps the engine's culls whole (its `Process1` runs, and the
-`AppendVirtual` hook keeps DCLF's members out of the registration).
-
-| View | How a whole entry is skipped |
-| --- | --- |
-| Main camera's list jobs | Out of the scene lists (exteriors), else `Process1` returns at once (the stand-in, interiors) |
-| Sun's full-frustum cull | Out of the scene lists it reads, and vetoed at insertion (`AppendNonAccum`) |
-| Sun's cascades | The sun entry exclusion |
-| Point lights' paraboloids | The light candidates' exclusion and `LocalLightCull`'s category filter |
-| Occlusion maps | Out of the scene lists `Precipitation::SetupMask` culls |
-
-Whole plain entries are stood in (`standInRoots`): no engine cull writes their bit. What stays with the engine: mixed entries
-(campfires, waterfall bodies, splash emitters, weapons with blood, torches with `HeatRefraction`), rejected entries, entries that
-are not sun candidates or wait for admission, and the views outside the switch (reflection faces' and first person's own culls,
-grass, sky, the particle manager). `DrawWorld_BuildSceneLists` keeps running, because the lists still carry mixed, rejected and
-non-candidate entries, the portal graph's rooms and occlusion planes, and water. Measured: about 3,350 of 3,480 candidate entries
-whole in motion at Riverwood, 1,682 of 1,692 in an inn; the render thread's list-job wait fell 0.444 to 0.269 ms, the sun's
-full-frustum cull 0.151 to 0.059 ms and the cascades 0.186 to 0.096 ms.
-
-The light receivers need no DCLF chain for whole entries: residue lives in mixed entries, which the engine culls itself. Neither the
-sun exclusion nor local shadow lights are preconditions of the stand-in (`PrimaryCull::PrepareFrame`).
-
-### The scene lists without DCLF's roots
-
-CS's frame driver builds no scene lists and runs no cull over them, so while it runs the frame (both graph modes) no filter is
-made and nothing below is reached.
-
-Roots that are admitted, not mixed, with `Cut::walk` clear, and removed from the cascades by the frame's sun exclusion are left out
-of the six scene lists, since DCLF draws both occlusion maps (`PrimaryCull::PublishListFilter`, `Core/Handoff/SceneLists.cpp`).
--   `ListReason` records why a root stays: not eligible, not admitted, mixed, walked, or not sun-excluded.
--   A detour on `DrawWorld_BuildSceneLists` (`0x14064bc20`) applies the filter on the build's own job. Each list keeps an entry,
-    because its job sets the frustum up from the first.
--   **List modes** (`PrimaryCull::ListMode`): **Keep** (the object root's part stays as the last frame left it), **Rebuild** (DCLF
-    builds that part itself, `EnumerateSceneLists`) and **Engine** (the engine's build, filtered: interiors and parity frames,
-    `Policy::FilterSceneLists`). In Keep and Rebuild the engine's build still runs for portal rooms, occlusion planes and the extra
-    list; its `AsNode` call on the object root (`0x14064be5a`) is patched to skip the walk. `PortalViews::VisibleUnbound()` is
-    the lists' branch (`ListsKeepable`).
--   **Kept lists hold hidden roots.** The list-cull detour (`CullList`, `FUN_140e28f70`) sets the skip-hidden flag, and each list
-    starts with an empty node that is never hidden.
--   **What changes kept lists**: structure changes (`NoteListStructure`) rebuild them; root attaches and detaches under a category
-    node are queued (`listEvents`, applied in order by `ApplyListEvents`); a hidden bit on a listed node, a new filter, or the
-    build's globals also rebuild.
--   Nothing puts the roots back: only the occlusion maps read the lists between the list jobs and `ClearLists`, and the engine's
-    `SetupMask` never runs with DCLF.
--   **Invariants:** roots the build's job releases go to `listGraveyard`, handed to the retire queue at Present; after a kept frame the
-    engine's build must clear the lists first (missing it once put every root in twice and hung the render thread).
--   Measured at Riverwood: about 8,500 of 11,100 entries left out a frame; the sun's `objectArray` from 2,163 to 539 entries.
+`EntryOwnership` (`Core/Handoff/EntryOwnership.{h,cpp}`; always on, no switch or toggle). An entry is a reference's root. No engine cull
+runs for the main camera, so DCLF makes what the engine's cull of a root would leave on it: `kAccumulated`, the fade, the tree
+update. It makes them only for a root it knows whole.
+-   **The plan** is made on the coordinator from the mirror (`PlanFromMirror`) and travels with the candidate. It judges nodes and
+    geometry by their `OnVisible` slot (vtable `0x34`, read at install: `WideOnVisible`). Accepted: `NiNode`'s (and subclasses that keep
+    it), `BSMultiBoundNode`, `NiSwitchNode` (non-root, followed by event), `NiBillboardNode` (DCLF turns billboards on the GPU),
+    `BSOrderedNode` (DCLF orders forward members itself), a fade, leaf or tree node at the root only; geometry: `BSGeometry`,
+    `BSDynamicTriShape`, `BSSubIndexTriShape`, `BSSegmentedTriShape`. Anything else is rejected, and the report names the class.
+-   **Admission by readiness alone.** An entry is admitted once every DCLF member it shows is in the frame's set (`RunAdmission`,
+    `Cut::pendingAdmission`). Only events check it: a new snapshot's entries, an entry a member joined, and, retried each frame, an
+    entry with a member not tracked yet. Admission carried across snapshots is keyed by the root's member set (`MemberSignature`).
+-   **The update** runs in the game half as the casters are selected (`Update`): it takes the adopted candidates and the switch
+    changes, plans only the entries that moved, admits, and tells the observers which roots came and went
+    (`Api/EngineEvents.h`: fades, tree wind).
+-   The render side and the main thread read only the adopted publication and published tables, never the coordinator's live maps.
 
 ### kAccumulated from visibility events
 
-The engine's culls do not run for entries DCLF draws whole, so their `kAccumulated` bit (NiAVObject flag bit 26) is DCLF's to write,
-from the GPU's verdicts: an observer of DCLF's own culling, read back as change events.
+No engine cull runs for the main camera, so the `kAccumulated` bit (NiAVObject flag bit 26) of the owned roots is DCLF's to write,
 
 #### What kAccumulated means
 
@@ -1824,8 +1717,8 @@ per object slot, applying each batch against its own frame's tables.
     bit is set when the slot was in view in either of the last two decoded frames, when a root's listing has no verdict yet, or
     when a camera cut has no batch of its frame or later decoded yet; otherwise it is cleared. Only changes from the last write are
     written; a full write follows a reset, a cut's first batch, or a refresh request. A plain entry root is visible when any of its
-    geometries is. A geometry DCLF does not draw (no main input) is not written, so the engine's cull keeps that bit.
--   **The camera cut** (`PrimaryCull.cpp`, `kCutDistance` 256 units, `kCutTurnCosine` 30 degrees; `IndirectDraws::NoteCameraCut`):
+    geometries is. A geometry DCLF does not draw (no main input) is not written.
+-   **The camera cut** (`Core/Render/FrameDriver.cpp`, `kCutDistance` 256 units, `kCutTurnCosine` 30 degrees; `IndirectDraws::NoteCameraCut`):
     until a batch of that frame or later is decoded, every DCLF-written root and its geometry is set.
 -   **The write** (`IndirectDraws::WriteAccumulated`, at [Main::Update's entry](#mainupdates-entry)): an atomic read-modify-write on
     `+0xF4`, skipped when already right. For each geometry written visible, the nodes between it and its root are set too
@@ -1845,24 +1738,21 @@ The engine's other readers of cull results are answered by DCLF, so none depends
 -   **The actors' animation stamp** (`Features/Actors/ActorRate.cpp`, `UpdateActorRate`, at `afterWrites`): for each high actor whose
     3D's world bound is inside any of the last scene frame's shadow views (the sun's full-frustum planes and cascade culls, a spot
     light's planes, a point light's sphere), it stamps the skin property's `lastAccumulatedFrameCount` (`+0x80`, via
-    MiddleHighProcessData `+0x178`) with this frame's `gFrameCounter`. No cull result is read. Why: only the depth and shadow
-    registrations stamp it, so it is lost once the culls stop, and the sun's entry exclusion keeps off-screen actors out of the
-    cascade culls.
+    MiddleHighProcessData `+0x178`) with this frame's `gFrameCounter`. No cull result is read. Why: the engine stamps it only in its
+    depth and shadow registrations, which do not run.
 
 ### Accepted differences
 
--   **Lag.** An object joins DCLF a frame or more after it appears; the engine draws it meanwhile. A leaving member is drawn from its
+-   **Lag.** An object joins DCLF a frame or more after it appears, and is not drawn until then. A leaving member is drawn from its
     retained record until the publication without it is installed. A structural change (material, pipeline) shows when its
-    publication is installed.
--   **Shading is sampled at the frame start**, so a value written while the frame renders (a controller on the animation job, a
-    cull's `GetRenderPasses`) is drawn from the next frame. Capture parity counts those draws on their own line
-    (`shadingSinceStart`).
+-   **Shading is sampled at the frame start**, so a value written while the frame renders (a controller on the animation job) is drawn
+    from the next frame.
 -   **Cross-class order in the forward range and the decal groups.** A DGC call executes one state class
     ("One execution set per state class"), so the forward range is drawn class by class, back to front within a class, and a decal
     group class by class in the engine's order within a class. Overlapping blended draws of different classes can composite in
     another order than the engine's; order-independent transparency will replace the sort.
--   **Fade verdicts lag one frame** (fade state runs a frame ahead), and an engine-drawn part under a written root reads the node's
-    fade at the write-back's milestones, not every step.
+-   **Fade verdicts lag one frame** (fade state runs a frame ahead). The engine's readers of a node's fade see it at the write-back's
+    milestones, not every step.
 -   **Tree clocks always advance**, while the engine advances only visible trees within its budget, so out-of-view trees' phase
     differs (measured: the engine's clock runs at 0-1x the GPU's, by fraction in view).
 -   **Equal-depth pixels across compilers.** The native shaders (FXC through DXVK, invariant positions, fused `precise` mads) and
@@ -1923,15 +1813,16 @@ shader is `<- LIGHTING SHADER`.
 
 ### Frame constants
 
--   **`ConstantMirror`** (`Core/Engine/Capture/ConstantMirror`) keeps CPU copies of the per-frame D3D11 constant buffers DCLF watches,
-    fed by the immediate context's Map/Unmap and UpdateSubresource, and re-reads mapped buffers from their last mapping (the engine
-    writes `VPOSOffset` after unmapping PerTechnique).
+-   **The pass-wide blocks** (`SupplyFixedBlocks`, `Core/Render/Epochs/MainEpochs.cpp`): the PerFrame block from CS's frame camera, SharedData
+    and the feature data from CS's state. No bound D3D11 constant buffer is read.
+-   **`ConstantMirror`** (`Core/Engine/Capture/ConstantMirror`) keeps CPU copies of the structured buffers the main pass binds at t16 and
+    up and the graph does not supply (CS's dynamic ones), fed by the immediate context's Map/Unmap and UpdateSubresource.
 -   **The frame lighting** (`DCLFFrameLighting`, PS b13, frame slot `kFrameSlotLighting`): `DirLightDirection`, `DirLightColor`,
     `DirectionalAmbient`, `AmbientSpecularTintAndFresnelPower`, merged per component from the frame's evaluations, because
     techniques differ in what they write.
 -   **Vertex fog** is the frame's: `DCLFFrameFog` (VS b13), latched by every main commit from `FrameCapture::fog` (`MergeFrameFog`).
 -   **Extras rows** hold only static parts (LandBlendParams, TextureProj, ProjectedUVParams); the frame parts are an `ExtrasFrame`
-    each main commit latches, and the shader completes them from the placement row (`DCLFTextureProjOf`; CPU `CompleteExtras`).
+    each main commit latches, and the shader completes them from the placement row (`DCLFTextureProjOf`).
 -   **The character light's noise** is the frame register t125 (`DCLFCharacterLightNoise`, `kCharacterLightRegister`), from a
     character-light signature's live sample (`MaterialSources::CharacterLightView`). Not a second pipeline layout, because an
     indirect pipeline set needs one layout for all its pipelines (BasicRHI `IndirectPipelineSetDesc`).
@@ -2173,7 +2064,7 @@ pass, so it was not kept.
 
 ### Fades on the GPU
 
-Fades are DCLF's: every pass of a member is withheld and drawn by DCLF, a fading member's included, with the alpha taken from its
+Fades are DCLF's: DCLF draws every pass of a member, a fading member's included, with the alpha taken from its
 root's fade (Features/Fades; `Core/Scene/Model/Records.h`, `FadeRootStatic`; `FadeStateCS.hlsl`).
 
 -   **The fade roots.** Each fade node a member draws under gets a slot (`FadeRootStatic`, written by Features/Fades' coordinator
@@ -2220,7 +2111,7 @@ root's fade (Features/Fades; `Core/Scene/Model/Records.h`, `FadeRootStatic`; `Fa
 -   **Blended fades** (hint 9). While a member's fade node is fading (the mirror's `currentFade` below 1) and the fade is not a
     screen-door fade of an unblended property, the engine draws its pass in geometry group 7 (`FUN_1414b3390`, right before the
     blended list): blended with the alpha property's mode, else mode 1; depth tested, never written; no shadow bits, no depth pass.
-    DCLF follows it with the binding. The synthetic pass gives such a member hint 9 (`BlendFading`, `PrimaryCull::SyntheticPass`),
+    DCLF follows it with the binding. The synthetic pass gives such a member hint 9 (`BlendFading`, `MakeMembershipPass`),
     and `DeriveForward` makes it a forward key with that state, so the forward epoch draws it while the fade lasts. Each member lists
     its fade node in `propertyDependents`, and the mirror apply marks the node changed when `currentFade` crosses 1 or its door byte
     changes, so the members bind again at the start and end of a fade. The binding lags a publication at each end, while the alpha is
@@ -2238,8 +2129,8 @@ root's fade (Features/Fades; `Core/Scene/Model/Records.h`, `FadeRootStatic`; `Fa
 
 ### DCLF as the single fade writer
 
-Every listed root is `kFadeRootOwned` (its members follow FadeStateCS) and `kFadeRootWritten` (DCLF is its one fade writer);
-`kFadeRootStoodIn` marks the roots the cut stands in for, which no engine cull reaches (`Features/Fades/FadeRoots.cpp`).
+Every listed root is `kFadeRootOwned` (its members follow FadeStateCS) and `kFadeRootWritten` (DCLF is its one fade writer;
+`Features/Fades/FadeRoots.cpp`).
 -   `Features::Fades::FadeWrittenByDclf(node)` is the one predicate, reading the tables published at `Main::Update`'s entry
     (lock-free, immutable, held until the next entry; `Features/Fades/FadeWriters.h`).
 -   **The engine's other writers skip written roots.** The animation gate's fade update (`Hooks::AnimatedFade`, the call of
@@ -2247,12 +2138,11 @@ Every listed root is `kFadeRootOwned` (its members follow FadeStateCS) and `kFad
     `BSLeafAnimNode` and `BSTreeNode::OnVisible` are detoured at their entries (`FadeOnVisible`, `LeafOnVisible`, `TreeOnVisible`)
     and for a written root keep the engine's control flow (children, height test) without any store. Detours, not vtable slots,
     because subclass tables and `FadeState::PlanOf` compare the slot with the engine's addresses.
--   An owned root with engine-drawn parts is culled by the engine; FadeStateCS runs the same update for its DCLF members.
 
 ### The fade write-back
 
 The engine still reads the nodes DCLF writes: the tree LOD's instance hiding (`BGSDistantTreeBlock::UpdateBlockVisibility`), the
-other views' culls and the occlusion maps' engine cull, `GetRenderPasses`, the animation gate and the next listing. So FadeStateCS's
+animation gate and the next listing. So FadeStateCS's
 milestones are written back onto them (`Features/Fades/FadeRecords.h`, `FadeScene.h`, `FadeWriteBack.cpp`).
 -   For each root DCLF writes, FadeStateCS appends a `FadeEvent` to `cs.dclf.fade-events` when its milestone changes from the one in
     `cs.dclf.fade-reported`. The event carries root, generation, flags, `currentFade`, `levels` (`+0x152 | +0x153 << 8`) and `blend`
@@ -2272,13 +2162,12 @@ milestones are written back onto them (`Features/Fades/FadeRecords.h`, `FadeScen
 ### LOD cross-fades
 
 While a root crosses LOD levels (`+0x153 & 0x70` is not `0x20`), the main views also draw the engine's hint-10 copy, DCLF's way
-(`BuildDrawsCS.hlsl`; `PrimaryCull.cpp` counts crossing roots).
--   Crossing roots stay stood in. FadeStateCS steps the level and the blend; BuildDraws adds the partitions of row L+1 less row L
+(`BuildDrawsCS.hlsl`).
+-   FadeStateCS steps the level and the blend; BuildDraws adds the partitions of row L+1 less row L
     to a main view's draws, marked `kObjectCrossfadeCopy` (object word bit 30), with the cross-fade factor (`+0x14C`) as alpha.
 -   The engine's stencil test (mode 0xB, ref `int(blend * 31)` GREATER than the stencil) is taken as the exterior's (stencil 0),
     so the copy draws while `int(blend * 31) > 0`. DCLF draws it in both the Z-prepass and colour; the engine draws it in the
     G-buffer only.
--   The member's hint-10 passes are withheld with its others (`PassCapture::WithholdMain`).
 -   SE's settings never start a crossing; the path exists for load orders that do.
 
 ### Skin LOD partitions
@@ -2336,8 +2225,8 @@ Core keeps the ranges, the `kRasterForward` bits, `ForwardSortCS`, the shared ep
 `DeriveForward`.
 
 -   **The epoch** (`forward`, `Segment::Forward`, trigger `blended.draw`) shares the colour epoch's shape and counts for the frame's
-    claims while the class is on. The trigger is `Accumulator_BlendedDraw<0/1>` (`Features/Forward/ForwardHooks.cpp`): thunks at both
-    call sites of the engine's blended draw `FUN_1414b39d0` (under and after water), main accumulator only. `SubmitForwardEpoch`
+    claims while the class is on. The trigger is the blended draw point (`Features/Forward/ForwardPoint.cpp`, `NativeBlendedDraw`): the
+    post-resolve calls it before the water under water, and after it otherwise. `SubmitForwardEpoch`
     submits through `IndirectDraws::SubmitSharedEpoch`, only after this frame's colour epoch.
 -   **Classification** (`Core/Shading/LightingDescriptors.cpp`): a translucent Lighting property (blending, or material alpha below
     one) that is not a decal, a layer or Terrain Blending's gets `forward`, its blend mode (`AlphaBlendModeOf`), depth flags from
@@ -2414,8 +2303,7 @@ Lighting geometry with `kRefraction` or `kTempRefraction` (heat haze, streams, i
     mode 2). The warp is the image-space `ISRefraction.hlsl`, which samples the image after the world is drawn.
 -   **DCLF draws it in the forward epoch, after the blended draws** (the forward site's refraction view, `core.forward-direct`):
     clears the imported normals to (0.5, 0.5, 0, 0) and draws the refraction lanes, testing the main depth. The epoch then sets the engine's begun and drawn flags (`0x1435ef130`,
-    `0x1435ef131`). Main::Draw's own refraction point (`Main_Draw_RefractionCheck`) draws the remaining engine refraction on top
-    without clearing; when DCLF drew the normals that frame, the hook clears group 6 first.
+    `0x1435ef131`), which ISRefraction's `IsActive` reads.
 -   **Classification.** A refraction property (not a decal, layer or Terrain Blending's terrain; material alpha above 0) gets
     `refraction` and `forward` (blend 0, depth tested, not written), `kRasterRefraction` and its falloff and clamp bits; membership
     pass hint 4; view mask `kViewRefraction`. A refraction object is also dropped under a fade root FadeStateCS found stopped.
@@ -2453,8 +2341,7 @@ the frame rows (`EffectFrame.cpp`) and the controllers' write hooks (`EffectWrit
     particle system, a skin mismatch (the Skinned bit without a skin instance), a decal that registers no pass, sky objects (bit 45), wireframe (bit 48), Lighting
     without Light Limit Fix, projected UV, an unrecognised blend pair, and the
     particle causes.
--   **Membership.** The synthetic pass is derived from the property every time (`PrimaryCull::MembershipPass`); `PassCapture` keeps no
-    effect registration.
+-   **Membership.** The membership pass is derived from the property every time (`MakeMembershipPass`).
 -   **Mirror.** An effect property's record holds its `emittanceColor` and whether its material's two texture paths are set
     (`kEffectHasSourcePath`, `kEffectHasGreyscalePath`).
 -   **Material port.** SetupMaterial's non-membrane half and SetupTechnique's filter modes as a pure function of the material snapshot,
@@ -2470,7 +2357,7 @@ the frame rows (`EffectFrame.cpp`) and the controllers' write hooks (`EffectWrit
     key's pair is not held to its depth variant at all, and a decal key's depth variant is drawn only by the decal depth pass with
     the colour frame record.
 -   **The Lighting variant** is ported unless Light Limit Fix is not loaded (point lights would be the pass's own). Point lights are
-    Light Limit Fix's clusters; a register the capture lacks leaves the pair not drawable (the engine draws it), never drawn wrong.
+    Light Limit Fix's clusters; a register the capture lacks leaves the pair not drawable, never drawn wrong.
     Light 0 is the sun (`ShadowSceneNode` `+0x200`, frame row c18), or for a `kCloudLOD` property the cloud light (`+0x208`,
     `FUN_1414fcf80`; frame row c20, `SampleEffectCloudLight`). The shading row's `MaterialData.w` is 1 for a `kCloudLOD` property
     and `Effect.hlsl` picks the row by it.
@@ -2604,9 +2491,9 @@ its mask, range 1 its surface.
     The pipelines are `Built::pulledDeferred` (`IndirectState::deferred`); the build point in `DrawPipelines::Impl::Build` refuses
     such keys until a family provides it, so they stay native.
 -   **The epochs.** `water.mask` (`Segment::WaterMask`, trigger `water.mask-batch`) and `water.surface` (`Segment::WaterSurface`,
-    trigger `water.surface-batch`), both sharing `main.colour`'s shape and both claims epochs. The triggers are the water batch
-    thunks (`Features/Water/WaterCapture.cpp`), before the engine runs the batch, so the latch path draws the unclaimed water right
-    after. `Draws::SubmitDeferredEpoch(epoch)` is `SubmitSharedEpoch` without the forward site's hand-off, skipped while no range has
+    trigger `water.surface-batch`), both sharing `main.colour`'s shape and both claims epochs. The triggers are the driver's water points
+    (`Features/Water/WaterBatches.cpp`), before the water family's own draws.
+    `Draws::SubmitDeferredEpoch(epoch)` is `SubmitSharedEpoch` without the forward site's hand-off, skipped while no range has
     a bucket. In the CPU-driven graph it submits the CPU pipeline's water site where the stage is not recorded inline.
 -   **Dormant.** With nobody registering the ranges, their pass keys report themselves absent (`Api::PassDef::present`), so both
     epochs are dormant (`EpochTraits::dormant`): no recording, no submission, coverage `EngineState::Dormant`, and no part in the
@@ -2704,15 +2591,15 @@ frame.
 -   **The distance** uses the engine's `0x5f3759df` fast inverse square root with one Newton step and its arithmetic shift, bit for
     bit (`FastSqrt` in `TreeWindCS.hlsl`, `LightingDescriptors.cpp`); with `std::sqrt`, 0.7% of trees disagree. Never call the
     engine's `SetupGeometry` per tree: case 0xc mutates the node (`+0x168 = +0x164`).
--   The engine's tree manager is stood down for stood-in trees (below).
+-   The engine's tree manager is stood down for owned trees (below).
 
 #### Owned trees off the tree manager's animation list
 
 `Features/TreeWind/TreeAnimation.{h,cpp}`:
--   Roots DCLF stands in for are taken off `BSTreeManager`'s animation list (`+0x50`) while owned (`TreeAnimation::SetOwned`,
-    `UpdateOwned`, from joined/left deltas), under the manager's lock (`+0x18`). The engine's add (`FUN_1404376f0`), remove
+-   Roots DCLF owns are taken off `BSTreeManager`'s animation list (`+0x50`) while owned
+    (`TreeAnimation::UpdateOwned`, from joined/left deltas), under the manager's lock (`+0x18`). The engine's add (`FUN_1404376f0`), remove
     (`FUN_140437840`) and clear (`FUN_140437ae0`) are detoured, so the list's membership stays exact.
--   **The tree list loop** (`Features/TreeWind/TreeList.*`, `TreeAnimation::BeforeListLoop` / `AfterListLoop`): stood-in `BSTreeNode`s
+-   **The tree list loop** (`Features/TreeWind/TreeList.*`, `TreeAnimation::BeforeListLoop` / `AfterListLoop`): owned `BSTreeNode`s
     stay on the tree list (`+0x20`). Around `FUN_140437e50`'s call (`0x140437df1`, always detoured), under the tree list's lock, each
     one's multibound shape's `+0x10` is written as 1 or 2 from `IndirectDraws::AccumulatedVerdict`; the engine's values are
     remembered and the trees held by reference, and after the call the values are put back. Why put them back:
@@ -2771,9 +2658,7 @@ reads their positions from the shape (Features/Faces).
         `BlendPrepassDepths` reads after the epoch.
     -   In colour each group appends to its own range (`MainLayout::terrainCapacity`), drawn after the opaque decals and layers,
         before the blended decals. t55 is named in the frame record.
-    -   Terrain Blending itself is unchanged: DCLF withholds the members' passes at registration, so its replay draws only what is
-        left native. Its write mode 1 leaking into the blended decals after its hook is accepted (RT0 alpha only, never read); DCLF
-        derives write mode 11.
+    -   Terrain Blending itself is unchanged. DCLF derives write mode 11 for the blended decals.
 -   **ProjectedUV**: TextureProj and ProjectedUVParams are extras rows, completed in the shader from the
     placement row.
 
@@ -2788,7 +2673,6 @@ never on names: LOD generators vary (3D tree LOD is object LOD with a tree atlas
     (`DrawnPreviousWorld`).
 -   **Culling.** Object and terrain LOD are records of the DCLF set, tested by BuildDrawsCS in both phases with their record's bound.
     An object LOD shape is tested whole (its block's bound), not per visible range.
--   The main camera still culls `lodLandRoot` and the tree LOD root and runs segment `OnVisible`; DCLF withholds the passes.
 
 #### The census
 
@@ -2796,14 +2680,13 @@ What each LOD class registers, which the design rests on:
 -   **No LOD class registers into any shadow mode**: object and terrain LOD never cast (`ShadowReject::Lod`, `CastsNoShadow`).
 -   **The water reflection's faces draw** tree LOD, object LOD (the LOD object techniques), HD object LOD, terrain LOD (LODLandNoise)
     and the sky: the technique set `LodLightingTechnique` (9, 13, 15, 18) names for the reflection's membership.
--   Terrain LOD is no occluder of the occlusion maps: `Precipitation::SetupMask` culls the scene lists, which hold no LOD root.
+-   Terrain LOD is no occluder of the occlusion maps: as in the engine, whose scene lists hold no LOD root.
 
 #### Object LOD
 
 A `BSSubIndexTriShape` with the LOD object flags, drawn with LODObjects (21) and LODObjectHD (23) and CS's `LODOBJECTS` /
 `LODOBJECTSHD` permutations, write mode 1, alpha-tested or not, as the engine (write mode 10 wrote the shape's alpha into the G-buffer
-alphas). The engine's passes into the main camera's views are withheld at registration. Measured: capture parity 0 mismatched of
-5,935 LODObjects and 3,708 LODObjectHD draws.
+alphas).
 
 #### Object LOD: segments
 
@@ -2816,16 +2699,14 @@ into `SetEntryRanges`, and a change re-queues the shape in the same frame's walk
 A ranged geometry type (`Api::GeometryTypeContribution::ranges`) keeps its drawn ranges in the coordinator (`entryRanges`): whole is
 the TriShape's own slot; none is `kNoPartitions` (a member that draws nothing); otherwise a chain of range slots
 (`kPartitionChain | count`, linked by `nextPartition`, each with its own `firstIndex`), resolved again at each ranges event
-(`Coordinator::EvaluateRecordInputs`). BuildDrawsCS, `ForEachDrawnGeometry` and capture parity walk the chain with no cap.
+(`Coordinator::EvaluateRecordInputs`). BuildDrawsCS and `ForEachDrawnGeometry` walk the chain with no cap.
 
 #### Terrain LOD
 
 A land block is a `chunk` node with one `Land` `BSTriShape` under `TES::lodLandRoot` (`IsLodLand`: `kLODLandscape`), drawn with
 LODLand and LODLandNoise (18), write mode 1; it never casts.
 -   The engine registers its main pass by hint 6 straight into geometry group 0 (`FUN_1414f5090`, not `RegisterPass`) and draws group 0
-    last through the group draw (`RenderPassImmediately`, `Engine::Address::kGeometryGroupDraw`). DCLF thunks that call
-    (`BSBatchRenderer_RenderPassImmediately<3>`, `src/Features/DrawcallLimitFix.cpp`) only to count a native draw of a member; the
-    members' passes are withheld at registration.
+    last through the group draw. DCLF draws it with the other members.
 -   **`HighDetailRange`** (VS PerTechnique): the loaded grid's centre, absolute (DCLF's vertex shader takes the draw's eye off it), and
     half extents less 15 (`ConstantEvaluator.h`, `LodHighDetailRange`). It moves vertices, so the Z-prepass and colour pass draw one
     frame's value: sampled once at the frame's start (`FrameGlobals::technique`), written into the LOD land's technique rows when it
@@ -2872,18 +2753,14 @@ keeps on the node. One hidden without a visible full tree leaves a hole.
     EQUAL, write mode 1; both two-sided. Atlas, sampler and alpha reference come from the draw row (`TreeLodTextureBinding`).
     Programs: `ShaderPrograms::FindDrawFamily` (descriptors `0x10100` deferred and `0x10001` depth), built by
     `DrawPipelines::RequestFamily` from `Api::DrawFamilyProgram`.
--   **Ownership**: the `TreeInstances` family's decision (`IndirectDraws::DecideDrawFamilies`) at the frame's start, before the main
-    camera's cull: programs, pipelines, tables and atlas (`TreeLodAtlasReady`). On it, `PassCapture::WithholdMain`
-    withholds every tree LOD pass into the main camera's views; otherwise the draw row names no slot and both passes draw nothing.
+-   **Ownership**: the `TreeInstances` family's decision (`IndirectDraws::DecideDrawFamilies`) at the frame's start:
+    programs, pipelines, tables and atlas (`TreeLodAtlasReady`). Without it the draw row names no slot and both passes draw nothing.
 -   **A family's pipelines come from the revision** (every draw family: tree LOD, grass). The revision make reads them from its
     catalog (`RequireRevisionSet`: `RevisionMake::familyPipelines`), the main shapes carry them (`PassFrame::families`) and the main
     shapes key mixes them, so a catalog that gains or rebuilds a family's pipelines makes new shapes and new recordings. The main
     view's depth and colour passes key and prepare their family draws from the shape alone. A frame owns a family only while the
     adopted revision's depth shape carries the pipelines the frame's catalog has (`IndirectDraws::AdoptedFamilyPipelines`, in
-    `DrawFamilyFrame::Pipelines`), so no frame withholds a family's engine draws with no recording to draw it. Before 2026-10-26 the
-    passes read the render thread's published pipelines (`SceneBuffers::familyPipelines`, still the CPU pipeline's source): a revision
-    prepared just before grass's pipelines were published recorded no grass draws, and in a still scene no later revision re-keyed it,
-    so grass stayed undrawn (and the engine's withheld) until any graph rebuild.
+    `DrawFamilyFrame::Pipelines`), so a frame never counts a family as drawn with no recording to draw it.
     DCLF draws every instance the mirror holds this frame.
 -   Measured: mirror parity 0 missing, stale or differing with up to 597 shapes and 10,139 instances; 6-25% of instances in view
     occluded.
@@ -2892,7 +2769,7 @@ keeps on the node. One hidden without a visible full tree leaves a hole.
 
 The engine's object and terrain LOD swaps (Upgrade, Downgrade, InitialLoad `Func2`s) are held until DCLF's claims cover the incoming
 level (`Features/Lod/LodGates.h`, `LodGateComponent.{h,cpp}`, `LodGateAdoption.cpp`). Otherwise a swap shows
-the incoming blocks for the frames before DCLF claims them, and the engine draws them meanwhile.
+the incoming blocks for the frames before DCLF claims them, undrawn meanwhile.
 -   **The engine side** hides a swap's incoming blocks (app-cull) before their attach and keeps them hidden by vetoing the engine's
     show stores (the hidden-store stubs' `Api::ShowVeto`); outgoing blocks are stolen from their quadtree nodes inside
     `FUN_140510a10`, so they stay attached and shown. `LodGates::CaptureGate` is a stacked event on the gates' `SceneStack` channel,
@@ -2919,10 +2796,11 @@ contract" and "The shadow-view contract".
 
 Shadow views and lights are DCLF's: nothing reads a cull or the renderer's state at a view's draw, and the engine's values feed only
 the parities.
--   **Sun views** (`Features/Shadows/Sun/SunViews`): read at `BSShadowDirectionalLight::UpdateCamera`'s return, each cascade's camera
+-   **Sun views** (`Features/Shadows/Sun/SunViews`): from the cameras CS's port of the engine's update has just fitted
+    (`Features/Shadows/Native/SunCamera`), each cascade's camera
     and caster volume and the full-frustum camera. DCLF derives view, projection, eye, viewport and each culling process's planes
-    (`SunViews::CullPlanes`: the cascade process's `customCullPlanes` when `doCustomCullPlanes`), which feed the shadow epoch,
-    `SunAccumulation` and the entry rule.
+    (`SunViews::CullPlanes`: the cascade process's `customCullPlanes` when `doCustomCullPlanes`), which feed the shadow epoch
+    and the entry rule.
 -   **Local light views** (`Features/Shadows/Local/LightViews`): the same arithmetic per descriptor. A point light's
     `BSParabolicCullingProcess` culls without planes: by the light's sphere and descriptor 0's equatorial plane, which
     `FUN_141519d20` takes from that camera (its position and forward, the NiLight's `radius.x`). Each view carries them
@@ -2931,7 +2809,7 @@ the parities.
     `activeShadowLights` in order and keeps up to 4 lights (the sun counts when it draws), with DCLF's visibility verdict in the
     engine's operation order and DCLF's room test ([PortalViews::WalkLight](#portalviewswalklight)). It assigns slots and mask
     indices from the 64-bit counter at `0x14338c904`.
--   **Focus shadows** (`Features/Shadows/Local/FocusViews`): from the cameras `BSShadowDirectionalLight::sub` has just aimed at the
+-   **Focus shadows** (`Features/Shadows/Local/FocusViews`): from the cameras CS's caster selection (`FocusHost`) has just aimed at the
     focus targets, for whichever light hosts them. The casters are the members whose fade root is the target's
     (`BuildDrawsLatch::focusRoot`). A view is drawn over the whole slice with the sub-rectangle's viewport transform folded into the
     matrices (`FocusToSlice`).
@@ -2941,15 +2819,11 @@ the parities.
         shadow-only record marked focus-only (`kObjectFocusOnly`: `kObjectShadowOnly` with `kObjectDecal`, which no other shadow-only
         record carries). The shadow input keeps the marker (`ShadowEntry`); the CPU path's lane flag (`kLaneFocusOnly`) and
         BuildDrawsCS drop it in every view without a focus root, so cascades and local lights do not draw it, as the engine's culls
-        skip a hidden node. The set claims it in the caster phases, so the registration hooks withhold its engine passes. A camera
+        skip a hidden node. The set claims it in the caster phases. A camera
         switch stores `kHidden` on both roots, and the hidden events reclassify the parts.
-    -   **A geometry group's renderer made during a shadow registration** (in no published set yet) belongs to the registering
-        accumulator's view: the registration detour notes the accumulator on its thread, and `PassCapture::ShadowModeOfBatch` looks
-        it up among the covered views' accumulators (`SetShadowAccumulators`), as `MainRendererNow` does for the main views.
--   **When the list is decided**: inside `CalculateAndDrawShadowCasterLights` (`Features/Shadows/Engine/ShadowCasterPoints.cpp`), at
-    three points: `FrameDriver::BeforeShadowCasters` begins the views and decides coverage (`IndirectDraws::DecideShadowCoverage`),
-    `ShadowCasterKept` runs at each kept light's slot write (`ShadowViews::AddCaster`), and `ShadowCastersSelected` lists them
-    (`ShadowViews::Rebuild`). So withholding tests this frame's coverage.
+-   **When the list is decided**: in the game half, as CS selects the casters (`Features/Shadows/Native/NativeCasters.cpp`, through
+    `Features/Shadows/Engine/ShadowCasterPoints.cpp`): `ShadowCastersSelected` begins the views, decides coverage
+    (`IndirectDraws::DecideShadowCoverage`) and lists the kept lights' views (`ShadowViews::Rebuild`).
 -   **Targets and slices** are predicted at Rebuild (`ShadowViews::PredictTargets`). `RenderShadowmap` binds the target only for a
     descriptor that clears, so a point light's hemisphere 1 draws into hemisphere 0's slice; focus views go to their own slices.
 -   **Capture.** A shadow light's `Render` never runs for the world's shadow maps. `PrepareLightMaps` does its bookkeeping and
@@ -3042,105 +2916,39 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
     block (`ShadowLatchLayout::SunEntryOffset`, 112-byte `SunEntryProcess` records), named by every sun view's latch
     (`BuildDrawsLatch::sunEntryOffset`), any number of them. `BuildDrawsLatch` is 336 bytes, its payload block included.
 
-#### The sun's cascades without DCLF's objects
+#### The sun's casters
 
--   **No sun registration for members** (`Features/Shadows/Sun/SunAccumulation.{h,cpp}`; always on). It hooks `Accumulate`
-    (vtable slot 9) and `FUN_140e28af0`'s two calls of the registration. For a member, the registration runs only its early-outs and
-    its mask write (`WriteMaskOnly`), and no pass is built only to be withheld.
--   **The entry exclusion** (always on). Entries all of whose geometries DCLF draws, or whose geometries
-    build no shadow pass anyway, are sun candidates (`Coordinator::UpdateSunCandidates`, `SunEntryAllows`; judged again only for
-    entries a change touched). Where the engine runs the light's cull, the exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
-    `Features/Shadows/Local/`; the contribution's types in `SunExclusion.h`, which Core's payload holds opaquely) and linked forward
-    to later candidates (`ForwardExclusion`). It is applied as a veto while the full-frustum processes insert entries
-    (`BSGeometryListCullingProcess::AppendNonAccum`, `0x140e30520`, vtable slot 0x19), armed for the light's processes only, not by
-    compacting `objectArray` after the cull. After the cull, `SunAccumulation::ExcludeEntries` gives a process the veto left empty its
-    first entry back, because the cascade cull sets its planes up from it. The engine culls everything on a frame whose exclusion is
-    stale.
+No engine cull and no shadow registration runs for the sun: the cascades' casters are the set's, culled per view on the GPU.
 -   **An entry's sun entry** is its reference root for a static reference and its nearest `BSMultiBoundNode` for terrain; for an actor
     it is the cell's container, which the engine never tests (`Coordinator::ResolveSunEntry`, `Tracked::entryRoot`, once per tracked
-    geometry). A faded object counts as an engine caster in `BuildSunExclusion`: an entry stays in the culls while anything under it
-    fades, because the exclusion is used a frame after it is built.
--   **The whole skip** (`SunAccumulation::ArmWhole`). While DCLF draws every sun cascade with its casters in the frame's set and the
-    frame is not a parity frame, the full-frustum cull runs over empty scene lists (each process keeping one empty node of DCLF's so
-    its cascade culls set their planes up), and `Accumulate` keeps its bookkeeping but culls and registers nothing. A caster not yet a
-    member casts no sun shadow until it joins; it is never handed to the engine's cull.
--   **Refused casters cast no shadow.** A tracked geometry that never joins but casts a shadow the engine would draw
-    (`Eligibility::EngineCasterReason`: a skin the skinned path refuses, a buffer DXVK cannot import, and the other settled refusals;
-    not fading, hidden, non-Lighting, blended or an unselected switch child) stays the engine's. Graph mode skips the engine's draws,
-    so it casts no shadow. The coordinator logs the first refusal of each reason as it classifies (`NoteRefusedCaster`). No view
-    culls for it.
-    -   No switch or toggle turns the main camera's exclusion, the sun's skip and exclusion or the portal-strict lights' culls off.
-    -   **Views DCLF does not cover** are reported, not handed to the engine silently: every remaining whole engine cull is counted by
-        reason (`WholeCull::Note`, `Core/Handoff/WholeCull.{h,cpp}`; warned once each, and a `<- WHOLE ENGINE CULL` line in the primary cull's report). A light
-        whose views DCLF has not made yet casts no shadow until they exist, and point lights cull empty on frames without a current
-        exclusion (a cell change), so neither falls back.
-    -   **A load's hold** (`Core/Render/LoadHold.{h,cpp}`, [Load screens](#load-screens)). After every load, DCLF's sun cascades and
-        occlusion maps are not covered for a few dozen frames (its views come from frames that draw the world). While the hold lasts it
-        keeps the sun's whole skip and leaves those maps without occluders, behind the loading menu it keeps
-        open; a frame with a view held is not settled. Until 5.5.1 this was the startup hold, for the session's first load only, under a
-        black screen drawn by the CS overlay.
-    -   Without the subset such a caster had no shadow at all: on test2, a RaceMenu-morphed body or BodySlide outfit (a dynamic vertex
-        buffer, before `MorphedPartitionCopy`) drew natively in the main view and cast nothing. The first few are logged (`shadow
-        caster '...' stays the engine's`); the sun's whole-skip line counts the frames that culled the roots, and the point lights'
-        lines count the subset lights and the armed culls' roots, ancestors and skipped objects.
--   **The GPU applies the same entry rule** to DCLF's inputs (`kCullSunEntry`, `OutsideSunEntry`): a sun input carries its entry
+    geometry).
+-   **The engine's entry rule on the GPU** (`kCullSunEntry`, `OutsideSunEntry`): a sun input carries its entry
     sphere (`SetSunEntryRow`), and a sun view drops an input whose sphere lies outside every full-frustum process. Spot lights share
     mode 0xE's inputs, so only the sun's views apply it.
--   **The main pass's sun bits.** The engine's main pass reads the sun's bits in `activeLightMask`; for the engine's own main passes
-    DCLF writes them at each geometry's main registration (`ApplySunBits`): the cascades its bound meets, against the planes the
-    engine's cascade cull used, once a frame until the geometry's first clearing registration (`0xFFFF`), tracked with a
-    `FrameAddressSet`. The main registration reads the mask and then clears it, so every later registration reads 0. Owned members'
-    masks stay 0 (`ClearOwnedMask`); a geometry the colour build starts drawing has its mask cleared once (`PrimaryCull::Admit`).
--   **Interiors.** When the full-frustum cull does not run (the sun off indoors, `0x14338c911`),
-    `SunAccumulation::EndFullFrustumWindow` clears the cascades, the exclusion and the sun's bits.
--   Measured at Riverwood: `Accumulate` 0.59-0.65 down to 0.10-0.11 ms; the whole skip removed a ~3.4 ms render-thread residue at
-    uGrids 21.
+-   **The entry candidates** (`Coordinator::UpdateEntryCandidates`): the entries whose shown geometries DCLF draws or that cast nothing,
+    judged again only for entries a change touched. They carry the ownership plans ([above](#the-entries-dclf-has-whole)).
+-   **A caster not yet a member** casts no sun shadow until it joins. **A refused caster** casts none at all: the coordinator's refusal
+    line says so with the object's name ([The DCLF set](#the-dclf-set)).
+-   **A view DCLF has not made yet** has no shadow until it exists. During a load's hold ([Load screens](#load-screens)) the frame with
+    such a view is not settled, so the loading menu stays open over it.
 
 #### The colour pass's sun test
 
 ShadowDir and DefShadow (pass descriptor bits 13, 14) are decided on the GPU, so one pipeline serves both cases (pipelines fell from
-88-90 to 72-74 at Riverwood). `PrimaryCull::SunShadowStatic` gives the bits an object takes when its bound meets a cascade and
+88-90 to 72-74 at Riverwood). The membership pass (`MembershipPass::sunTest`) gives the bits an object takes when its bound meets a cascade and
 `kObjectSunTest` marks it; the colour dispatch tests the bound against the cascades the latch carries (`InSunCascades`) and on a
 miss sets `kObjectSunMiss` in the draw's object word, which `Lighting.hlsl`'s `PixelDescriptor()` reads (`DCLFSunMiss`) to drop the
 two bits with the light count. The cascades come from DCLF's own views (`Extensions::SampleSunCascades`), captured on every frame the
 sun accumulates and written into a region after the main latch (`MainLatchLayout`, 208-byte `Draws::GpuCascade` records). The
-engine has no bound on the cascade count (`iNumSplits`, the shadow map array's slices): `SunAccumulation` keeps them in a vector and
+engine has no bound on the cascade count (`iNumSplits`, the shadow map array's slices): the views keep them in a vector and
 the layout grows (`ReserveMainLatch`). A frame where the sun did not accumulate draws sun-lit passes unshadowed.
 
-#### Point lights' shadow culls without DCLF's entries
+#### The local lights' casters
 
-`Features/Shadows/Local/LocalLightCull` (AE only):
--   **The exclusion**, where the engine runs the light's cull, is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
-    built on the shadow worker and published after the shadow epoch that drew the paraboloid views (`ParabolicExclusionSlot`).
-    `SelectFrame` chooses it at the scene frame's start; it applies only while the set withholds that mode's casters and the exclusion
-    was built for the current candidates.
--   **The skip:** `BSParabolicCullingProcess::Process1` (vtable `0x16`, checked against `0x141519a90`) returns at an excluded entry.
--   **The category filter:** inside a point light's cull, a category node (an exact `NiNode` parent of excluded entries) culls its
-    children less those entries, through `NiNode::OnVisible`'s slot. Everything above it stays the engine's (cells, multibound tests,
-    portals), so portal-strict lights take it too. It is an immutable snapshot built at the selection, holding its node; a node with
-    an attach or detach is walked natively until the next build.
--   **Empty culls:** a light is not culled at all when the exclusion is live, the frame is not a parity frame, the light is within the
-    mask's 32, every view of it is covered with its casters in the set, and no tracked caster is the engine's alone; with one, its own `Accumulate` culls the engine-only subset alone (above). A portal-strict light takes them too: its casters,
-    DCLF's receivers and the engine's receivers' bits pass its strict gates (`dclf-portal-query-batches.md`, "Strict point-light
-    gates"). The bookkeeping is done as `BSShadowParabolicLight::Accumulate` does it
-    (the light index `+0x160`, the bit `+0x164`, the count).
--   **Spot lights' empty culls** (`SpotAccumulate`, on `BSShadowFrustumLight::Accumulate`, vtable slot 9, AE `0x14151aa60`). The
-    engine's sets descriptor 0's light index and bit, then `FUN_1414f0920` culls the scene's whole object root through descriptor 0's
-    culling process (mode 3, or 4 portal-strict) and counts the view. With no exclusion to wait for (the spot views' casters are the
-    plain and clamped set's), a spot light is culled empty on any frame the set withholds those casters and that is not a parity
-    frame, its view covered. Its receivers' bits are given where the bound is inside its process's planes (`ShadowCameras::CullPlanes`:
-    the caster volume, else the frustum), as DCLF's receivers test them, and through its strict gates when portal-strict. Window Shadows
-    Ultimate's spots (radii above 100,000 units) culled every object of the cell this way: 1.4-1.6 ms per light a frame in
-    Dragonsreach (two lights), about 0.6 us culled empty; the whole selection then measured 0.17 ms a frame.
--   **Light entries** (`LightEntryOf`, `Tracked::lightRoot`): an actor's geometry's light entry is its actor's root; any other
-    geometry's is its sun entry, unless that is a category node, so entries never nest.
--   **The lights' bits** (`LocalLightCull::NoteMainRegistration`): for the engine's main passes under a cut entry, DCLF writes a point
-    light's bit at the main registration (`+0x160 == 0xFFFF`, not owned) for each light that reached the entry, when untested or
-    when the bound is in the light's sphere (from `FUN_141519d20`'s camera position and radius). DCLF's members take theirs on the
-    GPU (`LocalShadowLights`: the object word's bits 26-29). The per-frame light list starts at the selection, not at `Main::Draw`'s
-    mask clear (`FUN_1414cb640`), which runs only while the player's third-person 3D is drawn.
--   Measured at Riverwood, `Accumulate` per light: 1.4-1.5 ms with the skip off, 0.45-0.53 ms with the skip, 0.10-0.11 ms with the
-    skip and the filter; empty culls removed about 4.8 ms a frame at uGrids 21.
+A point or spot light's casters are the set's members, culled on the GPU by the view's volume ("Cull volumes" above); no engine cull
+runs for the light. CS's caster selection does the bookkeeping of the engine's `Accumulate` for each kept light
+(`Features/Shadows/Native/NativeCasters.cpp`, `KeepLocal`): the light index (`+0x160`), the bit (`+0x164`) and the count, since the masks and
+Light Limit Fix read them. A member's light bits are found on the GPU (`LocalShadowLights`: the object word's bits 26-29).
 
 ### The occlusion maps, drawn by DCLF
 
@@ -3174,7 +2982,7 @@ engine's precipitation occlusion mask with or without it.
     (`ShadowFrame::activeViews`), so a frame without a map (interiors, Skylighting not drawing) records no map work, and
     a map not drawn gets a zero latch. Why: the maps' own epoch cost its external entry and exit barriers, its latched copies and its
     culling dispatch (about 7-12 us and 15 us) every frame they drew.
--   **The shell's calls** (`src/Features/DrawcallLimitFix.h`). At the shadow maps, before the engine draws them (Deferred's
+-   **The shell's calls** (`src/Features/DrawcallLimitFix.h`). At the shadow maps (Deferred's
     `Main_RenderShadowMaps` hook, Skylighting's `RenderOcclusionAtShadowMaps`): `OcclusionReady`, whether DCLF draws the map in the
     frame's shadow epoch; if so DCLF's view is set up (`OcclusionView`); `AfterShadowMaps`
     draws the maps taken with the shadow views. A map it cannot draw is held during a load's hold, and else is a tap error that names
@@ -3231,10 +3039,7 @@ with set phase `kSetReflection` and view bit `kViewReflection`.
     `kTreeRoot`, LOD trees, while the faces draw tree LOD). `AddLodRoot` then skips the add-root (`FUN_1405275e0`) at all three LOD
     call sites (`0x14052080d` land, `0x140520826` objects, `0x14052083f` trees), so the engine neither culls nor registers them; the
     sky's stays (`IndirectDraws::ViewLodRootsOwned`). These four (`0x140520854` the sky's) are the cube camera's only roots: no cell
-    root is ever added (Ghidra, 2026-11-11). The engine's face draws are then only the sky (about 21 passes). An
-    `OwnRenderers` view's residue under those roots is watched (`PassCapture::WatchViewResidue`).
--   **Withholding**: the cube camera's accumulators (`+0x1A0`, `+0x1A8`) are the view's own renderers (`SetViewRenderers`,
-    `SetViewWithholdActive`).
+    root is ever added (Ghidra, 2026-11-11). DCLF draws the faces' sky itself (`Features/Sky`).
 -   **Programs and pipelines**: `ShaderPrograms::FindForward(vertex, pixel)` (a main pipeline's pulled vertex stage and the colour pixel
     stage without `Deferred`); `FindDrawFamilyForward` (DistantTree with `AlphaTest`). Pipelines resolve from a catalog passed
     explicitly (`ForwardPipelineOf(catalog, key, targets)`), so a revision resolves from its publication's catalog. The Z-prepass
@@ -3253,8 +3058,7 @@ with set phase `kSetReflection` and view bit `kViewReflection`.
     integration, null where CS may have bound another texture there. Light Limit Fix's t35-t37 read null on purpose (they are the
     main camera's clusters). The face draws' only constant difference from the main rows is `DirLightDirection` in about the fifth
     digit (the faces render with another moment's sun).
--   **The camera**: `ReflectionFaces::SetFaceOriented` (after `FUN_1414ed500`) gives DCLF the face's camera; `SetAfterFaceDraws` the
-    observers' capture.
+-   **The camera**: the face's, from the capture's water work (`RenderGraph/Engine/Native/WaterEffects`).
 -   Measured at Riverwood: about 0.06 ms of render thread an epoch and 0.09 ms GPU a frame, where the engine's own face work had been
     about 0.5 ms of render thread and 1.66 ms median including its cull.
 
@@ -3304,8 +3108,6 @@ decals on its entries draw in its forward part).
     screen-space shadow mask made from the main depth, which holds the arms' depth.
 -   **First-person decals**: a decal in group 1 or 2 on a first-person entry becomes a forward object of the first-person forward part
     (no Deferred, the blended group's blend mode, depth tested); `forwardDecalGroup` carries the group's bias mode in the key.
--   **Withholding**: the first-person accumulator's renderers and the Z-prepass's are among PassCapture's main renderers
-    (`InMainRenderers`); a `kSetFirstPerson` member's pass is withheld while the view is covered.
 -   **The frame's culled bits**: `FrameGlobals::cullHidden` holds the first-person subtree's live bits, taken at RenderDepth's
     first-person draw after both first-person culls (`FrameGlobals::NoteFirstPersonCulled`), used by the next frame's capture.
 -   First-person refraction (`HeatRefraction`, the Flames hand) stays the engine's: DCLF has no billboard turn in the Utility
@@ -3325,8 +3127,7 @@ The main camera's portals and occluders are DCLF's own (`Features/Portals/Portal
     the frustum alone). Each fade root's program is its nearest room ancestor's (`PortalViews::ProgramOf`). The fade-root query passes
     batch roots by program before `FadeStateCS` consumes their verdicts. Main members use a separate object-indexed batch; BuildDraws' phase 1 consumes its tagged verdicts
     and rejects a member whose root's program culls its bound.
--   `PortalViews::VisibleSet` answers `Main::IsRoomVisible` ([Room visibility](#room-visibility-the-tree-list-the-actor-stamp)), and
-    `PortalViews::VisibleUnbound()` the scene lists' branch.
+-   `PortalViews::VisibleSet` answers `Main::IsRoomVisible` ([Room visibility](#room-visibility-the-tree-list-the-actor-stamp)).
 
 #### PortalViews::WalkLight
 
@@ -3352,8 +3153,8 @@ DXVK's list splits at each epoch. The GPU path does not depend on it, but for it
 ([The forward epoch](#the-forward-epoch), "The forward family on the CPU"). The contract is `Core/Render/Direct/Direct.h`.
 
 **Suspended policies, in this mode only.** "DCLF owns all culling, on the GPU" (the CPU culls) and "No per-view lists" (the
-snapshot builder makes a list per view type). Why: they are what the experiment measures. The claims, the set, withholding, the
-stand-ins and the engine boundary are the GPU path's: the same objects are DCLF's; only how they are drawn changes.
+snapshot builder makes a list per view type). Why: they are what the experiment measures. The claims, the set and the
+engine boundary are the GPU path's: the same objects are DCLF's; only how they are drawn changes.
 
 **The frame.**
 -   **View batches.** The snapshot builder makes, with each snapshot made for a CPU graph, one immutable `ViewBatchSet`
@@ -3489,20 +3290,21 @@ keeps a subset of the GPU's draws. No HZB: more overdraw in colour, which draws 
 
 ## What the engine still draws
 
-DCLF claims whole objects in the phases it draws; the engine keeps:
--   **By class**: water, sky, grass, precipitation, and the effect variants not ported (sky objects,
+Nothing of the world in the graph modes: `Main::RenderWorld`, `RenderDepth`, `RenderShadowMaps` and the first-person render are not
+entered. CS draws what is not an object of DCLF's set with families of its own (water, sky, grass, precipitation, blood splatter, the
+menus' scenes; `Features/`), and what no one draws yet is a gap:
+-   **Classes DCLF refuses**: the effect variants not ported (sky objects,
     wireframe, the effect Lighting variant without Light Limit Fix, projected UV, unrecognised blend pairs, membrane, strip and mesh
-    particle systems, skins or nested billboards under billboards, Lighting leaves under billboards).
--   **By state**: an object not yet a member (the engine draws it until the publication that claims it is installed), a pair a
-    register is missing for, a texture still importing, an object whose geometry buffer the game can map (`UnstableBuffer`; none
-    in Whiterun with this load order, a RaceMenu body morph elsewhere).
--   **By view**: first-person refraction; the reflection's modes `0x19` and `0x1B`; the reflection faces' sky (the cube
-    camera has no other root once DCLF skips the LOD ones); a shadow view whose
-    rasterizer state no pipeline expresses (wireframe, or no depth clip without depth clamp); the occlusion maps without Skylighting.
--   **Mixed entries** keep the engine's culls whole, though DCLF still draws their members.
+    particle systems, skins or nested billboards under billboards, Lighting leaves under billboards), and an object whose geometry
+    buffer the game can map (`UnstableBuffer`; none in Whiterun with this load order, a RaceMenu body morph elsewhere). The log names
+    them ([The DCLF set](#the-dclf-set)).
+-   **Objects still waiting**: not yet a member, a pair a register is missing for, a texture still importing.
+-   **By view**: first-person refraction; the reflection's modes `0x19` and `0x1B`; a shadow view whose
+    rasterizer state no pipeline expresses (wireframe, or no depth clip without depth clamp).
 
-What the engine still draws is checked in
-[dclf-validation.md](./dclf-validation.md).
+In plain D3D11 DCLF is not installed and the engine draws everything.
+
+How this is checked is in [dclf-validation.md](./dclf-validation.md).
 
 ## Trusted and parity
 

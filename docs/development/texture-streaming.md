@@ -39,10 +39,8 @@ A streamed view's `GpuTextures::Request` is answered once its base window exists
 
 Until then the material stays unresolved, so `MainReady` holds its objects out (why = 1), as it did for a slow import.
 
-Engine passes need the same rule, because an unadmitted object is normally the engine's to draw. `PassCapture` withholds every pass of a
-lit object whose diffuse or normal map has no base, including depth and shadow passes. Withholding only colour leaves depth behind, which
-shows as flat silhouettes of the empty G-buffer. So an object is a short hole until its base arrives. This replaces today's rule that a
-texture import never makes a hole.
+Nothing else draws such an object, so it is a short hole until its base arrives, in every view: drawing its depth alone would show as a
+flat silhouette of the empty G-buffer.
 
 Anything else that binds a shell with no window (a direct CS bind, rarer texture slots) loads the base right there on its own thread.
 That is the safety net, counted as `bound before their base`.

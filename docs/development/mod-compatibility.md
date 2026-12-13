@@ -492,6 +492,23 @@ Bugs, MCM Helper, SkyUI, KID, SPID, SkyPatcher and MergeMapper work in d3d11, gu
 sim_snapshot=read and havok_split=async; no CS change. Skyrim Souls RE 3.2.0 does not load on 1.6.1170 (its Main::Update hook
 is one byte off), so unpaused menus are untested."
 
+### Render hooks in the graph modes
+
+In guest and native CS runs the frame itself: it does the work of `Main::RenderPlayerView`, `RenderDepth`, `RenderShadowMasks`,
+`RenderWorld` and `RenderFirstPersonView` and never enters them. It calls the hook chain at each place where
+`RenderPlayerView` calls one of these functions, so a plugin's hook on such a call site runs around CS's version. A hook on a call
+inside those functions, on the batches and passes they draw, or on the engine's shadow caster selection does not run. Plain d3d11
+renders with the engine, and every hook runs there.
+
+| Plugin | Hook | In the graph modes |
+| --- | --- | --- |
+| Improved Camera SE | the call of `RenderShadowMaps` and the first-person view's shift | run |
+| Terrain Blending (CS), ShadowBoost | the call of `RenderDepth` | run |
+| PGLite, SKSE Menu Framework | the interface call in `DrawFrame` | run |
+| Grass Optimizations | `NiNode::OnVisible`'s slot | runs where the engine still culls; DCLF's own slot comparison accepts it |
+| .NET Script Framework | the shadow culling events | not raised |
+
+
 ### .NET Script Framework (SE 1.5.97, 2026-12-07)
 
 .NET Script Framework v18 (loaded by the DLL Plugin Loader's `binkw64.dll`) writes all 24 of its event hooks at start-up,
@@ -502,7 +519,7 @@ so. Two of them overwrote calls that CS patched:
 | NSF event | Site (SE) | What it overwrites | CS hook that was there | Now |
 | --- | --- | --- | --- | --- |
 | Frame | Main::Update (35565) +0x1E, 5 bytes | the stage reset call (68163) | DCLF's `Main_Update_Entry` and the lane's `Tail::StageReset`, call-site thunks. CS's check refused the jump (or, installed first, NSF's stub called into CS's trampoline) | both detour 68163 / AE 69510 itself. Main::Update is its only caller, so the timing is the same, and a plugin's hook on the call runs around CS's |
-| ShadowCullingBegin / End (AlwaysRun) | CalculateAndDrawShadowCasterLights (100414) +0x2CC 5 bytes, +0x2D1 0x12 bytes | the scene list jobs' start (67991), CalculateActiveShadowCasterLights (100419) and JobList::Finish (67992) at +0x2DD. NSF makes the three calls again from managed code | PrimaryCull's `ListJobsFinish` at +0x2DD: DCLF refused the site ("not a CALL rel32") and native stopped | PrimaryCull detours 100414 and runs `AfterListJobs` when it returns. After the wait the function only frees its locals, so nothing culls in between |
+| ShadowCullingBegin / End (AlwaysRun) | CalculateAndDrawShadowCasterLights (100414) +0x2CC 5 bytes, +0x2D1 0x12 bytes | the scene list jobs' start (67991), CalculateActiveShadowCasterLights (100419) and JobList::Finish (67992) at +0x2DD. NSF makes the three calls again from managed code | DCLF's call-site hook at +0x2DD: it refused the site ("not a CALL rel32") and native stopped | CS hooks nothing there. In graph mode CS selects the shadow casters itself and the function does not run, so the two events are not raised |
 
 NSF's other events (barter, detection, gold value, magic cost, XP, camera, ammo, headtracking and so on) touch no function
 CS hooks. `EngineZones` lists 100414 +0x2D1 as a zone, but only `CS_ENGINE_ZONES` and `CS_STALL_PROBE` runs install it.
