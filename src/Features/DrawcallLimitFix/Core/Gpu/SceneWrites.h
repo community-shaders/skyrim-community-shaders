@@ -94,13 +94,42 @@ namespace DCLF::ScenePublish
 		std::array<Slot, Slots> slots{};
 	};
 
-	/** @brief A hook read what version's tree lists for key, after number. under: everything below the object key, whatever it answers to. */
+	/**
+	* @brief A hook of thread read what version's tree lists for key, and what that thread had attached itself, after number. under: everything
+	* below the object key, whatever it answers to.
+	*/
 	struct KeyWrite
 	{
 		const void* key = nullptr;
 		std::uint64_t number = 0;
 		std::uint64_t version = 0;
+		std::uint32_t thread = 0;
 		bool under = false;
+	};
+
+	/** @brief Whether an attach may be under way: then a hook's version of the tree may lack an object whose value was read before the hook's write. */
+	class AttachesUnderWay
+	{
+	public:
+		/** @brief The attach numbered a_number is about to read its values. */
+		void Begin(std::uint64_t a_number)
+		{
+			for (auto last = newest.load(std::memory_order_relaxed); last < a_number && !newest.compare_exchange_weak(last, a_number, std::memory_order_seq_cst);) {}
+			// Pairs with the one in None: either that hook finds this number, or the reads after this find what it wrote.
+			std::atomic_thread_fence(std::memory_order_seq_cst);
+		}
+		/**
+		* @brief After the hook's write. a_applied: every attach numbered below it is in the version that the hook reads, so it is read before the
+		* version. True: what that version lacks is read after the write by the attach that brings it.
+		*/
+		bool None(std::uint64_t a_applied) const
+		{
+			std::atomic_thread_fence(std::memory_order_seq_cst);  // see Begin
+			return newest.load(std::memory_order_relaxed) < a_applied;
+		}
+
+	private:
+		std::atomic<std::uint64_t> newest{ 0 };
 	};
 
 	/** @brief An attached subtree's objects as its capture has them, and the keys its writers may name. */
@@ -175,12 +204,12 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief A hook's publish of a_key, after the engine's write and after a_number was taken: a_read(key, geometry, watched) for each object that
-	* answers to it, or with a_under for each one below it, and the publish's log entry. a_tree is the newest version, read after a_number,
+	* answers to it, or with a_under for each one below it, and the publish's log entry, which the lane needs unless no attach was under way (AttachesUnderWay). a_tree is the newest version, read after a_number,
 	* or null. a_own(visit) visits the AttachedObjects of this thread's attaches that a_tree may lack: the engine updates what it attached
 	* right after, usually before the lane has it.
 	*/
 	template <class Version, class Own, class Read>
-	KeyWrite PublishKey(const void* a_key, bool a_under, std::uint64_t a_number, const Version* a_tree, Own&& a_own, Read&& a_read)
+	KeyWrite PublishKey(const void* a_key, bool a_under, std::uint64_t a_number, std::uint32_t a_thread, const Version* a_tree, Own&& a_own, Read&& a_read)
 	{
 		if (a_tree) {
 			const auto read = [&](const auto& a_entry) { a_read(a_entry.key, a_entry.Geometry(), a_tree->Watched(a_entry)); };
@@ -195,7 +224,7 @@ namespace DCLF::ScenePublish
 					a_read(a_object.key, a_object.geometry, a_object.watched);
 			});
 		});
-		return { a_key, a_number, a_tree ? a_tree->number : 0, a_under };
+		return { a_key, a_number, a_tree ? a_tree->number : 0, a_thread, a_under };
 	}
 
 	/**
@@ -205,7 +234,8 @@ namespace DCLF::ScenePublish
 	* - Same(value, write, bytes), and Put(value, write, bytes), which makes it so.
 	* - kNode, kPlace and kPointers, the kinds an object of the tree has. kPointers' value has Shared(visit), visit(kind, key) for each shared
 	*   object it names. The other kinds are theirs: they exist while a geometry names them.
-	* Out takes the changes: Write<Kind>(key, value) and Remove<Kind>(key).
+	* Out takes the changes: Write<Kind>(key, value, write, bytes), where write and bytes are what made it so, and Remove<Kind>(key). So a value can be
+	* less than what was written, as long as Same knows it by that.
 	*/
 	struct ValueTarget
 	{
@@ -272,11 +302,14 @@ namespace DCLF::ScenePublish
 			(void)Take(a_write, a_bytes, a_out, [] { return true; });
 		}
 
-		/** @brief A hook's value. a_tree is the newest version. */
+		/**
+		* @brief A hook's value. a_tree is the newest version. a_noEnds: no object in it waits to be taken apart (SceneTree::Ending), and Gone was
+		* called for those that were, so whatever has a value here is in the world.
+		*/
 		template <class W, class Version, class Out>
-		void Log(const ObjectWrite<W>& a_write, std::span<const std::byte> a_bytes, const Version& a_tree, Out& a_out)
+		void Log(const ObjectWrite<W>& a_write, std::span<const std::byte> a_bytes, const Version& a_tree, bool a_noEnds, Out& a_out)
 		{
-			if (!TryLog(a_write, a_bytes, a_tree, a_out)) {
+			if (!TryLog(a_write, a_bytes, a_tree, a_noEnds, a_out)) {
 				++counts.waited;
 				std::get<std::vector<Waiting<W>>>(waiting).push_back({ a_write, { a_bytes.begin(), a_bytes.end() } });
 			}
@@ -289,7 +322,7 @@ namespace DCLF::ScenePublish
 
 		/**
 		* @brief After the logs were taken. a_floor: every attach numbered below it is in a_tree, and was before the logs were taken; what waits for
-		* one goes. a_entered(key) is the number of the version that an object last came into the tree with, and a_lastEntered the highest.
+		* one goes. a_entered(key) is what brought an object, and a_lastEntered the last version that brought anything.
 		*/
 		template <class Version, class Entered, class Out>
 		void Settle(const Version& a_tree, std::uint64_t a_floor, std::uint64_t a_lastEntered, Entered&& a_entered, Out& a_out)
@@ -299,7 +332,9 @@ namespace DCLF::ScenePublish
 				if (a_write.version < a_lastEntered) {
 					++counts.keysChecked;
 					const auto look = [&](const auto& a_entry) {
-						if (a_entered(a_entry.key) <= a_write.version)
+						// What its thread had attached itself, the hook read.
+						const TreeEntered entered = a_entered(a_entry.key);
+						if (entered.version <= a_write.version || (entered.thread == a_write.thread && entered.number < a_write.number))
 							return;
 						// One that isn't in the world may only lack the message of an object above it.
 						const auto owe = [&]<std::size_t Kind>(std::integral_constant<std::size_t, Kind>) {
@@ -366,6 +401,17 @@ namespace DCLF::ScenePublish
 			const auto it = map.find(a_key);
 			return it != map.end() && it->second.parts[0].order ? &it->second.value : nullptr;
 		}
+		/** @brief What there is of the value that a_read, of which no log tells, found. Null without one. a_newer: a later read has come. */
+		template <class W>
+		const auto* Before(const ObjectWrite<W>& a_read, bool& a_newer) const
+		{
+			constexpr auto target = kTarget<W>;
+			const auto& map = std::get<target.kind>(maps);
+			const auto it = map.find(a_read.key);
+			const bool held = it != map.end() && it->second.parts[0].order;
+			a_newer = held && it->second.parts[target.part].order > a_read.order;
+			return held ? &it->second.value : nullptr;
+		}
 		template <std::size_t Kind>
 		std::size_t Size() const
 		{
@@ -418,11 +464,11 @@ namespace DCLF::ScenePublish
 				Types::Put(held.value, a_write.value, a_bytes);
 			// Not before its first part has come.
 			if (held.parts[0].order)
-				a_out.template Write<target.kind>(a_write.key, held.value);
+				a_out.template Write<target.kind>(a_write.key, held.value, a_write.value, a_bytes);
 			return true;
 		}
 		template <class W, class Version, class Out>
-		bool TryLog(const ObjectWrite<W>& a_write, std::span<const std::byte> a_bytes, const Version& a_tree, Out& a_out)
+		bool TryLog(const ObjectWrite<W>& a_write, std::span<const std::byte> a_bytes, const Version& a_tree, bool a_noEnds, Out& a_out)
 		{
 			constexpr auto kind = kTarget<W>.kind;
 			if constexpr (OfObject(kind)) {
@@ -430,7 +476,8 @@ namespace DCLF::ScenePublish
 					const auto* entry = a_tree.Find(a_write.key);
 					return entry && a_tree.InWorld(*entry);
 				};
-				if (Take(a_write, a_bytes, a_out, inWorld))
+				// Walking up the tree for each value costs more than the value.
+				if (Take(a_write, a_bytes, a_out, [&] { return a_noEnds || inWorld(); }))
 					return true;
 				if (std::get<kind>(maps).contains(a_write.key) || !inWorld())
 					return false;
@@ -443,7 +490,7 @@ namespace DCLF::ScenePublish
 		void Again(std::vector<Waiting<W>>& a_list, const Version& a_tree, std::uint64_t a_floor, Out& a_out)
 		{
 			std::erase_if(a_list, [&](const Waiting<W>& a_waits) {
-				if (TryLog(a_waits.write, a_waits.bytes, a_tree, a_out))
+				if (TryLog(a_waits.write, a_waits.bytes, a_tree, false, a_out))
 					return true;
 				if (a_waits.write.number >= a_floor)
 					return false;

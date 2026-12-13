@@ -55,7 +55,21 @@ namespace DCLF::ScenePublish
 		const void* root = nullptr;
 		const void* parent = nullptr;
 		std::uint32_t slot = 0;
+		std::uint32_t thread = 0;  // whose hook sent it
 		std::vector<TreeObject> objects;
+	};
+	/** @brief The messages that brought an object. */
+	struct TreeEntered
+	{
+		std::uint64_t version = 0;  // the first of the tree that has all of them
+		std::uint64_t number = 0;   // the highest one, and whose hook sent it
+		std::uint32_t thread = 0;
+		void By(std::uint64_t a_number, std::uint32_t a_thread, std::uint64_t a_version)
+		{
+			version = a_version;
+			if (number <= a_number)
+				number = a_number, thread = a_thread;
+		}
 	};
 
 	/** @brief What the attach's hook reads of a portal gate in its subtree. */
@@ -271,6 +285,7 @@ namespace DCLF::ScenePublish
 			bool mainOwned = false;
 			bool loose = false;  // its last capture found it without a parent: Engine::Lifetime::ReferenceOf gives it no reference, its writers do
 			bool world = false;  // a named root (AddRoot): what hangs under it is in the world
+			bool gone = false;   // it left and no message can still bring it back: the engine may have freed it and made another object there
 			Owner former;        // without a parent: the owner its last parent gave it
 			bool Geometry() const { return (kind & SceneCapture::kKindGeometry) != 0; }
 		};
@@ -351,7 +366,8 @@ namespace DCLF::ScenePublish
 			* reference, which the sun lists its geometries under.
 			*/
 			bool Watched(const Entry& a_entry) const { return WatchedIn(entries, a_entry); }
-			bool Kept(const Entry& a_entry) const { return a_entry.Geometry() || Watched(a_entry); }
+			/** @brief Whether a_entry's values are read. While it is, the tree holds the object for this version's readers. */
+			bool Kept(const Entry& a_entry) const { return !a_entry.gone && (a_entry.Geometry() || Watched(a_entry)); }
 			/**
 			* @brief a_visit(entry) for the geometries and the watched objects that answer to a writer's a_key, some of them twice: what has that
 			* reference; or the object itself, with what is below it and has no reference when it has none either, or all of it below an
@@ -477,7 +493,7 @@ namespace DCLF::ScenePublish
 			// With the next version.
 			lastEntered = counts.versions + 1;
 			for (const auto at : places)
-				sides[at].entered = lastEntered;
+				sides[at].entered.By(a_message.number, a_message.thread, lastEntered);
 			// The root's new parent last, with its old one gone first: an object that was above the root may be under it now, and links that
 			// are over may still say so. In between there would be a cycle.
 			const auto root = places.front();
@@ -558,11 +574,11 @@ namespace DCLF::ScenePublish
 		Reader Read() const { return current.Read(); }
 		/** @brief The owner's: the last version, after the first Publish. */
 		const Version& Last() const { return *last; }
-		/** @brief The number of the version that the newest message about a_key came with, 0 for none, and the highest of them. */
-		std::uint64_t EnteredWith(const void* a_key) const
+		/** @brief What brought a_key, and the last version that brought anything. */
+		TreeEntered EnteredWith(const void* a_key) const
 		{
 			const auto at = entries.Find(a_key);
-			return at == kNoEntry ? 0 : sides[at].entered;
+			return at == kNoEntry ? TreeEntered{} : sides[at].entered;
 		}
 		std::uint64_t LastEntered() const { return lastEntered; }
 		/** @brief The objects that were taken apart since the last call. */
@@ -587,9 +603,9 @@ namespace DCLF::ScenePublish
 			std::uint32_t carrierNext = kNoEntry, carrierBefore = kNoEntry;
 			const void* parent = nullptr;  // the newest Left's
 			std::uint64_t from = 0;        // and its number: that parent's links below it are over
-			std::uint64_t named = 0;       // the newest message that made it a parent
+			std::uint64_t named = 0;       // the newest message that made it a parent, or whose child list showed that its link is over
 			std::uint64_t out = 0;         // when it was taken apart
-			std::uint64_t entered = 0;     // the version that the newest message about it came with
+			TreeEntered entered;
 			bool ended = false;            // listed
 			bool kept = false;             // listed
 			bool described = false;
@@ -644,6 +660,7 @@ namespace DCLF::ScenePublish
 				return;
 			}
 			if (a_parent != kNoEntry && entries[a_parent].list > a_number) {
+				sides[a_at].named = (std::max)(sides[a_at].named, entries[a_parent].list);
 				a_parent = kNoEntry;
 				++counts.leftOut;
 			} else if (a_parent != kNoEntry && sides[a_at].from > a_number && sides[a_at].parent == entries[a_parent].key) {
@@ -717,6 +734,8 @@ namespace DCLF::ScenePublish
 			for (auto child = entries[a_at].child; child != kNoEntry;) {
 				const auto next = entries[child].next;
 				if (entries[child].link < a_number) {
+					// What ended it has a lower number, and may still come with another parent.
+					sides[child].named = (std::max)(sides[child].named, a_number);
 					Unlink(child);
 					++counts.leftOut;
 				}
@@ -742,6 +761,7 @@ namespace DCLF::ScenePublish
 			entry.shape = a_object.shape;
 			entry.mainOwned = a_object.mainOwned;
 			entry.loose = a_object.loose;
+			entry.gone = false;
 			if (held != a_object.reference) {
 				LetGoOf(a_at, held);
 				Carry(a_at, a_object.reference);
@@ -771,6 +791,7 @@ namespace DCLF::ScenePublish
 			side.ended = false;
 			side.out = a_now;
 			apart.push_back(entries[a_at].key);
+			entries.Edit(a_at).gone = true;
 			// Its reference is only the owner it had from now: the engine may free it and use its address again.
 			if (entries[a_at].reference) {
 				const auto owner = OwnerIn(entries, entries[a_at]);

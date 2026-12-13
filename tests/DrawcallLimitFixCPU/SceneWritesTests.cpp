@@ -147,7 +147,7 @@ namespace
 				return properties;
 		}
 		template <std::size_t Kind, class V>
-		void Write(const void* a_key, const V& a_value)
+		void Write(const void* a_key, const V& a_value, const auto&, std::span<const std::byte>)
 		{
 			Of<Kind>().insert_or_assign(a_key, a_value);
 		}
@@ -168,7 +168,11 @@ namespace
 		FloorLater,     // the floor is read after the logs were taken
 		WriteFirst,     // an attach reads its values before its number
 		ReadFirst,      // a read takes its order after it read
-		RepeatsSeed     // an attach leaves out what the last read found
+		RepeatsSeed,    // an attach leaves out what the last read found
+		BeginLater,     // an attach says that it is under way after it read its values
+		AppliedLater,   // a hook reads how far the tree is after the version
+		NotItsOwn,      // a hook's thread attached something that the hook doesn't know
+		NoEnds          // the lane takes whatever has a value as in the world
 	};
 	Wrong g_wrong = Wrong::None;
 
@@ -236,6 +240,10 @@ namespace
 		ReadOrders<8> orders;
 		std::multiset<std::uint64_t> holds;
 		std::vector<Sent> inbox;
+		AttachesUnderWay attaching;
+		std::uint64_t applied = 0;
+		std::uint32_t threads = 0;
+		std::uint64_t whole = 0;
 		Tree tree;
 		LatestValues<Types> values;
 		Out out;
@@ -261,7 +269,7 @@ namespace
 			}
 			tree.AddRoot(&g_references);  // where the world hangs
 			const auto hold = Hold();
-			Send(*objects[0], ++number, nullptr);
+			Send(*objects[0], ++number, ++threads, nullptr);
 			LetGo(hold);
 			Pass();
 		}
@@ -308,7 +316,7 @@ namespace
 				break;
 			case 3:
 			case 4:
-				Update(*objects[1 + Pick(13)], nullptr);
+				Update(*objects[1 + Pick(13)], ++threads, nullptr);
 				break;
 			case 5:
 				WriteProperty(*properties[Pick(4)]);
@@ -386,24 +394,29 @@ namespace
 			std::uint64_t number;
 			AttachedObjects objects;
 		};
-		void Publish(const void* a_key, bool a_under, const OwnAttach* a_own)
+		void Publish(const void* a_key, bool a_under, std::uint32_t a_thread, const OwnAttach* a_own)
 		{
 			const auto taken = Number();
+			auto none = attaching.None(applied);
+			Step();
 			const auto version = tree.Read();
 			Step();
+			if (g_wrong == Wrong::AppliedLater)
+				none = attaching.None(applied);
+			whole += none;
 			const auto write = PublishKey(
-				a_key, a_under, taken, version ? &*version : nullptr,
+				a_key, a_under, taken, a_thread, version ? &*version : nullptr,
 				[&](auto&& a_visit) {
 					if (a_own)
 						a_visit(a_own->objects);
 				},
 				[&](const void* a_read, bool a_geometry, bool a_watched) { Read(a_read, a_geometry, a_watched, taken); });
 			Step();
-			if (g_wrong != Wrong::NoKeys)
+			if (g_wrong != Wrong::NoKeys && !none)
 				(void)Logs::Append(write);
 		}
 		/** @brief The engine places a_object and what is below it, and the hooks after it. */
-		void Update(Object& a_object, const OwnAttach* a_own)
+		void Update(Object& a_object, std::uint32_t a_thread, const OwnAttach* a_own)
 		{
 			std::uint64_t early = 0;
 			if (g_wrong == Wrong::NumberFirst)
@@ -421,11 +434,12 @@ namespace
 			if (early) {
 				const auto version = tree.Read();
 				(void)Logs::Append(PublishKey(
-					reference ? reference : &a_object, false, early, version ? &*version : nullptr, [](auto&&) {}, [&](const void* a_read, bool a_geometry, bool a_watched) { Read(a_read, a_geometry, a_watched, early); }));
+					reference ? reference : &a_object, false, early, a_thread, version ? &*version : nullptr, [](auto&&) {}, [&](const void* a_read, bool a_geometry, bool a_watched) { Read(a_read, a_geometry, a_watched, early); }));
 				return;
 			}
-			Publish(reference ? reference : &a_object, false, a_own);
-			Publish(&a_object, true, a_own);
+			if (Pick(2))
+				Publish(reference ? reference : &a_object, false, a_thread, a_own);
+			Publish(&a_object, true, a_thread, a_own);
 		}
 		/** @brief One object's bound, by a hook that names it. */
 		void Move(Object& a_object)
@@ -468,11 +482,12 @@ namespace
 			return *holds.insert(number + 1);
 		}
 
-		void Send(Object& a_root, std::uint64_t a_number, OwnAttach* a_own)
+		void Send(Object& a_root, std::uint64_t a_number, std::uint32_t a_thread, OwnAttach* a_own)
 		{
 			Sent sent;
 			auto& message = sent.message;
 			message.number = a_number;
+			message.thread = a_thread;
 			message.root = &a_root;
 			message.parent = a_root.parent ? static_cast<const void*>(a_root.parent) : &g_references;
 			std::vector<Record> records;
@@ -489,6 +504,9 @@ namespace
 					capture(*child, at);
 			};
 			capture(a_root, 0);
+			Step();
+			if (g_wrong != Wrong::BeginLater)
+				attaching.Begin(a_number);
 			AttachedObjects attached(records);
 			for (const auto* at = a_root.parent; at; at = at->parent) {
 				attached.above.push_back(at);
@@ -519,6 +537,8 @@ namespace
 				}
 			}
 			Step();
+			if (g_wrong == Wrong::BeginLater)
+				attaching.Begin(a_number);
 			if (g_wrong == Wrong::WriteFirst) {
 				message.number = a_number = ++number;
 				const auto renumber = [&](auto&... a_writes) { (std::ranges::for_each(a_writes, [&](auto& a_write) { a_write.number = a_number; }), ...); };
@@ -554,15 +574,18 @@ namespace
 				Step();
 				const auto hold = Hold();
 				const auto taken = Number();
+				const auto thread = ++threads;
 				OwnAttach own{ 0, AttachedObjects(std::vector<Record>{}) };
 				const bool sends = InWorld(object);
 				if (sends)
-					Send(object, taken, &own);
+					Send(object, taken, thread, &own);
 				LetGo(hold);
 				editing = false;
 				Step();
-				if (Pick(3))
-					Update(object, sends && Pick(2) ? &own : nullptr);
+				if (Pick(3)) {
+					const bool itself = sends && Pick(2);
+					Update(object, itself || g_wrong == Wrong::NotItsOwn ? thread : ++threads, itself ? &own : nullptr);
+				}
 			}
 			editing = false;
 		}
@@ -596,6 +619,8 @@ namespace
 			if (tidy)
 				(void)tree.Collect(floor, 1000, ++time);
 			tree.Publish([](const void*) {});
+			Step();
+			applied = floor;
 			for (const void* key : tree.TakeApart())
 				values.Gone(key, out);
 			Step();
@@ -604,8 +629,13 @@ namespace
 			(void)Logs::TakeMarked([&]<class W>(const W& a_write, std::span<const std::byte> a_bytes) {
 				if constexpr (std::is_same_v<W, KeyWrite>)
 					values.Log(a_write);
-				else
-					values.Log(a_write, a_bytes, tree.Last(), out);
+				else {
+					const auto* entry = tree.Last().Find(a_write.key);
+					const auto* held = values.Find<Types::kPlace>(a_write.key);
+					const auto before = held ? held->place : 0;
+					values.Log(a_write, a_bytes, tree.Last(), !tree.Ending() || g_wrong == Wrong::NoEnds, out);
+					Require(!held || !entry || tree.Last().InWorld(*entry) || before == values.Find<Types::kPlace>(a_write.key)->place, "an object that left moves");
+				}
 			});
 			if (g_wrong == Wrong::FloorLater)
 				Step(), floor = Floor();
@@ -682,7 +712,7 @@ namespace
 	void EveryOrder(unsigned a_from, unsigned a_to)
 	{
 		LatestValues<Types>::Counts all;
-		std::uint64_t leftOut = 0;
+		std::uint64_t leftOut = 0, whole = 0;
 		for (auto seed = a_from; seed < a_to; ++seed) {
 			g_case = "seed " + std::to_string(seed);
 			World world(seed);
@@ -700,11 +730,12 @@ namespace
 			all.older += world.values.counts.older;
 			all.same += world.values.counts.same;
 			leftOut += world.leftOut;
+			whole += world.whole;
 		}
 		if (g_wrong == Wrong::None) {
-			std::printf("owed %llu, waited %llu, refused %llu, older %llu, same %llu, left out %llu\n", static_cast<unsigned long long>(all.owed), static_cast<unsigned long long>(all.waited),
-				static_cast<unsigned long long>(all.refused), static_cast<unsigned long long>(all.older), static_cast<unsigned long long>(all.same), static_cast<unsigned long long>(leftOut));
-			Require(all.owed && all.waited && all.refused && all.older && all.same && leftOut, "the orders don't reach every case");
+			std::printf("owed %llu, waited %llu, refused %llu, older %llu, same %llu, left out %llu, no attach under way %llu\n", static_cast<unsigned long long>(all.owed), static_cast<unsigned long long>(all.waited),
+				static_cast<unsigned long long>(all.refused), static_cast<unsigned long long>(all.older), static_cast<unsigned long long>(all.same), static_cast<unsigned long long>(leftOut), static_cast<unsigned long long>(whole));
+			Require(all.owed && all.waited && all.refused && all.older && all.same && leftOut && whole, "the orders don't reach every case");
 		}
 	}
 }

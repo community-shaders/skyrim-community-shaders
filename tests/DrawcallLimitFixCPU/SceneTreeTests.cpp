@@ -155,7 +155,7 @@ namespace
 			left.root = &a_object;
 			left.parent = parent;
 			sent.push_back(std::move(left));
-			// It may have been out of the world under the parent, where no capture was made of it.
+			// It may have been out of the world under the parent, where no capture was made of it, or captured there during the detach.
 			if (a_object.listed && !a_object.parent)
 				Send(a_object);
 		}
@@ -616,7 +616,17 @@ namespace
 			const auto* entry = version->Find(&a_object);
 			return entry && !version->InWorld(*entry);
 		};
+		// What a writer's key names is read, and the engine may have freed this and made something else there.
+		const auto named = [&](const Engine::Object& a_object) {
+			const auto version = delivery.tree.Read();
+			std::size_t count = 0;
+			const auto visit = [&](const Tree::Entry&) { ++count; };
+			version->Answering(&a_object, visit);
+			version->KeptUnder(&a_object, visit);
+			return count;
+		};
 		Require(out(blade) && out(hand) && out(body) && out(loose), "an object that left isn't known");
+		Require(!named(blade) && !named(loose), "an object that left is still read by its key");
 		Require(owner(blade) == mine && owner(hand) == mine && owner(body) == mine && owner(loose) == Tree::Owner{}, "an object that left has another owner than it had");
 		Require(!delivery.tree.Read()->MembersOf(mine.reference), "a reference that left still has objects");
 		delivery.Step(100);
@@ -634,6 +644,7 @@ namespace
 		engine.Attach(blade, other);
 		deliver();
 		Require(owner(blade) == its && !out(blade), "an object that came back has its old owner");
+		Require(named(blade) == 2, "an object that came back isn't read");
 		engine.Detach(blade);
 		deliver();
 		Require(owner(blade) == its && out(blade), "an object that left again has its old owner");
