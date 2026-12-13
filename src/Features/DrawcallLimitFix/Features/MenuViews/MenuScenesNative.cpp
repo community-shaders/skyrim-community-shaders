@@ -13,7 +13,10 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
+#include "Features/DrawcallLimitFix/Core/Render/Payload/Geometry.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
@@ -531,9 +534,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 			if (!skin)
 				return false;
+			// The update also makes the matrices: a skin no engine draw reads has none before it.
+			SkinPalettes::Update(skin, a_geometry.world);
 			const std::uint32_t rows = skin->numMatrices * SkinPalettes::kRowsPerBone;
 			const float *current = nullptr, *previous = nullptr;
-			if (!rows || rows > kPaletteRows || !SkinPalettes::Sample(a_geometry, rows, current, previous))
+			if (!rows || rows > kPaletteRows || !SkinPalettes::Of(a_geometry, rows, current, previous))
 				return false;
 			std::fill(a_out.begin(), a_out.end(), std::byte{ 0 });
 			std::memcpy(a_out.data(), previous, rows * 16);
@@ -827,6 +832,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			const Family::TriShape* const* shapes = nullptr;
 			const std::uint32_t* triangles = nullptr;
 			std::uint32_t shapeCount = 0;
+			// The world pass's positions of a dynamic shape, which its vertex buffer does not hold. Its glow must lie on what that pass drew.
+			const Api::VertexStreamRow* positions = nullptr;
+			std::uint32_t positionsAt = ~0u;  // where the run's latch holds them
 			bool AlphaTesting() const { return alpha && (alphaFlags & (1u << 9)); }
 			bool AlphaBlending() const { return alpha && (alphaFlags & 1u); }
 			RE::NiAlphaProperty::AlphaFunction Source() const { return static_cast<RE::NiAlphaProperty::AlphaFunction>((alphaFlags >> 1) & 0xF); }
@@ -1273,6 +1281,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		namespace Pipeline = ::RenderGraph::Engine::Pipeline;
 		using ::RenderGraph::Engine::Tripwire::Unwrap;
 
+		/** @brief BSGraphics::VertexDesc: the position attribute's flag in the vertex buffer. */
+		constexpr std::uint64_t kPositionInFirstStream = 1ull << 44;
 		/** @brief The reason a draw is left out while its program builds on the program service (the next session prebuilds it). */
 		constexpr const char* kBuilding = "its program is still building";
 		/** @brief A geometry with no renderer buffers yet (a head part still loading): the engine draws nothing for it either. */
@@ -1281,6 +1291,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		constexpr const char* kStreaming = "a texture it samples is still streaming in";
 		/** @brief A copied skinned membrane whose palettes the game half could not copy (more bones than the palettes hold). */
 		constexpr const char* kUncopiedSkin = "a skinned membrane whose palettes the game half could not copy";
+		/** @brief A dynamic shape the world pass does not draw yet, such as a head that has just loaded. */
+		constexpr const char* kNoPositions = "the scene has no positions of its dynamic shape yet";
 
 		/**
 		 * @brief The draw's states as the engine's batch leaves them: the alpha property's blend (FUN_14150bc80) and test, the depth flags,
@@ -1371,8 +1383,12 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			RenderGraph::BufferRef& a_indexRef, std::uint32_t* a_layout, std::uint32_t& a_stride, std::uint32_t& a_firstIndex, std::string& a_detail,
 			std::uint32_t a_partition = ~0u, const MembraneFacts* a_facts = nullptr)
 		{
-			if (a_geometry.GetType().get() != RE::BSGeometry::Type::kTriShape)
+			const auto type = a_geometry.GetType().get();
+			const bool dynamic = type == RE::BSGeometry::Type::kDynamicTriShape && a_facts;
+			if (type != RE::BSGeometry::Type::kTriShape && !dynamic)
 				return "not a BSTriShape";
+			if (dynamic && !a_facts->positions)
+				return kNoPositions;
 			const auto* shape = reinterpret_cast<const Family::TriShape*>(a_geometry.GetGeometryRuntimeData().rendererData);
 			auto triangles = static_cast<std::uint32_t>(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
 			if (a_facts) {
@@ -1402,12 +1418,23 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				return Family::ReasonOf(result);
 			a_vertexRef = geometry.vertexRef;
 			a_indexRef = geometry.indexRef;
+			if (dynamic)
+				geometry.layout = (geometry.layout & ~kPositionInFirstStream) | Draws::kPositionInSecondStream;
 			a_layout[0] = static_cast<std::uint32_t>(geometry.layout);
 			a_layout[1] = static_cast<std::uint32_t>(geometry.layout >> 32);
 			a_stride = geometry.stride;
 			a_firstIndex = geometry.firstIndex;
 			a_draw.indexCount = geometry.indexCount;
 			return nullptr;
+		}
+
+		/** @brief Points constants about to be appended to a_run at the dynamic shape's positions it holds. */
+		template <class Constants>
+		void PlacePositions(const MembraneFacts* a_facts, const Run& a_run, Constants& a_constants)
+		{
+			if constexpr (requires { a_constants.positionsOffset; })
+				if (a_facts && a_facts->positions)
+					a_constants.positionsOffset = a_facts->positionsAt - static_cast<std::uint32_t>(a_run.NextOffset());
 		}
 
 		/**
@@ -1429,6 +1456,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				Constants c = a_constants;
 				if (const char* why = AddGeometry(a_geometry, a_vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail, index, a_facts))
 					return why;
+				PlacePositions(a_facts, a_run, c);
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const Constants, 1>(&c, 1)));
 				if (draw.latchOffset == ~0u)
 					return "more constants than the batch's latch holds";
@@ -1697,8 +1725,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				// The constants, then the quads' block (AddParticles), one latch region.
 				std::memcpy(quads.data(), &c, sizeof(c));
 				draw.latchOffset = a_run.Append(quads);
-			} else
+			} else {
+				PlacePositions(a_facts, a_run, c);
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const EffectSceneConstants, 1>(&c, 1)));
+			}
 			if (draw.latchOffset == ~0u || draw.frameOffset == ~0u)
 				return "more constants than the batch's latch holds";
 			// A world draw takes the world pass's viewport: the render size and the depth window it draws in. The driver's RenderWorld writes
@@ -1881,7 +1911,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 	bool LeftOut(const char* a_why)
 	{
-		return a_why == kBuilding || a_why == kNoBuffers || a_why == kStreaming;
+		return a_why == kBuilding || a_why == kNoBuffers || a_why == kStreaming || a_why == kNoPositions;
 	}
 
 	void Refuse(const char* a_scene, std::string_view a_batch, const RE::BSGeometry& a_geometry, const char* a_why, const std::string& a_detail,
@@ -2491,7 +2521,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 					a_out.shapes[i] = reinterpret_cast<const Family::TriShape*>(partition->partitions[i].buffData);
 					a_out.triangles[i] = partition->partitions[i].triangles;
 				}
-			} else if (a_geometry.GetType().get() == RE::BSGeometry::Type::kTriShape) {
+			} else if (a_geometry.AsTriShape()) {
 				a_out.shapes.push_back(reinterpret_cast<const Family::TriShape*>(runtime.rendererData));
 				a_out.triangles.push_back(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
 			}
@@ -2646,8 +2676,20 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		auto run = std::make_shared<Run>();
 		run->view = View::WorldMembrane;
 		std::uint32_t frame = ~0u;
-		for (const auto& facts : geometries) {
+		const auto& streamRows = Scene::FrameView::Get().GetTables().streamRows;
+		for (auto& facts : geometries) {
 			std::string detail;
+			if (facts.geometry->GetType().get() == RE::BSGeometry::Type::kDynamicTriShape) {
+				const auto row = std::ranges::find_if(streamRows, [&](const auto& a_row) { return a_row.source == facts.geometry && a_row.object != Api::VertexStreamRow::kNoObject; });
+				if (row != streamRows.end() && row->vertices) {
+					facts.positions = &*row;
+					facts.positionsAt = run->Append(std::as_bytes(std::span<const float>(row->vertices, std::size_t(row->count) * 4)));
+					if (facts.positionsAt == ~0u) {
+						RefuseWorldMembrane(*facts.geometry, "more positions than the batch's latch holds", std::format("{} vertices", row->count));
+						continue;
+					}
+				}
+			}
 			const char* why = AddMembrane(in, facts, true, kClosestPoint, targets, *run, frame, detail);
 			if (why)
 				RefuseWorldMembrane(*facts.geometry, detail.starts_with("no shader") ? kBuilding : why, detail);

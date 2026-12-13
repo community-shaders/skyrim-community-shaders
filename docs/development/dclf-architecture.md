@@ -2661,6 +2661,8 @@ from the shape (Features/Faces).
 -   **A face shape is never drawn without its positions.** Without a snapshot or region it gets no record and waits; an
     input whose layout reads its position from stream 1 is drawn only with a stream row (otherwise UVs and weights are drawn as
     positions).
+-   **Their membranes** (enchantment glows, hit shaders) latch the positions of the same row, so the glow lies on the drawn shape
+    (`RenderWorldMembranes`).
 -   **NPC face parts in the main pass** take hints 0, 3, 7 and 11; the claims cover the direct group insertions those make.
 
 ### Terrain and ProjectedUV
