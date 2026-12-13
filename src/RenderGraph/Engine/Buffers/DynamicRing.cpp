@@ -16,8 +16,6 @@
 #include <exception>
 #include <memory>
 #include <mutex>
-#include <shared_mutex>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -46,18 +44,6 @@ namespace RenderGraph::Engine::Buffers::detail
 			return *offset;
 		}
 
-		/** @brief Chunks are kept for the process, so an entry never goes stale. */
-		struct ChunkSet
-		{
-			std::shared_mutex lock;
-			std::unordered_set<const org::Buffer*> buffers;
-		};
-		ChunkSet& Chunks()
-		{
-			static ChunkSet* set = new ChunkSet;  // never destroyed, as the ring
-			return *set;
-		}
-
 		/** @brief An upload ring chunk the engine binds: the ORG buffer, its DXVK buffer and the engine's view of it. */
 		struct DynamicChunk final : UploadRing::Chunk
 		{
@@ -83,11 +69,6 @@ namespace RenderGraph::Engine::Buffers::detail
 			chunk->engine = std::move(engine);
 			chunk->data = reinterpret_cast<std::byte*>(chunk->backing.data);
 			chunk->size = a_bytes;
-			{
-				auto& set = Chunks();
-				std::unique_lock lock(set.lock);
-				set.buffers.insert(chunk->backing.buffer.get());
-			}
 			const auto made = GetCounters().ringChunks.fetch_add(1, std::memory_order_relaxed) + 1;
 			if (made > 8 && std::has_single_bit(made))
 				logger::info("[ORG] engine buffers: the dynamic ring has {} chunks ({} MiB)", made, (std::uint64_t(made) * kChunkBytes) >> 20);
@@ -236,13 +217,6 @@ namespace RenderGraph::Engine::Buffers::detail
 	void ReleaseEndedFrames()
 	{
 		Ring::Get().ReleaseEndedFrames();
-	}
-
-	bool IsRingChunk(const org::Buffer* a_buffer)
-	{
-		auto& set = Chunks();
-		std::shared_lock lock(set.lock);
-		return set.buffers.contains(a_buffer);
 	}
 
 	void InstallRingHooks()

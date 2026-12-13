@@ -6,6 +6,8 @@
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
+#include <Resources/Buffers/Buffer.h>
+#include <Resources/RangePool.h>
 
 namespace RenderGraph::Engine::Native
 {
@@ -21,6 +23,21 @@ namespace RenderGraph::Engine::Native
 			auto record = std::make_shared<NativeResource>();
 			record->name = a_name ? a_name : "Native::Wrapped";
 			return record;
+		}
+
+		/** @brief Fills a static buffer's description from its object's range, once. False when it cannot be described. */
+		bool DescribeGeometry(NativeResource& a_record)
+		{
+			std::lock_guard guard(a_record.graphLock);
+			if (a_record.described)
+				return true;
+			auto range = a_record.geometry->Current();
+			if (!NativeState::DescribeBuffer(a_record, range->Resource()->GetAPIResource()))
+				return false;
+			a_record.offset += range->Offset();
+			a_record.address = range->Address();
+			a_record.described = std::move(range);
+			return true;
 		}
 
 		/** @brief The image record behind a_object. A shell gives its window's. */
@@ -333,6 +350,8 @@ namespace RenderGraph::Engine::Native
 		a_info = {};
 		a_info.version = DXVK_ORG_INTEROP_VERSION;
 		if (record->kind == NativeResource::Kind::Buffer) {
+			if (record->geometry && !DescribeGeometry(*record))
+				return false;
 			// From now on a CPU access waits for the graph's work.
 			record->graphShared.store(true, std::memory_order_release);
 			a_info.kind = DXVK_ORG_INTEROP_RESOURCE_BUFFER;
@@ -522,6 +541,25 @@ namespace RenderGraph::Engine::Native
 		Tripwire::Options options;
 		options.name = record->name;
 		options.owner = record;
+		return Tripwire::CreateBuffer(a_desc, std::move(options));
+	}
+
+	winrt::com_ptr<ID3D11Buffer> WrapGeometry(std::shared_ptr<org::RangeItem> a_item, const D3D11_BUFFER_DESC& a_desc, const char* a_name)
+	{
+		if (!g_device || !a_item)
+			return nullptr;
+		auto record = MakeWrapRecord(a_name);
+		record->kind = NativeResource::Kind::Buffer;
+		record->size = a_desc.ByteWidth;
+		record->bufferDesc = a_desc;
+		record->bindFlags = a_desc.BindFlags;
+		record->d3dUsage = a_desc.Usage;
+		record->dimension = D3D11_RESOURCE_DIMENSION_BUFFER;
+		record->geometry = a_item;
+		Tripwire::Options options;
+		options.name = record->name;
+		options.owner = std::move(record);
+		options.geometry = std::move(a_item);
 		return Tripwire::CreateBuffer(a_desc, std::move(options));
 	}
 

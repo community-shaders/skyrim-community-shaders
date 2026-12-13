@@ -14,12 +14,13 @@
 namespace org
 {
 	class Buffer;
+	class RangeItem;
 	class VersionedBuffer;
 }
 
 namespace RenderGraph::Engine::Buffers::detail
 {
-	/** @brief An ORG buffer and the D3D11 buffer made from it. data is a ring chunk's mapping, null for a static buffer. */
+	/** @brief A ring chunk's ORG buffer, the D3D11 buffer made from it and its mapping. */
 	struct Backing
 	{
 		// Declared first, so it is released after the guest buffer that reads it.
@@ -32,13 +33,13 @@ namespace RenderGraph::Engine::Buffers::detail
 	std::optional<Backing> MakeBacking(const D3D11_BUFFER_DESC& a_desc, const char* a_name);
 
 	/**
-	* @brief A static buffer in device-local memory, filled with a_contents through the graph's upload service. Nullopt when the
-	* graph is inactive. Any other failure is fatal. Any thread.
+	* @brief The D3D11 buffer that stands for a static buffer, and holds it: a native handle, or a DXVK buffer over its range with a
+	* tripwire handle or a tag. A failure is fatal. Any thread.
 	*/
-	std::optional<Backing> MakeStaticBacking(const D3D11_BUFFER_DESC& a_desc, const void* a_contents, const char* a_name);
+	winrt::com_ptr<ID3D11Buffer> GeometryView(const D3D11_BUFFER_DESC& a_desc, std::shared_ptr<org::RangeItem> a_item);
 
 	/**
-	* @brief A tripwire handle while the guest context is installed, else the guest buffer with the ORG buffer attached.
+	* @brief A ring chunk's tripwire handle while the guest context is installed, else the guest buffer with the ORG buffer attached.
 	* Either way the ORG buffer retires after the last reference. A failure is fatal. Any thread.
 	*/
 	winrt::com_ptr<ID3D11Buffer> EngineView(const D3D11_BUFFER_DESC& a_desc, const Backing& a_backing, const char* a_name);
@@ -75,9 +76,6 @@ namespace RenderGraph::Engine::Buffers::detail
 
 	/** @brief Made at the first call. Fatal when it cannot be made. Any thread. */
 	const std::shared_ptr<org::VersionedBuffer>& RingVersions();
-
-	/** @brief Any thread. */
-	bool IsRingChunk(const org::Buffer* a_buffer);
 
 	void ReleaseEndedFrames();
 

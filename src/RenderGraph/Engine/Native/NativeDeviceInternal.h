@@ -187,6 +187,9 @@ namespace RenderGraph::Engine::Native
 			std::atomic<bool> promoted{ false };
 			std::mutex graphLock;
 			std::shared_ptr<org::ExternalTextureResource> exemptResource;
+			// A static vertex or index buffer (WrapGeometry), and under graphLock the range the description above names.
+			std::shared_ptr<org::RangeItem> geometry;
+			std::shared_ptr<const org::Range> described;
 
 			NativeResource();
 			~NativeResource();

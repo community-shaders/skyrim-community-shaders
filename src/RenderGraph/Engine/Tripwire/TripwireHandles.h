@@ -34,6 +34,7 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		std::shared_ptr<org::Resource> graph;
 		std::shared_ptr<const void> owner;
+		std::shared_ptr<org::RangeItem> geometry;
 	};
 
 	class HandleCore
@@ -82,6 +83,12 @@ namespace RenderGraph::Engine::Tripwire
 			const auto* current = state.load(std::memory_order_acquire);
 			return current ? current->graph : nullptr;
 		}
+		/** @brief The geometry object the handle stands for now. */
+		std::shared_ptr<org::RangeItem> Geometry() const
+		{
+			const auto* current = state.load(std::memory_order_acquire);
+			return current ? current->geometry : nullptr;
+		}
 		/** @brief What the handle keeps alive now. */
 		std::shared_ptr<const void> Owner() const
 		{
@@ -94,7 +101,7 @@ namespace RenderGraph::Engine::Tripwire
 		std::atomic<IUnknown*> wrapped{ nullptr };
 		/** @brief Guest mode with CS_ORG_TRIPWIRE_WATCH_ALL: every forwarded call is recorded too. */
 		bool watchAll = false;
-		/** @brief Null when the handle has neither a graph resource nor an owner. Owned by the core; a replaced one is retired. */
+		/** @brief Null when the handle has no graph resource, geometry object or owner. Owned by the core; a replaced one is retired. */
 		std::atomic<const HandleState*> state{ nullptr };
 		/** @brief Nothing is behind the handle (CreateUnbacked*, or Retarget to null). */
 		std::atomic<bool> unbacked{ false };

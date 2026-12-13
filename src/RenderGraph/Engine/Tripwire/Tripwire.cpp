@@ -384,9 +384,9 @@ namespace RenderGraph::Engine::Tripwire
 			return *retired;
 		}
 
-		void Retire(std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner)
+		void Retire(std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner, std::shared_ptr<org::RangeItem> a_geometry)
 		{
-			if (!a_graph && !a_owner)
+			if (!a_graph && !a_owner && !a_geometry)
 				return;
 			auto& retired = GetRetired();
 			std::lock_guard guard(retired.lock);
@@ -394,6 +394,8 @@ namespace RenderGraph::Engine::Tripwire
 				retired.owners.push_back(std::move(a_graph));
 			if (a_owner)
 				retired.owners.push_back(std::move(a_owner));
+			if (a_geometry)
+				retired.owners.push_back(std::move(a_geometry));
 		}
 
 		/** @brief Queues one object for ServiceRetired. Any thread. */
@@ -409,16 +411,16 @@ namespace RenderGraph::Engine::Tripwire
 		// Private-data slot and IID of the tag AttachGraphResource puts on an object.
 		constexpr GUID kGraphTagGuid = { 0x6b4c2a7e, 0x3d51, 0x4f0b, { 0x9e, 0x27, 0x8a, 0x1c, 0x5d, 0x0f, 0x3b, 0x64 } };
 
-		/** @brief Holds an ORG resource and its owner for as long as the D3D11 object that keeps it lives. */
+		/** @brief Holds an ORG resource or geometry object and its owner for as long as the D3D11 object that keeps it lives. */
 		class GraphTag final : public IUnknown
 		{
 		public:
-			GraphTag(std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner) :
-				graph(std::move(a_graph)), owner(std::move(a_owner)) {}
+			GraphTag(std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner, std::shared_ptr<org::RangeItem> a_geometry) :
+				graph(std::move(a_graph)), owner(std::move(a_owner)), geometry(std::move(a_geometry)) {}
 			GraphTag(const GraphTag&) = delete;
 			GraphTag& operator=(const GraphTag&) = delete;
 			// Can run on any thread. The GPU free waits for ServiceRetired.
-			~GraphTag() { Retire(std::move(graph), std::move(owner)); }
+			~GraphTag() { Retire(std::move(graph), std::move(owner), std::move(geometry)); }
 
 			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID a_riid, void** a_out) override
 			{
@@ -442,11 +444,13 @@ namespace RenderGraph::Engine::Tripwire
 			}
 
 			const std::shared_ptr<org::Resource>& Graph() const { return graph; }
+			const std::shared_ptr<org::RangeItem>& Geometry() const { return geometry; }
 
 		private:
 			std::atomic<ULONG> refs{ 1 };
 			std::shared_ptr<org::Resource> graph;
 			std::shared_ptr<const void> owner;
+			std::shared_ptr<org::RangeItem> geometry;
 		};
 
 		winrt::com_ptr<ID3D11DeviceChild> AsDeviceChild(const void* a_object)
@@ -744,15 +748,15 @@ namespace RenderGraph::Engine::Tripwire
 		if (auto* object = wrapped.load(std::memory_order_acquire))
 			object->Release();
 		if (const std::unique_ptr<const HandleState> current{ state.load(std::memory_order_acquire) })
-			Retire(current->graph, current->owner);
+			Retire(current->graph, current->owner, current->geometry);
 	}
 
 	void HandleCore::Init(Kind a_kind, Options&& a_options, IUnknown* a_wrap)
 	{
 		kind = a_kind;
 		name = std::move(a_options.name);
-		if (a_options.graph || a_options.owner)
-			state.store(new HandleState{ std::move(a_options.graph), std::move(a_options.owner) }, std::memory_order_release);
+		if (a_options.graph || a_options.owner || a_options.geometry)
+			state.store(new HandleState{ std::move(a_options.graph), std::move(a_options.owner), std::move(a_options.geometry) }, std::memory_order_release);
 		wrapped.store(a_wrap, std::memory_order_release);
 		if (!a_wrap)
 			return;
@@ -761,7 +765,7 @@ namespace RenderGraph::Engine::Tripwire
 		watchAll = WatchAllRequested() && !hotPath;
 		// The wrapped object carries the ORG resource too, since it can outlive the handle in DXVK's bindings or a getter's result.
 		if (const auto* current = state.load(std::memory_order_acquire); current && !hotPath && !Detail::CoreOf(a_wrap))
-			(void)AttachGraphResource(a_wrap, current->graph, current->owner);
+			(void)AttachGraphResource(a_wrap, current->graph, current->owner, current->geometry);
 	}
 
 	std::string HandleCore::Name() const
@@ -2733,6 +2737,25 @@ namespace RenderGraph::Engine::Tripwire
 		return true;
 	}
 
+	namespace
+	{
+		/** @brief The tag AttachGraphResource put on a_object, or null. */
+		winrt::com_ptr<IUnknown> TagOf(const void* a_object)
+		{
+			const auto child = AsDeviceChild(a_object);
+			if (!child)
+				return {};
+			winrt::com_ptr<IUnknown> stored;
+			UINT size = sizeof(IUnknown*);
+			if (FAILED(child->GetPrivateData(kGraphTagGuid, &size, stored.put_void())) || size != sizeof(IUnknown*) || !stored)
+				return {};
+			winrt::com_ptr<IUnknown> tag;
+			if (FAILED(stored->QueryInterface(kGraphTagGuid, tag.put_void())))
+				return {};
+			return tag;
+		}
+	}
+
 	std::shared_ptr<org::Resource> GraphResourceOf(const void* a_object)
 	{
 		if (!a_object)
@@ -2740,22 +2763,24 @@ namespace RenderGraph::Engine::Tripwire
 		// A native handle without its own resource may carry one from AttachGraphResource.
 		if (const auto* core = Detail::CoreOf(a_object); core && (core->Graph() || core->Wrapped() || !NativeServicesInstalled()))
 			return core->Graph();
-		const auto child = AsDeviceChild(a_object);
-		if (!child)
-			return {};
-		winrt::com_ptr<IUnknown> stored;
-		UINT size = sizeof(IUnknown*);
-		if (FAILED(child->GetPrivateData(kGraphTagGuid, &size, stored.put_void())) || size != sizeof(IUnknown*) || !stored)
-			return {};
-		winrt::com_ptr<IUnknown> tag;
-		if (FAILED(stored->QueryInterface(kGraphTagGuid, tag.put_void())) || !tag)
-			return {};
-		return static_cast<GraphTag*>(tag.get())->Graph();
+		const auto tag = TagOf(a_object);
+		return tag ? static_cast<GraphTag*>(tag.get())->Graph() : nullptr;
 	}
 
-	bool AttachGraphResource(void* a_object, std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner)
+	std::shared_ptr<org::RangeItem> GeometryOf(const void* a_object)
 	{
-		if (!a_object || (!a_graph && !a_owner))
+		if (!a_object)
+			return {};
+		// Every geometry handle holds its object itself.
+		if (const auto* core = Detail::CoreOf(a_object))
+			return core->Geometry();
+		const auto tag = TagOf(a_object);
+		return tag ? static_cast<GraphTag*>(tag.get())->Geometry() : nullptr;
+	}
+
+	bool AttachGraphResource(void* a_object, std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner, std::shared_ptr<org::RangeItem> a_geometry)
+	{
+		if (!a_object || (!a_graph && !a_owner && !a_geometry))
 			return false;
 		const auto child = AsDeviceChild(a_object);
 		if (!child) {
@@ -2763,7 +2788,7 @@ namespace RenderGraph::Engine::Tripwire
 			return false;
 		}
 		winrt::com_ptr<IUnknown> tag;
-		tag.attach(new GraphTag(std::move(a_graph), std::move(a_owner)));
+		tag.attach(new GraphTag(std::move(a_graph), std::move(a_owner), std::move(a_geometry)));
 		// If the object refuses the tag, it dies here and what it holds still goes through ServiceRetired.
 		if (FAILED(child->SetPrivateDataInterface(kGraphTagGuid, tag.get()))) {
 			logger::warn("[ORG] tripwire: AttachGraphResource: the object refused private data");
@@ -2976,7 +3001,7 @@ namespace RenderGraph::Engine::Tripwire
 				if ((a_target.graph || a_target.owner) && !Detail::CoreOf(next) && !HasGraphTag(next))
 					(void)AttachGraphResource(next, a_target.graph, a_target.owner);
 			}
-			const HandleState* fresh = a_target.graph || a_target.owner ? new HandleState{ std::move(a_target.graph), std::move(a_target.owner) } : nullptr;
+			const HandleState* fresh = a_target.graph || a_target.owner ? new HandleState{ std::move(a_target.graph), std::move(a_target.owner), {} } : nullptr;
 			static_cast<HandleT*>(a_handle)->SetDesc(a_target.desc);
 			const HandleState* oldState = core->state.exchange(fresh, std::memory_order_acq_rel);
 			IUnknown* oldWrap = core->wrapped.exchange(next, std::memory_order_acq_rel);
