@@ -60,6 +60,12 @@ namespace DCLF
 		 */
 		bool FirstUpdate(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame);
 
+		/**
+		 * @brief Any thread of the game half. The LOD metric the engine's cull would leave on a_node (+0x144), from the main camera at the
+		 * last frame start. The one on it now before the first.
+		 */
+		float MetricNow(const RE::NiAVObject& a_node);
+
 		FadeNodeState ReadNode(const RE::NiAVObject& a_node);
 		/**
 		 * @brief Render thread, while nothing reads the fade nodes. The fade flag bit is set atomically because other writers own the other bits.

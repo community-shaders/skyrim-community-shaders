@@ -13,6 +13,7 @@
 #include "Snapshot/Publication.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -39,6 +40,9 @@ namespace DCLF::FadeState
 			std::array<float, 2> treeHeight{ 0.0f, std::numeric_limits<float>::infinity() };
 			FadeFrame frame{};  // the engine's values, the step for one update; no camera, no tree height
 		};
+
+		// The newest TicketFades::eye. Its readers run beside the frame start, and one that mixes two frames' floats is as good as either.
+		std::array<std::atomic<float>, 4> gameEye{};
 
 		/** @brief The rendered ticket's fade inputs, or null before the first ticket. */
 		const TicketFades* Ticketed()
@@ -400,6 +404,8 @@ namespace DCLF::FadeState
 		auto t = std::make_shared<TicketFades>();
 		if (const auto* camera = MainCameraNow()) {
 			t->eye = { camera->world.translate.x, camera->world.translate.y, camera->world.translate.z, At<float>(camera, kCameraLodAdjust) };
+			for (std::size_t i = 0; i < gameEye.size(); ++i)
+				gameEye[i].store(t->eye[i], std::memory_order_relaxed);
 		}
 		// Match the list processes' height test. Their +0x121 byte is only written by constructors, so it is 0.
 		const std::uint32_t count = Global<std::uint32_t>(Engine::Address::kSceneListCount);
@@ -437,6 +443,20 @@ namespace DCLF::FadeState
 	{
 		// The camera the render frame is drawn with.
 		return Portals::DrawnPlanes(a_out);
+	}
+
+	float MetricNow(const RE::NiAVObject& a_node)
+	{
+		const float lodAdjust = gameEye[3].load(std::memory_order_relaxed);
+		if (lodAdjust == 0.0f)
+			return At<float>(&a_node, 0x144);
+		const float special = Global<float>(Engine::Address::kFadeSpecialA);
+		if (!UnorderedEqual(special, Global<float>(Engine::Address::kFadeSpecialB)))
+			return special;
+		const float divisor = Global<float>(Engine::Address::kFadeTypeDivisors + (At<std::uint8_t>(&a_node, 0x153) & 0xFu) * 4);
+		const float scale = divisor > 0.0f ? lodAdjust / divisor : Global<float>(Engine::Address::kFadeDefaultScale);
+		const RE::NiPoint3 eye{ gameEye[0].load(std::memory_order_relaxed), gameEye[1].load(std::memory_order_relaxed), gameEye[2].load(std::memory_order_relaxed) };
+		return a_node.worldBound.center.GetDistance(eye) * scale * Global<float>(Engine::Address::kMetricScale);
 	}
 
 	FadeNodeState ReadNode(const RE::NiAVObject& a_node)
