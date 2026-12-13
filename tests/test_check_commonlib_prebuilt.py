@@ -102,10 +102,17 @@ class DirtyTreeTests(unittest.TestCase):
         self.assertTrue(check.tree_is_dirty(self.repo))
 
     def test_inherited_git_variables_do_not_redirect_the_check(self):
-        (self.repo / "a.txt").write_text("changed\n", encoding="utf-8")
-        for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-            with self.subTest(name=name), mock.patch.dict(os.environ, {name: str(self.repo / "elsewhere")}):
-                self.assertIs(check.tree_is_dirty(self.repo), True)
+        # A redirected index or work tree reports every tracked file as deleted, so the
+        # clean case is what catches a variable that git_env() failed to drop.
+        for dirty in (False, True):
+            if dirty:
+                (self.repo / "a.txt").write_text("changed\n", encoding="utf-8")
+            for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+                with (
+                    self.subTest(name=name, dirty=dirty),
+                    mock.patch.dict(os.environ, {name: str(self.repo / "elsewhere")}),
+                ):
+                    self.assertIs(check.tree_is_dirty(self.repo), dirty)
 
     def test_failed_status_is_unknown(self):
         (self.repo / ".git" / "index").write_bytes(b"not an index")
