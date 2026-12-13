@@ -107,7 +107,7 @@ namespace DCLF::Features::Sky::SkyDraws
 			Family::Owners nullOwners;
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
-			// The run each commit drew. Passes may record after the render thread published the next run (guest: in DXVK's stream).
+			// The run each commit drew. Passes may record after the render thread published the next run (guest mode: in DXVK's stream).
 			std::array<::RenderGraph::RunSlots<Run>, kFaceInstances> runs;
 			std::uint32_t instances = 1;  // kFaceInstances for the faces' client, else 1
 			// In a CS stage the first face draw clears the face and its depth, and the engine's clears are dropped.
@@ -650,8 +650,7 @@ namespace DCLF::Features::Sky::SkyDraws
 			sun.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 			shapes.push_back(sun);
 		}
-		// The sun glare: native draws it from the frame's ticket (SubmitGlare), guest from the engine's registered pass at its batch
-		// (SkyHooks' GlareBatch), since the engine's context drops the engine's draw.
+		// The sun glare, drawn from the frame's ticket (SubmitGlare).
 		Shape glare;
 		glare.view = View::Glare;
 		glare.colours = { static_cast<std::int32_t>(RE::RENDER_TARGETS::kMAIN), -1, -1 };

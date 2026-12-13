@@ -2,7 +2,7 @@
 // Each batch first submits DCLF's water epoch for the water the scene path claims (Indirect::ReachBatch). The water the batch
 // renderer still holds (the wading displacement mesh, and any water the scene path refuses) is computed from its registered passes
 // (WaterNative.cpp), drawn by the anchor's pass (WaterDraws.cpp), and taken out of the batch, so the engine's call draws none of it.
-// In native the main camera's batches are computed from the tracked water shapes the epochs do not draw, not from registrations.
+// The main camera's batches are computed from the tracked water shapes the epochs do not draw, not from registrations.
 // A batch that cannot be computed reaches the engine with nobody vouching for it. Under the flush latch it is skipped. Each such
 // case is a family defect, and its reason is logged once.
 
@@ -264,9 +264,9 @@ namespace DCLF::Features::Water
 				engineCall();
 				return;
 			}
-			// Native computes the main camera's batch from the tracked water shapes, not from the engine's registrations.
+			// The main camera's batch is computed from the tracked water shapes, not from the engine's registrations.
 			static REL::Relocation<void**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
-			const bool fromScene = ::RenderGraph::Engine::DrivesFrame() && a_accumulator == *mainAccumulator;
+			const bool fromScene = a_accumulator == *mainAccumulator;
 			std::optional<::RenderGraph::Engine::Native::WorldPass::Scope> world;
 			if (fromScene)
 				world.emplace(kView == View::Mask ? ::RenderGraph::Engine::Native::WorldPass::Point::WaterMask : ::RenderGraph::Engine::Native::WorldPass::Point::WaterSurface);

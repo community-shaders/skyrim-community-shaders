@@ -112,22 +112,6 @@ namespace DCLF::Direct
 	 */
 	bool ForwardReached(bool a_refraction);
 
-	/**
-	 * @brief Whether CPU-driven frames draw claimed water in the water family's anchor pass, inside its CS stage (native mode, where
-	 * stage passes record inline at every execution), rather than in the water epochs' site passes (guest, whose stages are kept
-	 * recordings). Fixed for the session, so the graph builds and the frames agree.
-	 */
-	bool WaterInStageAnchor();
-
-	/**
-	 * @brief Render thread, inside a water epoch's execution body, where the sites do not record inline (guest). Makes the colour
-	 * commit's water site of deferred range a_range the epoch's pending run, drawing target set a_variant. False without one.
-	 */
-	bool WaterReached(std::uint32_t a_range, std::uint32_t a_variant);
-
-	/** @brief Render thread. Whether this CPU frame's colour commit opened a water site that is not drawn yet. */
-	bool WaterSitesOpen();
-
 	/** @brief A water draw target: a view and its image, as the recording binds them. */
 	struct WaterTarget
 	{

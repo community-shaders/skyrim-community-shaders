@@ -1965,31 +1965,6 @@ namespace DCLF::Direct
 		return HandOffRun(*run, rows != nullptr);
 	}
 
-	bool WaterInStageAnchor()
-	{
-		return ::RenderGraph::Engine::DrivesFrame();
-	}
-
-	bool WaterReached(std::uint32_t a_range, std::uint32_t a_variant)
-	{
-		auto& s = S();
-		auto* slot = s.current;
-		if (!slot || !slot->ownsEpochs || a_range >= slot->waterRuns.size())
-			return false;
-		auto* run = std::exchange(slot->waterRuns[a_range], nullptr);
-		if (!run)
-			return false;
-		run->waterVariant = a_variant;
-		s.pending = run;
-		return true;
-	}
-
-	bool WaterSitesOpen()
-	{
-		const auto* slot = S().current;
-		return slot && slot->ownsEpochs && (slot->waterRuns[0] || slot->waterRuns[1]);
-	}
-
 	void* TakeWaterRun(std::uint32_t a_range, std::uint32_t a_variant)
 	{
 		auto* slot = S().current;

@@ -26,9 +26,6 @@ namespace DCLF::Features::Water::Port
 		inline constexpr Engine::Offset kViewProjJittered{ { 391664 }, { 513713 } };    // bool 0x141e103a0: WorldViewProj uses the jittered view-projection
 		inline constexpr Engine::Offset kSunDir{ { 415113 }, { 528168 } };              // float[4] 0x143233640
 		inline constexpr Engine::Offset kSunColor{ { 415117 }, { 528172 } };            // float[4] 0x143233650
-		inline constexpr Engine::Offset kRenderWidth{ { 411453 }, { 524972 } };         // std::uint32_t 0x14302bb3c
-		inline constexpr Engine::Offset kRenderHeight{ { 411454 }, { 524973 } };        // std::uint32_t 0x14302bb40
-		inline constexpr Engine::Offset kRawWater{ { 415112 }, { 528167 } };            // bool 0x143233639: the surface draws into kRAW_WATER
 		inline constexpr Engine::Offset kRenderMode{ { 414601 }, { 527651 } };          // std::uint32_t 0x1431d0e28: 0x12 is the local map
 		inline constexpr Engine::Offset kWaterLighting{ { 414848 }, { 527901 } };       // float[4] 0x143232d18: multiplies the water colours
 		inline constexpr Engine::Offset kDefaultFogColor{ { 410515 }, { 523935 } };     // float[3] 0x1430135f0: the fog colours without a fog property
@@ -212,7 +209,7 @@ namespace DCLF::Features::Water::Port
 	};
 
 	/**
-	* @brief Native: the FrameInputs fields that are the game's (ReadGame), taken once per update in the snapshot capture after the
+	* @brief The FrameInputs fields that are the game's (ReadGame), taken once per update in the snapshot capture after the
 	* water update, so the render side reads none of them from the engine.
 	*/
 	struct GameBlock
@@ -222,21 +219,20 @@ namespace DCLF::Features::Water::Port
 		bool operator==(const GameBlock&) const = default;
 	};
 
-	/** @brief Game thread, native: the snapshot capture of GameBlock. */
+	/** @brief Game thread: the snapshot capture of GameBlock. */
 	void CaptureGame(Snapshot::Builder& a_builder);
 
 	/**
-	* @brief Render thread. The frame's FrameInputs: in native the game's fields from the adopted snapshot's GameBlock and the view's
-	* from the render side; in guest every field read now. a_accumulator is the batch's (the main camera's).
+	* @brief Render thread. The frame's FrameInputs: the game's fields from the adopted snapshot's GameBlock and the main view's from
+	* the render side.
 	*/
-	FrameInputs CaptureFrame(const RE::BSShaderAccumulator* a_accumulator);
+	FrameInputs CaptureFrame();
 
 	/**
-	* @brief The game half's FrameInputs, for the material rows. Native: the game's fields from the snapshot being built (GameBlock)
-	* and CS's hooks; the view's fields stay zero, since the render side owns the camera and the target size. Guest: CaptureFrame.
-	* Game thread.
+	* @brief The game half's FrameInputs, for the material rows: the game's fields from the snapshot being built (GameBlock) and CS's
+	* hooks. The view's fields stay zero, since the render side owns the camera and the target size. Game thread.
 	*/
-	FrameInputs CaptureGameFrame(const RE::BSShaderAccumulator* a_accumulator);
+	FrameInputs CaptureGameFrame();
 
 	/** @brief SetupTechnique's rows, a frame row once the descriptor's Depth bit is known: VS b0 and PS b0. */
 	struct TechniqueRows

@@ -8,8 +8,7 @@
 //   lighting and the timer move every frame, plus the normal scroll's rate, which the draw applies up to the render's game time.
 // - the frame row: a one-row frame row set read at t59, Port::TechniqueRows plus the frame inputs the shader needs.
 // The material rows' inputs are Port::CaptureGameFrame, taken by the game half in the shading field's capture. The frame row
-// holds the render's own values (the target size, the camera planes), so native makes it per render from Port::CaptureFrame on
-// the render thread. Guest renders on the game thread and keeps the game half's.
+// holds the render's own values (the target size, the camera planes), so it is made per render from Port::CaptureFrame.
 // Advanced Skin's material table (Integrations/AdvancedSkin/SkinMaterials.cpp) and the landscape seams' quad table
 // (Features/Landscape/LandscapeSeams.cpp) are the models.
 
@@ -404,8 +403,7 @@ namespace DCLF::Features::Water::WaterScene
 		void CaptureMaterials(Api::ShadingFieldCapture& a_capture)
 		{
 			auto& state = Pool();
-			static REL::Relocation<RE::BSShaderAccumulator**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
-			state.frame = Port::CaptureGameFrame(*mainAccumulator);
+			state.frame = Port::CaptureGameFrame();
 			state.haveFrame = true;
 			const auto& building = Snapshot::Building();
 			state.gameTime = building ? building->gameTime : 0.0;
@@ -566,18 +564,14 @@ namespace DCLF::Features::Water::WaterScene
 		}
 
 		/**
-		 * @brief Native: from the frame camera's capture, at the render's game time (PresentationClock::Frame::gameTime), which lies
+		 * @brief From the frame camera's capture, at the render's game time (PresentationClock::Frame::gameTime), which lies
 		 * between the ticket's previous capture and its own, so the material rows' scroll rate times the gap lerps the last two
-		 * captures' scrolls. Guest: from the frame state the material capture took.
+		 * captures' scrolls.
 		 */
 		WaterFrameRow CurrentFrameRow()
 		{
-			if (Snapshot::FrameCamera::Owned()) {
-				const double toPresent = Snapshot::PresentationClock::Current().gameTime - FrameGlobals::Current().gameTime;
-				return FrameRowOf(Port::CaptureFrame(nullptr), static_cast<float>(std::clamp(toPresent, -kMaxScrollGap, 0.0)));
-			}
-			const auto& state = Pool();
-			return state.haveFrame ? FrameRowOf(state.frame, 0.0f) : WaterFrameRow{};
+			const double toPresent = Snapshot::PresentationClock::Current().gameTime - FrameGlobals::Current().gameTime;
+			return FrameRowOf(Port::CaptureFrame(), static_cast<float>(std::clamp(toPresent, -kMaxScrollGap, 0.0)));
 		}
 
 		void SelectFrame(Api::FrameBindingSelect& a_select)
