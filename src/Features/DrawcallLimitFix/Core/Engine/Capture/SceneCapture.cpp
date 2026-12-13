@@ -461,7 +461,6 @@ namespace DCLF::SceneCapture
 		static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
 		r.kind |= r.rtti == orderedRtti.get() ? kKindOrdered : 0u;
 		r.kind |= netimmerse_cast<RE::BSMultiBoundNode*>(node) ? kKindMultiBound : 0u;
-		r.kind |= netimmerse_cast<RE::BSFaceGenNiNode*>(node) ? kKindFaceGen : 0u;
 		// Use the engine's own test, the AsFadeNode vtable call every fade writer uses, not the RTTI chain.
 		if (node->AsFadeNode()) {
 			r.kind |= kKindFadeNode;
@@ -709,9 +708,9 @@ namespace DCLF::SceneCapture
 				r.materialAlpha = material->materialAlpha;
 				const auto* texture = material->diffuseTexture ? material->diffuseTexture->rendererTexture : nullptr;
 				r.diffuseView = texture ? texture->resourceView : nullptr;
+				r.diffuseHeld.copy_from(static_cast<ID3D11ShaderResourceView*>(const_cast<void*>(r.diffuseView)));
 				if (material->diffuseTexture)
 					r.diffuseName = material->diffuseTexture->name;
-				r.diffuseHeld.copy_from(static_cast<ID3D11ShaderResourceView*>(const_cast<void*>(r.diffuseView)));
 				const auto feature = const_cast<RE::BSLightingShaderMaterialBase*>(material)->GetFeature();
 				r.feature = static_cast<std::uint32_t>(feature);
 				r.contributorBits = Extensions::CapturePropertyBits(a_property);

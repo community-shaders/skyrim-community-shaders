@@ -2641,19 +2641,24 @@ Advanced Skin's `SkinPerGeometry` (b7) is the owning actor's wetness, captured o
 
 #### NPC faces: positions published by the engine's own writer
 
-NPC face shapes (a `BSDynamicTriShape` under a `BSFaceGenNiNode`: head, mouth, hair, brows) are DCLF's in every view, and DCLF never
-reads their positions from the shape (Features/Faces).
+Dynamic shapes are DCLF's in every view under any node: NPC face shapes (a `BSDynamicTriShape` under a `BSFaceGenNiNode`: head,
+mouth, hair, brows) and others, such as RaceMenu's face overlays, which hang on the skeleton's root. No draw reads their positions
+from the shape (Features/Faces).
 -   **Snapshots.** A thunk on each head's morph call (`0x1404334f3`) copies the head's face shapes on the job's thread; a thunk after
     the stage's `JobList::Finish` (`0x1406d36fd`) captures heads that want a first snapshot. Each head has a lock-free triple buffer,
     so every shape of a head is read from one job run. A head the walk finds with no snapshot yet takes its first one on the walk,
     reading each shape's `dynamicData` under the shape's own lock as the engine's renderer does: the morph stage does not run while
     a load's hold pauses the game, and afterwards only for some heads a frame. One writer fills a head's buffer at a time (a
     morph job, the stage join or the walk); the others skip.
--   **An entry class, not a verdict** (`Api::EntryClass::FaceShape`): classified like any shape, every frame, its record given the
+-   **Under another node** no morph job runs and nothing says when a shape's positions change: a face overlay uses the covered
+    head's own data, which the head's morph writes. The thunk after the stage compares such a record with its last snapshot and takes
+    a new one when they differ, in the frame the head takes its own. The log's "face snapshots" line gives the comparison's time. An
+    overlay's `vertexCount` is 0, so its count comes from the size of its data.
+-   **An entry class, not a verdict** (`Api::EntryClass::DynamicShape`): classified like any shape, every frame, its record given the
     positions stream row (`SceneTables::streamRows`). Face shapes follow their heads' publications (`ApplyFacePublications`).
 -   **One buffer.** One face positions buffer (`SceneBuffers::facePositions`, `cs.dclf.face-positions`) serves every epoch, through
     every `DrawSequence`'s second vertex-buffer view (slot 1).
--   **A face shape is never drawn without its positions.** Without a snapshot or region it gets no record and the engine keeps it; an
+-   **A face shape is never drawn without its positions.** Without a snapshot or region it gets no record and waits; an
     input whose layout reads its position from stream 1 is drawn only with a stream row (otherwise UVs and weights are drawn as
     positions).
 -   **NPC face parts in the main pass** take hints 0, 3, 7 and 11; the claims cover the direct group insertions those make.

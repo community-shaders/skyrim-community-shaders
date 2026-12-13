@@ -9,7 +9,9 @@
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include <ORGModuleServices/Async/LeasedArraySlots.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <optional>
 #include <vector>
@@ -24,10 +26,20 @@ namespace DCLF::Features::Faces
 		constexpr std::uint32_t kSlotMask = 3;
 		constexpr std::uint32_t kFresh = 4;
 		// Probing continues past a tombstone, and an insert may reuse it.
-		const RE::BSFaceGenNiNode* const kTombstone = reinterpret_cast<const RE::BSFaceGenNiNode*>(std::uintptr_t{ 1 });
+		const RE::NiNode* const kTombstone = reinterpret_cast<const RE::NiNode*>(std::uintptr_t{ 1 });
 		constexpr std::uint32_t kStatsInterval = 600;
 
 		bool hooksInstalled = false;
+
+		/**
+		 * @brief The vertices in a shape's dynamic data, one float4 each. RaceMenu's overlays have the data of the shape they cover but
+		 * leave vertexCount at 0.
+		 */
+		std::uint32_t DataVertices(RE::BSDynamicTriShape& a_shape)
+		{
+			const std::uint32_t count = a_shape.GetTrishapeRuntimeData().vertexCount;
+			return count ? count : a_shape.GetDynamicTrishapeRuntimeData().dataSize / 16u;
+		}
 
 		std::uint32_t HashOf(const void* a_pointer)
 		{
@@ -50,7 +62,8 @@ namespace DCLF::Features::Faces
 				std::uint32_t vertexCount = 0;
 			};
 
-			RE::NiPointer<RE::BSFaceGenNiNode> head;
+			RE::NiPointer<RE::NiNode> head;
+			bool morphed = false;  // a face node: its morph job captures it
 			std::uint64_t recordId = 0;
 			std::vector<Shape> shapes;  // immutable once the record is in the table
 			std::uint32_t floats = 0;   // per slot, four per vertex of every shape
@@ -59,6 +72,9 @@ namespace DCLF::Features::Faces
 			std::array<std::uint64_t, 3> slotGeneration{};
 			std::atomic<std::uint32_t> latest{ 1 };
 			std::uint32_t writeSlot = 0;  // one writer at a time, a job then the stage join
+			// The writer's: the slot published last, unchanged until a later publication gives it back, and each shape's data it copied.
+			std::uint32_t publishedSlot = 0;
+			std::vector<const void*> publishedData;
 			std::uint32_t readSlot = 2;
 			// Asks the stage join for a first snapshot. Cleared once any capture publishes.
 			std::atomic<bool> wantsCapture{ true };
@@ -70,12 +86,11 @@ namespace DCLF::Features::Faces
 			std::uint32_t seenWalk = 0;
 			bool staleReported = false;
 			std::uint64_t retiredAtStage = 0;
-
 		};
 
 		struct Entry
 		{
-			std::atomic<const RE::BSFaceGenNiNode*> key{ nullptr };
+			std::atomic<const RE::NiNode*> key{ nullptr };
 			std::atomic<Record*> record{ nullptr };
 		};
 
@@ -83,14 +98,15 @@ namespace DCLF::Features::Faces
 		std::atomic<std::uint64_t> generation{ 0 };
 		std::uint64_t nextRecordId = 1; // scene-walk thread only
 		std::atomic<std::uint64_t> stagesCompleted{ 0 };
-		std::atomic<std::uint32_t> jobCaptures{ 0 }, stageCaptures{ 0 }, mismatches{ 0 }, stages{ 0 };
+		std::atomic<std::uint32_t> jobCaptures{ 0 }, stageCaptures{ 0 }, mismatches{ 0 }, stages{ 0 }, compared{ 0 };
+		std::atomic<std::uint64_t> compareNs{ 0 };
 
 		std::vector<Record*> live;
 		std::vector<Record*> retired;
 		std::uint32_t walk = 0;
 		Stats stats;
 
-		Entry* Find(const RE::BSFaceGenNiNode* a_head)
+		Entry* Find(const RE::NiNode* a_head)
 		{
 			for (std::uint32_t i = 0, h = HashOf(a_head); i < kCapacity; ++i, h = (h + 1) & (kCapacity - 1)) {
 				const auto* key = table[h].key.load(std::memory_order_acquire);
@@ -102,14 +118,14 @@ namespace DCLF::Features::Faces
 			return nullptr;
 		}
 
-		Record* Lookup(const RE::BSFaceGenNiNode* a_head)
+		Record* Lookup(const RE::NiNode* a_head)
 		{
 			auto* entry = Find(a_head);
 			return entry ? entry->record.load(std::memory_order_acquire) : nullptr;
 		}
 
 		// The record goes in before the key, so a writer that finds the key also finds the record.
-		bool Insert(const RE::BSFaceGenNiNode* a_head, Record* a_record)
+		bool Insert(const RE::NiNode* a_head, Record* a_record)
 		{
 			Entry* free = nullptr;
 			for (std::uint32_t i = 0, h = HashOf(a_head); i < kCapacity; ++i, h = (h + 1) & (kCapacity - 1)) {
@@ -133,7 +149,7 @@ namespace DCLF::Features::Faces
 			return true;
 		}
 
-		void Remove(const RE::BSFaceGenNiNode* a_head)
+		void Remove(const RE::NiNode* a_head)
 		{
 			if (auto* entry = Find(a_head)) {
 				entry->record.store(nullptr, std::memory_order_release);
@@ -146,53 +162,62 @@ namespace DCLF::Features::Faces
 		 * by the walk for a head's first snapshot. The walk's copy (a_locked) runs outside the morph stage's order, so it reads each
 		 * shape's dynamic data under the shape's own lock, as the engine's renderer does.
 		 */
-		bool Capture(Record& a_record, bool a_locked = false)
+		bool Capture(Record& a_record, bool a_locked = false, bool a_changedOnly = false)
 		{
 			if (a_record.writing.exchange(true, std::memory_order_acquire))
 				return false;
-			const bool captured = CaptureOwned(a_record, a_locked);
+			const bool captured = (!a_changedOnly || Changed(a_record)) && CaptureOwned(a_record, a_locked);
 			a_record.writing.store(false, std::memory_order_release);
 			return captured;
+		}
+
+		/** @brief Whether a shape's data is not what the last publication copied. The record's writer only. */
+		bool Changed(const Record& a_record) const
+		{
+			if (a_record.publishedData.size() != a_record.shapes.size())
+				return true;
+			const auto held = a_record.storage.Acquire(a_record.publishedSlot);
+			for (std::size_t i = 0; i < a_record.shapes.size(); ++i) {
+				const auto& shape = a_record.shapes[i];
+				const auto& dynamic = shape.shape->GetDynamicTrishapeRuntimeData();
+				if (dynamic.dynamicData != a_record.publishedData[i] || DataVertices(*shape.shape) != shape.vertexCount)
+					return true;
+				// Overlays of one head share its data: compared once.
+				const auto first = a_record.publishedData.begin();
+				if (std::find(first, first + static_cast<std::ptrdiff_t>(i), dynamic.dynamicData) != first + static_cast<std::ptrdiff_t>(i))
+					continue;
+				if (dynamic.dynamicData && std::memcmp(held->data() + shape.offset, dynamic.dynamicData, std::size_t(shape.vertexCount) * 16) != 0)
+					return true;
+			}
+			return false;
 		}
 
 		bool CaptureOwned(Record& a_record, bool a_locked)
 		{
 			float* out = a_record.storage.PrepareWrite(a_record.writeSlot, a_record.floats).data();
+			auto& data = a_record.publishedData;
+			data.clear();
 			for (const auto& shape : a_record.shapes) {
 				auto* geometry = shape.shape.get();
 				auto& dynamic = geometry->GetDynamicTrishapeRuntimeData();
-				const std::uint32_t count = geometry->GetTrishapeRuntimeData().vertexCount;
 				std::optional<RE::BSSpinLockGuard> guard;
 				if (a_locked)
 					guard.emplace(dynamic.lock);
+				const std::uint32_t count = DataVertices(*geometry);
 				if (!dynamic.dynamicData || count != shape.vertexCount || dynamic.dataSize < count * 16u) {
 					mismatches.fetch_add(1, std::memory_order_relaxed);
 					a_record.stale.store(true, std::memory_order_relaxed);
 					return false;
 				}
 				std::memcpy(out + shape.offset, dynamic.dynamicData, std::size_t(count) * 16);
+				data.push_back(dynamic.dynamicData);
 			}
+			a_record.publishedSlot = a_record.writeSlot;
 			a_record.slotGeneration[a_record.writeSlot] = generation.fetch_add(1, std::memory_order_relaxed) + 1;
 			const auto previous = a_record.latest.exchange(a_record.writeSlot | kFresh, std::memory_order_acq_rel);
 			a_record.writeSlot = previous & kSlotMask;
 			a_record.wantsCapture.store(false, std::memory_order_relaxed);
 			return true;
-		}
-
-		// The head's direct dynamic-shape children, which are the ones its morph job writes.
-		static void ShapesOf(RE::BSFaceGenNiNode& a_head, std::vector<Record::Shape>& a_out)
-		{
-			a_out.clear();
-			std::uint32_t offset = 0;
-			for (const auto& child : Engine::Children(a_head)) {
-				auto* geometry = child ? child->AsGeometry() : nullptr;
-				if (!geometry || geometry->GetType().get() != RE::BSGeometry::Type::kDynamicTriShape)
-					continue;
-				auto* shape = static_cast<RE::BSDynamicTriShape*>(geometry);
-				const std::uint32_t count = shape->GetTrishapeRuntimeData().vertexCount;
-				a_out.push_back({ RE::NiPointer<RE::BSDynamicTriShape>(shape), offset, count });
-				offset += count * 4;
-			}
 		}
 
 		bool Matches(const Record& a_record, const std::vector<Record::Shape>& a_shapes) const
@@ -280,8 +305,18 @@ namespace DCLF::Features::Faces
 			auto& impl = *Get().impl;
 			for (auto& entry : impl.table) {
 				auto* record = entry.record.load(std::memory_order_acquire);
-				if (record && record->wantsCapture.load(std::memory_order_relaxed) && impl.Capture(*record))
+				if (!record)
+					continue;
+				const bool first = record->wantsCapture.load(std::memory_order_relaxed);
+				if (record->morphed && !first)
+					continue;
+				const auto start = std::chrono::steady_clock::now();
+				if (impl.Capture(*record, false, !first))
 					impl.stageCaptures.fetch_add(1, std::memory_order_relaxed);
+				if (!record->morphed) {
+					impl.compared.fetch_add(1, std::memory_order_relaxed);
+					impl.compareNs.fetch_add(static_cast<std::uint64_t>((std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
+				}
 			}
 			impl.stages.fetch_add(1, std::memory_order_relaxed);
 			impl.stagesCompleted.fetch_add(1, std::memory_order_release);
@@ -315,7 +350,7 @@ namespace DCLF::Features::Faces
 		logger::info("[DCLF] face snapshots installed on the face morphing stage");
 	}
 
-	void FaceSnapshots::BeginWalk(std::vector<const RE::BSFaceGenNiNode*>& a_published, std::vector<const RE::BSFaceGenNiNode*>& a_stale)
+	void FaceSnapshots::BeginWalk(std::vector<const RE::NiNode*>& a_published, std::vector<const RE::NiNode*>& a_stale)
 	{
 		auto& d = *impl;
 		++d.walk;
@@ -335,7 +370,7 @@ namespace DCLF::Features::Faces
 		d.stats.heads = static_cast<std::uint32_t>(d.live.size());
 	}
 
-	FaceSnapshots::ShapeView FaceSnapshots::View(const RE::BSGeometry* a_shape, const RE::BSFaceGenNiNode* a_head)
+	FaceSnapshots::ShapeView FaceSnapshots::View(const RE::BSGeometry* a_shape, const RE::NiNode* a_head)
 	{
 		auto& d = *impl;
 		auto* record = d.Lookup(a_head);
@@ -354,7 +389,7 @@ namespace DCLF::Features::Faces
 		return {};
 	}
 
-	void FaceSnapshots::Release(const RE::BSFaceGenNiNode* a_head)
+	void FaceSnapshots::Release(const RE::NiNode* a_head)
 	{
 		auto& d = *impl;
 		if (auto* record = d.Lookup(a_head)) {
@@ -363,7 +398,7 @@ namespace DCLF::Features::Faces
 		}
 	}
 
-	FaceSnapshots::ShapeView FaceSnapshots::Shape(const RE::BSGeometry* a_shape, RE::BSFaceGenNiNode* a_head, const std::function<void(std::vector<ShapeInput>&)>& a_shapes)
+	FaceSnapshots::ShapeView FaceSnapshots::Shape(const RE::BSGeometry* a_shape, RE::NiNode* a_head, const std::function<void(std::vector<ShapeInput>&)>& a_shapes)
 	{
 		auto& d = *impl;
 		if (!a_head)
@@ -376,8 +411,11 @@ namespace DCLF::Features::Faces
 			d.scratch.clear();
 			std::uint32_t offset = 0;
 			for (const auto& input : d.inputs) {
-				d.scratch.push_back({ RE::NiPointer<RE::BSDynamicTriShape>(input.shape), offset, input.vertexCount });
-				offset += input.vertexCount * 4;
+				const std::uint32_t vertices = input.vertexCount ? input.vertexCount : DataVertices(*input.shape);
+				if (!vertices)
+					continue;
+				d.scratch.push_back({ RE::NiPointer<RE::BSDynamicTriShape>(input.shape), offset, vertices });
+				offset += vertices * 4;
 			}
 			d.inputs.clear();
 			if (!record || !d.Matches(*record, d.scratch)) {
@@ -392,6 +430,7 @@ namespace DCLF::Features::Faces
 				auto* rebuilt = new Impl::Record();
 				rebuilt->recordId = d.nextRecordId++;
 				rebuilt->head.reset(a_head);
+				rebuilt->morphed = netimmerse_cast<RE::BSFaceGenNiNode*>(a_head) != nullptr;
 				rebuilt->shapes = d.scratch;
 				for (const auto& shape : rebuilt->shapes)
 					rebuilt->floats += shape.vertexCount * 4;
@@ -458,7 +497,7 @@ namespace DCLF::Features::Faces
 		d.released.clear();
 	}
 
-	FaceSnapshots::HeadView FaceSnapshots::HeadSnapshot(const RE::BSFaceGenNiNode& a_head)
+	FaceSnapshots::HeadView FaceSnapshots::HeadSnapshot(const RE::NiNode& a_head)
 	{
 		auto& d = *impl;
 		const auto* record = d.Lookup(&a_head);
@@ -488,10 +527,11 @@ namespace DCLF::Features::Faces
 		if (d.walk % kStatsInterval == 0 && (!d.live.empty() || d.stats.retired)) {
 			const auto stats = TakeStats();
 			const auto writer = TakeWriterStats();
-			logger::info("[DCLF] face snapshots: {} heads, {} taken fresh, {} seen without one, {} rebuilt, {} retired, {} freed; "
-			             "captured by jobs {}, at the join {}, by the walk {}, {} mismatches, over {} stages",
+			logger::info(
+				"[DCLF] face snapshots: {} heads, {} taken fresh, {} seen without one, {} rebuilt, {} retired, {} freed; "
+				"captured by jobs {}, at the join {}, by the walk {}, {} mismatches, over {} stages; {} compared at the join, {:.1f} us a stage",
 				stats.heads, stats.acquired, stats.withoutSnapshot, stats.rebuilt, stats.retired, stats.freed, writer.jobCaptures, writer.stageCaptures,
-				stats.walkCaptured, writer.mismatches, writer.stages);
+				stats.walkCaptured, writer.mismatches, writer.stages, writer.compared, writer.compareUs / std::max(writer.stages, 1u));
 		}
 	}
 
@@ -507,6 +547,7 @@ namespace DCLF::Features::Faces
 	FaceSnapshots::WriterStats FaceSnapshots::TakeWriterStats()
 	{
 		auto& d = *impl;
-		return { d.jobCaptures.exchange(0), d.stageCaptures.exchange(0), d.mismatches.exchange(0), d.stages.exchange(0) };
+		return { d.jobCaptures.exchange(0), d.stageCaptures.exchange(0), d.mismatches.exchange(0), d.stages.exchange(0), d.compared.exchange(0),
+			static_cast<double>(d.compareNs.exchange(0)) / 1000.0 };
 	}
 }
