@@ -131,8 +131,8 @@ run them (render-graph.md, "Shared helpers for engine families"; programs, setup
   values, its textures (held, since a weather change can release them) and its geometry. `BuildMain` makes the main view's, the sky's and
   then the cloud layers', in the engine's order; `BuildFace` makes the passes the engine's face cull would register, with the face's
   camera. Sky-object effects (hint `0x12`) are not the sky family's. A draw whose program still builds or whose texture streams in is
-  left out for that frame; a pass that cannot be computed is logged (`[DCLF] sky: the sky is not drawn`, `a native reflection face's
-  sky is not drawn`).
+  left out until it is ready, and a load hold waits for it. A batch, a face or a pass that cannot be drawn is a tap error that names it
+  (`[DCLF] sky: ...`, `[DCLF] reflection faces: a face is not drawn`).
 - **The latch.** Everything per draw is in the draw's latch region (`SkyOrgDraw`, 352 bytes): the constants, the geometry, the heap
   indices of t0-t2 and their samplers, and t26. The push block (52 bytes) holds only what a client's pass declares (the shared
   constants, t17, t25, the headers) and the latch handle, so a recording is kept while textures, buffers or constants change.

@@ -737,30 +737,25 @@ two numbers instead of watching passes prepare.
 
 ### Joining, running and withholding
 
-The one pattern for a family that withholds the engine's work and draws it on the graph (sky, water, blood, ImageSpace, Bink,
+The one pattern for a family that computes the engine's work and draws it on the graph (sky, water, blood, ImageSpace, Bink,
 Scaleform):
 
-1.  **Join** with `FrameAnchors::RequestJoin(id, anchor)`: true once the anchor's built graph holds this registration. Until
-    then the work is left to the engine, which drops it in graph mode ([below](#engine-draws-in-graph-mode)). It never builds
-    on the caller's path: `Register`, `Refresh` and `RequestJoin` ask for the anchor's build, and it happens at the next build point, between frames. In a world frame with Drawcall Limit Fix on that is DCLF's
-    build point (`IndirectDraws::BuildPoint`, explicit builds). In a frame with no build point (a menu, a loading screen, a
-    blocking movie) it is the frame's end: `RenderGraphRuntime::SealPresented` calls `FrameAnchors::OnFrameEnd`,
-    which builds (`BuildIfRequested`) only when a client waits to join and nothing built during the frame (logged as
-    `graphs built at the frame's end for clients joining them`). A joining client no longer runs its anchor's epoch just to
-    trigger a build. A registration that changes every frame therefore rebuilds every frame: register once, gate per run.
-2.  **Check before withholding** with `FrameAnchors::CanRun(id, anchor)`: the caller owns rendering, the runtime is active, and
-    the registration is in the built graph. False: leave this batch to the engine, which drops it.
+1.  **Declare at setup** with `Frame::DeclareClient` (DCLF's families: `Family::Client::Declare`, from their `Family::AddSetup`). A
+    frame revision registers the client, the setup's graph build holds it, and both happen before the first world frame. A registration
+    that changes every frame rebuilds every frame: register once, gate per run.
+2.  **Check before a run** with `FrameAnchors::Place(id, anchor)`: whether an open stage holds the client and its schedule has it on.
+    When not, nobody draws the batch, so it is a tap error that names the client (`Family::HeldForBatch`).
 3.  **Run** with `FrameAnchors::Run(point)`, which returns a `RunResult`: `RunStatus::Ran` (submitted), `Idle` (nothing active,
-    or no epoch), `Refused` (not the render owner, or no runtime) or `Failed` (the epoch failed; its clients
-    are dropped at the next poll). It converts to true only for `Ran`. Anything else after withholding: the withheld work is not
-    drawn this frame, and the caller logs it as an error (`ReasonLog`; DCLF's families do it in `RunClient`).
+    or no stage takes the tap), `Refused` (not the render owner, or no runtime) or `Failed` (the epoch failed; its clients
+    are dropped at the next poll). It converts to true only for `Ran`. Anything else: the work is not drawn this frame, which is an
+    error (DCLF's families report it in `RunClient`).
 4.  **Count it done** in the client's `executed` callback, which runs only for a run that was submitted with this registration's
-    passes in its graph. It is the standard signal that withheld work reached submission.
+    passes in its graph. It is the standard signal that the work reached submission.
 
 #### Engine draws in graph mode
 
 In graph mode the engine's context (the guest or native handle) keeps every bind and drops every draw and dispatch
-(`src/RenderGraph/Engine/Flush/Flush.h`). So work left to the engine is not drawn. The engine draw census names each dropped
+(`src/RenderGraph/Engine/Flush/Flush.h`). So work no client takes is not drawn. The engine draw census names each dropped
 draw once per caller chain. With `CS_ORG_ENGINE_DRAW_TAP=1` each one is a tap error. A draw of grass or tree LOD groups
 (`DrawInstancedTriShape`) always is. A game draw outside the engine's draw
 functions is a tap error by default; `CS_ORG_ENGINE_CENSUS_TAP=0` logs it instead.
@@ -868,7 +863,7 @@ lanes; new code uses them from the start.
     main thread after Main::Update's frame-job wait (SE 34554, AE 35409), the frame's jobs done. One detour for every user;
     SKSE tasks run on job threads, so this is the main-thread point.
 -   **Fallback logs: `Util::ReasonLog`** (`src/Utils/Logging.h`). `Report(reason, detail)` logs the first time of each reason
-    under one prefix and counts the rest (`Count`). For per-frame fallbacks ("the engine draws this batch: ...").
+    under one prefix and counts the rest (`Count`). For what can happen every frame.
 -   **Engine startup: `RenderGraph::Engine::InstallGameHooks`, `Reserve`, `Setup`** (`src/RenderGraph/Engine/Engine.h`). The
     one call each from `Hooks::Install` and `State::Setup` into the engine subsystems; a new subsystem is added there.
 -   **Engine draw families: `DCLF::Family`** (`src/Features/DrawcallLimitFix/Core/Engine/Family/`). What a family that computes the
@@ -882,10 +877,13 @@ lanes; new code uses them from the start.
       view, a D3D11 buffer refused).
     - `EngineDrawPrograms`: a family's programs keyed by `ProgramKey` (descriptor and its stage, the engine's blend, depth-stencil and
       rasterizer objects, the formats, a variant, write-masked targets), described from `Pipeline::FindBlend`, `FindDepthStencil`
-      and `FindRaster` and ShaderCache's defines, built by `ProgramCache`: null while building, so the engine draws meanwhile.
+      and `FindRaster` and ShaderCache's defines, built by `ProgramCache`: null while building. The draw is then left out, and a load hold waits for it.
     - `KeptOwners` (a run's leases and imports for `KeptFrames()` game frames) and `RunClient(family, client,
-      anchor, pending)`: the run of a batch's client, logging any status but `Ran` once.
-    The pattern, per batch: the draws computed, `HeldForBatch` before the run, `RunClient`, and `executed` to count runs that drew.
+      anchor, pending)`: the run of a batch's client, a tap error for any status but `Ran`.
+    The pattern, per batch: the draws computed, `Client::CanTake` before the run, `RunClient`, and `executed` to count runs that drew.
+    - `RefusalLog`: why a draw or a batch is not drawn. Nothing else draws it, so a report is a tap error (`Refused`) that names the
+      family and the object. The exception is a draw that only lags (its program still builds, or its texture still streams in): it is
+      logged once, drawn once ready, and waited for by the load hold (`LoadHold::NoteLag`).
 
 ## Raster programs
 

@@ -296,10 +296,15 @@ objects, so nothing pops in and no frame is black.
     of its slots waits on a transient reason (`ScenePublication::TransientWaiting`, `kSetTransientWaits`: pipeline, material, shadow
     mask, shared lookups, geometry, shadow pipelines, constants, the scene buffers' growth, a shadow diffuse); the claims are installed
     and the same as the last frame's; no draw family waits for its pipelines or recording (`IndirectDraws::DrawFamiliesWaiting`); no view
-    was held; and the adopted scene holds every geometry the world had at its first frame. Then the close is posted (the menu fades out at the UI's next pass), and the frames from there draw the adopted snapshot
+    was held; no family that computes the engine's draws (the sky, the water, the shadow masks, ...) left one out for a program still
+    building or a texture still streaming in, and none of their programs is building (`LoadHold::NoteLag`,
+    `EngineDrawPrograms::ProgramCounts`); and the adopted scene holds every geometry the world had at its first frame. Then the close is posted (the menu fades out at the UI's next pass), and the frames from there draw the adopted snapshot
     that carried it. The reasons left out (decal slot, layer partner, the reflection's forward pipeline, the refraction pipeline) wait
     on what a load does not bring.
--   **Bounded.** A hold whose waiting does not shrink for 5 s, or one that lasts 60 s, ends too, and logs what still waits by reason
+-   **A cold shader cache, a first start.** The families ask for their programs at setup from the manifest a start before wrote, or the
+    one CS ships. A key neither has is asked for at its first draw, in the world frames under the hold, so the hold waits for it too. A
+    key first met during play (another weather) is drawn once it is built, and a warning names it.
+-   **Bounded.** A hold whose waiting does not shrink for 5 s (30 s while builds are in flight) ends too, and logs what still waits by reason
     (`[DCLF] load hold: released after ...`). It hands nothing back: what is not ready is not drawn until it is.
 -   **A load with no loading menu** (the coordinator showed none: TES +0x137/+0x138) holds the presents instead: the frame before the
     load stays on screen, the frame's work flushed as a present would send it (`DrawcallLimitFix::LoadHoldsPresents`, `Hooks.cpp`);
@@ -307,10 +312,11 @@ objects, so nothing pops in and no frame is black.
     (`SetLoadingScreenActive(true)`, +0x11A): the new load posts its own close.
 -   **A re-entry** holds the presents the same way (`LoadHold::BeginReentry`), only for the map menu's camera cut: opening or
     closing the map, whose set was culled for the other camera. It ends as a load's hold does;
-    one that ended at a stall or the cap is not started again until a frame without its condition. Frame generation is not held.
--   **Undrawable shadow views and occlusion maps** (`LoadHold::NoteUndrawable`: an unstaged graph rebuild or no host in
+    one that ended at a stall is not started again until a frame without its condition. Frame generation is not held.
+-   **Undrawable shadow views, occlusion maps and reflection faces** (`LoadHold::NoteUndrawable`: an unstaged graph rebuild or no host in
     `IndirectDraws::ShadowViewCapacity`, the shadow epoch not recorded in `DecideShadowCoverage`, an occlusion map DCLF cannot
-    draw in `FrameDriver::OcclusionReady` and `OcclusionDrawn`) are held during a hold, which then waits for them. In a world frame outside a hold
+    draw in `FrameDriver::OcclusionReady` and `OcclusionDrawn`, a reflection face whose LOD roots DCLF cannot draw yet in
+    `ReflectionFaces::DrawRecorded`) are held during a hold, which then waits for them. In a world frame outside a hold
     they are a tap error (`Uncovered`). A tour with save, load, `coc` and the map never hit them. The shadow maps
     are imported once, when the placements are built: the engine target set keeps their textures for the session.
 -   **The settled signal** is the coordinator's (`ScenePublication::settled`: its pass built the scene and no slot waits on a
@@ -334,7 +340,7 @@ objects, so nothing pops in and no frame is black.
 -   Lines: `[DCLF] load hold: started (...)`; `the world's first frame under the kept loading menu, T ms after the load's end`;
     one at the end, `[DCLF] load hold: N frames, T ms (the loading menu kept open), settled; ...; waited for: the load's
     publication N frames, waiting objects N frames (at most: pipeline N, ...), claims changing N frames, draw families N
-    frames, a view not covered N frames, geometries not in the scene yet N frames (at most N)`; `[DCLF] load prewarm: N diffuse textures asked for during the load, ...`. Outside
+    frames, a family's programs or textures N frames, a view not covered N frames, geometries not in the scene yet N frames (at most N)`; `[DCLF] load prewarm: N diffuse textures asked for during the load, ...`. Outside
     loads, at most every 10 s while anything is: `[DCLF] not ready, not drawn: objects waiting, at most: ...; N of M frames with a
     draw family waiting`. 10 s after a hold, one of `[DCLF] after the load hold the scene held every geometry the world had at
     the release, in N comparisons; of those attached since, ...` and `[DCLF] not in the scene yet after the load hold: at most N of the
@@ -3033,8 +3039,8 @@ engine's precipitation occlusion mask with or without it.
 DCLF draws the water reflection cube map's plain faces as a view of the one scene (Features/Reflection),
 with set phase `kSetReflection` and view bit `kViewReflection`.
 -   **Members**: objects with a LOD technique (`LodLightingTechnique`: 9, 13, 15, 18), joined once their pipeline slot's forward
-    pipeline is built (`PhaseReady`), and the faces' tree LOD. Only plain face renders (mode 0) are DCLF's
-    (`ReflectionFaces::Plain`); modes `0x19` and `0x1B` stay the engine's.
+    pipeline is built (`PhaseReady`), and the faces' tree LOD. A face is plain (mode 0) or has no sky (mode `0x19`,
+    bReflectSky off). One with silhouettes (`0x1B`) is not drawn, a tap error that names it.
 -   **In the depth epoch, at the depth commit** (`Features/Reflection/ReflectionEpoch.cpp`; the `reflection` epoch is hosted by `main.depth`:
     "The schedule"). `TESWaterReflections::Update` renders one face per call, twice a frame, before the depth pass, and nothing between a
     face render and the water's read of the cube touches it, so drawing in the depth epoch is still before the water reads it; the depth
@@ -3050,12 +3056,11 @@ with set phase `kSetReflection` and view bit `kViewReflection`.
     The view work that depends on tree LOD's decision runs at `ViewPoint::FrameStartAfterTreeLod` (`Reflection::Prepare`: the targets,
     the LOD slots' forward pipelines).
 -   **The shape always has six faces**, so recordings hold across frames; a face the frame does not render culls and draws nothing.
--   **The LOD add-roots are skipped.** `Update` (thunk at `0x14052289c`) asks once per update which cube-camera roots DCLF draws
-    (`ReflectionFaces::SetRootsOwned`: `kLodRoots`, LOD land and objects, while both LOD classes are on and the swaps gated;
-    `kTreeRoot`, LOD trees, while the faces draw tree LOD). `AddLodRoot` then skips the add-root (`FUN_1405275e0`) at all three LOD
-    call sites (`0x14052080d` land, `0x140520826` objects, `0x14052083f` trees), so the engine neither culls nor registers them; the
-    sky's stays (`IndirectDraws::ViewLodRootsOwned`). These four (`0x140520854` the sky's) are the cube camera's only roots: no cell
-    root is ever added (Ghidra, 2026-11-11). DCLF draws the faces' sky itself (`Features/Sky`).
+-   **The LOD roots.** The water update notes which LOD roots its `bReflectLOD*` settings ask for (`ReflectionFaces::UpdateLodRoots`:
+    `kLodRoots`, LOD land and objects; `kTreeRoot`, LOD trees), from the add-root calls (`0x14052080d` land, `0x140520826` objects,
+    `0x14052083f` trees; the sky's is `0x140520854`). These are the cube camera's only roots: no cell root is ever added. A face is drawn
+    once DCLF can draw both kinds (`IndirectDraws::ViewLodRootsOwned`), which the load hold waits for. DCLF draws the faces' sky itself
+    (`Features/Sky`). A sky-object effect in a face is left out, a tap error that names it; the main view's are not the sky family's.
 -   **Programs and pipelines**: `ShaderPrograms::FindForward(vertex, pixel)` (a main pipeline's pulled vertex stage and the colour pixel
     stage without `Deferred`); `FindDrawFamilyForward` (DistantTree with `AlphaTest`). Pipelines resolve from a catalog passed
     explicitly (`ForwardPipelineOf(catalog, key, targets)`), so a revision resolves from its publication's catalog. The Z-prepass

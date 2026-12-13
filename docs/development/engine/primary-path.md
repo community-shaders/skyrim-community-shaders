@@ -135,19 +135,19 @@ each family has its own doc).
   has several keys when its draws differ in state (a face's sky with and without its depth, say).
 - **The gate.** The families' setup runs at CS's setup (`Family::RunSetups` from `DrawcallLimitFix::PostSetupResources`, after every
   feature's SetupResources and before `RenderGraph::Engine::PostSetup`'s `FrameAnchors::BuildPending`), so their clients are in the
-  setup's graph build and the prebuilds have the whole main menu and the load. (The first version registered at the first MainTick,
-  after that build: the first world batches logged `its anchor cannot run now`.) MainTick only retries a setup that found no host. A draw whose prebuilt key is still building waits for it on the
-  render thread (logged once a family: `the first draw waited N ms for its prebuilt program`), never the engine. A key in neither the
-  enumeration nor the manifest is built on the render thread at its first draw (`was not prebuilt: built on the render thread at its
-  first draw in N ms`, a warning, once per key). `ProgramState::Building` is gone; `EngineDrawPrograms` no longer uses ProgramCache's
-  map (it keeps its own, with the wait), only its build thread and `Load`.
+  setup's graph build and the prebuilds have the whole main menu and the load. A setup without a graph host is fatal. A draw whose program is
+  still building is left out until it is built, and a load hold waits for it. A key in neither the enumeration nor the manifest is
+  built from its first draw on (`was not prebuilt`, a warning, once per key), and the manifest lists it from then on. `EngineDrawPrograms` keeps its own
+  map and uses only ProgramCache's build thread and `Load`.
 - **Producers trusted (rule 3).** Every client registers at CS's setup with its fixed published inputs and is in the setup's graph
   build. The engine targets a family lists are imported at setup (`PublishedInputs::AddEngine`), which publishes them before that build.
   A listed id first published during play is `InputResult::PublishedLate`: its producer's Publish rebuilds every graph (not the
   family), and until then the batch is not drawn, logged as an error. The constants are computed by CS, not read from the engine's
   buffers.
 - **Failures.** The engine's batch never runs, so a batch or draw a family cannot compute is not drawn and names why once; what must
-  always be computable (the world's shadow masks) is fatal. A run that does not submit is an error, logged once; nothing is retried.
+  always be computable (the world's shadow masks) is fatal. Every other report is a tap error that names the family and the object
+  (`Family::RefusalLog`), and so is a run that does not submit. A draw whose program builds or whose texture streams in is logged and
+  waited for by the load hold.
 
 ### D3D11 state reads
 
