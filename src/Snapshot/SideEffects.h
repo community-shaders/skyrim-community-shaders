@@ -11,13 +11,14 @@
 * Plain D3D11 keeps the engine's writes. In the graph modes the engine's own writes are turned off where that is
 * safe, so each value has one producer, and the cadence test mode's skipped updates get the same values as rendered ones.
 *
-* - Render stages 5 to 9 of the main thread's set are signalled at the update's copy group's seal, the capture's end (Snapshot/CopyGroup.h),
-*   not inside the render half.
-* - gFrameCounter (State+0x4C, AE 1.7.104 +0x54) moves once per game update, at the seal, not in Renderer::End.
-* - The main thread's render-unsafe bit is cleared at the seal, not after the world draw.
+* - Render stages 5 to 9 of the main thread's set are signalled by CS, not where the engine's draws were (ReleaseWriters): in native all at
+*   the update's copy group's seal, the capture's end (Snapshot/CopyGroup.h); in guest 5 at the game half's end, 6 and 7 after the depth
+*   pass, and 8 and 9 at the seal, which is at the present.
+* - gFrameCounter (State+0x4C, AE 1.7.104 +0x54) moves once per game update, before stage 5, not in Renderer::End.
+* - The main thread's render-unsafe bit is cleared before stage 6, not after the world draw.
 * - The fade enable globals come back on 20 world updates after a teleport, counted here, not in Main::Draw.
 * - The actor pre-cull (kNotVisible, Actor+0x27C) is decided by a CPU frustum test here; the engine's culler is skipped.
-* - kAccumulated for the animated references' roots DCLF has no verdict for, from a CPU frustum test, written at the seal
+* - kAccumulated for the animated references' roots DCLF has no verdict for, from a CPU frustum test, written before stage 5
 *   so the next update's animation jobs read it, after the group's fade seeds.
 * - Both of those test the capture's main camera and every main camera the render side drew since the last capture (PostDrawnView).
 *   The engine's culler decides the next update's animation from the camera it drew, so this keeps its one-update lag.
@@ -28,7 +29,7 @@
 * - Queued decal occlusion tests are answered "visible" here; the pending array is cleared before the render half.
 * - The post-render list's Sky, Shared particles and Update grass jobs run on the main thread after the frame-job wait, once per
 *   main iteration (AtFrameJobsJoined); on job threads they only count.
-* - The current camera (414580), which the depth-of-field modifier instances read, is the world camera after the render half.
+* - The current camera (414580), which the depth-of-field modifier instances read, is the world camera from stage 5 on.
 * - CS's own per-update engine writes, after the capture (plain D3D11 makes them at each frame's end, State::Reset): the LOD blend ring
 *   (LODBlendRingFix), the sun's light mask bits (SunShadowMaskFix), the character light (Subsurface Scattering's settings),
 *   ApplyReflections kept off and bEnableImprovedSnow kept false.
@@ -65,9 +66,15 @@ namespace Snapshot::SideEffects
 	void AtSeal(std::uint32_t a_renders);
 
 	/**
-	* @brief The main thread at the update's copy group's seal: kAccumulated and the fade step, the
-	* main thread's render-unsafe bit, the frame counter, then stage events 5-9 of the main thread's set, in that order. Native only. It runs once per update, after AtSeal's update's
-	* capture, and the main thread does not pass the update's frame-job wait before it.
+	* @brief Main thread, after the update's capture: the engine's jobs that wait for stages up to a_last (5 to 9) may run. Before stage 5 it
+	* writes what they read (kAccumulated and the fade step, the current camera, the frame counter); before stage 6 it clears the main
+	* thread's render-unsafe bit. A stage already signalled in the update is not signalled again. Graph modes only.
+	*/
+	void ReleaseWriters(std::uint32_t a_last);
+
+	/**
+	* @brief The main thread at the update's copy group's seal: releases what ReleaseWriters has not released yet, once per update. The main
+	* thread does not pass the update's frame-job wait before it. Graph modes only.
 	*/
 	void AfterGroup();
 

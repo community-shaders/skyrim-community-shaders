@@ -706,9 +706,6 @@ namespace DCLF
 	{
 		// Queue the frame signal before the present. EndFrame runs after the present and would ride the next frame's command list.
 		Direct::QueueFrameSignal();
-		// Native checks at the update's end, on the game side.
-		if (!RenderGraph::Engine::Native::Active())
-			LatePoses::CheckAtPresent();
 	}
 
 	void FrameDriver::GameHalfStart()
@@ -731,10 +728,8 @@ namespace DCLF
 
 	void FrameDriver::UpdateEnd()
 	{
-		if (!RenderGraph::Engine::Native::Active())
-			return;
 		const Snapshot::EngineReads::CaptureScope capture;
-		LatePoses::CheckAtPresent();
+		LatePoses::CheckAtUpdateEnd();
 	}
 
 	void FrameDriver::EndFrame()

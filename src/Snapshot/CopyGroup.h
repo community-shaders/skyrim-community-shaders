@@ -14,8 +14,9 @@
 * to a later update.
 *
 * The members read the simulation publication (Simulation/Publication.h) and CS's mirrors, not the engine's scene, so nothing waits
-* for the group: the update's seal releases the engine's later writers (SideEffects::AfterGroup, stages 5-9), the update's end does
-* not join it, and the jobs that walk the scene's structure run at the sync point (SubmitStructure).
+* for the group: the engine's later writers (stages 5-9) start at the update's seal, some in guest before it
+* (SideEffects::ReleaseWriters), the update's end does not join it, and the jobs that walk the scene's structure run at the sync point
+* (SubmitStructure).
 *
 * A group outside Main::Update (a loading screen's frame, a frame of a cell change) starts at once, releases nothing and is sealed by
 * the next update's Open.
@@ -83,7 +84,7 @@ namespace Snapshot::CopyGroup
 
 	/**
 	* @brief Main thread, the update's game-side end, after its renders on this thread (a_renders, 0 for a dropped update): the group
-	* takes no more members, and the engine's later writers start (stages 5-9).
+	* takes no more members, and those of the engine's later writers (stages 5-9) that still wait start.
 	*/
 	void Seal(std::uint32_t a_renders);
 
