@@ -10,6 +10,8 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 
+#include "RenderGraph/Fatal.h"
+
 #include <ORGModuleServices/Async/SingleConsumerInbox.h>
 
 #include <algorithm>
@@ -538,6 +540,8 @@ namespace DCLF::ScenePublish::ValueLane
 		const auto tree = TreeLane::Read();
 		if (!tree)
 			return;
+		if (SceneCapture::WorldRoot() != RE::Main::WorldRootNode())
+			RenderGraph::Fatal("scene publication", "the engine has another world root");
 		const Engine::LiveReads::HookScope hook;
 		auto reads = std::make_unique<Reads>();
 		reads->version = tree->number;

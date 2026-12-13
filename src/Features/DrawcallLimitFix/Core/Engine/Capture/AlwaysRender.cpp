@@ -2,21 +2,17 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/KeyCounts.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "RenderGraph/Fatal.h"
-
-#include <ankerl/unordered_dense.h>
-
-#include <shared_mutex>
 
 namespace DCLF::AlwaysRender
 {
 	namespace
 	{
-		// Each listed object, with the number of graphs listing it. Keys only.
-		std::shared_mutex g_lock;
-		ankerl::unordered_dense::map<const void*, std::uint32_t> g_listed;
+		// Each listed object, with the number of graphs listing it. Keys only. The engine changes these lists on any thread.
+		KeyCounts<> g_listed;
 
 		/** @brief SWF_EVENT_ALWAYS_RENDER, on the writer's thread after its write. The object is alive: the list or SWF holds it. */
 		void OnAlwaysRender(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
@@ -27,16 +23,7 @@ namespace DCLF::AlwaysRender
 				return;
 			const bool added = event.change == SWF_ALWAYS_RENDER_ADDED;
 			// Only the first graph's entry and the last graph's exit change what the object is.
-			bool changed = false;
-			{
-				const std::unique_lock lock(g_lock);
-				if (added) {
-					changed = g_listed[object]++ == 0;
-				} else if (const auto it = g_listed.find(object); it != g_listed.end() && --it->second == 0) {
-					g_listed.erase(it);
-					changed = true;
-				}
-			}
+			const bool changed = added ? g_listed.Add(object) : g_listed.Remove(object);
 			if (changed)
 				ScenePublish::NoteAlwaysRender(*object, added);
 		}
@@ -54,9 +41,11 @@ namespace DCLF::AlwaysRender
 
 	bool Listed(const void* a_object)
 	{
-		if (!a_object)
-			return false;
-		const std::shared_lock lock(g_lock);
-		return g_listed.contains(a_object);
+		return a_object && g_listed.Has(a_object);
+	}
+
+	void Update()
+	{
+		g_listed.Fold(32);
 	}
 }

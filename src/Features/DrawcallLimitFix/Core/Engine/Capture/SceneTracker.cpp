@@ -278,7 +278,7 @@ namespace DCLF
 	{
 		// Every other node in the world came by an attach, which captured it. The world root has none of its own.
 		static std::atomic<const RE::NiAVObject*> pushed{ nullptr };
-		auto* root = static_cast<RE::NiAVObject*>(CS_ENGINE_READ(Data, CapturePoint, RE::Main::WorldRootNode()));  // lifetime-ok: never freed
+		auto* root = const_cast<RE::NiAVObject*>(SceneCapture::WorldRoot());
 		// Relaxed: the numbers order this capture among the others, so a second thread need not wait for it.
 		if (!root || pushed.load(std::memory_order_relaxed) == root || pushed.exchange(root, std::memory_order_relaxed) == root)
 			return;
