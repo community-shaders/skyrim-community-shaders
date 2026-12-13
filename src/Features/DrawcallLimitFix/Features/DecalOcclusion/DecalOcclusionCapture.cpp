@@ -135,9 +135,8 @@ namespace DCLF::Features::DecalOcclusion
 			constants.vertexStride = latched.stride;
 			constants.firstIndex = latched.firstIndex;
 			draw.indexCount = latched.indexCount;
-			draw.viewport = Family::LatchViewport(0);
-			if (!draw.viewport.rect[2] || !draw.viewport.rect[3])
-				return "an empty viewport";
+			// The depth range only. The shadow state still holds the last target's viewport until the engine applies its state.
+			draw.depthRange = Family::LatchViewport(0).depthRange;
 			for (auto& owner : owners)
 				if (owner)
 					run.owners.push_back(std::move(owner));

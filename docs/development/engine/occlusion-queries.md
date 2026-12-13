@@ -107,11 +107,17 @@ query bracket (`Bracket(1)`: a skipped test answers 1) the engine's test runs un
 BSUtilityShader watcher: `Family::WatchSetupGeometry` now takes up to four per shader type) keeps the pass, and each draw reaches
 the family's DrawTriShape taker, which latches the geometry (leased) and the decal camera's view-projection
 (`ShadowCameras::CameraMatrices`, SetCameraData's port) times the shape's world, both relative to the camera. The viewport is the
-shadow state's. The test's run goes to the `DecalQueries` anchor, where the `cs.decals.occlusion` pass draws each shape's positions
+whole target: the shadow state's is still the last target's when the first shape is latched. The test's run goes to the `DecalQueries` anchor, where the `cs.decals.occlusion` pass draws each shape's positions
 into `kDECAL_OCCLUSION` (imported) with `RenderGraph/DecalOcclusion.hlsl` (depth test LessEqual and write, both faces, no pixel stage
-work), clearing it first when the decal asks. Each draw is counted by its own query of the run's range (up to 8), and the ring slot
+work), clearing it first when the decal asks. Each draw is counted by its own query (up to 8 a test), and the ring slot
 answers their sum (`QueryRing::Commit` with the slot named once per draw; `Harvest` sums a slot's queries). A test whose cull drew
 nothing answers 0 at once (`Bracket::Answer`), as D3D11 would.
+
+The engine tests every waiting decal in one frame, and its ring has 64 queries to give. Each test taps the anchor, the tap adds it
+to the frame's tests, and one pass draws them all in order (up to 256 draws a frame).
+
+The engine renders the target through the functions it renders the frame with, so the post-resolve's water blend and its kMAIN copy
+run in a test too. `DecalOcclusion::InTest` tells them apart from the frame's, and they do nothing there.
 
 **A test inside a test.** The engine calls the test once per decal and never inside another. A plugin's hook could. The inner test
 has its own draws, its own bracket and its own count. Both draw into the same depth target, so the outer test's draws so far run
@@ -131,8 +137,8 @@ reset and resolve replay there and write zeros over the counts the inactive clie
 the decal tests are not at `EngineQueries`.
 
 **Skips** (logged once each, `[DCLF] decal occlusion: a decal test is skipped, its query answers visible`): the graph not able to
-draw now, the anchor not able to run, more than 8 draws, a shader other than BSUtilityShader, a skinned target (the bones are not
-latched), a draw that is not its pass's shape, an empty viewport, the geometry refused (`Family::LatchGeometry`), and a run not
+draw now, the anchor not able to run, more than 8 draws, more than 256 in the frame's tests, a shader other than BSUtilityShader, a skinned target (the bones are not
+latched), a draw that is not its pass's shape, the geometry refused (`Family::LatchGeometry`), and a run not
 submitted. A skipped test answers 1, so the engine places the decal as a visible one. Every DrawTriShape of a test is taken, latched
 or dropped, so none reaches D3D11. The one exception: a pass the dispatcher draws through another function than DrawTriShape still
 reaches D3D11 (logged once, `that draw reaches D3D11`), and the test is skipped.
@@ -143,8 +149,8 @@ engine's read only asks whether there are any.
 ## Graph rebuilds
 
 The sun's client registers once at CS's setup, with the sky's clients, and joins at the setup's build. The decal client does the
-same at its family's setup. Nothing in play registers or imports again. The sun run's depth choice and a decal run's draw count,
-viewports and clear change the recording (its revision), not the graph.
+same at its family's setup. Nothing in play registers or imports again. The sun run's depth choice and a decal run's draw count
+and clear change the recording (its revision), not the graph.
 
 ## Switches and log lines
 

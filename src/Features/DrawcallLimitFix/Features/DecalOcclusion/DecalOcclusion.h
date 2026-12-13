@@ -19,6 +19,7 @@
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -29,6 +30,9 @@ namespace DCLF::Features::DecalOcclusion
 {
 	/** @brief A test with more draws than this is skipped. */
 	inline constexpr std::uint32_t kMaxDraws = 8;
+
+	/** @brief The draws a frame's tests share. The engine has 64 queries to give, and a test rarely draws more than a few shapes. */
+	inline constexpr std::uint32_t kFrameDraws = 256;
 
 	/** @brief Above 0, so the engine places the decal. */
 	inline constexpr std::uint32_t kSkipAnswer = 1;
@@ -49,7 +53,7 @@ namespace DCLF::Features::DecalOcclusion
 	struct Draw
 	{
 		std::uint32_t indexCount = 0;
-		Family::Viewport viewport;
+		std::array<float, 2> depthRange{ 0.0f, 1.0f };
 		DrawConstants constants{};
 	};
 
@@ -58,7 +62,7 @@ namespace DCLF::Features::DecalOcclusion
 		std::vector<Draw> draws;
 		bool clear = false;       // The decal's +0x31 asks for kDECAL_OCCLUSION to be cleared first.
 		std::int32_t query = -1;  // Engine query ring slot.
-		std::uint32_t width = 0, height = 0;  // kDECAL_OCCLUSION's size, set at submission. Render areas are clamped to it.
+		std::uint32_t width = 0, height = 0;  // kDECAL_OCCLUSION's size, set at submission. A test covers all of it.
 		std::uint64_t revision = 0;
 		Family::Owners owners;  // Leases on the geometry.
 
@@ -90,6 +94,7 @@ namespace DCLF::Features::DecalOcclusion
 		bool CanTake();
 		/** @brief Holds a test's leases as long as a run would, when the test ran nothing. */
 		void Keep(Family::Owners&& a_owners);
+		/** @brief Adds a test's draws to the frame's. False, logged, when they do not run. */
 		bool Submit(std::shared_ptr<Run> a_run);
 		std::string Status();
 	}

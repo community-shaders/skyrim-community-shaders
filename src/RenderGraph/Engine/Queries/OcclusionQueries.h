@@ -112,7 +112,8 @@ namespace RenderGraph::Engine::OcclusionQueries
 		/** @brief Record time, outside any render pass, before any of the queries is begun. */
 		void Reset(rhi::CommandList& a_commands, const org::RunRef& a_run, std::uint32_t a_first = 0, std::uint32_t a_count = ~0u) const;
 		/**
-		* @brief Record time, outside any render pass, after the draws. Ends empty queries for those not in a_begun, then resolves the range.
+		* @brief Record time, outside any render pass, after the draws. Ends empty queries for those not in a_begun, then resolves the range,
+		* at most 32 queries a call.
 		* If the range's readback is not among the a_declared the pass knew, nothing is resolved and its slots are skipped.
 		*/
 		void Resolve(rhi::CommandList& a_commands, const org::RunRef& a_run, std::uint32_t a_begun, std::size_t a_declared, std::uint32_t a_first = 0,

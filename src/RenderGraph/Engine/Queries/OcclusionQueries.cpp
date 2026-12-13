@@ -308,7 +308,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 	std::shared_ptr<QueryRing> QueryRing::Create(std::string_view a_name, std::uint32_t a_perRun)
 	{
 		auto* host = RenderGraphRuntime::Get().Host();
-		if (!host || !a_perRun || a_perRun > 32)
+		if (!host || !a_perRun)
 			return nullptr;
 		auto state = std::make_shared<State>();
 		state->name = std::string(a_name);
