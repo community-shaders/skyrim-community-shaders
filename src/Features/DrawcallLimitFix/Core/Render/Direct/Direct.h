@@ -212,9 +212,9 @@ namespace DCLF::Direct
 		}
 		// Decal group g covers lanes [decalGroupFirst[g], decalGroupFirst[g + 1]), counted as batch * lanes + lane. Empty means no decals.
 		std::vector<std::uint32_t> decalGroupFirst;
-		// Per geometry slot, the index buffer its sequences were resolved against. Held by `keep`, so no other buffer can take its address.
-		std::vector<std::uint64_t> geometryIndexAddress;
-		std::uint64_t geometrySerial = 0;  // the same for sets with the same geometryIndexAddress (GeometryAddressSerials)
+		// Per geometry slot, the index buffer its sequences were resolved against (IndexContentsOf).
+		std::vector<std::uint64_t> indexContents;
+		std::uint64_t geometrySerial = 0;  // the same for sets with the same indexContents (IndexContentsSerials)
 		// object -> [moverLaneFirst[object], moverLaneFirst[object + 1]) in moverLanes. Only movers have lanes there.
 		std::vector<std::uint32_t> moverLaneFirst;
 		std::vector<LaneRef> moverLanes;
@@ -230,13 +230,13 @@ namespace DCLF::Direct
 	};
 
 	/**
-	 * @brief Gives sets with the same geometryIndexAddress the same serial, so the render thread can keep what it derived from the
-	 * addresses. A builder calls it off the render thread, with an instance of its own.
+	 * @brief Gives sets with the same indexContents the same serial, so the render thread can keep what it derived from them.
+	 * A builder calls it off the render thread, with an instance of its own.
 	 */
-	class GeometryAddressSerials
+	class IndexContentsSerials
 	{
 	public:
-		std::uint64_t Of(const std::vector<std::uint64_t>& a_addresses);
+		std::uint64_t Of(const std::vector<std::uint64_t>& a_contents);
 
 	private:
 		std::mutex lock;

@@ -157,7 +157,7 @@ namespace DCLF
 						return;
 					}
 					auto& range = p.slots[a_slot];
-					range = { first, slotIndices, geometry.indexAddress, geometry.indexBytes, geometry.indexRef };
+					range = { first, slotIndices, geometry.indexContents, geometry.indexBytes, geometry.indexRef };
 					p.slotFirst[a_slot] = first;
 					firstsMoved = true;
 					p.indicesHeld += slotIndices;

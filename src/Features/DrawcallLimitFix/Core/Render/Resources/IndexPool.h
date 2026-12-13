@@ -30,7 +30,8 @@ namespace DCLF::Draws
 		struct Range
 		{
 			std::uint32_t first = kNoRange, count = 0;
-			std::uint64_t address = 0, bytes = 0;
+			std::uint64_t contents = 0;  // GeometryBuffers::indexContents, what the indices were copied from
+			std::uint64_t bytes = 0;
 			RenderGraph::BufferRef ref;
 		};
 		Versioned indices;  // 16-bit
@@ -55,7 +56,7 @@ namespace DCLF::Draws
 		LogCursor cursor;
 		std::vector<Range> slots;
 		std::vector<std::uint32_t> slotFirst;                       // what firsts holds
-		std::uint64_t firstsSerial = 0;                             // a new value whenever slotFirst or a range's address may have changed
+		std::uint64_t firstsSerial = 0;                             // a new value whenever slotFirst or a range's contents may have changed
 		std::map<std::uint32_t, std::uint32_t> free;                // first -> count
 		std::uint32_t end = 0;                                      // past the last range ever given out
 		std::uint64_t indicesHeld = 0;                              // live indices, for the report

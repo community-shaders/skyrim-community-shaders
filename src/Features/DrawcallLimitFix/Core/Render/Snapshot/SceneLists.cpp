@@ -1,6 +1,7 @@
 // The CPU pipeline's incremental scene lists. Each set is a shared sorted base minus tombstoned lanes, plus a delta of added or
 // changed inputs and volatile lanes rebuilt every set. Persistent sequences live in an append-only store.
 
+#include "Features/DrawcallLimitFix/Core/Render/Direct/IndexContents.h"
 #include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatchesInternal.h"
 #include "Utils/Hash.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
@@ -539,13 +540,9 @@ namespace DCLF::Draws::detail
 		auto set = std::make_shared<Direct::ViewBatchSet>();
 		set->lanes = b.lanes;
 		set->keep = a_in.keep;
-		const auto& geometries = GeometriesOf(a_in);
-		set->geometryIndexAddress.assign(geometries.SlotCount(), 0);
-		for (std::size_t g = 0; g < set->geometryIndexAddress.size(); ++g)
-			if (const GeometryDraw* geometry = geometries.slots.At(static_cast<std::uint32_t>(g)))
-				set->geometryIndexAddress[g] = geometry->indexBufferAddress;
-		static Direct::GeometryAddressSerials s_geometrySerials;
-		set->geometrySerial = s_geometrySerials.Of(set->geometryIndexAddress);
+		set->indexContents = Direct::IndexContentsOf(a_in.tables->geometries);  // the tables the payloads were built from
+		static Direct::IndexContentsSerials s_contentsSerials;
+		set->geometrySerial = s_contentsSerials.Of(set->indexContents);
 		const RowBases rows = RowsOf(a_in);
 		set->pipelineRowsBase = rows.pipelineRows;
 		set->materialRowsBase = rows.materialRows;

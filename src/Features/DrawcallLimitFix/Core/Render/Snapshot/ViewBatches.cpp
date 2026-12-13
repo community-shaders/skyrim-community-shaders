@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatches.h"
+#include "Features/DrawcallLimitFix/Core/Render/Direct/IndexContents.h"
 #include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatchesInternal.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
@@ -70,12 +71,9 @@ namespace DCLF::Draws
 		set->forwardOnly = a_in.forwardOnly;
 		set->keep = a_in.keep;
 		const auto& geometries = a_in.main ? a_in.main->body->geometryDraws : a_in.shadow->geometries;
-		set->geometryIndexAddress.assign(geometries.SlotCount(), 0);
-		for (std::size_t g = 0; g < set->geometryIndexAddress.size(); ++g)
-			if (const GeometryDraw* geometry = geometries.slots.At(static_cast<std::uint32_t>(g)))
-				set->geometryIndexAddress[g] = geometry->indexBufferAddress;
-		static Direct::GeometryAddressSerials s_geometrySerials;
-		set->geometrySerial = s_geometrySerials.Of(set->geometryIndexAddress);
+		set->indexContents = Direct::IndexContentsOf(a_in.tables->geometries);  // the tables the payloads were built from
+		static Direct::IndexContentsSerials s_contentsSerials;
+		set->geometrySerial = s_contentsSerials.Of(set->indexContents);
 		RowBases rows;
 		rows.pipelineRows = RowBases::AddressOf(*a_in.payload, PayloadPart::PipelineRows);
 		rows.materialRows = RowBases::AddressOf(*a_in.payload, PayloadPart::MaterialRows);
