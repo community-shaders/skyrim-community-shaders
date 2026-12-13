@@ -254,7 +254,7 @@ None of them is designed. Each counts only by what stays in the hook after the i
 
 | What is left | Stays | What could come off (estimates) |
 |---|---:|---|
-| Cells' own 3D | 22 ms, and 1.6 to 2.0 ms in the worst update | Some 13 ms, and the worst update to about 1 ms. 1,768 of the 1,792 references in 140 cells still had their early capture in the table, with 92% of the cells' geometries. The attach looks only for its own root. It could look for each reference it meets below the root: the same table, test and fallback, with no new source and no new lock. **Not built: what stays is below the limit of 2 ms. To be decided again once the new index has landed** |
+| Cells' own 3D | 21 ms, and about 0.6 ms in the worst hook | Nothing with the captures that exist. The references' early captures were used below a cell's root (2,131 of them in a flight, none with an old value). Each cost 10 us, as much as reading its objects: the early records lie cold in memory, like the objects. So it wasn't kept. The time is reads, and only fewer or smaller records would lower it |
 | Actors | 26 ms | Not known. Half of them (160) take 23 ms, 144 us each, because their early capture is refused: the engine attaches something below the root after the load (section 2). Capturing only what was added would need a finer test than one for the whole subtree |
 | The same root attached again | 22 ms | Some 14 ms, if the second attach reuses the records of the first. Only the parent differs |
 | Loaded references, capture used | 86 ms | Little: 4.3 to 5 us each, spread over the look-up, the counters, the root's record and the shared records read again |
