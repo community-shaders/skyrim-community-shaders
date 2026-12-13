@@ -2,14 +2,10 @@
 
 #include "RenderGraph/BufferRef.h"
 
-// Precipitation, in graph mode: the render graph draws the engine's rain and snow (BSParticleShader's ENVCUBE techniques, through
-// DrawTriShape) in the engine's place. A shader effect's particle shader geometry (the Particle techniques) is a DCLF scene object
-// (Features/ParticleShader).
-// In guest they draw through the grouped alphas (AE 107673 +0x1F3), mixed with every other blended draw, so there is no batch to hook.
-// Each draw is latched at its draw function and drawn at once as its own run at the EngineDraws anchor, with CS's Particle.hlsl.
-// A draw the family cannot take is drawn by the engine, logged once per reason, with nobody vouching for it.
-// Native runs no engine draw: the game half takes the precipitation geometry into the frame ticket, and the render half computes each
-// pass's constants and draws them through the same client after the forward epoch (PrecipitationNative.cpp).
+// Precipitation, in graph mode: the render graph draws the rain and snow (BSParticleShader's ENVCUBE techniques) with CS's Particle.hlsl.
+// A shader effect's particle shader geometry (the Particle techniques) is a DCLF scene object (Features/ParticleShader).
+// The game half takes the precipitation geometry into the frame ticket, and the render half computes each pass's constants and draws
+// them through the family's client after the forward epoch (PrecipitationNative.cpp).
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -36,8 +32,7 @@ namespace DCLF::Features::Precipitation
 	inline constexpr std::uint32_t kRainTechnique = 5;
 
 	/**
-	 * @brief The engine targets a draw may name. The water drawn earlier leaves its temporal mask bound, and the rain writes its
-	 * normal there for the water's temporal blend. A draw naming another second target draws into kMAIN alone.
+	 * @brief The engine targets a draw may name. The rain writes its normal into the temporal mask for the water's temporal blend.
 	 */
 	inline constexpr std::array<std::int32_t, 6> kTargets{ 1, 4, 5, 7, 85, 86 };
 	inline constexpr std::uint32_t kMaxColours = 2;
@@ -47,7 +42,7 @@ namespace DCLF::Features::Precipitation
 	/** @brief Whether a draw samples slot a_slot. The ENVCUBE techniques read all but the grayscale (t1). */
 	constexpr bool SlotRead(std::uint32_t a_slot) { return a_slot != 1; }
 
-	/** @brief Rain Refraction's raindrop normals (Particle.hlsl's t80), which CS binds for refractive rain. */
+	/** @brief Rain Refraction's raindrop normals (Particle.hlsl's t80), for refractive rain. */
 	inline constexpr std::uint32_t kRaindropRegister = 80;
 
 	/**
@@ -56,10 +51,8 @@ namespace DCLF::Features::Precipitation
 	 */
 	inline constexpr std::uint32_t kInitialRunDraws = 32;
 
-	/** @brief The rows of each engine constant group the latch takes: VS b0 (ScaleAdjust), VS b2 (ENVCUBE's 23), PS b2 (2). */
+	/** @brief The rows of each of Particle.hlsl's constant groups: VS b0 (ScaleAdjust), VS b2 (ENVCUBE's 23), PS b2 (2). */
 	inline constexpr std::uint32_t kVSTechniqueRows = 1, kVSGeometryRows = 23, kPSGeometryRows = 2;
-	// Particle.hlsl's VS PerGeometry: PrecipitationOcclusionWorldViewProj's first row (after WorldViewProj and WorldView).
-	inline constexpr std::uint32_t kVSGeometryOcclusionRow = 8;
 
 	/** @brief ParticleOrgDraw in Particle.hlsl, 592 bytes. */
 	struct DrawConstants
@@ -102,7 +95,7 @@ namespace DCLF::Features::Precipitation
 		std::uint32_t stencilRef = 0;
 		std::uint32_t indexCount = 0;
 		Family::Viewport viewport;
-		// Shared, so a commit's merge of the frame's earlier draws copies no latches. Written only before the draw is submitted.
+		// Shared, so a run cut to the capacity copies no latches. Written only before the draw is submitted.
 		std::shared_ptr<DrawLatch> latch = std::make_shared<DrawLatch>();
 	};
 
@@ -126,14 +119,14 @@ namespace DCLF::Features::Precipitation
 	/** @brief Whether the family is on, which is graph mode (read at install). */
 	bool Enabled();
 
-	void InstallHooks();
-	void PreflightHooks();
+	/** @brief At install: has the family's client made once the render graph is up. */
+	void InstallSetup();
 
 	/** @brief Registers the game half's capture of the rain and snow geometry (TicketPart::Precipitation). At install. */
 	void RegisterNativeCapture();
 
 	/**
-	 * @brief Native, render owner, at the main pass's blended draw point after the forward epoch, where the engine's grouped alphas
+	 * @brief Render owner, at the main pass's blended draw point after the forward epoch, where the engine's grouped alphas
 	 * draw the rain and snow: draws the frame ticket's precipitation through the client as BSParticleShader's ENVCUBE passes.
 	 */
 	void NativePrecipitation();

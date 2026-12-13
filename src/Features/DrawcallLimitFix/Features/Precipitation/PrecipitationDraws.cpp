@@ -1,8 +1,7 @@
-// The precipitation family's render graph side. One client at the EngineDraws anchor draws each latched draw as its own run.
-// The client is the sun stage's first step. Each draw of a frame is a tap appended to the earlier ones, and the pass records them
-// all at execution. A frame with more draws than the registration holds raises its capacity, and the next revision registers it again
-// with room for them. Until then guest leaves the frame's later draws to the engine.
-// The client is declared at setup and registered by the next frame revision (frame revision plan, 6.19).
+// The precipitation family's render graph side. One client at the EngineDraws anchor draws the frame's rain and snow as one run.
+// The client is the sun stage's first step, and the pass records its draws at execution. A frame with more draws than the registration
+// holds raises its capacity, and the next revision registers it again with room for them. Until then the later draws are not drawn.
+// The client is declared at setup and registered by the next frame revision.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
@@ -96,13 +95,8 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 			FrameAnchors::Texture depth;
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
-			// The draws each commit committed. The pass may record after the render thread published the next run (guest: in DXVK's stream).
+			// The draws each commit committed. The pass may record after the render thread published the next run (guest mode: in DXVK's stream).
 			::RenderGraph::RunSlots<Run> runs;
-			std::shared_ptr<const Run> committed;
-			std::uint64_t committedFrame = UINT64_MAX;
-			std::uint32_t committedCapacity = 0;  // the capacity of the registration whose commit made committed
-			std::size_t frameDraws = 0;           // every draw the frame had, those past the capacity too
-			std::uint64_t refusedFull = 0;        // draws left to the engine because the frame's run was full
 		};
 
 		struct Bindings
@@ -317,57 +311,27 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				if (!host)
 					return;
 				const org::RunRef latchRun = org::host::CurrentRun(*host);
-				// Each draw is a run, so a later draw this frame follows the ones committed before, and the pass records them all.
-				const auto frame = ::RenderGraph::Frame::Driver::Current().frame;
 				const std::uint32_t capacity = storage->capacity;
-				std::uint32_t first = 0;
 				std::uint32_t count = run ? static_cast<std::uint32_t>(run->draws.size()) : 0u;
-				if (run && FrameAnchors::TapInstance() > 0 && client->committedFrame == frame && client->committed) {
-					const auto& earlier = *client->committed;
-					if (earlier.headerIndices != run->headerIndices) {
-						logger::error("[DCLF] precipitation: a draw in one stage run reads other headers than the frame's earlier ones; it draws nothing");
-						return;
-					}
-					// Every draw the frame had counts toward the next capacity, those that do not fit too.
-					client->frameDraws += run->draws.size();
-					RequestCapacity(*client, client->frameDraws);
-					// The draws that fit this registration draw now; the rest wait for the revision that holds them.
-					first = static_cast<std::uint32_t>(earlier.draws.size());
-					count = (std::min)(count, capacity > first ? capacity - first : 0u);
-					if (count == 0)
-						return;
-					auto merged = std::make_shared<Run>();
-					merged->headerIndices = run->headerIndices;
-					merged->revision = run->revision;
-					merged->draws.reserve(first + count);
-					merged->draws.assign(earlier.draws.begin(), earlier.draws.end());
-					merged->draws.insert(merged->draws.end(), run->draws.begin(), run->draws.begin() + count);
-					client->committed = merged;
-				} else {
-					client->frameDraws = count;
-					// A frame's first run can hold more draws than the registration: what fits draws now.
-					if (count > capacity) {
-						RequestCapacity(*client, count);
-						auto fitted = std::make_shared<Run>();
-						fitted->headerIndices = run->headerIndices;
-						fitted->revision = run->revision;
-						fitted->draws.assign(run->draws.begin(), run->draws.begin() + capacity);
-						count = capacity;
-						client->committed = fitted;
-					} else {
-						client->committed = run;
-					}
+				std::shared_ptr<const Run> committed = run;
+				// A frame can hold more draws than the registration: what fits draws now, the rest with the revision that holds them.
+				if (count > capacity) {
+					RequestCapacity(*client, count);
+					auto fitted = std::make_shared<Run>();
+					fitted->headerIndices = run->headerIndices;
+					fitted->revision = run->revision;
+					fitted->draws.assign(run->draws.begin(), run->draws.begin() + capacity);
+					count = capacity;
+					committed = fitted;
 				}
-				client->committedFrame = frame;
-				client->committedCapacity = capacity;
-				client->runs.Store(latchRun, client->committed);
+				client->runs.Store(latchRun, std::move(committed));
 				if (!run)
 					return;
 				for (std::uint32_t i = 0; i < count; ++i) {
 					const auto& draw = run->draws[i];
-					storage->latch->WriteValue(latchRun, (first + i) * kDrawStride, *draw.latch);
+					storage->latch->WriteValue(latchRun, i * kDrawStride, *draw.latch);
 					if (draw.program)
-						storage->gate->OpenDraw(first + i, draw.indexCount, 1);
+						storage->gate->OpenDraw(i, draw.indexCount, 1);
 				}
 			};
 			a_desc.repeats = true;
@@ -397,7 +361,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		Family::StartStagePrecompile();
 		state.programs.Prebuild();
 		if (!::RenderGraph::Engine::GraphMode()) {
-			logger::warn("[DCLF] precipitation: needs graph mode; the precipitation stays the engine's");
+			logger::warn("[DCLF] precipitation: needs graph mode; the precipitation is not drawn");
 			return true;
 		}
 		auto client = std::make_shared<Client>();
@@ -408,13 +372,13 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		for (std::size_t i = 0; i < kTargets.size(); ++i) {
 			client->colours[i] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(kTargets[i])));
 			if (!client->colours[i] && i == 0) {
-				logger::warn("[DCLF] precipitation: kMAIN cannot be imported; the precipitation stays the engine's");
+				logger::warn("[DCLF] precipitation: kMAIN cannot be imported; the precipitation is not drawn");
 				return true;
 			}
 		}
 		client->depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN)));
 		if (!client->depth) {
-			logger::warn("[DCLF] precipitation: the main depth cannot be imported; the precipitation stays the engine's");
+			logger::warn("[DCLF] precipitation: the main depth cannot be imported; the precipitation is not drawn");
 			return true;
 		}
 		ListInputs(client->inputs);
@@ -426,26 +390,14 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				const auto* capacity = client->capacity->Get(a_in);
 				return ClientKey{ capacity ? *capacity : InitialRunDraws() };
 			},
-			[client](const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key, a_desc); }, "the precipitation stays the engine's");
+			[client](const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key, a_desc); }, "the precipitation is not drawn");
 		return true;
 	}
 
 	bool CanTake()
 	{
-		// Until a revision registers the client, the engine draws the batch.
-		auto& state = GetState();
-		if (!state.clients.CanTake(0, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Sun)))
-			return false;
-		// A frame whose run is full leaves the rest to the engine, and counts them toward the next registration's capacity.
-		auto& client = *state.clients.At(0);
-		if (client.committed && client.committedFrame == ::RenderGraph::Frame::Driver::Current().frame &&
-			client.committed->draws.size() >= client.committedCapacity) {
-			++client.frameDraws;
-			++client.refusedFull;
-			RequestCapacity(client, client.frameDraws);
-			return false;
-		}
-		return true;
+		// Until a revision registers the client, nothing is drawn.
+		return GetState().clients.CanTake(0, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Sun));
 	}
 
 	Family::InputResult ReadPublished(std::string_view a_id, std::uint32_t& a_index)
@@ -475,8 +427,8 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		if (!Enabled())
 			return "off (not graph mode)";
 		const auto& client = state.clients.At(0);
-		return fmt::format("{} runs ({} drawn), {} draws, {} programs, capacity {}, {} left to the engine by a full run", state.clients.Runs(), state.clients.Executed(),
-			state.clients.Draws(), state.programs.Built(), client ? client->requested : 0u, client ? client->refusedFull : 0u);
+		return fmt::format("{} runs ({} drawn), {} draws, {} programs, capacity {}", state.clients.Runs(), state.clients.Executed(),
+			state.clients.Draws(), state.programs.Built(), client ? client->requested : 0u);
 	}
 }
 
