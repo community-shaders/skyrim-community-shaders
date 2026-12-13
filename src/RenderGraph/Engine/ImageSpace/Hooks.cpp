@@ -1,18 +1,19 @@
 // The engine functions ImageSpace detours in graph mode, and the check for other mods' hooks on them.
 
 #include "RenderGraph/Engine/ImageSpace/Hooks.h"
+#include "Features/DrawcallLimitFix/Features/DecalOcclusion/DecalOcclusion.h"
+#include "RenderGraph/Engine/CodeCheck.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
+#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
 #include "RenderGraph/Engine/ImageSpace/StartSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
-#include "RenderGraph/Engine/CodeCheck.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/PostChain.h"
@@ -210,6 +211,10 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			static std::int32_t thunk(void* a_blend, std::int32_t a_source, std::int32_t a_destination)
 			{
+				// A decal occlusion test renders its target through the same post-resolve, before the frame has drawn anything. The count
+				// needs no blend, and as the frame's blend it would end the frame's first stage before the test's own draws.
+				if (Usable() && DCLF::Features::DecalOcclusion::InTest())
+					return a_source;
 				if (NativePost::WorldNative(NativePost::Family::kWaterBlend))
 					return NativePost::RunWaterBlend(a_blend, a_source, a_destination);
 				if (IS().on)

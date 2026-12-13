@@ -233,6 +233,11 @@ namespace DCLF::Features::DecalOcclusion
 		};
 	}
 
+	bool InTest()
+	{
+		return current != nullptr;
+	}
+
 	void InstallHooks()
 	{
 		if (!Family::AddDrawTaker("decal occlusion", &TakeDraw))

@@ -74,6 +74,9 @@ namespace DCLF::Features::DecalOcclusion
 	// No preflight needed. The detour always calls the engine's test, so it chains with other plugins.
 	void InstallHooks();
 
+	/** @brief Render thread. Whether a test is running, so what the engine's render calls now belongs to the test and not to the frame. */
+	bool InTest();
+
 	// Render thread.
 	namespace DecalDraws
 	{
