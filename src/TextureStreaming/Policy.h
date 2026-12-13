@@ -100,6 +100,15 @@ namespace TextureStreaming::Policy
 		}
 	}
 
+	/**
+	 * @brief Whether a window that arrives is shown. A pinned texture never goes back to a coarser one: its holders draw only with the full
+	 * window, and a coarser one may have been asked for before the pin.
+	 */
+	inline bool Shows(bool a_pinned, std::uint32_t a_residentTop, std::uint32_t a_top)
+	{
+		return !a_pinned || a_residentTop == kNoWindow || a_top < a_residentTop;
+	}
+
 	enum class Action : std::uint8_t
 	{
 		None,
