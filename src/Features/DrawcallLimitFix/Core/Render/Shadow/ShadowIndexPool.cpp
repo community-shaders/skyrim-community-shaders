@@ -38,12 +38,6 @@ namespace DCLF
 			return pool;
 		}
 
-		/** @brief A quarter of slack over the held indices, to absorb fragmentation before a relayout. */
-		constexpr std::uint64_t PoolSlack(std::uint64_t a_indices)
-		{
-			return a_indices + a_indices / 4;
-		}
-
 		/** @brief A geometry slot's index count in the pool, rounded up to whole words. 0 means none. */
 		std::uint32_t PoolIndicesOf(const SceneTables& a_tables, std::uint32_t a_slot)
 		{
@@ -55,195 +49,43 @@ namespace DCLF
 
 		namespace
 		{
-			/** @brief State for one index pool update. */
-			struct PoolUpdate
+			// A version not filled yet gets every first index. Otherwise only the changed slots are uploaded.
+			void UploadFirsts(IndexPool& a_pool, const IndexRanges::Update& a_update, const org::services::NamedEntry& a_firsts, std::uint32_t a_count,
+				CommitUploads& a_uploads)
 			{
-				IndexPool& p;
-				const SceneTables& tables;
-				const org::services::NamedEntry& indices;
-				std::uint64_t capacity, firstsCapacity, copiesCapacity;
-				std::vector<std::array<std::uint32_t, 4>> copies{};
-				std::vector<std::uint32_t> changed{};
-				bool allFirsts = false;
-				bool firstsMoved = false;  // a slot's first index or range changed, or the slot count did
-
-				void Release(std::uint32_t a_slot)
-				{
-					auto& range = p.slots[a_slot];
-					firstsMoved |= p.slotFirst[a_slot] != IndexPool::kNoRange;
-					p.slotFirst[a_slot] = IndexPool::kNoRange;
-					if (range.first == IndexPool::kNoRange) {
-						range = {};
-						return;
-					}
-					// Safe to free at once. The graph orders this frame's copies after every earlier read of the pool.
-					auto [at, inserted] = p.free.emplace(range.first, range.count);
-					if (auto next = std::next(at); next != p.free.end() && at->first + at->second == next->first) {
-						at->second += next->second;
-						p.free.erase(next);
-					}
-					if (at != p.free.begin()) {
-						if (auto previous = std::prev(at); previous->first + previous->second == at->first) {
-							previous->second += at->second;
-							p.free.erase(at);
-						}
-					}
-					p.indicesHeld -= range.count;
-					range = {};
+				const auto& changed = a_update.changed;
+				const bool all = a_update.allFirsts || !a_pool.firstsFilled.Holds(a_firsts);
+				a_pool.firstsFilled.Filled(a_firsts);
+				const auto held = static_cast<std::uint32_t>(std::min<std::uint64_t>(a_count, a_firsts.units));
+				if (all) {
+					if (held)
+						a_uploads(a_pool.firsts, a_pool.slotFirst.data(), std::size_t(held) * sizeof(std::uint32_t), 0);
+					return;
 				}
-
-				std::uint32_t Allocate(std::uint32_t a_count)
-				{
-					for (auto it = p.free.begin(); it != p.free.end(); ++it) {
-						if (it->second < a_count)
-							continue;
-						const std::uint32_t first = it->first, rest = it->second - a_count;
-						p.free.erase(it);
-						if (rest)
-							p.free.emplace(first + a_count, rest);
-						return first;
-					}
-					if (std::uint64_t(p.end) + a_count > capacity)
-						return IndexPool::kNoRange;
-					const std::uint32_t first = p.end;
-					p.end += a_count;
-					return first;
+				for (std::size_t i = 0; i < changed.size() && changed[i] < held;) {
+					std::size_t j = i + 1;
+					while (j < changed.size() && changed[j] == changed[j - 1] + 1 && changed[j] < held)
+						++j;
+					a_uploads(a_pool.firsts, &a_pool.slotFirst[changed[i]], (j - i) * sizeof(std::uint32_t), std::uint64_t(changed[i]) * sizeof(std::uint32_t));
+					i = j;
 				}
+			}
 
-				void CopyOf(const IndexPool::Range& a_range)
-				{
-					copies.push_back({ a_range.ref.viewSlot, a_range.ref.byteOffset, a_range.first,
-						static_cast<std::uint32_t>((a_range.bytes + 3) / 4) });
-				}
-
-				// Packs every range into a new version, which frames in flight do not read. Call only between the releases
-				// and the acquires, so every held range matches the tables.
-				void Relayout()
-				{
-					p.free.clear();
-					p.end = 0;
-					copies.clear();
-					for (auto& range : p.slots) {
-						if (range.first == IndexPool::kNoRange)
-							continue;
-						range.first = p.end;
-						p.end += range.count;
-						CopyOf(range);
-					}
-					for (std::size_t g = 0; g < p.slots.size(); ++g)
-						p.slotFirst[g] = p.slots[g].first;
-					allFirsts = true;
-					firstsMoved = true;
-				}
-
-				// Ranges are never shared by buffer address. The device reuses a freed buffer's address during a cell load,
-				// while the unloaded cell's slots may still hold it.
-				void Acquire(std::uint32_t a_slot)
-				{
-					const auto& geometry = tables.geometries[a_slot];
-					const std::uint32_t slotIndices = PoolIndicesOf(tables, a_slot);
-					if (!slotIndices)
-						return;
-					if (a_slot >= firstsCapacity || copies.size() >= copiesCapacity) {
-						p.waiting.push_back(a_slot);
-						return;
-					}
-					const std::uint32_t first = Allocate(slotIndices);
-					if (first == IndexPool::kNoRange) {
-						// No room despite enough slack means fragmentation. Ask the producer for a newer version, which gets relaid out.
-						if (PoolSlack(std::uint64_t(p.indicesHeld) + slotIndices) <= capacity)
-							p.fragmentedAt.store(indices.serial, std::memory_order_relaxed);
-						p.waiting.push_back(a_slot);
-						return;
-					}
-					auto& range = p.slots[a_slot];
-					range = { first, slotIndices, geometry.indexContents, geometry.indexBytes, geometry.indexRef };
-					p.slotFirst[a_slot] = first;
-					firstsMoved = true;
-					p.indicesHeld += slotIndices;
-					CopyOf(range);
-				}
-
-				/** @brief Brings the ranges up to date. Rebuilds from empty when the log cannot be followed, else updates changed slots. */
-				void UpdateRanges(std::uint32_t a_count, std::uint32_t a_generation)
-				{
-					const auto count = a_count;
-					if (!p.cursor.Continues(tables.geometryLog, a_generation) || p.slots.size() > count) {
-						p.free.clear();
-						p.end = 0;
-						p.indicesHeld = 0;
-						p.waiting.clear();
-						p.slots.assign(count, {});
-						p.slotFirst.assign(count, IndexPool::kNoRange);
-						for (std::uint32_t g = 0; g < count; ++g)
-							Acquire(g);
-						p.cursor.Restart(a_generation);
-						allFirsts = true;
-						firstsMoved = true;
-					} else {
-						const auto first = static_cast<std::uint32_t>(p.slots.size());
-						firstsMoved |= first != count;
-						p.slots.resize(count);
-						p.slotFirst.resize(count, IndexPool::kNoRange);
-						for (std::uint32_t g = 0; g < count; ++g)
-							if (g >= first)
-								changed.push_back(g);
-						for (const std::uint32_t g : p.cursor.Unread(tables.geometryLog))
-							if (g < first)
-								changed.push_back(g);
-						for (const std::uint32_t g : p.waiting)
-							if (g < count)
-								changed.push_back(g);
-						p.waiting.clear();
-						std::sort(changed.begin(), changed.end());
-						changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
-						// Release all before acquiring any. A version this pool has not filled yet is relaid out in between.
-						for (const std::uint32_t g : changed)
-							Release(g);
-						if (!p.indicesFilled.Holds(indices))
-							Relayout();
-						for (const std::uint32_t g : changed)
-							Acquire(g);
-					}
-				}
-
-				// A version not filled yet gets every first index. Otherwise only the changed slots are uploaded.
-				void UploadFirsts(const org::services::NamedEntry& a_firsts, std::uint32_t a_count, CommitUploads& a_uploads)
-				{
-					const auto& firsts = a_firsts;
-					const auto count = a_count;
-					if (!p.firstsFilled.Holds(firsts))
-						allFirsts = true;
-					p.firstsFilled.Filled(firsts);
-					const auto held = static_cast<std::uint32_t>(std::min<std::uint64_t>(count, firstsCapacity));
-					if (allFirsts) {
-						if (held)
-							a_uploads(p.firsts, p.slotFirst.data(), std::size_t(held) * sizeof(std::uint32_t), 0);
-					} else {
-						for (std::size_t i = 0; i < changed.size() && changed[i] < held;) {
-							std::size_t j = i + 1;
-							while (j < changed.size() && changed[j] == changed[j - 1] + 1 && changed[j] < held)
-								++j;
-							a_uploads(p.firsts, &p.slotFirst[changed[i]], (j - i) * sizeof(std::uint32_t), std::uint64_t(changed[i]) * sizeof(std::uint32_t));
-							i = j;
-						}
-					}
-				}
-
-				// The revision sized the copies buffer for every slot, so overflowing it is a defect, never something to drop.
-				std::uint32_t UploadCopies(const org::LatchBlock& a_latch, const org::RunRef& a_latchRun, std::uint32_t a_poolOffset, CommitUploads& a_uploads)
-				{
-					const auto copyCount = static_cast<std::uint32_t>(copies.size());
-					if (copyCount > copiesCapacity)
-						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the index pool's {} copies past the {} its buffer holds (the requirement missed them)", copyCount,
-							copiesCapacity));
-					if (copyCount)
-						a_uploads(p.copies, copies.data(), std::size_t(copyCount) * sizeof(copies[0]), 0);
-					const std::uint32_t dispatch[4] = { std::min(copyCount, kIndexPoolGroupsX), (copyCount + kIndexPoolGroupsX - 1) / kIndexPoolGroupsX, 1, copyCount };
-					LatchWrite(a_latch, "shadow index-pool dispatch", a_latchRun, a_poolOffset, std::as_bytes(std::span(dispatch)));
-					return copyCount;
-				}
-			};
+			// The revision sized the copies buffer for every slot, so overflowing it is a defect, never something to drop.
+			std::uint32_t UploadCopies(IndexPool& a_pool, const IndexRanges::Update& a_update, std::uint64_t a_capacity, const org::LatchBlock& a_latch,
+				const org::RunRef& a_latchRun, std::uint32_t a_poolOffset, CommitUploads& a_uploads)
+			{
+				const auto& copies = a_update.copies;
+				const auto copyCount = static_cast<std::uint32_t>(copies.size());
+				if (copyCount > a_capacity)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the index pool's {} copies past the {} its buffer holds (the requirement missed them)", copyCount,
+						a_capacity));
+				if (copyCount)
+					a_uploads(a_pool.copies, copies.data(), std::size_t(copyCount) * sizeof(copies[0]), 0);
+				const std::uint32_t dispatch[4] = { std::min(copyCount, kIndexPoolGroupsX), (copyCount + kIndexPoolGroupsX - 1) / kIndexPoolGroupsX, 1, copyCount };
+				LatchWrite(a_latch, "shadow index-pool dispatch", a_latchRun, a_poolOffset, std::as_bytes(std::span(dispatch)));
+				return copyCount;
+			}
 		}
 
 		/**
@@ -258,8 +100,22 @@ namespace DCLF
 			// A range that does not fit waits. Only unclaimed geometry can, since room for the claims was required.
 			const auto& indices = a_sealed.Of(p.indices);
 			const auto& firsts = a_sealed.Of(p.firsts);
-			PoolUpdate update{ p, a_tables, indices, indices.units, firsts.units, a_sealed.Of(p.copies).units };
-			update.UpdateRanges(count, a_generation);
+			const std::uint64_t copiesCapacity = a_sealed.Of(p.copies).units;
+			const IndexRanges::Room room{ indices.units, firsts.units, copiesCapacity, p.indicesFilled.Holds(indices) };
+			const auto sourceOf = [&](std::uint32_t a_slot) {
+				const auto& geometry = a_tables.geometries[a_slot];
+				return IndexRanges::Source{ PoolIndicesOf(a_tables, a_slot), geometry.indexContents, geometry.indexBytes, geometry.indexRef };
+			};
+			IndexRanges::Update update;
+			if (!p.cursor.Continues(a_tables.geometryLog, a_generation) || p.slots.size() > count) {
+				update = p.Rebuild(count, room, sourceOf);
+				p.cursor.Restart(a_generation);
+			} else {
+				update = p.Follow(count, p.cursor.Unread(a_tables.geometryLog), room, sourceOf);
+			}
+			// Ask the producer for a newer version, which gets laid out again.
+			if (update.fragmented)
+				p.fragmentedAt.store(indices.serial, std::memory_order_relaxed);
 			// Unique across pools, so a reader that kept one pool's firsts never matches another's.
 			static std::uint64_t s_firstsSerials = 0;  // render thread
 			if (update.firstsMoved || !p.firstsSerial)
@@ -267,8 +123,8 @@ namespace DCLF
 			p.cursor.Advance(a_tables.geometryLog);
 			p.indicesFilled.Filled(indices);
 
-			update.UploadFirsts(firsts, count, a_uploads);
-			return update.UploadCopies(a_latch, a_latchRun, a_poolOffset, a_uploads);
+			UploadFirsts(p, update, firsts, count, a_uploads);
+			return UploadCopies(p, update, copiesCapacity, a_latch, a_latchRun, a_poolOffset, a_uploads);
 		}
 	}
 
