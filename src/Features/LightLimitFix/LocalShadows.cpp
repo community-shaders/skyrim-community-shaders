@@ -814,7 +814,7 @@ void LightLimitFix::CopyLocalShadowMaps()
 	}
 
 	const auto& eye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
-	// The update's seconds: native's game step (0 on a repeated snapshot, summed over dropped ones), guest's read now.
+	// The update's seconds: CS's frame's game step (0 on a repeated snapshot, summed over dropped ones), else read now.
 	float frameTime = 0.0f;
 	if (lightSet)
 		frameTime = std::clamp(Snapshot::GameStep(), 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);

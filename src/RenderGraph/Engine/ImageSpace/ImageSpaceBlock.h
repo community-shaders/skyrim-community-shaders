@@ -13,7 +13,7 @@ namespace RenderGraph::Engine::ImageSpace
 	/**
 	* @brief The game data the native post chain computes its ImageSpace effects from: the blended ImageSpace data, the effect
 	* selection the game decides (the end-of-frame slots), and the settings the formulas read. One function fills it
-	* (ReadGameA and ReadGameB in NativePost.cpp): native mode calls it in the snapshot capture, guest mode at today's read points.
+	* (ReadGameA and ReadGameB in NativePost.cpp), in the snapshot capture.
 	*/
 	struct GameInputs
 	{
@@ -101,7 +101,7 @@ namespace RenderGraph::Engine::ImageSpace
 		bool operator==(const LensFlareInputs&) const = default;
 	};
 
-	/** @brief The ImageSpace block of a snapshot. Native mode's post chain reads it; guest reads the same values at its hooks. */
+	/** @brief The ImageSpace block of a snapshot, which the post chain reads. */
 	struct Block
 	{
 		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::ImageSpace;

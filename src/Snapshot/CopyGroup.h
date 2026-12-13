@@ -14,13 +14,13 @@
 * to a later update.
 *
 * With the simulation publication (Simulation/Publication.h, every runtime where the lane is installed) the members read the
-* publication and CS's mirrors, so nothing waits for the group: the update's seal releases the engine's later writers (native:
-* SideEffects::AfterGroup, stages 5-9; guest holds nothing), the update's end does not join it, and the structure walks run at the
+* publication and CS's mirrors, so nothing waits for the group: the update's seal releases the engine's later writers
+* (SideEffects::AfterGroup, stages 5-9), the update's end does not join it, and the structure walks run at the
 * lane's sync point (SubmitStructure).
 *
 * Where the lane is not installed (an unchecked runtime, or Main::Update's sites patched by another plugin) the members read the engine, and
-* the group is the gate (Gated in CopyGroup.cpp): its completion releases the engine's later writers (native: stages 5-9, which lists
-* 4 from Cell animations to 7 wait for; guest: the engine's own stage 5, held until then), and Main::Update's frame-job wait joins it.
+* the group is the gate (Gated in CopyGroup.cpp): its completion releases the engine's later writers (stages 5-9, which lists 4 from
+* Cell animations to 7 wait for), and Main::Update's frame-job wait joins it.
 * A group outside Main::Update (a loading screen's frame, a frame of a cell change) starts at once, releases nothing and is sealed by
 * the next update's Open.
 *
@@ -59,7 +59,7 @@ namespace Snapshot::CopyGroup
 	/** @brief Runs at the group's start with the member's place, which it hands to the member's job. It must only dispatch, never wait. */
 	using StartFn = std::function<void(Member)>;
 
-	/** @brief Main thread, at plugin load, with DCLF's hooks: the barrier's callback and, gated in guest, the stage-5 hold. */
+	/** @brief Main thread, at plugin load, with DCLF's hooks: sets the barrier's callback. */
 	void Install();
 
 	/** @brief Main thread (or the serving thread's loading screen), at the game half's start: the update's group collects from here. */

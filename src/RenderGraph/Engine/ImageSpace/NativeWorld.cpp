@@ -66,12 +66,11 @@ namespace RenderGraph::Engine::ImageSpace
 			constexpr float kSsrCompositeScale = 0.8f;            // 0x141ad2868
 			constexpr float kWaterMoveScale = 0.025f;             // 0x14189eac8
 
-			/** @brief The reflections pass's and RenderSSAO's settings: the snapshot's in native mode, else read now. */
+			/** @brief The reflections pass's and RenderSSAO's settings: the snapshot's. */
 			WorldSettings WorldSettingsNow()
 			{
-				if (const auto* block = NativeBlock())
-					return block->world;
-				return ReadWorldSettings();
+				const auto* block = NativeBlock();
+				return block ? block->world : WorldSettings{};
 			}
 
 			/** @brief A step of the RenderWorld scopes: explicit rows (the setters copy their struct as rows), zero. */
@@ -126,10 +125,9 @@ namespace RenderGraph::Engine::ImageSpace
 			};
 
 			/** @brief Render owner, at the reflections pass's hook, after the camera data is set. */
-			ReflectionInputs ReadReflections(RE::NiCamera* a_camera)
+			ReflectionInputs ReadReflections()
 			{
 				using T = RE::RENDER_TARGET;
-				const auto& w = WG();
 				const auto s = WorldSettingsNow();
 				ReflectionInputs in;
 				in.normals = EngineNormalsParity();
@@ -138,20 +136,11 @@ namespace RenderGraph::Engine::ImageSpace
 				in.blur = s.ssrBlur;
 				const float radius = s.ssrRay[0];
 				in.ray = { radius, s.ssrRay[1], s.ssrRay[2], 1.0f / radius };
-				// The ray march's row 1: the camera data's view matrix (+0x30, row vectors) applied to the point (AE 0x1414d54b0). Native: the
+				// The ray march's row 1: the camera data's view matrix (+0x30, row vectors) applied to the point (AE 0x1414d54b0): the
 				// drawn camera's view (the snapshot's camera placed by the presentation blend and turned by late look), built the same way as
 				// SetCameraData's. The ray march takes this row as the water's up direction in view space and reads depth and projection from
 				// the same drawn camera's frame block, so the snapshot's own view would tilt every reflection by late look's pitch.
-				std::array<float, 16> view{};
-				if (::RenderGraph::Engine::DrivesFrame()) {
-					view = Snapshot::FrameCamera::View().view;
-				} else {
-					const auto data = w.cameraData(RE::BSGraphics::State::GetSingleton(), a_camera, false);
-					if (data < 0x10000)
-						RenderGraph::Fatal("ImageSpace", "native post chain: the State has no camera data for the reflections pass's camera");
-					for (std::uint32_t i = 0; i < 16; ++i)
-						view[i] = Field<float>(data, 0x30 + i * 4);
-				}
+				const std::array<float, 16> view = Snapshot::FrameCamera::View().view;
 				for (std::uint32_t c = 0; c < 3; ++c)
 					in.point[c] = kSsrPoint[1] * view[4 + c] + kSsrPoint[0] * view[c] + kSsrPoint[2] * view[8 + c] + view[12 + c];
 				in.main = TargetSize(T::kMAIN);
@@ -235,18 +224,11 @@ namespace RenderGraph::Engine::ImageSpace
 				std::array<float, 3> position{};
 			};
 
-			/** @brief The current camera at RenderSSAO's calls: the world camera. Native: the drawn camera, whose eye and frustum the depth was drawn with. */
+			/** @brief The current camera at RenderSSAO's calls: the the drawn camera, whose eye and frustum the depth was drawn with. */
 			CameraValues CurrentCamera()
 			{
-				if (NativeBlock()) {
-					const auto& view = Snapshot::FrameCamera::View();
-					return { view.frustum, { view.position.x, view.position.y, view.position.z } };
-				}
-				const auto camera = reinterpret_cast<std::uintptr_t>(*G().currentCamera);
-				CameraValues out;
-				out.frustum = Field<RE::NiFrustum>(camera, 0x150);
-				out.position = { Field<float>(camera, 0xa0), Field<float>(camera, 0xa4), Field<float>(camera, 0xa8) };
-				return out;
+				const auto& view = Snapshot::FrameCamera::View();
+				return { view.frustum, { view.position.x, view.position.y, view.position.z } };
 			}
 
 			SsaoInputs ReadSsao()
@@ -341,7 +323,7 @@ namespace RenderGraph::Engine::ImageSpace
 				const auto& w = WG();
 				const auto s = WorldSettingsNow();
 				CompositeInputs in;
-				// The SAO flag and the portal fog: the snapshot's in native, read now in guest (WorldSettingsNow).
+				// The SAO flag and the portal fog: the snapshot's (WorldSettingsNow).
 				const bool sao = s.saoOn;
 				const bool fogged = s.portalFog && s.saoFog;
 				const auto& fog = s.portalFogValues;
@@ -362,7 +344,7 @@ namespace RenderGraph::Engine::ImageSpace
 						SetId(rows, 0, scale * nearFog, scale, fog[8], fog[9]);
 					}
 					const auto* block = NativeBlock();
-					const float range = block ? block->inputs.range : *G().range;
+					const float range = block ? block->inputs.range : 0.0f;
 					SetId(rows, 1, fog[0], fog[1], fog[2], range);
 					SetId(rows, 2, fog[3], fog[4], fog[5], range);
 				}
@@ -415,29 +397,16 @@ namespace RenderGraph::Engine::ImageSpace
 			*/
 			NativeStep WaterBlendStep()
 			{
-				float nearPlane = 0.0f, farPlane = 0.0f;
-				RE::NiPoint3 now, before;
-				if (::RenderGraph::Engine::Native::WorldPass::InRenderWorld()) {
-					// Native's RenderWorld: the world camera inside the post-resolve's depth shift window, and the frame camera's eyes.
-					const auto planes = ::RenderGraph::Engine::Native::WorldPass::CameraPlanes(true);
-					nearPlane = planes[0];
-					farPlane = planes[1];
-					const auto& camera = Snapshot::FrameCamera::Main().data;
-					now = { camera.CameraPosAdjust.x, camera.CameraPosAdjust.y, camera.CameraPosAdjust.z };
-					before = { camera.CameraPreviousPosAdjust.x, camera.CameraPreviousPosAdjust.y, camera.CameraPreviousPosAdjust.z };
-				} else {
-					const auto camera = reinterpret_cast<std::uintptr_t>(*G().currentCamera);
-					nearPlane = Field<float>(camera, 0x160);
-					farPlane = Field<float>(camera, 0x164);
-					auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-					now = shadow.posAdjust.getEye();
-					before = shadow.previousPosAdjust.getEye();
-				}
+				// The world camera inside the post-resolve's depth shift window, and the frame camera's eyes.
+				const auto planes = ::RenderGraph::Engine::Native::WorldPass::CameraPlanes(true);
+				const float nearPlane = planes[0], farPlane = planes[1];
+				const auto& camera = Snapshot::FrameCamera::Main().data;
+				const RE::NiPoint3 now{ camera.CameraPosAdjust.x, camera.CameraPosAdjust.y, camera.CameraPosAdjust.z };
+				const RE::NiPoint3 before{ camera.CameraPreviousPosAdjust.x, camera.CameraPreviousPosAdjust.y, camera.CameraPreviousPosAdjust.z };
 				const float dx = before.x - now.x, dy = before.y - now.y, dz = before.z - now.z;
 				const float moved = (std::max)(1.0f - std::sqrt(dy * dy + dx * dx + dz * dz) * kWaterMoveScale, 0.0f);
 				const auto* block = NativeBlock();
-				auto* ui = block ? nullptr : RE::UI::GetSingleton();
-				const bool menu = block ? block->inputs.menu : ui && ui->numPausesGame != 0;
+				const bool menu = block && block->inputs.menu;
 				auto step = WorldStep(WorldScope::WaterBlend, Effects::ISWaterBlend, Variant::WaterBlend(EngineFrameCounter() & 1u, EngineNormalsParity()), 1);
 				SetId(step.rows, 0, nearPlane, farPlane, menu ? 1.0f : 0.0f, moved);
 				return step;
@@ -500,7 +469,6 @@ namespace RenderGraph::Engine::ImageSpace
 			w.ssrCompositeB = At<float>(513566, 391445);
 			w.portalIndex = At<std::int32_t>(513241, 390982);
 			w.portalFog = reinterpret_cast<decltype(w.portalFog)>(REL::RelocationID(98984, 105637).address());
-			w.cameraData = reinterpret_cast<decltype(w.cameraData)>(REL::RelocationID(75698, 77507).address());
 			w.shaderState = At<std::uintptr_t>(513211, 390951);
 		}
 
@@ -579,14 +547,12 @@ namespace RenderGraph::Engine::ImageSpace
 			ReadGameA(block.inputs);
 			ReadGameB(block.inputs);
 			block.world = ReadWorldSettings();
-			const bool native = RenderGraph::Engine::DrivesFrame();
-			if (native)
-				block.lensFlares = ReadLensFlares();
-			if (native && Native(Family::kHdr) && a_builder.Built().kind == Snapshot::FrameKind::World && *G().adaptReset) {
+			block.lensFlares = ReadLensFlares();
+			if (Native(Family::kHdr) && a_builder.Built().kind == Snapshot::FrameKind::World && *G().adaptReset) {
 				*G().adaptReset = false;
 				++s_adaptResets;
 			}
-			if (native && Native(Family::kEof) && *G().taaReset) {
+			if (Native(Family::kEof) && *G().taaReset) {
 				*G().taaReset = false;
 				++s_taaResets;
 			}
@@ -656,50 +622,30 @@ namespace RenderGraph::Engine::ImageSpace
 			if (!ssr || !Field<bool>(ssr, 0x10))
 				return;
 			auto* camera = reinterpret_cast<RE::NiCamera*>(Field<std::uintptr_t>(*g.worldSceneGraph, 0x128));
-			// Native's RenderWorld writes back no render state: nothing after it reads the camera data or targets the pass leaves (the
-			// driver leaves the resolve functions' end state itself).
-			const bool writeBack = !::RenderGraph::Engine::Native::WorldPass::InRenderWorld();
-			if (writeBack) {
-				RE::BSGraphics::State::GetSingleton()->SetCameraData(camera, 1);
-				g.setDepth(g.targets, -1, 3, false);
-			}
+			// No render state is written back here or in the passes below: nothing after them reads the camera data or targets a pass leaves
+			// (the driver leaves the resolve functions' end state itself).
 			*WG().ssrCamera = camera;
-			const auto in = ReadReflections(camera);
+			const auto in = ReadReflections();
 			// The normals target it keeps (+0x34): the downsampled mask after the raster downsample, else the frame's normals.
 			Field<std::int32_t>(ssr, 0x34) = in.divider > 1 && in.divider != 4 ? static_cast<std::int32_t>(RE::RENDER_TARGET::kNORMAL_TAAMASK_SSRMASK_DOWNSAMPLED) :
 			                                                                     static_cast<std::int32_t>(RE::RENDER_TARGET::kNORMAL_TAAMASK_SSRMASK) + in.normals;
 			StageScope(ScopeKind::Reflections, ReflectionSteps(in));
 			Field<bool>(ssr, 0x11) = true;
-			if (writeBack) {
-				g.setTarget(g.targets, 0, -1, 3, true);
-				g.setTarget(g.targets, 1, -1, 3, true);
-			}
 		}
 
 		std::uint64_t RunSsao(void* a_helper, bool a_composite, std::uint64_t a_destination)
 		{
 			ZoneScopedN("CS.PostNative.Ssao");
 			auto& r = R();
-			const auto& g = G();
 			const auto sao = reinterpret_cast<std::uintptr_t>(a_helper);
 			++r.native[5];
-			// Native's RenderWorld writes back no targets (the driver leaves the resolve functions' end state).
-			const bool writeBack = !::RenderGraph::Engine::Native::WorldPass::InRenderWorld();
 			if (!a_composite) {
 				auto& counter = Field<std::int32_t>(sao, 0x54);
 				counter = counter + 1 > 1 ? 0 : counter + 1;
 				const auto in = ReadSsao();
 				StageScope(ScopeKind::SSAO, SsaoSteps(in));
-				if (writeBack) {
-					g.setDepth(g.targets, -1, 3, false);
-					g.setTarget(g.targets, 0, static_cast<std::int32_t>(RE::RENDER_TARGET::kSAO) + (in.half ? 1 : 0), 3, true);
-				}
 			} else {
 				StageScope(ScopeKind::SSAO, { CompositeStep(ReadComposite(sao)) });
-				if (writeBack) {
-					g.setTarget(g.targets, 0, static_cast<std::int32_t>(a_destination), 3, true);
-					g.setDepth(g.targets, 0, 3, false);
-				}
 			}
 			return a_destination & 0xffffffff;
 		}
@@ -717,29 +663,6 @@ namespace RenderGraph::Engine::ImageSpace
 				clear = 0;
 			}
 			StageScope(ScopeKind::Effect, { WaterBlendStep() });
-			// Native's RenderWorld writes back no render state (the driver leaves the resolve functions' end state).
-			if (::RenderGraph::Engine::Native::WorldPass::InRenderWorld())
-				return a_destination;
-			const auto& g = G();
-			g.setTarget(g.targets, 1, -1, 3, true);
-			g.setTarget(g.targets, 0, -1, 3, true);
-			auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-			if (shadow.alphaBlendWriteMode != 1) {
-				shadow.alphaBlendWriteMode = 1;
-				shadow.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
-			}
-			if (shadow.alphaBlendMode != 0) {
-				shadow.alphaBlendMode = 0;
-				shadow.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
-			}
-			// As the engine's depth mode setter: the flag follows whether the previous mode differs.
-			if (shadow.depthStencilDepthMode != RE::BSGraphics::DepthStencilDepthMode::kDisabled) {
-				shadow.depthStencilDepthMode = RE::BSGraphics::DepthStencilDepthMode::kDisabled;
-				if (shadow.depthStencilDepthModePrevious == RE::BSGraphics::DepthStencilDepthMode::kDisabled)
-					shadow.stateUpdateFlags.reset(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE);
-				else
-					shadow.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE);
-			}
 			return a_destination;
 		}
 	}

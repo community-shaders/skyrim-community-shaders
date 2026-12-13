@@ -1117,8 +1117,7 @@ void ORGVolumetricLighting::Install()
 	stl::detour_thunk<ORGVolumetricLightingDetours::Render>(REL::RelocationID(100306, 107023));
 	stl::detour_thunk<ORGVolumetricLightingDetours::Apply>(REL::RelocationID(100475, 107193));
 	stl::detour_thunk<ORGVolumetricLightingDetours::Blur>(REL::RelocationID(100486, 107206));
-	if (RenderGraph::Engine::DrivesFrame())
-		InstallCapture();
+	InstallCapture();
 	logger::info("{}: hooks installed (the VL render, ApplyVL, the VL blur)", kLogPrefix);
 }
 

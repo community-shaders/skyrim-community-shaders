@@ -4,7 +4,7 @@
 // (read point B), and CS's post state (the parities and the adapted luminance). Families 1 to 4 are the HDR effect, the end-of-frame
 // effects, the pre-tonemap composites and RenderWorldPostProcess's body. Their containers are not called: CS stages the steps from the
 // snapshot and writes back what engine code after the chain reads. A family stays on the engine's container only for a case CS does
-// not draw: another mod's hook, FXAA, SIL or the image-based flares, and in guest the world map.
+// not draw: another mod's hook, FXAA, SIL or the image-based flares.
 //
 // The globals are SE/AE pairs. SE's were matched statically and are untested at runtime.
 
@@ -800,9 +800,6 @@ namespace RenderGraph::Engine::ImageSpace
 			{
 				auto& g = G();
 				*g.lumParity = a_state.lumParity;
-				// Native mode's capture takes the reset on the game thread.
-				if (!NativeBlock())
-					*g.adaptReset = false;
 				auto& adapted = *g.adapted;
 				// As the engine's ImageSpaceTexture assignment and reset (AE 0x1414e8d60, 0x1414e8b50): a target, no texture, no depth.
 				if (adapted.texture)
@@ -977,20 +974,10 @@ namespace RenderGraph::Engine::ImageSpace
 			g.blurWeights = At<std::byte>(513468, 391307, -0xE8);
 			g.eof = At<bool>(513299, 391055);
 			g.hdr = At<bool>(513463, 391301);
-			g.volumetric = At<bool>(527940, 414913);
-			g.currentCamera = At<RE::NiCamera*>(527667, 414580);
 			g.worldSceneGraph = At<std::uintptr_t>(528087, 415032);
-			g.dofCamera = At<std::uintptr_t>(528062, 415007);
 			g.frameCounter = At<std::uint32_t>(525008, 411489);
 			g.targets = At<RE::BSGraphics::RenderTargetManager>(524970, 411451);
-			g.vlSettings = reinterpret_cast<decltype(g.vlSettings)>(REL::RelocationID(100297, 107014).address());
-			g.vlColour = reinterpret_cast<decltype(g.vlColour)>(REL::RelocationID(100300, 107017).address());
-			g.applyVl = reinterpret_cast<decltype(g.applyVl)>(REL::RelocationID(100475, 107193).address());
-			g.blurVl = reinterpret_cast<decltype(g.blurVl)>(REL::RelocationID(100486, 107206).address());
-			g.lensFlares = reinterpret_cast<decltype(g.lensFlares)>(REL::RelocationID(100274, 106988).address());
 			g.composites = reinterpret_cast<decltype(g.composites)>(REL::RelocationID(99024, 105675).address());
-			g.setTarget = reinterpret_cast<decltype(g.setTarget)>(REL::RelocationID(75646, 77453).address());
-			g.setDepth = reinterpret_cast<decltype(g.setDepth)>(REL::RelocationID(75647, 77454).address());
 			g.eofCallSite = REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7);
 			g.refractionDrawn = At<bool>(528345, 415291);
 			g.underwater = At<std::int32_t>(513267, 391008);
@@ -1000,8 +987,6 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			g.dofCompute = At<bool>(513727, 391684);
 			g.underwaterMaskWritten = At<bool>(513680, 391616);
-			g.blurCamera = At<float>(528495, 415441);
-			g.blurCameraMoved = At<bool>(528476, 415422);
 			g.blurCameraGate = At<bool>(527646, 414598);
 			g.getHitScale = At<float>(528473, 415419);
 			g.getHitAmount = At<float>(528474, 415420);
@@ -1140,8 +1125,6 @@ namespace RenderGraph::Engine::ImageSpace
 
 		const Block* NativeBlock()
 		{
-			if (!RenderGraph::Engine::DrivesFrame())
-				return nullptr;
 			return Snapshot::CurrentBlock<Block>();
 		}
 
@@ -1157,10 +1140,9 @@ namespace RenderGraph::Engine::ImageSpace
 				return;
 			CheckForeignHooksOnce();
 			const auto* block = NativeBlock();
-			if (block)
-				static_cast<GameInputs&>(f) = block->inputs;
-			else
-				ReadGameA(f);
+			if (!block)
+				return;
+			static_cast<GameInputs&>(f) = block->inputs;
 			if (!f.read)
 				return;
 			// The sizes of the targets the adopted revision binds. A native resize writes the render target manager's sizes at once, and
@@ -1174,17 +1156,15 @@ namespace RenderGraph::Engine::ImageSpace
 					f.sizes[t] = { shapes.colours[t].width, shapes.colours[t].height };
 			}
 			r.state = EngineState();
-			// Native mode's resets come from the snapshot's count (RunHdr), not the engine's flag.
-			if (block) {
-				r.state.resetPending = false;
-				f.screenshot = SaveScreenshotDue();
-			}
+			// The resets come from the snapshot's count (RunHdr), not the engine's flag.
+			r.state.resetPending = false;
+			f.screenshot = SaveScreenshotDue();
 			if (Frame::Driver::Current().frame % 300 == 0)
 				logger::info("[ORG] native post chain: {} steps staged natively; native frames hdr {} eof {} composites {} post {}, "
 							 "end-of-frame frames on the engine {} (last slots {:#x}); slot effects native {}, through RenderEffect {}; "
-							 "native reflections {} SSAO calls {} water blends {}, on the engine {} {} {}; game inputs from the {}",
+							 "native reflections {} SSAO calls {} water blends {}, on the engine {} {} {}",
 					r.staged, r.native[0], r.native[1], r.native[2], r.native[3], r.engine[1], r.lastSlots, r.slotNative, r.slotEngine, r.native[4],
-					r.native[5], r.native[6], r.engine[4], r.engine[5], r.engine[6], block ? "snapshot" : "engine at its hooks");
+					r.native[5], r.native[6], r.engine[4], r.engine[5], r.engine[6]);
 			r.frameNumber = Frame::Driver::Current().frame;
 		}
 
@@ -1192,75 +1172,48 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			ZoneScopedN("CS.PostNative.ReadB");
 			auto& f = R().frame;
-			const auto& g = G();
 			const auto base = ManagerBase();
 			f.readB = false;
 			if (!f.read || !base)
 				return;
 			const auto* block = NativeBlock();
 			if (!block)
-				ReadGameB(f);
+				return;
 			f.slots = f.gameSlots;
 			if (auto* refraction = reinterpret_cast<RE::ImageSpaceEffect*>(EffectAt(1)); f.eof && refraction && refraction->IsActive())
 				f.slots |= 1u << 1;
 			R().lastSlots = f.slots;
 			f.vlParity = Frame::PostChain::VolumetricParity();
-			if (block) {
-				// Native: CS's VL render, from the snapshot.
-				f.volumetric = ORGVolumetricLighting::NativeActive();
-				f.vlColour = ORGVolumetricLighting::NativeColour();
-			} else {
-				// VL's activity changes with the cell during the frame (VL Render), so it stays a read here.
-				const auto vlEffect = Field<std::uintptr_t>(base, 0x170);
-				f.volumetric = *g.volumetric && vlEffect && Field<bool>(vlEffect, 0x08);
-				// The VL composite's colour: the sun shadow light's diffuse blended with the VL colour (107017). VL Render (107023) fills the
-				// settings block during the frame.
-				if (const auto settings = g.vlSettings())
-					g.vlColour(settings, &f.vlColour[0], &f.vlColour[1], &f.vlColour[2]);
-			}
-			// The world camera: the snapshot's main camera in native mode.
-			if (block) {
-				const auto& frustum = MainCamera().frustum;
-				f.cameraNear = frustum.fNear;
-				f.cameraFar = frustum.fFar;
-			} else if (const auto camera = *g.worldSceneGraph ? Field<std::uintptr_t>(*g.worldSceneGraph, 0x128) : 0) {
-				f.cameraNear = Field<float>(camera, 0x160);
-				f.cameraFar = Field<float>(camera, 0x164);
-			}
+			// CS's VL render, from the snapshot.
+			f.volumetric = ORGVolumetricLighting::NativeActive();
+			f.vlColour = ORGVolumetricLighting::NativeColour();
+			const auto& frustum = MainCamera().frustum;
+			f.cameraNear = frustum.fNear;
+			f.cameraFar = frustum.fFar;
 			f.jitter = Snapshot::FrameCamera::Jitter();
 			if (const auto dof = EffectAt(3))
 				if (const auto* steps = Field<const bool*>(dof, 0x98))
 					std::memcpy(f.dofSteps.data(), steps, sizeof(f.dofSteps));
-			// Native's driver took the camera's near and far in its game half; the engine's own skeleton leaves the camera in place.
-			if (const auto& prepared = Native::Scene::Current(); prepared.valid) {
-				if (prepared.dofCamera) {
-					f.dofNear = prepared.dofNear;
-					f.dofFar = prepared.dofFar;
-				}
-			} else if (*g.dofCamera) {
-				f.dofNear = Field<float>(*g.dofCamera, 0x160);
-				f.dofFar = Field<float>(*g.dofCamera, 0x164);
+			// The driver took the camera's near and far in its game half.
+			if (const auto& prepared = Native::Scene::Current(); prepared.valid && prepared.dofCamera) {
+				f.dofNear = prepared.dofNear;
+				f.dofFar = prepared.dofFar;
 			}
-			// The full-screen blur's Render (AE 108563) blurs at radius 2 or more while Main::RenderWorld saw the camera move. Native keeps
-			// that camera test itself (CS drives RenderWorld); guest reads what the engine's RenderWorld kept.
-			if (block) {
-				const auto& r = R();
-				const bool gate = block->world.blurCameraGate;
-				StepBlurCamera(&MainCamera(), gate);
-				const bool reset = r.blurRotation == std::array<float, 3>{ kBlurCameraReset, kBlurCameraReset, kBlurCameraReset };
-				f.fullBlurAtLeast2 = !reset && r.blurMoved && gate;
-			} else {
-				const bool reset = g.blurCamera[0] == 1.0f && g.blurCamera[1] == 1.0f && g.blurCamera[2] == 1.0f;
-				f.fullBlurAtLeast2 = !reset && *g.blurCameraMoved && *g.blurCameraGate;
-			}
+			// The full-screen blur's Render (AE 108563) blurs at radius 2 or more while Main::RenderWorld saw the camera move. CS drives
+			// RenderWorld, so it keeps that camera test itself.
+			const auto& r = R();
+			const bool gate = block->world.blurCameraGate;
+			StepBlurCamera(&MainCamera(), gate);
+			const bool reset = r.blurRotation == std::array<float, 3>{ kBlurCameraReset, kBlurCameraReset, kBlurCameraReset };
+			f.fullBlurAtLeast2 = !reset && r.blurMoved && gate;
 			f.readB = true;
 		}
 
 		void ReadEndOfFrame()
 		{
 			auto& f = R().frame;
-			// The dynamic-resolution ratios, their lock and the upsample's activity change with Upscaling's call-site hook too (native
-			// mode's upscalers render through the engine's dynamic resolution).
+			// The dynamic-resolution ratios, their lock and the upsample's activity change with Upscaling's call-site hook too (the
+			// upscalers render through the engine's dynamic resolution).
 			const auto resolution = Snapshot::FrameCamera::DynamicResolution();
 			f.ratioX = resolution.ratios.width;
 			f.ratioY = resolution.ratios.height;
@@ -1271,7 +1224,7 @@ namespace RenderGraph::Engine::ImageSpace
 			if (const auto base = ManagerBase())
 				if (const auto taa = Field<std::uintptr_t>(base, 0x1f0)) {
 					f.taa = Field<bool>(taa, 0x18);
-					f.taaMode = NativeBlock() ? RenderGraph::Engine::Native::WorldPass::TaaForm() : Field<std::int32_t>(taa, 0x2c);
+					f.taaMode = RenderGraph::Engine::Native::WorldPass::TaaForm();
 					f.taaWater = Field<bool>(taa, 0x38);
 				}
 		}
@@ -1464,8 +1417,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 		bool EofNativeFrame(const ImageSpaceFrame& a_f)
 		{
-			const std::uint8_t engineSlots = NativeBlock() ? 0b100 : 0b101;
-			return a_f.read && a_f.readB && (a_f.slots & engineSlots) == 0 && Chain().group.Registered();
+			return a_f.read && a_f.readB && (a_f.slots & 0b100) == 0 && Chain().group.Registered();
 		}
 
 		void RunEndOfFrame(std::int32_t a_source, std::int32_t a_final)
@@ -1473,7 +1425,6 @@ namespace RenderGraph::Engine::ImageSpace
 			ZoneScopedN("CS.PostNative.EndOfFrame");
 			auto& r = R();
 			auto& f = r.frame;
-			const auto& g = G();
 			const auto base = ManagerBase();
 			const auto route = RouteOf(f, a_source, a_final, SpareTarget());
 			// The active slot count and the last slot, as the engine counts them.
@@ -1506,9 +1457,6 @@ namespace RenderGraph::Engine::ImageSpace
 			LeaveScope();
 			// TAA's helper (AE 107270): the reset is consumed, the parity and row 0 kept on the object, the form back to 0.
 			if (taa && !route.direct && f.taa) {
-				// Native mode's capture takes the reset on the game thread (TaaResetDue applies it).
-				if (!NativeBlock())
-					*g.taaReset = false;
 				Field<std::int32_t>(taa, 0x30) = 0;
 				Field<std::int32_t>(taa, 0x34) = r.state.taaParity;
 				const auto [w, h] = f.Size(route.taaOut);
@@ -1518,65 +1466,18 @@ namespace RenderGraph::Engine::ImageSpace
 				Field<float>(taa, 0x20) = 1.0f / h;
 				Field<float>(taa, 0x24) = trunc(w * rx) * (1.0f / w);
 				Field<float>(taa, 0x28) = trunc(h * ry) * (1.0f / h);
-				if (NativeBlock())
-					RenderGraph::Engine::Native::WorldPass::SetTaaForm(0);
-				else
-					Field<std::int32_t>(taa, 0x2c) = 0;
+				RenderGraph::Engine::Native::WorldPass::SetTaaForm(0);
 			}
 			if (!route.direct && f.screenshot) {
-				// Native mode reports the copy back; the capture completes the request on the game thread (Screenshots.cpp).
-				if (const auto* block = NativeBlock()) {
+				// The copy is reported back; the capture completes the request on the game thread (Screenshots.cpp).
+				if (const auto* block = NativeBlock())
 					g_saveShotsDone.store(block->saveShots, std::memory_order_release);
-				} else {
-					Field<bool>(base, 0x211) = false;
-					Field<std::uint64_t>(base, 0x218) = f.frameCounter;
-				}
 				globals::game::renderer->UpdateViewPort(0, 0, false);
 			}
 			KeepTargets(a_final);
 			if (!route.direct && f.upsample && f.DynamicResolution())
 				globals::game::renderer->UpdateViewPort(0, 0, true);
 			++r.native[1];
-		}
-
-		void RunBody(std::uint32_t a_target)
-		{
-			ZoneScopedN("CS.PostNative.Body");
-			auto& r = R();
-			const auto& g = G();
-			const auto base = ManagerBase();
-			auto* tls = RE::GetStaticTLSData();
-			const auto taskFlag = tls->taskFlag;
-			tls->taskFlag = 0x21;
-			auto* camera = reinterpret_cast<RE::NiCamera*>(Field<std::uintptr_t>(*g.worldSceneGraph, 0x128));
-			*g.currentCamera = camera;
-			std::array<std::byte, 16> port{};
-			std::memcpy(port.data(), reinterpret_cast<const std::byte*>(camera) + 0x174, port.size());
-			if (const auto dof = Field<std::uintptr_t>(Field<std::uintptr_t>(base, 0x28), 0x18); dof && r.frame.readB) {
-				Field<float>(dof, 0x150) = r.frame.dofFar;
-				Field<float>(dof, 0x14c) = r.frame.dofNear;
-			}
-			for (std::uint32_t slot = 0; slot < 4; ++slot)
-				g.setTarget(g.targets, slot, -1, 3, true);
-			g.setDepth(g.targets, -1, 3, false);
-			if (r.frame.volumetric) {
-				const auto b = r.frame.vlParity;
-				g.applyVl(Field<std::uintptr_t>(base, 0x170), b + 0x2b, (b ^ 1) + 0x2b);
-				g.blurVl(Field<std::uintptr_t>(base, 0x188), (b ^ 1) + 0x2b, b + 0x2b, 0x2d);
-			}
-			{
-				ZoneScopedN("CS.PostNative.LensFlareGather (engine)");
-				g.lensFlares(camera);
-			}
-			g.composites(RE::ImageSpaceManager::GetSingleton(), 1, 1);
-			using EndOfFrame = void (*)(void*, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t);
-			const auto site = g.eofCallSite;
-			// CS calls it, not the engine: past the engine-render detector's count.
-			const auto endOfFrame = reinterpret_cast<EndOfFrame>(EngineZones::CallTarget(site));
-			endOfFrame(RE::ImageSpaceManager::GetSingleton(), 1, a_target, 1, 0);
-			std::memcpy(reinterpret_cast<std::byte*>(Field<std::uintptr_t>(*g.worldSceneGraph, 0x128)) + 0x174, port.data(), port.size());
-			tls->taskFlag = taskFlag;
-			++r.native[3];
 		}
 
 		void RunNativeBody(std::uint32_t a_target)

@@ -143,7 +143,8 @@ namespace Snapshot
 
 	/**
 	* @brief Main thread, in guest, right before the swap chain's present inside an unrouted update's last render: the frame is
-	* drawn, so the update's copy group is sealed here instead of after Main::DrawFrame returns. Lists 4-7 then run during the present's wait rather than after it, where the main thread would wait for them. A member
+	* drawn, so the update's copy group is sealed here instead of after Main::DrawFrame returns. Lists 4-7 then run during the present's wait
+	* rather than after it, where the main thread would wait for them. A member
 	* that joins after this joins the next group. No-op elsewhere.
 	*/
 	void SealBeforePresent();

@@ -32,8 +32,6 @@ namespace RenderGraph::Frame::PostChain
 		constexpr REL::RelocationID kEnableEndOfFrame{ 513299, 391055 };
 		// When set the HDR effect (effects[30]) renders, else a copy (effects[34]).
 		constexpr REL::RelocationID kHdrEnabled{ 513463, 391301 };
-		// Tested with the VL effect's active flag by RenderWorldPostProcess (100430 / 107148) and the VL composite (100493).
-		constexpr REL::RelocationID kVolumetricEnabled{ 527940, 414913 };
 		// ImageSpaceEffectHDR::Render (100465 / 107183) state. The adapt target is below 0 when there is none.
 		// The last-level parity flips on each render.
 		constexpr REL::RelocationID kAdaptTarget{ 513465, 391303 };
@@ -41,9 +39,6 @@ namespace RenderGraph::Frame::PostChain
 		constexpr REL::RelocationID kLuminanceStopAt2{ 513488, 391336 };
 		constexpr REL::RelocationID kLuminanceStopOverride{ 528106, 415051 };
 		constexpr REL::RelocationID kLuminanceParity{ 528109, 415054 };
-		// The VL frame state (SE 100297 / AE 107014). Its counter at +0x88 picks the VL target as 43 + (~counter & 1).
-		constexpr REL::RelocationID kVolumetricState{ 100297, 107014 };
-		constexpr std::uintptr_t kVolumetricCounter = 0x88;
 		// When set the depth of field blurs through the compute helper at manager +0x188 (100488).
 		constexpr REL::RelocationID kDofComputeBlur{ 513727, 391684 };
 
@@ -76,7 +71,6 @@ namespace RenderGraph::Frame::PostChain
 		// ImageSpaceManager members, the same on SE and AE. Raw offsets where CommonLib's names are wrong.
 		constexpr std::uintptr_t kBloomRadius = 0xcc;        // float
 		constexpr std::uintptr_t kFade = 0x118;              // above 0 picks the tonemap's fade form
-		constexpr std::uintptr_t kVolumetricEffect = 0x170;  // active at +0x08
 		constexpr std::uintptr_t kLensFlares = 0x180;        // active at +0x30
 		constexpr std::uintptr_t kSil = 0x1d8;               // active at +0x10, counter at +0x14
 		constexpr std::uintptr_t kTemporal = 0x1f0;          // enabled +0x18, form +0x2c, history +0x34, water +0x38
@@ -230,8 +224,6 @@ namespace RenderGraph::Frame::PostChain
 
 	std::array<float, 2> UpdateJitter(RE::BSGraphics::State* a_state)
 	{
-		// Native keeps the jitter render-side (Snapshot/FrameCamera.h) and leaves the engine's State unjittered.
-		const bool write = !Snapshot::FrameCamera::Owned();
 		// BSGraphics::State (AE 411479): the table index at +0xC0, x and y tables of eight at +0xC4 and +0xE4 (SE 8 bytes lower, AE 1.7.104
 		// 16 higher), the screen size at +0x24 / +0x28. The engine's UpdateJitter (AE 77518, SE 75709) reads the same.
 		auto& state = Get();
@@ -254,17 +246,6 @@ namespace RenderGraph::Frame::PostChain
 			const float y = *at(table + 0x24 + state.jitterIndex * 4);
 			jitter = { (x + x - 1.0f) / width, (y + y - 1.0f) / height };
 		}
-		if (write) {
-			if (on) {
-				*index = state.jitterIndex;
-				if (auto* copy = JitterCopy(a_state)) {
-					copy[0] = jitter[0];
-					copy[1] = jitter[1];
-				}
-			}
-			a_state->projectionPosScaleX = jitter[0];
-			a_state->projectionPosScaleY = jitter[1];
-		}
 		return jitter;
 	}
 
@@ -283,9 +264,7 @@ namespace RenderGraph::Frame::PostChain
 			return fields;
 		const auto base = reinterpret_cast<std::uintptr_t>(manager);
 		fields.read = true;
-		const auto volumetric = Member<std::uintptr_t>(base, kVolumetricEffect);
-		fields.volumetric = Engine::DrivesFrame() ? ORGVolumetricLighting::NativeActive() :
-		                                            Global<bool>(kVolumetricEnabled) && volumetric && Member<bool>(volumetric, 0x08);
+		fields.volumetric = ORGVolumetricLighting::NativeActive();
 		if (const auto sil = Member<std::uintptr_t>(base, kSil))
 			fields.sil = Member<bool>(sil, 0x10);
 		if (const auto lens = Member<std::uintptr_t>(base, kLensFlares))
@@ -305,12 +284,12 @@ namespace RenderGraph::Frame::PostChain
 		fields.lumLevels = static_cast<std::uint8_t>(Levels());
 		if (const auto taa = Member<std::uintptr_t>(base, kTemporal)) {
 			fields.taa = Member<bool>(taa, 0x18);
-			fields.taaMode = static_cast<std::uint8_t>(Engine::DrivesFrame() ? Engine::Native::WorldPass::TaaForm() : Member<std::int32_t>(taa, 0x2c));
+			fields.taaMode = static_cast<std::uint8_t>(Engine::Native::WorldPass::TaaForm());
 			fields.taaWater = Member<bool>(taa, 0x38);
 		}
 		// The dynamic-resolution upsample (100548) is not read: a ratio is no build input. Its group is always on, gated.
 		fields.screenshot = Member<bool>(base, kScreenshot);
-		// Native mode draws the effects from the snapshot's ImageSpace inputs, so the description takes them too. Refraction's slot stays
+		// CS draws the effects from the snapshot's ImageSpace inputs, so the description takes them too. Refraction's slot stays
 		// a read (its geometry turns it on), and the adaptation resets by the snapshot's count, not the engine's flag.
 		if (const auto* in = Engine::ImageSpace::SnapshotInputs(); in && in->read) {
 			fields.sil = in->sil;
@@ -353,12 +332,8 @@ namespace RenderGraph::Frame::PostChain
 
 	std::uint32_t VolumetricParity()
 	{
-		// Native: CS's VL counter (the engine's VL render does not run).
-		if (Engine::DrivesFrame())
-			return ORGVolumetricLighting::NativeParity();
-		static REL::Relocation<std::uintptr_t (*)()> volumetricState{ kVolumetricState };
-		const auto vl = volumetricState();
-		return vl ? (~Member<std::uint32_t>(vl, kVolumetricCounter) & 1u) : 0u;
+		// CS's VL counter: the engine's VL render does not run.
+		return ORGVolumetricLighting::NativeParity();
 	}
 
 	void OnBegin(Description& a_frame)

@@ -890,7 +890,7 @@ using LLFDetail::SyncLightTrack;
 
 void LightLimitFix::UpdateLights()
 {
-	// Native's render half: the lights its game half took. Otherwise (guest, a frame the engine's own skeleton draws) read now.
+	// CS's frame: the lights its game half took. Otherwise (a frame the engine draws) read now.
 	static std::vector<CapturedLight> readNow;
 	const std::vector<CapturedLight>* sceneLights = nullptr;
 	bool blendLights = false;

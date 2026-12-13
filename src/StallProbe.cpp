@@ -939,8 +939,7 @@ namespace StallProbe
 	namespace
 	{
 		/**
-		* @brief SetJobTaskEvent (SE 68165, AE 69514) in plain D3D11. In graph mode the copy group (guest) or the side effects (native)
-		* detour it and log the hop there.
+		* @brief SetJobTaskEvent (SE 68165, AE 69514) in plain D3D11. In graph mode the side effects detour it and log the hop there.
 		*/
 		struct StageEvent
 		{

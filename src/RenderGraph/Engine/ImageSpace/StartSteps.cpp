@@ -127,10 +127,9 @@ namespace RenderGraph::Engine::ImageSpace
 					add(WorldScope::WaterDisplacement, E::ISWaterWadingHeightmap, Variant::Displacement(out, h), std::move(d));
 				}
 			}
-			// Native's displacement restart (Native/WaterEffects.h): the engine clears kWATER_DISPLACEMENT to 0.5, what ClearSimulation draws.
-			if (DrivesFrame())
-				add(WorldScope::WaterDisplacement, E::ISWaterDisplacementClearSimulation, 0,
-					StepDesc{ .name = "water.clear", .output = engine(static_cast<std::int32_t>(T::kWATER_DISPLACEMENT)) });
+			// The displacement's restart (Native/WaterEffects.h): the engine clears kWATER_DISPLACEMENT to 0.5, what ClearSimulation draws.
+			add(WorldScope::WaterDisplacement, E::ISWaterDisplacementClearSimulation, 0,
+				StepDesc{ .name = "water.clear", .output = engine(static_cast<std::int32_t>(T::kWATER_DISPLACEMENT)) });
 			// Each reads its loaded texture by heap index, with no declared input.
 			if (a_build.flowSize)
 				for (std::uint16_t k = 0; k < kFlowInstances; ++k)
