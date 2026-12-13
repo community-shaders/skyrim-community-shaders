@@ -1275,6 +1275,10 @@ void Menu::ProcessInputEventQueue()
 				return false;
 			};
 
+			// The setup's open language combo owns the toggle key, so ImGui must see it and its release must not complete setup
+			const bool setupPopupOwnsKey = HomePageRenderer::ShouldShowFirstTimeSetup() && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+			                               InputCombo::MatchesKeyboardCombo(settings.ToggleKey, key);
+
 			if (!event.IsPressed()) {
 				struct HotkeyAction
 				{
@@ -1343,10 +1347,9 @@ void Menu::ProcessInputEventQueue()
 					}
 				}
 				if (!handled) {
-					// Single-key hotkeys fire on key-up; combos already fired on key-down.
-					// If this key's key-down already fired a combo, suppress the single-key
-					// binding so releasing the modifier first doesn't trigger it as well.
-					if (_comboFiredKeys.erase(key) == 0)
+					// Single-key hotkeys fire on key-up; skip them if this key's key-down was already consumed,
+					// even if that press closed the popup that owned it.
+					if (_consumedPressKeys.erase(key) == 0)
 						dispatchHotkeyActions(false);
 				}
 
@@ -1377,8 +1380,8 @@ void Menu::ProcessInputEventQueue()
 				// Fire combo hotkeys on the key-down transition so they respond on
 				// press rather than release. IsDown() (not IsPressed()) ensures we
 				// trigger only once instead of every frame the key is held.
-				if (dispatchHotkeyActions(true))
-					_comboFiredKeys.insert(key);
+				if (dispatchHotkeyActions(true) || setupPopupOwnsKey)
+					_consumedPressKeys.insert(key);
 			}
 
 			// Don't forward hotkey events to ImGui when input is captured (prevents e.g. End key scrolling the feature list)
@@ -1393,10 +1396,6 @@ void Menu::ProcessInputEventQueue()
 			};
 			bool isHotkey = ShouldSwallowInput() && std::any_of(std::begin(hotkeys), std::end(hotkeys),
 														[key](const auto* combo) { return InputCombo::MatchesKeyboardCombo(*combo, key); });
-
-			// The setup's open language combo owns the toggle key (its action is held back above), so ImGui must see it
-			const bool setupPopupOwnsKey = HomePageRenderer::ShouldShowFirstTimeSetup() && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
-			                               InputCombo::MatchesKeyboardCombo(settings.ToggleKey, key);
 
 			// Always forward key-up events. Suppress key-down during active hotkeys and hotkey capture.
 			const bool isKeyDown = event.IsPressed();
