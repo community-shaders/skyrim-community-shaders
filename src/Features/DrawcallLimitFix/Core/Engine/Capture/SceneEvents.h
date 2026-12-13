@@ -48,7 +48,7 @@ namespace DCLF::Scene
 	inline void PushGeometryUpdate(const RE::BSGeometry* a_geometry, std::uint32_t a_fields)
 	{
 		if (a_geometry)
-			SceneTracker::Get().PushUpdate(SceneCapture::Update{ a_fields, SceneCapture::CaptureGeometry(*a_geometry) });
+			SceneTracker::Get().PushUpdate(SceneCapture::Update{ a_fields, SceneCapture::CaptureGeometry(*a_geometry, (a_fields & SceneCapture::GeometryRecord::kRenderer) != 0) });
 	}
 
 	/**
@@ -68,7 +68,7 @@ namespace DCLF::Scene
 		const SceneCapture::SequenceHold hold;
 		// A capture too, numbered at its start.
 		const auto sequence = SceneCapture::NextSequence();
-		SceneCapture::Update update{ G::kProperty | G::kAlpha | G::kLayer, SceneCapture::CaptureGeometry(a_geometry) };
+		SceneCapture::Update update{ G::kProperty | G::kAlpha | G::kLayer, SceneCapture::CaptureGeometry(a_geometry, false) };
 		auto leaf = std::make_shared<SceneCapture::Records>();
 		// Its properties, held by the event.
 		std::vector<RE::NiPointer<RE::NiRefObject>> pins;

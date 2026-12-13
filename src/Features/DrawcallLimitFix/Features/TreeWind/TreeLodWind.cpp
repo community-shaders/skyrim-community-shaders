@@ -1,6 +1,6 @@
 // Tree Wind for the object LOD tree shapes DCLF draws (TreeLodWind.h). Four parts:
-// - The capture: CaptureLodShape classifies a sub-index shape under the LOD root with TreeShapes::Classify and copies its positions
-//   and indices, on the capturing thread, which holds the shape. Classification uses the widest settings (tree-mod support on, the LOD4
+// - The capture: CopyLodShape classifies a sub-index shape under the LOD root with TreeShapes::Classify and copies its positions
+//   and indices into the shape's record, on the capturing thread, which holds the shape. Classification uses the widest settings (tree-mod support on, the LOD4
 //   ring), and the build classifies again with the real ones.
 // - The family: each resident shape with a copy gets a block of rows in the tree LOD wind buffer, allocated on the scene lane from
 //   its vertex count, so the buffer's size follows the publications. The object record's word 6 names the block's first row.
@@ -61,70 +61,26 @@ namespace DCLF::Features::TreeWind
 		constexpr std::uint32_t kVertexBytes = 8;
 		// Most bend data bytes the commits send in one commit. The rest goes in the next ones.
 		constexpr std::size_t kUploadBudget = 8u << 20;
-		// Most copies the capture keeps. Past it, the copies no resident shape took are dropped.
-		constexpr std::size_t kMaxCopies = 8192;
 
 		/** @brief A tree shape as its capture copied it. Immutable once made; publications and builds share it. */
-		struct ShapeCopy
+		struct ShapeCopy final : Api::GeometryCopy
 		{
-			const void* geometry = nullptr;
 			const void* vertexBuffer = nullptr;
 			std::uint32_t vertexCount = 0;
 			TreeShapes::ShapeFacts facts;  // worldScale is the shape's own
 			std::uint64_t blockKey = 0;
 			std::vector<RE::NiPoint3> positions;
 			std::vector<std::uint16_t> indices;  // empty without a CPU index copy
+
+			bool Same(const Api::GeometryCopy& a_other) const override
+			{
+				const auto& other = static_cast<const ShapeCopy&>(a_other);
+				return vertexBuffer == other.vertexBuffer && vertexCount == other.vertexCount && blockKey == other.blockKey && facts.worldScale == other.facts.worldScale;
+			}
 		};
 
 		/** @brief Rows a shape's block takes: the header row and its vertices, two a row. */
 		std::uint32_t BlockRows(std::uint32_t a_vertexCount) { return 1u + (a_vertexCount + 1u) / 2u; }
-
-		// ---- The capture's copies, by geometry. Capturing threads add, the scene lane claims and releases.
-
-		struct CopyEntry
-		{
-			std::shared_ptr<const ShapeCopy> copy;
-			bool claimed = false;  // a resident shape took it
-		};
-
-		struct CopyStore
-		{
-			std::mutex lock;
-			std::unordered_map<const void*, CopyEntry> entries;
-			std::atomic<std::size_t> size = 0;  // entries.size(), read without the lock by every resident's listing
-			std::atomic<std::uint64_t> copied = 0, dropped = 0;
-		};
-
-		CopyStore& Copies()
-		{
-			static CopyStore store;
-			return store;
-		}
-
-		/** @brief a_geometry's copy if its vertex buffer and count are a_vertexBuffer's and a_vertexCount, and marks it taken. */
-		std::shared_ptr<const ShapeCopy> ClaimCopy(const void* a_geometry, const void* a_vertexBuffer, std::uint32_t a_vertexCount)
-		{
-			auto& store = Copies();
-			std::scoped_lock guard(store.lock);
-			const auto it = store.entries.find(a_geometry);
-			if (it == store.entries.end() || it->second.copy->vertexBuffer != a_vertexBuffer || it->second.copy->vertexCount != a_vertexCount)
-				return nullptr;
-			it->second.claimed = true;
-			return it->second.copy;
-		}
-
-		/** @brief Drops a_geometry's copy. */
-		void ReleaseCopy(const void* a_geometry)
-		{
-			auto& store = Copies();
-			if (!store.size.load(std::memory_order_relaxed))
-				return;
-			std::scoped_lock guard(store.lock);
-			store.entries.erase(a_geometry);
-			store.size.store(store.entries.size(), std::memory_order_relaxed);
-		}
-
-		bool HasCopies() { return Copies().size.load(std::memory_order_relaxed) != 0; }
 
 		// ---- The family: a block of rows per resident tree shape. Scene lane.
 
@@ -260,13 +216,9 @@ namespace DCLF::Features::TreeWind
 		{
 			auto& tables = a_context.tables;
 			const auto* geometry = a_slot < tables.objectGeometry.size() ? tables.objectGeometry[a_slot] : nullptr;
-			std::shared_ptr<const ShapeCopy> copy;
-			if (geometry && HasCopies()) {
-				// The copy must be of the shape the mirror holds: same vertex buffer and count.
-				const auto leaf = a_context.Mirror().Leaf(geometry);
-				if (leaf.geometry)
-					copy = ClaimCopy(geometry, leaf.geometry->vertexBuffer, leaf.geometry->vertexCount);
-			}
+			const auto* record = geometry ? a_context.Mirror().Geometry(geometry) : nullptr;
+			// Only the sub-index type has a copy contribution, so the copy is a ShapeCopy.
+			const auto copy = record ? std::static_pointer_cast<const ShapeCopy>(record->copy) : nullptr;
 			if (!copy) {
 				UnlistShape(a_context, a_slot);
 				return;
@@ -278,7 +230,7 @@ namespace DCLF::Features::TreeWind
 				family.objectRow.resize(std::size_t(a_slot) + 1, Extensions::kNoFamilyRow);
 			}
 			if (const std::uint32_t current = family.objectRow[a_slot]; current != Extensions::kNoFamilyRow) {
-				if (const auto it = columns.shapes.find(current); it != columns.shapes.end() && it->second.copy == copy)
+				if (const auto it = columns.shapes.find(current); it != columns.shapes.end() && Api::SameCopies(it->second.copy, copy))
 					return;
 				UnlistShape(a_context, a_slot);
 			}
@@ -288,14 +240,6 @@ namespace DCLF::Features::TreeWind
 			family.objectRow[a_slot] = first;
 			family.NoteWrite();
 			a_context.NoteTouched(a_slot);
-		}
-
-		/** @brief A slot's object is reset, after it left: its geometry's copy goes with it. */
-		void ReleaseSlot(const Api::CoordinatorComponentContext& a_context, std::uint32_t a_slot)
-		{
-			const auto& tables = a_context.tables;
-			if (const auto* geometry = a_slot < tables.objectGeometry.size() ? tables.objectGeometry[a_slot] : nullptr)
-				ReleaseCopy(geometry);
 		}
 
 		// ---- The builds. Posted and taken by the render thread; run one at a time on a background lane, which alone touches blocks.
@@ -708,16 +652,16 @@ namespace DCLF::Features::TreeWind
 		}
 	}
 
-	void CaptureLodShape(const void* a_geometry)
+	std::shared_ptr<const Api::GeometryCopy> CopyLodShape(const void* a_geometry)
 	{
 		if (!a_geometry || !globals::features::treeWind.loaded || !Extensions::ObjectClassOn(Api::ObjectClass::LodObjects))
-			return;
+			return nullptr;
 		const auto& geometry = *static_cast<const RE::BSGeometry*>(a_geometry);
 		const auto& data = geometry.GetGeometryRuntimeData();
 		const auto* property = data.shaderProperty.get();
 		auto* renderer = data.rendererData;
 		if (!property || !renderer || !renderer->rawVertexData || !renderer->vertexBuffer || data.skinInstance)
-			return;
+			return nullptr;
 		const auto& shape = static_cast<const RE::BSTriShape&>(geometry).GetTrishapeRuntimeData();
 		TreeShapes::ShapeFacts facts;
 		facts.propertyFlags = property->flags.underlying();
@@ -728,28 +672,20 @@ namespace DCLF::Features::TreeWind
 		facts.triangleCount = shape.triangleCount;
 		// The widest classification: the build classifies again with the settings and the shape's scale.
 		if (!facts.vertexCount || TreeShapes::Classify(facts, true) == Kind::None)
-			return;
+			return nullptr;
 		// Positions must be full-precision floats at offset 0, as the engine draws' BendWeights reads them.
 		auto& desc = renderer->vertexDesc;
 		const std::uint32_t stride = desc.GetSize();
 		if (stride < 16 || desc.GetAttributeOffset(RE::BSGraphics::Vertex::Attribute::VA_TEXCOORD0) != 16)
-			return;
+			return nullptr;
 		// Only object LOD: the shape's chain passes the LOD root. Its world is made from the locals, which the capture's attach has set,
 		// since the world update may not have run yet.
 		const auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton());
 		RE::NiTransform world;
 		if (!tes || !tes->lodLandRoot || !ChainTransform(geometry, tes->lodLandRoot, world))
-			return;
+			return nullptr;
 
-		auto& store = Copies();
-		{
-			std::scoped_lock guard(store.lock);
-			if (const auto it = store.entries.find(a_geometry);
-				it != store.entries.end() && it->second.copy->vertexBuffer == renderer->vertexBuffer && it->second.copy->vertexCount == facts.vertexCount)
-				return;
-		}
 		auto copy = std::make_shared<ShapeCopy>();
-		copy->geometry = a_geometry;
 		copy->vertexBuffer = renderer->vertexBuffer;
 		copy->vertexCount = facts.vertexCount;
 		facts.worldScale = world.scale;
@@ -764,30 +700,17 @@ namespace DCLF::Features::TreeWind
 		if (const auto* indices = reinterpret_cast<const std::uint16_t*>(renderer->rawIndexData))
 			copy->indices.assign(indices, indices + std::size_t(facts.triangleCount) * 3);
 
-		std::scoped_lock guard(store.lock);
-		if (store.entries.size() >= kMaxCopies) {
-			const auto before = store.entries.size();
-			std::erase_if(store.entries, [](const auto& a_entry) { return !a_entry.second.claimed; });
-			store.dropped += before - store.entries.size();
-		}
-		store.entries[a_geometry] = { std::move(copy), false };
-		store.size.store(store.entries.size(), std::memory_order_relaxed);
-		++store.copied;
+		return copy;
 	}
 
 	std::string LodWindLine()
 	{
 		auto& stats = Counters();
-		auto& store = Copies();
-		std::size_t copies = 0;
-		{
-			std::scoped_lock guard(store.lock);
-			copies = store.entries.size();
-		}
-		return fmt::format("[DCLF] tree LOD wind: {} object LOD tree shapes listed ({} copies kept, {} copied, {} dropped unclaimed): {} with bend data, "
-						   "{} still, {} waiting for their block's trunks, {} building; {} builds, {} crown rebuilds, {} KiB sent, {} sends deferred "
-						   "past the buffer; {} rows in use",
-			stats.listed.load(), copies, store.copied.load(), store.dropped.load(), stats.ready.load(), stats.still.load(), stats.waiting.load(),
+		return fmt::format(
+			"[DCLF] tree LOD wind: {} object LOD tree shapes listed: {} with bend data, "
+			"{} still, {} waiting for their block's trunks, {} building; {} builds, {} crown rebuilds, {} KiB sent, {} sends deferred "
+			"past the buffer; {} rows in use",
+			stats.listed.load(), stats.ready.load(), stats.still.load(), stats.waiting.load(),
 			stats.building.load(), stats.builds.load(), stats.rebuilds.load(), stats.sentBytes.load() / 1024, stats.deferred.load(), stats.rows.load());
 	}
 
@@ -797,7 +720,6 @@ namespace DCLF::Features::TreeWind
 			.clear = &ClearColumns, .recycle = &RecycleRange, .recordWord = kLodRecordWord, .recordTag = false, .rows = &ColumnRows });
 		lodComponent = a_context.RegisterCoordinatorComponent({ .name = "tree-lod-wind",
 			.make = &MakeLodComponent,
-			.slots = { .released = &ReleaseSlot },
 			.residency = { .resident = &ListShape, .left = &UnlistShape } });
 		lodSceneId = a_context.RegisterSceneResources(
 			{ .name = "tree-lod-wind", .setup = &LodSetup, .registerGraph = &LodRegisterGraph, .require = &LodRequire, .fit = &LodFit, .latched = &LodLatched });

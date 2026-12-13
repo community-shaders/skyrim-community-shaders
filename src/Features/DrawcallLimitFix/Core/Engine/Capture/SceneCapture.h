@@ -177,6 +177,7 @@ namespace DCLF::SceneCapture
 		std::array<float, 22> multiParams{};
 		// Compared by triangles, since object LOD's rebuild moves run starts but not triangles.
 		std::vector<Api::EntryRange> ranges;
+		std::shared_ptr<const Api::GeometryCopy> copy;  // the type's feature's, of the renderer data (kRenderer)
 		/** @brief A particle geometry's inputs to PaletteItemClassOf. */
 		struct Particles
 		{
@@ -379,7 +380,7 @@ namespace DCLF::SceneCapture
 	NodeRecord CaptureNode(const RE::NiAVObject& a_object);
 	/** @brief Only a_fields of a node, for a hook's update. A fade field needs a BSFadeNode. */
 	NodeRecord CaptureNodeFields(const RE::NiAVObject& a_object, std::uint32_t a_fields);
-	GeometryRecord CaptureGeometry(const RE::BSGeometry& a_geometry);
+	GeometryRecord CaptureGeometry(const RE::BSGeometry& a_geometry, bool a_copy = true);
 	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property);
 	/**
 	 * @brief The property's record with a_material as its material, which the caller keeps alive (MaterialPort::TakeMaterial). With

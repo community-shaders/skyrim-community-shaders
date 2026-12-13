@@ -148,7 +148,8 @@ namespace DCLF::SceneCapture
 		d |= type != a_o.type ? kType : 0u;
 		d |= (rendererData != a_o.rendererData || vertexBuffer != a_o.vertexBuffer || indexBuffer != a_o.indexBuffer || vertexDesc != a_o.vertexDesc ||
 				 shapeVertexDesc != a_o.shapeVertexDesc ||
-				 vertexCount != a_o.vertexCount || triangleCount != a_o.triangleCount || particles != a_o.particles) ?
+				 vertexCount != a_o.vertexCount || triangleCount != a_o.triangleCount || particles != a_o.particles ||
+				 !Api::SameCopies(copy, a_o.copy)) ?
 		         kRenderer :
 		         0u;
 		d |= (skin != a_o.skin || skinRtti != a_o.skinRtti || skinPartition != a_o.skinPartition || skinData != a_o.skinData || boneCount != a_o.boneCount ||
@@ -269,6 +270,7 @@ namespace DCLF::SceneCapture
 			vertexCount = a_o.vertexCount;
 			triangleCount = a_o.triangleCount;
 			particles = a_o.particles;
+			copy = a_o.copy;
 		}
 		if (a_f & kSkin) {
 			skin = a_o.skin;
@@ -551,7 +553,7 @@ namespace DCLF::SceneCapture
 		}
 	}
 
-	GeometryRecord CaptureGeometry(const RE::BSGeometry& a_geometry)
+	GeometryRecord CaptureGeometry(const RE::BSGeometry& a_geometry, bool a_copy)
 	{
 		Snapshot::CopyGroup::Touch("SceneCapture::CaptureGeometry");
 		auto& geometry = const_cast<RE::BSGeometry&>(a_geometry);
@@ -674,6 +676,8 @@ namespace DCLF::SceneCapture
 		r.extraValue = ExtraValueOf(a_geometry);
 		if (const auto ranges = Extensions::GeometryRangesOf(r.type))
 			ranges(&a_geometry, r.ranges);
+		if (const auto copy = a_copy ? Extensions::GeometryTypeContributionOf(r.type).copy : nullptr)
+			r.copy = copy(&a_geometry);
 		return r;
 	}
 
