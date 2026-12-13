@@ -19,14 +19,14 @@
 * frames never wait and the graph has no pass for them. A worker builds and wraps the window, and the render thread installs it after
 * the next Present; from then on it is Static. The relocation mover moves a shown window by a re-version (Window::PrepareReversion):
 * a copy in new memory that the shell shows in its place at the frame boundary's commit.
-* On any failure the backend turns off and every window is rebuilt through D3D11, which stays the default.
+* In the graph modes a window that cannot be made stops the game. Windows built before the graph is up are D3D11's.
 */
 namespace TextureStreaming::ORG
 {
 	/** @brief Render thread, after each Present. Releases let-go windows and installs new ones. */
 	void FrameTick();
 
-	/** @brief Any thread. Requested, the graph is up and wraps with data, and nothing failed. */
+	/** @brief Any thread. Requested, and the graph is up. */
 	bool Available();
 
 	/** @brief Held by the texture that shows it and by each DCLF import of it. */
@@ -54,15 +54,13 @@ namespace TextureStreaming::ORG
 		std::vector<D3D11_SUBRESOURCE_DATA> mips;  // each mip's bytes, only read during the call
 		/** @brief Render thread. The mips are in DXVK's stream, so the window may be shown from here on. */
 		std::function<void(const std::shared_ptr<Window>& a_window)> install;
-		/** @brief Render thread. The graph could not make the window, so rebuild on D3D11. */
-		std::function<void()> retry;
 		/** @brief The shell that will show the window, so the mover can show a copy in its place. */
 		Shell shell;
 	};
 
 	/**
-	* @brief On a window build's thread. Queues the window for the next FrameTick.
-	* @return Done once installed or retried. Null when the graph cannot take it, and the caller builds on D3D11.
+	* @brief On a window build's thread, while Available. Makes the window and queues it for the next FrameTick.
+	* @return Done once installed. Null only while the game exits.
 	*/
 	std::shared_ptr<PendingWindow> Queue(Upload a_upload);
 
@@ -71,7 +69,6 @@ namespace TextureStreaming::ORG
 	{
 		std::uint64_t made = 0;
 		std::uint64_t installFrames = 0;
-		std::uint64_t retried = 0;
 		std::uint64_t installMicroseconds = 0;     // FrameTick's time on the frames that installed windows
 		std::uint64_t installMaxMicroseconds = 0;  // the longest of them
 		std::uint64_t movesPrepared = 0;           // re-versions the mover prepared

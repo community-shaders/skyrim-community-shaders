@@ -447,11 +447,9 @@ namespace TextureStreaming
 				CreateOnD3D11(a_texture, read);
 		}
 
-		void PostBuild(Texture& a_texture, std::uint64_t a_revision, std::uint32_t a_top);
-
 		/**
 		 * @brief A scheduled build. With graph windows the mips are staged here, and the window is made and installed on the render thread
-		 * (ORG::Queue). Otherwise, or when the graph cannot take it, it is built on D3D11 at once.
+		 * (ORG::Queue). Before the graph is up and in plain D3D11 it is built on D3D11 at once.
 		 */
 		std::shared_ptr<PendingWindow> BuildAsync(const std::shared_ptr<Texture>& a_texture, std::uint32_t a_top)
 		{
@@ -482,16 +480,7 @@ namespace TextureStreaming
 				const auto locked = texture.lock();
 				return locked && ReplaceGraphWindow(*locked, a_from, a_to);
 			};
-			// The graph gave up on it: the build again, as a new revision, which now goes to D3D11.
-			upload.retry = [id = a_texture->id, top = read.top] {
-				if (const auto texture = Find(id))
-					PostBuild(*texture, texture->nextRevision.fetch_add(1, std::memory_order_relaxed), top);
-			};
 			auto pending = ORG::Queue(std::move(upload));
-			if (!pending) {
-				CreateOnD3D11(*a_texture, read);
-				return nullptr;
-			}
 			CountBuild(read);
 			return pending;
 		}
@@ -1422,7 +1411,6 @@ namespace TextureStreaming
 		const auto graph = ORG::GetCounters();
 		stats.graphWindows = graph.made;
 		stats.graphInstallFrames = graph.installFrames;
-		stats.graphRetried = graph.retried;
 		stats.cardBytes = g_cardBytes.load(std::memory_order_relaxed);
 		stats.driverBudgetBytes = g_driverBudgetBytes.load(std::memory_order_relaxed);
 		stats.budgetBytes = g_budgetBytes.load(std::memory_order_relaxed);

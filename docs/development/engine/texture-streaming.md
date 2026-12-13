@@ -65,8 +65,8 @@ in a minute of loading. The windows are now made with their contents, and nothin
 -   **Release.** A window is held by its texture's record and by each DCLF import. When the last one lets go, its D3D11 view
     and wrap are released on the render thread, then its descriptor and memory go through `ReleaseAfterD3D11`.
 -   **Fallback.** Synchronous builds (the safety net, an import that finds no window, the full-chain test mode) stay on D3D11.
-    If the graph cannot wrap or import a window, the caller builds it on D3D11; if the graph goes away with windows staged,
-    the backend turns off for the session and every window it holds is posted again as a D3D11 build.
+    Windows built before the graph is up are D3D11's too. Once it is up, a window that cannot be allocated, wrapped or imported
+    stops the game with the texture's path.
 -   **Controller.** `Policy::StepPullback` and the rest of the policy are unchanged. Only the reading under it moves:
     `ReadOrgMemory` adds ORG's allocator to DXVK's memory, uses BasicRHI's `usageAtBudget` flag for AMD's clamp (keeping the
     0.995 share as a second test), and counts spilled allocations as overflow. The clamp rule (hold what is outside while
@@ -88,8 +88,8 @@ in a minute of loading. The windows are now made with their contents, and nothin
 ## What to test first
 
 1.  `tools/cs-ab/scenarios/tex-org.env` against `tex-org-off.env`: the log line `[TextureStreaming] windows are made on the
-    render graph`, `dclf:tex-stats`'s line `render graph windows: N made, installed in M frames, 0 built on D3D11 instead`
-    (`TextureStreaming::Stats::graphWindows`, `graphInstallFrames`, `graphRetried`), no `graph windows are off` error, screenshots
+    render graph`, `dclf:tex-stats`'s line `render graph windows: N made, installed in M frames`
+    (`TextureStreaming::Stats::graphWindows`, `graphInstallFrames`), screenshots
     equal to the baseline (distant land included).
 2.  `CS_DCLF_TEX_STREAM_DELAY_MS=100` with `tex-org.env`: late windows still hold objects back (no flat silhouettes).
 3.  `vram-org.env`: `dclf:vram-json` has `"heapSource": "org"`, and its device-local totals match the DXVK run within a few
