@@ -65,6 +65,14 @@ Presets/MyModpack/
 - Files left in `CommunityShaders/Overrides/` by older versions are no longer read; move them into a pack's `Baseline/` folder.
 - Author one from **Export Overwrite** (feature header or Scene Manager): tick _Save as Baseline preset pack_ and the selected settings are written to `Presets/<Mod Name>/Baseline/<Feature>.json` with a starter manifest.
 
+## Stacking scene packs
+
+Packs with CS Presets, form edits or an Effects 11 payload stack: applying one adds it to the enabled scene packs (`enabledScenePackIds` in the `Presets` section of `SettingsUser.json`) instead of replacing the others, and the Scene Manager, weather and location overwrites, form edits and pack-relative file paths read from every enabled pack.
+
+- Two packs conflict when they set the same scene setting, form record, transition control or `sceneControl` entry to different values, or when both ship an Effects 11 payload, target different pipelines (CS or Effects 11), or are both shipped default packs. Baseline values never cause a conflict; their usual last-applied-wins order applies. Applying a conflicting pack asks first, then disables the packs it conflicts with.
+- One enabled pack is the **active** pack: it owns the post-processing pipeline, its `sceneControl` and its metadata, and it wins pack-relative file paths. A pack declared `"type": "Baseline"` without an Effects 11 payload is pipeline-neutral: its scene files stack under any pipeline, but it never becomes the active pack or switches the pipeline.
+- **Disable Preset** turns off one pack; if it was the active pack, the next enabled pack that can own the pipeline takes over.
+
 ## Default packs
 
 `Default Physical Sky` ships with Physical Sky and `Default Post Processing` with Post Processing. At startup, the first of these whose `requiredFeatures` are all installed is applied (made active, its Baseline enabled and its `disableAtBoot` saved) the first time it becomes available, unless another preset or an Effects 11 Legacy install (`enbseries.ini` plus an `enbseries` folder) is in use. A better default replaces a lesser one in use. Each pack is applied at most once, so turning it off sticks; the packs already seen are kept as `defaultPacksSeen` in the `Presets` section of `SettingsUser.json`.

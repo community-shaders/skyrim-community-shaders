@@ -971,7 +971,7 @@ void ScenePresetExport::Draw()
 			auto& catalog = UnifiedPresetCatalog::GetSingleton();
 			if (info.type != PresetType::Baseline) {
 				// The export baked the user entries into the pack, so apply it and drop them from SceneManager.json.
-				if (catalog.ApplyPack(sanitizedName))
+				if (catalog.ApplyPack(sanitizedName, true, true))
 					manager->ClearAllUserEntries();
 			} else {
 				catalog.ReapplyIfInUse(sanitizedName);

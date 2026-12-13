@@ -15,9 +15,10 @@ struct LUT : PostProcessFeature
 
 	std::string errMsg = "";
 	std::string tempPath = "";
-	/// Source of the last disk read, so scene applies reload only when the path or active pack changes.
+	/// Source of the last disk read, so scene applies reload only when the path or the packs it resolves against change.
 	std::string attemptedPath;
 	std::string attemptedPackId;
+	std::vector<std::string> attemptedScenePackIds;
 
 	struct Settings
 	{
