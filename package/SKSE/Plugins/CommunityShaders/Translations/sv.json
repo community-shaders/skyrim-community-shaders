@@ -865,7 +865,7 @@
     "feature.category.materials": "Material",
     "feature.category.other": "Övrigt",
     "feature.category.post_processing": "Efterbearbetning",
-    "feature.category.sky": "Himmel "feature.category.sky": "Himmel" väder",
+    "feature.category.sky": "Himmel & väder",
     "feature.category.utility": "Verktyg",
     "feature.category.water": "Vatten",
     "feature.cloud_shadows.description": "Lägger till realistiska molnskuggor som rör sig över landskapet och skapar dynamiska ljusförändringar när molnen passerar ovanför. Det stärker den atmosfäriska inlevelsen.",
