@@ -704,7 +704,7 @@ namespace Vram
 			json["poison"] = { { "kept", stats.poisonKept }, { "keptBytes", stats.poisonKeptBytes } };
 			// The memory groups with pools of their own: their blocks never hold a relocation source or target.
 			json["memoryGroups"] = nlohmann::json::object();
-			for (const auto group : { org::MemoryGroup::PerFrame, org::MemoryGroup::Mapped }) {
+			for (const auto group : { org::MemoryGroup::PerFrame, org::MemoryGroup::Mapped, org::MemoryGroup::MappedLarge }) {
 				rhi::ma::Statistics groupStats{};
 				if (org::memory::MemoryGroupStatistics(group, groupStats))
 					json["memoryGroups"][org::MemoryGroupName(group)] = { { "blocks", groupStats.blockCount }, { "blockBytes", groupStats.blockBytes },
