@@ -127,8 +127,8 @@ namespace Simulation::Lane
 				kPostProcess,
 				kFaceMorphing,
 				kPostReset,
-				kVmRenderSafe,  // async only
-				kIo,            // async only
+				kVmRenderSafe,
+				kIo,
 				kJobs
 			};
 			extern std::array<std::atomic<std::uint64_t>, kJobs> g_skipped;
@@ -145,13 +145,10 @@ namespace Simulation::Lane
 			extern thread_local bool t_counted;
 			extern void (*g_afterWriter)();
 
-			extern bool g_async;
-			extern std::atomic<bool> g_stepAsync;
 			extern std::atomic<int> g_cellScope;
 			extern std::uint32_t g_playerHandle;
 			extern std::atomic<void (*)(void*)> g_afterRagdolls;
 			extern std::atomic<void*> g_afterRagdollsArg;
-			extern bool g_flipPatched;
 
 			struct Stats
 			{
@@ -165,14 +162,14 @@ namespace Simulation::Lane
 				std::array<std::atomic<std::uint64_t>, 3> siteWindows{}, siteWaits{}, siteWaitNs{}, siteWriterWaits{}, siteWriterWaitNs{};
 				// The tail's last writer's end, after the lane pass released it, summed over steps (how long the tail ran beside main passes).
 				std::atomic<std::uint64_t> tailNs{ 0 }, tailMaxNs{ 0 };
-				// Async: steps, head jobs at a tick or a join and their delay after list 4's end, the step proper's writer span taken back.
-				std::atomic<std::uint64_t> asyncSteps{ 0 }, headsAtTick{ 0 }, headsAtJoin{ 0 }, headDelayNs{ 0 }, headDelayMaxNs{ 0 }, joinList4Waits{ 0 }, joinList4Ns{ 0 };
+				// Head jobs at a tick or a join and their delay after list 4's end, the step proper's writer span taken back.
+				std::atomic<std::uint64_t> headsAtTick{ 0 }, headsAtJoin{ 0 }, headDelayNs{ 0 }, headDelayMaxNs{ 0 }, joinList4Waits{ 0 }, joinList4Ns{ 0 };
 				std::atomic<std::uint64_t> stepPauses{ 0 }, stepResumeWaits{ 0 }, stepResumeNs{ 0 }, playerRagdolls{ 0 }, flipsAtJoin{ 0 };
 				// The housekeeping round robin's FaceGen case put off to the join beside a tail.
 				std::atomic<std::uint64_t> faceGenDeferred{ 0 }, faceGenAtJoin{ 0 };
 				// Main::Update's entry batch end put off beside a tail, and the joins that ended the batches.
 				std::atomic<std::uint64_t> batchEndsDeferred{ 0 }, batchEndsAtJoin{ 0 };
-				// Async: the water collision update the tail left to the join, and the joins that ran it.
+				// The water collision update the tail left to the join, and the joins that ran it.
 				std::atomic<std::uint64_t> waterDeferred{ 0 }, waterAtJoin{ 0 };
 			};
 			extern Stats g_stats;
@@ -253,7 +250,7 @@ namespace Simulation::Lane
 				kAnimCopy,
 				kHavokCopy,
 				kStepCopy,
-				kStepSizeCopy,  // async only
+				kStepSizeCopy,
 				kCopies
 			};
 			struct CaveState
@@ -264,7 +261,7 @@ namespace Simulation::Lane
 			};
 			extern CaveState g_cave;
 			extern std::uint32_t g_cavesPatched;
-			bool PatchReads(const void* a_delta, const void* a_anim, const void* a_havok, const void* a_step, const void* a_stepSize);
+			void PatchReads(const void* a_delta, const void* a_anim, const void* a_havok, const void* a_step, const void* a_stepSize);
 
 			bool SpecialPass();
 
@@ -272,9 +269,9 @@ namespace Simulation::Lane
 			{
 				LanePass,  // the next lane pass's start
 				Done,      // a pass's start found the tail done
-				Special,   // a pass that needs the engine to itself
+				Special,   // a pass that needs the engine to itself: a save, a load, a queued move, a pause
 				Idle,      // a tick whose idle callbacks were skipped too long, or that found the tail done
-				Other      // a test command, a mounted player, a pause
+				Other      // a test command, a mounted player
 			};
 
 			void Join(JoinReason a_reason);
@@ -308,6 +305,16 @@ namespace Simulation::Lane
 				}
 				static inline REL::Relocation<decltype(thunk)> func;
 			};
+
+			/** @brief Main thread, in Main::Update: joins the last step's tail, then resets the stage events if this pass's start kept them for it. */
+			inline void JoinAndReset(JoinReason a_reason)
+			{
+				Join(a_reason);
+				if (g_resetSkipped && g_stages) {
+					StageReset::func(g_stages);
+					g_resetSkipped = false;
+				}
+			}
 
 			std::string StatsLine();
 			bool Install(std::uintptr_t a_mainUpdate);

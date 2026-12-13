@@ -23,9 +23,7 @@ namespace Simulation::Physics
 	{
 		extern bool g_installed;
 		extern bool g_probes;
-		extern bool g_queue;
-		extern bool g_asyncSwitch;
-		extern std::atomic<bool> g_asyncOn;
+		extern std::atomic<bool> g_tailStep;
 		extern float* g_frameDelta;
 		extern float* g_stepSize;
 		extern thread_local bool t_inStep;

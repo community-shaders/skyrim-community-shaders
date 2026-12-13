@@ -96,13 +96,13 @@ namespace Compat
 		return i < kKnown.size() ? kKnown[i].dll : std::wstring_view();
 	}
 
-	std::span<const Mod> HavokAsyncBlock()
+	std::span<const Mod> UncheckedHavokMods()
 	{
 		// PLANCK drives ragdolls from the physics jobs. Not listed: SmoothCam (its casts run only in the camera states' Update, inside
 		// the player phase, which never runs beside the step), True Directional Movement (its one cast takes the world's read lock,
 		// and its character controller writes are fields the step does not read) and Precision (its compat hooks keep its main-thread
 		// and hit-job work off the step, Compat/Precision.h) (mod-compatibility.md).
-		static constexpr std::array kBlock{ Mod::ActiveRagdoll };
-		return kBlock;
+		static constexpr std::array kUnchecked{ Mod::ActiveRagdoll };
+		return kUnchecked;
 	}
 }

@@ -26,9 +26,7 @@ namespace Simulation::Physics
 	{
 		bool g_installed = false;
 		bool g_probes = false;                 // CS_HAVOK_PROBES=1
-		bool g_queue = false;                  // the input set: the hooks are in
-		bool g_asyncSwitch = false;            // the step may run in the tail: the hooks are in
-		std::atomic<bool> g_asyncOn{ false };  // and no unchecked Havok plugin is loaded (kDataLoaded)
+		std::atomic<bool> g_tailStep{ false };  // the split is installed and no unchecked Havok plugin is loaded (kDataLoaded)
 
 		// The Havok step's time globals: bhkWorld::SetFrameDelta's frame delta (the time the next step advances) and step size.
 		float* g_frameDelta = nullptr;  // SE 512261 / AE 389089
@@ -145,7 +143,7 @@ namespace Simulation::Physics
 			g_watchHits.Reset();
 		}
 
-		// ---- the tail's step and the main thread (async) ----
+		// ---- the tail's step and the main thread ----
 		//
 		// One word holds who uses the world: the main thread's player phase (kWorldFront), its main tick (kWorldTick, Player3D and the
 		// equip queue) or a short read (kWorldQuiet), a plugin's main-thread world work (kWorldPlugin), a join that waits for the tail
@@ -237,8 +235,8 @@ namespace Simulation::Physics
 		void AtTickFront()
 		{
 			g_mainTick = true;
-			// Async: the tick's Player3D reads the player's controller and bodies, and its equip queue adds bodies: not beside the step.
-			if (g_asyncOn.load(std::memory_order_relaxed)) {
+			// The tick's Player3D reads the player's controller and bodies, and its equip queue adds bodies: not beside the step.
+			if (g_tailStep.load(std::memory_order_relaxed)) {
 				std::uint64_t ns = 0;
 				const bool waited = AcquireMain(kWorldTick, ns);
 				if (Counting()) {
@@ -261,7 +259,7 @@ namespace Simulation::Physics
 		void AtTickEnd()
 		{
 			g_mainTick = false;
-			if (g_asyncOn.load(std::memory_order_relaxed)) {
+			if (g_tailStep.load(std::memory_order_relaxed)) {
 				if (g_world.fetch_and(~kWorldTick, std::memory_order_acq_rel) & kWorldTick)
 					WakeWorld();
 				g_tickEndNs.store(Util::SteadyNowNs(), std::memory_order_relaxed);
@@ -310,19 +308,14 @@ namespace Simulation::Physics
 		return g_counting.load(std::memory_order_relaxed);
 	}
 
-	bool QueueOn() noexcept
+	bool TailStepAllowed() noexcept
 	{
-		return g_queue;
-	}
-
-	bool AsyncOn() noexcept
-	{
-		return g_asyncOn.load(std::memory_order_relaxed);
+		return g_tailStep.load(std::memory_order_relaxed);
 	}
 
 	void FrontBegin() noexcept
 	{
-		if (!g_asyncOn.load(std::memory_order_relaxed))
+		if (!g_tailStep.load(std::memory_order_relaxed))
 			return;
 		std::uint64_t waitedNs = 0;
 		const bool waited = AcquireMain(kWorldFront, waitedNs);
@@ -338,7 +331,7 @@ namespace Simulation::Physics
 
 	void FrontEnd() noexcept
 	{
-		if (!g_asyncOn.load(std::memory_order_relaxed))
+		if (!g_tailStep.load(std::memory_order_relaxed))
 			return;
 		g_frontEnds.fetch_add(1, std::memory_order_acq_rel);
 		g_world.fetch_and(~kWorldFront, std::memory_order_acq_rel);
@@ -347,7 +340,7 @@ namespace Simulation::Physics
 
 	void JoinBegin() noexcept
 	{
-		if (!g_asyncSwitch)
+		if (!g_installed)
 			return;
 		g_world.fetch_or(kWorldJoining, std::memory_order_acq_rel);
 		WakeWorld();
@@ -355,7 +348,7 @@ namespace Simulation::Physics
 
 	void JoinEnd() noexcept
 	{
-		if (g_asyncSwitch)
+		if (g_installed)
 			g_world.fetch_and(~kWorldJoining, std::memory_order_acq_rel);
 	}
 
@@ -405,7 +398,7 @@ namespace Simulation::Physics
 
 	bool QuietBegin() noexcept
 	{
-		if (!g_asyncOn.load(std::memory_order_relaxed))
+		if (!g_tailStep.load(std::memory_order_relaxed))
 			return true;
 		for (auto s = g_world.load(std::memory_order_acquire);;) {
 			if (s & kWorldStep) {
@@ -420,7 +413,7 @@ namespace Simulation::Physics
 
 	void IdleBegin() noexcept
 	{
-		if (!g_asyncOn.load(std::memory_order_relaxed))
+		if (!g_tailStep.load(std::memory_order_relaxed))
 			return;
 		g_world.fetch_or(kWorldIdle, std::memory_order_acq_rel);
 		WakeWorld();
@@ -428,13 +421,13 @@ namespace Simulation::Physics
 
 	void IdleEnd() noexcept
 	{
-		if (g_asyncOn.load(std::memory_order_relaxed))
+		if (g_tailStep.load(std::memory_order_relaxed))
 			g_world.fetch_and(~kWorldIdle, std::memory_order_acq_rel);
 	}
 
 	bool PluginBegin(std::uint64_t& a_waitedNs) noexcept
 	{
-		if (!g_asyncOn.load(std::memory_order_relaxed))
+		if (!g_tailStep.load(std::memory_order_relaxed))
 			return false;
 		AcquireMain(kWorldPlugin, a_waitedNs);
 		return true;
@@ -448,7 +441,7 @@ namespace Simulation::Physics
 
 	void QuietEnd() noexcept
 	{
-		if (!g_asyncOn.load(std::memory_order_relaxed))
+		if (!g_tailStep.load(std::memory_order_relaxed))
 			return;
 		g_world.fetch_and(~kWorldQuiet, std::memory_order_acq_rel);
 		WakeWorld();
@@ -496,7 +489,7 @@ namespace Simulation::Physics
 		if (!g_installed || !g_frameDelta)
 			return;
 		g_laneFrameDelta.store(*g_frameDelta, std::memory_order_relaxed);
-		if (!g_queue)
+		if (!g_installed)
 			return;
 		g_time.frameDelta = *g_frameDelta;
 		g_time.stepSize = *g_stepSize;

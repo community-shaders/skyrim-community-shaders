@@ -284,8 +284,8 @@ after the world pass, as today, and needs no change.
 ## Precision
 
 Based on the public source (Precision 2.0.6). Precision runs beside the asynchronous
-Havok step through CS's compat hooks (`src/Compat/Precision.{h,cpp}`), so it isn't on the Havok async block list. If either
-hooked call is not where 2.0.6 puts it, the async Havok step acts as queue while Precision is loaded.
+Havok step through CS's compat hooks (`src/Compat/Precision.{h,cpp}`), so it isn't one of `Compat::UncheckedHavokMods()`. If either
+hooked call is not where 2.0.6 puts it, every lane step runs inside its pass while Precision is loaded.
 
 **What CS does on its behalf:**
 - **Its main update** (its call in Main::Update, SE 35565 +0x748 / AE 36564 +0xC26) runs its pending hits, adds and removes its

@@ -63,11 +63,7 @@ namespace Simulation::Lane
 				if (g_mainOnly)
 					return;
 				// A lane pass: the last step's tail joined, and the stage events reset if this pass's start kept them for it.
-				Tail::Join(Tail::JoinReason::LanePass);
-				if (Tail::g_resetSkipped && Tail::g_stages) {
-					Tail::StageReset::func(Tail::g_stages);
-					Tail::g_resetSkipped = false;
-				}
+				Tail::JoinAndReset(Tail::JoinReason::LanePass);
 				// Nothing runs beside the main thread until the frame jobs start: the idle callbacks run here, so the tick does
 				// not wait for this pass's fresh tail to run them.
 				RenderGraph::Engine::MainTick::RunIdle();
@@ -94,12 +90,17 @@ namespace Simulation::Lane
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief SE 35565 +0x28E / AE 36564 +0x2A7: Main::UpdatePlayer (SE 35578 / AE 36581). */
+		/**
+		* @brief SE 35565 +0x28E / AE 36564 +0x2A7: Main::UpdatePlayer (SE 35578 / AE 36581), the first call of both a running and a paused
+		* pass after the engine chose between them.
+		*/
 		struct UpdatePlayer
 		{
 			static void thunk(RE::Main* a_main)
 			{
 				if (!g_pass.active) {
+					// A paused pass runs Papyrus, the task queues and the garbage collector inline, which needs the engine to itself.
+					Tail::JoinAndReset(Tail::JoinReason::Special);
 					func(a_main);
 					return;
 				}
@@ -112,7 +113,7 @@ namespace Simulation::Lane
 					if (auto* manager = RE::BSInputDeviceManager::GetSingleton())
 						poll(manager, *g_realDelta);
 				}
-				// Async: the player phase does not run beside the tail's Havok step, and the step waits for it.
+				// The player phase does not run beside the tail's Havok step, and the step waits for it.
 				Physics::FrontBegin();
 				func(a_main);
 				PlayerMovementAndAnimation();
@@ -279,9 +280,9 @@ namespace Simulation::Lane
 			FrameTiming::OnMainPass(g_pass.lane);
 			if (g_pass.lane) {
 				++w.lanePasses;
-				// The step's controllers (list 4) wrote the other texture transform buffer: the next pass flips to it. An async step's run
-				// in the tail: its join owes the flip.
-				if (!Tail::g_stepAsync.load(std::memory_order_acquire))
+				// The step's controllers (list 4) wrote the other texture transform buffer: the next pass flips to it. An overlapped step's
+				// run in the tail: its join owes the flip.
+				if (!Tail::g_step.load(std::memory_order_acquire))
 					g_flipOwed = true;
 				w.laneGame += g_pass.laneGame;
 				w.laneReal += g_pass.laneReal;

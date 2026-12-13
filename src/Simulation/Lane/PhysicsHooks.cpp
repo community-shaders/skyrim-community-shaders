@@ -62,21 +62,19 @@ namespace Simulation::Physics
 					return result;
 				}
 				const bool warm = (a_flags & 1) != 0;
-				const bool tailStep = g_asyncSwitch && !warm && !::FrameAnchors::IsMainThread() && Lane::TailOutstanding();
+				const bool tailStep = !warm && !::FrameAnchors::IsMainThread() && Lane::TailOutstanding();
 				if (tailStep)
 					AcquireStep();
 				t_inStep = true;
 				g_worldLock.store(a_world + 0xC598, std::memory_order_relaxed);
 				g_stepThread.store(::GetCurrentThreadId(), std::memory_order_release);
-				// Under async the step reads its time through the lane's caves, so the globals stay the main passes' (their player phase
-				// reads them while the step runs).
-				if (g_queue) {
-					if (!warm && !tailStep)
-						RestoreStepTime();
-					else if (tailStep)
-						g_time.valid.store(false, std::memory_order_relaxed);
-					ApplySet();
-				}
+				// The tail's step reads its time through the lane's caves, so the globals stay the main passes' (their player phase reads them
+				// while the step runs).
+				if (tailStep)
+					g_time.valid.store(false, std::memory_order_relaxed);
+				else if (!warm)
+					RestoreStepTime();
+				ApplySet();
 				if (tailStep)
 					Lane::StepProperBegins();
 				const bool tail = Lane::TailOutstanding();
@@ -153,7 +151,7 @@ namespace Simulation::Physics
 			{
 				if (g_probes && Counting())
 					g_sites.Add(Key(reinterpret_cast<std::uintptr_t>(_ReturnAddress()), kDrive, Beside(), ThreadClass()), 0);
-				if (g_queue && !t_inStep && a_body && Record(a_body, a_position, a_rotation))
+				if (!t_inStep && a_body && Record(a_body, a_position, a_rotation))
 					return;
 				++t_driveDepth;
 				func(a_body, a_position, a_rotation);
@@ -348,15 +346,14 @@ namespace Simulation::Physics
 		};
 
 		/** @brief FOCollisionListener's collision damage drain (SE 25298 / AE 25818), from the end of the TES cell update (SE 13151 / AE 13291). */
-		std::atomic<std::uintptr_t> g_drainPending{ 0 };  // async: the listener whose drain waits for the join
+		std::atomic<std::uintptr_t> g_drainPending{ 0 };  // the listener whose drain waits for the join
 
 		struct DamageDrain
 		{
 			static void thunk(std::uintptr_t a_listener)
 			{
-				// Async: the drain applies collision damage, the player's included, which the main iteration reads; it runs at the join
-				// (U-H1). The array keeps filling until then; the next step comes after the join.
-				if (g_asyncSwitch && a_listener && !::FrameAnchors::IsMainThread() && Lane::TailOutstanding()) {
+				// In the tail the drain waits for the join: it applies collision damage, the player's included, which the main iteration reads. The array keeps filling until then; the next step comes after the join.
+				if (a_listener && !::FrameAnchors::IsMainThread() && Lane::TailOutstanding()) {
 					g_drainPending.store(a_listener, std::memory_order_release);
 					return;
 				}
@@ -383,8 +380,6 @@ namespace Simulation::Physics
 			return;  // the lane's install stops there
 		// Before the lane, so the lease's tick wait runs before the lane's Player3D.
 		PhysicsCost::Install();
-		g_asyncSwitch = true;
-		g_queue = true;
 		g_probes = Switches::On("CS_HAVOK_PROBES");
 		g_frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
 		g_stepSize = reinterpret_cast<float*>(REL::RelocationID(512263, 389091).address());
@@ -427,10 +422,7 @@ namespace Simulation::Physics
 		});
 		RenderGraph::Engine::MainTick::Add("the Havok split's tick end", AtTickEnd);
 		// The input set's references drop where no tail runs beside the main thread.
-		RenderGraph::Engine::MainTick::AddIdle("the Havok input set's release", [] {
-			if (g_queue)
-				ReleaseApplied();
-		});
+		RenderGraph::Engine::MainTick::AddIdle("the Havok input set's release", [] { ReleaseApplied(); });
 		::Testing::RegisterExitReport([] {
 			if (!g_segmentDumped || Counting())
 				Dump("at exit");
@@ -456,22 +448,21 @@ namespace Simulation::Physics
 		logger::info("[Physics] iSimType:HAVOK {}, iNumThreads:HAVOK {}, bUseWorldLock:HAVOK {}", setting("iSimType:HAVOK"), setting("iNumThreads:HAVOK"),
 			RE::GetINISetting("bUseWorldLock:HAVOK") ? (RE::GetINISetting("bUseWorldLock:HAVOK")->GetBool() ? "1" : "0") : "?");
 		PhysicsCost::OnDataLoaded();
-		if (g_asyncSwitch) {
-			// U-H3: plugins that use the Havok world from their own threads or hooks and were not checked against a step beside the
-			// main passes (the Compat registry's list). While one is loaded, async acts as queue.
+		{
+			// Plugins that use the Havok world from their own threads or hooks and were not checked against a step beside the main passes.
 			std::string loaded;
-			for (const auto mod : Compat::HavokAsyncBlock()) {
+			for (const auto mod : Compat::UncheckedHavokMods()) {
 				if (Compat::IsLoaded(mod))
 					loaded += (loaded.empty() ? "" : ", ") + std::string(Compat::Name(mod));
 			}
-			// Precision runs beside the step only through its compat hooks (Compat/Precision.h); without them async acts as queue.
-			if (Compat::IsLoaded(Compat::Mod::Precision) && !Compat::Precision::InstallAsync())
+			// Precision runs beside the step only through its compat hooks (Compat/Precision.h).
+			if (Compat::IsLoaded(Compat::Mod::Precision) && !Compat::Precision::Install())
 				loaded += std::string(loaded.empty() ? "" : ", ") + "Precision (its compat hooks are not in)";
-			g_asyncOn.store(loaded.empty(), std::memory_order_release);
+			g_tailStep.store(loaded.empty(), std::memory_order_release);
 			if (loaded.empty())
-				logger::info("[Physics] async on: no unchecked Havok plugin is loaded");
+				logger::info("[Physics] no unchecked Havok plugin is loaded: an overlapped lane step runs its Havok step in the tail");
 			else
-				logger::warn("[Physics] async acts as queue: {} use the Havok world and are not checked against a step in the tail (U-H3)", loaded);
+				logger::warn("[Physics] {} use the Havok world and are not checked against a step beside the main passes: every lane step runs inside its pass, which costs frame time and is not tested", loaded);
 		}
 		if (!g_probes)
 			return;

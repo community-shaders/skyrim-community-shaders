@@ -48,7 +48,7 @@ namespace Compat::Precision
 
 			static void thunk(void* a_jobs)
 			{
-				// In an async tail step this job runs beside the main thread's player phase: the work waits for the join.
+				// In an overlapped step this job runs beside the main thread's player phase: the work waits for the join.
 				if (Simulation::Lane::DeferAfterRagdolls(&Run, a_jobs)) {
 					g_stats.hitJobsDeferred.fetch_add(1, std::memory_order_relaxed);
 					return;
@@ -73,14 +73,14 @@ namespace Compat::Precision
 		}
 	}
 
-	bool InstallAsync()
+	bool Install()
 	{
 		if (!Compat::IsLoaded(Mod::Precision))
 			return true;
 		const auto update = REL::RelocationID(35565, 36564).address() + Util::VersionedRelocation::Select(0x748, 0xC26, 0xC38);
 		const auto hitJobs = REL::RelocationID(38112, 39068).address() + REL::Relocate(0x104, 0xFC);
 		if (!PluginCall(update) || !PluginCall(hitJobs)) {
-			logger::warn("[Compat] Precision: its calls in Main::Update and the Ragdoll post physics job are not where 2.0.6 puts them; async acts as queue");
+			logger::warn("[Compat] Precision: its calls in Main::Update and the Ragdoll post physics job are not where 2.0.6 puts them");
 			return false;
 		}
 		stl::write_thunk_call<MainUpdateCall>(update);

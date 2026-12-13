@@ -140,9 +140,9 @@ These mod checks are spread across CS today. The batch leads move the ones their
 - Moved (actors batch), detection through the registry; the workarounds stay where they are:
   - `src/Simulation/Lane/Lane.cpp` (`Free()`): the free publication's read windows for CBPC (`cbp.dll`) and HDT-SMP (`hdtSMP64.dll`).
   - `src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp`: the same two, logged at install.
-  - `src/Simulation/Lane/Physics.cpp` (data loaded): the Havok async block list is `Compat::HavokAsyncBlock()` (PLANCK;
+  - `src/Simulation/Lane/Physics.cpp` (data loaded): the mods whose use of the Havok world is not checked are `Compat::UncheckedHavokMods()` (PLANCK;
     SmoothCam, True Directional Movement and Precision left it, see the render and actors findings and `src/Compat/Precision.cpp`). While one is loaded,
-    async acts as queue.
+    every lane step runs inside its pass: the main rate falls, and the combination is not tested.
   - `src/Simulation/Lane/PhysicsCost.cpp`: Improved Camera for the lease wait.
 - Moved (render batch), now `Compat::IsLoaded`: Improved Camera in `src/Simulation/Lane/PhysicsCost.cpp` and in DCLF's
   `Integrations/ImprovedCamera/`, EVLaS in `src/Features/SkySync.cpp`, K747's LOD wind in `src/Features/TreeWind.cpp`, SSE
@@ -400,7 +400,7 @@ substantial change).
   - Not an async-step risk: its casts run only in the player phase, which the async step never overlaps.
   - With `cs.havok_split=async` and SmoothCam alone, async ran (`[Physics] async on`, 1797 steps in the tail) and the run
     passed (`nv-sc-async`).
-  - It is off the default block list now (`Compat::HavokAsyncBlock()`: PLANCK).
+  - It is off the default block list now (`Compat::UncheckedHavokMods()`: PLANCK).
 
 **FLICK.**
 

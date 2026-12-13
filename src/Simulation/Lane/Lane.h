@@ -50,7 +50,7 @@ namespace Simulation::Lane
 	void JoinTail();
 
 	/**
-	* @brief The Havok step proper of a tail step (async) begins or ends, on its thread. The Cell animations job's
+	* @brief The Havok step proper of a tail step begins or ends, on its thread. The Cell animations job's
 	* writer span lets the read window open while the step runs, since the step writes only Havok state, which CS's capture does not
 	* read live; it takes the span back at the step's end.
 	*/
@@ -58,7 +58,7 @@ namespace Simulation::Lane
 	void StepProperEnds() noexcept;
 
 	/**
-	* @brief A tail thread of an async step: a_call(a_arg) runs at the join on the main thread instead, right
+	* @brief A tail thread of an overlapped step: a_call(a_arg) runs at the join on the main thread instead, right
 	* after the player's Ragdoll post physics, with the lane step's time and as a job thread would run it. One slot; a later call
 	* replaces an earlier one that has not run. False on any other thread or step: the caller runs the work itself.
 	*/

@@ -90,8 +90,8 @@ class Table:
 TABLES = (
     Table("src/EngineZones.cpp", "kSites", {0: ("se",), 2: ("se",), 3: AE_BOTH, 5: AE_BOTH}, ("REL::ID(parent)", "REL::ID(callee)")),
     Table("src/Simulation/Lane/LaneListWatch.cpp", "g_releaseSites", {0: AE_BOTH}, ("REL::ID(site.id)",)),  # Install is AE only
-    Table("src/Simulation/Lane/LaneTailReads.cpp", "kReadSites", {0: ("se",), 1: AE_BOTH}, ("REL::RelocationID(site.se, site.ae)",)),
-    Table("src/Simulation/Lane/LaneTailReads.cpp", "kAsyncReadSites", {0: ("se",), 1: AE_BOTH}, ("REL::RelocationID(site.se, site.ae)",)),
+    Table("src/Simulation/Lane/LaneTailReads.cpp", "kReadSites", {0: ("se",), 1: AE_BOTH}, ()),
+    Table("src/Simulation/Lane/LaneTailReads.cpp", "kStepReadSites", {0: ("se",), 1: AE_BOTH}, ()),
     # Compared with the id Tripwire finds for a caller, not resolved: a miss means the function is never recognised.
     Table("src/RenderGraph/Engine/Flush/Flush.cpp", "kDrawFunctions", {0: ("se",), 1: AE_BOTH}, ()),
 )

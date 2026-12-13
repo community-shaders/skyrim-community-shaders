@@ -203,14 +203,13 @@ namespace Simulation::Lane
 					s.joinWorkNs.load() / 1e6 / joins, s.resetsSkipped.load(), s.uiPumps.load(), s.windows.load(), s.windowWaits.load(), s.windowWaitNs.load() / 1e6 / windows,
 					s.windowWaitMaxNs.load() / 1e6, s.writers.load(), s.writerWaits.load(), s.writerWaitNs.load() / 1e6, s.windowBreaches.load(), s.mountedJoins.load(), skipped, g_npcRootWrites.load(), g_nodeWrites.load(),
 					g_npcRootWritesBeside.load()) +
-				       (g_async ? fmt::format("; async: {} steps, head jobs at a tick or pass start {} and at a join {} ({:.3f} ms after list 4's end on average, at most {:.3f}), joins that waited for "
-											  "list 4 {} ({:.3f} ms), step proper outside the writer span {} times ({} waited {:.3f} ms to take it back), player ragdoll post physics at the join {}, "
-											  "texture flips owed at the join {}",
-									  s.asyncSteps.load(), s.headsAtTick.load(), s.headsAtJoin.load(),
-									  s.headDelayNs.load() / 1e6 / (std::max<std::uint64_t>)(s.headsAtTick.load() + s.headsAtJoin.load(), 1), s.headDelayMaxNs.load() / 1e6,
-									  s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
-									  s.playerRagdolls.load(), s.flipsAtJoin.load()) :
-								  std::string{}) +
+				       fmt::format("; head jobs at a tick or pass start {} and at a join {} ({:.3f} ms after list 4's end on average, at most {:.3f}), joins that waited for "
+								   "list 4 {} ({:.3f} ms), step proper outside the writer span {} times ({} waited {:.3f} ms to take it back), player ragdoll post physics at the join {}, "
+								   "texture flips owed at the join {}",
+						   s.headsAtTick.load(), s.headsAtJoin.load(),
+						   s.headDelayNs.load() / 1e6 / (std::max<std::uint64_t>)(s.headsAtTick.load() + s.headsAtJoin.load(), 1), s.headDelayMaxNs.load() / 1e6,
+						   s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
+						   s.playerRagdolls.load(), s.flipsAtJoin.load()) +
 				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}; world batch ends put off {}, ended at a join {}; water collision updates put off {}, run at a join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load(), s.batchEndsDeferred.load(), s.batchEndsAtJoin.load(), s.waterDeferred.load(), s.waterAtJoin.load()) + SiteWindows() + WriteCallers();
 			}
 		}
