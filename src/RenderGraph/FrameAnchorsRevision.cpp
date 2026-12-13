@@ -401,6 +401,7 @@ namespace FrameAnchors
 			return;
 		auto lock = Guard();
 		auto& host = *state.host;
+		bool recording = false;
 		for (bool checked = false; left && !checked; --left) {
 			const auto d = next;
 			next = (next + 1) % kDeclared;
@@ -408,9 +409,13 @@ namespace FrameAnchors
 				state.declaredRecordings[d].cache.EraseIf([&](const SegmentRecording& a_kept) {
 					checked = true;
 					const auto& status = a_kept.LockedStatus();
+					recording |= !status.settled;
 					return status.Ready() && !status.recordings.empty() && status.recordings.front() &&
 					       !host.EpochRecordingBackingsCurrent(*status.recordings.front(), a_kept.key.slot);
 				});
 		}
+		// One still under way may have bound what a move left behind, and the next move may be far off. So its stage is checked again.
+		if (recording)
+			left = kDeclared;
 	}
 }
