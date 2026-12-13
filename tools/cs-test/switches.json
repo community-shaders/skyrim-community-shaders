@@ -1554,6 +1554,16 @@
 			"description": "0: a frame anchor mismatch is not fatal (it is in every build but the Release profile)"
 		},
 		{
+			"name": "CS_ORG_MOVE_LOAD",
+			"key": "org.move_load",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "<n>: a load for measuring what moves cost: n 256 KB textures move at each relocation commit, and the relocation mover drains blocks all the time"
+		},
+		{
 			"name": "CS_ORG_NATIVE",
 			"key": "org.native",
 			"type": "bool",
