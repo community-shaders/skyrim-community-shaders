@@ -129,33 +129,28 @@ struct DrawcallLimitFix : Feature
 
 	/**
 	 * @brief The occlusion maps, Skylighting's sky map and the precipitation mask, which DCLF draws in its shadow epoch.
-	 * OcclusionReady, before the shadow maps, decides whether DCLF draws a map this frame. OcclusionNeedsEngine, at the engine's
-	 * occlusion point, decides whether the engine must render it whole instead.
+	 * OcclusionReady, before the shadow maps, asks for a map this frame. OcclusionDrawn, at the engine's occlusion point, tells whether it
+	 * was drawn; one that was not is cleared there and holds no occluders. The engine renders both maps only without DCLF.
 	 */
 	enum OcclusionMap : std::uint32_t
 	{
 		kSkyOcclusion = 0,            // DCLF::Api::OcclusionMap::Sky
 		kPrecipitationOcclusion = 1,  // DCLF::Api::OcclusionMap::Precipitation
 	};
-	/**
-	 * @brief Before the shadow maps. Whether DCLF draws the map in this frame's shadow epoch.
-	 * An occluder still joining the map's phase is left out until it joins, never handed to the engine's cull.
-	 */
+	/** @brief Before the shadow maps. Whether this frame's shadow epoch draws the map. Occluders still joining are left out until they join. */
 	bool OcclusionReady(OcclusionMap a_map);
-	/**
-	 * @brief At the engine's occlusion point. Whether the engine must cull and render the map because DCLF did not draw it this frame.
-	 * The scene lists the frame's filter left out are put back first.
-	 */
-	bool OcclusionNeedsEngine(OcclusionMap a_map);
+	/** @brief At the engine's occlusion point. Whether the shadow epoch drew the map this frame. */
+	bool OcclusionDrawn(OcclusionMap a_map);
+	/** @brief Whether the maps are DCLF's to draw, so that the engine culls nothing for them. */
+	bool DrawsOcclusionMaps() const;
 	/** @brief Once the map's camera is set up, before RenderMask. DCLF's view of the map, from that camera. */
 	void OcclusionView(OcclusionMap a_map);
 	/** @brief Render thread, at Present. Whether to skip the present and keep the last frame, during a load without a loading menu. */
 	bool LoadHoldsPresents() const;
-	/** @brief After OcclusionNeedsEngine. The map is held by a load, so render it without the engine's cull. */
-	bool OcclusionHeld(OcclusionMap a_map) const;
 	/**
 	 * @brief Guest: renders the precipitation mask, for Skylighting at its two points or for DCLF alone without Skylighting.
-	 * With a_dclf, the engine's cull and registration are skipped except on a reference frame, and RenderMask sets the camera and clears it.
+	 * While the maps are DCLF's the engine's cull and registration are skipped, and RenderMask sets the camera and clears it. a_dclf: this
+	 * frame's shadow epoch draws it.
 	 * Native makes no engine call: the capture places the mask's camera and sets the rain emitter's projection (Snapshot::PrecipitationOcclusion),
 	 * so its callers only set up DCLF's view (OcclusionView).
 	 */
@@ -211,7 +206,6 @@ struct DrawcallLimitFix : Feature
 	/**
 	 * @brief Render thread. One of DCLF's epochs failed to build or prepare. Graph mode draws the world through DCLF, so this is fatal.
 	 */
-	static void OnGraphEpochFailed(std::string_view a_epoch, const std::string& a_error);
 
 	/** @brief The feature's state for the diagnostic capture. */
 	struct CaptureInfo

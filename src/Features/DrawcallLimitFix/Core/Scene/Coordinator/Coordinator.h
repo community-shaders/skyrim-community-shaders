@@ -229,8 +229,6 @@ namespace DCLF
 		void SetScenePassMode(bool a_full);
 		/** @brief Fallbacks that read what a pass writes must refuse while this is true. */
 		bool SceneTaskInFlight() const;
-		/** @brief The pump stopped for good and no scene pass runs again. */
-		bool ScenePumpFailed() const;
 		/** @brief The scene pump's state for a stall report: the running pass's thread (0 for none) and a line for the log. */
 		struct ScenePumpState
 		{

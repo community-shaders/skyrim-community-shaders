@@ -43,7 +43,7 @@ namespace DCLF::Scene
 			movedPruneFrame = sceneFrame;
 			std::erase_if(movedFrame, [&](const auto& a_entry) { return sceneFrame - a_entry.second > 1; });
 		}
-		moveGating = MoveEventsLive() && sceneFrame > moveUngatedThrough;
+		moveGating = sceneFrame > moveUngatedThrough;
 	}
 
 	const void* Coordinator::MoveKeyOf(const RE::BSGeometry& a_geometry, const RE::NiNode* a_categoryNode) const

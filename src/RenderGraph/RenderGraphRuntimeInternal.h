@@ -94,7 +94,7 @@ namespace RenderGraph::RuntimeDetail
 	* @brief A graph fault in graph mode ends the game. The engine's draws are withheld there and nothing else draws the frame.
 	* Outside graph mode (CS_ORG=0 or features, native D3D11, VR) the graph stays off and the game runs on D3D11.
 	*/
-	void FaultIsFatal(std::string_view a_what);
+	[[noreturn]] void FaultIsFatal(std::string_view a_what);
 }
 
 // The runtime's members name it unqualified.
@@ -344,9 +344,6 @@ struct RenderGraphRuntime::Impl
 	std::shared_ptr<rhi::TimelinePtr> frameWaitTimeline;  // FrameWaitTimeline
 	// Any device timeline, for NativeTimelinePoint. The frame-wait timeline cannot serve, since devices without a transfer family lack it.
 	rhi::TimelinePtr nativeTimelines;
-	std::atomic<bool> faulted = false;
-	// Segments whose failed epoch was logged, a bit each. Cleared when the segment submits again. Render thread.
-	std::uint64_t failedEpochsLogged = 0;
 	std::uint64_t copiesBusyLogged = 0; // segments whose published copies were all busy, logged once each
 
 	// The thread that drives the D3D11 immediate context (the one running epochs).

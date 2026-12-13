@@ -384,12 +384,8 @@ namespace DCLF::Features::Water::WaterScene
 		};
 		if (a_context.RegisterMaterialPort(port) != kMaterialKindWater)
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the water port did not take material kind 2 (Effects' port must register first, and no other before it)");
-		// SceneWriterFramework's material calls were required at PostPostLoad.
-		if (!SceneWriter::SubscribeCall(SWF_HOOK_WATER_NORMALS_UPDATE, &OnWaterNormalsUpdate))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the water material update hook after reporting the material calls installed");
-		// The property calls are required with the material calls.
-		if (!SceneWriter::SubscribeCall(SWF_HOOK_WATER_ADD, &OnWaterAdd, SWF_PHASE_POST) ||
-			!SceneWriter::SubscribeCall(SWF_HOOK_WATER_FLOWMAP, &OnWaterFlowmap, SWF_PHASE_POST))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the water setup hooks after reporting the property calls installed");
+		SceneWriter::FollowCall(SWF_HOOK_WATER_NORMALS_UPDATE, &OnWaterNormalsUpdate);
+		SceneWriter::FollowCall(SWF_HOOK_WATER_ADD, &OnWaterAdd, SWF_PHASE_POST);
+		SceneWriter::FollowCall(SWF_HOOK_WATER_FLOWMAP, &OnWaterFlowmap, SWF_PHASE_POST);
 	}
 }

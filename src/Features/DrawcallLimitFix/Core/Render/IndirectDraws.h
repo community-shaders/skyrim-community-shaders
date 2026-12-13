@@ -436,18 +436,15 @@ namespace DCLF
 		std::uint32_t ExecuteShadowFrame(std::uint32_t a_maps);
 
 		/**
-		 * @brief Occlusion maps such as Skylighting's sky map and the precipitation mask. When the shadow epoch cannot draw a map,
-		 * the engine's SetupMask registers its scene at its own occlusion point.
+		 * @brief Render thread. This frame's view of occlusion map a_view (Skylighting's sky map, the precipitation mask) from its camera,
+		 * before the shadow epoch draws it.
 		 */
 		void OcclusionView(std::uint32_t a_view, const RE::NiTransform& a_world, const RE::NiFrustum& a_frustum, const std::array<float, 4>& a_port);
-		bool OcclusionReady(std::uint32_t a_view) const;
 		/**
-		 * @brief Render thread. Whether occlusion map a_view, not ready, will be: a graph rebuild is requested, its layout is not captured
-		 * or not posted yet (the capture at the engine's draw of it posts it), or the active revision was made before the inputs that
-		 * posted it. False when the producer has seen the layout and
-		 * the installed shape still lacks it, or the map cannot be drawn at all.
+		 * @brief Render thread. Whether this frame's shadow epoch can draw occlusion map a_view. When not, a_missing names what is
+		 * missing, and is empty when the scene holds nothing to draw into a map.
 		 */
-		bool OcclusionPending(std::uint32_t a_view) const;
+		bool OcclusionReady(std::uint32_t a_view, std::string_view& a_missing) const;
 
 		const ShadowStats& GetShadowStats() const { return shadowStats; }
 		void ResetShadowStats() { shadowStats = {}; }

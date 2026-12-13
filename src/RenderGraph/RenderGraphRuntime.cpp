@@ -212,8 +212,6 @@ namespace RenderGraph::RuntimeDetail
 {
 	void FaultIsFatal(std::string_view a_what)
 	{
-		if (!RenderGraph::Engine::GraphMode())
-			return;
 		RenderGraph::Fatal(fmt::format("the render graph in {}", RenderGraph::Engine::Native::Requested() ? "native mode" : "guest mode"),
 			fmt::format("{}. Graph mode has no D3D11 path, so the game stops. Send CommunityShaders.log to the developers, or set CS_ORG=0 to play "
 						"without the render graph.",
@@ -305,7 +303,8 @@ bool RenderGraphRuntime::Initialize()
 		disabledReason = std::move(a_reason);
 		logger::info("[ORG] Render graph disabled: {}", disabledReason);
 		impl.reset();
-		FaultIsFatal(fmt::format("it could not start ({})", disabledReason));
+		if (RenderGraph::Mode::Graph())
+			FaultIsFatal(fmt::format("it could not start ({})", disabledReason));
 		return false;
 	};
 
@@ -587,8 +586,10 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			auto settings = org::runtime::GetOpenRenderGraphSettings();
 			settings.useAsyncCompute = asyncCompute;
 			settings.passShuffleSeed = std::strtoull(Switches::Value("CS_ORG_SHUFFLE_PASSES").c_str(), nullptr, 10);
+			settings.passOrder = Switches::Off("CS_ORG_LEVEL_ORDER") ? org::runtime::PassOrder::Authored : org::runtime::PassOrder::ByLevel;
 			org::runtime::SetOpenRenderGraphSettings(settings);
 			logger::info("[ORG] passes for the compute queue run on the {} queue", asyncCompute ? "compute" : "graphics");
+			logger::info("[ORG] passes run {}", settings.passOrder == org::runtime::PassOrder::ByLevel ? "by level" : "in authored order");
 			if (settings.passShuffleSeed)
 				logger::info("[ORG] passes that nothing orders are shuffled by seed {}", settings.passShuffleSeed);
 		}
@@ -718,9 +719,9 @@ void RenderGraphRuntime::InstallHostCallbacks(std::unique_ptr<Impl>& state)
 		// With CPU pipeline frames, a point retires only once its frames' signals did too.
 		RenderGraph::Frame::Retirement::NoteGraphSubmissionsRetired(a_submissions);
 	});
-	// One epoch failed to build or prepare. The others run on, and its owner decides what to do.
+	// One epoch failed to build or prepare.
 	state->host->SetEpochFailedCallback([this](const org::GraphHost::EpochFailure& a_failure) {
-		OnEpochFailed(a_failure.epoch, a_failure.keptGraph, a_failure.error);
+		OnEpochFailed(a_failure.epoch, a_failure.error);
 	});
 	// Every graph build pins the pipeline versions its recordings bind, so a shader reload never changes what a graph or a kept
 	// recording binds. The revision that carries a reload's ShaderGeneration adopts the rebuilt graphs.
@@ -793,10 +794,10 @@ void RenderGraphRuntime::MakeBuildManager(std::unique_ptr<Impl>& state)
 		return a_epoch < static_cast<std::uint32_t>(Segment::Count) ? std::string(Impl::SegmentLabel(static_cast<Segment>(a_epoch))) :
 		                                                              fmt::format("epoch {}", a_epoch);
 	};
-	// The frame anchors handle their own failed builds. Other epochs' owners hear of it like any epoch failure.
-	builds.onFailed = [this](std::uint32_t a_epoch, bool a_kept, const std::string& a_error) {
+	// The frame anchors report their own failed builds, with the clients in them.
+	builds.onFailed = [this](std::uint32_t a_epoch, bool, const std::string& a_error) {
 		if (!FrameAnchors::NamesOf(a_epoch))
-			OnEpochFailed(a_epoch, a_kept, a_error);
+			OnEpochFailed(a_epoch, a_error);
 	};
 	state->builds = RenderGraph::MakeBuildManager(std::move(builds));
 }
@@ -961,7 +962,7 @@ RenderGraphRuntime::~RenderGraphRuntime()
 
 bool RenderGraphRuntime::IsActive() const
 {
-	return impl && impl->host && !impl->faulted;
+	return impl && impl->host;
 }
 
 const std::string& RenderGraphRuntime::GetDisabledReason() const

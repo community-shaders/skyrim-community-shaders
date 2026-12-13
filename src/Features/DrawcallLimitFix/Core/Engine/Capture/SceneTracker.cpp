@@ -149,10 +149,9 @@ namespace DCLF
 			return;
 		LoadedCheck::Init();
 		AttachTimes::Init();
-		// PostPostLoad required SWF's structure capability before any hook was written.
-		if (!SceneWriter::Subscribe(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached) || !SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHING, &OnChildDetaching) ||
-			!SceneWriter::Subscribe(SWF_EVENT_CHILD_DETACHED, &OnChildDetached, SWF_PHASE_POST))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the child-edit subscriptions after reporting them installed");
+		SceneWriter::Follow(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached);
+		SceneWriter::Follow(SWF_EVENT_CHILD_DETACHING, &OnChildDetaching);
+		SceneWriter::Follow(SWF_EVENT_CHILD_DETACHED, &OnChildDetached);
 		installed = true;
 		logger::info("[DCLF] Scene tracking subscribed to SceneWriterFramework's child edits");
 		// The parentless roots the portal graphs draw join and leave the world through their list, not a child edit.

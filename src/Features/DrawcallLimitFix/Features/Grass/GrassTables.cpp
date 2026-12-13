@@ -377,7 +377,7 @@ namespace DCLF::Features::Grass
 			const std::uint64_t instances = std::min({ a_sealed.Of(*a_tables.instances).units, a_sealed.Of(*a_tables.owners).units, a_sealed.Of(*a_tables.frame).units,
 				a_sealed.Of(*a_tables.visible).units });
 			return a_mirror.InstanceSlots() <= instances && a_mirror.ShapeSlots() <= a_sealed.Of(*a_tables.shapes).units &&
-			       a_mirror.BucketSlots() <= std::min<std::uint64_t>(a_sealed.Of(*a_tables.buckets).units, kMaxBuckets) &&
+			       a_mirror.BucketSlots() <= a_sealed.Of(*a_tables.buckets).units &&
 			       a_mirror.MeshSlots() <= a_sealed.Of(*a_tables.meshes).units;
 		}
 
@@ -536,12 +536,10 @@ namespace DCLF::Features::Grass
 				a_tables.sentInstanceSlots = a_mirror.InstanceSlots();
 				a_tables.sentShapeSlots = a_mirror.ShapeSlots();
 				a_tables.sentBucketSlots = a_mirror.BucketSlots();
-			} else if (a_mirror.BucketSlots() > kMaxBuckets)
-				++a_tables.overBuckets;
-			else
+			} else
 				++a_tables.outgrown;
 			++a_tables.uploads;
-			WriteDrawRow(a_sealed, a_mirror, a_tables, a_uploads, a_owned && a_mirror.BucketSlots() <= kMaxBuckets, a_frame);
+			WriteDrawRow(a_sealed, a_mirror, a_tables, a_uploads, a_owned, a_frame);
 		}
 
 		void Commit(const Api::CommitContext& a_commit)

@@ -66,7 +66,6 @@ namespace DCLF::Features::Grass
 
 	/**
 	 * @brief One capture event. Remove fires for every BSMultiStreamInstanceTriShape destroyed, grass or not.
-	 * Rejected means the engine still draws the group, so the family must stay the engine's while it lives.
 	 */
 	struct Event
 	{
@@ -74,8 +73,7 @@ namespace DCLF::Features::Grass
 		{
 			Add,
 			RemoveGroup,
-			Remove,
-			Rejected
+			Remove
 		};
 		Kind kind = Kind::Add;
 		std::uint64_t seq = 0;        // orders a shape's events across the capture's threads
@@ -108,10 +106,9 @@ namespace DCLF::Features::Grass
 	/** @brief A mirrored shape's groups by engine index, with the seq that last set each. */
 	struct Shape
 	{
-		static constexpr std::uint32_t kRejected = ~0u;
 		struct GroupSlot
 		{
-			std::uint32_t slot = kRejected;
+			std::uint32_t slot = 0;
 			std::uint64_t seq = 0;
 		};
 		ankerl::unordered_dense::map<std::uint32_t, GroupSlot> slots;
@@ -162,7 +159,7 @@ namespace DCLF::Features::Grass
 
 	struct Stats
 	{
-		std::uint64_t adds = 0, removes = 0, groupRemoves = 0, stale = 0, rejected = 0;
+		std::uint64_t adds = 0, removes = 0, groupRemoves = 0, stale = 0;
 	};
 
 	/**
@@ -188,8 +185,6 @@ namespace DCLF::Features::Grass
 		std::uint64_t InstanceCount() const { return instanceCount; }
 		std::size_t BucketCount() const { return bucketIndex.size(); }
 		std::size_t MeshCount() const { return meshes.size(); }
-		/** @brief Live groups the engine still draws, which keep the family the engine's. */
-		std::size_t RejectedLive() const { return rejectedGroups; }
 		/** @brief Summed engine frame time for the spawn fade, like Grass Optimizations' timeAccum. */
 		float FadeClock() const { return fadeClock; }
 		Stats TakeStats() { return std::exchange(stats, {}); }
@@ -263,7 +258,6 @@ namespace DCLF::Features::Grass
 		// Removal seq and the drain it happened in, so stale events after a removal are dropped.
 		ankerl::unordered_dense::map<const void*, std::pair<std::uint64_t, std::uint32_t>> tombstones;
 		ankerl::unordered_dense::map<GroupKey, std::pair<std::uint64_t, std::uint32_t>, GroupKeyHash> groupTombstones;
-		std::size_t rejectedGroups = 0;
 		std::uint32_t lodPending = 0;
 		std::vector<std::shared_ptr<const void>> retired;
 		std::uint32_t drains = 0;

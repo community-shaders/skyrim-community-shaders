@@ -568,17 +568,9 @@ namespace DCLF::Scene
 	void FrameView::PostAccumulateInputs()
 	{
 		DCLF_ZONE("CS.DCLF.Accumulate.Inputs");
-		DrainCapture();
+		if (auto& capture = PassCapture::Get(); capture.Installed())
+			capture.TakeFrameStats();
 		PostAncestorMap();
-	}
-
-	void FrameView::DrainCapture()
-	{
-		auto& capture = PassCapture::Get();
-		if (!capture.Installed())
-			return;
-		// Always drained, since the buffer is fixed-capacity and would overflow. Nothing reads it.
-		(void)capture.Drain();
 	}
 
 	void FrameView::PostAncestorMap()

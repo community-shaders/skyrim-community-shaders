@@ -13,7 +13,7 @@ namespace DCLF::WholeCull
 	{
 		constexpr std::array<const char*, static_cast<std::size_t>(Reason::Count)> kReasonNames{ "sun cascade not covered",
 			"sun cascade not covered, no exclusion", "point light not covered", "point light past the mask's 32", "spot light not covered",
-			"spot light past the mask's 32", "main camera without a snapshot", "occlusion map not taken" };
+			"spot light past the mask's 32", "main camera without a snapshot" };
 		std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Reason::Count)> wholeCulls{};
 		std::array<std::atomic<bool>, static_cast<std::size_t>(Reason::Count)> wholeWarned{};
 	}

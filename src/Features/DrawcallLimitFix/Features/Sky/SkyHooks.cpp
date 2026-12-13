@@ -1,8 +1,8 @@
-// Engine-side hooks for the sky family (docs/development/engine/sky.md). At the engine's sky batch and cloud layer calls the draws are computed
-// from the passes the engine registered (SkyNative.cpp), and the engine's calls find nothing of the sky to draw. In native the main
-// view's sky and cloud layers come from the sky root at the sky batch, not from the registrations. The sun's occlusion
-// query draw is computed in place of the engine's call. A water reflection face drawn without the engine's face render gets its
-// run from PrepareFace and SubmitFace. Render thread only.
+// Engine-side hooks for the sky family (docs/development/engine/sky.md). At the main pass's sky batch the sky's and the cloud
+// layers' draws are computed from the sky root (SkyNative.cpp), and the engine's calls find nothing of the sky to draw. A reflection
+// face the engine renders takes them from the passes it registered. The sun's occlusion query draw is computed in place of the
+// engine's call. A water reflection face drawn without the engine's face render gets its run from PrepareFace and SubmitFace. Render
+// thread only.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
@@ -62,30 +62,12 @@ namespace DCLF::Features::Sky
 			return log;
 		}
 
-		/**
-		 * @brief A sky batch whose run waits for the cloud group's call, on the render thread. The batch's draws are computed and the
-		 * cloud layers are added at the cloud group, so sky and clouds are one run in engine order.
-		 */
-		struct Pending
+		/** @brief The formats of the batch's targets. */
+		struct TargetFormats
 		{
-			std::shared_ptr<Run> run;
-			std::array<std::uint32_t, 3> colourFormats{};  // the main pass's targets, or the face's (one)
-			std::uint32_t depthFormat = 0;
-			// Geometry group 13 when the run also takes the cloud layers. Set while the run waits for its call.
-			const RE::BSBatchRenderer::GeometryGroup* cloudGroup = nullptr;
-			// Set when the cloud group's call did not follow a waiting sky batch, for example another hook at that site.
-			bool broken = false;
-			RE::BSShaderAccumulator* accumulator = nullptr;  // the sky batch's, for the cloud layers' draws
-			// Native: the main pass's geometry group 13 when the sky batch's run already holds the cloud layers from the sky root. Its
-			// call then finds no cloud layer to draw.
-			const RE::BSBatchRenderer::GeometryGroup* drawnClouds = nullptr;
+			std::array<std::uint32_t, 3> colours{};  // the main pass's targets, or the face's (one)
+			std::uint32_t depth = 0;
 		};
-
-		Pending& GetPending()
-		{
-			static Pending pending;
-			return pending;
-		}
 
 		/** @brief The face draws that could not be submitted, each reason logged once. */
 		Family::RefusalLog& FaceFailures()
@@ -170,7 +152,7 @@ namespace DCLF::Features::Sky
 		 * @brief Reads the batch's view, targets and inputs, for a water reflection face or the main GBuffer pass.
 		 * Returns false for anything else, which stays the engine's.
 		 */
-		bool CurrentShape(const void* a_accumulator, Shape& a_shape, Run& a_run, PublishedInputIds& a_published, Pending& a_pending)
+		bool CurrentShape(const void* a_accumulator, Shape& a_shape, Run& a_run, PublishedInputIds& a_published, TargetFormats& a_formats)
 		{
 			// Native's RenderWorld: the main pass's targets come from CS's frame, not the shadow state.
 			const auto* world = ::RenderGraph::Engine::Native::WorldPass::Current();
@@ -184,21 +166,20 @@ namespace DCLF::Features::Sky
 				return false;
 			}
 			a_shape.cloudShadows = cloudShadows.loaded;
-			a_shape.clouds = Address::kCloudGroup.Known();
 			if (!ResolveHeaders(a_run.headerIndices, a_run.owners, a_published))
 				return false;
 			a_shape.depth = world ? world->depth : static_cast<std::int32_t>(rss.depthStencil);
 			if (!IsDepth(a_shape.depth))
 				return false;
-			a_pending.colourFormats = {};
-			a_pending.depthFormat = FormatOf(depths[a_shape.depth].views[0]);
+			a_formats.colours = {};
+			a_formats.depth = FormatOf(depths[a_shape.depth].views[0]);
 
 			if (!world && rss.cubeMapRenderTarget == static_cast<std::uint32_t>(RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS)) {
 				a_shape.view = View::Face;
 				a_run.face = rss.cubeMapRenderTargetView;
 				const auto& cube = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS];
-				a_pending.colourFormats[0] = FormatOf(cube.cubeSideRTV[0]);
-				return a_run.face < 6 && a_pending.colourFormats[0] && a_shape.depth == static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS);
+				a_formats.colours[0] = FormatOf(cube.cubeSideRTV[0]);
+				return a_run.face < 6 && a_formats.colours[0] && a_shape.depth == static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS);
 			}
 			if (!world && rss.cubeMapRenderTarget != static_cast<std::uint32_t>(-1))
 				return false;
@@ -212,26 +193,26 @@ namespace DCLF::Features::Sky
 				a_shape.colours[i] = world ? world->colours[i] : static_cast<std::int32_t>(rss.renderTargets[i]);
 				if (!IsTarget(a_shape.colours[i]))
 					return false;
-				a_pending.colourFormats[i] = FormatOf(targets[a_shape.colours[i]].RTV);
-				if (!a_pending.colourFormats[i])
+				a_formats.colours[i] = FormatOf(targets[a_shape.colours[i]].RTV);
+				if (!a_formats.colours[i])
 					return false;
 			}
 			// t17 is the scene depth CS binds. Any engine depth other than the prepass copy, the depth target or Terrain Blending's is refused.
 			auto* sceneDepth = Util::GetCurrentSceneDepthSRV(true);
 			const auto engineDepth = DepthOfView(sceneDepth);
 			if (engineDepth == static_cast<std::int32_t>(kSceneDepth))
-				return a_pending.depthFormat != 0;
+				return a_formats.depth != 0;
 			if (engineDepth >= 0) {
 				if (engineDepth != a_shape.depth) {
 					Refusals().Report(std::format("a main batch whose scene depth (t17) is engine depth {}", engineDepth), "the client imports the Z-prepass copy");
 					return false;
 				}
 				a_run.sceneDepthNull = true;
-				return a_pending.depthFormat != 0;
+				return a_formats.depth != 0;
 			}
 			if (!sceneDepth) {
 				a_run.sceneDepthNull = true;
-				return a_pending.depthFormat != 0;
+				return a_formats.depth != 0;
 			}
 			a_published.sceneDepth = PublishedResources::ExportedId(sceneDepth);
 			// Terrain Blending's D3D11 depth is read by heap index. Without it the sun's depth test read zero and hid the sun.
@@ -245,7 +226,7 @@ namespace DCLF::Features::Sky
 				a_run.sceneDepthIndex = binding.index;
 				a_run.owners.push_back(std::move(binding.owner));
 			}
-			return a_pending.depthFormat != 0;
+			return a_formats.depth != 0;
 		}
 
 		/**
@@ -297,68 +278,17 @@ namespace DCLF::Features::Sky
 		}
 
 		/**
-		 * @brief Geometry group 13 when the run can take its cloud layers: a pass list whose sky passes are BSSkyShader TriShapes after
-		 * any sky-object effects. FinishAccumulating calls the group exactly when it is non-null with flag 1 set (SE 99938 +0x260,
-		 * AE 106583 +0x259).
-		 */
-		const RE::BSBatchRenderer::GeometryGroup* CloudGroupOf(RE::BSShaderAccumulator* a_accumulator, View a_view)
-		{
-			// BSShaderAccumulator::batchRenderer is at +0x130 on SE and AE.
-			const auto* batch = a_accumulator->GetRuntimeData()->batchRenderer;
-			const auto* group = batch ? batch->geometryGroups[kCloudGeometryGroup] : nullptr;
-			if (!group || !group->passList.head)
-				return nullptr;
-			const char* reason = nullptr;
-			if (!(group->flags & 1))
-				reason = "it is not a pass list";
-			// Sky-object effects (accumulation hint 0x12, BSEffectShader) are registered at the group's head, before the cloud layers:
-			// the engine draws them first, and the run draws the cloud layers after them. One after a cloud layer would break that order.
-			bool sky = false;
-			for (const auto* pass = group->passList.head; pass && !reason; pass = pass->passGroupNext) {
-				if (!pass->geometry)
-					continue;
-				if (!pass->shader || pass->shader->shaderType.get() != RE::BSShader::Type::Sky) {
-					if (sky)
-						reason = "it holds a pass of another shader after a cloud layer";
-					continue;
-				}
-				sky = true;
-				if (pass->geometry->GetType().get() != RE::BSGeometry::Type::kTriShape)
-					reason = "it holds a sky pass that is not a TriShape";
-			}
-			if (!reason)
-				return group;
-			static Family::RefusalLog log("[DCLF] sky: the engine draws the cloud layers this batch");
-			log.Report(std::format("{} view: {}", NameOf(a_view), reason));
-			return nullptr;
-		}
-
-		/** @brief Ends a waiting run and submits it. */
-		void Finish(Pending& a_pending)
-		{
-			a_pending.cloudGroup = nullptr;
-			a_pending.accumulator = nullptr;
-			SubmitRun(std::move(a_pending.run));
-		}
-
-		/**
 		 * @brief The sky batch: FinishAccumulating's RenderBatches of the sky techniques (SE 99938 +0x247, AE 106583 +0x237) for the main
-		 * GBuffer pass and the engine's reflection faces, or native's RenderWorld driver for the main pass (a_engine null). The draws are
-		 * computed from the registered passes (native's main view: from the sky root), and the engine's call finds no sky pass to draw.
+		 * GBuffer pass and the engine's reflection faces, or native's RenderWorld driver for the main pass (a_engine null). The sky's draws
+		 * and its cloud layers' are computed here, the main view's from the sky root and a face's from the registered passes. The engine's
+		 * sky batch and the cloud group's call right after it (SE +0x284, AE +0x274) find no sky pass to draw.
 		 */
 		void SkyBatchPoint(void* a_accumulator, std::uint32_t a_flags, const std::function<void()>* a_engine)
 		{
-			auto& pending = GetPending();
 			static REL::Relocation<void**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
 			std::optional<::RenderGraph::Engine::Native::WorldPass::Scope> world;
 			if (a_accumulator == *mainAccumulator)
 				world.emplace(::RenderGraph::Engine::Native::WorldPass::Point::SkyBatch);
-			// If another hook kept the cloud group's call from coming, finish late and never wait for the group again.
-			if (pending.cloudGroup) {
-				if (!std::exchange(pending.broken, true))
-					logger::error("[DCLF] sky: the cloud group was not drawn after a sky batch that waited for it (another hook at its call?); the engine draws the cloud layers from now on");
-				Finish(pending);
-			}
 			// Native's driver makes no engine call: a batch the graph cannot take draws nothing there.
 			const auto engineDraws = [&] {
 				if (a_engine)
@@ -372,41 +302,36 @@ namespace DCLF::Features::Sky
 			Shape shape;
 			auto run = std::make_shared<Run>();
 			PublishedInputIds published;
-			if (!CurrentShape(a_accumulator, shape, *run, published, pending) || !SkyDraws::CanTake(shape) ||
+			TargetFormats formats;
+			if (!CurrentShape(a_accumulator, shape, *run, published, formats) || !SkyDraws::CanTake(shape) ||
 				!ReadInputs(shape.view, published, run->headerIndices, run->sceneDepthIndex, run->physSky, run->owners)) {
 				SkyDraws::Keep(std::move(run->owners));
 				return engineDraws();
 			}
 			run->view = shape.view;
 			auto* accumulator = static_cast<RE::BSShaderAccumulator*>(a_accumulator);
-			const Native::BatchInputs inputs{ shape.view, pending.colourFormats, pending.depthFormat, a_flags, run->physSky };
+			const Native::BatchInputs inputs{ shape.view, formats.colours, formats.depth, a_flags, run->physSky };
 			std::string why;
-			// Native draws the main view's sky from the sky root, with its cloud layers, not from the engine's registrations.
-			const bool fromRoot = shape.view == View::Main && ::RenderGraph::Engine::Native::Active();
 			// The leases go straight to the run: a failed build's leases are only held a frame longer.
-			const bool built = fromRoot ? Native::BuildMain(accumulator, inputs, run->draws, run->owners, why) : Native::BuildBatch(accumulator, inputs, run->draws, run->owners, why);
+			const bool built = shape.view == View::Main ? Native::BuildMain(accumulator, inputs, run->draws, run->owners, why) :
+			                                              Native::BuildRegisteredFace(accumulator, inputs, run->draws, run->owners, why);
 			if (!built || run->draws.size() > kMaxRunDraws) {
 				Refusals().Report(std::format("a {} batch", NameOf(shape.view)), why.empty() ? std::string("more draws than one run holds") : why);
 				SkyDraws::Keep(std::move(run->owners));
 				return engineDraws();
 			}
 			if (a_engine) {
+				// The engine's cloud call comes next: its list keeps only the sky-object effects, which are not the sky family's.
+				Native::DetachClouds(accumulator);
 				auto detached = Native::DetachBatch(accumulator);
 				(*a_engine)();
 				Native::Reattach(detached);
 			}
-			pending.run = std::move(run);
-			pending.cloudGroup = shape.clouds && !pending.broken && !fromRoot ? CloudGroupOf(accumulator, shape.view) : nullptr;
-			// The engine's cloud group call comes next and must find the drawn cloud layers detached. Native's driver makes no such call.
-			if (fromRoot && a_engine) {
-				const auto* batchRenderer = accumulator->GetRuntimeData()->batchRenderer;
-				pending.drawnClouds = batchRenderer ? batchRenderer->geometryGroups[kCloudGeometryGroup] : nullptr;
-			}
-			if (pending.cloudGroup) {
-				pending.accumulator = accumulator;
-				return;
-			}
-			Finish(pending);
+			auto& cloudShadows = globals::features::cloudShadows;
+			for (const auto& draw : run->draws)
+				if (draw.occlusion)
+					cloudShadows.NoteGraphCloudLayer(static_cast<int>(run->face), draw.layer);
+			SubmitRun(std::move(run));
 		}
 
 		/** @brief The engine's sky batch call (SkyBatchPoint). */
@@ -416,52 +341,6 @@ namespace DCLF::Features::Sky
 			{
 				const std::function<void()> engine = [&] { func(a_accumulator, a_first, a_last, a_flags, a_group); };
 				SkyBatchPoint(a_accumulator, a_flags, &engine);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/**
-		 * @brief Hook on the RenderPersistentPassList of geometry group 13 (SE 99938 +0x284, AE 106583 +0x274). Adds the cloud layers to
-		 * a waiting sky batch's run, so sky and clouds draw in engine order. The engine's call then draws only the sky-object effects.
-		 */
-		struct CloudGroup
-		{
-			static void thunk(RE::BSBatchRenderer::GeometryGroup* a_group, std::uint32_t a_flags)
-			{
-				auto& pending = GetPending();
-				if (pending.drawnClouds && pending.drawnClouds == a_group) {
-					pending.drawnClouds = nullptr;
-					Native::DetachClouds(a_group);
-					func(a_group, a_flags);
-					return;
-				}
-				if (!pending.cloudGroup || pending.cloudGroup != a_group || !pending.run) {
-					func(a_group, a_flags);
-					return;
-				}
-				auto& run = *pending.run;
-				const Native::BatchInputs inputs{ run.view, pending.colourFormats, pending.depthFormat, a_flags, run.physSky };
-				std::string why;
-				std::int32_t lastLayer = -1;
-				std::vector<Draw> clouds;
-				if (!Native::BuildClouds(pending.accumulator, a_group, inputs, lastLayer, clouds, run.owners, why) || run.draws.size() + clouds.size() > kMaxRunDraws) {
-					static Family::RefusalLog log("[DCLF] sky: the engine draws the cloud layers");
-					log.Report(std::format("a {} cloud group", NameOf(run.view)), why.empty() ? std::string("more draws than one run holds") : why);
-					// The sky batch's run first, as the engine drew it before the cloud layers.
-					Finish(pending);
-					func(a_group, a_flags);
-					return;
-				}
-				auto& cloudShadows = globals::features::cloudShadows;
-				run.draws.reserve(run.draws.size() + clouds.size());
-				for (auto& draw : clouds) {
-					if (draw.occlusion)
-						cloudShadows.NoteGraphCloudLayer(static_cast<int>(run.face), draw.layer);
-					run.draws.push_back(std::move(draw));
-				}
-				Native::DetachClouds(a_group);
-				func(a_group, a_flags);
-				Finish(pending);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -564,10 +443,6 @@ namespace DCLF::Features::Sky
 			{
 				if (!Queries::Active() || !SkyDraws::HasSunClient()) {
 					func(a_accumulator, a_geometry, a_query, a_camera);
-					return;
-				}
-				if (GetPending().cloudGroup) {
-					SunSkips().Report("a sun query between a sky batch and its cloud layers: the engine's call is left out");
 					return;
 				}
 				// The accumulator's three query entries at +0x70, 0x18 apart: the ring entry, two counts and the pending flag (+0x14).
@@ -763,7 +638,6 @@ namespace DCLF::Features::Sky
 		shape.view = View::Face;
 		shape.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS);
 		shape.cloudShadows = cloudShadows.loaded;
-		shape.clouds = Address::kCloudGroup.Known();
 		if (!SkyDraws::CanTake(shape)) {
 			a_why = "the faces' client does not take a face now";
 			return nullptr;
@@ -837,8 +711,6 @@ namespace DCLF::Features::Sky
 		if (!known)
 			return;
 		HookSites::RequireCall("the sky batch (FinishAccumulating's RenderBatches of the sky techniques)", REL::Offset(Address::kSkyBatch).address());
-		if (Address::kCloudGroup.Known())
-			HookSites::RequireCall("the cloud group (FinishAccumulating's RenderPersistentPassList of group 13)", REL::Offset(Address::kCloudGroup).address());
 		if (!::RenderGraph::Engine::Native::Requested() && Address::kGlareBatch.Known())
 			HookSites::RequireCall("the sun glare's batch (the post-resolve's last RenderBatches)", REL::Offset(Address::kGlareBatch).address());
 	}
@@ -855,9 +727,6 @@ namespace DCLF::Features::Sky
 			return;
 		}
 		stl::write_thunk_call<SkyBatch>(REL::Offset(Address::kSkyBatch).address());
-		const bool clouds = Address::kCloudGroup.Known();
-		if (clouds)
-			stl::write_thunk_call<CloudGroup>(REL::Offset(Address::kCloudGroup).address());
 		// Guest's engine context drops the engine's glare draw, so the glare's client draws it. Native makes no engine call there.
 		const bool glare = !::RenderGraph::Engine::Native::Requested() && Address::kGlareBatch.Known();
 		if (glare)
@@ -869,6 +738,6 @@ namespace DCLF::Features::Sky
 		// Its capture runs only in native.
 		InstallSunQuery();
 		Family::AddSetup("sky", [] { return SkyDraws::Setup(); });
-		logger::info("[DCLF] sky: hooks installed (the sky batch{}{})", clouds ? ", the cloud group" : "", glare ? ", the sun glare's batch" : "");
+		logger::info("[DCLF] sky: hooks installed (the sky batch{})", glare ? ", the sun glare's batch" : "");
 	}
 }

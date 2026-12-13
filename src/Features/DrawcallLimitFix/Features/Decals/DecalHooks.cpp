@@ -34,8 +34,7 @@ namespace DCLF::Features::Decals
 
 	void InstallDecalHooks()
 	{
-		if (!SceneWriter::SubscribeCall(SWF_HOOK_DECAL_ARRAY_EDIT, &OnDecalArrayEdit, SWF_PHASE_POST))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the decal array edits after reporting them installed");
+		SceneWriter::FollowCall(SWF_HOOK_DECAL_ARRAY_EDIT, &OnDecalArrayEdit, SWF_PHASE_POST);
 	}
 
 	void RegisterDecalCapture(Api::InstallContext& a_context)

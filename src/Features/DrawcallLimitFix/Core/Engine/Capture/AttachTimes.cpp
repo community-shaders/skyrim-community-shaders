@@ -176,9 +176,8 @@ namespace DCLF::AttachTimes
 	{
 		if (!On())
 			return;
-		SceneWriter::SubscribeCall(SWF_HOOK_OBJECT_UPDATE, &OnObjectUpdate, SWF_PHASE_PRE);
-		if (SceneWriter::Has(SWF_CAP_LOADED_3D))
-			SceneWriter::Subscribe(SWF_EVENT_3D_LOADED, &OnLoaded);
+		SceneWriter::FollowCall(SWF_HOOK_OBJECT_UPDATE, &OnObjectUpdate, SWF_PHASE_PRE);
+		SceneWriter::Follow(SWF_EVENT_3D_LOADED, &OnLoaded);
 		::Testing::RegisterExitReport(&Write);
 		logger::info("[DCLF] attach times: every attach and every handler is timed");
 	}

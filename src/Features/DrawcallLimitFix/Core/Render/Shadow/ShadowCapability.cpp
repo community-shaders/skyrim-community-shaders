@@ -162,29 +162,12 @@ namespace DCLF
 						}
 					// Caster modes are sun, spot (clamped) and point (paraboloid). No view uses the plain mode.
 					i.readyModes[kSunShadowMode] = i.readyModes[kParabolicShadowMode] = true;
-					// Both occlusion maps draw into the precipitation occlusion target, in its format.
-					if (auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer))
-						if (auto* view = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP].views[0]) {
-							D3D11_DEPTH_STENCIL_VIEW_DESC desc{};
-							view->GetDesc(&desc);
-							for (std::uint32_t v = 0; v < kOcclusionViews; ++v) {
-								i.occlusion[v].dsvFormat = desc.Format;
-								i.readyModes[OcclusionModeOf(v)] = true;
-							}
-							// Import now, in the maps' import order. A later import would rebuild the graph mid-play.
-							for (const auto map : Extensions::ShadowViewsSet().importOrder) {
-								const auto v = static_cast<std::uint32_t>(map);
-								const auto& entry = Extensions::OcclusionMapOf(v);
-								if (!entry.registered)
-									continue;
-								ID3D11Texture2D* texture = nullptr;
-								ID3D11DepthStencilView* dsv = nullptr;
-								(void)i.ImportOcclusionTarget(v, texture, dsv);
-							}
-						}
-					i.NoteCapability(false, "the casters' and occlusion maps' modes and the catalog set up");
+					i.NoteCapability(false, "the casters' modes and the catalog set up");
 				}
 			}
+			// Before the placements' imports: a later one would rebuild the graph mid-play.
+			if (i.shadowCatalogBuilt && !i.occlusionPlaced)
+				i.PlaceOcclusionMaps();
 			if (i.shadowCatalogBuilt && i.shadowPlacements.empty() && i.BuildShadowPlacements())
 				i.NoteCapability(false, fmt::format("{} shadow view placements set up", i.shadowPlacements.size()));
 			if (i.shadowCatalogBuilt && !i.shadowPlacements.empty() && i.shadowTargetFormat != DXGI_FORMAT_UNKNOWN) {

@@ -39,7 +39,6 @@ namespace DCLF::Features::TreeWind::TreeWalk
 		moveWriter = a_context.ReserveMoveWriter("tree animation");
 		SKSE::GetTrampoline().write_call<5>(site, reinterpret_cast<std::uintptr_t>(&Walked));
 		REL::safe_write(site + 5, std::uint8_t{ 0x90 });
-		Extensions::MoveWriterInstalled(moveWriter);
 		installed = true;
 		logger::info("[DCLF] tree manager walk: its trees' update pass followed by a move event");
 	}

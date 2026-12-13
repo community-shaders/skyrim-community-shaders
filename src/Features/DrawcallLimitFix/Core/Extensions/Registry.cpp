@@ -1115,8 +1115,7 @@ namespace DCLF::Extensions
 
 			void RegisterShadowEpochs(const Api::ShadowEpochsContribution& a_epochs) override
 			{
-				if (!a_epochs.beforeShadowCasters || !a_epochs.beforeShadowMaps || !a_epochs.afterShadowMaps || !a_epochs.occlusionReady ||
-					!a_epochs.occlusionPending)
+				if (!a_epochs.beforeShadowCasters || !a_epochs.beforeShadowMaps || !a_epochs.afterShadowMaps || !a_epochs.occlusionReady)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered incomplete shadow epochs", feature));
 				if (lists.shadowEpochs.afterShadowMaps)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} contributes the shadow epochs, which {} has", feature, lists.shadowEpochsFeature));
@@ -1257,7 +1256,6 @@ namespace DCLF::Extensions
 	std::span<const Api::StandInObserver> RegisteredStandInObservers() { return Registered().standInObservers; }
 	std::span<const EngineChannelEntry> RegisteredEngineChannels() { return Registered().engineChannels; }
 	const Api::ShowVeto& RegisteredShowVeto() { return Registered().showVeto; }
-	bool ShowVetoRegistered() { return Registered().showVetoRegistered; }
 	std::uint32_t ReservedHiddenSites() { return Registered().reservedHiddenSites; }
 	std::span<const TableFamilyEntry> RegisteredTableFamilies() { return Registered().tableFamilies; }
 	std::span<const CoordinatorComponentEntry> RegisteredCoordinatorComponents() { return Registered().coordinatorComponents; }

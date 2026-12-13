@@ -364,7 +364,6 @@ namespace FrameAnchors
 			// The stages with an epoch in the frame: all of them once AddToFrame ran.
 			std::array<bool, kDeclared> declaredEpochs{};
 			std::array<std::atomic<std::shared_ptr<const Snapshot>>, kDeclared> declaredSnapshots{};
-			std::array<std::atomic<std::shared_ptr<const Snapshot>>, kDeclared> declaredPrevious{};
 			std::array<SegmentRecordings, kDeclared> declaredRecordings;
 			// Each segment graph's passes recorded ahead, from its last attached build: their revisions go into its description.
 			std::array<std::atomic<std::shared_ptr<std::vector<std::weak_ptr<org::RenderPass>>>>, kDeclared> declaredPasses{};
@@ -448,7 +447,6 @@ namespace FrameAnchors
 		void PruneRetired(State& a_state);
 		bool WaitsToJoin(const State& a_state, const Client& a_client);
 		std::string IdsOf(const std::vector<std::shared_ptr<const ClientDesc>>& a_clients);
-		void FailClients(std::string_view a_what, std::string_view a_why);
 		const std::vector<std::shared_ptr<const ClientDesc>>& SegmentClients(const Snapshot& a_snapshot, std::uint32_t a_declared);
 		bool ClientHolds(Client& a_client, std::uint32_t a_declared);
 		bool StepUsesSharedConstants(const Snapshot& a_snapshot, std::uint32_t a_declared, std::uint32_t a_step);

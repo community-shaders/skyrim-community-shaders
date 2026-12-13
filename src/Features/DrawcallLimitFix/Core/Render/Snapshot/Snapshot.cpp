@@ -47,8 +47,6 @@ namespace DCLF
 	{
 		auto& c = a_out;
 		c = {};
-		// Use the newest toggles, not the frame's, because this is for the coordinator's next commit.
-		c.toggles = SceneToggles();
 		// The builds ahead are for the resources the next scenes are made for: a new display size's once they are handed over.
 		const auto& main = AheadMain();
 		if (!main || !main->scene)
@@ -287,12 +285,6 @@ namespace DCLF
 		// Draws embed buffer addresses and SRV indices. They must come from the sealed set, never from the context, or a draw may
 		// read a version that was released after a growth, which loses the device.
 		AheadContext context = work.context;
-		// A context made under other toggles has a stale shadow part, so drop it and leave the shadow views to the engine.
-		if (context.toggles != publication.toggles) {
-			context.shadow = false;
-			context.shadowTarget.reset();
-			context.valid = context.build[kAsyncZPrepass] || context.build[kAsyncColour];
-		}
 		if (a_sealed && a_layout) {
 			for (const std::size_t j : { kAsyncZPrepass, kAsyncColour })
 				if (context.build[j] && context.target && context.target->scene)
@@ -302,15 +294,8 @@ namespace DCLF
 		}
 		b.drawsSerial = a_sealed ? a_sealed->Serial() : 0;
 		std::shared_ptr<const DrawPublication> built;
-		if (publication.tables && publication.lookups) {
-			try {
-				built = RunAhead(publication.tables, context, *publication.lookups, publication.tablesGeneration, work.frame, work.sun, work.light);
-			} catch (const std::exception& e) {
-				static std::atomic<std::uint32_t> logged{ 0 };
-				if (logged++ < 4)
-					logger::error("[DCLF] builds ahead of publication {} failed: {}; its snapshot draws nothing", publication.sequence, e.what());
-			}
-		}
+		if (publication.tables && publication.lookups)
+			built = RunAhead(publication.tables, context, *publication.lookups, publication.tablesGeneration, work.frame, work.sun, work.light);
 		aheadDone.store(work.aheadNumber, std::memory_order_release);
 		aheadDone.notify_all();
 		b.draws = std::move(built);
@@ -431,8 +416,7 @@ namespace DCLF
 		// Never destroyed, because a revision's completion may still wake it during process teardown.
 		static auto* pump = [this] {
 			auto* created = &::RenderGraph::Frame::MakeLane(
-				{ "DCLF snapshot builder", ::RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu,
-					[] { logger::error("[DCLF] the snapshot builder was refused by the executor; no scene snapshot is built from here on"); } },
+				{ "DCLF snapshot builder", ::RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu },
 				[this] { SnapshotPass(); });
 			builderPump.store(created, std::memory_order_release);
 			return created;
@@ -596,14 +580,7 @@ namespace DCLF
 				return;
 			}
 		} catch (const std::exception& e) {
-			static std::atomic<std::uint32_t> logged{ 0 };
-			if (logged++ < 4)
-				logger::error("[DCLF] the snapshot builder's pass failed: {}; it makes the snapshot again when woken", e.what());
-			b.stage = b.work ? Stage::Waiting : Stage::Idle;
-			// The wake this pass needs may already have been used by the pass that just failed. Wake again so the new inputs
-			// are not missed. The next pass clears the flag first, so this cannot loop.
-			if (b.work && snapshotInputsMoved.load(std::memory_order_acquire))
-				WakeSnapshotBuilder();
+			::RenderGraph::Fatal("DCLF snapshot builder", fmt::format("its pass threw: {}", e.what()));
 		}
 	}
 
@@ -706,7 +683,7 @@ namespace DCLF
 		}
 		// Remember what this snapshot was built from, so a deltas-only publication can pass through to it.
 		auto& posted = b.posted;
-		if (snapshot->revision && snapshot->drawsComplete && snapshot->payload && b.work->context.toggles == b.work->publication->toggles) {
+		if (snapshot->revision && snapshot->drawsComplete && snapshot->payload) {
 			const auto& context = b.work->context;
 			posted.publication = b.work->publication;
 			posted.sun = b.work->sun;

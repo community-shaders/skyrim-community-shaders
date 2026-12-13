@@ -330,7 +330,6 @@ namespace DCLF::Features::Particles
 		moveWriter = a_context.ReserveMoveWriter("particle update");
 		stl::write_vfunc<kUpdateDownwardSlot, UpdateHook>(RE::VTABLE_NiParticleSystem[0]);
 		stl::write_vfunc<kUpdateSelectedSlot, SelectedHook>(RE::VTABLE_NiParticleSystem[0]);
-		Extensions::MoveWriterInstalled(moveWriter);
 		installed = true;
 		logger::info("[DCLF] particle snapshots installed on NiParticleSystem's update");
 	}

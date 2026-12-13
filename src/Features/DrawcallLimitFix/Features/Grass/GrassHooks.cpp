@@ -74,12 +74,6 @@ namespace DCLF::Features::Grass
 		{
 			Push(Event{ .kind = Event::Kind::Remove, .seq = a_seq, .shape = a_shape });
 		}
-
-		// The engine still draws a rejected group, so the family must not withhold grass while it lives.
-		void OnRejected(RE::BSMultiStreamInstanceTriShape* a_shape, std::uint32_t a_group, std::uint64_t a_seq)
-		{
-			Push(Event{ .kind = Event::Kind::Rejected, .seq = a_seq, .shape = a_shape, .group = a_group });
-		}
 	}
 
 	void Push(Event&& a_event)
@@ -90,7 +84,7 @@ namespace DCLF::Features::Grass
 	void InstallHooks()
 	{
 		// GrassShared holds this sink and Grass Optimizations'. Installing its hooks twice does nothing.
-		GrassShared::AddSink({ .add = &OnAdd, .removeGroup = &OnRemoveGroup, .remove = &OnRemove, .rejected = &OnRejected });
+		GrassShared::AddSink({ .add = &OnAdd, .removeGroup = &OnRemoveGroup, .remove = &OnRemove });
 		GrassShared::InstallCapture();
 		HookSites::NoteDetour("the grass capture's attach queue detour", GrassShared::CaptureDetourAttached() ? 1 : 0);
 		installed = true;

@@ -1,6 +1,7 @@
 #include "RenderGraph/Engine/Flush/Flush.h"
 #include "Snapshot/EngineReads.h"
 
+#include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/MainTick.h"
@@ -389,6 +390,16 @@ namespace RenderGraph::Engine::Flush
 			return on;
 		}
 
+		/**
+		* @brief Whether a dropped draw in a_site is of grass or tree LOD groups, which nobody draws then: their records are DCLF's, and the
+		* engine's groups have no GPU buffer. Not while the capture check leaves every pass to the engine.
+		*/
+		bool GroupDraw(const void* a_site)
+		{
+			std::uint64_t id = 0, within = 0;
+			return Tripwire::GameFunction(a_site, id, within) && id == REL::RelocationID(75479, 77265).id() && DCLF::Policy::WithholdFromEngine();
+		}
+
 		/** @brief Whether a game draw outside every draw function is a tap error. On by default; CS_ORG_ENGINE_CENSUS_TAP=0 turns it off. */
 		bool EngineCensusTap()
 		{
@@ -407,7 +418,7 @@ namespace RenderGraph::Engine::Flush
 				++t_view->dropped;
 			void* const site = t_dispatchScope > 0 ? DispatchFunction() : a_caller;
 			const auto tapError = [&] {
-				if (!EngineDrawTap())
+				if (!EngineDrawTap() && !GroupDraw(site))
 					return;
 				::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::EngineDraw, ::RenderGraph::Frame::SegmentId::Count,
 					fmt::format("engine {} in {} at {}, dropped by the engine's context", SlotName(a_slot), FunctionName(site), Tripwire::DescribeCaller(site)));
@@ -556,7 +567,7 @@ namespace RenderGraph::Engine::Flush
 		config.installed = true;
 		logger::info("[ORG] engine draws: the engine's context keeps binds and drops draws (graph mode), reports every {} frames", kReportFrames);
 		logger::info("[ORG] engine draws: a dropped engine draw is {}, and a game draw outside the draw functions is {} (CS_ORG_ENGINE_DRAW_TAP=1, CS_ORG_ENGINE_CENSUS_TAP=0)",
-			EngineDrawTap() ? "an EngineDraw tap error" : "logged", EngineCensusTap() ? "an EngineDraw tap error" : "logged");
+			EngineDrawTap() ? "an EngineDraw tap error" : "logged (of grass or tree LOD groups: an EngineDraw tap error)", EngineCensusTap() ? "an EngineDraw tap error" : "logged");
 	}
 
 	void BindVertexShader(ID3D11VertexShader* a_shader)

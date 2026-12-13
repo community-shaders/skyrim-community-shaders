@@ -578,10 +578,10 @@ namespace Simulation::Lane
 					return true;
 				}
 				if (g_outstanding.load(std::memory_order_acquire)) {
-					// A pass beside the tail: nothing of its own to wait for. A paused pass here is a defect of the join rules: join.
+					// A pass beside the tail: nothing of its own to wait for.
 					if (!g_pass.active)
-						Join(JoinReason::Other);
-					else if (g_stepAsync.load(std::memory_order_acquire))
+						::RenderGraph::Fatal("simulation lane", "a paused pass began beside a running step, which its start should have joined");
+					if (g_stepAsync.load(std::memory_order_acquire))
 						RunHead(false);
 					return true;
 				}

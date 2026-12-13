@@ -24,7 +24,6 @@ namespace
 		*commands->wrapper = rhi::vulkan::AdoptCommandBuffer(commands->device, a_commandBuffer, rhi::QueueKind::Graphics);
 		if (!*commands->wrapper) {
 			FaultIsFatal("DXVK's command buffer could not be adopted for a client's commands");
-			return;
 		}
 		auto list = commands->wrapper->Get();
 		commands->record(commands->user, list);
@@ -40,12 +39,10 @@ void RenderGraphRuntime::Impl::StreamSegmentCallback(void* a_user, VkCommandBuff
 	// DXVK records the segments in order, so another index here means an earlier one did not run.
 	if (segment->execution->ExecutedSegments() != segment->index) {
 		FaultIsFatal(fmt::format("an in-stream epoch's segment {} ran after {} executed segments", segment->index, segment->execution->ExecutedSegments()));
-		return;
 	}
 	auto adopted = rhi::vulkan::AdoptCommandBuffer(segment->device, a_commandBuffer, rhi::QueueKind::Graphics);
 	if (!adopted) {
 		FaultIsFatal("DXVK's command buffer could not be adopted for an in-stream epoch's segment");
-		return;
 	}
 	try {
 		segment->execution->Execute(segment->index, adopted.Get());
@@ -76,14 +73,11 @@ void RenderGraphRuntime::Impl::RecordDeferredEpoch(void* a_user, const DxvkOrgIn
 	ZoneScopedN("CS.ORG.DeferredEpoch");
 	auto& self = *epoch->impl;
 	const auto* execution = epoch->execution.get();
-	bool finished = true;
 	if (execution) {
 		ZoneScopedN("CS.ORG.DeferredEpoch.WaitFinished");
-		finished = execution->WaitFinished();
+		if (!execution->WaitFinished())
+			FaultIsFatal(fmt::format("{}: the submission thread failed this epoch's tickets", epoch->label));
 	}
-	if (!finished)
-		FaultIsFatal(fmt::format("{}: the submission thread failed this epoch's tickets", epoch->label));
-	const bool execute = epoch->execute && finished;
 	// DXVK's CS thread is one thread: the scratch is reused across epochs.
 	thread_local std::vector<VkSemaphoreSubmitInfo> waits, signals;
 	const auto point = [](VkSemaphore a_semaphore, std::uint64_t a_value) {
@@ -128,7 +122,6 @@ void RenderGraphRuntime::Impl::RecordDeferredEpoch(void* a_user, const DxvkOrgIn
 		signals.clear();
 		if (index == 0 && epoch->recorded && epoch->recorder.firstWait.semaphore)
 			waits.push_back(point(epoch->recorder.firstWait.semaphore, epoch->recorder.firstWait.value));
-		bool resolved = true;
 		if (index < segments) {
 			const auto& segment = execution->segments[index];
 			split = split || (segment.split && index);
@@ -137,14 +130,12 @@ void RenderGraphRuntime::Impl::RecordDeferredEpoch(void* a_user, const DxvkOrgIn
 					waits.push_back(point(converted.semaphore, converted.value));
 			for (const auto& signal : segment.signals) {
 				const auto converted = NativeTimelinePoint(signal);
-				resolved = resolved && converted.semaphore;
-				if (converted.semaphore)
-					signals.push_back(point(converted.semaphore, converted.value));
+				if (!converted.semaphore)
+					FaultIsFatal(fmt::format("{}: a segment's signal is not on one of the host's timelines", epoch->label));
+				signals.push_back(point(converted.semaphore, converted.value));
 			}
 		}
-		if (!resolved)
-			FaultIsFatal(fmt::format("{}: a segment's signal is not on one of the host's timelines", epoch->label));
-		if (!execute || !resolved) {
+		if (!epoch->execute) {
 			(void)record(&NoCommands, nullptr, false, split, "segment signalled unexecuted");
 		} else if (epoch->recorded) {
 			auto wrapper = std::make_shared<rhi::CommandListPtr>();
@@ -205,9 +196,6 @@ void RenderGraphRuntime::Impl::CloseLeftOpenExternal()
 		return;
 	// Every ExecuteExternalEpoch is followed by its EmitExternalEpoch before the next epoch.
 	FaultIsFatal(fmt::format("{}: an external epoch was not emitted before the next epoch", externalLabel));
-	RecordStreamEvent("external left open", externalLabel);
-	if (!CloseExternal(false, nullptr))
-		logger::error("[ORG] {}: DXVK rejected the epoch's commands", externalLabel);
 }
 
 std::uint64_t RenderGraphRuntime::FlushPendingStreamWork()
@@ -314,10 +302,8 @@ bool RenderGraphRuntime::EmitCommands(void (*a_record)(void* a_user, rhi::Comman
 		points.push_back(NativeTimelinePoint(point));
 	for (const auto& point : std::span(a_signals, a_signalCount))
 		points.push_back(NativeTimelinePoint(point));
-	if (std::ranges::any_of(points, [](const ExternalCommandsWait& a_point) { return a_point.semaphore == nullptr; })) {
+	if (std::ranges::any_of(points, [](const ExternalCommandsWait& a_point) { return a_point.semaphore == nullptr; }))
 		FaultIsFatal(fmt::format("EmitCommands ('{}'): a wait or signal is not on one of the host's timelines", a_label ? a_label : ""));
-		return false;
-	}
 	const std::span<const ExternalCommandsWait> waits(points.data(), a_waitCount), signals(points.data() + a_waitCount, a_signalCount);
 	if (!a_record)
 		return EmitExternalCommands(&Impl::NoCommands, nullptr, waits, signals, false, a_label, a_fullBarrier);

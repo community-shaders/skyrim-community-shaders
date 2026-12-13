@@ -507,7 +507,7 @@ namespace DCLF::Features::Lod::LodGates
 
 		bool Active()
 		{
-			return installed && Extensions::HiddenEventsLive();
+			return installed;
 		}
 
 		Gate* AllocateGate(EngineSide& a_side)
@@ -1109,7 +1109,7 @@ namespace DCLF::Features::Lod::LodGates
 
 	void InstallDetours()
 	{
-		if (detoursInstalled || !kLodDrain.Known() || !kRetire.Known())
+		if (detoursInstalled)
 			return;
 		stl::detour_thunk<LodDrain>(Base() + kLodDrain);
 		stl::detour_thunk<LodRetire>(Base() + kRetire);
@@ -1120,9 +1120,7 @@ namespace DCLF::Features::Lod::LodGates
 
 	void Preflight()
 	{
-		for (const auto& function : kFunctions)
-			if (!function.Known())
-				return;
+		HookSites::RequireKnown("the LOD gates' functions", std::ranges::all_of(kFunctions, [](const Offset& a_function) { return a_function.Known(); }));
 		for (const auto& site : kCallSites) {
 			if (!site.offset.Known() || !site.target.Known()) {
 				HookSites::RequireKnown("a LOD gate call site", false);
@@ -1139,11 +1137,6 @@ namespace DCLF::Features::Lod::LodGates
 	{
 		if (installed)
 			return;
-		for (const auto& function : kFunctions)
-			if (!function.Known()) {
-				logger::warn("[DCLF] LOD gates (T6b5) not installed: an engine address is unknown on this runtime");
-				return;
-			}
 		// Each thunk chains onto whatever its site already branches to.
 		for (const auto& site : kCallSites)
 			if (!BranchesTo(Base() + site.offset, site.opcode, Base() + site.target))

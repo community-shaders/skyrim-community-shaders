@@ -2111,13 +2111,6 @@ namespace DCLF
 		}
 		for (const auto m : everyFrameMovers)
 			MarkMover(m);
-		// Without the move writers' hooks nothing says what moved, so everything is due.
-		if (!Scene::MoveEventsLive()) {
-			for (std::uint32_t m = 0; m < keptMovers.size(); ++m)
-				MarkMover(m);
-			for (std::uint32_t r = 0; r < keptRoots.size(); ++r)
-				MarkRoot(r);
-		}
 	}
 
 	void FrameValues::Impl::Sample(const Job& a_job)

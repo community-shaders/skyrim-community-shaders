@@ -51,6 +51,9 @@ namespace RenderGraph
 			}
 		};
 
+		// The build manager's latch. It asks for the state until it holds, at a frame's end on the owner thread.
+		bool steadyBuilds = false;
+
 		BoundaryObserver& Observer()
 		{
 			static BoundaryObserver observer;
@@ -75,7 +78,7 @@ namespace RenderGraph
 				});
 			}
 		};
-		a_desc.isSteadyState = [] { return CensusWindow::Current() == CensusWindow::Kind::World; };
+		a_desc.isSteadyState = [] { return steadyBuilds = CensusWindow::Current() == CensusWindow::Kind::World; };
 		a_desc.steadyStateName = "first world frame";
 		a_desc.observer = &Observer();
 		a_desc.log = [](org::services::BuildLogLevel a_level, std::string_view a_line) {
@@ -96,6 +99,8 @@ namespace RenderGraph
 
 	namespace Builds
 	{
+		bool Steady() { return steadyBuilds; }
+
 		namespace
 		{
 			BuildManager* Manager()

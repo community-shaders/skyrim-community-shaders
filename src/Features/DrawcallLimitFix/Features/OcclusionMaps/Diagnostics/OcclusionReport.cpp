@@ -1,4 +1,4 @@
-// The occlusion maps' report lines under CS_DCLF_STATS: each map DCLF drew or left to the engine, and the maps' render-thread time.
+// The occlusion maps' report lines under CS_DCLF_STATS: each map DCLF drew or left empty, and the maps' render-thread time.
 
 #include "Features/DrawcallLimitFix/Features/OcclusionMaps/OcclusionMaps.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
@@ -15,12 +15,12 @@ namespace DCLF::Features::OcclusionMaps
 			const auto& shadow = IndirectDraws::Get().GetShadowStats();
 			const auto frames = FrameDriver::Get().TakeOcclusionFrames();
 			for (std::uint32_t v = 0; v < kOcclusionViews; ++v)
-				if (shadow.occlusionDrawn[v] || shadow.occlusionNotReady[v] || frames.native[v])
-					logger::info("[DCLF] {} occlusion: DCLF drew {} maps in the shadow epoch ({} of the set's occluders, last), {} taken it could not draw, {} left to "
-								 "the engine whole; the engine culled the map's scene on {} frames; {} frames drawn while occluders were still joining (left out "
-								 "until members; {} now); {} member passes withheld (last frame)",
+				if (shadow.occlusionDrawn[v] || shadow.occlusionNotReady[v] || frames.empty[v])
+					logger::info(
+						"[DCLF] {} occlusion: DCLF drew {} maps in the shadow epoch ({} of the set's occluders, last), {} taken it could not draw, {} left "
+						"empty; {} frames drawn while occluders were still joining (left out until members; {} now)",
 						Extensions::OcclusionMapOf(v).report, shadow.occlusionDrawn[v], shadow.occlusionInputs[v], shadow.occlusionNotReady[v],
-						frames.native[v], frames.engine[v], frames.joining[v], frames.lacking[v], frames.withheld);
+						frames.empty[v], frames.joining[v], frames.lacking[v]);
 			if (shadow.occlusionEpochs)
 				logger::info("[DCLF] occlusion maps: in {} shadow epochs, render thread {:.3f} ms per epoch (their latches)", shadow.occlusionEpochs,
 					shadow.occlusionMs / shadow.occlusionEpochs);

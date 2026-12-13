@@ -46,14 +46,6 @@ namespace DCLF
 		/** @brief The newest RevisionInputs from the render thread, latest wins. Taken at each make's start. */
 		::RenderGraph::Frame::LatestSlot<RevisionInputs> revisionInputsSlot;
 		RevisionInputs postedInputs;  // what the render thread last posted
-		// Render thread: each occlusion layout as last posted and the inputs generation that first posted it. A revision made from
-		// that generation or later has seen it (OcclusionPending).
-		struct PostedOcclusion
-		{
-			ShadowViewLayout layout;
-			std::uint64_t generation = 0;
-		};
-		std::vector<PostedOcclusion> postedOcclusion;
 		/** @brief Shadow view slot requests, served at the build point before its build. */
 		::RenderGraph::Frame::LatestSlot<ShadowSlotsRequest> shadowSlotsSlot;
 		/**

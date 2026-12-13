@@ -272,13 +272,6 @@ namespace DCLF::Features::Portals
 		using namespace RoomPlacementTrace;
 		logging = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP") == "2";
 		// The hook is its own optional family. Without it the ring and the trace are off and DCLF runs as usual.
-		const auto* api = SceneWriter::Api();
-		if (!api || api->abiMinor < 10) {
-			ringOff = "the SceneWriterFramework provider is older than ABI minor 10 and has no room placement hook";
-			if (logging)
-				logger::warn("[DCLF] room placement trace off: {}", ringOff);
-			return;
-		}
 		if (!SceneWriter::Has(SWF_CAP_CELL_PLACEMENT_CALLS)) {
 			ringOff = "SceneWriterFramework did not install cell-placement-calls (another plugin patched it first; see the [SWF] log lines)";
 			if (logging)

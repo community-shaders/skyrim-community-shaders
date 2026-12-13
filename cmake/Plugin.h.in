@@ -17,16 +17,19 @@ namespace Plugin
 
 	inline constexpr auto NAME = "@PROJECT_NAME@"sv;
 
+	// The build's git state (cmake/BuildInfo.cpp.in). Only declared here: this header is in the precompiled header, and the values
+	// change with every commit.
+
 	/// Full git describe string, e.g. "v1.4.11", "v1.4.11-3-gabcdef1", "v1.4.11-3-gabcdef1-dirty".
 	/// Matches "v{VERSION}" exactly on a clean tagged release build.
-	inline constexpr auto BUILD_DESCRIBE = "@GIT_DESCRIBE@"sv;
+	extern const std::string_view BUILD_DESCRIBE;
 
 	/// Build branch, "*" for local (non-CI) builds; empty when detached.
-	inline constexpr auto BUILD_BRANCH = "@GIT_BRANCH@"sv;
+	extern const std::string_view BUILD_BRANCH;
 
 	/// Short commit hash of the build; empty when git was unavailable.
-	inline constexpr auto BUILD_HASH = "@GIT_HASH@"sv;
+	extern const std::string_view BUILD_HASH;
 
 	/// True when the working tree had uncommitted changes to tracked files at configure time.
-	inline constexpr bool BUILD_DIRTY = @GIT_DIRTY@;
+	extern const bool BUILD_DIRTY;
 }

@@ -95,14 +95,12 @@ namespace DCLF
 		/** @brief Occlusion map frame counts since the last take. */
 		struct OcclusionFrames
 		{
-			// Per occlusion view: maps left to the engine, frames the engine culled the map's scene,
-			// and frames DCLF drew it while some occluder was not yet a member.
-			std::array<std::uint32_t, 2> native{};
-			std::array<std::uint32_t, 2> engine{};
+			// Per occlusion view: maps left empty because the shadow epoch did not draw them, and frames DCLF drew a map while some
+			// occluder was not yet a member.
+			std::array<std::uint32_t, 2> empty{};
 			std::array<std::uint32_t, 2> joining{};
 			// Per occlusion view, now: members of the map's phase the frame's set lacks.
 			std::array<std::uint32_t, 2> lacking{};
-			std::uint32_t withheld = 0;  // last frame's
 		};
 		/** @brief Render thread. Returns and resets the occlusion map counts. */
 		OcclusionFrames TakeOcclusionFrames();
@@ -186,13 +184,12 @@ namespace DCLF
 		void EarlyPrepass();
 		void Prepass();
 		/**
-		 * @brief At the shadow maps, whether DCLF draws the map in this frame's shadow epoch.
-		 * At the engine's occlusion point, whether the engine must render it whole.
+		 * @brief At the shadow maps, whether this frame's shadow epoch draws the map. One it cannot draw is held during a load's hold,
+		 * and else is a tap error that names what is missing.
 		 */
 		bool OcclusionReady(std::uint32_t a_map);
-		/** @brief Whether the map is held, which means it renders without the engine's cull. */
-		bool OcclusionHeld(std::uint32_t a_map) const;
-		bool OcclusionNeedsEngine(std::uint32_t a_map);
+		/** @brief At the engine's occlusion point, whether the shadow epoch drew the map. One it did not draw is left without occluders. */
+		bool OcclusionDrawn(std::uint32_t a_map);
 		/** @brief Start of the main pass's opaque batches. Applies the engine's pending state, then captures the main view. */
 		void BeforeOpaquePass();
 		/** @brief End of the opaque batches. Runs the main view's colour epoch. */
@@ -223,8 +220,8 @@ namespace DCLF
 
 		Counters counters;
 		double shadowViewsMs = 0.0;
-		OcclusionFrames occlusionFrames;  // native and engine only, the rest is read at the take
-		std::uint32_t occlusionHeld = 0;
+		OcclusionFrames occlusionFrames;    // lacking is read at the take
+		std::uint32_t occlusionAsked = 0;   // the maps OcclusionReady was asked for, this frame
 		std::uint32_t occlusionWanted = 0;  // until AfterShadowMaps
 		std::uint32_t occlusionTaken = 0;   // the maps AfterShadowMaps asked the shadow epoch for, this frame
 		std::uint32_t occlusionDrawn = 0;

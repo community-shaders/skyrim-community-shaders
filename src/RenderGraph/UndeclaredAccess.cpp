@@ -195,6 +195,9 @@ namespace RenderGraph::UndeclaredAccess
 				// D3D11 refuses every write to an IMMUTABLE resource, whatever its binding.
 				if (facts.usage == D3D11_USAGE_IMMUTABLE)
 					return Outcome::Exempt;
+				// A window is filled before its shell shows it. Another resolution is another window.
+				if (facts.streamed && !facts.written)
+					return Outcome::Exempt;
 				if (facts.initialData && !facts.written && ShapeExempt(facts.bindFlags, facts.dimension))
 					return Outcome::Exempt;
 				a_out.detail = fmt::format("bind {:#x}, usage {}, dimension {}, {}{}", facts.bindFlags, facts.usage, facts.dimension,

@@ -85,7 +85,7 @@ namespace DCLF::Features::TreeLod
 			tables->drawRef = RefOf(device, *tables->draw);
 			if (!RefOf(device, *tables->shapes->Get()) || !RefOf(device, *tables->instances->Get()) || !RefOf(device, *tables->meshes->Get()) ||
 				!tables->drawRef || !RefOf(device, *tables->visible->Get())) {
-				logger::warn("[DCLF] Tree LOD's tables have no buffer view ref; tree LOD stays native");
+				logger::warn("[DCLF] Tree LOD's tables have no buffer view ref; nobody draws tree LOD");
 				return nullptr;
 			}
 			if (debugStages) {

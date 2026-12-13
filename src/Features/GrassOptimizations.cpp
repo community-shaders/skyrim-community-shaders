@@ -230,7 +230,9 @@ bool GrassOptimizations::HasShaderDefine(RE::BSShader::Type shaderType)
 
 void GrassOptimizations::PostPostLoad()
 {
-	GrassShared::AddSink({ .model = &OnModel, .group = &OnGroup, .attached = &OnAttached, .removeGroup = &OnRemoveGroup, .remove = &OnRemove });
+	GrassShared::AddSink({ .model = &OnModel, .group = &OnGroup, .attached = &OnAttached, .removeGroup = &OnRemoveGroup, .remove = &OnRemove,
+		// Optimized draws upload their own buffers.
+		.ownsRecords = [] { return globals::features::grassOptimizations.OwnsGrass(); } });
 	GrassShared::InstallCapture();
 	Hooks::Install();
 }
@@ -472,27 +474,6 @@ void GrassOptimizations::Hooks::BSGrassShader_RestoreTechnique::thunk(RE::BSShad
 	func(This, technique);
 }
 
-RE::BSGraphics::VertexBuffer* GrassOptimizations::Hooks::CreateVertexBuffer::thunk(void* manager, std::uint32_t byteWidth, void* data, std::uint64_t vertexDesc)
-{
-	if (!GrassShared::InGroupAdd() || !globals::features::grassOptimizations.OwnsGrass() || !data)
-		return func(manager, byteWidth, data, vertexDesc);
-
-	// The engine accepts a null GPU buffer and frees both CPU allocations.
-	auto* vertexBuffer = static_cast<RE::BSGraphics::VertexBuffer*>(RE::malloc(sizeof(RE::BSGraphics::VertexBuffer)));
-	void* copy = vertexBuffer ? RE::malloc(byteWidth) : nullptr;
-	if (!copy) {
-		RE::free(vertexBuffer);
-		return func(manager, byteWidth, data, vertexDesc);
-	}
-
-	std::memcpy(copy, data, byteWidth);
-	vertexBuffer->buffer = nullptr;
-	vertexBuffer->m_data = copy;
-	vertexBuffer->byteWidth = byteWidth;
-
-	return vertexBuffer;
-}
-
 void GrassOptimizations::OnModel(RE::BSMultiStreamInstanceTriShape* shape, const char* modelPath)
 {
 	if (auto& self = globals::features::grassOptimizations; self.OwnsGrass() && shape && modelPath)
@@ -613,7 +594,8 @@ void GrassOptimizations::Hooks::DrawVanilla(RE::BSMultiStreamInstanceTriShape* g
 			continue;
 
 		auto* vertexBuffer = curInstanceGroup->vertexBuffer;
-		if (!vertexBuffer->buffer) {
+		// In the graph modes a draw that gets here is a gap: the engine's context reports it, and drops it.
+		if (!vertexBuffer->buffer && !RenderGraph::Engine::GraphMode()) {
 			if (!vertexBuffer->m_data)
 				continue;
 
@@ -666,8 +648,6 @@ void GrassOptimizations::Hooks::Install()
 
 	// The instance capture hooks (shape dtor, AddGroup, RemoveGroup, the GID buffer and file thunks and LoadGrassType) are GrassShared's.
 	stl::write_vfunc<0x34, NiNode_OnVisible>(RE::VTABLE_NiNode[0]);
-
-	stl::write_vfunc<0x1E, CreateVertexBuffer>(RE::VTABLE_BSShaderResourceManager[0]);
 
 	stl::write_vfunc<0x6, BSGrassShader_SetupGeometry>(RE::VTABLE_BSGrassShader[0]);
 	stl::write_vfunc<0x4, BSGrassShader_SetupMaterial>(RE::VTABLE_BSGrassShader[0]);

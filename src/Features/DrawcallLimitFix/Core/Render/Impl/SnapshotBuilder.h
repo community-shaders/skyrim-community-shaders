@@ -39,8 +39,6 @@ namespace DCLF
 			bool shadow = false;
 			ShadowInputs shadowInputs;
 			std::shared_ptr<ShadowResources> shadowTarget;
-			// Paired with a publication committed under other toggles, the shadow part is not that publication's and is dropped.
-			ToggleSet toggles{};
 		};
 		// Render thread. The fits the builds ahead are made against, main and shadow.
 		std::array<SceneFit, 2> postedFit{};

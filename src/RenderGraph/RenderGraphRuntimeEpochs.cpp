@@ -36,7 +36,7 @@ void RenderGraphRuntime::PollEpochFailures()
 	try {
 		(void)impl->host->PollEpochFailures();
 	} catch (const std::exception& e) {
-		logger::error("[ORG] an epoch failure's handler failed: {}", e.what());
+		FaultIsFatal(fmt::format("the epochs' failures could not be read ({})", e.what()));
 	}
 }
 
@@ -47,11 +47,7 @@ bool RenderGraphRuntime::GuardedBuild(const std::function<bool()>& a_build)
 		return a_build();
 	} catch (const std::exception& e) {
 		// The host's thread failed or a build threw. Nothing of the graph runs from here.
-		logger::error("[ORG] Render graph build failed, disabling the graph: {}", e.what());
-		impl->faulted = true;
-		disabledReason = e.what();
 		FaultIsFatal(fmt::format("a build failed ({})", e.what()));
-		return false;
 	}
 }
 
@@ -81,30 +77,12 @@ bool RenderGraphRuntime::BuildSetupGraphs(std::string_view a_caller)
 	return GuardedBuild([&] { return impl->builds->BuildSetupGraphs(a_caller); });
 }
 
-void RenderGraphRuntime::OnEpochFailed(std::uint32_t a_epoch, bool a_keptGraph, const std::string& a_error)
+void RenderGraphRuntime::OnEpochFailed(std::uint32_t a_epoch, const std::string& a_error)
 {
 	// Epochs are segment values, so a failure outside them is the whole graph's.
-	if (a_epoch >= static_cast<std::uint32_t>(Segment::Count)) {
-		logger::error("[ORG] Render graph failed, disabling the graph: {}", a_error);
-		impl->faulted = true;
-		disabledReason = a_error;
+	if (a_epoch >= static_cast<std::uint32_t>(Segment::Count))
 		FaultIsFatal(a_error);
-		return;
-	}
-	const auto epochSegment = static_cast<Segment>(a_epoch);
-	// Graph mode does not drop a failed epoch's clients or hand its work back to the engine.
-	FaultIsFatal(fmt::format("{} failed ({})", Impl::SegmentLabel(epochSegment), a_error));
-	logger::error("[ORG] {} failed ({}); the other epochs run on: {}", Impl::SegmentLabel(epochSegment),
-		a_keptGraph ? "its previous graph still runs" : "it runs nothing until it is built again", a_error);
-	// The frame anchors drop the clients of the stage's failed build and build the stage again without them.
-	if (FrameAnchors::NamesOf(a_epoch)) {
-		FrameAnchors::OnEpochFailed(a_epoch, a_error, a_keptGraph);
-		return;
-	}
-	// A fragment source's epoch goes to its source.
-	if (RenderGraph::Frame::Revision::FragmentEpochFailed(a_epoch, Impl::SegmentLabel(epochSegment), a_error))
-		return;
-	// Outside graph mode any other epoch now fails ExecuteEpoch, and its feature falls back to D3D11.
+	FaultIsFatal(fmt::format("{} failed ({})", Impl::SegmentLabel(static_cast<Segment>(a_epoch)), a_error));
 }
 
 std::uint32_t RenderGraphRuntime::EpochOf(Segment a_segment)
@@ -145,12 +123,8 @@ std::shared_ptr<org::ExternalEpochExecution> RenderGraphRuntime::ExecuteExternal
 	auto outer = impl->OpenEpochStream();
 	try {
 		impl->host->SubmitEpoch(EpochOf(a_segment), beforePrepare, std::move(a_resourceOwner));
-	} catch (...) {
-		// The ticket may have submitted its compute work before the throw. Its execution, if the host made one, is signalled
-		// unexecuted in the epoch's place, with the stream's exit wait.
-		if (!impl->EmitEpoch(impl->host->TakeExternalExecution(), impl->CloseEpochStream(std::move(outer)), false, label))
-			logger::error("[ORG] {}: DXVK rejected a failed epoch's commands", label);
-		throw;
+	} catch (const std::exception& e) {
+		FaultIsFatal(fmt::format("{} failed ({})", label, e.what()));
 	}
 	impl->MarkEpoch(impl->host->LastHostFrame(), a_segment);
 	auto execution = impl->host->TakeExternalExecution();
@@ -233,12 +207,12 @@ RenderGraphRuntime::EpochResult RenderGraphRuntime::TryExecuteEpoch(Segment a_se
 		}
 	}
 	// The outer epoch's emission: its execution (the joined epochs' too) in its place in DXVK's stream, with its compute entry
-	// and exit. a_execute false signals the segments unexecuted.
-	const auto emit = [&](bool a_execute) {
+	// and exit.
+	const auto emit = [&] {
 		auto execution = impl->host->TakeExternalExecution();
 		auto stream = streamOpen ? impl->CloseEpochStream(std::move(outerStream)) : nullptr;
 		streamOpen = false;
-		return impl->EmitEpoch(std::move(execution), std::move(stream), a_execute, Impl::SegmentLabel(a_segment));
+		return impl->EmitEpoch(std::move(execution), std::move(stream), true, Impl::SegmentLabel(a_segment));
 	};
 	{
 		struct CloseJoin
@@ -269,15 +243,15 @@ RenderGraphRuntime::EpochResult RenderGraphRuntime::TryExecuteEpoch(Segment a_se
 	}
 	impl->TakeCompletedEpochs();
 	const auto completed = std::chrono::steady_clock::now();
-	// The outer epoch's end after a failure: the joined epochs' execution still goes into the stream.
-	const auto closeAfterFailure = [&] {
+	// The outer epoch's end after a skipped run: the joined epochs' execution still goes into the stream.
+	const auto closeSkipped = [&] {
 		if (joined)
 			return;
-		(void)emit(true);
+		(void)emit();
 		if (impl->batching)
 			(void)impl->FlushPendingSubmits(Impl::SegmentLabel(a_segment));
 	};
-	// AfterEmission's work for the epochs that joined this one, once this epoch is emitted or failed.
+	// AfterEmission's work for the epochs that joined this one, once this epoch is emitted or skipped.
 	struct RunAfterEmission
 	{
 		Impl& impl;
@@ -291,9 +265,9 @@ RenderGraphRuntime::EpochResult RenderGraphRuntime::TryExecuteEpoch(Segment a_se
 		}
 	} runAfterEmission{ *impl, !joined };
 	try {
-		// An epoch with no graph builds at its submission on this thread. That is logged after the first world frame.
-		if (!impl->host->Graph(EpochOf(a_segment)) && !impl->host->EpochFailed(EpochOf(a_segment)))
-			impl->builds->WarnSynchronous(fmt::format("{} has no graph and is built at its submission", Impl::SegmentLabel(a_segment)), "ExecuteEpoch");
+		// Until the first world frame an epoch with no graph builds at its submission on this thread. Afterwards every build is staged.
+		if (RenderGraph::Builds::Steady() && !impl->host->Graph(EpochOf(a_segment)) && !impl->host->EpochFailed(EpochOf(a_segment)))
+			FaultIsFatal(fmt::format("{} has no graph at its submission after the first world frame", Impl::SegmentLabel(a_segment)));
 		std::function<void(org::RenderGraph&)> beforePrepare;
 		if (a_beforePrepare) {
 			beforePrepare = [&](org::RenderGraph& a_graph) {
@@ -309,11 +283,10 @@ RenderGraphRuntime::EpochResult RenderGraphRuntime::TryExecuteEpoch(Segment a_se
 		if (joined) {
 			// Emitted with the outer epoch's execution.
 			impl->submittedSegments |= std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_segment);
-			impl->failedEpochsLogged &= ~(std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_segment));
 			return EpochResult::Submitted;
 		}
 		// An in-stream epoch: its graphics work into DXVK's own command stream, here.
-		if (!emit(true))
+		if (!emit())
 			throw std::runtime_error("DXVK took no external commands for an in-stream epoch");
 		if (impl->batching && !impl->FlushPendingSubmits(Impl::SegmentLabel(a_segment)))
 			throw std::runtime_error("DXVK rejected the epoch's submissions");
@@ -333,45 +306,20 @@ RenderGraphRuntime::EpochResult RenderGraphRuntime::TryExecuteEpoch(Segment a_se
 			++epochTotals.epochs;
 		}
 		impl->submittedSegments |= std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_segment);
-		impl->failedEpochsLogged &= ~(std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_segment));
 		return EpochResult::Submitted;
 	} catch (const org::GraphHost::EpochCopiesBusyError& e) {
 		// A revision-driven epoch ran more often since Present than it has published copies.
 		// Nothing was submitted or failed, so the caller falls back for this run.
-		closeAfterFailure();
+		closeSkipped();
 		if (const std::uint64_t bit = std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_segment); !(impl->copiesBusyLogged & bit)) {
 			impl->copiesBusyLogged |= bit;
 			logger::info("[ORG] {} ran more than its {} published copies in one frame; runs past them fall back until the next Present", Impl::SegmentLabel(a_segment),
 				e.copies);
 		}
 		return EpochResult::Skipped;
-	} catch (const org::GraphHost::EpochFailedError& e) {
-		// Only this epoch's graph failed and nothing was submitted. Fatal in graph mode. Otherwise its owner hears at the next
-		// PollEpochFailures, and the caller falls back until then.
-		FaultIsFatal(fmt::format("{} did not run, its graph failed ({})", Impl::SegmentLabel(a_segment), e.what()));
-		closeAfterFailure();
-		if (const std::uint64_t bit = std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_segment); !(impl->failedEpochsLogged & bit)) {
-			impl->failedEpochsLogged |= bit;
-			logger::error("[ORG] {} did not run, its graph failed (the other epochs run on): {}", Impl::SegmentLabel(a_segment), e.what());
-		}
-		return EpochResult::EpochFailed;
 	} catch (const std::exception& e) {
-		// What the graph committed still goes to DXVK in order, then the graph stops. The outer epoch's execution is signalled
-		// unexecuted in its place, since compute work may wait for its segments. A joined epoch's goes with the outer's.
-		if (!joined) {
-			if (!emit(false))
-				logger::error("[ORG] {}: DXVK rejected a failed epoch's commands", Impl::SegmentLabel(a_segment));
-			if (impl->batching)
-				(void)impl->FlushPendingSubmits(Impl::SegmentLabel(a_segment));
-		}
-		// Fatal in graph mode. Outside it the graph stops and callers fall back to D3D11.
-		logger::error("[ORG] Render graph epoch failed, disabling the graph: {}", e.what());
 		// What the host held when it failed: its runs in flight, what each waits for, and the timelines (read racily, for the report).
-		if (impl->host)
-			logger::error("[ORG] host state at the failure: {}", impl->host->DescribeAsyncState());
-		impl->faulted = true;
-		disabledReason = e.what();
+		logger::error("[ORG] host state at the failure: {}", impl->host->DescribeAsyncState());
 		FaultIsFatal(fmt::format("{} failed ({})", Impl::SegmentLabel(a_segment), e.what()));
-		return EpochResult::Stopped;
 	}
 }

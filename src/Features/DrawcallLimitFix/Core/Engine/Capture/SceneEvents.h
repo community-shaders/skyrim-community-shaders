@@ -22,8 +22,6 @@ namespace DCLF::Scene
 {
 	/** @brief Render thread, PostPostLoad. Installs every scene event hook below. */
 	void InstallSceneEvents();
-	/** @brief Whether the hidden events' source is installed. */
-	bool HiddenStoresLive();
 
 	/**
 	 * @brief Pushes the values a hooked writer changed, captured after the write on its thread. They apply in order with the
@@ -126,7 +124,6 @@ namespace DCLF::Scene
 	 */
 	// Per frame, so no wake.
 	inline RenderGraph::Frame::EventQueue<const void*> lodFadeEvents;
-	inline bool lodFadeEventsInstalled = false;
 
 	inline void DrainLodFadeEvents(std::vector<const void*>& a_out)
 	{
@@ -172,7 +169,6 @@ namespace DCLF::Scene
 
 	/**
 	 * @brief A node whose kHidden bit a patched store changed, riding in its mirror update. The source is Features/HiddenNodes.
-	 * Without it the walk retakes every verdict each frame, and neither the LOD gates nor the kept scene lists engage.
 	 */
 	struct HiddenEvent
 	{
@@ -180,7 +176,6 @@ namespace DCLF::Scene
 		std::uint32_t site = 0;  // the patched store's index
 		bool hidden = false;  // the bit's value after the store
 	};
-	inline bool hiddenEventsInstalled = false;
 	/**
 	 * @brief On the storing thread after the store. Pushes the mirror's bit and the hidden event in one update, so both land in the same batch.
 	 */
@@ -227,13 +222,4 @@ namespace DCLF::Scene
 	{
 		ChangeOrder::Push([&] { PushNodeUpdate(a_switch, SceneCapture::NodeRecord::kSwitch); }, [&] { PushSwitch(a_switch, SwitchIndexOf(a_switch), true); });
 	}
-
-	inline bool switchEventsInstalled = false;
-	inline bool moveEventsInstalled = false;
-	inline std::uint32_t moveWritersPending = 0;
-
-	/** @brief Whether Core's and every reserved move writer are hooked. */
-	inline bool MoveEventsLive() { return moveEventsInstalled && moveWritersPending == 0; }
-	/** @brief Whether the switch events are installed. False when the engine's writers are not the expected code. */
-	inline bool SwitchEventsLive() { return switchEventsInstalled; }
 }
