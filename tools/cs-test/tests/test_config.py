@@ -314,6 +314,13 @@ def test_profile_window_sets_the_switch(configs):
     assert harness["exclusive"] and harness["timing"]
 
 
+def test_frame_generation_is_read_from_the_steps_and_settings(configs):
+    step = 'steps=[{at="world-ready", do="fg", arg="%s"}]'
+    assert r("base", configs, [step % "fsr"])[1]["frame_gen"]
+    assert not r("base", configs, [step % "off"])[1]["frame_gen"]
+    assert r("base", configs, ["saved_settings.Upscaling.frameGeneration=true"])[1]["frame_gen"]
+
+
 def test_profile_window_needs_uprof(configs):
     (configs / "p.toml").write_text('[[steps]]\nat = "world-ready"\nframes = 60\ndo = "mark"\narg = "start"\n'
                                     '[profile]\ntracy = true\nwindow = "CS.Native.RenderHalf"\n', encoding="utf-8")

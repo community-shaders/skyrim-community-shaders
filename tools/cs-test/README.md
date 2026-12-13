@@ -618,7 +618,9 @@ It is not part of Community Shaders: a run may stage another branch or an old re
 **Slots.** `--slots N` (else `CS_TEST_SLOTS`, else `C:\Modding\CS-AB\lab\settings.json`'s `"slots"`, else 3) is how many runs
 go at once. A run takes the first free slot (`lab\slot-<n>.lock`); `--wait S` waits for one. An exclusive run takes every slot,
 so no other game runs beside it: `run.exclusive = true` (the perf and VRAM configs, `fg-dlss`), and every run with `game.uncapped` or
-`fg.presentmon`. Only an exclusive run focuses its game, and not with `CS_TEST_BACKGROUND=1`.
+`fg.presentmon`. A run that turns frame generation on (an `fg` step or the saved setting, such as `core-validation`) also takes
+`lab\frame-gen.lock`, so only one goes at a time: two games that present generated frames at once hang each other in AMD's driver.
+Only an exclusive run focuses its game, and not with `CS_TEST_BACKGROUND=1`.
 
 **Power.** A run keeps the system awake but lets the displays sleep: perf-taa runs at the same frame rate with the monitors
 off. `CS_TEST_KEEP_DISPLAY_ON=1` also keeps the displays on.

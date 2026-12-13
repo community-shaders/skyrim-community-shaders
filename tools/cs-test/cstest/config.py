@@ -158,6 +158,13 @@ def apply_set(merged, assignment, schema):
         merged.setdefault(t, {})[n] = value
 
 
+def generates_frames(steps, saved_settings):
+    """Whether the run turns frame generation on, with an fg step or a saved setting."""
+    if any(s.get("do") == "fg" and s.get("arg") != "off" for s in steps):
+        return True
+    return any(isinstance(values, dict) and bool(values.get("frameGeneration", False)) for values in saved_settings.values())
+
+
 def check_fixed(merged):
     for table, fields in FIXED.items():
         section = merged.get(table, {})
@@ -456,6 +463,8 @@ def flatten(merged, schema, name):
         "presentmon": presentmon,
         # A timing run (uncapped, PresentMon, the census) is exclusive too: other games would take GPU and CPU time from it.
         "exclusive": bool(run.get("exclusive", False)) or uncapped or presentmon or census or presents or profiling,
+        # Only one such run goes at a time (lab.take_slots).
+        "frame_gen": generates_frames(steps, merged.get("saved_settings", {})),
         "census": census,
         "presents": presents,
         # The census and the presents list measure timing, so they are timing runs too.

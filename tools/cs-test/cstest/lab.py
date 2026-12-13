@@ -666,8 +666,20 @@ def existing_slots(lab):
     return max(numbers) + 1 if numbers else 0
 
 
-def take_slots(lab, count, exclusive, wait_s, command, log=print, poll_s=2, alive=procs.alive):
-    """A free slot (or, exclusive, every slot). Waits up to wait_s; raises LockError when it runs out."""
+def take_slots(lab, count, exclusive, wait_s, command, log=print, poll_s=2, alive=procs.alive, frame_gen=False):
+    """A free slot (or, exclusive, every slot). Waits up to wait_s; raises LockError when it runs out. A frame_gen run first waits
+    for any other one to end: two games that present generated frames at once hang each other in AMD's driver."""
+    if frame_gen and not exclusive:
+        deadline = time.monotonic() + wait_s
+        frame_gen_lock = lab.lock("frame-gen", command)
+        frame_gen_lock.acquire(wait_s, alive=alive, log=log, poll_s=poll_s)
+        try:
+            claim = take_slots(lab, count, False, max(0, deadline - time.monotonic()), command, log, poll_s, alive)
+        except BaseException:
+            frame_gen_lock.release()
+            raise
+        claim.held.append(frame_gen_lock)
+        return claim
     deadline = time.monotonic() + wait_s
     exclusive_lock = lab.lock("exclusive", command)
     if exclusive:
