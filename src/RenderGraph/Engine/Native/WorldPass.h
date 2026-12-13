@@ -7,9 +7,9 @@
 #include <cstdint>
 
 /**
-* @brief The render state CS's points inside native's Main::RenderWorld draw with, from CS's own frame instead of the shadow state the
-* engine's accumulator functions set around them. Each point opens a Scope; its readers ask Current(). Outside native's
-* RenderWorld, or in guest, Current() is null and the readers keep the shadow state. Render thread.
+* @brief The render state CS's points inside the driver's RenderWorld draw with, from CS's own frame instead of the shadow state the
+* engine's accumulator functions set around them. Each point opens a Scope; its readers ask Current(). Outside it
+* Current() is null and the readers keep the shadow state. Render thread.
 *
 * The values are what the engine's pre-resolve and post-resolve (SE 99938/99939, AE 106583/106584) set before each point for the main
 * accumulator: they do not depend on the scene.
@@ -117,7 +117,7 @@ namespace RenderGraph::Engine::Native::WorldPass
 		return a_ssr ? static_cast<std::int32_t>((~a_frameCounter & 1u) | 4u) : 4;
 	}
 
-	/** @brief The normals target from the engine's SSR switch and frame counter, read now. Guest. */
+	/** @brief The normals target from the engine's SSR switch and frame counter, read now. */
 	std::int32_t EngineNormalsTarget();
 
 	/** @brief Whether native's RenderWorld is running on this thread. */

@@ -33,7 +33,7 @@ namespace RE
 *   the UI uploads: the render side applies every queued item up to the snapshot it adopted, once, at CS's point. A
 *   repeated snapshot draws none of it again; a replaced one's work is drawn with the next.
 *
-* Guest installs nothing.
+* Plain D3D11 installs nothing.
 */
 namespace RenderGraph::Engine::Native::WaterEffects
 {

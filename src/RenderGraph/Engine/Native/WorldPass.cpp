@@ -157,7 +157,7 @@ namespace RenderGraph::Engine::Native::WorldPass
 		void CaptureBlock(Snapshot::Builder& a_builder)
 		{
 			const auto kind = a_builder.Built().kind;
-			if (!DrivesFrame() || (kind != Snapshot::FrameKind::World && kind != Snapshot::FrameKind::MenuOverWorld))
+			if (kind != Snapshot::FrameKind::World && kind != Snapshot::FrameKind::MenuOverWorld)
 				return;
 			Block block;
 			// The local map open, or no flag 528095 / 415040; a world scene graph; ToggleDepthShift on.

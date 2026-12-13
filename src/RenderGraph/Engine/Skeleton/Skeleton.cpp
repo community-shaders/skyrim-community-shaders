@@ -77,7 +77,7 @@ namespace RenderGraph::Engine::Skeleton
 		constexpr const char* kShader = "RenderGraph/EngineClear.hlsl";
 
 		// The views the engine clears get one pass each, declared at Setup and registered again only for a remade target.
-		// At a patched engine site, a clear of any other engine view is in kDroppedClears or kGuestD3D11Clears, or it is a tap error
+		// At a patched engine site, a clear of any other engine view is in kDroppedClears, or it is a tap error
 		// (EngineWork), so a new view never changes the registration.
 		// kLOCAL_MAP_SWAP: the local map clears it before its batches (LocalMapRenderer::Render, in the UI stage).
 		constexpr std::array<std::uint32_t, 9> kColourTargets{ ColourTarget::kMAIN, ColourTarget::kMAIN_COPY, ColourTarget::kMAIN_ONLY_ALPHA,
@@ -114,10 +114,6 @@ namespace RenderGraph::Engine::Skeleton
 			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_PONG, kFlareHistory },
 			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_16X_16X_PING, kFlareHistory },
 			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_16X_16X_PONG, kFlareHistory },
-		};
-		// Guest mode: the engine's own D3D11 work on these targets follows the clear, so the clear is D3D11's too.
-		constexpr std::array kGuestD3D11Clears{
-			PasslessClear{ false, ColourTarget::kWATER_DISPLACEMENT, "the engine's ripples draw into it" },
 		};
 
 		/**
@@ -1434,10 +1430,6 @@ namespace RenderGraph::Engine::Skeleton
 				// An unbacked target's clear goes to the context, which drops it or reports the unbacked use.
 				if (a_target.kind == Kind::Colour &&
 					(Targets::EngineOwned(Targets::Colour(a_target.index)) || Targets::Unbacked(Targets::Colour(a_target.index)))) {
-					a_engineKeeps = true;
-					return nullptr;
-				}
-				if (!DrivesFrame() && PasslessIn(kGuestD3D11Clears, a_target)) {
 					a_engineKeeps = true;
 					return nullptr;
 				}
