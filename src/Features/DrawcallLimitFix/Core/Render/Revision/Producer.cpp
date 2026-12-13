@@ -609,7 +609,7 @@ namespace DCLF
 			for (const std::uint32_t count : a_tables.rangeCount)
 				MixWitness(hash, count);
 			MixWitness(hash, a_tables.geometries.size());
-			MixWitness(hash, a_tables.geometryLog.End());
+			MixWitness(hash, a_tables.geometryShapes);
 			MixWitness(hash, a_tables.families.RequirementsWitness());
 			MixWitness(hash, a_tables.streamRows.size());
 			for (const auto& row : a_tables.streamRows)
