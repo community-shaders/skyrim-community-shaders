@@ -5,6 +5,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/FrameClock.h"
 
 #include "Utils/Switches.h"
 #include "Utils/Logging.h"
@@ -156,6 +157,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 			org::RunRef ref;                  // a stage's staging run until the stage's commit moves it
 			std::vector<std::int32_t> slots;  // kNoSlot for none
 			std::uint64_t generation = 0;
+			std::uint64_t frame = 0;  // the render frame of its last commit
 			bool committed = false, submitted = false, harvested = false;
 			bool unresolved = false;         // its pass had not declared the readback, so nothing was resolved into it
 			org::GpuPoint point;
@@ -415,8 +417,10 @@ namespace RenderGraph::Engine::OcclusionQueries
 		if (state->runs.size() <= range)
 			state->runs.resize(static_cast<std::size_t>(range) + 1);
 		auto& run = state->runs[range];
-		// Another tap of the same run adds its queries.
-		const bool same = run.committed && !run.submitted && run.ref == a_run;
+		// Another tap of the same run adds its queries. Executed comes after each tap, so only the frame tells a stage's next tap from
+		// the next use of a published copy's reference.
+		const auto frame = RenderGraph::FrameClock::BeginFrame();
+		const bool same = run.committed && !run.harvested && run.ref == a_run && (!run.submitted || run.frame == frame);
 		if (!same) {
 			// The lease's last run retired before reopening, so its counts are there.
 			Harvest(globals, *state, range, true);
@@ -425,6 +429,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 			run.committed = true;
 			run.ref = a_run;
 		}
+		run.frame = frame;
 		for (std::uint32_t i = 0; i < a_slots.size() && a_first + i < state->perRun; ++i) {
 			const auto query = a_first + i;
 			const auto index = a_slots[i];
