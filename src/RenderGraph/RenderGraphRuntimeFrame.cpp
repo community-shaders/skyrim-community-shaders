@@ -4,7 +4,9 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraph/Frame/RevisionRecordings.h"
+#include "RenderGraph/Relocation/MoveLoad.h"
 #include "RenderGraphRuntimeInternal.h"
+#include "StallProbe.h"
 #include "Vram/BlockTrim.h"
 
 #include <OpenRenderGraph/Host/GraphHostClass.h>
@@ -167,7 +169,44 @@ namespace
 			settings.spillDrain = policy;
 		}
 		settings.spillPoolOnly = !all;
+		if (Switches::Number("CS_ORG_MOVE_LOAD")) {
+			settings.periodMilliseconds = 1;
+			settings.minSlackBytes = 0;
+			settings.minSlackFraction = 0.0;
+			settings.restSeconds = 0;
+			if (settings.spillDrain)
+				settings.spillDrain = rhi::ma::DrainPolicy{ .maxFill = 1.0f, .spare = 0.0f, .minFreeBytes = 0 };
+		}
 		org::relocation::Mover::Get().Start(settings);
+	}
+
+	/** @brief The host's seal. With the stall probe on, what it and its relocation commit cost goes to the render's record. Render owner. */
+	void SealHost(org::GraphHost& a_host)
+	{
+		if (!StallProbe::On()) {
+			a_host.SealSubmitted();
+			return;
+		}
+		static const bool named = [&] {
+			if (a_host.SubmissionThreadOn())
+				a_host.EnqueueOnSubmitThread([] { StallProbe::OnSubmitThread(); });
+			return true;
+		}();
+		(void)named;
+		const auto start = std::chrono::steady_clock::now();
+		a_host.SealSubmitted();
+		StallProbe::RelocationCommit commit;
+		commit.sealUs = std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - start).count();
+		const auto timings = org::relocation::Service::Get().TakeCommitTimings();
+		const auto us = [](double a_ms) { return static_cast<float>(a_ms * 1000.0); };
+		commit.commitUs = us(timings.totalMsSum);
+		commit.pollUs = us(timings.pollMsSum);
+		commit.waitUs = us(timings.drainMsSum);
+		commit.queueUs = us(timings.submitMsSum);
+		commit.switchUs = us(timings.adoptMsSum);
+		commit.queued = commit.switched = static_cast<std::uint32_t>(timings.moves);
+		commit.waits = static_cast<std::uint32_t>(timings.commits);
+		StallProbe::OnRelocations(commit);
 	}
 }
 
@@ -178,7 +217,7 @@ void RenderGraphRuntime::SealPresented()
 	// What a site latches from here on goes to the next present.
 	RenderGraph::FrameClock::clock.SealPresent();
 	if (impl && impl->host) {
-		impl->host->SealSubmitted();
+		SealHost(*impl->host);
 		// The holders of moved buffers' device addresses follow the commit before anything is made for the next frame.
 		RenderGraph::Relocation::FollowBufferMoves();
 	}
@@ -194,6 +233,7 @@ void RenderGraphRuntime::SealPresented()
 			org::relocation::Service::Get().SetStress(0);
 		}
 		StartMover(impl->native);
+		RenderGraph::Relocation::MoveLoadFrame();
 	}
 	// Empty allocator blocks go back to the driver near the budget.
 	if (impl && impl->host && FrameAnchors::IsRenderOwner())

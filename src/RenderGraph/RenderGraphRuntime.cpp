@@ -10,6 +10,7 @@
 
 #include "RenderGraphRuntimeInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
+#include "RenderGraph/Relocation/MoveLoad.h"
 
 namespace
 {
@@ -868,6 +869,7 @@ void RenderGraphRuntime::Shutdown()
 		return;
 	// No more polls of DXVK's moves. Registrations still alive keep the source until they go.
 	RenderGraph::Relocation::DxvkSource::Uninstall();
+	RenderGraph::Relocation::StopMoveLoad();
 	// Let the build thread finish and drop unattached graphs before anything of the host goes.
 	if (impl->builds)
 		impl->builds->Shutdown();
