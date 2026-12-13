@@ -115,7 +115,7 @@ lane and pool, and every frame draws the newest complete snapshot of it.
 | The engine's list jobs | The engine registers the passes it keeps. `PassCapture` withholds DCLF's objects; `PrimaryCull` stands in for DCLF's entries inside the list jobs; whole entries are out of the scene lists | | |
 | Inside `CalculateAndDrawShadowCasterLights` | The frame's shadow views begun and their coverage decided (`BeforeShadowCasters`), each kept light noted (`ShadowCasterKept`), the views listed from DCLF's selection (`ShadowCastersSelected`) | | |
 | `BeforeShadowMaps` | The shadow views' revision inputs and frame; then, before the engine draws the shadow maps, the occlusion maps DCLF draws this frame taken and set up (Skylighting's `RenderOcclusionAtShadowMaps`: `OcclusionReady`, the camera, `OcclusionView`, `RenderMask`'s clear) | | The maps' clears |
-| Each shadow view's `FinishAccumulating` | `CaptureShadowView`: where the engine draws and with which constants | | The engine's remaining shadow draws |
+| Each shadow light's `Render` | `DrawLightMaps`: the engine's bookkeeping, and each of the light's views captured (`CaptureShadowView`) | | Nothing |
 | `AfterShadowMaps` | The **shadow epoch** (trigger `shadow-maps.after`), the occlusion maps taken with it | | Every view's casters, culled per view; the occlusion maps' occluders |
 | `EarlyPrepass` | Posts the accumulate inputs for the next scene pass; answers the last pass's captures | | |
 | `Main::RenderDepth`, world drawn | `FrameDriver::DepthCommitted`: the **Z-prepass epoch** (trigger `depth.committed`), the reflection's faces and the first-person depth committed inside its commit (it hosts their passes) | | Tree wind and fade state (compute queue), texture transforms, phase 1, the reflection's faces' cull, HZB, phase 2, the first-person cull, the faces' draws, the first-person depth and forward sort, visibility events |
@@ -1358,7 +1358,7 @@ payload's parts by value. A commit builds nothing, prepares nothing and compares
     revision names (versions, draw bound, pipeline set, lookups) and engine setup (viewport, frame block sizes), never of a frame's
     values. Max counts come from the scene's draw bound, never a frame's draws; shadow capacities from `ShadowBoundsOf`. The shadow
     shape is made from predicted view layouts (`ShadowViewLayout`: slot, mode, target, slice, rectangle, raster state): every
-    placement, which `DecideShadowCoverage` predicts before the engine draws, then the occlusion maps', placed
+    placement, which `DecideShadowCoverage` predicts before the lights' `Render`, then the occlusion maps', placed
     over their whole targets at setup (`ShadowEngine::PlaceOcclusionMaps`).
 -   **The revision assembler** (`AssembleRevision`, ORG's `RevisionAssembler`): one fragment per slot (the versions, a shape per
     epoch and shadow or occlusion variant, a recording per epoch). An unchanged fragment is inherited, so an unchanged revision is
@@ -1711,6 +1711,8 @@ The light receivers need no DCLF chain for whole entries: residue lives in mixed
 sun exclusion nor local shadow lights are preconditions of the stand-in (`PrimaryCull::PrepareFrame`).
 
 ### The scene lists without DCLF's roots
+
+Guest only: native builds no scene lists and runs no cull over them, so it makes no filter.
 
 Roots that are admitted, not mixed, with `Cut::walk` clear, and removed from the cascades by the frame's sun exclusion are left out
 of the six scene lists, since DCLF draws both occlusion maps (`PrimaryCull::PublishListFilter`, `Core/Handoff/SceneLists.cpp`).
@@ -2904,16 +2906,17 @@ the parities.
     (`ShadowViews::Rebuild`). So withholding tests this frame's coverage.
 -   **Targets and slices** are predicted at Rebuild (`ShadowViews::PredictTargets`). `RenderShadowmap` binds the target only for a
     descriptor that clears, so a point light's hemisphere 1 draws into hemisphere 0's slice; focus views go to their own slices.
--   **Capture.** Each view's `FinishAccumulatingPreResolveDepth` (`0x2A`) captures it after the engine's own setup: target and slice,
-    viewport (views can be sub-rectangles of a slice), `posAdjust`, PerTechnique and `VS_PerFrame` (`Core/Render/Shadow/ShadowCapture.cpp`).
-    The shadow epoch then draws every captured view.
+-   **Capture.** A shadow light's `Render` never runs for the world's shadow maps. `PrepareLightMaps` does its bookkeeping and
+    `DrawLightMaps` captures each of its views (`Features/Shadows/Engine/ShadowMapsNative.cpp`; guest calls both from the `Render`
+    hooks, native from its two halves): target and slice, viewport (views can be sub-rectangles of a slice), camera and PerTechnique,
+    from DCLF's own light cameras (`Core/Render/Shadow/ShadowCapture.cpp`). The shadow epoch then draws every captured view. A view
+    that cannot be captured is a tap error naming the light and the reason, and the light has no shadow that frame.
 -   **Slots.** Skylighting's map draws through view slot 0 and the frame's shadow views through the slots after it. A slot is a
     sequence buffer, a count buffer and a row of the view blocks (`ShadowResources::viewBlocks`). More slots are more buffers the
     passes declare, so the render thread makes them (`ShadowSlotsRequest`) and builds the graph with them. Either growth is a new
     shadow latch layout. A view is never left native for want of a slot.
--   **Still the engine's**: the scissor rectangle, `UpdateCamera` and its focus counterpart themselves, and a view whose rasterizer
-    state no pipeline can express: wireframe. A device without `depthClamp` fails DCLF's setup. Such a view is counted as `raster-state` in the `[DCLF] shadow views:` line's not-ready
-    reasons (`CS_DCLF_STATS=1`), and its state is warned about once (`shadow view rasterizer state not expressible`).
+-   **Rasterizer state** is the view's placement's. A device without `depthClamp` fails DCLF's setup.
+-   **Guest's menu scenes** (the loading screen's model) still take their shadow draws from the engine's `Render`.
 
 #### Local shadow masks
 
@@ -3001,7 +3004,7 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
     its mask write (`WriteMaskOnly`), and no pass is built only to be withheld.
 -   **The entry exclusion** (always on). Entries all of whose geometries DCLF draws, or whose geometries
     build no shadow pass anyway, are sun candidates (`Coordinator::UpdateSunCandidates`, `SunEntryAllows`; judged again only for
-    entries a change touched). The exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
+    entries a change touched). In guest the exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
     `Features/Shadows/Local/`; the contribution's types in `SunExclusion.h`, which Core's payload holds opaquely) and linked forward
     to later candidates (`ForwardExclusion`). It is applied as a veto while the full-frustum processes insert entries
     (`BSGeometryListCullingProcess::AppendNonAccum`, `0x140e30520`, vtable slot 0x19), armed for the light's processes only, not by
@@ -3062,7 +3065,7 @@ the layout grows (`ReserveMainLatch`). A frame where the sun did not accumulate 
 #### Point lights' shadow culls without DCLF's entries
 
 `Features/Shadows/Local/LocalLightCull` (AE only):
--   **The exclusion** is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
+-   **The exclusion** (guest) is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
     built on the shadow worker and published after the shadow epoch that drew the paraboloid views (`ParabolicExclusionSlot`).
     `SelectFrame` chooses it at the scene frame's start; it applies only while the set withholds that mode's casters and the exclusion
     was built for the current candidates.

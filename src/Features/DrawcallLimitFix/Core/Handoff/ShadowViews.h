@@ -200,7 +200,7 @@ namespace DCLF
 			 * 0 before its first draw.
 			 */
 			std::uint32_t renderMode = 0;
-			/** @brief Whether DCLF draws this view this frame. Only covered views are withheld and captured. */
+			/** @brief Whether DCLF draws this view this frame. Only covered views are captured. */
 			bool covered = false;
 			/**
 			 * @brief DCLF's prediction of the depth target and slice. A sun cascade with volumetricCopy is drawn twice, the copy first.
@@ -225,7 +225,7 @@ namespace DCLF
 
 		/** @brief Before the engine keeps its first shadow light. Drops the list and publishes no renderer. */
 		void BeginCasters();
-		/** @brief After BeginCasters. Whether the frame's views are DCLF's. When not, the engine draws every one and nothing is withheld. */
+		/** @brief After BeginCasters. Whether DCLF draws the frame's views. When not, none is drawn. */
 		void SetDrawable(bool a_drawable);
 		/** @brief Whether DCLF draws this frame's shadow views. */
 		bool DclfDraws() const { return drawable && viewCapacity != 0; }
@@ -252,7 +252,7 @@ namespace DCLF
 		void MoveSlice(const RE::BSShadowLight* a_light, std::uint32_t a_from, std::uint32_t a_to);
 		/** @brief Whether this list was adopted from a game half's for the current render (native), not made by the selection here. */
 		bool Adopted() const { return adopted; }
-		/** @brief The list has views DCLF would draw, but not this frame, so the engine draws them. */
+		/** @brief The list has views DCLF would draw, but not this frame. */
 		bool Unrecorded() const { return unrecorded; }
 
 		std::span<const View> All() const { return views; }
@@ -269,15 +269,6 @@ namespace DCLF
 				return 0;
 			return captures[a_id]++;
 		}
-		/** @brief The view's captures so far this frame. */
-		std::uint32_t CapturesOf(std::uint32_t a_id) const { return a_id < captures.size() ? captures[a_id] : 0; }
-		/** @brief Takes back the last NextCapture of a_id, for a native capture the engine draws after all. */
-		void UndoCapture(std::uint32_t a_id)
-		{
-			if (a_id < captures.size() && captures[a_id])
-				--captures[a_id];
-		}
-
 	private:
 		std::vector<View> views;
 		std::vector<std::uint32_t> captures;

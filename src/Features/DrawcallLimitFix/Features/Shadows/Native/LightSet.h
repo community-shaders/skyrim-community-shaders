@@ -83,6 +83,7 @@ namespace DCLF::Features::Shadows::Native
 		RE::NiFrustum frustum;
 		const RE::BSShaderAccumulator* accumulator = nullptr;  // written into the current accumulator global, never read
 		std::uint32_t mode = 0;
+		RE::NiCamera* camera = nullptr;  // guest: written into the current camera global
 	};
 
 	/** @brief A kept shadow light, as values. */
@@ -109,9 +110,8 @@ namespace DCLF::Features::Shadows::Native
 		std::vector<MapValues> descriptors;  // shadowmapDescriptors, in order
 		// focusShadowmapDescriptors, one per focus target, while the light draws focus shadows. The masks project with their transforms.
 		std::vector<MapValues> focus;
-		// The shadow maps: whether DCLF draws the light (0) or why not (ShadowMapsNative's reasons), its draws and the state they leave.
-		std::uint8_t verdict = 0;
-		bool coverageLeft = false;  // the game half's verdict: the render side still checks its views' coverage
+		// The shadow maps: what the light lacks for them (null for nothing), its draws and the state they leave.
+		const char* missing = nullptr;
 		std::vector<MapDraw> draws;
 		LeftState left;
 		const RE::BSLensFlareRenderData* lensFlare = nullptr;  // set when the light has a lens flare and lens flares are on
