@@ -242,7 +242,8 @@ void rayMarch(
 	if (tGround > 0) {
 		float3 hit_pos = pos + tGround * rayDir;
 		if (dot(pos, sunDir) > 0) {
-			hit_pos = normalize(hit_pos) * data.rPlanet;
+			// Just above the surface: a point rounded below the planet's radius counts as underground and gets no light.
+			hit_pos = normalize(hit_pos) * (data.rPlanet * (1.0 + 1e-6));
 			lum += tr * data.groundAlbedo * SampleAtmosphereLightTr(TexTrLut, SampTr, hit_pos, sunDir, data.diskAngularRadius.x);
 		}
 	}
