@@ -4,6 +4,8 @@
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
 
+#include "RenderGraph/Engine/CodeCheck.h"
+
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
 #include <Resources/Buffers/Buffer.h>
@@ -25,13 +27,36 @@ namespace RenderGraph::Engine::Native
 			return record;
 		}
 
+		/** @brief Who asked for a static buffer's memory: the first module on the stack that is not Community Shaders'. Logged once each. */
+		void NoteGeometryAsked(const NativeResource& a_record)
+		{
+			void* frames[32]{};
+			const auto count = RtlCaptureStackBackTrace(1, static_cast<ULONG>(std::size(frames)), frames, nullptr);
+			std::uintptr_t caller = 0;
+			for (USHORT i = 0; i < count && !caller; ++i)
+				if (const auto at = reinterpret_cast<std::uintptr_t>(frames[i]); !CodeCheck::InModule(at, CodeCheck::OwnModule()))
+					caller = at;
+			static std::mutex lock;
+			static std::set<HMODULE> seen;
+			const HMODULE module = CodeCheck::ModuleAt(caller);
+			{
+				std::lock_guard guard(lock);
+				if (!seen.insert(module).second)
+					return;
+			}
+			logger::info("[ORG native] {} asked for the memory of static geometry (first '{}', {} bytes); what it was given stays where it is while its buffer lives",
+				CodeCheck::ModuleName(caller), a_record.name, a_record.size);
+		}
+
 		/** @brief Fills a static buffer's description from its object's range, once. False when it cannot be described. */
 		bool DescribeGeometry(NativeResource& a_record)
 		{
+			NoteGeometryAsked(a_record);
 			std::lock_guard guard(a_record.graphLock);
 			if (a_record.described)
 				return true;
 			auto range = a_record.geometry->Current();
+			range->HandOut();
 			if (!NativeState::DescribeBuffer(a_record, range->Resource()->GetAPIResource()))
 				return false;
 			a_record.offset += range->Offset();
