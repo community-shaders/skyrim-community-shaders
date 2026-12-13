@@ -285,16 +285,35 @@ namespace DCLF::Family
 		return GeometryResult::Ok;
 	}
 
+	namespace
+	{
+		/** @brief The shape of engine target a_colour, or with none of depth target a_depth, in the adopted revision. */
+		::RenderGraph::Engine::Targets::Shape AdoptedShape(std::int32_t a_colour, std::int32_t a_depth)
+		{
+			namespace Targets = ::RenderGraph::Engine::Targets;
+			namespace Vars = ::RenderGraph::Frame::Vars;
+			const auto shapes = Vars::Adopted(Vars::EngineTargetShapes());
+			if (a_colour >= 0 && static_cast<std::uint32_t>(a_colour) < Targets::kColourSlots)
+				return shapes.colours[a_colour];
+			if (a_depth >= 0 && static_cast<std::uint32_t>(a_depth) < Targets::kDepthSlots)
+				return shapes.depths[a_depth];
+			return {};
+		}
+	}
+
+	Viewport MenuViewport(std::int32_t a_colour, std::int32_t a_depth, std::uint32_t a_depthBias)
+	{
+		const auto shape = AdoptedShape(a_colour, a_depth);
+		Viewport viewport;
+		viewport.rect = { 0, 0, static_cast<std::uint32_t>(shape.width), static_cast<std::uint32_t>(shape.height) };
+		viewport.depthRange[0] = 0.0f;
+		viewport.depthRange[1] = 1.0f - DepthBiasViewportOffset(a_depthBias);
+		return viewport;
+	}
+
 	Viewport FrameViewport(std::int32_t a_colour, std::int32_t a_depth, std::uint32_t a_depthBias, bool a_shifted)
 	{
-		namespace Targets = ::RenderGraph::Engine::Targets;
-		namespace Vars = ::RenderGraph::Frame::Vars;
-		const auto shapes = Vars::Adopted(Vars::EngineTargetShapes());
-		Targets::Shape shape{};
-		if (a_colour >= 0 && static_cast<std::uint32_t>(a_colour) < Targets::kColourSlots)
-			shape = shapes.colours[a_colour];
-		else if (a_depth >= 0 && static_cast<std::uint32_t>(a_depth) < Targets::kDepthSlots)
-			shape = shapes.depths[a_depth];
+		const auto shape = AdoptedShape(a_colour, a_depth);
 		const auto ratios = Snapshot::FrameCamera::ViewportRatios();
 		Viewport viewport;
 		viewport.rect = { 0, 0, static_cast<std::uint32_t>(static_cast<float>(shape.width) * ratios[0]),

@@ -1878,9 +1878,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 	Family::Viewport MenuViewport(std::int32_t a_target, const DrawState& a_state)
 	{
-		auto viewport = Family::FrameViewport(a_target, static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), 0);
-		viewport.depthRange = { 0.0f, 1.0f - Family::DepthBiasViewportOffset(a_state.depthBias) };
-		return viewport;
+		return Family::MenuViewport(a_target, static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), a_state.depthBias);
 	}
 
 	bool LeftOut(const char* a_why)
