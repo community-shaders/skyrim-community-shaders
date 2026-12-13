@@ -1,9 +1,10 @@
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
+#include "Features/DrawcallLimitFix/Features/DecalOcclusion/DecalOcclusion.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
-#include "Utils/Switches.h"
 #include "Snapshot/EngineReads.h"
+#include "Utils/Switches.h"
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
@@ -1700,6 +1701,9 @@ namespace RenderGraph::Engine::Skeleton
 			auto& copy = CopyOf(a_kind);
 			if (!Usable())
 				return false;
+			// A decal occlusion test renders through the frame's functions. Its count reads no copy, and the frame makes its own later.
+			if (DCLF::Features::DecalOcclusion::InTest())
+				return true;
 			// RenderDepth's copy is its last act, so the pre-depth stage commits here at the latest.
 			if (a_kind == CopyKind::Depth && !a_hostable && WorldFrame())
 				(void)FrameAnchors::TapPoint(RenderGraph::Frame::SegmentId::PreDepth);

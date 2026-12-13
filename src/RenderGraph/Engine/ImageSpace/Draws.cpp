@@ -1,5 +1,5 @@
 // How an engine ImageSpace draw or dispatch reaches a step: the effect scopes the hooks open, the shape the steps register for, and
-// each draw's native or captured route.
+// each draw's step.
 
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
 #include "RenderGraph/Engine/ImageSpace/StepSource.h"
@@ -23,7 +23,6 @@
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -52,45 +51,30 @@ namespace RenderGraph::Engine::ImageSpace
 			return shape;
 		}
 
-		/**
-		* @brief Why the current effect's draw stays the capture's, or null when it can be staged without the engine's (NativeSteps): a
-		* covered, eligible draw of a step. Geometry, loaded-texture and no-raster steps stay the capture's, except the lens flare sprites,
-		* the wading ripples and the tint masks, which the native path makes whole; so does the image-based flares' compute downsample.
-		*/
-		const char* NativeStepNow()
+		/** @brief Why no step can draw the current effect, or null when one can. A menu step is what no other scope claims. */
+		const char* NoStepNow()
 		{
-			const auto& state = IS();
-			if (!state.current || !state.current->covered)
-				return "an effect CS does not cover";
-			if (!state.current->eligible)
-				return "a draw the capture refuses";
-			const auto& info = kEffects[state.current->effect];
-			// The lens flare sprites and the wading ripples are geometry steps the native path makes whole (BuildSprite, BuildShape).
-			const bool sprite = info.id == Effects::ISLensFlare;
-			const bool ripple = info.id == Effects::ISWaterDisplacementWadingRipple;
-			// The tint masks (ISAlphaBlend) are loaded textures the native path reads from the effect's texture list.
-			const bool masks = info.id == Effects::ISAlphaBlend;
-			if (!sprite && !ripple && !masks && (info.geometry || info.rastersNothing || info.latched || info.vertexStage))
-				return "a geometry, loaded-texture or no-raster step";
 			using E = Effects;
-			switch (info.id) {
-			case E::ISDownsampleCS:
-				return "an image-based flare dispatch";
-			default:
-				break;
-			}
-			// TakeDraw's order: a lens flare first, then the start, world and post chain steps. A menu step is what is left.
-			// TakeDispatch's order: the compute SAO first. Its views and the flow copies' are set in the shadow state by their callers,
-			// before the call, so a native dispatch still finds them there.
-			if (state.current->compute && SaoCsStepNow())
+			const auto& current = *IS().current;
+			if (!current.covered)
+				return "an effect CS does not cover";
+			if (!current.refusal.empty())
+				return current.refusal.data();
+			const auto& info = kEffects[current.effect];
+			// The geometry, loaded-texture and own-vertex-stage effects with a step. The draw's builder makes their shape or textures.
+			const bool made = info.id == E::ISLensFlare || info.id == E::ISWaterDisplacementWadingRipple || info.id == E::ISUnderwaterMask ||
+			                  info.id == E::ISAlphaBlend;
+			if (!made && (info.geometry || info.latched || info.vertexStage))
+				return "a geometry or loaded-texture effect without a step";
+			if (current.compute && SaoCsStepNow())
 				return nullptr;
-			if (!state.current->compute && LensFlareStepNow(state.current->effect))
+			if (!current.compute && LensFlareStepNow(current.effect))
 				return nullptr;
-			if (sprite)
+			if (info.id == E::ISLensFlare)
 				return "a lens flare outside the post chain";
-			if (StartStepScope() != WorldScope::None || WorldStepScope() != WorldScope::None || ChainStepNow() || MenuStepNow(state.current->effect))
+			if (StartStepScope() != WorldScope::None || WorldStepScope() != WorldScope::None || ChainStepNow() || MenuStepNow(current.effect))
 				return nullptr;
-			return "outside every step";
+			return "outside every CS step";
 		}
 
 		/**
@@ -185,55 +169,45 @@ namespace RenderGraph::Engine::ImageSpace
 				a_compute ? TargetOfUav(shadow.CSUAV[0]) : static_cast<std::int32_t>(shadow.renderTargets[0]), inputs.empty() ? std::string("nothing") : inputs));
 	}
 
-	bool TakeDraw()
+	void TakeDraw()
 	{
 		auto& state = IS();
-		auto& scope = *state.current;
-		scope.drew = true;
-		const auto& effect = kEffects[scope.effect];
+		const auto& scope = *state.current;
 		++state.drawIndex;
-		static REL::Relocation<void (*)(bool)> setDirtyStates{ REL::RelocationID(75580, 77386) };
-		if (effect.rastersNothing) {
-			// Apply the draw's state to D3D11 after the pending batch. It may include a clear at the bind.
-			Flush();
-			setDirtyStates(false);
-			++state.taken;
-			return true;
-		}
 		if (LensFlareStepNow(scope.effect))
-			return TakeLensFlareStep(scope.effect);
-		if (StartStepScope() != WorldScope::None)
-			return TakeStartStep(scope.effect, false, {});
-		if (const auto world = WorldStepScope(); world != WorldScope::None)
-			return TakeWorldStep(world, scope.effect, false, {});
-		if (ChainStepNow())
-			return TakeChainStep(scope.effect, false, {});
-		if (MenuStepNow(scope.effect))
-			return TakeMenuStep(scope.effect, false, {});
-		NoPassDraw(scope.shader, false, "outside every CS step");
-		return true;
+			TakeLensFlareStep(scope.effect);
+		else if (StartStepScope() != WorldScope::None)
+			TakeStartStep(scope.effect, false, {});
+		else if (const auto world = WorldStepScope(); world != WorldScope::None)
+			TakeWorldStep(world, scope.effect, false, {});
+		else if (ChainStepNow())
+			TakeChainStep(scope.effect, false, {});
+		else if (MenuStepNow(scope.effect))
+			TakeMenuStep(scope.effect, false, {});
+		else
+			NoPassDraw(scope.shader, false, "outside every CS step");
 	}
 
-	bool TakeDispatch(std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z)
+	void TakeDispatch(std::array<std::uint32_t, 3> a_groups)
 	{
 		auto& state = IS();
-		auto& scope = *state.current;
-		scope.drew = true;
+		const auto& scope = *state.current;
 		++state.drawIndex;
-		if (a_x == 0 || a_y == 0 || a_z == 0)
-			return true;  // the engine's call would do nothing either
+		if (a_groups[0] == 0 || a_groups[1] == 0 || a_groups[2] == 0)
+			return;  // the engine's call would do nothing either
+		// The compute SAO and the flow copies set their views in the shadow state before the call, so the step finds them there.
 		if (SaoCsStepNow())
-			return TakeSaoCsStep(scope.effect, { a_x, a_y, a_z });
-		if (StartStepScope() != WorldScope::None)
-			return TakeStartStep(scope.effect, true, { a_x, a_y, a_z });
-		if (const auto world = WorldStepScope(); world != WorldScope::None)
-			return TakeWorldStep(world, scope.effect, true, { a_x, a_y, a_z });
-		if (ChainStepNow())
-			return TakeChainStep(scope.effect, true, { a_x, a_y, a_z });
-		if (MenuStepNow(scope.effect))
-			return TakeMenuStep(scope.effect, true, { a_x, a_y, a_z });
-		NoPassDraw(scope.shader, true, "outside every CS step");
-		return true;
+			TakeSaoCsStep(scope.effect, a_groups);
+		else if (StartStepScope() != WorldScope::None)
+			TakeStartStep(scope.effect, true, a_groups);
+		else if (const auto world = WorldStepScope(); world != WorldScope::None)
+			TakeWorldStep(world, scope.effect, true, a_groups);
+		else if (ChainStepNow())
+			TakeChainStep(scope.effect, true, a_groups);
+		else if (MenuStepNow(scope.effect))
+			TakeMenuStep(scope.effect, true, a_groups);
+		else
+			NoPassDraw(scope.shader, true, "outside every CS step");
 	}
 
 	std::string_view Ineligible(const void* a_geometry, bool a_geometryEffect)
@@ -306,30 +280,28 @@ namespace RenderGraph::Engine::ImageSpace
 			Flush();
 	}
 
-	void RenderOrNative(const RE::BSImagespaceShader* a_shader, const void* a_param, const void* a_geometry, const std::function<void()>& a_render,
-		bool a_explicit)
+	void RenderStep(const RE::BSImagespaceShader* a_shader, const void* a_param, const void* a_geometry, bool a_explicit)
 	{
 		auto& native = NativeSteps::Get();
 		native.sprite = {};
-		if (const char* why = NativeStepNow()) {
-			if (IS().current) {
-				static Util::ReasonLog s_capture("[ORG] ImageSpace native: a draw is captured");
-				s_capture.Report(fmt::format("{}: {}", kEffects[IS().current->effect].effectName, why));
-			}
-			a_render();
+		// The explicit Render (AE 0x1414f8b00) sets no target: its caller did.
+		if (!a_explicit)
+			KeepRenderTargets(a_shader);
+		// The engine's draw would rasterize nothing.
+		if (IS().current->covered && kEffects[IS().current->effect].rastersNothing)
 			return;
+		const char* why = NoStepNow();
+		if (!why)
+			why = a_explicit ? NativeSteps::BoundRows(native.rows) : NativeSteps::BuildRows(*a_shader, a_param, native.rows);
+		if (!why) {
+			const auto id = kEffects[IS().current->effect].id;
+			if (id == Effects::ISLensFlare)
+				why = NativeSteps::BuildSprite(*a_shader, a_param, a_geometry, native.sprite);
+			else if (id == Effects::ISWaterDisplacementWadingRipple || id == Effects::ISUnderwaterMask)
+				why = NativeSteps::BuildShape(a_geometry, native.sprite);
 		}
-		const auto id = kEffects[IS().current->effect].id;
-		const char* why = a_explicit ? NativeSteps::BoundRows(native.rows) : NativeSteps::BuildRows(*a_shader, a_param, native.rows);
-		if (!why && id == Effects::ISLensFlare)
-			why = NativeSteps::BuildSprite(*a_shader, a_param, a_geometry, native.sprite);
-		else if (!why && id == Effects::ISWaterDisplacementWadingRipple)
-			why = NativeSteps::BuildShape(a_geometry, native.sprite);
 		if (why) {
-			++native.declined;
-			static Util::ReasonLog s_declined("[ORG] ImageSpace native: a step stays the capture's");
-			s_declined.Report(why, kEffects[IS().current->effect].effectName);
-			a_render();
+			NoPassDraw(a_shader, false, why);
 			return;
 		}
 		native.effect = IS().current->effect;
@@ -337,9 +309,6 @@ namespace RenderGraph::Engine::ImageSpace
 		// Base Render (AE 0x1414f88b0) runs the shader's PreRender before its draw and PostRender after; an effect's own work can
 		// live there (nested steps take their own draws in the engine's order).
 		auto* shader = const_cast<RE::BSImagespaceShader*>(a_shader);
-		// The explicit Render (AE 0x1414f8b00) sets no target: its caller did.
-		if (!a_explicit)
-			KeepRenderTargets(a_shader);
 		shader->PreRender();
 		{
 			const ArmedStep armed(IS().current->effect, native.shader, false, false, a_explicit);
@@ -351,24 +320,22 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto* param = static_cast<const std::byte*>(a_param);
 			const bool clear = param && *reinterpret_cast<const bool*>(param + 0xC);
 			const float* colour = param ? reinterpret_cast<const float*>(param + 0x10) : nullptr;
-			logger::info("[ORG] ImageSpace native: first {} staged natively (clear {}{}, keeps viewport {}, param {})", kEffects[native.effect].effectName, clear,
+			logger::info("[ORG] ImageSpace native: first {} staged (clear {}{}, keeps viewport {}, param {})", kEffects[native.effect].effectName, clear,
 				clear ? fmt::format(" to {} {} {} {}", colour[0], colour[1], colour[2], colour[3]) : std::string(),
 				*(reinterpret_cast<const bool*>(a_shader) + 0x90 + 0x88), a_param != nullptr);
 		}
 	}
 
-	void DispatchOrNative(RE::BSImagespaceShader* a_shader, std::array<std::uint32_t, 3> a_groups, const std::function<void()>& a_dispatch)
+	void DispatchStep(RE::BSImagespaceShader* a_shader, std::array<std::uint32_t, 3> a_groups)
 	{
-		auto& native = NativeSteps::Get();
-		if (NativeStepNow()) {
-			a_dispatch();
+		if (const char* why = NoStepNow()) {
+			NoPassDraw(a_shader, true, why);
 			return;
 		}
-		native.effect = IS().current->effect;
 		a_shader->PreRender();
 		{
-			const ArmedStep armed(native.effect, native.shader);
-			TakeDispatch(a_groups[0], a_groups[1], a_groups[2]);
+			const ArmedStep armed(IS().current->effect, a_shader);
+			TakeDispatch(a_groups);
 		}
 		a_shader->PostRender();
 	}

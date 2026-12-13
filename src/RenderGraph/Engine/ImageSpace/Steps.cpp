@@ -243,49 +243,4 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 		return true;
 	}
-
-	void CheckStepState(std::size_t a_effect, const Spec& a_spec, const std::array<std::int32_t, kMaxTargets>& a_targets)
-	{
-		// A native step applies no engine state, so there is nothing bound to compare.
-		if (!StepSource::EngineStateBound())
-			return;
-		static std::set<std::size_t> checked;
-		if (!checked.insert(a_effect).second)
-			return;
-		const auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-		std::string differences;
-		const auto note = [&](std::string a_what) {
-			if (!differences.empty())
-				differences += "; ";
-			differences += a_what;
-		};
-		for (std::uint32_t target = 0; target < kMaxTargets; ++target) {
-			const auto bound = static_cast<std::int32_t>(shadow.renderTargets[target]);
-			if (a_targets[target] >= 0 && bound != a_targets[target])
-				note(fmt::format("target {} is rt{}, the step's rt{}", target, bound, a_targets[target]));
-		}
-		const auto blend = a_spec.key.blend;
-		if (shadow.alphaBlendMode != (blend & 0xFF) || shadow.alphaBlendAlphaToCoverage != ((blend >> 8) & 0xFF) || shadow.alphaBlendWriteMode != ((blend >> 16) & 0xFF))
-			note(fmt::format("blend mode {}, coverage {} and write mode {}, the step's {}, {} and {}", shadow.alphaBlendMode, shadow.alphaBlendAlphaToCoverage,
-				shadow.alphaBlendWriteMode, blend & 0xFF, (blend >> 8) & 0xFF, (blend >> 16) & 0xFF));
-		if (a_spec.depth) {
-			const auto depthMode = static_cast<std::uint32_t>(shadow.depthStencilDepthMode);
-			if (shadow.depthStencil != IndexOfName(a_spec.key.depth) || depthMode != a_spec.key.depthMode || shadow.depthStencilStencilMode != a_spec.key.stencilMode ||
-				shadow.stencilRef != a_spec.key.stencilRef)
-				note(fmt::format("depth target {} with depth mode {}, stencil mode {} and reference {}, the step's {}, {}, {} and {}", shadow.depthStencil, depthMode,
-					shadow.depthStencilStencilMode, shadow.stencilRef, IndexOfName(a_spec.key.depth), a_spec.key.depthMode, a_spec.key.stencilMode, a_spec.key.stencilRef));
-		}
-		for (std::uint32_t slot = 0; slot < kEffects[a_effect].samplers; ++slot) {
-			if (!SlotRead(a_spec, slot))
-				continue;
-			const auto address = static_cast<std::uint32_t>(shadow.PSTextureAddressMode[slot].underlying());
-			const auto filter = static_cast<std::uint32_t>(shadow.PSTextureFilterMode[slot].underlying());
-			if (address != a_spec.key.address[slot] || filter != a_spec.key.filter[slot])
-				note(fmt::format("s{} has address {} and filter {}, the step's {} and {}", slot, address, filter, a_spec.key.address[slot], a_spec.key.filter[slot]));
-		}
-		if (differences.empty())
-			logger::info("[ORG] ImageSpace: {}'s step ({}) matches the engine's state at its first draw", kEffects[a_effect].effectName, a_spec.name);
-		else
-			logger::error("[ORG] ImageSpace: {}'s step ({}) differs from the engine's state at its first draw: {}", kEffects[a_effect].effectName, a_spec.name, differences);
-	}
 }

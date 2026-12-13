@@ -299,7 +299,8 @@ Defects are in [dclf-open-defects.md](dclf-open-defects.md). What is left of the
 - **Repeats never idle the render thread.** With every CPU busy they cost the game about a fifth of its CPU time. A cap at the
   display's rate, when no frame generation needs the extra renders, would give it back without breaking rule 1.
 - **The debug camera path** (MenuControls, AE 52210 and 52211) still draws through Main::DrawFrame.
-- **Image-based lens flares** are not ported. CS forces them off (`BSImageSpace_Init_IBLF`).
+- **Image-based lens flares** are not ported. CS forces them off (`BSImageSpace_Init_IBLF`). Turned on by the console, they are an
+  error that names them.
 - **Local map**: CS draws some passes the engine leaves out, since the engine's membership rule was not found.
 - **Improved Camera** has known native gaps ([known-mod-issues.md](known-mod-issues.md)).
 

@@ -262,6 +262,12 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief The end-of-frame entry: the TAA state Upscaling's call-site hook sets just before it. */
 		void ReadEndOfFrame();
 
+		/**
+		* @brief Whether the frame holds what the chain's steps are drawn from: the game's inputs (ReadA and ReadB) and the registered
+		* steps. Without them a_what is an error and draws nothing.
+		*/
+		bool HasFrame(std::string_view a_what);
+
 		/** @brief Rows for a param effect, every id zero, laid out as BuildRows lays out the engine's. */
 		NativeSteps::Rows RowsOf(std::size_t a_effect);
 
@@ -281,7 +287,7 @@ namespace RenderGraph::Engine::ImageSpace
 		*/
 		void SetBlurCs(NativeStep& a_step, std::pair<float, float> a_input, std::pair<float, float> a_output, float a_rx, float a_ry, bool a_vertical, std::uint32_t a_grid);
 
-		/** @brief The VL composite (AE 107213) when VL is on and the image-based flares are off. */
+		/** @brief The VL composite (AE 107213) when VL is on. */
 		std::vector<NativeStep> CompositeSteps(const ImageSpaceFrame& a_f);
 
 		/** @brief Stages a predicted step as the frame's own, from its rows. False when the build the frame runs has no pass for it. */
@@ -306,15 +312,16 @@ namespace RenderGraph::Engine::ImageSpace
 		bool RunLocalMap(float a_texelX, float a_texelY);
 	}
 
-	/** @brief The HDR effect's hook: native in the world chain, else the engine's. */
+	/** @brief The HDR effect's hook: CS's in the world chain, the engine's container for a menu scene or under another mod's hook. */
 	template <class Engine>
 	void HdrFamily(void* a_effect, Engine&& a_engine)
 	{
 		using namespace NativePost;
 		auto& chain = Chain();
 		auto& r = R();
-		const bool world = chain.inEndOfFrame && r.frame.read && r.frame.readB && Chain().group.Registered();
-		if (world && Native(Family::kHdr)) {
+		if (chain.inEndOfFrame && Native(Family::kHdr)) {
+			if (!HasFrame("the HDR effect"))
+				return;
 			// The effect's texture list names the source and the output (RenderEffect set them): texture 1 and texture 0.
 			std::int32_t input = -1, output = -1;
 			NativeSteps::TextureTargets(*static_cast<const RE::BSImagespaceShader*>(static_cast<const RE::ImageSpaceEffect*>(a_effect)), input, output);
@@ -322,23 +329,16 @@ namespace RenderGraph::Engine::ImageSpace
 			return;
 		}
 		a_engine();
-		if (world)
+		if (chain.inEndOfFrame)
 			r.state = EngineState();
 	}
 
 	namespace NativePost
 	{
 		/**
-		* @brief Whether a frame's end-of-frame effects can run natively. FXAA (slot 2) keeps the frame on the engine. The world map (slot 0)
-		* is staged: the engine's ImageSpaceEffect::Render applies the engine's state after each pass, and native binds no engine vertex shader
-		* for it to apply.
-		*/
-		bool EofNativeFrame(const ImageSpaceFrame& a_f);
-
-		/**
 		* @brief The native end-of-frame effects (AE 105674) from a_source into a_final. CS routes the frame and stages the HDR effect, TAA,
 		* the screenshot copy, the upsample and the slot effects from the snapshot. A slot another mod hooks goes through the engine's
-		* RenderEffect.
+		* RenderEffect. A slot CS has no steps for is an error, and the image goes past it.
 		*/
 		void RunEndOfFrame(std::int32_t a_source, std::int32_t a_final);
 
@@ -351,33 +351,39 @@ namespace RenderGraph::Engine::ImageSpace
 		void RunNativeBody(std::uint32_t a_target);
 	}
 
-	/** @brief The world chain's end-of-frame effects: native, or the engine's for a frame CS does not draw. Between OnEndOfFrame's begin and end. */
+	/** @brief The world chain's end-of-frame effects: CS's, or the engine's under another mod's hook. Between OnEndOfFrame's begin and end. */
 	template <class Engine>
 	void EofFamily(std::int32_t a_source, std::int32_t a_final, Engine&& a_engine)
 	{
 		using namespace NativePost;
 		auto& r = R();
 		ReadEndOfFrame();
-		const bool frame = EofNativeFrame(r.frame);
-		if (frame && Native(Family::kEof)) {
-			RunEndOfFrame(a_source, a_final);
+		if (Native(Family::kEof)) {
+			if (HasFrame("the end-of-frame effects"))
+				RunEndOfFrame(a_source, a_final);
 			return;
 		}
-		if (r.frame.read)
-			++r.engine[1];
+		++r.engine[1];
 		a_engine();
-		if (r.frame.read)
-			r.state = EngineState();
+		r.state = EngineState();
 	}
 
-	/** @brief The pre-tonemap composites: native when the frame has neither SIL nor the image-based flares, else the engine's. */
+	/**
+	* @brief The pre-tonemap composites: CS's, or the engine's under another mod's hook. The engine's indirect lighting and image-based
+	* lens flares have no steps: either one on is an error.
+	*/
 	template <class Engine>
 	void CompositesFamily(Engine&& a_engine)
 	{
 		using namespace NativePost;
 		auto& r = R();
-		const bool frame = r.frame.read && r.frame.readB && !r.frame.sil && !r.frame.iblf && Frame::PostChain::InChain() && Chain().group.Registered();
-		if (frame && Native(Family::kComposites)) {
+		if (Native(Family::kComposites)) {
+			if (!HasFrame("the pre-tonemap composites"))
+				return;
+			if (r.frame.sil || r.frame.iblf)
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post,
+					fmt::format("{} on, which no graph mode draws", r.frame.sil ? "the engine's screen-space indirect lighting (SIL) is" :
+																				  "the engine's image-based lens flares (ToggleIBLF) are"));
 			EnterScope(ScopeKind::Composites);
 			{
 				const ChainCompositesGuard chain;

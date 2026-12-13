@@ -115,27 +115,6 @@ namespace RenderGraph::Engine::Targets
 			}
 		}
 
-		/**
-		* @brief The ping-pong pairs of the image-based lens flares. The flares' first draw reads one target of each pair as history. The
-		* engine clears it for that, and the skeleton drops the clear, so the pairs are born zero.
-		*/
-		bool FlareHistory(std::uint32_t a_index)
-		{
-			switch (a_index) {
-			case RT::kIBLENSFLARES_DOWNSAMPLE_4X_4X_PING:
-			case RT::kIBLENSFLARES_DOWNSAMPLE_4X_4X_PONG:
-			case RT::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_PING:
-			case RT::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_PONG:
-			case RT::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_PING:
-			case RT::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_PONG:
-			case RT::kIBLENSFLARES_DOWNSAMPLE_16X_16X_PING:
-			case RT::kIBLENSFLARES_DOWNSAMPLE_16X_16X_PONG:
-				return true;
-			default:
-				return false;
-			}
-		}
-
 		/** @brief A depth target's lifetime (TwinOptions). */
 		GraphResources::Lifetime DepthLifetime(std::uint32_t a_index)
 		{
@@ -168,8 +147,6 @@ namespace RenderGraph::Engine::Targets
 			auto options = TwinOptions(a_bindFlags, a_join ? GraphResources::Lifetime::Persistent : ColourLifetime(a_index, a_copy));
 			if (a_join)
 				options.nativeOwned = false;
-			if (!a_copy && FlareHistory(a_index))
-				options.birth = Birth::Zero();
 			options.joinSlot = std::move(a_join);
 			auto twin = DeclareTexture2D(
 				name, DependsOn(Vars::EngineTargetShapes()),

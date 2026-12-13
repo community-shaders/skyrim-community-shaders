@@ -5,6 +5,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/FrameClock.h"
 
 #include "Utils/Switches.h"
 #include "Utils/Logging.h"
@@ -40,7 +41,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 
 		struct Slot
 		{
-			bool graph = false;  // its last BeginQuery was inside a Bracket
+			bool graph = false;  // the graph answers it: from its first BeginQuery on
 			bool begun = false;
 			bool ready = false;
 			bool taken = false;   // a CS-owned slot's answer was taken (Take)
@@ -156,6 +157,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 			org::RunRef ref;                  // a stage's staging run until the stage's commit moves it
 			std::vector<std::int32_t> slots;  // kNoSlot for none
 			std::uint64_t generation = 0;
+			std::uint64_t frame = 0;  // the render frame of its last commit
 			bool committed = false, submitted = false, harvested = false;
 			bool unresolved = false;         // its pass had not declared the readback, so nothing was resolved into it
 			org::GpuPoint point;
@@ -306,7 +308,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 	std::shared_ptr<QueryRing> QueryRing::Create(std::string_view a_name, std::uint32_t a_perRun)
 	{
 		auto* host = RenderGraphRuntime::Get().Host();
-		if (!host || !a_perRun || a_perRun > 32)
+		if (!host || !a_perRun)
 			return nullptr;
 		auto state = std::make_shared<State>();
 		state->name = std::string(a_name);
@@ -415,8 +417,10 @@ namespace RenderGraph::Engine::OcclusionQueries
 		if (state->runs.size() <= range)
 			state->runs.resize(static_cast<std::size_t>(range) + 1);
 		auto& run = state->runs[range];
-		// Another tap of the same run adds its queries.
-		const bool same = run.committed && !run.submitted && run.ref == a_run;
+		// Another tap of the same run adds its queries. Executed comes after each tap, so only the frame tells a stage's next tap from
+		// the next use of a published copy's reference.
+		const auto frame = RenderGraph::FrameClock::BeginFrame();
+		const bool same = run.committed && !run.harvested && run.ref == a_run && (!run.submitted || run.frame == frame);
 		if (!same) {
 			// The lease's last run retired before reopening, so its counts are there.
 			Harvest(globals, *state, range, true);
@@ -425,6 +429,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 			run.committed = true;
 			run.ref = a_run;
 		}
+		run.frame = frame;
 		for (std::uint32_t i = 0; i < a_slots.size() && a_first + i < state->perRun; ++i) {
 			const auto query = a_first + i;
 			const auto index = a_slots[i];
@@ -506,6 +511,16 @@ namespace RenderGraph::Engine::OcclusionQueries
 		return Get().active;
 	}
 
+	namespace
+	{
+		/** @brief Every query of the engine's ring is the graph's, so D3D11 has no count for one that was never begun. */
+		void NoteNeverBegun(std::int32_t a_index, std::string_view a_call)
+		{
+			RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::EngineWork, RenderGraph::Frame::SegmentId::Count,
+				std::format("occlusion query ring slot {}: {} on a query never begun", a_index, a_call));
+		}
+	}
+
 	struct Hooks
 	{
 		struct BeginQuery
@@ -559,8 +574,11 @@ namespace RenderGraph::Engine::OcclusionQueries
 						slot.begun = false;
 						return;
 					}
+				} else {
+					func(a_renderer, a_entry);
+					return;
 				}
-				func(a_renderer, a_entry);
+				NoteNeverBegun(index, "EndQuery");
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -576,6 +594,11 @@ namespace RenderGraph::Engine::OcclusionQueries
 				}
 				std::unique_lock lock(globals.mutex);
 				auto& slot = globals.slots[index];
+				if (!slot.graph && globals.active) {
+					lock.unlock();
+					NoteNeverBegun(index, "GetQueryData");
+					return kNotReady;
+				}
 				if (!slot.graph) {
 					lock.unlock();
 					const auto value = func(a_renderer, a_entry, a_wait, a_flush);

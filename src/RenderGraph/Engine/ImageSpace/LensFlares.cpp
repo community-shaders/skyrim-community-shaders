@@ -333,7 +333,7 @@ namespace RenderGraph::Engine::ImageSpace
 					if (state.scopeDepth == 0)
 						return;
 					const auto previous = state.current;
-					state.current = EffectScope{ .shader = a_shader, .effect = a_effect, .covered = true, .eligible = true };
+					state.current = EffectScope{ .shader = a_shader, .effect = a_effect, .covered = true };
 					NativeSteps::Get().rowsAt = {};
 					{
 						const ArmedStep armed(a_effect, a_shader);

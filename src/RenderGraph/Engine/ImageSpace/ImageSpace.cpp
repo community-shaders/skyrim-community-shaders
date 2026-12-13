@@ -57,9 +57,6 @@ namespace RenderGraph::Engine::ImageSpace
 		if (std::error_code error; !std::filesystem::exists(std::filesystem::path(RenderGraphRuntime::kShaderDirectory) / "Common/OrgEngineConstants.hlsli", error))
 			RenderGraph::Fatal("ImageSpace", "Data/Shaders has no Common/OrgEngineConstants.hlsli: the staged shaders predate the ORG builds of ISHDR, ISBlur and the VL composite");
 		state.heldSources.Clear();
-		for (std::size_t i = 0; i < kEffects.size(); ++i) {
-			state.fallbacks[i] = std::make_unique<Util::ReasonLog>(fmt::format("[ORG] ImageSpace: {} is not taken", kEffects[i].effectName));
-		}
 		// Hooked here, not at Install. Legacy Graphics Compatibility checks the original vfunc at load, and this wraps its patch.
 		InstallSlotHooks();
 		// Every ImageSpace draw is a CS stage step, so every stage with ImageSpace steps must run.
