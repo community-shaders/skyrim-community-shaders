@@ -951,7 +951,7 @@ namespace DCLF
 
 		// Since the last report.
 		std::atomic<std::uint64_t> frames{ 0 }, sampled{ 0 }, rowsChanged{ 0 }, skins{ 0 }, paletteRowsChanged{ 0 }, shadingSampled{ 0 }, shadingChanged{ 0 },
-			wetnessChanged{ 0 }, defects{ 0 }, unplannedSkins{ 0 }, runs{ 0 }, bytes{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
+			wetnessChanged{ 0 }, defects{ 0 }, unplannedSkins{ 0 }, waitingSkins{ 0 }, runs{ 0 }, bytes{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
 		std::atomic<std::uint64_t> movers{ 0 }, moversDue{ 0 }, roots{ 0 }, rootsDue{ 0 }, moveKeys{ 0 }, moveNodes{ 0 }, npcSettlesSkipped{ 0 };
 		std::atomic<std::uint64_t> sampleUs{ 0 }, uploadUs{ 0 }, maxTotalUs{ 0 };
 		std::atomic<std::uint64_t> stagingReserved{ 0 }, stagingWriteUs{ 0 }, wholeResends{ 0 }, overflowUploads{ 0 }, fullReservations{ 0 };
@@ -1068,7 +1068,7 @@ namespace DCLF
 			std::vector<HeldBlock> held;
 			// Rows and palette blocks with no good sample this time: their next good one starts anew.
 			std::vector<std::uint32_t> unsampledSlots, unsampledBlocks;
-			std::uint64_t skins = 0, defects = 0, unplannedSkins = 0;
+			std::uint64_t skins = 0, defects = 0, unplannedSkins = 0, waitingSkins = 0;
 			void Clear()
 			{
 				slots.clear();
@@ -1079,7 +1079,7 @@ namespace DCLF
 				held.clear();
 				unsampledSlots.clear();
 				unsampledBlocks.clear();
-				skins = defects = unplannedSkins = 0;
+				skins = defects = unplannedSkins = waitingSkins = 0;
 			}
 		};
 		// Producer scratch kept across frames so nothing allocates per frame once grown.
@@ -2975,6 +2975,13 @@ namespace DCLF
 			current = placedPalette->front().data();
 			previous = lastCurrent ? lastCurrent : current;
 		} else if (a_sceneRecords) {
+			// The skin was replaced by one with another bone count, and the plan still draws the old one, whose bones may be freed: the block
+			// waits for the new skin's plan as a stale one does. A plan that doesn't follow the capture its publish asked for is a miss.
+			constexpr std::uint32_t kSkinPlanPublishes = 64;
+			if (a_published && a_published->skinUnplanned && a_published->skinUnplanned <= kSkinPlanPublishes) {
+				++a_mine.waitingSkins;
+				return UnsampledPalette(item, a_own, a_out, a_mine);
+			}
 			// Free, out of the world (it draws nothing), or placed before the world update wrote its bones: no palette yet.
 			if (placedState == ScenePublish::ChainState::OutOfWorld || placedState == ScenePublish::ChainState::Pending)
 				return UnsampledPalette(item, a_own, a_out, a_mine);
@@ -3092,6 +3099,7 @@ namespace DCLF
 			skins += chunk.skins;
 			defects += chunk.defects;
 			unplannedSkins += chunk.unplannedSkins;
+			waitingSkins += chunk.waitingSkins;
 			sampledBlocks.insert(sampledBlocks.end(), chunk.blocks.begin(), chunk.blocks.end());
 			sampledHeld.insert(sampledHeld.end(), chunk.held.begin(), chunk.held.end());
 			for (const auto slot : chunk.unsampledSlots)
@@ -5204,6 +5212,7 @@ namespace DCLF
 		c.maxTotalUs = s.maxTotalUs.exchange(0);
 		c.defects = s.defects.exchange(0);
 		c.unplannedSkins = s.unplannedSkins.exchange(0);
+		c.waitingSkins = s.waitingSkins.exchange(0);
 		c.failures = s.failures.exchange(0);
 		c.plans = s.plansApplied.exchange(0);
 		c.planResets = s.planResets.exchange(0);

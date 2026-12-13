@@ -633,7 +633,8 @@ namespace DCLF::WriterPublish
 				// two captures.
 				const bool planned = (a_now.skinPartition == a_plannedPartition && a_now.paletteRows == a_plannedRows) ||
 				                     (a_otherPartition && a_now.skinPartition == a_otherPartition && a_now.paletteRows == a_otherRows);
-				a_now.skinUnplanned = !planned;
+				a_now.skinUnplanned = planned ? 0 : a_before ? a_before->skinUnplanned + 1 :
+				                                               1;
 				const void* knownPartition = a_before ? a_before->skinPartition : a_plannedPartition;
 				const std::uint32_t knownRows = a_before ? a_before->paletteRows : a_plannedRows;
 				if (a_now.skinPartition == knownPartition && a_now.paletteRows == knownRows)

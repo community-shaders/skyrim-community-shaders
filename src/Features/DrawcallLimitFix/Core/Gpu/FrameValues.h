@@ -271,6 +271,8 @@ namespace DCLF
 			ValuesChain::Waits tableWaits;
 			// Skin palettes taken from the actor's record while its publish saw the skin replaced and the plan held the older one.
 			std::uint64_t unplannedSkins = 0;
+			// Palette blocks that kept their rows, or drew nothing, because the skin's bone count changed before the plan did.
+			std::uint64_t waitingSkins = 0;
 			std::uint64_t plans = 0, planResets = 0, planItems = 0;
 			// Native: rows and palette blocks a repeated render drew still. Uploads that sent a later ticket's rows than their own (0 unless
 			// renders stopped while tickets piled up), and uploads that held a later ticket's staged rows back. Still entries dropped

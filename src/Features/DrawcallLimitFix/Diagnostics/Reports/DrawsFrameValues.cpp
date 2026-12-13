@@ -31,6 +31,8 @@ namespace DCLF::Reports
 			line += fmt::format(", {} uploads sent whole (their runs outgrew the table)", c.wholeResends);
 		if (c.unplannedSkins)
 			line += fmt::format("; {:.1f} skin palettes a frame taken while the plan held an older skin", c.unplannedSkins / n);
+		if (c.waitingSkins)
+			line += fmt::format("; {} skin palettes waited for the plan of a replaced skin with another bone count", c.waitingSkins);
 		if (c.npcSettlesSkipped)
 			line += fmt::format("; {:.1f} NPC settling re-samples skipped a frame between lane steps", c.npcSettlesSkipped / n);
 		if (const auto& waits = c.tableWaits; waits.count)
