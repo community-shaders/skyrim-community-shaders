@@ -677,6 +677,9 @@ namespace DCLF::WriterPublish
 					const auto it = index.find(a_actor);
 					if (it == index.end() || it->second.empty())
 						return;
+					// Before the values are read, so that of two publishes the later one has seen both writes. Under the lock, so that a
+					// geometry that leaves the index after this look-up gets an order that isn't older than the record.
+					record->seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
 					// A geometry several sources keyed is sampled once, with rows if any source needs them. A source with no plan of the skin (a
 					// skin material slot) gives way to one with a plan, and a second differing plan is kept beside the first.
 					struct Sampled
@@ -750,7 +753,6 @@ namespace DCLF::WriterPublish
 				if (const auto bodies = g_bodies.load(std::memory_order_acquire); bodies)
 					if (auto* actor = const_cast<RE::TESObjectREFR*>(a_actor)->As<RE::Actor>())
 						record->hasBodies = bodies(*actor, record->bodies);
-				record->seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
 				c.records.fetch_add(1, std::memory_order_relaxed);
 				c.geometries.fetch_add(record->geometries.size(), std::memory_order_relaxed);
 				c.paletteRows.fetch_add(record->palette.size(), std::memory_order_relaxed);
@@ -2126,7 +2128,7 @@ namespace DCLF::WriterPublish
 				if (!keyed)
 					keyedTargets.erase(it);
 			}
-			// Read after the erase, under the lock. An object writer takes its order before it reads the index, so a record that saw
+			// Read after the erase, under the lock. A writer has its order before it lets go of the index's lock, so a record that saw
 			// the geometry is not newer than this removal.
 			actorSeq = Actors::g_seq.load(std::memory_order_acquire);
 			objectSeq = Objects::g_seq.load(std::memory_order_acquire);
