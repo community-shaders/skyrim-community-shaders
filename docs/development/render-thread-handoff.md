@@ -70,16 +70,18 @@ Camera Latency Fix's Debug section.
 
 ### Routed and unrouted frames
 
-A **routed** update is native, `FrameKind::World`, not paused, no map open, and not the debug camera path
-(`RenderThread::Routes`). It does not call Main::DrawFrame. The render thread draws it.
+A **routed** update is native and `FrameKind::World`: it draws the world to the screen (`RenderThread::Routes`). It does not call
+Main::DrawFrame. The render thread draws it, or the game thread when its interface can't be recorded alone (a menu that pauses, the
+map, a book): those draw scenes, copies and effects between the interface's displays.
 
-Everything else is **unrouted** and renders on the thread that produces it, with the render thread **parked**:
+Everything else is **unrouted** and renders on the thread that produces it. The render thread is **parked** whenever another thread
+renders:
 
 | Frame | Producer thread | Render thread |
 |---|---|---|
 | Unpaused world update | game thread: CS's game frame; render half on the render thread | renders it, and repeats it |
-| A routed update whose UI jobs opened a pausing menu or the map | game thread (interface drawn inline) | parked |
-| Menu over world, paused menus, menu scenes, map, local map | game thread, Main::DrawFrame (CS's native drivers inside it) | parked at DrawFrame's entry |
+| World update under a menu that pauses, the map or a book; a load's last frames under its loading menu | game thread: CS's game frame, then the render half with the interface drawn inline | parked before the render half |
+| A menu that freezes its background | game thread, Main::DrawFrame (CS's native drivers inside it) | parked at DrawFrame's entry |
 | Main menu | game thread, Main::DrawFrame | parked (or not started yet) |
 | Loading screen | serving thread (`RunLoadingScreen`) | parked at the loop's start |
 | Bink movie | the movie tick's thread | parked at the tick |
@@ -89,7 +91,7 @@ Parking is the only wait between the threads. It happens at route changes (a men
 render frame. The next routed publish wakes the render thread.
 
 Unrouted frames still draw natively. "Unrouted" only means "on the producing thread": the engine's render functions are still not
-called (an unrouted world frame makes one engine render call, Main::DrawFrame itself; a routed update makes none).
+called. Main::DrawFrame is only the order they are asked in: each one it names is CS's.
 
 ## 2. Where things live
 
@@ -251,8 +253,8 @@ mode in particular:
 - **One-frame bugs need bursts.** Shots are a dozen frames apart and miss them. A `burst` step captures consecutive rendered
   frames, labelled fresh or repeat, and `expect.flicker` scores the spikes.
 - **The first frames after a load hold** are where most cross-thread bugs show (the render thread's first render after a park).
-- **Menu configs belong in every validation set** (`menu-scenes`, `menu-main`, `menu-loading`, `map`): those frames take the
-  unrouted path.
+- **Menu configs belong in every validation set** (`menu-scenes`, `menu-main`, `menu-loading`, `map`): those frames render
+  on the game thread.
 - **Brightness varies between runs** (eye adaptation, weather). Check that a difference repeats before calling it a regression.
 - **Hostile NPCs**: start configs with `tgm`; the pinned-scene steps also stop AI and combat.
 - **Saturated CPUs** starve the game to 2-4 updates a second in every mode. `result.json`'s `cpu_load` says so. Don't build
@@ -298,7 +300,8 @@ Defects are in [dclf-open-defects.md](dclf-open-defects.md). What is left of the
   the thread that produces them. Moving them needs the inline interface ported first.
 - **Repeats never idle the render thread.** With every CPU busy they cost the game about a fifth of its CPU time. A cap at the
   display's rate, when no frame generation needs the extra renders, would give it back without breaking rule 1.
-- **The debug camera path** (MenuControls, AE 52210 and 52211) still draws through Main::DrawFrame.
+- **Main::DrawFrame still orders three kinds of frame**: the main menu, a menu that freezes its background, and the frames a cell
+  change draws outside Main::Update.
 - **Image-based lens flares** are not ported. CS forces them off (`BSImageSpace_Init_IBLF`). Turned on by the console, they are an
   error that names them.
 - **Local map**: CS draws some passes the engine leaves out, since the engine's membership rule was not found.

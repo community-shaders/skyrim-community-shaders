@@ -55,6 +55,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		thread_local bool t_routedRender = false;
 		thread_local bool t_renderThread = false;
 		thread_local bool t_interfaceRedirect = false;
+		thread_local bool t_preDisplay = false;
 
 		/**
 		 * @brief The target of Main::DrawFrame's DrawInterface call (SE +0x3AB, AE +0x371), when another plugin redirected it (PGLite
@@ -398,15 +399,6 @@ namespace RenderGraph::Engine::Native::RenderThread
 			for (auto most = a_max.load(std::memory_order_relaxed); a_us > most && !a_max.compare_exchange_weak(most, a_us, std::memory_order_relaxed);) {}
 		}
 
-		/** @brief MenuControls' debug camera path test (SE 51363, AE 52210): Main::DrawFrame then draws the path's frame. */
-		bool CameraPathActive()
-		{
-			auto* controls = RE::MenuControls::GetSingleton();
-			using Fn = bool (*)(RE::MenuControls*);
-			static REL::Relocation<Fn> active{ REL::RelocationID(51363, 52210) };
-			return controls && active(controls);
-		}
-
 		/** @brief The thread's scrap heap (MemoryManager::GetThreadScrapHeap), marked before the world and released after it. */
 		struct ScrapHeapScope
 		{
@@ -470,11 +462,16 @@ namespace RenderGraph::Engine::Native::RenderThread
 		return t_interfaceRedirect;
 	}
 
+	bool InPreDisplay()
+	{
+		return t_preDisplay;
+	}
+
 	bool Routes(const Snapshot::FrameSnapshot& a_snapshot)
 	{
 		if (!Native::Active() || !Scene::Owns())
 			return false;
-		const bool routed = a_snapshot.kind == Snapshot::FrameKind::World && !a_snapshot.menus.paused && !a_snapshot.menus.map && !CameraPathActive();
+		const bool routed = a_snapshot.kind == Snapshot::FrameKind::World;
 		(routed ? g_stats.routed : g_stats.unrouted).fetch_add(1, std::memory_order_relaxed);
 		return routed;
 	}
@@ -489,7 +486,9 @@ namespace RenderGraph::Engine::Native::RenderThread
 		static REL::Relocation<PreDisplay> preDisplay{ REL::RelocationID(79948, 82085) };
 		{
 			const StallProbe::SlowScope slow("game frame: menus' PreDisplay");
+			t_preDisplay = true;
 			preDisplay(ui);
+			t_preDisplay = false;
 		}
 		// The world branch: no menu freezes the background (the snapshot's kind) and the player has 3D.
 		Global<bool>(516934, 403436) = false;  // gIsInMenuMode2
@@ -519,8 +518,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 			waitForJobTask(0, 2);
 			CountWait(Wait::FrameJobs, std::chrono::steady_clock::now() - start);
 		}
-		// The interface: recorded alone, without render state. A menu the UI jobs opened that pauses or shows the map draws engine work
-		// in its displays, so the render half calls DrawInterface itself, on the render owner.
+		// The interface: recorded alone, without render state. A menu that pauses, the map and a book draw their scenes, copies and effects
+		// between the displays, so the render half calls DrawInterface itself, on the render owner.
 		if (Scaleform::RecordsUiOnly(a_snapshot)) {
 			const StallProbe::SlowScope slow("game frame: interface record");
 			Scaleform::ProduceUi(ui);

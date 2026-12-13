@@ -2740,7 +2740,7 @@ namespace RenderGraph::Engine::Scaleform
 		}
 
 		/**
-		* @brief An offscreen menu's PreDisplay. Main::DrawFrame calls it before the world, through the offscreen menus' loop (SE 79948 /
+		* @brief An offscreen menu's PreDisplay. The frame calls it before the world, through the offscreen menus' loop (SE 79948 /
 		* AE 82085). In graph mode, native and guest, it runs at DrawInterface's start instead, inside the UI stage, where its draws are
 		* CS's steps. Nothing in the world reads the targets they draw, so the move changes no image.
 		* - BookMenu::PreDisplay (SE 50121 / AE 51052): the page copies into kBOOK_TEXT_n and the pages' displays.
@@ -2752,12 +2752,12 @@ namespace RenderGraph::Engine::Scaleform
 		{
 			static void thunk(void* a_menu)
 			{
-				if (!FrameAnchors::IsRenderOwner() || running)
+				if (running || (!FrameAnchors::IsRenderOwner() && !Native::RenderThread::InPreDisplay()))
 					return func(a_menu);
 				due = a_menu;
 			}
 
-			/** @brief DrawInterface's start: the call DrawFrame left, under the movie lock its loop takes, with the target and depth put back. */
+			/** @brief DrawInterface's start: the call the loop left, under the movie lock its loop takes, with the target and depth put back. */
 			static void RunDue()
 			{
 				auto* menu = std::exchange(due, nullptr);
