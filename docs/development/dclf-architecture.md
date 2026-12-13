@@ -708,7 +708,8 @@ owns whole roots and so follows every switch below them. Selections follow event
 A write captures the material (`MaterialPort::PushCapture`), and the scene lane evaluates its records again from the capture
 (`Core/Shading/MaterialWrites.h`, `MaterialSources.h`). The hooks: `BSLightingShaderPropertyFloatController` and
 `ColorController::Update`, the engine material vtables' `CopyMembers`, `OnLoadTextureSet`, `ClearTextures` and
-`ReceiveValuesFromRootMaterial`, the effect controllers (`Features/Effects/EffectWrites.cpp`), and CS's PBR writers through
+`ReceiveValuesFromRootMaterial`, the effect controllers (`Features/Effects/EffectWrites.cpp`), `BGSTerrainChunk::Prepare`, which
+stores the terrain noise texture without a setter (`Features/Lod/LodSegmentHooks.cpp`), and CS's PBR writers through
 `NoteMaterialWritten` / `MaterialWriteScope`. A capture holds a reference and goes onto a lock-free stack (`PushStack`); the lane
 keeps the newest per material. The event that names a material, an attach's or a swap's, is pushed after the material's capture, and
 the lane takes the events first and the captures after. So it needs a container where a finished push is always visible: in a ring
@@ -2460,6 +2461,10 @@ epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census
 -   **Draw.** `ProgramFamily::ParticleShader` (raster bit 19) builds Particle.hlsl's `DCLF_BINDLESS` build: techniques 0-3, no vertex
     stream, vertices pulled from the block, one 16-bit quad-pattern index buffer per capacity bucket (so at most 16384 quads a
     geometry). Keys are forward, two-sided, with the alpha property's blend mode and depth flags.
+-   **Decoded alpha.** An Effect or particle shader draw that blends by a source alpha that is not premultiplied has its alpha decoded
+    with Linear Lighting on (`LinearLighting::DecodesSourceAlpha`, the engine path's hook asks the same). The key says so in raster bit
+    20 (`kRasterSourceAlphaBlend`), because one blend mode covers several blend functions, and the pipeline's permutation row
+    gets `SourceAlphaBlend`.
 -   **Order.** Particle shader lanes draw last in the forward epoch (`kLaneForwardLast`), as the engine draws them last among its
     grouped alphas.
 -   **Rain and snow** stay with the precipitation family (Features/Precipitation): `DrawTriShape`'s ENVCUBE draws latched and drawn
@@ -2719,7 +2724,7 @@ alphas).
 #### Object LOD: segments
 
 Segment writes are events (`Features/Lod/LodSegments.h`, `LodSegmentEvents.h`, `LodSegmentHooks.cpp`, `LodSegmentChannel.cpp`): the
-nine call sites of the three segment writers (show, hide, show all) are patched (`InstallSegmentHooks`); each makes the write and
+nine call sites of the three segment writers (show, hide, show all) are patched (`InstallWriteHooks`); each makes the write and
 pushes the shape onto the feature's engine channel (`Api::EngineChannel`), drained after the switch events. The component takes the
 shape's drawn ranges again (`DrawnRanges`: the runs when clean, the enabled segments when dirty, the whole shape when not segmented)
 into `SetEntryRanges`, and a change re-queues the shape in the same frame's walk.
@@ -2740,6 +2745,9 @@ LODLand and LODLandNoise (18), write mode 1; it never casts.
     frame's value: sampled once at the frame's start (`FrameGlobals::technique`), written into the LOD land's technique rows when it
     moves (`RefreshTechniqueRows`), read by both passes from one publication (each pass reading the globals failed EQUAL on about
     600,000 pixels in one frame).
+-   **The noise texture** (LODLandNoise's t15) is a write no material setter sees: `BGSTerrainChunk::Prepare` gives the land mesh a
+    material of its own (`SetMaterial`), then stores the noise texture in it. `Features/Lod` hooks the function and captures the
+    material after it. Without that the record keeps the default normal map, and the land draws too bright and without detail.
 -   BasicRHI has `B8G8R8X8` formats (Vulkan: B8G8R8A8 with alpha swizzled to one) for BGRX terrain diffuse maps.
 
 #### Tree LOD: what the engine does

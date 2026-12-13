@@ -21,6 +21,20 @@ struct LinearLighting : Feature
 				T("feature.linear_lighting.key_feature_3", "Makes PBR really work") } };
 	};
 
+	/**
+	* @brief Whether an Effect or particle shader draw sets State::ExtraShaderDescriptors::SourceAlphaBlend, which decodes its alpha: the
+	* alpha property blends by a source alpha that is not premultiplied.
+	* @param a_propertyFlags The shader property's flags.
+	* @param a_alphaFlags The alpha property's flags, 0 without one.
+	*/
+	static constexpr bool DecodesSourceAlpha(std::uint64_t a_propertyFlags, std::uint16_t a_alphaFlags)
+	{
+		using Function = RE::NiAlphaProperty::AlphaFunction;
+		const auto source = static_cast<Function>((a_alphaFlags >> 1) & 0xF), destination = static_cast<Function>((a_alphaFlags >> 5) & 0xF);
+		return !(a_propertyFlags & static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kPremultAlpha)) && (a_alphaFlags & 1u) &&
+		       source == Function::kSrcAlpha && (destination == Function::kInvSrcAlpha || destination == Function::kOne);
+	}
+
 	/** @brief ENABLE_LL is a compile-time define; emit it only when the feature is enabled. */
 	virtual inline std::string_view GetShaderDefineName() override { return "ENABLE_LL"; }
 	virtual inline bool HasShaderDefine(RE::BSShader::Type) override { return IsLinearLightingActive(); }

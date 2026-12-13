@@ -64,6 +64,6 @@ namespace DCLF::Features::Lod
 
 	Api::Feature Feature()
 	{
-		return { .name = "lod", .install = &Install, .earlyHooks = &InstallSegmentHooks, .preflight = &LodGates::Preflight };
+		return { .name = "lod", .install = &Install, .earlyHooks = &InstallWriteHooks, .preflight = &LodGates::Preflight };
 	}
 }
