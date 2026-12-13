@@ -31,7 +31,6 @@
 #include <array>
 #include <intrin.h>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -393,7 +392,7 @@ namespace DCLF::WriterPublish
 
 			struct SourceCounts
 			{
-				std::atomic<std::uint64_t> records{ 0 }, geometries{ 0 }, paletteRows{ 0 }, nullBones{ 0 }, ns{ 0 };
+				std::atomic<std::uint64_t> records{ 0 }, geometries{ 0 }, paletteRows{ 0 }, nullBones{ 0 };
 			};
 			std::array<SourceCounts, kSources> sourceCounts;
 			std::atomic<std::uint64_t> g_dirtyMarks{ 0 }, g_dirtyForeign{ 0 }, g_republished{ 0 }, g_takes{ 0 }, g_merged{ 0 }, g_indexRebuilds{ 0 };
@@ -595,7 +594,6 @@ namespace DCLF::WriterPublish
 				const Engine::LiveReads::HookScope hook;
 				static_assert(static_cast<std::size_t>(Times::Hook::Foreign) == static_cast<std::size_t>(ActorSource::Foreign));
 				Times::HookTime time(static_cast<Times::Hook>(a_source));
-				const auto start = std::chrono::steady_clock::now();
 				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
 				auto record = std::make_shared<ActorRecord>();
 				record->actor = a_actor;
@@ -714,8 +712,6 @@ namespace DCLF::WriterPublish
 					const auto guard = Times::Locked(Times::Lock::ActorsPending, [] { return std::unique_lock(g_pending.lock); });
 					(FrameAnchors::IsMainThread() ? g_pending.main : g_pending.lane).push_back(std::move(published));
 				}
-				c.ns.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
-					std::memory_order_relaxed);
 			}
 
 			bool SameGeometries(const ActorRecord& a_a, const ActorRecord& a_b)
@@ -890,8 +886,8 @@ namespace DCLF::WriterPublish
 				for (std::size_t s = 0; s < kSources; ++s) {
 					const auto& c = sourceCounts[s];
 					const auto records = get(c.records);
-					out += fmt::format("; {}: {} records, {} geometries, {} palette rows, {} null bones, publish {:.2f} us a record", kSourceNames[s], records,
-						get(c.geometries), get(c.paletteRows), get(c.nullBones), records ? get(c.ns) / 1000.0 / records : 0.0);
+					out += fmt::format("; {}: {} records, {} geometries, {} palette rows, {} null bones", kSourceNames[s], records,
+						get(c.geometries), get(c.paletteRows), get(c.nullBones));
 				}
 				for (std::size_t r = 0; r < kReaders; ++r) {
 					std::string checks;
@@ -968,7 +964,7 @@ namespace DCLF::WriterPublish
 
 			struct SourceCounts
 			{
-				std::atomic<std::uint64_t> publishes{ 0 }, records{ 0 }, ns{ 0 };
+				std::atomic<std::uint64_t> publishes{ 0 }, records{ 0 };
 			};
 			std::array<SourceCounts, kSources> sourceCounts;
 			// Animated cell object update: jobs, Havok node writes inside them and outside, and the keys published at the jobs' ends.
@@ -987,7 +983,6 @@ namespace DCLF::WriterPublish
 				constexpr auto kFirst = static_cast<std::size_t>(Times::Hook::GraphAnimation);
 				static_assert(static_cast<std::size_t>(Times::Hook::CellNode) == kFirst + static_cast<std::size_t>(ObjectSource::CellNode));
 				Times::HookTime time(static_cast<Times::Hook>(kFirst + static_cast<std::size_t>(a_source)));
-				const auto start = std::chrono::steady_clock::now();
 				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
 				c.publishes.fetch_add(1, std::memory_order_relaxed);
 				auto& batch = t_batch;
@@ -1027,8 +1022,6 @@ namespace DCLF::WriterPublish
 				time.Enter(Times::HookPart::Rest);
 				g_records.Send(batch, main);
 				c.records.fetch_add(read, std::memory_order_relaxed);
-				c.ns.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
-					std::memory_order_relaxed);
 			}
 
 			/** @brief A SceneWriterFramework moved event: the writer's movers publish. */
@@ -1161,7 +1154,7 @@ namespace DCLF::WriterPublish
 			// then), or the material was freed and its address may hold another one.
 			constexpr std::uint64_t kTexcoordStaleFlips = 4;
 			std::atomic<std::uint64_t> g_texcoordPublishes{ 0 }, g_texcoordUnchanged{ 0 }, g_texcoordReads{ 0 }, g_texcoordOlder{ 0 }, g_texcoordTooNew{ 0 },
-				g_texcoordStale{ 0 }, g_texcoordNs{ 0 };
+				g_texcoordStale{ 0 };
 
 			/** @brief A float controller's texcoord write published: on the controller's thread, after the write. */
 			void PublishTexcoords(const RE::BSShaderProperty* a_property)
@@ -1170,16 +1163,6 @@ namespace DCLF::WriterPublish
 				if (!material)
 					return;
 				const Times::HookTime time(Times::Hook::Texcoords);
-				const auto start = std::chrono::steady_clock::now();
-				struct Timed
-				{
-					std::chrono::steady_clock::time_point start;
-					~Timed()
-					{
-						g_texcoordNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
-							std::memory_order_relaxed);
-					}
-				} timed{ start };
 				TexcoordRecord record;
 				record.flips = Simulation::TextureFlips();
 				for (std::size_t b = 0; b < 2; ++b) {
@@ -1236,9 +1219,8 @@ namespace DCLF::WriterPublish
 					std::scoped_lock guard(shard.lock);
 					materials += shard.materials.size();
 				}
-				const auto calls = get(g_texcoordPublishes) + get(g_texcoordUnchanged);
-				return fmt::format("; texcoords: {} publishes, {} unchanged, {:.2f} us a call, {} materials; read {} (older record {}, behind both {}, stale {})",
-					get(g_texcoordPublishes), get(g_texcoordUnchanged), calls ? get(g_texcoordNs) / 1000.0 / calls : 0.0, materials, get(g_texcoordReads), get(g_texcoordOlder), get(g_texcoordTooNew),
+				return fmt::format("; texcoords: {} publishes, {} unchanged, {} materials; read {} (older record {}, behind both {}, stale {})",
+					get(g_texcoordPublishes), get(g_texcoordUnchanged), materials, get(g_texcoordReads), get(g_texcoordOlder), get(g_texcoordTooNew),
 					get(g_texcoordStale));
 			}
 
@@ -1312,7 +1294,7 @@ namespace DCLF::WriterPublish
 					const auto publishes = get(c.publishes);
 					if (!publishes)
 						continue;
-					out += fmt::format("; {}: {} publishes, {} records, {:.2f} us a publish", kSourceNames[s], publishes, get(c.records), get(c.ns) / 1000.0 / publishes);
+					out += fmt::format("; {}: {} publishes, {} records", kSourceNames[s], publishes, get(c.records));
 				}
 				out += fmt::format("; read: rows from records {}, due on a changed record {}, full marks {}", get(g_readRows), get(g_markedChanged), get(g_markedAll));
 				out += TexcoordStats();
