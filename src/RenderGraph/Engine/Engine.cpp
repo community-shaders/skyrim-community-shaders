@@ -40,7 +40,6 @@ namespace RenderGraph::Engine
 		LoadingScreen::Install();
 		// The frame driver detours Renderer::Begin. After the Bink hooks, which mark their own ticks.
 		Frame::Driver::Install();
-		Frame::PostChain::Install();
 		Pipeline::InstallGameHooks();
 		Targets::Install();
 		Skeleton::Install();

@@ -783,7 +783,8 @@ void HDRDisplay::PostPostLoad()
 		// died on a worker thread during load, with a stack containing no Community Shaders
 		// frames at all -- which is what made it look like anything but our bug.
 		stl::write_thunk_call<HDR_Main_UpdateJitter>(REL::RelocationID(75460, 77245).address() + Util::VersionedRelocation::Select(0xE5, isGOG ? 0x133 : 0xE2, 0x133));
-		stl::write_thunk_call<HDR_Main_PostProcessing>(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7));
+		if (!RenderGraph::Engine::GraphMode())
+			stl::write_thunk_call<HDR_Main_PostProcessing>(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7));
 	}
 
 	stl::detour_thunk<HDR_Movie_Draw>(REL::RelocationID(87907, 90279));

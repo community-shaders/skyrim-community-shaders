@@ -216,20 +216,6 @@ namespace RenderGraph::Engine::ImageSpace
 			return nullptr;
 		}
 
-		const char* BuildSprite(const RE::BSImagespaceShader& a_shader, const void* a_param, const void* a_geometry, State::Sprite& a_out)
-		{
-			const auto* param = IsShaderParam(a_param) ? static_cast<const RE::ImageSpaceShaderParam*>(a_param) : nullptr;
-			const auto& textures = static_cast<const RE::ImageSpaceEffect&>(a_shader).effectTextures;
-			const auto* input = textures.capacity() > 1 ? textures[1] : nullptr;
-			if (input && input->renderTarget < 0 && *reinterpret_cast<const std::int32_t*>(reinterpret_cast<const std::byte*>(input) + 0xC) >= 0) {
-				a_out = {};
-				return "a depth texture at slot 0";
-			}
-			const auto* output = textures.capacity() > 0 ? textures[0] : nullptr;
-			return BuildSpriteFrom(a_shader, output ? output->renderTarget : -1, param ? param->vertexConstantGroup : nullptr, param ? param->vertexConstantGroupSize : 0, a_geometry,
-				input ? input->renderTarget : -1, input ? input->texture.get() : nullptr, a_out);
-		}
-
 		const char* BuildShape(const void* a_geometry, State::Sprite& a_out)
 		{
 			a_out = {};

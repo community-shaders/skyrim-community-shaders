@@ -39,7 +39,7 @@ namespace RenderGraph::Engine::ImageSpace
 		*/
 		void SlotSource(std::uint32_t a_slot, std::int32_t& a_target, ID3D11ShaderResourceView*& a_view);
 
-		/** @brief A geometry step's draw: the shape its builder read (BuildShape, BuildSprite). */
+		/** @brief A geometry step's draw: the shape its builder read (BuildShape, BuildSpriteFrom). */
 		struct Geometry
 		{
 			const void* shape = nullptr;  // BSGraphics::TriShape

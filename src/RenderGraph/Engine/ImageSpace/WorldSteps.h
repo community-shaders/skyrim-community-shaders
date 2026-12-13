@@ -38,8 +38,6 @@ namespace RenderGraph::Engine::ImageSpace
 		StepGroup<WorldBuild> group;
 		OwnedTarget ssrMask, saoTemp, sao;
 		std::array<OwnedTarget, 2> saoHistory;
-		WorldScope scope = WorldScope::None;
-		std::uint32_t minifyLevel = 0;
 		// The scopes' state at this frame's Begin, which its description read (WorldScopeRows). Render owner.
 		Frame::WorldFields described{};
 	};
@@ -104,33 +102,9 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief Begin, after the frame's description: keeps the scopes' state it read, which the hooks check their draws against. Render owner. */
 	void NoteWorldBegin();
 
-	/** @brief None means the draw goes the main client's way. */
-	WorldScope WorldStepScope();
-
 	/**
-	* @brief Stages a world step by its key in the build the frame runs: an effect's draw (TakeWorldStep) or a native step
-	* (NativeWorld.cpp). A step the frame's description at Begin has off, or that has no pass, is a mismatch.
+	* @brief Stages a world step by its key in the build the frame runs (NativeWorld.cpp). A step the frame's description at
+	* Begin has off, or that has no pass, is a mismatch.
 	*/
 	bool StageWorldKey(const StepKey& a_key, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
-
-	/**
-	* @brief Matches the draw to its pass by scope, effect and the variant the engine picked, in the build the frame runs, then stages
-	* its constants. A draw the frame's description at Begin has off, or that has no pass, is a mismatch.
-	*/
-	bool TakeWorldStep(WorldScope a_scope, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
-
-	/** @brief Entering sets the scope. Leaving stages its draws. */
-	struct WorldScopeGuard
-	{
-		explicit WorldScopeGuard(WorldScope a_scope)
-		{
-			auto& world = World();
-			previous = world.scope;
-			world.scope = a_scope;
-			if (a_scope == WorldScope::Ssao)
-				world.minifyLevel = 0;
-		}
-		~WorldScopeGuard() { World().scope = previous; }
-		WorldScope previous = WorldScope::None;
-	};
 }

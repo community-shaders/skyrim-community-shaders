@@ -94,21 +94,13 @@ namespace RenderGraph::Engine::ImageSpace
 		const char* BoundRows(Rows& a_out);
 
 		/**
-		* @brief A lens flare sprite's draw as the generic SetupGeometry (AE 0x1414f8500) and RenderPassImmediately would make it: VS b2 row
-		* table[0] = (0, 0, 0.5 / width, 0.5 / height) of the output at the dynamic-resolution ratio, rows 1 to n - 1 (n at +0x148) from the
-		* param's vertex constants (+0x30); the quad's whole index range; slot 0 from texture 1 of the effect's list (0x1414e8bc0: an
-		* engine target, else the loaded texture's view at +0x48 -> +0x10).
-		*/
-		/**
-		* @brief BuildSprite for the output target a_output, from vertex constants CS holds itself (a_constants, a_rows float4 rows, the
-		* param's +0x30 group) and the
-		* sprite's input (an engine target a_target, else the loaded texture a_texture), for a sprite CS computes without the engine's
-		* param.
+		* @brief A lens flare sprite's draw as the generic SetupGeometry (AE 0x1414f8500) and RenderPassImmediately would make it into the
+		* output target a_output: VS b2 row table[0] = (0, 0, 0.5 / width, 0.5 / height) of the output at the dynamic-resolution ratio, rows
+		* 1 to n - 1 (n at +0x148) from a_constants (a_rows float4 rows, what the engine keeps in the param's +0x30 group); the quad's whole
+		* index range; slot 0 from a_target, an engine target, else the loaded texture a_texture's view (+0x48 -> +0x10).
 		*/
 		const char* BuildSpriteFrom(const RE::BSImagespaceShader& a_shader, std::int32_t a_output, const float* a_constants, std::uint32_t a_rows,
 			const void* a_geometry, std::int32_t a_target, const RE::NiTexture* a_texture, State::Sprite& a_out);
-
-		const char* BuildSprite(const RE::BSImagespaceShader& a_shader, const void* a_param, const void* a_geometry, State::Sprite& a_out);
 
 		/** @brief A geometry step's shape (a wading ripple, a water shape the underwater mask draws): the TriShape's renderer data and its whole index range, as the dispatcher draws it. */
 		const char* BuildShape(const void* a_geometry, State::Sprite& a_out);

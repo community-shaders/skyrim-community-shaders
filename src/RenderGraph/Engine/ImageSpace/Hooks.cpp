@@ -1,6 +1,7 @@
-// The engine functions ImageSpace detours in graph mode, and the check for other mods' hooks on them.
+// The engine functions ImageSpace detours in graph mode, and the check for other plugins' hooks on ImageSpace effects.
 
 #include "RenderGraph/Engine/ImageSpace/Hooks.h"
+#include "EngineZones.h"
 #include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
@@ -21,7 +22,10 @@
 #include "Snapshot/Publication.h"
 #include "State.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -95,84 +99,6 @@ namespace RenderGraph::Engine::ImageSpace
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief ImageSpaceEffectHDR::Render (100465 / 107183). */
-		struct HDRRender
-		{
-			static void thunk(void* a_effect, void* a_quad, void* a_param)
-			{
-				// The HDR effect runs the luminance chain the shape counts. Its change is an event.
-				HdrFamily(a_effect, [&] {
-					if (Usable() && Frame::PostChain::LuminanceLevels() != RaisedShape().luminanceLevels)
-						RaiseShape("ImageSpace: the HDR effect's luminance chain changed");
-					EnterScope(ScopeKind::HDR);
-					{
-						const ChainHdrGuard chain;
-						func(a_effect, a_quad, a_param);
-						LeaveScope();
-					}
-				});
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/** @brief Render of the full-screen blur and get-hit effects, vtable slot 1. Their draws are the slot's inner steps. */
-		template <std::int32_t Slot>
-		struct SlotEffectRender
-		{
-			static void thunk(void* a_effect, void* a_quad, void* a_param)
-			{
-				const ChainSlotGuard chain(Slot);
-				func(a_effect, a_quad, a_param);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/** @brief ImageSpaceManager::RenderPreTonemapComposites (99024 / 105675). */
-		struct PreTonemapComposites
-		{
-			static void thunk(void* a_manager, std::uintptr_t a_source, std::uintptr_t a_destination)
-			{
-				CompositesFamily([&] {
-					EnterScope(ScopeKind::Composites);
-					{
-						const ChainCompositesGuard chain;
-						func(a_manager, a_source, a_destination);
-						LeaveScope();
-					}
-				});
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/** @brief RenderSSAO (100520 / 107245): CS's (NativeWorld.cpp), or the engine's under another mod's hook. Its this is the SAO helper at ImageSpaceManager+0x1c8. */
-		struct RenderSSAO
-		{
-			/** @brief One call; a_composite is the second, the composite into kMAIN. */
-			static std::uint64_t Run(void* a_helper, std::int32_t a_source, std::uint64_t a_destination, bool a_composite)
-			{
-				if (Usable() && EngineSaoLevels() != RaisedShape().saoLevels)
-					RaiseShape("ImageSpace: RenderSSAO's level count changed");
-				std::uint64_t result = 0;
-				if (NativePost::Native(NativePost::Family::kSsao)) {
-					if (NativePost::HasWorld("RenderSSAO"))
-						result = NativePost::RunSsao(a_helper, a_composite, a_destination);
-				} else {
-					++NativePost::R().engine[5];
-					EnterScope(ScopeKind::SSAO);
-					const WorldScopeGuard guard(a_composite ? WorldScope::SsaoComposite : WorldScope::Ssao);
-					result = func(a_helper, a_source, a_destination);
-					LeaveScope();
-				}
-				return result;
-			}
-
-			static std::uint64_t thunk(void* a_helper, std::int32_t a_source, std::uint64_t a_destination)
-			{
-				return Run(a_helper, a_source, a_destination, SsaoComposite());
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 		/**
 		* @brief The compute SAO (100526 / 107252). Main::Draw calls it after the world render, before RenderWorldPostProcess, when
 		* its helper's flag is set (bSAO_CS_Enable:Display or ToggleSAOCS). Its this is the helper at ImageSpaceManager+0x1d0.
@@ -187,40 +113,6 @@ namespace RenderGraph::Engine::ImageSpace
 					func(a_helper, a_camera);
 					LeaveScope();
 				}
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/** @brief The screen-space reflections pass (100428 / 107146): CS's (NativeWorld.cpp), or the engine's under another mod's hook. */
-		struct RenderReflections
-		{
-			static void thunk()
-			{
-				if (NativePost::Native(NativePost::Family::kReflections)) {
-					NativeReflections();
-					return;
-				}
-				++NativePost::R().engine[4];
-				EnterScope(ScopeKind::Reflections);
-				const WorldScopeGuard guard(WorldScope::Reflections);
-				func();
-				LeaveScope();
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/**
-		* @brief The water blend (100550 / 107285), from the accumulator's RenderPostResolve: CS's (NativeWorld.cpp), or the engine's under another
-		* mod's hook, whose ISWaterBlend draw is a world step (InScope). Its this is the blend object at ImageSpaceManager+0x200.
-		*/
-		struct WaterBlend
-		{
-			static std::int32_t thunk(void* a_blend, std::int32_t a_source, std::int32_t a_destination)
-			{
-				if (NativePost::Native(NativePost::Family::kWaterBlend))
-					return NativePost::HasWorld("the water blend") ? NativePost::RunWaterBlend(a_blend, a_source, a_destination) : a_source;
-				++NativePost::R().engine[6];
-				return func(a_blend, a_source, a_destination);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -264,83 +156,6 @@ namespace RenderGraph::Engine::ImageSpace
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/**
-		* @brief A family whose container or effect vtable slot holds another mod's hook stays on the
-		* engine path, with one log line naming it. Checked once, at the first frame with the ImageSpace manager. Render owner.
-		*/
-		void CheckForeignHooks()
-		{
-			using namespace NativePost;
-			using CodeCheck::FollowJumps;
-			using CodeCheck::InModule;
-			using CodeCheck::OwnModule;
-			auto& config = Settings();
-			auto* manager = CS_ENGINE_READ(ImageSpace, CapturePoint, RE::ImageSpaceManager::GetSingleton());
-			const auto effect = [&](std::uint32_t a_index) -> const void* {
-				return manager && a_index < manager->effects.free_idx() ? manager->effects[static_cast<std::uint16_t>(a_index)] : nullptr;
-			};
-			const auto check = [&](std::uint8_t a_family, std::string a_why) {
-				if (a_why.empty())
-					return;
-				config.foreign |= a_family;
-				logger::warn("[ORG] native post chain: {}; that family stays on the engine path", a_why);
-			};
-			check(Family::kHdr, ForeignAt("ImageSpaceEffectHDR::Render (AE 107183)", REL::RelocationID(100465, 107183).address(), HDRRender::func.address()));
-			check(Family::kHdr, ForeignSlot("the HDR effect", effect(0x1e), 7, REL::RelocationID(100467, 107185).address()));
-			for (std::uint32_t r = 0; r < 7; ++r)
-				check(Family::kHdr, ForeignSlot(fmt::format("the bloom blur effect {}", r), effect(0x17 + r), 7, REL::RelocationID(101560, 108558).address()));
-			check(Family::kComposites, ForeignAt("RenderPreTonemapComposites (AE 105675)", REL::RelocationID(99024, 105675).address(), PreTonemapComposites::func.address()));
-			check(Family::kEof, ForeignAt("RenderEndOfFrameEffects (AE 105674)", REL::RelocationID(99023, 105674).address(), 0));
-			check(Family::kPost, ForeignAt("RenderWorldPostProcess (AE 107148)", REL::RelocationID(100430, 107148).address(), 0));
-			check(Family::kReflections, ForeignAt("the reflections pass (AE 107146)", REL::RelocationID(100428, 107146).address(), RenderReflections::func.address()));
-			check(Family::kSsao, ForeignAt("RenderSSAO (AE 107245)", REL::RelocationID(100520, 107245).address(), RenderSSAO::func.address()));
-			check(Family::kWaterBlend, ForeignAt("the water blend (AE 107285)", REL::RelocationID(100550, 107285).address(), WaterBlend::func.address()));
-			// The tonemap call site inside RenderEndOfFrameEffects is CS's: the native end-of-frame effects run its work themselves.
-			// SE has two: the HDR form (+0x1EA) and the copy (+0x230).
-			for (const auto offset : REL::Module::IsAE() ? std::vector<std::uintptr_t>{ 0x178 } : std::vector<std::uintptr_t>{ 0x1EA, 0x230 }) {
-				const auto site = REL::RelocationID(99023, 105674).address() + offset;
-				const auto target = FollowJumps(site + 5 + *reinterpret_cast<const std::int32_t*>(site + 1));
-				if (!InModule(target, OwnModule()))
-					check(Family::kEof, fmt::format("the HDR effect's call site in RenderEndOfFrameEffects leads to {:#x}, outside Community Shaders", target));
-			}
-			// The slot effects CS stages: Render (slot 1) and UpdateParams (slot 7) must be the game's or CS's (Legacy Graphics
-			// Compatibility wraps the depth of field's Render).
-			const auto foreignSlot = [&](std::uint32_t a_slot, std::string a_why) {
-				config.foreignSlots |= static_cast<std::uint8_t>(1u << a_slot);
-				logger::warn("[ORG] native post chain: {}; the engine's RenderEffect draws end-of-frame slot {}", a_why, a_slot);
-			};
-			// The full-screen blur's and get hit's Render hold CS's slot guard, which calls the code it replaced.
-			for (const auto& [slot, replaced] : { std::pair{ 6u, SlotEffectRender<6>::func.address() }, std::pair{ 7u, SlotEffectRender<7>::func.address() } })
-				if (const auto target = FollowJumps(replaced); replaced && !InModule(target, GetModuleHandleW(nullptr)) && !InModule(target, OwnModule()))
-					foreignSlot(slot, fmt::format("its Render under CS's guard leads to {:#x}, another module", target));
-			// Their blurs (effects 9 to 15) must keep the engine's UpdateParams.
-			for (std::uint32_t r = 0; r < 7; ++r)
-				if (const auto why = ForeignSlot(fmt::format("the slot blur effect {}", r), effect(9 + r), 7, REL::RelocationID(101560, 108558).address()); !why.empty()) {
-					foreignSlot(6, why);
-					foreignSlot(7, why);
-				}
-			for (const std::uint32_t slot : { 0u, 1u, 2u, 3u, 5u, 6u, 7u }) {
-				const auto* object = effect(slot);
-				if (!object)
-					continue;
-				const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(object);
-				for (const std::uint32_t entry : { 1u, 7u }) {
-					const auto target = FollowJumps(vtable[entry]);
-					if (InModule(target, GetModuleHandleW(nullptr)) || InModule(target, OwnModule()))
-						continue;
-					config.foreignSlots |= static_cast<std::uint8_t>(1u << slot);
-					logger::warn("[ORG] native post chain: end-of-frame slot {}'s vtable entry {} leads to {:#x}, another module; the engine's RenderEffect draws it", slot,
-						entry, target);
-				}
-			}
-			// A family inside a foreign one cannot be native while the outer one stages it.
-			if (config.foreign & Family::kHdr)
-				config.foreign |= Family::kEof | Family::kPost;
-			if (config.foreign & (Family::kEof | Family::kComposites))
-				config.foreign |= Family::kPost;
-			logger::info("[ORG] native post chain: foreign hook check done (families on the engine path for a foreign hook: {:#x})", config.foreign);
-		}
-
 		/** @brief DispatchCSShader (75532 / 77329). An engine dispatch runs the batch first. */
 		struct DispatchCSShader
 		{
@@ -352,34 +167,151 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		/** @brief A function the engine still calls in graph mode whose call must reach CS's hook, and its first bytes with CS's hook in place. */
+		struct HookedEntry
+		{
+			REL::RelocationID id;
+			const char* what;
+			std::uintptr_t (*original)();  // what CS's hook calls on to, null when it doesn't
+			std::array<std::uint8_t, 16> code{};
+
+			std::uintptr_t Address() const { return id.address(); }
+		};
+
+		std::array<HookedEntry, 6>& HookedEntries()
+		{
+			static std::array<HookedEntry, 6> entries{ {
+				{ REL::RelocationID(100950, 107732), "an ImageSpace effect's draw (BSImagespaceShader::Render)", nullptr },
+				{ REL::RelocationID(100951, 107733), "an ImageSpace effect's draw into targets its caller set", nullptr },
+				{ REL::RelocationID(100952, 107734), "an ImageSpace effect's compute dispatch", nullptr },
+				{ REL::RelocationID(100526, 107252), "the compute ambient occlusion", [] { return RenderSaoCs::func.address(); } },
+				{ REL::RelocationID(99025, 105676), "ImageSpaceManager::RenderEffect", [] { return RenderEffect::func.address(); } },
+				{ REL::RelocationID(99029, 105680), "ImageSpaceManager::RenderEffect's texture form (a book's pages)", [] { return RenderTextureEffect::func.address(); } },
+			} };
+			return entries;
+		}
+
+		/** @brief Whether the code at a_address leads out of the game and of Community Shaders. */
+		bool IsOtherPlugins(std::uintptr_t a_address)
+		{
+			const auto target = CodeCheck::FollowJumps(a_address);
+			return !CodeCheck::InModule(target, GetModuleHandleW(nullptr)) && !CodeCheck::InModule(target, CodeCheck::OwnModule());
+		}
+
+		void SaveHookedEntries()
+		{
+			for (auto& entry : HookedEntries())
+				std::memcpy(entry.code.data(), reinterpret_cast<const void*>(entry.Address()), entry.code.size());
+		}
+
+		void LogReplaced(std::string_view a_what, std::uintptr_t a_hook)
+		{
+			logger::warn("[ORG] image effects: {} has a hook on {}; Community Shaders draws its own version, so that hook does not run", CodeCheck::ModuleName(a_hook),
+				a_what);
+		}
+
+		/** @brief The engine functions CS's post chain and world passes stand in for, and the calls inside them that plugins hook. */
+		void CheckReplacedFunctions()
+		{
+			struct Replaced
+			{
+				REL::RelocationID id;
+				const char* what;
+			};
+			const std::array<Replaced, 7> functions{ {
+				{ REL::RelocationID(100430, 107148), "the world's post-processing (RenderWorldPostProcess)" },
+				{ REL::RelocationID(99024, 105675), "the volumetric lighting composite (RenderPreTonemapComposites)" },
+				{ REL::RelocationID(99023, 105674), "the end-of-frame effects (RenderEndOfFrameEffects)" },
+				{ REL::RelocationID(100465, 107183), "the HDR effect: eye adaptation, bloom and tonemap" },
+				{ REL::RelocationID(100428, 107146), "the screen-space reflections" },
+				{ REL::RelocationID(100520, 107245), "the ambient occlusion (RenderSSAO)" },
+				{ REL::RelocationID(100550, 107285), "the water blend" },
+			} };
+			for (const auto& function : functions)
+				if (const auto address = function.id.address(); IsOtherPlugins(address))
+					LogReplaced(function.what, address);
+			const auto call = [](std::uintptr_t a_site, const char* a_what) {
+				if (*reinterpret_cast<const std::uint8_t*>(a_site) != 0xE8)
+					return;
+				if (const auto target = EngineZones::CallTarget(a_site); IsOtherPlugins(target))
+					LogReplaced(a_what, target);
+			};
+			call(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7), "the world's call of the end-of-frame effects");
+			call(REL::RelocationID(99023, 105674).address() + REL::Relocate(0x1EA, 0x178), "the tonemap's call in the end-of-frame effects");
+			if (REL::Module::IsSE())
+				call(REL::RelocationID(99023, 105674).address() + 0x230, "the copy that stands in for the tonemap with HDR off");
+		}
+
+		/** @brief The effects' Render and UpdateParams (vtable slots 1 and 7). */
+		void CheckEffectTables()
+		{
+			auto* manager = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
+			if (!manager)
+				return;
+			std::vector<const std::uintptr_t*> seen;
+			const auto check = [&](const RE::ImageSpaceEffect* a_effect, std::string_view a_what) {
+				if (!a_effect)
+					return;
+				const auto* table = *reinterpret_cast<const std::uintptr_t* const*>(a_effect);
+				if (std::ranges::find(seen, table) != seen.end())
+					return;
+				seen.push_back(table);
+				for (const auto& [slot, part] : { std::pair{ 1u, "draw" }, std::pair{ 7u, "parameters" } })
+					if (IsOtherPlugins(table[slot]))
+						LogReplaced(fmt::format("{} ({})", a_what, part), table[slot]);
+			};
+			constexpr std::array<std::pair<std::uint16_t, const char*>, 10> kContainers{ { { 0, "the world map's blur" }, { 1, "refraction" }, { 2, "FXAA" },
+				{ 3, "the depth of field" }, { 5, "the radial blur" }, { 6, "the full-screen blur" }, { 7, "the hit effect" }, { 9, "the blurs of the hit effect" },
+				{ 0x17, "the bloom" }, { 0x1e, "the HDR effect" } } };
+			for (const auto& [index, what] : kContainers)
+				if (index < manager->effects.free_idx())
+					check(manager->effects[index], what);
+			for (std::size_t i = 0; i < kEffects.size(); ++i)
+				check(ShaderOf(i), kEffects[i].effectName);
+		}
+
+		/**
+		* @brief Puts CS's hook back where an engine call still has to reach it: the entries other code was laid over, and the Render of the copy
+		* effect, which the engine's menu copies draw with.
+		*/
+		void RestoreHooks()
+		{
+			for (const auto& entry : HookedEntries()) {
+				const auto address = entry.Address();
+				if (IsOtherPlugins(address)) {
+					logger::warn("[ORG] image effects: {} has a hook on {}, over Community Shaders' own; Community Shaders' is put back, so that hook no longer runs",
+						CodeCheck::ModuleName(address), entry.what);
+					REL::safe_write(address, entry.code.data(), entry.code.size());
+				}
+				if (const auto original = entry.original ? entry.original() : 0; original && IsOtherPlugins(original))
+					logger::warn("[ORG] image effects: {} had hooked {} before Community Shaders, whose hook calls on through it; what that hook leaves out is missing",
+						CodeCheck::ModuleName(original), entry.what);
+			}
+			const auto copy = EffectNamed("ISCopy");
+			const RE::ImageSpaceEffect* effect = copy >= 0 ? ShaderOf(static_cast<std::size_t>(copy)) : nullptr;
+			if (!effect)
+				return;
+			const auto slot = *reinterpret_cast<const std::uintptr_t*>(effect) + sizeof(std::uintptr_t);
+			if (IsOtherPlugins(*reinterpret_cast<const std::uintptr_t*>(slot))) {
+				const auto render = REL::RelocationID(100950, 107732).address();
+				REL::safe_write(slot, &render, sizeof(render));
+			}
+		}
 	}
 
-	bool& SsaoComposite()
-	{
-		static REL::Relocation<bool*> composite{ REL::RelocationID(528126, 415071) };
-		return *composite.get();
-	}
-
-	void InstallSlotHooks()
-	{
-		static const bool s_hooked = [] {
-			REL::Relocation<std::uintptr_t> fullBlur{ RE::VTABLE_ImageSpaceEffectFullScreenBlur[0] };
-			REL::Relocation<std::uintptr_t> getHit{ RE::VTABLE_ImageSpaceEffectGetHit[0] };
-			SlotEffectRender<6>::func = fullBlur.write_vfunc(1, SlotEffectRender<6>::thunk);
-			SlotEffectRender<7>::func = getHit.write_vfunc(1, SlotEffectRender<7>::thunk);
-			return true;
-		}();
-		(void)s_hooked;
-	}
-
-	void NativePost::CheckForeignHooksOnce()
+	void CheckOtherPluginsHooksOnce()
 	{
 		static const bool s_checked = [] {
-			CheckForeignHooks();
+			CheckReplacedFunctions();
+			CheckEffectTables();
+			RestoreHooks();
+			logger::info("[ORG] image effects: checked for other plugins' hooks");
 			return true;
 		}();
 		(void)s_checked;
 	}
+
 	void Install()
 	{
 		if (!Engine::GraphMode())
@@ -390,49 +322,42 @@ namespace RenderGraph::Engine::ImageSpace
 		Snapshot::RegisterFirstFramesCapture(&NativePost::CaptureFirstFrames);
 		NativePost::InstallScreenshots();
 		stl::detour_thunk<ShaderRender>(REL::RelocationID(100950, 107732));
-		stl::detour_thunk<HDRRender>(REL::RelocationID(100465, 107183));
-		stl::detour_thunk<PreTonemapComposites>(REL::RelocationID(99024, 105675));
 		stl::detour_thunk<ExplicitRender>(REL::RelocationID(100951, 107733));
 		stl::detour_thunk<DispatchComputeShader>(REL::RelocationID(100952, 107734));
-		stl::detour_thunk<RenderSSAO>(REL::RelocationID(100520, 107245));
-		stl::detour_thunk<RenderReflections>(REL::RelocationID(100428, 107146));
 		stl::detour_thunk<RenderSaoCs>(REL::RelocationID(100526, 107252));
-		stl::detour_thunk<WaterBlend>(REL::RelocationID(100550, 107285));
 		stl::detour_thunk<DrawTriShape>(REL::RelocationID(75477, 77263));
 		stl::detour_thunk<DispatchCSShader>(REL::RelocationID(75532, 77329));
 		stl::detour_thunk<RenderEffect>(REL::RelocationID(99025, 105676));
 		stl::detour_thunk<RenderTextureEffect>(REL::RelocationID(99029, 105680));
 		auto& state = IS();
-		state.installed = ShaderRender::func.address() && HDRRender::func.address() && PreTonemapComposites::func.address() && ExplicitRender::func.address() &&
-		                  DispatchComputeShader::func.address() && RenderSSAO::func.address() && RenderReflections::func.address() && RenderSaoCs::func.address() && WaterBlend::func.address() &&
+		state.installed = ShaderRender::func.address() && ExplicitRender::func.address() && DispatchComputeShader::func.address() && RenderSaoCs::func.address() &&
 		                  DrawTriShape::func.address() && DispatchCSShader::func.address() && RenderEffect::func.address() &&
 		                  RenderTextureEffect::func.address();
 		if (!state.installed)
 			RenderGraph::Fatal("ImageSpace", "a hook could not be installed");
+		SaveHookedEntries();
 		logger::info(
-			"[ORG] ImageSpace: hooks installed (BSImagespaceShader::Render and its explicit-target form, DispatchComputeShader, the HDR effect, the pre-tonemap "
-			"composites, RenderSSAO, the reflections pass, the compute SAO, the water blend, DrawTriShape, DispatchCSShader, RenderEffect and its texture form)");
+			"[ORG] ImageSpace: hooks installed (BSImagespaceShader::Render and its explicit-target form, DispatchComputeShader, the compute SAO, DrawTriShape, "
+			"DispatchCSShader, RenderEffect and its texture form)");
 	}
 
 	void RenderWorldImageSpace()
 	{
-		const auto base = NativePost::ManagerBase();
-		if (!base)
+		if (!NativePost::ManagerBase())
 			RenderGraph::Fatal("ImageSpace", "Main::RenderWorld's ImageSpace calls: no ImageSpace manager");
-		const auto& w = NativePost::WG();
-		auto* const helper = NativePost::Field<void*>(base, 0x1c8);
-		SsaoComposite() = false;
-		RenderSSAO::Run(helper, 1, 1, false);
-		// The copy of kMAIN into kSNOW_SWAP at the render target manager's size (Main::RenderWorld, SE 100424 / AE 107142). The engine's
-		// other choice there, the snow pass, needs bEnableImprovedSnow, which CS keeps off.
 		const auto* world = SnapshotWorld();
 		if (!world)
 			RenderGraph::Fatal("ImageSpace", "Main::RenderWorld's ImageSpace calls: the snapshot has no ImageSpace block");
-		if (NativePost::Native(NativePost::Family::kSsao) && NativePost::HasWorld("the copy of kMAIN for the composite"))
-			NativePost::StageScope(ScopeKind::Effect, { NativePost::SnowCopyStep() });
-		SsaoComposite() = true;
+		if (Usable() && EngineSaoLevels() != RaisedShape().saoLevels)
+			RaiseShape("ImageSpace: RenderSSAO's level count changed");
+		if (!NativePost::HasWorld("RenderSSAO"))
+			return;
+		NativePost::RunSsao(false);
+		// The copy of kMAIN into kSNOW_SWAP at the render target manager's size (Main::RenderWorld, SE 100424 / AE 107142). The engine's
+		// other choice there, the snow pass, needs bEnableImprovedSnow, which CS keeps off.
+		NativePost::StageScope(ScopeKind::Effect, { NativePost::SnowCopyStep() });
 		// The composite reads whether the reflections ran (415072), which Main::RenderWorld copies from their helper.
-		*w.saoReflections = world->ssrOn;
-		RenderSSAO::Run(helper, 0x71, 1, true);
+		*NativePost::WG().saoReflections = world->ssrOn;
+		NativePost::RunSsao(true);
 	}
 }

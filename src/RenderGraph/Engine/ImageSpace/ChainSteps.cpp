@@ -1,7 +1,7 @@
 // The world post chain as CS passes, in graph mode.
 //
 // CS declares a pass for each step of RenderWorldPostProcess (SE 100430 / AE 107148), in the engine's order.
-// The engine's draw is withheld. Its hook only stages the constants the engine computed (TakeChainStep).
+// NativePost.cpp stages them with CS's constants; the engine's chain is not entered.
 //
 // The chain works in place on two images: kMAIN before the tonemap and the final target after it. Every step reads and writes
 // fixed targets. An effect that cannot write the image it reads draws into a scratch target, and a copy puts the result back.
@@ -95,39 +95,6 @@ namespace RenderGraph::Engine::ImageSpace
 			return false;
 		}
 
-		/** @brief ISHDRDownSample4 outside the HDR effect belongs to the depth of field. */
-		std::int32_t SlotOfEffect(Effects::ImageSpaceEffectEnum a_effect)
-		{
-			using E = Effects;
-			switch (a_effect) {
-			case E::ISWorldMap:
-			case E::ISWorldMapNoSkyBlur:
-				return 0;
-			case E::ISRefraction:
-				return 1;
-			case E::ISFXAA:
-				return 2;
-			case E::ISDepthOfField:
-			case E::ISDepthOfFieldFogged:
-			case E::ISDepthOfFieldMaskedFogged:
-			case E::ISDistantBlur:
-			case E::ISDistantBlurFogged:
-			case E::ISDistantBlurMaskedFogged:
-			case E::ISDepthOfFieldBlurHCS:
-			case E::ISDepthOfFieldBlurVCS:
-			case E::ISHDRDownSample4:
-				return 3;
-			case E::ISRadialBlur:
-			case E::ISRadialBlurMedium:
-			case E::ISRadialBlurHigh:
-				return 5;
-			case E::ISDoubleVision:
-				return 7;
-			default:
-				return -1;
-			}
-		}
-
 		/** @brief usesLDR (manager +0x210) and a slot from 3 to 7. */
 		bool SlotIsLdr(std::uint32_t a_slot)
 		{
@@ -177,13 +144,6 @@ namespace RenderGraph::Engine::ImageSpace
 			default:
 				return fmt::format("group {}", a_group);
 			}
-		}
-
-		/** @brief Manager +0x128. The effect picks its blur step from it and blends below 1. */
-		float FullBlurRadius()
-		{
-			auto* manager = RE::ImageSpaceManager::GetSingleton();
-			return manager ? *reinterpret_cast<const float*>(reinterpret_cast<std::uintptr_t>(manager) + 0x128) : 0.0f;
 		}
 
 		/** @brief The registration's HDR scene texture while HDR is on, else kFRAMEBUFFER. */
@@ -1047,95 +1007,6 @@ namespace RenderGraph::Engine::ImageSpace
 				table->parts[0].count, table->parts[1].count, table->parts[2].count, chain.levels, chain.width, chain.height, chain.finalWidth, chain.finalHeight);
 		}
 
-		enum class ChainDraw : std::uint8_t
-		{
-			Unknown,
-			Step,
-			Nothing,
-		};
-
-		/** @brief A chain draw's key from the engine's parity globals and the frame state. */
-		ChainDraw ChainKeyOf(Effects::ImageSpaceEffectEnum a_effect, StepKey& a_key, std::uint8_t& a_group)
-		{
-			using E = Effects;
-			auto& chain = Chain();
-			if (chain.inComposites && !chain.inEndOfFrame) {
-				switch (a_effect) {
-				case E::ISCompositeVolumetricLighting:
-					a_group = ChainGroup::kComposite;
-					a_key = { WorldScope::Composite, a_effect, static_cast<std::uint16_t>(Frame::PostChain::VolumetricParity()) };
-					return ChainDraw::Step;
-				default:
-					return ChainDraw::Unknown;
-				}
-			}
-			if (!chain.inEndOfFrame)
-				return ChainDraw::Unknown;
-			if (chain.slotScope >= 0) {
-				const auto slot = chain.slotScope;
-				const bool ldr = SlotIsLdr(static_cast<std::uint32_t>(slot));
-				a_group = SlotGroup(static_cast<std::uint32_t>(slot), ldr);
-				const auto occurrence = chain.slotDraws[a_effect]++;
-				// In place, the full-screen blur's copy of its input is the image itself.
-				if (slot == 6 && (a_effect == E::ISCopy || a_effect == E::ISCopyDynamicFetchDisabled))
-					return ChainDraw::Nothing;
-				a_key = { ldr ? WorldScope::LdrSlot : WorldScope::PreSlot, a_effect, Variant::Inner(slot, a_effect, occurrence, slot == 6 && FullBlurRadius() < 1.0f) };
-				return ChainDraw::Step;
-			}
-			const auto parity = static_cast<std::uint16_t>(Frame::PostChain::LuminanceParity());
-			if (chain.inHdr) {
-				std::uint32_t level = 0, levels = 0;
-				if (IsLuminanceStep(a_effect)) {
-					// Count against the build the frame holds for the HDR part, not the newest. With none held the draw is not drawn.
-					const auto held = chain.group.Held(1);
-					level = chain.lumLevel++;
-					if (!held)
-						return ChainDraw::Nothing;
-					levels = held->levels;
-				}
-				const auto step = HdrStepOf({}, a_effect, parity, level, levels);
-				if (!step)
-					return ChainDraw::Unknown;
-				a_group = step->group;
-				a_key = step->key;
-				return ChainDraw::Step;
-			}
-			switch (a_effect) {
-			case E::ISTemporalAA:
-			case E::ISTemporalAA_Water:
-				{
-					a_group = ChainGroup::kTaa;
-					const auto history = static_cast<std::uint16_t>(Frame::Driver::Current().parity & 1u);
-					const auto normals = static_cast<std::uint16_t>(globals::deferred && globals::deferred->forwardRenderTargets[2] == RE::RENDER_TARGET::kNORMAL_TAAMASK_SSRMASK_SWAP);
-					a_key = { WorldScope::Taa, a_effect, Variant::Taa(history, normals) };
-					return ChainDraw::Step;
-				}
-			case E::ISUpsampleDynamicResolution:
-				a_group = ChainGroup::kUpsample;
-				a_key = { WorldScope::Upsample, a_effect, 0 };
-				return ChainDraw::Step;
-			case E::ISCopy:
-				if (chain.hdrCopy && !chain.copyDrawn) {
-					chain.copyDrawn = true;
-					a_group = ChainGroup::kHdrCopy;
-					a_key = { WorldScope::HdrCopy, a_effect, 0 };
-					return ChainDraw::Step;
-				}
-				a_group = ChainGroup::kScreenshot;
-				a_key = { WorldScope::Screenshot, a_effect, 0 };
-				return ChainDraw::Step;
-			default:
-				break;
-			}
-			const auto slot = SlotOfEffect(a_effect);
-			if (slot < 0)
-				return ChainDraw::Unknown;
-			const bool ldr = SlotIsLdr(static_cast<std::uint32_t>(slot));
-			a_group = SlotGroup(static_cast<std::uint32_t>(slot), ldr);
-			a_key = { ldr ? WorldScope::LdrSlot : WorldScope::PreSlot, a_effect, 0 };
-			return ChainDraw::Step;
-		}
-
 		/**
 		* @brief The lens flare sprites' records: latch entries of the composites client past its passes, one per sprite. The sprite pass reads
 		* them. Their gate entries stay closed.
@@ -1390,7 +1261,6 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		auto& chain = Chain();
 		static REL::Relocation<const bool*> hdrSwitch{ REL::RelocationID(513463, 391301) };
-		chain.hdrCopy = !*hdrSwitch.get();
 		auto* manager = RE::ImageSpaceManager::GetSingleton();
 		if (!manager)
 			return;
@@ -1422,7 +1292,7 @@ namespace RenderGraph::Engine::ImageSpace
 			if (game ? (inputs->gameSlots >> slot & 1u) != 0 : effect && effect->IsActive())
 				check(SlotGroup(static_cast<std::uint32_t>(slot), SlotIsLdr(static_cast<std::uint32_t>(slot))));
 		}
-		check(chain.hdrCopy ? ChainGroup::kHdrCopy : ChainGroup::kHdr);
+		check(*hdrSwitch.get() ? ChainGroup::kHdr : ChainGroup::kHdrCopy);
 		static REL::Relocation<const std::int32_t*> dynamicLock{ REL::RelocationID(525027, 411509) };
 		static REL::Relocation<const float*> scaleX{ REL::RelocationID(525023, 411505) };
 		static REL::Relocation<const float*> scaleY{ REL::RelocationID(525024, 411506) };
@@ -1513,30 +1383,6 @@ namespace RenderGraph::Engine::ImageSpace
 		if (radius < 0)
 			return std::nullopt;
 		return HdrStep{ { scope(WorldScope::Hdr), a_effect, bright ? Variant::BrightPass(a_parity) : std::uint16_t{ 0 } }, static_cast<std::uint8_t>(ChainGroup::kBloom + radius) };
-	}
-
-	bool ChainStepNow()
-	{
-		const auto& chain = Chain();
-		return IS().on && chain.group.Registered() && (chain.inComposites || chain.inEndOfFrame);
-	}
-
-	bool TakeChainStep(std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups)
-	{
-		auto& chain = Chain();
-		const auto id = kEffects[a_effect].id;
-		const auto segment = Frame::SegmentId::Post;
-		StepKey key{};
-		std::uint8_t group = 0;
-		const auto draw = ChainKeyOf(id, key, group);
-		if (draw == ChainDraw::Nothing)
-			return true;
-		if (draw == ChainDraw::Unknown) {
-			Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment,
-				fmt::format("{} in the world post chain{} has no CS pass; it draws nothing", kEffects[a_effect].effectName, chain.inHdr ? " (the HDR effect)" : ""));
-			return true;
-		}
-		return StageChainKey(key, group, a_effect, a_compute, a_groups);
 	}
 
 	bool StageChainKey(StepKey a_key, std::uint8_t a_group, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups)

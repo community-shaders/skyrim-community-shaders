@@ -183,8 +183,8 @@ description and resource, to find the target a mip view belongs to) reads immuta
 
 ## How the built part works
 
-**Scopes.** Draws are taken only inside scopes, detoured at their function starts: the HDR effect's Render and
-RenderPreTonemapComposites, RenderSSAO and the reflection pass (below), and the own-scope effects (below). Inside a scope, `BSImagespaceShader::Render` records which shader is drawing; an effect is eligible
+**Scopes.** Draws are taken only inside scopes: CS's own versions of the HDR effect, RenderPreTonemapComposites, RenderSSAO and
+the reflection pass (below), and the own-scope effects (below). Inside a scope, `BSImagespaceShader::Render` records which shader is drawing; an effect is eligible
 when it is selected and the capture is active, and it has no manager rectangle and no dynamic-resolution quad. The two reads
 are CommonLib's fields, checked in Ghidra on SE and AE: the manager's `rect` (Render applies it when `left` and `right` are not
 -1, the engine's own test of two of its four fields) and `RUNTIME_DATA::unk58` (`RenderEffect` draws the quad at +0x50 instead
@@ -300,15 +300,29 @@ engine's indirect lighting (SIL) and the image-based lens flares when something 
 
 ### What still calls the engine's functions
 
-- **Another DLL's hook.** When another DLL hooks an effect, a composite, HDR or an end-of-frame slot, CS calls the engine's
-  function so that the hook runs. The effects inside it are still CS's steps.
 - **Functions that only choose an effect.** `RenderEffect` and its texture form (the copy of `kMAIN` or of the frozen frame into
   the framebuffer, a book's pages) and the compute SAO run as the engine's code. They set the effect's textures and parameters and then call its
   `Render` or `DispatchComputeShader`, which is CS's step.
 
 Nothing else does. `BSImagespaceShader::Render`, its explicit-target form and `DispatchComputeShader` never run the engine's
-code, and neither does a family no other DLL hooks: a call CS can't stage (before its setup, off the render thread) is a tap
+code: a call CS can't stage (before its setup, off the render thread) is a tap
 error and draws nothing. The game makes no such call: its first effect is the main menu's copy of `kMAIN`, after CS's setup.
+
+### Other plugins' hooks
+
+In guest and native CS's version of every image effect always runs. CS calls its own post-processing, composites, HDR,
+end-of-frame effects, ambient occlusion, reflections and water blend directly, so a hook another plugin has on one of those engine
+functions, on a call inside them, or on an effect's draw or parameters never runs. At the first world frame CS looks for such hooks
+once and logs a line for each, which names the plugin's DLL and the effect.
+
+The functions above that the engine still calls reach CS through a hook of its own. When a plugin has put its hook over CS's
+there, the same check puts CS's back. Two cases stay open:
+
+- A hook installed after the first world frame is neither logged nor undone.
+- A plugin that hooked `RenderEffect`, its texture form or the compute SAO before CS did is called on by CS's hook, which logs it. If
+  that hook leaves the engine's function out, its effect is missing.
+
+Plain D3D11 is different: there the engine's own effects draw, and other plugins' hooks run.
 
 ## Switches and log lines
 

@@ -19,6 +19,7 @@
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/Frame/PostChain.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
@@ -391,10 +392,8 @@ namespace RenderGraph::Engine::Native::Scene
 			// +0xA4C, the compute SAO: the engine's function, whose dispatches ImageSpace takes as steps.
 			if (a_frame.saoCompute)
 				Point<void (*)(void*, RE::NiCamera*)>(0xA3E, 0xA4C, 0xA69, "RenderSaoCs", PointTarget::Engine)(a_frame.saoHelper, a_camera);
-			// +0xA54, RenderWorldPostProcess: the post chain's detour runs CS's native body.
-			using PostProcess = void (*)(std::uint32_t);
-			static REL::Relocation<PostProcess> postProcess{ REL::RelocationID(100430, 107148) };
-			postProcess(a_target);
+			// +0xA54, RenderWorldPostProcess.
+			Frame::PostChain::RunWorld(a_target);
 			// +0xA73, the screen splatter.
 			if (a_frame.splatter)
 				Point<void (*)()>(0xA6A, 0xA73, 0xA90, "RenderScreenSplatter")();

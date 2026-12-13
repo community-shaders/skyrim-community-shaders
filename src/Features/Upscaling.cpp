@@ -530,7 +530,8 @@ void Upscaling::PostPostLoad()
 	REL::safe_write(REL::RelocationID(35556, 36555).address() + REL::Relocate(0x2D, 0x2D), REL::NOP5, sizeof(REL::NOP5));
 
 	// Performs upscaling between volumetric lighting and post-processing.
-	stl::write_thunk_call<Main_PostProcessing>(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7));
+	if (!RenderGraph::Engine::GraphMode())
+		stl::write_thunk_call<Main_PostProcessing>(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7));
 
 	// Patches facegen texture generation to not use dynamic resolution
 	const auto faceGenUpdate = REL::RelocationID(26455, 27041).address();
@@ -1449,6 +1450,11 @@ void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
 
 void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32_t a3, RE::RENDER_TARGET a_target, void* a_4, bool a_5)
 {
+	AroundEndOfFrame([&] { func(a_this, a3, a_target, a_4, a_5); });
+}
+
+void Upscaling::AroundEndOfFrame(const std::function<void()>& a_effects)
+{
 	FrameAnchors::Run(FrameAnchors::Anchor::PostProcessing);
 
 	auto& upscaling = globals::features::upscaling;
@@ -1479,7 +1485,7 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	if (hdrLoaded)
 		globals::features::hdrDisplay.RedirectFramebuffer();
 
-	func(a_this, a3, a_target, a_4, a_5);
+	a_effects();
 
 	if (hdrLoaded)
 		globals::features::hdrDisplay.RestoreFramebuffer();

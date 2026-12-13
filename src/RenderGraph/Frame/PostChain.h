@@ -10,15 +10,18 @@
  *
  * The chain is ImageSpaceManager::RenderWorldPostProcess (SE 100430, AE 107148), which runs the volumetric lighting,
  * RenderPreTonemapComposites (99024 / 105675) and RenderEndOfFrameEffects (99023 / 105674).
- * This file reads which effects are on at Renderer::Begin, the RenderWorld scopes' state, and detours the chain's two entries.
+ * This file reads which effects are on at Renderer::Begin, the RenderWorld scopes' state, and runs the chain in its place.
  */
 namespace RenderGraph::Frame::PostChain
 {
-	/** @brief Installs the chain's detours. Native mode, with the ImageSpace hooks. */
-	void Install();
+	/** @brief The world post chain into a_target, in place of the engine's RenderWorldPostProcess. Render owner. */
+	void RunWorld(std::uint32_t a_target);
 
-	/** @brief Whether the detours are installed. Any thread. */
-	bool On();
+	/**
+	 * @brief The chain's end-of-frame effects from a_source into a_final, in place of RenderEndOfFrameEffects. Their end ends the post
+	 * stage. Render owner, inside RunWorld.
+	 */
+	void RunEndOfFrame(std::int32_t a_source, std::int32_t a_final);
 
 	/** @brief Reads the post fields from the engine now. Render owner. read is false before the ImageSpace manager exists. */
 	PostFields Read();

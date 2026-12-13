@@ -62,17 +62,12 @@ namespace RenderGraph::Engine::ImageSpace
 				return current.refusal.data();
 			const auto& info = kEffects[current.effect];
 			// The geometry, loaded-texture and own-vertex-stage effects with a step. The draw's builder makes their shape or textures.
-			const bool made = info.id == E::ISLensFlare || info.id == E::ISWaterDisplacementWadingRipple || info.id == E::ISUnderwaterMask ||
-			                  info.id == E::ISAlphaBlend;
+			const bool made = info.id == E::ISWaterDisplacementWadingRipple || info.id == E::ISUnderwaterMask || info.id == E::ISAlphaBlend;
 			if (!made && (info.geometry || info.latched || info.vertexStage))
 				return "a geometry or loaded-texture effect without a step";
 			if (current.compute && SaoCsStepNow())
 				return nullptr;
-			if (!current.compute && LensFlareStepNow(current.effect))
-				return nullptr;
-			if (info.id == E::ISLensFlare)
-				return "a lens flare outside the post chain";
-			if (StartStepScope() != WorldScope::None || WorldStepScope() != WorldScope::None || ChainStepNow() || MenuStepNow(current.effect))
+			if (StartStepScope() != WorldScope::None || MenuStepNow(current.effect))
 				return nullptr;
 			return "outside every CS step";
 		}
@@ -171,17 +166,9 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void TakeDraw()
 	{
-		auto& state = IS();
-		const auto& scope = *state.current;
-		++state.drawIndex;
-		if (LensFlareStepNow(scope.effect))
-			TakeLensFlareStep(scope.effect);
-		else if (StartStepScope() != WorldScope::None)
+		const auto& scope = *IS().current;
+		if (StartStepScope() != WorldScope::None)
 			TakeStartStep(scope.effect, false, {});
-		else if (const auto world = WorldStepScope(); world != WorldScope::None)
-			TakeWorldStep(world, scope.effect, false, {});
-		else if (ChainStepNow())
-			TakeChainStep(scope.effect, false, {});
 		else if (MenuStepNow(scope.effect))
 			TakeMenuStep(scope.effect, false, {});
 		else
@@ -190,9 +177,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void TakeDispatch(std::array<std::uint32_t, 3> a_groups)
 	{
-		auto& state = IS();
-		const auto& scope = *state.current;
-		++state.drawIndex;
+		const auto& scope = *IS().current;
 		if (a_groups[0] == 0 || a_groups[1] == 0 || a_groups[2] == 0)
 			return;  // the engine's call would do nothing either
 		// The compute SAO and the flow copies set their views in the shadow state before the call, so the step finds them there.
@@ -200,10 +185,6 @@ namespace RenderGraph::Engine::ImageSpace
 			TakeSaoCsStep(scope.effect, a_groups);
 		else if (StartStepScope() != WorldScope::None)
 			TakeStartStep(scope.effect, true, a_groups);
-		else if (const auto world = WorldStepScope(); world != WorldScope::None)
-			TakeWorldStep(world, scope.effect, true, a_groups);
-		else if (ChainStepNow())
-			TakeChainStep(scope.effect, true, a_groups);
 		else if (MenuStepNow(scope.effect))
 			TakeMenuStep(scope.effect, true, a_groups);
 		else
@@ -260,10 +241,8 @@ namespace RenderGraph::Engine::ImageSpace
 			return;
 		BeginFrame();
 		auto& state = IS();
-		if (state.scopeDepth++ == 0) {
+		if (state.scopeDepth++ == 0)
 			state.scope = static_cast<std::uint32_t>(a_scope);
-			state.drawIndex = 0;
-		}
 	}
 
 	void LeaveScope()
@@ -295,9 +274,7 @@ namespace RenderGraph::Engine::ImageSpace
 			why = a_explicit ? NativeSteps::BoundRows(native.rows) : NativeSteps::BuildRows(*a_shader, a_param, native.rows);
 		if (!why) {
 			const auto id = kEffects[IS().current->effect].id;
-			if (id == Effects::ISLensFlare)
-				why = NativeSteps::BuildSprite(*a_shader, a_param, a_geometry, native.sprite);
-			else if (id == Effects::ISWaterDisplacementWadingRipple || id == Effects::ISUnderwaterMask)
+			if (id == Effects::ISWaterDisplacementWadingRipple || id == Effects::ISUnderwaterMask)
 				why = NativeSteps::BuildShape(a_geometry, native.sprite);
 		}
 		if (why) {
