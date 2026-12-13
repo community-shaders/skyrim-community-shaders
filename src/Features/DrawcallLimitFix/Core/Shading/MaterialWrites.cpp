@@ -281,7 +281,7 @@ namespace DCLF::MaterialWrites
 		struct LoadWatch
 		{
 			std::mutex lock;
-			ankerl::unordered_dense::set<const void*> textures;
+			ankerl::unordered_dense::map<const void*, std::vector<TextureLoads*>> textures;  // with the queues their watchers drain
 			std::atomic<std::uint32_t> count{ 0 };  // textures.size(), read without the lock
 		};
 		LoadWatch& Watched()
@@ -305,19 +305,22 @@ namespace DCLF::MaterialWrites
 				auto& watch = Watched();
 				if (!a_texture || !watch.count.load(std::memory_order_acquire))
 					return result;
-				bool watched = false;
+				std::vector<TextureLoads*> watchers;
 				{
 					std::scoped_lock lock(watch.lock);
-					watched = watch.textures.erase(a_texture) != 0;
+					if (const auto it = watch.textures.find(a_texture); it != watch.textures.end()) {
+						watchers = std::move(it->second);
+						watch.textures.erase(it);
+					}
 					watch.count.store(static_cast<std::uint32_t>(watch.textures.size()), std::memory_order_release);
 				}
-				if (watched) {
+				for (auto* loads : watchers) {
 					// The writer's thread, right after the store: the texture is alive and its view is the one the engine binds from now on.
 					TextureLoaded loaded;
 					loaded.texture = a_texture;
 					loaded.view.copy_from(MaterialPort::ViewOf(a_texture));
 					loaded.sequence = SceneCapture::NextSequence();
-					textureLoads.Push(std::move(loaded));
+					loads->Push(std::move(loaded));
 				}
 				return result;
 			}
@@ -360,13 +363,14 @@ namespace DCLF::MaterialWrites
 		installed = true;
 	}
 
-	void WatchTextureLoad(const void* a_texture)
+	void WatchTextureLoad(const void* a_texture, TextureLoads& a_loads)
 	{
 		if (!a_texture)
 			return;
 		auto& watch = Watched();
 		std::scoped_lock lock(watch.lock);
-		watch.textures.insert(a_texture);
+		if (auto& watchers = watch.textures[a_texture]; std::ranges::find(watchers, &a_loads) == watchers.end())
+			watchers.push_back(&a_loads);
 		watch.count.store(static_cast<std::uint32_t>(watch.textures.size()), std::memory_order_release);
 	}
 

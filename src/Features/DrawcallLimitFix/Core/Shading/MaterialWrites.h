@@ -31,14 +31,15 @@ namespace DCLF::MaterialWrites
 		winrt::com_ptr<ID3D11ShaderResourceView> view;
 		std::uint64_t sequence = 0;  // SceneCapture::NextSequence after the store: a capture that missed the view has a lower number
 	};
+	using TextureLoads = RenderGraph::Frame::EventQueue<TextureLoaded, 1024>;
 	/** @brief The watched textures' loads, for the scene work, which gives each held capture that names one its view. */
-	inline RenderGraph::Frame::EventQueue<TextureLoaded, 1024> textureLoads;
+	inline TextureLoads textureLoads;
 	/**
 	 * @brief Any thread. A capture found a_texture (an NiSourceTexture) in a texture field with no renderer view. The next time the
-	 * engine stores its renderer texture (BSShaderResourceManager::LoadTexture), its view is pushed on textureLoads. The capture reads
-	 * the view again after this call, since a store just before it is not reported.
+	 * engine stores its renderer texture (BSShaderResourceManager::LoadTexture), its view is pushed on a_loads. The capture reads
+	 * the view again after this call, since a store just before it is not reported. a_loads lives as long as the process.
 	 */
-	void WatchTextureLoad(const void* a_texture);
+	void WatchTextureLoad(const void* a_texture, TextureLoads& a_loads = textureLoads);
 
 	/** @brief Any thread. A property's per-object shading moved, so its dependents are resampled. */
 	void NoteShading(const RE::BSShaderProperty* a_property);

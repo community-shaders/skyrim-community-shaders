@@ -393,11 +393,10 @@ namespace DCLF::Scene
 		return true;
 	}
 
-	std::span<RE::BSGeometry* const> FrameView::NewestObjectGeometry() const
+	const SceneTables* FrameView::NewestTables() const
 	{
 		const auto* publication = InstalledPublication();
-		const Tables* source = publication ? publication->tables.get() : nullptr;
-		return source ? std::span<RE::BSGeometry* const>(source->objectGeometry) : std::span<RE::BSGeometry* const>{};
+		return publication ? publication->tables.get() : nullptr;
 	}
 }
 

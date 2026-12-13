@@ -33,6 +33,7 @@ namespace DCLF::Api
 		std::span<RE::BSGeometry* const> objectGeometry;  // empty without a publication
 		std::vector<ShadingFieldValue>& values;
 		std::span<const std::uint32_t> changedObjects;  // slots whose shading was published since the last frame
+		std::span<const std::uint32_t> freedObjects;    // slots whose object left since the last frame and that hold none now
 
 		/** @brief Sets a_slot's value. Applied after the frame's shading sample. */
 		void Put(std::uint32_t a_slot, std::span<const float> a_value, std::shared_ptr<const void> a_resources = {}) const
