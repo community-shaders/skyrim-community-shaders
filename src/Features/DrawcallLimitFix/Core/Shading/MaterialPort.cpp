@@ -13,6 +13,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
 #include <algorithm>
 #include <atomic>
@@ -125,6 +126,7 @@ namespace DCLF::MaterialPort
 		auto held = std::make_unique<HeldSnapshot>();
 		held->reference = a_referenced;
 		held->sequence = a_sequence;
+		WriterPublish::NoteTexcoords(a_referenced);
 		Capture(*a_referenced, held->snapshot);  // uncovered, so the scene work keeps it native by its reason
 		for (std::uint32_t i = 0; i < held->snapshot.textureCount; ++i) {
 			auto& field = held->snapshot.textures[i];
@@ -151,8 +153,10 @@ namespace DCLF::MaterialPort
 			NoteFreed(material, *reinterpret_cast<const void* const*>(material));
 			return;
 		}
-		if (TakeCount(material))
+		if (TakeCount(material)) {
+			WriterPublish::HoldTexcoords(material);
 			PushHeldCapture(material);
+		}
 	}
 
 	bool NamesMaterial(const RE::BSShaderProperty& a_property)
@@ -171,6 +175,8 @@ namespace DCLF::MaterialPort
 			taken.material = reinterpret_cast<RE::BSShaderMaterial*>(&const_cast<RE::BSShaderProperty&>(a_property));
 			if (!a_expected || taken.material == a_expected)
 				taken.referenced = TakeCount(taken.material);
+			if (taken.referenced)
+				WriterPublish::HoldTexcoords(taken.material);
 			return taken;
 		}
 		{
@@ -187,6 +193,8 @@ namespace DCLF::MaterialPort
 		}
 		if (taken.freed)
 			NoteFreed(taken.material, vtable);
+		if (taken.referenced)
+			WriterPublish::HoldTexcoords(taken.material);
 		return taken;
 	}
 
@@ -194,6 +202,7 @@ namespace DCLF::MaterialPort
 	{
 		if (!a_referenced)
 			return;
+		WriterPublish::ReleaseTexcoords(a_referenced);
 		// A property-snapshot port's key is a property (MaterialPortRules::propertySnapshot): an NiRefObject, not a database material.
 		// Its last release runs the engine's destructor, so the count goes to the engine lane, which lets go of it on the main thread.
 		// The NiPointer takes its own count first, so dropping the held one here never reaches zero.

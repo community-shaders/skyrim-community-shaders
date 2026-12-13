@@ -327,8 +327,7 @@ namespace DCLF
 		std::vector<std::pair<const void*, std::uint32_t>> streamRowsReleased;
 		void SetStreamRow(std::uint32_t a_slot, Api::VertexStreamRow a_row);
 		void ClearStreamRow(std::uint32_t a_slot);
-		// An alpha-tested caster's diffuse view and material. The shadow build reads only the material's texture transform, which
-		// BSLightingShaderPropertyFloatController moves between Main::Draw and BeforeShadowMaps.
+		// An alpha-tested caster's diffuse view and material. The material is the key of its texcoord records (WriterPublish::TexcoordsAt).
 		std::vector<ID3D11ShaderResourceView*> shadowDiffuse;    // parallel to objects
 		std::vector<const RE::BSShaderMaterial*> shadowMaterial;  // parallel to objects
 		// Distinct views, so lookups refresh per view rather than per caster.

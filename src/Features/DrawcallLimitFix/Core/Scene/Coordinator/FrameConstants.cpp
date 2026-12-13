@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 
@@ -524,8 +525,10 @@ namespace DCLF::Scene
 	{
 		// BSIntrusiveRefCounted's count (+0x8), as the engine takes a material reference (FUN_1414ac820). A material read off a live
 		// property already has one, so it cannot be at zero here.
-		if (a_material)
+		if (a_material) {
 			InterlockedIncrement(reinterpret_cast<volatile LONG*>(reinterpret_cast<std::byte*>(a_material) + 0x8));
+			WriterPublish::HoldTexcoords(a_material);
+		}
 		MaterialPort::ReleaseTaken(material);
 		material = a_material;
 	}

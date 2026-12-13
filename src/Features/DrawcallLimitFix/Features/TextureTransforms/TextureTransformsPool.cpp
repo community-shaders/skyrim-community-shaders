@@ -1,4 +1,4 @@
-// The texture transforms' frame row set. The game half reads every installed entry's TexcoordOffset and frame variables at
+// The texture transforms' frame row set. The game half reads every installed entry's texcoord records and frame variables at
 // each ticket's frame start. Each render's upload builds its rows from those values for the list its own payload installed, and sends
 // the rows that moved. A second pool is the render's copy of the animated rows, written only by the GPU.
 // The rows follow the render's list, never the newest: a repeated render keeps its ticket's payload while later tickets may install
@@ -11,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "RenderGraph/Fatal.h"
 #include "Simulation/Publication.h"
 #include "Simulation/Step.h"
 #include "Snapshot/FrameCamera.h"
@@ -153,18 +154,17 @@ namespace DCLF::Features::TextureTransforms
 			values->list = list;
 			values->read = ++reads;
 			values->values.resize(list->entries.size());
-			// A material its float controllers wrote lately has its TexcoordOffset in their records, taken at the flip count captured with the
-			// buffer. Any other material holds the same values in both buffers, and nothing writes it: it is read.
+			// TexcoordOffset comes from the material's records, taken at the flip count captured with the buffer.
 			const std::uint64_t flips = a_start.globals ? a_start.globals->material.vanilla.textureFlips : 0u;
 			for (std::size_t i = 0; i < list->entries.size(); ++i) {
 				const auto& entry = list->entries[i];
-				std::array<float, 4> recorded;
-				if (!entry.components && WriterPublish::TexcoordsAt(entry.material, static_cast<std::uint32_t>(buffer), flips, recorded)) {
-					values->values[i] = recorded;
+				if (!entry.components) {
+					if (!WriterPublish::TexcoordsAt(entry.material, static_cast<std::uint32_t>(buffer), flips, values->values[i]))
+						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("no texcoord record for material {:p}, which the installed list names", static_cast<const void*>(entry.material)));
 					continue;
 				}
 				float read[4];
-				Read(entry, buffer, space, read);
+				ReadVariable(entry, space, read);
 				values->values[i] = { read[0], read[1], read[2], read[3] };
 			}
 			if (const auto& building = Snapshot::Building(); building && building->sim)
