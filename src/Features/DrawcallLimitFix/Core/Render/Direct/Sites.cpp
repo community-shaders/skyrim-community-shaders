@@ -370,7 +370,7 @@ namespace DCLF::Direct::detail
 
 	void ArriveStage(FrameSlot& a_slot, SiteRun& a_run, SiteView& a_view, bool a_inline)
 	{
-		if (!a_view.stageArmed || a_view.stageGate.fetch_sub(1, std::memory_order_acq_rel) != 1)
+		if (!a_view.stageBindings || a_view.stageGate.fetch_sub(1, std::memory_order_acq_rel) != 1)
 			return;
 		if (a_inline) {
 			StageView(a_slot, a_run, a_view);
@@ -390,31 +390,18 @@ namespace DCLF::Direct::detail
 		/** @brief Render thread, before the view's culls are dispatched. Its draws are sorted once the culls and the rows are in. */
 		void ArmStage(SiteView& a_view, const RecordBindings& a_bindings)
 		{
-			a_view.stageArmed = true;
 			a_view.stageBindings = &a_bindings;
 			a_view.stageGate.store(2, std::memory_order_release);
 		}
 
-		/**
-		 * @brief Recording thread. True when the view's draws were sorted on the pool (waits for that sort). False when the recording
-		 * came first, having taken the gate, or the view is not staged: it then sorts them itself.
-		 */
-		bool TakeStaged(SiteView& a_view)
+		/** @brief Recording thread. Waits for the pool's sort of the view's draws. */
+		void AwaitStaged(SiteView& a_view)
 		{
-			if (!a_view.stageArmed)
-				return false;
-			int gate = a_view.stageGate.load(std::memory_order_acquire);
-			while (gate > 0)
-				if (a_view.stageGate.compare_exchange_weak(gate, -0x10000, std::memory_order_acq_rel))
-					return false;
-			if (gate < 0)
-				return false;
-			if (!a_view.staged.load(std::memory_order_acquire)) {
-				DCLF_ZONE("CS.DCLF.Cpu.AwaitForwardSort");
-				while (!a_view.staged.load(std::memory_order_acquire))
-					std::this_thread::yield();
-			}
-			return true;
+			if (a_view.staged.load(std::memory_order_acquire))
+				return;
+			DCLF_ZONE("CS.DCLF.Cpu.AwaitForwardSort");
+			while (!a_view.staged.load(std::memory_order_acquire))
+				std::this_thread::yield();
 		}
 	}
 
@@ -677,22 +664,16 @@ namespace DCLF::Direct::detail
 	{
 		auto& slot = *a_run.slot;
 		if (a_run.forward) {
-			const bool staged = TakeStaged(*a_run.forward);
-			const auto batches = staged ? std::vector<const CulledBatch*>{} : AwaitAll(a_run, *a_run.forward);
+			AwaitStaged(*a_run.forward);
 			auto& list = a_out.Inline();
 			BeginMain(list, a_run, true, "DCLF direct forward");
 			RecordContext context{ list, *slot.set, ViewType::Forward, 0, Site::Forward, false, a_run.bindings, &slot.counters };
-			if (BeginList(context)) {
-				if (staged)
-					RecordStagedForward(context, a_run.forward->stagedDraws);
-				else
-					RecordForward(context, batches);
-			}
+			if (BeginList(context))
+				RecordStagedForward(context, a_run.forward->stagedDraws);
 			list.EndPass();
 		}
 		if (a_run.refractionView) {
-			const bool staged = TakeStaged(*a_run.refractionView);
-			const auto batches = staged ? std::vector<const CulledBatch*>{} : AwaitAll(a_run, *a_run.refractionView);
+			AwaitStaged(*a_run.refractionView);
 			const auto& targets = *a_run.targets;
 			if (!a_run.refraction || !targets.refractionResource.valid())
 				return;
@@ -723,12 +704,8 @@ namespace DCLF::Direct::detail
 			auto& list = a_out.Inline();
 			list.BeginPass(begin);
 			RecordContext context{ list, *slot.set, ViewType::Refraction, 0, Site::Forward, false, a_run.refractionBindings, &slot.counters };
-			if (BeginList(context)) {
-				if (staged)
-					RecordStagedForward(context, a_run.refractionView->stagedDraws);
-				else
-					RecordForward(context, batches);
-			}
+			if (BeginList(context))
+				RecordStagedForward(context, a_run.refractionView->stagedDraws);
 			list.EndPass();
 		}
 	}
@@ -1906,10 +1883,8 @@ namespace DCLF::Direct
 		auto& forward = NewRun(*slot, Site::Forward, a_inputs);
 		forward.forward = &NewView(*slot, forward, ViewType::Forward, colourView(ViewType::Forward), false);
 		forward.refractionView = &NewView(*slot, forward, ViewType::Refraction, colourView(ViewType::Refraction), false);
-		if (slot->ownsEpochs) {
-			ArmStage(*forward.forward, forward.bindings);
-			ArmStage(*forward.refractionView, forward.refractionBindings);
-		}
+		ArmStage(*forward.forward, forward.bindings);
+		ArmStage(*forward.refractionView, forward.refractionBindings);
 		slot->forwardRun = &forward;
 		// The water mask's and surface's sites, while the frame has water members. Each culls the water list on its own, since its
 		// epoch's late pass may record while the other's is still queued.
@@ -1976,10 +1951,10 @@ namespace DCLF::Direct
 		run->refractionBindings.viewProj = run->refractionView->view.viewProj;
 		run->refraction = a_refraction;
 		DCLF_ZONE("CS.DCLF.Cpu.ForwardHandOff");
+		// The rows are in: the forward sorts may start once their culls are done.
+		ArriveStage(*slot, *run, *run->forward, false);
+		ArriveStage(*slot, *run, *run->refractionView, false);
 		if (slot->ownsEpochs) {
-			// The rows are in: the forward sorts may start once their culls are done.
-			ArriveStage(*slot, *run, *run->forward, false);
-			ArriveStage(*slot, *run, *run->refractionView, false);
 			s.pending = run;
 			return true;
 		}
