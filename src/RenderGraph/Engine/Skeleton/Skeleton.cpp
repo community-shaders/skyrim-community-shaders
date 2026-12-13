@@ -76,17 +76,49 @@ namespace RenderGraph::Engine::Skeleton
 		constexpr const char* kShader = "RenderGraph/EngineClear.hlsl";
 
 		// The views the engine clears get one pass each, declared at Setup and registered again only for a remade target.
-		// At a patched engine site, a clear of any other engine view is a tap error (EngineWork), so a new view never changes the registration.
+		// At a patched engine site, a clear of any other engine view is in kDroppedClears or kGuestD3D11Clears, or it is a tap error
+		// (EngineWork), so a new view never changes the registration.
 		// kLOCAL_MAP_SWAP: the local map clears it before its batches (LocalMapRenderer::Render, in the UI stage).
 		constexpr std::array<std::uint32_t, 9> kColourTargets{ ColourTarget::kMAIN, ColourTarget::kMAIN_COPY, ColourTarget::kMAIN_ONLY_ALPHA,
 			ColourTarget::kNORMAL_TAAMASK_SSRMASK, ColourTarget::kNORMAL_TAAMASK_SSRMASK_SWAP, ColourTarget::kNORMAL_TAAMASK_SSRMASK_DOWNSAMPLED,
 			ColourTarget::kMOTION_VECTOR, ColourTarget::kSHADOW_MASK, ColourTarget::kLOCAL_MAP_SWAP };
 		// Cleared views missing from the RE list. Native mode hands their clears over through Sites::TakeContextColourClear.
-		constexpr std::array<std::uint32_t, 5> kMoreColourTargets{ ColourTarget::kTEMPORAL_AA_MASK, ColourTarget::kWATER_1, ColourTarget::kWATER_2,
-			ColourTarget::kRAW_WATER, ColourTarget::kUNDERWATER_MASK };
+		constexpr std::array<std::uint32_t, 7> kMoreColourTargets{ ColourTarget::kTEMPORAL_AA_MASK, ColourTarget::kWATER_1, ColourTarget::kWATER_2,
+			ColourTarget::kRAW_WATER, ColourTarget::kUNDERWATER_MASK, ColourTarget::kTEMPORAL_AA_UI_ACCUMULATION_1, ColourTarget::kTEMPORAL_AA_UI_ACCUMULATION_2 };
 		constexpr std::array<std::uint32_t, 6> kDepthTargets{ DepthTarget::kMAIN, DepthTarget::kSHADOWMAPS_ESRAM, DepthTarget::kVOLUMETRIC_LIGHTING_SHADOWMAPS_ESRAM,
 			DepthTarget::kSHADOWMAPS, DepthTarget::kPRECIPITATION_OCCLUSION_MAP, DepthTarget::kCUBEMAP_REFLECTIONS };
 		constexpr std::uint32_t kDepthSlices = 8;
+
+		/** @brief An engine clear with no pass, and why it needs none. */
+		struct PasslessClear
+		{
+			bool depth;
+			std::uint32_t target;
+			const char* why;
+		};
+		constexpr const char* kFlareHistory = "cleared once, before the flares' first draw; its versions are born zero";
+		// Dropped: nothing in the graph reads what these clears leave.
+		constexpr std::array kDroppedClears{
+			PasslessClear{ true, DepthTarget::kBOOK_TEXT, "the book's displays test no depth, and each mask clears the stencil first" },
+			PasslessClear{ true, DepthTarget::kDECAL_OCCLUSION, "the decal tests' pass clears it with a load operation" },
+			PasslessClear{ false, ColourTarget::kSAVE_GAME_SCREENSHOT, "the copy after it writes the whole target" },
+			PasslessClear{ false, ColourTarget::kSAO_DOWNSCALED, "the image-space port draws SAO into textures of its own" },
+			PasslessClear{ false, ColourTarget::kTEMPORAL_AA_WATER_1, "TAA's water history is ImageSpace's own" },
+			PasslessClear{ false, ColourTarget::kTEMPORAL_AA_WATER_2, "TAA's water history is ImageSpace's own" },
+			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_4X_4X_PING, kFlareHistory },
+			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_4X_4X_PONG, kFlareHistory },
+			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_PING, kFlareHistory },
+			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_PONG, kFlareHistory },
+			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_PING, kFlareHistory },
+			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_PONG, kFlareHistory },
+			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_16X_16X_PING, kFlareHistory },
+			PasslessClear{ false, ColourTarget::kIBLENSFLARES_DOWNSAMPLE_16X_16X_PONG, kFlareHistory },
+		};
+		// Guest mode: the engine's own D3D11 work on these targets follows the clear, so the clear is D3D11's too.
+		constexpr std::array kGuestD3D11Clears{
+			PasslessClear{ false, ColourTarget::kWATER_DISPLACEMENT, "the engine's ripples draw into it" },
+			PasslessClear{ true, DepthTarget::kPOST_ZPREPASS_COPY, "a menu scene's draws read it" },
+		};
 
 		/**
 		* @brief Each group has its own anchor, so a run declares only its group's views. The cube group has none: the start stage's
@@ -566,6 +598,17 @@ namespace RenderGraph::Engine::Skeleton
 				if (views[slice] == a_view)
 					return Target{ Kind::Depth, target->index, slice };
 			return std::nullopt;
+		}
+
+		/** @brief a_target's entry in a_list, or null. */
+		const PasslessClear* PasslessIn(std::span<const PasslessClear> a_list, const Target& a_target)
+		{
+			if (a_target.kind == Kind::Cube)
+				return nullptr;
+			const auto found = std::ranges::find_if(a_list, [&](const PasslessClear& a_clear) {
+				return a_clear.depth == (a_target.kind == Kind::Depth) && a_clear.target == a_target.index;
+			});
+			return found == a_list.end() ? nullptr : &*found;
 		}
 
 		/** @brief The published texture when ORG owns the target, else the anchors' import. */
@@ -1131,11 +1174,24 @@ namespace RenderGraph::Engine::Skeleton
 		}
 
 		/**
-		* @brief The clears seen in loading screen and main menu frames, and the local map's (kLOCAL_MAP_SWAP) under the map menu. Any other
-		* clear there keeps its group anchor's ticket.
+		* @brief The targets of TAA's UI form (the menu steps in ImageSpace/MenuSteps.cpp): its mask, cleared as the mask step binds it, and
+		* the history and kMAIN_ONLY_ALPHA, which a TAA reset clears too (AE 0x1414d8e20).
 		*/
-		bool PlaceClears(Place, const Target& a_target)
+		bool UiTaaClears(const Target& a_target)
 		{
+			return a_target.kind == Kind::Colour &&
+			       (a_target.index == ColourTarget::kTEMPORAL_AA_MASK || a_target.index == ColourTarget::kTEMPORAL_AA_UI_ACCUMULATION_1 ||
+					   a_target.index == ColourTarget::kTEMPORAL_AA_UI_ACCUMULATION_2 || a_target.index == ColourTarget::kMAIN_ONLY_ALPHA);
+		}
+
+		/**
+		* @brief The clears of loading screen and main menu frames, the local map's (kLOCAL_MAP_SWAP) under the map menu, and the
+		* UI TAA's, which have the scene's place only.
+		*/
+		bool PlaceClears(Place a_place, const Target& a_target)
+		{
+			if (UiTaaClears(a_target))
+				return a_place == Place::MenuScene;
 			if (a_target.kind == Kind::Depth)
 				return a_target.index == DepthTarget::kMAIN || a_target.index == DepthTarget::kSHADOWMAPS;
 			if (a_target.kind != Kind::Colour)
@@ -1291,7 +1347,11 @@ namespace RenderGraph::Engine::Skeleton
 			std::array<std::string_view, kPlaces> views;
 			for (std::size_t place = 0; place < kPlaces; ++place)
 				views[place] = PlaceClientId(index, place);
-			const auto place = FrameAnchors::StagePlace(views);
+			auto place = FrameAnchors::StagePlace(views);
+			// The engine makes these clears between its mask step and TAA's, which are steps of one client. Only the scene's place is
+			// before both. So in a reset's first frame TAA finds the mask filled, with an empty history.
+			if (place >= 0 && UiTaaClears(a_target))
+				place = static_cast<std::int32_t>(Place::MenuScene);
 			if (place < 0)
 				return !WorldFrame() && s_kept.Report(fmt::format("{}: no open stage has a place for the {} clears", RenderGraph::Frame::KindName(RenderGraph::Frame::Driver::Current().kind), kGroupNames[index])), false;
 			const auto p = static_cast<std::size_t>(place);
@@ -1380,10 +1440,7 @@ namespace RenderGraph::Engine::Skeleton
 					a_engineKeeps = true;
 					return nullptr;
 				}
-				// Guest mode: the engine clears the water displacement before its first ripple, and a menu scene the depth copy. Its own
-				// D3D11 work on them follows, so these clears are D3D11's too.
-				if (!Native::Active() && ((a_target.kind == Kind::Colour && a_target.index == ColourTarget::kWATER_DISPLACEMENT) ||
-											 (a_target.kind == Kind::Depth && a_target.index == DepthTarget::kPOST_ZPREPASS_COPY))) {
+				if (!Native::Active() && PasslessIn(kGuestD3D11Clears, a_target)) {
 					a_engineKeeps = true;
 					return nullptr;
 				}
@@ -1443,6 +1500,15 @@ namespace RenderGraph::Engine::Skeleton
 				if (state.dropped++ == 0)
 					logger::info("[ORG] engine skeleton: reflection face clears are dropped; the start stage's face sky clears each face and its depth");
 				return true;
+			}
+			// Only the engine's own calls: a clear at the native context may be CS's.
+			if (a_engineSite) {
+				if (const auto* dropped = PasslessIn(kDroppedClears, a_target)) {
+					static Util::ReasonLog s_dropped("[ORG] engine skeleton: an engine clear is dropped");
+					s_dropped.Report(fmt::format("{}: {}", TargetName(a_target), dropped->why));
+					++state.dropped;
+					return true;
+				}
 			}
 			const auto build = AdoptedBuild(group);
 			if (!build || build->specs.empty()) {
