@@ -62,7 +62,7 @@ namespace DCLF::SceneCapture
 * - **Observe**: the sampling job reads live as before and compares with the job's table, counting by field and naming examples.
 * - **Lights** (Light Limit Fix): the shadow scene node's lights, kept from SceneWriterFramework's light queue calls (add and remove, on the
 *   calling thread) and refreshed by the publishes of the keys their writers move them under, the hidden bit's scene updates and each
-*   light's own world update (a flicker). The seal copies them when one changed, for the main thread reads them at once.
+*   light's own world update (a flicker). The main thread keeps them (SceneLightLane.h), for it reads them right after the seal.
 */
 namespace DCLF::ScenePublish
 {
@@ -122,7 +122,11 @@ namespace DCLF::ScenePublish
 		float diffuse[3];   // NiLight diffuse
 		bool hidden;        // the NiLight's kHidden
 		bool mainOwned;     // its reference is the player or a projectile: the main thread writes it between seals
+		bool operator==(const LightRecord&) const = default;
 	};
+
+	/** @brief Whether the main thread writes what a_reference, of form type a_type, owns: the player's parts and the projectiles. */
+	bool MainOwner(const void* a_reference, RE::FormType a_type);
 
 	/** @brief What the mirror knows of an object. */
 	enum class ChainState : std::uint8_t
@@ -279,7 +283,7 @@ namespace DCLF::ScenePublish
 	const SceneTable* Read(const std::shared_ptr<const SceneTable>& a_table);
 	/** @brief The table when the family observes, else null. */
 	const SceneTable* Observed(const std::shared_ptr<const SceneTable>& a_table);
-	/** @brief Diagnostics, any thread: the newest table, or null. */
+	/** @brief Diagnostics, the main thread: the newest table, or null. */
 	std::shared_ptr<const SceneTable> NewestTable();
 
 	/** @brief The kind of row a read was for. */

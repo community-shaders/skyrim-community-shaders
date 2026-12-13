@@ -58,6 +58,24 @@ namespace DCLF::Engine::LiveReads
 			static const bool strict = Switches::On("CS_DCLF_MIRROR_STRICT");
 			return strict;
 		}
+
+		void RefuseInHook()
+		{
+			if (InHook() && Strict())
+				RenderGraph::Fatal("scene mirror", "a write hook takes a lock of the scene index (CS_DCLF_MIRROR_STRICT=1)");
+		}
+	}
+
+	void OutsideHooks::lock()
+	{
+		RefuseInHook();
+		mutex.lock();
+	}
+
+	bool OutsideHooks::try_lock()
+	{
+		RefuseInHook();
+		return mutex.try_lock();
 	}
 
 	bool DescribesMiss(Miss a_site) noexcept

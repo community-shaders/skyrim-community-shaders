@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -49,6 +50,18 @@ namespace DCLF::Engine::LiveReads
 
 	/** @brief Whether this thread is inside a write hook's dispatch. */
 	bool InHook() noexcept;
+
+	/** @brief For state that no write hook may wait for: with CS_DCLF_MIRROR_STRICT a hook that takes it ends the process. */
+	class OutsideHooks
+	{
+	public:
+		void lock();
+		bool try_lock();
+		void unlock() { mutex.unlock(); }
+
+	private:
+		std::mutex mutex;
+	};
 
 	/** @brief One live read at a_site, unless inside a write hook. Any thread. */
 	void Note(Site a_site, std::uint32_t a_count = 1) noexcept;
