@@ -518,8 +518,8 @@ times in 1,200 steady frames.
 -   **Property events**: `BSShaderProperty::SetFlags`, `SetMaterial`, `NiObjectNET::PrependController` and
     `BSLightingShaderProperty::SetMaterialAlpha` (vtable `0x31`) take the property's dependents again (`propertyDependents`). A
     detour on vtable `0x2A` (`LodFadeRenderPasses`) pushes the property when `specularLODFade` or `envmapLODFade` moved. The
-    `Sky::SetColor` detour pushes an external emittance colour that moved (`emittanceEvents`). `SetExternalEmittance`'s re-point of
-    an effect property is a property event.
+    `Sky::SetColor` detour, and the one of the cell's emittance update (for light forms), push an external emittance colour that
+    moved (`emittanceEvents`). `SetExternalEmittance`'s re-point of an effect property is a property event.
 -   **A change that is a record and a key** (a property's, a node's or a switch's, and the features' channels) is pushed record
     first, and a pass drains the keys before the records (`ChangeOrder.h`). A key used up before its record arrives would leave the
     object classified by the old values until its next write. The records go on a stack (`PushStack`, `SceneTracker`'s), which shows

@@ -261,7 +261,8 @@ pointer is aimed at a colour shared by everything with the same emittance source
     -   the sky's colour at `Sky+0x9c` into its colour array, for a sky-lit movable static (`FUN_1402efca0`). The
         sky also lists the reference (`FUN_140411b90`).
 -   **The colours.**
-    -   The light's is constant. The cell's emittance update, `FUN_1402b4390`, rewrites it from the form's byte colour.
+    -   The light's is constant, but black until the first run of the cell's emittance update, `FUN_1402b4390`, which
+        rewrites it from the form's byte colour. The cell's objects are attached and point at it before that.
     -   The region's is rewritten by the same update, with `Sky::SetColor` from the region's current weather. The
         update runs from `Main::Update`, the cell animation job and `UpdateManagedNodesJob`.
     -   The sky's is rewritten by Sky's colour update (`FUN_14040ba70`), also with `Sky::SetColor`.

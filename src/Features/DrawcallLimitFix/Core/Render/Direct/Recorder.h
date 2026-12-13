@@ -194,9 +194,10 @@ namespace DCLF::Direct
 	void RecordTerrainGroup(RecordContext& a_context, std::uint32_t a_group, std::span<const CulledBatch* const> a_batches);
 
 	/**
-	 * @brief The forward list's draws in the engine's blended order, merged across batches. The engine's grouped alphas
+	 * @brief The batches' forward lanes in the engine's blended order, merged across batches. The engine's grouped alphas
 	 * (kLaneForwardLast) after the rest, then farther first, then a plain draw before a group's at equal depth, then by group, ordinal,
-	 * object and first index, as ForwardSortCS ranks them.
+	 * object and first index, as ForwardSortCS ranks them. First person's list also holds its opaque lanes, which are left out: the main
+	 * set's pipelines would shade them for the G-buffer, over their own colour.
 	 */
 	void RecordForward(RecordContext& a_context, std::span<const CulledBatch* const> a_batches);
 

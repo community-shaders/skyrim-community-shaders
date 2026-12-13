@@ -344,8 +344,8 @@ namespace DCLF::ScenePublish
 	*/
 	void PublishShading(const RE::BSShaderProperty* a_property);
 
-	/** @brief In Sky::SetColor's hook: a_colour, which emissive colours may point at, now holds its value. */
-	void PublishSkyColour(const RE::NiColor* a_colour);
+	/** @brief In the hooks of the engine's writes to it: a_colour, which emissive colours may point at, now holds its value. */
+	void PublishEmittance(const RE::NiColor* a_colour);
 
 	/**
 	* @brief Any thread, right after the engine attached a_child under a_parent. In the world, the values of the objects it brings are
