@@ -13,13 +13,14 @@
 #include "StallProbe.h"
 #include "Utils/AtomicStats.h"
 
+#include <ORGModuleServices/Async/SingleConsumerInbox.h>
+
 #include <algorithm>
 #include <array>
 #include <deque>
 #include <atomic>
 #include <unordered_map>
 #include <vector>
-#include <mutex>
 
 namespace Snapshot
 {
@@ -258,72 +259,51 @@ namespace Snapshot
 					LetGoOf(handover);
 			}
 
-			/** @brief The entry Gather fills, pushed when full or at the engine lane's next drain. */
-			struct Gathering
+			/** @brief One thing that Gather or GatherKept was called with. */
+			struct Loose
 			{
-				std::mutex lock;
-				std::shared_ptr<Gathered> slice;
-				std::uint64_t afterFrame = 0;  // the newest frame its objects were pushed in
+				std::shared_ptr<const void> object;
+				RE::NiPointer<RE::NiRefObject> reference;
 			};
 
-			Gathering& TheGathering()
+			org::async::SingleConsumerInbox<Loose>& TheLoose()
 			{
-				static auto* gathering = new Gathering;
-				return *gathering;
+				static auto* loose = new org::async::SingleConsumerInbox<Loose>();
+				return *loose;
 			}
 
-			/** @brief Pushes the partial entry. Main thread, before the engine lane's drain. */
+			/** @brief Pushes what was gathered, in entries of at most a slice. Main thread, before the engine lane's drain. */
 			void PushGathered()
 			{
-				auto& gathering = TheGathering();
-				std::shared_ptr<Gathered> slice;
-				std::uint64_t afterFrame = 0;
-				{
-					std::lock_guard guard(gathering.lock);
-					slice = std::move(gathering.slice);
-					afterFrame = std::exchange(gathering.afterFrame, 0);
-				}
-				if (slice)
+				std::vector<std::shared_ptr<Gathered>> slices;
+				std::size_t count = 0;
+				(void)TheLoose().TakeAll([&](Loose&& a_one) {
+					if (count++ % kGatherSlice == 0)
+						slices.push_back(std::make_shared<Gathered>());
+					if (a_one.object)
+						slices.back()->objects.push_back(std::move(a_one.object));
+					else
+						slices.back()->references.push_back(std::move(a_one.reference));
+				});
+				if (slices.empty())
+					return;
+				// Not older than the newest frame when any of them was gathered.
+				const auto afterFrame = NewestFrame();
+				for (auto& slice : slices)
 					PushKind(Lane::Engine, std::move(slice), afterFrame, typeid(Gathered));
-			}
-		}
-
-		namespace
-		{
-			/** @brief a_add(slice) puts one thing in the entry being filled. Any thread. */
-			template <class Add>
-			void GatherWith(Add&& a_add)
-			{
-				const auto frame = NewestFrame();
-				auto& gathering = TheGathering();
-				std::shared_ptr<Gathered> full;
-				std::uint64_t afterFrame = 0;
-				{
-					std::lock_guard guard(gathering.lock);
-					if (!gathering.slice)
-						gathering.slice = std::make_shared<Gathered>();
-					a_add(*gathering.slice);
-					gathering.afterFrame = std::max(gathering.afterFrame, frame);
-					if (gathering.slice->objects.size() + gathering.slice->references.size() >= kGatherSlice) {
-						full = std::move(gathering.slice);
-						afterFrame = std::exchange(gathering.afterFrame, 0);
-					}
-				}
-				if (full)
-					PushKind(Lane::Engine, std::move(full), afterFrame, typeid(Gathered));
 			}
 		}
 
 		void GatherKept(std::shared_ptr<const void> a_object)
 		{
 			if (a_object)
-				GatherWith([&](Gathered& a_slice) { a_slice.objects.push_back(std::move(a_object)); });
+				TheLoose().Push({ .object = std::move(a_object) });
 		}
 
 		void Gather(RE::NiPointer<RE::NiRefObject>&& a_reference)
 		{
 			if (a_reference)
-				GatherWith([&](Gathered& a_slice) { a_slice.references.push_back(std::move(a_reference)); });
+				TheLoose().Push({ .reference = std::move(a_reference) });
 		}
 
 		bool ReleaseUnlessLast(RE::NiPointer<RE::NiRefObject>& a_reference)
