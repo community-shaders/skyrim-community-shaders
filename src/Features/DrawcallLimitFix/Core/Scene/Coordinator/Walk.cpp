@@ -926,10 +926,10 @@ namespace DCLF::Scene
 				refreshedGeometry.push_back(slot);
 			tables.geometries[slot] = record;
 			relocatedGeometrySlots.erase(slot);
-			// A stale slot's old leases outlive the frames in flight.
+			// Publications still out name the old buffers, so the old leases wait for them, as a freed slot's do.
 			for (auto* owner : { &tables.geometryImports[slot].vertexOwner, &tables.geometryImports[slot].indexOwner })
 				if (*owner)
-					retiredImports.push_back(std::move(*owner));
+					retirement.Open().imports.push_back(std::move(*owner));
 			tables.geometryImports[slot] = vertexLease && indexLease ? Tables::GeometryImport{ vertexLease->generation, indexLease->generation,
 				vertexLease->owner, indexLease->owner } : Tables::GeometryImport{};
 			tables.NoteGeometry(slot);
