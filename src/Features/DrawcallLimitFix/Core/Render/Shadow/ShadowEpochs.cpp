@@ -676,6 +676,7 @@ namespace DCLF
 		engine.NoteShadowViewModes(modeUsed, modeRasterStates);
 		double prepareMs = 0.0, inputsMs = 0.0, blocksMs = 0.0, bodyMs = 0.0, occlusionMs = 0.0;
 		std::uint32_t mapsDrawn = 0;
+		org::RunRef epochRun;
 
 		ShadowInputs in = engine.PrepareShadowInputs(*resources, modeUsed, modeRasterStates);
 		// The revision's shape and recording and the installed payload are trusted here without checks.
@@ -726,7 +727,7 @@ namespace DCLF
 
 			TracyCZoneN(shadowViewsZone, "CS.DCLF.ShadowInputs.BuildViews", true);
 			const auto blocksStart = std::chrono::steady_clock::now();
-			const org::RunRef latchRun = org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
+			const org::RunRef latchRun = epochRun = org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
 			// On the CPU pipeline, the shadow site culls from the latched views collected here.
 			std::vector<Direct::ShadowSiteView> directViews;
 			TracyCZoneN(latchViewsZone, "CS.DCLF.ShadowInputs.LatchViews", true);
@@ -789,7 +790,7 @@ namespace DCLF
 			logger::error("[DCLF] the shadow epoch failed; the render graph is disabled");
 			return notReady(ShadowNotReady::Epoch);
 		}
-		engine.NoteShadowEpochDrawn(*ahead, modeUsed, frameNumber, mapsDrawn, occlusionMs, shadowStats);
+		engine.NoteShadowEpochDrawn(*ahead, modeUsed, frameNumber, epochRun, mapsDrawn, occlusionMs, shadowStats);
 		impl->revisions.occlusionSubmitted += mapsDrawn != 0;
 		return mapsNotDrawn(mapsDrawn);
 	}
@@ -830,7 +831,7 @@ namespace DCLF
 	}
 
 	void ShadowEngine::NoteShadowEpochDrawn(const ShadowPayload& a_payload, const std::array<bool, kShadowModeCount>& a_modeUsed, std::uint32_t a_frame,
-		std::uint32_t a_mapsDrawn, double a_occlusionMs, IndirectDraws::ShadowStats& a_stats)
+		const org::RunRef& a_run, std::uint32_t a_mapsDrawn, double a_occlusionMs, IndirectDraws::ShadowStats& a_stats)
 	{
 		const auto& payload = a_payload;
 		const auto& modeUsed = a_modeUsed;
@@ -846,7 +847,7 @@ namespace DCLF
 			++epochStats.occlusionEpochs;
 			epochStats.occlusionMs += a_occlusionMs;
 		}
-		ReadShadowCullCounters(a_frame, epochStats);
+		ReadShadowCullCounters(a_frame, a_run, epochStats);
 		for (std::uint32_t m = 0; m < kFirstOcclusionMode && m < epochStats.casters.size(); ++m)
 			if (modeUsed[m])
 				epochStats.casters[m] = static_cast<std::uint32_t>(payload.ModeInputs(m));
@@ -903,16 +904,16 @@ namespace DCLF
 		return free ? free : shadowPayloadPool.emplace_back(std::make_shared<ShadowPayload>());
 	}
 
-	void ShadowEngine::ReadShadowCullCounters(std::uint32_t a_frame, IndirectDraws::ShadowStats& a_stats)
+	void ShadowEngine::ReadShadowCullCounters(std::uint32_t a_frame, const org::RunRef& a_run, IndirectDraws::ShadowStats& a_stats)
 	{
 		// Each execution copies its counters into the host range of its run. A sample is read once its GPU point is reached,
-		// unless a later execution already reused that range. Must run right after submission, while the run is still current.
+		// unless a later execution already reused that range. Must run right after a_run's submission: its point is the host's last.
 		auto* host = RenderGraphRuntime::Get().Host();
 		const auto readback = CullCounterReadback(CullCounterView::kShadow);
 		if (!host || !readback)
 			return;
 		auto& armed = readback->armed;
-		const std::uint32_t frameSlot = readback->RangeOf(org::host::CurrentRun(*host));
+		const std::uint32_t frameSlot = readback->RangeOf(a_run);
 		if (frameSlot == org::RunReadback::kNoRegion)
 			return;
 		const auto epoch = shadowCullEpochs++;

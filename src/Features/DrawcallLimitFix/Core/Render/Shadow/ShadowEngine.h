@@ -70,7 +70,7 @@ namespace DCLF
 		bool shadowSetupFailed = false;
 		std::uint32_t shadowCullEpochs = 0;
 		std::uint32_t shadowLoggedTargets = 0;
-		void ReadShadowCullCounters(std::uint32_t a_frame, IndirectDraws::ShadowStats& a_stats);
+		void ReadShadowCullCounters(std::uint32_t a_frame, const org::RunRef& a_run, IndirectDraws::ShadowStats& a_stats);
 		std::vector<PendingView> pendingViews;
 		// Bits by slot - kFirstShadowViewSlot. The revisions record a variant for each recent set, and an epoch uses the narrowest that covers it.
 		std::uint64_t lastActiveViews = 0;
@@ -175,7 +175,7 @@ namespace DCLF
 		ShadowInputs PrepareShadowInputs(const ShadowResources& a_resources, const std::array<bool, kShadowModeCount>& a_modeUsed,
 			const std::array<ModeRasterStates, kShadowModeCount>& a_modeRasterStates) const;
 		void NoteShadowViewModes(std::array<bool, kShadowModeCount>& a_modeUsed, std::array<ModeRasterStates, kShadowModeCount>& a_modeRasterStates);
-		void NoteShadowEpochDrawn(const ShadowPayload& a_payload, const std::array<bool, kShadowModeCount>& a_modeUsed, std::uint32_t a_frame,
+		void NoteShadowEpochDrawn(const ShadowPayload& a_payload, const std::array<bool, kShadowModeCount>& a_modeUsed, std::uint32_t a_frame, const org::RunRef& a_run,
 			std::uint32_t a_mapsDrawn, double a_occlusionMs, IndirectDraws::ShadowStats& a_stats);
 		std::uint32_t shadowLoggedReasons = 0;
 		bool ShadowNotReady(std::uint32_t a_reason, const char* a_what)
