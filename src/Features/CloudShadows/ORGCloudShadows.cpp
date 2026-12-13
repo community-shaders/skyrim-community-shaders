@@ -425,7 +425,7 @@ struct ORGCloudShadows::LayerOps
 
 	// Render thread. The queue since the last run took it.
 	std::vector<LayerOp> ops;
-	LayerOpPoint point = LayerOpPoint::D3D11;
+	LayerOpPoint point = LayerOpPoint::ReflectionsPrepass;  // of what is queued
 	std::array<std::array<std::uint8_t, kFaces>, kLayers> value{};
 	std::array<std::uint32_t, kFaces> sources{};  // per face, a bit per layer whose face the copies read
 	std::uint32_t sourceCount = 0;
@@ -433,7 +433,6 @@ struct ORGCloudShadows::LayerOps
 	void Reset()
 	{
 		ops.clear();
-		point = LayerOpPoint::D3D11;
 		for (auto& faces : value)
 			faces.fill(kUntouched);
 		sources.fill(0);
@@ -645,8 +644,7 @@ void ORGCloudShadows::SetupLayerOps()
 
 bool ORGCloudShadows::QueueLayerOp(LayerOpPoint a_point, LayerOp a_op)
 {
-	// Outside graph mode every op is on D3D11. An engine-drawn face's ops go with its D3D11 draw.
-	if (!On() || a_point == LayerOpPoint::D3D11)
+	if (!On())
 		return false;
 	auto* ops = layerOps.get();
 	if (!ops)
@@ -695,23 +693,6 @@ bool ORGCloudShadows::QueueLayerOp(LayerOpPoint a_point, LayerOp a_op)
 	ops->point = a_point;
 	ops->ops.push_back(a_op);
 	return true;
-}
-
-void ORGCloudShadows::NoteD3D11Work()
-{
-	if (On())
-		RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::D3D11Path, RenderGraph::Frame::SegmentId::Count,
-			fmt::format("Cloud Shadows ({}) drew a cloud layer's occlusion on D3D11", kClientId));
-}
-
-std::vector<ORGCloudShadows::LayerOp> ORGCloudShadows::TakeLayerOps()
-{
-	auto* ops = layerOps.get();
-	if (!ops || ops->ops.empty())
-		return {};
-	auto taken = std::move(ops->ops);
-	ops->Reset();
-	return taken;
 }
 
 ORGCloudShadows::ORGCloudShadows() = default;
