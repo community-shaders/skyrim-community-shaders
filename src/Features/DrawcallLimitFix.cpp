@@ -542,8 +542,6 @@ void DrawcallLimitFix::Hooks::Install()
 		stl::write_thunk_call<Main_Precipitation_RenderOcclusion>(PrecipitationMaskSite());
 		logger::info("[DCLF] precipitation mask hook installed on Main::Draw (without Skylighting)");
 	}
-	// The copy group starts at the render-safe barrier, and its end releases the engine's later writers.
-	Snapshot::CopyGroup::Install();
 	// The game update is over at its capture, so a detach still waiting for a re-attach is a removal. Pushed on the game thread.
 	Snapshot::RegisterCapture([](Snapshot::Builder&) { DCLF::SceneTracker::Get().PushHeldDetaches(); });
 	// Native: the water port's game values, after the water update the capture ran.
