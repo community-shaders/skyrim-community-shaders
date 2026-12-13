@@ -4,7 +4,9 @@
 #include "StallProbe.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
+#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 
 #include <array>
 #include <cstdint>
@@ -83,11 +85,35 @@ namespace DCLF::Extensions
 				entry.contribution.membership(membership);
 	}
 
+	namespace
+	{
+		/** @brief The slots freed since the last call, from the change log. After a log that cannot be continued, every empty slot. */
+		std::vector<std::uint32_t> FreedObjects(const SceneTables& a_tables)
+		{
+			static LogCursor cursor;  // render thread only
+			std::vector<std::uint32_t> freed;
+			if (!cursor.Continues(a_tables.changeLog, 0u)) {
+				cursor.Restart(0u);
+				for (std::uint32_t slot = 0; slot < a_tables.objectGeometry.size(); ++slot)
+					if (!a_tables.objectGeometry[slot])
+						freed.push_back(slot);
+			} else {
+				for (const auto& change : cursor.Unread(a_tables.changeLog))
+					if ((change.causes & kChangeGeometry) && change.slot < a_tables.objectGeometry.size() && !a_tables.objectGeometry[change.slot])
+						freed.push_back(change.slot);
+			}
+			cursor.Advance(a_tables.changeLog);
+			return freed;
+		}
+	}
+
 	std::vector<Api::ShadingFieldValue> CaptureShadingFields(Scene::FrameView& a_view)
 	{
 		std::vector<Api::ShadingFieldValue> values;
 		// Use the newest publication's geometries, which it holds, never the coordinator's tables.
-		const auto geometry = a_view.NewestObjectGeometry();
+		const auto* tables = a_view.NewestTables();
+		const auto geometry = tables ? std::span<RE::BSGeometry* const>(tables->objectGeometry) : std::span<RE::BSGeometry* const>{};
+		const auto freedObjects = tables ? FreedObjects(*tables) : std::vector<std::uint32_t>{};
 		std::vector<std::uint32_t> changedObjects;
 		changedObjects.reserve(a_view.ShadingChanges().size());
 		for (const auto& item : a_view.ShadingChanges())
@@ -96,7 +122,7 @@ namespace DCLF::Extensions
 			DCLF_ZONE("CS.DCLF.ShadingField");
 			ZoneText(entry.name.data(), entry.name.size());
 			const StallProbe::SlowScope slow(entry.contribution.name.data(), nullptr, 1000);
-			Api::ShadingFieldCapture capture{ entry.contribution.field, geometry, values, changedObjects };
+			Api::ShadingFieldCapture capture{ entry.contribution.field, geometry, values, changedObjects, freedObjects };
 			// Zero slots that left the class first. A slot that left and rejoined then takes its new owner's value from the capture.
 			if (entry.contribution.members != Api::EntryClass::None)
 				for (const auto slot : members[static_cast<std::size_t>(entry.contribution.members)].left)

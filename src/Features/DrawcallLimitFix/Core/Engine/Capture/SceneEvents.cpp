@@ -569,7 +569,7 @@ namespace DCLF::Scene
 		// NiSwitchNode's own child edits (its NiNode slots 0x35, 0x37-0x3C).
 		void OnSwitchStructural(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
-			PushSwitchStructural(static_cast<RE::NiNode*>(reinterpret_cast<const SWF_NodeEvent*>(a_event)->node));
+			PushSwitch(static_cast<const RE::NiAVObject*>(reinterpret_cast<const SWF_NodeEvent*>(a_event)->node));
 		}
 
 		struct CallSubscription
@@ -654,10 +654,7 @@ namespace DCLF::Scene
 	/** @brief An engine store changed an NiSwitchNode's index. */
 	void OnSwitchIndex(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 	{
-		const auto& event = *reinterpret_cast<const SWF_SwitchIndexEvent*>(a_event);
-		auto* node = static_cast<RE::NiAVObject*>(event.node);
-		// The mirror's value is safe on any thread. The tracking event is the render thread's alone.
-		ChangeOrder::Push([&] { PushNodeUpdate(node, SceneCapture::NodeRecord::kSwitch); }, [&] { PushSwitch(node, event.before, false); });
+		PushSwitch(static_cast<const RE::NiAVObject*>(reinterpret_cast<const SWF_SwitchIndexEvent*>(a_event)->node));
 	}
 
 	void PushHiddenUpdate(const void* a_object, std::uint32_t a_site)

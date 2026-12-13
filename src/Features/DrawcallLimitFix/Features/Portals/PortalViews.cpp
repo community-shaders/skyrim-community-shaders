@@ -183,10 +183,11 @@ namespace DCLF
 		return static_cast<std::uint32_t>(frame.rooms.size() - 1);
 	}
 
-	void PortalViews::IndexGraph(const void* a_graph, bool a_roomsChanged)
+	void PortalViews::IndexGraph(const void* a_graph, bool a_roomsChanged, bool a_listsWritten)
 	{
 		// Each portal's shared node once: the graph's portals, then each room's in the graph's room order. Their programs follow the
-		// rooms', then one for the always-render children.
+		// rooms', then one for the always-render children. The portals are listed at every walk: the engine edits their rooms' lists in
+		// code inlined into several functions, so no event names those edits.
 		std::vector<SharedNode> nodes;
 		nodes.reserve(sharedNodes.size());
 		const auto add = [&](const void* a_portal) {
@@ -214,7 +215,7 @@ namespace DCLF
 		// or more portals as it is placed.
 		const auto* children = At<const void* const*>(a_graph, kGraphAlwaysRender);
 		const std::uint32_t count = children ? At<std::uint32_t>(a_graph, kGraphAlwaysRenderCount) : 0;
-		if (!alwaysRender || alwaysRenderList.size() != count || (count && !std::equal(alwaysRenderList.begin(), alwaysRenderList.end(), children))) {
+		if (!alwaysRender || (a_listsWritten && (alwaysRenderList.size() != count || (count && !std::equal(alwaysRenderList.begin(), alwaysRenderList.end(), children))))) {
 			alwaysRenderList.assign(children, children + count);
 			auto set = std::make_shared<ankerl::unordered_dense::set<const void*>>();
 			for (const void* child : alwaysRenderList)
@@ -1170,14 +1171,18 @@ namespace DCLF
 			edgeFlags.clear();
 			edgeGraph = graph;
 		}
+		// Read before the lists, so a write during this walk is read by the next.
+		const std::uint64_t listWrites = graphListWrites.load(std::memory_order_acquire);
+		const bool listsWritten = newGraph || !roomIndex || listWrites != graphListsRead;
+		graphListsRead = listWrites;
 		bool roomsChanged = false;
 		{
 			// Encode numbers the programs by the graph's room order now, and ProgramOf answers from roomIndex, so the two must come from
 			// the same list. A cell attach or detach adds and removes rooms without a new graph: rebuild whenever the list changes.
 			const auto* graphRooms = At<const void* const*>(graph, kGraphRooms);
 			const std::uint32_t count = graphRooms ? At<std::uint32_t>(graph, kGraphRoomCount) : 0;
-			const bool same = roomList.size() == count && (count == 0 || std::equal(roomList.begin(), roomList.end(), graphRooms));
-			if (newGraph || !roomIndex || !same) {
+			const auto same = [&] { return roomList.size() == count && (count == 0 || std::equal(roomList.begin(), roomList.end(), graphRooms)); };
+			if (newGraph || !roomIndex || (listsWritten && !same())) {
 				roomsChanged = true;
 				if (!newGraph && roomIndex) {
 					// The old list's rooms that left it or now sit at another index: their roots were culled through another room's program.
@@ -1207,7 +1212,7 @@ namespace DCLF
 				roomList.assign(graphRooms, graphRooms + count);
 			}
 		}
-		IndexGraph(graph, roomsChanged);
+		IndexGraph(graph, roomsChanged, listsWritten);
 		if (roomsChanged && !newGraph)
 			NoteTimeline(graph, false, true);
 		frame.roomKeys.clear();

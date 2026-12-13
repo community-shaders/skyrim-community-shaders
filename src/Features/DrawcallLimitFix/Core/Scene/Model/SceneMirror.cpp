@@ -108,6 +108,17 @@ namespace DCLF
 		replaying = false;
 	}
 
+	namespace
+	{
+		struct Selection
+		{
+			const void* child = nullptr;
+			bool current = false;
+			bool operator==(const Selection&) const = default;
+		};
+		Selection SelectionOf(const NodeRecord& a_record) { return { a_record.switchChild, a_record.switchCurrent }; }
+	}
+
 	void SceneMirror::ApplyCapture(const Records& a_records, Prepared* a_prepared)
 	{
 		DCLF_ZONE("CS.DCLF.Scene.Mirror.Capture");
@@ -186,10 +197,14 @@ namespace DCLF
 			const auto& captured = a_records.nodes[i];
 			auto& record = nodes[captured.key];
 			const void* before = record.key ? record.parent : nullptr;
+			const bool known = record.key != nullptr;
+			const auto selected = SelectionOf(record);
 			take(record, captured, a_prepared ? &a_prepared->nodes[i] : nullptr);
 			// Its detach from the old parent may come later, and then keeps this newer record.
 			if (before && record.parent != before)
 				Unlist(before, captured.key);
+			if (known && selected != SelectionOf(record))
+				switchesSelected.push_back(captured.key);
 		}
 		// A detach numbered after this capture was applied first, so the capture put back what had left.
 		if (sequence && sequence < leftNewest)
@@ -494,7 +509,11 @@ namespace DCLF
 					}
 				};
 				if constexpr (std::is_same_v<T, NodeRecord>) {
+					const auto it = a_update.fields & NodeRecord::kSwitch ? nodes.find(key) : nodes.end();
+					const auto selected = it != nodes.end() ? SelectionOf(it->second) : Selection{};
 					assign(nodes, [](auto& a_value) -> NodeRecord& { return a_value; });
+					if (it != nodes.end() && selected != SelectionOf(it->second))
+						switchesSelected.push_back(key);
 				} else if constexpr (std::is_same_v<T, GeometryRecord>) {
 					if (!key)
 						if (const auto it = geometriesBySkin.find(a_record.skin); it != geometriesBySkin.end() && !it->second.empty())
@@ -561,6 +580,7 @@ namespace DCLF
 		++writes;
 		nodes.clear();
 		dropped.clear();
+		switchesSelected.clear();
 		detachedGeometries.clear();
 		recent.clear();
 		recentLast.clear();
