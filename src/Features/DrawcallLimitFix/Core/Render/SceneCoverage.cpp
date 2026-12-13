@@ -23,7 +23,7 @@ namespace DCLF::SceneCoverage
 		categories.store(std::make_shared<const std::vector<const void*>>(std::move(a_keys)), std::memory_order_release);
 	}
 
-	Result Compare(const Tracked& a_tracked, std::size_t a_samples)
+	Result Compare(const Tracked& a_tracked, std::uint64_t a_before, std::size_t a_samples)
 	{
 		DCLF_ZONE("CS.DCLF.SceneCoverage.Compare");
 		Result result;
@@ -42,8 +42,12 @@ namespace DCLF::SceneCoverage
 			toVisit.pop_back();
 			if (entry.Geometry()) {
 				++result.world;
-				if (!a_tracked.contains(entry.key) && result.missing++ < a_samples)
+				if (a_tracked.contains(entry.key)) {
+				} else if (entry.link >= a_before) {
+					++result.later;
+				} else if (result.missing++ < a_samples) {
 					result.first.push_back({ entry.key, tree->OwnerOf(entry).formID, entry.link });
+				}
 			}
 			// A category can hang under another one.
 			for (auto at = entry.child; at != kNoEntry; at = tree->entries[at].next)

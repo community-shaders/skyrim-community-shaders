@@ -301,7 +301,7 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     of its slots waits on a transient reason (`ScenePublication::TransientWaiting`, `kSetTransientWaits`: pipeline, material, shadow
     mask, shared lookups, geometry, shadow pipelines, constants, the scene buffers' growth, a shadow diffuse); the claims are installed
     and the same as the last frame's; no draw family waits for its pipelines or recording (`IndirectDraws::DrawFamiliesWaiting`); no view
-    was held; and the adopted scene holds every geometry of the world. Then the close is posted (the menu fades out at the UI's next pass), and the frames from there draw the adopted snapshot
+    was held; and the adopted scene holds every geometry the world had at its first frame. Then the close is posted (the menu fades out at the UI's next pass), and the frames from there draw the adopted snapshot
     that carried it. The reasons left out (decal slot, layer partner, the reflection's forward pipeline, the refraction pipeline) wait
     on what a load does not bring.
 -   **Bounded.** A hold whose waiting does not shrink for 5 s, or one that lasts 60 s, ends too, and logs what still waits by reason
@@ -326,6 +326,11 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     newest version, against the ones the adopted publication's pass had tracked (`ScenePublication::tracked`, copied only while a hold
     or its first 10 s want it). One that is missing would be drawn by nobody. The hold compares last, when all else is settled; after
     it, a background job compares every 100 ms for the 10 s. Guest and native run the same code, and no engine passes are read.
+    Only what was in the world at its first frame under the hold is waited for: scripts attach objects all the time (the flags of
+    Dragonsreach's war map come one by one), and each is in the scene a few frames later.
+-   **References in two rooms** (`CommitSharedPieces`): the cell's attach takes such a reference out of its room and queues it for the
+    portal graph's always-render list. The engine commits the queue in an update that the open loading menu stops, so walls of
+    Dragonsreach would come into the world only after the hold. The hold runs the engine's commit at the world's first frame.
 -   **Shortening it:** while the load is up, each batch's records' diffuse views (`PropertyRecord::diffuseHeld`, a reference the
     capture holds) are asked for early: their base mips (`TextureStreaming::RequestBase`) and their imports
     (`Coordinator::PrewarmLoadTextures`). The imports are kept until the hold ends, so the bindings the tables make after the load
@@ -336,9 +341,9 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     publication N frames, waiting objects N frames (at most: pipeline N, ...), claims changing N frames, draw families N
     frames, a view not covered N frames, geometries not in the scene yet N frames (at most N)`; `[DCLF] load prewarm: N diffuse textures asked for during the load, ...`. Outside
     loads, at most every 10 s while anything is: `[DCLF] not ready, not drawn: objects waiting, at most: ...; N of M frames with a
-    draw family waiting`. 10 s after a hold, one of `[DCLF] after the load hold the scene held every geometry of the world in N
-    comparisons` and `[DCLF] not in the scene yet after the load hold: at most N geometries, ...`, which names the first ones, their
-    references and whether they attached before the release.
+    draw family waiting`. 10 s after a hold, one of `[DCLF] after the load hold the scene held every geometry the world had at
+    the release, in N comparisons; of those attached since, ...` and `[DCLF] not in the scene yet after the load hold: at most N of the
+    geometries the world had at the release, ...`, which names the first ones and their references.
 -   One line a load: `[DCLF] load hold: N frames, T ms (the loading menu kept open), settled; ...`. The test harness's frame counts
     skip the hold (`FrameView::LoadShown`), so a run and its `CS_DCLF=0` baseline stay in step.
 

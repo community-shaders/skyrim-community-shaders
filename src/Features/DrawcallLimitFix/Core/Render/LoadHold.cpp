@@ -97,7 +97,7 @@ namespace DCLF::LoadHold
 		struct Hold
 		{
 			std::chrono::steady_clock::time_point start, progress;
-			std::uint64_t firstSequence = 0;  // SceneCapture::NextSequence at its start
+			std::uint64_t firstSequence = 0;  // SceneCapture::NextSequence at the world's first frame: what attaches later is not waited for
 			std::uint32_t firstFrame = 0, lastScene = 0, frames = 0, settled = 0;  // frames: game updates under the hold
 			std::uint64_t loadEpoch = 0;  // the load epoch whose snapshots count
 			std::uint32_t held = 0, heldSun = 0, heldOcclusion = 0, heldShadow = 0;
@@ -138,6 +138,7 @@ namespace DCLF::LoadHold
 			std::uint32_t hold = 0;  // the holds released so far: an older one's job says nothing
 			std::uint64_t released = 0;  // SceneCapture::NextSequence at the release
 			std::uint32_t checks = 0, missingChecks = 0, peak = 0;
+			std::uint32_t laterChecks = 0, laterPeak = 0;  // the same for what attached after the release
 			double lastMs = 0.0;  // the last comparison with something missing, after the release
 			std::vector<std::string> samples;
 			ankerl::unordered_dense::set<const void*> seen;
@@ -199,10 +200,26 @@ namespace DCLF::LoadHold
 			return ::RenderGraph::Engine::Native::Active() ? s_actorsWithout3D.load(std::memory_order_relaxed) : ActorsWithout3D();
 		}
 
+		/**
+		 * @brief Main thread. Brings the references placed in two rooms into the world. The cell's attach takes them out of their room and
+		 * queues them for the portal graph's always-render list, and the engine commits that queue in an update the open loading menu
+		 * stops. Committed now, they are built behind the menu with the rest. The commit takes the queue's own lock.
+		 */
+		void CommitSharedPieces()
+		{
+			using Commit = void (*)(RE::BSPortalGraph*);
+			static REL::Relocation<Commit> commit{ REL::RelocationID(74417, 76141) };
+			auto* sceneNode = CS_ENGINE_READ(ShaderManagerState, CapturePoint, RE::BSShaderManager::State::GetSingleton()).shadowSceneNode[0];
+			if (auto* graph = sceneNode ? sceneNode->GetRuntimeData().portalGraph : nullptr)
+				commit(graph);
+		}
+
 		/** @brief Main thread, under HoldLock (the render side reads and writes hold). Starts a hold. True when the menu's close is kept. */
 		bool Begin()
 		{
 			const bool menu = Scene::FrameView::LoadingMenuOpen();
+			if (!menu)
+				CommitSharedPieces();
 			hold = {};
 			hold.start = hold.progress = std::chrono::steady_clock::now();
 			hold.loadEpoch = Snapshot::LoadEpoch();
@@ -248,11 +265,11 @@ namespace DCLF::LoadHold
 		}
 
 		/** @brief A geometry the scene does not hold, for the logs. Reads its name, which the tree's reference allows. */
-		std::string MissingText(const SceneCoverage::Missing& a_missing, std::uint64_t a_since, const char* a_before, const char* a_after)
+		std::string MissingText(const SceneCoverage::Missing& a_missing)
 		{
 			const Snapshot::EngineReads::CaptureScope capture;
 			const auto* geometry = static_cast<const RE::NiAVObject*>(a_missing.geometry);
-			return fmt::format("'{}' ({:08X}, attached {})", geometry->name.c_str() ? geometry->name.c_str() : "", a_missing.formID, a_missing.attached < a_since ? a_before : a_after);
+			return fmt::format("'{}' ({:08X})", geometry->name.c_str() ? geometry->name.c_str() : "", a_missing.formID);
 		}
 
 		std::string Joined(const std::vector<std::string>& a_texts)
@@ -274,7 +291,7 @@ namespace DCLF::LoadHold
 			const std::scoped_lock lock(coverage.lock);
 			++coverage.hold;
 			coverage.released = SceneCapture::NextSequence();
-			coverage.checks = coverage.missingChecks = coverage.peak = 0;
+			coverage.checks = coverage.missingChecks = coverage.peak = coverage.laterChecks = coverage.laterPeak = 0;
 			coverage.lastMs = 0.0;
 			coverage.samples.clear();
 			coverage.seen.clear();
@@ -302,7 +319,7 @@ namespace DCLF::LoadHold
 			if (!hold.coverage.first.empty()) {
 				std::vector<std::string> texts;
 				for (const auto& missing : hold.coverage.first)
-					texts.push_back(MissingText(missing, hold.firstSequence, "before the hold", "during it"));
+					texts.push_back(MissingText(missing));
 				logger::info("[DCLF] load hold: {} of the world's {} geometries were not in the scene yet at the last comparison, the first: {}", hold.coverage.missing,
 					hold.coverage.world, Joined(texts));
 			}
@@ -349,7 +366,7 @@ namespace DCLF::LoadHold
 			// Last, since it walks the world: nobody draws what the scene does not hold.
 			const bool compared = others && publication->tracked;
 			if (compared)
-				hold.coverage = SceneCoverage::Compare(*publication->tracked, kCoverageSamples);
+				hold.coverage = SceneCoverage::Compare(*publication->tracked, hold.firstSequence, kCoverageSamples);
 			const std::uint32_t missing = compared ? hold.coverage.missing : 0u;
 			a_waits = transient + families + (hold.heldThisFrame ? 1u : 0u) + missing + (precompiling ? 1u : 0u);
 			hold.waitedPublication += fresh ? 0u : 1u;
@@ -382,22 +399,24 @@ namespace DCLF::LoadHold
 			after.compared = std::chrono::steady_clock::now();
 			// Only the tracked keys cross: the publication's last release belongs to the frame's path.
 			const bool posted = ::RenderGraph::Frame::Detach(::RenderGraph::Frame::Executor::Background, "DCLF scene coverage",
-				[tracked = a_publication->tracked, since = after.since, hold = coverage.hold] {
+				[tracked = a_publication->tracked, since = after.since, hold = coverage.hold, released = coverage.released] {
 					auto& coverage = AfterCoverage();
 					const double ms = MillisecondsSince(since);
-					const auto result = SceneCoverage::Compare(*tracked, kCoverageSamples);
+					const auto result = SceneCoverage::Compare(*tracked, released, kCoverageSamples);
 					{
 						const std::scoped_lock lock(coverage.lock);
 						if (coverage.hold == hold) {
 							++coverage.checks;
 							coverage.peak = (std::max)(coverage.peak, result.missing);
+							coverage.laterPeak = (std::max)(coverage.laterPeak, result.later);
+							coverage.laterChecks += result.later ? 1u : 0u;
 							if (result.missing) {
 								++coverage.missingChecks;
 								coverage.lastMs = ms;
 							}
 							for (const auto& missing : result.first)
 								if (coverage.samples.size() < kCoverageSamples && coverage.seen.insert(missing.geometry).second)
-									coverage.samples.push_back(MissingText(missing, coverage.released, "before the release", "after it"));
+									coverage.samples.push_back(MissingText(missing));
 						}
 					}
 					coverage.running.store(false, std::memory_order_release);
@@ -436,10 +455,11 @@ namespace DCLF::LoadHold
 				auto& coverage = AfterCoverage();
 				const std::scoped_lock lock(coverage.lock);
 				if (coverage.missingChecks)
-					logger::info("[DCLF] not in the scene yet after the load hold: at most {} geometries, in {} of {} comparisons, the last {:.0f} ms after the release; the first: {}",
+					logger::info("[DCLF] not in the scene yet after the load hold: at most {} of the geometries the world had at the release, in {} of {} comparisons, the last {:.0f} ms after it; the first: {}",
 						coverage.peak, coverage.missingChecks, coverage.checks, coverage.lastMs, Joined(coverage.samples));
 				else
-					logger::info("[DCLF] after the load hold the scene held every geometry of the world in {} comparisons", coverage.checks);
+					logger::info("[DCLF] after the load hold the scene held every geometry the world had at the release, in {} comparisons; of those attached since, at most {} were not in it yet, in {} of them",
+						coverage.checks, coverage.laterPeak, coverage.laterChecks);
 			}
 			after = {};
 			after.logged = any;
@@ -654,6 +674,8 @@ namespace DCLF::LoadHold
 			return;
 		// The world's first frame under the kept menu. The load is done, so tables are built from here.
 		if (now == HoldState::Closing) {
+			CommitSharedPieces();
+			hold.firstSequence = SceneCapture::NextSequence();
 			StoreState(HoldState::Holding);
 			Testing::Holds::Set("dclf:load-hold-world", true);
 			logger::info("[DCLF] load hold: the world's first frame under the kept loading menu, {:.0f} ms after the load's end", MillisecondsSince(hold.start));

@@ -31,9 +31,14 @@ namespace DCLF::SceneCoverage
 	struct Result
 	{
 		std::uint32_t world = 0;    // the geometries in the world under the categories
-		std::uint32_t missing = 0;  // of those, not in a_tracked
-		std::vector<Missing> first;
+		std::uint32_t missing = 0;  // of those, the ones attached before a_before that a_tracked lacks
+		std::uint32_t later = 0;    // the ones attached since that it lacks
+		std::vector<Missing> first;  // of missing
 	};
-	/** @brief Any thread. Walks the tree's newest version, a few milliseconds for a full world. At most a_samples in Result::first. */
-	Result Compare(const Tracked& a_tracked, std::size_t a_samples);
+	/**
+	 * @brief Any thread. Walks the tree's newest version, a few milliseconds for a full world. At most a_samples in Result::first.
+	 * The game attaches objects all the time, and each is in the scene a few frames later, so only those before a_before
+	 * (SceneCapture::NextSequence) count as missing.
+	 */
+	Result Compare(const Tracked& a_tracked, std::uint64_t a_before, std::size_t a_samples);
 }
