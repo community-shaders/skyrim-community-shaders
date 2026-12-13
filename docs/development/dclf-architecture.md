@@ -1764,8 +1764,9 @@ The engine's other readers of cull results are answered by DCLF, so none depends
 -   **Shading is sampled at the frame start**, so a value written while the frame renders (a controller on the animation job) is drawn
     from the next frame.
 -   **Cross-class order in the forward range and the decal groups.** A DGC call executes one state class
-    ("One execution set per state class"), so the forward range is drawn class by class, back to front within a class, and a decal
-    group class by class in the engine's order within a class. Overlapping blended draws of different classes can composite in
+    ("One execution set per state class"), so the forward range is drawn class by class, back to front within a class. A decal
+    group is drawn pipeline by pipeline in the engine's pass order (its plain buckets, `LayOutSetClasses`), each pipeline's decals in
+    the engine's order; pipelines of one pass, and the classes of a group without plain buckets, keep no order between them. Overlapping blended draws of different classes can composite in
     another order than the engine's; order-independent transparency will replace the sort.
 -   **Fade verdicts lag one frame** (fade state runs a frame ahead). The engine's readers of a node's fade see it at the write-back's
     milestones, not every step.
