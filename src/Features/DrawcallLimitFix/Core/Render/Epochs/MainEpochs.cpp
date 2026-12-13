@@ -67,7 +67,7 @@ namespace DCLF
 
 	void IndirectDraws::CaptureDepthPass(const std::function<void()>& a_hostedWork)
 	{
-		// Only a native draw flushes the engine's pending world depth target and viewport to D3D11. With every such draw withheld,
+		// Only an engine draw flushes the engine's pending world depth target and viewport to D3D11. With none here,
 		// RSGetViewports can still return the last shadow map's 4096x4096 viewport, which gives an out-of-bounds render area and can
 		// lose the device. So apply the pending state here, before the first-person camera replaces it, as BeforeOpaquePass does.
 		// Native's RenderDepth binds nothing through the engine: the capture takes the main depth from CS's frame.

@@ -551,7 +551,7 @@ namespace DCLF::Features::Grass
 			auto& mirror = RenderMirror();
 			const bool owned = IndirectDraws::Get().DrawFamilyOwned(Api::DrawFamily::Grass);
 			UploadGrass(a_commit.adopted, mirror, *tables, *a_commit.latched, a_commit.executionOwners, owned, a_commit.frame);
-			// The engine's passes were withheld, so grass that cannot draw here leaves a visible hole.
+			// Nothing else draws grass, so what cannot draw here leaves a visible hole.
 			if (owned && mirror.InstanceSlots() && !tables->ready.load(std::memory_order_acquire))
 				Diagnostics::Notify(GrassMissed{ a_commit.frame, mirror.InstanceSlots(), a_commit.adopted.Of(*tables->instances).units, mirror.BucketSlots(),
 					a_commit.adopted.Of(*tables->buckets).units, mirror.ShapeSlots(), a_commit.adopted.Of(*tables->shapes).units, mirror.MeshSlots(),

@@ -93,7 +93,6 @@ namespace DCLF::Features::Shadows::Native
 					old->GetRuntimeData().maskIndex = 0xFF;
 				accumulated[slot] = a_light;
 			}
-			FrameDriver::Get().ShadowCasterKept(a_light, a_first, a_slots);
 		}
 
 		SunFit lastFit;  // game side: the sun trace's record of this update's sun camera, copied into the set
@@ -179,9 +178,7 @@ namespace DCLF::Features::Shadows::Native
 			// CalculateActive's sun: the cascades' bookkeeping, the focus accumulators, the lens flare.
 			AccumulateBookkeeping(*sun, LightCount(), 0);
 			if (a_focusOn) {
-				FrameDriver::Get().ShadowFocusAccumulating(sun, true);
 				PrepareFocusAccumulators(*sun);
-				FrameDriver::Get().ShadowFocusAccumulating(sun, false);
 				data.drawFocusShadows = true;
 				FocusFound() = 1;
 				LastFocusHost() = nullptr;
@@ -218,9 +215,7 @@ namespace DCLF::Features::Shadows::Native
 	{
 		UpdateFocusCameras(a_light, a_worldCamera);
 		Local::FocusViews::Get().Update(&a_light);
-		FrameDriver::Get().ShadowFocusAccumulating(&a_light, true);
 		PrepareFocusAccumulators(a_light);
-		FrameDriver::Get().ShadowFocusAccumulating(&a_light, false);
 		a_light.GetRuntimeData().drawFocusShadows = true;
 		FocusFound() = 1;
 		LastFocusHost() = &a_light;
@@ -328,9 +323,8 @@ namespace DCLF::Features::Shadows::Native
 				set->sun.descriptors = kept ? kept->descriptors : ReadDescriptors(*sun);
 			}
 		}
-		// The main accumulator keeps the camera and flag RenderShadowMaps gave it before RenderWorld's batches. Its registration jobs
-		// are not run: native draws nothing from the main camera's registered passes, so the engine's batch calls that still mark CS's
-		// stage points find nothing to draw.
+		// The main accumulator keeps the camera and flag the engine's RenderShadowMaps gave it. FrameGlobals reads the accumulator. Nothing
+		// registers passes into it.
 		if (auto* main = DCLF::Engine::Global<RE::BSShaderAccumulator*>(DCLF::Engine::Address::kMainAccumulator); main && WorldCamera()) {
 			auto* mainBytes = reinterpret_cast<std::byte*>(main);
 			DCLF::Engine::At<std::uint8_t>(mainBytes, 0x5C) = 1;
@@ -355,7 +349,7 @@ namespace DCLF::Features::Shadows::Native
 		views.AdoptList(*set->boards.views);
 		views.SetViewCapacity(IndirectDraws::Get().ShadowViewCapacity());
 		if (const auto* epochs = Extensions::ShadowEpochs())
-			epochs->beforeShadowCasters();
+			epochs->beforeViewCoverage();
 		views.CoverAdopted();
 	}
 

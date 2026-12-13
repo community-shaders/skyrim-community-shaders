@@ -48,7 +48,6 @@ namespace DCLF
 				return faces.row && faces.row(query);
 			};
 			state.facesOwned[d] = ViewDrawable(a_view) && impl->ViewCovered(a_view) && own.ready && impl->familyOwned[d] && scene && rowDraws();
-			PassCapture::Get().SetViewFamilyOwned(a_view, family, state.facesOwned[d]);
 		}
 	}
 

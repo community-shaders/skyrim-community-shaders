@@ -38,8 +38,8 @@ namespace DCLF::Scene
 		const auto flags = tables.objects[a_slot].flags;
 		if (flags & kObjectFree)
 			return 0;
-		// A first-person slot takes part in its view alone, since the engine draws the skeleton in no world view. Decals, refraction and
-		// shadow-only objects stay the engine's there.
+		// A first-person slot takes part in its view alone: the skeleton is in no world view. That view draws no decals, refraction or
+		// shadow-only objects.
 		if (const auto view = ViewRootOfSlot(a_slot); view != Api::EngineView::Count) {
 			const auto p = tables.objects[a_slot].pipelineIndex;
 			const bool forward = (flags & kObjectForward) && p < tables.pipelines.size() && RasterForward(tables.pipelines[p].rasterFlags);
@@ -194,13 +194,12 @@ namespace DCLF::Scene
 
 	void Coordinator::RefreshPending()
 	{
-		// The hooks withhold waiting slots from the engine until they join. Made whole only when a waiting slot was decided.
+		// The slots waiting to join, for the claims. Made whole only when a waiting slot was decided.
 		if (!streamWaiting.empty())
 			setPendingDirty = true;
 		if (!std::exchange(setPendingDirty, false))
 			return;
-		PendingMap next, nextWhy;
-		const bool observe = Diagnostics::Observe().stats;
+		PendingMap next;
 		for (auto it = streamWaiting.begin(); it != streamWaiting.end();) {
 			const auto found = tracked.find(const_cast<RE::BSGeometry*>(*it));
 			if (found == tracked.end() || !found->second.streamWaiting || found->second.streamRefused) {
@@ -208,11 +207,8 @@ namespace DCLF::Scene
 				continue;
 			}
 			if (sceneBuilt)
-				if (const std::uint8_t phases = static_cast<std::uint8_t>(kCoreSetPhases & setPhaseMask)) {
+				if (const std::uint8_t phases = static_cast<std::uint8_t>(kCoreSetPhases & setPhaseMask))
 					next.try_emplace(*it, phases);
-					if (observe)
-						nextWhy.try_emplace(*it, kPendingComponentWhy);
-				}
 			++it;
 		}
 		if (sceneBuilt) {
@@ -221,11 +217,8 @@ namespace DCLF::Scene
 				if (slot >= setWaitingMark.size() || !setWaitingMark[slot] || slot >= tables.objects.size() || tables.IsLayer(slot))
 					continue;
 				const auto* geometry = tables.objectGeometry[slot];
-				if (const std::uint8_t phases = geometry ? SetParticipation(slot, drawn) : std::uint8_t{ 0 }) {
+				if (const std::uint8_t phases = geometry ? SetParticipation(slot, drawn) : std::uint8_t{ 0 })
 					next.insert_or_assign(geometry, phases);
-					if (observe)
-						nextWhy.insert_or_assign(geometry, slot < setWaitWhy.size() ? setWaitWhy[slot] : std::uint8_t{ 0 });
-				}
 			}
 		}
 		const auto same = [](const PendingMap& a_next, const PendingMap& a_last) {
@@ -234,10 +227,9 @@ namespace DCLF::Scene
 				return it != a_last.end() && it->second == a_entry.second;
 			});
 		};
-		if (same(next, setPending) && same(nextWhy, setPendingWhy))
+		if (same(next, setPending))
 			return;
 		setPending = std::move(next);
-		setPendingWhy = std::move(nextWhy);
 		setPendingChanged = true;
 	}
 
@@ -285,7 +277,6 @@ namespace DCLF::Scene
 		entry.snapshot->frame = sceneFrame;
 		entry.snapshot->drawn = drawn;
 		entry.snapshot->pending = setPending;
-		entry.snapshot->pendingWhy = setPendingWhy;
 		setPendingChanged = false;
 		publicationClaims = entry.snapshot;
 		claimsPublished = index;

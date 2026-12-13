@@ -1,7 +1,6 @@
 #include "Engine.h"
 
 #include "Schedule.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Engine/Registrations.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Engine/ReleaseGuard.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"

@@ -86,8 +86,8 @@ struct DrawcallLimitFix : Feature
 	/** @brief Where the main pass's opaque batches start. Captures what it binds for the colour epoch. */
 	void BeforeOpaquePass();
 	/**
-	 * @brief Main::RenderDepth's point after the world's depth draws (its call of RenderFirstPersonView_End): the Z-prepass, with the
-	 * views' depth work. Native's RenderDepth driver calls it in the engine's place. Render thread, inside the depth pass.
+	 * @brief The Z-prepass, with the views' depth work, where Main::RenderDepth has drawn the world's depth. CS's RenderDepth calls it.
+	 * Render thread, inside the depth pass, while the world camera is current.
 	 */
 	void DepthPassDrawn();
 	/**
@@ -182,10 +182,6 @@ struct DrawcallLimitFix : Feature
 	 * buffer (t16 and up). The mirror watches it from here, so it holds the buffer's first write. Immediate-context thread.
 	 */
 	static void MirrorFrameBuffer(ID3D11Buffer* a_buffer);
-	/**
-	 * @brief Render thread. One of DCLF's epochs failed to build or prepare. Graph mode draws the world through DCLF, so this is fatal.
-	 */
-
 	/** @brief The feature's state for the diagnostic capture. */
 	struct CaptureInfo
 	{
@@ -198,21 +194,10 @@ struct DrawcallLimitFix : Feature
 private:
 	struct Hooks
 	{
-		/** @brief The main camera's depth pass. DCLF's objects are skipped inside it too. */
+		/** @brief The main camera's depth pass, which CS draws in the engine's place. */
 		struct Main_RenderDepth
 		{
 			static void thunk(bool a_firstPerson, bool a_a2);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/**
-		 * @brief Inside the depth pass at AE Main::RenderDepth +0x1AA, after the world's depth draws. The Z-prepass runs here.
-		 * This is the last point where the world camera is current. In first person the depth pass then switches to the first-person camera
-		 * and leaves it set until Main::Draw restores it, so a later Z-prepass would draw the world with the wrong camera.
-		 */
-		struct Main_RenderDepth_WorldDrawn
-		{
-			static void thunk(void* a_accumulator, bool a_a2);
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
@@ -238,14 +223,6 @@ private:
 		struct Main_Precipitation_RenderOcclusion
 		{
 			static void thunk();
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/** @brief The BSBatchRenderer::RenderPassImmediately call sites, as Light Limit Fix hooks them. */
-		template <int N>
-		struct BSBatchRenderer_RenderPassImmediately
-		{
-			static void thunk(RE::BSRenderPass* a_pass, std::uint32_t a_technique, bool a_alphaTest, std::uint32_t a_renderFlags);
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 

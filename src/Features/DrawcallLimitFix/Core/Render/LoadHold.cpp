@@ -9,7 +9,6 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Render/SceneCoverage.h"
@@ -51,7 +50,7 @@ namespace DCLF::LoadHold
 		constexpr std::uint32_t kSettledFrames = 2;
 		constexpr std::uint32_t kJoinFrames = 2;
 		// No progress for this long ends the hold and logs what still waits. A hold has no time cap: a cold shader cache can build for
-		// minutes after a feature change, and releasing the hold before the shadow epoch can record leaves it to the engine.
+		// minutes after a feature change, and releasing the hold before the shadow epoch can record leaves the world without shadows.
 		constexpr double kStallMs = 5000.0;
 		// While builds are in flight, the time without a finished build that counts as a stall. A cold build can take seconds.
 		constexpr double kBuildStallMs = 30000.0;
@@ -100,7 +99,7 @@ namespace DCLF::LoadHold
 			std::uint64_t firstSequence = 0;  // SceneCapture::NextSequence at the world's first frame: what attaches later is not waited for
 			std::uint32_t firstFrame = 0, lastScene = 0, frames = 0, settled = 0;  // frames: game updates under the hold
 			std::uint64_t loadEpoch = 0;  // the load epoch whose snapshots count
-			std::uint32_t held = 0, heldSun = 0, heldOcclusion = 0, heldShadow = 0;
+			std::uint32_t held = 0, heldOcclusion = 0, heldShadow = 0;
 			const char* reentry = nullptr;  // null for a load's hold
 			std::uint32_t best = ~0u;  // fewer than this is progress
 			// The pool reuses claim objects, so compare by object and publication frame.
@@ -326,20 +325,20 @@ namespace DCLF::LoadHold
 			BeginAfter();
 			if (!a_warn) {
 				logger::info(
-					"[DCLF] load hold: {} frames, {:.0f} ms ({}), {}; {} frames with a view DCLF did not cover yet "
-					"(its engine cull skipped: {} sun, {} occlusion maps; {} frames with no shadow view DCLF's{}{}); waited for: {}; actors without 3D: {} at "
+					"[DCLF] load hold: {} frames, {:.0f} ms ({}), {}; {} frames with a view DCLF could not draw yet "
+					"({} occlusion maps, {} frames without shadow views{}{}); waited for: {}; actors without 3D: {} at "
 					"the first world frame, {} now; the world's {} geometries are in the scene",
-					hold.frames, ms, mode, a_why, hold.held, hold.heldSun, hold.heldOcclusion, hold.heldShadow, hold.reentry ? ": " : "",
+					hold.frames, ms, mode, a_why, hold.held, hold.heldOcclusion, hold.heldShadow, hold.reentry ? ": " : "",
 					hold.reentry ? hold.reentry : "", WaitedText(), hold.actorsWithout3DFirst, hold.actorsWithout3DLast, hold.coverage.world);
 				return;
 			}
 			const auto& view = Scene::FrameView::Get();
 			const auto* publication = view.InstalledPublication();
-			const auto claims = PassCapture::Get().CurrentSet();
+			const auto claims = Scene::FrameView::Get().FrameClaims();
 			logger::warn(
 				"[DCLF] load hold: released after {} frames, {:.0f} ms ({}), {}. Still waiting: objects by reason: {}; "
 				"draw families {}; claims {}; the installed publication {} (built {}, committed at frame {}, the world's first frame {}); a view held this frame: "
-				"{}; waited for: {}; actors without 3D: {} at the first world frame, {} now. What is not ready stays withheld until it is. Claims gate: {}",
+				"{}; waited for: {}; actors without 3D: {} at the first world frame, {} now. What is not ready is not drawn until it is. Claims gate: {}",
 				hold.frames, ms, mode, a_why, WaitingText(publication), IndirectDraws::Get().DrawFamiliesWaiting(),
 				claims ? (hold.settled ? "installed, unchanged" : "installed, changing") : "not installed", publication ? publication->sequence : 0ull,
 				publication && publication->built, publication ? publication->commitFrame : 0u, hold.firstFrame, hold.heldThisFrame ? "yes" : "no", WaitedText(),
@@ -355,7 +354,7 @@ namespace DCLF::LoadHold
 			const bool fresh = publication && publication->built && publication->passFrame >= hold.firstFrame + kJoinFrames;
 			const std::uint32_t transient = publication ? publication->TransientWaiting() : 0u;
 			const bool objectsSettled = publication && publication->settled;
-			const auto claims = PassCapture::Get().CurrentSet();
+			const auto claims = Scene::FrameView::Get().FrameClaims();
 			const bool stable = claims && claims.get() == hold.claims && claims->frame == hold.claimsFrame;
 			hold.claims = claims.get();
 			hold.claimsFrame = claims ? claims->frame : 0u;
@@ -469,37 +468,12 @@ namespace DCLF::LoadHold
 
 	namespace
 	{
-		// While the map menu is open, a census line every this many frames, and one at its close.
-		constexpr std::uint32_t kMapCensusFrames = 120;
-		constexpr std::size_t kMapCensusClasses = 24;
-
-		void LogMapCensus(std::uint32_t a_frames, const char* a_why)
-		{
-			const auto classes = PassCapture::Get().TakeMapCensus();
-			std::size_t kept = 0, waiting = 0;
-			const std::size_t members = PassCapture::Get().MapKeptMembersNow(kept, waiting);
-			logger::info("[DCLF] map census ({}, {} mode): {} frames, {} classes of passes registered (main: the main views' renderers; other: any other, "
-						 "the Z-prepass's registration among them); of the {} geometries under the LOD root kept since the map opened, {} are main members "
-						 "of the frame's set now and {} wait in it",
-				a_why, RenderGraph::Engine::Native::Active() ? "native" : "guest", a_frames, classes.size(), kept, members, waiting);
-			for (std::size_t i = 0; i < classes.size() && i < kMapCensusClasses; ++i) {
-				const auto& c = classes[i];
-				logger::info("[DCLF] map census: {} ('{}', {}): main withheld {} kept {}, other withheld {} kept {}{}", c.shader, c.sample,
-					c.dclf ? "DCLF's class" : "not DCLF's class", c.withheld, c.kept, c.otherWithheld, c.otherKept,
-					c.dclf && (c.kept || c.otherKept) ?
-						fmt::format("; kept because: no set {}, not in the set {}, in it without the main phase {}, with the main phase {}; under the LOD root {}",
-							c.noSet, c.notMember, c.notMain, c.mainNotDrawn, c.underLodRoot) :
-						std::string());
-			}
-		}
-
 		bool mapOpen = false;
-		std::uint32_t mapFrames = 0;
 
 		bool mapWorld = false;  // the open map draws the world map (an exterior), not only the local map
 
 		/**
-		 * @brief The world map opening is a camera cut. The engine registers the map's LOD under TES::lodLandRoot only in its first
+		 * @brief The world map opening is a camera cut. The map's LOD under TES::lodLandRoot is attached only in its first
 		 * frames, and DCLF's set does not hold it yet, so the frame is held as a re-entry until the map camera's set settles. Closing
 		 * the world map is held the same way. In an interior the map shows only the local map, which draws through its own path and
 		 * not through the world's set, so it starts no hold.
@@ -512,28 +486,15 @@ namespace DCLF::LoadHold
 				return;
 			mapOpen = now;
 			if (!now) {
-				PassCapture::Get().SetMapCensus(false);
-				LogMapCensus(mapFrames, "the map closed");
-				mapFrames = 0;
 				// The world's objects are not in the set culled with the map camera.
 				if (std::exchange(mapWorld, false))
 					BeginReentry("the map menu closed (a camera cut back: the world is not in the set culled with the map camera)", Snapshot::Building().get());
 				return;
 			}
-			mapFrames = 0;
-			PassCapture::Get().SetMapCensus(true);
 			const auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
 			mapWorld = tes && !tes->interiorCell;
 			if (mapWorld)
 				BeginReentry("the map menu opened (a camera cut: the map's LOD is not in the set culled with the world camera)", Snapshot::Building().get());
-		}
-
-		void WatchMap()
-		{
-			if (mapOpen && ++mapFrames >= kMapCensusFrames) {
-				LogMapCensus(mapFrames, "the map open");
-				mapFrames = 0;
-			}
 		}
 	}
 
@@ -578,7 +539,7 @@ namespace DCLF::LoadHold
 		const auto now = state.load(std::memory_order_acquire);
 		const bool menu = withMenu.load(std::memory_order_relaxed);
 		// Guest's main thread draws the world under the kept loading menu, which does not cover it: those frames would show the world
-		// half drawn (DCLF's classes withheld). The last loading screen frame stays on screen until the menu closes. Native draws no
+		// half drawn. The last loading screen frame stays on screen until the menu closes. Native draws no
 		// world while its snapshot's loading menu is open.
 		if (menu && !::RenderGraph::Engine::Native::Active())
 			return now == HoldState::Holding || now == HoldState::Releasing;
@@ -590,7 +551,7 @@ namespace DCLF::LoadHold
 		const std::lock_guard lock(HoldLock());
 		if (!Active())
 			return;
-		++(a_view == View::Sun ? hold.heldSun : a_view == View::Occlusion ? hold.heldOcclusion : hold.heldShadow);
+		++(a_view == View::Occlusion ? hold.heldOcclusion : hold.heldShadow);
 		if (!hold.heldThisFrame)
 			++hold.held;
 		hold.heldThisFrame = true;
@@ -685,7 +646,6 @@ namespace DCLF::LoadHold
 	void OnFrameEnd()
 	{
 		const std::lock_guard lock(HoldLock());
-		WatchMap();
 		const auto now = state.load(std::memory_order_acquire);
 		if (now == HoldState::Releasing) {
 			if (!MenuOpenInFrame())
@@ -696,7 +656,7 @@ namespace DCLF::LoadHold
 		if (!reentry)
 			reentryBlocked = false;
 		if (now != HoldState::Holding) {
-			// Outside a load, what is not ready is withheld.
+			// Outside a load, what is not ready is not drawn.
 			if (now == HoldState::Idle && !Scene::FrameView::LoadShownIn(Snapshot::Current().get())) {
 				WatchAfterHold();
 				if (after.actorsWithout3D) {

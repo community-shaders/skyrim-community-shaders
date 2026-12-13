@@ -122,7 +122,7 @@ namespace DCLF
 		/** @brief How many shadow views DCLF draws. UINT32_MAX once placements are set up, 0 before that or after a failure. */
 		std::uint32_t ShadowViewCapacity();
 		/**
-		 * @brief Decides whether this frame's shadow views are DCLF's. Until a revision has recorded the shape, the engine draws all of them.
+		 * @brief Decides whether this render's shadow views can be drawn, before any is covered. Until a revision has recorded the shape, none is.
 		 */
 		void DecideShadowCoverage();
 		/**
@@ -248,8 +248,7 @@ namespace DCLF
 		/** @brief The visibility readback's report line. */
 		std::string VisibilityReport();
 		/**
-		 * @brief Render thread, before the main camera's cull. Decides which draw families DCLF owns this frame.
-		 * The engine's passes for a family stay withheld while it waits for pipelines, so the engine never draws it meanwhile.
+		 * @brief Render thread, game half. Decides which draw families DCLF draws this frame. One waiting for its pipelines is not drawn.
 		 */
 		void DecideDrawFamilies(std::uint32_t a_frame);
 		/** @brief Render thread. Whether a_family's draws are DCLF's this frame. */
@@ -258,7 +257,7 @@ namespace DCLF
 		std::uint32_t DrawFamiliesWaiting() const;
 		/**
 		 * @brief The family's pipelines in the adopted revision, or null. A frame owns a family only while these match its catalog,
-		 * so withholding the engine's draws always means a recording draws the family.
+		 * so an owned family always has a recording that draws it.
 		 */
 		std::shared_ptr<const FamilyPipelines> AdoptedFamilyPipelines(Api::DrawFamily a_family) const;
 		/**
@@ -307,11 +306,8 @@ namespace DCLF
 		 * since the revision's view shapes resolve the slots' pipelines. Render thread.
 		 */
 		void SetViewTechniquesLeftOut(Api::EngineView a_view, std::uint64_t a_techniques);
-		/**
-		 * @brief At a cube camera update's start. Returns the LOD roots the view's faces draw in the engine's place, whose add-roots
-		 * are skipped so the engine neither culls nor registers them.
-		 */
-		std::uint32_t ViewLodRootsOwned(Api::EngineView a_view, bool a_plain);
+		/** @brief The LOD roots (Api::ViewRootBit) the view's faces can draw now. */
+		std::uint32_t ViewLodRootsOwned(Api::EngineView a_view);
 		/** @brief Creates the view's graph resources once the main resources exist. True when it has them. */
 		bool SetUpView(Api::EngineView a_view);
 		/** @brief Imports the view's target into the graph as its entry describes. True when imported. */

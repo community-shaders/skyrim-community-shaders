@@ -17,7 +17,7 @@ namespace DCLF::Draws
 	/** @brief The technique bits a mode adds to an object's base technique. Occlusion techniques are already complete. */
 	inline std::uint32_t ModeBitsOf(std::uint32_t a_mode)
 	{
-		return IsOcclusionMode(a_mode) ? 0u : ShadowModeBits(PassCapture::kFirstShadowMode + a_mode);
+		return IsOcclusionMode(a_mode) ? 0u : ShadowModeBits(kFirstShadowMode + a_mode);
 	}
 
 	/**

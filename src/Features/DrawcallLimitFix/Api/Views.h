@@ -14,7 +14,6 @@ namespace DCLF::Api
 	// Defined in Core/Extensions/Views.h.
 	class ViewCoverage;
 	class ViewRootCapture;
-	class ViewAccumulators;
 
 	/** @brief An engine view Core can draw once a feature takes it. The order is Core's slot order. */
 	enum class EngineView : std::uint8_t
@@ -78,12 +77,6 @@ namespace DCLF::Api
 		Target,
 		MainColourViewport,
 	};
-	/** @brief Where the engine registers a view's members' passes that DCLF withholds. */
-	enum class ViewWithholding : std::uint8_t
-	{
-		InMainRenderers,
-		OwnRenderers,
-	};
 	/** @brief What a view's epochs draw into. */
 	enum class ViewTargetImport : std::uint8_t
 	{
@@ -98,7 +91,6 @@ namespace DCLF::Api
 	 * - membership: CategoryRoot also stops the hidden-chain test at the root, whose hidden bit belongs to the view.
 	 * - covered: render thread at the frame's start. Returns whether the view's epochs draw its members this frame.
 	 * - captureRoot: CategoryRoot only. Returns the view's root and the engine pointers it is found from.
-	 * - accumulators: InMainRenderers only. Lists the engine accumulators its members register into.
 	 */
 	struct ViewContribution
 	{
@@ -110,12 +102,10 @@ namespace DCLF::Api
 		ViewShape shape;
 		ViewShapeLife life = ViewShapeLife::KeepLast;
 		ViewArea area = ViewArea::Target;
-		ViewWithholding withholding = ViewWithholding::OwnRenderers;
 		ViewTargetImport targetImport = ViewTargetImport::ColourWithOwnDepth;
 		bool coveredInitially = false;
 		bool (*covered)(const ViewCoverage& a_coverage) = nullptr;
 		void (*captureRoot)(ViewRootCapture& a_capture) = nullptr;
-		void (*accumulators)(ViewAccumulators& a_accumulators) = nullptr;
 	};
 
 	/** @brief A feature's work for a view at an engine point. Runs once per frame on the render thread. */

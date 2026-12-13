@@ -877,8 +877,8 @@ namespace DCLF
 		bool MergeLight(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer);
 		bool MergeWrite(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer, Ineligible& a_bucket);
 		/**
-		 * @brief Logs a permanent refusal of a geometry that casts a shadow, once per reason. It stays the engine's, whose draws
-		 * graph mode skips, so it casts no shadow.
+		 * @brief Logs a permanent refusal of a geometry that casts a shadow, once per reason. Nothing
+		 * draws its shadow.
 		 */
 		void NoteRefusedCaster(RE::BSGeometry* a_geometry, Ineligible a_reason);
 		void NoteUnstable(RE::BSGeometry* a_geometry, const SceneCapture::GeometryRecord& a_record);

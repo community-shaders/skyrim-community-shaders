@@ -84,7 +84,7 @@ namespace DCLF::Features::Fades
 			std::vector<Store> stores;
 		};
 		std::atomic<Stores*> ready{ nullptr };
-		// Counters since the last report. notWritten counts roots the engine's cull owns, so DCLF must not also write them.
+		// Counters since the last report. notWritten counts the stores of roots DCLF does not own.
 		std::atomic<std::uint64_t> applied{ 0 }, stale{ 0 }, busy{ 0 }, storeNs{ 0 }, notWritten{ 0 }, dropped{ 0 };
 		std::atomic<std::uint64_t> harvested{ 0 }, harvestedWithEvents{ 0 }, events{ 0 };
 		std::atomic<std::uint64_t> pendingBatches{ 0 }, readyStores{ 0 };
@@ -210,7 +210,7 @@ namespace DCLF::Features::Fades
 	void KickFadeWriteBack();
 	/**
 	 * @brief Main thread, at Main::Update's entry while no cull or animation job runs. Writes the task's stores to roots DCLF owns.
-	 * Roots a_written rejects are left to the engine's cull.
+	 * Roots a_written rejects keep their fades.
 	 */
 	void WriteFadeStores(const std::function<bool(const void*)>& a_written);
 

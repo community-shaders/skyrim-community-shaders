@@ -67,7 +67,6 @@
 #include "DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatches.h"
-#include "DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "DrawcallLimitFix/Diagnostics/ReplayCapture/ReplayCapture.h"
 #include "DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
@@ -217,8 +216,6 @@ void DrawcallLimitFix::PostPostLoad()
 	DCLF::SceneTracker::Get().Install();
 	DCLF::Scene::InstallSceneEvents();
 	DCLF::WriterPublish::Install();
-	// Where the set's members' passes are withheld from the views DCLF draws.
-	DCLF::PassCapture::Get().Install();
 	// After every load, the loading menu stays up until DCLF draws the load's objects.
 	DCLF::LoadHold::Install();
 	// The features' early engine hooks, which must go in before DCLF's own engine side reads what they change,
@@ -504,16 +501,6 @@ void DrawcallLimitFix::Hooks::Main_RenderDepth::thunk(bool a_firstPerson, bool a
 	passes.inDepthPass = false;
 }
 
-void DrawcallLimitFix::Hooks::Main_RenderDepth_WorldDrawn::thunk(void* a_accumulator, bool a_a2)
-{
-	func(a_accumulator, a_a2);
-	if (!DCLF::ShellState::Passes().inDepthPass)
-		return;
-	globals::features::drawcallLimitFix.DepthPassDrawn();
-	// DCLF's epoch leaves the context's bindings to the engine's state tracking, so rebind its targets for the rest of the pass.
-	CS_ENGINE_READ(Shaders, CapturePoint, globals::game::stateUpdateFlags)->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
-}
-
 void DrawcallLimitFix::DepthPassDrawn()
 {
 	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::ZPrepass);
@@ -522,18 +509,10 @@ void DrawcallLimitFix::DepthPassDrawn()
 	DCLF::FrameDriver::Get().DepthCommitted();
 }
 
-template <int N>
-void DrawcallLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::BSRenderPass* a_pass, std::uint32_t a_technique, bool a_alphaTest, std::uint32_t a_renderFlags)
-{
-	DCLF::Diagnostics::Notify(DCLF::Diagnostics::NativePassOffered{ a_pass, a_technique, DCLF::ShellState::Passes().inDepthPass });
-	func(a_pass, a_technique, a_alphaTest, a_renderFlags);
-}
-
 namespace
 {
 	// Hooks::Install's sites. Preflight checks the same ones.
 	std::uintptr_t DepthPassSite() { return REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x395, 0x395, 0x3B3); }
-	std::uintptr_t WorldDrawnSite() { return REL::RelocationID(100421, 107139).address() + REL::Relocate(0x18E, 0x1AA); }
 	std::uintptr_t ScenePhaseSite() { return REL::RelocationID(35560, 36559).address() + 0xD3; }
 	std::uintptr_t PrecipitationMaskSite() { return REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x3A1, 0x3A1, 0x3BF); }
 }
@@ -542,39 +521,19 @@ void DrawcallLimitFix::Hooks::Preflight()
 {
 	// Chained, so another plugin's target, such as Terrain Blending's or ShadowBoost's, runs before or around DCLF's thunk. The depth
 	// pass and the first call are skipped on native paths, and a hook there with them.
-	// DCLF cannot run without any of these: the depth pass and its commit point, the frame's start, and Main::Update's entry.
+	// DCLF cannot run without any of these: the depth pass, the frame's start, and Main::Update's entry.
 	DCLF::HookSites::RequireSkippingCall("Main::Draw's depth pass call", DepthPassSite(), "in graph mode");
-	DCLF::HookSites::RequireCall("Main::RenderDepth's world-drawn call", WorldDrawnSite());
 	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "while CS owns the water effects");
 	// On frames DCLF drew the mask the engine's call is skipped, and any hook another plugin put there with it. Skylighting, which
 	// drives the mask itself, takes the call instead.
 	if (!globals::features::skylighting.loaded)
 		DCLF::HookSites::RequireSkippingCall("Main::Draw's precipitation mask call", PrecipitationMaskSite(), "on frames DCLF drew the mask");
-	DCLF::PassCapture::Preflight();
 }
 
 void DrawcallLimitFix::Hooks::Install()
 {
-	// The diagnostics' sites may already be redirected by another plugin, so only check for a CALL rel32, as write_thunk_call needs.
-	const auto isCall = [](std::uintptr_t a_site) { return *reinterpret_cast<const std::uint8_t*>(a_site) == 0xE8; };
 	// The main camera's depth pass, hooked where Terrain Blending hooks it.
 	stl::write_thunk_call<Main_RenderDepth>(DepthPassSite());
-	// Main::RenderDepth's call of RenderFirstPersonView_End, SE +0x18E and AE +0x1AA.
-	stl::write_thunk_call<Main_RenderDepth_WorldDrawn>(WorldDrawnSite());
-	logger::info("[DCLF] Z-prepass hook installed inside Main::RenderDepth, after the world's depth draws");
-	// Light Limit Fix's RenderPass3 site, the plain pass list loop: SE FUN_1413090c0, AE FUN_1414f4f20.
-	if (const auto site = REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED); isCall(site))
-		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<1>>(site);
-	if (const auto site = REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F); isCall(site))
-		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<2>>(site);
-	// A geometry group's pass list (AE FUN_1414f19d0), where terrain LOD's colour passes are drawn. AE inlines the plain-list loop there.
-	// SE calls FUN_1413090c0 instead, which the RenderPassImmediately<1> hook already covers, so there is no SE address. A diagnostics observer.
-	if (DCLF::Engine::Address::kGeometryGroupDraw.Known()) {
-		if (const auto site = REL::Offset(DCLF::Engine::Address::kGeometryGroupDraw).address(); isCall(site))
-			stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<3>>(site);
-		else
-			logger::warn("[DCLF] the geometry groups' pass draw is not a call; the diagnostics do not see their passes");
-	}
 	stl::write_thunk_call<Main_Draw_Early>(ScenePhaseSite());
 	logger::info("[DCLF] scene phase hook installed on Main::Draw");
 	// The owned roots' kAccumulated, written at Main::Update's entry. The hook is a detour on the function Main::Update's first

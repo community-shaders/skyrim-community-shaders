@@ -11,7 +11,6 @@
 #include <cstring>
 
 #include "Deferred.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 
 #include "RE/B/BSShadowLight.h"
 
@@ -203,11 +202,7 @@ namespace DCLF
 
 	ShadowViews& ShadowViews::Get()
 	{
-		static ShadowViews gameViews = [] {
-			ShadowViews made;
-			made.gameSide = true;
-			return made;
-		}();
+		static ShadowViews gameViews;
 		return Scene::FrameView::InGameHalf() ? gameViews : RenderViews();
 	}
 
@@ -226,98 +221,41 @@ namespace DCLF
 	{
 		views.clear();
 		captures.clear();
-		batchToView.clear();
 		accumulatorToView.clear();
 		valid = false;
 		candidates = 0;
 		unrecorded = false;
-		adopted = false;
 	}
 
 	void ShadowViews::AdoptList(const ShadowViews& a_list)
 	{
 		views = a_list.views;
 		captures.assign(views.size(), 0);
-		batchToView = a_list.batchToView;
 		accumulatorToView = a_list.accumulatorToView;
 		valid = a_list.valid;
 		candidates = 0;
 		unrecorded = false;
 		drawable = true;
-		adopted = true;
 		for (auto& view : views)
 			view.covered = false;
 	}
 
 	void ShadowViews::CoverAdopted()
 	{
-		(void)CoverFrom(0);
-		PublishRenderers();
+		// DCLF's views are its candidates within the slots its buffers hold. On a frame whose views are not DCLF's, none is covered.
+		const auto& shadowViews = Extensions::ShadowViewsSet();
+		for (auto& view : views) {
+			const auto source = shadowViews.sourceOf[static_cast<std::size_t>(view.kind)][view.focus ? 1 : 0];
+			const bool candidate = !view.dropped && view.renderMode >= kFirstShadowMode && view.renderMode < kFirstShadowMode + kShadowModes &&
+			                       (source == Api::ShadowSource::Count || shadowViews.sources[static_cast<std::size_t>(source)].registered);
+			const bool wouldCover = candidate && candidates < viewCapacity;
+			view.covered = wouldCover && drawable;
+			unrecorded = unrecorded || (wouldCover && !drawable);
+			candidates += candidate ? 1u : 0u;
+		}
 	}
 
-	void ShadowViews::BeginCasters()
-	{
-		// Before the first light's Accumulate, so nothing registered from here is withheld by last frame's renderers.
-		Clear();
-		drawable = true;
-		// The game half's list publishes nothing: PassCapture is the render side's.
-		if (gameSide)
-			return;
-		PublishRenderers();
-	}
-
-	void ShadowViews::AddCaster(const RE::BSShadowLight* a_light, std::uint32_t a_firstSlot, std::uint32_t a_slots)
-	{
-		// The engine just kept a_light and is about to Accumulate it, so cover its views and publish their renderers first.
-		// Not before the selection has published once, since without it Rebuild lists no view.
-		auto* light = const_cast<RE::BSShadowLight*>(a_light);
-		if (!light || !LightSlots().published)
-			return;
-		const std::size_t first = views.size();
-		// A spot host's focus accumulation can register before the focus cameras set the count, so list every focus descriptor with an
-		// accumulator. Listing one the engine does not render withholds nothing it draws.
-		auto& lightData = light->GetRuntimeData();
-		std::uint32_t focusCount = std::min<std::uint32_t>(Engine::Global<std::uint32_t>(Engine::Address::kFocusTargetCount), 4u);
-		if (lightData.drawFocusShadows)
-			for (std::uint32_t d = focusCount; d < std::size(lightData.focusShadowmapDescriptors); ++d)
-				if (lightData.focusShadowmapDescriptors[d].shaderAccumulator)
-					focusCount = d + 1;
-		// Already listed by AddFocusHost.
-		if (std::ranges::any_of(views, [&](const View& a_view) { return a_view.light == light && a_view.focus; }))
-			focusCount = 0;
-		for (std::uint32_t s = 0; s < a_slots; ++s)
-			AddLightViews(*light, a_firstSlot + s, s == 0 && lightData.drawFocusShadows ? focusCount : 0u);
-		if (CoverFrom(first))
-			PublishRenderers();
-	}
-
-	bool ShadowViews::AddFocusHost(const RE::BSShadowLight* a_light)
-	{
-		auto* light = const_cast<RE::BSShadowLight*>(a_light);
-		if (!light || !LightSlots().published)
-			return false;
-		bool listed = false, covered = false;
-		for (const auto& view : views)
-			if (view.light == light && view.focus) {
-				listed = true;
-				covered = covered || view.covered;
-			}
-		if (listed)
-			return covered;
-		const std::uint32_t count = std::min<std::uint32_t>(Engine::Global<std::uint32_t>(Engine::Address::kFocusTargetCount), 4u);
-		if (!count)
-			return false;
-		// The light's slot is not known before it is kept. Rebuild lists the views again with their slots.
-		const std::size_t first = views.size();
-		AddLightViews(*light, 0, count, true);
-		if (CoverFrom(first))
-			PublishRenderers();
-		for (std::size_t i = first; i < views.size(); ++i)
-			covered = covered || views[i].covered;
-		return covered;
-	}
-
-	void ShadowViews::AddLightViews(RE::BSShadowLight& a_light, std::uint32_t a_lightIndex, std::uint32_t a_focusCount, bool a_focusOnly)
+	void ShadowViews::AddLightViews(RE::BSShadowLight& a_light, std::uint32_t a_lightIndex, std::uint32_t a_focusCount)
 	{
 		auto* light = &a_light;
 		const std::uint32_t lightIndex = a_lightIndex;
@@ -335,18 +273,9 @@ namespace DCLF
 			view.focus = a_focus;
 			auto* accumulator = a_descriptor.shaderAccumulator.get();
 			view.accumulator = accumulator;
-			auto* accumulatorData = accumulator ? accumulator->GetRuntimeData() : nullptr;
-			view.batch = accumulatorData ? accumulatorData->batchRenderer : nullptr;
-			// The focus accumulation makes a focus descriptor's accumulator on first use, with render mode 0xE (AE FUN_1414f0b90 +0xDB), then
-			// registers into it at once. Such a view is listed with that mode, so it is covered before its first registration.
-			static constexpr std::uint32_t kFocusRenderMode = 0xE;
-			view.renderMode = accumulatorData ? static_cast<std::uint32_t>(accumulatorData->renderMode) : a_focus ? kFocusRenderMode : 0u;
-			if (a_focus && !accumulator) {
-				static std::atomic<bool> logged{ false };
-				if (!logged.exchange(true))
-					logger::info("[DCLF] shadow views: a focus view listed before the engine made its accumulator (focus descriptor {}), as render mode {:#x}",
-						a_index, kFocusRenderMode);
-			}
+			const auto* accumulatorData = accumulator ? accumulator->GetRuntimeData() : nullptr;
+			// The selection made every focus descriptor's accumulator before the list is built (PrepareFocusAccumulators).
+			view.renderMode = accumulatorData ? static_cast<std::uint32_t>(accumulatorData->renderMode) : 0u;
 			view.renderTarget = static_cast<std::uint32_t>(a_descriptor.renderTarget);
 			view.slice = a_descriptor.shadowmapIndex;
 			static_assert(sizeof(a_descriptor.port) == sizeof(Port));
@@ -356,44 +285,13 @@ namespace DCLF
 			const auto id = static_cast<std::uint32_t>(views.size());
 			if (accumulator)
 				accumulatorToView.try_emplace(accumulator, id);
-			if (view.batch) {
-				batchToView.try_emplace(view.batch, id);
-				// A geometry group sorts its passes in a batch renderer of its own, so registrations into it belong to this view too.
-				for (auto* group : view.batch->geometryGroups) {
-					if (group && group->batchRenderer)
-						batchToView.try_emplace(group->batchRenderer, id);
-				}
-			}
 			views.push_back(view);
 		};
-		for (std::uint32_t d = 0; !a_focusOnly && d < data.shadowmapDescriptors.size(); ++d)
+		for (std::uint32_t d = 0; d < data.shadowmapDescriptors.size(); ++d)
 			add(data.shadowmapDescriptors[d], d, false);
 		// Render draws focus descriptors 0..count-1.
 		for (std::uint32_t d = 0; d < a_focusCount; ++d)
 			add(data.focusShadowmapDescriptors[d], d, true);
-	}
-
-	bool ShadowViews::CoverFrom(std::size_t a_first)
-	{
-		// The game half's list is covered on the render side, after AdoptList.
-		if (gameSide)
-			return false;
-		// DCLF's views are its candidates within the slots its buffers hold. On a frame whose views are not DCLF's, none is covered.
-		bool covered = false;
-		const auto& shadowViews = Extensions::ShadowViewsSet();
-		for (std::size_t i = a_first; i < views.size(); ++i) {
-			auto& view = views[i];
-			const auto source = shadowViews.sourceOf[static_cast<std::size_t>(view.kind)][view.focus ? 1 : 0];
-			const bool candidate = !view.dropped && view.renderMode >= PassCapture::kFirstShadowMode &&
-			                       view.renderMode < PassCapture::kFirstShadowMode + PassCapture::kShadowModes &&
-			                       (source == Api::ShadowSource::Count || shadowViews.sources[static_cast<std::size_t>(source)].registered);
-			const bool wouldCover = candidate && candidates < viewCapacity;
-			view.covered = wouldCover && drawable;
-			unrecorded = unrecorded || (wouldCover && !drawable);
-			covered = covered || view.covered;
-			candidates += candidate ? 1u : 0u;
-		}
-		return covered;
 	}
 
 	void ShadowViews::DropLight(const RE::BSShadowLight* a_light)
@@ -414,12 +312,10 @@ namespace DCLF
 	void ShadowViews::Rebuild()
 	{
 		Clear();
-		// The lights in the order the engine renders them a moment later. If no selection ran this frame there are no views and no renderer is published.
+		// The lights in the order they are drawn. If no selection ran this frame there are no views.
 		const auto* selection = LightSlots().Current(Scene::FrameView::Get().SceneStep());
-		if (!selection) {
-			PublishRenderers();
+		if (!selection)
 			return;
-		}
 		std::uint32_t lightIndex = 0;
 		std::vector<const RE::BSShadowLight*> focusAdded;
 		for (const auto* selected : selection->slots) {
@@ -438,29 +334,6 @@ namespace DCLF
 		PredictTargets();
 		captures.assign(views.size(), 0);
 		valid = true;
-		(void)CoverFrom(0);
-		PublishRenderers();
-	}
-
-	void ShadowViews::PublishRenderers()
-	{
-		if (gameSide)
-			return;
-		// Published whole, since the hook runs on the engine's registration threads.
-		auto renderers = std::make_shared<PassCapture::ShadowRendererMap>();
-		// For a group renderer the engine makes during a registration, which is in no set yet.
-		auto accumulators = std::make_shared<PassCapture::ShadowAccumulatorMap>();
-		for (const auto& view : views)
-			if (view.covered && view.accumulator && view.renderMode >= PassCapture::kFirstShadowMode)
-				accumulators->emplace(view.accumulator, static_cast<std::uint8_t>(view.renderMode - PassCapture::kFirstShadowMode));
-		for (const auto& [batch, id] : batchToView) {
-			const auto& view = views[id];
-			if (!view.covered)
-				continue;
-			renderers->emplace(batch, static_cast<std::uint8_t>(view.renderMode - PassCapture::kFirstShadowMode));
-		}
-		PassCapture::Get().SetShadowBatchRenderers(std::move(renderers));
-		PassCapture::Get().SetShadowAccumulators(std::move(accumulators));
 	}
 
 	void ShadowViews::PredictTargets()
@@ -538,54 +411,6 @@ namespace DCLF
 				firstTarget.try_emplace(view.light, view.drawTarget);
 			draw(view, descriptor.clearRenderTarget);
 		}
-	}
-
-	std::string ShadowViews::DescribeAccumulator(const void* a_accumulator) const
-	{
-		std::string listed = "not in this frame's list";
-		for (std::size_t i = 0; i < views.size(); ++i)
-			if (views[i].accumulator == a_accumulator) {
-				const auto& view = views[i];
-				listed = fmt::format("in this frame's list as view {} ({}{} descriptor {}, render mode {:#x}, {})", i, KindName(view.kind), view.focus ? " focus" : "",
-					view.descriptor, view.renderMode, view.covered ? "covered" : "not covered");
-				break;
-			}
-		std::string owner;
-		const auto check = [&](const RE::BSShadowLight* a_light, const char* a_list) {
-			if (!a_light || !owner.empty())
-				return;
-			auto* light = const_cast<RE::BSShadowLight*>(a_light);
-			auto& data = light->GetRuntimeData();
-			const char* kind = light->GetIsDirectionalLight() ? "directional" : light->GetIsFrustumLight() ? "spot" : light->GetIsParabolicLight() ? "point" : "other";
-			for (std::uint32_t d = 0; d < data.shadowmapDescriptors.size(); ++d)
-				if (data.shadowmapDescriptors[d].shaderAccumulator.get() == a_accumulator) {
-					owner = fmt::format("{} {} light {} descriptor {}", a_list, kind, static_cast<const void*>(light), d);
-					return;
-				}
-			for (std::uint32_t d = 0; d < std::size(data.focusShadowmapDescriptors); ++d)
-				if (data.focusShadowmapDescriptors[d].shaderAccumulator.get() == a_accumulator) {
-					owner = fmt::format("{} {} light {} focus descriptor {} (drawFocusShadows {})", a_list, kind, static_cast<const void*>(light), d,
-						data.drawFocusShadows);
-					return;
-				}
-		};
-		if (const auto* node = Engine::Global<RE::ShadowSceneNode*>(Engine::Address::kShadowSceneNode)) {
-			const auto& scene = node->GetRuntimeData();
-			check(scene.sunShadowDirLight, "the sun's");
-			for (const auto& light : scene.activeShadowLights)
-				check(light.get(), "an active");
-			for (const auto* light : scene.shadowLightsAccum)
-				check(light, "an accumulated");
-		}
-		return fmt::format("{}: {}; {}; the frame's list has {} views, the focus target count is {}", a_accumulator,
-			owner.empty() ? std::string("no shadow light of the scene node holds it") : owner, listed, views.size(),
-			Engine::Global<std::uint32_t>(Engine::Address::kFocusTargetCount));
-	}
-
-	void ShadowViews::SetDrawable(bool a_drawable)
-	{
-		// Decided before any light is in, so it covers every view AddCaster and Rebuild list.
-		drawable = a_drawable;
 	}
 
 	std::uint32_t ShadowViews::ViewOfAccumulator(const void* a_accumulator) const

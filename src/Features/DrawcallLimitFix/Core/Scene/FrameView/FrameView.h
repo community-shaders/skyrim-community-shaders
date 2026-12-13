@@ -198,7 +198,7 @@ namespace DCLF::Scene
 		void PostAccumulateInputs();
 		/** @brief Render thread, Prepass. Posted latest-wins. */
 		void PostPipelineFrame(const GeometryPort::PipelineFrame& a_frame);
-		/** @brief The first installation applies the claims whole, since the engine's hooks hold none before it. */
+		/** @brief The first installation applies the claims whole, since none is held before it. */
 		void InstallClaims();
 		/** @brief Any thread. Null during a load or before the first installation. Immutable and swapped whole. */
 		std::shared_ptr<const SetSnapshot> FrameClaims() const { return RenderSide() ? std::atomic_load(&renderClaims) : std::atomic_load(&frameClaims); }
@@ -206,7 +206,7 @@ namespace DCLF::Scene
 		const ScenePublication* InstalledPublication() const { return RenderSide() ? renderFrame->publication.get() : installed.get(); }
 		/**
 		 * @brief True before DCLF's first covered frame, and after an adoption stopped it (StopDrawing) until its next covered frame.
-		 * Its epochs draw nothing then, and the engine draws the scene. While DCLF draws the claims stay: the adopted snapshot stays
+		 * Its epochs draw nothing then. While DCLF draws the claims stay: the adopted snapshot stays
 		 * in use until a Begin adopts a newer current one. The render side reads its adopted frame's value; a stop it asked after
 		 * that frame's game half counts at once.
 		 */

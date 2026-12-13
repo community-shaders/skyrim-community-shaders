@@ -19,15 +19,15 @@ namespace DCLF::Diagnostics::PlayerParity
 	{
 		std::uint32_t form = 0;    // the first owning reference's form ID, 0 above any reference's root
 		std::uint32_t references = 1;  // a property or alpha is shared by every instance of its mesh
-		std::uint8_t type = 0;     // SceneMirror::kTypeNames, or kLeak, kEvicted
+		std::uint8_t type = 0;     // SceneMirror::kTypeNames, or kEvicted
 		std::uint32_t fields = 0;  // the differing fields' bits
 		std::uint64_t count = 0;   // the probes that found them missed
 		std::uint32_t firstFrame = 0, lastFrame = 0;
 		std::string example;       // the first difference, as the mirror parity logs it
 	};
 
-	/** @brief Offender kinds besides the mirror's record types. A geometry the engine draws too, and a subtree gone with no detach. */
-	inline constexpr std::uint8_t kLeak = 4, kEvicted = 5;
+	/** @brief The offender kind besides the mirror's record types: a subtree gone with no detach. */
+	inline constexpr std::uint8_t kEvicted = 4;
 
 	/** @brief Offenders since the monitor last started or was cleared, oldest first. Any thread. */
 	struct Offenders
@@ -53,9 +53,6 @@ namespace DCLF::Diagnostics::PlayerParity
 
 	/** @brief A missed difference on an object of reference a_form. Coordinator thread. */
 	void NoteMissed(const void* a_object, std::uint32_t a_form, std::uint8_t a_type, std::uint32_t a_fields, std::string_view a_example);
-
-	/** @brief A native pass of a geometry DCLF draws, which is a leak. Render thread, while Active. */
-	void NoteLeak(std::uint32_t a_form, std::string a_example);
 
 	/** @brief Publishes the offenders when they changed, applying a pending clear. Coordinator thread, after each mirror check. */
 	void NoteCheck();

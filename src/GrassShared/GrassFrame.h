@@ -7,7 +7,7 @@
  * Per-frame state shared between DCLF's grass draws and the features that normally run inside the engine's
  * grass passes (Grass Optimizations, Grass Collision).
  *
- * While DCLF owns grass it withholds the engine's grass passes, so BSGrassShader::SetupGeometry never runs and
+ * While DCLF owns grass no engine grass pass runs, so BSGrassShader::SetupGeometry never runs and
  * nothing hooked there updates. DCLF sets DclfOwned() each frame it owns grass and runs the stood-down
  * callbacks from its own frame point instead; those features stand down while the flag is set and publish
  * what DCLF needs (cull settings, the collision texture) here. Nothing in this header includes DCLF.
@@ -17,13 +17,6 @@ namespace GrassShared
 	/** @brief True on frames DCLF draws grass. Grass Optimizations and Grass Collision stand down while set. */
 	bool DclfOwned();
 	void SetDclfOwned(bool owned);
-
-	/**
-	 * @brief The engine's grass draws (its instanced grass draw, as Grass Optimizations' hook sees it) made while DclfOwned() was
-	 * set: a double draw, since DCLF draws that grass too. CountNativeDraw is the hook's; TakeNativeDrawsWhileOwned returns and clears.
-	 */
-	void CountNativeDraw();
-	uint64_t TakeNativeDrawsWhileOwned();
 
 	/**
 	 * @brief The frame a stood-down callback runs for. The engine's renderer state is not the main view's at DCLF's frame point

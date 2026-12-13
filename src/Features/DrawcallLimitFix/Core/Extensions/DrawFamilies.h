@@ -54,7 +54,7 @@ namespace DCLF::Api
 
 		/**
 		 * @brief For decide. Posts the program source and requests the slot's pipelines.
-		 * Returns true once they exist and a_drawable is set. A drawable family that is not ready sets waits, so its passes stay withheld.
+		 * Returns true once they exist and a_drawable is set. A drawable family that is not ready sets waits.
 		 */
 		bool Pipelines(bool a_drawable) const;
 	};
@@ -179,7 +179,6 @@ namespace DCLF::Extensions
 		// The contribution's string views point into these.
 		std::string name, label, keyName, sourcePath, nativeNote;
 		std::string rowName, listName;
-		std::uintptr_t engineShapeVtable = 0;
 		DrawFamilyFaceLayout faceLayout;
 	};
 	using DrawFamilySet = std::array<DrawFamilyEntry, kDrawFamilies>;

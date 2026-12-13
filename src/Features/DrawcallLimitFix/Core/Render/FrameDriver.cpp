@@ -32,7 +32,6 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
@@ -518,12 +517,7 @@ namespace DCLF
 			const StallProbe::SlowScope slow("dclf: shadow sources", nullptr, kPartUs);
 			Extensions::ShadowSourcesFrameStart(view.SceneStep());
 		}
-		{
-			DCLF_ZONE("CS.DCLF.BF.RefreshMainRenderers");
-			const StallProbe::SlowScope slow("dclf: main renderers", nullptr, kPartUs);
-			PassCapture::Get().RefreshMainRenderers();
-		}
-		// Draw families decide before the main camera's cull registers its passes, and before the frame values' inputs are taken.
+		// Draw families decide before the frame values' inputs are taken.
 		{
 			DCLF_ZONE("CS.DCLF.BF.DecideDrawFamilies");
 			const StallProbe::SlowScope slow("dclf: draw families", nullptr, kPartUs);
@@ -609,13 +603,12 @@ namespace DCLF
 			DCLF_ZONE("CS.DCLF.BF.ServeDrawFamilies");
 			Extensions::ServeDrawFamilies(view.SceneStep());
 		}
-		// Views start before the coverage, which decides whether their members are withheld.
+		// Views start before the coverage, which decides whether their members are drawn.
 		RunViewWork(Api::ViewPoint::FrameStartBeforeCoverage);
 		{
 			DCLF_ZONE("CS.DCLF.BF.Coverage");
-			// While DCLF does not draw (before its first covered frame, or after an adoption stopped it) the engine draws everything. While
-			// it draws, an uncovered frame is a tap error, because the adopted snapshot stays current until a Begin adopts a newer one with
-			// its builds. Load screen frames are the engine's (EngineState::LoadScreen).
+			// DCLF draws nothing before its first covered frame, or after an adoption stopped it. While it draws, an uncovered frame is
+			// a tap error, because the adopted snapshot stays current until a Begin adopts a newer one with its builds. Load screen frames draw no world (EngineState::LoadScreen).
 			RenderThreadBudget::Part exchange(RenderThreadBudget::Bucket::Exchange);
 			const bool covered = draws.DecideCoverage();
 			coveredLast.store(covered ? view.StopsAsked() + 1 : 0, std::memory_order_release);
@@ -767,43 +760,9 @@ namespace DCLF
 		counters.timing.eventsMs += MillisecondsSince(start);
 	}
 
-	void FrameDriver::AddShadowViewsTime(std::chrono::steady_clock::time_point a_start)
-	{
-		shadowViewsMs += MillisecondsSince(a_start);
-	}
-
-	void FrameDriver::BeforeShadowCasters()
-	{
-		const auto start = std::chrono::steady_clock::now();
-		shadowViewsMs = 0.0;
-		// Decide shadow coverage before the engine keeps its first light, since its registrations and the sun's claims depend on it.
-		Draws::BeginShadowViews();
-		// Native's game half lists the views only. The render side decides their coverage on its copy (AdoptShadowViews).
-		if (const auto* epochs = Extensions::ShadowEpochs(); epochs && !Scene::FrameView::InGameHalf())
-			epochs->beforeShadowCasters();
-		AddShadowViewsTime(start);
-	}
-
-	void FrameDriver::ShadowCasterKept(const RE::BSShadowLight* a_light, std::uint32_t a_firstSlot, std::uint32_t a_slots)
-	{
-		const auto start = std::chrono::steady_clock::now();
-		Draws::ShadowLightKept(a_light, a_firstSlot, a_slots);
-		AddShadowViewsTime(start);
-	}
-
-	void FrameDriver::ShadowFocusAccumulating(const RE::BSShadowLight* a_light, bool a_begin)
-	{
-		const auto start = std::chrono::steady_clock::now();
-		Draws::ShadowFocusAccumulating(a_light, a_begin);
-		AddShadowViewsTime(start);
-	}
-
 	void FrameDriver::ShadowCastersSelected()
 	{
-		const auto start = std::chrono::steady_clock::now();
-		// Listed in the order the engine renders them.
 		Draws::ListShadowViews();
-		AddShadowViewsTime(start);
 	}
 
 	void FrameDriver::BeforeShadowMaps()
@@ -813,14 +772,14 @@ namespace DCLF
 		Draws::NoteShadowRevisionInputs();
 		if (const auto* epochs = Extensions::ShadowEpochs())
 			epochs->beforeShadowMaps();
-		const double ms = std::exchange(shadowViewsMs, 0.0) + MillisecondsSince(start);
+		const double ms = MillisecondsSince(start);
 		counters.timing.sceneMs += ms;
 		counters.timing.sceneMaxMs = std::max(counters.timing.sceneMaxMs, ms);
 	}
 
 	void FrameDriver::AfterShadowMaps()
 	{
-		// One epoch draws the shadow views and the occlusion maps taken before the engine drew the shadow maps.
+		// One epoch draws the shadow views and the occlusion maps taken before the shadow maps.
 		const std::uint32_t wanted = std::exchange(occlusionWanted, 0u);
 		occlusionTaken = wanted;
 		const auto* epochs = Extensions::ShadowEpochs();

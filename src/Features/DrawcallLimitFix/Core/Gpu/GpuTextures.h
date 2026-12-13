@@ -22,7 +22,7 @@ namespace DCLF
 	 * Every index handed to a draw comes with ownership of its descriptor and view until the GPU is done with it.
 	 *
 	 * An import can take milliseconds while the game streams textures, because it waits on DXVK's CS thread and the driver.
-	 * So Request never imports on the calling thread. The import lane answers it, and a draw still waiting stays the engine's.
+	 * So Request never imports on the calling thread. The import lane answers it, and an object still waiting is not drawn.
 	 * ResolveBinding imports inline for the frame's own textures, whose draws cannot be deferred.
 	 *
 	 * With pinless imports DXVK may move an image. Each import is registered with Relocation::DxvkSource. A move supersedes the old

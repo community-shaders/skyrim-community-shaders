@@ -9,7 +9,6 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
@@ -303,7 +302,6 @@ namespace DCLF::Scene
 
 	void FrameView::PublishFrameClaims(std::shared_ptr<const SetSnapshot> a_claims)
 	{
-		PassCapture::Get().PublishSet(a_claims);
 		std::atomic_store(&frameClaims, std::move(a_claims));
 	}
 
@@ -324,7 +322,7 @@ namespace DCLF::Scene
 
 	const SetSnapshot* FrameView::AdoptedClaims() const
 	{
-		// Before the first installation the engine draws everything.
+		// Before the first installation DCLF draws nothing.
 		return !NotDrawingYet() && installed && installed->claims ? installed->claims.get() : nullptr;
 	}
 

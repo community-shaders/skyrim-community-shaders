@@ -7,7 +7,6 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneSet.h"
@@ -65,7 +64,7 @@ namespace DCLF::Features::Reflection
 			return skip(3);
 		if (!FrameIndirectStateValid() || !draws.SetUpView(kView) || !draws.ImportViewTarget(kView, reflection.cube.get()))
 			return skip(4);
-		// Not DCLF's this frame, so the engine rendered the faces whole.
+		// Not covered this frame: the faces have no LOD.
 		if (!draws.ViewCovered(kView))
 			return skip(1);
 		std::array<Draws::ViewFace, kFaces> views{};
@@ -99,7 +98,6 @@ namespace DCLF::Features::Reflection
 			return {};
 		auto& reflection = FrameState();
 		const auto forward = DrawPipelines::Get().GetStats();
-		const auto& capture = PassCapture::Get().GetStats();
 		const auto& s = reflection.skipped;
 		const bool facesReady = std::ranges::any_of(state->faces, [](const auto& a_faces) { return a_faces.ready; });
 		const bool facesOwned = std::ranges::any_of(state->facesOwned, [](bool a_owned) { return a_owned; });
@@ -108,18 +106,13 @@ namespace DCLF::Features::Reflection
 			reflection.facesCaptured, static_cast<int>(state->targets.colour), static_cast<int>(state->targets.depth), reflection.lodSlots, reflection.programsReady,
 			reflection.pipelinesReady, facesReady ? "ready" : "not ready", forward.forwardRequested, forward.forwardReady, forward.forwardFailed,
 			forward.forwardFailed ? " <- FAILED" : "");
-		const auto v = static_cast<std::size_t>(kView);
 		text += fmt::format("[DCLF] reflection faces drawn: {} frames, {} epochs, {} faces drawn, {} captured after their frame's epoch{}; not drawn: {} not the set's, {} without faces, "
-							"{} the engine's (not covered), {} stale inputs, {} without resources, {} failed{}; last frame's registrations: {} member passes and {} tree LOD passes withheld (faces' tree LOD {}); "
+							"{} not covered, {} stale inputs, {} without resources, {} failed{}; faces' tree LOD {}; "
 							"frame textures without a source: {}\n",
 			reflection.updates, reflection.epochs, reflection.facesDrawn, reflection.lateFaces, reflection.lateFaces ? " <- LATE FACES" : "", s[0], s[2], s[1], s[3], s[4], s[5],
-			s[5] ? " <- EPOCH FAILED" : "", capture.viewWithheld[v], capture.viewFamilyWithheld[v][static_cast<std::size_t>(Api::DrawFamily::TreeInstances)], facesOwned ? "DCLF's" : "the engine's",
+			s[5] ? " <- EPOCH FAILED" : "", facesOwned ? "drawn" : "not drawn",
 			reflection.epochs ? NullFaceTextures(reflection.nullTextures) : std::string("no epochs"));
 		text += ReflectionFaces::TakeReport();
-		const auto roots = ReflectionFaces::TakeRootStats();
-		text += fmt::format("[DCLF] reflection faces (T4: DCLF's cameras, the engine's tree LOD root skipped; T6b6: its LOD land and objects roots while gated): {} updates, {} without the "
-							"tree root, {} without the LOD roots\n",
-			roots.updates, roots.treeSkipped, roots.lodSkipped);
 		reflection.facesCaptured = reflection.updates = reflection.epochs = reflection.facesDrawn = reflection.lateFaces = 0;
 		reflection.skipped = {};
 		reflection.nullTextures = {};

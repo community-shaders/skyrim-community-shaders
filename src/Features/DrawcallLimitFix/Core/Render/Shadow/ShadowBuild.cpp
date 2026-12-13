@@ -961,7 +961,7 @@ namespace DCLF::Draws
 						memberSkip.armed = false;
 						continue;
 					}
-					// No view of its class draws it, so nothing is withheld.
+					// No view of its class draws it.
 					if (classStates.empty())
 						memberSkip.armed = false;
 					const std::uint32_t technique = ModeTechnique(a_tables, m, o);
@@ -973,7 +973,7 @@ namespace DCLF::Draws
 						++a_out.skippedPipeline;
 						continue;
 					}
-					// Every view of the mode must be able to draw it, because the engine's pass is withheld from all of them.
+					// Every view of the mode must be able to draw it, or none does.
 					bool deferred = false, missing = false;
 					for (const std::uint32_t state : classStates) {
 						if (a_lookups.ShadowMapPipeline(m, state, slotIt->second) == Lookups::kNone) {
@@ -987,7 +987,7 @@ namespace DCLF::Draws
 						++a_out.skippedPipeline;
 						continue;
 					}
-					// Faces and second-stream casters need this walk's positions, or the engine draws them.
+					// Faces and second-stream casters need this walk's positions.
 					const std::uint32_t streamIndex = StreamGeometry(a_tables, o, a_in.addresses.streamBuffer);
 					if (streamIndex == ~0u && (IsStreamObject(a_tables, o) || (key.vertexLayout & kPositionInSecondStream))) {
 						continue;

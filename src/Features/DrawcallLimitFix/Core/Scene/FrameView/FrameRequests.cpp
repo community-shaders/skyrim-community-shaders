@@ -17,7 +17,6 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/Events.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
@@ -566,8 +565,6 @@ namespace DCLF::Scene
 	void FrameView::PostAccumulateInputs()
 	{
 		DCLF_ZONE("CS.DCLF.Accumulate.Inputs");
-		if (auto& capture = PassCapture::Get(); capture.Installed())
-			capture.TakeFrameStats();
 		PostAncestorMap();
 	}
 

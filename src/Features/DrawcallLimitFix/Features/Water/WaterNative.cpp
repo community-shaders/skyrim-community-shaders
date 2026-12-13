@@ -7,7 +7,6 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
@@ -803,10 +802,10 @@ namespace DCLF::Features::Water::Native
 			ShadowCameras::Planes planes;
 			ShadowCameras::FrustumPlanes(view->frustum, world, planes);
 			// The frame's claims: a shape DCLF draws, or waits to draw, in the main phase is its epochs', not the batch's.
-			const auto claims = PassCapture::Get().CurrentSet();
+			const auto claims = Scene::FrameView::Get().FrameClaims();
 			const bool group10 = a_inputs.group == 10;
 			for (const auto& shape : a_scene.shapes) {
-				if ((claims && (claims->WithheldPhasesOf(shape.geometry) & kSetMain)) || Outside(shape.bound, planes))
+				if ((claims && (claims->ClaimedPhasesOf(shape.geometry) & kSetMain)) || Outside(shape.bound, planes))
 					continue;
 				const auto passes = Port::DeriveRenderPasses(shape.object.object, a_port.renderMode, 0, a_port);
 				if (passes.none || passes.localMap)

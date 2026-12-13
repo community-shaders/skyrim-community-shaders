@@ -44,7 +44,7 @@ namespace DCLF::Features::Lod::Gates
 			if (a_side == kGateIncoming) {
 				gate->second.incomingGeometries.insert(geometry);
 				++gateStats.taggedIncoming;
-				// Withheld while the gate is open. Readiness must come from an evaluation under this gate, and a verdict
+				// Out of the set while the gate is open. Readiness must come from an evaluation under this gate, and a verdict
 				// taken while the gate's hide counted no longer stands, so classify it again.
 				a_context.SetEntryVeto(a_geometry, gate->second.state == LodGate::State::Open ? Api::kVetoObserve : std::uint8_t{ 0 });
 				a_context.Requeue(a_geometry, std::uint8_t(Api::kRequeueReevaluate | Api::kRequeueSlots));

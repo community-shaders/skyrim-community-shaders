@@ -1,5 +1,5 @@
 // The frame's side of the scene revisions, on the render thread. It runs the build point, posts revision inputs, and decides
-// before the engine draws which epochs the adopted snapshot covers.
+// at the frame's start which epochs the adopted snapshot covers.
 
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
@@ -335,7 +335,7 @@ namespace DCLF
 					!Direct::ForwardBatches())
 					rv.covered[e] = false;
 			}
-		// Why the engine draws each uncovered epoch, from what this frame's Begin adopted only. None on an uncovered epoch is a defect.
+		// Why each uncovered epoch is not drawn, from what this frame's Begin adopted only. None on an uncovered epoch is a defect.
 		// A dormant epoch has no recording, so it is never covered.
 		const bool notDrawing = Scene::FrameView::Get().NotDrawingYet();
 		// The frame's ticket took it on the game side.
@@ -400,7 +400,6 @@ namespace DCLF
 		coverage.frame = a_frame;
 		const bool covered = Extensions::ViewEntryOf(a_kind).covered(coverage);
 		SetViewCovered(a_kind, covered);
-		PassCapture::Get().SetViewCovered(a_kind, covered);
 	}
 
 	bool IndirectDraws::Impl::EpochCovered(std::uint32_t a_epoch) const

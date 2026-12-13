@@ -75,10 +75,10 @@ namespace DCLF::Scene
 		const auto reject = leaf ? ShadowCasterReject(leaf) : ShadowReject::None;
 		if (!leaf || (reject != ShadowReject::None && reject != ShadowReject::VolumetricOnly))
 			return;
-		// The engine's draws are skipped in graph mode, so the refused caster casts no shadow. Logged at the first refusal of each reason.
+		// Nothing else draws the refused caster's shadow. Logged at the first refusal of each reason.
 		static std::array<std::atomic<bool>, static_cast<std::size_t>(Ineligible::Count)> logged{};
 		if (const auto i = static_cast<std::size_t>(a_reason); i < logged.size() && !logged[i].exchange(true, std::memory_order_relaxed))
-			logger::info("[DCLF] '{}' stays the engine's ({}, caster rule {}): it casts no shadow, since graph mode skips the engine's draws (logged once per reason)",
+			logger::info("[DCLF] '{}' is not drawn ({}, caster rule {}) and casts no shadow (logged once per reason)",
 				a_geometry->name.c_str(), kIneligibleNames[i], ShadowRejectName(reject));
 	}
 

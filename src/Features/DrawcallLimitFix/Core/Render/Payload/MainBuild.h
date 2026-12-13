@@ -310,7 +310,7 @@ namespace DCLF::Draws
 	};
 
 	// Shadow mode 0xD clips casters in front of the near plane. It is a spot light whose near clip the clamp would defeat.
-	constexpr std::uint32_t kPlainShadowMode = 0xD - PassCapture::kFirstShadowMode;
-	constexpr std::uint32_t kSunShadowMode = 0xE - PassCapture::kFirstShadowMode;
-	constexpr std::uint32_t kParabolicShadowMode = 0xF - PassCapture::kFirstShadowMode;
+	constexpr std::uint32_t kPlainShadowMode = 0xD - kFirstShadowMode;
+	constexpr std::uint32_t kSunShadowMode = 0xE - kFirstShadowMode;
+	constexpr std::uint32_t kParabolicShadowMode = 0xF - kFirstShadowMode;
 }

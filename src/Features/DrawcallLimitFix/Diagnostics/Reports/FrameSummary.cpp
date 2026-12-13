@@ -1,6 +1,5 @@
 #include "FrameSummary.h"
 
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
@@ -25,21 +24,19 @@ std::vector<std::string> DCLF::Reports::FrameSummary()
 	lines.push_back(fmt::format("Objects this frame: {}, geometries: {}, pipelines: {}", stats.objects, stats.geometries, stats.pipelines));
 	for (std::size_t i = 1; i < stats.ineligible.size(); ++i)
 		if (stats.ineligible[i])
-			lines.push_back(fmt::format("Left native ({}): {}", DCLF::kIneligibleNames[i], stats.ineligible[i]));
+			lines.push_back(fmt::format("Not drawn ({}): {}", DCLF::kIneligibleNames[i], stats.ineligible[i]));
 	const auto& draws = DCLF::IndirectDraws::Get().GetStats();
 	lines.push_back(fmt::format("Indirect draws: {} drawn from {} records, {} epochs; culling tested {}, rejected {}",
 		draws.drawn, draws.records, draws.epochs, draws.cullTested, draws.cullRejected));
 	if (const auto& gpu = RenderGraphRuntime::Get().GpuTimingSummary(); !gpu.empty())
 		lines.push_back("GPU (ORG pass timestamps, last report):\n" + gpu);
-	const auto& capture = DCLF::PassCapture::Get().GetStats();
 	const auto set = DCLF::Scene::FrameView::Get().FrameClaims();
-	lines.push_back(fmt::format("DCLF set: {} members; main-view passes withheld {}", set ? static_cast<std::uint32_t>(set->phases.size()) : 0u, capture.mainWithheld));
+	lines.push_back(fmt::format("DCLF set: {} members", set ? static_cast<std::uint32_t>(set->phases.size()) : 0u));
 	{
 		const auto& shadow = DCLF::IndirectDraws::Get().GetShadowStats();
 		lines.push_back(fmt::format("Shadow views (since the last report): {} offered, {} drawn, {} not ready; last view {} inputs, {} records; sampled culling: {} tested, {} rejected",
 			shadow.views, shadow.viewsDrawn, shadow.notReady, shadow.inputs, shadow.records, shadow.cullTested, shadow.cullRejected));
-		lines.push_back(fmt::format("Shadow views: withheld {} / {} / {} passes (plain / clamped / paraboloid); the set's casters {} / {} / {}",
-			capture.shadowWithheld[0], capture.shadowWithheld[1], capture.shadowWithheld[2], shadow.casters[0], shadow.casters[1], shadow.casters[2]));
+		lines.push_back(fmt::format("Shadow views: the set's casters {} / {} / {} (plain / clamped / paraboloid)", shadow.casters[0], shadow.casters[1], shadow.casters[2]));
 	}
 	return lines;
 }

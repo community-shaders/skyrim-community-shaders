@@ -166,7 +166,7 @@ namespace DCLF
 		std::shared_ptr<SceneBuffers> scene;
 		// This frame's draw family decisions. Native's game half decides them while the render side reads them: atomic.
 		std::array<std::atomic<bool>, Extensions::kDrawFamilies> familyOwned{};
-		// Families whose last decision waited for pipelines. Their passes are withheld and not drawn.
+		// Families whose last decision waited for pipelines. They are not drawn.
 		std::array<std::atomic<bool>, Extensions::kDrawFamilies> familyWaiting{};
 		// The render side's last published family state, and the game half's copy while it decides (one value per decision).
 		std::atomic<std::shared_ptr<const FamilyRenderState>> familyRenderState;

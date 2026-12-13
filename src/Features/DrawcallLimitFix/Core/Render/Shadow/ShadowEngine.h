@@ -98,8 +98,6 @@ namespace DCLF
 				viewFormats[v] = occlusion[v].dsvFormat;
 			return viewFormats;
 		}
-		/** @brief Counts a frame whose shadow views were not drawn while their casters were withheld from the engine. */
-		void ShadowsNotDrawn(IndirectDraws::ShadowStats& a_stats);
 		// The shadow capability is the set of modes DCLF draws and the state catalog its pipelines cover. Render thread.
 		// It changes only on a toggle, a failure, an occlusion map's first capture, or a defect.
 		std::array<bool, kShadowModeCount> readyModes{};

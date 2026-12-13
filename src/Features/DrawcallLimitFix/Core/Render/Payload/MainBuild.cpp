@@ -1719,7 +1719,7 @@ namespace DCLF::Draws
 			Skipped(Skip::Geometry);
 			return;
 		}
-		// Outside the set the engine draws depth and colour. DCLF depth would break its EQUAL test against its own prepass.
+		// Outside the set nothing is drawn.
 		if (!InSet(o)) {
 			// Still cull-only, because the colour segment reads every candidate's verdict from the depth segment.
 			if (!decalGroup) {

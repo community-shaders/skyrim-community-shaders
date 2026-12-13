@@ -9,7 +9,6 @@
 #include "Plugin.h"
 #include "Utils/UI.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "RenderGraph/Async/EventQueue.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/MirrorEvents.h"
@@ -44,14 +43,6 @@ namespace DCLF::Diagnostics::PlayerParity
 		} table;
 		std::atomic<std::shared_ptr<const Offenders>> published{ std::make_shared<const Offenders>() };
 
-		// The render thread's leaks, drained into the coordinator's table by NoteCheck.
-		struct LeakNote
-		{
-			std::uint32_t form = 0;
-			std::string example;
-		};
-		RenderGraph::Frame::EventQueue<LeakNote, 64> leakNotes;
-
 		// A mirror parity line can run to several hundred characters.
 		constexpr std::size_t kExampleChars = 400;
 		// Past this a new offender only counts, so one noisy writer cannot grow the table without bound.
@@ -66,7 +57,7 @@ namespace DCLF::Diagnostics::PlayerParity
 
 		const char* TypeName(std::uint8_t a_type)
 		{
-			return a_type < SceneMirror::kTypeNames.size() ? SceneMirror::kTypeNames[a_type] : a_type == kLeak ? "geometry" : a_type == kEvicted ? "subtree" : "?";
+			return a_type < SceneMirror::kTypeNames.size() ? SceneMirror::kTypeNames[a_type] : a_type == kEvicted ? "subtree" : "?";
 		}
 
 		std::string FieldNames(std::uint8_t a_type, std::uint32_t a_fields)
@@ -80,8 +71,6 @@ namespace DCLF::Diagnostics::PlayerParity
 				return SceneMirror::Fields<SceneCapture::PropertyRecord>(a_fields);
 			case 3:
 				return SceneMirror::Fields<SceneCapture::AlphaRecord>(a_fields);
-			case kLeak:
-				return "drawn by the engine as well as by DCLF";
 			case kEvicted:
 				return "left the world with no detach DCLF sees";
 			default:
@@ -165,7 +154,6 @@ namespace DCLF::Diagnostics::PlayerParity
 		if (!resetPending.exchange(false, std::memory_order_acq_rel))
 			return false;
 		Restart();
-		leakNotes.Discard();  // from before the session, and this thread is the queue's one consumer
 		return true;
 	}
 
@@ -197,7 +185,7 @@ namespace DCLF::Diagnostics::PlayerParity
 		table.offenders.entries.push_back({ a_form, 1, a_type, a_fields, 1, frame, frame, std::string(a_example.substr(0, kExampleChars)) });
 		table.dirty = true;
 		// One line per new offender, not per check. The rest is in the menu and the report.
-		if (a_type == kLeak || a_type == kEvicted)
+		if (a_type == kEvicted)
 			logger::warn("[DCLF] compatibility monitor: a {} {}: {}{} <- OFFENDER", TypeName(a_type), FieldNames(a_type, a_fields), a_example,
 				a_form ? fmt::format(", reference {:08X} ({})", a_form, PluginOfId(a_form)) : "");
 		else
@@ -205,16 +193,10 @@ namespace DCLF::Diagnostics::PlayerParity
 				FieldNames(a_type, a_fields), a_form, a_form ? PluginOfId(a_form) : "no reference");
 	}
 
-	void NoteLeak(std::uint32_t a_form, std::string a_example)
-	{
-		leakNotes.Push({ a_form, std::move(a_example) });
-	}
-
 	void NoteCheck()
 	{
 		if (clearPending.exchange(false, std::memory_order_acq_rel))
 			Restart();
-		leakNotes.Drain([](LeakNote&& a_note) { NoteMissed(nullptr, a_note.form, kLeak, 0, a_note.example); });
 		++table.offenders.probes;
 		// Publish every 30 checks while only counts change, and at once for a new offender.
 		if (!table.dirty && table.offenders.probes % 30 != 0)

@@ -656,8 +656,6 @@ namespace DCLF
 		auto notReady = [&](ShadowNotReady a_reason) {
 			shadowStats.notReady += static_cast<std::uint32_t>(pending.size());
 			shadowStats.notReadyReasons[static_cast<std::size_t>(a_reason)] += static_cast<std::uint32_t>(pending.size());
-			if (!pending.empty())
-				engine.ShadowsNotDrawn(shadowStats);
 			pending.clear();
 			return mapsNotDrawn(0);
 		};
@@ -957,11 +955,5 @@ namespace DCLF
 		if (view.slot >= readback->sources)
 			return;
 		armed = { true, frameSlot, view.slot, CounterReadback::StampOf(a_frame), view.viewId, view.renderMode, org::host::SubmittedPoint(*host) };
-	}
-
-	void ShadowEngine::ShadowsNotDrawn(IndirectDraws::ShadowStats& a_stats)
-	{
-		if (const auto set = Scene::FrameView::Get().FrameClaims(); set && (set->drawn & (kSetCaster | kSetCasterPoint)) && PassCapture::ShadowWithholdingEnabled())
-			++a_stats.notReadyWithheld;
 	}
 }

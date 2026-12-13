@@ -149,10 +149,9 @@ namespace DCLF
 
 	void IndirectDraws::DecideShadowCoverage()
 	{
-		// Must run before the engine keeps its first shadow light, so every caster registration sees this frame's verdict.
 		if (!impl->shadowEngine->shadow || impl->shadowEngine->shadowPlacements.empty())
 			return;
-		// DCLF owns the views once the shadow epoch is recorded and a shadow payload is installed.
+		// The views are drawn once the shadow epoch is recorded and a shadow payload is installed.
 		if (!impl->EpochCovered(EpochOfShape(ShapeKind::Shadow, kShadowShape)) || !impl->installedDraws || !impl->installedDraws->shadow) {
 			ShadowViews::Get().SetDrawable(false);
 			// A hold waits while the epoch is not recorded yet; outside one it is a tap error. A missing payload alone is
@@ -224,7 +223,7 @@ namespace DCLF
 		Draws::PendingView view;
 		view.viewId = a_viewId;
 		view.renderMode = a_renderMode;
-		view.modeIndex = a_renderMode - PassCapture::kFirstShadowMode;
+		view.modeIndex = a_renderMode - kFirstShadowMode;
 		view.targetIndex = targetIndex;
 		view.slice = slice;
 		view.casterClass = volumetricCopy ? 1u : 0u;

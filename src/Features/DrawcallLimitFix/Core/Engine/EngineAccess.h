@@ -151,9 +151,7 @@ namespace DCLF::Engine
 	// Engine addresses DCLF reads or calls. The comments' addresses are AE 1.6.1170's.
 	namespace Address
 	{
-		inline constexpr Offset kDepthAccumulator{ { 415008 }, { 528063 } };  // BSShaderAccumulator*: the main camera's depth pass (render mode 0xC)
 		inline constexpr Offset kMainAccumulator{ { 415009 }, { 528064 } };  // BSShaderAccumulator*: the main camera's (render mode 0)
-		inline constexpr Offset kFirstPersonAccumulator{ { 415011 }, { 528066 } };  // BSShaderAccumulator*: the first-person view's
 		inline constexpr Offset kSceneListCount{ { 415016 }, { 528071 } };  // std::uint32_t: the scene lists
 		inline constexpr Offset kSceneLists{ { 415017 }, { 528072 } };  // BSTArray<NiPointer<NiAVObject>>*: the scene lists
 		inline constexpr Offset kExtraList{ { 415020 }, { 528075 } };  // BSTArray<NiPointer<NiAVObject>>: culled by the first list job only
@@ -200,7 +198,6 @@ namespace DCLF::Engine
 		inline constexpr Offset kColorControllerTargets{ { 415344 }, { 528398 } };  // std::uint32_t per type: the colour controller's material byte offset
 
 		// The feature's hook sites, each checked with CallsTo before it is patched.
-		inline constexpr Offset kGeometryGroupDraw{ { 107630, 0xfd }, {} };     // a geometry group's pass list draw (FUN_1414f19d0; SE: the loop is RenderPassImmediately<1>'s)
 		inline constexpr Offset kRenderPassImmediately{ { 107644 }, { 100854 } };  // what it calls: BSBatchRenderer::RenderPassImmediately
 		inline constexpr Offset kStagesReset{ { 69510 }, { 68163 } };             // Main::Update's first call's function (its only caller)
 		inline constexpr Offset kCellAnimationsCall{ { 39067, 0xa2 }, { 38111, 0xaa } };      // the cell animations job's update call (FUN_1406d29d0, FUN_140640300)

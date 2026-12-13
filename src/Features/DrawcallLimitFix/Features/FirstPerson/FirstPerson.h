@@ -1,8 +1,8 @@
 #pragma once
 
 // FirstPerson: DCLF draws the player's first-person skeleton
-// (arms, weapons, shield, magic hands) as a view of the one scene. Its members are found under the first-person root,
-// withheld from the engine's accumulators, and drawn by two epochs, one at the depth commit and one at the colour render.
+// (arms, weapons, shield, magic hands) as a view of the one scene. Its members are found under the first-person root
+// and drawn by two epochs, one at the depth commit and one at the colour render.
 // Core keeps what every bucketed view shares, keyed by the view's slot (Core/Render/Views/ViewSlots.h, Core/Extensions/Views.h).
 // See dclf-architecture.md, "First person as a view bit".
 
@@ -30,7 +30,6 @@ namespace DCLF::Features::FirstPerson
 	void BeginFrame(const Api::ViewPointContext& a_context);
 	bool Covered(const Api::ViewCoverage& a_coverage);
 	void CaptureRoot(Api::ViewRootCapture& a_capture);
-	void Accumulators(Api::ViewAccumulators& a_accumulators);
 	void CullHiddenSkeleton(Api::CullHiddenNodes& a_nodes);
 
 	void TakeDepthRange(bool a_controlDriven);

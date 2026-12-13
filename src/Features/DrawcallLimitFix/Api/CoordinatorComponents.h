@@ -38,7 +38,7 @@ namespace DCLF::Api
 	};
 
 	/**
-	 * @brief Entry vetoes, which make the commit withhold the entry's slots. Hold applies nothing.
+	 * @brief Entry vetoes, which keep the entry's slots out of the set. Hold applies nothing.
 	 * Observe also records what the commit would have applied. The veto is one byte, so the two exclude each other.
 	 */
 	inline constexpr std::uint8_t kVetoHold = 1, kVetoObserve = 2;
@@ -174,8 +174,8 @@ namespace DCLF::Api
 		enum class Resolution : std::uint8_t
 		{
 			Ready,    // filled: the record is written
-			Waiting,  // a publication of the component will come and rewrite it: withheld from the engine until then
-			Refused,  // none can come for now (no source, no room): the engine draws it; the component's events still retry it
+			Waiting,  // a publication of the component will come and rewrite it: claimed, not drawn until then
+			Refused,  // none can come for now (no source, no room): not drawn; the component's events still retry it
 		};
 
 		/**

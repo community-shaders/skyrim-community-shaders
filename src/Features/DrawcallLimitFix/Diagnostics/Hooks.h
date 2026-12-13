@@ -118,12 +118,4 @@ namespace DCLF::Diagnostics
 	{
 	};
 
-	/** @brief A native pass about to be drawn while DCLF runs. A set member's pass in the main views is a leak. */
-	struct NativePassOffered
-	{
-		const RE::BSRenderPass* pass;
-		std::uint32_t technique;
-		bool inDepthPass;
-	};
-
 }

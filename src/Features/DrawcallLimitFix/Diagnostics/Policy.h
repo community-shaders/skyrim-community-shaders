@@ -9,9 +9,6 @@ namespace DCLF::Policy
 	 * With every CS_DCLF_* parity switch off, each answer is the normal path's. Policy.cpp derives them from Observation.
 	 */
 
-	/** @brief Withhold the set's members from the engine's views, else both draw them. True on the normal path. */
-	bool WithholdFromEngine();
-
 	/** @brief Check a slice of the tracked set against the live scene graph and drop entries whose detach was missed. False on the normal path. */
 	bool ValidateTrackedSlice();
 

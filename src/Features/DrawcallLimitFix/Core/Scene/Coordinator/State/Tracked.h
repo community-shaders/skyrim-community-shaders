@@ -78,7 +78,7 @@ namespace DCLF::Scene
 			// Resolved once by the walk.
 			Api::EntryClass entryClass = Api::EntryClass::None;
 			bool entryClassResolved = false;
-			// Its component's next event rewrites it. Refused: none is promised, so the engine draws it meanwhile.
+			// Its component's next event rewrites it. Refused: none is promised, and it is not drawn meanwhile.
 			bool streamWaiting = false;
 			bool streamRefused = false;
 			RE::NiPointer<RE::NiNode> sourceRef;

@@ -620,7 +620,6 @@ void GrassOptimizations::Hooks::DrawVanilla(RE::BSMultiStreamInstanceTriShape* g
 
 void GrassOptimizations::Hooks::DrawInstanceTriShape::thunk(RE::BSRenderPass*, RE::BSMultiStreamInstanceTriShape* geometry)
 {
-	GrassShared::CountNativeDraw();
 	auto& self = globals::features::grassOptimizations;
 	const auto* snapshot = self.ActiveSnapshot();
 

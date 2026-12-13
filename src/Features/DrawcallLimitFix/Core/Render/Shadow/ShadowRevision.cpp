@@ -144,7 +144,7 @@ namespace DCLF
 		slotLayouts->reserve(lookups.shadowSlotKeys.size());
 		for (const auto& key : lookups.shadowSlotKeys)
 			slotLayouts->push_back({ key.vertexLayout, key.technique | kShadowSlotTechniqueKnown, 0 });
-		// Every placement is required. An occlusion map whose slot does not exist yet is left out, and the engine draws it.
+		// Every placement is required. An occlusion map whose slot does not exist yet is left out.
 		std::vector<ShadowViewLayout> layouts = inputs.shadowPlacements;
 		if (std::any_of(layouts.begin(), layouts.end(), [&](const auto& a_view) { return a_view.slot >= shadowSlotCount || a_view.slot >= capacity.viewSlots; }))
 			return;

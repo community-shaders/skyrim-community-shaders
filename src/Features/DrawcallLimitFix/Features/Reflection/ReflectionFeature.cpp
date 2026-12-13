@@ -21,7 +21,6 @@ namespace DCLF::Features::Reflection
 
 		/**
 		 * @brief The view's contribution: the main set's LOD techniques, six faces with tree LOD, the engine's cube with DCLF's own depth.
-		 * Withheld in its own renderers, the cube camera's accumulators.
 		 */
 		Api::ViewContribution Contribution()
 		{
@@ -40,7 +39,6 @@ namespace DCLF::Features::Reflection
 						"reflection tree rows" } },
 				.life = Api::ViewShapeLife::KeepLast,
 				.area = Api::ViewArea::Target,
-				.withholding = Api::ViewWithholding::OwnRenderers,
 				.targetImport = Api::ViewTargetImport::ColourWithOwnDepth,
 				.coveredInitially = true,
 				.covered = &Covered };
@@ -54,15 +52,15 @@ namespace DCLF::Features::Reflection
 				RenderThreadBudget::Hook budget(RenderThreadBudget::Site::ReflectionFace);
 				FaceOriented(a_camera, a_face);
 			});
-			ReflectionFaces::SetRootsOwned([](bool a_plain) {
+			ReflectionFaces::SetRootsOwned([] {
 				RenderThreadBudget::Hook budget(RenderThreadBudget::Site::ReflectionFace);
-				return IndirectDraws::Get().ViewLodRootsOwned(kView, a_plain);
+				return IndirectDraws::Get().ViewLodRootsOwned(kView);
 			});
 		}
 
 		void Install(Api::InstallContext& a_context)
 		{
-			// DCLF draws the LOD the water's cube map reflects from its own tables on the GPU; the engine draws the sky.
+			// DCLF draws the LOD the water's cube map reflects from its own tables on the GPU; the sky family draws the faces' sky.
 			a_context.RegisterView(Contribution());
 			a_context.RegisterViewWork({ .view = kView, .point = Api::ViewPoint::FrameStartAfterTreeLod, .run = &Prepare });
 			a_context.RegisterViewWork({ .view = kView, .point = Api::ViewPoint::DepthCommitted, .run = &Execute });

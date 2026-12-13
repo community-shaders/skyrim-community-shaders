@@ -3,8 +3,8 @@
 // Reflection (dclf-architecture.md, "Water reflections"): DCLF draws the water reflection's cube map faces as
 // a view of the one scene. The feature registers the view's contribution and owns its engine hooks (ReflectionFaces), its per-frame
 // work (ReflectionView, ReflectionEpoch) and its diagnostics.
-// Core keeps what every bucketed view shares: the epoch's passes, slot state, target import, PassCapture withholding, tree LOD per
-// face and the cube camera's LOD roots. The feature reaches those only through the view engine's calls, never a LOD feature's headers.
+// Core keeps what every bucketed view shares: the epoch's passes, slot state, target import, tree LOD per face and
+// the LOD roots it can draw. The feature reaches those only through the view engine's calls, never a LOD feature's headers.
 // Included by the feature's sources only, and by Features/Manifest.cpp for the constants.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"

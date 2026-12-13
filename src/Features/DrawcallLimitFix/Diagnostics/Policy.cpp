@@ -5,11 +5,6 @@
 
 namespace DCLF::Policy
 {
-	bool WithholdFromEngine()
-	{
-		return !Diagnostics::Observe().engineDrawsAll;
-	}
-
 	bool ValidateTrackedSlice()
 	{
 		// Safety net for missed detaches.

@@ -4,7 +4,7 @@
 // GrassShared's capture (shared with Grass Optimizations) feeds the render thread's mirror. GrassTables.cpp uploads it,
 // GrassPasses.cpp culls it on the GPU and GrassDraws.cpp draws it.
 //
-// While DCLF owns grass the engine's grass passes are withheld, so nothing hooked on BSGrassShader::SetupGeometry runs.
+// No engine grass pass runs, and with it nothing hooked on BSGrassShader::SetupGeometry.
 // GrassShared::SetDclfOwned tells Grass Optimizations and Grass Collision to stand down, and Grass Collision's update runs from DCLF.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"

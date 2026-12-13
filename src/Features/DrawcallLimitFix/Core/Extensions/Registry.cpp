@@ -911,8 +911,7 @@ namespace DCLF::Extensions
 			{
 				// The phase and view bit are checked against Core's and other views' once all are registered.
 				if (a_view.view >= Api::EngineView::Count || !a_view.phase || !a_view.shape.viewBits || !a_view.covered ||
-					(a_view.membership == Api::ViewMembership::CategoryRoot && !a_view.captureRoot) ||
-					(a_view.withholding == Api::ViewWithholding::InMainRenderers && !a_view.accumulators))
+					(a_view.membership == Api::ViewMembership::CategoryRoot && !a_view.captureRoot))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete view contribution", feature));
 				auto& entry = lists.views[static_cast<std::size_t>(a_view.view)];
 				if (entry.view != Api::EngineView::Count)
@@ -977,7 +976,7 @@ namespace DCLF::Extensions
 				const auto& program = a_family.program;
 				// One or two colour programs, a write mode of 0-12, and a forward program only with faces.
 				const bool programValid = program.shaderType != RE::BSShader::Type::Lighting && program.shaderType < RE::BSShader::Type::Total && !program.name.empty() &&
-				                          !program.label.empty() && !program.keyName.empty() && !program.sourcePath.empty() && a_family.engineShapes.propertyVtable &&
+				                          !program.label.empty() && !program.keyName.empty() && !program.sourcePath.empty() &&
 				                          (program.colours == 1 || (program.colours == 2 && program.descriptors.colour2)) && program.writeMode < 13 &&
 				                          (a_family.faces.face || !program.descriptors.forward);
 				if (a_family.family >= Api::DrawFamily::Count || a_family.objectClass >= Api::ObjectClass::Count ||
@@ -1103,7 +1102,7 @@ namespace DCLF::Extensions
 
 			void RegisterShadowEpochs(const Api::ShadowEpochsContribution& a_epochs) override
 			{
-				if (!a_epochs.beforeShadowCasters || !a_epochs.beforeShadowMaps || !a_epochs.afterShadowMaps || !a_epochs.occlusionReady)
+				if (!a_epochs.beforeViewCoverage || !a_epochs.beforeShadowMaps || !a_epochs.afterShadowMaps || !a_epochs.occlusionReady)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered incomplete shadow epochs", feature));
 				if (lists.shadowEpochs.afterShadowMaps)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} contributes the shadow epochs, which {} has", feature, lists.shadowEpochsFeature));

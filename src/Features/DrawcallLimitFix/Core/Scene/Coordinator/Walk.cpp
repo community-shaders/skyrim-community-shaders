@@ -405,8 +405,8 @@ namespace DCLF::Scene
 		const auto resolution = r.entryTaken ? ComponentsResolve(face, trackedEntry->entryClass) : Resolution::Ready;
 		trackedEntry->streamWaiting = resolution != Resolution::Ready;
 		trackedEntry->streamRefused = resolution == Resolution::Refused;
-		// Withheld from the engine while it waits, as a bound object waiting for its pipeline is. A refused one has no record and
-		// is not withheld, so the engine draws it until an event of its component retries it.
+		// Claimed while it waits, as a bound object waiting for its pipeline is. A refused one has no record and is not drawn until an
+		// event of its component retries it.
 		if (resolution == Resolution::Waiting) {
 			if (streamWaiting.insert(geometry).second)
 				setPendingDirty = true;
@@ -539,7 +539,7 @@ namespace DCLF::Scene
 			described += fmt::format("{}{} B usage {} CPU access {:#x}", described.empty() ? "" : ", ", desc.ByteWidth, static_cast<int>(desc.Usage), desc.CPUAccessFlags);
 		});
 		constexpr std::array<const char*, 3> kCauses{ "a buffer the game can map", "a buffer DXVK refused to describe", "no buffers to resolve (no renderer data or particle palette)" };
-		logger::info("[DCLF] unstable buffer: '{}' stays the engine's: {} ({}){}", a_geometry && a_geometry->name.c_str() ? a_geometry->name.c_str() : "",
+		logger::info("[DCLF] unstable buffer: '{}' is not drawn: {} ({}){}", a_geometry && a_geometry->name.c_str() ? a_geometry->name.c_str() : "",
 			kCauses[cause], described.empty() ? "none" : described, unstableLogged == kMaxLogged ? "; no more such lines this session" : "");
 	}
 

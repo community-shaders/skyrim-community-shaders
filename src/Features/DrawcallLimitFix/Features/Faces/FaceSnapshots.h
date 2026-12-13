@@ -76,7 +76,7 @@ namespace DCLF::Features::Faces
 		};
 		/**
 		 * @brief Registers the head or rebuilds its record, and returns the shape's positions. Empty while the head has no snapshot.
-		 * Then the engine draws the whole head. a_shapes is called only on the head's first shape this walk.
+		 * The head is not drawn then. a_shapes is called only on the head's first shape this walk.
 		 */
 		ShapeView Shape(const RE::BSGeometry* a_shape, RE::BSFaceGenNiNode* a_head, const std::function<void(std::vector<ShapeInput>&)>& a_shapes);
 		/** @brief Hands over freed records' engine references. Release them where a last release is safe, never on the scene work. */

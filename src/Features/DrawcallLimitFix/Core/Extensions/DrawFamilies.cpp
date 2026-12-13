@@ -69,7 +69,6 @@ namespace DCLF::Extensions
 			entry.colourRange = registered.colourRange;
 			entry.contribution.colourRange = entry.colourRange;
 			OwnStrings(entry);
-			entry.engineShapeVtable = reinterpret_cast<std::uintptr_t>(registered.engineShapes.propertyVtable());
 			ShaderFamilies()[registered.program.shaderType] = registered.family;
 			// A family with faces places its row and list header after the face block and earlier families.
 			if (registered.faces.face) {

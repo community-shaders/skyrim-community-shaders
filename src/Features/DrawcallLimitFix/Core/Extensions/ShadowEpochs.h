@@ -1,7 +1,7 @@
 #pragma once
 
 // Core's side of Api/ShadowEpochs.h. Without a contribution, FrameDriver's shadow points do only Core's bookkeeping
-// and the engine draws every shadow view and occlusion map.
+// and no shadow view or occlusion map is drawn.
 
 #include "Features/DrawcallLimitFix/Api/ShadowEpochs.h"
 
