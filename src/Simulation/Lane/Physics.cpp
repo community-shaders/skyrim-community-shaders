@@ -489,8 +489,6 @@ namespace Simulation::Physics
 		if (!g_installed || !g_frameDelta)
 			return;
 		g_laneFrameDelta.store(*g_frameDelta, std::memory_order_relaxed);
-		if (!g_installed)
-			return;
 		g_time.frameDelta = *g_frameDelta;
 		g_time.stepSize = *g_stepSize;
 		g_time.valid.store(true, std::memory_order_release);
