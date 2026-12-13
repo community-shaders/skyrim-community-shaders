@@ -1,6 +1,7 @@
 # The local map at noon in clear weather: the world map opened from Whiterun through the UI message queue, the local map shown with
 # MapMenu's LocalMap user event, two shots a few frames apart, then the local map hidden, the map closed and exit. Compose it:
-# guest+map-local, native-vulkan+map-local.
+# guest+map-local, native-vulkan+map-local. The shot "swap" is what the map draws (kLOCAL_MAP_SWAP), before ISLocalMap and the fog
+# of war hide most of it: land left out fails its reference, which the map's own shots are too coarse to show.
 extends = ["base"]
 
 [run]
@@ -69,6 +70,12 @@ arg = "localmap-b"
 
 [[steps]]
 at = "previous"
+frames = 3
+do = "shot"
+arg = "swap@17"
+
+[[steps]]
+at = "previous"
 frames = 20
 do = "uievent"
 arg = "MapMenu=LocalMap"
@@ -92,5 +99,5 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
-shots = ["localmap", "localmap-b", "map"]
-shot_refs = ["localmap", "localmap-b", "map"]
+shots = ["localmap", "localmap-b", "swap", "map"]
+shot_refs = ["localmap", "localmap-b", "swap", "map"]
