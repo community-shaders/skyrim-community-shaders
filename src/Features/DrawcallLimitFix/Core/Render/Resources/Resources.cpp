@@ -129,9 +129,9 @@ namespace DCLF::Draws
 		std::uint64_t AddressOf(rhi::Device a_device, org::Buffer& a_buffer)
 		{
 			// Shaders read the address from GPU data, and nothing follows it, so the buffer never moves once it went out.
-			::RenderGraph::Relocation::Pin(a_buffer);
+			const auto buffer = ::RenderGraph::Relocation::PinnedResource(a_buffer);
 			// BasicRHI places whole buffers at 256 or more. The descriptor-buffer model's pointer loads assume at least 16.
-			const auto address = a_device.GetBufferDeviceAddress({ a_buffer.GetAPIResource().GetHandle(), 0 });
+			const auto address = a_device.GetBufferDeviceAddress({ buffer.GetHandle(), 0 });
 			assert(address % 16 == 0);
 			return address;
 		}

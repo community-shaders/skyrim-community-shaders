@@ -42,10 +42,8 @@ namespace DCLF::Draws
 		views->contiguous = true;
 		views->faces = faces;
 		// The views name the buffers' native resources, so the buffers never move.
-		::RenderGraph::Relocation::Pin(*a_frameConstants);
-		if (a_faceBlocks)
-			::RenderGraph::Relocation::Pin(*a_faceBlocks);
-		const auto constants = a_frameConstants->GetAPIResource().GetHandle();
+		const auto constants = ::RenderGraph::Relocation::PinnedResource(*a_frameConstants).GetHandle();
+		const auto faceBlocks = a_faceBlocks ? ::RenderGraph::Relocation::PinnedResource(*a_faceBlocks).GetHandle() : constants;
 		bool made = true;
 		for (std::uint32_t f = 0; f < faces && made; ++f)
 			ForEachFrameBlock([&](bool a_pixel, std::uint32_t a_register, std::uint32_t a_block) {
@@ -57,7 +55,7 @@ namespace DCLF::Draws
 				const std::uint64_t bytes = face ? a_faceStride : a_pixel && a_register == 3 ? kSharedLightBlockBytes : kFrameSlotBytes;
 				const std::uint64_t offset = face ? std::uint64_t(f) * a_faceStride : FrameBlockOffset(a_pixel, a_register);
 				const rhi::CbvDesc desc{ .byteOffset = offset, .byteSize = static_cast<std::uint32_t>(bytes) };
-				if (a_device.CreateConstantBufferView(slot, face ? a_faceBlocks->GetAPIResource().GetHandle() : constants, desc) != rhi::Result::Ok) {
+				if (a_device.CreateConstantBufferView(slot, face ? faceBlocks : constants, desc) != rhi::Result::Ok) {
 					logger::error("[DCLF] frame block views: face {} block {} ({} bytes at {}) could not be made", f, a_block, bytes, offset);
 					made = false;
 				}
@@ -90,8 +88,7 @@ namespace DCLF::Draws
 		views->service = std::move(service);
 		views->owner = a_buffer;
 		// The views name the buffer's native resource, so the buffer never moves.
-		::RenderGraph::Relocation::Pin(*a_buffer);
-		const auto resource = a_buffer->GetAPIResource().GetHandle();
+		const auto resource = ::RenderGraph::Relocation::PinnedResource(*a_buffer).GetHandle();
 		for (std::uint32_t b = 0; b < a_blocks.size(); ++b) {
 			const rhi::DescriptorSlot slot = views->service->AllocateDescriptorSlot(rhi::DescriptorHeapType::CbvSrvUav, true);
 			views->slots.push_back(slot);

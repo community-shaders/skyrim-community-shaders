@@ -3,6 +3,8 @@
 // CS's side of ORG's resource relocation. A relocation keeps a resource's identity but gives its backing new memory, and
 // in steady state new bindless indices. Code that caches an index, or hands out something only the old backing has, uses these helpers.
 
+#include <rhi.h>
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -25,6 +27,12 @@ namespace RenderGraph::Relocation
 	 * no backing of its own (an import) is skipped. Any thread.
 	 */
 	void Pin(const org::Resource& a_resource);
+
+	/**
+	 * @brief Pins a_resource and returns the native resource it keeps from then on. Take a handle, an address or a view that goes to
+	 * code outside the graph from this: a commit could switch the backing between a read of GetAPIResource and a later Pin. Any thread.
+	 */
+	rhi::Resource PinnedResource(const org::Resource& a_resource);
 
 	/**
 	 * @brief Marks a_resource Written, so ORG's mover leaves it where it is. For a buffer whose device address or buffer view ref

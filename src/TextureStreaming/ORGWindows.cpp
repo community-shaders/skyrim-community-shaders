@@ -315,7 +315,7 @@ namespace TextureStreaming::ORG
 		}
 		auto memory = AllocateWindow(desc, path, true);
 		if (!memory) {
-			a_why = IgnoreReason::Failed;
+			a_why = IgnoreReason::NoRoom;
 			return nullptr;
 		}
 		auto next = MakeWindow(path, desc, std::move(memory), nullptr, shell);
@@ -326,9 +326,11 @@ namespace TextureStreaming::ORG
 		auto relocation = std::make_unique<org::relocation::Relocation>();
 		relocation->resource = texture;
 		relocation->copyTarget = next->texture;
-		relocation->nextHeap = next->image->Heap();
+		// The copy is queued behind this commit's work and runs later. The texture doesn't keep its memory, so a window let go meanwhile
+		// must not take it along.
+		relocation->retired = image;
 		relocation->sizeBytes = image->Size();
-		// Render thread, at the commit after the batch: the shell shows the copy if it still shows this window, and DCLF re-imports it
+		// Render thread, at a commit after the one that queued the copy: the shell shows the copy if it still shows this window, and DCLF re-imports it
 		// as it does any new window. This window goes once its imports let go of it.
 		relocation->adopt = [from = weak_from_this(), to = next]() {
 			const auto self = from.lock();

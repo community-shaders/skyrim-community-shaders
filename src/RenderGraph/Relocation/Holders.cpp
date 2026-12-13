@@ -42,7 +42,14 @@ namespace RenderGraph::Relocation
 		// Hot callers (buffer refs, device addresses) pin the same buffers again and again. The class is an atomic load.
 		if (!backed || backed->GetRelocationClass() == org::relocation::Class::Pinned)
 			return;
-		backed->SetRelocationClass(org::relocation::Class::Pinned);
+		(void)backed->PinBacking();
+	}
+
+	rhi::Resource PinnedResource(const org::Resource& a_resource)
+	{
+		auto* backed = BackedOf(a_resource);
+		const auto version = backed ? backed->PinBacking() : nullptr;
+		return version ? version->allocation.resource : const_cast<org::Resource&>(a_resource).GetAPIResource();
 	}
 
 	void FollowAtIdle(const org::Resource& a_resource)
@@ -59,7 +66,7 @@ namespace RenderGraph::Relocation
 			return;
 		// ORG pins mapped and shared memory by default. Saying so on the resource keeps the next call on the fast path.
 		if (record->GetClass() == org::relocation::Class::Pinned) {
-			backed->SetRelocationClass(org::relocation::Class::Pinned);
+			(void)backed->PinBacking();
 			return;
 		}
 		// A ReadOnly resource comes back to Written too: once its address went out it must not move while the GPU runs.

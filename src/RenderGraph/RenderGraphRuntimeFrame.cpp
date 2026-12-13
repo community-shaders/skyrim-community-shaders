@@ -4,7 +4,9 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraph/Frame/RevisionRecordings.h"
+#include "RenderGraph/Relocation/MoveLoad.h"
 #include "RenderGraphRuntimeInternal.h"
+#include "StallProbe.h"
 #include "Vram/BlockTrim.h"
 
 #include <OpenRenderGraph/Host/GraphHostClass.h>
@@ -138,10 +140,10 @@ namespace
 {
 	/**
 	* @brief The relocation mover (org::relocation::Mover). Its worker prepares moves out of the sparsest blocks, and each frame's
-	* relocation commit copies and switches up to 32 MB and 64 of them. Render owner.
-	* - CS_ORG_DEFRAG=1, native mode: every device-local block vector, Static backings.
-	* - CS_ORG_WINDOW_MOVES, on unless 0, any graph mode: the spill pool, planned by the allocator's drain rule
-	*   (org::memory::PlanSpillDrain), whose texture streaming windows move by re-version. It is the pool's only compaction.
+	* relocation commit queues the copies of up to 32 MB and 64 of them, which a later commit switches. Render owner.
+	* - CS_ORG_DEFRAG=1, native mode: the shared blocks too, Static textures.
+	* - CS_ORG_WINDOW_MOVES, on unless 0, any graph mode: the spill pool, whose texture streaming windows move by re-version. It is
+	*   the pool's only compaction.
 	*/
 	void StartMover(bool a_native)
 	{
@@ -150,24 +152,55 @@ namespace
 		const bool all = defrag && a_native;
 		if ((!all && !windows) || org::relocation::Mover::Get().Running())
 			return;
+		org::relocation::MoverSettings settings{};
+		settings.shared.on = all;
+		settings.spill.on = windows;
 		// Textures only: after a buffer move DCLF's scene set does not take the new device addresses before its frames draw
 		// (native Vulkan stops on an uncovered epoch, "addresses current false"), so buffers stay where they are.
-		org::relocation::MoverSettings settings{};
-		settings.moveBuffers = false;
-		// Per-frame and mapped buffers have their own blocks, so the shared blocks' slack is low (about 11-13 %, 120-140 MB).
-		// Start above 10 % (and ORG's 64 MB).
-		settings.minSlackFraction = 0.10;
-		if (windows) {
-			// Blocks at most half full drain, emptiest first, while the others take their windows with a quarter
-			// to spare, and nothing drains while the pool has less than one of its 64 MB blocks free.
-			rhi::ma::DrainPolicy policy;
-			policy.maxFill = 0.5f;
-			policy.spare = 0.25f;
-			policy.minFreeBytes = 64ull << 20;
-			settings.spillDrain = policy;
+		settings.shared.moveBuffers = settings.spill.moveBuffers = settings.geometry.moveBuffers = false;
+		settings.geometry.on = false;
+		if (Switches::Number("CS_ORG_MOVE_LOAD")) {
+			settings.periodMilliseconds = 1;
+			settings.restSeconds = 0;
+			for (auto* pool : { &settings.shared, &settings.spill }) {
+				pool->startFreeFraction = 0.0;
+				pool->maxFill = 1.0;
+				pool->spare = 0.0;
+			}
 		}
-		settings.spillPoolOnly = !all;
 		org::relocation::Mover::Get().Start(settings);
+	}
+
+	/** @brief The host's seal. With the stall probe on, what it and its relocation commit cost goes to the render's record. Render owner. */
+	void SealHost(org::GraphHost& a_host)
+	{
+		if (!StallProbe::On()) {
+			a_host.SealSubmitted();
+			return;
+		}
+		static const bool named = [&] {
+			if (a_host.SubmissionThreadOn())
+				a_host.EnqueueOnSubmitThread([] { StallProbe::OnSubmitThread(); });
+			return true;
+		}();
+		(void)named;
+		const auto start = std::chrono::steady_clock::now();
+		a_host.SealSubmitted();
+		StallProbe::RelocationCommit commit;
+		commit.sealUs = std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - start).count();
+		const auto timings = org::relocation::Service::Get().TakeCommitTimings();
+		// One commit's figures, so each part's average is its time.
+		const auto us = [](const auto& a_part) { return static_cast<float>(a_part.average * 1000.0); };
+		commit.commitUs = us(timings.total);
+		commit.pollUs = us(timings.poll);
+		commit.waitUs = us(timings.wait);
+		commit.queueUs = us(timings.queue);
+		commit.switchUs = us(timings.change);
+		commit.submitUs = us(timings.submit);
+		commit.queued = static_cast<std::uint32_t>(timings.queued);
+		commit.switched = static_cast<std::uint32_t>(timings.switched);
+		commit.waits = static_cast<std::uint32_t>(timings.waits);
+		StallProbe::OnRelocations(commit);
 	}
 }
 
@@ -178,7 +211,7 @@ void RenderGraphRuntime::SealPresented()
 	// What a site latches from here on goes to the next present.
 	RenderGraph::FrameClock::clock.SealPresent();
 	if (impl && impl->host) {
-		impl->host->SealSubmitted();
+		SealHost(*impl->host);
 		// The holders of moved buffers' device addresses follow the commit before anything is made for the next frame.
 		RenderGraph::Relocation::FollowBufferMoves();
 	}
@@ -194,6 +227,7 @@ void RenderGraphRuntime::SealPresented()
 			org::relocation::Service::Get().SetStress(0);
 		}
 		StartMover(impl->native);
+		RenderGraph::Relocation::MoveLoadFrame();
 	}
 	// Empty allocator blocks go back to the driver near the budget.
 	if (impl && impl->host && FrameAnchors::IsRenderOwner())
