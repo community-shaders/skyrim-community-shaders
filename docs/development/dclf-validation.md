@@ -257,7 +257,7 @@ These need no parity switch. Most come with `CS_DCLF_STATS=1`.
 
 | Line | Tag | Means |
 | --- | --- | --- |
-| `[DCLF] '<name>' under '<parent>' is not drawn: <reason>; ...` | | An object the scene refused, named for the first four of each reason, and whether its shadow is drawn. Nothing else draws it. A hidden one says `is hidden now and would not be drawn` and has four names of its own. |
+| `[DCLF] '<name>' under '<parent>' is not drawn: <reason>; ...` | | An object the scene refused, each name once and up to 16 of each reason, and whether its shadow is drawn. Nothing else draws it. A hidden one says `is hidden now and would not be drawn` and is counted apart. One whose texture or material shows nothing is not named until it does. |
 | `[DCLF] split move: 'name' ... erased by a detach at frame N and tracked again at frame N` | | A geometry a detach erased and an attach tracked again within two frames outside a load. Its parts were drawn by nobody in between. Must not appear in play. |
 | `[DCLF] persistent draws (last frame, colour): N kept inputs, N sequences, ...` | | Sequences must be thousands in a populated cell, never 0. |
 | `[DCLF] claims published that their records do not draw: N (first: ...)` | `<- UNDRAWN CLAIM` | A claim its publication's tables do not draw (`CheckClaimsDrawable`). Printed only when N > 0. Must never appear: such an object is drawn by nobody until the next publication. |

@@ -797,7 +797,7 @@ phase (`Core/Scene/Model/SceneSet.h`, `Core/Scene/Coordinator/SceneSet.cpp`).
     texture importing, a buffer to grow) is published with the claims as pending (`SetSnapshot::pending`, `Coordinator::FillPending`),
     with the phases it takes part in. It shows the frame DCLF draws it: a delay, never an engine draw. The same goes for a draw
     family that waits for its pipelines, and for an object attached since the last publication.
--   **An object DCLF refuses is drawn by nobody either.** The coordinator names the first four of each lasting reason as it classifies
+-   **An object DCLF refuses is drawn by nobody either.** The coordinator names the first ones of each lasting reason as it classifies
     (`NoteRefused`, `Eligibility::LastingReason`: `[DCLF] '...' under '...' is not drawn: <reason>; ...`) and says whether its shadow is
     drawn. Hidden, fading and unselected objects are not named: they come back by themselves. The menu's list counts every object by
     reason.
@@ -3313,7 +3313,9 @@ menus' scenes; `Features/`), and what no one draws yet is a gap:
     wireframe, the effect Lighting variant without Light Limit Fix, projected UV, unrecognised blend pairs, membrane, strip and mesh
     particle systems, skins or nested billboards under billboards, Lighting leaves under billboards), and an object whose geometry
     buffer the game can map (`UnstableBuffer`; none in Whiterun with this load order, a RaceMenu body morph elsewhere). The log names
-    them ([The DCLF set](#the-dclf-set)).
+    them, each name once and up to 16 a reason, hidden objects apart (`RefusedNames`). An object of which nothing would show is not
+    named: its blend or alpha test hides transparent texels, and its material's alpha or its diffuse texture is clear everywhere, as in
+    an unused overlay slot. It is looked at again while it is refused, so a slot that gets a texture is named then.
 -   **Objects still waiting**: not yet a member, a pair a register is missing for, a texture still importing.
 -   **By view**: first-person refraction; the reflection's modes `0x19` and `0x1B`; a shadow view whose
     rasterizer state no pipeline expresses (wireframe, or no depth clip without depth clamp).

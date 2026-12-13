@@ -319,6 +319,7 @@ namespace DCLF::SceneCapture
 			contributorBits = a_o.contributorBits;
 			diffuseView = a_o.diffuseView;
 			diffuseHeld = a_o.diffuseHeld;
+			diffuseName = a_o.diffuseName;
 		}
 		if (a_f & kFadeNode)
 			fadeNode = a_o.fadeNode;
@@ -708,6 +709,8 @@ namespace DCLF::SceneCapture
 				r.materialAlpha = material->materialAlpha;
 				const auto* texture = material->diffuseTexture ? material->diffuseTexture->rendererTexture : nullptr;
 				r.diffuseView = texture ? texture->resourceView : nullptr;
+				if (material->diffuseTexture)
+					r.diffuseName = material->diffuseTexture->name;
 				r.diffuseHeld.copy_from(static_cast<ID3D11ShaderResourceView*>(const_cast<void*>(r.diffuseView)));
 				const auto feature = const_cast<RE::BSLightingShaderMaterialBase*>(material)->GetFeature();
 				r.feature = static_cast<std::uint32_t>(feature);

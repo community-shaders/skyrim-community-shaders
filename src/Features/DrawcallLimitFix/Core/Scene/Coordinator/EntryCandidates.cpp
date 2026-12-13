@@ -71,34 +71,51 @@ namespace DCLF::Scene
 	{
 		if (!Eligibility::LastingReason(a_reason))
 			return;
+		if (refusedNames.Full(a_reason) || refusedNames.waiting.contains(a_geometry))
+			return;
+		if (const auto leaf = mirror.Leaf(a_geometry); leaf && !NameRefused(leaf, a_geometry, a_reason, a_shadowOnly) &&
+													   refusedNames.waiting.size() < RefusedNames::kMaxWaiting)
+			refusedNames.waiting.emplace(a_geometry, RefusedNames::Waiting{ a_reason, a_shadowOnly });
+	}
+
+	bool Coordinator::NameRefused(const SceneCapture::LeafView& a_leaf, const RE::BSGeometry* a_geometry, Ineligible a_reason, bool a_shadowOnly)
+	{
+		if (RefusedNames::LookOf(a_leaf) != RefusedNames::Look::Shows)
+			return false;
 		// Hidden objects are named apart. A refusal of the shape itself is found before the hidden flags are read, and an object nobody
 		// wants to see must not use up the names of those missing from the picture.
-		constexpr std::uint32_t kNamesPerReason = 4;
-		using Names = std::array<std::atomic<std::uint32_t>, static_cast<std::size_t>(Ineligible::Count)>;
-		static Names shown{};
-		static Names hidden{};
-		const auto i = static_cast<std::size_t>(a_reason);
-		const auto full = [i](const Names& a_names) { return a_names[i].load(std::memory_order_relaxed) >= kNamesPerReason; };
-		if (i >= shown.size() || (full(shown) && full(hidden)))
-			return;
-		const auto leaf = mirror.Leaf(a_geometry);
-		if (!leaf)
-			return;
-		bool isHidden = false;
+		bool hidden = false;
 		const void* key = a_geometry;
-		for (const auto* record = mirror.Node(key); record && !isHidden; key = record->parent, record = key ? mirror.Node(key) : nullptr)
-			isHidden = HiddenForWalk(key, *record);
-		auto& names = isHidden ? hidden : shown;
-		if (names[i].fetch_add(1, std::memory_order_relaxed) >= kNamesPerReason)
-			return;
-		const auto reject = ShadowCasterReject(leaf);
+		for (const auto* record = mirror.Node(key); record && !hidden; key = record->parent, record = key ? mirror.Node(key) : nullptr)
+			hidden = HiddenForWalk(key, *record);
+		const char* name = a_leaf.node->name ? a_leaf.node->name : "";
+		const char* parent = a_leaf.parent && a_leaf.parent->name ? a_leaf.parent->name : "";
+		const auto claim = refusedNames.Take(a_reason, hidden, name, parent);
+		if (claim == RefusedNames::Claim::Skipped)
+			return true;
+		const auto reject = ShadowCasterReject(a_leaf);
 		const bool caster = reject == ShadowReject::None || reject == ShadowReject::VolumetricOnly;
 		const char* shadow = caster ? "nor is its shadow" : "it casts no shadow";
 		if (a_shadowOnly)
 			shadow = "its shadow is";
-		logger::info("[DCLF] '{}' under '{}' {}: {}; {} (the first {} of each reason are named)", leaf.node->name ? leaf.node->name : "",
-			leaf.parent && leaf.parent->name ? leaf.parent->name : "", isHidden ? "is hidden now and would not be drawn" : "is not drawn", kIneligibleNames[i],
-			shadow, kNamesPerReason);
+		logger::info("[DCLF] '{}' under '{}' {}: {}; {}{}", name, parent, hidden ? "is hidden now and would not be drawn" : "is not drawn",
+			kIneligibleNames[static_cast<std::size_t>(a_reason)], shadow, claim == RefusedNames::Claim::Last ? " (further ones of this reason are not named)" : "");
+		return true;
+	}
+
+	void Coordinator::LookAtRefusedAgain()
+	{
+		if (walkSerial % RefusedNames::kWalksPerLook != 0)
+			return;
+		auto& waiting = refusedNames.waiting;
+		for (auto it = waiting.begin(); it != waiting.end();) {
+			const auto* geometry = static_cast<const RE::BSGeometry*>(it->first);
+			const auto entry = tracked.find(const_cast<RE::BSGeometry*>(geometry));
+			const auto reason = it->second.reason;
+			const bool refused = entry != tracked.end() && (entry->second.candidateReason == reason || entry->second.accumulateReason == reason);
+			const auto leaf = refused ? mirror.Leaf(geometry) : SceneCapture::LeafView{};
+			it = !leaf || NameRefused(leaf, geometry, reason, it->second.shadowOnly) ? waiting.erase(it) : std::next(it);
+		}
 	}
 
 	void Coordinator::UpdateEntryCandidates(bool a_full)

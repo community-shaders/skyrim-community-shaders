@@ -1825,6 +1825,7 @@ namespace DCLF::Scene
 			DCLF_SCENE_PART(FaceWalk, "CS.DCLF.Scene.FaceWalk");
 			ComponentsWalkEnded();
 		}
+		LookAtRefusedAgain();
 		stats.ineligible = buckets;
 		delta.evaluated += order.size();
 		delta.evaluatedMax = std::max(delta.evaluatedMax, static_cast<std::uint32_t>(order.size()));
