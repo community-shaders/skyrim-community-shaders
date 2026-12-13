@@ -10,6 +10,7 @@
 #include <OpenRenderGraph/Host/GpuPoint.h>
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
+#include <Resources/RangePool.h>
 #include <rhi_interop.h>
 
 #if defined(CS_ORG_HAS_D3D12)
@@ -456,12 +457,17 @@ namespace DCLF::ReplayCapture
 				std::uint32_t id = 0;
 				std::uint64_t bytes = 0;  // the file's size
 				bool read = false;
+				// Whether everything in it counts. Otherwise only the draws' vertices and indices do, and the file is zero elsewhere: a
+				// geometry page holds hundreds of meshes, and the bytes between the drawn ones may belong to one that is gone.
+				bool whole = false;
+				std::vector<std::pair<std::uint64_t, std::uint64_t>> drawn;  // offset and end
 			};
 			struct View
 			{
 				const char* type = "srv";
 				std::int64_t resource = -1;
 				std::string desc;
+				std::uint64_t offset = 0;  // a buffer SRV's first byte, for raw and structured views
 			};
 			struct Upload
 			{
@@ -471,11 +477,15 @@ namespace DCLF::ReplayCapture
 				std::vector<std::uint64_t> pointers;
 			};
 
-			std::uint32_t AddResource(ID3D12Resource* a_resource)
+			std::uint32_t AddResource(ID3D12Resource* a_resource, bool a_whole = true)
 			{
-				if (const auto found = ids.find(a_resource); found != ids.end())
+				if (const auto found = ids.find(a_resource); found != ids.end()) {
+					if (a_whole)
+						TakeWhole(found->second);
 					return found->second;
+				}
 				Resource entry;
+				entry.whole = a_whole;
 				entry.native.copy_from(a_resource);
 				entry.desc = a_resource->GetDesc();
 				entry.id = static_cast<std::uint32_t>(resources.size());
@@ -486,13 +496,44 @@ namespace DCLF::ReplayCapture
 				return resources.back().id;
 			}
 
+			void TakeWhole(std::uint32_t a_id)
+			{
+				auto& resource = resources[a_id];
+				if (!resource.whole)
+					resource.read = false;
+				resource.whole = true;
+			}
+
+			/** @brief Bytes a draw fetches from a buffer that was added without a_whole. */
+			void AddDrawn(std::uint32_t a_id, std::uint64_t a_offset, std::uint64_t a_bytes)
+			{
+				auto& resource = resources[a_id];
+				const std::uint64_t end = std::min<std::uint64_t>(a_offset + a_bytes, resource.desc.Width);
+				if (a_offset < end)
+					resource.drawn.emplace_back(a_offset, end);
+			}
+
+			/** @brief A draw's vertices: the slots of their view, and the bytes themselves. */
+			void AddVertices(const RenderGraph::BufferRef& a_ref, std::uint64_t a_bytes)
+			{
+				AddSlot(a_ref.viewSlot, true, false);
+				const auto view = views.find(a_ref.viewSlot);
+				if (view != views.end() && view->second.resource >= 0)
+					AddDrawn(static_cast<std::uint32_t>(view->second.resource), view->second.offset + a_ref.byteOffset, a_bytes);
+			}
+
 			/** @brief A resource slot and, for a buffer view ref, the raw UAV beside it. */
-			void AddSlot(std::uint32_t a_slot, bool a_pair = false)
+			void AddSlot(std::uint32_t a_slot, bool a_pair = false, bool a_whole = true)
 			{
 				if (a_slot == 0 || a_slot == ~0u)
 					return;
 				for (std::uint32_t slot = a_slot; slot <= a_slot + (a_pair ? 1u : 0u); ++slot) {
-					if (views.contains(slot) || missing.contains(slot))
+					if (const auto found = views.find(slot); found != views.end()) {
+						if (a_whole && found->second.resource >= 0)
+							TakeWhole(static_cast<std::uint32_t>(found->second.resource));
+						continue;
+					}
+					if (missing.contains(slot))
 						continue;
 					rhi::dx12::DescriptorSlotInfo info{};
 					if (!rhi::dx12::DescribeDescriptorSlot(rhiDevice, resourceHeap, slot, info) || info.kind == rhi::dx12::DescriptorSlotKind::Sampler) {
@@ -504,11 +545,16 @@ namespace DCLF::ReplayCapture
 					com_ptr<ID3D12Resource> resource;
 					resource.attach(static_cast<ID3D12Resource*>(info.resource));
 					View view;
-					view.resource = resource ? std::int64_t(AddResource(resource.get())) : std::int64_t(-1);
+					view.resource = resource ? std::int64_t(AddResource(resource.get(), a_whole)) : std::int64_t(-1);
 					switch (info.kind) {
 					case rhi::dx12::DescriptorSlotKind::Srv:
 						view.type = "srv";
-						view.desc = SrvDesc(*reinterpret_cast<const D3D12_SHADER_RESOURCE_VIEW_DESC*>(info.desc));
+						{
+							const auto& srv = *reinterpret_cast<const D3D12_SHADER_RESOURCE_VIEW_DESC*>(info.desc);
+							view.desc = SrvDesc(srv);
+							if (srv.ViewDimension == D3D12_SRV_DIMENSION_BUFFER)
+								view.offset = srv.Buffer.FirstElement * (srv.Buffer.StructureByteStride ? srv.Buffer.StructureByteStride : 4u);
+						}
 						break;
 					case rhi::dx12::DescriptorSlotKind::Uav:
 						view.type = "uav";
@@ -557,12 +603,15 @@ namespace DCLF::ReplayCapture
 			 * @brief Adds the buffer a device address points into, found among every live buffer when no listed one holds it.
 			 * False when none does.
 			 */
-			bool AddAddress(std::uint64_t a_address)
+			bool AddAddress(std::uint64_t a_address, bool a_whole = true)
 			{
 				std::uint32_t id = 0;
 				std::uint64_t offset = 0;
-				if (Resolve(a_address, id, offset))
+				if (Resolve(a_address, id, offset)) {
+					if (a_whole)
+						TakeWhole(id);
 					return true;
+				}
 				if (!enumerated) {
 					enumerated = true;
 					rhi::dx12::EnumerateBufferResources(rhiDevice, allBuffers);
@@ -574,8 +623,25 @@ namespace DCLF::ReplayCapture
 				const auto& found = *std::prev(next);
 				if (a_address >= found.address + found.bytes)
 					return false;
-				AddResource(static_cast<ID3D12Resource*>(found.resource));
+				AddResource(static_cast<ID3D12Resource*>(found.resource), a_whole);
 				return true;
+			}
+
+			/** @brief Records copies of what the draws fetch from a_resource. The rest of a new readback buffer is zero. */
+			void CopyDrawn(ID3D12GraphicsCommandList* a_list, Resource& a_resource, ID3D12Resource* a_readback, std::uint64_t a_at)
+			{
+				auto& drawn = a_resource.drawn;
+				std::ranges::sort(drawn);
+				++geometryBuffers;
+				geometryBytes += a_resource.desc.Width;
+				for (std::size_t i = 0; i < drawn.size();) {
+					const std::uint64_t begin = drawn[i].first;
+					std::uint64_t end = drawn[i].second;
+					for (++i; i < drawn.size() && drawn[i].first <= end; ++i)
+						end = std::max(end, drawn[i].second);
+					a_list->CopyBufferRegion(a_readback, a_at + begin, a_resource.native.get(), begin, end - begin);
+					drawnBytes += end - begin;
+				}
 			}
 
 			/** @brief Copies every resource not read yet to its file, in batches. */
@@ -611,6 +677,7 @@ namespace DCLF::ReplayCapture
 			std::unordered_map<std::uint32_t, std::vector<std::uint8_t>> contents;
 			std::set<std::uint32_t> keepContents;
 			std::uint64_t writtenBytes = 0;
+			std::uint64_t geometryBuffers = 0, geometryBytes = 0, drawnBytes = 0;  // of the buffers that only draws fetch from
 			std::uint32_t unresolvedPointers = 0;
 			std::uint32_t unreadRows = 0;  // rows whose header could not be read
 			// Every live buffer, by address, for addresses no listed buffer holds. Each holds a reference.
@@ -663,7 +730,9 @@ namespace DCLF::ReplayCapture
 				// Textures are copied in the layout the frame left them in, which NVIDIA's copies do not depend on.
 				for (const auto& [id, at] : batch) {
 					auto& resource = resources[id];
-					if (resource.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
+					if (resource.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && !resource.whole)
+						CopyDrawn(list, resource, readback.get(), at);
+					else if (resource.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
 						list->CopyBufferRegion(readback.get(), at, resource.native.get(), 0, resource.desc.Width);
 					else
 						CopyTexture(device, list, resource.native.get(), readback.get(), at);
@@ -786,14 +855,23 @@ namespace DCLF::ReplayCapture
 						std::memcpy(&sequence, pass.data + r.sequences.copyOffset + at, sizeof(sequence));
 						for (const std::uint64_t field : { offsetof(DrawSequence, pipelineRowAddress), offsetof(DrawSequence, materialRowAddress),
 								 offsetof(DrawSequence, psTechniqueAddress), offsetof(DrawSequence, vsGeometryAddress), offsetof(DrawSequence, psGeometryAddress),
-								 offsetof(DrawSequence, permutationAddress), offsetof(DrawSequence, psMaterialAddress), offsetof(DrawSequence, indexBufferAddress) }) {
+								 offsetof(DrawSequence, permutationAddress), offsetof(DrawSequence, psMaterialAddress) }) {
 							std::uint64_t value = 0;
 							std::memcpy(&value, reinterpret_cast<const std::uint8_t*>(&sequence) + field, 8);
 							if (value)
 								pointer(sequences, at + field, value);
 						}
-						AddSlot(sequence.vertexBufferRef.viewSlot, true);
-						AddSlot(sequence.streamBufferRef.viewSlot, true);
+						if (sequence.indexBufferAddress) {
+							sequences.pointers.push_back(at + offsetof(DrawSequence, indexBufferAddress));
+							std::uint32_t id = 0;
+							std::uint64_t offset = 0;
+							if (AddAddress(sequence.indexBufferAddress, false) && Resolve(sequence.indexBufferAddress, id, offset))
+								AddDrawn(id, offset, sequence.indexBufferSize);
+							else
+								++unresolvedPointers;
+						}
+						AddVertices(sequence.vertexBufferRef, sequence.vertexBufferSize);
+						AddVertices(sequence.streamBufferRef, sequence.streamBufferSize);
 						if (sequence.materialRowAddress)
 							materialRows.insert(sequence.materialRowAddress);
 						if (sequence.pipelineRowAddress)
@@ -1054,9 +1132,9 @@ namespace DCLF::ReplayCapture
 			for (auto& pass : mapped)
 				pass.recorded->readback->Unmap(0, nullptr);
 			a_summary = fmt::format("{} passes, {} buckets ({} draws), {} resources, {} views ({} slots not recorded), {} samplers ({} not recorded), {} pipelines ({} not recorded), "
-									"{} pointers ({} in no buffer), {} rows unread, {:.1f} MiB",
+									"{} pointers ({} in no buffer), {} rows unread, {:.1f} MiB, of it {:.1f} MiB drawn from {} geometry buffers of {:.1f} MiB",
 				mapped.size(), bucketIndex, drawn, resources.size(), views.size(), missing.size(), samplers.size(), missingSamplers.size(), pipelineFiles, missingPipelines,
-				pointerCount, unresolvedPointers, unreadRows, writtenBytes / 1048576.0);
+				pointerCount, unresolvedPointers, unreadRows, writtenBytes / 1048576.0, drawnBytes / 1048576.0, geometryBuffers, geometryBytes / 1048576.0);
 			return true;
 		}
 	}
@@ -1232,13 +1310,25 @@ namespace DCLF::ReplayCapture
 		std::unique_lock lock(state.mutex);
 		if (!state.armed)
 			return;
+		// Geometry stays where it is until the capture is written, so that what the draws name and what is copied here is the same.
+		auto& runtime = RenderGraphRuntime::Get();
+		auto* geometry = runtime.GeometryPool();
+		const auto disarm = [&] {
+			state.armed = false;
+			if (geometry)
+				geometry->SetPaused(false);
+		};
+		if (geometry)
+			geometry->SetPaused(true);
 		if (++state.framesWaited > 600) {
 			logger::warn("[DCLF] pass capture: the passes did not run within 600 frames; disarmed");
-			state.armed = false;
+			disarm();
 			return;
 		}
+		// A batch under way is finished first.
+		if (geometry && geometry->GetBatchState() != org::RangePool::BatchState::None)
+			return;
 		const auto start = std::chrono::steady_clock::now();
-		auto& runtime = RenderGraphRuntime::Get();
 		auto* host = runtime.Host();
 		if (!host)
 			return;
@@ -1295,7 +1385,7 @@ namespace DCLF::ReplayCapture
 			logger::info("[DCLF] pass capture: wrote {} in {:.0f} ms: {}", directory.string(), milliseconds, summary);
 		else
 			logger::error("[DCLF] pass capture: {} failed after {:.0f} ms: {}", directory.string(), milliseconds, summary);
-		state.armed = false;
+		disarm();
 	}
 }
 #endif
