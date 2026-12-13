@@ -71,19 +71,34 @@ namespace DCLF::Scene
 	{
 		if (!Eligibility::LastingReason(a_reason))
 			return;
+		// Hidden objects are named apart. A refusal of the shape itself is found before the hidden flags are read, and an object nobody
+		// wants to see must not use up the names of those missing from the picture.
 		constexpr std::uint32_t kNamesPerReason = 4;
-		static std::array<std::atomic<std::uint32_t>, static_cast<std::size_t>(Ineligible::Count)> logged{};
+		using Names = std::array<std::atomic<std::uint32_t>, static_cast<std::size_t>(Ineligible::Count)>;
+		static Names shown{};
+		static Names hidden{};
 		const auto i = static_cast<std::size_t>(a_reason);
-		if (i >= logged.size() || logged[i].load(std::memory_order_relaxed) >= kNamesPerReason)
+		const auto full = [i](const Names& a_names) { return a_names[i].load(std::memory_order_relaxed) >= kNamesPerReason; };
+		if (i >= shown.size() || (full(shown) && full(hidden)))
 			return;
 		const auto leaf = mirror.Leaf(a_geometry);
-		if (!leaf || logged[i].fetch_add(1, std::memory_order_relaxed) >= kNamesPerReason)
+		if (!leaf)
+			return;
+		bool isHidden = false;
+		const void* key = a_geometry;
+		for (const auto* record = mirror.Node(key); record && !isHidden; key = record->parent, record = key ? mirror.Node(key) : nullptr)
+			isHidden = HiddenForWalk(key, *record);
+		auto& names = isHidden ? hidden : shown;
+		if (names[i].fetch_add(1, std::memory_order_relaxed) >= kNamesPerReason)
 			return;
 		const auto reject = ShadowCasterReject(leaf);
 		const bool caster = reject == ShadowReject::None || reject == ShadowReject::VolumetricOnly;
-		logger::info("[DCLF] '{}' under '{}' is not drawn: {}; {} (the first {} of each reason are named)", leaf.node->name ? leaf.node->name : "",
-			leaf.parent && leaf.parent->name ? leaf.parent->name : "", kIneligibleNames[i],
-			a_shadowOnly ? "its shadow is" : caster ? "nor is its shadow" : "it casts no shadow", kNamesPerReason);
+		const char* shadow = caster ? "nor is its shadow" : "it casts no shadow";
+		if (a_shadowOnly)
+			shadow = "its shadow is";
+		logger::info("[DCLF] '{}' under '{}' {}: {}; {} (the first {} of each reason are named)", leaf.node->name ? leaf.node->name : "",
+			leaf.parent && leaf.parent->name ? leaf.parent->name : "", isHidden ? "is hidden now and would not be drawn" : "is not drawn", kIneligibleNames[i],
+			shadow, kNamesPerReason);
 	}
 
 	void Coordinator::UpdateEntryCandidates(bool a_full)
