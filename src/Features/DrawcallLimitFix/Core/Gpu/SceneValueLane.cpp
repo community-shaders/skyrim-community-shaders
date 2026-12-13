@@ -63,9 +63,10 @@ namespace DCLF::ScenePublish::ValueLane
 		template <class Read>
 		bool Log(const void* a_key, std::uint64_t a_number, bool a_always, Read&& a_read)
 		{
-			const auto found = Next(a_key, a_number, a_read);
+			auto found = Next(a_key, a_number, a_read);
 			if (found.repeats && !a_always)
 				return false;
+			found.write.after = SceneCapture::NextSequence();
 			(void)Logs::Append(found.write, found.bytes);
 			return true;
 		}

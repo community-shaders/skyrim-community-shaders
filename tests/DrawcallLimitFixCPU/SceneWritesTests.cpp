@@ -6,6 +6,11 @@
 
 #include <ORGModuleServices/Async/ThreadLogs.h>
 
+#ifndef NOMINMAX
+#	define NOMINMAX
+#endif
+#include <Windows.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -172,6 +177,7 @@ namespace
 		BeginLater,     // an attach says that it is under way after it read its values
 		AppliedLater,   // a hook reads how far the tree is after the version
 		NotItsOwn,      // a hook's thread attached something that the hook doesn't know
+		OneNumber,      // a hook's values have no number of their own
 		NoEnds          // the lane takes whatever has a value as in the world
 	};
 	Wrong g_wrong = Wrong::None;
@@ -249,12 +255,15 @@ namespace
 		Out out;
 		std::vector<LatestValues<Types>::OwedRead> owed;
 		int next = 2;             // the next value written
-		int depth = 0;            // how many threads are stopped
-		bool editing = false;     // one of them edits the graph, or needs it to stay as it is
+		bool editing = false;     // a thread edits the graph
+		int walks = 0;            // threads that update a subtree: the engine doesn't take one apart meanwhile
+		bool cutting = false;     // the main thread is at its cut
 		std::uint64_t time = 0;
 
-		explicit World(unsigned a_seed) :
-			random(a_seed)
+		const bool narrow;  // all that happens, happens to two objects, so that many threads meet at one value
+
+		World(unsigned a_seed, bool a_narrow) :
+			random(a_seed), narrow(a_narrow)
 		{
 			for (int n = 0; n < 4; ++n)
 				properties.push_back(std::make_unique<Property>());
@@ -277,6 +286,7 @@ namespace
 		{
 			(void)Logs::TakeAll([](const auto&, auto) {});
 		}
+		int Any() { return narrow ? 1 + Pick(2) : 1 + Pick(13); }
 		int Pick(int a_count) { return static_cast<int>(random() % static_cast<unsigned>(a_count)); }
 		bool InWorld(const Object& a_object)
 		{
@@ -293,39 +303,105 @@ namespace
 				Under(*child, a_visit);
 		}
 
-		/** @brief Between two steps of a thread: what others do meanwhile. */
+		// ---- The engine's threads: fibers, each of which may stop at any Step while others go on ----
+
+		struct Thread
+		{
+			World* world = nullptr;
+			void* fiber = nullptr;
+			std::function<void()> runs;
+			bool done = false;
+		};
+		std::vector<std::unique_ptr<Thread>> running;
+		Thread* current = nullptr;  // null: the test itself, or nothing runs beside it
+		void* scheduler = nullptr;
+		bool forced = false;  // the test says who goes on: every Step stops
+
+		static void __stdcall Run(void* a_thread)
+		{
+			auto& thread = *static_cast<Thread*>(a_thread);
+			thread.runs();
+			thread.done = true;
+			thread.world->Stop();
+		}
+		void Stop() { SwitchToFiber(scheduler); }
+		/** @brief Between two steps of a thread: others may go on meanwhile. */
 		void Step()
 		{
-			if (depth >= 3 || Pick(4))
+			if (current && (forced || Pick(3) == 0))
+				Stop();
+		}
+		Thread& Start(std::function<void()> a_runs)
+		{
+			scheduler = GetCurrentFiber();
+			auto& thread = *running.emplace_back(std::make_unique<Thread>());
+			thread.world = this;
+			thread.runs = std::move(a_runs);
+			thread.fiber = CreateFiber(64 * 1024, &Run, &thread);
+			Require(thread.fiber, "no fiber");
+			return thread;
+		}
+		/** @brief a_thread goes on to its next stop. */
+		void Resume(Thread& a_thread)
+		{
+			current = &a_thread;
+			SwitchToFiber(a_thread.fiber);
+			current = nullptr;
+			if (!a_thread.done)
 				return;
-			++depth;
-			for (int n = Pick(3); n >= 0; --n)
-				One();
-			--depth;
+			DeleteFiber(a_thread.fiber);
+			std::erase_if(running, [&](const auto& a_one) { return a_one.get() == &a_thread; });
+		}
+		/** @brief a_thread goes on until a_holds, or to its end without one. */
+		void Until(Thread& a_thread, const std::function<bool()>& a_holds)
+		{
+			while (!a_holds()) {
+				Require(std::ranges::any_of(running, [&](const auto& a_one) { return a_one.get() == &a_thread; }), "a thread ended before its stop");
+				Resume(a_thread);
+			}
+		}
+		void Finish(Thread& a_thread)
+		{
+			while (std::ranges::any_of(running, [&](const auto& a_one) { return a_one.get() == &a_thread; }))
+				Resume(a_thread);
+		}
+		/** @brief a_count threads, a few at a time, in any order of their steps. */
+		void Threads(int a_count)
+		{
+			while (a_count || !running.empty()) {
+				if (a_count && (running.empty() || (running.size() < 5 && Pick(4) == 0))) {
+					(void)Start([this] { One(); });
+					--a_count;
+				}
+				Resume(*running[static_cast<std::size_t>(Pick(static_cast<int>(running.size())))]);
+			}
 		}
 		void One()
 		{
-			switch (Pick(editing ? 7 : 10)) {
+			switch (Pick(editing || walks ? 7 : 10)) {
 			case 0:
 			case 1:
 				if (!passing)
 					Pass();
 				break;
 			case 2:
-				Cut();
+				if (!std::exchange(cutting, true)) {
+					Cut();
+					cutting = false;
+				}
 				break;
 			case 3:
 			case 4:
-				Update(*objects[1 + Pick(13)], ++threads, nullptr);
+				Update(*objects[Any()], ++threads, nullptr);
 				break;
 			case 5:
 				WriteProperty(*properties[Pick(4)]);
 				break;
 			case 6:
-				Move(*objects[1 + Pick(13)]);
+				Move(*objects[Any()]);
 				break;
 			case 7:
-				Swap(*objects[1 + 2 * Pick(6)]);
+				Swap(*objects[narrow ? 1 : 1 + 2 * Pick(6)]);
 				break;
 			default:
 				Edit();
@@ -363,11 +439,13 @@ namespace
 		void Log(const void* a_key, std::uint64_t a_number, bool a_always, ReadValue&& a_read)
 		{
 			bool repeats = false;
-			const auto write = Ordered(a_key, a_number, repeats, a_read);
+			auto write = Ordered(a_key, a_number, repeats, a_read);
 			if (repeats && !a_always) {
 				++leftOut;
 				return;
 			}
+			write.after = g_wrong == Wrong::OneNumber ? a_number : ++number;
+			Step();
 			std::vector<std::byte> bytes;
 			if constexpr (requires { write.value.place; })
 				bytes = BytesOf(write.value.place);
@@ -379,7 +457,7 @@ namespace
 			bytes.resize(static_cast<std::size_t>(a_place % 4));
 			return bytes;
 		}
-		std::uint64_t leftOut = 0;
+		std::uint64_t leftOut = 0, seeds = 0;
 		void Read(const void* a_key, bool a_geometry, bool a_watched, std::uint64_t a_number, bool a_always = false)
 		{
 			Step();
@@ -423,14 +501,13 @@ namespace
 				early = ++number;
 			const void* const reference = a_object.Reference();
 			const int value = ++next;
-			// The engine doesn't take a subtree apart while it updates it.
-			const bool outer = std::exchange(editing, true);
+			++walks;
 			Under(a_object, [&](Object& a_at) {
 				a_at.place = a_at.bound = value;
 				a_at.updated = true;
 				Step();
 			});
-			editing = outer;
+			--walks;
 			if (early) {
 				const auto version = tree.Read();
 				(void)Logs::Append(PublishKey(
@@ -522,6 +599,7 @@ namespace
 					const auto write = Ordered(a_of, a_number, repeats, a_read);
 					if (!repeats || g_wrong != Wrong::RepeatsSeed)
 						a_out.push_back(write);
+					++seeds;
 					return write.value;
 				};
 				if (watched)
@@ -548,15 +626,34 @@ namespace
 			if (a_own)
 				*a_own = { a_number, std::move(attached) };
 		}
+		/** @brief The engine hangs a_object under a_above, and the hook after it. Whether that brought it into the world. */
+		bool Attach(Object& a_object, Object& a_above, std::uint32_t a_thread, OwnAttach& a_own)
+		{
+			a_above.children.push_back(&a_object);
+			a_object.parent = &a_above;
+			Step();
+			const auto hold = Hold();
+			const auto taken = Number();
+			const bool sends = InWorld(a_object);
+			if (sends)
+				Send(a_object, taken, a_thread, &a_own);
+			LetGo(hold);
+			return sends;
+		}
 		/** @brief An attach, a detach or a move, with its hooks. */
 		void Edit()
 		{
 			editing = true;
-			auto& object = *objects[1 + Pick(13)];
+			const auto change = [&] {
+				while (walks)
+					Stop();
+			};
+			auto& object = *objects[Any()];
 			if (object.parent) {
 				Object& parent = *object.parent;
 				inbox.push_back({ { TreeMessage::Kind::Leaving, ++number, &object }, {} });
 				Step();
+				change();
 				std::erase(parent.children, &object);
 				object.parent = nullptr;
 				object.updated = false;
@@ -569,25 +666,18 @@ namespace
 			for (const Object* at = &above; at; at = at->parent)
 				cycle |= at == &object;
 			if (!cycle && Pick(3)) {
-				above.children.push_back(&object);
-				object.parent = &above;
-				Step();
-				const auto hold = Hold();
-				const auto taken = Number();
+				change();
 				const auto thread = ++threads;
 				OwnAttach own{ 0, AttachedObjects(std::vector<Record>{}) };
-				const bool sends = InWorld(object);
-				if (sends)
-					Send(object, taken, thread, &own);
-				LetGo(hold);
+				const bool sends = Attach(object, above, thread, own);
 				editing = false;
 				Step();
 				if (Pick(3)) {
 					const bool itself = sends && Pick(2);
 					Update(object, itself || g_wrong == Wrong::NotItsOwn ? thread : ++threads, itself ? &own : nullptr);
 				}
-			}
-			editing = false;
+			} else
+				editing = false;
 		}
 
 		// ---- The lane and the main thread ----
@@ -661,8 +751,7 @@ namespace
 
 		void Check()
 		{
-			Require(depth == 0 && holds.empty(), "the test is over early");
-			depth = 3;  // nothing comes between any more
+			Require(running.empty() && holds.empty() && !editing && !walks, "the test is over early");
 			Pass();
 			Cut();
 			Pass();
@@ -705,23 +794,45 @@ namespace
 			for (const auto& [key, value] : out.properties)
 				Require(values.Find<Types::kProperty>(key)->alpha == value.alpha && values.Find<Types::kProperty>(key)->flags == value.flags, "a reader missed a property");
 			Require(out.places.size() == values.Size<Types::kPlace>() && out.pointers.size() == values.Size<Types::kPointers>(), "a reader has more or less");
-			depth = 0;
 		}
 	};
 
-	void EveryOrder(unsigned a_from, unsigned a_to)
+	/**
+	* @brief A hook takes its number and stops. An attach with a later number reads the old value. Another write comes, and the first hook reads and
+	* logs it. The lane has no object for it yet. The second hook finds what the first one did and logs nothing.
+	*/
+	void LateRead()
+	{
+		g_case = "a late read";
+		World world(1, false);
+		auto& node = *world.objects[2];  // a fade node
+		node.bound = 10;
+		world.forced = true;
+		auto& first = world.Start([&] { world.Move(node); });
+		const auto before = world.number;
+		world.Until(first, [&] { return world.number > before; });
+		World::OwnAttach own{ 0, AttachedObjects(std::vector<Record>{}) };
+		auto& attach = world.Start([&] { (void)world.Attach(node, *world.objects[0], ++world.threads, own); });
+		world.Until(attach, [&, read = world.seeds] { return world.seeds > read; });
+		auto& second = world.Start([&] { world.Move(node); });
+		const auto taken = world.number;
+		world.Until(second, [&] { return world.number > taken; });
+		world.Finish(first);
+		world.Pass();
+		world.Finish(second);
+		world.Finish(attach);
+		world.Check();
+	}
+
+	void EveryOrder(unsigned a_from, unsigned a_to, bool a_narrow)
 	{
 		LatestValues<Types>::Counts all;
 		std::uint64_t leftOut = 0, whole = 0;
 		for (auto seed = a_from; seed < a_to; ++seed) {
-			g_case = "seed " + std::to_string(seed);
-			World world(seed);
+			g_case = (a_narrow ? "narrow seed " : "seed ") + std::to_string(seed);
+			World world(seed, a_narrow);
 			for (int round = 0; round < 4; ++round) {
-				for (int n = 0; n < 12; ++n) {
-					world.depth = 1;
-					world.One();
-				}
-				world.depth = 0;
+				world.Threads(24);
 				world.Check();
 			}
 			all.owed += world.values.counts.owed;
@@ -735,7 +846,7 @@ namespace
 		if (g_wrong == Wrong::None) {
 			std::printf("owed %llu, waited %llu, refused %llu, older %llu, same %llu, left out %llu, no attach under way %llu\n", static_cast<unsigned long long>(all.owed), static_cast<unsigned long long>(all.waited),
 				static_cast<unsigned long long>(all.refused), static_cast<unsigned long long>(all.older), static_cast<unsigned long long>(all.same), static_cast<unsigned long long>(leftOut), static_cast<unsigned long long>(whole));
-			Require(all.owed && all.waited && all.refused && all.older && all.same && leftOut && whole, "the orders don't reach every case");
+			Require(a_narrow || (all.owed && all.waited && all.refused && all.older && all.same && leftOut && whole), "the orders don't reach every case");
 		}
 	}
 }
@@ -744,7 +855,11 @@ int main(int a_count, char** a_arguments)
 {
 	if (a_count > 1)
 		g_wrong = static_cast<Wrong>(std::atoi(a_arguments[1]));
-	EveryOrder(0, 4000);
+	(void)ConvertThreadToFiber(nullptr);
+	const unsigned from = a_count > 2 ? std::atoi(a_arguments[2]) : 0, to = a_count > 3 ? std::atoi(a_arguments[3]) : 4000;
+	LateRead();
+	EveryOrder(from, to, true);
+	EveryOrder(from, to, false);
 	std::puts("SceneWritesTests: passed");
 	return 0;
 }

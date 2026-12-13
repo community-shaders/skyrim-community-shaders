@@ -27,8 +27,9 @@
 * A write hook that knows its object reports its value (ObjectWrite). One that knows a key only, such as a reference, reads what the newest
 * tree lists under it, and logs the key as well (KeyWrite). Each such call has a number, from the counter that numbers the attaches too, taken
 * after the engine's write and before any read. The lane, which knows every attach, sees by it what a hook could not:
-* - A value of an object that isn't in the world yet waits while an attach with a lower number may be on its way. One with a higher
-*   number reads the value itself.
+* - A value of an object that isn't in the world yet waits while an attach numbered below the read's end may be on its way. One with a higher
+*   number reads the value itself. The call's number wouldn't do: an attach that read an older value can be numbered between the two, and
+*   the hook that wrote the newer one logs nothing, because this read found it first.
 * - A key's publish looked in a tree that may lack an object. When the object comes with a value read before that publish, the object is owed:
 *   the next hook that names it reads it, or the main thread before its next cut.
 */
@@ -40,6 +41,8 @@ namespace DCLF::ScenePublish
 	{
 		const void* key = nullptr;
 		std::uint64_t number = 0;
+		// Taken after the read: an attach with a higher one read the value after this read did. An attach's own values need none.
+		std::uint64_t after = 0;
 		std::uint32_t order = 0;
 		V value;
 	};
@@ -492,7 +495,7 @@ namespace DCLF::ScenePublish
 			std::erase_if(a_list, [&](const Waiting<W>& a_waits) {
 				if (TryLog(a_waits.write, a_waits.bytes, a_tree, false, a_out))
 					return true;
-				if (a_waits.write.number >= a_floor)
+				if (a_waits.write.after >= a_floor)
 					return false;
 				++counts.refused;
 				// Out of the world, it needs no value before the attach that brings the next.
