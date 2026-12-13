@@ -560,15 +560,6 @@ namespace RenderGraph::Engine::ImageSpace
 		return state;
 	}
 
-	void Refuse(std::string_view a_reason, std::size_t a_effect, std::string_view a_detail)
-	{
-		auto& state = IS();
-		++state.refused;
-		state.lastRefusal = a_reason;
-		if (auto& log = state.fallbacks[a_effect])
-			log->Report(a_reason, a_detail);
-	}
-
 	std::string NameForLog(std::int32_t a_name)
 	{
 		if (a_name < 0)
@@ -1024,7 +1015,7 @@ namespace RenderGraph::Engine::ImageSpace
 		state.frame = frame;
 		if (frame % 1000 == 0) {
 			const auto& native = NativeSteps::Get();
-			logger::info("[ORG] ImageSpace native: {} steps staged natively, {} declined", native.taken, native.declined);
+			logger::info("[ORG] ImageSpace native: {} steps staged", native.taken);
 		}
 		// Last frame's post segments were submitted at their end taps, so their constant chunks are no longer read.
 		state.postKeep.clear();

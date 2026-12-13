@@ -136,9 +136,6 @@ namespace RenderGraph::Engine::ImageSpace
 			return ldr && a_slot >= 3 && a_slot <= 7;
 		}
 
-		/** @brief How often the image-based flares' blur loops may repeat a draw (the engine's count is 3 by default). A later repeat has no pass. */
-		constexpr std::uint32_t kIblfRepeats = 4;
-
 		std::array<bool, ChainGroup::kCount> ChainGroupsOn(const Frame::PostFields& a_post);
 
 		std::string ChainGroupName(std::uint8_t a_group)
@@ -175,8 +172,6 @@ namespace RenderGraph::Engine::ImageSpace
 				return "the frozen background's copy";
 			case kLensFlare:
 				return "the lens flares";
-			case kIblf:
-				return "the image-based lens flares";
 			case kSaoCs:
 				return "the compute SAO";
 			default:
@@ -239,8 +234,6 @@ namespace RenderGraph::Engine::ImageSpace
 			on[ChainGroup::kComposite] = true;
 			// The engine draws lens flares only for the lights it sees this frame, which Begin cannot know. Gated, so frames without them skip.
 			on[ChainGroup::kLensFlare] = true;
-			// CS turns the image-based flares off at init, and only the console turns them on, at any frame. Gated, so frames without them skip.
-			on[ChainGroup::kIblf] = true;
 			// The compute SAO runs while its helper's flag is set, which the console's ToggleSAOCS flips at any time. Gated, so frames without it skip.
 			on[ChainGroup::kSaoCs] = true;
 			for (std::uint32_t slot = 0; slot < 8; ++slot) {
@@ -441,101 +434,15 @@ namespace RenderGraph::Engine::ImageSpace
 				}
 			}
 
-			/** @brief The image-based lens flares' downsamples, flares, blurs and sums. Part 0. */
-			void AddImageBasedFlares()
-			{
-				// The image-based lens flares (AE 0x1414d21b0), first in RenderPreTonemapComposites. CS turns them off at init (Hooks.cpp), so only
-				// the console's ToggleIBLF reaches them. Every step reads and writes the engine's targets, as the engine does. Each downsample
-				// blends in last frame's result from the other target of its ping-pong pair (by frame counter), moved by the motion vectors.
-				// The sum ends in kHDR_BLURSWAP, which the lens flare forms of the composite read. All viewports are the whole target.
-				{
-					constexpr std::uint32_t kAdd = PackBlend(5, 0, 2, 0);
-					const auto ping = [](std::int32_t a_first, std::uint32_t a_parity) { return a_first + static_cast<std::int32_t>(a_parity); };
-					// a_history is the downsample's other ping-pong target, or -1 for a step without it. The engine samples t0 linear with a border.
-					const auto iblf = [&](E::ImageSpaceEffectEnum a_effect, std::string a_name, std::int32_t a_in, std::int32_t a_out, std::uint32_t a_repeat,
-										  std::int32_t a_history = -1, StepSampler a_sampler = StepSampler{ 4, 1 }, std::uint32_t a_blend = PackBlend(0, 0, 2, 0)) {
-						StepDesc d{ .name = std::move(a_name), .output = Engine(a_out), .blend = a_blend };
-						d.inputs[0] = Engine(a_in);
-						d.samplers[0] = a_sampler;
-						if (a_history >= 0) {
-							d.inputs[1] = Engine(a_history);
-							d.inputs[2] = Engine(T::kMOTION_VECTOR);
-							d.samplers[1] = kLinear;
-							d.samplers[2] = kLinear;
-						}
-						Add(0, ChainGroup::kIblf, WorldScope::Iblf, a_effect, Variant::Iblf(a_in, a_out, a_repeat), std::move(d));
-					};
-					constexpr std::int32_t kLights = T::kIBLENSFLARES_LIGHTS_FILTER, k4x4 = T::kIBLENSFLARES_DOWNSAMPLE_4X_4X_PING,
-										   k16x4 = T::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_PING, k16x4Blur = T::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_BLUR,
-										   k16x4Swap = T::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_BLUR_SWAP, k32x4 = T::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_PING,
-										   k32x4Blur = T::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_BLUR, k32x4Swap = T::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_BLUR_SWAP,
-										   k16x16 = T::kIBLENSFLARES_DOWNSAMPLE_16X_16X_PING, k16x16Swap = T::kIBLENSFLARES_DOWNSAMPLE_16X_16X_SWAP;
-					// The first downsample, of kMAIN. The compute form runs while bEnableDownsampleComputeShader is on (the default), with a linear
-					// clamp sampler at s0. The raster form samples with a border.
-					for (std::uint32_t p = 0; p < 2; ++p) {
-						iblf(E::ISDownsample, fmt::format("iblf.downsample0.p{}", p), T::kMAIN, ping(k4x4, p), 0, ping(k4x4, 1 - p));
-						iblf(E::ISDownsampleCS, fmt::format("iblf.downsample0.cs.p{}", p), T::kMAIN, ping(k4x4, p), 0, ping(k4x4, 1 - p), kLinear);
-					}
-					for (std::uint32_t p = 0; p < 2; ++p)
-						iblf(E::ISIBLensFlares, fmt::format("iblf.flares0.p{}", p), ping(k4x4, p), kLights, 0);
-					for (std::uint32_t p = 0; p < 2; ++p)
-						iblf(E::ISDownsample, fmt::format("iblf.downsample1.p{}", p), kLights, ping(k16x4, p), 0, ping(k16x4, 1 - p));
-					for (std::uint32_t p = 0; p < 2; ++p)
-						iblf(E::ISIBLensFlares, fmt::format("iblf.flares1.p{}", p), ping(k16x4, p), k16x4Blur, 0);
-					for (std::uint32_t p = 0; p < 2; ++p)
-						iblf(E::ISDownsample, fmt::format("iblf.downsample2.p{}", p), k16x4Blur, ping(k32x4, p), 0, ping(k32x4, 1 - p));
-					// The lights' blur goes through two of the HDR effect's targets, which the HDR effect writes again later in the frame.
-					iblf(E::ISBlur, "iblf.blur.lights.h", kLights, T::kHDR_DOWNSAMPLE0, 0);
-					iblf(E::ISBlur, "iblf.blur.lights.v", T::kHDR_DOWNSAMPLE0, T::kHDR_BLURSWAP, 0);
-					for (std::uint32_t p = 0; p < 2; ++p)
-						iblf(E::ISDownsample, fmt::format("iblf.downsample3.p{}", p), T::kHDR_BLURSWAP, ping(k16x16, p), 0, ping(k16x16, 1 - p));
-					for (std::uint32_t p = 0; p < 2; ++p)
-						iblf(E::ISBlur, fmt::format("iblf.blur.16x16.h.p{}", p), ping(k16x16, p), k16x16Swap, 0);
-					iblf(E::ISBlur, "iblf.blur.16x16.v", k16x16Swap, T::kHDR_DOWNSAMPLE1, 0);
-					// Two blur loops of the engine's count. The second loop's first blur reads the 32x4 downsample, its later ones the swap.
-					for (std::uint32_t i = 0; i < kIblfRepeats; ++i) {
-						iblf(E::ISBlur, fmt::format("iblf.blur.16x4.h{}", i), k16x4Blur, k16x4Swap, i);
-						iblf(E::ISBlur, fmt::format("iblf.blur.16x4.v{}", i), k16x4Swap, k16x4Blur, i);
-					}
-					for (std::uint32_t i = 0; i < kIblfRepeats; ++i) {
-						if (i == 0)
-							for (std::uint32_t p = 0; p < 2; ++p)
-								iblf(E::ISBlur, fmt::format("iblf.blur.32x4.v0.p{}", p), ping(k32x4, p), k32x4Blur, 0);
-						else
-							iblf(E::ISBlur, fmt::format("iblf.blur.32x4.v{}", i), k32x4Swap, k32x4Blur, i - 1);
-						iblf(E::ISBlur, fmt::format("iblf.blur.32x4.h{}", i), k32x4Blur, k32x4Swap, i);
-					}
-					// The sum: three additive copies (ImageSpaceManager::RenderEffect with effect 35), linear at s0.
-					iblf(E::ISCopyDynamicFetchDisabled, "iblf.sum.16x16", T::kHDR_DOWNSAMPLE1, T::kHDR_BLURSWAP, 0, -1, kLinear, kAdd);
-					iblf(E::ISCopyDynamicFetchDisabled, "iblf.sum.32x4", k32x4Swap, k16x4Blur, 0, -1, kLinear, kAdd);
-					iblf(E::ISCopyDynamicFetchDisabled, "iblf.sum.16x4", k16x4Blur, T::kHDR_BLURSWAP, 0, -1, kLinear, kAdd);
-				}
-			}
-
-			/** @brief The VL and lens flare composite into kMAIN. Part 0. */
+			/** @brief The VL composite into kMAIN. Part 0. */
 			void AddComposites()
 			{
-				// The composite at the render size (AE 0x1414d45f0), additive into kMAIN: t0 the VL of the frame's parity, t1 the image-based
-				// flares' sum. The engine picks the form from what is on: VL alone, the flares alone, or both.
+				// The composite at the render size (AE 0x1414d45f0), additive into kMAIN: t0 the VL of the frame's parity.
 				for (std::uint16_t p = 0; p < 2; ++p) {
 					StepDesc d{ .name = fmt::format("composite.vl.p{}", p), .output = Engine(T::kMAIN), .blend = PackBlend(5, 0, 2, 0), .area = StepArea::Render };
 					d.inputs[0] = Engine(T::kIMAGESPACE_VOLUMETRIC_LIGHTING + p);
 					d.samplers[0] = kLinear;
 					Add(0, ChainGroup::kComposite, WorldScope::Composite, E::ISCompositeVolumetricLighting, p, std::move(d));
-				}
-				{
-					StepDesc d{ .name = "composite.lf", .output = Engine(T::kMAIN), .blend = PackBlend(5, 0, 2, 0), .area = StepArea::Render };
-					d.inputs[1] = Engine(T::kHDR_BLURSWAP);
-					d.samplers[1] = kLinear;
-					Add(0, ChainGroup::kComposite, WorldScope::Composite, E::ISCompositeLensFlare, 0, std::move(d));
-				}
-				for (std::uint16_t p = 0; p < 2; ++p) {
-					StepDesc d{ .name = fmt::format("composite.lfvl.p{}", p), .output = Engine(T::kMAIN), .blend = PackBlend(5, 0, 2, 0), .area = StepArea::Render };
-					d.inputs[0] = Engine(T::kIMAGESPACE_VOLUMETRIC_LIGHTING + p);
-					d.inputs[1] = Engine(T::kHDR_BLURSWAP);
-					d.samplers[0] = kLinear;
-					d.samplers[1] = kLinear;
-					Add(0, ChainGroup::kComposite, WorldScope::Composite, E::ISCompositeLensFlareVolumetricLighting, p, std::move(d));
 				}
 			}
 
@@ -1121,7 +1028,6 @@ namespace RenderGraph::Engine::ImageSpace
 			ChainStepList list(chain);
 			list.AddSaoCs();
 			list.AddLensFlares();
-			list.AddImageBasedFlares();
 			list.AddComposites();
 			list.AddPreTonemapSlots();
 			list.AddHdrCopy();
@@ -1148,23 +1054,7 @@ namespace RenderGraph::Engine::ImageSpace
 			Nothing,
 		};
 
-		/**
-		* @brief An image-based flare draw's variant (Variant::Iblf) from the targets the engine bound for it: t0 and the render target, or
-		* u0 for the compute downsample. Counts the frame's repeats of the pair. kIblfNoStep for a target no step names.
-		*/
-		std::uint16_t IblfVariantNow(Effects::ImageSpaceEffectEnum a_effect)
-		{
-			const bool compute = CoveredEffect(a_effect).compute;
-			std::int32_t input = -1, output = -1;
-			StepSource::DrawTargets(compute, input, output);
-			const auto plain = [](std::int32_t a_name) { return a_name >= 0 && a_name < 0x7f; };
-			if (!plain(input) || !plain(output))
-				return Variant::kIblfNoStep;
-			const auto repeat = Chain().iblfDraws[{ static_cast<std::int32_t>(a_effect), input, output }]++;
-			return repeat < kIblfRepeats ? Variant::Iblf(input, output, repeat) : Variant::kIblfNoStep;
-		}
-
-		/** @brief A chain draw's key from the engine's parity globals and the frame state. Only the image-based flares' variants name targets. */
+		/** @brief A chain draw's key from the engine's parity globals and the frame state. */
 		ChainDraw ChainKeyOf(Effects::ImageSpaceEffectEnum a_effect, StepKey& a_key, std::uint8_t& a_group)
 		{
 			using E = Effects;
@@ -1172,21 +1062,8 @@ namespace RenderGraph::Engine::ImageSpace
 			if (chain.inComposites && !chain.inEndOfFrame) {
 				switch (a_effect) {
 				case E::ISCompositeVolumetricLighting:
-				case E::ISCompositeLensFlareVolumetricLighting:
 					a_group = ChainGroup::kComposite;
 					a_key = { WorldScope::Composite, a_effect, static_cast<std::uint16_t>(Frame::PostChain::VolumetricParity()) };
-					return ChainDraw::Step;
-				case E::ISCompositeLensFlare:
-					a_group = ChainGroup::kComposite;
-					a_key = { WorldScope::Composite, a_effect, 0 };
-					return ChainDraw::Step;
-				case E::ISDownsample:
-				case E::ISDownsampleCS:
-				case E::ISIBLensFlares:
-				case E::ISBlur:
-				case E::ISCopyDynamicFetchDisabled:
-					a_group = ChainGroup::kIblf;
-					a_key = { WorldScope::Iblf, a_effect, IblfVariantNow(a_effect) };
 					return ChainDraw::Step;
 				default:
 					return ChainDraw::Unknown;
@@ -1290,28 +1167,6 @@ namespace RenderGraph::Engine::ImageSpace
 		static_assert(sizeof(LensFlareSpriteRecord) == kLatchStride);
 
 		/**
-		* @brief Logs once a session when the engine's target or blend at a lens flare pass differs from its step's. The step's are from the
-		* engine's code (SE 100274 and its callees), so a difference means that reading is wrong.
-		*/
-		void CheckLensFlareState(Effects::ImageSpaceEffectEnum a_effect)
-		{
-			auto& chain = Chain();
-			const bool sprite = a_effect == Effects::ISLensFlare;
-			auto& checked = sprite ? chain.lensSpriteChecked : chain.lensVisibilityChecked;
-			if (checked)
-				return;
-			checked = true;
-			const auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-			const auto target = static_cast<std::int32_t>(shadow.renderTargets[0]);
-			const std::int32_t plannedTarget = sprite ? RE::RENDER_TARGET::kMAIN : RE::RENDER_TARGET::kLENSFLAREVIS;
-			const std::uint32_t plannedMode = sprite ? 5 : 0, plannedWrite = sprite ? 2 : 5;
-			if (target != plannedTarget || shadow.alphaBlendMode != plannedMode || shadow.alphaBlendWriteMode != plannedWrite)
-				logger::error("[ORG] ImageSpace: the engine's {} writes rt{} with blend mode {} and write mode {}; CS's step writes rt{} with {} and {}",
-					CoveredEffect(a_effect).effectName, target, shadow.alphaBlendMode, shadow.alphaBlendWriteMode, plannedTarget,
-					plannedMode, plannedWrite);
-		}
-
-		/**
 		* @brief Stages one lens flare sprite: its record in the next record entry, and the sprite pass opened for every sprite so far.
 		* The batch stays open across the sprites' scopes (LeaveScope), so the pass opens once a run with all of them.
 		*/
@@ -1346,14 +1201,13 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			const auto draw = StepSource::DrawGeometry();
 			const auto* shape = static_cast<const DCLF::Family::TriShape*>(draw.shape);
-			const auto start = draw.start, triangles = draw.triangles, topology = draw.topology;
 			ID3D11ShaderResourceView* view = nullptr;
 			std::int32_t input = -1;
 			StepSource::SpriteTexture(input, view);
 			DCLF::Family::Geometry geometry;
 			auto owners = std::make_shared<DCLF::Family::Owners>();
 			std::string detail;
-			const auto result = DCLF::Family::LatchGeometry(shape, start, triangles, ~std::uint64_t(0), topology, geometry, *owners, &detail);
+			const auto result = DCLF::Family::LatchGeometry(shape, 0, draw.triangles, ~std::uint64_t(0), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, *owners, &detail);
 			if (result != DCLF::Family::GeometryResult::Ok) {
 				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment,
 					fmt::format("a lens flare sprite's quad could not be staged: {} ({}); it draws nothing", DCLF::Family::ReasonOf(result), detail));
@@ -1689,7 +1543,6 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		auto& state = IS();
 		auto& chain = Chain();
-		const auto id = kEffects[a_effect].id;
 		const auto segment = Frame::SegmentId::Post;
 		auto key = a_key;
 		const auto group = a_group;
@@ -1740,11 +1593,6 @@ namespace RenderGraph::Engine::ImageSpace
 			Frame::Driver::NoteStepLag(segment, client.id, what());
 			return true;
 		}
-		// The water form's first two targets are CS's, so only its water history is compared.
-		if (id == Effects::ISTemporalAA_Water)
-			if (const auto* spec = part.SpecOf(entry))
-				CheckStepState(a_effect, *spec,
-					{ -1, -1, static_cast<std::int32_t>(Variant::HighParity(part.keys[entry].variant) ? RE::RENDER_TARGET::kTEMPORAL_AA_WATER_2 : RE::RENDER_TARGET::kTEMPORAL_AA_WATER_1) });
 		const auto staged = client.batch.size();
 		const bool taken = StageStep(client, entry, part.SpecOf(entry), a_effect, a_compute, a_groups);
 		// A draw of only the dynamic-resolution part into the scratch target takes the image's copy first.
@@ -1790,9 +1638,6 @@ namespace RenderGraph::Engine::ImageSpace
 			Frame::Driver::NoteStepLag(segment, client.id, what());
 			return true;
 		}
-		// A native step applies no engine state, so there is nothing bound to check.
-		if (StepSource::EngineStateBound())
-			CheckLensFlareState(id);
 		if (id == Effects::ISLensFlareVisibility)
 			return StageStep(client, entry, part.SpecOf(entry), a_effect, false, {});
 		StageLensFlareSprite(client, entry, *part.SpecOf(entry), part.count);

@@ -458,15 +458,8 @@ namespace RenderGraph::Engine::ImageSpace
 	FrameAnchors::ClientDesc PartClientDesc(std::size_t a_part, std::vector<FrameAnchors::PassDesc> a_passes);
 
 	/**
-	* @brief Captures the constants the engine bound for the step and stages them for its pass. Withholds the engine's draw.
+	* @brief Stages the armed step's constants for its pass.
 	* a_spec is the entry's spec in the build the frame runs, or null for a copy.
 	*/
 	bool StageStep(PostClient& a_client, std::uint32_t a_entry, const Spec* a_spec, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
-
-	/**
-	* @brief Logs once a session per effect where the engine's state at a draw differs from its step's: the engine targets the step
-	* writes (a_targets, -1 to skip one), the blend, the depth-stencil state and the samplers of the slots it reads. The steps' states
-	* are read from the engine's code, so a difference means that reading is wrong. Render owner.
-	*/
-	void CheckStepState(std::size_t a_effect, const Spec& a_spec, const std::array<std::int32_t, kMaxTargets>& a_targets);
 }

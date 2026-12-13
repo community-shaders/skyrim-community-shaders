@@ -11,8 +11,8 @@
 namespace RenderGraph::Engine::ImageSpace
 {
 	/**
-	* @brief ImageSpace steps without the engine's draw: a covered draw is staged from rows computed from the engine's param, and the
-	* engine's Render returns at once. Steps NativeStepNow declines stay the capture's.
+	* @brief ImageSpace steps without the engine's draw: a draw is staged from rows computed from the engine's param, and the engine's
+	* Render does not run.
 	*/
 	namespace NativeSteps
 	{
@@ -30,12 +30,11 @@ namespace RenderGraph::Engine::ImageSpace
 
 		struct State
 		{
-			bool armed = false;  // StageStep stages rows from here, not from a capture
-			bool computeRows = false;  // with armed, a compute step's CS b0 rows are these (the native post chain), not the engine's buffer
-			bool fullViewport = false;  // with armed, a StepArea::Dynamic step draws the whole output (NativePost's dynamicViewport)
-			bool boundTargets = false;  // with armed, an explicit Render's step: its caller bound the targets and t0 in the shadow state
-			ID3D11ShaderResourceView* flowSource = nullptr;  // with armed, a flow copy's source (native water work), not the shadow state's
-			const std::array<ID3D11ShaderResourceView*, kMaxSlots>* masks = nullptr;  // with armed, a face tint bake's mask views (StageFaceTint)
+			bool computeRows = false;                                                 // a compute step's CS b0 rows are these (the native post chain), not the engine's buffer
+			bool fullViewport = false;                                                // a StepArea::Dynamic step draws the whole output (NativePost's dynamicViewport)
+			bool boundTargets = false;                                                // an explicit Render's step: its caller bound the targets and t0 in the shadow state
+			ID3D11ShaderResourceView* flowSource = nullptr;                           // a flow copy's source (native water work), not the shadow state's
+			const std::array<ID3D11ShaderResourceView*, kMaxSlots>* masks = nullptr;  // a face tint bake's mask views (StageFaceTint)
 			Rows rows;
 			const RE::BSImagespaceShader* shader = nullptr;  // the step's shader, while armed
 			// A lens flare sprite's draw: its vertex rows, its quad and the texture at slot 0.
@@ -54,7 +53,7 @@ namespace RenderGraph::Engine::ImageSpace
 			std::array<std::byte, kFrameBytes> frame{};
 			Constants::Location frameAt;
 			std::uint64_t frameAtFrame = ~0ull;
-			std::uint64_t taken = 0, declined = 0;
+			std::uint64_t taken = 0;
 		};
 
 		State& Get();
@@ -112,7 +111,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 		const char* BuildSprite(const RE::BSImagespaceShader& a_shader, const void* a_param, const void* a_geometry, State::Sprite& a_out);
 
-		/** @brief A geometry step's quad (a wading ripple): the TriShape's renderer data and its whole index range, as the dispatcher draws it. */
+		/** @brief A geometry step's shape (a wading ripple, a water shape the underwater mask draws): the TriShape's renderer data and its whole index range, as the dispatcher draws it. */
 		const char* BuildShape(const void* a_geometry, State::Sprite& a_out);
 
 		/** @brief The PerFrame bytes for a step: CS's FrameBuffer, uploaded again only when it changed. */

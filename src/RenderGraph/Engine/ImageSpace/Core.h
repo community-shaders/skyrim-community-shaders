@@ -93,8 +93,7 @@ namespace RenderGraph::Engine::ImageSpace
 		// Draws its own geometry, not the quad. Its vertex stage pulls it by device address from the latch.
 		bool geometry = false;
 		bool vertexStage = false;
-		// The vertex shader writes POSITION, not SV_Position, so the engine's draw rasterizes nothing.
-		// We apply the engine state and draw nothing.
+		// The vertex shader writes POSITION, not SV_Position, so the engine's draw rasterizes nothing. CS draws nothing.
 		bool rastersNothing = false;
 		// Bit per slot that holds a loaded texture, not an engine target. Read by the heap index in the draw's latch.
 		std::uint32_t latched = 0;
@@ -158,15 +157,7 @@ namespace RenderGraph::Engine::ImageSpace
 		{ Effects::ISWaterDisplacementRainRipple, "ISWaterDisplacementRainRipple", "ISWaterDisplacement.hlsl", 0, 0, 0, 0, false, 1, false,
 			false, true },
 		{ Effects::ISCompositeVolumetricLighting, "ISCompositeVolumetricLighting", "ISCompositeLensFlareVolumetricLighting.hlsl", 2, 0b01, 2 },
-		{ Effects::ISCompositeLensFlare, "ISCompositeLensFlare", "ISCompositeLensFlareVolumetricLighting.hlsl", 2, 0b10, 2 },
-		{ Effects::ISCompositeLensFlareVolumetricLighting, "ISCompositeLensFlareVolumetricLighting", "ISCompositeLensFlareVolumetricLighting.hlsl", 2, 0b11, 2 },
-		// Image-based lens flares: downsample with jitter compensation, blur, then the flares.
-		{ Effects::ISDownsample, "ISDownsample", "ISDownsample.hlsl", 3, 0b111, 3, 0, false },
-		{ Effects::ISBlur, "ISBlur", "ISBlur.hlsl", 2, 0b01, 2, 0, false },
-		{ Effects::ISIBLensFlares, "ISIBLensFlares", "ISIBLensFlare.hlsl", 1, 0b1, 1, 0, false },
-		// The compute downsamples. ISDownsampleCS is the image-based flares' first downsample, with jitter compensation (t1 last
-		// frame's result, t2 motion vectors). ISDownsampleIgnoreBrightestCS is the SSR mask's at reflection divider 4, without it.
-		{ Effects::ISDownsampleCS, "ISDownsampleCS", "ISDownsampleCS.hlsl", 3, 0b111, 3, 0, true },
+		// The SSR mask's compute downsample, at reflection divider 4.
 		{ Effects::ISDownsampleIgnoreBrightestCS, "ISDownsampleIgnoreBrightestCS", "ISDownsampleCS.hlsl", 3, 0b001, 3, 0, true },
 		// Lens flares (SE 100274, in RenderWorldPostProcess). The visibility pass reads depth and writes a texel per light into
 		// kLENSFLAREVIS. Each sprite draws the engine's sprite quad: t0 is its loaded texture, read by heap index, t1 the visibility.
@@ -245,7 +236,7 @@ namespace RenderGraph::Engine::ImageSpace
 		// The directional form reads all eight slots. The plain form has no light, the menu form no SAO or shadow mask.
 		{ Effects::ISLightingComposite, "ISLightingComposite", "ISLightingComposite.hlsl", 8, 0xFF, 8, 0, false },
 		{ Effects::ISLightingCompositeNoDirectionalLight, "ISLightingCompositeNoDirectionalLight", "ISLightingComposite.hlsl", 8, 0b10011111, 8, 0,
-			false},
+			false },
 		{ Effects::ISLightingCompositeMenu, "ISLightingCompositeMenu", "ISLightingComposite.hlsl", 8, 0b01110111, 8, 0, false },
 		{ Effects::ISUpsampleDynamicResolution, "ISUpsampleDynamicResolution", "ISUpsampleDynamicResolution.hlsl", 1, 0b1, 1, 0, false },
 		{ Effects::ISMap, "ISMap", "ISMap.hlsl", 0, 0, 0, 0, false, 1, false, false, false, false, true },
@@ -366,10 +357,9 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		const RE::BSImagespaceShader* shader = nullptr;
 		std::size_t effect = 0;
-		bool covered = false;   // its draws are the graph's or refused, never vouched for
-		bool eligible = false;
-		bool drew = false;
+		bool covered = false;
 		bool compute = false;
+		std::string_view refusal{};  // why a covered effect's call cannot be a step, a literal. Empty when it can
 	};
 
 	/** @brief One CS-stage ImageSpace client, with its own gate and latch. Its passes' specs are in each build's step table. */
@@ -403,8 +393,6 @@ namespace RenderGraph::Engine::ImageSpace
 		bool installed = false;
 		bool on = false;  // set by Setup, whose failures are fatal
 		bool flushing = false;
-		const void* drawShape = nullptr;
-		std::uint32_t drawStart = 0, drawTriangles = 0;
 		std::unordered_map<const void*, std::int32_t> effectOf;
 		// Sources that latched draws read by heap index, held until the run's lease index runs again.
 		// A stage's commit moves its staging run's list onto the run that submits it.
@@ -426,24 +414,16 @@ namespace RenderGraph::Engine::ImageSpace
 		std::uint32_t scopeDepth = 0;
 		std::optional<EffectScope> current;
 		bool executed = false;
-		// Innermost last.
-		std::vector<const RE::BSImagespaceShader*> callShaders;
-		std::string lastRefusal;
 		// The engine has made its ImageSpace manager, effects and blend states. Until then each Begin raises the shape (RaiseShape).
 		bool shapeMade = false;
 		std::array<PostClient, 10> post{};
 		// Between RenderSSAO's two calls, an own-scope copy-subregion call is the snow copy.
 		bool snowWindow = false;
 		std::vector<std::shared_ptr<const void>> postKeep;
-		std::uint64_t taken = 0, refused = 0, batches = 0, lost = 0;
-		// Refusals log at info, once per reason and effect.
-		std::array<std::unique_ptr<Util::ReasonLog>, kEffects.size()> fallbacks;
+		std::uint64_t taken = 0, batches = 0, lost = 0;
 	};
 
 	ImageSpaceState& IS();
-
-	/** @brief A covered effect's call CS does not take. Its quad draw is then a NoPass tap error and draws nothing (DrawTriShape). */
-	void Refuse(std::string_view a_reason, std::size_t a_effect, std::string_view a_detail = {});
 
 	std::string NameForLog(std::int32_t a_name);
 
