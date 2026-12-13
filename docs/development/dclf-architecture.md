@@ -3314,9 +3314,9 @@ draws mid command list fetched DXVK's descriptors and lost the device (exterior,
 layer, about one in seven without).
 
 **Geometry the set no longer names.** A set's sequences are resolved against its snapshot's geometry; a frame draws a geometry
-slot's sequences only while the index pool's range for it is of the same index buffer (`ViewBatchSet::geometryIndexAddress`,
-`TakePoolFirsts`), else the pool holds another geometry's indices, which the sequence would pull its own vertex buffer with. The
-report counts such slots ("geometry slots a frame changed since their set").
+slot's sequences only while the index pool's range for it is of the same import of the same index buffer
+(`ViewBatchSet::indexContents`, `CurrentFirsts`), else the pool holds another geometry's indices, which the
+sequence would pull its own vertex buffer with. The report counts such slots ("geometry slots a frame changed since their set").
 
 **Accepted differences.** The frustum test is a sphere against the view's planes (the GPU projects the sphere's AABB): the CPU
 keeps a subset of the GPU's draws. No HZB: more overdraw in colour, which draws exactly the depth pass's set (EQUAL holds).
