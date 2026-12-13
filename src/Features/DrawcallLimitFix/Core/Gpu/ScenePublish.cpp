@@ -26,6 +26,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Simulation/Publication.h"
+#include "Simulation/PublicationTimes.h"
 #include "Snapshot/EngineReads.h"
 #include "Utils/Switches.h"
 
@@ -925,6 +926,7 @@ namespace DCLF::ScenePublish
 		*/
 		std::shared_ptr<const void> Take(bool a_seal, [[maybe_unused]] std::uint64_t a_step)
 		{
+			const Simulation::Publication::Times::SealTime time(Simulation::Publication::Times::SealPart::Scene, a_seal);
 			const auto start = NowNs();
 			if (a_seal) {
 				g_sealedSinceCut = true;

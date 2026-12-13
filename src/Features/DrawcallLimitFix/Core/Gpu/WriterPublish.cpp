@@ -18,6 +18,7 @@
 #include "Scheduling/EngineJobs.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Publication.h"
+#include "Simulation/PublicationTimes.h"
 #include "Simulation/Step.h"
 #include "Testing/Testing.h"
 #include "Utils/Switches.h"
@@ -45,6 +46,8 @@ namespace DCLF::WriterPublish
 
 	namespace
 	{
+		namespace Times = Simulation::Publication::Times;
+
 		constexpr std::array<const char*, kWriters> kNames{ "graph-place", "reference-3d", "graph-animation", "world-pass", "projectile", "havok-node",
 			"player-3d", "actor-update" };
 		// The row's transform part: world, previousWorld and bound. sunEntry, lodFadeNode and forwardSort follow.
@@ -584,6 +587,8 @@ namespace DCLF::WriterPublish
 					return;
 				// A write hook: its reads are on the writer's thread.
 				const Engine::LiveReads::HookScope hook;
+				static_assert(static_cast<std::size_t>(Times::Hook::Foreign) == static_cast<std::size_t>(ActorSource::Foreign));
+				Times::HookTime time(static_cast<Times::Hook>(a_source));
 				const auto start = std::chrono::steady_clock::now();
 				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
 				auto record = std::make_shared<ActorRecord>();
@@ -599,10 +604,13 @@ namespace DCLF::WriterPublish
 				const bool smp = SmpLoaded();
 				bool physics = false;
 				// The scene family's watched nodes under the actor (its root, fade and ordered nodes): their bounds, now.
+				time.Enter(Times::HookPart::Lane);
 				ScenePublish::PublishBounds(a_actor);
+				time.Enter(Times::HookPart::Rest);
 				{
 					// Held while sampling: the movers keep their geometries alive until they leave the index.
-					std::shared_lock guard(indexLock);
+					const auto guard = Times::Locked(Times::Lock::IndexShared, [] { return std::shared_lock(indexLock); });
+					time.Enter(Times::HookPart::Read);
 					const auto it = index.find(a_actor);
 					if (it == index.end() || it->second.empty())
 						return;
@@ -671,6 +679,7 @@ namespace DCLF::WriterPublish
 						}
 					}
 				}
+				time.Enter(Times::HookPart::Rest);
 				if (smp) {
 					std::scoped_lock guard(physicsLock);
 					if (physics)
@@ -678,10 +687,12 @@ namespace DCLF::WriterPublish
 					else
 						physicsActors.erase(record->formID);
 				}
+				time.Enter(Times::HookPart::Read);
 				Vitals(*a_actor, record->vitals);
 				if (const auto bodies = g_bodies.load(std::memory_order_acquire); bodies)
 					if (auto* actor = const_cast<RE::TESObjectREFR*>(a_actor)->As<RE::Actor>())
 						record->hasBodies = bodies(*actor, record->bodies);
+				time.Enter(Times::HookPart::Rest);
 				c.records.fetch_add(1, std::memory_order_relaxed);
 				c.geometries.fetch_add(record->geometries.size(), std::memory_order_relaxed);
 				c.paletteRows.fetch_add(record->palette.size(), std::memory_order_relaxed);
@@ -694,7 +705,7 @@ namespace DCLF::WriterPublish
 						slot = published;
 				}
 				{
-					std::scoped_lock guard(g_pending.lock);
+					const auto guard = Times::Locked(Times::Lock::ActorsPending, [] { return std::unique_lock(g_pending.lock); });
 					(FrameAnchors::IsMainThread() ? g_pending.main : g_pending.lane).push_back(std::move(published));
 				}
 				c.ns.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
@@ -712,6 +723,7 @@ namespace DCLF::WriterPublish
 			*/
 			std::shared_ptr<const void> Take(bool a_seal, std::uint64_t)
 			{
+				const Times::SealTime time(Times::SealPart::Actors, a_seal);
 				g_takes.fetch_add(1, std::memory_order_relaxed);
 				std::vector<std::shared_ptr<const ActorRecord>> merge;
 				std::vector<std::pair<const RE::BSGeometry*, std::uint64_t>> removed;
@@ -814,6 +826,7 @@ namespace DCLF::WriterPublish
 			/** @brief At the sync point, before the seal: the actors other writers updated, and new ones, publish on the main thread. */
 			void BeforeSeal()
 			{
+				const Times::SealTime time(Times::SealPart::Republish);
 				ankerl::unordered_dense::map<RE::FormID, bool> marked;
 				{
 					std::scoped_lock guard(dirtyLock);
@@ -981,6 +994,9 @@ namespace DCLF::WriterPublish
 					return;
 				// A write hook: its reads are on the writer's thread.
 				const Engine::LiveReads::HookScope hook;
+				constexpr auto kFirst = static_cast<std::size_t>(Times::Hook::GraphAnimation);
+				static_assert(static_cast<std::size_t>(Times::Hook::CellNode) == kFirst + static_cast<std::size_t>(ObjectSource::CellNode));
+				Times::HookTime time(static_cast<Times::Hook>(kFirst + static_cast<std::size_t>(a_source)));
 				const auto start = std::chrono::steady_clock::now();
 				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
 				c.publishes.fetch_add(1, std::memory_order_relaxed);
@@ -991,10 +1007,13 @@ namespace DCLF::WriterPublish
 				// come out newest.
 				const auto seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
 				// The scene family's watched nodes a_key moves (listed roots, fade and ordered nodes): their bounds, now.
+				time.Enter(Times::HookPart::Lane);
 				ScenePublish::PublishBounds(a_key);
+				time.Enter(Times::HookPart::Rest);
 				{
 					// Held while sampling: the movers keep their geometries alive until they leave the index.
-					std::shared_lock guard(indexLock);
+					const auto guard = Times::Locked(Times::Lock::IndexShared, [] { return std::shared_lock(indexLock); });
+					time.Enter(Times::HookPart::Read);
 					const auto it = index.find(a_key);
 					if (it == index.end())
 						return;
@@ -1009,6 +1028,7 @@ namespace DCLF::WriterPublish
 						std::memcpy(record.transform, &row, sizeof(record.transform));
 					}
 				}
+				time.Enter(Times::HookPart::Rest);
 				if (batch.empty())
 					return;
 				const auto clock = FrameAnchors::IsMainThread() && Simulation::Lane::MainOnlyPass() ? Simulation::Publication::Clock::Main : Simulation::Publication::Clock::Lane;
@@ -1017,7 +1037,7 @@ namespace DCLF::WriterPublish
 					entry.second.clock = clock;
 				}
 				{
-					std::scoped_lock guard(g_pending.lock);
+					const auto guard = Times::Locked(Times::Lock::ObjectsPending, [] { return std::unique_lock(g_pending.lock); });
 					auto& to = FrameAnchors::IsMainThread() ? g_pending.main : g_pending.lane;
 					to.insert(to.end(), batch.begin(), batch.end());
 				}
@@ -1144,6 +1164,7 @@ namespace DCLF::WriterPublish
 			/** @brief A material controller's target published: on the controller's thread, after its update wrote. */
 			void PublishProperty(const RE::BSShaderProperty* a_property, Controller a_controller)
 			{
+				Times::HookTime time(Times::Hook::Property);
 				const auto start = std::chrono::steady_clock::now();
 				const ControlledShading values = ReadControlledShading(*a_property, a_controller == Controller::EffectFloat || a_controller == Controller::EffectColour);
 				{
@@ -1159,8 +1180,11 @@ namespace DCLF::WriterPublish
 					}
 				}
 				// The scene family's forward sort reads a Lighting property's material alpha.
-				if (!values.effect)
+				if (!values.effect) {
+					time.Enter(Times::HookPart::Lane);
 					ScenePublish::NoteMaterialAlpha(*a_property);
+					time.Enter(Times::HookPart::Rest);
+				}
 				const auto k = static_cast<std::size_t>(a_controller);
 				g_propertyPublishes[k].fetch_add(1, std::memory_order_relaxed);
 				g_propertyNs[k].fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
@@ -1205,6 +1229,7 @@ namespace DCLF::WriterPublish
 				const auto* material = a_property->material;
 				if (!material)
 					return;
+				const Times::HookTime time(Times::Hook::Texcoords);
 				const auto start = std::chrono::steady_clock::now();
 				struct Timed
 				{
@@ -1371,6 +1396,7 @@ namespace DCLF::WriterPublish
 			*/
 			std::shared_ptr<const void> Take(bool a_seal, std::uint64_t)
 			{
+				Times::SealTime time(Times::SealPart::ObjectsTaken, a_seal);
 				g_takes.fetch_add(1, std::memory_order_relaxed);
 				std::vector<std::pair<const RE::BSGeometry*, ObjectRecord>> merge;
 				std::vector<std::pair<const RE::BSGeometry*, std::uint64_t>> removed;
@@ -1394,6 +1420,7 @@ namespace DCLF::WriterPublish
 					empty->version = ++g_version;
 					g_table = std::move(empty);
 				}
+				time.Enter(Times::SealPart::ObjectsCopied);
 				const auto old = g_table;
 				const bool fold = a_seal && (!old->main->empty() || !old->removed->empty());
 				if (merge.empty() && removed.empty() && !fold)
@@ -1415,6 +1442,7 @@ namespace DCLF::WriterPublish
 					main = std::make_shared<ObjectTable::Records>(*old->main);
 					gone = std::make_shared<ObjectTable::Removed>(*old->removed);
 				}
+				time.Enter(Times::SealPart::ObjectsMerged);
 				for (const auto& [geometry, seq] : removed)
 					if (auto& at = (*gone)[geometry]; at < seq)
 						at = seq;
@@ -1433,6 +1461,7 @@ namespace DCLF::WriterPublish
 					else
 						changed->push_back(geometry);
 				}
+				time.Enter(Times::SealPart::ObjectsFinished);
 				if (a_seal) {
 					// A geometry FrameValues no longer draws leaves the map, unless a record published after its removal names it again.
 					for (const auto& [geometry, seq] : *gone)
@@ -1637,7 +1666,7 @@ namespace DCLF::WriterPublish
 	{
 		std::uint64_t generation;
 		{
-			std::unique_lock guard(indexLock);
+			const auto guard = Times::Locked(Times::Lock::IndexChanged, [] { return std::unique_lock(indexLock); });
 			for (const void* key : a_keys)
 				index[key].push_back(a_target);
 			if (a_target.geometry && !a_keys.empty())
@@ -1655,7 +1684,7 @@ namespace DCLF::WriterPublish
 		bool keyed = false;
 		std::uint64_t actorSeq = 0, objectSeq = 0;
 		{
-			std::unique_lock guard(indexLock);
+			const auto guard = Times::Locked(Times::Lock::IndexChanged, [] { return std::unique_lock(indexLock); });
 			std::uint32_t erased = 0;
 			for (const void* key : a_keys)
 				if (const auto it = index.find(key); it != index.end()) {

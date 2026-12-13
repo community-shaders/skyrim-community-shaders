@@ -714,6 +714,16 @@
 			"description": "0: the engine draw families queue none of the program manifest's keys at setup, so each program builds at its first draw, as on a cold shader store's first run (the manifest is still read and saved)"
 		},
 		{
+			"name": "CS_DCLF_PUBLISH_TIMES",
+			"key": "dclf.publish_times",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: publish-times.csv in the run folder at exit, a row a step: the writers' own part of each write hook apart from the scene lane's reads, the parts of the seal and the waits for the writers' locks; the waits' percentiles in the log (Simulation/PublicationTimes.h)"
+		},
+		{
 			"name": "CS_DCLF_RELEASE_GUARD",
 			"key": "",
 			"type": "bool",
