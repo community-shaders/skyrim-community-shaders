@@ -88,19 +88,19 @@ namespace DCLF::Features::Portals
 			}
 
 			/**
-			 * @brief Main thread, the walk's first call: native skips the walk once DCLF's walk and its room visibility answers are in.
+			 * @brief Main thread, the walk's first call: the walk is skipped once DCLF's walk and its room visibility answers are in.
 			 * CS_DCLF_ENGINE_WALK=1 keeps it.
 			 */
 			bool Decide(std::uintptr_t a_walk)
 			{
-				if (!::RenderGraph::Engine::DrivesFrame() || RegisteredSwitchValue("CS_DCLF_ENGINE_WALK") == "1")
+				if (RegisteredSwitchValue("CS_DCLF_ENGINE_WALK") == "1")
 					return false;
 				if (!Extensions::StandInInstalled() || !RoomVisibility::Installed() || !Setup::func.address()) {
-					logger::info("[DCLF] portals: native keeps the engine's main camera walk (DCLF's room visibility is not in)");
+					logger::info("[DCLF] portals: the engine's main camera walk is kept (DCLF's room visibility is not in)");
 					return false;
 				}
 				if (!WalkSitesMatch(a_walk)) {
-					logger::warn("[DCLF] portals: the engine's main camera walk is not the engine's code; native keeps it");
+					logger::warn("[DCLF] portals: the engine's main camera walk is not the engine's code; it is kept");
 					return false;
 				}
 				// jz rel32 -> nop; jmp rel32 (the same target), and the refresh call -> a six-byte nop.
@@ -108,7 +108,7 @@ namespace DCLF::Features::Portals
 				static constexpr std::uint8_t kNop6[] = { 0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00 };
 				REL::safe_write(a_walk + kGraphTestJump, kJump, sizeof(kJump));
 				REL::safe_write(a_walk + kMultiBoundRefresh, kNop6, sizeof(kNop6));
-				logger::info("[DCLF] portals: native skips the engine's main camera walk and its room and multibound world bound refreshes");
+				logger::info("[DCLF] portals: the engine's main camera walk is skipped, with its room and multibound world bound refreshes");
 				return true;
 			}
 

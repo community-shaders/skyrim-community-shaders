@@ -30,8 +30,8 @@ namespace DCLF
 		void AnimatedUpdate(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame, std::uint32_t a_updates);
 
 		/**
-		 * @brief Render side. The fade update's inputs for this render: native takes the engine's values from the frame ticket
-		 * (TicketPart::Fades); guest reads them now. The step scales with the game updates the adopted snapshot stands for.
+		 * @brief Render side. The fade update's inputs for this render: the engine's values from the frame ticket
+		 * (TicketPart::Fades). The step scales with the game updates the adopted snapshot stands for.
 		 * a_camera may be null.
 		 */
 		FadeFrame SampleFrame(const RE::NiCamera* a_camera);
@@ -48,7 +48,7 @@ namespace DCLF
 		std::array<float, 2> TreeHeightTest();
 		/** @brief Render thread, at the depth commit. */
 		void LatchGlobals(float (&a_eye)[4], float (&a_treeHeight)[2]);
-		/** @brief Render side. The main camera's frustum planes; false without a camera. Native: the drawn camera's (FrameCamera::View()); guest reads now. */
+		/** @brief Render side. The main camera's frustum planes; false without a camera. The drawn camera's (FrameCamera::View()). */
 		bool MainCameraFrustum(ShadowCameras::Planes& a_out);
 
 		/** @brief Game half, while no cull runs: the engine's fade inputs now, with the main camera's eye and LOD factor. */

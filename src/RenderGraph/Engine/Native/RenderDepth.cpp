@@ -51,11 +51,10 @@ namespace RenderGraph::Engine::Native
 			ZoneScopedN("CS.Native.RenderDepth");
 			globals::state->BeginPerfEvent("Depth");
 			const WorldPass::RenderDepthScope depthPass;
-			static Access::UntakenLog untaken("[ORG native] RenderDepth: the skeleton did not take the depth pass's clear or copy; it is not made");
 			// SetCurrentDepthStencilTarget(kMAIN, SRTM_CLEAR): the depth and stencil clear, which the Z-prepass epoch hosts.
-			untaken(Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL), "the main depth's clear");
+			Access::MustTake(Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL), "RenderDepth's clear of the main depth");
 			// StartAccumulating(world camera, depth accumulator, 0x21), ClearItemsList and RenderFirstPersonView_End are not called: nothing
-			// registers into the depth accumulator in native, so its pre-resolve draws nothing. Then DCLF's point after the world's depth draws.
+			// registers into the depth accumulator, so its pre-resolve draws nothing. Then DCLF's point after the world's depth draws.
 			globals::features::drawcallLimitFix.DepthPassDrawn();
 			// The focus targets' stencil marks (one StartAccumulating per focus target, stencil reference index + 1) come from DCLF's depth
 			// epoch, committed at the point above: its focus mark views redraw each target's members with stencil index + 1.
@@ -66,9 +65,9 @@ namespace RenderGraph::Engine::Native
 					DCLF::Features::FirstPerson::DepthDrawPoint(a_controlDriven);
 			}
 			// CopyResource(kPOST_ZPREPASS_COPY, the main depth).
-			untaken(Skeleton::CopyDepthPassDepth(), "the depth copy");
+			Access::MustTake(Skeleton::CopyDepthPassDepth(), "RenderDepth's copy of the main depth");
 			// The shadow state RenderDepth leaves (the main depth bound, its viewport, no colour target, the depth and raster modes) is not
-			// written: nothing after reads it in native (the masks, the precipitation and RenderWorld set their own or read CS's frame).
+			// written: nothing after reads it (the masks, the precipitation and RenderWorld set their own or read CS's frame).
 			globals::state->EndPerfEvent();
 		}
 	}

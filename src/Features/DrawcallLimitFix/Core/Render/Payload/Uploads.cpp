@@ -316,19 +316,9 @@ namespace DCLF
 			for (std::uint32_t group = 0; group < kDecalGroups; ++group)
 				if (decalCount[group] > shape.sequenceDecals)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} decals past the sequence buffer's {} per group", decalCount[group], shape.sequenceDecals));
-			// The culling must use the draws' ViewProj from VS_PerFrame c8. Native: the frame camera's, unjittered as the engine's block
-			// is there (native writes no jitter into the engine).
-			if (Snapshot::FrameCamera::Owned()) {
-				std::memcpy(a_cull.viewProj.data(), &Snapshot::FrameCamera::Main().data.CameraViewProjUnjittered, sizeof(float) * 16);
-				a_cull.hasViewProj = true;
-			} else if (auto* buffer = a_commit.capture.vsBuffers[kPerFrameVertexRegister]) {
-				a_commit.mirror.Watch(buffer);
-				const auto contents = a_commit.mirror.Contents(buffer);
-				if (contents.size() >= 48 * sizeof(float)) {
-					std::memcpy(a_cull.viewProj.data(), reinterpret_cast<const float*>(contents.data()) + 32, sizeof(float) * 16);
-					a_cull.hasViewProj = true;
-				}
-			}
+			// The culling must use the draws' ViewProj: the frame camera's, unjittered.
+			std::memcpy(a_cull.viewProj.data(), &Snapshot::FrameCamera::Main().data.CameraViewProjUnjittered, sizeof(float) * 16);
+			a_cull.hasViewProj = true;
 			// Both epochs must rasterise identically for the colour EQUAL test, so their viewport and ViewProj are logged.
 			Diagnostics::Notify(Diagnostics::MainCullingSetup{ shape, a_commit.capture, depthOnly, a_cull.hasViewProj, a_commit.replayVertexInputs, a_commit.frameNumber,
 				a_commit.tables.liveObjects, a_commit.replayVertexInputs ? std::span<const std::byte>(a_prepassPerFrame) : std::span<const std::byte>() });

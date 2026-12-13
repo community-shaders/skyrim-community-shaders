@@ -10,7 +10,7 @@
 // A save's screenshot: the save request pump asks for it through the manager's +0x211. The capture takes it as a count, the render
 // side's end-of-frame effects copy the frame into kSAVE_GAME_SCREENSHOT and report the count back, and a later capture completes the
 // request as the engine's end-of-frame effects did (+0x211 cleared, +0x218 the frame counter). Main::DrawFrame's handshake then
-// marks it ready and the pump writes the save. Native only: guest's end-of-frame effects complete the request at render.
+// marks it ready and the pump writes the save.
 
 #include "Features/ScreenshotFeature.h"
 #include "Globals.h"
@@ -128,8 +128,6 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			a_block.screenshots = vanilla.count;
 			a_block.screenshotPaths = vanilla.recent;
-			if (!RenderGraph::Engine::DrivesFrame())
-				return;
 
 			static std::uint32_t s_saveShots = 0, s_inFlight = 0;
 			const auto base = ManagerBase();

@@ -53,7 +53,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 
 	/** @brief Whether Install wrote the hooks. Any thread after DCLF's install. */
 	bool Installed();
-	/** @brief Face render calls (BSCubeMapCamera vfunc 0x35) since load. Guest only, native records its faces. Render thread. */
+	/** @brief Face render calls (BSCubeMapCamera vfunc 0x35) since load. CS's frame records its faces, so it makes none. Render thread. */
 	std::uint64_t FacesRendered();
 	/** @brief TESWaterReflections::Update of a reflection CS owns, with the roots DCLF draws left out as at the water's call. */
 	void UpdateReflection(RE::TESWaterReflections* a_reflection);
@@ -70,7 +70,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		kReflectTrees = 1u << 2,
 		kReflectAll = kReflectLand | kReflectObjects | kReflectTrees,
 	};
-	/** @brief The roots the running or last update added. The thread that runs the updates: the render thread in guest, the game thread in native. */
+	/** @brief The roots the running or last update added. The thread that runs the updates: the game thread. */
 	std::uint32_t UpdateLodRoots();
 	/** @brief The roots of the face being drawn (kReflectAll before the first). Render thread. */
 	std::uint32_t FaceLodRoots();

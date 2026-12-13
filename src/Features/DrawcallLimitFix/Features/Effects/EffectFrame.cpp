@@ -26,12 +26,12 @@ namespace DCLF::Features::Effects
 		std::array<float, 4> SampleEffectCamera()
 		{
 			namespace WorldPass = ::RenderGraph::Engine::Native::WorldPass;
-			// Native's RenderWorld: the world camera StartAccumulating made current, its far plane nearer inside a depth shift window.
+			// RenderWorld: the world camera StartAccumulating made current, its far plane nearer inside a depth shift window.
 			if (const auto planes = WorldPass::CurrentCameraPlanes())
 				return { (*planes)[1], (*planes)[0], (*planes)[1] - (*planes)[0], 0.0f };
-			// Native elsewhere: the world camera, which the engine made current at the depth pass, the masks and the post chain. A
+			// Elsewhere: the world camera, which the engine made current at the depth pass, the masks and the post chain. A
 			// reflection face's draws keep the face camera the engine's face render made current.
-			if (Snapshot::FrameCamera::Owned() && !Reflection::ReflectionFaces::InFace()) {
+			if (!Reflection::ReflectionFaces::InFace()) {
 				const auto world = WorldPass::CameraPlanes(false);
 				return { world[1], world[0], world[1] - world[0], 0.0f };
 			}

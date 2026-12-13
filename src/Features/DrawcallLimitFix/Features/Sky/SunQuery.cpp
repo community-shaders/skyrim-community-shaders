@@ -1,6 +1,6 @@
-// Native's sun occlusion query (Main::RenderWorld's, query index 1). The render side draws it into CS's own query slot
+// The frame driver's sun occlusion query (Main::RenderWorld's, query index 1). The render side draws it into CS's own query slot
 // (SubmitSunQuery); the game side reads the answer here and writes the sun's results as Sun::UpdateOcclusionQueries does, so the
-// engine's query functions are not called in native. Guest keeps the engine's functions.
+// engine's query functions are not called.
 
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 
@@ -111,7 +111,7 @@ namespace DCLF::Features::Sky
 
 		void CaptureBlock(Snapshot::Builder& a_builder)
 		{
-			if (!::RenderGraph::Engine::DrivesFrame() || a_builder.Built().kind != Snapshot::FrameKind::World)
+			if (a_builder.Built().kind != Snapshot::FrameKind::World)
 				return;
 			auto* sun = Engine::Global<std::byte*>(kSun);
 			if (!sun)

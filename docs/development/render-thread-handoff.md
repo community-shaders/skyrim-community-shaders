@@ -10,12 +10,11 @@ CS has three ways to draw (see [render-graph.md](render-graph.md)):
 | Mode | Switch | Who drives the frame | Thread |
 |---|---|---|---|
 | Plain D3D11 | `CS_ORG=0` | the engine | main thread |
-| Guest | the default graph mode | the engine's hooks; CS's passes run on DXVK beside D3D11 mods | main thread |
+| Guest | DXVK with the render graph (`CS_ORG_NATIVE=0`) | CS, from game data, as in native; its passes run in DXVK's stream beside D3D11 mods | main thread |
 | Native | `CS_ORG_NATIVE=1` | CS, from game data; the engine's renderer is not called | CS's render thread for routed frames |
 
-This page is about native. Guest stays single-threaded, so that mods that draw with D3D11 still order with CS's draws. Feature
-code is shared, so guest uses the same snapshot model with a different producer (hooks fill the blocks, and the frame consumes
-them at once on the same thread).
+This page is about native. Guest runs the same driver with the same snapshots, game half and render half, one after the other on
+the main thread, so that mods that draw with D3D11 still order with CS's draws.
 
 ### The model in one paragraph
 

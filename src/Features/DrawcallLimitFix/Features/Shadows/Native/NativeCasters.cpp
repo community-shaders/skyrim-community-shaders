@@ -200,11 +200,6 @@ namespace DCLF::Features::Shadows::Native
 		}
 	}
 
-	bool Replaces()
-	{
-		return ::RenderGraph::Engine::DrivesFrame();
-	}
-
 	bool UpdateLightCamera(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera, bool* a_inView)
 	{
 		if (a_light.GetIsDirectionalLight()) {

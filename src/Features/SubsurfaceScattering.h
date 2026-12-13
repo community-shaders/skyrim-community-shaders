@@ -135,12 +135,12 @@ public:
 
 	/** @brief Creates GPU resources including constant buffers and temporary render textures. */
 	virtual void SetupResources() override;
-	/** @brief Resets per-frame state: the kernels, and in guest the character light. */
+	/** @brief Resets per-frame state: the kernels, and in plain D3D11 the character light. */
 	virtual void Reset() override;
 
 	/**
-	 * @brief Writes the settings into the engine's character light. Main thread: native once per game update after the capture
-	 * (Snapshot/SideEffects, the adopted values), guest at each frame's end (Reset).
+	 * @brief Writes the settings into the engine's character light. Main thread: graph modes once per game update after the
+	 * capture (Snapshot/SideEffects, the adopted values), plain D3D11 at each frame's end (Reset).
 	 */
 	void ApplyCharacterLight(bool a_enabled, float a_strength);
 	virtual void RestoreDefaultSettings() override;

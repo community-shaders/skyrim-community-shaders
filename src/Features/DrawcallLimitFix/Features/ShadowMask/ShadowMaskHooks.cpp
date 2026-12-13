@@ -141,14 +141,8 @@ namespace DCLF::Features::ShadowMask
 		/** @brief Main::RenderPlayerView's call of Main::RenderShadowMasks (SE 100422, AE 107140). */
 		struct RenderShadowMasks
 		{
-			static void thunk(bool a_arg)
-			{
-				// Native drives Main::RenderShadowMasks' work itself; the engine's function is not entered.
-				if (::RenderGraph::Engine::DrivesFrame())
-					::RenderGraph::Engine::Native::RenderShadowMasks();
-				else
-					func(a_arg);
-			}
+			// CS's frame does Main::RenderShadowMasks' work itself; the engine's function is not entered.
+			static void thunk(bool) { ::RenderGraph::Engine::Native::RenderShadowMasks(); }
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
@@ -158,7 +152,7 @@ namespace DCLF::Features::ShadowMask
 	void DrawWorldMasks(const float a_clear[4])
 	{
 		DCLF_ZONE("CS.DCLF.ShadowMask.Native");
-		static Util::ReasonLog skipped("[DCLF] shadow mask (native): the world masks are only cleared");
+		static Util::ReasonLog skipped("[DCLF] shadow mask: the world masks are only cleared");
 		Family::BeginBatch();
 		// SetCurrentRenderTarget(0, kSHADOW_MASK, SRTM_CLEAR) with the clear colour RenderShadowMasks set: the clear lands before the
 		// anchor's run.
@@ -214,7 +208,7 @@ namespace DCLF::Features::ShadowMask
 			return;
 		HookSites::RequireSkippingCall("the world's shadow masks (Main::RenderShadowMasks' call)", REL::Offset(Address::kWorldMasks).address(), "on frames DCLF draws the masks");
 		HookSites::RequireSkippingCall("a menu scene's shadow masks (UI3DSceneManager::Render's call)", REL::Offset(Address::kMenuMasks).address(), "on frames DCLF draws the masks");
-		HookSites::RequireSkippingCall("Main::RenderPlayerView's shadow masks call", RenderShadowMasksSite(), "in native mode");
+		HookSites::RequireSkippingCall("Main::RenderPlayerView's shadow masks call", RenderShadowMasksSite(), "in graph mode");
 	}
 
 	void InstallHooks()

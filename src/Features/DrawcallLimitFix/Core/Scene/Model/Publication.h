@@ -11,6 +11,7 @@
 
 #include "Features/DrawcallLimitFix/Api/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
+#include "Features/DrawcallLimitFix/Core/Render/SceneCoverage.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Lookups.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneSet.h"
@@ -72,6 +73,8 @@ namespace DCLF
 		bool built = false;
 		// The pass built the scene and no slot waits on a transient reason. The render thread adds what only it sees.
 		bool settled = false;
+		// What the pass tracked, made only while SceneCoverage wants it, else null.
+		std::shared_ptr<const SceneCoverage::Tracked> tracked;
 
 		std::uint32_t TransientWaiting() const
 		{

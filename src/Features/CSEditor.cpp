@@ -99,7 +99,7 @@ bool CSEditor::ShouldPreloadEditorResources()
 {
 	if (!s_dataAvailable || s_resourcesInitialized)
 		return false;
-	// Native (Prepass is render side): the player and menus as the update's capture found them. Guest reads them now.
+	// Graph modes (Prepass is render side): the player and menus as the update's capture found them.
 	bool canOpen = false;
 	if (Snapshot::FrameCamera::Owned()) {
 		const auto& snapshot = Snapshot::Current();

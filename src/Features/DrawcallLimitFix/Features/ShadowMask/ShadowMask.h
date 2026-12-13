@@ -123,7 +123,7 @@ namespace DCLF::Features::ShadowMask
 
 		/**
 		 * @brief Render thread, at a view's shadow masks. The draws of a_lights (the view's caster array, in the engine's order: the
-		 * world's from the light set, a menu scene's and guest's read at the call), computed from each light's values, its maps, the
+		 * world's from the light set, a menu scene's read at the call), computed from each light's values, its maps, the
 		 * settings and the camera. False, with a_why, when a light cannot be computed (the engine then draws the batch). a_menuEye, for a
 		 * menu scene CS renders natively: the menu camera's eye, and the draws start from CS's own states rather than the engine's.
 		 */
@@ -147,7 +147,7 @@ namespace DCLF::Features::ShadowMask
 	}
 
 	/**
-	 * @brief Native: the world's shadow masks (Main::RenderShadowMasks' call of SE 100423 / AE 107141), driven by CS with no engine function
+	 * @brief The world's shadow masks (Main::RenderShadowMasks' call of SE 100423 / AE 107141), driven by CS with no engine function
 	 * called. kSHADOW_MASK is cleared to a_clear through the skeleton, and the draws are built from the light set with the snapshot's main
 	 * camera and run at the anchor. The lights' maps were given back on the game side, once the set was made (Shadows::Native::CaptureSet).
 	 * Render owner, in a native world frame.
@@ -155,13 +155,13 @@ namespace DCLF::Features::ShadowMask
 	void DrawWorldMasks(const float a_clear[4]);
 
 	/**
-	 * @brief Native, at the world masks once their run is built: logs the sun's inputs (mask flags, the set's sun, its cascades, the
+	 * @brief At the world masks once their run is built: logs the sun's inputs (mask flags, the set's sun, its cascades, the
 	 * frame's sun light) that changed since the last world render, a diagnostic for the rare render with no sunlight (SunWatch.cpp).
 	 */
 	void WatchSun(const Shadows::Native::LightSet* a_set, const Run& a_run);
 
 	/**
-	 * @brief Native, at the world masks once their run is built, while the sun trace runs (SunWatch.cpp): its row and its shot
+	 * @brief At the world masks once their run is built, while the sun trace runs (SunWatch.cpp): its row and its shot
 	 * set's step. It compares the camera the cascades were fitted to with the camera the frame is drawn with, each cascade's map
 	 * draw with the projection the mask reads it by, and tests whether the drawn view's slice of each cascade lies inside its map.
 	 */
@@ -175,7 +175,7 @@ namespace DCLF::Features::ShadowMask
 
 	/**
 	 * @brief Starts a capture's sun trace: sun.csv and one shot set into a_directory (made if missing). It replaces the switch's
-	 * trace until EndSunTrace. Nothing is written outside native, where the world masks are not CS's. Render thread.
+	 * trace until EndSunTrace. Nothing is written outside graph mode, where the world masks are not CS's. Render thread.
 	 */
 	void BeginSunTrace(const std::filesystem::path& a_directory);
 
@@ -183,7 +183,7 @@ namespace DCLF::Features::ShadowMask
 	void EndSunTrace();
 
 	/**
-	 * @brief Native: a menu scene's shadow masks (UI3DSceneManager::Render's call of SE 51856 / AE 52728) for a render CS draws itself, with
+	 * @brief A menu scene's shadow masks (UI3DSceneManager::Render's call of SE 51856 / AE 52728) for a render CS draws itself, with
 	 * no engine function called. kSHADOW_MASK is cleared, the draws are built from the menu scene node's kept shadow lights with the menu
 	 * camera's eye a_eye, and they run at the anchor. Fatal when they cannot be built. Render owner.
 	 */

@@ -184,18 +184,13 @@ namespace DCLF::Draws
 		if (RenderGraph::Engine::GraphMode() && !RenderGraph::Engine::Tripwire::GuestContextInstalled())
 			RenderGraph::Fatal("DCLF capture", "the engine's bindings were read before its context handle was in place");
 		Capture capture;
-		// Native supplies every pass-wide block itself: b12 from the frame camera, b5 and b6 from CS's state, VS b13 from DCLF. Nothing
-		// else is bound at the main pass (observed), so it reads no bound constant buffer.
-		const bool native = Snapshot::FrameCamera::Owned();
-		if (!native) {
-			ReadBound(capture.vsBuffers, [](ID3D11DeviceContext* a_context, ID3D11Buffer** a_out) { a_context->VSGetConstantBuffers(0, kConstantBufferRegisters, a_out); });
-			ReadBound(capture.psBuffers, [](ID3D11DeviceContext* a_context, ID3D11Buffer** a_out) { a_context->PSGetConstantBuffers(0, kConstantBufferRegisters, a_out); });
-		}
+		// CS supplies every pass-wide block itself: b12 from the frame camera, b5 and b6 from CS's state, VS b13 from DCLF. Nothing else is
+		// bound at the main pass (observed), so no bound constant buffer is read.
 		ReadBound(capture.psViews, [](ID3D11DeviceContext* a_context, ID3D11ShaderResourceView** a_out) { a_context->PSGetShaderResources(0, kTextureRegisters, a_out); });
 		// The targets and the viewport are the engine's alone. CS binds none for an engine draw.
 		auto* engine = RenderGraph::Engine::Tripwire::EngineContext();
 		if (RenderGraph::Engine::Native::WorldPass::InRenderWorld()) {
-			// Native's RenderWorld: the deferred pass's targets from CS's frame (Deferred::StartDeferred's set, the main depth), which the
+			// RenderWorld: the deferred pass's targets from CS's frame (Deferred::StartDeferred's set, the main depth), which the
 			// engine's state flush bound here (observed equal at every main pass).
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 			const auto& set = Deferred::kTargets;
@@ -206,7 +201,7 @@ namespace DCLF::Draws
 			}
 			capture.depth = TextureOf(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
 		} else if (RenderGraph::Engine::Native::WorldPass::InRenderDepth()) {
-			// Native's RenderDepth: no colour target and the main depth, as the engine's depth pass binds them.
+			// RenderDepth: no colour target and the main depth, as the engine's depth pass binds them.
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 			capture.depth = TextureOf(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
 		} else {
@@ -225,44 +220,16 @@ namespace DCLF::Draws
 				depth->Release();
 			}
 		}
-		// CS binds b5 SharedData and b6 FeatureData from Renderer_ResetState, so whether they are bound here depends on the last reset.
-		// They are CS's own buffers, so take them from CS when the capture lacks them.
-		if (auto* state = globals::state; state && !native) {
-			auto adopt = [&](std::uint32_t a_slot, ConstantBuffer* a_buffer) {
-				if (capture.psBuffers[a_slot] || !a_buffer || !a_buffer->CB())
-					return;
-				capture.psBuffers[a_slot] = a_buffer->CB();
-				capture.psBuffers[a_slot]->AddRef();  // Capture::Release owns what it holds
-			};
-			adopt(kSharedDataRegister, state->sharedDataCB.get());
-			adopt(kFeatureDataRegister, state->featureDataCB.get());
-		}
-		if (native) {
-			// The frame camera's eyes: rows are stored relative to the camera b12 draws with, and the previous one is the camera this
-			// render side drew last, as the rows' previous transforms are.
-			const auto eyes = Snapshot::FrameCamera::EyesOf(Snapshot::FrameCamera::Main());
-			capture.eye = eyes.eye;
-			capture.previousEye = eyes.previous;
-		} else {
-			auto& shadowState = CS_ENGINE_READ(ShadowState, CapturePoint, globals::game::shadowState)->GetRuntimeData();
-			capture.eye = shadowState.posAdjust.getEye();
-			capture.previousEye = shadowState.previousPosAdjust.getEye();
-		}
-		if (native) {
-			// The size comes from the revision the recordings name (PostRevisionInputs). The main pass draws inside the pre-resolve's first
-			// depth shift window, and the Z-prepass takes the main pass's range so both rasterise alike.
-			const auto range = RenderGraph::Engine::Native::WorldPass::DepthRange(true);
-			capture.minDepth = range[0];
-			capture.maxDepth = range[1];
-			return capture;
-		}
-		D3D11_VIEWPORT viewport{};
-		UINT count = 1;
-		engine->RSGetViewports(&count, &viewport);
-		capture.viewportWidth = static_cast<std::uint32_t>(viewport.Width);
-		capture.viewportHeight = static_cast<std::uint32_t>(viewport.Height);
-		capture.minDepth = viewport.MinDepth;
-		capture.maxDepth = viewport.MaxDepth;
+		// The frame camera's eyes: rows are stored relative to the camera b12 draws with, and the previous one is the camera this render side
+		// drew last, as the rows' previous transforms are.
+		const auto eyes = Snapshot::FrameCamera::EyesOf(Snapshot::FrameCamera::Main());
+		capture.eye = eyes.eye;
+		capture.previousEye = eyes.previous;
+		// The size comes from the revision the recordings name (PostRevisionInputs). The main pass draws inside the pre-resolve's first
+		// depth shift window, and the Z-prepass takes the main pass's range so both rasterise alike.
+		const auto range = RenderGraph::Engine::Native::WorldPass::DepthRange(true);
+		capture.minDepth = range[0];
+		capture.maxDepth = range[1];
 		return capture;
 	}
 

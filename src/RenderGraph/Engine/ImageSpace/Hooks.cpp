@@ -461,6 +461,7 @@ namespace RenderGraph::Engine::ImageSpace
 		NativePost::ResolveGlobals();
 		NativePost::ResolveWorldGlobals();
 		Snapshot::RegisterCapture(&NativePost::CaptureBlock);
+		Snapshot::RegisterFirstFramesCapture(&NativePost::CaptureFirstFrames);
 		NativePost::InstallScreenshots();
 		stl::detour_thunk<ShaderRender>(REL::RelocationID(100950, 107732));
 		stl::detour_thunk<HDRRender>(REL::RelocationID(100465, 107183));

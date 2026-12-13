@@ -169,8 +169,6 @@ namespace DCLF
 				a_submit.commit(a_submit.context);
 			if (revision.direct && a_submit.forwardSite)
 				drawn = Direct::ForwardReached(result.optional);
-			if (revision.direct && a_submit.waterSite)
-				drawn = Direct::WaterReached(a_submit.waterSite - 1, a_submit.waterVariant);
 			if (revision.recordings && !revision.recordings->recordings.empty())
 				impl->SubmitRevisionRecording(a_epoch, *revision.recordings, 0);
 			owners.Seal(impl->scene.get());
@@ -242,9 +240,8 @@ namespace DCLF
 			const FrameBlockSizes sizesBefore = parity.blockSizes[shape];
 			const bool knownBefore = parity.known[shape];
 			const bool mainRange = impl->mainMaxDepth > 0.0f;
-			// Native's size comes from the revision its recordings name (PostRevisionInputs), never the engine's live viewport.
-			const bool native = Snapshot::FrameCamera::Owned();
-			parity.viewport[shape] = { native ? 0u : capture.viewportWidth, native ? 0u : capture.viewportHeight, mainRange ? impl->mainMinDepth : capture.minDepth,
+			// The size comes from the revision the recordings name (PostRevisionInputs), never the engine's live viewport.
+			parity.viewport[shape] = { 0u, 0u, mainRange ? impl->mainMinDepth : capture.minDepth,
 				mainRange ? impl->mainMaxDepth : capture.maxDepth };
 			for (std::uint32_t slot = 0; slot < kConstantBufferRegisters; ++slot) {
 				auto& sizes = parity.blockSizes[shape];
@@ -352,18 +349,10 @@ namespace DCLF
 		/** @brief The blocks the epoch always supplies: the game's PerFrame (b12), CS SharedData (b5), feature data and DCLF's fog slot (VS b13). */
 		void SupplyFixedBlocks(FrameBlocks& a_out)
 		{
-			// Native draws with the frame camera (render-owned jitter and previous camera), never the engine's b12. Elsewhere the engine
-			// does not rewrite b12 through the hooked context every frame, so the mirror can be empty, and an empty slot drops every object
-			// that reads it. Community Shaders caches this buffer between Map and Unmap, so take it from there.
-			{
-				const bool own = Snapshot::FrameCamera::Owned();
-				const auto& cached = Snapshot::FrameCamera::Main().data;
-				const auto* bytes = reinterpret_cast<const std::byte*>(&cached);
-				if (own || a_out.vs[kPerFrameVertexRegister].empty())
-					a_out.vs[kPerFrameVertexRegister].assign(bytes, bytes + sizeof(cached));
-				if (own || a_out.ps[kPerFrameVertexRegister].empty())
-					a_out.ps[kPerFrameVertexRegister].assign(bytes, bytes + sizeof(cached));
-			}
+			// The draws take the frame camera (render-owned jitter and previous camera), never the engine's b12.
+			const auto camera = std::as_bytes(std::span(&Snapshot::FrameCamera::Main().data, 1));
+			a_out.vs[kPerFrameVertexRegister].assign(camera.begin(), camera.end());
+			a_out.ps[kPerFrameVertexRegister].assign(camera.begin(), camera.end());
 			// CS writes b5 through its ConstantBuffer helper, so the mirror never sees it. Pack the struct CS uploaded instead.
 			// The Z-prepass needs these too, since its depth-only pixel stage reads them before the alpha test.
 			if (auto* state = globals::state) {

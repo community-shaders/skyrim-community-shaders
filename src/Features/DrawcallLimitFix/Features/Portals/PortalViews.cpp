@@ -1123,8 +1123,8 @@ namespace DCLF
 	void PortalViews::Build()
 	{
 		// FUN_1401a43c0 at the game camera, as the engine walks: its rooms answer the engine's questions (Main::IsRoomVisible,
-		// VisibleUnbound, SharesRoom, the shared nodes), and its programs are guest's. Native's render side walks the graph's copy
-		// again at the drawn camera (PortalViews::WalkCopy).
+		// VisibleUnbound, SharesRoom, the shared nodes). The render side walks the graph's copy again
+		// at the drawn camera (PortalViews::WalkCopy).
 		DCLF_ZONE("CS.DCLF.PortalViews");
 		walkThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
 		frame.valid = false;
@@ -1215,7 +1215,7 @@ namespace DCLF
 		frame.accumulated.clear();
 		frame.cameraRoom = nullptr;
 		dump.active = DumpWanted();
-		if (CopyWanted()) {
+		{
 			// Before the walk, which writes the edge flags the copy starts from.
 			LARGE_INTEGER copyStart{}, copyEnd{};
 			QueryPerformanceCounter(&copyStart);
@@ -1339,13 +1339,6 @@ namespace DCLF
 			return CallVirtual<bool>(a_shape, 0x2C, &a_point);
 		const float point[3]{ a_point.x, a_point.y, a_point.z };
 		return PortalShapes::Ports::Contains(copy->BoundOf(a_shape), copy->Bytes(a_shape), point);
-	}
-
-	bool PortalViews::CopyWanted()
-	{
-		// Native's render side walks the copy at the drawn camera; the parity check walks it at the game camera.
-		static const bool wanted = ::RenderGraph::Engine::DrivesFrame() || ParityWanted();
-		return wanted;
 	}
 
 	bool PortalViews::ParityWanted()
@@ -1695,7 +1688,7 @@ namespace DCLF
 
 	const Portals::Context* PortalViews::FrameContext() const
 	{
-		if (::RenderGraph::Engine::DrivesFrame() && !Scene::FrameView::InGameHalf() && ::FrameAnchors::IsRenderOwner())
+		if (!Scene::FrameView::InGameHalf() && ::FrameAnchors::IsRenderOwner())
 			return static_cast<const Portals::Context*>(TicketPartOf(TicketPart::Portals));
 		return mainContext.get();
 	}

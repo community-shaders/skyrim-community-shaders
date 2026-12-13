@@ -1,8 +1,8 @@
 // The shadow lights' maps. DCLF draws every view, so no light's Render runs, but the masks and features read what it leaves: the
 // descriptors' targets and slices, the light transforms and the released scene accumulate array. PrepareLightMaps does that
 // bookkeeping and lists the light's views, then DrawLightMaps captures them for the shadow epoch, clears the slices and leaves the
-// globals SubmitAccumulator leaves set. Guest does both on the render thread inside Main::RenderShadowMaps. Native does the first on
-// the game side right after the caster selection, into the light set (Native/LightSet.h), and the second on its render side.
+// globals SubmitAccumulator leaves set. The first runs on the game side right after the caster selection, into the light set
+// (Native/LightSet.h), the second on the render side.
 // Ports of BSShadowDirectionalLight::Render (AE 0x141511d60, SE 0x141324c30), BSShadowFrustumLight::Render (AE 0x14151aac0,
 // SE 0x14132d040), BSShadowParabolicLight::Render (AE 0x14151bd10, SE 0x14132e4e0) and BSShadowLight::RenderShadowmap (AE 0x1414f0cf0,
 // SE 0x141305610).
@@ -36,9 +36,6 @@ namespace DCLF::Features::Shadows::Engine
 	{
 		using Descriptor = RE::BSShadowLight::ShadowmapDescriptor;
 		using DepthTarget = RE::RENDER_TARGETS_DEPTHSTENCIL;
-
-		// Render thread: inside Main::RenderShadowMaps, from DCLF's BeforeShadowMaps to its AfterShadowMaps.
-		bool shadowMapsOpen = false;
 
 		using Kind = Native::LightKind;
 		constexpr std::array<const char*, 3> kKindNames{ "directional", "frustum", "parabolic" };
@@ -166,9 +163,6 @@ namespace DCLF::Features::Shadows::Engine
 			left.right = { r[0][2], r[1][2], r[2][2] };
 			left.accumulator = descriptor.shaderAccumulator.get();
 			left.mode = a_last.mode;
-			// Guest's volumetric lighting render reads the current camera next. Native reads its cameras from the snapshot.
-			if (!::RenderGraph::Engine::DrivesFrame())
-				left.camera = descriptor.camera.get();
 			return left;
 		}
 
@@ -184,8 +178,6 @@ namespace DCLF::Features::Shadows::Engine
 			reinterpret_cast<SetCameraVectors>(base + Address::kSetCameraVectors)(reinterpret_cast<void*>(base + Address::kGraphicsState), &a_left.eye, a_left.dir.data(),
 				a_left.up.data(), a_left.right.data(), &a_left.frustum, viewport);
 			Global<const RE::BSShaderAccumulator*>(Address::kCurrentAccumulator) = a_left.accumulator;
-			if (a_left.camera)
-				Global<RE::NiCamera*>(Address::kCurrentCamera) = a_left.camera;
 			RE::BSShaderManager::SetRenderMode(static_cast<RE::BSShaderManager::etRenderMode>(a_left.mode));
 			if (a_parabolic)
 				Global<float>(DCLF::Engine::Address::kParabolaRadius) = -1.0f;
@@ -270,21 +262,6 @@ namespace DCLF::Features::Shadows::Engine
 				for (std::uint32_t i = 0; i < FocusCount() && i < std::size(data.focusShadowmapDescriptors); ++i)
 					data.focusShadowmapDescriptors[i].renderTarget = static_cast<RE::RENDER_TARGET_DEPTHSTENCIL>(DepthTarget::kSHADOWMAPS);
 		}
-
-		/** @brief The shadow lights' Render. Type tells the three lights' hooks apart. */
-		template <int Type>
-		struct LightRender
-		{
-			static void thunk(RE::BSShadowLight* a_light, std::uint32_t& a_index)
-			{
-				// Guest's menu scenes take their shadow draws from the engine's Render, which runs outside the world's shadow maps.
-				if (shadowMapsOpen)
-					(void)DrawLightMaps(PrepareLightMaps(*a_light, a_index));
-				else
-					func(a_light, a_index);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
 	}
 
 	Native::ShadowLight PrepareLightMaps(RE::BSShadowLight& a_light, std::uint32_t& a_index)
@@ -346,15 +323,5 @@ namespace DCLF::Features::Shadows::Engine
 		ListDraws(a_light, kind, draws);
 		if (!draws.empty())
 			Render(a_light, kind, draws, a_index, nullptr);
-	}
-
-	void SetShadowMapsOpen(bool a_open) { shadowMapsOpen = a_open; }
-
-	void InstallShadowMapHooks()
-	{
-		stl::write_vfunc<0x0A, LightRender<0>>(RE::VTABLE_BSShadowDirectionalLight[0]);
-		stl::write_vfunc<0x0A, LightRender<1>>(RE::VTABLE_BSShadowFrustumLight[0]);
-		stl::write_vfunc<0x0A, LightRender<2>>(RE::VTABLE_BSShadowParabolicLight[0]);
-		logger::info("[DCLF] shadow maps: the shadow lights' Render hooked; DCLF draws their views");
 	}
 }

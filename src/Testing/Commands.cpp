@@ -1709,14 +1709,14 @@ namespace Testing
 				return true;
 			});
 			// "campin": 1|0, every render frame drawn from the camera the first pinned frame drew (Snapshot::FrameCamera::Pin), whatever
-			// the game camera does. Native only: a frame that still changes while the game camera moves reads the game's camera.
+			// the game camera does. Graph modes only: a frame that still changes while the game camera moves reads the game's camera.
 			RegisterCommand("campin", [](const std::string& a_arg, std::string& a_error) {
 				if (a_arg != "1" && a_arg != "0") {
 					a_error = "not 1 or 0";
 					return false;
 				}
 				if (!Snapshot::FrameCamera::Owned()) {
-					a_error = "the frame camera is the engine's (not native)";
+					a_error = "the frame camera is the engine's (plain D3D11)";
 					return false;
 				}
 				Snapshot::FrameCamera::Pin(a_arg == "1");

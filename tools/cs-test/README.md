@@ -624,7 +624,8 @@ so no other game runs beside it: `run.exclusive = true` (the perf and VRAM confi
 Only an exclusive run focuses its game, and not with `CS_TEST_BACKGROUND=1`.
 
 **Power.** A run keeps the system awake but lets the displays sleep: perf-taa runs at the same frame rate with the monitors
-off. `CS_TEST_KEEP_DISPLAY_ON=1` also keeps the displays on.
+off. Community Shaders asks for the display while its window has focus; the lab helper drops that request.
+`CS_TEST_KEEP_DISPLAY_ON=1` also keeps the displays on, and lets the game's request through.
 
 **Starting.** One game starts at a time (`lab\launch.lock`), until its helper reports kPostLoad (every plugin's `SKSEPlugin_Load` has
 returned) or it ends. CommonLib keeps

@@ -25,7 +25,8 @@ namespace DCLF::Integrations::ImprovedCamera
 			const auto& value = SwitchValue(latePoseSwitch);
 			if (value == "0" || (value != "1" && !PluginLoaded()))
 				return nullptr;
-			const auto* camera = CS_ENGINE_READ(Camera, RecordTime, RE::PlayerCamera::GetSingleton());
+			// Which body the player sees, not where the camera is: a player's state.
+			const auto* camera = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCamera::GetSingleton());
 			auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
 			if (!camera || !camera->IsInFirstPerson() || !player)
 				return nullptr;

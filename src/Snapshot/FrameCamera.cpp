@@ -615,12 +615,6 @@ namespace Snapshot::FrameCamera
 		return CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached);
 	}
 
-	const globals::FrameBufferCache* BuiltMain()
-	{
-		const auto& render = Render();
-		return render.built && render.wrote && render.builtFrame == Snapshot::Render().frame ? &render.main : nullptr;
-	}
-
 	const globals::FrameBufferCache& Post()
 	{
 		if (Owned())

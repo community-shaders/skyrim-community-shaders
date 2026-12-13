@@ -162,12 +162,11 @@ namespace DCLF
 		next.blockSizes = mainEpochInputs.blockSizes;
 		// The frame's versions to record against: a frame revision's pending ones while its closure has DCLF epochs.
 		auto frameVersions = RenderGraph::Frame::Revision::FrameVersionsFor(SceneSource());
-		// Native: the main shapes draw into kMAIN's version in that revision, so their size is its shape there at the revision's
+		// The main shapes draw into kMAIN's version in that revision, so their size is its shape there at the revision's
 		// dynamic resolution. The engine's live viewport takes a new window size before the frame's targets do.
-		if (Snapshot::FrameCamera::Owned())
-			for (const std::size_t shape : { kDepthShape, kColourShape })
-				if (next.mainKnown[shape])
-					NativeMainSize(frameVersions, shape == kDepthShape, next.viewport[shape]);
+		for (const std::size_t shape : { kDepthShape, kColourShape })
+			if (next.mainKnown[shape])
+				NativeMainSize(frameVersions, shape == kDepthShape, next.viewport[shape]);
 		// A Target view's size is its imported target's. Other views use the main colour viewport.
 		for (const auto& slot : kViewSlots) {
 			const auto& view = View(slot.view);

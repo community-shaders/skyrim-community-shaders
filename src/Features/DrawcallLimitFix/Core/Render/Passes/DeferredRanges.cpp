@@ -275,15 +275,9 @@ namespace DCLF::Draws
 	{
 		if (a_epoch == kNoEpoch || EpochTraitsOf(a_epoch).dormant || a_range >= kDeferredRanges)
 			return false;
-		// The CPU-driven graph has no deferred range pass. Inline (native), the water family's anchor pass draws the range
-		// (TakeCpuRange). Otherwise the epoch holds the CPU pipeline's water site, which draws what the colour commit culled.
-		if (AttachedGraphConditions().cpuPipeline) {
-			if (Direct::WaterInStageAnchor() || !Direct::WaterSitesOpen())
-				return false;
-			const auto& entry = Extensions::DeferredRanges()[a_range];
-			const std::uint32_t variant = entry.taken && entry.contribution.variant ? std::min(entry.contribution.variant(), entry.contribution.variants - 1) : 0u;
-			return IndirectDraws::Get().SubmitSharedEpoch(a_epoch, { .waterSite = a_range + 1, .waterVariant = variant }).submitted;
-		}
+		// The CPU-driven graph has no deferred range pass: the water family's anchor pass draws the range (TakeCpuRange).
+		if (AttachedGraphConditions().cpuPipeline)
+			return false;
 		// This frame's target set per range, read now inside the trigger. The commit stores it for the execution's run.
 		DeferredChoice choice;
 		for (std::uint32_t r = 0; r < kDeferredRanges; ++r) {
@@ -301,8 +295,7 @@ namespace DCLF::Draws
 	void* TakeCpuRange(std::uint32_t a_range, std::uint32_t& a_variant)
 	{
 		a_variant = 0;
-		// Only where the anchor pass records at every execution (inline). A kept stage recording would keep one frame's draws.
-		if (a_range >= kDeferredRanges || !AttachedGraphConditions().cpuPipeline || !Direct::WaterInStageAnchor())
+		if (a_range >= kDeferredRanges || !AttachedGraphConditions().cpuPipeline)
 			return nullptr;
 		const auto& entry = Extensions::DeferredRanges()[a_range];
 		if (!entry.taken)

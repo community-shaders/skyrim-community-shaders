@@ -155,7 +155,7 @@ namespace DCLF::Features::Portals
 		/** @brief Publishes the frame's encoding into a backing sized to it. An unchanged encoding keeps the last one. Render thread. */
 		std::shared_ptr<const Publication> Publish(ProgramsScene& a_scene, Draws::CommitUploads& a_uploads)
 		{
-			// Native: the frame's ticket's graph walked at the drawn camera. Guest: the game walk's words, at the camera it draws. The root
+			// The frame's ticket's graph walked at the drawn camera, or without one the game walk's words. The root
 			// programs come from the same context, so the rooms are numbered alike.
 			auto drawn = ::DCLF::Portals::DrawnPrograms();
 			std::vector<std::uint32_t> encoded;

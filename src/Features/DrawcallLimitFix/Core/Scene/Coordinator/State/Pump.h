@@ -15,6 +15,9 @@ namespace DCLF::Scene
 		PublishKey publishedKey;
 		bool publishedKeyValid = false;
 		bool publishForced = false;  // an input TakeCoordinatorInputs took publishes
+		// The last publication's tracked geometries (SceneCoverage), and the layout they were copied at.
+		std::shared_ptr<const SceneCoverage::Tracked> publishedTracked;
+		std::uint64_t publishedTrackedLayout = 0;
 		// A pass publishes only once the snapshot builder took the last publication, unless it is the frame's own pass or the first.
 		// Otherwise it defers and its changes ride the next one.
 		std::uint32_t passSources = 0;      // the SceneWake bits the running pass took

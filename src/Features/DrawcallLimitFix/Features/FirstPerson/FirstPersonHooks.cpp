@@ -1,6 +1,6 @@
 // The first-person view's engine hooks. Two are on calls to the accumulator render (FUN_1414a90f0): RenderDepth's first-person draw
 // takes the culled bits and depth range, Main::RenderFirstPersonView's runs the colour epoch. The third is Main::RenderPlayerView's
-// call of Main::ClearMasks, which native does not make.
+// call of Main::ClearMasks, which graph mode does not make.
 
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPersonView.h"
 #include "Snapshot/EngineReads.h"
@@ -13,7 +13,6 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "RenderGraph/Engine/Engine.h"
 #include "Utils/VersionedRelocation.h"
 
 namespace DCLF::Features::FirstPerson
@@ -64,16 +63,12 @@ namespace DCLF::Features::FirstPerson
 
 		/**
 		* @brief Main::ClearMasks registers the first-person list culling process's entries into the first-person accumulator, unhides
-		* the first-person root and sets the accumulator's +0x160. Native does not make it: the list cull does not run there (so the list
+		* the first-person root and sets the accumulator's +0x160. Graph mode does not make it: the list cull does not run there (so the list
 		* is empty), nothing draws from the accumulator, and Main::RenderPlayerView unhides the root just before.
 		*/
 		struct ClearMasks
 		{
-			static void thunk()
-			{
-				if (!::RenderGraph::Engine::DrivesFrame())
-					func();
-			}
+			static void thunk() {}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 	}
@@ -103,7 +98,7 @@ namespace DCLF::Features::FirstPerson
 	{
 		HookSites::RequireCall("RenderDepth's first-person draw", REL::Offset(Address::kDepthFirstPersonDraw).address());
 		HookSites::RequireCall("Main::RenderFirstPersonView's accumulator render", REL::Offset(Address::kFirstPersonViewDraw).address());
-		HookSites::RequireSkippingCall("Main::RenderPlayerView's call of Main::ClearMasks", ClearMasksSite(), "in native mode");
+		HookSites::RequireSkippingCall("Main::RenderPlayerView's call of Main::ClearMasks", ClearMasksSite(), "in graph mode");
 	}
 
 	void InstallHooks(Api::InstallContext& a_context)

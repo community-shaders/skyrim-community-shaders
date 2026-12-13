@@ -143,7 +143,7 @@ namespace Snapshot::SideEffects
 		void JumpOver(const char* a_what, std::uintptr_t a_from, std::initializer_list<std::uint8_t> a_bytes, std::uintptr_t a_to)
 		{
 			RequireBytes(a_what, a_from, a_bytes);
-			RenderGraph::Engine::CodeCheck::NoteSkippedBranchesIn("snapshot side effects", a_what, a_from, a_to, "in native mode");
+			RenderGraph::Engine::CodeCheck::NoteSkippedBranchesIn("snapshot side effects", a_what, a_from, a_to, "in graph mode");
 			const auto distance = static_cast<std::intptr_t>(a_to) - static_cast<std::intptr_t>(a_from + 2);
 			if (distance < 0 || distance > 0x7F)
 				RenderGraph::Fatal("snapshot side effects", fmt::format("{}: no short jump reaches {:#x} from {:#x}", a_what, a_to, a_from));
@@ -154,7 +154,7 @@ namespace Snapshot::SideEffects
 		/**
 		* @brief The main camera's list culls: Main::Draw (SE 35560, AE 36559) queues DrawWorld_BuildSceneLists and
 		* waits for it around Main::RenderWaterEffects, runs Main::FirstPersonCulling after the shadow caster selection, and clears the
-		* scene lists in jobs around Main::RenderWorld. Native draws nothing from the lists or the first-person cull, and the culls'
+		* scene lists in jobs around Main::RenderWorld. CS's frame draws nothing from the lists or the first-person cull, and the culls'
 		* game-visible effects are produced here (WriteAnimatedVisibility) and by DCLF, so Main::Draw jumps over all of it. The list accumulation jobs
 		* are not queued either (NativeCasters.cpp). Offsets are the same on SE and AE up to the last one. AE 1.7.104 matches AE up to the
 		* first-person cull and has 0x12 more bytes after its call, so the blocks from the clears on are later there.
@@ -171,7 +171,7 @@ namespace Snapshot::SideEffects
 			const auto clear = draw + Util::VersionedRelocation::Select(0x3CB, 0x3CB, 0x3E9);
 			RequireBytes("Main::Draw's scene list clears", clear, { 0x48, 0x8B, 0x05 });
 			const auto clearEnd = draw + Util::VersionedRelocation::Select(0x519, 0x519, 0x539);
-			RenderGraph::Engine::CodeCheck::NoteSkippedBranchesIn("snapshot side effects", "Main::Draw's scene list clears", clear, clearEnd, "in native mode");
+			RenderGraph::Engine::CodeCheck::NoteSkippedBranchesIn("snapshot side effects", "Main::Draw's scene list clears", clear, clearEnd, "in graph mode");
 			std::uint8_t skip[8]{ 0x45, 0x31, 0xFF, 0xE9 };  // xor r15d, r15d; jmp rel32
 			const auto relative = static_cast<std::int32_t>(static_cast<std::intptr_t>(clearEnd) - static_cast<std::intptr_t>(clear + sizeof(skip)));
 			std::memcpy(skip + 4, &relative, sizeof(relative));
@@ -265,7 +265,7 @@ namespace Snapshot::SideEffects
 				++stats.decalsAccepted;
 			}
 			manager->simpleDecals.clear();
-			// Nothing should wait for a test in native: a decal in state 3 or 4 here is stuck.
+			// Nothing should wait for a test: a decal in state 3 or 4 here is stuck.
 			for (const auto& effect : manager->decals) {
 				const auto* simple = effect ? netimmerse_cast<RE::BSTempEffectSimpleDecal*>(effect.get()) : nullptr;
 				if (simple && (simple->state == kDecalAwaitingTest || simple->state == kDecalAwaitingTest + 1))
@@ -872,13 +872,13 @@ namespace Snapshot::SideEffects
 	namespace
 	{
 		/**
-		* @brief CS's engine writes, once per game update before the render half (guest: State::Reset at each frame's end). They
+		* @brief CS's engine writes, once per game update before the render half (plain D3D11: State::Reset at each frame's end). They
 		* read and write game state, so they belong to the game thread's publish, not the render side's frame end.
 		*/
 		void WriteCsEngineState(float a_gameDelta)
 		{
 			State::WriteCsEngineState(a_gameDelta);
-			// The subsurface character light is native's only.
+			// The subsurface character light is the graph modes' only.
 			auto& sss = globals::features::subsurfaceScattering;
 			if (sss.loaded)
 				sss.ApplyCharacterLight(sss.settings.EnableCharacterLighting.Adopted() != 0, sss.settings.CharacterLightingStrength.Adopted());
@@ -899,7 +899,7 @@ namespace Snapshot::SideEffects
 		REL::safe_fill(increment, 0x90, 6);
 		// Main::Draw's clear of the render-unsafe bit.
 		const auto maskClear = REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0xA01, 0xA0F, 0xA2C);
-		RequireSkippingCall("Main::Draw's render-unsafe clear", maskClear, REL::RelocationID(38080, 39034).address(), "in native mode");
+		RequireSkippingCall("Main::Draw's render-unsafe clear", maskClear, REL::RelocationID(38080, 39034).address(), "in graph mode");
 		stl::write_thunk_call<SkipRenderUnsafeClear>(maskClear);
 		// Main::Draw's tail counts only while the flag is clear; `jne` over the count becomes `jmp`.
 		const auto fadeCount = REL::RelocationID(100425, 107143).address() + 0x3D;
@@ -907,7 +907,7 @@ namespace Snapshot::SideEffects
 		REL::safe_write(fadeCount, std::uint8_t{ 0xEB });
 		// The high actor culler in Main::Draw's camera setup.
 		const auto culler = REL::RelocationID(35562, 36561).address() + REL::Relocate(0x148, 0x11B);
-		RequireSkippingCall("Main::Draw's high actor culler", culler, REL::RelocationID(39263, 40336).address(), "after its first run (native)");
+		RequireSkippingCall("Main::Draw's high actor culler", culler, REL::RelocationID(39263, 40336).address(), "after its first run (graph mode)");
 		stl::write_thunk_call<SkipHighActorCuller>(culler);
 		// WriteAnimatedVisibility and DCLF produce what the main camera's list culls wrote, so they do not run.
 		SkipListCulls();
@@ -926,7 +926,7 @@ namespace Snapshot::SideEffects
 		installed = true;
 		logger::info(
 			"[Snapshot] side effects: render stages 5-9, the frame counter, the render-unsafe bit, the fade enable count, the actor pre-cull, "
-			"the decal tests and the animated roots' visibility and fades are produced on the game thread (native); the engine's writes and "
+			"the decal tests and the animated roots' visibility and fades are produced on the game thread; the engine's writes and "
 			"the main camera's list culls are off; the post-render list's sky, shared particle and grass jobs run on the main thread after the "
 			"frame-job wait");
 	}

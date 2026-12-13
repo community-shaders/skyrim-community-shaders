@@ -301,7 +301,7 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     of its slots waits on a transient reason (`ScenePublication::TransientWaiting`, `kSetTransientWaits`: pipeline, material, shadow
     mask, shared lookups, geometry, shadow pipelines, constants, the scene buffers' growth, a shadow diffuse); the claims are installed
     and the same as the last frame's; no draw family waits for its pipelines or recording (`IndirectDraws::DrawFamiliesWaiting`); no view
-    was held. Then the close is posted (the menu fades out at the UI's next pass), and the frames from there draw the adopted snapshot
+    was held; and the adopted scene holds every geometry the world had at its first frame. Then the close is posted (the menu fades out at the UI's next pass), and the frames from there draw the adopted snapshot
     that carried it. The reasons left out (decal slot, layer partner, the reflection's forward pipeline, the refraction pipeline) wait
     on what a load does not bring.
 -   **Bounded.** A hold whose waiting does not shrink for 5 s, or one that lasts 60 s, ends too, and logs what still waits by reason
@@ -322,6 +322,15 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     transient reason); the render thread adds the draw families, the views' coverage and the claims.
 -   **Grass stands down** during a hold (`GrassShared::SetDclfOwned`, from the family's `Owned` callback), whether or not DCLF
     owns the family yet: Grass Optimizations and Grass Collision do not run inside withheld passes.
+-   **The world against the scene** (`Core/Render/SceneCoverage.h`): the geometries under the scene's categories in the scene tree's
+    newest version, against the ones the adopted publication's pass had tracked (`ScenePublication::tracked`, copied only while a hold
+    or its first 10 s want it). One that is missing would be drawn by nobody. The hold compares last, when all else is settled; after
+    it, a background job compares every 100 ms for the 10 s. Guest and native run the same code, and no engine passes are read.
+    Only what was in the world at its first frame under the hold is waited for: scripts attach objects all the time (the flags of
+    Dragonsreach's war map come one by one), and each is in the scene a few frames later.
+-   **References in two rooms** (`CommitSharedPieces`): the cell's attach takes such a reference out of its room and queues it for the
+    portal graph's always-render list. The engine commits the queue in an update that the open loading menu stops, so walls of
+    Dragonsreach would come into the world only after the hold. The hold runs the engine's commit at the world's first frame.
 -   **Shortening it:** while the load is up, each batch's records' diffuse views (`PropertyRecord::diffuseHeld`, a reference the
     capture holds) are asked for early: their base mips (`TextureStreaming::RequestBase`) and their imports
     (`Coordinator::PrewarmLoadTextures`). The imports are kept until the hold ends, so the bindings the tables make after the load
@@ -330,10 +339,11 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
 -   Lines: `[DCLF] load hold: started (...)`; `the world's first frame under the kept loading menu, T ms after the load's end`;
     one at the end, `[DCLF] load hold: N frames, T ms (the loading menu kept open), settled; ...; waited for: the load's
     publication N frames, waiting objects N frames (at most: pipeline N, ...), claims changing N frames, draw families N
-    frames, a view not covered N frames`; `[DCLF] load prewarm: N diffuse textures asked for during the load, ...`. Outside
-    loads, at most every 10 s while anything is: `[DCLF] not ready, withheld: N passes of waiting objects (...), N passes
-    waiting for base mips, N of M frames with a draw family waiting; not in the scene yet: N passes of new objects of DCLF's
-    classes`.
+    frames, a view not covered N frames, geometries not in the scene yet N frames (at most N)`; `[DCLF] load prewarm: N diffuse textures asked for during the load, ...`. Outside
+    loads, at most every 10 s while anything is: `[DCLF] not ready, not drawn: objects waiting, at most: ...; N of M frames with a
+    draw family waiting`. 10 s after a hold, one of `[DCLF] after the load hold the scene held every geometry the world had at
+    the release, in N comparisons; of those attached since, ...` and `[DCLF] not in the scene yet after the load hold: at most N of the
+    geometries the world had at the release, ...`, which names the first ones and their references.
 -   One line a load: `[DCLF] load hold: N frames, T ms (the loading menu kept open), settled; ...`. The test harness's frame counts
     skip the hold (`FrameView::LoadShown`), so a run and its `CS_DCLF=0` baseline stay in step.
 
@@ -1747,7 +1757,8 @@ sun exclusion nor local shadow lights are preconditions of the stand-in (`Primar
 
 ### The scene lists without DCLF's roots
 
-Guest only: native builds no scene lists and runs no cull over them, so it makes no filter.
+CS's frame driver builds no scene lists and runs no cull over them, so while it runs the frame (both graph modes) no filter is
+made and nothing below is reached.
 
 Roots that are admitted, not mixed, with `Cut::walk` clear, and removed from the cascades by the frame's sun exclusion are left out
 of the six scene lists, since DCLF draws both occlusion maps (`PrimaryCull::PublishListFilter`, `Core/Handoff/SceneLists.cpp`).
@@ -2942,8 +2953,8 @@ the parities.
 -   **Targets and slices** are predicted at Rebuild (`ShadowViews::PredictTargets`). `RenderShadowmap` binds the target only for a
     descriptor that clears, so a point light's hemisphere 1 draws into hemisphere 0's slice; focus views go to their own slices.
 -   **Capture.** A shadow light's `Render` never runs for the world's shadow maps. `PrepareLightMaps` does its bookkeeping and
-    `DrawLightMaps` captures each of its views (`Features/Shadows/Engine/ShadowMapsNative.cpp`; guest calls both from the `Render`
-    hooks, native from its two halves): target and slice, viewport (views can be sub-rectangles of a slice), camera and PerTechnique,
+    `DrawLightMaps` captures each of its views (`Features/Shadows/Engine/ShadowMapsNative.cpp`; the frame's two halves
+    call them): target and slice, viewport (views can be sub-rectangles of a slice), camera and PerTechnique,
     from DCLF's own light cameras (`Core/Render/Shadow/ShadowCapture.cpp`). The shadow epoch then draws every captured view. A view
     that cannot be captured is a tap error naming the light and the reason, and the light has no shadow that frame.
 -   **Slots.** Skylighting's map draws through view slot 0 and the frame's shadow views through the slots after it. A slot is a
@@ -2951,7 +2962,6 @@ the parities.
     passes declare, so the render thread makes them (`ShadowSlotsRequest`) and builds the graph with them. Either growth is a new
     shadow latch layout. A view is never left native for want of a slot.
 -   **Rasterizer state** is the view's placement's. A device without `depthClamp` fails DCLF's setup.
--   **Guest's menu scenes** (the loading screen's model) still take their shadow draws from the engine's `Render`.
 
 #### Local shadow masks
 
@@ -3039,7 +3049,7 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
     its mask write (`WriteMaskOnly`), and no pass is built only to be withheld.
 -   **The entry exclusion** (always on). Entries all of whose geometries DCLF draws, or whose geometries
     build no shadow pass anyway, are sun candidates (`Coordinator::UpdateSunCandidates`, `SunEntryAllows`; judged again only for
-    entries a change touched). In guest the exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
+    entries a change touched). Where the engine runs the light's cull, the exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
     `Features/Shadows/Local/`; the contribution's types in `SunExclusion.h`, which Core's payload holds opaquely) and linked forward
     to later candidates (`ForwardExclusion`). It is applied as a veto while the full-frustum processes insert entries
     (`BSGeometryListCullingProcess::AppendNonAccum`, `0x140e30520`, vtable slot 0x19), armed for the light's processes only, not by
@@ -3100,7 +3110,7 @@ the layout grows (`ReserveMainLatch`). A frame where the sun did not accumulate 
 #### Point lights' shadow culls without DCLF's entries
 
 `Features/Shadows/Local/LocalLightCull` (AE only):
--   **The exclusion** (guest) is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
+-   **The exclusion**, where the engine runs the light's cull, is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
     built on the shadow worker and published after the shadow epoch that drew the paraboloid views (`ParabolicExclusionSlot`).
     `SelectFrame` chooses it at the scene frame's start; it applies only while the set withholds that mode's casters and the exclusion
     was built for the current candidates.

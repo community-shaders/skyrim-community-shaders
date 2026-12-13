@@ -179,12 +179,9 @@ namespace DCLF
 		projection.rotate.entry[2][0] = 0.0f;
 		projection.rotate.entry[2][1] = 0.0f;
 		projection.rotate.entry[2][2] = 1.0f;
-		// Native: the frame camera's eye (the posAdjust SetCameraData gives the main camera). Guest: the shadow state's.
-		if (Snapshot::FrameCamera::Owned()) {
-			const auto& eye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
-			projection.translate = { eye.x, eye.y, eye.z };
-		} else
-			projection.translate = CS_ENGINE_READ(ShadowState, CapturePoint, globals::game::shadowState)->GetRuntimeData().posAdjust.getEye();
+		// The frame camera's eye (the posAdjust SetCameraData gives the main camera).
+		const auto& eye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
+		projection.translate = { eye.x, eye.y, eye.z };
 		projection.scale = 1.0f;
 		toMatrix(frame.projection, &projection);
 		return frame;

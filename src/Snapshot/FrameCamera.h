@@ -18,7 +18,7 @@ namespace globals
 * render side last rendered, not from the snapshot. A repeated snapshot so renders with zero camera motion, and a dropped
 * one reprojects from the camera that was really drawn.
 *
-* Native reads Main(). Guest and plain D3D11 keep the engine's own block (globals::game::frameBufferCached): the engine's
+* The graph modes read Main(). Plain D3D11 keeps the engine's own block (globals::game::frameBufferCached): the engine's
 * draws read the engine's buffer there, and CS's passes must agree with them.
 */
 namespace Snapshot::FrameCamera
@@ -64,15 +64,15 @@ namespace Snapshot::FrameCamera
 	bool Owned();
 
 	/**
-	* @brief The main view's per-frame block for this render frame, jittered: what the world passes draw with. Native: built from
-	* the snapshot (BeginRender, or without jitter on a frame that had none). Guest and plain D3D11: the engine's cached block.
+	* @brief The main view's per-frame block for this render frame, jittered: what the world passes draw with. Graph modes: built from
+	* the snapshot (BeginRender, or without jitter on a frame that had none). Plain D3D11: the engine's cached block.
 	* Render owner.
 	*/
 	const globals::FrameBufferCache& Main();
 
 	/**
 	* @brief The same camera unjittered, as the engine sets it for the sun query and the post chain. Once the frame is back at full
-	* resolution (after the upscaler, or Upscaling::PostDisplay) its dynamic resolution ratios are 1. Guest and plain D3D11: the
+	* resolution (after the upscaler, or Upscaling::PostDisplay) its dynamic resolution ratios are 1. Plain D3D11: the
 	* engine's cached block. Render owner.
 	*/
 	const globals::FrameBufferCache& Post();
@@ -99,17 +99,17 @@ namespace Snapshot::FrameCamera
 	};
 
 	/**
-	* @brief The render frame's dynamic resolution. Native: the frame's record. BeginRender fixes its ratios, and only CS's render-side
-	* hooks move its phase (SetLocked, OnFullResolution, LockScope), so no engine global is read back mid-frame. Guest and plain
+	* @brief The render frame's dynamic resolution. Graph modes: the frame's record. BeginRender fixes its ratios, and only CS's render-side
+	* hooks move its phase (SetLocked, OnFullResolution, LockScope), so no engine global is read back mid-frame. Plain
 	* D3D11: the engine's BSGraphics::State, which the engine owns there. Render owner in native; another thread reads the record as
 	* it stands.
 	*/
 	Resolution DynamicResolution();
 
-	/** @brief Native: the world from here on draws at the frame's ratios (false) or at full size (true). Render owner. Else nothing. */
+	/** @brief Graph modes: the world from here on draws at the frame's ratios (false) or at full size (true). Render owner. Else nothing. */
 	void SetLocked(bool a_locked);
 
-	/** @brief Native: the frame draws at full size for the scope's life, then as it drew before. Render owner. Else nothing. */
+	/** @brief Graph modes: the frame draws at full size for the scope's life, then as it drew before. Render owner. Else nothing. */
 	class LockScope
 	{
 	public:
@@ -127,15 +127,15 @@ namespace Snapshot::FrameCamera
 	* the frame is drawn with, for render-side readers that cull or place by the camera (frustum planes, view direction). Its position
 	* is where the camera is, and native's per-frame block takes it as CameraPosAdjust (the eye), so it can differ from the snapshot's
 	* camera position by the presentation blend and a late look orbit.
-	* Guest and plain D3D11: the adopted snapshot's camera. Render owner.
+	* Plain D3D11: the adopted snapshot's camera. Render owner.
 	*/
 	const CameraView& View();
 
 	/**
 	* @brief The eye the render frame draws from: the per-frame block's CameraPosAdjust, the origin of camera-relative space in every
 	* shader. Use it for anything a render makes camera-relative (positions, grids keyed by the eye's cell, heights against the eye).
-	* Native: the drawn camera's position (View()), which the presentation blend and late look move off the snapshot's game camera.
-	* Guest and plain D3D11: the engine's eye. Render owner.
+	* Graph modes: the drawn camera's position (View()), which the presentation blend and late look move off the snapshot's game camera.
+	* Plain D3D11: the engine's eye. Render owner.
 	*/
 	RE::NiPoint3 DrawnEye();
 
@@ -185,12 +185,6 @@ namespace Snapshot::FrameCamera
 	* a pair the presentation blend does not blend.
 	*/
 	inline constexpr float kJumpDistance = 1024.0f;
-
-	/**
-	* @brief The jittered main block this module built for the render frame, whoever the passes read theirs from. Null before BeginRender,
-	* or without a game camera. For the diagnostics that compare it with the engine's block. Render owner.
-	*/
-	const globals::FrameBufferCache* BuiltMain();
 
 	/** @brief The render frame's jitter as BeginRender got it. Render owner. */
 	std::array<float, 2> Jitter();
