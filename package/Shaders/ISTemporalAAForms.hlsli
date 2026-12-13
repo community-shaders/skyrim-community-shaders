@@ -14,7 +14,7 @@
 // marks water, and t6, the water history. The UI form writes the image and its history, the water form also the water history.
 
 #if defined(CS_ORG_BINDLESS)
-// The ORG build of the pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): the slots and their samplers from the heap,
+// The ORG build of the water form's pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): the slots and their samplers from the heap,
 // the shared constants, and PerGeometry from the engine-constants capture through the pass's latch. The vertex stage is the
 // graph's fullscreen triangle.
 #	define ORG_SHARED_CONSTANTS
@@ -22,11 +22,7 @@
 #	define ORG_SHARED_FRAMEBUFFER_AT PerGeometryAt
 #	include "Common/OrgEngineConstants.hlsli"
 #	include "Common/OrgResources.hlsli"
-#	if defined(TAA_BLEND_WATER)
-#		define ISTEMPORALAA_FORM_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, source, 0) X(SRV, Texture2D<float4>, accumulationBuffer, 1) X(SRV, Texture2D<float4>, motionBuffer, 2) X(SRV, Texture2D<float4>, depthBuffer, 3) X(SRV, Texture2D<float4>, effectMask, 4) X(SRV, Texture2D<float4>, waterMask, 5) X(SRV, Texture2D<float4>, waterHistoryBuffer, 6) X(SAMPLER, SamplerState, sourceSampler, 0) X(SAMPLER, SamplerState, accumulationSampler, 1) X(SAMPLER, SamplerState, motionSampler, 2) X(SAMPLER, SamplerState, depthSampler, 3) X(SAMPLER, SamplerState, effectMaskSampler, 4) X(SAMPLER, SamplerState, waterMaskSampler, 5) X(SAMPLER, SamplerState, waterHistorySampler, 6) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
-#	else
-#		define ISTEMPORALAA_FORM_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, source, 0) X(SRV, Texture2D<float4>, accumulationBuffer, 1) X(SRV, Texture2D<float4>, motionBuffer, 2) X(SRV, Texture2D<float4>, depthBuffer, 3) X(SRV, Texture2D<float4>, effectMask, 4) X(SAMPLER, SamplerState, sourceSampler, 0) X(SAMPLER, SamplerState, accumulationSampler, 1) X(SAMPLER, SamplerState, motionSampler, 2) X(SAMPLER, SamplerState, depthSampler, 3) X(SAMPLER, SamplerState, effectMaskSampler, 4) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
-#	endif
+#	define ISTEMPORALAA_FORM_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, source, 0) X(SRV, Texture2D<float4>, accumulationBuffer, 1) X(SRV, Texture2D<float4>, motionBuffer, 2) X(SRV, Texture2D<float4>, depthBuffer, 3) X(SRV, Texture2D<float4>, effectMask, 4) X(SRV, Texture2D<float4>, waterMask, 5) X(SRV, Texture2D<float4>, waterHistoryBuffer, 6) X(SAMPLER, SamplerState, sourceSampler, 0) X(SAMPLER, SamplerState, accumulationSampler, 1) X(SAMPLER, SamplerState, motionSampler, 2) X(SAMPLER, SamplerState, depthSampler, 3) X(SAMPLER, SamplerState, effectMaskSampler, 4) X(SAMPLER, SamplerState, waterMaskSampler, 5) X(SAMPLER, SamplerState, waterHistorySampler, 6) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
 ORG_PUSH_BLOCK(ISTEMPORALAA_FORM_ORG_RESOURCES(ORG_HANDLE))
 ISTEMPORALAA_FORM_ORG_RESOURCES(ORG_RESOURCE)
 #endif

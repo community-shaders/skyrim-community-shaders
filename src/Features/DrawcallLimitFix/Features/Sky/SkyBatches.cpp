@@ -35,9 +35,6 @@ namespace DCLF::Features::Sky
 	{
 		using ::RenderGraph::Engine::Tripwire::Unwrap;
 
-		// The most draws one run holds (SkyDraws' kMaxDraws).
-		constexpr std::size_t kMaxRunDraws = 128;
-
 		const char* NameOf(View a_view) { return a_view == View::Main ? "main" : a_view == View::Face ? "face" : a_view == View::Glare ? "sun glare" : "sun occlusion"; }
 
 		namespace Queries = ::RenderGraph::Engine::OcclusionQueries;
@@ -315,8 +312,8 @@ namespace DCLF::Features::Sky
 		const Native::BatchInputs inputs{ View::Main, formats.colours, formats.depth, run->physSky };
 		std::string why;
 		// The leases go straight to the run: a failed build's leases are only held a frame longer.
-		if (!Native::BuildMain(inputs, run->draws, run->owners, why) || run->draws.size() > kMaxRunDraws) {
-			Refusals().Report("a main batch", run->draws.size() > kMaxRunDraws ? std::string("more draws than one run holds") : why);
+		if (!Native::BuildMain(inputs, run->draws, run->owners, why)) {
+			Refusals().Report("a main batch", why);
 			SkyDraws::Keep(std::move(run->owners));
 			return;
 		}
@@ -436,9 +433,7 @@ namespace DCLF::Features::Sky
 		auto run = std::make_shared<Run>();
 		run->view = View::Face;
 		run->face = a_view.face;
-		if (!Native::BuildFace(a_view, inputs, run->draws, run->owners, a_why) || run->draws.size() > kMaxRunDraws) {
-			if (run->draws.size() > kMaxRunDraws)
-				a_why = "more draws than one run holds";
+		if (!Native::BuildFace(a_view, inputs, run->draws, run->owners, a_why)) {
 			SkyDraws::Keep(std::move(run->owners));
 			return nullptr;
 		}

@@ -99,8 +99,8 @@ namespace Snapshot::CopyGroup
 
 		/**
 		* @brief Main thread, at Open: whether no simulation step starts until this state ends, so no sync point comes. That is a frame
-		* outside an update (a loading screen's), a paused game or frozen time, and a load in progress: the lane joins its tail at such a pass
-		* and starts no step (its SpecialPass reads the same engine state).
+		* outside an update (a loading screen's), a paused game or frozen time, and a load in progress: the lane joins its tail in such a pass
+		* and starts no step.
 		*/
 		bool NoSyncPointComes(bool a_update)
 		{

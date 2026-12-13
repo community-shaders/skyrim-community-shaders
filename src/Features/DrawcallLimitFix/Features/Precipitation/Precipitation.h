@@ -45,12 +45,6 @@ namespace DCLF::Features::Precipitation
 	/** @brief Rain Refraction's raindrop normals (Particle.hlsl's t80), for refractive rain. */
 	inline constexpr std::uint32_t kRaindropRegister = 80;
 
-	/**
-	 * @brief The draws a frame's stage run holds to begin with (CS_DCLF_PRECIPITATION_DRAWS): the rain or snow draws. A frame with
-	 * more raises the client's capacity for the next revision (PrecipitationDraws.cpp).
-	 */
-	inline constexpr std::uint32_t kInitialRunDraws = 32;
-
 	/** @brief The rows of each of Particle.hlsl's constant groups: VS b0 (ScaleAdjust), VS b2 (ENVCUBE's 23), PS b2 (2). */
 	inline constexpr std::uint32_t kVSTechniqueRows = 1, kVSGeometryRows = 23, kPSGeometryRows = 2;
 
@@ -95,8 +89,7 @@ namespace DCLF::Features::Precipitation
 		std::uint32_t stencilRef = 0;
 		std::uint32_t indexCount = 0;
 		Family::Viewport viewport;
-		// Shared, so a run cut to the capacity copies no latches. Written only before the draw is submitted.
-		std::shared_ptr<DrawLatch> latch = std::make_shared<DrawLatch>();
+		DrawLatch latch{};
 	};
 
 	/** @brief A draw's run. Particle.hlsl's push block uses the water's header layout. */
@@ -104,11 +97,7 @@ namespace DCLF::Features::Precipitation
 	{
 		std::vector<Draw> draws;
 		std::array<std::uint32_t, Water::kHeaderRegisters.size()> headerIndices{};
-		std::uint64_t revision = 0;
 		Family::Owners owners;
-
-		/** @brief What the recording depends on: everything but the latched values and counts (PrecipitationDraws.cpp). */
-		std::uint64_t Hash() const;
 	};
 
 	/** @brief Resolves a run's headers and t80 into a_run and a_constants. False, reported, when one cannot be read. Render thread. */

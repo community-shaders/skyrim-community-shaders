@@ -61,12 +61,9 @@ namespace RenderGraph::Frame::PostChain
 		constexpr REL::RelocationID kSsrDownsampleMode{ 513454, 391287 };
 		// gFrameCounter: the normals target (WorldPass::NormalsTargetOf) and the water history follow its parity.
 		constexpr REL::RelocationID kFrameCounter{ 525008, 411489 };
-		// Main::RenderWorld (100424 / 107142) runs the snow pass when this and the helper are on, else copies kMAIN.
-		constexpr REL::RelocationID kSnow{ 513332, 391105 };
 		constexpr std::uintptr_t kReflections = 0x1c0;  // ray march at +0x00, active at +0x10
 		// The SAO helper. +0x50 is the composites' flag and +0x54 its counter.
 		constexpr std::uintptr_t kSao = 0x1c8;
-		constexpr std::uintptr_t kSnowHelper = 0x1e8;     // ISSnowSSS at +0x00, active at +0x08
 
 		// ImageSpaceManager members, the same on SE and AE. Raw offsets where CommonLib's names are wrong.
 		constexpr std::uintptr_t kBloomRadius = 0xcc;        // float
@@ -139,8 +136,8 @@ namespace RenderGraph::Frame::PostChain
 		}
 
 		/**
-		 * @brief ImageSpaceManager::RenderEndOfFrameEffects (SE 99023, AE 105674). In the world chain its return ends the post stage.
-		 * UI3DSceneManager::Render (51855) also calls it for a menu's 3D scene, outside the chain.
+		 * @brief ImageSpaceManager::RenderEndOfFrameEffects (SE 99023, AE 105674).
+		 * In the world chain its return ends the post stage.
 		 */
 		struct RenderEndOfFrameEffects
 		{
@@ -156,17 +153,11 @@ namespace RenderGraph::Frame::PostChain
 					state.endOfFrame = true;
 					Engine::ImageSpace::OnEndOfFrame(true, source, final);
 				}
-				// A menu scene's call. Its draws are the menu composites' steps.
-				const bool menu = !world && !state.endOfFrame && FrameAnchors::IsRenderOwner();
-				if (menu)
-					Engine::ImageSpace::OnMenuEndOfFrame(true, source, final);
 				if (world)
 					Engine::ImageSpace::WorldEndOfFrame(source, final,
 						[&] { func(a_manager, a_source, a_final, a_arg4, a_arg5); });
 				else
 					func(a_manager, a_source, a_final, a_arg4, a_arg5);
-				if (menu)
-					Engine::ImageSpace::OnMenuEndOfFrame(false, 0, 0);
 				if (world) {
 					Engine::ImageSpace::OnEndOfFrame(false, 0, 0);
 					state.endOfFrame = false;
@@ -394,9 +385,6 @@ namespace RenderGraph::Frame::PostChain
 				a_fields.saoParity = SaoParity();
 				a_fields.saoContrast = a_world.saoContrastOn ? SaoContrastLevel(a_world.saoLevels) : std::uint8_t(0);
 				break;
-			case Scope::Snow:
-				a_fields.snow = a_world.improvedSnow && a_world.snowOn;
-				break;
 			case Scope::SsaoComposite:
 				{
 					const bool fog = a_world.saoFog && a_world.portalFog;
@@ -446,12 +434,6 @@ namespace RenderGraph::Frame::PostChain
 				// The raw AO target is 62 + 2 * the parity.
 				fields.saoParity = SaoParity();
 				fields.saoContrast = Global<bool>(kSaoContrast) ? SaoContrastLevel(fields.saoLevels) : std::uint8_t(0);
-				break;
-			}
-		case Scope::Snow:
-			{
-				const auto snow = Member<std::uintptr_t>(base, kSnowHelper);
-				fields.snow = Global<bool>(kSnow) && snow && Member<bool>(snow, 0x08);
 				break;
 			}
 		case Scope::SsaoComposite:

@@ -65,7 +65,7 @@ namespace RenderGraph::Engine::ImageSpace
 		std::int32_t ssrDivider = 0;
 		std::array<float, 3> ssrRay{};
 		float saoPower = 0, saoBias = 0, saoRadius = 0, saoRow3x = 0, saoRow3z = 0, saoContrast = 0, saoCameraZw = 0;
-		bool saoHalf = false, saoContrastOn = false, saoFog = false, saoTemporal = false, improvedSnow = false;
+		bool saoHalf = false, saoContrastOn = false, saoFog = false, saoTemporal = false;
 		bool blurCameraGate = false;  // the full-screen blur follows the world camera's movement (414598)
 		std::uint32_t saoLevels = 0;
 		bool sparkleToggle = false, sparkleOnly = false, sparkleNoAo = false, sparkleNoise = false;
@@ -76,9 +76,9 @@ namespace RenderGraph::Engine::ImageSpace
 		float ssrCompositeA = 0, ssrCompositeB = 0;
 		// The SAO composite's sun: the sun shadow light's direction (zero without one) and the sun light's diffuse.
 		std::array<float, 3> sunDirection{}, sunColour{};
-		// The scope helpers' active flags, which only the console's toggles write: the reflections' (manager +0x1c0 +0x10), SAO's
-		// (+0x1c8 +0x50) and the snow pass's (+0x1e8 +0x08).
-		bool ssrOn = false, saoOn = false, snowOn = false;
+		// The scope helpers' active flags, which only the console's toggles write: the reflections' (manager +0x1c0 +0x10) and SAO's
+		// (+0x1c8 +0x50).
+		bool ssrOn = false, saoOn = false;
 		// The composite's fog: the current portal graph's fog property (SE 98984 / AE 105637), and its values at +0x38 to +0x54
 		// (the two colours, the near and far range) and +0x84, +0x88.
 		bool portalFog = false;

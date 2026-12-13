@@ -190,8 +190,8 @@ namespace RenderGraph::Engine::Native::Scene
 
 		/**
 		* @brief The clears RenderPlayerView makes before RenderWorld, through the skeleton as Renderer::ClearColor's detour takes them:
-		* the normals target to (c, c, 0, 0), kMAIN to RenderScene's clear colour (alpha 1), and with improved snow the snow target (0x70)
-		* to zero. The values are the game half's.
+		* the normals target to (c, c, 0, 0), kMAIN to RenderScene's clear colour (alpha 1). The
+		* values are the game half's.
 		*/
 		void ClearWorldTargets(const Prepared& a_frame)
 		{
@@ -199,10 +199,6 @@ namespace RenderGraph::Engine::Native::Scene
 			Access::MustTake(Skeleton::ClearColour(static_cast<RE::RENDER_TARGET>(a_frame.normalsTarget), normals), "the normals target's clear");
 			const float main[4]{ a_frame.mainClear[0], a_frame.mainClear[1], a_frame.mainClear[2], 1.0f };
 			Access::MustTake(Skeleton::ClearColour(RE::RENDER_TARGET::kMAIN, main), "kMAIN's clear");
-			if (a_frame.snowClear) {
-				constexpr float zero[4]{};
-				Access::MustTake(Skeleton::ClearColour(static_cast<RE::RENDER_TARGET>(0x70), zero), "the snow target's clear");
-			}
 		}
 
 		/**
@@ -304,7 +300,6 @@ namespace RenderGraph::Engine::Native::Scene
 			else
 				p.normalsTarget = WorldPass::EngineNormalsTarget();
 			p.mainClear = Global<const std::array<float, 3>>(527696, 414618);
-			p.snowClear = Global<const bool>(513332, 391105);
 			if (p.firstPerson) {
 				Flags(firstPersonRoot) &= ~kHidden;
 				ShiftFirstPerson(a_player, true);

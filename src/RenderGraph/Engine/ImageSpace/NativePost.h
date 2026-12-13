@@ -312,14 +312,18 @@ namespace RenderGraph::Engine::ImageSpace
 		bool RunLocalMap(float a_texelX, float a_texelY);
 	}
 
-	/** @brief The HDR effect's hook: CS's in the world chain, the engine's container for a menu scene or under another mod's hook. */
+	/** @brief The HDR effect's hook: CS's, or the engine's container under another mod's hook. */
 	template <class Engine>
 	void HdrFamily(void* a_effect, Engine&& a_engine)
 	{
 		using namespace NativePost;
 		auto& chain = Chain();
 		auto& r = R();
-		if (chain.inEndOfFrame && Native(Family::kHdr)) {
+		if (Native(Family::kHdr)) {
+			if (!chain.inEndOfFrame) {
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post, "the engine runs its HDR effect outside the world's end-of-frame effects; nothing is drawn");
+				return;
+			}
 			if (!HasFrame("the HDR effect"))
 				return;
 			// The effect's texture list names the source and the output (RenderEffect set them): texture 1 and texture 0.
@@ -461,7 +465,6 @@ namespace RenderGraph::Engine::ImageSpace
 			bool* saoReflections = nullptr;         // 415072: Main::RenderWorld copies the reflections' activity here before the composite
 			const std::uint32_t* saoLevels = nullptr;  // 415050
 			const bool* saoTemporal = nullptr;      // 391450
-			const bool* improvedSnow = nullptr;     // 391105 bEnableImprovedSnow
 			// The snow sparkles (391479 to 391524) and two reflection settings of the composite's last row (391424, 391445).
 			const bool* sparkleToggle = nullptr;    // 391479
 			const bool* sparkleOnly = nullptr;      // 391482
@@ -515,8 +518,8 @@ namespace RenderGraph::Engine::ImageSpace
 		*/
 		NativeStep SnowCopyStep();
 
-		/** @brief Whether a deferred family's container is replaced now: CS draws the world steps and no other mod hooks it. Render owner. */
-		bool WorldNative(std::uint8_t a_family);
+		/** @brief Whether the world's steps can be staged now. Without them a_what is an error and draws nothing. */
+		bool HasWorld(std::string_view a_what);
 
 		/** @brief Stages a_steps in one scope of a_kind. */
 		void StageScope(ScopeKind a_kind, const std::vector<NativeStep>& a_steps);

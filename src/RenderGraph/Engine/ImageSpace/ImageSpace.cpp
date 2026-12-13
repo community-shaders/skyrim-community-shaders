@@ -140,18 +140,6 @@ namespace RenderGraph::Engine::ImageSpace
 			RaiseShape("ImageSpace: the engine's targets were resized");
 	}
 
-	void OnMenuEndOfFrame(bool a_begin, std::int32_t a_source, std::int32_t a_final)
-	{
-		auto& menu = Menu();
-		if (!IS().on) {
-			menu.inEndOfFrame = false;
-			return;
-		}
-		menu.inEndOfFrame = a_begin;
-		menu.source = a_begin ? a_source : -1;
-		menu.final = a_begin ? a_final : -1;
-	}
-
 	bool MenuSceneHdr(std::int32_t a_source, std::int32_t a_final)
 	{
 		if (!IS().on)
@@ -217,7 +205,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void NativeReflections()
 	{
-		if (NativePost::WorldNative(NativePost::Family::kReflections))
+		if (NativePost::Native(NativePost::Family::kReflections) && NativePost::HasWorld("the reflections pass"))
 			NativePost::RunReflections();
 	}
 
@@ -225,7 +213,7 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		// The blend object is ImageSpaceManager +0x200; the engine blends kWATER_1's parity (0x58) into kMAIN.
 		const auto base = NativePost::ManagerBase();
-		if (base && NativePost::WorldNative(NativePost::Family::kWaterBlend))
+		if (base && NativePost::Native(NativePost::Family::kWaterBlend) && NativePost::HasWorld("the water blend"))
 			(void)NativePost::RunWaterBlend(NativePost::Field<void*>(base, 0x200), 0x58, 1);
 	}
 
@@ -236,10 +224,6 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void WorldEndOfFrame(std::int32_t a_source, std::int32_t a_final, const std::function<void()>& a_engine)
 	{
-		if (!IS().on) {
-			a_engine();
-			return;
-		}
 		EofFamily(a_source, a_final, a_engine);
 	}
 

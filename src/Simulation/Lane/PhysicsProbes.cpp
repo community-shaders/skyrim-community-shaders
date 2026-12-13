@@ -312,18 +312,18 @@ namespace Simulation::Physics
 				per(s.waitNs.load(), s.waits.load()), s.waitMaxNs.load() / 1e6, per(s.waitNs.load(), mainOnly), s.waitHist[0].load(), s.waitHist[1].load(), s.waitHist[2].load(),
 				s.waitHist[3].load(), s.waitHist[4].load(), s.waitHist[5].load());
 			logger::info(
-				"[Physics] segment '{}' input set ({}): {} drives queued, {} replaced, {} direct (no world), {} applied ({:.3f} ms a step), {} dropped, at most {} a step; "
+				"[Physics] segment '{}' input set: {} drives queued, {} replaced, {} direct (no world), {} applied ({:.3f} ms a step), {} dropped, at most {} a step; "
 				"{} applied with another step time than the call would have read; step time kept {} times, put back {}; body setters beside a step {}; collision damage entries drained {}; "
 				"lane steps {:.3f} s, the steps advanced {:.3f} s, cap raised {} times",
-				g_segment, g_queue ? "on" : "off", s.queued.load(), s.replaced.load(), s.direct.load(), s.applied.load(), per(s.applyNs.load(), steps), s.dropped.load(), s.setMax.load(),
+				g_segment, s.queued.load(), s.replaced.load(), s.direct.load(), s.applied.load(), per(s.applyNs.load(), steps), s.dropped.load(), s.setMax.load(),
 				s.driveTimeDiffers.load(), s.timeKept.load(), s.timeRestored.load(), s.settersBeside.load(), s.drainEntries.load(), s.laneUs.load() / 1e6,
 				s.advanceUs.load() / 1e6, s.capRaised.load());
-			if (g_asyncSwitch) {
+			{
 				logger::info(
-					"[Physics] segment '{}' async ({}): {} steps in the tail; their start waited {} times ({:.3f} ms mean, {:.3f} ms max, "
+					"[Physics] segment '{}' tail ({}): {} steps in the tail; their start waited {} times ({:.3f} ms mean, {:.3f} ms max, "
 					"{} opened by a join, {} by an idle main thread); player phases {} ({} waited, {:.4f} ms a pass, {:.3f} ms mean, {:.3f} ms max); main ticks {} ({} waited, {:.4f} ms a pass, "
 					"{:.3f} ms mean, {:.3f} ms max); the step proper waited for a player phase or tick {} times ({:.3f} ms mean, {:.3f} ms max); Havok reads skipped beside a step {}; main-thread world locks beside a step {} ({:.3f} ms, probes only)",
-					g_segment, g_asyncOn.load() ? "on" : "off: an unchecked Havok plugin is loaded", s.tailSteps.load(), s.gateWaits.load(), per(s.gateNs.load(), s.gateWaits.load()),
+					g_segment, g_tailStep.load() ? "on" : "off: an unchecked Havok plugin is loaded", s.tailSteps.load(), s.gateWaits.load(), per(s.gateNs.load(), s.gateWaits.load()),
 					s.gateMaxNs.load() / 1e6, s.gateAtJoin.load(), s.gateIdle.load(), s.fronts.load(), s.frontWaits.load(), per(s.frontWaitNs.load(), s.fronts.load()),
 					per(s.frontWaitNs.load(), s.frontWaits.load()), s.frontWaitMaxNs.load() / 1e6, s.ticks.load(), s.tickWaits.load(), per(s.tickWaitNs.load(), s.ticks.load()),
 					per(s.tickWaitNs.load(), s.tickWaits.load()), s.tickWaitMaxNs.load() / 1e6, s.stepStartWaits.load(), per(s.stepStartNs.load(), s.stepStartWaits.load()), s.stepStartMaxNs.load() / 1e6, s.quietMisses.load(), s.mainLocksBeside.load(), s.mainLockBesideNs.load() / 1e6);

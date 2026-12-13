@@ -44,12 +44,6 @@ namespace EngineZones
 #	include <Tracy/TracyC.h>
 #endif
 
-namespace DCLF::Features::MenuViews
-{
-	/** @brief MenuViews.h: whether CS draws a light scheme's menu scene natively. Declared here so this file needs no DCLF header. */
-	bool NativeOwns(std::int32_t a_scheme);
-}
-
 namespace EngineZones
 {
 	namespace
@@ -61,7 +55,7 @@ namespace EngineZones
 			Render,   // an engine render function itself: work CS must port
 			Helper,   // bookkeeping, setup and helpers around it
 			Producer,       // game-side work the frame's data comes from; counts as render until CS owns what it draws
-			MenuScene,      // a menu's UI3DSceneManager::Render: a producer once CS draws that menu's scene natively
+			MenuScene,      // a menu's UI3DSceneManager::Render: a producer, since CS draws that menu's scene in graph modes
 			WaterProducer,  // a render call inside TESWaterSystem::Update that native records on the game thread (Native/WaterEffects.h)
 			Update          // a part of the game update the stall probe times (StallProbe.h); not a render call
 		};
@@ -516,8 +510,6 @@ namespace EngineZones
 		std::atomic<std::uint64_t> g_frameCalls{ 0 };
 		// Read by the producer sites' stubs: 1 while producers count as render calls (CountsAsRender). BeginFrame sets it.
 		std::atomic<std::uint8_t> g_producersRender{ 1 };
-		// Read by the menu scene sites' stubs: 1 while the site's scene counts as render calls (SiteCountsAsRender). BeginFrame sets them.
-		std::array<std::atomic<std::uint8_t>, kCount> g_menuRender{};
 		std::array<FrameStats, Reads::kKinds> g_frameStats{};
 		bool g_frameBegun = false;
 		using Reads::kKindKeys;
@@ -579,28 +571,12 @@ namespace EngineZones
 			       (a_role == Role::WaterProducer && !RenderGraph::Engine::Native::WaterEffects::Owns());
 		}
 
-		/** @brief The light scheme a menu scene site's menu renders (INTERFACE_LIGHT_SCHEME), from its name. */
-		std::int32_t SchemeOf(std::size_t a_site) noexcept
-		{
-			const std::string_view name = kSites[a_site].name;
-			return name.find("Lockpicking") != std::string_view::npos ? 7 : name.find("MistMenu") != std::string_view::npos ? 4 :
-			                                                            name.find("StatsMenu") != std::string_view::npos    ? 6 :
-			                                                                                                                  -1;
-		}
-
-		/** @brief CountsAsRender for a site: a menu scene site counts unless CS draws its scheme. */
-		bool SiteCountsAsRender(std::size_t a_site) noexcept
-		{
-			const auto role = kSites[a_site].role;
-			return role == Role::MenuScene ? !DCLF::Features::MenuViews::NativeOwns(SchemeOf(a_site)) : CountsAsRender(role);
-		}
-
 		const char* RoleName(std::size_t a_site) noexcept
 		{
 			const auto role = kSites[a_site].role;
-			return SiteCountsAsRender(a_site)                        ? "render" :
+			return CountsAsRender(role)                                                             ? "render" :
 			       role == Role::Producer || role == Role::MenuScene || role == Role::WaterProducer ? "producer" :
-			                                                           "helper";
+			                                                                                          "helper";
 		}
 
 		/**
@@ -622,13 +598,6 @@ namespace EngineZones
 			} else if (kSites[a_site].role == Role::Producer) {
 				// A producer adds to the frame's render calls only while g_producersRender is set (BeginFrame refreshes it).
 				a_code.MovRcxImm(reinterpret_cast<std::uintptr_t>(&g_producersRender));
-				a_code.Put({ 0x80, 0x39, 0x00 });  // cmp byte ptr [rcx], 0
-				a_code.Put({ 0x74, 0x0E });        // je past the next 14 bytes
-				a_code.MovRcxImm(reinterpret_cast<std::uintptr_t>(&g_frameCalls));
-				a_code.Put({ 0xF0, 0x48, 0xFF, 0x01 });  // lock inc qword ptr [rcx]
-			} else if (kSites[a_site].role == Role::MenuScene) {
-				// The same test on the site's own flag.
-				a_code.MovRcxImm(reinterpret_cast<std::uintptr_t>(&g_menuRender[a_site]));
 				a_code.Put({ 0x80, 0x39, 0x00 });  // cmp byte ptr [rcx], 0
 				a_code.Put({ 0x74, 0x0E });        // je past the next 14 bytes
 				a_code.MovRcxImm(reinterpret_cast<std::uintptr_t>(&g_frameCalls));
@@ -1014,9 +983,6 @@ namespace EngineZones
 		const bool afterLoad = g_frameBegun && previous == kLoading && a_kind == kWorld;
 		g_frameBegun = true;
 		g_producersRender.store(CountsAsRender(Role::Producer) ? 1 : 0, std::memory_order_relaxed);
-		for (std::size_t i = 0; i < kCount; ++i)
-			if (kSites[i].role == Role::MenuScene)
-				g_menuRender[i].store(SiteCountsAsRender(i) ? 1 : 0, std::memory_order_relaxed);
 		if (afterLoad)
 			ReportBoth("after a load");
 	}
@@ -1040,7 +1006,7 @@ namespace EngineZones
 			for (const auto& count : g_entries[i])
 				total += count.load(std::memory_order_relaxed);
 			if (total)
-				sites[kSites[i].name] = { { "world", g_entries[i][kWorld].load(std::memory_order_relaxed) }, { "total", total }, { "render", SiteCountsAsRender(i) }, { "role", RoleName(i) } };
+				sites[kSites[i].name] = { { "world", g_entries[i][kWorld].load(std::memory_order_relaxed) }, { "total", total }, { "render", CountsAsRender(kSites[i].role) }, { "role", RoleName(i) } };
 		}
 		::Testing::SetReport("engine_render", { { "mode", RenderGraph::Frame::Driver::ModeName() }, { "installed", installed }, { "unsupported", g_unsupported },
 												  { "sites_wrapped", g_wrappedCount.load(std::memory_order_relaxed) }, { "sites", kCount }, { "per_frame", perFrame },

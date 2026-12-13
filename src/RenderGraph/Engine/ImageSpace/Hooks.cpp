@@ -31,18 +31,33 @@ namespace RenderGraph::Engine::ImageSpace
 {
 	namespace
 	{
+		/**
+		* @brief Whether CS can take a draw of a_effect now. Off the render owner, before CS's setup or after the graph's end it can't: that is
+		* an error, and nothing is drawn.
+		*/
+		bool CanTake(const RE::BSImagespaceShader* a_effect)
+		{
+			if (Usable())
+				return true;
+			const char* when = !IS().on                       ? "before the ImageSpace steps are set up" :
+			                   !FrameAnchors::IsRenderOwner() ? "off the render thread" :
+			                   IS().flushing                  ? "while the steps run" :
+			                                                    "with the render graph off";
+			Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Count,
+				fmt::format("the engine draws {} {}; nothing is drawn", a_effect ? typeid(*a_effect).name() : "no effect", when));
+			return false;
+		}
+
 		/** @brief BSImagespaceShader::Render (100950 / 107732). */
 		struct ShaderRender
 		{
 			static void thunk(void* a_effect, void* a_quad, void* a_param)
 			{
-				if (!a_effect || !Usable()) {
-					func(a_effect, a_quad, a_param);
-					return;
-				}
 				// The ImageSpaceEffect base sits at +0x90 of a BSImagespaceShader in SE and AE.
 				const auto* effect = static_cast<const RE::ImageSpaceEffect*>(a_effect);
 				const auto* shader = static_cast<const RE::BSImagespaceShader*>(effect);
+				if (!CanTake(shader))
+					return;
 				const bool covered = EffectOf(shader) >= 0;
 				InScope(shader, [&] {
 					WithEffect(shader, false, covered ? Ineligible(a_quad, kEffects[static_cast<std::size_t>(EffectOf(shader))].geometry) : std::string_view{},
@@ -57,10 +72,8 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			static void thunk(RE::BSImagespaceShader* a_shader, void* a_geometry)
 			{
-				if (!a_shader || !Usable()) {
-					func(a_shader, a_geometry);
+				if (!CanTake(a_shader))
 					return;
-				}
 				const bool covered = EffectOf(a_shader) >= 0;
 				InScope(a_shader, [&] {
 					WithEffect(a_shader, false, covered ? IneligibleExplicit(a_geometry, kEffects[static_cast<std::size_t>(EffectOf(a_shader))].geometry) : std::string_view{},
@@ -75,10 +88,8 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			static void thunk(RE::BSImagespaceShader* a_shader, std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z)
 			{
-				if (!a_shader || !Usable()) {
-					func(a_shader, a_x, a_y, a_z);
+				if (!CanTake(a_shader))
 					return;
-				}
 				InScope(a_shader, [&] { WithEffect(a_shader, true, IneligibleDispatch(), [&] { DispatchStep(a_shader, { a_x, a_y, a_z }); }); });
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -96,7 +107,6 @@ namespace RenderGraph::Engine::ImageSpace
 					EnterScope(ScopeKind::HDR);
 					{
 						const ChainHdrGuard chain;
-						const MenuHdrGuard menu;
 						func(a_effect, a_quad, a_param);
 						LeaveScope();
 					}
@@ -134,7 +144,7 @@ namespace RenderGraph::Engine::ImageSpace
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief RenderSSAO (100520 / 107245): native (NativeWorld.cpp), or the engine's. Its this is the SAO helper at ImageSpaceManager+0x1c8. */
+		/** @brief RenderSSAO (100520 / 107245): CS's (NativeWorld.cpp), or the engine's under another mod's hook. Its this is the SAO helper at ImageSpaceManager+0x1c8. */
 		struct RenderSSAO
 		{
 			/** @brief One call; a_composite is the second, the composite into kMAIN. */
@@ -142,19 +152,17 @@ namespace RenderGraph::Engine::ImageSpace
 			{
 				if (Usable() && EngineSaoLevels() != RaisedShape().saoLevels)
 					RaiseShape("ImageSpace: RenderSSAO's level count changed");
-				IS().snowWindow = false;
 				std::uint64_t result = 0;
-				if (NativePost::WorldNative(NativePost::Family::kSsao))
-					result = NativePost::RunSsao(a_helper, a_composite, a_destination);
-				else {
-					if (IS().on)
-						++NativePost::R().engine[5];
+				if (NativePost::Native(NativePost::Family::kSsao)) {
+					if (NativePost::HasWorld("RenderSSAO"))
+						result = NativePost::RunSsao(a_helper, a_composite, a_destination);
+				} else {
+					++NativePost::R().engine[5];
 					EnterScope(ScopeKind::SSAO);
 					const WorldScopeGuard guard(a_composite ? WorldScope::SsaoComposite : WorldScope::Ssao);
 					result = func(a_helper, a_source, a_destination);
 					LeaveScope();
 				}
-				IS().snowWindow = !a_composite;
 				return result;
 			}
 
@@ -183,17 +191,16 @@ namespace RenderGraph::Engine::ImageSpace
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief The screen-space reflections pass (100428 / 107146): native (NativeWorld.cpp), or the engine's. */
+		/** @brief The screen-space reflections pass (100428 / 107146): CS's (NativeWorld.cpp), or the engine's under another mod's hook. */
 		struct RenderReflections
 		{
 			static void thunk()
 			{
-				if (NativePost::WorldNative(NativePost::Family::kReflections)) {
-					NativePost::RunReflections();
+				if (NativePost::Native(NativePost::Family::kReflections)) {
+					NativeReflections();
 					return;
 				}
-				if (IS().on)
-					++NativePost::R().engine[4];
+				++NativePost::R().engine[4];
 				EnterScope(ScopeKind::Reflections);
 				const WorldScopeGuard guard(WorldScope::Reflections);
 				func();
@@ -203,41 +210,17 @@ namespace RenderGraph::Engine::ImageSpace
 		};
 
 		/**
-		* @brief The water blend (100550 / 107285), from the accumulator's RenderPostResolve: native (NativeWorld.cpp), or the engine's,
-		* whose ISWaterBlend draw is a world step (InScope). Its this is the blend object at ImageSpaceManager+0x200.
+		* @brief The water blend (100550 / 107285), from the accumulator's RenderPostResolve: CS's (NativeWorld.cpp), or the engine's under another
+		* mod's hook, whose ISWaterBlend draw is a world step (InScope). Its this is the blend object at ImageSpaceManager+0x200.
 		*/
 		struct WaterBlend
 		{
 			static std::int32_t thunk(void* a_blend, std::int32_t a_source, std::int32_t a_destination)
 			{
-				if (NativePost::WorldNative(NativePost::Family::kWaterBlend))
-					return NativePost::RunWaterBlend(a_blend, a_source, a_destination);
-				if (IS().on)
-					++NativePost::R().engine[6];
+				if (NativePost::Native(NativePost::Family::kWaterBlend))
+					return NativePost::HasWorld("the water blend") ? NativePost::RunWaterBlend(a_blend, a_source, a_destination) : a_source;
+				++NativePost::R().engine[6];
 				return func(a_blend, a_source, a_destination);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/** @brief The water displacement update (31385 / 32176). Its this is the water system. */
-		struct WaterDisplacement
-		{
-			static void thunk(void* a_system)
-			{
-				// The water update reads the displacement pair, the flow map and the timer the shape holds. Their change is an event.
-				if (Usable()) {
-					const auto raised = RaisedShape();
-					auto water = raised;
-					WaterShapeNow(water);
-					if (!(water == raised))
-						RaiseShape("ImageSpace: the water update's textures or timer changed");
-				}
-				EnterScope(ScopeKind::Water);
-				{
-					const WaterUpdateGuard water;
-					func(a_system);
-					LeaveScope();
-				}
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -415,21 +398,20 @@ namespace RenderGraph::Engine::ImageSpace
 		stl::detour_thunk<RenderReflections>(REL::RelocationID(100428, 107146));
 		stl::detour_thunk<RenderSaoCs>(REL::RelocationID(100526, 107252));
 		stl::detour_thunk<WaterBlend>(REL::RelocationID(100550, 107285));
-		stl::detour_thunk<WaterDisplacement>(REL::RelocationID(31385, 32176));
 		stl::detour_thunk<DrawTriShape>(REL::RelocationID(75477, 77263));
 		stl::detour_thunk<DispatchCSShader>(REL::RelocationID(75532, 77329));
 		stl::detour_thunk<RenderEffect>(REL::RelocationID(99025, 105676));
 		stl::detour_thunk<RenderTextureEffect>(REL::RelocationID(99029, 105680));
 		auto& state = IS();
 		state.installed = ShaderRender::func.address() && HDRRender::func.address() && PreTonemapComposites::func.address() && ExplicitRender::func.address() &&
-		                  DispatchComputeShader::func.address() && RenderSSAO::func.address() && RenderReflections::func.address() && RenderSaoCs::func.address() && WaterBlend::func.address() && WaterDisplacement::func.address() &&
+		                  DispatchComputeShader::func.address() && RenderSSAO::func.address() && RenderReflections::func.address() && RenderSaoCs::func.address() && WaterBlend::func.address() &&
 		                  DrawTriShape::func.address() && DispatchCSShader::func.address() && RenderEffect::func.address() &&
 		                  RenderTextureEffect::func.address();
 		if (!state.installed)
 			RenderGraph::Fatal("ImageSpace", "a hook could not be installed");
 		logger::info(
 			"[ORG] ImageSpace: hooks installed (BSImagespaceShader::Render and its explicit-target form, DispatchComputeShader, the HDR effect, the pre-tonemap "
-			"composites, RenderSSAO, the reflections pass, the compute SAO, the water blend, the water's displacement update, DrawTriShape, DispatchCSShader, RenderEffect and its texture form)");
+			"composites, RenderSSAO, the reflections pass, the compute SAO, the water blend, DrawTriShape, DispatchCSShader, RenderEffect and its texture form)");
 	}
 
 	void RenderWorldImageSpace()
@@ -441,20 +423,13 @@ namespace RenderGraph::Engine::ImageSpace
 		auto* const helper = NativePost::Field<void*>(base, 0x1c8);
 		SsaoComposite() = false;
 		RenderSSAO::Run(helper, 1, 1, false);
-		// The snow pass with improved snow on and its helper active (Main::RenderWorld, SE 100424 / AE 107142), else the copy of kMAIN
-		// into kSNOW_SWAP at the render target manager's size.
-		// The switches are the snapshot's (the description at Begin reads the same).
+		// The copy of kMAIN into kSNOW_SWAP at the render target manager's size (Main::RenderWorld, SE 100424 / AE 107142). The engine's
+		// other choice there, the snow pass, needs bEnableImprovedSnow, which CS keeps off.
 		const auto* world = SnapshotWorld();
 		if (!world)
 			RenderGraph::Fatal("ImageSpace", "Main::RenderWorld's ImageSpace calls: the snapshot has no ImageSpace block");
-		const auto snow = NativePost::Field<std::uintptr_t>(base, 0x1e8);
-		if (world->improvedSnow && world->snowOn && snow) {
-			// No test scene reaches the snow pass: it stays the engine's function, whose draw the ImageSpace detours take.
-			static const REL::Relocation<void (*)(std::uintptr_t, std::int32_t, std::int32_t)> renderSnow{ REL::RelocationID(100537, 107267) };
-			renderSnow(snow, 1, 0x71);
-		} else if (NativePost::WorldNative(NativePost::Family::kSsao)) {
+		if (NativePost::Native(NativePost::Family::kSsao) && NativePost::HasWorld("the copy of kMAIN for the composite"))
 			NativePost::StageScope(ScopeKind::Effect, { NativePost::SnowCopyStep() });
-		}
 		SsaoComposite() = true;
 		// The composite reads whether the reflections ran (415072), which Main::RenderWorld copies from their helper.
 		*w.saoReflections = world->ssrOn;

@@ -16,15 +16,13 @@ namespace RenderGraph::Engine::ImageSpace
 {
 	/**
 	* @brief Arms NativeSteps for one step while it lives, with the effect and shader it stands for: StageStep and the step lookups
-	* read the step's rows, shader and geometry from it. a_boundTargets marks an explicit Render's
-	* step, whose caller bound its targets and t0 in the shadow state. The caller sets the rows, sprite, masks or flow source the step
-	* reads. Leaving disarms it and clears the per-step switches (compute rows, full viewport, bound targets, flow source, masks).
+	* read the step's rows, shader and geometry from it. The caller sets the rows, sprite, masks or flow source the step
+	* reads. Leaving disarms it and clears the per-step switches (compute rows, full viewport, flow source, masks).
 	*/
 	class ArmedStep
 	{
 	public:
-		ArmedStep(std::size_t a_effect, const RE::BSImagespaceShader* a_shader, bool a_computeRows = false, bool a_fullViewport = false,
-			bool a_boundTargets = false);
+		ArmedStep(std::size_t a_effect, const RE::BSImagespaceShader* a_shader, bool a_computeRows = false, bool a_fullViewport = false);
 		~ArmedStep();
 		ArmedStep(const ArmedStep&) = delete;
 		ArmedStep& operator=(const ArmedStep&) = delete;
@@ -34,12 +32,6 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		/** @brief Sets the rows a native step stages, with no rows in the ring yet and no sprite. */
 		void SetRows(const NativeSteps::Rows& a_rows);
-
-		/**
-		* @brief The draw's t0 target and its output target: from the effect's texture list for a draw through base Render, else from the
-		* shadow state, where an explicit Render's caller bound them. -1 for none or a loaded texture.
-		*/
-		void DrawTargets(std::int32_t& a_input, std::int32_t& a_output);
 
 		/**
 		* @brief What input slot a_slot of a loaded-texture step reads: an engine target in a_target, else a loaded texture's view in

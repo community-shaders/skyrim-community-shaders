@@ -6,6 +6,7 @@
 // Every client is declared through RenderGraph::Frame::DeclareClient, so it registers with a frame revision, never mid-frame.
 // Render thread unless a function says otherwise.
 
+#include "Features/DrawcallLimitFix/Core/Engine/Family/DrawStorage.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -52,8 +53,7 @@ namespace DCLF::Family
 	};
 
 	/**
-	 * @brief One family's clients and the state they share. Run needs draws, owners, revision and Hash(), the revision of what its
-	 * recording depends on. State derives from ClientState<Run>. kCount is the number of client slots, one per view.
+	 * @brief One family's clients and the state they share. Run needs draws and owners. State derives from ClientState<Run>. kCount is the number of client slots, one per view.
 	 */
 	template <class Run, class State, std::size_t kCount = 1>
 	class Client
@@ -95,8 +95,8 @@ namespace DCLF::Family
 		void Keep(Owners&& a_owners) { kept.Keep(std::move(a_owners)); }
 
 		/**
-		 * @brief Hands a_run to the client at a_index and runs its anchor for the withheld batch. Sets the run's revision from Hash() and
-		 * keeps its owners. False when there is no run or client, or the run did not submit (logged).
+		 * @brief Hands a_run to the client at a_index and runs its anchor for the withheld batch. Keeps the run's
+		 * owners. False when there is no run or client, or the run did not submit (logged).
 		 */
 		bool Submit(std::size_t a_index, std::shared_ptr<Run> a_run)
 		{
@@ -105,7 +105,6 @@ namespace DCLF::Family
 			const auto& client = At(a_index);
 			if (!client)
 				return false;
-			a_run->revision = a_run->Hash();
 			kept.Keep(std::move(a_run->owners));
 			++runs;
 			draws += a_run->draws.size();

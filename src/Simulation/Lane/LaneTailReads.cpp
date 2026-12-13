@@ -54,16 +54,15 @@ namespace Simulation::Lane
 				{ 29618, 30450, 0x80, kDeltaCopy, 1 },   // the path manager's timer (Path update, list 5): subss
 			} };
 
-			// Async: the step itself and Cell animations run beside main passes, whose UpdateTimeManager rewrites the Havok
-			// time globals and QFrameAnimTime. Patched only with async; a count that differs is fatal.
-			struct AsyncReadSite
+			// The step itself and Cell animations: their ranges and counts differ between the runtimes.
+			struct StepReadSite
 			{
 				int se, ae;
 				std::uint32_t limitSe, limitAe;  // the function's length
 				Copy copy;
 				std::uint32_t expectedSe, expectedAe;
 			};
-			constexpr std::array<AsyncReadSite, 3> kAsyncReadSites{ {
+			constexpr std::array<StepReadSite, 3> kStepReadSites{ {
 				{ 76018, 77851, 0x671, 0x82E, kStepCopy, 4, 4 },      // the step (bhkWorld slot 0x32): the time it advances
 				{ 76018, 77851, 0x671, 0x82E, kStepSizeCopy, 5, 6 },  // and its psi-step size (one of them an addss)
 				{ 38111, 39067, 0xC0, 0xC0, kAnimCopy, 1, 1 },        // Cell animations' QFrameAnimTime argument
@@ -133,7 +132,7 @@ namespace Simulation::Lane
 
 			/**
 			* @brief Another plugin's patch in a function whose reads differ in count: a jump from its entry, or a call or jump inside the
-			* scanned range, to another module's code. 0 when there is none, which makes the difference a real mismatch.
+			* scanned range, to another module's code. 0 when there is none.
 			*/
 			std::uintptr_t ForeignPatch(std::uintptr_t a_start, std::uint32_t a_limit)
 			{
@@ -150,11 +149,9 @@ namespace Simulation::Lane
 		namespace Tail
 		{
 			/**
-			* @brief Finds every read and checks the counts, then patches. A count that differs where another plugin patched the function
-			* leaves the tail unoverlapped (a frame-delta read) or turns async off (a time read of the async step); without such a patch it
-			* is fatal. Plugin load, main thread.
+			* @brief Finds every read and checks the counts, then patches. Plugin load, main thread.
 			*/
-			bool PatchReads(const void* a_delta, const void* a_anim, const void* a_havok, const void* a_step, const void* a_stepSize)
+			void PatchReads(const void* a_delta, const void* a_anim, const void* a_havok, const void* a_step, const void* a_stepSize)
 			{
 				struct Found
 				{
@@ -170,78 +167,43 @@ namespace Simulation::Lane
 					                                    a_copy == kStepCopy     ? a_step :
 					                                                              a_stepSize;
 				};
-				for (const auto& site : kReadSites) {
-					const auto start = REL::RelocationID(site.se, site.ae).address();
-					const void* global = globalOf(site.copy);
+				const auto find = [&](int a_se, int a_ae, std::uint32_t a_limit, Copy a_copy, std::uint32_t a_expected) {
+					const auto start = REL::RelocationID(a_se, a_ae).address();
+					const void* global = globalOf(a_copy);
 					std::uint32_t count = 0;
-					for (std::uint32_t off = 0; off < site.limit; ++off)
+					for (std::uint32_t off = 0; off < a_limit; ++off)
 						if (const auto length = ReadsGlobal(start + off, global)) {
-							found.push_back({ start + off, length, site.copy, global });
+							found.push_back({ start + off, length, a_copy, global });
 							++count;
 							off += length - 1;
 						}
-					if (count != site.expected) {
-						const auto id = REL::Module::IsAE() ? site.ae : site.se;
-						if (const auto patch = ForeignPatch(start, site.limit)) {
-							logger::warn("[Lane] tail: function {} has {} reads of its frame-delta global, not {}: {} patched it at +{:#x}; the lane step is joined inside the lane pass",
-								id, count, site.expected, RenderGraph::Engine::CodeCheck::ModuleName(patch == start ? start : RenderGraph::Engine::CodeCheck::BranchTarget(patch)), patch - start);
-							return false;
-						}
-						RenderGraph::Fatal("simulation lane", fmt::format("function {} at {:#x} has {} reads of its frame-delta global, not {}, and no plugin's hook is in it; this is not the engine's code",
-																  id, RenderGraph::Engine::CodeCheck::Offset(start), count, site.expected));
-					}
-				}
-				if (g_async) {
-					const auto before = found.size();
-					for (const auto& site : kAsyncReadSites) {
-						const auto start = REL::RelocationID(site.se, site.ae).address();
-						const auto limit = REL::Module::IsAE() ? site.limitAe : site.limitSe;
-						const auto expected = REL::Module::IsAE() ? site.expectedAe : site.expectedSe;
-						const void* global = globalOf(site.copy);
-						std::uint32_t count = 0;
-						for (std::uint32_t off = 0; off < limit; ++off)
-							if (const auto length = ReadsGlobal(start + off, global)) {
-								found.push_back({ start + off, length, site.copy, global });
-								++count;
-								off += length - 1;
-							}
-						if (count != expected) {
-							const auto id = REL::Module::IsAE() ? site.ae : site.se;
-							if (const auto patch = ForeignPatch(start, limit)) {
-								logger::warn("[Lane] tail: function {} has {} reads of its time global, not {}: {} patched it at +{:#x}; async acts as queue", id, count, expected,
-									RenderGraph::Engine::CodeCheck::ModuleName(patch == start ? start : RenderGraph::Engine::CodeCheck::BranchTarget(patch)), patch - start);
-								g_async = false;
-								break;
-							}
-							RenderGraph::Fatal("simulation lane", fmt::format("function {} at {:#x} has {} reads of its time global, not {}, and no plugin's hook is in it; this is not the engine's code",
-																	  id, RenderGraph::Engine::CodeCheck::Offset(start), count, expected));
-						}
-					}
-					if (!g_async)
-						found.resize(before);
-				}
+					if (count == a_expected)
+						return;
+					namespace Check = RenderGraph::Engine::CodeCheck;
+					const auto patch = ForeignPatch(start, a_limit);
+					RenderGraph::Fatal("simulation lane", fmt::format("function {} at {:#x} has {} reads of its time global, not {}: {}", REL::Module::IsAE() ? a_ae : a_se, Check::Offset(start), count,
+															  a_expected, patch ? fmt::format("{} patched it at +{:#x}", Check::ModuleName(patch == start ? start : Check::BranchTarget(patch)), patch - start) : "this is not the engine's code, and no plugin's hook is in it"));
+				};
+				for (const auto& site : kReadSites)
+					find(site.se, site.ae, site.limit, site.copy, site.expected);
+				const bool ae = REL::Module::IsAE();
+				for (const auto& site : kStepReadSites)
+					find(site.se, site.ae, ae ? site.limitAe : site.limitSe, site.copy, ae ? site.expectedAe : site.expectedSe);
 				static SKSE::Trampoline trampoline("CS simulation lane tail");
 				trampoline.create(found.size() * 96);
 				for (const auto& read : found) {
-					// With the Havok input set, the keyframed drive (SE 76268 / AE 78100) runs on the stepping thread with the step's own time.
-					// Async steps in the tail, beside main passes that rewrite the global: it reads the lane step's copy there too.
-					if (read.copy == kStepCopy && Physics::QueueOn() && !g_async)
-						continue;
 					const auto code = CaveCode(read.at, read.length, read.copy, read.global);
 					auto* cave = static_cast<std::uint8_t*>(trampoline.allocate(code.size()));
 					std::memcpy(cave, code.data(), code.size());
 					const auto rel = reinterpret_cast<std::intptr_t>(cave) - static_cast<std::intptr_t>(read.at + 5);
-					if (rel < INT32_MIN || rel > INT32_MAX) {
-						logger::error("[Lane] tail: a cave is out of a jump's reach; the lane is not overlapped");
-						return false;
-					}
+					if (rel < INT32_MIN || rel > INT32_MAX)
+						RenderGraph::Fatal("simulation lane", "a frame-delta read's cave is out of a jump's reach");
 					std::array<std::uint8_t, 9> patch{ 0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90 };
 					const auto rel32 = static_cast<std::int32_t>(rel);
 					std::memcpy(patch.data() + 1, &rel32, 4);
 					REL::safe_write(read.at, patch.data(), read.length);
 					++g_cavesPatched;
 				}
-				return true;
 			}
 		}
 	}

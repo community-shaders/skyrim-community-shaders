@@ -81,9 +81,6 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief The world chain's RenderEndOfFrameEffects. True at entry with its arguments, false at return. Render owner. */
 	void OnEndOfFrame(bool a_begin, std::int32_t a_source, std::int32_t a_final);
 
-	/** @brief RenderEndOfFrameEffects for a menu scene. True at entry with its arguments, false at return. Render owner. */
-	void OnMenuEndOfFrame(bool a_begin, std::int32_t a_source, std::int32_t a_final);
-
 	/**
 	* @brief Native: a menu scene's HDR effect from a_source into a_final, as UI3DSceneManager::Render's RenderEndOfFrameEffects draws it
 	* for a light scheme with an ImageSpace override (manager +0xB0): the menu composite's HDR steps with CS's rows from the override's
@@ -100,8 +97,8 @@ namespace RenderGraph::Engine::ImageSpace
 	void WorldPostProcess(std::uint32_t a_target, const std::function<void()>& a_engine);
 
 	/**
-	* @brief Native: Main::RenderWorld's ImageSpace calls in its order (SE 100424, AE 107142): RenderSSAO, the snow pass or the copy of
-	* kMAIN, then RenderSSAO's composite. CS's native RenderWorld calls it; the RenderSSAO calls take CS's route, not the engine's
+	* @brief Native: Main::RenderWorld's ImageSpace calls in its order (SE 100424, AE 107142): RenderSSAO, the copy of kMAIN
+	* into kSNOW_SWAP, then RenderSSAO's composite. CS's native RenderWorld calls it; the RenderSSAO calls take CS's route, not the engine's
 	* call sites. Render owner.
 	*/
 	void RenderWorldImageSpace();

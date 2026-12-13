@@ -878,6 +878,9 @@ lanes; new code uses them from the start.
     - `EngineDrawPrograms`: a family's programs keyed by `ProgramKey` (descriptor and its stage, the engine's blend, depth-stencil and
       rasterizer objects, the formats, a variant, write-masked targets), described from `Pipeline::FindBlend`, `FindDepthStencil`
       and `FindRaster` and ShaderCache's defines, built by `ProgramCache`: null while building. The draw is then left out, and a load hold waits for it.
+    - `RunDraws` (`DrawStorage.h`): the runs a client's commits stored, with the storage their draws' constants and counts are in. The
+      commit takes storage that holds the whole run, larger than the last when needed, and the pass reads the run at execution. So a
+      family has no draw limit, and more draws never register its client again.
     - `KeptOwners` (a run's leases and imports for `KeptFrames()` game frames) and `RunClient(family, client,
       anchor, pending)`: the run of a batch's client, a tap error for any status but `Ran`.
     The pattern, per batch: the draws computed, `Client::CanTake` before the run, `RunClient`, and `executed` to count runs that drew.

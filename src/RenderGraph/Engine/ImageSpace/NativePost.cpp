@@ -1411,7 +1411,7 @@ namespace RenderGraph::Engine::ImageSpace
 					StepSource::SetRows(step.rows);
 					{
 						const ArmedStep armed(step.effect, ShaderOf(step.effect));
-						StageMenuKey(step.key, true, step.effect, false, {}, -1);
+						StageMenuKey(step.key, true, step.effect, false, {});
 					}
 					++r.staged;
 				}
@@ -1437,7 +1437,7 @@ namespace RenderGraph::Engine::ImageSpace
 			bool taken = false;
 			{
 				const ArmedStep armed(step.effect, ShaderOf(step.effect));
-				taken = StageMenuKey(step.key, true, step.effect, false, {}, -1);
+				taken = StageMenuKey(step.key, true, step.effect, false, {});
 			}
 			++R().staged;
 			LeaveScope();

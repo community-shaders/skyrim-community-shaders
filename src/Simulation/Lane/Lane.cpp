@@ -43,7 +43,7 @@ namespace Simulation::Lane
 		std::atomic<bool> g_chainDecoupled{ false };
 		// The pass runs no lane step: the main thread skips the lane's call sites. Main thread only.
 		bool g_mainOnly = false;
-		// The pass is a lane pass whose lists 5-7 run beside the main passes that follow. Main thread only.
+		// The pass is a lane pass whose tail runs beside the main passes that follow. Main thread only.
 		bool g_overlapPass = false;
 		// The inline player 3D update runs: its wait for stage 7 is skipped.
 		thread_local bool t_inline3D = false;
@@ -177,13 +177,8 @@ namespace Simulation::Lane
 				Tail::g_cave.copies[Tail::kStepCopy] = g_havokFrameDelta ? g_havokFrameDelta[-1] : game;
 				Tail::g_cave.copies[Tail::kStepSizeCopy] = g_havokFrameDelta ? g_havokFrameDelta[1] : game;
 				Tail::g_cave.laneOn = 1;
-				// Async: this step's Havok step runs in the tail.
-				const bool async = Tail::g_async && Physics::AsyncOn();
-				if (async) {
-					auto* player = RE::PlayerCharacter::GetSingleton();
-					Tail::g_playerHandle = player ? player->GetHandle().native_handle() : 0;
-				}
-				Tail::g_stepAsync.store(async, std::memory_order_release);
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				Tail::g_playerHandle = player ? player->GetHandle().native_handle() : 0;
 				Tail::g_step.store(true, std::memory_order_release);
 			}
 		}
@@ -221,11 +216,12 @@ namespace Simulation::Lane
 				g_phase = std::clamp(g_phase - period, -0.5f * period, 0.5f * period);
 			}
 			g_mainOnly = !g_pass.lane;
-			g_overlapPass = g_pass.lane && Tail::g_available;
+			// With a plugin loaded whose use of the Havok world was not checked beside main passes, the whole step runs inside the pass.
+			g_overlapPass = g_pass.lane && Tail::g_available && Physics::TailStepAllowed();
 			g_chainDecoupled.store(true, std::memory_order_release);
 			// Main::Update flipped the texture transforms' buffer (SE +0x210 / AE +0x227); keep it unless a lane step wrote the other one.
-			// Where CS took the flip over (async), it flips here once a lane step's controllers wrote the other buffer.
-			if (Tail::g_flipPatched) {
+			// Where CS took the flip over (the overlapped tail), it flips here once a lane step's controllers wrote the other buffer.
+			if (Tail::g_available) {
 				if (std::exchange(g_flipOwed, false)) {
 					RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
 					Simulation::detail::NoteTextureFlip();
@@ -313,7 +309,7 @@ namespace Simulation::Lane
 
 	bool DeferAfterRagdolls(void (*a_call)(void*), void* a_arg) noexcept
 	{
-		if (!Tail::g_stepAsync.load(std::memory_order_acquire) || Tail::OnMainThread())
+		if (!Tail::g_step.load(std::memory_order_acquire) || Tail::OnMainThread())
 			return false;
 		Tail::g_afterRagdollsArg.store(a_arg, std::memory_order_relaxed);
 		Tail::g_afterRagdolls.store(a_call, std::memory_order_release);

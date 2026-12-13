@@ -71,9 +71,6 @@ namespace RenderGraph::Engine::ImageSpace
 			return { WorldScope::MenuCopy, Effects::ISCopy, Variant::InOut(kLoadedSource, RE::RENDER_TARGET::kBOOK_TEXT_0 + static_cast<std::int32_t>(a_page)) };
 		}
 
-		/** @brief ISSimpleColor's stencil mode in a menu's 3D scene: it fills only where the scene's draws wrote stencil (AE 0x140972590). */
-		constexpr std::uint32_t kUiMaskStencilMode = 0x1c;
-
 		/** @brief One composite step, before its spec is made. */
 		struct MenuStep
 		{
@@ -131,36 +128,6 @@ namespace RenderGraph::Engine::ImageSpace
 				StepDesc f{ .name = "copy.frozen", .output = engine(kFinal), .blend = PackBlend(0, 0, 1, 0) };
 				f.inputs[0] = engine(T::kMENUBG);
 				add(WorldScope::MenuCopy, E::ISCopy, Variant::InOut(T::kMENUBG, kFinal), std::move(f));
-			}
-
-			// A menu's 3D scene with TAA (UI3DSceneManager::Render, AE 0x140972590). ISSimpleColor clears the TAA mask at its bind and fills
-			// it where the scene wrote stencil. TAA's UI form reads the scene from the framebuffer (kMAIN for scene type 5) and writes
-			// kIMAGESPACE_TEMP_COPY and the UI history. ISCopy then puts the result into the framebuffer. The UI form never flips the TAA
-			// helper's parity: it reads kTEMPORAL_AA_UI_ACCUMULATION_1 + parity and writes kTEMPORAL_AA_UI_ACCUMULATION_2 - parity with the
-			// parity the world TAA left (AE FUN_1414d88b0).
-			{
-				StepDesc m{ .name = "taa.ui.mask",
-					.output = engine(T::kTEMPORAL_AA_MASK),
-					.depth = engine(kDepthInput | 0),
-					.stencilMode = kUiMaskStencilMode,
-					.stencilRef = 0xff };
-				add(WorldScope::MenuCopy, E::ISSimpleColor, Variant::InOut(0, T::kTEMPORAL_AA_MASK), std::move(m));
-				for (const std::int32_t source : { kFinal, kSource })
-					for (std::int32_t p = 0; p < 2; ++p) {
-						StepDesc d{ .name = fmt::format("taa.ui.rt{}.p{}", source, p),
-							.output = engine(T::kIMAGESPACE_TEMP_COPY),
-							.output1 = engine(T::kTEMPORAL_AA_UI_ACCUMULATION_2 - p) };
-						d.inputs[0] = engine(source);
-						d.inputs[1] = engine(T::kTEMPORAL_AA_UI_ACCUMULATION_1 + p);
-						d.inputs[2] = engine(T::kMOTION_VECTOR);
-						d.inputs[3] = engine(kDepthInput | 0);
-						d.inputs[4] = engine(T::kTEMPORAL_AA_MASK);
-						d.samplers[1] = kLinear;
-						add(WorldScope::MenuCopy, E::ISTemporalAA_UI, Variant::MenuParity(p, source, T::kIMAGESPACE_TEMP_COPY), std::move(d));
-					}
-				StepDesc c{ .name = "copy.taa.ui", .output = engine(kFinal) };
-				c.inputs[0] = engine(T::kIMAGESPACE_TEMP_COPY);
-				add(WorldScope::MenuCopy, E::ISCopy, Variant::InOut(T::kIMAGESPACE_TEMP_COPY, kFinal), std::move(c));
 			}
 
 			// The local map (LocalMapRenderer::Render, AE 16335): ISLocalMap from kLOCAL_MAP_SWAP, which its batches drew, into kLOCAL_MAP, which
@@ -255,37 +222,6 @@ namespace RenderGraph::Engine::ImageSpace
 				table->parts[0].count, a_build.levels, a_build.width, a_build.height, a_build.finalWidth, a_build.finalHeight);
 		}
 
-		/** @brief A menu 3D scene's TAA draws. Only UI3DSceneManager::Render draws them, through the explicit-target Render. */
-		bool IsUiSceneEffect(Effects::ImageSpaceEffectEnum a_effect)
-		{
-			return a_effect == Effects::ISSimpleColor || a_effect == Effects::ISTemporalAA_UI;
-		}
-
-		/**
-		* @brief The key of a menu 3D scene's TAA draw (MenuStepList), from the engine's state at the draw: its target, the source at t0,
-		* and the parity of the TAA helper at ImageSpaceManager +0x1f0 (+0x34). False when the target or the source is no plain engine target.
-		*/
-		bool UiSceneKeyOf(Effects::ImageSpaceEffectEnum a_effect, StepKey& a_key, std::int32_t& a_source)
-		{
-			std::int32_t bound = -1, destination = -1;
-			StepSource::DrawTargets(bound, destination);
-			a_source = -1;
-			if (destination < 0 || destination > 0xff)
-				return false;
-			if (a_effect == Effects::ISSimpleColor) {
-				a_key = { WorldScope::MenuCopy, a_effect, Variant::InOut(0, destination) };
-				return true;
-			}
-			a_source = bound;
-			auto* manager = RE::ImageSpaceManager::GetSingleton();
-			const auto helper = manager ? *reinterpret_cast<const std::uintptr_t*>(reinterpret_cast<std::uintptr_t>(manager) + 0x1f0) : 0;
-			if (a_source < 0 || (a_source & (kKindBits | kMipBits)) || a_source > 0x7f || !helper)
-				return false;
-			const auto parity = static_cast<std::uint16_t>(*reinterpret_cast<const std::int32_t*>(helper + 0x34) & 1);
-			a_key = { WorldScope::MenuCopy, a_effect, Variant::MenuParity(parity, a_source, destination) };
-			return true;
-		}
-
 		/**
 		* @brief Stages the loaded textures of a_slots by heap index, held with the run: the sixteen tint masks, or a book page copy's t0. An
 		* unset slot reads the null texture. A slot holding an engine render target reads the null texture, since the graph has no declared
@@ -356,58 +292,37 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		const auto& menu = Menu();
 		const auto id = kEffects[a_effect].id;
-		// Before the group registers, a menu scene's draw is still a menu step: TakeMenuStep counts it as lag.
-		return IS().on && (menu.inHdr || !menu.calls.empty() || id == Effects::ISAlphaBlend || IsUiSceneEffect(id));
+		return IS().on && (!menu.calls.empty() || id == Effects::ISAlphaBlend);
 	}
 
 	bool TakeMenuStep(std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups)
 	{
 		using E = Effects;
 		auto& menu = Menu();
-		// The first revision registers the group; a menu scene can draw before it, such as the first loading screen's.
+		// The first revision registers the group; a menu can draw before it, such as the first loading screen.
 		if (!menu.group.Registered()) {
 			return true;
 		}
 		const auto id = kEffects[a_effect].id;
 		StepKey key{};
 		bool known = false;
-		std::int32_t uiSource = -1;
-		if (menu.inHdr) {
-			const auto parity = static_cast<std::uint16_t>(Frame::PostChain::LuminanceParity());
-			std::uint32_t level = 0, levels = 0;
-			if (IsLuminanceStep(id)) {
-				// Count against the build the frame holds for the menu part, not the newest. With none held the draw is not drawn.
-				const auto held = menu.group.Held(0);
-				level = menu.lumLevel++;
-				if (!held)
-					return true;
-				levels = held->levels;
-			}
-			if (const auto step = HdrStepOf({ .menu = true, .source = menu.source, .final = menu.final }, id, parity, level, levels)) {
-				key = step->key;
-				known = true;
-			}
-		} else if (id == E::ISAlphaBlend) {
+		if (id == E::ISAlphaBlend) {
 			key = { WorldScope::MenuCopy, id, 0 };
 			known = true;
-		} else if (IsUiSceneEffect(id)) {
-			known = UiSceneKeyOf(id, key, uiSource);
 		} else if (!menu.calls.empty() && menu.calls.back().effect == static_cast<std::uint32_t>(RE::ImageSpaceManager::GetCurrentIndex(id))) {
 			const auto& call = menu.calls.back();
 			key = { WorldScope::MenuCopy, id, Variant::InOut(call.source, call.destination) };
 			known = call.source >= 0 && call.destination >= 0;
 		}
-		return StageMenuKey(key, known, a_effect, a_compute, a_groups, uiSource);
+		return StageMenuKey(key, known, a_effect, a_compute, a_groups);
 	}
 
-	bool StageMenuKey(const StepKey& a_key, bool a_known, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups, std::int32_t a_uiSource)
+	bool StageMenuKey(const StepKey& a_key, bool a_known, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups)
 	{
 		auto& state = IS();
 		auto& menu = Menu();
-		const auto id = kEffects[a_effect].id;
 		const auto& key = a_key;
 		const bool known = a_known;
-		const auto uiSource = a_uiSource;
 		// In a capture frame the post stage already copied the final image into kMENUBG and left it in the final target. Nothing to draw.
 		if (known && key == FrozenKey() && Frame::Driver::Current().kind == Frame::Kind::FrozenWorld && Frame::Driver::Current().capture)
 			return true;
@@ -418,11 +333,7 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 		if (find.found == StepFound::NoPass) {
 			const auto& call = menu.calls.empty() ? MenuSteps::EffectCall{} : menu.calls.back();
-			const auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-			const auto where = menu.inHdr          ? std::string(" in a menu scene's HDR effect") :
-			                   IsUiSceneEffect(id) ? fmt::format(" in a menu's 3D scene (t0 {}, into rt{})", NameForLog(uiSource),
-														 static_cast<std::int32_t>(shadow.renderTargets[0])) :
-			                                         fmt::format(" (RenderEffect {} from rt{} into rt{})", call.effect, call.source, call.destination);
+			const auto where = fmt::format(" (RenderEffect {} from rt{} into rt{})", call.effect, call.source, call.destination);
 			Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Count,
 				fmt::format("{} (variant {:#x}){} outside the world chain has no CS pass; it draws nothing", kEffects[a_effect].effectName, key.variant, where));
 			return true;

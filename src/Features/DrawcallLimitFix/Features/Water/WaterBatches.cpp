@@ -31,9 +31,6 @@ namespace DCLF::Features::Water
 	{
 		static_assert(sizeof(Deferred::DirectionalShadowLightData) == kDirectionalShadowBytes, "t98's record");
 
-		// The most draws one run holds. A longer batch continues in a new run.
-		constexpr std::size_t kMaxRunDraws = 64;
-
 		const char* NameOf(View a_view) { return a_view == View::Mask ? "mask" : "surface"; }
 
 		/** @brief The batches not drawn. */
@@ -114,35 +111,26 @@ namespace DCLF::Features::Water
 		}
 
 		/**
-		 * @brief Draws a batch's computed draws: runs of at most kMaxRunDraws draws, the first carrying the batch's headers' owners and
-		 * the CPU-driven frame's DCLF water. Nothing is submitted when there is nothing to draw.
+		 * @brief Draws a batch's computed draws as one run, which carries the batch's headers' owners and the CPU-driven frame's DCLF
+		 * water. Nothing is submitted when there is nothing to draw.
 		 */
 		void SubmitDraws(Run& a_shape, std::vector<Draw>&& a_draws, Family::Owners&& a_owners, void* a_cpuWater, std::uint32_t a_cpuVariant)
 		{
+			for (auto& owner : a_owners)
+				a_shape.owners.push_back(std::move(owner));
 			if (a_draws.empty() && !a_cpuWater) {
-				for (auto& owner : a_owners)
-					a_shape.owners.push_back(std::move(owner));
 				WaterDraws::Keep(std::move(a_shape.owners));
 				return;
 			}
-			for (std::size_t at = 0;; at += kMaxRunDraws) {
-				auto run = std::make_shared<Run>();
-				run->view = a_shape.view;
-				run->headerIndices = a_shape.headerIndices;
-				run->physSky = a_shape.physSky;
-				if (at == 0) {
-					run->owners = std::move(a_shape.owners);
-					for (auto& owner : a_owners)
-						run->owners.push_back(std::move(owner));
-					run->cpuWater = a_cpuWater;
-					run->cpuVariant = a_cpuVariant;
-				}
-				const auto end = (std::min)(a_draws.size(), at + kMaxRunDraws);
-				run->draws.assign(std::make_move_iterator(a_draws.begin() + at), std::make_move_iterator(a_draws.begin() + end));
-				WaterDraws::Submit(std::move(run));
-				if (end >= a_draws.size())
-					break;
-			}
+			auto run = std::make_shared<Run>();
+			run->view = a_shape.view;
+			run->draws = std::move(a_draws);
+			run->headerIndices = a_shape.headerIndices;
+			run->physSky = a_shape.physSky;
+			run->owners = std::move(a_shape.owners);
+			run->cpuWater = a_cpuWater;
+			run->cpuVariant = a_cpuVariant;
+			WaterDraws::Submit(std::move(run));
 		}
 
 		/** @brief An engine batch: RenderBatches' technique range and its geometry group, or -1. */

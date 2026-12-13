@@ -40,9 +40,6 @@ namespace DCLF::Features::BloodSplatter
 		inline constexpr Engine::Offset kShader{ { 414854 }, { 527907 } };
 	}
 
-	/** @brief The most draws a run holds. */
-	inline constexpr std::uint32_t kMaxDraws = 32;
-
 	/** @brief Must match BloodSplatterOrgDraw in BloodSplatter.hlsl. */
 	struct DrawConstants
 	{
@@ -73,11 +70,7 @@ namespace DCLF::Features::BloodSplatter
 	struct Run
 	{
 		std::vector<Draw> draws;
-		std::uint64_t revision = 0;
 		Family::Owners owners;
-
-		/** @brief What the recording depends on: the draws' programs and viewports (BloodSplatterDraws.cpp). */
-		std::uint64_t Hash() const;
 	};
 
 	/** @brief One draw as the engine would make it: its pass, geometry, constants, textures and samplers. */

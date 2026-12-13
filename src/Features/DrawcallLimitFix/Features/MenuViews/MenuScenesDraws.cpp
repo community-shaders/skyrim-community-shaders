@@ -28,7 +28,6 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/SharedConstants.h"
 #include "ShaderCache.h"
-#include "Utils/Hash.h"
 #include "Utils/Logging.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
@@ -69,9 +68,6 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		struct Client : Family::ClientState<Run>
 		{
 			View view = View::LocalMap;
-			std::shared_ptr<org::LatchBlock> latch;
-			// Only this client's commit opens the gate.
-			std::shared_ptr<::RenderGraph::RunGate> gate;
 			std::array<FrameAnchors::Texture, kMaxImports> colours;
 			std::array<std::uint32_t, kMaxImports> colourFormats{};
 			std::uint32_t colourCount = 0;
@@ -81,7 +77,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			std::uint32_t depthSlices = 1;  // the slices its passes draw into
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
-			::RenderGraph::RunSlots<Run> runs;
+			Family::RunDraws<Run> draws;
 			// A committed run drew into the back buffer. Its first execution is logged once.
 			std::atomic<bool> backBufferCommitted{ false };
 			std::atomic<bool> backBufferLogged{ false };
@@ -108,7 +104,6 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 
 		struct Frame
 		{
-			std::shared_ptr<const Run> run;
 			std::shared_ptr<const Client> client;
 		};
 
@@ -134,8 +129,8 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		class ScenePass final : public org::TypedRenderGraphPass<ScenePass, Frame, Bindings>
 		{
 		public:
-			ScenePass(std::shared_ptr<Client> a_client, bool a_atExecution) :
-				client(std::move(a_client)), atExecution(a_atExecution) {}
+			explicit ScenePass(std::shared_ptr<Client> a_client) :
+				client(std::move(a_client)) {}
 
 			Bindings Declare(org::PassBuilder& a_builder)
 			{
@@ -155,47 +150,35 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				return bindings;
 			}
 
-			// The pass reads the run at execution, so the run is not part of the revision and a kept recording stays current.
-			void Revision(std::vector<std::uint64_t>& a_out) const
-			{
-				if (atExecution)
-					return;
-				const auto run = client->Current();
-				a_out.push_back(run ? run->revision : 0);
-			}
+			// The pass reads its run at execution, so a kept recording stays current when the draws change.
+			void Revision(std::vector<std::uint64_t>&) const {}
 
 			Frame Prepare(const Bindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 			{
 				Extensions::CheckDeclaredReads(a_bindings.inputs, a_preparation, client->id);
-				return { atExecution ? nullptr : client->Current(), client };
+				return { client };
 			}
 
-			/** @brief A run whose commit opened none of the gate entries records only the pass's barriers. */
+			/** @brief A run whose commit opened no draw records only the pass's barriers. */
 			static bool SkipsAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
-				if (!a_frame.client)
-					return true;
-				const auto run = a_frame.run ? a_frame.run : a_frame.client->runs.Find(a_recording.Run());
-				if (!run)
-					return true;
-				for (std::uint32_t i = 0; i < run->draws.size(); ++i)
-					if (a_frame.client->gate->IsOpen(a_recording.Run(), i))
-						return false;
-				return true;
+				return !a_frame.client || a_frame.client->draws.Skips(a_recording.Run());
 			}
 
 			static void Record(const Bindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
 				if (!a_frame.client)
 					return;
-				const auto runRef = a_frame.run ? a_frame.run : a_frame.client->runs.Find(a_recording.Run());
-				if (!runRef)
+				const org::RunRef latchRun = a_recording.Run();
+				const auto committed = a_frame.client->draws.Find(latchRun);
+				if (!committed)
 					return;
+				const auto& run = *committed->run;
+				const auto& storage = *committed->storage;
 				const auto& c = *a_frame.client;
 				const auto shared = SharedConstants::Index(a_recording, a_bindings.shared);
-				const org::RunRef latchRun = a_recording.Run();
-				for (std::uint32_t i = 0; i < runRef->draws.size(); ++i) {
-					const auto& draw = runRef->draws[i];
+				for (std::uint32_t i = 0; i < run.draws.size(); ++i) {
+					const auto& draw = run.draws[i];
 					if (!draw.program || draw.depthSlice >= c.depthSlices)
 						continue;
 					const RasterProgram::Depth depth{ .view = &a_bindings.depth[draw.depthSlice], .readOnly = false };
@@ -209,23 +192,21 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 					}
 					if (!targetsOk)
 						continue;
-					const UtilityBlock block{ shared, ShaderBindings::LatchOf(*c.latch, latchRun, draw.latchOffset), ShaderBindings::LatchOf(*c.latch, latchRun, draw.bonesOffset),
-						ShaderBindings::LatchOf(*c.latch, latchRun, draw.frameOffset) };
+					const UtilityBlock block{ shared, ShaderBindings::LatchOf(*storage.latch, latchRun, draw.latchOffset), ShaderBindings::LatchOf(*storage.latch, latchRun, draw.bonesOffset),
+						ShaderBindings::LatchOf(*storage.latch, latchRun, draw.frameOffset) };
 					program.Draw(a_recording, { .colours = std::span<const RasterProgram::Colour>(colours.data(), draw.colourCount),
 												  .depth = &depth,
-												  .viewport = { .x = draw.viewport.rect[0], .y = draw.viewport.rect[1], .width = draw.viewport.rect[2], .height = draw.viewport.rect[3],
-													  .minDepth = draw.viewport.depthRange[0], .maxDepth = draw.viewport.depthRange[1] },
+												  .viewport = { .x = draw.viewport.rect[0], .y = draw.viewport.rect[1], .width = draw.viewport.rect[2], .height = draw.viewport.rect[3], .minDepth = draw.viewport.depthRange[0], .maxDepth = draw.viewport.depthRange[1] },
 												  .constants = ShaderBindings::Data(block),
 												  .debugName = DebugName(c.view),
 												  .stencilReference = draw.stencilRef,
-												  .indirect = &c.gate->Latch(),
-												  .indirectOffset = c.gate->Offset(i) });
+												  .indirect = &storage.gate->Latch(),
+												  .indirectOffset = storage.gate->Offset(i) });
 				}
 			}
 
 		private:
 			std::shared_ptr<Client> client;
-			bool atExecution = false;  // FrameAnchors::RecordsAtExecution at the build
 		};
 
 		/** @brief The programs a Utility vertex descriptor can be drawn with. Programs are keyed by the vertex descriptor. */
@@ -338,8 +319,6 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			auto client = std::make_shared<Client>();
 			client->view = a_view;
 			client->id = std::string("cs.menu-scenes.") + NameOf(a_view);
-			client->latch = std::make_shared<org::LatchBlock>(client->id + ".latch", LatchBytesOf(a_view));
-			client->gate = ::RenderGraph::RunGate::Create(client->id + ".gate", MaxDrawsOf(a_view));
 			for (const auto target : TargetsOf(a_view)) {
 				if (client->colourCount >= kMaxImports)
 					break;
@@ -371,13 +350,12 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			a_desc.sharedConstants = true;
 			// The local map's two batches tap their UI step one after the other, each client once.
 			a_desc.repeats = a_client->view == View::LocalMap || a_client->view == View::LocalMapFog;
-			a_desc.gates = { a_client->gate };
 			a_desc.passes.push_back({ .name = a_client->id + ".draws",
 				.anchor = FrameAnchors::Anchor::EngineDraws,
 				.order = 5 + static_cast<int>(a_client->view),
 				.kind = FrameAnchors::PassKind::Render,
 				.make = [client = a_client]() -> std::shared_ptr<org::RenderPass> {
-					return std::make_shared<ScenePass>(client, FrameAnchors::RecordsAtExecution(FrameAnchors::Anchor::EngineDraws));
+					return std::make_shared<ScenePass>(client);
 				},
 				.atExecution = true });
 			a_desc.commit = [client = a_client](const FrameAnchors::Point&) {
@@ -386,14 +364,14 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				if (!host)
 					return;
 				const org::RunRef latchRun = org::host::CurrentRun(*host);
-				client->runs.Store(latchRun, run);
-				if (!run)
+				const auto storage = client->draws.Store(client->id, latchRun, run, run ? run->latch.size() : 0);
+				if (!storage)
 					return;
 				if (!run->latch.empty())
-					client->latch->Write(latchRun, 0, std::span<const std::byte>(run->latch));
+					storage->latch->Write(latchRun, 0, std::span<const std::byte>(run->latch));
 				for (std::uint32_t i = 0; i < run->draws.size(); ++i)
 					if (run->draws[i].program)
-						client->gate->OpenDraw(i, run->draws[i].indexCount, 1);
+						storage->gate->OpenDraw(latchRun, i, run->draws[i].indexCount, 1);
 				if (!client->backBufferLogged.load(std::memory_order_relaxed) && DrawsIntoBackBuffer(*run))
 					client->backBufferCommitted.store(true, std::memory_order_relaxed);
 			};
@@ -495,8 +473,6 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 
 	bool Hand(std::shared_ptr<Run> a_run)
 	{
-		if (a_run->draws.size() > MaxDrawsOf(a_run->view))
-			::RenderGraph::Fatal("menu scenes", std::format("{} draws in the {} batch, past its {}", a_run->draws.size(), NameOf(a_run->view), MaxDrawsOf(a_run->view)));
 		if (CanTake(a_run->view))
 			return Submit(std::move(a_run));
 		Keep(std::move(a_run->owners));
@@ -562,28 +538,5 @@ namespace DCLF::Features::MenuViews::Scenes
 	std::uint32_t SegmentOf(View a_view)
 	{
 		return static_cast<std::uint32_t>(a_view == View::WorldMembrane ? ::RenderGraph::Frame::SegmentId::Deferred : ::RenderGraph::Frame::SegmentId::Ui);
-	}
-
-	std::uint64_t Run::Hash() const
-	{
-		Util::Fnv1a hash;
-		hash.Mix(static_cast<std::uint64_t>(view));
-		hash.Mix(draws.size());
-		for (const auto& draw : draws) {
-			hash.Mix(draw.program.get());
-			hash.Mix(draw.stencilRef);
-			hash.Mix((std::uint64_t(draw.latchOffset) << 32) | draw.bonesOffset);
-			hash.Mix(draw.frameOffset);
-			hash.Mix(draw.depthSlice);
-			hash.Mix(draw.colourCount);
-			for (std::uint32_t k = 0; k < draw.colourCount; ++k)
-				hash.Mix(draw.colours[k]);
-			for (const auto v : draw.viewport.rect)
-				hash.Mix(v);
-			std::uint32_t range[2];
-			std::memcpy(range, draw.viewport.depthRange.data(), sizeof(range));
-			hash.Mix((std::uint64_t(range[0]) << 32) | range[1]);
-		}
-		return hash.Value();
 	}
 }

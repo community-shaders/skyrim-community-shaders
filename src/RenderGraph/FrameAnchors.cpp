@@ -756,20 +756,6 @@ namespace FrameAnchors
 		return false;
 	}
 
-	bool RecordsAtExecution(Anchor a_anchor)
-	{
-		// A stage records a whole anchor's passes ahead, on the host's thread.
-		const auto& state = Anchors();
-		const std::uint32_t index = IndexOf(a_anchor);
-		if (index >= kAnchors || !state.frozen || DeclaredOfAnchor(state, index) < kDeclared)
-			return false;
-		// A shared anchor's passes record as the epochs of the stages with a step there do.
-		for (std::uint32_t d = 0; d < kDeclared; ++d)
-			if (state.declaredEpochs[d] && (StepAnchorsOf(d) >> index & 1u))
-				return RenderGraphRuntime::Get().RecordsAtExecution(EpochOfDeclared(d));
-		return false;
-	}
-
 	bool Register(ClientDesc a_client, const std::source_location& a_where)
 	{
 		auto lock = Guard();

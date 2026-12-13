@@ -298,7 +298,7 @@ ragdolls.
 - **simType 2**, single-threaded: 3 psi steps (`hkpWorld::stepDeltaTime` SE 60562 / AE 61410) a lane step.
 - **Physics time is lost in decoupled native.** SSE Display Tweaks sets `fMaxTime` from the main passes' frame time (1/240 s
   at 240 updates a second), so a 16.7 ms lane step hits the 3-psi-step cap (12.5 ms), and the main-only passes' own
-  `SetFrameDelta` calls spend the carry. The steps advanced 7.5-8.0 s of every 10 s of lane time. `CS_HAVOK_SPLIT=queue` raises
+  `SetFrameDelta` calls spend the carry. The steps advanced 7.5-8.0 s of every 10 s of lane time. CS raises
   the lane step's psi step instead (10.0 of 10.0 s).
 - **The step's parts** (quiet CPUs): the step proper 0.50 / 0.64-0.71 / 0.73-0.75 ms; Cell animations 0.95 / 1.12 / 1.18-1.28 ms;
   Ragdoll post physics 0.57 / 0.75 / 0.85-0.93 ms. With other processes saturating the CPUs all three are about 1.7x longer;

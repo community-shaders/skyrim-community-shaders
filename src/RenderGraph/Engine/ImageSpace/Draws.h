@@ -90,12 +90,7 @@ namespace RenderGraph::Engine::ImageSpace
 		const bool lensFlare = index >= 0 && (id == Effects::ISLensFlare || id == Effects::ISLensFlareVisibility);
 		EnterScope(flowCopy ? ScopeKind::FlowMap : lensFlare ? ScopeKind::LensFlare : ScopeKind::Effect);
 		const FlowCopyGuard flow(flowCopy);
-		const WorldScope world = index < 0                     ? WorldScope::None :
-		                         id == Effects::ISWaterBlend                                                                 ? WorldScope::WaterBlend :
-		                         id == Effects::ISSnowSSS || (id == Effects::ISCopySubRegionCS && !flowCopy && state.snowWindow) ? WorldScope::Snow :
-		                                                                                                                  WorldScope::None;
-		if (world == WorldScope::Snow)
-			state.snowWindow = false;
+		const WorldScope world = index >= 0 && id == Effects::ISWaterBlend ? WorldScope::WaterBlend : WorldScope::None;
 		{
 			const WorldScopeGuard guard(world);
 			a_call();

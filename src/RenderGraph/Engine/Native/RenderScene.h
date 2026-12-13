@@ -29,7 +29,7 @@ struct LightLimitFixLights;
 * - CS's points, through the call sites' hook chains (EngineZones::CallTarget): DCLF's frame start, the shadow casters,
 *   the shadow maps, the depth pass, the masks, the precipitation, RenderWorld, the first-person view, the post chain and the screen
 *   splatter. None of them enters the engine's function;
-* - the skeleton's clears before RenderWorld (the normals target, kMAIN, and the snow target with improved snow), through CS's skeleton.
+* - the skeleton's clears before RenderWorld (the normals target and kMAIN), through CS's skeleton.
 *
 * Not made: the render state bookkeeping that only fed the engine's own render functions (SetCameraData and the camera cache, except
 * guest's one call for other plugins' D3D11 draws, the clear colours, the target binds, the dirty bits, the first-person accumulator's
@@ -52,11 +52,10 @@ namespace RenderGraph::Engine::Native::Scene
 		bool firstPerson = false;    // the first-person view is drawn
 		bool controlDriven = false;  // the movement controller's vfunc +0x78: RenderDepth's and RenderFirstPersonView's second argument
 		bool menuMode = false;       // UI +0x160 above 0: RenderWorld's and RenderFirstPersonView's first argument
-		// The clears before RenderWorld: the normals target's (c, c, 0, 0), kMAIN's colour, and whether improved snow clears its target.
+		// The clears before RenderWorld: the normals target's (c, c, 0, 0) and kMAIN's colour.
 		float normalsClear = 0.0f;
 		std::int32_t normalsTarget = 4;  // the normals target this frame (WorldPass::NormalsTarget's rule)
 		std::array<float, 3> mainClear{};
-		bool snowClear = false;
 		// The end-of-frame ImageSpace runs (414573 and gEnableEOFImageSpace); the compute SAO's helper and flag; the screen splatter.
 		bool endOfFrame = false;
 		void* saoHelper = nullptr;

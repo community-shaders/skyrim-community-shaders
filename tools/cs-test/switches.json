@@ -664,16 +664,6 @@
 			"description": "Evaluate portal batches with the diagnostic uniform instruction scan"
 		},
 		{
-			"name": "CS_DCLF_PRECIPITATION_DRAWS",
-			"key": "",
-			"type": "int",
-			"default": "32",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "the draws the precipitation client's registration holds to begin with (1 or more); a frame with more raises it for the next revision. Small: the growth runs with any rain or snow"
-		},
-		{
 			"name": "CS_DCLF_PROFILE",
 			"key": "",
 			"type": "bool",
@@ -952,16 +942,6 @@
 			"kind": "diagnostic",
 			"family": "dclf",
 			"description": "n: at every n-th seal the main thread reads everything in the world again, and the composer's lane compares it with what the write hooks told it, each value that changed with no hook logged as an error (Core/Gpu/SceneValueLane.h). Not for timing. 0: off"
-		},
-		{
-			"name": "CS_DCLF_WATER_DRAWS",
-			"key": "",
-			"type": "int",
-			"default": "512",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "the draws a water client's registration holds to begin with (16 to 4096); a frame with more raises it for the next revision. Small: the growth runs in any scene with water"
 		},
 		{
 			"name": "CS_DCLF_WORLD_MEMBRANES",

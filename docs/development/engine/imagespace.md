@@ -77,10 +77,10 @@ mechanism below unless the row says otherwise.
 | Local map (98) | 16094 | `kLOCAL_MAP_SWAP` | `kLOCAL_MAP` | **Built** (parity wave): ISLocalMap.hlsl dual-target, each call a scope of its own |
 | Water displacement (31: 86-94) | 31385 / 32176, the water system's displacement update | its own simulation targets | `kWATER_DISPLACEMENT*` | **Built** (5.5.4): 31385 / 32176 is a scope (`ScopeKind::Water`, two runs), ISWaterDisplacement.hlsl dual-target (the heightmaps' four neighbour coordinates made in the pixel shader). The ripple makers (88, 89) draw their own quads: their vertex stage (ISWaterDisplacement.hlsl's ORG build, `PullRippleVertex`) pulls the shape DrawTriShape gets by device address (`EffectInfo::geometry`, TakeDraw's `LatchGeometry`: the addresses ride the latch's PerFrame words, which they do not read), and the gate opens the draw with its index count. A ripple each run: more than the scope's runs in a frame are refused. |
 | Water blend (155), underwater mask (156) | +0x200, +0x208 | | | 155 **built** (5.5.4); 156 **built** (round 2): Water.hlsl's UNDERWATERMASK ORG form, a geometry effect with the draw's depth test |
-| Snow SSS (150), CopySubRegionCS (117) | RenderWorld, Main::RenderWaterEffects | | the snow swap; the water's flow map | 117 **built**: the snow copy (w3-slots: the compute form, its own scope) and the water's flow copies (5.5.4: the source by heap index in the latch); 150 **built** (parity wave, its own scope) |
+| Snow SSS (150), CopySubRegionCS (117) | RenderWorld, Main::RenderWaterEffects | | the snow swap; the water's flow map | 117 **built**: the snow copy (w3-slots: the compute form, its own scope) and the water's flow copies (5.5.4: the source by heap index in the latch); 150 never runs: CS keeps `bEnableImprovedSnow` off |
 | TAA (151-153) | +0x1f0 | | | Upscaling's when it replaces TAA. Otherwise (native mode) ISTemporalAA is **built** (parity wave: two targets, ISTemporalAA.hlsl dual-target); `_UI` and `_Water` have no CS source path and stay the engine's |
 | Dynamic-resolution upsample (154) | +0x1f8 | | | **Built** (round 2): it draws the full quad; only the dynamic-resolution quad itself is refused |
-| Noise (33), reflections (102, 108-109, 130-131), parallax mask blur (110-111), lighting composite (125-127), Perlin noise (128-129), debug (118, 149), simple colour (148), TAA UI/water | various | | | ISNoise (95, 96) taken with no pass (no SV_Position); simple colour (148) **built**, with menu 3D's stencil since round 2; the reflections' apply (102), the parallax mask blur (110-111) and the lighting composite (125-127) **built** in round 2; Perlin noise, debug and TAA UI/water Next (parity wave: `parity/imagespace.md`) |
+| Noise (33), reflections (102, 108-109, 130-131), parallax mask blur (110-111), lighting composite (125-127), Perlin noise (128-129), debug (118, 149), simple colour (148), TAA UI/water | various | | | ISNoise (95, 96) taken with no pass (no SV_Position); simple colour (148) and TAA's UI form never run: only a menu's 3D scene with TAA draws them, and CS keeps the engine's TAA off while menus draw; the reflections' apply (102), the parallax mask blur (110-111) and the lighting composite (125-127) **built** in round 2; Perlin noise, debug and TAA water Next (parity wave: `parity/imagespace.md`) |
 
 **Boundaries with other features.**
 
@@ -302,10 +302,13 @@ engine's indirect lighting (SIL) and the image-based lens flares when something 
 
 - **Another DLL's hook.** When another DLL hooks an effect, a composite, HDR or an end-of-frame slot, CS calls the engine's
   function so that the hook runs. The effects inside it are still CS's steps.
-- **The snow pass** (`RenderWorldImageSpace`'s improved snow, SE 100537, AE 107267). The engine's function runs, and its
-  effects are taken where they are drawn.
-- **Guest's menu 3D scenes**: their HDR runs in the engine's container.
-- Calls before CS's setup.
+- **Functions that only choose an effect.** `RenderEffect` and its texture form (the copy of `kMAIN` or of the frozen frame into
+  the framebuffer, a book's pages) and the compute SAO run as the engine's code. They set the effect's textures and parameters and then call its
+  `Render` or `DispatchComputeShader`, which is CS's step.
+
+Nothing else does. `BSImagespaceShader::Render`, its explicit-target form and `DispatchComputeShader` never run the engine's
+code, and neither does a family no other DLL hooks: a call CS can't stage (before its setup, off the render thread) is a tap
+error and draws nothing. The game makes no such call: its first effect is the main menu's copy of `kMAIN`, after CS's setup.
 
 ## Switches and log lines
 
@@ -320,7 +323,7 @@ its own), the Lum, LumClamp, RGB2Lum and LightAdapt forms), ISBrightPassBlur3 to
 (ISHDRTonemapBlendCinematic and its Fade form), ISCopy, ISCopyDynamicFetchDisabled, ISCopyCustomViewport, ISCopyGrayScale, ISDoubleVision,
 the three composites, the SAO chain with its
 composite (ISSAOCompositeSAO, ISSAOCompositeFog, ISSAOCompositeSAOFog), the reflection pass, the depth of field and distant blur
-(into kFRAMEBUFFER too) with their compute blur, ISRefraction, the radial blurs, ISCopySubRegionCS (the snow pass's and the water's
+(into kFRAMEBUFFER too) with their compute blur, ISRefraction, the radial blurs, ISCopySubRegionCS (the copy of `kMAIN` before the SAO composite, and the water's
 flow copies) and ISWaterBlend (two targets: kMAIN and the water history).
 
 Log lines (all `[ORG] ImageSpace:`): `hooks installed (...)`; `on (CS_ORG_IMAGESPACE); effects <list>`; `the shape manifest holds <n>

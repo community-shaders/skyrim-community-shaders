@@ -19,20 +19,14 @@ namespace DCLF::Features::MenuViews
 	namespace
 	{
 		/**
-		 * @brief UI3DSceneManager::Render (SE 51855, AE 52727). CS draws the schemes it has (Scenes::Native::Owns), and the rest go on.
+		 * @brief UI3DSceneManager::Render (SE 51855, AE 52727). CS draws it; the engine's function is not entered.
 		 */
 		struct Menu3DRender
 		{
 			static DWORD thunk(RE::UI3DSceneManager* a_manager, int a_scheme, RE::NiCamera* a_camera, bool a_arg4)
 			{
 				RenderGraph::Engine::Scaleform::NoteOtherUiWork("a menu scene");
-				// A scheme CS draws: the engine's function is not entered.
-				if (a_manager) {
-					const auto current = static_cast<std::int32_t>(a_manager->currentlightScheme);
-					if (Scenes::Native::Owns(current) && (a_scheme == 0 || a_scheme == current))
-						return Scenes::Native::Render(a_manager, a_scheme, a_camera, a_arg4);
-				}
-				return func(a_manager, a_scheme, a_camera, a_arg4);
+				return a_manager ? Scenes::Native::Render(a_manager, a_scheme, a_camera, a_arg4) : 0;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

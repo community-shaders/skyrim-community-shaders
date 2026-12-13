@@ -78,7 +78,7 @@ namespace RenderGraph::Frame
 
 	/**
 	 * @brief The RenderWorld scopes' state, read from the engine at each scope's entry.
-	 * Covers SAO (SE 100520 / AE 107245), snow (100424 / 107142), SSR (100428 / 107146) and the water blend.
+	 * Covers SAO (SE 100520 / AE 107245), SSR (100428 / 107146) and the water blend.
 	 */
 	struct WorldFields
 	{
@@ -93,7 +93,6 @@ namespace RenderGraph::Frame
 		std::uint8_t ssrDownsample = 0;  // 0 none, 1 raster, 2 compute
 		bool ssrBlur = false;
 		std::uint8_t normals = 4;      // GetImageSpaceRenderTarget_TAAMASK_SSRMASK_SWAP
-		bool snow = false;             // else kMAIN is copied into its copy target
 		std::uint8_t waterHistory = 0;
 
 		friend bool operator==(const WorldFields&, const WorldFields&) = default;

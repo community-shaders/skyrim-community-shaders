@@ -607,10 +607,6 @@ namespace DCLF::Features::ShadowMask::Native
 			// A kept light whose maps RenderShadowMaps did not draw casts no shadow this frame; its channel stays lit.
 			if (a_view == View::World && !Shadows::Native::DrewMaps(light.light))
 				continue;
-			if (a_run.draws.size() >= kMaxDraws) {
-				a_why = std::format("more than {} shadow lights", kMaxDraws);
-				return false;
-			}
 			Draw draw{};
 			std::string why;
 			switch (BuildLight(frame, light, modes, a_run, draw, why)) {

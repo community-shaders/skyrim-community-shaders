@@ -33,8 +33,8 @@ Related pages, not repeated here:
 - **SWF** (`extern/SceneWriterFramework/include/swf/swf.h`, ABI 1.8). Its own provider DLL, found with `SWF_Connect`. Plugins
   report direct stores with `NotifyWritten(object, fields)` or make them with `Write(kind, object, value)`. Renderers subscribe to
   its events. DCLF and the simulation publication are its consumers in CS.
-- **`src/Compat`**: the registry of known mods by DLL (`Compat::IsLoaded`), one file per workaround, and the Havok async block
-  list (`Compat::HavokAsyncBlock()`).
+- **`src/Compat`**: the registry of known mods by DLL (`Compat::IsLoaded`), one file per workaround, and the mods whose
+  use of the Havok world is not checked (`Compat::UncheckedHavokMods()`).
 
 ## Constraints from CS's architecture
 
@@ -192,15 +192,15 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 
 ### 10. Havok world access under async
 
-- **Who:** Precision and PLANCK (on the block list: async acts as queue while one is loaded), Improved Camera's bumpers (the
-  lease), SmoothCam and TDM (checked and off the list).
-- **CS has:** async Havok on by default (80685d174), `Compat::HavokAsyncBlock()`, Improved Camera's lease
+- **Who:** PLANCK (not checked: every lane step runs inside its pass while it is loaded), Precision (its compat hooks), Improved
+  Camera's bumpers (the lease), SmoothCam and TDM (checked).
+- **CS has:** the Havok step in the lane's tail, `Compat::UncheckedHavokMods()`, Improved Camera's lease
   in `src/Simulation/Lane/PhysicsCost.cpp`.
 - **Missing:**
   - written rules: which calls are safe beside a step (locked casts wait correctly), which are not (unlocked body and shape
     writes from the main thread), and where the safe points are (the player phase; the ragdoll post-physics job);
   - a call that runs a plugin's world edit at a safe point (after the step's end, before the next), so it needs no lock of its own;
-  - a declaration at registration ("I edit the world from these hooks"), so CS can choose queue or async without a DLL list.
+  - a declaration at registration ("I edit the world from these hooks"), so CS knows without a DLL list whether the step may run beside the main passes.
 - **Open:** offer safe-point callbacks, or only document the rules and keep a block list for plugins that do not adopt them?
 
 ### 11. Physics plugin scheduling
@@ -239,7 +239,7 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 | Workaround | Where | Removed by |
 |---|---|---|
 | Hidden-attach watch reporting `NotifyWritten(SWF_FIELD_HIDDEN)` | `src/Compat/SimpleDualSheath.cpp` | Simple Dual Sheath calling `Write(SWF_WRITE_HIDDEN)` (9) |
-| Havok async block list (Precision, PLANCK) | `Compat::HavokAsyncBlock()`, `src/Simulation/Lane/Physics.cpp` | the plugins declaring their world edits or using safe points (10) |
+| The unchecked Havok mods (PLANCK) | `Compat::UncheckedHavokMods()`, `src/Simulation/Lane/PhysicsHooks.cpp` | the plugins declaring their world edits or using safe points (10) |
 | Improved Camera's lease while a step runs | `src/Simulation/Lane/PhysicsCost.cpp` | safe-point world edits for its bumpers (10) |
 | Improved Camera's late poses | DCLF `Integrations/ImprovedCamera/`, `Api/LatePoses.h` | view masks (12) |
 | CBPC and HDT-SMP read windows | `src/Simulation/Lane/Lane.cpp` (`Plugins()`) | a bone-writer phase or bone reports (11) |

@@ -2469,8 +2469,7 @@ epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census
 -   **Order.** Particle shader lanes draw last in the forward epoch (`kLaneForwardLast`), as the engine draws them last among its
     grouped alphas.
 -   **Rain and snow** stay with the precipitation family (Features/Precipitation): `DrawTriShape`'s ENVCUBE draws latched and drawn
-    at the EngineDraws anchor with Particle.hlsl's ORG build, which builds only the ENVCUBE techniques. Its stage run starts at
-    `CS_DCLF_PRECIPITATION_DRAWS` draws and doubles, with no maximum, when a frame has more.
+    at the EngineDraws anchor with Particle.hlsl's ORG build, which builds only the ENVCUBE techniques.
 
 ### Billboards and aligned particles
 

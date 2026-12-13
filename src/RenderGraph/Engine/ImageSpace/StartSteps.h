@@ -68,28 +68,6 @@ namespace RenderGraph::Engine::ImageSpace
 	*/
 	bool TakeStartStep(std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
 
-	/** @brief The water update (31385 / 32176). */
-	struct WaterUpdateGuard
-	{
-		WaterUpdateGuard() : active(IS().on && Start().group.Registered() && FrameAnchors::IsRenderOwner())
-		{
-			if (!active)
-				return;
-			auto& start = Start();
-			start.scope = WorldScope::WaterDisplacement;
-			start.target = -1;  // the update may reset the pair before it renders
-			start.swapped = false;
-			start.ripples = 0;
-			start.heightmaps = 0;
-		}
-		~WaterUpdateGuard()
-		{
-			if (active)
-				Start().scope = WorldScope::None;
-		}
-		bool active = false;
-	};
-
 	/** @brief Each dispatch is the frame's next flow copy instance. */
 	struct FlowCopyGuard
 	{

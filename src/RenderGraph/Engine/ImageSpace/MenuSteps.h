@@ -6,7 +6,6 @@
 // - a menu's 3D scene runs the HDR effect and its tonemap into the framebuffer when its light scheme has an ImageSpace override,
 // - otherwise, and after a menu drawn into kMAIN, kMAIN is copied into the framebuffer,
 // - under a menu that freezes the world, the frozen frame (kMENUBG) is composited into the framebuffer,
-// - a menu's 3D scene with TAA marks its pixels in the TAA mask, runs TAA's UI form and copies the result into the framebuffer,
 // - the book menu copies its page texture into each kBOOK_TEXT target before Scaleform draws the page's text there.
 // - the local map runs ISLocalMap from kLOCAL_MAP_SWAP, which its batches drew, into kLOCAL_MAP, which the map menu's displays read.
 // Each is a step of the UI stage in every frame kind. The player's face tint at a load is a step of the start stage in a
@@ -47,10 +46,6 @@ namespace RenderGraph::Engine::ImageSpace
 	struct MenuSteps
 	{
 		StepGroup<MenuBuild> group;
-		// Inside a menu scene's end-of-frame call, not the world chain's.
-		bool inEndOfFrame = false, inHdr = false;
-		std::int32_t source = -1, final = -1;
-		std::uint32_t lumLevel = 0;
 		// Innermost last.
 		struct EffectCall
 		{
@@ -88,24 +83,7 @@ namespace RenderGraph::Engine::ImageSpace
 	*/
 	bool TakeMenuStep(std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
 
-	bool StageMenuKey(const StepKey& a_key, bool a_known, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups, std::int32_t a_uiSource);
-
-	struct MenuHdrGuard
-	{
-		MenuHdrGuard() : active(Menu().inEndOfFrame)
-		{
-			if (active) {
-				Menu().inHdr = true;
-				Menu().lumLevel = 0;
-			}
-		}
-		~MenuHdrGuard()
-		{
-			if (active)
-				Menu().inHdr = false;
-		}
-		bool active = false;
-	};
+	bool StageMenuKey(const StepKey& a_key, bool a_known, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups);
 
 	/** @brief RenderEffect's arguments, for the key of a copy outside the world chain. */
 	struct MenuEffectCall

@@ -25,7 +25,6 @@
 #include "RenderGraph/SharedConstants.h"
 #include "RenderGraph/UndeclaredAccess.h"
 #include "ShaderCache.h"
-#include "Utils/Hash.h"
 #include "Utils/Logging.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
@@ -68,14 +67,11 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		struct Client : Family::ClientState<Run>
 		{
 			Shape shape;
-			std::shared_ptr<org::LatchBlock> latch;
-			// Only this client's commit opens the gate, so a run another client keeps draws nothing of this client's older run.
-			std::shared_ptr<::RenderGraph::RunGate> gate;
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
 			// Whether a build declared the main depth's stencil view, which the focus masks read at t5. Set by a build, read by the render thread.
 			std::atomic<bool> stencilDeclared{ false };
-			::RenderGraph::RunSlots<Run> runs;
+			Family::RunDraws<Run> draws;
 		};
 
 		/**
@@ -97,7 +93,6 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 
 		struct Frame
 		{
-			std::shared_ptr<const Run> run;
 			std::shared_ptr<const Client> client;
 		};
 
@@ -105,8 +100,8 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		class ShadowMaskPass final : public org::TypedRenderGraphPass<ShadowMaskPass, Frame, Bindings>
 		{
 		public:
-			ShadowMaskPass(std::shared_ptr<Client> a_client, FrameAnchors::Texture a_target, bool a_atExecution) :
-				client(std::move(a_client)), target(std::move(a_target)), atExecution(a_atExecution) {}
+			ShadowMaskPass(std::shared_ptr<Client> a_client, FrameAnchors::Texture a_target) :
+				client(std::move(a_client)), target(std::move(a_target)) {}
 
 			Bindings Declare(org::PassBuilder& a_builder)
 			{
@@ -124,67 +119,53 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 				return bindings;
 			}
 
-			// The pass reads the run at execution, so a kept recording stays current when the draws change.
-			void Revision(std::vector<std::uint64_t>& a_out) const
-			{
-				if (atExecution)
-					return;
-				const auto run = client->Current();
-				a_out.push_back(run ? run->revision : 0);
-			}
+			// The pass reads its run at execution, so a kept recording stays current when the draws change.
+			void Revision(std::vector<std::uint64_t>&) const {}
 
 			Frame Prepare(const Bindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 			{
 				Extensions::CheckDeclaredReads(a_bindings.inputs, a_preparation, client->id);
-				return { atExecution ? nullptr : client->Current(), client };
+				return { client };
 			}
 
-			/** @brief A run whose commit opened none of the gate entries records only the pass's barriers. */
+			/** @brief A run whose commit opened no draw records only the pass's barriers. */
 			static bool SkipsAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
-				if (!a_frame.client)
-					return true;
-				const auto run = a_frame.run ? a_frame.run : a_frame.client->runs.Find(a_recording.Run());
-				if (!run)
-					return true;
-				for (std::uint32_t i = 0; i < run->draws.size(); ++i)
-					if (a_frame.client->gate->IsOpen(a_recording.Run(), i))
-						return false;
-				return true;
+				return !a_frame.client || a_frame.client->draws.Skips(a_recording.Run());
 			}
 
 			static void Record(const Bindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
 				if (!a_frame.client)
 					return;
-				const auto runRef = a_frame.run ? a_frame.run : a_frame.client->runs.Find(a_recording.Run());
-				if (!runRef)
-					return;
-				const auto& c = *a_frame.client;
-				const auto shared = SharedConstants::Index(a_recording, a_bindings.shared);
 				const org::RunRef latchRun = a_recording.Run();
+				const auto committed = a_frame.client->draws.Find(latchRun);
+				if (!committed)
+					return;
+				const auto& run = *committed->run;
+				const auto& storage = *committed->storage;
+				const auto shared = SharedConstants::Index(a_recording, a_bindings.shared);
 				const RasterProgram::Colour colour{ .view = &a_bindings.target };
 				// Consecutive draws into the same target share one rendering pass.
 				RasterProgram::PassRun passes(a_recording);
-				for (std::uint32_t i = 0; i < runRef->draws.size(); ++i) {
-					const auto& draw = runRef->draws[i];
+				for (std::uint32_t i = 0; i < run.draws.size(); ++i) {
+					const auto& draw = run.draws[i];
 					if (!draw.program)
 						continue;
 					const auto& program = *static_cast<const RasterProgram*>(draw.program.get());
-					const ShadowMaskBlock block{ shared, ShaderBindings::LatchOf(*c.latch, latchRun, i * kDrawStride) };
+					const ShadowMaskBlock block{ shared, ShaderBindings::LatchOf(*storage.latch, latchRun, i * kDrawStride) };
 					program.Draw(passes, { .colours = std::span<const RasterProgram::Colour>(&colour, 1),
-												  .viewport = { .x = draw.viewport.rect[0], .y = draw.viewport.rect[1], .width = draw.viewport.rect[2], .height = draw.viewport.rect[3], .minDepth = draw.viewport.depthRange[0], .maxDepth = draw.viewport.depthRange[1] },
-												  .constants = ShaderBindings::Data(block),
-												  .debugName = "ShadowMask",
-												  .indirect = &c.gate->Latch(),
-												  .indirectOffset = c.gate->Offset(i) });
+											 .viewport = { .x = draw.viewport.rect[0], .y = draw.viewport.rect[1], .width = draw.viewport.rect[2], .height = draw.viewport.rect[3], .minDepth = draw.viewport.depthRange[0], .maxDepth = draw.viewport.depthRange[1] },
+											 .constants = ShaderBindings::Data(block),
+											 .debugName = "ShadowMask",
+											 .indirect = &storage.gate->Latch(),
+											 .indirectOffset = storage.gate->Offset(i) });
 				}
 			}
 
 		private:
 			std::shared_ptr<Client> client;
 			FrameAnchors::Texture target;  // the registration's kSHADOW_MASK slot
-			bool atExecution = false;      // FrameAnchors::RecordsAtExecution at the build
 		};
 
 		/** @brief The shadow mask programs a Utility pixel descriptor can be drawn with: a RenderShadowmask* bit plus RenderDepth. */
@@ -229,14 +210,12 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 			a_inputs.Add(Family::RegisteredIdsAt(kSceneDepthRegister));
 		}
 
-		/** @brief Makes the client state for a_shape's view. Null, logged, when its run gate cannot be made. */
+		/** @brief Makes the client state for a_shape's view. */
 		std::shared_ptr<Client> MakeClient(const Shape& a_shape)
 		{
 			auto client = std::make_shared<Client>();
 			client->shape = a_shape;
 			client->id = std::string("cs.shadow-mask.") + NameOf(a_shape.view);
-			client->latch = std::make_shared<org::LatchBlock>(client->id + ".latch", kMaxDraws * kDrawStride);
-			client->gate = ::RenderGraph::RunGate::Create(client->id + ".gate", kMaxDraws);
 			ListInputs(client->inputs);
 			return client;
 		}
@@ -250,13 +229,12 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 			}
 			a_desc.id = a_client->id;
 			a_desc.sharedConstants = true;
-			a_desc.gates = { a_client->gate };
 			a_desc.passes.push_back({ .name = a_client->id + ".draws",
 				.anchor = FrameAnchors::Anchor::EngineDraws,
 				.order = a_client->shape.view == View::World ? 3 : 4,
 				.kind = FrameAnchors::PassKind::Render,
 				.make = [client = a_client, target = a_target]() -> std::shared_ptr<org::RenderPass> {
-					return std::make_shared<ShadowMaskPass>(client, target, FrameAnchors::RecordsAtExecution(FrameAnchors::Anchor::EngineDraws));
+					return std::make_shared<ShadowMaskPass>(client, target);
 				},
 				.atExecution = true });
 			a_desc.commit = [client = a_client](const FrameAnchors::Point&) {
@@ -265,15 +243,7 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 				if (!host)
 					return;
 				const org::RunRef latchRun = org::host::CurrentRun(*host);
-				client->runs.Store(latchRun, run);
-				if (!run)
-					return;
-				for (std::uint32_t i = 0; i < run->draws.size(); ++i) {
-					const auto& draw = run->draws[i];
-					client->latch->WriteValue(latchRun, i * kDrawStride, draw.constants);
-					if (draw.program)
-						client->gate->OpenDraw(i, draw.indexCount, 1);
-				}
+				client->draws.Commit(client->id, latchRun, run, [](const Draw& a_draw) -> const DrawConstants& { return a_draw.constants; });
 			};
 			a_desc.executed = [client = a_client](const FrameAnchors::Point&) {
 				if (client->CountExecuted())
@@ -368,24 +338,5 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 	{
 		const auto& state = GetState();
 		return fmt::format("{} runs ({} drawn), {} draws, {} programs", state.clients.Runs(), state.clients.Executed(), state.clients.Draws(), state.programs.Built());
-	}
-}
-
-namespace DCLF::Features::ShadowMask
-{
-	std::uint64_t Run::Hash() const
-	{
-		Util::Fnv1a hash;
-		hash.Mix(static_cast<std::uint64_t>(view));
-		hash.Mix(draws.size());
-		for (const auto& draw : draws) {
-			hash.Mix(draw.program.get());
-			for (const auto v : draw.viewport.rect)
-				hash.Mix(v);
-			std::uint32_t range[2];
-			std::memcpy(range, draw.viewport.depthRange.data(), sizeof(range));
-			hash.Mix((std::uint64_t(range[0]) << 32) | range[1]);
-		}
-		return hash.Value();
 	}
 }

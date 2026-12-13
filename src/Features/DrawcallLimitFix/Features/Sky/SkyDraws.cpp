@@ -49,8 +49,6 @@ namespace DCLF::Features::Sky::SkyDraws
 	namespace
 	{
 		constexpr const char* kShader = "Sky.hlsl";
-		// The most draws in one run. Cloudy weather draws about 40.
-		constexpr std::uint32_t kMaxDraws = 128;
 		constexpr std::uint32_t kFaces = 6;
 		// One face instance per face the engine may draw in a frame. An anchor's own epoch uses instance 0 alone.
 		constexpr std::uint32_t kFaceInstances = kFaces;
@@ -92,9 +90,6 @@ namespace DCLF::Features::Sky::SkyDraws
 		{
 			View view = View::Main;
 			Shape shape;
-			std::shared_ptr<org::LatchBlock> latch;
-			// Opened by the commit for its run only, so a recording replayed for another run draws nothing.
-			std::shared_ptr<::RenderGraph::RunGate> gate;
 			std::array<FrameAnchors::Texture, 3> colours;
 			FrameAnchors::Texture cubemap, depth, sceneDepth;
 			FrameAnchors::Texture copyDepth;
@@ -108,7 +103,7 @@ namespace DCLF::Features::Sky::SkyDraws
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
 			// The run each commit drew. Passes may record after the render thread published the next run (guest mode: in DXVK's stream).
-			std::array<::RenderGraph::RunSlots<Run>, kFaceInstances> runs;
+			std::array<Family::RunDraws<Run>, kFaceInstances> draws;
 			std::uint32_t instances = 1;  // kFaceInstances for the faces' client, else 1
 			// In a CS stage the first face draw clears the face and its depth, and the engine's clears are dropped.
 			bool clearsFace = false;
@@ -127,7 +122,6 @@ namespace DCLF::Features::Sky::SkyDraws
 
 		struct Frame
 		{
-			std::shared_ptr<const Run> run;  // null when the pass records at execution: Record reads the client's run then
 			std::shared_ptr<const Client> client;
 			Part part = Part::Main;
 			std::uint32_t instance = 0;
@@ -137,8 +131,8 @@ namespace DCLF::Features::Sky::SkyDraws
 		class SkyPass final : public org::TypedRenderGraphPass<SkyPass, Frame, Bindings>
 		{
 		public:
-			SkyPass(std::shared_ptr<Client> a_client, Part a_part, bool a_atExecution, std::uint32_t a_instance = 0) :
-				client(std::move(a_client)), part(a_part), atExecution(a_atExecution), instance(a_instance) {}
+			SkyPass(std::shared_ptr<Client> a_client, Part a_part, std::uint32_t a_instance = 0) :
+				client(std::move(a_client)), part(a_part), instance(a_instance) {}
 
 			Bindings Declare(org::PassBuilder& a_builder)
 			{
@@ -194,24 +188,20 @@ namespace DCLF::Features::Sky::SkyDraws
 				return bindings;
 			}
 
-			// The latched values are not part of the revision. Recorded at execution, the pass reads the run itself, so the run is left out too.
+			// The pass reads its run at execution, so a kept recording stays current when the draws change.
 			void Revision(std::vector<std::uint64_t>& a_out) const
 			{
 				a_out.push_back(static_cast<std::uint64_t>(part));
 				a_out.push_back(instance);
-				if (!atExecution) {
-					const auto run = client->Current();
-					a_out.push_back(run ? run->revision : 0);
-				}
 			}
 
 			Frame Prepare(const Bindings&, const org::PassPrepareContext&) const
 			{
-				return { atExecution ? nullptr : client->Current(), client, part, instance };
+				return { client, part, instance };
 			}
 
 			// The commands depend on the run through its draw list's structure (Run::Hash, the run's revision), the gates' answer and
-			// latch regions a kept recording's stable run pins. So a kept late batch keeps its list while the revision holds.
+			// its storage, whose regions a kept recording's stable run pins. So a kept late batch keeps its list while the revision holds.
 			// The sun parts also reset, count and resolve the run's queries. Those are indexed by the run's lease, which a stable run
 			// keeps, so the same commands serve each run. A run whose range Resolve leaves unresolved records every run (a key never
 			// repeated), because only a recording marks it unresolved.
@@ -224,32 +214,32 @@ namespace DCLF::Features::Sky::SkyDraws
 					static std::atomic<std::uint64_t> unique{ 0 };
 					return ~0ull - unique.fetch_add(1, std::memory_order_relaxed);
 				}
-				const auto run = a_frame.run ? a_frame.run : a_frame.client->runs[a_frame.instance].Find(a_recording.Run());
-				return run ? run->revision ^ (std::uint64_t(a_frame.instance) << 56) : 0;
+				const auto committed = a_frame.client->draws[a_frame.instance].Find(a_recording.Run());
+				if (!committed)
+					return 0;
+				Util::Fnv1a key;
+				key.Mix(committed->run->revision);
+				key.Mix(committed->storage->serial);
+				key.Mix(a_frame.instance);
+				return key.Value();
 			}
 
-			/** @brief A run whose commit opened none of the gate entries records only the pass's barriers. */
+			/** @brief A run whose commit opened no draw records only the pass's barriers. */
 			static bool SkipsAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
-				if (!a_frame.client)
-					return true;
-				const auto run = a_frame.run ? a_frame.run : a_frame.client->runs[a_frame.instance].Find(a_recording.Run());
-				if (!run)
-					return true;
-				for (std::uint32_t i = 0; i < run->draws.size(); ++i)
-					if (a_frame.client->gate->IsOpen(a_recording.Run(), FrameAnchors::InstanceEntry(a_frame.instance, kMaxDraws, i)))
-						return false;
-				return true;
+				return !a_frame.client || a_frame.client->draws[a_frame.instance].Skips(a_recording.Run());
 			}
 
 			static void Record(const Bindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
 				if (!a_frame.client)
 					return;
-				const auto runRef = a_frame.run ? a_frame.run : a_frame.client->runs[a_frame.instance].Find(a_recording.Run());
-				if (!runRef)
+				const org::RunRef latchRun = a_recording.Run();
+				const auto committed = a_frame.client->draws[a_frame.instance].Find(latchRun);
+				if (!committed)
 					return;
-				const auto& run = *runRef;
+				const auto& run = *committed->run;
+				const auto& storage = *committed->storage;
 				const auto& c = *a_frame.client;
 				const Part part = a_frame.part;
 				// Only the sun part matching the run's depth target records, and only it touches the run's queries.
@@ -266,7 +256,6 @@ namespace DCLF::Features::Sky::SkyDraws
 				block.cloudShadows = a_bindings.hasCloudShadows ? a_recording.Index(a_bindings.cloudShadows) : c.nullCube;
 				block.headers = run.headerIndices;
 				const std::uint32_t face = run.face < kFaces ? run.face : 0;
-				const org::RunRef latchRun = a_recording.Run();
 
 				// Clear as the engine does, depth 1 and stencil 0. The face colour clears to zero because the sky draws its background.
 				bool clearFirst = part == Part::FaceSky && c.clearsFace;
@@ -275,8 +264,7 @@ namespace DCLF::Features::Sky::SkyDraws
 				const auto draw = [&](const RasterProgram& a_program, std::uint32_t a_index, std::span<const RasterProgram::Colour> a_colours,
 									  rhi::QueryPoolHandle a_queries = {}, std::uint32_t a_query = 0) {
 					const auto& latched = run.draws[a_index];
-					const std::uint32_t entry = FrameAnchors::InstanceEntry(a_frame.instance, kMaxDraws, a_index);
-					block.draw = ShaderBindings::LatchOf(*c.latch, latchRun, entry * kDrawStride);
+					block.draw = ShaderBindings::LatchOf(*storage.latch, latchRun, a_index * kDrawStride);
 					const bool clears = std::exchange(clearFirst, false);
 					const RasterProgram::Depth depth{ .view = &a_bindings.depth, .readOnly = false, .load = clears ? rhi::LoadOp::Clear : rhi::LoadOp::Load,
 						.clear = 1.0f, .clearStencil = clears };
@@ -285,16 +273,15 @@ namespace DCLF::Features::Sky::SkyDraws
 					if (clears && !colours.empty())
 						colours[0].load = rhi::LoadOp::Clear;
 					return a_program.Draw(passes, { .colours = { colours.data(), a_colours.size() },
-													.depth = a_bindings.hasDepth ? &depth : nullptr,
-													.viewport = { .x = latched.viewport.rect[0], .y = latched.viewport.rect[1], .width = latched.viewport.rect[2],
-														.height = latched.viewport.rect[3], .minDepth = latched.viewport.depthRange[0], .maxDepth = latched.viewport.depthRange[1] },
-													.constants = ShaderBindings::Data(block),
-													.debugName = "Sky",
-													.stencilReference = latched.stencilRef,
-													.indirect = &c.gate->Latch(),
-													.indirectOffset = c.gate->Offset(entry),
-													.occlusionPool = a_queries,
-													.occlusionIndex = a_query });
+													  .depth = a_bindings.hasDepth ? &depth : nullptr,
+													  .viewport = { .x = latched.viewport.rect[0], .y = latched.viewport.rect[1], .width = latched.viewport.rect[2], .height = latched.viewport.rect[3], .minDepth = latched.viewport.depthRange[0], .maxDepth = latched.viewport.depthRange[1] },
+													  .constants = ShaderBindings::Data(block),
+													  .debugName = "Sky",
+													  .stencilReference = latched.stencilRef,
+													  .indirect = &storage.gate->Latch(),
+													  .indirectOffset = storage.gate->Offset(a_index),
+													  .occlusionPool = a_queries,
+													  .occlusionIndex = a_query });
 				};
 
 				if (IsSun(part)) {
@@ -364,15 +351,8 @@ namespace DCLF::Features::Sky::SkyDraws
 		private:
 			std::shared_ptr<Client> client;
 			Part part;
-			bool atExecution = false;  // FrameAnchors::RecordsAtExecution at the build
 			std::uint32_t instance = 0;
 		};
-
-		/** @brief Whether a view's passes record after their run's commit, reading the run's draws then. */
-		bool RecordsLate(FrameAnchors::Anchor a_anchor)
-		{
-			return FrameAnchors::RecordsAtExecution(a_anchor) || FrameAnchors::HeldByStage(a_anchor);
-		}
 
 		/** @brief ProgramKey::variant's defines: SKY_ORG_FACES for a face's programs. */
 		Family::Defines VariantDefines(std::uint32_t a_variant)
@@ -445,8 +425,6 @@ namespace DCLF::Features::Sky::SkyDraws
 			// The sun's and the glare's clients take one instance per tap a stage run may take. The first tap in a run is instance 0.
 			if (a_shape.view == View::Sun || a_shape.view == View::Glare)
 				client->instances = kSunInstances;
-			client->latch = std::make_shared<org::LatchBlock>(client->id + ".latch", client->instances * kMaxDraws * kDrawStride);
-			client->gate = ::RenderGraph::RunGate::Create(client->id + ".gate", client->instances * kMaxDraws);
 			auto& textures = GpuTextures::Get();
 			for (const auto kind : { GpuTextures::ViewKind::Texture2D, GpuTextures::ViewKind::Cube }) {
 				auto binding = textures.NullOf(kind);
@@ -516,21 +494,20 @@ namespace DCLF::Features::Sky::SkyDraws
 			const bool faceClouds = shape.view == View::Face && shape.cloudShadows;
 			a_desc.id = a_client->id;
 			a_desc.sharedConstants = true;
-			a_desc.gates = { a_client->gate };
 			const auto addPass = [&](const char* a_name, Part a_part, std::int32_t a_order) {
 				FrameAnchors::PassDesc pass{ .name = a_client->id + "." + a_name,
 					.anchor = a_client->anchor,
 					.order = a_order,
 					.kind = FrameAnchors::PassKind::Render,
 					.make = [client = a_client, a_part]() -> std::shared_ptr<org::RenderPass> {
-						return std::make_shared<SkyPass>(client, a_part, RecordsLate(client->anchor));
+						return std::make_shared<SkyPass>(client, a_part);
 					},
 					// Recorded after the commit, when the draws are known. A face pass's clears are its first draw's load ops, held back by the gate.
 					.atExecution = true };
 				if (a_client->instances > 1) {
 					pass.make = nullptr;
 					pass.makeInstance = [client = a_client, a_part](std::uint32_t a_instance) -> std::shared_ptr<org::RenderPass> {
-						return std::make_shared<SkyPass>(client, a_part, RecordsLate(client->anchor), a_instance);
+						return std::make_shared<SkyPass>(client, a_part, a_instance);
 					};
 				}
 				a_desc.passes.push_back(std::move(pass));
@@ -555,16 +532,9 @@ namespace DCLF::Features::Sky::SkyDraws
 				const org::RunRef latchRun = org::host::CurrentRun(*host);
 				// The k-th face the start stage's run draws this frame, 0 on an anchor's own epoch.
 				const std::uint32_t instance = (std::min)(FrameAnchors::TapInstance(), client->instances - 1);
-				client->runs[instance].Store(latchRun, run);
+				client->draws[instance].Commit(client->id, latchRun, run, [](const Draw& a_draw) -> const DrawConstants& { return a_draw.constants; });
 				if (!run)
 					return;
-				for (std::uint32_t i = 0; i < run->draws.size(); ++i) {
-					const auto& draw = run->draws[i];
-					const std::uint32_t entry = FrameAnchors::InstanceEntry(instance, kMaxDraws, i);
-					client->latch->WriteValue(latchRun, entry * kDrawStride, draw.constants);
-					if (draw.program)
-						client->gate->OpenDraw(entry, draw.indexCount, 1);
-				}
 				// A new readback chunk changes the key, so the next revision registers the client again with it.
 				if (client->queries && client->queries->Commit(latchRun, std::span<const std::int32_t>(&run->query, 1), instance))
 					client->readbacks->Observe(client->queries->Readbacks().size());
@@ -668,6 +638,7 @@ namespace DCLF::Features::Sky::SkyDraws
 		if (!a_run)
 			return false;
 		const auto view = static_cast<std::size_t>(a_run->view);
+		a_run->revision = a_run->Hash();
 		return GetState().clients.Submit(view, std::move(a_run));
 	}
 

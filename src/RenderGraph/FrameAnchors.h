@@ -271,12 +271,6 @@ namespace FrameAnchors
 	/** @brief An anchor's name, as the logs and docs give it ("DeferredPasses"). */
 	const char* Name(Anchor a_anchor);
 
-	/**
-	* @brief Whether atExecution passes at a shared anchor record after the run's commit, so they can read it, as its stages' epochs
-	* record. False for an anchor a stage holds wholly, whose passes record ahead. Render thread, at a build.
-	*/
-	bool RecordsAtExecution(Anchor a_anchor);
-
 	/** @brief The ticket's revision value for a pass whose Record reads its run's slot (not a frame revision).
 	*  Recorded at execution it never changes. Recorded ahead, every call is new, so the ticket is prepared again after the commit. */
 	inline void CommitReadTicket(bool a_atExecution, std::vector<std::uint64_t>& a_out)
@@ -450,12 +444,6 @@ namespace FrameAnchors
 
 	/** @brief A CS point that ends stage a_segment and is no anchor. Does nothing outside the stage's window. Render owner. */
 	RunResult TapPoint(RenderGraph::Frame::SegmentId a_segment);
-
-	/** @brief The gate entry (or latch region index) of a_entry for instance a_instance, a_perInstance entries an instance. */
-	constexpr std::uint32_t InstanceEntry(std::uint32_t a_instance, std::uint32_t a_perInstance, std::uint32_t a_entry)
-	{
-		return a_instance * a_perInstance + a_entry;
-	}
 
 	/** @brief At Renderer::Begin, each declared segment takes its slot's schedule for the frame. Nothing waits.
 	*  A segment with no schedule on the attached build is absent, with graph 0. */
