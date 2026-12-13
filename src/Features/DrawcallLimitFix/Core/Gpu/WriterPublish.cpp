@@ -1426,7 +1426,7 @@ namespace DCLF::WriterPublish
 				}
 				// The scene family's forward sort reads a Lighting property's material alpha.
 				if (!record.values.effect)
-					ScenePublish::NoteMaterialAlpha(a_property, record.values.materialAlpha);
+					ScenePublish::NoteMaterialAlpha(*a_property);
 				if (Simulation::Publication::Observes(Publication::Objects)) {
 					auto& shard = LatestPropertyOf(a_property);
 					std::scoped_lock guard(shard.lock);
@@ -1966,7 +1966,7 @@ namespace DCLF::WriterPublish
 		* NiAVObject::Update (SE 68900 / AE 70251) through SWF_HOOK_OBJECT_UPDATE's POST, on the writer's thread after its write: an actor's 3D
 		* root updated by any caller outside the actor's own publishing writers publishes the actor (the main thread's records reach the next
 		* frame's take, and the sync point publishes it again, which also sees geometries FrameValues lists later). Any other node publishes
-		* the bounds above it: the task pool's 3D tasks and a flickering light's update move the root's bound and the lights under it.
+		* what is under it: the task pool's 3D tasks and a flickering light's update move the root's bound and the lights under it.
 		*/
 		void OnObjectUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
@@ -1978,11 +1978,9 @@ namespace DCLF::WriterPublish
 				Actors::MarkDirty(owner->GetFormID(), true);
 				Actors::Publish(owner, ActorSource::Foreign);
 			} else if (owner)
+				// All that is under the object answers to its reference.
 				ScenePublish::PublishBounds(owner);
 			else if (object)
-				ScenePublish::PublishBounds(object);
-			// The update wrote the subtree's world transforms: the placements under it, whatever key they answer to.
-			if (object && !(owner && owner->GetFormType() == RE::FormType::ActorCharacter && owner->Get3D() == object))
 				ScenePublish::PublishPlacementsUnder(object);
 		}
 

@@ -13,6 +13,11 @@
 * The scene tree in the plugin: the engine hooks send it messages, the composer's lane (ScenePublish.cpp) owns it, and any
 * thread reads its versions. dclf.tree_index compares it with the scene index (SceneTreeCheck.h).
 */
+namespace DCLF::ScenePublish
+{
+	struct AttachValues;
+}
+
 namespace DCLF::ScenePublish::TreeLane
 {
 	struct Types
@@ -37,18 +42,22 @@ namespace DCLF::ScenePublish::TreeLane
 		World,      // the world root itself
 		Listed,     // a portal graph's always-render list holds it
 		Particles,  // the particle system manager's masters
+		Shared,     // the fade node that properties without one name
 		kCount
 	};
 
 	// ---- Hooks, any thread ----
 
 	/**
-	* @brief a_root hangs under a_parent, in a_slot, with the subtree a_captured took after a_number. An open SequenceHold spans both and this
-	* call. a_captured keeps what it recorded alive until the lane has it.
+	* @brief a_root hangs under a_parent, in a_slot, with the subtree a_captured took after a_number, and a_values read after it. An open
+	* SequenceHold spans all of them and this call. a_captured keeps what it recorded alive until a version of the tree has it.
 	*/
-	void Attached(const RE::NiAVObject& a_root, const RE::NiAVObject& a_parent, std::uint32_t a_slot, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured);
-	/** @brief As Attached, for what has no parent. Null records: the subtree is read here. */
-	void Attached(const RE::NiAVObject& a_root, Root a_under, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured = nullptr);
+	void Attached(const RE::NiAVObject& a_root, const RE::NiAVObject& a_parent, std::uint32_t a_slot, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured,
+		std::shared_ptr<const AttachValues> a_values);
+	/** @brief As Attached, for what has no parent. */
+	void Attached(const RE::NiAVObject& a_root, Root a_under, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured, std::shared_ptr<const AttachValues> a_values);
+	/** @brief a_root's subtree as it is now, for an attach that has no capture. */
+	std::shared_ptr<const SceneCapture::Records> Capture(const RE::NiAVObject& a_root);
 	/** @brief Before the engine takes a_child from its parent, or at a listed root's exit from its list. a_listed: it stays in the world by the list. */
 	void Leaving(const RE::NiAVObject& a_child, bool a_listed);
 	/** @brief After the engine took a_child from a_parent, with a_child held by the caller. It isn't destroyed on this thread for that hold. */
@@ -60,10 +69,13 @@ namespace DCLF::ScenePublish::TreeLane
 	// ---- The lane ----
 
 	/**
-	* @brief The messages sent so far, then a version of what they changed, while a_more(). False with messages left. a_tidy: what left the world
-	* is taken apart as well, which no reader waits for.
+	* @brief The messages sent so far, then a version of what they changed, while a_more(). False with messages left. a_floor is
+	* SceneCapture::SequenceFloor from before the call. a_values takes each attach's values once the tree has its objects. a_tidy: what left the
+	* world is taken apart as well, which no reader waits for.
 	*/
-	bool Pass(const std::function<bool()>& a_more, bool a_tidy);
+	bool Pass(std::uint64_t a_floor, const std::function<bool()>& a_more, const std::function<void(const AttachValues&)>& a_values, bool a_tidy);
+	/** @brief Between the passes. */
+	Tree& LaneTree();
 	/** @brief An update's seal was taken: the busiest update is counted from one to the next. */
 	void NoteSeal();
 	/** @brief Any thread. */
@@ -72,8 +84,6 @@ namespace DCLF::ScenePublish::TreeLane
 	std::uint64_t Applied();
 	/** @brief The number of the world root's own capture, 0 before it. */
 	std::uint64_t FirstCapture();
-	/** @brief A writer's publish named a_key: counts whether the tree has it (the check's). Any thread. */
-	void NotePublish(const void* a_key, bool a_indexHas);
 
 	std::string Stats();
 }

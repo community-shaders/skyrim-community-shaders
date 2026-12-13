@@ -1894,10 +1894,6 @@ namespace DCLF
 		const auto add = [&](const Plan::Item& a_item, const RE::NiPointer<RE::NiAVObject>& a_listedRoot) {
 			if (!a_item.geometry || a_item.firstPerson)
 				return;
-			if (!kept->at.emplace(ScenePublish::EntryKey{ a_item.geometry.get(), a_listedRoot.get() }, static_cast<std::uint32_t>(kept->entries.size())).second) {
-				++kept->duplicates;
-				return;
-			}
 			kept->entries.push_back({ a_item.geometry, a_listedRoot, a_item.layerSlot != kNoObjectSlot });
 		};
 		for (const auto& mover : keptMovers)
