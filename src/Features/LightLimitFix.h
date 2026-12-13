@@ -44,10 +44,10 @@ struct LightLimitFix : OverlayFeature
 	eastl::vector<ResolvedParticleLight> currentParticleLights;
 	std::shared_mutex particleLightsMutex;
 
-	bool CheckParticleLights(RE::BSRenderPass* a_pass, uint32_t a_technique);
-
-	/** @brief Queues or culls a candidate particle light pass. Kept out of line so other passes skip its vector register saves. */
-	[[msvc::noinline]] bool CheckParticleLightPass(RE::BSRenderPass* a_pass);
+	/** @brief Inspect particle lights before their geometry draws. */
+	bool WantsRenderPassSkipHook() const override { return true; }
+	/** @brief Queue particle lights and skip only their culled source passes. */
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* a_pass) override;
 
 public:
 	virtual inline std::string GetName() override { return "Light Limit Fix"; }
@@ -547,18 +547,6 @@ public:
 		using ValidLight2 = ValidLight<2>;
 		using ValidLight3 = ValidLight<3>;
 
-		template <int N>
-		struct BSBatchRenderer_RenderPassImmediately
-		{
-			static void thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		using RenderPass1 = BSBatchRenderer_RenderPassImmediately<1>;
-		using RenderPass2 = BSBatchRenderer_RenderPassImmediately<2>;
-		using RenderPass3 = BSBatchRenderer_RenderPassImmediately<3>;
-		using RenderPass4 = BSBatchRenderer_RenderPassImmediately<4>;
-
 		struct BSGeometry_Destroy
 		{
 			static void thunk(RE::BSGeometry* This);
@@ -651,6 +639,8 @@ private:
 
 	static inline float SmoothStep(float edge0, float edge1, float x);
 
-	VertexColorCacheEntry GetParticleLightConfig(RE::BSRenderPass* a_pass);
-	bool QueueParticleLight(RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
+	// Keep vector register saves off the common non-particle path.
+	[[msvc::noinline]] bool ShouldCullParticleLight(const RE::BSRenderPass* a_pass);
+	VertexColorCacheEntry GetParticleLightConfig(const RE::BSRenderPass* a_pass);
+	bool QueueParticleLight(const RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
 };

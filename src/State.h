@@ -93,6 +93,10 @@ public:
 	void Draw(bool a_isCompute);
 	/** @brief Accumulates per-shader-type draw call counts and frame timing for the performance overlay. */
 	void Debug();
+	/** @brief Queue loading menu edges without touching render resources. */
+	static void RegisterSceneTransitions();
+	/** @brief Drain transitions before the frame's first rendering pass. */
+	void DispatchSceneTransitions();
 	/** @brief Per-frame reset: advances timer, caches menu state, resets descriptors and frame counters. */
 	void Reset();
 
@@ -452,7 +456,6 @@ public:
 	// Avoids repeated IsMenuOpen calls (each constructs a BSFixedString).
 	bool isMainMenuOpen = false;
 	bool isLoadingMenuOpen = false;
-	bool wasLoadingMenuOpen = false;  // isLoadingMenuOpen as Reset last dispatched it, so a change marks a scene transition
 	bool isMapMenuOpen = false;
 	bool isStatsMenuOpen = false;
 	bool flatWorldMapLoaded = false;  ///< FlatMapMarkersSSE is loaded, which flat world map mods (e.g. FWMF) rely on
@@ -636,6 +639,8 @@ public:
 	}
 
 private:
+	Util::FrameChecker sceneTransitionFrame;
+
 	/// The code's defaults, captured on the first load; the bottom settings layer.
 	nlohmann::json defaultSettings;
 	/// Per feature (keyed by GetName()): defaults with the enabled Baseline packs applied. The user's
