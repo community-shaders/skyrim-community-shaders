@@ -1173,6 +1173,7 @@ namespace DCLF
 		InstallSceneLists();
 		Extensions::NoteStandInInstalled();
 		mixedStoodIn = ::RenderGraph::Engine::DrivesFrame();
+		engineLists = !mixedStoodIn;
 		REL::Relocation<std::uintptr_t> triShape{ RE::VTABLE_BSTriShape[0] };
 		geometryOnVisible = reinterpret_cast<const std::uintptr_t*>(triShape.address())[0x34];
 		// A slot may hold another hook that ends in the engine's function, so both the slot and the engine's NiNode::OnVisible count.

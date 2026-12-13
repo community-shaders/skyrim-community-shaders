@@ -33,7 +33,6 @@ namespace DCLF
 			SceneFrame,
 			BeforeShadowMaps,
 			AfterShadowMaps,
-			ShadowViewCapture,
 			Occlusion,
 			EarlyPrepass,
 			Prepass,

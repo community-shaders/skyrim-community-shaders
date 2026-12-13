@@ -321,14 +321,7 @@ namespace DCLF::Features::Shadows::Native
 				auto* light = slots[index];
 				CS_ENGINE_READ_MARK(ShadowLights, CapturePoint);
 				const std::uint32_t before = index;
-				ShadowLight maps;
-				Engine::PrepareLightMaps(*light, maps, index);
-				// Read after the bookkeeping, which gave the descriptors their targets, slices and light transforms.
-				auto& captured = set->lights.emplace_back(ReadLight(*light));
-				captured.verdict = maps.verdict;
-				captured.coverageLeft = maps.coverageLeft;
-				captured.draws = std::move(maps.draws);
-				captured.left = maps.left;
+				auto& captured = set->lights.emplace_back(Engine::PrepareLightMaps(*light, index));
 				// The selection queues a kept light with lens flare data for the gather (AE 0x1414cec70).
 				if (lensFlares)
 					captured.lensFlare = light->lensFlareData;
@@ -404,7 +397,7 @@ namespace DCLF::Features::Shadows::Native
 			pick.picked = true;
 			pick.drawn = DrewMaps(light.light);
 			pick.maskIndex = light.maskIndex;
-			pick.reason = fmt::format("kept by the game half; maps verdict {}{}", light.verdict, light.hidden ? ", hidden" : "");
+			pick.reason = fmt::format("kept by the game half{}", light.hidden ? ", hidden" : "");
 			pick.position = light.position;
 			pick.radius = light.radius;
 			pick.fade = light.fade;
@@ -425,9 +418,8 @@ namespace DCLF::Features::Shadows::Native
 		const auto* set = RenderSet();
 		if (!set)
 			return;
-		// A light DCLF cannot draw casts no shadow this frame. ShadowMapsNative's line counts it.
 		for (const auto& light : set->lights)
-			if (Engine::RenderLightNatively(light))
+			if (Engine::DrawLightMaps(light))
 				drawnMaps.push_back(light.light);
 		// The capture's portal history: a render pick reports its own candidates; a set the game half picked reports its lights.
 		if (Features::Portals::History::Active()) {

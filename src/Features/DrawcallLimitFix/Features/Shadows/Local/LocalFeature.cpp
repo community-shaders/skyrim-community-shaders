@@ -4,12 +4,13 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
-#include "Features/DrawcallLimitFix/Features/Shadows/Local/SunExclusion.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/ExclusionBuild.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/FocusViews.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/LightViews.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/Local.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/LocalLightCull.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Local/SunExclusion.h"
+#include "RenderGraph/Engine/Engine.h"
 
 namespace DCLF::Features::Shadows::Local
 {
@@ -74,8 +75,9 @@ namespace DCLF::Features::Shadows::Local
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Spot, .camera = &LightCamera, .lightKept = &LightKept });
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Point, .camera = &LightCamera, .lightKept = &LightKept, .frameStart = &PointFrameStart });
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Focus, .camera = &FocusCamera, .focusTargets = &FocusTargets });
-			a_context.RegisterShadowExclusion({ .name = "entry exclusions", .build = &BuildExclusion, .publish = &PublishExclusion,
-				.frameStart = &ExclusionFrameStart, .listExclusion = &ListExclusion });
+			// The exclusions shorten the engine's culls for the sun and point lights, which only guest runs.
+			if (!::RenderGraph::Engine::DrivesFrame())
+				a_context.RegisterShadowExclusion({ .name = "entry exclusions", .build = &BuildExclusion, .publish = &PublishExclusion, .frameStart = &ExclusionFrameStart, .listExclusion = &ListExclusion });
 			a_context.RegisterStandInObserver({ .structure = &LocalLightCull::NoteStructure });
 			a_context.RegisterReportLines({ .name = "point light culls", .point = Api::ReportPoint::PrimaryCullSources, .lines = &PointCullLines });
 		}

@@ -14,8 +14,8 @@ namespace DCLF
 		auto& table = EngineRasterStates();
 		std::vector<D3D11_RASTERIZER_DESC> engine, cascades;
 		for (std::uint32_t bias = 0; bias < 12; ++bias) {
-			// Use the cull mode 1 entry, else 0, as CaptureShadowView does. Wireframe entries are skipped.
-			// A view whose depth clip ShadowRasterStateId cannot express stays with the engine.
+			// Use the cull mode 1 entry, else 0. Wireframe entries are skipped.
+			// ShadowRasterStateId reports a depth clip it cannot express.
 			auto* entry = table[0][1][bias][0] ? table[0][1][bias][0] : table[0][0][bias][0];
 			if (!entry)
 				continue;
