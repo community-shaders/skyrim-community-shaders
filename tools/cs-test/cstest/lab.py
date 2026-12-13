@@ -666,8 +666,30 @@ def existing_slots(lab):
     return max(numbers) + 1 if numbers else 0
 
 
-def take_slots(lab, count, exclusive, wait_s, command, log=print, poll_s=2, alive=procs.alive):
-    """A free slot (or, exclusive, every slot). Waits up to wait_s; raises LockError when it runs out."""
+# Kinds of run whose games hang the GPU when two go side by side on AMD's driver: two that present generated frames, and two
+# guest games (DXVK sharing its device with the render graph), even without frame generation.
+ONE_AT_A_TIME = ("frame-gen", "guest")
+
+
+def take_slots(lab, count, exclusive, wait_s, command, log=print, poll_s=2, alive=procs.alive, kinds=()):
+    """A free slot (or, exclusive, every slot). Waits up to wait_s; raises LockError when it runs out. A run of a kind in
+    ONE_AT_A_TIME first waits for any other of that kind to end."""
+    if kinds and not exclusive:
+        deadline = time.monotonic() + wait_s
+        held = []
+        try:
+            # Always in this order, so two runs of both kinds can't each hold what the other waits for.
+            for kind in (k for k in ONE_AT_A_TIME if k in kinds):
+                lock = lab.lock(kind, command)
+                lock.acquire(max(0, deadline - time.monotonic()), alive=alive, log=log, poll_s=poll_s)
+                held.append(lock)
+            claim = take_slots(lab, count, False, max(0, deadline - time.monotonic()), command, log, poll_s, alive)
+        except BaseException:
+            for lock in held:
+                lock.release()
+            raise
+        claim.held.extend(held)
+        return claim
     deadline = time.monotonic() + wait_s
     exclusive_lock = lab.lock("exclusive", command)
     if exclusive:

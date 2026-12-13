@@ -197,6 +197,40 @@ def test_an_exclusive_run_takes_every_slot_and_others_wait(fake):
         lab_mod.take_slots(lab, 3, False, 0, "quick", log=lambda *_: None, alive=lambda pid: pid == 4242)
 
 
+def test_one_frame_generation_run_at_a_time(fake):
+    lab = lab_mod.Lab(fake)
+    claim = lab_mod.take_slots(lab, 2, False, 0, "fg", log=lambda *_: None, kinds=["frame-gen"])
+    assert claim.numbers == [0] and (fake.locks / "frame-gen.lock").exists()
+    claim.release()
+    assert not (fake.locks / "frame-gen.lock").exists()
+    (fake.locks / "frame-gen.lock").write_text(json.dumps({"pid": 4242, "command": "fg"}))
+    with pytest.raises(locks.LockError):
+        lab_mod.take_slots(lab, 2, False, 0, "fg", log=lambda *_: None, alive=lambda pid: pid == 4242, kinds=["frame-gen"])
+    # Other runs go beside it.
+    claim = lab_mod.take_slots(lab, 2, False, 0, "quick", log=lambda *_: None, alive=lambda pid: pid == 4242)
+    claim.release()
+
+
+def test_no_free_slot_gives_the_frame_generation_lock_back(fake):
+    lab = lab_mod.Lab(fake)
+    fake.locks.mkdir(parents=True, exist_ok=True)
+    (fake.locks / "slot-0.lock").write_text(json.dumps({"pid": 4242, "command": "a"}))
+    with pytest.raises(locks.LockError):
+        lab_mod.take_slots(lab, 1, False, 0, "fg", log=lambda *_: None, alive=lambda pid: pid == 4242, kinds=["frame-gen"])
+    assert not (fake.locks / "frame-gen.lock").exists()
+
+
+def test_one_guest_run_at_a_time(fake):
+    lab = lab_mod.Lab(fake)
+    fake.locks.mkdir(parents=True, exist_ok=True)
+    (fake.locks / "guest.lock").write_text(json.dumps({"pid": 4242, "command": "a"}))
+    live = {"log": lambda *_: None, "alive": lambda pid: pid == 4242}
+    with pytest.raises(locks.LockError):
+        lab_mod.take_slots(lab, 2, False, 0, "b", kinds=["guest", "frame-gen"], **live)
+    assert not (fake.locks / "frame-gen.lock").exists()
+    lab_mod.take_slots(lab, 2, False, 0, "native", **live).release()
+
+
 def test_shader_cache_seed_merge_and_conflict(fake):
     lab = lab_mod.Lab(fake)
     a, b = lab.slot(0), lab.slot(1)

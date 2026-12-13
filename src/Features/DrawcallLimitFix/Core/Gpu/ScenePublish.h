@@ -35,28 +35,29 @@ namespace DCLF::SceneCapture
 * family publishes the rest: the sun entry (the listed root's bound), the LOD fade node (its centre and LOD bits) and the forward
 * sort key (the ordered or fading node's centre and the leaf's ordinal).
 *
-* - **The inputs are records, written by the events on the writer's thread.** Node bounds come from the actor and object families'
-*   publishes (WriterPublish calls PublishBounds with the key it publishes). Fade values (current fade, LOD type, kIgnoreFade) come
-*   from DCLF's scene events (the values each SceneTracker update carries, and NoteFade from writers with no update). Property flags,
-*   fade node and material alpha, alpha flags and a geometry's properties come from the same updates. The structure (ordered node,
-*   the fade node on the chain, the ordinals) is computed on the editing thread at each in-world attach (NoteAttached).
+* - **The inputs are values that hooks read on the writer's thread, right after the write** (SceneValueLane.h). A hook numbers the read, logs the
+*   value for the lane and takes no lock. The lane keeps the one with the highest number. Node bounds come with the actor and object families'
+*   publishes (WriterPublish calls PublishBounds with the key it publishes). Fade values (current fade, LOD type, kIgnoreFade), property flags, fade
+*   node and material alpha, alpha flags and a geometry's properties come with DCLF's scene updates (NoteUpdate), and with the calls below from
+*   writers that have no update. Where a geometry sorts (ordered node, the fade nodes on its chain, its ordinals) is computed on the editing
+*   thread at each in-world attach (SceneIndex.h).
 * - **The structure's questions** (ChainFactsOf, OnChainOf, GateFactsOf) are answered by the scene tree's newest version (SceneTreeLane.h).
-* - **Seeded at the attach.** Every in-world attach seeds the records and structure of the geometries it brings, on the attaching thread
-*   right after the engine's attach (NoteAttached). Nothing else seeds.
-* - **Let go after the detach.** An in-world detach only marks its root and queues it (NoteDetaching). The composer's lane takes the
-*   subtree's records and structures out of the index later, in slices (SceneIndex::LeaveSlice). Until then they answer with the values
-*   the subtree left with. Attaches and detaches are numbered, so one that comes late never undoes a newer one.
-* - **The lane, off the main thread,** copies the records that were written into values of its own (SceneValues.h). It is the only one that
-*   writes them.
+* - **Read at the attach.** Every in-world attach reads the values of the objects it brings, on the attaching thread right after the engine's attach
+*   (NoteAttached), and they reach the lane with the attach's message. A write hook knows which objects a key names from the tree's newest version and
+*   from the attaches of its own thread. It can miss an object that another thread attaches meanwhile: the lane finds such a one by the numbers, and
+*   the main thread reads it at its next cut.
+* - **Let go after the detach.** An in-world detach only marks its root and queues it (NoteDetaching). The lane takes the subtree apart later. Until
+*   then its objects answer with the values they left with. Attaches and detaches are numbered, so one that comes late never undoes a newer one.
+* - **The lane, off the main thread,** is the only one that writes the values (SceneWrites.h) and the copies that the tables share (SceneValues.h).
 * - **The sampling job's cut** (SendCut). The main thread sends it once it has adopted the job's plans, and goes on without waiting. The lane then
-*   makes the job's table: first the tree takes every message sent, then every record written before the cut is copied. So a job finds each
+*   makes the job's table: first the tree takes every message sent, then the values take every one logged before the cut. So a job finds each
 *   object its plans name in its table. A write that comes before the lane gets to it may be in it too. The job is called with the table
 *   (Promised): it is not dispatched before.
 * - **Free** (CS_SIM_SNAPSHOT=free, the default): the job composes each row's other half from its table, and takes placements, palettes, shading
-*   inputs and fade root bounds from it too. It reads no record that changes under it, and nothing else of the scene but the tree.
+*   inputs and fade root bounds from it too. It reads nothing that changes under it, and nothing else of the scene but the tree.
 * - **What is due.** A table lists what changed since the one before: the placements that were written, and the rows whose other half would
-*   come out differently. For the second the lane composes the kept set, which the job hands over (Keep), again when a record changes (a burst of
-*   writes makes a pass every 0.1 ms at most; a wake is posted for the gap's end).
+*   come out differently. For the second the lane composes the kept set, which the job hands over (Keep), again when a value changes (a burst of
+*   writes makes a pass every 0.25 ms at most; a wake is posted for the gap's end).
 * - **Observe**: the sampling job reads live as before and compares with the job's table, counting by field and naming examples.
 * - **Lights** (Light Limit Fix): the shadow scene node's lights, kept from SceneWriterFramework's light queue calls (add and remove, on the
 *   calling thread) and refreshed by the publishes of the keys their writers move them under, the hidden bit's scene updates and each
@@ -98,10 +99,8 @@ namespace DCLF::ScenePublish
 	/** @brief FrameValues' kept geometries at one plan. Immutable once handed over. */
 	struct Kept
 	{
-		std::vector<Entry> entries;
-		ankerl::unordered_dense::map<EntryKey, std::uint32_t, EntryKeyHash> at;  // (geometry, listed root) -> its entry
+		std::vector<Entry> entries;  // a geometry may be there twice with the same listed root: the first one stands
 		std::uint64_t version = 0;
-		std::uint32_t duplicates = 0;  // a geometry kept twice under the same listed root: its first entry stands
 		std::uint64_t buildNs = 0;     // the sampling job's time to make it
 		Kept() = default;
 		Kept(const Kept&) = delete;
@@ -249,7 +248,7 @@ namespace DCLF::ScenePublish
 	/** @brief a_node's kind if the portal culls act on it. By its vtable, which tells the exact class. Any thread. */
 	std::optional<GateNode::Kind> GateKindOf(const RE::NiAVObject& a_node);
 
-	/** @brief What an in-world attach reads of one node for the index, beside the capture's records (LoadedCheck). */
+	/** @brief What an in-world attach reads of one node, beside the capture's records (LoadedCheck). */
 	struct SeedNode
 	{
 		float bound[4]{};  // worldBound centre and radius
@@ -328,13 +327,13 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief Any thread, right after the write: a fade node's current fade, LOD type or kIgnoreFade may have changed. Takes those values now,
-	* on the writer's thread, into the node's record when the family watches it; the next cut composes its entries again.
+	* on the writer's thread.
 	*/
 	void NoteFade(const void* a_fadeNode);
 
 	/**
-	* @brief Any thread, at DCLF's scene update a_update (SceneTracker::PushUpdate): the values it carries, captured after the write, go
-	* into the records the family watches (fade values, property flags, fade node and material alpha, alpha flags, a geometry's properties).
+	* @brief Any thread, at DCLF's scene update a_update (SceneTracker::PushUpdate), after the write: what its fields name is read again (fade
+	* values, property flags, fade node and material alpha, alpha flags, a geometry's properties).
 	*/
 	void NoteUpdate(const SceneCapture::Update& a_update);
 
@@ -348,20 +347,19 @@ namespace DCLF::ScenePublish
 	/** @brief With the scene events (SceneWriterFramework elected): the family's SWF call events when it publishes. */
 	void SubscribeWriters();
 
-	/** @brief Any thread, at a material controller's publish (WriterPublish): a Lighting property's material alpha after the controller wrote it. */
-	void NoteMaterialAlpha(const void* a_property, float a_alpha);
+	/** @brief Any thread, after a material controller wrote a Lighting property's material alpha (WriterPublish). */
+	void NoteMaterialAlpha(const RE::BSShaderProperty& a_property);
 
 	/**
 	* @brief Any thread, after a writer moved a_key (WriterPublish's actor and object publishes, on the writer's thread): the bounds of the
 	* watched nodes that answer to a_key (listed roots, fade and ordered nodes) are taken now, and so are the placements of the in-world
-	* geometries whose move keys hold a_key.
+	* geometries that answer to it.
 	*/
 	void PublishBounds(const void* a_key);
 
 	/**
-	* @brief Any thread, right after an update of a_node's subtree (NiAVObject::Update's POST, on the writer's thread): the placements of the
-	* watched geometries under a_node are taken now. An object attached under an actor (a held tool) moves with its update but answers to
-	* the actor's key only.
+	* @brief Any thread, right after an update of a_node's subtree (NiAVObject::Update's POST, on the writer's thread): the bounds and
+	* placements under a_node are taken now, whatever key they answer to.
 	*/
 	void PublishPlacementsUnder(const void* a_node);
 
@@ -371,8 +369,8 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief In a write hook, after a property's shading inputs changed (its LOD fades or alpha, flags, material, material alpha,
-	* emissive colour or multiplier): its record takes them now. Call before the change is queued, so a sample that the queue
-	* starts finds them. Nothing for a property the family doesn't watch.
+	* emissive colour or multiplier): they are read now. Call before the change is queued, so a sample that the queue
+	* starts finds them.
 	*/
 	void PublishShading(const RE::BSShaderProperty* a_property);
 
@@ -380,15 +378,20 @@ namespace DCLF::ScenePublish
 	void PublishSkyColour(const RE::NiColor* a_colour);
 
 	/**
-	* @brief Any thread, right after the engine attached a_child under a_parent. In the world, the geometries under it get their records and
-	* structure (their ordered node, the fade nodes on their chain, their ordinals, the portal gates on it), read on this thread. Then the
-	* scene tree gets the message: what it shows of the attach has its records by then.
+	* @brief Any thread, right after the engine attached a_child under a_parent. In the world, the values of the objects it brings and the places
+	* where its geometries sort are read on this thread, and the scene tree gets the message with the values.
 	* a_ticket: the attach's number (SceneCapture::NextSequence), taken under an open SequenceHold before a_inWorld was read.
 	* a_captured: the attach's capture of a_child, taken under a_ticket, and a_slot the child's in its parent then. Null for none: the subtree
 	* is then walked again.
 	*/
 	void NoteAttached(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, std::uint64_t a_ticket,
 		const std::shared_ptr<SceneCapture::Records>& a_captured, std::uint32_t a_slot);
+
+	/**
+	* @brief Once: a_captured is the world root's own capture, which an open SequenceHold spans. What hangs under it without an attach of its own,
+	* and the fade node that properties without one name, come with it.
+	*/
+	void NoteWorldRoot(const RE::NiAVObject& a_root, const std::shared_ptr<SceneCapture::Records>& a_captured);
 
 	/** @brief Any thread, right before the engine detaches a_child from a_parent. The cost does not depend on the subtree's size. */
 	void NoteDetaching(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld);
@@ -398,16 +401,15 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief Any thread, at a portal graph's always-render list write (AlwaysRender, on the writer's thread): a_root entered the lists
-	* (a_listed) or left the last of them. A parentless root's entry seeds its subtree as an in-world attach does, so its bound record and
-	* its keys exist and its writers' publishes refresh them, and its exit takes it out of the world. A root with a parent follows its child
-	* edits.
+	* (a_listed) or left the last of them. A parentless root's entry is an in-world attach of its subtree, and its exit takes it out of the
+	* world. A root with a parent follows its child edits.
 	*/
 	void NoteAlwaysRender(const RE::NiAVObject& a_root, bool a_listed);
 
 	/** @brief Any thread: an in-world attach or detach while an update's copy group ran (the members' live structure reads could see it). */
 	void NoteGroupEdit(bool a_mainThread) noexcept;
 
-	/** @brief Any thread, right after a writer with no event wrote a_niLight (its maker, TESObjectLIGH::GenDynamic): its records are read again. */
+	/** @brief Any thread, right after a writer with no event wrote a_niLight (its maker, TESObjectLIGH::GenDynamic): its values are read again. */
 	void NoteLightWritten(const void* a_niLight);
 
 	/** @brief The [SimPub] scene part. */

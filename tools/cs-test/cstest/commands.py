@@ -225,7 +225,7 @@ def status(paths, log=print):
     lab = lab_mod.Lab(paths)
     count = lab_mod.slot_count(paths)
     log(f"Lab: {lab.root}, {count} slots (game {paths.game})")
-    for name in ["exclusive", "launch", "base", "cache"] + [f"slot-{n}" for n in range(max(count, lab_mod.existing_slots(lab)))]:
+    for name in ["exclusive", *lab_mod.ONE_AT_A_TIME, "launch", "base", "cache"] + [f"slot-{n}" for n in range(max(count, lab_mod.existing_slots(lab)))]:
         lock = lab.lock(name)
         owner = lock.owner()
         if owner:

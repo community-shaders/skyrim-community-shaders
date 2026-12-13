@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 namespace DCLF::Draws
@@ -532,6 +533,35 @@ namespace DCLF::Draws
 			}
 		}
 		return true;
+	}
+	/** @brief Where a sphere is for every arithmetic the shader may use: rounded at each step, or fused. */
+	enum class CascadeSide : std::uint8_t
+	{
+		Out,
+		Border,  // within the rounding of a plane
+		In
+	};
+	/** @brief InSunCascade's test with a verdict only where rounding can't change it. a_slack takes the least distance inside a plane. */
+	inline CascadeSide SunCascadeSide(const GpuCascade& a_cascade, const float a_centre[3], float a_radius, double& a_slack)
+	{
+		// Three products and three sums: each product's error passes through at most four roundings, of half a unit in the last place each.
+		constexpr double kRounding = 4.0 * 0x1p-24 * (1.0 + 0x1p-20);
+		auto side = CascadeSide::In;
+		a_slack = std::numeric_limits<double>::max();
+		for (std::uint32_t p = 0; p < 12; ++p) {
+			if (!(a_cascade.masks[p / 6] & (1u << (p % 6))))
+				continue;
+			const float* plane = a_cascade.planes[p];
+			const double x = double(plane[0]) * a_centre[0], y = double(plane[1]) * a_centre[1], z = double(plane[2]) * a_centre[2];
+			const double slack = x + y + z - plane[3] + a_radius;
+			const double rounding = kRounding * (std::abs(x) + std::abs(y) + std::abs(z) + std::abs(double(plane[3])));
+			a_slack = (std::min)(a_slack, slack);
+			if (slack < -rounding)
+				return CascadeSide::Out;
+			if (slack <= rounding)
+				side = CascadeSide::Border;
+		}
+		return side;
 	}
 	/** @brief A shadow key slot's vertex layout and caster technique. BuildDrawsCS copies them into each draw's sequence. */
 	struct ShadowSlotEntry
