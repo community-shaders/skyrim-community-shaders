@@ -4,7 +4,22 @@
 # to change the moves per commit, and --set org.relocation_stress_seed=S to repeat a run's choices (each run logs its seed).
 # Compose it with the mode: native-vulkan+reloc-sync, native-d3d12+reloc-sync or guest+reloc-sync. In guest mode DXVK owns the
 # instance, so the messages are in SkyrimSE_dxgi.log.
+# Pipeline precompile is off and the limits are long, since the layer makes a guest load take minutes.
 extends = ["base"]
+
+[run]
+timeout_s = 1500
+
+[timeouts]
+compile = 600
+load = 900
+step_wait = 900
+
+[cs]
+hang_watchdog = 150
+
+[dclf]
+pipeline_precompile = false
 
 [env]
 VK_KHRONOS_VALIDATION_VALIDATE_SYNC = "1"
