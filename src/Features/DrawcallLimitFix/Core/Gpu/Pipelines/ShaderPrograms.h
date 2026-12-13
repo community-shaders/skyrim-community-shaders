@@ -19,8 +19,8 @@ namespace DCLF
 {
 	// The Effect family's slot must match Records.h's effect key bits.
 	static_assert(ProgramFamilySlotOf(Api::ProgramFamily::Effect).keyBit == kRasterEffect &&
-	                  ProgramFamilySlotOf(Api::ProgramFamily::Effect).spareShift == kRasterEffectBillboardShift,
-		"the Effect family's slot is not Records.h's kRasterEffect and kRasterEffectBillboardShift");
+	                  ProgramFamilySlotOf(Api::ProgramFamily::Effect).spareShift == kRasterLightingSpareShift,
+		"the Effect family's slot is not Records.h's kRasterEffect and kRasterLightingSpareShift");
 	static_assert(ProgramFamilySlotOf(Api::ProgramFamily::Water).keyBit == kRasterWater, "the Water family's slot is not Records.h's kRasterWater");
 	static_assert(ProgramFamilySlotOf(Api::ProgramFamily::ParticleShader).keyBit == kRasterParticleShader,
 		"the particle shader family's slot is not Records.h's kRasterParticleShader");

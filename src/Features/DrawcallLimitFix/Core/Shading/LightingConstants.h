@@ -260,9 +260,6 @@ namespace DCLF
 	inline constexpr std::uint32_t kRecordRefractionNoNormals = 1u << 5;
 	inline constexpr std::uint32_t kRecordRefractionVertexColors = 1u << 6;
 	inline constexpr std::uint32_t kRecordRefractionTwoSided = 1u << 7;
-	// A refraction leaf under an NiBillboardNode, turned to the camera by the refraction stage with its placement row's face mode.
-	// Shares bit 8 with kRecordDecalNudge, which is safe because a refraction object is never in a decal group.
-	inline constexpr std::uint32_t kRecordRefractionBillboard = 1u << 8;
 	/** @brief The refraction record bits for a_key, or none for a non-refraction key. */
 	inline constexpr std::uint32_t RefractionRecordFlagsOf(const PipelineKey& a_key)
 	{
@@ -272,17 +269,13 @@ namespace DCLF
 		       ((a_key.rasterFlags & kRasterRefractionClamp) ? kRecordRefractionClamp : 0u) |
 		       ((a_key.passDescriptor & (1u << 2)) ? kRecordRefractionNoNormals : 0u) |     // the pass's ModelSpaceNormals
 		       ((a_key.passDescriptor & (1u << 0)) ? kRecordRefractionVertexColors : 0u) |  // its VC
-		       ((a_key.rasterFlags & kRasterTwoSided) ? kRecordRefractionTwoSided : 0u) |
-		       (RasterLightingSpare(a_key.rasterFlags) ? kRecordRefractionBillboard : 0u);
+		       ((a_key.rasterFlags & kRasterTwoSided) ? kRecordRefractionTwoSided : 0u);
 	}
 	// A program family's record bits share bits 3-7 with refraction, which is safe because a family's record never has kRecordRefraction.
 	/** @brief The record bits a_key's program family sets. None for a Lighting key. */
 	inline std::uint32_t FamilyRecordFlagsOf(const PipelineKey& a_key, std::uint32_t a_objectFlags)
 	{
-		const auto& rules = Extensions::FamilyRules(a_key.rasterFlags);
-		const std::uint32_t turned = rules.turnedKeyBits ? (a_key.rasterFlags >> rules.spareShift) & kProgramFamilySpareBits : 0u;
-		return ((a_objectFlags & kObjectSuppressExternalEmittance) ? rules.records.suppressEmittance : 0u) |
-		       (turned ? rules.records.turned | ((turned - 1) << rules.records.turnedModeShift) : 0u);
+		return (a_objectFlags & kObjectSuppressExternalEmittance) ? Extensions::FamilyRules(a_key.rasterFlags).records.suppressEmittance : 0u;
 	}
 	/**
 	 * @brief Whether a_key's family keeps the alpha threshold as its reference whatever the alpha test.

@@ -152,7 +152,6 @@ namespace DCLF::Api
 	 *
 	 * - rowBlocks: false leaves the technique and geometry blocks zero, because the variants read the frame and object instead.
 	 * - rootViewsForwardOnly: a category root's view, such as first person, draws these keys only when forward.
-	 * - turnedKeyBits: a billboard-turned leaf stores its billboard mode plus 1 in the spare key bits.
 	 * - records.alphaRefPassBits: pass bits whose keys keep the alpha threshold as reference whatever the alpha test.
 	 */
 	struct ProgramFamilyContribution
@@ -164,10 +163,9 @@ namespace DCLF::Api
 		ProgramBuild build = ProgramBuild::ForwardOrDecal;
 		bool rowBlocks = true;
 		bool rootViewsForwardOnly = false;
-		bool turnedKeyBits = false;
 		struct Records
 		{
-			std::uint32_t suppressEmittance = 0, turned = 0, turnedModeShift = 0, alphaRefPassBits = 0;
+			std::uint32_t suppressEmittance = 0, alphaRefPassBits = 0;
 		} records;
 		const void* (*programSource)() = nullptr;
 	};

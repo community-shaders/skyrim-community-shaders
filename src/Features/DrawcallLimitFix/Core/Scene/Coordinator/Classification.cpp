@@ -813,34 +813,6 @@ namespace DCLF::Scene
 		return (a_record.flags & static_cast<std::uint32_t>(RE::NiAVObject::Flag::kHidden)) != 0 && !mirror.Gated(a_object);
 	}
 
-	std::int32_t Coordinator::BillboardModeOf(const Tracked& a_tracked) const
-	{
-		if (a_tracked.parentReason != Ineligible::Billboard)
-			return -1;
-		// First-person entries such as magic hand glows too, since the first-person forward block is world space throughout.
-		const auto leaf = mirror.Leaf(a_tracked.geometry.get());
-		const auto* port = leaf ? SceneCapture::LeafView::Port(leaf.property) : nullptr;
-		const std::uint8_t kind = port ? port->port : std::uint8_t{ 0 };
-		const auto* lighting = leaf ? SceneCapture::LeafView::Lighting(leaf.property) : nullptr;
-		if (!leaf || (!Extensions::BillboardTurnedLeaf(kind, leaf.Type(), leaf.Skinned()) &&
-						 !Extensions::BillboardTurnedRefraction(kind, lighting ? lighting->flags : 0u, leaf.Type(), leaf.Skinned())))
-			return -1;
-		std::int32_t mode = -1;
-		std::uint32_t billboards = 0;
-		const auto* record = mirror.Node(a_tracked.geometry.get());
-		for (const void* key = record ? record->parent : nullptr; key && key != a_tracked.categoryNode; key = record->parent) {
-			record = mirror.Node(key);
-			if (!record)
-				return -1;
-			if (record->kind & SceneCapture::kKindBillboard) {
-				++billboards;
-				mode = static_cast<std::int32_t>(SceneCapture::BillboardModeOf(record->kind));
-			}
-		}
-		// Exactly one, since a nested billboard turns from a parent world the outer node's cull wrote.
-		return billboards == 1 && mode <= 5 ? mode : -1;
-	}
-
 	void Coordinator::ViewDecalForward(const Tracked& a_tracked, LightingDescriptors& a_descriptors) const
 	{
 		// A view root never has group 3, which is a multi-index layer's.
@@ -897,13 +869,13 @@ namespace DCLF::Scene
 		const bool underBillboard = a_tracked.parentReason == Ineligible::Billboard;
 		// A particle system under billboards needs no turn. The engine updates it in 0x140d3e650 and its UpdateWorldData (0x140dd4c90)
 		// is empty, so the engine draws the last update's world, which the snapshot copies.
-		const auto particlesUnderBillboard = [&] {
-			if (!Extensions::ParentAdmits(Api::EngineParent::Billboard, Api::ParentLeaves::ParticleSystems))
-				return false;
+		const bool underBillboardIsOurs = !underBillboard || [&] {
 			const auto leaf = mirror.Leaf(a_tracked.geometry.get());
-			return leaf && ParticleGeometryType(leaf.Type());
-		};
-		if (underBillboard && BillboardModeOf(a_tracked) < 0 && !particlesUnderBillboard())
+			const bool particles = leaf && ParticleGeometryType(leaf.Type());
+			return leaf && (particles || !leaf.Skinned()) &&
+			       Extensions::ParentAdmits(Api::EngineParent::Billboard, particles ? Api::ParentLeaves::ParticleSystems : Api::ParentLeaves::TurnedShapes);
+		}();
+		if (!underBillboardIsOurs)
 			return Ineligible::Billboard;
 		const bool chainTests = underSwitch || underBillboard;
 		// Under an ordered node only a blended leaf is rejected, unless the forward epoch takes it.

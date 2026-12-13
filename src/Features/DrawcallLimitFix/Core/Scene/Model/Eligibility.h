@@ -12,7 +12,7 @@
 
 namespace DCLF::Eligibility
 {
-	// A billboard turns to the camera in the main cull, after the walk read its transform. A switch draws one child at a time.
+	// Geometry under a billboard turns to the drawn camera, so its rows need a turn. A switch draws one child at a time.
 	// An ordered node orders its leaves' blended passes, and that order does not survive drawing outside the native loop.
 	inline Ineligible ParentReason(RE::NiNode* a_node)
 	{
@@ -63,8 +63,8 @@ namespace DCLF::Eligibility
 	}
 
 	/**
-	 * @brief Whether an object the main pass cannot take is still a shadow caster DCLF can draw. Billboards are not, because
-	 * NiBillboardNode turns to the culling camera, which for a shadow view is the light's.
+	 * @brief Whether an object the main pass cannot take is still a shadow caster DCLF can draw. What it can't take under a billboard has
+	 * no turned place to cast from either.
 	 */
 	inline bool ShadowOnlyReason(Ineligible a_reason)
 	{

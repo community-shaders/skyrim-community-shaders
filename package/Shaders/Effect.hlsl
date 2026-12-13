@@ -281,19 +281,6 @@ float4 EffectIndexedTexCoord(uint a_index)
 #	if defined(DCLF_BINDLESS)
 // World and PreviousWorld are the object's placement row's (absolute), made relative to this draw's eye and previous eye, the
 // subtraction SetupGeometry does on the CPU for the engine's own draws (Lighting.hlsl, DCLF_VS_WORLD).
-// CS_DCLF_BILLBOARDS (Billboards.h): a billboard's row is its unturned world and its node's base and pivot, turned here to this
-// draw's camera as NiBillboardNode::OnVisible turns the node for the culling camera (DCLFObjects.hlsli, DCLFBillboardWorld): the camera's
-// axes are CameraView's rows (c0-c2, as SetCameraData copies the camera's world rotation: right, up, forward) and its eye the posAdjust
-// above. Its previous world is the same turn (the row holds no previous base): no motion of its own. The turn comes back relative to the
-// eye, and the previous world moves it by the eye's change, so neither passes through an absolute position.
-#		if defined(DCLF_PULLED)
-// A plain draw's object word is its sequence's, which main reads first: these are assigned there (DCLFVertexObjectStatics).
-static bool DCLFBillboard;
-#		else
-static const bool DCLFBillboard = (DCLFObjects[DCLFObjectIndex].DCLFRecordFlags & kDCLFRecordEffectBillboard) != 0;
-#		endif
-// The billboard's turned world for this draw's camera, relative to its eye.
-float3x4 DCLFEffectBillboardWorld() { return DCLFBillboardWorld(DCLFObjectIndex, ScreenProj[2].xyz, ScreenProj[1].xyz, ScreenProj[0].xyz, BonesPivot); }
 float3x4 DCLFEyeRelative(float3x4 a_world, float3 a_eye)
 {
 	return float3x4(a_world[0] - float4(0, 0, 0, a_eye.x), a_world[1] - float4(0, 0, 0, a_eye.y), a_world[2] - float4(0, 0, 0, a_eye.z));
@@ -305,30 +292,15 @@ float3x4 DCLFPlacementWorld(bool a_previous)
 	return a_previous ? float3x4(placement.PreviousWorld[0], placement.PreviousWorld[1], placement.PreviousWorld[2]) :
 	                    float3x4(placement.World[0], placement.World[1], placement.World[2]);
 }
-float3x4 DCLFEffectWorld(bool a_previous)
-{
-	const float3 eye = a_previous ? PreviousBonesPivot : BonesPivot;
-	if (DCLFBillboard) {
-		const float3x4 world = DCLFEffectBillboardWorld();
-		return a_previous ? DCLFEyeRelative(world, PreviousBonesPivot - BonesPivot) : world;
-	}
-	return DCLFEyeRelative(DCLFPlacementWorld(a_previous), eye);
-}
+float3x4 DCLFEffectWorld(bool a_previous) { return DCLFEyeRelative(DCLFPlacementWorld(a_previous), a_previous ? PreviousBonesPivot : BonesPivot); }
 #		if defined(DCLF_PULLED)
+// A plain draw's object word is its sequence's, which main reads first.
 static precise float3x4 World;
 static precise float3x4 PreviousWorld;
 void DCLFVertexObjectStatics()
 {
-	DCLFBillboard = (DCLFObjects[DCLFObjectIndex].DCLFRecordFlags & kDCLFRecordEffectBillboard) != 0;
-	if (DCLFBillboard) {
-		// One turn for both (DCLFEffectWorld's), already relative to the eye.
-		const float3x4 world = DCLFEffectBillboardWorld();
-		World = world;
-		PreviousWorld = DCLFEyeRelative(world, PreviousBonesPivot - BonesPivot);
-	} else {
-		World = DCLFEyeRelative(DCLFPlacementWorld(false), BonesPivot);
-		PreviousWorld = DCLFEyeRelative(DCLFPlacementWorld(true), PreviousBonesPivot);
-	}
+	World = DCLFEffectWorld(false);
+	PreviousWorld = DCLFEffectWorld(true);
 }
 #		else
 static precise float3x4 World = DCLFEffectWorld(false);
@@ -741,7 +713,7 @@ VS_OUTPUT DCLFPulledVertex(uint index, uint a_instance)
 	return vsout;
 }
 
-// The draw's lookups keyed on a wave-uniform instance (Lighting.hlsl's pulled main): its rows, statics, object and billboard turn are
+// The draw's lookups keyed on a wave-uniform instance (Lighting.hlsl's pulled main): its rows, statics and object are
 // the draw's (scalar), not each lane's.
 VS_OUTPUT main(uint index : SV_VertexID, uint a_instance : SV_InstanceID DCLF_START_INSTANCE_INPUT)
 {

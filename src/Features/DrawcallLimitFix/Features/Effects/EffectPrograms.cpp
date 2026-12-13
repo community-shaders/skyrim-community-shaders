@@ -30,10 +30,7 @@ namespace DCLF::Features::Effects
 			.build = Api::ProgramBuild::ForwardOrDecal,
 			.rowBlocks = false,
 			.rootViewsForwardOnly = true,
-			.turnedKeyBits = true,
 			.records = { .suppressEmittance = kRecordEffectSuppressEmittance,
-				.turned = kRecordEffectBillboard,
-				.turnedModeShift = kRecordEffectBillboardModeShift,
 				.alphaRefPassBits = EffectFlag::Blood },
 			.programSource = &EffectShader,
 		});

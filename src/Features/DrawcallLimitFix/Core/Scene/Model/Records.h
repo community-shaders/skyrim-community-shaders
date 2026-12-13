@@ -266,10 +266,6 @@ namespace DCLF
 		kRasterSourceAlphaBlend = 1u << 20,
 		// The next three bits mean different things by key family. On Lighting keys they belong to Api::LightingKeyBits' claimant.
 		kRasterLightingSpareShift = 21,
-		// On Effect keys, the billboard mode + 1, or 0 when not under an NiBillboardNode.
-		kRasterEffectBillboardShift = kRasterLightingSpareShift,
-		// On refraction keys, the billboard mode + 1 of a refraction leaf. Its Lighting pipeline is never drawn.
-		kRasterRefractionBillboardShift = kRasterLightingSpareShift,
 		// Group 1 blends with depth LESS_EQUAL and writes. Group 2 does not blend and tests EQUAL. No depth bias.
 		kRasterTerrainGroupShift = 24,
 		// Drawn after the deferred composite onto the main target alone, with the engine's blend and write modes.

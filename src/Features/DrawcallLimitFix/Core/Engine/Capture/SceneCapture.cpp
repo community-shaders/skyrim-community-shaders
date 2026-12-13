@@ -11,7 +11,6 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -458,7 +457,7 @@ namespace DCLF::SceneCapture
 			CaptureSwitch(*node, r);
 		}
 		if (netimmerse_cast<RE::NiBillboardNode*>(node))
-			r.kind |= kKindBillboard | static_cast<std::uint16_t>(PlacementRows::BillboardFaceMode(node) << kKindBillboardModeShift);
+			r.kind |= kKindBillboard;
 		static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
 		r.kind |= r.rtti == orderedRtti.get() ? kKindOrdered : 0u;
 		r.kind |= netimmerse_cast<RE::BSMultiBoundNode*>(node) ? kKindMultiBound : 0u;

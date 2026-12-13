@@ -120,8 +120,8 @@ namespace DCLF::Api
 	/** @brief Which leaves under such a parent a parent contribution takes. */
 	enum class ParentLeaves : std::uint8_t
 	{
-		// Skinless effect tri-shapes under exactly one billboard. The billboard's face mode goes in the key so the vertex stage can turn them.
-		TurnedEffectShapes,
+		// Every leaf placed by its own world: no skin and no particle system. Its row is turned to the drawn camera.
+		TurnedShapes,
 		ParticleSystems,
 		// Every leaf, drawn only in the frames where each switch selects its branch.
 		SelectedLeaves,
@@ -133,7 +133,7 @@ namespace DCLF::Api
 	struct ParentContribution
 	{
 		EngineParent parent = EngineParent::Billboard;
-		ParentLeaves leaves = ParentLeaves::TurnedEffectShapes;
+		ParentLeaves leaves = ParentLeaves::TurnedShapes;
 	};
 
 	/** @brief An object class Core can derive but leaves native until a feature takes it. */
@@ -329,7 +329,6 @@ namespace DCLF::Api
 		bool rawPermutation = false;          // permutation is the raw VS and PS bits with no feature bits
 		bool signatureComponents = true;      // false: no signature-sourced components
 		bool emissiveAlwaysListed = false;    // emissive colour is listed whatever the property flags
-		bool turnedByBillboards = false;      // TurnedEffectShapes leaves belong to this port
 		bool particleGeometry = false;        // particle geometry leaves with this property belong to this port
 		// The port's "material" is the property itself: Core snapshots, keys and holds the property (materialVtable is the
 		// property's vtable), takes no material database lock and lets go of it through the engine lane (EngineReleases).

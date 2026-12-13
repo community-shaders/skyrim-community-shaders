@@ -107,15 +107,16 @@ namespace DCLF::ScenePublish::ValueLane
 			return !owner || Engine::Lifetime::SkinBonesReadable(a_geometry, *owner);
 		}
 
-		/** @brief a_geometry's placement, its palette in a_bytes. a_worldUpdated: the engine's world update has written the place. */
+		/** @brief a_geometry's placement, its turn's and palette's rows in a_bytes. a_worldUpdated: the engine's world update has written the place. */
 		PlacementWrite ReadPlacement(const RE::BSGeometry& a_geometry, PlacementSampler a_sample, bool a_worldUpdated, Bytes& a_bytes)
 		{
 			static thread_local Palette palette;
 			BindlessPlacement row{};
 			PlacementWrite write;
+			PlacementRows::Turn turn;
 			{
 				const AttachTimes::PartTime part(AttachTimes::Part::kSample);
-				write.previousTransform = a_sample(a_geometry, row, write.moving, write.drawnIsWorld);
+				turn = a_sample(a_geometry, row, write.moving, write.drawnIsWorld);
 			}
 			std::memcpy(write.transform, &row, sizeof(write.transform));
 			write.worldUpdated = a_worldUpdated;
@@ -126,6 +127,12 @@ namespace DCLF::ScenePublish::ValueLane
 					a_bytes = std::as_bytes(std::span(palette));
 				else
 					g_stats.unreadable.fetch_add(1, std::memory_order_relaxed);
+			}
+			// A geometry with a turn has no skin.
+			if (turn) {
+				palette = *turn;
+				write.turnRows = static_cast<std::uint16_t>(turn->size());
+				a_bytes = std::as_bytes(std::span(palette));
 			}
 			write.hash = ValueTypes::HashOf(&write, offsetof(PlacementWrite, hash));
 			if (!a_bytes.empty())
@@ -277,7 +284,7 @@ namespace DCLF::ScenePublish::ValueLane
 
 		/**
 		* @brief Placed's question. A subtree attached before its update still holds the worlds it was loaded with (identity at the origin) or
-		* an earlier place. A billboard node turns its world to the camera, so its own world is not compared.
+		* an earlier place. A cull turns a billboard node's world to its camera, so its own world is not compared.
 		*/
 		bool ComposedWorld(const RE::NiAVObject& a_object)
 		{
@@ -585,7 +592,7 @@ namespace DCLF::ScenePublish::ValueLane
 				read(reads->places, entry.key, [&] {
 					BindlessPlacement row{};
 					PlacementWrite write;
-					write.previousTransform = sample(geometry, row, write.moving, write.drawnIsWorld);
+					sample(geometry, row, write.moving, write.drawnIsWorld);
 					std::memcpy(write.transform, &row, sizeof(write.transform));
 					return write;
 				});

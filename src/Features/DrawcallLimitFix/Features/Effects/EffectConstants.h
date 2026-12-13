@@ -109,9 +109,6 @@ namespace DCLF::Features::Effects
 
 	// Shares bit 3 with refraction, which an effect record never has.
 	inline constexpr std::uint32_t kRecordEffectSuppressEmittance = 1u << 3;
-	// NiBillboardNode's mode goes in bits 5-7. Shares bits 4-7 with refraction.
-	inline constexpr std::uint32_t kRecordEffectBillboard = 1u << 4;
-	inline constexpr std::uint32_t kRecordEffectBillboardModeShift = 5;
 
 	/** @brief Bits in PropertyRecord::feature for an effect material. */
 	inline constexpr std::uint32_t kEffectHasSourcePath = 1u << 0;

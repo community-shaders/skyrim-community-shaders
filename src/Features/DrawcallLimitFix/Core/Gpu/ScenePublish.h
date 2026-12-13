@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneSteps.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "Simulation/Publication.h"
@@ -140,7 +141,7 @@ namespace DCLF::ScenePublish
 	struct Placement
 	{
 		float transform[28]{};           // BindlessPlacement's world, previousWorld and bound
-		bool previousTransform = false;  // false for a billboard leaf
+		PlacementRows::Turn turn;        // under billboards, whose unturned values transform holds then
 		bool moving = false;             // world differs from the previous world the draw uses
 		bool drawnIsWorld = false;       // the draw's previous world is the current one (LOD)
 		// A skin's palette rows (WriterPublish::SamplePaletteRows), for one no actor record carries (a book's pages, an NPC's written
@@ -333,7 +334,7 @@ namespace DCLF::ScenePublish
 	void PublishPlacementsUnder(const void* a_node);
 
 	/** @brief Sets the transform half's sampler (FrameValues' SampleTransformPublished), once at its construction. */
-	using PlacementSampler = bool (*)(const RE::BSGeometry&, BindlessPlacement& a_row, bool& a_moving, bool& a_drawnIsWorld);
+	using PlacementSampler = PlacementRows::Turn (*)(const RE::BSGeometry&, BindlessPlacement& a_row, bool& a_moving, bool& a_drawnIsWorld);
 	void SetPlacementSampler(PlacementSampler a_sample);
 
 	/**

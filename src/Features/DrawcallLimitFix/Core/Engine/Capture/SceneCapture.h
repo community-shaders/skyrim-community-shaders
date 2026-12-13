@@ -27,8 +27,6 @@ namespace DCLF::SceneCapture
 	 * Only what holds still between writer events is a record. Per-frame values belong to FrameValues. Records hold no references.
 	 */
 
-	/** @brief A billboard node record's face mode. */
-	inline constexpr std::uint32_t BillboardModeOf(std::uint16_t a_kind) { return (a_kind >> kKindBillboardModeShift) & 7u; }
 
 	struct NodeRecord
 	{
