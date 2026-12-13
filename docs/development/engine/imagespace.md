@@ -304,7 +304,7 @@ engine's indirect lighting (SIL) and the image-based lens flares when something 
   function so that the hook runs. The effects inside it are still CS's steps.
 - **The snow pass** (`RenderWorldImageSpace`'s improved snow, SE 100537, AE 107267). The engine's function runs, and its
   effects are taken where they are drawn.
-- **Guest's engine containers**: the water effects and the menu 3D scenes' HDR.
+- **Guest's menu 3D scenes**: their HDR runs in the engine's container.
 - Calls before CS's setup.
 
 ## Switches and log lines

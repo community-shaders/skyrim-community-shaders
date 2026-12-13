@@ -121,7 +121,8 @@ run in a test too. `DecalOcclusion::InTest` tells them apart from the frame's, a
 
 **A test inside a test.** The engine calls the test once per decal and never inside another. A plugin's hook could. The inner test
 has its own draws, its own bracket and its own count. Both draw into the same depth target, so the outer test's draws so far run
-first. On D3D11 the outer query would also count the inner test's samples. Here it counts its own draws only.
+first. On D3D11 the outer query would also count the inner test's samples. Here it counts its own draws only, so an outer test that
+draws nothing of its own answers 0 where D3D11 would answer the inner test's count.
 
 **When tests run.** The engine makes `kDECAL_OCCLUSION` and tests decals only with `bDecalOcclusionQuery:Decals` on. It is off by
 default. Without the target there is no client, and a test is an error that names the setting.
@@ -143,8 +144,8 @@ submitted. A skipped test answers 1, so the engine places the decal as a visible
 or dropped, so none reaches D3D11. The one exception: a pass the dispatcher draws through another function than DrawTriShape still
 reaches D3D11 (logged once, `that draw reaches D3D11`), and the test is skipped.
 
-**Approximations.** Alpha-tested targets count as solid (no pixel stage), and back faces are drawn. Both only add samples, and the
-engine's read only asks whether there are any.
+**Approximations.** Alpha-tested targets count as solid (no pixel stage), and back faces are drawn, so the counts are not
+D3D11's. The engine's read only asks whether there are any.
 
 ## Graph rebuilds
 
