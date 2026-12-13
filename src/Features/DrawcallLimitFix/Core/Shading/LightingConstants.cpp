@@ -325,43 +325,6 @@ namespace DCLF
 
 	namespace
 	{
-		thread_local const ControlledShading* t_controlled = nullptr;
-	}
-
-	ControlledShading ReadControlledShading(const RE::BSShaderProperty& a_property, bool a_effect)
-	{
-		ControlledShading out;
-		out.material = a_property.material;
-		out.effect = a_effect;
-		if (a_effect) {
-			const auto& effect = static_cast<const RE::BSEffectShaderProperty&>(a_property);
-			if (const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(effect.material))
-				out.materialAlpha = material->baseColor.alpha;
-		} else {
-			const auto& lighting = static_cast<const RE::BSLightingShaderProperty&>(a_property);
-			out.emissiveMult = lighting.emissiveMult;
-			if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(lighting.material))
-				out.materialAlpha = material->materialAlpha;
-		}
-		return out;
-	}
-
-	ControlledShadingScope::ControlledShadingScope(const ControlledShading* a_values) :
-		previous(std::exchange(t_controlled, a_values))
-	{}
-
-	ControlledShadingScope::~ControlledShadingScope()
-	{
-		t_controlled = previous;
-	}
-
-	const ControlledShading* ControlledShadingFor(const RE::BSShaderProperty& a_property)
-	{
-		return t_controlled && t_controlled->material == a_property.material ? t_controlled : nullptr;
-	}
-
-	namespace
-	{
 		void ReadEffectInputs(const RE::BSEffectShaderProperty& a_property, LightingShadingInputs& a_in)
 		{
 			if (const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(a_property.material)) {  // lifetime-ok: the property holds it
@@ -420,13 +383,7 @@ namespace DCLF
 			return;
 		}
 		const auto& property = static_cast<const RE::BSLightingShaderProperty&>(a_base);
-		auto inputs = ReadShadingInputs(property);
-		// Free: the controllers' inputs come from the published record (ControlledShadingScope).
-		if (const auto* controlled = ControlledShadingFor(property)) {
-			inputs.materialAlpha = controlled->materialAlpha;
-			inputs.emissiveMult = controlled->emissiveMult;
-		}
-		SampleShadingFrom(inputs, property, a_geometry ? Engine::Lifetime::FadeNodeOf(*a_geometry, &property) : nullptr, a_pass, a_member, a_out);
+		SampleShadingFrom(ReadShadingInputs(property), property, a_geometry ? Engine::Lifetime::FadeNodeOf(*a_geometry, &property) : nullptr, a_pass, a_member, a_out);
 	}
 
 	void SampleShadingFrom(const LightingShadingInputs& a_inputs, const RE::BSShaderProperty& a_property, const RE::BSFadeNode* a_fadeNode,

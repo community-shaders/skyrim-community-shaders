@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/Core/Gpu/ObjectRecords.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "Simulation/Publication.h"
 
@@ -85,6 +86,7 @@ namespace DCLF::WriterPublish
 		// The skin as the plan captured it, which the actor's publish compares with the skin it reads (null and 0 without a skin).
 		const void* skinPartition = nullptr;
 		std::uint32_t boneRows = 0;
+		std::uint64_t serial = 0;  // Index's: one for each stay of the geometry in the index, under whatever keys
 	};
 
 	/** @brief A mover's row as SampleItem makes it, and what the items' loop reads beside it. */
@@ -309,56 +311,6 @@ namespace DCLF::WriterPublish
 		kCount
 	};
 
-	/** @brief One geometry's published values. */
-	struct ObjectRecord
-	{
-		float transform[28]{};           // BindlessPlacement's world, previousWorld and bound
-		std::uint64_t seq = 0;           // publish order, across all objects
-		bool previousTransform = false;  // false for a billboard leaf
-		bool moving = false;             // world differs from the previous world the draw uses
-		bool drawnIsWorld = false;       // the draw's previous world is the current one (LOD)
-		ObjectSource source = ObjectSource::WorldPass;
-		// The rate its values step at: Main for a main-thread write in a pass that runs no lane step, Lane otherwise (the lane's jobs,
-		// and the main thread's own lane work: projectiles, the sync point).
-		Simulation::Publication::Clock clock = Simulation::Publication::Clock::Lane;
-	};
-
-	/** @brief The material controllers that publish a property's controlled shading inputs, at their SWF call events' POST (slot 0x27). */
-	enum class Controller : std::uint8_t
-	{
-		LightingFloat,   // BSLightingShaderPropertyFloatController::Update (SE 101371 / AE 108364)
-		LightingColour,  // BSLightingShaderPropertyColorController::Update (SE 101405 / AE 108398)
-		EffectFloat,     // BSEffectShaderPropertyFloatController::Update (SE 101422 / AE 108415)
-		EffectColour,    // BSEffectShaderPropertyColorController::Update (SE 101439 / AE 108432)
-		kCount
-	};
-
-	/** @brief The object family's table in a Simulation::Publication::Step. */
-	struct ObjectTable
-	{
-		static constexpr auto kFamily = Simulation::Publication::Family::Objects;
-		using Records = ankerl::unordered_dense::map<const RE::BSGeometry*, ObjectRecord>;
-		using Removed = ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint64_t>;
-		std::shared_ptr<const Records> sealed;   // as of the last seal
-		std::shared_ptr<const Records> main;     // the main thread's records since the last seal (projectiles)
-		std::shared_ptr<const Removed> removed;  // geometries FrameValues stopped drawing since the last seal, with the order at removal
-		std::uint64_t version = 0;               // one more for every table made
-		std::uint64_t after = 0;                 // the version this table was made from
-		std::shared_ptr<const std::vector<const RE::BSGeometry*>> changed;  // geometries whose record is new since `after`
-
-		/** @brief a_geometry's newest record, or null. */
-		const ObjectRecord* Find(const RE::BSGeometry* a_geometry) const;
-		/** @brief Calls a_visit(geometry) for every geometry with a record. */
-		template <class F>
-		void ForEach(F&& a_visit) const
-		{
-			for (const auto* map : { sealed.get(), main.get() })
-				if (map)
-					for (const auto& [geometry, record] : *map)
-						a_visit(geometry);
-		}
-	};
-
 	/** @brief At plugin load, after Simulation::Publication::Install: the object family's hooks. */
 	void InstallObjects();
 	/** @brief With the scene events (SceneWriterFramework elected): the object family's SWF call events. */
@@ -370,11 +322,6 @@ namespace DCLF::WriterPublish
 	/** @brief The sampling job: a listed geometry's row came from an object record. */
 	void NoteObjectRead();
 	/**
-	* @brief a_property's newest published controlled inputs, sealed or not (latest wins, as ParticleSnapshots). False when it has
-	* none. Any thread.
-	*/
-	bool NewestProperty(const RE::BSShaderProperty* a_property, ControlledShading& a_out);
-	/**
 	* @brief a_material's texcoord offset (xy) and scale (zw) in TexcoordOffset buffer a_buffer, as a reader that captured
 	* a_buffer with a_flips (Simulation::TextureFlips) sees it: from the newest record a float controller published at or before
 	* that flip. False when no controller wrote the material in the last few flips: read it live (its buffers hold the same values). Any
@@ -383,8 +330,6 @@ namespace DCLF::WriterPublish
 	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out);
 	/** @brief Whether a_material's newest texcoord record holds different values in its two buffers: 1 or 0, -1 without a record. Any thread. */
 	int TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material);
-	/** @brief The shading sample: a slot's controlled inputs came from a property record. */
-	void NotePropertyRead();
 	/** @brief The sampling job: movers made due by changed records; a_all when the job missed a table and marked every record. */
 	void NoteObjectMarks(std::uint64_t a_changed, bool a_all);
 }

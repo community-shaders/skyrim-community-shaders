@@ -2994,12 +2994,6 @@ namespace DCLF
 			for (std::size_t i = a_begin; i < a_end; ++i) {
 				const auto& item = *items[i];
 				BindlessShading row = out[item.slot];
-				// What a material controller wrote last stands before the inputs the scene family has.
-				ControlledShading newest;
-				const bool controlled = WriterPublish::NewestProperty(item.property.get(), newest);
-				ControlledShadingScope controlledScope(controlled ? &newest : nullptr);
-				if (controlled)
-					WriterPublish::NotePropertyRead();
 				const auto& property = *item.property.get();
 				// The row from the inputs the property's write hooks recorded. With none, the row keeps its last values and the
 				// miss is counted.
