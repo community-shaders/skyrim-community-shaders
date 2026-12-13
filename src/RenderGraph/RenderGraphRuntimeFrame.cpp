@@ -140,10 +140,10 @@ namespace
 {
 	/**
 	* @brief The relocation mover (org::relocation::Mover). Its worker prepares moves out of the sparsest blocks, and each frame's
-	* relocation commit copies and switches up to 32 MB and 64 of them. Render owner.
-	* - CS_ORG_DEFRAG=1, native mode: every device-local block vector, Static backings.
-	* - CS_ORG_WINDOW_MOVES, on unless 0, any graph mode: the spill pool, planned by the allocator's drain rule
-	*   (org::memory::PlanSpillDrain), whose texture streaming windows move by re-version. It is the pool's only compaction.
+	* relocation commit queues the copies of up to 32 MB and 64 of them, which a later commit switches. Render owner.
+	* - CS_ORG_DEFRAG=1, native mode: the shared blocks too, Static textures.
+	* - CS_ORG_WINDOW_MOVES, on unless 0, any graph mode: the spill pool, whose texture streaming windows move by re-version. It is
+	*   the pool's only compaction.
 	*/
 	void StartMover(bool a_native)
 	{
@@ -152,30 +152,21 @@ namespace
 		const bool all = defrag && a_native;
 		if ((!all && !windows) || org::relocation::Mover::Get().Running())
 			return;
+		org::relocation::MoverSettings settings{};
+		settings.shared.on = all;
+		settings.spill.on = windows;
 		// Textures only: after a buffer move DCLF's scene set does not take the new device addresses before its frames draw
 		// (native Vulkan stops on an uncovered epoch, "addresses current false"), so buffers stay where they are.
-		org::relocation::MoverSettings settings{};
-		settings.moveBuffers = false;
-		// Per-frame and mapped buffers have their own blocks, so the shared blocks' slack is low (about 11-13 %, 120-140 MB).
-		// Start above 10 % (and ORG's 64 MB).
-		settings.minSlackFraction = 0.10;
-		if (windows) {
-			// Blocks at most half full drain, emptiest first, while the others take their windows with a quarter
-			// to spare, and nothing drains while the pool has less than one of its 64 MB blocks free.
-			rhi::ma::DrainPolicy policy;
-			policy.maxFill = 0.5f;
-			policy.spare = 0.25f;
-			policy.minFreeBytes = 64ull << 20;
-			settings.spillDrain = policy;
-		}
-		settings.spillPoolOnly = !all;
+		settings.shared.moveBuffers = settings.spill.moveBuffers = settings.geometry.moveBuffers = false;
+		settings.geometry.on = false;
 		if (Switches::Number("CS_ORG_MOVE_LOAD")) {
 			settings.periodMilliseconds = 1;
-			settings.minSlackBytes = 0;
-			settings.minSlackFraction = 0.0;
 			settings.restSeconds = 0;
-			if (settings.spillDrain)
-				settings.spillDrain = rhi::ma::DrainPolicy{ .maxFill = 1.0f, .spare = 0.0f, .minFreeBytes = 0 };
+			for (auto* pool : { &settings.shared, &settings.spill }) {
+				pool->startFreeFraction = 0.0;
+				pool->maxFill = 1.0;
+				pool->spare = 0.0;
+			}
 		}
 		org::relocation::Mover::Get().Start(settings);
 	}
@@ -198,14 +189,17 @@ namespace
 		StallProbe::RelocationCommit commit;
 		commit.sealUs = std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - start).count();
 		const auto timings = org::relocation::Service::Get().TakeCommitTimings();
-		const auto us = [](double a_ms) { return static_cast<float>(a_ms * 1000.0); };
-		commit.commitUs = us(timings.totalMsSum);
-		commit.pollUs = us(timings.pollMsSum);
-		commit.waitUs = us(timings.drainMsSum);
-		commit.queueUs = us(timings.submitMsSum);
-		commit.switchUs = us(timings.adoptMsSum);
-		commit.queued = commit.switched = static_cast<std::uint32_t>(timings.moves);
-		commit.waits = static_cast<std::uint32_t>(timings.commits);
+		// One commit's figures, so each part's average is its time.
+		const auto us = [](const auto& a_part) { return static_cast<float>(a_part.average * 1000.0); };
+		commit.commitUs = us(timings.total);
+		commit.pollUs = us(timings.poll);
+		commit.waitUs = us(timings.wait);
+		commit.queueUs = us(timings.queue);
+		commit.switchUs = us(timings.change);
+		commit.submitUs = us(timings.submit);
+		commit.queued = static_cast<std::uint32_t>(timings.queued);
+		commit.switched = static_cast<std::uint32_t>(timings.switched);
+		commit.waits = static_cast<std::uint32_t>(timings.waits);
 		StallProbe::OnRelocations(commit);
 	}
 }

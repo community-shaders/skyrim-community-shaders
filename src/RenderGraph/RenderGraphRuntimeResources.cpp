@@ -91,12 +91,11 @@ winrt::com_ptr<ID3D11Buffer> RenderGraphRuntime::WrapBuffer(org::Resource& a_buf
 	if (!IsActive())
 		return result;
 	// The wrap names the native buffer, so the buffer never moves.
-	RenderGraph::Relocation::Pin(a_buffer);
+	const auto api = RenderGraph::Relocation::PinnedResource(a_buffer);
 	// Native mode: a native buffer handle over the graph's buffer.
 	if (impl->native)
-		return RenderGraph::Engine::Native::WrapBuffer(a_buffer.GetAPIResource(), a_desc, a_buffer.GetName().c_str());
+		return RenderGraph::Engine::Native::WrapBuffer(api, a_desc, a_buffer.GetName().c_str());
 	rhi::VulkanResourceInfo info{};
-	const auto api = a_buffer.GetAPIResource();
 	if (!rhi::vulkan::get_resource_info(api, info) || !info.resource) {
 		logger::error("[ORG] WrapBuffer: '{}' has no Vulkan buffer", a_buffer.GetName());
 		return result;
