@@ -463,6 +463,20 @@ PublishedResources::Withdraw("MyFeature::Output");
 DCLF reads a published texture through its frame texture contract (`Api::FrameTexture::graphResources`; dclf-architecture.md,
 "Frame graph textures"): when the view a commit resolved is the id's export (`PublishedResources::IsExportOf`).
 
+## Known limitation: resources the graph writes don't move
+
+ORG compacts video memory by moving resources out of sparse blocks while the game runs. It moves only resources whose contents stay the
+same: an old copy is then as good as the new one, and a recording made earlier may still read it. A resource that a pass writes (render
+targets, histories, GPU scene buffers) stays where it was allocated, for as long as it lives. So does one that code outside the graph
+holds by address, such as the engine's native buffers and targets.
+
+A recording made before the move would write the old copy, and the write would be lost. Moving such a resource would need every recording
+that uses it to be made again before the move, and all of them to switch at one point. That is a large change for little memory: in the block
+report (`ORG_BLOCK_REPORT`) after several loads, it would let go of one more 64 MB block out of about 2.4 GB.
+
+What follows from it: a block with one such resource in it is never given back. Allocate large, long-lived written resources early
+and together, and don't count on compaction to free what lies next to them.
+
 ## GPU timing in the profiling window
 
 The profiling window's D3D11 timers are timestamp query pairs, which DXVK writes at
