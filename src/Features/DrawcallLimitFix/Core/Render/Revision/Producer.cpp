@@ -101,7 +101,8 @@ namespace DCLF
 			/** @brief Lay out a_plan's sub-ranges from their capacities, and fill its latch words. */
 			void LayOutSetClasses(const MainLayout& a_layout, const IndirectState& a_indirect, std::span<const std::array<bool, kDecalGroups>> a_decals,
 				std::span<const std::uint32_t> a_mainSets, std::span<const std::uint32_t> a_terrainSets,
-				std::span<const std::uint32_t> a_terrainGroups, std::span<const std::uint32_t> a_decalGroups, SetClassPlan& a_plan)
+				std::span<const std::uint32_t> a_terrainGroups, std::span<const std::uint32_t> a_decalGroups, std::span<const std::uint64_t> a_decalPasses,
+				SetClassPlan& a_plan)
 			{
 				auto& classes = a_plan.classes;
 				std::uint32_t keys = 0, main = 0, decals = 0;
@@ -227,15 +228,18 @@ namespace DCLF
 				if (plainDecals) {
 					std::vector<std::uint32_t> bucketOf(a_indirect.classOf.size(), kNoBucket);
 					std::uint32_t ranges = decals;
-					for (std::uint32_t g = 1; g <= kDecalGroups; ++g)
-						for (std::uint32_t set = 0; set < a_decalGroups.size(); ++set) {
-							if (a_decalGroups[set] != g)
-								continue;
-							bucketOf[set] = static_cast<std::uint32_t>(a_plan.decals.size());
-							a_plan.decals.push_back({ set, static_cast<std::uint32_t>(2ull * a_layout.sequenceDraws + std::uint64_t(ranges) * a_layout.sequenceDecals),
-								a_layout.sequenceDecals, g });
-							ranges += 2;
-						}
+					// The engine draws a group's passes in ascending pass order, so a face's paint goes under its brows and beard.
+					std::vector<std::uint32_t> order;
+					for (std::uint32_t set = 0; set < a_decalGroups.size(); ++set)
+						if (a_decalGroups[set])
+							order.push_back(set);
+					std::ranges::sort(order, {}, [&](std::uint32_t a_set) { return std::tuple{ a_decalGroups[a_set], a_decalPasses[a_set], a_set }; });
+					for (const std::uint32_t set : order) {
+						bucketOf[set] = static_cast<std::uint32_t>(a_plan.decals.size());
+						a_plan.decals.push_back({ set, static_cast<std::uint32_t>(2ull * a_layout.sequenceDraws + std::uint64_t(ranges) * a_layout.sequenceDecals),
+							a_layout.sequenceDecals, a_decalGroups[set] });
+						ranges += 2;
+					}
 					a_plan.decalRanges = ranges;
 					a_plan.map[4] = static_cast<std::uint32_t>(a_plan.decals.size());
 					a_plan.map.insert(a_plan.map.end(), bucketOf.begin(), bucketOf.end());
@@ -322,6 +326,7 @@ namespace DCLF
 			std::vector<std::array<bool, kDecalGroups>> decals(a_indirect.classes.size());
 			std::vector<std::uint32_t> mainSets(a_indirect.classOf.size(), 0u), terrainSets(a_indirect.classOf.size(), 0u),
 				terrainGroups(a_indirect.classOf.size(), 0u), decalGroups(a_indirect.classOf.size(), 0u);
+			std::vector<std::uint64_t> decalPasses(a_indirect.classOf.size(), ~0ull);
 			const auto slots = static_cast<std::uint32_t>(std::min(a_layout.slotCapacity.size(), a_tables.pipelines.size()));
 			for (std::uint32_t p = 0; p < slots; ++p) {
 				std::uint32_t c = 0, r = 0;
@@ -329,7 +334,11 @@ namespace DCLF
 					continue;
 				if (r >= ClassRangeOfSlot(0) && r < ClassRangeOfSlot(kDecalGroups)) {
 					decals[c][r - ClassRangeOfSlot(0)] = true;
-					decalGroups[a_lookups.pipelines[p].setIndex] = r - ClassRangeOfSlot(0) + 1;
+					const std::uint32_t set = a_lookups.pipelines[p].setIndex;
+					decalGroups[set] = r - ClassRangeOfSlot(0) + 1;
+					// The engine's Effect passes are numbered below the Lighting ones.
+					const auto& key = a_tables.pipelines[p];
+					decalPasses[set] = std::min(decalPasses[set], (std::uint64_t(key.rasterFlags & kRasterEffect ? 0u : 1u) << 32) | key.passDescriptor);
 				} else
 					a_out.classes[c].ranges[r].capacity += a_layout.slotCapacity[p];
 				if (r == kClassRangeMain)
@@ -340,7 +349,7 @@ namespace DCLF
 					terrainGroups[set] = r - ClassRangeOfSlot(kDecalGroups) + 1;
 				}
 			}
-			LayOutSetClasses(a_layout, a_indirect, decals, mainSets, terrainSets, terrainGroups, decalGroups, a_out);
+			LayOutSetClasses(a_layout, a_indirect, decals, mainSets, terrainSets, terrainGroups, decalGroups, decalPasses, a_out);
 			PlanDeferredRanges(a_layout, a_lookups, a_tables, a_indirect, a_out);
 			static std::atomic<std::uint64_t> lastBuckets{ ~0ull };
 			const std::uint64_t buckets = std::uint64_t(a_out.main.size()) | (std::uint64_t(a_out.terrain.size()) << 16) | (std::uint64_t(a_out.decals.size()) << 32);

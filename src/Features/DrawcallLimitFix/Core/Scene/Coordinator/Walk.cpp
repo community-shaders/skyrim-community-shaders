@@ -20,7 +20,7 @@
 
 namespace DCLF::Scene
 {
-	static_assert(Api::kMirroredKindFaceGen == SceneCapture::kKindFaceGen, "the Api's mirrored kind bits are the capture's");
+	static_assert(Api::kMirroredKindNode == SceneCapture::kKindNode, "the Api's mirrored kind bits are the capture's");
 
 	namespace
 	{

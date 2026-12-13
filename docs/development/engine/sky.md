@@ -133,6 +133,10 @@ run them (render-graph.md, "Shared helpers for engine families"; programs, setup
   camera. Sky-object effects (hint `0x12`) are not the sky family's. A draw whose program still builds or whose texture streams in is
   left out until it is ready, and a load hold waits for it. A batch, a face or a pass that cannot be drawn is a tap error that names it
   (`[DCLF] sky: ...`, `[DCLF] reflection faces: a face is not drawn`).
+- **No sky.** In a cell without one the engine keeps the sky root and hides it, with the sun glare's node, for the whole stay (the sky
+  mode's setter, AE `0x14040a2e0`, called as the cell is entered). Its culls then register nothing. The part says so
+  (`RootObjects::shown`), and the main view and the faces draw no sky. The sun's occlusion query does not depend on the root: the Sun
+  has no query geometry in such a cell, and without it neither the engine nor CS submits a query.
 - **The latch.** Everything per draw is in the draw's latch region (`SkyOrgDraw`, 352 bytes): the constants, the geometry, the heap
   indices of t0-t2 and their samplers, and t26. The push block (52 bytes) holds only what a client's pass declares (the shared
   constants, t17, t25, the headers) and the latch handle, so a recording is kept while textures, buffers or constants change.

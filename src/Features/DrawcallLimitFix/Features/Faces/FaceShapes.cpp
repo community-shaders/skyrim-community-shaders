@@ -1,5 +1,6 @@
-// The scene coordinator component for NPC faces. It tracks face shapes per head, gives each a region of the positions buffer,
-// and on each new head snapshot updates the shapes' vertex streams in place instead of rewriting them.
+// The scene coordinator component for dynamic shapes: NPC faces, their hair and beards, and overlays made of them under any node. It
+// tracks the shapes per parent, gives each a region of the positions buffer, and on each new snapshot of a parent updates the
+// shapes' vertex streams in place instead of rewriting them. A parent is called a head here, since it nearly always is one.
 
 #include "Features/DrawcallLimitFix/Features/Faces/Faces.h"
 #include "Features/DrawcallLimitFix/Features/Faces/FaceSnapshots.h"
@@ -25,7 +26,7 @@ namespace DCLF::Features::Faces
 		struct FaceShapes
 		{
 			// Keys are valid for this walk only. The captured recordId lasts.
-			ankerl::unordered_dense::map<const RE::BSFaceGenNiNode*, std::shared_ptr<const FaceSnapshots::HeadView>> capturedFaceHeads;
+			ankerl::unordered_dense::map<const RE::NiNode*, std::shared_ptr<const FaceSnapshots::HeadView>> capturedFaceHeads;
 			struct FaceRegion
 			{
 				std::uint32_t first = 0, count = 0;
@@ -35,9 +36,9 @@ namespace DCLF::Features::Faces
 			FaceRegions faceRegions;
 			FaceRegionFree faceRegionFree;  // (first, count), sorted, coalesced
 			std::uint32_t faceRegionTop = 0;
-			ankerl::unordered_dense::map<const RE::BSFaceGenNiNode*, std::vector<RE::BSGeometry*>> faceHeads;
-			std::vector<const RE::BSFaceGenNiNode*> facePublished, faceStale;
-			ankerl::unordered_dense::map<const RE::BSGeometry*, const RE::BSFaceGenNiNode*> listedHeads;
+			ankerl::unordered_dense::map<const RE::NiNode*, std::vector<RE::BSGeometry*>> faceHeads;
+			std::vector<const RE::NiNode*> facePublished, faceStale;
+			ankerl::unordered_dense::map<const RE::BSGeometry*, const RE::NiNode*> listedHeads;
 			struct Counts
 			{
 				std::uint64_t walks = 0, published = 0, updated = 0, written = 0;
@@ -254,7 +255,7 @@ namespace DCLF::Features::Faces
 
 		void Listed(const Api::CoordinatorComponentContext& a_context, const Api::EntryWrite& a_write)
 		{
-			const auto* head = static_cast<const RE::BSFaceGenNiNode*>(a_write.source);
+			const RE::NiNode* head = a_write.source;
 			if (!head)
 				return;
 			auto& state = a_context.State<FaceShapes>();
@@ -269,7 +270,7 @@ namespace DCLF::Features::Faces
 		{
 			using Resolution = Api::CoordinatorComponent::Resolution;
 			FaceSnapshots::ShapeView face{};
-			if (auto* head = static_cast<RE::BSFaceGenNiNode*>(a_write.source)) {
+			if (auto* head = a_write.source) {
 				const auto& mirror = a_context.Mirror();
 				face = FaceSnapshots::Get().Shape(&a_write.geometry, head, [&](std::vector<FaceSnapshots::ShapeInput>& a_out) {
 					const auto* record = mirror.Node(head);
@@ -304,7 +305,7 @@ namespace DCLF::Features::Faces
 		{
 			auto& state = a_context.State<FaceShapes>();
 			std::shared_ptr<const FaceSnapshots::HeadView> headView;
-			const auto* head = static_cast<const RE::BSFaceGenNiNode*>(a_write.source);
+			const RE::NiNode* head = a_write.source;
 			if (head) {
 				auto [headEntry, inserted] = state.capturedFaceHeads.try_emplace(head);
 				if (inserted) {
@@ -333,7 +334,7 @@ namespace DCLF::Features::Faces
 			.make = &Make,
 			.walk = { .begun = &WalkBegun, .scheduling = &Scheduling, .ended = &WalkEnded },
 			.retirement = { .reset = &Reset, .forgot = &Forgot, .recycled = &Recycled },
-			.entryClass = { .follows = Api::EntryClass::FaceShape, .takes = a_taken, .listed = &Listed, .resolve = &Resolve, .streamed = &Streamed } });
+			.entryClass = { .follows = Api::EntryClass::DynamicShape, .takes = a_taken, .listed = &Listed, .resolve = &Resolve, .streamed = &Streamed } });
 		a_context.RegisterReportLines({ .name = "face publications", .point = Api::ReportPoint::SceneCoordinatorDelta, .component = component, .componentText = &DeltaLine });
 	}
 }

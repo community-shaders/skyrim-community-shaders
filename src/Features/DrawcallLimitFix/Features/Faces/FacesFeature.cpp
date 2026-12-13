@@ -13,7 +13,7 @@ namespace DCLF::Features::Faces
 			FaceSnapshots::Get().Install();
 			// Registered whether or not the hooks are in. Classified every frame because the record follows the head's snapshot.
 			a_context.RegisterGeometryType({ .geometryType = static_cast<std::uint8_t>(RE::BSGeometry::Type::kDynamicTriShape),
-				.entry = { .entryClass = Api::EntryClass::FaceShape, .parentKind = Api::kMirroredKindFaceGen, .perFrame = true, .holdsParent = true } });
+				.entry = { .entryClass = Api::EntryClass::DynamicShape, .parentKind = Api::kMirroredKindNode, .perFrame = true, .holdsParent = true } });
 			RegisterShapes(a_context, FaceSnapshots::Enabled());
 			// Set up first among the scene resources, whatever the list order.
 			RegisterPositions(a_context);

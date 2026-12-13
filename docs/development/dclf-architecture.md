@@ -803,7 +803,7 @@ phase (`Core/Scene/Model/SceneSet.h`, `Core/Scene/Coordinator/SceneSet.cpp`).
     texture importing, a buffer to grow) is published with the claims as pending (`SetSnapshot::pending`, `Coordinator::FillPending`),
     with the phases it takes part in. It shows the frame DCLF draws it: a delay, never an engine draw. The same goes for a draw
     family that waits for its pipelines, and for an object attached since the last publication.
--   **An object DCLF refuses is drawn by nobody either.** The coordinator names the first four of each lasting reason as it classifies
+-   **An object DCLF refuses is drawn by nobody either.** The coordinator names the first ones of each lasting reason as it classifies
     (`NoteRefused`, `Eligibility::LastingReason`: `[DCLF] '...' under '...' is not drawn: <reason>; ...`) and says whether its shadow is
     drawn. Hidden, fading and unselected objects are not named: they come back by themselves. The menu's list counts every object by
     reason.
@@ -1770,8 +1770,9 @@ The engine's other readers of cull results are answered by DCLF, so none depends
 -   **Shading is sampled at the frame start**, so a value written while the frame renders (a controller on the animation job) is drawn
     from the next frame.
 -   **Cross-class order in the forward range and the decal groups.** A DGC call executes one state class
-    ("One execution set per state class"), so the forward range is drawn class by class, back to front within a class, and a decal
-    group class by class in the engine's order within a class. Overlapping blended draws of different classes can composite in
+    ("One execution set per state class"), so the forward range is drawn class by class, back to front within a class. A decal
+    group is drawn pipeline by pipeline in the engine's pass order (its plain buckets, `LayOutSetClasses`), each pipeline's decals in
+    the engine's order; pipelines of one pass, and the classes of a group without plain buckets, keep no order between them. Overlapping blended draws of different classes can composite in
     another order than the engine's; order-independent transparency will replace the sort.
 -   **Fade verdicts lag one frame** (fade state runs a frame ahead). The engine's readers of a node's fade see it at the write-back's
     milestones, not every step.
@@ -2646,21 +2647,29 @@ Advanced Skin's `SkinPerGeometry` (b7) is the owning actor's wetness, captured o
 
 #### NPC faces: positions published by the engine's own writer
 
-NPC face shapes (a `BSDynamicTriShape` under a `BSFaceGenNiNode`: head, mouth, hair, brows) are DCLF's in every view, and DCLF never
-reads their positions from the shape (Features/Faces).
+Dynamic shapes are DCLF's in every view under any node: NPC face shapes (a `BSDynamicTriShape` under a `BSFaceGenNiNode`: head,
+mouth, hair, brows) and others, such as RaceMenu's face overlays, which hang on the skeleton's root. No draw reads their positions
+from the shape (Features/Faces).
 -   **Snapshots.** A thunk on each head's morph call (`0x1404334f3`) copies the head's face shapes on the job's thread; a thunk after
     the stage's `JobList::Finish` (`0x1406d36fd`) captures heads that want a first snapshot. Each head has a lock-free triple buffer,
     so every shape of a head is read from one job run. A head the walk finds with no snapshot yet takes its first one on the walk,
     reading each shape's `dynamicData` under the shape's own lock as the engine's renderer does: the morph stage does not run while
     a load's hold pauses the game, and afterwards only for some heads a frame. One writer fills a head's buffer at a time (a
     morph job, the stage join or the walk); the others skip.
--   **An entry class, not a verdict** (`Api::EntryClass::FaceShape`): classified like any shape, every frame, its record given the
+-   **Under another node** no morph job runs and nothing says when a shape's positions change: a face overlay uses the covered
+    head's own data, which the head's morph writes. The thunk after the stage compares such a record with its last snapshot and takes
+    a new one when they differ, in the frame the head takes its own. The log's "face snapshots" line gives the comparison's time. An
+    overlay's `vertexCount` is 0, so its count comes from the size of its data.
+-   **An entry class, not a verdict** (`Api::EntryClass::DynamicShape`): classified like any shape, every frame, its record given the
     positions stream row (`SceneTables::streamRows`). Face shapes follow their heads' publications (`ApplyFacePublications`).
 -   **One buffer.** One face positions buffer (`SceneBuffers::facePositions`, `cs.dclf.face-positions`) serves every epoch, through
     every `DrawSequence`'s second vertex-buffer view (slot 1).
--   **A face shape is never drawn without its positions.** Without a snapshot or region it gets no record and the engine keeps it; an
+-   **A face shape is never drawn without its positions.** Without a snapshot or region it gets no record and waits; an
     input whose layout reads its position from stream 1 is drawn only with a stream row (otherwise UVs and weights are drawn as
     positions).
+-   **Their membranes** (enchantment glows, hit shaders) latch the positions of the same row. Every world membrane takes its transform
+    and palettes from the rows its object is drawn with in that render (`PlaceOf`), so the glow lies on the drawn shape. One whose object
+    the scene does not draw is left out.
 -   **NPC face parts in the main pass** take hints 0, 3, 7 and 11; the claims cover the direct group insertions those make.
 
 ### Terrain and ProjectedUV
@@ -3040,7 +3049,8 @@ DCLF draws the water reflection cube map's plain faces as a view of the one scen
 with set phase `kSetReflection` and view bit `kViewReflection`.
 -   **Members**: objects with a LOD technique (`LodLightingTechnique`: 9, 13, 15, 18), joined once their pipeline slot's forward
     pipeline is built (`PhaseReady`), and the faces' tree LOD. A face is plain (mode 0) or has no sky (mode `0x19`,
-    bReflectSky off). One with silhouettes (`0x1B`) is not drawn, a tap error that names it.
+    bReflectSky off). Without a sky, or where the sky shows nothing, it is cleared to the engine's clear colour and holds its LOD.
+    One with silhouettes (`0x1B`) is not drawn, a tap error that names it.
 -   **In the depth epoch, at the depth commit** (`Features/Reflection/ReflectionEpoch.cpp`; the `reflection` epoch is hosted by `main.depth`:
     "The schedule"). `TESWaterReflections::Update` renders one face per call, twice a frame, before the depth pass, and nothing between a
     face render and the water's read of the cube touches it, so drawing in the depth epoch is still before the water reads it; the depth
@@ -3318,9 +3328,10 @@ menus' scenes; `Features/`), and what no one draws yet is a gap:
     wireframe, the effect Lighting variant without Light Limit Fix, projected UV, unrecognised blend pairs, membrane, strip and mesh
     particle systems, skins or nested billboards under billboards, Lighting leaves under billboards), and an object whose geometry
     buffer the game can map (`UnstableBuffer`; none in Whiterun with this load order, a RaceMenu body morph elsewhere). The log names
-    them ([The DCLF set](#the-dclf-set)).
+    them, each name once and up to 16 a reason, hidden objects apart (`RefusedNames`). A name may be of an object of which nothing
+    would show, such as an unused overlay slot.
 -   **Objects still waiting**: not yet a member, a pair a register is missing for, a texture still importing.
--   **By view**: first-person refraction; the reflection's modes `0x19` and `0x1B`; a shadow view whose
+-   **By view**: first-person refraction; the reflection's mode `0x1B`; a shadow view whose
     rasterizer state no pipeline expresses (wireframe, or no depth clip without depth clamp).
 
 In plain D3D11 DCLF is not installed and the engine draws everything.

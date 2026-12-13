@@ -64,8 +64,8 @@ namespace DCLF::Api
 		ObjectExtras extras = ObjectExtras::None;
 	};
 
-	/** @brief Mirrored node kind bit for a BSFaceGenNiNode, tested by an entry class rule. */
-	inline constexpr std::uint32_t kMirroredKindFaceGen = 1u << 7;
+	/** @brief Mirrored node kind bit every node has, tested by an entry class rule. */
+	inline constexpr std::uint32_t kMirroredKindNode = 1u << 1;
 
 	/**
 	 * @brief An engine geometry type whose objects the feature ports.
@@ -228,9 +228,9 @@ namespace DCLF::Api
 	enum class EntryClass : std::uint8_t
 	{
 		None,
-		// A dynamic shape under a BSFaceGenNiNode. Its positions come from the engine's face morphing, not its buffers.
-		FaceShape,
-		// An entry owned by an actor, including carried items. An entry can be both this and FaceShape.
+		// A dynamic shape: an NPC's face shape or one under any other node. Its positions come from its dynamic data, not its buffers.
+		DynamicShape,
+		// An entry owned by an actor, including carried items. An entry can be both this and DynamicShape.
 		ActorOwned,
 		Count,
 	};

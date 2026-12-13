@@ -181,7 +181,7 @@ namespace DCLF::Api
 	{
 	public:
 		RE::BSGeometry& geometry;
-		// The entry's held source node, such as a face shape's BSFaceGenNiNode, or null.
+		// The entry's held source node, such as a dynamic shape's parent, or null.
 		RE::NiNode* source = nullptr;
 		// The stream's float4 positions, leased by owner, and their region of the scene's positions buffer.
 		const float* positions = nullptr;

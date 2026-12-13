@@ -10,18 +10,23 @@ namespace RE
 {
 	class NiRefObject;
 	class BSDynamicTriShape;
-	class BSFaceGenNiNode;
+	class NiNode;
 	class BSGeometry;
 }
 
 namespace DCLF::Features::Faces
 {
 	/**
-	 * @brief NPC face shape positions, copied out by hooks in the engine's own face morph job.
+	 * @brief Dynamic shapes' positions: an NPC's face shapes, copied out by hooks in the engine's own face morph job, and the dynamic
+	 * shapes under any other node, such as RaceMenu's face overlays.
 	 *
 	 * This way DCLF never reads BSDynamicTriShape::dynamicData or takes its spin lock. One hook runs after each head's morph job
 	 * (0x1404334f3). Another runs after the stage join (0x1406d36fd) to give a first snapshot to heads the stage never queues.
 	 * See docs/development/skyrim-engine-notes.md, "Face morphing".
+	 *
+	 * A record holds the dynamic shapes directly under one node (its head). No morph job runs for a node that is not a face node, and
+	 * nothing says when its shapes' positions are written: they can share a head's data, which the morph job writes. So the stage join
+	 * compares them with their last snapshot and takes a new one when they differ.
 	 *
 	 * Each head is triple-buffered, so neither side waits and all shapes of a head come from the same morph run.
 	 * A retired record is freed only after a later morph stage completes, because no job outlives a stage join.
@@ -68,24 +73,24 @@ namespace DCLF::Features::Faces
 		// The scene walk functions below run on one thread at a time.
 
 		/** @brief Lists heads with a fresh snapshot and heads whose shapes changed, so callers need not visit every head each frame. */
-		void BeginWalk(std::vector<const RE::BSFaceGenNiNode*>& a_published, std::vector<const RE::BSFaceGenNiNode*>& a_stale);
+		void BeginWalk(std::vector<const RE::NiNode*>& a_published, std::vector<const RE::NiNode*>& a_stale);
 		struct ShapeInput
 		{
 			RE::BSDynamicTriShape* shape = nullptr;  // the caller holds a reference
-			std::uint32_t vertexCount = 0;
+			std::uint32_t vertexCount = 0;           // 0: the shape's data tells (DataVertices)
 		};
 		/**
 		 * @brief Registers the head or rebuilds its record, and returns the shape's positions. Empty while the head has no snapshot.
 		 * The head is not drawn then. a_shapes is called only on the head's first shape this walk.
 		 */
-		ShapeView Shape(const RE::BSGeometry* a_shape, RE::BSFaceGenNiNode* a_head, const std::function<void(std::vector<ShapeInput>&)>& a_shapes);
+		ShapeView Shape(const RE::BSGeometry* a_shape, RE::NiNode* a_head, const std::function<void(std::vector<ShapeInput>&)>& a_shapes);
 		/** @brief Hands over freed records' engine references. Release them where a last release is safe, never on the scene work. */
 		void TakeReleased(std::vector<RE::NiRefObject*>& a_out);
 		/** @brief Like Shape but registers nothing. */
-		ShapeView View(const RE::BSGeometry* a_shape, const RE::BSFaceGenNiNode* a_head);
-		HeadView HeadSnapshot(const RE::BSFaceGenNiNode& a_head);
+		ShapeView View(const RE::BSGeometry* a_shape, const RE::NiNode* a_head);
+		HeadView HeadSnapshot(const RE::NiNode& a_head);
 		/** @brief Call when the head's last face shape leaves the scene. */
-		void Release(const RE::BSFaceGenNiNode* a_head);
+		void Release(const RE::NiNode* a_head);
 		void EndWalk();
 
 		struct Stats
@@ -103,6 +108,8 @@ namespace DCLF::Features::Faces
 		struct WriterStats
 		{
 			std::uint32_t jobCaptures = 0, stageCaptures = 0, mismatches = 0, stages = 0;
+			std::uint32_t compared = 0;  // records compared at the join
+			double compareUs = 0.0;      // all comparisons and their captures
 		};
 		WriterStats TakeWriterStats();
 

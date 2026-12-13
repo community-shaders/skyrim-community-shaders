@@ -217,7 +217,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		std::uint32_t vertexStride;
 		std::uint32_t firstIndex;
 		std::uint32_t nullTexture;
-		std::uint32_t pad0;
+		std::uint32_t positionsOffset;  // a dynamic shape's positions in the latch, from these constants (PlacePositions)
 		std::uint32_t textures[kEffectSlots];
 		std::uint32_t samplers[kEffectSlots];
 		RenderGraph::BufferRef vertexRef;  // the vertex buffer view ref the vertex stage pulls through
@@ -252,10 +252,14 @@ namespace DCLF::Features::MenuViews::Scenes
 	{
 		return a_view == View::LocalMap ? 4u * kMaxDraws : kMaxDraws;
 	}
-	/** @brief A batch's latch size: room for its draw limit's Utility constants and a share of Lighting ones. */
+	/**
+	 * @brief A batch's latch size: room for its draw limit's Utility constants and a share of Lighting ones. The world's membranes also
+	 * latch their dynamic shapes' positions, 16 bytes a vertex: a detailed head with its hair takes some hundred kilobytes.
+	 */
 	constexpr std::uint32_t LatchBytesOf(View a_view)
 	{
-		return a_view == View::LocalMap ? 8u * kLatchBytes : kLatchBytes;
+		return a_view == View::LocalMap ? 8u * kLatchBytes : a_view == View::WorldMembrane ? 4u * kLatchBytes :
+		                                                                                     kLatchBytes;
 	}
 
 	enum class Shader : std::uint8_t
@@ -291,10 +295,12 @@ namespace DCLF::Features::MenuViews::Scenes
 		std::uint64_t revision = 0;    // what the recording depends on (MenuScenesDraws.cpp, Run::Hash)
 		Family::Owners owners;         // the textures' imports and the buffers' leases
 
+		/** @brief The offset the next Append gives. */
+		std::size_t NextOffset() const { return (latch.size() + 15) & ~std::size_t{ 15 }; }
 		/** @brief Appends a_bytes to the latch, 16-byte aligned. Returns the offset, or ~0u when full. */
 		std::uint32_t Append(std::span<const std::byte> a_bytes)
 		{
-			const std::size_t offset = (latch.size() + 15) & ~std::size_t{ 15 };
+			const std::size_t offset = NextOffset();
 			if (offset + a_bytes.size() > LatchBytesOf(view))
 				return ~0u;
 			latch.resize(offset + a_bytes.size());

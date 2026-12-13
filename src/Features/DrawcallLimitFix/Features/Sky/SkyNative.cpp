@@ -1071,7 +1071,7 @@ namespace DCLF::Features::Sky::Native
 		/** @brief The sky root's objects, the sun's query pass and the sky globals, taken once per game update (TicketPart::SkyRoot). */
 		struct RootObjects
 		{
-			bool root = false;
+			bool shown = false;  // the sky has a root and it is not hidden: it is objects' first entry
 			std::vector<RootObject> objects;
 			std::vector<Billboard> billboards;
 			SkyGlobals globals;
@@ -1218,8 +1218,8 @@ namespace DCLF::Features::Sky::Native
 			if (!sky || !sky->root)
 				return out;
 			CS_ENGINE_READ_MARK(Scene, CapturePoint);
-			out->root = true;
 			Flatten(sky->root.get(), *out, -1, RE::NiTransform());
+			out->shown = !out->objects.empty();
 			// The sun glare's node is not under the sky root (Main::RenderFirstPersonView culls it on its own): its subtree follows the
 			// root's, where no root cull visits it. Hidden while Sun::Update hides it, as the root's hidden objects.
 			if (auto* sun = sky->sun; sun && sun->sunGlareNode)
@@ -1297,7 +1297,8 @@ namespace DCLF::Features::Sky::Native
 		/**
 		 * @brief The passes the engine's face cull of the sky root would register, in the engine's draw order: the sky batch by
 		 * technique, sub-group and newest first, then the cloud layers (geometry group 13) in registration order. A face's
-		 * sky-object effects are left out, reported. False, with a_why, without a sky root.
+		 * sky-object effects are left out, reported. No passes while the sky has no root or hides it, as in an interior: the engine's
+		 * cull then registers none. False, with a_why, without the ticket's part.
 		 */
 		bool RootPasses(const RE::NiFrustum& a_frustum, const RE::NiTransform& a_world, bool a_face, std::vector<FacePass>& a_batch,
 			std::vector<FacePass>& a_clouds, std::string& a_why)
@@ -1305,10 +1306,14 @@ namespace DCLF::Features::Sky::Native
 			DCLF_ZONE("CS.DCLF.Sky.Native.RootPasses");
 			// The game half took the sky root into the frame ticket.
 			const auto* root = TicketRoot();
-			if (!root || !root->root || root->objects.empty()) {
-				a_why = root ? "no sky root" : "the frame's ticket holds no sky root";
+			if (!root) {
+				a_why = "the frame's ticket holds no sky root";
 				return false;
 			}
+			a_batch.clear();
+			a_clouds.clear();
+			if (!root->shown)
+				return true;
 			ShadowCameras::Planes planes;
 			ShadowCameras::FrustumPlanes(a_frustum, a_world, planes);
 			// Render thread: the registration list is kept between calls.
@@ -1441,6 +1446,8 @@ namespace DCLF::Features::Sky::Native
 		static std::vector<FacePass> batch, clouds;
 		if (!RootPasses(frustum, world, false, batch, clouds, a_why))
 			return false;
+		if (batch.empty() && clouds.empty())
+			return true;
 		Frame frame;
 		if (!frame.Read(a_inputs, *TicketGlobals(), a_why))
 			return false;
@@ -1458,6 +1465,8 @@ namespace DCLF::Features::Sky::Native
 		static std::vector<FacePass> batch, clouds;
 		if (!FacePasses(a_view, batch, clouds, a_why))
 			return false;
+		if (batch.empty() && clouds.empty())
+			return true;
 		Frame frame;
 		if (!frame.ReadFace(a_view, a_inputs, *TicketGlobals(), a_why))
 			return false;
@@ -1474,7 +1483,7 @@ namespace DCLF::Features::Sky::Native
 		const RootObject* TicketGlare()
 		{
 			const auto* root = TicketRoot();
-			if (!root || !root->root)
+			if (!root)
 				return nullptr;
 			const auto glare = std::ranges::find(root->objects, kGlarePass, &RootObject::passId);
 			return glare != root->objects.end() && glare->kind == RootObject::Kind::Pass ? &*glare : nullptr;

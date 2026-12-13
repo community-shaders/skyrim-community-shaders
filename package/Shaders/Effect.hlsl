@@ -45,7 +45,7 @@ struct EffectOrgDraw
 	uint VertexStride;
 	uint FirstIndex;
 	uint NullTexture;
-	uint Pad0;
+	uint PositionsOffset;  // a dynamic shape's positions (float4 a vertex), from this draw's constants, modulo 2^32
 	uint4 Textures[2];  // t0-t7 heap indices
 	uint4 Samplers[2];  // s0-s7 sampler heap indices
 	uint2 VertexAddress;
@@ -774,7 +774,11 @@ VS_OUTPUT main(uint a_vertexID : SV_VertexID)
 #			else
 	DCLFStream first = { EffectDraw.VertexAddress, EffectDraw.VertexStride };
 	DCLFStream second = { uint2(0, 0), 0 };
-	return DCLFShade(DCLFPulledInput(index, first, second));
+	VS_INPUT input = DCLFPulledInput(index, first, second);
+	// A dynamic shape has no position in its vertex buffer (the layout flags it in the second stream, bit 54). Its draw latches them.
+	[branch] if (((DCLFDrawVertexLayout.y >> 12) & 1u) == 0)
+		input.Position = asfloat(OrgLatch_EffectDraw.Load4(OrgOffset_EffectDraw + EffectDraw.PositionsOffset + index * 16));
+	return DCLFShade(input);
 #			endif
 }
 #		else

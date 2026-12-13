@@ -22,6 +22,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/MaterialBindings.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/RefusedNames.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/SharedBindings.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialSources.h"
@@ -871,8 +872,9 @@ namespace DCLF
 		/** @brief True when the kept record stands. Otherwise the entry is evaluated in full for the write. */
 		bool MergeLight(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer);
 		bool MergeWrite(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer, Ineligible& a_bucket);
-		/** @brief Names the first objects the main passes do not take, per lasting reason. Nothing else draws them. a_shadowOnly: its shadow has a record. */
+		/** @brief Names an object the main passes do not take for a lasting reason, since nothing else draws it. a_shadowOnly: its shadow has a record. */
 		void NoteRefused(RE::BSGeometry* a_geometry, Ineligible a_reason, bool a_shadowOnly);
+		RefusedNames refusedNames;
 		void NoteUnstable(RE::BSGeometry* a_geometry, const SceneCapture::GeometryRecord& a_record);
 		std::uint32_t unstableLogged = 0;  // NoteUnstable's lines, this session
 		// Cached per geometry slot key so the buffer descriptions are read once, not every walk.

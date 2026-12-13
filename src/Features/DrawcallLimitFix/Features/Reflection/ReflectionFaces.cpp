@@ -167,10 +167,10 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 
 		/**
 		 * @brief Draws a face: its sky, computed from the frame's sky root, and DCLF's LOD camera, after CS's reflection prepasses (Deferred).
-		 * With a_noSky (the engine's mode 0x19, bReflectSky off) a face has no sky: it is cleared to a_noSky and holds only its LOD. False,
-		 * reported, when it could not be drawn.
+		 * A face without a sky is cleared to a_clear and holds only its LOD: with a_noSky (the engine's mode 0x19, bReflectSky off), and
+		 * where the sky shows nothing, as in an interior. False, reported, when it could not be drawn.
 		 */
-		bool DrawFace(const CubeView& a_camera, std::uint32_t a_face, const std::array<float, 4>* a_noSky)
+		bool DrawFace(const CubeView& a_camera, std::uint32_t a_face, const std::array<float, 4>& a_clear, bool a_noSky)
 		{
 			DCLF_ZONE("CS.DCLF.Reflection.NativeFaces");
 			ShadowCameras::Camera camera;
@@ -186,6 +186,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 					return false;
 				}
 			}
+			const bool cleared = !run || run->draws.empty();
 			// The update renders one face a call, and a frame may hold several updates. The prepasses bind the same views every time and
 			// their graph clients run only at the frame's first, so they run and are read once a frame.
 			static std::uint32_t preparedFrame = UINT32_MAX;
@@ -195,14 +196,14 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			globals::deferred->BeginReflectionFace(first);
 			if (first)
 				inputs = Sky::ReadFaceInputs();
-			if (a_noSky)
-				ClearFace(a_face, *a_noSky);
+			if (cleared)
+				ClearFace(a_face, a_clear);
 			else if (!Sky::SubmitFace(std::move(run), inputs))
 				++faceStats.submitFailed;
 			faceOriented(camera, a_face);
 			globals::deferred->EndReflectionFace();
 			++faceStats.drawn;
-			faceStats.noSky += a_noSky ? 1u : 0u;
+			faceStats.noSky += cleared ? 1u : 0u;
 			return true;
 		}
 	}
@@ -302,7 +303,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 				faceOriented(camera, face.face);
 				continue;
 			}
-			drawn += DrawFace(view, face.face, face.noSky ? &face.clear : nullptr) ? 1u : 0u;
+			drawn += DrawFace(view, face.face, face.clear, face.noSky) ? 1u : 0u;
 		}
 		return drawn;
 	}

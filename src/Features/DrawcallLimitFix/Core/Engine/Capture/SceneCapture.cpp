@@ -460,7 +460,6 @@ namespace DCLF::SceneCapture
 		static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
 		r.kind |= r.rtti == orderedRtti.get() ? kKindOrdered : 0u;
 		r.kind |= netimmerse_cast<RE::BSMultiBoundNode*>(node) ? kKindMultiBound : 0u;
-		r.kind |= netimmerse_cast<RE::BSFaceGenNiNode*>(node) ? kKindFaceGen : 0u;
 		// Use the engine's own test, the AsFadeNode vtable call every fade writer uses, not the RTTI chain.
 		if (node->AsFadeNode()) {
 			r.kind |= kKindFadeNode;

@@ -111,6 +111,6 @@ namespace DCLF::Features::Faces
 	void RegisterPositions(Api::InstallContext& a_context)
 	{
 		const auto resources = a_context.RegisterSceneResources({ .name = "face-positions", .setup = &Setup, .registerGraph = &RegisterGraph, .require = &Require, .fit = &Fit });
-		a_context.RegisterVertexStream({ .name = "face positions", .entryClass = Api::EntryClass::FaceShape, .resources = resources, .select = &Select, .upload = &Upload });
+		a_context.RegisterVertexStream({ .name = "face positions", .entryClass = Api::EntryClass::DynamicShape, .resources = resources, .select = &Select, .upload = &Upload });
 	}
 }

@@ -71,34 +71,29 @@ namespace DCLF::Scene
 	{
 		if (!Eligibility::LastingReason(a_reason))
 			return;
-		// Hidden objects are named apart. A refusal of the shape itself is found before the hidden flags are read, and an object nobody
-		// wants to see must not use up the names of those missing from the picture.
-		constexpr std::uint32_t kNamesPerReason = 4;
-		using Names = std::array<std::atomic<std::uint32_t>, static_cast<std::size_t>(Ineligible::Count)>;
-		static Names shown{};
-		static Names hidden{};
-		const auto i = static_cast<std::size_t>(a_reason);
-		const auto full = [i](const Names& a_names) { return a_names[i].load(std::memory_order_relaxed) >= kNamesPerReason; };
-		if (i >= shown.size() || (full(shown) && full(hidden)))
+		if (refusedNames.Full(a_reason))
 			return;
 		const auto leaf = mirror.Leaf(a_geometry);
 		if (!leaf)
 			return;
-		bool isHidden = false;
+		// Hidden objects are named apart. A refusal of the shape itself is found before the hidden flags are read, and an object nobody
+		// wants to see must not use up the names of those missing from the picture.
+		bool hidden = false;
 		const void* key = a_geometry;
-		for (const auto* record = mirror.Node(key); record && !isHidden; key = record->parent, record = key ? mirror.Node(key) : nullptr)
-			isHidden = HiddenForWalk(key, *record);
-		auto& names = isHidden ? hidden : shown;
-		if (names[i].fetch_add(1, std::memory_order_relaxed) >= kNamesPerReason)
+		for (const auto* record = mirror.Node(key); record && !hidden; key = record->parent, record = key ? mirror.Node(key) : nullptr)
+			hidden = HiddenForWalk(key, *record);
+		const char* name = leaf.node->name ? leaf.node->name : "";
+		const char* parent = leaf.parent && leaf.parent->name ? leaf.parent->name : "";
+		const auto claim = refusedNames.Take(a_reason, hidden, name, parent);
+		if (claim == RefusedNames::Claim::Skipped)
 			return;
 		const auto reject = ShadowCasterReject(leaf);
 		const bool caster = reject == ShadowReject::None || reject == ShadowReject::VolumetricOnly;
 		const char* shadow = caster ? "nor is its shadow" : "it casts no shadow";
 		if (a_shadowOnly)
 			shadow = "its shadow is";
-		logger::info("[DCLF] '{}' under '{}' {}: {}; {} (the first {} of each reason are named)", leaf.node->name ? leaf.node->name : "",
-			leaf.parent && leaf.parent->name ? leaf.parent->name : "", isHidden ? "is hidden now and would not be drawn" : "is not drawn", kIneligibleNames[i],
-			shadow, kNamesPerReason);
+		logger::info("[DCLF] '{}' under '{}' {}: {}; {}{}", name, parent, hidden ? "is hidden now and would not be drawn" : "is not drawn",
+			kIneligibleNames[static_cast<std::size_t>(a_reason)], shadow, claim == RefusedNames::Claim::Last ? " (further ones of this reason are not named)" : "");
 	}
 
 	void Coordinator::UpdateEntryCandidates(bool a_full)

@@ -142,8 +142,8 @@ actor's own shapes. This also makes the game's own renderer fade the overlay wit
 
 ### Not RaceMenu's to change
 
-- **Face overlays** (`Face [Ovl*]`) are copies of the head's `BSDynamicTriShape`. DCLF does not draw dynamic tri-shapes yet, so the
-  game draws them.
+- **Face overlays** (`Face [Ovl*]`) are copies of the head's `BSDynamicTriShape`. DCLF draws them, and takes their
+  positions again in each frame in which the head's morph changed them.
 - **Shown flags and armour.** Overlays share their base body's skin instance. DCLF now applies a skin's partition visibility to
   every shape on it, so armour over a painted body hides the paint too. This is DCLF's own fix, not a workaround.
 
