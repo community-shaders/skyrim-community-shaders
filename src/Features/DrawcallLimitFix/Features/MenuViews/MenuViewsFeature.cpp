@@ -78,7 +78,7 @@ namespace DCLF::Features::MenuViews
 			const auto worldMembranes = a_context.RegisterSwitch({ .name = "CS_DCLF_WORLD_MEMBRANES", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Never,
 				.description = "1 (default): CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the "
 							   "deferred composite; native from the game half's copy. 0: graph modes draw none",
-				.after = "CS_DCLF_EFFECT_RIGID_SKINS" });
+				.after = "CS_DCLF_PLAIN_SNOW_SPARKLE" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_WORLD_MEMBRANES_DUMP", .kind = Api::SwitchKind::Diagnostic,
 				.description = "N: the log gives every draw's latched constants and the frame rows of the first frame with N world membrane draws or more",
 				.after = "CS_DCLF_WORLD_MEMBRANES" });

@@ -501,16 +501,6 @@
 			"description": "1: the scene index is checked (Core/Gpu/SceneIndex.h): a second one is fed with the same scene edits by handlers that walk the live graph and take a detached subtree out at once, and the two are compared, each also against maps made again from its structures, by the test command dclf:index-check. <n> over 1: also after every n-th in-world detach. Each difference is logged as an error. Serializes the edits: not for timing"
 		},
 		{
-			"name": "CS_DCLF_EFFECT_RIGID_SKINS",
-			"key": "",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "feature",
-			"family": "dclf",
-			"description": "1: effect meshes with a skin instance whose pass has no Skinned bit (the property without kSkinned: dog eyes) drawn by DCLF, each partition with the unskinned vertex stage and the geometry's world, as the engine draws them; 0 (default) they stay native (effect-variant (skinned))"
-		},
-		{
 			"name": "CS_DCLF_ENGINE_WALK",
 			"key": "",
 			"type": "bool",

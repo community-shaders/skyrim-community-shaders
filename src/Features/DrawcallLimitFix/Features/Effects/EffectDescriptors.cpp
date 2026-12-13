@@ -19,7 +19,6 @@ namespace DCLF::Features::Effects
 		constexpr std::uint64_t Bit(Flag a_flag) { return static_cast<std::uint64_t>(a_flag); }
 
 		Api::ClassifyInputId lightLimitFix;
-		PortedVariants ported;
 
 		struct EffectDraw
 		{
@@ -187,11 +186,10 @@ namespace DCLF::Features::Effects
 		} else if (a_leaf.Type() != static_cast<std::uint8_t>(RE::BSGeometry::Type::kTriShape)) {
 			variants |= kEffectVariantShape;
 		}
-		// A skin instance without the Skinned bit is a rigid skin. The engine draws it with the unskinned shader, as rigidSkins does.
+		// A skin instance without the Skinned bit is a rigid skin, which the engine draws per partition with the unskinned shader.
 		// The Skinned bit without a skin instance would read bones nothing set, so it stays a variant.
 		const bool effectSkinned = EffectSkinned(a_property, a_leaf);
-		if ((a_leaf.Skinned() && !Extensions::ObjectClassOn(Api::ObjectClass::Skinned)) || (effectSkinned && !a_leaf.Skinned()) ||
-			(!effectSkinned && a_leaf.Skinned() && !ported.rigidSkins))
+		if ((a_leaf.Skinned() && !Extensions::ObjectClassOn(Api::ObjectClass::Skinned)) || (effectSkinned && !a_leaf.Skinned()))
 			variants |= kEffectVariantSkinned;
 		// kTempRefraction with kDynamicDecal registers no pass in the engine, so it stays a variant.
 		if ((f & (Bit(Flag::kDecal) | Bit(Flag::kDynamicDecal))) &&
@@ -221,11 +219,6 @@ namespace DCLF::Features::Effects
 			return reason;
 		WriteEffectDescriptors(EffectPassOf(a_property, a_leaf, draw.particles), a_property.flags, draw, a_out);
 		return Ineligible::None;
-	}
-
-	void SetPortedVariants(const PortedVariants& a_variants)
-	{
-		ported = a_variants;
 	}
 
 	void NeedLightLimitFix(Api::InstallContext& a_context)

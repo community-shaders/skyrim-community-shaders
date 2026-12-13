@@ -33,7 +33,7 @@ namespace DCLF::Features::Effects
 	enum EffectVariantBit : std::uint32_t
 	{
 		kEffectVariantShape = 1u << 0,          // any shape but a BSTriShape or a particle system (dynamic shapes)
-		kEffectVariantSkinned = 1u << 1,        // EffectSkinned disagrees with the leaf's skin instance (a rigid skin only without its switch)
+		kEffectVariantSkinned = 1u << 1,        // EffectSkinned without a skin instance
 		kEffectVariantDecal = 1u << 2,          // kDecal / kDynamicDecal that registers no pass
 		kEffectVariantSkyObject = 1u << 3,      // bit 45: hint 0x12, geometry group 13
 		kEffectVariantWireframe = 1u << 4,      // bit 48
@@ -56,15 +56,6 @@ namespace DCLF::Features::Effects
 		"particle: no data", "particle: aligned", "particle: unblended", "particle: decal" };
 	inline constexpr std::uint32_t kEffectVariantParticles = kEffectVariantParticle | kEffectVariantParticleClass | kEffectVariantParticleData |
 	                                                         kEffectVariantParticleAligned | kEffectVariantParticleUnblended | kEffectVariantParticleDecal;
-	/**
-	 * @brief Variants the port can draw behind a switch. Read once at install, before any classification.
-	 * rigidSkins covers a skin instance without the Skinned bit, which the engine draws per partition with the unskinned shader.
-	 */
-	struct PortedVariants
-	{
-		bool rigidSkins = false;
-	};
-	void SetPortedVariants(const PortedVariants& a_variants);
 	std::uint32_t EffectVariantsOf(const SceneCapture::PropertyRecord& a_property, const SceneCapture::LeafView& a_leaf);
 	/** @brief Needs both the property's kSkinned and a skinned vertex description, as FUN_1414bde90 does. */
 	bool EffectSkinned(const SceneCapture::PropertyRecord& a_property, const SceneCapture::LeafView& a_leaf);
