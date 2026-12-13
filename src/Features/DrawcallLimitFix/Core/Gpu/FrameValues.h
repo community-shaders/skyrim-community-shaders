@@ -3,6 +3,7 @@
 #include "RenderGraph/BufferRef.h"
 
 #include "Features/DrawcallLimitFix/Api/FrameValues.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ValuesChain.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -105,12 +106,12 @@ namespace DCLF
 		struct RootViews;
 
 		/**
-		* @brief An object's placement row read from the engine now. Without a listed root the bound is unbounded. False for a billboard
-		* leaf, whose PreviousWorld holds its base and face mode instead of a previous transform.
+		* @brief An object's placement row read from the engine now. Without a listed root the bound is unbounded. Returns the turn of a
+		* geometry under billboards, whose world and bound are the unturned ones then, else null.
 		*/
-		static bool SampleRow(const RE::BSGeometry& a_geometry, const RE::NiAVObject* a_listedRoot, const RE::BSShaderProperty* a_fadeProperty,
+		static PlacementRows::Turn SampleRow(const RE::BSGeometry& a_geometry, const RE::NiAVObject* a_listedRoot, const RE::BSShaderProperty* a_fadeProperty,
 			BindlessPlacement& a_out);
-		/** @brief Diagnostics, render thread. A slot's row read from the engine now. False for a free slot. */
+		/** @brief Diagnostics, render thread. A slot's row read from the engine now. False for a free slot and under a billboard. */
 		static bool SampleSlot(const SceneTables& a_tables, std::uint32_t a_slot, BindlessPlacement& a_out);
 
 		/**
@@ -285,6 +286,8 @@ namespace DCLF
 			// Native, the presentation blend: rows and palette blocks drawn blended (summed over uploads), entries made, discontinuities
 			// that drew a newest sample unblended, and the blend step's time.
 			std::uint64_t blendRows = 0, blendBlocks = 0, blendMade = 0, blendBreaks = 0, blendUs = 0;
+			// The rows under billboards (summed over uploads), those turned anew, and the turn step's time.
+			std::uint64_t turnRows = 0, turnComputed = 0, turnUs = 0, turnMaxUs = 0;
 			// Native, the class blocks each render expands with its drawn camera (summed over uploads): blocks expanded and their rows,
 			// blocks kept because their copy and the camera were unchanged, blocks expanded by renders that applied no new ticket, and
 			// the step's time.

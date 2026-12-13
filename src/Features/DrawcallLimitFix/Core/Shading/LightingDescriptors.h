@@ -108,7 +108,7 @@ namespace DCLF
 		// A material port's object kind, 0 for Lighting. Pass and descriptors come from its shader, and technique is 0.
 		std::uint8_t port = 0;
 		// A port's own key bits, put in its program family's spare bits (kProgramFamilySpareBits of them), such as water's stencil
-		// bit index. Only for a family without turnedKeyBits, which use the same bits.
+		// bit index.
 		std::uint8_t familyKeyBits = 0;
 		// ProjectedUV needs the per-object texture matrix, pixel parameters and projected textures.
 		bool projectedUV = false;

@@ -70,7 +70,6 @@ namespace DCLF::Extensions
 			rules.deferredRanges = registered.build == Api::ProgramBuild::DeferredRanges;
 			rules.depthSegment = registered.build != Api::ProgramBuild::ForwardOrDecal && !rules.deferredRanges;
 			rules.rootViewsForwardOnly = registered.rootViewsForwardOnly;
-			rules.turnedKeyBits = registered.turnedKeyBits;
 			rules.projectedPassBit = ports[kind].rules.projectedPassBit;
 			rules.records = registered.records;
 			table.kindRules[kind] = f;

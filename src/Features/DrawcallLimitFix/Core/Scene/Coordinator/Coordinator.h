@@ -798,8 +798,6 @@ namespace DCLF
 		 * and no other engine view draws a hidden node.
 		 */
 		bool HiddenFocusCaster(const Tracked& a_tracked, Ineligible a_reason, const SceneCapture::LeafView& a_leaf) const;
-		/** @brief The billboard face mode (0-5) when DCLF turns the shape on the GPU, else -1. */
-		std::int32_t BillboardModeOf(const Tracked& a_tracked) const;
 		/**
 		 * @brief Draws a first-person decal as a forward object after the view's opaque buckets, as the engine's accumulator does.
 		 * Only the opaque group writes depth (modes 3 and 1).
@@ -923,7 +921,7 @@ namespace DCLF
 		void EvaluateJoinPre(std::uint32_t a_slot, JoinPre& a_out) const;
 		void EvaluateJoin(const OrderEntry& a_entry, bool a_classify, JoinResult& a_out) const;
 		/** @brief Pure. */
-		void KeyJoin(const Tracked& a_entry, bool a_layer, const SceneCapture::PropertyRecord& a_property, bool a_interior, JoinResult& a_out) const;
+		void KeyJoin(bool a_layer, const SceneCapture::PropertyRecord& a_property, bool a_interior, JoinResult& a_out) const;
 		/** @brief Defined in AccumulatePhase.cpp. */
 		template <class Result, class Evaluate>
 		void EvaluateJoins(std::size_t a_count, bool a_pool, std::vector<Result>& a_results, Evaluate&& a_evaluate);

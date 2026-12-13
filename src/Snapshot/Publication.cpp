@@ -644,6 +644,8 @@ namespace Snapshot
 		if (REL::Module::IsVR())
 			return;
 		stl::write_thunk_call<MainUpdate_DrawFrame>(REL::RelocationID(35565, 36564).address() + Util::VersionedRelocation::Select(0x5D2, 0xA97, 0xAA9));
+		// Every update seals a group, with or without DCLF, so its barrier callback goes in with the seal.
+		CopyGroup::Install();
 		if (!RenderGraph::Engine::MainTick::AddFirst("the update's copy group end", [] { CopyGroup::EndUpdate(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never end");
 		// At the frame-job wait, after the AddFirst callbacks: its game-side end and its test steps.

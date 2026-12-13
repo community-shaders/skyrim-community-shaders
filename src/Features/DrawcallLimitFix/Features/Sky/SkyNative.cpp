@@ -917,112 +917,13 @@ namespace DCLF::Features::Sky::Native
 			std::uint32_t mode = 0;
 		};
 
-		/** @brief A camera's world axes and position, as 0x140d3e650 reads them: its rotation's columns are forward, up and right. */
-		struct Viewer
-		{
-			RE::NiPoint3 forward, up, right, eye;
-
-			static Viewer Of(const RE::NiMatrix3& a_rotation, const RE::NiPoint3& a_eye)
-			{
-				const auto& r = a_rotation.entry;
-				return { { r[0][0], r[1][0], r[2][0] }, { r[0][1], r[1][1], r[2][1] }, { r[0][2], r[1][2], r[2][2] }, a_eye };
-			}
-		};
-
-		/** @brief The node's rotation as 0x140d3e650 turns it for a camera (Common/DCLFObjects.hlsli, DCLFBillboardRotation, is its twin). */
-		RE::NiMatrix3 BillboardRotation(const Billboard& a_node, const Viewer& a_camera)
-		{
-			const auto bits = [](std::uint32_t a_bits) { return std::bit_cast<float>(a_bits); };
-			const float kShort = bits(0x358637bdu), kNear = bits(0x3a83126fu), kAligned = bits(0x3f7fffefu), kPi = bits(0x40490fdbu), kFlat = bits(0x2b8cbcccu);
-			using V = RE::NiPoint3;
-			const auto dot = [](const V& a, const V& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
-			// v * M (a row vector): the vector in M's frame when M's columns are its axes.
-			const auto inFrame = [](const V& v, const RE::NiMatrix3& m) {
-				const auto& e = m.entry;
-				return V{ v.x * e[0][0] + v.y * e[1][0] + v.z * e[2][0], v.x * e[0][1] + v.y * e[1][1] + v.z * e[2][1], v.x * e[0][2] + v.y * e[1][2] + v.z * e[2][2] };
-			};
-			const auto columns = [](const V& x, const V& y, const V& z) {
-				RE::NiMatrix3 m;
-				m.entry[0][0] = x.x, m.entry[0][1] = y.x, m.entry[0][2] = z.x;
-				m.entry[1][0] = x.y, m.entry[1][1] = y.y, m.entry[1][2] = z.y;
-				m.entry[2][0] = x.z, m.entry[2][1] = y.z, m.entry[2][2] = z.z;
-				return m;
-			};
-			RE::NiMatrix3 base = a_node.base.rotate;
-			const V pivot = a_node.base.translate;
-			const std::uint32_t mode = a_node.mode;
-			V toward{ -a_camera.forward.x, -a_camera.forward.y, -a_camera.forward.z };
-			V up = a_camera.up, right = a_camera.right;
-			bool turned = true;
-			if (mode == 3 || mode == 4) {
-				// FUN_140d3f240: the axes turned by the rotation taking toward onto the direction from the pivot to the camera.
-				V d{ a_camera.eye.x - pivot.x, a_camera.eye.y - pivot.y, a_camera.eye.z - pivot.z };
-				const float lengthSq = d.y * d.y + d.x * d.x + d.z * d.z;
-				if (lengthSq < kNear) {
-					turned = false;
-				} else {
-					const float length = std::sqrt(lengthSq);
-					d = length <= kShort ? V{} : V{ d.x / length, d.y / length, d.z / length };
-					const float cosine = dot(toward, d);
-					if (cosine < kAligned) {
-						const float angle = -1.0f < cosine ? (1.0f <= cosine ? 0.0f : std::acos(cosine)) : kPi;
-						V n{ toward.z * d.y - toward.y * d.z, toward.x * d.z - toward.z * d.x, toward.y * d.x - toward.x * d.y };
-						const float nLength = std::sqrt(n.y * n.y + n.x * n.x + n.z * n.z);
-						n = nLength <= kShort ? V{} : V{ n.x / nLength, n.y / nLength, n.z / nLength };
-						const float sn = std::sin(angle), c = std::cos(angle), k = 1.0f - c;
-						const float xy = n.y * n.x * k, xz = n.z * n.x * k, yz = n.z * n.y * k;
-						const float q[3][3]{ { n.x * n.x * k + c, n.z * sn + xy, xz - n.y * sn }, { xy - n.z * sn, n.y * n.y * k + c, n.x * sn + yz },
-							{ n.y * sn + xz, yz - n.x * sn, n.z * n.z * k + c } };
-						const auto apply = [&](const V& v) {
-							return V{ q[0][0] * v.x + q[0][1] * v.y + q[0][2] * v.z, q[1][0] * v.x + q[1][1] * v.y + q[1][2] * v.z, q[2][0] * v.x + q[2][1] * v.y + q[2][2] * v.z };
-						};
-						toward = d;
-						up = apply(up);
-						right = apply(right);
-					}
-				}
-			}
-			const V a = inFrame(toward, base), u = inFrame(up, base), r = inFrame(right, base);
-			RE::NiMatrix3 m;  // the identity
-			if (!turned) {
-			} else if (mode == 0 || mode == 3) {
-				// ALWAYS_FACE_CAMERA, ALWAYS_FACE_CENTER: about the toward axis until the right axis has no base-frame y.
-				const float length = std::sqrt(r.y * r.y + u.y * u.y);
-				V x, y;
-				if (length <= kShort) {
-					x = { -r.x, -r.y, -r.z };
-					y = { -u.x, -u.y, -u.z };
-				} else {
-					const float c = u.y / length, sn = -(r.y / length);
-					x = { r.x * c + u.x * sn, r.y * c + u.y * sn, r.z * c + u.z * sn };
-					y = { u.x * c - r.x * sn, u.y * c - r.y * sn, u.z * c - r.z * sn };
-				}
-				m = columns(x, y, a);
-			} else if (mode == 2 || mode == 4) {
-				// RIGID_FACE_CAMERA, RIGID_FACE_CENTER: the camera's axes exactly.
-				m = columns(r, u, a);
-			} else if (mode == 1) {
-				// ROTATE_ABOUT_UP: about the base's y toward the camera.
-				const V d = inFrame(V{ a_camera.eye.x - pivot.x, a_camera.eye.y - pivot.y, a_camera.eye.z - pivot.z }, base);
-				const float length = std::sqrt(d.z * d.z + d.x * d.x);
-				if (kFlat <= length)
-					m = columns({ d.z / length, 0.0f, -(d.x / length) }, { 0.0f, 1.0f, 0.0f }, { d.x / length, 0.0f, d.z / length });
-			} else if (mode == 5) {
-				// BSROTATE_ABOUT_UP: the base rotation dropped, about the world's z toward the camera.
-				base = RE::NiMatrix3();
-				const float dx = a_camera.eye.x - pivot.x, dy = a_camera.eye.y - pivot.y;
-				const float length = std::sqrt(dy * dy + dx * dx);
-				if (kFlat <= length)
-					m = columns({ -(dy / length), dx / length, 0.0f }, { dx / length, dy / length, 0.0f }, { 0.0f, 0.0f, 1.0f });
-			}
-			return base * m;
-		}
+		using PlacementRows::Viewer;
 
 		/** @brief A leaf's world below a billboard turned to a_camera: the turned node times the leaf's transform relative to it. */
 		RE::NiTransform TurnedWorld(const Billboard& a_node, const RE::NiTransform& a_relative, const Viewer& a_camera)
 		{
 			RE::NiTransform node = a_node.base;
-			node.rotate = BillboardRotation(a_node, a_camera);
+			node.rotate = PlacementRows::TurnedRotation(a_node.base.rotate, a_node.base.translate, a_node.mode, a_camera);
 			return node * a_relative;
 		}
 

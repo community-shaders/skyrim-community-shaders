@@ -991,7 +991,7 @@ namespace DCLF::Scene
 		}
 		r.kind = JoinResult::Kind::Joined;
 		if (r.classified)
-			KeyJoin(entry, layer, *propertyRecord, interior, r);
+			KeyJoin(layer, *propertyRecord, interior, r);
 		if (Extensions::AncestorValueOn() && entry.ancestorMapGeneration != ancestorMapGeneration) {
 			r.ancestorSet = true;
 			r.ancestorValue = Extensions::AncestorValue()->none;
@@ -1006,9 +1006,8 @@ namespace DCLF::Scene
 		}
 	}
 
-	void Coordinator::KeyJoin(const Tracked& a_entry, bool a_layer, const SceneCapture::PropertyRecord& a_property, bool a_interior, JoinResult& a_out) const
+	void Coordinator::KeyJoin(bool a_layer, const SceneCapture::PropertyRecord& a_property, bool a_interior, JoinResult& a_out) const
 	{
-		const Tracked& entry = a_entry;
 		auto& r = a_out;
 		const auto& decalBiasMode = frameDecalBias;
 		const auto& descriptors = r.descriptors;
@@ -1035,20 +1034,13 @@ namespace DCLF::Scene
 			rasterFlags |= ((decalBiasMode[descriptors.forwardDecalGroup & 3] & 15u) << kRasterDepthBiasShift) | kRasterDecalNudge;
 		if (descriptors.refraction)
 			rasterFlags |= PackRefractionRasterFlags(descriptors.refractionFalloff, descriptors.refractionClamp);
-		// A refraction key never draws its Lighting pipeline, so its spare bits hold a billboard mode instead.
-		if (!descriptors.port && descriptors.refraction) {
-			if (entry.parentReason == Ineligible::Billboard)
-				if (const std::int32_t mode = BillboardModeOf(entry); mode >= 0)
-					rasterFlags |= static_cast<std::uint32_t>(mode + 1) << kRasterRefractionBillboardShift;
-		} else if (!descriptors.port)
+		// A refraction key never draws its Lighting pipeline.
+		if (!descriptors.port && !descriptors.refraction)
 			rasterFlags |= Extensions::LightingKeyBitsOf(view) << kRasterLightingSpareShift;
 		const auto& family = Extensions::FamilyRulesOfKind(descriptors.port);
 		rasterFlags |= family.keyBit;
-		if (descriptors.port && family.keyBit && !family.turnedKeyBits)
+		if (descriptors.port && family.keyBit)
 			rasterFlags |= (descriptors.familyKeyBits & kProgramFamilySpareBits) << family.spareShift;
-		if (family.turnedKeyBits && entry.parentReason == Ineligible::Billboard)
-			if (const std::int32_t mode = BillboardModeOf(entry); mode >= 0)
-				rasterFlags |= static_cast<std::uint32_t>(mode + 1) << family.spareShift;
 		if ((family.keyBit & (kRasterEffect | kRasterParticleShader)) && alpha && LinearLighting::DecodesSourceAlpha(a_property.flags, alpha->flags))
 			rasterFlags |= kRasterSourceAlphaBlend;
 		// The runtime descriptors are the permutation block's, as MakeJoinPipeline writes it.

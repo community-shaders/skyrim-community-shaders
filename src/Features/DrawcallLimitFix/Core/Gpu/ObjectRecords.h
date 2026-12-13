@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneWrites.h"
 #include "Simulation/Publication.h"
 #include "Simulation/PublicationTimes.h"
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -43,7 +45,7 @@ namespace DCLF::WriterPublish
 		float transform[28]{};           // BindlessPlacement's world, previousWorld and bound
 		std::uint64_t seq = 0;           // the publish it is of, across all objects: whether it is older than a removal
 		std::uint32_t order = 0;         // the read it is of, of this geometry: the highest is the newest
-		bool previousTransform = false;  // false for a billboard leaf
+		PlacementRows::Turn turn;        // under billboards, whose unturned values transform holds then
 		bool moving = false;             // world differs from the previous world the draw uses
 		bool drawnIsWorld = false;       // the draw's previous world is the current one (LOD)
 		// The rate its values step at: Main for a main-thread write in a pass that runs no lane step, Lane otherwise (the lane's jobs,
@@ -230,7 +232,7 @@ namespace DCLF::WriterPublish
 				// A record whose values the table has changes no row: its mover does not come due. No reader has those of a geometry that left.
 				const auto left = gone->find(geometry);
 				const bool same = slot.order && (left == gone->end() || slot.seq > left->second) && std::memcmp(slot.transform, record.transform, sizeof(record.transform)) == 0 &&
-				                  slot.previousTransform == record.previousTransform && slot.moving == record.moving && slot.drawnIsWorld == record.drawnIsWorld;
+				                  PlacementRows::SameTurn(slot.turn, record.turn) && slot.moving == record.moving && slot.drawnIsWorld == record.drawnIsWorld;
 				slot = record;
 				counts.merged.fetch_add(1, std::memory_order_relaxed);
 				if (same)
@@ -271,17 +273,18 @@ namespace DCLF::WriterPublish
 			{
 				float transform[28];
 				std::uint64_t serial;
-				std::uint8_t previousTransform, moving, drawnIsWorld, clock, main, unused[3];
+				std::uint8_t moving, drawnIsWorld, clock, main, unused[4];
 			} all{};
 			static_assert(sizeof(all) == 128);  // no padding: its bytes are hashed
 			std::memcpy(all.transform, a_record.transform, sizeof(all.transform));
 			all.serial = a_serial;
-			all.previousTransform = a_record.previousTransform;
 			all.moving = a_record.moving;
 			all.drawnIsWorld = a_record.drawnIsWorld;
 			all.clock = static_cast<std::uint8_t>(a_record.clock);
 			all.main = a_main;
-			return ankerl::unordered_dense::hash<std::string_view>{}({ reinterpret_cast<const char*>(&all), sizeof(all) });
+			const auto hash = [](const void* a_data, std::size_t a_bytes) { return ankerl::unordered_dense::hash<std::string_view>{}({ static_cast<const char*>(a_data), a_bytes }); };
+			const auto of = hash(&all, sizeof(all));
+			return a_record.turn ? of ^ std::rotl(hash(a_record.turn->data(), a_record.turn->size() * sizeof(PlacementRows::TurnRows::value_type)), 1) : of;
 		}
 
 		// Records published since the last take: the lane's (sealed at the sync point) and the main thread's (taken at every take).

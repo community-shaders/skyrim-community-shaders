@@ -28,7 +28,6 @@ namespace DCLF::Extensions
 		bool depthSegment = true;      // false for ForwardOrDecal and DeferredRanges, with no depth segment input or Z-prepass bucket
 		bool deferredRanges = false;   // DeferredRanges: drawn only by the deferred ranges, view bit kViewWater
 		bool rootViewsForwardOnly = false;
-		bool turnedKeyBits = false;
 		std::uint32_t projectedPassBit = 0;  // 0 means no ProjectedUV binding
 		Api::ProgramFamilyContribution::Records records;
 	};
