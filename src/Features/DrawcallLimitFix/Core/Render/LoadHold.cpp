@@ -840,6 +840,23 @@ namespace DCLF::LoadHold
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		/**
+		* @brief UIMessageQueue's search for a queued message of a menu and type (SE 80060 / AE 82168). The HUD drops its messages while the
+		* loading menu is open, unless the menu's close is queued. The coordinator queues the HUD's refresh (its modes, the crosshair, the
+		* activate prompt's key) with the close, so a close the hold keeps still counts as queued.
+		*/
+		struct QueuedMessage
+		{
+			static bool thunk(RE::UIMessageQueue* a_queue, const RE::BSFixedString& a_menu, RE::UI_MESSAGE_TYPE a_type)
+			{
+				if (a_type == RE::UI_MESSAGE_TYPE::kHide && state.load(std::memory_order_acquire) != HoldState::Idle && withMenu.load(std::memory_order_relaxed) &&
+					a_menu.c_str() && std::string_view(a_menu.c_str()) == RE::LoadingMenu::MENU_NAME)
+					return true;
+				return func(a_queue, a_menu, a_type);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 	}
 
 	void Install()
@@ -857,6 +874,7 @@ namespace DCLF::LoadHold
 		stl::write_thunk_call<LoadingMenuClose>(close);
 		stl::write_thunk_call<MistMenuFadeOut>(mistFade);
 		stl::write_thunk_call<MistMenuHide>(mistHide);
+		stl::detour_thunk<QueuedMessage>(REL::RelocationID(80060, 82168));
 		logger::info("[DCLF] load hold installed: the loading menu stays up after each load until DCLF draws its objects");
 	}
 }

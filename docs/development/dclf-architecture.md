@@ -284,7 +284,9 @@ objects, so nothing pops in and no frame is black.
     (+0x211: `UIMessageQueue::AddMessage("Loading Menu", kHide)`, before `SetLoadingScreenActive(false)` at +0x401). The hold keeps that
     message and posts it itself when it ends. The menu keeps presenting through the engine's own path (the main thread's frames draw
     it over the world, as during its fade-out), and it pauses the game (its flags 0x20803: kPausesGame, no kFreezeFrameBackground, so
-    `Main::Draw` still renders the world under it: AE `FUN_140643c00` takes the freeze-frame branch only for flag 0x20).
+    `Main::Draw` still renders the world under it: AE `FUN_140643c00` takes the freeze-frame branch only for flag 0x20). The HUD
+    drops its messages while the loading menu is open unless the menu's close is queued, and the coordinator queues the HUD's refresh
+    with the close, so `UIMessageQueue`'s search (SE 80060 / AE 82168) answers that the kept close is queued.
 -   **The world's frames run under it.** From the world's first frame start under the kept menu (`LoadHold::OnFrameStart`), the load
     is done: `FrameView::IsLoadingScreenUp` answers false (`LoadHold::MenuHeld`), so those frames build the tables, the coordinator
     walks the load's cells, the culls' membership joins and the claims are published and installed as in any frame. The loading
