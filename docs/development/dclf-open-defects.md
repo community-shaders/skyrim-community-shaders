@@ -32,6 +32,14 @@ These fixes are merged. Each still needs the check named.
     drawn by the forward epoch in every graph mode. **Check:** the forward pipelines' second target for write mode 1
     against the engine's (the TAA mask): a flame over the water shows no trail. Also an SE 1.5.97 run: the writer's vtable
     slot 0x2C and the root's address are unchecked there.
+-   **Particle systems that emit by distance** (`BSPSysLODModifier`). The modifier scales emission and particle size by the
+    LOD metric on the system's fade node. DCLF wrote that metric only with a fade's events, so a system last seen from afar
+    emitted nothing up close. The modifier's hook (`Features/Fades/FadeWriters.cpp`) now stores the current metric first,
+    for every system with the modifier. It was only seen working on Karstaag's torches. Nobody has counted which common
+    effects carry the modifier, or compared any of them with D3D11. **Check:** search the game's meshes for
+    `BSPSysLODModifier` blocks (torches, fires, waterfalls, spells). Then, in one scene, walk up to two or three of those
+    effects from far away in D3D11, guest and native: the same amount and size of particles up close. Particles are
+    random, so compare the look, not pixels.
 -   **Simulation lane on AE 1.7.104.** Sites, struct offsets, job lists and the rewritten garbage job were compared in
     code only. **Check:** a 1.7.104 native run: `[Lane] installed` and `[Lane] tail:` lines, no gate line, no fatal.
 -   **Native sun glare at the eave.** **Check:** `sun-glare`'s eave shot (partial occlusion); native's glare is a little
@@ -366,6 +374,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     in pairs. BuildDraws writes a visibility word only from an input's `objectIndex`, so the GPU's input list named slots
     the CPU's builds did not, and the word did not come from the installed publication's inputs as copied. If real, it
     draws freed objects' records for those frames. **Next:** see whether it still fires after the re-baseline.
+-   **Set parity counts no draws at all in native Vulkan (`<- SET PARITY`).** With `dclf.parity=true` every window says the
+    whole set is "drawn by nobody" (about 8,000 objects a frame) with "0 depth draws, 0 colour draws", while the picture is
+    right. The check, not the drawing, looks broken. Seen on one build on an RX 7800 XT, cause not looked for. **Next:**
+    see whether anything still writes the visibility words the check reads back in this mode.
 -   **Loaded terrain blocks drawn with another technique than the engine's.** `Block (x, 0)` draws with DCLF's MTLandLODBlend (19) where
     the engine's pass was MTLand (8), about 900 draws a window when both drew the frame. A real difference, not chased.
 -   **Native D3D12 reports writes in flight on two queues, and `core-validation` still passes.** One run logs 1,000 to 8,000
