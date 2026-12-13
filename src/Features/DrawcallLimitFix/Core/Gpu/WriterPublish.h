@@ -6,7 +6,6 @@
 #include <ankerl/unordered_dense.h>
 
 #include <array>
-#include <functional>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -23,9 +22,9 @@ namespace RE
 }
 
 /**
-* @brief Writers publish what they moved.
+* @brief Writers publish what they moved: the actor and object families of the simulation publication (further down), and a diagnostic.
 *
-* A diagnostic (CS_WRITER_OBSERVE=1, off by default; nothing is hooked without it). At the end of each engine writer CS hooks, the
+* The diagnostic (CS_WRITER_OBSERVE=1, off by default; its own hooks are not written without it). At the end of each engine writer CS hooks, the
 * placement rows of the movers it moved are copied into a CS-owned record per geometry, tagged with a sequence number. The records
 * are keyed by FrameValues' move keys: a writer's key (its reference or node) names the movers whose rows it publishes.
 *
@@ -108,7 +107,7 @@ namespace DCLF::WriterPublish
 	using TransformFn = bool (*)(const RE::BSGeometry&, BindlessPlacement& a_row, bool& a_moving, bool& a_drawnIsWorld);
 	void SetTransformSampler(TransformFn a_sample);
 
-	/** @brief The frame values chain: a keyed mover's keys and target. Returns the index generation the keys are in (0 when not indexing). */
+	/** @brief The frame values chain: a keyed mover's keys and target. Returns the index generation the keys are in. */
 	std::uint64_t Index(std::span<const void* const> a_keys, const Target& a_target);
 	/**
 	* @brief Before a source lets its references go: one target of a_geometry under each key, the one with a_rows when there are
@@ -124,7 +123,7 @@ namespace DCLF::WriterPublish
 	void OnMoved(const void* a_key, std::uint32_t a_swfWriter, std::uint32_t a_keyKind);
 	/** @brief Any thread, after the write: a DCLF feature's writer moved what a_key names (the object family). */
 	void OnReservedMove(const void* a_key);
-	/** @brief Any thread: Havok wrote a_node's transform from its rigid body (observe mode and the object family). */
+	/** @brief Any thread: Havok wrote a_node's transform from its rigid body (the object family and the diagnostic). */
 	void OnHavokNode(const RE::NiAVObject* a_node);
 
 	/** @brief The sampling job, after its plans are applied and before its items: the records written since the last job. */
@@ -134,7 +133,7 @@ namespace DCLF::WriterPublish
 	/** @brief The sampling job, after the due movers: a slice of the records whose movers were not due. */
 	void ObserveIdle();
 
-	// ---- The actor family of the simulation publication (CS_SIM_SNAPSHOT) ----
+	// ---- The actor family of the simulation publication ----
 	//
 	// Each NPC publishes at the end of its per-actor world pass job (Non render-safe AI's body, SE 40367 / AE 41381, which also runs a
 	// ridden mount's), the player at the end of its 3D update (SE 39446 / AE 40522, which also runs its mount's), and an actor whose
@@ -178,8 +177,6 @@ namespace DCLF::WriterPublish
 		const void* skinPartition = nullptr;       // the skin's partition when sampled, a key
 		std::uint32_t skinUnplanned = 0;           // publishes in a row that read another skin than the plan's, whose capture the first asked for
 		bool bonesStale = false;                   // no palette: a skin kept from the actor's earlier 3D (its bones may be freed), or one with an unbound bone
-		std::uint32_t bonesAt = 0;                 // observe: the first bone in ActorRecord::bones
-		std::uint32_t bones = 0;                   // observe: the bones captured
 		std::shared_ptr<const void> surface;       // the surface sampler's value (Advanced Skin's material inputs), or null
 		bool rows = true;                          // false: no transform or palette was sampled (a surface only)
 	};
@@ -196,7 +193,6 @@ namespace DCLF::WriterPublish
 		Simulation::Publication::Clock clock = Simulation::Publication::Clock::Lane;
 		std::vector<ActorGeometry> geometries;  // by geometry address
 		std::vector<std::array<float, 4>> palette;
-		std::vector<RE::NiTransform> bones;  // observe only
 		ActorVitals vitals;
 		// Grass Collision: the actor's collision bodies' world centres and radii, in its walk's order. hasBodies is false when the
 		// body sampler is off.
@@ -234,11 +230,8 @@ namespace DCLF::WriterPublish
 		}
 	};
 
-	/** @brief At plugin load, after Simulation::Publication::Install: the actor family's hooks when it publishes. */
+	/** @brief At plugin load, after Simulation::Publication::Install: the actor family's hooks. */
 	void InstallActors();
-
-	/** @brief The actor family publishes records (CS_SIM_SNAPSHOT observe or free). Any thread. */
-	bool PublishesActorRecords();
 
 	/**
 	* @brief Grass Collision's sampler: an actor's collision bodies (world centre, radius) into a_out. False when it publishes none.
@@ -254,10 +247,7 @@ namespace DCLF::WriterPublish
 	using SurfaceFn = std::shared_ptr<const void> (*)(RE::BSGeometry& a_geometry, const std::shared_ptr<const void>& a_previous);
 	void SetSurfaceSampler(SurfaceFn a_sample);
 
-	/** @brief Observe mode: a_actor's newest record (sealed or not), or null. Any thread. */
-	std::shared_ptr<const ActorRecord> NewestActorRecord(const void* a_actor);
-
-	/** @brief The actor readers outside FrameValues, for their observe and read counters. */
+	/** @brief The actor readers outside FrameValues, for their read counters. */
 	enum class ActorReader : std::uint8_t
 	{
 		GrassBodies,   // Grass Collision's bodies and position
@@ -267,60 +257,29 @@ namespace DCLF::WriterPublish
 		kCount
 	};
 
-	/** @brief What a reader's check or read found. */
+	/** @brief What a reader's read found. */
 	enum class ReaderCheck : std::uint8_t
 	{
-		Match,         // observe: the live read equals the newest record
-		Mismatch,      // observe: it differs (logged by NoteReaderMismatch)
-		Pending,       // observe: it differs, and the actor waits for the sync point's republish
-		Ahead,         // observe: it differs while the lane's tail runs: the live value is a step its writer has not published yet
-		NoRecord,      // the actor or geometry has no record: read live
-		NoField,       // the record has no value for this reader (its sampler was off): read live
-		FromRecord,    // free: the value came from the record
+		NoRecord,    // the actor or geometry has no record
+		FromRecord,  // the value came from the record
 		kCount
 	};
 
 	/** @brief A reader's count. Any thread. */
 	void NoteReader(ActorReader a_reader, ReaderCheck a_check, std::uint64_t a_count = 1);
-	/**
-	* @brief A reader's mismatch, logged for the first few of each reader. a_formID names its actor. A pending republish and a read beside the
-	* lane's tail (the live value ahead of the actor's publish) are counted apart.
-	*/
-	void NoteReaderMismatch(ActorReader a_reader, std::uint32_t a_formID, const std::string& a_detail);
-	/** @brief Observe mode: a reader's read with no record, tallied by a_name (the first 64 names) for the stats line. Any thread. */
-	void NoteReaderMiss(ActorReader a_reader, const std::string& a_name, const std::function<std::string()>& a_detail = {});
-	/** @brief Observe mode, for logs: what the index and the newest record hold for a_geometry under a_actor. Any thread. */
-	std::string DescribeIndexed(const void* a_actor, const RE::BSGeometry* a_geometry);
-	/** @brief A record's source, for logs. */
-	const char* SourceName(ActorSource a_source);
-	/** @brief Whether a_formID's actor waits for the sync point's republish (another writer updated its root). Any thread. */
-	bool ActorRepublishPending(std::uint32_t a_formID);
-
-	/** @brief The step's actor table when the actor family reads (CS_SIM_SNAPSHOT=free), else null. */
+	/** @brief The step's actor table. Null without a step. */
 	const ActorTable* ReadActors(const Simulation::Publication::Step* a_step);
 
-	/**
-	* @brief The sampling job, observe mode: a listed actor geometry's live row (transform half and flags) and bones against its newest
-	* record. Nothing when it has none. a_sealed (the step the job took) counts how often the newest record is not sealed yet.
-	*/
-	void ObserveActorRow(const RE::BSGeometry& a_geometry, const BindlessPlacement& a_row, bool a_previousTransform, bool a_moving, bool a_drawnIsWorld,
-		const ActorTable* a_sealed);
-	/**
-	* @brief The sampling job, observe mode: the engine's palette halves of a_geometry against CS's: the record's current, and as previous
-	* a_lastCurrent (the block's last written current, when the block continues) or the record's current.
-	*/
-	void ObserveActorPalette(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float* a_engineCurrent, const float* a_enginePrevious,
-		const float* a_lastCurrent);
 	/**
 	* @brief In a write hook, on the writer's thread, with a_geometry in the world: its skin palette from its bones' world transforms
 	* now (3 float4 rows a bone), into a_out. False without skin data or bones, or with an unbound bone (a_out empty). The actor
 	* family samples its skins the same way.
 	*/
 	bool SamplePaletteRows(const RE::BSGeometry& a_geometry, std::vector<std::array<float, 4>>& a_out);
-	/** @brief The sampling job, free: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
+	/** @brief The sampling job: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
 	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord);
 
-	// ---- The object family of the simulation publication (CS_SIM_SNAPSHOT) ----
+	// ---- The object family of the simulation publication ----
 	//
 	// A geometry FrameValues draws that no actor owns publishes its placement row's transform half (world, previous world, bound) and
 	// flags when a writer moved it, on the writer's thread after the write:
@@ -374,14 +333,6 @@ namespace DCLF::WriterPublish
 		kCount
 	};
 
-	/** @brief A shader property's controlled shading inputs, published after a material controller updated it. */
-	struct PropertyRecord
-	{
-		ControlledShading values;
-		std::uint64_t seq = 0;  // publish order, across all objects and properties
-		Controller controller = Controller::LightingFloat;
-	};
-
 	/** @brief The object family's table in a Simulation::Publication::Step. */
 	struct ObjectTable
 	{
@@ -394,12 +345,6 @@ namespace DCLF::WriterPublish
 		std::uint64_t version = 0;               // one more for every table made
 		std::uint64_t after = 0;                 // the version this table was made from
 		std::shared_ptr<const std::vector<const RE::BSGeometry*>> changed;  // geometries whose record is new since `after`
-		// Controlled properties: as of the last seal, and the main thread's since.
-		using Properties = ankerl::unordered_dense::map<const RE::BSShaderProperty*, PropertyRecord>;
-		std::shared_ptr<const Properties> propertiesSealed, propertiesMain;
-
-		/** @brief a_property's newest record, or null. */
-		const PropertyRecord* FindProperty(const RE::BSShaderProperty* a_property) const;
 
 		/** @brief a_geometry's newest record, or null. */
 		const ObjectRecord* Find(const RE::BSGeometry* a_geometry) const;
@@ -414,48 +359,32 @@ namespace DCLF::WriterPublish
 		}
 	};
 
-	/** @brief At plugin load, after Simulation::Publication::Install: the object family's hooks when it publishes. */
+	/** @brief At plugin load, after Simulation::Publication::Install: the object family's hooks. */
 	void InstallObjects();
-	/** @brief With the scene events (SceneWriterFramework elected): the object family's SWF call events when it publishes. */
+	/** @brief With the scene events (SceneWriterFramework elected): the object family's SWF call events. */
 	void SubscribeObjectWriters();
 
-	/** @brief The step's object table when the object family reads (CS_SIM_SNAPSHOT=free), else null. */
+	/** @brief The step's object table. Null without a step. */
 	const ObjectTable* ReadObjects(const Simulation::Publication::Step* a_step);
 
-	/**
-	* @brief The sampling job, observe mode: a listed geometry that no actor owns, its live row (transform half and flags) against its
-	* newest object record. a_mover: a writer's key made it due (a due mover without a record is counted by name). a_sealed is the
-	* step the job took.
-	*/
-	void ObserveObjectRow(const RE::BSGeometry& a_geometry, const BindlessPlacement& a_row, bool a_previousTransform, bool a_moving, bool a_drawnIsWorld,
-		bool a_mover, const ObjectTable* a_sealed);
-	/** @brief The sampling job, free: a listed geometry's row came from an object record. */
+	/** @brief The sampling job: a listed geometry's row came from an object record. */
 	void NoteObjectRead();
 	/**
-	* @brief The shading sample, observe mode: a_property's live controlled inputs against its newest record, when it has one. a_sealed is the
-	* step the job took.
-	*/
-	void ObserveProperty(const RE::BSShaderProperty& a_property, const ObjectTable* a_sealed);
-	/**
-	* @brief Free: a_property's newest published controlled inputs, sealed or not (latest wins, as ParticleSnapshots). False when it has
+	* @brief a_property's newest published controlled inputs, sealed or not (latest wins, as ParticleSnapshots). False when it has
 	* none. Any thread.
 	*/
 	bool NewestProperty(const RE::BSShaderProperty* a_property, ControlledShading& a_out);
-	/** @brief The texcoord readers (TextureTransforms' frame start, the shadow build) read texcoord records. Any thread. */
-	bool ReadsTexcoords();
 	/**
-	* @brief Free: a_material's texcoord offset (xy) and scale (zw) in TexcoordOffset buffer a_buffer, as a reader that captured
-	* a_buffer with a_flips (Simulation::Lane::TextureFlips) sees it: from the newest record a float controller published at or before
+	* @brief a_material's texcoord offset (xy) and scale (zw) in TexcoordOffset buffer a_buffer, as a reader that captured
+	* a_buffer with a_flips (Simulation::TextureFlips) sees it: from the newest record a float controller published at or before
 	* that flip. False when no controller wrote the material in the last few flips: read it live (its buffers hold the same values). Any
 	* thread.
 	*/
 	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out);
 	/** @brief Whether a_material's newest texcoord record holds different values in its two buffers: 1 or 0, -1 without a record. Any thread. */
 	int TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material);
-	/** @brief Observe mode, where the live read is safe (the copy group): a_live (buffer a_buffer at a_flips) against the records. */
-	void ObserveTexcoords(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, const float (&a_live)[4]);
-	/** @brief The shading sample, free: a slot's controlled inputs came from a property record. */
+	/** @brief The shading sample: a slot's controlled inputs came from a property record. */
 	void NotePropertyRead();
-	/** @brief The sampling job, free: movers made due by changed records; a_all when the job missed a table and marked every record. */
+	/** @brief The sampling job: movers made due by changed records; a_all when the job missed a table and marked every record. */
 	void NoteObjectMarks(std::uint64_t a_changed, bool a_all);
 }

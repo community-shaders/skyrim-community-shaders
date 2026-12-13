@@ -6,7 +6,7 @@
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Utils/Switches.h"
-#include "Simulation/Physics.h"
+#include "Simulation/Lane/Physics.h"
 #include "Snapshot/Publication.h"
 #include "Testing/Testing.h"
 

@@ -20,13 +20,6 @@ namespace RenderGraph::Engine::MainTick
 	bool AddFirst(std::string_view a_name, std::function<void()> a_callback);
 
 	/**
-	* @brief AddFirst, but a_callback runs before every other callback, AddFirst ones included. For the update's copy group join: in an
-	* update without frame jobs (the simulation lane's main-only pass) the group can still read engine memory at the wait, and the
-	* AddFirst callbacks write it (the player's 3D update, the sky and particle jobs). At most one front callback.
-	*/
-	bool AddFront(std::string_view a_name, std::function<void()> a_callback);
-
-	/**
 	* @brief Add, but a_callback is skipped at a tick where engine frame jobs still run beside the main thread (the simulation lane's
 	* overlapped tail): it runs at the next tick without them. For callbacks that change engine state or let engine objects go.
 	* When every tick has jobs beside it (every pass steps the lane), the tick ends them once they are done, or waits for them after
@@ -47,7 +40,7 @@ namespace RenderGraph::Engine::MainTick
 	/** @brief How long the idle callbacks may be skipped before the tick waits for the jobs beside it. */
 	inline constexpr int kIdleStarvedMs = 100;
 
-	/** @brief The simulation lane's hooks (Simulation/Lane.cpp). Main thread, at plugin load. */
+	/** @brief The simulation lane's hooks (Simulation/Lane/Lane.cpp). Main thread, at plugin load. */
 	void SetWaitHook(WaitHook a_hook, BusyTest a_busy, IdleJoin a_join);
 
 	/**

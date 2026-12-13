@@ -47,33 +47,34 @@
 #include <mutex>
 #include <unordered_map>
 
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValueMoves.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneValues.h"
-#include "PoseWatch.h"
-#include "Simulation/Lane.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SkinPartitionWatch.h"
-#include "RenderGraph/Async/Retirement.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValueMoves.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesScatter.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneValues.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Snapshot/CopyGroup.h"
-#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 #include "Features/Upscaling.h"
+#include "PoseWatch.h"
+#include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameStaging.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesScatter.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Step.h"
+#include "Snapshot/CopyGroup.h"
+#include <ORGModuleServices/ElasticCapacity.h>
+#include <ORGModuleServices/GrowthPolicy.h>
 #include <OpenRenderGraph/Host/GpuPoint.h>
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Render/LatchBlock.h>
 #include <Render/Runtime/IUploadService.h>
 #include <Resources/Buffers/Buffer.h>
-#include <ORGModuleServices/ElasticCapacity.h>
-#include <ORGModuleServices/GrowthPolicy.h>
 #include <rhi.h>
 #include <rhi_interop.h>
 
@@ -105,7 +106,6 @@ namespace DCLF
 		// A listed root's bound for the sun entry test, or an unbounded sphere.
 		void StoreListedRoot(const RE::NiAVObject* a_node, float (&a_out)[4])
 		{
-			Engine::LiveReads::Note(Engine::LiveReads::Site::ListedRootBound);
 			if (a_node && a_node->worldBound.radius >= 0.0f) {
 				const auto& bound = a_node->worldBound;
 				a_out[0] = bound.center.x;
@@ -120,7 +120,6 @@ namespace DCLF
 
 		void StoreFadeNode(const RE::NiAVObject& a_geometry, const RE::BSShaderProperty* a_property, float (&a_out)[4])
 		{
-			Engine::LiveReads::Note(Engine::LiveReads::Site::FadeNode);
 			const auto node = LodFadeNodeOf(a_geometry, a_property);
 			std::memcpy(a_out, node.data(), sizeof(a_out));
 		}
@@ -152,7 +151,6 @@ namespace DCLF
 		Ancestors AncestorsOf(const RE::NiAVObject& a_object, const void* a_fadeNode)
 		{
 			static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
-			Engine::LiveReads::Note(Engine::LiveReads::Site::Ancestors);
 			Ancestors out;
 			for (auto* node = a_object.parent; node; node = node->parent) {
 				if (!out.ordered && node->GetRTTI() == orderedRtti.get())
@@ -166,7 +164,6 @@ namespace DCLF
 		void StoreForwardSort(const RE::BSGeometry& a_geometry, float (&a_out)[4])
 		{
 			a_out[0] = a_out[1] = a_out[2] = a_out[3] = 0.0f;
-			Engine::LiveReads::Note(Engine::LiveReads::Site::ForwardSort);
 			const auto& data = a_geometry.GetGeometryRuntimeData();
 			const auto* alpha = data.alphaProperty.get();
 			bool blended = alpha && (alpha->alphaFlags & 1);
@@ -213,7 +210,6 @@ namespace DCLF
 		/** @brief SampleRow's transform half: world, previousWorld and bound. False for a billboard leaf. */
 		bool SampleTransformHalf(const RE::BSGeometry& a_geometry, BindlessPlacement& a_out)
 		{
-			Engine::LiveReads::Note(Engine::LiveReads::Site::Transform);
 			StoreTransform(a_geometry.world, a_out.world);
 			// Render flag 0x10 means the previous transform is the current one (SetupGeometry).
 			if (GeometryPort::kMainPassRenderFlags & 0x10)
@@ -270,23 +266,13 @@ namespace DCLF
 		using Plan = PlacementPlan;
 		using PaletteRow = FrameValues::PaletteRow;
 
-		/**
-		 * @brief Whether a_node is on a_object's parent chain: from the scene family's structure when it publishes (a miss is counted and
-		 * answers no), else read live. a_node is never dereferenced.
-		 */
+		/** @brief Whether a_node is on a_object's parent chain, from the scene tree. A miss is counted and answers no. a_node is never dereferenced. */
 		bool Under(const RE::NiAVObject& a_object, const void* a_node)
 		{
-			if (ScenePublish::Publishing()) {
-				bool under = false;
-				if (ScenePublish::OnChainOf(&a_object, a_node, under) == ScenePublish::ChainState::Unknown)
-					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::OnChain, &a_object, [&] { return Engine::LiveReads::Describe(&a_object, "hidden body test"); });
-				return under;
-			}
-			Engine::LiveReads::Note(Engine::LiveReads::Site::Under);
-			for (const RE::NiAVObject* at = &a_object; at; at = at->parent)
-				if (at == a_node)
-					return true;
-			return false;
+			bool under = false;
+			if (ScenePublish::OnChainOf(&a_object, a_node, under) == ScenePublish::ChainState::Unknown)
+				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::OnChain, &a_object, [&] { return Engine::LiveReads::Describe(&a_object, "hidden body test"); });
+			return under;
 		}
 
 		/**
@@ -326,7 +312,7 @@ namespace DCLF
 			return composed;
 		}
 
-		/** @brief The row's other half from the scene family's record (free), and the layer's row from the row. */
+		/** @brief The row's other half from the scene family's record, and the layer's row from the row. */
 		void ApplyOtherHalf(const ScenePublish::OtherHalf& a_record, bool a_layer, BindlessPlacement& a_row, BindlessPlacement& a_layerRow)
 		{
 			std::memcpy(a_row.sunEntry, a_record.half, sizeof(a_record.half));
@@ -336,74 +322,26 @@ namespace DCLF
 			}
 		}
 
-		/**
-		 * @brief SampleRow for a_item, and its layer's row. False when the row's PreviousWorld is a billboard's base, not a transform.
-		 * With a_scene (free) the other half comes from the scene family's record instead of the engine.
-		 */
-		bool SampleItem(const Plan::Item& a_item, BindlessPlacement& a_row, BindlessPlacement& a_layer, const ScenePublish::OtherHalf* a_scene = nullptr)
+		/** @brief a_item's row and its layer's: the transform half from a record (an actor's, an object's or a placement) and the other half from a_scene. */
+		void ItemFromRecords(const Plan::Item& a_item, const float (&a_transform)[28], const ScenePublish::OtherHalf& a_scene, BindlessPlacement& a_row, BindlessPlacement& a_layer)
 		{
-			const auto& geometry = *a_item.geometry;
-			if (a_scene) {
-				const bool transform = SampleTransformHalf(geometry, a_row);
-				ApplyOtherHalf(*a_scene, a_item.layerSlot != kNoObjectSlot, a_row, a_layer);
-				return transform;
-			}
-			const bool transform = FrameValues::SampleRow(geometry, a_item.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), a_row);
-			if (a_item.layerSlot != kNoObjectSlot) {
-				a_layer = a_row;
-				StoreFadeNode(geometry, LayerPropertyOf(geometry), a_layer.lodFadeNode);
-			}
-			return transform;
-		}
-
-		/**
-		 * @brief SampleItem with the transform half from a record of the simulation publication (an actor's or an object's): the other
-		 * half comes from the scene family's record (a_scene) or is read live. Returns a_previousTransform.
-		 */
-		bool SampleItemPublished(const Plan::Item& a_item, const float (&a_transform)[28], bool a_previousTransform, BindlessPlacement& a_row, BindlessPlacement& a_layer,
-			const ScenePublish::OtherHalf* a_scene)
-		{
-			const auto& geometry = *a_item.geometry;
 			static_assert(sizeof(a_transform) == offsetof(BindlessPlacement, sunEntry));
 			std::memcpy(&a_row, a_transform, sizeof(a_transform));
-			if (a_scene) {
-				ApplyOtherHalf(*a_scene, a_item.layerSlot != kNoObjectSlot, a_row, a_layer);
-				return a_previousTransform;
-			}
-			SampleOtherHalf(geometry, a_item.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), a_row);
-			if (a_item.layerSlot != kNoObjectSlot) {
-				a_layer = a_row;
-				StoreFadeNode(geometry, LayerPropertyOf(geometry), a_layer.lodFadeNode);
-			}
-			return a_previousTransform;
+			ApplyOtherHalf(a_scene, a_item.layerSlot != kNoObjectSlot, a_row, a_layer);
 		}
 
 		/**
-		 * @brief SampleItem for a class item whose rows its class writes (a particle system): the class places world, previous world and
-		 * bound from its own snapshot (FinishDeferred), so the transform half is never read. It starts from a_last, the slot's last row
-		 * (zeros for a new block, whose palette draws nothing until its first snapshot). The other half comes from the scene family's
-		 * record, or is read live without one.
+		 * @brief a_item's row and its layer's with the transform half of a_last, the slot's last row, or zeros for a new block: for a class item,
+		 * whose class places world, previous world and bound from its own snapshot (FinishDeferred) and whose palette draws nothing until its first
+		 * one, and for an item with no placement yet.
 		 */
-		void SampleItemDeferred(const Plan::Item& a_item, const BindlessPlacement* a_last, BindlessPlacement& a_row, BindlessPlacement& a_layer,
-			const ScenePublish::OtherHalf* a_scene)
+		void ItemFromLast(const Plan::Item& a_item, const BindlessPlacement* a_last, const ScenePublish::OtherHalf& a_scene, BindlessPlacement& a_row, BindlessPlacement& a_layer)
 		{
-			if (a_last)
-				a_row = *a_last;
-			else
-				a_row = {};
-			if (a_scene) {
-				ApplyOtherHalf(*a_scene, a_item.layerSlot != kNoObjectSlot, a_row, a_layer);
-				return;
-			}
-			const auto& geometry = *a_item.geometry;
-			SampleOtherHalf(geometry, a_item.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), a_row);
-			if (a_item.layerSlot != kNoObjectSlot) {
-				a_layer = a_row;
-				StoreFadeNode(geometry, LayerPropertyOf(geometry), a_layer.lodFadeNode);
-			}
+			a_row = a_last ? *a_last : BindlessPlacement{};
+			ApplyOtherHalf(a_scene, a_item.layerSlot != kNoObjectSlot, a_row, a_layer);
 		}
 
-		/** @brief WriterPublish's sampler: what SampleListed reads of a mover, on the writer's thread. */
+		/** @brief The writers' diagnostic's sampler (CS_WRITER_OBSERVE): a mover's row and its layer's, on the writer's thread. */
 		void SamplePublished(const WriterPublish::Target& a_target, WriterPublish::Sample& a_out)
 		{
 			const auto& geometry = *a_target.geometry;
@@ -420,41 +358,18 @@ namespace DCLF
 		/**
 		 * @brief The move keys an object answers to: itself, every reference on its chain, or every node above it if there is none, and its
 		 * nearest ordered node. A superset of the scene pass's keys, so the producer samples whatever the light path would. From the scene
-		 * family's chain facts when it publishes (a miss is counted and keys the object by itself), else read live. Returns the form ID of the
-		 * actor that owns the object, or 0.
+		 * family's chain facts: a miss is counted and keys the object by itself. Returns the form ID of the actor that owns the object, or 0.
 		 */
 		RE::FormID KeysOf(const RE::NiAVObject& a_object, std::vector<const void*>& a_out)
 		{
-			if (ScenePublish::Publishing()) {
-				ScenePublish::ChainFacts facts;
-				if (ScenePublish::ChainFactsOf(&a_object, facts) != ScenePublish::ChainState::Unknown) {
-					a_out = std::move(facts.keys);
-					return facts.ownerType == RE::FormType::ActorCharacter ? facts.ownerID : 0;
-				}
-				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, &a_object, [&] { return Engine::LiveReads::Describe(&a_object, "move keys"); });
-				a_out.assign(1, &a_object);
-				return 0;
+			ScenePublish::ChainFacts facts;
+			if (ScenePublish::ChainFactsOf(&a_object, facts) != ScenePublish::ChainState::Unknown) {
+				a_out = std::move(facts.keys);
+				return facts.ownerType == RE::FormType::ActorCharacter ? facts.ownerID : 0;
 			}
-			Engine::LiveReads::Note(Engine::LiveReads::Site::KeysOf);
-			a_out.clear();
-			a_out.push_back(&a_object);
-			bool reference = false;
-			RE::FormID actorID = 0;
-			for (const RE::NiAVObject* at = &a_object; at; at = at->parent)
-				if (const auto* owner = at->GetUserData()) {
-					if (!std::exchange(reference, true) && owner->GetFormType() == RE::FormType::ActorCharacter)
-						actorID = owner->GetFormID();
-					a_out.push_back(owner);
-				}
-			if (!reference)
-				for (const RE::NiAVObject* at = a_object.parent; at; at = at->parent)
-					a_out.push_back(at);
-			// Writers that move the ordered node's bound without moving the leaf key the node, so key it too.
-			if (const auto* ordered = AncestorsOf(a_object, nullptr).ordered)
-				a_out.push_back(ordered);
-			std::sort(a_out.begin(), a_out.end());
-			a_out.erase(std::unique(a_out.begin(), a_out.end()), a_out.end());
-			return actorID;
+			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, &a_object, [&] { return Engine::LiveReads::Describe(&a_object, "move keys"); });
+			a_out.assign(1, &a_object);
+			return 0;
 		}
 
 		// Engine references go to the retire queue, let go on the main thread.
@@ -659,7 +574,7 @@ namespace DCLF
 		// By slot, written by the sampling job for the rows it writes. Staging moves them into the staged rows and clears them.
 		std::vector<std::uint8_t> rowPrevious;
 		// Which clock a written row's values step on, for the presentation blend. No clock: the
-		// row is read live or is a class item's, and draws its newest value. A first-person member's row blends in the first-person
+		// row has no actor or object record, and draws its newest value. A first-person member's row blends in the first-person
 		// camera's space. The player's third-person rows and skins take the render's body turn (FrameCamera::PlayerBodyTurn).
 		enum RowClock : std::uint8_t
 		{
@@ -940,10 +855,10 @@ namespace DCLF
 		// The simulation lane's NPC generation of the last sampling job when it was a main-only pass's, else 0. Two main-only
 		// jobs of one generation have no lane step between them, so only the player can have changed.
 		std::uint64_t lastMainOnlyGeneration = 0;
-		// Free: each actor's record the last job saw, so a newly sealed record makes the actor's movers due.
+		// Each actor's record the last job saw, so a newly sealed record makes the actor's movers due.
 		std::uint64_t actorsVersionSeen = 0;
-		std::uint64_t objectsVersionSeen = 0;  // free: the last object table the producer marked movers from
-		std::uint64_t sceneSeen = 0;           // free: the last scene table the producer marked rows from
+		std::uint64_t objectsVersionSeen = 0;  // the last object table the producer marked movers from
+		std::uint64_t sceneSeen = 0;           // the last scene table the producer marked rows from
 		// The kept set changed since the scene family was handed it.
 		bool keptChanged = true;
 		void HandKeptSet();
@@ -964,7 +879,7 @@ namespace DCLF
 
 		// Since the last report.
 		std::atomic<std::uint64_t> frames{ 0 }, sampled{ 0 }, rowsChanged{ 0 }, skins{ 0 }, paletteRowsChanged{ 0 }, shadingSampled{ 0 }, shadingChanged{ 0 },
-			wetnessChanged{ 0 }, defects{ 0 }, unplannedSkins{ 0 }, waitingSkins{ 0 }, runs{ 0 }, bytes{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
+			wetnessChanged{ 0 }, unplannedSkins{ 0 }, waitingSkins{ 0 }, runs{ 0 }, bytes{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
 		std::atomic<std::uint64_t> movers{ 0 }, moversDue{ 0 }, roots{ 0 }, rootsDue{ 0 }, moveKeys{ 0 }, moveNodes{ 0 }, npcSettlesSkipped{ 0 };
 		std::atomic<std::uint64_t> sampleUs{ 0 }, uploadUs{ 0 }, maxTotalUs{ 0 };
 		std::atomic<std::uint64_t> stagingReserved{ 0 }, stagingWriteUs{ 0 }, wholeResends{ 0 }, overflowUploads{ 0 }, fullReservations{ 0 };
@@ -1013,9 +928,9 @@ namespace DCLF
 			// A main-only pass of the decoupled simulation lane, and the lane's NPC generation then (0 otherwise).
 			bool mainOnly = false;
 			std::uint64_t npcGeneration = 0;
-			// The simulation publication's step the ticket's snapshot took (CS_SIM_SNAPSHOT), else null.
+			// The simulation publication's step the ticket's snapshot took.
 			std::shared_ptr<const Simulation::Publication::Step> sim;
-			// The job's scene table, set before it is dispatched (ValuesChain::Condition::Table). Null when the family does not publish.
+			// The job's scene table, set before it is dispatched (ValuesChain::Condition::Table). Null for an upload.
 			std::shared_ptr<const ScenePublish::SceneTable> scene;
 			// A sampling job's sample times (its snapshot's capture time, its step's lane time) for the presentation blend.
 			SampleTimes times;
@@ -1081,7 +996,7 @@ namespace DCLF
 			std::vector<HeldBlock> held;
 			// Rows and palette blocks with no good sample this time: their next good one starts anew.
 			std::vector<std::uint32_t> unsampledSlots, unsampledBlocks;
-			std::uint64_t skins = 0, defects = 0, unplannedSkins = 0, waitingSkins = 0;
+			std::uint64_t skins = 0, unplannedSkins = 0, waitingSkins = 0;
 			void Clear()
 			{
 				slots.clear();
@@ -1092,7 +1007,7 @@ namespace DCLF
 				held.clear();
 				unsampledSlots.clear();
 				unsampledBlocks.clear();
-				skins = defects = unplannedSkins = waitingSkins = 0;
+				skins = unplannedSkins = waitingSkins = 0;
 			}
 		};
 		// Producer scratch kept across frames so nothing allocates per frame once grown.
@@ -1111,16 +1026,9 @@ namespace DCLF
 			std::vector<ScenePublish::SampledWrite>& rowWrite;  // Impl::rowWrite
 			bool native = false;  // the drawn rows take previous values from what was drawn
 			const void* hiddenRoot = nullptr;  // the ticket hides the rows under this node (kHiddenBoundRadius)
-			const WriterPublish::ActorTable* actors = nullptr;  // free: the actor rows and palettes come from the job's step
-			const WriterPublish::ActorTable* observed = nullptr;  // observe mode: the job's step, to compare live reads with the newest records
-			bool observe = false;
-			const WriterPublish::ObjectTable* objects = nullptr;         // free: other movers' rows come from the job's step
-			const WriterPublish::ObjectTable* objectsObserved = nullptr;  // observe mode: the job's step
-			bool observeObjects = false;
-			const ScenePublish::SceneTable* scene = nullptr;          // free: the job's table, for what no actor or object record has
-			const ScenePublish::SceneTable* sceneObserved = nullptr;  // observe mode: the job's table
-			bool observeScene = false;
-			bool mainOnly = false;  // the job is a main-only pass's
+			const WriterPublish::ActorTable* actors = nullptr;    // the actors' rows and palettes, of the job's step
+			const WriterPublish::ObjectTable* objects = nullptr;  // other movers' rows, of the job's step
+			const ScenePublish::SceneTable& scene;                // the job's table, for what no actor or object record has
 			// The skin partitions RaceMenu is copying (SkinPartitionWatch): only an item holding one checks its skin for a swap.
 			const ankerl::unordered_dense::set<const void*>* watched = nullptr;
 		};
@@ -1495,8 +1403,6 @@ namespace DCLF
 
 	void FrameValues::Impl::KeyWrittenItems(const std::vector<Listed>& a_items)
 	{
-		if (!WriterPublish::PublishesActorRecords())
-			return;
 		++writtenJobs;
 		for (const auto& entry : a_items) {
 			const auto& item = *entry.item;
@@ -1512,23 +1418,13 @@ namespace DCLF
 			keptChanged = true;
 			// The nearest reference above the geometry names its owner (a key: compared, never followed).
 			RE::FormID actorID = 0;
-			if (ScenePublish::Publishing()) {
-				ScenePublish::ChainFacts facts;
-				if (ScenePublish::ChainFactsOf(item.geometry.get(), facts) != ScenePublish::ChainState::Unknown) {
-					if (facts.ownerType == RE::FormType::ActorCharacter)
-						kept.actor = facts.owner, actorID = facts.ownerID;
-				} else
-					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, item.geometry.get(),
-						[&] { return Engine::LiveReads::Describe(item.geometry.get(), "written item's owner"); });
-			} else {
-				Engine::LiveReads::Note(Engine::LiveReads::Site::WrittenOwner);
-				for (const RE::NiAVObject* at = item.geometry.get(); at; at = at->parent)
-					if (const auto* owner = at->GetUserData()) {
-						if (owner->GetFormType() == RE::FormType::ActorCharacter)
-							kept.actor = owner, actorID = owner->GetFormID();
-						break;
-					}
-			}
+			ScenePublish::ChainFacts facts;
+			if (ScenePublish::ChainFactsOf(item.geometry.get(), facts) != ScenePublish::ChainState::Unknown) {
+				if (facts.ownerType == RE::FormType::ActorCharacter)
+					kept.actor = facts.owner, actorID = facts.ownerID;
+			} else
+				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, item.geometry.get(),
+					[&] { return Engine::LiveReads::Describe(item.geometry.get(), "written item's owner"); });
 			if (kept.actor)
 				WriterPublish::Index({ &kept.actor, 1 }, { item.geometry.get(), item.listedRoot.get(), item.layerSlot != kNoObjectSlot, true, actorID, item.skinPartition, item.boneRows });
 		}
@@ -1884,7 +1780,7 @@ namespace DCLF
 
 	void FrameValues::Impl::HandKeptSet()
 	{
-		if (!std::exchange(keptChanged, false) || !ScenePublish::Publishing())
+		if (!std::exchange(keptChanged, false))
 			return;
 		DCLF_ZONE("CS.DCLF.FrameValues.SceneKept");
 		const auto start = std::chrono::steady_clock::now();
@@ -1931,17 +1827,10 @@ namespace DCLF
 	bool FrameValues::Impl::OwnedByPlayer(const RE::NiAVObject* a_object) const
 	{
 		static const void* const player = RE::PlayerCharacter::GetSingleton();
-		if (ScenePublish::Publishing()) {
-			ScenePublish::ChainFacts facts;
-			if (ScenePublish::ChainFactsOf(a_object, facts) != ScenePublish::ChainState::Unknown)
-				return facts.owner == player;
-			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, a_object, [&] { return Engine::LiveReads::Describe(a_object, "player ownership"); });
-			return false;
-		}
-		Engine::LiveReads::Note(Engine::LiveReads::Site::OwnedByPlayer);
-		for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
-			if (const void* owner = a_object->GetUserData())
-				return owner == player;
+		ScenePublish::ChainFacts facts;
+		if (ScenePublish::ChainFactsOf(a_object, facts) != ScenePublish::ChainState::Unknown)
+			return facts.owner == player;
+		Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, a_object, [&] { return Engine::LiveReads::Describe(a_object, "player ownership"); });
 		return false;
 	}
 
@@ -1983,14 +1872,10 @@ namespace DCLF
 			if (const auto it = keyIndex.find(key); it != keyIndex.end() && !it->second.movers.empty())
 				PoseWatch::OnMoveKey(key, PoseWatch::KeyStep::Mapped);
 		}
-		// Free: the job's records and table say what changed in them (below). The keys name writes that may have come after both: a row sampled
+		// The job's records and table say what changed in them (below). The keys name writes that may have come after both: a row sampled
 		// for one would take the old value, and nothing would make it due again.
-		const auto* scene = ScenePublish::Read(a_job.scene);
-		if (scene)
-			drainedKeys.clear();
-		for (const void* key : drainedKeys)
-			markKey(key);
-		// Free: the rows follow the records, which a step seals after the writers' keys were drained, so a record the job has not
+		drainedKeys.clear();
+		// The rows follow the records, which a step seals after the writers' keys were drained, so a record the job has not
 		// seen makes its actor's movers due (and they settle as keyed movers do).
 		if (const auto* actors = WriterPublish::ReadActors(a_job.sim.get()); actors && actors->actors && a_job.sim->version != actorsVersionSeen) {
 			actorsVersionSeen = a_job.sim->version;
@@ -2004,7 +1889,7 @@ namespace DCLF
 				}
 			});
 		}
-		// Free: the same for other movers' records. A table made from the one the producer saw last lists what changed; after a missed
+		// The same for other movers' records. A table made from the one the producer saw last lists what changed; after a missed
 		// table every record's mover comes due once.
 		if (const auto* objects = WriterPublish::ReadObjects(a_job.sim.get()); objects && objects->version != objectsVersionSeen) {
 			const bool all = objects->after != objectsVersionSeen;
@@ -2021,31 +1906,30 @@ namespace DCLF
 			objectsVersionSeen = objects->version;
 			WriterPublish::NoteObjectMarks(marked, all);
 		}
-		// Free: the same for what the rows read of the scene. A table lists what changed since the one before it; after a missed one everything
+		// The same for what the rows read of the scene. A table lists what changed since the one before it; after a missed one everything
 		// comes due once. A geometry with an actor's or object's row is due by its record.
-		if (scene)
-			ScenePublish::SinceSeen(
-				scene->number, sceneSeen, *scene,
-				[&](const ScenePublish::SceneTable& a_table) {
-					for (const void* key : *a_table.changed)
-						markKey(key);
-					const auto* actors = WriterPublish::ReadActors(a_job.sim.get());
-					const auto* objects = WriterPublish::ReadObjects(a_job.sim.get());
-					for (const void* geometry : *a_table.placed) {
-						const auto* published = actors ? actors->Find(static_cast<const RE::BSGeometry*>(geometry)) : nullptr;
-						if (!(published && published->rows) && !(objects && objects->Find(static_cast<const RE::BSGeometry*>(geometry))))
-							markKey(geometry);
-					}
-				},
-				[&] {
-					for (std::uint32_t m = 0; m < keptMovers.size(); ++m)
-						MarkMover(m);
-					for (std::uint32_t root = 0; root < keptRoots.size(); ++root)
-						MarkRoot(root);
-					for (auto& [slot, written] : writtenSlots)
-						if (!std::exchange(written.due, true))
-							dueWritten.push_back(slot);
-				});
+		ScenePublish::SinceSeen(
+			a_job.scene->number, sceneSeen, *a_job.scene,
+			[&](const ScenePublish::SceneTable& a_table) {
+				for (const void* key : *a_table.changed)
+					markKey(key);
+				const auto* actors = WriterPublish::ReadActors(a_job.sim.get());
+				const auto* objects = WriterPublish::ReadObjects(a_job.sim.get());
+				for (const void* geometry : *a_table.placed) {
+					const auto* published = actors ? actors->Find(static_cast<const RE::BSGeometry*>(geometry)) : nullptr;
+					if (!(published && published->rows) && !(objects && objects->Find(static_cast<const RE::BSGeometry*>(geometry))))
+						markKey(geometry);
+				}
+			},
+			[&] {
+				for (std::uint32_t m = 0; m < keptMovers.size(); ++m)
+					MarkMover(m);
+				for (std::uint32_t root = 0; root < keptRoots.size(); ++root)
+					MarkRoot(root);
+				for (auto& [slot, written] : writtenSlots)
+					if (!std::exchange(written.due, true))
+						dueWritten.push_back(slot);
+			});
 		// The ticket shows or hides the player's third-person body: every row under it changes, moved or not.
 		static const FrameGlobals kNoGlobals;
 		const auto& globals = a_job.globals ? *a_job.globals : kNoGlobals;
@@ -2197,13 +2081,8 @@ namespace DCLF
 		TracyCZoneN(sRoots0, "CS.DCLF.FV.S.MarkRootsAndRootView", true);
 		MarkSampledRoots();
 		const auto* simStep = a_job.sim.get();
-		const bool observeActors = Simulation::Publication::Observes(Simulation::Publication::Family::Actors);
-		const bool observeObjects = Simulation::Publication::Observes(Simulation::Publication::Family::Objects);
-		const bool observeScene = Simulation::Publication::Observes(Simulation::Publication::Family::Scene);
 		const SampleOut sampleOut{ out, paletteOut, rowPrevious, rowClock, rowWrite, Snapshot::FrameCamera::Owned(), hiddenRoot, WriterPublish::ReadActors(simStep),
-			observeActors && simStep ? simStep->Table<WriterPublish::ActorTable>() : nullptr, observeActors, WriterPublish::ReadObjects(simStep),
-			observeObjects && simStep ? simStep->Table<WriterPublish::ObjectTable>() : nullptr, observeObjects, ScenePublish::Read(a_job.scene),
-			ScenePublish::Observed(a_job.scene), observeScene, a_job.mainOnly, &watchedPartitions };
+			WriterPublish::ReadObjects(simStep), *a_job.scene, &watchedPartitions };
 		std::uint64_t rootViewMarked = 0, rootViewPaletteMarked = 0;
 		ApplyRootViewSamples(a_job, sampleOut, rootViewMarked, rootViewPaletteMarked);
 		auto& changed = sampleChanged;
@@ -2691,47 +2570,47 @@ namespace DCLF
 		bool changes = false;
 		// A billboard row's PreviousWorld holds its base rotation, bound radius and face mode (BillboardRow.h), never a previous transform.
 		bool previousTransform = false;
-		// Free: an actor's transform half and palette come from the simulation publication's record.
+		// An actor's transform half and palette come from the simulation publication's record.
 		const WriterPublish::ActorRecord* record = nullptr;
 		const WriterPublish::ActorGeometry* published = a_out.actors && !firstPerson && paletteClass == 0 ? a_out.actors->Find(item.geometry.get(), &record) : nullptr;
-		// A surface-only geometry (a skin slot keyed before FrameValues listed it) has no row in the record yet: read live.
+		// A surface-only geometry (a skin slot keyed before FrameValues listed it) has no row in the record yet.
 		if (published && !published->rows)
 			published = nullptr;
-		// Free: another mover's transform half comes from its object record.
+		// Another mover's transform half comes from its object record.
 		const WriterPublish::ObjectRecord* object = !published && a_out.objects && !firstPerson && paletteClass == 0 ? a_out.objects->Find(item.geometry.get()) : nullptr;
-		// Free: the transform half of a row no actor or object record carries.
+		// The transform half of a row no actor or object record carries.
 		const ScenePublish::Placement* placement = nullptr;
 		bool placementMoving = false;
-		// Free: the row's other half. Without one the row keeps its last (a new owner's row takes neutral values).
-		const bool sceneRecords = a_out.scene != nullptr;
-		ScenePublish::OtherHalf otherHalf;
-		const ScenePublish::OtherHalf* const scene = sceneRecords && !firstPerson ? &otherHalf : nullptr;
-		if (scene && !ComposeRow(*a_out.scene, item, item.listedRoot.get(), mover ? ScenePublish::ReadKind::Mover : ScenePublish::ReadKind::Written,
-						 mover ? "mover's other half" : "written item's other half", otherHalf)) {
+		// The row's other half. Without one the row keeps its last (a new owner's row takes neutral values).
+		ScenePublish::OtherHalf scene;
+		if (!firstPerson && !ComposeRow(a_out.scene, item, item.listedRoot.get(), mover ? ScenePublish::ReadKind::Mover : ScenePublish::ReadKind::Written,
+								mover ? "mover's other half" : "written item's other half", scene)) {
 			const bool lastLayer = own && item.layerSlot != kNoObjectSlot && item.layerSlot < out.size();
-			KeptOtherHalf(own ? &out[item.slot] : nullptr, lastLayer ? &out[item.layerSlot] : nullptr, otherHalf);
+			KeptOtherHalf(own ? &out[item.slot] : nullptr, lastLayer ? &out[item.layerSlot] : nullptr, scene);
 		}
 		if (firstPerson)
 			row = out[item.slot];
 		else {
 			if (published) {
-				previousTransform = SampleItemPublished(item, published->transform, published->previousTransform, row, layer, scene);
+				ItemFromRecords(item, published->transform, scene, row, layer);
+				previousTransform = published->previousTransform;
 				// The presentation measurement's watched bodies: the player's and the watched NPC's palette block.
 				if (published->paletteRows && item.boneRows && StallProbe::On())
 					StallProbe::OnActorPalette(record->formID, item.geometry.get(), item.boneOffset, item.boneRows);
-			}
-			else if (object) {
-				previousTransform = SampleItemPublished(item, object->transform, object->previousTransform, row, layer, scene);
+			} else if (object) {
+				ItemFromRecords(item, object->transform, scene, row, layer);
+				previousTransform = object->previousTransform;
 				WriterPublish::NoteObjectRead();
 			} else if (classItem)
-				SampleItemDeferred(item, own ? &out[item.slot] : nullptr, row, layer, scene);
-			else if (sceneRecords) {
-				// Free: the transform half from the table's placement, taken in the write hooks. With none, the row keeps its owner's
+				ItemFromLast(item, own ? &out[item.slot] : nullptr, scene, row, layer);
+			else {
+				// The transform half from the table's placement, taken in the write hooks. With none, the row keeps its owner's
 				// last transform (a new owner's stays empty and draws nothing) and its next good sample starts anew. A placement the world
 				// update has not written yet (Pending) is not a miss; with none at all the miss is counted.
-				const auto state = a_out.scene->PlacementOf(item.geometry.get(), placement);
+				const auto state = a_out.scene.PlacementOf(item.geometry.get(), placement);
 				if (placement) {
-					previousTransform = SampleItemPublished(item, placement->transform, placement->previousTransform, row, layer, scene);
+					ItemFromRecords(item, placement->transform, scene, row, layer);
+					previousTransform = placement->previousTransform;
 					// The write this row was sampled from last: the engine's next update copied its world to its previous world.
 					auto& last = a_out.rowWrite[item.slot];
 					if (!own)
@@ -2743,19 +2622,12 @@ namespace DCLF
 						std::memcpy(layer.previousWorld, layer.world, sizeof(layer.world));
 					}
 				} else {
-					SampleItemDeferred(item, own ? &out[item.slot] : nullptr, row, layer, scene);
+					ItemFromLast(item, own ? &out[item.slot] : nullptr, scene, row, layer);
 					a_mine.unsampledSlots.push_back(item.slot);
 					if (state == ScenePublish::ChainState::Unknown)
 						Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Placement, item.geometry.get(),
 							[&] { return Engine::LiveReads::Describe(item.geometry.get(), mover ? "mover's placement" : "written item's placement"); });
 				}
-			} else
-				previousTransform = SampleItem(item, row, layer, scene);
-			// Observe mode: the live other half against the job's table.
-			if (a_out.observeScene) {
-				const bool hasLayer = item.layerSlot != kNoObjectSlot;
-				ScenePublish::Observe(a_out.sceneObserved, ScenePublish::Site::Item, *item.geometry, item.listedRoot.get(), row.sunEntry,
-					hasLayer ? layer.lodFadeNode : nullptr, a_out.mainOnly);
 			}
 			if (a_out.hiddenRoot && Under(*item.geometry, a_out.hiddenRoot))
 				row.bound[3] = layer.bound[3] = kHiddenBoundRadius;
@@ -2770,32 +2642,18 @@ namespace DCLF
 		// repeated snapshot draws without motion and a render after skipped updates moves from what was really drawn. LOD keeps its current
 		// transform. The sampled row keeps the engine's, so settling works as in guest.
 		// A class item's row is placed by its class, with no previous transform, so it has neither flag to read.
-		const bool readsLive = !published && !object && !firstPerson && !classItem && !sceneRecords;
-		if (readsLive)
-			Engine::LiveReads::Note(Engine::LiveReads::Site::Moving);
 		const bool lodPrevious = published ? published->drawnIsWorld :
 		                         object    ? object->drawnIsWorld :
 		                         placement ? placement->drawnIsWorld :
-		                         readsLive ? &DrawnPreviousWorld(*item.geometry) == &item.geometry->world :
 		                                     false;
 		const bool drawnPrevious = previousTransform && continued && a_out.native && !lodPrevious && !(GeometryPort::kMainPassRenderFlags & 0x10);
 		const auto mode = drawnPrevious ? kDrawnPrevious : kSampledPrevious;
-		// The record's clock times the row for the presentation blend. A row read live has none and draws its newest value.
+		// The record's clock times the row for the presentation blend. A row with no actor or object record has none and draws its newest value.
 		const std::uint8_t clock = published && record ? ActorClockOf(*record) : object ? RowClockOf(object->clock) : kNoClock;
 		const bool moving = published ? published->moving :
 		                    object    ? object->moving :
 		                    placement ? placementMoving :
-		                    readsLive ? std::memcmp(&item.geometry->world, &DrawnPreviousWorld(*item.geometry), sizeof(RE::NiTransform)) != 0 :
 		                                false;
-		// Observe mode: the live row's transform half against the actor's or object's newest record, before the hidden root's radius.
-		if ((a_out.observe || a_out.observeObjects) && !firstPerson && paletteClass == 0) {
-			BindlessPlacement live;
-			const bool liveTransform = SampleTransformHalf(*item.geometry, live);
-			if (a_out.observe)
-				WriterPublish::ObserveActorRow(*item.geometry, live, liveTransform, moving, lodPrevious, a_out.observed);
-			if (a_out.observeObjects)
-				WriterPublish::ObserveObjectRow(*item.geometry, live, liveTransform, moving, lodPrevious, mover, a_out.objectsObserved);
-		}
 		if (settles && !firstPerson && moving)
 			a_mine.settling.push_back(&item);
 		// A particle snapshot's data is never read here. Its row waits for its class's write.
@@ -2926,16 +2784,6 @@ namespace DCLF
 		}
 	}
 
-	namespace
-	{
-		/** @brief A skin's palette read live with the engine's update (SkinPalettes::Sample), counted as a live read. */
-		bool SamplePaletteLive(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float*& a_current, const float*& a_previous)
-		{
-			Engine::LiveReads::Note(Engine::LiveReads::Site::SkinPalette);
-			return DCLF::SkinPalettes::Sample(a_geometry, a_rows, a_current, a_previous);
-		}
-	}
-
 	bool FrameValues::Impl::UnsampledPalette(const Plan::Item& a_item, bool a_own, const SampleOut& a_out, Changed& a_mine)
 	{
 		a_mine.unsampledBlocks.push_back(a_item.boneOffset);
@@ -2964,11 +2812,11 @@ namespace DCLF
 		const auto at = PaletteRowsOf(item.boneOffset, item.boneRows);
 		const bool lastKnown = a_continued && std::size_t(at.current) + item.boneRows <= a_out.paletteOut.size();
 		const float* lastCurrent = lastKnown ? a_out.paletteOut[at.current].v : nullptr;
-		// A palette from the record steps on its clock; one read live has none.
+		// An actor's palette steps on its record's clock; a placement's has none.
 		std::uint8_t clock = kNoClock;
 		const ScenePublish::Placement* placement = nullptr;
 		// The actor's record publishes no palette for a skin whose bones it could not read (one from an earlier 3D, or one with an unbound
-		// bone). Neither the record nor the live update is read then: the block keeps its owner's last rows, or a new owner's draws
+		// bone). The block then keeps its owner's last rows, or a new owner's draws
 		// nothing.
 		if (a_published && a_published->bonesStale)
 			return UnsampledPalette(item, a_own, a_out, a_mine);
@@ -2979,16 +2827,16 @@ namespace DCLF
 			++a_mine.unplannedSkins;
 		if (a_published && a_record && a_published->paletteRows == item.boneRows) {
 			clock = ActorClockOf(*a_record);
-			// Free: the record's palette is current, and previous is what the engine's update would have kept: the block's last
+			// The record's palette is current, and previous is what the engine's update would have kept: the block's last
 			// current (once a frame, as the sampling job runs once a frame), or the current itself for a new block.
 			current = a_record->palette[a_published->paletteAt].data();
 			previous = lastCurrent ? lastCurrent : current;
-		} else if (const auto placedState = a_out.scene ? a_out.scene->PlacementOf(&geometry, placement) : ScenePublish::ChainState::Unknown;
-				   placement && placement->palette && placement->palette->size() == item.boneRows) {
+		} else if (const auto placedState = a_out.scene.PlacementOf(&geometry, placement);
+			placement && placement->palette && placement->palette->size() == item.boneRows) {
 			// A skin no actor record carries: its palette from the placement its writers took, previous as for an actor's.
 			current = placement->palette->front().data();
 			previous = lastCurrent ? lastCurrent : current;
-		} else if (a_out.scene) {
+		} else {
 			// The skin was replaced by one with another bone count, and the plan still draws the old one, whose bones may be freed: the block
 			// waits for the new skin's plan as a stale one does. A plan that doesn't follow the capture its publish asked for is a miss.
 			constexpr std::uint32_t kSkinPlanPublishes = 64;
@@ -2996,20 +2844,16 @@ namespace DCLF
 				++a_mine.waitingSkins;
 				return UnsampledPalette(item, a_own, a_out, a_mine);
 			}
-			// Free, out of the world (it draws nothing), or placed before the world update wrote its bones: no palette yet.
+			// Out of the world (it draws nothing), or placed before the world update wrote its bones: no palette yet.
 			if (placedState == ScenePublish::ChainState::OutOfWorld || placedState == ScenePublish::ChainState::Pending)
 				return UnsampledPalette(item, a_own, a_out, a_mine);
-			// Free, no record: the miss is counted.
+			// No record: the miss is counted.
 			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Palette, &geometry, [&] {
 				return fmt::format("{} rows, actor record {} ({} rows), placement {}: {}", item.boneRows, a_record != nullptr, a_published ? a_published->paletteRows : 0u,
 					placement && placement->palette ? placement->palette->size() : 0u, Engine::LiveReads::Describe(&geometry, "skin"));
 			});
 			return UnsampledPalette(item, a_own, a_out, a_mine);
-		} else if (!SamplePaletteLive(geometry, item.boneRows, current, previous)) {
-			++a_mine.defects;
-			return UnsampledPalette(item, a_own, a_out, a_mine);
-		} else if (a_out.observe)
-			WriterPublish::ObserveActorPalette(geometry, item.boneRows, current, previous, lastCurrent);
+		}
 		// A new owner's first palette has no motion: its previous half is its current one.
 		if (!a_continued)
 			previous = current;
@@ -3032,53 +2876,26 @@ namespace DCLF
 			DCLF_ZONE("CS.DCLF.FrameValues.Roots");
 			for (std::size_t r = a_begin; r < a_end; ++r) {
 				const auto& root = keptRoots[dueRoots[r]];
-				// Read live only for a dependent without a record (or to observe).
-				float liveEntry[4];
-				bool liveRead = false;
-				const auto readLive = [&] {
-					if (!std::exchange(liveRead, true))
-						StoreListedRoot(root.root.get(), liveEntry);
-				};
 				for (const auto& dependent : root.dependents) {
 					// A dependent whose slot a plan released is stale: the slot may be another object's now.
 					if (dependent.firstPerson || dependent.slot >= out.size() || !dependent.geometry || Stale(rowOwners, dependent.slot, dependent.slotGeneration) ||
 						(dependent.layerSlot != kNoObjectSlot && Stale(rowOwners, dependent.layerSlot, dependent.layerGeneration)))
 						continue;
-					// Free: the sun entry and fade nodes come from the table. Without them the dependent's rows keep their values.
-					ScenePublish::OtherHalf otherHalf;
-					const auto* const scene = a_out.scene ? &otherHalf : nullptr;
-					if (scene && !ComposeRow(*a_out.scene, dependent, root.root.get(), ScenePublish::ReadKind::Root, "root dependent's other half", otherHalf))
+					// The sun entry and fade nodes come from the table. Without them the dependent's rows keep their values.
+					ScenePublish::OtherHalf scene;
+					if (!ComposeRow(a_out.scene, dependent, root.root.get(), ScenePublish::ReadKind::Root, "root dependent's other half", scene))
 						continue;
-					if (!scene || a_out.observeScene)
-						readLive();
-					const float* entry = scene ? scene->half : liveEntry;
-					const bool hasLayer = dependent.layerSlot != kNoObjectSlot;
-					if (a_out.observeScene) {
-						BindlessPlacement live{};
-						std::memcpy(live.sunEntry, liveEntry, sizeof(liveEntry));
-						StoreFadeNode(*dependent.geometry, dependent.geometry->GetGeometryRuntimeData().shaderProperty.get(), live.lodFadeNode);
-						float layerFade[4];
-						if (hasLayer)
-							StoreFadeNode(*dependent.geometry, LayerPropertyOf(*dependent.geometry), layerFade);
-						ScenePublish::Observe(a_out.sceneObserved, ScenePublish::Site::Root, *dependent.geometry, root.root.get(), live.sunEntry,
-							hasLayer ? layerFade : nullptr, a_out.mainOnly);
-					}
-					const auto write = [&](std::uint32_t a_slot, const RE::BSShaderProperty* a_property, bool a_layer) {
+					const auto write = [&](std::uint32_t a_slot, const float* a_fade) {
 						auto& row = out[a_slot];
-						float fade[4];
-						if (scene)
-							std::memcpy(fade, a_layer ? scene->layerFade : scene->half + 4, sizeof(fade));
-						else
-							StoreFadeNode(*dependent.geometry, a_property, fade);
-						if (std::memcmp(row.sunEntry, entry, sizeof(row.sunEntry)) == 0 && std::memcmp(row.lodFadeNode, fade, sizeof(fade)) == 0)
+						if (std::memcmp(row.sunEntry, scene.half, sizeof(row.sunEntry)) == 0 && std::memcmp(row.lodFadeNode, a_fade, sizeof(row.lodFadeNode)) == 0)
 							return;
-						std::memcpy(row.sunEntry, entry, sizeof(row.sunEntry));
-						std::memcpy(row.lodFadeNode, fade, sizeof(fade));
+						std::memcpy(row.sunEntry, scene.half, sizeof(row.sunEntry));
+						std::memcpy(row.lodFadeNode, a_fade, sizeof(row.lodFadeNode));
 						a_rootChanged[r].push_back(a_slot);
 					};
-					write(dependent.slot, scene ? nullptr : dependent.geometry->GetGeometryRuntimeData().shaderProperty.get(), false);
-					if (hasLayer && dependent.layerSlot < out.size())
-						write(dependent.layerSlot, scene ? nullptr : LayerPropertyOf(*dependent.geometry), true);
+					write(dependent.slot, scene.half + 4);
+					if (dependent.layerSlot != kNoObjectSlot && dependent.layerSlot < out.size())
+						write(dependent.layerSlot, scene.layerFade);
 				}
 			}
 		});
@@ -3102,7 +2919,6 @@ namespace DCLF
 				a_paletteMarked += count;
 			}
 			skins += chunk.skins;
-			defects += chunk.defects;
 			unplannedSkins += chunk.unplannedSkins;
 			waitingSkins += chunk.waitingSkins;
 			sampledBlocks.insert(sampledBlocks.end(), chunk.blocks.begin(), chunk.blocks.end());
@@ -3170,13 +2986,7 @@ namespace DCLF
 			shadingListed[item->slot] = 0;
 		constexpr std::size_t kGrain = 128;
 		std::vector<std::vector<std::uint32_t>> changed((items.size() + kGrain - 1) / kGrain);
-		// The simulation publication's object family: free takes the controllers' inputs from the newest property records, observe
-		// mode compares the live inputs with them.
-		const auto* simStep = a_job.sim.get();
-		const bool readProperties = WriterPublish::ReadObjects(simStep) != nullptr;
-		const bool observeProperties = Simulation::Publication::Observes(Simulation::Publication::Family::Objects);
-		const auto* observedProperties = observeProperties && simStep ? simStep->Table<WriterPublish::ObjectTable>() : nullptr;
-		const auto* scene = ScenePublish::Read(a_job.scene);
+		const auto& scene = *a_job.scene;
 		::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.Shading", items.size(), kGrain, [&](std::size_t a_begin, std::size_t a_end) {
 			DCLF_ZONE("CS.DCLF.FrameValues.Shading");
 			FrameGlobals::Scope scope(a_job.globals);
@@ -3184,37 +2994,31 @@ namespace DCLF
 			for (std::size_t i = a_begin; i < a_end; ++i) {
 				const auto& item = *items[i];
 				BindlessShading row = out[item.slot];
+				// What a material controller wrote last stands before the inputs the scene family has.
 				ControlledShading newest;
-				const bool controlled = readProperties && WriterPublish::NewestProperty(item.property.get(), newest);
+				const bool controlled = WriterPublish::NewestProperty(item.property.get(), newest);
 				ControlledShadingScope controlledScope(controlled ? &newest : nullptr);
 				if (controlled)
 					WriterPublish::NotePropertyRead();
-				if (observeProperties)
-					WriterPublish::ObserveProperty(*item.property.get(), observedProperties);
 				const auto& property = *item.property.get();
-				if (scene) {
-					// Free: the row from the inputs the property's write hooks recorded. With none, the row keeps its last values and the
-					// miss is counted.
-					LightingShadingInputs inputs;
-					const auto state = scene->ShadingOf(&property, item.geometry.get(), inputs);
-					// Out of the world it draws nothing: the row keeps its values.
-					if (state == ScenePublish::ChainState::OutOfWorld)
-						continue;
-					if (state != ScenePublish::ChainState::Known) {
-						Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Shading, &property,
-							[&] { return Engine::LiveReads::Describe(item.geometry.get(), "shading item's geometry"); });
-						continue;
-					}
-					if (const std::uint8_t port = Extensions::PortOfRtti(property.GetRTTI()))
-						Extensions::SamplePortShading(port, property, item.pass, item.member, row, &inputs);
-					else {
-						// A shading contribution's derive reads the copy of the fade node the main thread took (CaptureDeriveNodes).
-						const auto* fadeNode = item.fadeNodeCopy ? reinterpret_cast<const RE::BSFadeNode*>(item.fadeNodeCopy->data()) : nullptr;  // lifetime-ok: a CS-owned copy
-						SampleShadingFrom(inputs, property, fadeNode, item.pass, item.member, row);
-					}
-				} else {
-					Engine::LiveReads::Note(Engine::LiveReads::Site::Shading);
-					SampleShading(item.geometry.get(), property, item.pass, item.member, row);
+				// The row from the inputs the property's write hooks recorded. With none, the row keeps its last values and the
+				// miss is counted.
+				LightingShadingInputs inputs;
+				const auto state = scene.ShadingOf(&property, item.geometry.get(), inputs);
+				// Out of the world it draws nothing: the row keeps its values.
+				if (state == ScenePublish::ChainState::OutOfWorld)
+					continue;
+				if (state != ScenePublish::ChainState::Known) {
+					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Shading, &property,
+						[&] { return Engine::LiveReads::Describe(item.geometry.get(), "shading item's geometry"); });
+					continue;
+				}
+				if (const std::uint8_t port = Extensions::PortOfRtti(property.GetRTTI()))
+					Extensions::SamplePortShading(port, property, item.pass, item.member, row, &inputs);
+				else {
+					// A shading contribution's derive reads the copy of the fade node the main thread took (CaptureDeriveNodes).
+					const auto* fadeNode = item.fadeNodeCopy ? reinterpret_cast<const RE::BSFadeNode*>(item.fadeNodeCopy->data()) : nullptr;  // lifetime-ok: a CS-owned copy
+					SampleShadingFrom(inputs, property, fadeNode, item.pass, item.member, row);
 				}
 				// The shading fields come only from the captures below, not from SampleShading.
 				if (std::memcmp(&row, &out[item.slot], sizeof(row)) != 0) {
@@ -4416,7 +4220,7 @@ namespace DCLF
 			Api::FrameRowSetProducer producer;
 			producer.seq = a_job.seq;
 			producer.globals = a_job.globals.get();
-			producer.scene = ScenePublish::Read(a_job.scene);
+			producer.scene = a_job.scene.get();
 			producer.input = &part.input;
 			if (a_job.upload && kFrameValueBuffers + i < a_job.targets.size())
 				producer.rows = a_job.targets[kFrameValueBuffers + i].units;
@@ -4637,18 +4441,22 @@ namespace DCLF
 			sample.slotGeneration = a_item.slotGeneration;
 			sample.layerGeneration = a_item.layerGeneration;
 			sample.geometry = a_item.geometry.get();
-			sample.previousTransform = SampleItem(a_item, sample.row, sample.layer);
+			auto& geometry = *a_item.geometry;
+			sample.previousTransform = SampleRow(geometry, a_item.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), sample.row);
+			if (a_item.layerSlot != kNoObjectSlot) {
+				sample.layer = sample.row;
+				StoreFadeNode(geometry, LayerPropertyOf(geometry), sample.layer.lodFadeNode);
+			}
 			if (!a_item.boneRows)
 				return;
 			sample.boneOffset = a_item.boneOffset;
 			sample.boneRows = a_item.boneRows;
 			sample.blockGeneration = a_item.blockGeneration;
-			auto& geometry = *a_item.geometry;
 			if (a_item.skinPartition && std::ranges::find(watched, a_item.skinPartition) != watched.end())
 				SkinPartitionWatch::NoteHolder(&geometry, a_item.skinPartition);
 			const float* current = nullptr;
 			const float* previous = nullptr;
-			if (!SamplePaletteLive(geometry, a_item.boneRows, current, previous))
+			if (!DCLF::SkinPalettes::Sample(geometry, a_item.boneRows, current, previous))
 				return;
 			const auto* currentRows = reinterpret_cast<const PaletteRow*>(current);
 			const auto* previousRows = reinterpret_cast<const PaletteRow*>(previous);
@@ -4765,7 +4573,7 @@ namespace DCLF
 				job.shadingSlots = std::max<std::size_t>(job.shadingSlots, std::size_t(value.slot) + 1);
 		job.globals = a_globals;
 		job.mainOnly = Simulation::Lane::MainOnlyPass();
-		job.npcGeneration = job.mainOnly ? Simulation::Lane::NpcGeneration() : 0;
+		job.npcGeneration = job.mainOnly ? Simulation::NpcGeneration() : 0;
 		job.sim = kickBuilding ? kickBuilding->sim : nullptr;
 		// The presentation blend's sample times: Main records at the snapshot's capture, Lane records at their step's lane time. None while
 		// the snapshot has Motion Interpolation off. The snapshot's main camera is taken either way: first-person members are placed by
@@ -5222,7 +5030,6 @@ namespace DCLF
 		c.sampleUs = s.sampleUs.exchange(0);
 		c.uploadUs = s.uploadUs.exchange(0);
 		c.maxTotalUs = s.maxTotalUs.exchange(0);
-		c.defects = s.defects.exchange(0);
 		c.unplannedSkins = s.unplannedSkins.exchange(0);
 		c.waitingSkins = s.waitingSkins.exchange(0);
 		c.failures = s.failures.exchange(0);

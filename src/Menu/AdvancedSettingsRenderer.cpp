@@ -20,15 +20,16 @@
 #include "Menu/Icons/helpers/IconFonts.h"
 #include "Menu/MenuIcons.h"
 #include "ShaderCache.h"
-#include "Simulation/Lane.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Step.h"
 #include "Snapshot/PresentationClock.h"
 #include "State.h"
 #include "Util.h"
+#include "Utils/DebugSection.h"
 #include "Utils/Format.h"
 #include "Utils/GameThread.h"
 #include "Utils/MenuState.h"
 #include "Utils/Switches.h"
-#include "Utils/DebugSection.h"
 #include "Utils/UI.h"
 #include "Vram/Debug.h"
 #include "Vram/VramLedger.h"
@@ -147,16 +148,17 @@ void AdvancedSettingsRenderer::RenderCompilerSection()
 void AdvancedSettingsRenderer::RenderSimulationSection()
 {
 	Util::SectionCard card("##Simulation", ICON_TI_SETTINGS, T("menu.advanced.simulation", "Simulation Lane"));
-	const bool available = Simulation::Lane::Available();
 	{
-		const Util::DisableGuard disable(!available);
-		bool decoupled = Simulation::Lane::GetMode() == Simulation::Lane::Mode::Decoupled;
+		bool decoupled = Simulation::Setting() == Simulation::Variant::Lane;
 		if (ImGui::Checkbox(T("menu.advanced.simulation_decoupled", "Decouple NPC Simulation"), &decoupled))
-			Simulation::Lane::SetMode(decoupled ? Simulation::Lane::Mode::Decoupled : Simulation::Lane::Mode::Lockstep);
+			Simulation::SetSetting(decoupled ? Simulation::Variant::Lane : Simulation::Variant::EngineUpdate);
 		Util::SettingHint(T("menu.advanced.simulation_decoupled_hint",
 			"Steps non-player characters, physics, scripts and the world at the rate below, while your character, the camera, input and "
 			"menus update as fast as the game runs. Many animating characters then no longer slow down your own updates. "
-			"Turn it off to step everything together, as the game does without Community Shaders."));
+			"Turn it off to step everything together, as the game does without Community Shaders. A change takes a restart."));
+	}
+	{
+		const Util::DisableGuard disable(Simulation::Running() != Simulation::Variant::Lane);
 		auto rate = static_cast<int>(Simulation::Lane::GetRate());
 		if (ImGui::SliderInt(T("menu.advanced.simulation_rate", "NPC Simulation Rate"), &rate, static_cast<int>(Simulation::Lane::kRateMin),
 				static_cast<int>(Simulation::Lane::kRateMax), "%d Hz", ImGuiSliderFlags_AlwaysClamp))
@@ -164,8 +166,6 @@ void AdvancedSettingsRenderer::RenderSimulationSection()
 		Util::SettingHint(T("menu.advanced.simulation_rate_hint",
 			"How many times a second non-player characters and the world are stepped when decoupled. Higher is smoother and costs more."));
 	}
-	if (!available)
-		ImGui::TextDisabled("%s", T("menu.advanced.simulation_unavailable", "Not available on this game version: everything steps together."));
 
 	namespace Presentation = Snapshot::PresentationClock;
 	const bool native = Presentation::Available();

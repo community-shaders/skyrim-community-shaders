@@ -8,19 +8,14 @@
 /**
 * @brief The simulation publication.
 *
-* Engine writers publish what CS draws into CS-owned tables, one per writer family, and CS's readers read those tables instead of
-* engine memory. Lane writers (job threads) fill the step being built; the step is sealed whole at the lane's sync point (in lockstep,
-* every update), and readers take the newest sealed step, latest wins. Main-thread writers (the player's 3D update) publish into the
-* step at once: the next Take carries them. Snapshot::Build stores Take()'s step in FrameSnapshot::sim, so DCLF's game half, the copy
-* group's members and the render side read one pointer.
+* Engine writers publish what CS draws into CS-owned tables, one per writer family, and those tables are the one source of CS's
+* readers, with and without the simulation lane (Step.h). A step's writers (job threads) fill the step being built; it is sealed
+* whole at the sync point, and readers take the newest sealed step, latest wins. Main-thread writers (the player's 3D update)
+* publish into the step at once: the next Take carries them. Snapshot::Build stores Take()'s step in FrameSnapshot::sim, so DCLF's
+* game half, the copy group's members and the render side read one pointer.
 *
-* CS_SIM_SNAPSHOT selects the mode: free (the default; readers read the publication) or observe (a diagnostic: readers read the engine and
-* compare each read with the newest record, counting mismatches; with no lock left, those live reads race the lane's writers). Neither
-* holds the engine's writers: the stages are released at the capture's end, no read window opens but the physics plugins', there is
-* no update-end join and no guest stage-5 hold; the copy group's structure walks run at the lane's sync point
-* (CopyGroup::SubmitStructure), and the scene family seeds its records at in-world attaches. Where the lane is not installed (an unchecked
-* runtime, or Main::Update's sites patched by another plugin) no step is sealed: the mode is Off, readers read the engine, and the copy group's
-* gate holds the engine's later writers instead (Snapshot/CopyGroup.h).
+* Nothing holds the engine's writers for CS's reads: the stages are released at the capture's end, and the jobs that walk the scene's
+* structure run at the sync point (CopyGroup::SubmitStructure).
 *
 * A family's interface:
 * - Define the family's table type with `static constexpr Family kFamily`. Tables are immutable once in a step; a reader holds the step.
@@ -32,13 +27,6 @@
 */
 namespace Simulation::Publication
 {
-	enum class Mode : std::uint8_t
-	{
-		Off,  // the lane is not installed: no publication
-		Observe,
-		Free
-	};
-
 	enum class Family : std::uint8_t
 	{
 		Actors,
@@ -58,18 +46,6 @@ namespace Simulation::Publication
 		Lane
 	};
 
-	/** @brief CS_SIM_SNAPSHOT, read once; Off where the lane is not installed. Any thread. */
-	Mode GetMode() noexcept;
-
-	/** @brief The family's writers publish: observe or free. Any thread. */
-	bool Publishes(Family a_family) noexcept;
-	/** @brief The family's readers compare live reads with the records (observe). Any thread. */
-	bool Observes(Family a_family) noexcept;
-	/** @brief The family's readers read the records (free). Any thread. */
-	bool Reads(Family a_family) noexcept;
-	/** @brief The publication runs (free or observe): nothing holds the engine's writers for CS's reads. False only where the lane is not installed. Any thread. */
-	bool Free() noexcept;
-
 	const char* Name(Family a_family) noexcept;
 
 	/** @brief A published step: each family's table. Immutable. */
@@ -77,8 +53,8 @@ namespace Simulation::Publication
 	{
 		std::uint64_t id = 0;       // lane steps sealed before it was made: the step whose writes it holds
 		std::uint64_t version = 0;  // one more for every step made (seals and main-thread publishes)
-		// The lane step whose writes it holds (Lane::SyncPoint, through Seal). Copied by Take.
-		double time = 0.0;          // the lane's own time: the real seconds of every lane step sealed so far, each capped as the lane caps it
+		// The step whose writes it holds (SyncPoint, through Seal). Copied by Take.
+		double time = 0.0;          // the simulation's own time: the real seconds of every step sealed so far, each capped as its variant caps it
 		float seconds = 0.0f;       // the step's game seconds (the frame delta its jobs saw)
 		std::int64_t sealNs = 0;    // steady_clock (QPC) nanoseconds at the seal
 
@@ -106,22 +82,27 @@ namespace Simulation::Publication
 	/** @brief At install, before the first Take. */
 	void RegisterFamily(Family a_family, const Hooks& a_hooks);
 
-	/**
-	* @brief Main thread, at the lane's sync point (every update in lockstep): the lane step's tables are sealed. a_game and a_real are the
-	* step's game and real seconds (Lane::SyncPoint's).
-	*/
+	/** @brief Main thread, at the sync point: the step's tables are sealed. a_game and a_real are its game and real seconds. */
 	void Seal(float a_game, float a_real);
 
-	/** @brief Main thread, at the frame snapshot's build: the newest sealed step with the main thread's records. Null when off. */
+	/** @brief Main thread, at the frame snapshot's build: the newest sealed step with the main thread's records. */
 	std::shared_ptr<const Step> Take();
 
-	/** @brief The step Take returned last. Any thread. Null when off. */
+	/** @brief The step Take returned last, null before the first. Any thread. */
 	std::shared_ptr<const Step> Newest();
 
 	/** @brief Lane steps sealed so far. Main thread. */
 	std::uint64_t SealedSteps() noexcept;
 
-	/** @brief At plugin load, after Simulation::Lane::Install: reads the switches. */
+	/**
+	* @brief At install: a_callback runs on the main thread at the capture, before Take. HDT-SMP's bone writes are done there and, with
+	* the lane, the tail's writers still wait, so it may read what HDT-SMP wrote. One slot.
+	*/
+	void SetBeforeCapture(void (*a_callback)());
+	/** @brief Main thread, first at the capture: runs it. */
+	void CaptureBegins();
+
+	/** @brief At plugin load, after Simulation::Install. */
 	void Install();
 
 	/** @brief The [SimPub] line. Any thread. */

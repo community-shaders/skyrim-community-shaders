@@ -58,25 +58,13 @@ namespace DCLF::Draws
 		}
 
 		/**
-		 * @brief The texture-transform buffer the frame reads. The engine flips it each frame in Main::Update. Under texcoord records it
-		 * is the frame capture's.
-		 */
-		std::uint32_t ShadowTransformBuffer(const ShadowInputs& a_in)
-		{
-			if (a_in.texcoordRecords)
-				return a_in.textureBuffer;
-			const auto* shaderState = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState);
-			return shaderState ? (shaderState->textureTransformCurrentBuffer & 1) : 0u;
-		}
-
-		/**
 		 * @brief The material's texcoord offset in xy and scale in zw. Read it now, not during the walk, because the float
 		 * controllers move it between Main::Draw and BeforeShadowMaps. They write the buffer the frame does not read.
 		 */
 		std::array<float, 4> ShadowTexcoord(const RE::BSShaderMaterial& a_material, std::uint32_t a_buffer, const ShadowInputs& a_in)
 		{
 			// A material a float controller wrote in the last few flips reads its record; any other holds one value in both buffers.
-			if (std::array<float, 4> recorded; a_in.texcoordRecords && WriterPublish::TexcoordsAt(&a_material, a_buffer, a_in.textureFlips, recorded))
+			if (std::array<float, 4> recorded; WriterPublish::TexcoordsAt(&a_material, a_buffer, a_in.textureFlips, recorded))
 				return recorded;
 			return { a_material.texCoordOffset[a_buffer].x, a_material.texCoordOffset[a_buffer].y, a_material.texCoordScale[a_buffer].x,
 				a_material.texCoordScale[a_buffer].y };
@@ -87,7 +75,7 @@ namespace DCLF::Draws
 		 * after its last move, so the value from both buffers reaches the row.
 		 */
 		template <class MarkRow>
-		void WatchTransformMoves(ShadowKept& k, std::uint64_t a_build, bool a_records, MarkRow&& a_markRow)
+		void WatchTransformMoves(ShadowKept& k, std::uint64_t a_build, MarkRow&& a_markRow)
 		{
 			std::vector<const RE::BSShaderMaterial*> moved;
 			const bool lost = Extensions::DrainTransformMoves(moved);
@@ -110,13 +98,10 @@ namespace DCLF::Draws
 			for (std::size_t w = 0; w < k.transformWatch.size();) {
 				const std::uint32_t slot = k.transformWatch[w];
 				const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(k.slotMaterial[slot]);
-				// Under texcoord records the newest record says whether the buffers differ; a material without one is not moving.
+				// The newest record says whether the buffers differ; a material without one is not moving.
 				const auto buffersDiffer = [&] {
-					if (a_records) {
-						const int differ = WriterPublish::TexcoordBuffersDiffer(material);
-						if (differ >= 0)
-							return differ == 1;
-					}
+					if (const int differ = WriterPublish::TexcoordBuffersDiffer(material); differ >= 0)
+						return differ == 1;
 					return material->texCoordOffset[0] != material->texCoordOffset[1] || material->texCoordScale[0] != material->texCoordScale[1];
 				};
 				const bool keep = material && k.transformWatchBuild[slot] && (a_build - k.transformWatchBuild[slot] <= 2 || buffersDiffer());
@@ -490,7 +475,7 @@ namespace DCLF::Draws
 					if (k.slotMaterial[slot])
 						b.MarkRow(slot);
 			}
-			WatchTransformMoves(k, b.build, b.in.texcoordRecords, [&](std::uint32_t a_slot) { b.MarkRow(a_slot); });
+			WatchTransformMoves(k, b.build, [&](std::uint32_t a_slot) { b.MarkRow(a_slot); });
 			// A slot whose texture is not resolved stays dirty for the next build.
 			for (std::size_t d = 0; d < k.rowDirty.size();) {
 				const std::uint32_t slot = k.rowDirty[d];
@@ -616,7 +601,7 @@ namespace DCLF::Draws
 			k.slotOwner.emplace_back();
 		}
 		b.WriteRow(0, a_plain);
-		b.transformBuffer = ShadowTransformBuffer(b.in);
+		b.transformBuffer = b.in.textureBuffer;
 
 		if (k.heldModes.size() < objects)
 			k.heldModes.resize(objects, 0);
@@ -929,7 +914,7 @@ namespace DCLF::Draws
 					continue;
 				}
 				ShadowMaterialRow row;
-				row.texcoord = ShadowTexcoord(*material, ShadowTransformBuffer(a_in), a_in);
+				row.texcoord = ShadowTexcoord(*material, a_in.textureBuffer, a_in);
 				row.diffuse = textureIt->second;
 				if (const auto owner = a_lookups.shadowTextureOwners.find(srv); owner != a_lookups.shadowTextureOwners.end())
 					a_out.bindingOwners.push_back(owner->second);

@@ -1,9 +1,9 @@
 // The overlapped tail's reads of the frame-delta globals: the read sites by function and runtime, the scan that finds and
 // counts them, and the code caves that send each read to the lane step's copy while an overlapped step runs.
 
-#include "Simulation/Lane.h"
-#include "Simulation/LaneInternal.h"
-#include "Simulation/Physics.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/LaneInternal.h"
+#include "Simulation/Lane/Physics.h"
 
 #include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Fatal.h"

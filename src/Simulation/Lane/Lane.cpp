@@ -1,15 +1,12 @@
 // The simulation lane: its state, the pass rule, the lane step's time, the sync point and the public API. See Lane.h. Main::Update's
 // call sites are in LaneSites.cpp, the overlapped tail in LaneTail.cpp.
 
-#include "Simulation/Lane.h"
-#include "Simulation/LaneInternal.h"
-#include "Simulation/Physics.h"
-#include "Simulation/Publication.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/LaneInternal.h"
+#include "Simulation/Lane/Physics.h"
 
 #include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
-#include "Snapshot/CopyGroup.h"
 #include "Utils/FrameTiming.h"
 #include "Utils/Switches.h"
 
@@ -26,33 +23,23 @@ namespace Simulation::Lane
 
 	namespace
 	{
-		std::atomic<std::uint32_t> g_mode{ static_cast<std::uint32_t>(Mode::Decoupled) };
 		std::atomic<std::uint32_t> g_rate{ kRateDefault };
 		// The engine's longest frame delta: BSTimer::Update clamps one update to 1/6 s.
 		constexpr float kMaxStepSeconds = 1.0f / 6.0f;
 		// A lane step at the latest after this long, whatever the rate.
 		constexpr float kForceStepSeconds = 0.25f;
-		// The last pass's main game seconds, for CS's readers of the frame delta (FrameSeconds).
-		std::atomic<float> g_mainSeconds{ 0.0f };
 		float g_accGame = 0.0f, g_accReal = 0.0f;
 		// The step rule's phase: real time against a fixed grid of lane periods. A pass steps the lane when its end is the nearest to the
 		// next grid point, and the grid moves on by one period, so the steps keep the configured rate however the passes fall.
 		float g_phase = 0.0f;
-		std::uint64_t g_steps = 0;
-		// NpcGeneration: stepped at each sync point, or at each call when nothing is kept. Main thread.
-		std::uint64_t g_npcGeneration = 1;
-		std::uint64_t g_textureStep = 1;
-		// Every flip of that buffer, in every mode: the controllers stamp their texcoord records with it (TextureFlips).
-		std::atomic<std::uint64_t> g_textureFlips{ 1 };
 		std::atomic<std::uint64_t> g_flipsUndone{ 0 };
-		void (*g_beforeCapture)() = nullptr;  // set at install (SetBeforeCapture)
 	}
 
 	namespace detail
 	{
-		bool g_available = false;
+		bool g_installed = false;
 		Pass g_pass;
-		// The pass is decoupled: the frame jobs skip the player's parts (they ran on the main thread).
+		// The frame jobs skip the player's parts, which ran on the main thread.
 		std::atomic<bool> g_chainDecoupled{ false };
 		// The pass runs no lane step: the main thread skips the lane's call sites. Main thread only.
 		bool g_mainOnly = false;
@@ -66,11 +53,9 @@ namespace Simulation::Lane
 		bool g_flipOwed = true;
 		Window g_window;
 		std::atomic<std::uint64_t> g_totalPasses{ 0 }, g_totalLane{ 0 }, g_totalMainOnly{ 0 };
-		std::atomic<std::uint64_t> g_skips{ 0 }, g_chainSkips{ 0 }, g_messages{ 0 }, g_earlyStage9{ 0 };
+		std::atomic<std::uint64_t> g_skips{ 0 }, g_chainSkips{ 0 }, g_earlyStage9{ 0 };
 
 		// The engine's timer and time globals.
-		float* g_delta = nullptr;          // BSTimer.delta (SE 523660 / AE 410199)
-		float* g_realDelta = nullptr;      // BSTimer.realTimeDelta (SE 523661 / AE 410200)
 		float* g_frameAnimTime = nullptr;  // Main::QFrameAnimTime (SE 516940 / AE 403447)
 		std::uint32_t* g_complex = nullptr;  // gSceneComplexCounter (SE 516932 / AE 403438)
 		float* g_havokFrameDelta = nullptr;  // the Havok world's frame delta: bhkWorld::SetFrameDelta's first store
@@ -84,7 +69,7 @@ namespace Simulation::Lane
 		// (SE 0x1407314a0 / AE 0x1407c8560) adds the animation's motion instead of easing toward the controller. The Player animation job
 		// (SE 38099 / AE 39055) clears every flag (SE 0x1404e83d0 / AE 0x140542e40) right before the player's animation, so the player's
 		// movement and 3D update always read the flag its last animation set.
-		// Decoupled, the player's animation runs on the main thread every pass. The player's part of the clear runs with it
+		// With the lane, the player's animation runs on the main thread every pass. The player's part of the clear runs with it
 		// (PlayerMovementAndAnimation), and the job's clear on a lane step leaves the player's flag alone (FootIk::Clear). The job's clear
 		// would otherwise reach the player between its animation and its next movement and 3D update.
 		namespace FootIk
@@ -211,26 +196,7 @@ namespace Simulation::Lane
 			*g_frameAnimTime = g_pass.mainGame;
 		}
 
-		/** @brief The sync point: a lane step's jobs, task pool and SKSE tasks ran. Plugins do their NPC work here. Main thread. */
-		void SyncPoint(bool a_decoupled, float a_game, float a_real)
-		{
-			++g_steps;
-			++g_npcGeneration;
-			// The step's writers are done: free's structure jobs walk the scene here, and the simulation publication seals their records.
-			Snapshot::CopyGroup::RunAtSyncPoint();
-			Simulation::Publication::Seal(a_game, a_real);
-			if (auto* messaging = SKSE::GetMessagingInterface()) {
-				SimulationStepPublished message;
-				message.decoupled = a_decoupled ? 1 : 0;
-				message.step = g_steps;
-				message.seconds = a_game;
-				message.realSeconds = a_real;
-				messaging->Dispatch(kSimulationStepPublished, &message, sizeof(message), nullptr);
-				g_messages.fetch_add(1, std::memory_order_relaxed);
-			}
-		}
-
-		/** @brief Main::Update's first unpaused call: the pass's mode and whether it steps the lane. */
+		/** @brief Main::Update's first unpaused call: whether the pass steps the lane. */
 		void BeginPass()
 		{
 			g_pass = {};
@@ -243,29 +209,7 @@ namespace Simulation::Lane
 			g_pass.waitAtBegin = FrameTiming::TotalWaitMs();
 			g_pass.mainGame = *g_delta;
 			g_pass.mainReal = *g_realDelta;
-			g_mainSeconds.store(g_pass.mainGame, std::memory_order_relaxed);
-			g_pass.decoupled = g_available && GetMode() == Mode::Decoupled;
-			g_overlapPass = false;
-			if (!g_pass.decoupled) {
-				// The engine's own flip, every unpaused pass, where CS took it over.
-				if (Tail::g_flipPatched)
-					RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
-				// Main::Update or CS flipped the buffer this pass.
-				g_textureFlips.fetch_add(1, std::memory_order_release);
-				// The mode changed while a tail ran: the lockstep pass runs every hook through, beside nothing.
-				Tail::Join(Tail::JoinReason::Other);
-				if (Tail::g_resetSkipped && Tail::g_stages) {
-					Tail::StageReset::func(Tail::g_stages);
-					Tail::g_resetSkipped = false;
-				}
-				g_chainDecoupled.store(false, std::memory_order_release);
-				g_accGame = g_accReal = 0.0f;
-				g_phase = 0.0f;
-				g_pass.lane = true;
-				g_pass.laneGame = g_pass.mainGame;
-				g_pass.laneReal = g_pass.mainReal;
-				return;
-			}
+			Simulation::detail::SetFrameSeconds(g_pass.mainGame);
 			g_accGame += g_pass.mainGame;
 			g_accReal += g_pass.mainReal;
 			const float period = 1.0f / static_cast<float>(GetRate());
@@ -284,44 +228,16 @@ namespace Simulation::Lane
 			if (Tail::g_flipPatched) {
 				if (std::exchange(g_flipOwed, false)) {
 					RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
-					++g_textureStep;
-					g_textureFlips.fetch_add(1, std::memory_order_release);
+					Simulation::detail::NoteTextureFlip();
 				}
 			} else if (g_flipOwed) {
 				g_flipOwed = false;
-				++g_textureStep;
-				g_textureFlips.fetch_add(1, std::memory_order_release);
+				Simulation::detail::NoteTextureFlip();
 			} else {
 				RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
 				g_flipsUndone.fetch_add(1, std::memory_order_relaxed);
 			}
 		}
-	}
-
-	namespace
-	{
-		/** @brief CS_SIM_LANE, a test override of the menu's mode: lockstep or decoupled. Any other value is fatal. */
-		Mode ModeFromEnvironment(Mode a_fallback)
-		{
-			const auto value = Switches::Value("CS_SIM_LANE");
-			if (value.empty())
-				return a_fallback;
-			if (value != "lockstep" && value != "decoupled")
-				RenderGraph::Fatal("simulation lane", fmt::format("CS_SIM_LANE={} is not lockstep or decoupled", value));
-			static std::once_flag logged;
-			std::call_once(logged, [&] { logger::info("[Lane] CS_SIM_LANE={} overrides the menu's mode", value); });
-			return value == "lockstep" ? Mode::Lockstep : Mode::Decoupled;
-		}
-	}
-
-	Mode GetMode() noexcept
-	{
-		return static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
-	}
-
-	void SetMode(Mode a_mode) noexcept
-	{
-		g_mode.store(static_cast<std::uint32_t>(ModeFromEnvironment(a_mode)), std::memory_order_relaxed);
 	}
 
 	std::uint32_t GetRate() noexcept
@@ -338,18 +254,6 @@ namespace Simulation::Lane
 			std::call_once(logged, [&] { logger::info("[Lane] CS_SIM_LANE_RATE={} overrides the menu's rate", value); });
 		}
 		g_rate.store(std::clamp(a_rate, kRateMin, kRateMax), std::memory_order_relaxed);
-	}
-
-	bool Available() noexcept
-	{
-		return g_available;
-	}
-
-	float FrameSeconds() noexcept
-	{
-		if (g_available && GetMode() == Mode::Decoupled)
-			return g_mainSeconds.load(std::memory_order_relaxed);
-		return g_delta ? *g_delta : 0.0f;
 	}
 
 	void BeforePresent()
@@ -418,14 +322,7 @@ namespace Simulation::Lane
 
 	void CaptureBegins()
 	{
-		if (g_beforeCapture)
-			g_beforeCapture();
 		Tail::CloseWindow();
-	}
-
-	void SetBeforeCapture(void (*a_callback)())
-	{
-		g_beforeCapture = a_callback;
 	}
 
 	void SetAfterWriter(void (*a_callback)())
@@ -451,31 +348,12 @@ namespace Simulation::Lane
 		++Tail::g_writeCallers[a_caller];
 	}
 
-	std::uint64_t TextureStep() noexcept
-	{
-		if (!g_available || GetMode() != Mode::Decoupled)
-			return ++g_textureStep;
-		return g_textureStep;
-	}
-
-	std::uint64_t TextureFlips() noexcept
-	{
-		return g_textureFlips.load(std::memory_order_acquire);
-	}
-
-	std::uint64_t NpcGeneration() noexcept
-	{
-		if (!g_available || GetMode() != Mode::Decoupled)
-			return ++g_npcGeneration;
-		return g_npcGeneration;
-	}
-
 	std::string StatsLine()
 	{
-		return fmt::format("[Lane] totals: {} passes, {} lane steps, {} main-only; {} lane call sites skipped, {} player parts skipped in the frame jobs, {} step messages sent, {} texture transform flips undone, {} presents released stage 9 early",
-			g_totalPasses.load(), g_totalLane.load(), g_totalMainOnly.load(), g_skips.load(), g_chainSkips.load(), g_messages.load(), g_flipsUndone.load(), g_earlyStage9.load()) +
+		return fmt::format("[Lane] totals: {} passes, {} lane steps, {} main-only; {} lane call sites skipped, {} player parts skipped in the frame jobs, {} texture transform flips undone, {} presents released stage 9 early",
+				   g_totalPasses.load(), g_totalLane.load(), g_totalMainOnly.load(), g_skips.load(), g_chainSkips.load(), g_flipsUndone.load(), g_earlyStage9.load()) +
 		       (g_probing ? fmt::format("; hits: {} on the player, {} on others, {} by the player, {} by projectiles", g_hitProbe.onPlayer.load(), g_hitProbe.onNpcs.load(),
-										g_hitProbe.byPlayer.load(), g_hitProbe.byProjectile.load()) :
+								g_hitProbe.byPlayer.load(), g_hitProbe.byProjectile.load()) :
 							"");
 	}
 }

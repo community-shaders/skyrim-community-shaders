@@ -11,7 +11,7 @@
 #include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
-#include "Simulation/Lane.h"
+#include "Simulation/Step.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
@@ -819,7 +819,7 @@ void LightLimitFix::CopyLocalShadowMaps()
 	if (lightSet)
 		frameTime = std::clamp(Snapshot::GameStep(), 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);
 	else if (globals::game::deltaTime)
-		frameTime = std::clamp(CS_ENGINE_READ(Timer, RecordTime, Simulation::Lane::FrameSeconds()), 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);
+		frameTime = std::clamp(CS_ENGINE_READ(Timer, RecordTime, Simulation::FrameSeconds()), 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);
 	// Unwritten slots are zero; no light flagged LocalShadow points at them.
 	localShadowFrameData.assign(localShadowCacheSlots, LocalShadowData{});
 	for (auto& caster : localShadowCasters) {

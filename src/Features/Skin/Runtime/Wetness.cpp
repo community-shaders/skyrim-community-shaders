@@ -1,9 +1,9 @@
-#include "Features/Skin.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "Features/Skin.h"
 #include "Globals.h"
-#include "Snapshot/EngineReads.h"
-#include "Simulation/Lane.h"
 #include "Simulation/Publication.h"
+#include "Simulation/Step.h"
+#include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
 #include "Utils/ThreadSide.h"
@@ -85,56 +85,9 @@ namespace
 		bool inWater = false;
 	};
 
-	WetnessInputs LiveInputs(RE::Actor& a_actor)
-	{
-		WetnessInputs in;
-		in.position = a_actor.GetPosition();
-		in.stamina = a_actor.AsActorValueOwner()->GetActorValue(RE::ActorValue::kStamina);
-		in.staminaPermanent = a_actor.AsActorValueOwner()->GetPermanentActorValue(RE::ActorValue::kStamina);
-		in.staminaTemporary = a_actor.GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kStamina);
-		in.dead = a_actor.IsDead();
-		in.inWater = a_actor.IsInWater();
-		if (in.inWater)
-			in.ownWaterHeight = a_actor.GetWaterHeight();
-		return in;
-	}
-
 	WetnessInputs RecordInputs(const DCLF::WriterPublish::ActorVitals& a_vitals)
 	{
 		return { a_vitals.position, a_vitals.stamina, a_vitals.staminaPermanent, a_vitals.staminaTemporary, a_vitals.waterHeight, a_vitals.dead, a_vitals.inWater };
-	}
-
-	/** @brief Observe mode: a live read against the actor's newest record. */
-	void ObserveInputs(const RE::Actor& a_actor, const WetnessInputs& a_live)
-	{
-		using DCLF::WriterPublish::ActorReader;
-		using DCLF::WriterPublish::ReaderCheck;
-		const auto record = DCLF::WriterPublish::NewestActorRecord(&a_actor);
-		if (!record || record->formID != a_actor.GetFormID()) {
-			const char* name = a_actor.GetName();
-			DCLF::WriterPublish::NoteReaderMiss(ActorReader::Wetness, fmt::format("{} {:08X}", name ? name : "", a_actor.GetFormID()));
-			return;
-		}
-		const auto published = RecordInputs(record->vitals);
-		const auto same = [](const auto& a_a, const auto& a_b) { return std::memcmp(&a_a, &a_b, sizeof(a_a)) == 0; };
-		// What the wetness reads: the height, and the ground position only in water (the water objects' bounds). The player's position is
-		// the main thread's (its movement runs after its 3D update): free reads it live.
-		const bool position = !a_actor.IsPlayerRef() &&
-		                      (!same(a_live.position.z, published.position.z) ||
-								  (a_live.inWater && (!same(a_live.position.x, published.position.x) || !same(a_live.position.y, published.position.y))));
-		const bool stamina = !same(a_live.stamina, published.stamina) || !same(a_live.staminaPermanent, published.staminaPermanent) ||
-		                     !same(a_live.staminaTemporary, published.staminaTemporary);
-		const bool state = a_live.dead != published.dead || a_live.inWater != published.inWater ||
-		                   (a_live.inWater && !same(a_live.ownWaterHeight, published.ownWaterHeight));
-		if (!position && !stamina && !state) {
-			DCLF::WriterPublish::NoteReader(ActorReader::Wetness, ReaderCheck::Match);
-			return;
-		}
-		DCLF::WriterPublish::NoteReaderMismatch(ActorReader::Wetness, a_actor.GetFormID(),
-			fmt::format("position {} ({} {} {} published {} {} {}), stamina {} ({} / {} + {}, published {} / {} + {}), dead {} / {}, in water {} / {}; record from {}",
-				position, a_live.position.x, a_live.position.y, a_live.position.z, published.position.x, published.position.y, published.position.z, stamina,
-				a_live.stamina, a_live.staminaPermanent, a_live.staminaTemporary, published.stamina, published.staminaPermanent, published.staminaTemporary,
-				a_live.dead, published.dead, a_live.inWater, published.inWater, DCLF::WriterPublish::SourceName(record->source)));
 	}
 }
 
@@ -147,7 +100,7 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 	const float fadeTime = std::max(settings.WetFadeTime, 0.001f);
 	float fadeStep = a_builder.Built().gameDelta / fadeTime;
 	wetnessNpcFadeSeconds += a_builder.Built().gameDelta;
-	const auto npcGeneration = Simulation::Lane::NpcGeneration();
+	const auto npcGeneration = Simulation::NpcGeneration();
 	const bool readNpcs = std::exchange(wetnessNpcGeneration, npcGeneration) != npcGeneration;
 	// The two sliders are independent, so order them before building the ramp.
 	const float sweatStart = std::max(settings.StartSweat, settings.FullSweat);
@@ -160,15 +113,13 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 	if (readNpcs)
 		wetnessNpcCapture = capture;
 
-	// The simulation publication: free takes the inputs from the actors' records, observe compares the live reads
-	// with the newest records.
+	// The inputs come from the actors' records.
 	using DCLF::WriterPublish::ActorReader;
 	using DCLF::WriterPublish::ReaderCheck;
 	const auto* records = DCLF::WriterPublish::ReadActors(a_builder.Built().sim.get());
-	const bool observe = !records && Simulation::Publication::Observes(Simulation::Publication::Family::Actors);
 
 	WetnessBlock block;
-	// a_actor is a key only when a_inputs came from a record.
+	// a_actor is a key only.
 	const auto apply = [&](const RE::TESObjectREFR* a_actor, RE::FormID a_formID, const WetnessInputs& a_inputs) {
 		auto [it, inserted] = actorWetnessMap.try_emplace(a_formID);
 		auto& cached = it->second;
@@ -236,16 +187,8 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 		}
 		block.actors.push_back({ a_actor, cached.wetness });
 	};
-	const auto add = [&](RE::Actor* actor) {
-		if (!actor || !actor->Is3DLoaded())
-			return;
-		const auto inputs = LiveInputs(*actor);
-		if (observe)
-			ObserveInputs(*actor, inputs);
-		apply(actor, actor->GetFormID(), inputs);
-	};
 	constexpr RE::FormID kPlayer = 0x14;
-	if (records) {
+	if (records)
 		if (const auto* player = records->Record(CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))) {
 			DCLF::WriterPublish::NoteReader(ActorReader::Wetness, ReaderCheck::FromRecord);
 			auto inputs = RecordInputs(player->vitals);
@@ -253,8 +196,6 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 			inputs.position = static_cast<const RE::TESObjectREFR*>(CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))->GetPosition();
 			apply(static_cast<const RE::TESObjectREFR*>(player->actor), player->formID, inputs);
 		}
-	} else if (auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))
-		add(player);
 	if (readNpcs) {
 		const std::size_t first = block.actors.size();
 		fadeStep = wetnessNpcFadeSeconds / fadeTime;
@@ -265,11 +206,6 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 					return;
 				DCLF::WriterPublish::NoteReader(ActorReader::Wetness, ReaderCheck::FromRecord);
 				apply(static_cast<const RE::TESObjectREFR*>(a_actor), a_record.formID, RecordInputs(a_record.vitals));
-			});
-		else if (auto* lists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton()))
-			lists->ForAllActors([&](RE::Actor* a_actor) {
-				add(a_actor);
-				return RE::BSContainer::ForEachResult::kContinue;
 			});
 		wetnessNpcEntries.assign(block.actors.begin() + static_cast<std::ptrdiff_t>(first), block.actors.end());
 	} else {

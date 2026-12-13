@@ -35,10 +35,10 @@
 
 #include "DrawcallLimitFix/Core/Settings/Switches.h"
 #include "DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
-#include "Simulation/Lane.h"
-#include "Simulation/Publication.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Publication.h"
 #include "Utils/Switches.h"
 
 #define I18N_KEY_PREFIX "feature.light_limit_fix."
@@ -770,22 +770,17 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 	a_out.clear();
 	if (!a_node)
 		return;
-	const bool observeScene = a_capture && Simulation::Publication::Observes(Simulation::Publication::Family::Scene);
-	const bool readScene = a_capture && Simulation::Publication::Reads(Simulation::Publication::Family::Scene);
 	auto add = [&](const RE::NiPointer<RE::BSLight>& e) {
 		auto* bsLight = e.get();
 		auto* niLight = bsLight ? bsLight->light.get() : nullptr;
 		if (!niLight)
 			return;
-		// Free: a light the lane writes takes its values from the scene family's record at the last seal; the
-		// main thread's lights (the player's, projectiles') and lights added after the seal are read live.
+		// A light the simulation's step writes takes its values from the scene family's record at the last seal. The main thread's lights
+		// (the player's, projectiles') are read here on it, and so is every light in plain D3D11, which keeps no records of them.
 		DCLF::ScenePublish::LightRecord record{};
-		const bool published = readScene && DCLF::ScenePublish::ReadLight(*bsLight, record);
+		const bool published = a_capture && DCLF::ScenePublish::ReadLight(*bsLight, record);
 		if (published ? record.hidden : !IsValidLight(bsLight))
 			return;
-		// Observe mode: the light against the scene family's record of it at the last seal.
-		if (observeScene)
-			DCLF::ScenePublish::ObserveLight(*bsLight);
 		auto& light = a_out.emplace_back();
 		light.light = bsLight;
 		if (published) {

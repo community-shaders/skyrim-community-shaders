@@ -1,8 +1,8 @@
 #include "Compat/Precision.h"
 
 #include "Compat/Compat.h"
-#include "Simulation/Lane.h"
-#include "Simulation/Physics.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/Physics.h"
 #include "Testing/Testing.h"
 #include "Utils/VersionedRelocation.h"
 

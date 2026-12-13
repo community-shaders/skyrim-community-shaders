@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "Simulation/Physics.h"
+#include "Simulation/Lane/Physics.h"
 #include "Utils/Hash.h"
 
 #include <array>
@@ -128,7 +128,7 @@ namespace Simulation::Physics
 			std::atomic<std::uint64_t> queued{ 0 }, replaced{ 0 }, direct{ 0 }, applied{ 0 }, dropped{ 0 }, setMax{ 0 }, applyNs{ 0 };
 			std::atomic<std::uint64_t> timeKept{ 0 }, timeRestored{ 0 }, driveTimeDiffers{ 0 }, settersBeside{ 0 };
 			std::atomic<std::uint64_t> drainEntries{ 0 };
-			// Lane steps' game time against what the steps advanced (decoupled), in microseconds, and the lane steps whose cap was raised.
+			// Lane steps' game time against what the steps advanced, in microseconds, and the lane steps whose cap was raised.
 			std::atomic<std::uint64_t> laneUs{ 0 }, advanceUs{ 0 }, capRaised{ 0 };
 			// Steps in the tail, their start's wait for a player phase to end, and the main thread's waits for them.
 			std::atomic<std::uint64_t> tailSteps{ 0 }, gateWaits{ 0 }, gateNs{ 0 }, gateMaxNs{ 0 }, gateAtJoin{ 0 }, gateIdle{ 0 };

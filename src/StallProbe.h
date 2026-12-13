@@ -260,7 +260,7 @@ namespace StallProbe
 	*/
 	void OnLookHop(LookHop a_hop, float a_value, float a_value2 = 0.0f, std::uint64_t a_id = 0) noexcept;
 
-	/** @brief The copy group's parts: what the time from the render-safe barrier to the group's end is made of. */
+	/** @brief The copy group's parts: what the time from the render-safe barrier to the seal is made of. */
 	enum class GroupPart : std::uint8_t
 	{
 		Open,              // the update's group opened (value: the barrier round it waits for, 0 for none; value2: the group's id)

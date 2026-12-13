@@ -1,8 +1,8 @@
 // The Havok world split's hooks: the step, its psi steps, the timed frame jobs, the keyframed drive and the input set's apply,
 // the body setters, the world lock (probes), contacts, water and the collision damage drain; and the install.
 
-#include "Simulation/Physics.h"
-#include "Simulation/PhysicsInternal.h"
+#include "Simulation/Lane/Physics.h"
+#include "Simulation/Lane/PhysicsInternal.h"
 
 #include "Compat/Compat.h"
 #include "Compat/Precision.h"
@@ -10,12 +10,12 @@
 #include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
-#include "Utils/Switches.h"
-#include "Simulation/Lane.h"
-#include "Simulation/PhysicsCost.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/PhysicsCost.h"
 #include "Testing/Testing.h"
 #include "Utils/AtomicStats.h"
 #include "Utils/Runtime.h"
+#include "Utils/Switches.h"
 
 #include <array>
 #include <atomic>
@@ -96,7 +96,7 @@ namespace Simulation::Physics
 				}
 				if (!warm) {
 					g_lastStepNs.store(ns, std::memory_order_relaxed);
-					if (Counting() && Lane::GetMode() == Lane::Mode::Decoupled)
+					if (Counting())
 						g_stats.advanceUs.fetch_add(static_cast<std::uint64_t>(advance * 1e6f), std::memory_order_relaxed);
 				}
 				if (Counting()) {
@@ -379,10 +379,8 @@ namespace Simulation::Physics
 	void Install()
 	{
 		// AE 1.7.104's detoured functions, their globals and the world lock's offset are AE 1.6.1170's.
-		if (!Util::Runtime::In(Util::Runtime::kAll)) {
-			logger::info("[Physics] runtime {} is not {}: the Havok split is not installed", REL::Module::get().version().string(), Util::Runtime::Names(Util::Runtime::kAll));
-			return;
-		}
+		if (!Util::Runtime::In(Util::Runtime::kAll))
+			return;  // the lane's install stops there
 		// Before the lane, so the lease's tick wait runs before the lane's Player3D.
 		PhysicsCost::Install();
 		g_asyncSwitch = true;
@@ -438,14 +436,15 @@ namespace Simulation::Physics
 				Dump("at exit");
 		});
 		g_installed = true;
-		logger::info("[Physics] Havok split: keyframed drives and the lane step's time go through the input set{}; a decoupled overlapped lane step runs "
-					 "its Havok step in the tail, started after the next player phase",
+		logger::info(
+			"[Physics] Havok split: keyframed drives and the lane step's time go through the input set{}; an overlapped lane step runs "
+			"its Havok step in the tail, started after the next player phase",
 			g_probes ? ", with the probes" : "");
 	}
 
 	void OnDataLoaded()
 	{
-		// The body log reads the world under its lock and hooks nothing, so off has it too: physics-parity compares off with queue.
+		// The body log reads the world under its lock and hooks nothing, so the game without the lane has it too.
 		if (!REL::Module::IsVR())
 			::Testing::RegisterFeatureCommand("physics", "bodies", [](const std::string& a_arg, std::string& a_error) { return LogBodies(a_arg, a_error); });
 		if (!g_installed)

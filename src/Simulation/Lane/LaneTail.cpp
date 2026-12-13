@@ -2,9 +2,9 @@
 // work, the join, and the tail's install. The read windows are in LaneWindows.cpp, the frame-delta read caves in
 // LaneTailReads.cpp.
 
-#include "Simulation/Lane.h"
-#include "Simulation/LaneInternal.h"
-#include "Simulation/Physics.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/LaneInternal.h"
+#include "Simulation/Lane/Physics.h"
 
 #include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Engine/CodeCheck.h"
@@ -31,7 +31,7 @@ namespace Simulation::Lane
 	{
 		// ---- the overlapped tail ----
 		//
-		// A decoupled lane pass returns from its frame-job wait once list 4 (the Havok step, ragdolls, Papyrus' render-safe pump, IO) is
+		// A lane pass returns from its frame-job wait once list 4 (the Havok step, ragdolls, Papyrus' render-safe pump, IO) is
 		// done. Lists 5-7 then run on the host threads beside the main passes that follow, and the next lane pass joins them (the join
 		// is the sync point). What runs beside the main thread is cut down to NPC work: the jobs with engine-wide effects run on the main
 		// thread instead, at list 4's end (Garbage, Ref movement, Havok reset: their place in the lists) or at the join (Non render-safe
@@ -54,7 +54,7 @@ namespace Simulation::Lane
 			std::uint32_t g_entryWindow = 0;             // main thread: the window open after Main::Update's entry (its id), closed at the stage reset
 			std::uint32_t g_epilogueWindow = 0;          // main thread: the window open before Main::Update's epilogue (its id), closed at its return
 			std::atomic<bool> g_reading{ false };        // the window is open and its writers in flight have ended: nothing may write
-			// The watch on scene writes (with the writer publish observe mode's node pass hooks): node passes on other threads while reading.
+			// The watch on scene writes (with CS_WRITER_OBSERVE's node pass hooks): node passes on other threads while reading.
 			std::atomic<std::uint64_t> g_npcRootWrites{ 0 }, g_nodeWrites{ 0 }, g_npcRootWritesBeside{ 0 };
 			// Their callers (the game's address of the call), for the exit report.
 			std::mutex g_writeCallersLock;
@@ -512,7 +512,7 @@ namespace Simulation::Lane
 					g_flipOwed = true;
 					g_stats.flipsAtJoin.fetch_add(1, std::memory_order_relaxed);
 				}
-				SyncPoint(true, g_laneGame, g_laneReal);
+				Simulation::detail::SyncPoint(g_laneGame, g_laneReal);
 				const auto end = Util::SteadyNowNs();
 				g_stats.joins.fetch_add(1, std::memory_order_relaxed);
 				(a_reason == JoinReason::LanePass ? g_stats.joinsAtLane :
@@ -738,7 +738,7 @@ namespace Simulation::Lane
 			* AE 13291). It walks the water phantoms listed with BGSWaterCollisionManager and, for each reference in their water, reads
 			* the phantom's current zones (an ExtraWaterData's current array) and the reference's bodies, outside the world's lock. The
 			* main thread changes all of that beside a tail: it adds and removes phantoms and bodies, flushes the world's batch, and
-			* frees a cell's current array when the cell leaves the buffer (WaterCurrentsDelete). So in an async step the tail leaves
+			* frees a cell's current array when the cell leaves the buffer (WaterCurrentLifetimeFix). So in an async step the tail leaves
 			* the update to the join, which runs it on the main thread after the batch ends, with the lane step's delta. Lists 5-7 then
 			* see the water state of the step before, at most one lane step old.
 			*/
@@ -775,35 +775,6 @@ namespace Simulation::Lane
 				g_stats.waterAtJoin.fetch_add(1, std::memory_order_relaxed);
 			}
 
-			/**
-			* @brief ExtraWaterData's deleting destructor (vtable slot 0), which frees its current array (BSCurrent::ActionArray). A water
-			* phantom's node in BGSWaterCollisionManager's list keeps a pointer to the array it was given (+0x38; a bshkAutoWater's is a
-			* cell's array), and nothing clears it: a cell leaves the exterior buffer and is destroyed (TES's buffer purge from
-			* Main::Update, AE 13369 to the cell's destructor, AE 18877) while the phantom of a water reference in it is still in the world,
-			* listed and active, so the next water collision update reads the freed array. That lasts a few frames in guest and up to
-			* seconds in native, where the reference's 3D is released later. Every node that points at the array is cleared before it is
-			* freed; the update skips a node without one (no current zones).
-			*/
-			struct WaterCurrentsDelete
-			{
-				static void* thunk(RE::ExtraWaterData* a_this, std::uint32_t a_flags)
-				{
-					if (const auto* currents = a_this ? a_this->currentArray : nullptr) {
-						for (auto node = *g_waterNodes; node; node = *reinterpret_cast<std::uintptr_t*>(node + 0x28)) {
-							auto& zones = *reinterpret_cast<const void**>(node + 0x38);
-							if (zones == currents) {
-								zones = nullptr;
-								g_stats.waterCurrentsCleared.fetch_add(1, std::memory_order_relaxed);
-							}
-						}
-					}
-					return func(a_this, a_flags);
-				}
-				static inline REL::Relocation<decltype(thunk)> func;
-				// BGSWaterCollisionManager's list of water phantom nodes (each node's next at +0x28).
-				static inline const std::uintptr_t* g_waterNodes = nullptr;
-			};
-
 			/** @brief The round robin's case counter, from its switch (`mov eax, [rip+d]; cmp eax, 6`), or null. */
 			std::int32_t* FindHousekeepingCase(std::uintptr_t a_roundRobin)
 			{
@@ -827,13 +798,6 @@ namespace Simulation::Lane
 			{
 				// The caves compare thread ids directly. Install runs on the main thread.
 				g_cave.mainThread = ::GetCurrentThreadId();
-				// In every mode: the engine leaves water phantoms pointing at freed current arrays (WaterCurrentsDelete).
-				WaterCurrentsDelete::g_waterNodes = reinterpret_cast<const std::uintptr_t*>(REL::RelocationID(516218, 402382).address());
-				{
-					REL::Relocation<std::uintptr_t> waterData{ RE::VTABLE_ExtraWaterData[0] };
-					WaterCurrentsDelete::func = waterData.write_vfunc(0, WaterCurrentsDelete::thunk);
-				}
-				::Testing::RegisterExitReport([] { logger::info("[Lane] water phantoms cleared of a freed current array: {}", g_stats.waterCurrentsCleared.load()); });
 				// With few CPUs the tail takes them from the main, render and copy group threads, and the main rate falls (by about a
 				// quarter at 4 CPUs). Below 8 the lane stays multiplexed.
 				DWORD_PTR processMask = 0, systemMask = 0;
@@ -940,7 +904,7 @@ namespace Simulation::Lane
 				}
 				RenderGraph::Engine::MainTick::SetWaitHook(&WaitHook, &Busy, &IdleJoin);
 				::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
-				logger::info("[Lane] tail: lists 5-7 of a decoupled lane step run beside the main passes that follow; {} frame-delta reads patched", g_cavesPatched);
+				logger::info("[Lane] tail: lists 5-7 of a lane step run beside the main passes that follow; {} frame-delta reads patched", g_cavesPatched);
 				return true;
 			}
 		}

@@ -11,14 +11,14 @@
 * Plain D3D11 keeps the engine's writes. In the graph modes the engine's own writes are turned off where that is
 * safe, so each value has one producer, and the cadence test mode's skipped updates get the same values as rendered ones.
 *
-* - Render stages 5 to 9 of the main thread's set are signalled at the update's copy group's seal, the capture's end (or at
-*   the group's end where it gates, Snapshot/CopyGroup.h), not inside the render half. "The group's end" below means that point.
-* - gFrameCounter (State+0x4C, AE 1.7.104 +0x54) moves once per game update, at the group's end, not in Renderer::End.
-* - The main thread's render-unsafe bit is cleared at the group's end, not after the world draw.
+* - Render stages 5 to 9 of the main thread's set are signalled at the update's copy group's seal, the capture's end (Snapshot/CopyGroup.h),
+*   not inside the render half.
+* - gFrameCounter (State+0x4C, AE 1.7.104 +0x54) moves once per game update, at the seal, not in Renderer::End.
+* - The main thread's render-unsafe bit is cleared at the seal, not after the world draw.
 * - The fade enable globals come back on 20 world updates after a teleport, counted here, not in Main::Draw.
 * - The actor pre-cull (kNotVisible, Actor+0x27C) is decided by a CPU frustum test here; the engine's culler is skipped.
-* - kAccumulated for the animated references' roots DCLF has no verdict for, from a CPU frustum test, written at the group's
-*   end so the next update's animation jobs read it, after the group's fade seeds.
+* - kAccumulated for the animated references' roots DCLF has no verdict for, from a CPU frustum test, written at the seal
+*   so the next update's animation jobs read it, after the group's fade seeds.
 * - Both of those test the capture's main camera and every main camera the render side drew since the last capture (PostDrawnView).
 *   The engine's culler decides the next update's animation from the camera it drew, so this keeps its one-update lag.
 * - The fade step the main camera's cull gave those roots in view (BSFadeNode::OnVisible's fade part), once per update.
@@ -43,7 +43,7 @@ namespace Snapshot::SideEffects
 
 	/**
 	* @brief Game thread, right after the snapshot is built and before the render half: the main iteration's side effects (the main
-	* thread's render-unsafe bit for the group's end, the decal tests, the fade enable count and CS's own engine writes), then what
+	* thread's render-unsafe bit for the seal, the decal tests, the fade enable count and CS's own engine writes), then what
 	* needs the capture's main camera (the actor pre-cull and the animated roots' verdicts). Every main iteration captures. Native only.
 	*/
 	void AfterCapture(const FrameSnapshot& a_snapshot);
@@ -65,7 +65,7 @@ namespace Snapshot::SideEffects
 	void AtSeal(std::uint32_t a_renders);
 
 	/**
-	* @brief The main thread at the update's copy group's seal (or, where the group gates, the thread that ends it): kAccumulated and the fade step, the
+	* @brief The main thread at the update's copy group's seal: kAccumulated and the fade step, the
 	* main thread's render-unsafe bit, the frame counter, then stage events 5-9 of the main thread's set, in that order. Native only. It runs once per update, after AtSeal's update's
 	* capture, and the main thread does not pass the update's frame-job wait before it.
 	*/

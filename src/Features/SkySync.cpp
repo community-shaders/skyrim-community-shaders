@@ -14,7 +14,7 @@
 #define I18N_KEY_PREFIX "feature.sky_sync."
 
 #include "PhysicalSky.h"
-#include "Simulation/Lane.h"
+#include "Simulation/Step.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SkySync::Settings,
@@ -463,7 +463,7 @@ bool SkySync::Update(const RE::Sky* sky)
 
 	const auto calendar = CS_ENGINE_READ(Calendar, CapturePoint, globals::game::calendar);
 	// The main iteration's seconds (the simulation lane's step holds the global delta on its passes).
-	const float deltaTime = CS_ENGINE_READ(Timer, CapturePoint, Simulation::Lane::FrameSeconds());
+	const float deltaTime = CS_ENGINE_READ(Timer, CapturePoint, Simulation::FrameSeconds());
 	float fadeAdvance = calendar ? std::max(deltaTime * calendar->GetTimescale(), 0.0f) : 0.0f;
 
 	// The clock can outrun real time (waiting, fast travel) or move while frames are paused

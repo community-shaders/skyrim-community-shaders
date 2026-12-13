@@ -10,14 +10,14 @@
 * - the input set (queue): keyframed-body drives (SE 76268 / AE 78100) from any thread but the stepping one go into an input set.
 *   The stepping thread applies the set at the next step's start, so each drive uses the step time of the step that integrates it.
 *   A lane step's time inputs are kept and put back at its step's start.
-* - async: in a decoupled overlapped lane step the Havok step leaves the lane pass's wait and heads the overlapped
+* - async: in an overlapped lane step the Havok step leaves the lane pass's wait and heads the overlapped
 *   tail (Simulation::Lane). The step starts once the next main pass's player phase has ended, the main thread sleeps in the
 *   update-rate cap, or a join waits. The main thread's player phase and main tick never run beside the step proper: the step
-*   waits for them, and they wait for it (counted). Off below 8 CPUs, outside native, in lockstep, and while a
+*   waits for them, and they wait for it (counted). Off below 8 CPUs, outside native, and while a
 *   Havok plugin that is not checked is loaded (Compat::HavokAsyncBlock); then it acts as queue.
 *   Contact results written on the step's thread (the player's water state and underwater camera, collision damage and trap
 *   hits on the player, telekinesis contacts) reach game code at the join, up to one lane period (16.7 ms at 60 Hz) later than
-*   in lockstep.
+*   without the lane.
 * CS_HAVOK_PROBES=1 adds diagnostics: the step's length and its parts, the world lock's users by thread and caller, contact
 * callbacks by thread, keyframed-body and body-setter calls, and with CS_HAVOK_WATCH=1 data breakpoints on a few bodies and the
 * step time. Tables go to the log at each test mark and at exit.
@@ -29,12 +29,12 @@ namespace Simulation::Physics
 
 	/**
 	* @brief The step may run in the tail: the split is installed and no unchecked Havok plugin is loaded. Decided at
-	* kDataLoaded; false before. The lane adds its own conditions (an overlapped decoupled step). Any thread.
+	* kDataLoaded; false before. The lane adds its own conditions (an overlapped step). Any thread.
 	*/
 	bool AsyncOn() noexcept;
 
 	/**
-	* @brief Main thread, async: the player phase of a decoupled pass begins. Waits while the tail's step runs (a front wait); while
+	* @brief Main thread, async: the player phase of a pass begins. Waits while the tail's step runs (a front wait); while
 	* the phase runs no tail step starts.
 	*/
 	void FrontBegin() noexcept;
@@ -101,7 +101,7 @@ namespace Simulation::Physics
 	void OnDataLoaded();
 
 	/**
-	 * @brief Main thread, right after a decoupled lane step's bhkWorld::SetFrameDelta call. Keeps the lane step's whole time in
+	 * @brief Main thread, right after a lane step's bhkWorld::SetFrameDelta call. Keeps the lane step's whole time in
 	 * the Havok step against the psi-step cap, then records
 	 * the step's time inputs for the input set.
 	 */

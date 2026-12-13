@@ -6,21 +6,17 @@
 #include <string>
 
 /**
-* @brief The copy group: the one place per game update where CS's workers read engine memory.
+* @brief The copy group: where CS's workers run one game update's jobs on its game state.
 *
 * A group collects members from the game half's start (Open) to the update's game-side end (Seal). It starts at the render-safe
 * barrier (Scheduling::EngineJobs: the update's list 3 is done and list 4's entries before its shadow-culling wait have run), or
 * at once in an update that runs no frame jobs. Its members run from its start to their end, whole: nothing is refused or owed
 * to a later update.
 *
-* With the simulation publication (Simulation/Publication.h, every runtime where the lane is installed) the members read the
-* publication and CS's mirrors, so nothing waits for the group: the update's seal releases the engine's later writers
-* (SideEffects::AfterGroup, stages 5-9), the update's end does not join it, and the structure walks run at the
-* lane's sync point (SubmitStructure).
+* The members read the simulation publication (Simulation/Publication.h) and CS's mirrors, not the engine's scene, so nothing waits
+* for the group: the update's seal releases the engine's later writers (SideEffects::AfterGroup, stages 5-9), the update's end does
+* not join it, and the jobs that walk the scene's structure run at the sync point (SubmitStructure).
 *
-* Where the lane is not installed (an unchecked runtime, or Main::Update's sites patched by another plugin) the members read the engine, and
-* the group is the gate (Gated in CopyGroup.cpp): its completion releases the engine's later writers (stages 5-9, which lists 4 from
-* Cell animations to 7 wait for), and Main::Update's frame-job wait joins it.
 * A group outside Main::Update (a loading screen's frame, a frame of a cell change) starts at once, releases nothing and is sealed by
 * the next update's Open.
 *
@@ -76,27 +72,23 @@ namespace Snapshot::CopyGroup
 	void Submit(const char* a_name, std::function<void()> a_job);
 
 	/**
-	* @brief Any thread. A job that walks the engine's scene structure. With the publication it runs at the lane's next sync point on the
-	* main thread, where no lane writer runs (RunAtSyncPoint). In an update where the lane starts no step (a paused game, frozen time, a
-	* load) and in a frame outside an update (a loading screen's), Open runs the queued ones as members of its group. Gated it is Submit.
+	* @brief Any thread. A job that walks the engine's scene structure. It runs at the next sync point on the main thread, where no writer of the
+	* step runs (RunAtSyncPoint). In an update where no step starts (a paused game, frozen time, a load) and in a frame outside an
+	* update (a loading screen's), Open runs the queued ones as members of its group.
 	*/
 	void SubmitStructure(const char* a_name, std::function<void()> a_job);
 
-	/** @brief Main thread, at the lane's sync point (the step's jobs done): runs the structure jobs queued since the last one. */
+	/** @brief Main thread, at the sync point (the step's jobs done): runs the structure jobs queued since the last one. */
 	void RunAtSyncPoint();
 
 	/**
 	* @brief Main thread, the update's game-side end, after its renders on this thread (a_renders, 0 for a dropped update): the group
-	* takes no more members. Its completion runs when its last member ends, or here when none is left. An update whose game half did
-	* not open a group gets an empty one, so its completion still releases the engine.
+	* takes no more members, and the engine's later writers start (stages 5-9).
 	*/
 	void Seal(std::uint32_t a_renders);
 
-	/**
-	* @brief Main thread, after Main::Update's frame-job wait: ends the update's group bookkeeping. Gated, it waits for the group to complete
-	* (counted; a frame-job update never waits); with the publication it does not wait.
-	*/
-	void JoinAtUpdateEnd();
+	/** @brief Main thread, after Main::Update's frame-job wait: the next update may open a group. */
+	void EndUpdate();
 
 	/**
 	* @brief Any thread: sets event a_stage of the main thread's stage set (BSThreadStagesManager +8, set 1). The engine's SetJobTaskEvent
@@ -128,18 +120,15 @@ namespace Snapshot::CopyGroup
 
 	void NoteOutsideMember(const char* a_site);
 
-	/** @brief Set at install when the simulation publication is on: Touch counts engine reads inside members by site. */
-	inline bool g_memberCensus = false;
 	/** @brief Counts an engine read inside a member at a_site (a string literal, compared by address). */
 	void NoteMemberRead(const char* a_site);
 
 	/** @brief An access to engine memory: counted as a defect when a scene work thread runs no member, and by site inside a member. */
 	inline void Touch(const char* a_site)
 	{
-		if (InMember()) {
-			if (g_memberCensus)
-				NoteMemberRead(a_site);
-		} else if (sceneWork)
+		if (InMember())
+			NoteMemberRead(a_site);
+		else if (sceneWork)
 			NoteOutsideMember(a_site);
 	}
 

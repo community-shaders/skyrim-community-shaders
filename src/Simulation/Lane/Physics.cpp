@@ -1,12 +1,12 @@
 // The Havok world split: its state, the input set, the world word that orders the tail's step against the main thread, and the public
 // API. See Physics.h. The hooks are in PhysicsHooks.cpp, the probes and reports in PhysicsProbes.cpp.
 
-#include "Simulation/Physics.h"
-#include "Simulation/PhysicsInternal.h"
+#include "Simulation/Lane/Physics.h"
+#include "Simulation/Lane/PhysicsInternal.h"
 
 #include "RenderGraph/FrameAnchors.h"
-#include "Simulation/Lane.h"
-#include "Simulation/PhysicsCost.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/PhysicsCost.h"
 #include "Utils/AtomicStats.h"
 #include "Utils/Runtime.h"
 
@@ -457,10 +457,10 @@ namespace Simulation::Physics
 	namespace
 	{
 		/**
-		 * @brief Gives a decoupled lane step its whole time in the Havok step.
+		 * @brief Gives a lane step its whole time in the Havok step.
 		 *
 		 * Why it exists: Havok splits each step into at most uMaxNumPhysicsStepsPerUpdate psi steps, each no longer than the step
-		 * size. SSE Display Tweaks sets that size (fMaxTime) from the main passes' frame time. A decoupled lane step covers several
+		 * size. SSE Display Tweaks sets that size (fMaxTime) from the main passes' frame time. A lane step covers several
 		 * main passes, so its time is longer than the cap allows: Havok drops the rest into the carry, and the main-only passes'
 		 * own SetFrameDelta calls spend it, so physics would run 20-25% slow.
 		 * The lane step takes its whole time in the same number of psi steps, as the engine would at the lane's rate, with each

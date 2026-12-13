@@ -1,6 +1,7 @@
 #include "State.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
-#include "Simulation/Lane.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Step.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/PresentationClock.h"
@@ -842,7 +843,7 @@ void State::SaveCoreToJson(json& settings)
 	advanced["Partial Precision"] = enablePartialPrecision.load(std::memory_order_relaxed);
 	advanced["Shader Store Max MB"] = shaderStoreMaxMB.load(std::memory_order_relaxed);
 	advanced["Update Rate Cap"] = updateRateCap.load(std::memory_order_relaxed);
-	advanced["Simulation Lane"] = { { "Mode", Simulation::Lane::GetMode() == Simulation::Lane::Mode::Lockstep ? "Lockstep" : "Decoupled" },
+	advanced["Simulation Lane"] = { { "Mode", Simulation::Setting() == Simulation::Variant::EngineUpdate ? "Off" : "Decoupled" },
 		{ "Rate", Simulation::Lane::GetRate() } };
 	advanced["Motion Interpolation"] = Snapshot::PresentationClock::Setting();
 	settings["Advanced"] = advanced;
@@ -1007,7 +1008,7 @@ void State::LoadFromJson(nlohmann::json& settings)
 		if (advanced.contains("Simulation Lane") && advanced["Simulation Lane"].is_object()) {
 			const auto& lane = advanced["Simulation Lane"];
 			if (lane.contains("Mode") && lane["Mode"].is_string())
-				Simulation::Lane::SetMode(lane["Mode"].get<std::string>() == "Lockstep" ? Simulation::Lane::Mode::Lockstep : Simulation::Lane::Mode::Decoupled);
+				Simulation::SetSetting(lane["Mode"].get<std::string>() == "Decoupled" ? Simulation::Variant::Lane : Simulation::Variant::EngineUpdate);
 			if (lane.contains("Rate") && lane["Rate"].is_number_unsigned())
 				Simulation::Lane::SetRate(static_cast<std::uint32_t>(std::min<std::uint64_t>(lane["Rate"].get<std::uint64_t>(), Simulation::Lane::kRateMax)));
 		}

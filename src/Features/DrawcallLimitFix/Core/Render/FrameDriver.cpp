@@ -445,7 +445,7 @@ namespace DCLF
 		auto& scene = Scene::Coordinator::Get();
 		auto& view = Scene::FrameView::Get();
 		auto& draws = IndirectDraws::Get();
-		// The update's copy group collects the game half's engine reads from here. They run from the render-safe barrier to the group's end.
+		// The update's copy group collects the game half's engine reads from here. They run from the render-safe barrier to the seal.
 		Snapshot::CopyGroup::Open();
 		scene.SetScenePassMode(true);
 		// A classify input change drops the cached verdicts, because the caches witness the objects, not the inputs.

@@ -6,11 +6,10 @@
 #include <string_view>
 
 /**
-* @brief The census of live engine reads on the scene path: reads of engine memory outside the engine's write hooks.
+* @brief The scene path's rule on engine reads, and the gaps in it.
 *
-* The scene path's rule is that engine memory is read only inside a write hook, on the writer's thread, where the engine keeps the
-* objects alive; everything downstream reads CS's records. Each site that still reads live outside a hook counts here by name, so the
-* mirror work can take each site to zero. A read inside a HookScope is on the writer's thread and is not counted.
+* Engine memory is read only inside a write hook, on the writer's thread, where the engine keeps the objects alive; everything
+* downstream reads CS's records. A value the records should hold and don't is a miss, counted here by kind.
 */
 namespace RE
 {
@@ -19,26 +18,7 @@ namespace RE
 
 namespace DCLF::Engine::LiveReads
 {
-	/** @brief A site that reads engine memory outside a write hook. */
-	enum class Site : std::uint8_t
-	{
-		KeysOf,            // FrameValues: a mover's or root's move keys (parent chain, user data)
-		Ancestors,         // FrameValues: the ordered node and fade node on a parent chain
-		Under,             // FrameValues: the hidden third-person body's subtree test (parent chain)
-		WrittenOwner,      // FrameValues: a written item's owner (parent chain, user data)
-		OwnedByPlayer,     // FrameValues: the player's ownership of a due key (parent chain)
-		ListedRootBound,   // FrameValues: a listed root's world bound
-		FadeNode,          // FrameValues: a property's fade node row (fade node, parent chain)
-		ForwardSort,       // FrameValues: alpha, material alpha, fade and ordinal for the forward sort
-		Transform,         // FrameValues: world, drawn previous world, bound and billboard
-		Moving,            // FrameValues: the drawn previous world against world, for a row with no record
-		SkinPalette,       // FrameValues: a skin's bone palette, read with the engine's update
-		Shading,           // FrameValues: a property's shading, without the scene family's records
-		PortalChain,       // Portals: a fade root's or geometry's portal gates (parent chain), without the scene family's records
-		kCount
-	};
-
-	/** @brief Marks a write hook's dispatch on this thread: engine reads inside it are on the writer's thread and are not counted. */
+	/** @brief Marks a write hook's dispatch on this thread: the engine reads inside it are on the writer's thread. */
 	class HookScope
 	{
 	public:
@@ -62,9 +42,6 @@ namespace DCLF::Engine::LiveReads
 	private:
 		std::mutex mutex;
 	};
-
-	/** @brief One live read at a_site, unless inside a write hook. Any thread. */
-	void Note(Site a_site, std::uint32_t a_count = 1) noexcept;
 
 	/** @brief A value the mirror should hold for a downstream reader but does not: a gap in the write hooks' coverage. */
 	enum class Miss : std::uint8_t
@@ -115,6 +92,6 @@ namespace DCLF::Engine::LiveReads
 			NoteMiss(a_site, a_key);
 	}
 
-	/** @brief The census since the start: every site with its count, the sites at zero left out, then the mirror's misses. */
+	/** @brief The misses since the start, by kind. */
 	std::string Line();
 }

@@ -101,8 +101,6 @@ namespace DCLF
 
 		void OnChildDetached(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
-			if (!ScenePublish::Publishing())
-				return;
 			const auto& event = *reinterpret_cast<const SWF_ChildEvent*>(a_event);
 			ScenePublish::NoteDetached(*static_cast<const RE::NiAVObject*>(event.child), *static_cast<const RE::NiAVObject*>(event.parent));
 		}
