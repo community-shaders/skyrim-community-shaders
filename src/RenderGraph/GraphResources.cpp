@@ -459,8 +459,7 @@ namespace GraphResources
 				// A defrag move would leave graph recordings the frame keeps naming the old image's state: on native Vulkan the
 				// first frame after a move begins rendering to a moved target that is not in the layout its recording expects.
 				// Engine targets stay where they are; the engine's own textures, which only shaders read, move.
-				RenderGraph::Relocation::Pin(*texture);
-				exported->image = texture->GetAPIResource();
+				exported->image = RenderGraph::Relocation::PinnedResource(*texture);
 				exported->d3d11 = RenderGraph::Engine::Native::WrapGraphTexture(texture, exported->wrap, wrapped, a_name.c_str(), flags);
 				if (!exported->d3d11)
 					throw std::runtime_error("the native device did not wrap its ORG texture");

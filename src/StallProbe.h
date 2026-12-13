@@ -139,6 +139,21 @@ namespace StallProbe
 	/** @brief Game thread, at a snapshot's publish: its publish time (steady_clock, ns), the newest published from now on. */
 	void OnPublish(std::int64_t a_publishedNs) noexcept;
 
+	/** @brief What one frame boundary's relocation commit cost, in microseconds, and the moves it queued and switched. */
+	struct RelocationCommit
+	{
+		float sealUs = 0.0f;  // the host's whole frame boundary, the commit included
+		float commitUs = 0.0f, pollUs = 0.0f, waitUs = 0.0f, queueUs = 0.0f, switchUs = 0.0f;
+		float submitUs = 0.0f;  // a batch's submission on the submitting thread, where that is another one
+		std::uint32_t queued = 0, switched = 0, waits = 0;
+	};
+
+	/** @brief The thread that renders, after the frame's seal: the next Present's record takes it (stall-renders.csv's reloc columns). */
+	void OnRelocations(const RelocationCommit& a_commit) noexcept;
+
+	/** @brief The thread that submits: its time goes to stall-renders.csv's submit_cpu_us. */
+	void OnSubmitThread() noexcept;
+
 	/** @brief The points of a native render the latency chain marks, on the thread that renders. */
 	enum class RenderMark : std::uint8_t
 	{

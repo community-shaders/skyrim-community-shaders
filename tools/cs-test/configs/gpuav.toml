@@ -1,6 +1,6 @@
 # GPU-assisted validation in place of the layer's other checks. Compose it onto a native Vulkan config, last:
-# reloc-sync+gpuav, or native-vulkan+gpuav. The layer instruments no device-generated commands, so those are off. Loading is slow
-# and the world runs at 3 to 5 frames a second (RX 7800 XT), hence the limits. The messages are in CommunityShaders.log ("Vulkan
+# native-vulkan+reloc-sync+gpuav, or native-vulkan+gpuav. The layer instruments no device-generated commands, so those are off.
+# Loading is slow and the world runs at 3 to 5 frames a second (RX 7800 XT), hence the limits. The messages are in CommunityShaders.log ("Vulkan
 # validation"); an INTERNAL-ERROR-VkSemaphore-state-timeout is the layer's own. See dclf-validation.md, "The Vulkan validation layer".
 [run]
 timeout_s = 1800

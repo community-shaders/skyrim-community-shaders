@@ -81,6 +81,9 @@ namespace StallProbe
 			// The watched actors' lights and grass bodies (OnDrawnPoint), by WatchedPoint.
 			std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedPoint::kCount)> points{};
 			std::uint32_t havePoints = 0;
+			RelocationCommit relocations{};
+			// The running time of the thread that renders and of the submission thread since the last record, in cycles.
+			std::int64_t renderCycles = 0, submitCycles = 0;
 		};
 		constexpr const char* kPointNames[static_cast<std::size_t>(WatchedPoint::kCount)] = { "plight", "plight0", "nlight", "nlight0", "pgrass",
 			"pgrass0", "ngrass", "ngrass0" };
@@ -198,6 +201,18 @@ namespace StallProbe
 		thread_local std::uint64_t t_valuesSeq = 0;
 		thread_local std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedPoint::kCount)> t_points{};
 		thread_local std::uint32_t t_havePoints = 0;
+		thread_local RelocationCommit t_relocations{};
+		thread_local std::uint64_t t_renderCycles = 0, t_submitCycles = 0;
+		std::atomic<HANDLE> g_submitThread{ nullptr };  // kept open to the exit
+
+		std::int64_t CyclesSince(HANDLE a_thread, std::uint64_t& a_last)
+		{
+			ULONG64 cycles = 0;
+			if (!a_thread || !::QueryThreadCycleTime(a_thread, &cycles))
+				return 0;
+			const auto last = std::exchange(a_last, cycles);
+			return last ? static_cast<std::int64_t>(cycles - last) : 0;
+		}
 
 		std::int64_t SteadyNs() noexcept
 		{
@@ -296,7 +311,9 @@ namespace StallProbe
 				for (const auto* name : kPointNames)
 					out << ',' << name << "_x," << name << "_y," << name << "_z";
 				// The watched bodies' headings in radians, drawn and in their newest blend sample.
-				out << ",player_heading,player_heading_newest,npc_heading,npc_heading_newest\n";
+				out << ",player_heading,player_heading_newest,npc_heading,npc_heading_newest";
+				out << ",render_cpu_us,submit_cpu_us,reloc.seal,reloc.commit,reloc.poll,reloc.wait,reloc.queue,reloc.switch,reloc.submit,reloc.queued,reloc.switched,reloc.waits\n";
+				const double usPerCycle = static_cast<double>(SteadyNs() - s.startNs) / 1e3 / static_cast<double>(std::max<std::uint64_t>(1, __rdtsc() - s.startTsc));
 				const auto point = [&out](bool a_have, const RE::NiPoint3& a_at) {
 					if (a_have)
 						out << ',' << a_at.x << ',' << a_at.y << ',' << a_at.z;
@@ -335,6 +352,10 @@ namespace StallProbe
 						if (have)
 							out << rows.newestHeading[k];
 					}
+					const auto& moves = r.relocations;
+					out << ',' << static_cast<double>(r.renderCycles) * usPerCycle << ',' << static_cast<double>(r.submitCycles) * usPerCycle << ','
+						<< moves.sealUs << ',' << moves.commitUs << ',' << moves.pollUs << ',' << moves.waitUs << ',' << moves.queueUs << ',' << moves.switchUs << ','
+						<< moves.submitUs << ',' << moves.queued << ',' << moves.switched << ',' << moves.waits;
 					out << '\n';
 				}
 			}
@@ -610,6 +631,9 @@ namespace StallProbe
 		record.valuesSeq = std::exchange(t_valuesSeq, 0);
 		record.points = t_points;
 		record.havePoints = std::exchange(t_havePoints, 0u);
+		record.relocations = std::exchange(t_relocations, {});
+		record.renderCycles = CyclesSince(::GetCurrentThread(), t_renderCycles);
+		record.submitCycles = CyclesSince(g_submitThread.load(std::memory_order_acquire), t_submitCycles);
 		record.newestAtPresentNs = s.newestNs.load(std::memory_order_acquire);
 		if (const auto& snapshot = Snapshot::Current()) {
 			record.snapshot = snapshot->id;
@@ -625,6 +649,20 @@ namespace StallProbe
 			}
 		}
 		s.renders[at] = record;
+	}
+
+	void OnRelocations(const RelocationCommit& a_commit) noexcept
+	{
+		if (On())
+			t_relocations = a_commit;
+	}
+
+	void OnSubmitThread() noexcept
+	{
+		if (!On() || g_submitThread.load(std::memory_order_relaxed))
+			return;
+		if (HANDLE thread = ::OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, ::GetCurrentThreadId()))
+			g_submitThread.store(thread, std::memory_order_release);
 	}
 
 	void OnInputPoll() noexcept
