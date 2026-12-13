@@ -442,10 +442,8 @@ namespace DCLF::Features::Sky
 			SkyDraws::Keep(std::move(run->owners));
 			return nullptr;
 		}
-		// The sky pass's first draw clears the face and its depth, so a face needs one.
-		if (run->draws.empty()) {
-			if (a_why.empty())
-				a_why = "a face without sky draws";
+		// Nothing drawn for a reason, as a program that still builds, is not a sky that shows nothing.
+		if (run->draws.empty() && !a_why.empty()) {
 			SkyDraws::Keep(std::move(run->owners));
 			return nullptr;
 		}
