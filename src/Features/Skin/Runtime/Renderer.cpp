@@ -100,8 +100,9 @@ void Skin::Capture(Snapshot::Builder& a_builder)
 		return;
 	std::lock_guard lock(skin.mutex);
 	skin.CaptureWetness(a_builder);
-	// Native: the owners are checked and the old entries pruned on the game side, once per update. Guest does both at Prepass.
-	if (RenderGraph::Engine::Native::Active()) {
+	// Graph modes: the owners are checked and the old entries pruned on the game side, once per update, since the engine's jobs change the
+	// scene graph beside the render. Plain D3D11 does both at Prepass.
+	if (RenderGraph::Engine::DrivesFrame()) {
 		skin.RevalidateOwners(&a_builder.Built());
 		skin.PruneGeometries();
 	}
@@ -109,7 +110,7 @@ void Skin::Capture(Snapshot::Builder& a_builder)
 
 void Skin::PruneGeometries()
 {
-	// Entries hold references on engine geometry, so the last release runs engine destructors: game side in native.
+	// Entries hold references on engine geometry, so the last release runs engine destructors: game side in the graph modes.
 	ThreadSide::ExpectGame("Advanced Skin's geometry entries release");
 	const auto frame = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
 	if (frame - lastPrune < 120)
@@ -403,10 +404,10 @@ void Skin::Prepass()
 		Invalidate();
 	}
 	characterRevision = characters->revision;
-	const bool native = RenderGraph::Engine::Native::Active();
+	const bool atCapture = RenderGraph::Engine::DrivesFrame();
 	for (auto& [geometry, entry] : geometries) {
-		// Native took the owners at the capture (RevalidateOwners).
-		if (!native)
+		// The graph modes took the owners at the capture (RevalidateOwners).
+		if (!atCapture)
 			entry.stale = IsStale(geometry, entry);
 		if (entry.stale) {
 			preparedRevision += entry.ready;
@@ -425,7 +426,7 @@ void Skin::Prepass()
 			++preparedRevision;
 		}
 	}
-	if (!native)
+	if (!atCapture)
 		PruneGeometries();
 	const auto frame = globals::state->frameCount;
 	if (frame - lastTexturePrune >= 120) {

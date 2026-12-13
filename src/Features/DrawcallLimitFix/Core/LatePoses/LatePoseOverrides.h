@@ -76,10 +76,11 @@ namespace DCLF::LatePoses
 	bool ConfirmFrame();
 
 	/**
-	 * @brief Render thread, before Present, for diagnostics. When the depth commit found nothing under a named root, searches again
+	 * @brief Main thread, at the update's game-side end, for diagnostics: the search walks the player's tree, which the engine's jobs may
+	 * change until their wait. When the depth commit found nothing under a named root, searches again
 	 * and counts frames where the plugin hid nodes after the depth commit, which the plan cannot follow.
 	 */
-	void CheckAtPresent();
+	void CheckAtUpdateEnd();
 
 	/**
 	 * @brief The producer. Applies a_plan to the frame's rows into a_out, cleared first. a_find gives a geometry's rows.

@@ -874,6 +874,13 @@ namespace Snapshot
 		CopyGroup::Seal(renders);
 	}
 
+	void ReleaseWritersInRender(std::uint32_t a_last)
+	{
+		if (RenderGraph::Engine::Native::Active() || !g_sealAtPresent || g_sealedAtPresent || !t_inGameUpdate || !::FrameAnchors::IsMainThread())
+			return;
+		SideEffects::ReleaseWriters(a_last);
+	}
+
 	bool InGameUpdate()
 	{
 		return t_inGameUpdate;

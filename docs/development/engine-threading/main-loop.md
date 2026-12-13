@@ -5,7 +5,8 @@ written `SE id / AE id`. Addresses are AE unless marked SE. Each claim is marked
 **[V-doc]** (verified in another reference doc), **[V-code]** (read in CS's code), **[V-meas]** (measured), or **[I]** (inferred).
 
 > **CS's side has changed since this map.** The engine-read window, its leases, `WindowWriters` and the close's wait are gone:
-> an update's readers are one copy group (`Snapshot::CopyGroup`), stages 5-9 are signalled at its seal, and the simulation lane
+> an update's readers are one copy group (`Snapshot::CopyGroup`), stages 5-9 are signalled at its seal (in guest 5 at the game half's end, 6 and 7 after the depth
+> pass, 8 and 9 at the seal before the present), and the simulation lane
 > (`Simulation::Lane`) splits Main::Update into passes. The post-render list's Sky, Shared particles and Update grass jobs run on
 > the main thread at the frame-job wait. The engine's side is unchanged.
 

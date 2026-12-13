@@ -301,7 +301,7 @@ namespace DCLF::LatePoses
 		return holds;
 	}
 
-	void CheckAtPresent()
+	void CheckAtUpdateEnd()
 	{
 		auto& s = S();
 		if (!std::exchange(s.searchedEmpty, false))

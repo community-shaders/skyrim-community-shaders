@@ -162,7 +162,7 @@ namespace Simulation::Lane
 			*
 			* Some jobs set the calling thread's render-unsafe bit (TLS +0x688) in the engine's mask around their body, then put it back as
 			* it was: Post process and IO on every runtime, and Garbage on AE 1.7.104. On the main thread that is the main thread's bit.
-			* Only the main thread clears that bit (graph modes: the seal's SideEffects::AfterGroup, before the frame-job wait), so the put-back
+			* Only the main thread clears that bit (graph modes: SideEffects::ReleaseWriters, before the frame-job wait), so the put-back
 			* never races a clear. While such a job runs, other threads queue their scene changes, as beside a job thread in vanilla.
 			*/
 			template <Job J>

@@ -194,10 +194,10 @@ namespace DCLF::LoadHold
 		// ActorsWithout3D as the game side last counted it (OnFrameStart). Read by the render side.
 		std::atomic<std::uint32_t> s_actorsWithout3D{ 0 };
 
-		/** @brief Render side: the actors without 3D (native: the game half's count; guest: counted now). */
+		/** @brief Render side: the actors without 3D. The game half counted them, since the engine's jobs change its list beside the render. */
 		std::uint32_t ActorsWithout3DInFrame()
 		{
-			return ::RenderGraph::Engine::Native::Active() ? s_actorsWithout3D.load(std::memory_order_relaxed) : ActorsWithout3D();
+			return s_actorsWithout3D.load(std::memory_order_relaxed);
 		}
 
 		/**
@@ -640,8 +640,7 @@ namespace DCLF::LoadHold
 		const std::lock_guard lock(HoldLock());
 		WatchMapStart();
 		// The render side's measurement of the actors still loading, counted on the game side.
-		if (::RenderGraph::Engine::Native::Active())
-			s_actorsWithout3D.store(ActorsWithout3D(), std::memory_order_relaxed);
+		s_actorsWithout3D.store(ActorsWithout3D(), std::memory_order_relaxed);
 		const auto now = state.load(std::memory_order_acquire);
 		if (now == HoldState::Idle || now == HoldState::Releasing)
 			return;
