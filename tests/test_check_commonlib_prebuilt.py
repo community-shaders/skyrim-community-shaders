@@ -1,9 +1,11 @@
 import importlib.util
 import json
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).parents[1]
 SPEC = importlib.util.spec_from_file_location("check_commonlib_prebuilt", ROOT / "tools" / "check-commonlib-prebuilt.py")
@@ -73,10 +75,15 @@ class DirtyTreeTests(unittest.TestCase):
     def setUp(self):
         self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for args in (["init", "-q"], ["config", "user.email", "t@example.invalid"], ["config", "user.name", "t"]):
-            subprocess.run(["git", *args], cwd=self.repo, check=True)
+            subprocess.run(["git", *args], cwd=self.repo, env=check.git_env(), check=True)
         (self.repo / "a.txt").write_text("a\n", encoding="utf-8")
-        subprocess.run(["git", "add", "a.txt"], cwd=self.repo, check=True)
-        subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"], cwd=self.repo, check=True)
+        subprocess.run(["git", "add", "a.txt"], cwd=self.repo, env=check.git_env(), check=True)
+        subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"],
+            cwd=self.repo,
+            env=check.git_env(),
+            check=True,
+        )
 
     def test_clean_tree(self):
         self.assertFalse(check.tree_is_dirty(self.repo))
@@ -91,8 +98,18 @@ class DirtyTreeTests(unittest.TestCase):
 
     def test_staged_change_is_dirty(self):
         (self.repo / "a.txt").write_text("changed\n", encoding="utf-8")
-        subprocess.run(["git", "add", "a.txt"], cwd=self.repo, check=True)
+        subprocess.run(["git", "add", "a.txt"], cwd=self.repo, env=check.git_env(), check=True)
         self.assertTrue(check.tree_is_dirty(self.repo))
+
+    def test_inherited_git_variables_do_not_redirect_the_check(self):
+        (self.repo / "a.txt").write_text("changed\n", encoding="utf-8")
+        for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name: str(self.repo / "elsewhere")}):
+                self.assertIs(check.tree_is_dirty(self.repo), True)
+
+    def test_failed_status_is_unknown(self):
+        (self.repo / ".git" / "index").write_bytes(b"not an index")
+        self.assertIs(check.tree_is_dirty(self.repo), check.UNKNOWN)
 
 
 if __name__ == "__main__":
