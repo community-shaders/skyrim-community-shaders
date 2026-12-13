@@ -865,7 +865,7 @@
     "feature.category.materials": "Материалы",
     "feature.category.other": "Другое",
     "feature.category.post_processing": "Постобработка",
-    "feature.category.sky": "Небо",
+    "feature.category.sky": "Небо и атмосфера",
     "feature.category.utility": "Утилиты",
     "feature.category.water": "Вода",
     "feature.cloud_shadows.description": "Добавляет реалистичные тени от облаков, движущиеся по ландшафту и создающие динамические изменения освещения при прохождении облаков: усиливает атмосферное погружение.",

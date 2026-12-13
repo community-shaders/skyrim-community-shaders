@@ -1495,6 +1495,8 @@ void EditorWindow::UpdateOpenState()
 		globals::menu->Close();
 
 	} else if (!open && wasOpen) {
+		if (IsInPreviewMode())
+			ExitPreviewMode();
 		lightEditor.ResetOverrides();
 		ShowGameMenus();
 		BackgroundBlur::SetCSEditorActive(false);
