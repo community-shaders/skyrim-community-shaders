@@ -506,7 +506,7 @@ namespace Snapshot
 				}();
 				// The test steps count game frames: one per update.
 				Testing::OnGameUpdate();
-				// Native: the render half's game-visible side effects come from the game side (Snapshot/SideEffects.h).
+				// Graph modes: the render half's game-visible side effects come from the game side (Snapshot/SideEffects.h).
 				SideEffects::AfterCapture(*fresh);
 				const bool outer = std::exchange(t_inGameUpdate, true);
 				const auto renders = RendersThisUpdate();
@@ -874,9 +874,8 @@ namespace Snapshot
 
 	bool HistoryBreak()
 	{
-		static const bool native = RenderGraph::Engine::Native::Requested();
 		const auto& side = RenderSide();
-		if (!native || !side.current || side.render.repeat)
+		if (!RenderGraph::Engine::DrivesFrame() || !side.current || side.render.repeat)
 			return false;
 		const auto& events = side.current->events;
 		return events.Has(Event::CameraCut) || events.Has(Event::Teleport) || events.Has(Event::LoadStarted) || events.Has(Event::FirstAfterLoad);

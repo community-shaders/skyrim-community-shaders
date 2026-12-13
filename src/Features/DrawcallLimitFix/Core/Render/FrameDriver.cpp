@@ -341,7 +341,7 @@ namespace DCLF
 	{
 		// The posts below wake the coordinator once, when this scope ends.
 		ScenePassWakeBatch wakes;
-		// Both halves at the frame start point, after the frame's Begin (guest, and native's frames the engine's skeleton draws). A repeated
+		// Both halves at the frame start point, after the frame's Begin (guest, and native's frames on one thread). A repeated
 		// render of a snapshot renders its ticket again: the scene source took no new scene at its Begin, so the publication stays the
 		// ticket's. A frame revision adopted with a held scene can still bring a newer one: the ticket is made again.
 		const bool repeat = RepeatsTicket();
@@ -611,7 +611,7 @@ namespace DCLF
 			view.SyncFrameTables();
 		}
 		draws.PostLookupInputs();
-		// Native: the draw families' mirrors are drained on the render side, whose commits read them (guest drained them in its game half).
+		// Native: the draw families' mirrors are drained on the render side, whose commits read them (on one thread, the game half drained them).
 		if (t.installed) {
 			DCLF_ZONE("CS.DCLF.BF.ServeDrawFamilies");
 			Extensions::ServeDrawFamilies(view.SceneStep());
@@ -686,7 +686,8 @@ namespace DCLF
 	{
 		Extensions::TriggerScope trigger(Draws::CoreTriggerOf(Draws::CoreTrigger::DepthCommitted));
 		// Late poses are parts a plugin hid after the shadow maps. Confirm them before the depth epoch, so later epochs read the late copies.
-		// Native confirmed them at the end of its game half, into the ticket; only the ticket's first depth pass uses them.
+		// Native confirmed them at the end of its game half, into the ticket; only the ticket's first depth pass uses them. Guest's shadow
+		// maps ran just before on this thread, so it looks for what the plugin hid there.
 		const bool nativeLate = ticket && ticket->latePosesConfirmed && std::exchange(latePosesStep, ticket->sceneStep) != ticket->sceneStep;
 		if (RenderGraph::Engine::Native::Active() ? nativeLate : LatePoses::ConfirmFrame())
 			FrameValues::Get().UseLatePoses();
@@ -730,9 +731,12 @@ namespace DCLF
 	void FrameDriver::GameHalfEnd()
 	{
 		const Snapshot::EngineReads::CaptureScope capture;
-		const bool confirmed = LatePoses::ConfirmFrame();
-		if (gameTicket)
-			gameTicket->latePosesConfirmed = confirmed;
+		// Guest confirms at its depth pass (DepthCommitted).
+		if (RenderGraph::Engine::Native::Active()) {
+			const bool confirmed = LatePoses::ConfirmFrame();
+			if (gameTicket)
+				gameTicket->latePosesConfirmed = confirmed;
+		}
 		Scene::FrameView::SetGameHalf(false);
 		FrameGlobals::EndGameHalf();
 	}
@@ -905,11 +909,6 @@ namespace DCLF
 
 	void FrameDriver::BeforeOpaquePass()
 	{
-		// The engine binds and clears the G-buffer only when a draw applies its state, so apply it here as the first draw would.
-		// A frame where DCLF owns every lighting draw has no native draw to do it. The pass end is too late, the clouds have rebound t26.
-		// Native's RenderWorld binds nothing through the engine: the capture takes its targets from CS's frame.
-		if (!::RenderGraph::Engine::Native::WorldPass::InRenderWorld())
-			Engine::ApplyPendingState();
 		if (const auto* view = Extensions::PrimaryView(); view && view->beforeOpaque())
 			captureFrame = Scene::FrameView::Get().SceneStep();
 	}
