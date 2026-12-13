@@ -20,6 +20,7 @@
 #include "Features/IBL.h"
 #include "Features/InteriorSun.h"
 #include "Features/LODBlending.h"
+#include "Features/LightBleedFix.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
 #include "Features/PerformanceOverlay.h"
@@ -284,6 +285,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::unifiedWater,
 		&globals::features::horizonFix,
 		&globals::features::treeWind,
+		&globals::features::lightBleedFix,
 		&globals::features::wind,
 		&globals::features::exponentialHeightFog,
 		&globals::features::hdrDisplay,

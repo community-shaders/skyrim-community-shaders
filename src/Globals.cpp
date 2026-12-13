@@ -20,6 +20,7 @@
 #include "Features/IBL.h"
 #include "Features/InteriorSun.h"
 #include "Features/LODBlending.h"
+#include "Features/LightBleedFix.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
 #include "Features/PerformanceOverlay.h"
@@ -82,6 +83,7 @@ namespace globals
 		LODBlending lodBlending{};
 		HairSpecular hairSpecular{};
 		HorizonFix horizonFix{};
+		LightBleedFix lightBleedFix{};
 		InteriorSun interiorSun{};
 		PhysicalSky physicalSky{};
 		ProceduralSun proceduralSun{};

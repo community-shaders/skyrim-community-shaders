@@ -13,6 +13,7 @@ struct GrassOptimizations;
 struct HairSpecular;
 struct HorizonFix;
 struct IBL;
+struct LightBleedFix;
 struct LightLimitFix;
 struct LinearLighting;
 struct LODBlending;
@@ -113,6 +114,7 @@ namespace globals
 		extern HairSpecular hairSpecular;
 		extern HorizonFix horizonFix;
 		extern IBL ibl;
+		extern LightBleedFix lightBleedFix;
 		extern LightLimitFix lightLimitFix;
 		extern LinearLighting linearLighting;
 		extern LODBlending lodBlending;
