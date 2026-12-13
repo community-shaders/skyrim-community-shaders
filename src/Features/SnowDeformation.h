@@ -174,7 +174,8 @@ public:
 		bool dryRecollected = false;
 		bool collisionFallback = false;
 		uint16_t contactStarved = 0;
-		bool contactStarveLogged = false;
+		// Bit 0: the starved line was logged for this 3D outside first person; bit 1: in first person.
+		uint8_t contactStarveLogged = 0;
 	};
 
 	struct Settings

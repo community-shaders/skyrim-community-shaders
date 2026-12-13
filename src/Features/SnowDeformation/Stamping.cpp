@@ -725,7 +725,7 @@ void SnowDeformation::GatherStamps(PerFrame& perFrameData)
 			cache.dryRecollected = false;
 			cache.collisionFallback = false;
 			cache.contactStarved = 0;
-			cache.contactStarveLogged = false;
+			cache.contactStarveLogged = 0;
 		} else if (cache.contactStarved > 0) {
 			cache.contactStarved--;
 		}

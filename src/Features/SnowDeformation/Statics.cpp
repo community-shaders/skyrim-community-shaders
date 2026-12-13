@@ -2036,6 +2036,9 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 			struct
 			{
 				uint hidden = 0, unlit = 0, proxy = 0, above = 0, skinned = 0, dynamic = 0, dynamicUnread = 0;
+				// Why a skinned piece that passed the filters still drew nothing: the piece had
+				// no skin data, or each of its partitions was skipped by one test of the draw loop.
+				uint noSkinData = 0, partitions = 0, noBuffer = 0, badCounts = 0, dismembered = 0, orphaned = 0, noFormat = 0, noLayout = 0;
 			} tally;
 			int geometryIndex = -1;
 			auto visitGeometry = [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
@@ -2059,18 +2062,26 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 					}
 				}
 				{
-					bool hidden = false;
-					for (const RE::NiAVObject* n = a_geometry; n && !hidden; n = n->parent)
-						hidden = n->GetAppCulled() && !(firstPersonPlayer && n == root);
+					const RE::NiAVObject* culled = nullptr;
+					for (const RE::NiAVObject* n = a_geometry; n && !culled; n = n->parent)
+						if (n->GetAppCulled() && !(firstPersonPlayer && n == root))
+							culled = n;
+					const bool hidden = culled != nullptr;
 					auto* property = runtime.shaderProperty.get();
 					const bool lit = property && property->GetRTTI() == globals::rtti::BSLightingShaderPropertyRTTI.get();
 					const bool refraction = lit && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kRefraction);
 					if (hidden || !lit || refraction) {
-						if (contactSkinHiddenLogged.size() < 32 && contactSkinHiddenLogged.insert(a_geometry).second)
+						if (contactSkinHiddenLogged.size() < 32 && contactSkinHiddenLogged.insert(a_geometry).second) {
+							// The culled node, and the player's camera state, tell a view switch from gear the game hides.
+							std::string why = refraction ? "a refraction volume, not a surface" : (property ? "effect art, not a surface" : "without a shader");
+							if (hidden) {
+								why = std::format("hidden by the game at '{}'{}", culled->name.c_str() ? culled->name.c_str() : "", culled == root ? " (the root)" : "");
+								if (ref->IsPlayerRef() && playerCamera && playerCamera->currentState)
+									why += std::format(", camera state {}", static_cast<int>(playerCamera->currentState->id));
+							}
 							logger::info("[SNOW DEFORMATION] contact geometry '{}' on '{}' is {} (bound radius {:.0f}); not drawn",
-								a_geometry->name.c_str() ? a_geometry->name.c_str() : "", ref->GetDisplayFullName(),
-								hidden ? "hidden by the game" : (refraction ? "a refraction volume, not a surface" : (property ? "effect art, not a surface" : "without a shader")),
-								a_geometry->worldBound.radius);
+								a_geometry->name.c_str() ? a_geometry->name.c_str() : "", ref->GetDisplayFullName(), why, a_geometry->worldBound.radius);
+						}
 						++(hidden ? tally.hidden : tally.unlit);
 						return RE::BSVisit::BSVisitControl::kContinue;
 					}
@@ -2098,8 +2109,10 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 				++geometryIndex;
 				auto* skinData = skin->skinData.get();
 				auto* skinPartition = skin->skinPartition.get();
-				if (!skinData || !skinPartition || !skin->bones || !skinPartition->partitions.data())
+				if (!skinData || !skinPartition || !skin->bones || !skinPartition->partitions.data()) {
+					tally.noSkinData++;
 					return RE::BSVisit::BSVisitControl::kContinue;
+				}
 				uint32_t dynamicPositionBytes = 0;
 				if (auto* dynamicShape = a_geometry->AsDynamicTriShape()) {
 					tally.dynamic++;
@@ -2289,8 +2302,11 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 				for (uint32_t p = 0; p < skinPartition->numPartitions; ++p) {
 					const auto& part = skinPartition->partitions[p];
 					auto* buff = part.buffData;
-					if (!buff || !buff->vertexBuffer || !buff->indexBuffer)
+					tally.partitions++;
+					if (!buff || !buff->vertexBuffer || !buff->indexBuffer) {
+						tally.noBuffer++;
 						continue;
+					}
 					if (buff != rangeBuff) {
 						rangeBuff = buff;
 						indexStart = 0;
@@ -2298,9 +2314,12 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 					const uint32_t indexCount = uint32_t(part.triangles) * 3;
 					const uint32_t thisStart = indexStart;
 					indexStart += indexCount;
-					if (!part.bones || part.numBones == 0 || part.numBones > kContactMaxBones || indexCount == 0)
+					if (!part.bones || part.numBones == 0 || part.numBones > kContactMaxBones || indexCount == 0) {
+						tally.badCounts++;
 						continue;
+					}
 					if (dismemberParts && p < dismemberCount && !dismemberParts[p].visible) {
+						tally.dismembered++;
 						continue;
 					}
 					if (indexing != 2) {
@@ -2308,21 +2327,24 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 						for (uint16_t j = 0; j < part.numBones && !orphan; ++j)
 							orphan = !boneResolves(part.bones[j]);
 						if (orphan) {
+							tally.orphaned++;
 							continue;
 						}
 					}
 					auto partDesc = buff->vertexDesc;
 					if ((!dynamicPositionBytes && !partDesc.HasFlag(RE::BSGraphics::Vertex::VF_VERTEX)) ||
-						!partDesc.HasFlag(RE::BSGraphics::Vertex::VF_SKINNED))
+						!partDesc.HasFlag(RE::BSGraphics::Vertex::VF_SKINNED)) {
+						tally.noFormat++;
 						continue;
+					}
 					uint64_t descKey;
 					memcpy(&descKey, &partDesc, sizeof(descKey));
 					auto* layout = ContactSkinInputLayoutFor(descKey, partDesc, dynamicPositionBytes);
-					if (!layout)
-						continue;
 					const UINT stride = uint32_t(descKey & 0xF) * 4;
-					if (stride == 0)
+					if (!layout || stride == 0) {
+						tally.noLayout++;
 						continue;
+					}
 
 					if (indexing == 2 && boneCount <= kContactMaxBones) {
 						if (!globalUploaded) {
@@ -2382,12 +2404,17 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 				if (auto it = stampBoneCache.find(ref->GetFormID()); it != stampBoneCache.end()) {
 					auto& cache = it->second;
 					cache.contactStarved = kContactStarveFrames;
-					if (!cache.contactStarveLogged && contactStarveLines < 32) {
-						cache.contactStarveLogged = true;
+					// Logged once per 3D in each view: the player's first-person failure is a case of
+					// its own, so a third-person line logged before does not silence it, and the player
+					// is exempt from the line cap that many starving NPCs would fill.
+					const auto viewBit = static_cast<uint8_t>(firstPersonPlayer ? 2 : 1);
+					if (!(cache.contactStarveLogged & viewBit) && (contactStarveLines < 32 || ref->IsPlayerRef())) {
+						cache.contactStarveLogged = static_cast<uint8_t>(cache.contactStarveLogged | viewBit);
 						contactStarveLines++;
-						logger::info("[SNOW DEFORMATION] contact draw printed nothing for '{}' ({:08X}){}; stamping by bones. skinned drawn-eligible {}, hidden {}, unshaded/effect {}, proxy {}, above the layer {}, dynamic {} (unreadable {})",
+						logger::info("[SNOW DEFORMATION] contact draw printed nothing for '{}' ({:08X}){}; stamping by bones. skinned drawn-eligible {}, hidden {}, unshaded/effect {}, proxy {}, above the layer {}, dynamic {} (unreadable {}), no skin data {}; partitions {}: no buffer {}, bad bone or index count {}, dismember-hidden {}, orphan bones {}, no position or skin format {}, no input layout {}",
 							ref->GetDisplayFullName(), ref->GetFormID(), firstPersonPlayer ? " in first person" : "",
-							tally.skinned, tally.hidden, tally.unlit, tally.proxy, tally.above, tally.dynamic, tally.dynamicUnread);
+							tally.skinned, tally.hidden, tally.unlit, tally.proxy, tally.above, tally.dynamic, tally.dynamicUnread, tally.noSkinData,
+							tally.partitions, tally.noBuffer, tally.badCounts, tally.dismembered, tally.orphaned, tally.noFormat, tally.noLayout);
 					}
 				}
 			}
