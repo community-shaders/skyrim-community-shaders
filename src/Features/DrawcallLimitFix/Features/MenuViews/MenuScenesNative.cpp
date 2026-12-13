@@ -1467,7 +1467,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		{
 			auto* view = Unwrap(a_view);
 			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
-			const auto slot = Family::SlotTexture(view, a_kind, GpuTextures::Tag(GpuTextures::Source::FrameSlot, a_slot), a_index, a_run.owners, &failure);
+			// The local map draws every loaded cell from far above. Full windows of all their textures would cost far more than it shows,
+			// and waiting for them would leave holes in it.
+			const bool map = a_run.view == View::LocalMap || a_run.view == View::LocalMapFog;
+			const auto slot = Family::SlotTexture(view, a_kind, GpuTextures::Tag(GpuTextures::Source::FrameSlot, a_slot), a_index, a_run.owners, &failure,
+				map ? Family::SlotWindow::Current : Family::SlotWindow::Full);
 			if (slot == Family::SlotResult::Published) {
 				// A target a graph pass writes, such as the shadow mask, is read by its published id, so the graph orders the write first.
 				const auto id = PublishedResources::ExportedId(view);
