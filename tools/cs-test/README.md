@@ -2,7 +2,8 @@
 
 Runs Community Shaders game sessions, several at once, and reports a definite outcome for each. Each game runs in a lab slot:
 a copy of the game built from the Mod Organizer 2 profile (see Lab).
-The contract with the game is in `docs/development/testing.md`.
+The contract with the game is in `docs/development/testing.md`. To choose a tool for a problem, or to set cs-test up on another
+machine, start with [docs/development/debugging.md](../../docs/development/debugging.md).
 
 Python 3.13, standard library only. The tests need pytest (`python -m pip install pytest`).
 
@@ -458,6 +459,55 @@ luma ratio and the Presents. It exits 1 when it finds any.
 `run.interactive = true` is for runs a person plays: once the world is ready, `run.timeout_s` and `run.stall_s` no longer end the run,
 and the game closing ends it as passed.
 
+### FlickerScope
+
+A `flicker-scope` step (`src/FlickerScope/`) finds one-frame flicker under a moving camera. It keeps the last frames on the GPU, aligns
+them to one view with the motion vectors, and reports the places that change and come back within a few frames. Only the flagged
+8x8 cells are read back, so it can run through a whole flight. Graph modes only, and not in Release builds.
+
+```toml
+[[steps]]
+at = "previous"
+frames = 60
+do = "flicker-scope"
+arg = "fly"             # <name>[:<option>]...
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "flicker-scope-stop"
+arg = "fly"             # writes summary.json; the exit step stops every instance too
+
+[expect.flicker_scope]
+max_events = 0          # optional limits: also kinds, instance, min_recall, max_false_per_min, deterministic_vs
+```
+
+| Option | Meaning |
+|---|---|
+| `source=<target>` | What to watch: `clean` (the frame before the UI, the default), `main`, `normal`, `motion`, `shadowmask`, `sao`, `indirect`, `vl`, `ssr`, or an index into `RE::RENDER_TARGETS` |
+| `motion=mv`, `camera` or `none` | How frames are aligned: motion vectors (the default), depth and camera (exact for what doesn't move), or not at all (a still view, shadow maps) |
+| `hold=<1-8>` | The longest change that still counts as flicker, in frames (default 3) |
+| `floor=<f>`, `ratio=<f>` | The smallest change that counts (default 0.05) and how far over the place's usual noise it must be (default 4) |
+| `area`, `strong`, `minratio`, `blink`, `isolation`, `warm`, `scale`, `depth` | The finer gates; `Desc` in `FlickerScope.h` explains each |
+| `inject[=<seed>]`, `period=<frames>`, `kinds=<bits>` | Draws known artifacts into the instance's own copy, to measure how many it finds. The shown frame stays clean |
+| `record` | Keeps every readback in `features.bin`, for `tests/FlickerScopeCore` |
+
+Each instance writes `<run>/flickerscope/<name>/`: `events.jsonl` (kind, how many frames it held, strength, rectangle, the frames'
+presents and snapshots, the camera), `crops/` (a strip of the frames around an event), `summary.json` and `fingerprint.bin`. The kinds
+are `local`, `widespread`, `flash` (the whole frame's brightness) and `blank`. An event with `near_hold` is probably something passing
+close to the eye.
+
+From `tools/cs-test`:
+
+```
+python -m cstest.flickerscope <run>... [--watch <name>]    # events, strongest first; --watch compares with a flicker watch
+python -m cstest.flickerdiff <run A> <run B>               # which events come back in a second run
+python -m cstest.flightpath <run> [--events]               # which flight segment they are in
+```
+
+Configs: `flickerscope-scenes` (still places), `flickerscope-cellfly` (a flight, with a watch beside it), `flickerscope-static` and
+`flickerscope-cellfly-inject` (recall with injected artifacts).
+
 ### Snapshot detectors
 
 The game writes two more reports at exit: `report.engine_reads` (live engine reads per world frame, by category and feature;
@@ -657,7 +707,7 @@ A lead's first run on a stage should log "shader cache from stage ...'s shared o
 **Builds.** Always build through `tools\lab-build.cmd`, run from the main checkout for any worktree:
 
 ```
-cmd //c "C:\...\cs-org-dxvk\tools\lab-build.cmd C:\...\org-port-worktrees\<name>"            # build\Opt, 6 jobs
+cmd //c "C:\...\cs-org-dxvk\tools\lab-build.cmd C:\...\org-port-worktrees\<name>"            # build\Opt, 4 jobs
 cmd //c "C:\...\cs-org-dxvk\tools\lab-build.cmd --configure C:\...\<name> build\Opt -j 4"       # first time: configure too
 ```
 
