@@ -191,24 +191,61 @@ namespace DCLF::ScenePublish
 			a_visit(std::integral_constant<std::size_t, ValueTypes::kAlpha>{}, alpha);
 	}
 
-	/** @brief The values that an attach's hook read of the objects it brings. They go to the lane with its message. */
-	struct AttachValues
+	/**
+	* @brief The values that an attach's hook read of the objects it brings, in one piece of memory: there are some twenty thousand attaches in half a minute's
+	* flight, most of one or two geometries. They go to the lane with its message.
+	*/
+	class AttachValues
 	{
+	public:
+		/** @brief Room for a_geometries geometries without skins, each with a property of its own. */
+		void Expect(std::size_t a_geometries)
+		{
+			memory.reserve(a_geometries * (SizeOf<PlacementWrite> + SizeOf<GeometryValues> + SizeOf<PropertyFlags> + SizeOf<MaterialAlpha> + SizeOf<LightingShadingInputs> + SizeOf<AlphaValues>));
+		}
 		template <class W>
-		struct Read
+		void Add(const ObjectWrite<W>& a_write, std::span<const std::byte> a_bytes)
+		{
+			static_assert(std::is_trivially_copyable_v<ObjectWrite<W>> && alignof(ObjectWrite<W>) <= kAlign);
+			const Head head{ static_cast<std::uint32_t>(ValueTypes::kSlot<W>), static_cast<std::uint32_t>(a_bytes.size()) };
+			const auto at = memory.size();
+			memory.resize(at + SizeOf<W> + Rounded(a_bytes.size()));
+			std::memcpy(&memory[at], &head, sizeof(head));
+			std::memcpy(&memory[at + sizeof(head)], &a_write, sizeof(a_write));
+			if (!a_bytes.empty())
+				std::memcpy(&memory[at + SizeOf<W>], a_bytes.data(), a_bytes.size());
+		}
+		/** @brief a_visit(const ObjectWrite<W>&, bytes) for each, in their order. */
+		template <class Visit>
+		void ForEach(Visit&& a_visit) const
+		{
+			for (std::size_t at = 0; at < memory.size();) {
+				Head head;
+				std::memcpy(&head, &memory[at], sizeof(head));
+				[&]<std::size_t... Slot>(std::index_sequence<Slot...>) {
+					(void)((head.slot == Slot && (at += Visited<std::tuple_element_t<Slot, ValueTypes::Writes>>(at, head.bytes, a_visit), true)) || ...);
+				}(std::make_index_sequence<std::tuple_size_v<ValueTypes::Writes>>{});
+			}
+		}
+
+	private:
+		struct Head
+		{
+			std::uint32_t slot = 0, bytes = 0;
+		};
+		static constexpr std::size_t kAlign = sizeof(Head);
+		static constexpr std::size_t Rounded(std::size_t a_size) { return (a_size + kAlign - 1) & ~(kAlign - 1); }
+		template <class W>
+		static constexpr std::size_t SizeOf = sizeof(Head) + Rounded(sizeof(ObjectWrite<W>));
+		template <class W, class Visit>
+		std::size_t Visited(std::size_t a_at, std::uint32_t a_bytes, Visit& a_visit) const
 		{
 			ObjectWrite<W> write;
-			std::uint32_t at = 0, size = 0;  // of bytes
-		};
-		template <class>
-		struct ListsOf;
-		template <class... W>
-		struct ListsOf<std::tuple<W...>>
-		{
-			using Type = std::tuple<std::vector<Read<W>>...>;
-		};
-		typename ListsOf<ValueTypes::Writes>::Type reads;
-		std::vector<std::byte> bytes;
+			std::memcpy(&write, &memory[a_at + sizeof(Head)], sizeof(write));
+			a_visit(std::as_const(write), std::span(memory).subspan(a_at + SizeOf<W>, a_bytes));
+			return SizeOf<W> + Rounded(a_bytes);
+		}
+		std::vector<std::byte> memory;
 	};
 
 	/** @brief The write hooks' reads of the engine, and their way to the composer's lane, which keeps the newest of each (SceneWrites.h). */
@@ -265,12 +302,7 @@ namespace DCLF::ScenePublish
 		template <class Out>
 		void Seed(Latest& a_latest, const AttachValues& a_values, Out& a_out)
 		{
-			const std::span<const std::byte> bytes(a_values.bytes);
-			const auto seed = [&](const auto& a_reads) {
-				for (const auto& read : a_reads)
-					a_latest.Seed(read.write, bytes.subspan(read.at, read.size), a_out);
-			};
-			std::apply([&](const auto&... a_reads) { (seed(a_reads), ...); }, a_values.reads);
+			a_values.ForEach([&](const auto& a_write, std::span<const std::byte> a_bytes) { a_latest.Seed(a_write, a_bytes, a_out); });
 		}
 		/**
 		* @brief What was logged before the last Logs::Mark. a_tree has every message that was sent before that, and published. a_floor: every

@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/AttachTimes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
@@ -2007,7 +2008,10 @@ namespace DCLF::ScenePublish
 		if (!a_child || !Publishing())
 			return;
 		const MainTime time(g_hookTimes);
-		RekeyLightsUnder(a_child);
+		{
+			const AttachTimes::PartTime part(AttachTimes::Part::kLights);
+			RekeyLightsUnder(a_child);
+		}
 		// BSParticleSystemManager's AttachChild sets no parent, so a master particle system it takes looks out of the world at its attach.
 		// It is drawn as the world's, and its detach from the manager is seen in the world, so its attach is sent like one.
 		static const REL::Relocation<const RE::NiRTTI*> managerRtti{ RE::BSParticleSystemManager::Ni_RTTI };

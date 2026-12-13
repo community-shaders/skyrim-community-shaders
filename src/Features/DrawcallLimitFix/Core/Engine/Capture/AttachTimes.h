@@ -4,7 +4,9 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 
+#include <array>
 #include <cstdint>
+#include <intrin.h>
 
 namespace DCLF::AttachTimes
 {
@@ -13,6 +15,45 @@ namespace DCLF::AttachTimes
 		inline bool on = false;
 	}
 	inline bool On() { return Detail::on; }
+
+	/** @brief The parts of ScenePublish's work in an attach's hook. */
+	enum class Part : std::uint8_t
+	{
+		kLights,      // the lights below it keyed again
+		kWalk,        // the nodes of one without a capture
+		kObjects,     // its objects' list and their keys
+		kPlaced,      // whether the world update has placed a geometry
+		kSample,      // its placement
+		kPalette,     // its skin's bones
+		kPointers,    // its properties' pointers
+		kProperties,  // the properties' values
+		kKept,        // what its thread keeps until the lane has it
+		kMessage,     // the message
+		kCount
+	};
+	using Parts = std::array<std::uint64_t, static_cast<std::size_t>(Part::kCount)>;
+	namespace Detail
+	{
+		inline thread_local Parts t_ticks{};
+	}
+	/** @brief A part, from here to the end of its block. Parts don't nest. In the clock's ticks: it is read several times for each geometry. */
+	class PartTime
+	{
+	public:
+		explicit PartTime(Part a_part) :
+			part(a_part), start(On() ? __rdtsc() : 0) {}
+		~PartTime()
+		{
+			if (start)
+				Detail::t_ticks[static_cast<std::size_t>(part)] += __rdtsc() - start;
+		}
+		PartTime(const PartTime&) = delete;
+		PartTime& operator=(const PartTime&) = delete;
+
+	private:
+		const Part part;
+		const std::uint64_t start;
+	};
 
 	/** @brief Before DCLF's first subscription. Reads the switch. */
 	void Init();
@@ -43,8 +84,22 @@ namespace DCLF::AttachTimes
 			geometries = a_records ? static_cast<std::uint32_t>(a_records->geometries.size()) : 0u;
 		}
 		/** @brief Around ScenePublish's part of the hook. */
-		void IndexBegins() { indexAt = child ? Now() : 0; }
-		void IndexEnds() { indexNs = child ? Now() - indexAt : 0; }
+		void IndexBegins()
+		{
+			if (!child)
+				return;
+			Detail::t_ticks = {};
+			indexAt = Now();
+			indexTicks = __rdtsc();
+		}
+		void IndexEnds()
+		{
+			if (!child)
+				return;
+			indexTicks = __rdtsc() - indexTicks;
+			indexNs = Now() - indexAt;
+			parts = Detail::t_ticks;
+		}
 
 	private:
 		static std::uint64_t Now();
@@ -52,7 +107,8 @@ namespace DCLF::AttachTimes
 
 		const RE::NiAVObject* child = nullptr;
 		const RE::NiAVObject* parent = nullptr;
-		std::uint64_t start = 0, capturedAt = 0, indexAt = 0, indexNs = 0;
+		std::uint64_t start = 0, capturedAt = 0, indexAt = 0, indexNs = 0, indexTicks = 0;
+		Parts parts{};
 		std::uint32_t geometries = 0;
 		bool inWorld = false, used = false;
 	};

@@ -23,9 +23,11 @@ namespace DCLF::AttachTimes
 	namespace
 	{
 		constexpr std::size_t kFrames = 8;
+		constexpr std::array<const char*, std::tuple_size_v<Parts>> kPartNames{ "lights", "walk", "objects", "placed", "sample", "palette", "pointers", "properties", "kept", "message" };
 		struct Row
 		{
 			std::uint64_t ns = 0, hookNs = 0, captureNs = 0, indexNs = 0, betweenNs = 0, updateNs = 0;
+			Parts partNs{};
 			const void* root = nullptr;
 			std::uint32_t step = 0, geometries = 0, formID = 0, formType = 0;
 			bool main = false, loading = false, loaded = false, again = false, used = false;
@@ -138,11 +140,16 @@ namespace DCLF::AttachTimes
 			const auto directory = ::Testing::RunDirectory();
 			const std::scoped_lock lock(g_lock);
 			std::ofstream rows(directory / "attach-times.csv");
-			rows << "ns,step,main,loading,loaded,again,used,root,form_id,form_type,geometries,hook_ns,capture_ns,index_ns,between_hooks_ns,update_hooks_ns,name,parent,callers\n";
+			rows << "ns,step,main,loading,loaded,again,used,root,form_id,form_type,geometries,hook_ns,capture_ns,index_ns,between_hooks_ns,update_hooks_ns,";
+			for (const char* name : kPartNames)
+				rows << name << "_ns,";
+			rows << "name,parent,callers\n";
 			for (const auto& row : g_rows) {
 				rows << row.ns << ',' << row.step << ',' << row.main << ',' << row.loading << ',' << row.loaded << ',' << row.again << ',' << row.used << ',' << row.root << ',' << std::hex << row.formID
-				     << std::dec << ',' << row.formType << ',' << row.geometries << ',' << row.hookNs << ',' << row.captureNs << ',' << row.indexNs << ',' << row.betweenNs << ',' << row.updateNs << ',' << row.name << ',' << row.parent
-				     << ',' << std::hex;
+				     << std::dec << ',' << row.formType << ',' << row.geometries << ',' << row.hookNs << ',' << row.captureNs << ',' << row.indexNs << ',' << row.betweenNs << ',' << row.updateNs << ',';
+				for (const auto ns : row.partNs)
+					rows << ns << ',';
+				rows << row.name << ',' << row.parent << ',' << std::hex;
 				for (const auto caller : row.callers)
 					if (caller)
 						rows << caller << ' ';
@@ -194,6 +201,8 @@ namespace DCLF::AttachTimes
 		row.hookNs = end - start;
 		row.captureNs = capturedAt - start;
 		row.indexNs = indexNs;
+		for (std::size_t part = 0; part < parts.size(); ++part)
+			row.partNs[part] = indexTicks ? static_cast<std::uint64_t>(static_cast<double>(parts[part]) * static_cast<double>(indexNs) / static_cast<double>(indexTicks)) : 0;
 		row.root = child;
 		row.step = SceneClock::Step();
 		row.geometries = geometries;

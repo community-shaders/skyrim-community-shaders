@@ -49,7 +49,8 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief The orders of the reads of each value, and whether a read found what the one before it found. Values share slots by their address:
-	* another value in between only makes a read look new.
+	* another value in between only makes a read look new. The kinds of one object have neighbouring slots, up to kNear of them: they are often
+	* read together, and the table is much larger than the cache.
 	*
 	* A read that repeats its predecessor's can be left out: going back from the newest read, each one left out equals the one before it, so
 	* the last one that wasn't left out has the newest value. That needs no agreement between the threads. Whoever may hold nothing for the value
@@ -58,7 +59,8 @@ namespace DCLF::ScenePublish
 	template <std::size_t Slots>
 	class ReadOrders
 	{
-		static_assert((Slots & (Slots - 1)) == 0);
+		static constexpr std::size_t kNear = 4;
+		static_assert((Slots & (Slots - 1)) == 0 && Slots >= kNear);
 
 	public:
 		/** @brief The order of a read of a_key's value of a_kind that follows this call. */
@@ -93,8 +95,8 @@ namespace DCLF::ScenePublish
 		{
 			return Mix(a_hash ^ Mix(reinterpret_cast<std::uintptr_t>(a_key) ^ Mix((std::uint64_t{ a_order } << 8) | a_kind)));
 		}
-		Slot& SlotOf(const void* a_key, std::size_t a_kind) { return slots[Mix(reinterpret_cast<std::uintptr_t>(a_key) + a_kind) & (Slots - 1)]; }
-		std::array<Slot, Slots> slots{};
+		Slot& SlotOf(const void* a_key, std::size_t a_kind) { return slots[(Mix(reinterpret_cast<std::uintptr_t>(a_key)) & (Slots - 1) & ~(kNear - 1)) + a_kind % kNear]; }
+		alignas(64) std::array<Slot, Slots> slots{};
 	};
 
 	/** @brief The calling thread's number. No other thread of the process ever has it: the system gives an ended thread's id to a new one. */
@@ -172,11 +174,21 @@ namespace DCLF::ScenePublish
 		std::vector<Object> objects;           // in the capture's order: an object, then everything below it
 		std::vector<const void*> references;  // of the objects, sorted
 
-		/** @brief a_nodes as TreeObjectsOf takes them, with the parent's key in each. */
+		AttachedObjects() = default;
 		template <class Nodes>
 		explicit AttachedObjects(const Nodes& a_nodes)
 		{
-			std::vector<std::pair<std::uint32_t, const void*>> levels;  // the objects the walk is in, and their references
+			Assign(a_nodes);
+		}
+		/** @brief a_nodes as TreeObjectsOf takes them, with the parent's key in each, in place of what was here. Its memory stays. */
+		template <class Nodes>
+		void Assign(const Nodes& a_nodes)
+		{
+			objects.clear(), references.clear(), above.clear();
+			names = {};
+			places = {};
+			static thread_local std::vector<std::pair<std::uint32_t, const void*>> levels;  // the objects the walk is in, and their references
+			above.reserve(16);
 			objects.reserve(std::size(a_nodes));
 			const auto leave = [&] {
 				objects[levels.back().first].end = static_cast<std::uint32_t>(objects.size());

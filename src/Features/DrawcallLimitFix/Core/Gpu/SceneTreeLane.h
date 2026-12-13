@@ -16,7 +16,7 @@
 */
 namespace DCLF::ScenePublish
 {
-	struct AttachValues;
+	class AttachValues;
 }
 
 namespace DCLF::ScenePublish::TreeLane
