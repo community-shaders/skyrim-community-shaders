@@ -1757,6 +1757,23 @@ namespace Testing
 				});
 				return true;
 			});
+			// "move-npc": <n>,<x>,<y>[,<z>], the n-th nearest actor in the player's cell moved that far at once.
+			RegisterCommand("move-npc", [](const std::string& a_arg, std::string& a_error) {
+				std::size_t index = 0;
+				RE::NiPoint3 by;
+				if (std::sscanf(a_arg.c_str(), "%zu,%f,%f,%f", &index, &by.x, &by.y, &by.z) < 3) {
+					a_error = fmt::format("'{}' is not <n>,<x>,<y>[,<z>]", a_arg);
+					return false;
+				}
+				AddTask([index, by] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					const auto [actor, away] = NearestActor(index, [&](RE::Actor& a_actor) { return !a_actor.IsDead() && player && a_actor.GetParentCell() == player->GetParentCell(); });
+					if (actor)
+						actor->SetPosition(actor->GetPosition() + by, true);
+					logger::info("[TEST] move-npc: {} at {} units", actor ? actor->GetDisplayFullName() : "no actor", away);
+				});
+				return true;
+			});
 			// "graph-var": <base form, hex>,<variable>,<value>: that float variable of the animation graph of every loaded reference of the base
 			// form near the player, as Papyrus' SetAnimationVariableFloat sets it.
 			RegisterCommand("graph-var", [](const std::string& a_arg, std::string& a_error) {
