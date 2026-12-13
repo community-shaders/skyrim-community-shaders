@@ -1,7 +1,8 @@
 #pragma once
 
-// Object LOD's segment events. Hooks on the engine's segment writers name each changed shape, and a coordinator
-// component samples its drawn ranges again. Core owns the ranges. See dclf-architecture.md, "Object LOD: segments".
+// The engine's LOD writers. Object LOD's segment events: hooks on the segment writers name each changed shape, and a coordinator
+// component samples its drawn ranges again. Core owns the ranges. Terrain LOD's noise texture: its material is captured again.
+// See dclf-architecture.md, "Object LOD: segments".
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 
@@ -20,8 +21,8 @@ namespace DCLF::Features::Lod
 		} stats;
 	};
 
-	/** @brief Follows every segment writer. */
-	void InstallSegmentHooks();
+	/** @brief Follows every segment writer and the terrain chunk's noise texture write. */
+	void InstallWriteHooks();
 	/** @brief Scene lane, the queue's only consumer. */
 	std::size_t DrainSegmentEvents(Api::KeySink& a_sink);
 
