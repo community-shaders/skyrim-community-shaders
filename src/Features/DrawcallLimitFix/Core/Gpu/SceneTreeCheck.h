@@ -104,7 +104,7 @@ namespace DCLF::ScenePublish
 			const auto* row = a_tree.MembersOf(reference);
 			std::uint32_t found = 0;
 			for (std::uint32_t n = 0; row && n < row->count; ++n)
-				found += inWorld(row->members[n]);
+				found += inWorld(a_tree.entries[row->members[n]].key);
 			if (found != count)
 				a_report.Add("tree: a reference's geometries", reference, both(found, count));
 		}

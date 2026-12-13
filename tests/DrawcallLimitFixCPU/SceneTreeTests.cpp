@@ -190,13 +190,13 @@ namespace
 		}
 	};
 
-	/** @brief The geometries under the topmost carriers of a_reference, as the tree has its graph. */
+	/** @brief What a_reference's members should be, by each object's own way up. */
 	std::set<const void*> MembersByWalk(const Tree::Version& a_version, const void* a_reference)
 	{
 		std::set<const void*> members;
 		for (std::uint32_t at = 0; at < a_version.entries.Size(); ++at) {
 			const auto& entry = a_version.entries[at];
-			if (!entry.key || !entry.Geometry())
+			if (!entry.key || !a_version.Kept(entry))
 				continue;
 			bool answers = entry.reference == a_reference;
 			a_version.Above(entry, 1000, [&](const Tree::Entry& a_above) { answers |= a_above.reference == a_reference; });
@@ -225,9 +225,9 @@ namespace
 			const auto* row = a_version.MembersOf(&reference);
 			const auto expected = MembersByWalk(a_version, &reference);
 			std::set<const void*> members;
-			if (row)
-				members.insert(row->members, row->members + row->count);
-			Require(members == expected && (!row || row->count == expected.size()), "a reference's members aren't the geometries under it");
+			for (std::uint32_t n = 0; row && n < row->count; ++n)
+				members.insert(a_version.entries[row->members[n]].key);
+			Require(members == expected && (!row || row->count == expected.size()), "a reference's members aren't the geometries and the watched objects under it");
 		}
 	}
 
