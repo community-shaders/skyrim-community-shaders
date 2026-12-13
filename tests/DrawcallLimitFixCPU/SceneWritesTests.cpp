@@ -178,6 +178,8 @@ namespace
 		AppliedLater,   // a hook reads how far the tree is after the version
 		NotItsOwn,      // a hook's thread attached something that the hook doesn't know
 		OneNumber,      // a hook's values have no number of their own
+		JudgesFirst,    // an attach asks whether a place is the world update's before its read has an order
+		RemembersNo,    // an attach remembers that an object wasn't placed yet
 		NoEnds          // the lane takes whatever has a value as in the world
 	};
 	Wrong g_wrong = Wrong::None;
@@ -457,7 +459,7 @@ namespace
 			bytes.resize(static_cast<std::size_t>(a_place % 4));
 			return bytes;
 		}
-		std::uint64_t leftOut = 0, seeds = 0;
+		std::uint64_t leftOut = 0, seeds = 0, judged = 0;
 		void Read(const void* a_key, bool a_geometry, bool a_watched, std::uint64_t a_number, bool a_always = false)
 		{
 			Step();
@@ -514,7 +516,7 @@ namespace
 					reference ? reference : &a_object, false, early, a_thread, version ? &*version : nullptr, [](auto&&) {}, [&](const void* a_read, bool a_geometry, bool a_watched) { Read(a_read, a_geometry, a_watched, early); }));
 				return;
 			}
-			if (Pick(2))
+			if (!forced && Pick(2))
 				Publish(reference ? reference : &a_object, false, a_thread, a_own);
 			Publish(&a_object, true, a_thread, a_own);
 		}
@@ -590,6 +592,7 @@ namespace
 				if (at->own)
 					attached.above.push_back(at->own);
 			}
+			ankerl::unordered_dense::set<const Object*> placed, no;
 			for (const auto& [key, end, geometry, watched] : attached.objects) {
 				Step();
 				const auto& object = *static_cast<const Object*>(key);
@@ -607,7 +610,23 @@ namespace
 				Step();
 				if (!geometry)
 					continue;
-				seed(sent.seeds.places, key, [&] { return PlaceWrite{ object.place, object.updated }; });
+				const auto updated = [&] {
+					const bool yes = Placed<Object>(object, a_root, placed, [&](const Object& a_at) {
+						const bool composed = !no.contains(&a_at) && a_at.updated;
+						if (!composed && g_wrong == Wrong::RemembersNo)
+							no.insert(&a_at);
+						Step();
+						return composed;
+					});
+					++judged;
+					Step();
+					return yes;
+				};
+				const bool early = g_wrong == Wrong::JudgesFirst && updated();
+				seed(sent.seeds.places, key, [&] {
+					const bool yes = g_wrong == Wrong::JudgesFirst ? early : updated();
+					return PlaceWrite{ object.place, yes };
+				});
 				const auto* property = static_cast<const Property*>(seed(sent.seeds.pointers, key, [&] { return PointersWrite{ object.property }; }).property);
 				if (property) {
 					seed(sent.seeds.flags, property, [&] { return FlagsWrite{ property->flags }; });
@@ -640,6 +659,20 @@ namespace
 			LetGo(hold);
 			return sends;
 		}
+		template <class Change>
+		void Detach(Object& a_object, Change&& a_change)
+		{
+			Object& parent = *a_object.parent;
+			inbox.push_back({ { TreeMessage::Kind::Leaving, ++number, &a_object }, {} });
+			Step();
+			a_change();
+			std::erase(parent.children, &a_object);
+			a_object.parent = nullptr;
+			Under(a_object, [](Object& a_at) { a_at.updated = false; });
+			Step();
+			inbox.push_back({ { TreeMessage::Kind::Left, ++number, &a_object, &parent }, {} });
+			Step();
+		}
 		/** @brief An attach, a detach or a move, with its hooks. */
 		void Edit()
 		{
@@ -649,18 +682,8 @@ namespace
 					Stop();
 			};
 			auto& object = *objects[Any()];
-			if (object.parent) {
-				Object& parent = *object.parent;
-				inbox.push_back({ { TreeMessage::Kind::Leaving, ++number, &object }, {} });
-				Step();
-				change();
-				std::erase(parent.children, &object);
-				object.parent = nullptr;
-				object.updated = false;
-				Step();
-				inbox.push_back({ { TreeMessage::Kind::Left, ++number, &object, &parent }, {} });
-				Step();
-			}
+			if (object.parent)
+				Detach(object, change);
 			auto& above = *objects[2 * Pick(7)];
 			bool cycle = false;
 			for (const Object* at = &above; at; at = at->parent)
@@ -777,7 +800,11 @@ namespace
 				if (!object->Geometry())
 					continue;
 				Require(place && place->place == object->place, "a place is old");
-				Require(place->updated == object->updated, "a place isn't as the world update left it");
+				bool updated = true;
+				for (const auto* at = object.get(); at != objects[0].get(); at = at->parent)
+					updated &= at->updated;
+				Require(place->updated || !updated, "a place that the world update made is taken for an older one");
+				Require(object->updated || !place->updated, "a place from before the world update is taken for its own");
 				Require(place->bytes.size() == static_cast<std::size_t>(object->place % 4), "a place's bytes are another's");
 				Require(pointers && pointers->property == object->property, "a property isn't the geometry's");
 				if (!object->property)
@@ -824,6 +851,44 @@ namespace
 		world.Check();
 	}
 
+	/**
+	* @brief A node with two geometries moves to another parent. Its attach finds that the first one isn't placed yet, and then the engine's world
+	* update places both. The lane still has them from before, so the update's hook reads them, before the attach reads the second one.
+	*/
+	void PlacedMeanwhile()
+	{
+		g_case = "placed during the attach";
+		World world(1, false);
+		auto& node = *world.objects[2];
+		for (int n : { 1, 3 }) {
+			node.children.push_back(world.objects[n].get());
+			world.objects[n]->parent = &node;
+		}
+		node.own = nullptr;
+		const auto attach = [&] {
+			World::OwnAttach own{ 0, AttachedObjects(std::vector<Record>{}) };
+			(void)world.Attach(node, *world.objects[0], ++world.threads, own);
+		};
+		attach();
+		world.Pass();
+		for (int after = 1; after <= 2; ++after) {
+			world.forced = true;
+			auto& moves = world.Start([&] {
+				world.Detach(node, [] {});
+				// They lie at the node's origin, so their places agree with the node's old one.
+				for (auto* child : node.children)
+					child->updated = true;
+				attach();
+			});
+			world.Until(moves, [&, before = world.judged] { return world.judged == before + after; });
+			auto& places = world.Start([&] { world.Update(node, ++world.threads, nullptr); });
+			world.Finish(places);
+			world.Finish(moves);
+			world.forced = false;
+			world.Check();
+		}
+	}
+
 	void EveryOrder(unsigned a_from, unsigned a_to, bool a_narrow)
 	{
 		LatestValues<Types>::Counts all;
@@ -858,6 +923,7 @@ int main(int a_count, char** a_arguments)
 	(void)ConvertThreadToFiber(nullptr);
 	const unsigned from = a_count > 2 ? std::atoi(a_arguments[2]) : 0, to = a_count > 3 ? std::atoi(a_arguments[3]) : 4000;
 	LateRead();
+	PlacedMeanwhile();
 	EveryOrder(from, to, true);
 	EveryOrder(from, to, false);
 	std::puts("SceneWritesTests: passed");

@@ -258,25 +258,14 @@ namespace DCLF::ScenePublish::ValueLane
 		}
 
 		/**
-		* @brief Whether the engine's world update has written a_object's place: its world is its parent's world times its local at every
-		* node from it up to a_top, the attached root, whose parent is in the world. A subtree attached before its update still holds the
-		* worlds it was loaded with (identity at the origin) or an earlier place. A billboard node turns its world to the camera, so its
-		* own world is not compared. a_memo holds the answers of one attach by node. In the attach hook.
+		* @brief Placed's question. A subtree attached before its update still holds the worlds it was loaded with (identity at the origin) or
+		* an earlier place. A billboard node turns its world to the camera, so its own world is not compared.
 		*/
-		bool WorldUpdated(const RE::NiAVObject& a_object, const RE::NiAVObject& a_top, ankerl::unordered_dense::map<const RE::NiAVObject*, bool>& a_memo)
+		bool ComposedWorld(const RE::NiAVObject& a_object)
 		{
 			static const REL::Relocation<const RE::NiRTTI*> billboard{ RE::NiBillboardNode::Ni_RTTI };
-			if (const auto it = a_memo.find(&a_object); it != a_memo.end())
-				return it->second;
-			bool updated = true;
-			if (const auto* parent = a_object.parent) {
-				if (const_cast<RE::NiAVObject&>(a_object).GetRTTI() != billboard.get())
-					updated = ComposedWorld(parent->world, a_object.local, a_object.world);
-				if (updated && &a_object != &a_top)
-					updated = WorldUpdated(*parent, a_top, a_memo);
-			}
-			a_memo.insert_or_assign(&a_object, updated);
-			return updated;
+			const auto* parent = a_object.parent;  // lifetime-ok: in the attach's hook
+			return !parent || const_cast<RE::NiAVObject&>(a_object).GetRTTI() == billboard.get() || ComposedWorld(parent->world, a_object.local, a_object.world);
 		}
 
 		// ---- The check ----
@@ -421,7 +410,7 @@ namespace DCLF::ScenePublish::ValueLane
 				objects.above.push_back(reference);
 		}
 		const auto sample = g_sampler.load(std::memory_order_acquire);
-		ankerl::unordered_dense::map<const RE::NiAVObject*, bool> updated;
+		ankerl::unordered_dense::set<const RE::NiAVObject*> placed;
 		ankerl::unordered_dense::set<const void*> shared;  // copies of a model share their properties
 		std::uint64_t before = 0;
 		for (const auto& object : objects.objects) {
@@ -430,11 +419,11 @@ namespace DCLF::ScenePublish::ValueLane
 			if (!object.geometry)
 				continue;
 			const auto& geometry = static_cast<const RE::BSGeometry&>(At(object.key));
-			if (sample) {
-				const bool placed = WorldUpdated(geometry, a_root, updated);
-				before += !placed;
-				(void)seed(&geometry, [&](Bytes& a_bytes) { return ReadPlacement(geometry, sample, placed, a_bytes); });
-			}
+			if (sample)
+				before += !seed(&geometry, [&](Bytes& a_bytes) {
+					const bool updated = Placed<RE::NiAVObject>(geometry, a_root, placed, [](const RE::NiAVObject& a_object) { return ComposedWorld(a_object); });
+					return ReadPlacement(geometry, sample, updated, a_bytes);
+				}).worldUpdated;
 			const auto pointers = seed(&geometry, [&](Bytes&) { return ReadPointers(geometry); });
 			for (const void* key : { pointers.property, pointers.layer })
 				if (key && shared.insert(key).second) {

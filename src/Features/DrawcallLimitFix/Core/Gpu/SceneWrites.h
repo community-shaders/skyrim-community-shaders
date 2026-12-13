@@ -135,6 +135,22 @@ namespace DCLF::ScenePublish
 		std::atomic<std::uint64_t> newest{ 0 };
 	};
 
+	/**
+	* @brief Whether the engine's world update has placed a_object: a_composed(object), whether its world is its parent's times its local, holds
+	* from it up to a_top, the attached root. a_placed holds the objects of one attach that were. An answer is only good for a read that has its
+	* order by then: an update may come at any moment, and its hook's read must not have the lower order. So no "no" is remembered.
+	*/
+	template <class Object, class Composed>
+	bool Placed(const Object& a_object, const Object& a_top, ankerl::unordered_dense::set<const Object*>& a_placed, const Composed& a_composed)
+	{
+		if (a_placed.contains(&a_object))
+			return true;
+		if (!a_composed(a_object) || (&a_object != &a_top && a_object.parent && !Placed<Object>(*a_object.parent, a_top, a_placed, a_composed)))
+			return false;
+		a_placed.insert(&a_object);
+		return true;
+	}
+
 	/** @brief An attached subtree's objects as its capture has them, and the keys its writers may name. */
 	struct AttachedObjects
 	{
