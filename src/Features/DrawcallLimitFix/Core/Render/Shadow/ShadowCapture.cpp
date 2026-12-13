@@ -521,7 +521,7 @@ namespace DCLF
 
 	void IndirectDraws::OcclusionView(std::uint32_t a_view, const RE::NiTransform& a_world, const RE::NiFrustum& a_frustum, const std::array<float, 4>& a_port)
 	{
-		// Builds DCLF's view from the camera Skylighting just set up, before RenderMask clears the map.
+		// Builds DCLF's view from the map's camera, which the capture (the mask) or Skylighting (the sky map) computed.
 		auto& engine = *impl->shadowEngine;
 		if (a_view >= kOcclusionViews || !Extensions::OcclusionOn(a_view) || !engine.SetupShadow() || !engine.PlaceOcclusion(a_view))
 			return;

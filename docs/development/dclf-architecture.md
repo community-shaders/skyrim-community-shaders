@@ -114,7 +114,7 @@ lane and pool, and every frame draws the newest complete snapshot of it.
 | `Main::Draw`, before the main cull (`FrameDriver::SceneFrameStart`, the shell's `Main_Draw_Early` thunk; [The frame start](#the-frame-start)) | **Game half** (`GameFrameStart`, once per game update, makes the `FrameTicket`): opens the copy group; applies the toggles; captures the frame globals and posts the frame inputs; the camera cut; hands over the snapshot the frame revision adopted at this frame's `Renderer::Begin` (`FrameView::HandOverAtFrameStart`), never waiting for a newer one; installs the claims; serves the scene lane's requests (switch catch-ups, the category capture, mirror capture requests); decides the draw families (tree LOD); publishes the scene-list filter; takes the frame values' inputs and samples first person. **Render half** (`BeginFrame`, every render, from the ticket): the graph's build point (`IndirectDraws::BuildPoint`); the coverage decision; kicks the frame values (`FrameValues::Kick`); the frame payload | **Scene pass** (`Coordinator::RunSceneWork`, whenever its producers wake the pump): events applied, walk, joins, `CommitSet`; then, at the snapshot builder's pace, `PublishScene`. **Snapshot builder** (`IndirectDraws::PostSnapshotWork`): payloads built, revision made and sealed, payload published as pooled versions. **FrameValues' producer**: placements, palettes, shading | The frame values' uploads on the upload queue; the payload's catch-up |
 | The engine's list jobs | The engine registers the passes it keeps. `PassCapture` withholds DCLF's objects; `PrimaryCull` stands in for DCLF's entries inside the list jobs; whole entries are out of the scene lists | | |
 | Inside `CalculateAndDrawShadowCasterLights` | The frame's shadow views begun and their coverage decided (`BeforeShadowCasters`), each kept light noted (`ShadowCasterKept`), the views listed from DCLF's selection (`ShadowCastersSelected`) | | |
-| `BeforeShadowMaps` | The shadow views' revision inputs and frame; then, before the engine draws the shadow maps, the occlusion maps DCLF draws this frame taken and set up (Skylighting's `RenderOcclusionAtShadowMaps`: `OcclusionReady`, the camera, `OcclusionView`, `RenderMask`'s clear) | | The maps' clears |
+| `BeforeShadowMaps` | The shadow views' revision inputs and frame; then, before the engine draws the shadow maps, the occlusion maps DCLF draws this frame taken and set up (Skylighting's `RenderOcclusionAtShadowMaps`: `OcclusionReady`, the camera, `OcclusionView`) | | The maps' clears |
 | Each shadow view's `FinishAccumulating` | `CaptureShadowView`: where the engine draws and with which constants | | The engine's remaining shadow draws |
 | `AfterShadowMaps` | The **shadow epoch** (trigger `shadow-maps.after`), the occlusion maps taken with it | | Every view's casters, culled per view; the occlusion maps' occluders |
 | `EarlyPrepass` | Posts the accumulate inputs for the next scene pass; answers the last pass's captures | | |
@@ -3101,13 +3101,12 @@ The precipitation accumulator's two views (render mode 0x1C) are drawn by DCLF's
 engine's precipitation occlusion mask with or without it.
 -   **The mask without Skylighting.** Skylighting drives both maps when loaded (its hook of Main::Draw's precipitation occlusion call,
     and its own pass rule). Without it the shell does the mask's part: `DrawcallLimitFix::RenderPrecipitationAtShadowMaps` (Deferred's
-    `Main_RenderShadowMaps` hook, after Skylighting's) sets it up and clears it, and `Hooks::Main_Precipitation_RenderOcclusion` (the
-    same call, Main::Draw +0x3A1 SE, +0x3BF AE) skips the engine's render on a frame DCLF drew it. Both act only on a frame the engine
-    would render the mask (`EngineMaskObject`, `Main::Precipitation::RenderOcclusion`'s condition, AE `FUN_1404076c0`: the occlusion map
+    `Main_RenderShadowMaps` hook, after Skylighting's) sets it up, and `Hooks::Main_Precipitation_RenderOcclusion` (the same call,
+    Main::Draw +0x3A1 SE, +0x3BF AE) replaces the engine's render. Both act only on a frame the engine would render the mask
+    (the capture's `Block::engineMask`, `Main::Precipitation::RenderOcclusion`'s condition, AE `FUN_1404076c0`: the occlusion map
     flag of `TogglePrecipitationOcclusionMap` on, either weather's precipitation rain or snow, and a precipitation object). The mask's
     occluders are then the engine's rule (`EnginePrecipitationTechnique`: `BSShaderProperty`'s `GetPrecipitationOcclusionMapRenderPasses`,
-    vfunc `0x2D`, AE `0x1414afd50`), with no size test, and no tree-animated or anisotropic-lit occluder. The mask's render
-    (`DrawcallLimitFix::RenderPrecipitationMask`) is the shell's, Skylighting's points calling it too.
+    vfunc `0x2D`, AE `0x1414afd50`), with no size test, and no tree-animated or anisotropic-lit occluder.
 -   Each map has its set phase and view bit (`kSetOccluderSky` / `kViewSkyOccluder`, `kSetOccluderPrecipitation` /
     `kViewPrecipOccluder`), its occluder rule (`OccluderRules.cpp`), and its target: Skylighting's texture for the sky map, depth
     target 10 for the mask.
@@ -3129,22 +3128,22 @@ engine's precipitation occlusion mask with or without it.
     culling dispatch (about 7-12 us and 15 us) every frame they drew.
 -   **The shell's calls** (`src/Features/DrawcallLimitFix.h`). At the shadow maps, before the engine draws them (Deferred's
     `Main_RenderShadowMaps` hook, Skylighting's `RenderOcclusionAtShadowMaps`): `OcclusionReady`, whether DCLF draws the map in the
-    frame's shadow epoch; if so the camera is set up (`OcclusionView`, DCLF's view) and `RenderMask` only clears; `AfterShadowMaps`
+    frame's shadow epoch; if so DCLF's view is set up (`OcclusionView`); `AfterShadowMaps`
     draws the maps taken with the shadow views. A map it cannot draw is held during a load's hold, and else is a tap error that names
     what is missing. At the engine's occlusion point (`Skylighting::RenderOcclusion`) a map the shadow epoch did not draw
-    (`OcclusionDrawn`) is cleared, so it holds no occluders. The engine's `SetupMask` runs only without DCLF. The sky direction and the
+    (`OcclusionDrawn`) holds no occluders. No engine call and no engine state is involved in guest or native: the mask's camera
+    and the rain emitter's projection come from the capture (`Snapshot::PrecipitationOcclusion`), and Skylighting computes the sky
+    map's camera from the same block at the drawn eye. The mask's pass clears its target; the graph clears the sky map after the probe
+    update read it (`ORGSkylighting`). The engine's `SetupMask` and `RenderMask` run only on D3D11. The sky direction and the
     reset are chosen once a frame, wherever the frame's first map is set up (`BeginOcclusionFrame`).
 -   **Why the shadow maps' point is safe.** Main::Draw runs `RenderShadowMaps` (+0x2EC), `RenderDepth` (+0x395), the precipitation
     occlusion (+0x3A1), then `RenderWorld` (+0x831). The occluders and their views are the shadow epoch's payload, index pool and latch
     block, and the camera is the frame's (the main cull is done; nothing between moves the precipitation camera or the sky direction).
     No reader of either map runs before the `Prepass` (Skylighting's probe update, Wetness Effects' t70, the precipitation's blended
-    draw); `OcclusionTransform` and the emitter's `occlusionProjection`, which those read with the maps, are set where the map is.
-    The setup runs before the engine's shadow maps, so whatever `RenderMask` leaves of the renderer's state the shadow maps set again,
-    and the camera the shadow maps begin with is put back (`EarlyPrepasses` reads the eye after them). The dynamic resolution lock is
-    taken around it, as Upscaling's hook of the occlusion point does.
+    draw); `OcclusionTransform`, which the probe update reads with its map, is set where the map is.
 -   **The view** (`OcclusionView(map)`, once the map's camera is set up): DCLF computes the matrices, eye and viewport, with depth range
     0-1, slice 0, back-face culling at the renderer's fill, no bias and no scissor; a two-sided occluder draws without culling.
-    Skylighting's `SetViewFrustum` hook narrows the camera to one quarter a frame, and the captured projection is that quarter's, so
+    Skylighting narrows the camera to one quarter a frame (`QuarterFrustum`), and the projection is that quarter's, so
     DCLF culls the same quarter with no planes of its own.
 -   **Joining occluders** are left out of the map until they join (`FrameView::SetLacking` counts them), never handed to the engine's
     cull.

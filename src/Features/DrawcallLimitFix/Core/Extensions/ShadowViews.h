@@ -179,8 +179,8 @@ namespace DCLF::Extensions
 	/** @brief Any thread, after InstallFeatures. */
 	inline const OcclusionMapEntry& OcclusionMapOf(std::uint32_t a_map) { return ShadowViewsSet().maps[a_map]; }
 	/**
-	 * @brief Whether DCLF's pass clears a_map before it draws it. The engine's mask target needs it: in graph mode RenderMask's
-	 * clear never runs (DrawcallLimitFix::DropArmedOcclusionClear). A map in a feature's own texture is cleared by its feature.
+	 * @brief Whether DCLF's pass clears a_map before it draws it. The engine's mask target needs it: RenderMask, which clears it on
+	 * D3D11, does not run in graph mode. A map in a feature's own texture is cleared by its feature.
 	 * Any thread, after InstallFeatures.
 	 */
 	inline bool ClearsOcclusionMap(std::uint32_t a_map)

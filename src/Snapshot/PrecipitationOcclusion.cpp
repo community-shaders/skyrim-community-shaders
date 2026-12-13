@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
@@ -233,8 +233,9 @@ namespace Snapshot::PrecipitationOcclusion
 				// The next update's call starts from this camera's forward, as the engine's camera kept it.
 				const auto& m = block.mask.world.rotate.entry;
 				game.previousForward = { m[0][0], m[1][0], m[2][0] };
-				// Native: the rain emitter's projection, which the engine's particle setup reads, set here instead of in the render half.
-				if (RenderGraph::Engine::Native::Active() && rain)
+				// The rain emitter's projection, which the engine's particle setup reads. RenderMask, which writes it on D3D11, does not run
+				// in graph mode.
+				if (RenderGraph::Engine::GraphMode() && rain)
 					std::memcpy(&rain->occlusionProjection, block.maskProjection.data(), sizeof(rain->occlusionProjection));
 			}
 		}

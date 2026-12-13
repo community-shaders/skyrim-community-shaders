@@ -446,11 +446,6 @@ bool DrawcallLimitFix::OcclusionDrawn(OcclusionMap a_map)
 	return installed && DCLF::FrameDriver::Get().OcclusionDrawn(a_map);
 }
 
-bool DrawcallLimitFix::DrawsOcclusionMaps() const
-{
-	return installed;
-}
-
 bool DrawcallLimitFix::LoadHoldsPresents() const
 {
 	return installed && DCLF::LoadHold::PresentsHeld();
@@ -472,134 +467,28 @@ void DrawcallLimitFix::OcclusionView(OcclusionMap a_map)
 
 namespace
 {
-	/**
-	 * @brief Guest: the precipitation object Main::Precipitation::RenderOcclusion (AE FUN_1404076c0, SE FUN_1403ae920) renders the mask for:
-	 * the current rain or snow, else the last, while the occlusion map is on. Null when the engine renders none. Native reads the capture's
-	 * test (Snapshot::PrecipitationOcclusion::Block::engineMask).
-	 */
-	RE::BSGeometry* EngineMaskObject()
-	{
-		static REL::Relocation<const bool*> maskOn{ REL::RelocationID(502538, 370126) };
-		auto* sky = CS_ENGINE_READ(Sky, RecordTime, globals::game::sky);
-		auto* precip = sky ? sky->precip : nullptr;
-		if (!precip || !*maskOn)
-			return nullptr;
-		const auto falls = [](RE::TESWeather* a_weather) {
-			using Data = RE::BGSShaderParticleGeometryData;
-			auto* data = a_weather ? a_weather->precipitationData : nullptr;
-			if (!data)
-				return false;
-			const auto type = data->GetSettingValue(Data::DataID::kParticleType).i;
-			return type == static_cast<std::uint32_t>(Data::ParticleType::kRain) || type == static_cast<std::uint32_t>(Data::ParticleType::kSnow);
-		};
-		if (!falls(sky->currentWeather) && !falls(sky->lastWeather))
-			return nullptr;
-		return precip->currentPrecip ? precip->currentPrecip.get() : precip->lastPrecip.get();
-	}
-
-	/** @brief Native: whether the engine would render the mask this update, from the capture. */
-	bool NativeEngineMask()
+	/** @brief Whether the engine would render the precipitation mask this update, from the capture. */
+	bool EngineMask()
 	{
 		const auto* block = Snapshot::PrecipitationOcclusion::Current();
 		return block && block->engineMask && block->mask.valid;
 	}
 }
 
-void DrawcallLimitFix::RenderPrecipitationMask(RE::Precipitation* a_precip, RE::BSGeometry* a_precipObject, bool a_dclf)
-{
-	// DCLF draws every occluder from its own tables in the shadow epoch, so SetupMask is skipped and RenderMask only sets the camera and
-	// clears the mask.
-	if (!DrawsOcclusionMaps()) {
-		a_precip->SetupMask();
-	} else {
-		// What SetupMask sets: the projection and the accumulator's camera.
-		static REL::Relocation<void(RE::Precipitation*, RE::NiPointer<RE::NiCamera>)> computeProjection{ REL::RelocationID(25643, 26185) };
-		computeProjection(a_precip, a_precip->occlusionData.camera);
-		if (auto* accumulator = a_precip->occlusionData.accumulator.get())
-			accumulator->camera = a_precip->occlusionData.camera.get();
-	}
-	OcclusionView(kPrecipitationOcclusion);
-	auto* particleShaderProperty = netimmerse_cast<RE::BSParticleShaderProperty*>(a_precipObject->GetGeometryRuntimeData().shaderProperty.get());
-	auto* rain = (RE::BSParticleShaderRainEmitter*)(particleShaderProperty->particleEmitter);
-
-	globals::profiler->BeginPass("Skylighting::PrecipMask");
-	a_precip->RenderMask(rain);
-	globals::profiler->EndPass();
-	if (a_dclf)
-		DropArmedOcclusionClear(nullptr, false);
-}
-
-void DrawcallLimitFix::DropArmedOcclusionClear(ID3D11DepthStencilView* a_view, bool a_engine)
-{
-	using Mode = RE::BSGraphics::SetRenderTargetMode;
-	if (!RenderGraph::Engine::GraphMode())
-		return;
-	auto& shadow = CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState)->GetRuntimeData();
-	const auto mode = shadow.setDepthStencilMode;
-	const bool armed = shadow.stateUpdateFlags.all(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET) &&
-	                   shadow.depthStencil == static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP) &&
-	                   (mode == Mode::SRTM_CLEAR || mode == Mode::SRTM_CLEAR_DEPTH || mode == Mode::SRTM_CLEAR_STENCIL);
-	if (!armed)
-		return;
-	if (a_engine && a_view)
-		globals::d3d::context->ClearDepthStencilView(a_view, D3D11_CLEAR_DEPTH, 1.0f, 0);
-	shadow.setDepthStencilMode = Mode::SRTM_NO_CLEAR;
-	static std::atomic_flag logged;
-	if (!logged.test_and_set())
-		logger::info("[DCLF] an occlusion map's clear RenderMask left armed with no draw after it is {} (logged once)", a_engine ? "run on the map now" : "dropped");
-}
-
 void DrawcallLimitFix::RenderPrecipitationAtShadowMaps()
 {
-	// Skylighting draws the maps when loaded. With the shader cache off, the engine renders the mask whole.
+	// Skylighting sets up the maps when loaded.
 	if (globals::features::skylighting.loaded || !globals::shaderCache->IsEnabled())
 		return;
-	// Native: the capture placed the mask's camera and set the rain emitter's projection, so only DCLF's view is left to set up.
-	const bool native = RenderGraph::Engine::Native::Active();
-	auto* object = native ? nullptr : EngineMaskObject();
-	if (!(native ? NativeEngineMask() : object != nullptr) || !OcclusionReady(kPrecipitationOcclusion))
-		return;
-	auto state = globals::state;
-	TracyD3D11Zone(state->tracyCtx, "Precipitation Mask (Drawcall Limit Fix)");
-	state->BeginPerfEvent("Precipitation Mask (Drawcall Limit Fix)");
-	if (native) {
+	// The capture placed the mask's camera and set the rain emitter's projection, so only DCLF's view is left to set up.
+	if (EngineMask() && OcclusionReady(kPrecipitationOcclusion))
 		OcclusionView(kPrecipitationOcclusion);
-		state->EndPerfEvent();
-		return;
-	}
-	// As Skylighting does, before the engine's shadow maps reset the renderer's state. Restore the camera they begin with,
-	// since EarlyPrepasses reads its eye after them. The mask's viewport is not scaled by dynamic resolution.
-	auto& shadowState = CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState)->GetRuntimeData();
-	const auto posAdjust = shadowState.posAdjust;
-	const auto previousPosAdjust = shadowState.previousPosAdjust;
-	const auto cameraData = shadowState.cameraData;
-	auto& graphicsState = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState)->GetRuntimeData();
-	const auto dynamicResolutionLock = graphicsState.dynamicResolutionLock;
-	graphicsState.dynamicResolutionLock = 1;
-	{
-		const Snapshot::FrameCamera::LockScope fullSize;
-		RenderPrecipitationMask(CS_ENGINE_READ(Sky, RecordTime, globals::game::sky)->precip, object, true);
-	}
-	graphicsState.dynamicResolutionLock = dynamicResolutionLock;
-	shadowState.posAdjust = posAdjust;
-	shadowState.previousPosAdjust = previousPosAdjust;
-	shadowState.cameraData = cameraData;
-	state->EndPerfEvent();
 }
 
 void DrawcallLimitFix::Hooks::Main_Precipitation_RenderOcclusion::thunk()
 {
-	auto& dclf = globals::features::drawcallLimitFix;
-	if (RenderGraph::Engine::Native::Active()) {
-		if (NativeEngineMask())
-			(void)dclf.OcclusionDrawn(kPrecipitationOcclusion);
-		return;
-	}
-	auto* object = globals::shaderCache->IsEnabled() && dclf.DrawsOcclusionMaps() ? EngineMaskObject() : nullptr;
-	if (!object)
-		func();
-	else if (!dclf.OcclusionDrawn(kPrecipitationOcclusion))
-		dclf.RenderPrecipitationMask(CS_ENGINE_READ(Sky, RecordTime, globals::game::sky)->precip, object, false);
+	if (EngineMask())
+		(void)globals::features::drawcallLimitFix.OcclusionDrawn(kPrecipitationOcclusion);
 }
 
 void DrawcallLimitFix::Prepass()

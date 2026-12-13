@@ -80,7 +80,7 @@ public:
 		ZPrepass,      // Drawcall Limit Fix's depth, inside Main::RenderDepth after the world's depth draws, before kPOST_ZPREPASS_COPY
 		MainOpaque,    // Drawcall Limit Fix's colour, where the main pass's opaque batches end
 		ShadowView,    // Drawcall Limit Fix's shadow casters, inside one shadow view's draw
-		SkyOcclusion,  // Drawcall Limit Fix's variant of Skylighting's occlusion map, after the engine's RenderMask
+		SkyOcclusion,  // Drawcall Limit Fix's variant of Skylighting's occlusion map
 		Reflection,    // Drawcall Limit Fix's water reflection faces, after the engine's face render (TESWaterReflections::Update)
 		Forward, // Drawcall Limit Fix's forward epoch: blended Lighting, at the engine's blended draw after the composite
 		FirstPersonDepth, // Drawcall Limit Fix's first-person depth, at RenderDepth's first-person draw, before kPOST_ZPREPASS_COPY
