@@ -1440,7 +1440,7 @@ namespace RenderGraph::Engine::Skeleton
 					a_engineKeeps = true;
 					return nullptr;
 				}
-				if (!Native::Active() && PasslessIn(kGuestD3D11Clears, a_target)) {
+				if (!DrivesFrame() && PasslessIn(kGuestD3D11Clears, a_target)) {
 					a_engineKeeps = true;
 					return nullptr;
 				}

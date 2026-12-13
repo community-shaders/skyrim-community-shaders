@@ -12,7 +12,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "Testing/Testing.h"
 
 #include <atomic>
@@ -93,7 +93,7 @@ namespace DCLF::Features::Portals
 			 */
 			bool Decide(std::uintptr_t a_walk)
 			{
-				if (!::RenderGraph::Engine::Native::Requested() || RegisteredSwitchValue("CS_DCLF_ENGINE_WALK") == "1")
+				if (!::RenderGraph::Engine::DrivesFrame() || RegisteredSwitchValue("CS_DCLF_ENGINE_WALK") == "1")
 					return false;
 				if (!Extensions::StandInInstalled() || !RoomVisibility::Installed() || !Setup::func.address()) {
 					logger::info("[DCLF] portals: native keeps the engine's main camera walk (DCLF's room visibility is not in)");

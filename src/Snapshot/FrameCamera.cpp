@@ -184,7 +184,7 @@ namespace Snapshot::FrameCamera
 
 	bool Owned()
 	{
-		return RenderGraph::Engine::Native::Requested();
+		return RenderGraph::Engine::DrivesFrame();
 	}
 
 	namespace

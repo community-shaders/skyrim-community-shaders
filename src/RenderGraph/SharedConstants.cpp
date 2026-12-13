@@ -1,8 +1,8 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/SharedConstants.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 
@@ -105,7 +105,7 @@ namespace SharedConstants
 				sources[kFeatureData] = state->lastFeatureData;
 				// D3D11 reads the last block permutationCB uploaded, which State::Draw refreshes at the engine's state flush. Native's world
 				// frame flushes no engine state, and State::Reset marks that block stale each frame, so native takes CS's state as it is now.
-				const auto& permutation = RenderGraph::Engine::Native::Active() ? state->permutationData : state->permutationDataPrevious;
+				const auto& permutation = RenderGraph::Engine::DrivesFrame() ? state->permutationData : state->permutationDataPrevious;
 				sources[kPermutation] = std::as_bytes(std::span(&permutation, 1));
 			}
 			return sources;

@@ -12,7 +12,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/RenderDepth.h"
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -153,7 +153,7 @@ namespace DCLF::Features::ShadowMask
 			static void thunk(bool a_arg)
 			{
 				// Native drives Main::RenderShadowMasks' work itself; the engine's function is not entered.
-				if (::RenderGraph::Engine::Native::Active())
+				if (::RenderGraph::Engine::DrivesFrame())
 					::RenderGraph::Engine::Native::RenderShadowMasks();
 				else
 					func(a_arg);

@@ -21,11 +21,11 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadesAddresses.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Async/EventQueue.h"
-#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Engine/CodeCheck.h"
+#include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Engine/Native/WorldPass.h"
+#include "RenderGraph/Fatal.h"
 #include "Utils/Runtime.h"
 #include "Utils/VersionedRelocation.h"
 
@@ -887,7 +887,7 @@ namespace Snapshot::SideEffects
 
 	void InstallHooks()
 	{
-		if (REL::Module::IsVR() || !RenderGraph::Engine::Native::Requested() || !Util::Runtime::Gate("snapshot side effects", Util::Runtime::kAll))
+		if (REL::Module::IsVR() || !RenderGraph::Engine::DrivesFrame() || !Util::Runtime::Gate("snapshot side effects", Util::Runtime::kAll))
 			return;
 		// The stage signals inside the render half.
 		stl::detour_thunk<SetStageEvent>(REL::RelocationID(68165, 69514));

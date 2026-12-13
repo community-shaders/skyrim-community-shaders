@@ -21,7 +21,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowFrame.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Skeleton/SkeletonSites.h"
 
 #include <array>
@@ -336,7 +336,7 @@ namespace DCLF::Features::Shadows::Engine
 			// The last draw leaves its camera state, accumulator and render mode set. Guest's Volumetric Lighting render reads the current
 			// camera next; native reads its cameras from the snapshot.
 			ApplyLeft(LeftOf(a_light, draws.back()), a_kind == Kind::Parabolic);
-			if (!::RenderGraph::Engine::Native::Active())
+			if (!::RenderGraph::Engine::DrivesFrame())
 				Global<RE::NiCamera*>(Address::kCurrentCamera) = draws.back().descriptor->camera.get();
 			return Fallback::None;
 		}

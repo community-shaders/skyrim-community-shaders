@@ -16,7 +16,6 @@
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 #include "Features/DrawcallLimitFix/Features/Sky/SkyNative.h"
 #include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Deferred.h"
@@ -548,7 +547,7 @@ namespace DCLF::Features::Sky
 			static void thunk(void* a_accumulator, std::uint32_t a_first, std::uint32_t a_last, std::uint32_t a_flags, std::int32_t a_group)
 			{
 				auto* accumulator = static_cast<RE::BSShaderAccumulator*>(a_accumulator);
-				if (a_first != kGlarePass || a_last != kGlarePass || ::RenderGraph::Engine::Native::Active() || !Native::HasRegisteredGlare(accumulator)) {
+				if (a_first != kGlarePass || a_last != kGlarePass || ::RenderGraph::Engine::DrivesFrame() || !Native::HasRegisteredGlare(accumulator)) {
 					func(a_accumulator, a_first, a_last, a_flags, a_group);
 					return;
 				}
@@ -711,7 +710,7 @@ namespace DCLF::Features::Sky
 		if (!known)
 			return;
 		HookSites::RequireCall("the sky batch (FinishAccumulating's RenderBatches of the sky techniques)", REL::Offset(Address::kSkyBatch).address());
-		if (!::RenderGraph::Engine::Native::Requested() && Address::kGlareBatch.Known())
+		if (!::RenderGraph::Engine::DrivesFrame() && Address::kGlareBatch.Known())
 			HookSites::RequireCall("the sun glare's batch (the post-resolve's last RenderBatches)", REL::Offset(Address::kGlareBatch).address());
 	}
 
@@ -728,7 +727,7 @@ namespace DCLF::Features::Sky
 		}
 		stl::write_thunk_call<SkyBatch>(REL::Offset(Address::kSkyBatch).address());
 		// Guest's engine context drops the engine's glare draw, so the glare's client draws it. Native makes no engine call there.
-		const bool glare = !::RenderGraph::Engine::Native::Requested() && Address::kGlareBatch.Known();
+		const bool glare = !::RenderGraph::Engine::DrivesFrame() && Address::kGlareBatch.Known();
 		if (glare)
 			stl::write_thunk_call<GlareBatch>(REL::Offset(Address::kGlareBatch).address());
 		if (::RenderGraph::Engine::GraphMode() && Address::kSunOcclusionQuery.Known()) {

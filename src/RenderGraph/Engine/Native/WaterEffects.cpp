@@ -520,7 +520,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 
 	void InstallHooks()
 	{
-		if (REL::Module::IsVR() || !Native::Requested() || !Util::Runtime::Gate("native water effects", Util::Runtime::kAll))
+		if (REL::Module::IsVR() || !DrivesFrame() || !Util::Runtime::Gate("native water effects", Util::Runtime::kAll))
 			return;
 		SkipEngineCall();
 		const auto update = WaterUpdateId().address();

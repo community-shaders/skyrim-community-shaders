@@ -23,7 +23,7 @@
 #include "Features/LightLimitFix.h"
 #include "Features/RainRefraction.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/Engine/Targets/TargetRef.h"
@@ -226,7 +226,7 @@ namespace DCLF::Features::Precipitation
 		/** @brief The game half (TicketPart::Precipitation). Native only. */
 		std::shared_ptr<const void> Capture()
 		{
-			if (!::RenderGraph::Engine::Native::Active())
+			if (!::RenderGraph::Engine::DrivesFrame())
 				return nullptr;
 			auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
 			auto* precip = sky ? sky->precip : nullptr;
@@ -505,7 +505,7 @@ namespace DCLF::Features::Precipitation
 
 	void NativePrecipitation()
 	{
-		if (!::RenderGraph::Engine::Native::Active())
+		if (!::RenderGraph::Engine::DrivesFrame())
 			return;
 		const auto* captured = static_cast<const Captured*>(TicketPartOf(TicketPart::Precipitation));
 		if (!captured || captured->falls.empty())

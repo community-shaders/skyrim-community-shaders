@@ -60,7 +60,7 @@ namespace Snapshot::FrameCamera
 	*/
 	void BeginRender(std::array<float, 2> a_jitter, const Ratios& a_ratios);
 
-	/** @brief Whether the render side builds the frame camera itself (native mode). Guest and D3D11 read the engine's block. */
+	/** @brief Whether the render side builds the frame camera itself, where CS drives the frame. Else the engine's block is read. */
 	bool Owned();
 
 	/**

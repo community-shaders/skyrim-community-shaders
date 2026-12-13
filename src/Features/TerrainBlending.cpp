@@ -7,7 +7,7 @@
 #include "Deferred.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
@@ -376,7 +376,7 @@ void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 {
 	ZoneScopedS(8);
 	// Native's RenderDepth driver runs the work around its own depth pass.
-	if (RenderGraph::Engine::Native::Active()) {
+	if (RenderGraph::Engine::DrivesFrame()) {
 		func(a1, a2);
 		return;
 	}
@@ -393,7 +393,7 @@ void TerrainBlending::AroundDepthPass(void (*a_render)(bool, bool), bool a1, boo
 	auto& zPrepassCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 
 	// A write into the engine's camera state for its depth pass. Native's RenderDepth reads CS's frame, so nothing there reads it.
-	if (!RenderGraph::Engine::Native::Active())
+	if (!RenderGraph::Engine::DrivesFrame())
 		CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->SetCameraData(CS_ENGINE_READ(Camera, Other, RE::Main::WorldRootCamera()), 1);
 
 	RefreshDepthBackups(singleton);

@@ -14,7 +14,6 @@
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/BufferRefs.h"
-#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderDepth.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
@@ -616,7 +615,7 @@ void DrawcallLimitFix::Hooks::Main_RenderDepth::thunk(bool a_firstPerson, bool a
 	passes.inDepthPass = true;
 	passes.depthControlDriven = a_a2;
 	// Native drives Main::RenderDepth's work itself; the engine's function is not entered.
-	if (RenderGraph::Engine::Native::Active())
+	if (RenderGraph::Engine::DrivesFrame())
 		RenderGraph::Engine::Native::RenderDepth(a_firstPerson, a_a2);
 	else
 		func(a_firstPerson, a_a2);

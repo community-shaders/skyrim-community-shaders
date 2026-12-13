@@ -11,8 +11,8 @@
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Sky/SkyNative.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
-#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
@@ -84,7 +84,7 @@ namespace DCLF::Features::Sky::Native
 		 */
 		float SkyBrightness()
 		{
-			if (::RenderGraph::Engine::Native::Active())
+			if (::RenderGraph::Engine::DrivesFrame())
 				if (const auto* block = Snapshot::CurrentBlock<::RenderGraph::Engine::ImageSpace::Block>(); block && block->inputs.read)
 					return block->inputs.At(0xE4);
 			const auto* ism = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
@@ -1010,7 +1010,7 @@ namespace DCLF::Features::Sky::Native
 		DCLF_ZONE("CS.DCLF.Sky.Native.BuildSun");
 		// Native reads the globals the frame's ticket took.
 		const SkyGlobals* sky = nullptr;
-		if (::RenderGraph::Engine::Native::Active() && !(sky = TicketGlobals())) {
+		if (::RenderGraph::Engine::DrivesFrame() && !(sky = TicketGlobals())) {
 			a_why = "the frame's ticket holds no sky";
 			return PassResult::Failed;
 		}
@@ -1655,7 +1655,7 @@ namespace DCLF::Features::Sky::Native
 		if (!RootPasses(frustum, world, false, batch, clouds, a_why))
 			return false;
 		// Native reads the ticket's globals and passes; guest reads them now, after the engine's cull turned its billboards.
-		const bool captured = ::RenderGraph::Engine::Native::Active();
+		const bool captured = ::RenderGraph::Engine::DrivesFrame();
 		Frame frame;
 		if (!frame.Read(a_accumulator, a_inputs, captured ? TicketGlobals() : nullptr, a_why))
 			return false;
@@ -1675,7 +1675,7 @@ namespace DCLF::Features::Sky::Native
 		if (!FacePasses(a_view, batch, clouds, a_why))
 			return false;
 		// Native reads the ticket's globals and passes; guest reads them now, at its face render.
-		const bool captured = ::RenderGraph::Engine::Native::Active();
+		const bool captured = ::RenderGraph::Engine::DrivesFrame();
 		Frame frame;
 		if (!frame.ReadFace(a_view, a_inputs, captured ? TicketGlobals() : nullptr, a_why))
 			return false;

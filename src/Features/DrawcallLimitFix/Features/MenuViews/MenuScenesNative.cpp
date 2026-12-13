@@ -2396,7 +2396,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			in.eye = { eye.x, eye.y, eye.z };
 			in.previousEye = { previous.x, previous.y, previous.z };
 			in.havePrevious = true;
-			if (::RenderGraph::Engine::Native::Active())
+			if (::RenderGraph::Engine::DrivesFrame())
 				in.technique = FrameGlobals::Current().technique;
 			else {
 				in.sceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
@@ -2563,7 +2563,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		 */
 		std::shared_ptr<const void> CaptureWorldMembranes()
 		{
-			if (!::RenderGraph::Engine::Native::Active() || !ViewEnabled(View::WorldMembrane))
+			if (!::RenderGraph::Engine::DrivesFrame() || !ViewEnabled(View::WorldMembrane))
 				return nullptr;
 			static std::deque<std::shared_ptr<WorldMembraneCapture>> retained;
 			while (!retained.empty() && retained.front().use_count() == 1)
@@ -2652,7 +2652,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return;
 		// Native reads the game half's copy (TicketPart::WorldMembranes). Guest renders on the game thread and walks the effects' roots
 		// now: the effect data's attach walk (AE 17330) gave their Lighting geometries the shared effect data, which adds their membrane pass.
-		const bool native = ::RenderGraph::Engine::Native::Active();
+		const bool native = ::RenderGraph::Engine::DrivesFrame();
 		const auto* captured = native ? static_cast<const WorldMembraneCapture*>(TicketPartOf(TicketPart::WorldMembranes)) : nullptr;
 		std::vector<RE::NiPointer<RE::NiAVObject>> roots;
 		if (!native) {

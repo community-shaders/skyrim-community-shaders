@@ -19,10 +19,10 @@
 #include "Features/VolumetricLighting.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
-#include "RenderGraph/Fatal.h"
 #include "RenderGraph/ComputeProgram.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -35,12 +35,12 @@
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/SharedConstants.h"
+#include "Simulation/Lane.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/Logging.h"
-#include "Simulation/Lane.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
@@ -1118,7 +1118,7 @@ void ORGVolumetricLighting::Install()
 	stl::detour_thunk<ORGVolumetricLightingDetours::Render>(REL::RelocationID(100306, 107023));
 	stl::detour_thunk<ORGVolumetricLightingDetours::Apply>(REL::RelocationID(100475, 107193));
 	stl::detour_thunk<ORGVolumetricLightingDetours::Blur>(REL::RelocationID(100486, 107206));
-	if (RenderGraph::Engine::Native::Requested())
+	if (RenderGraph::Engine::DrivesFrame())
 		InstallCapture();
 	logger::info("{}: hooks installed (the VL render, ApplyVL, the VL blur)", kLogPrefix);
 }

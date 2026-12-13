@@ -21,7 +21,7 @@
 
 #include "Deferred.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Utils/Logging.h"
 
@@ -266,7 +266,7 @@ namespace DCLF::Features::Water
 			}
 			// Native computes the main camera's batch from the tracked water shapes, not from the engine's registrations.
 			static REL::Relocation<void**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
-			const bool fromScene = ::RenderGraph::Engine::Native::Active() && a_accumulator == *mainAccumulator;
+			const bool fromScene = ::RenderGraph::Engine::DrivesFrame() && a_accumulator == *mainAccumulator;
 			std::optional<::RenderGraph::Engine::Native::WorldPass::Scope> world;
 			if (fromScene)
 				world.emplace(kView == View::Mask ? ::RenderGraph::Engine::Native::WorldPass::Point::WaterMask : ::RenderGraph::Engine::Native::WorldPass::Point::WaterSurface);

@@ -6,7 +6,7 @@
 #include "I18n/I18n.h"
 #include "InteriorSun.h"
 #include "PhysicalSky.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -226,7 +226,7 @@ void VolumetricLighting::EarlyPrepass()
 
 	// Native gives the engine nothing: CS draws the volume, and the game side's capture takes VL on or off from CS's settings
 	// (NativeEnabled). Writing the engine's VL globals here raced the capture's reads of them.
-	if (RenderGraph::Engine::Native::Requested())
+	if (RenderGraph::Engine::DrivesFrame())
 		return;
 	// The engine makes its volume at the size it is given here. On the graph that must be the declared volume's size, so the
 	// adopted values are given, from the Begin that adopts them.
