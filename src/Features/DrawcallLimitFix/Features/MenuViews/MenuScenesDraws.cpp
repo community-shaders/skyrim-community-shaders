@@ -82,7 +82,6 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
 			::RenderGraph::RunSlots<Run> runs;
-			bool targetLogged = false;
 			// A committed run drew into the back buffer. Its first execution is logged once.
 			std::atomic<bool> backBufferCommitted{ false };
 			std::atomic<bool> backBufferLogged{ false };
@@ -469,16 +468,6 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		const auto& client = state.clients.Registered(static_cast<std::size_t>(a_view));
 		if (!client)
 			return false;
-		// A target made again after a resolution change is another import, so the batch is not drawn until the next start.
-		bool same = FrameAnchors::EngineTexture(FrameAnchors::Depth(client->depthTarget)) == client->depth;
-		const auto targets = TargetsOf(a_view);
-		for (std::uint32_t i = 0; i < client->colourCount && same; ++i)
-			same = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(targets[i]))) == client->colours[i];
-		if (!same) {
-			if (!std::exchange(client->targetLogged, true))
-				logger::warn("[DCLF] menu scenes: a target changed since the {} client registered; that batch is not drawn", client->id);
-			return false;
-		}
 		return state.clients.Held(*client, SegmentOf(a_view));
 	}
 
