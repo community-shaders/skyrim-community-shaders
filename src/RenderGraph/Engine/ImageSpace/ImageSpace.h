@@ -45,8 +45,8 @@ namespace RenderGraph::Engine::ImageSpace
 	struct WorldSettings;
 
 	/**
-	* @brief Native mode: the adopted snapshot's ImageSpace inputs, which the native post chain draws from, so the frame's description
-	* at Begin reads the same values. Null in guest mode and before the first snapshot. Render owner.
+	* @brief The adopted snapshot's ImageSpace inputs, which CS's post chain draws from, so the frame's description
+	* at Begin reads the same values. Null before the first snapshot. Render owner.
 	*/
 	const GameInputs* SnapshotInputs();
 
@@ -57,14 +57,14 @@ namespace RenderGraph::Engine::ImageSpace
 	const WorldSettings* SnapshotWorld();
 
 	/**
-	* @brief Native mode: whether a save's screenshot is due, that is the snapshot's save screenshot count is ahead of the last copy.
-	* False in guest mode and before the first snapshot. Render owner.
+	* @brief Whether a save's screenshot is due, that is the snapshot's save screenshot count is ahead of the last copy.
+	* False before the first snapshot. Render owner.
 	*/
 	bool SaveScreenshotDue();
 
 	/**
-	* @brief Native mode: whether this render frame applies a TAA history reset the game asked for (the loading menu's flag, taken in
-	* the snapshot capture). True for one render, the first world render after the snapshot's count moves. False in guest mode.
+	* @brief Whether this render frame applies a TAA history reset the game asked for (the loading menu's flag, taken in
+	* the snapshot capture). True for one render, the first world render after the snapshot's count moves.
 	* Render owner.
 	*/
 	bool TaaResetDue();
@@ -183,8 +183,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	/**
 	* @brief The world chain's tonemap targets while CS's steps draw it (SceneInMain): kMAIN, and the final target the chain's tonemap
-	* step writes, which its later steps (TAA, the LDR slots, the upsample) read. The engine's tonemap call names its own targets there
-	* (kMAIN_COPY into kIMAGESPACE_TEMP_COPY in guest), which CS's steps neither fill nor read. False elsewhere. Render owner.
+	* step writes, which its later steps (TAA, the LDR slots, the upsample) read. False elsewhere. Render owner.
 	*/
 	bool ChainSceneTargets(TonemapTargets& a_out);
 

@@ -91,14 +91,12 @@ namespace DCLF::Features::TreeWind
 				return frame;
 			const auto& globals = FrameGlobals::Current();
 			std::memcpy(&frame, &globals.features[frameSlot.first], sizeof(frame));
-			// Native: the trees' fade and clock range by distance from the drawn eye, not the game camera's position the frame
+			// The trees' fade and clock range by distance from the drawn eye, not the game camera's position the frame
 			// globals hold. Late look's third-person orbit moves the eye, and the trees would sway with the game camera instead.
-			if (Snapshot::FrameCamera::Owned()) {
-				const auto eye = Snapshot::FrameCamera::DrawnEye();
-				frame.camera[0] = eye.x;
-				frame.camera[1] = eye.y;
-				frame.camera[2] = eye.z;
-			}
+			const auto eye = Snapshot::FrameCamera::DrawnEye();
+			frame.camera[0] = eye.x;
+			frame.camera[1] = eye.y;
+			frame.camera[2] = eye.z;
 			if (globals.gameTime != a_scene.summedTicket) {
 				a_scene.summedTicket = globals.gameTime;
 				a_scene.summedSeconds += frame.deltaTime;

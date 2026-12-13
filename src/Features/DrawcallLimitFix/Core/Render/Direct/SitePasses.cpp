@@ -265,59 +265,6 @@ namespace DCLF::Direct
 			return MakeSitePass(Site::FirstPerson, MainColours(*view->main), { view->target }, std::move(reads));
 		}
 
-		/**
-		 * @brief water.mask and water.surface: deferred range a_range's members, which the colour commit culled, in the target set the
-		 * trigger chose. Every set's targets are declared once each, then the main depth. The draws read what the GPU path's range pass
-		 * reads: the frame record's buffers and textures. Only where the sites do not record inline (guest): there the CS stages are
-		 * kept recordings, so per-frame draws need an epoch of their own. Inline (native) the water family's anchor pass draws them
-		 * inside the stage (Draws::TakeCpuRange), and the water epochs stay empty in the CPU graph.
-		 */
-		std::shared_ptr<org::RenderPass> WaterSite(const Api::PassContext& a_context, std::uint32_t a_range)
-		{
-			const auto& entry = Extensions::DeferredRanges()[a_range];
-			if (!entry.taken || !entry.contribution.target || !a_context.main || WaterInStageAnchor())
-				return nullptr;
-			const auto& main = *a_context.Main();
-			SitePass::Textures unique;
-			std::vector<std::uint32_t> order;
-			std::uint32_t perSet = 0;
-			for (std::uint32_t v = 0; v < entry.contribution.variants; ++v) {
-				std::uint32_t count = 0;
-				for (std::uint32_t i = 0; i < Api::kDeferredRangeTargets; ++i, ++count) {
-					auto target = entry.contribution.target(v, i);
-					if (!target)
-						break;
-					auto found = std::ranges::find(unique, target);
-					if (found == unique.end())
-						found = unique.insert(unique.end(), std::move(target));
-					order.push_back(static_cast<std::uint32_t>(found - unique.begin()));
-				}
-				if (v == 0)
-					perSet = count;
-				if (!count || count != perSet) {
-					logger::error("[DCLF] CPU pipeline: deferred range {}'s target sets are empty or differ in their counts; its water site draws nothing", entry.name);
-					return nullptr;
-				}
-			}
-			return std::make_shared<SitePass>(a_range == 0 ? Site::WaterMask : Site::WaterSurface, std::move(unique), SitePass::Textures{ main.nativeDepth },
-				[resources = a_context.Main()](org::PassBuilder& a_builder) {
-					const std::span<const org::SrvView> noViews{};
-					a_builder.ShaderResource(resources->frameConstants, noViews);
-					for (const auto& frameBuffer : resources->frameBuffers)
-						a_builder.ShaderResource(frameBuffer.copy, noViews);
-					(void)Extensions::DeclareGraphTextures(a_builder, Extensions::ColourGraphTextureIds());
-				},
-				std::move(order));
-		}
-
-		std::shared_ptr<org::RenderPass> WaterMaskSite(const Api::PassContext& a_context) { return WaterSite(a_context, 0); }
-		std::shared_ptr<org::RenderPass> WaterSurfaceSite(const Api::PassContext& a_context) { return WaterSite(a_context, 1); }
-		// Absent while nobody registered the range, so the water epochs stay dormant then, as with the GPU path's range passes.
-		// Native mode draws CPU water in the water family's anchor pass, so there the passes do not exist at all: an epoch listing a CPU
-		// pipeline pass counts as a site epoch even when it makes none.
-		bool WaterMaskPresent() { return Extensions::DeferredRanges()[0].taken && !WaterInStageAnchor(); }
-		bool WaterSurfacePresent() { return Extensions::DeferredRanges()[1].taken && !WaterInStageAnchor(); }
-
 		constexpr Api::PassDef kSitePasses[] = {
 			{ .key = "core.z.direct", .passName = "cs.dclf.z.direct", .kind = Api::PassKind::Render, .make = &DepthSite, .cpuPipeline = true, .recordAtExecution = true },
 			{ .key = "core.z.focus-marks", .passName = "cs.dclf.z.focus-marks", .kind = Api::PassKind::Render, .make = &FocusMarksSite, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true },
@@ -325,8 +272,6 @@ namespace DCLF::Direct
 			{ .key = "core.forward-direct", .passName = "cs.dclf.forward.direct", .kind = Api::PassKind::Render, .make = &ForwardSite, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true },
 			{ .key = "core.shadow-direct", .passName = "cs.dclf.shadow.direct", .kind = Api::PassKind::Render, .make = &ShadowSite, .cpuPipeline = true, .recordAtExecution = true },
 			{ .key = "view.direct", .passName = "{view}.direct", .kind = Api::PassKind::Render, .make = &FirstPersonSite, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true },
-			{ .key = "core.water-mask-direct", .passName = "cs.dclf.water-mask.direct", .kind = Api::PassKind::Render, .make = &WaterMaskSite, .cpuPipeline = true, .recordAtExecution = true, .present = &WaterMaskPresent },
-			{ .key = "core.water-surface-direct", .passName = "cs.dclf.water-surface.direct", .kind = Api::PassKind::Render, .make = &WaterSurfaceSite, .cpuPipeline = true, .recordAtExecution = true, .present = &WaterSurfacePresent },
 		};
 	}
 

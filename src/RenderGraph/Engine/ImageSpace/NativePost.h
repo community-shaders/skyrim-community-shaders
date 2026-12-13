@@ -99,22 +99,12 @@ namespace RenderGraph::Engine::ImageSpace
 			const std::byte* blurWeights = nullptr;    // 391307 - 0xE8
 			const bool* eof = nullptr;                 // 391055 gEnableEOFImageSpace
 			const bool* hdr = nullptr;                 // 391301
-			const bool* volumetric = nullptr;          // 414913
-			RE::NiCamera** currentCamera = nullptr;    // 414580
 			const std::uintptr_t* worldSceneGraph = nullptr;  // 415032, its camera at +0x128
-			const std::uintptr_t* dofCamera = nullptr;  // 415007, the camera whose near and far the depth of field takes
 			const std::uint32_t* frameCounter = nullptr;  // 411489
 			const RE::BSGraphics::RenderTargetManager* targets = nullptr;  // 411451, the object itself
-			// Engine functions: the VL settings and their colour, ApplyVL, the VL blur, the lens flare gather, the composites,
+			// Engine functions: the composites,
 			// SetRenderTarget and SetCurrentDepthStencilTarget.
-			std::uintptr_t (*vlSettings)() = nullptr;                                          // 107014
-			void (*vlColour)(std::uintptr_t, float*, float*, float*) = nullptr;                // 107017
-			std::uint32_t (*applyVl)(std::uintptr_t, std::uint32_t, std::uint32_t) = nullptr;  // 107193
-			std::uint32_t (*blurVl)(std::uintptr_t, std::uint32_t, std::uint32_t, std::uint32_t) = nullptr;  // 107206
-			void (*lensFlares)(RE::NiCamera*) = nullptr;                                       // 106988
 			void (*composites)(void*, std::uintptr_t, std::uintptr_t) = nullptr;              // 105675
-			void (*setTarget)(const void*, std::uint32_t, std::int32_t, std::uint32_t, bool) = nullptr;  // 77453
-			void (*setDepth)(const void*, std::int32_t, std::uint32_t, bool) = nullptr;       // 77454
 			std::uintptr_t eofCallSite = 0;            // 107148 + 0x1E7, a call to RenderEndOfFrameEffects that Upscaling and HDR hook
 			// The slot effects.
 			bool* refractionDrawn = nullptr;           // 415291 and 415292: refraction geometry was drawn; IsActive reads +1, Render clears both
@@ -126,8 +116,6 @@ namespace RenderGraph::Engine::ImageSpace
 			const bool* dofCompute = nullptr;          // 391684: the depth of field blurs with its compute shaders
 			bool* underwaterMaskWritten = nullptr;     // 391616: the underwater mask was drawn; the depth of field's Render clears it
 			// The full-screen blur and get hit.
-			const float* blurCamera = nullptr;         // 415441: the world camera's values Main::RenderWorld keeps (three floats), (1, 1, 1) when reset
-			const bool* blurCameraMoved = nullptr;     // 415422: the camera moved this frame; the full-screen blur then blurs at radius 2 or more
 			const bool* blurCameraGate = nullptr;      // 414598: Main::RenderWorld tracks the camera for the blur
 			const float* getHitScale = nullptr;        // 415419
 			const float* getHitAmount = nullptr;       // 415420
@@ -145,8 +133,7 @@ namespace RenderGraph::Engine::ImageSpace
 		inline constexpr std::uintptr_t kDataFirst = 0xC8, kDataEnd = 0x15C;
 
 		/**
-		* @brief The frame's inputs. Values only, no pointers. The game's part (GameInputs) comes from the snapshot in native mode and is
-		* read at Renderer::Begin (A) and the post chain's entry (B) in guest mode. The rest is render state, read at A, B or the
+		* @brief The frame's inputs. Values only, no pointers. The game's part (GameInputs) comes from the snapshot. The rest is render state, read at A, B or the
 		* end-of-frame entry.
 		*/
 		struct ImageSpaceFrame : GameInputs
@@ -252,21 +239,21 @@ namespace RenderGraph::Engine::ImageSpace
 		PostState EngineState();
 
 		/**
-		* @brief The game's inputs guest reads at Renderer::Begin (A): the ImageSpace data, the HDR, adaptation and TAA settings, the
-		* bloom's blur effects and the chain's switches. Native mode reads them in the snapshot capture.
+		* @brief The game's inputs at Renderer::Begin (A), read in the snapshot's capture: the ImageSpace data, the HDR, adaptation and TAA settings, the
+		* bloom's blur effects and the chain's switches.
 		*/
 		void ReadGameA(GameInputs& a_in);
 
 		/**
-		* @brief The game's inputs guest reads at the post chain's entry (B): the slots the game turns on, VL's activity, a save's
-		* screenshot request, the frame counter and the slot effects' inputs. Native mode reads them in the snapshot capture.
+		* @brief The game's inputs at the post chain's entry (B), read in the snapshot's capture: the slots the game turns on, VL's activity, a save's
+		* screenshot request, the frame counter and the slot effects' inputs.
 		*/
 		void ReadGameB(GameInputs& a_in);
 
-		/** @brief The adopted snapshot's ImageSpace block in native mode, else null: guest reads the game at its hooks. */
+		/** @brief The adopted snapshot's ImageSpace block, null before the first. */
 		const Block* NativeBlock();
 
-		/** @brief Read point A, Renderer::Begin: the game's inputs (native: the snapshot's) and the render state. Render owner. */
+		/** @brief Read point A, Renderer::Begin: the snapshot's game inputs and the render state. Render owner. */
 		void ReadA();
 
 		/** @brief Read point B, RenderWorldPostProcess's entry: refraction's slot and the render state the frame wrote so far. Render owner. */
@@ -354,16 +341,9 @@ namespace RenderGraph::Engine::ImageSpace
 		* RenderEffect. A slot CS has no steps for is an error, and the image goes past it.
 		*/
 		void RunEndOfFrame(std::int32_t a_source, std::int32_t a_final);
-		/**
-		* @brief RenderWorldPostProcess's body (AE 107148), without the engine's container. Its side effects are written back: the current
-		* camera, the depth of field's near and far, the unbound targets. VL goes to the apply and blur functions CS's ORG VL detours, the
-		* lens flare gather stays the engine's, and the end-of-frame effects are called through their call site's current target, so
-		* Upscaling's, HDR Display's and any other hook there run in their order. Render owner.
-		*/
-		void RunBody(std::uint32_t a_target);
 
 		/**
-		* @brief Native: RenderPostProcess (SE 100430, AE 107148) driven by CS. The engine's function is not entered: CS calls its points in
+		* @brief RenderPostProcess (SE 100430, AE 107148) driven by CS. The engine's function is not entered: CS calls its points in
 		* its order, with no flush and no render-target, depth-of-field or camera writes (nothing native reads them): VL's apply and blur, the
 		* lens flares (CS's port of the gather, LensFlares.cpp), the pre-tonemap composites and the end-of-frame effects through their call
 		* site, so the hooks there run in their order. Render owner.
@@ -497,7 +477,6 @@ namespace RenderGraph::Engine::ImageSpace
 			const std::int32_t* portalIndex = nullptr;  // 390982
 			std::uintptr_t (*portalFog)(std::int32_t) = nullptr;  // 105637: the portal graph's fog property, or null
 			// BSGraphics::State's camera data for a camera and jitter flag (77507), and the State object.
-			std::uintptr_t (*cameraData)(void*, const RE::NiCamera*, bool) = nullptr;
 			// BSShaderManager::State (390951). Its first word is shadowSceneNode[0], whose sunShadowDirLight (+0x210) and sunLight (+0x200)
 			// the rows read. CommonLib's State::GetSingleton() returns the same object.
 			const std::uintptr_t* shaderState = nullptr;
@@ -507,7 +486,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 		void ResolveWorldGlobals();
 
-		/** @brief The reflections pass's and RenderSSAO's settings. Native mode reads them in the snapshot capture; guest at their hooks. */
+		/** @brief The reflections pass's and RenderSSAO's settings, read in the snapshot capture. */
 		WorldSettings ReadWorldSettings();
 
 		/**
@@ -516,6 +495,12 @@ namespace RenderGraph::Engine::ImageSpace
 		* native snapshot it takes TAA's reset, which TAA's helper cleared, unless another mod keeps the end-of-frame effects on the engine.
 		*/
 		void CaptureBlock(Snapshot::Builder& a_builder);
+
+		/**
+		* @brief The block of a frame before the first game update, with only read point A's inputs: the main menu's loading screen draws its
+		* menu scene through the HDR effect. Any thread that renders.
+		*/
+		void CaptureFirstFrames(Snapshot::Builder& a_builder);
 
 		/** @brief ImageSpace::TaaResetDue: the first native world render after the snapshot's TAA reset count moved. Render owner. */
 		bool TaaResetDue();

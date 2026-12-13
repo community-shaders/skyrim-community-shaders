@@ -410,12 +410,11 @@ namespace DCLF::Features::Shadows::Native
 		}
 
 		/**
-		 * @brief a_set as this render frame draws it. Native's render side draws with its own camera (Snapshot::FrameCamera::View),
+		 * @brief a_set as this render frame draws it. The render side draws with its own camera (Snapshot::FrameCamera::View),
 		 * which late look and the presentation blend move away from the camera the game half fitted the sun's cascades to. The copy
 		 * carries the cascades refitted to the drawn camera (RefitSun): the board the maps, the caster culls and the colour pass read,
 		 * and the light transforms the masks, Deferred and volumetric lighting read. Of a set of candidates it keeps the lights the
-		 * drawn camera sees (PickLights). Every reader of the frame reads the one copy. Guest and D3D11 have no boards and draw with
-		 * the fitted camera: a_set as it is.
+		 * drawn camera sees (PickLights). Every reader of the frame reads the one copy.
 		 */
 		std::shared_ptr<const LightSet> Drawn(std::shared_ptr<const LightSet> a_set)
 		{
@@ -423,7 +422,7 @@ namespace DCLF::Features::Shadows::Native
 				return a_set;
 			const auto& drawn = Snapshot::FrameCamera::View();
 			std::shared_ptr<LightSet> set;
-			if (a_set->boards.sun && a_set->boards.sun->fit.valid && a_set->sun.light && Snapshot::FrameCamera::Owned() && ::FrameAnchors::IsRenderOwner()) {
+			if (a_set->boards.sun && a_set->boards.sun->fit.valid && a_set->sun.light && ::FrameAnchors::IsRenderOwner()) {
 				CascadeTransforms fitted{};
 				const auto transforms = static_cast<std::uint32_t>((std::min)(a_set->sun.descriptors.size(), fitted.size()));
 				for (std::uint32_t i = 0; i < transforms; ++i)

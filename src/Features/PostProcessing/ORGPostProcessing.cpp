@@ -1177,7 +1177,7 @@ void ORGPostProcessing::BeforeTonemap(const RenderGraph::Engine::TonemapTargets&
 			Fatal(std::format("{}: {}", feature.GetType(), why));
 	}
 
-	// Native: kMAIN is read and written back. Guest: either main target may hold the scene, and both get the result.
+	// In the world chain kMAIN is read and written back. Elsewhere either main target may hold the scene, and both get the result.
 	// The engine's slots are stable for the session, so the key reads them itself.
 	const bool single = a_targets.chain;
 	const auto mainIndex = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN);

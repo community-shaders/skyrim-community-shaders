@@ -203,20 +203,15 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void WorldPostProcess(std::uint32_t a_target, const std::function<void()>& a_engine)
 	{
-		// Native never enters the engine's body, unless another mod hooks it. Its steps' families decide themselves whether CS draws them.
+		// The engine's body is never entered, unless another mod hooks it. Its steps' families decide themselves whether CS draws them.
 		// VL's render comes first: Main::Draw ran it before RenderPostProcess, whose reads take its activity, colour and targets.
-		if (RenderGraph::Engine::DrivesFrame() && NativePost::Native(NativePost::Family::kPost)) {
+		if (NativePost::Native(NativePost::Family::kPost)) {
 			ORGVolumetricLighting::Get().RenderNative();
 			NativePost::ReadB();
 			NativePost::RunNativeBody(a_target);
 			return;
 		}
 		NativePost::ReadB();
-		const auto& f = NativePost::R().frame;
-		if (IS().on && f.readB && Chain().group.Registered() && NativePost::Native(NativePost::Family::kPost)) {
-			NativePost::RunBody(a_target);
-			return;
-		}
 		a_engine();
 	}
 

@@ -6,6 +6,8 @@
 //   SHGetFolderPathA, CommonLib (Community Shaders' log, status and test files) through SHGetKnownFolderPath. Those
 //   functions are detoured, so they answer with the slot's home (CS_TEST_LAB_HOME) for every module and thread.
 //   INIs, plugins.txt, saves and the plugins' logs then stay in the slot.
+// - Community Shaders keeps the display on while its window has focus, for players with a controller. Nobody watches a lab
+//   game, so SetThreadExecutionState drops the display part of every request. CS_TEST_KEEP_DISPLAY_ON=1 lets it through.
 // - It writes <home>\cs-test-lab.json when it has loaded, at kPostLoad and at kDataLoaded. cs-test starts the next game only
 //   after that, because CommonLib's shared Address Library table fails when two games fill it at once.
 //
@@ -81,6 +83,8 @@ namespace
 	decltype(&SHGetKnownFolderPath) g_getKnownFolderPath = nullptr;
 	decltype(&SHGetSpecialFolderPathA) g_getSpecialFolderPathA = nullptr;
 	decltype(&SHGetSpecialFolderPathW) g_getSpecialFolderPathW = nullptr;
+
+	decltype(&SetThreadExecutionState) g_setThreadExecutionState = nullptr;
 
 	std::string Narrow(const std::wstring& a_text, UINT a_codePage = CP_UTF8)
 	{
@@ -286,6 +290,13 @@ namespace
 		return TRUE;
 	}
 
+	EXECUTION_STATE WINAPI SetThreadExecutionStateHook(EXECUTION_STATE a_state)
+	{
+		if (a_state & ES_DISPLAY_REQUIRED)
+			Log("SetThreadExecutionState: display request dropped");
+		return g_setThreadExecutionState(a_state & ~ES_DISPLAY_REQUIRED);
+	}
+
 	// The function every caller reaches: GetProcAddress follows shell32's forwarders (to windows.storage.dll), as the
 	// loader does when it binds imports.
 	template <class T>
@@ -312,6 +323,17 @@ namespace
 		g_hooked.emplace_back(a_name);
 	}
 
+	std::wstring Environment(const wchar_t* a_name)
+	{
+		const DWORD size = GetEnvironmentVariableW(a_name, nullptr, 0);
+		if (!size)
+			return {};
+		std::wstring value(size, L'\0');
+		const DWORD length = GetEnvironmentVariableW(a_name, value.data(), size);
+		value.resize(length);
+		return value;
+	}
+
 	void InstallHooks()
 	{
 		if (DetourTransactionBegin() != NO_ERROR)
@@ -324,20 +346,11 @@ namespace
 		Attach(g_getKnownFolderPath, &SHGetKnownFolderPathHook, L"shell32.dll", "SHGetKnownFolderPath");
 		Attach(g_getSpecialFolderPathA, &SHGetSpecialFolderPathAHook, L"shell32.dll", "SHGetSpecialFolderPathA");
 		Attach(g_getSpecialFolderPathW, &SHGetSpecialFolderPathWHook, L"shell32.dll", "SHGetSpecialFolderPathW");
+		if (Environment(L"CS_TEST_KEEP_DISPLAY_ON") != L"1")
+			Attach(g_setThreadExecutionState, &SetThreadExecutionStateHook, L"kernel32.dll", "SetThreadExecutionState");
 		const LONG error = DetourTransactionCommit();
 		if (error != NO_ERROR)
 			Fatal("DetourTransactionCommit failed: " + std::to_string(error));
-	}
-
-	std::wstring Environment(const wchar_t* a_name)
-	{
-		const DWORD size = GetEnvironmentVariableW(a_name, nullptr, 0);
-		if (!size)
-			return {};
-		std::wstring value(size, L'\0');
-		const DWORD length = GetEnvironmentVariableW(a_name, value.data(), size);
-		value.resize(length);
-		return value;
 	}
 
 	void OnMessage(SKSEMessage* a_message)

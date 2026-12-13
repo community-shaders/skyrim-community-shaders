@@ -429,7 +429,7 @@ void State::Reset()
 	if (globals::features::sceneManager.loaded && RenderGraph::Engine::GraphMode())
 		globals::features::sceneManager.Update();
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
-	// Native makes CS's per-update engine writes on the game side, after the capture (Snapshot/SideEffects).
+	// The graph modes make CS's per-update engine writes on the game side, after the capture (Snapshot/SideEffects).
 	const bool gameSideWrites = Snapshot::SideEffects::Installed();
 	if (!gameSideWrites)
 		WriteCsEngineState(Snapshot::GameStep());

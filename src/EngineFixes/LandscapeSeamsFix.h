@@ -99,8 +99,8 @@ struct LandscapeSeamsFix : EngineFix
 	};
 
 	/**
-	 * @brief Releases land geometry the engine has dropped. Game side, once per update (State::WriteCsEngineState: guest at each
-	 * frame's end, native after the capture), also outside the world or with the shader cache off.
+	 * @brief Releases land geometry the engine has dropped. Game side, once per update (State::WriteCsEngineState: graph
+	 * modes after the capture, plain D3D11 at each frame's end), also outside the world or with the shader cache off.
 	 */
 	void Reset();
 	/** @brief True when this land quad geometry has blend resources and should draw with the seams permutation. */

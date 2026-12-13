@@ -312,7 +312,7 @@ These need no parity switch. Most come with `CS_DCLF_STATS=1`.
 | `[DCLF] shadow views by the set: ...` | `<- SET SHADOW`, `<- HOLES` | Members a shadow build could not draw; views not ready that have withheld casters (a missing shadow). |
 | `[DCLF] shadow capability: ...` | `<- PHASES` | A shadow view the capability did not foresee. |
 | `[DCLF] colour sun test: N of 300 frames without the sun's cascades` | `<- NO CASCADES` | Expect 0 outdoors. |
-| `[DCLF] sun on the GPU (sampled frame): ...` | `<- DIFFERS` | The GPU's cascade test against the CPU's over the same inputs. |
+| `[DCLF] sun on the GPU (sampled frame): ...` | `<- DIFFERS` | The GPU's cascade test against the CPU's over the same inputs and rows. A sphere within the rounding of a cascade's plane may go either way; the line counts them, and they alone may differ. |
 | producer and payload lines | `<- UNBUILT`, `<- UNREVISED`, `<- LATCH`, `<- POOL LEAK` | A covered epoch with no payload in the installed publication (not submitted), an epoch with no shape or recording in the selected revision, values past their latch, and a pool that kept growing over the windows. |
 | `[DCLF] the <epoch> epoch of frame N has no payload ... not submitted <- UNBUILT` | (warning) | The same, per epoch. |
 | first person, forward and reflection lines | `<- EPOCH FAILED`, `<- NO DEPTH EPOCH`, `<- NO FORWARD RECORDING`, `<- NO REFRACTION DRAW`, `<- LATE FACES`, `<- FIRST-PERSON PARTICLE SPACE` | A view epoch that failed or had no depth epoch, a forward epoch without a recording, refraction members with nothing drawn, reflection faces captured late, and first-person particles placed more than 2000 units away. |

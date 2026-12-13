@@ -25,6 +25,7 @@
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/Buffers/VersionedBuffer.h>
 #include <rhi.h>
+#include <rhi_allocator.h>
 #include <rhi_feature_info.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/Runtime/IUploadService.h>
@@ -99,6 +100,7 @@ namespace RenderGraph::Engine::Buffers
 				// Also made on loader threads, but the host's world belongs to the render thread.
 				org::Resource::ScopedECSRegistrationSuppression suppressECS;
 				const UINT bytes = WholeWords(a_desc.ByteWidth);
+				const rhi::ma::AllocationOwnerScope owner("Game/Engine/Geometry");
 				auto buffer = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, bytes);
 				buffer->SetName(a_name);
 				// Staged on this thread. The next graph submission copies it behind a full barrier before its own work, so the

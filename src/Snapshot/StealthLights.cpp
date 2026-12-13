@@ -245,7 +245,7 @@ namespace Snapshot::StealthLights
 		/** @brief A call CS's thunk replaces: the engine's a_target, or another plugin's hook, which then never runs (logged once). */
 		void RequireReplacedCall(const char* a_what, std::uintptr_t a_site, std::uintptr_t a_target)
 		{
-			RenderGraph::Engine::CodeCheck::RequireSkippingCall("stealth lights", a_what, a_site, a_target, "in native mode", "does not run there");
+			RenderGraph::Engine::CodeCheck::RequireSkippingCall("stealth lights", a_what, a_site, a_target, "in graph mode", "does not run there");
 		}
 	}
 
@@ -268,7 +268,7 @@ namespace Snapshot::StealthLights
 		stl::write_thunk_call<PlayerSum>(player);
 		stl::write_thunk_call<NpcSum>(npc);
 		installed = true;
-		logger::info("[Snapshot] stealth light level: the player's and NPCs' light sums use CS's light membership (native)");
+		logger::info("[Snapshot] stealth light level: the player's and NPCs' light sums use CS's light membership");
 	}
 
 	std::string TakeStatsLine()

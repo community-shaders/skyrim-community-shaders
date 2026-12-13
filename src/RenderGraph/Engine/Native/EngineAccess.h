@@ -1,10 +1,10 @@
 #pragma once
 
-// Raw engine access shared by native's passes: engine globals by Address Library id, fields by offset, and the log for a clear or
-// copy the skeleton did not take. Call-site checks are in CodeCheck.h.
+// Raw engine access shared by the frame driver's passes: engine globals by Address Library id, fields by offset, and the test of a clear or
+// copy handed to the skeleton. Call-site checks are in CodeCheck.h.
 
 #include "RenderGraph/Fatal.h"
-#include "Utils/Logging.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 
 #include <atomic>
 #include <cstddef>
@@ -71,23 +71,13 @@ namespace RenderGraph::Engine::Native::Access
 	}
 
 	/**
-	* @brief The clears and copies a pass hands the skeleton. One the skeleton did not take is not made, since nothing else makes it in
-	* native: it is logged once per what, under the pass's own line.
+	* @brief Takes the answer of a clear or copy CS's frame hands the skeleton. One the skeleton did not take is a tap error: nothing else
+	* makes it.
 	*/
-	class UntakenLog
+	inline void MustTake(bool a_taken, std::string_view a_what)
 	{
-	public:
-		explicit UntakenLog(const char* a_line) :
-			log(a_line) {}
-
-		/** @brief Logs a_what the first time a_taken is false for it. */
-		void operator()(bool a_taken, const char* a_what)
-		{
-			if (!a_taken)
-				log.Report(a_what);
-		}
-
-	private:
-		Util::ReasonLog log;
-	};
+		if (!a_taken)
+			RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::NotDeclared, RenderGraph::Frame::SegmentId::Count,
+				fmt::format("the skeleton did not take {}", a_what));
+	}
 }

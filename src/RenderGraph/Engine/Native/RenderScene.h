@@ -28,12 +28,13 @@ struct LightLimitFixLights;
 *   releases);
 * - CS's points, through the call sites' hook chains (EngineZones::CallTarget): DCLF's frame start, the shadow casters,
 *   the shadow maps, the depth pass, the masks, the precipitation, RenderWorld, the first-person view, the post chain and the screen
-*   splatter. In native none of them enters the engine's function;
+*   splatter. None of them enters the engine's function;
 * - the skeleton's clears before RenderWorld (the normals target, kMAIN, and the snow target with improved snow), through CS's skeleton.
 *
-* Not made: the render state bookkeeping that only fed the engine's own render functions (SetCameraData and the camera cache, the clear
-* colours, the target binds, the dirty bits, the first-person accumulator's and BSShaderManager::State's eye, the list processes' resets,
-* the scene list and clear jobs, the map menu flag, the refraction group's count and clears). Guest installs nothing.
+* Not made: the render state bookkeeping that only fed the engine's own render functions (SetCameraData and the camera cache, except
+* guest's one call for other plugins' D3D11 draws, the clear colours, the target binds, the dirty bits, the first-person accumulator's
+* and BSShaderManager::State's eye, the list processes' resets, the scene list and clear jobs, the map menu flag, the refraction group's
+* count and clears). Plain D3D11 installs nothing.
 */
 namespace RenderGraph::Engine::Native::Scene
 {

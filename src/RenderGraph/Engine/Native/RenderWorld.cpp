@@ -31,13 +31,6 @@ namespace RenderGraph::Engine::Native
 	{
 		using Access::Global;
 
-		/** @brief The resolve functions' clears and copies the skeleton did not take. */
-		Access::UntakenLog& ResolveUntaken()
-		{
-			static Access::UntakenLog log("[ORG native] RenderWorld: the skeleton did not take a resolve function's clear or copy; it is not made");
-			return log;
-		}
-
 		/** @brief The pre-resolve (SE 99938, AE 106583) for the main accumulator with render flags a_flags. */
 		void PreResolve(RE::BSShaderAccumulator* a_accumulator, std::uint32_t a_flags)
 		{
@@ -51,11 +44,11 @@ namespace RenderGraph::Engine::Native
 			// The second window, to the end: the opaque batches end, the water mask, the reflections.
 			const WorldPass::ShiftWindow window;
 			globals::deferred->WorldOpaqueEnd(nullptr);
-			// The water mask block (SE +0x3C5, AE +0x3B4) runs when the batch renderer holds mask passes, which in native means when DCLF's
+			// The water mask block (SE +0x3C5, AE +0x3B4) runs when the batch renderer holds mask passes, which means when DCLF's
 			// mask epoch wants it: the stencil clear, the mask batch, and TAA's form 1 (the engine's ImageSpaceManager +0x1f0 +0x2c, CS's
 			// WorldPass::TaaForm), which the post chain reads and the water blend's test needs.
 			if (DCLF::Features::Water::Indirect::MaskBatchWanted(a_accumulator->GetRuntimeData()->batchRenderer)) {
-				ResolveUntaken()(Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_STENCIL), "the water mask's stencil clear");
+				Access::MustTake(Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_STENCIL), "the water mask's stencil clear");
 				DCLF::Features::Water::NativeMaskBatch(a_accumulator);
 				WorldPass::SetTaaForm(1);
 			}
@@ -79,7 +72,7 @@ namespace RenderGraph::Engine::Native
 				DCLF::Features::Precipitation::NativePrecipitation();
 			}
 			// SetRenderTarget(0, kMAIN, SRTM_FORCE_COPY_RESTORE) with kMAIN bound copies it into its copy.
-			ResolveUntaken()(Skeleton::CopyMain(), "the kMAIN copy");
+			Access::MustTake(Skeleton::CopyMain(), "the post-resolve's copy of kMAIN");
 			const bool blend = WorldPass::WaterBlendRuns(a_flags);
 			WorldPass::SetRawWater(blend);
 			DCLF::Features::Water::NativeSurfaceBatch(a_accumulator);

@@ -54,8 +54,6 @@ namespace DCLF::Portals
 
 	std::shared_ptr<const DrawnWalk> DrawnPrograms()
 	{
-		if (!::Snapshot::FrameCamera::Owned())
-			return nullptr;
 		const auto* context = PortalViews::Get().FrameContext();
 		const auto& view = ::Snapshot::FrameCamera::View();
 		if (!context || !context->graph || !view.valid)

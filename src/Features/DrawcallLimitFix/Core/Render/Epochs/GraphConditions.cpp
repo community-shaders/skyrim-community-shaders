@@ -81,8 +81,8 @@ namespace DCLF::Draws
 		if (firstMade)
 			return;
 		firstWanted = true;
-		// Native mode's build point is inside the adoption point, so the first conditions are made now. Guest mode's is in the
-		// frame (Main::Draw), so they wait for the next Begin's UpdateGraphConditions: builds are asked for only at a boundary.
+		// Builds are asked for only at a boundary: outside the adoption point the first conditions wait for the next Begin's
+		// UpdateGraphConditions.
 		if (RenderGraph::Frame::Boundary::InAdoptionPoint())
 			UpdateGraphConditions(a_host);
 	}

@@ -211,10 +211,9 @@ made once with the faces' client.
   the failure.
 - **The face clouds' layers are drawn again** into every later layer: n(n-1)/2 extra occlusion-only draws a face for n layers.
 - **The moon masks' depth** is written into the Z-prepass copy as on D3D11, by the anchor's pass at the same point.
-- **The sun glare** is drawn by the `cs.sky.glare` client at the EngineDraws anchor: guest builds it from the registered pass at the
-  post-resolve's last RenderBatches (SE 99939 +0x616, AE 106584 +0x605), which the engine reaches after the world's blended draws and
-  again when first person submits the glare's node; native from the frame ticket. The engine's context drops the
-  engine's own draw. The sun occlusion query is the graph's with `CS_ORG_OCCLUSION_QUERIES=1`
+- **The sun glare** is drawn by the `cs.sky.glare` client at the EngineDraws anchor: built from the frame
+  ticket after the world's blended draws. The engine's own draw is at the post-resolve's last RenderBatches (SE 99939 +0x616,
+  AE 106584 +0x605). The sun occlusion query is the graph's with `CS_ORG_OCCLUSION_QUERIES=1`
   ([occlusion-queries.md](./occlusion-queries.md)).
 
 ## Cloud layers

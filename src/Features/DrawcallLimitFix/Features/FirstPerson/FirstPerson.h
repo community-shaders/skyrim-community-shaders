@@ -36,7 +36,7 @@ namespace DCLF::Features::FirstPerson
 	void TakeDepthRange(bool a_controlDriven);
 	/**
 	 * @brief The first-person cull's point: the hidden bits under the first-person root as the culls left them, for the next frame's
-	 * capture. Game thread: RenderDepth's first-person block in D3D11 and guest, native's game half where that block would run.
+	 * capture. Game thread: RenderDepth's first-person block in D3D11, the game half where that block would run in the graph modes.
 	 */
 	void CullPoint();
 	/**

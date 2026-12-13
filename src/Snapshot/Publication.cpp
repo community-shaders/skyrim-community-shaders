@@ -92,6 +92,7 @@ namespace Snapshot
 		struct Producer
 		{
 			std::vector<CaptureFn> captures;
+			std::vector<CaptureFn> firstFrames;  // RegisterFirstFramesCapture
 			std::vector<UnrenderedFn> unrendered;
 			std::vector<UpdateEndFn> updateEnds;
 			std::shared_ptr<const FrameSnapshot> previous;  // the last published, adopted or not
@@ -506,7 +507,7 @@ namespace Snapshot
 				}();
 				// The test steps count game frames: one per update.
 				Testing::OnGameUpdate();
-				// Native: the render half's game-visible side effects come from the game side (Snapshot/SideEffects.h).
+				// Graph modes: the render half's game-visible side effects come from the game side (Snapshot/SideEffects.h).
 				SideEffects::AfterCapture(*fresh);
 				const bool outer = std::exchange(t_inGameUpdate, true);
 				const auto renders = RendersThisUpdate();
@@ -620,6 +621,11 @@ namespace Snapshot
 	void RegisterCapture(CaptureFn a_capture)
 	{
 		Game().captures.push_back(a_capture);
+	}
+
+	void RegisterFirstFramesCapture(CaptureFn a_capture)
+	{
+		Game().firstFrames.push_back(a_capture);
 	}
 
 	void RegisterUnrenderedUpdate(UnrenderedFn a_fn)
@@ -760,6 +766,12 @@ namespace Snapshot
 			fresh->kind = FrameKind::Movie;
 			break;
 		}
+		// A game update's snapshots have an id, and those after it keep its blocks.
+		if (fresh->id == 0 && a_source != FrameSource::Movie) {
+			Builder builder(*fresh, previous);
+			for (const auto capture : game.firstFrames)
+				capture(builder);
+		}
 		// Native: the frame's UI stream, set once its DrawInterface finished it. Never the copied snapshot's holder.
 		static const bool native = RenderGraph::Engine::Native::Requested();
 		fresh->ui = native ? std::make_shared<const UiCommandStream>() : nullptr;
@@ -874,9 +886,8 @@ namespace Snapshot
 
 	bool HistoryBreak()
 	{
-		static const bool native = RenderGraph::Engine::Native::Requested();
 		const auto& side = RenderSide();
-		if (!native || !side.current || side.render.repeat)
+		if (!RenderGraph::Engine::DrivesFrame() || !side.current || side.render.repeat)
 			return false;
 		const auto& events = side.current->events;
 		return events.Has(Event::CameraCut) || events.Has(Event::Teleport) || events.Has(Event::LoadStarted) || events.Has(Event::FirstAfterLoad);

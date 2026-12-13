@@ -139,6 +139,6 @@ namespace RenderGraph::Engine
 
 	bool DrivesFrame()
 	{
-		return Native::Requested();
+		return GraphMode();
 	}
 }

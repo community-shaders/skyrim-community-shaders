@@ -261,7 +261,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 	Water::Port::FrameInputs SampleLocalMapWater(const Inputs& a_in, bool a_water)
 	{
-		auto f = Water::Port::CaptureFrame(nullptr);
+		auto f = Water::Port::CaptureFrame();
 		// SetCameraData put the local map camera in the shadow state: posAdjust is its eye, no previous one, its own matrices.
 		f.posAdjust = { a_in.eye.x, a_in.eye.y, a_in.eye.z };
 		f.previousPosAdjust = {};

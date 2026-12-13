@@ -42,8 +42,8 @@ namespace DCLF::Portals
 
 	/**
 	 * @brief The caller's frame's main programs, walked on the render side from its context's graph copy (PortalViews::FrameContext) at
-	 * the drawn camera (View()): the drawn eye, rotation and frustum. Native only; null in guest, which draws the game camera and uses
-	 * the game walk's words, and without a copy or a valid view. One walk per context and camera, shared by every caller. Any thread.
+	 * the drawn camera (View()): the drawn eye, rotation and frustum. Null without a copy or a
+	 * valid view. One walk per context and camera, shared by every caller. Any thread.
 	 */
 	std::shared_ptr<const DrawnWalk> DrawnPrograms();
 

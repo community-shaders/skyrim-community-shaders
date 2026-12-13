@@ -383,7 +383,7 @@ namespace DCLF
 
 	void PrimaryCull::BeginDrawnCamera()
 	{
-		if (!installed || !::Snapshot::FrameCamera::Owned())
+		if (!installed)
 			return;
 		const auto& drawn = ::Snapshot::FrameCamera::View();
 		if (!drawn.valid) {

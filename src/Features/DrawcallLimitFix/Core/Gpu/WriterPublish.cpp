@@ -677,6 +677,9 @@ namespace DCLF::WriterPublish
 					const auto it = index.find(a_actor);
 					if (it == index.end() || it->second.empty())
 						return;
+					// Before the values are read, so that of two publishes the later one has seen both writes. Under the lock, so that a
+					// geometry that leaves the index after this look-up gets an order that isn't older than the record.
+					record->seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
 					// A geometry several sources keyed is sampled once, with rows if any source needs them. A source with no plan of the skin (a
 					// skin material slot) gives way to one with a plan, and a second differing plan is kept beside the first.
 					struct Sampled
@@ -750,7 +753,6 @@ namespace DCLF::WriterPublish
 				if (const auto bodies = g_bodies.load(std::memory_order_acquire); bodies)
 					if (auto* actor = const_cast<RE::TESObjectREFR*>(a_actor)->As<RE::Actor>())
 						record->hasBodies = bodies(*actor, record->bodies);
-				record->seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
 				c.records.fetch_add(1, std::memory_order_relaxed);
 				c.geometries.fetch_add(record->geometries.size(), std::memory_order_relaxed);
 				c.paletteRows.fetch_add(record->palette.size(), std::memory_order_relaxed);
@@ -1427,7 +1429,7 @@ namespace DCLF::WriterPublish
 				}
 				// The scene family's forward sort reads a Lighting property's material alpha.
 				if (!record.values.effect)
-					ScenePublish::NoteMaterialAlpha(a_property, record.values.materialAlpha);
+					ScenePublish::NoteMaterialAlpha(*a_property);
 				if (Simulation::Publication::Observes(Publication::Objects)) {
 					auto& shard = LatestPropertyOf(a_property);
 					std::scoped_lock guard(shard.lock);
@@ -1967,7 +1969,7 @@ namespace DCLF::WriterPublish
 		* NiAVObject::Update (SE 68900 / AE 70251) through SWF_HOOK_OBJECT_UPDATE's POST, on the writer's thread after its write: an actor's 3D
 		* root updated by any caller outside the actor's own publishing writers publishes the actor (the main thread's records reach the next
 		* frame's take, and the sync point publishes it again, which also sees geometries FrameValues lists later). Any other node publishes
-		* the bounds above it: the task pool's 3D tasks and a flickering light's update move the root's bound and the lights under it.
+		* what is under it: the task pool's 3D tasks and a flickering light's update move the root's bound and the lights under it.
 		*/
 		void OnObjectUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
@@ -1979,11 +1981,9 @@ namespace DCLF::WriterPublish
 				Actors::MarkDirty(owner->GetFormID(), true);
 				Actors::Publish(owner, ActorSource::Foreign);
 			} else if (owner)
+				// All that is under the object answers to its reference.
 				ScenePublish::PublishBounds(owner);
 			else if (object)
-				ScenePublish::PublishBounds(object);
-			// The update wrote the subtree's world transforms: the placements under it, whatever key they answer to.
-			if (object && !(owner && owner->GetFormType() == RE::FormType::ActorCharacter && owner->Get3D() == object))
 				ScenePublish::PublishPlacementsUnder(object);
 		}
 
@@ -2126,7 +2126,7 @@ namespace DCLF::WriterPublish
 				if (!keyed)
 					keyedTargets.erase(it);
 			}
-			// Read after the erase, under the lock. An object writer takes its order before it reads the index, so a record that saw
+			// Read after the erase, under the lock. A writer has its order before it lets go of the index's lock, so a record that saw
 			// the geometry is not newer than this removal.
 			actorSeq = Actors::g_seq.load(std::memory_order_acquire);
 			objectSeq = Objects::g_seq.load(std::memory_order_acquire);

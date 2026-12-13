@@ -301,7 +301,7 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     of its slots waits on a transient reason (`ScenePublication::TransientWaiting`, `kSetTransientWaits`: pipeline, material, shadow
     mask, shared lookups, geometry, shadow pipelines, constants, the scene buffers' growth, a shadow diffuse); the claims are installed
     and the same as the last frame's; no draw family waits for its pipelines or recording (`IndirectDraws::DrawFamiliesWaiting`); no view
-    was held. Then the close is posted (the menu fades out at the UI's next pass), and the frames from there draw the adopted snapshot
+    was held; and the adopted scene holds every geometry the world had at its first frame. Then the close is posted (the menu fades out at the UI's next pass), and the frames from there draw the adopted snapshot
     that carried it. The reasons left out (decal slot, layer partner, the reflection's forward pipeline, the refraction pipeline) wait
     on what a load does not bring.
 -   **Bounded.** A hold whose waiting does not shrink for 5 s, or one that lasts 60 s, ends too, and logs what still waits by reason
@@ -322,6 +322,15 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
     transient reason); the render thread adds the draw families, the views' coverage and the claims.
 -   **Grass stands down** during a hold (`GrassShared::SetDclfOwned`, from the family's `Owned` callback), whether or not DCLF
     owns the family yet: Grass Optimizations and Grass Collision do not run inside withheld passes.
+-   **The world against the scene** (`Core/Render/SceneCoverage.h`): the geometries under the scene's categories in the scene tree's
+    newest version, against the ones the adopted publication's pass had tracked (`ScenePublication::tracked`, copied only while a hold
+    or its first 10 s want it). One that is missing would be drawn by nobody. The hold compares last, when all else is settled; after
+    it, a background job compares every 100 ms for the 10 s. Guest and native run the same code, and no engine passes are read.
+    Only what was in the world at its first frame under the hold is waited for: scripts attach objects all the time (the flags of
+    Dragonsreach's war map come one by one), and each is in the scene a few frames later.
+-   **References in two rooms** (`CommitSharedPieces`): the cell's attach takes such a reference out of its room and queues it for the
+    portal graph's always-render list. The engine commits the queue in an update that the open loading menu stops, so walls of
+    Dragonsreach would come into the world only after the hold. The hold runs the engine's commit at the world's first frame.
 -   **Shortening it:** while the load is up, each batch's records' diffuse views (`PropertyRecord::diffuseHeld`, a reference the
     capture holds) are asked for early: their base mips (`TextureStreaming::RequestBase`) and their imports
     (`Coordinator::PrewarmLoadTextures`). The imports are kept until the hold ends, so the bindings the tables make after the load
@@ -330,10 +339,11 @@ objects, so the engine draws none of them and nothing pops in. No frame is black
 -   Lines: `[DCLF] load hold: started (...)`; `the world's first frame under the kept loading menu, T ms after the load's end`;
     one at the end, `[DCLF] load hold: N frames, T ms (the loading menu kept open), settled; ...; waited for: the load's
     publication N frames, waiting objects N frames (at most: pipeline N, ...), claims changing N frames, draw families N
-    frames, a view not covered N frames`; `[DCLF] load prewarm: N diffuse textures asked for during the load, ...`. Outside
-    loads, at most every 10 s while anything is: `[DCLF] not ready, withheld: N passes of waiting objects (...), N passes
-    waiting for base mips, N of M frames with a draw family waiting; not in the scene yet: N passes of new objects of DCLF's
-    classes`.
+    frames, a view not covered N frames, geometries not in the scene yet N frames (at most N)`; `[DCLF] load prewarm: N diffuse textures asked for during the load, ...`. Outside
+    loads, at most every 10 s while anything is: `[DCLF] not ready, not drawn: objects waiting, at most: ...; N of M frames with a
+    draw family waiting`. 10 s after a hold, one of `[DCLF] after the load hold the scene held every geometry the world had at
+    the release, in N comparisons; of those attached since, ...` and `[DCLF] not in the scene yet after the load hold: at most N of the
+    geometries the world had at the release, ...`, which names the first ones and their references.
 -   One line a load: `[DCLF] load hold: N frames, T ms (the loading menu kept open), settled; ...`. The test harness's frame counts
     skip the hold (`FrameView::LoadShown`), so a run and its `CS_DCLF=0` baseline stay in step.
 
@@ -1094,31 +1104,48 @@ are the scene set's.
 
 ### The scene index
 
-`ScenePublish` (`Core/Gpu/ScenePublish.cpp`, over the engine-free `Core/Gpu/SceneIndex.h`) holds what the write hooks keep of the scene
-instead of reading the engine: records (a watched node's bound and fade, a property's flags and shading inputs, an alpha's
-flags), structures (a geometry's chain, gates, owners and ordinals under its sort nodes), the watched nodes, and the placements
-taken in write hooks. Writers publish into it from the thread that wrote. Only the hooks and the composer's lane touch it. FrameValues' jobs
-and the fade bounds read **the scene table**, and the portal judge reads **the scene tree** (both below).
+`ScenePublish` (`Core/Gpu/ScenePublish.cpp`) holds what the write hooks tell of the scene, so that nothing reads the engine for it. It has three parts:
+-   **The values**: a watched node's bound and fade, a property's flags, material alpha and shading inputs, an alpha's flags, a geometry's
+    properties and its placement. Write hooks read them and log them, and the composer's lane alone keeps them (below).
+-   **The scene tree**: who hangs under whom (its own section).
+-   **The index** (`Core/Gpu/SceneIndex.h`, engine-free): where a geometry sorts, that is its chain, its ordered and fade nodes and its ordinal under
+    each. Only the hooks and the composer's lane touch it.
 
-**An attach** seeds the index on the attaching thread, right after the mirror's capture (`Core/Gpu/AttachSeed.h`). It ends before the
-scene event is pushed, so no publication can name an object the index lacks.
--   **`PrepareAttach`** makes the structures below the attached root from the capture's records: chains, owners, gate nodes, ordinals
-    under the sort nodes. It reads no engine memory and is in the CPU tests.
--   **`InstallAttach`** reads the rest live: the nodes above the root, once per attach, and every value that follows its writers' hooks.
-    A hook drops its write when the index has no record of the object, so these values are read once the record exists. The header of
-    `AttachSeed.h` lists them.
--   **A watched node that comes back is watched again**, even with no geometry under it (`BoundBefore`). A list of fade roots may still name a
-    node whose geometries went while it was out of the world, and whatever is in the world has its record.
--   **Some seeds walk the live graph instead** (`SeedAttached`): the particle manager's children and always-render roots, which have no
-    capture, and the detach check's second index, so that it does not depend on the code it checks.
+FrameValues' jobs and the fade bounds read **the scene table**, and the portal judge reads **the scene tree**.
+
+**A write hook** (`Core/Gpu/SceneValueLane.h`) runs on the thread that wrote, after the engine's write, and takes no lock:
+-   **It takes a number, then reads.** Every read of a value takes that value's next ticket (`ReadOrders`, `Core/Gpu/SceneWrites.h`) before it
+    reads the engine. Of two hooks that race, the one with the higher ticket has read both writes, so the lane keeps the highest ticket, whatever the
+    order in which the values reach it.
+-   **It logs only what changed.** Beside the ticket lies a mark: a hash of the value and the ticket that read it. A read that finds the mark of
+    its own value with the ticket right before its own tells the lane nothing new. Two values that share a slot only make each other's mark useless.
+-   **A publish names a key** (a reference, or a node), and the newest version of the tree says what answers to it. The thread's own attaches
+    that the tree may not have yet are asked as well, since the engine moves an object right after it attached it.
+-   **It reads only what is there.** The tree holds each object until no version that names it is read any more. One that left may have been freed, and
+    another made at its address, so its entry no longer answers for reads (`Entry::gone`). One that another thread is taking out right now is still
+    listed: the hook looks whether it still hangs under the key, since whoever works on a loose object swaps its properties freely.
+-   **An object that another thread attaches at that moment can be missed.** While any attach is under way (`AttachesUnderWay`), the hook therefore
+    logs the key, with a number from the attaches' counter and the version it asked. The lane compares: whoever another thread brought into the tree after that
+    version, answers to the key and has no value from that publish or a later one is **owed** a read, and the main thread makes it at its
+    next cut. With no attach under way the version lacks nothing that could have been read before the hook's write, and no key is logged.
+-   **Logs are per thread** (ORGModuleServices' `ThreadLogs.h`). A pass of the lane marks the place up to where it will read them before it takes the
+    tree's messages. So a value that was read after an object left never comes before the message that says so.
+
+**An attach** reads the values of what it brings on the attaching thread, right after the mirror's capture, and sends them with the tree's message.
+-   **Their reads take tickets too**, so a write during the attach wins or loses by its ticket, as any other.
+-   **An object that comes back** takes the attach's values and drops whatever was read while it was away.
+-   **A shared value stays while a geometry names it.** A property or alpha that no geometry in the world names any more goes. A swap of a property logs the new one's
+    values before the pointer.
+-   **Where its geometries sort** goes into the index: `PrepareAttach` (`Core/Gpu/AttachSeed.h`) makes it from the capture's records and reads no
+    engine memory, and `InstallAttach` reads the nodes above the attached root. The particle manager's children, always-render roots and the detach check's second
+    index have no capture, or must not depend on it, and walk the live graph.
 
 **The scene table** (`SceneTable`) is the scene's values as of one cut: nodes, properties, alphas, geometries, placements and sky colours. The
 composer's lane alone makes it. A job's table doesn't change while the job runs, so two rows of one job can't see two states of a node.
--   **The lane copies what was written.** The records list their writes, and a pass of the lane takes the newest values of those keys into
-    values of its own (`ValueCopies`, `Core/Gpu/SceneValues.h`). It writes in a copy that no reader has, and brings one that was let go
-    up to date from the lists of what changed since.
+-   **What changes the lane's newest values** (`LatestValues`) goes into copies that no reader has (`ValueCopies`, `Core/Gpu/SceneValues.h`). One that was let go is
+    brought up to date from the lists of what changed since.
 -   **The cut comes after the adoption** (`SendCut`). The main thread sends it when it has adopted everything the job's plans name, and goes
-    on. The lane applies every structure message sent so far before it makes the table. So a job finds each object of its plans in its table,
+    on. The lane applies every message and takes every log so far before it makes the table. So a job finds each object of its plans in its table,
     and a publication doesn't have to wait for the index. A table holds every write before its cut, and may hold one that came right after it.
 -   **The sampling job waits on its chain** (`Core/Gpu/ValuesChain.h`), without a thread: for its copy group's start and for the table, in
     either order. It is called with the table (`Core/Gpu/SceneSteps.h`), so it can't run before there is one.
@@ -1140,33 +1167,33 @@ composer's lane alone makes it. A job's table doesn't change while the job runs,
 on the composer lane's queue. A walk of the subtree on a worker is not an option: after `TESObjectCELL::Detach` (AE 19130) takes
 the cell's node off the object root it detaches the cell's references in the same call, and a reference keeps a node's memory alive,
 not its children. The job (`LeaveSlice`) therefore lists the subtree from the index and reads no engine memory.
--   **Numbers decide every race.** Each record, structure, watched node and placement keeps the number of the attach that last seeded
-    it, and a leave takes out only what was seeded before its own. The test and the change share one critical section of that object's
-    shard: a test made once for the whole object lets an attach land between two of its locks. A mark is made and numbered under one
-    lock, so two detaches of a root are marked in the order of their numbers.
+-   **Numbers decide every race.** Each structure keeps the number of the attach that brought it, and a leave takes out only what came before
+    its own. A mark is made and numbered under one lock, so two detaches of a root are marked in the order of their numbers.
 -   **The detach's event is numbered last in its hook.** Another thread can still capture the subtree in place until the hook returns,
     and such a capture must not count as newer.
 -   **An attach that was at work** when the detach came may still write after the leave. `SequenceFloor` tells: the leave runs at once,
     and once more when every older number is closed, so one slow attach delays only that second look.
--   **Until the job runs** the mark answers: writers skip an object under it, since its row may still be drawn at its last place, and an
-    attach below it counts as out of the world. With no mark set this is one atomic read. `NoteLeft` comes before the records go, so
-    an object is never `Unknown` in between.
+-   **Until the job runs** the mark answers: an attach below it counts as out of the world. With no mark set this is one atomic read.
 -   **A root of an always-render list** stays in the world without its parent. Its mark is a cut: its chains end there at once, or the
     portal judge could cull it by its old room's gates.
 -   **What a leave does not do.** It writes no ordinals: the forward sort reads only their order, which a removal keeps, and the engine
-    counts geometries DCLF does not track, so they are not dense either. It names no row for composing. It does not read an object's
-    reference again: the engine clears it after the subtree left, and the index keeps the one it left with.
+    counts geometries DCLF does not track, so they are not dense either. It names no row for composing.
 -   **Lock time.** A job holds an index lock for a slice of 64 objects and gives its lane back after about 1 ms, or after the slice when a
-    cut waits. Leaves and the prune have wake flags of their own, because a cut clears the composer's.
--   **The prune** walks only the entries that left the world, in the same slices, every eighth kept set. A watched node stays while a
-    structure sorts under it.
+    cut waits. Leaves have a wake flag of their own, because a cut clears the composer's.
 -   **The mirror** keeps its own copy by the same numbers: the scene pass lists a detached subtree from the mirror at the event's place
     in the batch (`Below`). A part taken out of a subtree that is out of the world, and that then comes back without it, has no detach
     of its own: `TakeOrphans` takes it out once every older detach was applied.
 -   **The check** (`dclf.detach_check`, and `dclf:index-check` at once): a second index fed by handlers that walk the live graph at
     every detach, compared with the first. A number asks for a comparison after that many in-world detaches. It also finds a child edit
-    SceneWriterFramework missed, which the job would not. Structures whose reference the engine cleared are counted, not reported.
+    SceneWriterFramework missed, which the job would not.
     `dclf.leave_probe=<ms>` holds leaves back and slows attaches on other threads, to widen the windows above.
+
+**The value check** (`dclf.value_check=n`, off by default) finds a write that no hook reported. At every n-th seal the main thread reads everything in the world,
+each read with its ticket, and the lane compares it with what it holds once the next such read has come. A value with a higher ticket has been written since. The previous world of a placement isn't compared: the engine copies it without a write that a
+hook sees. The check also finds two others of that kind, which are known:
+-   **An object LOD block's bound** is written some time after its attach. The next update of a particle system without a reference brings it, since that
+    publishes every node above it.
+-   **A tree LOD group's radius** becomes 1 after its attach. Its placement keeps the attach's radius, which is the larger one.
 
 ### The scene tree
 
@@ -1184,7 +1211,9 @@ touch (ORGModuleServices' `PinnedVersions.h` and `PagedArray.h`).
     and ends no link to another one.
 -   **Every detach is sent**, in the world or not. A subtree that comes back without a child has to lose it.
 -   **Named roots** stand for what has no parent in the engine and is drawn: the world root, an always-render list's roots, the particle
-    manager's masters. The last two have no capture, so their hook walks them.
+    manager's masters, and the fade node that properties without one share. Only the world root has a capture, and the hooks walk the others.
+-   **A listed object that leaves its parent** is sent again after the detach, under the list. An attach above on another thread may have captured it under
+    the parent in between.
 
 **An ended object goes** once no older message that gives a parent can still come. Such messages are therefore sent under a
 `SequenceHold`, and the lane reads `SequenceFloor` before it takes the messages. A geometry stays for longer, because plans and kept sets can still
@@ -1198,8 +1227,8 @@ a move key, like any reference's. Its writers publish under that reference, so n
 answered. A hook's own counter would move before the lane has applied the edit, and an old answer would be filed under the new number.
 An object whose attach isn't in the tree yet is `Pending`: it tests nothing and is drawn, and the number moves with the next cut, so it is asked for again.
 
-**The check** (`dclf.tree_index`, off by default, `Core/Gpu/SceneTreeCheck.h`) compares the tree with the scene index at the cuts: chains, gates,
-references and their forms, sort and fade nodes, the order below them, watched nodes, and each reference's geometries. Geometries that were attached before DCLF heard of any edit
+**The check** (`dclf.tree_index`, off by default, `Core/Gpu/SceneTreeCheck.h`) compares the tree with the scene index at the cuts: chains, sort and
+fade nodes, the order below them, and each reference's geometries. Geometries that were attached before DCLF heard of any edit
 are in the tree alone, through the world root's capture, and are counted.
 
 ### Texture transforms and frame variables
@@ -1735,7 +1764,8 @@ sun exclusion nor local shadow lights are preconditions of the stand-in (`Primar
 
 ### The scene lists without DCLF's roots
 
-Guest only: native builds no scene lists and runs no cull over them, so it makes no filter.
+CS's frame driver builds no scene lists and runs no cull over them, so while it runs the frame (both graph modes) no filter is
+made and nothing below is reached.
 
 Roots that are admitted, not mixed, with `Cut::walk` clear, and removed from the cascades by the frame's sun exclusion are left out
 of the six scene lists, since DCLF draws both occlusion maps (`PrimaryCull::PublishListFilter`, `Core/Handoff/SceneLists.cpp`).
@@ -2930,8 +2960,8 @@ the parities.
 -   **Targets and slices** are predicted at Rebuild (`ShadowViews::PredictTargets`). `RenderShadowmap` binds the target only for a
     descriptor that clears, so a point light's hemisphere 1 draws into hemisphere 0's slice; focus views go to their own slices.
 -   **Capture.** A shadow light's `Render` never runs for the world's shadow maps. `PrepareLightMaps` does its bookkeeping and
-    `DrawLightMaps` captures each of its views (`Features/Shadows/Engine/ShadowMapsNative.cpp`; guest calls both from the `Render`
-    hooks, native from its two halves): target and slice, viewport (views can be sub-rectangles of a slice), camera and PerTechnique,
+    `DrawLightMaps` captures each of its views (`Features/Shadows/Engine/ShadowMapsNative.cpp`; the frame's two halves
+    call them): target and slice, viewport (views can be sub-rectangles of a slice), camera and PerTechnique,
     from DCLF's own light cameras (`Core/Render/Shadow/ShadowCapture.cpp`). The shadow epoch then draws every captured view. A view
     that cannot be captured is a tap error naming the light and the reason, and the light has no shadow that frame.
 -   **Slots.** Skylighting's map draws through view slot 0 and the frame's shadow views through the slots after it. A slot is a
@@ -2939,7 +2969,6 @@ the parities.
     passes declare, so the render thread makes them (`ShadowSlotsRequest`) and builds the graph with them. Either growth is a new
     shadow latch layout. A view is never left native for want of a slot.
 -   **Rasterizer state** is the view's placement's. A device without `depthClamp` fails DCLF's setup.
--   **Guest's menu scenes** (the loading screen's model) still take their shadow draws from the engine's `Render`.
 
 #### Local shadow masks
 
@@ -3027,7 +3056,7 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
     its mask write (`WriteMaskOnly`), and no pass is built only to be withheld.
 -   **The entry exclusion** (always on). Entries all of whose geometries DCLF draws, or whose geometries
     build no shadow pass anyway, are sun candidates (`Coordinator::UpdateSunCandidates`, `SunEntryAllows`; judged again only for
-    entries a change touched). In guest the exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
+    entries a change touched). Where the engine runs the light's cull, the exclusion is built with the shadow payload (`BuildSunExclusion`; `ExclusionBuild`,
     `Features/Shadows/Local/`; the contribution's types in `SunExclusion.h`, which Core's payload holds opaquely) and linked forward
     to later candidates (`ForwardExclusion`). It is applied as a veto while the full-frustum processes insert entries
     (`BSGeometryListCullingProcess::AppendNonAccum`, `0x140e30520`, vtable slot 0x19), armed for the light's processes only, not by
@@ -3088,7 +3117,7 @@ the layout grows (`ReserveMainLatch`). A frame where the sun did not accumulate 
 #### Point lights' shadow culls without DCLF's entries
 
 `Features/Shadows/Local/LocalLightCull` (AE only):
--   **The exclusion** (guest) is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
+-   **The exclusion**, where the engine runs the light's cull, is `BuildSunExclusion`'s for the paraboloid mode, over the light candidates (`FrameView::GetLightCandidates`),
     built on the shadow worker and published after the shadow epoch that drew the paraboloid views (`ParabolicExclusionSlot`).
     `SelectFrame` chooses it at the scene frame's start; it applies only while the set withholds that mode's casters and the exclusion
     was built for the current candidates.

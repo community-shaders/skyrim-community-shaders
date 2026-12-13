@@ -187,6 +187,12 @@ void RenderGraphRuntime::SealPresented()
 		if (impl->native)
 			RenderGraph::Engine::Native::FollowRelocations();
 		FrameAnchors::DropSupersededRecordings();
+		static const std::uint64_t stressFrames = Switches::Number("ORG_RELOCATION_STRESS_FRAMES");
+		static std::uint64_t sealed = 0;
+		if (stressFrames && ++sealed == stressFrames) {
+			logger::info("[ORG] relocation: the stress switch stops after {} frames", stressFrames);
+			org::relocation::Service::Get().SetStress(0);
+		}
 		StartMover(impl->native);
 	}
 	// Empty allocator blocks go back to the driver near the budget.

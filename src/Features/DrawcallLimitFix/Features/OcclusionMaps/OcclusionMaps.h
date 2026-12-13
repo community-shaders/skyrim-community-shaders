@@ -26,8 +26,7 @@ namespace DCLF::Features::OcclusionMaps
 	std::uint32_t SkylightingTechnique(const Api::OccluderLeaf& a_leaf);
 	std::uint32_t PrecipitationTechnique(const Api::OccluderLeaf& a_leaf);
 	std::uint32_t EnginePrecipitationTechnique(const Api::OccluderLeaf& a_leaf);
-	// Guest: both maps use the precipitation accumulator's camera, which ComputeProjection set up for the map being drawn.
-	// Native: the mask's camera from the capture, the sky map's from Skylighting (Snapshot::PrecipitationOcclusion).
+	// The mask's camera from the capture, the sky map's from Skylighting (Snapshot::PrecipitationOcclusion).
 	void PrecipitationCamera(Api::OcclusionCamera& a_camera);
 	void SkyCamera(Api::OcclusionCamera& a_camera);
 

@@ -18,8 +18,8 @@ namespace
 	 * @brief The engine's focus target limit (AE 0x14332a47c, SE 0x1431d0f9c). A CRT initializer copies iNumFocusShadow:Display here
 	 * before WinMain, so the INI Setting itself is never read again. The focus target loop (AE 36589, SE 35583, from
 	 * Main::SetupSunAndSky on the game thread) clears the targets each frame and adds at most this many. With none, every focus
-	 * shadow reader sees a zero target count: the engine's shadow selection, shadow map draws and shadow mask in D3D11 and guest,
-	 * and Drawcall Limit Fix's and the native ports' focus views, maps and mask bits, which read the same count.
+	 * shadow reader sees a zero target count: the engine's shadow selection, shadow map draws and shadow mask in D3D11,
+	 * and Drawcall Limit Fix's and the ports' focus views, maps and mask bits, which read the same count.
 	 */
 	std::uint32_t& FocusTargetLimit()
 	{

@@ -974,6 +974,16 @@
 			"description": "1: DCLF's tree LOD colour draws write solid magenta, so screen captures find its pixels"
 		},
 		{
+			"name": "CS_DCLF_VALUE_CHECK",
+			"key": "dclf.value_check",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "n: at every n-th seal the main thread reads everything in the world again, and the composer's lane compares it with what the write hooks told it, each value that changed with no hook logged as an error (Core/Gpu/SceneValueLane.h). Not for timing. 0: off"
+		},
+		{
 			"name": "CS_DCLF_WATER_DRAWS",
 			"key": "",
 			"type": "int",
@@ -2428,6 +2438,16 @@
 			"kind": "other",
 			"family": "org",
 			"description": "<n>: ORG moves n ReadOnly graph backings at each relocation commit, to test the follow path"
+		},
+		{
+			"name": "ORG_RELOCATION_STRESS_FRAMES",
+			"key": "org.relocation_stress_frames",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "<n>: the stress switch stops after n frames, so a run shows whether what its moves left behind is freed; 0: it never stops"
 		},
 		{
 			"name": "ORG_RELOCATION_STRESS_SEED",

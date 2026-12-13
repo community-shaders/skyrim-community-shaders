@@ -203,10 +203,10 @@ namespace DCLF::Features::BloodSplatter
 			return false;
 		}
 		a_out = block->draws;
-		// Native: the flare setup's screen part with the drawn camera (AE 0x1414c1e00 after its point): the scale is how much the
+		// The flare setup's screen part with the drawn camera (AE 0x1414c1e00 after its point): the scale is how much the
 		// camera faces the point, and LightLoc the point in the port, mapped to -1..1, or the setup's default when it does not project.
 		const auto& drawn = Snapshot::FrameCamera::View();
-		if (!block->hasFlarePoint || !Snapshot::FrameCamera::Owned() || !drawn.valid)
+		if (!block->hasFlarePoint || !drawn.valid)
 			return true;
 		const auto unit = [](float a_x, float a_y, float a_z) {
 			const float length = std::sqrt(a_x * a_x + a_y * a_y + a_z * a_z);
@@ -426,8 +426,6 @@ namespace DCLF::Features::BloodSplatter
 
 	void InstallHooks()
 	{
-		// Guest takes the same route: its capture runs before DrawFrame on the same thread, and the latched batch it had before
-		// refused every flare (its t3 is a published graph texture), so guest drew no screen blood.
 		Snapshot::RegisterCapture(&CaptureBlock);
 		stl::write_thunk_call<RenderScreenSplatter>(ScreenSplatterSite());
 		const auto world = REL::RelocationID(100424, 107142).address();

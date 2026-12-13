@@ -313,7 +313,7 @@ namespace DCLF::Features::Water::Native
 					a_why = "a first-person accumulator";
 					return false;
 				}
-				port = Port::CaptureFrame(a_inputs.accumulator);
+				port = Port::CaptureFrame();
 				rewrites = Port::EvaluateBindingRewrites(port);
 				start = Modes::Current();
 				// The mask's targets are set just before its batch (in native's RenderWorld, CS's frame's). The surface's RT0 is
@@ -730,11 +730,9 @@ namespace DCLF::Features::Water::Native
 			return false;
 		}
 
-		/** @brief The game half's capture (TicketPart::WaterScene): every tracked water shape under the world root, not hidden. Native only. */
+		/** @brief The game half's capture (TicketPart::WaterScene): every tracked water shape under the world root, not hidden. */
 		std::shared_ptr<const void> CaptureSceneShapes()
 		{
-			if (!::RenderGraph::Engine::DrivesFrame())
-				return nullptr;
 			// Game half: kept between updates. The census copies its shapes only when they changed.
 			static std::vector<const void*> tracked;
 			static std::uint64_t trackedVersion = 0;
@@ -872,7 +870,7 @@ namespace DCLF::Features::Water::Native
 
 	bool SceneHasPasses(const BatchInputs& a_inputs)
 	{
-		const auto& batch = SceneBatchOf(a_inputs, Port::CaptureFrame(a_inputs.accumulator));
+		const auto& batch = SceneBatchOf(a_inputs, Port::CaptureFrame());
 		return !batch.ok || !batch.passes.empty();
 	}
 

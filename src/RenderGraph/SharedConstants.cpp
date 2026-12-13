@@ -104,10 +104,8 @@ namespace SharedConstants
 			if (auto* state = globals::state) {
 				sources[kSharedData] = std::as_bytes(std::span(&state->lastSharedData, 1));
 				sources[kFeatureData] = state->lastFeatureData;
-				// D3D11 reads the last block permutationCB uploaded, which State::Draw refreshes at the engine's state flush. Native's world
-				// frame flushes no engine state, and State::Reset marks that block stale each frame, so native takes CS's state as it is now.
-				const auto& permutation = RenderGraph::Engine::DrivesFrame() ? state->permutationData : state->permutationDataPrevious;
-				sources[kPermutation] = std::as_bytes(std::span(&permutation, 1));
+				// CS's state as it is now: no engine state flush refreshes the uploaded block in a frame CS drives.
+				sources[kPermutation] = std::as_bytes(std::span(&state->permutationData, 1));
 			}
 			return sources;
 		}

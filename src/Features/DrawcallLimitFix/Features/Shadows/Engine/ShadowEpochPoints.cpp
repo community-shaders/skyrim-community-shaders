@@ -22,15 +22,10 @@ namespace DCLF::Features::Shadows::Engine
 			IndirectDraws::Get().DecideShadowCoverage();
 		}
 
-		void BeforeShadowMaps()
-		{
-			IndirectDraws::Get().BeginShadowFrame();
-			SetShadowMapsOpen(true);
-		}
+		void BeforeShadowMaps() { IndirectDraws::Get().BeginShadowFrame(); }
 
 		std::uint32_t AfterShadowMaps(std::uint32_t a_maps)
 		{
-			SetShadowMapsOpen(false);
 			Extensions::TriggerScope trigger(shadowMapsAfter);
 			return IndirectDraws::Get().ExecuteShadowFrame(a_maps);
 		}

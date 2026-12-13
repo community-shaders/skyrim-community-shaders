@@ -118,17 +118,15 @@ namespace DCLF::Features::Water::Port
 
 	void CaptureGame(Snapshot::Builder& a_builder)
 	{
-		if (!Snapshot::FrameCamera::Owned())
-			return;
 		GameBlock block;
 		ReadGame(block.inputs);
 		a_builder.Set(block);
 	}
 
-	FrameInputs CaptureFrame(const RE::BSShaderAccumulator* a_accumulator)
+	FrameInputs CaptureFrame()
 	{
-		// Native: the game's values as the update's capture took them; the view's values come from the render side below.
-		const auto* block = Snapshot::FrameCamera::Owned() ? Snapshot::CurrentBlock<GameBlock>() : nullptr;
+		// The game's values as the update's capture took them; the view's values come from the render side below.
+		const auto* block = Snapshot::CurrentBlock<GameBlock>();
 		FrameInputs f = block ? block->inputs : FrameInputs{};
 		if (!block)
 			ReadGame(f);
@@ -138,72 +136,34 @@ namespace DCLF::Features::Water::Port
 			f.timer = static_cast<float>(Snapshot::PresentationClock::AtGameTime(timer, snapshot->gameTime, static_cast<double>(f.timer)));
 		}
 		f.frame = globals::state ? globals::state->frameCount : 0;
-		if (Snapshot::FrameCamera::Owned()) {
-			// Native: the frame camera, with the render side's last drawn camera as the previous one.
-			const auto& camera = Snapshot::FrameCamera::Main().data;
-			f.posAdjust = { camera.CameraPosAdjust.x, camera.CameraPosAdjust.y, camera.CameraPosAdjust.z };
-			f.previousPosAdjust = { camera.CameraPreviousPosAdjust.x, camera.CameraPreviousPosAdjust.y, camera.CameraPreviousPosAdjust.z };
-			// SetupGeometry: the jittered view-projection when the flag is set, the unjittered one otherwise.
-			const bool jittered = Read<bool>(Address::kViewProjJittered);
-			f.viewProj = Snapshot::FrameCamera::RowMajor(jittered ? &camera.CameraViewProj : &camera.CameraViewProjUnjittered);
-			const auto proj = Snapshot::FrameCamera::RowMajor(&camera.CameraProj);
-			f.proj00 = proj[0];
-			f.proj11 = proj[5];
-		} else if (auto* shadowState = CS_ENGINE_READ(ShadowState, CapturePoint, globals::game::shadowState)) {
-			auto& rss = shadowState->GetRuntimeData();
-			const auto posAdjust = rss.posAdjust.getEye();
-			const auto previous = rss.previousPosAdjust.getEye();
-			f.posAdjust = { posAdjust.x, posAdjust.y, posAdjust.z };
-			f.previousPosAdjust = { previous.x, previous.y, previous.z };
-			const auto view = rss.cameraData.getEye();
-			// SetupGeometry: the jittered view-projection when the flag is set, the unjittered one otherwise.
-			const bool jittered = Read<bool>(Address::kViewProjJittered);
-			std::memcpy(f.viewProj.data(), jittered ? static_cast<const void*>(&view.viewProjMat) : static_cast<const void*>(&view.viewProjMatrixUnjittered),
-				sizeof(f.viewProj));
-			std::array<float, 16> proj{};
-			std::memcpy(proj.data(), &view.projMat, sizeof(proj));
-			f.proj00 = proj[0];
-			f.proj11 = proj[5];
-		}
-		const bool native = Snapshot::FrameCamera::Owned();
-		static const REL::Relocation<const std::byte* const*> camera{ REL::Offset(Effects::Address::kEffectCamera) };
-		if (native) {
-			// The world camera's planes, nearer far plane inside the resolve functions' depth shift windows, as the engine's current camera
-			// holds them at the water batches (and outside native's RenderWorld, at the frame's start).
-			const auto planes = ::RenderGraph::Engine::Native::WorldPass::CameraPlanes(::RenderGraph::Engine::Native::WorldPass::InShiftWindow());
-			f.cameraNear = planes[0];
-			f.cameraFar = planes[1];
-		} else if (const std::byte* current = *camera.get()) {
-			f.cameraNear = Field<float>(current, 0x160);
-			f.cameraFar = Field<float>(current, 0x164);
-		}
-		if (native) {
-			// The render target manager's size, which is kMAIN's shape in the adopted revision.
-			const auto shapes = ::RenderGraph::Frame::Vars::Adopted(::RenderGraph::Frame::Vars::EngineTargetShapes());
-			f.renderWidth = shapes.colours[RE::RENDER_TARGET::kMAIN].width;
-			f.renderHeight = shapes.colours[RE::RENDER_TARGET::kMAIN].height;
-		} else {
-			f.renderWidth = Read<std::uint32_t>(Address::kRenderWidth);
-			f.renderHeight = Read<std::uint32_t>(Address::kRenderHeight);
-		}
-		if (native) {
-			// The main accumulator's eye is the world camera's position, the frame camera's eye.
-			const auto& frame = Snapshot::FrameCamera::Main().data;
-			f.eyePosition = { frame.CameraPosAdjust.x, frame.CameraPosAdjust.y, frame.CameraPosAdjust.z };
-		} else if (a_accumulator) {
-			const auto& eye = a_accumulator->GetRuntimeData()->eyePosition;
-			f.eyePosition = { eye.x, eye.y, eye.z };
-		}
-		// Native: the RenderWorld driver's water blend test (the post-resolve wrote the engine's global from the same test).
-		f.rawWater = native ? ::RenderGraph::Engine::Native::WorldPass::RawWater() : Read<bool>(Address::kRawWater);
+		// The frame camera, with the render side's last drawn camera as the previous one.
+		const auto& camera = Snapshot::FrameCamera::Main().data;
+		f.posAdjust = { camera.CameraPosAdjust.x, camera.CameraPosAdjust.y, camera.CameraPosAdjust.z };
+		f.previousPosAdjust = { camera.CameraPreviousPosAdjust.x, camera.CameraPreviousPosAdjust.y, camera.CameraPreviousPosAdjust.z };
+		// SetupGeometry: the jittered view-projection when the flag is set, the unjittered one otherwise.
+		const bool jittered = Read<bool>(Address::kViewProjJittered);
+		f.viewProj = Snapshot::FrameCamera::RowMajor(jittered ? &camera.CameraViewProj : &camera.CameraViewProjUnjittered);
+		const auto proj = Snapshot::FrameCamera::RowMajor(&camera.CameraProj);
+		f.proj00 = proj[0];
+		f.proj11 = proj[5];
+		// The world camera's planes, nearer far plane inside the resolve functions' depth shift windows, as the engine's current camera
+		// holds them at the water batches (and outside the driver's RenderWorld, at the frame's start).
+		const auto planes = ::RenderGraph::Engine::Native::WorldPass::CameraPlanes(::RenderGraph::Engine::Native::WorldPass::InShiftWindow());
+		f.cameraNear = planes[0];
+		f.cameraFar = planes[1];
+		// The render target manager's size, which is kMAIN's shape in the adopted revision.
+		const auto shapes = ::RenderGraph::Frame::Vars::Adopted(::RenderGraph::Frame::Vars::EngineTargetShapes());
+		f.renderWidth = shapes.colours[RE::RENDER_TARGET::kMAIN].width;
+		f.renderHeight = shapes.colours[RE::RENDER_TARGET::kMAIN].height;
+		// The main accumulator's eye is the world camera's position, the frame camera's eye.
+		f.eyePosition = f.posAdjust;
+		f.rawWater = ::RenderGraph::Engine::Native::WorldPass::RawWater();
 		ReadHooks(f);
 		return f;
 	}
 
-	FrameInputs CaptureGameFrame(const RE::BSShaderAccumulator* a_accumulator)
+	FrameInputs CaptureGameFrame()
 	{
-		if (!Snapshot::FrameCamera::Owned())
-			return CaptureFrame(a_accumulator);
 		// The render thread adopts and renders snapshots of its own meanwhile, so nothing here reads the render side.
 		const auto& building = Snapshot::Building();
 		const auto* block = building ? building->Block<GameBlock>() : nullptr;

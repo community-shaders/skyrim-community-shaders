@@ -1,6 +1,6 @@
 #pragma once
 
-// Native mode's shadow lights without the engine's shadow code: CS selects the shadow casters, sets up their cameras and does the
+// The shadow lights of a frame CS drives, without the engine's shadow code: CS selects the shadow casters, sets up their cameras and does the
 // bookkeeping the shadow maps and masks read, in place of Main::CalculateAndDrawShadowCasterLights (AE 107132, SE 100414) and
 // Main::RenderShadowMaps (AE 107133, SE 100415). The main camera's list accumulation and registration jobs are not run: native draws
 // nothing from the engine's scene lists or registered passes. The selection is game-side work; what the shadow maps, masks and lens
@@ -16,9 +16,6 @@ namespace RE
 
 namespace DCLF::Features::Shadows::Native
 {
-	/** @brief Whether native mode replaces the engine's shadow light selection and shadow maps. Any thread, after setup. */
-	bool Replaces();
-
 	/**
 	 * @brief Game side (the native driver's game half), in place of CalculateAndDrawShadowCasterLights: the sun's cameras and keep,
 	 * then DCLF's light selection with the engine's per-light bookkeeping. The primary cull's frame ends here, where the list jobs

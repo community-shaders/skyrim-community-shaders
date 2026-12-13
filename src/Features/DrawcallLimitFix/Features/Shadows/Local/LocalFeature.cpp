@@ -75,7 +75,7 @@ namespace DCLF::Features::Shadows::Local
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Spot, .camera = &LightCamera, .lightKept = &LightKept });
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Point, .camera = &LightCamera, .lightKept = &LightKept, .frameStart = &PointFrameStart });
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Focus, .camera = &FocusCamera, .focusTargets = &FocusTargets });
-			// The exclusions shorten the engine's culls for the sun and point lights, which only guest runs.
+			// The exclusions shorten the engine's culls for the sun and point lights, which CS's frame does not run.
 			if (!::RenderGraph::Engine::DrivesFrame())
 				a_context.RegisterShadowExclusion({ .name = "entry exclusions", .build = &BuildExclusion, .publish = &PublishExclusion, .frameStart = &ExclusionFrameStart, .listExclusion = &ListExclusion });
 			a_context.RegisterStandInObserver({ .structure = &LocalLightCull::NoteStructure });

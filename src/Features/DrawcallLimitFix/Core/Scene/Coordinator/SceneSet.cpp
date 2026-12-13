@@ -890,6 +890,18 @@ namespace DCLF::Scene
 			if (slot < setWaitingMark.size() && setWaitingMark[slot] && slot < setWaitWhy.size())
 				++publication->waiting[(std::min<std::size_t>)(setWaitWhy[slot], kSetWaitReasons - 1)];
 		publication->settled = sceneBuilt && !publication->TransientWaiting();
+		if (!SceneCoverage::Wanted()) {
+			publishedTracked = nullptr;
+		} else if (!publishedTracked || publishedTrackedLayout != trackedLayout) {
+			DCLF_ZONE("CS.DCLF.Scene.PublishTracked");
+			auto copy = std::make_shared<SceneCoverage::Tracked>();
+			copy->reserve(tracked.size());
+			for (const auto& [geometry, entry] : tracked)
+				copy->emplace(geometry, static_cast<std::uint8_t>(entry.candidateReason != Ineligible::None ? entry.candidateReason : entry.accumulateReason));
+			publishedTracked = std::move(copy);
+			publishedTrackedLayout = trackedLayout;
+		}
+		publication->tracked = publishedTracked;
 		publication->lookups = publishedLookups;
 		{
 			std::scoped_lock lock(LatestSceneMutex());
@@ -986,6 +998,9 @@ namespace DCLF::Scene
 			ComponentsAdmitted(*roots);
 			publishForced = true;
 		}
+		// A scene that stands still publishes nothing, so it would never bring what was just asked for.
+		if (SceneCoverage::Wanted() && !publishedTracked)
+			publishForced = true;
 	}
 
 	void Coordinator::PublishIfDue()

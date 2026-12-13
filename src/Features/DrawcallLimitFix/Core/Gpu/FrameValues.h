@@ -246,6 +246,8 @@ namespace DCLF
 		 * the next Kick; EndFrame lets it go.
 		 */
 		const org::async::KeptChunks<BindlessPlacement>* RowsIfDone(bool a_wait = false) const;
+		/** @brief Those rows to keep: they don't change any more. */
+		org::async::KeptElements<BindlessPlacement> SharedRowsIfDone() const;
 		/** @brief Render thread. The palette rows, likewise. */
 		const org::async::KeptChunks<PaletteRow>* PalettesIfDone(bool a_wait = false) const;
 		/** @brief Render thread. The shading rows, likewise. */

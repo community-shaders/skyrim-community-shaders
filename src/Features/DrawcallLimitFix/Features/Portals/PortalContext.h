@@ -37,8 +37,8 @@ namespace DCLF::Portals
 		// the rooms, and their program (the last). Null in a light's context.
 		std::shared_ptr<const ankerl::unordered_dense::set<const void*>> alwaysRender;
 		std::uint32_t alwaysRenderProgram = UINT32_MAX;
-		// The main walk's graph copy, for the render side's walk at the drawn camera (PortalViews::WalkCopy). Null in a light's context, in
-		// guest, and without a graph.
+		// The main walk's graph copy, for the render side's walk at the drawn camera (PortalViews::WalkCopy). Null in a light's context
+		// and without a graph.
 		std::shared_ptr<const GraphCopy> graph;
 		// The crossed portals' shared nodes, which its visibility map holds with an empty frustum (Traverse, 0x1414a4804). Identities only, never dereferenced.
 		std::vector<const void*> sharedNodes;
