@@ -93,7 +93,7 @@ def git_changed_files(base: str, repo_root: str) -> list[str]:
             ["git", *args],
             cwd=repo_root,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=True,
         )
         # NUL-delimited (-z) output is unquoted, so non-ASCII paths reach the suffix check as-is.
