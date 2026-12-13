@@ -128,9 +128,8 @@ namespace DCLF::ScenePublish::ValueLane
 				else
 					g_stats.unreadable.fetch_add(1, std::memory_order_relaxed);
 			}
-			// A geometry with a turn has no skin.
 			if (turn) {
-				palette = *turn;
+				palette.insert(palette.begin(), turn->begin(), turn->end());
 				write.turnRows = static_cast<std::uint16_t>(turn->size());
 				a_bytes = std::as_bytes(std::span(palette));
 			}

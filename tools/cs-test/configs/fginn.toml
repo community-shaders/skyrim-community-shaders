@@ -6,7 +6,7 @@
 extends = ["base"]
 
 [game]
-# Improved Camera's head pops in for an update in first person (fp-body-ic); native turns it off, so guest does too here.
+# Improved Camera's head pops in for an update in first person in native (known-mod-issues.md): off in every mode.
 mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
 
 [run]

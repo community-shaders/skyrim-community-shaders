@@ -6,11 +6,13 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"
+#include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadesAddresses.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -44,6 +46,7 @@ namespace DCLF::Features::Fades
 		constexpr std::size_t kNodeWorldZ = 0xEC;                 // NiAVObject::world.translate.z
 		constexpr std::size_t kProcessCameraUpdates = 0x11C;      // byte: NiCullingProcess::cameraRelatedUpdates
 		constexpr std::size_t kFadeLodType = 0x153;               // byte, LOD type in the low nibble
+		constexpr std::size_t kLodMetric = 0x144;                 // float
 		constexpr std::size_t kFadeNear = 0x128;                  // float, on the fade node
 		constexpr std::size_t kFadeFar = 0x12C;                   // float
 		constexpr std::size_t kFadeAlwaysOut = 0x109;             // byte, bit 0 fades the node out at any distance
@@ -228,6 +231,25 @@ namespace DCLF::Features::Fades
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		/**
+		 * @brief BSPSysLODModifier::Update scales a particle system's emission and sizes by its fade node's LOD metric, which the engine's
+		 * cull writes. DCLF's writes go to the node only with a fade's events, so it is brought up to date here. Job threads.
+		 */
+		struct ParticleLod
+		{
+			static bool thunk(RE::NiPSysModifier* a_modifier, float a_time, RE::NiPSysData* a_data, RE::NiPoint3* a_positions, RE::NiPoint3* a_radii, RE::NiColorA* a_rotations)
+			{
+				if (const RE::NiParticles* system = a_modifier->target) {
+					const auto* property = system->GetGeometryRuntimeData().shaderProperty.get();
+					// Several systems under one node may store at once, all nearly the same value.
+					if (auto* node = property ? Lifetime::FadeNodeOf(*system, property) : nullptr; node && !(FlagsOf(node) & kFlagFadeSettled))
+						std::atomic_ref<float>(At<float>(node, kLodMetric)).store(FadeState::MetricNow(*node), std::memory_order_relaxed);
+				}
+				return func(a_modifier, a_time, a_data, a_positions, a_radii, a_rotations);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		/** @brief All or none. A root whose engine writer still ran would have two writers. */
 		void InstallWriterHooks()
 		{
@@ -237,6 +259,8 @@ namespace DCLF::Features::Fades
 			stl::detour_thunk<FadeOnVisible>(base + Address::kFadeOnVisible);
 			stl::detour_thunk<LeafOnVisible>(base + Address::kLeafOnVisible);
 			stl::detour_thunk<TreeOnVisible>(base + Engine::Address::kTreeOnVisible);
+			constexpr std::size_t kModifierUpdate = 0x25;
+			stl::write_vfunc<kModifierUpdate, ParticleLod>(RE::VTABLE_BSPSysLODModifier[0]);
 			HookSites::NoteDetour("BSFadeNode::OnVisible's detour", FadeOnVisible::func.address());
 			HookSites::NoteDetour("BSLeafAnimNode::OnVisible's detour", LeafOnVisible::func.address());
 			HookSites::NoteDetour("BSTreeNode::OnVisible's detour", TreeOnVisible::func.address());

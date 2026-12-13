@@ -179,14 +179,14 @@ namespace DCLF::SceneCapture
 		/** @brief A particle geometry's inputs to PaletteItemClassOf. */
 		struct Particles
 		{
-			bool system = false;  // not NiMeshParticleSystem or BSStripParticleSystem
+			bool system = false;  // NiParticleSystem or BSStripParticleSystem itself, not NiMeshParticleSystem
 			bool worldSpace = false;
 			bool data = false;
 			bool aligned = false;  // velocity-aligned or speed-stretched quads
 			bool velocities = false;
 			// Whether the geometry draws from a palette block: a particle system, or a type whose contribution gives it units.
 			bool palette = false;
-			std::uint32_t capacity = 0;  // the block's units: a particle system's most particles, or the contribution's units
+			std::uint32_t capacity = 0;  // the block's units: a particle system's most particles (strip points, for strips), or the contribution's units
 			std::uint32_t subtextures = 0;
 			bool operator==(const Particles&) const = default;
 		};

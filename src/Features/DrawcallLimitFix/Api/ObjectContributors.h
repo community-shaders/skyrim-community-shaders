@@ -120,7 +120,7 @@ namespace DCLF::Api
 	/** @brief Which leaves under such a parent a parent contribution takes. */
 	enum class ParentLeaves : std::uint8_t
 	{
-		// Every leaf placed by its own world: no skin and no particle system. Its row is turned to the drawn camera.
+		// Every leaf but particle systems. Its row, and a skin's palette, are turned to the drawn camera.
 		TurnedShapes,
 		ParticleSystems,
 		// Every leaf, drawn only in the frames where each switch selects its branch.

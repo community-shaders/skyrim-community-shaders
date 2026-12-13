@@ -423,8 +423,8 @@ namespace DCLF
 					attributes |= kEyeData;
 				return attributes;
 			}
-			// A particle system's quads read no stream.
-			if (has(L"PARTICLES"))
+			// A particle system's quads and strips read no stream.
+			if (has(L"PARTICLES") || has(L"STRIP_PARTICLES"))
 				return 0;
 			// Water: the texture coordinate only for the techniques whose input has it.
 			if (has(L"WATER")) {

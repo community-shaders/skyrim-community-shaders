@@ -8,6 +8,7 @@
 
 #include <bit>
 #include <cmath>
+#include <limits>
 
 namespace DCLF::PlacementRows
 {
@@ -38,6 +39,98 @@ namespace DCLF::PlacementRows
 				const float a[3]{ a_a[row * 4], a_a[row * 4 + 1], a_a[row * 4 + 2] };
 				for (int k = 0; k < 4; ++k)
 					a_a[row * 4 + k] = a[0] * a_b[k] + a[1] * a_b[4 + k] + a[2] * a_b[8 + k] + (k == 3 ? a_a[row * 4 + 3] : 0.0f);
+			}
+		}
+
+		/** @brief Grows a_bound to hold a sphere too. */
+		void Enclose(RE::NiBound& a_bound, const RE::NiPoint3& a_center, float a_radius)
+		{
+			const auto toward = a_center - a_bound.center;
+			const float distance = toward.Length();
+			if (distance + a_radius <= a_bound.radius)
+				return;
+			if (distance + a_bound.radius <= a_radius) {
+				a_bound.center = a_center;
+				a_bound.radius = a_radius;
+				return;
+			}
+			const float radius = (distance + a_radius + a_bound.radius) * 0.5f;
+			a_bound.center += toward * ((radius - a_bound.radius) / distance);
+			a_bound.radius = radius;
+		}
+
+		/** @brief a_object's lag from its rest, in its parent's space, and zero without a controller that makes it lag. */
+		RE::NiPoint3 LagOf(const RE::NiAVObject& a_object)
+		{
+			// BSLagBoneController: the rest translation its first update takes, after which the last update's time is no longer the lowest float.
+			constexpr std::size_t kLastTime = 0x28, kRest = 0x58;
+			static const REL::Relocation<const RE::NiRTTI*> lagRtti{ RE::NiRTTI_BSLagBoneController };
+			for (const auto* controller = a_object.GetControllers(); controller; controller = controller->GetNext())
+				if (controller->GetRTTI() == lagRtti.get() && Engine::At<float>(controller, kLastTime) != std::numeric_limits<float>::lowest())
+					return a_object.local.translate - Engine::At<RE::NiPoint3>(controller, kRest);
+			return {};
+		}
+
+		struct Bone
+		{
+			RE::NiTransform toSkin;  // from the billboard to the skin's space, every lag at rest
+			RE::NiPoint3 lag;        // in the world
+		};
+
+		/**
+		 * @brief The skin's bones, and the sphere around their own spheres in a_billboard's space. Empty unless every bone hangs under
+		 * a_billboard.
+		 *
+		 * A lagging bone trails behind in the world, whichever way the billboard faces. Its controller writes that as a local translation,
+		 * through the world rotation the billboard had then, and only a cull turns that one: the lag goes back to the world through it.
+		 */
+		void BonesUnder(const RE::NiNode& a_billboard, const RE::NiSkinInstance& a_skin, std::vector<Bone>& a_out, RE::NiBound& a_bound)
+		{
+			a_out.clear();
+			const auto* data = a_skin.skinData.get();
+			const std::uint32_t count = data && a_skin.bones ? data->GetBoneCount() : 0;
+			if (!count)
+				return;
+			// From the billboard down and not from each bone up: a skin kept from an earlier skeleton names freed bones, which this only
+			// compares.
+			struct Below
+			{
+				const RE::NiAVObject* object;
+				RE::NiTransform relative;  // every lag at rest
+				RE::NiPoint3 lag;
+			};
+			static thread_local std::vector<Below> nodes;
+			nodes.clear();
+			nodes.push_back({ &a_billboard, RE::NiTransform{}, {} });
+			for (std::size_t at = 0; at < nodes.size(); ++at) {
+				const auto* node = const_cast<RE::NiAVObject*>(nodes[at].object)->AsNode();
+				if (!node)
+					continue;
+				const RE::NiTransform relative = nodes[at].relative;
+				const RE::NiPoint3 above = nodes[at].lag;
+				for (const auto& child : node->GetChildren())
+					if (child) {
+						const auto lag = LagOf(*child);
+						auto local = child->local;
+						local.translate -= lag;
+						nodes.push_back({ child.get(), relative * local, above + relative.rotate * lag * relative.scale });
+					}
+			}
+			for (std::uint32_t i = 0; i < count; ++i) {
+				const auto found = std::ranges::find(nodes, a_skin.bones[i], &Below::object);
+				if (found == nodes.end() || found == nodes.begin()) {
+					a_out.clear();
+					return;
+				}
+				a_out.push_back({ found->relative * data->GetBoneDataSkinToBone(i), a_billboard.world.rotate * found->lag * a_billboard.world.scale });
+				const auto& bound = data->GetBoneDataBound(i);
+				// The turn decides where the lag points in the billboard's space, so the sphere grows by its length all around.
+				const auto center = found->relative * bound.center;
+				const float radius = bound.radius * found->relative.scale + found->lag.Length();
+				if (i)
+					Enclose(a_bound, center, radius);
+				else
+					a_bound.center = center, a_bound.radius = radius;
 			}
 		}
 	}
@@ -144,7 +237,7 @@ namespace DCLF::PlacementRows
 			return node;
 		};
 		const RE::NiNode* node = above(&a_geometry);
-		if (!node || a_geometry.GetGeometryRuntimeData().skinInstance || ParticleGeometryType(static_cast<std::uint8_t>(a_geometry.GetType().get())))
+		if (!node || ParticleGeometryType(static_cast<std::uint8_t>(a_geometry.GetType().get())))
 			return nullptr;
 		// From the geometry up: each billboard with the transform from it to the one below.
 		static thread_local std::vector<std::pair<const RE::NiNode*, RE::NiTransform>> chain;
@@ -155,17 +248,34 @@ namespace DCLF::PlacementRows
 				relative = between->local * relative;
 			chain.emplace_back(node, relative);
 		}
-		auto rows = std::make_shared<TurnRows>(4 * (chain.size() + 1));
+		RE::NiBound bound = a_geometry.GetModelData().modelBound;
+		static thread_local std::vector<Bone> bones;
+		bones.clear();
+		if (const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get())
+			BonesUnder(*chain.front().first, *skin, bones, bound);
+		auto rows = std::make_shared<TurnRows>(4 * (chain.size() + 1) + 6 * bones.size());
 		// The outermost node's base as 0x140d3e650 rebuilds it before turning.
 		const auto* outermost = chain.back().first;
 		StoreRows(outermost->parent ? outermost->parent->world * outermost->local : outermost->local, rows->data());
-		auto* model = rows->data() + 3 * (chain.size() + 1);
+		auto* next = rows->data() + 3 * (chain.size() + 1);
+		for (const auto& bone : bones) {
+			StoreRows(bone.toSkin, next);
+			RE::NiTransform lag;
+			lag.translate = bone.lag;
+			StoreRows(lag, next + 3);
+			next += 6;
+		}
+		auto* model = next;
 		for (std::size_t i = 0; i < chain.size(); ++i) {
 			const auto& [at, relative] = chain[chain.size() - 1 - i];
 			StoreRows(relative, rows->data() + 3 * (i + 1));
-			model[1 + i] = { static_cast<float>(BillboardFaceMode(at)), 0.0f, 0.0f, 0.0f };
+			model[1 + i] = { static_cast<float>(BillboardFaceMode(at)), static_cast<float>(chain.size()), 0.0f, 0.0f };
 		}
-		const auto& bound = a_geometry.GetModelData().modelBound;
+		// A skin's model bound is empty in the file: its sphere is the bones', put in the geometry's space, which the turn takes it from.
+		if (const auto& last = chain.front().second; !bones.empty() && last.scale > 0.0f) {
+			bound.center = last.rotate.Transpose() * (bound.center - last.translate) / last.scale;
+			bound.radius /= last.scale;
+		}
 		model[0] = { bound.center.x, bound.center.y, bound.center.z, bound.radius };
 		std::memcpy(a_out.world, rows->data(), sizeof(a_out.world));
 		for (std::size_t i = 1; i <= chain.size(); ++i)
@@ -175,12 +285,12 @@ namespace DCLF::PlacementRows
 		return rows;
 	}
 
-	void TurnTo(const TurnRows& a_turn, const float* a_matrices, const Viewer& a_camera, float (&a_world)[12], float (&a_bound)[4])
+	void TurnTo(const TurnRows& a_turn, const float* a_rows, const Viewer& a_camera, float (&a_world)[12], float (&a_bound)[4], float* a_palette)
 	{
-		const std::uint32_t matrices = TurnMatrices(a_turn);
-		const auto* model = a_turn.data() + 3 * std::size_t(matrices);
-		std::memcpy(a_world, a_matrices, sizeof(a_world));
-		for (std::uint32_t i = 1; i < matrices; ++i) {
+		const std::uint32_t billboards = TurnBillboards(a_turn);
+		const auto* model = a_turn.data() + TurnBlendedRows(a_turn);
+		std::memcpy(a_world, a_rows, sizeof(a_world));
+		for (std::uint32_t i = 1; i <= billboards; ++i) {
 			// The matrices carry their uniform scale, which the turn leaves alone.
 			const float scale = std::sqrt(a_world[0] * a_world[0] + a_world[4] * a_world[4] + a_world[8] * a_world[8]);
 			if (scale > 0.0f) {
@@ -193,7 +303,18 @@ namespace DCLF::PlacementRows
 					for (int k = 0; k < 3; ++k)
 						a_world[row * 4 + k] = turned.entry[row][k] * scale;
 			}
-			Multiply(a_world, a_matrices + 12 * std::size_t(i));
+			if (i == billboards) {
+				const float* bone = a_rows + 12 * (std::size_t(billboards) + 1);
+				for (std::uint32_t count = TurnBones(a_turn); count; --count, bone += 24, a_palette += 12) {
+					float rows[12];
+					std::memcpy(rows, a_world, sizeof(rows));
+					Multiply(rows, bone);
+					for (int row = 0; row < 3; ++row)
+						rows[row * 4 + 3] += bone[12 + row * 4 + 3];
+					std::memcpy(a_palette, rows, sizeof(rows));
+				}
+			}
+			Multiply(a_world, a_rows + 12 * std::size_t(i));
 		}
 		BoundOf(a_world, model[0], a_bound);
 	}

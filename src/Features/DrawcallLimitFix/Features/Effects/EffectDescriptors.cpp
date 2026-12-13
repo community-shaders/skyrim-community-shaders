@@ -76,10 +76,11 @@ namespace DCLF::Features::Effects
 				d |= TexCoord | Texture;
 			if (EffectSkinned(a_property, a_leaf))
 				d |= Skinned;
-			if ((f & Bit(Flag::kFalloff)) && !a_particles)
+			const bool strips = a_particles && a_leaf.Type() == static_cast<std::uint8_t>(RE::BSGeometry::Type::kStripParticles);
+			if ((f & Bit(Flag::kFalloff)) && (!a_particles || strips))
 				d |= Normals | Falloff;
 			if (a_particles) {
-				d |= Particles;
+				d |= strips ? StripParticles | Normals | TexCoord | Vc : Particles;
 				if ((d & Texture) && a_leaf.geometry && a_leaf.geometry->particles.subtextures)
 					d |= TexCoordIndex | IndexedTexture;
 			}
@@ -162,7 +163,7 @@ namespace DCLF::Features::Effects
 		if (!Extensions::GeometryTypeOn(a_leaf.Type()))
 			return kEffectVariantParticle;
 		const auto* g = a_leaf.geometry;
-		if (!g || a_leaf.Type() != static_cast<std::uint8_t>(RE::BSGeometry::Type::kParticles) || !g->particles.system || a_leaf.Skinned())
+		if (!g || !ParticleGeometryType(a_leaf.Type()) || !g->particles.system || a_leaf.Skinned())
 			return kEffectVariantParticleClass;
 		std::uint32_t causes = 0;
 		if (!g->particles.data || !g->particles.capacity)
