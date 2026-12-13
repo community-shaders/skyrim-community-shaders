@@ -40,7 +40,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 
 		struct Slot
 		{
-			bool graph = false;  // its last BeginQuery was inside a Bracket
+			bool graph = false;  // the graph answers it: from its first BeginQuery on
 			bool begun = false;
 			bool ready = false;
 			bool taken = false;   // a CS-owned slot's answer was taken (Take)
@@ -506,6 +506,16 @@ namespace RenderGraph::Engine::OcclusionQueries
 		return Get().active;
 	}
 
+	namespace
+	{
+		/** @brief Every query of the engine's ring is the graph's, so D3D11 has no count for one that was never begun. */
+		void NoteNeverBegun(std::int32_t a_index, std::string_view a_call)
+		{
+			RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::EngineWork, RenderGraph::Frame::SegmentId::Count,
+				std::format("occlusion query ring slot {}: {} on a query never begun", a_index, a_call));
+		}
+	}
+
 	struct Hooks
 	{
 		struct BeginQuery
@@ -559,8 +569,11 @@ namespace RenderGraph::Engine::OcclusionQueries
 						slot.begun = false;
 						return;
 					}
+				} else {
+					func(a_renderer, a_entry);
+					return;
 				}
-				func(a_renderer, a_entry);
+				NoteNeverBegun(index, "EndQuery");
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -576,6 +589,11 @@ namespace RenderGraph::Engine::OcclusionQueries
 				}
 				std::unique_lock lock(globals.mutex);
 				auto& slot = globals.slots[index];
+				if (!slot.graph && globals.active) {
+					lock.unlock();
+					NoteNeverBegun(index, "GetQueryData");
+					return kNotReady;
+				}
 				if (!slot.graph) {
 					lock.unlock();
 					const auto value = func(a_renderer, a_entry, a_wait, a_flush);

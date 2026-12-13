@@ -13,12 +13,15 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/Engine/Queries/OcclusionQueries.h"
+#include "RenderGraph/Fatal.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "State.h"
 #include "Utils/Logging.h"
 
 #include <cstring>
 #include <format>
+#include <utility>
 
 namespace DCLF::Features::DecalOcclusion
 {
@@ -33,22 +36,31 @@ namespace DCLF::Features::DecalOcclusion
 			return log;
 		}
 
+		/** @brief One test. A test that another plugin runs inside a test has its own. */
 		struct Capture
 		{
-			bool active = false;
+			Capture* outer = nullptr;
 			bool failed = false;  // One refused draw drops the whole test.
 			RE::NiCamera* camera = nullptr;
 			const RE::BSRenderPass* pass = nullptr;   // Set by SetupGeometry. Its draw comes next.
 			bool haveMatrices = false;                // Built at the first draw, once the test has placed the camera.
 			ShadowCameras::Camera matrices;
 			std::shared_ptr<Run> run;
+			const Queries::Bracket* bracket = nullptr;
+			bool submitted = false;  // Some of its draws already run.
 			Family::Passes passes;
 		};
 
-		Capture& GetCapture()
+		// The innermost test running, or null. Render thread.
+		Capture* current = nullptr;
+
+		// Runs the draws latched so far. The query answers the sum of a test's runs.
+		bool SubmitDraws(Capture& a_capture)
 		{
-			static Capture capture;
-			return capture;
+			auto run = std::exchange(a_capture.run, std::make_shared<Run>());
+			run->query = a_capture.bracket->Slot();
+			a_capture.submitted = DecalDraws::Submit(std::move(run));
+			return a_capture.submitted;
 		}
 
 		// Returns null when latched, otherwise the reason the graph cannot draw it. Matrices are camera-relative, as BSUtilityShader expects.
@@ -136,11 +148,11 @@ namespace DCLF::Features::DecalOcclusion
 		// During a test, every draw is latched or dropped. None reaches the engine.
 		bool TakeDraw(const Family::TriShape* a_shape, std::uint32_t a_start, std::uint32_t a_triangles)
 		{
-			auto& capture = GetCapture();
-			if (!capture.active)
+			if (!current)
 				return false;
+			auto& capture = *current;
 			capture.passes.OnDraw();
-			if (capture.failed || !capture.run)
+			if (capture.failed)
 				return true;
 			if (const char* reason = TryLatchDraw(capture, a_shape, a_start, a_triangles)) {
 				capture.failed = true;
@@ -152,9 +164,9 @@ namespace DCLF::Features::DecalOcclusion
 		// A pass that will not reach DrawTriShape fails the test, and its draw still reaches D3D11.
 		void OnSetupGeometry(RE::BSRenderPass* a_pass)
 		{
-			auto& capture = GetCapture();
-			if (!capture.active)
+			if (!current)
 				return;
+			auto& capture = *current;
 			capture.pass = a_pass;
 			if (capture.passes.OnSetup(a_pass) || capture.failed)
 				return;
@@ -167,64 +179,55 @@ namespace DCLF::Features::DecalOcclusion
 		{
 			static void thunk(void* a_main, std::byte* a_decal, RE::NiPointer<RE::NiCamera>* a_camera, void* a_accumulator)
 			{
-				if (!Queries::Active() || !DecalDraws::HasClient()) {
-					func(a_main, a_decal, a_camera, a_accumulator);
-					return;
-				}
-				auto& capture = GetCapture();
-				if (capture.active) {
-					Skips().Report("a test inside another test: the inner one is the engine's");
-					func(a_main, a_decal, a_camera, a_accumulator);
-					return;
+				// Both tests draw into the same depth target, so the outer one's draws so far go first.
+				if (current && !current->failed && !current->run->draws.empty() && !SubmitDraws(*current)) {
+					current->failed = true;
+					Skips().Report("its draws before a test inside it were not submitted");
 				}
 				Queries::Bracket bracket(kSkipAnswer);
 				Family::BeginBatch();
-				auto run = std::make_shared<Run>();
-				run->clear = a_decal && *reinterpret_cast<const std::uint8_t*>(a_decal + 0x31) != 0;
+				Capture capture;
+				capture.outer = current;
+				capture.bracket = &bracket;
+				capture.run = std::make_shared<Run>();
+				capture.run->clear = a_decal && *reinterpret_cast<const std::uint8_t*>(a_decal + 0x31) != 0;
+				capture.camera = a_camera ? a_camera->get() : nullptr;
 				const char* refusal = nullptr;
-				if (!FrameAnchors::IsRenderOwner() || !DecalDraws::Available())
+				if (!DecalDraws::HasClient()) {
+					refusal = "the engine made no target for it";
+					::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::NoPass, ::RenderGraph::Frame::SegmentId::Start,
+						"a decal occlusion test without kDECAL_OCCLUSION: bDecalOcclusionQuery:Decals was off when the game started");
+				} else if (!FrameAnchors::IsRenderOwner() || !DecalDraws::Available())
 					refusal = "the graph cannot draw now";
 				else if (!DecalDraws::CanTake())
 					refusal = "its anchor cannot run now";
-				if (refusal)
+				if (refusal) {
+					capture.failed = true;
 					Skips().Report(refusal);
-				capture.failed = refusal != nullptr;
-				capture.camera = a_camera ? a_camera->get() : nullptr;
-				capture.pass = nullptr;
-				capture.haveMatrices = false;
-				capture.run = run;
+				}
 				capture.passes.Begin();
-				capture.active = true;
+				current = &capture;
 				func(a_main, a_decal, a_camera, a_accumulator);
-				capture.active = false;
-				capture.run.reset();
-				capture.camera = nullptr;
-				capture.pass = nullptr;
+				current = capture.outer;
 				if (!capture.passes.End() && !capture.failed) {
 					capture.failed = true;
 					Skips().Report(capture.passes.Describe("decal occlusion"));
 				}
 				if (bracket.Slot() == Queries::kNoSlot) {
 					// The engine always begins a query, but another plugin's hook could prevent it.
-					if (!run->draws.empty())
+					if (!capture.run->draws.empty())
 						Skips().Report("draws with no query begun");
-					DecalDraws::Keep(std::move(run->owners));
-					return;
-				}
-				if (capture.failed) {
-					DecalDraws::Keep(std::move(run->owners));
+					DecalDraws::Keep(std::move(capture.run->owners));
+				} else if (capture.failed) {
+					DecalDraws::Keep(std::move(capture.run->owners));
 					bracket.Skip("its draws were refused");
-					return;
-				}
-				// Nothing drawn means no sample passed, as on D3D11.
-				if (run->draws.empty()) {
-					DecalDraws::Keep(std::move(run->owners));
+				} else if (!capture.run->draws.empty()) {
+					if (!SubmitDraws(capture))
+						bracket.Skip("its run was not submitted");
+				} else if (!capture.submitted) {
+					// Nothing drawn means no sample passed, as on D3D11.
 					bracket.Answer(0);
-					return;
 				}
-				run->query = bracket.Slot();
-				if (!DecalDraws::Submit(std::move(run)))
-					bracket.Skip("its run was not submitted");
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -232,14 +235,10 @@ namespace DCLF::Features::DecalOcclusion
 
 	void InstallHooks()
 	{
-		if (!Family::AddDrawTaker("decal occlusion", &TakeDraw)) {
-			logger::warn("[DCLF] decal occlusion: no DrawTriShape detour on this runtime; the decal tests stay the engine's");
-			return;
-		}
-		if (!Family::WatchSetupGeometry<RE::BSShader::Type::Utility>(RE::VTABLE_BSUtilityShader[0], &OnSetupGeometry)) {
-			logger::warn("[DCLF] decal occlusion: BSUtilityShader::SetupGeometry has no watcher slot left; the decal tests stay the engine's");
-			return;
-		}
+		if (!Family::AddDrawTaker("decal occlusion", &TakeDraw))
+			::RenderGraph::Fatal("decal occlusion", "this runtime has no address for DrawTriShape");
+		if (!Family::WatchSetupGeometry<RE::BSShader::Type::Utility>(RE::VTABLE_BSUtilityShader[0], &OnSetupGeometry))
+			::RenderGraph::Fatal("decal occlusion", "BSUtilityShader::SetupGeometry has no watcher slot left");
 		stl::detour_thunk<DecalTest>(REL::RelocationID(35563, 36562));
 		HookSites::NoteDetour("the decal occlusion test (on the graph)", DecalTest::func.address());
 		// Runs on the main thread once the graph is up, before any world frame.

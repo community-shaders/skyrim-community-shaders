@@ -11,6 +11,8 @@
 // The graph then draws the latched shapes and answers the engine's query slot with the summed count.
 // Only depth matters, so alpha-tested targets count as solid.
 //
+// Another plugin can run a test inside a test. The inner one has its own draws and its own count.
+//
 // A test the graph cannot take is skipped and answers 1, so the decal is placed. A pass drawn through something other
 // than DrawTriShape, such as a dynamic or particle shape, still reaches D3D11.
 
@@ -56,6 +58,7 @@ namespace DCLF::Features::DecalOcclusion
 		std::vector<Draw> draws;
 		bool clear = false;       // The decal's +0x31 asks for kDECAL_OCCLUSION to be cleared first.
 		std::int32_t query = -1;  // Engine query ring slot.
+		std::uint32_t width = 0, height = 0;  // kDECAL_OCCLUSION's size, set at submission. Render areas are clamped to it.
 		std::uint64_t revision = 0;
 		Family::Owners owners;  // Leases on the geometry.
 
@@ -76,8 +79,9 @@ namespace DCLF::Features::DecalOcclusion
 	{
 		/** @brief Stays false for good once the client has failed. */
 		bool Available();
-		/** @brief Main thread. Returns true once done or refused for good, false while the graph has no host. */
+		/** @brief Main thread. Returns true once done, false while the graph has no host. */
 		bool Setup();
+		/** @brief False when the engine started with decal tests off, so it made no target for them. */
 		bool HasClient();
 		/** @brief True while the start stage's step holds the client. */
 		bool CanTake();

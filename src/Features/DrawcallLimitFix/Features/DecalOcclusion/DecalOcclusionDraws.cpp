@@ -9,13 +9,12 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Features/DrawcallLimitFix/Features/DecalOcclusion/DecalOcclusion.h"
-#include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
 
-#include "Globals.h"
 #include "RenderGraph/Engine/Queries/OcclusionQueries.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Observed.h"
@@ -51,6 +50,7 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 	namespace
 	{
 		namespace Queries = ::RenderGraph::Engine::OcclusionQueries;
+		namespace Targets = ::RenderGraph::Engine::Targets;
 
 		constexpr const char* kShader = "RenderGraph/DecalOcclusion.hlsl";
 		constexpr const char* kClientId = "cs.decals.occlusion";
@@ -75,7 +75,6 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 			// Opened by the commit for its own run only.
 			std::shared_ptr<::RenderGraph::RunGate> gate;
 			FrameAnchors::Texture depth;  // kDECAL_OCCLUSION
-			std::uint32_t width = 0, height = 0;                  // Render areas are clamped to this.
 			std::shared_ptr<Queries::QueryRing> queries;
 			// The ring's readback count, observed at setup and when a commit adds a chunk. The client's key reads it.
 			::RenderGraph::Frame::Observed<std::size_t> readbacks{ "DCLF.DecalOcclusion.Readbacks" };
@@ -153,14 +152,14 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 					depth.load = i == 0 && run.clear ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
 					depth.clear = 1.0f;
 					// Clamp to the target, because a render area past it is invalid. An empty one draws nothing and Resolve still closes its query.
-					const auto x = (std::min)(latched.viewport.rect[0], c.width);
-					const auto y = (std::min)(latched.viewport.rect[1], c.height);
+					const auto x = (std::min)(latched.viewport.rect[0], run.width);
+					const auto y = (std::min)(latched.viewport.rect[1], run.height);
 					RasterProgram::DrawDesc draw{};
 					draw.depth = &depth;
 					draw.viewport = { .x = x,
 						.y = y,
-						.width = (std::min)(latched.viewport.rect[2], c.width - x),
-						.height = (std::min)(latched.viewport.rect[3], c.height - y),
+						.width = (std::min)(latched.viewport.rect[2], run.width - x),
+						.height = (std::min)(latched.viewport.rect[3], run.height - y),
 						.minDepth = latched.viewport.depthRange[0],
 						.maxDepth = latched.viewport.depthRange[1] };
 					draw.constants = ShaderBindings::Data(block);
@@ -192,51 +191,19 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 			return state;
 		}
 
-		rhi::Format DepthTarget(std::uint32_t& a_width, std::uint32_t& a_height)
-		{
-			a_width = a_height = 0;
-			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-			if (!renderer)
-				return rhi::Format::Unknown;
-			auto* view = renderer->GetDepthStencilData().depthStencils[static_cast<std::size_t>(kDepthTarget)].views[0];
-			if (!view)
-				return rhi::Format::Unknown;
-			auto* real = ::RenderGraph::Engine::Tripwire::Unwrap(view);
-			D3D11_DEPTH_STENCIL_VIEW_DESC desc{};
-			real->GetDesc(&desc);
-			ID3D11Resource* resource = nullptr;
-			real->GetResource(&resource);
-			if (resource) {
-				ID3D11Texture2D* texture = nullptr;
-				if (SUCCEEDED(resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture))) && texture) {
-					D3D11_TEXTURE2D_DESC textureDesc{};
-					texture->GetDesc(&textureDesc);
-					a_width = textureDesc.Width;
-					a_height = textureDesc.Height;
-					texture->Release();
-				}
-				resource->Release();
-			}
-			return rhi::helpers::ToRHI(desc.Format);
-		}
-
-		/** @brief The client's program, latch, gate, depth import and queries. Null, logged, when a part cannot be made. */
+		/** @brief The client's program, latch, gate, depth import and queries. */
 		std::shared_ptr<Client> MakeClient()
 		{
 			auto* host = RenderGraphRuntime::Get().Host();
 			if (!host)
-				return nullptr;
-			std::uint32_t width = 0, height = 0;
-			const auto format = DepthTarget(width, height);
-			if (format == rhi::Format::Unknown || !width || !height) {
-				logger::warn("[DCLF] decal occlusion: kDECAL_OCCLUSION has no depth view to read its format and size from; the decal tests stay the engine's");
-				return nullptr;
-			}
+				::RenderGraph::Fatal("decal occlusion", "its setup ran without the graph's host");
+			const auto engineFormat = Targets::ViewFormat(Targets::Depth(static_cast<std::uint32_t>(kDepthTarget), Targets::View::Dsv));
+			const auto format = rhi::helpers::ToRHI(engineFormat);
+			if (format == rhi::Format::Unknown)
+				::RenderGraph::Fatal("decal occlusion", std::format("kDECAL_OCCLUSION's depth format {} cannot be drawn into", static_cast<int>(engineFormat)));
 			auto client = std::make_shared<Client>();
 			client->id = kClientId;
 			client->anchor = kAnchor;
-			client->width = width;
-			client->height = height;
 			// Depth only, both faces, like the engine's silhouette pass. Only whether samples pass matters.
 			RasterProgram::Desc desc{};
 			desc.pixelSource = kShader;
@@ -253,11 +220,9 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 			client->gate = ::RenderGraph::RunGate::Create(std::string(kClientId) + ".gate", kInstances * kMaxDraws);
 			client->depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(kDepthTarget)));
 			client->queries = Queries::QueryRing::Create(std::string(kClientId) + ".queries", kInstances * kMaxDraws);
-			if (!client->program || !client->depth || !client->queries) {
-				logger::warn("[DCLF] decal occlusion: the client cannot be made (program {}, kDECAL_OCCLUSION {}, query ring {}); the decal tests stay the engine's",
-					client->program ? "queued" : "failed", client->depth ? "imported" : "failed", client->queries ? "made" : "failed");
-				return nullptr;
-			}
+			if (!client->program || !client->depth || !client->queries)
+				::RenderGraph::Fatal("decal occlusion", std::format("the client cannot be made (program {}, kDECAL_OCCLUSION {}, query ring {})",
+															client->program ? "queued" : "failed", client->depth ? "imported" : "failed", client->queries ? "made" : "failed"));
 			client->readbacks.Observe(client->queries->Readbacks().size());
 			return client;
 		}
@@ -330,17 +295,18 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 		auto& state = GetState();
 		if (const auto result = state.clients.BeginSetup())
 			return *result;
-		if (!Queries::Active()) {
-			logger::warn("[DCLF] decal occlusion: the occlusion query detours are not installed; the decal tests stay the engine's");
+		if (!Queries::Active())
+			::RenderGraph::Fatal("decal occlusion", "the occlusion query detours are not installed");
+		// The engine makes the target only when it starts with bDecalOcclusionQuery on, and tests decals only with it on.
+		if (!Targets::Slot(Targets::Depth(static_cast<std::uint32_t>(kDepthTarget)))) {
+			logger::info("[DCLF] decal occlusion: the engine made no kDECAL_OCCLUSION (bDecalOcclusionQuery:Decals is off), so it tests no decal");
 			return true;
 		}
 		auto client = MakeClient();
-		if (!client)
-			return true;
 		namespace RF = ::RenderGraph::Frame;
 		// kDECAL_OCCLUSION is made once with the engine's targets. The key is the ring's readback count, so a chunk the ring makes
 		// later (more than its setup's lease indices) registers the client again with the next revision.
-		state.clients.Declare<ClientKey>(
+		const bool declared = state.clients.Declare<ClientKey>(
 			0, client, RF::DependsOn(client->readbacks.Var()),
 			[client](const RF::Inputs& a_in) -> std::optional<ClientKey> {
 				// MakeClient observed the setup count, so a revision always carries one.
@@ -348,7 +314,9 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 				return ClientKey{ readbacks ? *readbacks : 0 };
 			},
 			[client](const ClientKey&, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_desc); },
-			"the decal tests stay the engine's");
+			"no decal test can be drawn");
+		if (!declared)
+			::RenderGraph::Fatal("decal occlusion", "its client could not be declared");
 		return true;
 	}
 
@@ -359,7 +327,7 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 
 	bool CanTake()
 	{
-		// Until a revision registers the client, the engine's test answers.
+		// Until a revision registers the client, a test is skipped.
 		return GetState().clients.CanTake(0, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Start));
 	}
 
@@ -370,6 +338,9 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 
 	bool Submit(std::shared_ptr<Run> a_run)
 	{
+		const auto desc = Targets::Desc(Targets::Depth(static_cast<std::uint32_t>(kDepthTarget)));
+		a_run->width = desc.Width;
+		a_run->height = desc.Height;
 		return GetState().clients.Submit(0, std::move(a_run));
 	}
 
@@ -379,7 +350,7 @@ namespace DCLF::Features::DecalOcclusion::DecalDraws
 		if (!Enabled())
 			return "off (not graph mode)";
 		if (!state.clients.At(0))
-			return state.clients.SetUp() ? "no client: the engine draws the decal tests" : "not set up yet";
+			return state.clients.SetUp() ? "no test (bDecalOcclusionQuery:Decals is off)" : "not set up yet";
 		return std::format("{} tests ({} drawn), {} draws; occlusion queries: {}", state.clients.Runs(), state.clients.Executed(), state.clients.Draws(),
 			Queries::Status());
 	}
@@ -391,6 +362,8 @@ namespace DCLF::Features::DecalOcclusion
 	{
 		Util::Fnv1a hash;
 		hash.Mix(clear);
+		hash.Mix(width);
+		hash.Mix(height);
 		hash.Mix(draws.size());
 		for (const auto& draw : draws) {
 			for (const auto v : draw.viewport.rect)
