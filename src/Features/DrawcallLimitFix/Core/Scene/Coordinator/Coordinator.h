@@ -624,7 +624,7 @@ namespace DCLF
 		/** @brief a_written means its plan key may have changed, so a member is compared at the next plan. True when moverSet changed. */
 		bool NoteMover(RE::BSGeometry* a_geometry, const Tracked& a_tracked, bool a_written = true);
 		void SyncPlacementSet();
-		/** @brief The light path's gate. a_why is 1 moved, 2 hidden event owed, 3 first person, 4 no light path. */
+		/** @brief The light path's gate: whether the entry or a node it moves with moved lately. */
 		bool MoverDue(const Tracked& a_tracked, const RE::BSGeometry* a_geometry) const;
 		void ReportMoverGate();
 		void QueueRoots();
@@ -836,7 +836,6 @@ namespace DCLF
 		/** @brief a_full writes it in full even if it only moved. */
 		void Schedule(RE::BSGeometry* a_geometry, Tracked& a_tracked, bool a_full = true);
 		bool KeepSkin(RE::BSGeometry* a_geometry, Tracked& a_tracked, const EvalResult& a_result);
-		/** @brief Whether an actor's earlier record still stands except for placement and palette. */
 		void Reclassify(RE::BSGeometry* a_geometry, Tracked& a_tracked);
 		void MoveBucket(Tracked& a_tracked, Ineligible a_bucket);
 		void FinishDeltaWalk(PartTimer& a_timer);
