@@ -26,8 +26,7 @@ namespace DCLF::Scene
 		NoteProjectedTextures();
 		if (!EngineShaders::Lighting())
 			return;
-		// Native: the frame start's game half took it (its eye is zero at native's Prepass, inside RenderWorld). Guest samples it here
-		// because only from Prepass is the eye the main camera's; at EarlyPrepass it is still the shadow-map camera's.
+		// The frame start's game half took it; its eye is zero, as at this point inside RenderWorld.
 		// A sample without a sun makes nothing and is not kept.
 		const auto& taken = FrameGlobals::Current().pipeline;
 		const GeometryPort::PipelineFrame portFrame = taken ? *taken : GeometryPort::SamplePipelineFrame(false);

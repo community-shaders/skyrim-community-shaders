@@ -245,22 +245,9 @@ namespace DCLF
 
 		std::span<const std::byte> FrameBlockNow()
 		{
-			// Native: the frame camera's block. Its rows past the camera (FrameParams, ratios) are what the engine's block held for first
-			// person and the reflection faces (observed); the faces' ratios are written after, as before.
-			if (Snapshot::FrameCamera::Owned())
-				return std::as_bytes(std::span(&Snapshot::FrameCamera::Main().data, 1));
-			std::span<const std::byte> frame;
-			auto& mirror = ConstantMirror::Get();
-			if (auto* perFrame = *CS_ENGINE_READ(BoundState, BoundState, globals::game::perFrame).get()) {
-				mirror.Watch(perFrame);
-				frame = mirror.Contents(perFrame);
-			}
-			if (frame.size() < ShadowCameras::kBlockBytes) {
-				const auto& cached = CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
-				static_assert(sizeof(cached) >= ShadowCameras::kBlockBytes);
-				frame = std::as_bytes(std::span(&cached, 1));
-			}
-			return frame;
+			// The frame camera's block. Its rows past the camera (FrameParams, ratios) are what the engine's block held for first
+			// person and the reflection faces (observed); the faces' ratios are written after.
+			return std::as_bytes(std::span(&Snapshot::FrameCamera::Main().data, 1));
 		}
 
 		void PerFrameBlock(const ShadowCameras::Camera& a_camera, std::span<const std::byte> a_frame, bool a_jitter, const PreviousCamera* a_previous, std::byte* a_out)

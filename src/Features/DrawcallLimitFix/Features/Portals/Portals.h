@@ -25,6 +25,6 @@ namespace DCLF::Features::Portals
 	 */
 	void InstallRoomPlacementTrace();
 
-	/** @brief Whether the engine's main camera walk runs (guest, d3d11), so its visibility map is this update's. */
+	/** @brief Whether the engine's main camera walk runs (d3d11), so its visibility map is this update's. */
 	bool EngineWalkKept();
 }

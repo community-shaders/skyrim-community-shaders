@@ -204,7 +204,7 @@ namespace DCLF::Features::TextureTransforms
 			// The frame's versions are adopted before Kick, so the upload's sample sees the same ones.
 			input->fits = ListFits(installed.get(), FrameValues::Get().RowSetRows(pool), FrameValues::Get().RowSetRows(copyPool));
 			// The render's presentation clocks begin at the frame camera's take.
-			if (Snapshot::PresentationClock::Available() && Snapshot::FrameCamera::Owned()) {
+			if (Snapshot::PresentationClock::Available()) {
 				(void)Snapshot::FrameCamera::View();
 				input->present = Snapshot::PresentationClock::Current();
 				input->blend = input->present.active;

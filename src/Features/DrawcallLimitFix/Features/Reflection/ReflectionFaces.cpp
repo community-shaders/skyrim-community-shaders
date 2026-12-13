@@ -53,8 +53,8 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		RootStats rootStats;
 		bool installed = false;
 		std::uint64_t facesRendered = 0;
-		// The LOD roots the running or last update added (AddLodRoot). The thread that runs the updates: the render thread in guest, the
-		// game thread in native.
+		// The LOD roots the running or last update added (AddLodRoot). The thread that runs the updates: the game
+		// thread.
 		std::uint32_t updateLodRoots = 0;
 		// The face being drawn's LOD roots. Render thread.
 		std::uint32_t faceLodRoots = kReflectAll;

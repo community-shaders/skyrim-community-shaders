@@ -67,11 +67,11 @@ namespace DCLF::Features::MenuViews
 
 		void Install(Api::InstallContext& a_context)
 		{
-			// On by default. Guest renders on the game thread and reads the scene graph and the effect data at the render point. Native
-			// renders on CS's render thread, so its game half copies them into the frame ticket (TicketPart::WorldMembranes).
+			// The frame may render on CS's render thread, so the game half copies the scene graph and the effect data into the frame
+			// ticket (TicketPart::WorldMembranes).
 			const auto worldMembranes = a_context.RegisterSwitch({ .name = "CS_DCLF_WORLD_MEMBRANES", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Never,
 				.description = "1 (default): CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the "
-							   "deferred composite; native from the game half's copy. 0: graph modes draw none",
+							   "deferred composite, from the game half's copy. 0: graph modes draw none",
 				.after = "CS_DCLF_PLAIN_SNOW_SPARKLE" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_WORLD_MEMBRANES_DUMP", .kind = Api::SwitchKind::Diagnostic,
 				.description = "N: the log gives every draw's latched constants and the frame rows of the first frame with N world membrane draws or more",

@@ -1701,15 +1701,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const EffectSceneConstants, 1>(&c, 1)));
 			if (draw.latchOffset == ~0u || draw.frameOffset == ~0u)
 				return "more constants than the batch's latch holds";
-			// A world draw takes the world pass's viewport: the render size and the depth window it draws in. Native's RenderWorld writes no
-			// shadow state, so its viewport comes from CS's frame there.
+			// A world draw takes the world pass's viewport: the render size and the depth window it draws in. The driver's RenderWorld writes
+			// no shadow state, so its viewport comes from CS's frame.
 			namespace WorldPass = ::RenderGraph::Engine::Native::WorldPass;
 			if (a_run.view != View::WorldMembrane)
 				draw.viewport = MenuViewport(a_targets[0], a_state);
-			else if (WorldPass::InRenderWorld())
-				draw.viewport = Family::FrameViewport(kMainTarget, static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), a_state.depthBias, WorldPass::InShiftWindow());
 			else
-				draw.viewport = Family::LatchViewport(a_state.depthBias);
+				draw.viewport = Family::FrameViewport(kMainTarget, static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), a_state.depthBias, WorldPass::InShiftWindow());
 			return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail, a_facts);
 		}
 
@@ -2381,8 +2379,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 		/**
 		 * @brief The inputs the world's membranes are computed from: the per-frame block's eye (posAdjust) and previous eye, which the
-		 * world's rows are relative to, the world scene node's fog, and the frame camera. Native takes the fog from the frame's technique
-		 * inputs (FrameGlobals, the game half's); guest reads the scene node on the game thread.
+		 * world's rows are relative to, the world scene node's fog, and the frame camera. The fog is the frame's technique inputs'
+		 * (FrameGlobals, the game half's).
 		 */
 		Inputs SampleWorldInputs()
 		{
@@ -2393,19 +2391,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			in.eye = { eye.x, eye.y, eye.z };
 			in.previousEye = { previous.x, previous.y, previous.z };
 			in.havePrevious = true;
-			if (::RenderGraph::Engine::DrivesFrame())
-				in.technique = FrameGlobals::Current().technique;
-			else {
-				in.sceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
-				in.technique = SampleTechniqueInputs();
-				SampleFog(in.sceneNode, in.technique);
-			}
+			in.technique = FrameGlobals::Current().technique;
 			in.camera = Snapshot::FrameCamera::View();
 			return in;
 		}
 
 		/**
-		 * @brief A world membrane as native's game half copies it (TicketPart::WorldMembranes): the geometry, held for its buffers, and the
+		 * @brief A world membrane as the game half copies it (TicketPart::WorldMembranes): the geometry, held for its buffers, and the
 		 * values MembraneFacts reads that the game changes. The render half reads only this copy.
 		 */
 		struct WorldMembraneCopy
@@ -2554,13 +2546,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 
 		/**
-		 * @brief Native's game half (TicketPart::WorldMembranes): every shader effect's shown membrane geometry, copied. Frustum culling is
+		 * @brief The game half (TicketPart::WorldMembranes): every shader effect's shown membrane geometry, copied. Frustum culling is
 		 * the render half's, with the frame camera. The captures the render half let go are released here, on the game thread, so the last
 		 * reference to a geometry or texture is never dropped on the render thread.
 		 */
 		std::shared_ptr<const void> CaptureWorldMembranes()
 		{
-			if (!::RenderGraph::Engine::DrivesFrame() || !ViewEnabled(View::WorldMembrane))
+			if (!ViewEnabled(View::WorldMembrane))
 				return nullptr;
 			static std::deque<std::shared_ptr<WorldMembraneCapture>> retained;
 			while (!retained.empty() && retained.front().use_count() == 1)
@@ -2582,32 +2574,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				CopyMembranes(root.get(), seen, out->membranes);
 			retained.push_back(out);
 			return out;
-		}
-
-		/**
-		 * @brief Appends the visible geometries under a_object whose Lighting property adds a membrane pass, once each: hidden subtrees and
-		 * bounds outside the frustum are left out, and a switch node gives its active child.
-		 */
-		void MembraneGeometry(RE::NiAVObject* a_object, const ShadowCameras::Planes& a_planes, std::vector<RE::BSGeometry*>& a_out)
-		{
-			if (!a_object || a_object->GetFlags().any(RE::NiAVObject::Flag::kHidden) || Outside(a_object->worldBound, a_planes))
-				return;
-			if (auto* geometry = a_object->AsGeometry()) {
-				if (MembranePassOf(*geometry) && std::ranges::find(a_out, geometry) == a_out.end())
-					a_out.push_back(geometry);
-				return;
-			}
-			auto* node = a_object->AsNode();
-			if (!node)
-				return;
-			if (auto* switchNode = netimmerse_cast<RE::NiSwitchNode*>(node)) {
-				const auto index = switchNode->index;
-				if (index >= 0 && static_cast<std::size_t>(index) < node->GetChildren().size())
-					MembraneGeometry(node->GetChildren()[static_cast<std::uint16_t>(index)].get(), a_planes, a_out);
-				return;
-			}
-			for (auto& child : node->GetChildren())
-				MembraneGeometry(child.get(), a_planes, a_out);
 		}
 
 		/** @brief Logs a membrane left out of the world for a reason not logged before. */
@@ -2647,25 +2613,16 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		};
 		if (!ViewEnabled(View::WorldMembrane) || !SceneDraws::Available())
 			return;
-		// Native reads the game half's copy (TicketPart::WorldMembranes). Guest renders on the game thread and walks the effects' roots
-		// now: the effect data's attach walk (AE 17330) gave their Lighting geometries the shared effect data, which adds their membrane pass.
-		const bool native = ::RenderGraph::Engine::DrivesFrame();
-		const auto* captured = native ? static_cast<const WorldMembraneCapture*>(TicketPartOf(TicketPart::WorldMembranes)) : nullptr;
-		std::vector<RE::NiPointer<RE::NiAVObject>> roots;
-		if (!native) {
-			auto* lists = CS_ENGINE_READ(Data, RecordTime, RE::ProcessLists::GetSingleton());
-			if (!lists)
-				return;
-			auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
-			EffectRoots(*lists, player ? player->Get3D(true) : nullptr, roots);
-		}
-		const std::size_t effects = native ? (captured ? captured->effects : 0) : roots.size();
+		// The game half's copy: the effect data's attach walk (AE 17330) gave the effects' Lighting geometries the shared effect data,
+		// which adds their membrane pass.
+		const auto* captured = static_cast<const WorldMembraneCapture*>(TicketPartOf(TicketPart::WorldMembranes));
+		const std::size_t effects = captured ? captured->effects : 0;
 		if (!effects)
 			return;
 		{
 			static std::atomic_flag logged;
 			if (!logged.test_and_set(std::memory_order_relaxed))
-				logger::info("[DCLF] world membranes: the first frame with shader effects ({}{})", effects, native ? ", from the frame ticket" : "");
+				logger::info("[DCLF] world membranes: the first frame with shader effects ({})", effects);
 		}
 		if (!SceneDraws::CanTake(View::WorldMembrane))
 			return skipped("its client cannot take a batch now", effects);
@@ -2675,20 +2632,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		camera.rotate = in.camera.rotation;
 		camera.translate = in.camera.position;
 		ShadowCameras::FrustumPlanes(in.camera.frustum, camera, planes);
-		// Each membrane's facts: the copy's in native, the geometry's in guest.
-		std::vector<std::pair<MembraneFacts, bool>> geometries;
-		if (native) {
-			for (const auto& copy : captured->membranes)
-				if (!Outside(copy.worldBound, planes))
-					geometries.emplace_back(FactsOf(copy), true);
-		} else {
-			std::vector<RE::BSGeometry*> live;
-			CS_ENGINE_READ_MARK(Scene, RecordTime);
-			for (const auto& root : roots)
-				MembraneGeometry(root.get(), planes, live);
-			for (auto* geometry : live)
-				geometries.emplace_back(FactsOf(*geometry), false);
-		}
+		std::vector<MembraneFacts> geometries;
+		for (const auto& copy : captured->membranes)
+			if (!Outside(copy.worldBound, planes))
+				geometries.push_back(FactsOf(copy));
 		if (geometries.empty())
 			return skipped("no geometry with a membrane pass in view", effects);
 
@@ -2699,9 +2646,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		auto run = std::make_shared<Run>();
 		run->view = View::WorldMembrane;
 		std::uint32_t frame = ~0u;
-		for (const auto& [facts, copied] : geometries) {
+		for (const auto& facts : geometries) {
 			std::string detail;
-			const char* why = AddMembrane(in, facts, copied, kClosestPoint, targets, *run, frame, detail);
+			const char* why = AddMembrane(in, facts, true, kClosestPoint, targets, *run, frame, detail);
 			if (why)
 				RefuseWorldMembrane(*facts.geometry, detail.starts_with("no shader") ? kBuilding : why, detail);
 		}

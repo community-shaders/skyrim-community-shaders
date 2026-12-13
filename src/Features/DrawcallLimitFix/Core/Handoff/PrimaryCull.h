@@ -381,7 +381,7 @@ namespace DCLF
 		bool installed = false;
 		// Native: no engine cull runs and the engine-drawn parts are not drawn, so a mixed entry is stood in like a whole one.
 		bool mixedStoodIn = false;
-		// Guest: the engine builds its scene lists and culls over them. Native runs neither, so it makes no filter for them.
+		// Whether the engine builds its scene lists and culls over them. CS's frame runs neither, so no filter is made for them.
 		bool engineLists = false;
 
 		/** @brief Per candidate entry, from the snapshot's plan (PlanFromMirror). */

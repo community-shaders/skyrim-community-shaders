@@ -1,5 +1,5 @@
-// Samples the local shadow lights from DCLF's selection and light views. Render thread. Native reads the lights' values from the shadow
-// light set (Shadows/Native/LightSet.h); guest reads the lights, which its render thread draws.
+// Samples the local shadow lights from DCLF's selection and light views. Render thread. The lights' values are
+// the shadow light set's (Shadows/Native/LightSet.h).
 
 #include "Features/DrawcallLimitFix/Features/LocalLights/LocalShadowLights.h"
 #include "Snapshot/EngineReads.h"

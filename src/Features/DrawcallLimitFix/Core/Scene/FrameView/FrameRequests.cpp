@@ -611,7 +611,7 @@ namespace DCLF::Scene
 
 	void FrameView::LatchAccumulator()
 	{
-		// Native's RenderWorld starts no accumulator: the main camera's is the main accumulator (StartAccumulating made it current).
+		// CS's RenderWorld starts no accumulator: the main camera's is the main accumulator (StartAccumulating made it current).
 		static REL::Relocation<RE::BSGraphics::BSShaderAccumulator**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
 		auto* accumulator = ::RenderGraph::Engine::Native::WorldPass::InRenderWorld() ? *mainAccumulator.get() :
 		                                                                                *CS_ENGINE_READ(Accumulator, CapturePoint, globals::game::currentAccumulator).get();

@@ -47,25 +47,13 @@ namespace DCLF::Features::Streaming
 		{
 			if (a_commit.kind == Api::CommitKind::Colour)
 				TextureFeedback::NoteColourCommit();
-			// The world camera: native's the render frame's (the adopted snapshot's, turned by late look), guest's read now.
-			RE::NiPoint3 position;
-			RE::NiMatrix3 rotation;
-			RE::NiFrustum frustum;
-			const auto& snapshot = Snapshot::Current();
-			if (const auto* view = snapshot && Snapshot::FrameCamera::Owned() ? &Snapshot::FrameCamera::View() : nullptr) {
-				if (!view->valid)
-					return;
-				position = view->position;
-				rotation = view->rotation;
-				frustum = view->frustum;
-			} else {
-				const auto* root = CS_ENGINE_READ(Camera, RecordTime, RE::Main::WorldRootCamera());
-				if (!root)
-					return;
-				position = root->world.translate;
-				rotation = root->world.rotate;
-				frustum = root->GetRuntimeData2().viewFrustum;
-			}
+			// The render frame's camera: the adopted snapshot's, turned by late look.
+			const auto& view = Snapshot::FrameCamera::View();
+			if (!Snapshot::Current() || !view.valid)
+				return;
+			const auto& position = view.position;
+			const auto& rotation = view.rotation;
+			const auto& frustum = view.frustum;
 			cameraX.store(position.x, std::memory_order_relaxed);
 			cameraY.store(position.y, std::memory_order_relaxed);
 			cameraZ.store(position.z, std::memory_order_relaxed);

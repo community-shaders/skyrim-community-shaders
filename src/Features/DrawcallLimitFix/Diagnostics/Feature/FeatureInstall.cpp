@@ -6,18 +6,12 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
-#include "Features/DrawcallLimitFix/Diagnostics/ParityCounter.h"
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/CaptureParity.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Frame/FrameDriver.h"
-#include "Snapshot/EngineReads.h"
-#include "Snapshot/FrameCamera.h"
-
-#include <cmath>
 
 namespace DCLF::Reports
 {
@@ -68,73 +62,6 @@ namespace DCLF::Diagnostics
 		}
 	}
 
-	namespace
-	{
-		/**
-		 * @brief The camera CS builds against the engine's per-frame block, where the engine drives the frame. A standing camera must be the
-		 * same in both. A moving one differs: CS's is placed between two updates of the game, the engine's at the newest. So only its
-		 * distance is reported.
-		 */
-		class CameraParity
-		{
-		public:
-			void Check()
-			{
-				const auto* built = Snapshot::FrameCamera::BuiltMain();
-				if (!built)
-					return;
-				const auto& ours = built->data;
-				const auto& engine = CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
-				const auto rows = [](const auto& a_member) { return reinterpret_cast<const float*>(&a_member); };
-				// The largest difference of two matrices, relative to the larger element where that is over 1.
-				const auto apart = [&](const auto& a_a, const auto& a_b) {
-					const float *a = rows(a_a), *b = rows(a_b);
-					float most = 0.0f;
-					for (std::size_t i = 0; i < sizeof(a_a) / sizeof(float); ++i)
-						most = (std::max)(most, std::abs(a[i] - b[i]) / (std::max)({ 1.0f, std::abs(a[i]), std::abs(b[i]) }));
-					return most;
-				};
-				const std::array<std::pair<const char*, float>, 6> differences{ {
-					{ "view", apart(ours.CameraView, engine.CameraView) },
-					{ "projection", apart(ours.CameraProjUnjittered, engine.CameraProjUnjittered) },
-					{ "view-projection", apart(ours.CameraViewProjUnjittered, engine.CameraViewProjUnjittered) },
-					{ "previous view-projection", apart(ours.CameraPreviousViewProjUnjittered, engine.CameraPreviousViewProjUnjittered) },
-					{ "eye", apart(ours.CameraPosAdjust, engine.CameraPosAdjust) },
-					{ "previous eye", apart(ours.CameraPreviousPosAdjust, engine.CameraPreviousPosAdjust) },
-				} };
-				// Standing: both blocks hold the camera of the last frames, long enough for the blend to have reached the newest update.
-				const bool still = apart(ours.CameraViewProjUnjittered, ours.CameraPreviousViewProjUnjittered) == 0.0f &&
-				                   apart(ours.CameraPosAdjust, ours.CameraPreviousPosAdjust) == 0.0f &&
-				                   apart(engine.CameraViewProjUnjittered, engine.CameraPreviousViewProjUnjittered) == 0.0f &&
-				                   apart(engine.CameraPosAdjust, engine.CameraPreviousPosAdjust) == 0.0f;
-				stillFrames = still ? stillFrames + 1 : 0;
-				if (stillFrames > kSettled) {
-					for (const auto& [name, difference] : differences)
-						standing.Check(difference <= kTolerance, [&] { return fmt::format("{} by {}", name, difference); });
-				} else {
-					++moving;
-					const auto &a = ours.CameraPosAdjust, &b = engine.CameraPosAdjust;
-					farthest = (std::max)(farthest, std::hypot(a.x - b.x, a.y - b.y, a.z - b.z));
-				}
-				if (++frames % kReportFrames == 0) {
-					logger::info("[DCLF] frame camera parity: {} standing checks, {} differ{}; {} moving frames, eyes up to {:.2f} units apart", standing.checks,
-						standing.mismatches, standing.Verdict(true), moving, farthest);
-					standing.Reset();
-					moving = 0;
-					farthest = 0.0f;
-				}
-			}
-
-		private:
-			static constexpr std::uint32_t kSettled = 8, kReportFrames = 300;
-			static constexpr float kTolerance = 1e-5f;
-			ParityCounter standing;
-			std::uint64_t frames = 0, moving = 0;
-			std::uint32_t stillFrames = 0;
-			float farthest = 0.0f;
-		};
-	}
-
 	void InstallFeature()
 	{
 		const auto& o = Observe();
@@ -149,10 +76,5 @@ namespace DCLF::Diagnostics
 					CaptureParity::Get().OnNativeLightingDraw(a_event.pass, a_event.renderFlags);
 			});
 		Subscribe<NativePassOffered>(&NoteLeak);
-		if (o.parity && !::RenderGraph::Engine::DrivesFrame())
-			Subscribe<FramePoint::PrepassEnd>([](const On<FramePoint::PrepassEnd>&) {
-				static CameraParity parity;
-				parity.Check();
-			});
 	}
 }
