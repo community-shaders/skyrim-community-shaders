@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SkinPartitionWatch.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
@@ -17,6 +18,7 @@
 #include "RenderGraph/Fatal.h"
 
 #include <bit>
+#include <vector>
 
 namespace DCLF::Scene
 {
@@ -78,10 +80,39 @@ namespace DCLF::Scene
 			if (IsPre(a_event))
 				std::memcpy(a_scratch, colour, sizeof(RE::NiColor));
 			else if (std::memcmp(a_scratch, colour, sizeof(RE::NiColor)) != 0) {
-				ScenePublish::PublishSkyColour(colour);
+				ScenePublish::PublishEmittance(colour);
 				emittanceEvents.Push(colour);
 			}
 		}
+
+		/**
+		* @brief The cell's emittance update (FUN_1402b4390), which also writes the colour of each light form that objects of the cell take
+		* their external emittance from. A form's colour is black until the first such update, which comes after the objects are attached
+		* and point at it. Regions' colours go through Sky::SetColor.
+		*/
+		struct CellEmittanceUpdate
+		{
+			static void thunk(RE::TESObjectCELL* a_cell)
+			{
+				// The update repeats with the same colours every frame, so this stays empty after a light's first.
+				std::vector<const RE::NiColor*> changed;
+				const auto written = [](const RE::Color& a_color) {
+					constexpr float kScale = 1.0f / 255.0f;  // multiplied as the engine does it, for the same bits
+					return RE::NiColor(a_color.red * kScale, a_color.green * kScale, a_color.blue * kScale);
+				};
+				if (auto* loaded = a_cell ? a_cell->GetRuntimeData().loadedData : nullptr)
+					for (const auto& source : loaded->emittanceSourceRefMap)
+						if (const auto* light = source.first ? source.first->As<RE::TESObjectLIGH>() : nullptr)
+							if (light->emittanceColor != written(light->data.color))
+								changed.push_back(&light->emittanceColor);
+				func(a_cell);
+				for (const auto* colour : changed) {
+					ScenePublish::PublishEmittance(colour);
+					emittanceEvents.Push(colour);
+				}
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 
 		// FUN_141480fc0 (object, &colour) points external emittance at a colour. The colour is a classification input, so this is a property event.
 		void OnSetExternalEmittance(const SWF_EventHeader* a_event, std::uintptr_t* a_scratch, void*)
@@ -684,6 +715,8 @@ namespace DCLF::Scene
 		SceneWriter::Follow(SWF_EVENT_MOVED, &OnMoved);
 		logger::info("[DCLF] scene events subscribed to SceneWriterFramework ({} engine calls: fades, property flags, materials and material alpha, LOD fades, emittance, Havok node transforms, controllers) and its moves",
 			std::size(kCalls));
+		stl::detour_thunk<CellEmittanceUpdate>(REL::RelocationID(18464, 18895));
+		HookSites::NoteDetour("cell emittance update (external emittance from lights)", CellEmittanceUpdate::func.address());
 		// The simulation publication's object family: the material controllers and Animated cell object update.
 		WriterPublish::SubscribeObjectWriters();
 		ScenePublish::SubscribeWriters();

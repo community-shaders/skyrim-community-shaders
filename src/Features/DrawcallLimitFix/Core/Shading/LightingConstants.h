@@ -233,7 +233,7 @@ namespace DCLF
 		float refractionPower = 0.0f;
 		float emissiveMult = 0.0f;
 		float emissive[3]{};                // the emissive colour's value when read
-		const void* emissiveKey = nullptr;  // the colour the property points at: a key, never followed (Sky's colours change in place)
+		const void* emissiveKey = nullptr;  // the colour the property points at: a key, never followed (shared colours change in place)
 		bool hasMaterial = false;
 		bool hasEmissive = false;
 		bool read = false;  // filled by ReadShadingInputs

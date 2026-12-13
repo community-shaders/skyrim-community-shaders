@@ -189,7 +189,7 @@ namespace DCLF::ScenePublish
 			kAlphas,
 			kGeometries,
 			kPlacements,
-			kColours  // Sky's, which external emittance may point at
+			kColours  // the shared ones that external emittance points at
 		};
 	};
 
@@ -616,7 +616,7 @@ namespace DCLF::ScenePublish
 		std::atomic<std::uint32_t> g_cutsWaiting{ 0 };
 		bool CutsWait() { return g_cutsWaiting.load(std::memory_order_relaxed) != 0; }
 
-		// Sky's colours, which external emittance may point at (FUN_141480fc0). Sky::SetColor writes them in place. A few fixed addresses.
+		// The colours that external emittance points at (FUN_141480fc0): Sky's, regions' and light forms'. The engine writes them in place. A few fixed addresses.
 		struct ColourWrite
 		{
 			const void* key = nullptr;
@@ -699,7 +699,7 @@ namespace DCLF::ScenePublish
 			});
 		}
 
-		void TakeSkyColours(State& a_state)
+		void TakeEmittanceColours(State& a_state)
 		{
 			(void)ColourLogs::TakeAll([&](const ColourWrite& a_write, std::span<const std::byte>) {
 				auto& order = a_state.colours[a_write.key];
@@ -739,7 +739,7 @@ namespace DCLF::ScenePublish
 			}
 			ValueLane::NoteCounts(a_state.latest);
 			TakeSortPlaces(a_state);
-			TakeSkyColours(a_state);
+			TakeEmittanceColours(a_state);
 			g_treeTimes.Add(taken - start);
 			g_stats.copyNs.fetch_add(NowNs() - taken, std::memory_order_relaxed);
 			return done;
@@ -1540,7 +1540,7 @@ namespace DCLF::ScenePublish
 		return seed;
 	}
 
-	void PublishSkyColour(const RE::NiColor* a_colour)
+	void PublishEmittance(const RE::NiColor* a_colour)
 	{
 		if (LoadedCheck::On())
 			LoadedCheck::NoteColour(a_colour);

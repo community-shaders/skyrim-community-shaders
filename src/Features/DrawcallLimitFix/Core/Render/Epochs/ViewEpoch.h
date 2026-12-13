@@ -83,11 +83,12 @@ namespace DCLF::Draws
 	const ViewTraits& TraitsOf(ViewKind a_kind);
 
 	/**
-	* @brief Whether a view uses its own frame constants instead of the main resources'. Every view does: each face draws with its own
-	* camera block at b12. First person's camera is the snapshot's while the main view's may be turned by late look (Camera Latency
-	* Fix), so the arms stay locked to the screen.
+	* @brief Whether a view uses its own frame constants instead of the main resources'. The reflection's faces do. First person draws
+	* into the main targets after the main colour pass, so it reads the main frame's record, with its lights and textures. Either way a
+	* face has its own camera block at b12 (frameBlocks): first person's camera is the snapshot's while the main view's may be turned
+	* by late look (Camera Latency Fix), so the arms stay locked to the screen.
 	*/
-	inline bool OwnsFrameConstants(const ViewTraits&) { return true; }
+	inline bool OwnsFrameConstants(const ViewTraits& a_traits) { return !a_traits.depthPass; }
 
 	/** @brief A view's latch block layout per run. The revision producer grows frameBytes to what the frame values take. */
 	struct ViewLatchLayout
