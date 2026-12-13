@@ -464,14 +464,8 @@ bool SnowDeformation::LandscapeSnowRefresh()
 		!heightTopRaw[heightCurrent] || !shellSnowSampler || !ShellFootprintHasSnow())
 		return false;
 
-	auto& fb = globals::game::frameBufferCached;
 	ShellCB cb = *lastShellCBData;
-	cb.CameraViewProj = fb.GetCameraViewProj();
-	cb.CameraViewProjUnjittered = fb.GetCameraViewProjUnjittered();
-	cb.CameraPreviousViewProjUnjittered = fb.GetCameraPreviousViewProjUnjittered();
-	cb.CameraView = fb.GetCameraView();
-	cb.CameraPosAdjust = fb.GetCameraPosAdjust();
-	cb.CameraPreviousPosAdjust = fb.GetCameraPreviousPosAdjust();
+	SetShellCamera(cb);
 	if (LsShadowPass(ls.cbCategory)) {
 		if (auto* camera = RE::Main::WorldRootCamera()) {
 			const auto& eye = camera->world.translate;
@@ -529,7 +523,7 @@ void SnowDeformation::LandscapeSurfaceSRVs(ID3D11ShaderResourceView** a_srvs)
 	s[27] = ShellWaterSRV();
 	s[28] = waterHeightTexture ? waterHeightTexture->srv.get() : nullptr;
 	s[29] = GetUndulationFieldSRV();
-	s[kUntouchedTilesSlot] = untouchedTilesSRV.get();
+	s[kUntouchedTilesSlot] = untouchedTiles ? untouchedTiles->srv.get() : nullptr;
 	s[kTerrainWetSlot] = TerrainWetSRV();
 	s[kTerrainBareSlot] = shellTerrainBare ? shellTerrainBare->srv.get() : nullptr;
 }

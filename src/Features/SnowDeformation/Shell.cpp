@@ -325,51 +325,10 @@ bool SnowDeformation::EnsureScreenTileResources()
 		shellTileFlags = SD_MakeTexture2D(tilesX, tilesY, DXGI_FORMAT_R32_UINT, "SnowDeformation::ShellScreenTileFlags");
 	if (!shellTileFlags->srv || !shellTileFlags->uav)
 		return false;
-	if (shellTileList && shellTileArgsUAV && shellTileCount == count)
+	if (shellTiles && shellTileArgs && shellTileCount == count)
 		return true;
-	shellTileListSRV = nullptr;
-	shellTileListUAV = nullptr;
-	shellTileList = nullptr;
-	shellTileArgsUAV = nullptr;
-	shellTileArgs = nullptr;
-	shellTileCount = 0;
-
-	auto device = globals::d3d::device;
-	D3D11_BUFFER_DESC listDesc = StructuredBufferDesc<uint32_t>(uint64_t(count));
-	if (FAILED(device->CreateBuffer(&listDesc, nullptr, shellTileList.put())))
-		return false;
-	Util::SetResourceName(shellTileList.get(), "SnowDeformation::ShellScreenTiles");
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-	srvDesc.Format = DXGI_FORMAT_UNKNOWN;
-	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-	srvDesc.Buffer.NumElements = count;
-	if (FAILED(device->CreateShaderResourceView(shellTileList.get(), &srvDesc, shellTileListSRV.put())))
-		return false;
-	Util::SetResourceName(shellTileListSRV.get(), "SnowDeformation::ShellScreenTiles SRV");
-	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-	uavDesc.Format = DXGI_FORMAT_UNKNOWN;
-	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-	uavDesc.Buffer.NumElements = count;
-	if (FAILED(device->CreateUnorderedAccessView(shellTileList.get(), &uavDesc, shellTileListUAV.put())))
-		return false;
-	Util::SetResourceName(shellTileListUAV.get(), "SnowDeformation::ShellScreenTiles UAV");
-
-	D3D11_BUFFER_DESC argsDesc{};
-	argsDesc.ByteWidth = 8 * sizeof(uint32_t);
-	argsDesc.Usage = D3D11_USAGE_DEFAULT;
-	argsDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-	argsDesc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS | D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-	if (FAILED(device->CreateBuffer(&argsDesc, nullptr, shellTileArgs.put())))
-		return false;
-	Util::SetResourceName(shellTileArgs.get(), "SnowDeformation::ShellScreenTileArgs");
-	D3D11_UNORDERED_ACCESS_VIEW_DESC argsUavDesc{};
-	argsUavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
-	argsUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-	argsUavDesc.Buffer.NumElements = 8;
-	argsUavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
-	if (FAILED(device->CreateUnorderedAccessView(shellTileArgs.get(), &argsUavDesc, shellTileArgsUAV.put())))
-		return false;
-	Util::SetResourceName(shellTileArgsUAV.get(), "SnowDeformation::ShellScreenTileArgs UAV");
+	shellTiles = SD_MakeTileList(count, "SnowDeformation::ShellScreenTiles");
+	shellTileArgs = SD_MakeArgsBuffer(8, "SnowDeformation::ShellScreenTileArgs");
 	shellTileCount = count;
 	return true;
 }
@@ -386,7 +345,7 @@ bool SnowDeformation::BeginShellScreenTiles(ID3D11DeviceContext* a_context)
 		return false;
 	// A zero tile count, one group deep and high; six vertices a tile, no instances yet.
 	static constexpr uint32_t kArgsStart[8] = { 0, 1, 1, 0, 6, 0, 0, 0 };
-	a_context->UpdateSubresource(shellTileArgs.get(), 0, nullptr, kArgsStart, 0, 0);
+	a_context->UpdateSubresource(shellTileArgs->resource.get(), 0, nullptr, kArgsStart, 0, 0);
 	const UINT noFlags[4] = {};
 	a_context->ClearUnorderedAccessViewUint(shellTileFlags->uav.get(), noFlags);
 	return true;
@@ -397,7 +356,7 @@ void SnowDeformation::BuildShellScreenTiles(ID3D11DeviceContext* a_context)
 	winrt::com_ptr<ID3D11ShaderResourceView> prevSRV;
 	a_context->CSGetShaderResources(1, 1, prevSRV.put());
 	ID3D11ShaderResourceView* flagsSRV = shellTileFlags->srv.get();
-	ID3D11UnorderedAccessView* uavs[2] = { shellTileListUAV.get(), shellTileArgsUAV.get() };
+	ID3D11UnorderedAccessView* uavs[2] = { shellTiles->UAV(), shellTileArgs->uav.get() };
 	a_context->CSSetShaderResources(1, 1, &flagsSRV);
 	a_context->CSSetUnorderedAccessViews(2, 2, uavs, nullptr);
 	a_context->CSSetShader(GetSnowCS(kScreenTilesCS), nullptr, 0);
@@ -418,11 +377,11 @@ void SnowDeformation::DrawShellScreenTiles(ID3D11DeviceContext* a_context)
 	a_context->VSGetShaderResources(3, 1, prevSRV.put());
 
 	const D3D11_VIEWPORT tileViewport{ 0.0f, 0.0f, kScreenTileViewport, kScreenTileViewport, 0.0f, 1.0f };
-	ID3D11ShaderResourceView* tileSRV = shellTileListSRV.get();
+	ID3D11ShaderResourceView* tileSRV = shellTiles->SRV();
 	a_context->RSSetViewports(1, &tileViewport);
 	a_context->VSSetShader(shellFillTilesVS.get(), nullptr, 0);
 	a_context->VSSetShaderResources(3, 1, &tileSRV);
-	a_context->DrawInstancedIndirect(shellTileArgs.get(), 4 * sizeof(uint32_t));
+	a_context->DrawInstancedIndirect(shellTileArgs->resource.get(), 4 * sizeof(uint32_t));
 
 	tileSRV = prevSRV.get();
 	a_context->VSSetShaderResources(3, 1, &tileSRV);
@@ -667,6 +626,17 @@ D3D11_BOX SnowDeformation::ScreenRectBox(const D3D11_VIEWPORT* a_viewport, uint3
 	return box;
 }
 
+void SnowDeformation::SetShellCamera(ShellCB& a_cb)
+{
+	auto& fb = globals::game::frameBufferCached;
+	a_cb.CameraViewProj = fb.GetCameraViewProj();
+	a_cb.CameraViewProjUnjittered = fb.GetCameraViewProjUnjittered();
+	a_cb.CameraPreviousViewProjUnjittered = fb.GetCameraPreviousViewProjUnjittered();
+	a_cb.CameraView = fb.GetCameraView();
+	a_cb.CameraPosAdjust = fb.GetCameraPosAdjust();
+	a_cb.CameraPreviousPosAdjust = fb.GetCameraPreviousPosAdjust();
+}
+
 void SnowDeformation::RefreshShellGridPlacement(ShellCB& a_cb, const float4* a_camAdjust)
 {
 	auto& fb = globals::game::frameBufferCached;
@@ -742,32 +712,10 @@ void SnowDeformation::DrawShellEarlyPrepass()
 		return;
 
 	auto context = globals::d3d::context;
-	auto& fb = globals::game::frameBufferCached;
 	ShellCB cb = *lastShellCBData;
-	cb.CameraViewProj = fb.GetCameraViewProj();
-	cb.CameraViewProjUnjittered = fb.GetCameraViewProjUnjittered();
-	cb.CameraPreviousViewProjUnjittered = fb.GetCameraPreviousViewProjUnjittered();
-	cb.CameraView = fb.GetCameraView();
-	cb.CameraPosAdjust = fb.GetCameraPosAdjust();
-	cb.CameraPreviousPosAdjust = fb.GetCameraPreviousPosAdjust();
-	RefreshShellGridPlacement(cb);
-	cb.SeamRampInv = 0.0f;
-	int seamMinX, seamMinY, seamMaxX, seamMaxY;
-	if (LoadedCellSquare(seamMinX, seamMinY, seamMaxX, seamMaxY))
-		SetShellSeamBounds(cb, seamMinX, seamMinY, seamMaxX, seamMaxY);
-	cb.DeformInvWorldSize = 1.0f / deformWorldSize;
-	cb.ObjectHeightCenter = heightWindowCenter;
-	cb.ObjectHeightHalfExtent = ObjectRasterHalfExtent();
-	cb.BermBakeActive = bermFieldTexture ? 1.0f : 0.0f;
-	cb.UndulationFieldWindow = { undulationFieldCenter.x, undulationFieldCenter.y,
-		1.0f / kUndulationFieldHalfExtent,
-		undulationFieldValid ? 1.0f : 0.0f };
-	cb.ExclusionFieldWindow = { exclusionFieldCenter.x, exclusionFieldCenter.y,
-		1.0f / kExclusionFieldHalfExtent,
-		exclusionFieldValid ? 1.0f : 0.0f };
-	const auto mapDim = [](const Texture2D* a_tex) { return (a_tex && a_tex->srv) ? float(a_tex->desc.Width) : 0.0f; };
-	cb.FieldDims = { mapDim(deformationTextures[0]), mapDim(bermFieldTexture), mapDim(heightBottomFiltered), mapDim(exclusionFieldTexture) };
-	cb.TessScreen = { ShellTessTargetRenderPx(), shellDrawViewport.Width * 0.5f, shellDrawViewport.Height * 0.5f, shellDrawViewport.MaxDepth - shellDrawViewport.MinDepth };
+	SetShellCamera(cb);
+	PlaceShellFields(cb);
+	cb.TessScreen.w = shellDrawViewport.MaxDepth - shellDrawViewport.MinDepth;
 	shellCB->Update(cb);
 
 	struct StageBinds
@@ -875,7 +823,7 @@ void SnowDeformation::DrawShellEarlyPrepass()
 	ID3D11ShaderResourceView* fineSRV = (shellFineValid && shellTerrainFine) ? shellTerrainFine->srv.get() : nullptr;
 	ID3D11ShaderResourceView* waterSRVs[2] = { ShellWaterSRV(), waterHeightTexture ? waterHeightTexture->srv.get() : nullptr };
 	ID3D11ShaderResourceView* waterNearSRV = waterNearTexture && waterNearTexture->srv ? waterNearTexture->srv.get() : nullptr;
-	ID3D11ShaderResourceView* untouchedSRV = untouchedTilesSRV.get();
+	ID3D11ShaderResourceView* untouchedSRV = untouchedTiles ? untouchedTiles->srv.get() : nullptr;
 	ID3D11ShaderResourceView* exclusionSRV = GetExclusionFieldSRV();
 	ID3D11SamplerState* snowSampler = shellSnowSampler.get();
 
@@ -1079,9 +1027,9 @@ void SnowDeformation::DispatchSssDepth(bool a_restore, const char* a_pass)
 	context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
 	context->CSSetShader(cs, nullptr, 0);
 	if (tiled) {
-		ID3D11ShaderResourceView* tileSRV = shellTileListSRV.get();
+		ID3D11ShaderResourceView* tileSRV = shellTiles->SRV();
 		context->CSSetShaderResources(3, 1, &tileSRV);
-		context->DispatchIndirect(shellTileArgs.get(), 0);
+		context->DispatchIndirect(shellTileArgs->resource.get(), 0);
 	} else {
 		context->Dispatch((rectData.Extent[0] + 7) / 8, (rectData.Extent[1] + 7) / 8, 1);
 	}
@@ -1115,15 +1063,9 @@ void SnowDeformation::DrawShell()
 
 	auto context = globals::d3d::context;
 	auto renderer = globals::game::renderer;
-	auto& fb = globals::game::frameBufferCached;
 
 	ShellCB cbData{};
-	cbData.CameraViewProj = fb.GetCameraViewProj();
-	cbData.CameraViewProjUnjittered = fb.GetCameraViewProjUnjittered();
-	cbData.CameraPreviousViewProjUnjittered = fb.GetCameraPreviousViewProjUnjittered();
-	cbData.CameraView = fb.GetCameraView();
-	cbData.CameraPosAdjust = fb.GetCameraPosAdjust();
-	cbData.CameraPreviousPosAdjust = fb.GetCameraPreviousPosAdjust();
+	SetShellCamera(cbData);
 
 	RefreshShellGridPlacement(cbData);
 
@@ -1374,7 +1316,7 @@ void SnowDeformation::DrawShell()
 	ID3D11ShaderResourceView* bermSRV = GetBermFieldSRV();
 	context->VSSetShaderResources(14, 1, &bermSRV);
 	context->PSSetShaderResources(14, 1, &bermSRV);
-	ID3D11ShaderResourceView* untouchedSRV = untouchedTilesSRV.get();
+	ID3D11ShaderResourceView* untouchedSRV = untouchedTiles ? untouchedTiles->srv.get() : nullptr;
 	context->PSSetShaderResources(kUntouchedTilesSlot, 1, &untouchedSRV);
 	ID3D11ShaderResourceView* undulationSRV = GetUndulationFieldSRV();
 	context->VSSetShaderResources(29, 1, &undulationSRV);
@@ -1628,9 +1570,9 @@ void SnowDeformation::DrawShell()
 			context->CSSetShader(cs, nullptr, 0);
 			globals::profiler->BeginPass("SnowDeformation::Ground - Depth & Mask Copies");
 			if (tiled) {
-				ID3D11ShaderResourceView* tileSRV = shellTileListSRV.get();
+				ID3D11ShaderResourceView* tileSRV = shellTiles->SRV();
 				context->CSSetShaderResources(3, 1, &tileSRV);
-				context->DispatchIndirect(shellTileArgs.get(), 0);
+				context->DispatchIndirect(shellTileArgs->resource.get(), 0);
 				tileSRV = nullptr;
 				context->CSSetShaderResources(3, 1, &tileSRV);
 			} else {

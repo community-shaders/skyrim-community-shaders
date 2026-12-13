@@ -12,6 +12,10 @@ ID3D11DeviceChild* SD_CompileShader(const wchar_t* a_path, const char* a_target,
 uint32_t SD_PositionBytes(uint64_t a_descKey, const RE::BSGraphics::VertexDesc& a_desc);
 /** @brief A one-mip 2D texture with an SRV, UAV and RTV for each of those bind flags in a_bind. */
 Texture2D* SD_MakeTexture2D(UINT a_width, UINT a_height, DXGI_FORMAT a_format, const char* a_name, UINT a_bind = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+/** @brief A uint tile list of a_count elements with an SRV and a UAV. */
+std::unique_ptr<StructuredBuffer> SD_MakeTileList(UINT a_count, const char* a_name);
+/** @brief A zeroed indirect-args buffer of a_words uints with a raw UAV. */
+std::unique_ptr<Buffer> SD_MakeArgsBuffer(UINT a_words, const char* a_name);
 
 struct SnowDeformation : Feature
 {
@@ -454,35 +458,18 @@ public:
 	/** @brief Fills stampTileScratch with the deduped physical tiles the stamp inputs touch (wrap-aware). Returns the count, or UINT32_MAX on overflow past kStampTileCap. */
 	uint32_t BuildStampTileList(const PerFrame& a_data);
 
-	winrt::com_ptr<ID3D11Texture2D> occupancyTexture;
-	winrt::com_ptr<ID3D11UnorderedAccessView> occupancyUAV;
-	winrt::com_ptr<ID3D11ShaderResourceView> occupancySRV;
-	winrt::com_ptr<ID3D11Buffer> evolveTileBuffer;
-	winrt::com_ptr<ID3D11UnorderedAccessView> evolveTileUAV;
-	winrt::com_ptr<ID3D11ShaderResourceView> evolveTileSRV;
-	winrt::com_ptr<ID3D11Buffer> evolveArgsBuffer;
-	winrt::com_ptr<ID3D11UnorderedAccessView> evolveArgsUAV;
-	winrt::com_ptr<ID3D11Buffer> snapshotTileBuffer;
-	winrt::com_ptr<ID3D11UnorderedAccessView> snapshotTileUAV;
-	winrt::com_ptr<ID3D11ShaderResourceView> snapshotTileSRV;
-	winrt::com_ptr<ID3D11Buffer> snapshotArgsBuffer;
-	winrt::com_ptr<ID3D11UnorderedAccessView> snapshotArgsUAV;
+	std::unique_ptr<Texture2D> occupancy;
+	std::unique_ptr<StructuredBuffer> evolveTiles;
+	std::unique_ptr<Buffer> evolveArgs;
+	std::unique_ptr<StructuredBuffer> snapshotTiles;
+	std::unique_ptr<Buffer> snapshotArgs;
 	bool tileGridsNeedInit = true;
 
-	winrt::com_ptr<ID3D11Texture2D> bermDirtyTexture;
-	winrt::com_ptr<ID3D11UnorderedAccessView> bermDirtyUAV;
-	winrt::com_ptr<ID3D11ShaderResourceView> bermDirtySRV;
-	winrt::com_ptr<ID3D11Buffer> bermTileBuffer;
-	winrt::com_ptr<ID3D11UnorderedAccessView> bermTileUAV;
-	winrt::com_ptr<ID3D11ShaderResourceView> bermTileSRV;
-	winrt::com_ptr<ID3D11Buffer> bermArgsBuffer;
-	winrt::com_ptr<ID3D11UnorderedAccessView> bermArgsUAV;
-	winrt::com_ptr<ID3D11Texture2D> bermOccupancyTexture;
-	winrt::com_ptr<ID3D11UnorderedAccessView> bermOccupancyUAV;
-	winrt::com_ptr<ID3D11ShaderResourceView> bermOccupancySRV;
-	winrt::com_ptr<ID3D11Texture2D> untouchedTilesTexture;
-	winrt::com_ptr<ID3D11UnorderedAccessView> untouchedTilesUAV;
-	winrt::com_ptr<ID3D11ShaderResourceView> untouchedTilesSRV;
+	std::unique_ptr<Texture2D> bermDirty;
+	std::unique_ptr<StructuredBuffer> bermTiles;
+	std::unique_ptr<Buffer> bermArgs;
+	std::unique_ptr<Texture2D> bermOccupancy;
+	std::unique_ptr<Texture2D> untouchedTiles;
 
 	struct ArrivalRect
 	{
@@ -763,12 +750,9 @@ public:
 	Texture2D* shellTileFlags = nullptr;
 	winrt::com_ptr<ID3D11PixelShader> shellFillPSClaimTiles;
 	ID3D11PixelShader* GetShellFillPSClaimTiles();
-	winrt::com_ptr<ID3D11Buffer> shellTileList;
-	winrt::com_ptr<ID3D11ShaderResourceView> shellTileListSRV;
-	winrt::com_ptr<ID3D11UnorderedAccessView> shellTileListUAV;
+	std::unique_ptr<StructuredBuffer> shellTiles;
 	// Dispatch arguments at byte 0, instanced-draw arguments at byte 16.
-	winrt::com_ptr<ID3D11Buffer> shellTileArgs;
-	winrt::com_ptr<ID3D11UnorderedAccessView> shellTileArgsUAV;
+	std::unique_ptr<Buffer> shellTileArgs;
 	uint32_t shellTileCount = 0;
 	uint32_t shellTilesFrame = UINT32_MAX;
 	winrt::com_ptr<ID3D11VertexShader> shellFillTilesVS;
@@ -1411,6 +1395,8 @@ public:
 	bool LandscapeSnowRefresh();
 	/** @brief The shell surface's grid and field windows for this frame, around a_cb's camera: DrawShellEarlyPrepass's recipe. */
 	void PlaceShellFields(ShellCB& a_cb);
+	/** @brief Copies this frame's camera matrices and positions into a_cb. */
+	static void SetShellCamera(ShellCB& a_cb);
 	static constexpr uint32_t kShellSurfaceSRVs = 59;
 	void LandscapeSurfaceSRVs(ID3D11ShaderResourceView** a_srvs);
 	/** @brief The ground snow can draw this frame: the replay's shaders are ready and this frame's depth prepass has been captured. Counts the frames that wanted it and drew no ground. */

@@ -94,7 +94,7 @@ namespace
 bool SnowDeformation::UpdateMarchCaches(const ShellCB& a_cb)
 {
 	auto* deform = deformationTextures[0];
-	if (!deform || !deform->srv || !bermFieldTexture || !bermFieldTexture->srv || !bermTileSRV || !bermArgsBuffer || !shellTerrainTexture || !shellTerrainTexture->srv ||
+	if (!deform || !deform->srv || !bermFieldTexture || !bermFieldTexture->srv || !bermTiles || !bermArgs || !shellTerrainTexture || !shellTerrainTexture->srv ||
 		!heightBottomFiltered) {
 		marchCacheValid = false;
 		marchFarValid = false;
@@ -181,7 +181,7 @@ bool SnowDeformation::UpdateMarchCaches(const ShellCB& a_cb)
 	auto context = globals::d3d::context;
 	globals::profiler->BeginPass("SnowDeformation::Ground - March Cache");
 	ID3D11Buffer* cbs[3] = { shellCB->CB(), nullptr, marchCacheCB->CB() };
-	ID3D11ShaderResourceView* tileSRV = bermTileSRV.get();
+	ID3D11ShaderResourceView* tileSRV = bermTiles->SRV();
 	context->CSSetShaderResources(kMarchTilesSlot, 1, &tileSRV);
 	ID3D11ShaderResourceView* deformSRV = deform->srv.get();
 	ID3D11ShaderResourceView* bermSRV = bermFieldTexture->srv.get();
@@ -215,7 +215,7 @@ bool SnowDeformation::UpdateMarchCaches(const ShellCB& a_cb)
 	setUAV(marchHeight[0]);
 	if (tiles) {
 		context->CSSetShader(marchHeightCS[kGroundTilesCS], nullptr, 0);
-		context->DispatchIndirect(bermArgsBuffer.get(), 0);
+		context->DispatchIndirect(bermArgs->resource.get(), 0);
 	}
 	rowsDispatch(kGroundRowsCS, dim, nearStart, nearRows);
 	if (farCache) {
@@ -233,7 +233,7 @@ bool SnowDeformation::UpdateMarchCaches(const ShellCB& a_cb)
 		sunBand.Sun = sunCB;
 		marchCacheCB->Update(sunBand);
 		context->CSSetShader(marchHeightCS[kSunTilesCS], nullptr, 0);
-		context->DispatchIndirect(bermArgsBuffer.get(), 0);
+		context->DispatchIndirect(bermArgs->resource.get(), 0);
 	}
 	rowsDispatch(kSunRowsCS, dim, sunStart, sunRows);
 

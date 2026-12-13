@@ -63,6 +63,29 @@ Texture2D* SD_MakeTexture2D(UINT a_width, UINT a_height, DXGI_FORMAT a_format, c
 	return texture;
 }
 
+std::unique_ptr<StructuredBuffer> SD_MakeTileList(UINT a_count, const char* a_name)
+{
+	auto list = std::make_unique<StructuredBuffer>(StructuredBufferDesc<uint32_t>(uint64_t(a_count)), a_count, a_name);
+	list->CreateSRV();
+	list->CreateUAV();
+	return list;
+}
+
+std::unique_ptr<Buffer> SD_MakeArgsBuffer(UINT a_words, const char* a_name)
+{
+	const D3D11_BUFFER_DESC desc{
+		.ByteWidth = a_words * UINT(sizeof(uint32_t)),
+		.Usage = D3D11_USAGE_DEFAULT,
+		.BindFlags = D3D11_BIND_UNORDERED_ACCESS,
+		.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS | D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS
+	};
+	const std::vector<uint32_t> zero(a_words);
+	D3D11_SUBRESOURCE_DATA init{ zero.data() };
+	auto args = std::make_unique<Buffer>(desc, &init, a_name);
+	args->CreateUAV({ .Format = DXGI_FORMAT_R32_TYPELESS, .ViewDimension = D3D11_UAV_DIMENSION_BUFFER, .Buffer = { .FirstElement = 0, .NumElements = a_words, .Flags = D3D11_BUFFER_UAV_FLAG_RAW } });
+	return args;
+}
+
 void SnowDeformation::CreateDeformationTextures()
 {
 	for (uint i = 0; i < 2; i++) {
@@ -88,92 +111,17 @@ void SnowDeformation::CreateDeformationTextures()
 	bodyReachTexture = SD_MakeTexture2D(deformMapDim, deformMapDim, DXGI_FORMAT_R8_UNORM, "SnowDeformation::BodyReach");
 	globals::d3d::context->ClearUnorderedAccessViewFloat(bodyReachTexture->uav.get(), zero);
 
-	{
-		auto device = globals::d3d::device;
-		const uint tiles = deformMapDim / 8;
-
-		occupancyTexture = nullptr;
-		occupancyUAV = nullptr;
-		occupancySRV = nullptr;
-		D3D11_TEXTURE2D_DESC occDesc{};
-		occDesc.Width = tiles;
-		occDesc.Height = tiles;
-		occDesc.MipLevels = 1;
-		occDesc.ArraySize = 1;
-		occDesc.Format = DXGI_FORMAT_R8_UINT;
-		occDesc.SampleDesc.Count = 1;
-		occDesc.Usage = D3D11_USAGE_DEFAULT;
-		occDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-		DX::ThrowIfFailed(device->CreateTexture2D(&occDesc, nullptr, occupancyTexture.put()));
-		Util::SetResourceName(occupancyTexture.get(), "SnowDeformation::TileOccupancy");
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(occupancyTexture.get(), nullptr, occupancyUAV.put()));
-		Util::SetResourceName(occupancyUAV.get(), "SnowDeformation::TileOccupancy UAV");
-		DX::ThrowIfFailed(device->CreateShaderResourceView(occupancyTexture.get(), nullptr, occupancySRV.put()));
-		Util::SetResourceName(occupancySRV.get(), "SnowDeformation::TileOccupancy SRV");
-
-		evolveTileBuffer = nullptr;
-		evolveTileUAV = nullptr;
-		evolveTileSRV = nullptr;
-		D3D11_BUFFER_DESC listDesc = StructuredBufferDesc<uint32_t>(uint64_t(tiles * tiles + 1));
-		DX::ThrowIfFailed(device->CreateBuffer(&listDesc, nullptr, evolveTileBuffer.put()));
-		Util::SetResourceName(evolveTileBuffer.get(), "SnowDeformation::EvolveTiles");
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(evolveTileBuffer.get(), nullptr, evolveTileUAV.put()));
-		Util::SetResourceName(evolveTileUAV.get(), "SnowDeformation::EvolveTiles UAV");
-		DX::ThrowIfFailed(device->CreateShaderResourceView(evolveTileBuffer.get(), nullptr, evolveTileSRV.put()));
-		Util::SetResourceName(evolveTileSRV.get(), "SnowDeformation::EvolveTiles SRV");
-
-		snapshotTileBuffer = nullptr;
-		snapshotTileUAV = nullptr;
-		snapshotTileSRV = nullptr;
-		DX::ThrowIfFailed(device->CreateBuffer(&listDesc, nullptr, snapshotTileBuffer.put()));
-		Util::SetResourceName(snapshotTileBuffer.get(), "SnowDeformation::SnapshotTiles");
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(snapshotTileBuffer.get(), nullptr, snapshotTileUAV.put()));
-		Util::SetResourceName(snapshotTileUAV.get(), "SnowDeformation::SnapshotTiles UAV");
-		DX::ThrowIfFailed(device->CreateShaderResourceView(snapshotTileBuffer.get(), nullptr, snapshotTileSRV.put()));
-		Util::SetResourceName(snapshotTileSRV.get(), "SnowDeformation::SnapshotTiles SRV");
-
-		bermDirtyTexture = nullptr;
-		bermDirtyUAV = nullptr;
-		bermDirtySRV = nullptr;
-		DX::ThrowIfFailed(device->CreateTexture2D(&occDesc, nullptr, bermDirtyTexture.put()));
-		Util::SetResourceName(bermDirtyTexture.get(), "SnowDeformation::BermDirty");
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(bermDirtyTexture.get(), nullptr, bermDirtyUAV.put()));
-		Util::SetResourceName(bermDirtyUAV.get(), "SnowDeformation::BermDirty UAV");
-		DX::ThrowIfFailed(device->CreateShaderResourceView(bermDirtyTexture.get(), nullptr, bermDirtySRV.put()));
-		Util::SetResourceName(bermDirtySRV.get(), "SnowDeformation::BermDirty SRV");
-
-		bermTileBuffer = nullptr;
-		bermTileUAV = nullptr;
-		bermTileSRV = nullptr;
-		DX::ThrowIfFailed(device->CreateBuffer(&listDesc, nullptr, bermTileBuffer.put()));
-		Util::SetResourceName(bermTileBuffer.get(), "SnowDeformation::BermTiles");
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(bermTileBuffer.get(), nullptr, bermTileUAV.put()));
-		Util::SetResourceName(bermTileUAV.get(), "SnowDeformation::BermTiles UAV");
-		DX::ThrowIfFailed(device->CreateShaderResourceView(bermTileBuffer.get(), nullptr, bermTileSRV.put()));
-		Util::SetResourceName(bermTileSRV.get(), "SnowDeformation::BermTiles SRV");
-
-		bermOccupancyTexture = nullptr;
-		bermOccupancyUAV = nullptr;
-		bermOccupancySRV = nullptr;
-		DX::ThrowIfFailed(device->CreateTexture2D(&occDesc, nullptr, bermOccupancyTexture.put()));
-		Util::SetResourceName(bermOccupancyTexture.get(), "SnowDeformation::BermOccupancy");
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(bermOccupancyTexture.get(), nullptr, bermOccupancyUAV.put()));
-		Util::SetResourceName(bermOccupancyUAV.get(), "SnowDeformation::BermOccupancy UAV");
-		DX::ThrowIfFailed(device->CreateShaderResourceView(bermOccupancyTexture.get(), nullptr, bermOccupancySRV.put()));
-		Util::SetResourceName(bermOccupancySRV.get(), "SnowDeformation::BermOccupancy SRV");
-
-		untouchedTilesTexture = nullptr;
-		untouchedTilesUAV = nullptr;
-		untouchedTilesSRV = nullptr;
-		DX::ThrowIfFailed(device->CreateTexture2D(&occDesc, nullptr, untouchedTilesTexture.put()));
-		Util::SetResourceName(untouchedTilesTexture.get(), "SnowDeformation::UntouchedTiles");
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(untouchedTilesTexture.get(), nullptr, untouchedTilesUAV.put()));
-		Util::SetResourceName(untouchedTilesUAV.get(), "SnowDeformation::UntouchedTiles UAV");
-		DX::ThrowIfFailed(device->CreateShaderResourceView(untouchedTilesTexture.get(), nullptr, untouchedTilesSRV.put()));
-		Util::SetResourceName(untouchedTilesSRV.get(), "SnowDeformation::UntouchedTiles SRV");
-
-		tileGridsNeedInit = true;
-	}
+	const uint tiles = deformMapDim / 8;
+	auto tileGrid = [tiles](const char* a_name) { return std::unique_ptr<Texture2D>(SD_MakeTexture2D(tiles, tiles, DXGI_FORMAT_R8_UINT, a_name)); };
+	occupancy = tileGrid("SnowDeformation::TileOccupancy");
+	bermDirty = tileGrid("SnowDeformation::BermDirty");
+	bermOccupancy = tileGrid("SnowDeformation::BermOccupancy");
+	untouchedTiles = tileGrid("SnowDeformation::UntouchedTiles");
+	// Element 0 holds the count, so a list has room for every tile after it.
+	evolveTiles = SD_MakeTileList(tiles * tiles + 1, "SnowDeformation::EvolveTiles");
+	snapshotTiles = SD_MakeTileList(tiles * tiles + 1, "SnowDeformation::SnapshotTiles");
+	bermTiles = SD_MakeTileList(tiles * tiles + 1, "SnowDeformation::BermTiles");
+	tileGridsNeedInit = true;
 }
 
 void SnowDeformation::SetupResources()
@@ -220,32 +168,11 @@ void SnowDeformation::SetupResources()
 		tileSrvDesc.Buffer.NumElements = kStampTileCap;
 		DX::ThrowIfFailed(device->CreateShaderResourceView(stampTileBuffer.get(), &tileSrvDesc, stampTileSRV.put()));
 		Util::SetResourceName(stampTileSRV.get(), "SnowDeformation::StampTiles SRV");
-
-		D3D11_BUFFER_DESC argsDesc{};
-		argsDesc.ByteWidth = 5 * sizeof(uint32_t);
-		argsDesc.Usage = D3D11_USAGE_DEFAULT;
-		argsDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-		argsDesc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS | D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-		const uint32_t argsZero[5] = {};
-		const D3D11_SUBRESOURCE_DATA argsInit{ argsZero, 0, 0 };
-		DX::ThrowIfFailed(device->CreateBuffer(&argsDesc, &argsInit, evolveArgsBuffer.put()));
-		Util::SetResourceName(evolveArgsBuffer.get(), "SnowDeformation::EvolveArgs");
-		D3D11_UNORDERED_ACCESS_VIEW_DESC argsUavDesc{};
-		argsUavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
-		argsUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-		argsUavDesc.Buffer.NumElements = 5;
-		argsUavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(evolveArgsBuffer.get(), &argsUavDesc, evolveArgsUAV.put()));
-		Util::SetResourceName(evolveArgsUAV.get(), "SnowDeformation::EvolveArgs UAV");
-		DX::ThrowIfFailed(device->CreateBuffer(&argsDesc, &argsInit, bermArgsBuffer.put()));
-		Util::SetResourceName(bermArgsBuffer.get(), "SnowDeformation::BermArgs");
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(bermArgsBuffer.get(), &argsUavDesc, bermArgsUAV.put()));
-		Util::SetResourceName(bermArgsUAV.get(), "SnowDeformation::BermArgs UAV");
-		DX::ThrowIfFailed(device->CreateBuffer(&argsDesc, &argsInit, snapshotArgsBuffer.put()));
-		Util::SetResourceName(snapshotArgsBuffer.get(), "SnowDeformation::SnapshotArgs");
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(snapshotArgsBuffer.get(), &argsUavDesc, snapshotArgsUAV.put()));
-		Util::SetResourceName(snapshotArgsUAV.get(), "SnowDeformation::SnapshotArgs UAV");
 	}
+	// Three dispatch-args words, then the scan's running count and finished-group counter (ScanFinish).
+	evolveArgs = SD_MakeArgsBuffer(5, "SnowDeformation::EvolveArgs");
+	bermArgs = SD_MakeArgsBuffer(5, "SnowDeformation::BermArgs");
+	snapshotArgs = SD_MakeArgsBuffer(5, "SnowDeformation::SnapshotArgs");
 
 	exclusionFieldTexture = SD_MakeTexture2D(kExclusionFieldDim, kExclusionFieldDim, DXGI_FORMAT_R8G8_UNORM, "SnowDeformation::ExclusionField");
 	exclusionFieldCB = new ConstantBuffer(ConstantBufferDesc<ExclusionFieldCB>(), "SnowDeformation::ExclusionFieldCB");
@@ -858,19 +785,19 @@ void SnowDeformation::PrepassSimulation()
 
 			if (tileGridsNeedInit) {
 				const UINT allDirty[4] = { 1, 1, 1, 1 };
-				context->ClearUnorderedAccessViewUint(occupancyUAV.get(), allDirty);
-				context->ClearUnorderedAccessViewUint(bermDirtyUAV.get(), allDirty);
-				context->ClearUnorderedAccessViewUint(bermOccupancyUAV.get(), allDirty);
+				context->ClearUnorderedAccessViewUint(occupancy->uav.get(), allDirty);
+				context->ClearUnorderedAccessViewUint(bermDirty->uav.get(), allDirty);
+				context->ClearUnorderedAccessViewUint(bermOccupancy->uav.get(), allDirty);
 				const UINT allTouched[4] = { 0, 0, 0, 0 };
-				context->ClearUnorderedAccessViewUint(untouchedTilesUAV.get(), allTouched);
+				context->ClearUnorderedAccessViewUint(untouchedTiles->uav.get(), allTouched);
 				tileGridsNeedInit = false;
 			}
 
 			ID3D11UnorderedAccessView* uavs[] = { map->uav.get(), deformActivityUAV.get(),
 				nullptr,
-				occupancyUAV.get() };
+				occupancy->uav.get() };
 			context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
-			ID3D11UnorderedAccessView* dirtyUAV = bermDirtyUAV.get();
+			ID3D11UnorderedAccessView* dirtyUAV = bermDirty->uav.get();
 			context->CSSetUnorderedAccessViews(6, 1, &dirtyUAV, nullptr);
 			ID3D11UnorderedAccessView* nullReachUAV = nullptr;
 			ID3D11UnorderedAccessView* reachUAV = bodyReachTexture ? bodyReachTexture->uav.get() : nullptr;
@@ -892,34 +819,34 @@ void SnowDeformation::PrepassSimulation()
 				ID3D11UnorderedAccessView* nullUav = nullptr;
 				context->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
 				context->CSSetUnorderedAccessViews(3, 1, &nullUav, nullptr);
-				ID3D11ShaderResourceView* occSRV = occupancySRV.get();
+				ID3D11ShaderResourceView* occSRV = occupancy->srv.get();
 				context->CSSetShaderResources(4, 1, &occSRV);
 				const uint tilesPerAxis = deformMapDim / 8;
 				globals::profiler->BeginPass("SnowDeformation::Trails - Map Update");
 				auto* scanSnapshotCS = GetSnowCS(kDeformationScanSnapshotCS);
 				auto* snapshotCS = GetSnowCS(kDeformationSnapshotCS);
-				if (scanSnapshotCS && snapshotCS && snapshotTileUAV && snapshotTileSRV && snapshotArgsUAV) {
-					ID3D11UnorderedAccessView* snapUAVs[2] = { snapshotTileUAV.get(), snapshotArgsUAV.get() };
+				if (scanSnapshotCS && snapshotCS && snapshotTiles && snapshotArgs) {
+					ID3D11UnorderedAccessView* snapUAVs[2] = { snapshotTiles->UAV(), snapshotArgs->uav.get() };
 					context->CSSetUnorderedAccessViews(4, 2, snapUAVs, nullptr);
 					context->CSSetShader(scanSnapshotCS, nullptr, 0);
 					context->Dispatch((tilesPerAxis + 7) / 8, (tilesPerAxis + 7) / 8, 1);
 					ID3D11UnorderedAccessView* nullSnapUAVs[2] = { nullptr, nullptr };
 					context->CSSetUnorderedAccessViews(4, 2, nullSnapUAVs, nullptr);
 					ID3D11ShaderResourceView* mapSRV = map->srv.get();
-					ID3D11ShaderResourceView* snapListSRV = snapshotTileSRV.get();
+					ID3D11ShaderResourceView* snapListSRV = snapshotTiles->SRV();
 					context->CSSetShaderResources(0, 1, &mapSRV);
 					context->CSSetShaderResources(3, 1, &snapListSRV);
 					ID3D11UnorderedAccessView* scratchUAV = scratch->uav.get();
 					context->CSSetUnorderedAccessViews(0, 1, &scratchUAV, nullptr);
 					context->CSSetShader(snapshotCS, nullptr, 0);
-					context->DispatchIndirect(snapshotArgsBuffer.get(), 0);
+					context->DispatchIndirect(snapshotArgs->resource.get(), 0);
 					context->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
 					ID3D11ShaderResourceView* nullSRV = nullptr;
 					context->CSSetShaderResources(0, 1, &nullSRV);
 				}
 				globals::profiler->EndPass();
 
-				ID3D11UnorderedAccessView* scanUAVs[2] = { evolveTileUAV.get(), evolveArgsUAV.get() };
+				ID3D11UnorderedAccessView* scanUAVs[2] = { evolveTiles->UAV(), evolveArgs->uav.get() };
 				context->CSSetUnorderedAccessViews(4, 2, scanUAVs, nullptr);
 				context->CSSetShader(GetSnowCS(kDeformationScanEvolveCS), nullptr, 0);
 				globals::profiler->BeginPass("SnowDeformation::Trails - Map Update");
@@ -930,14 +857,14 @@ void SnowDeformation::PrepassSimulation()
 				ID3D11ShaderResourceView* nullOcc = nullptr;
 				context->CSSetShaderResources(4, 1, &nullOcc);
 
-				ID3D11ShaderResourceView* listSRV = evolveTileSRV.get();
+				ID3D11ShaderResourceView* listSRV = evolveTiles->SRV();
 				ID3D11ShaderResourceView* scratchSrv = scratch->srv.get();
 				context->CSSetShaderResources(0, 1, &scratchSrv);
 				context->CSSetShaderResources(3, 1, &listSRV);
 				context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
 				context->CSSetShader(GetSnowCS(kDeformationEvolveCS), nullptr, 0);
 				globals::profiler->BeginPass("SnowDeformation::Trails - Map Update");
-				context->DispatchIndirect(evolveArgsBuffer.get(), 0);
+				context->DispatchIndirect(evolveArgs->resource.get(), 0);
 				globals::profiler->EndPass();
 			} else {
 				globals::profiler->MarkPassSkipped("SnowDeformation::Trails - Map Update");
@@ -999,11 +926,11 @@ void SnowDeformation::PrepassSimulation()
 			globals::profiler->BeginPass("SnowDeformation::Trails - Map Update");
 			ID3D11UnorderedAccessView* nullUav = nullptr;
 			context->CSSetUnorderedAccessViews(6, 1, &nullUav, nullptr);
-			ID3D11ShaderResourceView* dirtySRV = bermDirtySRV.get();
+			ID3D11ShaderResourceView* dirtySRV = bermDirty->srv.get();
 			context->CSSetShaderResources(6, 1, &dirtySRV);
-			ID3D11UnorderedAccessView* bermArgs = bermArgsUAV.get();
-			context->CSSetUnorderedAccessViews(5, 1, &bermArgs, nullptr);
-			ID3D11UnorderedAccessView* bermListUAV = bermTileUAV.get();
+			ID3D11UnorderedAccessView* bermArgsUAV = bermArgs->uav.get();
+			context->CSSetUnorderedAccessViews(5, 1, &bermArgsUAV, nullptr);
+			ID3D11UnorderedAccessView* bermListUAV = bermTiles->UAV();
 			context->CSSetUnorderedAccessViews(7, 1, &bermListUAV, nullptr);
 			context->CSSetShader(GetSnowCS(kDeformationScanBermCS), nullptr, 0);
 			const uint tilesPerAxis = deformMapDim / 8;
@@ -1015,22 +942,22 @@ void SnowDeformation::PrepassSimulation()
 
 			if (auto* bermCS = GetSnowCS(kBermFieldTiledCS)) {
 				context->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
-				ID3D11ShaderResourceView* bermSrvs[2] = { map->srv.get(), bermTileSRV.get() };
+				ID3D11ShaderResourceView* bermSrvs[2] = { map->srv.get(), bermTiles->SRV() };
 				context->CSSetShaderResources(0, ARRAYSIZE(bermSrvs), bermSrvs);
 				ID3D11UnorderedAccessView* bermUavs[] = { bermFieldTexture->uav.get() };
 				context->CSSetUnorderedAccessViews(0, ARRAYSIZE(bermUavs), bermUavs, nullptr);
-				ID3D11UnorderedAccessView* bermOccUAV = bermOccupancyUAV.get();
+				ID3D11UnorderedAccessView* bermOccUAV = bermOccupancy->uav.get();
 				context->CSSetUnorderedAccessViews(2, 1, &bermOccUAV, nullptr);
-				ID3D11UnorderedAccessView* dirtyUAV = bermDirtyUAV.get();
+				ID3D11UnorderedAccessView* dirtyUAV = bermDirty->uav.get();
 				context->CSSetUnorderedAccessViews(6, 1, &dirtyUAV, nullptr);
 				context->CSSetShader(bermCS, nullptr, 0);
-				context->DispatchIndirect(bermArgsBuffer.get(), 0);
+				context->DispatchIndirect(bermArgs->resource.get(), 0);
 				bermBakeSeq++;
 				context->CSSetUnorderedAccessViews(2, 1, &nullUav, nullptr);
 				context->CSSetUnorderedAccessViews(6, 1, &nullUav, nullptr);
 			} else {
 				const UINT zeroMarks[4] = { 0, 0, 0, 0 };
-				context->ClearUnorderedAccessViewUint(bermDirtyUAV.get(), zeroMarks);
+				context->ClearUnorderedAccessViewUint(bermDirty->uav.get(), zeroMarks);
 			}
 			globals::profiler->EndPass();
 
@@ -1038,9 +965,9 @@ void SnowDeformation::PrepassSimulation()
 				globals::profiler->BeginPass("SnowDeformation::Trails - Map Update");
 				ID3D11UnorderedAccessView* nullTileUavs[4] = {};
 				context->CSSetUnorderedAccessViews(0, 4, nullTileUavs, nullptr);
-				ID3D11ShaderResourceView* occSrvs[2] = { occupancySRV.get(), bermOccupancySRV.get() };
+				ID3D11ShaderResourceView* occSrvs[2] = { occupancy->srv.get(), bermOccupancy->srv.get() };
 				context->CSSetShaderResources(3, 2, occSrvs);
-				ID3D11UnorderedAccessView* untouchedUAV = untouchedTilesUAV.get();
+				ID3D11UnorderedAccessView* untouchedUAV = untouchedTiles->uav.get();
 				context->CSSetUnorderedAccessViews(3, 1, &untouchedUAV, nullptr);
 				context->CSSetShader(untouchedCS, nullptr, 0);
 				const uint tileGroups = (deformMapDim / 8 + 7) / 8;

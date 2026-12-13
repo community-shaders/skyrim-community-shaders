@@ -25,6 +25,7 @@ static const float2 kSlumpAxis[SLUMP_AXES] = {
 #define SLUMP_SPEED 0.5
 #define SLUMP_FLOOR_NOISE 0.45
 #define SLUMP_NOISE_CELL 80.0
+#define SLUMP_NOISE_TORUS 512.0
 // How fast thin snow between two trails settles.
 static const float kSlumpRate = 0.1;
 // Pass-clock ticks (half seconds) without a body before a texel's next print starts a new pass.
@@ -146,23 +147,6 @@ void ActivityPublish(uint GIdx)
 	}
 }
 
-float StampNoiseHash(float2 cell)
-{
-	cell -= 512.0 * floor(cell / 512.0);
-	float3 p3 = frac(float3(cell.x, cell.y, cell.x) * float3(0.1031, 0.1030, 0.0973));
-	p3 += dot(p3, p3.yzx + 33.33);
-	return frac((p3.x + p3.y) * p3.z);
-}
-
-float StampNoise(float2 p)
-{
-	float2 i = floor(p);
-	float2 f = frac(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return lerp(lerp(StampNoiseHash(i), StampNoiseHash(i + float2(1, 0)), f.x),
-		lerp(StampNoiseHash(i + float2(0, 1)), StampNoiseHash(i + float2(1, 1)), f.x), f.y);
-}
-
 float SlumpTap(int2 p, int2 dims)
 {
 	if (any(p < 0) || any(p >= dims))
@@ -240,7 +224,7 @@ bool EvolveTexel(uint2 phys)
 				if (gate > SLUMP_MIN_SUPPORT)
 					slumpTarget = max(slumpTarget, axisTarget);
 			}
-			slumpTarget *= SLUMP_SETTLE * (1.0 - SLUMP_FLOOR_NOISE * StampNoise(worldPos / SLUMP_NOISE_CELL));
+			slumpTarget *= SLUMP_SETTLE * (1.0 - SLUMP_FLOOR_NOISE * ShapeNoiseTorus(worldPos / SLUMP_NOISE_CELL, SLUMP_NOISE_TORUS));
 			[branch] if (slumpTarget - deformation > max(slumpTarget, deformation) * exp2(-10.0) + 1e-6)
 			{
 				deformation = min(deformation + kSlumpRate * SLUMP_SPEED * GameDeltaTime, slumpTarget);
