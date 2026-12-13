@@ -225,8 +225,12 @@ namespace DCLF::ScenePublish
 	*   newer detach's Leaving is above every capture that still found the object there.
 	* So there is never a cycle either, at any moment: what puts a subtree under an object brings the subtree's lists.
 	*
-	* Types names what the tree holds of an engine object while it knows it: Ref, and Hold(key), called while the message keeps the object alive.
-	* Its kObjectBuckets and kReferenceBuckets, powers of two, are about as many as the objects and the references there will be.
+	* An object that left the world stays known, without a parent and with the owner it had, while anybody but the tree holds it and for
+	* Types::kKeptFor after: whoever may still name it gets an answer.
+	*
+	* Types names what the tree holds of an engine object: Ref, and Hold(key), called while the message keeps the object alive. OnlyHolder(ref) is
+	* whether nobody else holds it: then nobody can again. Its kObjectBuckets and kReferenceBuckets, powers of two, are about as many as the
+	* objects and the references there will be.
 	*
 	* One owner at a time calls everything but Read.
 	*/
@@ -235,6 +239,15 @@ namespace DCLF::ScenePublish
 	{
 	public:
 		using Ref = typename Types::Ref;
+
+		/** @brief The reference that owns an object: the nearest one, its own or one above it. */
+		struct Owner
+		{
+			const void* reference = nullptr;
+			std::uint32_t formID = 0;
+			std::uint8_t formType = 0;
+			bool operator==(const Owner&) const = default;
+		};
 
 		struct Entry
 		{
@@ -255,6 +268,7 @@ namespace DCLF::ScenePublish
 			bool mainOwned = false;
 			bool loose = false;  // its last capture found it without a parent: Engine::Lifetime::ReferenceOf gives it no reference, its writers do
 			bool world = false;  // a named root (AddRoot): what hangs under it is in the world
+			Owner former;        // without a parent: the owner its last parent gave it
 			bool Geometry() const { return (kind & SceneCapture::kKindGeometry) != 0; }
 		};
 		/** @brief A reference and the geometries that answer to it: the reference is theirs or a node's above them. */
@@ -275,6 +289,9 @@ namespace DCLF::ScenePublish
 			typename Entries::View entries;
 			typename References::View references;
 			std::uint64_t number = 0;
+			// One more for every edit that can change which portal gates are above an object. Read it before the gates: the answer is then
+			// never older than the number.
+			std::uint64_t gates = 0;
 
 			const Entry* Find(const void* a_key) const
 			{
@@ -298,6 +315,8 @@ namespace DCLF::ScenePublish
 			{
 				return Above(a_entry, 0, [](const Entry&) {});
 			}
+			/** @brief a_entry's owner. One that left the world keeps the owner it left with. */
+			Owner OwnerOf(const Entry& a_entry) const { return OwnerIn(entries, a_entry); }
 			/** @brief a_visit(entry) for a_entry and everything under it, in the order of the slots. */
 			template <class Visit>
 			void Under(const Entry& a_entry, Visit&& a_visit) const
@@ -350,6 +369,7 @@ namespace DCLF::ScenePublish
 			std::uint64_t versions = 0;
 			std::uint64_t memberBuilds = 0, membersBuilt = 0;
 			std::size_t longest = 0;  // the most members of one reference
+			std::uint64_t kept = 0;   // left the world and stayed known
 		};
 		Counts counts;
 
@@ -372,6 +392,8 @@ namespace DCLF::ScenePublish
 				return;
 			}
 			counts.objects += a_message.objects.size();
+			// What a gate does may have changed as well.
+			gates += std::ranges::any_of(a_message.objects, [](const TreeObject& a_object) { return a_object.gate != 0; });
 			places.clear();
 			for (const auto& object : a_message.objects) {
 				const auto at = Known(object.key);
@@ -397,10 +419,10 @@ namespace DCLF::ScenePublish
 
 		/**
 		* @brief Takes apart what hangs under no named root, at most a_most objects. Every message numbered below a_floor that gives a parent has
-		* to be applied: the caller reads the floor before it takes the messages. A plain end that comes later finds nothing left to end. False when there is more to
-		* do at this floor.
+		* to be applied: the caller reads the floor before it takes the messages. A plain end that comes later finds nothing left to end. a_now is
+		* a time in kKeptFor's unit. False when there is more to do at this floor.
 		*/
-		bool Collect(std::uint64_t a_floor, std::size_t a_most)
+		bool Collect(std::uint64_t a_floor, std::size_t a_most, std::uint64_t a_now)
 		{
 			for (std::size_t looked = ended.size(); looked && a_most; --looked) {
 				const auto at = ended.back();
@@ -420,12 +442,16 @@ namespace DCLF::ScenePublish
 				while (entries[at].child != kNoEntry)
 					Unlink(entries[at].child);
 				looked += ended.size() - children;
-				Remove(at);
+				if (sides[at].described)
+					Keep(at, a_now);
+				else
+					Remove(at);
 				--a_most;
 			}
 			const bool done = ended.empty();
 			ended.insert(ended.end(), waiting.begin(), waiting.end());
 			waiting.clear();
+			LookAtKept(a_most, a_now);
 			return done;
 		}
 
@@ -438,7 +464,7 @@ namespace DCLF::ScenePublish
 					ListMembers(at);
 			dirty.clear();
 			if (entries.Changed() || references.Changed() || !last) {
-				auto next = std::make_unique<Version>(Version{ entries.Seal(), references.Seal(), ++counts.versions });
+				auto next = std::make_unique<Version>(Version{ entries.Seal(), references.Seal(), ++counts.versions, gates });
 				const auto epoch = current.Publish(next.get());
 				retired.Add(epoch, Gone{ std::move(last), std::move(goneMembers), std::move(goneRefs) });
 				goneMembers.clear();
@@ -459,6 +485,8 @@ namespace DCLF::ScenePublish
 		std::size_t Size() const { return entries.Size(); }
 		/** @brief The ends that wait for an older message, or for their turn. */
 		std::size_t Ending() const { return ended.size(); }
+		/** @brief The objects that left the world and are still known. */
+		std::size_t Kept() const { return kept.size(); }
 		/** @brief The objects that only a link named so far. */
 		std::size_t Strangers() const { return strangers; }
 		std::size_t Bytes() const { return entries.Bytes() + references.Bytes(); }
@@ -474,8 +502,11 @@ namespace DCLF::ScenePublish
 			const void* parent = nullptr;  // the newest Left's
 			std::uint64_t from = 0;        // and its number: that parent's links below it are over
 			std::uint64_t named = 0;       // the newest message that made it a parent
+			std::uint64_t out = 0;         // when it was taken apart
 			bool ended = false;            // listed
+			bool kept = false;             // listed
 			bool described = false;
+			bool held = false;  // ref is one
 		};
 		struct Gone
 		{
@@ -495,6 +526,16 @@ namespace DCLF::ScenePublish
 				Ends(at);
 			}
 			return at;
+		}
+		template <class In>
+		static Owner OwnerIn(const In& a_entries, const Entry& a_entry)
+		{
+			for (const Entry* at = &a_entry;; at = &a_entries[at->parent]) {
+				if (at->reference)
+					return { at->reference, at->formID, at->formType };
+				if (at->parent == kNoEntry)
+					return at->former;
+			}
 		}
 		/** @brief a_at has no parent: Collect looks at it. */
 		void Ends(std::uint32_t a_at)
@@ -531,6 +572,10 @@ namespace DCLF::ScenePublish
 					entry.parent = a_parent;
 					entry.next = next;
 					MarkAbove(a_parent);
+					gates += entries[a_at].gate || entries[a_parent].gate;
+					// One that was taken apart has something under it again.
+					if (entries[a_parent].parent == kNoEntry && !entries[a_parent].world)
+						Ends(a_parent);
 				}
 			}
 			auto& entry = entries.Edit(a_at);
@@ -545,6 +590,8 @@ namespace DCLF::ScenePublish
 		{
 			const auto [parent, next, before] = std::tuple(entries[a_at].parent, entries[a_at].next, entries[a_at].before);
 			MarkAbove(parent);
+			gates += entries[a_at].gate || entries[parent].gate;
+			const auto former = OwnerIn(entries, entries[parent]);
 			if (before != kNoEntry)
 				entries.Edit(before).next = next;
 			else
@@ -553,6 +600,7 @@ namespace DCLF::ScenePublish
 				entries.Edit(next).before = before;
 			auto& entry = entries.Edit(a_at);
 			entry.parent = entry.next = entry.before = kNoEntry;
+			entry.former = former;
 			Ends(a_at);
 		}
 		/** @brief The engine took a_at out of a_parent before a_number was taken. */
@@ -585,10 +633,10 @@ namespace DCLF::ScenePublish
 		void Describe(std::uint32_t a_at, const TreeObject& a_object)
 		{
 			auto& side = sides[a_at];
-			if (!std::exchange(side.described, true)) {
-				side.ref = Types::Hold(a_object.key);
+			if (!std::exchange(side.described, true))
 				--strangers;
-			}
+			if (!std::exchange(side.held, true))
+				side.ref = Types::Hold(a_object.key);
 			const void* const held = entries[a_at].reference;
 			const bool was = entries[a_at].Geometry();
 			auto& entry = entries.Edit(a_at);
@@ -612,15 +660,66 @@ namespace DCLF::ScenePublish
 		{
 			auto& side = sides[a_at];
 			LetGoOf(a_at, entries[a_at].reference);
-			if (side.described)
+			if (side.held)
 				goneRefs.push_back(std::move(side.ref));
-			else {
+			if (!side.described) {
 				--strangers;
 				counts.strangers += side.named != 0;
 			}
 			side = {};
 			entries.Remove(a_at);
 			++counts.removed;
+		}
+
+		/** @brief a_at left the world with nothing under it, and no older message can bring it back. */
+		void Keep(std::uint32_t a_at, std::uint64_t a_now)
+		{
+			auto& side = sides[a_at];
+			side.ended = false;
+			side.out = a_now;
+			// Its reference is only the owner it had from now: the engine may free it and use its address again.
+			if (entries[a_at].reference) {
+				const auto owner = OwnerIn(entries, entries[a_at]);
+				LetGoOf(a_at, owner.reference);
+				auto& entry = entries.Edit(a_at);
+				entry.former = owner;
+				entry.reference = nullptr;
+			}
+			if (!std::exchange(side.kept, true)) {
+				kept.push_back(a_at);
+				++counts.kept;
+			}
+		}
+		/** @brief At most a_most of the kept objects, all of them once in kRound: what nobody else holds is let go of, and what was let go of long ago goes. */
+		void LookAtKept(std::size_t a_most, std::uint64_t a_now)
+		{
+			if (!keptLeft && a_now >= nextRound) {
+				keptLeft = kept.size();
+				nextRound = a_now + Types::kRound;
+			}
+			const auto drop = [&] {
+				kept[keptLeft] = kept.back();
+				kept.pop_back();
+			};
+			for (; keptLeft && a_most; --a_most) {
+				const auto at = kept[--keptLeft];
+				auto& side = sides[at];
+				// It is in the world again, or it was and will be kept again.
+				if (entries[at].parent != kNoEntry || entries[at].world || side.ended) {
+					side.kept = false;
+					drop();
+					continue;
+				}
+				if (side.held && Types::OnlyHolder(side.ref)) {
+					goneRefs.push_back(std::move(side.ref));
+					side.ref = {};
+					side.held = false;
+				}
+				if (!side.held && a_now - side.out >= Types::kKeptFor) {
+					Remove(at);
+					drop();
+				}
+			}
 		}
 
 		void Mark(const void* a_reference)
@@ -722,6 +821,10 @@ namespace DCLF::ScenePublish
 		References references;
 		std::vector<Side> sides;           // by entry
 		std::vector<std::uint32_t> ended;  // the objects that had no parent when they were listed
+		std::vector<std::uint32_t> kept;   // and those that were taken apart since
+		std::size_t keptLeft = 0;          // how many of kept this round has still to look at
+		std::uint64_t nextRound = 0;
+		std::uint64_t gates = 0;
 		std::vector<std::uint32_t> dirty;  // references, some of them gone since
 		std::size_t strangers = 0;
 		std::vector<std::unique_ptr<const void*[]>> goneMembers;  // since the last version

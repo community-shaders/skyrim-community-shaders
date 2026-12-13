@@ -222,7 +222,4 @@ namespace DCLF::Scene
 	{
 		ChangeOrder::Push([&] { PushNodeUpdate(a_switch, SceneCapture::NodeRecord::kSwitch); }, [&] { PushSwitch(a_switch, SwitchIndexOf(a_switch), true); });
 	}
-
-	/** @brief Every mover is followed by event: PostPostLoad requires SceneWriterFramework's movers, and the reserved writers go in or stop the game. */
-	constexpr bool MoveEventsLive() { return true; }
 }

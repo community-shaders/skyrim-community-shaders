@@ -182,11 +182,6 @@ namespace DCLF::Features::Portals
 			return PortalViews::Get().VisibleUnbound();
 		}
 
-		void Structure(const void* a_parent)
-		{
-			PortalViews::Get().NoteStructure(static_cast<const RE::NiNode*>(a_parent));
-		}
-
 		std::uint64_t ProgramsVersion()
 		{
 			return PortalViews::Get().ProgramsVersion();
@@ -215,7 +210,6 @@ namespace DCLF::Features::Portals
 			a_context.RegisterMainCullInput({ .name = "portals",
 				.noProgram = kPortalNoProgram,
 				.unboundVisible = &UnboundVisible,
-				.structure = &Structure,
 				.programsVersion = &ProgramsVersion,
 				.judge = &Judge,
 				.test = &PortalTest,

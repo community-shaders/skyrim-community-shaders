@@ -488,7 +488,7 @@ namespace
 			ForEachUnder(a_root, [&](Object& a_object) { objects.push_back(&a_object); });
 			index.NoteReturning(objects, a_ticket);
 			Between();
-			for (const void* node : index.BoundInWorld(objects))
+			for (const void* node : index.BoundBefore(objects))
 				WatchNode(*const_cast<Object*>(static_cast<const Object*>(node)), a_ticket);
 			std::vector<Index::Walked> walked;
 			std::set<const Object*> sortNodes;
@@ -808,7 +808,9 @@ namespace
 		{
 			using Ref = std::shared_ptr<Object>;
 			static constexpr std::size_t kObjectBuckets = 64, kReferenceBuckets = 4;
+			static constexpr std::uint64_t kKeptFor = 3, kRound = 1;  // calls of Take
 			static Ref Hold(const void* a_key) { return const_cast<Object*>(static_cast<const Object*>(a_key))->shared_from_this(); }
+			static bool OnlyHolder(const Ref& a_ref) { return a_ref.use_count() == 1; }
 		};
 		struct Sent
 		{
@@ -819,6 +821,7 @@ namespace
 
 		DCLF::ScenePublish::SceneTree<Types> tree;
 		std::vector<Sent> sent;
+		std::uint64_t taken = 0;
 
 		Tree()
 		{
@@ -864,7 +867,7 @@ namespace
 			std::uint64_t floor = ~std::uint64_t{ 0 };
 			for (const auto& waiting : sent)
 				floor = (std::min)(floor, waiting.message.number);
-			while (!tree.Collect(floor, 3)) {}
+			for (++taken; !tree.Collect(floor, 3, taken);) {}
 			tree.Publish([](Types::Ref&&) {});
 		}
 	};
@@ -1486,6 +1489,30 @@ namespace
 		Require(!at.handlers.index.boundNodes.contains(at.part.get()), "a node with no geometry under it stayed");
 	}
 
+	/**
+	* @brief A node that a list may still name comes back with nothing under it, before its leave is done or after: it is in the world, so it
+	* has its record.
+	*/
+	void WatchedNodesComeBack()
+	{
+		for (const bool done : { false, true }) {
+			Races at;
+			at.Leave(*at.geometry[0]);
+			at.Leave(*at.geometry[1]);
+			at.Run();
+			at.Leave(*at.part);
+			if (done)
+				at.Run();
+			Races::Put(at.part, at.root);
+			at.Enter(*at.part);
+			at.Run();
+			Types::NodeValues values;
+			Require(at.handlers.index.nodes.IsWorld(at.part.get()) && at.handlers.index.nodes.Get(at.part.get(), values),
+				done ? "a node that came back after its leave has no record" : "a node that came back before its leave has no record");
+			at.Check();
+		}
+	}
+
 	// ---- Writes while an attach is under way ----
 
 	/** @brief The values the index keeps current by a writer's hook, which drops its write when there is no record (AttachSeed.h). */
@@ -1857,10 +1884,67 @@ namespace
 		scene.messages.Attached(*node, scene.root.get(), scene.numbers.Next());
 		differs(nullptr, [](auto&, auto&) {});
 	}
+
+	/** @brief The lane's copy of the records, made from what they list as written, is the records. Whatever comes and goes in between. */
+	void WrittenRecordsAreTaken()
+	{
+		std::mt19937 random(11);
+		std::atomic<std::uint64_t> order{ 0 };
+		DCLF::ScenePublish::Records<int> records(order, [] {});
+		static const std::array<char, 2048> keys{};
+		std::map<const void*, int> copy;
+		std::uint64_t ticket = 0;
+		std::size_t taken = 0;
+		for (int step = 0; step < 100000; ++step) {
+			const void* key = &keys[random() % 12 * 32 + random() % 2 * 1024];
+			const int value = static_cast<int>(random() % 4);
+			const auto write = [&](int& a_value) { return std::exchange(a_value, value) != value; };
+			int before = 0;
+			switch (random() % 8) {
+			case 0:
+				(void)records.Watch(key, 0);
+				break;
+			case 1:
+				(void)records.Write(key, ++order, write);
+				break;
+			case 2:
+				(void)records.Refresh(key, write);
+				break;
+			case 3:
+				(void)records.TouchWorld(key, write);
+				break;
+			case 4:
+				(void)records.Seed(key, ++ticket, ++order, value, before);
+				break;
+			case 5:
+				(void)records.Leave(key, ++ticket, before);
+				break;
+			case 6:
+				(void)records.DropUnkept(key);
+				break;
+			default:
+				records.TakeWritten([&](const void* a_key, const int* a_value) {
+					++taken;
+					if (a_value)
+						copy[a_key] = *a_value;
+					else
+						copy.erase(a_key);
+				});
+				for (std::size_t at = 0; at < keys.size(); at += 32) {
+					int held = 0;
+					const bool has = records.Get(&keys[at], held);
+					const auto it = copy.find(&keys[at]);
+					Require(has == (it != copy.end()) && (!has || it->second == held), "the lane's copy isn't the records");
+				}
+			}
+		}
+		Require(taken > 10000, "nothing was taken");
+	}
 }
 
 int main()
 {
+	WrittenRecordsAreTaken();
 	for (const bool captured : { true, false }) {
 		g_fromCapture = captured;
 		RandomEdits(false);
@@ -1883,6 +1967,7 @@ int main()
 		AttachUnderALeftNode();
 		WritersAfterTheDetach();
 		NodesWithoutGeometry();
+		WatchedNodesComeBack();
 		LinkBetweenTwoSlices();
 		for (int kind = 0; kind < static_cast<int>(Written::kCount); ++kind)
 			for (int step = 0; WriteDuringAnAttach(static_cast<Written>(kind), step); ++step) {}

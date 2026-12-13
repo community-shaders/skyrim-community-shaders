@@ -51,7 +51,10 @@ namespace
 			static inline std::map<const void*, int> held;
 		};
 		static constexpr std::size_t kObjectBuckets = 4, kReferenceBuckets = 2;
+		static constexpr std::uint64_t kKeptFor = 60, kRound = 1;
 		static Ref Hold(const void* a_key) { return Ref(a_key); }
+		static inline std::set<const void*> others;  // who else holds it
+		static bool OnlyHolder(const Ref& a_ref) { return Ref::held[a_ref.key] == 1 && !others.contains(a_ref.key); }
 	};
 	using Tree = SceneTree<Types>;
 
@@ -263,6 +266,7 @@ namespace
 		Tree tree;
 		const std::vector<TreeMessage>& sent;
 		std::set<std::uint64_t> waiting;  // what gives a parent: the floor doesn't wait for an end
+		std::uint64_t now = 0;
 
 		explicit Delivery(const Engine& a_engine) :
 			sent(a_engine.sent)
@@ -275,7 +279,7 @@ namespace
 		/** @brief Publishes and takes apart what may go: every message below the floor was delivered. */
 		void Step(std::size_t a_most)
 		{
-			(void)tree.Collect(waiting.empty() ? ~0ull : *waiting.begin(), a_most);
+			(void)tree.Collect(waiting.empty() ? ~0ull : *waiting.begin(), a_most, now++);
 			tree.Publish([](Types::Ref&&) {});
 			CheckWhole(*tree.Read());
 		}
@@ -286,7 +290,11 @@ namespace
 		}
 		void Finish(Engine& a_engine)
 		{
-			while (!tree.Collect(~0ull, 3)) {}
+			while (!tree.Collect(~0ull, 3, now)) {}
+			tree.Publish([](Types::Ref&&) {});
+			CheckEqual(*tree.Read(), a_engine);
+			for (now += Types::kKeptFor; tree.Kept(); ++now)
+				(void)tree.Collect(~0ull, 3, now);
 			tree.Publish([](Types::Ref&&) {});
 			const auto version = tree.Read();
 			CheckWhole(*version);
@@ -566,6 +574,118 @@ namespace
 		delivery.Deliver(2);
 		delivery.Finish(engine);
 	}
+
+	/** @brief What left the world answers with the owner it had, for as long as anybody else holds it and a time after. */
+	void LeftStaysKnown()
+	{
+		g_case = "left";
+		Engine engine(7);
+		auto &body = *engine.objects[2], &hand = *engine.objects[4], &blade = *engine.objects[1], &other = *engine.objects[6], &loose = *engine.objects[3];
+		const Tree::Owner mine{ &g_reference[0] }, its{ &g_reference[1] };
+		body.reference = mine.reference;
+		other.reference = its.reference;
+		Delivery delivery(engine);
+		std::size_t sent = 0;
+		const auto deliver = [&] {
+			for (; sent < engine.sent.size(); ++sent)
+				delivery.Deliver(sent);
+			delivery.Step(100);
+		};
+		const auto owner = [&](const Engine::Object& a_object) {
+			const auto version = delivery.tree.Read();
+			const auto* entry = version->Find(&a_object);
+			Require(entry, "an object that somebody may name isn't known");
+			return version->OwnerOf(*entry);
+		};
+		engine.Attach(body, engine.World());
+		engine.Attach(other, engine.World());
+		engine.Attach(hand, body);
+		engine.Attach(blade, hand);
+		engine.Attach(loose, engine.World());
+		deliver();
+		Require(owner(blade) == mine && owner(body) == mine && owner(loose) == Tree::Owner{}, "owners in the world");
+		// The whole body leaves, and a part alone: a plan still holds the blade.
+		Types::others.insert(&blade);
+		engine.Detach(hand);
+		deliver();
+		engine.Detach(body);
+		engine.Detach(loose);
+		deliver();
+		const auto out = [&](const Engine::Object& a_object) {
+			const auto version = delivery.tree.Read();
+			const auto* entry = version->Find(&a_object);
+			return entry && !version->InWorld(*entry);
+		};
+		Require(out(blade) && out(hand) && out(body) && out(loose), "an object that left isn't known");
+		Require(owner(blade) == mine && owner(hand) == mine && owner(body) == mine && owner(loose) == Tree::Owner{}, "an object that left has another owner than it had");
+		Require(!delivery.tree.Read()->MembersOf(mine.reference), "a reference that left still has objects");
+		delivery.Step(100);
+		Require(!Types::Ref::held[&hand] && !Types::Ref::held[&body], "a reference is kept that nobody else has");
+		Require(Types::Ref::held[&blade] == 1, "the reference went that says whether somebody has the object");
+		// Long after, the one that is held is there and the others aren't.
+		for (delivery.now += 2 * Types::kKeptFor; delivery.tree.Kept() > 1; ++delivery.now)
+			(void)delivery.tree.Collect(~0ull, 100, delivery.now);
+		deliver();
+		Require(owner(blade) == mine, "an object that somebody holds went");
+		Require(!delivery.tree.Read()->Find(&hand), "an object that nobody holds stays");
+		// It comes back under another owner, and leaves again while nobody holds it.
+		Types::others.clear();
+		blade.parent = nullptr, hand.slots.clear();
+		engine.Attach(blade, other);
+		deliver();
+		Require(owner(blade) == its && !out(blade), "an object that came back has its old owner");
+		engine.Detach(blade);
+		deliver();
+		Require(owner(blade) == its && out(blade), "an object that left again has its old owner");
+		delivery.Step(100);
+		Require(!Types::Ref::held[&blade], "a reference is kept that nobody else has, the second time");
+		// The engine makes another object at the address before its time is over.
+		blade.reference = mine.reference;
+		engine.Attach(blade, engine.World());
+		deliver();
+		Require(owner(blade) == mine && !out(blade) && Types::Ref::held[&blade] == 1, "an address that is used again");
+		delivery.Finish(engine);
+	}
+
+	/** @brief The number that tells the portal judge to judge again. */
+	void GatesNumber()
+	{
+		g_case = "gates";
+		Tree tree;
+		int world, room, body, part, shelf, book;
+		tree.AddRoot(&world);
+		std::uint64_t number = 0;
+		const auto publish = [&] {
+			tree.Publish([](Types::Ref&&) {});
+			return tree.Read()->gates;
+		};
+		const auto attach = [&](const void* a_root, const void* a_parent, std::uint8_t a_gate = 0, std::uint8_t a_mode = 0) {
+			TreeMessage message;
+			message.number = ++number;
+			message.root = a_root;
+			message.parent = a_parent;
+			message.objects.push_back({ .key = a_root, .gate = a_gate, .cullingMode = a_mode });
+			tree.Apply(message);
+		};
+		attach(&room, &world, 1);
+		attach(&shelf, &world);
+		auto last = publish();
+		const auto changes = [&](bool a_changes, const char* a_what) {
+			const auto now = publish();
+			Require((now != last) == a_changes, a_what);
+			last = now;
+		};
+		attach(&body, &room);
+		changes(true, "an attach under a gate doesn't change the number");
+		attach(&part, &body);
+		attach(&book, &shelf);
+		changes(false, "an attach away from the gates changes the number");
+		tree.Apply({ .kind = TreeMessage::Kind::Leaving, .number = ++number, .root = &body });
+		changes(true, "a detach under a gate doesn't change the number");
+		attach(&room, &world, 1, 2);
+		changes(true, "a gate that acts in another way doesn't change the number");
+		changes(false, "no edit changes the number");
+	}
 }
 
 int main()
@@ -573,6 +693,8 @@ int main()
 	ObjectsOfRecords();
 	ForcedCases();
 	FloorKeepsEnds();
+	LeftStaysKnown();
+	GatesNumber();
 	RandomRuns();
 	std::puts("SceneTreeTests: passed");
 }

@@ -20,7 +20,6 @@ namespace DCLF::Api
 	 * @brief The main camera's cull input. One registration only. No callback runs per object.
 	 *
 	 * - noProgram: the program for a root culled by the frustum alone, and for a root without a node.
-	 * - structure: any thread, per attach or detach.
 	 * - programsVersion: render thread, per depth commit. Changes whenever judge's answers may have.
 	 * - judge: render thread. Assigns every root's program in one batch.
 	 * - test: parity only. The GPU's test run on the CPU. Returns 1 in view, 0 culled, -1 no program.
@@ -31,7 +30,6 @@ namespace DCLF::Api
 		std::string_view name;
 		std::uint32_t noProgram = ~0u;
 		bool (*unboundVisible)() = nullptr;
-		void (*structure)(const void* a_parent) = nullptr;
 		std::uint64_t (*programsVersion)() = nullptr;
 		void (*judge)(RootProgramsJudge& a_roots) = nullptr;
 		int (*test)(std::span<const std::uint32_t> a_programs, std::uint32_t a_program, const float a_centre[3], float a_radius, std::uint32_t a_nodeFlags,

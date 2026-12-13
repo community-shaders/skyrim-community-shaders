@@ -51,9 +51,9 @@ namespace DCLF::Portals
 	using GateChain = std::vector<GateLink>;  // top-down
 
 	/**
-	 * @brief a_object's chain and portal gates, nearest first: from the scene family's records (ScenePublish::GateFactsOf), which its
-	 * attach and edit hooks wrote. Any thread; nothing reads the engine. A missing record is counted (LiveReads::Miss::PortalChain) and
-	 * gives false with no chain. Without the records (the lane-absent path) the chain is read live, except on native's render half, which
+	 * @brief a_object's chain and portal gates, nearest first: from the scene tree (ScenePublish::GateFactsOf). Any thread; nothing
+	 * reads the engine. False with no chain for an object whose attach isn't in the tree yet (GatesVersion changes, so it is asked for again),
+	 * and for one the tree never saw, which is counted (LiveReads::Miss::PortalChain). Without the family (the lane-absent path) the chain is read live, except on native's render half, which
 	 * runs beside the game thread's next update: there it is counted the same way.
 	 */
 	bool GateFactsOf(const void* a_object, ScenePublish::GateFacts& a_out);

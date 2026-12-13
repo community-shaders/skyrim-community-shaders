@@ -1709,7 +1709,10 @@ namespace DCLF
 	std::uint64_t PortalViews::ProgramsVersion() const
 	{
 		const auto* context = FrameContext();
-		return structure.load(std::memory_order_relaxed) * 0x9E3779B97F4A7C15ull ^ (context ? context->roomsGeneration : 0u);
+		// Without the scene family the chains are read live, and nothing says when one changed.
+		static std::atomic<std::uint64_t> asked{ 0 };
+		const auto gates = ScenePublish::Publishing() ? ScenePublish::GatesVersion() : ++asked;
+		return (gates + dumps.load(std::memory_order_relaxed)) * 0x9E3779B97F4A7C15ull ^ (context ? context->roomsGeneration : 0u);
 	}
 
 	std::uint32_t PortalViews::ProgramOf(const void* a_node) const
@@ -1744,15 +1747,6 @@ namespace DCLF
 			return kPortalNoProgram;
 		const auto it = rooms->find(a_room);
 		return it != rooms->end() ? 1 + it->second : kPortalNoProgram;
-	}
-
-	void PortalViews::NoteStructure(const RE::NiNode* a_parent)
-	{
-		static const std::uintptr_t roomVtable = RE::VTABLE_BSMultiBoundRoom[0].address();
-		static const std::uintptr_t sharedVtable = RE::VTABLE_BSPortalSharedNode[0].address();
-		static const std::uintptr_t multiBoundVtable = RE::VTABLE_BSMultiBoundNode[0].address();
-		if (Engine::VtableIs(a_parent, roomVtable) || Engine::VtableIs(a_parent, sharedVtable) || Engine::VtableIs(a_parent, multiBoundVtable))
-			structure.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	PortalViews::VisibleSet::Answer PortalViews::VisibleSet::Visible(const void* a_key, bool a_previous) const

@@ -203,7 +203,7 @@ namespace DCLF::ScenePublish
 		using Index = SceneIndex<Types>;
 		using Seeded = Records<GeometryValues>::Seeded;
 		a_index.NoteReturning(a_attach.objects, a_ticket);
-		for (const void* node : a_index.BoundInWorld(a_attach.objects))
+		for (const void* node : a_index.BoundBefore(a_attach.objects))
 			a_engine.Watch(node);
 		if (a_attach.geometries.empty())
 			return {};
