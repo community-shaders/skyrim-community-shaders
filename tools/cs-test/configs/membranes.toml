@@ -4,7 +4,7 @@
 extends = ["base"]
 
 [game]
-# Native runs turn Improved Camera off (native-vulkan), so every mode turns it off and draws the same player.
+# Parts of Improved Camera's first-person body flicker in native (known-mod-issues.md): off in every mode.
 mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
 
 [run]

@@ -2,7 +2,6 @@
 # every port. Read the "[ORG native] stage" lines for how far
 # the start got, and "[ORG native] ... calls" and "[ORG] tripwire:" lines for what still calls D3D11. A main menu shot, then
 # Whiterun and Dragonsreach.
-# ImprovedCameraSE draws through D3D11 itself (org-extension-api-notes.md, "Improved Camera SE"): off for native runs.
 extends = ["native-vulkan"]
 
 [org]
