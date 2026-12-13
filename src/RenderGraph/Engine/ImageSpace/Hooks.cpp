@@ -284,7 +284,8 @@ namespace RenderGraph::Engine::ImageSpace
 						CodeCheck::ModuleName(address), entry.what);
 					REL::safe_write(address, entry.code.data(), entry.code.size());
 				}
-				if (const auto original = entry.original ? entry.original() : 0; original && IsOtherPlugins(original))
+				// The detour's copy of the function's first instructions lies in no module. It starts with a jump only when another hook was there.
+				if (const auto original = entry.original ? entry.original() : 0; original && CodeCheck::FollowJumps(original) != original && IsOtherPlugins(original))
 					logger::warn("[ORG] image effects: {} had hooked {} before Community Shaders, whose hook calls on through it; what that hook leaves out is missing",
 						CodeCheck::ModuleName(original), entry.what);
 			}
