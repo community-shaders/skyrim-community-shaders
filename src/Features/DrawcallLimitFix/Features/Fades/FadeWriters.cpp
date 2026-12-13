@@ -17,7 +17,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "RenderGraph/Async/EventQueue.h"
-#include "Simulation/Lane.h"
+#include "Simulation/Lane/Lane.h"
 
 #include <algorithm>
 #include <atomic>

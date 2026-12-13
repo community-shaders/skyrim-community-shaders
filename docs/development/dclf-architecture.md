@@ -1141,7 +1141,7 @@ composer's lane alone makes it. A job's table doesn't change while the job runs,
     previous world. The rows keep this (`SampledWrite`), because neither the lane nor a table can know what was sampled.
 -   **A missing value** is `OutOfWorld` when the tree says that the object left the world, or came into it after the cut; its row keeps its last
     values. Anything else is `Unknown`, a counted miss that is fatal under `CS_DCLF_MIRROR_STRICT=1`.
--   **Lights are not in it.** Light Limit Fix reads them on the main thread right after the seal, which therefore copies them itself.
+-   **Lights are not in it** (below).
 
 **A detach** costs the detaching thread the same for a leaf and for a cell: its two messages to the tree. The lane takes the subtree
 apart from the tree and reads no engine memory. A walk of the subtree on a worker is not an option: after `TESObjectCELL::Detach` (AE 19130)
@@ -1164,6 +1164,22 @@ changed are written beside the geometry's pointers (`TakeSortPlaces`).
 **The value check** (`dclf.value_check=n`, off by default) finds a write that no hook reported. At every n-th seal the main thread reads everything in the world,
 each read with its ticket, and the lane compares it with what it holds once the next such read has come. A value with a higher ticket has been written since. The previous world of a placement isn't compared: the engine copies it without a write that a
 hook sees. The nodes above each object are compared as well, each with its parent and its slot there.
+
+**The lights** (`Core/Gpu/SceneLightLane.h`) are the main thread's, because Light Limit Fix reads them there right after the seal. The hooks work as those of the values: an
+index that doesn't change says which lights a key names, the hook reads them and logs what it read with an order, and the main thread keeps the highest order.
+-   **A light is found late at first.** A hook that writes a light before the index has it, or has the keys that it got meanwhile, doesn't find it. So the main
+    thread reads each light that is new in an index, or has new keys, once more after it published that index.
+-   **Their makers write after the queue call.** The lights that were queued are therefore read again when the engine applies its light queues.
+
+**No write hook takes a lock of the index**, and none waits for another thread. What hooks share is in logs per thread, in inboxes that are only pushed to, and in
+versions that don't change. With `CS_DCLF_MIRROR_STRICT=1` a hook that takes one of the locks that are left (they serve statistics and examples) ends the process
+(`Engine::LiveReads::OutsideHooks`). Beside the index, the loads' captures are in a table with a lock (`LoadedTable`), and the writers' own tables
+(`WriterPublish`) have theirs.
+-   **The numbers that hooks hold open** (`SequenceHold`) are in places per thread, in blocks that are only added to (`NumberHolds.h`).
+-   **The always-render lists** are changed on any thread, and a change has to be seen at once. Each is pushed onto a list that whoever asks reads to its end, and the
+    main thread folds it into a table once in a while (`KeyCounts.h`).
+-   **The world root is read once.** The engine makes it at its start and lets it go with `Main`. A load or a new game changes what is under it. The value check
+    compares it with the engine's.
 
 **Two bounds that the engine writes away from any update of their object** have hooks of their own. A cell's multibound node takes its bound from
 whichever update passes it (`SWF_EVENT_MULTIBOUND_MOVED`). A tree LOD group's shape gets radius 1 when its instances are added (`AddGroup`).

@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/AttachTimes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneValueLane.h"
@@ -90,6 +91,7 @@ namespace DCLF::ScenePublish::TreeLane
 		void SendAttached(const RE::NiAVObject& a_root, const void* a_parent, std::uint32_t a_slot, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records>&& a_captured,
 			std::shared_ptr<const AttachValues>&& a_values)
 		{
+			const AttachTimes::PartTime part(AttachTimes::Part::kMessage);
 			const auto start = NowNs();
 			Edit edit;
 			edit.gates = GatesOf(*a_captured);
@@ -123,6 +125,7 @@ namespace DCLF::ScenePublish::TreeLane
 
 	std::shared_ptr<const SceneCapture::Records> Capture(const RE::NiAVObject& a_root)
 	{
+		const AttachTimes::PartTime part(AttachTimes::Part::kWalk);
 		auto records = std::make_unique<SceneCapture::Records>();
 		Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
 			records->nodes.push_back(SceneCapture::CaptureNode(a_object));

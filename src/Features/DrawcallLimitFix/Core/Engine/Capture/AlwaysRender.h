@@ -15,4 +15,7 @@ namespace DCLF::AlwaysRender
 
 	/** @brief Any thread: whether a_object is in a portal graph's always-render list, as the list's writers reported it. A key, never read. */
 	bool Listed(const void* a_object);
+
+	/** @brief The main thread, once an update: what the writers reported goes into the table that Listed looks in first. */
+	void Update();
 }

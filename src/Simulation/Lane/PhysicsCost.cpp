@@ -1,13 +1,13 @@
 // The Havok step's timing and the plugin lease. See PhysicsCost.h.
 
-#include "Simulation/PhysicsCost.h"
+#include "Simulation/Lane/PhysicsCost.h"
 
 #include "Compat/Compat.h"
 
 #include "RenderGraph/Engine/MainTick.h"
-#include "Utils/Switches.h"
-#include "Simulation/Physics.h"
+#include "Simulation/Lane/Physics.h"
 #include "Utils/AtomicStats.h"
+#include "Utils/Switches.h"
 
 #include <algorithm>
 #include <atomic>

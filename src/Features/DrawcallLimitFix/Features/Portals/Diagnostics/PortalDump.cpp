@@ -159,10 +159,7 @@ namespace DCLF
 		ScenePublish::GateFacts DumpFacts(const void* a_node)
 		{
 			ScenePublish::GateFacts facts;
-			if (ScenePublish::Publishing())
-				ScenePublish::GateFactsOf(a_node, facts);
-			else
-				Portals::GateFactsOf(a_node, facts);
+			ScenePublish::GateFactsOf(a_node, facts);
 			return facts;
 		}
 

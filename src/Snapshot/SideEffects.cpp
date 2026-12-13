@@ -1,6 +1,6 @@
 #include "Snapshot/SideEffects.h"
 
-#include "Simulation/Lane.h"
+#include "Simulation/Lane/Lane.h"
 
 #include "Features/SubsurfaceScattering.h"
 #include "Globals.h"
@@ -86,7 +86,7 @@ namespace Snapshot::SideEffects
 			std::uint64_t animatedRoots = 0, animatedByDclf = 0, animatedInView = 0, animatedDrawnOnly = 0;
 		};
 		Stats stats;  // game thread
-		// The copy group's end, on whichever thread ends it. The game thread's reports take them.
+		// At the copy group's seal. The game thread's reports take them.
 		struct GroupStats
 		{
 			std::atomic<std::uint64_t> stagesSignalled{ 0 }, maskClears{ 0 }, fadesStepped{ 0 };
@@ -94,7 +94,7 @@ namespace Snapshot::SideEffects
 		};
 		GroupStats groupStats;
 
-		// The main thread's render-unsafe bit (its TLS +0x688), read on the main thread at each capture, so the group's end clears it
+		// The main thread's render-unsafe bit (its TLS +0x688), read on the main thread at each capture, so the seal clears it
 		// by value.
 		std::atomic<std::uint32_t> g_mainBit{ 0 };
 
@@ -402,11 +402,11 @@ namespace Snapshot::SideEffects
 		}
 
 		/**
-		* @brief The sphere the actor pre-cull tests for a_actor. In free mode the simulation lane rebuilds NPC bounds on its job threads
-		* while the capture runs, and a live read of the root's bound mid-update can see radius 0 and drop an actor in view for one
+		* @brief The sphere the actor pre-cull tests for a_actor. Job threads can rebuild an NPC's bounds while the
+		* capture runs, and a read of the root's bound mid-update can see radius 0 and drop an actor in view for one
 		* update (the focus shadows' target list, which skips kNotVisible actors, then switched an NPC for a frame). The
-		* sphere is the union of the geometry bounds of the actor's newest published record, which is what the render draws. Without a
-		* record the live root bound serves; a live radius of zero keeps the actor's last sphere.
+		* sphere is the union of the geometry bounds of the actor's newest published record, which is what the render draws. An actor
+		* with no record yet (DCLF lists none of its geometry) has only its root bound; a radius of zero keeps its last sphere.
 		*/
 		std::array<float, 4> ActorSphere(const RE::Actor& a_actor, const RE::BSFadeNode& a_fade, const DCLF::WriterPublish::ActorTable* a_published,
 			const ankerl::unordered_dense::map<const RE::Actor*, std::array<float, 4>>& a_last)
@@ -528,7 +528,7 @@ namespace Snapshot::SideEffects
 			static std::vector<Entry> entries;
 			static std::vector<float> x, y, z, r;
 			static std::vector<std::uint8_t> pass;
-			// Each actor's last sphere, for a live bound read while the lane rebuilds it. Rebuilt every capture from the listed actors.
+			// Each actor's last sphere, for a root bound read while a job thread rebuilds it. Rebuilt every capture from the listed actors.
 			static ankerl::unordered_dense::map<const RE::Actor*, std::array<float, 4>> lastSphere;
 			static ankerl::unordered_dense::map<const RE::Actor*, std::array<float, 4>> nextSphere;
 			nextSphere.clear();
@@ -574,7 +574,7 @@ namespace Snapshot::SideEffects
 					const bool byDrawn = drawnOnly[lane] != 0;
 					const bool inView = pass[lane++] != 0;
 					// What this update's animation job read (Actor::ModifyAnimationUpdateData): the last capture's kNotVisible, and the
-					// skin property's stamp from Main::Update's entry (ActorRate.cpp) against the counter, which moves at the group's end.
+					// skin property's stamp from Main::Update's entry (ActorRate.cpp) against the counter, which moves at the seal.
 					if (AtomicFlags(entry.fade, 0, 0) & kFlagNotVisible) {
 						const auto* process = entry.actor->GetActorRuntimeData().currentProcess;
 						const auto* middleHigh = process ? process->middleHigh : nullptr;
@@ -617,7 +617,7 @@ namespace Snapshot::SideEffects
 		* @brief The roots DCLF has no verdict for. The animation jobs (UpdateAnimationJob, UpdateManagedNodesJob,
 		* UpdateAnimatedRefsJob) ask AE 19384 (SE 18972) whether an animated reference's root passed the last cull (kAccumulated).
 		* The roots are the attached cells' animated references (LOADED_CELL_DATA +0x40). Each root DCLF does not list is tested here
-		* against the snapshot's main camera; AfterGroup writes the verdicts at the copy group's end, so CS's is the value the next
+		* against the snapshot's main camera; AfterGroup writes the verdicts at the seal, so CS's is the value the next
 		* update reads. DCLF writes its own roots' verdicts at Main::Update's entry.
 		*/
 		struct AnimatedVerdict
@@ -626,7 +626,7 @@ namespace Snapshot::SideEffects
 			bool visible;
 			std::uint32_t plan;  // the fade plan (FadeState::PlanOf), kFadeRootOther for a root StepFade does not step
 		};
-		std::vector<AnimatedVerdict> animatedVerdicts;  // the game thread's from AfterCapture; the copy group's end takes them
+		std::vector<AnimatedVerdict> animatedVerdicts;  // the game thread's from AfterCapture; the seal takes them
 
 		// BSFadeNode fields, the same on SE and AE.
 		constexpr std::size_t kFadeAmount = 0x100;
@@ -1041,7 +1041,7 @@ namespace Snapshot::SideEffects
 		const auto maskBefore = groupStats.maskBefore.load(std::memory_order_relaxed), maskAfter = groupStats.maskAfter.load(std::memory_order_relaxed);
 		const double perUpdate = s.updates ? 1.0 / static_cast<double>(s.updates) : 0.0;
 		return fmt::format(
-				   "[Snapshot] side effects over {} updates ({} skipped): stages 5-9 signalled {} times by CS at the copy group's end, {} engine signals skipped; "
+				   "[Snapshot] side effects over {} updates ({} skipped): stages 5-9 signalled {} times by CS at the seal, {} engine signals skipped; "
 				   "frame counter {}; render-unsafe bit cleared {} times (last mask {:#x} to {:#x}); decals accepted {} ({} stuck in the test states); fade enables {}; "
 				   "actor pre-cull {:.1f} actors an update, {:.1f} in view, {:.1f} not visible, {:.1f} faded in, {:.1f} without a fade node "
 				   "(spheres {:.1f} published, {:.1f} live, {:.2f} held over a zero live bound)",
@@ -1049,9 +1049,10 @@ namespace Snapshot::SideEffects
 				   s.decalsStuck, s.fadeEnables, double(s.actors) * perUpdate, double(s.actorsInView) * perUpdate, double(s.actorsHidden) * perUpdate,
 				   double(s.actorsFadedIn) * perUpdate, double(s.actorsNoFadeNode) * perUpdate, double(s.actorsPublished) * perUpdate,
 				   double(s.actorsLive) * perUpdate, double(s.actorsHeld) * perUpdate) +
-		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in view at the capture, {:.3f} drawn by a render of their update, "
-						   "{:.3f} of those near), {:.2f} in view only by a drawn camera "
-						   "({:.2f} drawn cameras a capture, {} dropped by a history break)",
+		       fmt::format(
+				   "; hidden rate {:.1f} actors an update ({:.2f} of them in view at the capture, {:.3f} drawn by a render of their update, "
+				   "{:.3f} of those near), {:.2f} in view only by a drawn camera "
+				   "({:.2f} drawn cameras a capture, {} dropped by a history break)",
 				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsSlowDrawn) * perUpdate,
 				   double(s.actorsSlowDrawnNear) * perUpdate, double(s.actorsDrawnOnly) * perUpdate,
 				   double(s.drawnViews) * perUpdate, s.drawnDropped) +

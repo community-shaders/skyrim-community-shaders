@@ -144,7 +144,7 @@ namespace DCLF::Diagnostics
 	{
 		/**
 		 * @brief Whether the audits may compare with the engine now. They read every drawn object's engine memory on the render thread,
-		 * outside the write hooks, racing the writers like observe's live compares, so they share its switch.
+		 * outside the write hooks, racing the writers, so they have a switch of their own.
 		 */
 		bool LiveCompare()
 		{

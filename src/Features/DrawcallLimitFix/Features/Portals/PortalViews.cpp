@@ -1701,10 +1701,7 @@ namespace DCLF
 	std::uint64_t PortalViews::ProgramsVersion() const
 	{
 		const auto* context = FrameContext();
-		// Without the scene family the chains are read live, and nothing says when one changed.
-		static std::atomic<std::uint64_t> asked{ 0 };
-		const auto gates = ScenePublish::Publishing() ? ScenePublish::GatesVersion() : ++asked;
-		return (gates + dumps.load(std::memory_order_relaxed)) * 0x9E3779B97F4A7C15ull ^ (context ? context->roomsGeneration : 0u);
+		return (ScenePublish::GatesVersion() + dumps.load(std::memory_order_relaxed)) * 0x9E3779B97F4A7C15ull ^ (context ? context->roomsGeneration : 0u);
 	}
 
 	std::uint32_t PortalViews::ProgramOf(const void* a_node) const

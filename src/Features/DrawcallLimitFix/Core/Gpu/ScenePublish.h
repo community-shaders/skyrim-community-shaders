@@ -54,15 +54,14 @@ namespace DCLF::SceneCapture
 *   makes the job's table: first the tree takes every message sent, then the values take every one logged before the cut. So a job finds each
 *   object its plans name in its table. A write that comes before the lane gets to it may be in it too. The job is called with the table
 *   (Promised): it is not dispatched before.
-* - **Free** (CS_SIM_SNAPSHOT=free, the default): the job composes each row's other half from its table, and takes placements, palettes, shading
+* - **The job** composes each row's other half from its table, and takes placements, palettes, shading
 *   inputs and fade root bounds from it too. It reads nothing that changes under it, and nothing else of the scene but the tree.
 * - **What is due.** A table lists what changed since the one before: the placements that were written, and the rows whose other half would
 *   come out differently. For the second the lane composes the kept set, which the job hands over (Keep), again when a value changes (a burst of
 *   writes makes a pass every 0.25 ms at most; a wake is posted for the gap's end).
-* - **Observe**: the sampling job reads live as before and compares with the job's table, counting by field and naming examples.
 * - **Lights** (Light Limit Fix): the shadow scene node's lights, kept from SceneWriterFramework's light queue calls (add and remove, on the
 *   calling thread) and refreshed by the publishes of the keys their writers move them under, the hidden bit's scene updates and each
-*   light's own world update (a flicker). The seal copies them when one changed, for the main thread reads them at once.
+*   light's own world update (a flicker). The main thread keeps them (SceneLightLane.h), for it reads them right after the seal.
 */
 namespace DCLF::ScenePublish
 {
@@ -122,14 +121,18 @@ namespace DCLF::ScenePublish
 		float diffuse[3];   // NiLight diffuse
 		bool hidden;        // the NiLight's kHidden
 		bool mainOwned;     // its reference is the player or a projectile: the main thread writes it between seals
+		bool operator==(const LightRecord&) const = default;
 	};
+
+	/** @brief Whether the main thread writes what a_reference, of form type a_type, owns: the player's parts and the projectiles. */
+	bool MainOwner(const void* a_reference, RE::FormType a_type);
 
 	/** @brief What the mirror knows of an object. */
 	enum class ChainState : std::uint8_t
 	{
 		Known,
 		OutOfWorld,  // it left the world, or came into it after the asker's table: it draws nothing. Its owner is the one it left with
-		Unknown,     // never seen: a hook coverage gap (or the family does not publish)
+		Unknown,     // never seen: a hook coverage gap
 		Pending      // its attach isn't in the tree yet, or a placement was seeded before the engine's world update wrote its place
 	};
 
@@ -192,15 +195,11 @@ namespace DCLF::ScenePublish
 		std::shared_ptr<const Lights> lights;  // null before the first seal
 	};
 
-	/** @brief At plugin load, after Simulation::Publication::Install: registers the family when it publishes. */
+	/** @brief At plugin load, after Simulation::Publication::Install: registers the family. */
 	void InstallScene();
 
-	/** @brief The family publishes (observe or read with scene). Any thread. */
-	bool Publishing() noexcept;
-
 	/**
-	* @brief The main thread, when it has adopted what a sampling job's plans name: the job's table, which the lane makes. Never waits. Null when
-	* the family doesn't publish.
+	* @brief The main thread, when it has adopted what a sampling job's plans name: the job's table, which the lane makes. Never waits.
 	*/
 	std::shared_ptr<const Promised<SceneTable>> SendCut();
 
@@ -275,11 +274,7 @@ namespace DCLF::ScenePublish
 	*/
 	ChainState GateFactsOf(const void* a_object, GateFacts& a_out);
 
-	/** @brief The table when the family reads, else null. */
-	const SceneTable* Read(const std::shared_ptr<const SceneTable>& a_table);
-	/** @brief The table when the family observes, else null. */
-	const SceneTable* Observed(const std::shared_ptr<const SceneTable>& a_table);
-	/** @brief Diagnostics, any thread: the newest table, or null. */
+	/** @brief Diagnostics, the main thread: the newest table, or null. */
 	std::shared_ptr<const SceneTable> NewestTable();
 
 	/** @brief The kind of row a read was for. */
@@ -290,33 +285,12 @@ namespace DCLF::ScenePublish
 		Root      // a root's dependent
 	};
 
-	/** @brief Free: a row's other half was composed (a_composed), or a value was missing. Any thread. */
+	/** @brief A row's other half was composed (a_composed), or a value was missing. Any thread. */
 	void NoteRead(bool a_composed, ReadKind a_kind) noexcept;
 
-	/** @brief Where an observed row was sampled. */
-	enum class Site : std::uint8_t
-	{
-		Item,  // SampleListed: a mover, written or settling item
-		Root   // SampleRoots: a root's dependent (sun entry and fade nodes only)
-	};
-
 	/**
-	* @brief Observe mode, the sampling job: a row's live other half against its record in a_table. a_half is the row from sunEntry on
-	* (for Site::Root only the sun entry and fade node are compared), a_layerFade the layer's fade node or null. a_mainOnly: the job is a
-	* main-only pass's.
-	*/
-	void Observe(const SceneTable* a_table, Site a_site, const RE::BSGeometry& a_geometry, const void* a_listedRoot, const float* a_half,
-		const float* a_layerFade, bool a_mainOnly);
-
-	/**
-	* @brief Observe mode, main thread: Light Limit Fix's capture took a_light (a BSLight with its NiLight) live. Compares it with the newest
-	* step's light record, counting by field and by the light's owner (the player, another actor, another reference, none).
-	*/
-	void ObserveLight(const RE::BSLight& a_light);
-
-	/**
-	* @brief Free, main thread: a_light's values from the newest step's record, for Light Limit Fix's capture. False for a light the main
-	* thread writes (the player's, a projectile's), which is read live, and for a light the step has no record of (added after the seal).
+	* @brief Main thread: a_light's values from the newest step's record, for Light Limit Fix's capture. False for a light the main
+	* thread writes (the player's, a projectile's), which is read live, and for a light CS has no record of.
 	*/
 	bool ReadLight(const RE::BSLight& a_light, LightRecord& a_out);
 

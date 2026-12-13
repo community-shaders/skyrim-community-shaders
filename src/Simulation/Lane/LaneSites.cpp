@@ -1,17 +1,18 @@
 // The simulation lane's hooks in Main::Update and the frame jobs, the frame-job wait's sync point callback, the shader timers'
 // callback, and the install: the call sites by runtime, their checks and the order they go in.
 
-#include "Simulation/Lane.h"
-#include "Simulation/LaneInternal.h"
-#include "Simulation/Physics.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/LaneInternal.h"
+#include "Simulation/Lane/Physics.h"
 
 #include "Features/CameraLatencyFix/UpdateChain.h"
-#include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Engine/CodeCheck.h"
-#include "Utils/Switches.h"
+#include "RenderGraph/Engine/MainTick.h"
+#include "RenderGraph/Fatal.h"
 #include "Testing/Testing.h"
 #include "Utils/FrameTiming.h"
 #include "Utils/Runtime.h"
+#include "Utils/Switches.h"
 #include "Utils/VersionedRelocation.h"
 
 #include <array>
@@ -59,10 +60,6 @@ namespace Simulation::Lane
 			static void thunk()
 			{
 				BeginPass();
-				if (!g_pass.decoupled) {
-					func();
-					return;
-				}
 				if (g_mainOnly)
 					return;
 				// A lane pass: the last step's tail joined, and the stage events reset if this pass's start kept them for it.
@@ -102,11 +99,8 @@ namespace Simulation::Lane
 		{
 			static void thunk(RE::Main* a_main)
 			{
-				if (!g_pass.active || !g_pass.decoupled) {
-					const auto begin = std::chrono::steady_clock::now();
+				if (!g_pass.active) {
 					func(a_main);
-					if (g_pass.active)
-						g_pass.playerMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
 					return;
 				}
 				if (g_pass.lane)
@@ -132,7 +126,7 @@ namespace Simulation::Lane
 			UpdatePlayer::func(a_main);
 		}
 
-		/** @brief SE 35565 +0x5E3 / AE 36564 +0xAA8: UpdateTimeManager. Decoupled, it runs after the frame-job wait (the lane's jobs read the delta). */
+		/** @brief SE 35565 +0x5E3 / AE 36564 +0xAA8: UpdateTimeManager. In an unpaused pass it runs after the frame-job wait (the lane's jobs read the delta). */
 		struct TimeManager
 		{
 			static void thunk(RE::Main* a_main)
@@ -143,7 +137,7 @@ namespace Simulation::Lane
 					g_watch.window.store(true, std::memory_order_release);
 				}
 				g_pass.jobWaitBegin = std::chrono::steady_clock::now();
-				if (g_pass.active && g_pass.decoupled)
+				if (g_pass.active)
 					return;
 				func(a_main);
 				g_pass.jobWaitBegin = std::chrono::steady_clock::now();
@@ -196,7 +190,7 @@ namespace Simulation::Lane
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief A player part inside the frame jobs: skipped when the pass is decoupled (it runs on the main thread). Job threads. */
+		/** @brief A player part inside the frame jobs: skipped while the main thread runs it. Job threads. */
 		template <int N>
 		struct PlayerInChain
 		{
@@ -230,7 +224,7 @@ namespace Simulation::Lane
 		float ShaderTimer(std::int32_t a_index, bool a_menu)
 		{
 			float value = g_shaderTimer(a_index, a_menu);
-			if ((a_index == 1 || a_index == 3) && g_pass.active && g_pass.decoupled && g_pass.lane) {
+			if ((a_index == 1 || a_index == 3) && g_pass.active && g_pass.lane) {
 				if (value == *g_delta)
 					value = g_pass.mainGame;
 				else if (value == *g_realDelta)
@@ -244,32 +238,28 @@ namespace Simulation::Lane
 		{
 			if (!Tail::g_outstanding.load(std::memory_order_acquire))
 				g_watch.window.store(false, std::memory_order_release);
-			// The capture closed HDT-SMP's window; this is the fallback.
-			Tail::CloseWindow();
 			if (!g_pass.active)
 				return;
 			// The watch arms once the game has run a while: every engine and host thread exists by then.
 			if (g_watch.on && !g_watch.armed && g_totalPasses.load(std::memory_order_relaxed) >= 2000)
 				ArmDeltaWatch();
-			if (g_pass.decoupled) {
-				if (g_pass.lane)
-					LeaveLaneTime();
-				// A rider's 3D follows its mount's, which the tail's world pass updates: join first.
-				if (Tail::g_outstanding.load(std::memory_order_acquire)) {
-					if (auto* player = RE::PlayerCharacter::GetSingleton(); player && player->IsOnMount()) {
-						Tail::g_stats.mountedJoins.fetch_add(1, std::memory_order_relaxed);
-						Tail::Join(Tail::JoinReason::Other);
-					}
+			if (g_pass.lane)
+				LeaveLaneTime();
+			// A rider's 3D follows its mount's, which the tail's world pass updates: join first.
+			if (Tail::g_outstanding.load(std::memory_order_acquire)) {
+				if (auto* player = RE::PlayerCharacter::GetSingleton(); player && player->IsOnMount()) {
+					Tail::g_stats.mountedJoins.fetch_add(1, std::memory_order_relaxed);
+					Tail::Join(Tail::JoinReason::Other);
 				}
-				Player3D();
-				// Without the engine's frame-time smoothing: it drops the longest of the last samples, and decoupled passes alternate
-				// short main-only passes with longer lane passes, so the smoothed deltas would sum to less than the wall clock.
-				auto* smoothing = reinterpret_cast<std::uint8_t*>(REL::RelocationID(508788, 380751).address());
-				const auto userSmoothing = *smoothing;
-				*smoothing = 0;
-				TimeManager::func(g_pass.main);
-				*smoothing = userSmoothing;
 			}
+			Player3D();
+			// Without the engine's frame-time smoothing: it drops the longest of the last samples, and the passes alternate
+			// short main-only passes with longer lane passes, so the smoothed deltas would sum to less than the wall clock.
+			auto* smoothing = reinterpret_cast<std::uint8_t*>(REL::RelocationID(508788, 380751).address());
+			const auto userSmoothing = *smoothing;
+			*smoothing = 0;
+			TimeManager::func(g_pass.main);
+			*smoothing = userSmoothing;
 			auto& w = g_window;
 			const auto now = std::chrono::steady_clock::now();
 			const double passMs = std::chrono::duration<double, std::milli>(now - g_pass.begin).count();
@@ -298,7 +288,7 @@ namespace Simulation::Lane
 				g_totalLane.fetch_add(1, std::memory_order_relaxed);
 				// The sync point, unless the step's tail still runs: then its join is.
 				if (!Tail::g_outstanding.load(std::memory_order_acquire))
-					SyncPoint(g_pass.decoupled, g_pass.laneGame, g_pass.laneReal);
+					Simulation::detail::SyncPoint(g_pass.laneGame, g_pass.laneReal);
 			} else {
 				++w.mainOnly;
 				g_totalMainOnly.fetch_add(1, std::memory_order_relaxed);
@@ -318,7 +308,7 @@ namespace Simulation::Lane
 	{
 		namespace
 		{
-			/** @brief The Player animation job's clear (SE 38099 / AE 39055 +0xB). Decoupled, the player's flag is kept. Job thread. */
+			/** @brief The Player animation job's clear (SE 38099 / AE 39055 +0xB). The player's flag is kept: its animation ran on the main thread. Job thread. */
 			struct Clear
 			{
 				static void thunk(void* a_db)
@@ -342,7 +332,7 @@ namespace Simulation::Lane
 	/**
 	* @brief CS_TEST_CHAIN_HOOK=1: a stand-in for another plugin's call-site hooks, written before the lane's own. It hooks Main::Update's
 	* stage reset call (around the lane's detour on the reset function, as .NET Script Framework's frame event does) and its temp
-	* effects call (a lane site, every mode, which the lane's thunk must call through) and counts its calls. Test builds only.
+	* effects call (a lane site, which the lane's thunk must call through) and counts its calls. Test builds only.
 	*/
 	namespace ChainTest
 	{
@@ -386,15 +376,12 @@ namespace Simulation::Lane
 
 	void Install()
 	{
-		g_delta = reinterpret_cast<float*>(REL::RelocationID(523660, 410199).address());
-		g_realDelta = reinterpret_cast<float*>(REL::RelocationID(523661, 410200).address());
 		g_frameAnimTime = reinterpret_cast<float*>(REL::RelocationID(516940, 403447).address());
 		g_complex = reinterpret_cast<std::uint32_t*>(REL::RelocationID(516932, 403438).address());
-		SetMode(GetMode());
 		SetRate(GetRate());
 		// The sites, struct offsets and job lists were compared on every runtime.
-		if (!Util::Runtime::Gate("simulation lane", Util::Runtime::kAll))
-			return;
+		if (!Util::Runtime::In(Util::Runtime::kAll))
+			RenderGraph::Fatal("simulation lane", fmt::format("it was checked on {}, and this game is {}", Util::Runtime::Names(Util::Runtime::kAll), REL::Module::get().version().string()));
 #if !defined(CS_RELEASE_PROFILE)
 		ChainTest::Install();
 #endif
@@ -454,10 +441,10 @@ namespace Simulation::Lane
 		for (const auto& site : lists)
 			if (site.at)
 				Check::NoteSkippedHook("simulation lane", site.name, site.at, "on main-only passes", "runs at the simulation rate rather than every pass");
-		// Decoupled, the main thread runs the player's parts by calling the engine's functions directly.
+		// The main thread runs the player's parts by calling the engine's functions directly.
 		for (const auto& site : { playerAnim, playerMove, player3D, playerEquips })
-			Check::NoteSkippedHook("simulation lane", site.name, site.at, "in the frame jobs while decoupled, where the main thread calls the engine's function instead",
-				"runs only in lockstep");
+			Check::NoteSkippedHook("simulation lane", site.name, site.at, "in the frame jobs, where the main thread calls the engine's function instead",
+				"does not run");
 
 		stl::write_thunk_call<ClearLists>(clear.at);
 		stl::write_thunk_call<LaneCall<0>>(start.at);
@@ -493,21 +480,17 @@ namespace Simulation::Lane
 		stl::write_thunk_call<PlayerInChain<3>>(playerEquips.at);
 		stl::write_thunk_call<Player3DWait>(player3DWait.at);
 		// First at the frame-job wait: the deferred time manager must run before the per-iteration sky and grass jobs read the delta.
-		if (!RenderGraph::Engine::MainTick::AddFirst("the simulation lane's sync point", AtFrameJobsJoined)) {
-			logger::error("[Lane] the frame-job wait is not hooked; the lane stays in lockstep");
-			return;
-		}
-		g_available = true;
+		if (!RenderGraph::Engine::MainTick::AddFirst("the simulation lane's sync point", AtFrameJobsJoined))
+			RenderGraph::Fatal("simulation lane", "the frame-job wait could not be hooked");
+		g_installed = true;
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
 		Tail::g_available = Tail::Install(REL::RelocationID(35565, 36564).address());
-		logger::info("[Lane] installed: {} at {} Hz; Main::Update split into the main iteration and the lane step (hooks pass through in lockstep); "
-					 "steps on a fixed grid",
-			GetMode() == Mode::Decoupled ? "decoupled" : "lockstep", GetRate());
+		logger::info("[Lane] installed at {} Hz: Main::Update split into the main iteration and the lane step, on a fixed grid", GetRate());
 	}
 
 	void OnDataLoaded()
 	{
-		if (!g_available)
+		if (!g_installed)
 			return;
 		ListWatch::Install();
 		g_watch.on = Switches::On("CS_SIM_LANE_WATCH");

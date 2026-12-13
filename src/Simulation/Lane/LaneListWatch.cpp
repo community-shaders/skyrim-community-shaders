@@ -8,8 +8,8 @@
 // beside the tail outside its jobs frees a list 20122 may be walking, for any actor. New stacks are logged as they appear, so a crash does not lose them.
 // AE only (1.6.1170 and 1.7.104 share the call site).
 
-#include "Simulation/Lane.h"
-#include "Simulation/LaneInternal.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/LaneInternal.h"
 
 #include "RenderGraph/Engine/MainTick.h"
 #include "Scheduling/EngineJobs.h"

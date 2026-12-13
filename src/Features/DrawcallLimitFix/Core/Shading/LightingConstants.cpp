@@ -333,24 +333,15 @@ namespace DCLF
 		ControlledShading out;
 		out.material = a_property.material;
 		out.effect = a_effect;
-		const RE::NiColor* colour = nullptr;
 		if (a_effect) {
 			const auto& effect = static_cast<const RE::BSEffectShaderProperty&>(a_property);
-			colour = effect.emittanceColor;
 			if (const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(effect.material))
 				out.materialAlpha = material->baseColor.alpha;
 		} else {
 			const auto& lighting = static_cast<const RE::BSLightingShaderProperty&>(a_property);
-			colour = lighting.emissiveColor;
 			out.emissiveMult = lighting.emissiveMult;
 			if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(lighting.material))
 				out.materialAlpha = material->materialAlpha;
-		}
-		if (colour) {
-			out.hasEmissive = true;
-			out.emissive[0] = colour->red;
-			out.emissive[1] = colour->green;
-			out.emissive[2] = colour->blue;
 		}
 		return out;
 	}

@@ -126,44 +126,19 @@ void Skin::RevalidateOwners(const Snapshot::FrameSnapshot* a_snapshot)
 	using DCLF::WriterPublish::ActorReader;
 	using DCLF::WriterPublish::ReaderCheck;
 	std::lock_guard lock(mutex);
-	// The simulation publication: free takes a recorded geometry's owner and compatibility from its surface record;
-	// observe compares the live verdict with the newest record's.
+	// A recorded geometry's owner and compatibility come from its surface record. One without a record is asked itself: its actor hasn't
+	// published since the geometry was keyed, or DCLF draws nothing of it.
 	const auto* records = a_snapshot ? DCLF::WriterPublish::ReadActors(a_snapshot->sim.get()) : nullptr;
-	const bool observe = !records && Simulation::Publication::Observes(Simulation::Publication::Family::Actors);
-	const auto* table = observe && a_snapshot && a_snapshot->sim ? a_snapshot->sim->Table<DCLF::WriterPublish::ActorTable>() : nullptr;
 	std::uint64_t fromRecord = 0, noRecord = 0;
 	for (auto& [geometry, entry] : geometries) {
-		if (records) {
-			const auto* published = records->Find(geometry);
-			if (const auto* surface = published ? static_cast<const SurfaceInputs*>(published->surface.get()) : nullptr) {
-				entry.stale = (entry.actor && surface->owner != entry.actor) || !surface->compatible;
-				++fromRecord;
-				continue;
-			}
-			++noRecord;
+		const auto* published = records ? records->Find(geometry) : nullptr;
+		if (const auto* surface = published ? static_cast<const SurfaceInputs*>(published->surface.get()) : nullptr) {
+			entry.stale = (entry.actor && surface->owner != entry.actor) || !surface->compatible;
+			++fromRecord;
+			continue;
 		}
+		++noRecord;
 		entry.stale = IsStale(geometry, entry);
-		if (!table)
-			continue;
-		const DCLF::WriterPublish::ActorRecord* owner = nullptr;
-		if (!table->Find(geometry, &owner) || !owner) {
-			DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::NoRecord);
-			continue;
-		}
-		const auto newest = DCLF::WriterPublish::NewestActorRecord(owner->actor);
-		const auto* published = newest ? newest->Find(geometry) : nullptr;
-		const auto* surface = published ? static_cast<const SurfaceInputs*>(published->surface.get()) : nullptr;
-		if (!surface) {
-			DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, published ? ReaderCheck::NoField : ReaderCheck::NoRecord);
-			continue;
-		}
-		const bool recorded = (entry.actor && surface->owner != entry.actor) || !surface->compatible;
-		if (recorded == entry.stale)
-			DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::Match);
-		else
-			DCLF::WriterPublish::NoteReaderMismatch(ActorReader::SkinOwners, newest->formID,
-				fmt::format("{}: live stale {}, recorded {} (owner {:08X} / {:08X}, compatible {})", geometry->name.c_str() ? geometry->name.c_str() : "",
-					entry.stale, recorded, entry.actor.native_handle(), surface->owner.native_handle(), surface->compatible));
 	}
 	DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::FromRecord, fromRecord);
 	DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::NoRecord, noRecord);

@@ -907,16 +907,17 @@ namespace
 	void AttachNames()
 	{
 		g_case = "attach names";
-		std::array<std::uint64_t, 64> memory{};
+		std::array<std::uint64_t, 256> memory{};
 		const auto key = [&](std::size_t a_at) { return static_cast<const void*>(&memory[2 * a_at]); };
-		for (std::size_t count : { 1, 5, 9 }) {
+		AttachedObjects attached;
+		for (std::size_t count : { 9, 1, 5, 80, 9 }) {
 			// A chain: the third object has a reference, so the ones below it have too.
 			std::vector<Record> records;
 			for (std::size_t n = 0; n < count; ++n)
-				records.push_back({ key(n), key(n ? n - 1 : 20), n == 2 ? key(21) : nullptr, SceneCapture::kKindGeometry });
-			AttachedObjects attached(records);
-			attached.AddAbove(key(20));
-			attached.AddAbove(key(22));
+				records.push_back({ key(n), key(n ? n - 1 : 100), n == 2 ? key(101) : nullptr, SceneCapture::kKindGeometry });
+			attached.Assign(records);
+			attached.AddAbove(key(100));
+			attached.AddAbove(key(102));
 			const auto found = [&](const void* a_key) {
 				std::size_t objects = 0;
 				attached.Answering(a_key, [&](const auto&) { ++objects; });
@@ -924,9 +925,9 @@ namespace
 			};
 			for (std::size_t n = 0; n < count; ++n)
 				Require(found(key(n)) == count - n, "an object's key doesn't find what is below it");
-			Require(found(key(21)) == (count > 2 ? count : 0), "a reference doesn't find its objects");
-			Require(found(key(20)) == count && found(key(22)) == count, "what is above doesn't find the objects");
-			Require(!found(key(23)) && !found(nullptr), "a key that isn't there finds objects");
+			Require(found(key(101)) == (count > 2 ? count : 0), "a reference doesn't find its objects");
+			Require(found(key(100)) == count && found(key(102)) == count, "what is above doesn't find the objects");
+			Require(!found(key(103)) && !found(nullptr), "a key that isn't there finds objects");
 		}
 	}
 

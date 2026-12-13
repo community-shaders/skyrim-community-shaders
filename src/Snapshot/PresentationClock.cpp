@@ -6,9 +6,9 @@
 #include "Snapshot/Presented.h"
 
 #include "RenderGraph/Engine/Native/Native.h"
-#include "Utils/Switches.h"
-#include "Simulation/Lane.h"
+#include "Simulation/Step.h"
 #include "Testing/Testing.h"
+#include "Utils/Switches.h"
 
 #include <algorithm>
 #include <atomic>
@@ -142,10 +142,10 @@ namespace Snapshot::PresentationClock
 			return value;
 		}
 
-		/** @brief One delay for both clocks: in lockstep the lane steps with every pass, and without the lane there is no lane step. */
+		/** @brief One delay for both clocks: without the lane, every update steps everything. */
 		bool OneClock()
 		{
-			return Simulation::Publication::GetMode() == Simulation::Publication::Mode::Off || Simulation::Lane::GetMode() == Simulation::Lane::Mode::Lockstep;
+			return Simulation::Running() == Simulation::Variant::EngineUpdate;
 		}
 
 		void Publish(State& a_state)

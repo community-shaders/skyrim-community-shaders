@@ -253,23 +253,17 @@ namespace DCLF
 	/**
 	 * @brief The shading inputs the material controllers write: a Lighting property's emissive multiplier and its material's
 	 * alpha, or an effect property's material base alpha. The simulation publication's object family publishes them after each controller
-	 * update. The emissive colour is kept for observe mode's log only: the shading rows take it from the scene family's property record
+	 * update. The emissive colour isn't here: the shading rows take it from the scene family's property record
 	 * (ScenePublish::SceneTable::ShadingOf), which follows Sky's colour writes too.
 	 */
 	struct ControlledShading
 	{
 		const void* material = nullptr;  // the property's material when read: a key, never followed
-		float emissive[3]{};             // the emissive (Lighting) or emittance (effect) colour: observe's log only
 		float emissiveMult = 0.0f;       // Lighting only
 		float materialAlpha = 0.0f;      // Lighting: materialAlpha; effect: baseColor's alpha
-		bool hasEmissive = false;        // the colour pointer was set: observe's log only
 		bool effect = false;
 
-		/** @brief The fields readers take: the material, the multiplier and the alpha. */
-		bool operator==(const ControlledShading& a_other) const
-		{
-			return material == a_other.material && emissiveMult == a_other.emissiveMult && materialAlpha == a_other.materialAlpha && effect == a_other.effect;
-		}
+		bool operator==(const ControlledShading&) const = default;
 	};
 
 	/** @brief a_property's controlled inputs now. a_effect: a BSEffectShaderProperty. Any thread. */

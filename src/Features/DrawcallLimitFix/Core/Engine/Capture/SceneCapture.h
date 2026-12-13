@@ -436,6 +436,11 @@ namespace DCLF::SceneCapture
 	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins = nullptr,
 		SharedLeaves* a_shared = nullptr);
 
+	/**
+	 * @brief Main::WorldRootNode, null until there is one. Any thread. The engine makes it once, at its start (Main::InitSceneGraph), and lets it go with Main: a load or
+	 * a new game changes what is under it.
+	 */
+	const RE::NiAVObject* WorldRoot();
 	/** @brief Whether a_object reaches Main::WorldRootNode by its parent chain, or its top is in a portal graph's always-render list. */
 	bool InWorld(const RE::NiAVObject* a_object);
 	/**

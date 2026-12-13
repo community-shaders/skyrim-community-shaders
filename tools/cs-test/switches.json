@@ -691,7 +691,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "dclf",
-			"description": "the draws the precipitation client's registration holds to begin with (1 or more); a frame with more raises it for the next revision, and guest leaves the rest of that frame to the engine. Small: the growth runs with any rain or snow"
+			"description": "the draws the precipitation client's registration holds to begin with (1 or more); a frame with more raises it for the next revision. Small: the growth runs with any rain or snow"
 		},
 		{
 			"name": "CS_DCLF_PROFILE",
@@ -981,7 +981,7 @@
 			"choices": [],
 			"kind": "feature",
 			"family": "dclf",
-			"description": "1 (default): CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite; native from the game half's copy. 0: graph modes draw none"
+			"description": "1 (default): CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite, from the game half's copy. 0: graph modes draw none"
 		},
 		{
 			"name": "CS_DCLF_WORLD_MEMBRANES_DUMP",
@@ -1241,7 +1241,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "1: lets cs.sim_snapshot=observe run, and the frame audits. Their readers read engine memory outside the write hooks to compare with the records, racing the writers, so it can crash on a freed object; a developer's tool only (docs/development/engine-mirror.md)"
+			"description": "1: the frame audits run. They read engine memory outside the write hooks to compare with the records, racing the writers, so it can crash on a freed object; a developer's tool only (docs/development/engine-mirror.md)"
 		},
 		{
 			"name": "CS_MOTION_INTERP",
@@ -1919,12 +1919,15 @@
 		{
 			"name": "CS_SIM_LANE",
 			"key": "cs.sim_lane",
-			"type": "string",
+			"type": "enum",
 			"default": "",
-			"choices": [],
+			"choices": [
+				"off",
+				"decoupled"
+			],
 			"kind": "test",
 			"family": "cs",
-			"description": "lockstep|decoupled: overrides the simulation lane's mode setting (Simulation/Lane.h); unset keeps the setting (decoupled by default)"
+			"description": "off|decoupled: overrides the Simulation Lane setting (Simulation/Step.h). off: the engine's own order, one step in every update, and none of the lane's hooks; unset keeps the setting (decoupled by default)"
 		},
 		{
 			"name": "CS_SIM_LANE_PROBE",
@@ -1965,19 +1968,6 @@
 			"kind": "diagnostic",
 			"family": "cs",
 			"description": "1, AE: data breakpoints on the timed-list sizes (LOADED_REF_DATA's first array) of 4 actors near the player, on every thread; each write counted by stack, thread kind, tail state and whether another thread was inside the animation job's list update (AE 20122) for the actor"
-		},
-		{
-			"name": "CS_SIM_SNAPSHOT",
-			"key": "cs.sim_snapshot",
-			"type": "enum",
-			"default": "free",
-			"choices": [
-				"free",
-				"observe"
-			],
-			"kind": "test",
-			"family": "cs",
-			"description": "free (default)|observe: the simulation publication (Simulation/Publication.h). free: engine writers publish what CS draws into per-lane-step records and CS's readers read them; observe, a diagnostic: the readers read the engine instead and compare each read with the newest record ([SimPub] lines), racing the lane's writers. Neither holds the engine; off and read were removed with the copy group's locks and are fatal. Not a mode: where the lane is not installed (AE 1.7.104, or Main::Update's sites patched by another plugin) there is no publication and the copy group's gate holds the engine instead, logged once at install"
 		},
 		{
 			"name": "CS_SL_VERBOSE",

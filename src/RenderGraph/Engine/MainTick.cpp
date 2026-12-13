@@ -25,8 +25,7 @@ namespace RenderGraph::Engine::MainTick
 			// Recursive, since a callback may run nested frames that reach the wait again.
 			std::recursive_mutex mutex;
 			std::vector<Callback> callbacks;
-			std::size_t firstCount = 0;  // the AddFront and AddFirst callbacks at the front
-			bool front = false;          // an AddFront callback is the first
+			std::size_t firstCount = 0;  // the AddFirst callbacks at the front
 			bool installed = false;
 			bool failed = false;
 			bool ranAtPassStart = false;                       // RunIdle ran the idle callbacks in this update: the tick skips them
@@ -97,7 +96,7 @@ namespace RenderGraph::Engine::MainTick
 
 	namespace
 	{
-		bool Insert(std::string_view a_name, std::function<void()> a_callback, bool a_first, bool a_front = false, bool a_idle = false)
+		bool Insert(std::string_view a_name, std::function<void()> a_callback, bool a_first, bool a_idle = false)
 		{
 			auto& ticks = Get();
 			std::scoped_lock lock(ticks.mutex);
@@ -112,14 +111,9 @@ namespace RenderGraph::Engine::MainTick
 				logger::error("[Main tick] the frame-job wait is not hooked; {} does not run", a_name);
 				return false;
 			}
-			if (a_front && ticks.front) {
-				logger::error("[Main tick] {} asked for the front, which {} holds", a_name, ticks.callbacks.front().name);
-				return false;
-			}
-			const auto at = a_front ? ticks.callbacks.begin() : a_first ? ticks.callbacks.begin() + static_cast<std::ptrdiff_t>(ticks.firstCount) : ticks.callbacks.end();
-			if (a_first || a_front)
+			const auto at = a_first ? ticks.callbacks.begin() + static_cast<std::ptrdiff_t>(ticks.firstCount) : ticks.callbacks.end();
+			if (a_first)
 				++ticks.firstCount;
-			ticks.front = ticks.front || a_front;
 			ticks.callbacks.insert(at, { std::string(a_name), std::move(a_callback), a_idle });
 			return true;
 		}
@@ -135,14 +129,9 @@ namespace RenderGraph::Engine::MainTick
 		return Insert(a_name, std::move(a_callback), true);
 	}
 
-	bool AddFront(std::string_view a_name, std::function<void()> a_callback)
-	{
-		return Insert(a_name, std::move(a_callback), true, true);
-	}
-
 	bool AddIdle(std::string_view a_name, std::function<void()> a_callback)
 	{
-		return Insert(a_name, std::move(a_callback), false, false, true);
+		return Insert(a_name, std::move(a_callback), false, true);
 	}
 
 	void SetWaitHook(WaitHook a_hook, BusyTest a_busy, IdleJoin a_join)

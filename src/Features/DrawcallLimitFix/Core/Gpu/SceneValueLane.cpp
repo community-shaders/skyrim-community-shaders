@@ -2,12 +2,15 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneValueLane.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/AttachTimes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+
+#include "RenderGraph/Fatal.h"
 
 #include <ORGModuleServices/Async/SingleConsumerInbox.h>
 
@@ -110,11 +113,15 @@ namespace DCLF::ScenePublish::ValueLane
 			static thread_local Palette palette;
 			BindlessPlacement row{};
 			PlacementWrite write;
-			write.previousTransform = a_sample(a_geometry, row, write.moving, write.drawnIsWorld);
+			{
+				const AttachTimes::PartTime part(AttachTimes::Part::kSample);
+				write.previousTransform = a_sample(a_geometry, row, write.moving, write.drawnIsWorld);
+			}
 			std::memcpy(write.transform, &row, sizeof(write.transform));
 			write.worldUpdated = a_worldUpdated;
 			palette.clear();
 			if (a_geometry.GetGeometryRuntimeData().skinInstance) {
+				const AttachTimes::PartTime part(AttachTimes::Part::kPalette);
 				if (PaletteReadable(a_geometry) && WriterPublish::SamplePaletteRows(a_geometry, palette))
 					a_bytes = std::as_bytes(std::span(palette));
 				else
@@ -222,6 +229,7 @@ namespace DCLF::ScenePublish::ValueLane
 			AttachedObjects objects;
 		};
 		thread_local std::vector<OwnAttach> t_attaches;
+		thread_local std::vector<AttachedObjects> t_spare;  // the memory of those let go of
 
 		/** @brief Lets go of the attaches that the tree's newest version has. a_held keeps the objects of the others. */
 		void DropTaken(std::vector<std::shared_ptr<const SceneCapture::Records>>* a_held)
@@ -229,11 +237,21 @@ namespace DCLF::ScenePublish::ValueLane
 			if (t_attaches.empty())
 				return;
 			const auto applied = TreeLane::Applied();
-			std::erase_if(t_attaches, [&](const OwnAttach& a_attach) {
+			// An attach asks for room only, and a cell brings hundreds between two versions.
+			static thread_local std::uint64_t last = 0;
+			if (std::exchange(last, applied) == applied && !a_held)
+				return;
+			std::erase_if(t_attaches, [&](OwnAttach& a_attach) {
 				auto records = applied > a_attach.number ? nullptr : a_attach.records.lock();
-				if (records && a_held)
-					a_held->push_back(records);
-				return !records;
+				if (!records) {
+					constexpr std::size_t kMostSpare = 64;
+					if (t_spare.size() < kMostSpare)
+						t_spare.push_back(std::move(a_attach.objects));
+					return true;
+				}
+				if (a_held)
+					a_held->push_back(std::move(records));
+				return false;
 			});
 			// Acquire: pairs with the release of the lane's last reference, so a version read from here on has those attaches.
 			std::atomic_thread_fence(std::memory_order_acquire);
@@ -417,21 +435,37 @@ namespace DCLF::ScenePublish::ValueLane
 		const auto seed = [&](const void* a_key, auto&& a_read) {
 			// The lane may hold nothing for it, so also what repeats the last read goes.
 			const auto found = Next(a_key, a_number, a_read);
-			using W = std::remove_cvref_t<decltype(found.write.value)>;
-			const auto at = static_cast<std::uint32_t>(out->bytes.size());
-			out->bytes.insert(out->bytes.end(), found.bytes.begin(), found.bytes.end());
-			std::get<std::vector<AttachValues::Read<W>>>(out->reads).push_back({ found.write, at, static_cast<std::uint32_t>(found.bytes.size()) });
+			out->Add(found.write, found.bytes);
 			return found.write.value;
 		};
-		AttachedObjects objects(a_records->nodes);
-		for (const RE::NiAVObject* at = a_root.parent; at; at = at->parent) {  // lifetime-ok: in the attach's hook
-			objects.AddAbove(at);
-			if (const void* reference = at->GetUserData())
-				objects.AddAbove(reference);
-		}
+		AttachedObjects objects = [&] {
+			const AttachTimes::PartTime part(AttachTimes::Part::kObjects);
+			AttachedObjects all;
+			if (!t_spare.empty()) {
+				all = std::move(t_spare.back());
+				t_spare.pop_back();
+			}
+			all.Assign(a_records->nodes);
+			for (const RE::NiAVObject* at = a_root.parent; at; at = at->parent) {  // lifetime-ok: in the attach's hook
+				all.AddAbove(at);
+				if (const void* reference = at->GetUserData())
+					all.AddAbove(reference);
+			}
+			return all;
+		}();
 		const auto sample = g_sampler.load(std::memory_order_acquire);
-		ankerl::unordered_dense::set<const RE::NiAVObject*> placed;
-		ankerl::unordered_dense::set<const void*> shared;  // copies of a model share their properties
+		static thread_local ankerl::unordered_dense::set<const RE::NiAVObject*> placed;
+		static thread_local ankerl::unordered_dense::set<const void*> shared;  // copies of a model share their properties
+		const auto empty = [](auto& a_set) {
+			// Emptying takes as long as the most it ever held.
+			constexpr std::size_t kLarge = 1024;
+			if (a_set.bucket_count() > kLarge)
+				a_set = {};
+			else
+				a_set.clear();
+		};
+		empty(placed), empty(shared);
+		out->Expect(a_records->geometries.size());
 		std::uint64_t before = 0;
 		for (const auto& object : objects.objects) {
 			if (object.watched)
@@ -441,10 +475,17 @@ namespace DCLF::ScenePublish::ValueLane
 			const auto& geometry = static_cast<const RE::BSGeometry&>(At(object.key));
 			if (sample)
 				before += !seed(&geometry, [&](Bytes& a_bytes) {
-					const bool updated = Placed<RE::NiAVObject>(geometry, a_root, placed, [](const RE::NiAVObject& a_object) { return ComposedWorld(a_object); });
+					const bool updated = [&] {
+						const AttachTimes::PartTime part(AttachTimes::Part::kPlaced);
+						return Placed<RE::NiAVObject>(geometry, a_root, placed, [](const RE::NiAVObject& a_object) { return ComposedWorld(a_object); });
+					}();
 					return ReadPlacement(geometry, sample, updated, a_bytes);
 				}).worldUpdated;
-			const auto pointers = seed(&geometry, [&](Bytes&) { return ReadPointers(geometry); });
+			const auto pointers = [&] {
+				const AttachTimes::PartTime part(AttachTimes::Part::kPointers);
+				return seed(&geometry, [&](Bytes&) { return ReadPointers(geometry); });
+			}();
+			const AttachTimes::PartTime part(AttachTimes::Part::kProperties);
 			for (const void* key : { pointers.property, pointers.layer })
 				if (key && shared.insert(key).second) {
 					const auto& property = *static_cast<const RE::BSShaderProperty*>(key);
@@ -457,6 +498,7 @@ namespace DCLF::ScenePublish::ValueLane
 		}
 		if (before)
 			g_stats.beforeUpdate.fetch_add(before, std::memory_order_relaxed);
+		const AttachTimes::PartTime part(AttachTimes::Part::kKept);
 		DropTaken(nullptr);
 		t_attaches.push_back({ a_number, a_records, std::move(objects) });
 		return out;
@@ -498,6 +540,8 @@ namespace DCLF::ScenePublish::ValueLane
 		const auto tree = TreeLane::Read();
 		if (!tree)
 			return;
+		if (SceneCapture::WorldRoot() != RE::Main::WorldRootNode())
+			RenderGraph::Fatal("scene publication", "the engine has another world root");
 		const Engine::LiveReads::HookScope hook;
 		auto reads = std::make_unique<Reads>();
 		reads->version = tree->number;

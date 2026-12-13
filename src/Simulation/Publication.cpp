@@ -2,9 +2,6 @@
 
 #include "Simulation/Publication.h"
 
-#include "RenderGraph/Fatal.h"
-#include "Utils/Switches.h"
-#include "Simulation/Lane.h"
 #include "Testing/Testing.h"
 
 #include <atomic>
@@ -16,39 +13,8 @@ namespace Simulation::Publication
 	{
 		constexpr std::array<const char*, kFamilies> kFamilyNames{ "actors", "objects", "scene" };
 
-		// Observe asked for without CS_MIRROR_OBSERVE_LIVE, so free runs instead (logged at install).
-		bool g_observeRefused = false;
-
-		/**
-		 * @brief CS_SIM_SNAPSHOT: unset or free is free, observe is observe (readers compare live reads with the records); anything else is
-		 * fatal. Observe's readers read engine memory outside its write hooks, racing the writers, so it can crash: it runs only with
-		 * CS_MIRROR_OBSERVE_LIVE=1, and is free otherwise.
-		 */
-		Mode Read()
-		{
-			const auto value = Switches::Value("CS_SIM_SNAPSHOT");
-			if (value.empty() || value == "free")
-				return Mode::Free;
-			if (value == "observe") {
-				if (Switches::On("CS_MIRROR_OBSERVE_LIVE"))
-					return Mode::Observe;
-				g_observeRefused = true;
-				return Mode::Free;
-			}
-			RenderGraph::Fatal("simulation snapshot", fmt::format("CS_SIM_SNAPSHOT={} is not free or observe", value));
-			return Mode::Free;
-		}
-
-		Mode Get()
-		{
-			static const Mode mode = Read();
-			return mode;
-		}
-
-		// Cleared at install when the lane cannot seal steps (an unchecked runtime, or Main::Update's sites patched by another plugin).
-		std::atomic<bool> g_usable{ true };
-
 		std::array<Hooks, kFamilies> g_hooks{};
+		void (*g_beforeCapture)() = nullptr;
 		// Main thread.
 		std::uint64_t g_sealed = 0, g_version = 0;
 		// The sealed lane step's times (Step::time, seconds, sealNs).
@@ -70,7 +36,7 @@ namespace Simulation::Publication
 			step->sealNs = g_sealAt;
 			bool changed = !g_current || g_current->id != g_sealed;
 			for (std::size_t f = 0; f < kFamilies; ++f) {
-				if (!g_hooks[f].take || GetMode() == Mode::Off)
+				if (!g_hooks[f].take)
 					continue;
 				step->tables[f] = g_hooks[f].take(a_seal, g_sealed);
 				changed = changed || !g_current || g_current->tables[f] != step->tables[f];
@@ -91,31 +57,6 @@ namespace Simulation::Publication
 		}
 	}
 
-	Mode GetMode() noexcept
-	{
-		return g_usable.load(std::memory_order_relaxed) ? Get() : Mode::Off;
-	}
-
-	bool Publishes(Family) noexcept
-	{
-		return GetMode() != Mode::Off;
-	}
-
-	bool Observes(Family) noexcept
-	{
-		return GetMode() == Mode::Observe;
-	}
-
-	bool Reads(Family) noexcept
-	{
-		return GetMode() == Mode::Free;
-	}
-
-	bool Free() noexcept
-	{
-		return GetMode() != Mode::Off;
-	}
-
 	const char* Name(Family a_family) noexcept
 	{
 		const auto f = static_cast<std::size_t>(a_family);
@@ -129,8 +70,6 @@ namespace Simulation::Publication
 
 	void Seal(float a_game, float a_real)
 	{
-		if (GetMode() == Mode::Off)
-			return;
 		const auto start = std::chrono::steady_clock::now();
 		g_laneTime += a_real;
 		g_laneSeconds = a_game;
@@ -151,8 +90,6 @@ namespace Simulation::Publication
 
 	std::shared_ptr<const Step> Take()
 	{
-		if (GetMode() == Mode::Off)
-			return nullptr;
 		const auto start = std::chrono::steady_clock::now();
 		g_takes.fetch_add(1, std::memory_order_relaxed);
 		Store(Make(false));
@@ -171,20 +108,20 @@ namespace Simulation::Publication
 		return g_sealed;
 	}
 
+	void SetBeforeCapture(void (*a_callback)())
+	{
+		g_beforeCapture = a_callback;
+	}
+
+	void CaptureBegins()
+	{
+		if (g_beforeCapture)
+			g_beforeCapture();
+	}
+
 	void Install()
 	{
-		const auto mode = Get();
-		if (!Simulation::Lane::Available()) {
-			g_usable.store(false, std::memory_order_relaxed);
-			logger::warn("[SimPub] the simulation lane is not installed on this runtime, so no step is sealed: CS's readers read the engine under the copy "
-						 "group's gate (Snapshot/CopyGroup.h)");
-			return;
-		}
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
-		logger::info("[SimPub] simulation snapshot: {}", mode == Mode::Observe ? "observe" : "free");
-		if (g_observeRefused)
-			logger::warn("[SimPub] CS_SIM_SNAPSHOT=observe needs CS_MIRROR_OBSERVE_LIVE=1: its live compares read engine memory outside the write "
-						 "hooks and can crash. Running free");
 	}
 
 	std::string StatsLine()
@@ -195,7 +132,7 @@ namespace Simulation::Publication
 			seals ? g_sealNs.load(std::memory_order_relaxed) / 1000.0 / seals : 0.0, takes, takes ? g_takeNs.load(std::memory_order_relaxed) / 1000.0 / takes : 0.0,
 			g_made.load(std::memory_order_relaxed));
 		for (std::size_t f = 0; f < kFamilies; ++f)
-			if (g_hooks[f].stats && GetMode() != Mode::Off)
+			if (g_hooks[f].stats)
 				out += fmt::format("; {}: {}", kFamilyNames[f], g_hooks[f].stats());
 		return out;
 	}

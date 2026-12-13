@@ -1,15 +1,15 @@
 // The Havok world split's probes and reports: thread classes, the site table, the main thread's first world lock after a lane
 // release, the CS_HAVOK_WATCH data breakpoints, the segment report and the physics.bodies test command.
 
-#include "Simulation/Physics.h"
-#include "Simulation/PhysicsInternal.h"
+#include "Simulation/Lane/Physics.h"
+#include "Simulation/Lane/PhysicsInternal.h"
 
 #include "RenderGraph/FrameAnchors.h"
 #include "Scheduling/EngineJobs.h"
-#include "Simulation/Lane.h"
-#include "Simulation/PhysicsCost.h"
-#include "Utils/Hash.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/PhysicsCost.h"
 #include "Utils/AtomicStats.h"
+#include "Utils/Hash.h"
 
 #include <algorithm>
 #include <array>
@@ -311,9 +311,10 @@ namespace Simulation::Physics
 				g_segment, s.passes.load(), mainOnly, s.firstAfterStep.load(), s.firstWithLock.load(), per(s.gapNs.load(), s.firstWithLock.load()), s.waits.load(),
 				per(s.waitNs.load(), s.waits.load()), s.waitMaxNs.load() / 1e6, per(s.waitNs.load(), mainOnly), s.waitHist[0].load(), s.waitHist[1].load(), s.waitHist[2].load(),
 				s.waitHist[3].load(), s.waitHist[4].load(), s.waitHist[5].load());
-			logger::info("[Physics] segment '{}' input set ({}): {} drives queued, {} replaced, {} direct (no world), {} applied ({:.3f} ms a step), {} dropped, at most {} a step; "
-						 "{} applied with another step time than the call would have read; step time kept {} times, put back {}; body setters beside a step {}; collision damage entries drained {}; "
-						 "decoupled lane steps {:.3f} s, the steps advanced {:.3f} s, cap raised {} times",
+			logger::info(
+				"[Physics] segment '{}' input set ({}): {} drives queued, {} replaced, {} direct (no world), {} applied ({:.3f} ms a step), {} dropped, at most {} a step; "
+				"{} applied with another step time than the call would have read; step time kept {} times, put back {}; body setters beside a step {}; collision damage entries drained {}; "
+				"lane steps {:.3f} s, the steps advanced {:.3f} s, cap raised {} times",
 				g_segment, g_queue ? "on" : "off", s.queued.load(), s.replaced.load(), s.direct.load(), s.applied.load(), per(s.applyNs.load(), steps), s.dropped.load(), s.setMax.load(),
 				s.driveTimeDiffers.load(), s.timeKept.load(), s.timeRestored.load(), s.settersBeside.load(), s.drainEntries.load(), s.laneUs.load() / 1e6,
 				s.advanceUs.load() / 1e6, s.capRaised.load());

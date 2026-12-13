@@ -875,14 +875,10 @@ namespace DCLF
 		in.addresses.identity = &a_resources;
 		in.tablesGeneration = Scene::FrameView::Get().GetTablesGeneration();
 		in.lookupGeneration = Scene::FrameView::Get().GetLookups().shadowGeneration;
-		if (WriterPublish::ReadsTexcoords()) {
-			// The frame's capture names the buffer and the flip it was read at, so the build reads that buffer from the texcoord records,
-			// not the live index, which flips while the build runs.
-			const auto& vanilla = FrameGlobals::Current().material.vanilla;
-			in.texcoordRecords = true;
-			in.textureBuffer = vanilla.textureTransformBuffer & 1u;
-			in.textureFlips = vanilla.textureFlips;
-		}
+		// The frame's capture names the buffer and the flip it was read at: the engine's index flips while the build runs.
+		const auto& vanilla = FrameGlobals::Current().material.vanilla;
+		in.textureBuffer = vanilla.textureTransformBuffer & 1u;
+		in.textureFlips = vanilla.textureFlips;
 		if (auto* csState = globals::state) {
 			const auto* shared = reinterpret_cast<const std::byte*>(&csState->lastSharedData);
 			in.sharedData.assign(shared, shared + sizeof(State::SharedDataCB));

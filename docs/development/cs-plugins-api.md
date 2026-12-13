@@ -74,12 +74,12 @@ guest-only fix, 3 needs an API integration.
 | dMenu (+ imGui Icons) | ImGui, `imgui_impl_dx11`; draws at AE 77246 +0x9; keys from the device poll | works (not opened in a run) | B3: never opened | ImGui hand-off; input forwarding; icon textures | same |
 | FLICK | ImGui, `imgui_impl_dx11`; draws in HUDMenu and CursorMenu PostDisplay or its Present hook | A: works (ForeignDraws) | A: works on the side device, Vulkan and D3D12 (2026-12-07) | nothing; the ImGui hand-off would drop the side device's frame of lag | mod-compatibility.md, "ImGui overlays of other plugins" |
 | Precision | debug draws through a Present vtable hook (`bDebug`); trails are engine geometry (`BSTempEffectParticle`); own colliders and a contact listener in the ragdoll post-physics job, under the world lock | works | A for what was checked; debug draws would fail | world-space debug lines; Havok-world rules so it can leave the async block list | same |
-| PLANCK (VR, not in the lab) | Havok bodies, contact listeners and ragdoll drives from its own jobs | - | - | Havok-world rules (on the block list today) | `src/Simulation/Physics.cpp` |
+| PLANCK (VR, not in the lab) | Havok bodies, contact listeners and ragdoll drives from its own jobs | - | - | Havok-world rules (on the block list today) | `src/Simulation/Lane/Physics.cpp` |
 | Immersive Equipment Displays, Open Animation Replacer | ImGui windows on the engine's device (D3D11 creation, `Renderer::End`'s timer call); IED hides nodes with direct stores and writes node transforms from its workers | works | A as tested; windows not opened | ImGui hand-off; SWF `Write(SWF_WRITE_HIDDEN)` and `NotifyWritten(SWF_FIELD_TRANSFORM)` for IED | [mod-compatibility.md, actors](mod-compatibility.md#actors-animation-and-the-scene-graph-lead-compat-actors-2026-12-02); [external-mod-requirements.md, IED](external-mod-requirements.md#immersive-equipment-displays) |
 | Simple Dual Sheath | shows the left weapon with a direct hidden store, several updates after the attach | works with CS's workaround | same | SWF `Write(SWF_WRITE_HIDDEN)` | [external-mod-requirements.md, Simple Dual Sheath](external-mod-requirements.md#simple-dual-sheath) |
 | RaceMenu (skee64), OBody | replace skin partitions and store override values directly; bake overlays and tint masks with D3D11 | works with DCLF's workarounds | same | SWF reports; render to texture for baking | [external-mod-requirements.md, RaceMenu](external-mod-requirements.md#racemenu-skee64) |
 | Improved Camera SE | first-person body: hides parts by a 0.001 local scale from its hook at `RenderShadowMaps`'s call (runs on native's render thread); collision bumpers widen the player's controller shape; its own D3D11 draws on the immediate context | works | body parts flicker; bumpers missing | view masks per view (hide in the main view, keep in shadows); a game-side hook point for its per-frame work; Havok shape writes beside an async step (U-H2 lease) | [known-mod-issues.md](known-mod-issues.md); [org-extension-api-notes.md, Improved Camera](org-extension-api-notes.md#improved-camera-se-incompatible-with-native-mode) |
-| CBPC, HDT-SMP | write NPC physics bones on the main thread (CBPC at Main::Update's entry, HDT-SMP at AE +0x9DC) | works | works; with `free` publication they keep a plugin read window | a declared bone-writer phase, or a per-actor bone report | `src/Simulation/Lane.cpp` (`Free()`) |
+| CBPC, HDT-SMP | write NPC physics bones on the main thread (CBPC at Main::Update's entry, HDT-SMP at AE +0x9DC) | works | works; with `free` publication they keep a plugin read window | a declared bone-writer phase, or a per-actor bone report | `src/Simulation/Lane/Lane.cpp` (`Free()`) |
 | TrueHUD, Better Third Person Selection | Scaleform only; project world points with the engine's world-to-camera globals from `AdvanceMovie` | works | A | nothing now. A camera query would keep them working if native stops writing those globals | mod-compatibility.md, render batch |
 | SSE Display Tweaks | frame limiter and window state | works | works with CS's external limits (`src/Features/Upscaling/ExternalLimits.cpp`) | present notification and frame pacing state | [org-extension-api-notes.md, "Present notification"](org-extension-api-notes.md#present-notification) |
 | Any ImGui or Present-hook plugin not in the lab | `imgui_impl_dx11` or its own D3D11 in a Present hook | works | draws nothing, silently or with a tripwire line | as Detection Meter or SmoothCam | org-extension-api-notes.md, "Calling D3D11 in the DXVK-free build" |
@@ -195,7 +195,7 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 - **Who:** Precision and PLANCK (on the block list: async acts as queue while one is loaded), Improved Camera's bumpers (the
   lease), SmoothCam and TDM (checked and off the list).
 - **CS has:** async Havok on by default (80685d174), `Compat::HavokAsyncBlock()`, Improved Camera's lease
-  in `src/Simulation/PhysicsCost.cpp`.
+  in `src/Simulation/Lane/PhysicsCost.cpp`.
 - **Missing:**
   - written rules: which calls are safe beside a step (locked casts wait correctly), which are not (unlocked body and shape
     writes from the main thread), and where the safe points are (the player phase; the ragdoll post-physics job);
@@ -239,11 +239,11 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 | Workaround | Where | Removed by |
 |---|---|---|
 | Hidden-attach watch reporting `NotifyWritten(SWF_FIELD_HIDDEN)` | `src/Compat/SimpleDualSheath.cpp` | Simple Dual Sheath calling `Write(SWF_WRITE_HIDDEN)` (9) |
-| Havok async block list (Precision, PLANCK) | `Compat::HavokAsyncBlock()`, `src/Simulation/Physics.cpp` | the plugins declaring their world edits or using safe points (10) |
-| Improved Camera's lease while a step runs | `src/Simulation/PhysicsCost.cpp` | safe-point world edits for its bumpers (10) |
+| Havok async block list (Precision, PLANCK) | `Compat::HavokAsyncBlock()`, `src/Simulation/Lane/Physics.cpp` | the plugins declaring their world edits or using safe points (10) |
+| Improved Camera's lease while a step runs | `src/Simulation/Lane/PhysicsCost.cpp` | safe-point world edits for its bumpers (10) |
 | Improved Camera's late poses | DCLF `Integrations/ImprovedCamera/`, `Api/LatePoses.h` | view masks (12) |
-| CBPC and HDT-SMP read windows | `src/Simulation/Lane.cpp` (`Plugins()`) | a bone-writer phase or bone reports (11) |
-| IED and Simple Dual Sheath epilogue read window | `src/Simulation/Lane.cpp` (`Tail::LastCall`, `Plugins()`) | an actor-writer phase for their task pools, or a writer span around them (11; external-mod-requirements.md) |
+| CBPC and HDT-SMP read windows | `src/Simulation/Lane/Lane.cpp` (`Plugins()`) | a bone-writer phase or bone reports (11) |
+| IED and Simple Dual Sheath epilogue read window | `src/Simulation/Lane/Lane.cpp` (`Tail::LastCall`, `Plugins()`) | an actor-writer phase for their task pools, or a writer span around them (11; external-mod-requirements.md) |
 | RaceMenu partition watch and morphed-partition copy | DCLF `SkinPartitionWatch.cpp`, `SceneCapture.cpp` | skee's SWF reports and its buffer change (9; external-mod-requirements.md) |
 | SSE Display Tweaks' limits | `src/Features/Upscaling/ExternalLimits.cpp` | frame-pacing state from the present callback (6) |
 | EVLaS, tree LOD wind, Splashes of Storms, Moon and Stars, Flat Map Markers checks | their features | not plugin-API matters: each is a feature integration that stays |

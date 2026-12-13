@@ -26,6 +26,19 @@ namespace RenderGraph
 	[[noreturn]] void Fatal(std::string_view a_area, std::string_view a_why);
 
 	/**
+	 * @brief While it lives, every Fatal on its thread ends with a_hint: what the player can do about it, for code that installs
+	 * something the player chose. One at a time.
+	 */
+	class FatalHint
+	{
+	public:
+		explicit FatalHint(std::string a_hint);
+		~FatalHint();
+		FatalHint(const FatalHint&) = delete;
+		FatalHint& operator=(const FatalHint&) = delete;
+	};
+
+	/**
 	 * @brief An error handler for a library that reports errors through a callback (org::RunReadback::ErrorHandler).
 	 * It calls Fatal, naming a_area, with the library's message.
 	 */

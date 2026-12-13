@@ -17,6 +17,7 @@
 #include "EngineFixes/SunOcclusionPollFix.h"
 #include "EngineFixes/SunShadowMaskFix.h"
 #include "EngineFixes/TextureDoubleReleaseFix.h"
+#include "EngineFixes/WaterCurrentLifetimeFix.h"
 #include "EngineFixes/WaterReflectionCubemapFix.h"
 
 const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
@@ -36,6 +37,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static SunShadowMaskFix sunShadowMaskFix;
 	static SunOcclusionPollFix sunOcclusionPollFix;
 	static TextureDoubleReleaseFix textureDoubleReleaseFix;
+	static WaterCurrentLifetimeFix waterCurrentLifetimeFix;
 	static WaterReflectionCubemapFix waterReflectionCubemapFix;
 
 	static std::vector<EngineFix*> fixes = {
@@ -56,6 +58,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&sunShadowMaskFix,
 		&sunOcclusionPollFix,
 		&textureDoubleReleaseFix,
+		&waterCurrentLifetimeFix,
 		&waterReflectionCubemapFix
 	};
 

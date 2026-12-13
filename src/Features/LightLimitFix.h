@@ -438,7 +438,7 @@ public:
 	/** @brief Gathers all active scene lights and uploads them to the GPU light buffer. */
 	void UpdateLights();
 	/** @brief The active lights of a_node as CapturedLights, read now (the capture, or a frame the engine draws). */
-	/** @brief The shadow scene node's lights. a_capture: the native game half's capture (observe mode checks it against the scene family). */
+	/** @brief The shadow scene node's lights. a_capture: the native game half's capture, which takes the lights that the simulation's step writes from the scene family. */
 	void ReadLights(RE::ShadowSceneNode* a_node, std::vector<CapturedLight>& a_out, bool a_capture = false);
 	/** @brief The caster tracking's inputs, read now (the capture, or a frame the engine draws): the actors and a_node's active shadow lights. */
 	static void ReadCasterInputs(RE::ShadowSceneNode* a_node, std::vector<CapturedActor>& a_actors, std::vector<CapturedShadowLight>& a_lights);

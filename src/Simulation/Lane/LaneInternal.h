@@ -4,7 +4,8 @@
 
 #pragma once
 
-#include "Simulation/Lane.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Step.h"
 #include "Utils/AtomicStats.h"
 
 #include <array>
@@ -19,14 +20,15 @@ namespace Simulation::Lane
 {
 	namespace detail
 	{
-		extern bool g_available;
+		extern bool g_installed;
+		using Simulation::detail::g_delta;
+		using Simulation::detail::g_realDelta;
 
 		/** @brief The current pass. Main thread, except the two atomics, which the frame jobs read. */
 		struct Pass
 		{
 			bool active = false;     // an unpaused pass (Main::Update's clear call ran)
-			bool decoupled = false;  // the pass runs the split
-			bool lane = false;       // the pass runs the lane step (always in lockstep)
+			bool lane = false;       // the pass runs the lane step
 			float mainGame = 0.0f, mainReal = 0.0f;
 			float laneGame = 0.0f, laneReal = 0.0f;
 			RE::Main* main = nullptr;
@@ -55,11 +57,9 @@ namespace Simulation::Lane
 		};
 		extern Window g_window;
 		extern std::atomic<std::uint64_t> g_totalPasses, g_totalLane, g_totalMainOnly;
-		extern std::atomic<std::uint64_t> g_skips, g_chainSkips, g_messages, g_earlyStage9;
+		extern std::atomic<std::uint64_t> g_skips, g_chainSkips, g_earlyStage9;
 
 		// The engine's timer and time globals (Lane.cpp).
-		extern float* g_delta;
-		extern float* g_realDelta;
 		extern float* g_frameAnimTime;
 		extern std::uint32_t* g_complex;
 		extern float* g_havokFrameDelta;
@@ -174,8 +174,6 @@ namespace Simulation::Lane
 				std::atomic<std::uint64_t> batchEndsDeferred{ 0 }, batchEndsAtJoin{ 0 };
 				// Async: the water collision update the tail left to the join, and the joins that ran it.
 				std::atomic<std::uint64_t> waterDeferred{ 0 }, waterAtJoin{ 0 };
-				// Water phantom nodes whose current array was cleared before ExtraWaterData freed it.
-				std::atomic<std::uint64_t> waterCurrentsCleared{ 0 };
 			};
 			extern Stats g_stats;
 			extern std::atomic<std::uint64_t> g_releaseNs, g_lastWriterEndNs;
@@ -276,7 +274,7 @@ namespace Simulation::Lane
 				Done,      // a pass's start found the tail done
 				Special,   // a pass that needs the engine to itself
 				Idle,      // a tick whose idle callbacks were skipped too long, or that found the tail done
-				Other      // a test command, a mounted player, a mode change, a pause
+				Other      // a test command, a mounted player, a pause
 			};
 
 			void Join(JoinReason a_reason);
@@ -324,7 +322,6 @@ namespace Simulation::Lane
 		void Player3D();
 		void EnterLaneTime();
 		void LeaveLaneTime();
-		void SyncPoint(bool a_decoupled, float a_game, float a_real);
 		void BeginPass();
 
 		/** @brief CS_SIM_LANE_PROBE=1: hit events counted for the correctness tour (hits on the player, by projectiles, on NPCs). */

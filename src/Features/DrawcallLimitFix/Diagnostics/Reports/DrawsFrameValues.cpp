@@ -15,12 +15,13 @@ namespace DCLF::Reports
 		if (!c.frames)
 			return {};
 		const double n = static_cast<double>(c.frames);
-		auto line = fmt::format("[DCLF] frame values: {} frames; a frame {:.0f} items sampled ({:.1f} written slots kept for their transforms to settle), {:.1f} fade roots seeded, {:.1f} rows changed, {:.0f} skins ({:.1f} palette rows changed), "
-								"{:.1f} shading items sampled ({:.1f} rows changed, {:.1f} wetness changed), "
-								"{:.1f} runs ({:.1f} KB) sent; {:.0f} us sampling, {:.0f} us sending, at most {} us; "
-								"{} palette size defects, {} failures",
+		auto line = fmt::format(
+			"[DCLF] frame values: {} frames; a frame {:.0f} items sampled ({:.1f} written slots kept for their transforms to settle), {:.1f} fade roots seeded, {:.1f} rows changed, {:.0f} skins ({:.1f} palette rows changed), "
+			"{:.1f} shading items sampled ({:.1f} rows changed, {:.1f} wetness changed), "
+			"{:.1f} runs ({:.1f} KB) sent; {:.0f} us sampling, {:.0f} us sending, at most {} us; "
+			"{} failures",
 			c.frames, c.sampled / n, c.settled / n, c.seeded / n, c.rowsChanged / n, c.skins / n, c.paletteRowsChanged / n, c.shadingSampled / n, c.shadingChanged / n,
-			c.wetnessChanged / n, c.runs / n, c.bytes / n / 1024.0, c.sampleUs / n, c.uploadUs / n, c.maxTotalUs, c.defects,
+			c.wetnessChanged / n, c.runs / n, c.bytes / n / 1024.0, c.sampleUs / n, c.uploadUs / n, c.maxTotalUs,
 			c.failures);
 		// The scatter's staging: what Kick reserved for each upload, and the job's time writing the rows into it.
 		line += fmt::format("; staging in {} memory: {:.1f} MB reserved and {:.0f} us writing a frame", c.hostStaging ? "host" : "vram", c.stagingReserved / n / (1024.0 * 1024.0),

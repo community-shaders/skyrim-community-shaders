@@ -30,9 +30,10 @@
 #include "HangWatchdog.h"
 #include "Scheduling/EngineJobs.h"
 #include "Testing/ChainHookTest.h"
-#include "Simulation/Lane.h"
-#include "Simulation/Physics.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/Physics.h"
 #include "Simulation/Publication.h"
+#include "Simulation/Step.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Capture/RadeonPanel.h"
@@ -364,11 +365,8 @@ bool Load()
 		Testing::InstallCommandHooks();
 		// Before Main's init makes the JobThreads, so every job list is counted from its first Begin.
 		Scheduling::EngineJobs::Install();
-		// The Havok split. Before the lane: the lane reads whether it is installed.
-		Simulation::Physics::Install();
-		// The simulation lane: Main::Update's split (its hooks pass through in lockstep).
-		Simulation::Lane::Install();
-		// The simulation publication (CS_SIM_SNAPSHOT); nothing is hooked with it off.
+		// With the simulation lane or without it, as the setting says.
+		Simulation::Install();
 		Simulation::Publication::Install();
 		DCLF::WriterPublish::InstallActors();
 		DCLF::WriterPublish::InstallObjects();

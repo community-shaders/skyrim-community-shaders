@@ -1,6 +1,7 @@
 // The simulation publication's scene family: the scene's records, kept from events, and the tables a lane makes of them. See ScenePublish.h.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SceneLightLane.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneValueLane.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneValues.h"
@@ -10,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/AttachTimes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
@@ -20,6 +22,7 @@
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 #include "Globals.h"
 #include "RenderGraph/Async/Lanes.h"
+#include "RenderGraph/Async/LatestSlot.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Simulation/Publication.h"
@@ -27,6 +30,7 @@
 #include "Utils/Switches.h"
 
 #include <ORGModuleServices/Async/InboxQueue.h>
+#include <ORGModuleServices/Async/ThreadLogs.h>
 
 #include <algorithm>
 #include <array>
@@ -38,7 +42,6 @@
 #include <deque>
 #include <limits>
 #include <mutex>
-#include <shared_mutex>
 #include <thread>
 
 namespace DCLF::ScenePublish
@@ -82,8 +85,6 @@ namespace DCLF::ScenePublish
 			// GateFactsOf's answers, and the ones that had to wait for the lane.
 			std::atomic<std::uint64_t> gates{ 0 }, gatesPending{ 0 };
 			std::atomic<std::uint64_t> placementPending{ 0 };
-			// Observe, by site and pass kind (lane pass, main-only pass).
-			std::array<std::array<std::atomic<std::uint64_t>, 2>, 2> checked{}, noRecord{}, mismatched{};
 		} g_stats;
 
 		/** @brief What something took in each of the last updates. */
@@ -120,7 +121,7 @@ namespace DCLF::ScenePublish
 		private:
 			static constexpr std::size_t kMost = 1u << 14;
 			std::atomic<std::uint64_t> now{ 0 };
-			std::mutex lock;
+			Engine::LiveReads::OutsideHooks lock;
 			std::vector<std::uint64_t> samples;
 			std::size_t at = 0;
 		};
@@ -148,30 +149,6 @@ namespace DCLF::ScenePublish
 		};
 
 		/**
-		* @brief The keys a writer publishes a light's moves under: its node, every reference on its chain, or every node above it when there is
-		* none, and its nearest ordered node. Mirrors FrameValues' KeysOf, the move keys WriterPublish's index uses.
-		*/
-		void KeysOf(const RE::NiAVObject& a_node, std::vector<const void*>& a_out)
-		{
-			static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
-			a_out.clear();
-			a_out.push_back(&a_node);
-			for (const RE::NiAVObject* at = &a_node; at; at = at->parent)
-				if (const auto* owner = at->GetUserData())  // lifetime-ok: in the event that names the node
-					a_out.push_back(owner);
-			if (a_out.size() == 1)
-				for (const RE::NiAVObject* at = a_node.parent; at; at = at->parent)
-					a_out.push_back(at);
-			for (const RE::NiAVObject* at = a_node.parent; at; at = at->parent)
-				if (at->GetRTTI() == orderedRtti.get()) {
-					a_out.push_back(at);
-					break;
-				}
-			std::sort(a_out.begin(), a_out.end());
-			a_out.erase(std::unique(a_out.begin(), a_out.end()), a_out.end());
-		}
-
-		/**
 		* @brief a_node's part in the portal culls, if any, as the engine's OnVisible of its exact class acts: a room, a portal shared node, or
 		* a multibound node with its cull mode and whether its shape is tested. On the editing thread.
 		*/
@@ -187,14 +164,12 @@ namespace DCLF::ScenePublish
 			return GateNode{ &a_node, *kind, static_cast<std::uint8_t>(data.cullingMode),
 				*kind == GateNode::Kind::MultiBound && data.multiBound && !(Engine::FlagsOf(&a_node) & kAlwaysDraw) };
 		}
+	}
 
-		/** @brief Whether the main thread writes what a_reference, of form type a_type, owns: the player's parts and the projectiles. */
-		bool MainOwner(const void* a_reference, RE::FormType a_type)
-		{
-			static const void* const player = RE::PlayerCharacter::GetSingleton();
-			return a_reference == player || (a_type >= RE::FormType::ProjectileMissile && a_type <= RE::FormType::ProjectileBarrier);
-		}
-
+	bool MainOwner(const void* a_reference, RE::FormType a_type)
+	{
+		static const void* const player = RE::PlayerCharacter::GetSingleton();
+		return a_reference == player || (a_type >= RE::FormType::ProjectileMissile && a_type <= RE::FormType::ProjectileBarrier);
 	}
 
 	/** @brief What composing reads of a geometry. */
@@ -399,21 +374,23 @@ namespace DCLF::ScenePublish
 			std::uint64_t installs = 0;
 			ankerl::unordered_dense::set<const void*> changed;  // move keys of entries whose value changed since the last table
 			std::uint64_t number = 0;                           // the last table's
+			std::shared_ptr<const SceneTable> newest;           // the last table
 			ValueLane::Latest latest;
 			std::vector<const void*> written;  // what latest changed that other halves read, not composed yet
+			ankerl::unordered_dense::map<const void*, std::uint64_t> colours;  // Sky's, each with the order of the read it has
 			std::vector<const void*> placed;   // the geometries whose values came since their sort place was looked for
 		};
 		// Messages for the tree or values from the hooks wait: a pass is wanted.
 		std::atomic<bool> g_dirtyPending{ false };
-		// The newest kept set the sampling job handed over. Never destroyed, as above.
-		std::atomic<std::shared_ptr<const Kept>>& KeptSlot()
+		// To the lane: the newest kept set that the sampling job handed over. To the main thread, for NewestTable: the newest table. Neither is destroyed, as above.
+		RenderGraph::Frame::LatestSlot<std::shared_ptr<const Kept>>& KeptSlot()
 		{
-			static auto* slot = new std::atomic<std::shared_ptr<const Kept>>();
+			static auto* slot = new RenderGraph::Frame::LatestSlot<std::shared_ptr<const Kept>>();
 			return *slot;
 		}
-		std::atomic<std::shared_ptr<const SceneTable>>& NewestSlot()
+		RenderGraph::Frame::LatestSlot<std::weak_ptr<const SceneTable>>& NewestSlot()
 		{
-			static auto* slot = new std::atomic<std::shared_ptr<const SceneTable>>();
+			static auto* slot = new RenderGraph::Frame::LatestSlot<std::weak_ptr<const SceneTable>>();
 			return *slot;
 		}
 
@@ -580,7 +557,6 @@ namespace DCLF::ScenePublish
 		constexpr std::uint64_t kPassGapNs = 250'000;
 
 		void ComposerPass();
-		void SweepLights();
 
 		org::async::SerializedTaskPump& ComposerLane()
 		{
@@ -640,9 +616,15 @@ namespace DCLF::ScenePublish
 		bool CutsWait() { return g_cutsWaiting.load(std::memory_order_relaxed) != 0; }
 
 		// Sky's colours, which external emittance may point at (FUN_141480fc0). Sky::SetColor writes them in place. A few fixed addresses.
-		std::shared_mutex g_skyColourLock;
-		ankerl::unordered_dense::map<const void*, std::array<float, 3>> g_skyColours;
-		std::atomic<bool> g_skyColoursWritten{ false };
+		struct ColourWrite
+		{
+			const void* key = nullptr;
+			std::uint64_t order = 0;  // taken after the engine's write and before the read: the highest one has seen the last write
+			std::array<float, 3> colour{};
+		};
+		struct ColourTag;
+		using ColourLogs = org::async::ThreadLogs<ColourTag, ColourWrite>;
+		std::atomic<std::uint64_t> g_colourOrder{ 0 };
 
 		/** @brief The newest values' changes, into the copies that the tables are made of. */
 		struct Changes
@@ -718,14 +700,16 @@ namespace DCLF::ScenePublish
 
 		void TakeSkyColours(State& a_state)
 		{
-			if (!g_skyColoursWritten.exchange(false, std::memory_order_acq_rel))
-				return;
-			const std::shared_lock lock(g_skyColourLock);
-			for (const auto& [key, colour] : g_skyColours)
-				if (const auto* held = a_state.copies.Written().Find<SceneValues::kColours>(key); !held || *held != colour) {
-					a_state.copies.Write<SceneValues::kColours>(key, colour);
+			(void)ColourLogs::TakeAll([&](const ColourWrite& a_write, std::span<const std::byte>) {
+				auto& order = a_state.colours[a_write.key];
+				if (a_write.order < order)
+					return;
+				order = a_write.order;
+				if (const auto* held = a_state.copies.Written().Find<SceneValues::kColours>(a_write.key); !held || *held != a_write.colour) {
+					a_state.copies.Write<SceneValues::kColours>(a_write.key, a_write.colour);
 					g_stats.written[SceneValues::kColours].fetch_add(1, std::memory_order_relaxed);
 				}
+			});
 		}
 
 		/**
@@ -766,9 +750,9 @@ namespace DCLF::ScenePublish
 			const auto start = NowNs();
 			std::ranges::sort(a_state.written);
 			a_state.written.erase(std::ranges::unique(a_state.written).begin(), a_state.written.end());
-			if (auto kept = KeptSlot().load(std::memory_order_acquire); kept != a_state.kept)
-				Install(a_state, std::move(kept), a_state.written);
-			else if (kept)
+			if (auto kept = KeptSlot().Take(); kept && *kept != a_state.kept)
+				Install(a_state, std::move(*kept), a_state.written);
+			else if (a_state.kept)
 				ComposeAgain(a_state, a_state.written);
 			a_state.written.clear();
 			g_stats.composeNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
@@ -846,9 +830,6 @@ namespace DCLF::ScenePublish
 					ComposeWritten(state);
 				if (g_dirtyPending.load(std::memory_order_relaxed))
 					WakeWaiting();
-				static std::uint64_t passes = 0;
-				if (++passes % 256 == 0)
-					SweepLights();
 			}
 			const auto ns = NowNs() - start;
 			g_laneTimes.Add(ns);
@@ -857,288 +838,10 @@ namespace DCLF::ScenePublish
 			AddMax(g_stats.passMaxNs, ns);
 		}
 
-		// ---- Lights: the shadow scene node's lights, kept from SWF's light queue calls and the writers' events ----
-
-		struct LightStats
+		struct
 		{
-			std::atomic<std::uint64_t> sealed{ 0 }, tables{ 0 }, tracked{ 0 }, forgotten{ 0 }, swept{ 0 }, refreshed{ 0 }, rekeyed{ 0 }, hidden{ 0 };
-			std::atomic<std::uint64_t> readRecord{ 0 }, readMain{ 0 }, readNoRecord{ 0 };
+			std::atomic<std::uint64_t> readRecord{ 0 }, readTracked{ 0 }, readMain{ 0 }, readNoRecord{ 0 };
 		} g_lights;
-
-		/** @brief Whether a_object's nearest reference is the player or a projectile, which the main thread writes between seals. */
-		bool MainOwned(const RE::NiAVObject* a_object)
-		{
-			for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
-				if (const auto* owner = Engine::Lifetime::ReferenceOf(*a_object))
-					return MainOwner(owner, owner->GetFormType());
-			return false;
-		}
-
-		/** @brief a_niLight's values now. On the writer's thread, right after its write, or on a thread that holds the light. */
-		LightRecord RecordOf(const RE::NiLight& a_niLight)
-		{
-			LightRecord record{};
-			const auto& data = const_cast<RE::NiLight&>(a_niLight).GetLightRuntimeData();
-			record.position[0] = a_niLight.world.translate.x;
-			record.position[1] = a_niLight.world.translate.y;
-			record.position[2] = a_niLight.world.translate.z;
-			record.radius = data.radius.x;
-			record.fade = data.fade;
-			record.diffuse[0] = data.diffuse.red;
-			record.diffuse[1] = data.diffuse.green;
-			record.diffuse[2] = data.diffuse.blue;
-			record.hidden = a_niLight.GetFlags().any(RE::NiAVObject::Flag::kHidden);
-			return record;
-		}
-
-		/** @brief A tracked light. Its BSLight is held, which holds the NiLight without changing the NiLight's count (the engine's purge reads that). */
-		struct LightState
-		{
-			RE::NiPointer<RE::BSLight> light;
-			LightRecord values{};
-			std::vector<const void*> keys;   // the keys its writers publish it under (KeysOf its NiLight)
-			std::vector<const void*> chain;  // its NiLight's parents: an attach of one of them keys it again
-			const void* cell = nullptr;      // its reference's cell: that cell's job writes weather-driven colours inline
-		};
-		// Lock order: g_lightKeyLock before g_lightLock.
-		std::shared_mutex g_lightKeyLock;
-		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_lightKeys;  // key -> BSLights
-		std::mutex g_lightLock;
-		ankerl::unordered_dense::map<const void*, LightState> g_lightStates;                  // by BSLight
-		std::atomic<std::uint64_t> g_lightReadTracked{ 0 };                                    // free: lights read from their tracked record (not in the step)
-		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_lightUnder;     // node -> BSLights with it on their NiLight's chain
-		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_lightsByNi;     // NiLight -> its BSLights
-		std::atomic<bool> g_lightsChanged{ false };
-		// Lights queued since the queues were last applied: their makers may write them after the queue call (Light Placer's bulbs).
-		std::vector<const void*> g_lightsFresh;
-		// Main thread: the lights of the newest seal. Never destroyed, as above.
-		std::shared_ptr<const SceneStep::Lights>& SealedLights()
-		{
-			static auto* lights = new std::shared_ptr<const SceneStep::Lights>();
-			return *lights;
-		}
-
-		/** @brief a_member out of a_map[a_key], and the entry with its last member. */
-		void Unlink(ankerl::unordered_dense::map<const void*, std::vector<const void*>>& a_map, const void* a_key, const void* a_member)
-		{
-			if (const auto it = a_map.find(a_key); it != a_map.end()) {
-				std::erase(it->second, a_member);
-				if (it->second.empty())
-					a_map.erase(it);
-			}
-		}
-
-		void ChangedLight()
-		{
-			g_lightsChanged.store(true, std::memory_order_release);
-		}
-
-		/** @brief a_state's keys and chain out of the indexes. g_lightKeyLock (unique) and g_lightLock held. */
-		void UnindexLight(const void* a_light, const LightState& a_state)
-		{
-			for (const void* key : a_state.keys)
-				Unlink(g_lightKeys, key, a_light);
-			for (const void* node : a_state.chain)
-				Unlink(g_lightUnder, node, a_light);
-		}
-
-		/** @brief a_state's keys and chain made from its NiLight now, and indexed. g_lightKeyLock (unique) and g_lightLock held. */
-		void IndexLight(const void* a_light, LightState& a_state)
-		{
-			const auto* niLight = a_state.light->light.get();
-			KeysOf(*niLight, a_state.keys);
-			a_state.chain.clear();
-			for (const RE::NiAVObject* at = niLight->parent; at && a_state.chain.size() < Engine::kMaxParentDepth; at = at->parent)
-				a_state.chain.push_back(at);
-			for (const void* key : a_state.keys)
-				g_lightKeys[key].push_back(a_light);
-			for (const void* node : a_state.chain)
-				g_lightUnder[node].push_back(a_light);
-			const auto* owner = Engine::Lifetime::ReferenceOf(*niLight);
-			a_state.cell = owner ? owner->GetParentCell() : nullptr;
-		}
-
-		/** @brief SWF_HOOK_ADD_LIGHT and SWF_HOOK_ADD_BSLIGHT's POST: a light queued for the main scene's lists, read on the calling thread. */
-		void TrackLight(RE::BSLight* a_light)
-		{
-			const auto* niLight = a_light ? a_light->light.get() : nullptr;
-			if (!niLight)
-				return;
-			const bool mainOwned = MainOwned(niLight);
-			auto values = RecordOf(*niLight);
-			values.mainOwned = mainOwned;
-			{
-				const std::unique_lock keys(g_lightKeyLock);
-				const std::scoped_lock lock(g_lightLock);
-				auto [it, added] = g_lightStates.try_emplace(a_light);
-				if (!added)
-					UnindexLight(a_light, it->second);
-				else {
-					it->second.light.reset(a_light);
-					g_lightsByNi[niLight].push_back(a_light);
-				}
-				it->second.values = values;
-				IndexLight(a_light, it->second);
-				g_lightsFresh.push_back(a_light);
-			}
-			g_lights.tracked.fetch_add(1, std::memory_order_relaxed);
-			ChangedLight();
-		}
-
-		/** @brief a_light leaves the table: its references go to the engine lane. g_lightKeyLock (unique) and g_lightLock held. */
-		void DropLight(ankerl::unordered_dense::map<const void*, LightState>::iterator a_it)
-		{
-			const void* light = a_it->first;
-			UnindexLight(light, a_it->second);
-			if (const auto* niLight = a_it->second.light ? a_it->second.light->light.get() : nullptr)
-				Unlink(g_lightsByNi, niLight, light);
-			EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(a_it->second.light)));
-			g_lightStates.erase(a_it);
-		}
-
-		/** @brief SWF_HOOK_REMOVE_LIGHT's POST: the light was queued for removal. */
-		void ForgetLight(const void* a_light)
-		{
-			{
-				const std::unique_lock keys(g_lightKeyLock);
-				const std::scoped_lock lock(g_lightLock);
-				const auto it = g_lightStates.find(a_light);
-				if (it == g_lightStates.end())
-					return;
-				DropLight(it);
-			}
-			g_lights.forgotten.fetch_add(1, std::memory_order_relaxed);
-			ChangedLight();
-		}
-
-		/** @brief A writer moved one of a_light's keys: its values are read now, on the writer's thread. g_lightLock not held. */
-		void RefreshLight(const void* a_light)
-		{
-			bool changed = false;
-			{
-				const std::scoped_lock lock(g_lightLock);
-				const auto it = g_lightStates.find(a_light);
-				if (it == g_lightStates.end() || !it->second.light || !it->second.light->light)
-					return;
-				auto values = RecordOf(*it->second.light->light);
-				values.mainOwned = it->second.values.mainOwned;
-				if (std::memcmp(&values, &it->second.values, sizeof(values)) != 0) {
-					it->second.values = values;
-					changed = true;
-				}
-			}
-			g_lights.refreshed.fetch_add(1, std::memory_order_relaxed);
-			if (changed)
-				ChangedLight();
-		}
-
-		/** @brief A writer moved a_key. Any thread. */
-		void RefreshLightsOf(const void* a_key)
-		{
-			const std::shared_lock keys(g_lightKeyLock);
-			if (const auto it = g_lightKeys.find(a_key); it != g_lightKeys.end())
-				for (const void* light : it->second)
-					RefreshLight(light);
-		}
-
-		/** @brief a_node was attached: the lights under it are keyed again and read (their reference may have changed). */
-		void RekeyLightsUnder(const void* a_node)
-		{
-			{
-				const std::scoped_lock lock(g_lightLock);
-				if (!g_lightUnder.contains(a_node))
-					return;
-			}
-			{
-				const std::unique_lock keys(g_lightKeyLock);
-				const std::scoped_lock lock(g_lightLock);
-				const auto under = g_lightUnder.find(a_node);
-				if (under == g_lightUnder.end())
-					return;
-				const auto lights = under->second;
-				for (const void* light : lights) {
-					auto& state = g_lightStates.find(light)->second;
-					UnindexLight(light, state);
-					IndexLight(light, state);
-					const auto* niLight = state.light->light.get();
-					state.values = RecordOf(*niLight);
-					state.values.mainOwned = MainOwned(niLight);
-					g_lights.rekeyed.fetch_add(1, std::memory_order_relaxed);
-				}
-			}
-			ChangedLight();
-		}
-
-		/** @brief A scene update's hidden bit on a node: a light's NiLight takes it. */
-		void NoteLightHidden(const void* a_node, bool a_hidden)
-		{
-			bool changed = false;
-			{
-				const std::scoped_lock lock(g_lightLock);
-				const auto it = g_lightsByNi.find(a_node);
-				if (it == g_lightsByNi.end())
-					return;
-				for (const void* light : it->second)
-					if (auto state = g_lightStates.find(light); state != g_lightStates.end() && state->second.values.hidden != a_hidden) {
-						state->second.values.hidden = a_hidden;
-						changed = true;
-					}
-			}
-			g_lights.hidden.fetch_add(1, std::memory_order_relaxed);
-			if (changed)
-				ChangedLight();
-		}
-
-		/**
-		* @brief The composer, every few passes: lights the engine let go of without a removal call (its purge drops a light whose NiLight
-		* only the BSLight holds) are dropped when nothing but this table holds the BSLight. Reads only the counts of objects it holds.
-		*/
-		void SweepLights()
-		{
-			std::size_t swept = 0;
-			{
-				const std::unique_lock keys(g_lightKeyLock);
-				const std::scoped_lock lock(g_lightLock);
-				std::vector<const void*> gone;
-				for (const auto& [key, state] : g_lightStates) {
-					const auto* light = state.light.get();
-					const auto* niLight = light ? light->light.get() : nullptr;
-					if (!light || (light->GetRefCount() == 1 && (!niLight || niLight->GetRefCount() == 1)))
-						gone.push_back(key);
-				}
-				for (const void* key : gone)
-					DropLight(g_lightStates.find(key));
-				swept = gone.size();
-			}
-			if (swept) {
-				g_lights.swept.fetch_add(swept, std::memory_order_relaxed);
-				ChangedLight();
-			}
-		}
-
-		/** @brief The lights table from the tracked lights. */
-		std::shared_ptr<const SceneStep::Lights> MakeLightTable()
-		{
-			auto lights = std::make_shared<SceneStep::Lights>();
-			const std::scoped_lock lock(g_lightLock);
-			lights->reserve(g_lightStates.size());
-			for (const auto& [light, state] : g_lightStates)
-				lights->emplace(light, state.values);
-			g_lights.sealed.store(lights->size(), std::memory_order_relaxed);
-			g_lights.tables.fetch_add(1, std::memory_order_relaxed);
-			return lights;
-		}
-
-		/**
-		* @brief The seal: a new lights table when a light changed since the last one (no engine reads). Made here and not on the lane, since the
-		* main thread reads the lights right after the seal.
-		*/
-		void SealLights()
-		{
-			auto& lights = SealedLights();
-			if (g_lightsChanged.exchange(false, std::memory_order_acq_rel) || !lights)
-				lights = MakeLightTable();
-		}
 
 		/** @brief The table of the writes before the cuts that were taken, and of any that came since. */
 		std::shared_ptr<const SceneTable> MakeTable(State& a_state)
@@ -1150,7 +853,7 @@ namespace DCLF::ScenePublish
 			auto table = std::make_shared<SceneTable>();
 			table->floor = TreeLane::Applied();
 			ComposeWritten(a_state);
-			const auto last = NewestSlot().load(std::memory_order_acquire);
+			const auto& last = a_state.newest;
 			if (!last || a_state.copies.Changed() || !a_state.changed.empty()) {
 				auto [values, written] = a_state.copies.Seal();
 				a_state.sealed = std::move(values);
@@ -1171,7 +874,9 @@ namespace DCLF::ScenePublish
 			}
 			table->values = a_state.sealed;
 			table->number = a_state.number;
-			NewestSlot().store(table, std::memory_order_release);
+			// Before the last one goes: the main thread finds one of the two.
+			NewestSlot().Post(std::make_unique<std::weak_ptr<const SceneTable>>(table));
+			a_state.newest = table;
 			return table;
 		}
 
@@ -1223,14 +928,18 @@ namespace DCLF::ScenePublish
 			const auto start = NowNs();
 			if (a_seal) {
 				g_sealedSinceCut = true;
-				SealLights();
+				(void)LightLane::Seal();
 				g_stats.sealLightsNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
 				static std::uint64_t seals = 0;
-				if (g_checkValuesEvery && ++seals % g_checkValuesEvery == 0)
-					ValueLane::ReadToCheck();
+				if (g_checkValuesEvery) {
+					const bool reads = ++seals % g_checkValuesEvery == 0;
+					LightLane::Check(reads);
+					if (reads)
+						ValueLane::ReadToCheck();
+				}
 			}
 			auto step = std::make_shared<SceneStep>();
-			step->lights = SealedLights();
+			step->lights = LightLane::Sealed();
 			const auto ns = NowNs() - start;
 			g_mainTimes.Add(ns);
 			(a_seal ? g_stats.seals : g_stats.takes).fetch_add(1, std::memory_order_relaxed);
@@ -1238,71 +947,6 @@ namespace DCLF::ScenePublish
 			AddMax(g_stats.takeMaxNs, ns);
 			return step;
 		}
-
-		// ---- Observe ----
-
-		constexpr std::size_t kSun = 0, kFade = 4, kSort = 8;
-		enum Field : std::size_t
-		{
-			kSunBound,    // the sun entry: the listed root's bound
-			kFadeCentre,  // the fade node's centre
-			kFadeBits,    // the fade node's LOD bits and hold (w)
-			kSortCentre,  // the forward sort's node centre
-			kSortKey,     // the forward sort's ordinal (w)
-			kLayerFade,   // the layer property's fade node
-			kFields
-		};
-		constexpr std::array<const char*, kFields> kFieldNames{ "sun-entry", "fade-centre", "fade-bits", "sort-centre", "sort-key", "layer-fade" };
-		std::array<std::array<std::atomic<std::uint64_t>, 2>, kFields> g_fields{};
-		std::mutex g_examplesLock;
-		std::uint32_t g_examples = 0;
-		constexpr std::uint32_t kMaxExamples = 40;
-
-		bool Differs(const float* a_a, const float* a_b, std::size_t a_count)
-		{
-			return std::memcmp(a_a, a_b, a_count * sizeof(float)) != 0;
-		}
-
-		const char* NameOf(const RE::NiAVObject* a_object)
-		{
-			return a_object && a_object->name.c_str() ? a_object->name.c_str() : "";
-		}
-
-		/** @brief The reference above a_object, for the examples. */
-		std::string OwnerOf(const RE::NiAVObject* a_object)
-		{
-			for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
-				if (auto* owner = a_object->GetUserData()) {
-					const char* name = owner->GetName();
-					return fmt::format("{:08X} {}", owner->GetFormID(), name ? name : "");
-				}
-			return "-";
-		}
-
-		enum LightField : std::size_t
-		{
-			kLightPosition,
-			kLightRadius,
-			kLightFade,
-			kLightDiffuse,
-			kLightHidden,
-			kLightFields
-		};
-		constexpr std::array<const char*, kLightFields> kLightFieldNames{ "position", "radius", "fade", "diffuse", "hidden" };
-		enum LightOwner : std::size_t
-		{
-			kOwnerPlayer,
-			kOwnerActor,
-			kOwnerReference,
-			kOwnerNone,
-			kLightOwners
-		};
-		constexpr std::array<const char*, kLightOwners> kLightOwnerNames{ "player", "actor", "reference", "none" };
-		struct LightObserve
-		{
-			std::array<std::atomic<std::uint64_t>, kLightOwners> checked{}, noRecord{}, mismatched{};
-			std::array<std::atomic<std::uint64_t>, kLightFields> fields{};
-		} g_lightObserve;
 	}
 
 	Kept::~Kept()
@@ -1422,13 +1066,13 @@ namespace DCLF::ScenePublish
 
 	std::shared_ptr<const SceneTable> NewestTable()
 	{
-		return NewestSlot().load(std::memory_order_acquire);
+		static std::weak_ptr<const SceneTable> newest;
+		(void)NewestSlot().TakeInto(newest);
+		return newest.lock();
 	}
 
 	std::shared_ptr<const Promised<SceneTable>> SendCut()
 	{
-		if (!Publishing())
-			return nullptr;
 		const auto start = NowNs();
 		auto table = std::make_shared<Promised<SceneTable>>();
 		ValueLane::PublishOwed();
@@ -1446,15 +1090,8 @@ namespace DCLF::ScenePublish
 		return table;
 	}
 
-	bool Publishing() noexcept
-	{
-		return Simulation::Publication::Publishes(Family::Scene) && !REL::Module::IsVR();
-	}
-
 	void InstallScene()
 	{
-		if (!Publishing())
-			return;
 		g_heldBackMs = static_cast<std::uint32_t>(Switches::Number("CS_DCLF_INDEX_LANE"));
 		g_treeCheck.every = Switches::Number("CS_DCLF_TREE_CHECK");
 		g_checkValuesEvery = Switches::Number("CS_DCLF_VALUE_CHECK");
@@ -1469,7 +1106,7 @@ namespace DCLF::ScenePublish
 	ChainState ChainFactsOf(const void* a_object, ChainFacts& a_out)
 	{
 		a_out = {};
-		if (!a_object || !Publishing())
+		if (!a_object)
 			return ChainState::Unknown;
 		const auto tree = TreeLane::Read();
 		const auto* entry = tree ? tree->Find(a_object) : nullptr;
@@ -1513,12 +1150,12 @@ namespace DCLF::ScenePublish
 		const MainTime time(g_writeTimes);
 		if (LoadedCheck::On())
 			LoadedCheck::NoteBounds(a_node);
-		if (!a_node || !Publishing())
+		if (!a_node)
 			return;
 		// A write hook: its reads are on the writer's thread. So are those of the hooks below.
 		const Engine::LiveReads::HookScope hook;
 		ValueLane::PublishKey(a_node, true);
-		RefreshLightsOf(a_node);
+		LightLane::Refresh(a_node);
 	}
 
 	void SetPlacementSampler(PlacementSampler a_sample) { ValueLane::SetSampler(a_sample); }
@@ -1526,7 +1163,7 @@ namespace DCLF::ScenePublish
 	ChainState OnChainOf(const void* a_geometry, const void* a_node, bool& a_under)
 	{
 		a_under = false;
-		if (!a_geometry || !Publishing())
+		if (!a_geometry)
 			return ChainState::Unknown;
 		const auto tree = TreeLane::Read();
 		const auto* entry = tree ? tree->Find(a_geometry) : nullptr;
@@ -1543,8 +1180,6 @@ namespace DCLF::ScenePublish
 
 	std::uint64_t GatesVersion()
 	{
-		if (!Publishing())
-			return 0;
 		// An answer that had to wait for the lane is to be asked for again too.
 		const auto pending = g_stats.gatesPending.load(std::memory_order_relaxed);
 		const auto tree = TreeLane::Read();
@@ -1555,7 +1190,7 @@ namespace DCLF::ScenePublish
 	{
 		a_out.chain.clear();
 		a_out.gates.clear();
-		if (!a_object || !Publishing())
+		if (!a_object)
 			return ChainState::Unknown;
 		// Before the version: whoever finds the last cut applied finds its objects in the version read after.
 		const bool applied = TreeLane::Applied() >= g_cutNumber.load(std::memory_order_acquire);
@@ -1591,18 +1226,8 @@ namespace DCLF::ScenePublish
 		g_stats.entries.store(a_kept->entries.size(), std::memory_order_relaxed);
 		g_stats.keptNs.fetch_add(a_kept->buildNs, std::memory_order_relaxed);
 		AddMax(g_stats.keptMaxNs, a_kept->buildNs);
-		KeptSlot().store(std::move(a_kept), std::memory_order_release);
+		KeptSlot().Post(std::make_unique<std::shared_ptr<const Kept>>(std::move(a_kept)));
 		Wake();
-	}
-
-	const SceneTable* Read(const std::shared_ptr<const SceneTable>& a_table)
-	{
-		return Simulation::Publication::Reads(Family::Scene) ? a_table.get() : nullptr;
-	}
-
-	const SceneTable* Observed(const std::shared_ptr<const SceneTable>& a_table)
-	{
-		return Simulation::Publication::Observes(Family::Scene) ? a_table.get() : nullptr;
 	}
 
 	void NoteRead(bool a_composed, ReadKind a_kind) noexcept
@@ -1615,7 +1240,7 @@ namespace DCLF::ScenePublish
 	void NoteFade(const void* a_fadeNode)
 	{
 		const MainTime time(g_writeTimes);
-		if (!a_fadeNode || !Publishing())
+		if (!a_fadeNode)
 			return;
 		g_stats.fadeNotes.fetch_add(1, std::memory_order_relaxed);
 		if (!FrameAnchors::IsMainThread())
@@ -1627,8 +1252,6 @@ namespace DCLF::ScenePublish
 	void NoteUpdate(const SceneCapture::Update& a_update)
 	{
 		const MainTime time(g_writeTimes);
-		if (!Publishing())
-			return;
 		using NodeField = SceneCapture::NodeRecord::Field;
 		using PropertyField = SceneCapture::PropertyRecord::Field;
 		using GeometryField = SceneCapture::GeometryRecord::Field;
@@ -1638,7 +1261,7 @@ namespace DCLF::ScenePublish
 		if (const auto* node = std::get_if<SceneCapture::NodeRecord>(&a_update.record)) {
 			const bool flags = fields & (NodeField::kHidden | NodeField::kFlags);
 			if (flags)
-				NoteLightHidden(node->key, (node->flags & static_cast<std::uint32_t>(RE::NiAVObject::Flag::kHidden)) != 0);
+				LightLane::Written(node->key);
 			constexpr auto kFade = NodeField::kFadeCurrent | NodeField::kFadeLevel | NodeField::kFadeDoor | NodeField::kFadeNear | NodeField::kFadeFar | NodeField::kFade109 | NodeField::kFadeType;
 			// Of the flags only kIgnoreFade is kept, a fade node's.
 			if (node->key && ((fields & kFade) || flags))
@@ -1679,8 +1302,8 @@ namespace DCLF::ScenePublish
 
 		// The Particles job: the keys its systems' updates named, published at its end.
 		std::atomic<std::uint32_t> g_inParticlesJob{ 0 };
-		std::mutex g_particleLock;
-		std::vector<ParticleKey> g_particleKeys;
+		struct ParticleTag;
+		using ParticleLogs = org::async::ThreadLogs<ParticleTag, ParticleKey>;
 		std::atomic<std::uint64_t> g_particleJobs{ 0 }, g_particleKeysPublished{ 0 };
 
 		/**
@@ -1702,7 +1325,7 @@ namespace DCLF::ScenePublish
 				if (at != &a_system)
 					a_out.push_back({ at, true });
 			}
-			if (top != CS_ENGINE_READ(Data, CapturePoint, RE::Main::WorldRootNode())) {
+			if (top != SceneCapture::WorldRoot()) {
 				a_out.resize(from);
 				a_out.push_back({ top });
 			}
@@ -1714,13 +1337,13 @@ namespace DCLF::ScenePublish
 				g_inParticlesJob.fetch_add(1, std::memory_order_acq_rel);
 				return;
 			}
-			g_inParticlesJob.fetch_sub(1, std::memory_order_acq_rel);
 			g_particleJobs.fetch_add(1, std::memory_order_relaxed);
+			if (g_inParticlesJob.fetch_sub(1, std::memory_order_acq_rel) != 1)
+				return;
 			std::vector<ParticleKey> keys;
-			{
-				const std::scoped_lock lock(g_particleLock);
-				keys.swap(g_particleKeys);
-			}
+			// TakeAll allows one collector, and two jobs can't overlap: the engine starts an update's job lists only after its wait for the
+			// last update's has seen every list end (the lane's join is that wait), and Particles is one job of one list.
+			(void)ParticleLogs::TakeAll([&](const ParticleKey& a_key, std::span<const std::byte>) { keys.push_back(a_key); });
 			std::ranges::sort(keys);
 			keys.erase(std::ranges::unique(keys).begin(), keys.end());
 			g_particleKeysPublished.fetch_add(keys.size(), std::memory_order_relaxed);
@@ -1760,14 +1383,14 @@ namespace DCLF::ScenePublish
 
 	void NoteParticleSystem(const RE::NiAVObject* a_system)
 	{
-		if (!a_system || !Publishing())
+		if (!a_system)
 			return;
 		thread_local std::vector<ParticleKey> t_keys;
 		t_keys.clear();
 		ParticleKeys(*a_system, t_keys);
 		if (g_inParticlesJob.load(std::memory_order_acquire)) {
-			const std::scoped_lock lock(g_particleLock);
-			g_particleKeys.insert(g_particleKeys.end(), t_keys.begin(), t_keys.end());
+			for (const auto& key : t_keys)
+				(void)ParticleLogs::Append(key);
 			return;
 		}
 		for (const auto& key : t_keys)
@@ -1808,35 +1431,11 @@ namespace DCLF::ScenePublish
 			}
 		}
 
-		/**
-		* @brief SWF_HOOK_PROCESS_QUEUED_LIGHTS' POST: the queues were applied, once a drawn frame. The lights queued since are read again
-		* here, on the thread that applied them, after their makers' writes.
-		*/
-		void OnProcessQueuedLights(const SWF_EventHeader*, std::uintptr_t*, void*)
-		{
-			std::vector<const void*> fresh;
-			{
-				const std::scoped_lock lock(g_lightLock);
-				fresh.swap(g_lightsFresh);
-			}
-			for (const void* light : fresh)
-				RefreshLight(light);
-		}
+		/** @brief SWF_HOOK_PROCESS_QUEUED_LIGHTS' POST, once a drawn frame. */
+		void OnProcessQueuedLights(const SWF_EventHeader*, std::uintptr_t*, void*) { LightLane::QueuesApplied(); }
 
-		/** @brief SWF_HOOK_CELL_LIGHT_COLORS' POST, on the cell job's thread: the cell's lights whose colour follows the weather were written. */
-		void OnCellLightColors(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
-		{
-			const void* cell = SceneWriter::Arg<void*>(a_event, 0);
-			std::vector<const void*> lights;
-			{
-				const std::scoped_lock lock(g_lightLock);
-				for (const auto& [light, state] : g_lightStates)
-					if (state.cell == cell)
-						lights.push_back(light);
-			}
-			for (const void* light : lights)
-				RefreshLight(light);
-		}
+		/** @brief SWF_HOOK_CELL_LIGHT_COLORS' POST, on the cell job's thread. */
+		void OnCellLightColors(const SWF_EventHeader* a_event, std::uintptr_t*, void*) { LightLane::CellColours(SceneWriter::Arg<void*>(a_event, 0)); }
 
 		/**
 		* @brief SWF_HOOK_REFERENCE_DISABLE and SWF_HOOK_REFERENCE_ENABLE's POST: a scripted fade out or in stored its 3D's LOD type (+0x153)
@@ -1855,14 +1454,14 @@ namespace DCLF::ScenePublish
 		{
 			if (!MainScene(SceneWriter::Arg<void*>(a_event, 0)))
 				return;
-			TrackLight(reinterpret_cast<RE::BSLight*>(reinterpret_cast<const SWF_CallEvent*>(a_event)->result));
+			LightLane::Track(reinterpret_cast<RE::BSLight*>(reinterpret_cast<const SWF_CallEvent*>(a_event)->result));
 		}
 
 		/** @brief ShadowSceneNode::AddLight (BSLight) queued an existing light. */
 		void OnAddBSLight(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
 			if (MainScene(SceneWriter::Arg<void*>(a_event, 0)))
-				TrackLight(SceneWriter::Arg<RE::BSLight*>(a_event, 1));
+				LightLane::Track(SceneWriter::Arg<RE::BSLight*>(a_event, 1));
 		}
 
 		/** @brief ShadowSceneNode::RemoveLight (BSLight): PRE notes whether the node takes removals now (allowLightRemoveQueues), POST forgets the light. */
@@ -1875,14 +1474,12 @@ namespace DCLF::ScenePublish
 			}
 			const auto* light = SceneWriter::Arg<const RE::NiPointer<RE::BSLight>*>(a_event, 1);
 			if (a_scratch[0] && light && light->get())
-				ForgetLight(light->get());
+				LightLane::Forget(light->get());
 		}
 	}
 
 	void SubscribeWriters()
 	{
-		if (!Publishing())
-			return;
 		const auto* api = SceneWriter::Api();
 		if (!api || api->abiMinor < 8 || !SceneWriter::SubscribeCall(SWF_HOOK_PARTICLES_JOB, &OnParticlesJob, SWF_PHASE_PRE | SWF_PHASE_POST) ||
 			!SceneWriter::SubscribeCall(SWF_HOOK_UPDATE_CELL_NODE, &OnUpdateCellNode, SWF_PHASE_PRE | SWF_PHASE_POST) ||
@@ -1899,16 +1496,9 @@ namespace DCLF::ScenePublish
 
 	void NoteLightWritten(const void* a_niLight)
 	{
-		if (!a_niLight || !Publishing())
+		if (!a_niLight)
 			return;
-		std::vector<const void*> lights;
-		{
-			const std::scoped_lock lock(g_lightLock);
-			if (const auto it = g_lightsByNi.find(a_niLight); it != g_lightsByNi.end())
-				lights = it->second;
-		}
-		for (const void* light : lights)
-			RefreshLight(light);
+		LightLane::Written(a_niLight);
 	}
 
 	void PublishShading(const RE::BSShaderProperty* a_property)
@@ -1916,7 +1506,7 @@ namespace DCLF::ScenePublish
 		const MainTime time(g_writeTimes);
 		if (LoadedCheck::On())
 			LoadedCheck::NoteShading(a_property);
-		if (!a_property || !Publishing())
+		if (!a_property)
 			return;
 		const Engine::LiveReads::HookScope hook;
 		ValueLane::PublishShading(*a_property);
@@ -1954,16 +1544,14 @@ namespace DCLF::ScenePublish
 			LoadedCheck::NoteColour(a_colour);
 		if (!a_colour)
 			return;
-		const std::unique_lock lock(g_skyColourLock);
-		g_skyColours[a_colour] = { a_colour->red, a_colour->green, a_colour->blue };
-		g_skyColoursWritten.store(true, std::memory_order_release);
+		ColourWrite write{ a_colour, g_colourOrder.fetch_add(1, std::memory_order_seq_cst) + 1 };
+		write.colour = { a_colour->red, a_colour->green, a_colour->blue };
+		(void)ColourLogs::Append(write);
 	}
 
 	void NoteMaterialAlpha(const RE::BSShaderProperty& a_property)
 	{
 		const MainTime time(g_writeTimes);
-		if (!Publishing())
-			return;
 		const Engine::LiveReads::HookScope hook;
 		ValueLane::PublishMaterialAlpha(a_property);
 	}
@@ -1973,11 +1561,11 @@ namespace DCLF::ScenePublish
 		const MainTime time(g_writeTimes);
 		if (LoadedCheck::On())
 			LoadedCheck::NoteBounds(a_key);
-		if (!a_key || !Publishing())
+		if (!a_key)
 			return;
 		const Engine::LiveReads::HookScope hook;
 		ValueLane::PublishKey(a_key, false);
-		RefreshLightsOf(a_key);
+		LightLane::Refresh(a_key);
 	}
 
 	namespace
@@ -1988,8 +1576,9 @@ namespace DCLF::ScenePublish
 
 	void NoteDetaching(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld)
 	{
-		if (!a_child || !Publishing())
+		if (!a_child)
 			return;
+		const Engine::LiveReads::HookScope hook;
 		const MainTime time(g_hookTimes);
 		// A child in a portal graph's always-render list stays in the world without a parent: the engine draws it from the list.
 		const bool listed = AlwaysRender::Listed(a_child);
@@ -2004,10 +1593,14 @@ namespace DCLF::ScenePublish
 	void NoteAttached(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, std::uint64_t a_ticket,
 		const std::shared_ptr<SceneCapture::Records>& a_captured, std::uint32_t a_slot)
 	{
-		if (!a_child || !Publishing())
+		if (!a_child)
 			return;
+		const Engine::LiveReads::HookScope hook;
 		const MainTime time(g_hookTimes);
-		RekeyLightsUnder(a_child);
+		{
+			const AttachTimes::PartTime part(AttachTimes::Part::kLights);
+			LightLane::Rekey(a_child);
+		}
 		// BSParticleSystemManager's AttachChild sets no parent, so a master particle system it takes looks out of the world at its attach.
 		// It is drawn as the world's, and its detach from the manager is seen in the world, so its attach is sent like one.
 		static const REL::Relocation<const RE::NiRTTI*> managerRtti{ RE::BSParticleSystemManager::Ni_RTTI };
@@ -2034,15 +1627,14 @@ namespace DCLF::ScenePublish
 		const MainTime time(g_writeTimes);
 		if (LoadedCheck::On())
 			LoadedCheck::NoteBounds(&a_node);
-		if (!Publishing())
-			return;
 		const Engine::LiveReads::HookScope hook;
 		ValueLane::PublishNode(a_node);
 	}
 
 	void NoteSlots(const RE::NiNode& a_node)
 	{
-		if (Publishing() && SceneCapture::InWorld(&a_node)) {
+		const Engine::LiveReads::HookScope hook;
+		if (SceneCapture::InWorld(&a_node)) {
 			const MainTime time(g_hookTimes), message(g_messageTimes);
 			TreeLane::Slots(a_node);
 		}
@@ -2050,8 +1642,6 @@ namespace DCLF::ScenePublish
 
 	void NoteWorldRoot(const RE::NiAVObject& a_root, const std::shared_ptr<SceneCapture::Records>& a_captured)
 	{
-		if (!Publishing())
-			return;
 		TreeLane::Attached(a_root, TreeLane::Root::World, a_captured->sequence, a_captured, ValueLane::ReadAttached(a_root, a_captured->sequence, a_captured));
 		// Never freed, and nothing attaches it.
 		if (const auto* shared = static_cast<const RE::NiAVObject*>(Engine::EmptyFadeNode())) {
@@ -2063,6 +1653,7 @@ namespace DCLF::ScenePublish
 
 	void NoteDetached(const RE::NiAVObject& a_child, const RE::NiAVObject& a_parent)
 	{
+		const Engine::LiveReads::HookScope hook;
 		{
 			const MainTime time(g_hookTimes), message(g_messageTimes);
 			TreeLane::Left(a_child, a_parent);
@@ -2077,8 +1668,9 @@ namespace DCLF::ScenePublish
 	{
 		// A root with a parent joins and leaves the world by its child edits: a cell's category nodes, which the list also holds, or a
 		// reference whose detach from its room is still queued (NoteDetaching keeps it in the world at that detach).
-		if (!Publishing() || a_root.parent)  // lifetime-ok: in the list writer's event, which holds the root
+		if (a_root.parent)  // lifetime-ok: in the list writer's event, which holds the root
 			return;
+		const Engine::LiveReads::HookScope hook;
 		if (!a_listed) {
 			TreeLane::Leaving(a_root, false);
 			return;
@@ -2099,71 +1691,7 @@ namespace DCLF::ScenePublish
 
 	void NoteGroupEdit(bool a_mainThread) noexcept
 	{
-		if (Publishing())
-			(a_mainThread ? g_groupEdits.main : g_groupEdits.other).fetch_add(1, std::memory_order_relaxed);
-	}
-
-	void Observe(const SceneTable* a_table, Site a_site, const RE::BSGeometry& a_geometry, const void* a_listedRoot, const float* a_half,
-		const float* a_layerFade, bool a_mainOnly)
-	{
-		const auto site = static_cast<std::size_t>(a_site);
-		const std::size_t pass = a_mainOnly ? 1 : 0;
-		g_stats.checked[site][pass].fetch_add(1, std::memory_order_relaxed);
-		OtherHalf composed;
-		if (!a_table || a_table->Compose(&a_geometry, a_listedRoot, a_layerFade != nullptr, composed) != ChainState::Known) {
-			g_stats.noRecord[site][pass].fetch_add(1, std::memory_order_relaxed);
-			return;
-		}
-		const auto* record = &composed;
-		std::array<bool, kFields> differs{};
-		differs[kSunBound] = Differs(a_half + kSun, record->half + kSun, 4);
-		differs[kFadeCentre] = Differs(a_half + kFade, record->half + kFade, 3);
-		differs[kFadeBits] = Differs(a_half + kFade + 3, record->half + kFade + 3, 1);
-		if (a_site == Site::Item) {
-			differs[kSortCentre] = Differs(a_half + kSort, record->half + kSort, 3);
-			differs[kSortKey] = Differs(a_half + kSort + 3, record->half + kSort + 3, 1);
-		}
-		if (a_layerFade)
-			differs[kLayerFade] = Differs(a_layerFade, record->layerFade, 4);
-		if (std::ranges::none_of(differs, [](bool a_differs) { return a_differs; }))
-			return;
-		g_stats.mismatched[site][pass].fetch_add(1, std::memory_order_relaxed);
-		for (std::size_t f = 0; f < kFields; ++f)
-			if (differs[f])
-				g_fields[f][pass].fetch_add(1, std::memory_order_relaxed);
-		// Examples name lane passes only: a main-only pass's difference is the sealed step's lag.
-		if (a_mainOnly)
-			return;
-		std::unique_lock lock(g_examplesLock, std::try_to_lock);
-		if (!lock || g_examples >= kMaxExamples)
-			return;
-		// At most three examples a reference, so one stale actor does not hide the rest.
-		const auto owner = OwnerOf(&a_geometry);
-		static ankerl::unordered_dense::map<std::string, std::uint32_t> perOwner;
-		if (++perOwner[owner] > 3)
-			return;
-		++g_examples;
-		std::string fields;
-		for (std::size_t f = 0; f < kFields; ++f)
-			if (differs[f])
-				fields += fmt::format("{}{}", fields.empty() ? "" : ",", kFieldNames[f]);
-		const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
-		if (const auto* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, property)) {
-			const auto* node = reinterpret_cast<const std::byte*>(fadeNode);
-			const auto* values = a_table->values->Find<SceneValues::kNodes>(fadeNode);
-			const auto kept = values ? *values : NodeValues{};
-			logger::info("[SimPub] scene observe: fade node {} of '{}': currentFade {:.3f} (record {}), LOD +0x153 {:02X} (record {:02X}), bound centre ({:.2f} {:.2f} {:.2f})",
-				fmt::ptr(fadeNode), NameOf(&a_geometry), *reinterpret_cast<const float*>(node + 0x130), values ? fmt::format("{:.3f}", kept.currentFade) : std::string("none"),
-				*reinterpret_cast<const std::uint8_t*>(node + 0x153), kept.lodType, kept.bound[0], kept.bound[1], kept.bound[2]);
-		}
-		logger::info(
-			"[SimPub] scene observe: {} '{}' under '{}' ({}) differs from the step in {} ({} pass): live sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} "
-			"{:.3f} {:.2f}) sort ({:.3f} {:.3f} {:.3f} {:08X}); record sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} {:.3f} {:.2f}) sort ({:.3f} "
-			"{:.3f} {:.3f} {:08X})",
-			a_site == Site::Item ? "item" : "root dependent", NameOf(&a_geometry), NameOf(static_cast<const RE::NiAVObject*>(a_listedRoot)), OwnerOf(&a_geometry), fields,
-			a_mainOnly ? "main-only" : "lane", a_half[0], a_half[1], a_half[2], a_half[3], a_half[4], a_half[5], a_half[6], a_half[7], a_half[8], a_half[9],
-			a_half[10], std::bit_cast<std::uint32_t>(a_half[11]), record->half[0], record->half[1], record->half[2], record->half[3], record->half[4],
-			record->half[5], record->half[6], record->half[7], record->half[8], record->half[9], record->half[10], std::bit_cast<std::uint32_t>(record->half[11]));
+		(a_mainThread ? g_groupEdits.main : g_groupEdits.other).fetch_add(1, std::memory_order_relaxed);
 	}
 
 	bool ReadLight(const RE::BSLight& a_light, LightRecord& a_out)
@@ -2173,14 +1701,11 @@ namespace DCLF::ScenePublish
 		const auto* lights = scene ? scene->lights.get() : nullptr;
 		const auto it = lights ? lights->find(&a_light) : SceneStep::Lights::const_iterator{};
 		if (!lights || it == lights->end()) {
-			// Free: a light queued after the seal takes the newest values its events left (the tracked record), not the engine's.
-			if (Simulation::Publication::Free()) {
-				const std::scoped_lock lock(g_lightLock);
-				if (const auto state = g_lightStates.find(&a_light); state != g_lightStates.end() && !state->second.values.mainOwned) {
-					a_out = state->second.values;
-					g_lightReadTracked.fetch_add(1, std::memory_order_relaxed);
-					return true;
-				}
+			// A light queued after the seal takes the newest values its events left (the tracked record), not the engine's.
+			if (const auto* record = LightLane::Newest(&a_light); record && !record->mainOwned) {
+				a_out = *record;
+				g_lights.readTracked.fetch_add(1, std::memory_order_relaxed);
+				return true;
 			}
 			g_lights.readNoRecord.fetch_add(1, std::memory_order_relaxed);
 			return false;
@@ -2192,55 +1717,6 @@ namespace DCLF::ScenePublish
 		a_out = it->second;
 		g_lights.readRecord.fetch_add(1, std::memory_order_relaxed);
 		return true;
-	}
-
-	void ObserveLight(const RE::BSLight& a_light)
-	{
-		const auto* niLight = a_light.light.get();
-		if (!niLight)
-			return;
-		LightOwner owner = kOwnerNone;
-		for (const RE::NiAVObject* at = niLight; at; at = at->parent)
-			if (auto* reference = at->GetUserData()) {
-				owner = reference == RE::PlayerCharacter::GetSingleton() ? kOwnerPlayer : reference->Is(RE::FormType::ActorCharacter) ? kOwnerActor : kOwnerReference;
-				break;
-			}
-		g_lightObserve.checked[owner].fetch_add(1, std::memory_order_relaxed);
-		const auto step = Simulation::Publication::Newest();
-		const auto* scene = step ? step->Table<SceneStep>() : nullptr;
-		const auto* lights = scene ? scene->lights.get() : nullptr;
-		const auto it = lights ? lights->find(&a_light) : SceneStep::Lights::const_iterator{};
-		if (!lights || it == lights->end()) {
-			g_lightObserve.noRecord[owner].fetch_add(1, std::memory_order_relaxed);
-			return;
-		}
-		const auto& record = it->second;
-		auto live = RecordOf(*niLight);
-		live.mainOwned = record.mainOwned;
-		std::array<bool, kLightFields> differs{};
-		differs[kLightPosition] = Differs(live.position, record.position, 3);
-		differs[kLightRadius] = live.radius != record.radius;
-		differs[kLightFade] = live.fade != record.fade;
-		differs[kLightDiffuse] = Differs(live.diffuse, record.diffuse, 3);
-		differs[kLightHidden] = live.hidden != record.hidden;
-		if (std::ranges::none_of(differs, [](bool a_differs) { return a_differs; }))
-			return;
-		g_lightObserve.mismatched[owner].fetch_add(1, std::memory_order_relaxed);
-		for (std::size_t f = 0; f < kLightFields; ++f)
-			if (differs[f])
-				g_lightObserve.fields[f].fetch_add(1, std::memory_order_relaxed);
-		std::unique_lock lock(g_examplesLock, std::try_to_lock);
-		if (!lock || g_examples >= kMaxExamples)
-			return;
-		++g_examples;
-		std::string fields;
-		for (std::size_t f = 0; f < kLightFields; ++f)
-			if (differs[f])
-				fields += fmt::format("{}{}", fields.empty() ? "" : ",", kLightFieldNames[f]);
-		logger::info("[SimPub] scene observe: light '{}' ({} {}) differs from the step in {}: live pos ({:.2f} {:.2f} {:.2f}) radius {:.2f} fade {:.3f} hidden {}; "
-					 "record pos ({:.2f} {:.2f} {:.2f}) radius {:.2f} fade {:.3f} hidden {}",
-			NameOf(niLight), kLightOwnerNames[owner], OwnerOf(niLight), fields, live.position[0], live.position[1], live.position[2], live.radius, live.fade,
-			live.hidden, record.position[0], record.position[1], record.position[2], record.radius, record.fade, record.hidden);
 	}
 
 	std::string Stats()
@@ -2270,15 +1746,13 @@ namespace DCLF::ScenePublish
 			load(g_stats.installMaxNs) / 1000.0);
 		out += fmt::format("; events: {} scene updates, {} fade notes ({} off the main thread)", load(g_stats.updates), load(g_stats.fadeNotes), load(g_stats.fadeNotesOff));
 		out += ValueLane::Stats();
-		if (Simulation::Publication::Reads(Family::Scene))
-			out += fmt::format("; read {} other halves, {} with a value missing (movers {}, written or settling {}, roots' dependents {}); lights: {} from records, {} the main thread's read live, {} with no record read live",
-				load(g_stats.readComposed), load(g_stats.readMissing), load(g_stats.readMissingBy[0]), load(g_stats.readMissingBy[1]), load(g_stats.readMissingBy[2]),
-				load(g_lights.readRecord) + load(g_lightReadTracked), load(g_lights.readMain), load(g_lights.readNoRecord));
-		if (Simulation::Publication::Free())
-			out += fmt::format(" (of the records, {} from the tracked lights after the seal)", load(g_lightReadTracked));
-		out += fmt::format("; lights: {} tracked, {} forgotten, {} swept, {} refreshed, {} keyed again, {} hidden updates, {} tables, {} in the last",
-			load(g_lights.tracked), load(g_lights.forgotten), load(g_lights.swept), load(g_lights.refreshed), load(g_lights.rekeyed), load(g_lights.hidden),
-			load(g_lights.tables), load(g_lights.sealed));
+		out += fmt::format("; read {} other halves, {} with a value missing (movers {}, written or settling {}, roots' dependents {}); lights: {} from records, {} the main thread's read live, {} with no record read live",
+			load(g_stats.readComposed), load(g_stats.readMissing), load(g_stats.readMissingBy[0]), load(g_stats.readMissingBy[1]), load(g_stats.readMissingBy[2]),
+			load(g_lights.readRecord) + load(g_lights.readTracked), load(g_lights.readMain), load(g_lights.readNoRecord));
+		out += fmt::format(" (of the records, {} from the tracked lights after the seal)", load(g_lights.readTracked));
+		out += fmt::format("; lights: {} tracked, {} forgotten, {} swept, {} refreshed, {} keyed again, {} tables, {} in the last; {} checked, {} changed with no hook",
+			load(LightLane::g_counts.tracked), load(LightLane::g_counts.forgotten), load(LightLane::g_counts.swept), load(LightLane::g_counts.refreshed),
+			load(LightLane::g_counts.rekeyed), load(LightLane::g_counts.tables), load(LightLane::g_counts.sealed), load(LightLane::g_counts.checked), load(LightLane::g_counts.unreported));
 		out += fmt::format("; {} placements read, {} of them before their world update", load(g_stats.placementReads) + load(g_stats.placementPending), load(g_stats.placementPending));
 		out += "; " + Engine::LiveReads::Line() + fmt::format(" ({} chain reads of objects out of the world)", g_leftReads.load(std::memory_order_relaxed));
 		out += fmt::format("; {} portal gate chains, {} asked before the lane had the object", load(g_stats.gates), load(g_stats.gatesPending));
@@ -2292,23 +1766,6 @@ namespace DCLF::ScenePublish
 				mean(load(g_treeCheck.ns), load(g_treeCheck.checks)) / 1000.0, load(g_treeCheck.differences));
 		out += fmt::format("; seeded at in-world attaches: {} attaches ({:.1f} us mean, {:.1f} us max on the attaching thread)", load(g_stats.worldAttaches),
 			mean(load(g_stats.worldNs), load(g_stats.worldAttaches)), load(g_stats.worldMaxNs) / 1000.0);
-		if (Simulation::Publication::Observes(Family::Scene)) {
-			static constexpr std::array<const char*, 2> kSites{ "items", "root dependents" };
-			for (std::size_t site = 0; site < 2; ++site)
-				out += fmt::format("; observe {}: lane passes {} checked, {} no record, {} differ; main-only passes {} checked, {} no record, {} differ", kSites[site],
-					load(g_stats.checked[site][0]), load(g_stats.noRecord[site][0]), load(g_stats.mismatched[site][0]), load(g_stats.checked[site][1]),
-					load(g_stats.noRecord[site][1]), load(g_stats.mismatched[site][1]));
-			out += "; fields differing (lane/main-only):";
-			for (std::size_t f = 0; f < kFields; ++f)
-				out += fmt::format(" {} {}/{}", kFieldNames[f], load(g_fields[f][0]), load(g_fields[f][1]));
-			out += fmt::format("; lights: {} in the last table;", load(g_lights.sealed));
-			out += " checked/no record/differ by owner:";
-			for (std::size_t o = 0; o < kLightOwners; ++o)
-				out += fmt::format(" {} {}/{}/{}", kLightOwnerNames[o], load(g_lightObserve.checked[o]), load(g_lightObserve.noRecord[o]), load(g_lightObserve.mismatched[o]));
-			out += "; light fields differing:";
-			for (std::size_t f = 0; f < kLightFields; ++f)
-				out += fmt::format(" {} {}", kLightFieldNames[f], load(g_lightObserve.fields[f]));
-		}
 		return out;
 	}
 }

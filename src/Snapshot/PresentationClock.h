@@ -18,7 +18,7 @@
 * - Lane: the step's lane time (Simulation::Publication::Step::time) and the time of the first adopted snapshot that carried it.
 * Source time maps to wall time by an offset that follows arrivals slowly. Each render takes the presentation time now - D, with
 * D = the clock's period plus a margin from its arrival jitter (an async lane tail can seal late). D rises fast and falls slowly.
-* In lockstep, or without the lane, both clocks use the main clock's D, so the world and the player stay on one delay.
+* Without the lane both clocks use the main clock's D, so the world and the player stay on one delay.
 *
 * Everything resets on HistoryBreak (CameraCut, Teleport, LoadStarted, FirstAfterLoad), on pause and on non-world frames: the frame
 * is then inactive (alpha 1, the newest sample) and the epoch steps, so consumers drop the samples they hold.

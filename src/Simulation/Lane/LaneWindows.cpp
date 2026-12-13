@@ -2,8 +2,8 @@
 // the tail's writers wait while it is open. The gate word, the plugins that need a window, open, close, and the Cell
 // animations writer's return to the gate.
 
-#include "Simulation/Lane.h"
-#include "Simulation/LaneInternal.h"
+#include "Simulation/Lane/Lane.h"
+#include "Simulation/Lane/LaneInternal.h"
 
 #include "Compat/Compat.h"
 #include "Utils/AtomicStats.h"

@@ -86,44 +86,18 @@ namespace DCLF::Portals
 	bool GateFactsOf(const void* a_object, ScenePublish::GateFacts& a_out)
 	{
 		using ScenePublish::ChainState;
-		using ScenePublish::GateNode;
 		a_out.chain.clear();
 		a_out.gates.clear();
 		if (!a_object)
 			return false;
-		if (ScenePublish::Publishing()) {
-			const auto state = ScenePublish::GateFactsOf(a_object, a_out);
-			if (state != ChainState::Unknown)
-				return state != ChainState::Pending;
-			// The callers hold a_object (a listed fade root, or a table's geometry); only a logged or fatal miss names it.
-			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::PortalChain, a_object, [&] {
-				return Engine::LiveReads::Describe(static_cast<const RE::NiAVObject*>(a_object), "portal chain");  // lifetime-ok: held by the caller, a diagnostic at a logged miss
-			});
-			return false;
-		}
-		// The lane-absent path keeps no records. Native's render half runs beside the game thread's next update, which can free the chain.
-		if (::RenderGraph::Engine::Native::Active() && !Scene::FrameView::InGameHalf() && ::FrameAnchors::IsRenderOwner()) {
-			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::PortalChain, a_object);
-			return false;
-		}
-		Engine::LiveReads::Note(Engine::LiveReads::Site::PortalChain);  // lifetime-ok: the lane-absent path, off native's render half
-		static const std::uintptr_t room = REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSMultiBoundRoom[0] }.address();
-		static const std::uintptr_t shared = REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSPortalSharedNode[0] }.address();
-		static const std::uintptr_t multiBound = REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSMultiBoundNode[0] }.address();
-		const auto* node = static_cast<const RE::NiAVObject*>(a_object);  // lifetime-ok: the lane-absent path, off native's render half
-		for (std::uint32_t depth = 0; node && depth < kMaxDepth; node = node->parent, ++depth) {  // lifetime-ok: the lane-absent path, off native's render half
-			a_out.chain.push_back(node);
-			const auto vtable = *reinterpret_cast<const std::uintptr_t*>(node);
-			if (vtable == shared)
-				a_out.gates.push_back({ node, GateNode::Kind::Shared });
-			else if (vtable == room || vtable == multiBound) {
-				const auto& data = static_cast<const RE::BSMultiBoundNode*>(node)->GetRuntimeData();  // lifetime-ok: the lane-absent path, off native's render half
-				const bool isRoom = vtable == room;
-				a_out.gates.push_back({ node, isRoom ? GateNode::Kind::Room : GateNode::Kind::MultiBound, static_cast<std::uint8_t>(data.cullingMode),
-					!isRoom && data.multiBound && !(Engine::FlagsOf(node) & kAlwaysDraw) });
-			}
-		}
-		return true;
+		const auto state = ScenePublish::GateFactsOf(a_object, a_out);
+		if (state != ChainState::Unknown)
+			return state != ChainState::Pending;
+		// The callers hold a_object (a listed fade root, or a table's geometry); only a logged or fatal miss names it.
+		Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::PortalChain, a_object, [&] {
+			return Engine::LiveReads::Describe(static_cast<const RE::NiAVObject*>(a_object), "portal chain");  // lifetime-ok: held by the caller, a diagnostic at a logged miss
+		});
+		return false;
 	}
 
 	void ChainOf(const void* a_object, GateChain& a_out)

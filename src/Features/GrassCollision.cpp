@@ -14,12 +14,11 @@
 #include "Globals.h"
 #include "GrassShared/GrassFrame.h"
 #include "I18n/I18n.h"
-#include "Utils/Switches.h"
-#include "Simulation/Lane.h"
-#include "Simulation/Physics.h"
+#include "Simulation/Step.h"
 #include "State.h"
 #include "Utils/ActorUtils.h"
 #include "Utils/D3D.h"
+#include "Utils/Switches.h"
 
 #define I18N_KEY_PREFIX "feature.grass_collision."
 
@@ -47,9 +46,9 @@ static D3D11_TEXTURE2D_DESC CollisionTextureDesc()
 
 namespace
 {
-	// An actor's bodies are found again by a walk of its whole 3D at most this many captures apart. Between walks the capture
-	// checks each body it kept, so a body that left the actor's 3D is dropped at once and a new one shows within this many updates.
-	constexpr std::uint32_t kRewalkCaptures = 16;
+	// An actor's bodies are found again by a walk of its whole 3D at most this many reads of its cache apart. Between walks a read
+	// checks each body it kept, so a body that left the actor's 3D is dropped at once and a new one shows within this many reads.
+	constexpr std::uint32_t kRewalkReads = 16;
 
 	/** @brief One collision body of an actor's 3D, as the last walk found it. */
 	struct CachedBody
@@ -63,30 +62,22 @@ namespace
 	struct ActorBodies
 	{
 		const RE::NiAVObject* root = nullptr;
-		std::uint32_t walked = 0;  // the capture that walked it
-		std::uint32_t seen = 0;    // the last capture that used it
-		std::uint32_t step = 0;    // the publisher's cache: the NPC read (PublishedBodies::step) that last used it
+		std::uint32_t walked = 0;  // the read that walked it
+		std::uint32_t step = 0;    // the NPC step (PublishedBodies::step) that last used it
 		std::vector<CachedBody> bodies;
 	};
 
 	/**
-	* @brief The actors' collision bodies, kept across captures. The walk of an actor's whole 3D was the capture's largest cost with
-	* many actors (about 15 us an actor), and an actor's bodies rarely change. Main thread (Snapshot::Build).
+	* @brief The actors' collision bodies, kept across reads: a walk of an actor's whole 3D takes about 15 us, and its bodies rarely
+	* change.
 	*/
 	struct BodyCache
 	{
 		ankerl::unordered_dense::map<std::uint32_t, ActorBodies> actors;
-		std::uint32_t capture = 0;
-		std::uint64_t loadEpoch = 0;
+		std::uint32_t reads = 0;
 		// Nodes let go: the last reference may run engine destructors, so they go to the retire queue's engine lane.
 		std::vector<RE::NiPointer<RE::NiAVObject>> released;
 	};
-
-	BodyCache& Bodies()
-	{
-		static BodyCache cache;
-		return cache;
-	}
 
 	void Release(BodyCache& a_cache, std::vector<CachedBody>& a_bodies)
 	{
@@ -124,7 +115,7 @@ namespace
 	{
 		Release(a_cache, a_actor.bodies);
 		a_actor.root = a_root;
-		a_actor.walked = a_cache.capture;
+		a_actor.walked = a_cache.reads;
 		Util::TraverseCollision(a_root, [&](RE::bhkNiCollisionObject* a_object) -> RE::BSVisit::BSVisitControl {
 			RE::bhkRigidBody* body = nullptr;
 			float radius = 0.0f;
@@ -136,78 +127,43 @@ namespace
 
 	/**
 	* @brief Whether a kept body is still a_root's: the same collision object and body on its node, and the node under a_root.
-	* As Util::TraverseCollision does for the walk, each node climbed through is held while it is read.
+	* On the actor's own writer thread, which no other writer of its 3D runs beside, so no node needs holding.
 	*/
-	bool StillOf(const CachedBody& a_body, const RE::NiAVObject* a_root, bool a_hold)
+	bool StillOf(const CachedBody& a_body, const RE::NiAVObject* a_root)
 	{
 		if (!a_root || !a_body.node)
 			return false;
 		const auto* object = a_body.node->collisionObject.get();
 		if (!object || object != a_body.object || static_cast<const RE::bhkNiCollisionObject*>(object)->body.get() != a_body.body)
 			return false;
-		// The publisher runs on the actor's own writer thread, which no other writer of its 3D runs beside: no node needs holding.
-		if (!a_hold) {
-			for (const RE::NiAVObject* above = a_body.node.get(); above; above = above->parent)
-				if (above == a_root)
-					return true;
-			return false;
-		}
-		RE::NiPointer<RE::NiAVObject> above = a_body.node;
-		for (std::uint32_t depth = 0; above && depth < 256; ++depth) {
-			if (above.get() == a_root)
+		for (const RE::NiAVObject* above = a_body.node.get(); above; above = above->parent)
+			if (above == a_root)
 				return true;
-			above = RE::NiPointer<RE::NiAVObject>(above->parent);
-		}
 		return false;
 	}
 
 	/**
-	* @brief The bodies of the actor keyed a_handle for this capture: walked again when its 3D changed, a kept body left it, or the walk
-	* is due. a_step marks the entry for the publisher's prune.
+	* @brief The bodies of the actor a_formID: walked again when its 3D changed, a kept body left it, or the walk is due. a_step marks the
+	* entry for the prune.
 	*/
-	const std::vector<CachedBody>& BodiesOf(BodyCache& a_cache, std::uint32_t a_handle, RE::NiAVObject* a_root, std::uint32_t a_step = 0, bool a_hold = true)
+	const std::vector<CachedBody>& BodiesOf(BodyCache& a_cache, std::uint32_t a_formID, RE::NiAVObject* a_root, std::uint32_t a_step)
 	{
-		static const std::vector<CachedBody> none;
-		if (!a_root)
-			return none;
-		const auto handle = a_handle;
-		auto [it, added] = a_cache.actors.try_emplace(handle);
+		auto [it, added] = a_cache.actors.try_emplace(a_formID);
 		auto& entry = it->second;
-		entry.seen = a_cache.capture;
 		entry.step = a_step;
-		if (added || entry.root != a_root || a_cache.capture - entry.walked >= kRewalkCaptures) {
+		if (added || entry.root != a_root || a_cache.reads - entry.walked >= kRewalkReads) {
 			Walk(a_cache, entry, a_root);
-			// A new actor's next walk is placed in the cycle by its handle, so the actors' walks spread over the captures.
+			// A new actor's next walk is placed in the cycle by its form id, so the actors' walks spread over the reads.
 			if (added)
-				entry.walked -= handle % kRewalkCaptures;
+				entry.walked -= a_formID % kRewalkReads;
 			return entry.bodies;
 		}
 		for (const auto& body : entry.bodies)
-			if (!StillOf(body, a_root, a_hold)) {
+			if (!StillOf(body, a_root)) {
 				Walk(a_cache, entry, a_root);
 				break;
 			}
 		return entry.bodies;
-	}
-
-	/** @brief Lets go of the actors this capture did not use. */
-	void Prune(BodyCache& a_cache)
-	{
-		for (auto it = a_cache.actors.begin(); it != a_cache.actors.end();) {
-			if (it->second.seen != a_cache.capture) {
-				Release(a_cache, it->second.bodies);
-				it = a_cache.actors.erase(it);
-			} else
-				++it;
-		}
-	}
-
-	void Clear(BodyCache& a_cache)
-	{
-		for (auto& [handle, entry] : a_cache.actors)
-			Release(a_cache, entry.bodies);
-		a_cache.actors.clear();
-		RetireReleased(a_cache);
 	}
 
 	/** @brief The bodies' world centres (from their rigid bodies' centres of mass) and radii, in the walk's order. */
@@ -227,7 +183,7 @@ namespace
 
 	/**
 	* @brief The actor family's body sampler: each actor's bodies are read where its record is made, on its writer's
-	* thread after the world pass, so the capture reads no Havok body. The kept bodies are sharded by actor, since actors publish on
+	* thread after the world pass, and the capture reads no Havok body. The kept bodies are sharded by actor, since actors publish on
 	* many threads at once.
 	*/
 	struct PublishedBodies
@@ -238,7 +194,7 @@ namespace
 		struct Shard
 		{
 			std::mutex lock;
-			BodyCache cache;  // capture counts the shard's publishes
+			BodyCache cache;
 		};
 		std::array<Shard, kShards> shards;
 		std::atomic<std::uint32_t> step{ 1 };  // stepped at each NPC read of the capture
@@ -264,8 +220,8 @@ namespace
 		const std::uint32_t key = a_actor.GetFormID();
 		auto& shard = published.shards[(key * 2654435761u >> 16) % PublishedBodies::kShards];
 		std::scoped_lock guard(shard.lock);
-		++shard.cache.capture;
-		Centres(BodiesOf(shard.cache, key, root, published.step.load(std::memory_order_relaxed), false), a_out);
+		++shard.cache.reads;
+		Centres(BodiesOf(shard.cache, key, root, published.step.load(std::memory_order_relaxed)), a_out);
 		return true;
 	}
 
@@ -306,92 +262,26 @@ void GrassCollision::DrawSettings()
 
 namespace
 {
-	// An actor kept between lane steps (NPCs) or read now (the player): its position and its bodies' world centres and radii.
+	// An actor's record: its position and its bodies' world centres and radii.
 	struct ActorRow
 	{
 		RE::NiPoint3 position;
 		std::vector<float4> bodies;  // world centre and radius, in the walk's order
-		const void* actor = nullptr;  // observe mode: the record's key
 		std::uint32_t formID = 0;
-		std::uint8_t clock = GrassCollision::Block::kNoClock;  // from a record: its presentation clock
+		std::uint8_t clock = GrassCollision::Block::kNoClock;  // its presentation clock
 	};
-
-	/**
-	* @brief The NPCs' rows, read once a lane step (Simulation::Lane::NpcGeneration). NPCs move only in the lane step, so the captures
-	* between two steps reuse them and read no NPC memory; the player is read at every capture.
-	*/
-	struct NpcRows
-	{
-		std::uint64_t generation = 0;
-		std::uint64_t loadEpoch = ~0ull;
-		std::vector<ActorRow> actors;
-	};
-
-	NpcRows& Npcs()
-	{
-		static NpcRows rows;
-		return rows;
-	}
 
 	// NPCs this far past the collision range at a lane step are left out until the next one: the camera moves little in between.
 	constexpr float kNpcRangeMargin = 512.0f;
 
-	void ReadActor(BodyCache& a_cache, RE::Actor& a_actor, RE::NiAVObject* a_root, ActorRow& a_out)
-	{
-		a_out.position = a_actor.GetPosition();
-		a_out.actor = &a_actor;
-		a_out.formID = a_actor.GetFormID();
-		Centres(BodiesOf(a_cache, a_actor.GetHandle().native_handle(), a_root), a_out.bodies);
-	}
-
-	/** @brief A row from the actor's record (free): no engine memory is read. */
+	/** @brief A row from the actor's record. */
 	void RowOfRecord(const DCLF::WriterPublish::ActorRecord& a_record, ActorRow& a_out)
 	{
 		a_out.position = a_record.vitals.position;
-		a_out.actor = a_record.actor;
 		a_out.formID = a_record.formID;
 		a_out.clock = static_cast<std::uint8_t>(a_record.clock);
 		a_out.bodies.resize(a_record.bodies.size());
 		std::memcpy(a_out.bodies.data(), a_record.bodies.data(), a_record.bodies.size() * sizeof(float4));
-	}
-
-	/** @brief Observe mode: a live row against its actor's newest record. */
-	void ObserveRow(const ActorRow& a_row)
-	{
-		using DCLF::WriterPublish::ActorReader;
-		using DCLF::WriterPublish::ReaderCheck;
-		const auto record = DCLF::WriterPublish::NewestActorRecord(a_row.actor);
-		if (!record || record->formID != a_row.formID) {
-			DCLF::WriterPublish::NoteReaderMiss(ActorReader::GrassBodies, fmt::format("{:08X}", a_row.formID));
-			return;
-		}
-		if (!record->hasBodies) {
-			DCLF::WriterPublish::NoteReader(ActorReader::GrassBodies, ReaderCheck::NoField);
-			return;
-		}
-		// The player's position is written on the main thread after its 3D update (its movement), so free reads it live at the
-		// capture, as the main thread's own state; only its bodies come from the record.
-		const bool position = a_row.formID != 0x14 && std::memcmp(&a_row.position, &record->vitals.position, sizeof(RE::NiPoint3)) != 0;
-		const bool bodies = a_row.bodies.size() != record->bodies.size() ||
-		                    std::memcmp(a_row.bodies.data(), record->bodies.data(), a_row.bodies.size() * sizeof(float4)) != 0;
-		if (!position && !bodies) {
-			DCLF::WriterPublish::NoteReader(ActorReader::GrassBodies, ReaderCheck::Match);
-			return;
-		}
-		float moved = 0.0f;
-		std::size_t body = 0;
-		if (bodies && a_row.bodies.size() == record->bodies.size())
-			for (; body < a_row.bodies.size(); ++body) {
-				const auto& a = a_row.bodies[body];
-				const auto& b = record->bodies[body];
-				if (std::memcmp(&a, b.data(), sizeof(float4)) != 0) {
-					moved = std::sqrt((a.x - b[0]) * (a.x - b[0]) + (a.y - b[1]) * (a.y - b[1]) + (a.z - b[2]) * (a.z - b[2]));
-					break;
-				}
-			}
-		DCLF::WriterPublish::NoteReaderMismatch(ActorReader::GrassBodies, a_row.formID,
-			fmt::format("position {}, bodies {} (live {}, published {}; body {} moved {:.3f}; record from {})", position, bodies, a_row.bodies.size(),
-				record->bodies.size(), body, moved, DCLF::WriterPublish::SourceName(record->source)));
 	}
 }
 
@@ -402,14 +292,9 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 		return;
 	Block block{};
 	const auto& camera = a_builder.GameCamera();
-	auto& cache = Bodies();
-	auto& npcs = Npcs();
 	// The adopted value: the menu may write the setting on another thread once rendering moves off the game thread.
 	auto& published = Published();
 	if (!self.settings.EnableGrassCollision.Adopted() || !camera.valid) {
-		Clear(cache);
-		npcs.actors.clear();
-		npcs.generation = 0;
 		if (published.on.exchange(false, std::memory_order_relaxed))
 			PrunePublished(true);
 		a_builder.Set(block);
@@ -418,93 +303,34 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 	published.on.store(true, std::memory_order_relaxed);
 	const RE::NiPoint3 cameraPosition = camera.position;
 	block.eye = cameraPosition;
-	// A load lets go of every actor's 3D.
-	const auto epoch = a_builder.Built().loadEpoch;
-	if (epoch != cache.loadEpoch) {
-		Clear(cache);
-		PrunePublished(true);
-		cache.loadEpoch = epoch;
+	// A load lets go of every actor's 3D. Otherwise the bodies no publish used lately go, once a step.
+	static std::uint64_t s_loadEpoch = ~0ull, s_generation = 0;
+	const bool loaded = std::exchange(s_loadEpoch, a_builder.Built().loadEpoch) != a_builder.Built().loadEpoch;
+	if (const auto generation = Simulation::NpcGeneration(); std::exchange(s_generation, generation) != generation || loaded) {
+		published.step.fetch_add(1, std::memory_order_relaxed);
+		PrunePublished(loaded);
 	}
 	constexpr float range = MAX_ACTOR_DISTANCE + kNpcRangeMargin;
-	// The simulation publication: free takes every actor's row from its record, observe compares the live rows with
-	// the newest records.
+	// Every actor's row from its record. A record without bodies (published before Grass Collision was on) is left out until the actor's
+	// next publish.
 	using DCLF::WriterPublish::ActorReader;
 	using DCLF::WriterPublish::ReaderCheck;
-	const auto* records = DCLF::WriterPublish::ReadActors(a_builder.Built().sim.get());
-	const bool observe = Simulation::Publication::Observes(Simulation::Publication::Family::Actors);
-	// The NPCs again only after a lane step (or a load). The body cache counts these reads.
-	const auto generation = Simulation::Lane::NpcGeneration();
-	const bool readNpcs = generation != npcs.generation || epoch != npcs.loadEpoch;
-	ActorRow playerRow;
-	bool havePlayer = false;
-	if (readNpcs) {
-		published.step.fetch_add(1, std::memory_order_relaxed);
-		PrunePublished(false);
-	}
-	if (records) {
-		// Every capture: the rows cost no engine reads. A record without bodies (published before Grass Collision was on) is left out
-		// until the actor's next publish.
-		npcs.generation = generation;
-		npcs.loadEpoch = epoch;
-		npcs.actors.clear();
+	static std::vector<ActorRow> rows;
+	rows.clear();
+	if (const auto* records = DCLF::WriterPublish::ReadActors(a_builder.Built().sim.get()))
 		records->ForEach([&](const void*, const DCLF::WriterPublish::ActorRecord& a_record) {
-			if (!a_record.hasBodies) {
-				DCLF::WriterPublish::NoteReader(ActorReader::GrassBodies, ReaderCheck::NoField);
+			DCLF::WriterPublish::NoteReader(ActorReader::GrassBodies, a_record.hasBodies ? ReaderCheck::FromRecord : ReaderCheck::NoRecord);
+			if (!a_record.hasBodies)
 				return;
-			}
-			DCLF::WriterPublish::NoteReader(ActorReader::GrassBodies, ReaderCheck::FromRecord);
 			if (a_record.formID == 0x14) {
-				RowOfRecord(a_record, playerRow);
+				auto& row = rows.emplace_back();
+				RowOfRecord(a_record, row);
+				// The player's position is the main thread's own state (its movement runs after its 3D update).
 				if (const auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))
-					playerRow.position = player->GetPosition();
-				havePlayer = true;
+					row.position = player->GetPosition();
 			} else if (cameraPosition.GetSquaredDistance(a_record.vitals.position) <= range * range)
-				RowOfRecord(a_record, npcs.actors.emplace_back());
+				RowOfRecord(a_record, rows.emplace_back());
 		});
-	} else {
-		if (readNpcs) {
-			++cache.capture;
-			npcs.generation = generation;
-			npcs.loadEpoch = epoch;
-			npcs.actors.clear();
-			if (const auto processLists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton()); processLists) {
-				for (auto& actorHandle : processLists->highActorHandles) {
-					auto actor = actorHandle.get();
-					if (!actor || !actor->Is3DLoaded())
-						continue;
-					auto* root = actor->Get3D(false);
-					if (!root || cameraPosition.GetSquaredDistance(actor->GetPosition()) > range * range)
-						continue;
-					ReadActor(cache, *actor, root, npcs.actors.emplace_back());
-				}
-			}
-			if (observe)
-				for (const auto& row : npcs.actors)
-					ObserveRow(row);
-		}
-
-		// The player at every capture. With CS_HAVOK_SPLIT=async the lane's Havok step may run beside this pass and move the player's
-		// keyframed bodies: then the bodies of the last capture that read them are kept, under the player's position now.
-		if (auto player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()); player && player->Is3DLoaded()) {
-			if (auto* root = player->Get3D(false)) {
-				static ActorRow s_lastPlayer;
-				static bool s_lastValid = false;
-				if (Simulation::Physics::QuietBegin()) {
-					ReadActor(cache, *player, root, playerRow);
-					Simulation::Physics::QuietEnd();
-					s_lastPlayer = playerRow;
-					s_lastValid = true;
-					havePlayer = true;
-					if (observe)
-						ObserveRow(playerRow);
-				} else if (s_lastValid) {
-					playerRow = s_lastPlayer;
-					playerRow.position = player->GetPosition();
-					havePlayer = true;
-				}
-			}
-		}
-	}
 
 	struct Candidate
 	{
@@ -517,10 +343,8 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 		if (sqDistance <= MAX_ACTOR_SQ_DISTANCE)
 			actorCandidates.push_back({ &a_row, sqDistance });
 	};
-	for (const auto& row : npcs.actors)
+	for (const auto& row : rows)
 		addActorCandidate(row);
-	if (havePlayer)
-		addActorCandidate(playerRow);
 
 	std::sort(actorCandidates.begin(), actorCandidates.end(), [](const Candidate& a, const Candidate& b) {
 		return a.sqDistance < b.sqDistance;
@@ -591,10 +415,6 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 		}
 	}
 
-	// Actors not read this time are let go only when the NPCs were read: the player alone does not see them.
-	if (readNpcs && !records)
-		Prune(cache);
-	RetireReleased(cache);
 	a_builder.Set(std::move(block));
 }
 
@@ -825,8 +645,7 @@ void GrassCollision::PostPostLoad()
 {
 	Hooks::Install();
 	Snapshot::RegisterCapture(&GrassCollision::Capture);
-	if (Simulation::Publication::Publishes(Simulation::Publication::Family::Actors))
-		DCLF::WriterPublish::SetBodiesSampler(&SampleBodies);
+	DCLF::WriterPublish::SetBodiesSampler(&SampleBodies);
 	GrassShared::OnStoodDownFrame(&GrassCollision::StoodDownUpdate);
 }
 
