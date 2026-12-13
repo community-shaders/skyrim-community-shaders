@@ -51,7 +51,7 @@ namespace DCLF::Features::TreeLod
 		{
 			if (!RenderMirror().Size())
 				return false;
-			// Not ready yet: the family waits with its engine shapes' passes withheld. Nobody draws tree LOD for those frames, and a load's hold waits.
+			// Not ready yet: the family waits. Nobody draws tree LOD for those frames, and a load's hold waits.
 			const bool ready = a_frame.scene && TablesOf(*a_frame.scene) && TreeLodAtlasReady();
 			const bool owned = a_frame.Pipelines(ready);
 			if (!ready && a_frame.waits)
@@ -63,11 +63,6 @@ namespace DCLF::Features::TreeLod
 		const void* ProgramSource()
 		{
 			return Engine::Global<RE::BSShader*>(Address::kDistantTreeShader);
-		}
-
-		const void* EngineShapeVtable()
-		{
-			return reinterpret_cast<const void*>(RE::VTABLE_BSDistantTreeShaderProperty[0].address());
 		}
 
 		// DistantTree's descriptors as the engine's main view uses them: colour Deferred and AlphaTest, depth Depth and AlphaTest.
@@ -152,7 +147,6 @@ namespace DCLF::Features::TreeLod
 			.frame = { .serve = &Serve, .decide = &Decide, .programSource = &ProgramSource },
 			.main = { .declare = &MainDeclare, .revision = &MainRevision, .record = &MainRecord, .direct = &MainDirect },
 			.faces = FacesContribution(),
-			.program = kProgram,
-			.engineShapes = { .propertyVtable = &EngineShapeVtable } });
+			.program = kProgram });
 	}
 }

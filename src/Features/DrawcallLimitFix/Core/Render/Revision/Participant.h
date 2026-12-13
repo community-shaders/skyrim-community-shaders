@@ -66,8 +66,6 @@ namespace DCLF
 		const SceneTables& tables;
 		const Lookups& lookups;
 		std::uint32_t generation = 0, frame = 0;
-		const std::shared_ptr<const EntrySpace>& sunCandidates;
-		const std::shared_ptr<const EntrySpace>& lightCandidates;
 		const TablesContentEpochs& oldestTables;
 		const PayloadFloors& payloads;  // oldest journal position each payload pool's backing still holds
 		ResidentRegion& mainRegion;

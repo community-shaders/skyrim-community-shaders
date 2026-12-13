@@ -656,8 +656,6 @@ namespace DCLF
 		auto notReady = [&](ShadowNotReady a_reason) {
 			shadowStats.notReady += static_cast<std::uint32_t>(pending.size());
 			shadowStats.notReadyReasons[static_cast<std::size_t>(a_reason)] += static_cast<std::uint32_t>(pending.size());
-			if (!pending.empty())
-				engine.ShadowsNotDrawn(shadowStats);
 			pending.clear();
 			return mapsNotDrawn(0);
 		};
@@ -855,14 +853,6 @@ namespace DCLF
 		epochStats.setWaiting += payload.setWaiting;
 		if (epochStats.setWaitingFirst.empty())
 			epochStats.setWaitingFirst = payload.setWaitingFirst;
-		if (PassCapture::ShadowWithholdingEnabled()) {
-			// The cascades' casters decide which sun entries the next frame's cascade culls may skip.
-			if (modeUsed[kSunShadowMode])
-				Extensions::PublishShadowExclusion(Api::ShadowSource::Sun, payload.sunExclusion);
-			// Same for point lights. Publish null when none drew, so a new light falls back to the engine.
-			if (Extensions::SourceCullsInstalled(Api::ShadowSource::Point))
-				Extensions::PublishShadowExclusion(Api::ShadowSource::Point, modeUsed[kParabolicShadowMode] ? payload.parabolicExclusion : nullptr);
-		}
 		pendingViews.clear();
 	}
 
@@ -878,8 +868,6 @@ namespace DCLF
 		// because it is posted before this frame's UpdateCamera.
 		Api::SunEntryPlanesSink entryPlanes(in.sunEntryProcesses);
 		(void)Extensions::SampleSunEntryPlanes(entryPlanes, in.frameNumber);
-		in.sunCandidates = Scene::FrameView::Get().GetSunCandidates();
-		in.lightCandidates = Scene::FrameView::Get().GetLightCandidates();
 		in.addresses.constants = a_resources.constantsAddress;
 		in.addresses.placementsIndex = FrameValues::Get().PlacementsIndex();
 		in.addresses.palettesIndex = FrameValues::Get().PalettesIndex();
@@ -963,11 +951,5 @@ namespace DCLF
 		if (view.slot >= readback->sources)
 			return;
 		armed = { true, frameSlot, view.slot, CounterReadback::StampOf(a_frame), view.viewId, view.renderMode, org::host::SubmittedPoint(*host) };
-	}
-
-	void ShadowEngine::ShadowsNotDrawn(IndirectDraws::ShadowStats& a_stats)
-	{
-		if (const auto set = Scene::FrameView::Get().FrameClaims(); set && (set->drawn & (kSetCaster | kSetCasterPoint)) && PassCapture::ShadowWithholdingEnabled())
-			++a_stats.notReadyWithheld;
 	}
 }

@@ -59,7 +59,7 @@ namespace DCLF::Features::TreeWind
 			// there would return another allocation's bytes as the sway's size.
 			// The manager picks the list by exact class. A BSTreeNode goes on the tree list and is advanced only in the near loop, when
 			// its form has bones (+0xB8); the near list's count cap is not replicated. A BSLeafAnimNode goes on the animation list. The
-			// engine also wants it accumulated by the last main cull, which no cull of a stood-in root sets, so its clock runs while hidden
+			// engine also wants it accumulated by the last main cull, which nothing sets on a tree, so its clock runs while hidden
 			// too: that only shifts its phase. A node not advanced keeps its clock and amplitude.
 			const auto* holder = *reinterpret_cast<const std::byte* const*>(bytes + 0xF8);
 			const auto* form = holder ? *reinterpret_cast<const RE::TESForm* const*>(holder + 0x40) : nullptr;

@@ -204,7 +204,7 @@ namespace DCLF::Draws
 			std::uint64_t loopListed = 0;             // the region's loop list (RunObjectLoop's slots), summed over its builds
 			double resolveMs = 0, resolveMaxMs = 0, inputsMs = 0, bundleMs = 0;
 			std::uint64_t aheads = 0, overlapped = 0;
-			double streamsMs = 0, mainMs = 0, stagesMs = 0, shadowMs = 0, exclusionsMs = 0;
+			double streamsMs = 0, mainMs = 0, stagesMs = 0, shadowMs = 0;
 		} pairStats;
 	};
 	/** @brief Formats the `[DCLF] main pairs` report line and resets the counters. */

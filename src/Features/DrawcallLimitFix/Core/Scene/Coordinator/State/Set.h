@@ -63,10 +63,9 @@ namespace DCLF::Scene
 		bool setSnapshotDirty = true;  // setBuilding changed since the last published claims
 		using PendingMap = ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint8_t>;
 		PendingMap setPending;
-		PendingMap setPendingWhy;  // CS_DCLF_STATS only: each pending object's reason (SetSnapshot::pendingWhy)
 		bool setPendingDirty = true;
-		// A face shape waits pending for its head's snapshot, so the engine does not draw the head between two snapshots. It waits only
-		// while its component promised the snapshot (Resolution::Waiting); a refused one is the engine's until an event retries it.
+		// A face shape waits pending for its head's snapshot, so it is claimed but not drawn between two snapshots. It waits only
+		// while its component promised the snapshot (Resolution::Waiting); a refused one is not drawn until an event retries it.
 		ankerl::unordered_dense::set<const RE::BSGeometry*> streamWaiting;
 		bool setPendingChanged = false;
 		struct SlotDecision

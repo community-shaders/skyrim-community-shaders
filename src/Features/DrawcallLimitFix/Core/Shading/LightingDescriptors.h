@@ -183,14 +183,18 @@ namespace DCLF
 	/** @brief LodFadeNodeOf from values: the property's flags, the fade node's centre, its LOD type byte (+0x153) and kIgnoreFade. */
 	std::array<float, 4> LodFadeNodeRow(std::uint64_t a_propertyFlags, const float* a_centre, std::uint8_t a_lodTypeByte, bool a_ignoreFade);
 	inline constexpr float kLodFadeHeld = 16.0f;
-	/** @brief Whether a LodFadeNodeOf row means the draw fades the property's LOD fades. */
-	inline bool LodFadesApply(const std::array<float, 4>& a_node) { return a_node[3] >= 0.0f && a_node[3] < kLodFadeHeld; }
-
-	/** @brief A BSRenderPass's pass descriptor: passEnum minus the Lighting shader's base. */
-	inline constexpr std::uint32_t PassDescriptorOf(std::uint32_t a_passEnum) { return a_passEnum - 0x4800002Du; }
 
 	/** @brief The technique GetRenderPasses selects from the property flags. */
 	std::uint32_t SelectLightingTechnique(std::uint64_t a_flags);
+	/** @brief The batch list a Lighting or water pass goes to within its group, as the engine's registration picks it. */
+	inline std::uint32_t SubPassOf(bool a_alphaTesting, std::uint64_t a_propertyFlags)
+	{
+		constexpr std::uint64_t kFlagList4 = 1ull << 54;  // list 4 on its own
+		constexpr std::uint64_t kFlagList2 = 1ull << 36;  // adds 2
+		if (a_propertyFlags & kFlagList4)
+			return 4;
+		return ((a_propertyFlags & kFlagList2) ? 2u : 0u) | (a_alphaTesting ? 1u : 0u);
+	}
 	/**
 	 * @brief The descriptor BSLightingShader::SetupTechnique (AE 0x1414db810) draws a pass with.
 	 * LODLandNoise (18) becomes LODLand (9) unless the land noise global (0x142032fdb) is set.

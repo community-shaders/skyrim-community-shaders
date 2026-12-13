@@ -6,7 +6,6 @@
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 
 #include "RenderGraph/Fatal.h"
@@ -20,7 +19,7 @@ namespace DCLF::Features::MenuViews
 	namespace
 	{
 		/**
-		 * @brief UI3DSceneManager::Render (SE 51855, AE 52727). Its registrations are no world view's, so a load's hold leaves them to the engine.
+		 * @brief UI3DSceneManager::Render (SE 51855, AE 52727). CS draws the schemes it has (Scenes::Native::Owns), and the rest go on.
 		 */
 		struct Menu3DRender
 		{
@@ -33,7 +32,6 @@ namespace DCLF::Features::MenuViews
 					if (Scenes::Native::Owns(current) && (a_scheme == 0 || a_scheme == current))
 						return Scenes::Native::Render(a_manager, a_scheme, a_camera, a_arg4);
 				}
-				PassCapture::MenuSceneScope menuScene;
 				return func(a_manager, a_scheme, a_camera, a_arg4);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

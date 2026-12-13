@@ -178,7 +178,7 @@ namespace DCLF
 		                                 ShaderPrograms::Get().FindForward(descriptors, *input->lighting, &programFailed);
 		auto manifestIdentity = ForwardManifestIdentity(a_key, *keyTargets, *input->frontCCW);
 		if (programFailed) {
-			// The engine draws its objects in the reflection phase instead.
+			// Its objects are left out of the views that draw with it.
 			PipelineManifest::Get().Forget(std::string(kForwardPipelineTag), manifestIdentity);
 			f.FailForGood(a_key);
 			f.counters.failed.fetch_add(1, std::memory_order_relaxed);

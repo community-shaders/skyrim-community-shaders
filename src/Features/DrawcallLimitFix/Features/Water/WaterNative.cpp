@@ -1,4 +1,4 @@
-// The water batches' draws computed from the engine's registered passes (WaterNative.h). Render thread.
+// The draws of the water DCLF's epochs do not draw (WaterNative.h). Render thread.
 // The engine functions this follows (AE 1.6.1170): RenderBatches 0x1414b4fe0, its technique walk 0x1414f37c0 and group step
 // 0x1414f39c0, the pass draw 0x1414f3dc0, BSWaterShader::SetupTechnique 0x1414e0df0 and SetupGeometry 0x1414e1890 (which also
 // binds the textures). The constants are the water port's (Port/WaterPort.h), which the parity observer matched bit for bit.
@@ -7,7 +7,6 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
@@ -68,8 +67,8 @@ namespace DCLF::Features::Water::Native
 		// BSWaterShaderMaterial's texture fields (SetupGeometry): the static cube at +0x38, the normal maps at +0x40..+0x50, the flow
 		// normals at +0x58, and the byte that picks the global cube.
 		constexpr std::size_t kStaticCube = 0x38, kNormal1 = 0x40, kNormal2 = 0x48, kNormal3 = 0x50, kFlowNormals = 0x58, kGlobalCubeByte = 0x17D;
-		// The wading mask passes (the Stencil technique of a wading property).
-		constexpr std::uint32_t kWadingMaskFirst = 0x5C00006F, kWadingMaskLast = 0x5C000070;
+		// The first of the two wading mask passes (the Stencil technique of a wading property).
+		constexpr std::uint32_t kWadingMaskFirst = 0x5C00006F;
 
 		/** @brief The D3D11 view of a NiSourceTexture's renderer texture (+0x48, then +0x10), or null. */
 		ID3D11ShaderResourceView* ViewOf(const void* a_texture)
@@ -87,74 +86,6 @@ namespace DCLF::Features::Water::Native
 			D3D11_RENDER_TARGET_VIEW_DESC desc{};
 			a_rtv->GetDesc(&desc);
 			return static_cast<std::uint32_t>(rhi::helpers::ToRHI(desc.Format));
-		}
-
-		/** @brief The batch renderer RenderBatches draws: the accumulator's, or the geometry group's own. */
-		std::byte* BatchOf(const BatchInputs& a_inputs)
-		{
-			auto* batch = reinterpret_cast<std::byte*>(a_inputs.accumulator->GetRuntimeData()->batchRenderer);
-			if (batch && a_inputs.group >= 0) {
-				auto* group = Field<std::byte*>(batch, 0x70 + static_cast<std::size_t>(a_inputs.group) * 8);
-				batch = group ? Field<std::byte*>(group, 0) : nullptr;
-			}
-			return batch;
-		}
-
-		/** @brief The batch renderer's pass group for a technique (its hash map at +0x48, the groups at +8), or null. */
-		std::byte* PassGroupOf(std::byte* a_batch, std::uint32_t a_technique)
-		{
-			auto* buckets = Field<std::byte*>(a_batch, 0x48);
-			if (!buckets)
-				return nullptr;
-			const auto capacity = Field<std::uint32_t>(a_batch, 0x2C);
-			auto* sentinel = Field<std::byte*>(a_batch, 0x38);
-			auto* entry = buckets + std::size_t((capacity - 1u) & a_technique) * 0x10;
-			if (!Field<std::byte*>(entry, 8))
-				return nullptr;
-			for (;;) {
-				if (Field<std::uint32_t>(entry, 0) == a_technique) {
-					auto* groups = Field<std::byte*>(a_batch, 8);
-					return groups ? groups + std::size_t(Field<std::uint32_t>(entry, 4)) * 0x30 : nullptr;
-				}
-				entry = Field<std::byte*>(entry, 8);
-				if (!entry || entry == sentinel)
-					return nullptr;
-			}
-		}
-
-		/**
-		 * @brief Calls a_visit(technique, passGroup) for each technique of the batch in [first, last] with a pass group, in the
-		 * engine's order: the batch renderer's sorted technique list (its first node at +0x58, each node a technique and the next).
-		 */
-		template <class Visit>
-		void ForEachTechnique(std::byte* a_batch, std::uint32_t a_first, std::uint32_t a_last, Visit&& a_visit)
-		{
-			const auto* node = a_batch + 0x58;
-			if (!Field<const void*>(node, 8) && !Field<std::uint32_t>(node, 0))
-				return;
-			for (; node; node = Field<const std::byte*>(node, 8)) {
-				const auto technique = Field<std::uint32_t>(node, 0);
-				if (technique < a_first)
-					continue;
-				if (technique > a_last)
-					break;
-				if (auto* group = PassGroupOf(a_batch, technique))
-					if (!a_visit(technique, group))
-						return;
-			}
-		}
-
-		/** @brief Whether every pass of a pass group is a BSWaterShader draw, so the group is the water's to compute and detach. */
-		bool WaterGroup(std::byte* a_group)
-		{
-			bool any = false;
-			for (std::uint32_t sub = 0; sub < 5; ++sub)
-				for (auto* pass = Field<RE::BSRenderPass*>(a_group, sub * 8); pass; pass = pass->passGroupNext) {
-					if (!pass->shader || pass->shader->shaderType.get() != RE::BSShader::Type::Water)
-						return false;
-					any = true;
-				}
-			return any;
 		}
 
 		Port::ConstantTables TablesOf(const RE::BSGraphics::VertexShader& a_vs, const RE::BSGraphics::PixelShader& a_ps)
@@ -195,42 +126,28 @@ namespace DCLF::Features::Water::Native
 		std::vector<CachedProgram> s_programs;  // render thread
 		std::uint64_t s_programsEpoch = 0;  // WaterDraws::ProgramEpoch when s_programs was filled
 
-		/** @brief The shadow state's modes a water draw depends on, as the engine leaves them pass by pass. */
+		/** @brief The render state modes a water draw depends on, as the engine leaves them pass by pass. */
 		struct Modes
 		{
 			std::uint32_t depth = 0, stencil = 0, stencilRef = 0, fill = 0, cull = 0, depthBias = 0, scissor = 0;
 			std::uint32_t blend = 0, alphaToCoverage = 0, write = 0, blendExtra = 0;
 
-			static Modes Current()
+			/** @brief The modes of the RenderWorld point in scope (WorldPass::Scope). */
+			static Modes AtPoint()
 			{
+				const auto& world = *::RenderGraph::Engine::Native::WorldPass::Current();
 				Modes m;
-				// Native's RenderWorld points draw with CS's frame's state.
-				if (const auto* world = ::RenderGraph::Engine::Native::WorldPass::Current()) {
-					m.depth = world->depthMode;
-					m.stencil = world->stencil;
-					m.stencilRef = world->stencilRef;
-					m.fill = world->fill;
-					m.cull = world->cull;
-					m.depthBias = world->depthBias;
-					m.scissor = world->scissor;
-					m.blend = world->blend;
-					m.alphaToCoverage = world->alphaToCoverage;
-					m.write = world->write;
-					m.blendExtra = world->blendExtra;
-					return m;
-				}
-				const auto& rss = CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-				m.depth = static_cast<std::uint32_t>(rss.depthStencilDepthMode);
-				m.stencil = rss.depthStencilStencilMode;
-				m.stencilRef = rss.stencilRef;
-				m.fill = rss.rasterStateFillMode;
-				m.cull = rss.rasterStateCullMode;
-				m.depthBias = rss.rasterStateDepthBiasMode;
-				m.scissor = rss.rasterStateScissorMode;
-				m.blend = rss.alphaBlendMode;
-				m.alphaToCoverage = rss.alphaBlendAlphaToCoverage;
-				m.write = rss.alphaBlendWriteMode;
-				m.blendExtra = rss.alphaBlendModeExtra;
+				m.depth = world.depthMode;
+				m.stencil = world.stencil;
+				m.stencilRef = world.stencilRef;
+				m.fill = world.fill;
+				m.cull = world.cull;
+				m.depthBias = world.depthBias;
+				m.scissor = world.scissor;
+				m.blend = world.blend;
+				m.alphaToCoverage = world.alphaToCoverage;
+				m.write = world.write;
+				m.blendExtra = world.blendExtra;
 				return m;
 			}
 
@@ -309,22 +226,13 @@ namespace DCLF::Features::Water::Native
 					a_why = "no CS state";
 					return false;
 				}
-				if (reinterpret_cast<const std::uint8_t*>(a_inputs.accumulator)[0x128]) {
-					a_why = "a first-person accumulator";
-					return false;
-				}
 				port = Port::CaptureFrame();
 				rewrites = Port::EvaluateBindingRewrites(port);
-				start = Modes::Current();
-				// The mask's targets are set just before its batch (in native's RenderWorld, CS's frame's). The surface's RT0 is
-				// SetupTechnique's: kRAW_WATER for ISWaterBlend, else kMAIN.
+				start = Modes::AtPoint();
+				// The mask's targets are the point's. The surface's RT0 is SetupTechnique's: kRAW_WATER for ISWaterBlend, else kMAIN.
 				if (a_inputs.view == View::Mask) {
-					if (const auto* world = ::RenderGraph::Engine::Native::WorldPass::Current())
-						targets = { world->colours[0], world->colours[1] };
-					else {
-						const auto& rss = CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-						targets = { static_cast<std::int32_t>(rss.renderTargets[0]), static_cast<std::int32_t>(rss.renderTargets[1]) };
-					}
+					const auto& world = *::RenderGraph::Engine::Native::WorldPass::Current();
+					targets = { world.colours[0], world.colours[1] };
 				} else {
 					if (port.renderMode == 0x12) {
 						a_why = "the local map's surface";
@@ -442,8 +350,7 @@ namespace DCLF::Features::Water::Native
 		}
 
 		/**
-		 * @brief What a pass's draw reads of its geometry, property and material: from the live pass (an engine batch's registrations)
-		 * or from the frame ticket (native's tracked shapes, taken in the game half).
+		 * @brief What a pass's draw reads of its geometry, property and material, as the game half took them into the frame ticket.
 		 */
 		struct PassObject
 		{
@@ -457,7 +364,7 @@ namespace DCLF::Features::Water::Native
 			int roomIndex = 0;  // Light Limit Fix's room of the geometry
 		};
 
-		/** @brief Takes a_out from a geometry and its property. Reads the engine: an engine batch's pass, or the game half's capture. */
+		/** @brief Takes a_out from a geometry and its property. Reads the engine, in the game half's capture. */
 		void TakeObject(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty* a_property, PassObject& a_out)
 		{
 			a_out = {};
@@ -622,35 +529,6 @@ namespace DCLF::Features::Water::Native
 		}
 	}
 
-	bool BuildBatch(const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why)
-	{
-		DCLF_ZONE("CS.DCLF.Water.Native.Build");
-		a_draws.clear();
-		auto* batch = a_inputs.accumulator ? BatchOf(a_inputs) : nullptr;
-		if (!batch) {
-			a_why = "the accumulator has no batch renderer";
-			return false;
-		}
-		Frame frame;
-		if (!frame.Read(a_inputs, a_why))
-			return false;
-		Modes modes = frame.start;
-		bool ok = true;
-		ForEachTechnique(batch, a_inputs.first, a_inputs.last, [&](std::uint32_t, std::byte* a_group) {
-			if (!WaterGroup(a_group))
-				return true;
-			for (std::uint32_t sub = 0; sub < 5 && ok; ++sub)
-				for (auto* pass = Field<RE::BSRenderPass*>(a_group, sub * 8); pass && ok; pass = pass->passGroupNext) {
-					CS_ENGINE_READ_MARK(Scene, RecordTime);
-					PassObject object;
-					TakeObject(pass->geometry, pass->shaderProperty, object);
-					ok = BuildPass(frame, pass, object, modes, a_draws.emplace_back(), a_owners, a_why);
-				}
-			return ok;
-		});
-		return ok;
-	}
-
 	namespace
 	{
 		// The accumulation hint the accumulator files into geometry group 10, which FinishAccumulatingPostResolveDepth draws just before
@@ -767,7 +645,8 @@ namespace DCLF::Features::Water::Native
 				shape.geometry = geometry;
 				shape.bound = geometry->worldBound;
 				shape.cachedStencil = Field<std::uint32_t>(property, kCachedStencilPass);
-				shape.sub = PassCapture::SubPassOf(geometry, property->flags.underlying());
+				const auto* alpha = geometry->GetGeometryRuntimeData().alphaProperty.get();
+				shape.sub = SubPassOf(alpha && alpha->GetAlphaTesting(), property->flags.underlying());
 				TakeObject(geometry, property, shape.object);
 			}
 			return out;
@@ -802,10 +681,10 @@ namespace DCLF::Features::Water::Native
 			ShadowCameras::Planes planes;
 			ShadowCameras::FrustumPlanes(view->frustum, world, planes);
 			// The frame's claims: a shape DCLF draws, or waits to draw, in the main phase is its epochs', not the batch's.
-			const auto claims = PassCapture::Get().CurrentSet();
+			const auto claims = Scene::FrameView::Get().FrameClaims();
 			const bool group10 = a_inputs.group == 10;
 			for (const auto& shape : a_scene.shapes) {
-				if ((claims && (claims->WithheldPhasesOf(shape.geometry) & kSetMain)) || Outside(shape.bound, planes))
+				if ((claims && (claims->ClaimedPhasesOf(shape.geometry) & kSetMain)) || Outside(shape.bound, planes))
 					continue;
 				const auto passes = Port::DeriveRenderPasses(shape.object.object, a_port.renderMode, 0, a_port);
 				if (passes.none || passes.localMap)
@@ -828,7 +707,7 @@ namespace DCLF::Features::Water::Native
 
 	namespace
 	{
-		/** @brief A batch's scene passes, computed once per batch call: SceneHasPasses' test and BuildScene share them. Render thread. */
+		/** @brief A batch's scene passes, computed once per batch: SceneHasPasses' test and BuildScene share them. Render thread. */
 		struct SceneBatch
 		{
 			std::uint32_t frame = UINT32_MAX;
@@ -903,41 +782,5 @@ namespace DCLF::Features::Water::Native
 				return false;
 		}
 		return true;
-	}
-
-	Detached DetachBatch(const BatchInputs& a_inputs)
-	{
-		Detached detached;
-		auto* batch = a_inputs.accumulator ? BatchOf(a_inputs) : nullptr;
-		if (!batch)
-			return detached;
-		detached.restore = !Field<bool>(batch, 0x6C);
-		ForEachTechnique(batch, a_inputs.first, a_inputs.last, [&](std::uint32_t, std::byte* a_group) {
-			if (!WaterGroup(a_group))
-				return true;
-			Detached::Entry entry;
-			entry.group = a_group;
-			auto* heads = reinterpret_cast<RE::BSRenderPass**>(a_group);
-			for (std::uint32_t sub = 0; sub < 5; ++sub)
-				entry.heads[sub] = std::exchange(heads[sub], nullptr);
-			entry.bits = std::exchange(*reinterpret_cast<std::uint32_t*>(a_group + 0x28), 0u);
-			detached.entries.push_back(entry);
-			return true;
-		});
-		return detached;
-	}
-
-	void Reattach(Detached& a_detached)
-	{
-		if (!a_detached.restore)
-			return;
-		for (const auto& entry : a_detached.entries) {
-			auto* group = static_cast<std::byte*>(entry.group);
-			auto* heads = reinterpret_cast<RE::BSRenderPass**>(group);
-			for (std::uint32_t sub = 0; sub < 5; ++sub)
-				heads[sub] = entry.heads[sub];
-			*reinterpret_cast<std::uint32_t*>(group + 0x28) = entry.bits;
-		}
-		a_detached.entries.clear();
 	}
 }

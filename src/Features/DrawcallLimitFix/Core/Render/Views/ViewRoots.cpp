@@ -1,4 +1,4 @@
-// Which engine roots a covered view's faces draw in the engine's place. Render thread.
+// Which engine roots a covered view's faces draw. Render thread.
 // See dclf-architecture.md, "Water reflections".
 
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
@@ -9,11 +9,10 @@
 
 namespace DCLF
 {
-	std::uint32_t IndirectDraws::ViewLodRootsOwned(Api::EngineView a_view, bool a_plain)
+	std::uint32_t IndirectDraws::ViewLodRootsOwned(Api::EngineView a_view)
 	{
 		// A root is owned when DCLF's faces draw its family, or when its contribution's rootOwned says so.
-		// An unowned root stays in the engine with its members withheld.
-		if (!a_plain || !ViewDrawable(a_view) || !impl->ViewCovered(a_view) || !Policy::WithholdFromEngine())
+		if (!ViewDrawable(a_view) || !impl->ViewCovered(a_view))
 			return 0;
 		std::uint32_t owned = 0;
 		const auto& facesOwned = impl->View(a_view).facesOwned;

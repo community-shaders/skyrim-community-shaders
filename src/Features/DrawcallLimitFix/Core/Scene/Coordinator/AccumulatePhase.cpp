@@ -1,8 +1,6 @@
 // The coordinator's accumulate phase on the scene lane: membership joins bound, residency kept or dropped, pipeline constants
 // made from the posted pipeline frame, and the shadow dependency index refreshed.
 
-#include "Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/AncestorValues.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/LightVolumes.h"
@@ -11,17 +9,15 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
+#include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MembershipPass.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Internal.h"
 
 #include <cassert>
-
-namespace DCLF
-{
-	bool SettledMembershipPass(const SceneCapture::LeafView& a_leaf, const MembershipDerived& a_cached, AccumulatedPass& a_out);
-}
 
 namespace DCLF::Scene
 {
@@ -84,18 +80,6 @@ namespace DCLF::Scene
 			return 0;
 		}
 
-	}
-
-	const AccumulatedPass* Coordinator::FindAccumulatedPass(const RE::BSGeometry* a_geometry) const
-	{
-		auto it = accumulatedPasses.find(a_geometry);
-		return it == accumulatedPasses.end() ? nullptr : &it->second;
-	}
-
-	const AccumulatedPass* Coordinator::FindAccumulatedLayerPass(const RE::BSGeometry* a_geometry) const
-	{
-		auto it = accumulatedLayerPasses.find(a_geometry);
-		return it == accumulatedLayerPasses.end() ? nullptr : &it->second;
 	}
 
 	void Coordinator::ApplyAccumulatePatch(const AccumulatePatch& a_patch)
@@ -399,6 +383,7 @@ namespace DCLF::Scene
 				trackedEntry->accumulateReasonFrame = sceneFrame;
 				trackedEntry->accumulateReasonPass = passSerial;
 			}
+			NoteRefused(a_entry.geometry, reason, true);
 			derived.valid = false;
 			return;
 		}
@@ -452,11 +437,11 @@ namespace DCLF::Scene
 	void Coordinator::RequestSettledPipeline(const OrderEntry& a_entry, const JoinResult& a_result)
 	{
 		// Build the pipeline for the settled fade now, so that rebind finds it ready.
-		AccumulatedPass settled;
-		if (!SettledMembershipPass(mirror.Leaf(a_entry.geometry), a_entry.tracked->membershipDerived, settled))
+		const auto settled = MakeSettledMembershipPass(mirror.Leaf(a_entry.geometry), a_entry.tracked->membershipDerived);
+		if (!settled.ok)
 			return;
 		OrderEntry entry = a_entry;
-		entry.accumulated = &settled;
+		entry.accumulated = &settled.pass;
 		JoinResult result;
 		EvaluateJoin(entry, true, result);
 		if (result.kind != JoinResult::Kind::Joined || result.key == a_result.key || pipelineIndex.contains(result.key))
@@ -919,7 +904,7 @@ namespace DCLF::Scene
 
 	void Coordinator::EvaluateJoinPre(std::uint32_t a_slot, JoinPre& a_out) const
 	{
-		// Pure. PrimaryCull's pass reads the frame globals the ShardScope binds.
+		// Pure. The membership pass reads the frame globals the ShardScope binds.
 		const std::uint32_t slot = a_slot;
 		auto& r = a_out;
 		r = JoinPre{};
@@ -940,9 +925,8 @@ namespace DCLF::Scene
 		}
 		r.leaf = mirror.Leaf(geometry);
 		const auto& cached = layer ? entry.membershipLayerDerived : entry.membershipDerived;
-		const auto membership = layer ? PrimaryCull::MembershipLayerPass(r.leaf, cached) : PrimaryCull::MembershipPass(r.leaf, cached);
+		const auto membership = layer ? MakeMembershipLayerPass(r.leaf, cached) : MakeMembershipPass(r.leaf, cached);
 		r.derived = membership.derived;
-		r.fail = membership.fail;
 		if (!membership.ok) {
 			r.kind = JoinPre::Kind::Failed;
 			return;

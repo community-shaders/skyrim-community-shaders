@@ -36,7 +36,7 @@ void WaterReflectionCubemapFix::Install()
 	installed = true;
 	stl::detour_thunk<Main_RenderWaterEffects>(REL::RelocationID(35561, 36560));
 	stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
-	// Graph modes take "a face rendered" from DCLF's face render. CS_DCLF=0 leaves the engine's, so it keeps this hook.
+	// With DCLF, CS's water update records the faces and calls RenderExteriorCubemap itself. CS_DCLF=0 keeps the engine's face render.
 	faceHook = !RenderGraph::Engine::GraphMode() || !DCLF::SwitchOnUnlessZero(DCLF::Switch::Dclf);
 	if (faceHook)
 		stl::write_vfunc<0x35, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
@@ -98,27 +98,14 @@ void WaterReflectionCubemapFix::RenderExteriorCubemap(bool a_mapOpen)
 
 	// TESWaterSystem::Update holds this lock while it updates the water's own reflections
 	RE::BSSpinLockGuard guard(waterSystem->lock);
-	// DCLF's update leaves out the roots it draws, as at the water's call
-	if (ReflectionFaces::Installed())
-		ReflectionFaces::UpdateReflection(exteriorReflections);
-	else
-		exteriorReflections->UpdateActor();
+	ReflectionFaces::UpdateReflection(exteriorReflections);
 }
 
 void WaterReflectionCubemapFix::Main_RenderWaterEffects::thunk()
 {
 	if (SceneChanged())
 		ClearCubemap();
-	// Native never calls this, its water capture updates the exterior reflection
-	if (ReflectionFaces::Installed()) {
-		const auto faces = ReflectionFaces::FacesRendered();
-		func();
-		if (ReflectionFaces::FacesRendered() == faces)
-			RenderExteriorCubemap(globals::state->isMapMenuOpen);
-		return;
-	}
 	func();
-	// Without DCLF's face render or this fix's face hook nothing tells whether a face rendered, so the update is left out
 	if (faceHook && lastCubemapFrame != globals::state->frameCount)
 		RenderExteriorCubemap(globals::state->isMapMenuOpen);
 }

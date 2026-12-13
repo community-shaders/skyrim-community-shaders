@@ -1,5 +1,5 @@
-// Shadow mask: the engine's shadow mask passes drawn by the render graph in graph mode.
-// The engine side is ShadowMaskHooks.cpp and ShadowMaskNative.cpp, the graph side ShadowMaskDraws.cpp.
+// Shadow mask: the shadow masks drawn by the render graph in graph mode.
+// The points are in ShadowMaskPoints.cpp, the draws are computed in ShadowMaskNative.cpp, the graph side is ShadowMaskDraws.cpp.
 
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 #include "RenderGraph/Engine/Native/Native.h"

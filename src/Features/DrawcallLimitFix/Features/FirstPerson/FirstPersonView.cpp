@@ -13,7 +13,6 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
@@ -212,13 +211,5 @@ namespace DCLF::Features::FirstPerson
 			if (firstPerson && firstPerson != thirdPerson)
 				a_nodes.Add(firstPerson);
 		}
-	}
-
-	void Accumulators(Api::ViewAccumulators& a_accumulators)
-	{
-		// Main::unk_FPCulling culls only the first-person root into this accumulator, and FUN_1414cb6d0 renders it.
-		static REL::Relocation<RE::BSGraphics::BSShaderAccumulator**> firstPersonAccumulator{ REL::Offset(Engine::Address::kFirstPersonAccumulator) };
-		a_accumulators.accumulators[0] = *firstPersonAccumulator;
-		a_accumulators.count = 1;
 	}
 }

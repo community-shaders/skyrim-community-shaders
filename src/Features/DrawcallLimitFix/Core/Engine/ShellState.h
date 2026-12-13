@@ -9,7 +9,6 @@ namespace DCLF::ShellState
 	struct EnginePasses
 	{
 		bool inDepthPass = false;
-		bool depthControlDriven = false;  // RenderDepth's second argument
 	};
 	/** @brief Render thread only. The engine's passes as last written. */
 	inline EnginePasses& Passes()

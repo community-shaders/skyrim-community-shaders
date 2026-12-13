@@ -331,15 +331,10 @@ namespace DCLF
 		std::uint32_t SceneStep() const;
 		/** @brief The pass as a 32-bit stamp. Never 0, which means never, nor Tables::kSlotFree. */
 		std::uint32_t PassStamp() const { return static_cast<std::uint32_t>(passSerial % 0xFFFFFFFEull) + 1u; }
-		std::shared_ptr<const EntrySpace> CoordinatorSunCandidates() const { return sunCandidates; }
-		std::shared_ptr<const EntrySpace> CoordinatorLightCandidates() const { return lightCandidates; }
 
 
 		/** @brief The geometry's object slot in this walk's tables, or -1 when DCLF does not draw it. */
 		std::int32_t FindObject(const RE::BSGeometry* a_geometry) const;
-		std::int32_t FindLayerObject(const RE::BSGeometry* a_geometry) const;
-		const AccumulatedPass* FindAccumulatedLayerPass(const RE::BSGeometry* a_geometry) const;
-		RE::BSShaderProperty* SlotPropertyOf(std::uint32_t a_slot) const { return SlotProperty(a_slot); }
 		/** @brief Decides the DCLF set after the joins. An object joins only once everything its phases draw with is ready. */
 		void CommitSet();
 		/** @brief Applies the set commits since the last publication. A slot freed or reassigned since then takes no phase. */
@@ -368,8 +363,6 @@ namespace DCLF
 		};
 		SetStats TakeSetStats() { return std::exchange(setStats, {}); }
 		void NoteFadeRootUnmirrored() { ++placementStats.fadeRootsUnmirrored; }
-		/** @brief Reads the tracked map on the caller's thread. */
-		bool IsTracked(const RE::BSGeometry* a_geometry) const;
 		/** @brief The index ranges a ranged geometry draws, such as object LOD's visible segments, or null. */
 		const std::vector<Api::EntryRange>* EntryRangesOf(const RE::BSGeometry* a_shape) const
 		{
@@ -378,16 +371,11 @@ namespace DCLF
 		}
 
 		using TrackSource = CoordinatorTracked::TrackSource;
-		bool GetTrackInfo(const RE::BSGeometry* a_geometry, std::uint32_t& a_frame, TrackSource& a_source) const;
-		RE::NiNode* CategoryNodeOf(RE::NiAVObject* a_object) const { return FindCategoryNodeLive(a_object, nullptr); }
-		/** @brief a_cause is 0 for a signature change, 1 when a detach forced it. */
-		bool GetCategoryInfo(const RE::NiNode* a_node, std::uint32_t& a_frame, std::uint8_t& a_cause) const;
 
 
 		Ineligible Classify(RE::BSGeometry* a_geometry) const;
 
 
-		const AccumulatedPass* FindAccumulatedPass(const RE::BSGeometry* a_geometry) const;
 
 
 		using PlacementPlan = DCLF::PlacementPlan;
@@ -548,7 +536,7 @@ namespace DCLF
 		void RefreshCategoryNodes(bool a_force = false);
 		void DropRemovedCategories(const CategoryCapture& a_capture, bool a_removedRoot);
 		void TrackAppearedCategories(const std::vector<RE::NiNode*>& a_added,
-			const std::vector<RE::NiAVObject*>& a_addedRoots, std::uint8_t a_cause);
+			const std::vector<RE::NiAVObject*>& a_addedRoots);
 		/** @brief Runs first in the pass, before the drains. */
 		void TakeCategoryCapture();
 		/** @brief From the mirror's chain. The result is a key only. CS_DCLF_PARITY checks it against the live chain. */
@@ -570,10 +558,6 @@ namespace DCLF
 				if (root)
 					return root;
 			return nullptr;
-		}
-		bool CategoryNodeOwn(const RE::NiAVObject* a_node) const
-		{
-			return categoryNodes.contains(static_cast<RE::NiNode*>(const_cast<RE::NiAVObject*>(a_node)));
 		}
 
 		/**
@@ -607,29 +591,18 @@ namespace DCLF
 		const void* MirrorSunEntry(const void* a_geometry) const;
 
 		/**
-		 * @brief The sun entries DCLF can take wholly out of the cascade culls. The snapshot is rebuilt only on a walk that changed nothing,
-		 * so an exclusion for an older generation is never applied and cell loads do not rebuild it every frame.
+		 * @brief Updates the entries whose whole subtree DCLF can own, and publishes their space when one moved.
 		 */
-		void UpdateSunCandidates(bool a_full);
-		void DropSunCandidates();
-		/** @brief kPrimaryEngine when the geometry is not tracked. */
-		std::uint8_t PrimaryVerdictOf(RE::BSGeometry* a_geometry) const;
+		void UpdateEntryCandidates(bool a_full);
+		void DropEntryCandidates();
+		/** @brief kEntryNotOurs when the geometry is not tracked. */
+		std::uint8_t OwnVerdictOf(RE::BSGeometry* a_geometry) const;
 		static Eligibility::EntryVerdict VerdictOf(const Tracked& a_tracked) { return { a_tracked.slot != kNoObjectSlot, a_tracked.candidateFrame != 0, a_tracked.candidateReason }; }
 		void MarkListedRootDirty(const RE::NiAVObject* a_entry)
 		{
 			if (a_entry)
-				sunEntriesDirty.push_back(a_entry);
+				entriesDirty.push_back(a_entry);
 		}
-		void MarkLightEntryDirty(const RE::NiAVObject* a_entry)
-		{
-			if (a_entry)
-				lightEntriesDirty.push_back(a_entry);
-		}
-		/** @brief Its actor's root, since actors have no sun entry. Otherwise its sun entry unless that is a category node. */
-		const RE::NiAVObject* LightEntryOf(const Tracked& a_tracked, const RE::BSGeometry& a_geometry) const;
-		void UpdateLightCandidates(bool a_full);
-		/** @brief Null also for a node that became a category node, which would otherwise take every entry under it. */
-		const std::vector<RE::BSGeometry*>* LightDependentsOf(const RE::NiAVObject* a_root) const;
 
 		void TouchPlacedDependent(const RE::NiAVObject* a_root, const void* a_geometry)
 		{
@@ -898,11 +871,8 @@ namespace DCLF
 		/** @brief True when the kept record stands. Otherwise the entry is evaluated in full for the write. */
 		bool MergeLight(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer);
 		bool MergeWrite(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer, Ineligible& a_bucket);
-		/**
-		 * @brief Logs a permanent refusal of a geometry that casts a shadow, once per reason. It stays the engine's, whose draws
-		 * graph mode skips, so it casts no shadow.
-		 */
-		void NoteRefusedCaster(RE::BSGeometry* a_geometry, Ineligible a_reason);
+		/** @brief Names the first objects the main passes do not take, per lasting reason. Nothing else draws them. a_shadowOnly: its shadow has a record. */
+		void NoteRefused(RE::BSGeometry* a_geometry, Ineligible a_reason, bool a_shadowOnly);
 		void NoteUnstable(RE::BSGeometry* a_geometry, const SceneCapture::GeometryRecord& a_record);
 		std::uint32_t unstableLogged = 0;  // NoteUnstable's lines, this session
 		// Cached per geometry slot key so the buffer descriptions are read once, not every walk.
@@ -988,7 +958,7 @@ namespace DCLF
 		void ComponentsSlotReleased(std::uint32_t a_slot);
 		/** @brief Runs before the entries under the switch are scheduled. */
 		void ComponentsSwitched(const void* a_switch);
-		void ComponentsAdmitted(std::span<const Api::StandInRoot> a_roots);
+		void ComponentsAdmitted(std::span<const void* const> a_roots);
 		/** @brief With a_rebuild every resident is counted again. Otherwise a_touched, sorted and unique. */
 		void ComponentsRecount(bool a_rebuild, std::span<const std::uint32_t> a_touched);
 		/** @brief Runs before the tables are cleared. */

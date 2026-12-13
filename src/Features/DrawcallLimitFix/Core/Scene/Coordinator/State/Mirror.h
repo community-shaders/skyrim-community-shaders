@@ -15,13 +15,12 @@ namespace DCLF::Scene
 			NodeEvent,
 			HiddenChain,
 			MoveKey,
-			LightEntry,
 			SunEntry,
 			Reference,  // a geometry the mirror's walk found with no pin
 			kCount
 		};
 		static constexpr std::array<const char*, static_cast<std::size_t>(MirrorRead::kCount)> kMirrorReadNames{ "category node", "subtree", "switch event", "node event",
-			"hidden chain", "move key", "light entry", "sun entry", "unpinned geometry" };
+			"hidden chain", "move key", "sun entry", "unpinned geometry" };
 		struct MirrorReadStats
 		{
 			std::array<std::uint64_t, static_cast<std::size_t>(MirrorRead::kCount)> reads{}, unmirrored{};

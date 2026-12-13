@@ -46,7 +46,7 @@ namespace DCLF
 		LaterRounds,       // the rounds for stale and refreshed geometry slots
 		ShadowSets,        // RefreshShadowSets
 		ObjectSweep,       // SweepObjectSlots (a full walk only)
-		SunCandidates,     // UpdateSunCandidates
+		EntryCandidates,     // UpdateEntryCandidates
 		FaceWalk,          // the components' walk end (ComponentsWalkEnded: Features/Faces' regions)
 		Shading,           // NameShadingEvents: the shading events' slots named for FrameValues
 		Placements,        // PublishPlacementPlan: the roots taken, and the walk's plan for FrameValues
@@ -66,7 +66,7 @@ namespace DCLF
 	inline constexpr std::array<const char*, static_cast<std::size_t>(ScenePart::Count)> kScenePartNames{
 		"category nodes", "attach/detach", "validate", "structural events", "prologue", "sweep slots", "cull hidden bits",
 		"schedule", "switch events", "evaluate", "geometry scan", "later rounds", "shadow sets",
-		"object sweep", "sun candidates", "face walk", "shading", "placement plan", "joins", "commit", "publish",
+		"object sweep", "entry candidates", "face walk", "shading", "placement plan", "joins", "commit", "publish",
 		"evaluate (fan-out)", "evaluate merge", "joins (fan-out)", "joins merge", "subtrees (fan-out)", "subtrees merge"
 	};
 

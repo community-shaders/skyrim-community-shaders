@@ -1,5 +1,5 @@
-// The hook on the engine's shadow-light selection call, in the driver's game half: CS selects the casters in its place. DCLF begins the
-// frame's shadow views and decides their coverage before, and lists them once the selection is done.
+// The hook on the engine's shadow-light selection call, in the driver's game half: CS selects the casters in its place, then DCLF lists
+// the frame's shadow views.
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Engine/Engine.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Engine/ShadowEngineAddresses.h"
@@ -16,14 +16,13 @@ namespace DCLF::Features::Shadows::Engine
 {
 	namespace
 	{
-		/** @brief Main::Draw's call of CalculateAndDrawShadowCasterLights (AE 0x140644674). The views are begun before and listed after. */
+		/** @brief Main::Draw's call of CalculateAndDrawShadowCasterLights (AE 0x140644674). */
 		struct CalculateAndDrawShadowCasterLights
 		{
 			static void thunk(RE::NiCamera*)
 			{
 				// The selection is game-side work (the driver's game half), so what it reads of the engine is a capture.
 				const Snapshot::EngineReads::CaptureScope capture;
-				FrameDriver::Get().BeforeShadowCasters();
 				Native::SelectCasters();
 				FrameDriver::Get().ShadowCastersSelected();
 				// The shadow maps' bookkeeping and the light set the render side draws from, once DCLF listed the views.

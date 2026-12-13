@@ -12,7 +12,6 @@ namespace DCLF::Diagnostics
 		if (installed)
 			return;
 		installed = true;
-		InstallFeature();
 		InstallEngine();
 		InstallScene();
 		InstallDraws();

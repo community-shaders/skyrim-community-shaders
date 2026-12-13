@@ -2,7 +2,7 @@
 
 The BSWaterShader draw family drawn by ORG through Drawcall Limit
 Fix, like the sky ([sky.md](sky.md)). Reverse engineered with GhidraMCP on SE 1.5.97 and AE 1.6.1170 (2026-11-10). IDs are Address
-Library IDs. The code is `src/Features/DrawcallLimitFix/Features/Water/` and the switch is `CS_ORG_WATER=1` (default off).
+Library IDs. The code is `src/Features/DrawcallLimitFix/Features/Water/`.
 
 ## RE
 
@@ -85,78 +85,39 @@ kWATER_DISPLACEMENT at t2 as the engine binds it, through GpuTextures.
 
 ## The family
 
-The pieces every engine draw family shares are `Core/Engine/Family` (render-graph.md, "Shared helpers for engine families"): the
-DrawTriShape taker, the SetupGeometry watch, the pass count, the geometry latch, the viewport, constant copies, slot textures, the
-header resolver, the async programs, the kept leases and the run step.
+CS draws the water in both graph modes; the engine's two water batches never run. The shared pieces are `Core/Engine/Family`
+(render-graph.md, "Shared helpers for engine families"; programs, setup and the published inputs' rule are in
+[primary-path.md](./primary-path.md)).
 
-- **The batches** (`WaterCapture.cpp`, thunks on both calls). For the main camera's accumulator with kMAIN's depth bound, the batch
-  runs with its draws latched: every pass goes through BeginPass, SetupTechnique, SetupMaterial, SetupGeometry (Unified Water's, Light
-  Limit Fix's, the cubemap fix's and the frame annotations' hooks with them) and render state as before.
-- **Setup, withholding, running** (primary path, primary-path.md). The client is made at CS's setup (`Family::RunSetups`,
-  before the setup's graph build), so it is in its anchor's graph before any world frame. A batch is taken when the client's targets match and `FrameAnchors::CanRun` says
-  the anchor's run will draw it; otherwise the engine draws the batch, vouched for (`Flush::EngineDraws`), logged once. After the
-  batch (or at a refusal) `Family::RunWithheld` runs the anchor; any status but `Ran` is an error, logged once, and nothing is
-  retried. The client's `executed` callback counts the runs that drew.
-- **The choke point** (the family's taker at the shared DrawTriShape detour). A latched draw records: the shadow state
-  (`EngineDrawState::Latch`: depth, **stencil mode and reference**, blend, write mode, cull, bias), the six constant groups (VS and PS
-  b0-b2) through **ConstantMirror** (watched from a SetupGeometry hook), Light Limit Fix's strict lights (PS b3, its CB mirrored),
-  Deferred's directional shadow record (t98, mirrored: the CPU writes it), CS's permutation block (`State::permutationData`: the pixel
-  stage branches on its descriptors), t0-t11 and their samplers (GpuTextures; an empty slot reads a null view of its declared kind, a cube at t3), the
-  geometry (GpuResources leases, the index range and stride checked against the buffers, a triangle list only) and the viewport (less
-  the bias mode's viewport offset, `Family::LatchViewport`).
-- **The pass** (`WaterDraws.cpp`). After the batch the EngineDraws anchor runs (a new anchor, shared with the screen blood, three runs a
-  frame). Each view has a client (`cs.water.mask`, `cs.water.surface`) whose pass draws the batch's draws in the engine's order, one
-  RasterProgram draw each, with `Water.hlsl` built for ORG: the defines are ShaderCache's for the vertex descriptor (the pixel stage reads
-  Wading at run time), the pipeline the engine's state objects' descriptions (`Pipeline::FindBlend` and the others), built off the
-  render thread (`Family::EngineDrawPrograms`: a draw whose program is still building stays the engine's), and **`DrawDesc::stencilReference`** (new in
-  RasterProgram) sets the draw's reference. Targets: the mask's two (kNORMAL_TAAMASK_SSRMASK, its swap, kMOTION_VECTOR imported once;
-  each draw names the ones its shadow state holds), the surface's one (kMAIN or kRAW_WATER), and kMAIN's depth-stencil read and written.
-- **Per-draw latch** (2656 bytes): the constant groups, descriptors, texture and sampler indices and geometry (`WaterOrgDraw`), the strict
-  lights and the directional shadow record. The push block (112 bytes): the shared constants, three latch regions (the draw, the strict
-  lights, t98) and 18 header handles.
+- **The batches** (`WaterBatches.cpp`, at the frame driver's two water points inside RenderWorld). Each first submits DCLF's water epoch
+  for the water its scene path claims (`Indirect::ReachBatch`). The tracked water shapes the epochs do not draw (the wading displacement
+  mesh, and any water the scene path refuses) are computed in `WaterNative.cpp` from the frame ticket's water shapes
+  (`TicketPart::WaterScene`), GetRenderPasses' port and the water port's constants (`Features/Water/Port`). A batch that cannot be
+  computed is not drawn and logs why once (`[DCLF] water: a batch is not drawn`).
+- **The pass** (`WaterDraws.cpp`). Each view has a client (`cs.water.mask`, `cs.water.surface`) at the EngineDraws anchor whose pass draws
+  the run's draws in the engine's order, one RasterProgram draw each, with `Water.hlsl` built for ORG: the defines are ShaderCache's for
+  the vertex descriptor (the pixel stage reads Wading at run time), and `DrawDesc::stencilReference` sets the draw's reference. Targets:
+  the mask's two (kNORMAL_TAAMASK_SSRMASK, its swap, kMOTION_VECTOR imported once; each draw names the ones its state holds), the
+  surface's one (kMAIN or kRAW_WATER), and kMAIN's depth-stencil read and written.
+- **Per-draw latch** (2656 bytes): the constant groups, descriptors, texture and sampler indices and geometry (`WaterOrgDraw`), Light
+  Limit Fix's strict lights and the directional shadow record (t98, from Deferred's CPU data,
+  `Deferred::GetDirectionalShadowLightData`). The push block (112 bytes): the shared constants, three latch regions (the draw, the
+  strict lights, t98) and 18 header handles.
 - **The headers.** Water.hlsl's pixel stage includes Skylighting, the fog, Cloud Shadows, Dynamic Cubemaps, Light Limit Fix, IBL,
-  Terrain and Volumetric Shadows, Wetness Effects and the shadow sampling header. Each resource is an `EXTERN` entry. What CS binds there
-  at the batch decides how it is read: a **published** graph resource is read by its id's index, which the client's pass declares
-  (its writes are ordered before the water; "Published inputs" below); a D3D11 texture is read by heap index (GpuTextures, resolved
-  per batch, no graph declaration); nothing reads a null
-  view of the header's declared kind (`GpuTextures::NullOf`: 2D, 2D array, 3D, cube or a buffer); a **D3D11 buffer** (Light Limit Fix's D3D11 local shadows) cannot be read, so the batch stays the engine's (logged once:
-  turn on its feature's ORG path). The checks built every technique with every feature define (below), so no header resource is left
-  register-bound.
-- **Refusals end the latched part.** There is no probe: every batch is latched from the first. A draw the family cannot take (its
-  inherent refusals, "What stays the engine's") runs the draws latched so far at that point and leaves the rest of the batch to the
-  engine, vouched for (`Flush::EngineDraws` until the batch returns), so the engine's draws come after the graph's in the engine's
-  order. A pass the dispatcher draws through another function than DrawTriShape
-  (`Family::DrawsThroughTriShape`) is refused at its SetupGeometry, before the engine draws it. A batch that ran nothing
-  keeps its imports (`Keep`).
-- **Refusals** are logged once per reason, technique and view (`[DCLF] water: the engine draws: a surface draw of technique N: <reason>`,
-  `Util::ReasonLog`; a texture that cannot be imported says why, `GpuTextures::DescribeFailure`):
-  geometry, too many draws (64), not BSWaterShader, topology, a colour target the client does not import, constants not mirrored yet,
-  state objects, the program, buffer or texture imports, a published input the client cannot read, samplers, another draw path.
+  Terrain and Volumetric Shadows, Wetness Effects and the shadow sampling header. Each resource is an `EXTERN` entry. A published
+  graph resource is read by its id's index, which the client's pass declares (its writes are ordered before the water; "Published
+  inputs" below); a D3D11 texture is read by heap index (GpuTextures, resolved per batch, no graph declaration); nothing reads a null
+  view of the header's declared kind (`GpuTextures::NullOf`: 2D, 2D array, 3D, cube or a buffer). A D3D11 buffer (Light Limit Fix's
+  D3D11 local shadows) cannot be read, and the batch says so (turn on its feature's ORG path).
 - **What the mask reads.** The mask's pixel stage (the Stencil technique) samples no material slot and no header: it writes the normal
-  mask from its positions' derivatives and the motion vectors. So its slots and headers are latched as null views, whatever the engine
-  or CS left bound (`SlotRead`, `HeadersRead`). Before, a probe imported those stale bindings: streamed textures without their full
-  window refused the mask, and published targets (`kHDR_DOWNSAMPLE4`, `kHDR_DOWNSAMPLE6`) changed its shape. The surface never samples
-  t0 (ReflectionTex), which is latched the same way.
-
-### Published material slots (history)
-
-With the ImageSpace port and the engine targets on (every p5-all run), the refraction copy and the SSR targets the water samples at
-its material slots are engine targets a graph pass writes, and EngineTargets publishes a target once a graph reader asks for it. A slot
-holding a published export was refused (`a texture slot holds a published graph texture`), so the surface view (kMAIN and kRAW_WATER)
-stayed the engine's in every p5-all run: the residue census's `RT kRAW_WATER DS kMAIN` and Water classes, 3-8 draws a frame
-(`1111-072658-p35-p5-all-census-w3`).
-
-Then (`org-port/w3-misc`) such a slot was read by its id (the id's whole-resource view index in the draw's latch), and the id was part of the view's shape, learnt by the probes before the client was made. That broke in the p5-all tour
-(2026-11-11): both clients registered at 11:01:31, and the engine targets the surface samples were published after that, when
-ImageSpace's port and the first SSR and cubemap uses asked for them (11:01:34 on). The next batches' shapes differed, and the surface
-stayed the engine's for the session (`published inputs changed since its client registered (material slots +Engine::Cubemap::kREFLECTIONS,
-+Engine::Depth::kPOST_ZPREPASS_COPY, +Engine::kSSR, +Engine::kSSR_RAW)`), as did the mask (`+Engine::kHDR_DOWNSAMPLE4,
-+Engine::kHDR_DOWNSAMPLE6`, stale bindings it never samples).
+  mask from its positions' derivatives and the motion vectors. So its slots and headers are null views (`HeadersRead`). The surface
+  never samples t0 (ReflectionTex), which is null the same way.
 
 ### Published inputs
 
-A client's published inputs no longer depend on what is published when its first batch comes. They are fixed when the client is made
-(`Family::PublishedInputs`, `ListInputs` in `WaterDraws.cpp`): every id the view's draws can read.
+A client's published inputs are fixed when the client is made (`Family::PublishedInputs`, `ListInputs` in `WaterDraws.cpp`): every id
+the view's draws can read. An engine target is published once a graph reader asks for it, which can be after the first batch, so the
+list cannot come from what is published at setup.
 
 - **The surface:** the ids DCLF's registry lists at the headers' registers (the ported features' frame textures and frame graph
   buffers: Light Limit Fix's lights and local shadows, the fog's volumes, Cloud Shadows, Dynamic Cubemaps, Skylighting, Terrain
@@ -164,51 +125,24 @@ A client's published inputs no longer depend on what is published when its first
   (`Engine::Depth::kPOST_ZPREPASS_COPY`, `kMAIN_COPY`, `kPRECIPITATION_OCCLUSION_MAP` at t70), and the engine targets the material
   slots hold (`Engine::kMAIN_COPY`, `kREFRACTION_NORMALS`, `kWATER_DISPLACEMENT` and its swap, `kWATER_FLOW`, `kSSR`, `kSSR_RAW`,
   `kSSR_BLURRED0`, `Engine::Cubemap::kREFLECTIONS`).
-- **The mask:** none (it reads no slot and no header).
+- **The mask:** none.
 
 At each build of the EngineDraws graph the client's pass declares a read, for order only, of every listed id that every graph
-registers (`PublishedResources::IsRegistered`), and records it as declared. An id stays registered once published, so the set only
-grows, and it grows on an id's first Publish, which rebuilds every graph anyway: the client is never registered again for it. This is
-the rule DCLF's frame textures follow (`Extensions::DeclareGraphTextures`, the commit 59a80e32 "one rule for graph textures").
+registers (`PublishedResources::IsRegistered`). An id stays registered once published, so the set only grows, and it grows on an id's
+first Publish, which rebuilds every graph anyway: the client is never registered again for it. DCLF's frame textures follow the same
+rule (`Extensions::DeclareGraphTextures`).
 
-A batch then chooses per run. A header or slot bound to a published export is read by its id's index
-(`PublishedResources::ShaderResourceIndex`, in the run's header indices or the draw's latch) once a build declared the id; the record
-re-records when a header's index changes (the run's revision). Until then, and for an id not listed, the batch stays the engine's,
-logged once per id (`[DCLF] water: the engine draws: a surface batch whose t70 holds '<id>', ...` or `a surface draw's t3 holds
-'<id>', ...`, with `no build of its client's graph has declared it yet` or `it is not among the view's published inputs`). A new id
-in that log belongs in `ListInputs`. Before the client is in the built graph, probes accept any export: they only ask for programs
-and constant copies.
+A header or slot bound to a published export is read by its id's index (`PublishedResources::ShaderResourceIndex`) once a build
+declared the id; the pass re-records when a header's index changes (the run's revision). A published input not listed, or first
+published during play (`InputResult::PublishedLate`), is an error that names the id; a listed id belongs in `ListInputs`.
 
-The shape is now the view alone, so `Ready` no longer compares inputs and no `published inputs changed` line exists.
-
-**Not the water's:** the census's Utility draws into `kREFRACTION_NORMALS` (vs `0x61b`) are Lighting objects' refraction pass, DCLF's
-refraction class (flush.md, "DCLF's share").
-
-### Graph rebuilds
-
-- **Both clients are made at setup** (the main menu), with every published input listed; the engine targets among them are
-  imported then, so the first build declares them.
-- **Nothing registers again during play.** The published inputs are a fixed list (above): a newly published one joins the declared
-  reads at the rebuild its first Publish causes for every graph, not through a new client. A header's input changes only a heap index
-  in the recording (re-recorded, not rebuilt), and the targets are imported once (the mask's alternating normals target is two
-  imports, chosen per draw).
-- Toggling a ported feature's ORG path mid-session: a withdrawn id stays registered and declared, its export no longer matches the
-  bound view, and the batch reads the D3D11 view by heap index.
+**Not the water's:** the engine's Utility draws into `kREFRACTION_NORMALS` (vs `0x61b`) are Lighting objects' refraction pass, DCLF's
+refraction class.
 
 ### Accepted differences
 
-- **A withheld batch whose run then fails** (an epoch failure, after `CanRun` passed) is not drawn that frame; the family stops at
-  the failure.
-- **Light Limit Fix's strict lights** are copied into each draw's latch from its CB (1232 bytes a draw).
-- **The mask's and the water's batch order** against the engine's other work is the engine's: each runs where its batch was.
-- **First-person water, the local map's water and reflections** are other accumulators: the engine's.
-
-## The switch
-
-`CS_ORG_WATER=1` (render-graph.md, "Switches"); default off. It needs DCLF running. `CS_ORG_WATER_PARTS=mask`, `surface` (or both,
-comma separated; the default) keeps the other part on the engine, a fallback for a part the graph draws wrong. The bisect switches of
-the first runs (`CS_ORG_WATER_SAFE`, `CS_ORG_WATER_TECHNIQUES`, the `CS_ORG_WATER_VIEWS` alias) are gone: their faults were found. The feature is registered in DCLF's list (`Features/FeatureList.cpp`, `Water::Feature()`, after Sky);
-its status line is DCLF's `water` entry.
+- **Light Limit Fix's strict lights** are copied into each draw's latch (1232 bytes a draw).
+- **First-person water and the local map's water** are other accumulators' and other ports'.
 
 ## Shader checks
 
@@ -223,69 +157,4 @@ TERRAIN_HELPER CS_SKIN CS_HAIR`), each with no binding outside the heap in its D
 techniques with REFRACTIONS fail on FXC before and after (the engine never builds them). The light techniques' pixel stage under
 LIGHT_LIMIT_FIX reads nothing (no push block). Sky's ORG build still passes (its fog volumes take a zero handle).
 
-## Test plan
 
-1. Build, then `water-org0.env` and `water-org1.env` (`tools/cs-ab/scenarios/`): Riverwood at 13:00, the river by the mill from its south
-   bank (clear, then rain with `fw c821f`, SkyrimOvercastRain in Skyrim.esm), a shot under the river (z -420; the water plane is at -250
-   there), then Dragonsreach. Both set `CS_ORG_LIGHT_LIMIT_FIX_SHADOWS=1` (the water reads t102 only as a published buffer).
-2. Log: `[DCLF] water: on (CS_ORG_WATER=1)`, `hooks installed`, `the cs.water.mask client registered (published inputs it may read:
-   none)` and `cs.water.surface` (with its list), no `published inputs changed`, `[DCLF] water: built the program for descriptor ...`, `every mask water draw can be drawn by the graph` (and
-   `surface`), `the first cs.water.surface run drawn by the graph`. No `back to the engine's draws`, no `a withheld batch was not
-   drawn this frame`, no `the engine draws` after the first frames, no `SPIR-V build of Water.hlsl` errors, no `[E]` lines but the known EFFECTS11 one.
-3. Shots against water-org0's: the river's colour, reflections (sky and banks), refraction and depth fade, the flow, rain ripples
-   (kWATER_DISPLACEMENT, the engine's), the SSR mask (the water's blue in the normals target feeds SSR: reflections on the water's
-   surface), the underwater shot (fog, underwater technique), and the shoreline (stencil bits: no water drawn over the banks).
-4. The DXVK draw count of the forward part drops by the water's draws (the DCLF census counts the passes as registered).
-5. If the underwater shot is above water, lower `z` in both scenarios.
-
-Not verified without a build: everything above. Risks to look at first: Load<T> of the column-major matrices in the t98 latch, the
-TextureProj transpose, the mask's write mode 9 (two targets with different
-masks), and GpuTextures reads of engine render targets the graph writes in earlier epochs (kMAIN_COPY, the SSR targets).
-
-## Primary path (2026-11-11, `org-port/primary-families`)
-
-Programs (all four families, `Core/Engine/Family/EngineDrawProgram.{h,cpp}`): the family's ORG stages are compiled into the shader
-store when CS loads each of its shader's descriptors (`ShaderCompilationTask` -> `DrawcallLimitFix::PrecompileShader` ->
-`Family::PrecompileStages`; before the render graph has a compiler they wait for `Family::StartStagePrecompile` at setup). A program
-key is a value: the descriptor CS looks the shader up by (`State::modified*Descriptor`), the variant, the D3D11 descriptions of the
-blend, depth-stencil and rasterizer states field by field (`Family::DescribeStates`), the target formats. Every key drawn is written
-to `Data/ShaderCache/v3/engine-draw-programs.txt`, and the next start queues the listed keys on ProgramCache's build thread at setup
-(`EngineDrawPrograms::Prebuild`). A draw whose prebuilt key is still building waits for it (`the first draw waited N ms for its
-prebuilt program`); a key never seen is built on the render thread at its first draw and logged once (`was not prebuilt: built on the
-render thread at its first draw`). Constants come from the engine constants capture (`Family::CaptureConstants`,
-`CS_ORG_ENGINE_CONSTANTS=1`, which the families now require), so a buffer's first use has its bytes.
-
-### What stays the engine's
-
-- A batch of another accumulator than the main camera's, a cube face, or with a depth target other than kMAIN's.
-- A header that is a D3D11 buffer (Light Limit Fix on D3D11) or cannot be imported; a published header or slot not listed, or first
-  published during play (an error).
-- Per draw: a colour target its view's client does not import, a state with no description or no ORG form,
-  geometry that is not a static triangle-list TriShape within its buffers, a texture that cannot be imported, sampler modes with no
-  graph sampler, (more than 64 draws now continue in a new run) an inactive engine constants capture.
-- The water displacement simulation (ImageSpace's, P5.6).
-
-None of these is vouched for under the flush latch: a batch or the rest of one the family does not take is skipped there and counted by
-the residue census, as a defect to fix. A draw of another shader inside a latched batch is not the family's: geometry group 10 (hint 10,
-`RenderBatches(1 .. 0x5C006074, group 10)` at AE 106584 `+0x143` / SE 99939 `+0x146`, just before the surface batch) holds Lighting
-cross-fade copies beside the water's fade passes. The surface view latches group 10's water, runs what it latched before such a draw,
-and begins a new run after it (WaterCapture.cpp, `Interrupt`).
-
-Changed with the primary path: the program's descriptor is CS's lookup (`State::modifiedVertexDescriptor`, which drops the
-Reflections, Cubemap and Interior bits as CS's own D3D11 shader does), so the startup enumeration and the draw agree. The directional
-shadow record (t98) is read from Deferred's CPU data (`Deferred::GetDirectionalShadowLightData`), not from the bound buffer.
-
-### What can trigger a graph rebuild (primary path)
-
-The two clients' registrations at setup. Nothing in play registers again.
-
-### What to look for in the log
-
-- `[DCLF] <family>: the <id> client registered at setup (...)` once per client, at CS's setup, before `graphs built at CS's setup`, and no `frame anchors: cs.<family>.*
-  registered` line after it; `; not published yet: <ids>` names inputs no producer had published by then.
-- `[DCLF] engine draw programs: the manifest lists N keys`, `[DCLF] <family>: N programs from the manifest queued`, and on a second
-  run no `was not prebuilt` line. Each such line names a key the enumeration or the manifest missed.
-- `[DCLF] <family>: the engine draws: ...` lines name inherent refusals (once each); `[E]` `latched draws were not drawn this frame`
-  and `the engine draws a batch: ... its anchor cannot run now` are errors.
-- With the latch on, a water batch the family did not take is an `[E] [ORG] flush latch: engine ... nobody vouched for it` line, and
-  the residue census's Water classes count it.

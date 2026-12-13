@@ -168,14 +168,7 @@ namespace DCLF
 		void GameHalfEnd();
 		/** @brief Main thread, game side: the end of an update's call of Main::DrawFrame, after its renders (Snapshot::RegisterUpdateEnd). */
 		void UpdateEnd();
-		/**
-		 * @brief Called around the engine's shadow-light selection while DCLF runs. Coverage is decided before the first light is kept,
-		 * so every shadow view's registration follows this frame's coverage.
-		 */
-		void BeforeShadowCasters();
-		void ShadowCasterKept(const RE::BSShadowLight* a_light, std::uint32_t a_firstSlot, std::uint32_t a_slots);
-		/** @brief Render thread, before and after the engine's focus accumulation of a_light. */
-		void ShadowFocusAccumulating(const RE::BSShadowLight* a_light, bool a_begin);
+		/** @brief Game half, after CS's caster selection. Lists the frame's shadow views. */
 		void ShadowCastersSelected();
 		void BeforeShadowMaps();
 		void AfterShadowMaps();
@@ -190,12 +183,10 @@ namespace DCLF
 		bool OcclusionReady(std::uint32_t a_map);
 		/** @brief At the engine's occlusion point, whether the shadow epoch drew the map. One it did not draw is left without occluders. */
 		bool OcclusionDrawn(std::uint32_t a_map);
-		/** @brief Start of the main pass's opaque batches. Applies the engine's pending state, then captures the main view. */
+		/** @brief Start of the main pass's opaque batches: captures the main view. */
 		void BeforeOpaquePass();
 		/** @brief End of the opaque batches. Runs the main view's colour epoch. */
 		void AfterOpaquePass();
-		/** @brief A native lighting draw in the main pass. */
-		void NativeLightingDraw(RE::BSRenderPass* a_pass, std::uint32_t a_renderFlags);
 
 	private:
 		/** @brief Makes the next ticket. The last one retires, unused when no render took it. */
@@ -215,17 +206,12 @@ namespace DCLF
 		/** @brief Runs every view's work at a_point, in slot order. */
 		void RunViewWork(Api::ViewPoint a_point);
 
-		/** @brief Adds shadow view time for this frame. It is counted at BeforeShadowMaps. */
-		void AddShadowViewsTime(std::chrono::steady_clock::time_point a_start);
-
 		Counters counters;
-		double shadowViewsMs = 0.0;
 		OcclusionFrames occlusionFrames;    // lacking is read at the take
 		std::uint32_t occlusionAsked = 0;   // the maps OcclusionReady was asked for, this frame
 		std::uint32_t occlusionWanted = 0;  // until AfterShadowMaps
 		std::uint32_t occlusionTaken = 0;   // the maps AfterShadowMaps asked the shadow epoch for, this frame
 		std::uint32_t occlusionDrawn = 0;
-		std::uint32_t captureFrame = ~0u;
 		std::shared_ptr<const FrameTicket> gameTicket;  // game side: the newest ticket made
 		std::shared_ptr<const FrameTicket> ticket;      // render side: the ticket the frame renders
 		std::shared_ptr<const FrameTicket> expected;    // render side: the routed render's ticket, from ExpectTicket to its frame start

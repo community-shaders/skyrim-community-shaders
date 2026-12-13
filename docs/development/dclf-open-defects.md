@@ -192,26 +192,17 @@ Known gaps in the ORG ports of Community Shaders features.
 
 ## Lighting and light coverage
 
--   **Statics have no room for 1-3 frames after an interior load (`light data parity MISMATCH`, `DCLF room -1`).** DCLF
+-   **Statics have no room for 1-3 frames after an interior load.** DCLF
     copies Light Limit Fix's room map at EarlyPrepass, before Light Limit Fix rebuilds it in Prepass, so a room that gains
     a light reaches DCLF's draws one to three frames late. With room -1 a portal-strict light is not gated, so it can
-    light those objects through walls for those frames. The first report after a load into Dragonsreach or Bleak Falls
-    Barrow shows 400-3,000 such draws; the next is clean. **Next:** resolve the room on the GPU in the frame. The record
+    light those objects through walls for those frames: 400-3,000 draws after a load into Dragonsreach or Bleak Falls Barrow. **Next:** resolve the room on the GPU in the frame. The record
     would hold a stable slot per room or portal node, given at the join and freed when the node leaves the scene, and a
     small per-frame table, filled after Light Limit Fix's Prepass, would map slots to its indices. The shaders'
-    `RoomIndexOf()` and the CPU parity readers then read through the table. Several hundred lines across core, three graph
+    `RoomIndexOf()` then reads through the table. Several hundred lines across core, three graph
     modes and five shader families, since no table is written that late in the frame today.
--   **Shadow lights past the light mask's 32 are culled whole by the engine.** DCLF tracks a light's bits in a 32-bit mask
-    (`LocalLightCull`'s `TakeOrdinal`), so a light past the 32nd gets the engine's whole cull
-    (`WholeCull::Reason::PointPastMask` / `SpotPastMask`, `<- WHOLE ENGINE CULL`). None was counted in the lab. **Next:**
-    a scene with more than 32 shadow lights in one frame; then widen the mask (`NoteMainRegistration`, `SphereBits`, the
-    accumulators' light bit) or give such a light DCLF's views and an empty cull without a bit.
--   **Engine-only shadow casters cost the light culls about as much as a whole cull.** Measured in Dragonsreach with every
-    skin left to the engine: point lights' `Accumulate` 42-47 ms per 600 calls with the engine-only subset, under 1 with
-    empty culls. Nearly all of it is the engine registering those casters into each light. In normal play no caster was
-    engine-only there. **Next:** find which shapes are engine-only in users' load orders (the log's `'...' stays the
-    engine's (<reason>, ...)` lines and `skin shape left to the engine`, `Eligibility::EngineCasterReason`), and fix each
-    reason.
+-   **A shadow caster DCLF refuses casts no shadow.** In Dragonsreach no caster was refused in normal play. **Next:** find which
+    shapes are refused in users' load orders (the log's `'...' under '...' is not drawn: <reason>; nor is its shadow` lines and `skin
+    shape left to the engine`), and fix each reason.
 
 ## Crashes and hangs
 
@@ -336,18 +327,15 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     event-driven scene. Flags still in the code with old, unattributed reports: set parity's `<- SET PARITY` (below),
     extras parity `<- DIFFER` on terrain and object LOD in the first windows after a load or `coc` (component 7 or 11,
     largest difference 262144), mirror parity's small misses (`node current fade`, `node hidden`, late fields under the
-    lane), `<- FADE`, `<- NO CASCADES`, and capture parity's "tracked but excluded". **Next:** run `dclf-parity` and
-    `dclf-capture-parity` in guest and native on the current build, and file what still fires as its own entry.
+    lane), `<- FADE` and `<- NO CASCADES`. **Next:** run `dclf-parity` in guest and native on the current build, and file what
+    still fires as its own entry.
 -   **Set parity: freed object slots stamped drawn by the GPU (`<- SET PARITY`).** About half of the moving runs showed
     "drawn outside the set" for one or two windows while cells streamed: slots with no geometry in the snapshot's tables,
     in pairs. BuildDraws writes a visibility word only from an input's `objectIndex`, so the GPU's input list named slots
     the CPU's builds did not, and the word did not come from the installed publication's inputs as copied. If real, it
     draws freed objects' records for those frames. **Next:** see whether it still fires after the re-baseline.
--   **Capture parity: loaded terrain blocks drawn with another technique** (`CS_DCLF_CAPTURE_PARITY` with
-    `CS_DCLF_PARITY_BOTH`). `Block (x, 0)` draws with DCLF's MTLandLODBlend (19) where the engine's pass is MTLand (8):
-    permutation parity's `vertex 1B000000`, about 900 draws a window. A real difference, not chased. Not attributed:
-    `pixel 800000` (about 7.5k draws), `feature 1C0`, PerGeometry on facegen tint parts and TextureProj, and character
-    light t11 on NPC armour. Expected: every reflection face draw differs, since face draws do not match the main rows.
+-   **Loaded terrain blocks drawn with another technique than the engine's.** `Block (x, 0)` draws with DCLF's MTLandLODBlend (19) where
+    the engine's pass was MTLand (8), about 900 draws a window when both drew the frame. A real difference, not chased.
 -   **Native D3D12 reports writes in flight on two queues, and `core-validation` still passes.** One run logs 1,000 to 8,000
     of message id 1047: "still referenced by write GPU operations in-flight on another Command Queue", for
     `CS described buffer`, `BasicRHI packed buffers` and `BasicRHI crash markers`, between the graphics and compute queues.

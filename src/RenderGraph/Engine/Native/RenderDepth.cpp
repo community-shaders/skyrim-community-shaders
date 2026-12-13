@@ -102,7 +102,7 @@ namespace RenderGraph::Engine::Native
 		{
 			const WorldPass::RenderWorldScope worldPass;
 			const WorldPass::Scope glare(WorldPass::Point::SunGlare);
-			DCLF::Features::Sky::SubmitGlare(Access::Global<RE::BSShaderAccumulator*>(528064, 415009));
+			DCLF::Features::Sky::SubmitGlare();
 		}
 		globals::state->EndPerfEvent();
 	}

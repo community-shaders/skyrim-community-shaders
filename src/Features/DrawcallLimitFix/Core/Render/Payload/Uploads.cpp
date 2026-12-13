@@ -158,7 +158,6 @@ namespace DCLF
 		const MainLatchLayout& latchLayout;
 		std::uint32_t frameNumber;
 		bool depthOnly;
-		bool replayVertexInputs;
 	};
 
 	namespace
@@ -297,10 +296,9 @@ namespace DCLF
 		{
 			std::uint32_t inputCount = 0;
 			std::array<float, 16> viewProj{};
-			bool hasViewProj = false;
 		};
 
-		void CountMainDraws(const MainCommit& a_commit, const std::vector<std::byte>& a_prepassPerFrame, MainCullInputs& a_cull)
+		void CountMainDraws(const MainCommit& a_commit, MainCullInputs& a_cull)
 		{
 			const auto& payload = a_commit.payload;
 			const auto& shape = a_commit.shape;
@@ -318,10 +316,8 @@ namespace DCLF
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} decals past the sequence buffer's {} per group", decalCount[group], shape.sequenceDecals));
 			// The culling must use the draws' ViewProj: the frame camera's, unjittered.
 			std::memcpy(a_cull.viewProj.data(), &Snapshot::FrameCamera::Main().data.CameraViewProjUnjittered, sizeof(float) * 16);
-			a_cull.hasViewProj = true;
 			// Both epochs must rasterise identically for the colour EQUAL test, so their viewport and ViewProj are logged.
-			Diagnostics::Notify(Diagnostics::MainCullingSetup{ shape, a_commit.capture, depthOnly, a_cull.hasViewProj, a_commit.replayVertexInputs, a_commit.frameNumber,
-				a_commit.tables.liveObjects, a_commit.replayVertexInputs ? std::span<const std::byte>(a_prepassPerFrame) : std::span<const std::byte>() });
+			Diagnostics::Notify(Diagnostics::MainCullingSetup{ shape, a_commit.capture, depthOnly, a_commit.frameNumber, a_commit.tables.liveObjects, a_cull.viewProj });
 			a_commit.stats.drawn = drawCount;
 			++a_commit.stats.commitEpochs;
 		}
@@ -349,7 +345,7 @@ namespace DCLF
 			a_latch.dispatch[1] = 1;
 			a_latch.dispatch[2] = 1;
 			a_latch.drawCount = a_cull.inputCount;
-			a_latch.cullFlags = a_cull.hasViewProj ? shape.cullMode : 0u;
+			a_latch.cullFlags = shape.cullMode;
 			// The depth segment culls every candidate. The colour segment draws the members and writes every decal slot.
 			a_latch.viewBits = depthOnly ? kDepthViewBits : kColourViewBits;
 			// The depth segment publishes and the colour segment reads within one frame.
@@ -661,7 +657,6 @@ namespace DCLF
 		const std::uint32_t frameNumber = in.frameNumber;
 		auto& textures = GpuTextures::Get();
 		auto& mirror = ConstantMirror::Get();
-		const bool replayVertexInputs = !depthOnly && prepassInputs;
 		const auto& adopted = Adopted();
 		CommitUploads uploads(commitStagedPool, adopted, &a_resources->scene->content);
 		const std::size_t latchedShape = depthOnly ? kDepthShape : kColourShape;
@@ -682,7 +677,7 @@ namespace DCLF
 			last = now;
 		};
 		const MainCommit commit{ a_capture, in, a_payload, a_resources, a_stats, a_bindingOwners, tables, parts, adopted, uploads, latched, textures, mirror, shape,
-			revisionShape, writePlan, latchBlock, latchLayout, frameNumber, depthOnly, replayVertexInputs };
+			revisionShape, writePlan, latchBlock, latchLayout, frameNumber, depthOnly };
 
 		std::array<std::uint32_t, kTextureRegisters> frameTextures;
 		TracyCZoneN(cTex, "CS.DCLF.CMP.FrameTextures", true);
@@ -729,7 +724,7 @@ namespace DCLF
 		TracyCZoneEnd(cCounts);
 		TracyCZoneN(cLatch, "CS.DCLF.CMP.CullLatch", true);
 		MainCullInputs cull;
-		CountMainDraws(commit, prepassVS[kPerFrameVertexRegister], cull);
+		CountMainDraws(commit, cull);
 
 		BuildDrawsLatch latch{};
 		FillCullLatch(commit, cull, latch);

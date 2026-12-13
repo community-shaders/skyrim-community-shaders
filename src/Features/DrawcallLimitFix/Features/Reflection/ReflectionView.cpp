@@ -58,8 +58,7 @@ namespace DCLF::Features::Reflection
 		if (!state)
 			return;
 		auto& reflection = FrameState();
-		// Only a plain face render is DCLF's.
-		if (!ReflectionFaces::Plain() || a_face >= kFaces)
+		if (a_face >= kFaces)
 			return;
 		// The colour target is the engine's cube face. The depth is DCLF's own, cleared each face, at the engine's D24S8 precision.
 		auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
@@ -92,7 +91,7 @@ namespace DCLF::Features::Reflection
 	void Prepare(const Api::ViewPointContext& a_context)
 	{
 		// Request the forward pipelines of every LOD slot the frame uses, for the faces' targets. They are ready a few frames later.
-		// A slot without a ready pipeline is drawn by the engine in the faces meanwhile.
+		// A slot without a ready pipeline is missing from the faces meanwhile.
 		auto& draws = IndirectDraws::Get();
 		const auto* state = draws.ViewState(kView);
 		if (!state)
@@ -143,7 +142,6 @@ namespace DCLF::Features::Reflection
 	void CullHiddenByUpdate(Api::CullHiddenNodes& a_nodes)
 	{
 		// TESWaterReflections::Update (AE 0x140520570) hides the player's 3D while it renders the faces, then restores it.
-		// Main::Draw calls it between the main cull jobs' Begin and Finish.
 		if (auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton()))
 			a_nodes.Add(player->Get3D(false));
 		// It hides the water objects' shapes around the faces too.

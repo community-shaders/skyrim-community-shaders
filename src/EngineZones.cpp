@@ -88,7 +88,7 @@ namespace EngineZones
 		// calls with XMM arguments, a float return or stack arguments, though the stubs could count them too.
 		// Main::RenderPlayerView's calls of RenderWorld, RenderPostProcess and RenderFirstPersonView are not listed: they go to CS's
 		// drivers in native, and the sites inside the functions count the engine's work where it still runs. Its call of ClearMasks is
-		// not listed either: native does not make it (FirstPersonHooks.cpp).
+		// not listed either: native does not make it (FirstPersonPoints.cpp).
 		// Main::DrawFrame's calls of Main::RenderScene (AE +0x284 and +0x4C8) are not listed: they go to CS's driver in native
 		// (Native/RenderScene.h), and the sites inside RenderScene and RenderPlayerView count the engine's skeleton wherever it still runs.
 		constexpr Site kSites[] = {

@@ -390,21 +390,6 @@ namespace DCLF::HookSites
 		SkippingBranch(a_name, a_site, 0xE9, a_when, a_target);
 	}
 
-	void RequireSkippingSlot(std::string_view a_name, std::uintptr_t a_vtable, std::size_t a_index, std::string_view a_when, std::uintptr_t a_engine)
-	{
-		++Get().checked;
-		if (!a_vtable) {
-			Conflict(a_name, "the vtable's address is not known on this runtime");
-			return;
-		}
-		const auto held = reinterpret_cast<const std::uintptr_t*>(a_vtable)[a_index];
-		if (EngineTarget(held, a_engine))
-			return;
-		if (!::RenderGraph::Engine::CodeCheck::NoteSkippedTarget("DCLF", fmt::format("{} (vtable slot {:#x})", a_name, a_index), a_vtable + a_index * sizeof(std::uintptr_t),
-				held, a_when, "does not run then"))
-			Conflict(a_name, fmt::format("vtable slot {:#x} holds {}, not the engine's function and not a plugin's hook", a_index, ModuleOf(held)));
-	}
-
 	void RequireSkippingEntry(std::string_view a_name, std::uintptr_t a_function, std::string_view a_when)
 	{
 		++Get().checked;

@@ -1,14 +1,13 @@
 #include "Engine.h"
 
 #include "Schedule.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Engine/Registrations.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Engine/ReleaseGuard.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 
-// The engine area's report lines, except the primary cull's.
+// The engine area's report lines.
 
 namespace DCLF::Reports
 {

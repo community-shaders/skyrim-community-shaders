@@ -43,14 +43,10 @@ namespace DCLF::Features::ShadowMask::Native
 		namespace Address
 		{
 			// The engine globals the masks' setup reads (AE, SE).
-			inline constexpr Engine::Offset kWorldNode{ { 415033 }, { 528088 } };        // ShadowSceneNode*: the world masks' caster array
 			inline constexpr Engine::Offset kWorldBlend{ { 254901 }, { 304858 } };       // std::uint32_t[4]: the world's write mode by mask channel
 			inline constexpr Engine::Offset kMenuBlend{ { 216241 }, { 270481 } };        // std::uint32_t[4]: a menu scene's
-			inline constexpr Engine::Offset kCamera{ { 414580 }, { 527667 } };           // NiCamera*: RenderShadowMasks' camera
 			inline constexpr Engine::Offset kSceneShadows{ { 390933 }, { 513204 } };     // bool: the scene's shadows are on
-			inline constexpr Engine::Offset kRenderMode{ { 414601 }, { 527651 } };       // std::uint32_t: the shader manager's render mode
 			inline constexpr Engine::Offset kRenderTargets{ { 411451 }, { 524970 } };    // BSGraphics::RenderTargetManager (the object)
-			inline constexpr Engine::Offset kEndTechnique{ { 107653 }, { 100860 } };     // FUN_1414f4350: RestoreTechnique of the open technique
 		}
 
 		// Read-only constants of the setup (the same values on both runtimes).
@@ -81,32 +77,16 @@ namespace DCLF::Features::ShadowMask::Native
 			return value;
 		}
 
-		/** @brief The shadow state's mode fields a mask draw depends on, as the engine sets them light by light. */
+		/** @brief The render state modes a mask draw depends on, as the engine sets them light by light. */
 		struct Modes
 		{
 			std::uint32_t fill = 0, cull = 0, depthBias = 0, scissor = 0;
 			std::uint32_t blend = 0, alphaToCoverage = 0, write = 0, blendExtra = 0;  // write: the loop's channel mask by light
 
-			static Modes Current()
-			{
-				const auto& rss = CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-				Modes m;
-				m.fill = rss.rasterStateFillMode;
-				m.cull = rss.rasterStateCullMode;
-				m.depthBias = rss.rasterStateDepthBiasMode;
-				m.scissor = rss.rasterStateScissorMode;
-				m.blend = rss.alphaBlendMode;
-				m.alphaToCoverage = rss.alphaBlendAlphaToCoverage;
-				m.write = rss.alphaBlendWriteMode;
-				m.blendExtra = rss.alphaBlendModeExtra;
-				return m;
-			}
-
 			/**
-			 * @brief The modes the world masks' loop starts from, as RenderDepth leaves them (observed constant over every native
-			 * world frame: back-face culling and the write mode 1, the rest 0).
+			 * @brief The modes the masks' loop starts from, as RenderDepth leaves them: back-face culling and the write mode 1, the rest 0.
 			 */
-			static Modes WorldStart()
+			static Modes Start()
 			{
 				Modes m;
 				m.cull = 1;
@@ -284,39 +264,19 @@ namespace DCLF::Features::ShadowMask::Native
 				}
 				quad = reinterpret_cast<const Family::TriShape*>(quadGeometry->GetGeometryRuntimeData().rendererData);
 				quadTriangles = static_cast<RE::BSTriShape*>(quadGeometry)->GetTrishapeRuntimeData().triangleCount;
-				auto& rss = CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-				// FUN_1414fbd30's adjustment: the posAdjust, less the lighting offset in two render modes when the scene's shadows are off.
-				RE::NiPoint3 offset{};
-				if (!a_settings.sceneShadows) {
-					const auto mode = Global<std::uint32_t>(Address::kRenderMode);
-					auto* node = CS_ENGINE_READ(ShaderManagerState, RecordTime, RE::BSShaderManager::State::GetSingleton()).shadowSceneNode[0];
-					if ((mode == 0x16 || mode == 0x11) && node)
-						offset = node->GetRuntimeData().lightingOffset;
-					offset = { -offset.x, -offset.y, -offset.z };
-				}
-				// The world view's camera is the snapshot's main camera, which RenderShadowMasks would set (SetCameraData, the
-				// current camera). The scene's shadows are on whenever the world view's masks draw, so there is no lighting offset.
-				// The world's masks are CS's, and so is a menu scene with its eye given.
-				const bool native = a_menuEye || a_view == View::World;
 				if (a_menuEye) {
-					// CS's menu scene: the menu camera's eye, which its SetCameraData would make the posAdjust. A menu has no cascades,
-					// so the camera's planes are not read.
+					// The menu camera's eye, which its SetCameraData would make the posAdjust. A menu has no cascades, so the camera's planes
+					// are not read.
 					adjust = *a_menuEye;
-				} else if (native) {
+				} else {
+					// The snapshot's main camera, which RenderShadowMasks would set (SetCameraData, the current camera). FUN_1414fbd30 takes a
+					// lighting offset off it while the scene's shadows are off, when the world has no masks.
 					const auto& eye = Snapshot::FrameCamera::Main().data.CameraPosAdjust;
-					adjust = { offset.x + eye.x, offset.y + eye.y, offset.z + eye.z };
+					adjust = { eye.x, eye.y, eye.z };
 					if (const auto& drawn = Snapshot::FrameCamera::View(); drawn.valid) {
 						haveCamera = true;
 						nearPlane = drawn.frustum.fNear;
 						farPlane = drawn.frustum.fFar;
-					}
-				} else {
-					const auto posAdjust = rss.posAdjust.getEye();
-					adjust = { offset.x + posAdjust.x, offset.y + posAdjust.y, offset.z + posAdjust.z };
-					if (const auto* camera = Global<const RE::NiCamera*>(Address::kCamera)) {
-						haveCamera = true;
-						nearPlane = Field<float>(camera, 0x160);
-						farPlane = Field<float>(camera, 0x164);
 					}
 				}
 				sun = a_sun.light ? &a_sun : nullptr;
@@ -329,14 +289,16 @@ namespace DCLF::Features::ShadowMask::Native
 				biasScale = a_settings.biasScale;
 				sunBiasScale = a_settings.sunBiasScale;
 				secondBiasScale = a_settings.secondBiasScale;
-				// CS's frame draws into the adopted revision's mask, whose size the engine's own target takes ahead of it at a resize.
+				// The frame draws the world's masks into the adopted revision's target, whose size the engine's own takes ahead of it at a resize.
+				// A menu scene is drawn into the engine's.
 				static REL::Relocation<const RE::BSGraphics::RenderTargetManager*> targets{ REL::Offset(Address::kRenderTargets) };
 				const auto& live = targets->renderTargetData[kShadowMaskTarget];
 				const auto adopted = ::RenderGraph::Frame::Vars::Adopted(::RenderGraph::Frame::Vars::EngineTargetShapes()).colours[kShadowMaskTarget];
+				const bool world = a_view == View::World;
 				const struct
 				{
 					std::uint32_t width, height;
-				} mask{ native ? adopted.width : live.width, native ? adopted.height : live.height };
+				} mask{ world ? adopted.width : live.width, world ? adopted.height : live.height };
 				if (!mask.width || !mask.height) {
 					a_why = "kSHADOW_MASK has no size";
 					return false;
@@ -353,10 +315,8 @@ namespace DCLF::Features::ShadowMask::Native
 				focusTargets = a_settings.focusTargets;
 				focusCount = a_settings.focusCount;
 				focusFade = a_settings.focusFade;
-				if (a_menuEye)
-					viewport = Family::MenuViewport(static_cast<std::int32_t>(kShadowMaskTarget), -1, 1);
-				else
-					viewport = native ? Family::FrameViewport(static_cast<std::int32_t>(kShadowMaskTarget), -1, 1) : Family::LatchViewport(1);
+				viewport = a_menuEye ? Family::MenuViewport(static_cast<std::int32_t>(kShadowMaskTarget), -1, 1) :
+				                       Family::FrameViewport(static_cast<std::int32_t>(kShadowMaskTarget), -1, 1);
 				return true;
 			}
 		};
@@ -638,16 +598,14 @@ namespace DCLF::Features::ShadowMask::Native
 		Frame frame;
 		if (!frame.Read(a_view, a_settings, a_sun, a_menuEye, a_why))
 			return false;
-		const bool native = a_view == View::World;
-		// CS's menu scene starts from the same modes: nothing engine-side ran before it.
-		auto modes = native || a_menuEye ? Modes::WorldStart() : Modes::Current();
+		auto modes = Modes::Start();
 		for (const auto& light : a_lights) {
 			if (!light.maps) {
 				a_why = "a shadow light with no maps";
 				return false;
 			}
 			// A kept light whose maps RenderShadowMaps did not draw casts no shadow this frame; its channel stays lit.
-			if (native && !Shadows::Native::DrewMaps(light.light))
+			if (a_view == View::World && !Shadows::Native::DrewMaps(light.light))
 				continue;
 			if (a_run.draws.size() >= kMaxDraws) {
 				a_why = std::format("more than {} shadow lights", kMaxDraws);
@@ -670,10 +628,9 @@ namespace DCLF::Features::ShadowMask::Native
 		return true;
 	}
 
-	const RE::ShadowSceneNode* SceneNodeOf(View a_view)
+	const RE::ShadowSceneNode* MenuSceneNode()
 	{
-		return a_view == View::World ? Global<const RE::ShadowSceneNode*>(Address::kWorldNode) :
-		                               CS_ENGINE_READ(ShaderManagerState, RecordTime, RE::BSShaderManager::State::GetSingleton()).shadowSceneNode[1];
+		return CS_ENGINE_READ(ShaderManagerState, RecordTime, RE::BSShaderManager::State::GetSingleton()).shadowSceneNode[1];
 	}
 
 	Shadows::Native::SunSplits ReadSun()
@@ -682,10 +639,8 @@ namespace DCLF::Features::ShadowMask::Native
 		return Shadows::Native::ReadSun(node0 ? reinterpret_cast<const RE::BSShadowLight*>(node0->GetRuntimeData().sunShadowDirLight) : nullptr);
 	}
 
-	ID3D11ShaderResourceView* SunMap(View a_view, std::span<const Light> a_lights)
+	ID3D11ShaderResourceView* SunMap(std::span<const Light> a_lights)
 	{
-		if (a_view != View::World)
-			return nullptr;
 		for (const auto& light : a_lights) {
 			if (light.kind != LightKind::Directional || light.descriptors.empty())
 				continue;
@@ -694,11 +649,5 @@ namespace DCLF::Features::ShadowMask::Native
 				return Unwrap(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[target].depthSRV);
 		}
 		return nullptr;
-	}
-
-	void EndTechnique()
-	{
-		static REL::Relocation<void (*)(std::uint32_t)> end{ REL::Offset(Address::kEndTechnique) };
-		end(0);
 	}
 }

@@ -60,7 +60,7 @@ namespace DCLF::Diagnostics
 	{
 	};
 
-	/** @brief Announces an On event, for example Notify<FramePoint::PrepassEnd>(). */
+	/** @brief Announces an On event, for example Notify<ScenePoint::MirrorProbePoint>(). */
 	template <auto Point>
 	inline void Notify()
 	{
@@ -113,33 +113,9 @@ namespace DCLF::Diagnostics
 
 	// Frame events, render thread, in frame order.
 
-	/** @brief Frame points that carry no data, in frame order. */
-	enum class FramePoint : std::uint8_t
-	{
-		PrepassEnd,  // Prepass with DCLF running, after the frame constants are refreshed
-	};
-
 	/** @brief Main::Draw's early hook, every frame. */
 	struct FrameBegin
 	{
-	};
-
-	/** @brief A native Lighting draw after its SetupGeometry, while DCLF runs. */
-	struct NativeLightingDraw
-	{
-		RE::BSRenderPass* pass;
-		std::uint32_t renderFlags;
-		std::uint32_t frame;
-		bool deferred;          // inside the deferred pass
-		bool mainPassCaptured;  // the colour epoch's bindings were captured this frame
-	};
-
-	/** @brief A native pass about to be drawn while DCLF runs. A set member's pass in the main views is a leak. */
-	struct NativePassOffered
-	{
-		const RE::BSRenderPass* pass;
-		std::uint32_t technique;
-		bool inDepthPass;
 	};
 
 }

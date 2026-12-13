@@ -22,10 +22,7 @@ namespace DCLF::Scene
 		// The first-person root's kHidden is view-scoped, since Main::Draw shows it only for first person. ClassifyFrame stops at it
 		// before the hidden test, and its hidden events announce nothing.
 		std::array<const RE::NiNode*, Extensions::kEngineViews> viewRoots{};
-		ankerl::unordered_dense::map<const RE::NiNode*, std::pair<std::uint32_t, std::uint8_t>> categoryFound;
 		CoordinatorTracked::TrackSource addSource = CoordinatorTracked::TrackSource::AttachEvent;
 		std::size_t validationCursor = 0;
-		std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> publishedCategoryNodes;
-		bool nodeSetsDirty = true;  // the category nodes changed
 	};
 }

@@ -25,7 +25,7 @@ namespace DCLF::Scene
 			{
 				Skip,    // not a record to bind (free, shadow only, another entry's slot, not this walk's, verdict not None)
 				Kept,    // a member whose binding stands (MemberBindingStands)
-				Failed,  // no membership pass (PrimaryCull::LastSyntheticFail's reason in fail)
+				Failed,  // no membership pass
 				Pass,    // a membership pass: joined by BuildAccumulatePhase
 			};
 			Kind kind = Kind::Skip;
@@ -34,7 +34,6 @@ namespace DCLF::Scene
 			SceneCapture::LeafView leaf;
 			MembershipDerived derived;  // the cache entry the pass leaves
 			AccumulatedPass pass;
-			std::uint8_t fail = 0;
 		};
 		/** @brief Pure. The derivation cache's slots are left to the merge. */
 		struct JoinResult
@@ -68,7 +67,7 @@ namespace DCLF::Scene
 		// Bound by the joins and kept as residents until rewritten or released.
 		std::vector<std::uint32_t> bindQueue;
 		std::vector<std::uint8_t> materialMember;  // per material slot: a resident was bound to it (diagnostic)
-		std::uint32_t membershipWitness = ~0u;  // PrimaryCull::MembershipWitness at the residents' binding
+		std::uint32_t membershipWitness = ~0u;     // MembershipWitness at the residents' binding
 		std::vector<std::uint32_t> bindRetry;                // joins that waited for a material, bound by the next joins
 	};
 }

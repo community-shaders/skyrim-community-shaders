@@ -37,7 +37,7 @@ namespace DCLF::Scene
 			std::array<std::uint64_t, static_cast<std::size_t>(PublishReason::Count)> byReason{};
 			std::array<std::uint64_t, 5> neededBy{};
 			std::array<std::uint64_t, std::tuple_size_v<decltype(PublishKey::words)> + 2> keyMoved{};
-			std::array<std::uint64_t, 12> deltaPending{};
+			std::array<std::uint64_t, 10> deltaPending{};
 			std::array<std::uint64_t, 6> lookupsMoved{};
 			std::uint32_t frames = 0, lastFrame = ~0u, passesThisFrame = 0, maxPasses = 0, publishedThisFrame = 0, maxPublished = 0;
 			std::uint64_t claimsReplayed = 0, claimsKeys = 0, claimsWhole = 0, claimsShared = 0;
@@ -61,9 +61,6 @@ namespace DCLF::Scene
 			std::uint32_t firstFrame = 0, lastFrame = 0, framesWithPass = 0, passesThisFrame = 0, maxPassesInFrame = 0;
 			bool any = false;
 		} pumpStats;
-		bool holdLostMembers = false;  // from the joins on: members RunSceneWork drops are held for PrimaryCull
-		// What a scene pass holds for the render thread while it runs.
-		bool inSceneTask = false;       // inside a scene pass on the lane
-		bool holdPrimaryNotes = false;  // PrimaryCull's notes held (primaryNotes)
+		bool inSceneTask = false;  // inside a scene pass on the lane
 	};
 }

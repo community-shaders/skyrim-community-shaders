@@ -89,7 +89,7 @@ namespace DCLF
 			return r | (g << 3) | (b << 6) | (a << 9) | (1u << 12);
 		}
 
-		/** @brief Log a refused format once. Every draw that reads such a view is withheld from the engine and drawn by nobody. */
+		/** @brief Log a refused format once. Nothing that reads such a view is drawn. */
 		void NoteRefusedMapping(rhi::Format a_format, const char* a_why, const rhi::FormatSupport& a_support, VkFormat a_dxvkFormat, rhi::ComponentMapping a_dxvk)
 		{
 			static std::mutex mutex;
@@ -325,7 +325,7 @@ namespace DCLF
 			RenderGraph::Frame::EventQueue<Work, 1024> queue;
 			// The lane: one drain at a time on the preparation pool. Not on the blocking lane: that is a short queue in push order, and
 			// at a load it holds hundreds of window builds that read files. A request whose base window is ready would wait behind all
-			// of them while its material stays withheld. An answer is short: a gated request finds its window made. Only a request
+			// of them while its material is not drawn. An answer is short: a gated request finds its window made. Only a request
 			// whose window went away builds one here, and a guest import waits on DXVK's lock. Wakes coalesce. Never destroyed, as the
 			// drain may still be queued when the last owner goes.
 			org::async::SerializedTaskPump* lane = nullptr;
@@ -1134,7 +1134,7 @@ namespace DCLF
 				SUCCEEDED(device->CreateShaderResourceView(texture3D.get(), nullptr, out.texture3D.put())))
 				Util::SetResourceName(texture3D.get(), "DCLF::GpuTextures::Null3D");
 			if (!out.texture2D || !out.texture2DArray || !out.cube || !out.texture3D)
-				logger::error("[DCLF] textures: the null views by kind could not be made; an engine draw with an empty slot stays the engine's");
+				logger::error("[DCLF] textures: the null views by kind could not be made; a family's draw with an empty slot is refused");
 			return out;
 		}();
 		return a_kind == ViewKind::Cube           ? nulls.cube.get() :

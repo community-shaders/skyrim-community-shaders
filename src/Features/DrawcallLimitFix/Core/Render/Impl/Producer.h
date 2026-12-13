@@ -107,7 +107,7 @@ namespace DCLF
 			std::uint64_t occlusionSubmitted = 0;
 			// Per epoch, whether the selected revision has recordings for the graph as built now.
 			std::array<bool, kMaxEpochs> covered{};
-			// Per epoch, why the engine draws it when it is not covered (DecideEpochCoverage).
+			// Per epoch, why it is not covered (DecideEpochCoverage).
 			std::array<EngineState, kMaxEpochs> engine{};
 			bool explicitBuilds = false;
 			// Uncovered frames happen only while DCLF does not draw or under a load screen.

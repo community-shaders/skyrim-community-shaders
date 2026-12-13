@@ -1535,10 +1535,8 @@ Two needs a menu scene's view brings that the graph API does not cover yet:
   usually the first draw's own. A family that takes that draw in place of the draw function skips the clear: it lands at some later
   engine flush (after the family's pass) or is lost when the target is replaced.
 - **Who:** the shadow mask family (kSHADOW_MASK is cleared by its function, issued by the first light's draw).
-- **Where it fits:** the family applies the engine's pending state after latching a taken draw (`Engine::ApplyPendingState`), as the
-  draw function would: the clear lands before the anchor's run (on D3D11, or as the engine skeleton's clear pass at EngineFrameClear)
-  and the dirty bits are consumed as before. Under the flush latch it is a flush from CS code, which is applied. Once the skeleton owns
-  every clear and the flush is latch-only, the pending clear could be handed to the family's own pass as a load op instead.
+- **Where it fits:** CS does the function's work itself: it clears the target through the engine skeleton (`Skeleton::ClearColour`) before
+  the anchor's run draws the family.
 - **Found by:** the w3 misc lane (2026-11-11, `engine/shadow-mask.md`).
 
 ### A stencil view of a depth-stencil image
@@ -1783,8 +1781,7 @@ at the cost of the graph not ordering that write.
 
 ### Engine occlusion queries answered by the graph
 
-- **Need:** an engine (or plugin) occlusion query whose draws the graph makes must still get its count: the engine polls
-  `GetData` for the sun glare and the decal placement.
+- **Need:** the sun glare needs the count of an occlusion query whose draw the graph makes.
 - **Where it fits:** the draw's own render pass holds the query (begun after `BeginPass`, ended before `EndPass`), a range of
   queries per frame slot so a kept recording names its own, and a readback read once the run's GPU point is reached or at the
   frame slot's next commit. On Vulkan the occlusion reset must be a command (`vkCmdResetQueryPool`), not a host reset at record

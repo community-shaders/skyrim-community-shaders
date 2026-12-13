@@ -4,8 +4,7 @@
 // The load coordinator (SE 13214 / AE 13363) ends a load by posting the loading menu's close at +0x211. The hold keeps that
 // message, so the menu stays open, keeps presenting and pauses the game while the world's frames run under it.
 // A load with no loading menu, or a re-entry such as after a coc or a closed map, holds the presents instead.
-// While it holds, passes of DCLF's classes are withheld and the engine's culls of views DCLF does not cover yet are skipped.
-// It ends after two settled frames in a row, or after a stall or a cap, and never hands a frame back to the engine.
+// It ends after two settled frames in a row, or after a stall.
 //
 // Install and the hooks run on the main thread. Active and MenuHeld on any thread. The rest on the render thread.
 
@@ -32,11 +31,10 @@ namespace DCLF::LoadHold
 
 	enum class View : std::uint8_t
 	{
-		Sun,
 		Occlusion,
 		Shadow  // DCLF cannot draw them this frame
 	};
-	/** @brief Render thread. Notes that a view's engine cull was skipped because DCLF does not cover it yet. */
+	/** @brief Render thread. Notes that DCLF cannot draw a view yet. */
 	void NoteHeld(View a_view);
 
 	/**

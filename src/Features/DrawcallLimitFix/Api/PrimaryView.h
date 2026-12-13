@@ -7,12 +7,12 @@ namespace DCLF::Api
 	/**
 	 * @brief The main view. One contribution only. Render thread, once per frame each.
 	 *
-	 * - beforeOpaque: captures the main pass for the colour epoch. Returns whether it was captured.
+	 * - beforeOpaque: captures the main pass for the colour epoch.
 	 * - afterOpaque: submits the colour epoch.
 	 */
 	struct PrimaryViewContribution
 	{
-		bool (*beforeOpaque)() = nullptr;
+		void (*beforeOpaque)() = nullptr;
 		void (*afterOpaque)() = nullptr;
 	};
 }

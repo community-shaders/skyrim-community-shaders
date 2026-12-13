@@ -256,7 +256,7 @@ namespace DCLF::Scene
 		Lookups::MaterialOwners next;  // the owners that change, sealed into a new block after
 		std::uint32_t texturesMoved = 0, featuresMoved = 0;
 		binder.Apply(changed, ownersChanged, next, texturesMoved, featuresMoved);
-		// Its draws stay the engine's until the answer resolves it.
+		// It is not drawn until the answer resolves it.
 		const bool pending = binder.pending;
 		if (entry.resolved == pending) {
 			changed = true;

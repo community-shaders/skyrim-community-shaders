@@ -5,7 +5,6 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
 #include "Features/DrawcallLimitFix/Features/Fades/Diagnostics/FadeDiagnostics.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Engine.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 
@@ -20,8 +19,8 @@ namespace DCLF::Features::Fades
 		{
 			const auto& lodTables = Scene::FrameView::Get().GetTables();
 			const auto lodSkins = std::count_if(lodTables.skinLodPartitions.begin(), lodTables.skinLodPartitions.end(), [](std::uint32_t a_word) { return a_word != 0; });
-			logger::info("[DCLF] fade roots: {} stood in; {} LOD skins (partitions by their root's level on the GPU); {:.0f} entries with engine-drawn parts culled by the engine a frame",
-				Scene::FadeRootsStoodIn(), lodSkins, Reports::CutMixedPerFrame());
+			logger::info("[DCLF] fade roots: {} owned; {} LOD skins (partitions by their root's level on the GPU)",
+				Scene::OwnedFadeRoots(), lodSkins);
 		}
 
 		/** @brief The write-back's readback and stores since the last report. */
@@ -38,10 +37,11 @@ namespace DCLF::Features::Fades
 				const std::uint32_t sets = list.sets, listEvents = list.largest;
 				// The readback is harvested on re-arm, so replayed frames are read too.
 				if (applied || stale || busy || harvested || missed)
-					a_text += fmt::format("[DCLF] fade write-back (T7b4/T7b6): {} milestones written onto stood-in roots' nodes by the main thread at Main::Update's entry "
-										  "({:.1f} us in all), {} left (no longer DCLF's to write), {} dropped (DCLF off), {} stale (the root listed again or no longer stood "
-										  "in), {} frames found the last task still running; readback {} frames read ({} with events), {} events, {} past their list, {} arms "
-										  "missed, {} staging sets (+{}), event list {}\n",
+					a_text += fmt::format(
+						"[DCLF] fade write-back (T7b4/T7b6): {} milestones written onto owned roots' nodes by the main thread at Main::Update's entry "
+						"({:.1f} us in all), {} left (no longer DCLF's to write), {} dropped (DCLF off), {} stale (the root listed again or no longer "
+						"owned), {} frames found the last task still running; readback {} frames read ({} with events), {} events, {} past their list, {} arms "
+						"missed, {} staging sets (+{}), event list {}\n",
 						applied, static_cast<double>(storeNs) / 1000.0, notWritten, dropped, stale, busy, harvested, withEvents, events, overflowed, missed, sets, setsAdded,
 						listEvents);
 			}
@@ -61,7 +61,7 @@ namespace DCLF::Features::Fades
 
 	void RegisterReport(Api::InstallContext& a_context)
 	{
-		a_context.RegisterReportLines({ .name = "fade roots", .point = Api::ReportPoint::PrimaryCullLast, .lines = &RootsLines });
+		a_context.RegisterReportLines({ .name = "fade roots", .point = Api::ReportPoint::EntryOwnership, .lines = &RootsLines });
 		a_context.RegisterReportLines({ .name = "fade write-back", .point = Api::ReportPoint::AsyncWorkWriteBack, .text = &WriteBackText });
 		a_context.RegisterReportLines({ .name = "fade writers", .point = Api::ReportPoint::AsyncWorkWriteBack, .text = &WritersText });
 	}

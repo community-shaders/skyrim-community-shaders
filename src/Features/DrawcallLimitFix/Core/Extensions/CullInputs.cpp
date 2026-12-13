@@ -28,7 +28,7 @@ namespace DCLF::Extensions
 			return resolved;
 		}
 
-		// Written once on the main thread by a feature's early hooks, before PrimaryCull::Install reads it.
+		// Written once on the main thread by a feature's early hooks, before EntryOwnership::Install reads it.
 		bool mainWalkInstalled = false;
 
 		const std::shared_ptr<org::VersionedBuffer> kNoCullBuffer;

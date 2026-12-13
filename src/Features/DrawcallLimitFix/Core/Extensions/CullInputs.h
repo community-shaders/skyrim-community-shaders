@@ -1,7 +1,7 @@
 #pragma once
 
 // Core's side of Api/CullInputs.h: the main cull input's entry and the batch its judge answers, and the cull bindings by slot.
-// The primary cull's install requires the main walk's hook, which a feature's early hooks report.
+// The entry ownership's install requires the main walk's hook, which a feature's early hooks report.
 
 #include "Features/DrawcallLimitFix/Api/CullInputs.h"
 
@@ -96,7 +96,7 @@ namespace DCLF::Extensions
 
 	/** @brief Main thread, from a feature's early hooks. Reports that the main walk's hook is in. */
 	void NoteMainWalkInstalled();
-	/** @brief Main thread. Whether the main walk's hook is in. The primary cull requires it. */
+	/** @brief Main thread. Whether the main walk's hook is in. The entry ownership requires it. */
 	bool MainWalkInstalled();
 
 	inline constexpr std::size_t kCullBindingSlots = static_cast<std::size_t>(Api::CullBindingSlot::Count);

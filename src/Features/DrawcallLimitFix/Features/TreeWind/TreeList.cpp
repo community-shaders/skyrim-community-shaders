@@ -1,4 +1,4 @@
-// TreeList: the tree manager's list loop detoured (main thread, Main::Update) for TreeAnimation's stood-in trees. TreeList.h describes it.
+// TreeList: the tree manager's list loop detoured (main thread, Main::Update) for TreeAnimation's owned trees. TreeList.h describes it.
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeList.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -19,7 +19,7 @@ namespace DCLF::Features::TreeWind::TreeList
 		{
 			static void thunk(std::byte* a_manager, std::byte* a_process)
 			{
-				// The stood-in trees' multibound results DCLF's for the loop, the engine's put back after it.
+				// The owned trees' multibound results DCLF's for the loop, the engine's put back after it.
 				TreeAnimation::BeforeListLoop(a_manager);
 				func(a_manager, a_process);
 				TreeAnimation::AfterListLoop();
@@ -38,7 +38,7 @@ namespace DCLF::Features::TreeWind::TreeList
 			logger::info("[DCLF] tree manager: the list loop's call is hooked by {}; DCLF's thunk chains onto it", HookSites::BranchTargetModule(base + kListLoopCall));
 		stl::write_thunk_call<ListLoop>(base + kListLoopCall);
 		installed = true;
-		logger::info("[DCLF] tree manager: the list loop's call detoured (stood-in trees' multibound results from DCLF's verdicts)");
+		logger::info("[DCLF] tree manager: the list loop's call detoured (owned trees' multibound results from DCLF's verdicts)");
 	}
 
 	bool Installed() { return installed; }

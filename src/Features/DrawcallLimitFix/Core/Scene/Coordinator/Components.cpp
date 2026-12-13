@@ -340,7 +340,7 @@ namespace DCLF::Scene
 				registered[c].events.switched({ tables, ComponentState(c), *this, c }, a_switch);
 	}
 
-	void Coordinator::ComponentsAdmitted(std::span<const Api::StandInRoot> a_roots)
+	void Coordinator::ComponentsAdmitted(std::span<const void* const> a_roots)
 	{
 		const auto registered = Extensions::RegisteredCoordinatorComponents();
 		for (std::uint32_t c = 0; c < registered.size(); ++c)

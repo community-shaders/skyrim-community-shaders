@@ -1,6 +1,6 @@
 #pragma once
 
-// Engine events for features. A stand-in observer hears about the roots the primary cull takes over.
+// Engine events for features. An owned-roots observer hears about the roots whose entries DCLF has whole.
 // An engine channel is a feature's own queue of keys, fed by its hooks and drained by each scene pass.
 
 #include <atomic>
@@ -12,25 +12,22 @@
 namespace DCLF::Api
 {
 	// Defined in Core/Extensions/EngineEvents.h.
-	class StandInRootsChange;
+	class OwnedRootsChange;
 	class KeySink;
 
 	/**
-	 * @brief Hears about the fade roots DCLF stands in for whole, which no engine cull visits. Called per change, never per root.
+	 * @brief Hears about the owned fade roots: those whose entries DCLF has whole. Called per change, never per root.
 	 * Every callback is optional.
 	 *
-	 * - changed: render thread. Roots that left come before roots that joined. They stay alive during the call.
+	 * - changed: the game half. Roots that left come before roots that joined. They stay alive during the call.
 	 * - updateEntry: main thread at Main::Update's entry, in registration order.
 	 * - afterWrites: main thread, after every updateEntry.
-	 * - structure: any thread, per attach or detach. Must be lock-free and cheap. a_parent may be null.
 	 */
-	struct StandInObserver
+	struct OwnedRootsObserver
 	{
-		void (*changed)(const StandInRootsChange& a_change) = nullptr;
-		void (*cleared)() = nullptr;
+		void (*changed)(const OwnedRootsChange& a_change) = nullptr;
 		void (*updateEntry)() = nullptr;
 		void (*afterWrites)() = nullptr;
-		void (*structure)(const void* a_parent) = nullptr;
 	};
 
 	/** @brief What an engine channel carries. */

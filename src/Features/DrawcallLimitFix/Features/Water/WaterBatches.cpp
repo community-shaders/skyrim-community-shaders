@@ -1,18 +1,13 @@
-// Engine-side hooks for the water family: the water batches. Render thread.
-// Each batch first submits DCLF's water epoch for the water the scene path claims (Indirect::ReachBatch). The water the batch
-// renderer still holds (the wading displacement mesh, and any water the scene path refuses) is computed from its registered passes
-// (WaterNative.cpp), drawn by the anchor's pass (WaterDraws.cpp), and taken out of the batch, so the engine's call draws none of it.
-// The main camera's batches are computed from the tracked water shapes the epochs do not draw, not from registrations.
-// A batch that cannot be computed reaches the engine with nobody vouching for it. Under the flush latch it is skipped. Each such
-// case is a family defect, and its reason is logged once.
+// The water family's batches at the driver's water points, in RenderWorld. Render thread.
+// Each batch first submits DCLF's water epoch for the water the scene path claims (Indirect::ReachBatch). The tracked water shapes the
+// epochs do not draw (the wading displacement mesh, and any water the scene path refuses) are computed here (WaterNative.cpp) and drawn
+// by the anchor's pass (WaterDraws.cpp). A batch that cannot be computed is not drawn: a family defect, its reason logged once.
 
 // volk must precede every Vulkan header in this translation unit.
-#include <optional>
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
@@ -28,9 +23,7 @@
 #include <rhi_helpers.h>
 
 #include <algorithm>
-#include <cstring>
 #include <format>
-#include <functional>
 
 namespace DCLF::Features::Water
 {
@@ -43,10 +36,10 @@ namespace DCLF::Features::Water
 
 		const char* NameOf(View a_view) { return a_view == View::Mask ? "mask" : "surface"; }
 
-		/** @brief The inherent refusals, each logged once per reason. */
+		/** @brief The batches left out, each logged once per reason. */
 		Family::RefusalLog& Refusals()
 		{
-			static Family::RefusalLog log("[DCLF] water: the engine draws");
+			static Family::RefusalLog log("[DCLF] water: a batch is not drawn");
 			return log;
 		}
 
@@ -59,30 +52,10 @@ namespace DCLF::Features::Water
 			return static_cast<std::uint32_t>(rhi::helpers::ToRHI(desc.Format));
 		}
 
-		/**
-		 * @brief Reads the batch's depth format and header inputs. Only the main camera's accumulator with kMAIN's depth is taken.
-		 * Returns false for anything else, which stays the engine's.
-		 */
-		bool CurrentShape(const void* a_accumulator, View a_view, Run& a_run, std::uint32_t& a_depthFormat)
+		/** @brief Reads the batch's depth format and header inputs. False, logged, when one cannot be read. */
+		bool ReadInputs(View a_view, Run& a_run, std::uint32_t& a_depthFormat)
 		{
-			static REL::Relocation<void**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
-			if (a_accumulator != *mainAccumulator)
-				return false;
-			const auto main = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
-			// Native's RenderWorld: CS's frame's depth target, not the shadow state's.
-			std::uint32_t depth = main;
-			if (const auto* world = ::RenderGraph::Engine::Native::WorldPass::Current())
-				depth = static_cast<std::uint32_t>(world->depth);
-			else {
-				const auto& rss = CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-				if (rss.cubeMapRenderTarget != static_cast<std::uint32_t>(-1))
-					return false;
-				depth = rss.depthStencil;
-			}
-			if (depth != main) {
-				Refusals().Report(std::format("a main camera {} batch with depth target {} bound, not kMAIN's", NameOf(a_view), depth));
-				return false;
-			}
+			constexpr auto main = RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
 			const auto& depths = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils;
 			a_depthFormat = FormatOf(depths[main].views[0]);
 			if (!a_depthFormat)
@@ -104,7 +77,7 @@ namespace DCLF::Features::Water
 				const auto result = Family::ResolveHeader(kHeaderRegisters[h], kHeaderKinds[h], GpuTextures::Tag(GpuTextures::Source::FamilyHeader, static_cast<std::uint32_t>(h)),
 					header, a_run.owners, &failure, &view);
 				if (result == Family::HeaderResult::Buffer) {
-					// A D3D11 buffer, as on Light Limit Fix's D3D11 path, cannot be imported, so the water stays the engine's.
+					// A D3D11 buffer, as on Light Limit Fix's D3D11 path, cannot be imported.
 					Refusals().Report(std::format("the water: t{} is a D3D11 buffer the graph cannot read", kHeaderRegisters[h]), "turn on its feature's ORG path");
 					return false;
 				}
@@ -139,67 +112,6 @@ namespace DCLF::Features::Water
 		}
 
 		/**
-		 * @brief Whether RenderBatches (AE 0x1414b4fe0) would draw anything: a technique in [a_first, a_last] with passes in the batch
-		 * renderer it draws, the accumulator's (+0x130) or, for a geometry group, the group's (*(*(renderer + 0x70 + group * 8))). Its
-		 * techniques are a hash map at +0x48 (capacity +0x2C, sentinel +0x38; entries of key, group index, next), its pass groups 0x30
-		 * apart at +0x8 with a head per sub-group. A narrow range looks its techniques up; a wide one walks every bucket.
-		 */
-		bool BatchHasPasses(const void* a_accumulator, std::uint32_t a_first, std::uint32_t a_last, std::int32_t a_group)
-		{
-			if (a_last < a_first)
-				return false;
-			const auto field = [](const void* a_object, std::size_t a_offset) {
-				return *reinterpret_cast<const std::byte* const*>(static_cast<const std::byte*>(a_object) + a_offset);
-			};
-			const std::byte* batch = field(a_accumulator, 0x130);
-			if (batch && a_group >= 0) {
-				const std::byte* group = field(batch, 0x70 + static_cast<std::size_t>(a_group) * 8);
-				batch = group ? field(group, 0) : nullptr;
-			}
-			if (!batch)
-				return false;
-			const std::byte* buckets = field(batch, 0x48);
-			const std::byte* groups = field(batch, 0x8);
-			if (!buckets || !groups)
-				return false;
-			const auto capacity = *reinterpret_cast<const std::uint32_t*>(batch + 0x2C);
-			const std::byte* sentinel = field(batch, 0x38);
-			const auto hasHeads = [&](const std::byte* a_entry) {
-				const std::byte* passGroup = groups + std::size_t(*reinterpret_cast<const std::uint32_t*>(a_entry + 4)) * 0x30;
-				for (std::size_t sub = 0; sub < 5; ++sub)
-					if (field(passGroup, sub * 8))
-						return true;
-				return false;
-			};
-			if (a_last - a_first > 64) {
-				for (std::uint32_t bucket = 0; bucket < capacity; ++bucket) {
-					const std::byte* entry = buckets + std::size_t(bucket) * 0x10;
-					if (!field(entry, 8))
-						continue;
-					for (; entry && entry != sentinel; entry = field(entry, 8)) {
-						const auto technique = *reinterpret_cast<const std::uint32_t*>(entry);
-						if (technique >= a_first && technique <= a_last && hasHeads(entry))
-							return true;
-					}
-				}
-				return false;
-			}
-			for (std::uint32_t technique = a_first; technique <= a_last; ++technique) {
-				const std::byte* entry = buckets + std::size_t((capacity - 1u) & technique) * 0x10;
-				if (!field(entry, 8))
-					continue;
-				for (; entry && entry != sentinel; entry = field(entry, 8)) {
-					if (*reinterpret_cast<const std::uint32_t*>(entry) != technique)
-						continue;
-					if (hasHeads(entry))
-						return true;
-					break;
-				}
-			}
-			return false;
-		}
-
-		/**
 		 * @brief Draws a batch's computed draws: runs of at most kMaxRunDraws draws, the first carrying the batch's headers' owners and
 		 * the CPU-driven frame's DCLF water. Nothing is submitted when there is nothing to draw.
 		 */
@@ -231,132 +143,66 @@ namespace DCLF::Features::Water
 			}
 		}
 
-		enum Site : std::uint32_t
+		/** @brief An engine batch: RenderBatches' technique range and its geometry group, or -1. */
+		struct Batch
 		{
-			kMaskSite,
-			kGroup10Site,
-			kSurfaceSite,
+			View view = View::Surface;
+			std::uint32_t first = 0, last = 0;
+			std::int32_t group = -1;
 		};
 
 		/**
-		 * @brief A water batch. kSite tells apart the mask, the surface, and geometry group 10 just before the surface (it holds the wading
-		 * surface, hint 13). The mask and surface batches first submit DCLF's water epoch for what it claims; the rest of the batch's water
-		 * is computed and drawn here, and the engine's call (a_engine) draws what is not water. Native's RenderWorld driver passes no
-		 * engine call.
+		 * @brief A water batch. a_epoch: the batch first submits DCLF's water epoch for what it claims (the mask and the surface; geometry
+		 * group 10 just before the surface has none). The rest of the batch's water is computed and drawn here.
 		 */
-		template <View kView, std::uint32_t kSite>
-		void BatchPoint(void* a_accumulator, std::uint32_t a_first, std::uint32_t a_last, std::int32_t a_group, const std::function<void()>* a_engine)
+		void BatchPoint(const Batch& a_batch, bool a_epoch)
 		{
-			const auto engineCall = [&] {
-				if (a_engine)
-					(*a_engine)();
-			};
+			const auto view = a_batch.view;
 			void* cpuWater = nullptr;
 			std::uint32_t cpuVariant = 0;
-			if constexpr (kSite != kGroup10Site)
-				(void)Indirect::ReachBatch(kView, a_accumulator, &cpuWater, &cpuVariant);
+			if (a_epoch)
+				Indirect::ReachBatch(view, cpuWater, cpuVariant);
 			if (!FrameAnchors::IsRenderOwner() || !WaterDraws::Available()) {
-				if (cpuWater) {
-					static std::atomic<bool> logged{ false };
-					if (!logged.exchange(true))
-						logger::error("[DCLF] water: a CPU-driven frame's {} batch could not be taken by the water family; its DCLF water is not drawn", NameOf(kView));
-				}
-				engineCall();
+				if (cpuWater)
+					Refusals().Report(std::format("a CPU-driven frame's {} batch", NameOf(view)), "the water family cannot draw");
 				return;
 			}
-			// The main camera's batch is computed from the tracked water shapes, not from the engine's registrations.
-			static REL::Relocation<void**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
-			const bool fromScene = a_accumulator == *mainAccumulator;
-			std::optional<::RenderGraph::Engine::Native::WorldPass::Scope> world;
-			if (fromScene)
-				world.emplace(kView == View::Mask ? ::RenderGraph::Engine::Native::WorldPass::Point::WaterMask : ::RenderGraph::Engine::Native::WorldPass::Point::WaterSurface);
-			// Claimed water leaves the engine's batch empty: then there is nothing to compute, and the engine's call draws nothing.
-			const auto hasPasses = [&] {
-				if (!fromScene)
-					return BatchHasPasses(a_accumulator, a_first, a_last, a_group);
-				const Native::BatchInputs scene{ .view = kView, .accumulator = static_cast<RE::BSShaderAccumulator*>(a_accumulator), .first = a_first, .last = a_last, .group = a_group };
-				return Native::SceneHasPasses(scene);
-			};
-			if (!cpuWater && !hasPasses()) {
-				engineCall();
+			const ::RenderGraph::Engine::Native::WorldPass::Scope world(
+				view == View::Mask ? ::RenderGraph::Engine::Native::WorldPass::Point::WaterMask : ::RenderGraph::Engine::Native::WorldPass::Point::WaterSurface);
+			Native::BatchInputs inputs{ .view = view, .first = a_batch.first, .last = a_batch.last, .group = a_batch.group };
+			// Claimed water leaves nothing to compute.
+			if (!cpuWater && !Native::SceneHasPasses(inputs))
 				return;
-			}
 			Family::BeginBatch();
 			Run run;
-			run.view = kView;
-			std::uint32_t depthFormat = 0;
-			if (!CurrentShape(a_accumulator, kView, run, depthFormat) || !WaterDraws::CanTake(kView)) {
-				if (cpuWater) {
-					static std::atomic<bool> logged{ false };
-					if (!logged.exchange(true))
-						logger::warn("[DCLF] water: a CPU-driven frame's {} batch is not the water family's yet; its DCLF water is not drawn that frame", NameOf(kView));
-				}
+			run.view = view;
+			if (!ReadInputs(view, run, inputs.depthFormat) || !WaterDraws::CanTake(view)) {
+				if (cpuWater)
+					Refusals().Report(std::format("a CPU-driven frame's {} batch", NameOf(view)), "the water family does not take it yet");
 				WaterDraws::Keep(std::move(run.owners));
-				engineCall();
 				return;
 			}
 			// The sun's shadow record is the frame's, so it is read once per batch rather than per draw.
 			static Deferred::DirectionalShadowLightData directionalShadow{};
 			if (globals::deferred)
 				globals::deferred->GetDirectionalShadowLightData(directionalShadow);
-			const Native::BatchInputs inputs{ .view = kView,
-				.accumulator = static_cast<RE::BSShaderAccumulator*>(a_accumulator),
-				.first = a_first,
-				.last = a_last,
-				.group = a_group,
-				.depthFormat = depthFormat,
-				.directionalShadow = &directionalShadow,
-				.physSky = run.physSky };
+			inputs.directionalShadow = &directionalShadow;
+			inputs.physSky = run.physSky;
 			std::vector<Draw> draws;
 			Family::Owners owners;
 			std::string why;
-			if (!(fromScene ? Native::BuildScene(inputs, draws, owners, why) : Native::BuildBatch(inputs, draws, owners, why))) {
-				// The batch's water reaches the engine, which draws it or, under the flush latch, skips it.
-				Refusals().Report(std::format("a {} batch's water", NameOf(kView)), why);
-				SubmitDraws(run, {}, std::move(owners), cpuWater, cpuVariant);
-				engineCall();
-				return;
+			if (!Native::BuildScene(inputs, draws, owners, why)) {
+				Refusals().Report(std::format("a {} batch's water", NameOf(view)), why);
+				draws.clear();
 			}
-			if (!a_engine) {
-				SubmitDraws(run, std::move(draws), std::move(owners), cpuWater, cpuVariant);
-				return;
-			}
-			auto detached = Native::DetachBatch(inputs);
 			SubmitDraws(run, std::move(draws), std::move(owners), cpuWater, cpuVariant);
-			(*a_engine)();
-			Native::Reattach(detached);
 		}
-
-		/** @brief The engine's water batch call (BatchPoint). */
-		template <View kView, std::uint32_t kSite>
-		struct WaterBatch
-		{
-			static void thunk(void* a_accumulator, std::uint32_t a_first, std::uint32_t a_last, std::uint32_t a_flags, std::int32_t a_group)
-			{
-				const std::function<void()> engine = [&] { func(a_accumulator, a_first, a_last, a_flags, a_group); };
-				BatchPoint<kView, kSite>(a_accumulator, a_first, a_last, a_group, &engine);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/**
-		 * @brief FinishAccumulating's check for water mask passes. When DCLF draws every water shape, the engine holds none and would skip
-		 * the mask block, and with it DCLF's mask epoch. The block then runs with an empty engine batch.
-		 */
-		struct MaskPassesCheck
-		{
-			static bool thunk(void* a_batchRenderer, std::uint32_t a_first, std::uint32_t a_last)
-			{
-				return func(a_batchRenderer, a_first, a_last) || Indirect::MaskBatchWanted(a_batchRenderer);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
 	}
 
-	void NativeMaskBatch(RE::BSShaderAccumulator* a_accumulator)
+	void NativeMaskBatch()
 	{
 		// The pre-resolve's RenderBatches of the Stencil technique (SE 99938 +0x4A6, AE 106583 +0x492).
-		BatchPoint<View::Mask, kMaskSite>(a_accumulator, 0x5c00006d, 0x5c000070, -1, nullptr);
+		BatchPoint({ View::Mask, 0x5c00006d, 0x5c000070 }, true);
 	}
 
 	void NativeSurfaceBatch(RE::BSShaderAccumulator* a_accumulator)
@@ -364,42 +210,8 @@ namespace DCLF::Features::Water
 		// Geometry group 10 first when it is a batch, not a pass list (SE 99939 +0x146, AE 106584 +0x143): it holds the wading surface.
 		const auto* batchRenderer = a_accumulator->GetRuntimeData()->batchRenderer;
 		if (const auto* group = batchRenderer ? batchRenderer->geometryGroups[10] : nullptr; group && !(group->flags & 1))
-			BatchPoint<View::Surface, kGroup10Site>(a_accumulator, 1, 0x5c006074, 10, nullptr);
+			BatchPoint({ View::Surface, 1, 0x5c006074, 10 }, false);
 		// The post-resolve's RenderBatches of the water techniques (SE 99939 +0x164, AE 106584 +0x161).
-		BatchPoint<View::Surface, kSurfaceSite>(a_accumulator, 0x5c000071, 0x5c006071, -1, nullptr);
-	}
-
-	void PreflightHooks()
-	{
-		if (!Enabled())
-			return;
-		const bool known = Address::kMaskBatch.Known() && Address::kSurfaceBatch.Known();
-		HookSites::RequireKnown("the water batches", known);
-		if (!known)
-			return;
-		HookSites::RequireCall("the water mask batch (FinishAccumulating's RenderBatches of the Stencil technique)", REL::Offset(Address::kMaskBatch).address());
-		HookSites::RequireCall("the water batch (FinishAccumulatingPostResolveDepth's RenderBatches of the water techniques)",
-			REL::Offset(Address::kSurfaceBatch).address());
-		if (Address::kMaskPassesCheck.Known())
-			HookSites::RequireCall("the water mask passes check (FinishAccumulating, before the mask block)", REL::Offset(Address::kMaskPassesCheck).address());
-		if (Address::kGroup10Batch.Known())
-			HookSites::RequireCall("geometry group 10's batch (FinishAccumulatingPostResolveDepth, before the water)", REL::Offset(Address::kGroup10Batch).address());
-	}
-
-	bool InstallHooks()
-	{
-		if (!Address::kMaskBatch.Known() || !Address::kSurfaceBatch.Known()) {
-			logger::warn("[DCLF] water: this runtime has no address for the water batches; the water stays the engine's");
-			return false;
-		}
-		stl::write_thunk_call<WaterBatch<View::Mask, kMaskSite>>(REL::Offset(Address::kMaskBatch).address());
-		if (Address::kMaskPassesCheck.Known())
-			stl::write_thunk_call<MaskPassesCheck>(REL::Offset(Address::kMaskPassesCheck).address());
-		stl::write_thunk_call<WaterBatch<View::Surface, kSurfaceSite>>(REL::Offset(Address::kSurfaceBatch).address());
-		if (Address::kGroup10Batch.Known())
-			stl::write_thunk_call<WaterBatch<View::Surface, kGroup10Site>>(REL::Offset(Address::kGroup10Batch).address());
-		Family::AddSetup("water", [] { return WaterDraws::Setup(); });
-		logger::info("[DCLF] water: hooks installed (the water mask check and batch, geometry group 10 and water batches)");
-		return true;
+		BatchPoint({ View::Surface, 0x5c000071, 0x5c006071 }, true);
 	}
 }

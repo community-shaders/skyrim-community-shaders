@@ -333,7 +333,7 @@ namespace DCLF
 			for (std::size_t d = 0; d < Extensions::kDrawFamilies; ++d) {
 				if (!a_shape.faces[d].pipeline.valid())
 					continue;
-				// The family's face names nothing when the face is not drawn or the engine draws the family.
+				// The family's face names nothing when the face or the family is not drawn.
 				const auto& entry = Extensions::DrawFamilies()[d];
 				auto& written = state.faces[d];
 				if (!a_rows || !view || (*a_rows)[d].empty()) {

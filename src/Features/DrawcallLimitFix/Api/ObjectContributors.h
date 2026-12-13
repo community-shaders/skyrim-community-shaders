@@ -258,14 +258,11 @@ namespace DCLF::Api
 	/** @brief Size of the feature block in the shading row and object record. Frozen by DCLFObjects.hlsli. */
 	inline constexpr std::uint32_t kShadingBlockWords = 8;
 
-	/**
-	 * @brief A Lighting VS PerGeometry variable supplied from the feature block.
-	 * Only the first `compared` floats are checked by capture parity, because the rest depend on native draw order.
-	 */
+	/** @brief A Lighting VS PerGeometry variable supplied from the feature block. */
 	struct ShadingVariable
 	{
 		std::uint32_t variable = 0;
-		std::uint8_t firstWord = 0, floats = 0, compared = 0;
+		std::uint8_t firstWord = 0, floats = 0;
 	};
 
 	/**

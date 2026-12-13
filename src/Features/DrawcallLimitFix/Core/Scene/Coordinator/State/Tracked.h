@@ -29,8 +29,6 @@ namespace DCLF::Scene
 			std::int32_t ancestorValue = -1;
 			RE::NiNode* categoryNode = nullptr;
 			Ineligible parentReason = Ineligible::None;
-			std::uint32_t trackedFrame = 0;
-			TrackSource trackedBy = TrackSource::AttachEvent;
 
 			/**
 			 * @brief A cached negative verdict, checked in full against its witnesses each evaluation. A stale negative would leave an object
@@ -80,7 +78,7 @@ namespace DCLF::Scene
 			// Resolved once by the walk.
 			Api::EntryClass entryClass = Api::EntryClass::None;
 			bool entryClassResolved = false;
-			// Its component's next event rewrites it. Refused: none is promised, so the engine draws it meanwhile.
+			// Its component's next event rewrites it. Refused: none is promised, and it is not drawn meanwhile.
 			bool streamWaiting = false;
 			bool streamRefused = false;
 			RE::NiPointer<RE::NiNode> sourceRef;
@@ -102,7 +100,6 @@ namespace DCLF::Scene
 			// Kept apart from listedRoot, which is cleared when the entry is unlisted.
 			const RE::NiAVObject* entryRoot = nullptr;
 			bool sunEntryResolved = false;
-			const RE::NiAVObject* lightRoot = nullptr;
 			// Lives and dies with the base.
 			std::uint32_t layerSlot = kNoObjectSlot;
 			Derived layerDerived;

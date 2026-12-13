@@ -84,7 +84,7 @@ namespace DCLF::Api
 
 	/**
 	 * @brief A constant buffer another CS feature binds per draw. What the main pass has bound there belongs to the last drawn object.
-	 * So frame blocks never mirror it and capture checks skip it. Declaration only, nothing is called.
+	 * So frame blocks never mirror it. Declaration only, nothing is called.
 	 */
 	struct PerDrawBuffer
 	{

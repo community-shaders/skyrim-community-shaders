@@ -1112,7 +1112,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		/**
 		 * @brief A decal's group as GetRenderPasses gives it: 2 for an opaque decal (hint 2), 3 for a blended one (hint 3), 0 for anything
 		 * else. The engine draws both groups after every plain batch: a face's paint, brows and hairline over the face, a blade's blood
-		 * over the blade. A Lighting decal (DCLF's world rule, PrimaryCull) is blended when its material alpha is below one or the alpha
+		 * over the blade. A Lighting decal (DCLF's world rule, MembershipPass) is blended when its material alpha is below one or the alpha
 		 * property blends; a refracting one is one Utility pass instead. An Effect decal (AE 0x1414bd890) is blended when the alpha property
 		 * blends, nothing else counts; kTempRefraction with kDynamicDecal makes no pass.
 		 */

@@ -8,11 +8,44 @@
 #include "Snapshot/Publication.h"
 
 #include "Deferred.h"
+#include "DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
+#include "DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
+#include "DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
+#include "DrawcallLimitFix/Core/Render/CameraCuts.h"
+#include "DrawcallLimitFix/Core/Shading/MaterialSources.h"
+#include "DrawcallLimitFix/Core/Shading/MaterialWrites.h"
+#include "DrawcallLimitFix/Diagnostics/Hooks.h"
+#include "DrawcallLimitFix/Diagnostics/PlayerParity.h"
+#include "DrawcallLimitFix/Diagnostics/Reports/FrameSummary.h"
+#include "DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
+#include "DrawcallLimitFix/Diagnostics/TestHarness.h"
+#include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
+#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
+#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
+#include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DeclaredTargets.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
+#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
+#include "Features/DrawcallLimitFix/Core/Render/FrameTicket.h"
+#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
+#include "Features/DrawcallLimitFix/Features/FeatureList.h"
+#include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
+#include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
+#include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
+#include "Features/DrawcallLimitFix/Schedule/Schedule.h"
+#include "Features/Skylighting.h"
 #include "HangWatchdog.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "RenderGraph/Backend.h"
-#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderDepth.h"
@@ -20,41 +53,9 @@
 #include "RenderGraph/Engine/Native/WaterEffects.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
-#include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
-#include "Snapshot/CopyGroup.h"
-#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameTicket.h"
-#include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Features/FeatureList.h"
-#include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
-#include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
-#include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
-#include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
-#include "Features/DrawcallLimitFix/Schedule/Schedule.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
-#include "DrawcallLimitFix/Core/Gpu/WriterPublish.h"
-#include "DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "DrawcallLimitFix/Diagnostics/PlayerParity.h"
-#include "DrawcallLimitFix/Diagnostics/Reports/FrameSummary.h"
-#include "DrawcallLimitFix/Core/Shading/MaterialWrites.h"
-#include "DrawcallLimitFix/Core/Shading/MaterialSources.h"
-#include "DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
-#include "DrawcallLimitFix/Diagnostics/TestHarness.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DeclaredTargets.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
-#include "Features/Skylighting.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 #include "ShaderCache.h"
+#include "Snapshot/CopyGroup.h"
 #include "TextureStreaming/Streamer.h"
 
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
@@ -66,7 +67,6 @@
 #include "DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatches.h"
-#include "DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "DrawcallLimitFix/Diagnostics/ReplayCapture/ReplayCapture.h"
 #include "DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
@@ -80,7 +80,6 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
 #include "DrawcallLimitFix/Core/Engine/Capture/ConstantMirror.h"
-#include "DrawcallLimitFix/Diagnostics/Scene/CaptureParity.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
@@ -217,8 +216,6 @@ void DrawcallLimitFix::PostPostLoad()
 	DCLF::SceneTracker::Get().Install();
 	DCLF::Scene::InstallSceneEvents();
 	DCLF::WriterPublish::Install();
-	// Where the set's members' passes are withheld from the views DCLF draws.
-	DCLF::PassCapture::Get().Install();
 	// After every load, the loading menu stays up until DCLF draws the load's objects.
 	DCLF::LoadHold::Install();
 	// The features' early engine hooks, which must go in before DCLF's own engine side reads what they change,
@@ -229,9 +226,7 @@ void DrawcallLimitFix::PostPostLoad()
 	// Built now, so the render thread's first frame does not pay for it.
 	(void)DCLF::MaterialSources::FramePSFloats();
 	(void)DCLF::MaterialSources::FrameVSFloats();
-	// The shadow sources' hooks, source by source. The point culls write NiNode's OnVisible slot before the primary cull reads it.
-	DCLF::Extensions::InstallSourceHooks(DCLF::Features::List());
-	DCLF::PrimaryCull::Get().Install();
+	DCLF::EntryOwnership::Get().Install();
 	// The features' extension points and engine hooks, then the integrations'. Registered before DCLF's threads start and read-only after.
 	DCLF::Extensions::InstallFeatures(DCLF::Features::List(), DCLF::Integrations::List(), DCLF::Schedule::Frame());
 	// DCLF's scene is a fragment source of the frame revision, like any other client. Its segments become lane-only build epochs
@@ -345,29 +340,24 @@ void DrawcallLimitFix::Hooks::Main_Update_Entry::thunk(void* a_stages)
 {
 	func(a_stages);
 	if (globals::features::drawcallLimitFix.installed)
-		DCLF::PrimaryCull::Get().AtUpdateEntry();
+		DCLF::EntryOwnership::Get().AtUpdateEntry();
 }
 
-std::int64_t DrawcallLimitFix::Hooks::Main_Draw_Early::thunk(void* a_main)
+std::int64_t DrawcallLimitFix::Hooks::Main_Draw_Early::thunk(void*)
 {
-	// Native runs Main::SetupSunAndSky's game half in the capture (Native/WaterEffects.h), and draws the water work the capture queued
-	// here, where Main::Draw would have called RenderWaterEffects: nothing in between draws in native.
+	// Main::SetupSunAndSky's game half ran in the capture (Native/WaterEffects.h). The water work the capture queued is drawn here, where
+	// Main::Draw would have called RenderWaterEffects: nothing in between draws.
 	// A routed update's game half (Native::Scene::PrepareFrame) makes DCLF's ticket only: its render half and the water work run at the
 	// render's start (Native::Scene::RecordFrame).
 	namespace Water = RenderGraph::Engine::Native::WaterEffects;
-	if (Water::Owns()) {
-		if (RenderGraph::Engine::Native::Scene::InGameHalf()) {
-			if (globals::features::drawcallLimitFix.installed)
-				DCLF::FrameDriver::Get().SceneGameStart();
-		} else {
-			globals::features::drawcallLimitFix.BeginSceneFrame();
-			Water::Render();
-		}
-		return static_cast<std::int64_t>(Water::SunAndSkyResult());
+	if (RenderGraph::Engine::Native::Scene::InGameHalf()) {
+		if (globals::features::drawcallLimitFix.installed)
+			DCLF::FrameDriver::Get().SceneGameStart();
+	} else {
+		globals::features::drawcallLimitFix.BeginSceneFrame();
+		Water::Render();
 	}
-	const auto result = func(a_main);
-	globals::features::drawcallLimitFix.BeginSceneFrame();
-	return result;
+	return static_cast<std::int64_t>(Water::SunAndSkyResult());
 }
 
 void DrawcallLimitFix::BeginSceneFrame()
@@ -500,20 +490,9 @@ void DrawcallLimitFix::Hooks::Main_RenderDepth::thunk(bool a_firstPerson, bool a
 {
 	auto& passes = DCLF::ShellState::Passes();
 	passes.inDepthPass = true;
-	passes.depthControlDriven = a_a2;
 	// CS's frame does Main::RenderDepth's work itself; the engine's function is not entered.
 	RenderGraph::Engine::Native::RenderDepth(a_firstPerson, a_a2);
 	passes.inDepthPass = false;
-}
-
-void DrawcallLimitFix::Hooks::Main_RenderDepth_WorldDrawn::thunk(void* a_accumulator, bool a_a2)
-{
-	func(a_accumulator, a_a2);
-	if (!DCLF::ShellState::Passes().inDepthPass)
-		return;
-	globals::features::drawcallLimitFix.DepthPassDrawn();
-	// DCLF's epoch leaves the context's bindings to the engine's state tracking, so rebind its targets for the rest of the pass.
-	CS_ENGINE_READ(Shaders, CapturePoint, globals::game::stateUpdateFlags)->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
 }
 
 void DrawcallLimitFix::DepthPassDrawn()
@@ -524,18 +503,10 @@ void DrawcallLimitFix::DepthPassDrawn()
 	DCLF::FrameDriver::Get().DepthCommitted();
 }
 
-template <int N>
-void DrawcallLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::BSRenderPass* a_pass, std::uint32_t a_technique, bool a_alphaTest, std::uint32_t a_renderFlags)
-{
-	DCLF::Diagnostics::Notify(DCLF::Diagnostics::NativePassOffered{ a_pass, a_technique, DCLF::ShellState::Passes().inDepthPass });
-	func(a_pass, a_technique, a_alphaTest, a_renderFlags);
-}
-
 namespace
 {
 	// Hooks::Install's sites. Preflight checks the same ones.
 	std::uintptr_t DepthPassSite() { return REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x395, 0x395, 0x3B3); }
-	std::uintptr_t WorldDrawnSite() { return REL::RelocationID(100421, 107139).address() + REL::Relocate(0x18E, 0x1AA); }
 	std::uintptr_t ScenePhaseSite() { return REL::RelocationID(35560, 36559).address() + 0xD3; }
 	std::uintptr_t PrecipitationMaskSite() { return REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x3A1, 0x3A1, 0x3BF); }
 }
@@ -544,43 +515,22 @@ void DrawcallLimitFix::Hooks::Preflight()
 {
 	// Chained, so another plugin's target, such as Terrain Blending's or ShadowBoost's, runs before or around DCLF's thunk. The depth
 	// pass and the first call are skipped on native paths, and a hook there with them.
-	// DCLF cannot run without any of these: the depth pass and its commit point, the frame's start, and Main::Update's entry.
+	// DCLF cannot run without any of these: the depth pass, the frame's start, and Main::Update's entry.
 	DCLF::HookSites::RequireSkippingCall("Main::Draw's depth pass call", DepthPassSite(), "in graph mode");
-	DCLF::HookSites::RequireCall("Main::RenderDepth's world-drawn call", WorldDrawnSite());
-	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "while CS owns the water effects");
+	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "in graph mode");
 	// On frames DCLF drew the mask the engine's call is skipped, and any hook another plugin put there with it. Skylighting, which
 	// drives the mask itself, takes the call instead.
 	if (!globals::features::skylighting.loaded)
 		DCLF::HookSites::RequireSkippingCall("Main::Draw's precipitation mask call", PrecipitationMaskSite(), "on frames DCLF drew the mask");
-	DCLF::PassCapture::Preflight();
-	DCLF::PrimaryCull::Preflight();
 }
 
 void DrawcallLimitFix::Hooks::Install()
 {
-	// The diagnostics' sites may already be redirected by another plugin, so only check for a CALL rel32, as write_thunk_call needs.
-	const auto isCall = [](std::uintptr_t a_site) { return *reinterpret_cast<const std::uint8_t*>(a_site) == 0xE8; };
 	// The main camera's depth pass, hooked where Terrain Blending hooks it.
 	stl::write_thunk_call<Main_RenderDepth>(DepthPassSite());
-	// Main::RenderDepth's call of RenderFirstPersonView_End, SE +0x18E and AE +0x1AA.
-	stl::write_thunk_call<Main_RenderDepth_WorldDrawn>(WorldDrawnSite());
-	logger::info("[DCLF] Z-prepass hook installed inside Main::RenderDepth, after the world's depth draws");
-	// Light Limit Fix's RenderPass3 site, the plain pass list loop: SE FUN_1413090c0, AE FUN_1414f4f20.
-	if (const auto site = REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED); isCall(site))
-		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<1>>(site);
-	if (const auto site = REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F); isCall(site))
-		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<2>>(site);
-	// A geometry group's pass list (AE FUN_1414f19d0), where terrain LOD's colour passes are drawn. AE inlines the plain-list loop there.
-	// SE calls FUN_1413090c0 instead, which the RenderPassImmediately<1> hook already covers, so there is no SE address. A diagnostics observer.
-	if (DCLF::Engine::Address::kGeometryGroupDraw.Known()) {
-		if (const auto site = REL::Offset(DCLF::Engine::Address::kGeometryGroupDraw).address(); isCall(site))
-			stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<3>>(site);
-		else
-			logger::warn("[DCLF] the geometry groups' pass draw is not a call; the diagnostics do not see their passes");
-	}
 	stl::write_thunk_call<Main_Draw_Early>(ScenePhaseSite());
 	logger::info("[DCLF] scene phase hook installed on Main::Draw");
-	// The stood-in roots' kAccumulated, written at Main::Update's entry. The hook is a detour on the function Main::Update's first
+	// The owned roots' kAccumulated, written at Main::Update's entry. The hook is a detour on the function Main::Update's first
 	// call goes to, which has no other caller, so a plugin's hook on the call itself (ShadowBoost's, .NET Script Framework's frame
 	// event, which rewrites the call into a jump) stays outside it.
 	// Without this hook nothing takes the decoder's write lists, which stalls the retirement chain and keeps every released engine reference.
@@ -630,7 +580,7 @@ void DrawcallLimitFix::BeginNativeRenderHalf()
 	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::SceneFrame);
 	WatchScenePump();
 	DCLF::FrameDriver::Get().SceneRenderStart();
-	DCLF::PrimaryCull::Get().BeginDrawnCamera();
+	DCLF::CameraCuts::NoteDrawn();
 }
 
 std::shared_ptr<const void> DrawcallLimitFix::NativeGameTicket() const
@@ -648,12 +598,6 @@ void DrawcallLimitFix::OnNativeGameHalfEnd()
 {
 	if (installed)
 		DCLF::FrameDriver::Get().GameHalfEnd();
-}
-
-void DrawcallLimitFix::OnNativeLightingDraw(RE::BSRenderPass* a_pass, std::uint32_t a_renderFlags)
-{
-	if (installed)
-		DCLF::FrameDriver::Get().NativeLightingDraw(a_pass, a_renderFlags);
 }
 
 void DrawcallLimitFix::BeforeOpaquePass()
@@ -984,16 +928,12 @@ void DrawcallLimitFix::PostSetupResources()
 
 void DrawcallLimitFix::OnMap(ID3D11Resource* a_resource, void* a_data)
 {
-	if (DCLF::CaptureParity::Enabled())
-		DCLF::CaptureParity::Get().OnMap(a_resource, a_data);
 	if (auto& mirror = DCLF::ConstantMirror::Get(); mirror.Any())
 		mirror.OnMap(a_resource, a_data);
 }
 
 void DrawcallLimitFix::OnUnmap(ID3D11Resource* a_resource)
 {
-	if (DCLF::CaptureParity::Enabled())
-		DCLF::CaptureParity::Get().OnUnmap(a_resource);
 	if (auto& mirror = DCLF::ConstantMirror::Get(); mirror.Any())
 		mirror.OnUnmap(a_resource);
 }

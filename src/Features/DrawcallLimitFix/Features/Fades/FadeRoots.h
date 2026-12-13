@@ -53,8 +53,8 @@ namespace DCLF::Scene
 	/** @brief Must be registered last of the coordinator components. */
 	Api::CoordinatorComponent FadeRootComponent();
 
-	/** @brief Admitted roots the primary cull stands in for. */
-	std::size_t FadeRootsStoodIn();
+	/** @brief Owned roots. */
+	std::size_t OwnedFadeRoots();
 
 	void OwnerLines(const Api::CoordinatorComponentContext& a_context, std::string& a_text);
 

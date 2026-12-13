@@ -40,8 +40,6 @@ namespace DCLF
 			if (!a.used)
 				continue;
 			text += fmt::format("[DCLF] {} epochs: {} committed the payload built ahead with their publication\n", kNames[i], a.used);
-			if (i == kAsyncZPrepass)
-				text += fmt::format("[DCLF] frame slots supplied from an earlier capture (6e E5): {}\n", std::exchange(impl->frameSlotsCarried, 0));
 			a = {};
 		}
 		return text;

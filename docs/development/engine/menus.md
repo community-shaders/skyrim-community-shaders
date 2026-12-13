@@ -54,7 +54,7 @@ In order:
 4. Scheme 4 with a loading model: `FUN_1408d2f80`. With keepDepth: a cull of the root into the depth accumulator (+0x18) and
    `StartAccumulating(cam, acc+0x18, flags | 0x20)` with depth mode 3.
 5. A cull of the root into the colour accumulator (+0x10) (`BSCullingProcess::Process`): this is where the passes reach
-   `BSBatchRenderer::RegisterPass`, so where DCLF's `PassCapture` would withhold them.
+   `BSBatchRenderer::RegisterPass`.
 6. **Stencil mode 2, ref 0xFF** (write bit 0, ALWAYS REPLACE; RSS +0x90 / +0x94).
 7. With TAA and scheme 1, 2 or 7: `RT1 = kMOTION_VECTOR` cleared to 0 (`ApplyState`).
 8. Scheme 4: depth kMAIN (CLEAR, or RESTORE with keepDepth), `RT0 = kMAIN` cleared. Other schemes leave RT0 as `UI::Render` bound it.

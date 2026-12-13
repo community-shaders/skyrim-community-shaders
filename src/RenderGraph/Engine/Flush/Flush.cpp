@@ -1,7 +1,6 @@
 #include "RenderGraph/Engine/Flush/Flush.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/MainTick.h"
@@ -392,12 +391,12 @@ namespace RenderGraph::Engine::Flush
 
 		/**
 		* @brief Whether a dropped draw in a_site is of grass or tree LOD groups, which nobody draws then: their records are DCLF's, and the
-		* engine's groups have no GPU buffer. Not while the capture check leaves every pass to the engine.
+		* engine's groups have no GPU buffer.
 		*/
 		bool GroupDraw(const void* a_site)
 		{
 			std::uint64_t id = 0, within = 0;
-			return Tripwire::GameFunction(a_site, id, within) && id == REL::RelocationID(75479, 77265).id() && DCLF::Policy::WithholdFromEngine();
+			return Tripwire::GameFunction(a_site, id, within) && id == REL::RelocationID(75479, 77265).id();
 		}
 
 		/** @brief Whether a game draw outside every draw function is a tap error. On by default; CS_ORG_ENGINE_CENSUS_TAP=0 turns it off. */

@@ -36,11 +36,6 @@ namespace DCLF::HookSites
 	/** @brief A chained JMP rel32 whose thunk skips the jump a_when, like RequireSkippingCall. */
 	void RequireSkippingJump(std::string_view a_name, std::uintptr_t a_site, std::string_view a_when, std::uintptr_t a_target = 0);
 	/**
-	 * @brief A vtable slot whose hook (write_vfunc, which calls the slot's old function on) skips it a_when. The slot must hold a_engine
-	 * (with 0 any function in the game's image) or another module's hook, which is skipped with it and logged.
-	 */
-	void RequireSkippingSlot(std::string_view a_name, std::uintptr_t a_vtable, std::size_t a_index, std::string_view a_when, std::uintptr_t a_engine = 0);
-	/**
 	 * @brief A function whose detour skips the original a_when. An entry that already jumps to another module's hook is taken: the
 	 * detour relocates the jump and calls on through it, and the skip is logged.
 	 */

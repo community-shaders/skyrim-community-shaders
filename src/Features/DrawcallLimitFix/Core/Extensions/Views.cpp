@@ -47,12 +47,10 @@ namespace DCLF::Extensions
 			SetShape(a_entry, a_view.shape);
 			a_entry.life = a_view.life;
 			a_entry.area = a_view.area;
-			a_entry.withholding = a_view.withholding;
 			a_entry.targetImport = a_view.targetImport;
 			a_entry.coveredInitially = a_view.coveredInitially;
 			a_entry.covered = a_view.covered;
 			a_entry.captureRoot = a_view.captureRoot;
-			a_entry.accumulators = a_view.accumulators;
 		}
 
 		/** @brief The set's phases and view bits from its entries. */
@@ -67,7 +65,7 @@ namespace DCLF::Extensions
 			}
 		}
 
-		/** @brief The root views, the decision order with CategoryRoot views first, and the renderer view lists, in slot order. */
+		/** @brief The root views, and the decision order with CategoryRoot views first, in slot order. */
 		void DeriveOrders(ViewSet& a_set)
 		{
 			for (std::size_t v = 0; v < a_set.views.size(); ++v) {
@@ -79,10 +77,6 @@ namespace DCLF::Extensions
 					a_set.rootViews[a_set.rootCount++] = view;
 					a_set.decideOrder[a_set.decideCount++] = view;
 				}
-				if (entry.withholding == Api::ViewWithholding::InMainRenderers)
-					a_set.mainRendererViews[a_set.mainRendererCount++] = view;
-				else
-					a_set.ownRendererViews[a_set.ownRendererCount++] = view;
 			}
 			for (std::size_t v = 0; v < a_set.views.size(); ++v)
 				if (a_set.views[v].phase && a_set.views[v].membership != Api::ViewMembership::CategoryRoot)

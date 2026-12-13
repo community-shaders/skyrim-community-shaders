@@ -82,7 +82,7 @@ namespace DCLF::Extensions
 
 	/** @brief Main thread, from the producer's early hooks. Reports that its early engine hooks are in. */
 	void NoteRootStatesInstalled();
-	/** @brief Main thread, before InstallFeatures. Whether the producer's early hooks are in. The primary cull requires it. */
+	/** @brief Main thread, before InstallFeatures. Whether the producer's early hooks are in. The entry ownership requires it. */
 	bool RootStatesInstalled();
 
 	/** @brief Any thread holding a_tables, never per object. The listed roots, or empty without a producer. */

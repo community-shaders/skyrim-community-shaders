@@ -75,13 +75,13 @@ namespace DCLF::Scene
 		static bool InGameHalf() { return t_gameHalf; }
 		/**
 		 * @brief Whether the caller reads the game half's state: inside native's game half, or on the game thread while the render
-		 * thread runs. Main::Update's DCLF hooks (PrimaryCull::AtUpdateEntry, the tree list loop) run on the game thread outside the
+		 * thread runs. Main::Update's DCLF hooks (EntryOwnership::AtUpdateEntry, the tree list loop) run on the game thread outside the
 		 * game half, and the render side's frame is the render thread's to replace.
 		 */
 		static bool GameSide();
 		/**
 		 * @brief What the frame start installed, as the render side reads it: the publication and its tables, lookups, catalog,
-		 * candidates, light entries and claims. Native's game half installs into FrameView's own members; its frame start ends with
+		 * entry candidates and claims. Native's game half installs into FrameView's own members; its frame start ends with
 		 * a copy for its ticket (TakeInstalledFrame), which the render half adopts (AdoptInstalledFrame). The accessors below read the
 		 * game half's members inside the game half, the adopted frame anywhere else, and the members while none is adopted (guest).
 		 */
@@ -92,10 +92,7 @@ namespace DCLF::Scene
 			std::shared_ptr<const Lookups> lookups;
 			std::shared_ptr<const PipelineCatalog> catalog;
 			std::uint32_t tablesGeneration = 0;
-			std::shared_ptr<const EntrySpace> sunCandidates, lightCandidates;
-			std::uint64_t lightEntriesAppeared = 0;
-			std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> categoryNodes;
-			std::shared_ptr<const ankerl::unordered_dense::set<const RE::NiAVObject*>> lightEntries;
+			std::shared_ptr<const EntrySpace> entryCandidates;
 			std::shared_ptr<const SetSnapshot> claims;
 			ToggleSet toggles{};      // the installed publication's toggles (Toggles::Frame on the render side)
 			bool notDrawing = true;   // NotDrawingYet as the game half left it
@@ -200,7 +197,7 @@ namespace DCLF::Scene
 		void PostAccumulateInputs();
 		/** @brief Render thread, Prepass. Posted latest-wins. */
 		void PostPipelineFrame(const GeometryPort::PipelineFrame& a_frame);
-		/** @brief The first installation applies the claims whole, since the engine's hooks hold none before it. */
+		/** @brief The first installation applies the claims whole, since none is held before it. */
 		void InstallClaims();
 		/** @brief Any thread. Null during a load or before the first installation. Immutable and swapped whole. */
 		std::shared_ptr<const SetSnapshot> FrameClaims() const { return RenderSide() ? std::atomic_load(&renderClaims) : std::atomic_load(&frameClaims); }
@@ -208,7 +205,7 @@ namespace DCLF::Scene
 		const ScenePublication* InstalledPublication() const { return RenderSide() ? renderFrame->publication.get() : installed.get(); }
 		/**
 		 * @brief True before DCLF's first covered frame, and after an adoption stopped it (StopDrawing) until its next covered frame.
-		 * Its epochs draw nothing then, and the engine draws the scene. While DCLF draws the claims stay: the adopted snapshot stays
+		 * Its epochs draw nothing then. While DCLF draws the claims stay: the adopted snapshot stays
 		 * in use until a Begin adopts a newer current one. The render side reads its adopted frame's value; a stop it asked after
 		 * that frame's game half counts at once.
 		 */
@@ -242,23 +239,7 @@ namespace DCLF::Scene
 		const FrameCapture& GetFrameCapture() const { return frameCapture; }
 		/** @brief 0 before the first. Moves on a slot table reset or InvalidateVerdicts. */
 		std::uint32_t GetTablesGeneration() const { return RenderSide() ? renderFrame->tablesGeneration : frameTablesGeneration; }
-		std::shared_ptr<const EntrySpace> GetSunCandidates() const { return RenderSide() ? renderFrame->sunCandidates : frameSunCandidates; }
-		/** @brief Entries whose every tracked geometry is a table object, so DCLF can take them out of the point lights' culls. */
-		std::shared_ptr<const EntrySpace> GetLightCandidates() const { return RenderSide() ? renderFrame->lightCandidates : frameLightCandidates; }
-		/** @brief An entry LocalLightCull cut for holding no geometry is judged again when this moves. */
-		std::uint64_t GetLightEntriesAppeared() const { return RenderSide() ? renderFrame->lightEntriesAppeared : frameLightEntriesAppeared; }
-		/** @brief Written only at frame start, from the publication log. */
-		bool IsLightEntry(const RE::NiAVObject* a_node) const
-		{
-			if (RenderSide())
-				return renderFrame->lightEntries && renderFrame->lightEntries->contains(a_node) && !IsCategoryNode(a_node);
-			return frameLightEntrySet.contains(a_node) && !IsCategoryNode(a_node);
-		}
-		bool IsCategoryNode(const RE::NiAVObject* a_node) const
-		{
-			const auto& nodes = RenderSide() ? renderFrame->categoryNodes : frameCategoryNodes;
-			return nodes && nodes->contains(static_cast<RE::NiNode*>(const_cast<RE::NiAVObject*>(a_node)));
-		}
+		std::shared_ptr<const EntrySpace> GetEntryCandidates() const { return RenderSide() ? renderFrame->entryCandidates : frameEntryCandidates; }
 		/** @brief Made by the scene lane and immutable. */
 		const Lookups& GetLookups() const
 		{
@@ -280,15 +261,13 @@ namespace DCLF::Scene
 		 * Everything else arrives as a message.
 		 */
 		void BeginFrame();
-		/** @brief Render thread, EarlyPrepass. Reads nothing of the coordinator's, since a scene pass may be running. */
-		void PrepareAccumulatePhase();
 		/** @brief Render thread, or any thread between commits. */
 		std::uint8_t SetPhasesOf(std::int32_t a_object) const
 		{
 			const auto& phases = View().setPhases;
 			return a_object >= 0 && static_cast<std::size_t>(a_object) < phases.size() ? phases[a_object] : std::uint8_t{ 0 };
 		}
-		/** @brief An occlusion map DCLF draws leaves joining objects out, and the engine's cull is no fallback for them. */
+		/** @brief An occlusion map DCLF draws leaves joining objects out, and nothing else draws them. */
 		std::uint32_t SetLacking(std::uint8_t a_phase) const
 		{
 			const auto& lacking = Extensions::ResolvedViewBits().lackingPhases;
@@ -296,15 +275,10 @@ namespace DCLF::Scene
 			return a_phase && a_phase == lacking[0] ? frameLackingCount[0] : a_phase && a_phase == lacking[1] ? frameLackingCount[1] : lod ? frameLackingCount[2] : 0u;
 		}
 		/** @brief Render thread. Posted latest-wins for the next scene pass. */
-		void SetStandInRoots(const std::vector<Api::StandInRoot>& a_roots)
+		void PostOwnedRoots(const std::vector<const void*>& a_roots)
 		{
 			// No wake. The frame's next pass takes it.
-			channels.standInRootsPosted.Post(std::make_unique<std::vector<Api::StandInRoot>>(a_roots));
-		}
-		/** @brief A claimed geometry stays alive, because the retirement chain keeps what a held publication names. */
-		bool HeldByInstalled(const RE::BSGeometry* a_geometry) const
-		{
-			return installed && installed->claims && installed->claims->phases.contains(a_geometry);
+			channels.ownedRootsPosted.Post(std::make_unique<std::vector<const void*>>(a_roots));
 		}
 		/** @brief How many references the held category captures pin each of a_keys. Tells DCLF's holds from the engine's. */
 		void CapturePinsOf(std::span<const void* const> a_keys, std::span<std::uint32_t> a_counts) const
@@ -342,7 +316,6 @@ namespace DCLF::Scene
 		/** @brief Call when a classification toggle changes or the feature comes back on. */
 		void RequestVerdictsInvalidated() { ++verdictsRequested; }
 		std::vector<ShadingItem> PeekShadingItems() const;
-		void DeliverPrimaryNotes();
 
 	private:
 		Channels& channels = Channels::Get();
@@ -381,18 +354,15 @@ namespace DCLF::Scene
 		std::uint64_t ancestorMapPostedGeneration = ~0ull;  // render thread: the ancestor map's generation last posted
 		// The first frame after a load catches up every switch and forces a category capture.
 		bool categoryCapturePending = false;
-		std::shared_ptr<const EntrySpace> frameSunCandidates, frameLightCandidates;
-		std::uint64_t frameLightEntriesAppeared = 0;
+		std::shared_ptr<const EntrySpace> frameEntryCandidates;
 		std::uint32_t frameTablesGeneration = 0;  // GetTablesGeneration
 		std::vector<const RE::NiAVObject*> frameSwitchChanges;
 		bool frameSwitchResync = true;
-		bool switchResyncNext = false;  // NoteLoadingScreen: PrimaryCull rereads every switch from the next frame start
+		bool switchResyncNext = false;  // NoteLoadingScreen: EntryOwnership rereads every switch from the next frame start
 		std::vector<std::shared_ptr<const void>> frameRetiredImports;
 		std::vector<std::shared_ptr<const PlacementPlan>> framePlans;
 		std::vector<ShadingItem> frameShading;
 		std::vector<std::vector<FadeSeedItem>> frameComponentSeeds;  // by coordinator component
-		ankerl::unordered_dense::set<const RE::NiAVObject*> frameLightEntrySet;
-		std::shared_ptr<const ankerl::unordered_dense::set<RE::NiNode*>> frameCategoryNodes;  // the installed publication's (IsCategoryNode)
 		RE::BSGraphics::BSShaderAccumulator* latchedAccumulator = nullptr;
 		std::shared_ptr<const Lookups> frameLookups;
 		std::shared_ptr<const PipelineCatalog> frameCatalog;
@@ -405,15 +375,11 @@ namespace DCLF::Scene
 		// Render side (native): the installed frame its ticket carried, and its claims for FrameClaims from any thread.
 		std::shared_ptr<const InstalledFrame> renderFrame;
 		std::shared_ptr<const SetSnapshot> renderClaims;
-		// Game half: the light entries' copy for the tickets, made again when the set changed.
-		std::shared_ptr<const ankerl::unordered_dense::set<const RE::NiAVObject*>> lightEntriesCopy;
-		bool lightEntriesChanged = true;
 		// Cursors into the log. The notes cursor never passes the deltas cursor. Null means the log's first node.
 		org::async::PublicationLog<PublicationDeltas>::Node* deltasCursor = nullptr;
 		org::async::PublicationLog<PublicationDeltas>::Node* notesCursor = nullptr;
-		std::vector<std::pair<std::vector<const RE::BSGeometry*>, std::vector<const RE::BSGeometry*>>> installNotes;
+		std::vector<std::vector<const RE::BSGeometry*>> installNotes;
 		bool installPending = false;
-		std::shared_ptr<const SetSnapshot> notedClaims;
 		// Written by the render thread through PublishFrameClaims, read from any thread.
 		std::shared_ptr<const SetSnapshot> frameClaims;
 		std::array<std::uint32_t, 3> frameLackingCount{};

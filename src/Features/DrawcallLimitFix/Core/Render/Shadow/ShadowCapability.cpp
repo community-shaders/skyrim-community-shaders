@@ -37,7 +37,7 @@ namespace DCLF
 			return;
 		auto& pipelines = DrawPipelines::Get();
 		for (std::uint32_t m = 0; m < kShadowModeCount; ++m) {
-			const std::uint32_t renderMode = IsOcclusionMode(m) ? kOcclusionRenderMode : PassCapture::kFirstShadowMode + m;
+			const std::uint32_t renderMode = IsOcclusionMode(m) ? kOcclusionRenderMode : kFirstShadowMode + m;
 			auto& states = readyStates[m];
 			const auto add = [&](const D3D11_RASTERIZER_DESC& a_desc) {
 				if (const std::uint32_t id = pipelines.ShadowRasterStateId(a_desc, renderMode)) {
@@ -66,16 +66,16 @@ namespace DCLF
 		if (!plain)
 			return false;
 		// Cascade c draws into slice c with its clone. Every other view uses depth bias mode 0.
-		const std::uint32_t plainState = EngineRasterStateId(0, 1, 0, 0, PassCapture::kFirstShadowMode + kSunShadowMode);
-		(void)EngineRasterStateId(0, 1, 0, 0, PassCapture::kFirstShadowMode + kParabolicShadowMode);
-		const std::uint32_t unclampedState = EngineRasterStateId(0, 1, 0, 0, PassCapture::kFirstShadowMode + kPlainShadowMode);
+		const std::uint32_t plainState = EngineRasterStateId(0, 1, 0, 0, kFirstShadowMode + kSunShadowMode);
+		(void)EngineRasterStateId(0, 1, 0, 0, kFirstShadowMode + kParabolicShadowMode);
+		const std::uint32_t unclampedState = EngineRasterStateId(0, 1, 0, 0, kFirstShadowMode + kPlainShadowMode);
 		const auto cascadeState = [&](std::uint32_t a_cascade) {
 			if (a_cascade >= ShadowmapRasterizerFix::CascadeCount())
 				return plainState;
 			D3D11_RASTERIZER_DESC desc{};
 			plain->GetDesc(&desc);
 			ShadowmapRasterizerFix::CascadeRasterDesc(desc, a_cascade);
-			return DrawPipelines::Get().ShadowRasterStateId(desc, PassCapture::kFirstShadowMode + kSunShadowMode);
+			return DrawPipelines::Get().ShadowRasterStateId(desc, kFirstShadowMode + kSunShadowMode);
 		};
 		std::vector<ShadowViewLayout> placements;
 		const auto add = [&](std::uint32_t a_mode, std::uint32_t a_target, std::uint32_t a_slice, std::uint32_t a_y, std::uint32_t a_width, std::uint32_t a_height,

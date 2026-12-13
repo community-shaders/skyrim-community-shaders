@@ -4,7 +4,6 @@
 
 namespace DCLF::Diagnostics
 {
-	void InstallFeature();
 	void InstallEngine();
 	void InstallScene();
 	void InstallDraws();

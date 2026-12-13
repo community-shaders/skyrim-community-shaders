@@ -181,8 +181,8 @@ namespace DCLF::Features::Actors
 
 	void RegisterActorRate(Api::InstallContext& a_context)
 	{
-		// Runs last at Main::Update's entry, after the fade writes. Nothing calls it without the primary cull.
-		a_context.RegisterStandInObserver({ .afterWrites = &UpdateActorRate });
+		// Runs last at Main::Update's entry, after the fade writes. Nothing calls it without the entry ownership.
+		a_context.RegisterOwnedRootsObserver({ .afterWrites = &UpdateActorRate });
 		a_context.RegisterReportLines({ .name = "actor rate", .point = Api::ReportPoint::AccumulatedWrites, .text = &ActorRateText });
 	}
 }

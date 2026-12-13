@@ -1,4 +1,4 @@
-// The engine side's calls to the registered stand-in observers.
+// The engine side's calls to the registered owned-roots observers.
 
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
@@ -9,8 +9,8 @@ namespace DCLF::Extensions
 {
 	namespace
 	{
-		// Written once on the main thread by PrimaryCull::Install, before InstallFeatures reads it.
-		bool standInInstalled = false;
+		// Written once on the main thread by EntryOwnership::Install, before InstallFeatures reads it.
+		bool entryOwnershipInstalled = false;
 		// Written once on the main thread by the hidden-node source's install, before InstallFeatures reads it.
 		std::uint32_t hiddenSourceSites = 0;
 		// Per need slot, its channel's index, or ~0u when unbound. Written only at the end of InstallFeatures.
@@ -44,46 +44,32 @@ namespace DCLF::Extensions
 			channels[index].push(a_key);
 	}
 
-	void NoteStandInInstalled() { standInInstalled = true; }
-	bool StandInInstalled() { return standInInstalled; }
+	void NoteEntryOwnershipInstalled() { entryOwnershipInstalled = true; }
+	bool EntryOwnershipInstalled() { return entryOwnershipInstalled; }
 	void NoteHiddenSourceSites(std::uint32_t a_sites) { hiddenSourceSites = a_sites; }
 	std::uint32_t HiddenSourceSites() { return hiddenSourceSites; }
 
-	void StandInRootsChanged(const Api::StandInRootsChange& a_change)
+	void OwnedRootsChanged(const Api::OwnedRootsChange& a_change)
 	{
-		for (const auto& observer : RegisteredStandInObservers())
+		for (const auto& observer : RegisteredOwnedRootsObservers())
 			if (observer.changed)
 				observer.changed(a_change);
 	}
 
-	void StandInRootsCleared()
+	void OwnedRootsUpdateEntry()
 	{
-		for (const auto& observer : RegisteredStandInObservers())
-			if (observer.cleared)
-				observer.cleared();
-	}
-
-	void StandInUpdateEntry()
-	{
-		for (const auto& observer : RegisteredStandInObservers())
+		for (const auto& observer : RegisteredOwnedRootsObservers())
 			if (observer.updateEntry)
 				observer.updateEntry();
 	}
 
-	void StandInAfterWrites()
+	void OwnedRootsAfterWrites()
 	{
-		for (const auto& observer : RegisteredStandInObservers())
+		for (const auto& observer : RegisteredOwnedRootsObservers())
 			if (observer.afterWrites)
 				observer.afterWrites();
 	}
 
-	void StandInStructure(const void* a_parent)
-	{
-		for (const auto& observer : RegisteredStandInObservers())
-			if (observer.structure)
-				observer.structure(a_parent);
-	}
-
-	bool StandInVerdict(const void* a_root) { return IndirectDraws::Get().AccumulatedVerdict(a_root); }
+	bool OwnedRootVerdict(const void* a_root) { return IndirectDraws::Get().AccumulatedVerdict(a_root); }
 	bool ListedVerdictOf(const void* a_root, bool& a_visible) { return IndirectDraws::Get().AccumulatedVerdictOf(a_root, a_visible); }
 }

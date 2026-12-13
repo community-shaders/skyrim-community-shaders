@@ -1,4 +1,4 @@
-// Water reflection update, add-root and face render hooks. Render thread.
+// The water reflection's update and add-root hooks (game half) and its faces' draws (render half).
 
 // ReflectionView.h first, because volk must precede every Vulkan header.
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionView.h"
@@ -6,7 +6,6 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
@@ -31,30 +30,16 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	{
 		namespace Address
 		{
-			inline constexpr Engine::Offset kReflectSky{ { 380026 }, { 508381 } };  // bool: the water reflection draws the sky
 			inline constexpr Engine::Offset kUpdateCall{ { 32174, 0xc1c }, { 31383, 0x8a0 } };  // TESWaterReflections::Update's call
-			inline constexpr Engine::Offset kUpdate{ { 32160 }, { 31373 } };
-			inline constexpr Engine::Offset kOrientCall{ { 107564, 0xe0 }, { 100780, 0xe5 } };  // the face render's FUN_1414ed500(camera, face)
-			inline constexpr Engine::Offset kOrient{ { 107563 }, { 100779 } };
 			// The update's LOD add-roots. AE calls FUN_1405275e0(camera, root). SE calls the shared array append FUN_1401d05c0 directly,
 			// so AddLodRoot's first argument is the array there. It only forwards it.
 			inline constexpr std::array<Engine::Offset, 3> kAddRootCalls{ { { { 32160, 0x29d }, { 31373, 0x28e } }, { { 32160, 0x2b6 }, { 31373, 0x2ae } }, { { 32160, 0x2cf }, { 31373, 0x2ce } } } };
-			inline constexpr Engine::Offset kAddRoot{ { 32258 }, { 15623 } };
 		}
 
-		// Render thread only. The update, the face render and every caller run there (native: the update runs on the game thread, and
-		// the faces are drawn on the render thread from what it recorded).
-		bool inFace = false;
-		std::uint32_t faceMask = 0;
-		bool plain = false;
+		// Set at install, then render thread only.
 		FaceOriented faceOriented = nullptr;
 		RootsOwned rootsOwned = nullptr;
-		std::uint32_t skipRoots = 0;
-		RootStats rootStats;
-		bool installed = false;
-		std::uint64_t facesRendered = 0;
-		// The LOD roots the running or last update added (AddLodRoot). The thread that runs the updates: the game
-		// thread.
+		// The LOD roots the running or last update added (AddLodRoot). Game thread.
 		std::uint32_t updateLodRoots = 0;
 		// The face being drawn's LOD roots. Render thread.
 		std::uint32_t faceLodRoots = kReflectAll;
@@ -62,8 +47,8 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		/** @brief Since the last report. */
 		struct FaceStats
 		{
-			std::uint32_t native = 0, noSky = 0, engine = 0, submitFailed = 0;
-			std::string engineWhy;  // the last reason a face was the engine's
+			std::uint32_t drawn = 0, noSky = 0, left = 0, submitFailed = 0;
+			std::string leftWhy;  // the last reason a face was not drawn, or not whole
 		};
 		FaceStats faceStats;
 
@@ -121,7 +106,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		 * @brief A face's camera without SetFace: the position TESWaterReflections::Update gave the cube camera (its local translate;
 		 * the world transform follows only at SetFace's update), the face's rotation, and the frustum and port the update set.
 		 */
-		Sky::FaceView NativeFace(const CubeView& a_cube, std::uint32_t a_face, const std::array<std::uint32_t, 2>& a_size, ShadowCameras::Camera& a_camera)
+		Sky::FaceView FaceViewOf(const CubeView& a_cube, std::uint32_t a_face, const std::array<std::uint32_t, 2>& a_size, ShadowCameras::Camera& a_camera)
 		{
 			Sky::FaceView view;
 			view.face = a_face;
@@ -139,69 +124,27 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			return view;
 		}
 
-		/** @brief Runs a_update, a TESWaterReflections::Update of a_reflection, with the LOD and tree roots DCLF draws left out. */
-		template <class Fn>
-		void WithOwnedRoots(const void* a_reflection, Fn&& a_update)
-		{
-			updateLodRoots = 0;
-			// Native runs the update on the game thread and records its faces (Native/WaterEffects.h). The roots DCLF draws are decided
-			// when the faces are drawn.
-			if (::RenderGraph::Engine::Native::WaterEffects::Owns()) {
-				a_update();
-				return;
-			}
-			// Flags at +0x10: bit 12 drops the LOD roots, bit 4 adds silhouettes (mode 0x1B). Without bit 12 and bReflectSky (0x1420104e8)
-			// the sky is suppressed (0x19). Only mode 0 is plain.
-			const auto flags = *reinterpret_cast<const std::uint16_t*>(static_cast<const std::byte*>(a_reflection) + 0x10);
-			static const REL::Relocation<const bool*> reflectSky{ REL::Offset(Address::kReflectSky) };
-			const bool silhouettes = (flags >> 4) & 1;
-			const bool noSky = !((flags >> 12) & 1) && !*reflectSky.get();
-			skipRoots = rootsOwned ? rootsOwned(!silhouettes && !noSky) : 0u;
-			++rootStats.updates;
-			rootStats.lodSkipped += (skipRoots & kLodRoots) ? 1u : 0u;
-			rootStats.treeSkipped += (skipRoots & kTreeRoot) ? 1u : 0u;
-			a_update();
-			skipRoots = 0;
-		}
-
-		/** @brief TESWaterReflections::Update (0x140520570) at TESWaterSystem::Update's call. Decides which roots DCLF draws before its add-roots. */
+		/** @brief TESWaterReflections::Update (0x140520570) at TESWaterSystem::Update's call. Its add-roots note theirs from none. */
 		struct Update
 		{
 			static void thunk(void* a_reflection)
 			{
-				WithOwnedRoots(a_reflection, [&] { func(a_reflection); });
+				updateLodRoots = 0;
+				func(a_reflection);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
 		/**
-		 * @brief The add-root at a LOD call site, skipped when DCLF draws that root. The update reaches it only when its bReflectLOD*
-		 * setting is on, so it also notes the root as added.
+		 * @brief The add-root at a LOD call site. The update reaches it only when its bReflectLOD* setting is on, so it notes the root.
 		 */
-		template <std::uint32_t Bit, std::uint32_t Root>
+		template <std::uint32_t Root>
 		struct AddLodRoot
 		{
 			static void thunk(void* a_camera, void* a_root)
 			{
 				updateLodRoots |= Root;
-				if (!(skipRoots & Bit))
-					func(a_camera, a_root);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		/** @brief The face's orientation (FUN_1414ed500), which sets the face's camera. */
-		struct Orient
-		{
-			static void thunk(RE::NiCamera* a_camera, std::uint32_t a_face)
-			{
-				func(a_camera, a_face);
-				if (!a_camera)
-					return;
-				ShadowCameras::Camera engine;
-				ShadowCameras::CameraMatrices(*a_camera, engine);
-				if (faceOriented)
-					faceOriented(engine, a_face);
+				func(a_camera, a_root);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -216,12 +159,12 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		}
 
 		/**
-		 * @brief Draws a_faces without the engine's face render: per face, its sky computed from the Sky object list and DCLF's LOD camera,
-		 * after CS's reflection prepasses (Deferred, as its face render hook runs them). The prepasses and the inputs they bind are the
+		 * @brief Draws a_faces: per face, its sky computed from the Sky object list and DCLF's LOD camera,
+		 * after CS's reflection prepasses (Deferred). The prepasses and the inputs they bind are the
 		 * same for every face, so they run once a frame. With a_noSky (the engine's mode 0x19, bReflectSky off) a face has no sky: it is
-		 * cleared to a_clear and holds only its LOD. Returns the faces left to the engine.
+		 * cleared to a_clear and holds only its LOD. Returns the faces it could not draw.
 		 */
-		std::uint32_t DrawNative(const CubeView& a_camera, std::uint32_t a_faces, const std::array<float, 4>* a_noSky = nullptr)
+		std::uint32_t DrawFaces(const CubeView& a_camera, std::uint32_t a_faces, const std::array<float, 4>* a_noSky = nullptr)
 		{
 			DCLF_ZONE("CS.DCLF.Reflection.NativeFaces");
 			struct Prepared
@@ -234,27 +177,27 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			std::uint32_t count = 0;
 			std::uint32_t left = 0;
 			const auto size = CubeSize();
-			// Each face's run first. A face the sky family cannot take is the engine's, whose face render runs the prepasses itself.
+			// Each face's run first. A face the sky family cannot take is not drawn.
 			for (std::uint32_t f = 0; f < 6; ++f) {
 				const std::uint32_t bit = 1u << f;
 				if (!(a_faces & bit))
 					continue;
 				auto& face = prepared[count];
 				if (a_noSky) {
-					(void)NativeFace(a_camera, f, size, face.camera);
+					(void)FaceViewOf(a_camera, f, size, face.camera);
 					face.face = f;
 					++count;
 					continue;
 				}
 				std::string why;
-				face.run = Sky::PrepareFace(NativeFace(a_camera, f, size, face.camera), why);
+				face.run = Sky::PrepareFace(FaceViewOf(a_camera, f, size, face.camera), why);
 				if (!face.run) {
 					left |= bit;
-					++faceStats.engine;
+					++faceStats.left;
 					static std::set<std::string> logged;
 					if (logged.size() < 32 && logged.insert(why).second)
-						logger::info("[DCLF] reflection native: the engine renders a face ({}); logged once per reason", why);
-					faceStats.engineWhy = std::move(why);
+						logger::info("[DCLF] reflection faces: a face is not drawn ({}); logged once per reason", why);
+					faceStats.leftWhy = std::move(why);
 					continue;
 				}
 				face.face = f;
@@ -262,9 +205,6 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			}
 			if (!count)
 				return left;
-			inFace = true;
-			faceMask = 1u << prepared[0].face;
-			plain = true;
 			// The update renders one face a call, and a frame may hold several updates. The prepasses bind the same views every time and
 			// their graph clients run only at the frame's first, so they run and are read once a frame.
 			static std::uint32_t preparedFrame = UINT32_MAX;
@@ -276,7 +216,6 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 				inputs = Sky::ReadFaceInputs();
 			for (std::uint32_t i = 0; i < count; ++i) {
 				auto& face = prepared[i];
-				faceMask = 1u << face.face;
 				if (a_noSky)
 					ClearFace(face.face, *a_noSky);
 				else if (!Sky::SubmitFace(std::move(face.run), inputs))
@@ -285,60 +224,10 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 					faceOriented(face.camera, face.face);
 			}
 			globals::deferred->EndReflectionFace();
-			inFace = false;
-			faceMask = 0;
-			if (faceStats.native == 0) {
-				static bool logFirst = true;
-				if (std::exchange(logFirst, false))
-					logger::info("[DCLF] reflection native: the first face drawn without the engine's face render (face {})", prepared[0].face);
-			}
-			faceStats.native += count;
+			faceStats.drawn += count;
 			faceStats.noSky += a_noSky ? count : 0u;
 			return left;
 		}
-
-		/** @brief BSCubeMapCamera's face render (vfunc 0x35). a_faces' bits are the faces it renders. */
-		struct FaceRender
-		{
-			static void thunk(RE::NiCamera* a_camera, std::uint32_t a_faces, bool a_silhouettes, bool a_clearRoots, bool a_noSky)
-			{
-				++facesRendered;
-				faceLodRoots = updateLodRoots;
-				// Only mode 0's registrations reach PassCapture's hooks (FUN_1414b2330), so only then can a member's passes be withheld.
-				const bool plainMode = !a_silhouettes && !a_noSky;
-				// A plain face whose LOD roots are all DCLF's holds only the sky, which the sky family computes, so the engine's render
-				// is skipped. An update that adds roots DCLF does not draw stays the engine's.
-				if (a_camera && plainMode && skipRoots == (kLodRoots | kTreeRoot) && Sky::Enabled()) {
-					a_faces = DrawNative(ViewOf(*a_camera), a_faces);
-					if (!a_faces) {
-						if (a_clearRoots)
-							ReleaseRoots(a_camera);
-						return;
-					}
-				}
-				inFace = a_camera != nullptr;
-				faceMask = a_faces;
-				plain = plainMode;
-				auto& capture = PassCapture::Get();
-				// BSCubeMapCamera's two accumulators are at +0x1A0 and +0x1A8. The faces cull into the first.
-				if (a_camera) {
-					const auto* bytes = reinterpret_cast<const std::byte*>(a_camera);
-					Api::ViewAccumulators accumulators;
-					accumulators.accumulators[0] = *reinterpret_cast<void* const*>(bytes + 0x1A0);
-					accumulators.accumulators[1] = *reinterpret_cast<void* const*>(bytes + 0x1A8);
-					accumulators.count = 2;
-					capture.SetViewRenderers(kView, accumulators);
-				}
-				capture.SetViewWithholdActive(kView, plain);
-				capture.SetViewRendering(kView, true);
-				func(a_camera, a_faces, a_silhouettes, a_clearRoots, a_noSky);
-				capture.SetViewRendering(kView, false);
-				capture.SetViewWithholdActive(kView, false);
-				inFace = false;
-				faceMask = 0;
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
 	}
 
 	namespace
@@ -346,8 +235,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		bool Known()
 		{
 			using namespace Address;
-			for (const auto& offset : { kReflectSky, kOrientCall, kOrient, kUpdateCall, kUpdate, kAddRootCalls[0],
-					 kAddRootCalls[1], kAddRootCalls[2], kAddRoot })
+			for (const auto& offset : { kUpdateCall, kAddRootCalls[0], kAddRootCalls[1], kAddRootCalls[2] })
 				if (!offset.Known())
 					return false;
 			return true;
@@ -360,10 +248,9 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		if (!Known())
 			return;
 		const auto base = REL::Module::get().base();
-		HookSites::RequireCall("the water reflection's face orientation call", base + kOrientCall);
 		HookSites::RequireCall("the water reflection's update call", base + kUpdateCall);
 		for (const auto& site : kAddRootCalls)
-			HookSites::RequireSkippingCall("the water reflection's LOD add-root calls", base + site, "for roots DCLF draws", base + kAddRoot);
+			HookSites::RequireCall("the water reflection's LOD add-root calls", base + site);
 	}
 
 	void Install()
@@ -371,35 +258,27 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		using namespace Address;
 		const auto base = REL::Module::get().base();
 		if (!Known()) {
-			logger::warn("[DCLF] reflection face hooks not installed: this runtime lacks their addresses");
+			logger::warn("[DCLF] reflection update hooks not installed: this runtime lacks their addresses");
 			return;
 		}
-		// Preflight checked every call. The orientation and update chain onto whatever they call.
-		stl::write_vfunc<0x35, FaceRender>(RE::VTABLE_BSCubeMapCamera[0]);
-		stl::write_thunk_call<Orient>(base + kOrientCall);
+		// Preflight checked every call. The hooks chain onto whatever they call.
 		stl::write_thunk_call<Update>(base + kUpdateCall);
 		// LOD land 0x14315b898, LOD objects 0x14315b8a0, LOD trees 0x14315b880.
-		stl::write_thunk_call<AddLodRoot<kLodRoots, kReflectLand>>(base + kAddRootCalls[0]);
-		stl::write_thunk_call<AddLodRoot<kLodRoots, kReflectObjects>>(base + kAddRootCalls[1]);
-		stl::write_thunk_call<AddLodRoot<kTreeRoot, kReflectTrees>>(base + kAddRootCalls[2]);
-		installed = true;
-		logger::info("[DCLF] reflection face hooks installed: the update, its LOD add-roots, the face render (vfunc 0x35) and its orientation");
+		stl::write_thunk_call<AddLodRoot<kReflectLand>>(base + kAddRootCalls[0]);
+		stl::write_thunk_call<AddLodRoot<kReflectObjects>>(base + kAddRootCalls[1]);
+		stl::write_thunk_call<AddLodRoot<kReflectTrees>>(base + kAddRootCalls[2]);
+		logger::info("[DCLF] reflection hooks installed: the update and its LOD add-roots");
 	}
 
-	bool InFace() { return inFace; }
-	std::uint32_t FaceMask() { return faceMask; }
-	bool Plain() { return plain; }
 	void SetFaceOriented(FaceOriented a_callback) { faceOriented = a_callback; }
 	void SetRootsOwned(RootsOwned a_callback) { rootsOwned = a_callback; }
-	bool Installed() { return installed; }
-	std::uint64_t FacesRendered() { return facesRendered; }
 	std::uint32_t UpdateLodRoots() { return updateLodRoots; }
 	std::uint32_t FaceLodRoots() { return faceLodRoots; }
 
 	std::array<float, 4> FaceClearColour()
 	{
 		// TESWaterReflections::Update (AE 0x140520858) sets the renderer's clear colour to the sky's lower colour times
-		// BSShaderManager::State's inverse frame buffer range, with alpha 0. Native skips that call, so the colour is made here.
+		// BSShaderManager::State's inverse frame buffer range, with alpha 0. CS's water update skips that call, so the colour is made here.
 		std::array<float, 4> colour{};
 		const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
 		const auto* state = CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState);
@@ -412,7 +291,8 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 
 	void UpdateReflection(RE::TESWaterReflections* a_reflection)
 	{
-		WithOwnedRoots(a_reflection, [&] { a_reflection->UpdateActor(); });
+		updateLodRoots = 0;
+		a_reflection->UpdateActor();
 	}
 
 	void ReleaseRoots(RE::NiCamera* a_camera)
@@ -423,8 +303,8 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 
 	std::uint32_t DrawRecorded(std::span<const ::RenderGraph::Engine::Native::WaterEffects::Face> a_faces)
 	{
-		// Only plain faces are DCLF's (FaceOriented), and only while it draws every LOD root a face shows and the sky family draws its sky.
-		const std::uint32_t owned = rootsOwned ? rootsOwned(true) : 0u;
+		// A face is drawn only while DCLF can draw every LOD root a face shows and the sky family its sky.
+		const std::uint32_t owned = rootsOwned ? rootsOwned() : 0u;
 		const bool drawable = owned == (kLodRoots | kTreeRoot) && Sky::Enabled();
 		std::uint32_t drawn = 0;
 		const auto size = CubeSize();
@@ -433,45 +313,34 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			faceLodRoots = face.lodRoots;
 			// A face without the sky is DCLF's LOD alone, on the clear colour.
 			if (face.noSky && owned == (kLodRoots | kTreeRoot)) {
-				if (!DrawNative(view, 1u << face.face, &face.clear))
+				if (!DrawFaces(view, 1u << face.face, &face.clear))
 					++drawn;
 				continue;
 			}
 			if (!face.plain || !drawable) {
-				++faceStats.engine;
-				faceStats.engineWhy = !face.plain ? (face.noSky ? "a face without the sky whose LOD roots DCLF does not draw yet" : "a face with silhouettes") :
+				++faceStats.left;
+				faceStats.leftWhy = !face.plain ? (face.noSky ? "a face without the sky whose LOD roots DCLF does not draw yet" : "a face with silhouettes") :
 				                                    fmt::format("a face whose LOD roots or sky DCLF does not draw yet (roots {:#x}, sky {})", owned, Sky::Enabled());
-				static Util::ReasonLog log("[DCLF] reflection native: a recorded face has no sky; native never runs the engine's face render");
-				log.Report(faceStats.engineWhy);
-				// A plain face is still the view's, as the engine's face render hands it over (Orient): the view draws its LOD, and its
-				// coverage starts from those faces.
+				static Util::ReasonLog log("[DCLF] reflection faces: a recorded face has no sky");
+				log.Report(faceStats.leftWhy);
+				// A plain face is still the view's: the view draws its LOD, and its coverage starts from those faces.
 				if (face.plain && faceOriented) {
 					ShadowCameras::Camera camera;
-					(void)NativeFace(view, face.face, size, camera);
-					plain = true;
+					(void)FaceViewOf(view, face.face, size, camera);
 					faceOriented(camera, face.face);
-					plain = false;
 				}
 				continue;
 			}
-			if (!DrawNative(view, 1u << face.face))
+			if (!DrawFaces(view, 1u << face.face))
 				++drawn;
 		}
-		++rootStats.updates;
 		return drawn;
 	}
 
 	std::string TakeReport()
 	{
 		const auto s = std::exchange(faceStats, {});
-		return fmt::format("[DCLF] reflection faces without the engine: {} drawn natively ({} without the sky), {} sky submits failed{}, {} the engine's{}\n", s.native, s.noSky, s.submitFailed,
-			s.submitFailed ? " <- FAILED" : "", s.engine, s.engineWhy.empty() ? std::string() : fmt::format(" (last: {})", s.engineWhy));
-	}
-
-	RootStats TakeRootStats()
-	{
-		const auto out = rootStats;
-		rootStats = {};
-		return out;
+		return fmt::format("[DCLF] reflection faces: {} drawn ({} without the sky), {} sky submits failed{}, {} not drawn whole{}\n", s.drawn, s.noSky, s.submitFailed,
+			s.submitFailed ? " <- FAILED" : "", s.left, s.leftWhy.empty() ? std::string() : fmt::format(" (last: {})", s.leftWhy));
 	}
 }

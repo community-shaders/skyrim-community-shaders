@@ -181,14 +181,10 @@ namespace DCLF::Draws
 		if (RenderGraph::Engine::GraphMode() && !RenderGraph::Engine::Tripwire::GuestContextInstalled())
 			RenderGraph::Fatal("DCLF capture", "the engine's bindings were read before its context handle was in place");
 		Capture capture;
-		// CS supplies every pass-wide block itself: b12 from the frame camera, b5 and b6 from CS's state, VS b13 from DCLF. Nothing else is
-		// bound at the main pass (observed), so no bound constant buffer is read.
 		ReadBound(capture.psViews, [](ID3D11DeviceContext* a_context, ID3D11ShaderResourceView** a_out) { a_context->PSGetShaderResources(0, kTextureRegisters, a_out); });
-		// The targets and the viewport are the engine's alone. CS binds none for an engine draw.
-		auto* engine = RenderGraph::Engine::Tripwire::EngineContext();
+		// The targets come from CS's frame, never from what is bound.
 		if (RenderGraph::Engine::Native::WorldPass::InRenderWorld()) {
-			// RenderWorld: the deferred pass's targets from CS's frame (Deferred::StartDeferred's set, the main depth), which the
-			// engine's state flush bound here (observed equal at every main pass).
+			// The deferred pass's targets (Deferred::StartDeferred's set) and the main depth.
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 			const auto& set = Deferred::kTargets;
 			for (std::uint32_t i = 0; i < set.size() && i < kColorTargets; ++i) {
@@ -198,24 +194,11 @@ namespace DCLF::Draws
 			}
 			capture.depth = TextureOf(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
 		} else if (RenderGraph::Engine::Native::WorldPass::InRenderDepth()) {
-			// RenderDepth: no colour target and the main depth, as the engine's depth pass binds them.
+			// No colour target, and the main depth.
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 			capture.depth = TextureOf(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
 		} else {
-			ID3D11RenderTargetView* views[kColorTargets] = {};
-			ID3D11DepthStencilView* depth = nullptr;
-			engine->OMGetRenderTargets(kColorTargets, views, &depth);
-			for (std::uint32_t i = 0; i < kColorTargets; ++i) {
-				if (!views[i])
-					continue;
-				capture.targets[i] = TextureOf(views[i]);
-				capture.targetCount = i + 1;
-				views[i]->Release();
-			}
-			if (depth) {
-				capture.depth = TextureOf(depth);
-				depth->Release();
-			}
+			RenderGraph::Fatal("DCLF capture", "the targets were read outside the depth pass and the world pass");
 		}
 		// The frame camera's eyes: rows are stored relative to the camera b12 draws with, and the previous one is the camera this render side
 		// drew last, as the rows' previous transforms are.

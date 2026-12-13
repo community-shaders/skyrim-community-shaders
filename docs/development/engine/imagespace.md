@@ -377,7 +377,7 @@ whose shape is refused stays (its reason is logged once). Scenarios: `imagespace
 
 ## What stays the engine's
 
-The final-build census (flush.md, "The census after wave 3") left seven ImageSpace draws and dispatches and two volumetric lighting
+A census of the engine's remaining draws left seven ImageSpace draws and dispatches and two volumetric lighting
 dispatches a frame in settled Whiterun. Most of the ImageSpace ones were shapes first seen after the learning window's registration
 (`1111-131713-p35-p5-all-census-misc-fin`: the whole SAO and reflection chains until registrations 2 to 4); with the manifest they
 are passes from Setup. By class:

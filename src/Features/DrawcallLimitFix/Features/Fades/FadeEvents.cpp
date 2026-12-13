@@ -118,7 +118,7 @@ namespace DCLF::Features::Fades
 
 	void InstallEarlyHooks()
 	{
-		// The primary cull will not install without NoteRootStatesInstalled.
+		// The entry ownership will not install without NoteRootStatesInstalled.
 		SceneWriter::FollowCall(SWF_HOOK_FADE_SNAP, &OnFadeSnap, SWF_PHASE_POST);
 		Extensions::NoteRootStatesInstalled();
 	}

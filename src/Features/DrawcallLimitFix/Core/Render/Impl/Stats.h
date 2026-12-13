@@ -25,6 +25,5 @@ namespace DCLF
 		std::array<SharedEpochStats, kMaxEpochs> sharedEpochs{};
 		// Per main epoch, covered frames with no payload for the main resources.
 		std::array<std::uint64_t, 2> unbuilt{};
-		std::uint64_t frameSlotsCarried = 0;
 	};
 }

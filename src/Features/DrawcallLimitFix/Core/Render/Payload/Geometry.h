@@ -77,7 +77,7 @@ namespace DCLF::Draws
 		return family ? std::span<const std::uint32_t>(family->objectRow) : std::span<const std::uint32_t>();
 	}
 
-	/** @brief An object's fade root slot, ~0u for none. A shadow caster is dropped while a stood-in root fades. */
+	/** @brief An object's fade root slot, ~0u for none. A shadow caster is dropped while its root fades. */
 	inline std::uint32_t FadeRootOf(const SceneTables& a_tables, std::uint32_t a_object)
 	{
 		const auto* family = RootFamilyOf(a_tables);

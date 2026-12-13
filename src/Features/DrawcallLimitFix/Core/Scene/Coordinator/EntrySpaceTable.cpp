@@ -27,7 +27,7 @@ namespace DCLF::Scene
 			const std::vector<const RE::BSGeometry*>& geometryNodes;
 			const std::vector<std::uint32_t>& geometryEntry;
 			const std::vector<std::int32_t>& geometrySlot;
-			const std::vector<std::uint8_t>& primaryGeometry;
+			const std::vector<std::uint8_t>& geometryVerdicts;
 			const std::vector<std::shared_ptr<const EntryCutPlan>>& plans;
 		};
 
@@ -48,7 +48,7 @@ namespace DCLF::Scene
 			s.geometryNodes.resize(std::max(geometryCapacity, s.GeometryCapacity()), nullptr);
 			s.geometryEntry.resize(s.geometryNodes.size(), EntrySpace::kNone);
 			s.geometrySlot.resize(s.geometryNodes.size(), -1);
-			s.primaryGeometry.resize(s.geometryNodes.size(), 0);
+			s.geometryVerdicts.resize(s.geometryNodes.size(), 0);
 			for (const std::uint32_t e : a_moved) {
 				const auto* root = e < capacity ? a_rows.nodes[e] : nullptr;
 				const bool same = root && s.entryNodes[e] == root;
@@ -89,7 +89,7 @@ namespace DCLF::Scene
 					s.geometryNodes[g] = a_rows.geometryNodes[g];
 					s.geometryEntry[g] = e;
 					s.geometrySlot[g] = a_rows.geometrySlot[g];
-					s.primaryGeometry[g] = a_rows.primaryGeometry[g];
+					s.geometryVerdicts[g] = a_rows.geometryVerdicts[g];
 					if (!listed)
 						s.geometries.insert_or_assign(a_rows.geometryNodes[g], g);
 				}
@@ -101,7 +101,7 @@ namespace DCLF::Scene
 			s.geometryNodes.resize(geometryCapacity);
 			s.geometryEntry.resize(geometryCapacity);
 			s.geometrySlot.resize(geometryCapacity);
-			s.primaryGeometry.resize(geometryCapacity);
+			s.geometryVerdicts.resize(geometryCapacity);
 		}
 
 		/**
@@ -110,7 +110,7 @@ namespace DCLF::Scene
 		 */
 		void CatchUpSpare(EntrySpace& a_spare, const EntrySpace& a_source, Scene::EntrySpaceTable::Pooled::State& a_state)
 		{
-			DCLF_ZONE("CS.DCLF.Scene.SunCandidates.Spare");
+			DCLF_ZONE("CS.DCLF.Scene.EntryCandidates.Spare");
 			const auto& s = a_spare;
 			const std::uint32_t span = std::max(s.Capacity(), a_source.Capacity());
 			auto differs = [&](std::uint32_t e) {
@@ -132,7 +132,7 @@ namespace DCLF::Scene
 			std::uint64_t kept = 0;
 			BringUp(a_spare,
 				CandidateRows{ a_source.entryNodes, a_source.entryVersion, a_source.entryGeometries, a_source.geometryNodes, a_source.geometryEntry, a_source.geometrySlot,
-					a_source.primaryGeometry, a_source.entryPlans },
+					a_source.geometryVerdicts, a_source.entryPlans },
 				moved, kept);
 			a_state.log = a_source.changes ? a_source.changes->log : 0;
 			a_state.generation = a_source.generation;
@@ -173,7 +173,7 @@ namespace DCLF::Scene
 	std::shared_ptr<const EntrySpace> EntrySpaceTable::Publish(std::uint32_t& a_generation, std::uint64_t a_publication,
 		const std::function<RE::NiPointer<RE::NiAVObject>(const RE::NiAVObject*)>& a_ownedRoot)
 	{
-		DCLF_ZONE("CS.DCLF.Scene.SunCandidates.Snapshot");
+		DCLF_ZONE("CS.DCLF.Scene.EntryCandidates.Snapshot");
 		// The free pooled snapshot with the least of the log to read, else a new one.
 		std::size_t at = pool.size();
 		for (std::size_t i = 0; i < pool.size(); ++i) {
@@ -220,7 +220,7 @@ namespace DCLF::Scene
 			++wholeCatchUps;
 		}
 		entriesCaughtUp += moved.size();
-		BringUp(s, CandidateRows{ nodes, version, geometries, geometryNodes, geometryEntry, geometrySlot, primaryGeometry, plans }, moved, entriesKept);
+		BringUp(s, CandidateRows{ nodes, version, geometries, geometryNodes, geometryEntry, geometrySlot, geometryVerdicts, plans }, moved, entriesKept);
 		if (owned.size() < capacity)
 			owned.resize(capacity);
 		for (const std::uint32_t e : moved) {

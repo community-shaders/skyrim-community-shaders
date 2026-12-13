@@ -8,8 +8,6 @@
 
 #include "PhysicalSky.h"
 
-#include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunAccumulation.h"
-
 #define I18N_KEY_PREFIX "feature.interior_sun."
 
 #include <numbers>
@@ -154,10 +152,6 @@ RE::TESWorldSpace* InteriorSun::disableInteriorSun = [] {
 
 void InteriorSun::DirShadowLightCulling::thunk(RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays, RE::BSTArray<RE::NiPointer<RE::NiAVObject>>& nodes)
 {
-	// DCLF draws these cascades itself. The engine still sets up its culling
-	// processes, but adding portal geometry here would repopulate its jobs.
-	if (DCLF::Features::Shadows::Sun::SunAccumulation::IsWholeCullInput(&jobArrays))
-		return func(dirLight, jobArrays, nodes);
 	auto& singleton = globals::features::interiorSun;
 	const auto cell = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton())->interiorCell;
 	auto* passedJobArrays = &jobArrays;

@@ -309,7 +309,7 @@ namespace DCLF
 {
 	/**
 	 * @brief A view's frame state, render thread. The scene lane reads only LaneTargets and forwardCompatible, never `targets`.
-	 * `covered` is decided at frame start, before the engine draws the view.
+	 * `covered` is decided at frame start.
 	 */
 	struct ViewEpochState
 	{

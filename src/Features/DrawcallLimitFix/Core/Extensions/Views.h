@@ -70,15 +70,6 @@ namespace DCLF::Api
 		std::uint32_t inputCount = 0;
 	};
 
-	/** @brief An InMainRenderers view's engine accumulators. A null one is allowed. */
-	class ViewAccumulators
-	{
-	public:
-		std::array<const void*, 4> accumulators{};
-		std::uint32_t count = 0;
-		bool operator==(const ViewAccumulators&) const = default;
-	};
-
 	/** @brief What a view root contribution's owned gets: the view. */
 	class ViewRootFrame
 	{
@@ -119,12 +110,10 @@ namespace DCLF::Extensions
 		std::array<std::string, 5> labels;  // map, tables, latches, blocks, trees
 		Api::ViewShapeLife life = Api::ViewShapeLife::KeepLast;
 		Api::ViewArea area = Api::ViewArea::Target;
-		Api::ViewWithholding withholding = Api::ViewWithholding::OwnRenderers;
 		Api::ViewTargetImport targetImport = Api::ViewTargetImport::ColourWithOwnDepth;
 		bool coveredInitially = false;
 		bool (*covered)(const Api::ViewCoverage&) = nullptr;
 		void (*captureRoot)(Api::ViewRootCapture&) = nullptr;
-		void (*accumulators)(Api::ViewAccumulators&) = nullptr;
 		// Per ViewPoint, the features' work in registration order.
 		std::array<std::vector<void (*)(const Api::ViewPointContext&)>, kViewPoints> work;
 	};
@@ -143,12 +132,6 @@ namespace DCLF::Extensions
 		// The order the set decision tests views: CategoryRoot views first, main-ready first, then the rest, each in slot order.
 		std::array<Api::EngineView, kEngineViews> decideOrder{};
 		std::uint32_t decideCount = 0;
-		// InMainRenderers views in slot order. Tested inside WithholdMain.
-		std::array<Api::EngineView, kEngineViews> mainRendererViews{};
-		std::uint32_t mainRendererCount = 0;
-		// OwnRenderers views in slot order. Tested after WithholdMain.
-		std::array<Api::EngineView, kEngineViews> ownRendererViews{};
-		std::uint32_t ownRendererCount = 0;
 		// The view whose forward keys carry no view bits. The pipeline lane uses it for keys no other view's bits name.
 		Api::EngineView plainKeyView = Api::EngineView::Count;
 		// Per root, its view root contribution's owned, or null. A draw family's faces root is owned by the family's entry instead.

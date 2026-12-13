@@ -1,6 +1,6 @@
 #pragma once
 
-// Stands down the engine's tree manager for the trees DCLF stands in for. Included by the feature's sources.
+// Stands down the engine's tree manager for the owned trees. Included by the feature's sources.
 
 #include <array>
 #include <cstddef>
@@ -20,22 +20,20 @@ namespace DCLF::Features::TreeWind::TreeAnimation
 	 * animation list"). BSTreeManager (0x1420F6A18) advances wind for every node on the list (+0x50), but DCLF's trees get wind on
 	 * the GPU. They are taken off under the manager's lock (+0x18), and its add, remove and clear are detoured to keep that so.
 	 *
-	 * The tree list loop (FUN_140437e50) visits a tree only when its multibound's cull result is 1, and no cull reaches a stood-in
-	 * tree's multibound. So around the loop each stood-in tree's result is set from DCLF's verdict, then the engine's value is put
+	 * The tree list loop (FUN_140437e50) visits a tree only when its multibound's cull result is 1, and no engine cull sets it.
+	 * So around the loop each owned tree's result is set from DCLF's verdict, then the engine's value is put
 	 * back. Main thread, under the tree list's lock (+0x10), each written tree held until restored.
 	 */
 	void Install();
 	bool Installed();
-	/** @brief Sets the roots the animation list should not hold, and the tree nodes among them. Main thread. */
-	void SetOwned(const std::vector<const RE::NiAVObject*>& a_roots, const std::vector<const RE::NiAVObject*>& a_trees);
 	/**
-	 * @brief SetOwned by delta. Left is applied first, then joined, so a root in both stays owned.
+	 * @brief Changes the roots the animation list must not hold. Left is applied first, then joined, so a root in both stays owned.
 	 * The animation list is scanned only when a root joined. Main thread.
 	 */
 	void UpdateOwned(const std::vector<const RE::NiAVObject*>& a_left, const std::vector<const RE::NiAVObject*>& a_joined);
 	/** @brief Main thread, at Main::Update's entry. No tree is written before the first. */
 	void AtUpdateEntry();
-	/** @brief Writes the stood-in trees' multibound results from DCLF's verdicts before the tree list loop. AE only. */
+	/** @brief Writes the owned trees' multibound results from DCLF's verdicts before the tree list loop. AE only. */
 	void BeforeListLoop(std::byte* a_manager);
 	void AfterListLoop();
 
