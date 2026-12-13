@@ -105,6 +105,7 @@ namespace RenderGraph::Frame::PostChain
 			// UpdateJitter's index into the State tables.
 			std::uint32_t jitterIndex = 0;
 			bool jitterIndexRead = false;
+			PostFields lastChain;  // of the last frame that drew the chain
 		};
 
 		State& Get()
@@ -362,9 +363,15 @@ namespace RenderGraph::Frame::PostChain
 
 	void OnBegin(Description& a_frame)
 	{
-		if (!On() || (a_frame.kind != Kind::World && !(a_frame.kind == Kind::FrozenWorld && a_frame.capture)))
+		if (!On())
 			return;
-		a_frame.post = Read();
+		// A frame without the chain keeps the last one's fields. The post stage's schedules are recorded ahead from them when a build
+		// attaches behind a menu, and the first world frame after the menu runs those. Recorded for a chain that is off, they hold only
+		// its gated passes: the upsample would scale the menu's finished image up once more.
+		auto& last = Get().lastChain;
+		if (a_frame.kind == Kind::World || (a_frame.kind == Kind::FrozenWorld && a_frame.capture))
+			last = Read();
+		a_frame.post = last;
 	}
 
 	namespace
