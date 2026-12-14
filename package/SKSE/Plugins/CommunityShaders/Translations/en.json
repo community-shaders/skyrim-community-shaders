@@ -1624,6 +1624,8 @@
     "feature.interior_sun.shadow_cascade": "Shadow Cascade %u",
     "feature.interior_sun.shadow_map_legend": "Gray shows shadow depth. Orange marks detected openings and open parts of mapped windows.",
     "feature.interior_sun.shadow_map_unavailable": "Waiting for an interior sun shadow map.",
+    "feature.interior_sun.stabilize_shadows": "Stabilize Shadows",
+    "feature.interior_sun.stabilize_shadows_tooltip": "Locks the interior sun shadow maps to a fixed world grid so window light and shadow edges stay still while the camera moves. Costs a little shadow resolution.",
     "feature.interior_sun.trace_opening_rims": "Trace Opening Rims",
     "feature.interior_sun.trace_opening_rims_tooltip": "Follow irregular rock edges in the shadow map. Min Depth Drop sets the clearance required behind the rim.",
     "feature.interior_sun.window_glow_multiplier": "Window Glow Multiplier",

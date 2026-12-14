@@ -24,6 +24,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WindowGlowMultiplier,
 	DetectOpenings,
 	TraceOpeningRims,
+	StabilizeShadows,
 	MinimumOpeningWidth,
 	MaximumOpeningWidth,
 	MinimumDepthDrop,
@@ -67,6 +68,9 @@ void InteriorSun::DrawSettings()
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextUnformatted(T(TKEY("minimum_rim_coverage_tooltip"), "Complete an enclosed opening when this percentage of its rim meets Min Depth Drop. Lower values admit more of a shallow, angled rim."));
 	}
+	ImGui::Checkbox(T(TKEY("stabilize_shadows"), "Stabilize Shadows"), &settings.StabilizeShadows);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("stabilize_shadows_tooltip"), "Locks the interior sun shadow maps to a fixed world grid so window light and shadow edges stay still while the camera moves. Costs a little shadow resolution."));
 
 	ImGui::SeparatorText(T(TKEY("light_intensity"), "Light Intensity"));
 	ImGui::SliderFloat(T(TKEY("global_directional_intensity"), "Global Directional Light"), &settings.GlobalDirectionalIntensity, 0.0f, kMaxIntensity, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
@@ -192,6 +196,8 @@ void InteriorSun::DirShadowLightCulling::thunk(RE::BSShadowDirectionalLight* dir
 	if (cell && singleton.isInteriorWithSun) {
 		if (singleton.settings.DetectOpenings)
 			singleton.ExtendOpeningDepth(cell, *dirLight);
+		if (singleton.settings.StabilizeShadows)
+			singleton.StabilizeCascades(*dirLight);
 		const auto* loadedData = cell->GetRuntimeData().loadedData;
 		const auto portalGraph = loadedData ? loadedData->portalGraph : nullptr;
 		if (portalGraph) {
@@ -301,6 +307,93 @@ bool InteriorSun::IsInSunDirectionAndWithinShadowDistance(const RE::NiPointer<RE
 	const float distance = diff.Length();
 	const float projection = lightDir.Dot(diff);
 	return projection >= -radius && (distance - radius) <= *gShadowDistance;
+}
+
+void InteriorSun::StabilizeCascades(RE::BSShadowDirectionalLight& light)
+{
+	// The basis angle snaps to 96 steps (3.75 degrees), so small turns of the engine's view-fitted basis leave it unchanged.
+	constexpr float kAngleStep = DirectX::XM_2PI / 96.0f;
+	// Grow the held extent with headroom and shrink it only once it is this much larger than needed, so it rarely changes.
+	constexpr float kExtentPadding = 1.1f;
+	constexpr float kExtentSlack = 1.25f;
+	auto& maps = light.GetRuntimeData().shadowmapDescriptors;
+	const auto& targets = globals::game::renderer->GetDepthStencilData().depthStencils;
+	const auto count = std::min({ light.shadowMapCount, maps.size(), static_cast<uint32_t>(stableCascades.size()) });
+	for (uint32_t i = 0; i < count; ++i) {
+		auto& map = maps[i];
+		auto& held = stableCascades[i];
+		const auto target = static_cast<uint32_t>(map.renderTarget);
+		if (!map.camera || target >= RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL || !targets[target].texture) {
+			held.valid = false;
+			continue;
+		}
+		auto& camera = *map.camera;
+		auto& matrix = camera.GetRuntimeData().worldToCam;
+		const float3 rowX{ matrix[0][0], matrix[0][1], matrix[0][2] };
+		const float3 rowY{ matrix[1][0], matrix[1][1], matrix[1][2] };
+		const float scaleX = rowX.Length();
+		const float scaleY = rowY.Length();
+		if (!camera.GetRuntimeData2().viewFrustum.bOrtho || !std::isfinite(scaleX) || !std::isfinite(scaleY) || !(scaleX > 0.0f) || !(scaleY > 0.0f)) {
+			held.valid = false;
+			continue;
+		}
+		const float3 axisX = rowX / scaleX;
+		const float3 axisY = rowY / scaleY;
+		const float halfX = 1.0f / scaleX;
+		const float halfY = 1.0f / scaleY;
+		float3 normal = axisX.Cross(axisY);
+		if (std::abs(axisX.Dot(axisY)) > 1e-3f || !(normal.LengthSquared() > 0.5f)) {
+			held.valid = false;
+			continue;
+		}
+		normal.Normalize();
+
+		// A basis that depends on the sun alone, turned to the nearest step of the engine's view-fitted one.
+		float3 baseX = (std::abs(normal.z) < 0.99f ? float3::UnitZ : float3::UnitX).Cross(normal);
+		baseX.Normalize();
+		const float3 baseY = normal.Cross(baseX);
+		const float angle = std::atan2(axisX.Dot(baseY), axisX.Dot(baseX));
+		if (!held.valid || std::abs(std::remainder(angle - held.angle, DirectX::XM_2PI)) > 0.75f * kAngleStep)
+			held.angle = std::round(angle / kAngleStep) * kAngleStep;
+		const float3 stableX = baseX * std::cos(held.angle) + baseY * std::sin(held.angle);
+		const float3 stableY = normal.Cross(stableX);
+
+		D3D11_TEXTURE2D_DESC desc;
+		REX::W32::AsReal(targets[target].texture)->GetDesc(&desc);
+		const auto& port = camera.GetRuntimeData2().port;
+		float texelsX = port.GetWidth() * static_cast<float>(desc.Width);
+		float texelsY = port.GetHeight() * static_cast<float>(desc.Height);
+		if (!(texelsX >= 1.0f) || !(texelsY >= 1.0f)) {
+			texelsX = static_cast<float>(desc.Width);
+			texelsY = static_cast<float>(desc.Height);
+		}
+
+		// The stable rectangle has to contain the engine's, plus a texel for the snap.
+		const float needX = (std::abs(axisX.Dot(stableX)) * halfX + std::abs(axisY.Dot(stableX)) * halfY) * (1.0f + 2.0f / texelsX);
+		const float needY = (std::abs(axisX.Dot(stableY)) * halfX + std::abs(axisY.Dot(stableY)) * halfY) * (1.0f + 2.0f / texelsY);
+		if (!held.valid || !(held.halfX >= needX) || held.halfX > needX * kExtentSlack)
+			held.halfX = needX * kExtentPadding;
+		if (!held.valid || !(held.halfY >= needY) || held.halfY > needY * kExtentSlack)
+			held.halfY = needY * kExtentPadding;
+		held.valid = true;
+
+		// Snap the centre to whole texels of the held extent, so a moving camera slides the map by whole texels only.
+		const float3 center = axisX * (-matrix[0][3] * halfX) + axisY * (-matrix[1][3] * halfY);
+		const float texelX = 2.0f * held.halfX / texelsX;
+		const float texelY = 2.0f * held.halfY / texelsY;
+		const float centerX = std::round(center.Dot(stableX) / texelX) * texelX;
+		const float centerY = std::round(center.Dot(stableY) / texelY) * texelY;
+		const float3 newX = stableX / held.halfX;
+		const float3 newY = stableY / held.halfY;
+		matrix[0][0] = newX.x;
+		matrix[0][1] = newX.y;
+		matrix[0][2] = newX.z;
+		matrix[0][3] = -centerX / held.halfX;
+		matrix[1][0] = newY.x;
+		matrix[1][1] = newY.y;
+		matrix[1][2] = newY.z;
+		matrix[1][3] = -centerY / held.halfY;
+	}
 }
 
 void InteriorSun::ApplyInteriorShadowDistance()

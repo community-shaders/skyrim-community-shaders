@@ -62,6 +62,7 @@ public:
 		float WindowGlowMultiplier = 1.0f;
 		bool DetectOpenings = false;
 		bool TraceOpeningRims = false;
+		bool StabilizeShadows = true;
 		float MinimumOpeningWidth = 16.0f;
 		float MaximumOpeningWidth = 0.0f;
 		float MinimumDepthDrop = 64.0f;
@@ -173,6 +174,8 @@ private:
 	void LoadWindowTextures();
 	/** @brief Deepens the sun cascades so physical openings behind the player stay inside the shadow depth range. */
 	void ExtendOpeningDepth(RE::TESObjectCELL* cell, RE::BSShadowDirectionalLight& light);
+	/** @brief Refits each ortho sun cascade to a sun-fixed basis and a held, texel-snapped extent, so its texels stay put in the world while the camera moves. */
+	void StabilizeCascades(RE::BSShadowDirectionalLight& light);
 	void InstallWindowGlowHooks();
 
 	enum class CellFlagExt : uint16_t
@@ -186,6 +189,16 @@ private:
 
 	RE::TESObjectCELL* currentCell = nullptr;
 	RE::NiPointer<RE::BSPortalGraph> currentPortalGraph = nullptr;
+
+	/// Basis angle and half extents held per cascade between frames; StabilizeCascades re-picks them only on large changes.
+	struct StableCascade
+	{
+		float angle = 0.0f;
+		float halfX = 0.0f;
+		float halfY = 0.0f;
+		bool valid = false;
+	};
+	std::array<StableCascade, 4> stableCascades{};
 
 	bool arraysCleared = true;
 	RE::BSTArray<RE::NiPointer<RE::NiAVObject>> currentCellRoomsAndPortals = {};
