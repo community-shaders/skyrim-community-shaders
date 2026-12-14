@@ -1,0 +1,452 @@
+# Looking straight up and straight down with the mouse, in third person then first person: the view runs into each pitch limit, is held
+# there, pans at the limit, pans while still pushed into it, and leaves it. The drawn rotation must move as evenly there as anywhere.
+# Needs the stall probe; read the steps of the whole rotation with tools/cs-test/lookvertical.py <run>. Compose it with a mode and
+# Camera Latency Fix: native-vulkan+look-vertical+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[env]
+CS_STALL_PROBE = "1"
+CS_AMD_GPU_CAPTURE = "off"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "mark"
+arg = "third-level-pan"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "mark"
+arg = "third-to-up"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,-1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "third-up-still"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "mark"
+arg = "third-up-pan"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "third-up-push"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,-400"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "third-up-leave"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:400,400"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "mark"
+arg = "third-to-down"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,3000"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "third-down-still"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "mark"
+arg = "third-down-pan"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "third-down-push"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,400"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "third-down-leave"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:400,-400"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "mark"
+arg = "third-end"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,-1500"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "mark"
+arg = "first-level-pan"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "mark"
+arg = "first-to-up"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,-1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "first-up-still"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "mark"
+arg = "first-up-pan"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "first-up-push"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,-400"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "first-up-leave"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:400,400"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "mark"
+arg = "first-to-down"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,3000"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "first-down-still"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "mark"
+arg = "first-down-pan"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "first-down-push"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800,400"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mark"
+arg = "first-down-leave"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:400,-400"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "mark"
+arg = "first-end"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,-1500"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
