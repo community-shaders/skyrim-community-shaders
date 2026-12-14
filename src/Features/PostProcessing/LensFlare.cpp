@@ -259,7 +259,6 @@ void LensFlare::SaveSettings(json& o_json)
 
 void LensFlare::SetupResources()
 {
-	auto renderer = globals::game::renderer;
 	auto device = globals::d3d::device;
 
 	logger::debug("LensFlare: Creating buffers...");
@@ -267,8 +266,45 @@ void LensFlare::SetupResources()
 		lensFlareCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<LensFlareCB>());
 	}
 
-	logger::debug("LensFlare: Creating 2D textures...");
+	logger::debug("LensFlare: Creating samplers...");
 	{
+		D3D11_SAMPLER_DESC samplerDesc = {
+			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+			.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP,
+			.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP,
+			.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP,
+			.MaxAnisotropy = 1,
+			.MinLOD = 0,
+			.MaxLOD = D3D11_FLOAT32_MAX
+		};
+		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, colorSampler.put()));
+
+		D3D11_SAMPLER_DESC borderDesc = {
+			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+			.AddressU = D3D11_TEXTURE_ADDRESS_BORDER,
+			.AddressV = D3D11_TEXTURE_ADDRESS_BORDER,
+			.AddressW = D3D11_TEXTURE_ADDRESS_BORDER,
+			.MaxAnisotropy = 1,
+			.MinLOD = 0,
+			.MaxLOD = D3D11_FLOAT32_MAX
+		};
+		DX::ThrowIfFailed(device->CreateSamplerState(&borderDesc, borderSampler.put()));
+	}
+
+	CompileComputeShaders();
+	currentFFTResolution = NormaliseFFTResolution(settings.FFTResolution);
+}
+
+bool LensFlare::EnsureTextures()
+{
+	if (texThreshold)
+		return true;
+	const uint32_t frame = globals::state->frameCount;
+	if (frame - textureFailFrame < kTextureRetryFrames)
+		return false;
+
+	auto renderer = globals::game::renderer;
+	try {
 		auto gameTexMainCopy = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY];
 
 		D3D11_TEXTURE2D_DESC baseDesc;
@@ -311,37 +347,31 @@ void LensFlare::SetupResources()
 		createTex(texBlurTemp, quarterW, quarterH);  // quarter resolution
 
 		logger::debug("LensFlare: textures created - full {}x{}, half {}x{}, quarter {}x{}", fullW, fullH, halfW, halfH, quarterW, quarterH);
+	} catch (const std::exception& e) {
+		logger::error("[PostProcessing] Could not create Lens Flare textures: {}", e.what());
+		ReleaseTextures();
+		textureFailFrame = frame;
+		return false;
 	}
+	return true;
+}
 
-	logger::debug("LensFlare: Creating samplers...");
-	{
-		D3D11_SAMPLER_DESC samplerDesc = {
-			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-			.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP,
-			.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP,
-			.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP,
-			.MaxAnisotropy = 1,
-			.MinLOD = 0,
-			.MaxLOD = D3D11_FLOAT32_MAX
-		};
-		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, colorSampler.put()));
-
-		D3D11_SAMPLER_DESC borderDesc = {
-			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-			.AddressU = D3D11_TEXTURE_ADDRESS_BORDER,
-			.AddressV = D3D11_TEXTURE_ADDRESS_BORDER,
-			.AddressW = D3D11_TEXTURE_ADDRESS_BORDER,
-			.MaxAnisotropy = 1,
-			.MinLOD = 0,
-			.MaxLOD = D3D11_FLOAT32_MAX
-		};
-		DX::ThrowIfFailed(device->CreateSamplerState(&borderDesc, borderSampler.put()));
+void LensFlare::ReleaseTextures()
+{
+	outputReady = false;
+	for (auto* texture : { &texThreshold, &texGhostHalo, &texBlurTemp, &texFFT[0], &texFFT[1], &texSceneFFT, &texFFTResult })
+		texture->reset();
+	for (auto& cache : bokehFFTCache) {
+		cache.texture.reset();
+		cache.valid = false;
 	}
+	bokehFFTDirty = true;
+}
 
-	CompileComputeShaders();
-
-	// Create initial FFT textures
-	CreateFFTTextures(NormaliseFFTResolution(settings.FFTResolution));
+void LensFlare::ReleaseIdleResources()
+{
+	if (texThreshold && ++idleFrames > kIdleReleaseFrames)
+		ReleaseTextures();
 }
 
 void LensFlare::CreateFFTTextures(uint resolution)
@@ -630,7 +660,7 @@ void LensFlare::DrawQuality(TextureInfo& inout_tex, LensFlareCB& data)
 	uint halfH = texThreshold->desc.Height;
 
 	// Handle FFT resolution change
-	if (targetRes != currentFFTResolution) {
+	if (targetRes != currentFFTResolution || !texSceneFFT) {
 		CreateFFTTextures(targetRes);
 		N = targetRes;
 	}
@@ -797,6 +827,9 @@ void LensFlare::DrawQuality(TextureInfo& inout_tex, LensFlareCB& data)
 void LensFlare::Draw(TextureInfo& inout_tex)
 {
 	if (!AllShadersReady({ &thresholdCS, &ghostHaloCS, &blurDownCS, &blurUpCS }))
+		return;
+	idleFrames = 0;
+	if (!EnsureTextures())
 		return;
 
 	auto state = globals::state;

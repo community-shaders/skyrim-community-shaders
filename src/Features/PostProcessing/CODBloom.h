@@ -39,6 +39,14 @@ struct CODBloom : public PostProcessFeature
 
 	winrt::com_ptr<ID3D11SamplerState> colorSampler = nullptr;
 
+	/** @brief Creates the mip chain on first use; false while creation is failing. */
+	bool EnsureTextures();
+	void ReleaseTextures();
+	uint32_t idleFrames = 0;
+	uint32_t textureFailFrame = 0u - kTextureRetryFrames;
+	static constexpr uint32_t kIdleReleaseFrames = 600;
+	static constexpr uint32_t kTextureRetryFrames = 300;
+
 	std::unique_ptr<Texture2D> texBloom = nullptr;
 	uint mipCount = s_BloomMips;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, s_BloomMips> texBloomMipSRVs = { nullptr };
@@ -57,6 +65,7 @@ struct CODBloom : public PostProcessFeature
 
 	virtual void SetupResources() override;
 	virtual void ClearShaderCache() override;
+	virtual void ReleaseIdleResources() override;
 	void CompileRasterShaders();
 
 	virtual void RestoreDefaultSettings() override;

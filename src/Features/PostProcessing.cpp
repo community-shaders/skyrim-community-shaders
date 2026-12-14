@@ -952,6 +952,10 @@ void PostProcessing::Prepass()
 	if (auto* lut = GetPipelineFeature<::LUT>(FeaturePipelineIndex::LUT))
 		lut->UpdateTexture();
 	ReleaseIdleColorTargets();
+	for (auto& pipe : pipeline) {
+		if (pipe && !pipe->IsActive())
+			pipe->ReleaseIdleResources();
+	}
 
 	{
 		auto graphicsState = globals::game::graphicsState;
