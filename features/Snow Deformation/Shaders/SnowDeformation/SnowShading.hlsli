@@ -12,6 +12,10 @@ static uint PBRFlags = 0;
 #	undef SampColorSampler
 #endif
 
+#if defined(SNOW_PHYSICAL_SKY)
+#	include "PhysicalSky/Common.hlsli"
+#endif
+
 #if defined(SNOW_IBL)
 #	include "IBL/IBL.hlsli"
 #endif
@@ -111,6 +115,13 @@ SnowSunLighting SnowEvaluateSunPBR(SnowMaterialCtx mtl, float3 normalWS, float3 
 #if defined(SNOW_EXP_HEIGHT_FOG)
 		[branch] if (SharedData::exponentialHeightFogSettings.enabled)
 			sunColor *= ExponentialHeightFog::GetSunlightFogAttenuation(worldPos, camPosAdjust);
+#endif
+
+#if defined(SNOW_PHYSICAL_SKY)
+		// Mirrors Lighting.hlsl: the atmosphere towards the lighting body, then the cloud shadow volume.
+		[branch] if (SharedData::physSkyData.enabled)
+			sunColor *= PhysSky::SampleDirLightTr(ShellLinearSampler) *
+			            PhysSky::GetDirlightTransmittance(worldPos + camPosAdjust, ShellLinearSampler, true);
 #endif
 
 		float3 L = SharedData::DirLightDirection.xyz;

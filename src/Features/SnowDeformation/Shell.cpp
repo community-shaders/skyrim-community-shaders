@@ -4,6 +4,7 @@
 #include "Features/ExponentialHeightFog.h"
 #include "Features/IBL.h"
 #include "Features/LightLimitFix.h"
+#include "Features/PhysicalSky.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/Skylighting.h"
 #include "Features/TerrainBlending.h"
@@ -281,6 +282,8 @@ std::vector<std::pair<const char*, const char*>> SnowDeformation::ShellPSDefines
 		defines.emplace_back("SNOW_EXP_HEIGHT_FOG", "");
 	if (globals::features::ibl.loaded)
 		defines.emplace_back("SNOW_IBL", "");
+	if (globals::features::physicalSky.loaded)
+		defines.emplace_back("SNOW_PHYSICAL_SKY", "");
 	AddShellFeatureDefines(defines);
 	return defines;
 }
@@ -1473,7 +1476,7 @@ void SnowDeformation::DrawShell()
 			ID3D11ShaderResourceView* landSRV = landMasksCopySRV.get();
 			context->PSSetShaderResources(10, 1, &landSRV);
 			ID3D11ShaderResourceView* resolveSRVs[2] = { shellRasterDepth->srv.get(), shellEarlyPending->srv.get() };
-			context->PSSetShaderResources(61, 2, resolveSRVs);
+			context->PSSetShaderResources(91, 2, resolveSRVs);
 			ID3D11ShaderResourceView* attrDepthSRV = shellDeferredAttr[2]->srv.get();
 			context->PSSetShaderResources(93, 1, &attrDepthSRV);
 			context->PSSetShader(shellPSEarlyResolve.get(), nullptr, 0);
@@ -1483,7 +1486,7 @@ void SnowDeformation::DrawShell()
 			else
 				context->Draw(3, 0);
 			ID3D11ShaderResourceView* nullResolveSRVs[2] = {};
-			context->PSSetShaderResources(61, 2, nullResolveSRVs);
+			context->PSSetShaderResources(91, 2, nullResolveSRVs);
 			context->PSSetShaderResources(93, 1, nullResolveSRVs);
 			context->OMSetRenderTargets(0, nullptr, shellTestDepthDSV.get());
 			context->OMSetDepthStencilState(shellFillDepthState.get(), 0);

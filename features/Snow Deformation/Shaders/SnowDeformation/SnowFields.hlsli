@@ -6,8 +6,8 @@
 
 #if defined(SNOW_NOISE_TABLE)
 Texture2D<float> SnowNoiseHash : register(t109);
-Texture2DArray<float2> SnowTrenchDetailN : register(t112);
-Texture2DArray<float2> SnowTrenchDetailH : register(t113);
+Texture2DArray<float2> SnowTrenchDetailN : register(t104);
+Texture2DArray<float2> SnowTrenchDetailH : register(t105);
 
 float SnowDetailNoise(float2 p)
 {

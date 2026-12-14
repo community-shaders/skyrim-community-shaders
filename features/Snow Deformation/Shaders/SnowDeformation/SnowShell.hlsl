@@ -660,8 +660,8 @@ float3 ShellLuminanceBump(float3 normalWS, float2 worldXY, float bumpFade)
 #	endif
 
 #	if defined(SNOW_S1_RESOLVE)
-Texture2D<float> EarlyRasterDepth : register(t61);
-Texture2D<float2> EarlyPending : register(t62);
+Texture2D<float> EarlyRasterDepth : register(t91);
+Texture2D<float2> EarlyPending : register(t92);
 
 struct S1_RESOLVE_OUTPUT
 {
