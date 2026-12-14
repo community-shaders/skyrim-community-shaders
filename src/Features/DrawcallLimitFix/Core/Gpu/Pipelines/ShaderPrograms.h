@@ -50,6 +50,9 @@ namespace DCLF
 		// A colour pixel stage whose pipeline writes depth and may drop fragments (DCLF_LATE_DEPTH): it keeps the late depth test,
 		// so no depth is written for a fragment it discards. Other colour builds test depth before shading ([earlydepthstencil]).
 		bool lateDepth = false;
+		// A depthTex build whose two stages carry only what the alpha test reads (DCLF_DEPTH_ALPHA, ShaderPrograms::LightingDepthAlpha).
+		// It changes their interface, and one vertex descriptor draws with pixel descriptors of both kinds, so each has its own build.
+		bool depthAlpha = false;
 	};
 
 	/**
@@ -168,6 +171,19 @@ namespace DCLF
 		{
 			constexpr std::uint32_t kDoAlphaTest = 1u << 20, kTechniqueShift = 24, kTechniqueMask = 0x3F, kMultiIndexSparkle = 14;
 			return (a_pixel & kDoAlphaTest) || ((a_pixel >> kTechniqueShift) & kTechniqueMask) == kMultiIndexSparkle;
+		}
+		/**
+		 * @brief Whether a Lighting pixel descriptor's alpha is the diffuse texture's at the mesh's own coordinates. The other techniques'
+		 * depends on more: parallax by an environment mask, a projected texture, land layers. Decided here for both stages, because the
+		 * vertex descriptor drops some techniques (State::ModifyShaderLookup), so that stage cannot tell.
+		 */
+		static constexpr bool LightingDepthAlpha(std::uint32_t a_pixel)
+		{
+			constexpr std::uint32_t kWorldMap = 1u << 18, kTechniqueShift = 24, kTechniqueMask = 0x3F;
+			// Envmap, MTLand, LODLand, MultilayerParallax, MultiIndexSparkle, Eye, LODLandNoise, MTLandLODBlend
+			constexpr std::uint32_t kOthers = 1u << 1 | 1u << 8 | 1u << 9 | 1u << 11 | 1u << 14 | 1u << 16 | 1u << 18 | 1u << 19;
+			const std::uint32_t technique = (a_pixel >> kTechniqueShift) & kTechniqueMask;
+			return !(a_pixel & kWorldMap) && technique < 32 && !(kOthers & (1u << technique));
 		}
 		/**
 		 * @brief Whether a key's colour pipeline keeps the late depth test: it may write depth (DrawPipelines' BuildLighting: sparkle

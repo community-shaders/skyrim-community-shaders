@@ -72,11 +72,13 @@ namespace DCLF::ReplayCapture
 
 	/**
 	 * @brief The key of a stage request, as NoteStageLine and PipelineNote name it. a_literals (ShaderStageSpec::literals) names the
-	 * runtime descriptors a pulled stage was compiled for, a_depthTex (ShaderStageSpec::depthTex) its Z-prepass texture build, and
-	 * a_lateDepth (ShaderStageSpec::lateDepth) a colour build that keeps the late depth test.
+	 * runtime descriptors a pulled stage was compiled for, a_depthTex (ShaderStageSpec::depthTex) its Z-prepass texture build,
+	 * a_lateDepth (ShaderStageSpec::lateDepth) a colour build that keeps the late depth test, and a_depthAlpha
+	 * (ShaderStageSpec::depthAlpha) a Z-prepass texture build that carries only the alpha test.
 	 */
 	std::string StageKey(bool a_pixel, bool a_depth, bool a_pulled, bool a_family, std::uint32_t a_descriptor, std::uint8_t a_literals = 0,
-		std::uint32_t a_runtimeVertex = 0, std::uint32_t a_runtimePixel = 0, bool a_depthTex = false, bool a_lateDepth = false);
+		std::uint32_t a_runtimeVertex = 0, std::uint32_t a_runtimePixel = 0, bool a_depthTex = false, bool a_lateDepth = false,
+		bool a_depthAlpha = false);
 
 	/** @brief Keeps a CS_DCLF_STAGE_DUMP stage line (or the options line, with an empty key). Any thread. */
 	void NoteStageLine(const std::string& a_key, std::string a_line);

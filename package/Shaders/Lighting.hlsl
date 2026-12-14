@@ -257,6 +257,23 @@ struct VS_OUTPUT
 #	endif
 #endif
 };
+
+#if defined(DCLF_DEPTH_ALPHA)
+// The Z-prepass's alpha-tested builds whose alpha is the diffuse texture's at the mesh's own coordinates: the two stages carry only
+// what the alpha test reads. The others keep the colour pass's stages up to the test. The plugin decides from the pixel descriptor and
+// defines it for both stages (ShaderPrograms::LightingDepthAlpha), as the vertex stage's own defines lack some techniques.
+struct DCLF_DEPTH_ALPHA_VS_OUTPUT
+{
+	float4 Position: SV_POSITION0;
+	float3 Surface: TEXCOORD0;  // the texture coordinates, and the vertex colour's alpha
+	// The diffuse texture's heap index, its sampler's with the draw's kDCLFDepth* bits, the object word, and the draw's instance.
+	nointerpolation uint4 DCLFDraw: TEXCOORD1;
+};
+static const uint kDCLFDepthMeshVariation = 1u << 31;  // Terrain Variation applies to the mesh
+static const uint kDCLFDepthAlphaMask = 1u << 30;      // LightingFlags::AdditionalAlphaMask
+static const uint kDCLFDepthIndexMask = kDCLFDepthAlphaMask - 1;
+#endif
+
 #ifdef VSHADER
 
 #	if defined(LIGHTING_ORG)
@@ -569,7 +586,8 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.Position.z = lodDepth;
 #	endif
 
-	float2 uv = input.TexCoord0.xy * TexcoordOffset.zw + TexcoordOffset.xy;
+	// Precise like the position: the Z-prepass's alpha test and the colour pass's must sample the same texels.
+	DCLF_PRECISE float2 uv = input.TexCoord0.xy * TexcoordOffset.zw + TexcoordOffset.xy;
 #	if defined(LANDSCAPE)
 	vsout.TexCoord0.zw = (uv * 0.010416667.xx + LandBlendParams.xy) * float2(1, -1) + float2(0, 1);
 #	elif defined(PROJECTED_UV) && !defined(SKINNED)
@@ -765,6 +783,8 @@ struct DCLF_DEPTH_VS_OUTPUT
 	float4 Position: SV_POSITION0;
 };
 #			define DCLF_PULLED_VS_OUTPUT DCLF_DEPTH_VS_OUTPUT
+#		elif defined(DCLF_DEPTH_ALPHA)
+#			define DCLF_PULLED_VS_OUTPUT DCLF_DEPTH_ALPHA_VS_OUTPUT
 #		else
 #			define DCLF_PULLED_VS_OUTPUT VS_OUTPUT
 #		endif
@@ -778,6 +798,15 @@ DCLF_PULLED_VS_OUTPUT main(uint index : SV_VertexID, uint a_instance : SV_Instan
 	DCLF_PULLED_VS_OUTPUT vsout;
 #		if defined(DCLF_DEPTH_ONLY)
 	vsout.Position = DCLFPulledVertex(index, a_instance).Position;
+#		elif defined(DCLF_DEPTH_ALPHA)
+	const VS_OUTPUT full = DCLFPulledVertex(index, a_instance);
+	vsout.Position = full.Position;
+	vsout.Surface = float3(full.TexCoord0.xy, full.Color.w);
+	vsout.DCLFDraw = uint4(full.DCLFDepthTex, DCLFObjectWord, a_instance);
+	if (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::TVMeshVariation)
+		vsout.DCLFDraw.y |= kDCLFDepthMeshVariation;
+	if (Permutation::PixelShaderDescriptor & Permutation::LightingFlags::AdditionalAlphaMask)
+		vsout.DCLFDraw.y |= kDCLFDepthAlphaMask;
 #		else
 	vsout = DCLFPulledVertex(index, a_instance);
 #		endif
@@ -1938,6 +1967,61 @@ void DCLFTextureFeedback(float2 a_uv, uint2 a_pixel)
 }
 #	endif
 
+// The surface's alpha from its texture's: scaled by the material's and the vertex's alpha, and under DO_ALPHA_TEST tested, which
+// discards. AdditionalAlphaMask dithers the material's alpha over the screen instead of scaling by it.
+float TestedAlpha(float alpha, float2 position, float vertexAlpha)
+{
+#	if defined(DO_ALPHA_TEST)
+	[branch] if ((Permutation::PixelShaderDescriptor & Permutation::LightingFlags::AdditionalAlphaMask) != 0)
+	{
+		uint2 alphaMask = position;
+		alphaMask.x = ((alphaMask.x << 2) & 12);
+		alphaMask.x = (alphaMask.y & 3) | (alphaMask.x & ~3);
+		const float maskValues[16] = {
+			0.003922,
+			0.533333,
+			0.133333,
+			0.666667,
+			0.800000,
+			0.266667,
+			0.933333,
+			0.400000,
+			0.200000,
+			0.733333,
+			0.066667,
+			0.600000,
+			0.996078,
+			0.466667,
+			0.866667,
+			0.333333,
+		};
+
+		if (MaterialData.z - maskValues[alphaMask.x] < 0) {
+			discard;
+		}
+	}
+	else
+#	endif  // DO_ALPHA_TEST
+	{
+		alpha *= MaterialData.z;
+	}
+#	if !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
+	alpha *= vertexAlpha;
+#	endif  // !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
+#	if defined(DO_ALPHA_TEST)
+#		if defined(DEPTH_WRITE_DECALS)
+	if (alpha - 0.0156862754 < 0) {
+		discard;
+	}
+	alpha = saturate(1.05 * alpha);
+#		endif  // DEPTH_WRITE_DECALS
+	if (alpha - AlphaTestRefRS < 0) {
+		discard;
+	}
+#	endif  // DO_ALPHA_TEST
+	return alpha;
+}
+
 #	if defined(DCLF_PULLED)
 PS_OUTPUT DCLFShadePS(PS_INPUT input, bool frontFace)
 #	else
@@ -2701,55 +2785,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #			endif
 #		endif
-#		if defined(DO_ALPHA_TEST)
-	[branch] if ((Permutation::PixelShaderDescriptor & Permutation::LightingFlags::AdditionalAlphaMask) != 0)
-	{
-		uint2 alphaMask = input.Position.xy;
-		alphaMask.x = ((alphaMask.x << 2) & 12);
-		alphaMask.x = (alphaMask.y & 3) | (alphaMask.x & ~3);
-		const float maskValues[16] = {
-			0.003922,
-			0.533333,
-			0.133333,
-			0.666667,
-			0.800000,
-			0.266667,
-			0.933333,
-			0.400000,
-			0.200000,
-			0.733333,
-			0.066667,
-			0.600000,
-			0.996078,
-			0.466667,
-			0.866667,
-			0.333333,
-		};
-
-		float testTmp = 0;
-		if (MaterialData.z - maskValues[alphaMask.x] < 0) {
-			discard;
-		}
-	}
-	else
-#		endif  // defined(DO_ALPHA_TEST)
-	{
-		alpha *= MaterialData.z;
-	}
-#		if !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
-	alpha *= input.Color.w;
-#		endif  // !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
-#		if defined(DO_ALPHA_TEST)
-#			if defined(DEPTH_WRITE_DECALS)
-	if (alpha - 0.0156862754 < 0) {
-		discard;
-	}
-	alpha = saturate(1.05 * alpha);
-#			endif  // DEPTH_WRITE_DECALS
-	if (alpha - AlphaTestRefRS < 0) {
-		discard;
-	}
-#		endif  // DO_ALPHA_TEST
+	alpha = TestedAlpha(alpha, input.Position.xy, input.Color.w);
 #	endif
 
 #	if defined(SNOW) && !defined(TRUE_PBR)
@@ -4207,55 +4243,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #				endif
 #			endif
-#			if defined(DO_ALPHA_TEST)
-	[branch] if ((Permutation::PixelShaderDescriptor & Permutation::LightingFlags::AdditionalAlphaMask) != 0)
-	{
-		uint2 alphaMask = input.Position.xy;
-		alphaMask.x = ((alphaMask.x << 2) & 12);
-		alphaMask.x = (alphaMask.y & 3) | (alphaMask.x & ~3);
-		const float maskValues[16] = {
-			0.003922,
-			0.533333,
-			0.133333,
-			0.666667,
-			0.800000,
-			0.266667,
-			0.933333,
-			0.400000,
-			0.200000,
-			0.733333,
-			0.066667,
-			0.600000,
-			0.996078,
-			0.466667,
-			0.866667,
-			0.333333,
-		};
-
-		float testTmp = 0;
-		if (MaterialData.z - maskValues[alphaMask.x] < 0) {
-			discard;
-		}
-	}
-	else
-#			endif  // defined(DO_ALPHA_TEST)
-	{
-		alpha *= MaterialData.z;
-	}
-#			if !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
-	alpha *= input.Color.w;
-#			endif  // !(defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS))
-#			if defined(DO_ALPHA_TEST)
-#				if defined(DEPTH_WRITE_DECALS)
-	if (alpha - 0.0156862754 < 0) {
-		discard;
-	}
-	alpha = saturate(1.05 * alpha);
-#				endif  // DEPTH_WRITE_DECALS
-	if (alpha - AlphaTestRefRS < 0) {
-		discard;
-	}
-#			endif      // DO_ALPHA_TEST
+	alpha = TestedAlpha(alpha, input.Position.xy, input.Color.w);
 #		endif
 
 #		if !defined(DCLF_DEPTH_ONLY)
@@ -4459,6 +4447,43 @@ void DCLFRowStatics(uint4 a_rows)
 #		endif
 }
 
+#		if defined(DCLF_DEPTH_ALPHA)
+// The Z-prepass's alpha test alone (DCLF_DEPTH_ALPHA): the colour stage's alpha and tests (TestedAlpha), from the draw's values its
+// vertex stage passed and the object's row. A parallax surface's alpha is the texture's at the unshifted coordinates (DCLFShadePS).
+void main(DCLF_DEPTH_ALPHA_VS_OUTPUT input)
+{
+	DCLFDepthTexIndices = input.DCLFDraw.xy & kDCLFDepthIndexMask;
+	DCLFObjectWord = input.DCLFDraw.z;
+	Permutation::PixelShaderDescriptor = (input.DCLFDraw.y & kDCLFDepthAlphaMask) ? Permutation::LightingFlags::AdditionalAlphaMask : 0u;
+	const DCLFPixelObjectRow row = DCLF_PIXEL_ROW;
+	MaterialData = DCLFPixelMaterialData(row);
+	AlphaTestRefRS = row.AlphaTestRef;
+
+	const float2 uv = input.Surface.xy;
+#			if defined(TERRAIN_VARIATION_MESH) && !(defined(EMAT) && defined(PARALLAX))
+	bool meshVariation = (input.DCLFDraw.y & kDCLFDepthMeshVariation) != 0;
+#				if defined(EMAT) && defined(TRUE_PBR) && !defined(FACEGEN)
+	[branch] if (meshVariation)
+	{
+		DCLFRowStatics(DCLFSequenceRows(DCLFDrawSequence(input.DCLFDraw.w)));
+		meshVariation = !(SharedData::extendedMaterialSettings.EnableParallax && (PBRFlags & PBR::Flags::HasDisplacement) != 0);
+	}
+#				endif
+	float alpha;
+	[branch] if (meshVariation)
+	{
+		alpha = StochasticEffectBias(TexColorSampler, SampColorSampler, uv, ComputeStochasticOffsetsMesh(uv, input.Position.xy), SharedData::MipBias).w;
+	}
+	else
+	{
+		alpha = TexColorSampler.SampleBias(SampColorSampler, uv, SharedData::MipBias).w;
+	}
+#			else
+	const float alpha = TexColorSampler.SampleBias(SampColorSampler, uv, SharedData::MipBias).w;
+#			endif
+	TestedAlpha(alpha, input.Position.xy, input.Surface.z);
+}
+#		else
 // The object's values the DCLF_BINDLESS build's statics hold, assigned once this draw's object word is known.
 void DCLFPixelObjectStatics()
 {
@@ -4515,5 +4540,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	return DCLFPulledPixel(input, frontFace, input.DCLFDrawInstance);
 #		endif
 }
+#		endif  // DCLF_DEPTH_ALPHA
 #	endif  // DCLF_PULLED
 #endif  // PSHADER
