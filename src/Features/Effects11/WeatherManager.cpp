@@ -7,6 +7,8 @@
 #include <charconv>
 #include <filesystem>
 #include <sstream>
+#include <stdexcept>
+#include <string_view>
 
 WeatherManager& WeatherManager::GetSingleton()
 {
@@ -127,11 +129,22 @@ void WeatherManager::ParseWeatherIDs(const std::string& weatherIDsStr, std::vect
 
 uint32_t WeatherManager::ParseHexID(const std::string& hexStr)
 {
-	if (hexStr.empty()) {
+	constexpr auto whitespace = " \t\r\n\f\v";
+	const auto first = hexStr.find_first_not_of(whitespace);
+	if (first == std::string::npos)
 		return 0;
-	}
 
-	return static_cast<uint32_t>(std::stoul(hexStr, nullptr, 16)) & LocalFormIDMask;
+	std::string_view token(hexStr.data() + first, hexStr.find_last_not_of(whitespace) - first + 1);
+	if (token.starts_with("0x") || token.starts_with("0X"))
+		token.remove_prefix(2);
+
+	uint32_t id = 0;
+	const auto end = token.data() + token.size();
+	const auto result = std::from_chars(token.data(), end, id, 16);
+	if (result.ec != std::errc() || result.ptr != end)
+		throw std::invalid_argument("Invalid hexadecimal form ID");
+
+	return id & LocalFormIDMask;
 }
 
 void WeatherManager::LoadLocationWeather()
