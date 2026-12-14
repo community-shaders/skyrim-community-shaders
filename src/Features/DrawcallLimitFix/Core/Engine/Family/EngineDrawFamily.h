@@ -132,9 +132,16 @@ namespace DCLF::Family
 		Failed,
 	};
 
+	/** @brief What a slot's draw takes of a streamed texture. */
+	enum class SlotWindow : std::uint8_t
+	{
+		Full,     // pins the texture at full resolution, and fails until that is there
+		Current,  // whatever is loaded, for a draw resolved again each time and too small on screen to need more
+	};
+
 	/** @brief A draw's texture slot: a_view's import, or the null view of the slot's kind. a_view is unwrapped first. */
 	SlotResult SlotTexture(ID3D11ShaderResourceView* a_view, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, std::uint32_t& a_index, Owners& a_owners,
-		GpuTextures::ResolveFailure* a_failure = nullptr);
+		GpuTextures::ResolveFailure* a_failure = nullptr, SlotWindow a_window = SlotWindow::Full);
 
 	/** @brief A set of published ids. */
 	using PublishedIds = std::set<std::string, std::less<>>;

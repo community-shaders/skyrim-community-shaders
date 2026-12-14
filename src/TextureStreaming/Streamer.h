@@ -75,7 +75,8 @@ namespace TextureStreaming
 	void RequestBase(const ID3D11ShaderResourceView* a_view);
 
 	/**
-	 * @brief A holder keeps this view's first import rather than follow swaps (grass, tree LOD): its texture stays at full resolution.
+	 * @brief A holder keeps this view's first import rather than follow swaps (grass, tree LOD): its texture stays at full resolution,
+	 * from the first call on, and whether or not the full window is there already.
 	 * @return whether the full window is there; if not, it was asked for (again every second while it is missing, since the
 	 * controller's later requests replace the ask), and the holder asks again later. A pinned texture's upgrade counts as on screen.
 	 */

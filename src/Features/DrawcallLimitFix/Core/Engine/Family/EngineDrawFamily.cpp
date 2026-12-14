@@ -214,7 +214,7 @@ namespace DCLF::Family
 	}
 
 	SlotResult SlotTexture(ID3D11ShaderResourceView* a_view, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, std::uint32_t& a_index, Owners& a_owners,
-		GpuTextures::ResolveFailure* a_failure)
+		GpuTextures::ResolveFailure* a_failure, SlotWindow a_window)
 	{
 		DCLF_ZONE("CS.DCLF.Family.SlotTexture");
 		auto& textures = GpuTextures::Get();
@@ -222,7 +222,9 @@ namespace DCLF::Family
 		if (a_view && PublishedResources::IsExport(a_view))
 			return SlotResult::Published;
 		// A ready binding is kept for the rest of the frame (GpuTextures::ResolveBinding), so a shared texture resolves once.
-		auto binding = a_view ? textures.ResolveBinding(a_view, a_tag, a_failure) : textures.NullOf(a_kind);
+		auto binding = !a_view                         ? textures.NullOf(a_kind) :
+		               a_window == SlotWindow::Current ? textures.ResolveFollowingWindow(a_view, a_tag, a_failure) :
+		                                                 textures.ResolveBinding(a_view, a_tag, a_failure);
 		if (binding.index == GpuTextures::kInvalid)
 			return SlotResult::Failed;
 		a_index = binding.index;

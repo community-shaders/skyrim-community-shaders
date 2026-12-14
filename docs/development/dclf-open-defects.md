@@ -76,6 +76,21 @@ These fixes are merged. Each still needs the check named.
 
 Known gaps in the ORG ports of Community Shaders features.
 
+-   **The world map behind an interior's local map has no terrain** in guest and native Vulkan: a plain grey-blue background
+    where D3D11 draws the land (`map-local-interior`, Dragonsreach, both times the map is opened). The local map itself is the
+    same in all three. The background is the main view with the map's camera, not the local map's own draws, so it has
+    nothing to do with how those are lit. From an exterior it is drawn right (`map-local`). **Next:** look at what the main
+    view draws when the map opens while the player is in an interior: the worldspace's LOD terrain and how it gets into
+    DCLF's tables.
+-   **A streamed texture's pin is never released.** `TextureStreaming::PinFull` keeps a texture at full size until the game
+    unloads it, even after its last draw. An item shown in the inventory leaves its textures at full size in the world,
+    however far away they are then. The pin is taken by whatever resolves through `GpuTextures::ResolveBinding`: grass, tree
+    LOD, sky, water, precipitation, blood splatter, menu models, the shadow mask's and image effects' own textures. The cost
+    in video memory is not measured; `dclf:tex-stats` gives the number of pinned textures and the resident size. It matters
+    most on 8 GB cards. **Next:** measure it. Then either release a pin with its last holder, or, better, let these draws
+    take part in the streaming feedback like the world's objects, so that no pin is needed: they would report the detail
+    they sample and follow a texture's new window instead of keeping the first one. The local map already takes whatever
+    window is loaded (`Family::SlotWindow::Current`), without reporting any demand.
 -   **Native, 8 GB: GPU time goes from 26 to 120 ms over budget** (user report). The process sits at 7.93 GB against a
     7.54 GB budget, and `cs.shadow-mask.world.draws` takes 88 ms, `cs.dclf.shadow.frame-values-scatter` 8 ms: paging. The
     allocator's 1.2 GB of slack is free space inside its 63 blocks, none of them empty: an interior load frees the
@@ -207,6 +222,18 @@ Known gaps in the ORG ports of Community Shaders features.
 
 ## Lighting and light coverage
 
+-   **Large sun shadows flash for one or two renders on a flight**, in guest and native Vulkan (RX 7800 XT; the user saw it
+    as reliable shadow flicker in a few spots). A sunlit area falls into shadow and comes back, often with a straight edge
+    across it, as if something large and flat cast a shadow for that render only. Snow ground, rock and wood show it. The
+    geometry itself doesn't change. FlickerScope finds one to three such moments in 20 seconds of flight, at eye x 40500 to
+    47800, y 54000 to 56800, but not the same ones in every run. Ordinary static buffers show it too, so geometry pages
+    are not needed for it. Unknown: the cause, when it began, and whether native D3D12 and D3D11 have it. To see it, about
+    a minute, after the shaders are built:
+    `python tools/cs-test/cs_test.py run native-vulkan+flickerscope-cellfly --stage <stage> --set fly.segment=1`
+    (`cellfly` in its place to watch without the recorder). In `flickerscope/fly/events.jsonl` look for events of 12 cells
+    or more without `near_hold`; the third picture of their crop is the dark one. **Next:** find which caster or cascade
+    is in the shadow map on the dark render only: record the caster list and each cascade's camera per render, and compare
+    the dark one with its neighbours.
 -   **Statics have no room for 1-3 frames after an interior load.** DCLF
     copies Light Limit Fix's room map at EarlyPrepass, before Light Limit Fix rebuilds it in Prepass, so a room that gains
     a light reaches DCLF's draws one to three frames late. With room -1 a portal-strict light is not gated, so it can
@@ -502,6 +529,9 @@ These differences from the engine are known, measured and left as they are. Each
     and takes the ambient light away. The graph keeps the last probes bound, so shade stays as lit as with the sky. D3D11 is
     the wrong one. No worldspace of the game and its add-ons shows it: those whose lighting template turns the sky off
     count as interiors, where Skylighting does not darken.
+-   **The local map's land is black in D3D11** with Physical Sky on, and moderately lit, with its roads, in guest and native.
+    Physical Sky's transmittance table (`TexTrLut`, t61) is not bound where `LocalMapRenderer::Render` draws, so Lighting.hlsl
+    multiplies the sun by zero. D3D11 is the wrong one: with the lighting features off it draws the land as guest and native do.
 -   **Detect Life's particles (spell shader 146) are brighter in guest and native than in D3D11.** Particle.hlsl leaves the
     vertex colour of a greyscale technique alone, because it is a coordinate of the palette. The engine draws every Particle
     technique from 0 to 3 with vertex shader 0, so D3D11's vertex stage has no greyscale define and converts the coordinate

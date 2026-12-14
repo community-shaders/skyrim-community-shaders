@@ -375,7 +375,8 @@ namespace DCLF
 		return in;
 	}
 
-	void SampleShading(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty& a_base, std::uint32_t a_pass, bool a_member, BindlessShading& a_out)
+	void SampleShading(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty& a_base, std::uint32_t a_pass, bool a_member, BindlessShading& a_out,
+		bool a_engineUnits)
 	{
 		// A material port's property gets the port's shading row.
 		if (const std::uint8_t port = Extensions::PortOfRtti(a_base.GetRTTI())) {
@@ -383,11 +384,11 @@ namespace DCLF
 			return;
 		}
 		const auto& property = static_cast<const RE::BSLightingShaderProperty&>(a_base);
-		SampleShadingFrom(ReadShadingInputs(property), property, a_geometry ? Engine::Lifetime::FadeNodeOf(*a_geometry, &property) : nullptr, a_pass, a_member, a_out);
+		SampleShadingFrom(ReadShadingInputs(property), property, a_geometry ? Engine::Lifetime::FadeNodeOf(*a_geometry, &property) : nullptr, a_pass, a_member, a_out, a_engineUnits);
 	}
 
 	void SampleShadingFrom(const LightingShadingInputs& a_inputs, const RE::BSShaderProperty& a_property, const RE::BSFadeNode* a_fadeNode,
-		std::uint32_t a_pass, bool a_member, BindlessShading& a_out)
+		std::uint32_t a_pass, bool a_member, BindlessShading& a_out, bool a_engineUnits)
 	{
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 		// Which components SetupGeometry writes depends on the pass.
@@ -411,7 +412,7 @@ namespace DCLF
 		for (std::size_t c = 0; c < 3; ++c)
 			shading.emitColor[c] = hasEmissive ? a_inputs.emissive[c] : 0.0f;
 		// Linear Lighting's LightingGeometryUpload: the colour in the working space, times its emissive multiplier too.
-		if (const auto* space = Integrations::LinearLighting::LiveWorkingSpace(); space && hasEmissive) {
+		if (const auto* space = Integrations::LinearLighting::LiveWorkingSpace(); space && hasEmissive && !a_engineUnits) {
 			Integrations::LinearLighting::ToWorking(*space, shading.emitColor);
 			mult *= globals::features::linearLighting.settings.emitColorMult;
 		}
