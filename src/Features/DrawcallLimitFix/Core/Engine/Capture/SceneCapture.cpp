@@ -148,7 +148,7 @@ namespace DCLF::SceneCapture
 		d |= (rendererData != a_o.rendererData || vertexBuffer != a_o.vertexBuffer || indexBuffer != a_o.indexBuffer || vertexDesc != a_o.vertexDesc ||
 				 shapeVertexDesc != a_o.shapeVertexDesc ||
 				 vertexCount != a_o.vertexCount || triangleCount != a_o.triangleCount || particles != a_o.particles ||
-				 !Api::SameCopies(copy, a_o.copy)) ?
+				 (copyTaken && a_o.copyTaken && !Api::SameCopies(copy, a_o.copy))) ?
 		         kRenderer :
 		         0u;
 		d |= (skin != a_o.skin || skinRtti != a_o.skinRtti || skinPartition != a_o.skinPartition || skinData != a_o.skinData || boneCount != a_o.boneCount ||
@@ -559,6 +559,7 @@ namespace DCLF::SceneCapture
 		const auto& data = a_geometry.GetGeometryRuntimeData();
 		GeometryRecord r;
 		r.key = &a_geometry;
+		r.copyTaken = a_copy;
 		r.type = static_cast<std::uint8_t>(geometry.GetType().get());
 		r.shapeVertexDesc = std::bit_cast<std::uint64_t>(data.vertexDesc);
 		if (const auto* triShape = data.rendererData) {
@@ -776,11 +777,11 @@ namespace DCLF::SceneCapture
 		held.ForEach([](const void* a_material) { MaterialPort::PushHeldCapture(static_cast<RE::BSShaderMaterial*>(const_cast<void*>(a_material))); });  // lifetime-ok: held
 	}
 
-	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins, SharedLeaves* a_shared)
+	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins, SharedLeaves* a_shared, bool a_copy)
 	{
 		const auto first = [&](const void* a_object) { return a_object && (!a_shared || a_shared->First(a_object)); };
 		a_out.nodes.push_back(CaptureNode(a_geometry));
-		a_out.geometries.push_back(CaptureGeometry(a_geometry));
+		a_out.geometries.push_back(CaptureGeometry(a_geometry, a_copy));
 		const auto& g = a_out.geometries.back();
 		const bool takesProperty = first(g.property), takesLayer = first(g.layerProperty), takesAlpha = first(g.alpha);
 		if (a_pins)

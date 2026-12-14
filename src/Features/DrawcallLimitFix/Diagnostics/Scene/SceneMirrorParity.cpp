@@ -270,6 +270,10 @@ namespace DCLF::Diagnostics
 			if (m.probe) {
 				DCLF_ZONE("CS.DCLF.Scene.MirrorParity");
 				Check(V::mirror(Scene::Coordinator::Get()), *m.probe, m.eventKeys, m.eventFields);
+				// The next slice starts with what this one left out.
+				const auto count = V::tracked(Scene::Coordinator::Get()).size();
+				if (const auto left = m.probe->left; left && count)
+					m.probeCursor = (m.probeCursor % count + count - left % count) % count;
 				m.probe.reset();
 				PlayerParity::NoteCheck();
 			}
@@ -299,9 +303,17 @@ namespace DCLF::Diagnostics
 					probe->frameLocalHidden.push_back(node);
 				std::ranges::sort(probe->frameLocalHidden);
 			}
+			// This runs inside the game update, so a slice past its budget stops and leaves the rest to the next one: an update that takes
+			// longer than its neighbours shows as uneven motion.
+			constexpr auto kBudget = std::chrono::microseconds(500);
+			const auto until = std::chrono::steady_clock::now() + kBudget;
 			ankerl::unordered_dense::set<const void*> taken;
-			for (const auto& held : request->geometries) {
-				const auto* geometry = held.get();
+			for (std::size_t next = 0; next < request->geometries.size(); ++next) {
+				if (next && std::chrono::steady_clock::now() >= until) {
+					probe->left = request->geometries.size() - next;
+					break;
+				}
+				const auto* geometry = request->geometries[next].get();
 				if (!geometry || !SceneCapture::InWorld(geometry) || !taken.insert(geometry).second)
 					continue;
 				std::uint32_t owner = 0;
@@ -312,7 +324,7 @@ namespace DCLF::Diagnostics
 						root = at;
 					}
 				const auto properties = records.properties.size(), alphas = records.alphas.size();
-				SceneCapture::CaptureLeaf(*geometry, records);
+				SceneCapture::CaptureLeaf(*geometry, records, nullptr, nullptr, false);
 				if (owner) {
 					probe->owners.emplace(geometry, owner);
 					for (auto i = properties; i < records.properties.size(); ++i)

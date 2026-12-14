@@ -176,6 +176,7 @@ namespace DCLF::SceneCapture
 		// Compared by triangles, since object LOD's rebuild moves run starts but not triangles.
 		std::vector<Api::EntryRange> ranges;
 		std::shared_ptr<const Api::GeometryCopy> copy;  // the type's feature's, of the renderer data (kRenderer)
+		bool copyTaken = true;                          // false: a capture that skipped the copy, so copy is not compared
 		/** @brief A particle geometry's inputs to PaletteItemClassOf. */
 		struct Particles
 		{
@@ -430,10 +431,10 @@ namespace DCLF::SceneCapture
 	};
 	/**
 	 * @brief The geometry's records into a_out. With a_pins its properties are held there. With a_shared, an object an earlier leaf of the
-	 * same capture took is not taken again.
+	 * same capture took is not taken again. Without a_copy the geometry's type copies nothing (an object LOD shape's is every vertex).
 	 */
 	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins = nullptr,
-		SharedLeaves* a_shared = nullptr);
+		SharedLeaves* a_shared = nullptr, bool a_copy = true);
 
 	/**
 	 * @brief Main::WorldRootNode, null until there is one. Any thread. The engine makes it once, at its start (Main::InitSceneGraph), and lets it go with Main: a load or

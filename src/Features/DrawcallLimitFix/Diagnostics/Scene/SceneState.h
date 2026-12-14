@@ -27,6 +27,7 @@ namespace DCLF::Diagnostics
 		// The engine hides and shows cull-hidden nodes around views within a frame, so a slice can catch one in between.
 		// Their hidden bit is not compared. Sorted.
 		std::vector<const void*> frameLocalHidden;
+		std::size_t left = 0;  // the slice's geometries the time budget left out
 	};
 
 	/** @brief Mirror record parity, also used by the compatibility monitor. */
