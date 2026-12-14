@@ -6,6 +6,7 @@
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/GameCamera.h"
+#include "Snapshot/MotionTrace.h"
 #include "Snapshot/PrecipitationOcclusion.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Retire.h"
@@ -464,6 +465,8 @@ namespace Snapshot
 			}
 			a_fresh->published = std::chrono::steady_clock::now();
 			StallProbe::OnPublish(std::chrono::duration_cast<std::chrono::nanoseconds>(a_fresh->published.time_since_epoch()).count());
+			if (a_fresh->sub == 0)
+				MotionTrace::OnPublish(*a_fresh, Game().previousPlayer);
 			std::shared_ptr<const FrameSnapshot> published = std::move(a_fresh);
 			Retire::LetGo(std::exchange(Game().previous, published));
 			Slot().Post(std::make_unique<std::shared_ptr<const FrameSnapshot>>(std::move(published)));
@@ -960,7 +963,9 @@ namespace Snapshot
 			Simulation::Physics::IdleEnd();
 			if (!waited)
 				RenderGraph::Fatal("snapshot publication", fmt::format("the update-rate cap's wait failed (error {})", ::GetLastError()));
-			RenderGraph::Engine::Native::RenderThread::CountWait(RenderGraph::Engine::Native::RenderThread::Wait::UpdateCap, clock::now() - now);
+			const auto wait = clock::now() - now;
+			RenderGraph::Engine::Native::RenderThread::CountWait(RenderGraph::Engine::Native::RenderThread::Wait::UpdateCap, wait);
+			MotionTrace::OnPaced(wait);
 		}
 		next += period;
 	}

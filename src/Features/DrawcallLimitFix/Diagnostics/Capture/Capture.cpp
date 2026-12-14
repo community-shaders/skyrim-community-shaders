@@ -4,6 +4,7 @@
 #include "CaptureInternal.h"
 #include "RadeonPanel.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/MotionTrace.h"
 
 #include "Features/DrawcallLimitFix.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SkinPartitionWatch.h"
@@ -149,6 +150,19 @@ namespace DCLF::Capture
 			a_session.Note("late-look/applies.csv", applies ? note(trace.appliesDropped) : "failed: could not write the file");
 			const bool updates = Util::FileHelpers::WriteFileAtomically(a_session.dir / "late-look" / "updates.csv", trace.updates, "DCLF capture");
 			a_session.Note("late-look/updates.csv", updates ? note(trace.updatesDropped) : "failed: could not write the file");
+		}
+
+		/** @brief motion/: each update's and each render's timing over the window, with both presentation clocks. Render thread. */
+		void WriteMotion(Session& a_session)
+		{
+			const auto trace = Snapshot::MotionTrace::End();
+			const auto write = [&](const char* a_name, const std::string& a_text, std::uint64_t a_dropped) {
+				const auto name = fmt::format("motion/{}", a_name);
+				const bool written = Util::FileHelpers::WriteFileAtomically(a_session.dir / "motion" / a_name, a_text, "DCLF capture");
+				a_session.Note(name, !written ? "failed: could not write the file" : a_dropped ? fmt::format("ok, {} rows past capacity left out", a_dropped) : "ok");
+			};
+			write("updates.csv", trace.updates, trace.updatesDropped);
+			write("renders.csv", trace.renders, trace.rendersDropped);
 		}
 
 		/** @brief Writes vram.json under the waiting label. a_stale: DXVK's snapshot did not come in time, so its rows are older. Render thread. */
@@ -459,6 +473,7 @@ namespace DCLF::Capture
 			Reports::captureStatistics.store(true, std::memory_order_relaxed);
 			Reports::Flush();
 			Diagnostics::TelemetryPhase("capture", s.dir / "telemetry");
+			Snapshot::MotionTrace::Begin();
 			WriteRenderSnapshot(s, "start");
 			WriteLateLook(s, "start", false);
 			WalkAddressSpace(a_session, "start");
@@ -518,7 +533,7 @@ namespace DCLF::Capture
 			}
 			s->dir = *logDir / ("DCLF-Capture-" + Stamp(s->startWall));
 			std::error_code error;
-			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look" })
+			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look", "motion" })
 				std::filesystem::create_directories(s->dir / sub, error);
 			if (error) {
 				std::lock_guard lock(statusMutex);
@@ -681,6 +696,7 @@ namespace DCLF::Capture
 			Reports::Flush();
 			WriteRenderSnapshot(s, "end");
 			WriteLateLook(s, "end", true);
+			WriteMotion(s);
 			WalkAddressSpace(a_session, "end");
 			AskStreaming(a_session, "end");
 			WriteDriverFiles(s, s.dir / "end");
@@ -844,6 +860,7 @@ namespace DCLF::Capture
 		Features::Portals::CaptureDump::Cancel();
 		Features::Portals::History::Cancel();
 		(void)CameraLatency::LateLook::EndTrace();
+		(void)Snapshot::MotionTrace::End();
 		DetachTee(*session);
 		std::error_code error;
 		std::filesystem::remove_all(session->dir, error);

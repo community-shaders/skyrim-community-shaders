@@ -198,6 +198,7 @@ script that steers the game from outside races the frames.
 5. **GPU:** [Nsight Perf](./nsight-perf.md) for counters per pass on NVIDIA. On AMD take an RGP profile and read it with
    [tools/rgp](../../tools/rgp/README.md).
 6. **Uneven motion at a good frame rate:** `smooth.py`, `judder.py` and [tools/pacing](../../tools/pacing/README.md).
+   From a user, a diagnostic capture's `motion/` folder ([the bundle](./dclf-validation.md)).
 
 Report what your change adds or saves in its own passes, hooks or jobs. A whole frame includes the engine and hides it.
 

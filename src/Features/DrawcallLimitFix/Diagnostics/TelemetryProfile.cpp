@@ -136,6 +136,7 @@ namespace DCLF::Diagnostics
 		config.measureThreadCpuTime = true;
 		config.retainStallEvents = true;
 		config.stallEventThresholdNs = 2'000'000;
+		config.stallEventsCountBusyTime = true;
 		session = std::make_unique<basic_telemetry::Session>(std::move(config));
 		basic_telemetry::ResetTallies();
 		basic_telemetry::talliesRecording.store(true, std::memory_order_relaxed);

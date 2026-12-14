@@ -3,6 +3,7 @@
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/GameCamera.h"
+#include "Snapshot/MotionTrace.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Presented.h"
 #include "Snapshot/Publication.h"
@@ -451,6 +452,7 @@ namespace Snapshot::FrameCamera
 			} else
 				a_render.pinned = false;
 			SideEffects::PostDrawnView(*snapshot, a_drawn);
+			MotionTrace::OnRender(*snapshot, historyBreak, a_drawn.position);
 			// Look input turns the third-person player with the camera. The drawn camera holds that turn stepped (the newest snapshot's
 			// and late look's), while the body's records blend: the body turns by the difference about the pivot the camera orbits.
 			if (const auto* look = snapshot->Block<CameraLatency::LateLook::LookCamera>();
