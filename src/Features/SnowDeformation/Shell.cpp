@@ -1103,6 +1103,7 @@ void SnowDeformation::DrawShell()
 
 	auto context = globals::d3d::context;
 	auto renderer = globals::game::renderer;
+	const PixelResourceScope pixelResources(context);
 
 	ShellCB cbData{};
 	SetShellCamera(cbData);
@@ -1334,7 +1335,6 @@ void SnowDeformation::DrawShell()
 	ID3D11ShaderResourceView* waterNearSRV = waterNearTexture && waterNearTexture->srv ? waterNearTexture->srv.get() : nullptr;
 	context->VSSetShaderResources(27, 2, waterSRVs);
 	context->VSSetShaderResources(19, 1, &waterNearSRV);
-	const PixelResourceScope pixelResources(context);
 	context->PSSetShaderResources(0, 9, shellSRVs);
 	context->PSSetShaderResources(kTerrainWetSlot, 1, &wetSRV);
 	ID3D11ShaderResourceView* bareSRV = shellTerrainBare ? shellTerrainBare->srv.get() : nullptr;
