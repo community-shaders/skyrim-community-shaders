@@ -23,7 +23,7 @@ namespace DCLF::LatePoses
 	/** @brief A frame's late pose as plain data, with no engine reference. */
 	struct FramePlan
 	{
-		/** @brief A hidden node's shrink in world space: x' = center + factor * (x - center). */
+		/** @brief A hidden node's shrink in world space: x' = center + factor * (x - center), with the center where the ticket's sample has it. */
 		struct Scale
 		{
 			float center[3]{};
@@ -51,6 +51,11 @@ namespace DCLF::LatePoses
 	struct Location
 	{
 		std::uint32_t slot = kNoObjectSlot, layerSlot = kNoObjectSlot, boneOffset = 0, boneRows = 0;
+		// The newest samples the drawn rows are blended from: the two slots' world matrices and the current palette. Null when the
+		// drawn rows are the sample's.
+		const float* sampledWorld = nullptr;
+		const float* sampledLayerWorld = nullptr;
+		const float* sampledPalette = nullptr;
 	};
 
 	/** @brief The late copies' rows that differ from the frame's: whole placement rows and whole palette blocks. */

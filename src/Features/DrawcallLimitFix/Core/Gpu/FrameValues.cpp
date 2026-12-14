@@ -4315,6 +4315,10 @@ namespace DCLF
 	void FrameValues::Impl::BuildLateRows(const Job& a_job)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.LatePoses");
+		const auto newestSample = [](const ankerl::unordered_dense::map<std::uint32_t, Blend>& a_blends, std::uint32_t a_key) -> const float* {
+			const auto it = a_blends.find(a_key);
+			return it != a_blends.end() && it->second.count ? it->second.Sample(it->second.count - 1) : nullptr;
+		};
 		// Only plain kept movers, not first-person members or palette rows class items.
 		const auto find = [&](const void* a_geometry, LatePoses::Location& a_at) {
 			const auto it = moverAt.find(a_geometry);
@@ -4323,7 +4327,8 @@ namespace DCLF
 			const auto& mover = keptMovers[it->second];
 			if (!mover.live || mover.item.firstPerson || mover.item.itemClass != Api::FrameValueItemClass::None)
 				return false;
-			a_at = { mover.item.slot, mover.item.layerSlot, mover.item.boneOffset, mover.item.boneRows };
+			a_at = { mover.item.slot, mover.item.layerSlot, mover.item.boneOffset, mover.item.boneRows, newestSample(rowBlends, mover.item.slot),
+				newestSample(rowBlends, mover.item.layerSlot), newestSample(blockBlends, mover.item.boneOffset) };
 			return true;
 		};
 		LatePoses::BuildRows(*a_job.latePlan, find, drawn.rows.Get(), drawn.palettes.Get(), lateRows);

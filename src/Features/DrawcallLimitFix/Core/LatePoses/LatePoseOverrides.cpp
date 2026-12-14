@@ -6,12 +6,13 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/LatePoses.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 
-#include <algorithm>
-#include <cstddef>
-#include <ankerl/unordered_dense.h>
-#include <atomic>
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "Snapshot/EngineReads.h"
+#include <algorithm>
+#include <ankerl/unordered_dense.h>
+#include <atomic>
+#include <cmath>
+#include <cstddef>
 
 namespace DCLF::LatePoses
 {
@@ -213,17 +214,57 @@ namespace DCLF::LatePoses
 			return search;
 		}
 
-		// x' = center + factor * (x - center) on a 3x4 transform of three float4 rows, translation in w.
-		void ScaleRows(float* a_rows, const FramePlan::Scale& a_scale)
+		/**
+		 * @brief Shrinks drawn matrices as their sample's node shrinks. A drawn matrix is blended to the render's presentation time, so
+		 * the node's sampled position is not where the render draws it. The center is taken into the sampled matrix's own space, and
+		 * each drawn matrix puts it where the part is drawn. All are 3x4: three float4 rows, translation in w.
+		 */
+		class Shrink
 		{
-			for (int row = 0; row < 3; ++row) {
-				float* r = a_rows + row * 4;
-				r[0] *= a_scale.factor;
-				r[1] *= a_scale.factor;
-				r[2] *= a_scale.factor;
-				r[3] = a_scale.center[row] + a_scale.factor * (r[3] - a_scale.center[row]);
+		public:
+			Shrink(const float* a_sampled, const FramePlan::Scale& a_scale) :
+				factor(a_scale.factor)
+			{
+				const auto at = [&](int a_row, int a_column) { return double(a_sampled[a_row * 4 + a_column]); };
+				const double to[3]{ a_scale.center[0] - at(0, 3), a_scale.center[1] - at(1, 3), a_scale.center[2] - at(2, 3) };
+				double determinant = 0.0, size = 0.0;
+				for (int c = 0; c < 3; ++c) {
+					const int c1 = (c + 1) % 3, c2 = (c + 2) % 3;
+					determinant += at(0, c) * (at(1, c1) * at(2, c2) - at(1, c2) * at(2, c1));
+					size += at(0, c) * at(0, c) + at(1, c) * at(1, c) + at(2, c) * at(2, c);
+				}
+				// A sample the plugin already shrank has no space to take the center into. Its rows are small as they are.
+				if (!(size > 3.0 * kHiddenRatio * kHiddenRatio) || std::abs(determinant) < 1e-12)
+					return;
+				for (int c = 0; c < 3; ++c) {
+					const int c1 = (c + 1) % 3, c2 = (c + 2) % 3;
+					for (int r = 0; r < 3; ++r) {
+						const int r1 = (r + 1) % 3, r2 = (r + 2) % 3;
+						center[c] += (at(r1, c1) * at(r2, c2) - at(r1, c2) * at(r2, c1)) * to[r] / determinant;
+					}
+				}
+				valid = true;
 			}
-		}
+
+			void Apply(float* a_rows) const
+			{
+				if (!valid)
+					return;
+				for (int row = 0; row < 3; ++row) {
+					float* r = a_rows + row * 4;
+					const auto about = static_cast<float>(r[0] * center[0] + r[1] * center[1] + r[2] * center[2] + r[3]);
+					r[0] *= factor;
+					r[1] *= factor;
+					r[2] *= factor;
+					r[3] = about + factor * (r[3] - about);
+				}
+			}
+
+		private:
+			double center[3]{};
+			float factor;
+			bool valid = false;
+		};
 	}
 
 	std::shared_ptr<const FramePlan> PrepareFrame()
@@ -333,8 +374,10 @@ namespace DCLF::LatePoses
 			a_out.palettes.insert(a_out.palettes.end(), a_palettes.begin() + block.current, a_palettes.begin() + block.current + 2ull * at.boneRows);
 			for (std::size_t b = 0; b < skin.scaleOf.size(); ++b)
 				if (const auto* scale = scaleOf(skin.scaleOf[b])) {
-					ScaleRows(a_out.palettes[first + b * SkinPalettes::kRowsPerBone].v, *scale);
-					ScaleRows(a_out.palettes[first + at.boneRows + b * SkinPalettes::kRowsPerBone].v, *scale);
+					const std::size_t row = b * SkinPalettes::kRowsPerBone;
+					const Shrink shrink(at.sampledPalette ? at.sampledPalette + row * 4 : a_palettes[block.current + row].v, *scale);
+					shrink.Apply(a_out.palettes[first + row].v);
+					shrink.Apply(a_out.palettes[first + at.boneRows + row].v);
 				}
 			a_out.paletteRuns.emplace_back(block.current, 2 * at.boneRows);
 			++counters.skins;
@@ -346,12 +389,13 @@ namespace DCLF::LatePoses
 				++counters.missing;
 				continue;
 			}
-			for (const auto slot : { at.slot, at.layerSlot }) {
+			for (const auto& [slot, sampled] : { std::pair{ at.slot, at.sampledWorld }, std::pair{ at.layerSlot, at.sampledLayerWorld } }) {
 				if (slot == kNoObjectSlot || slot >= a_rows.size())
 					continue;
 				auto row = a_rows[slot];
-				ScaleRows(row.world, *scale);
-				ScaleRows(row.previousWorld, *scale);
+				const Shrink shrink(sampled ? sampled : row.world, *scale);
+				shrink.Apply(row.world);
+				shrink.Apply(row.previousWorld);
 				a_out.placements.push_back(row);
 				a_out.placementSlots.push_back(slot);
 			}

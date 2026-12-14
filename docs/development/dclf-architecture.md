@@ -1100,7 +1100,8 @@ are the scene set's.
     roots for that sign: a node's world scale far below its parent's. At the next frame's start the search becomes a plain-data
     plan: a scale about each hidden node's world position (its hidden world scale over its world scale then), and the skin bones
     and rigid geometry under it. The frame's own producer applies it to the
-    rows it sampled and sends them to the placements' and palettes' late twins (set buffers that always exist), with the plan's
+    rows it draws, which are blended to the render's presentation time, so it carries the node's position from the sample's matrix
+    to the drawn one (`Shrink`), and sends them to the placements' and palettes' late twins (set buffers that always exist), with the plan's
     rows spliced into the frame's runs (copies of one batch must not overlap). The next build marks those rows changed, so the
     journal stays true for both. At the depth commit, if every planned node is hidden now, `UseLatePoses` points the epochs from
     there at the late twins; the shadow epoch keeps the plain rows. No second producer, no extra signal and no wait. A hide shows one frame late; a hide that ends
