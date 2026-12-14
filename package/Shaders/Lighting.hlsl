@@ -450,24 +450,17 @@ float2 GetTreeShiftVector(float4 position, float4 color)
 #		if defined(DCLF_PULLED) || defined(DCLF_PULLED_VERTICES)
 #			define TREE_WIND_ROWS
 // The tree LOD wind buffer: the frame's TreeWindCB in rows 0-4, latched by the depth commit, so the Z-prepass and the colour pass
-// read the same frame's wind. Then one block per object LOD tree shape: a header row whose x is the shape's vertex count once its
-// bend data is in (0 before, and the shape stays still), then the bend data, two vertices a row, four halves each (TreeShapes.h).
+// read the same frame's wind. Then each object LOD tree shape's bend data (TreeShapes::BendRows).
 StructuredBuffer<uint4> DCLFTreeLodWind : register(t99);
-// The drawn shape's header row (the object record's word 6), and the vertex's index in its geometry. Set before the wind is read.
+// The drawn shape's first row (the object record's word 6), and the vertex's index in its geometry. Set before the wind is read.
 static uint DCLFTreeLodStart;
 static uint DCLFVertexIndex;
-float4 DCLFTreeLodBendData(uint a_vertex)
-{
-	const uint4 row = DCLFTreeLodWind[DCLFTreeLodStart + 1 + (a_vertex >> 1)];
-	const uint2 halves = (a_vertex & 1) ? row.zw : row.xy;
-	return float4(f16tof32(halves.x), f16tof32(halves.x >> 16), f16tof32(halves.y), f16tof32(halves.y >> 16));
-}
-#			define TREE_WIND_VERTEX_DATA(a_vertex) DCLFTreeLodBendData(a_vertex)
+#			define TREE_WIND_BEND_ROW(a_row) DCLFTreeLodWind[DCLFTreeLodStart + (a_row)]
 #		endif
 #		include "TreeWind/TreeWind.hlsli"
 #		if defined(TREE_WIND_ROWS)
-// Whether a_vertex of a_object sways: the object is a tree shape whose bend data is in, and the wind is on. Fills the wind block first.
-bool DCLFTreeLodWindOf(uint a_object, uint a_vertex)
+// Whether a_object sways: it is a tree shape with bend data, and the wind is on. Fills the wind block first.
+bool DCLFTreeLodWindOf(uint a_object)
 {
 	DCLFTreeLodStart = DCLFTreeLodWindStartOf(a_object);
 	if (DCLFTreeLodStart == 0)
@@ -477,7 +470,7 @@ bool DCLFTreeLodWindOf(uint a_object, uint a_vertex)
 	TreeWind::Shape = asfloat(DCLFTreeLodWind[2]);
 	TreeWind::Detail = asfloat(DCLFTreeLodWind[3]);
 	TreeWind::Gusts = asfloat(DCLFTreeLodWind[4]);
-	return TreeWind::IsEnabled() && a_vertex < DCLFTreeLodWind[DCLFTreeLodStart].x;
+	return TreeWind::IsEnabled();
 }
 #		endif
 #	endif
@@ -517,7 +510,7 @@ VS_OUTPUT main(VS_INPUT input)
 #	if defined(TREE_WIND_VS)
 #		if defined(TREE_WIND_ROWS)
 	const uint vertexID = DCLFVertexIndex;
-	if (DCLFTreeLodWindOf(DCLFObjectIndex, vertexID)) {
+	if (DCLFTreeLodWindOf(DCLFObjectIndex)) {
 #		else
 	if (TreeWind::IsEnabled()) {
 #		endif

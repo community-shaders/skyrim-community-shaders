@@ -1,21 +1,21 @@
 // Tree Wind for the object LOD tree shapes DCLF draws (TreeLodWind.h). Four parts:
 // - The capture: CopyLodShape classifies a sub-index shape under the LOD root with TreeShapes::Classify and copies its positions
-//   and indices into the shape's record, on the capturing thread, which holds the shape. Classification uses the widest settings (tree-mod support on, the LOD4
-//   ring), and the build classifies again with the real ones.
-// - The family: each resident shape with a copy gets a block of rows in the tree LOD wind buffer, allocated on the scene lane from
-//   its vertex count, so the buffer's size follows the publications. The object record's word 6 names the block's first row.
-// - The builds: the render thread's commits post each new block's bend data build (TreeShapes::BuildBendData) to one background lane,
-//   which keeps the LOD blocks' trunk cards. Crowns follow their block's trunk cards, so a crown built before them, or a tree-mod
-//   crown whose block gains cards, is built again, as the engine draws' BendWeights does.
+//   and indices into the shape's record, on the capturing thread, which holds the shape. Nothing is copied while the sway is off,
+//   so a change of the settings captures the LOD shapes again (Adopt).
+// - The builds: the scene lane posts each resident shape's bend data build (TreeShapes::BuildBendData) to one background lane, which
+//   keeps the LOD blocks' trunk cards and frees the positions. Crowns follow their block's trunk cards, so a crown built before
+//   them, or a tree-mod crown whose block gains cards, is built again from its units, as the engine draws' BendWeights does.
+// - The family: a shape gets rows in the tree LOD wind buffer once its data is built, as many as the data takes, so the buffer's size
+//   follows the publications. The object records' word 6 names the first row, for every slot that draws a part of the shape.
 // - The buffer (t99): rows 0-4 the frame's TreeWindCB, latched by the depth commit, so the Z-prepass and the colour pass read the same
-//   frame's wind. Then each block: a header row whose x is the vertex count once the bend data is in, 0 before, then the data. A block
-//   is zeroed when a shape takes it and whenever the buffer moves to a new version, so a shape reads only its own data or stays still.
+//   frame's wind. Then the shapes' bend data. The commit that adopts a publication first sends what it lists and the version lacks.
 // The shapes never cast, so only the Lighting stages sway them.
 
 // TreeWindScene.h first, because volk must precede every Vulkan header.
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindScene.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeLodWind.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
@@ -33,16 +33,16 @@
 #include "Features/TreeWind.h"
 #include "Features/TreeWind/TreeShapes.h"
 #include "Globals.h"
+#include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "Snapshot/EngineReads.h"
 
 #include <algorithm>
 #include <atomic>
-#include <cstring>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -57,32 +57,60 @@ namespace DCLF::Features::TreeWind
 
 		constexpr std::uint32_t kRowBytes = 16;
 		static_assert(sizeof(::TreeWind::WindCB) == kLodWindRows * kRowBytes, "the tree LOD wind buffer's first rows are not TreeWindCB");
-		// The bend data is four halves a vertex, so a row holds two vertices.
-		constexpr std::uint32_t kVertexBytes = 8;
-		// Most bend data bytes the commits send in one commit. The rest goes in the next ones.
-		constexpr std::size_t kUploadBudget = 8u << 20;
 
-		/** @brief A tree shape as its capture copied it. Immutable once made; publications and builds share it. */
-		struct ShapeCopy final : Api::GeometryCopy
+		// What the captures copy by: bit 0 the sway is on, bit 1 tree-mod support. Stored by Adopt.
+		constexpr std::uint32_t kModeSways = 1u << 0, kModeTreeMods = 1u << 1;
+		std::atomic<std::uint32_t> captureMode{ 0 };
+
+		/** @brief One LOD block's trunk cards. Its shapes share it, and it goes with the last of them. */
+		struct LodBlock
 		{
+			TreeShapes::Block cards;       // the build lane's
+			std::uint32_t generation = 0;  // the scene lane's: the cards' generation after the last build taken
+		};
+
+		constexpr std::uint32_t kNoRows = ~0u;
+
+		/** @brief A tree shape: what its capture copied of it, then its builds and its rows. */
+		struct LodShape
+		{
+			// Set by the capture.
 			const void* vertexBuffer = nullptr;
-			std::uint32_t vertexCount = 0;
-			TreeShapes::ShapeFacts facts;  // worldScale is the shape's own
+			TreeShapes::ShapeFacts facts;
+			Kind kind = Kind::None;
+			bool treeMods = false;
 			std::uint64_t blockKey = 0;
+
+			// The build lane's after the capture. The first build frees the positions and indices.
 			std::vector<RE::NiPoint3> positions;
 			std::vector<std::uint16_t> indices;  // empty without a CPU index copy
+			TreeShapes::CrownUnits units;        // a crown that may be built again
+
+			// The scene lane's.
+			std::shared_ptr<LodBlock> block;
+			std::shared_ptr<const TreeShapes::BendRows> data;  // null: still
+			std::size_t unitBytes = 0;                          // of units, as the last build left them
+			std::uint32_t blockGeneration = 0;                  // the block's at the last build
+			bool posted = false, built = false, followsCards = false, waits = false;
+			std::vector<std::uint32_t> slots;  // the residents that draw it, one per drawn index range
+			std::uint32_t first = kNoRows;     // its rows in the family
+		};
+
+		/** @brief The shape's record's copy. */
+		struct ShapeCopy final : Api::GeometryCopy
+		{
+			std::shared_ptr<LodShape> shape;
 
 			bool Same(const Api::GeometryCopy& a_other) const override
 			{
-				const auto& other = static_cast<const ShapeCopy&>(a_other);
-				return vertexBuffer == other.vertexBuffer && vertexCount == other.vertexCount && blockKey == other.blockKey && facts.worldScale == other.facts.worldScale;
+				const auto& x = *shape;
+				const auto& y = *static_cast<const ShapeCopy&>(a_other).shape;
+				return x.vertexBuffer == y.vertexBuffer && x.facts.vertexCount == y.facts.vertexCount && x.blockKey == y.blockKey &&
+				       x.facts.worldScale == y.facts.worldScale && x.kind == y.kind && x.treeMods == y.treeMods;
 			}
 		};
 
-		/** @brief Rows a shape's block takes: the header row and its vertices, two a row. */
-		std::uint32_t BlockRows(std::uint32_t a_vertexCount) { return 1u + (a_vertexCount + 1u) / 2u; }
-
-		// ---- The family: a block of rows per resident tree shape. Scene lane.
+		// ---- The family: a range of rows per resident tree shape with bend data. Scene lane.
 
 		Api::TableFamilyId lodFamily;           // install
 		Api::CoordinatorComponentId lodComponent;  // install
@@ -90,14 +118,14 @@ namespace DCLF::Features::TreeWind
 
 		struct ListedShape
 		{
-			std::shared_ptr<const ShapeCopy> copy;
+			std::shared_ptr<const TreeShapes::BendRows> data;
 			std::uint32_t rows = 0;
-			std::uint32_t generation = 0;  // new for every listing, so the render thread tells a block's new shape from its last
+			std::uint64_t generation = 0;  // counts up with every listing, so a commit sends those past the last it sent
 		};
 
 		/**
-		 * @brief The family's columns: the listed shapes by their block's first row, the free row ranges, the ranges retired until no
-		 * publication names them, and the rows in use. Each object's reference (objectRow) is its block's first row.
+		 * @brief The family's columns: the listed shapes by their first row, the free row ranges, the ranges retired until no
+		 * publication names them, and the rows in use. Each object's reference (objectRow) is its shape's first row.
 		 */
 		struct LodWindColumns
 		{
@@ -105,7 +133,7 @@ namespace DCLF::Features::TreeWind
 			std::map<std::uint32_t, std::uint32_t> free;      // first row -> rows
 			std::map<std::uint32_t, std::uint32_t> retiring;  // first row -> rows
 			std::uint32_t end = kLodWindRows;
-			std::uint32_t generations = 0;
+			std::uint64_t generations = 0;
 		};
 
 		std::shared_ptr<void> MakeColumns() { return std::make_shared<LodWindColumns>(); }
@@ -119,12 +147,12 @@ namespace DCLF::Features::TreeWind
 			if (x.end != y.end || x.generations != y.generations || x.free != y.free || x.retiring != y.retiring || x.shapes.size() != y.shapes.size())
 				return false;
 			for (auto a = x.shapes.begin(), b = y.shapes.begin(); a != x.shapes.end(); ++a, ++b)
-				if (a->first != b->first || a->second.copy != b->second.copy || a->second.rows != b->second.rows || a->second.generation != b->second.generation)
+				if (a->first != b->first || a->second.generation != b->second.generation)
 					return false;
 			return true;
 		}
 
-		// The generations go on, so a block taken after a clear is never mistaken for one taken before.
+		// The generations go on, so the commits send what is listed after a clear.
 		void ClearColumns(void* a_columns)
 		{
 			auto& columns = *static_cast<LodWindColumns*>(a_columns);
@@ -189,140 +217,35 @@ namespace DCLF::Features::TreeWind
 		// The rows the buffer must hold, so a revision's reuse witnesses them rather than every write of the family.
 		std::uint32_t ColumnRows(const void* a_columns) { return static_cast<const LodWindColumns*>(a_columns)->end; }
 
-		std::shared_ptr<void> MakeLodComponent() { return std::make_shared<int>(0); }
-
-		/** @brief A slot's block given back, if it has one. */
-		void UnlistShape(const Api::CoordinatorComponentContext& a_context, std::uint32_t a_slot)
-		{
-			auto& tables = a_context.tables;
-			// Every other resident passes here, so it only reads until a block is found.
-			if (const auto* found = tables.families.Find(lodFamily); !found || found->RowOf(a_slot) == Extensions::kNoFamilyRow)
-				return;
-			auto& family = tables.families.Mutable(lodFamily);
-			auto& columns = *static_cast<LodWindColumns*>(family.columns.get());
-			auto& current = family.objectRow[a_slot];
-			if (const auto it = columns.shapes.find(current); it != columns.shapes.end()) {
-				columns.retiring[current] = it->second.rows;
-				columns.shapes.erase(it);
-				tables.Retire(SceneTables::kRetiredFamilyRow, current, lodFamily.index);
-			}
-			current = Extensions::kNoFamilyRow;
-			family.NoteWrite();
-			a_context.NoteTouched(a_slot);
-		}
-
-		/** @brief A resident's block: taken for a tree shape the capture copied, given back for anything else. */
-		void ListShape(const Api::CoordinatorComponentContext& a_context, std::uint32_t a_slot)
-		{
-			auto& tables = a_context.tables;
-			const auto* geometry = a_slot < tables.objectGeometry.size() ? tables.objectGeometry[a_slot] : nullptr;
-			const auto* record = geometry ? a_context.Mirror().Geometry(geometry) : nullptr;
-			// Only the sub-index type has a copy contribution, so the copy is a ShapeCopy.
-			const auto copy = record ? std::static_pointer_cast<const ShapeCopy>(record->copy) : nullptr;
-			if (!copy) {
-				UnlistShape(a_context, a_slot);
-				return;
-			}
-			auto& family = tables.families.Mutable(lodFamily);
-			auto& columns = *static_cast<LodWindColumns*>(family.columns.get());
-			if (family.objectRow.size() <= a_slot) {
-				family.NoteWrite();
-				family.objectRow.resize(std::size_t(a_slot) + 1, Extensions::kNoFamilyRow);
-			}
-			if (const std::uint32_t current = family.objectRow[a_slot]; current != Extensions::kNoFamilyRow) {
-				if (const auto it = columns.shapes.find(current); it != columns.shapes.end() && Api::SameCopies(it->second.copy, copy))
-					return;
-				UnlistShape(a_context, a_slot);
-			}
-			const std::uint32_t rows = BlockRows(copy->vertexCount);
-			const std::uint32_t first = AllocateRange(columns, rows);
-			columns.shapes[first] = { copy, rows, ++columns.generations };
-			family.objectRow[a_slot] = first;
-			family.NoteWrite();
-			a_context.NoteTouched(a_slot);
-		}
-
-		// ---- The builds. Posted and taken by the render thread; run one at a time on a background lane, which alone touches blocks.
-
-		struct BuildJob
-		{
-			std::uint64_t id = 0;
-			std::uint32_t epoch = 0;
-			std::uint32_t first = 0, generation = 0;
-			Kind kind = Kind::None;
-			bool treeModSupport = false;
-			std::shared_ptr<const ShapeCopy> copy;
-		};
+		// ---- The builds. Posted and taken by the scene lane; run one at a time on a background lane.
 
 		struct BuildResult
 		{
-			std::uint64_t id = 0;
-			std::uint32_t epoch = 0;
-			std::uint32_t first = 0, generation = 0;
-			std::uint64_t blockKey = 0;
-			std::uint32_t blockGeneration = 0;  // the block's generation after this build
+			std::shared_ptr<LodShape> shape;
+			std::uint32_t blockGeneration = 0;  // the block's after this build
 			TreeShapes::Built built = TreeShapes::Built::Still;
-			std::vector<std::uint16_t> data;
+			bool followsCards = false;
+			std::size_t unitBytes = 0;
+			std::shared_ptr<const TreeShapes::BendRows> data;
 		};
+
+		// Taken by the next scene pass. The sway may start a frame late, so a result wakes none.
+		RenderGraph::Frame::EventQueue<BuildResult> results;
 
 		using BuildLane = RenderGraph::Frame::JobLane<std::function<void()>>;
 
-		/** @brief A listed block as the render thread follows it. */
-		struct Block
+		BuildLane& Builder()
 		{
-			std::uint32_t generation = 0;
-			std::uint32_t rows = 0;
-			std::shared_ptr<const ShapeCopy> copy;
-			std::uint64_t pendingJob = 0;  // the build in flight, 0 for none
-			bool built = false;            // a build has finished for this listing
-			bool crown = false;
-			bool waitsForCards = false;   // a crown built before its LOD block had trunk cards
-			std::uint32_t blockGeneration = 0;
-			std::vector<std::uint16_t> data;  // empty: still
-			bool sent = false;                // the version filled holds its current header and data
-		};
-
-		/** @brief The render thread's state, and the lane's blocks. */
-		struct RenderState
-		{
-			std::unordered_map<std::uint32_t, Block> blocks;               // by first row
-			std::unordered_map<std::uint64_t, std::uint32_t> blockGenerations;  // the latest generation each LOD block reported
-			std::unordered_map<std::uint64_t, std::uint32_t> blockUsers;        // listed shapes per LOD block
-			std::uint64_t seenStamp = ~0ull;
-			const void* seenColumns = nullptr;
-			const void* filledVersion = nullptr;  // the version the blocks were last sent into, with its serial
-			std::uint64_t filledSerial = 0;
-			std::uint64_t nextJob = 1;
-			std::uint32_t epoch = 0;  // moved when the tree-mod setting changes, so builds already posted are dropped
-			bool treeModSupport = true;
-
-			std::mutex resultsLock;
-			std::vector<BuildResult> results;
-
-			std::unordered_map<std::uint64_t, TreeShapes::Block> laneBlocks;  // the lane's alone: each LOD block's trunk cards
-
-			// Declared last, so it finishes its queue before the members it touches are destroyed.
-			std::unique_ptr<BuildLane> lane;
-			BuildLane& Lane()
-			{
-				// Builds are long CPU work, so they run in the scheduler's background arena.
-				if (!lane)
-					lane = std::make_unique<BuildLane>(RenderGraph::Frame::LaneDesc{ "tree LOD wind bend data", RenderGraph::Frame::Executor::Background },
-						[](std::function<void()>& a_job) { a_job(); });
-				return *lane;
-			}
-		};
-
-		RenderState& State()
-		{
-			static RenderState state;
-			return state;
+			// Builds are long CPU work, so they run in the scheduler's background arena.
+			static BuildLane lane(RenderGraph::Frame::LaneDesc{ "tree LOD wind bend data", RenderGraph::Frame::Executor::Background },
+				[](std::function<void()>& a_job) { a_job(); });
+			return lane;
 		}
 
 		struct Stats
 		{
-			std::atomic<std::uint32_t> listed = 0, ready = 0, still = 0, waiting = 0, building = 0, rows = 0;
-			std::atomic<std::uint64_t> builds = 0, rebuilds = 0, sentBytes = 0, deferred = 0;
+			std::atomic<std::uint32_t> shapes = 0, slots = 0, ready = 0, still = 0, waiting = 0, building = 0, rows = 0;
+			std::atomic<std::uint64_t> builds = 0, rebuilds = 0, vertices = 0, trees = 0, unitBytes = 0, sentBytes = 0;
 		};
 
 		Stats& Counters()
@@ -331,158 +254,229 @@ namespace DCLF::Features::TreeWind
 			return stats;
 		}
 
-		BuildResult Build(RenderState& a_state, const BuildJob& a_job)
+		void Build(const std::shared_ptr<LodShape>& a_shape, const std::shared_ptr<LodBlock>& a_block)
 		{
 			ZoneScopedN("TreeWind::BuildLodBendData");
-			const auto& copy = *a_job.copy;
-			TreeShapes::ShapeData shape;
-			shape.positions = reinterpret_cast<const std::uint8_t*>(copy.positions.data());
-			shape.stride = sizeof(RE::NiPoint3);
-			shape.vertexCount = copy.vertexCount;
-			shape.indices = copy.indices.empty() ? nullptr : copy.indices.data();
-			shape.triangleCount = copy.facts.triangleCount;
-			shape.worldScale = copy.facts.worldScale;
-			shape.treeName = copy.facts.treeName;
-			auto& block = a_state.laneBlocks[copy.blockKey];
-			BuildResult result;
-			result.id = a_job.id;
-			result.epoch = a_job.epoch;
-			result.first = a_job.first;
-			result.generation = a_job.generation;
-			result.blockKey = copy.blockKey;
-			// Keyed by vertex buffer, as the engine draws' builds are, so a shape copied again adds its trunk cards once.
-			result.built = TreeShapes::BuildBendData(block, copy.vertexBuffer, shape, a_job.kind, a_job.treeModSupport, result.data);
-			if (result.built != TreeShapes::Built::Data)
-				result.data.clear();
-			result.blockGeneration = block.generation;
-			return result;
+			auto& shape = *a_shape;
+			BuildResult result{ .shape = a_shape };
+			auto data = std::make_shared<TreeShapes::BendRows>();
+			if (shape.positions.empty()) {
+				result.built = TreeShapes::BuildCrown(a_block->cards, shape.units, *data);
+			} else {
+				TreeShapes::ShapeData source;
+				source.positions = reinterpret_cast<const std::uint8_t*>(shape.positions.data());
+				source.stride = sizeof(RE::NiPoint3);
+				source.vertexCount = shape.facts.vertexCount;
+				source.indices = shape.indices.empty() ? nullptr : shape.indices.data();
+				source.triangleCount = shape.facts.triangleCount;
+				source.worldScale = shape.facts.worldScale;
+				source.treeName = shape.facts.treeName;
+				// Keyed by vertex buffer, as the engine draws' builds are, so a shape captured again adds its trunk cards once.
+				result.built = TreeShapes::BuildBendData(a_block->cards, shape.vertexBuffer, source, shape.kind, shape.treeMods, *data, shape.units);
+				shape.positions = {};
+				shape.indices = {};
+				Counters().vertices += shape.facts.vertexCount;
+			}
+			// Only a tree mod's crown is built again after it found its trunks.
+			if (result.built != TreeShapes::Built::Waiting && !shape.units.treeMod)
+				shape.units = {};
+			result.followsCards = !shape.units.units.empty();
+			result.unitBytes = shape.units.Bytes();
+			result.blockGeneration = a_block->cards.generation;
+			if (result.built == TreeShapes::Built::Data) {
+				data->shrink_to_fit();
+				result.data = std::move(data);
+			}
+			results.Push(std::move(result));
 		}
 
-		/** @brief Posts a block's build, or leaves it still when the settings do not make it a tree shape. */
-		void PostBuild(RenderState& a_state, std::uint32_t a_first, Block& a_block)
+		/** @brief The component's state: the shapes the residents draw, the LOD blocks, and the shapes to build at the next pass. */
+		struct LodComponent
 		{
-			// Classified again with the real settings and the shape's own scale.
-			const Kind kind = TreeShapes::Classify(a_block.copy->facts, a_state.treeModSupport);
-			a_block.crown = kind == Kind::Crown;
-			if (kind == Kind::None) {
-				a_block.built = true;
-				a_block.data.clear();
+			std::unordered_map<std::uint32_t, std::shared_ptr<LodShape>> bySlot;
+			std::map<std::pair<std::uint64_t, bool>, std::weak_ptr<LodBlock>> blocks;  // by world translate and tree-mod support
+			std::vector<std::shared_ptr<LodShape>> toBuild;
+		};
+
+		std::shared_ptr<void> MakeLodComponent() { return std::make_shared<LodComponent>(); }
+
+		LodWindColumns& MutableColumns(const Api::CoordinatorComponentContext& a_context)
+		{
+			return *static_cast<LodWindColumns*>(a_context.tables.families.Mutable(lodFamily).columns.get());
+		}
+
+		/** @brief Points a_slot's record at a_row. */
+		void SetRow(const Api::CoordinatorComponentContext& a_context, std::uint32_t a_slot, std::uint32_t a_row)
+		{
+			auto& family = a_context.tables.families.Mutable(lodFamily);
+			if (family.objectRow.size() <= a_slot)
+				family.objectRow.resize(std::size_t(a_slot) + 1, Extensions::kNoFamilyRow);
+			if (family.objectRow[a_slot] == a_row)
 				return;
-			}
-			BuildJob job{ a_state.nextJob++, a_state.epoch, a_first, a_block.generation, kind, a_state.treeModSupport, a_block.copy };
-			a_block.pendingJob = job.id;
-			++Counters().builds;
-			a_state.Lane().Post([&a_state, job = std::move(job)] {
-				auto result = Build(a_state, job);
-				std::scoped_lock guard(a_state.resultsLock);
-				a_state.results.push_back(std::move(result));
-			});
+			family.objectRow[a_slot] = a_row;
+			family.NoteWrite();
+			a_context.tables.NoteChange(a_slot, kChangeBindings);
 		}
 
-		/** @brief Drops the lane's LOD block once no listed shape is in it. Builds posted later run after this. */
-		void ReleaseLodBlock(RenderState& a_state, std::uint64_t a_blockKey)
+		/** @brief Gives the shape's rows back. The records that name them are the caller's. */
+		void FreeRows(const Api::CoordinatorComponentContext& a_context, LodShape& a_shape)
 		{
-			const auto it = a_state.blockUsers.find(a_blockKey);
-			if (it == a_state.blockUsers.end() || --it->second)
+			const std::uint32_t first = std::exchange(a_shape.first, kNoRows);
+			if (first == kNoRows)
 				return;
-			a_state.blockUsers.erase(it);
-			a_state.blockGenerations.erase(a_blockKey);
-			if (a_state.lane)
-				a_state.lane->Post([&a_state, a_blockKey] { a_state.laneBlocks.erase(a_blockKey); });
+			auto& columns = MutableColumns(a_context);
+			const auto it = columns.shapes.find(first);
+			if (it == columns.shapes.end())
+				return;
+			columns.retiring[first] = it->second.rows;
+			columns.shapes.erase(it);
+			a_context.tables.Retire(SceneTables::kRetiredFamilyRow, first, lodFamily.index);
+			a_context.tables.families.Mutable(lodFamily).NoteWrite();
 		}
 
-		/** @brief Follows the adopted columns: new listings start still and are built, blocks no shape holds are dropped. */
-		void Follow(RenderState& a_state, const LodWindColumns& a_columns, std::vector<std::uint32_t>& a_zero)
+		/** @brief Gives the shape rows for its data, or none without any, and points its slots there. */
+		void Place(const Api::CoordinatorComponentContext& a_context, LodShape& a_shape)
 		{
-			std::erase_if(a_state.blocks, [&](auto& a_entry) {
-				const auto it = a_columns.shapes.find(a_entry.first);
-				if (it != a_columns.shapes.end() && it->second.generation == a_entry.second.generation)
-					return false;
-				ReleaseLodBlock(a_state, a_entry.second.copy->blockKey);
-				return true;
+			FreeRows(a_context, a_shape);
+			if (a_shape.data) {
+				auto& columns = MutableColumns(a_context);
+				const auto rows = static_cast<std::uint32_t>(a_shape.data->size() / 4);
+				a_shape.first = AllocateRange(columns, rows);
+				columns.shapes[a_shape.first] = { a_shape.data, rows, ++columns.generations };
+				a_context.tables.families.Mutable(lodFamily).NoteWrite();
+			}
+			for (const std::uint32_t slot : a_shape.slots)
+				SetRow(a_context, slot, a_shape.data ? a_shape.first : Extensions::kNoFamilyRow);
+		}
+
+		/** @brief Whether the shape has no build yet, or is a crown whose LOD block gained trunk cards since its last. */
+		bool Stale(const LodShape& a_shape)
+		{
+			return !a_shape.posted && (!a_shape.built || (a_shape.followsCards && a_shape.blockGeneration != a_shape.block->generation));
+		}
+
+		/** @brief A slot that no longer draws its tree shape, if it did. The last one gives the shape's rows back. */
+		void UnlistShape(const Api::CoordinatorComponentContext& a_context, std::uint32_t a_slot)
+		{
+			auto& state = a_context.State<LodComponent>();
+			const auto it = state.bySlot.find(a_slot);
+			if (it == state.bySlot.end())
+				return;
+			const auto shape = std::move(it->second);
+			state.bySlot.erase(it);
+			std::erase(shape->slots, a_slot);
+			SetRow(a_context, a_slot, Extensions::kNoFamilyRow);
+			if (shape->slots.empty())
+				FreeRows(a_context, *shape);
+		}
+
+		/** @brief A resident: listed with the tree shape the capture copied, or unlisted for anything else. */
+		void ListShape(const Api::CoordinatorComponentContext& a_context, std::uint32_t a_slot)
+		{
+			const auto& tables = a_context.tables;
+			const auto* geometry = a_slot < tables.objectGeometry.size() ? tables.objectGeometry[a_slot] : nullptr;
+			const auto* record = geometry ? a_context.Mirror().Geometry(geometry) : nullptr;
+			// Only the sub-index type has a copy contribution, so the copy is a ShapeCopy.
+			const auto* copy = record ? static_cast<const ShapeCopy*>(record->copy.get()) : nullptr;
+			auto& state = a_context.State<LodComponent>();
+			if (const auto it = state.bySlot.find(a_slot); it != state.bySlot.end()) {
+				if (copy && it->second == copy->shape)
+					return;
+				UnlistShape(a_context, a_slot);
+			}
+			if (!copy)
+				return;
+			const auto& shape = copy->shape;
+			state.bySlot.emplace(a_slot, shape);
+			shape->slots.push_back(a_slot);
+			if (!shape->block) {
+				auto& known = state.blocks[{ shape->blockKey, shape->treeMods }];
+				shape->block = known.lock();
+				if (!shape->block)
+					known = shape->block = std::make_shared<LodBlock>();
+			}
+			if (shape->first != kNoRows)
+				SetRow(a_context, a_slot, shape->first);
+			else if (shape->data)
+				Place(a_context, *shape);
+			if (Stale(*shape))
+				state.toBuild.push_back(shape);
+		}
+
+		/** @brief The tables are cleared: the residents list their shapes again. */
+		void ResetShapes(const Api::CoordinatorComponentContext& a_context)
+		{
+			auto& state = a_context.State<LodComponent>();
+			for (const auto& [slot, shape] : state.bySlot) {
+				shape->slots.clear();
+				shape->first = kNoRows;
+			}
+			state.bySlot.clear();
+		}
+
+		/** @brief Every pass: takes the finished builds and posts what is to be built. */
+		void TakeBuilds(const Api::CoordinatorComponentContext& a_context)
+		{
+			auto& state = a_context.State<LodComponent>();
+			const auto taken = results.Drain([&](BuildResult&& a_result) {
+				auto& shape = *a_result.shape;
+				shape.posted = false;
+				shape.built = true;
+				shape.blockGeneration = a_result.blockGeneration;
+				shape.followsCards = a_result.followsCards;
+				shape.unitBytes = a_result.unitBytes;
+				shape.waits = a_result.built == TreeShapes::Built::Waiting;
+				// Results come in build order, so the last holds the block's current generation.
+				shape.block->generation = a_result.blockGeneration;
+				const bool same = shape.data == a_result.data || (shape.data && a_result.data && *shape.data == *a_result.data);
+				if (same)
+					return;
+				shape.data = std::move(a_result.data);
+				if (!shape.slots.empty())
+					Place(a_context, shape);
 			});
-			for (const auto& [first, shape] : a_columns.shapes) {
-				auto [it, inserted] = a_state.blocks.try_emplace(first);
-				if (!inserted)
-					continue;
-				auto& block = it->second;
-				block.generation = shape.generation;
-				block.rows = shape.rows;
-				block.copy = shape.copy;
-				++a_state.blockUsers[shape.copy->blockKey];
-				// The rows may hold another shape's header from before: zero it until this one's data is in.
-				a_zero.push_back(first);
+			if (!taken && state.toBuild.empty())
+				return;
+			auto toBuild = std::exchange(state.toBuild, {});
+			if (taken) {
+				std::erase_if(state.blocks, [](const auto& a_block) { return a_block.second.expired(); });
+				for (const auto& [slot, shape] : state.bySlot)
+					if (slot == shape->slots.front() && Stale(*shape))
+						toBuild.push_back(shape);
 			}
-		}
+			// Trunks first: a block's crowns follow the cards its trunks add.
+			std::ranges::stable_partition(toBuild, [](const auto& a_shape) { return a_shape->kind == Kind::Trunk; });
+			for (auto& shape : toBuild) {
+				if (shape->slots.empty() || !Stale(*shape))
+					continue;
+				++(shape->built ? Counters().rebuilds : Counters().builds);
+				shape->posted = true;
+				Builder().Post([shape, block = shape->block] { Build(shape, block); });
+			}
 
-		/** @brief Takes the finished builds. A result for a listing since dropped or built again is ignored. */
-		void TakeResults(RenderState& a_state, std::vector<std::uint32_t>& a_zero)
-		{
-			std::vector<BuildResult> done;
-			{
-				std::scoped_lock guard(a_state.resultsLock);
-				done.swap(a_state.results);
-			}
-			for (auto& result : done) {
-				if (result.epoch != a_state.epoch)
+			auto& stats = Counters();
+			std::uint32_t shapes = 0, ready = 0, still = 0, waiting = 0, building = 0;
+			std::uint64_t trees = 0, unitBytes = 0;
+			for (const auto& [slot, shape] : state.bySlot) {
+				if (slot != shape->slots.front())
 					continue;
-				// Results arrive in build order, so the last holds the LOD block's current generation.
-				if (a_state.blockUsers.contains(result.blockKey))
-					a_state.blockGenerations[result.blockKey] = result.blockGeneration;
-				const auto it = a_state.blocks.find(result.first);
-				if (it == a_state.blocks.end() || it->second.generation != result.generation || it->second.pendingJob != result.id)
-					continue;
-				auto& block = it->second;
-				const bool had = !block.data.empty();
-				block.pendingJob = 0;
-				block.built = true;
-				block.blockGeneration = result.blockGeneration;
-				block.waitsForCards = result.built == TreeShapes::Built::Waiting;
-				block.data = std::move(result.data);
-				block.sent = false;
-				if (had && block.data.empty())
-					a_zero.push_back(result.first);
+				++shapes;
+				building += shape->posted;
+				unitBytes += shape->unitBytes;
+				waiting += shape->waits;
+				ready += shape->data != nullptr;
+				still += shape->built && !shape->data && !shape->waits;
+				if (shape->data)
+					trees += shape->data->size() / 4 - (shape->facts.vertexCount + 63) / 64;
 			}
-		}
-
-		/** @brief Posts every block not built yet, and crowns whose LOD block gained trunk cards since their build. Trunks first. */
-		void PostBuilds(RenderState& a_state)
-		{
-			std::vector<std::uint32_t> trunks, crowns;
-			for (auto& [first, block] : a_state.blocks) {
-				if (block.pendingJob)
-					continue;
-				bool post = !block.built;
-				if (!post && block.crown && (a_state.treeModSupport || block.waitsForCards)) {
-					const auto it = a_state.blockGenerations.find(block.copy->blockKey);
-					post = (it == a_state.blockGenerations.end() ? 0u : it->second) != block.blockGeneration;
-					Counters().rebuilds += post;
-				}
-				if (post)
-					(block.crown ? crowns : trunks).push_back(first);
-			}
-			for (const auto list : { &trunks, &crowns })
-				for (const std::uint32_t first : *list)
-					PostBuild(a_state, first, a_state.blocks[first]);
-		}
-
-		/** @brief The tree-mod setting changed: every block is built again from new LOD blocks, and stays still until then. */
-		void Rebuild(RenderState& a_state, std::vector<std::uint32_t>& a_zero)
-		{
-			++a_state.epoch;
-			a_state.blockGenerations.clear();
-			if (a_state.lane)
-				a_state.lane->Post([&a_state] { a_state.laneBlocks.clear(); });
-			for (auto& [first, block] : a_state.blocks) {
-				block.pendingJob = 0;
-				block.built = false;
-				block.waitsForCards = false;
-				block.blockGeneration = 0;
-				if (!block.data.empty())
-					a_zero.push_back(first);
-				block.data.clear();
-				block.sent = false;
-			}
+			stats.shapes = shapes;
+			stats.slots = static_cast<std::uint32_t>(state.bySlot.size());
+			stats.ready = ready;
+			stats.still = still;
+			stats.waiting = waiting;
+			stats.building = building;
+			stats.trees = trees;
+			stats.unitBytes = unitBytes;
 		}
 
 		// ---- The buffer. Setup and the commits on the render thread, the requirement on the snapshot builder.
@@ -492,16 +486,12 @@ namespace DCLF::Features::TreeWind
 			Draws::Versioned rows;
 		};
 
-		constexpr std::uint32_t kInitialRows = 1u << 16;
-
 		std::shared_ptr<void> LodSetup(const Api::SceneResourcesSetup& a_setup)
 		{
-			using org::services::GrowableContents;
 			auto scene = std::make_shared<LodWindScene>();
-			const std::uint32_t rows = a_setup.smallStart ? 64u : kInitialRows;
-			// Zero-filled, so a new version's headers read as still until the commit sends their data.
-			scene->rows = Draws::MakeVersioned(a_setup.StructuredBuffer(rows, kRowBytes, "cs.dclf.tree-lod-wind"),
-				{ .extent = { 0, kRowBytes, kRowBytes }, .contents = GrowableContents::Zero });
+			// Only the wind's rows are needed until a shape has bend data. The whole buffer is sent again when it grows, so it grows little.
+			scene->rows = Draws::MakeVersioned(a_setup.StructuredBuffer(64u, kRowBytes, "cs.dclf.tree-lod-wind"),
+				{ .extent = { 0, kRowBytes, kRowBytes }, .policy = org::services::GrowthPolicy::Headroom(25, 64) });
 			return scene;
 		}
 
@@ -537,9 +527,17 @@ namespace DCLF::Features::TreeWind
 
 		LodWindScene* LodSceneOf(const Draws::SceneBuffers& a_scene) { return Extensions::SceneResourcesOf<LodWindScene>(a_scene, lodSceneId); }
 
+		/** @brief What the commits sent of the family, into which version. Render thread. */
+		struct Sent
+		{
+			const void* version = nullptr;
+			std::uint64_t serial = 0;
+			std::uint64_t generation = 0;
+		};
+
 		/**
-		 * @brief Every main commit: follows the adopted shapes, takes and posts builds, and sends what the adopted version lacks.
-		 * The depth commit also latches the frame's wind, set in TreeWind::Reset like the engine draws' b3.
+		 * @brief Every main commit sends the bend data the adopted publication lists and the adopted version lacks. The depth commit
+		 * also latches the frame's wind, set in TreeWind::Reset like the engine draws' b3.
 		 */
 		void LodCommit(const Api::CommitContext& a_commit)
 		{
@@ -548,89 +546,31 @@ namespace DCLF::Features::TreeWind
 			auto* scene = LodSceneOf(a_commit.scene);
 			if (!scene || !scene->rows)
 				return;
-			const auto& treeWind = globals::features::treeWind;
-			if (a_commit.kind == Api::CommitKind::Depth && a_commit.latched) {
+			if (const auto& treeWind = globals::features::treeWind; a_commit.kind == Api::CommitKind::Depth && a_commit.latched) {
 				::TreeWind::WindCB wind{};
 				if (treeWind.loaded)
 					wind = treeWind.FrameWind();
 				(*a_commit.latched)(scene->rows, &wind, sizeof(wind), 0);
 			}
 
-			auto& state = State();
+			static Sent sent;
 			const auto& version = a_commit.adopted.Of(scene->rows);
-			std::vector<std::uint32_t> zero;
-			// A new version holds none of the blocks: each is sent again, and the ones without data are zeroed.
-			if (version.version.get() != state.filledVersion || version.serial != state.filledSerial) {
-				state.filledVersion = version.version.get();
-				state.filledSerial = version.serial;
-				for (auto& [first, block] : state.blocks) {
-					block.sent = false;
-					if (block.data.empty())
-						zero.push_back(first);
-				}
-			}
-			const auto* family = a_commit.tables.families.Find(lodFamily);
+			// A new version holds nothing yet.
+			if (version.version.get() != sent.version || version.serial != sent.serial)
+				sent = { version.version.get(), version.serial, 0 };
 			const auto* columns = ColumnsOf(a_commit.tables);
-			static const LodWindColumns kNone;
-			if (!columns)
-				columns = &kNone;
-			if (columns != state.seenColumns || (family && family->stamp != state.seenStamp)) {
-				state.seenColumns = columns;
-				state.seenStamp = family ? family->stamp : ~0ull;
-				Follow(state, *columns, zero);
+			if (!columns || columns->generations == sent.generation)
+				return;
+			for (const auto& [first, shape] : columns->shapes) {
+				if (shape.generation <= sent.generation || first >= version.units)
+					continue;
+				// What lies past a version still too small reads as zero, which is still. The larger version gets all of it.
+				const std::size_t rows = std::min<std::uint64_t>(shape.rows, version.units - first);
+				a_commit.uploads(scene->rows, shape.data->data(), rows * kRowBytes, std::uint64_t(first) * kRowBytes);
+				Counters().sentBytes += rows * kRowBytes;
 			}
-			if (treeWind.loaded && state.treeModSupport != treeWind.settings.TreeModSupport) {
-				state.treeModSupport = treeWind.settings.TreeModSupport;
-				Rebuild(state, zero);
-			}
-			TakeResults(state, zero);
-			// The setting off posts no builds; the blocks built stay and read as still through Params.z.
-			if (treeWind.loaded && treeWind.settings.Enabled)
-				PostBuilds(state);
-
-			const std::uint64_t units = version.units;
-			const auto fits = [&](std::uint32_t a_first, std::uint32_t a_rows) { return std::uint64_t(a_first) + a_rows <= units; };
-			for (const std::uint32_t first : zero) {
-				const auto it = state.blocks.find(first);
-				if (it == state.blocks.end() || !fits(first, 1) || !it->second.data.empty())
-					continue;
-				static constexpr std::uint32_t kZeroHeader[4]{};
-				a_commit.uploads(scene->rows, kZeroHeader, sizeof(kZeroHeader), std::uint64_t(first) * kRowBytes);
-			}
-			std::size_t budget = kUploadBudget;
-			std::uint32_t ready = 0, still = 0, waiting = 0, building = 0;
-			for (auto& [first, block] : state.blocks) {
-				building += block.pendingJob != 0;
-				waiting += block.waitsForCards;
-				if (block.data.empty()) {
-					still += block.built && !block.waitsForCards;
-					continue;
-				}
-				++ready;
-				if (block.sent)
-					continue;
-				const std::size_t bytes = block.data.size() * sizeof(std::uint16_t);
-				if (!fits(first, block.rows) || bytes > std::size_t(block.rows - 1) * kRowBytes) {
-					++Counters().deferred;
-					continue;
-				}
-				if (bytes > budget && budget != kUploadBudget)
-					continue;
-				budget -= std::min(bytes, budget);
-				// The data first, then the header that lets the vertex stage read it.
-				a_commit.uploads(scene->rows, block.data.data(), bytes, std::uint64_t(first + 1) * kRowBytes);
-				const std::uint32_t header[4]{ block.copy->vertexCount, 0, 0, 0 };
-				a_commit.uploads(scene->rows, header, sizeof(header), std::uint64_t(first) * kRowBytes);
-				block.sent = true;
-				Counters().sentBytes += bytes;
-			}
-			auto& stats = Counters();
-			stats.listed = static_cast<std::uint32_t>(state.blocks.size());
-			stats.ready = ready;
-			stats.still = still;
-			stats.waiting = waiting;
-			stats.building = building;
-			stats.rows = columns->end;
+			sent.generation = columns->generations;
+			Counters().rows = columns->end;
 		}
 
 		void Select(Api::FrameBindingSelect& a_select)
@@ -650,11 +590,40 @@ namespace DCLF::Features::TreeWind
 			}
 			return under;
 		}
+
+		/**
+		 * @brief Main thread, at the frame start: a change of the settings captures every attached LOD shape again, a few a frame,
+		 * because the copies are made for the settings they were captured under.
+		 */
+		void Adopt(const Api::AdoptionContext&)
+		{
+			static std::vector<RE::NiPointer<RE::BSGeometry>> recapture;
+			const auto& treeWind = globals::features::treeWind;
+			const std::uint32_t mode = !treeWind.loaded || !treeWind.settings.Enabled ? 0u : kModeSways | (treeWind.settings.TreeModSupport ? kModeTreeMods : 0u);
+			// Stored before the walk: a shape attached during it is captured with the new mode.
+			if (captureMode.exchange(mode, std::memory_order_acq_rel) != mode) {
+				recapture.clear();
+				if (const auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton()); tes && tes->lodLandRoot)
+					RE::BSVisit::TraverseScenegraphGeometries(tes->lodLandRoot, [&](RE::BSGeometry* a_geometry) {
+						if (a_geometry->GetType() == RE::BSGeometry::Type::kSubIndexTriShape)
+							recapture.emplace_back(a_geometry);
+						return RE::BSVisit::BSVisitControl::kContinue;
+					});
+			}
+			using Clock = std::chrono::steady_clock;
+			const auto until = Clock::now() + std::chrono::milliseconds(1);
+			while (!recapture.empty() && Clock::now() < until) {
+				if (recapture.back()->parent)
+					Scene::PushGeometryUpdate(recapture.back().get(), SceneCapture::GeometryRecord::kRenderer);
+				recapture.pop_back();
+			}
+		}
 	}
 
 	std::shared_ptr<const Api::GeometryCopy> CopyLodShape(const void* a_geometry)
 	{
-		if (!a_geometry || !globals::features::treeWind.loaded || !Extensions::ObjectClassOn(Api::ObjectClass::LodObjects))
+		const std::uint32_t mode = captureMode.load(std::memory_order_acquire);
+		if (!a_geometry || !(mode & kModeSways) || !Extensions::ObjectClassOn(Api::ObjectClass::LodObjects))
 			return nullptr;
 		const auto& geometry = *static_cast<const RE::BSGeometry*>(a_geometry);
 		const auto& data = geometry.GetGeometryRuntimeData();
@@ -670,8 +639,9 @@ namespace DCLF::Features::TreeWind
 		facts.treeName = TreeShapes::IsTreeShapeName(geometry.name.c_str());
 		facts.vertexCount = shape.vertexCount;
 		facts.triangleCount = shape.triangleCount;
-		// The widest classification: the build classifies again with the settings and the shape's scale.
-		if (!facts.vertexCount || TreeShapes::Classify(facts, true) == Kind::None)
+		// Before the scale is known, which only rules out more.
+		const bool treeMods = (mode & kModeTreeMods) != 0;
+		if (!facts.vertexCount || TreeShapes::Classify(facts, treeMods) == Kind::None)
 			return nullptr;
 		// Positions must be full-precision floats at offset 0, as the engine draws' BendWeights reads them.
 		auto& desc = renderer->vertexDesc;
@@ -685,21 +655,28 @@ namespace DCLF::Features::TreeWind
 		if (!tes || !tes->lodLandRoot || !ChainTransform(geometry, tes->lodLandRoot, world))
 			return nullptr;
 
-		auto copy = std::make_shared<ShapeCopy>();
-		copy->vertexBuffer = renderer->vertexBuffer;
-		copy->vertexCount = facts.vertexCount;
 		facts.worldScale = world.scale;
-		copy->facts = facts;
-		copy->blockKey = TreeShapes::BlockKey(world.translate.x, world.translate.y);
-		copy->positions.resize(facts.vertexCount);
+		const Kind kind = TreeShapes::Classify(facts, treeMods);
+		if (kind == Kind::None)
+			return nullptr;
+
+		auto copied = std::make_shared<LodShape>();
+		copied->vertexBuffer = renderer->vertexBuffer;
+		copied->facts = facts;
+		copied->kind = kind;
+		copied->treeMods = treeMods;
+		copied->blockKey = TreeShapes::BlockKey(world.translate.x, world.translate.y);
+		copied->positions.resize(facts.vertexCount);
 		const auto* raw = static_cast<const std::uint8_t*>(renderer->rawVertexData);
 		for (std::uint32_t i = 0; i < facts.vertexCount; ++i) {
 			const auto* f = reinterpret_cast<const float*>(raw + std::size_t(i) * stride);
-			copy->positions[i] = { f[0], f[1], f[2] };
+			copied->positions[i] = { f[0], f[1], f[2] };
 		}
 		if (const auto* indices = reinterpret_cast<const std::uint16_t*>(renderer->rawIndexData))
-			copy->indices.assign(indices, indices + std::size_t(facts.triangleCount) * 3);
+			copied->indices.assign(indices, indices + std::size_t(facts.triangleCount) * 3);
 
+		auto copy = std::make_shared<ShapeCopy>();
+		copy->shape = std::move(copied);
 		return copy;
 	}
 
@@ -707,20 +684,23 @@ namespace DCLF::Features::TreeWind
 	{
 		auto& stats = Counters();
 		return fmt::format(
-			"[DCLF] tree LOD wind: {} object LOD tree shapes listed: {} with bend data, "
-			"{} still, {} waiting for their block's trunks, {} building; {} builds, {} crown rebuilds, {} KiB sent, {} sends deferred "
-			"past the buffer; {} rows in use",
-			stats.listed.load(), stats.ready.load(), stats.still.load(), stats.waiting.load(),
-			stats.building.load(), stats.builds.load(), stats.rebuilds.load(), stats.sentBytes.load() / 1024, stats.deferred.load(), stats.rows.load());
+			"[DCLF] tree LOD wind: {} object LOD tree shapes in {} draws: {} with bend data ({} tree sections), {} still, {} waiting for their block's "
+			"trunks, {} building; {} builds of {} vertices, {} crown rebuilds ({} KiB of crown units kept); {} rows in use ({} KiB), {} KiB sent",
+			stats.shapes.load(), stats.slots.load(), stats.ready.load(), stats.trees.load(), stats.still.load(), stats.waiting.load(), stats.building.load(),
+			stats.builds.load(), stats.vertices.load(), stats.rebuilds.load(), stats.unitBytes.load() / 1024, stats.rows.load(),
+			std::uint64_t(stats.rows.load()) * kRowBytes / 1024, stats.sentBytes.load() / 1024);
 	}
 
 	void RegisterLodWind(Api::InstallContext& a_context)
 	{
-		lodFamily = a_context.RegisterTableFamily({ .name = "tree LOD wind blocks", .make = &MakeColumns, .assign = &AssignColumns, .same = &SameColumns,
+		lodFamily = a_context.RegisterTableFamily({ .name = "tree LOD wind", .make = &MakeColumns, .assign = &AssignColumns, .same = &SameColumns,
 			.clear = &ClearColumns, .recycle = &RecycleRange, .recordWord = kLodRecordWord, .recordTag = false, .rows = &ColumnRows });
 		lodComponent = a_context.RegisterCoordinatorComponent({ .name = "tree-lod-wind",
 			.make = &MakeLodComponent,
-			.residency = { .resident = &ListShape, .left = &UnlistShape } });
+			.residency = { .resident = &ListShape, .left = &UnlistShape },
+			.retirement = { .reset = &ResetShapes },
+			.commit = { .take = &TakeBuilds },
+			.adoption = { .adopt = &Adopt } });
 		lodSceneId = a_context.RegisterSceneResources(
 			{ .name = "tree-lod-wind", .setup = &LodSetup, .registerGraph = &LodRegisterGraph, .require = &LodRequire, .fit = &LodFit, .latched = &LodLatched });
 		a_context.RegisterCommitHook({ .name = "tree-lod-wind", .commit = &LodCommit });

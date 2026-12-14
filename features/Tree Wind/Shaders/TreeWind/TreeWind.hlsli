@@ -4,7 +4,7 @@
 // Wind sway for tree LOD. The Tree Wind feature binds the wind buffer for every Lighting and Utility
 // draw, with Params.z set only while it draws a DynDOLOD tree LOD shape, and for every standard tree LOD
 // (DistantTree) draw. Drawcall Limit Fix's draws define TREE_WIND_ROWS and fill the block themselves; its
-// Lighting draws also define TREE_WIND_VERTEX_DATA, which reads an object LOD tree shape's bend data.
+// Lighting draws also define TREE_WIND_BEND_ROW, which reads an object LOD tree shape's bend data.
 namespace TreeWind
 {
 #if defined(TREE_WIND_ROWS)
@@ -26,9 +26,8 @@ namespace TreeWind
 #endif
 
 #if !defined(TREE_WIND_ROWS)
-	// Per vertex: bend weight, tree random, tree scale, distance from the trunk
-	Buffer<float4> VertexData : register(t120);
-#	define TREE_WIND_VERTEX_DATA(a_vertex) VertexData.Load(a_vertex)
+	Buffer<uint4> BendRows : register(t120);
+#	define TREE_WIND_BEND_ROW(a_row) BendRows[a_row]
 #endif
 
 	bool IsEnabled()
@@ -60,11 +59,30 @@ namespace TreeWind
 		return result;
 	}
 
-#if defined(TREE_WIND_VERTEX_DATA)
+#if defined(TREE_WIND_BEND_ROW)
+	// A vertex's bend weight, tree random, tree scale and distance from the trunk, worked out from its position and its tree.
+	// Mirrors TreeShapes::BendRows (src/Features/TreeWind/TreeShapes.h). A shape's trees hold consecutive vertices, so the tree's
+	// row is the one before this group of 32 plus the trees that start in the group up to this vertex.
+	float4 GetBendData(float3 positionMS, uint vertexID)
+	{
+		const uint4 starts = TREE_WIND_BEND_ROW(vertexID >> 6);
+		const uint2 group = (vertexID & 32) ? starts.zw : starts.xy;
+		const uint4 tree = TREE_WIND_BEND_ROW(group.x + countbits(group.y & (0xFFFFFFFFu >> (31 - (vertexID & 31)))));
+
+		precise float foot = asfloat(tree.y);
+		precise float inverseHeight = f16tof32(tree.z);
+		precise float bend = inverseHeight > 0.0 ? saturate((positionMS.z - foot) * inverseHeight) : foot;
+		precise float2 fromTrunk = positionMS.xy - float2(f16tof32(tree.x), f16tof32(tree.x >> 16));
+		precise float radial = f16tof32(tree.w >> 16);
+		radial = radial < 0.0 ? saturate(length(fromTrunk) * -radial) : radial;
+		precise float4 result = float4(bend, (tree.w & 0xFFFF) / 65535.0, f16tof32(tree.z >> 16), radial);
+		return result;
+	}
+
 	// precise throughout: Drawcall Limit Fix's depth and colour builds must compute the same offset to the bit
 	float2 GetOffset(float3 positionMS, float phase, uint vertexID, float nearScale)
 	{
-		precise float4 data = TREE_WIND_VERTEX_DATA(vertexID);
+		precise float4 data = GetBendData(positionMS, vertexID);
 		precise float bend = Shape.y > 0.5 ? pow(saturate(data.x), max(Shape.x, 0.05)) : 1.0;
 		precise float scale = bend * data.z * nearScale;
 		precise float2 offset = Sway(positionMS, phase + data.y * Shape.w) * scale;
@@ -75,7 +93,7 @@ namespace TreeWind
 
 		// Branch-tip flutter on a share of the trees, with its own fast timing per vertex
 		precise float h = frac(vertexID * 0.61803399) * 6.2831853;
-		precise float flutter = (frac(data.y * 7.31) < Detail.x) ? sin(phase * Detail.y + h) * Params.x * Shape.z * saturate(data.w) * scale : 0.0;
+		precise float flutter = (frac(data.y * 7.31) < Detail.x) ? sin(phase * Detail.y + h) * Params.x * Shape.z * data.w * scale : 0.0;
 		precise float2 result = offset + float2(sin(h), cos(h)) * flutter;
 		return result;
 	}

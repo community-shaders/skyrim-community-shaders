@@ -10,12 +10,13 @@
 #include <vector>
 
 /**
- * @brief Finds the DynDOLOD tree LOD shapes and builds their per-vertex bend data.
+ * @brief Finds the DynDOLOD tree LOD shapes and builds their bend data: the trees a shape holds, and which vertices are whose.
  *
- * Object LOD merges many trees into one shape with no per-tree origin, so the bend data comes from
+ * Object LOD merges many trees into one shape with no per-tree origin, so the trees come from
  * the CPU copy of the vertices: trunk cards give each tree's base and top, and each crown vertex
  * takes the nearest trunk card of its LOD block. Billboard-only shapes bend each card or piece
  * from its own foot. Builds run on one worker thread, so new LOD blocks do not stall the frame.
+ * The vertex shader works the bend out from the vertex's position and its tree (TreeWind.hlsli, GetBendData).
  *
  * Tree-mod support covers 3D LOD built differently from DynDOLOD's own models (Happy Little Trees,
  * Nature of the Wild Lands, Ulvenwald): trunk cards mixed with 3D trunks and stumps in one shape,
@@ -84,18 +85,56 @@ namespace TreeShapes
 		bool treeName = false;
 	};
 
+	/**
+	 * @brief A shape's bend data as the vertex shader reads it, in rows of four words (TreeWind.hlsli, GetBendData).
+	 *
+	 * First one row per 64 vertices: for each 32 of them, the row of the tree the vertex before them belongs to, and a bit per
+	 * vertex that starts another tree. Then one row per tree section: the trunk's x and y as halves; the foot's height; one over
+	 * the tree's height and its sway scale as halves; its random as unorm16 and its radial as a half. Without a height the foot's
+	 * word is the bend itself. A negative radial is the factor on the vertex's distance from the trunk.
+	 */
+	using BendRows = std::vector<std::uint32_t>;
+
+	/** @brief What building a crown again needs of it, so the vertices need not be kept. A large scene has millions of units, so they are packed. */
+	struct CrownUnits
+	{
+		/** @brief A part of a crown that follows one trunk card: its vertices from first up to the next unit's, and its centre in steps from the crown's corner. */
+		struct Unit
+		{
+			std::uint16_t first = 0, x = 0, y = 0;
+		};
+		struct Extent
+		{
+			float base = 0.0f, top = 0.0f;
+		};
+		std::vector<Unit> units;      // in vertex order
+		std::vector<Extent> extents;  // per unit, only in the far rings, where a unit without a card bends from its own foot
+		float cornerX = 0.0f, cornerY = 0.0f, step = 1.0f;
+		std::uint32_t vertexCount = 0;
+		float worldScale = 1.0f;
+		bool treeMod = false;  // each unit is a connected piece of a tree mod's crown, else a vertex
+
+		float X(const Unit& a_unit) const { return cornerX + a_unit.x * step; }
+		float Y(const Unit& a_unit) const { return cornerY + a_unit.y * step; }
+		std::size_t Bytes() const { return units.capacity() * sizeof(Unit) + extents.capacity() * sizeof(Extent); }
+	};
+
 	enum class Built
 	{
-		Data,     // the output holds four halves per vertex
+		Data,     // the output holds the shape's rows
 		Still,    // nothing in the shape sways
 		Waiting,  // a crown whose block has no trunk cards yet
 	};
 
 	/**
-	 * @brief Builds a shape's bend data: per vertex, bend weight, tree random, tree sway scale and distance from the trunk, as halves.
-	 * A trunk adds its cards to a_block once per a_shapeKey, so a block's trunks must be built before its crowns.
+	 * @brief Builds a shape's bend data. A trunk adds its cards to a_block once per a_shapeKey, so a block's trunks must be built
+	 * before its crowns. a_units is left empty unless the shape is a crown that must be built again (BuildCrown) when its block
+	 * gains trunk cards.
 	 */
-	Built BuildBendData(Block& a_block, const void* a_shapeKey, const ShapeData& a_shape, Kind a_kind, bool a_treeModSupport, std::vector<std::uint16_t>& a_out);
+	Built BuildBendData(Block& a_block, const void* a_shapeKey, const ShapeData& a_shape, Kind a_kind, bool a_treeModSupport, BendRows& a_out, CrownUnits& a_units);
+
+	/** @brief Builds a crown's bend data from its units and its block's trunk cards. */
+	Built BuildCrown(const Block& a_block, const CrownUnits& a_units, BendRows& a_out);
 
 	/** @brief The engine draws' cache of D3D11 bend-data buffers, built on one worker thread. */
 	class BendWeights
@@ -151,7 +190,7 @@ namespace TreeShapes
 			const void* vertexBuffer = nullptr;
 			uint64_t blockKey = 0;
 			uint32_t generation = 0;  // the block's generation after this build
-			bool waitsForCards = false;
+			bool followsCards = false;
 			bool gpuFailed = false;  // the buffer or its view could not be created
 			winrt::com_ptr<ID3D11ShaderResourceView> srv;
 		};
@@ -166,8 +205,7 @@ namespace TreeShapes
 			uint64_t pendingJob = 0;  // the build in flight, 0 for none
 			float retryAt = 0.0f;     // seconds (NowSeconds); after a failed buffer creation, 0 for none
 			uint32_t generation = 0;
-			bool crown = false;
-			bool waitsForCards = false;  // a crown built before its block had trunk cards
+			bool followsCards = false;  // built again when its block gains trunk cards
 		};
 
 		/** @brief Queues a shape's build, with its positions already copied. @return the job id. */

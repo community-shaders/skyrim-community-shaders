@@ -348,7 +348,7 @@ bool DCLFTreeWindEntry(uint a_object, out uint a_entry)
 	return asuint(joined.w) != 0u && asuint(DCLFTreeWind[a_entry * 3u + 2u].x) == asuint(joined.w);
 }
 
-// Tree Wind's object LOD tree shapes (Features/TreeWind/TreeLodWind.cpp, kLodRecordWord): the record's word 6 is the shape's header
+// Tree Wind's object LOD tree shapes (Features/TreeWind/TreeLodWind.cpp, kLodRecordWord): the record's word 6 is the shape's first
 // row in the tree LOD wind buffer (Lighting.hlsl, DCLFTreeLodWind at t99), 0 for every other object.
 uint DCLFTreeLodWindStartOf(uint a_object)
 {

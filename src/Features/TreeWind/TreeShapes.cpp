@@ -1,6 +1,8 @@
 #include "TreeShapes.h"
 
 #include <DirectXPackedVector.h>
+#include <array>
+#include <bit>
 #include <cfloat>
 #include <chrono>
 #include <numeric>
@@ -18,6 +20,8 @@ namespace TreeShapes
 		// Crown vertices sit within this many model units (at LOD4 scale) of their trunk
 		constexpr float kCrownRadius = 100.0f;
 		constexpr float kCellSize = 128.0f;
+		// Shapes at this world scale and above are in the LOD8 and LOD16 rings
+		constexpr float kFarRingScale = 6.0f;
 		// Neighbouring trunk-card quads pair up when their centres are closer than this, in model units
 		constexpr float kPairDistance = 8.0f;
 		// Bend data of a shape not drawn for this many game seconds is freed
@@ -236,6 +240,112 @@ namespace TreeShapes
 			return widthLow > 0.5f && widthLow < height && widthHigh <= widthLow * 1.5f + 1.0f && std::hypot(offsetX, offsetY) < 0.25f * height + 1.0f;
 		}
 
+		/** @brief A section's row (BendRows). Sections that bend alike compare equal, so neighbours merge. */
+		using Section = std::array<std::uint32_t, 4>;
+
+		std::uint32_t Halves(float a_low, float a_high)
+		{
+			using DirectX::PackedVector::XMConvertFloatToHalf;
+			return XMConvertFloatToHalf(a_low) | (static_cast<std::uint32_t>(XMConvertFloatToHalf(a_high)) << 16);
+		}
+
+		std::uint32_t RandomAndRadial(float a_random, float a_radial)
+		{
+			return static_cast<std::uint32_t>(std::lround(std::clamp(a_random, 0.0f, 1.0f) * 65535.0f)) | Halves(0.0f, a_radial);
+		}
+
+		// Sway scale 0, for the vertices no tree takes.
+		constexpr Section kStill{};
+
+		/** @brief Bends from a_base to a_top, every vertex at the same a_radial from the trunk. */
+		Section FootSection(float a_base, float a_top, float a_random, float a_scale, float a_radial)
+		{
+			return { 0u, std::bit_cast<std::uint32_t>(a_base), Halves(1.0f / std::max(a_top - a_base, 1.0f), a_scale), RandomAndRadial(a_random, a_radial) };
+		}
+
+		/** @brief Bends by a_bend everywhere. */
+		Section EvenSection(float a_bend, float a_random, float a_scale, float a_radial)
+		{
+			return { 0u, std::bit_cast<std::uint32_t>(a_bend), Halves(0.0f, a_scale), RandomAndRadial(a_random, a_radial) };
+		}
+
+		/** @brief Follows a_card, flapping more the further a vertex is from it, up to a_crownRadius. */
+		Section CardSection(const TrunkCard& a_card, float a_crownRadius)
+		{
+			auto section = FootSection(a_card.base, a_card.top, a_card.random, a_card.scale, -1.0f / a_crownRadius);
+			section[0] = Halves(a_card.x, a_card.y);
+			return section;
+		}
+
+		/** @brief Collects a shape's sections in vertex order and lays the rows out. */
+		class SectionWriter
+		{
+		public:
+			/** @brief The vertices from a_first up to the next call's are a_section's. The first call's a_first is 0. */
+			void Add(std::uint32_t a_first, const Section& a_section)
+			{
+				if (!sections.empty() && sections.back() == a_section)
+					return;
+				firsts.push_back(a_first);
+				sections.push_back(a_section);
+			}
+
+			void Write(std::uint32_t a_vertexCount, BendRows& a_out) const
+			{
+				const std::uint32_t startRows = (a_vertexCount + 63) / 64;
+				a_out.assign((std::size_t(startRows) + sections.size()) * 4, 0u);
+				std::uint32_t row = startRows - 1;
+				std::size_t next = 0;
+				for (std::uint32_t group = 0; group < startRows * 2; ++group) {
+					std::uint32_t starts = 0;
+					a_out[group * 2] = row;
+					for (; next < firsts.size() && firsts[next] < (group + 1) * 32; ++next)
+						starts |= 1u << (firsts[next] & 31);
+					a_out[group * 2 + 1] = starts;
+					row += std::popcount(starts);
+				}
+				std::memcpy(a_out.data() + std::size_t(startRows) * 4, sections.data(), sections.size() * sizeof(Section));
+			}
+
+		private:
+			std::vector<std::uint32_t> firsts;
+			std::vector<Section> sections;
+		};
+
+		float CrownRadius(float a_worldScale)
+		{
+			return kCrownRadius * 4.0f / std::max(a_worldScale, 0.01f);
+		}
+
+		/** @brief A card or piece that is its own tree: it bends from its own foot, and the parts of one tree share its rounded centre. */
+		Section OwnFootSection(float a_x, float a_y, float a_base, float a_top, float a_worldScale)
+		{
+			const float rx = std::round(a_x / 8.0f), ry = std::round(a_y / 8.0f);
+			return FootSection(a_base, a_top, Hash01(rx, ry), TreeScale(std::max(a_top - a_base, 1.0f), a_worldScale, Hash01(ry * 1.37f + 11.0f, rx * 0.71f - 5.0f)), 0.6f);
+		}
+
+		/** @brief The extent of a connected piece. */
+		struct Piece
+		{
+			float sumX = 0.0f, sumY = 0.0f, minX = FLT_MAX, maxX = -FLT_MAX, minY = FLT_MAX, maxY = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX;
+			int count = 0;
+
+			void Add(const RE::NiPoint3& a_point)
+			{
+				sumX += a_point.x;
+				sumY += a_point.y;
+				minX = std::min(minX, a_point.x);
+				maxX = std::max(maxX, a_point.x);
+				minY = std::min(minY, a_point.y);
+				maxY = std::max(maxY, a_point.y);
+				minZ = std::min(minZ, a_point.z);
+				maxZ = std::max(maxZ, a_point.z);
+				++count;
+			}
+			float X() const { return sumX / count; }
+			float Y() const { return sumY / count; }
+		};
+
 		struct QuadBounds
 		{
 			float base = FLT_MAX, top = -FLT_MAX, cx = 0.0f, cy = 0.0f;
@@ -294,7 +404,7 @@ namespace TreeShapes
 
 		// Tree-mod crowns: two-sided without rim or soft lighting, never all quads, and only in the LOD4 ring;
 		// at LOD8 and LOD16 the tree-mod trees are billboards and these shapes are not trees
-		if (a_treeModSupport && a_shape.triShape && !allQuads && has(Flag::kTwoSided) && a_shape.worldScale < 6.0f)
+		if (a_treeModSupport && a_shape.triShape && !allQuads && has(Flag::kTwoSided) && a_shape.worldScale < kFarRingScale)
 			return Kind::Crown;
 
 		return Kind::None;
@@ -325,8 +435,9 @@ namespace TreeShapes
 		return Classify(facts, a_treeModSupport);
 	}
 
-	Built BuildBendData(Block& a_block, const void* a_shapeKey, const ShapeData& a_shape, Kind a_kind, bool a_treeModSupport, std::vector<std::uint16_t>& a_out)
+	Built BuildBendData(Block& a_block, const void* a_shapeKey, const ShapeData& a_shape, Kind a_kind, bool a_treeModSupport, BendRows& a_out, CrownUnits& a_units)
 	{
+		a_units = {};
 		const VertexView vertices{ a_shape.positions, a_shape.stride, a_shape.vertexCount };
 		if (!vertices.raw || !vertices.count || a_kind == Kind::None)
 			return Built::Still;
@@ -335,17 +446,7 @@ namespace TreeShapes
 		const bool allQuads = IsAllQuads(a_shape.vertexCount, a_shape.triangleCount);
 		const auto indices = a_shape.indices;
 		const uint32_t triangleCount = a_shape.triangleCount;
-		const auto keepStill = [] { return Built::Still; };
-
-		// Per vertex: bend weight (0 base, 1 top), tree random, tree sway scale, distance from the trunk (0 trunk, 1 crown edge)
-		auto& data = a_out;
-		data.assign(static_cast<size_t>(vertices.count) * 4, 0);
-		const auto put = [&](uint32_t a_index, float a_bend, float a_random, float a_scale, float a_radial) {
-			data[a_index * 4 + 0] = DirectX::PackedVector::XMConvertFloatToHalf(std::clamp(a_bend, 0.0f, 1.0f));
-			data[a_index * 4 + 1] = DirectX::PackedVector::XMConvertFloatToHalf(a_random);
-			data[a_index * 4 + 2] = DirectX::PackedVector::XMConvertFloatToHalf(a_scale);
-			data[a_index * 4 + 3] = DirectX::PackedVector::XMConvertFloatToHalf(std::clamp(a_radial, 0.0f, 1.0f));
-		};
+		SectionWriter writer;
 
 		if (a_kind == Kind::Trunk) {
 			// First vertex of each trunk card
@@ -399,40 +500,26 @@ namespace TreeShapes
 			std::vector<TrunkCard> trunks;
 			std::vector<uint32_t> roots;
 			std::unordered_map<uint32_t, size_t> trunkOfPiece;
+			std::vector<bool> onCard(vertices.count, false);
+			for (const auto c : cardStarts)
+				for (uint32_t k = 0; k < 4; ++k)
+					onCard[c + k] = true;
 			if (!allQuads && indices) {
-				const float crownRadius = kCrownRadius * 4.0f / std::max(worldScale, 0.01f);
-				std::vector<bool> onCard(vertices.count, false);
-				for (const auto c : cardStarts)
-					for (uint32_t k = 0; k < 4; ++k)
-						onCard[c + k] = true;
+				const float crownRadius = CrownRadius(worldScale);
 				roots = PieceRoots(indices, triangleCount, vertices.count);
-				struct Box
-				{
-					float sumX = 0.0f, sumY = 0.0f, minX = FLT_MAX, maxX = -FLT_MAX, minY = FLT_MAX, maxY = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX;
-					int count = 0;
-					bool card = false;
-				};
-				std::unordered_map<uint32_t, Box> boxes;
+				std::unordered_map<uint32_t, Piece> pieces;
+				std::unordered_set<uint32_t> withCards;
 				for (uint32_t i = 0; i < vertices.count; ++i) {
-					const auto p = vertices(i);
-					auto& box = boxes[roots[i]];
-					box.sumX += p.x;
-					box.sumY += p.y;
-					box.minX = std::min(box.minX, p.x);
-					box.maxX = std::max(box.maxX, p.x);
-					box.minY = std::min(box.minY, p.y);
-					box.maxY = std::max(box.maxY, p.y);
-					box.minZ = std::min(box.minZ, p.z);
-					box.maxZ = std::max(box.maxZ, p.z);
-					box.card = box.card || onCard[i];
-					++box.count;
+					pieces[roots[i]].Add(vertices(i));
+					if (onCard[i])
+						withCards.insert(roots[i]);
 				}
-				for (const auto& [root, box] : boxes) {
-					const float width = std::max(box.maxX - box.minX, box.maxY - box.minY);
-					const float height = box.maxZ - box.minZ;
-					if (!box.card && box.count >= 6 && width < 0.6f * crownRadius && height > 64.0f && height > 3.0f * width) {
+				for (const auto& [root, piece] : pieces) {
+					const float width = std::max(piece.maxX - piece.minX, piece.maxY - piece.minY);
+					const float height = piece.maxZ - piece.minZ;
+					if (!withCards.contains(root) && piece.count >= 6 && width < 0.6f * crownRadius && height > 64.0f && height > 3.0f * width) {
 						trunkOfPiece[root] = trunks.size();
-						trunks.push_back({ box.sumX / box.count, box.sumY / box.count, box.minZ, box.maxZ });
+						trunks.push_back({ piece.X(), piece.Y(), piece.minZ, piece.maxZ });
 					}
 				}
 			}
@@ -448,154 +535,143 @@ namespace TreeShapes
 				}
 			}
 			if (cardStarts.empty() && trunks.empty())
-				return keepStill();
+				return Built::Still;
 
-			for (uint32_t i = 0; i < vertices.count && !trunks.empty(); ++i) {
-				const auto it = trunkOfPiece.find(roots[i]);
-				if (it == trunkOfPiece.end())
+			// Each card or trunk bends from its own foot, with its tree's random and scale
+			const auto trunkSection = [&](float a_x, float a_y, float a_base, float a_top) {
+				const auto* card = NearestCard(block, a_x, a_y);
+				return FootSection(a_base, a_top, card ? card->random : 0.5f, card ? card->scale : 1.0f, 0.0f);
+			};
+			std::vector<Section> trunkSections;
+			trunkSections.reserve(trunks.size());
+			for (const auto& trunk : trunks)
+				trunkSections.push_back(trunkSection(trunk.x, trunk.y, trunk.base, trunk.top));
+			for (uint32_t i = 0; i < vertices.count;) {
+				// Only a card's first vertex is reached here with onCard set
+				if (onCard[i]) {
+					const auto q = GetQuadBounds(vertices, i);
+					writer.Add(i, trunkSection(q.cx, q.cy, q.base, q.top));
+					i += 4;
 					continue;
-				const auto& trunk = trunks[it->second];
-				const auto* card = NearestCard(block, trunk.x, trunk.y);
-				put(i, (vertices(i).z - trunk.base) / std::max(trunk.top - trunk.base, 1.0f), card ? card->random : 0.5f, card ? card->scale : 1.0f, 0.0f);
-			}
-			// Each card bends from its own foot, with its tree's random and scale
-			for (const auto c : cardStarts) {
-				const auto q = GetQuadBounds(vertices, c);
-				const auto* card = NearestCard(block, q.cx, q.cy);
-				const float height = std::max(q.top - q.base, 1.0f);
-				for (uint32_t k = 0; k < 4; ++k)
-					put(c + k, (vertices(c + k).z - q.base) / height, card ? card->random : 0.5f, card ? card->scale : 1.0f, 0.0f);
+				}
+				const auto it = trunks.empty() ? trunkOfPiece.end() : trunkOfPiece.find(roots[i]);
+				writer.Add(i, it == trunkOfPiece.end() ? kStill : trunkSections[it->second]);
+				++i;
 			}
 		} else if (allQuads) {
 			// Billboard crowns (far LOD rings, billboard-only trees): each card bends from its bottom edge,
 			// and crossed cards share the random through their rounded centre
 			for (uint32_t c = 0; c + 3 < vertices.count; c += 4) {
 				const auto q = GetQuadBounds(vertices, c);
-				const float height = std::max(q.top - q.base, 1.0f);
-				const float rx = std::round(q.cx / 8.0f), ry = std::round(q.cy / 8.0f);
-				const float random = Hash01(rx, ry);
-				const float scale = TreeScale(height, worldScale, Hash01(ry * 1.37f + 11.0f, rx * 0.71f - 5.0f));
-				for (uint32_t k = 0; k < 4; ++k)
-					put(c + k, (vertices(c + k).z - q.base) / height, random, scale, 0.6f);
+				writer.Add(c, OwnFootSection(q.cx, q.cy, q.base, q.top, worldScale));
 			}
 		} else if (a_shape.treeName) {
 			// A 'treepassthru' shape that is not all quads (external billboards, LOD tree models): each connected
 			// piece bends from its own foot, and the pieces of one tree share the random through their rounded centre
 			if (!indices)
-				return keepStill();
+				return Built::Still;
 			const auto roots = PieceRoots(indices, triangleCount, vertices.count);
-			struct Piece
-			{
-				float sumX = 0.0f, sumY = 0.0f, base = FLT_MAX, top = -FLT_MAX, random = 0.5f, scale = 1.0f;
-				int count = 0;
-			};
 			std::unordered_map<uint32_t, Piece> pieces;
-			for (uint32_t i = 0; i < vertices.count; ++i) {
-				const auto p = vertices(i);
-				auto& piece = pieces[roots[i]];
-				piece.sumX += p.x;
-				piece.sumY += p.y;
-				piece.base = std::min(piece.base, p.z);
-				piece.top = std::max(piece.top, p.z);
-				++piece.count;
-			}
-			for (auto& [root, piece] : pieces) {
-				const float rx = std::round(piece.sumX / piece.count / 8.0f), ry = std::round(piece.sumY / piece.count / 8.0f);
-				piece.random = Hash01(rx, ry);
-				piece.scale = TreeScale(std::max(piece.top - piece.base, 1.0f), worldScale, Hash01(ry * 1.37f + 11.0f, rx * 0.71f - 5.0f));
-			}
-			for (uint32_t i = 0; i < vertices.count; ++i) {
-				const auto& piece = pieces[roots[i]];
-				const float height = piece.top - piece.base;
+			for (uint32_t i = 0; i < vertices.count; ++i)
+				pieces[roots[i]].Add(vertices(i));
+			std::unordered_map<uint32_t, Section> sections;
+			for (const auto& [root, piece] : pieces) {
 				// Flat bits stay still
-				put(i, height > 8.0f ? (vertices(i).z - piece.base) / height : 0.0f, piece.random, piece.scale, 0.6f);
+				const bool flat = piece.maxZ - piece.minZ <= 8.0f;
+				sections[root] = flat ? kStill : OwnFootSection(piece.X(), piece.Y(), piece.minZ, piece.maxZ, worldScale);
 			}
-		} else if (a_treeModSupport) {
-			// Tree-mod crowns: each connected piece (a branch, a leaf cluster) follows the ONE trunk card nearest its
-			// centre, so a piece never tears between two trees; a piece with no card near stays still (full 3D LOD trees
-			// with real trunks). In the far rings tree-mod billboards are not plain quads and have no trunk cards, so
-			// each piece there bends from its own foot.
-			const bool farRing = worldScale >= 6.0f;
-			if (block.cards.empty() && !farRing)
-				return Built::Waiting;
-			const float crownRadius = kCrownRadius * 4.0f / std::max(worldScale, 0.01f);
-			const float maxDistance = 1.2f * crownRadius;
-			const auto roots = PieceRoots(indices, triangleCount, vertices.count);
-			struct Piece
-			{
-				float sumX = 0.0f, sumY = 0.0f, minX = FLT_MAX, maxX = -FLT_MAX, minY = FLT_MAX, maxY = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX;
-				int count = 0;
-				bool ownFoot = false;
-				bool perVertex = false;  // one piece spans several trees: nearest card per vertex
-				const TrunkCard* card = nullptr;
-			};
-			std::unordered_map<uint32_t, Piece> pieces;
-			for (uint32_t i = 0; i < vertices.count; ++i) {
-				const auto p = vertices(i);
-				auto& piece = pieces[roots[i]];
-				piece.sumX += p.x;
-				piece.sumY += p.y;
-				piece.minX = std::min(piece.minX, p.x);
-				piece.maxX = std::max(piece.maxX, p.x);
-				piece.minY = std::min(piece.minY, p.y);
-				piece.maxY = std::max(piece.maxY, p.y);
-				piece.minZ = std::min(piece.minZ, p.z);
-				piece.maxZ = std::max(piece.maxZ, p.z);
-				++piece.count;
-			}
-			uint64_t matched = 0;
-			for (auto& [root, piece] : pieces) {
-				const float cx = piece.sumX / piece.count, cy = piece.sumY / piece.count;
-				if (farRing) {
-					piece.card = block.cards.empty() ? nullptr : NearestCardWithin(block, cx, cy, maxDistance);
-					piece.ownFoot = !piece.card && piece.maxZ - piece.minZ > 8.0f;
-					matched += piece.card || piece.ownFoot;
-					continue;
-				}
-				if (piece.maxX - piece.minX > 4.0f * crownRadius || piece.maxY - piece.minY > 4.0f * crownRadius) {
-					piece.perVertex = true;
-					continue;
-				}
-				piece.card = NearestCardWithin(block, cx, cy, maxDistance);
-				matched += piece.card != nullptr;
-			}
-			for (uint32_t i = 0; i < vertices.count; ++i) {
-				const auto p = vertices(i);
-				const auto& piece = pieces[roots[i]];
-				if (piece.ownFoot) {
-					const float height = std::max(piece.maxZ - piece.minZ, 1.0f);
-					const float rx = std::round(piece.sumX / piece.count / 8.0f), ry = std::round(piece.sumY / piece.count / 8.0f);
-					put(i, (p.z - piece.minZ) / height, Hash01(rx, ry), TreeScale(height, worldScale, Hash01(ry * 1.37f + 11.0f, rx * 0.71f - 5.0f)), 0.6f);
-					continue;
-				}
-				const auto* card = piece.perVertex ? NearestCardWithin(block, p.x, p.y, maxDistance) : piece.card;
-				if (piece.perVertex && card)
-					++matched;
-				if (card) {
-					const float height = std::max(card->top - card->base, 1.0f);
-					const float radial = std::sqrt((p.x - card->x) * (p.x - card->x) + (p.y - card->y) * (p.y - card->y)) / crownRadius;
-					put(i, (p.z - card->base) / height, card->random, card->scale, radial);
-				}
-			}
-			if (matched == 0)
-				return keepStill();
+			for (uint32_t i = 0; i < vertices.count; ++i)
+				if (!i || roots[i] != roots[i - 1])
+					writer.Add(i, sections[roots[i]]);
 		} else {
-			// 3D crowns follow the nearest trunk card of their block; until those trunks are drawn, the crown stays still
-			if (block.cards.empty())
-				return Built::Waiting;
-			const float crownRadius = kCrownRadius * 4.0f / std::max(worldScale, 0.01f);
-			for (uint32_t i = 0; i < vertices.count; ++i) {
-				const auto p = vertices(i);
-				if (const auto* card = NearestCard(block, p.x, p.y)) {
-					const float height = std::max(card->top - card->base, 1.0f);
-					const float radial = std::sqrt((p.x - card->x) * (p.x - card->x) + (p.y - card->y) * (p.y - card->y)) / crownRadius;
-					put(i, (p.z - card->base) / height, card->random, card->scale, radial);
-				} else {
-					put(i, 0.6f, Hash01(p.x * 0.01f, p.y * 0.01f), 1.0f, 0.5f);
+			a_units.vertexCount = vertices.count;
+			a_units.worldScale = worldScale;
+			a_units.treeMod = a_treeModSupport;
+			auto& units = a_units.units;
+			Piece whole;
+			for (uint32_t i = 0; i < vertices.count; ++i)
+				whole.Add(vertices(i));
+			a_units.cornerX = whole.minX;
+			a_units.cornerY = whole.minY;
+			a_units.step = std::max({ whole.maxX - whole.minX, whole.maxY - whole.minY, 1.0f }) / 65535.0f;
+			const auto unit = [&](uint32_t a_first, float a_x, float a_y) {
+				const auto steps = [&](float a_distance) { return static_cast<std::uint16_t>(std::clamp(std::round(a_distance / a_units.step), 0.0f, 65535.0f)); };
+				return CrownUnits::Unit{ static_cast<std::uint16_t>(a_first), steps(a_x - whole.minX), steps(a_y - whole.minY) };
+			};
+			if (a_treeModSupport) {
+				// Each connected piece (a branch, a leaf cluster) follows one trunk card, so it never tears between two trees.
+				// A piece so wide that it spans several trees follows the nearest card per vertex.
+				const float widest = 4.0f * CrownRadius(worldScale);
+				const bool farRing = worldScale >= kFarRingScale;
+				const auto roots = PieceRoots(indices, triangleCount, vertices.count);
+				std::unordered_map<uint32_t, Piece> pieces;
+				for (uint32_t i = 0; i < vertices.count; ++i)
+					pieces[roots[i]].Add(vertices(i));
+				for (uint32_t i = 0; i < vertices.count; ++i) {
+					const auto& piece = pieces[roots[i]];
+					if (!farRing && (piece.maxX - piece.minX > widest || piece.maxY - piece.minY > widest)) {
+						const auto p = vertices(i);
+						units.push_back(unit(i, p.x, p.y));
+					} else if (!i || roots[i] != roots[i - 1]) {
+						units.push_back(unit(i, piece.X(), piece.Y()));
+						if (farRing)
+							a_units.extents.push_back({ piece.minZ, piece.maxZ });
+					}
+				}
+			} else {
+				units.reserve(vertices.count);
+				for (uint32_t i = 0; i < vertices.count; ++i) {
+					const auto p = vertices(i);
+					units.push_back(unit(i, p.x, p.y));
 				}
 			}
+			units.shrink_to_fit();
+			a_units.extents.shrink_to_fit();
+			const auto built = BuildCrown(block, a_units, a_out);
+			// Without tree mods a crown is done once it found its trunks
+			if (built != Built::Waiting && !a_treeModSupport)
+				a_units = {};
+			return built;
 		}
 
+		writer.Write(vertices.count, a_out);
+		return Built::Data;
+	}
+
+	Built BuildCrown(const Block& a_block, const CrownUnits& a_units, BendRows& a_out)
+	{
+		const float crownRadius = CrownRadius(a_units.worldScale);
+		SectionWriter writer;
+		if (a_units.treeMod) {
+			// Each unit follows the trunk card nearest its centre. One with no card near stays still (full 3D LOD trees with real
+			// trunks), but in the far rings tree-mod billboards are not plain quads and have no trunk cards, so each bends from its
+			// own foot there.
+			const bool farRing = a_units.worldScale >= kFarRingScale;
+			if (a_block.cards.empty() && !farRing)
+				return Built::Waiting;
+			bool sways = false;
+			for (std::size_t u = 0; u < a_units.units.size(); ++u) {
+				const auto& unit = a_units.units[u];
+				const float x = a_units.X(unit), y = a_units.Y(unit);
+				const auto* card = NearestCardWithin(a_block, x, y, 1.2f * crownRadius);
+				const auto extent = !card && farRing ? a_units.extents[u] : CrownUnits::Extent{};
+				const bool ownFoot = extent.top - extent.base > 8.0f;
+				sways = sways || card || ownFoot;
+				writer.Add(unit.first, card ? CardSection(*card, crownRadius) : ownFoot ? OwnFootSection(x, y, extent.base, extent.top, a_units.worldScale) : kStill);
+			}
+			if (!sways)
+				return Built::Still;
+		} else {
+			// 3D crowns follow the nearest trunk card of their block; until those trunks are drawn, the crown stays still
+			if (a_block.cards.empty())
+				return Built::Waiting;
+			for (const auto& unit : a_units.units) {
+				const float x = a_units.X(unit), y = a_units.Y(unit);
+				const auto* card = NearestCard(a_block, x, y);
+				writer.Add(unit.first, card ? CardSection(*card, crownRadius) : EvenSection(0.6f, Hash01(x * 0.01f, y * 0.01f), 1.0f, 0.5f));
+			}
+		}
+		writer.Write(a_units.vertexCount, a_out);
 		return Built::Data;
 	}
 
@@ -614,9 +690,8 @@ namespace TreeShapes
 			auto& entry = it->second;
 			if (entry.vertexCount == vertices.count && entry.firstVertex[0] == firstVertex.x && entry.firstVertex[1] == firstVertex.y && entry.firstVertex[2] == firstVertex.z) {
 				entry.lastSeen = now;
-				// Crowns rebuild when their block gains trunk cards: tree-mod crowns always, others while they wait for the first
 				const auto generation = blockGenerations.find(entry.blockKey);
-				const bool stale = entry.crown && (a_treeModSupport || entry.waitsForCards) &&
+				const bool stale = entry.followsCards &&
 				                   (generation == blockGenerations.end() ? 0u : generation->second) != entry.generation;
 				// A build whose buffer could not be created is tried again a little later, stale or not
 				const bool failed = entry.retryAt > 0.0f;
@@ -639,7 +714,6 @@ namespace TreeShapes
 		entry.firstVertex[2] = firstVertex.z;
 		entry.lastSeen = now;
 		entry.blockKey = blockKey;
-		entry.crown = a_kind == Kind::Crown;
 		entry.pendingJob = Queue(blockKey, vertexBuffer, shape, CopyPositions(vertices), a_kind, a_treeModSupport);
 		entries.insert_or_assign(vertexBuffer, std::move(entry));
 		return nullptr;
@@ -689,25 +763,16 @@ namespace TreeShapes
 		result.epoch = a_job.epoch;
 		result.vertexBuffer = a_job.vertexBuffer;
 		result.blockKey = a_job.blockKey;
-		// A shape without bend data stays still; one waiting for its block's trunk cards is rebuilt once they arrive
-		const auto finish = [&](bool a_waitsForCards) {
-			result.generation = block.generation;
-			result.waitsForCards = a_waitsForCards;
-			return std::move(result);
-		};
-
-		std::vector<uint16_t> data;
-		switch (BuildBendData(block, a_job.vertexBuffer, shape, a_job.kind, a_job.treeModSupport, data)) {
-		case Built::Waiting:
-			return finish(true);
-		case Built::Still:
-			return finish(false);
-		case Built::Data:
-			break;
-		}
+		BendRows data;
+		CrownUnits units;
+		const auto built = BuildBendData(block, a_job.vertexBuffer, shape, a_job.kind, a_job.treeModSupport, data, units);
+		result.generation = block.generation;
+		result.followsCards = !units.units.empty();
+		if (built != Built::Data)
+			return result;
 
 		D3D11_BUFFER_DESC bufferDesc{};
-		bufferDesc.ByteWidth = static_cast<UINT>(data.size() * sizeof(uint16_t));
+		bufferDesc.ByteWidth = static_cast<UINT>(data.size() * sizeof(std::uint32_t));
 		bufferDesc.Usage = D3D11_USAGE_IMMUTABLE;
 		bufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 		const D3D11_SUBRESOURCE_DATA initData{ data.data(), 0, 0 };
@@ -715,20 +780,20 @@ namespace TreeShapes
 		winrt::com_ptr<ID3D11Buffer> buffer;
 		if (FAILED(globals::d3d::device->CreateBuffer(&bufferDesc, &initData, buffer.put()))) {
 			result.gpuFailed = true;
-			return finish(false);
+			return result;
 		}
 		Util::SetResourceName(buffer.get(), "TreeWind::BendWeights");
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-		srvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		srvDesc.Format = DXGI_FORMAT_R32G32B32A32_UINT;
 		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-		srvDesc.Buffer.NumElements = shape.vertexCount;
+		srvDesc.Buffer.NumElements = static_cast<UINT>(data.size() / 4);
 		if (FAILED(globals::d3d::device->CreateShaderResourceView(buffer.get(), &srvDesc, result.srv.put()))) {
 			result.gpuFailed = true;
-			return finish(false);
+			return result;
 		}
 		Util::SetResourceName(result.srv.get(), "TreeWind::BendWeights SRV");
-		return finish(false);
+		return result;
 	}
 
 	void BendWeights::Commit()
@@ -756,7 +821,7 @@ namespace TreeShapes
 			}
 			entry.srv = std::move(result.srv);
 			entry.generation = result.generation;
-			entry.waitsForCards = result.waitsForCards;
+			entry.followsCards = result.followsCards;
 			entry.pendingJob = 0;
 		}
 	}

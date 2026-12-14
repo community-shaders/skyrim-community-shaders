@@ -1,0 +1,160 @@
+# Tree Wind on DynDOLOD's object LOD trees: lod-view's low view south from the Whiterun plain in SkyrimOvercastWar (000D299E: wind
+# speed 89 of 255, no precipitation), time stopped, AI off. A 60-frame burst with the sway on, one after it is switched off, and
+# one after it is switched on again, which captures the LOD shapes again. The distant crowns move in "on" and "on-again" and stand
+# still in "off"; speckled crowns in either would be a depth and colour mismatch. The "tree LOD wind" report line has the buffer's
+# rows. Compose it: native-vulkan+lod-sway, native-d3d12+lod-sway, guest+lod-sway, d3d11+lod-sway (the reference).
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[saved_settings."Tree Wind"]
+Enabled = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "000D299E"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22997"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -27309"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 1500"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "shot"
+arg = "on"
+wait = "elapsed"
+wait_s = 20
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "on:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "TreeWind.Enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "shot"
+arg = "off"
+wait = "elapsed"
+wait_s = 10
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "off:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "TreeWind.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "shot"
+arg = "on-again"
+wait = "elapsed"
+wait_s = 10
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "on-again:60"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["on", "off", "on-again"]
+
+[expect.flicker]
+keep_pngs = true
+max_spike = 20
+max_tiles = 8
+min_frames = 50

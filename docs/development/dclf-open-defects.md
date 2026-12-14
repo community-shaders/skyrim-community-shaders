@@ -73,9 +73,10 @@ These fixes are merged. Each still needs the check named.
     a DCLF capture while it shows and run with `dclf.shadow_skin_audit=true`.
 -   **Tree Wind sways object-LOD trees in DCLF** (`Features/TreeWind/TreeLodWind.cpp`, DynDOLOD's 3D tree LOD). **Check:**
     a native Vulkan and a guest run at a DynDOLOD 3D tree LOD view (an exterior with object LOD past the loaded cells,
-    windy weather forced): the `tree LOD wind` line shows shapes listed and "with bend data" above 0, with no sends
-    deferred once the buffer grows, and a short burst shows the distant crowns moving like D3D11's. A depth/colour
+    windy weather forced): the `tree LOD wind` line shows shapes listed and "with bend data" above 0, and a
+    short burst shows the distant crowns moving like D3D11's. A depth/colour
     mismatch would show as speckled or z-fighting crowns. Tree Wind off: the crowns stay still.
+    `lod-sway` takes these bursts; it has not completed a run yet.
 
 ## Graph-mode port gaps
 

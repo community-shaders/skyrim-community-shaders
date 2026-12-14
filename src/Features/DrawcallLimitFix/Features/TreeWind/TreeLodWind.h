@@ -14,13 +14,13 @@ namespace DCLF::Features::TreeWind
 {
 	/** @brief t99: the tree LOD wind buffer (Lighting.hlsl, DCLFTreeLodWind), one uint4 a row. */
 	inline constexpr std::uint32_t kLodWindRegister = 99;
-	/** @brief Rows 0-4 hold the frame's TreeWindCB (::TreeWind::WindCB). The shapes' blocks start after them. */
+	/** @brief Rows 0-4 hold the frame's TreeWindCB (::TreeWind::WindCB). The shapes' bend data starts after them. */
 	inline constexpr std::uint32_t kLodWindRows = 5;
-	/** @brief The object record word that names a shape's header row (DCLFTreeParams.z). 0 for every other object. */
+	/** @brief The object record word that names a shape's first row (DCLFTreeParams.z). 0 for every other object. */
 	inline constexpr std::uint32_t kLodRecordWord = 6;
 
 	/**
-	 * @brief A copy of an object LOD sub-index shape's positions and indices when Tree Wind classifies it as a tree shape, else null.
+	 * @brief A copy of an object LOD sub-index shape's positions and indices when Tree Wind sways it, else null.
 	 * For the shape's record, so it is called on the capturing thread, while the capture holds the shape.
 	 */
 	std::shared_ptr<const Api::GeometryCopy> CopyLodShape(const void* a_geometry);
