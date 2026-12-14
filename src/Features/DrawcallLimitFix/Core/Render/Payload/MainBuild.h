@@ -278,6 +278,13 @@ namespace DCLF::Draws
 		ResidentRegion region;
 		// Each body is held by its payloads. One no payload holds is reused by the next build.
 		std::vector<std::shared_ptr<MainBody>> bodies;
+
+		void ResetIdleBodies()
+		{
+			for (auto& body : bodies)
+				if (body.use_count() == 1)
+					body->Reset();
+		}
 	};
 
 	/**

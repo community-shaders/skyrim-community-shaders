@@ -457,6 +457,7 @@ namespace DCLF
 		DCLF_ZONE("CS.DCLF.SnapshotBuilder");
 		// Drop retired snapshots here, never on the render thread.
 		retiredSnapshots.Drop();
+		ResetIdlePayloads();
 		if (producerReportWanted.exchange(false, std::memory_order_acq_rel))
 			producerReportSlot.Post(std::make_unique<std::string>(ProducerReport()));
 		auto& b = snapshotBuilder;

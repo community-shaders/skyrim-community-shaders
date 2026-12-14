@@ -212,17 +212,24 @@ namespace DCLF
 		ObjectRecordStore objectStore;
 		ExtrasStore extrasStore;
 		GeometryStore geometryStore;
+		/**
+		 * @brief The snapshot builder. An idle payload or body must hold nothing: its stream views keep a publication's tables, and those the
+		 * places of that time's meshes. Each pass does it, since while the scene stands still no build comes that would.
+		 */
+		void ResetIdlePayloads()
+		{
+			for (auto& payload : payloadPool)
+				if (payload.use_count() == 1)
+					payload->Reset();
+			mainCache.ResetIdleBodies();
+		}
 		std::shared_ptr<MainPayload> AcquirePayload()
 		{
-			// An idle payload must hold nothing, or it would keep that publication's retirement chain alive.
-			std::shared_ptr<MainPayload> free;
+			ResetIdlePayloads();
 			for (auto& payload : payloadPool)
-				if (payload.use_count() == 1) {
-					payload->Reset();
-					if (!free)
-						free = payload;
-				}
-			return free ? free : payloadPool.emplace_back(std::make_shared<MainPayload>());
+				if (payload.use_count() == 1)
+					return payload;
+			return payloadPool.emplace_back(std::make_shared<MainPayload>());
 		}
 		// The payloads this frame's main epochs committed. Forward and first person draw the colour one's.
 		std::array<const MainPayload*, 2> committedPayload{};
