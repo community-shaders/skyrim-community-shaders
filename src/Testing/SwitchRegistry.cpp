@@ -29,7 +29,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "BASICRHI_COMMAND_POOL_PROBE_SHARED" },
 			{ .name = "BASICRHI_COMMAND_POOL_SITES" },
 			{ .name = "BASICRHI_D3D12_RESET_TRACE" },
-			{ .name = "BASICRHI_DEVICE_MEMORY_REPORT" },
+			{ .name = "BASICRHI_DEVICE_MEMORY_REPORT", .description = "Vulkan: 0 makes the device without the driver's device memory report, on by default where the device has it" },
 			{ .name = "BASICRHI_DX12_FULL_BARRIERS" },
 			{ .name = "BASICRHI_DX12_SUBMIT_LOG", .description = "1: each D3D12 queue's last 64 submissions in the stall report" },
 			{ .name = "BASICRHI_DX12_TEST_NO_DEPTH" },

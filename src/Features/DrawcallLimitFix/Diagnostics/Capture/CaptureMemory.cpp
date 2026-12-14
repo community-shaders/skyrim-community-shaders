@@ -332,7 +332,7 @@ namespace DCLF::Capture
 		else if (::RenderGraph::Backend::IsD3D12())
 			reportNote = "skipped: D3D12 has no device memory report";
 		else
-			reportNote = "skipped: BASICRHI_DEVICE_MEMORY_REPORT=1 was not set when the device was created";
+			reportNote = "skipped: the device has no VK_EXT_device_memory_report, or BASICRHI_DEVICE_MEMORY_REPORT=0 turned it off";
 		j["deviceMemoryReportState"] = reportNote;
 		const auto written = Util::FileHelpers::WriteFileAtomically(a_dir / "driver-memory.json", j.dump(1), "DCLF capture");
 		a_session.Note("end/driver-memory.json", written ? "ok" : "failed: could not write the file");
