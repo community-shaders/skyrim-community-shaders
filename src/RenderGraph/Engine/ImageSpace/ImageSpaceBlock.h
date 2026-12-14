@@ -55,6 +55,13 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief The ImageSpace data at the manager offset a_offset (+0xC8 to +0x158). */
 		float At(std::uintptr_t a_offset) const { return data[(a_offset - 0xC8) / 4]; }
 
+		/** @brief Whether the depth of field's range may follow the depth in view (mode bit 7). Its composite then reads a coarse mip of SAO's camera depth. */
+		bool FocusFromDepth() const
+		{
+			const auto dynamic = [](float a_mode) { return (static_cast<std::uint64_t>(static_cast<std::int64_t>(a_mode)) & 0x80u) != 0; };
+			return dynamic(At(0x158)) || (underwaterData && dynamic(underwaterDof[3]));
+		}
+
 		bool operator==(const GameInputs&) const = default;
 	};
 

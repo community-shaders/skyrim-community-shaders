@@ -312,8 +312,9 @@ namespace RenderGraph::Frame::PostChain
 		}
 
 		/** @brief ReadWorld from the snapshot's world settings and frame counter (native). */
-		WorldFields ReadWorldFrom(Scope a_scope, WorldFields a_fields, const Engine::ImageSpace::WorldSettings& a_world, std::uint32_t a_frameCounter)
+		WorldFields ReadWorldFrom(Scope a_scope, WorldFields a_fields, const Engine::ImageSpace::WorldSettings& a_world, const Engine::ImageSpace::GameInputs& a_inputs)
 		{
+			const auto a_frameCounter = a_inputs.frameCounter;
 			a_fields.read = true;
 			a_fields.normals = static_cast<std::uint8_t>(Engine::Native::WorldPass::NormalsTargetOf(a_world.ssrOn, a_frameCounter));
 			a_fields.ssrBlur = a_world.ssrBlur;
@@ -326,6 +327,9 @@ namespace RenderGraph::Frame::PostChain
 					a_fields.ssrDownsample = a_world.ssrDivider == 4 ? 2 : 1;
 				break;
 			case Scope::Ssao:
+				// The native scope stages the same steps (NativeWorld's SsaoSteps).
+				a_fields.saoDraws = a_world.saoOn;
+				a_fields.saoDepth = a_fields.saoDraws || a_inputs.FocusFromDepth();
 				a_fields.saoLevels = static_cast<std::uint8_t>(a_world.saoLevels);
 				a_fields.saoTemporal = a_world.saoTemporal;
 				a_fields.saoParity = SaoParity();
@@ -354,7 +358,7 @@ namespace RenderGraph::Frame::PostChain
 		// read from the engine there.
 		if (const auto* world = Engine::ImageSpace::SnapshotWorld()) {
 			if (const auto* inputs = Engine::ImageSpace::SnapshotInputs(); inputs && inputs->read)
-				return ReadWorldFrom(a_scope, fields, *world, inputs->frameCounter);
+				return ReadWorldFrom(a_scope, fields, *world, *inputs);
 		}
 		auto* manager = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
 		if (!manager)

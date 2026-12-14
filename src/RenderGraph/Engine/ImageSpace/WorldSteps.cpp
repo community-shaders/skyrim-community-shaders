@@ -104,6 +104,10 @@ namespace RenderGraph::Engine::ImageSpace
 					return true;
 				}
 			case WorldScope::Ssao:
+				if (a_key.effect == Effects::ISSAOCameraZ || a_key.effect == Effects::ISMinify || a_key.effect == Effects::ISMinifyContrast)
+					return a_fields.saoDepth;
+				if (!a_fields.saoDraws)
+					return false;
 				if ((a_key.effect == Effects::ISSAORawAO && !a_fields.saoTemporal) || (a_key.effect == Effects::ISSAORawAONoTemporal && a_fields.saoTemporal))
 					return false;
 				if (a_key.effect == Effects::ISSAORawAO || a_key.effect == Effects::ISSAORawAONoTemporal || a_key.effect == Effects::ISSAOBlurH)
