@@ -5667,17 +5667,5 @@
     "ui.table_filter.search_in": "Sök i",
     "ui.worldspace_list.add_current": "Lägg till aktuellt världsområde ({name})",
     "ui.worldspace_list.editor_id": "Redigerar-ID för världsområde",
-    "ui.worldspace_list.remove_tooltip": "Ta bort från listan",
-    "feature.horizon_fix.description": "Integrationsfunktion för Horizon Fix i Community Shaders",
-    "feature.horizon_fix.horizon_blend_band": "Blandningsband vid horisonten",
-    "feature.horizon_fix.horizon_blend_band_tooltip": "HorizonFix dimband som blandar det avlägsna vattnet med himlen vid horisonten. Stängs automatiskt av när exponentiell höjddimma används.",
-    "feature.horizon_fix.horizon_blend_degrees": "Blandningsgrader vid horisonten",
-    "feature.horizon_fix.horizon_blend_degrees_tooltip": "Hur långt bandet når över och under horisontlinjen, i grader. 0 ritar inget band. Ersätter HorizonFix.inis fHorizonBlendDegrees vid åsidosättning.",
-    "feature.horizon_fix.name": "Horizon Fix",
-    "feature.horizon_fix.override_horizonfix_settings": "Åsidosätt HorizonFix-inställningar",
-    "feature.horizon_fix.override_horizonfix_settings_tooltip": "Använd alternativen nedan i stället för HorizonFix.ini. Utan markering kör HorizonFix med sina egna INI-inställningar.",
-    "feature.horizon_fix.water_skirt_radius": "Radie för vattenkjol",
-    "feature.horizon_fix.water_skirt_radius_tooltip": "Hur långt vattenhorisonten når, i spelenheter. Större värden kostar mer. Ersätter HorizonFix.inis fWaterSkirtRadius vid åsidosättning.",
-    "feature.horizon_fix.water_skirt_rim_quality": "Kvalitet på vattenkjolens kant",
-    "feature.horizon_fix.water_skirt_rim_quality_tooltip": "Hur fint vattenkjolens cirkulära ytterkant tesselleras. Varje steg halverar kantens trappsteg och fördubblar ungefär antalet anrop för rendering. Användbart bara när blandningsbandet är avstängt. Ersätter HorizonFix.inis iWaterSkirtRimQuality vid åsidosättning."
+    "ui.worldspace_list.remove_tooltip": "Ta bort från listan"
 }

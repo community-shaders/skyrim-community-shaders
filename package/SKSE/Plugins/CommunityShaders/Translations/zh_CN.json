@@ -5665,17 +5665,5 @@
     "ui.table_filter.search_in": "搜索范围",
     "ui.worldspace_list.add_current": "添加当前世界空间（{name}）",
     "ui.worldspace_list.editor_id": "世界空间编辑器 ID",
-    "ui.worldspace_list.remove_tooltip": "从列表中移除",
-    "feature.horizon_fix.description": "用于 HorizonFix 的 Community Shaders 集成功能",
-    "feature.horizon_fix.horizon_blend_band": "地平线混合带",
-    "feature.horizon_fix.horizon_blend_band_tooltip": "HorizonFix 的雾霭带，用于在地平线处将远处水面融入天空。启用指数高度雾时会自动禁用",
-    "feature.horizon_fix.horizon_blend_degrees": "地平线混合角度",
-    "feature.horizon_fix.horizon_blend_degrees_tooltip": "混合带在地平线上下延伸的角度范围。设为 0 则不绘制混合带。覆盖期间替代 HorizonFix.ini 中的 fHorizonBlendDegrees。",
-    "feature.horizon_fix.name": "地平线修复",
-    "feature.horizon_fix.override_horizonfix_settings": "覆盖 HorizonFix 设置",
-    "feature.horizon_fix.override_horizonfix_settings_tooltip": "使用下方选项代替 HorizonFix.ini。未勾选时，HorizonFix 使用其自身的 INI 设置运行。",
-    "feature.horizon_fix.water_skirt_radius": "水面裙半径",
-    "feature.horizon_fix.water_skirt_radius_tooltip": "水平线延伸的距离（游戏单位）。数值越大，开销越高。覆盖期间替代 HorizonFix.ini 中的 fWaterSkirtRadius。",
-    "feature.horizon_fix.water_skirt_rim_quality": "水面裙边缘质量",
-    "feature.horizon_fix.water_skirt_rim_quality_tooltip": "水面裙圆形外缘的细分精细程度。每提升一级，边缘阶梯减半，绘制调用约翻倍。仅在禁用混合带时有用。覆盖期间替代 HorizonFix.ini 中的 iWaterSkirtRimQuality。"
+    "ui.worldspace_list.remove_tooltip": "从列表中移除"
 }
