@@ -2,7 +2,9 @@
 
 // The main pass an object is bound with: the one the engine's GetRenderPasses would register for it, made from the mirror's records.
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneSet.h"
+#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 
 #include <cstdint>
 

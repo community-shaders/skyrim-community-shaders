@@ -18,6 +18,7 @@
 #include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"

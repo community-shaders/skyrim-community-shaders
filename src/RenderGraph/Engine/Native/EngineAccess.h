@@ -5,6 +5,7 @@
 
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "Utils/Hash.h"
 
 #include <atomic>
 #include <cstddef>

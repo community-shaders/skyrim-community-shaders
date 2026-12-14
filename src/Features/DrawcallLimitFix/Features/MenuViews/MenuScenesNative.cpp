@@ -14,7 +14,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Geometry.h"
+#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
@@ -28,6 +28,7 @@
 #include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
 #include "Features/DrawcallLimitFix/Features/Effects/EffectDescriptors.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
+#include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
 #include "Features/DrawcallLimitFix/Features/Particles/ParticleSnapshots.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 #include "Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h"
@@ -44,6 +45,7 @@
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/PublishedResources.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "ShaderCache.h"
@@ -2587,16 +2589,16 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		std::uint32_t ObjectSlotOf(const SceneTables& a_tables, const RE::BSGeometry* a_geometry)
 		{
 			// Objects keep their slots, so the last frame's is nearly always right and the column is searched only for a new glow.
-			static ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint32_t> last;
+			static ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint32_t> known;
 			const auto& objects = a_tables.objectGeometry;
-			if (const auto it = last.find(a_geometry); it != last.end() && it->second < objects.size() && objects[it->second] == a_geometry)
+			if (const auto it = known.find(a_geometry); it != known.end() && it->second < objects.size() && objects[it->second] == a_geometry)
 				return it->second;
 			const auto found = std::ranges::find(objects, a_geometry);
 			if (found == objects.end())
 				return ~0u;
-			if (last.size() >= 1024)
-				last.clear();
-			return last[a_geometry] = static_cast<std::uint32_t>(found - objects.begin());
+			if (known.size() >= 1024)
+				known.clear();
+			return known[a_geometry] = static_cast<std::uint32_t>(found - objects.begin());
 		}
 
 		/**

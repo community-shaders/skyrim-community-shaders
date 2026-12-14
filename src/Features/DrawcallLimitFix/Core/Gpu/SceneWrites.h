@@ -110,8 +110,8 @@ namespace DCLF::ScenePublish
 	/** @brief The calling thread's number. No other thread of the process ever has it: the system gives an ended thread's id to a new one. */
 	inline std::uint32_t ThreadNumber()
 	{
-		static std::atomic<std::uint32_t> last{ 0 };
-		thread_local const std::uint32_t number = last.fetch_add(1, std::memory_order_relaxed) + 1;
+		static std::atomic<std::uint32_t> newest{ 0 };
+		thread_local const std::uint32_t number = newest.fetch_add(1, std::memory_order_relaxed) + 1;
 		return number;
 	}
 
@@ -135,7 +135,7 @@ namespace DCLF::ScenePublish
 		/** @brief The attach numbered a_number is about to read its values. */
 		void Begin(std::uint64_t a_number)
 		{
-			for (auto last = newest.load(std::memory_order_relaxed); last < a_number && !newest.compare_exchange_weak(last, a_number, std::memory_order_seq_cst);) {}
+			for (auto seen = newest.load(std::memory_order_relaxed); seen < a_number && !newest.compare_exchange_weak(seen, a_number, std::memory_order_seq_cst);) {}
 			// Pairs with the one in None: either that hook finds this number, or the reads after this find what it wrote.
 			std::atomic_thread_fence(std::memory_order_seq_cst);
 		}

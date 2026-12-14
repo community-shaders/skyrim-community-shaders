@@ -143,9 +143,6 @@ namespace DCLF::Draws
 	// ---- The vertex stream, used for face positions. Each row gets a GeometryDraw after the geometry slots,
 	// whose vertex buffer view is the row's range of the stream buffer.
 
-	// BSGraphics::VertexDesc: the position attribute's flag in the second stream (bit 54 + attribute 0).
-	constexpr std::uint64_t kPositionInSecondStream = 1ull << 54;
-
 	// Object a_object's stream row GeometryDraw, or ~0u when there is none. Indices follow the geometry slots.
 	inline std::uint32_t StreamGeometry(const SceneTables& a_tables, std::size_t a_object, RenderGraph::BufferRef a_vertices)
 	{

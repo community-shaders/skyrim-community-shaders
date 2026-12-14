@@ -358,6 +358,8 @@ namespace StallProbe
 	inline void UpdateEnd(std::int64_t, std::int64_t) noexcept {}
 	inline void Mark(const std::string&) {}
 	inline void OnPresent() noexcept {}
+	inline void OnRelocations(const RelocationCommit&) noexcept {}
+	inline void OnSubmitThread() noexcept {}
 	inline void OnInputPoll() noexcept {}
 	inline void OnCapture(std::uint64_t, float, float) noexcept {}
 	inline void OnPublish(std::int64_t) noexcept {}
