@@ -153,6 +153,7 @@ namespace DCLF::Direct::detail
 				sets = std::max(sets, set + 1);
 			state->zGroups.assign(sets, ~0u);
 			state->zPipelines.clear();
+			state->zAlphaTested.clear();
 			state->plainColour.assign(sets, rhi::PipelineHandle{});
 			const std::size_t mapped = a_shape.map ? a_shape.map->size() : 0;
 			for (std::size_t b = 0; b < a_buckets.pipeline.size(); ++b) {

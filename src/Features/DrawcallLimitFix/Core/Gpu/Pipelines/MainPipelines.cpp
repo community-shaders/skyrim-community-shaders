@@ -1044,11 +1044,13 @@ namespace DCLF
 		state.classOf = version->classOf;
 		state.zGroups = version->zGroupOf;
 		state.zPipelines.reserve(version->zGroupFirst.size());
+		state.zAlphaTested.reserve(version->zGroupFirst.size());
 		for (const auto first : version->zGroupFirst) {
 			// Effect pipelines have no Z-prepass pipeline.
 			const auto* built = static_cast<const DrawPipelines::Impl::Built*>(version->pipelines[first].get());
 			const auto& pulledDepth = built->pulledDepth;
 			state.zPipelines.push_back(pulledDepth ? pulledDepth->GetHandle() : decltype(pulledDepth->GetHandle()){});
+			state.zAlphaTested.push_back(built->zKey.pixel != 0 ? 1 : 0);
 			state.zMarkPipelines.push_back(built->pulledMark ? built->pulledMark->GetHandle() : decltype(built->pulledMark->GetHandle()){});
 		}
 		state.plainColour.reserve(version->pipelines.size());

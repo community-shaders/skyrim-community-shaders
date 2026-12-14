@@ -28,29 +28,35 @@ namespace DCLF
 			a_out.map.assign(slots, kNoBucket);
 			a_out.calls.clear();
 			std::vector<std::uint32_t> groupBucket(a_indirect.zPipelines.size(), kNoBucket);
-			for (std::uint32_t p = 0; p < slots; ++p) {
-				if (!a_layout.zBucketCapacity[p] || p >= a_lookups.pipelines.size() || p >= keys.size())
-					continue;
-				const auto& entry = a_lookups.pipelines[p];
-				if (entry.setIndex == Lookups::kNone || !(entry.key == keys[p]) || entry.setIndex >= groups.size())
-					continue;
-				// Keys outside the depth segment have no Z-prepass pipeline, so no bucket.
-				if (!Extensions::FamilyRules(keys[p].rasterFlags).depthSegment)
-					continue;
-				const std::uint32_t group = groups[entry.setIndex];
-				auto& bucket = groupBucket[group];
-				// Terrain group 1 gets an equal twin bucket right after its own for its near blocks. BuildDrawsCS relies on this layout.
-				const bool terrain = RasterTerrainGroup(keys[p].rasterFlags) == 1;
-				if (bucket == kNoBucket) {
-					bucket = a_out.Buckets();
-					a_out.calls.push_back({ bucket, 0u, 0u, a_indirect.zPipelines[group] });
+			// The buckets draw in their order. The opaque ones go first: their depth rejects the alpha-tested surfaces behind them before
+			// those run their pixel stage, and an opaque draw costs no pixel stage itself.
+			for (const bool alphaTested : { false, true }) {
+				for (std::uint32_t p = 0; p < slots; ++p) {
+					if (!a_layout.zBucketCapacity[p] || p >= a_lookups.pipelines.size() || p >= keys.size())
+						continue;
+					const auto& entry = a_lookups.pipelines[p];
+					if (entry.setIndex == Lookups::kNone || !(entry.key == keys[p]) || entry.setIndex >= groups.size())
+						continue;
+					// Keys outside the depth segment have no Z-prepass pipeline, so no bucket.
+					if (!Extensions::FamilyRules(keys[p].rasterFlags).depthSegment)
+						continue;
+					const std::uint32_t group = groups[entry.setIndex];
+					if ((a_indirect.zAlphaTested[group] != 0) != alphaTested)
+						continue;
+					auto& bucket = groupBucket[group];
+					// Terrain group 1 gets an equal twin bucket right after its own for its near blocks. BuildDrawsCS relies on this layout.
+					const bool terrain = RasterTerrainGroup(keys[p].rasterFlags) == 1;
+					if (bucket == kNoBucket) {
+						bucket = a_out.Buckets();
+						a_out.calls.push_back({ bucket, 0u, 0u, a_indirect.zPipelines[group] });
+						if (terrain)
+							a_out.calls.push_back({ bucket + 1, 0u, 0u, a_indirect.zPipelines[group], true });
+					}
+					a_out.calls[bucket].capacity += a_layout.zBucketCapacity[p];
 					if (terrain)
-						a_out.calls.push_back({ bucket + 1, 0u, 0u, a_indirect.zPipelines[group], true });
+						a_out.calls[bucket + 1].capacity += a_layout.zBucketCapacity[p];
+					a_out.map[p] = terrain ? (bucket | kBucketTerrainPair) : bucket;
 				}
-				a_out.calls[bucket].capacity += a_layout.zBucketCapacity[p];
-				if (terrain)
-					a_out.calls[bucket + 1].capacity += a_layout.zBucketCapacity[p];
-				a_out.map[p] = terrain ? (bucket | kBucketTerrainPair) : bucket;
 			}
 			const std::uint32_t buckets = a_out.Buckets();
 			a_out.table.assign(std::size_t(buckets) * 4, 0u);
