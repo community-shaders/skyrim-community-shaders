@@ -1029,6 +1029,7 @@ namespace DCLF::Scene
 			DropReturnedPublications();
 		}
 		RecycleRetired();
+		RefreshIdleTables();
 		// While DCLF is not running a pass applies events only, so the tracked set is current when it resumes.
 		const bool full = passesFull.load(std::memory_order_acquire);
 		if (full) {
@@ -1829,7 +1830,7 @@ namespace DCLF::Scene
 
 	namespace
 	{
-		/** @brief A free snapshot holds its geometry slots' import leases until replayed, so idle extras would keep buffers the scene let go of. */
+		/** @brief More free snapshots than the next publications need are memory for nothing. */
 		void TrimTablesPool(std::vector<std::shared_ptr<SceneTables>>& a_pool, std::vector<std::uint8_t>& a_replayable, const std::shared_ptr<SceneTables>& a_published,
 			std::uint64_t& a_trimmed)
 		{
@@ -1857,6 +1858,28 @@ namespace DCLF::Scene
 			a_pool.resize(kept);
 			a_replayable.resize(kept);
 			a_trimmed += idle.size() - kFreeTables;
+		}
+	}
+
+	/**
+	 * @brief Brings the geometry columns of the free snapshots up to the published one. Each holds the import leases of its rows, and a
+	 * publication takes the snapshot that is the least behind, so another one would keep the places that meshes moved out of, and with
+	 * them whole pages, for as long as it isn't needed.
+	 */
+	void Coordinator::RefreshIdleTables()
+	{
+		if (!publishedTables)
+			return;
+		auto& spare = Spare();
+		const bool catchingUp = spare.state && spare.state->busy.load(std::memory_order_acquire);
+		for (std::size_t i = 0; i < tablesPool.size(); ++i) {
+			auto& idle = tablesPool[i];
+			if (idle.use_count() != 1 || (catchingUp && idle.get() == spare.target) || idle->geometryLog.End() == publishedTables->geometryLog.End())
+				continue;
+			DCLF_ZONE("CS.DCLF.Scene.RefreshIdleTables");
+			TablesPublication uncounted;
+			ReplayGeometryColumns(*idle, *publishedTables, PlanTablesReplay(*idle, *publishedTables, tablesPoolReplayable[i]), replayGeometryMarks, uncounted);
+			idle->geometryLog = publishedTables->geometryLog;
 		}
 	}
 

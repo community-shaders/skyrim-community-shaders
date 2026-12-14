@@ -964,7 +964,8 @@ change), the toggles, a `RevisionRequest`, the oldest event it is the first publ
     collected once on the lane and copied as `ParallelFor` jobs over disjoint columns and record ranges, by contiguous runs. A
     column a change cause covers (lights, tree animation, extras, skin, shadow) is copied for a slot only when a note of the slot
     carries that cause, so every writer of such a column notes its cause. The geometry columns stay on the lane (an import lease
-    the snapshot drops is let go there).
+    the snapshot drops is let go there). `RefreshIdleTables` brings them up to date in the free snapshots too, each pass, because
+    their leases would otherwise keep the places that meshes moved out of.
 -   Not copy-on-write chunked table columns for O(1) publication, because they break contiguous uploads and every reader for no
     gain: publication replays logs into a pooled snapshot.
 
