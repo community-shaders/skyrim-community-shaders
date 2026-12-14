@@ -131,6 +131,11 @@ Known gaps in the ORG ports of Community Shaders features.
     compiles about 75 ImageSpace programs one by one through `GetNow` at the graph's build ("Setup did not queue it").
     That took 40 s once, and a frame of the loading screen had a kMAIN clear with no place in the schedule. Warm stores do
     not show it. **Next:** queue the programs at Setup and compile them in parallel.
+-   **The loading screen's model is darker than in its reference pictures.** `menu-loading` in native Vulkan fails on it
+    (mean lightness 79 to 81, reference 103), and guest draws the same darker model, just inside its limit. The references
+    are from 2026-12-01 and show a bright, clipped model, so either the picture got darker by mistake or they are out of
+    date. **Next:** compare with a loading screen in plain D3D11 (`menu-loading` waits for a held frame, which only graph
+    mode has), then fix the light or accept new references.
 -   **Intermittent crash in DCLF's material capture during a load (guest).** Once in three `guest+resize` runs, at the
     loading screen: the render thread executed `0x1ffff`, with `MaterialPort.cpp` (`Capture(*a_material, ...)`) under
     `SceneCapture.cpp` on the scanned stack. A guess, not proven: a material whose reference count is still above zero
