@@ -458,15 +458,16 @@ namespace RenderGraph::AnchorPasses
 			return rhi::Format::Unknown;
 		}
 
-		/** @brief The depth-stencil view's format for a single-sample 2D depth texture, else Unknown. */
+		/**
+		 * @brief The depth-stencil view's format for a depth texture of one slice, else Unknown. Read from the views, since ORG's own
+		 * depth textures have no RHI description (PixelBuffer::TryGetRHIResourceDesc). No graph depth texture is multisampled.
+		 */
 		rhi::Format DepthCopyFormat(const FrameAnchors::Texture& a_texture)
 		{
 			const auto current = a_texture.Current();
-			rhi::ResourceDesc desc{};
-			if (!current || !current->TryGetRHIResourceDesc(desc) || desc.type != rhi::ResourceType::Texture2D ||
-				(desc.resourceFlags & rhi::RF_AllowDepthStencil) == 0 || desc.texture.depthOrLayers != 1 || desc.texture.sampleCount != 1)
+			if (!current || !current->HasDSV() || current->GetNumDSVSlices() != 1)
 				return rhi::Format::Unknown;
-			return DepthViewFormatOf(desc.texture.format);
+			return DepthViewFormatOf(a_texture.Format());
 		}
 
 		bool HasStencil(rhi::Format a_depthFormat)
