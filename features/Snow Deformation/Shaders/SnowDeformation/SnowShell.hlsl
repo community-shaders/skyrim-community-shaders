@@ -504,6 +504,10 @@ struct DRIFT_VS_INPUT
 // Toward the eye along the view ray: the drift's own pixels, just in front of its depth.
 static const float kDriftCoatLift = 0.1;
 
+// Steps of a 24-bit depth buffer the coat moves forward as well. The game transforms the same vertex through one combined
+// matrix, so the two depths round a few steps apart, and past about 5000 units the lift alone is under one step.
+static const float kDriftCoatDepthBias = 16.0 / 16777216.0;
+
 // WorldRow*.w hold the translation relative to ShellCameraPosAdjust.
 VS_OUTPUT main(DRIFT_VS_INPUT input)
 {
@@ -518,6 +522,7 @@ VS_OUTPUT main(DRIFT_VS_INPUT input)
 
 	VS_OUTPUT vsout;
 	vsout.Position = mul(CameraViewProj, float4(rel, 1.0));
+	vsout.Position.z -= kDriftCoatDepthBias * vsout.Position.w;
 	vsout.CurrentClip = mul(CameraViewProjUnjittered, float4(rel, 1.0));
 	vsout.PreviousClip = mul(CameraPreviousViewProjUnjittered, float4(rel + ShellCameraPosAdjust.xyz - ShellCameraPreviousPosAdjust.xyz, 1.0));
 	vsout.WorldPos = rel;
