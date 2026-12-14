@@ -324,6 +324,17 @@ float LandSnowSide(float remaining, float carve)
 	return LandContest.x * remaining - LandContest.y * smoothstep(0.3, 1.0, carve);
 }
 
+// Log2 odds a uniform draw adds to the snow's side of the land contest. Near the camera it adds none and the contest is a
+// hard cut. Past the range where the landscape stops sharpening its own layers by height (the fade mirrors
+// ExtendedMaterialsParallaxCore.hlsli) the draw is logistic: the snow then covers a pixel as often as the contest's odds
+// say, so its edge takes the width of the land's own blend. In between the odds are raised to the power 1 / far.
+float LandContestSpread(float viewDepth, float noise)
+{
+	const float far = smoothstep(1024.0 * 1024.0, 2048.0 * 2048.0, viewDepth * viewDepth);
+	const float draw = clamp(noise, 1.0 / 65536.0, 1.0 - 1.0 / 65536.0);
+	return far * log2(draw / (1.0 - draw));
+}
+
 static const float kShoreRise = 10.0;
 
 float3 EndSnowAtWater(float3 terrain, float2 gridLocal)
@@ -788,6 +799,7 @@ PS_PREPASS_OUTPUT main(VS_OUTPUT input)
 	}
 #			endif
 	coverageAlpha *= landFilm ? 1.0 : max(proximityFade, saturate(carveOverride + smoothstep(0.1, 0.4, pixelMelt)));
+	float screenNoise = Random::InterleavedGradientNoise(input.Position.xy, SharedData::FrameCount);
 
 #			ifndef SNOW_SHELL_DEFERRED
 #				ifdef SNOW_SHELL_DEPTH_PREPASS
@@ -802,18 +814,17 @@ PS_PREPASS_OUTPUT main(VS_OUTPUT input)
 	float landSide = 0.0;
 	[branch] if (coverageAlpha > 0.001 && (landFilm || pixelSnowWeight < 0.998))
 	{
-		landSide = LandSnowSide(landBurial, 0.0);
+		landSide = LandSnowSide(landBurial, 0.0) + LandContestSpread(shellZ, screenNoise);
 		landContest = landSide < 16.0;
 	}
 #				else
 	[branch] if (coverageAlpha > 0.001 && (landFilm || pixelSnowWeight < 0.998))
 	{
-		[flatten] if (LandSnowOdds(LandMasksCopy.Load(int3(input.Position.xy, 0)).y) + LandSnowSide(landBurial, 0.0) < 0.0)
+		[flatten] if (LandSnowOdds(LandMasksCopy.Load(int3(input.Position.xy, 0)).y) + LandSnowSide(landBurial, 0.0) + LandContestSpread(shellZ, screenNoise) < 0.0)
 			coverageAlpha = 0.0;
 	}
 #				endif
 #			endif
-	float screenNoise = Random::InterleavedGradientNoise(input.Position.xy, SharedData::FrameCount);
 #			ifdef SNOW_SHELL_DEFERRED
 	coverageAlpha = 1.0;
 #			else
