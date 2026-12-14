@@ -200,6 +200,9 @@ struct ORGCloudMaps::Impl
 	// Each manager's updates committed to a run so far.
 	std::map<std::string, std::uint64_t, std::less<>> committed;
 
+	// Whether the frame's description has the client on. Render thread.
+	bool declared = false;
+
 	bool Pending() const
 	{
 		return std::ranges::any_of(queues, [](const auto& a_entry) { return !a_entry.second.empty(); });
@@ -584,9 +587,15 @@ void ORGCloudMaps::Setup(const PhysicalSky& a_feature)
 				resource->Register(a_graph);
 		};
 		const std::weak_ptr<Impl> weak = a_state;
+		// The maps rarely change. In the other frames the passes record only their barriers, and the stage's builds leave them out
+		// after a while. Work submitted after a frame started waits for the next one.
+		a_client.declared = [weak] {
+			const auto state = weak.lock();
+			return state && (state->declared = state->Pending());
+		};
 		a_client.active = [weak] {
 			const auto state = weak.lock();
-			return state && state->Pending();
+			return state && state->declared && state->Pending();
 		};
 		a_client.commit = [weak, registration](const FrameAnchors::Point&) {
 			if (const auto state = weak.lock())
