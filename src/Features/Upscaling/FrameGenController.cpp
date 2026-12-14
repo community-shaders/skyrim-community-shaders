@@ -26,11 +26,13 @@ namespace FrameGen
 			           : Method::kFSR;
 		}
 
+		constexpr uint32_t kFSRDebugPacingLines = 4u;
+
 		uint32_t FSRDebugSignature(const Upscaling::Settings& a_settings)
 		{
 			return (a_settings.fgDebugView ? 1u : 0u) |
 			       (a_settings.fgDebugTearLines ? 2u : 0u) |
-			       (a_settings.fgDebugPacingLines ? 4u : 0u) |
+			       (a_settings.fgDebugPacingLines ? kFSRDebugPacingLines : 0u) |
 			       (a_settings.fgShowOnlyGenerated ? 8u : 0u);
 		}
 
@@ -292,6 +294,7 @@ namespace FrameGen
 
 		const bool enableEdge = fsrDelivered != FSRDeliveryState::kDelivered;
 		const bool hdrChanged = fsrDelivered == FSRDeliveryState::kDelivered && hdr != fsrHDRDelivered;
+		const bool pacingLinesChanged = ((debugSig ^ fsrDebugSigDelivered) & kFSRDebugPacingLines) != 0;
 
 		const auto& s = upscaling.settings;
 		if (sl->SetFSRFrameGen(true, hdr,
@@ -308,6 +311,8 @@ namespace FrameGen
 				RequestPresentation(a_target, "FSR-FG wrap");
 			else if (hdrChanged)
 				RequestPresentation(a_target, "FSR-FG HDR transfer change");
+			else if (pacingLinesChanged)  // sl.fsr_g picks the queue that composes when the swap chain is made, and only one can draw them
+				RequestPresentation(a_target, "FSR-FG pacing lines change");
 		}
 	}
 
