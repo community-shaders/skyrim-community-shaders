@@ -62,6 +62,12 @@ Drawcall Limit Fix page applies at the next launch. To see whether DCLF causes a
   effects off in native Vulkan on these GPUs, or use the default mode.
 - **Light Limit Fix's local shadow cache stays off** while DCLF is loaded. The two would choose different shadow-casting lights,
   so Light Limit Fix's menu shows the cache as unavailable.
+- **Sunlit ground, rock or wood turns dark for a moment** while you move quickly outdoors: a large shadow, often with a straight edge,
+  that is gone after one or two frames. It is known in the default mode and native Vulkan.
+- **RaceMenu hand overlays can disappear after you take gloves off.** Put the gloves on and take them off again to bring them back.
+- **The world map behind a local map has no land** when you open the map indoors. The local map itself is right.
+- **Cards with 8 GB of video memory or less can run out of it**, most likely in the native modes; the frame rate then drops sharply.
+  A diagnostic capture taken while it is slow shows what filled the memory.
 - **Frame generation (FSR frame generation, DLSS-G) is lightly tested** with DCLF: short runs in Whiterun and an interior, with HDR off. Please mention it in a report if you use it.
 - **Occasional crashes** are under investigation, most often during long walks through busy areas with cells loading, and at
   load. A crash log helps a lot (see below).
