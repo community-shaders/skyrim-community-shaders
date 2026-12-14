@@ -56,6 +56,7 @@ namespace ORGPostChain
 		{
 			switch (a_fusion) {
 			case Fusion::Graded:
+			case Fusion::GradedLast:
 				return ShaderBindings::Words<GradedBlock<Block>>();
 			case Fusion::Converted:
 				return ShaderBindings::Words<ConvertedBlock<Block>>();
@@ -140,8 +141,8 @@ namespace ORGPostChain
 			return a_contributors.preExposed ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT;
 		}
 
-		/** @brief One permutation per set of contributors and fused output. Null when nothing is drawn. */
-		std::shared_ptr<const RasterProgram> CompositeProgram(ProgramSource& a_programs, const Contributors& a_contributors)
+		/** @brief One permutation per set of contributors and fused output. a_main: a graded Composite writes kMAIN. Null when nothing is drawn. */
+		std::shared_ptr<const RasterProgram> CompositeProgram(ProgramSource& a_programs, const Contributors& a_contributors, bool a_main)
 		{
 			if (!a_contributors.Drawn())
 				return nullptr;
@@ -154,9 +155,9 @@ namespace ORGPostChain
 					defines.emplace_back(name, "");
 			}
 			auto format = CompositeFormat(a_contributors);
-			if (fusion == Fusion::Graded) {
+			if (Grades(fusion)) {
 				defines.emplace_back("COMPOSITE_APPLY_LUT", "");
-				format = kGradedFormat;
+				format = a_main ? a_programs.GetShape().mainFormat : kGradedFormat;
 			} else if (fusion == Fusion::Converted) {
 				defines.emplace_back("COMPOSITE_CONVERT_OUTPUT", "");
 				format = a_programs.GetShape().mainFormat;
@@ -170,7 +171,11 @@ namespace ORGPostChain
 		public:
 			void Programs(ProgramSource& a_programs, PostProcessFeature&, std::span<const std::uint64_t>) override
 			{
-				CompositeProgram(a_programs, Contributors::Of(a_programs));
+				// Whether an earlier effect made an image of its own is known only in the build, so both forms are listed.
+				const auto contributors = Contributors::Of(a_programs);
+				CompositeProgram(a_programs, contributors, false);
+				if (a_programs.GetFusion() == Fusion::GradedLast)
+					CompositeProgram(a_programs, contributors, true);
 			}
 
 			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature&, std::span<const std::uint64_t>) override
@@ -219,16 +224,17 @@ namespace ORGPostChain
 					}
 				}
 
-				auto program = CompositeProgram(a_builder, contributors);
-				if (!program)
-					return nullptr;
 				// Fused, Composite writes the grading's output or kMAIN (Fusion).
 				const auto fusion = a_builder.GetFusion();
+				const bool intoMain = fusion == Fusion::Converted || (fusion == Fusion::GradedLast && !a_builder.ReadsMain());
+				auto program = CompositeProgram(a_builder, contributors, intoMain);
+				if (!program)
+					return nullptr;
 				Image image;
-				if (fusion == Fusion::Graded)
-					image = a_builder.CreateImage("PostProcessing::Composite::Graded", kGradedFormat, D3D11_BIND_RENDER_TARGET);
-				else if (fusion == Fusion::Converted)
+				if (intoMain)
 					image = a_builder.Main();
+				else if (Grades(fusion))
+					image = a_builder.CreateImage("PostProcessing::Composite::Graded", kGradedFormat, D3D11_BIND_RENDER_TARGET);
 				else
 					image = a_builder.CreateImage("PostProcessing::Composite::Output", CompositeFormat(contributors), D3D11_BIND_RENDER_TARGET);
 				const auto constants = run->constants = a_builder.Latch<Composite::CompositeCB>();
@@ -248,7 +254,7 @@ namespace ORGPostChain
 					bindings.insert(bindings.end(), { arrayOrUnused(lensGhosts), Bind::SrvArray(lensMapping), bufferOrUnused(waveKernel), bufferOrUnused(waveRegions),
 														bufferOrUnused(waveSources), bufferOrUnused(waveTiles), arrayOrUnused(waveTail), Bind::Latch(*lensDiffraction) });
 				}
-				if (fusion == Fusion::Graded) {
+				if (Grades(fusion)) {
 					// Color Grading built first and published its LUT and this frame's constants.
 					const auto lut = a_builder.Find(Published::kColorGradingLUT);
 					const auto grading = a_builder.FindLatch<ColorGrading::ColorCB>(Published::kColorGradingConstants);

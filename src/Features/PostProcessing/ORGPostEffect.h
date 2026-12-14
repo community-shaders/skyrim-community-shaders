@@ -3,8 +3,9 @@
 /**
 * The framework each Post Processing sub-effect's ORG port plugs into, in graph mode.
 *
-* At the Tonemap anchor the chain copies kMAIN into an input image, runs each enabled sub-effect in ChainOrder, and copies
-* the last image back into kMAIN and kMAIN_COPY. Chain images are transient, so the graph aliases them.
+* At the Tonemap anchor the chain runs each enabled sub-effect in ChainOrder and leaves the last image in kMAIN. The first ones
+* read the world scene in kMAIN. Without linear lighting the scene is converted into an input image first, and the result also goes
+* to kMAIN_COPY. Chain images are transient, so the graph aliases them.
 * Every listed sub-effect has an Effect here. A debug switch or a missing file is a key choice (the effect builds without that
 * part), never a hold, and an effect whose inputs cannot be read is fatal. D3D11 never runs the chain in graph mode.
 *
@@ -140,14 +141,18 @@ namespace ORGPostChain
 	* @brief How the chain ends Composite's draw, as PostProcessing::PreProcess fuses it (#3199). Only with linear lighting, where
 	* Composite's own output is RGBA32F. Graded: Composite applies Color Grading's LUT and writes the grading's RGBA16F output, and
 	* Color Grading builds before it, baking the LUT only. Converted: with no grading and nothing after Composite, it applies the
-	* output conversion and writes kMAIN, which the output copy then skips.
+	* output conversion and writes kMAIN, which the output copy then skips. GradedLast: as Graded with nothing after it. The output
+	* conversion of a graded image is the identity, so Composite writes kMAIN unless it reads it.
 	*/
 	enum class Fusion : std::uint8_t
 	{
 		None,
 		Graded,
+		GradedLast,
 		Converted
 	};
+
+	constexpr bool Grades(Fusion a_fusion) { return a_fusion == Fusion::Graded || a_fusion == Fusion::GradedLast; }
 
 	/** @brief Dispatches through it run only on frames Commit opens it, with the group counts given there. */
 	struct GateEntry
@@ -268,8 +273,11 @@ namespace ORGPostChain
 		/** @brief The last image an earlier stage wrote. */
 		const Image& Current() const;
 
-		/** @brief kMAIN, which the output copy writes. Fusion::Converted's Composite writes it itself. */
+		/** @brief kMAIN, which the output copy writes, or Composite itself (Fusion). */
 		const Image& Main() const;
+
+		/** @brief Whether Current is kMAIN: no earlier stage made an image of its own. */
+		bool ReadsMain() const { return Current().graph == Main().graph; }
 
 		/** @brief For an effect that writes the main image. */
 		void SetCurrent(const Image& a_image);

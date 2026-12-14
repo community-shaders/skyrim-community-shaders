@@ -171,7 +171,7 @@ namespace ORGPostChain
 			void Programs(ProgramSource& a_programs, PostProcessFeature& a_feature, std::span<const std::uint64_t>) override
 			{
 				LoadPrograms(a_programs, static_cast<ColorGrading&>(a_feature));
-				if (a_programs.GetFusion() == Fusion::Graded) {
+				if (Grades(a_programs.GetFusion())) {
 					a_programs.Publishes(Published::kColorGradingLUT);
 					a_programs.Publishes(Published::kColorGradingConstants);
 				}
@@ -199,7 +199,7 @@ namespace ORGPostChain
 
 				auto [bake, grade] = LoadPrograms(a_builder, grading);
 				// Fused, Composite draws the grading after this effect's bake, so this effect draws no image of its own.
-				const bool fused = a_builder.GetFusion() == Fusion::Graded;
+				const bool fused = Grades(a_builder.GetFusion());
 				const auto constants = a_builder.Latch<ColorGrading::ColorCB>();
 				const auto bakeGate = a_builder.Gate();
 				const auto linear = Bind::Handle(sampler.Index());

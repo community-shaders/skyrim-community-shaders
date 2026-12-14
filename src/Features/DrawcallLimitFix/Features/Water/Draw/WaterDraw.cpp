@@ -124,7 +124,7 @@ namespace DCLF::Features::Water::Indirect
 		}
 		/**
 		 * @brief The refraction at t1: kMAIN's copy texture, which the engine fills from kMAIN just before the water draws. Not the
-		 * kMAIN_COPY target, which the post chain writes at the frame's end.
+		 * kMAIN_COPY target, which holds no scene of this frame.
 		 */
 		void* RefractionView()
 		{
