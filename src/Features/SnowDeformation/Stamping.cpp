@@ -50,6 +50,9 @@ static constexpr uint16_t kFootAttachRecheckFrames = 60;
 static constexpr uint16_t kBoneCollectSettleFrames = 15;
 static constexpr int kBoneWalkMaxDepth = 32;
 static constexpr uint64_t kFootKeyBit = 0x8000;
+// With the foot bit: the trail of a foot wading through the snow of an actor whose mesh
+// draw printed nothing. Its own key, so the plant test's memory stays the planted trail.
+static constexpr uint64_t kFootWadeKeyBit = 0x2000;
 static constexpr uint64_t kLimbKeyBit = 0x4000;
 static constexpr float kMinLimbCarve = 0.05f;
 static constexpr float kMinPropStampRadius = 5.0f;
@@ -607,9 +610,12 @@ void SnowDeformation::GatherStamps(PerFrame& perFrameData)
 		bool anyShapeWoken = false;
 
 		bool contactStarved = false;
+		bool contactRetry = false;
 		if (!isDead)
-			if (auto it = stampBoneCache.find(formID); it != stampBoneCache.end())
+			if (auto it = stampBoneCache.find(formID); it != stampBoneCache.end()) {
 				contactStarved = it->second.contactStarved > 0;
+				contactRetry = it->second.contactRetry;
+			}
 		const bool rasterCandidate = !contactShadersFailed && !contactStarved &&
 		                             (isDead ? contactCorpseCount < kContactMaxCorpses : prioritized(formID)) &&
 		                             inContactWindow(root->worldBound);
@@ -725,9 +731,12 @@ void SnowDeformation::GatherStamps(PerFrame& perFrameData)
 			cache.dryRecollected = false;
 			cache.collisionFallback = false;
 			cache.contactStarved = 0;
+			cache.contactRetry = false;
 			cache.contactStarveLogged = 0;
 		} else if (cache.contactStarved > 0) {
-			cache.contactStarved--;
+			cache.contactRetry = --cache.contactStarved == 0;
+		} else {
+			cache.contactRetry = false;
 		}
 		if (cache.collectDelay > 0 && --cache.collectDelay == 0)
 			recollectBones();
@@ -909,11 +918,15 @@ void SnowDeformation::GatherStamps(PerFrame& perFrameData)
 					if (isDead)
 						contactCorpseCount++;
 				}
-				return;
+				if (!contactRetry)
+					return;
 			}
 		}
 
 		if (footPath && bones) {
+			// The bones stand in for a mesh draw that printed nothing: each foot then carves
+			// for as long as it is in the snow, which joins its plants into one trench.
+			const bool wades = contactStarved || contactRetry;
 			bool footStamped = false;
 			{
 				const float footGroundZ = groundZ + bodyLift;
@@ -942,13 +955,28 @@ void SnowDeformation::GatherStamps(PerFrame& perFrameData)
 					const uint64_t key = (uint64_t(formID) << 16) | (kFootKeyBit | uint64_t(thisIndex & 0x7FFF));
 					const bool wasPlanted = stampPrevPositions.find(key) != stampPrevPositions.end();
 					const float releaseBand = plantBand * (wasPlanted ? 1.5f : 1.0f);
-					const bool planted = footWorld.translate.z - plantRef.z <= releaseBand;
-					if (!planted)
+					const float lift = footWorld.translate.z - plantRef.z;
+					const bool planted = lift <= releaseBand;
+					// A lifted foot carves like a limb, by how far it still reaches into the snow.
+					const float carve = planted ? footReach : footReach * std::min(1.0f - (lift - plantBand) / nominalDepth, 1.0f);
+					if (!planted && (!wades || carve < kMinLimbCarve))
 						continue;
 
-					const float2 segStart = trailFrom(key, heel);
+					float2 segStart = heel;
+					if (wades) {
+						const uint64_t wadeKey = key | kFootWadeKeyBit;
+						const bool waded = stampPrevPositions.find(wadeKey) != stampPrevPositions.end();
+						segStart = trailFrom(wadeKey, heel);
+						if (planted) {
+							const float2 plantStart = trailFrom(key, heel);
+							if (wasPlanted || !waded)
+								segStart = plantStart;
+						}
+					} else {
+						segStart = trailFrom(key, heel);
+					}
 
-					emitStamp({ tip.x, tip.y, footReach, radius }, { segStart.x, segStart.y, kStampModeBody, 0.0f });
+					emitStamp({ tip.x, tip.y, carve, radius }, { segStart.x, segStart.y, kStampModeBody, 0.0f });
 					footStamped = true;
 				}
 			}

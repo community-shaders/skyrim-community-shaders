@@ -178,6 +178,9 @@ public:
 		bool dryRecollected = false;
 		bool collisionFallback = false;
 		uint16_t contactStarved = 0;
+		// Set on the frame the starve count runs out, read on the next: the frame the mesh
+		// draw is tried again, on which the bones keep stamping so their trails do not break.
+		bool contactRetry = false;
 		// Bit 0: the starved line was logged for this 3D outside first person; bit 1: in first person.
 		uint8_t contactStarveLogged = 0;
 	};
