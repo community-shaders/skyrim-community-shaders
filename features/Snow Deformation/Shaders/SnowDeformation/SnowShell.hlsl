@@ -991,9 +991,10 @@ PS_PREPASS_OUTPUT main(VS_OUTPUT input)
 		snowTaps = OffsetSnowTaps(snowTaps, pomOffset);
 	}
 
-	[branch] if (HasSnowNormal > 0.5 && bumpFade > 0.001)
-		normalWS = normalize(normalWS + bumpFade * SampleSnowNormalOffset(SnowNormalMap, snowTaps, snowTapsSide, snowSteepness, normalWS,
-													   bumpT, bumpB, snowSideDropsX));
+	// Mirrors the landscape in Lighting.hlsl: only the parallax fades with distance, the normal map keeps its weight and its mips soften it.
+	[branch] if (HasSnowNormal > 0.5)
+		normalWS = normalize(normalWS + SampleSnowNormalOffset(SnowNormalMap, snowTaps, snowTapsSide, snowSteepness, normalWS,
+											bumpT, bumpB, snowSideDropsX));
 	else if (HasSnowTexture != 0 && bumpFade > 0.001)
 		normalWS = ShellLuminanceBump(normalWS, worldXYPS, bumpFade);
 
