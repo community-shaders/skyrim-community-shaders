@@ -310,22 +310,6 @@ namespace
 	}
 }
 
-void Feature::ApplyPreShadowMapsHooks()
-{
-	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsPreShadowMapsHook(); });
-	for (auto* feature : features)
-		if (feature->loaded)
-			feature->PreShadowMaps();
-}
-
-void Feature::ApplyPostShadowMapsHooks()
-{
-	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsPostShadowMapsHook(); });
-	for (auto* feature : features)
-		if (feature->loaded)
-			feature->PostShadowMaps();
-}
-
 void Feature::ApplyDrawHooks()
 {
 	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsDrawHook(); });
