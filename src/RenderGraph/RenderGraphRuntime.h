@@ -397,6 +397,7 @@ public:
 		double inclusiveMs = 0.0;
 		double exclusiveMs = 0.0;  // Pass only: from the previous pass's end, so overlapping passes are not counted twice
 		Kind kind = Kind::Pass;
+		double beginMs = 0.0;  // on its queue's clock, the same for every epoch
 	};
 	/** @brief One completed epoch's GPU times. */
 	struct CapturedEpoch

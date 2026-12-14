@@ -428,6 +428,7 @@ struct RenderGraphRuntime::Impl
 		std::string name;
 		double inclusiveMs = 0.0;
 		double exclusiveMs = 0.0;
+		double beginMs = 0.0;
 	};
 	struct CompletedEpoch
 	{

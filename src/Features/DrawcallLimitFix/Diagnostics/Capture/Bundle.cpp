@@ -330,18 +330,18 @@ namespace DCLF::Capture
 		/** @brief Every timed range of every epoch in the window, one row each. Ranges under a microsecond (passes with nothing to do) are left out. */
 		std::string GpuPassesCsv(const Session& a_session)
 		{
-			std::string out = "render_frame,segment,epoch,kind,pass,inclusive_ms,exclusive_ms\n";
+			std::string out = "render_frame,segment,epoch,kind,pass,inclusive_ms,exclusive_ms,begin_ms\n";
 			auto inserter = std::back_inserter(out);
 			// An epoch's ordinal among its frame's epochs of the same segment (shadow views run several a frame).
 			std::map<std::pair<std::uint64_t, CaptureSegment>, std::uint32_t> ordinals;
 			for (const auto& epoch : a_session.epochs) {
 				const auto ordinal = ordinals[{ epoch.renderFrame, epoch.segment }]++;
 				const auto segment = CaptureCsvText(RenderGraphRuntime::SegmentName(epoch.segment));
-				fmt::format_to(inserter, "{},{},{},span,,{:.4f},{:.4f}\n", epoch.renderFrame, segment, ordinal, epoch.spanMs, epoch.spanMs);
+				fmt::format_to(inserter, "{},{},{},span,,{:.4f},{:.4f},\n", epoch.renderFrame, segment, ordinal, epoch.spanMs, epoch.spanMs);
 				for (const auto& pass : epoch.passes)
 					if (pass.inclusiveMs >= 0.001)
-						fmt::format_to(inserter, "{},{},{},{},{},{:.4f},{:.4f}\n", epoch.renderFrame, segment, ordinal, CaptureKindName(pass.kind),
-							CaptureCsvText(pass.name), pass.inclusiveMs, pass.kind == CapturePassKind::Pass ? pass.exclusiveMs : pass.inclusiveMs);
+						fmt::format_to(inserter, "{},{},{},{},{},{:.4f},{:.4f},{:.4f}\n", epoch.renderFrame, segment, ordinal, CaptureKindName(pass.kind),
+							CaptureCsvText(pass.name), pass.inclusiveMs, pass.kind == CapturePassKind::Pass ? pass.exclusiveMs : pass.inclusiveMs, pass.beginMs);
 			}
 			return out;
 		}
@@ -457,7 +457,9 @@ namespace DCLF::Capture
 				"DCLF capture GPU summary: render frames {} to {} ({} frames), {} timed epochs{}.\n"
 				"Times are ms from the render graph's timestamps. Per frame: the total over the window divided by its {} frames. A span runs from an\n"
 				"epoch's first pass's begin to its last pass's end on the graphics queue; exclusive time starts at the previous pass's end, so\n"
-				"overlapping passes are not counted twice. Sub-ranges are parts of a pass (inside its time); barriers are batches around passes.\n",
+				"overlapping passes are not counted twice. Sub-ranges are parts of a pass (inside its time); barriers are batches around passes.\n"
+				"The timestamps cost GPU time themselves, most of it between passes: each command list resets and copies its own, and on cards other\n"
+				"than AMD's each range waits for its work. Compare modes by frame times from outside the capture.\n",
 				a_session.startRenderFrame, a_session.endRenderFrame, frames, a_session.epochs.size(),
 				a_session.epochsDropped ? fmt::format(" ({} more dropped past the capture's capacity)", a_session.epochsDropped) : std::string(), frames);
 			struct PassTotal

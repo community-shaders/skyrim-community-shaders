@@ -151,16 +151,16 @@ void RenderGraphRuntime::Impl::ReadCompletedEpoch(std::uint64_t a_frameNumber, c
 		// A capture keeps the graphics queue's sub-ranges and barrier batches too.
 		if (capture && timestamp.queueKind == rhi::QueueKind::Graphics && timestamp.beginTick && timestamp.endTick >= timestamp.beginTick) {
 			if (timestamp.kind == org::runtime::TimestampRangeKind::Sub)
-				a_out.subPasses.push_back({ std::string(timestamp.name), timestamp.milliseconds, timestamp.milliseconds });
+				a_out.subPasses.push_back({ std::string(timestamp.name), timestamp.milliseconds, timestamp.milliseconds, double(timestamp.beginTick) * toMs });
 			else if (timestamp.kind == org::runtime::TimestampRangeKind::Barrier)
-				a_out.barriers.push_back({ std::string(timestamp.name), timestamp.milliseconds, timestamp.milliseconds });
+				a_out.barriers.push_back({ std::string(timestamp.name), timestamp.milliseconds, timestamp.milliseconds, double(timestamp.beginTick) * toMs });
 		}
 		if (timestamp.kind != org::runtime::TimestampRangeKind::Pass || !timestamp.beginTick || timestamp.endTick < timestamp.beginTick)
 			continue;
 		if (timestamp.queueKind == rhi::QueueKind::Graphics)
 			samples.push_back({ timestamp.name, timestamp.beginTick, timestamp.endTick });
 		else
-			a_out.otherQueuePasses.push_back({ std::string(timestamp.name), timestamp.milliseconds, timestamp.milliseconds });
+			a_out.otherQueuePasses.push_back({ std::string(timestamp.name), timestamp.milliseconds, timestamp.milliseconds, double(timestamp.beginTick) * toMs });
 	}
 	if (samples.empty() || toMs <= 0.0)
 		return;
@@ -169,6 +169,7 @@ void RenderGraphRuntime::Impl::ReadCompletedEpoch(std::uint64_t a_frameNumber, c
 	for (const auto& sample : samples) {
 		CompletedPass pass{ std::string(sample.name) };
 		pass.inclusiveMs = double(sample.end - sample.begin) * toMs;
+		pass.beginMs = double(sample.begin) * toMs;
 		const std::uint64_t from = (std::max)(previousEnd, sample.begin);
 		pass.exclusiveMs = sample.end > from ? double(sample.end - from) * toMs : 0.0;
 		previousEnd = (std::max)(previousEnd, sample.end);
@@ -317,7 +318,7 @@ void RenderGraphRuntime::Impl::Capture(const CompletedEpoch& a_epoch)
 	captured.passes.reserve(a_epoch.passes.size() + a_epoch.subPasses.size() + a_epoch.barriers.size() + a_epoch.otherQueuePasses.size());
 	const auto add = [&](const std::vector<CompletedPass>& a_passes, CapturedPass::Kind a_kind) {
 		for (const auto& pass : a_passes)
-			captured.passes.push_back({ pass.name, pass.inclusiveMs, pass.exclusiveMs, a_kind });
+			captured.passes.push_back({ pass.name, pass.inclusiveMs, pass.exclusiveMs, a_kind, pass.beginMs });
 	};
 	add(a_epoch.passes, CapturedPass::Kind::Pass);
 	add(a_epoch.subPasses, CapturedPass::Kind::Sub);
