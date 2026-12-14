@@ -339,6 +339,7 @@ namespace RenderGraph::Frame::PostChain
 				{
 					const bool fog = a_world.saoFog && a_world.portalFog;
 					a_fields.saoForm = static_cast<std::uint8_t>(a_world.saoOn ? (fog ? 1 : 0) : (fog ? 2 : 3));
+					a_fields.saoComposite = Engine::ImageSpace::WorldCompositeDraws(a_world);
 					break;
 				}
 			case Scope::WaterBlend:

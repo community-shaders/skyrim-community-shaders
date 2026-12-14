@@ -91,6 +91,7 @@ namespace RenderGraph::Frame
 		bool saoHalf = false;
 		std::uint8_t saoParity = 0;    // the helper's counter after RenderSSAO's increment
 		std::uint8_t saoForm = 0;      // 0 SAO, 1 SAO and fog, 2 fog, 3 a copy
+		bool saoComposite = true;      // the composite changes kMAIN, so it and the copy it reads are drawn
 		bool ssr = false;
 		std::uint8_t ssrDownsample = 0;  // 0 none, 1 raster, 2 compute
 		bool ssrBlur = false;

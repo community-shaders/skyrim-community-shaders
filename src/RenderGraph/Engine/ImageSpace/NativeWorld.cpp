@@ -320,10 +320,10 @@ namespace RenderGraph::Engine::ImageSpace
 			/** @brief RenderSSAO's second call's inputs, read at its hook. */
 			struct CompositeInputs
 			{
-				std::uint8_t form = 3;  // 0 SAO, 1 SAO and fog, 2 fog, 3 a copy
+				std::uint8_t form = 2;  // 0 SAO, 1 SAO and fog, 2 fog
 				std::uint16_t normals = 0;
 				bool blur = false;
-				NativeSteps::Rows rows;  // the eleven rows every form but the copy shares
+				NativeSteps::Rows rows;  // the eleven rows every form shares
 			};
 
 			CompositeInputs ReadComposite(std::uintptr_t a_sao)
@@ -335,11 +335,9 @@ namespace RenderGraph::Engine::ImageSpace
 				const bool sao = s.saoOn;
 				const bool fogged = s.portalFog && s.saoFog;
 				const auto& fog = s.portalFogValues;
-				in.form = static_cast<std::uint8_t>(sao ? (fogged ? 1 : 0) : (fogged ? 2 : 3));
+				in.form = static_cast<std::uint8_t>(sao ? (fogged ? 1 : 0) : 2);
 				in.normals = EngineNormalsParity();
 				in.blur = s.ssrBlur;
-				if (in.form == 3)
-					return in;
 				auto& rows = in.rows;
 				rows = ExplicitRows(11);
 				const auto camera = CurrentCamera();
@@ -387,12 +385,10 @@ namespace RenderGraph::Engine::ImageSpace
 				return in;
 			}
 
-			/** @brief RenderSSAO's second call: the composite of its form into kMAIN, or the copy (RenderEffect with ISCopy). */
+			/** @brief RenderSSAO's second call: the composite of its form into kMAIN. Only called where it draws (WorldCompositeDraws). */
 			NativeStep CompositeStep(const CompositeInputs& a_in)
 			{
 				using E = Effects;
-				if (a_in.form == 3)
-					return Step(WorldScope::SsaoComposite, E::ISCopy, Variant::kSaoCompositeCopy, 0);
 				constexpr std::array<E::ImageSpaceEffectEnum, 3> kForms{ E::ISSAOCompositeSAO, E::ISSAOCompositeSAOFog, E::ISSAOCompositeFog };
 				const auto variant = Variant::SaoComposite(a_in.form, a_in.blur, a_in.normals);
 				NativeStep step{ .key = { WorldScope::SsaoComposite, kForms[a_in.form], variant }, .effect = EffectIndex(kForms[a_in.form]) };

@@ -13,6 +13,7 @@
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "Features/UnifiedWater.h"
+#include "Features/ViewAtmosphere.h"
 #include "Features/VolumetricLighting/ORGVolumetricLighting.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Engine.h"
@@ -240,6 +241,17 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		const auto* block = NativePost::NativeBlock();
 		return block ? &block->world : nullptr;
+	}
+
+	bool WorldCompositeDraws(const WorldSettings& a_world)
+	{
+		// ISSAOComposite.hlsl's terms. Its snow term is off (CompositeInputs' row 5), and it adds SSR only where the normals target's z is 0
+		// and its w is not: the deferred composite writes both as 0 everywhere, and only the water's mask, with w 0, is drawn after it.
+		// Without SAO and fog the engine only copies.
+		if (a_world.saoOn)
+			return true;
+		// With the fog in Atmosphere and Fog's composite after the water, the shader leaves it out (SharedData::PostWaterComposite).
+		return a_world.saoFog && a_world.portalFog && (a_world.sparkleOnly || !globals::features::viewAtmosphere.CompositeEnabled());
 	}
 
 	bool SceneInMain()

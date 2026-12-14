@@ -113,10 +113,16 @@ namespace RenderGraph::Engine::ImageSpace
 				if (a_key.effect == Effects::ISSAORawAO || a_key.effect == Effects::ISSAORawAONoTemporal || a_key.effect == Effects::ISSAOBlurH)
 					return a_buildKey || Variant::SaoHistory(a_key.variant) == a_parity;
 				return true;
+			case WorldScope::Snow:
+				return a_buildKey || a_fields.saoComposite;
 			case WorldScope::SsaoComposite:
-				if (Variant::SaoCompositeForm(a_key.variant) != a_fields.saoForm)
-					return false;
-				return a_key.variant == Variant::kSaoCompositeCopy || Variant::SaoCompositeBlurred(a_key.variant) == a_fields.ssrBlur;
+				{
+					// A build keeps the form with fog while nothing draws it, so the first frame that needs it has it.
+					const auto form = Variant::SaoCompositeForm(a_key.variant);
+					const std::uint16_t fogged = a_fields.saoForm < 2 ? 1 : 2;
+					const bool drawn = a_fields.saoComposite && form == a_fields.saoForm;
+					return (drawn || (a_buildKey && form == fogged)) && Variant::SaoCompositeBlurred(a_key.variant) == a_fields.ssrBlur;
+				}
 			default:
 				return true;
 			}
@@ -256,10 +262,10 @@ namespace RenderGraph::Engine::ImageSpace
 				Add(WorldScope::Snow, E::ISCopySubRegionCS, 0, std::move(d));
 			}
 
-			/** @brief RenderSSAO's second call: the composite into kMAIN, of each form, or its copy. */
+			/** @brief RenderSSAO's second call: the composite into kMAIN, of each form that changes it. */
 			void AddComposite()
 			{
-				// The composite into kMAIN. Form 3, with neither SAO nor fog, is a copy.
+				// Form 3, with neither SAO nor fog, is a copy of kMAIN to itself and has no pass.
 				// Variant: form in the high byte, blur in bit 1, normals parity in bit 0.
 				constexpr std::array<E::ImageSpaceEffectEnum, 3> kComposite{ E::ISSAOCompositeSAO, E::ISSAOCompositeSAOFog, E::ISSAOCompositeFog };
 				for (std::uint16_t form = 0; form < 3; ++form)
@@ -276,11 +282,6 @@ namespace RenderGraph::Engine::ImageSpace
 							d.samplers[6] = { 0, 1 };
 							Add(WorldScope::SsaoComposite, kComposite[form], Variant::SaoComposite(form, blur != 0, p), std::move(d));
 						}
-				{
-					StepDesc d{ .name = "sao.composite.copy", .output = Engine(T::kMAIN), .area = StepArea::Render };
-					d.inputs[0] = Engine(T::kSNOW_SWAP);
-					Add(WorldScope::SsaoComposite, E::ISCopy, Variant::kSaoCompositeCopy, std::move(d));
-				}
 			}
 
 			/** @brief The water blend of each history parity and normals parity, the water client's. */

@@ -83,16 +83,13 @@ namespace RenderGraph::Engine::ImageSpace
 		constexpr std::uint32_t SaoHistory(std::uint16_t a_variant) { return (a_variant >> 1) & 1u; }
 
 		/**
-		* @brief The SAO composite: the form in the high byte (0 SAO, 1 SAO and fog, 2 fog, 3 a copy), whether it reads the blurred
+		* @brief The SAO composite: the form in the high byte (0 SAO, 1 SAO and fog, 2 fog), whether it reads the blurred
 		* reflections in bit 1 and the normals parity in bit 0.
 		*/
 		constexpr std::uint16_t SaoComposite(std::uint32_t a_form, bool a_blurred, std::uint32_t a_normals)
 		{
 			return static_cast<std::uint16_t>((a_form << 8) | ((a_blurred ? 1u : 0u) << 1) | a_normals);
 		}
-
-		/** @brief The composite's copy form, with neither SAO nor fog. */
-		inline constexpr std::uint16_t kSaoCompositeCopy = SaoComposite(3, false, 0);
 
 		constexpr std::uint32_t SaoCompositeForm(std::uint16_t a_variant) { return a_variant >> 8; }
 		constexpr bool SaoCompositeBlurred(std::uint16_t a_variant) { return ((a_variant >> 1) & 1u) != 0; }

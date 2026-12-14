@@ -354,6 +354,8 @@ namespace RenderGraph::Engine::ImageSpace
 		if (!NativePost::HasWorld("RenderSSAO"))
 			return;
 		NativePost::RunSsao(false);
+		if (!WorldCompositeDraws(*world))
+			return;
 		// The copy of kMAIN into kSNOW_SWAP at the render target manager's size (Main::RenderWorld, SE 100424 / AE 107142). The engine's
 		// other choice there, the snow pass, needs bEnableImprovedSnow, which CS keeps off.
 		NativePost::StageScope(ScopeKind::Effect, { NativePost::SnowCopyStep() });

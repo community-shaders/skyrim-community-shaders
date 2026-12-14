@@ -57,6 +57,12 @@ namespace RenderGraph::Engine::ImageSpace
 	const WorldSettings* SnapshotWorld();
 
 	/**
+	* @brief Whether RenderSSAO's second call changes kMAIN in this frame. If not, neither it nor the copy it reads is drawn.
+	* The frame's description at Begin and the native scope both ask here. Render owner.
+	*/
+	bool WorldCompositeDraws(const WorldSettings& a_world);
+
+	/**
 	* @brief Whether a save's screenshot is due, that is the snapshot's save screenshot count is ahead of the last copy.
 	* False before the first snapshot. Render owner.
 	*/
