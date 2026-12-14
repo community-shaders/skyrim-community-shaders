@@ -11,10 +11,18 @@
 * it stepped, the simulation step it carried, where the player and the camera stood) and a row per render (the snapshot it drew, both
 * presentation clocks, the drawn eye). Off, each call costs one relaxed load.
 *
+* Compiled out with CS_DCLF_DIAGNOSTICS off: every call is empty.
+*
 * Uneven updates with even renders are the game thread's. Even updates whose shown_rate leaves 1 are the presentation clock's.
 */
 namespace Snapshot::MotionTrace
 {
+#if defined(CS_NO_DCLF_DIAGNOSTICS)
+	inline constexpr bool kBuilt = false;
+#else
+	inline constexpr bool kBuilt = true;
+#endif
+
 	/** @brief Starts recording, dropping an earlier recording. Any thread. */
 	void Begin();
 
@@ -34,4 +42,12 @@ namespace Snapshot::MotionTrace
 	void OnPublish(const FrameSnapshot& a_snapshot, const RE::NiPoint3& a_player);
 	/** @brief Render owner: a render drew a_snapshot from a_eye, after PresentationClock::BeginRender. */
 	void OnRender(const FrameSnapshot& a_snapshot, bool a_historyBreak, const RE::NiPoint3& a_eye);
+
+#if defined(CS_NO_DCLF_DIAGNOSTICS)
+	inline void Begin() {}
+	inline Trace End() { return {}; }
+	inline void OnPaced(std::chrono::steady_clock::duration) {}
+	inline void OnPublish(const FrameSnapshot&, const RE::NiPoint3&) {}
+	inline void OnRender(const FrameSnapshot&, bool, const RE::NiPoint3&) {}
+#endif
 }

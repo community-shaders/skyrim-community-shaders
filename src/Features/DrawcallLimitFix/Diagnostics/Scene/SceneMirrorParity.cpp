@@ -2,6 +2,8 @@
 // it with the mirror after its events. A differing field is "evented" when a value-less event named the object since its last
 // capture, "late" when the next batch names it, and "missed" when nothing does, meaning a writer no hook sees.
 
+#if !defined(CS_NO_DCLF_DIAGNOSTICS)
+
 #include "SceneObservers.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
@@ -394,3 +396,5 @@ namespace DCLF::Diagnostics
 		subscribe(OnProbePoint);
 	}
 }
+
+#endif

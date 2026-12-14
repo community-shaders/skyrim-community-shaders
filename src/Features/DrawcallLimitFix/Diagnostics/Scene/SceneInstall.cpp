@@ -9,7 +9,9 @@ namespace DCLF::Diagnostics
 {
 	void InstallScene()
 	{
+#if !defined(CS_NO_DCLF_DIAGNOSTICS)
 		// CS_DCLF_PARITY runs the mirror's probe every frame. Otherwise it is the compatibility monitor's, while the player has it on.
 		InstallMirrorParity(!Observe().parity);
+#endif
 	}
 }

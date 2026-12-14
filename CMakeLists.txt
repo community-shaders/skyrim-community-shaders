@@ -42,6 +42,11 @@ option(
     OFF
 )
 option(
+    CS_DCLF_DIAGNOSTICS
+    "Build DCLF's compatibility monitor and the diagnostic capture's motion record. OFF compiles both out. The Release preset turns it off."
+    ON
+)
+option(
     AFTERMATH
     "Integrate the NVIDIA Nsight Aftermath SDK so a GPU fault writes a decodable crash dump instead of a bare device-lost. Without the SDK, configuring warns and the build goes without it."
     ON
@@ -271,6 +276,7 @@ target_compile_definitions(
     ${PROJECT_NAME}
     PRIVATE "$<$<BOOL:${TRACY_SUPPORT}>:TRACY_SUPPORT>"
     PRIVATE "$<$<BOOL:${CS_RELEASE_PROFILE}>:CS_RELEASE_PROFILE>"
+    PRIVATE "$<$<NOT:$<BOOL:${CS_DCLF_DIAGNOSTICS}>>:CS_NO_DCLF_DIAGNOSTICS>"
     # Dev-Fast and Debug builds may compile shader stages with debug info (RenderGraph::ShaderDebugInfo). Release builds never do.
     PRIVATE "$<$<OR:$<BOOL:${SC_DEVFAST_OPTS}>,$<CONFIG:Debug>>:CS_SHADER_DEBUG_BUILD>"
     PRIVATE "$<$<BOOL:${ENABLE_ENB_EXTENDER}>:ENABLE_ENB_EXTENDER>"

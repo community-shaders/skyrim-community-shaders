@@ -1,5 +1,7 @@
 // The diagnostic capture's motion record. See MotionTrace.h.
 
+#if !defined(CS_NO_DCLF_DIAGNOSTICS)
+
 #include "Snapshot/MotionTrace.h"
 
 #include "Snapshot/GameCamera.h"
@@ -213,3 +215,5 @@ namespace Snapshot::MotionTrace
 		Add(state, state.renders, state.rendersDropped, row);
 	}
 }
+
+#endif

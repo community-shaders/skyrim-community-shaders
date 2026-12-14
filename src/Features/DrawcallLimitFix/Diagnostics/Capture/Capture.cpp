@@ -155,6 +155,10 @@ namespace DCLF::Capture
 		/** @brief motion/: each update's and each render's timing over the window, with both presentation clocks. Render thread. */
 		void WriteMotion(Session& a_session)
 		{
+			if constexpr (!Snapshot::MotionTrace::kBuilt) {
+				a_session.Note("motion", "skipped: this build leaves the motion record out");
+				return;
+			}
 			const auto trace = Snapshot::MotionTrace::End();
 			const auto write = [&](const char* a_name, const std::string& a_text, std::uint64_t a_dropped) {
 				const auto name = fmt::format("motion/{}", a_name);
@@ -728,7 +732,7 @@ namespace DCLF::Capture
 				const auto result = Diagnostics::PlayerParity::WriteReport(s.dir / "compat.txt");
 				s.Note("compat.txt", "ok: " + result);
 			} else
-				s.Note("compat.txt", "skipped: the compatibility monitor is off");
+				s.Note("compat.txt", Diagnostics::PlayerParity::kBuilt ? "skipped: the compatibility monitor is off" : "skipped: this build leaves the compatibility monitor out");
 			// The load order and the player's place are the main thread's to read.
 			auto promise = std::make_shared<std::promise<MainThreadInfo>>();
 			s.mainThread = promise->get_future().share();

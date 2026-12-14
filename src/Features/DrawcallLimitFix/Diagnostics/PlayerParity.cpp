@@ -1,5 +1,7 @@
 // The compatibility monitor. The request is applied at frame start. The coordinator's offenders are published to the menu as an
 // immutable snapshot.
+#if !defined(CS_NO_DCLF_DIAGNOSTICS)
+
 #include "PlayerParity.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Snapshot/EngineReads.h"
@@ -322,3 +324,5 @@ namespace DCLF::Diagnostics::PlayerParity
 	}
 }
 #undef I18N_KEY_PREFIX
+
+#endif

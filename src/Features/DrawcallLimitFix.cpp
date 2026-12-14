@@ -792,7 +792,8 @@ void DrawcallLimitFix::SaveSettings(json& o_json)
 	o_json["Pipeline"] = std::string(DCLF::PipelineName(requested.pipeline));
 	o_json.erase("InteriorPipeline");
 	o_json.erase("ExteriorPipeline");
-	o_json["CompatibilityMonitor"] = DCLF::Diagnostics::PlayerParity::Requested();
+	if constexpr (DCLF::Diagnostics::PlayerParity::kBuilt)
+		o_json["CompatibilityMonitor"] = DCLF::Diagnostics::PlayerParity::Requested();
 	savedSettings = o_json;
 }
 
@@ -829,7 +830,7 @@ void DrawcallLimitFix::ApplySavedSettings()
 			requested.pipeline = *pipeline;
 			applied += fmt::format("{}pipeline {}", applied.empty() ? "" : ", ", DCLF::PipelineName(*pipeline));
 		}
-	if (const auto monitor = savedSettings.find("CompatibilityMonitor"); monitor != savedSettings.end() && monitor->is_boolean() &&
+	if (const auto monitor = savedSettings.find("CompatibilityMonitor"); DCLF::Diagnostics::PlayerParity::kBuilt && monitor != savedSettings.end() && monitor->is_boolean() &&
 																		 DCLF::SwitchValue(DCLF::Switch::PlayerParity).empty() && monitor->get<bool>() != DCLF::Diagnostics::PlayerParity::Requested()) {
 		DCLF::Diagnostics::PlayerParity::Request(monitor->get<bool>());
 		applied += fmt::format("{}compatibility monitor {}", applied.empty() ? "" : ", ", monitor->get<bool>() ? 1 : 0);

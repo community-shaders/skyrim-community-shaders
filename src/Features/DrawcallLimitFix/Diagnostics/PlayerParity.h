@@ -4,6 +4,7 @@
 // DCLF has no hook, and name the references and plugins involved.
 // Only checks that leave the main path alone run here, mainly the scene mirror's live probe. Checks that change what DCLF draws
 // or when stay developer switches.
+// Compiled out with CS_DCLF_DIAGNOSTICS off: it can't be turned on, and the menu doesn't show it.
 
 #include <cstdint>
 #include <filesystem>
@@ -14,6 +15,12 @@
 
 namespace DCLF::Diagnostics::PlayerParity
 {
+#if defined(CS_NO_DCLF_DIAGNOSTICS)
+	inline constexpr bool kBuilt = false;
+#else
+	inline constexpr bool kBuilt = true;
+#endif
+
 	/** @brief One offender: a field of the objects under one reference that changed with no event, counted over the session. */
 	struct Offender
 	{
@@ -68,4 +75,18 @@ namespace DCLF::Diagnostics::PlayerParity
 
 	/** @brief The menu section. */
 	void DrawPanel();
+
+#if defined(CS_NO_DCLF_DIAGNOSTICS)
+	inline void Install() {}
+	inline void Request(bool) {}
+	inline bool Requested() { return false; }
+	inline bool Active() { return false; }
+	inline bool TakeReset() { return false; }
+	inline void NoteMissed(const void*, std::uint32_t, std::uint8_t, std::uint32_t, std::string_view) {}
+	inline void NoteCheck() {}
+	inline std::shared_ptr<const Offenders> Current() { return nullptr; }
+	inline void Clear() {}
+	inline std::string WriteReport(const std::filesystem::path&) { return "not written: this build leaves the compatibility monitor out"; }
+	inline void DrawPanel() {}
+#endif
 }
