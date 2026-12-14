@@ -1,8 +1,8 @@
 #include "VRAMBudget.h"
 #include "Snapshot/EngineReads.h"
 
-#include "TextureStreaming/Streamer.h"
 #include "Vram/DxvkMemory.h"
+#include "Vram/Target.h"
 
 #include "Globals.h"
 #include "Menu.h"
@@ -131,7 +131,6 @@ namespace
 	constexpr auto kRelease = 500ms;  // after a step, until the purge that frees what the render graph let go of meanwhile
 	constexpr auto kSettle = 500ms;   // after that purge, until the response is measured
 	constexpr double kGain = 0.8;
-	constexpr double kMarginPercent = 2.0;  // a step aims this far under the threshold, so the next one is not one tick away
 	constexpr std::uint32_t kMaxCellsPerStep = 16;
 	constexpr double kMiB = 1024.0 * 1024.0;
 	constexpr auto kWatch = 60s;  // how long an unloaded exterior cell is watched for being loaded again
@@ -172,9 +171,9 @@ void VRAMBudget::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("threshold"), "Threshold"), &settings.ThresholdPercent, 50.0f, 100.0f, "%.0f%%");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("threshold_tooltip"),
-							  "Share of the GPU's VRAM budget above which the oldest cached cells are unloaded. "
-							  "100% leaves the game's own cell caching alone. "
-							  "Above it, DXVK also stops keeping free space in its memory blocks."));
+							  "Share of the GPU's VRAM budget the game keeps to. Above it, the oldest cached cells are unloaded, "
+							  "Texture Streaming gives up detail, starting away from the camera, and free space inside memory blocks is given back. "
+							  "Above 92% it counts as 92%, and 100% also leaves the game's own cell caching alone."));
 	}
 
 	ImGui::Checkbox(T(TKEY("defer_texture_allocation"), "Allocate Textures on First Use"), &settings.DeferTextureAllocation);
@@ -213,7 +212,8 @@ void VRAMBudget::RestoreDefaultSettings()
 
 void VRAMBudget::EarlyPrepass()
 {
-	Vram::SetDxvkDefragPressure(settings.ThresholdPercent);
+	Vram::Target::SetPercent(settings.ThresholdPercent);
+	Vram::SetDxvkDefragPressure(Vram::Target::Percent());
 }
 
 void VRAMBudget::PostPostLoad()
@@ -254,12 +254,7 @@ bool VRAMBudget::Sample()
 	if (!adapter || FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget)
 		return false;
 	usage = info.CurrentUsage;
-	// A streaming budget above the driver's is room to use, not a reason to unload cells.
-	const std::uint64_t streaming = TextureStreaming::Active() ? std::uint64_t(TextureStreaming::GetSettings().budgetMB) << 20 : 0;
-	budget = std::max<std::uint64_t>(info.Budget, streaming);
-	// A test's budget, to put the threshold where a 1080p run's use reaches it.
-	if (static const std::uint64_t testBudget = Switches::Number("CS_VRAM_BUDGET_MIB"); testBudget)
-		budget = testBudget << 20;
+	budget = Vram::Target::Budget(info.Budget);
 	return true;
 }
 
@@ -390,16 +385,20 @@ void VRAMBudget::Tick()
 					std::chrono::duration<double>(std::chrono::steady_clock::duration(hold)).count());
 			}
 			phase = Phase::kIdle;
+			Vram::Target::SetReleasing(0);
 			break;
 		}
 	case Phase::kIdle:
 		break;
 	}
 
-	const double targetMiB = budgetMiB * (settings.ThresholdPercent - kMarginPercent) / 100.0;
+	// At 100% the cells are the game's own business; the target still holds for the rest.
+	if (settings.ThresholdPercent >= 100.0f)
+		return;
+	const double targetMiB = Vram::Target::Aim(budget.load()) / kMiB;
 	if (usageMiB <= targetMiB)
 		hold = holdUntil = 0;
-	if (usageMiB * 100.0 <= budgetMiB * settings.ThresholdPercent) {
+	if (usage.load() <= Vram::Target::Limit(budget.load())) {
 		exhausted = false;
 		return;
 	}
@@ -431,6 +430,7 @@ void VRAMBudget::Tick()
 	stepUsageMiB = usageMiB;
 	stepExcessMiB = usageMiB - targetMiB;
 	stepCells = unloaded;
+	Vram::Target::SetReleasing(stepLearns ? static_cast<std::uint64_t>(unloaded * mibPerCell * kMiB) : 0);
 	phase = Phase::kReleasing;
 	phaseEnd = Now() + Ticks(kRelease);
 	logger::info("[VRAM Budget] {:.0f} of {:.0f} MiB, target {:.0f}: asked for {} cells at {:.0f} MiB a cell; {} in {:.1f} ms", usageMiB, budgetMiB, targetMiB, cells, mibPerCell, what, ms);

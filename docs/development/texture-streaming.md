@@ -103,24 +103,43 @@ depth in colour and alpha-tests would then write depth for a fragment it discard
 
 ### The budget
 
-The worker fits the windows to an **allowance**: 92% of the budget, less everything that is not a window. The budget is the VRAM Budget setting, or
-the driver's when that is 0. It can be set above the driver's, and past it DXVK places what can spill in system memory.
+The worker fits the windows to an **allowance**: the video memory target less 2% of the budget, less everything that is not a window. The target
+(`src/Vram/Target.h`) is the VRAM Budget feature's threshold, 80% of the driver's budget by default and without that feature, and 92% at most. Everything
+that gives memory back reads the same one:
+
+| Over the target | What it gives back |
+| --- | --- |
+| Cell unloading (`Features/VRAMBudget`) | The oldest cells the engine keeps cached. Nothing on screen changes, so what a step is expected to free is not asked of the windows too |
+| Texture streaming | Detail, as below |
+| `Vram/BlockTrim` | The allocator's empty blocks |
+| ORG's mover on the shared blocks (native; `CS_ORG_DEFRAG`) | Free space inside blocks, where a block holds only read-only textures |
+| DXVK's defragmentation (guest) | Free space in its chunks |
+
+The windows are fitted to the 2% under the target at all times. The others start above the target and work until use is at that same point, so growing
+windows do not set them off. System Direct3D 11 has no shells and so no streaming: there only the cells follow the target.
+
+**Memory Limit** is a further limit on the same use, below the target. It cannot raise it.
+
+**The quality floor.** Where everything else alone is at the target, the windows still get 10% of the budget, as long as that stays under 92% of the
+budget in all. What is on screen also never steps down more than On-Screen Detail Offset. Use then stays above the target, since giving up every texture
+would not bring it under either.
 
 Each tick, `Policy::StepPullback` sums the bytes the windows would take at the current pull-back, with no build or VRAM reading involved, so it does not
 wind up while the windows catch up:
 
 1.  Over the allowance, it adds up to a mip per tick to the distance demand.
 2.  Once no distance demand is left to give, it does the same to what is on screen, up to the **On-Screen Detail Offset** setting and only as far as it needs.
-    The default is 1. At 0, what is on screen loads what it asks for, under any budget, and past the budget it overflows.
+    The default is 1. At 0, what is on screen loads what it asks for, whatever the target.
 3.  Under it, after 5 s, it steps back a quarter mip per tick while the step would fit 95% of the allowance.
 
-So a load's spike, or a budget lowered in the menu, takes distance first, and turning the camera moves a surface from one demand to the other.
+So a load's spike, or a target lowered in the menu, takes distance first, and turning the camera moves a surface from one demand to the other.
 
 On-screen demand is not capped by the allowance because everything else in the game can fill the driver's budget on a small card. Walking on the RX 6600 took what is not a window to about
 5,380 MiB of a 5,700 MiB budget, so the allowance was 0, and every surface stayed at its base however long it was looked at.
 
 **Measuring what is not a window.** It counts DXVK's own memory (used, in both heaps), the windows subtracted, plus what is outside DXVK (the driver's use
-less DXVK's allocations). The driver's figures alone do not work:
+less DXVK's allocations), and the free space in the allocators' blocks. The free space in the blocks the windows live in counts only up to an eighth of
+the windows' size: it grows as windows are given up, so counting all of it would take more from them each time. The driver's figures alone do not work:
 
 -   AMD reports the device-local heap's use as the budget at most. Measured on an RX 6600, 580 MiB of new windows moved Vulkan's use by 58 MiB and
     Windows' adapter counter by 498 MiB.
@@ -128,7 +147,7 @@ less DXVK's allocations). The driver's figures alone do not work:
     frees looks like growth outside it. That collapsed the windows to their base 15 s after they fitted.
 -   A rise in what is not a window counts within a second or so, and a fall takes tens of seconds, because a replaced window stays held for a while.
 
-**What a budget above the driver's gets.** The driver's budget is the heap less what other processes hold (2.1 GB of the RX 6600's 8 GB on a desktop with
+**Why the target does not go above the driver's budget.** The driver's budget is the heap less what other processes hold (2.1 GB of the RX 6600's 8 GB on a desktop with
 DWM, an editor and a browser open), and Windows did not take that back from them. Dedicated memory stayed near 5.9 GB with 4 GB of windows wanted, so the
 rest was in system memory whichever way it got there. An override that made DXVK treat the heap's size as its budget gave the same frame rate within
 noise (16.5 against 16.0 fps) and hid the overflow from DXVK's figures, so it was removed.
@@ -257,8 +276,9 @@ were the same defect.
 | `dclf:tex-stats` | Totals, in the log |
 | `dclf:tex-distance=<0\|1>`, `dclf:tex-feedback=<0\|1>` | The demand's two sources |
 | `dclf:tex-force=<top>` | Every window at this top, `-1` for the policy's choice. Still held to the allowance |
-| `dclf:tex-budget=<MiB>` | The budget, `0` for the driver's |
-| `dclf:tex-offset=<mips>` | How far what is on screen may step down over the budget |
+| `dclf:tex-budget=<MiB>` | Memory Limit, `0` for none |
+| `vram-budget-limit` (a step), `CS_VRAM_BUDGET_MIB` | The budget the target is a share of, for every reader of it |
+| `dclf:tex-offset=<mips>` | How far what is on screen may step down over the target |
 | `dclf:tex-dump=<name>` | Every texture's state to `texture-<name>.tsv`, and in the log how many material views draw their shell's current window |
 
 The old cs-ab `tex-*` scenarios are in git history. With cs-test, pass switches with `--set` (a typed key) or a config's `[env]`, for
@@ -279,6 +299,4 @@ example `CS_DCLF_TEX_STREAM_DELAY_MS=100`. A streaming-off baseline needs `CS_DC
     view test ignores occlusion.
 -   **Device loss on the RX 6600.** See the note under Results: seen once, before the terrain seam fix, and not in three trips since. With `VK_KHR_device_fault` unavailable on this driver, little else shows the cause.
 -   **The budget in motion.** One walk was measured on the RX 6600, in one direction. Fights, fast travel and long play have not been.
--   **Chunk free space.** The controller counts used memory, not free space in DXVK's chunks (about 380 MiB in one run), which the 8% margin has to cover.
--   **VRAM Budget's threshold.** At 80% of a small card's driver's budget, the cell unloader runs out of cells to unload, as it did in these runs. It now counts
-    a streaming budget above the driver's as room.
+-   **Static engine textures and small buffers.** They hold most of the shared blocks' free space: a block with one of them never empties.

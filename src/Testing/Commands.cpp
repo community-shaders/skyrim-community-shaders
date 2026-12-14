@@ -36,6 +36,7 @@
 #	include "State.h"
 #	include "Utils/Climate.h"
 #	include "Utils/GameThread.h"
+#	include "TextureStreaming/Streamer.h"
 #	include "Vram/BlockTrim.h"
 #	include "Vram/MemProbe.h"
 #	include "Vram/SpillLab.h"
@@ -1681,8 +1682,9 @@ namespace Testing
 				Vram::BlockTrim::LogCensus("vram-json");
 				return true;
 			});
-			// "vram-budget-limit": <MiB>, caps the video memory budget ORG's allocator sees (0 removes the cap): a budget that falls
-			// mid-run, as when another application takes video memory. Graph modes.
+			// "vram-budget-limit": <MiB>, caps the video memory budget (0 removes the cap) for everything that keeps to the shared target and for
+			// ORG's allocator: a budget that falls mid-run, as when another application takes video memory. Above the cap the allocator also
+			// places what it can in system memory.
 			RegisterCommand("vram-budget-limit", [](const std::string& a_arg, std::string& a_error) {
 				std::uint64_t mib = 0;
 				const auto parsed = std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), mib);
@@ -1690,10 +1692,7 @@ namespace Testing
 					a_error = fmt::format("'{}' is not a number of MiB", a_arg);
 					return false;
 				}
-				if (!Vram::BlockTrim::SetTestBudgetLimit(mib)) {
-					a_error = "the render graph is not active";
-					return false;
-				}
+				Vram::BlockTrim::SetTestBudgetLimit(mib);
 				return true;
 			});
 			// "pov": first|third, as the POV key switches it; no console command does.
@@ -2573,6 +2572,40 @@ namespace Testing
 
 			// Waits: "shaders" (the compile queue is empty); "capture-done" (the last "capture" is packaged); "signal:<name>" is built in (WaitHolds).
 			RegisterWait("shaders", [] { return !SIE::ShaderCache::Instance().IsCompiling(); });
+			// What keeps to the video memory target has stopped acting: use, the windows' bytes and the pull-back have stayed put for
+			// longer than a cell-unload step and its first hold take.
+			RegisterWait("vram-settled", [] {
+				using Clock = std::chrono::steady_clock;
+				struct Figures
+				{
+					std::uint64_t usage = 0, resident = 0;
+					float distance = 0.0f, visible = 0.0f;
+				};
+				static Figures held;
+				static Clock::time_point since{}, next{};
+				const auto now = Clock::now();
+				if (now < next)
+					return false;
+				// Not asked for a while: another step's wait.
+				if (now - next > std::chrono::seconds(1))
+					since = {};
+				next = now + std::chrono::milliseconds(250);
+				const auto stats = TextureStreaming::GetStats();
+				const Figures figures{ Vram::DeviceLocalUsage(), stats.residentBytes, stats.distancePullback, stats.visiblePullback };
+				const auto apart = [](std::uint64_t a_a, std::uint64_t a_b) { return (a_a > a_b ? a_a - a_b : a_b - a_a) > (32ull << 20); };
+				if (since == Clock::time_point{} || apart(figures.usage, held.usage) || apart(figures.resident, held.resident) || figures.distance != held.distance ||
+					figures.visible != held.visible) {
+					held = figures;
+					since = now;
+					return false;
+				}
+				if (now - since < std::chrono::seconds(4))
+					return false;
+				logger::info("[TEST] video memory use is settled at {} MiB, windows {} MiB, pulled back {:.2f} mips by distance and {:.2f} on screen", figures.usage >> 20,
+					figures.resident >> 20, figures.distance, figures.visible);
+				since = {};
+				return true;
+			});
 			RegisterWait("capture-done", [] { return DCLF::Capture::GetStatus().phase == DCLF::Capture::Phase::Idle; });
 		}
 	}

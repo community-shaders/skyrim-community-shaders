@@ -17,7 +17,7 @@ from .schema import ConfigError
 
 # pipelines-ready: DCLF's startup pipeline step built and saved. It runs behind the main menu, and the first load waits for it.
 MILESTONES = ["plugin", "data-loaded", "shaders-ready", "main-menu", "pipelines-ready", "load-start", "loading-screen", "held-frame", "world-ready"]
-WAITS = ("settled", "shaders", "reload", "defines", "nvperf", "capture-done", "elapsed")
+WAITS = ("settled", "shaders", "reload", "defines", "nvperf", "capture-done", "vram-settled", "elapsed")
 DEFAULT_TIMEOUTS = {"launch": 60, "compile": 600, "load": 120, "step_wait": 60}
 
 # Tables with fixed fields, and each field's type.

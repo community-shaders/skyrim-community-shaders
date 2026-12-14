@@ -13,8 +13,10 @@
 #include "Vram/Debug.h"
 #include "Vram/DxvkMemory.h"
 #include "Vram/OrgMemory.h"
+#include "Vram/Target.h"
 
 #include <DirectXTex.h>
+#include <Resources/Mover.h>
 
 #include <algorithm>
 #include <array>
@@ -57,6 +59,7 @@ namespace TextureStreaming
 		constexpr std::uint32_t kInFlightTicks = 8;
 		// The driver's use at this share of its budget may be clamped to it.
 		constexpr double kClampedShare = 0.995;
+		constexpr std::uint64_t kWindowSlackShare = 8;  // a part in this many of the windows' bytes: see MeasureAllowance
 		constexpr std::size_t kMaxReleasesPerTick = 16;
 		// After a change of worldspace, for this long (about 8 s, through most loads), what is not wanted goes at once: the last place's demand is over.
 		constexpr std::uint32_t kWorldChangeTicks = 32;
@@ -189,7 +192,7 @@ namespace TextureStreaming
 		std::atomic<int> g_forceTop{ -1 };
 		std::atomic<bool> g_ticking{ false };
 
-		std::atomic<std::uint64_t> g_cardBytes{ 0 }, g_driverBudgetBytes{ 0 }, g_budgetBytes{ 0 }, g_usedBytes{ 0 }, g_overflowBytes{ 0 }, g_otherBytes{ 0 }, g_outsideBytes{ 0 }, g_allowanceBytes{ 0 }, g_visibleBytes{ 0 };
+		std::atomic<std::uint64_t> g_cardBytes{ 0 }, g_driverBudgetBytes{ 0 }, g_budgetBytes{ 0 }, g_targetBytes{ 0 }, g_usedBytes{ 0 }, g_overflowBytes{ 0 }, g_otherBytes{ 0 }, g_outsideBytes{ 0 }, g_allowanceBytes{ 0 }, g_visibleBytes{ 0 };
 		std::atomic<float> g_distancePullback{ 0.0f }, g_visiblePullback{ 0.0f };
 		std::atomic<std::uint64_t> g_worldChanges{ 0 };
 		std::mutex g_dumpMutex;
@@ -741,6 +744,8 @@ namespace TextureStreaming
 			std::uint64_t allocated = 0;     // device-local memory DXVK (and ORG's allocator) took from the driver
 			std::uint64_t used = 0;          // of which in use
 			std::uint64_t overflow = 0;      // what is in system memory that wanted video memory, or may
+			std::uint64_t slack = 0;         // free space in blocks that hold no windows
+			std::uint64_t windowSlack = 0;   // and in the blocks windows live in
 			bool clamped = false;            // the driver's use is at its budget: what is beyond it cannot be read
 		};
 
@@ -760,6 +765,7 @@ namespace TextureStreaming
 					a_reading.overflow += report.dxvkUsed;
 				}
 			}
+			a_reading.windowSlack = a_reading.allocated - std::min(a_reading.allocated, a_reading.used);
 			a_reading.clamped = static_cast<double>(a_reading.driverUsage) >= static_cast<double>(a_reading.driverBudget) * kClampedShare;
 			return a_reading.driverBudget != 0;
 		}
@@ -784,6 +790,13 @@ namespace TextureStreaming
 					a_reading.overflow += report.dxvkUsed;
 				}
 			}
+			const auto dxvkSlack = a_reading.allocated - std::min(a_reading.allocated, a_reading.used);
+			// The spill pool's blocks hold graph windows; without those, the windows are DXVK's.
+			const auto blocks = org::relocation::Mover::Get().Figures();
+			a_reading.slack = blocks.freeBytes - std::min(blocks.freeBytes, blocks.spillFreeBytes);
+			(ORG::Available() ? a_reading.slack : a_reading.windowSlack) += dxvkSlack;
+			if (ORG::Available())
+				a_reading.windowSlack = blocks.spillFreeBytes;
 			a_reading.allocated += heaps.local.allocatorBlocks;
 			a_reading.used += heaps.local.allocatorUsed;
 			// Spillable allocations placed in system memory: the windows past the budget.
@@ -794,7 +807,7 @@ namespace TextureStreaming
 		}
 
 		/**
-		 * @brief What the windows may take: the budget's target less what everything else uses. The windows are subtracted from the measured use
+		 * @brief What the windows may take: the shared target (Vram/Target.h) less what everything else uses. The windows are subtracted from the measured use
 		 * rather than the use compared with the budget, so the controller knows how much room there is, not just that it ran out.
 		 *
 		 * This counts DXVK's memory itself, wherever it lies, because the driver's figures cannot show use beyond its budget. Past that budget DXVK
@@ -802,6 +815,10 @@ namespace TextureStreaming
 		 * is not DXVK's cannot be read: use less DXVK's allocations would seem to rise each time DXVK frees a chunk. So it keeps the value from
 		 * before. With graph windows, or CS_ORG_VRAM_SOURCE=org, ORG's allocator counts beside DXVK's memory (ReadOrgMemory), and BasicRHI's
 		 * own flag says when the use is clamped. False when it cannot tell.
+		 *
+		 * Free space in memory blocks is use too, and the driver counts it. In the blocks the windows live in it grows as windows are given up,
+		 * until the mover has emptied a block: counted in full, each window released would take room from the rest. So only a share of the
+		 * windows' own size counts, about what stays free once the mover is done.
 		 */
 		bool MeasureAllowance(Controller& a_controller, std::uint64_t& a_allowance)
 		{
@@ -809,14 +826,16 @@ namespace TextureStreaming
 			const bool org = ORG::Available() || Vram::Org::Selected();
 			if (!(org ? ReadOrgMemory(reading) : ReadDxvkMemory(reading)))
 				return false;
-			const auto [heapSize, driverUsage, driverBudget, allocated, used, overflow, clamped] = reading;
+			const auto [heapSize, driverUsage, driverBudget, allocated, used, overflow, slack, windowSlack, clamped] = reading;
 
 			const std::uint64_t outside = driverUsage > allocated ? driverUsage - allocated : 0;
 			if (!clamped || !a_controller.measured)
 				a_controller.outsideBytes = outside;
-			const std::uint64_t total = used + a_controller.outsideBytes + overflow;
 			const std::uint64_t resident = g_residentBytes.load(std::memory_order_relaxed);
-			const std::uint64_t other = total > resident ? total - resident : 0;
+			const std::uint64_t total = used + a_controller.outsideBytes + overflow + slack;
+			std::uint64_t other = (total > resident ? total - resident : 0) + std::min(windowSlack, resident / kWindowSlackShare);
+			// Cells on their way out make room without the windows' help.
+			other -= std::min(other, Vram::Target::Releasing());
 			// A rise counts within a second or so, and a fall takes tens: a window just replaced is still held for a while, and a load's spike passes.
 			if (!a_controller.measured)
 				a_controller.otherBytes = other;
@@ -827,14 +846,15 @@ namespace TextureStreaming
 			a_controller.measured = true;
 
 			const std::uint64_t cap = std::uint64_t(GetSettings().budgetMB) << 20;
-			const std::uint64_t budget = cap ? cap : driverBudget;
-			const auto target = static_cast<std::uint64_t>(static_cast<double>(budget) * Policy::kBudgetTarget);
-			a_allowance = target > a_controller.otherBytes ? target - a_controller.otherBytes : 0;
+			const std::uint64_t budget = Vram::Target::Budget(driverBudget);
+			const std::uint64_t target = Vram::Target::Limit(driverBudget);
+			a_allowance = Policy::Allowance({ budget, Vram::Target::Aim(driverBudget), Vram::Target::Highest(driverBudget), cap }, a_controller.otherBytes);
 
 			g_cardBytes.store(heapSize, std::memory_order_relaxed);
 			g_driverBudgetBytes.store(driverBudget, std::memory_order_relaxed);
 			g_budgetBytes.store(budget, std::memory_order_relaxed);
-			g_usedBytes.store(total, std::memory_order_relaxed);
+			g_targetBytes.store(cap ? std::min(cap, target) : target, std::memory_order_relaxed);
+			g_usedBytes.store(total + windowSlack, std::memory_order_relaxed);
 			g_overflowBytes.store(overflow, std::memory_order_relaxed);
 			g_otherBytes.store(a_controller.otherBytes, std::memory_order_relaxed);
 			g_outsideBytes.store(a_controller.outsideBytes, std::memory_order_relaxed);
@@ -942,12 +962,12 @@ namespace TextureStreaming
 				const auto& t = *texture;
 				const auto resident = t.residentTop.load(std::memory_order_acquire);
 				const bool has = resident != Policy::kNoWindow;
+				const auto side = [&](std::uint32_t a_top) { return std::max(std::max(t.desc.Width, t.desc.Height) >> a_top, 1u); };
 				out << t.path << '\t' << t.desc.Width << '\t' << t.desc.Height << '\t' << t.baseTop << '\t' << (has ? static_cast<int>(resident) : -1) << '\t' << t.wantedTop << '\t'
 					<< (t.pendingTop == Policy::kNoWindow ? -1 : static_cast<int>(t.pendingTop)) << '\t' << t.pendingTicks << '\t' << t.visibleFootprint << '\t' << t.distanceFootprint << '\t'
 					<< t.nativeTicks << '\t' << t.pinned.load(std::memory_order_relaxed) << '\t' << t.failed.load(std::memory_order_relaxed) << '\t' << (has ? t.bytesFrom[resident] : 0) << '\t'
 					<< t.bytesFrom[t.wantedTop] << '\t' << t.fullBytes << '\n';
 			}
-			logger::info("[TextureStreaming] wrote {} textures to {}", a_textures.size(), path);
 		}
 
 		void Tick(Controller& a_controller)
@@ -966,6 +986,7 @@ namespace TextureStreaming
 			}
 			if (textures.empty())
 				return;
+			}
 
 			for (auto& texture : textures) {
 				texture->distanceFootprint = std::numeric_limits<float>::infinity();
@@ -1368,6 +1389,8 @@ namespace TextureStreaming
 
 	void RequestDump(std::string a_path)
 	{
+		if (!g_ticking.load(std::memory_order_acquire))
+			return false;
 		std::scoped_lock lock(g_dumpMutex);
 		g_dumpPath = std::move(a_path);
 	}
@@ -1421,6 +1444,7 @@ namespace TextureStreaming
 		stats.cardBytes = g_cardBytes.load(std::memory_order_relaxed);
 		stats.driverBudgetBytes = g_driverBudgetBytes.load(std::memory_order_relaxed);
 		stats.budgetBytes = g_budgetBytes.load(std::memory_order_relaxed);
+		stats.targetBytes = g_targetBytes.load(std::memory_order_relaxed);
 		stats.usedBytes = g_usedBytes.load(std::memory_order_relaxed);
 		stats.overflowBytes = g_overflowBytes.load(std::memory_order_relaxed);
 		stats.otherBytes = g_otherBytes.load(std::memory_order_relaxed);

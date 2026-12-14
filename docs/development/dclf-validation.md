@@ -118,7 +118,7 @@ The other switches a test run sets:
 | --- | --- | --- |
 | `CS_DCLF_SHRINK` | on | When the growable scene buffers give memory back (one policy, `PooledBackings::Shrink`): a buffer asked at most a quarter of its capacity for 5 s gets a version at the fresh size for that window's peak. `off`: grow-only; `eager`: at the first such ask, for stress and parity runs. |
 | `CS_DCLF_TEX_STREAM_BASE` | 128 | Texture streaming's base window, its largest side. |
-| `CS_DCLF_TEX_STREAM_BUDGET_MB` | the driver's budget | The memory texture streaming keeps to, in MiB. |
+| `CS_DCLF_TEX_STREAM_BUDGET_MB` | none | A limit on memory use under the video memory target, in MiB, that texture streaming keeps to. |
 | `CS_DCLF_TEX_STREAM_RATE_MB` | 256 | Texture upgrades started per second, in MiB. |
 | `CS_DCLF_TEX_STREAM_VISIBLE_OFFSET` | 0 | Over the budget, how many mips what is on screen may step down (0: it loads what it asks for). |
 | `CS_DCLF_TEX_STREAM_DISTANCE_SCALE` | 1 | The distance floor's sharpness: above 1, finer mips. |

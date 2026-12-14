@@ -842,7 +842,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "dclf",
-			"description": "the memory streaming keeps to, in MiB, above or below the driver's budget (default: the driver's budget)"
+			"description": "a limit on memory use under the video memory target, in MiB, that streaming keeps to (default: none)"
 		},
 		{
 			"name": "CS_DCLF_TEX_STREAM_DELAY_MS",
@@ -2158,7 +2158,7 @@
 			"choices": [],
 			"kind": "test",
 			"family": "cs",
-			"description": "<MiB>: VRAM Budget measures VRAM use against this budget instead of the driver's, so a 1080p run reaches its threshold"
+			"description": "<MiB>: the video memory target is a share of this budget where it is under the driver's, so a 1080p run reaches it"
 		},
 		{
 			"name": "CS_VRAM_DEBUG",

@@ -19,7 +19,7 @@ struct TextureStreamingFeature : Feature
 	{
 		return { T("feature.texture_streaming.description", "Keeps only the texture detail the scene needs in VRAM, and loads the rest as surfaces come close."),
 			{ T("feature.texture_streaming.key_feature_1", "Picks each texture's resolution from how far away its surfaces are and what the shaders report"),
-				T("feature.texture_streaming.key_feature_2", "Fits a budget you can set above or below the driver's: as memory runs short, detail away from the camera goes first, so what is on screen stays sharp"),
+				T("feature.texture_streaming.key_feature_fit", "Keeps VRAM use under VRAM Budget's threshold: as memory runs short, detail away from the camera goes first, so what is on screen stays sharp"),
 				T("feature.texture_streaming.key_feature_3", "Needs Drawcall Limit Fix: without it, textures load as usual") } };
 	}
 
@@ -43,8 +43,8 @@ struct TextureStreamingFeature : Feature
 		float DistanceScale = 1.0f;    // the distance floor's sharpness: above 1 finer mips
 		std::uint32_t BaseSize = 128;  // the smallest window's largest side. Read at the first texture load.
 		std::uint32_t RateMB = 256;    // detail started loading per second
-		std::uint32_t BudgetMB = 0;    // the memory to keep to, above or below the driver's budget; 0 for the driver's
-		float VisibleOffset = 1.0f;    // over the budget, what is on screen may step down this many mips; 0 loads what it asks for
+		std::uint32_t BudgetMB = 0;    // a limit on the process's memory use below the shared target (Vram/Target.h); 0 for none
+		float VisibleOffset = 1.0f;    // over the target, what is on screen may step down this many mips; 0 loads what it asks for
 	};
 
 	Settings settings;

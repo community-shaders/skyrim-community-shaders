@@ -1,6 +1,7 @@
 #include "Vram/BlockTrim.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Vram/Target.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
 
@@ -12,8 +13,8 @@ namespace Vram::BlockTrim
 	namespace
 	{
 		constexpr double kMiB = 1024.0 * 1024.0;
-		// Use at this share of the budget or more frees the empty blocks.
-		constexpr double kNearBudget = 0.90;
+		// System memory has no target: its empty blocks go at this share of its budget.
+		constexpr double kNearSystemBudget = 0.90;
 		constexpr auto kInterval = std::chrono::seconds(1);
 
 		// Why the next frame's end checks at once: 1 the focus came back, 2 a test changed the budget.
@@ -26,8 +27,6 @@ namespace Vram::BlockTrim
 
 		void TrimGroup(rhi::MemorySegmentGroup a_group, const rhi::ma::Budget& a_budget, int a_why)
 		{
-			if (!a_budget.budgetBytes || static_cast<double>(a_budget.usageBytes) < kNearBudget * static_cast<double>(a_budget.budgetBytes))
-				return;
 			const auto start = std::chrono::steady_clock::now();
 			rhi::ma::ReleasedBlocks released{};
 			if (!org::memory::ReleaseEmptyBlocks(a_group, released) || !released.blocks)
@@ -56,8 +55,16 @@ namespace Vram::BlockTrim
 		rhi::ma::Budget local{}, system{};
 		if (!org::memory::AllocatorBudget(local, system))
 			return;
-		TrimGroup(rhi::MemorySegmentGroup::Local, local, why);
-		TrimGroup(rhi::MemorySegmentGroup::NonLocal, system, why);
+		const bool was = Target::Over();
+		const bool over = Target::Follow(local.usageBytes, local.budgetBytes);
+		if (over != was)
+			logger::info("[VRAM] video memory use is {}: {:.0f} MB, target {:.0f} of a {:.0f} MB budget", over ? "over the target" : "back under the target",
+				static_cast<double>(local.usageBytes) / kMiB, static_cast<double>(Target::Limit(local.budgetBytes)) / kMiB,
+				static_cast<double>(Target::Budget(local.budgetBytes)) / kMiB);
+		if (over)
+			TrimGroup(rhi::MemorySegmentGroup::Local, local, why);
+		if (system.budgetBytes && static_cast<double>(system.usageBytes) >= kNearSystemBudget * static_cast<double>(system.budgetBytes))
+			TrimGroup(rhi::MemorySegmentGroup::NonLocal, system, why);
 	}
 
 	void NotifyFocus(bool a_focused)
@@ -66,14 +73,13 @@ namespace Vram::BlockTrim
 			g_checkNow.store(1, std::memory_order_release);
 	}
 
-	bool SetTestBudgetLimit(std::uint64_t a_mib)
+	void SetTestBudgetLimit(std::uint64_t a_mib)
 	{
-		if (!RenderGraphRuntime::Get().IsActive())
-			return false;
-		org::memory::SetBudgetLimit(rhi::MemorySegmentGroup::Local, a_mib << 20);
+		Target::SetTestBudget(a_mib);
+		if (RenderGraphRuntime::Get().IsActive())
+			org::memory::SetBudgetLimit(rhi::MemorySegmentGroup::Local, a_mib << 20);
 		g_checkNow.store(2, std::memory_order_release);
-		logger::info("[VRAM] test: the allocator's video memory budget {}", a_mib ? fmt::format("capped at {} MiB", a_mib) : std::string("uncapped"));
-		return true;
+		logger::info("[VRAM] test: the video memory budget {}", a_mib ? fmt::format("capped at {} MiB", a_mib) : std::string("uncapped"));
 	}
 
 	void LogCensus(const char* a_why)

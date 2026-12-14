@@ -228,7 +228,7 @@ void RenderGraphRuntime::SealPresented()
 		StartMover(impl->native);
 		RenderGraph::Relocation::MoveLoadFrame();
 	}
-	// Empty allocator blocks go back to the driver near the budget.
+	// Empty allocator blocks go back to the driver over the video memory target.
 	if (impl && impl->host && FrameAnchors::IsRenderOwner())
 		Vram::BlockTrim::AtFrameEnd();
 	// Every stage committed and the present sent the frame's work on, so this release is outside every stage window.

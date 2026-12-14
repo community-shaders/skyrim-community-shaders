@@ -54,18 +54,16 @@ void TextureStreamingFeature::DrawSettings()
 	}
 
 	const auto stats = TextureStreaming::GetStats();
-	// Up to twice the card, once it is known: that is the range worth setting, and a slider to 64 GiB could not set it finely.
-	const std::uint32_t budgetLimit = stats.cardBytes ? std::clamp(static_cast<std::uint32_t>(2 * stats.cardBytes / kMiB), settings.BudgetMB, kMaxBudget) : kMaxBudget;
-	changed |= ImGui::SliderScalar(T(TKEY("budget"), "VRAM Budget"), ImGuiDataType_U32, &settings.BudgetMB, &kMinBudget, &budgetLimit, settings.BudgetMB ? "%u MiB" : T(TKEY("budget_driver"), "Driver's budget"));
+	// Up to the card, once it is known: more limits nothing, and a slider to 64 GiB could not set it finely.
+	const std::uint32_t budgetLimit = stats.cardBytes ? std::clamp(static_cast<std::uint32_t>(stats.cardBytes / kMiB), settings.BudgetMB, kMaxBudget) : kMaxBudget;
+	changed |= ImGui::SliderScalar(T(TKEY("limit"), "Memory Limit"), ImGuiDataType_U32, &settings.BudgetMB, &kMinBudget, &budgetLimit, settings.BudgetMB ? "%u MiB" : T(TKEY("limit_none"), "None"));
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("budget_tooltip"), "How much memory the game may use before texture detail away from the camera is given up. What is on screen still loads what it asks for, unless On-Screen Detail Offset lets it step down. The driver's budget leaves out what other programs hold on the card. Past it, the overflow goes to system memory: sharper, but it can be slower to draw."));
+		ImGui::Text("%s", T(TKEY("limit_tooltip"), "Texture detail is always fitted to VRAM Budget's threshold (80% of the GPU's budget without that feature). This makes textures keep the game's memory use under a lower limit as well. It cannot raise the threshold. Detail away from the camera is given up first, then what is on screen, as far as On-Screen Detail Offset lets it."));
 	}
-	if (stats.driverBudgetBytes && settings.BudgetMB > stats.driverBudgetBytes / kMiB)
-		ImGui::TextWrapped("%s", T(TKEY("budget_over_card"), "Above the driver's budget: textures that do not fit are drawn from system memory, which can lower the frame rate."));
 
 	changed |= ImGui::SliderFloat(T(TKEY("visible_offset"), "On-Screen Detail Offset"), &settings.VisibleOffset, 0.0f, TextureStreaming::Policy::kMaxVisibleOffset, "%.2f mips");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("visible_offset_tooltip"), "When memory is over the VRAM Budget and nothing away from the camera is left to give up, what is on screen may step down by up to this many mips, and only as far as it needs. Each mip is about a quarter of the memory. At 0, it loads what it asks for: sharpest, but it can overflow into system memory and lower the frame rate."));
+		ImGui::Text("%s", T(TKEY("on_screen_offset_tooltip"), "When memory is over the target and nothing away from the camera is left to give up, what is on screen may step down by up to this many mips, and only as far as it needs. Each mip is about a quarter of the memory. At 0, it loads what it asks for: sharpest, but it can overflow into system memory and lower the frame rate."));
 	}
 
 	changed |= ImGui::SliderScalar(T(TKEY("base_size"), "Smallest Size"), ImGuiDataType_U32, &settings.BaseSize, &kMinBase, &kMaxBase, "%u");
@@ -76,8 +74,8 @@ void TextureStreamingFeature::DrawSettings()
 	if (changed)
 		Apply();
 
-	if (stats.budgetBytes) {
-		ImGui::Text(T(TKEY("budget_use"), "Memory use: %llu of %llu MiB (card: %llu MiB, %llu MiB in system memory)"), stats.usedBytes / kMiB, stats.budgetBytes / kMiB, stats.cardBytes / kMiB, stats.overflowBytes / kMiB);
+	if (stats.targetBytes) {
+		ImGui::Text(T(TKEY("target_use"), "Memory use: %llu MiB, target: %llu MiB (card: %llu MiB, %llu MiB in system memory)"), stats.usedBytes / kMiB, stats.targetBytes / kMiB, stats.cardBytes / kMiB, stats.overflowBytes / kMiB);
 		ImGui::Text(T(TKEY("allowance"), "Room for textures: %llu MiB, wanted: %llu MiB (%llu on screen)"), stats.allowanceBytes / kMiB, stats.wantedBytes / kMiB, stats.visibleBytes / kMiB);
 		ImGui::Text(T(TKEY("pullback"), "Detail held back: %.2f mips away from the camera, %.2f on screen"), stats.distancePullback, stats.visiblePullback);
 	}

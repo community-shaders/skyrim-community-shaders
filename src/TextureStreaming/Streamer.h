@@ -31,7 +31,7 @@ namespace TextureStreaming
 		float distanceScale = 1.0f;    // the distance floor's sharpness: above 1 finer mips
 		std::uint32_t baseSize = 128;  // the base window's largest side; read at the first texture load
 		std::uint32_t rateMB = 256;    // upgrades started per second
-		std::uint32_t budgetMB = 0;    // the memory to keep to, above or below the driver's budget; 0 for the driver's
+		std::uint32_t budgetMB = 0;    // a limit on the process's memory use below the shared target (Vram/Target.h); 0 for none
 		float visibleOffset = 1.0f;    // over the budget, what is on screen may step down this many mips; 0 loads what it asks for
 	};
 
@@ -182,8 +182,9 @@ namespace TextureStreaming
 		// The budget's controller, from its last tick. All zero until it has measured.
 		std::uint64_t cardBytes = 0;          // the card's own VRAM
 		std::uint64_t driverBudgetBytes = 0;  // what the driver offers this process of it
-		std::uint64_t budgetBytes = 0;        // what applies: the setting, or the driver's
-		std::uint64_t usedBytes = 0;          // DXVK's memory wherever it lies, and the rest of the process's VRAM
+		std::uint64_t budgetBytes = 0;        // the budget the target is a share of: the driver's, or a test's
+		std::uint64_t targetBytes = 0;        // the shared target (Vram/Target.h), or the setting's own limit where that is lower
+		std::uint64_t usedBytes = 0;          // DXVK's memory wherever it lies, and the rest of the process's VRAM, free space in memory blocks included
 		std::uint64_t overflowBytes = 0;      // of which in system memory
 		std::uint64_t otherBytes = 0;         // of which not windows, smoothed
 		std::uint64_t outsideBytes = 0;       // of the rest, what is not DXVK's: ORG, the swap chain, the driver

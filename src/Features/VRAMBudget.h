@@ -2,9 +2,10 @@
 
 #include "Feature.h"
 #include "I18n/I18n.h"
+#include "Vram/Target.h"
 
 /**
- * @brief Keeps VRAM under a share of the driver's budget by unloading the oldest buffered cells.
+ * @brief Sets the video memory target (Vram/Target.h), and keeps to it by unloading the oldest buffered cells.
  *
  * The engine keeps recently left cells loaded (`uInterior Cell Buffer`, `uExterior Cell Buffer`) and unloads them only
  * when a buffer overflows, on `pcb`, or when its own heap runs out, never for VRAM. Over the threshold this feature
@@ -21,7 +22,7 @@ struct VRAMBudget : Feature
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kUtility; }
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
-		return { T("feature.vram_budget.description", "Unloads the oldest cells the game keeps cached when VRAM use goes over a share of the GPU's budget."),
+		return { T("feature.vram_budget.description", "Keeps VRAM use under a share of the GPU's budget: above it, unloads the oldest cells the game keeps cached, and Texture Streaming gives up detail."),
 			{ T("feature.vram_budget.key_feature_1", "Unloads cached cells a few at a time, oldest first, until VRAM use is back under the threshold, waiting longer after each step that frees little"),
 				T("feature.vram_budget.key_feature_2", "Never touches the cells around the player, the ones ahead of a moving player, or the current interior"),
 				T("feature.vram_budget.key_feature_3", "In interiors, also unloads the invisible distant land once the exterior cells are gone") } };
@@ -37,7 +38,7 @@ struct VRAMBudget : Feature
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
 
-	/** @brief Passes the threshold to DXVK's defragmentation. */
+	/** @brief Passes the threshold to the shared target and to DXVK's defragmentation. */
 	virtual void EarlyPrepass() override;
 
 	/** @brief Hooks Main::Update's frame-job wait, after which the controller runs. */
@@ -48,7 +49,7 @@ struct VRAMBudget : Feature
 
 	struct Settings
 	{
-		float ThresholdPercent = 80.0f;  // Share of the driver's VRAM budget above which cells are unloaded, and DXVK stops keeping slack
+		float ThresholdPercent = Vram::Target::kDefaultPercent;  // Share of the driver's VRAM budget to keep to: Vram/Target.h. At 100, cells are never unloaded.
 		bool DeferTextureAllocation = true;  // DXVK backs a texture without initial data at its first use. Read when the device is made.
 	};
 

@@ -86,10 +86,28 @@ namespace
 		assert(!Shows(true, 0, kBase));
 		assert(Shows(false, 0, kBase));
 	}
+
+	// The windows take what is left under the aim, keep a tenth of the budget when nothing is, and never pass the highest share or the cap.
+	void AllowanceKeepsToTheTarget()
+	{
+		Room room{ .budget = 1000, .aim = 780, .highest = 920 };
+		assert(Allowance(room, 500) == 280);
+		assert(Allowance(room, 700) == 100);
+		assert(Allowance(room, 800) == 100);
+		assert(Allowance(room, 860) == 60);
+		assert(Allowance(room, 950) == 0);
+		room.cap = 600;
+		assert(Allowance(room, 500) == 100);
+		assert(Allowance(room, 400) == 200);
+		assert(Allowance(room, 620) == 0);
+		room.cap = 5000;
+		assert(Allowance(room, 500) == 280);
+	}
 }
 
 int main()
 {
+	AllowanceKeepsToTheTarget();
 	UnwantedWindowShrinks();
 	PinHolds();
 	FirstWindowShows();
