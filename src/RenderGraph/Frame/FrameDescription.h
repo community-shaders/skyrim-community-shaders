@@ -83,8 +83,8 @@ namespace RenderGraph::Frame
 	struct WorldFields
 	{
 		bool read = false;             // the ImageSpace manager exists
-		bool saoDraws = true;          // the raw AO and its blurs draw: the composite reads them
-		bool saoDepth = true;          // the camera depth and its mips draw: the raw AO or the depth of field's focus reads them
+		bool saoDraws = true;          // the camera depth's mips, the raw AO and its blurs draw: the composite reads the result
+		bool saoFocus = false;         // without them, the depth of field's focus distance is dispatched on its own
 		std::uint8_t saoLevels = 0;    // the minify loop draws levels 1 to saoLevels - 1
 		std::uint8_t saoContrast = 0;  // the first level at most 16 pixels high, drawn with ISMinifyContrast; 0 for none
 		bool saoTemporal = false;

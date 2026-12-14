@@ -329,7 +329,7 @@ namespace RenderGraph::Frame::PostChain
 			case Scope::Ssao:
 				// The native scope stages the same steps (NativeWorld's SsaoSteps).
 				a_fields.saoDraws = a_world.saoOn;
-				a_fields.saoDepth = a_fields.saoDraws || a_inputs.FocusFromDepth();
+				a_fields.saoFocus = !a_fields.saoDraws && a_inputs.FocusFromDepth();
 				a_fields.saoLevels = static_cast<std::uint8_t>(a_world.saoLevels);
 				a_fields.saoTemporal = a_world.saoTemporal;
 				a_fields.saoParity = SaoParity();

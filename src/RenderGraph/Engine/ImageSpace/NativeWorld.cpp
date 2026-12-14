@@ -207,7 +207,7 @@ namespace RenderGraph::Engine::ImageSpace
 				float power = 0, bias = 0, radius = 0, row3x = 0, row3z = 0, contrast = 0, cameraZw = 0;
 				float angle = 0;
 				std::uint16_t normals = 0, history = 0;  // the normals parity; the history CS writes (its frame parity)
-				bool draws = true, depth = true;         // as WorldFields' saoDraws and saoDepth
+				bool draws = true, focus = false;        // as WorldFields' saoDraws and saoFocus
 			};
 
 			/** @brief The random angle RenderSSAO draws each first call. CS's own generator: only the distribution is the engine's. */
@@ -259,23 +259,43 @@ namespace RenderGraph::Engine::ImageSpace
 				in.angle = SsaoAngle();
 				in.draws = s.saoOn;
 				const auto* inputs = SnapshotInputs();
-				in.depth = in.draws || !inputs || inputs->FocusFromDepth();
+				in.focus = !in.draws && inputs && inputs->FocusFromDepth();
 				in.normals = EngineNormalsParity();
 				in.history = static_cast<std::uint16_t>(Frame::Driver::Current().parity);
 				return in;
 			}
 
+			/** @brief The focus distance alone: the values the camera Z and its levels would be drawn with, for FocusDepthCS.hlsl. */
+			NativeStep FocusStep(const SsaoInputs& a_in)
+			{
+				auto step = WorldStep(WorldScope::Ssao, kFocusDepthEffect, 0, 3);
+				SetId(step.rows, 0, a_in.farZ * a_in.nearZ, a_in.nearZ - a_in.farZ, a_in.farZ, a_in.cameraZw);
+				SetBits(step.rows, 1, 0, a_in.width);
+				SetBits(step.rows, 1, 1, a_in.height);
+				std::uint32_t contrast = 1;
+				while ((a_in.height >> (contrast - 1)) > 16)
+					++contrast;
+				SetBits(step.rows, 1, 2, a_in.contrastOn ? contrast : 0u);
+				SetId(step.rows, 2, 1.0f / (a_in.contrast + kDofEpsilon));
+				step.compute = true;
+				step.groups = { 1, 1, 1 };
+				return step;
+			}
+
 			/**
 			* @brief RenderSSAO's first call (AE 107245): camera Z, its minify levels (the first level at most 16 high in the contrast form),
 			* the raw AO into CS's history of this frame's parity, and its blur into CS's kSAO.
-			* Only what this frame reads is drawn: with SAO off, the camera Z and its levels for the depth of field's focus, or nothing.
+			* Only what this frame reads is drawn: with SAO off, the depth of field's focus distance, or nothing.
 			*/
 			std::vector<NativeStep> SsaoSteps(const SsaoInputs& a_in)
 			{
 				using E = Effects;
 				std::vector<NativeStep> steps;
-				if (!a_in.depth)
+				if (!a_in.draws) {
+					if (a_in.focus && a_in.levels > kFocusLevel)
+						steps.push_back(FocusStep(a_in));
 					return steps;
+				}
 				const float w = static_cast<float>(a_in.width), h = static_cast<float>(a_in.height);
 				auto cameraZ = WorldStep(WorldScope::Ssao, E::ISSAOCameraZ, 0, 2);
 				SetId(cameraZ.rows, 0, a_in.farZ * a_in.nearZ, a_in.nearZ - a_in.farZ, a_in.farZ, a_in.cameraZw);
@@ -296,8 +316,6 @@ namespace RenderGraph::Engine::ImageSpace
 					SetBits(step.rows, 2, 0, level == 1 ? 1u : 0u);
 					steps.push_back(std::move(step));
 				}
-				if (!a_in.draws)
-					return steps;
 				const auto width = a_in.half ? a_in.width >> 1 : a_in.width;
 				const auto height = a_in.half ? a_in.height >> 1 : a_in.height;
 				const float sw = static_cast<float>(width), sh = static_cast<float>(height);

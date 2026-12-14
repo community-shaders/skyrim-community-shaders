@@ -652,11 +652,10 @@ namespace RenderGraph::Engine::ImageSpace
 				// InputOfView knows, and it is named by target and mip. Below 1024 pixels wide the camera depth has no mip 10 and the engine
 				// makes no view. The slot is then empty and reads zero, and the engine's black texture stands in for it.
 				const auto farDepth = [] {
-					constexpr auto kFocusMip = static_cast<std::uint32_t>(RE::RENDER_TARGET::kSAO_CAMERAZ_MIP_LEVEL_10 - RE::RENDER_TARGET::kSAO_CAMERAZ_MIP_LEVEL_0);
 					const auto& targets = globals::game::renderer->GetRuntimeData().renderTargets;
 					if (!targets[RE::RENDER_TARGET::kSAO_CAMERAZ_MIP_LEVEL_10].SRV)
 						return StepTexture::Engine(kDefaultTextureInput | 0);
-					return Engine(T::kSAO_CAMERAZ, kFocusMip);
+					return Engine(T::kSAO_CAMERAZ, kFocusLevel);
 				}();
 				constexpr std::array<E::ImageSpaceEffectEnum, 2> kMaskedComposites{ E::ISDepthOfFieldMaskedFogged, E::ISDistantBlurMaskedFogged };
 				const auto composite = [&](E::ImageSpaceEffectEnum a_effect, bool a_masked) {

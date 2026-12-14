@@ -75,6 +75,12 @@ namespace RenderGraph::Engine::ImageSpace
 		return bits ? bits - 1 : AnchorPasses::kAllMips;
 	}
 
+	/** @brief CS's own dispatch for the depth of field's focus distance. The engine has no effect for it. */
+	inline constexpr auto kFocusDepthEffect = static_cast<Effects::ImageSpaceEffectEnum>(0x7FFF0000);
+
+	/** @brief The level of kSAO_CAMERAZ whose first texel is the depth of field's focus distance. A screen under 1024 wide has none. */
+	inline constexpr std::uint32_t kFocusLevel = 10;
+
 	struct EffectInfo
 	{
 		Effects::ImageSpaceEffectEnum id;  // index in ImageSpaceManager::effects
@@ -97,6 +103,8 @@ namespace RenderGraph::Engine::ImageSpace
 		bool rastersNothing = false;
 		// Bit per slot that holds a loaded texture, not an engine target. Read by the heap index in the draw's latch.
 		std::uint32_t latched = 0;
+		// CS's own effect: no engine object, so no feature defines.
+		bool own = false;
 	};
 
 	// Read masks follow each source's code for the effect's defines.
@@ -170,6 +178,7 @@ namespace RenderGraph::Engine::ImageSpace
 		{ Effects::ISSAOCameraZ, "ISSAOCameraZ", "ISSAOCameraZ.hlsl", 1, 0b1, 1 },
 		{ Effects::ISMinify, "ISMinify", "ISSAOMinify.hlsl", 1, 0b1, 1 },
 		{ Effects::ISMinifyContrast, "ISMinifyContrast", "ISSAOMinify.hlsl", 1, 0b1, 1 },
+		{ kFocusDepthEffect, "FocusDepthCS", "RenderGraph/FocusDepthCS.hlsl", 1, 0b1, 0, 0, true, 1, false, false, false, false, false, 0, true },
 		{ Effects::ISSAORawAO, "ISSAORawAO", "ISSAORawAO.hlsl", 4, 0b1111, 4 },
 		{ Effects::ISSAORawAONoTemporal, "ISSAORawAONoTemporal", "ISSAORawAO.hlsl", 4, 0b0011, 4 },
 		{ Effects::ISSAOBlurH, "ISSAOBlurH", "ISSAOBlur.hlsl", 1, 0b1, 1 },
@@ -417,6 +426,9 @@ namespace RenderGraph::Engine::ImageSpace
 	* for the session once it made it, so the first one found is kept.
 	*/
 	const RE::BSImagespaceShader* ShaderOf(std::size_t a_effect);
+
+	/** @brief Whether an effect's pass can be built: the engine has made its object, or it is CS's own. */
+	bool EffectReady(std::size_t a_effect);
 
 	std::int32_t EffectOf(const RE::BSImagespaceShader* a_shader);
 

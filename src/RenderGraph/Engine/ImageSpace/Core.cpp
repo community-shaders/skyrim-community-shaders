@@ -523,6 +523,8 @@ namespace RenderGraph::Engine::ImageSpace
 	const RE::BSImagespaceShader* ShaderOf(std::size_t a_effect)
 	{
 		static std::array<const RE::BSImagespaceShader*, kEffects.size()> s_made{};
+		if (kEffects[a_effect].own)
+			return nullptr;
 		if (s_made[a_effect])
 			return s_made[a_effect];
 		auto* manager = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
@@ -531,6 +533,11 @@ namespace RenderGraph::Engine::ImageSpace
 		if (!manager || index >= manager->effects.free_idx() || index >= manager->effects.capacity())
 			return nullptr;
 		return s_made[a_effect] = static_cast<const RE::BSImagespaceShader*>(manager->effects[static_cast<decltype(manager->effects)::size_type>(index)]);
+	}
+
+	bool EffectReady(std::size_t a_effect)
+	{
+		return kEffects[a_effect].own || ShaderOf(a_effect);
 	}
 
 	std::int32_t EffectOf(const RE::BSImagespaceShader* a_shader)
@@ -543,7 +550,7 @@ namespace RenderGraph::Engine::ImageSpace
 			state.effectOf.erase(it);
 		}
 		for (std::size_t i = 0; i < kEffects.size(); ++i)
-			if (ShaderOf(i) == a_shader) {
+			if (!kEffects[i].own && ShaderOf(i) == a_shader) {
 				state.effectOf.emplace(a_shader, static_cast<std::int32_t>(i));
 				// The first sight of an effect object is the engine's creation event for it. Its pass needs a build with it.
 				if (state.on)
@@ -745,7 +752,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void WantSpecProgram(Spec& a_spec)
 	{
-		if (!ShaderOf(a_spec.key.effect))
+		if (!EffectReady(a_spec.key.effect))
 			return;
 		if (a_spec.key.compute) {
 			a_spec.compute = SpecProgram(ComputePrograms(), a_spec.key.effect);
@@ -765,7 +772,7 @@ namespace RenderGraph::Engine::ImageSpace
 		// The cases below that leave a pass out are states not reached yet. The engine shape counts the effects and blend states
 		// the engine has made, and a publish rebuilds every graph, so a later build has the pass. Until then the engine cannot
 		// draw the effect either, or the step's draw is a NoPass tap error.
-		if (!ShaderOf(spec.key.effect)) {
+		if (!EffectReady(spec.key.effect)) {
 			logger::info("[ORG] ImageSpace: {}: the engine has not made its effect yet; its pass is left out of this build", spec.name);
 			return nullptr;
 		}

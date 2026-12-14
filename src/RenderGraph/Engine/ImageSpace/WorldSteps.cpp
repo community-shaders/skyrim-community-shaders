@@ -104,8 +104,9 @@ namespace RenderGraph::Engine::ImageSpace
 					return true;
 				}
 			case WorldScope::Ssao:
-				if (a_key.effect == Effects::ISSAOCameraZ || a_key.effect == Effects::ISMinify || a_key.effect == Effects::ISMinifyContrast)
-					return a_fields.saoDepth;
+				// A build without SAO keeps the focus, so it is there in the first frame whose depth of field follows the depth.
+				if (a_key.effect == kFocusDepthEffect)
+					return a_fields.saoFocus || (a_buildKey && !a_fields.saoDraws);
 				if (!a_fields.saoDraws)
 					return false;
 				if ((a_key.effect == Effects::ISSAORawAO && !a_fields.saoTemporal) || (a_key.effect == Effects::ISSAORawAONoTemporal && a_fields.saoTemporal))
@@ -223,6 +224,12 @@ namespace RenderGraph::Engine::ImageSpace
 						d.samplers[0] = { 0, static_cast<std::uint8_t>(level > 4 ? 1 : 0) };
 						Add(WorldScope::Ssao, contrast ? E::ISMinifyContrast : E::ISMinify, static_cast<std::uint16_t>(level), std::move(d));
 					}
+				}
+				// In frames without SAO the depth of field's focus distance is all that is read of the camera depth: one texel of this level.
+				if (build.saoLevels > kFocusLevel) {
+					StepDesc d{ .name = "sao.focus", .output = Engine(T::kSAO_CAMERAZ, kFocusLevel) };
+					d.inputs[0] = depthCopy;
+					Add(WorldScope::Ssao, kFocusDepthEffect, 0, std::move(d));
 				}
 				// Variant bit 0 is the normals parity, bit 1 the history written. The temporal form reads the other history.
 				for (const bool temporal : { true, false })
