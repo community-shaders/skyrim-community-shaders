@@ -714,6 +714,8 @@ namespace TreeShapes
 			const auto groupCellOf = [groupCell](float a_value) { return static_cast<int>(std::floor(a_value / groupCell)); };
 			std::unordered_map<int64_t, std::vector<uint32_t>> cells;
 			std::vector<uint32_t> widePieces;
+			// The piece that last looked at each piece, so a pair sharing several cells is tested once
+			std::vector<uint32_t> seenBy(pieces.size(), UINT32_MAX);
 			for (uint32_t a = 0; a < pieces.size(); ++a) {
 				const auto& pa = pieces[a];
 				if (std::max(pa.maxX - pa.minX, pa.maxY - pa.minY) > kMaxTreeWidth * crownRadius) {
@@ -722,12 +724,16 @@ namespace TreeShapes
 				}
 				const int x0 = groupCellOf(pa.minX), x1 = groupCellOf(pa.maxX);
 				const int y0 = groupCellOf(pa.minY), y1 = groupCellOf(pa.maxY);
+				// Unions below only attach other roots to rootA, so it stays this piece's root
+				const uint32_t rootA = find(a);
 				for (int cy = y0; cy <= y1; ++cy) {
 					for (int cx = x0; cx <= x1; ++cx) {
 						auto& cell = cells[CellKey(cx, cy)];
-						// Pieces already in this piece's group need no test
-						const uint32_t rootA = find(a);
 						for (const uint32_t b : cell) {
+							if (seenBy[b] == a)
+								continue;
+							seenBy[b] = a;
+							// Pieces already in this piece's group need no test
 							const uint32_t rootB = find(b);
 							if (rootB != rootA && overlaps(pa, pieces[b]))
 								group[rootB] = rootA;
