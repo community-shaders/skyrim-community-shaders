@@ -157,8 +157,7 @@ namespace
 		settings.spill.on = windows;
 		// Textures only: after a buffer move DCLF's scene set does not take the new device addresses before its frames draw
 		// (native Vulkan stops on an uncovered epoch, "addresses current false"), so buffers stay where they are.
-		settings.shared.moveBuffers = settings.spill.moveBuffers = settings.geometry.moveBuffers = false;
-		settings.geometry.on = false;
+		settings.shared.moveBuffers = settings.spill.moveBuffers = false;
 		if (Switches::Number("CS_ORG_MOVE_LOAD")) {
 			settings.periodMilliseconds = 1;
 			settings.restSeconds = 0;

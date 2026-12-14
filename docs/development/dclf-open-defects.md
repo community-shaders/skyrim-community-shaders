@@ -341,6 +341,16 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **Native exits silently at a load start.** Once with 2 CPUs, with no crash log, after the startup loading screen,
     while the run still loaded RTSS's layer; not in three repeats without it. A native D3D12 flight vanished the same way
     once. **Next:** a repeat with the layers left out is a defect of its own.
+    - Again without those layers, native Vulkan on an RX 7800 XT: gone 2 s into the cell flight, 174 frames after
+      world-ready, while a second game ran beside it. No error line, no crash log, no Windows event (Windows logs none for
+      this game). Cause unknown. 21 repeats of that start under a debugger flew on. Four other starts ended while loading with
+      exit code 0x80000003, which may be the debugger's own breakpoints. **Next:** let cs-test log the game's exit code.
+-   **Constant geometry moves fill video memory during a long loading screen.** Only with `org.geometry_moves`. With D3D12
+    validation on, the loading screen waits about 50 s for pipelines, and the places meshes left aren't let go meanwhile: 496
+    pages (7.9 GB) for 116 MB of meshes, still so 18 s after world-ready. Without validation the pool stays at 13 to 17 pages.
+    **Next:** find who holds the old places while the world isn't drawn, and why they went late afterwards.
+-   **`DclfObjectRecordsTests` doesn't compile.** `ObjectRecordsTests.cpp` uses `ObjectRecord::previousTransform`, which is gone,
+    and `ObjectRecords.h` needs `RE::NiPoint3` through `BillboardRow.h`. The other 17 CPU tests build and pass.
 
 -   **The NVIDIA driver crashes in `vkCreateGraphicsPipelines` under GPU-assisted validation, and the crash looks like a hang.
     Deferred: needs an NVIDIA card**

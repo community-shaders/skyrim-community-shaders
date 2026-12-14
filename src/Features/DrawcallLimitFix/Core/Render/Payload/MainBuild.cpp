@@ -185,16 +185,11 @@ namespace DCLF::Draws
 		{
 			if (!a_cache)
 				return std::make_shared<MainBody>();
-			// Reset every idle body, not only the one taken. An idle body would otherwise hold its stream views and owners
-			// and keep that publication from retiring.
-			std::shared_ptr<MainBody> free;
+			a_cache->ResetIdleBodies();
 			for (auto& held : a_cache->bodies)
-				if (held.use_count() == 1) {
-					held->Reset();
-					if (!free)
-						free = held;
-				}
-			return free ? free : a_cache->bodies.emplace_back(std::make_shared<MainBody>());
+				if (held.use_count() == 1)
+					return held;
+			return a_cache->bodies.emplace_back(std::make_shared<MainBody>());
 		}
 
 		/**

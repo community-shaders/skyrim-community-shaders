@@ -1079,6 +1079,7 @@ namespace DCLF
 		void DropReturnedPublications();
 		void RetireIntoChain();
 		void RecycleRetired();
+		void RefreshIdleTables();
 
 		void AddScenePartMs(ScenePart a_part, double a_ms)
 		{

@@ -389,7 +389,15 @@ stream order, on its own command buffer, outside any render pass. DCLF's CPU-dri
 
 The engine's static vertex and index buffers (`Engine/Buffers/EngineBuffers.h`) lie in one `org::RangePool`,
 `RenderGraphRuntime::GeometryPool()`. `MakeGeometryPool` (`RenderGraphRuntime.cpp`) makes it with the graph host and is the only
-place that says how objects are packed: today each has a buffer of its own, so nothing moves.
+place that says how objects are packed:
+
+-   **Native modes** put them one after the other into pages of 16 MB. Space in a page is used again only when the whole page is
+    empty, so cells that go leave holes. The pool's worker moves what is left out of pages with many holes, as long as the holes are
+    more than 10 % of the geometry plus 32 MB. Objects above 2 MB have a buffer of their own and never move.
+-   **Guest mode** gives each object a buffer of its own, so nothing moves: DXVK can't take new memory for a wrapped buffer.
+
+`org.geometry_moves = true` moves objects all the time, needed or not. Together with `org.relocation_poison` and
+`org.relocation_overlap_check` it finds whoever keeps a place that he doesn't hold.
 
 Each buffer the engine makes is one object, a `RangeItem`. The object's `Current()` is a `Range`: bytes at a place, which never change
 and never move. A moved object gets another range, with the same bytes.
@@ -405,6 +413,7 @@ and never move. A moved object gets another range, with the same bytes.
 -   **Bytes are named by `Contents()`**, which no other object has and which a move keeps. Whoever caches something made from the bytes
     (the index pool) keys it by that. Who caches a ref asks the pool what moved (`ReadMoves`). `GpuResources` does that for DCLF and
     passes it on with `MovedSince`, together with the moves of DXVK's own buffers.
+-   **A pass capture stops the moves** while it is armed (`RangePool::SetPaused`) and writes only the bytes the captured draws fetch.
 -   **A range given to somebody who keeps no lease stays where it is.** `Native::DescribeResource` calls `HandOut` on it and keeps it
     for the life of the D3D11 buffer. The log names each module that asks.
 -   **Every build but a release profile checks the rows** that go to the GPU (`Diagnostics/Draws/LeaseCheck.cpp`): each ref and address

@@ -11,6 +11,7 @@
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/RenderGraph/RenderGraph.h>
 #include <Render/MemoryIntrospectionAPI.h>
+#include <Resources/RangePool.h>
 #include <implot.h>
 
 #include <algorithm>
@@ -199,6 +200,12 @@ namespace RenderGraphMemory
 		auto line = fmt::format("render graph memory (ORG-tracked): {:.1f} MB device-local in {} resources ({:.1f} MB more in host memory: upload pages, "
 										"readbacks); device-local by family: {}; by name: {}",
 			MiB(device), deviceCount, MiB(host), Largest(families, a_families), Largest(names, a_names));
+		if (auto* geometry = RenderGraphRuntime::Get().GeometryPool()) {
+			// The report's totals. The lines after them are one for each page.
+			const auto lines = geometry->MakeReport().Lines();
+			for (std::size_t i = 0; i < std::min<std::size_t>(lines.size(), 3); ++i)
+				line += (i ? ", " : "; ") + lines[i].substr(lines[i].find_first_not_of(' '));
+		}
 		// CS_ORG_VRAM_SOURCE=org adds the allocator's owner labels, which cover memory outside tracked resources.
 		if (Vram::Org::Selected()) {
 			std::unordered_map<std::string, Sum> owners;
