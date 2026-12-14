@@ -667,6 +667,7 @@ namespace SharedData
 		ViewAtmosphereSettings viewAtmosphereSettings;
 		ProceduralSunSettings proceduralSunSettings;
 		ProceduralAuroraSettings proceduralAuroraSettings;
+		uint4 unifiedWaterRuntime;
 	};
 
 	Texture2D<float4> DepthTexture : register(t17);
