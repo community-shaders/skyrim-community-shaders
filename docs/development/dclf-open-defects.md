@@ -14,6 +14,11 @@ design intends.
 
 These fixes are merged. Each still needs the check named.
 
+-   **Game updates stop for good while rendering goes on: the loader waits for the NPC load it is running.** The engine took
+    the stale position of a weapon's collision body for the NPC's, unloaded the NPC inside its own load, and waited for that
+    load to end. Seen once, in a player's game. `LoadingActorMoveFix` skips that move while the NPC loads. **Check:** the
+    case can't be forced. Look in the log for `Loading Actor Move: actor ... kept in place`, then whether that NPC stands
+    where it should with its weapon in hand: the weapon's wrong position itself is not corrected.
 -   **Native D3D12 keeps inline late lists**, as Vulkan does. Re-recording them every frame had hidden a hang that was
     never explained: a submission that never finishes, seconds after a settings change, a load or a camera cut, in the sun
     glare's or Atmosphere and Fog's draw (about 1 in 50 runs). **Check:** watch native D3D12 for a stall or 0x887A0006
@@ -325,23 +330,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     Papyrus VM or a behaviour graph. A fast flight (`tcl` at 24 units a frame) crashed this way at the same rate with DCLF
     on, with DCLF off and with texture streaming off, so that speed is no test of DCLF. Hunt DCLF crashes at walking or
     riding speed.
--   **The loader thread cancels the 3D load it is running and waits for itself; the main thread then waits too.** Seen once,
-    in a player's game (Release profile, native Vulkan, RX 7800 XT, AE 1.6.1170): updates stop for good while rendering goes
-    on. The only CS and framework frames are wrappers that call on to the engine (`CellFreeDeferFix`'s `RunTask`, the
-    framework's Havok node transform hook, whose DCLF subscriber runs only after the call). Offsets are AE:
-    - The loader ran an NPC's load task and attached the NPC's knife (`TESObjectREFR::AttachWeapon`). The knife is cloned from
-      the shared `BasicKnife01` model, whose node and Havok body held a far world position (51645, -16754). The mesh file
-      has no such position. `Clone3D` (+0x2726A0) gives a placed object the shared model itself, not a clone, when nothing
-      else holds the model and the form type allows it, so a placed knife most likely left its position there (inferred).
-    - On the attach's update, the moved-body callback (+0x2EDDD0) took that position for the NPC's and called
-      `MoveRefToNewSpace`. Its target cell was not loaded, so it cleared the NPC's 3D (`Set3D(nullptr)`), which cancels the
-      NPC's queued load (+0x190A80).
-    - The cancel (+0xDFDA30) spins while the task's state is 2 to 4. The task was in state 3, running on that same thread.
-    - The main thread, detaching the NPC's cell in `GridCellArray`, cancelled the same task and spins there too.
-
-    Not shown: that it happens without CS. **Fix, not made:** let a cancel that comes from the task's own thread return
-    without waiting. That covers any callback that drops a reference during its own load. Check first what the task does
-    with the reference after the attach returns.
 -   **Main thread and background loader deadlock on engine locks during a flight.** Once: the main thread in
     `ProcessQueuedLevelChecks` (Main::Update +0x7BE, AE 41294) held the queued level checks lock and spun on the player's
     cell lock (AE 19032), while `BackgroundProcessThread` spun on that level checks lock (AE 41343). **Next:** on a

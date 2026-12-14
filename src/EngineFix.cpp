@@ -9,6 +9,7 @@
 #include "EngineFixes/LandQuadBuildFix.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "EngineFixes/LightListSearchFix.h"
+#include "EngineFixes/LoadingActorMoveFix.h"
 #include "EngineFixes/RegionLightEmittanceFix.h"
 #include "EngineFixes/ScaleformTargetReleaseFix.h"
 #include "EngineFixes/ShadowCasterFlagFix.h"
@@ -29,6 +30,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static LandAttachLockFix landAttachLockFix;
 	static LandQuadBuildFix landQuadBuildFix;
 	static LightListSearchFix lightListSearchFix;
+	static LoadingActorMoveFix loadingActorMoveFix;
 	static RegionLightEmittanceFix regionLightEmittanceFix;
 	static ScaleformTargetReleaseFix scaleformTargetReleaseFix;
 	static ShadowCasterFlagFix shadowCasterFlagFix;
@@ -50,6 +52,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&landAttachLockFix,
 		&landQuadBuildFix,
 		&lightListSearchFix,
+		&loadingActorMoveFix,
 		&regionLightEmittanceFix,
 		&scaleformTargetReleaseFix,
 		&shadowCasterFlagFix,
