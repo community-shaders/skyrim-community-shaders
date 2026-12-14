@@ -38,6 +38,24 @@ flag 0x20). Then the world is not drawn: `FUN_1405b1650` renders it once (`Main:
 (`UI__DrawInterface`, 79947) runs after either. **DCLF's frame starts in Main::Draw**, so under a freeze-frame menu DCLF has no frame
 at all. Which menus freeze is not read here.
 
+### Which scene is current, and when a scene draws unpaused
+
+`UI3DSceneManager` keeps a stack of light schemes. A menu with a scene makes its scheme current when it is made or shown (AE
+`0x1409738f0`) and takes it back when it goes (AE `0x1409739a0`); 0 is none. `LoadingMenu::ProcessMessage(kShow)` pushes scheme 4 too
+and never takes it back, so after any load scheme 4 stays current without a scene. The Mist Menu's singleton (AE 406370, set in its
+constructor, cleared in its destructor) tells whether scheme 4 has one.
+
+Most menus with a scene pause the game. The Mist Menu doesn't, and some load doors open it before the load (AE):
+
+- A door the player walks into (`FUN_14027eef0`, the trigger of a door with the automatic flag, as at mines and caves) closes the
+  menus, shows the Mist Menu (`0x14094e3a0`) and starts a fade. The load starts only when the fade ends (`AutoDoorFadeCallback`), so
+  for about half a second the world updates unpaused with the Mist Menu drawing scheme 4.
+- `TESObjectDOOR::Activate` (`0x14027da50`) does the same for a door without an open state. A door that animates, `coc`, `cow` and a
+  save show the Mist Menu in `TES::SetLoadingScreen`, together with the pausing Loading Menu.
+
+So in native mode the current scheme, not the pause, says whether a world update's displays can be recorded off the render owner
+(`Scaleform::RecordsUiOnly`).
+
 ### UI3DSceneManager::Render (SE 51855 `0x1408d2390`, AE 52727 `0x140972590`)
 
 `Render(mgr, scheme, camera, keepDepth)`. CommonLib's layout matches both runtimes: +0x08 culling process, +0x10 colour accumulator,

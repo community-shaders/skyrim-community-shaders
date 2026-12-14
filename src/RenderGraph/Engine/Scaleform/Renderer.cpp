@@ -2826,8 +2826,8 @@ namespace RenderGraph::Engine::Scaleform
 
 		/**
 		 * @brief Whether the render owner's DrawInterface for a_snapshot records only and the UI point replays after it: a game update's
-		 * unpaused world frame without the map, by the snapshot and by the UI at DrawInterface's start, and no offscreen PreDisplay due.
-		 * In those only GFx records inside DrawInterface. Other
+		 * unpaused world frame without the map or a menu's 3D scene, by the snapshot and by the UI at DrawInterface's start, and no
+		 * offscreen PreDisplay due. In those only GFx records inside DrawInterface. Other
 		 * frames (menus that pause, the map, the book, loading screens, frame-only snapshots) have menu scenes, ImageSpace effects or
 		 * PreDisplay draws recorded inline, so each display is replayed at its EndDisplay to keep their order.
 		 */
@@ -2930,6 +2930,24 @@ namespace RenderGraph::Engine::Scaleform
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		/**
+		 * @brief Whether a menu's 3D scene can draw in this DrawInterface: UI3DSceneManager::Render draws only the current light scheme's
+		 * scene, and a menu makes its scheme current when it is made and takes it back when it is destroyed (0 is none). The loading
+		 * menu also pushes the Mist Menu's scheme and never takes it back, so after a load that scheme stays current without a scene, and
+		 * the Mist Menu itself answers for it. The pause count is no answer: a load door opens the Mist Menu, which doesn't pause, some
+		 * updates before its load starts.
+		 */
+		bool MenuSceneUp()
+		{
+			const auto* manager = CS_ENGINE_READ(UI, CapturePoint, RE::UI3DSceneManager::GetSingleton());
+			if (!manager)
+				return false;
+			const auto scheme = manager->currentlightScheme;
+			if (scheme == RE::INTERFACE_LIGHT_SCHEME::kLoading)
+				return RE::MistMenu::GetSingleton() != nullptr;
+			return scheme != RE::INTERFACE_LIGHT_SCHEME::kJournal;
+		}
+
 		bool RecordOnlyFrame(const Snapshot::FrameSnapshot& a_snapshot)
 		{
 			if (!Snapshot::InGameUpdate() || a_snapshot.kind != Snapshot::FrameKind::World || a_snapshot.menus.paused || a_snapshot.menus.map ||
@@ -2938,7 +2956,7 @@ namespace RenderGraph::Engine::Scaleform
 			// A menu the update's UI jobs opened after the capture draws in this DrawInterface already (its first frame), so the menus
 			// are asked again here. The UI is game state and DrawInterface's start is a capture point.
 			auto* ui = CS_ENGINE_READ(UI, CapturePoint, RE::UI::GetSingleton());
-			return ui && !ui->GameIsPaused() && !ui->IsMenuOpen(RE::MapMenu::MENU_NAME);
+			return ui && !ui->GameIsPaused() && !ui->IsMenuOpen(RE::MapMenu::MENU_NAME) && !MenuSceneUp();
 		}
 
 		/** @brief Whether the object's vtable is GRendererD3D1x's, so the slots CS replaces are the expected functions. */

@@ -1,0 +1,114 @@
+# A load door the player walks into, as at a mine or a cave (here Sanuarach Mine near Karthwasten). Such a door
+# opens the Mist Menu with its fade, so that menu's 3D scene draws in unpaused world updates before the load starts. A coc, a save
+# and a door that plays an opening animation open it inside the load only. Compose it: native-vulkan+menu-door.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "data-loaded"
+frames = 0
+do = "loadscreen"
+arg = "loadscreen"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "cow Tamriel -33 10"
+
+# Where the mine's door lets the player out, facing it.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "player.setpos x -132896"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 42266"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -5701"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 321"
+
+# Through the door's trigger: the route's point lies behind it. The burst starts shortly before the trigger.
+[[steps]]
+at = "previous"
+frames = 120
+do = "route"
+arg = "1:-133720,43326"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "burst"
+arg = "door-in:180"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "shot"
+arg = "inside"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["inside"]

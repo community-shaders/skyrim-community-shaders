@@ -518,8 +518,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 			waitForJobTask(0, 2);
 			CountWait(Wait::FrameJobs, std::chrono::steady_clock::now() - start);
 		}
-		// The interface: recorded alone, without render state. A menu that pauses, the map and a book draw their scenes, copies and effects
-		// between the displays, so the render half calls DrawInterface itself, on the render owner.
+		// The interface: recorded alone, without render state. A menu that pauses, the map, a book and a menu with a 3D scene draw their
+		// scenes, copies and effects between the displays, so the render half calls DrawInterface itself, on the render owner.
 		if (Scaleform::RecordsUiOnly(a_snapshot)) {
 			const StallProbe::SlowScope slow("game frame: interface record");
 			Scaleform::ProduceUi(ui);
