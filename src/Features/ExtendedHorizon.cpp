@@ -7,6 +7,7 @@
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ExtendedHorizon::UserSettings,
 	Enabled,
+	AllowedWorldspaces,
 	OverrideWaterHeight,
 	WaterHeight,
 	WaterSkirtRadius,
@@ -17,6 +18,21 @@ namespace
 	constexpr int kMinSkirtRadius = 524288;  // Four LOD32 blocks
 	constexpr int kMaxSkirtRadius = 5000000;
 	constexpr int kMaxRimQuality = 6;
+}
+
+bool ExtendedHorizon::IsWorldspaceAllowed(const RE::TESWorldSpace* world)
+{
+	if (!world)
+		return false;
+
+	// Match the actual world, not its LOD parent: walled cities can inherit Tamriel's water.
+	if (world != lastWorldspace || worldspaceListChanged.load()) {
+		const std::scoped_lock lock(worldspaceListMutex);
+		worldspaceListChanged = false;
+		lastWorldspace = world;
+		worldspaceAllowed = Util::IsWorldspaceListed(userSettings.AllowedWorldspaces, world);
+	}
+	return worldspaceAllowed;
 }
 
 float ExtendedHorizon::GetLODWaterHeight(const RE::TESWorldSpace* world)
@@ -30,6 +46,8 @@ float ExtendedHorizon::GetLODWaterHeight(const RE::TESWorldSpace* world)
 void ExtendedHorizon::DrawSettings()
 {
 	ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &userSettings.Enabled);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("enabled_tooltip"), "Only works in worldspaces listed under Extended Horizon > Allowed Worldspaces, even when enabled by a scene."));
 
 	// The scene editor binds each widget to a separate entry, independent of the live world.
 	const bool editingScene = SceneWidgetInterceptor::IsArmed();
@@ -55,16 +73,26 @@ void ExtendedHorizon::DrawSettings()
 	ImGui::SliderInt(T(TKEY("water_skirt_rim_quality"), "Water Skirt Rim Quality"), &userSettings.WaterSkirtRimQuality, 0, kMaxRimQuality, "%d", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("rim_quality_tooltip"), "Each step halves the size of tiles along the outer edge for a smoother horizon at the cost of more draw calls."));
+
+	if (!editingScene && ImGui::TreeNodeEx(T(TKEY("allowed_worldspaces"), "Allowed Worldspaces"), ImGuiTreeNodeFlags_None)) {
+		Util::TextUnformattedDisabled(T(TKEY("allowed_worldspaces_hint"), "Only listed worldspaces can show distant water. An empty list allows none."));
+		if (Util::WorldspaceListEditor(userSettings.AllowedWorldspaces, worldspaceListMutex))
+			worldspaceListChanged = true;
+		ImGui::TreePop();
+	}
 }
 
 void ExtendedHorizon::SaveSettings(json& o_json)
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	o_json = userSettings;
 }
 
 void ExtendedHorizon::LoadSettings(json& o_json)
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	userSettings = o_json;
+	worldspaceListChanged = true;
 	userSettings.WaterSkirtRadius = std::clamp(userSettings.WaterSkirtRadius, kMinSkirtRadius, kMaxSkirtRadius);
 	userSettings.WaterSkirtRimQuality = std::clamp(userSettings.WaterSkirtRimQuality, 0, kMaxRimQuality);
 	if (!std::isfinite(userSettings.WaterHeight)) {
@@ -76,5 +104,7 @@ void ExtendedHorizon::LoadSettings(json& o_json)
 
 void ExtendedHorizon::RestoreDefaultSettings()
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	userSettings = {};
+	worldspaceListChanged = true;
 }

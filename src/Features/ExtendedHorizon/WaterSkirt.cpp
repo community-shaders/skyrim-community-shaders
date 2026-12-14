@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <numbers>
+#include <optional>
 
 namespace
 {
@@ -121,7 +122,9 @@ namespace
 	struct Request
 	{
 		RE::TESWorldSpace* world = nullptr;
-		ExtendedHorizon::UserSettings settings;
+		int radius = 0;
+		int quality = 0;
+		std::optional<float> heightOverride;
 		bool operator==(const Request&) const = default;
 	};
 
@@ -214,8 +217,8 @@ namespace
 
 		void BuildLayout()
 		{
-			radius = request.settings.WaterSkirtRadius;
-			quality = request.settings.WaterSkirtRimQuality;
+			radius = request.radius;
+			quality = request.quality;
 			tiles.clear();
 			const int span = static_cast<int>(std::ceil(radius / kTileSize)) + 1;
 			for (int y = -span; y <= span; ++y) {
@@ -308,7 +311,7 @@ namespace
 			}
 
 			const bool first = !root;
-			const bool relayout = first || radius != request.settings.WaterSkirtRadius || quality != request.settings.WaterSkirtRimQuality;
+			const bool relayout = first || radius != request.radius || quality != request.quality;
 			if (relayout) {
 				BuildLayout();
 				if (!ResizeSkirt()) {
@@ -380,6 +383,7 @@ void ExtendedHorizon::DataLoaded()
 void ExtendedHorizon::GameReset()
 {
 	++revision;
+	worldspaceListChanged = true;
 	skirt.Clear();
 	skirt.request = {};
 }
@@ -394,8 +398,15 @@ void ExtendedHorizon::Reset()
 	const auto state = globals::state;
 	if (userSettings.Enabled && globals::shaderCache->IsEnabled() && state->enableVShaders && state->enablePShaders &&
 		state->ShaderEnabled(RE::BSShader::Type::Water) && !state->IsMainOrLoadingMenuOpen()) {
-		if (auto tes = RE::TES::GetSingleton(); tes && !tes->interiorCell && tes->GetRuntimeData2().worldSpace)
-			next = { tes->GetRuntimeData2().worldSpace, userSettings };
+		const auto tes = RE::TES::GetSingleton();
+		const auto world = tes && !tes->interiorCell ? tes->GetRuntimeData2().worldSpace : nullptr;
+		if (IsWorldspaceAllowed(world)) {
+			next.world = world;
+			next.radius = userSettings.WaterSkirtRadius;
+			next.quality = userSettings.WaterSkirtRimQuality;
+			if (userSettings.OverrideWaterHeight)
+				next.heightOverride = userSettings.WaterHeight;
+		}
 	}
 	if (sent == next && sentRevision == revision.load())
 		return;
@@ -422,8 +433,8 @@ void ExtendedHorizon::OnSkyUpdate()
 		skirt.Clear();
 		return;
 	}
-	const auto& settings = skirt.request.settings;
-	const float height = settings.OverrideWaterHeight ? settings.WaterHeight : GetLODWaterHeight(world);
+	const auto& heightOverride = skirt.request.heightOverride;
+	const float height = heightOverride ? *heightOverride : GetLODWaterHeight(world);
 	const auto player = RE::PlayerCharacter::GetSingleton();
 	const auto camera = RE::Main::WorldRootCamera();
 	if (!player || !camera || !std::isfinite(height) || std::abs(height) > kMaxHeight) {

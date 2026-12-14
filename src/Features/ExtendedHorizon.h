@@ -3,6 +3,9 @@
 #include "Buffer.h"
 #include "Feature.h"
 
+#include <atomic>
+#include <mutex>
+
 /** @brief Extends the exterior's own LOD water past the far plane. Based on hakasapl/HorizonFix. */
 struct ExtendedHorizon : Feature
 {
@@ -20,19 +23,18 @@ struct ExtendedHorizon : Feature
 	/** @brief Describes the distant water feature in the settings header. */
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
-		return { T("feature.extended_horizon.summary", "Extends distant water to the horizon. Enable it for individual worldspaces in Scene Manager."), {} };
+		return { T("feature.extended_horizon.summary", "Extends distant water to the horizon in allowed worldspaces. Use Scene Manager to adjust settings per worldspace."), {} };
 	}
 
 	struct UserSettings
 	{
 		bool Enabled = false;
+		std::vector<std::string> AllowedWorldspaces = { "Tamriel", "DLC2SolstheimWorld" };
 		bool OverrideWaterHeight = false;
 		float WaterHeight = 0.0f;
 		// Integer layout controls snap between scenes instead of rebuilding at every blend step.
 		int WaterSkirtRadius = 2000000;
 		int WaterSkirtRimQuality = 0;
-
-		bool operator==(const UserSettings&) const = default;
 	} userSettings;
 
 	struct alignas(16) Settings
@@ -63,6 +65,13 @@ struct ExtendedHorizon : Feature
 	static constexpr auto kTileName = "CS_ExtendedHorizon_Water";
 
 private:
+	std::mutex worldspaceListMutex;
+	std::atomic_bool worldspaceListChanged{ true };
+	// Reset caches membership on the render thread; only the resolved request crosses threads.
+	const RE::TESWorldSpace* lastWorldspace = nullptr;
+	bool worldspaceAllowed = false;
+	bool IsWorldspaceAllowed(const RE::TESWorldSpace* world);
+
 	static constexpr float kMaxHeight = 1000000.0f;
 	static float GetLODWaterHeight(const RE::TESWorldSpace* world);
 };
