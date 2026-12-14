@@ -68,6 +68,12 @@ These fixes are merged. Each still needs the check named.
 
 Known gaps in the ORG ports of Community Shaders features.
 
+-   **The world map behind an interior's local map has no terrain** in guest and native Vulkan: a plain grey-blue background
+    where D3D11 draws the land (`map-local-interior`, Dragonsreach, both times the map is opened). The local map itself is the
+    same in all three. The background is the main view with the map's camera, not the local map's own draws, so it has
+    nothing to do with how those are lit. From an exterior it is drawn right (`map-local`). **Next:** look at what the main
+    view draws when the map opens while the player is in an interior: the worldspace's LOD terrain and how it gets into
+    DCLF's tables.
 -   **Native, 8 GB: GPU time goes from 26 to 120 ms over budget** (user report). The process sits at 7.93 GB against a
     7.54 GB budget, and `cs.shadow-mask.world.draws` takes 88 ms, `cs.dclf.shadow.frame-values-scatter` 8 ms: paging. The
     allocator's 1.2 GB of slack is free space inside its 63 blocks, none of them empty: an interior load frees the
