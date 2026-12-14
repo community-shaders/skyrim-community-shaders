@@ -187,4 +187,6 @@ play rebuilds every graph through its own Publish.
 
 A texture a family draws is pinned at its full window (`TextureStreaming::PinFull`), asked again every second while the window is
 missing, since the controller's later requests replace the ask. The controller counts a pinned texture as on screen, so the allowance
-does not skip it. Until the window is resident the draw is left out.
+does not skip it. Until the window is resident the draw is left out. Once pinned, a texture never goes back to a coarser window, not
+even one asked for before the pin. The local map is the exception: it draws whole cells from far above, so its draws take whatever
+window is loaded (`Family::SlotWindow::Current`) and pin nothing.

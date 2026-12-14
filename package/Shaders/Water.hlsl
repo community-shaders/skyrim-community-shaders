@@ -107,7 +107,8 @@ PS_OUTPUT main(PS_INPUT input)
 // kLOCAL_MAP_SWAP. The draw's latch region is the water family's (WaterOrgDraw below, Water::DrawConstants); its FrameBuffer rows are
 // the local map camera's, latched with it; its push block is the menu scenes' (shared, draw, bones, frame). The world's CS features are
 // off: a top-down map has none of their frame inputs (light clusters, skylighting, cubemaps, the world's shadows, fog, Physical Sky),
-// as in Lighting.hlsl's menu scene build. Linear Lighting stays, as for the local map's land.
+// as in Lighting.hlsl's menu scene build. Linear Lighting is off too: the target shows this shader's output with no exposure or
+// tonemapping after it.
 #		undef LIGHT_LIMIT_FIX
 #		undef SKYLIGHTING
 #		undef IBL
@@ -122,6 +123,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		undef EXP_HEIGHT_FOG
 #		undef PHYSICAL_SKY
 #		undef HORIZON_FIX
+#		undef ENABLE_LL
 #	endif
 
 #	if defined(CS_ORG_BINDLESS)

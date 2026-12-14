@@ -76,6 +76,12 @@ These fixes are merged. Each still needs the check named.
 
 Known gaps in the ORG ports of Community Shaders features.
 
+-   **The world map behind an interior's local map has no terrain** in guest and native Vulkan: a plain grey-blue background
+    where D3D11 draws the land (`map-local-interior`, Dragonsreach, both times the map is opened). The local map itself is the
+    same in all three. The background is the main view with the map's camera, not the local map's own draws, so it has
+    nothing to do with how those are lit. From an exterior it is drawn right (`map-local`). **Next:** look at what the main
+    view draws when the map opens while the player is in an interior: the worldspace's LOD terrain and how it gets into
+    DCLF's tables.
 -   **Native, 8 GB: GPU time goes from 26 to 120 ms over budget** (user report). The process sits at 7.93 GB against a
     7.54 GB budget, and `cs.shadow-mask.world.draws` takes 88 ms, `cs.dclf.shadow.frame-values-scatter` 8 ms: paging. The
     allocator's 1.2 GB of slack is free space inside its 63 blocks, none of them empty: an interior load frees the
@@ -502,6 +508,9 @@ These differences from the engine are known, measured and left as they are. Each
     and takes the ambient light away. The graph keeps the last probes bound, so shade stays as lit as with the sky. D3D11 is
     the wrong one. No worldspace of the game and its add-ons shows it: those whose lighting template turns the sky off
     count as interiors, where Skylighting does not darken.
+-   **The local map's land is black in D3D11** with Physical Sky on, and moderately lit, with its roads, in guest and native.
+    Physical Sky's transmittance table (`TexTrLut`, t61) is not bound where `LocalMapRenderer::Render` draws, so Lighting.hlsl
+    multiplies the sun by zero. D3D11 is the wrong one: with the lighting features off it draws the land as guest and native do.
 -   **Detect Life's particles (spell shader 146) are brighter in guest and native than in D3D11.** Particle.hlsl leaves the
     vertex colour of a greyscale technique alone, because it is a coordinate of the palette. The engine draws every Particle
     technique from 0 to 3 with vertex shader 0, so D3D11's vertex stage has no greyscale define and converts the coordinate

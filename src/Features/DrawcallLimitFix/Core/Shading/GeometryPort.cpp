@@ -143,7 +143,7 @@ namespace DCLF::GeometryPort
 		return SamplePipelineFrame(sceneNode ? sceneNode->GetRuntimeData().sunLight : nullptr, a_eyeZero);
 	}
 
-	PipelineFrame SamplePipelineFrame(const RE::BSLight* a_sun, bool a_eyeZero, const float* a_hdr)
+	PipelineFrame SamplePipelineFrame(const RE::BSLight* a_sun, bool a_eyeZero, const float* a_hdr, Units a_units)
 	{
 		Snapshot::CopyGroup::Touch("SamplePipelineFrame");
 		// The sun, the DALC and ambient specular, read from engine globals.
@@ -157,19 +157,17 @@ namespace DCLF::GeometryPort
 			// DirLightColor (0x1414dd5d5): the fade times the HDR multiplier, then each channel.
 			const float fade = At<const float>(light, kNiLightFade);
 			const float scale = fade * (a_hdr ? *a_hdr : At<const float>(imageSpace, kImageSpaceHdr));
-			for (std::uint32_t c = 0; c < 3; ++c)
-				frame.dirLightColor[c] = scale * At<const float>(light, kNiLightDiffuse + c * sizeof(float));
-			// Linear Lighting's LightingGeometryUpload rewrites it while it is on or overrides the sun: the colour in the working space,
-			// and an overridden sun's without the HDR multiplier.
 			const auto& linearLighting = globals::features::linearLighting;
 			const auto* niLight = reinterpret_cast<const RE::NiLight*>(light);
+			// Linear Lighting's LightingGeometryUpload rewrites it while it is on or overrides the sun: the colour in the working space,
+			// and an overridden sun's without the HDR multiplier.
 			const bool overridden = linearLighting.IsSunlightOverridden(niLight);
-			if (linearLighting.loaded && (linearLighting.IsLinearLightingActive() || overridden)) {
-				const auto colour = linearLighting.LightColorToWorking(niLight) * (overridden ? fade : scale);
-				frame.dirLightColor[0] = colour.red;
-				frame.dirLightColor[1] = colour.green;
-				frame.dirLightColor[2] = colour.blue;
-			}
+			const bool working = a_units == Units::Scene && linearLighting.loaded && (linearLighting.IsLinearLightingActive() || overridden);
+			const auto colour = working ? linearLighting.LightColorToWorking(niLight) * (overridden ? fade : scale) :
+			                              (a_units == Units::Engine ? linearLighting.EngineLightColor(niLight) : niLight->GetLightRuntimeData().diffuse) * scale;
+			frame.dirLightColor[0] = colour.red;
+			frame.dirLightColor[1] = colour.green;
+			frame.dirLightColor[2] = colour.blue;
 			// DirLightDirection (0x1414dd622): the direction negated with a sign flip (xorps 0x141ad3130; SE's multiply by -1.0 gives the same bits),
 			// then normalized through the engine's own D3DXVec3Normalize import, so the bits match on this machine.
 			const float negated[3] = { -At<const float>(light, kNiLightDirection), -At<const float>(light, kNiLightDirection + 4),
@@ -180,7 +178,10 @@ namespace DCLF::GeometryPort
 		}
 
 		// DirectionalAmbient (0x1414dd957): row r is the 3x3's row r with the column's entry r (floats 9-11) as w.
-		const float* ambient = &Global<const float>(kDirectionalAmbient);
+		std::optional<::LinearLighting::EngineAmbient> engineAmbient;
+		if (a_units == Units::Engine)
+			engineAmbient = globals::features::linearLighting.GetEngineAmbient();
+		const float* ambient = engineAmbient ? &engineAmbient->directional.rotate.entry[0][0] : &Global<const float>(kDirectionalAmbient);
 		for (std::uint32_t r = 0; r < 3; ++r) {
 			frame.directionalAmbient[r * 4 + 0] = ambient[r * 3 + 0];
 			frame.directionalAmbient[r * 4 + 1] = ambient[r * 3 + 1];
@@ -211,7 +212,7 @@ namespace DCLF::GeometryPort
 
 		// AmbientSpecularTintAndFresnelPower: Engine Fixes' patch copies the 16 bytes as they are (movups).
 		frame.ambientSpecularFix = AmbientSpecularFixInstalled();
-		std::memcpy(frame.ambientSpecular, &Global<const float>(kAmbientSpecularGlobal), sizeof(frame.ambientSpecular));
+		std::memcpy(frame.ambientSpecular, engineAmbient ? &engineAmbient->specular.red : &Global<const float>(kAmbientSpecularGlobal), sizeof(frame.ambientSpecular));
 		return frame;
 	}
 

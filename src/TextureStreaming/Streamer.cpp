@@ -150,7 +150,7 @@ namespace TextureStreaming
 			std::atomic<bool> baseReady{ false };  // a window exists, or the load failed
 			std::atomic<bool> failed{ false };
 			std::atomic<bool> baseRequested{ false };
-			std::atomic<bool> pinned{ false };
+			std::atomic<bool> pinned{ false };  // set under stateMutex, so an install sees it or has ended before
 			// When PinFull last asked for the full window (steady clock, ms): it asks again while the window is not there (a later revision
 			// of the controller's may have replaced the request).
 			std::atomic<std::int64_t> pinAskedMs{ 0 };
@@ -324,7 +324,7 @@ namespace TextureStreaming
 		enum class ReadResult : std::uint8_t
 		{
 			Ready,
-			Skip,   // the window asked for is there, or a late base request would coarsen it
+			Skip,   // the window asked for is there, or it would coarsen a pinned texture or, as a late base request, any
 			Failed  // counted and logged
 		};
 
@@ -337,7 +337,7 @@ namespace TextureStreaming
 				return ReadResult::Skip;
 			a_read.top = LimitTop(a_texture, a_top);
 			// The window asked for is there.
-			if (a_read.resident == a_read.top)
+			if (a_read.resident == a_read.top || !Policy::Shows(a_texture.pinned.load(std::memory_order_acquire), a_read.resident, a_read.top))
 				return ReadResult::Skip;
 			a_read.bytes = BytesFrom(a_texture.desc, a_read.top);
 			a_read.started = std::chrono::steady_clock::now();
@@ -374,7 +374,7 @@ namespace TextureStreaming
 			std::shared_ptr<ORG::Window> replaced;  // let go outside the texture's lock
 			{
 				std::scoped_lock state(a_texture.stateMutex);
-				if (!a_texture.shell)
+				if (!a_texture.shell || !Policy::Shows(a_texture.pinned.load(std::memory_order_relaxed), a_texture.residentTop.load(std::memory_order_relaxed), a_top))
 					return;
 				shell = a_texture.shell;
 				Dxvk().setWindow(a_texture.shell, a_view);
@@ -1042,7 +1042,7 @@ namespace TextureStreaming
 				}
 				const auto resident = t.residentTop.load(std::memory_order_acquire);
 				std::uint32_t wanted = WantedTop(t, pullback.distance, pullback.visible);
-				if (force >= 0)
+				if (force >= 0 && !t.pinned.load(std::memory_order_relaxed))
 					wanted = LimitTop(t, static_cast<std::uint32_t>(force));
 				t.wantedTop = wanted;
 				wantedBytes += t.bytesFrom[wanted];
@@ -1281,13 +1281,20 @@ namespace TextureStreaming
 		if (!Enabled() || !a_view)
 			return true;
 		const auto texture = FindShell(a_view);
-		if (!texture || texture->failed.load(std::memory_order_relaxed) || texture->residentTop.load(std::memory_order_acquire) == 0)
+		if (!texture || texture->failed.load(std::memory_order_relaxed))
+			return true;
+		// Pinned even when the full window is there: the controller would shrink it once nothing on screen wants it.
+		const bool first = !texture->pinned.load(std::memory_order_acquire);
+		if (first) {
+			std::scoped_lock state(texture->stateMutex);
+			texture->pinned.store(true, std::memory_order_release);
+		}
+		if (texture->residentTop.load(std::memory_order_acquire) == 0)
 			return true;
 		// Asked for once, and again every second while the window is not there: the controller's own requests (a step of a smaller
 		// window, a release under pressure) are later revisions that replace this one.
 		constexpr std::int64_t kAskAgainMs = 1000;
 		const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-		const bool first = !texture->pinned.exchange(true, std::memory_order_acq_rel);
 		auto asked = texture->pinAskedMs.load(std::memory_order_relaxed);
 		if ((first || now - asked >= kAskAgainMs) && texture->pinAskedMs.compare_exchange_strong(asked, now, std::memory_order_relaxed))
 			PostBuild(*texture, texture->nextRevision.fetch_add(1, std::memory_order_relaxed), 0);

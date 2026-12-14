@@ -88,16 +88,32 @@ namespace DCLF::Integrations::LinearLighting
 		return Space(linearLighting.IsACEScgActive()).get();
 	}
 
+	namespace
+	{
+		/** @brief This contributor's place in the samples, or past their end. */
+		std::size_t ContributorIndex()
+		{
+			// The contributors are resolved before any frame, and never change after.
+			static const std::size_t index = [] {
+				const auto list = Extensions::MaterialContributorList();
+				for (std::size_t c = 0; c < list.size(); ++c)
+					if (list[c].name == kName)
+						return c;
+				return list.size();
+			}();
+			return index;
+		}
+	}
+
+	void DropWorkingSpace(Extensions::MaterialContributorSamples& a_samples)
+	{
+		if (const auto index = ContributorIndex(); index < a_samples.contributors.size())
+			a_samples.contributors[index] = {};
+	}
+
 	const WorkingSpace* FrameWorkingSpace(const Extensions::MaterialContributorSamples& a_samples)
 	{
-		// The contributors are resolved before any frame, and never change after.
-		static const std::size_t index = [] {
-			const auto list = Extensions::MaterialContributorList();
-			for (std::size_t c = 0; c < list.size(); ++c)
-				if (list[c].name == kName)
-					return c;
-			return list.size();
-		}();
+		const std::size_t index = ContributorIndex();
 		if (index >= a_samples.contributors.size() || !a_samples.contributors[index].active)
 			return nullptr;
 		return static_cast<const WorkingSpace*>(a_samples.contributors[index].held.get());

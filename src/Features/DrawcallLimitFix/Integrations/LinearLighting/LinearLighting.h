@@ -23,6 +23,8 @@ namespace DCLF::Integrations::LinearLighting
 	const WorkingSpace* LiveWorkingSpace();
 	/** @brief Any thread. The working space a frame's material samples hold, or null while Linear Lighting was off. */
 	const WorkingSpace* FrameWorkingSpace(const Extensions::MaterialContributorSamples& a_samples);
+	/** @brief Takes the working space out of a frame's material samples, so its materials keep the engine's colours. */
+	void DropWorkingSpace(Extensions::MaterialContributorSamples& a_samples);
 	/** @brief Pure. Converts an sRGB colour to a_space in place. */
 	void ToWorking(const WorkingSpace& a_space, float* a_rgb);
 
