@@ -16,6 +16,43 @@
 #include "Utils/Game.h"
 #include "Utils/UI.h"
 
+namespace
+{
+	/**
+	 * @brief Hands every pixel-shader resource slot back as it was found when the scope ends.
+	 *
+	 * Features bind their tables once a frame (Physical Sky at t61 to t63 and t110 to t112, True PBR at t20) and the
+	 * game skips a bind its own tracker holds as live, so a slot the shell borrows has to carry its former view again
+	 * for the draws that follow: the effect and sky meshes read those tables after the shell.
+	 */
+	class PixelResourceScope
+	{
+	public:
+		explicit PixelResourceScope(ID3D11DeviceContext* a_context) :
+			context(a_context)
+		{
+			context->PSGetShaderResources(0, kSlots, views);
+		}
+
+		~PixelResourceScope()
+		{
+			context->PSSetShaderResources(0, kSlots, views);
+			for (auto* view : views)
+				if (view)
+					view->Release();
+		}
+
+		PixelResourceScope(const PixelResourceScope&) = delete;
+		PixelResourceScope& operator=(const PixelResourceScope&) = delete;
+
+	private:
+		static constexpr UINT kSlots = D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT;
+
+		ID3D11DeviceContext* context;
+		ID3D11ShaderResourceView* views[kSlots] = {};
+	};
+}
+
 void SnowDeformation::CopySRVResource(ID3D11ShaderResourceView* a_srcSRV, const char* a_name,
 	winrt::com_ptr<ID3D11Texture2D>& a_tex, winrt::com_ptr<ID3D11ShaderResourceView>& a_srv, const D3D11_BOX* a_box, const D3D11_BOX* a_extent)
 {
@@ -1294,12 +1331,7 @@ void SnowDeformation::DrawShell()
 	ID3D11ShaderResourceView* waterNearSRV = waterNearTexture && waterNearTexture->srv ? waterNearTexture->srv.get() : nullptr;
 	context->VSSetShaderResources(27, 2, waterSRVs);
 	context->VSSetShaderResources(19, 1, &waterNearSRV);
-	winrt::com_ptr<ID3D11ShaderResourceView> prevShellSRVs[9];
-	for (uint i = 0; i < 9; i++)
-		context->PSGetShaderResources(i, 1, prevShellSRVs[i].put());
-	winrt::com_ptr<ID3D11ShaderResourceView> prevFrostSlotSRVs[2];
-	for (uint i = 0; i < 2; i++)
-		context->PSGetShaderResources(16 + i, 1, prevFrostSlotSRVs[i].put());
+	const PixelResourceScope pixelResources(context);
 	context->PSSetShaderResources(0, 9, shellSRVs);
 	context->PSSetShaderResources(kTerrainWetSlot, 1, &wetSRV);
 	ID3D11ShaderResourceView* bareSRV = shellTerrainBare ? shellTerrainBare->srv.get() : nullptr;
@@ -1342,8 +1374,6 @@ void SnowDeformation::DrawShell()
 		ID3D11ShaderResourceView* terrainShadowSRV = globals::features::terrainShadows.texShadowHeight->srv.get();
 		context->PSSetShaderResources(60, 1, &terrainShadowSRV);
 	}
-	winrt::com_ptr<ID3D11ShaderResourceView> prevCloudShadowSRV;
-	context->PSGetShaderResources(25, 1, prevCloudShadowSRV.put());
 	ID3D11ShaderResourceView* cloudShadowSRV = lightingCloudShadowSRV.get();
 	context->PSSetShaderResources(25, 1, &cloudShadowSRV);
 	if (cbData.CrispShadows > 0.5f || PointShadowAtlasSRV()) {
@@ -1519,10 +1549,6 @@ void SnowDeformation::DrawShell()
 	ID3D11ShaderResourceView* nullShadowSRVs[4] = { nullptr, nullptr, nullptr, nullptr };
 	context->PSSetShaderResources(20, 4, nullShadowSRVs);
 	snowSetBoundFrame = UINT32_MAX;
-	ID3D11ShaderResourceView* restoreShellSRVs[9];
-	for (uint i = 0; i < 9; i++)
-		restoreShellSRVs[i] = prevShellSRVs[i].get();
-	context->PSSetShaderResources(0, 9, restoreShellSRVs);
 	ID3D11ShaderResourceView* nullFinePS[2] = {};
 	context->PSSetShaderResources(13, 1, nullFinePS);
 	context->PSSetShaderResources(27, 2, nullFinePS);
@@ -1589,8 +1615,4 @@ void SnowDeformation::DrawShell()
 			context->CSSetShader(nullptr, nullptr, 0);
 		}
 	}
-	ID3D11ShaderResourceView* restoreFrostSlotSRVs[2] = { prevFrostSlotSRVs[0].get(), prevFrostSlotSRVs[1].get() };
-	context->PSSetShaderResources(16, 2, restoreFrostSlotSRVs);
-	ID3D11ShaderResourceView* restoreCloudShadowSRV = prevCloudShadowSRV.get();
-	context->PSSetShaderResources(25, 1, &restoreCloudShadowSRV);
 }
