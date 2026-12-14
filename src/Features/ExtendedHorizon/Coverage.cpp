@@ -33,6 +33,9 @@ namespace HorizonWater
 	void Coverage::ReadMap(RE::TESWorldSpace* world, int originX, int originY)
 	{
 		*this = {};
+		if (originX > INT16_MAX || originY > INT16_MAX || originX <= INT16_MIN - kWidth || originY <= INT16_MIN - kWidth)
+			return;
+
 		world = Util::GetLandDataWorldspace(world);
 		// Master files load exterior cells lazily. Reading the offset tables avoids loading
 		// any cells (or seeking in the engine's files) just to find the edge of the map.
@@ -65,12 +68,13 @@ namespace HorizonWater
 			}
 		}
 
-		// Non-master plugins register their cells directly. CellID takes Y first.
-		for (int y = 0; y < kWidth; ++y) {
-			for (int x = 0; x < kWidth; ++x) {
-				const RE::CellID id{ static_cast<int16_t>(originY + y), static_cast<int16_t>(originX + x) };
+		// Non-master plugins register cells directly. Clip before narrowing to CellID
+		// (Y first) so out-of-range cells can't wrap to the opposite edge of the map.
+		for (int y = std::max<int>(originY, INT16_MIN); y <= std::min<int>(originY + kWidth - 1, INT16_MAX); ++y) {
+			for (int x = std::max<int>(originX, INT16_MIN); x <= std::min<int>(originX + kWidth - 1, INT16_MAX); ++x) {
+				const RE::CellID id{ static_cast<int16_t>(y), static_cast<int16_t>(x) };
 				if (world->cellMap.contains(id))
-					MarkCell(x, y);
+					MarkCell(x - originX, y - originY);
 			}
 		}
 	}
