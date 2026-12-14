@@ -228,6 +228,19 @@ namespace SnowLighting
 #endif
 
 #if (defined(LODLANDSCAPE) || defined(LODLANDNOISE) || defined(LODOBJECTS) || defined(LODOBJECTSHD)) && !defined(WORLD_MAP) && !defined(TRUE_PBR)
+#	if defined(LODLANDSCAPE) || defined(LODLANDNOISE)
+	// The share of snow land textures the plugins' land records hold at this spot; 0 where no record vouches for snow.
+	float LODLandProofAt(float2 worldXY)
+	{
+		const float4 frame = SharedData::snowDeformationSettings.LODLandProofFrame;
+		const float2 proofUV = (worldXY - frame.xy) * frame.zw;
+		float proof = 0.0;
+		[branch] if (frame.z > 0.0 && all(proofUV > 0.0) && all(proofUV < 1.0))
+			proof = SnowDeformation::LODLandProof.SampleLevel(SampColorSampler, proofUV, 0);
+		return proof;
+	}
+#	endif
+
 	void LODRecolor(inout State s, float3 rawBaseColor, float2 uv, float2 worldXYRel, float3 normal)
 	{
 #	if defined(LODOBJECTS) || defined(LODOBJECTSHD)
@@ -249,6 +262,9 @@ namespace SnowLighting
 				lodReplaceW *= TexColorSampler.SampleGrad(SampColorSampler, uv, coverDx, coverDy).a >= 254.5 / 255.0 ? 1.0 : 0.0;
 #	else
 			float lodReplaceW = lodSnowScore * lodReplaceT * smoothstep(0.35, 0.65, normal.z);
+			// A pale LOD texel alone proves nothing: the land records have to hold snow here as well.
+			[branch] if (lodReplaceW > 0.003)
+				lodReplaceW *= LODLandProofAt(worldXYRel + FrameBuffer::CameraPosAdjust.xy);
 #	endif
 			const SnowTaps taps = SnowSetTapsAt(worldXYRel, worldXYRel + FrameBuffer::CameraPosAdjust.xy);
 			[branch] if (lodReplaceW > 0.003)

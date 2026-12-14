@@ -49,6 +49,19 @@ static int ClassifySnowClass(const RE::TESLandTexture* a_landTexture, const std:
 	return snowMaterial ? 3 : (int)SnowDeformation::kSnowClassCount - 1;
 }
 
+/// Fills the class and the shipped depth an entry's path selects.
+static void ClassifyLandTexture(const RE::TESLandTexture* a_landTexture, SnowDeformation::LandTextureEntry& a_entry)
+{
+	a_entry.classIndex = ClassifySnowClass(a_landTexture, a_entry.path);
+	for (const auto& shipped : SnowDeformation::kTextureDefaults) {
+		if (a_entry.path.find(shipped.match) != std::string::npos) {
+			a_entry.shipped = true;
+			a_entry.shippedDepth = shipped.depth;
+			break;
+		}
+	}
+}
+
 static std::string LandTextureLabel(const std::string& a_path)
 {
 	size_t begin = a_path.find_last_of("\\/");
@@ -114,14 +127,7 @@ uint16_t SnowDeformation::RegisterLandTexture(RE::TESLandTexture* a_landTexture)
 	LandTextureEntry entry;
 	entry.path = path;
 	entry.label = LandTextureLabel(path);
-	entry.classIndex = ClassifySnowClass(a_landTexture, path);
-	for (const auto& shipped : kTextureDefaults) {
-		if (path.find(shipped.match) != std::string::npos) {
-			entry.shipped = true;
-			entry.shippedDepth = shipped.depth;
-			break;
-		}
-	}
+	ClassifyLandTexture(a_landTexture, entry);
 	ResolveLandTextureDepthLocked(entry);
 
 	const uint16_t index = (uint16_t)landTextures.size();
@@ -178,6 +184,23 @@ std::vector<float> SnowDeformation::LandTextureDepthSnapshot()
 namespace
 {
 	bool IsSnowDepth(float a_depth) { return a_depth > 0.0f; }
+}
+
+bool SnowDeformation::LandTextureCarriesSnow(RE::TESLandTexture* a_landTexture)
+{
+	if (!a_landTexture)
+		return false;
+	auto* textureSet = Util::GetSeasonalSwap(a_landTexture->textureSet);
+	if (!textureSet || (a_landTexture->formID == 0 && textureSet == a_landTexture->textureSet))
+		return false;
+	LandTextureEntry entry;
+	entry.path = LandTexturePath(textureSet);
+	if (entry.path.empty())
+		return false;
+	ClassifyLandTexture(a_landTexture, entry);
+	const std::shared_lock lock(landTextureMutex);
+	ResolveLandTextureDepthLocked(entry);
+	return IsSnowDepth(entry.depth);
 }
 
 void SnowDeformation::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)

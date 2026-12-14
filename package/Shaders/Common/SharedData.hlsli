@@ -686,7 +686,9 @@ namespace SharedData
 		// read as snow. Mirror in SnowDeformation.h.
 		float LandRecolorLumLo;
 
-		int4 padPrintRect;
+		// Far land snow map (t107): world xy of its corner, one over its extent;
+		// zero while there is no map. Mirror in SnowDeformation.h.
+		float4 LODLandProofFrame;
 
 		float padParallaxFlatten;
 		float3 padIceClock;

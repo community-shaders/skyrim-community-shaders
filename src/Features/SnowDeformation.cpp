@@ -319,6 +319,8 @@ SnowDeformation::SettingsGPU SnowDeformation::GetCommonBufferData(bool a_inWorld
 	data.ProjSnowEnable = (settings.EnableSnowDeformation && shellSnowDiffuseSRV) ? 1.0f : 0.0f;
 	data.SnowSpecularLevel = snowSpecularLevel;
 	data.LandRecolorLumLo = kLandRecolorLumLo;
+	if (a_inWorld)
+		data.LODLandProofFrame = RefreshLodLandProof();
 	if (globals::state->isMapMenuOpen) {
 		data.LODReplaceEnable = 0.0f;
 		data.ProjSnowEnable = 0.0f;
@@ -580,6 +582,8 @@ void SnowDeformation::PrepassSimulation()
 
 	ID3D11ShaderResourceView* deformationSRV = GetDeformationSRV();
 	context->PSSetShaderResources(101, 1, &deformationSRV);
+	// The far land draws whether or not the passes below run this frame.
+	BindLodLandProof(context);
 	EnsureShellSnowTextures();
 	// EnsureShellSnowTextures may have just created the set.
 	snowSetBoundFrame = UINT32_MAX;

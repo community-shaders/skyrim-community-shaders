@@ -251,7 +251,7 @@ public:
 		float SnowSpecularLevel;
 		float LandRecolorLumLo;
 
-		DirectX::XMINT4 padPrintRect;
+		float4 LODLandProofFrame;
 
 		float padParallaxFlatten;
 		float padIceClock[3];
@@ -846,6 +846,24 @@ public:
 
 	/** @brief Registers the texture set a land texture is drawn with (the season's swap when one is active) and returns its registry index, or kNoLandTexture for an absent one. Implemented in SnowDeformation/TerrainData.cpp. */
 	uint16_t RegisterLandTexture(RE::TESLandTexture* a_landTexture);
+
+	/** @brief True when the land texture's resolved depth makes it snow; reads the same rules as RegisterLandTexture without entering it in the registry. Implemented in SnowDeformation/TerrainData.cpp. */
+	bool LandTextureCarriesSnow(RE::TESLandTexture* a_landTexture);
+
+	/** @brief PS slot of the far land's snow map, read by the LOD land recolor. Mirror in SnowDeformation.hlsli. */
+	static constexpr UINT kLodLandProofSlot = 107;
+	/**
+	 * @brief Keeps the far land's snow map current and returns its frame for the shared buffer.
+	 *
+	 * The map holds the share of snow land textures over the worldspace whose LOD land is drawn, read on a worker
+	 * from the LAND records of the active plugins. It is read again when the worldspace or the set of snow land
+	 * textures changes. Implemented in SnowDeformation/LandProof.cpp.
+	 *
+	 * @return World xy of the map's corner and one over its extent; zero while there is no map for this worldspace.
+	 */
+	float4 RefreshLodLandProof();
+	/** @brief Binds the far land's snow map for the frame's LOD land draws. Implemented in SnowDeformation/LandProof.cpp. */
+	void BindLodLandProof(ID3D11DeviceContext* a_context);
 
 	/** @brief Re-resolves every non-overridden texture against the current class depths. Call after the class sliders or the whole settings block move. Implemented in SnowDeformation/TerrainData.cpp. */
 	void RefreshLandTextureDepths();

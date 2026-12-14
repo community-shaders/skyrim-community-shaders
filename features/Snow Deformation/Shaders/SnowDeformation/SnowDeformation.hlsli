@@ -7,6 +7,7 @@ namespace SnowDeformation
 	Texture2D<float4> HorizonSnowNormal : register(t23);
 	Texture2D<float> WaterWindow : register(t75);
 	Texture2D<float4> HorizonSnowRmaos : register(t68);
+	Texture2D<float> LODLandProof : register(t107);
 
 	bool UnderWater(float3 absWorld)
 	{
