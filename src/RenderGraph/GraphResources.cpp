@@ -6,6 +6,7 @@
 #include "Globals.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/BuildManager.h"
+#include "RenderGraph/DxgiFormats.h"
 #include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Engine/Engine.h"
@@ -19,7 +20,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/TextureShape.h"
 #include "Utils/D3D.h"
-#include "RenderGraph/DxgiFormats.h"
+#include "Vram/OwnImages.h"
 
 #include <ORGModuleServices/TexelEncoding.h>
 #include <OpenRenderGraph/Host/HostAccess.h>
@@ -337,7 +338,7 @@ namespace GraphResources
 			if (a_concurrent)
 				desc.queueSharing = rhi::QueueSharing::Concurrent;
 			TwinExportImage made;
-			if (org::host::Device(*RenderGraphRuntime::Get().Host()).CreateCommittedResource(desc, made.image) != rhi::Result::Ok || !made.image)
+			if (Vram::CreateOwnImage(org::host::Device(*RenderGraphRuntime::Get().Host()), desc, made.image) != rhi::Result::Ok || !made.image)
 				throw std::runtime_error("the image could not be created");
 			made.wrap = RenderGraph::WrapOf(a_shape);
 			made.graphDesc = RenderGraph::DescribeTexture(ContentLifetimeOf(a_lifetime), a_shape, views, RenderGraph::ImageEntries::PerMip);

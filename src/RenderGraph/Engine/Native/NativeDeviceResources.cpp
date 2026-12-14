@@ -2,6 +2,7 @@
 // host-made), staging textures, buffers and their first contents, and following graph-owned textures to new images.
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
+#include "Vram/OwnImages.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
@@ -340,6 +341,9 @@ namespace RenderGraph::Engine::Native
 				return E_FAIL;
 			}
 			record->shape.viewFormat = viewFormat;
+			rhi::ResourceAllocationInfo allocation{};
+			Rhi().GetResourceAllocationInfo(&desc, 1, &allocation);
+			record->committedBytes.store(allocation.sizeInBytes, std::memory_order_release);
 
 			if (exempt) {
 				record->readyValue = InitializeShaderRead(*record, a_request, format, mips, layers, depth);
@@ -1045,7 +1049,9 @@ namespace RenderGraph::Engine::Native
 				std::lock_guard guard(registry.lock);
 				if (!registry.live.contains(a_owner))
 					return;
-				texture = static_cast<const NativeResource*>(a_owner)->graphOwned;
+				auto* record = static_cast<NativeResource*>(const_cast<void*>(a_owner));
+				record->debugName = a_name;
+				texture = record->graphOwned;
 			}
 			if (texture && texture->GetName().starts_with("cs.native."))
 				texture->SetName(fmt::format("{} ({})", a_name, texture->GetName()));
@@ -1188,5 +1194,24 @@ namespace RenderGraph::Engine::Native
 					complete ? "" : ", entries were lost so every tracked texture was checked");
 			}
 		}
+	}
+
+	std::vector<Vram::OwnImage> OwnImages()
+	{
+		std::vector<Vram::OwnImage> images;
+		auto& registry = GetRegistry();
+		std::lock_guard guard(registry.lock);
+		for (const void* live : registry.live) {
+			const auto& record = *static_cast<const NativeResource*>(live);
+			const auto bytes = record.committedBytes.load(std::memory_order_acquire);
+			if (!bytes)
+				continue;
+			const auto& shape = record.shape;
+			images.push_back({ record.debugName.empty() && record.name.starts_with("Native::") ? std::string() : record.debugName.empty() ? record.name :
+																																			record.debugName,
+				fmt::format("{}x{}x{} mips {} layers {} format {}", shape.width, shape.height, shape.depth, shape.mips, shape.layers, static_cast<int>(shape.format)),
+				bytes });
+		}
+		return images;
 	}
 }

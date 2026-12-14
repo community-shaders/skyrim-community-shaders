@@ -16,6 +16,11 @@
 
 #include <winrt/base.h>
 
+namespace Vram
+{
+	struct OwnImage;
+}
+
 struct DxvkOrgImportDeviceInfo;
 struct DxvkOrgInteropDeviceInfo;
 struct DxvkOrgInteropResourceInfo;
@@ -292,6 +297,12 @@ namespace RenderGraph::Engine::Native
 	 */
 	bool EmitCommands(void (*a_record)(void*, rhi::CommandList&), void* a_user, const rhi::TimelinePoint* a_waits, std::uint32_t a_waitCount,
 		const rhi::TimelinePoint* a_signals, std::uint32_t a_signalCount, const char* a_label);
+
+	/**
+	 * @brief The live images native mode made outside ORG's tracked resources, each with a memory allocation of its own, for the memory
+	 * reports. One without a debug name has an empty name. Any thread.
+	 */
+	std::vector<Vram::OwnImage> OwnImages();
 
 	/**
 	 * @name Texture streaming shells, as DXVK's dxvkStream* exports. A shell is a storage-less texture whose window the streamer sets.

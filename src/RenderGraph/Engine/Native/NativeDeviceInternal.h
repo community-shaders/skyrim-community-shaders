@@ -149,6 +149,8 @@ namespace RenderGraph::Engine::Native
 			std::shared_ptr<org::PixelBuffer> graphOwned;
 			rhi::ResourcePtr resource;
 			std::string name;
+			std::string debugName;                      // under the registry's lock: the last name D3D11 code gave it
+			std::atomic<uint64_t> committedBytes{ 0 };  // an image's own allocation, set once its shape is
 			VkBuffer vkBuffer = VK_NULL_HANDLE;
 			VkDeviceSize offset = 0;  // where the buffer starts in vkBuffer (a packed D3D12 buffer shares its resource)
 			VkDeviceAddress address = 0;  // 0 when the buffer has none

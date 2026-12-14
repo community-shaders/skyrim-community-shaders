@@ -9,14 +9,15 @@
 
 #include "Globals.h"
 #include "RenderGraph/DxvkImageImport.h"
-#include "RenderGraph/ImageRegistry.h"
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/ImageRegistry.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
 #include "Utils/D3D.h"
 #include "Vram/Debug.h"
+#include "Vram/OwnImages.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Runtime.h>
@@ -163,7 +164,7 @@ namespace RenderGraph::Engine::Textures
 			auto& runtime = RenderGraphRuntime::Get();
 			auto* host = runtime.Host();
 			const auto desc = RenderGraph::ImageDescOf(rhi::ContentLifetime::Persistent, a_info, a_format, a_info.name.c_str());
-			if (org::host::Device(*host).CreateCommittedResource(desc, a_record->image) != rhi::Result::Ok || !a_record->image)
+			if (Vram::CreateOwnImage(org::host::Device(*host), desc, a_record->image) != rhi::Result::Ok || !a_record->image)
 				return "BasicRHI could not create the image";
 			a_texture = runtime.WrapTexture(a_record->image.Get(), a_wrap, a_out, a_info.name.c_str(), a_info.initialData);
 			if (!a_texture) {

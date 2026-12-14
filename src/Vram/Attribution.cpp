@@ -73,8 +73,8 @@ namespace Vram
 
 	std::string OwnerFromOrgName(std::string_view a_name)
 	{
-		// The graph's own ("org.staged-uploads", "UploadManager page").
-		if (a_name.starts_with("org.") || a_name.starts_with("UploadManager"))
+		// The graph's own ("org.staged-uploads", "ORG frame arena", "UploadManager page").
+		if (a_name.starts_with("org.") || a_name.starts_with("ORG ") || a_name.starts_with("UploadManager"))
 			return "ORG/Internal";
 		// The engine's resources on the graph ("Engine::TriShape VB", "Engine::Skin bones"): by their kind, the name's first word.
 		if (constexpr std::string_view kEngine = "Engine::"; a_name.starts_with(kEngine)) {

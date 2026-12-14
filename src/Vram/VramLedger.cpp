@@ -6,6 +6,7 @@
 
 #include "Globals.h"
 #include "RenderGraph/DxvkOrgInterop.h"
+#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Textures/EngineTextures.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Revision.h"
@@ -14,15 +15,17 @@
 #include "Vram/Debug.h"
 #include "Vram/DxvkMemory.h"
 #include "Vram/OrgMemory.h"
+#include "Vram/OwnImages.h"
 #include "Vram/ProcessMemory.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
 
-#include <OpenRenderGraph/Host/HostAccess.h>
-#include <Render/RenderGraph/RenderGraph.h>
-#include <Render/MemoryIntrospectionAPI.h>
-#include <Render/Runtime/IStatisticsService.h>
 #include <OpenRenderGraph/DeviceMemory.h>
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/MemoryIntrospectionAPI.h>
+#include <Render/RenderGraph/RenderGraph.h>
+#include <Render/Runtime/IStatisticsService.h>
+#include <Resources/MemoryGroup.h>
 #include <Resources/Relocation.h>
 #include <Resources/RelocationRecord.h>
 
@@ -59,6 +62,8 @@ namespace Vram
 			bool hasLedger = false;
 			std::uint64_t ledgerBytes = 0;        // device-local vkAllocateMemory, exact (BasicRHI's live ledger)
 			std::uint64_t ledgerSystemBytes = 0;  // the same ledger's system memory
+			// Device-local memory no vkAllocateMemory shows, by what it is for: the driver's own report. Empty without it.
+			std::vector<std::pair<std::string, std::uint64_t>> driver;
 		};
 
 		// This DLL's file name, lower case: frames in it are CS's.
@@ -176,6 +181,50 @@ namespace Vram
 					row.flags = kRowNotCounted | kRowInternal;
 					a_part.rows.push_back(std::move(row));
 				}
+		}
+
+		/** @brief The images made with memory of their own: the ledger counts them, and no tracked resource does. */
+		void AppendOwnImages(OrgPart& a_part)
+		{
+			auto images = OwnImages();
+			std::ranges::move(RenderGraph::Engine::Native::OwnImages(), std::back_inserter(images));
+			for (auto& image : images) {
+				Row row;
+				row.owner = OwnerFromOrgName(image.name);
+				if (row.owner.empty())
+					row.owner = OwnerFromD3DName(image.name);
+				if (row.owner.empty()) {
+					row.owner = "Unattributed/Own images";
+					row.flags |= kRowUnattributed;
+				}
+				row.name = image.name.empty() ? "(unnamed image)" : std::move(image.name);
+				row.detail = std::move(image.detail);
+				row.type = "Texture";
+				row.source = "ORG";
+				row.category = "ORG/Committed texture";
+				row.bytes = image.bytes;
+				a_part.rows.push_back(std::move(row));
+			}
+		}
+
+		/** @brief The driver's device memory report without "device memory", which is the ledger's. */
+		void ReadDriverReport(OrgPart& a_part)
+		{
+			auto* host = RenderGraphRuntime::Get().Host();
+			if (!host)
+				return;
+			const auto device = org::host::Device(*host);
+			const auto objects = device.DriverObjectStats();
+			if (!objects.memoryReport || !vkGetPhysicalDeviceMemoryProperties)
+				return;
+			VkPhysicalDeviceMemoryProperties memory{};
+			vkGetPhysicalDeviceMemoryProperties(rhi::vulkan::get_physical_device(device), &memory);
+			for (std::uint32_t i = 0; i < objects.reportEntries; ++i) {
+				const auto& entry = objects.report[i];
+				if (entry.heapIndex < memory.memoryHeapCount && (memory.memoryHeaps[entry.heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) &&
+					std::string_view(entry.objectType) != "device memory")
+					a_part.driver.emplace_back(fmt::format("{} ({})", entry.objectType, entry.count), entry.bytes);
+			}
 		}
 
 		const char* OrgType(rhi::ResourceType a_type)
@@ -384,15 +433,25 @@ namespace Vram
 			return true;
 		}
 
+		/** @brief Whether ORG made the label for one of its memory groups ("[Mapped]", "scope [PerFrame]"): a tracked buffer's. */
+		bool IsGroupLabel(std::string_view a_label)
+		{
+			for (const auto group : { org::MemoryGroup::PerFrame, org::MemoryGroup::Mapped, org::MemoryGroup::MappedLarge })
+				if (a_label.ends_with(fmt::format("[{}]", org::MemoryGroupName(group))))
+					return true;
+			return false;
+		}
+
 		/**
-		 * @brief ORG's allocator by owner label, as rows. A label is set only by host code that allocates outside ORG's tracked resources
-		 * (org::memory::CreateAllocatedResource: texture streaming's windows), so a labelled row counts: no tracked row has those bytes.
-		 * The unlabelled row is ORG's own memory, which the tracked rows and the "not tracked" residual already account for: listed only.
+		 * @brief ORG's allocator by owner label, as rows. Host code that allocates outside ORG's tracked resources
+		 * (org::memory::CreateAllocatedResource: texture streaming's windows) sets a label, and such a row counts: no tracked row has those
+		 * bytes. ORG's memory groups label their buffers too, which are tracked: listed only. The unlabelled row is ORG's own memory,
+		 * which the tracked rows and the "not tracked" residual already account for: listed only.
 		 */
 		void AppendOrgOwners(OrgPart& a_part)
 		{
 			for (const auto& owner : Org::ReadOwners()) {
-				const bool labelled = !owner.label.empty();
+				const bool counted = !owner.label.empty() && !IsGroupLabel(owner.label);
 				for (const bool video : { true, false }) {
 					const auto bytes = video ? owner.videoBytes : owner.systemBytes;
 					if (!bytes)
@@ -409,7 +468,7 @@ namespace Vram
 						row.heapIndex = 1;  // system memory (UseOrgHeaps); video rows go to heap 0 with ORG's other rows
 					if (!video && owner.spilledBytes)
 						row.detail = fmt::format("{:.1f} MB spilled from video memory", MiB(owner.spilledBytes));
-					row.flags = labelled ? 0u : (kRowNotCounted | kRowInternal);
+					row.flags = counted ? 0u : (kRowNotCounted | kRowInternal);
 					a_part.rows.push_back(std::move(row));
 				}
 			}
@@ -462,10 +521,13 @@ namespace Vram
 				orgAllocated = a_org.blockBytes + orgOutside;
 			}
 			// The ledger is exact: what tracked resources and the allocator's slack leave of it is untracked.
+			std::int64_t orgOver = 0;
 			if (a_org.hasLedger) {
 				orgAllocated = a_org.ledgerBytes;
 				orgOutside = 0;
-				orgUntracked = Clamp(Signed(a_org.ledgerBytes) - Signed(orgCounted) - Signed(orgSlack));
+				const auto left = Signed(a_org.ledgerBytes) - Signed(orgCounted) - Signed(orgSlack);
+				orgUntracked = Clamp(left);
+				orgOver = -left;
 			}
 
 			if (anyHeap)
@@ -508,7 +570,8 @@ namespace Vram
 					if (a_org.allocatorValid)
 						lines.push_back({ "Allocator slack", orgSlack, Kind::Residual, 2, "free space in the allocator's blocks" });
 					lines.push_back({ "Allocations not tracked", orgUntracked, Kind::Residual, 2,
-						a_org.hasLedger ? "device memory no tracked resource claims (in native mode, the engine's textures and buffers); the list's ORG/Device memory rows give each site" :
+						orgOver > 0     ? fmt::format("the rows above claim {:.1f} MB more than was allocated: some memory is counted twice", MiB(Clamp(orgOver))) :
+						a_org.hasLedger ? "device memory no resource claims (descriptor heaps, buffers made outside the graph); the list's ORG/Device memory rows give each site" :
 										  "allocator allocations without a tracked resource (descriptor heaps, scratch, ...); CS_VRAM_DEBUG lists them" });
 					if (orgOutside)
 						lines.push_back({ "Tracked outside the allocator", orgOutside, Kind::Attributed, 2, "committed resources" });
@@ -521,6 +584,8 @@ namespace Vram
 				lines.push_back({ "Not accounted by DXVK or ORG", Clamp(opaque), Kind::Opaque, 1,
 					opaque < 0 ? fmt::format("DXVK and ORG account for {:.1f} MB more than the driver reports", MiB(Clamp(-opaque))) :
 								 "swapchain, pipelines, descriptor and query pools, the driver's own, other APIs in the process" });
+				for (const auto& [what, bytes] : a_org.driver)
+					lines.push_back({ "Driver: " + what, bytes, Kind::Opaque, 2, "from the driver's device memory report; part of the line above" });
 			}
 			return lines;
 		}
@@ -586,8 +651,12 @@ namespace Vram
 			auto org = ReadOrg();
 			snapshot.hasOrg = org.present;
 			snapshot.debug = Debug::Enabled();
-			if (org.present)
+			if (org.present) {
 				ReadOrgLedger(org);
+				if (org.hasLedger)
+					AppendOwnImages(org);
+				ReadDriverReport(org);
+			}
 			snapshot.orgSource = Org::Selected() && UseOrgHeaps(snapshot);
 			if (snapshot.orgSource && org.present)
 				AppendOrgOwners(org);
