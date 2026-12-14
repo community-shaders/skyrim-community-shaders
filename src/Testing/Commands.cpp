@@ -2571,8 +2571,9 @@ namespace Testing
 					return false;
 				});
 
-			// Waits: "shaders" (the compile queue is empty); "signal:<name>" is built in (WaitHolds).
+			// Waits: "shaders" (the compile queue is empty); "capture-done" (the last "capture" is packaged); "signal:<name>" is built in (WaitHolds).
 			RegisterWait("shaders", [] { return !SIE::ShaderCache::Instance().IsCompiling(); });
+			RegisterWait("capture-done", [] { return DCLF::Capture::GetStatus().phase == DCLF::Capture::Phase::Idle; });
 		}
 	}
 
