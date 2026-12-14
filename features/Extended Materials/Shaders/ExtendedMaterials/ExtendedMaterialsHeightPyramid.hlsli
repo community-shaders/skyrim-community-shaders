@@ -70,11 +70,12 @@ namespace ExtendedMaterials
 		return exp2(max(log2Dims.x, log2Dims.y) - max(mip, 0.0));
 	}
 
-	/// Coarsest level the trace needs: the one where the whole ray spans about one cell.
-	inline uint PyramidStartLevel(float2 rayUV, uint minLevel)
+	/// Coarsest level a trace over `levels` bounds levels of `baseCells` level-0 cells per UV
+	/// needs: the one where the whole ray spans about one cell.
+	inline uint PyramidStartLevelOf(float2 rayUV, uint minLevel, uint baseCells, uint levels)
 	{
-		const float cells = max(abs(rayUV.x), abs(rayUV.y)) * PyramidBaseCells;
-		return (uint)clamp(ceil(log2(max(cells, 1.0))), (float)minLevel, (float)(PyramidLevels - 1));
+		const float cells = max(abs(rayUV.x), abs(rayUV.y)) * baseCells;
+		return (uint)clamp(ceil(log2(max(cells, 1.0))), (float)minLevel, (float)(levels - 1));
 	}
 
 	// ---- Soft shadow ray ----

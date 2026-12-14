@@ -100,6 +100,7 @@ namespace Permutation
 		static const int THLand5HasDisplacement = (1 << 5);
 		static const int THLandHasDisplacement = (1 << 9);
 		static const int TVMeshVariation = (1 << 10);
+		static const int TerrainNoBlend = (1 << 11);  // the mesh opts out of Terrain Blending
 	}
 
 	cbuffer PerShader : register(b4)

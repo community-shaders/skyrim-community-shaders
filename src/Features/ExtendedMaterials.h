@@ -2,6 +2,9 @@
 
 #include "Buffer.h"
 #include "ExtendedMaterials/HeightPyramidCache.h"
+#include "ExtendedMaterials/LodTerrain.h"
+#include "ExtendedMaterials/TerrainVT.h"
+#include "ExtendedMaterials/TerrainVTBake.h"
 
 struct ExtendedMaterials : Feature
 {
@@ -46,12 +49,31 @@ struct ExtendedMaterials : Feature
 
 	/** @brief Draws the ImGui settings UI for complex material, parallax, and shadow options. */
 	virtual void DrawSettings() override;
+	virtual bool HasDebugSection() const override { return true; }
+	virtual void DrawDebugSection() override;
 
-	/** @brief Creates the height pyramid array (HeightPyramidCache). */
+	/** @brief Creates the height pyramid array, the height cache, the LOD terrain and the terrain virtual texture resources. */
 	virtual void SetupResources() override;
 
-	/** @brief Drops the height pyramid build shaders so they recompile on next use. */
+	/**
+	 * @brief Moves the LOD terrain window and uploads its finished work (LodTerrain::Update), reads back
+	 * the terrain virtual texture's feedback and evicts its pages over LOD cells that finished loading.
+	 */
+	virtual void EarlyPrepass() override;
+
+	/** @brief Drops the height pyramid and terrain virtual texture shaders so they recompile on next use. */
 	virtual void ClearShaderCache() override;
+
+	/**
+	 * @brief Defines EM_TERRAIN_VT while TerrainVTActive(); without it landscape shaders blend their layers directly.
+	 */
+	virtual std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override;
+
+	/**
+	 * @brief True while the terrain virtual texture has its resources and LOD terrain data, and Terrain Blending (which
+	 * supplies the passes the bake replays, and then blends objects through the RVT) is on.
+	 */
+	bool TerrainVTActive() const;
 
 	/**
 	 * @brief Resolves the current Lighting draw's height textures to height pyramid slices,
@@ -63,6 +85,20 @@ struct ExtendedMaterials : Feature
 	void PrepareHeightPyramids(ID3D11DeviceContext* context);
 
 	HeightPyramidCache heightPyramids;
+
+	/**
+	 * @brief Bakes the terrain virtual texture pages from the terrain passes Terrain Blending collected.
+	 * @param passes The terrain passes drawn this frame.
+	 * @param draw Draws passes[index] through the engine.
+	 * @note Render thread, before the terrain passes draw (TerrainBlending::RenderTerrainBlendingPasses).
+	 */
+	void BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw);
+
+	LodTerrain lodTerrain;
+
+	TerrainVT terrainVT;
+
+	TerrainVTBake terrainVTBake;
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;

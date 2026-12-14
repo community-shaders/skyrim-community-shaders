@@ -355,8 +355,6 @@ void HeightPyramidCache::Build(ID3D11DeviceContext* context, ID3D11ShaderResourc
 	buildCB->Update(BuildCB{ channel, 0, slice, 0 });
 	context->CSSetShader(passCS[2].get(), nullptr, 0);
 	context->Dispatch(groups(kPyramidWidth), groups(kPyramidHeight), 1);
-
-	++buildCount;
 }
 
 void HeightPyramidCache::Bind(ID3D11DeviceContext* context) const
@@ -365,12 +363,4 @@ void HeightPyramidCache::Bind(ID3D11DeviceContext* context) const
 		return;
 	ID3D11ShaderResourceView* srv = pyramids->srv.get();
 	context->PSSetShaderResources(kTextureSlot, 1, &srv);
-}
-
-size_t HeightPyramidCache::GetResidentCount() const
-{
-	if (!registry)
-		return 0;
-	const std::scoped_lock lock(registry->mutex);
-	return registry->entries.size();
 }

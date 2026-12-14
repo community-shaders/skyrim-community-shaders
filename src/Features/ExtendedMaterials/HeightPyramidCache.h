@@ -43,12 +43,6 @@ public:
 	/** @brief Binds the array to the pixel shader at kTextureSlot. */
 	void Bind(ID3D11DeviceContext* context) const;
 
-	/** @brief Number of resident pyramids, slice 0 excluded. */
-	size_t GetResidentCount() const;
-
-	/** @brief Total pyramids built since startup. */
-	uint64_t GetBuildCount() const { return buildCount; }
-
 	/** @brief True when pyramids can be built; false leaves every texture on kFullRangeSlice. */
 	bool CanBuild() const;
 
@@ -77,5 +71,4 @@ private:
 	std::unique_ptr<ConstantBuffer> buildCB;
 	winrt::com_ptr<ID3D11ComputeShader> passCS[3];
 	bool shadersFailed = false;
-	uint64_t buildCount = 0;
 };

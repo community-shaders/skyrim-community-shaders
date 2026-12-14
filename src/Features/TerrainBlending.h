@@ -75,6 +75,16 @@ public:
 	bool renderTerrainDepth = false;
 	bool renderAltTerrain = false;
 
+	/**
+	 * True while objects fade into the ground through Extended Materials' terrain virtual texture (TerrainVTActive)
+	 * instead of terrain fading over them by depth: no terrain depth pass, no depth merge, terrain draws opaque.
+	 * Decided once a frame, at the depth prepass.
+	 */
+	bool useTerrainVT = false;
+
+	/** @brief True when terrain fades over objects by depth, so the blended depth textures are current. */
+	bool BlendsDepth() const { return settings.Enabled && !useTerrainVT; }
+
 	RE::NiPoint3 eyePosition;
 
 	struct RenderPass
@@ -100,6 +110,12 @@ public:
 	/** Landscape passes beyond kBlendDistance. They have no separate terrain depth, so every pixel they draw
 	 *  has blend alpha 1, and they are drawn without alpha blending to save the render-target reads. */
 	std::vector<RenderPass> farTerrainRenderPasses;
+	/** Frame the pass lists were collected in (State::frameCount). */
+	uint passesFrame = 0;
+
+	/** @brief Clears pass lists collected in an earlier frame: a world render that never reached the
+	 *  terrain draw leaves them behind, and their geometry may have unloaded since (a cell change). */
+	void DropStalePasses();
 
 	/** @brief Applies terrain-specific vertex shader overrides and render target swaps during depth rendering. */
 	void TerrainShaderHacks();

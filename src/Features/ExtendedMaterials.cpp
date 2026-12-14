@@ -1,10 +1,12 @@
 #include "ExtendedMaterials.h"
 #include "../I18n/I18n.h"
 
+#include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "TruePBR.h"
+#include "Utils/DebugSection.h"
 
 #define I18N_KEY_PREFIX "feature.extended_materials."
 
@@ -72,6 +74,25 @@ void ExtendedMaterials::DrawSettings()
 	}
 }
 
+void ExtendedMaterials::DrawDebugSection()
+{
+	Util::DebugSection section;
+	if (!section)
+		return;
+
+	const auto& k = terrainVT.shown;
+	ImGui::SeparatorText(T(TKEY("terrain_vt"), "Terrain Virtual Texture"));
+	ImGui::Text(T(TKEY("vt_tiles"), "Tiles: %u used, %u ready of %u"), k.tilesUsed, k.tilesReady, TerrainVT::kTilesX * TerrainVT::kTilesY);
+	ImGui::Text(T(TKEY("vt_window"), "Last window: %u frames, %u readbacks, %u pages requested, %u pending"), k.frames, k.readbacks, k.requested, k.pending);
+	ImGui::Text(T(TKEY("vt_bakes"), "Bakes: %u taken, %u finished, %u incomplete, %u skipped, %u allocation failures"), k.taken, k.finished, k.incomplete, k.skipped, k.allocFailed);
+	ImGui::Text(T(TKEY("vt_evictions"), "Evictions: %u LRU, %u stale by rectangle, %u by reset, %u live entries cleared"), k.lruEvicted, k.rectEvicted, k.allEvicted, k.entriesCleared);
+	ImGui::Text(T(TKEY("vt_cells"), "Loaded-cell changes: %u, LOD cell uploads: %u"), k.cellChanges, k.lodUploads);
+	std::string perMip;
+	for (const uint32_t n : k.requestedPerMip)
+		perMip += std::to_string(n) + " ";
+	ImGui::Text(T(TKEY("vt_per_mip"), "Requests per mip: %s"), perMip.c_str());
+}
+
 #undef I18N_KEY_PREFIX
 
 void ExtendedMaterials::LoadSettings(json& o_json)
@@ -92,11 +113,49 @@ void ExtendedMaterials::RestoreDefaultSettings()
 void ExtendedMaterials::SetupResources()
 {
 	heightPyramids.SetupResources();
+	lodTerrain.SetupResources();
+	terrainVT.SetupResources();
+	terrainVTBake.SetupResources();
+}
+
+void ExtendedMaterials::EarlyPrepass()
+{
+	lodTerrain.Update();
+	terrainVT.Update();
+	// A LOD cell that finished loading changes the LOD background of the pages over it.
+	for (const auto& [x, y] : lodTerrain.TakeUploadedCells()) {
+		constexpr float kCell = 4096.0f;
+		++terrainVT.counters.lodUploads;
+		terrainVT.InvalidateWorldRect(x * kCell, y * kCell, (x + 1) * kCell, (y + 1) * kCell);
+	}
 }
 
 void ExtendedMaterials::ClearShaderCache()
 {
 	heightPyramids.ClearShaderCache();
+	terrainVT.ClearShaderCache();
+	terrainVTBake.ClearShaderCache();
+}
+
+std::vector<std::pair<std::string_view, std::string_view>> ExtendedMaterials::GetShaderDefineOptions()
+{
+	std::vector<std::pair<std::string_view, std::string_view>> options;
+	if (TerrainVTActive())
+		options.emplace_back("EM_TERRAIN_VT", "");
+	return options;
+}
+
+bool ExtendedMaterials::TerrainVTActive() const
+{
+	const auto& terrainBlending = globals::features::terrainBlending;
+	return terrainVT.Enabled() && !lodTerrain.Failed() && terrainBlending.loaded && terrainBlending.settings.Enabled;
+}
+
+void ExtendedMaterials::BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw)
+{
+	// What a page holds depends on these: the blend, the parallax gate of the height blend and the TruePBR encoding.
+	const uint64_t contentKey = (settings.EnableHeightBlending ? 1ull : 0ull) | (settings.EnableParallax ? 2ull : 0ull) | (settings.EnableTerrain ? 4ull : 0ull);
+	terrainVTBake.Bake(terrainVT, lodTerrain, passes, contentKey, draw);
 }
 
 void ExtendedMaterials::PrepareHeightPyramids(ID3D11DeviceContext* context)
@@ -108,7 +167,6 @@ void ExtendedMaterials::PrepareHeightPyramids(ID3D11DeviceContext* context)
 
 	using Technique = SIE::ShaderCache::LightingShaderTechniques;
 	using Flag = SIE::ShaderCache::LightingShaderFlags;
-	using ExtraFeature = State::ExtraFeatureDescriptors;
 
 	const uint32_t descriptor = state->currentPixelDescriptor;
 	const Technique technique = SIE::ShaderCache::GetLightingTechnique(descriptor);
@@ -119,25 +177,8 @@ void ExtendedMaterials::PrepareHeightPyramids(ID3D11DeviceContext* context)
 
 	// Sources this draw does not resolve stay on slice 0 (full range).
 	uint16_t slices[8]{};
-	if (technique == Technique::MTLand || technique == Technique::MTLandLODBlend) {
-		// Mirrors LANDSCAPE_PARALLAX_ENABLED and the per-layer fetch selection in
-		// ExtendedMaterialsTerrain.hlsli (EM_TERRAIN_LAYER_BOUNDS).
-		const uint32_t extra = permutation.ExtraFeatureDescriptor;
-		const bool thDisplacement = (extra & static_cast<uint32_t>(ExtraFeature::THLandHasDisplacement)) != 0;
-		const bool enabled = truePbr ? settings.EnableParallax : (settings.EnableTerrain || (settings.EnableParallax && thDisplacement));
-		if (enabled) {
-			auto& terrainHelper = globals::features::terrainHelper;
-			for (uint32_t layer = 0; layer < 6; ++layer) {
-				if (truePbr) {
-					slices[layer] = heightPyramids.Acquire(globals::features::truePBR.GetLandscapeDisplacementSRV(layer), 0);
-				} else if (terrainHelper.loaded && (extra & (1u << layer)) != 0) {
-					slices[layer] = heightPyramids.Acquire(terrainHelper.GetDisplacementSRV(layer), 0);
-				} else {
-					slices[layer] = heightPyramids.Acquire(boundSRV(layer), 3);
-				}
-			}
-		}
-	} else {
+	// Landscape parallax traces the terrain virtual texture's height layer, so landscape draws resolve no pyramids.
+	if (technique != Technique::MTLand && technique != Technique::MTLandLODBlend) {
 		if (settings.EnableParallax) {
 			if (truePbr) {
 				slices[0] = heightPyramids.Acquire(boundSRV(4), 0);
@@ -156,6 +197,13 @@ void ExtendedMaterials::PrepareHeightPyramids(ID3D11DeviceContext* context)
 
 	// Bound for every Lighting draw so no permutation can read an unbound t104.
 	heightPyramids.Bind(context);
+	if (technique == Technique::MTLand || technique == Technique::MTLandLODBlend || technique == Technique::LODLand || technique == Technique::LODLandNoise) {
+		terrainVT.Bind(context);
+	} else if (globals::features::terrainBlending.useTerrainVT) {
+		// Objects fade into the ground through the virtual texture, at the height LodTerrain's LAND data gives.
+		terrainVT.Bind(context);
+		lodTerrain.Bind(context, false);
+	}
 }
 
 bool ExtendedMaterials::HasShaderDefine(RE::BSShader::Type shaderType)

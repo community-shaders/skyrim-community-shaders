@@ -111,7 +111,7 @@ float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, f
 #else  // LANDSCAPE
 
 /// Parallax-displaced UV of the landscape, and the height-blend weights at it.
-float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mipLevels[6], float maxTexDim, float3 viewDir, float3x3 tbn, float noise, DisplacementParams params[6],
+float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mipLevels[6], float3 viewDir, float3x3 tbn, float noise, DisplacementParams params[6],
 	StochasticOffsets sharedOffset,
 	out float2 surfaceHeight,
 	out float weights[6])
@@ -138,15 +138,27 @@ float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mi
 
 	const float2 start = coords + viewDirTS.xy * (0.5 * units.maxHeight);
 	const float2 delta = -viewDirTS.xy * units.maxHeight;
-	bool hit;
-	const float s = TraceParallaxMarchTerrain(start, delta, TerrainPyramidMinLevel(blend, mipLevels[0]), TerrainPyramidTexelsPerUV(blend, mipLevels[0]), hit,
-		input, mipLevels, params, blend, w1, w2, sharedOffset, units.heightNorm, noise);
+	// The terrain virtual texture's height layer is the landscape height field. Without it the surface stays
+	// flat: s = 0.5 lands on coords.
+	bool hit = false;
+	float s = 0.5;
+	[branch] if (terrainParallax.valid)
+	{
+		s = TraceTerrainParallax(TerrainParallaxWorld(start), mul(terrainParallax.uvToWorld, delta), units.heightNorm, noise);
+		hit = true;
+	}
 
 	const float fade = nearBlendToFar * nearBlendToFar;
+	// The crossing is the surface height at the returned UV, so the shadows start from it.
+	terrainParallax.viewHit = hit && fade <= 0.0;
+	terrainParallax.viewHitRaw = (0.5 - s) * rcp(units.heightNorm);
 	surfaceHeight = float2(saturate(1.0 - s), hit ? (1.0 - fade) * smoothstep(0.0, 0.01, units.scale) : 0.0);
 	const float2 resultCoords = lerp(start + delta * s, coords, fade);
-	// Height-blend weights at the displaced point.
+#	if !defined(EM_TERRAIN_VT_LAND)
+	// Height-blend weights at the displaced point. The terrain virtual texture bakes the blend per page,
+	// so its pixels keep the vertex weights.
 	GetTerrainHeightPrepared(noise, input, resultCoords, mipLevels, params, blend, w1, w2, sharedOffset, weights);
+#	endif
 	return resultCoords;
 }
 

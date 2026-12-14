@@ -28,6 +28,9 @@ struct DisplacementParams
 };
 
 #include "ExtendedMaterials/ExtendedMaterialsHeightPyramid.hlsli"
+#if defined(EM_TERRAIN_VT_LAND)
+#	include "ExtendedMaterials/ExtendedMaterialsTerrainVT.hlsli"
+#endif
 
 namespace ExtendedMaterials
 {
@@ -42,21 +45,10 @@ namespace ExtendedMaterials
 	// Bisection steps on a bracketed crossing before the final secant step.
 	static const uint ParallaxTraceBisections = 3;
 
-	// Coarse height-map mip for POM march. Distance bias is applied and floored.
-	// Grazing bias is omitted — it creates discontinuous hits.
-	inline float ComputeParallaxMarchMip(float baseMip, float viewDist)
-	{
-		float m = baseMip + 1.0;
-		m += min(2.0, baseMip * 0.5);
-		float farFloor = viewDist > 0.0 ? lerp(0.0, 3.0, saturate((viewDist - 512.0) * rcp(1536.0))) : saturate(baseMip - 1.0);
-		m = max(m, farFloor);
-		return floor(m);
-	}
-
 	/// Cells the shadow trace may visit at a quality in (0, 1].
 	inline uint ParallaxShadowIterations(float quality)
 	{
-		return (uint)lerp(4.0, 24.0, saturate(quality));
+		return (uint)lerp(4.0, 12.0, saturate(quality));
 	}
 
 	float ScaleDisplacement(float displacement, DisplacementParams params)

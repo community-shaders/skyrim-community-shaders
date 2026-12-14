@@ -10,7 +10,7 @@
 //
 // Traversal (maximum mipmaps, Tevs et al. 2008; quadtree displacement mapping, Drobot 2009):
 // a cell whose maximum the ray clears is skipped whole and the trace steps up a level;
-// otherwise the ray advances to the maximum's plane and steps down. At the finest level the
+// otherwise the ray advances to the maximum's plane and steps down. A walked cell stays at its level. At the finest level the
 // sample footprint allows, the segment is walked with real heights, and a crossing is
 // refined by bisection, then a secant step.
 
@@ -23,7 +23,7 @@
 float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 delta, uint minLevel, float texelsPerUV, out bool hit EM_TRACE_PARAMS)
 {
 	hit = false;
-	const uint startLevel = PyramidStartLevel(delta, minLevel);
+	const uint startLevel = PyramidStartLevelOf(delta, minLevel, PyramidBaseCells, PyramidLevels);
 	uint level = startLevel;
 	float s = 0.0;
 	float sLo = 0.0;
@@ -55,9 +55,9 @@ float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 del
 			continue;
 		}
 
-		// Finest usable level: walk the segment with real heights, about one sample per 1.5 texels.
+		// Finest usable level: walk the segment with real heights, about one sample per 2 texels.
 		const float segmentTexels = (sExit - s) * length(delta) * texelsPerUV;
-		const uint samples = (uint)clamp(ceil(segmentTexels * (1.0 / 1.5)), 1.0, 4.0);
+		const uint samples = (uint)clamp(ceil(segmentTexels * 0.5), 1.0, 4.0);
 		float sPrev = s;
 		// The height here is at most bounds.y, so the ray is at or above the surface.
 		float fPrev = bounds.y - (1.0 - s);
@@ -79,8 +79,8 @@ float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 del
 		}
 		[branch] if (hit) break;
 
+		// Stay at the finest level: on rough relief its neighbour needs walking too, and only a skipped cell climbs.
 		s = sExit + PyramidCellNudge(cellsPerParam);
-		level = min(level + 1, startLevel);
 	}
 
 	[branch] if (!hit) return saturate(s);
@@ -109,7 +109,7 @@ float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 del
 /// jittered point. maxIterations bounds the cells visited; the ray is taken as clear past it.
 float EM_TRACE_CAT(TraceParallaxShadow, EM_TRACE_SUFFIX)(float2 uv0, float h0, ParallaxShadowRay ray, uint minLevel, uint maxIterations, float jitter EM_TRACE_PARAMS)
 {
-	const uint startLevel = PyramidStartLevel(ray.uvPerRise * ray.riseMax, minLevel);
+	const uint startLevel = PyramidStartLevelOf(ray.uvPerRise * ray.riseMax, minLevel, PyramidBaseCells, PyramidLevels);
 	const float clearSlope = 1.0 - ParallaxShadowPenumbra;
 	uint level = startLevel;
 	float t = 0.0;
@@ -148,7 +148,6 @@ float EM_TRACE_CAT(TraceParallaxShadow, EM_TRACE_SUFFIX)(float2 uv0, float h0, P
 		[branch] if (visibility <= 0.0) break;
 
 		t = tExit + PyramidCellNudge(cellsPerParam);
-		level = min(level + 1, startLevel);
 	}
 	return visibility;
 }
