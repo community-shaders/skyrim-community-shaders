@@ -67,11 +67,12 @@ Presets/MyModpack/
 
 ## Stacking scene packs
 
-Packs with CS Presets, form edits or an Effects 11 payload stack: applying one adds it to the enabled scene packs (`enabledScenePackIds` in the `Presets` section of `SettingsUser.json`) instead of replacing the others, and the Scene Manager, weather and location overwrites, form edits and pack-relative file paths read from every enabled pack.
+At most one CS or Effects 11 pack is applied at a time: the **active** pack. Applying another replaces it. The active pack owns the post-processing pipeline, its `sceneControl` and its metadata, and it wins pack-relative file paths.
 
-- Two packs conflict when they set the same scene setting, form record, transition control or `sceneControl` entry to different values, or when both ship an Effects 11 payload, target different pipelines (CS or Effects 11), or are both shipped default packs. Baseline values never cause a conflict; their usual last-applied-wins order applies. Applying a conflicting pack asks first, then disables the packs it conflicts with.
-- One enabled pack is the **active** pack: it owns the post-processing pipeline, its `sceneControl` and its metadata, and it wins pack-relative file paths. A pack declared `"type": "Baseline"` without an Effects 11 payload is pipeline-neutral: its scene files stack under any pipeline, but it never becomes the active pack or switches the pipeline.
-- **Disable Preset** turns off one pack; if it was the active pack, the next enabled pack that can own the pipeline takes over.
+A pack declared `"type": "Baseline"` without an Effects 11 payload is pipeline-neutral: its CS Presets and form edits stack beside the active pack under any pipeline, but it never becomes the active pack or switches the pipeline. The active pack and the enabled pipeline-neutral packs are kept as `enabledScenePackIds` in the `Presets` section of `SettingsUser.json`, and the Scene Manager, weather and location overwrites, form edits and pack-relative file paths read from all of them.
+
+- Two of these packs conflict when they set the same scene setting, form record, transition control or `sceneControl` entry to different values. Baseline values never cause a conflict; their usual last-applied-wins order applies. Applying a conflicting pack asks first, then disables the packs it conflicts with.
+- **Disable Preset** turns off one pack. Disabling the active pack leaves the pipeline-neutral packs enabled.
 
 ## Default packs
 

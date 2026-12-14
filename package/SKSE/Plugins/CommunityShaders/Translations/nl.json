@@ -5123,6 +5123,7 @@
     "menu.presets.compat_cs_minor_short": "Gemaakt voor CS {required}",
     "menu.presets.compat_features_missing": "Vereiste functie(s) ontbreken: {features}",
     "menu.presets.compat_plugins_missing": "Gemaakt met plug-in(s) die niet in je laadvolgorde staan: {plugins}",
+    "menu.presets.cs_layer_note": "Bij toepassing wordt de CS-presets van dit pakket de actieve scènelaag, ter vervanging van die van het vorige pakket.",
     "menu.presets.disable": "Preset uitschakelen",
     "menu.presets.effects11_library_description": "Preset uit de bibliotheek van Effects11",
     "menu.presets.empty": "Geen presets gevonden. Zet pakketten in de map Presets, installeer Effects 11-presets, of exporteer vanuit Scene Manager.",

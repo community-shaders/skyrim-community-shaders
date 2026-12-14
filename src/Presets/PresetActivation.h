@@ -7,25 +7,18 @@
 #include <map>
 #include <string>
 
-// Mirrors Open Shaders' PresetActivation.h and PresetContent::Describe: scene presets stack unless they set the same address differently.
+// Mirrors Open Shaders' PresetActivation.h and PresetContent::Describe: pipeline-neutral packs stack unless they set the same address differently.
 namespace PresetActivation
 {
 	using Footprint = std::map<std::string, nlohmann::json>;
-	inline constexpr const char* kDefaultAlternative = "exclusive/default-pack";
 
-	/** @brief Whether scene, record or exclusive payloads conflict, independent of Base Settings priority. */
+	/** @brief Whether both set a scene, record or control address to different values; Baseline values never conflict. */
 	inline bool Conflicts(const Footprint& first, const Footprint& second)
 	{
 		for (const auto& [key, value] : first)
-			if (const auto other = second.find(key); !key.starts_with("base/") && other != second.end() && (key.starts_with("exclusive/") || value != other->second))
+			if (const auto other = second.find(key); !key.starts_with("base/") && other != second.end() && value != other->second)
 				return true;
 		return false;
-	}
-
-	/** @brief Marks a shipped default pack as an alternative to the others, so only one of them is composed. */
-	inline void MarkDefaultAlternative(Footprint& footprint, const std::string& id)
-	{
-		footprint[kDefaultAlternative] = id;
 	}
 
 	/** @brief Normalizes payload addresses without narrowing Unicode filenames. */
