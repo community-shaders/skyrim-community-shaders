@@ -87,7 +87,7 @@ namespace TreeShapes
 			std::unordered_set<const void*> trunkShapes;
 			std::vector<CrownTree> trees;
 			std::unordered_map<int64_t, std::vector<int>> treeGrid;
-			std::unordered_set<const void*> crownShapes;
+			std::unordered_map<const void*, std::vector<std::pair<uint32_t, int>>> treesOfShape;  // crown shape -> (group root, index in trees)
 			std::vector<Segment> segments;
 			std::unordered_map<int64_t, std::vector<int>> segmentGrid;
 			uint32_t generation = 0;  // bumped when cards, trees or segments are added, so shapes that follow them rebuild

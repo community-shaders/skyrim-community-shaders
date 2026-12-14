@@ -25,7 +25,7 @@ namespace TreeShapes
 		constexpr float kRetrySeconds = 5.0f;
 		// LOD8 and LOD16 shapes have a world scale of 8 and 16, LOD4 shapes 4
 		constexpr float kFarRingScale = 6.0f;
-		// Leaf pieces are grouped through a grid of their centres with cells this share of the crown radius
+		// Leaf pieces are grouped through a grid of the cells their boxes cover, cells this share of the crown radius
 		constexpr float kGroupCell = 0.16f;
 		// A group wider than this many crown radii spans several trees; its pieces then bend one by one
 		constexpr float kMaxTreeWidth = 2.5f;
@@ -696,7 +696,8 @@ namespace TreeShapes
 				++piece.count;
 			}
 
-			// Pieces whose boxes overlap join one group, found through a grid of their centres
+			// Pieces whose boxes overlap join one group. Each piece goes into every grid cell its box covers, so two
+			// overlapping boxes always share a cell; a piece wider than a tree is checked against every piece instead
 			std::vector<uint32_t> group(pieces.size());
 			std::iota(group.begin(), group.end(), 0u);
 			const auto find = [&](uint32_t a) {
@@ -706,25 +707,39 @@ namespace TreeShapes
 				}
 				return a;
 			};
+			const auto overlaps = [](const Piece& a_a, const Piece& a_b) {
+				return a_a.minX <= a_b.maxX && a_b.minX <= a_a.maxX && a_a.minY <= a_b.maxY && a_b.minY <= a_a.maxY;
+			};
 			const float groupCell = std::max(kGroupCell * crownRadius, 1.0f);
 			const auto groupCellOf = [groupCell](float a_value) { return static_cast<int>(std::floor(a_value / groupCell)); };
-			std::unordered_map<int64_t, std::vector<uint32_t>> centres;
-			for (uint32_t a = 0; a < pieces.size(); ++a)
-				centres[CellKey(groupCellOf(pieces[a].sumX / pieces[a].count), groupCellOf(pieces[a].sumY / pieces[a].count))].push_back(a);
+			std::unordered_map<int64_t, std::vector<uint32_t>> cells;
+			std::vector<uint32_t> widePieces;
 			for (uint32_t a = 0; a < pieces.size(); ++a) {
 				const auto& pa = pieces[a];
-				const int cx = groupCellOf(pa.sumX / pa.count), cy = groupCellOf(pa.sumY / pa.count);
-				for (int dy = -2; dy <= 2; ++dy) {
-					for (int dx = -2; dx <= 2; ++dx) {
-						const auto it = centres.find(CellKey(cx + dx, cy + dy));
-						if (it == centres.end())
-							continue;
-						for (const uint32_t b : it->second) {
-							const auto& pb = pieces[b];
-							if (b != a && pa.minX <= pb.maxX && pb.minX <= pa.maxX && pa.minY <= pb.maxY && pb.minY <= pa.maxY)
-								group[find(b)] = find(a);
+				if (std::max(pa.maxX - pa.minX, pa.maxY - pa.minY) > kMaxTreeWidth * crownRadius) {
+					widePieces.push_back(a);
+					continue;
+				}
+				const int x0 = groupCellOf(pa.minX), x1 = groupCellOf(pa.maxX);
+				const int y0 = groupCellOf(pa.minY), y1 = groupCellOf(pa.maxY);
+				for (int cy = y0; cy <= y1; ++cy) {
+					for (int cx = x0; cx <= x1; ++cx) {
+						auto& cell = cells[CellKey(cx, cy)];
+						// Pieces already in this piece's group need no test
+						const uint32_t rootA = find(a);
+						for (const uint32_t b : cell) {
+							const uint32_t rootB = find(b);
+							if (rootB != rootA && overlaps(pa, pieces[b]))
+								group[rootB] = rootA;
 						}
+						cell.push_back(a);
 					}
+				}
+			}
+			for (const uint32_t w : widePieces) {
+				for (uint32_t b = 0; b < pieces.size(); ++b) {
+					if (b != w && overlaps(pieces[w], pieces[b]))
+						group[find(b)] = find(w);
 				}
 			}
 
@@ -752,8 +767,6 @@ namespace TreeShapes
 			}
 
 			// Each tree follows the card under its crown, or bends from its ground
-			const bool newShape = block.crownShapes.insert(vertices.vertexBuffer).second;
-			bool cardsMissing = false;
 			for (auto& [root, tree] : trees) {
 				const float width = std::max(tree.maxX - tree.minX, tree.maxY - tree.minY);
 				tree.tooWide = width > kMaxTreeWidth * crownRadius;
@@ -767,27 +780,46 @@ namespace TreeShapes
 					tree.random = card->random;
 					tree.scale = card->scale;
 				} else {
-					cardsMissing = true;
 					tree.ground = TreeGround(block, crown, crownRadius);
 					tree.random = TreeRandom(crown.x, crown.y);
 					tree.scale = TreeScaleAt(crown.x, crown.y, crown.top - tree.ground, worldScale);
 				}
 			}
-			// Each crown registers its trees for the trunk segments of this block, once per shape
+			// Each crown registers its trees for the trunk segments of this block once per shape. A rebuild that
+			// finds a different card updates them, so the segments follow the same card as their crown.
+			const auto [registered, newShape] = block.treesOfShape.try_emplace(vertices.vertexBuffer);
+			bool changed = false;
 			if (newShape) {
-				bool added = false;
 				for (const auto& [root, tree] : trees) {
 					if (tree.tooWide)
 						continue;
-					block.treeGrid[CellKey(CellOf(tree.crown.x), CellOf(tree.crown.y))].push_back(static_cast<int>(block.trees.size()));
+					const int index = static_cast<int>(block.trees.size());
+					block.treeGrid[CellKey(CellOf(tree.crown.x), CellOf(tree.crown.y))].push_back(index);
 					block.trees.push_back(tree.crown);
-					added = true;
+					registered->second.emplace_back(root, index);
+					changed = true;
 				}
-				if (added)
-					++block.generation;
+			} else {
+				for (const auto& [root, index] : registered->second) {
+					const auto it = trees.find(root);
+					if (it == trees.end() || it->second.tooWide)
+						continue;
+					auto& stored = block.trees[index];
+					// The same shape rebuilds the same trees; another shape that reused a freed vertex buffer
+					// address does not, and must not change the old shape's trees
+					if (stored.x != it->second.crown.x || stored.y != it->second.crown.y)
+						continue;
+					if (stored.card != it->second.crown.card) {
+						stored.card = it->second.crown.card;
+						changed = true;
+					}
+				}
 			}
-			// Trunk cards or segments drawn later change the trees' feet
-			followsBlock = cardsMissing || std::ranges::any_of(trees, [](const auto& a_tree) { return a_tree.second.tooWide; });
+			if (changed)
+				++block.generation;
+			// Trunk cards and segments drawn later can change the trees' cards and feet. Cards are only ever added,
+			// so the rebuilds settle once the block's trunk shapes are in.
+			followsBlock = true;
 
 			std::vector<const Tree*> treeOfPiece(pieces.size());
 			for (uint32_t a = 0; a < pieces.size(); ++a)
