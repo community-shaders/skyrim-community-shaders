@@ -5667,5 +5667,17 @@
     "ui.table_filter.search_in": "Szukaj w",
     "ui.worldspace_list.add_current": "Dodaj bieżący świat ({name})",
     "ui.worldspace_list.editor_id": "ID edytora świata",
-    "ui.worldspace_list.remove_tooltip": "Usuń z listy"
+    "ui.worldspace_list.remove_tooltip": "Usuń z listy",
+    "feature.horizon_fix.description": "Funkcja integracji Community Shaders dla Horizon Fix",
+    "feature.horizon_fix.horizon_blend_band": "Pas mieszania horyzontu",
+    "feature.horizon_fix.horizon_blend_band_tooltip": "Pas zamglenia HorizonFix, który stapia odległą wodę z niebem przy horyzoncie. Automatycznie wyłączany przez wykładniczą mgłę wysokościową",
+    "feature.horizon_fix.horizon_blend_degrees": "Stopnie mieszania horyzontu",
+    "feature.horizon_fix.horizon_blend_degrees_tooltip": "Jak daleko pas sięga ponad i pod linię horyzontu, w stopniach. 0 nie rysuje pasa. Zastępuje fHorizonBlendDegrees z HorizonFix.ini podczas nadpisywania.",
+    "feature.horizon_fix.name": "Naprawa horyzontu",
+    "feature.horizon_fix.override_horizonfix_settings": "Nadpisz ustawienia HorizonFix",
+    "feature.horizon_fix.override_horizonfix_settings_tooltip": "Używa poniższych opcji zamiast HorizonFix.ini. Gdy odznaczone, HorizonFix działa według własnych ustawień INI.",
+    "feature.horizon_fix.water_skirt_radius": "Promień spódnicy wodnej",
+    "feature.horizon_fix.water_skirt_radius_tooltip": "Jak daleko sięga horyzont wody, w jednostkach gry. Większa wartość kosztuje więcej. Zastępuje fWaterSkirtRadius z HorizonFix.ini podczas nadpisywania.",
+    "feature.horizon_fix.water_skirt_rim_quality": "Jakość krawędzi spódnicy wodnej",
+    "feature.horizon_fix.water_skirt_rim_quality_tooltip": "Jak drobno ztriangulowana jest okrągła zewnętrzna krawędź spódnicy wodnej. Każdy krok zmniejsza o połowę schodki krawędzi i mniej więcej podwaja jej wywołania rysowania. Przydatne tylko wtedy, gdy pas mieszania jest wyłączony. Zastępuje iWaterSkirtRimQuality z HorizonFix.ini podczas nadpisywania."
 }

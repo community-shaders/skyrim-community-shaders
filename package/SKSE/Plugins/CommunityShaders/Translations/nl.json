@@ -5667,5 +5667,17 @@
     "ui.table_filter.search_in": "Zoeken in",
     "ui.worldspace_list.add_current": "Huidige wereldruimte toevoegen ({name})",
     "ui.worldspace_list.editor_id": "Editor-ID wereldruimte",
-    "ui.worldspace_list.remove_tooltip": "Uit de lijst verwijderen"
+    "ui.worldspace_list.remove_tooltip": "Uit de lijst verwijderen",
+    "feature.horizon_fix.description": "Community Shaders-integratiefunctie voor Horizon Fix",
+    "feature.horizon_fix.horizon_blend_band": "Overgangszone horizon",
+    "feature.horizon_fix.horizon_blend_band_tooltip": "De nevelzone van HorizonFix die het verre water op de horizon in de lucht laat overlopen. Wordt automatisch uitgeschakeld door exponentiële hoogtemist",
+    "feature.horizon_fix.horizon_blend_degrees": "Graden overgang horizon",
+    "feature.horizon_fix.horizon_blend_degrees_tooltip": "Hoe ver de zone boven en onder de horizonlijn reikt, in graden. 0 tekent geen zone. Vervangt fHorizonBlendDegrees uit HorizonFix.ini terwijl het overschrijft.",
+    "feature.horizon_fix.name": "Horizon Fix",
+    "feature.horizon_fix.override_horizonfix_settings": "Instellingen van HorizonFix overschrijven",
+    "feature.horizon_fix.override_horizonfix_settings_tooltip": "Gebruik de onderstaande opties in plaats van HorizonFix.ini. Uitgeschakeld gebruikt HorizonFix zijn eigen INI-instellingen.",
+    "feature.horizon_fix.water_skirt_radius": "Straal waterrand",
+    "feature.horizon_fix.water_skirt_radius_tooltip": "Hoe ver de waterhorizon reikt, in spelheden. Grotere waarden kosten meer. Vervangt fWaterSkirtRadius uit HorizonFix.ini terwijl het overschrijft.",
+    "feature.horizon_fix.water_skirt_rim_quality": "Kwaliteit waterrandrand",
+    "feature.horizon_fix.water_skirt_rim_quality_tooltip": "Hoe fijn de cirkelvormige buitenrand van de waterrand wordt onderverdeeld. Elke stap halveert de trapjes van de rand en verdubbelt ruwweg de draw calls. Alleen nuttig als de overgangszone is uitgeschakeld. Vervangt iWaterSkirtRimQuality uit HorizonFix.ini terwijl het overschrijft."
 }
