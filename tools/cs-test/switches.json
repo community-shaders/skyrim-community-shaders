@@ -389,6 +389,7 @@
 			"choices": [
 				"off",
 				"profile",
+				"profile-traced",
 				"memory",
 				"crash"
 			],
