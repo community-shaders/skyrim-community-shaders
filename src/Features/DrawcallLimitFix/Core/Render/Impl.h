@@ -168,6 +168,8 @@ namespace DCLF
 		std::array<std::atomic<bool>, Extensions::kDrawFamilies> familyOwned{};
 		// Families whose last decision waited for pipelines. They are not drawn.
 		std::array<std::atomic<bool>, Extensions::kDrawFamilies> familyWaiting{};
+		// Families whose last decision found nothing to draw. A view that shows their root is complete without them.
+		std::array<std::atomic<bool>, Extensions::kDrawFamilies> familyEmpty{};
 		// The render side's last published family state, and the game half's copy while it decides (one value per decision).
 		std::atomic<std::shared_ptr<const FamilyRenderState>> familyRenderState;
 		std::shared_ptr<const FamilyRenderState> familyInputs;

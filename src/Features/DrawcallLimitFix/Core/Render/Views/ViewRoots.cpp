@@ -11,14 +11,15 @@ namespace DCLF
 {
 	std::uint32_t IndirectDraws::ViewLodRootsOwned(Api::EngineView a_view)
 	{
-		// A root is owned when DCLF's faces draw its family, or when its contribution's rootOwned says so.
+		// A root is owned when DCLF's faces draw its family, when that family has nothing to draw, or when its contribution's
+		// rootOwned says so.
 		if (!ViewDrawable(a_view) || !impl->ViewCovered(a_view))
 			return 0;
 		std::uint32_t owned = 0;
 		const auto& facesOwned = impl->View(a_view).facesOwned;
 		for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f) {
 			const auto root = Extensions::DrawFamilies()[f].contribution.faces.root;
-			owned |= (facesOwned[f] && root < Api::ViewRoot::Count) ? Api::ViewRootBit(root) : 0u;
+			owned |= ((facesOwned[f] || impl->familyEmpty[f]) && root < Api::ViewRoot::Count) ? Api::ViewRootBit(root) : 0u;
 		}
 		const auto& views = Extensions::Views();
 		const Api::ViewRootFrame frame{ a_view };

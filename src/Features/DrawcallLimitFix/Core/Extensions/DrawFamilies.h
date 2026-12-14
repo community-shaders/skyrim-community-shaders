@@ -51,6 +51,8 @@ namespace DCLF::Api
 		DrawFamily family = DrawFamily::Count;
 		// Set by Pipelines when the family can draw something and is waiting for it.
 		bool* waits = nullptr;
+		// Set by decide when the family has nothing to draw, so leaving it out leaves nothing missing.
+		bool* empty = nullptr;
 
 		/**
 		 * @brief For decide. Posts the program source and requests the slot's pipelines.

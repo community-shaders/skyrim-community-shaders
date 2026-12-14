@@ -3101,7 +3101,8 @@ with set phase `kSetReflection` and view bit `kViewReflection`.
 -   **The LOD roots.** The water update notes which LOD roots its `bReflectLOD*` settings ask for (`ReflectionFaces::UpdateLodRoots`:
     `kLodRoots`, LOD land and objects; `kTreeRoot`, LOD trees), from the add-root calls (`0x14052080d` land, `0x140520826` objects,
     `0x14052083f` trees; the sky's is `0x140520854`). These are the cube camera's only roots: no cell root is ever added. A face is drawn
-    once DCLF can draw both kinds (`IndirectDraws::ViewLodRootsOwned`), which the load hold waits for. DCLF draws the faces' sky itself
+    once DCLF can draw both kinds (`IndirectDraws::ViewLodRootsOwned`), which the load hold waits for. A tree LOD family with nothing to
+    draw counts as drawn (`DrawFamilyFrame::empty`): some LOD setups have no tree LOD. DCLF draws the faces' sky itself
     (`Features/Sky`). A sky-object effect in a face is left out, a tap error that names it; the main view's are not the sky family's.
 -   **Programs and pipelines**: `ShaderPrograms::FindForward(vertex, pixel)` (a main pipeline's pulled vertex stage and the colour pixel
     stage without `Deferred`); `FindDrawFamilyForward` (DistantTree with `AlphaTest`). Pipelines resolve from a catalog passed

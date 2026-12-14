@@ -49,8 +49,12 @@ namespace DCLF::Features::TreeLod
 		// DCLF's while there is something to draw, its pipelines are built and the atlas exists. Nothing else draws tree LOD.
 		bool Decide(const Api::DrawFamilyFrame& a_frame)
 		{
-			if (!RenderMirror().Size())
+			// Some LOD setups have no tree LOD at all, drawing their distant trees as object LOD.
+			if (!RenderMirror().Size()) {
+				if (a_frame.empty)
+					*a_frame.empty = true;
 				return false;
+			}
 			// Not ready yet: the family waits. Nobody draws tree LOD for those frames, and a load's hold waits.
 			const bool ready = a_frame.scene && TablesOf(*a_frame.scene) && TreeLodAtlasReady();
 			const bool owned = a_frame.Pipelines(ready);
