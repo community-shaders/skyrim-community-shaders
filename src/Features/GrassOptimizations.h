@@ -181,11 +181,13 @@ private:
 	struct alignas(16) CullBucketEntry
 	{
 		CullBucketCB cull;
-		uint32_t pad0[2]{};
+		// Storm wave time now and last frame, from Grass Collision.
+		float stormTimer = 0.0f;
+		float stormPrevTimer = 0.0f;
 		uint32_t dispatchStart = 0;
 		uint32_t pad1 = 0;
 	};
-	static_assert(sizeof(CullBucketEntry) == 112 && offsetof(CullBucketEntry, dispatchStart) == 104);
+	static_assert(sizeof(CullBucketEntry) == 112 && offsetof(CullBucketEntry, stormTimer) == 96 && offsetof(CullBucketEntry, dispatchStart) == 104);
 
 	/** @brief Sizes the cull dispatch over every CullBucketEntry, matching DispatchParams in GrassCullingCS. */
 	struct alignas(16) CullDispatchCB
