@@ -8,6 +8,7 @@
 #include "RenderGraphRuntimeInternal.h"
 #include "StallProbe.h"
 #include "Vram/BlockTrim.h"
+#include "Vram/Target.h"
 
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Render/FrameArena.h>
@@ -141,19 +142,26 @@ namespace
 	/**
 	* @brief The relocation mover (org::relocation::Mover). Its worker prepares moves out of the sparsest blocks, and each frame's
 	* relocation commit queues the copies of up to 32 MB and 64 of them, which a later commit switches. Render owner.
-	* - CS_ORG_DEFRAG=1, native mode: the shared blocks too, Static textures.
+	* - The shared blocks, native mode: textures that are only read, while video memory use is over the shared target
+	*   (Vram/Target.h). A shared block with a buffer or a written texture in it never empties, so there is little to gain from
+	*   moving textures while there is room. CS_ORG_DEFRAG=1 compacts them always, 0 never.
 	* - CS_ORG_WINDOW_MOVES, on unless 0, any graph mode: the spill pool, whose texture streaming windows move by re-version. It is
 	*   the pool's only compaction.
 	*/
 	void StartMover(bool a_native)
 	{
-		static const bool defrag = Switches::On("CS_ORG_DEFRAG");
+		static const bool always = Switches::On("CS_ORG_DEFRAG"), never = Switches::Off("CS_ORG_DEFRAG");
 		static const bool windows = !Switches::Off("CS_ORG_WINDOW_MOVES");
-		const bool all = defrag && a_native;
-		if ((!all && !windows) || org::relocation::Mover::Get().Running())
+		auto& mover = org::relocation::Mover::Get();
+		const bool shared = a_native && !never && (always || Vram::Target::Over());
+		if (mover.Running()) {
+			mover.SetSharedOn(shared);
+			return;
+		}
+		if (!windows && (!a_native || never))
 			return;
 		org::relocation::MoverSettings settings{};
-		settings.shared.on = all;
+		settings.shared.on = shared;
 		settings.spill.on = windows;
 		// Textures only: after a buffer move DCLF's scene set does not take the new device addresses before its frames draw
 		// (native Vulkan stops on an uncovered epoch, "addresses current false"), so buffers stay where they are.
@@ -167,7 +175,7 @@ namespace
 				pool->spare = 0.0;
 			}
 		}
-		org::relocation::Mover::Get().Start(settings);
+		mover.Start(settings);
 	}
 
 	/** @brief The host's seal. With the stall probe on, what it and its relocation commit cost goes to the render's record. Render owner. */

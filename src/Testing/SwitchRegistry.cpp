@@ -137,7 +137,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_BUFFER_CENSUS", .key = "org.buffer_census", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: graph modes log which threads run the engine's buffer creators and releases, and which releases drop the last reference of a shape whose buffers ORG owns, every 600 frames" },
 			{ .name = "CS_ORG_D3D12_SDK" },
 			{ .name = "CS_ORG_D3D12_SDK_PATH" },
-			{ .name = "CS_ORG_DEFRAG", .key = "org.defrag", .type = Bool, .defaultValue = "0", .description = "native: compact ORG's device-local memory during play, moving Static textures (org::relocation::Mover)" },
+			{ .name = "CS_ORG_DEFRAG", .key = "org.defrag", .type = Bool, .description = "native: 1 always compacts ORG's shared blocks, moving read-only textures (org::relocation::Mover), 0 never; unset, while video memory use is over the target" },
 			{ .name = "CS_ORG_DEVICE_GENERATED", .key = "org.device_generated", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0 (lab only): no device-generated commands; native Vulkan leaves VK_EXT_device_generated_commands off and DCLF draws colour with plain indirect draws, so the validation layer's GPU-assisted validation can run" },
 			{ .name = "CS_ORG_ENGINE_CENSUS_TAP", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: in graph mode a game draw outside the engine's draw functions is logged, not a tap error" },
 			{ .name = "CS_ORG_ENGINE_CONSTANTS_LOG_FRAMES", .type = Int },

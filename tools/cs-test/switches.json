@@ -1428,11 +1428,11 @@
 			"name": "CS_ORG_DEFRAG",
 			"key": "org.defrag",
 			"type": "bool",
-			"default": "0",
+			"default": "",
 			"choices": [],
 			"kind": "other",
 			"family": "org",
-			"description": "native: compact ORG's device-local memory during play, moving Static textures (org::relocation::Mover)"
+			"description": "native: 1 always compacts ORG's shared blocks, moving read-only textures (org::relocation::Mover), 0 never; unset, while video memory use is over the target"
 		},
 		{
 			"name": "CS_ORG_DEVICE_GENERATED",
