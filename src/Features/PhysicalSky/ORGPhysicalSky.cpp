@@ -336,7 +336,7 @@ struct ORGPhysicalSky::Impl
 		if (!FrameAnchors::Place(kDeferredClientId, FrameAnchors::Anchor::DeferredComposite).draws)
 			return;
 		const auto groups = Util::GetScreenDispatchCount(true);
-		compositeGate->OpenDispatch(0, groups.x, groups.y, 1);
+		compositeGate->OpenDispatch(ORGVolumetricClouds::WrittenSlot(), groups.x, groups.y, 1);
 	}
 
 	/** @brief The null descriptor, made once. */
@@ -459,12 +459,16 @@ struct ORGPhysicalSky::Impl
 		const auto null = Bind::Handle(nullIndex);
 		const auto srvOr = [&](const FrameAnchors::Texture& a_texture) { return a_texture ? Bind::Srv(a_texture) : null; };
 		// In ApplyAerialPerspectiveCS's resource list order. A null depth reads zero, as the D3D11 composite's unbound t4 does.
-		std::vector<Bind> bindings{ Bind::Shared(), Bind::Uav(main), srvOr(depth), Bind::Published(ORGPhysicalSky::kApLutId),
-			Bind::Published(ORGPhysicalSky::kApShadowId), a_inputs.clouds ? Bind::Published(ORGVolumetricClouds::kVolTrCurrentId) : null,
-			a_inputs.clouds ? Bind::Published(ORGVolumetricClouds::kVolLumCurrentId) : null,
-			a_inputs.clouds ? Bind::Published(ORGVolumetricClouds::kLightningChannelsId) : null, Bind::Handle(samplers[1].Index()) };
+		const auto bindings = [&](std::string_view a_tr, std::string_view a_lum) {
+			return std::vector<Bind>{ Bind::Shared(), Bind::Uav(main), srvOr(depth), Bind::Published(ORGPhysicalSky::kApLutId),
+				Bind::Published(ORGPhysicalSky::kApShadowId), a_inputs.clouds ? Bind::Published(a_tr) : null,
+				a_inputs.clouds ? Bind::Published(a_lum) : null,
+				a_inputs.clouds ? Bind::Published(ORGVolumetricClouds::kLightningChannelsId) : null, Bind::Handle(samplers[1].Index()) };
+		};
 		AnchorPasses::Builder builder(FrameAnchors::Anchor::DeferredComposite, kCompositeClientId, kCompositeOrder, {}, compositeGate);
-		builder.Add(AnchorPasses::Dispatch{ .name = "apply", .program = applyAp.Get(), .bindings = std::move(bindings), .gate = 0 });
+		builder.Add(AnchorPasses::Dispatch{ .name = "apply", .program = applyAp.Get(), .bindings = bindings(ORGVolumetricClouds::kVolTrCurrentId, ORGVolumetricClouds::kVolLumCurrentId), .gate = 0 });
+		// The clouds write two sets of targets in turn.
+		builder.Add(AnchorPasses::Dispatch{ .name = "apply.1", .program = applyAp.Get(), .bindings = bindings(ORGVolumetricClouds::kVolTrCurrent1Id, ORGVolumetricClouds::kVolLumCurrent1Id), .gate = 1 });
 		a_client.id = kCompositeClientId;
 		a_client.sharedConstants = builder.ReadsSharedConstants();
 		a_client.passes = builder.TakeOrFatal("Physical Sky");
@@ -689,7 +693,7 @@ void ORGPhysicalSky::Setup(const PhysicalSky& a_feature)
 	next->skyTail = RenderGraph::Programs::Queue("PhysicalSky",
 		ComputeProgram::Desc{ .source = kLutShader, .constantWords = kSkyTailWords, .defines = { { L"LUTGEN", L"2" }, { L"SKY_TAIL", L"" } } });
 	next->prepassGate = RenderGraph::RunGate::Create("cs.physical-sky.gate", kPrepassEntries);
-	next->compositeGate = RenderGraph::RunGate::Create("cs.physical-sky.composite.gate", 1);
+	next->compositeGate = RenderGraph::RunGate::Create("cs.physical-sky.composite.gate", 2);
 	next->prepassLatch = RenderGraph::MakeLatch("cs.physical-sky.latch", static_cast<std::uint32_t>(sizeof(ShadowLatch)));
 	impl = next;
 	// Every client follows the frame revisions from the first one on.

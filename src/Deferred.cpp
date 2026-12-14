@@ -18,6 +18,7 @@
 #include "Features/ExponentialHeightFog.h"
 #include "Features/IBL.h"
 #include "Features/PhysicalSky.h"
+#include "Features/PhysicalSky/ORGVolumetricClouds.h"
 #include "Features/ScreenSpaceGI.h"
 #include "Features/Skylighting.h"
 #include "Features/SubsurfaceScattering.h"
@@ -485,11 +486,12 @@ void Deferred::DeferredPasses()
 			ibl.loaded ? ibl.EnvIBLSRV() : nullptr,                                               // t14 EnvIBLTexture
 			ibl.loaded ? ibl.SkyIBLSRV() : nullptr,                                               // t15 SkyIBLTexture
 		};
+		const auto clouds = physSky.loaded ? ORGVolumetricClouds::CurrentViews(physSky) : std::array<ID3D11ShaderResourceView*, 2>{};
 		ID3D11ShaderResourceView* physSkySrvs[5]{
-			physSky.loaded ? physSky.texApLut->srv.get() : nullptr,                                   // t16
-			physSky.loaded ? physSky.texApShadow->srv.get() : nullptr,                                // t17
-			physSky.loaded && physSky.texVolTr ? physSky.texVolTr->srv.get() : nullptr,               // t18
-			physSky.loaded && physSky.texVolLum ? physSky.texVolLum->srv.get() : nullptr,             // t19
+			physSky.loaded ? physSky.texApLut->srv.get() : nullptr,                                    // t16
+			physSky.loaded ? physSky.texApShadow->srv.get() : nullptr,                                 // t17
+			clouds[0],                                                                                 // t18
+			clouds[1],                                                                                 // t19
 			physSky.loaded && physSky.texShadowVolume ? physSky.texShadowVolume->srv.get() : nullptr,  // t20
 		};
 		const std::array<ID3D11ShaderResourceView*, 2> skylightingCoverageSrvs{

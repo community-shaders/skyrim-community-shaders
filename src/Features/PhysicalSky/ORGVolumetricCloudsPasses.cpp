@@ -162,11 +162,11 @@ namespace
 		void DeclareBoundary(CloudTable& main);
 		/** @brief The main view: the storm tiles and trace, then the voxel and upper views with their copies back. */
 		void DeclareMainView(const CloudTable& main);
-		/** @brief Reprojection, the filter and its copies, the map menu clears and the lightning composite; adds the lightning reads to main. */
-		void DeclareReprojectionAndFilter(CloudTable& main);
+		/** @brief Reprojection, the filter and its copies, the map menu clears and the lightning composite, for each slot of the histories. */
+		void DeclareReprojectionAndFilter(const CloudTable& main);
 		/** @brief The cubemap trace, its reprojection and the lightning reflection. */
 		void DeclareCubemap(const CloudTable& main);
-		/** @brief The copies that make the next frame's histories. */
+		/** @brief The copies that make the next frame's cube histories. */
 		void DeclareHistories();
 	};
 }
@@ -527,52 +527,58 @@ void CloudPassBuilder::DeclareMainView(const CloudTable& main)
 	}
 }
 
-void CloudPassBuilder::DeclareReprojectionAndFilter(CloudTable& main)
+void CloudPassBuilder::DeclareReprojectionAndFilter(const CloudTable& main)
 {
-	// Reprojection into the fixed current targets, from the histories the last frame's copies made.
+	// Each step once per slot of the histories: it writes one set of targets and reads the other, which the last run wrote.
+	struct Set
 	{
-		CloudTable reproject = main;
-		reproject.Set(Slot::TexVolHistoryTr, Bind::Srv(historyTr));
-		reproject.Set(Slot::TexVolHistoryLum, Bind::Srv(historyLum));
-		reproject.Set(Slot::TexVolHistoryAux, Bind::Srv(historyAux));
-		reproject.Set(Slot::TexLightningTrace, Bind::Srv(lightningTrace));
-		reproject.Set(Slot::TexLightningHistory, Bind::Srv(lightningHistory));
-		reproject.Set(Slot::TexVolLowTr, Bind::Srv(lowTr));
-		reproject.Set(Slot::TexVolLowLum, Bind::Srv(lowLum));
-		reproject.Set(Slot::TexVolLowAux, Bind::Srv(lowAux));
-		reproject.Set(Slot::TexVolLowStormMotion, Bind::Srv(stormMotion));
-		const auto outputs = reproject.With({ { Slot::RWTexTr, Bind::Uav(volTr) }, { Slot::RWTexLum, Bind::Uav(volLum) }, { Slot::RWTexAux, Bind::Uav(volAux) },
-			{ Slot::RWLightningMask, Bind::Uav(lightningMask) } });
-		dispatch("reproject", CloudProgram::Reproject, kReproject, outputs);
-		dispatch("reproject.fast", CloudProgram::ReprojectFast, kReprojectFast, outputs);
-	}
-	main.Set(Slot::TexLightningTrace, Bind::Srv(lightningTrace));
-	main.Set(Slot::TexLightningHistory, Bind::Srv(lightningHistory));
-	{
-		CloudTable filter = main;
-		filter.Set(Slot::TexCloudResultTr, Bind::Srv(volTr));
-		filter.Set(Slot::TexCloudResultLum, Bind::Srv(volLum));
-		filter.Set(Slot::TexCloudResultAux, Bind::Srv(volAux));
-		const auto outputs = std::initializer_list<std::pair<Slot, Bind>>{ { Slot::RWTexFilteredTr, Bind::Uav(filteredTr) },
-			{ Slot::RWTexFilteredLum, Bind::Uav(filteredLum) }, { Slot::RWTexFilteredAux, Bind::Uav(filteredAux) } };
-		dispatch("filter", CloudProgram::Filter, kFilter, filter.With(outputs));
-		dispatch("filter.wide", CloudProgram::FilterWide, kFilterWide, filter.With(outputs));
-		dispatch("filter.wide-fast", CloudProgram::FilterWideFast, kFilterWideFast, filter.With(outputs));
-		copyScreen("filter.copy-tr", volTr, filteredTr, kFilterCopy);
-		copyScreen("filter.copy-lum", volLum, filteredLum, kFilterCopy);
-		copyScreen("filter.copy-aux", volAux, filteredAux, kFilterCopy);
-		// The map menu clears the main view's targets instead.
-		gatedClear("map-menu.tr", volTr, PhysicalSky::kClearTransmittance, kMapMenuClear);
-		gatedClear("map-menu.lum", volLum, PhysicalSky::kClearLuminance, kMapMenuClear);
-		gatedClear("map-menu.aux", volAux, PhysicalSky::kClearLuminance, kMapMenuClear);
-		gatedClear("map-menu.filtered-tr", filteredTr, PhysicalSky::kClearTransmittance, kMapMenuClear);
-		gatedClear("map-menu.filtered-lum", filteredLum, PhysicalSky::kClearLuminance, kMapMenuClear);
-		gatedClear("map-menu.filtered-aux", filteredAux, PhysicalSky::kClearLuminance, kMapMenuClear);
-	}
-	{
+		const FrameAnchors::Texture &tr, &lum, &aux, &lightning;
+	};
+	const std::array<Set, 2> sets{ Set{ volTr, volLum, volAux, lightningMask }, Set{ historyTr, historyLum, historyAux, lightningHistory } };
+	for (std::uint32_t slot = 0; slot < 2; ++slot) {
+		const auto& current = sets[slot];
+		const auto& history = sets[1 - slot];
+		const auto name = [&](const char* a_step) { return slot ? std::format("{}.1", a_step) : std::string(a_step); };
+		{
+			CloudTable reproject = main;
+			reproject.Set(Slot::TexVolHistoryTr, Bind::Srv(history.tr));
+			reproject.Set(Slot::TexVolHistoryLum, Bind::Srv(history.lum));
+			reproject.Set(Slot::TexVolHistoryAux, Bind::Srv(history.aux));
+			reproject.Set(Slot::TexLightningTrace, Bind::Srv(lightningTrace));
+			reproject.Set(Slot::TexLightningHistory, Bind::Srv(history.lightning));
+			reproject.Set(Slot::TexVolLowTr, Bind::Srv(lowTr));
+			reproject.Set(Slot::TexVolLowLum, Bind::Srv(lowLum));
+			reproject.Set(Slot::TexVolLowAux, Bind::Srv(lowAux));
+			reproject.Set(Slot::TexVolLowStormMotion, Bind::Srv(stormMotion));
+			const auto outputs = reproject.With({ { Slot::RWTexTr, Bind::Uav(current.tr) }, { Slot::RWTexLum, Bind::Uav(current.lum) },
+				{ Slot::RWTexAux, Bind::Uav(current.aux) }, { Slot::RWLightningMask, Bind::Uav(current.lightning) } });
+			dispatch(name("reproject"), CloudProgram::Reproject, kReproject + slot, outputs);
+			dispatch(name("reproject.fast"), CloudProgram::ReprojectFast, kReprojectFast + slot, outputs);
+		}
+		{
+			CloudTable filter = main;
+			filter.Set(Slot::TexCloudResultTr, Bind::Srv(current.tr));
+			filter.Set(Slot::TexCloudResultLum, Bind::Srv(current.lum));
+			filter.Set(Slot::TexCloudResultAux, Bind::Srv(current.aux));
+			const auto outputs = std::initializer_list<std::pair<Slot, Bind>>{ { Slot::RWTexFilteredTr, Bind::Uav(filteredTr) },
+				{ Slot::RWTexFilteredLum, Bind::Uav(filteredLum) }, { Slot::RWTexFilteredAux, Bind::Uav(filteredAux) } };
+			dispatch(name("filter"), CloudProgram::Filter, kFilter + slot, filter.With(outputs));
+			dispatch(name("filter.wide"), CloudProgram::FilterWide, kFilterWide + slot, filter.With(outputs));
+			dispatch(name("filter.wide-fast"), CloudProgram::FilterWideFast, kFilterWideFast + slot, filter.With(outputs));
+			copyScreen(name("filter.copy-tr"), current.tr, filteredTr, kFilterCopy + slot);
+			copyScreen(name("filter.copy-lum"), current.lum, filteredLum, kFilterCopy + slot);
+			copyScreen(name("filter.copy-aux"), current.aux, filteredAux, kFilterCopy + slot);
+			// The map menu clears the main view's targets instead.
+			gatedClear(name("map-menu.tr"), current.tr, PhysicalSky::kClearTransmittance, kMapMenuClear + slot);
+			gatedClear(name("map-menu.lum"), current.lum, PhysicalSky::kClearLuminance, kMapMenuClear + slot);
+			gatedClear(name("map-menu.aux"), current.aux, PhysicalSky::kClearLuminance, kMapMenuClear + slot);
+			gatedClear(name("map-menu.filtered-tr"), filteredTr, PhysicalSky::kClearTransmittance, kMapMenuClear + slot);
+			gatedClear(name("map-menu.filtered-lum"), filteredLum, PhysicalSky::kClearLuminance, kMapMenuClear + slot);
+			gatedClear(name("map-menu.filtered-aux"), filteredAux, PhysicalSky::kClearLuminance, kMapMenuClear + slot);
+		}
 		CloudTable composite = main;
-		composite.Set(Slot::LightningResolvedMask, Bind::Srv(lightningMask));
-		dispatch("lightning.composite", CloudProgram::LightningComposite, kLightningComposite,
+		composite.Set(Slot::LightningResolvedMask, Bind::Srv(current.lightning));
+		dispatch(name("lightning.composite"), CloudProgram::LightningComposite, kLightningComposite + slot,
 			composite.With({ { Slot::RWLightningChannels, Bind::Uav(lightningChannels) }, { Slot::RWLightningColor, Bind::Uav(filteredLum) } }));
 	}
 }
@@ -619,11 +625,7 @@ void CloudPassBuilder::DeclareCubemap(const CloudTable& main)
 
 void CloudPassBuilder::DeclareHistories()
 {
-	// The next frame's histories, in place of D3D11's pointer swaps.
-	copyScreen("history.tr", volTr, historyTr, kHistories);
-	copyScreen("history.lum", volLum, historyLum, kHistories);
-	copyScreen("history.aux", volAux, historyAux, kHistories);
-	copyScreen("history.lightning", lightningMask, lightningHistory, kHistories);
+	// The next frame's cube histories, in place of D3D11's pointer swaps.
 	copy2D("history.cube-tr", cubeTr, cubeHistoryTr, kHistories, f.texVolCubeTr);
 	copy2D("history.cube-lum", cubeLum, cubeHistoryLum, kHistories, f.texVolCubeLum);
 	copy2D("history.cube-aux", cubeAux, cubeHistoryAux, kHistories, f.texVolCubeAux);

@@ -236,15 +236,16 @@ namespace ORGVolumetricCloudsDetail
 		kUpperViewTiles,
 		kUpperView,
 		kUpperCopy,
+		// Two entries each, one per slot of the screen histories (FollowsHistory).
 		kReproject,
-		kReprojectFast,
-		kFilter,
-		kFilterWide,
-		kFilterWideFast,
-		kFilterCopy,
-		kMapMenuClear,
-		kLightningComposite,
-		kCubeVoxel,
+		kReprojectFast = kReproject + 2,
+		kFilter = kReprojectFast + 2,
+		kFilterWide = kFilter + 2,
+		kFilterWideFast = kFilterWide + 2,
+		kFilterCopy = kFilterWideFast + 2,
+		kMapMenuClear = kFilterCopy + 2,
+		kLightningComposite = kMapMenuClear + 2,
+		kCubeVoxel = kLightningComposite + 2,
 		kCubeVolcanic,
 		kCube,
 		kCubeUpper,  // after whichever trace ran
@@ -253,6 +254,9 @@ namespace ORGVolumetricCloudsDetail
 		kHistories,
 		kEntryCount
 	};
+
+	/** @brief Whether an entry has one pass per slot of the screen histories: a run opens the slot it writes. */
+	constexpr bool FollowsHistory(std::uint32_t a_entry) { return a_entry >= kReproject && a_entry < kCubeVoxel; }
 
 	/** @brief A full-resolution target: its declared twin and the feature's D3D11 wrapper, which follows the bound version. */
 	struct CloudScreenTarget
@@ -429,6 +433,10 @@ struct ORGVolumetricClouds::Impl
 	// them at setup (EnsureVolumetricScreenResources), before Setup makes this. The plain twins get their first contents so.
 	bool neutral = true;
 	bool neutralCommitted = false;  // a commit opened them, and its run has not executed yet
+	// The screen histories are two sets of targets. A run writes the current slot and reads the other, which the last run wrote.
+	std::uint32_t slot = 0;
+	bool slotCommitted = false;     // a commit wrote the current slot, and its run has not executed yet
+	std::uint32_t writtenSlot = 0;  // the slot the last commit wrote
 	// The screen targets' versions the last commit read, in Twins().screens' order. Its run's executed callback marks them written.
 	std::vector<const void*> committedScreens;
 	std::optional<std::uint32_t> queryStamp;  // the stamp of the run that last dispatched the lightning query
@@ -483,7 +491,9 @@ struct ORGVolumetricClouds::Impl
 		for (const auto& [_, screen] : Twins().screens)
 			committedScreens.push_back(adopted.Version(screen.twin));
 		for (const auto& [entry, groups] : frame.dispatches)
-			gate->OpenDispatch(entry, groups[0], groups[1], groups[2]);
+			gate->OpenDispatch(entry + (FollowsHistory(entry) ? slot : 0u), groups[0], groups[1], groups[2]);
+		writtenSlot = slot;
+		slotCommitted = true;
 		if (frame.boundary)
 			gate->OpenDraw(kBoundary, PhysicalSky::kCloudBoundaryCells * PhysicalSky::kCloudBoundaryCells * 6u, 2);
 		if (frame.query)
@@ -496,6 +506,8 @@ struct ORGVolumetricClouds::Impl
 		readback->Executed();
 		if (std::exchange(neutralCommitted, false))
 			neutral = false;
+		if (std::exchange(slotCommitted, false))
+			slot ^= 1u;
 		std::size_t i = 0;
 		for (const auto& [_, screen] : Twins().screens) {
 			if (i < committedScreens.size() && committedScreens[i])

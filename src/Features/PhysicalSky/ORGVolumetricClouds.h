@@ -46,6 +46,9 @@ public:
 	// The reprojected targets before the filter, which the deferred composite's aerial perspective reads (D3D11 t18, t19).
 	static constexpr std::string_view kVolTrCurrentId = "PhysicalSky::CloudTr";
 	static constexpr std::string_view kVolLumCurrentId = "PhysicalSky::CloudLum";
+	// Their second set: the runs write the two in turn (WrittenSlot).
+	static constexpr std::string_view kVolTrCurrent1Id = "PhysicalSky::CloudHistoryTr";
+	static constexpr std::string_view kVolLumCurrent1Id = "PhysicalSky::CloudHistoryLum";
 	static constexpr std::string_view kVolCubeTrId = "PhysicalSky::VolCubeTr";
 	static constexpr std::string_view kVolCubeLumId = "PhysicalSky::VolCubeLum";
 	static constexpr std::string_view kVolCubeDepthId = "PhysicalSky::VolCubeDepth";
@@ -59,6 +62,12 @@ public:
 	* frame a new version is bound, and while the clouds are off. Render thread.
 	*/
 	static bool OutputsWritten();
+
+	/** @brief The reprojected transmittance and luminance this frame's run writes or wrote, for what D3D11 binds. Render thread. */
+	static std::array<ID3D11ShaderResourceView*, 2> CurrentViews(const PhysicalSky& a_feature);
+
+	/** @brief The set of reprojected targets the last committed run wrote: 0 for kVolTrCurrentId, 1 for kVolTrCurrent1Id. Render thread. */
+	static std::uint32_t WrittenSlot();
 
 	/**
 	* @brief In place of a cloud texture's D3D11 creation (SetupVolumetricResources, EnsureVolumetricScreenResources).

@@ -397,6 +397,21 @@ void ORGVolumetricClouds::FollowVersions(PhysicalSky& a_feature)
 	}
 }
 
+std::uint32_t ORGVolumetricClouds::WrittenSlot()
+{
+	const auto& state = Get().impl;
+	return state ? state->writtenSlot : 0u;
+}
+
+std::array<ID3D11ShaderResourceView*, 2> ORGVolumetricClouds::CurrentViews(const PhysicalSky& a_feature)
+{
+	const auto& state = Get().impl;
+	const bool second = state && (state->Active() ? state->slot : state->writtenSlot) == 1;
+	const auto& tr = second ? a_feature.texVolHistoryTr : a_feature.texVolTr;
+	const auto& lum = second ? a_feature.texVolHistoryLum : a_feature.texVolLum;
+	return { tr ? tr->srv.get() : nullptr, lum ? lum->srv.get() : nullptr };
+}
+
 bool ORGVolumetricClouds::QueueLightningQuery()
 {
 	if (!impl || !impl->pending)
