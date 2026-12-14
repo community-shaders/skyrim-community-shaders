@@ -119,13 +119,8 @@ namespace
 			if (!line->empty())
 				message += *line + "\n";
 		}
-		if (!conflicts.empty()) {
-			message += std::string(T("menu.presets.replace_conflicts", "Applying this preset will disable these conflicting presets:")) + "\n";
-			for (const auto& id : conflicts) {
-				const auto* other = UnifiedPresetCatalog::GetSingleton().FindPack(id);
-				message += "  - " + (other ? other->name : id) + "\n";
-			}
-		}
+		if (!conflicts.empty())
+			message += UnifiedPresetCatalog::GetSingleton().DescribeConflicts(conflicts);
 		message += T("menu.presets.compat_apply_anyway", "Apply it anyway?");
 
 		pendingApplyPackId = pack.id;

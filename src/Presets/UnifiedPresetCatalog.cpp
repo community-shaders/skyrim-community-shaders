@@ -359,6 +359,16 @@ std::vector<std::string> UnifiedPresetCatalog::GetConflictingPacks(const std::st
 	return result;
 }
 
+std::string UnifiedPresetCatalog::DescribeConflicts(const std::vector<std::string>& ids) const
+{
+	std::string message = std::string(T("menu.presets.replace_conflicts", "Applying this preset will disable these conflicting presets:")) + "\n";
+	for (const auto& id : ids) {
+		const auto* other = FindPack(id);
+		message += "  - " + (other ? other->name : id) + "\n";
+	}
+	return message;
+}
+
 std::filesystem::path UnifiedPresetCatalog::ResolveActivePackPath(std::string_view utf8Path) const
 {
 	const auto path = Util::PathHelpers::FromUtf8(utf8Path);
@@ -611,6 +621,7 @@ void UnifiedPresetCatalog::DiscoverSceneActivation()
 			continue;
 		PresetActivation::Footprint footprint;
 		if (pack.source == SourceKind::UnifiedPack) {
+			std::vector<std::filesystem::path> files;
 			std::error_code error;
 			for (std::filesystem::recursive_directory_iterator it(pack.rootPath, std::filesystem::directory_options::skip_permission_denied, error), end;
 				!error && it != end; it.increment(error)) {
@@ -621,12 +632,15 @@ void UnifiedPresetCatalog::DiscoverSceneActivation()
 				if (relative.empty() || relative.extension() != ".json")
 					continue;
 				const auto first = Util::PathHelpers::ToUtf8(*relative.begin());
-				if (!PresetActivation::IsSceneFile(relative) && first != "Baseline" && first != "Forms")
-					continue;
-				if (const auto document = Util::FileHelpers::ReadJsonObject(it->path(), "preset contents"))
+				if (PresetActivation::IsSceneFile(relative) || first == "Baseline" || first == "Forms")
+					files.push_back(relative);
+			}
+			// Scene discovery reads files in path order and keeps the first value, so the footprint must too.
+			std::ranges::sort(files);
+			for (const auto& relative : files)
+				if (const auto document = Util::FileHelpers::ReadJsonObject(pack.rootPath / relative, "preset contents"))
 					for (const auto& [key, value] : PresetActivation::Describe(relative, *document))
 						footprint.try_emplace(key, value);
-			}
 			const auto manifest = ReadPackManifest(pack.rootPath);
 			for (const auto& spec : SceneSettingsManager::kTransitionControlSpecs)
 				if (manifest.contains(spec.key))
@@ -817,8 +831,6 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 	const auto conflicts = GetConflictingPacks(id);
 	if (!conflicts.empty() && !replaceConflicts)
 		return false;
-	for (const auto& conflict : conflicts)
-		DisablePack(conflict);
 
 	bool appliedAny = false;
 	bool effects11Applied = false;
@@ -837,6 +849,11 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 
 	if (pack->hasCSPresets || pack->hasFormEdits)
 		appliedAny = true;
+
+	// Only once the pack is known to apply, so a failed Effects 11 switch leaves the enabled packs as they were.
+	if (appliedAny || pack->hasBaseline)
+		for (const auto& conflict : conflicts)
+			DisablePack(conflict);
 
 	// A Baseline-only or pipeline-neutral pack is its own layer, so it must not displace the active Effects 11 / CS pack.
 	const bool ownsPipeline = !pack->IsPipelineNeutral();

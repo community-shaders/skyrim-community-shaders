@@ -150,6 +150,8 @@ public:
 	/** @brief Enabled scene packs that set an address this pack sets differently. The active pack is left out
 	 *  for a CS or Effects 11 pack, which replaces it instead. */
 	std::vector<std::string> GetConflictingPacks(const std::string& id) const;
+	/** @brief "Applying this preset will disable ...:" followed by one line per pack name, for an apply confirmation. */
+	std::string DescribeConflicts(const std::vector<std::string>& ids) const;
 
 	/** @brief Resolves a UTF-8 settings path against the game directory first, then the active pack root, then the
 	 *  other enabled scene packs in enable order.
@@ -172,7 +174,7 @@ public:
 	 *  A CS or Effects 11 pack replaces the active pack and drops the Baseline of every other such pack. A
 	 *  pipeline-neutral pack stacks its scene layer beside the active pack without changing the pipeline, and a
 	 *  Baseline-only pack leaves the scene packs untouched. Refused while it conflicts with an enabled pack unless
-	 *  replaceConflicts, which disables those packs first. */
+	 *  replaceConflicts, which disables those packs once the pack is known to apply. */
 	bool ApplyPack(const std::string& id, bool saveEffects11Current = true, bool replaceConflicts = false);
 
 	/** @brief Turns a scene pack off: removes its Baseline overwrites and reverts the boot toggles it set, switches an
