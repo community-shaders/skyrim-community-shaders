@@ -5123,6 +5123,7 @@
     "menu.presets.compat_cs_minor_short": "Stworzono dla CS {required}",
     "menu.presets.compat_features_missing": "Brakujące wymagane funkcje: {features}",
     "menu.presets.compat_plugins_missing": "Stworzono z wtyczkami spoza twojej kolejności wczytywania: {plugins}",
+    "menu.presets.cs_layer_note": "Zastosowanie sprawia, że CS Presety tego pakietu stają się aktywną warstwą sceny, zastępując poprzedni pakiet.",
     "menu.presets.disable": "Wyłącz preset",
     "menu.presets.effects11_library_description": "Preset z biblioteki Effects11",
     "menu.presets.empty": "Nie znaleziono presetów. Wrzuć pakiety do folderu Presets, zainstaluj presety Effects 11 albo wyeksportuj z Menedżera scen.",

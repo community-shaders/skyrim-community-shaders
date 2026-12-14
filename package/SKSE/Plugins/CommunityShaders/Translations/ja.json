@@ -5121,6 +5121,7 @@
     "menu.presets.compat_cs_minor_short": "CS {required} 向け",
     "menu.presets.compat_features_missing": "必要な機能がありません: {features}",
     "menu.presets.compat_plugins_missing": "読み込み順にないプラグインを使って作られています: {plugins}",
+    "menu.presets.cs_layer_note": "適用すると、このパックの CS プリセットが有効なシーンのレイヤーになり、以前のパックのものと置き換わります。",
     "menu.presets.disable": "プリセットを無効化",
     "menu.presets.effects11_library_description": "Effects11 ライブラリのプリセット",
     "menu.presets.empty": "プリセットが見つかりません。パックを Presets フォルダーに入れるか、Effects 11 のプリセットをインストールするか、シーンマネージャーから書き出してください。",

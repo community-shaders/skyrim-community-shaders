@@ -834,8 +834,11 @@ void PresetsPageRenderer::RenderDetail()
 
 	if (pack->hasCSPresets) {
 		ImGui::Spacing();
-		ImGui::TextDisabled("%s", T("menu.presets.cs_stack_note",
-									  "Applying adds this pack's CS Presets to the scene layer alongside the other enabled presets. Presets that set the same settings differently are disabled first."));
+		ImGui::TextDisabled("%s", pack->IsPipelineNeutral() ?
+									  T("menu.presets.cs_stack_note",
+										  "Applying adds this pack's CS Presets to the scene layer alongside the active preset. Presets that set the same settings differently are disabled first.") :
+									  T("menu.presets.cs_layer_note",
+										  "Applying makes this pack's CS Presets the active scene layer, replacing the previous pack's."));
 	}
 
 	if (pack->hasBaseline)

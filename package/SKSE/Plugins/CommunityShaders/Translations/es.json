@@ -5123,6 +5123,7 @@
     "menu.presets.compat_cs_minor_short": "Creado para CS {required}",
     "menu.presets.compat_features_missing": "Faltan funciones requeridas: {features}",
     "menu.presets.compat_plugins_missing": "Creado con plugin(s) que no están en su orden de carga: {plugins}",
+    "menu.presets.cs_layer_note": "Al aplicarlo, los CS Presets de este pack pasan a ser la capa de escena activa, sustituyendo a los del pack anterior.",
     "menu.presets.disable": "Desactivar preset",
     "menu.presets.effects11_library_description": "Preset de la biblioteca de Effects11",
     "menu.presets.empty": "No se encontraron presets. Coloque packs en la carpeta Presets, instale presets de Effects 11 o exporte desde el Gestor de escenas.",
