@@ -4,10 +4,12 @@
 // and end of a short window and its behaviour in between, and writes one zip to send back.
 // The zip holds every log line of the window, including a report window flushed to cover exactly the capture, the fade and
 // growth censuses, a per-frame sample ring (frames.csv: the driver's VRAM usage, the kernel's video and shared GPU memory, the
-// process's commit and working set, and each frame's GPU time per epoch and per main opaque pass), the environment (with the
+// process's commit and working set, the render thread's wait, the threads' CPU times, the GPU's clocks, power and temperature,
+// and each frame's GPU time per epoch and per main opaque pass), the environment (with the
 // adapter, driver, backend and DCLF's draw path), settings, load order, DLLs, logs and a screenshot. The render graph times every
 // pass from the request on, and the window starts once a timed epoch completed: gpu-passes.csv has every timed range,
-// gpu-summary.txt the window's per-frame means. pass-stats.csv has the main passes' pipeline statistics. start/ and end/ each
+// gpu-summary.txt the window's per-frame means. Without a render graph (System Direct3D 11) the same files hold D3D11 timestamps:
+// the whole frame, the engine's phases and CS's passes (GpuFrameTimer.h). pass-stats.csv has the main passes' pipeline statistics. start/ and end/ each
 // hold a vram.json (Vram::WriteJson): every resource by owner, reconciled against the driver's device-local and other heaps,
 // with each engine texture's age and holder counts and the replaced graph versions still held; a memory.json (the process's,
 // the machine's and the GPU's memory from the kernel and every allocator); and an address-space.csv (the committed address

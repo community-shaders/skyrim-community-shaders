@@ -43,6 +43,7 @@
 #include "RenderGraph/Engine/Scaleform/UiTrace.h"
 #include "State.h"
 #include "Utils/FileSystem.h"
+#include "Utils/FrameTiming.h"
 #include "Utils/LogTee.h"
 #include "Utils/Notifications.h"
 #include "Utils/UI.h"
@@ -273,6 +274,36 @@ namespace DCLF::Capture
 			}
 		}
 
+		/** @brief Reads the GPU's clocks on a worker: the driver can take a millisecond to answer. Render thread. */
+		void ReadClocks(const std::shared_ptr<Session>& a_session)
+		{
+			if (a_session->clocksReading.exchange(true, std::memory_order_acq_rel))
+				return;
+			const bool posted = ::RenderGraph::Frame::Detach(::RenderGraph::Frame::Executor::Streaming, "DCLF capture GPU clocks", [a_session] {
+				const auto clocks = Vram::ProcessMemory::ReadGpuClocks(a_session->luidLow, a_session->luidHigh);
+				{
+					std::lock_guard lock(a_session->clocksMutex);
+					a_session->clocks = clocks;
+				}
+				a_session->clocksReading.store(false, std::memory_order_release);
+			});
+			if (!posted)
+				a_session->clocksReading.store(false, std::memory_order_release);
+		}
+
+		constexpr std::array kTimedThreads{ FrameTiming::Thread::Main, FrameTiming::Thread::Render, FrameTiming::Thread::Submit };
+
+		/** @brief The render thread's wait and the threads' CPU times since the last call. Render thread. */
+		void SampleThreads(Session& a_session, FrameSample& a_sample)
+		{
+			const double wait = FrameTiming::TotalWaitMs();
+			a_sample.renderWaitMs = static_cast<float>(wait - std::exchange(a_session.lastWaitMs, wait));
+			for (std::size_t i = 0; i < kTimedThreads.size(); ++i) {
+				const double cpu = FrameTiming::ThreadCpuMs(kTimedThreads[i]);
+				a_sample.threadCpuMs[i] = static_cast<float>((std::max)(0.0, cpu - std::exchange(a_session.lastThreadCpuMs[i], cpu)));
+			}
+		}
+
 		/** @brief Asks the scene lane for its census sections under a_label. Render thread. */
 		void AskLane(const std::shared_ptr<Session>& a_session, std::string a_label)
 		{
@@ -432,6 +463,8 @@ namespace DCLF::Capture
 			} else
 				s.Note("ui", "skipped: native modes only (the UI trace follows native's UI replay)");
 			s.frames.reserve(kMaxFrames);
+			FrameSample threadsStart;
+			SampleThreads(s, threadsStart);
 			QueryPerformanceCounter(&lastPresent);
 			progress = 0.0f;
 			// The AMD GPU capture's start marker or profile timer.
@@ -491,6 +524,7 @@ namespace DCLF::Capture
 			} else
 				s->Note("pass-stats.csv", "skipped: DCLF is not running its scene work this session");
 			session = s;
+			ReadClocks(s);
 			if (RenderGraphRuntime::Get().IsActive()) {
 				RenderGraphRuntime::Get().BeginCaptureTiming();
 				s->gpuTiming = true;
@@ -499,8 +533,29 @@ namespace DCLF::Capture
 				phase = Phase::Priming;
 				return;
 			}
-			s->Note("gpu timing", "skipped: no render graph (plain D3D11): frames.csv has no GPU columns");
-			StartWindow(s);
+			if (const auto refused = GpuFrameTimer::Start(); !refused.empty()) {
+				s->Note("gpu timing", "skipped: " + refused);
+				StartWindow(s);
+				return;
+			}
+			s->d3d11Timing = true;
+			s->primingDeadline = std::chrono::steady_clock::now() + kPrimingTimeout;
+			logger::info("[DCLF] capture {}: waiting for the GPU's first timed D3D11 frame", s->id);
+			phase = Phase::Priming;
+		}
+
+		/** @brief Moves the D3D11 frames the GPU finished since the last call into the session, the window's only. Render thread. */
+		void TakeD3D11Frames(Session& a_session)
+		{
+			if (!a_session.d3d11Timing)
+				return;
+			for (auto& frame : GpuFrameTimer::Take()) {
+				a_session.lastD3D11Frame = std::max(a_session.lastD3D11Frame, frame.renderFrame);
+				if (frame.renderFrame < a_session.startRenderFrame || (a_session.endRenderFrame && frame.renderFrame > a_session.endRenderFrame))
+					continue;
+				if (a_session.d3d11Frames.size() < kMaxFrames)
+					a_session.d3d11Frames.push_back(std::move(frame));
+			}
 		}
 
 		/** @brief Moves the epochs the graph timed since the last call into the session, the window's only. Render thread. */
@@ -519,14 +574,16 @@ namespace DCLF::Capture
 			}
 		}
 
-		void Sample(Session& a_session)
+		void Sample(const std::shared_ptr<Session>& a_shared)
 		{
+			auto& a_session = *a_shared;
 			static const double msPerTick = Reports::MsPerTick();
 			LARGE_INTEGER now{};
 			QueryPerformanceCounter(&now);
 			FrameSample f;
 			f.presentMs = static_cast<float>((now.QuadPart - lastPresent.QuadPart) * msPerTick);
 			lastPresent = now;
+			SampleThreads(a_session, f);
 			const auto dclf = Dclf();
 			f.running = dclf.installed;
 			if (dclf.installed) {
@@ -554,6 +611,7 @@ namespace DCLF::Capture
 				const auto process = Vram::ProcessMemory::ReadProcess();
 				a_session.privateMB = static_cast<std::uint32_t>(process.privateBytes >> 20);
 				a_session.workingSetMB = static_cast<std::uint32_t>(process.workingSet >> 20);
+				ReadClocks(a_shared);
 				if (a_session.passStats) {
 					const auto stats = PassStatsCapture::Read();
 					if (stats.available) {
@@ -577,6 +635,10 @@ namespace DCLF::Capture
 			f.nonLocalMB = a_session.nonLocalMB;
 			f.privateMB = a_session.privateMB;
 			f.workingSetMB = a_session.workingSetMB;
+			{
+				std::lock_guard lock(a_session.clocksMutex);
+				f.clocks = a_session.clocks;
+			}
 			if (a_session.frames.size() < a_session.frames.capacity())
 				a_session.frames.push_back(f);
 			else
@@ -679,6 +741,13 @@ namespace DCLF::Capture
 				if (s.lastEpochRenderFrame < s.endRenderFrame)
 					s.Note("gpu timing/last frames", fmt::format("timed out: the epochs of frames {} to {} had not completed", s.lastEpochRenderFrame + 1, s.endRenderFrame));
 			}
+			if (s.d3d11Timing) {
+				TakeD3D11Frames(s);
+				s.d3d11Missed = GpuFrameTimer::Missed();
+				GpuFrameTimer::Stop();
+				if (s.lastD3D11Frame < s.endRenderFrame)
+					s.Note("gpu timing/last frames", fmt::format("timed out: the GPU times of frames {} to {} had not arrived", s.lastD3D11Frame + 1, s.endRenderFrame));
+			}
 			const auto jobsAsked = s.jobsAsked.load(std::memory_order_acquire), jobsDone = s.jobsDone.load(std::memory_order_acquire);
 			if (jobsDone < jobsAsked)
 				s.Note("address-space", fmt::format("timed out: {} of {} walks written before packaging", jobsDone, jobsAsked));
@@ -742,6 +811,8 @@ namespace DCLF::Capture
 		PassStatsCapture::active.store(false, std::memory_order_relaxed);
 		if (session->gpuTiming)
 			RenderGraphRuntime::Get().EndCaptureTiming();
+		if (session->d3d11Timing)
+			GpuFrameTimer::Stop();
 		if (now == Phase::Recording)
 			Diagnostics::TelemetryPhase("off");
 		if (session->shadows)
@@ -798,6 +869,18 @@ namespace DCLF::Capture
 			{
 				if (!session)
 					break;
+				if (session->d3d11Timing) {
+					// The frames from before the window are not the capture's.
+					if (!GpuFrameTimer::Take().empty()) {
+						session->Note("gpu timing", "ok: D3D11 timestamps");
+						StartWindow(session);
+					} else if (std::chrono::steady_clock::now() > session->primingDeadline) {
+						session->Note("gpu timing", fmt::format("failed: the GPU finished no timed frame within {} s of the request; the window started without one",
+														kPrimingTimeout.count()));
+						StartWindow(session);
+					}
+					break;
+				}
 				// Epochs from before the window are not the capture's.
 				(void)RenderGraphRuntime::Get().TakeCapturedEpochs();
 				auto& runtime = RenderGraphRuntime::Get();
@@ -821,7 +904,8 @@ namespace DCLF::Capture
 					break;
 				PollVram(*session);
 				TakeEpochs(*session);
-				Sample(*session);
+				TakeD3D11Frames(*session);
+				Sample(session);
 				if (session->ui && ::RenderGraph::Engine::Scaleform::UiTrace::OnPresent())
 					WriteUiTrace(*session);
 				const auto elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - session->start).count();
@@ -836,9 +920,11 @@ namespace DCLF::Capture
 					break;
 				PollVram(*session);
 				TakeEpochs(*session);
+				TakeD3D11Frames(*session);
 				const bool laneDone = session->laneDone.load(std::memory_order_acquire) >= session->laneAsked.load(std::memory_order_acquire);
 				// The window's last frames' epochs complete a few frames after it, and the address space walks run on a worker.
-				const bool gpuDone = !session->gpuTiming || session->lastEpochRenderFrame >= session->endRenderFrame;
+				const bool gpuDone = (!session->gpuTiming || session->lastEpochRenderFrame >= session->endRenderFrame) &&
+				                     (!session->d3d11Timing || session->lastD3D11Frame >= session->endRenderFrame);
 				const bool jobsDone = session->jobsDone.load(std::memory_order_acquire) >= session->jobsAsked.load(std::memory_order_acquire);
 				// The shadows section's last shot may still be on its way to its file.
 				const bool shotsDone = !session->shadows || !globals::features::screenshotFeature.ScriptedCapturesPending();

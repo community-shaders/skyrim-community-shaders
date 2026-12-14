@@ -1,4 +1,5 @@
 #include "TerrainBlending.h"
+#include "GpuFrameTimer.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix.h"
@@ -385,6 +386,7 @@ void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 
 void TerrainBlending::AroundDepthPass(void (*a_render)(bool, bool), bool a1, bool a2)
 {
+	const GpuFrameTimer::Section gpuSection("Depth prepass");
 	auto& singleton = *this;
 	auto shaderCache = globals::shaderCache;
 	auto renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);

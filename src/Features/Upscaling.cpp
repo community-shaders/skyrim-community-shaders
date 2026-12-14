@@ -1,5 +1,6 @@
 #include "Upscaling.h"
 #include "DrawcallLimitFix.h"
+#include "GpuFrameTimer.h"
 #include "RenderGraph/Frame/PostChain.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
@@ -1450,7 +1451,11 @@ void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
 
 void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32_t a3, RE::RENDER_TARGET a_target, void* a_4, bool a_5)
 {
-	AroundEndOfFrame([&] { func(a_this, a3, a_target, a_4, a_5); });
+	{
+		const GpuFrameTimer::Section gpuSection("Post-processing");
+		AroundEndOfFrame([&] { func(a_this, a3, a_target, a_4, a_5); });
+	}
+	GpuFrameTimer::NameSection("Interface and overlay");
 }
 
 void Upscaling::AroundEndOfFrame(const std::function<void()>& a_effects)

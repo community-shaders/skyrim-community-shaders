@@ -22,6 +22,18 @@ namespace Vram::ProcessMemory
 		std::uint64_t nonLocalUsage = 0, nonLocalBudget = 0, nonLocalReservation = 0, nonLocalAvailable = 0;
 	};
 
+	/**
+	 * @brief An adapter's clocks, power and temperature. Zero where the driver does not report a value. A game at the same frame
+	 * rate and settings can run at different clocks under another API, which no timing of the game's own work shows.
+	 */
+	struct GpuClocks
+	{
+		std::uint32_t engineMHz = 0;  // the 3D engine's
+		std::uint32_t memoryMHz = 0;
+		float powerPercent = 0.0f;  // of the board's power limit
+		float temperatureC = 0.0f;
+	};
+
 	/** @brief This process's own memory. */
 	struct Process
 	{
@@ -47,6 +59,9 @@ namespace Vram::ProcessMemory
 	 * most (a machine also has an integrated GPU and the software adapter). Any thread.
 	 */
 	Gpu ReadGpu(std::uint32_t a_luidLow = 0, std::int32_t a_luidHigh = 0);
+
+	/** @brief The clocks of the adapter ReadGpu picks for the same arguments. Any thread. The driver can take a millisecond to answer. */
+	GpuClocks ReadGpuClocks(std::uint32_t a_luidLow = 0, std::int32_t a_luidHigh = 0);
 
 	/** @brief This process's own memory. Any thread. */
 	Process ReadProcess();

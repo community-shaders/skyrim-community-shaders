@@ -1,5 +1,6 @@
 #include "Deferred.h"
 #include "Features/ViewAtmosphere.h"
+#include "GpuFrameTimer.h"
 #include "Snapshot/EngineReads.h"
 
 #include <DDSTextureLoader.h>
@@ -274,6 +275,7 @@ void Deferred::ReflectionsPrepasses()
 void Deferred::EarlyPrepasses()
 {
 	ZoneScoped;
+	const GpuFrameTimer::Section gpuSection("Early prepass");
 	CS_GPU_ZONE(globals::state->tracyCtx, "Early Prepass");
 
 	// Main::RenderShadowMaps returned: every step of the start stage has tapped (its last, the shadow maps' clears, are inside it). The
@@ -308,6 +310,7 @@ void Deferred::EarlyPrepasses()
 void Deferred::PrepassPasses()
 {
 	ZoneScoped;
+	const GpuFrameTimer::Section gpuSection("World: prepass");
 	CS_GPU_ZONE(globals::state->tracyCtx, "Prepass");
 
 	auto shaderCache = globals::shaderCache;
@@ -387,6 +390,7 @@ void Deferred::StartDeferred()
 void Deferred::DeferredPasses()
 {
 	ZoneScoped;
+	const GpuFrameTimer::Section gpuSection("World: deferred lighting");
 	CS_GPU_ZONE(globals::state->tracyCtx, "Deferred");
 
 	auto renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
@@ -913,6 +917,7 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 
 void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {
+	std::optional<GpuFrameTimer::Section> gpuSection("Shadow maps");
 	// DCLF's pre-hook: the scene graph and the main culling are final here, the shadow views are drawn
 	// inside the call, and the main accumulator's passes are complete only once it returns.
 	globals::features::drawcallLimitFix.BeforeShadowMaps();
@@ -926,11 +931,15 @@ void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 	else
 		func();
 	globals::features::drawcallLimitFix.AfterShadowMaps();
+	gpuSection.reset();
 	globals::deferred->EarlyPrepasses();
+	// Main's depth pass comes next. It has a section of its own only with Terrain Blending, whose hook wraps it.
+	GpuFrameTimer::NameSection("Before the world (depth prepass)");
 };
 
 void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 {
+	std::optional<GpuFrameTimer::Section> gpuSection("World: setup");
 	auto* const state = globals::state;
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	state->inWorld = true;
@@ -942,12 +951,16 @@ void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 
 	state->inWorld = false;
 	state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
+	gpuSection.reset();
+	// System D3D11 has no post-processing hook (Upscaling's), so its post-processing is in this section.
+	GpuFrameTimer::NameSection("After the world (post-processing, interface)");
 };
 
 void Deferred::WorldStart()
 {
 	if (globals::shaderCache->IsEnabled() && globals::state->inWorld) {
 		// Here is where the first opaque objects start rendering
+		GpuFrameTimer::NameSection("World: opaque, sky and decals");
 		StartDeferred();
 		if (globals::features::drawcallLimitFix.loaded)
 			globals::features::drawcallLimitFix.BeforeOpaquePass();
@@ -998,6 +1011,8 @@ void Deferred::WorldOpaqueEnd(const std::function<void()>* a_decals)
 		globals::features::drawcallLimitFix.DrawMembranes();
 
 	// After this point, water starts rendering
+	if (globals::state->inWorld)
+		GpuFrameTimer::NameSection("World: water, effects and transparents");
 }
 
 void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumulator* This, uint32_t RenderFlags)
@@ -1021,6 +1036,7 @@ void Deferred::EndReflectionFace()
 
 void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camera, int a2, bool a3, bool a4, bool a5)
 {
+	const GpuFrameTimer::Section gpuSection("Reflections");
 	auto deferred = globals::deferred;
 	deferred->BeginReflectionFace();
 	func(camera, a2, a3, a4, a5);
@@ -1029,6 +1045,7 @@ void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camer
 
 void Deferred::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)
 {
+	const GpuFrameTimer::Section gpuSection("First person");
 	auto* const state = globals::state;
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	// Native draws first person itself; the engine's function is not entered.

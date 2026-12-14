@@ -1,4 +1,5 @@
 #include "State.h"
+#include "GpuFrameTimer.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Step.h"
@@ -1577,19 +1578,26 @@ void State::SetupResources()
 		[this](std::string_view name) {
 			if (debuggerEvents || frameAnnotations)
 				BeginPerfEvent(name);
+			GpuFrameTimer::BeginRange(name);
 		},
 		[this](std::string_view) {
+			GpuFrameTimer::EndRange();
 			if (debuggerEvents || frameAnnotations)
 				EndPerfEvent();
 		});
 	Feature::SetGpuEventCallbacks(
 		[](std::string_view name) {
-			if (!globals::state->debuggerEvents && !globals::state->frameAnnotations)
-				return false;
-			globals::state->BeginPerfEvent(name);
-			return true;
+			const bool debuggerEvent = globals::state->debuggerEvents || globals::state->frameAnnotations;
+			if (debuggerEvent)
+				globals::state->BeginPerfEvent(name);
+			GpuFrameTimer::BeginRange(name);
+			return debuggerEvent || GpuFrameTimer::Running();
 		},
-		[] { globals::state->EndPerfEvent(); });
+		[] {
+			GpuFrameTimer::EndRange();
+			if (globals::state->debuggerEvents || globals::state->frameAnnotations)
+				globals::state->EndPerfEvent();
+		});
 }
 
 void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescriptor, uint& a_pixelDescriptor, bool a_forceDeferred)

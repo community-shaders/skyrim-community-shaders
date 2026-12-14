@@ -1015,6 +1015,7 @@
     "feature.dclf.capture.amd.status_exited": "Capture tool: exited (code {code}).",
     "feature.dclf.capture.amd.status_failed": "Capture tool: did not start ({reason}).",
     "feature.dclf.capture.amd.status_listening": "Capture tool: running, but the game's graphics device has not connected.",
+    "feature.dclf.capture.amd.status_no_d3d11": "Capture tool: not started, it cannot capture System Direct3D 11.",
     "feature.dclf.capture.amd.status_not_amd": "Capture tool: not started, no AMD graphics card was found.",
     "feature.dclf.capture.amd.status_not_found": "Capture tool: not found in CommunityShaders/bin/RadeonDeveloperPanel. Reinstall Community Shaders.",
     "feature.dclf.capture.amd.status_starting": "Capture tool: running, but it has not said it is ready.",

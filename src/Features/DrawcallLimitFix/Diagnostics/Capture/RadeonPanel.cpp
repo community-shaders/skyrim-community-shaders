@@ -49,6 +49,7 @@ namespace DCLF::Capture::Radeon
 		{
 			Off,          // the setting is Off
 			NotAmd,       // no AMD display adapter
+			NoD3D11,      // System Direct3D 11, which AMD's tool cannot capture
 			NotFound,     // the tool is not installed
 			StartFailed,  // it did not start, or could not start its capture API
 			Starting,     // started, no ready line yet
@@ -175,6 +176,8 @@ namespace DCLF::Capture::Radeon
 				return "off";
 			case State::NotAmd:
 				return "not started: no AMD display adapter";
+			case State::NoD3D11:
+				return "not started: AMD's tool cannot capture Direct3D 11";
 			case State::NotFound:
 				return "not started: RadeonDeveloperPanelCLI.exe is not installed";
 			case State::StartFailed:
@@ -584,6 +587,12 @@ namespace DCLF::Capture::Radeon
 			logger::info("[AMD capture] no AMD display adapter: the tool is not started");
 			return;
 		}
+		// It would never connect, and packaging would wait minutes for its reply.
+		if (GraphicsAPI::BootMode() == GraphicsAPI::Mode::D3D11) {
+			setState(State::NoD3D11);
+			logger::info("[AMD capture] System Direct3D 11: the tool cannot capture it and is not started");
+			return;
+		}
 		const auto runtime = DxvkLoader::GetRuntimeDir();
 		const auto toolDir = runtime.empty() ? std::filesystem::path{} : runtime / kToolFolder;
 		const auto exe = toolDir / kToolExe;
@@ -839,6 +848,9 @@ namespace DCLF::Capture::Radeon
 		switch (state) {
 		case State::NotAmd:
 			text = T(TKEY("status_not_amd"), "Capture tool: not started, no AMD graphics card was found.");
+			break;
+		case State::NoD3D11:
+			text = T(TKEY("status_no_d3d11"), "Capture tool: not started, it cannot capture System Direct3D 11.");
 			break;
 		case State::NotFound:
 			text = T(TKEY("status_not_found"), "Capture tool: not found in CommunityShaders/bin/RadeonDeveloperPanel. Reinstall Community Shaders.");

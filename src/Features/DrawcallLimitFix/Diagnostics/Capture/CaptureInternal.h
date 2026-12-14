@@ -6,7 +6,9 @@
 
 #include "Features/DrawcallLimitFix/Core/Render/Main/PassStatsCapture.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
+#include "GpuFrameTimer.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Vram/ProcessMemory.h"
 
 #include <array>
 #include <atomic>
@@ -39,6 +41,9 @@ namespace DCLF::Capture
 		std::uint32_t nonLocalMB = 0;           // the kernel's count of system memory the GPU maps for this process, read with vramMB
 		std::uint32_t privateMB = 0;            // the process's commit charge, read with vramMB
 		std::uint32_t workingSetMB = 0;         // the process's pages in RAM, read with vramMB
+		float renderWaitMs = 0.0f;              // of presentMs, the render thread's wait for the GPU or the display
+		std::array<float, 3> threadCpuMs{};     // CPU time of the main, render and submission threads since the last Present
+		Vram::ProcessMemory::GpuClocks clocks;  // read off the render thread after every 10th Present
 		bool loading = false;
 		bool running = false;  // DCLF ran this frame
 		bool cpuPipeline = false;
@@ -75,6 +80,22 @@ namespace DCLF::Capture
 		std::vector<RenderGraphRuntime::CapturedEpoch> epochs;  // completed during the window and the finish, nothing past capacity
 		std::uint64_t epochsDropped = 0;
 		std::uint64_t lastEpochRenderFrame = 0;  // the latest completed epoch's render frame: the finish waits for the window's last
+
+		// GPU timing without a render graph: GpuFrameTimer's D3D11 queries, from the request on. The window starts once the GPU
+		// finished a timed frame.
+		bool d3d11Timing = false;
+		std::vector<GpuFrameTimer::Frame> d3d11Frames;
+		std::uint64_t d3d11Missed = 0;  // frames not timed, the priming ones too
+		std::uint64_t lastD3D11Frame = 0;
+
+		// The last values the render thread's wait and the threads' CPU times were read at. They only grow.
+		double lastWaitMs = 0.0;
+		std::array<double, 3> lastThreadCpuMs{};
+
+		// The GPU's clocks are read by a worker, one read at a time.
+		std::mutex clocksMutex;
+		Vram::ProcessMemory::GpuClocks clocks;
+		std::atomic<bool> clocksReading{ false };
 
 		// The main passes' pipeline statistics, sampled with vramMB while the window records.
 		bool passStats = false;

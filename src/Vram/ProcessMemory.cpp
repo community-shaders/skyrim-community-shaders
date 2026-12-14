@@ -32,6 +32,34 @@ namespace Vram::ProcessMemory
 		};
 		using KmtEnumFn = LONG(APIENTRY*)(KmtEnumAdapters2*);
 		using KmtQueryFn = LONG(APIENTRY*)(KmtVideoMemoryInfo*);
+		struct KmtQueryAdapterInfo
+		{
+			UINT adapter;
+			UINT type;
+			void* data;
+			UINT size;
+		};
+		using KmtQueryAdapterFn = LONG(APIENTRY*)(const KmtQueryAdapterInfo*);
+		constexpr UINT kNodePerfData = 61;     // KMTQAITYPE_NODEPERFDATA
+		constexpr UINT kAdapterPerfData = 62;  // KMTQAITYPE_ADAPTERPERFDATA
+		struct KmtNodePerfData
+		{
+			UINT32 node;
+			UINT32 physicalAdapter;
+			ULONGLONG frequency, maxFrequency, maxFrequencyOC;  // Hz
+			ULONG voltage, voltageMax, voltageMaxOC;
+			ULONGLONG maxTransitionLatency;
+		};
+		struct KmtAdapterPerfData
+		{
+			UINT32 physicalAdapter;
+			ULONGLONG memoryFrequency, maxMemoryFrequency, maxMemoryFrequencyOC;  // Hz
+			ULONGLONG memoryBandwidth, pcieBandwidth;
+			ULONG fanRpm;
+			ULONG power;        // tenths of a percent
+			ULONG temperature;  // tenths of a degree Celsius
+			UCHAR powerStateOverride;
+		};
 
 		struct KmtAdapter
 		{
@@ -42,6 +70,7 @@ namespace Vram::ProcessMemory
 		struct Kmt
 		{
 			KmtQueryFn query = nullptr;
+			KmtQueryAdapterFn queryAdapter = nullptr;
 			std::vector<KmtAdapter> adapters;
 		};
 
@@ -55,6 +84,7 @@ namespace Vram::ProcessMemory
 					return k;
 				const auto enumerate = reinterpret_cast<KmtEnumFn>(::GetProcAddress(gdi, "D3DKMTEnumAdapters2"));
 				k.query = reinterpret_cast<KmtQueryFn>(::GetProcAddress(gdi, "D3DKMTQueryVideoMemoryInfo"));
+				k.queryAdapter = reinterpret_cast<KmtQueryAdapterFn>(::GetProcAddress(gdi, "D3DKMTQueryAdapterInfo"));
 				if (!enumerate || !k.query)
 					return k;
 				KmtAdapterInfo adapters[16]{};
@@ -112,6 +142,37 @@ namespace Vram::ProcessMemory
 				break;
 		}
 		return gpu;
+	}
+
+	GpuClocks ReadGpuClocks(std::uint32_t a_luidLow, std::int32_t a_luidHigh)
+	{
+		GpuClocks clocks;
+		const auto& kmt = Kernel();
+		if (!kmt.queryAdapter)
+			return clocks;
+		if (!a_luidLow && !a_luidHigh) {
+			const auto gpu = ReadGpu();
+			a_luidLow = gpu.luidLow;
+			a_luidHigh = gpu.luidHigh;
+		}
+		for (const auto& adapter : kmt.adapters) {
+			if (adapter.luid.LowPart != a_luidLow || adapter.luid.HighPart != a_luidHigh)
+				continue;
+			// Node 0 is the 3D engine.
+			KmtNodePerfData node{};
+			const KmtQueryAdapterInfo nodeQuery{ adapter.handle, kNodePerfData, &node, sizeof(node) };
+			if (kmt.queryAdapter(&nodeQuery) == 0)
+				clocks.engineMHz = static_cast<std::uint32_t>(node.frequency / 1'000'000);
+			KmtAdapterPerfData board{};
+			const KmtQueryAdapterInfo boardQuery{ adapter.handle, kAdapterPerfData, &board, sizeof(board) };
+			if (kmt.queryAdapter(&boardQuery) == 0) {
+				clocks.memoryMHz = static_cast<std::uint32_t>(board.memoryFrequency / 1'000'000);
+				clocks.powerPercent = static_cast<float>(board.power) / 10.0f;
+				clocks.temperatureC = static_cast<float>(board.temperature) / 10.0f;
+			}
+			break;
+		}
+		return clocks;
 	}
 
 	Process ReadProcess()

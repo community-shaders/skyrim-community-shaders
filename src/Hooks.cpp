@@ -1,6 +1,7 @@
 #include "Hooks.h"
 #include "Features/CameraLatencyFix/LateLook.h"
 #include "Features/Upscaling/ExternalLimits.h"
+#include "GpuFrameTimer.h"
 #include "Snapshot/EngineReads.h"
 
 #include "CSEditor/EditorWindow.h"
@@ -687,6 +688,7 @@ struct IDXGISwapChain_Present
 				Snapshot::SealBeforePresent();
 				Simulation::Lane::BeforePresent();
 			}
+			GpuFrameTimer::EndFrame();
 			const auto presentCall = std::chrono::steady_clock::now();
 			const auto presented = a_present(sc, si, f);
 			if (stampsHere) {
@@ -720,6 +722,7 @@ struct IDXGISwapChain_Present
 
 		// A chain that returned without presenting (occluded, a failed frame generation present).
 		queueFrameEnd();
+		GpuFrameTimer::BeginFrame();
 		if (!Streamline::PresentMarkersOnSubmit())
 			streamline->SetPCLMarker(Streamline::PclMarker::PresentEnd);
 
