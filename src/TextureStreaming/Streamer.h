@@ -149,8 +149,11 @@ namespace TextureStreaming
 	/** @brief For a report: a streamed view's file, and its resident and wanted tops. False if a_view is not a shell. Any thread. */
 	bool Describe(const ID3D11ShaderResourceView* a_view, std::string& a_path, std::uint32_t& a_residentTop, std::uint32_t& a_wantedTop);
 
-	/** @brief A test's: the worker writes every texture's state to a_path on its next tick, one line each. */
-	void RequestDump(std::string a_path);
+	/**
+	 * @brief For a report: the worker writes every streamed texture's state to a_path on its next tick, one tab-separated line each, then
+	 * calls a_done with their count on its thread. Any thread. False when nothing streams this session: nothing is written or called.
+	 */
+	bool RequestDump(std::filesystem::path a_path, std::function<void(std::size_t a_textures)> a_done = {});
 
 	/** @brief A test's override: every window at this top (clamped per texture), or negative for the policy's choice. */
 	void ForceTop(int a_top);

@@ -107,7 +107,7 @@ namespace DCLF::Capture
 		std::int32_t luidHigh = 0;
 		std::uint32_t budgetMB = 0, nonLocalMB = 0, privateMB = 0, workingSetMB = 0;  // the last kernel and process read
 
-		// Jobs the capture posted to a worker (the address space walks), each acknowledged once written.
+		// Jobs the capture posted to a worker (the address space walks, the streamed textures), each acknowledged once written.
 		std::atomic<std::uint32_t> jobsAsked{ 0 }, jobsDone{ 0 };
 
 		std::shared_ptr<spdlog::sinks::sink> tee;
@@ -156,6 +156,9 @@ namespace DCLF::Capture
 	 * private and mapped allocations. Any thread; a walk of every region, so a worker's.
 	 */
 	std::string AddressSpaceCsv();
+
+	/** @brief texture-streaming.json: the budget, the target and what the streaming controller made of them at its last tick. Any thread. */
+	std::string StreamingJson();
 
 	/** @brief end/'s driver files: driver-memory.json and BasicRHI's live memory CSVs, each noted. Render thread. */
 	void WriteDriverFiles(Session& a_session, const std::filesystem::path& a_dir);

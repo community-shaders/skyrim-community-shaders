@@ -81,7 +81,7 @@ namespace DCLF
 			if (a_command == "dclf:tex-dump" || a_command.rfind("dclf:tex-dump=", 0) == 0) {
 				const auto name = a_command.size() > 14 ? a_command.substr(14) : std::string("dump");
 				if (const auto directory = SKSE::log::log_directory())
-					TextureStreaming::RequestDump((*directory / std::format("texture-{}.tsv", name)).string());
+					TextureStreaming::RequestDump(*directory / std::format("texture-{}.tsv", name));
 				Features::Streaming::ReportBindings();
 				return true;
 			}

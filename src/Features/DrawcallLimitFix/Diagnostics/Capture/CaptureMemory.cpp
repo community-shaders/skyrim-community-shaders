@@ -14,10 +14,12 @@
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "TextureStreaming/Streamer.h"
 #include "Utils/FileSystem.h"
 #include "Vram/DxvkMemory.h"
 #include "Vram/OrgMemory.h"
 #include "Vram/ProcessMemory.h"
+#include "Vram/Target.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 
@@ -296,6 +298,27 @@ namespace DCLF::Capture
 			out += fmt::format("allocation,(the {} smaller private and mapped allocations),,,{},{},\n", allocations.size() - kTopAllocations, rest.regions, rest.committed);
 		}
 		return out;
+	}
+
+	std::string StreamingJson()
+	{
+		const auto stats = TextureStreaming::GetStats();
+		const auto settings = TextureStreaming::GetSettings();
+		json j;
+		j["note"] =
+			"Bytes, as of the controller's last tick. budget: the driver's; target: the most the process may use; used: what it uses, free space in "
+			"memory blocks included; other: of that, what is not windows, smoothed; allowance: what the windows are fitted to; pull-back: mips held back";
+		j["memory"] = { { "card", stats.cardBytes }, { "driverBudget", stats.driverBudgetBytes }, { "budget", stats.budgetBytes }, { "target", stats.targetBytes },
+			{ "targetPercent", Vram::Target::Percent() }, { "overTarget", Vram::Target::Over() }, { "used", stats.usedBytes }, { "inSystemMemory", stats.overflowBytes },
+			{ "other", stats.otherBytes }, { "outsideAllocators", stats.outsideBytes }, { "cellsReleasing", Vram::Target::Releasing() } };
+		j["windows"] = { { "allowance", stats.allowanceBytes }, { "resident", stats.residentBytes }, { "wanted", stats.wantedBytes }, { "wantedOnScreen", stats.visibleBytes },
+			{ "full", stats.fullBytes }, { "distancePullback", stats.distancePullback }, { "onScreenPullback", stats.visiblePullback } };
+		j["textures"] = { { "streamed", stats.textures }, { "withWindow", stats.withWindow }, { "pinned", stats.pinned }, { "fullForNativeDraws", stats.nativeFull },
+			{ "upgrades", stats.upgrades }, { "downgrades", stats.downgrades }, { "pressureDowngrades", stats.pressureDowngrades }, { "failed", stats.loadFailures },
+			{ "leftToTheEngine", stats.passedThrough } };
+		j["settings"] = { { "distance", settings.distance }, { "feedback", settings.feedback }, { "budgetMB", settings.budgetMB }, { "rateMB", settings.rateMB },
+			{ "onScreenOffset", settings.visibleOffset } };
+		return j.dump(1);
 	}
 
 	void WriteDriverFiles(Session& a_session, const std::filesystem::path& a_dir)

@@ -42,6 +42,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Scaleform/UiTrace.h"
 #include "State.h"
+#include "TextureStreaming/Streamer.h"
 #include "Utils/FileSystem.h"
 #include "Utils/FrameTiming.h"
 #include "Utils/LogTee.h"
@@ -274,6 +275,26 @@ namespace DCLF::Capture
 			}
 		}
 
+		/** @brief texture-streaming.json and texture-streaming.tsv under a_label: the controller's figures and every streamed texture. Render thread. */
+		void AskStreaming(const std::shared_ptr<Session>& a_session, std::string a_label)
+		{
+			auto section = a_label + "/texture-streaming";
+			a_session->jobsAsked.fetch_add(1, std::memory_order_acq_rel);
+			const auto directory = a_session->dir / a_label;
+			const bool asked = TextureStreaming::RequestDump(directory / "texture-streaming.tsv", [a_session, directory, section](std::size_t) {
+				try {
+					WriteText(*a_session, directory / "texture-streaming.json", StreamingJson(), section);
+				} catch (const std::exception& e) {
+					a_session->Note(section, fmt::format("failed: {}", e.what()));
+				}
+				a_session->jobsDone.fetch_add(1, std::memory_order_acq_rel);
+			});
+			if (!asked) {
+				a_session->Note(section, "skipped: no texture is streamed this session");
+				a_session->jobsDone.fetch_add(1, std::memory_order_acq_rel);
+			}
+		}
+
 		/** @brief Reads the GPU's clocks on a worker: the driver can take a millisecond to answer. Render thread. */
 		void ReadClocks(const std::shared_ptr<Session>& a_session)
 		{
@@ -441,6 +462,7 @@ namespace DCLF::Capture
 			WriteRenderSnapshot(s, "start");
 			WriteLateLook(s, "start", false);
 			WalkAddressSpace(a_session, "start");
+			AskStreaming(a_session, "start");
 			AskLane(a_session, "start");
 			globals::features::screenshotFeature.RequestCapture(s.dir / "screenshot.png");
 			// portals.txt: one portal dump, at the window's first walk of a portal graph with rooms.
@@ -660,6 +682,7 @@ namespace DCLF::Capture
 			WriteRenderSnapshot(s, "end");
 			WriteLateLook(s, "end", true);
 			WalkAddressSpace(a_session, "end");
+			AskStreaming(a_session, "end");
 			WriteDriverFiles(s, s.dir / "end");
 			AskLane(a_session, "end");
 			Diagnostics::TelemetryPhase("off");
@@ -750,7 +773,7 @@ namespace DCLF::Capture
 			}
 			const auto jobsAsked = s.jobsAsked.load(std::memory_order_acquire), jobsDone = s.jobsDone.load(std::memory_order_acquire);
 			if (jobsDone < jobsAsked)
-				s.Note("address-space", fmt::format("timed out: {} of {} walks written before packaging", jobsDone, jobsAsked));
+				s.Note("address-space, texture-streaming", fmt::format("timed out: {} of {} written before packaging", jobsDone, jobsAsked));
 			logger::info("[DCLF] capture {}: packaging {}", s.id, s.dir.string());
 			DetachTee(s);
 			phase = Phase::Packaging;

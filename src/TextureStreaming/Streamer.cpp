@@ -196,7 +196,7 @@ namespace TextureStreaming
 		std::atomic<float> g_distancePullback{ 0.0f }, g_visiblePullback{ 0.0f };
 		std::atomic<std::uint64_t> g_worldChanges{ 0 };
 		std::mutex g_dumpMutex;
-		std::string g_dumpPath;
+		std::vector<std::pair<std::filesystem::path, std::function<void(std::size_t)>>> g_dumps;
 		std::atomic<std::uint64_t> g_residentBytes{ 0 }, g_fullBytes{ 0 }, g_wantedBytes{ 0 }, g_windowsBuilt{ 0 }, g_bytesRead{ 0 }, g_loadFailures{ 0 }, g_safetyNetLoads{ 0 },
 			g_storageFills{ 0 }, g_passedThrough{ 0 }, g_engineFailures{ 0 }, g_upgrades{ 0 }, g_downgrades{ 0 }, g_pressureDowngrades{ 0 }, g_noted{ 0 }, g_nativeFull{ 0 }, g_withWindow{ 0 }, g_feedbackReported{ 0 }, g_feedbackFiner{ 0 },
 			g_baseBuilds{ 0 }, g_baseReadMicros{ 0 }, g_baseCreateMicros{ 0 }, g_otherBuilds{ 0 }, g_otherReadMicros{ 0 }, g_otherCreateMicros{ 0 };
@@ -947,17 +947,10 @@ namespace TextureStreaming
 			}
 		}
 
-		void WriteDump(const std::vector<std::shared_ptr<Texture>>& a_textures)
+		void WriteTextures(const std::filesystem::path& a_path, const std::vector<std::shared_ptr<Texture>>& a_textures)
 		{
-			std::string path;
-			{
-				std::scoped_lock lock(g_dumpMutex);
-				path.swap(g_dumpPath);
-			}
-			if (path.empty())
-				return;
-			std::ofstream out(path);
-			out << "path\twidth\theight\tbaseTop\tresident\twanted\tpending\tpendingTicks\tvisible\tdistance\tnativeTicks\tpinned\tfailed\tresidentBytes\twantedBytes\tfullBytes\n";
+			std::ofstream out(a_path);
+			out << "path\twidth\theight\tbaseTop\tresident\twanted\tpending\tpendingTicks\tvisible\tdistance\tnativeTicks\tpinned\tfailed\tresidentBytes\twantedBytes\tfullBytes\tfullSide\tresidentSide\twantedSide\n";
 			for (const auto& texture : a_textures) {
 				const auto& t = *texture;
 				const auto resident = t.residentTop.load(std::memory_order_acquire);
@@ -966,7 +959,22 @@ namespace TextureStreaming
 				out << t.path << '\t' << t.desc.Width << '\t' << t.desc.Height << '\t' << t.baseTop << '\t' << (has ? static_cast<int>(resident) : -1) << '\t' << t.wantedTop << '\t'
 					<< (t.pendingTop == Policy::kNoWindow ? -1 : static_cast<int>(t.pendingTop)) << '\t' << t.pendingTicks << '\t' << t.visibleFootprint << '\t' << t.distanceFootprint << '\t'
 					<< t.nativeTicks << '\t' << t.pinned.load(std::memory_order_relaxed) << '\t' << t.failed.load(std::memory_order_relaxed) << '\t' << (has ? t.bytesFrom[resident] : 0) << '\t'
-					<< t.bytesFrom[t.wantedTop] << '\t' << t.fullBytes << '\n';
+					<< t.bytesFrom[t.wantedTop] << '\t' << t.fullBytes << '\t' << side(0) << '\t' << (has ? side(resident) : 0u) << '\t' << side(t.wantedTop) << '\n';
+			}
+			logger::info("[TextureStreaming] wrote {} textures to {}", a_textures.size(), a_path.string());
+		}
+
+		void WriteDumps(const std::vector<std::shared_ptr<Texture>>& a_textures)
+		{
+			decltype(g_dumps) dumps;
+			{
+				std::scoped_lock lock(g_dumpMutex);
+				dumps.swap(g_dumps);
+			}
+			for (const auto& [path, done] : dumps) {
+				WriteTextures(path, a_textures);
+				if (done)
+					done(a_textures.size());
 			}
 		}
 
@@ -984,7 +992,8 @@ namespace TextureStreaming
 				for (const auto& [id, texture] : g_textures)
 					textures.push_back(texture);
 			}
-			if (textures.empty())
+			if (textures.empty()) {
+				WriteDumps(textures);
 				return;
 			}
 
@@ -1148,7 +1157,7 @@ namespace TextureStreaming
 				g_upgrades.fetch_add(1, std::memory_order_relaxed);
 				post(candidate);
 			}
-			WriteDump(textures);
+			WriteDumps(textures);
 		}
 
 		// The tick reads files (direct builds) and waits on the texture locks, so it runs on the blocking lane. Each tick posts the next
@@ -1387,12 +1396,13 @@ namespace TextureStreaming
 		return true;
 	}
 
-	void RequestDump(std::string a_path)
+	bool RequestDump(std::filesystem::path a_path, std::function<void(std::size_t)> a_done)
 	{
 		if (!g_ticking.load(std::memory_order_acquire))
 			return false;
 		std::scoped_lock lock(g_dumpMutex);
-		g_dumpPath = std::move(a_path);
+		g_dumps.emplace_back(std::move(a_path), std::move(a_done));
+		return true;
 	}
 
 	void ForceTop(int a_top)
