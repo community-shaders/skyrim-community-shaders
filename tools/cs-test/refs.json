@@ -126,22 +126,28 @@
     "accepted": "2026-11-30"
   },
   "guest+map-local/localmap": {
-    "sha256": "72f91539807892c897bc9c785882d87757b636441cd762e21e653500edf83fcb",
+    "sha256": "c1b626d9cd32d2978db328df5e8825f346f28f86a10c9fcf8f8d8875f629b0f2",
     "size": "1920x1080",
-    "run": "1201-041658-coldstart-guest-map-local-acc",
-    "accepted": "2026-12-01"
+    "run": "1213-185433-localmap-guest-map-local-fin-guest",
+    "accepted": "2026-12-13"
   },
   "guest+map-local/localmap-b": {
-    "sha256": "72f91539807892c897bc9c785882d87757b636441cd762e21e653500edf83fcb",
+    "sha256": "c1b626d9cd32d2978db328df5e8825f346f28f86a10c9fcf8f8d8875f629b0f2",
     "size": "1920x1080",
-    "run": "1201-041658-coldstart-guest-map-local-acc",
-    "accepted": "2026-12-01"
+    "run": "1213-185433-localmap-guest-map-local-fin-guest",
+    "accepted": "2026-12-13"
   },
   "guest+map-local/map": {
-    "sha256": "9d7d11123a56f941dfa5c4a618c3499015ab8e36c4fc8b4a4fe3cf2824858896",
+    "sha256": "35101a094b358711dc6a90391ed49baec65ff8234089f9b516dfe31e39fcd1d6",
     "size": "1920x1080",
-    "run": "1201-041658-coldstart-guest-map-local-acc",
-    "accepted": "2026-12-01"
+    "run": "1213-185433-localmap-guest-map-local-fin-guest",
+    "accepted": "2026-12-13"
+  },
+  "guest+map-local/swap": {
+    "sha256": "b312754d20cd9d2dfe859a92c5ad562d719b27a3dce0e2666153cba36c752f28",
+    "size": "960x540",
+    "run": "1213-185433-localmap-guest-map-local-fin-guest",
+    "accepted": "2026-12-13"
   },
   "guest+map/map": {
     "sha256": "49c765a77b7ab875c3f8be329291af45f12a9b3f5d6e7b34db0db93eb7bdd8b3",
@@ -480,22 +486,28 @@
     "accepted": "2026-11-27"
   },
   "native-vulkan+map-local/localmap": {
-    "sha256": "113f040564bdf91fefcd3dd65f8dfb2f71400e4f3d93706ec2326f7a48da1721",
+    "sha256": "77b56e51fe0ff092b400db124d3f32df5868af52535c609f888abd02b2fb4a2a",
     "size": "1920x1080",
-    "run": "1201-042319-coldstart-native-vulkan-map-local-acc",
-    "accepted": "2026-12-01"
+    "run": "1213-185804-localmap-native-vulkan-map-local-fin-vk5",
+    "accepted": "2026-12-13"
   },
   "native-vulkan+map-local/localmap-b": {
-    "sha256": "113f040564bdf91fefcd3dd65f8dfb2f71400e4f3d93706ec2326f7a48da1721",
+    "sha256": "77b56e51fe0ff092b400db124d3f32df5868af52535c609f888abd02b2fb4a2a",
     "size": "1920x1080",
-    "run": "1201-042319-coldstart-native-vulkan-map-local-acc",
-    "accepted": "2026-12-01"
+    "run": "1213-185804-localmap-native-vulkan-map-local-fin-vk5",
+    "accepted": "2026-12-13"
   },
   "native-vulkan+map-local/map": {
-    "sha256": "0e6cfc71a4abe8a743dce0e052a144adbb009d8f646152022de21bf6868437f0",
+    "sha256": "b36b4ae4282580a5c98446166c249402f1c70000154fdd79d3fa920491debeb2",
     "size": "1920x1080",
-    "run": "1201-042319-coldstart-native-vulkan-map-local-acc",
-    "accepted": "2026-12-01"
+    "run": "1213-185804-localmap-native-vulkan-map-local-fin-vk5",
+    "accepted": "2026-12-13"
+  },
+  "native-vulkan+map-local/swap": {
+    "sha256": "9aaeb0680621f5fb1b244884c54ecf0411263c55ee4fea99ca6e96195b8c2ac9",
+    "size": "960x540",
+    "run": "1213-185804-localmap-native-vulkan-map-local-fin-vk5",
+    "accepted": "2026-12-13"
   },
   "native-vulkan+map/map": {
     "sha256": "cf4efcf85e520436921c4fd8b3e283096019d707d9072975f115895d1f11a947",
