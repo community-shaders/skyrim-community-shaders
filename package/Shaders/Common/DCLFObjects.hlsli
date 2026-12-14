@@ -174,6 +174,10 @@ DeviceRef DCLFDrawSequence(uint a_instance)
 #		if !defined(__spirv__) && !defined(DCLF_START_INSTANCE)
 	a_instance += DCLFInstanceWord;  // D3D12: the draw's instance from its push word (DCLFPushData)
 #		endif
+#		if defined(VSHADER) && defined(DCLF_VERTEX_WAVE_ONE_DRAW)
+	// Says that the wave's lanes are one draw's (ShaderPrograms.cpp), so the compiler reads the draw's rows once a wave, not once a vertex.
+	a_instance = WaveReadLaneFirst(a_instance);
+#		endif
 	if ((DCLFDirectFlags & 4u) != 0) {
 		const uint2 record = DeviceLoad(uint2, DeviceRefAdd(DCLFDrawRecords, a_instance * 32 + 24), 4);
 		DCLFDrawRecordWord = record.y;
