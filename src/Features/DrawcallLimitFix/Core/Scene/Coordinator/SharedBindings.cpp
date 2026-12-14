@@ -112,6 +112,7 @@ namespace DCLF::Scene
 			sb.fixed = std::move(fixed);
 			const std::uint32_t nullTexture = sb.fixed ? sb.fixed->null.index : Lookups::kNone;
 			std::array<std::uint32_t, GpuTextures::kSamplerCount> samplers;
+			static_assert(std::tuple_size_v<decltype(lookups.samplers)> == GpuTextures::kSamplerCount);
 			for (std::uint32_t i = 0; i < GpuTextures::kSamplerCount; ++i)
 				samplers[i] = sb.fixed ? sb.fixed->samplers[i].index : Lookups::kNone;
 			const bool samplersResolved = sb.fixed != nullptr;

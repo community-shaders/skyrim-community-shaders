@@ -113,8 +113,9 @@ namespace DCLF
 			static std::atomic<std::uint32_t> counter{ 0 };
 			return counter.fetch_add(1, std::memory_order_relaxed) + 1;
 		}
-		// Sampler heap index per (address mode, filter mode) of the engine's sampler table. kNone where the engine has no state.
-		std::array<std::uint32_t, 4 * 5> samplers;
+		// Sampler heap index per (address mode, filter mode) of the engine's sampler table, then the shadow alpha test's, as
+		// GpuTextures::FixedBindings orders them. kNone where the engine has no state.
+		std::array<std::uint32_t, 4 * 5 + 1> samplers;
 		std::shared_ptr<const void> sharedBindingBlock;  // null, fixed samplers and projected textures
 		bool samplersResolved = false;
 		std::uint32_t nullTexture = kNone;
@@ -172,6 +173,7 @@ namespace DCLF
 			const auto i = SamplerIndex(a_addressMode, a_filterMode);
 			return i == kNone ? kNone : samplers[i];
 		}
+		std::uint32_t ShadowAlphaSampler() const { return samplers.back(); }
 
 		/** @brief Equal while nothing was written. */
 		std::array<std::uint64_t, 6> ChangeKey() const

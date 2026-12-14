@@ -835,10 +835,9 @@ namespace DCLF::Draws
 			frameRecord.textures[kPaletteBufferRegister] = a_in.addresses.palettesIndex;
 			frameRecord.textures[kShadingBufferRegister] = a_in.addresses.shadingIndex;  // a tree's wind until its entry
 			Extensions::WriteFrameBindings(a_in.addresses.frameBindings, frameRecord.textures);
-			const std::uint32_t wrapAnisotropic = a_lookups.Sampler(static_cast<std::uint32_t>(RE::BSGraphics::TextureAddressMode::kWrapSWrapT),
-				static_cast<std::uint32_t>(RE::BSGraphics::TextureFilterMode::kAnisotropic));
+			const std::uint32_t alphaSampler = a_lookups.ShadowAlphaSampler();
 			for (auto& index : frameRecord.samplers)
-				index = wrapAnisotropic == Lookups::kNone ? 0u : wrapAnisotropic;
+				index = alphaSampler == Lookups::kNone ? 0u : alphaSampler;
 			std::memcpy(arena.At(kShadowFrameRecordOffset, sizeof(DrawBindings)).data(), &frameRecord, sizeof(DrawBindings));
 			return nullIndex;
 		}

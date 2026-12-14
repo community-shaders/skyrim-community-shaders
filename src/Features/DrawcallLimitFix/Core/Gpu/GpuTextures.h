@@ -80,8 +80,11 @@ namespace DCLF
 			Binding binding;
 		};
 		using Replies = RenderGraph::Frame::EventQueue<Reply, 1024>;
-		static constexpr std::uint32_t kSamplerCount = 4 * 5;  // the engine's (address mode, filter mode) table
-		/** @brief Bindings that never change once made: the null descriptor and the engine's samplers by address * 5 + filter. */
+		static constexpr std::uint32_t kEngineSamplerCount = 4 * 5;  // the engine's (address mode, filter mode) table
+		/** @brief The engine's anisotropic wrap sampler at a low anisotropy, for the alpha test of shadow casters. */
+		static constexpr std::uint32_t kShadowAlphaSampler = kEngineSamplerCount;
+		static constexpr std::uint32_t kSamplerCount = kEngineSamplerCount + 1;
+		/** @brief Bindings that never change once made: the null descriptor, the engine's samplers by address * 5 + filter, and kShadowAlphaSampler. */
 		struct FixedBindings
 		{
 			Binding null;
@@ -195,6 +198,8 @@ namespace DCLF
 		std::uint32_t Sampler(std::uint32_t a_addressMode, std::uint32_t a_filterMode);
 		/** @brief The sampler index with ownership of its descriptor. */
 		Binding SamplerBinding(std::uint32_t a_addressMode, std::uint32_t a_filterMode);
+		/** @brief kShadowAlphaSampler with ownership of its descriptor. */
+		Binding ShadowAlphaSamplerBinding();
 
 		/** @brief Changes on device reset. Per-binding identities, not this, tell a new import apart at a reused SRV address. */
 		std::uint32_t Generation() const { return generation.load(std::memory_order_acquire); }  // any thread
