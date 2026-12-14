@@ -14,6 +14,7 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "Utils/CameraAngles.h"
 
 #include <algorithm>
 #include <atomic>
@@ -197,12 +198,6 @@ namespace Snapshot::FrameCamera
 			return a_a + (a_b - a_a) * a_t;
 		}
 
-		/** @brief A camera rotation's heading (Skyrim cameras look down their local X), as late look and the stall probe take it. */
-		float HeadingOf(const RE::NiMatrix3& a_rotation)
-		{
-			return std::atan2(a_rotation.entry[0][0], a_rotation.entry[1][0]);
-		}
-
 		float WrapAngle(float a_angle)
 		{
 			return std::remainder(a_angle, 2.0f * std::numbers::pi_v<float>);
@@ -309,7 +304,7 @@ namespace Snapshot::FrameCamera
 			pose.mode = a_sample.mode;
 			pose.position = a_sample.view.position;
 			pose.rotation = a_sample.view.rotation;
-			pose.heading = HeadingOf(a_sample.view.rotation);
+			pose.heading = Util::CameraAngles::Heading(a_sample.view.rotation.entry);
 			pose.hasPivot = a_sample.hasPivot;
 			pose.pivot = a_sample.pivot;
 			if (a_sample.hasPivot)
@@ -332,7 +327,7 @@ namespace Snapshot::FrameCamera
 			float& a_blendedHeading)
 		{
 			a_hasPivot = false;
-			a_blendedHeading = HeadingOf(a_view.rotation);
+			a_blendedHeading = Util::CameraAngles::Heading(a_view.rotation.entry);
 			const auto& frame = PresentationClock::Current();
 			auto& poses = a_render.poses;
 			if (!frame.active || frame.epoch != a_render.poseEpoch) {
@@ -462,12 +457,11 @@ namespace Snapshot::FrameCamera
 				!a_render.pinned && look && look->follows && look->thirdPerson && !look->freeRotation && !look->mounted && !historyBreak &&
 				GameCameraAccess::Sample(*snapshot).mode == CameraMode::ThirdPerson && (hasPivot || look->orbit)) {
 				a_render.bodyTurn.valid = true;
-				a_render.bodyTurn.yaw = WrapAngle(HeadingOf(a_drawn.rotation) - blendedHeading);
+				a_render.bodyTurn.yaw = WrapAngle(Util::CameraAngles::Heading(a_drawn.rotation.entry) - blendedHeading);
 				a_render.bodyTurn.pivot = hasPivot ? pivot : RE::NiPoint3{ look->pivot[0], look->pivot[1], look->pivot[2] };
 			}
 			if (StallProbe::On()) {
-				const auto& r = a_drawn.rotation.entry;
-				StallProbe::OnDrawnCamera(std::atan2(r[0][0], r[1][0]), std::asin(std::clamp(r[2][0], -1.0f, 1.0f)), a_drawn.position);
+				StallProbe::OnDrawnCamera(a_drawn.rotation, a_drawn.position);
 				// The camera's blend factor, and the lane clock's on its newest step pair.
 				if (const auto& frame = PresentationClock::Current(); frame.active)
 					StallProbe::OnPresentationAlpha(PresentationClock::CameraAlpha(), frame.NewestAlpha(PresentationClock::Clock::Lane));

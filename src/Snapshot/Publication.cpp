@@ -691,12 +691,9 @@ namespace Snapshot
 				const StallProbe::SlowScope slow("capture: core fields");
 				FillCore(*fresh, previous, game);
 			}
-			// The stall probe's latency chain: the update's camera is taken. The view direction is the rotation's first column.
-			if (StallProbe::On()) {
-				const auto& rotation = GameCameraAccess::Main(*fresh).rotation;
-				const float x = rotation.entry[0][0], y = rotation.entry[1][0], z = rotation.entry[2][0];
-				StallProbe::OnCapture(fresh->id, std::atan2(x, y), std::asin(std::clamp(z, -1.0f, 1.0f)));
-			}
+			// The stall probe's latency chain: the update's camera is taken.
+			if (StallProbe::On())
+				StallProbe::OnCapture(fresh->id, GameCameraAccess::Main(*fresh).rotation);
 			// Native: the update's UI stream, set once its DrawInterface finished it (Snapshot/UiCommandStream.h).
 			static const bool native = RenderGraph::Engine::Native::Requested();
 			if (native)

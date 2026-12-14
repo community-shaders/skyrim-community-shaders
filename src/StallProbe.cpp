@@ -5,6 +5,7 @@
 #include "PoseWatch.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "Utils/CameraAngles.h"
 #include "Utils/Switches.h"
 #include "Simulation/Lane/Physics.h"
 #include "Snapshot/Publication.h"
@@ -28,6 +29,9 @@
 
 namespace StallProbe
 {
+	using Util::CameraAngles::Elevation;
+	using Util::CameraAngles::Heading;
+
 	namespace
 	{
 		constexpr auto kParts = static_cast<std::size_t>(CsPart::kCount);
@@ -69,9 +73,9 @@ namespace StallProbe
 			std::array<std::int64_t, kRenderMarks> markNs{};
 			std::int64_t newestAtCameraNs = 0, newestAtPresentNs = 0;
 			std::int64_t pollNs = 0, updatePlayerStartNs = 0, updatePlayerEndNs = 0, captureNs = 0;
-			float yaw = 0.0f, pitch = 0.0f;
+			RE::NiMatrix3 rotation{};
 			// The camera the render drew: the snapshot's, or late look's turn of it (Camera Latency Fix).
-			float drawnYaw = 0.0f, drawnPitch = 0.0f;
+			RE::NiMatrix3 drawnRotation{};
 			// The presentation measurement: the drawn eye, the clock's blend factors (NaN: none),
 			// and the frame values upload whose watched rows the report joins in.
 			RE::NiPoint3 drawnEye{};
@@ -104,7 +108,7 @@ namespace StallProbe
 		{
 			std::atomic<std::uint64_t> id{ 0 };
 			std::int64_t pollNs = 0, updatePlayerStartNs = 0, updatePlayerEndNs = 0, captureNs = 0;
-			float yaw = 0.0f, pitch = 0.0f;
+			RE::NiMatrix3 rotation{};
 		};
 		constexpr std::size_t kChains = 1024;
 
@@ -194,7 +198,7 @@ namespace StallProbe
 		thread_local std::array<std::int64_t, kRenderParts> t_renderOpen{};
 		thread_local std::array<std::int64_t, kRenderMarks> t_renderMarks{};
 		thread_local std::int64_t t_newestAtCamera = 0;
-		thread_local float t_drawnYaw = 0.0f, t_drawnPitch = 0.0f;
+		thread_local RE::NiMatrix3 t_drawnRotation{};
 		thread_local RE::NiPoint3 t_drawnEye{};
 		thread_local bool t_haveEye = false;
 		thread_local float t_alphaMain = std::numeric_limits<float>::quiet_NaN(), t_alphaLane = std::numeric_limits<float>::quiet_NaN();
@@ -312,7 +316,11 @@ namespace StallProbe
 					out << ',' << name << "_x," << name << "_y," << name << "_z";
 				// The watched bodies' headings in radians, drawn and in their newest blend sample.
 				out << ",player_heading,player_heading_newest,npc_heading,npc_heading_newest";
-				out << ",render_cpu_us,submit_cpu_us,reloc.seal,reloc.commit,reloc.poll,reloc.wait,reloc.queue,reloc.switch,reloc.submit,reloc.queued,reloc.switched,reloc.waits\n";
+				out << ",render_cpu_us,submit_cpu_us,reloc.seal,reloc.commit,reloc.poll,reloc.wait,reloc.queue,reloc.switch,reloc.submit,reloc.queued,reloc.switched,reloc.waits";
+				// The whole rotations, which have no singular heading at the vertical: the cameras' forward and right axes.
+				for (const auto* name : { "snap", "drawn" })
+					out << ',' << name << "_fx," << name << "_fy," << name << "_fz," << name << "_rx," << name << "_ry," << name << "_rz";
+				out << '\n';
 				const double usPerCycle = static_cast<double>(SteadyNs() - s.startNs) / 1e3 / static_cast<double>(std::max<std::uint64_t>(1, __rdtsc() - s.startTsc));
 				const auto point = [&out](bool a_have, const RE::NiPoint3& a_at) {
 					if (a_have)
@@ -328,8 +336,8 @@ namespace StallProbe
 					for (const auto ns : r.markNs)
 						out << ',' << ns;
 					out << ',' << r.newestAtCameraNs << ',' << r.newestAtPresentNs << ',' << r.pollNs << ',' << r.updatePlayerStartNs << ','
-						<< r.updatePlayerEndNs << ',' << r.captureNs << ',' << r.yaw << ',' << r.pitch << ',' << r.drawnYaw << ','
-						<< r.drawnPitch << ',' << r.valuesSeq << ',';
+						<< r.updatePlayerEndNs << ',' << r.captureNs << ',' << Heading(r.rotation.entry) << ',' << Elevation(r.rotation.entry) << ','
+						<< Heading(r.drawnRotation.entry) << ',' << Elevation(r.drawnRotation.entry) << ',' << r.valuesSeq << ',';
 					if (!std::isnan(r.alphaMain))
 						out << r.alphaMain;
 					out << ',';
@@ -356,6 +364,9 @@ namespace StallProbe
 					out << ',' << static_cast<double>(r.renderCycles) * usPerCycle << ',' << static_cast<double>(r.submitCycles) * usPerCycle << ','
 						<< moves.sealUs << ',' << moves.commitUs << ',' << moves.pollUs << ',' << moves.waitUs << ',' << moves.queueUs << ',' << moves.switchUs << ','
 						<< moves.submitUs << ',' << moves.queued << ',' << moves.switched << ',' << moves.waits;
+					for (const auto* rotation : { &r.rotation, &r.drawnRotation })
+						for (const std::uint32_t column : { 0u, 2u })
+							point(true, { rotation->entry[0][column], rotation->entry[1][column], rotation->entry[2][column] });
 					out << '\n';
 				}
 			}
@@ -622,8 +633,7 @@ namespace StallProbe
 		}
 		record.markNs = std::exchange(t_renderMarks, {});
 		record.newestAtCameraNs = std::exchange(t_newestAtCamera, 0);
-		record.drawnYaw = t_drawnYaw;
-		record.drawnPitch = t_drawnPitch;
+		record.drawnRotation = t_drawnRotation;
 		record.drawnEye = t_drawnEye;
 		record.haveEye = std::exchange(t_haveEye, false);
 		record.alphaMain = std::exchange(t_alphaMain, std::numeric_limits<float>::quiet_NaN());
@@ -644,8 +654,7 @@ namespace StallProbe
 				record.updatePlayerStartNs = chain.updatePlayerStartNs;
 				record.updatePlayerEndNs = chain.updatePlayerEndNs;
 				record.captureNs = chain.captureNs;
-				record.yaw = chain.yaw;
-				record.pitch = chain.pitch;
+				record.rotation = chain.rotation;
 			}
 		}
 		s.renders[at] = record;
@@ -671,7 +680,7 @@ namespace StallProbe
 			g_state->lastPollNs.store(SteadyNs(), std::memory_order_release);
 	}
 
-	void OnCapture(std::uint64_t a_snapshot, float a_yaw, float a_pitch) noexcept
+	void OnCapture(std::uint64_t a_snapshot, const RE::NiMatrix3& a_rotation) noexcept
 	{
 		if (!On())
 			return;
@@ -683,10 +692,9 @@ namespace StallProbe
 		chain.updatePlayerStartNs = s.updatePlayerStartNs;
 		chain.updatePlayerEndNs = s.updatePlayerEndNs;
 		chain.captureNs = SteadyNs();
-		chain.yaw = a_yaw;
-		chain.pitch = a_pitch;
+		chain.rotation = a_rotation;
 		chain.id.store(a_snapshot, std::memory_order_release);
-		OnLookHop(LookHop::Capture, a_yaw, 0.0f, a_snapshot);
+		OnLookHop(LookHop::Capture, Heading(a_rotation.entry), 0.0f, a_snapshot);
 		PoseWatch::Sample(PoseWatch::Point::Capture);
 	}
 
@@ -705,10 +713,9 @@ namespace StallProbe
 			t_newestAtCamera = g_state->newestNs.load(std::memory_order_acquire);
 	}
 
-	void OnDrawnCamera(float a_yaw, float a_pitch, const RE::NiPoint3& a_position) noexcept
+	void OnDrawnCamera(const RE::NiMatrix3& a_rotation, const RE::NiPoint3& a_position) noexcept
 	{
-		t_drawnYaw = a_yaw;
-		t_drawnPitch = a_pitch;
+		t_drawnRotation = a_rotation;
 		t_drawnEye = a_position;
 		t_haveEye = true;
 	}
@@ -841,12 +848,12 @@ namespace StallProbe
 		if (at >= kHops)
 			return;
 		const auto* player = RE::PlayerCharacter::GetSingleton();
-		// The world camera's yaw as CS's capture computes it (the rotation's first column).
+		// The world camera's yaw as CS's capture computes it.
 		float camera = 0.0f, cameraPitch = 0.0f;
 		if (const auto* worldCamera = RE::Main::WorldRootCamera()) {
 			const auto& rotation = worldCamera->world.rotate;
-			camera = std::atan2(rotation.entry[0][0], rotation.entry[1][0]);
-			cameraPitch = std::asin(std::clamp(rotation.entry[2][0], -1.0f, 1.0f));
+			camera = Heading(rotation.entry);
+			cameraPitch = Elevation(rotation.entry);
 		}
 		// The third-person state's targetYaw when it is the current state, and the yaw of the player's current 3D root (first person:
 		// the first-person skeleton) as the world rotation's first column.

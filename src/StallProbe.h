@@ -132,9 +132,9 @@ namespace StallProbe
 
 	/**
 	* @brief Game thread, right after a game update's camera capture: the latency chain of snapshot a_snapshot (the poll its
-	* Main::UpdatePlayer consumed, that call's start and end, the capture) and the drawn camera's yaw and pitch in radians.
+	* Main::UpdatePlayer consumed, that call's start and end, the capture) and the captured camera's rotation.
 	*/
-	void OnCapture(std::uint64_t a_snapshot, float a_yaw, float a_pitch) noexcept;
+	void OnCapture(std::uint64_t a_snapshot, const RE::NiMatrix3& a_rotation) noexcept;
 
 	/** @brief Game thread, at a snapshot's publish: its publish time (steady_clock, ns), the newest published from now on. */
 	void OnPublish(std::int64_t a_publishedNs) noexcept;
@@ -167,7 +167,7 @@ namespace StallProbe
 	void MarkRender(RenderMark a_mark) noexcept;
 
 	/** @brief The thread that renders: the camera this render draws (late look may have turned the snapshot's), and its eye. */
-	void OnDrawnCamera(float a_yaw, float a_pitch, const RE::NiPoint3& a_position) noexcept;
+	void OnDrawnCamera(const RE::NiMatrix3& a_rotation, const RE::NiPoint3& a_position) noexcept;
 
 	/**
 	* @brief The thread that renders: the presentation clock's blend factors this render drew with: a_main for the main-pass sources (player, camera position), a_lane for the lane's. Each in [0, 1], 1 = the newest
@@ -361,10 +361,10 @@ namespace StallProbe
 	inline void OnRelocations(const RelocationCommit&) noexcept {}
 	inline void OnSubmitThread() noexcept {}
 	inline void OnInputPoll() noexcept {}
-	inline void OnCapture(std::uint64_t, float, float) noexcept {}
+	inline void OnCapture(std::uint64_t, const RE::NiMatrix3&) noexcept {}
 	inline void OnPublish(std::int64_t) noexcept {}
 	inline void MarkRender(RenderMark) noexcept {}
-	inline void OnDrawnCamera(float, float, const RE::NiPoint3&) noexcept {}
+	inline void OnDrawnCamera(const RE::NiMatrix3&, const RE::NiPoint3&) noexcept {}
 	inline void OnPresentationAlpha(float, float) noexcept {}
 	inline void SetWatchedNpc(std::uint32_t) noexcept {}
 	inline std::uint32_t WatchedNpc() noexcept { return 0; }

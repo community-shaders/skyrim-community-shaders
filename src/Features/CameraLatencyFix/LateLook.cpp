@@ -12,6 +12,7 @@
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/GameCamera.h"
 #include "Snapshot/Publication.h"
+#include "Utils/CameraAngles.h"
 #include "Utils/ThreadSide.h"
 
 #include <atomic>
@@ -27,9 +28,8 @@ namespace CameraLatency::LateLook
 	{
 		constexpr float kPi = std::numbers::pi_v<float>;
 		constexpr float kDegrees = 180.0f / kPi;
-		// The elevation a render turns the camera to at most: just inside the game's ±90 degrees (Actor::SetLooking), where the
-		// camera keeps a right axis to turn about.
-		constexpr float kMaxElevation = 1.56f;
+		// The elevation a render turns the camera to at most: the game's own limit (Actor::SetLooking).
+		constexpr float kMaxElevation = kPi * 0.5f;
 		// The heading's speed for a look vector of 1, radians a second: the player's movement type turns at 180 degrees a second, and
 		// the movement agent integrates the look vector's x (counts * sensitivity * x scale over the poll's delta) over the update.
 		constexpr float kHeadingSpeed = kPi;
@@ -347,13 +347,6 @@ namespace CameraLatency::LateLook
 			a_pitchPerCount = -(a_gains.invertY ? -1.0f : 1.0f) * a_gains.sensitivity * a_gains.yScale * horse * kPitchGain * fov;
 		}
 
-		/** @brief The yaw and elevation of a camera rotation (Skyrim cameras look down their local X). */
-		void Angles(const RE::NiMatrix3& a_rotation, float& a_yaw, float& a_elevation)
-		{
-			a_yaw = std::atan2(a_rotation.entry[0][0], a_rotation.entry[1][0]);
-			a_elevation = std::asin(std::clamp(a_rotation.entry[2][0], -1.0f, 1.0f));
-		}
-
 		/** @brief What look input turns now: the camera, its state and the actor it follows. */
 		struct LookTarget
 		{
@@ -517,7 +510,8 @@ namespace CameraLatency::LateLook
 				gains.mounted = block.mounted;
 				Gains(gains, block.yawPerCount, block.pitchPerCount);
 				TargetAngles(target, block.yaw, block.elevation);
-				Angles(view.rotation, block.cameraYaw, block.cameraElevation);
+				block.cameraYaw = Util::CameraAngles::Heading(view.rotation.entry);
+				block.cameraElevation = Util::CameraAngles::Elevation(view.rotation.entry);
 				if (const auto* anchor = target.third ? target.third->thirdPersonCameraObj : nullptr) {
 					const auto& p = anchor->world.translate;
 					block.pivot = { p.x, p.y, p.z };
@@ -876,8 +870,7 @@ namespace CameraLatency::LateLook
 		row.lagElevation = block->elevation - block->cameraElevation;
 		const float yaw = row.lagYaw + static_cast<float>(totals.x - block->consumed.x) * block->yawPerCount;
 		const float elevationAsked = row.lagElevation + static_cast<float>(totals.y - block->consumed.y) * block->pitchPerCount;
-		float viewYaw = 0.0f, viewElevation = 0.0f;
-		Angles(a_view.rotation, viewYaw, viewElevation);
+		const float viewElevation = Util::CameraAngles::Elevation(a_view.rotation.entry);
 		// Within the game's pitch limits, and never further out than the view already stands.
 		const float low = std::min(-kMaxElevation, viewElevation), high = std::max(kMaxElevation, viewElevation);
 		const float elevation = std::clamp(viewElevation + elevationAsked, low, high) - viewElevation;
