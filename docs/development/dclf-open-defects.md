@@ -227,18 +227,11 @@ Known gaps in the ORG ports of Community Shaders features.
 
 ## Lighting and light coverage
 
--   **Large sun shadows flash for one or two renders on a flight**, in guest and native Vulkan (RX 7800 XT; the user saw it
-    as reliable shadow flicker in a few spots). A sunlit area falls into shadow and comes back, often with a straight edge
-    across it, as if something large and flat cast a shadow for that render only. Snow ground, rock and wood show it. The
-    geometry itself doesn't change. FlickerScope finds one to three such moments in 20 seconds of flight, at eye x 40500 to
-    47800, y 54000 to 56800, but not the same ones in every run. Ordinary static buffers show it too, so geometry pages
-    are not needed for it. Unknown: the cause, when it began, and whether native D3D12 and D3D11 have it. To see it, about
-    a minute, after the shaders are built:
-    `python tools/cs-test/cs_test.py run native-vulkan+flickerscope-cellfly --stage <stage> --set fly.segment=1`
-    (`cellfly` in its place to watch without the recorder). In `flickerscope/fly/events.jsonl` look for events of 12 cells
-    or more without `near_hold`; the third picture of their crop is the dark one. **Next:** find which caster or cascade
-    is in the shadow map on the dark render only: record the caster list and each cascade's camera per render, and compare
-    the dark one with its neighbours.
+-   **A focus mark can shadow pixels its actor does not cover.** The marks (`AddFocusMarkViews`, `Sites.cpp`) skip the main
+    view's cull and pass anywhere in front of the main depth, so a member the main view leaves out still sets the stencil, and
+    the sun mask shows the actor's outline as a shadow on whatever lies behind it. It takes a skin far from its row's bound:
+    a palette that breaks its presentation blend (a bone turning more than 75 degrees between two samples) while the actor
+    moves fast. No run has shown it. **Next:** mark only where the main depth holds the member's own surface.
 -   **Statics have no room for 1-3 frames after an interior load.** DCLF
     copies Light Limit Fix's room map at EarlyPrepass, before Light Limit Fix rebuilds it in Prepass, so a room that gains
     a light reaches DCLF's draws one to three frames late. With room -1 a portal-strict light is not gated, so it can

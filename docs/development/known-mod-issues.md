@@ -33,7 +33,8 @@ flicker and pose hunts don't chase them.
   - Native's render half calls that point, so the plugin's detour and its shrink run on the native render thread.
   - DCLF checks for the shrink (its late poses) on the game thread at the end of the game half. When the check misses the
     shrink, that update's ticket has no late-pose plan and its renders draw the parts at full size.
-  - The plugin also writes the player's node scales from the render thread while the game thread animates them.
+  - The plugin also writes the player's node scales from the render thread while the game thread animates them. DCLF's
+    sampling of an update can read the shrunk scale too, so the parts shrink and come back over a render or two.
 - **Evidence:** cs-test config `fp-body-ic`. Native's bursts show the parts popping in (251 flickering tiles in one run);
   guest's show none.
 - **Possible fixes, if it is taken up:** run the plugin's +0x2EC detour on the game side in native; have the late poses read

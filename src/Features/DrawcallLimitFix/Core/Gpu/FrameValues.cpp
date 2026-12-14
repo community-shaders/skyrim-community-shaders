@@ -3757,7 +3757,8 @@ namespace DCLF
 	{
 		// The blend's discontinuity thresholds, between two consecutive samples of one row or block: a step longer than this (a teleport,
 		// a SetPosition) or a rotation element changing by more (a snap turn) draws the newest sample unblended. Elements of a unit
-		// rotation; 1.2 is about 75 degrees.
+		// rotation; 1.2 is about 75 degrees. A change of scale is no break: a plugin that hides a bone shrinks it to almost nothing and
+		// back, and a break there would draw the whole skin up to a sample ahead of its bound and of the camera, which still blend.
 		constexpr float kBlendJump = 1024.0f, kBlendTurn = 1.2f;
 
 		/**
@@ -3855,12 +3856,17 @@ namespace DCLF
 			const float dx = a_b[3] - a_a[3], dy = a_b[7] - a_a[7], dz = a_b[11] - a_a[11];
 			if (dx * dx + dy * dy + dz * dz > kBlendJump * kBlendJump)
 				return true;
-			// Relative to the matrix's scale (a row's world carries it).
-			const float scale = std::sqrt(a_a[0] * a_a[0] + a_a[1] * a_a[1] + a_a[2] * a_a[2]);
-			const float limit = kBlendTurn * (std::max)(scale, 1e-3f);
+			// Each rotation without its matrix's own scale. A matrix scaled to nothing has no rotation to compare.
+			const auto unit = [](const float* a_m) {
+				const float scale = std::sqrt(a_m[0] * a_m[0] + a_m[1] * a_m[1] + a_m[2] * a_m[2]);
+				return scale > 1e-6f ? 1.0f / scale : 0.0f;
+			};
+			const float ua = unit(a_a), ub = unit(a_b);
+			if (ua == 0.0f || ub == 0.0f)
+				return false;
 			for (int i = 0; i < 3; ++i)
 				for (int j = 0; j < 3; ++j)
-					if (std::abs(a_b[i * 4 + j] - a_a[i * 4 + j]) > limit)
+					if (std::abs(a_b[i * 4 + j] * ub - a_a[i * 4 + j] * ua) > kBlendTurn)
 						return true;
 			return false;
 		}
