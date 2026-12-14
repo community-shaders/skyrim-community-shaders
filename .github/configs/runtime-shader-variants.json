@@ -121,7 +121,7 @@
                     "EXP_HEIGHT_FOG",
                     "IBL",
                     "DYNAMIC_CUBEMAPS",
-                    "HORIZON_FIX"
+                    "EXTENDED_HORIZON"
                 ]
             }
         ],

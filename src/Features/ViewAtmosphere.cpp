@@ -8,7 +8,7 @@
 #include "Features/CloudShadows.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/ExponentialHeightFog.h"
-#include "Features/HorizonFix.h"
+#include "Features/ExtendedHorizon.h"
 #include "Features/IBL.h"
 #include "Features/LightLimitFix.h"
 #include "Features/PhysicalSky.h"
@@ -605,8 +605,8 @@ bool ViewAtmosphere::CompositeEnabled()
 		if (globals::features::dynamicCubemaps.loaded)
 			defines.emplace_back("DYNAMIC_CUBEMAPS", "");
 		// Far water past the far plane must not be composited as sky (Composite.cs.hlsl)
-		if (globals::features::horizonFix.loaded)
-			defines.emplace_back("HORIZON_FIX", "");
+		if (globals::features::extendedHorizon.loaded)
+			defines.emplace_back("EXTENDED_HORIZON", "");
 		if (auto* shader = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Composite.cs.hlsl", defines, "cs_5_0")))
 			mediumCompositeCS.attach(shader);
 	}
