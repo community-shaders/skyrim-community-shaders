@@ -43,7 +43,7 @@ option(
 )
 option(
     AFTERMATH
-    "Integrate the NVIDIA Nsight Aftermath SDK so a GPU fault writes a decodable crash dump instead of a bare device-lost. Requires the SDK; pass -DAFTERMATH=OFF to build without it."
+    "Integrate the NVIDIA Nsight Aftermath SDK so a GPU fault writes a decodable crash dump instead of a bare device-lost. Without the SDK, configuring warns and the build goes without it."
     ON
 )
 option(
@@ -235,12 +235,15 @@ if(AFTERMATH)
 
     if(NOT _AFTERMATH_ROOT)
         message(
-            FATAL_ERROR
-            "AFTERMATH is ON but the Nsight Aftermath SDK was not found. Searched: ${_AFTERMATH_CANDIDATES}. "
-            "Install it, point -DAFTERMATH_SDK_DIR or NSIGHT_AFTERMATH_SDK at it, or build with -DAFTERMATH=OFF."
+            WARNING
+            "The Nsight Aftermath SDK was not found, so this build writes no NVIDIA GPU crash dumps. Searched: ${_AFTERMATH_CANDIDATES}. "
+            "To have them, install it or point -DAFTERMATH_SDK_DIR or NSIGHT_AFTERMATH_SDK at it."
         )
+        # For this configure only: the cached option stays ON, so the next configure looks for the SDK again.
+        set(AFTERMATH OFF)
     endif()
-
+endif()
+if(AFTERMATH)
     set(_AFTERMATH_LIB "${_AFTERMATH_ROOT}/lib/x64/GFSDK_Aftermath_Lib.x64.lib")
     set(AFTERMATH_RUNTIME_DLL "${_AFTERMATH_ROOT}/lib/x64/GFSDK_Aftermath_Lib.x64.dll")
     foreach(_required IN ITEMS "${_AFTERMATH_LIB}" "${AFTERMATH_RUNTIME_DLL}")
