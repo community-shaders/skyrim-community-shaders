@@ -252,7 +252,8 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 			((int)cellID.z - probeArrayDims[2] / 2) % probeArrayDims[2] },
 		.ValidMargin = { (int)cellIDDiff.x, (int)cellIDDiff.y, (int)cellIDDiff.z },
 		.ZenithOffset = eyePos - zenithEyePos,
-		.ZenithValid = zenithValid,
+		// False once Skylighting is switched off live: its capture is no longer bound for the shaders that read it
+		.ZenithValid = loaded && zenithValid,
 		.MinDiffuseVisibility = settings.MinDiffuseVisibility,
 		.MinSpecularVisibility = settings.MinSpecularVisibility,
 		.AccumulateOcclusion = !zenithFrame

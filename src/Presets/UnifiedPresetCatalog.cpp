@@ -485,7 +485,7 @@ void UnifiedPresetCatalog::DiscoverUnifiedPacks()
 		if (const auto disableAtBoot = meta.find(kDisableAtBootKey); disableAtBoot != meta.end() && disableAtBoot->is_object()) {
 			for (auto it = disableAtBoot->begin(); it != disableAtBoot->end(); ++it) {
 				if (it.value().is_boolean())
-					pack.disableAtBoot[it.key()] = it.value().get<bool>();
+					pack.disableAtBoot[Feature::CurrentShortName(it.key())] = it.value().get<bool>();
 			}
 		}
 

@@ -9,7 +9,7 @@
         "LinearLighting": false,
         "PhysicalSky": false,
         "PostProcessing": false,
-        "RainRefraction": false,
+        "RealRain": false,
         "SkySync": false,
         "Skylighting": false,
         "VolumetricLighting": false
