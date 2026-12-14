@@ -19,6 +19,7 @@
 
 #include "CSEditor/SceneManager/WeatherTransition.h"
 #include "Features/Effects11.h"
+#include "Features/ExtendedHorizon.h"
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/HDRDisplay.h"
@@ -392,6 +393,8 @@ namespace WeatherExtensions
 				globals::features::effects11.OnSkyUpdateColors(sky);
 			globals::features::skySync.OnSkyUpdateColors(sky);
 			globals::features::proceduralAurora.OnSkyUpdate(sky);
+			if (globals::features::extendedHorizon.loaded)
+				globals::features::extendedHorizon.OnSkyUpdate();
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
