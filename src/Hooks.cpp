@@ -721,6 +721,54 @@ struct BSInputDeviceManager_PollInputDevices
 
 namespace Hooks
 {
+	template <int N>
+	struct BSBatchRenderer_RenderPassImmediately
+	{
+		static void thunk(RE::BSRenderPass* pass, uint32_t technique, bool alphaTest, uint32_t renderFlags)
+		{
+			if (globals::shaderCache->IsEnabled() && Feature::ShouldSkipRenderPassForFeatures(pass))
+				return;
+			func(pass, technique, alphaTest, renderFlags);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// AE inlines the persistent pass loop. Only hook an unambiguous draw.
+	static std::uintptr_t FindPersistentPassListDrawCall()
+	{
+		constexpr std::size_t scanBytes = 0x200;
+		constexpr std::size_t callSize = 5;
+		const auto function = REL::RelocationID(100840, 107630).address();
+		const auto target = REL::RelocationID(100854, 107644).address();
+
+		std::uintptr_t found = 0;
+		for (auto site = function; site + callSize <= function + scanBytes; ++site) {
+			if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8)
+				continue;
+			if (site + callSize + *reinterpret_cast<const std::int32_t*>(site + 1) != target)
+				continue;
+			if (found)
+				return 0;
+			found = site;
+		}
+		return found;
+	}
+
+	static void InstallRenderPassHooks()
+	{
+		logger::info("Hooking BSBatchRenderer::RenderPassImmediately");
+		// Terrain Blending and Interior Sun wrap the second call site later.
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<1>>(REL::RelocationID(100877, 107673).address() + REL::Relocate(0x1E5, 0x1EE));
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<2>>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<3>>(REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED));
+		if (REL::Module::IsAE()) {
+			if (const auto persistentPassCall = FindPersistentPassListDrawCall(); persistentPassCall && SKSE::GetTrampoline().free_size() >= 14)
+				stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<4>>(persistentPassCall);
+			else
+				logger::warn("Persistent pass list hook not installed; alpha groups bypass pass skipping and particle light detection");
+		}
+	}
+
 	struct BSGraphics_Renderer_Init_InitD3D
 	{
 		static void thunk()
@@ -794,6 +842,8 @@ namespace Hooks
 	{
 		static void thunk(int64_t a1)
 		{
+			// Loading screens can render the UI without a world or shadow pass.
+			globals::state->DispatchSceneTransitions();
 			const bool temporal = Util::GetTemporal();
 			globals::state->UpdateSharedData(false, false);
 			Util::SetTemporal(false);
@@ -1186,6 +1236,8 @@ namespace Hooks
 
 		logger::info("Hooking BSGraphics::SetDirtyStates");
 		stl::detour_thunk<BSGraphics_SetDirtyStates>(REL::RelocationID(75580, 77386));
+
+		InstallRenderPassHooks();
 
 		logger::info("Hooking BSGraphics::Renderer::InitD3D");
 		stl::write_thunk_call<BSGraphics_Renderer_Init_InitD3D>(REL::RelocationID(75595, 77226).address() + REL::Relocate(0x50, 0x2BC));
