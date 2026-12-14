@@ -359,6 +359,8 @@ void State::Reset()
 	LODBlendRingFix::GetInstance().Update();
 	SunShadowMaskFix::Update();
 
+	worldRenderedThisFrame = false;
+
 	lastModifiedPixelDescriptor = 0;
 	lastModifiedVertexDescriptor = 0;
 	lastPixelDescriptor = 0;
