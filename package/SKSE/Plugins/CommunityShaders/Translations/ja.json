@@ -5674,6 +5674,5 @@
     "ui.table_filter.search_in": "検索対象",
     "ui.worldspace_list.add_current": "現在のワールドスペースを追加 ({name})",
     "ui.worldspace_list.editor_id": "ワールドスペースのエディター ID",
-    "ui.worldspace_list.remove_tooltip": "リストから削除",
-    "feature.post_processing.lut.scene_scope_tooltip": "LUT はブレンドできないため、屋内のみと、時間帯のないロケーションのセットにのみ設定できます。"
+    "ui.worldspace_list.remove_tooltip": "リストから削除"
 }

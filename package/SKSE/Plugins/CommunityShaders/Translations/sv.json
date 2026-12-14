@@ -5676,6 +5676,5 @@
     "ui.table_filter.search_in": "Sök i",
     "ui.worldspace_list.add_current": "Lägg till aktuellt världsområde ({name})",
     "ui.worldspace_list.editor_id": "Redigerar-ID för världsområde",
-    "ui.worldspace_list.remove_tooltip": "Ta bort från listan",
-    "feature.post_processing.lut.scene_scope_tooltip": "LUT:ar kan inte blandas och kan därför bara anges för Endast interiör och platser utan tid på dygnet."
+    "ui.worldspace_list.remove_tooltip": "Ta bort från listan"
 }

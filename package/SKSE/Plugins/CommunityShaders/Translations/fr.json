@@ -5676,6 +5676,5 @@
     "ui.table_filter.search_in": "Rechercher dans",
     "ui.worldspace_list.add_current": "Ajouter le monde actuel ({name})",
     "ui.worldspace_list.editor_id": "ID d'éditeur du monde",
-    "ui.worldspace_list.remove_tooltip": "Retirer de la liste",
-    "feature.post_processing.lut.scene_scope_tooltip": "Les LUT ne peuvent pas se mélanger ; elles ne peuvent donc être définies que pour les ensembles Intérieur uniquement et de lieu sans moment de la journée."
+    "ui.worldspace_list.remove_tooltip": "Retirer de la liste"
 }

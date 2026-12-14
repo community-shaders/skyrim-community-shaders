@@ -16,8 +16,14 @@ struct LUT : PostProcessFeature
 
 	std::string errMsg = "";
 	std::string tempPath = "";
-	/// Which page (baseline or one scene context) tempPath was last filled for.
-	std::string tempPathPage;
+	/// Typed path per page (baseline, or one scene context) and the stored path it was filled from. The main menu and
+	/// the Scene Manager window can both draw this page in one frame, so each page keeps its own edit.
+	struct PagePath
+	{
+		std::string stored;
+		std::string typed;
+	};
+	std::unordered_map<std::string, PagePath> pagePaths;
 	/// Source of the last disk read, so scene applies reload only when the path or active pack changes.
 	std::string attemptedPath;
 	std::string attemptedPackId;

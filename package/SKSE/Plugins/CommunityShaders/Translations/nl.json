@@ -5676,6 +5676,5 @@
     "ui.table_filter.search_in": "Zoeken in",
     "ui.worldspace_list.add_current": "Huidige wereldruimte toevoegen ({name})",
     "ui.worldspace_list.editor_id": "Editor-ID wereldruimte",
-    "ui.worldspace_list.remove_tooltip": "Uit de lijst verwijderen",
-    "feature.post_processing.lut.scene_scope_tooltip": "LUT's kunnen niet mengen, dus ze kunnen alleen worden ingesteld voor Alleen interieur en locatiesets zonder tijd van de dag."
+    "ui.worldspace_list.remove_tooltip": "Uit de lijst verwijderen"
 }

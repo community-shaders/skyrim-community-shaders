@@ -68,6 +68,8 @@ namespace
 				if (index) {
 					json value = lut.tempPath;
 					if (blended) {
+						// Load re-reads the file, so an edited LUT or an earlier failed load is picked up.
+						lut.blendCache.erase(lut.tempPath);
 						SceneBlend blend;
 						blend.states.push_back({ { "value", { { "Path", lut.tempPath } } }, { "weight", 1.f } });
 						value = blend;

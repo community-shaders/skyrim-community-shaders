@@ -5676,6 +5676,5 @@
     "ui.table_filter.search_in": "Suchen in",
     "ui.worldspace_list.add_current": "Aktuelle Welt hinzufügen ({name})",
     "ui.worldspace_list.editor_id": "Editor-ID der Welt",
-    "ui.worldspace_list.remove_tooltip": "Aus der Liste entfernen",
-    "feature.post_processing.lut.scene_scope_tooltip": "LUTs können nicht überblendet werden, daher lassen sie sich nur für Nur Innenbereich und Orte ohne Tageszeit festlegen."
+    "ui.worldspace_list.remove_tooltip": "Aus der Liste entfernen"
 }

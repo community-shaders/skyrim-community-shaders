@@ -5676,6 +5676,5 @@
     "ui.table_filter.search_in": "Искать в",
     "ui.worldspace_list.add_current": "Добавить текущий мир ({name})",
     "ui.worldspace_list.editor_id": "ID редактора мира",
-    "ui.worldspace_list.remove_tooltip": "Удалить из списка",
-    "feature.post_processing.lut.scene_scope_tooltip": "LUT нельзя смешивать, поэтому их можно задать только для Только интерьеров и наборов локаций без времени суток."
+    "ui.worldspace_list.remove_tooltip": "Удалить из списка"
 }

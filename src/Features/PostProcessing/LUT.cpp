@@ -61,11 +61,14 @@ namespace
 
 void LUT::DrawSettings()
 {
-	// The path box is shared by every page, so refill it when the page changes.
-	if (auto [page, path] = CustomSceneControls::GetLutPage(*this); page != tempPathPage) {
-		tempPathPage = std::move(page);
-		tempPath = std::move(path);
+	// Each page keeps its own typed path, refilled when the path stored for that page changes.
+	auto [page, stored] = CustomSceneControls::GetLutPage(*this);
+	auto& pagePath = pagePaths[page];
+	if (pagePath.stored != stored) {
+		pagePath.typed = stored;
+		pagePath.stored = std::move(stored);
 	}
+	tempPath = pagePath.typed;
 
 	ImGui::SeparatorText(T("feature.post_processing.lut.section_texture", "Texture"));
 	ImGui::InputText(T("feature.post_processing.lut.lut_texture_path", "LUT Texture Path"), &tempPath);
@@ -74,6 +77,7 @@ void LUT::DrawSettings()
 
 	if (!CustomSceneControls::DrawLutSceneControls(*this))
 		DrawBaseLutControls(*this);
+	pagePath.typed = tempPath;
 
 	{
 		// The format rules only matter while authoring a LUT, so they stay folded away
@@ -105,15 +109,13 @@ void LUT::RestoreDefaultSettings()
 {
 	settings = {};
 	tempPath = {};
+	pagePaths.clear();
 	Clear();
 }
 
 void LUT::LoadSettings(json& o_json)
 {
-	const auto previousPath = settings.LutPath;
 	settings = o_json;
-	if (settings.LutPath != previousPath)
-		tempPath = settings.LutPath;
 }
 
 void LUT::UpdateTexture()
@@ -187,7 +189,7 @@ LUT::LoadedLut LUT::LoadLutFile(const std::string& requestedPath)
 		ID3D11ShaderResourceView* pSrv = nullptr;
 		try {
 			DX::ThrowIfFailed(DirectX::CreateDDSTextureFromFile(device, path.c_str(), &pRsrc, &pSrv));
-		} catch (std::runtime_error& e) {
+		} catch (const std::exception& e) {
 			fail(e.what());
 			return loaded;
 		}
@@ -218,7 +220,7 @@ LUT::LoadedLut LUT::LoadLutFile(const std::string& requestedPath)
 	DirectX::ScratchImage image;
 	try {
 		DX::ThrowIfFailed(DirectX::LoadFromWICFile(path.c_str(), DirectX::WIC_FLAGS_NONE, nullptr, image));
-	} catch (std::runtime_error& e) {
+	} catch (const std::exception& e) {
 		fail(e.what());
 		return loaded;
 	}
@@ -226,7 +228,7 @@ LUT::LoadedLut LUT::LoadLutFile(const std::string& requestedPath)
 	ID3D11Resource* pRsrc = nullptr;
 	try {
 		DX::ThrowIfFailed(CreateTexture(device, image.GetImages(), image.GetImageCount(), image.GetMetadata(), &pRsrc));
-	} catch (std::runtime_error& e) {
+	} catch (const std::exception& e) {
 		fail(e.what());
 		return loaded;
 	}
@@ -379,7 +381,7 @@ void LUT::Draw(TextureInfo& inout_tex)
 	lutCB->Update(data);
 
 	{
-		PostProcessingRaster::RasterPass pass(context);
+		PostProcessingRaster::RasterPass pass(context, static_cast<UINT>(kSrvCount));
 
 		ID3D11Buffer* cb = lutCB->CB();
 
