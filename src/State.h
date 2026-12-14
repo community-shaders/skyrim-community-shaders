@@ -443,6 +443,7 @@ public:
 	};
 
 	bool inWorld = false;
+	bool worldRenderedThisFrame = false;  // Main_RenderWorld ran this frame; Reset() clears it after Present
 	bool activeReflections = false;
 
 	// Cached menu open states, updated once per frame in Reset().
