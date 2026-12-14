@@ -82,6 +82,15 @@ Known gaps in the ORG ports of Community Shaders features.
     nothing to do with how those are lit. From an exterior it is drawn right (`map-local`). **Next:** look at what the main
     view draws when the map opens while the player is in an interior: the worldspace's LOD terrain and how it gets into
     DCLF's tables.
+-   **A streamed texture's pin is never released.** `TextureStreaming::PinFull` keeps a texture at full size until the game
+    unloads it, even after its last draw. An item shown in the inventory leaves its textures at full size in the world,
+    however far away they are then. The pin is taken by whatever resolves through `GpuTextures::ResolveBinding`: grass, tree
+    LOD, sky, water, precipitation, blood splatter, menu models, the shadow mask's and image effects' own textures. The cost
+    in video memory is not measured; `dclf:tex-stats` gives the number of pinned textures and the resident size. It matters
+    most on 8 GB cards. **Next:** measure it. Then either release a pin with its last holder, or, better, let these draws
+    take part in the streaming feedback like the world's objects, so that no pin is needed: they would report the detail
+    they sample and follow a texture's new window instead of keeping the first one. The local map already takes whatever
+    window is loaded (`Family::SlotWindow::Current`), without reporting any demand.
 -   **Native, 8 GB: GPU time goes from 26 to 120 ms over budget** (user report). The process sits at 7.93 GB against a
     7.54 GB budget, and `cs.shadow-mask.world.draws` takes 88 ms, `cs.dclf.shadow.frame-values-scatter` 8 ms: paging. The
     allocator's 1.2 GB of slack is free space inside its 63 blocks, none of them empty: an interior load frees the
