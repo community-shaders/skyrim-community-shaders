@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: MIT AND (LicenseRef-GPL-3.0-with-Modding-Exception WITH GPL-3.0-linking-source-exception)
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
-#if defined(HORIZON_FIX)
-#	include "Common/HorizonFix.hlsli"
-#endif
-
 #if defined(UNDERWATERMASK)
 
 #	if defined(CS_ORG_BINDLESS)
@@ -122,7 +118,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		undef WATER_PARALLAX
 #		undef EXP_HEIGHT_FOG
 #		undef PHYSICAL_SKY
-#		undef HORIZON_FIX
+#		undef EXTENDED_HORIZON
 #		undef ENABLE_LL
 #	endif
 
@@ -229,6 +225,9 @@ PHYS_SKY_ORG_HANDLES(WaterDraw.PhysSky)
 #	endif
 
 #	include "Common/SharedData.hlsli"
+#	if defined(EXTENDED_HORIZON)
+#		include "Common/ExtendedHorizon.hlsli"
+#	endif
 
 #	if defined(CS_ORG_BINDLESS)
 /** @brief The draw's permutation block (Permutation.hlsli, DCLF_PULLED_ROWS), set by each stage's main before anything reads it. */
@@ -544,6 +543,33 @@ cbuffer PerGeometry : register(b2)
 };
 #		endif
 
+#		if defined(EXTENDED_HORIZON) && defined(DCLF_BINDLESS)
+/**
+ * @brief The depth state Extended Horizon draws its skirt tiles with (Features/ExtendedHorizon/SkirtDepth.cpp, GetSkirtState and the
+ * narrowed viewport), applied to the clip position, since DCLF draws them in the other water's pipelines: 12 D24 steps and one
+ * slope's bias behind coplanar water, and never past the folded depth.
+ * A tile is told by its bound: the skirt gives its tiles a model radius of 1e9, and the smallest tile's scale is above 0.01.
+ */
+float4 DCLFSkirtDepth(float4 a_clip)
+{
+	if (DCLFWorldBoundRadius(DCLFObjectIndex) < 1.0e7)
+		return a_clip;
+	// Depth is affine over the screen for a plane: with the plane through the clip positions written a*x + b*y + c*z + d*w = 0,
+	// its slope is -a / c and -b / c. The plane's point and tangents are the tile's origin and its x and y axes.
+	const float4 origin = mul(WorldViewProj, float4(0, 0, 0, 1));
+	const float4 alongX = mul(WorldViewProj, float4(1, 0, 0, 0));
+	const float4 alongY = mul(WorldViewProj, float4(0, 1, 0, 0));
+	const float a = determinant(float3x3(origin.yzw, alongX.yzw, alongY.yzw));
+	const float b = -determinant(float3x3(origin.xzw, alongX.xzw, alongY.xzw));
+	const float c = determinant(float3x3(origin.xyw, alongX.xyw, alongY.xyw));
+	const float2 pixel = 2.0 / (SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy);
+	const float slope = c != 0 ? max(abs(a) * pixel.x, abs(b) * pixel.y) / abs(c) : 0;
+	const float bias = 12.0 / 16777216.0 + min(slope, 1.0);
+	a_clip.z = min(a_clip.z * ExtendedHorizon::FoldedDepth + a_clip.w * bias, a_clip.w * ExtendedHorizon::FoldedDepth);
+	return a_clip;
+}
+#		endif
+
 #		if defined(CS_ORG_BINDLESS) || defined(DCLF_BINDLESS)
 VS_OUTPUT WaterVertex(VS_INPUT input)
 #		else
@@ -564,8 +590,12 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.HPosition.z = heightMult * 0.5 + worldViewPos.z;
 	vsout.HPosition.w = worldViewPos.w;
 
-#		if defined(HORIZON_FIX)
-	vsout.HPosition.z = min(vsout.HPosition.z, vsout.HPosition.w * HorizonFix::FoldedDepth);
+#		if defined(EXTENDED_HORIZON)
+	if (ExtendedHorizon::Enabled())
+		vsout.HPosition.z = min(vsout.HPosition.z, vsout.HPosition.w * ExtendedHorizon::FoldedDepth);
+#			if defined(DCLF_BINDLESS)
+	vsout.HPosition = DCLFSkirtDepth(vsout.HPosition);
+#			endif
 #		endif
 
 #		if defined(STENCIL)
@@ -1097,15 +1127,15 @@ float GetWaterDeltaLightDistributionFromCos(float3 normal, float3 viewDirection,
 #			include "PhysicalSky/Common.hlsli"
 #		endif
 
-#		if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
+#		if defined(EXTENDED_HORIZON) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
 #			include "Common/ViewMedium.hlsli"
 
 /**
  * @brief Adds the view medium between where the scene depth puts this water and where it really is.
  *
  * The medium composite after water (ViewAtmosphere/Composite.cs.hlsl) fogs each pixel at the distance its
- * scene depth gives. With HorizonFix that falls short of the water's true distance in two places: water past
- * the far plane is folded onto it (HorizonFix::FoldedDepth), and on a triangle that crosses the far plane the
+ * scene depth gives. With Extended Horizon that falls short of the water's true distance in two places: water past
+ * the far plane is folded onto it (ExtendedHorizon::FoldedDepth), and on a triangle that crosses the far plane the
  * folded vertices also pull in the interpolated depth of the fragments in front of it. The skirt's tiles are
  * large, so that reaches well inside the far plane. This applies the medium from the stored point out to the
  * water itself; the composite's camera-to-stored part then completes it to the medium at the true distance:
@@ -1581,26 +1611,28 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 	float3 R = reflect(viewDirection, WaterParams.y * normal + float3(0, 0, 1 - WaterParams.y));
 
 #			if defined(DYNAMIC_CUBEMAPS)
-	if (SharedData::InInterior)
-		return DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
+	float3 reflectionColor;
+	if (SharedData::InInterior) {
+		reflectionColor = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
+	} else {
+		float3 workingSpecularIrradiance = 0.0;
+		if (skylightingSpecular < 1.0)
+			workingSpecularIrradiance = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
 
-	float3 workingSpecularIrradiance = 0.0;
-	if (skylightingSpecular < 1.0)
-		workingSpecularIrradiance = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
-
-	float3 workingSpecularIrradianceReflections = 0.0;
-	if (skylightingSpecular > 0.0) {
-		workingSpecularIrradianceReflections = DynamicCubemaps::EnvReflectionsTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
-		if ((Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections) && !SharedData::HideSky) {
-			// Only the sky-visible lobe, without the specular floor, fades to the engine cube
-			float minVisibility = SharedData::skylightingSettings.MinSpecularVisibility;
-			float skyVisibility = minVisibility < 1.0 ? saturate((skylightingSpecular - minVisibility) / (1.0 - minVisibility)) : 1.0;
-			float reflectionAmount = saturate(length(input.WPosition.xyz) / 1024.0) * skyVisibility;
-			workingSpecularIrradianceReflections = lerp(workingSpecularIrradianceReflections, SampleReflectionCube(R), reflectionAmount);
+		float3 workingSpecularIrradianceReflections = 0.0;
+		if (skylightingSpecular > 0.0) {
+			workingSpecularIrradianceReflections = DynamicCubemaps::EnvReflectionsTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
+			if ((Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections) && !SharedData::HideSky) {
+				// Only the sky-visible lobe, without the specular floor, fades to the engine cube
+				float minVisibility = SharedData::skylightingSettings.MinSpecularVisibility;
+				float skyVisibility = minVisibility < 1.0 ? saturate((skylightingSpecular - minVisibility) / (1.0 - minVisibility)) : 1.0;
+				float reflectionAmount = saturate(length(input.WPosition.xyz) / 1024.0) * skyVisibility;
+				workingSpecularIrradianceReflections = lerp(workingSpecularIrradianceReflections, SampleReflectionCube(R), reflectionAmount);
+			}
 		}
-	}
 
-	float3 reflectionColor = ColorManagement::SceneColor::LerpInLinear(workingSpecularIrradiance, workingSpecularIrradianceReflections, skylightingSpecular);
+		reflectionColor = ColorManagement::SceneColor::LerpInLinear(workingSpecularIrradiance, workingSpecularIrradianceReflections, skylightingSpecular);
+	}
 #			else
 	float3 reflectionColor = SampleReflectionCube(R);
 #			endif
@@ -1681,6 +1713,15 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	float4 refractionNormal = mul(transpose(TextureProj), float4((VarAmounts.w * refractionsDepthFactor * normal.xy) + input.MPosition.xy, input.MPosition.z, 1));
 
 	float2 refractionUvRaw = float2(refractionNormal.x, refractionNormal.w - refractionNormal.y) / refractionNormal.ww;
+	// Keep the refracted UV half a texel inside the rendered region of both the refraction and depth
+	// targets: under dynamic resolution or upscaling, reads past it hit stale texels or out-of-range loads.
+	uint2 refractionDimensions;
+	RefractionTex.GetDimensions(refractionDimensions.x, refractionDimensions.y);
+	float2 refractionRenderSize = float2(refractionDimensions) * FrameBuffer::DynamicResolutionParams1.xy;
+	float2 depthRenderSize = FrameBuffer::DynamicResolutionParams1.xy / VPOSOffset.xy;
+	float2 refractionMinUV = max(0.5 / refractionRenderSize, 0.5 / depthRenderSize);
+	float2 refractionMaxUV = min((floor(refractionRenderSize) - 0.5) / refractionRenderSize, (floor(depthRenderSize) - 0.5) / depthRenderSize);
+	refractionUvRaw = clamp(refractionUvRaw, refractionMinUV, refractionMaxUV);
 	float2 screenPosition = FrameBuffer::DynamicResolutionParams1.xy * (FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy);
 
 	float2 refractionScreenPosition = FrameBuffer::DynamicResolutionParams1.xy * (refractionUvRaw / VPOSOffset.xy);
@@ -1706,13 +1747,14 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 		refractionWorldPosition.xyz /= refractionWorldPosition.w;
 	}
 
-#					if defined(HORIZON_FIX)
-	if (DepthTex.Load(float3(refractionScreenPosition, 0)).x >= HorizonFix::EmptyDepthThreshold)
+#					if defined(EXTENDED_HORIZON)
+	if (ExtendedHorizon::Enabled() && DepthTex.Load(float3(refractionScreenPosition, 0)).x >= ExtendedHorizon::EmptyDepthThreshold)
 		distanceMul = 1.0.xxxx;
 #					endif
 #				endif
 
-	float2 refractionUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(refractionUvRaw);
+	// Clamped again: the in-front-of-water fallback above replaces refractionUvRaw
+	float2 refractionUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(clamp(refractionUvRaw, refractionMinUV, refractionMaxUV));
 	float3 refractionColor = PreExposure::Decode(RefractionTex.Sample(RefractionSampler, refractionUV).xyz);
 
 #				if defined(UNDERWATER)
@@ -1842,8 +1884,8 @@ PS_OUTPUT main(PS_INPUT input)
 		planeMul * float4(length(depthAdjustedViewDirection).xx, abs(viewSurfaceAngle).xx) /
 		FogParam.z);
 
-#					if defined(HORIZON_FIX)
-	if (DepthTex.Load(float3(screenPosition, 0)).x >= HorizonFix::EmptyDepthThreshold)
+#					if defined(EXTENDED_HORIZON)
+	if (ExtendedHorizon::Enabled() && DepthTex.Load(float3(screenPosition, 0)).x >= ExtendedHorizon::EmptyDepthThreshold)
 		distanceMul = 1.0.xxxx;
 #					endif
 #				endif
@@ -1973,7 +2015,7 @@ PS_OUTPUT main(PS_INPUT input)
 			LightLimitFix::Light light = LightLimitFix::lights[clusteredLightIndex];
 			// Water has no engine shadow mask, so only shadow casters with a cached local shadow can light it.
 			const bool localShadow = light.lightFlags & LightLimitFix::LightFlags::LocalShadow;
-			if (LightLimitFix::IsLightIgnored(light) || ((light.lightFlags & LightLimitFix::LightFlags::ShadowCaster) && !localShadow)) {
+			if (LightLimitFix::IsLightIgnored(light) || (light.lightFlags & LightLimitFix::LightFlags::NoWater) || ((light.lightFlags & LightLimitFix::LightFlags::ShadowCaster) && !localShadow)) {
 				continue;
 			}
 
@@ -2186,8 +2228,8 @@ PS_OUTPUT main(PS_INPUT input)
 #						endif
 #					endif
 
-#					if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
-	if (SharedData::PostWaterComposite && inWorld && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection))
+#					if defined(EXTENDED_HORIZON) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
+	if (ExtendedHorizon::Enabled() && SharedData::PostWaterComposite && inWorld && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection))
 		finalColor = ApplyFarWaterMedium(finalColor, input.WPosition.xyz, input.HPosition.z, screenUV);
 #					endif
 
@@ -2206,6 +2248,11 @@ PS_OUTPUT main(PS_INPUT input)
 	psout.MotionVector = MotionBlur::GetSSMotionVector(input.WorldPosition, input.PreviousWorldPosition);
 #			if defined(DCLF_BINDLESS)
 	psout.Depth = min(input.HPosition.z + DCLFMaskDepthPush, 1.0);
+#				if defined(EXTENDED_HORIZON)
+	// Folded far water must not read as open sky to the passes between the mask and the surface.
+	if (ExtendedHorizon::Enabled())
+		psout.Depth = min(psout.Depth, ExtendedHorizon::SkyDepthThreshold - 1.0 / 16777216.0);
+#				endif
 #			endif
 #		endif
 

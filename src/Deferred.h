@@ -101,7 +101,7 @@ public:
 	 * @brief The defines of the deferred composite's build (DeferredCompositeCS.hlsl) besides the common ones: INTERIOR, and the
 	 * loaded features it reads. One list for the D3D11 shaders and the ORG composite (ORGDeferredComposite).
 	 */
-	static std::vector<std::pair<const char*, const char*>> CompositeDefines(bool a_interior);
+	static std::vector<std::pair<const char*, const char*>> CompositeDefines(bool a_interior, bool a_ssgiSpecular);
 
 	/**
 	 * @brief Gets or compiles the exterior deferred composite compute shader.
@@ -126,7 +126,7 @@ public:
 	/** @brief Retains the engine's directional shadow array (the shadow mask's t4) for later medium passes. */
 	void CaptureDirectionalShadowMap(ID3D11ShaderResourceView* a_shadowMap);
 
-	/** @brief Returns the directional shadow array only with current-frame cascade data. */
+	/** @brief Returns the directional shadow array only with current-frame cascade data; in a sunlit interior without a shadow mask pass, the cascade depth itself. */
 	ID3D11ShaderResourceView* GetDirectionalShadowMap() const;
 
 	/**
@@ -155,6 +155,8 @@ public:
 
 	ID3D11ComputeShader* mainCompositeCS = nullptr;
 	ID3D11ComputeShader* mainCompositeInteriorCS = nullptr;
+	bool mainCompositeSsgiSpecular = false;
+	bool mainCompositeInteriorSsgiSpecular = false;
 	bool postWaterHookInstalled = false;
 
 	// Directional shadow structured buffer (t98): cascade splits and projections.

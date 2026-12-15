@@ -35,13 +35,13 @@ namespace RenderGraph::Engine
 			if (engine[a_input].texture && engine[a_input].SRV && !unbacked(a_input)) {
 				targets.input = FrameAnchors::EngineTexture(FrameAnchors::Colour(a_input));
 				D3D11_TEXTURE2D_DESC desc{};
-				engine[a_input].texture->GetDesc(&desc);
+				REX::W32::AsReal(engine[a_input].texture)->GetDesc(&desc);
 				targets.inputFormat = rhi::helpers::ToRHI(desc.Format);
 			}
 			if (engine[a_output].texture && engine[a_output].RTV && !unbacked(a_output)) {
 				targets.output = FrameAnchors::EngineTexture(FrameAnchors::Colour(a_output));
 				D3D11_RENDER_TARGET_VIEW_DESC view{};
-				engine[a_output].RTV->GetDesc(&view);
+				REX::W32::AsReal(engine[a_output].RTV)->GetDesc(&view);
 				targets.outputFormat = rhi::helpers::ToRHI(view.Format);
 			}
 			return targets;

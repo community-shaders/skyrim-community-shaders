@@ -7,6 +7,7 @@
 #include "Utils/RestartSettings.h"
 #include "Vram/DxvkMemory.h"
 
+#include <filesystem>
 #include <span>
 #include <string_view>
 #ifdef TRACY_ENABLE
@@ -209,8 +210,52 @@ public:
 	/** @brief Per-frame work after every feature's Prepass, so it sees the depth they wrote. */
 	virtual void PostPrepass() { t_defaultCallbackRan = true; }
 
-	/** @brief Per-frame work executed before Prepass, earliest per-frame hook. */
+	/** @brief Per-frame work after shadow rendering and before Prepass. */
 	virtual void EarlyPrepass() { t_defaultCallbackRan = true; }
+
+	/** @brief Opt into preparation before the engine renders shadow maps. */
+	virtual bool WantsPreShadowMapsHook() const { return false; }
+
+	/** @brief Prepare shadow rendering while custom shaders are enabled. */
+	virtual void PreShadowMaps() {}
+
+	/** @brief Opt into shadow completion before EarlyPrepass. */
+	virtual bool WantsPostShadowMapsHook() const { return false; }
+
+	/** @brief Finish shadow rendering before lighting samples the maps. */
+	virtual void PostShadowMaps() {}
+
+	/**
+	 * @brief Opt-in flag checked once, when the draw hook's feature list is built: return true to
+	 * have OnDraw() visited for every draw the shader cache sets up.
+	 */
+	virtual bool WantsDrawHook() const { return false; }
+
+	/**
+	 * @brief Called on the render thread for every draw the shader cache sets up, after the
+	 * shaders and their constant buffers are bound, for every loaded feature that opted in via
+	 * WantsDrawHook(). Runs thousands of times a frame.
+	 * @note Runs only while the shader cache is enabled, and never for compute dispatches.
+	 */
+	virtual void OnDraw() {}
+
+	/**
+	 * @brief Opt-in flag checked once, when the skip hook's feature list is built: return true to
+	 * have ShouldSkipRenderPass() consulted before every batched render pass draws. Default false
+	 * keeps the per-pass hot path free of the call for features that never drop passes.
+	 * @note AE alpha groups require the optional persistent pass list hook.
+	 */
+	virtual bool WantsRenderPassSkipHook() const { return false; }
+
+	/**
+	 * @brief Visited in feature order until one skips the pass, only with CS enabled.
+	 * @param a_pass The render pass about to draw.
+	 * @return True to drop the pass.
+	 */
+	virtual bool ShouldSkipRenderPass(const RE::BSRenderPass* /*a_pass*/) { return false; }
+
+	/** @brief Receives loading menu edges in order on the render thread. */
+	virtual void OnSceneTransitionReset(bool /*opening*/) {}
 
 	/**
 	 * @brief Called during disk-cache shader loading to generate additional shader permutations.
@@ -321,9 +366,25 @@ public:
 	/** @brief Invalidates any cached compiled shaders owned by this feature. */
 	virtual void ClearShaderCache() {}
 
+	/**
+	 * @brief Receives a watched shader source edit on the file watcher thread. Queue graphics work for the render thread.
+	 * @param a_path The edited .hlsl or .hlsli file.
+	 */
+	virtual void OnShaderSourceChanged(const std::filesystem::path& /*a_path*/) {}
+
 	static const std::vector<Feature*>& GetFeatureList();
 	/** @brief Each listed feature's VRAM owner (GetVramOwner), in GetFeatureList's order. Made once. */
 	static const std::vector<const char*>& GetVramOwners();
+
+	/** @brief Visits OnDraw() on every loaded feature that opted in via WantsDrawHook(); the list is cached once. */
+	static void ApplyDrawHooks();
+
+	/**
+	 * @brief Asks every loaded feature that opted in via WantsRenderPassSkipHook() whether to drop a render pass; the list is cached once.
+	 * @param a_pass The render pass about to draw.
+	 * @return True when any of them drops it.
+	 */
+	static bool ShouldSkipRenderPassForFeatures(const RE::BSRenderPass* a_pass);
 
 	/**
 	 * @brief Finds a loaded feature by its short name.
@@ -412,9 +473,11 @@ public:
 	 * @param emitGpuZone When true, also emits a debugger event (Nsight, RenderDoc, PIX) named
 	 * "<feature>::<method>", and a Tracy GPU zone when CS_FEATURE_GPU_ZONES=1. Only for the frame callbacks, on the render thread:
 	 * a feature whose callback is the empty default is skipped after its first call, with no event or zone.
+	 * @param filter Optional opt-in check before opening profiling zones.
 	 */
 	template <typename Func>
-	static inline void ForEachLoadedFeature(std::string_view methodName, Func&& callback, bool emitGpuZone = false)
+	static inline void ForEachLoadedFeature(std::string_view methodName, Func&& callback, bool emitGpuZone = false,
+		bool (Feature::*filter)() const = nullptr)
 	{
 		const auto& features = GetFeatureList();
 		const auto& owners = GetVramOwners();
@@ -424,7 +487,7 @@ public:
 			s_defaultOnly.assign(features.size(), 0);
 		for (std::size_t i = 0; i < features.size(); ++i) {
 			auto* feature = features[i];
-			if (!feature->loaded || (emitGpuZone && s_defaultOnly[i]))
+			if (!feature->loaded || (emitGpuZone && s_defaultOnly[i]) || (filter && !(feature->*filter)()))
 				continue;
 			// What DXVK creates during the callback is the feature's memory (VRAM attribution).
 			Vram::OwnerScope vramScope(owners[i]);

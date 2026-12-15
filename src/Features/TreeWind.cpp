@@ -8,6 +8,7 @@
 #include "Snapshot/Publication.h"
 #include "State.h"
 #include "Utils/UI.h"
+#include "Wind.h"
 
 #define I18N_KEY_PREFIX "feature.tree_wind."
 
@@ -246,34 +247,6 @@ void TreeWind::PostPostLoad()
 		return;
 	}
 	Hooks::Install();
-	Snapshot::RegisterCapture(&TreeWind::Capture);
-}
-
-void TreeWind::Capture(Snapshot::Builder& a_builder)
-{
-	if (!globals::features::treeWind.loaded)
-		return;
-	Block block{};
-	if (const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky)) {
-		const auto weather = [](const RE::TESWeather* a_weather) {
-			Block::Weather data{};
-			if (!a_weather)
-				return data;
-			using Flag = RE::TESWeather::WeatherDataFlag;
-			data.present = true;
-			data.rainy = a_weather->data.flags.any(Flag::kRainy);
-			data.snow = a_weather->data.flags.any(Flag::kSnow);
-			data.cloudy = a_weather->data.flags.any(Flag::kCloudy);
-			data.windSpeed = a_weather->data.windSpeed;
-			return data;
-		};
-		block.windSpeed = sky->windSpeed;
-		block.windAngle = sky->windAngle;
-		block.weatherPct = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
-		block.current = weather(sky->currentWeather);
-		block.last = weather(sky->lastWeather);
-	}
-	a_builder.Set(block);
 }
 
 void TreeWind::BeginDraw(RE::BSRenderPass* a_pass)
@@ -296,40 +269,16 @@ void TreeWind::SetupResources()
 	windOffCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<WindCB>(), "TreeWind::WindOff");
 }
 
-float TreeWind::GetStorminess(const Block::Weather& a_weather) const
-{
-	if (!a_weather.present)
-		return 0.0f;
-
-	// Vanilla weather wind barely differs between clear and storm, so the weather type counts too
-	float typeStorminess = 0.0f;
-	if (a_weather.rainy)
-		typeStorminess = settings.GustRainy;
-	else if (a_weather.snow)
-		typeStorminess = settings.GustSnow;
-	else if (a_weather.cloudy)
-		typeStorminess = settings.GustCloudy;
-
-	const float wind = static_cast<float>(a_weather.windSpeed) / 255.0f;
-	const float windStorminess = std::clamp((wind - settings.GustWindCalm) / std::max(settings.GustWindStorm - settings.GustWindCalm, 0.01f), 0.0f, 1.0f);
-	return std::clamp(std::max(typeStorminess, windStorminess), 0.0f, 1.0f);
-}
-
 void TreeWind::Reset()
 {
 	ZoneScoped;
 	// The adopted snapshot is the frame's only game input. Before the first there is no wind.
-	const Block* block = Snapshot::CurrentBlock<Block>();
-	float windSpeed = 0.0f;
-	float windAngle = 0.0f;
-	float storminess = 0.0f;
-	if (block) {
-		windSpeed = block->windSpeed;
-		windAngle = block->windAngle;
-		storminess = block->last.present ?
-		                 GetStorminess(block->current) * block->weatherPct + GetStorminess(block->last) * (1.0f - block->weatherPct) :
-		                 GetStorminess(block->current);
-	}
+	Wind::SetStormTuning({ settings.GustRainy, settings.GustSnow, settings.GustCloudy, settings.GustWindCalm, settings.GustWindStorm });
+	Wind::Update();
+	const auto& wind = Wind::Get();
+	const float windSpeed = wind.speed;
+	const float windAngle = wind.angle;
+	const float storminess = wind.storminess;
 
 	const float gustStrength = std::lerp(settings.GustStrengthCalm, settings.GustStrengthStorm, storminess);
 	const float gustRarity = std::lerp(settings.GustRarityCalm, settings.GustRarityStorm, storminess);
@@ -354,6 +303,8 @@ void TreeWind::Reset()
 	// per-draw work; both buffers then read as off, whatever is still bound at VS b3.
 	const auto& snapshot = Snapshot::Current();
 	swayActive = settings.Enabled && !(snapshot && snapshot->menus.map);
+	boundWindCB = nullptr;
+	boundBendWeights = nullptr;
 
 	WindCB data{};
 	data.Wind = { static_cast<float>(phase), static_cast<float>(prevPhase), windSpeed, windAngle };
@@ -385,19 +336,26 @@ void TreeWind::SetShaderResources(ID3D11DeviceContext* a_context)
 		return;
 
 	const auto type = shader->shaderType.get();
-	// Standard tree LOD draws only trees, and sways from its instance data without bend data
+	ID3D11Buffer* buffer = nullptr;
 	if (type == RE::BSShader::Type::DistantTree) {
-		ID3D11Buffer* buffer = windOnCB->CB();
-		a_context->VSSetConstantBuffers(3, 1, &buffer);
+		// Standard tree LOD draws only trees, and sways from its instance data without bend data
+		buffer = windOnCB->CB();
+	} else if (type == RE::BSShader::Type::Lighting || type == RE::BSShader::Type::Utility) {
+		buffer = drawBendWeights ? windOnCB->CB() : windOffCB->CB();
+		// A draw without bend data reads the off buffer and never samples t120, so the last bend data can stay
+		if (drawBendWeights && drawBendWeights != boundBendWeights) {
+			a_context->VSSetShaderResources(120, 1, &drawBendWeights);
+			boundBendWeights = drawBendWeights;
+		}
+	} else {
 		return;
 	}
-	if (type != RE::BSShader::Type::Lighting && type != RE::BSShader::Type::Utility)
-		return;
 
-	ID3D11Buffer* buffer = drawBendWeights ? windOnCB->CB() : windOffCB->CB();
-	a_context->VSSetConstantBuffers(3, 1, &buffer);
-	if (drawBendWeights)
-		a_context->VSSetShaderResources(120, 1, &drawBendWeights);
+	// Most draws in a row are not tree LOD and want the same off buffer
+	if (buffer != boundWindCB) {
+		a_context->VSSetConstantBuffers(3, 1, &buffer);
+		boundWindCB = buffer;
+	}
 }
 
 #undef I18N_KEY_PREFIX

@@ -374,6 +374,21 @@ namespace RenderGraph::Engine::Targets
 			PutField(a_field, a_object.handle.get());
 		}
 
+		/** @brief The engine's fields are typed as REX::W32 twins of the D3D11 interfaces; these take them as what they hold. */
+		template <class W, class T, class D>
+			requires(!std::is_base_of_v<IUnknown, W>)
+		void PutObject(W*& a_field, FieldObject<T, D>& a_object, const std::string& a_name, const std::shared_ptr<org::Resource>& a_graph)
+		{
+			PutObject(reinterpret_cast<T*&>(a_field), a_object, a_name, a_graph);
+		}
+
+		template <class W, class T, class D>
+			requires(!std::is_base_of_v<IUnknown, W>)
+		void RefillField(W*& a_field, const FieldObject<T, D>& a_object, std::string_view a_name)
+		{
+			RefillField(reinterpret_cast<T*&>(a_field), a_object, a_name);
+		}
+
 		void Note(const void* a_handle, TargetRef a_ref);
 		std::shared_ptr<org::Resource> GraphOf(const Frame::DeclaredTexture2D& a_twin);
 		std::shared_ptr<org::Resource> GraphOf(const Frame::DeclaredTexture3D& a_twin);

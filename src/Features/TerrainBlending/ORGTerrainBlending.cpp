@@ -310,11 +310,11 @@ bool ORGTerrainBlending::MakeTerrainDepth(RE::BSGraphics::DepthStencilData& a_ta
 	if (!DeclareTerrainDepthClear(graph, desc.Width, desc.Height))
 		Fatal("the terrain depth's clear could not be put on the EarlyPrepass anchor");
 	// One reference each, as D3D11's Create calls leave.
-	a_target.texture = texture->D3D11();
+	a_target.texture = REX::W32::AsW32(texture->D3D11());
 	a_target.texture->AddRef();
-	a_target.depthSRV = texture->SRV();
+	a_target.depthSRV = REX::W32::AsW32(texture->SRV());
 	a_target.depthSRV->AddRef();
-	a_target.views[0] = texture->DSV();
+	a_target.views[0] = REX::W32::AsW32(texture->DSV());
 	a_target.views[0]->AddRef();
 	twin = std::move(texture);
 	logger::info("[ORG] Terrain Blending: the terrain depth is a graph texture ({}x{}), published as {}", desc.Width, desc.Height, kTerrainDepthId);

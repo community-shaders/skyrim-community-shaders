@@ -34,9 +34,9 @@ void ENBDepthOfField::Execute()
 
 	// Engine target fields can be tripwire handles: effects and DXVK take the wrapped objects.
 	auto textureMain = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-	textureMain.texture = RenderGraph::Engine::Tripwire::Unwrap(textureMain.texture);
-	textureMain.SRV = RenderGraph::Engine::Tripwire::Unwrap(textureMain.SRV);
-	textureMain.RTV = RenderGraph::Engine::Tripwire::Unwrap(textureMain.RTV);
+	textureMain.texture = REX::W32::AsW32(RenderGraph::Engine::Tripwire::Unwrap(textureMain.texture));
+	textureMain.SRV = REX::W32::AsW32(RenderGraph::Engine::Tripwire::Unwrap(textureMain.SRV));
+	textureMain.RTV = REX::W32::AsW32(RenderGraph::Engine::Tripwire::Unwrap(textureMain.RTV));
 	if (!textureMain.texture || !textureMain.SRV)
 		return;
 
@@ -80,13 +80,13 @@ void ENBDepthOfField::Execute()
 	historyValid = true;
 
 	SetShaderResourceVariable("TextureFocus", textureFocusWrite.srv.get());
-	SetShaderResourceVariable("TextureOriginal", textureMain.SRV);
+	SetShaderResourceVariable("TextureOriginal", REX::W32::AsReal(textureMain.SRV));
 
-	auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetChainTechnique(), textureMain.SRV, *textureHDRTemp, *textureHDRTemp2);
+	auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetChainTechnique(), REX::W32::AsReal(textureMain.SRV), *textureHDRTemp, *textureHDRTemp2);
 
 	if (executed && (inOutput || inTemp)) {
 		auto* result = inOutput ? textureHDRTemp : textureHDRTemp2;
-		EffectManager::GetSingleton().CopyToTarget(result->texture.get(), result->srv.get(), textureMain.texture, textureMain.RTV);
+		EffectManager::GetSingleton().CopyToTarget(result->texture.get(), result->srv.get(), REX::W32::AsReal(textureMain.texture), REX::W32::AsReal(textureMain.RTV));
 	}
 }
 

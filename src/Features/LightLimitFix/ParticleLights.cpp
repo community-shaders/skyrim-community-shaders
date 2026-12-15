@@ -110,7 +110,7 @@ void LightLimitFix::ParticleLightConfigStore::Load()
 	}
 }
 
-LightLimitFix::VertexColorCacheEntry LightLimitFix::GetParticleLightConfig(RE::BSRenderPass* a_pass)
+LightLimitFix::VertexColorCacheEntry LightLimitFix::GetParticleLightConfig(const RE::BSRenderPass* a_pass)
 {
 	if (!a_pass || !a_pass->geometry || !a_pass->shaderProperty)
 		return {};
@@ -200,7 +200,7 @@ LightLimitFix::VertexColorCacheEntry LightLimitFix::GetParticleLightConfig(RE::B
 	return entry;
 }
 
-bool LightLimitFix::QueueParticleLight(RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference)
+bool LightLimitFix::QueueParticleLight(const RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference)
 {
 	if (!a_pass || !a_pass->geometry || !a_pass->shaderProperty)
 		return false;
@@ -239,28 +239,26 @@ bool LightLimitFix::QueueParticleLight(RE::BSRenderPass* a_pass, VertexColorCach
 	return true;
 }
 
-bool LightLimitFix::CheckParticleLights(RE::BSRenderPass* a_pass, uint32_t)
+bool LightLimitFix::ShouldSkipRenderPass(const RE::BSRenderPass* a_pass)
 {
 	using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 	if (!settings.EnableParticleLights || !a_pass || !a_pass->geometry || !a_pass->shaderProperty ||
 		!a_pass->shaderProperty->flags.all(Flag::kSoftEffect, Flag::kZBufferTest))
-		return true;
+		return false;
 
-	return CheckParticleLightPass(a_pass);
+	return ShouldCullParticleLight(a_pass);
 }
 
-bool LightLimitFix::CheckParticleLightPass(RE::BSRenderPass* a_pass)
+bool LightLimitFix::ShouldCullParticleLight(const RE::BSRenderPass* a_pass)
 {
 	auto* alphaProperty = static_cast<RE::NiAlphaProperty*>(a_pass->geometry->GetGeometryRuntimeData().alphaProperty.get());
 	if (!alphaProperty || alphaProperty->alphaFlags != 4109)
-		return true;
+		return false;
 
 	auto reference = GetParticleLightConfig(a_pass);
-	if (reference.valid) {
-		if (QueueParticleLight(a_pass, reference))
-			return !(settings.EnableParticleLightsCulling && reference.config.cull);
-	}
-	return true;
+	if (!reference.valid || !QueueParticleLight(a_pass, reference))
+		return false;
+	return settings.EnableParticleLightsCulling && reference.config.cull;
 }
 
 void LightLimitFix::AddParticleLightsToBuffer(eastl::vector<LightData>& a_lightsData)

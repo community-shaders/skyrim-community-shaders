@@ -119,7 +119,7 @@ namespace Util
 		logger::info("[Imports] {}!{}: {} call site(s) redirected off the IAT{}; the IAT holds {}{}",
 			a_dll, a_function, callSites.size(),
 			otherReferences ? std::format(", {} other reference(s) still read it", otherReferences) : std::string{},
-			fmt::ptr(current), current == a_replacement ? " (ours)" : "");
+			static_cast<const void*>(current), current == a_replacement ? " (ours)" : "");
 		return callSites.size();
 	}
 }

@@ -576,7 +576,7 @@ namespace RenderGraph::Engine::Skeleton
 			if (target->kind != Targets::Kind::Colour || target->view != Targets::View::Rtv || target->index == ColourTarget::kFRAMEBUFFER)
 				return std::nullopt;
 			// A mip view target's RTV names its source with the mip. Only the source's own RTV is the target's.
-			if (CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[target->index].RTV != a_view)
+			if (REX::W32::AsReal(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[target->index].RTV) != a_view)
 				return std::nullopt;
 			return Target{ Kind::Colour, target->index, 0 };
 		}
@@ -589,7 +589,7 @@ namespace RenderGraph::Engine::Skeleton
 				return std::nullopt;
 			const auto& views = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[target->index].views;
 			for (std::uint32_t slice = 0; slice < kDepthSlices; ++slice)
-				if (views[slice] == a_view)
+				if (REX::W32::AsReal(views[slice]) == a_view)
 					return Target{ Kind::Depth, target->index, slice };
 			return std::nullopt;
 		}
@@ -623,11 +623,11 @@ namespace RenderGraph::Engine::Skeleton
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 			switch (a_target.kind) {
 			case Kind::Colour:
-				return renderer->GetRuntimeData().renderTargets[a_target.index].texture;
+				return REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[a_target.index].texture);
 			case Kind::Depth:
-				return renderer->GetDepthStencilData().depthStencils[a_target.index].texture;
+				return REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[a_target.index].texture);
 			default:
-				return renderer->GetRendererData().cubemapRenderTargets[a_target.index].texture;
+				return REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[a_target.index].texture);
 			}
 		}
 
@@ -1574,7 +1574,7 @@ namespace RenderGraph::Engine::Skeleton
 			const auto& main = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[ColourTarget::kMAIN];
 			auto copy = Targets::Slot(Targets::ColourCopy(ColourTarget::kMAIN));
 			if (!copy && main.textureCopy)
-				copy = FrameAnchors::ImportTexture("cs.d3d11.engine.kMAIN.copy", { .texture = main.textureCopy, .srv = main.SRVCopy });
+				copy = FrameAnchors::ImportTexture("cs.d3d11.engine.kMAIN.copy", { .texture = REX::W32::AsReal(main.textureCopy), .srv = REX::W32::AsReal(main.SRVCopy) });
 			return { FrameAnchors::EngineTexture(FrameAnchors::Colour(ColourTarget::kMAIN)), std::move(copy) };
 		}
 
@@ -2051,14 +2051,14 @@ namespace RenderGraph::Engine::Skeleton
 	bool ClearColour(RE::RENDER_TARGET a_target, const float a_colour[4])
 	{
 		auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-		auto* view = renderer ? renderer->GetRuntimeData().renderTargets[a_target].RTV : nullptr;
+		auto* view = renderer ? REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[a_target].RTV) : nullptr;
 		return view && Sites::TakeColourClear(globals::d3d::context, view, a_colour);
 	}
 
 	bool ClearDepth(RE::RENDER_TARGET_DEPTHSTENCIL a_target, std::uint32_t a_flags)
 	{
 		auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-		auto* view = renderer ? renderer->GetDepthStencilData().depthStencils[a_target].views[0] : nullptr;
+		auto* view = renderer ? REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[a_target].views[0]) : nullptr;
 		return view && Sites::TakeDepthClear(globals::d3d::context, view, a_flags, 1.0f, 0);
 	}
 

@@ -161,7 +161,7 @@ namespace DCLF::SceneCapture
 		const void* skinData = nullptr;
 		std::uint32_t boneCount = 0;
 		std::vector<Partition> partitions;
-		std::vector<std::uint8_t> shown;  // a dismember skin's partitions' editorVisible
+		std::vector<std::uint8_t> shown;  // a dismember skin's partitions' visible
 		const void* property = nullptr;
 		const void* alpha = nullptr;
 		const void* layerProperty = nullptr;

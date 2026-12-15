@@ -649,8 +649,8 @@ namespace
 		if (target && target->kind == Targets::Kind::Depth)
 			return { FrameAnchors::EngineTexture(FrameAnchors::Depth(target->index)), {}, wholeArray };
 		RE::BSGraphics::DepthStencilData imported{};
-		imported.texture = texture.get();
-		imported.depthSRV = a_view;
+		imported.texture = REX::W32::AsW32(texture.get());
+		imported.depthSRV = REX::W32::AsW32(a_view);
 		return { FrameAnchors::ImportTexture(a_id, { .depth = &imported }), {}, wholeArray };
 	}
 

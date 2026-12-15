@@ -27,6 +27,7 @@ public:
 	struct Frame
 	{
 		bool interior = false;
+		bool ssgiSpecular = false;  // Screen Space GI wrote its specular this frame
 		std::uint32_t main = 0;     // forwardRenderTargets[0]
 		std::uint32_t normals = 0;  // forwardRenderTargets[2]
 		std::uint32_t groupsX = 0, groupsY = 0;

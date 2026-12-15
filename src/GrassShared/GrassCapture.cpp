@@ -162,9 +162,10 @@ namespace GrassShared
 			e.indexBuffer = reinterpret_cast<ID3D11Buffer*>(rendererData->indexBuffer);
 			e.triangleCount = (uint32_t)shape->GetTrishapeRuntimeData().triangleCount;
 			e.modelBound = shape->GetModelData().modelBound;
-			e.wavePeriod = prop->wavePeriod;
+			e.wavePeriod = prop->GetGrassRuntimeData().wavePeriod;
 			e.clampMode = (uint32_t)static_cast<RE::BSLightingShaderMaterialBase*>(material)->textureClampMode;
-			e.pbr = prop->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen);
+			// A plugin can swap the material and leave TruePBR's flag set.
+			e.pbr = prop->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen) && IsMaterialOfType<BSLightingShaderMaterialPBR>(material);
 			e.sphereNormal = prop->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting);
 			e.twoSided = prop->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTwoSided);
 			e.uniformScale = prop->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kUniformScale);

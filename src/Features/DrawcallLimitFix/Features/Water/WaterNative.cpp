@@ -252,7 +252,7 @@ namespace DCLF::Features::Water::Native
 						return false;
 					}
 					colours[i] = static_cast<std::uint8_t>(found - allowed.begin());
-					colourFormats[i] = FormatOf(engineTargets[targets[i]].RTV);
+					colourFormats[i] = FormatOf(REX::W32::AsReal(engineTargets[targets[i]].RTV));
 					if (!colourFormats[i]) {
 						a_why = "a colour target with no format";
 						return false;
@@ -304,10 +304,10 @@ namespace DCLF::Features::Water::Native
 				const void* texture = Field<const void*>(a_material, a_field);
 				bind(a_slot, ViewOf(texture ? texture : white), 3, 3);
 			};
-			ID3D11ShaderResourceView* reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS].SRV;
+			ID3D11ShaderResourceView* reflections = REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS].SRV);
 			if (a_descriptor & Port::Flag::kReflections) {
-				bind(10, targets[RE::RENDER_TARGET::kSSR].SRV, 0, 1);
-				bind(11, targets[RE::RENDER_TARGET::kSSR_RAW].SRV, 0, 1);
+				bind(10, REX::W32::AsReal(targets[RE::RENDER_TARGET::kSSR].SRV), 0, 1);
+				bind(11, REX::W32::AsReal(targets[RE::RENDER_TARGET::kSSR_RAW].SRV), 0, 1);
 				// The material's static cube, or the global reflections cube when it has none or its byte picks the global one.
 				const void* cube = Field<const void*>(a_material, kStaticCube);
 				auto* view = !Field<std::uint8_t>(a_material, kGlobalCubeByte) && cube ? ViewOf(cube) : Unwrap(reflections);
@@ -316,7 +316,7 @@ namespace DCLF::Features::Water::Native
 				bind(3, view, 0, 1);
 			}
 			if (a_descriptor & Port::Flag::kRefractions)
-				bind(1, targets[RE::RENDER_TARGET::kMAIN].SRVCopy, 0, 1);
+				bind(1, REX::W32::AsReal(targets[RE::RENDER_TARGET::kMAIN].SRVCopy), 0, 1);
 			if (a_descriptor & Port::Flag::kWading) {
 				if (!Address::kDisplacementTarget.Known()) {
 					a_why = "a wading pass on a runtime with no address for the displacement target";
@@ -327,10 +327,10 @@ namespace DCLF::Features::Water::Native
 					a_why = std::format("a wading pass whose displacement target is {}", target);
 					return false;
 				}
-				bind(2, targets[target].SRV, 3, 1);
+				bind(2, REX::W32::AsReal(targets[target].SRV), 3, 1);
 			}
 			if ((a_descriptor & (Port::Flag::kDepth | Port::Flag::kVertexAlphaDepth)) == Port::Flag::kDepth)
-				bind(7, renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV, 0, 0);
+				bind(7, REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV), 0, 0);
 			const bool flowmap = (a_descriptor & Port::Flag::kFlowmap) != 0;
 			if (flowmap) {
 				if (const auto offset = Port::Address::kFlowmapSource.Get()) {

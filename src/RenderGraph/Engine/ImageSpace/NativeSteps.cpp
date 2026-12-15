@@ -169,9 +169,7 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			if (!vertex)
 				return "no vertex shader";
-			// The manager is the object at this address (CommonLib's GetSingleton reads it as a pointer).
-			static REL::Relocation<const RE::BSGraphics::RenderTargetManager*> managerAt{ REL::RelocationID(524970, 411451) };
-			const auto* manager = managerAt.get();
+			auto* manager = RE::BSGraphics::RenderTargetManager::GetSingleton();
 			if (a_output < 0 || a_output >= RE::RENDER_TARGET::kTOTAL || !manager)
 				return "no output target";
 			if (!*reinterpret_cast<const bool*>(base + 0x1A0)) {
@@ -181,7 +179,7 @@ namespace RenderGraph::Engine::ImageSpace
 				if (count > 1 && (!a_constants || a_rows < count - 1))
 					return "a param with too few vertex constants";
 				const auto resolution = Snapshot::FrameCamera::DynamicResolution();
-				const auto& target = manager->renderTargetData[a_output];
+				const auto& target = manager->GetRenderTargetProperties(a_output);
 				const auto scaled = [](std::uint32_t a_size, float a_ratio) {
 					return static_cast<float>(static_cast<std::uint32_t>(static_cast<std::int64_t>(static_cast<float>(a_size) * a_ratio)));
 				};

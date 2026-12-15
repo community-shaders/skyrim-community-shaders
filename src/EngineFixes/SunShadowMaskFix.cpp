@@ -60,7 +60,7 @@ uint32_t SunShadowMaskFix::SunBitsToSet(const RE::BSLightingShaderProperty* prop
 		return 0;
 
 	const auto& bound = geometry->worldBound;
-	return (bound.center - accumulator->GetRuntimeData()->eyePosition).Length() - bound.radius < *shadowDistance ? sunMask : 0;
+	return (bound.center - accumulator->GetRuntimeData().eyePosition).Length() - bound.radius < *shadowDistance ? sunMask : 0;
 }
 
 RE::BSShaderProperty::RenderPassArray* SunShadowMaskFix::BSLightingShaderProperty_GetRenderPasses::thunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, uint32_t renderMode, RE::BSShaderAccumulator* accumulator)

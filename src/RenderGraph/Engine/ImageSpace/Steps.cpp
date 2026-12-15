@@ -42,7 +42,7 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief The format of an engine depth-stencil target's view, or Unknown before the engine made it. */
 		rhi::Format DepthViewFormatOf(std::uint32_t a_index)
 		{
-			auto* view = globals::game::renderer->GetDepthStencilData().depthStencils[a_index].views[0];
+			auto* view = REX::W32::AsReal(globals::game::renderer->GetDepthStencilData().depthStencils[a_index].views[0]);
 			if (!view)
 				return rhi::Format::Unknown;
 			D3D11_DEPTH_STENCIL_VIEW_DESC desc{};

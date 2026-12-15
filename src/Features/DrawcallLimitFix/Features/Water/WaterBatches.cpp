@@ -54,7 +54,7 @@ namespace DCLF::Features::Water
 		{
 			constexpr auto main = RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
 			const auto& depths = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils;
-			a_depthFormat = FormatOf(depths[main].views[0]);
+			a_depthFormat = FormatOf(REX::W32::AsReal(depths[main].views[0]));
 			if (!a_depthFormat) {
 				Refusals().Report("the main depth has no format");
 				return false;
@@ -191,7 +191,7 @@ namespace DCLF::Features::Water
 	void NativeSurfaceBatch(RE::BSShaderAccumulator* a_accumulator)
 	{
 		// Geometry group 10 first when it is a batch, not a pass list (SE 99939 +0x146, AE 106584 +0x143): it holds the wading surface.
-		const auto* batchRenderer = a_accumulator->GetRuntimeData()->batchRenderer;
+		const auto* batchRenderer = a_accumulator->GetRuntimeData().batchRenderer;
 		if (const auto* group = batchRenderer ? batchRenderer->geometryGroups[10] : nullptr; group && !(group->flags & 1))
 			BatchPoint({ View::Surface, 1, 0x5c006074, 10 }, false);
 		// The post-resolve's RenderBatches of the water techniques (SE 99939 +0x164, AE 106584 +0x161).

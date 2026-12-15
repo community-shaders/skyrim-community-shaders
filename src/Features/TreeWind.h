@@ -56,36 +56,6 @@ public:
 	};
 	static_assert(sizeof(WindCB) % 16 == 0);
 
-	/**
-	* @brief Tree Wind's snapshot block (the pilot of the per-feature block shape): the sky's wind and the two weathers' wind
-	* data, captured on the game thread. Reset reads only this and the snapshot's core fields.
-	*/
-	struct Block
-	{
-		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::TreeWind;
-
-		/** @brief What GetStorminess reads of a weather. */
-		struct Weather
-		{
-			bool present = false;
-			bool rainy = false;
-			bool snow = false;
-			bool cloudy = false;
-			std::uint8_t windSpeed = 0;  // TESWeather::data.windSpeed, 0-255
-			bool operator==(const Weather&) const = default;
-		};
-
-		float windSpeed = 0.0f;   // Sky::windSpeed, 0-1
-		float windAngle = 0.0f;   // Sky::windAngle, radians
-		float weatherPct = 1.0f;  // Sky::currentWeatherPct, clamped to 0-1
-		Weather current{};
-		Weather last{};
-		bool operator==(const Block&) const = default;
-	};
-
-	/** @brief Fills the block from the sky. Registered with Snapshot::RegisterCapture in PostPostLoad. Game thread. */
-	static void Capture(Snapshot::Builder& a_builder);
-
 	enum class Preset
 	{
 		Gentle,
@@ -125,7 +95,7 @@ public:
 	/** @brief Advances the wind clock once per new snapshot and uploads the on and off buffers, once per render frame. */
 	virtual void Reset() override;
 
-	/** @brief Binds the wind buffer, and the bend data for a tree LOD draw, for the current Lighting or Utility draw. Called from State::Draw. */
+	/** @brief Binds the wind buffer, and the bend data for a tree LOD draw, for the current Lighting, Utility or DistantTree draw when they differ from what is bound. Called from State::Draw for draws only. */
 	void SetShaderResources(ID3D11DeviceContext* a_context);
 
 	/** @brief The frame's wind block as the DistantTree draws read it, set in Reset. Drawcall Limit Fix copies it into its tree LOD rows. Render thread. */
@@ -140,9 +110,6 @@ public:
 	struct Hooks;
 
 private:
-	/** @brief How stormy a weather is, 0 calm to 1 storm: the larger of its type and its own wind speed. */
-	float GetStorminess(const Block::Weather& a_weather) const;
-
 	std::unique_ptr<ConstantBuffer> windOnCB;
 	std::unique_ptr<ConstantBuffer> windOffCB;
 	WindCB frameWind{};
@@ -150,6 +117,10 @@ private:
 	TreeShapes::BendWeights bendWeights;
 	// Bend data of the tree LOD shape being drawn, nullptr for every other draw
 	ID3D11ShaderResourceView* drawBendWeights = nullptr;
+	// What Tree Wind last bound at VS b3 and t120 this frame: nothing else binds those slots, so a draw that
+	// needs the same buffer skips the call. Cleared every frame in Reset, so each frame binds afresh.
+	ID3D11Buffer* boundWindCB = nullptr;
+	ID3D11ShaderResourceView* boundBendWeights = nullptr;
 	bool swayActive = false;  // set once per frame in Reset: sway on and no map menu open
 
 	double phase = 0.0;

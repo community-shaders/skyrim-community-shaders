@@ -438,9 +438,12 @@ bool PhysicalSky::VolumetricCloudsEnabled() const
 
 bool PhysicalSky::IsActive() const
 {
-	// Needs Linear Lighting, which only Post Processing mode runs.
+	// Needs Linear Lighting, which only Post Processing mode runs. Interiors run only when forced on.
 	const bool enabled = ORGPhysicalSky::On() ? ORGPhysicalSky::FrameValue(settings.enabled) : settings.enabled.Get();
-	return loaded && enabled && PostProcessingMode::Get() == PostProcessingMode::Mode::PostProcessing;
+	if (!loaded || !enabled || PostProcessingMode::Get() != PostProcessingMode::Mode::PostProcessing)
+		return false;
+	const auto& snapshot = Snapshot::Current();
+	return settings.forceEnableAllInteriorCells || !snapshot || !snapshot->interior;
 }
 
 #undef I18N_KEY_PREFIX
@@ -555,7 +558,7 @@ void PhysicalSky::SetupResources()
 	{
 		D3D11_TEXTURE2D_DESC texDesc;
 		auto mainTex = CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-		mainTex.texture->GetDesc(&texDesc);
+		REX::W32::AsReal(mainTex.texture)->GetDesc(&texDesc);
 		texDesc.Format = DXGI_FORMAT_R8_UNORM;
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 		texDesc.MipLevels = 1;
@@ -829,9 +832,11 @@ void PhysicalSky::Reset()
 	// Sky Sync's results for this snapshot (its update runs game-side, in Sky::Update).
 	const auto* skyFrame = Snapshot::CurrentBlock<SkySync::Block>();
 	const SkySync::Block skyBlock = skyFrame ? *skyFrame : SkySync::Block{};
+	// World-space directions, as Sky Sync's capture computed them.
+	const auto sunDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Sun)];
 	// What the sky needs besides its toggle, for Atmosphere and Fog's composite (RendersWhenEnabled).
 	const bool usable = loaded && !globals::features::effects11.OwnsFeature(E11Handoff::Feature::PhysicalSky) && ShadersOK() && skySync.loaded &&
-	                    skySync.settings.Enabled && skyBlock.active;
+	                    skySync.settings.Enabled;
 	bool allGood = IsActive() && usable;
 
 	// check worldspace
@@ -849,12 +854,14 @@ void PhysicalSky::Reset()
 		if (worldspaceEnabled)
 			zBottom = worldspaceIt->second.zBottom;
 	}
-	bool allowForcedInterior = inInterior && settings.forceEnableAllInteriorCells;
-	const bool here = (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !menuArtOpen;
+	const bool here = (inInterior ? static_cast<bool>(settings.forceEnableAllInteriorCells) : worldspaceEnabled || settings.enableAllExteriorCells) && !menuArtOpen;
 	allGood &= here;
-	rendersWhenEnabled = usable && here;
+	// Read by Sky Sync's next update: a vanilla interior has no sun direction until it is asked for.
+	skySync.interiorCelestialsRequested.store(allGood && inInterior, std::memory_order_relaxed);
+	const bool hasSun = sunDir.SqrLength() != 0.0f;
+	rendersWhenEnabled = usable && here && hasSun;
 
-	if (!allGood) {
+	if (!allGood || !hasSun) {
 		lightning.Update(*this, worldspaceID, false);
 		// Some shader paths read cloud shadow and lightning fields without checking enabled, so clear them all
 		cbData = {};
@@ -868,10 +875,8 @@ void PhysicalSky::Reset()
 	float2 dynres = Util::ConvertToDynamic(res);
 	dynres = { floor(dynres.x), floor(dynres.y) };
 
-	// World-space directions, as Sky Sync's capture computed them.
-	auto sunDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Sun)];
-	auto masserDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Masser)];
-	auto secundaDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Secunda)];
+	const auto masserDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Masser)];
+	const auto secundaDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Secunda)];
 
 	// Wide gamut support: when ACEScg is active, transform color parameters
 	// from sRGB gamut to AP1 gamut so that the LUTs are natively generated in AP1 space.
@@ -915,6 +920,7 @@ void PhysicalSky::Reset()
 		.secundaDir = { secundaDir.x, secundaDir.y, secundaDir.z },
 		.secundaColor = secundaDir.SqrLength() > 0.f ? secundaLight : float3(0.f),
 		.enabled = allGood,
+		.directionalLightEnabled = skyBlock.active,
 		.vanillaMix = settings.vanillaMix,
 		.zBottom = zBottom,
 		.rPlanet = settings.planetRadius / Util::Units::GAME_UNIT_TO_KM,
@@ -961,7 +967,7 @@ void PhysicalSky::Reset()
 	cbData.lightningColorIntensity.y = lightningColor.y;
 	cbData.lightningColorIntensity.z = lightningColor.z;
 
-	if (settings.overrideDirLight) {
+	if (settings.overrideDirLight && skyBlock.active) {
 		const float pbrCompensationMult = linearLighting.IsLinearLightingActive() ? 1.0f : RE::NI_PI;  // Colors should match PBR values when not using linear lighting
 		auto LightConvFn = [pbrCompensationMult](float3 color) {
 			color /= pbrCompensationMult;
@@ -1391,7 +1397,7 @@ void PhysicalSky::AccumShadow()
 		if (auto* directionalShadowBuffer = Deferred::GetSingleton()->directionalShadowLights)
 			directionalShadowLights = directionalShadowBuffer->srv.get();
 		auto srvs = std::array{
-			CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV,
+			REX::W32::AsReal(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV),
 			globals::deferred->GetDirectionalShadowMap(),
 			static_cast<ID3D11ShaderResourceView*>(nullptr),
 			terrainShadows.IsShadowMapReady() ? terrainShadows.GetShadowHeightSRV() : nullptr,

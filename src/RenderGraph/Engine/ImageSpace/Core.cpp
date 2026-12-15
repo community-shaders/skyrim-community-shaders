@@ -145,14 +145,14 @@ namespace RenderGraph::Engine::ImageSpace
 		FrameAnchors::Texture FlowMapImport()
 		{
 			auto* map = FlowMap();
-			return map ? FrameAnchors::ImportTexture(kFlowMapId, { .texture = FlowMapTexture(), .srv = map->resourceView, .uav = map->UAV }) : nullptr;
+			return map ? FrameAnchors::ImportTexture(kFlowMapId, { .texture = FlowMapTexture(), .srv = REX::W32::AsReal(map->resourceView), .uav = REX::W32::AsReal(map->UAV) }) : nullptr;
 		}
 
 		/** @brief Either view may be a tripwire handle. */
 		bool IsFlowMapUav(const ID3D11UnorderedAccessView* a_view)
 		{
 			const auto* map = FlowMap();
-			return a_view && map && map->UAV && Tripwire::Unwrap(a_view) == Tripwire::Unwrap(static_cast<const ID3D11UnorderedAccessView*>(map->UAV));
+			return a_view && map && map->UAV && Tripwire::Unwrap(a_view) == Tripwire::Unwrap(static_cast<const ID3D11UnorderedAccessView*>(REX::W32::AsReal(map->UAV)));
 		}
 
 		std::array<std::uint32_t, 6> ViewportBits(const rhi::Viewport& a_viewport)
@@ -580,12 +580,12 @@ namespace RenderGraph::Engine::ImageSpace
 				return -1;
 			// The source's own SRV reads every mip. A mip view target's SRV is another field naming the same source.
 			const auto index = static_cast<std::int32_t>(target->index);
-			if (renderer->GetRuntimeData().renderTargets[target->index].SRV == a_view)
+			if (REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[target->index].SRV) == a_view)
 				return index;
 			return target->mip <= kMaxMip ? WithMip(index, target->mip) : -1;
 		}
 		for (std::uint32_t i = 0; i < kDefaultTextures; ++i)
-			if (auto* texture = DefaultTextureOf(i); texture && texture->resourceView == a_view)
+			if (auto* texture = DefaultTextureOf(i); texture && REX::W32::AsReal(texture->resourceView) == a_view)
 				return kDefaultTextureInput | static_cast<std::int32_t>(i);
 		return -1;
 	}
@@ -608,7 +608,7 @@ namespace RenderGraph::Engine::ImageSpace
 	ID3D11Texture2D* FlowCopyTexture()
 	{
 		const auto* map = FlowMap();
-		return map && map->UAV && map->texture ? static_cast<ID3D11Texture2D*>(map->texture) : nullptr;
+		return map && map->UAV && map->texture ? static_cast<ID3D11Texture2D*>(REX::W32::AsReal(map->texture)) : nullptr;
 	}
 
 	void MakeFlowMap()
@@ -648,7 +648,7 @@ namespace RenderGraph::Engine::ImageSpace
 	ID3D11Texture2D* FlowMapTexture()
 	{
 		auto* map = FlowMap();
-		return map && map->texture ? static_cast<ID3D11Texture2D*>(map->texture) : nullptr;
+		return map && map->texture ? static_cast<ID3D11Texture2D*>(REX::W32::AsReal(map->texture)) : nullptr;
 	}
 
 	void PublishFlowMap()
@@ -671,7 +671,7 @@ namespace RenderGraph::Engine::ImageSpace
 		const auto index = IndexOfName(a_name);
 		if (a_name & kDefaultTextureInput) {
 			auto* texture = DefaultTextureOf(index);
-			return texture ? FrameAnchors::ImportTexture(fmt::format("cs.d3d11.engine.default-texture.{}", index), { .texture = static_cast<ID3D11Texture2D*>(texture->texture), .srv = texture->resourceView, .immutable = true }) : nullptr;
+			return texture ? FrameAnchors::ImportTexture(fmt::format("cs.d3d11.engine.default-texture.{}", index), { .texture = static_cast<ID3D11Texture2D*>(REX::W32::AsReal(texture->texture)), .srv = REX::W32::AsReal(texture->resourceView), .immutable = true }) : nullptr;
 		}
 		if (a_name & kDepthInput)
 			return FrameAnchors::EngineTexture(FrameAnchors::Depth(index));
@@ -685,7 +685,7 @@ namespace RenderGraph::Engine::ImageSpace
 		if (a_name >= 0 && (a_name & kHdrSceneOutput))
 			return a_import ? a_import.Format() : rhi::Format::Unknown;
 		const auto& targets = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets;
-		if (auto* rtv = targets[IndexOfName(a_name)].RTV) {
+		if (auto* rtv = REX::W32::AsReal(targets[IndexOfName(a_name)].RTV)) {
 			D3D11_RENDER_TARGET_VIEW_DESC view{};
 			rtv->GetDesc(&view);
 			return rhi::helpers::ToRHI(view.Format);
@@ -693,7 +693,7 @@ namespace RenderGraph::Engine::ImageSpace
 		return a_import ? a_import.Format() : rhi::Format::Unknown;
 	}
 
-	bool FlowCopyBound() { return IsFlowMapUav(CS_ENGINE_READ(ShadowState, BoundState, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData().CSUAV[0]); }
+	bool FlowCopyBound() { return IsFlowMapUav(REX::W32::AsReal(CS_ENGINE_READ(ShadowState, BoundState, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData().CSUAV[0])); }
 
 	bool BlendDescOf(std::uint32_t a_blend, D3D11_BLEND_DESC& a_out)
 	{

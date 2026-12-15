@@ -78,10 +78,10 @@ namespace
 	};
 
 	// Push blocks in each shader's list order.
-	struct CaptureBlock  // 52 bytes
+	struct CaptureBlock  // 48 bytes
 	{
 		SharedConstants::Handles shared;
-		Handle dynamicCubemap, raw, position, lightingState, depth, color, sampler;
+		Handle dynamicCubemap, raw, position, lightingState, depth, color;
 		ShaderBindings::Latch updateData;
 	};
 	struct InferBlock  // 36 bytes
@@ -104,7 +104,7 @@ namespace
 	{
 		Handle source, destination;
 	};
-	static_assert(ShaderBindings::Words<CaptureBlock>() == 13 && ShaderBindings::Words<InferBlock>() == 9 &&
+	static_assert(ShaderBindings::Words<CaptureBlock>() == 12 && ShaderBindings::Words<InferBlock>() == 9 &&
 				  ShaderBindings::Words<IrradianceBlock>() == 9 && ShaderBindings::Words<EncodeBlock>() == 8 && ShaderBindings::Words<PublishBlock>() == 2);
 
 	/** @brief The capture constants, then the group counts of every indirect dispatch. The commit writes this frame's step and leaves the rest zero. */
@@ -540,7 +540,7 @@ struct ORGDynamicCubemaps::Impl
 		plan->uses.push_back({ a_imports.main, false });
 		const auto block = [&](std::uint32_t a_cubemap) {
 			return std::vector<Word>{ Shared(), View(a_cubemap * 3), View(a_cubemap * 3 + 1), View(a_cubemap * 3 + 2), View(6), View(7), View(8),
-				Literal(sampler.Index()), LatchAt(offsetof(FrameLatch, capture)) };
+				LatchAt(offsetof(FrameLatch, capture)) };
 		};
 		// Detection writes the lighting state the capture reads, and the capture writes what the next detection reads.
 		plan->dispatches.push_back({ &programs->detect, block(0), GroupsOffset(offsetof(FrameLatch, detect), 0), false });
@@ -720,7 +720,7 @@ bool ORGDynamicCubemaps::Setup()
 		if (!cubemap.texture)
 			Fatal("the engine has no reflections cubemap");
 		D3D11_TEXTURE2D_DESC engine{};
-		cubemap.texture->GetDesc(&engine);
+		REX::W32::AsReal(cubemap.texture)->GetDesc(&engine);
 		state->size = engine.Width;
 		if (engine.Width != engine.Height || engine.Width != (1u << (kMips - 1)))
 			Fatal(fmt::format("the engine's reflections cubemap is {}x{}, not the {} mips the passes are made for", engine.Width, engine.Height, kMips));

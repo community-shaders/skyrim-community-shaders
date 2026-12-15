@@ -334,9 +334,10 @@ namespace RenderGraph::Frame::Revision
 				RenderGraph::Fatal("frame revision", fmt::format("the fragment source {} names segment {}, which is out of range or another source's", a_source.name, segment));
 			coordinator.segmentSource[segment] = static_cast<std::uint8_t>(id);
 		}
-		logger::info("[ORG] frame revision: fragment source {} registered for segments [{}]; a revision with its epochs adopts its fragment recorded "
-					 "against it",
-			a_source.name, fmt::join(a_source.segments, ","));
+		logger::info(
+			"[ORG] frame revision: fragment source {} registered for segments [{}]; a revision with its epochs adopts its fragment recorded "
+			"against it",
+			a_source.name, fmt::format("{}", fmt::join(a_source.segments, ",")));
 		coordinator.sources[id] = std::make_unique<SourceState>(std::move(a_source));
 		++coordinator.sourceCount;
 		return id;

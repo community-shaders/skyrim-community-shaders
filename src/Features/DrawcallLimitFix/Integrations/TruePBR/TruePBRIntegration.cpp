@@ -10,6 +10,7 @@
 #include "ShaderCache.h"
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
+#include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
 #include "TruePBR/ORGGlintsNoise.h"
 
 namespace DCLF::Integrations::TruePBR
@@ -18,31 +19,42 @@ namespace DCLF::Integrations::TruePBR
 	{
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 		using LightingFlag = SIE::ShaderCache::LightingShaderFlags;
-		using Feature = RE::BSShaderMaterial::Feature;
 
-		constexpr std::uint64_t Bit(Flag a_flag) { return static_cast<std::uint64_t>(a_flag); }
 		constexpr std::uint32_t Bit(LightingFlag a_flag) { return static_cast<std::uint32_t>(a_flag); }
 
 		// CS's pixel split keeps bits 3-5, TruePbr and Deferred. Only the shadow light count in bits 6-8 is dropped.
 		constexpr std::uint32_t kPixelKeep = 0x38u;
 
-		// The property capture with a material: the PBR test as CS's GetRenderPasses does it, then the PBR material's glint.
-		std::uint8_t CaptureGlints(const RE::BSShaderProperty& a_property)
+		// The property capture: the PBR test as CS's GetRenderPasses does it, then the PBR material's glint.
+		std::uint8_t CaptureMaterial(const RE::BSShaderProperty& a_property)
 		{
-			const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_property.material);
-			if (!material)
+			if (!a_property.flags.any(Flag::kVertexLighting))
 				return 0;
-			const auto feature = const_cast<RE::BSLightingShaderMaterialBase*>(material)->GetFeature();
-			const bool pbr = a_property.flags.any(Flag::kVertexLighting) && (feature == Feature::kDefault || feature == Feature::kMultiTexLandLODBlend);
-			return pbr && static_cast<const BSLightingShaderMaterialPBR*>(a_property.material)->glintParameters.enabled ? kGlints : std::uint8_t(0);
+			if (IsMaterialOfType<BSLightingShaderMaterialPBRLandscape>(a_property.material))
+				return static_cast<const BSLightingShaderMaterialPBRLandscape*>(a_property.material)->HasGlint() ? std::uint8_t(kPbrLandscape | kGlints) : kPbrLandscape;
+			if (IsMaterialOfType<BSLightingShaderMaterialPBR>(a_property.material))
+				return static_cast<const BSLightingShaderMaterialPBR*>(a_property.material)->glintParameters.enabled ? std::uint8_t(kPbrObject | kGlints) : kPbrObject;
+			return 0;
+		}
+
+		// As TruePBR.cpp's PBRMaterialMatchesTechnique: the engine picks the technique from the property's flags, and TruePBR's
+		// SetupMaterial casts the material by the technique.
+		bool MatchesTechnique(std::uint32_t a_pass, bool a_landscape)
+		{
+			using enum SIE::ShaderCache::LightingShaderTechniques;
+			const auto technique = static_cast<SIE::ShaderCache::LightingShaderTechniques>((a_pass >> 24) & 0x3f);
+			if (technique == MTLand || technique == MTLandLODBlend)
+				return a_landscape;
+			if (technique == None || technique == TreeAnim)
+				return !a_landscape;
+			return true;
 		}
 
 		// CS's GetRenderPasses hook: PBR swaps Specular for TruePbr, and glint adds AnisoLighting.
 		std::uint32_t DerivePass(std::uint32_t a_pass, const Api::LightingJoinView& a_view)
 		{
-			const auto feature = static_cast<Feature>(a_view.MaterialFeature());
-			const bool isPbr = (a_view.PropertyFlags() & Bit(Flag::kVertexLighting)) && a_view.HasMaterial() &&
-			                   (feature == Feature::kDefault || feature == Feature::kMultiTexLandLODBlend);
+			const bool landscape = (a_view.contributorBits & kPbrLandscape) != 0;
+			const bool isPbr = (a_view.contributorBits & (kPbrObject | kPbrLandscape)) && MatchesTechnique(a_pass, landscape);
 			std::uint32_t d = a_pass;
 			if (isPbr) {
 				d |= Bit(LightingFlag::TruePbr);
@@ -73,7 +85,7 @@ namespace DCLF::Integrations::TruePBR
 				.sample = &SampleFrame,
 				.takesPass = &PBRTakesPass,
 				.evaluate = &EvaluatePBR });
-			a_context.RegisterPropertyBits({ .name = "glints", .bits = kGlints, .capture = &CaptureGlints });
+			a_context.RegisterPropertyBits({ .name = "true pbr", .bits = kGlints | kPbrObject | kPbrLandscape, .capture = &CaptureMaterial });
 			a_context.RegisterFrameTexture({ .name = "true pbr glints noise", .textureRegister = kGlintsNoiseRegister, .view = &GlintsNoiseView,
 				.capturedWhenNull = true, .graphResources = { ORGGlintsNoise::kNoiseId } });
 			// Its hooks' pass changes apply whether or not it is loaded, as their ports always did:

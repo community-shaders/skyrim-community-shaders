@@ -494,7 +494,7 @@ void ScreenSpaceGI::SetupResources()
 	// The graph path makes its own textures; the D3D11 ones only outside graph mode. In graph mode a failed setup is fatal.
 	if (ORGScreenSpaceGI::On()) {
 		D3D11_TEXTURE2D_DESC mainDesc;
-		renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&mainDesc);
+		REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&mainDesc);
 		(void)ORGScreenSpaceGI::Get().Setup(mainDesc);
 	} else {
 		CreateTextures();
@@ -536,7 +536,7 @@ void ScreenSpaceGI::CreateTextures()
 		};
 
 		auto mainTex = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-		mainTex.texture->GetDesc(&texDesc);
+		REX::W32::AsReal(mainTex.texture)->GetDesc(&texDesc);
 		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R11G11B10_FLOAT;
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 		// Mips the target cannot hold keep null UAVs, which the passes bind as no-ops.

@@ -113,9 +113,7 @@ namespace RenderGraph::Frame::PostChain
 		/** @brief The luminance chain's levels from kHDR_DOWNSAMPLE0's size, as ImageSpaceEffectHDR::Render loops over them. */
 		std::uint32_t Levels()
 		{
-			// The manager is a static object at this ID, not the pointer CommonLib's GetSingleton reads.
-			static REL::Relocation<const RE::BSGraphics::RenderTargetManager*> manager{ REL::RelocationID(524970, 411451) };
-			const auto& size = manager.get()->renderTargetData[kDownsampleTarget];
+			const auto& size = RE::BSGraphics::RenderTargetManager::GetSingleton()->GetRenderTargetProperties(kDownsampleTarget);
 			const std::int32_t least = Global<bool>(kLuminanceStopAt2) && !Global<bool>(kLuminanceStopOverride) ? 2 : 1;
 			std::int32_t width = static_cast<std::int32_t>(size.width), height = static_cast<std::int32_t>(size.height);
 			std::uint32_t levels = 0;
@@ -291,9 +289,7 @@ namespace RenderGraph::Frame::PostChain
 		/** @brief The first SAO level that draws with the contrast form: the first whose height is at most 16 (heights halve from kMAIN's). */
 		std::uint8_t SaoContrastLevel(std::uint32_t a_levels)
 		{
-			// A static object, not the pointer CommonLib's GetSingleton reads.
-			static REL::Relocation<const RE::BSGraphics::RenderTargetManager*> targets{ REL::RelocationID(524970, 411451) };
-			const auto height = targets.get()->renderTargetData[RE::RENDER_TARGET::kMAIN].height;
+			const auto height = RE::BSGraphics::RenderTargetManager::GetSingleton()->GetRenderTargetProperties(RE::RENDER_TARGET::kMAIN).height;
 			for (std::uint32_t level = 1; level < a_levels; ++level)
 				if ((height >> (level - 1)) <= 16)
 					return static_cast<std::uint8_t>(level);

@@ -924,7 +924,7 @@ namespace RenderGraph::Engine::ImageSpace
 				// its flag. The skeleton's clear pass at the post chain's place takes the clear; without one it is the D3D11 clear.
 				if (a_call.slot == 3 && composite && *g.underwaterMaskWritten) {
 					constexpr FLOAT kZero[4]{};
-					auto* view = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kUNDERWATER_MASK].RTV;
+					auto* view = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kUNDERWATER_MASK].RTV);
 					if (view && !RenderGraph::Engine::Skeleton::Sites::TakeColourClear(globals::d3d::context, view, kZero))
 						globals::d3d::context->ClearRenderTargetView(view, kZero);
 					*g.underwaterMaskWritten = false;
@@ -1146,7 +1146,7 @@ namespace RenderGraph::Engine::ImageSpace
 			// level). A target the set does not declare keeps the manager's size.
 			const auto shapes = Frame::Vars::Adopted(Frame::Vars::EngineTargetShapes());
 			for (std::uint32_t t = 0; t < f.sizes.size(); ++t) {
-				const auto& data = g.targets->renderTargetData[t];
+				const auto& data = g.targets->GetRenderTargetProperties(t);
 				f.sizes[t] = { data.width, data.height };
 				if (t < shapes.colours.size() && shapes.colours[t].width)
 					f.sizes[t] = { shapes.colours[t].width, shapes.colours[t].height };

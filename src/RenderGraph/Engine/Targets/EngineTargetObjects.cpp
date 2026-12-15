@@ -256,6 +256,13 @@ namespace RenderGraph::Engine::Targets
 			ReleaseField(a_field);
 			PutField(a_field, a_object.handle.get());
 		}
+
+		template <class W, class T, class D>
+			requires(!std::is_base_of_v<IUnknown, W>)
+		void InstallField(W*& a_field, FieldObject<T, D>& a_object, std::string_view a_name)
+		{
+			InstallField(reinterpret_cast<T*&>(a_field), a_object, a_name);
+		}
 	}
 
 	namespace detail

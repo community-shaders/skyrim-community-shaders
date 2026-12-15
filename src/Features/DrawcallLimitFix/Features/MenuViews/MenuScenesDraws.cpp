@@ -324,17 +324,17 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 					break;
 				const auto index = client->colourCount++;
 				client->colours[index] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(target)));
-				client->colourFormats[index] = FormatOf(renderer->GetRuntimeData().renderTargets[target].RTV);
+				client->colourFormats[index] = FormatOf(REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[target].RTV));
 				if (!client->colours[index] || !client->colourFormats[index])
 					::RenderGraph::Fatal("menu scenes", std::format("render target {} cannot be imported for {}", target, client->id));
 			}
 			client->depthTarget = static_cast<std::uint32_t>(a_view == View::MenuShadow ? RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS : RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 			const auto& depthData = renderer->GetDepthStencilData().depthStencils[client->depthTarget];
 			client->depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(client->depthTarget));
-			client->depthFormat = FormatOf(depthData.views[0]);
+			client->depthFormat = FormatOf(REX::W32::AsReal(depthData.views[0]));
 			if (a_view == View::MenuShadow && depthData.texture) {
 				D3D11_TEXTURE2D_DESC desc{};
-				depthData.texture->GetDesc(&desc);
+				REX::W32::AsReal(depthData.texture)->GetDesc(&desc);
 				client->depthSlices = (std::min)(desc.ArraySize, kMaxShadowSlices);
 			}
 			if (!client->depth || !client->depthFormat || !client->depthSlices)

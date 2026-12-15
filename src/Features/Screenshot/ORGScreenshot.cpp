@@ -233,7 +233,7 @@ namespace
 		if (a_source.engineTarget >= 0) {
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 			// Use the engine's own import so the graph orders it with other anchors' uses.
-			if (renderer && renderer->GetRuntimeData().renderTargets[static_cast<std::size_t>(a_source.engineTarget)].texture == a_source.texture)
+			if (renderer && REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[static_cast<std::size_t>(a_source.engineTarget)].texture) == a_source.texture)
 				return FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(a_source.engineTarget)));
 		}
 		// The water reflection cube is a declared engine target in the graph modes, which its faces' passes write.
@@ -619,10 +619,10 @@ namespace
 			return framebuffer;
 		const auto& target = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER];
 		if (target.texture) {
-			framebuffer.copy_from(target.texture);
+			framebuffer.copy_from(REX::W32::AsReal(target.texture));
 			return framebuffer;
 		}
-		if (ID3D11View* view = target.SRV ? static_cast<ID3D11View*>(target.SRV) : static_cast<ID3D11View*>(target.RTV)) {
+		if (ID3D11View* view = target.SRV ? static_cast<ID3D11View*>(REX::W32::AsReal(target.SRV)) : static_cast<ID3D11View*>(REX::W32::AsReal(target.RTV))) {
 			winrt::com_ptr<ID3D11Resource> resource;
 			view->GetResource(resource.put());
 			if (resource)

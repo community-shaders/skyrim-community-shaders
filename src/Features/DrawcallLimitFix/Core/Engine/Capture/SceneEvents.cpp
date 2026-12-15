@@ -200,7 +200,7 @@ namespace DCLF::Scene
 			WriterPublish::OnHavokNode(collision->sceneObject);
 		}
 
-		// BSDismemberSkinInstance::UpdateDismemberPartion (0x14021a530) and the two writers below store editorVisible after a load. The mirror finds the geometry by its skin.
+		// BSDismemberSkinInstance::UpdateDismemberPartion (0x14021a530) and the two writers below store visible after a load. The mirror finds the geometry by its skin.
 		void PushSkinShown(const RE::BSDismemberSkinInstance* a_skin)
 		{
 			if (!a_skin)
@@ -210,7 +210,7 @@ namespace DCLF::Scene
 			const auto& data = a_skin->GetRuntimeData();
 			if (data.partitions)
 				for (std::int32_t i = 0; i < data.numPartitions; ++i)
-					record.shown.push_back(data.partitions[i].editorVisible ? 1 : 0);
+					record.shown.push_back(data.partitions[i].visible ? 1 : 0);
 			SceneTracker::Get().PushUpdate(SceneCapture::Update{ SceneCapture::GeometryRecord::kDismember, std::move(record) });
 		}
 

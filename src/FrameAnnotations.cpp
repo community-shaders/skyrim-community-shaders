@@ -969,7 +969,7 @@ namespace FrameAnnotations
 			renderTargetIndex < RE::RENDER_TARGETS::kTOTAL; ++renderTargetIndex) {
 			const auto renderTargetName = magic_enum::enum_name(
 				static_cast<RE::RENDER_TARGETS::RENDER_TARGET>(renderTargetIndex));
-			if (auto texture = renderer->GetRuntimeData().renderTargets[renderTargetIndex].texture) {
+			if (auto texture = REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[renderTargetIndex].texture)) {
 				texture->SetPrivateData(WKPDID_D3DDebugObjectName,
 					static_cast<UINT>(renderTargetName.size()), renderTargetName.data());
 			}
@@ -980,7 +980,7 @@ namespace FrameAnnotations
 			++renderTargetIndex) {
 			const auto renderTargetName = magic_enum::enum_name(
 				static_cast<RE::RENDER_TARGETS_CUBEMAP::RENDER_TARGET_CUBEMAP>(renderTargetIndex));
-			if (auto texture = renderer->GetRendererData().cubemapRenderTargets[renderTargetIndex].texture) {
+			if (auto texture = REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[renderTargetIndex].texture)) {
 				texture->SetPrivateData(WKPDID_D3DDebugObjectName,
 					static_cast<UINT>(renderTargetName.size()), renderTargetName.data());
 			}
@@ -992,7 +992,7 @@ namespace FrameAnnotations
 			const auto renderTargetName = magic_enum::enum_name(
 				static_cast<RE::RENDER_TARGETS_DEPTHSTENCIL::RENDER_TARGET_DEPTHSTENCIL>(
 					renderTargetIndex));
-			if (auto texture = renderer->GetDepthStencilData().depthStencils[renderTargetIndex].texture) {
+			if (auto texture = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[renderTargetIndex].texture)) {
 				texture->SetPrivateData(WKPDID_D3DDebugObjectName,
 					static_cast<UINT>(renderTargetName.size()), renderTargetName.data());
 			}

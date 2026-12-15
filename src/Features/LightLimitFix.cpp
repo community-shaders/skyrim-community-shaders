@@ -662,7 +662,7 @@ LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::N
 
 	if (runtimeData->flags.none(LightFlags::Initialised)) {
 		const auto userData = niLight->GetUserData();
-		logger::debug("[LLF] FormID: 0x{:08X} | Light*: {:p} | Name: {} - light uninitialised", userData ? userData->formID : 0, static_cast<void*>(niLight), niLight->name);
+		logger::debug("[LLF] FormID: 0x{:08X} | Light*: {:p} | Name: {} - light uninitialised", userData ? userData->formID : 0, static_cast<void*>(niLight), niLight->name.c_str());
 		runtimeData->flags.set(LightFlags::Initialised);
 	}
 
@@ -810,6 +810,7 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 					break;
 				}
 		light.lodFade = bsLight->lodFade;
+		light.affectWater = bsLight->affectWater;
 		light.global = IsGlobalLight(bsLight);
 		if (!light.global) {
 			for (const auto& roomPtr : bsLight->rooms)
@@ -874,9 +875,39 @@ void LightLimitFix::ReadCasterInputs(RE::ShadowSceneNode* a_node, std::vector<Ca
 		auto* niLight = light ? light->light.get() : nullptr;
 		if (!niLight)
 			continue;
-		a_lights.push_back({ niLight->world.rotate, niLight->world.translate, niLight->GetLightRuntimeData().radius.x, light, niLight,
-			niLight->GetFlags().any(RE::NiAVObject::Flag::kHidden) });
+		RE::NiPoint3 origin = niLight->world.translate;
+		const bool pinned = GetShadowRestPosition(*niLight, origin);
+		a_lights.push_back({ niLight->world.rotate, origin, niLight->GetLightRuntimeData().radius.x, light, niLight,
+			niLight->GetFlags().any(RE::NiAVObject::Flag::kHidden), pinned });
 	}
+}
+
+float LightLimitFix::GetFlickerAmplitude(RE::NiLight* a_niLight)
+{
+	const auto* runtimeData = LLFCommon::RuntimeLightDataExt::Get(a_niLight);
+	if (runtimeData->flags.none(LightFlags::Initialised) || !runtimeData->lighFormId)
+		return 0.0f;
+	const auto* ligh = RE::TESForm::LookupByID<RE::TESObjectLIGH>(runtimeData->lighFormId);
+	if (!ligh || !ligh->data.flags.any(RE::TES_LIGHT_FLAGS::kFlicker, RE::TES_LIGHT_FLAGS::kFlickerSlow, RE::TES_LIGHT_FLAGS::kPulse, RE::TES_LIGHT_FLAGS::kPulseSlow))
+		return 0.0f;
+	const float amplitude = ligh->data.flickerMovementAmplitude;
+	return std::isfinite(amplitude) && amplitude > 0.0f ? amplitude : 0.0f;
+}
+
+bool LightLimitFix::GetShadowRestPosition(RE::NiLight& a_niLight, RE::NiPoint3& a_position)
+{
+	if (!a_niLight.parent)
+		return false;
+	const float amplitude = GetFlickerAmplitude(&a_niLight);
+	if (!(amplitude > 0.0f))
+		return false;
+	const auto& parentWorld = a_niLight.parent->world;
+	// A light further from its parent than its flicker reaches was placed there, so the parent is not its rest position.
+	const float reach = amplitude * LOCAL_SHADOW_FLICKER_REACH * parentWorld.scale + 1.0f;
+	if (parentWorld.translate.GetSquaredDistance(a_niLight.world.translate) > reach * reach)
+		return false;
+	a_position = parentWorld.translate;
+	return true;
 }
 
 using LLFDetail::BlendedPosition;
@@ -961,7 +992,9 @@ void LightLimitFix::UpdateLights()
 			StallProbe::OnDrawnPoint(player ? StallProbe::WatchedPoint::PlayerLightNewest : StallProbe::WatchedPoint::NpcLightNewest, a_captured.position);
 		}
 
-		light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow);
+		light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater);
+		if (!a_captured.affectWater)
+			light.lightFlags.set(LightFlags::NoWater);
 		// A shadow light's lodDimmer is zeroed past the shadow distance, which would drop demoted lights; use the light LOD fade instead.
 		if (a_captured.shadowLight && IsLocalShadowCacheActive()) {
 			const float radius = a_captured.lightRadius;
@@ -1253,33 +1286,6 @@ void LightLimitFix::Hooks::BSWaterShader_SetupGeometry::thunk(RE::BSShader* This
 
 namespace
 {
-	/** @brief Finds the one call to BSBatchRenderer::RenderPassImmediately in BSShaderAccumulator::RenderPersistentPassList; 0 if not exactly one. */
-	std::uintptr_t FindPersistentPassListDrawCall()
-	{
-		constexpr std::size_t scanBytes = 0x200;
-		constexpr std::size_t callSize = 5;
-		const auto function = REL::RelocationID(100840, 107630).address();
-		const auto target = REL::RelocationID(100854, 107644).address();
-
-		std::uintptr_t found = 0;
-		for (auto site = function; site + callSize <= function + scanBytes; ++site) {
-			if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8)
-				continue;
-			if (site + callSize + *reinterpret_cast<const std::int32_t*>(site + 1) != target)
-				continue;
-			if (found)
-				return 0;
-			found = site;
-		}
-		return found;
-	}
-}
-
-template <int N>
-void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
-{
-	if (globals::features::lightLimitFix.CheckParticleLights(a_pass, a_technique))
-		func(a_pass, a_technique, a_alphaTest, a_renderFlags);
 }
 
 float LightLimitFix::GetLightLODDimmer(float a_distanceSquared)
@@ -1302,16 +1308,6 @@ void LightLimitFix::Hooks::Install()
 	stl::write_thunk_call<ValidLight2>(REL::RelocationID(100997, 107784).address() + REL::Relocate(0x139, 0x12A));
 	stl::write_thunk_call<ValidLight3>(REL::RelocationID(101296, 108283).address() + REL::Relocate(0xB7, 0x7E));
 
-	stl::write_thunk_call<RenderPass1>(REL::RelocationID(100877, 107673).address() + REL::Relocate(0x1E5, 0x1EE));
-	stl::write_thunk_call<RenderPass2>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
-	stl::write_thunk_call<RenderPass3>(REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED));
-	// SE's RenderPersistentPassList calls the RenderPass3 function; only AE inlines the draw loop.
-	if (REL::Module::IsAE()) {
-		if (const auto persistentPassCall = FindPersistentPassListDrawCall(); persistentPassCall && SKSE::GetTrampoline().free_size() >= 14)
-			stl::write_thunk_call<RenderPass4>(persistentPassCall);
-		else
-			logger::warn("[LLF] Persistent pass list hook not installed; particle lights inside alpha groups will not be detected");
-	}
 	stl::detour_thunk<BSGeometry_Destroy>(REL::RelocationID(69535, 70936));
 
 	logger::info("[LLF] Installed hooks");

@@ -26,7 +26,6 @@ struct ShadowmapRasterizerFix : EngineFix
 	static void CloneRasterStates(RasterStateArray* inputArray, int cascade);
 
 	static constexpr uint maxCascades = 3;
-	static inline uint numCascades = 0;
 
 	static inline RasterStateArray* gRasterStates = nullptr;
 	static inline RasterStateArray backupGameRasterStates = {};
@@ -63,26 +62,17 @@ struct ShadowmapRasterizerFix : EngineFix
 		{ thirdCascadeDepthBias, thirdCascadeDepthBiasClamp, thirdCascadeSlopeScaleBias }
 	};
 
-	/** @brief The cascades the clones are made for (the INI's split count, at most maxCascades): known from Install on. */
-	static uint CascadeCount() { return std::min(numCascades, maxCascades); }
 	/**
 	 * @brief The state cascade a_cascade draws with in place of the engine's entry a_desc: its clone's, made from it with the
 	 * cascade's bias values. Known before the first cascade renders (the clones are made then), for Drawcall Limit Fix's
 	 * pipelines, which are built per rasterizer state.
 	 */
-	static void CascadeRasterDesc(D3D11_RASTERIZER_DESC& a_desc, uint a_cascade) { GetUpdatedRasterDesc(a_desc, cascadeDescriptors[a_cascade]); }
+	static void CascadeRasterDesc(D3D11_RASTERIZER_DESC& a_desc, uint a_cascade) { GetUpdatedRasterDesc(a_desc, cascadeDescriptors[std::min(a_cascade, maxCascades - 1)]); }
 
 	struct BSShadowDirectionalLight_RenderShadowmaps_RenderCascade
 	{
-		static void thunk(RE::BSShadowDirectionalLight* light, void* arg1, void* arg2, uint32_t flags);
+		/** @param a_descriptor The cascade's RE::BSShadowLight::ShadowmapDescriptor. */
+		static void thunk(RE::BSShadowDirectionalLight* light, void* a_descriptor, void* arg2, uint32_t flags);
 		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	std::map<std::string, Util::GameSetting> Settings{
-		{ "iNumSplits:Display", { "Number of Shadow Map Cascades (INI) ",
-									"Controls the number of shadow map cascades used for directional lighting. "
-									"Higher values provide better shadow quality but use more GPU resources. "
-									"Maximum of 3 cascades supported. ",
-									static_cast<uintptr_t>(0), 2, 1, 3 } },
 	};
 };

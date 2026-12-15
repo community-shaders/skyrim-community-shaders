@@ -326,11 +326,11 @@ namespace RenderGraph::Engine::Native::WaterEffects
 				if (!building)
 					RenderGraph::Fatal("native water effects", "TESWaterSystem::RenderDisplacement ran outside the capture's water update");
 				auto& idle = a_system->timeSinceLastRipplePlaced;
-				auto& restart = a_system->unk0C8;
+				auto& restart = a_system->ripplesActive;
 				auto& stepped = Global<std::uint8_t>(528283, 415233);
 				if (Global<float>(232794, 470027) <= idle) {
 					stepped = 0;
-					restart = 1;
+					restart = true;
 					return;
 				}
 				auto& out = building->displacement;

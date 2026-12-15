@@ -5,7 +5,17 @@
     "features": {
         "commonlibsse-ng": {
             "description": "Dependencies of clib-ng",
-            "dependencies": ["catch2", "fmt", "directxtk", "rapidcsv", "spdlog"]
+            "dependencies": [
+                "catch2",
+                "fmt",
+                "directxtk",
+                "rapidcsv",
+                {
+                    "name": "spdlog",
+                    "default-features": false,
+                    "features": ["wchar"]
+                }
+            ]
         },
         "devbench-bridge": {
             "description": "Register the plugin's tools into the devbench test bench (selected by the DEVBENCH_BRIDGE CMake option).",

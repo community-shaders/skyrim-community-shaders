@@ -236,6 +236,7 @@ endif()
 
 set(CMAKE_MAP_IMPORTED_CONFIG_DEBUG Release)
 find_package(spdlog CONFIG REQUIRED)
+find_package(fmt CONFIG REQUIRED)
 
 target_include_directories(
     ${PROJECT_NAME}
@@ -248,6 +249,7 @@ target_link_libraries(
 	PUBLIC
 	CommonLibSSE::CommonLibSSE
 )
+target_link_libraries(${PROJECT_NAME} PRIVATE fmt::fmt)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     # clang-cl ignores some MSVC conformance flags and diagnoses Windows header casing.

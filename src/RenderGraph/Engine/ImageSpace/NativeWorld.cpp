@@ -82,7 +82,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 			std::pair<float, float> TargetSize(std::int32_t a_target)
 			{
-				const auto& data = G().targets->renderTargetData[a_target];
+				const auto& data = G().targets->GetRenderTargetProperties(a_target);
 				return { static_cast<float>(data.width), static_cast<float>(data.height) };
 			}
 
@@ -242,7 +242,7 @@ namespace RenderGraph::Engine::ImageSpace
 				in.frustumX += in.frustumX;
 				in.frustumY = 1.0f / (camera.frustum.fTop - camera.frustum.fBottom);
 				in.frustumY += in.frustumY;
-				const auto& main = G().targets->renderTargetData[RE::RENDER_TARGET::kMAIN];
+				const auto& main = G().targets->GetRenderTargetProperties(RE::RENDER_TARGET::kMAIN);
 				in.width = main.width;
 				in.height = main.height;
 				in.levels = s.saoLevels;
@@ -440,7 +440,7 @@ namespace RenderGraph::Engine::ImageSpace
 			{
 				constexpr FLOAT kZero[4]{};
 				for (const auto target : { RE::RENDER_TARGET::kWATER_1, RE::RENDER_TARGET::kWATER_2, RE::RENDER_TARGET::kRAW_WATER }) {
-					auto* view = globals::game::renderer->GetRuntimeData().renderTargets[target].RTV;
+					auto* view = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[target].RTV);
 					if (view && !RenderGraph::Engine::Skeleton::Sites::TakeColourClear(globals::d3d::context, view, kZero))
 						globals::d3d::context->ClearRenderTargetView(Tripwire::Unwrap(view), kZero);
 				}

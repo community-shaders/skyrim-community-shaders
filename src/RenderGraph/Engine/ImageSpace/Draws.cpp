@@ -107,7 +107,7 @@ namespace RenderGraph::Engine::ImageSpace
 	void WaterShapeNow(Frame::Vars::ImageSpaceShape& a_shape)
 	{
 		a_shape.displacementSize = 0;
-		if (auto* displacement = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kWATER_DISPLACEMENT].texture) {
+		if (auto* displacement = REX::W32::AsReal(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kWATER_DISPLACEMENT].texture)) {
 			D3D11_TEXTURE2D_DESC desc{};
 			displacement->GetDesc(&desc);
 			a_shape.displacementSize = desc.Width;
@@ -152,7 +152,7 @@ namespace RenderGraph::Engine::ImageSpace
 		const auto& shadow = CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
 		std::string inputs;
 		for (std::uint32_t slot = 0; slot < kMaxSlots; ++slot) {
-			auto* view = a_compute ? shadow.CSTexture[slot] : shadow.PSTexture[slot];
+			auto* view = REX::W32::AsReal(a_compute ? shadow.CSTexture[slot] : shadow.PSTexture[slot]);
 			if (!view)
 				continue;
 			const auto input = InputOfView(view);
@@ -161,7 +161,7 @@ namespace RenderGraph::Engine::ImageSpace
 		const char* name = a_shader && a_shader->name ? a_shader->name : "an unnamed ImageSpace shader";
 		Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Count,
 			fmt::format("{} {} has no CS pass ({}; {} rt{}, reads {}); it draws nothing", name, a_compute ? "dispatch" : "draw", a_why, a_compute ? "u0 of" : "into",
-				a_compute ? TargetOfUav(shadow.CSUAV[0]) : static_cast<std::int32_t>(shadow.renderTargets[0]), inputs.empty() ? std::string("nothing") : inputs));
+				a_compute ? TargetOfUav(REX::W32::AsReal(shadow.CSUAV[0])) : static_cast<std::int32_t>(shadow.renderTargets[0]), inputs.empty() ? std::string("nothing") : inputs));
 	}
 
 	void TakeDraw()

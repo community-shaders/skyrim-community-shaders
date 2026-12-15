@@ -144,10 +144,10 @@ namespace DCLF::Features::Sky
 				return false;
 			}
 			const auto& targets = renderer->GetRuntimeData().renderTargets;
-			a_formats.depth = FormatOf(depths[world.depth].views[0]);
+			a_formats.depth = FormatOf(REX::W32::AsReal(depths[world.depth].views[0]));
 			bool formats = a_formats.depth != 0;
 			for (std::size_t i = 0; i < a_formats.colours.size(); ++i) {
-				a_formats.colours[i] = FormatOf(targets[world.colours[i]].RTV);
+				a_formats.colours[i] = FormatOf(REX::W32::AsReal(targets[world.colours[i]].RTV));
 				formats = formats && a_formats.colours[i];
 			}
 			if (!formats) {
@@ -250,8 +250,8 @@ namespace DCLF::Features::Sky
 			else
 				return "its depth target is neither kMAIN's nor the Z-prepass copy";
 			a_inputs.view = View::Sun;
-			a_inputs.colourFormats = { FormatOf(renderer->GetRuntimeData().renderTargets[kMain].RTV), 0, 0 };
-			a_inputs.depthFormat = FormatOf(renderer->GetDepthStencilData().depthStencils[depth].views[0]);
+			a_inputs.colourFormats = { FormatOf(REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[kMain].RTV)), 0, 0 };
+			a_inputs.depthFormat = FormatOf(REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[depth].views[0]));
 			return a_inputs.colourFormats[0] && a_inputs.depthFormat ? nullptr : "a target format cannot be read";
 		}
 
@@ -363,8 +363,8 @@ namespace DCLF::Features::Sky
 			auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
 			constexpr auto kMain = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN);
 			a_inputs.view = View::Glare;
-			a_inputs.colourFormats = { FormatOf(renderer->GetRuntimeData().renderTargets[kMain].RTV), 0u, 0u };
-			a_inputs.depthFormat = FormatOf(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
+			a_inputs.colourFormats = { FormatOf(REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[kMain].RTV)), 0u, 0u };
+			a_inputs.depthFormat = FormatOf(REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]));
 			a_inputs.physSky = run->physSky;
 			return run;
 		}
@@ -401,8 +401,8 @@ namespace DCLF::Features::Sky
 			void Read()
 			{
 				auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
-				auto* nextRtv = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS].cubeSideRTV[0];
-				auto* nextDsv = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS].views[0];
+				auto* nextRtv = REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS].cubeSideRTV[0]);
+				auto* nextDsv = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS].views[0]);
 				if (nextRtv != rtv) {
 					rtv = nextRtv;
 					colourFormat = FormatOf(rtv);

@@ -914,12 +914,12 @@ namespace DCLF::Features::Shadows::Native
 				// The accumulator: made on first use, then pointed at the main shadow scene node each call.
 				if (!desc.shaderAccumulator) {
 					desc.shaderAccumulator = RE::NiPointer<RE::BSShaderAccumulator>(CreateAccumulator(data));
-					auto* accumulator = desc.shaderAccumulator->GetRuntimeData();
-					accumulator->renderMode = RE::BSShaderAccumulator::RENDER_MODE::kShadowMapClamped;
-					accumulator->drawDecals = false;
-					accumulator->unk12D = true;
+					desc.shaderAccumulator->GetRuntimeData().renderMode = RE::BSShaderAccumulator::RENDER_MODE::kShadowMapClamped;
+					auto& flags = desc.shaderAccumulator->GetRuntimeFlags();
+					flags.drawDecals = false;
+					flags.isShadowMapAccumulator = true;
 				}
-				desc.shaderAccumulator->GetRuntimeData()->activeShadowSceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
+				desc.shaderAccumulator->GetRuntimeData().activeShadowSceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
 
 				start = sun.endSplitDistances[i] - overlap * kTwo;
 			}

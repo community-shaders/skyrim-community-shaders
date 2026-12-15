@@ -288,7 +288,7 @@ namespace DCLF::Features::BloodSplatter
 			std::uint32_t format = 0;
 			if (target.RTV) {
 				D3D11_RENDER_TARGET_VIEW_DESC desc{};
-				target.RTV->GetDesc(&desc);
+				REX::W32::AsReal(target.RTV)->GetDesc(&desc);
 				format = static_cast<std::uint32_t>(rhi::helpers::ToRHI(desc.Format));
 			}
 			if (!format) {

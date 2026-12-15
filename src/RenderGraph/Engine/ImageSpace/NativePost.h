@@ -73,7 +73,7 @@ namespace RenderGraph::Engine::ImageSpace
 			const bool* hdr = nullptr;                 // 391301
 			const std::uintptr_t* worldSceneGraph = nullptr;  // 415032, its camera at +0x128
 			const std::uint32_t* frameCounter = nullptr;  // 411489
-			const RE::BSGraphics::RenderTargetManager* targets = nullptr;  // 411451, the object itself
+			RE::BSGraphics::RenderTargetManager* targets = nullptr;  // 411451, the object itself
 			// The slot effects.
 			bool* refractionDrawn = nullptr;           // 415291 and 415292: refraction geometry was drawn; IsActive reads +1, Render clears both
 			const std::int32_t* underwater = nullptr;  // 391008: 1 or 2 under water, which picks the depth of field's underwater forms

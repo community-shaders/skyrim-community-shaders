@@ -206,8 +206,8 @@ namespace DCLF::Family
 		static REL::Relocation<const float*> cameraDepthRange{ REL::Offset(Engine::Address::kCameraDepthRange) };
 		const auto& rss = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
 		Viewport viewport;
-		viewport.rect = { static_cast<std::uint32_t>(rss.viewPort.TopLeftX), static_cast<std::uint32_t>(rss.viewPort.TopLeftY),
-			static_cast<std::uint32_t>(rss.viewPort.Width), static_cast<std::uint32_t>(rss.viewPort.Height) };
+		viewport.rect = { static_cast<std::uint32_t>(rss.viewPort.topLeftX), static_cast<std::uint32_t>(rss.viewPort.topLeftY),
+			static_cast<std::uint32_t>(rss.viewPort.width), static_cast<std::uint32_t>(rss.viewPort.height) };
 		viewport.depthRange[0] = cameraDepthRange.get()[0];
 		viewport.depthRange[1] = cameraDepthRange.get()[1] - kBiasViewportOffsets[(std::min)(a_depthBias, 11u)];
 		return viewport;

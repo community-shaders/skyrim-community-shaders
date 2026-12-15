@@ -830,8 +830,8 @@ namespace FlickerScope::Graph
 		const auto& target = renderer->GetRuntimeData().renderTargets[index];
 		winrt::com_ptr<ID3D11Texture2D> texture;
 		if (target.texture)
-			texture.copy_from(target.texture);
-		else if (ID3D11View* view = target.SRV ? static_cast<ID3D11View*>(target.SRV) : static_cast<ID3D11View*>(target.RTV)) {
+			texture.copy_from(REX::W32::AsReal(target.texture));
+		else if (ID3D11View* view = target.SRV ? static_cast<ID3D11View*>(REX::W32::AsReal(target.SRV)) : static_cast<ID3D11View*>(REX::W32::AsReal(target.RTV))) {
 			winrt::com_ptr<ID3D11Resource> resource;
 			view->GetResource(resource.put());
 			if (resource)

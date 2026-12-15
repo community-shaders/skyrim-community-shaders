@@ -248,7 +248,7 @@ namespace DCLF::Features::TreeLod
 		if (!view)
 			return false;
 		auto& textures = GpuTextures::Get();
-		return a_row.Bind(&DrawRow::textureIndex, textures.ResolveBinding(view, 0)) && a_row.Bind(&DrawRow::samplerIndex, textures.SamplerBinding(0, 2));
+		return a_row.Bind(&DrawRow::textureIndex, textures.ResolveBinding(REX::W32::AsReal(view), 0)) && a_row.Bind(&DrawRow::samplerIndex, textures.SamplerBinding(0, 2));
 	}
 
 	bool TreeLodAtlasReady()

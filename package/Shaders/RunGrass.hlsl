@@ -164,7 +164,9 @@ static DeviceRef DCLFGrassBucketRow;
 void DCLFGrassStatics(uint a_bucket)
 {
 	DCLFGrassBucketRow = DeviceRefAdd(DCLFGrassTable(kDCLFGrassBuckets), a_bucket * kDCLFGrassBucketStride);
-	WindVector = float3(asfloat(DeviceLoad(uint2, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketWindDirection), 4)), DCLFGrassDrawFloat4(kDCLFGrassWindVector).z);
+	// The shared wind's direction for all grass when w is set, else the shapes' own.
+	const float4 frameWind = DCLFGrassDrawFloat4(kDCLFGrassWindVector);
+	WindVector = float3(frameWind.w != 0.0 ? frameWind.xy : asfloat(DeviceLoad(uint2, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketWindDirection), 4)), frameWind.z);
 	const float2 timeBase = asfloat(DeviceLoad(uint2, DeviceRefAdd(DCLFGrassDraw(), kDCLFGrassTimeBase), 4));  // timeBase, prevTimeBase
 	const float wavePeriod = asfloat(DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketWavePeriod), 4));
 	WindTimer = timeBase.x * wavePeriod;
@@ -216,7 +218,9 @@ Texture2D<float4> GrassCollisionTexture()
 	return t;
 }
 #		endif
+#		define GRASS_COLLISION_REGULAR_GRASS
 #		include "GrassCollision\\GrassCollision.hlsli"
+#		undef GRASS_COLLISION_REGULAR_GRASS
 #		if defined(DCLF_PULLED)
 // Grass Collision's GrassCollisionPerFrame block (b5), copied into the draw row at kDCLFGrassCollisionPerFrame in its layout.
 void DCLFGrassCollisionStatics()
@@ -918,7 +922,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #				endif
 		float4 normalSample = TexNormalSampler.SampleBias(SampNormalSampler, uv, SharedData::MipBias);
 		float3x3 tbn = GrassLighting::CalculateTBN(vertexNormal, -input.WorldPosition.xyz, input.TexCoord.xy);
-		normal = normalize(mul(GrassLighting::TransformNormal(normalSample.xyz), tbn));
+		normal = normalize(mul(GrassLighting::TransformNormal(Math::ReconstructTwoChannelNormal(normalSample.xyz)), tbn));
 
 		rawRMAOS = TexRMAOSSampler.SampleBias(SampRMAOSSampler, uv, SharedData::MipBias) *
 		           float4(PBRParams1.x, 1, 1, PBRParams1.y);

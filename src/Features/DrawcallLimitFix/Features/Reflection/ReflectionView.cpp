@@ -62,7 +62,7 @@ namespace DCLF::Features::Reflection
 			return;
 		// The colour target is the engine's cube face. The depth is DCLF's own, cleared each face, at the engine's D24S8 precision.
 		auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-		auto target = TargetOf(renderer ? renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].cubeSideRTV[a_face] : nullptr);
+		auto target = TargetOf(renderer ? REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].cubeSideRTV[a_face]) : nullptr);
 		const ForwardTargets targets{ target.format, DXGI_FORMAT_D24_UNORM_S8_UINT };
 		if (targets.colour == DXGI_FORMAT_UNKNOWN || !target.texture)
 			return;
@@ -100,7 +100,7 @@ namespace DCLF::Features::Reflection
 		// The faces' targets are known before any face is drawn, so the reflection phase is the set's from the start.
 		if (state->targets.colour == DXGI_FORMAT_UNKNOWN)
 			if (auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer))
-				if (auto* face = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].cubeSideRTV[0]) {
+				if (auto* face = REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].cubeSideRTV[0])) {
 					draws.SetViewTargets(kView, { TargetOf(face).format, DXGI_FORMAT_D24_UNORM_S8_UINT });
 					draws.PostViewInputs();
 				}

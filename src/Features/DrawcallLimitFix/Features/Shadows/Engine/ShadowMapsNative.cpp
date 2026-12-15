@@ -97,7 +97,7 @@ namespace DCLF::Features::Shadows::Engine
 			const auto& views = DCLF::ShadowViews::Get();
 			for (auto& draw : a_draws) {
 				auto* accumulator = draw.descriptor->shaderAccumulator.get();
-				const auto* data = accumulator ? accumulator->GetRuntimeData() : nullptr;
+				const auto* data = accumulator ? &accumulator->GetRuntimeData() : nullptr;
 				if (!data || !draw.descriptor->camera)
 					return data ? "a descriptor has no camera" : "a descriptor has no accumulator";
 				draw.view = views.ViewOfAccumulator(accumulator);
@@ -110,7 +110,7 @@ namespace DCLF::Features::Shadows::Engine
 		void ClearSlice(std::uint32_t a_target, std::uint32_t a_slice)
 		{
 			auto* renderer = CS_ENGINE_READ(Renderer, Other, globals::game::renderer);
-			auto* view = a_slice < 8 ? renderer->GetDepthStencilData().depthStencils[a_target].views[a_slice] : nullptr;
+			auto* view = a_slice < 8 ? REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[a_target].views[a_slice]) : nullptr;
 			auto* context = reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context);
 			if (!view || !context)
 				return;
@@ -123,7 +123,7 @@ namespace DCLF::Features::Shadows::Engine
 		{
 			a_width = a_height = 0;
 			const auto target = static_cast<std::uint32_t>(a_descriptor.renderTarget);
-			if (auto* texture = target < DepthTarget::kTOTAL ? CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[target].texture : nullptr) {
+			if (auto* texture = target < DepthTarget::kTOTAL ? REX::W32::AsReal(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[target].texture) : nullptr) {
 				D3D11_TEXTURE2D_DESC desc{};
 				texture->GetDesc(&desc);
 				a_width = desc.Width;

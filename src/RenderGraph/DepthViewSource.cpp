@@ -50,8 +50,8 @@ namespace RenderGraph
 		if (!texture)
 			return nullptr;
 		RE::BSGraphics::DepthStencilData target{};
-		target.texture = texture.get();
-		target.depthSRV = other.get();
+		target.texture = REX::W32::AsW32(texture.get());
+		target.depthSRV = REX::W32::AsW32(other.get());
 		return FrameAnchors::ImportTexture(a_id, { .depth = &target });
 	}
 }

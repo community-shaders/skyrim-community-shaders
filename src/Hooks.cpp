@@ -50,6 +50,7 @@
 #include "CSEditor/SceneManager/WeatherTransition.h"
 #include "Features/DrawcallLimitFix.h"
 #include "Features/Effects11.h"
+#include "Features/ExtendedHorizon.h"
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/HDRDisplay.h"
@@ -70,6 +71,7 @@
 #include "Features/Upscaling/FramePresenter.h"
 #include "Features/Upscaling/Streamline.h"
 #include "Features/VolumetricLighting.h"
+#include "Features/WindFeature.h"
 #include "Features/VolumetricLighting/ORGVolumetricLighting.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Engine/Bink/Bink.h"
@@ -120,14 +122,14 @@ void RegisterShaderBytecode(void* Shader, const void* Bytecode, size_t BytecodeL
 	// Grab a copy since the pointer isn't going to be valid forever
 	auto codeCopy = std::make_shared<ShaderBytecode>(BytecodeLength);
 	memcpy(codeCopy->data(), Bytecode, BytecodeLength);
-	logger::debug(fmt::runtime("Saving shader at index {:x} with {} bytes:\t{:x}"), (std::uintptr_t)Shader, BytecodeLength, (std::uintptr_t)Bytecode);
+	logger::debug("Saving shader at index {:x} with {} bytes:\t{:x}", (std::uintptr_t)Shader, BytecodeLength, (std::uintptr_t)Bytecode);
 	std::scoped_lock lock(ShaderBytecodeMutex);
 	ShaderBytecodeMap.insert_or_assign(Shader, std::move(codeCopy));
 }
 
 std::shared_ptr<const ShaderBytecode> GetShaderBytecode(void* Shader)
 {
-	logger::debug(fmt::runtime("Loading shader at index {:x}"), (std::uintptr_t)Shader);
+	logger::debug("Loading shader at index {:x}", (std::uintptr_t)Shader);
 	std::scoped_lock lock(ShaderBytecodeMutex);
 	const auto entry = ShaderBytecodeMap.find(Shader);
 	return entry == ShaderBytecodeMap.end() ? nullptr : entry->second;
@@ -475,6 +477,8 @@ namespace WeatherExtensions
 				globals::features::effects11.OnSkyUpdateColors(sky);
 			globals::features::skySync.OnSkyUpdateColors(sky);
 			globals::features::proceduralAurora.OnSkyUpdate(sky);
+			if (globals::features::extendedHorizon.loaded)
+				globals::features::extendedHorizon.OnSkyUpdate();
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -530,7 +534,37 @@ namespace PostProcessingExtensions
 	{
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
+			// Snow and rain follow the shared wind (Wind page): they surge along it with the gust (Precipitation Gust) and turn
+			// with the storm wind shifts. Precipitation is drawn from a wrapping cube whose scroll offset the engine integrates
+			// on the CPU from its own wind before this call, so the difference (our wind minus the engine's, plus the gust push)
+			// is integrated here and added on top, with its per-frame step on the frame velocity (the rain streak direction).
+			// Both are put back after the draw.
+			RE::BSParticleShaderCubeEmitter* cube = nullptr;
+			RE::NiPoint3 savedComposite{}, savedFrameVelocity{};
+			auto& wind = globals::features::wind;
+			if (wind.DriftsPrecipitation() && Pass && Pass->shaderProperty) {
+				if (const auto* property = netimmerse_cast<RE::BSParticleShaderProperty*>(Pass->shaderProperty)) {
+					auto* candidate = property->particleEmitter;
+					// Only the engine's snow and rain emitter classes (both derive from BSParticleShaderCubeEmitter, whose layout the
+					// fields below are read from), each with its own type tag.
+					static const std::uintptr_t snowVtable = RE::VTABLE_BSParticleShaderSnowEmitter[0].address();
+					static const std::uintptr_t rainVtable = RE::VTABLE_BSParticleShaderRainEmitter[0].address();
+					const auto vtable = candidate ? *reinterpret_cast<const std::uintptr_t*>(candidate) : 0;
+					if (candidate && ((vtable == snowVtable && candidate->emitterType == RE::BSParticleShaderEmitter::EMITTER_TYPE::kSnow) ||
+										 (vtable == rainVtable && candidate->emitterType == RE::BSParticleShaderEmitter::EMITTER_TYPE::kRain))) {
+						cube = static_cast<RE::BSParticleShaderCubeEmitter*>(candidate);
+						savedComposite = cube->compositeOffsetVector;
+						savedFrameVelocity = cube->frameVelocityVector;
+						wind.DriftPrecipitation(candidate->emitterType == RE::BSParticleShaderEmitter::EMITTER_TYPE::kRain, cube->windVelocity, cube->cubeSize,
+							cube->compositeOffsetVector, cube->frameVelocityVector);
+					}
+				}
+			}
 			func(This, Pass, RenderFlags);
+			if (cube) {
+				cube->compositeOffsetVector = savedComposite;
+				cube->frameVelocityVector = savedFrameVelocity;
+			}
 			if (globals::features::rainRefraction.loaded)
 				globals::features::rainRefraction.ModifyParticle();
 		}
@@ -883,7 +917,7 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChain(
 void Hooks::BSGraphics_SetDirtyStates::thunk(bool isCompute)
 {
 	func(isCompute);
-	globals::state->Draw();
+	globals::state->Draw(isCompute);
 	if (!isCompute)
 		VanillaBinding::BindDrawResources();
 }
@@ -1101,6 +1135,54 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	template <int N>
+	struct BSBatchRenderer_RenderPassImmediately
+	{
+		static void thunk(RE::BSRenderPass* pass, uint32_t technique, bool alphaTest, uint32_t renderFlags)
+		{
+			if (globals::shaderCache->IsEnabled() && Feature::ShouldSkipRenderPassForFeatures(pass))
+				return;
+			func(pass, technique, alphaTest, renderFlags);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// AE inlines the persistent pass loop. Only hook an unambiguous draw.
+	static std::uintptr_t FindPersistentPassListDrawCall()
+	{
+		constexpr std::size_t scanBytes = 0x200;
+		constexpr std::size_t callSize = 5;
+		const auto function = REL::RelocationID(100840, 107630).address();
+		const auto target = REL::RelocationID(100854, 107644).address();
+
+		std::uintptr_t found = 0;
+		for (auto site = function; site + callSize <= function + scanBytes; ++site) {
+			if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8)
+				continue;
+			if (site + callSize + *reinterpret_cast<const std::int32_t*>(site + 1) != target)
+				continue;
+			if (found)
+				return 0;
+			found = site;
+		}
+		return found;
+	}
+
+	static void InstallRenderPassHooks()
+	{
+		logger::info("Hooking BSBatchRenderer::RenderPassImmediately");
+		// Terrain Blending and Interior Sun wrap the second call site later.
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<1>>(REL::RelocationID(100877, 107673).address() + REL::Relocate(0x1E5, 0x1EE));
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<2>>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<3>>(REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED));
+		if (REL::Module::IsAE()) {
+			if (const auto persistentPassCall = FindPersistentPassListDrawCall(); persistentPassCall && SKSE::GetTrampoline().free_size() >= 14)
+				stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<4>>(persistentPassCall);
+			else
+				logger::warn("Persistent pass list hook not installed; alpha groups bypass pass skipping and particle light detection");
+		}
+	}
+
 	struct BSGraphics_Renderer_Init_InitD3D
 	{
 		static void thunk()
@@ -1287,6 +1369,8 @@ namespace Hooks
 	{
 		static void thunk(int64_t a1)
 		{
+			// Loading screens can render the UI without a world or shadow pass.
+			globals::state->DispatchSceneTransitions();
 			// Native: CS's UI point turns it off around the UI's replay (Scaleform::ReplaySnapshotUi).
 			if (RenderGraph::Engine::Scaleform::OwnsUiPoint())
 				return func(a1);
@@ -1715,6 +1799,8 @@ namespace Hooks
 		TextureStreaming::InstallGameHooks();
 		// The engine-on-graph subsystems' game hooks.
 		RenderGraph::Engine::InstallGameHooks();
+
+		InstallRenderPassHooks();
 
 		logger::info("Hooking BSGraphics::Renderer::InitD3D");
 		stl::write_thunk_call<BSGraphics_Renderer_Init_InitD3D>(REL::RelocationID(75595, 77226).address() + REL::Relocate(0x50, 0x2BC));

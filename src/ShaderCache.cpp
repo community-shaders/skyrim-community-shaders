@@ -1529,8 +1529,9 @@ namespace SIE
 			request.defines = defines.data();
 			request.profile = GetShaderProfile(shaderClass);
 			request.flags = Util::FxcCompileFlags(debugCompile);
-			// FXC's /O3 makes Lighting pixel shaders slower to build and to run (Util::ShaderCompileFlags).
-			if (Util::ShaderCompileFlags::SkipsOptimization(shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Lighting, debugCompile,
+			// FXC's /O3 makes Lighting and Effect pixel shaders slower to build and to run (Util::ShaderCompileFlags).
+			if (Util::ShaderCompileFlags::SkipsOptimization(shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Lighting,
+					shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Effect, debugCompile,
 					(request.flags & D3DCOMPILE_PARTIAL_PRECISION) != 0, (request.flags & D3DCOMPILE_AVOID_FLOW_CONTROL) != 0))
 				request.flags = (request.flags & ~D3DCOMPILE_OPTIMIZATION_LEVEL3) | D3DCOMPILE_SKIP_OPTIMIZATION;
 			request.stripFlags = debugCompile ? 0 : (D3DCOMPILER_STRIP_DEBUG_INFO | D3DCOMPILER_STRIP_TEST_BLOBS | D3DCOMPILER_STRIP_PRIVATE_DATA);
@@ -1794,7 +1795,6 @@ namespace SIE
 				{ "BSImagespaceShaderISSILRawInd", ISSILRawInd, true },
 				{ "BSImagespaceShaderISSimpleColor", ISSimpleColor, true },
 				{ "BSImagespaceShaderISDisplayDepth", ISDisplayDepth, true },
-				{ "BSImagespaceShaderISSnowSSS", ISSnowSSS, true },
 				// Vanilla's UI and water forms, transcribed in ISTemporalAAForms.hlsli (ISTemporalAA.hlsl includes it for TAA_UI and TAA_BLEND_WATER).
 				{ "BSImagespaceShaderISTemporalAA_UI", ISTemporalAA_UI, true },
 				{ "BSImagespaceShaderISTemporalAA_Water", ISTemporalAA_Water, true },
@@ -3902,6 +3902,11 @@ namespace SIE
 				return;
 			}
 		}
+		if (lowerExtension == ".hlsl" || lowerExtension == ".hlsli") {
+			for (auto* feature : Feature::GetFeatureList())
+				if (feature->loaded)
+					feature->OnShaderSourceChanged(filePath);
+		}
 		if (!std::filesystem::is_directory(filePath) && lowerExtension == ".hlsl") {
 			// Update cache with the modified shader
 			cache->InsertModifiedShaderMap(shaderTypeString, modifiedTime);
@@ -3954,6 +3959,8 @@ namespace SIE
 		while (cache->UseFileWatcher()) {
 			lock.lock();
 			if (!queue.empty()) {
+				// A feature may retry on the render thread as soon as we notify it.
+				Util::ClearShaderCompileFailures();
 				bool clearCache = false;
 				for (fileAction fAction : queue) {
 					const std::filesystem::path filePath = std::filesystem::path(std::format("{}\\{}", fAction.dir, fAction.filename));
@@ -3981,8 +3988,6 @@ namespace SIE
 					if (fileDone)
 						continue;
 				}
-				// Feature shaders are not dependency-tracked, so any edit may fix a failed compile.
-				Util::ClearShaderCompileFailures();
 				if (clearCache) {
 					cache->Clear();
 				}

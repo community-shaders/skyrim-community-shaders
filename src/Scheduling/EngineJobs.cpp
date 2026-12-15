@@ -1035,7 +1035,7 @@ namespace Scheduling::EngineJobs
 			return;
 		// The serving thread has joined this update's lists when it is idle; only then are both counts final.
 		const auto* serving = RE::JobListManager::ServingThread::GetSingleton();
-		if (!serving || serving->states[1] != RE::JobListManager::kNone || serving->bProcessing) {
+		if (!serving || serving->GetServingThreadRuntimeData().states[1] != RE::JobListManager::kNone || serving->GetServingThreadRuntimeData().bProcessing) {
 			++g_frameChecksSkipped;
 			return;
 		}
@@ -1061,7 +1061,7 @@ namespace Scheduling::EngineJobs
 			return;
 		// Final only once the serving thread is idle: its lists are joined.
 		const auto* serving = RE::JobListManager::ServingThread::GetSingleton();
-		if (!serving || serving->states[1] != RE::JobListManager::kNone || serving->bProcessing)
+		if (!serving || serving->GetServingThreadRuntimeData().states[1] != RE::JobListManager::kNone || serving->GetServingThreadRuntimeData().bProcessing)
 			return;
 		const auto frames = g_frameRounds.load(std::memory_order_acquire), barriers = g_renderSafeRounds.load(std::memory_order_acquire);
 		if (frames != barriers)

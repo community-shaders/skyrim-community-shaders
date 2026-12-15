@@ -48,6 +48,8 @@ public:
 	struct Settings
 	{
 		CS::Setting<bool> Enabled = true;
+		CS::Setting<bool> OverrideSkyNorth = false;
+		CS::Setting<float> SkyNorthAngle = 0.0f;
 		CS::Setting<bool> UseAlternateSunPath = false;
 		CS::Setting<int32_t> MoonLightSource = 0;
 		CS::Setting<int32_t> SunPath = 0;
@@ -127,7 +129,7 @@ public:
 
 	/**
 	 * @brief Gets the world-space direction Sky Sync computed for a sun or moon this frame, without GetCelestialDirection's fallbacks.
-	 * @return The direction, or zero when the body has none this frame (hidden, or Sky Sync inactive).
+	 * @return The direction, or zero if the body is hidden or its direction was not prepared this frame.
 	 */
 	RE::NiPoint3 GetComputedDirection(const RE::Sky* sky, Caster caster) const;
 
@@ -257,9 +259,11 @@ private:
 	bool currentCellInterior = false;
 	RE::TESWorldSpace* currentCellWorldspace = nullptr;
 	bool worldspaceDisabled = false;  // currentCellWorldspace is in DisabledWorldspaces
+	std::atomic<bool> interiorCelestialsRequested{ false };  // Physical Sky renders this interior, so Update prepares sun and moon directions without steering the light
 	bool active = false;              // the last Update steered the light, so the colour hooks may apply its state
 	std::vector<std::string> gameDisabledWorldspaces;  // the game thread's copy of settings.DisabledWorldspaces
 	float currentSkyRotation = D3D11_FLOAT32_MAX;
+	float cellNorthRotation = 0.0f;
 	bool skyRotationApplied = false;  // survives the game-load cache reset until the root is restored
 	float lastGameHour = -1.0f;
 	bool immediateTransitionReady = false;

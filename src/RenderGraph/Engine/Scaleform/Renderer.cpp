@@ -875,7 +875,7 @@ namespace RenderGraph::Engine::Scaleform
 			const auto index = static_cast<std::uint32_t>(rss.renderTargets[0]);
 			if (index >= static_cast<std::uint32_t>(RE::RENDER_TARGET::kTOTAL))
 				return EngineTargets::Renderer;
-			auto* rtv = renderer->GetRuntimeData().renderTargets[index].RTV;
+			auto* rtv = REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[index].RTV);
 			if (!rtv)
 				return EngineTargets::Renderer;
 			if (!ViewTargets(rtv, nullptr, a_out))
@@ -2942,7 +2942,7 @@ namespace RenderGraph::Engine::Scaleform
 			const auto* manager = CS_ENGINE_READ(UI, CapturePoint, RE::UI3DSceneManager::GetSingleton());
 			if (!manager)
 				return false;
-			const auto scheme = manager->currentlightScheme;
+			const auto scheme = manager->GetSchemeData().currentlightScheme;
 			if (scheme == RE::INTERFACE_LIGHT_SCHEME::kLoading)
 				return RE::MistMenu::GetSingleton() != nullptr;
 			return scheme != RE::INTERFACE_LIGHT_SCHEME::kJournal;

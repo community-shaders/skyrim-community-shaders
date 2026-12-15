@@ -1119,7 +1119,7 @@ void ORGVolumetricLighting::Setup()
 			D3D11_RENDER_TARGET_VIEW_DESC view{};
 			if (!targets[a_target].RTV)
 				return rhi::Format::Unknown;
-			targets[a_target].RTV->GetDesc(&view);
+			REX::W32::AsReal(targets[a_target].RTV)->GetDesc(&view);
 			return rhi::helpers::ToRHI(view.Format);
 		};
 		fixed->outputFormat = formatOf(kVolumetricTarget);

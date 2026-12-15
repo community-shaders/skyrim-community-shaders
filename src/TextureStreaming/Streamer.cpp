@@ -704,8 +704,8 @@ namespace TextureStreaming
 
 			auto* block = static_cast<RE::BSGraphics::Texture*>(RE::malloc(sizeof(RE::BSGraphics::Texture)));
 			std::memset(static_cast<void*>(block), 0, sizeof(RE::BSGraphics::Texture));
-			block->texture = texture.detach();
-			block->resourceView = view.detach();
+			block->texture = REX::W32::AsW32(texture.detach());
+			block->resourceView = REX::W32::AsW32(view.detach());
 			return block;
 		}
 

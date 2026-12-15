@@ -727,18 +727,18 @@ namespace Vram
 		for (std::size_t i = 0; i < RE::RENDER_TARGETS::kTOTAL; ++i) {
 			const auto name = magic_enum::enum_name(static_cast<RE::RENDER_TARGETS::RENDER_TARGET>(i));
 			const auto& target = renderer->GetRuntimeData().renderTargets[i];
-			tag(target.texture, "RenderTarget", name);
-			tag(target.textureCopy, "RenderTarget", name, " copy");
+			tag(REX::W32::AsReal(target.texture), "RenderTarget", name);
+			tag(REX::W32::AsReal(target.textureCopy), "RenderTarget", name, " copy");
 		}
 		for (std::size_t i = 0; i < RE::RENDER_TARGETS_CUBEMAP::kTOTAL; ++i)
-			tag(renderer->GetRendererData().cubemapRenderTargets[i].texture, "Cubemap",
+			tag(REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[i].texture), "Cubemap",
 				magic_enum::enum_name(static_cast<RE::RENDER_TARGETS_CUBEMAP::RENDER_TARGET_CUBEMAP>(i)));
 		// Texture3DTargetData's first member is the texture (the game's 3D target creation, AE 0x140e453b0, writes it there).
 		for (std::size_t i = 0; i < RE::RENDER_TARGETS_3D::kTOTAL; ++i)
 			tag(reinterpret_cast<ID3D11Texture3D*>(renderer->GetRendererData().texture3DRenderTargets[i].unk00), "RenderTarget3D",
 				magic_enum::enum_name(static_cast<RE::RENDER_TARGETS_3D::RENDER_TARGET_3D>(i)));
 		for (std::size_t i = 0; i < RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL; ++i)
-			tag(renderer->GetDepthStencilData().depthStencils[i].texture, "DepthStencil",
+			tag(REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[i].texture), "DepthStencil",
 				magic_enum::enum_name(static_cast<RE::RENDER_TARGETS_DEPTHSTENCIL::RENDER_TARGET_DEPTHSTENCIL>(i)));
 
 		if (auto* swapChain = reinterpret_cast<IDXGISwapChain*>(renderer->GetRuntimeData().renderWindows[0].swapChain)) {

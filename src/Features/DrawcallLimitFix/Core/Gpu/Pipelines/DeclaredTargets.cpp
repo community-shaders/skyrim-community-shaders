@@ -32,7 +32,7 @@ namespace DCLF::DeclaredTargets
 		DXGI_FORMAT FieldColourFormat(RE::RENDER_TARGET a_target)
 		{
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-			auto* view = renderer ? renderer->GetRuntimeData().renderTargets[a_target].RTV : nullptr;
+			auto* view = renderer ? REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[a_target].RTV) : nullptr;
 			if (!view)
 				return DXGI_FORMAT_UNKNOWN;
 			D3D11_RENDER_TARGET_VIEW_DESC desc{};
@@ -43,7 +43,7 @@ namespace DCLF::DeclaredTargets
 		DXGI_FORMAT FieldDepthFormat(std::uint32_t a_target)
 		{
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-			auto* view = renderer ? renderer->GetDepthStencilData().depthStencils[a_target].views[0] : nullptr;
+			auto* view = renderer ? REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[a_target].views[0]) : nullptr;
 			if (!view)
 				return DXGI_FORMAT_UNKNOWN;
 			D3D11_DEPTH_STENCIL_VIEW_DESC desc{};

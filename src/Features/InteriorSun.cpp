@@ -6,8 +6,6 @@
 #include "Utils/ThreadSide.h"
 #include "Utils/VersionedRelocation.h"
 
-#include "PhysicalSky.h"
-
 #define I18N_KEY_PREFIX "feature.interior_sun."
 
 #include <numbers>
@@ -121,14 +119,12 @@ bool InteriorSun::CellHasSun(const RE::TESObjectCELL* cell)
 
 bool InteriorSun::IsInteriorWithSun(bool a_interior, bool a_cellHasSun)
 {
-	auto& physicalSky = globals::features::physicalSky;
-	bool physicalSkyInteriorOverride = physicalSky.IsActive() && physicalSky.settings.forceEnableAllInteriorCells.Adopted();
-	return a_interior && (a_cellHasSun || physicalSkyInteriorOverride);
+	return a_interior && a_cellHasSun;
 }
 
 bool InteriorSun::IsInteriorWithSun(const RE::TESObjectCELL* cell)
 {
-	return IsInteriorWithSun(cell != nullptr, CellHasSun(cell));
+	return CellHasSun(cell);
 }
 
 RE::TESWorldSpace* InteriorSun::GetWorldSpace::thunk(RE::TES* tes)

@@ -328,34 +328,34 @@ namespace RenderGraph::Engine::Targets
 				D3D11_TEXTURE2D_DESC desc{ props.width, props.height, props.allowMipGeneration ? 0u : 1u, 1, format, { 1, 0 }, D3D11_USAGE_DEFAULT,
 					D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | (props.supportUnorderedAccess ? static_cast<UINT>(D3D11_BIND_UNORDERED_ACCESS) : 0u), 0,
 					props.allowMipGeneration ? static_cast<UINT>(D3D11_RESOURCE_MISC_GENERATE_MIPS) : 0u };
-				check(device->CreateTexture2D(&desc, nullptr, &data.texture), "texture");
-				Util::SetResourceName(data.texture, "%s", name.c_str());
-				check(device->CreateRenderTargetView(data.texture, nullptr, &data.RTV), "RTV");
-				check(device->CreateShaderResourceView(data.texture, nullptr, &data.SRV), "SRV");
+				check(device->CreateTexture2D(&desc, nullptr, REX::W32::AsReal(&data.texture)), "texture");
+				Util::SetResourceName(REX::W32::AsReal(data.texture), "%s", name.c_str());
+				check(device->CreateRenderTargetView(REX::W32::AsReal(data.texture), nullptr, REX::W32::AsReal(&data.RTV)), "RTV");
+				check(device->CreateShaderResourceView(REX::W32::AsReal(data.texture), nullptr, REX::W32::AsReal(&data.SRV)), "SRV");
 				if (props.copyable) {
 					desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-					check(device->CreateTexture2D(&desc, nullptr, &data.textureCopy), "copy");
-					Util::SetResourceName(data.textureCopy, "%s Copy", name.c_str());
-					check(device->CreateShaderResourceView(data.textureCopy, nullptr, &data.SRVCopy), "copy SRV");
+					check(device->CreateTexture2D(&desc, nullptr, REX::W32::AsReal(&data.textureCopy)), "copy");
+					Util::SetResourceName(REX::W32::AsReal(data.textureCopy), "%s Copy", name.c_str());
+					check(device->CreateShaderResourceView(REX::W32::AsReal(data.textureCopy), nullptr, REX::W32::AsReal(&data.SRVCopy)), "copy SRV");
 				}
 				if (props.supportUnorderedAccess) {
 					D3D11_UNORDERED_ACCESS_VIEW_DESC uav{ format, D3D11_UAV_DIMENSION_TEXTURE2D };
-					check(device->CreateUnorderedAccessView(data.texture, &uav, &data.UAV), "UAV");
+					check(device->CreateUnorderedAccessView(REX::W32::AsReal(data.texture), &uav, REX::W32::AsReal(&data.UAV)), "UAV");
 				}
 				return;
 			}
-			auto* source = ColourData(props.textureTarget).texture;
+			auto* source = REX::W32::AsReal(ColourData(props.textureTarget).texture);
 			const auto level = static_cast<UINT>(props.mipLevel);
 			D3D11_RENDER_TARGET_VIEW_DESC rtv{ format, D3D11_RTV_DIMENSION_TEXTURE2D };
 			rtv.Texture2D.MipSlice = level;
-			check(device->CreateRenderTargetView(source, &rtv, &data.RTV), "RTV");
+			check(device->CreateRenderTargetView(source, &rtv, REX::W32::AsReal(&data.RTV)), "RTV");
 			D3D11_SHADER_RESOURCE_VIEW_DESC srv{ format, D3D11_SRV_DIMENSION_TEXTURE2D };
 			srv.Texture2D = { level, 1 };
-			check(device->CreateShaderResourceView(source, &srv, &data.SRV), "SRV");
+			check(device->CreateShaderResourceView(source, &srv, REX::W32::AsReal(&data.SRV)), "SRV");
 			if (props.supportUnorderedAccess) {
 				D3D11_UNORDERED_ACCESS_VIEW_DESC uav{ format, D3D11_UAV_DIMENSION_TEXTURE2D };
 				uav.Texture2D.MipSlice = level;
-				check(device->CreateUnorderedAccessView(source, &uav, &data.UAV), "UAV");
+				check(device->CreateUnorderedAccessView(source, &uav, REX::W32::AsReal(&data.UAV)), "UAV");
 			}
 		}
 	}

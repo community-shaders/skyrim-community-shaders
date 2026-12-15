@@ -49,19 +49,19 @@ namespace RenderGraph::Engine::Targets
 				if (reinterpret_cast<void*>(window.resourceView) != aliasedSrv)
 					aliasedSrv = nullptr;
 			}
-			if (data.RTV != aliasedRtv) {
+			if (REX::W32::AsReal(data.RTV) != aliasedRtv) {
 				if (data.RTV)
 					data.RTV->AddRef();
 				if (aliasedRtv)
 					aliasedRtv->Release();
-				aliasedRtv = data.RTV;
+				aliasedRtv = REX::W32::AsReal(data.RTV);
 			}
-			if (data.SRV != aliasedSrv) {
+			if (REX::W32::AsReal(data.SRV) != aliasedSrv) {
 				if (data.SRV)
 					data.SRV->AddRef();
 				if (aliasedSrv)
 					aliasedSrv->Release();
-				aliasedSrv = data.SRV;
+				aliasedSrv = REX::W32::AsReal(data.SRV);
 			}
 			for (auto& window : Renderer()->GetRuntimeData().renderWindows) {
 				if (!window.swapChain || window.swapChainRenderTarget != RE::RENDER_TARGET::kFRAMEBUFFER)

@@ -128,9 +128,9 @@ void Skylighting::SetupResources()
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 		D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
 
-		precipitationOcclusion.texture->GetDesc(&texDesc);
-		precipitationOcclusion.depthSRV->GetDesc(&srvDesc);
-		precipitationOcclusion.views[0]->GetDesc(&dsvDesc);
+		REX::W32::AsReal(precipitationOcclusion.texture)->GetDesc(&texDesc);
+		REX::W32::AsReal(precipitationOcclusion.depthSRV)->GetDesc(&srvDesc);
+		REX::W32::AsReal(precipitationOcclusion.views[0])->GetDesc(&dsvDesc);
 
 		// In graph mode a graph-owned map exported to D3D11, else a D3D11 texture.
 		texOcclusion = ORGSkylighting::Get().MakeOcclusionMap(texDesc, srvDesc.Format, dsvDesc.Format);
@@ -746,9 +746,9 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip)
 		ID3D11ShaderResourceView* nullSrv = nullptr;
 		globals::d3d::context->PSSetShaderResources(52, 1, &nullSrv);
 	}
-	precipitation->depthSRV = target->srv.get();
-	precipitation->texture = target->resource.get();
-	precipitation->views[0] = target->dsv.get();
+	precipitation->depthSRV = REX::W32::AsW32(target->srv.get());
+	precipitation->texture = REX::W32::AsW32(target->resource.get());
+	precipitation->views[0] = REX::W32::AsW32(target->dsv.get());
 
 	static float& PrecipitationShaderCubeSize = (*(float*)REL::RelocationID(515451, 401590).address());
 	float originalPrecipitationShaderCubeSize = PrecipitationShaderCubeSize;

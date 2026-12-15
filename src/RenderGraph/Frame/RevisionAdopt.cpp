@@ -299,7 +299,7 @@ namespace RenderGraph::Frame::Revision
 					counts.push_back(fmt::format("{} {} to {}", current ? current->GetName() : std::string("?"), current ? current->GetArraySize() : 0u, slices));
 				}
 				logger::info("[ORG] frame revision {}: new slice counts ({}); graphs of epochs [{}] are built for them and switch in with it", a_revision.serial,
-					fmt::join(counts, ", "), fmt::join(a_revision.reshapeEpochs, ", "));
+					fmt::format("{}", fmt::join(counts, ", ")), fmt::format("{}", fmt::join(a_revision.reshapeEpochs, ", ")));
 				if (!a_revision.reshapeEpochs.empty())
 					RenderGraph::Builds::Ask({ .epochs = a_revision.reshapeEpochs }, fmt::format("frame revision {}: new slice counts", a_revision.serial));
 			}

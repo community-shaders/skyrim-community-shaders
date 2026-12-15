@@ -398,7 +398,7 @@ namespace CameraLatency::LateLook
 			if (!controls || !controlMap)
 				why |= kWhyNoControls;
 			else {
-				if (controls->blockPlayerInput)
+				if (controls->GetRuntimeData().blockPlayerInput)
 					why |= kWhyInputBlocked;
 				if (!controlMap->IsLookingControlsEnabled())
 					why |= kWhyLookingDisabled;

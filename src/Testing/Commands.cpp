@@ -968,7 +968,7 @@ namespace Testing
 					return;
 				}
 				// The setup does nothing while a model shows; it detaches the shown one itself.
-				mist->GetRuntimeData().showLoadScreen = false;
+				mist->GetFlagData().showLoadScreen = false;
 				// TESLoadScreen's rotation in degrees, as LoadingMenu's pick turns it into radians (AE 0x14033af60, the exe's 0x3C8EFA35).
 				constexpr float kRadians = std::bit_cast<float>(0x3C8EFA35u);
 				const float rotation[3]{ a_nif.rotationConstraints[0] * kRadians, a_nif.rotationConstraints[1] * kRadians, a_nif.rotationConstraints[2] * kRadians };

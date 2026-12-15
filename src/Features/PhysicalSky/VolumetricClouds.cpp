@@ -437,7 +437,7 @@ void PhysicalSky::SetupVolumetricResources()
 	auto& mainTex = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 
 	D3D11_TEXTURE2D_DESC mainDesc;
-	mainTex.texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(mainTex.texture)->GetDesc(&mainDesc);
 
 	cloudAmbientVolumeCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<CloudAmbientVolumeCB>(), "PhysicalSky::CloudAmbientVolumeConstants");
 
@@ -716,7 +716,7 @@ bool PhysicalSky::EnsureVolumetricScreenResources()
 	}
 
 	D3D11_TEXTURE2D_DESC mainDesc;
-	CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&mainDesc);
 	try {
 		for (const auto& target : kScreenTargets) {
 			if (ORGVolumetricClouds::On()) {

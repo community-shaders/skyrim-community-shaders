@@ -286,7 +286,7 @@ namespace RenderGraph::Engine::Pipeline
 		out.alphaToCoverage = shadow.alphaBlendAlphaToCoverage;
 		out.writeMode = shadow.alphaBlendWriteMode;
 		out.blendExtra = shadow.alphaBlendModeExtra;
-		out.topology = shadow.topology;
+		out.topology = static_cast<D3D11_PRIMITIVE_TOPOLOGY>(shadow.topology);
 		return out;
 	}
 }

@@ -470,7 +470,7 @@ namespace RenderGraph::Engine::ImageSpace
 		if (!target.texture)
 			return false;
 		a_desc = {};
-		target.texture->GetDesc(&a_desc);
+		REX::W32::AsReal(target.texture)->GetDesc(&a_desc);
 		if (a_in) {
 			const auto shape = a_in->Get(Frame::Vars::EngineTargetShapes()).colours[static_cast<std::size_t>(a_like)];
 			if (!shape.width)
@@ -481,7 +481,7 @@ namespace RenderGraph::Engine::ImageSpace
 		// The engine's texture may be typeless, so use the RTV's format.
 		if (target.RTV) {
 			D3D11_RENDER_TARGET_VIEW_DESC view{};
-			target.RTV->GetDesc(&view);
+			REX::W32::AsReal(target.RTV)->GetDesc(&view);
 			a_desc.Format = view.Format;
 		}
 		a_desc.MipLevels = 1;

@@ -37,12 +37,16 @@ namespace
 	/** @brief The target ImageSpaceEffectHDR::Render last wrote adapted luminance to, replaying its downsample walk. */
 	std::optional<RE::RENDER_TARGET> GetEngineAdaptedLuminanceTarget()
 	{
-		// CommonLib's GetSingleton() wrongly dereferences this global: the manager is stored inline, not behind a pointer
+		// The render target manager is stored inline at this relocation.
 		static REL::Relocation<RE::BSGraphics::RenderTargetManager*> renderTargetManager{ REL::RelocationID(524970, 411451) };
 		static REL::Relocation<int32_t*> luminanceSwap{ REL::RelocationID(528109, 415054) };
 		// Render walks down from kHDR_DOWNSAMPLE0 in quarter steps until it reaches finalSize
 		const uint32_t finalSize = Effects11::FrameBlock().multipleLuminanceReferences ? 2 : 1;
-		const auto& source = renderTargetManager->renderTargetData[RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0];
+#if defined(SKYRIM_CROSS_VR) || defined(ENABLE_SKYRIM_AE)
+		const auto& source = renderTargetManager->GetRenderTargetProperties(RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0);
+#else
+		const auto& source = renderTargetManager->GetRenderTargetProperties(RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0);
+#endif
 		uint32_t width = source.width;
 		uint32_t height = source.height;
 		int32_t target = RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0;

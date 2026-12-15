@@ -73,7 +73,7 @@ namespace RenderGraph::Engine::Tripwire
 		logger::info(
 			"[ORG] tripwire guest: the engine's device and immediate context are wrapping handles (device global, context global, "
 			"RendererData +0x38/+0x40); CS keeps DXVK's own ({} / {})",
-			fmt::ptr(device), fmt::ptr(context));
+			static_cast<const void*>(device), static_cast<const void*>(context));
 	}
 
 	void InstallNativeDevice(ID3D11Device* a_device, ID3D11DeviceContext* a_context)
@@ -86,7 +86,7 @@ namespace RenderGraph::Engine::Tripwire
 		a_context->AddRef();
 		guest.device.store(a_device, std::memory_order_release);
 		guest.context.store(a_context, std::memory_order_release);
-		logger::info("[ORG] tripwire: the engine's device and immediate context are native handles ({} / {})", fmt::ptr(a_device), fmt::ptr(a_context));
+		logger::info("[ORG] tripwire: the engine's device and immediate context are native handles ({} / {})", static_cast<const void*>(a_device), static_cast<const void*>(a_context));
 	}
 
 	bool GuestContextInstalled()

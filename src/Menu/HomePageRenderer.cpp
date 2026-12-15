@@ -31,6 +31,7 @@
 #include "Menu/MenuLinks.h"
 #include "Menu/MenuShortcuts.h"
 #include "Menu/PresetsPageRenderer.h"
+#include "Menu/SettingsTabRenderer.h"
 #include "Menu/ShaderCacheStatusWidget.h"
 #include "Menu/ThemeManager.h"
 #include "Presets/UnifiedPresetCatalog.h"
@@ -273,8 +274,8 @@ namespace
 				globals::menu->SelectFeatureMenu(std::string(MenuPageIds::kPresets));
 			if (Action("##HomeDisablePreset", Icons::TI(ICON_TI_CIRCLE_X), T("menu.presets.disable", "Disable Preset"), false))
 				catalog.DisableActivePack();
-			Util::AddTooltip(T("menu.presets.disable_tooltip",
-				"Turns this preset off. Scene settings and form edits fall back to your own, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
+			Util::AddTooltip(T("menu.presets.disable_stacked_tooltip",
+				"Turns this preset off. Its scene settings and form edits are removed, leaving your own and those of the other enabled presets, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
 		}
 	}
 
@@ -722,7 +723,9 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 	const ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
 	ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSizeConstraints(ImVec2(DIALOG_MIN_WIDTH * uiScale, 0), ImVec2(DIALOG_MAX_WIDTH * uiScale, FLT_MAX));
-	ImGui::SetNextWindowFocus();
+	// Keep the dialog on top, but not while a popup (the language combo) is open: focusing the parent closes it
+	if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		ImGui::SetNextWindowFocus();
 
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, DIALOG_CORNER_ROUNDING * uiScale);
 
@@ -778,6 +781,16 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 	ImGui::SetCursorPosY(ImGui::GetCursorPosY() - DIALOG_LINE_TIGHTEN * uiScale);
 	centerText(versionLine2);
 	ImGui::Text("%s", versionLine2);
+
+	ImGui::Spacing();
+
+	// Language first, so the rest of the dialog is read in the chosen language
+	ImGui::SetNextItemWidth(LANGUAGE_COMBO_WIDTH * uiScale);
+	centerWidth(LANGUAGE_COMBO_WIDTH * uiScale);
+	SettingsTabRenderer::RenderLanguageCombo("##SetupLanguage");
+	// An open combo owns the arrow keys, so a running hotkey capture would take the next one as the hotkey
+	if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		menu->settingToggleKey = false;
 
 	ImGui::Spacing();
 
@@ -879,9 +892,13 @@ void HomePageRenderer::MarkFirstTimeSetupComplete()
 	menu->GetSettings().FirstTimeSetupCompleted = true;
 	menu->settingToggleKey = false;  // never leave a hotkey capture running behind the closed dialog
 
-	// Saved at once so the welcome screen cannot return, with the hotkeys it sets
-	constexpr std::array<std::string_view, 3> setupSettings{ "/Menu/FirstTimeSetupCompleted", "/Menu/ToggleKey", "/Menu/CSEditorToggleKey" };
-	globals::state->SaveCoreSettings(setupSettings);
+	// Saved at once so the welcome screen cannot return, with the hotkeys and language it sets.
+	// Forced: the user confirmed each value here, even one equal to the loaded (e.g. auto-detected) value
+	constexpr std::array<std::string_view, 4> setupSettings{ "/Menu/FirstTimeSetupCompleted", "/Menu/ToggleKey", "/Menu/CSEditorToggleKey", "/General/Language" };
+	if (!globals::state->SaveCoreSettings(setupSettings, true)) {
+		logger::warn("First-time setup: could not save the setup settings; they stay unsaved until the next settings save");
+		globals::state->CheckCoreSettingsChanged();  // flags them as unsaved so a manual save retries
+	}
 
 	isFirstTimeSetupShown = true;
 }

@@ -187,13 +187,14 @@ namespace Snapshot
 	*/
 	enum class BlockId : std::uint16_t
 	{
-		TreeWind,   // Features/TreeWind.h, TreeWind::Block
+		Wind,       // Wind.h, Wind::Block
 		CoreFrame,  // Snapshot/CoreFrame.h, the shared frame state's game data
 		// Sky, atmosphere and lighting.
 		SkySync,               // Features/SkySync.h, SkySync::Block
 		PhysicalSky,           // Features/PhysicalSky.h, PhysicalSky::Block
 		ProceduralSun,         // Features/ProceduralSun.h, ProceduralSun::Block
 		ProceduralAurora,      // Features/ProceduralAurora.h, ProceduralAurora::Block
+		ExtendedHorizon,       // Features/ExtendedHorizon.h, ExtendedHorizon::Block
 		CloudShadows,          // Features/CloudShadows.h, CloudShadows::Block
 		TerrainShadows,        // Features/TerrainShadows.h, TerrainShadows::Block
 		InteriorSun,           // Features/InteriorSun.h, InteriorSun::Block

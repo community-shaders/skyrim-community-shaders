@@ -53,7 +53,7 @@ namespace RenderGraph::Engine::Skeleton
 					// As the original reads it (AE 0x140e4fcf0). kNONE is left to it.
 					const auto index = static_cast<std::uint32_t>(CS_ENGINE_READ(ShadowState, CapturePoint, globals::game::shadowState)->GetRuntimeData().renderTargets[0]);
 					if (index < RE::RENDER_TARGET::kTOTAL) {
-						auto* view = a_renderer->GetRuntimeData().renderTargets[index].RTV;
+						auto* view = REX::W32::AsReal(a_renderer->GetRuntimeData().renderTargets[index].RTV);
 						auto* context = reinterpret_cast<ID3D11DeviceContext*>(a_renderer->GetRuntimeData().context);
 						if (view && context && Sites::TakeColourClear(context, view, a_renderer->GetRendererData().clearColor))
 							return;

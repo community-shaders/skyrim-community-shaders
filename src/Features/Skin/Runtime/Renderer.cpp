@@ -540,7 +540,8 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	auto* geometry = a_pass ? a_pass->geometry : nullptr;
 	auto* property = a_pass ? a_pass->shaderProperty : nullptr;
 	PerGeometryData data{};
-	if (geometry && !SkinSurfaces::IsRaceMenuOverlay(geometry, property))
+	// GetWetness walks the parent chain to find the actor; skip statics, which are never skinned.
+	if (geometry && property && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned) && !SkinSurfaces::IsRaceMenuOverlay(geometry, property))
 		data.skinPerGeometry = GetWetness(geometry);
 	auto material = ResolveGeometryMaterial(geometry, property);
 	data.materialFlags = material.materialFlags;

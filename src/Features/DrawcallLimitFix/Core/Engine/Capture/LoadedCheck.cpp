@@ -198,7 +198,7 @@ namespace DCLF::LoadedCheck
 						key(skin);
 					if (geometry->GetType().get() == RE::BSGeometry::Type::kMultiIndexTriShape)
 						add(properties, static_cast<RE::BSShaderProperty*>(
-											static_cast<RE::BSMultiIndexTriShape*>(geometry)->GetMultiIndexTrishapeRuntimeData().additionalShaderProperty.get()));
+											static_cast<RE::BSMultiIndexTriShape*>(geometry)->GetMultiIndexTrishapeMaterialData().additionalShaderProperty.get()));
 				}
 			});
 			for (auto* object : objects) {
@@ -756,7 +756,7 @@ namespace DCLF::LoadedCheck
 			return FirstGeometry(a_loaded, [](const GeometryRecord& a_record, RE::BSGeometry& a_geometry) -> Undo {
 				if (a_record.shown.empty())
 					return {};
-				auto& visible = static_cast<RE::BSDismemberSkinInstance*>(a_geometry.GetGeometryRuntimeData().skinInstance.get())->GetRuntimeData().partitions[0].editorVisible;
+				auto& visible = static_cast<RE::BSDismemberSkinInstance*>(a_geometry.GetGeometryRuntimeData().skinInstance.get())->GetRuntimeData().partitions[0].visible;
 				visible = !visible;
 				return [&visible] { visible = !visible; };
 			});

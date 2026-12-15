@@ -121,10 +121,10 @@ namespace TextureStreaming::Census
 			auto entry = std::make_shared<Entry>();
 			entry->path = StreamName(a_stream);
 			D3D11_RESOURCE_DIMENSION dimension{};
-			a_texture->texture->GetType(&dimension);
+			REX::W32::AsReal(a_texture->texture)->GetType(&dimension);
 			entry->is2D = dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D;
 			if (entry->is2D) {
-				static_cast<ID3D11Texture2D*>(a_texture->texture)->GetDesc(&entry->desc);
+				static_cast<ID3D11Texture2D*>(REX::W32::AsReal(a_texture->texture))->GetDesc(&entry->desc);
 				const auto base = BaseMip(entry->desc);
 				for (std::uint32_t mip = 0; mip < entry->desc.MipLevels; ++mip) {
 					const auto bytes = MipBytes(entry->desc, mip);
@@ -133,8 +133,8 @@ namespace TextureStreaming::Census
 						entry->baseBytes += bytes;
 				}
 			}
-			auto* view = a_texture->resourceView;
-			auto* resource = a_texture->texture;
+			auto* view = REX::W32::AsReal(a_texture->resourceView);
+			auto* resource = REX::W32::AsReal(a_texture->texture);
 			{
 				std::unique_lock lock(g_mutex);
 				g_views[view] = entry;

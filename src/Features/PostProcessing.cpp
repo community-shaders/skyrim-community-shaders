@@ -606,8 +606,8 @@ void PostProcessing::SetupResources()
 	colorTargetFailed.clear();
 
 	auto& renderTargets = CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->GetRuntimeData().renderTargets;
-	renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&mainColorDesc);
-	renderTargets[RE::RENDER_TARGETS::kMAIN_COPY].texture->GetDesc(&sceneColorDesc);
+	REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&mainColorDesc);
+	REX::W32::AsReal(renderTargets[RE::RENDER_TARGETS::kMAIN_COPY].texture)->GetDesc(&sceneColorDesc);
 
 	copyCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CopyCB>(), "PostProcessing::CopyCB");
 
@@ -924,7 +924,7 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 			// Composite takes a scratch target after the preceding effects have selected
 			// its input. Matching the game target lets writeback use a direct copy.
 			D3D11_TEXTURE2D_DESC targetDesc;
-			gameTexMain.texture->GetDesc(&targetDesc);
+			REX::W32::AsReal(gameTexMain.texture)->GetDesc(&targetDesc);
 			if (targetDesc.Width == sceneColorDesc.Width && targetDesc.Height == sceneColorDesc.Height &&
 				targetDesc.SampleDesc.Count == 1 && targetDesc.SampleDesc.Quality == 0) {
 				copyCB->Update(conversion);
@@ -979,10 +979,10 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 	}
 	// Both copies must be ready before either game target is modified. The
 	// alternate is derived from the committed main target, including its format.
-	const auto mainCopy = PrepareRenderTargetCopy(gameTexMain.texture, lastTexColor, conversion);
+	const auto mainCopy = PrepareRenderTargetCopy(REX::W32::AsReal(gameTexMain.texture), lastTexColor, conversion);
 	if (!mainCopy)
 		return sceneTarget;
-	const auto alternateCopy = PrepareRenderTargetCopy(gameTexMainAlt.texture, { gameTexMain.texture, gameTexMain.SRV }, CopyCB{});
+	const auto alternateCopy = PrepareRenderTargetCopy(REX::W32::AsReal(gameTexMainAlt.texture), { REX::W32::AsReal(gameTexMain.texture), REX::W32::AsReal(gameTexMain.SRV) }, CopyCB{});
 	if (!alternateCopy)
 		return sceneTarget;
 

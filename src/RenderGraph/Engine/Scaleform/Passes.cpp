@@ -626,7 +626,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 				return -1;
 			const auto& targets = renderer->GetRuntimeData().renderTargets;
 			for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(RE::RENDER_TARGET::kTOTAL); ++i)
-				if (const auto* texture = targets[i].texture;
+				if (const auto* texture = REX::W32::AsReal(targets[i].texture);
 					texture && (static_cast<const ID3D11Resource*>(texture) == resource.get() || static_cast<const ID3D11Resource*>(Tripwire::Unwrap(texture)) == resource.get()))
 					return static_cast<std::int32_t>(i);
 			return -1;
@@ -1030,7 +1030,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		ID3D11RenderTargetView* FramebufferRtv()
 		{
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-			return renderer ? renderer->GetRuntimeData().renderTargets[static_cast<std::uint32_t>(RE::RENDER_TARGET::kFRAMEBUFFER)].RTV : nullptr;
+			return renderer ? REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[static_cast<std::uint32_t>(RE::RENDER_TARGET::kFRAMEBUFFER)].RTV) : nullptr;
 		}
 
 		winrt::com_ptr<ID3D11Texture2D> TextureOf(ID3D11RenderTargetView* a_rtv, DXGI_FORMAT& a_format)
@@ -1060,7 +1060,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 				a_format = DXGI_FORMAT_UNKNOWN;
 				const auto target = a_role == Role::Main ? static_cast<std::uint32_t>(RE::RENDER_TARGET::kMAIN) :
 				                                           static_cast<std::uint32_t>(RE::RENDER_TARGET::kBOOK_TEXT_0) + (static_cast<std::uint32_t>(a_role) - static_cast<std::uint32_t>(Role::Book0));
-				return renderer ? TextureOf(renderer->GetRuntimeData().renderTargets[target].RTV, a_format) : nullptr;
+				return renderer ? TextureOf(REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[target].RTV), a_format) : nullptr;
 			}
 			const auto& hdr = globals::features::hdrDisplay;
 			a_format = DXGI_FORMAT_UNKNOWN;

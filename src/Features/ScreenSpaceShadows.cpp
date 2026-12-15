@@ -331,8 +331,8 @@ void ScreenSpaceShadows::SetupResources()
 		auto renderer = CS_ENGINE_READ(Renderer, Other, globals::game::renderer);
 		auto shadowMask = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kSHADOW_MASK];
 
-		shadowMask.texture->GetDesc(&shadowTextureDesc);
-		shadowMask.SRV->GetDesc(&shadowTextureSrvDesc);
+		REX::W32::AsReal(shadowMask.texture)->GetDesc(&shadowTextureDesc);
+		REX::W32::AsReal(shadowMask.SRV)->GetDesc(&shadowTextureSrvDesc);
 
 		// Store normal front-facing visibility and the reversed depth-offset
 		// visibility used by back-facing SSS/transmission receivers.

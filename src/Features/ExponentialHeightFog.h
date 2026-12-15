@@ -18,7 +18,7 @@ public:
 	virtual std::string GetDisplayName() override { return T("feature.exponential_height_fog.name", "Exponential Height Fog"); }
 	virtual inline std::string GetShortName() override { return "ExponentialHeightFog"; }
 	virtual inline std::string GetFeatureModLink() override { return MakeNexusModURL(MOD_ID); }
-	virtual std::string_view GetCategory() const override { return FeatureCategories::kLighting; }
+	virtual std::string_view GetCategory() const override { return FeatureCategories::kSky; }
 
 	virtual inline std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
@@ -127,10 +127,17 @@ public:
 		float4 originalFogColorOverride = { 1.0f, 1.0f, 1.0f, 0.0f };  // rgb = replaces the weather fog colour, a = blend amount
 	} settings;
 
+	/**
+	 * @brief Skip drawing height fog while the world map is open.
+	 * Drawing only: the volumetric prepass keeps accumulating its temporal history, so the fog is
+	 * already converged when the map closes. CPU-side, so it is not part of the shader-visible Settings.
+	 */
+	bool disableInWorldMap = false;
+
 	/** @brief The GPU block built from the settings, with the colours in the working space. */
 	GpuSettings GetCommonBufferData() const;
 	/** @brief Reports whether height fog contributes in the current scene. */
-	bool IsActive() const { return loaded && settings.enabled && !IsSuppressed(); }
+	bool IsActive() const { return loaded && settings.enabled && !IsSuppressed() && !IsHiddenInWorldMap(); }
 
 	/** @brief The view Prepass binds at t19: the render graph's when it ran the last frame, else D3D11's (null before it exists). Render thread. */
 	ID3D11ShaderResourceView* IntegratedLightScatteringView() const;
@@ -219,6 +226,8 @@ private:
 
 	/** @brief Shaders see height fog as disabled: an ENB preset replaces it without handing it back to CS, or the flat world map is open. */
 	bool IsSuppressed() const;
+	/** @brief The world map is open and the user chose not to draw height fog there. Accumulation is unaffected. */
+	bool IsHiddenInWorldMap() const;
 	/** @brief The D3D11 path's samplers and constant buffer, made the first time it runs. */
 	void EnsureD3D11Objects();
 	void EnsureVolumetricResources();

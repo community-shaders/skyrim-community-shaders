@@ -10,7 +10,7 @@
 #include "Features/CloudShadows.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/ExponentialHeightFog.h"
-#include "Features/HorizonFix.h"
+#include "Features/ExtendedHorizon.h"
 #include "Features/IBL.h"
 #include "Features/LightLimitFix.h"
 #include "Features/PhysicalSky.h"
@@ -286,9 +286,28 @@ bool ViewAtmosphere::Prepare()
 	Unbind();
 	auto& sky = globals::features::physicalSky;
 	if (!sky.loaded || !sky.cbData.enabled || !loaded || !settings.enabled || !sky.texTrLut || !sky.texMsLut || !sky.texSkyTail || !sky.csSkyTailGen ||
-		globals::state->isMapMenuOpen || !CompositeEnabled()) {
+		!CompositeEnabled()) {
 		lastFrame = UINT32_MAX;
+		heldAcrossMap = false;
 		return false;
+	}
+	// The map leaves the history volume untouched: count its frames as consecutive so the medium stays
+	// converged. Skip this if lastFrame is stale (Prepare() is not run while shaders are disabled).
+	if (globals::state->isMapMenuOpen) {
+		if (lastFrame != UINT32_MAX && lastFrame + 1u == globals::state->frameCount) {
+			lastFrame = globals::state->frameCount;
+			heldAcrossMap = true;
+		} else {
+			lastFrame = UINT32_MAX;
+			heldAcrossMap = false;
+		}
+		return false;
+	}
+	// Fast travel from the map: the history describes the old location.
+	if (heldAcrossMap) {
+		heldAcrossMap = false;
+		if (globals::state->IsMainOrLoadingMenuOpen())
+			lastFrame = UINT32_MAX;
 	}
 	// Compiled once per shader cache: a failed compile turns the volume off until the cache is cleared.
 	if (!volumeShadersRequested) {
@@ -717,8 +736,8 @@ bool ViewAtmosphere::CompositeEnabled()
 		if (globals::features::dynamicCubemaps.loaded)
 			defines.emplace_back("DYNAMIC_CUBEMAPS", "");
 		// Far water past the far plane must not be composited as sky (Composite.cs.hlsl)
-		if (globals::features::horizonFix.loaded)
-			defines.emplace_back("HORIZON_FIX", "");
+		if (globals::features::extendedHorizon.loaded)
+			defines.emplace_back("EXTENDED_HORIZON", "");
 		if (auto* shader = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Composite.cs.hlsl", defines, "cs_5_0")))
 			mediumCompositeCS.attach(shader);
 	}
@@ -793,7 +812,7 @@ void ViewAtmosphere::CompositeAfterWater()
 	context->CSSetUnorderedAccessViews(0, 1, &mainUav, nullptr);
 	context->CSSetShader(mediumCompositeCS.get(), nullptr, 0);
 	D3D11_TEXTURE2D_DESC desc;
-	main.texture->GetDesc(&desc);
+	REX::W32::AsReal(main.texture)->GetDesc(&desc);
 	const auto scale = Snapshot::FrameCamera::Main().GetDynamicResolutionParams1();
 	const uint32_t width = static_cast<uint32_t>(std::clamp(desc.Width * scale.x, 1.f, float(desc.Width)));
 	const uint32_t height = static_cast<uint32_t>(std::clamp(desc.Height * scale.y, 1.f, float(desc.Height)));

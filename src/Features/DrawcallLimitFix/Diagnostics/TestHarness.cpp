@@ -271,8 +271,8 @@ namespace DCLF
 							logger::info("[DCLF] player dump {}: '{}' type {} {}{} flags {:016X} material {} feature {} refraction {:.2f} diffuse {} (renderer {}) phases {:02X} pending {:02X}{}",
 								label, a_geometry->name.c_str() ? a_geometry->name.c_str() : "", static_cast<int>(a_geometry->GetType().get()),
 								property ? property->GetRTTI()->GetName() : "no property", lighting && lighting->effectData ? " with effect data" : "",
-								property ? property->flags.underlying() : 0ull, fmt::ptr(material), material ? static_cast<int>(material->GetFeature()) : -1,
-								material ? material->refractionPower : 0.0f, fmt::ptr(diffuse),
+								property ? property->flags.underlying() : 0ull, static_cast<const void*>(material), material ? static_cast<int>(material->GetFeature()) : -1,
+								material ? material->refractionPower : 0.0f, static_cast<const void*>(diffuse),
 								diffuse && static_cast<const RE::NiSourceTexture*>(diffuse)->rendererTexture ? "yes" : "no",
 								set ? set->PhasesOf(a_geometry) : 0, set && pending != set->pending.end() ? pending->second : 0, hidden ? ", hidden" : "");
 							++count;

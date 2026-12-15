@@ -32,7 +32,7 @@ namespace DCLF
 		{
 			if (auto* dsv = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[a_target].views[0]) {
 				D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
-				dsv->GetDesc(&dsvDesc);
+				REX::W32::AsReal(dsv)->GetDesc(&dsvDesc);
 				a_view.dsvFormat = dsvDesc.Format;
 			}
 		}
@@ -44,7 +44,7 @@ namespace DCLF
 			if (!texture)
 				return false;
 			D3D11_TEXTURE2D_DESC desc{};
-			texture->GetDesc(&desc);
+			REX::W32::AsReal(texture)->GetDesc(&desc);
 			const auto port = ShadowCameras::Viewport(a_cascade.port, desc.Width, desc.Height);
 			const RE::NiPoint3 eye{ a_cascade.eye[0], a_cascade.eye[1], a_cascade.eye[2] };
 			a_view.x = port[0];
@@ -83,7 +83,7 @@ namespace DCLF
 			if (!texture)
 				return;
 			D3D11_TEXTURE2D_DESC desc{};
-			texture->GetDesc(&desc);
+			REX::W32::AsReal(texture)->GetDesc(&desc);
 			const float w = static_cast<float>(desc.Width), h = static_cast<float>(desc.Height);
 			// The same rectangle as Renderer::UpdateViewPort, without rounding.
 			const auto& port = a_cascade.port;
@@ -236,7 +236,7 @@ namespace DCLF
 		if (shadowView->focus)
 			if (auto* texture = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[target].texture) {
 				D3D11_TEXTURE2D_DESC desc{};
-				texture->GetDesc(&desc);
+				REX::W32::AsReal(texture)->GetDesc(&desc);
 				view.x = 0;
 				view.y = 0;
 				view.width = desc.Width;

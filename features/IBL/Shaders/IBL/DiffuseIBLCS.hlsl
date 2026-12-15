@@ -1,15 +1,21 @@
-#include "Common/Color.hlsli"
-#include "Common/Math.hlsli"
+// Under ORG the shared constant buffers are heap reads through the push block (ORG_SHARED_CONSTANTS).
+#define ORG_SHARED_CONSTANTS
 #include "Common/OrgResources.hlsli"
+
+// D3D11: t0, u0, s0. ORG: the shared constants and three handles in the push block (Common/OrgResources.hlsli).
+#define DIFFUSE_IBL_RESOURCES(X)               \
+	X(SHARED, ConstantBuffer, Shared, 0)       \
+	X(SRV, TextureCube<float4>, EnvTexture, 0) \
+	X(UAV, RWTexture2D<float4>, IBLTexture, 0) \
+	X(SAMPLER, SamplerState, LinearSampler, 0)
+ORG_PUSH_BLOCK(DIFFUSE_IBL_RESOURCES(ORG_HANDLE))
+
+#include "Common/Color.hlsli"
+#include "Common/ColorManagement.hlsli"
+#include "Common/Math.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 
-// D3D11: t0, u0, s0. ORG: three handles in the push block (Common/OrgResources.hlsli).
-#define DIFFUSE_IBL_RESOURCES(X)               \
-	X(SRV, TextureCube<float4>, EnvTexture, 0) \
-	X(UAV, RWTexture2D<sh2>, IBLTexture, 0)    \
-	X(SAMPLER, SamplerState, LinearSampler, 0)
-ORG_PUSH_BLOCK(DIFFUSE_IBL_RESOURCES(ORG_HANDLE))
 DIFFUSE_IBL_RESOURCES(ORG_RESOURCE)
 
 // 16x16 threads, each integrating a 4x4 patch: single point samples alias small bright
@@ -73,5 +79,23 @@ groupshared sh2 sharedB[TOTAL_SAMPLES];
 		IBLTexture[int2(0, 0)] = sharedR[0];
 		IBLTexture[int2(1, 0)] = sharedG[0];
 		IBLTexture[int2(2, 0)] = sharedB[0];
+
+		// Texel 3 caches the DALC-to-IBL ratio for later lighting passes.
+		float3 dalcReference = Color::Ambient(SharedData::GetAmbient(0.0f));
+		float3 iblReference = float3(
+								  SphericalHarmonics::SHHallucinateZH3Irradiance(sharedR[0], 0.0f),
+								  SphericalHarmonics::SHHallucinateZH3Irradiance(sharedG[0], 0.0f),
+								  SphericalHarmonics::SHHallucinateZH3Irradiance(sharedB[0], 0.0f)) /
+		                      Math::PI;
+
+		float3 iblRatio;
+		if (SharedData::iblSettings.DALCMode == 1) {
+			iblRatio = dalcReference / max(iblReference, 0.001f);
+		} else {
+			float dalcLuminance = Color::RGBToLuminance(dalcReference);
+			float iblLuminance = Color::RGBToLuminance(iblReference);
+			iblRatio = (iblLuminance > 0.001f) ? dalcLuminance / iblLuminance : 1.0f;
+		}
+		IBLTexture[int2(3, 0)] = float4(lerp(1.0f, iblRatio, SharedData::iblSettings.DALCAmount), 1.0f);
 	}
 }

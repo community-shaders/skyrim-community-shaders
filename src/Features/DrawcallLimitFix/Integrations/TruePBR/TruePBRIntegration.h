@@ -23,6 +23,9 @@ namespace DCLF::Integrations::TruePBR
 	inline constexpr std::uint32_t kGlintsNoiseRegister = 20;
 	// Its contributor bit in the Lighting property record: the material's glint is enabled.
 	inline constexpr std::uint8_t kGlints = 1u << 0;
+	// The property is PBR, and its material is the object or the landscape class.
+	inline constexpr std::uint8_t kPbrObject = 1u << 1;
+	inline constexpr std::uint8_t kPbrLandscape = 1u << 2;
 
 	/** @brief Whether a vtable belongs to this DLL, meaning one of CS's own material classes. */
 	bool OwnClass(const void* a_vtable);

@@ -10,7 +10,7 @@
 #include "Features/DynamicCubemaps/ORGDynamicCubemaps.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExponentialHeightFog/ORGExponentialHeightFog.h"
-#include "Features/HorizonFix.h"
+#include "Features/ExtendedHorizon.h"
 #include "Features/IBL.h"
 #include "Features/IBL/ORGIBL.h"
 #include "Features/PhysicalSky.h"
@@ -222,7 +222,7 @@ struct ORGViewAtmosphere::Impl
 	void ReportFirstRun(const D3D11_TEXTURE2D_DESC& a_main, std::uint32_t a_width, std::uint32_t a_height) const
 	{
 		DXGI_FORMAT depthFormat = DXGI_FORMAT_UNKNOWN;
-		if (auto* depth = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture) {
+		if (auto* depth = REX::W32::AsReal(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture)) {
 			D3D11_TEXTURE2D_DESC depthDesc{};
 			depth->GetDesc(&depthDesc);
 			depthFormat = depthDesc.Format;
@@ -429,8 +429,8 @@ struct ORGViewAtmosphere::Impl
 		if (globals::features::dynamicCubemaps.loaded)
 			defines.emplace_back("DYNAMIC_CUBEMAPS", "");
 		// Far water past the far plane must not be composited as sky (Composite.cs.hlsl).
-		if (globals::features::horizonFix.loaded)
-			defines.emplace_back("HORIZON_FIX", "");
+		if (globals::features::extendedHorizon.loaded)
+			defines.emplace_back("EXTENDED_HORIZON", "");
 		return { .source = kCompositeShader, .constantWords = kCompositeWords, .defines = RenderGraph::AnchorPasses::Defines(defines) };
 	}
 

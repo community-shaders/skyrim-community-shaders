@@ -18,6 +18,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
+#include "RenderGraph/SharedConstants.h"
 #include "RenderGraph/AnchorPasses.h"
 
 #include <Render/OwnedDescriptorBinding.h>
@@ -28,8 +29,8 @@ namespace
 	constexpr const char* kClientId = "cs.ibl";
 	constexpr const char* kShader = "IBL/DiffuseIBLCS.hlsl";
 
-	// R, G, B texels, each an sh2 in RGBA16F.
-	constexpr UINT kShTexels = 3;
+	// R, G, B texels, each an sh2 in RGBA16F, then the DALC-to-IBL ratio.
+	constexpr UINT kShTexels = 4;
 
 	D3D11_TEXTURE2D_DESC ShTextureDesc()
 	{
@@ -48,6 +49,7 @@ namespace
 	// In DIFFUSE_IBL_RESOURCES order.
 	struct DiffuseIBLBlock
 	{
+		SharedConstants::Handles shared;
 		ShaderBindings::Handle envTexture, iblTexture, linearSampler;
 	};
 
@@ -96,7 +98,7 @@ struct ORGIBL::Impl
 		if (a_key.sky && !skySource.resource)
 			logger::warn("[ORG] IBL: the engine's reflection cubemap cannot be imported; the sky SH is zero");
 		a_client.id = kClientId;
-		// Each projects a cubemap into a 3x1 SH texture, one 16x16 group through its entry, or clears it without a source (recorded
+		// Each projects a cubemap into a 4x1 SH texture, one 16x16 group through its entry, or clears it without a source (recorded
 		// at execution, skipping a closed run). The D3D11 path also skips the environment unless the DALC mode reads it, and the
 		// last values stay.
 		using namespace RenderGraph::AnchorPasses;
@@ -109,7 +111,7 @@ struct ORGIBL::Impl
 			// A cube view of mip 0, as the D3D11 path samples it.
 			builder.Add(Dispatch{ .name = a_name,
 				.program = program.Get(),
-				.bindings = { a_source.resource ? Bind::Srv(a_source.resource) :
+				.bindings = { Bind::Shared(), a_source.resource ? Bind::Srv(a_source.resource) :
 				                                  Bind::Published(a_source.published, static_cast<std::uint32_t>(org::SRVViewType::TextureCube)),
 					Bind::Uav(a_target), Bind::Handle(sampler.Index()) },
 				.gate = a_entry });
@@ -118,6 +120,7 @@ struct ORGIBL::Impl
 			add("env-sh", kEnvEntry, envSource, *env);
 		add("sky-sh", kSkyEntry, skySource, *sky);
 		a_client.passes = builder.TakeOrFatal(ORGIBL::kName);
+		a_client.sharedConstants = true;
 		a_client.gates = { gate };
 		a_client.commit = [gate = gate](const FrameAnchors::Point&) {
 			gate->OpenDispatch(kEnvEntry, 1);

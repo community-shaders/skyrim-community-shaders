@@ -666,7 +666,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		// The CS stages' epochs, where the frame reaches them (FrameAnchors.h).
 		FrameAnchors::AddToFrame(desc.epochOrder);
 		if (!desc.epochOrder.empty())
-			logger::info("[ORG] epoch order: {}", fmt::join(desc.epochOrder, ","));
+			logger::info("[ORG] epoch order: {}", fmt::format("{}", fmt::join(desc.epochOrder, ",")));
 		// Native mode made the runtime with its device, for its external client.
 		state->orgRuntime = state->native ? RenderGraph::Engine::Native::TakeOrgRuntime() : CreateOrgRuntime(*state->device);
 		if (!state->orgRuntime)
@@ -779,9 +779,9 @@ bool RenderGraphRuntime::ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, cons
 			// In a shared arena another epoch took their memory between frames, and every admission replanned at about twice the cost.
 			if (!RenderGraph::Frame::Transients::Install(*state->host))
 				state->host->SetPrivateAliasEpochs(segments);
-			logger::info("[ORG] frame segments: epochs {} are revision-driven and open", fmt::join(segments, ","));
+			logger::info("[ORG] frame segments: epochs {} are revision-driven and open", fmt::format("{}", fmt::join(segments, ",")));
 		}
-		logger::info("[ORG] async epochs: {}; revision-driven: {}", fmt::join(epochs, ","), fmt::join(revisionEpochs, ","));
+		logger::info("[ORG] async epochs: {}; revision-driven: {}", fmt::format("{}", fmt::join(epochs, ",")), fmt::format("{}", fmt::join(revisionEpochs, ",")));
 		// Guest mode runs the async epochs in DXVK's stream. Native mode has no external epochs,
 		// and passes recorded at execution go inline into the epoch's own list.
 		if (state->native) {
@@ -794,7 +794,7 @@ bool RenderGraphRuntime::ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, cons
 			state->inStreamEpochs = epochs;
 			std::ranges::sort(state->inStreamEpochs);
 			logger::info("[ORG] in-stream epochs: {} (their graphics work in DXVK's command list, split only where a wait needs it)",
-				fmt::join(state->inStreamEpochs, ","));
+				fmt::format("{}", fmt::join(state->inStreamEpochs, ",")));
 		}
 		state->host->SetExternalEpochs(state->inStreamEpochs);
 		state->host->SetAsyncEpochs(std::move(epochs), std::move(revisionEpochs));

@@ -67,7 +67,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (!node)
 				return;
 			if (auto* switchNode = netimmerse_cast<RE::NiSwitchNode*>(node)) {
-				const auto index = switchNode->index;
+				const auto index = switchNode->GetSwitchRuntimeData().index;
 				if (index >= 0 && static_cast<std::size_t>(index) < node->GetChildren().size())
 					Casters(node->GetChildren()[static_cast<std::uint16_t>(index)].get(), a_inside, a_out);
 				return;
@@ -127,7 +127,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				const auto& bound = parabolic ? descriptors[0] : descriptor;
 				auto* camera = descriptor.camera.get();
 				auto* accumulator = descriptor.shaderAccumulator.get();
-				const auto* data = accumulator ? accumulator->GetRuntimeData() : nullptr;
+				const auto* data = accumulator ? &accumulator->GetRuntimeData() : nullptr;
 				const auto target = static_cast<std::uint32_t>(bound.renderTarget);
 				if (!camera || !data || target != static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS) || bound.shadowmapIndex >= kMaxShadowSlices)
 					::RenderGraph::Fatal("menu scenes", std::format("a menu shadow map CS cannot draw (camera {}, accumulator {}, target {}, slice {})", camera != nullptr,
@@ -141,7 +141,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				view.slice = bound.shadowmapIndex;
 				view.textureTransformBuffer = a_in.material.vanilla.textureTransformBuffer;
 				std::uint32_t width = 0, height = 0;
-				if (auto* texture = depths[target].texture) {
+				if (auto* texture = REX::W32::AsReal(depths[target].texture)) {
 					D3D11_TEXTURE2D_DESC desc{};
 					texture->GetDesc(&desc);
 					width = desc.Width;
@@ -194,7 +194,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		static const REL::Relocation<const std::int32_t*> shadowFlags{ RELOCATION_ID(510351, 383327) };
 		auto shadows = std::make_shared<Run>();
 		shadows->view = View::MenuShadow;
-		if (a_manager.currentlightScheme == RE::INTERFACE_LIGHT_SCHEME::kLoading && *shadowFlags.get() != 0) {
+		if (a_manager.GetSchemeData().currentlightScheme == RE::INTERFACE_LIGHT_SCHEME::kLoading && *shadowFlags.get() != 0) {
 			ResetKept(*node);
 			std::uint32_t count = 0, kept = 0;
 			for (const auto& pointer : node->GetRuntimeData().activeShadowLights) {

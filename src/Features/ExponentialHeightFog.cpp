@@ -94,16 +94,19 @@ ExponentialHeightFog::ExponentialHeightFog()
 void ExponentialHeightFog::RestoreDefaultSettings()
 {
 	settings = {};
+	disableInWorldMap = false;
 }
 
 void ExponentialHeightFog::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	disableInWorldMap = o_json.value("disableInWorldMap", false);
 }
 
 void ExponentialHeightFog::SaveSettings(json& o_json)
 {
 	o_json = settings;
+	o_json["disableInWorldMap"] = disableInWorldMap;
 }
 
 namespace
@@ -152,7 +155,8 @@ ExponentialHeightFog::GpuSettings ExponentialHeightFog::GetCommonBufferData() co
 {
 	GpuSettings data = FogGpuBlock::Fill(settings, [](float* a_colour) { globals::features::linearLighting.SRGBToWorking(a_colour); });
 
-	if (IsSuppressed())
+	// Shaders gate every fog draw on `enabled`; the volumetric prepass is not gated by it
+	if (IsSuppressed() || IsHiddenInWorldMap())
 		data.enabled = 0;
 	// On the graph the shaders read the volumes only once a run wrote the bound versions, as the D3D11 readers get them.
 	// While Atmosphere and Fog's shared volume replaces the volumes, the switch stays: that volume scatters the fog
@@ -169,6 +173,11 @@ bool ExponentialHeightFog::IsSuppressed() const
 	return globals::features::effects11.OwnsFeature(E11Handoff::Feature::HeightFog) || globals::state->IsFlatWorldMapOpen();
 }
 
+bool ExponentialHeightFog::IsHiddenInWorldMap() const
+{
+	return disableInWorldMap && globals::state->isMapMenuOpen;
+}
+
 void ExponentialHeightFog::DrawSettings()
 {
 	const bool managedByEffects11 = globals::features::effects11.OwnsFeature(E11Handoff::Feature::HeightFog);
@@ -177,6 +186,8 @@ void ExponentialHeightFog::DrawSettings()
 	const Util::DefaultsWhileActive<Settings> shownDefaults(settings, managedByEffects11);
 
 	Util::Checkbox(T(TKEY("enable_exp_height_fog"), "Enable Exponential Height Fog"), settings.enabled);
+	ImGui::Checkbox(T(TKEY("disable_in_world_map"), "Disable in World Map"), &disableInWorldMap);
+	Util::HoverTip(T(TKEY("disable_in_world_map_tooltip"), "Does not draw height fog while the world map is open. The volumetric fog keeps accumulating in the background, so it is already settled when the map closes."));
 	ImGui::SliderFloat(T(TKEY("start_distance"), "Start Distance"), &settings.startDistance, 0.0f, 100000.0f, "%.1f");
 	Util::HoverTip(T(TKEY("start_distance_tooltip"), "Distance from the camera, in game units, before which no height fog accumulates. Keeps nearby objects clear."));
 	ImGui::SliderFloat(T(TKEY("fog_height"), "Fog Height"), &settings.fogHeight, -22000.0f, 22000.0f, "%.1f");
@@ -604,16 +615,16 @@ ID3D11ShaderResourceView* ExponentialHeightFog::BuildEngineLocalShadowData(Engin
 	// Native's render side: the casters gave every light's maps back on the game side (the light set's capture), as the engine's masks
 	// give them back before this frame's Prepass in guest. No light holds a slice, so no entry is written, and no light is read.
 	if (DCLF::Features::Shadows::Native::RenderSet() && !Snapshot::EngineReads::InCapture())
-		return depthStencil.depthSRV;
+		return REX::W32::AsReal(depthStencil.depthSRV);
 	auto* smState = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState);
 	if (!smState || !smState->shadowSceneNode[0])
 		return nullptr;
 	auto* shadowSceneNode = smState->shadowSceneNode[0];
 
 	D3D11_TEXTURE2D_DESC textureDesc{};
-	depthStencil.texture->GetDesc(&textureDesc);
+	REX::W32::AsReal(depthStencil.texture)->GetDesc(&textureDesc);
 	D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
-	depthStencil.depthSRV->GetDesc(&viewDesc);
+	REX::W32::AsReal(depthStencil.depthSRV)->GetDesc(&viewDesc);
 	if (viewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2DARRAY || textureDesc.Width != textureDesc.Height)
 		return nullptr;
 	const uint32_t firstSlice = viewDesc.Texture2DArray.FirstArraySlice;
@@ -670,7 +681,7 @@ ID3D11ShaderResourceView* ExponentialHeightFog::BuildEngineLocalShadowData(Engin
 		data.Params2 = { falloff, 0.0f, static_cast<float>(descriptor.shadowmapIndex - firstSlice), texel };
 		data.Origin = { eye.x, eye.y, eye.z, 0.0f };
 	}
-	return depthStencil.depthSRV;
+	return REX::W32::AsReal(depthStencil.depthSRV);
 }
 
 ID3D11ComputeShader* ExponentialHeightFog::GetMaterialSetupCS()

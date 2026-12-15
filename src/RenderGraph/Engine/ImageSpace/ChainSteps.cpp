@@ -282,7 +282,7 @@ namespace RenderGraph::Engine::ImageSpace
 			D3D11_RENDER_TARGET_VIEW_DESC view{};
 			if (index & kHdrSceneOutput)
 				view.Format = Chain().hdrFormat;
-			else if (auto* rtv = globals::game::renderer->GetRuntimeData().renderTargets[index].RTV)
+			else if (auto* rtv = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[index].RTV))
 				rtv->GetDesc(&view);
 			else
 				RenderGraph::Fatal("ImageSpace", fmt::format("the texture {} is made like target {}, which has no RTV", a_name, index));
@@ -1179,8 +1179,8 @@ namespace RenderGraph::Engine::ImageSpace
 					return -1;
 				const auto& targets = globals::game::renderer->GetRuntimeData().renderTargets;
 				for (std::int32_t i = 0; i < static_cast<std::int32_t>(RE::RENDER_TARGET::kTOTAL); ++i) {
-					const void* own = a_uav ? static_cast<const void*>(Tripwire::Unwrap(static_cast<const ID3D11UnorderedAccessView*>(targets[i].UAV))) :
-					                          static_cast<const void*>(Tripwire::Unwrap(static_cast<const ID3D11ShaderResourceView*>(targets[i].SRV)));
+					const void* own = a_uav ? static_cast<const void*>(Tripwire::Unwrap(static_cast<const ID3D11UnorderedAccessView*>(REX::W32::AsReal(targets[i].UAV)))) :
+					                          static_cast<const void*>(Tripwire::Unwrap(static_cast<const ID3D11ShaderResourceView*>(REX::W32::AsReal(targets[i].SRV))));
 					if (own && own == static_cast<const void*>(Tripwire::Unwrap(a_view)))
 						return i;
 				}
@@ -1205,21 +1205,21 @@ namespace RenderGraph::Engine::ImageSpace
 				raw->GetResource(resource.put());
 				D3D11_UNORDERED_ACCESS_VIEW_DESC desc{};
 				raw->GetDesc(&desc);
-				const auto* texture = Tripwire::Unwrap(static_cast<ID3D11Resource*>(targets[source].texture));
+				const auto* texture = Tripwire::Unwrap(static_cast<ID3D11Resource*>(REX::W32::AsReal(targets[source].texture)));
 				return resource.get() == texture && desc.ViewDimension == D3D11_UAV_DIMENSION_TEXTURE2D && desc.Texture2D.MipSlice == mipOf(a_step);
 			};
 			// Slots the shadow state holds nothing for: the engine binds those past it (camera Z's UAVs, the raw AO's t0), so they go unchecked.
 			std::string unseen;
 			const std::array<std::int32_t, 3> outputs{ a_spec.key.output, a_spec.key.output1, a_spec.key.output2 };
 			for (std::uint32_t u = 0; u < info.targets && u < outputs.size(); ++u)
-				if (const auto engine = TargetOfUav(shadow.CSUAV[u]); engine < 0 && shadow.CSUAV[u] == nullptr)
+				if (const auto engine = TargetOfUav(REX::W32::AsReal(shadow.CSUAV[u])); engine < 0 && shadow.CSUAV[u] == nullptr)
 					unseen += fmt::format(" u{}", u);
-				else if (!owned(outputs[u]) && !sameUav(engine, outputs[u]) && !(engine < 0 && rawUavIs(shadow.CSUAV[u], outputs[u])))
+				else if (!owned(outputs[u]) && !sameUav(engine, outputs[u]) && !(engine < 0 && rawUavIs(REX::W32::AsReal(shadow.CSUAV[u]), outputs[u])))
 					note(fmt::format("u{} is {}, the step's {}", u, viewName(engine, shadow.CSUAV[u], true), NameForLog(outputs[u])));
 			for (std::uint32_t slot = 0; slot < info.slots; ++slot) {
 				if (!(info.reads >> slot & 1u))
 					continue;
-				const auto engine = InputOfView(shadow.CSTexture[slot]);
+				const auto engine = InputOfView(REX::W32::AsReal(shadow.CSTexture[slot]));
 				if (engine < 0 && shadow.CSTexture[slot] == nullptr)
 					unseen += fmt::format(" t{}", slot);
 				else if (!owned(a_spec.key.inputs[slot]) && engine != a_spec.key.inputs[slot] &&
@@ -1603,7 +1603,7 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto index = RE::RENDER_TARGET::kHDR_DOWNSAMPLE1 + static_cast<std::int32_t>(levels) - 1 + 2 * static_cast<std::int32_t>(p);
 			if (index > RE::RENDER_TARGET::kHDR_DOWNSAMPLE13)
 				return {};
-			auto* engine = targets[index].SRV;
+			auto* engine = REX::W32::AsReal(targets[index].SRV);
 			auto* engineView = Tripwire::Unwrap(engine);
 			if (!engineView)
 				engineView = engine;

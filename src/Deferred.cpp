@@ -41,6 +41,15 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 
+namespace
+{
+	/** The sun's cascaded shadow map depth array, which the engine renders before any shadow mask pass. */
+	ID3D11ShaderResourceView* GetSunCascadeDepth()
+	{
+		return REX::W32::AsReal(globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM].depthSRV);
+	}
+}
+
 struct DepthStates
 {
 	ID3D11DepthStencilState* a[6][40];
@@ -126,22 +135,22 @@ void SetupRenderTarget(RE::RENDER_TARGET target, const char* name, D3D11_TEXTURE
 		data.texture = nullptr;
 	}
 
-	DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, nullptr, &data.texture));
-	Util::SetResourceName(data.texture, name);
+	DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, nullptr, REX::W32::AsReal(&data.texture)));
+	Util::SetResourceName(REX::W32::AsReal(data.texture), "%s", name);
 
 	if (texDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE)
-		DX::ThrowIfFailed(device->CreateShaderResourceView(data.texture, &srvDesc, &data.SRV));
+		DX::ThrowIfFailed(device->CreateShaderResourceView(REX::W32::AsReal(data.texture), &srvDesc, REX::W32::AsReal(&data.SRV)));
 
 	if (texDesc.BindFlags & D3D11_BIND_RENDER_TARGET)
-		DX::ThrowIfFailed(device->CreateRenderTargetView(data.texture, &rtvDesc, &data.RTV));
+		DX::ThrowIfFailed(device->CreateRenderTargetView(REX::W32::AsReal(data.texture), &rtvDesc, REX::W32::AsReal(&data.RTV)));
 
 	if (texDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS)
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(data.texture, &uavDesc, &data.UAV));
+		DX::ThrowIfFailed(device->CreateUnorderedAccessView(REX::W32::AsReal(data.texture), &uavDesc, REX::W32::AsReal(&data.UAV)));
 
-	Util::SetResourceName(data.texture, "%s", name);
-	Util::SetResourceName(data.SRV, "%s SRV", name);
-	Util::SetResourceName(data.RTV, "%s RTV", name);
-	Util::SetResourceName(data.UAV, "%s UAV", name);
+	Util::SetResourceName(REX::W32::AsReal(data.texture), "%s", name);
+	Util::SetResourceName(REX::W32::AsReal(data.SRV), "%s SRV", name);
+	Util::SetResourceName(REX::W32::AsReal(data.RTV), "%s RTV", name);
+	Util::SetResourceName(REX::W32::AsReal(data.UAV), "%s UAV", name);
 }
 
 void Deferred::SetupResources()
@@ -156,10 +165,10 @@ void Deferred::SetupResources()
 		D3D11_RENDER_TARGET_VIEW_DESC rtvDesc = {};
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 
-		main.texture->GetDesc(&texDesc);
-		main.SRV->GetDesc(&srvDesc);
-		main.RTV->GetDesc(&rtvDesc);
-		main.UAV->GetDesc(&uavDesc);
+		REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
+		REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
+		REX::W32::AsReal(main.RTV)->GetDesc(&rtvDesc);
+		REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
 
 		// Available targets:
 		// MAIN ONLY ALPHA
@@ -439,7 +448,6 @@ void Deferred::DeferredPasses()
 		ssgi.DrawSSGI();
 	}
 	auto [ssgi_ao, ssgi_y, ssgi_cocg, ssgi_gi_spec] = ssgi.GetOutputTextures();
-	bool ssgi_hq_spec = ssgi.FrameSpecularGI();
 
 	auto dispatchCount = Util::GetScreenDispatchCount(true);
 
@@ -480,9 +488,9 @@ void Deferred::DeferredPasses()
 			skylightingProbes,                                                                    // t8  SkylightingProbeArray (read under SKYLIGHTING alone)
 			Unwrap(masks2.SRV),                                                                   // t9  Masks2Texture (vertexAO in .x)
 			ssgi_ao,                                                                              // t10 SsgiAoTexture
-			ssgi_hq_spec ? nullptr : ssgi_y,                                                      // t11 SsgiYTexture
-			ssgi_hq_spec ? nullptr : ssgi_cocg,                                                   // t12 SsgiCoCgTexture
-			ssgi_hq_spec ? ssgi_gi_spec : nullptr,                                                // t13 SsgiSpecularTexture
+			ssgi_y,                                                                               // t11 SsgiYTexture
+			ssgi_cocg,                                                                            // t12 SsgiCoCgTexture
+			ssgi_gi_spec,                                                                         // t13 SsgiSpecularTexture
 			ibl.loaded ? ibl.EnvIBLSRV() : nullptr,                                               // t14 EnvIBLTexture
 			ibl.loaded ? ibl.SkyIBLSRV() : nullptr,                                               // t15 SkyIBLTexture
 		};
@@ -503,6 +511,7 @@ void Deferred::DeferredPasses()
 		// The D3D11 dispatch below runs only outside graph mode.
 		auto& orgComposite = ORGDeferredComposite::Get();
 		orgComposite.SetFrame({ .interior = interior,
+			.ssgiSpecular = ssgi.loaded && ssgi.FrameSpecularGI(),
 			.main = static_cast<std::uint32_t>(forwardRenderTargets[0]),
 			.normals = static_cast<std::uint32_t>(forwardRenderTargets[2]),
 			.groupsX = dispatchCount.x,
@@ -806,9 +815,12 @@ void Deferred::CaptureDirectionalShadowMap(ID3D11ShaderResourceView* a_shadowMap
 ID3D11ShaderResourceView* Deferred::GetDirectionalShadowMap() const
 {
 	const auto frame = globals::state->frameCount;
-	return globals::state->HasDirectionalShadows() && directionalShadowMapFrame == frame && directionalShadowDataFrame == frame ?
-	           directionalShadowMap.get() :
-	           nullptr;
+	if (directionalShadowDataFrame != frame || !globals::state->HasDirectionalShadows())
+		return nullptr;
+	if (directionalShadowMapFrame == frame)
+		return directionalShadowMap.get();
+	// Sunlit interiors can render cascades without drawing the vanilla shadow mask.
+	return Util::IsInterior() ? GetSunCascadeDepth() : nullptr;
 }
 
 void Deferred::ClearShaderCache()
@@ -867,7 +879,7 @@ void Deferred::Hooks::InstallPostWaterHook()
 	globals::deferred->postWaterHookInstalled = true;
 }
 
-std::vector<std::pair<const char*, const char*>> Deferred::CompositeDefines(bool a_interior)
+std::vector<std::pair<const char*, const char*>> Deferred::CompositeDefines(bool a_interior, bool a_ssgiSpecular)
 {
 	std::vector<std::pair<const char*, const char*>> defines;
 
@@ -881,8 +893,11 @@ std::vector<std::pair<const char*, const char*>> Deferred::CompositeDefines(bool
 	if (!a_interior && globals::features::skylighting.loaded)
 		defines.push_back({ "SKYLIGHTING", nullptr });
 
-	if (globals::features::screenSpaceGI.loaded)
+	if (globals::features::screenSpaceGI.loaded) {
 		defines.push_back({ "SSGI", nullptr });
+		if (a_ssgiSpecular)
+			defines.push_back({ "SSGI_SPECULAR", nullptr });
+	}
 
 	if (globals::features::ibl.loaded)
 		defines.push_back({ "IBL", nullptr });
@@ -897,9 +912,18 @@ std::vector<std::pair<const char*, const char*>> Deferred::CompositeDefines(bool
 
 ID3D11ComputeShader* Deferred::GetComputeMainComposite()
 {
+	const bool ssgiSpecular = globals::features::screenSpaceGI.FrameSpecularGI();
+	if (ssgiSpecular != mainCompositeSsgiSpecular) {
+		mainCompositeSsgiSpecular = ssgiSpecular;
+		if (mainCompositeCS) {
+			mainCompositeCS->Release();
+			mainCompositeCS = nullptr;
+		}
+	}
+
 	if (!mainCompositeCS) {
 		logger::debug("Compiling DeferredCompositeCS");
-		auto defines = CompositeDefines(false);
+		auto defines = CompositeDefines(false, ssgiSpecular);
 		// Only the D3D11 composite binds the physical sky's t16-t20, so the define stays out of CompositeDefines (the ORG composite's).
 		if (globals::features::physicalSky.loaded)
 			defines.push_back({ "PHYSICAL_SKY", nullptr });
@@ -910,15 +934,29 @@ ID3D11ComputeShader* Deferred::GetComputeMainComposite()
 
 ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 {
+	const bool ssgiSpecular = globals::features::screenSpaceGI.FrameSpecularGI();
+	if (ssgiSpecular != mainCompositeInteriorSsgiSpecular) {
+		mainCompositeInteriorSsgiSpecular = ssgiSpecular;
+		if (mainCompositeInteriorCS) {
+			mainCompositeInteriorCS->Release();
+			mainCompositeInteriorCS = nullptr;
+		}
+	}
+
 	if (!mainCompositeInteriorCS) {
 		logger::debug("Compiling DeferredCompositeCS INTERIOR");
-		mainCompositeInteriorCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\DeferredCompositeCS.hlsl", CompositeDefines(true), "cs_5_0"));
+		mainCompositeInteriorCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\DeferredCompositeCS.hlsl", CompositeDefines(true, ssgiSpecular), "cs_5_0"));
 	}
 	return mainCompositeInteriorCS;
 }
 
 void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {
+	globals::state->DispatchSceneTransitions();
+	// Pair setup and cleanup even if the toggle changes during rendering.
+	const bool enabled = globals::shaderCache->IsEnabled();
+	if (enabled)
+		Feature::ForEachLoadedFeature("PreShadowMaps", [](Feature* feature) { feature->PreShadowMaps(); }, true, &Feature::WantsPreShadowMapsHook);
 	std::optional<GpuFrameTimer::Section> gpuSection("Shadow maps");
 	// DCLF's pre-hook: the scene graph and the main culling are final here, the shadow views are drawn
 	// inside the call, and the main accumulator's passes are complete only once it returns.
@@ -934,6 +972,8 @@ void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 		func();
 	globals::features::drawcallLimitFix.AfterShadowMaps();
 	gpuSection.reset();
+	if (enabled)
+		Feature::ForEachLoadedFeature("PostShadowMaps", [](Feature* feature) { feature->PostShadowMaps(); }, true, &Feature::WantsPostShadowMapsHook);
 	globals::deferred->EarlyPrepasses();
 	// Main's depth pass comes next. It has a section of its own only with Terrain Blending, whose hook wraps it.
 	GpuFrameTimer::NameSection("Before the world (depth prepass)");
@@ -943,6 +983,7 @@ void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 {
 	std::optional<GpuFrameTimer::Section> gpuSection("World: setup");
 	auto* const state = globals::state;
+	state->DispatchSceneTransitions();
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	state->inWorld = true;
 	// Native drives Main::RenderWorld's work itself; the engine's function is not entered.

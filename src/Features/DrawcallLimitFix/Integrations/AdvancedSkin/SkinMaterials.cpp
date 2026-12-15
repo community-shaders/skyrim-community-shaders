@@ -334,7 +334,7 @@ namespace DCLF::Integrations::AdvancedSkin
 				if (!a_reply.binding.owner) {
 					it->second.failed = true;
 					logger::error("[DCLF] Advanced Skin's texture {} could not be imported for DCLF's draws; its skin draws without it",
-						fmt::ptr(a_reply.view));
+						static_cast<const void*>(a_reply.view));
 					return;
 				}
 				// Moved meanwhile: the next capture asks again, and the old binding stays in use until then.

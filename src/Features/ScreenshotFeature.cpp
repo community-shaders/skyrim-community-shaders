@@ -254,7 +254,7 @@ namespace
 		winrt::com_ptr<ID3D11Texture2D>& holder)
 	{
 		if (slot.texture) {
-			return slot.texture;
+			return REX::W32::AsReal(slot.texture);
 		}
 		auto resolveFromView = [&](ID3D11View* view) -> ID3D11Texture2D* {
 			if (!view) {
@@ -270,10 +270,10 @@ namespace
 			}
 			return holder.get();
 		};
-		if (auto* tex = resolveFromView(slot.SRV)) {
+		if (auto* tex = resolveFromView(REX::W32::AsReal(slot.SRV))) {
 			return tex;
 		}
-		return resolveFromView(slot.RTV);
+		return resolveFromView(REX::W32::AsReal(slot.RTV));
 	}
 
 	// ApplyHDR has encoded the back buffer before the actual Present.
@@ -314,8 +314,8 @@ namespace
 		if (a_engineTarget >= ScreenshotFeature::kCubeFaceTarget && a_engineTarget < ScreenshotFeature::kCubeFaceTarget + 6) {
 			auto& cube = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
 			if (cube.texture) {
-				src.texture = cube.texture;
-				src.srv = cube.SRV;
+				src.texture = REX::W32::AsReal(cube.texture);
+				src.srv = REX::W32::AsReal(cube.SRV);
 				src.needsPreviewCache = true;
 				src.description = "a face of the water reflection cube (the request's)";
 				src.importName = "screenshot.cube";
@@ -333,7 +333,7 @@ namespace
 			auto& target = renderer->GetRuntimeData().renderTargets[a_engineTarget];
 			if (auto* texture = ResolveSlotTexture(target, holder)) {
 				src.texture = texture;
-				src.srv = target.SRV;
+				src.srv = REX::W32::AsReal(target.SRV);
 				src.needsPreviewCache = true;
 				src.description = "an engine target (the request's)";
 				src.engineTarget = a_engineTarget;
@@ -409,7 +409,7 @@ namespace
 			auto& target = renderer->GetRuntimeData().renderTargets[shotTarget];
 			if (auto* texture = ResolveSlotTexture(target, holder)) {
 				src.texture = texture;
-				src.srv = target.SRV;
+				src.srv = REX::W32::AsReal(target.SRV);
 				src.needsPreviewCache = true;
 				src.description = "an engine target (CS_ORG_SHOT_TARGET)";
 				src.engineTarget = shotTarget;
@@ -439,7 +439,7 @@ namespace
 		}
 		auto& slot = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER];
 		src.texture = ResolveSlotTexture(slot, holder);
-		src.srv = slot.SRV;
+		src.srv = REX::W32::AsReal(slot.SRV);
 		src.needsPreviewCache = true;
 		if (a_engineTarget < 0)
 			src.description = "kFRAMEBUFFER";

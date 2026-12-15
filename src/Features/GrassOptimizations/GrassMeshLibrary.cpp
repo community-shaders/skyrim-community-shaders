@@ -39,7 +39,7 @@ bool GrassMeshLibrary::CreateDrawResources(GrassDrawResources& asset, RE::BSMult
 
 	auto* property = static_cast<RE::BSGrassShaderProperty*>(geometry.shaderProperty.get());
 	property->SetMaterial(asset.material.get(), false);
-	property->wavePeriod = asset.key.draw.wavePeriod;
+	property->GetGrassRuntimeData().wavePeriod = asset.key.draw.wavePeriod;
 
 	if (asset.key.draw.uniformScale)
 		property->flags.set(RE::BSShaderProperty::EShaderPropertyFlag::kUniformScale);

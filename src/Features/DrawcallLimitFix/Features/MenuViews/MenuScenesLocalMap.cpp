@@ -124,7 +124,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		// The objects a visible node passes on: a switch node's active child, else every child; hidden ones are left out.
 		const auto children = [&](RE::NiNode& a_node, std::vector<RE::NiAVObject*>& a_out) {
 			if (auto* switchNode = netimmerse_cast<RE::NiSwitchNode*>(&a_node)) {
-				const auto index = switchNode->index;
+				const auto index = switchNode->GetSwitchRuntimeData().index;
 				if (index >= 0 && static_cast<std::size_t>(index) < a_node.GetChildren().size())
 					if (auto* child = a_node.GetChildren()[static_cast<std::uint16_t>(index)].get(); child && !hidden(child))
 						a_out.push_back(child);

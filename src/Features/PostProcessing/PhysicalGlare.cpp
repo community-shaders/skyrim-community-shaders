@@ -480,7 +480,7 @@ bool PhysicalGlare::EnsureTargets(uint resolution)
 			auto gameTexMainCopy = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY];
 
 			D3D11_TEXTURE2D_DESC texDesc;
-			gameTexMainCopy.texture->GetDesc(&texDesc);
+			REX::W32::AsReal(gameTexMainCopy.texture)->GetDesc(&texDesc);
 
 			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
 				.Format = texDesc.Format,

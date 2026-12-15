@@ -117,7 +117,7 @@ public:
 	 * @param backLighting Whether back lighting is enabled.
 	 * @param MSN Whether model-space normals are used.
 	 */
-	void ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN) override;  // 0A
+	void ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN, const char* rootName, const char* geometryName) override;  // 0A
 	/**
 	 * @brief Writes all non-null textures (base + PBR) into the output array.
 	 * @param textures Output array to fill with texture pointers.

@@ -169,7 +169,7 @@ namespace DCLF::LoadedCapture
 					keys.structure.push_back(keyOf(skin));
 				addProperty(data.shaderProperty.get());
 				if (geometry->GetType().get() == RE::BSGeometry::Type::kMultiIndexTriShape)
-					addProperty(static_cast<RE::BSMultiIndexTriShape*>(geometry)->GetMultiIndexTrishapeRuntimeData().additionalShaderProperty.get());  // lifetime-ok: a live geometry's field
+					addProperty(static_cast<RE::BSMultiIndexTriShape*>(geometry)->GetMultiIndexTrishapeMaterialData().additionalShaderProperty.get());  // lifetime-ok: a live geometry's field
 				if (auto* alpha = data.alphaProperty.get(); alpha && std::ranges::find(keys.alphas, static_cast<const void*>(alpha), &Keys::Key::key) == keys.alphas.end()) {
 					keys.alphas.push_back(keyOf(alpha));
 					records.pins.emplace_back(alpha);

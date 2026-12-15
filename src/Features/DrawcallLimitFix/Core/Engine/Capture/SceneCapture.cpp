@@ -593,7 +593,7 @@ namespace DCLF::SceneCapture
 				// FUN_140e51320 reads NiPSysData's particle info (+0x90) for aligned quads' velocities.
 				p.velocities = netimmerse_cast<RE::NiPSysData*>(const_cast<RE::NiObject*>(static_cast<const RE::NiObject*>(particleData))) &&
 				               static_cast<const RE::NiPSysData*>(particleData)->GetPSysRuntimeData().particleInfo;
-				p.capacity = d.maxNumVertices;
+				p.capacity = static_cast<const RE::NiParticlesData*>(particleData)->maxNumVertices;
 				if (strips)
 					p.capacity *= At<std::uint16_t>(particleData, Engine::kStripDataMaxPoints);
 				p.subtextures = d.subtextureOffsets ? d.subTextureOffsetsCount : 0u;
@@ -629,7 +629,7 @@ namespace DCLF::SceneCapture
 					}
 					out.vertices = p.vertices;
 					out.triangles = p.triangles;
-					out.lodByte = static_cast<std::uint8_t>(p.pad42 & 0xFF);
+					out.lodByte = p.lodCategory;
 					r.partitions.push_back(out);
 				}
 			}
@@ -657,7 +657,7 @@ namespace DCLF::SceneCapture
 				const auto& flags = static_cast<const RE::BSDismemberSkinInstance*>(skin)->GetRuntimeData();
 				if (flags.partitions)
 					for (std::int32_t i = 0; i < flags.numPartitions; ++i)
-						r.shown.push_back(flags.partitions[i].editorVisible ? 1 : 0);
+						r.shown.push_back(flags.partitions[i].visible ? 1 : 0);
 			}
 		}
 		r.property = data.shaderProperty.get();
@@ -668,14 +668,15 @@ namespace DCLF::SceneCapture
 			r.altIndexBuffer = multi.altIndexBuffer ? *reinterpret_cast<ID3D11Buffer* const*>(multi.altIndexBuffer) : nullptr;
 			r.altIndexHeld.copy_from(r.altIndexBuffer);
 			r.altPrimCount = multi.altPrimCount;
-			r.layerProperty = multi.additionalShaderProperty.get();
+			const auto& material = static_cast<const RE::BSMultiIndexTriShape&>(a_geometry).GetMultiIndexTrishapeMaterialData();
+			r.layerProperty = material.additionalShaderProperty.get();
 			std::memcpy(r.multiParams.data(), &multi.materialProjection, 16 * sizeof(float));
-			r.multiParams[16] = multi.materialParams.red;
-			r.multiParams[17] = multi.materialParams.green;
-			r.multiParams[18] = multi.materialParams.blue;
-			r.multiParams[19] = multi.materialParams.alpha;
-			r.multiParams[20] = multi.materialScale;
-			r.multiParams[21] = multi.normalDampener;
+			r.multiParams[16] = material.materialParams.red;
+			r.multiParams[17] = material.materialParams.green;
+			r.multiParams[18] = material.materialParams.blue;
+			r.multiParams[19] = material.materialParams.alpha;
+			r.multiParams[20] = material.materialScale;
+			r.multiParams[21] = material.normalDampener;
 		}
 		r.extraValue = ExtraValueOf(a_geometry);
 		if (const auto ranges = Extensions::GeometryRangesOf(r.type))

@@ -286,9 +286,9 @@ struct ORGSkylighting::Impl
 			// Outside graph mode's own map: the feature's D3D11 map, made once.
 			const auto inputs = MakeInputs(globals::features::skylighting);
 			RE::BSGraphics::DepthStencilData occlusionTarget{};
-			occlusionTarget.texture = inputs.occlusion;
-			occlusionTarget.views[0] = inputs.occlusionDSV;
-			occlusionTarget.depthSRV = inputs.occlusionSRV;
+			occlusionTarget.texture = REX::W32::AsW32(inputs.occlusion);
+			occlusionTarget.views[0] = REX::W32::AsW32(inputs.occlusionDSV);
+			occlusionTarget.depthSRV = REX::W32::AsW32(inputs.occlusionSRV);
 			occlusion = FrameAnchors::ImportTexture("cs.skylighting.occlusion", { .depth = &occlusionTarget });
 		}
 		auto shadowCascades = a_cascades.depth != UINT32_MAX ? FrameAnchors::EngineTexture(FrameAnchors::Depth(a_cascades.depth)) :

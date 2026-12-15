@@ -56,7 +56,7 @@ Texture2D* Upscaling::SelectD3D11Hudless()
 		if (!fb.SRV)
 			return nullptr;
 		winrt::com_ptr<ID3D11Resource> fbResource;
-		fb.SRV->GetResource(fbResource.put());
+		REX::W32::AsReal(fb.SRV)->GetResource(fbResource.put());
 		winrt::com_ptr<ID3D11Texture2D> fbTexture;
 		if (!fbResource || FAILED(fbResource->QueryInterface(IID_PPV_ARGS(fbTexture.put()))) || !fbTexture)
 			return nullptr;
@@ -165,7 +165,7 @@ ID3D11Resource* Upscaling::CaptureHudlessColor()
 	if (!fb.SRV)
 		return nullptr;
 
-	return CopyHudlessColor(fb.SRV) ? HudlessResource() : nullptr;
+	return CopyHudlessColor(REX::W32::AsReal(fb.SRV)) ? HudlessResource() : nullptr;
 }
 
 void Upscaling::PrepareFrameGeneration(ID3D11Resource* a_hudlessColor)

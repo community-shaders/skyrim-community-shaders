@@ -27,9 +27,9 @@ namespace DCLF::SkinPartitions
 		                                                     nullptr;
 		std::uint32_t mask = 0;
 		for (std::uint32_t i = 0; i < partition->numPartitions && i < kMaxSkinPartitions; ++i) {
-			if (shown && !shown[i].editorVisible)
+			if (shown && !shown[i].visible)
 				continue;
-			const std::uint32_t lodByte = partition->partitions[i].pad42 & 0xFF;
+			const std::uint32_t lodByte = partition->partitions[i].lodCategory;
 			if (lodByte <= 2 && kPartitionLodTable[a_lodRow * 3 + lodByte])
 				mask |= 1u << i;
 		}

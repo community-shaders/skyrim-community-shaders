@@ -71,6 +71,7 @@
 #include "Utils/Switches.h"
 #include "VanillaBinding.h"
 #include "Vram/DxvkMemory.h"
+#include "Wind.h"
 
 #ifdef TRACY_ENABLE
 static thread_local std::vector<TracyCZoneCtx> s_tracyPerfZones;
@@ -112,6 +113,18 @@ namespace
 			logger::info("{}: shaders compile in the background, on demand (no startup precompile)", a_switch);
 		}
 	}
+}
+
+void State::DispatchSceneTransitions()
+{
+	// Never invalidate caches between shadow and world passes in one frame.
+	if (!sceneTransitionFrame.IsNewFrame(frameCount) || isLoadingMenuOpen == dispatchedLoading)
+		return;
+
+	// The adopted snapshot's menu state, so the transition falls on the frame that draws it.
+	dispatchedLoading = isLoadingMenuOpen;
+	logger::debug("Dispatching loading menu {} on frame {}", dispatchedLoading ? "open" : "close", frameCount);
+	Feature::ForEachLoadedFeature("OnSceneTransitionReset", [this](Feature* feature) { feature->OnSceneTransitionReset(dispatchedLoading); });
 }
 
 void State::UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass)
@@ -199,7 +212,7 @@ void State::OnShadowMaskDraw(ID3D11ShaderResourceView* a_shadowMap)
 		globals::features::skylighting.CaptureShadowCascadeSRV(a_shadowMap);
 }
 
-void State::Draw()
+void State::Draw(bool a_isCompute)
 {
 	ZoneScoped;
 	// The draw's shader and pixel descriptor, so a capture tells the engine's draws apart.
@@ -250,7 +263,8 @@ void State::Draw()
 			truePBR.SetShaderResources(context);
 		}
 
-		if (globals::features::treeWind.loaded) {
+		// Dispatches keep the last graphics shader in currentShader, and their compute shaders read no wind
+		if (globals::features::treeWind.loaded && !a_isCompute) {
 			ZoneScopedN("TreeWind::SetShaderResources");
 			globals::features::treeWind.SetShaderResources(context);
 		}
@@ -269,6 +283,10 @@ void State::Draw()
 				}
 			}
 		}
+
+		// SetDirtyStates also runs for dispatches, and currentShader keeps the last graphics technique
+		if (currentShader && !a_isCompute)
+			Feature::ApplyDrawHooks();
 
 		if (globals::features::performanceOverlay.loaded && globals::features::performanceOverlay.IsOverlayVisible())
 			Debug();
@@ -943,7 +961,7 @@ void State::CheckCoreSettingsChanged()
 	coreSettingsChanged = current != saved;
 }
 
-bool State::SaveCoreSettings(std::span<const std::string_view> paths)
+bool State::SaveCoreSettings(std::span<const std::string_view> paths, bool force)
 {
 	if (savedCore.is_null())
 		return false;
@@ -954,7 +972,7 @@ bool State::SaveCoreSettings(std::span<const std::string_view> paths)
 		if (!current.contains(pointer))
 			continue;
 		const auto& value = current.at(pointer);
-		if (!savedCore.contains(pointer) || savedCore.at(pointer) != value)
+		if (force || !savedCore.contains(pointer) || savedCore.at(pointer) != value)
 			patch[pointer] = value;
 	}
 	if (patch.empty())
@@ -1496,7 +1514,7 @@ void State::CheckTypedUAVLoadSupport()
 	static const FormatEntry kFormats[] = {
 		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "Dynamic Cubemaps (envCapture/Raw/Position) — non-HDR" },
 		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "Dynamic Cubemaps (HDR), Skylighting outProbeArray" },
-		{ DXGI_FORMAT_R16G16B16A16_UNORM, "R16G16B16A16_UNORM", "Grass Collision (collisionTexture)" },
+		{ DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", "Grass Collision (collisionTexture)" },
 		{ DXGI_FORMAT_R16G16_UNORM, "R16G16_UNORM", "Terrain Shadows (RWTexShadowHeights)" },
 		{ DXGI_FORMAT_R8G8B8A8_UNORM, "R8G8B8A8_UNORM", "HDR Display UI brightness (uiTexture)" },
 		{ DXGI_FORMAT_R8_UINT, "R8_UINT", "Skylighting accumulation frames (outAccumFramesArray)" },
@@ -1557,7 +1575,7 @@ void State::SetupResources()
 
 	// Grab main texture to get resolution
 	D3D11_TEXTURE2D_DESC texDesc{};
-	renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&texDesc);
+	REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&texDesc);
 
 	pPerf = nullptr;
 	globals::d3d::context->QueryInterface(__uuidof(ID3DUserDefinedAnnotation), pPerf.put_void());
@@ -1659,6 +1677,7 @@ void State::ModifyShaderLookup(RE::BSShader::Type a_shaderType, uint& a_vertexDe
 					a_pixelDescriptor &= ~(uint32_t)SIE::ShaderCache::LightingShaderFlags::AdditionalAlphaMask;
 				}
 
+				// Improved snow is unsupported (forced off in Reset), and Lighting.hlsl has no SNOW permutation.
 				a_pixelDescriptor &= ~((uint32_t)SIE::ShaderCache::LightingShaderFlags::Snow);
 
 				if (deferred->deferredPass || a_forceDeferred)
@@ -1854,7 +1873,11 @@ void State::UpdateSharedData(bool a_inWorld)
 		lighting.directional.intensity = core.dirLightFade * core.sunlightScale;
 		lighting.directional.alpha = lighting.directional.intensity;
 
-		data.DirLightDirection = { -core.dirLightDirection.x, -core.dirLightDirection.y, -core.dirLightDirection.z, 0.0f };
+		// Menu frames reach this while a load has the sun light torn down; a zero direction would normalize to NaN in shaders.
+		if (core.dirLightDirection.SqrLength() == 0.0f)
+			data.DirLightDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
+		else
+			data.DirLightDirection = { -core.dirLightDirection.x, -core.dirLightDirection.y, -core.dirLightDirection.z, 0.0f };
 		data.DirLightDirection.Normalize();
 
 		data.CameraData = Util::GetCameraData();
@@ -1935,6 +1958,8 @@ void State::UpdateSharedData(bool a_inWorld)
 		data.AmbientSHB = { dalcSH.b.c0, dalcSH.b.c1[0], dalcSH.b.c1[1], dalcSH.b.c1[2] };
 
 		data.HDRData = globals::features::hdrDisplay.GetSharedDataHDR();
+
+		Wind::Update();
 
 		for (auto* feature : Feature::GetFeatureList())
 			if (feature->loaded)

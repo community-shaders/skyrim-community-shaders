@@ -27,7 +27,7 @@ namespace DCLF
 				continue;
 			engine.push_back(desc);
 			// Cascades draw with ShadowmapCascadeRasterizerFix's clones, each with its own bias.
-			for (std::uint32_t cascade = 0; cascade < ShadowmapRasterizerFix::CascadeCount(); ++cascade) {
+			for (std::uint32_t cascade = 0; cascade < ShadowmapRasterizerFix::maxCascades; ++cascade) {
 				auto clone = desc;
 				ShadowmapRasterizerFix::CascadeRasterDesc(clone, cascade);
 				cascades.push_back(clone);
@@ -70,8 +70,6 @@ namespace DCLF
 		(void)EngineRasterStateId(0, 1, 0, 0, kFirstShadowMode + kParabolicShadowMode);
 		const std::uint32_t unclampedState = EngineRasterStateId(0, 1, 0, 0, kFirstShadowMode + kPlainShadowMode);
 		const auto cascadeState = [&](std::uint32_t a_cascade) {
-			if (a_cascade >= ShadowmapRasterizerFix::CascadeCount())
-				return plainState;
 			D3D11_RASTERIZER_DESC desc{};
 			plain->GetDesc(&desc);
 			ShadowmapRasterizerFix::CascadeRasterDesc(desc, a_cascade);
@@ -90,7 +88,7 @@ namespace DCLF
 			// Import before any view draws into it.
 			(void)ImportShadowDepth(index, target);
 			D3D11_TEXTURE2D_DESC desc{};
-			texture->GetDesc(&desc);
+			REX::W32::AsReal(texture)->GetDesc(&desc);
 			for (std::uint32_t slice = 0; slice < desc.ArraySize; ++slice) {
 				if (index == 0) {
 					add(kSunShadowMode, index, slice, 0, desc.Width, desc.Height, cascadeState(slice));
@@ -159,7 +157,7 @@ namespace DCLF
 					if (auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer))
 						if (auto* view = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM].views[0]) {
 							D3D11_DEPTH_STENCIL_VIEW_DESC desc{};
-							view->GetDesc(&desc);
+							REX::W32::AsReal(view)->GetDesc(&desc);
 							i.shadowTargetFormat = desc.Format;
 						}
 					// Caster modes are sun, spot (clamped) and point (paraboloid). No view uses the plain mode.

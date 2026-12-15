@@ -291,8 +291,8 @@ namespace DCLF::Features::ShadowMask::Native
 				secondBiasScale = a_settings.secondBiasScale;
 				// The frame draws the world's masks into the adopted revision's target, whose size the engine's own takes ahead of it at a resize.
 				// A menu scene is drawn into the engine's.
-				static REL::Relocation<const RE::BSGraphics::RenderTargetManager*> targets{ REL::Offset(Address::kRenderTargets) };
-				const auto& live = targets->renderTargetData[kShadowMaskTarget];
+				static REL::Relocation<RE::BSGraphics::RenderTargetManager*> targets{ REL::Offset(Address::kRenderTargets) };
+				const auto& live = targets->GetRenderTargetProperties(kShadowMaskTarget);
 				const auto adopted = ::RenderGraph::Frame::Vars::Adopted(::RenderGraph::Frame::Vars::EngineTargetShapes()).colours[kShadowMaskTarget];
 				const bool world = a_view == View::World;
 				const struct
@@ -305,7 +305,7 @@ namespace DCLF::Features::ShadowMask::Native
 				}
 				vposX = 1.0f / static_cast<float>(mask.width);
 				vposY = 1.0f / static_cast<float>(mask.height);
-				colourFormat = FormatOf(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[kShadowMaskTarget].RTV);
+				colourFormat = FormatOf(REX::W32::AsReal(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[kShadowMaskTarget].RTV));
 				if (!colourFormat) {
 					a_why = "no shadow mask target";
 					return false;

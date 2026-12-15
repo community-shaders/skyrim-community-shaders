@@ -254,13 +254,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		std::vector<std::pair<const RE::BSLight*, float>> out;
 		static const REL::Relocation<const std::int32_t*> shadowFlags{ RELOCATION_ID(510351, 383327) };
 		static const REL::Relocation<const float*> fadeDistance{ RELOCATION_ID(528316, 415264) };
-		if (a_manager.currentlightScheme != RE::INTERFACE_LIGHT_SCHEME::kLoading || *shadowFlags.get() == 0 || !a_manager.shadowSceneNode)
+		if (a_manager.GetSchemeData().currentlightScheme != RE::INTERFACE_LIGHT_SCHEME::kLoading || *shadowFlags.get() == 0 || !a_manager.GetRuntimeData().shadowSceneNode)
 			return out;
 		ShadowCameras::Planes planes;
 		const auto& camera = a_camera.GetRuntimeData2();
 		ShadowCameras::FrustumPlanes(camera.viewFrustum, a_camera.world, planes);
 		std::uint32_t visible = 0;
-		for (const auto& light : a_manager.shadowSceneNode->GetRuntimeData().activeShadowLights) {
+		for (const auto& light : a_manager.GetRuntimeData().shadowSceneNode->GetRuntimeData().activeShadowLights) {
 			if (!light || !light->light || visible >= kMaxShadowSlices)
 				continue;
 			const auto* niLight = light->light.get();
@@ -289,10 +289,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		// behind them, so the engine's draws read the override's (manager +0xB0), which its last render copied into the current data
 		// (AE 0x141482ba0). Over a world, the game's blend replaces the current data each update.
 		const auto* imageSpace = reinterpret_cast<const std::byte*>(RE::ImageSpaceManager::GetSingleton());
-		const auto* override = imageSpace && a_manager.currentlightScheme == RE::INTERFACE_LIGHT_SCHEME::kLoading ?
+		const auto* override = imageSpace && a_manager.GetSchemeData().currentlightScheme == RE::INTERFACE_LIGHT_SCHEME::kLoading ?
 		                           *reinterpret_cast<const float* const*>(imageSpace + 0xB0) :
 		                           nullptr;
-		auto in = SampleSceneInputs(a_manager.shadowSceneNode, a_camera, a_previous, override ? &override[6] : nullptr);
+		auto in = SampleSceneInputs(a_manager.GetRuntimeData().shadowSceneNode, a_camera, a_previous, override ? &override[6] : nullptr);
 		in.shadowMaps = a_shadowMaps;
 		in.closestPoint = SortsByClosestPoint(a_manager);
 		in.shadowDimmers = ShadowLightDimmers(a_manager, a_camera);
@@ -1799,7 +1799,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (!node)
 				return;
 			if (auto* switchNode = netimmerse_cast<RE::NiSwitchNode*>(node)) {
-				const auto index = switchNode->index;
+				const auto index = switchNode->GetSwitchRuntimeData().index;
 				if (index >= 0 && static_cast<std::size_t>(index) < node->GetChildren().size())
 					Walk(node->GetChildren()[static_cast<std::uint16_t>(index)].get(), a_camera, a_planes, a_group, a_out, a_groups);
 				return;
@@ -2230,14 +2230,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 	{
 		if (GetLocalMapQueue().pending)
 			QueueLocalMapPrograms();
-		RE::BSSpinLockGuard locker(a_manager->lock);
-		const auto scheme = static_cast<std::int32_t>(a_manager->currentlightScheme);
+		RE::BSSpinLockGuard locker(a_manager->GetRuntimeData().lock);
+		const auto scheme = static_cast<std::int32_t>(a_manager->GetSchemeData().currentlightScheme);
 		static const REL::Relocation<bool (*)(void*)> uiShowing{ RELOCATION_ID(79939, 82076) };
 		if ((scheme != a_scheme && a_scheme != 0) || !uiShowing(RE::UI::GetSingleton()))
 			return 0;
-		if (scheme < 0 || scheme >= static_cast<std::int32_t>(std::size(a_manager->menuObjects)))
+		auto& native = GetNative();
+		if (scheme < 0 || scheme >= static_cast<std::int32_t>(native.schemeRenders.size()))
 			return 0;
-		auto* root = a_manager->menuObjects[scheme].get();
+		auto* root = a_manager->GetMenuObjects()[scheme].get();
 		if (!root)
 			return 0;
 		// The journal's scheme (0) has no 3D scene, and no menu pushes scheme 5 (the light scheme push, AE 0x1409738f0, has callers for 0 to
@@ -2254,15 +2255,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		static const REL::Relocation<void (*)(RE::MenuLight*)> addLightChain{ RELOCATION_ID(51876, 52749) };
 		static const REL::Relocation<void (*)(RE::ShadowSceneNode*, RE::BSLight*)> addLight{ RELOCATION_ID(99707, 106341) };
 		static const REL::Relocation<void (*)(RE::ShadowSceneNode*, RE::BSCullingProcess*)> updateLights{ RELOCATION_ID(99701, 106335) };
-		if (static_cast<std::uint32_t>(scheme) < a_manager->menuLights.size())
-			if (auto* light = a_manager->menuLights[scheme]) {
+		if (static_cast<std::uint32_t>(scheme) < a_manager->GetSchemeData().menuLights.size())
+			if (auto* light = a_manager->GetSchemeData().menuLights[scheme]) {
 				if (light->last)
 					addLightChain(light->last);
-				addLight(a_manager->shadowSceneNode, light->light.get());
+				addLight(a_manager->GetRuntimeData().shadowSceneNode, light->light.get());
 			}
 		RE::NiUpdateData update{};
 		root->Update(update);
-		auto* camera = a_camera ? a_camera : a_manager->camera.get();
+		auto* camera = a_camera ? a_camera : a_manager->GetRuntimeData().camera.get();
 		if (!camera)
 			camera = RE::Main::WorldRootCamera();
 		if (!camera)
@@ -2277,7 +2278,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		updateLights(RE::BSShaderManager::State::GetSingleton().shadowSceneNode[1], a_manager->cullingProcess);
 
 		// The draw half: the colour pass from the scene graph into CS's frame.
-		auto& native = GetNative();
 		// Scheme 4 with its depth pass renders the shadow lights' maps (RenderShadowsAndDepth); otherwise they are plain lights of their passes.
 		const bool shadowMaps = scheme == 4 && a_keepDepth;
 		const auto in = SampleInputs(*a_manager, *camera, native.previous, shadowMaps);
@@ -2525,7 +2525,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (!node)
 				return;
 			if (auto* switchNode = netimmerse_cast<RE::NiSwitchNode*>(node)) {
-				const auto index = switchNode->index;
+				const auto index = switchNode->GetSwitchRuntimeData().index;
 				if (index >= 0 && static_cast<std::size_t>(index) < node->GetChildren().size())
 					CopyMembranes(node->GetChildren()[static_cast<std::uint16_t>(index)].get(), a_seen, a_out);
 				return;

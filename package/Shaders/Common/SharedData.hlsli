@@ -538,7 +538,7 @@ namespace SharedData
 		float4 wetParams;
 	};
 
-	struct HorizonFixSettings
+	struct ExtendedHorizonSettings
 	{
 		float farWaterDistance;
 		float3 pad;
@@ -566,7 +566,7 @@ namespace SharedData
 
 		// GENERAL
 		uint enabled;  //
-		float pad;
+		uint directionalLightEnabled;
 		float vanillaMix;
 
 		// WORLD
@@ -697,7 +697,7 @@ namespace SharedData
 		ExponentialHeightFogSettings NSCB(SharedData, exponentialHeightFogSettings);
 		TruePBRSettings NSCB(SharedData, truePBRSettings);
 		SkinData NSCB(SharedData, skinData);
-		HorizonFixSettings NSCB(SharedData, horizonFixSettings);
+		ExtendedHorizonSettings NSCB(SharedData, extendedHorizonSettings);
 		PhysSkyData NSCB(SharedData, physSkyData);
 		RainRefractionSettings NSCB(SharedData, rainRefractionSettings);
 		ViewAtmosphereSettings NSCB(SharedData, viewAtmosphereSettings);
@@ -724,7 +724,7 @@ namespace SharedData
 	ORG_SHARED_ALIAS(FeatureData, SharedData, ExponentialHeightFogSettings, exponentialHeightFogSettings)
 	ORG_SHARED_ALIAS(FeatureData, SharedData, TruePBRSettings, truePBRSettings)
 	ORG_SHARED_ALIAS(FeatureData, SharedData, SkinData, skinData)
-	ORG_SHARED_ALIAS(FeatureData, SharedData, HorizonFixSettings, horizonFixSettings)
+	ORG_SHARED_ALIAS(FeatureData, SharedData, ExtendedHorizonSettings, extendedHorizonSettings)
 	ORG_SHARED_ALIAS(FeatureData, SharedData, PhysSkyData, physSkyData)
 	ORG_SHARED_ALIAS(FeatureData, SharedData, RainRefractionSettings, rainRefractionSettings)
 	ORG_SHARED_ALIAS(FeatureData, SharedData, ViewAtmosphereSettings, viewAtmosphereSettings)

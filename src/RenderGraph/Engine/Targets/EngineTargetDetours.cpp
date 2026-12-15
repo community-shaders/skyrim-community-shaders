@@ -254,11 +254,11 @@ namespace RenderGraph::Engine::Targets
 		// the swap chain. They get the set's handles back.
 		auto& framebuffer = ColourData(kFramebuffer);
 		const auto& framebufferRecord = state.colours[kFramebuffer];
-		if (framebuffer.texture != framebufferRecord.texture.handle.get())
+		if (REX::W32::AsReal(framebuffer.texture) != framebufferRecord.texture.handle.get())
 			ReleaseField(framebuffer.texture);
-		if (framebuffer.RTV != framebufferRecord.rtv.handle.get())
+		if (REX::W32::AsReal(framebuffer.RTV) != framebufferRecord.rtv.handle.get())
 			ReleaseField(framebuffer.RTV);
-		if (framebuffer.SRV != framebufferRecord.srv.handle.get())
+		if (REX::W32::AsReal(framebuffer.SRV) != framebufferRecord.srv.handle.get())
 			ReleaseField(framebuffer.SRV);
 		for (std::uint32_t i = 0; i < kColourSlots; ++i) {
 			const auto& record = state.colours[i];

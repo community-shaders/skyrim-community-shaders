@@ -260,11 +260,11 @@ namespace
 	};
 
 	/** @brief ComputeProgram adds the common defines, as Util::CompileShader does. */
-	std::vector<std::pair<std::wstring, std::wstring>> CompositeDefines(bool a_interior)
+	std::vector<std::pair<std::wstring, std::wstring>> CompositeDefines(bool a_interior, bool a_ssgiSpecular)
 	{
 		const auto wide = [](const char* a_text) { return a_text ? std::wstring(a_text, a_text + std::strlen(a_text)) : std::wstring(); };
 		std::vector<std::pair<std::wstring, std::wstring>> defines;
-		for (const auto& [name, value] : Deferred::CompositeDefines(a_interior))
+		for (const auto& [name, value] : Deferred::CompositeDefines(a_interior, a_ssgiSpecular))
 			defines.emplace_back(wide(name), wide(value));
 		return defines;
 	}
@@ -274,7 +274,8 @@ struct ORGDeferredComposite::Impl
 {
 	std::shared_ptr<Shared> shared;
 	// Queued at Setup. Hot reload swaps their pipelines in place (RenderGraphRuntime::RequestShaderReload).
-	RenderGraph::Programs::Fixed<ComputeProgram> exterior, interior;
+	// By interior, then by Screen Space GI's specular, which a setting switches without a new revision.
+	std::array<std::array<RenderGraph::Programs::Fixed<ComputeProgram>, 2>, 2> programs;
 	org::OwnedDescriptorBinding sampler;
 	DCLF::GpuTextures::Binding null;
 	// What SetFrame last saw, which the declared client's key reads. The engine targets are stable slots.
@@ -294,12 +295,16 @@ struct ORGDeferredComposite::Impl
 
 	void QueuePrograms()
 	{
-		const auto queue = [](bool a_interior) {
+		const auto queue = [](bool a_interior, bool a_ssgiSpecular) {
 			return RenderGraph::Programs::Queue("DeferredComposite",
-				ComputeProgram::Desc{ .source = kShader, .constantWords = ShaderBindings::Words<CompositeBlock>(), .defines = CompositeDefines(a_interior) });
+				ComputeProgram::Desc{ .source = kShader, .constantWords = ShaderBindings::Words<CompositeBlock>(), .defines = CompositeDefines(a_interior, a_ssgiSpecular) });
 		};
-		exterior = queue(false);
-		interior = queue(true);
+		for (const bool interior : { false, true }) {
+			programs[interior][false] = queue(interior, false);
+			// Without Screen Space GI the two are the same program.
+			if (globals::features::screenSpaceGI.loaded)
+				programs[interior][true] = queue(interior, true);
+		}
 	}
 
 	/** @brief The main target and the inputs' producers of a_frame. */
@@ -427,7 +432,7 @@ struct ORGDeferredComposite::Impl
 			if (!null)
 				Fatal("the null descriptor could not be made");
 		}
-		const auto program = (frame.interior ? interior : exterior).Get();
+		const auto program = programs[frame.interior][frame.ssgiSpecular].Get();
 		auto& cached = byNormals[normals];
 		if (cached && cached->program == program && cached->groupsX == frame.groupsX && cached->groupsY == frame.groupsY) {
 			shared->execution.store(cached, std::memory_order_release);

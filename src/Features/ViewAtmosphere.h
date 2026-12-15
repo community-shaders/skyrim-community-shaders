@@ -17,7 +17,7 @@ public:
 	std::string GetName() override { return "Atmosphere and Fog"; }
 	std::string GetShortName() override { return "ViewAtmosphere"; }
 	std::string GetDisplayName() override { return T("feature.view_atmosphere.name", "Atmosphere and Fog"); }
-	std::string_view GetCategory() const override { return FeatureCategories::kLighting; }
+	std::string_view GetCategory() const override { return FeatureCategories::kSky; }
 	bool IsCore() const override { return true; }
 	bool IsAlwaysEnabled() const override { return true; }
 	/** @brief Describes the shared volume and its quality controls. */
@@ -211,4 +211,5 @@ private:
 	bool prepared = false;
 	bool ready = false;
 	uint32_t lastFrame = UINT32_MAX;
+	bool heldAcrossMap = false;  ///< lastFrame was advanced through map frames; validated on the first frame after the map closes
 };

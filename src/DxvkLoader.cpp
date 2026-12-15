@@ -80,7 +80,7 @@ namespace DxvkLoader
 				return viaLoader;
 			if (viaLoader != direct)
 				logger::warn("[DXVK] GetProcAddress({}) is interposed: it returns {} in {} instead of DXVK's {}; calling DXVK directly",
-					a_name, fmt::ptr(viaLoader), viaLoader ? ModuleNameAt(viaLoader) : "<null>", fmt::ptr(direct));
+					a_name, static_cast<const void*>(viaLoader), viaLoader ? ModuleNameAt(viaLoader) : "<null>", static_cast<const void*>(direct));
 			return direct;
 		}
 

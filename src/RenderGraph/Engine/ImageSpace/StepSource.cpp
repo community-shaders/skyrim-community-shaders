@@ -89,7 +89,7 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			const auto& native = NativeSteps::Get();
 			// The engine's flow copy set its source in the shadow state before its DispatchComputeShader call.
-			return native.flowSource ? native.flowSource : Shadow().CSTexture[0];
+			return native.flowSource ? native.flowSource : REX::W32::AsReal(Shadow().CSTexture[0]);
 		}
 
 		void StepConstants(Pending& a_pending, std::vector<std::shared_ptr<const void>>& a_blocks, const Spec* a_spec, std::size_t a_effect, bool a_compute)

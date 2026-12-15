@@ -153,7 +153,7 @@ namespace DCLF
 			logger::info(
 				"[DCLF] light rooms {}: {} {} '{}' at ({:.0f} {:.0f} {:.0f}) r {:.0f} strict {} fade {:.2f}: engine rooms {} portals {} graph {}; "
 				"holding {}; {}; first seen at selection {} with {} graph rooms, {} engine rooms{}",
-				probe.selections, a_shadow ? "shadow" : "plain", fmt::ptr(a_light), name ? name : "", at.x, at.y, at.z, data.radius.x, a_light->portalStrict,
+				probe.selections, a_shadow ? "shadow" : "plain", static_cast<const void*>(a_light), name ? name : "", at.x, at.y, at.z, data.radius.x, a_light->portalStrict,
 				data.fade, RoomSetText(engine), a_light->portals.size(), a_light->portalGraph == graph ? "this" : "other", RoomSetText(holding), walk,
 				seen.selection, seen.graphRooms, seen.engineRooms, differ ? " <- DIFFERS" : "");
 			++lines;

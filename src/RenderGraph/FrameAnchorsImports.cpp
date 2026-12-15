@@ -115,14 +115,14 @@ namespace FrameAnchors
 			desc.channels = 1;
 			if (a_target.views[0]) {
 				D3D11_DEPTH_STENCIL_VIEW_DESC view{};
-				a_target.views[0]->GetDesc(&view);
+				REX::W32::AsReal(a_target.views[0])->GetDesc(&view);
 				desc.hasDSV = true;
 				desc.dsvFormat = rhi::helpers::ToRHI(view.Format);
 				desc.format = desc.dsvFormat;
 			}
 			if (a_target.depthSRV) {
 				D3D11_SHADER_RESOURCE_VIEW_DESC view{};
-				a_target.depthSRV->GetDesc(&view);
+				REX::W32::AsReal(a_target.depthSRV)->GetDesc(&view);
 				desc.hasSRV = true;
 				desc.srvFormat = rhi::helpers::ToRHI(view.Format);
 			}
@@ -727,8 +727,8 @@ namespace FrameAnchors
 		if (!renderer)
 			return {};
 		const auto target = renderer->GetRuntimeData().renderTargets[index];
-		return Import(target.texture, fmt::format("cs.engine.target.{}", index),
-			[&](const D3D11_TEXTURE2D_DESC& a_desc) { return DescribeColour(a_desc, target.SRV, target.RTV, target.UAV); }, a_caller);
+		return Import(REX::W32::AsReal(target.texture), fmt::format("cs.engine.target.{}", index),
+			[&](const D3D11_TEXTURE2D_DESC& a_desc) { return DescribeColour(a_desc, REX::W32::AsReal(target.SRV), REX::W32::AsReal(target.RTV), REX::W32::AsReal(target.UAV)); }, a_caller);
 	}
 
 	std::uint32_t EngineDepthOf(ID3D11ShaderResourceView* a_view)
@@ -762,8 +762,8 @@ namespace FrameAnchors
 		if (!texture)
 			return nullptr;
 		RE::BSGraphics::DepthStencilData target{};
-		target.texture = texture.get();
-		target.depthSRV = a_view;
+		target.texture = REX::W32::AsW32(texture.get());
+		target.depthSRV = REX::W32::AsW32(a_view);
 		return ImportTexture(a_id, { .depth = &target }, a_caller);
 	}
 
@@ -773,7 +773,7 @@ namespace FrameAnchors
 			return {};
 		if (a_source.depth) {
 			const auto& depth = *a_source.depth;
-			return Import(depth.texture, std::string(a_id), [&](const D3D11_TEXTURE2D_DESC& a_desc) { return DescribeDepth(depth, a_desc); }, a_caller);
+			return Import(REX::W32::AsReal(depth.texture), std::string(a_id), [&](const D3D11_TEXTURE2D_DESC& a_desc) { return DescribeDepth(depth, a_desc); }, a_caller);
 		}
 		if (a_source.views)
 			return Import(a_source.texture, std::string(a_id), [&](const D3D11_TEXTURE2D_DESC&) { return *a_source.views; }, a_caller);

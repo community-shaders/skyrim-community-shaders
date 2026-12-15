@@ -96,7 +96,7 @@ namespace Testing
 			std::string callers;
 			for (std::size_t i = first + 1; i < count && i <= first + kCallersShown; ++i)
 				callers += fmt::format("{}{}", callers.empty() ? "" : " < ", Name(frames[i]));
-			logger::warn("[PAGEHEAP] bad read of {} at {}, let through; callers: {}", fmt::ptr(address), Name(record.ExceptionAddress), callers.empty() ? "unknown" : callers);
+			logger::warn("[PAGEHEAP] bad read of {} at {}, let through; callers: {}", static_cast<const void*>(address), Name(record.ExceptionAddress), callers.empty() ? "unknown" : callers);
 			return EXCEPTION_CONTINUE_EXECUTION;
 		}
 	}

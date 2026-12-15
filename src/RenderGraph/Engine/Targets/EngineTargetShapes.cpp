@@ -250,15 +250,15 @@ namespace RenderGraph::Engine::Targets
 			if (!renderer)
 				return;
 			D3D11_TEXTURE2D_DESC desc{};
-			if (auto* shadows = DepthData(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS)).texture) {
+			if (auto* shadows = REX::W32::AsReal(DepthData(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS)).texture)) {
 				shadows->GetDesc(&desc);
 				Vars::Set(Vars::EngineShadowMap(), { { desc.Width, desc.Height }, static_cast<std::uint32_t>(desc.Format), desc.ArraySize }, kWriter);
 			}
-			if (auto* cascades = DepthData(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM)).texture) {
+			if (auto* cascades = REX::W32::AsReal(DepthData(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM)).texture)) {
 				cascades->GetDesc(&desc);
 				Vars::Set(Vars::ShadowCascades(), { { desc.Width, desc.Height }, static_cast<std::uint32_t>(desc.Format), desc.ArraySize }, kWriter);
 			}
-			if (auto* cube = CubeData(static_cast<std::uint32_t>(RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS)).texture) {
+			if (auto* cube = REX::W32::AsReal(CubeData(static_cast<std::uint32_t>(RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS)).texture)) {
 				cube->GetDesc(&desc);
 				Vars::Set(Vars::ReflectionCubemap(), { desc.Width }, kWriter);
 			}

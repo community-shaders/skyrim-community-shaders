@@ -328,11 +328,11 @@ namespace DCLF::Draws
 			if (auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)) {
 				const auto& normals = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kREFRACTION_NORMALS];
 				DxvkOrgInteropResourceInfo normalsInfo{};
-				if (normals.texture && normals.RTV && RenderGraphRuntime::Get().DescribeResource(normals.texture, normalsInfo) && normalsInfo.kind == DXVK_ORG_INTEROP_RESOURCE_IMAGE) {
+				if (normals.texture && normals.RTV && RenderGraphRuntime::Get().DescribeResource(REX::W32::AsReal(normals.texture), normalsInfo) && normalsInfo.kind == DXVK_ORG_INTEROP_RESOURCE_IMAGE) {
 					D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
-					normals.RTV->GetDesc(&rtvDesc);
+					REX::W32::AsReal(normals.RTV)->GetDesc(&rtvDesc);
 					D3D11_TEXTURE2D_DESC textureDesc{};
-					normals.texture->GetDesc(&textureDesc);
+					REX::W32::AsReal(normals.texture)->GetDesc(&textureDesc);
 					org::TextureDescription normalsDesc{};
 					normalsDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 					normalsDesc.imageDimensions.push_back({ textureDesc.Width, textureDesc.Height, 0, 0 });
@@ -340,7 +340,7 @@ namespace DCLF::Draws
 					normalsDesc.channels = 4;
 					normalsDesc.hasRTV = true;
 					normalsDesc.rtvFormat = normalsDesc.format;
-					a_state.refractionNormals = ImportImage(a_device, normals.texture, normalsInfo.image, normalsDesc, "DCLF refraction normals");
+					a_state.refractionNormals = ImportImage(a_device, REX::W32::AsReal(normals.texture), normalsInfo.image, normalsDesc, "DCLF refraction normals");
 					a_state.refractionFormat = a_state.refractionNormals ? rtvDesc.Format : DXGI_FORMAT_UNKNOWN;
 				}
 				if (!a_state.refractionNormals)
@@ -358,8 +358,8 @@ namespace DCLF::Draws
 			DxvkOrgInteropResourceInfo info{};
 			D3D11_TEXTURE2D_DESC textureDesc{};
 			if (mask.texture)
-				mask.texture->GetDesc(&textureDesc);
-			if (!mask.texture || textureDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM || !RenderGraphRuntime::Get().DescribeResource(mask.texture, info) ||
+				REX::W32::AsReal(mask.texture)->GetDesc(&textureDesc);
+			if (!mask.texture || textureDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM || !RenderGraphRuntime::Get().DescribeResource(REX::W32::AsReal(mask.texture), info) ||
 				info.kind != DXVK_ORG_INTEROP_RESOURCE_IMAGE) {
 				logger::warn("[DCLF] the shadow mask (kSHADOW_MASK) is not an RGBA8 image (format {}); the colour pass does not declare it", static_cast<int>(textureDesc.Format));
 				return;
@@ -372,7 +372,7 @@ namespace DCLF::Draws
 			// Declared so there is a barrier after the engine's mask draws.
 			maskDesc.hasSRV = true;
 			maskDesc.srvFormat = maskDesc.format;
-			a_state.shadowMask = ImportImage(a_device, mask.texture, info.image, maskDesc, "DCLF shadow mask");
+			a_state.shadowMask = ImportImage(a_device, REX::W32::AsReal(mask.texture), info.image, maskDesc, "DCLF shadow mask");
 		}
 
 		/** @brief The HZB, from the depth pyramid's producer. Without one, culling stays frustum-only with no phase 2 passes. */
@@ -1208,7 +1208,7 @@ namespace DCLF
 		if (!renderer)
 			return false;
 		const auto& data = renderer->GetDepthStencilData().depthStencils[a_target];
-		return ImportDepthTexture(a_index, data.texture, data.views[0], a_target);
+		return ImportDepthTexture(a_index, REX::W32::AsReal(data.texture), REX::W32::AsReal(data.views[0]), a_target);
 	}
 
 	bool ShadowEngine::ImportOcclusionTarget(std::uint32_t a_view, ID3D11Texture2D*& a_texture, ID3D11DepthStencilView*& a_dsv)
@@ -1233,9 +1233,9 @@ namespace DCLF
 		if (!renderer)
 			return false;
 		const auto& data = renderer->GetDepthStencilData().depthStencils[target];
-		a_texture = data.texture;
-		a_dsv = data.views[0];
-		return ImportDepthTexture(OcclusionDepthTarget(a_view), data.texture, data.views[0], target);
+		a_texture = REX::W32::AsReal(data.texture);
+		a_dsv = REX::W32::AsReal(data.views[0]);
+		return ImportDepthTexture(OcclusionDepthTarget(a_view), REX::W32::AsReal(data.texture), REX::W32::AsReal(data.views[0]), target);
 	}
 
 	bool ShadowEngine::ImportDepthTexture(std::uint32_t a_index, ID3D11Texture2D* a_texture, ID3D11DepthStencilView* a_view, std::uint32_t a_label,

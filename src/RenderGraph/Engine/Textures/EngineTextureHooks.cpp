@@ -97,8 +97,8 @@ namespace RenderGraph::Engine::Textures
 					Created created;
 					if (Create(info, created)) {
 						if (auto* block = NewBlock()) {
-							block->texture = static_cast<ID3D11Texture2D*>(created.texture.detach());
-							block->resourceView = created.view.detach();
+							block->texture = REX::W32::AsW32(static_cast<ID3D11Texture2D*>(created.texture.detach()));
+							block->resourceView = REX::W32::AsW32(created.view.detach());
 							*a_out = block;
 							return S_OK;
 						}
@@ -139,8 +139,8 @@ namespace RenderGraph::Engine::Textures
 								bytes[0x1C] = 1;
 								bytes[0x1D] = static_cast<std::uint8_t>(a_format);
 								*reinterpret_cast<std::uint32_t*>(bytes + 0x20) = 1;
-								block->texture = static_cast<ID3D11Texture2D*>(created.texture.detach());
-								block->resourceView = created.view.detach();
+								block->texture = REX::W32::AsW32(static_cast<ID3D11Texture2D*>(created.texture.detach()));
+								block->resourceView = REX::W32::AsW32(created.view.detach());
 								return block;
 							}
 						}

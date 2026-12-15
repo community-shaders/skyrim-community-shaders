@@ -27,7 +27,11 @@ namespace Snapshot
 			a_core.dalc[11] = transform.translate.z;
 
 			auto* shadowSceneNode = shaderManager->shadowSceneNode[0];
-			const auto* light = skyrim_cast<RE::NiDirectionalLight*>(shadowSceneNode->GetRuntimeData().sunLight->light.get());
+			// A load tears the sun light down: the block keeps its defaults, a zero direction among them.
+			const auto* sunLight = shadowSceneNode ? shadowSceneNode->GetRuntimeData().sunLight : nullptr;
+			const auto* light = sunLight ? skyrim_cast<RE::NiDirectionalLight*>(sunLight->light.get()) : nullptr;
+			if (!light)
+				return;
 			const auto& lightData = light->GetLightRuntimeData();
 			const auto& linearLighting = globals::features::linearLighting;
 			a_core.dirLightColor = lightData.diffuse;

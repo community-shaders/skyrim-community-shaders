@@ -142,14 +142,14 @@ namespace DCLF
 				auto& colours = renderer->GetRuntimeData().renderTargets;
 				for (std::size_t i = 0; i < std::size(colours) && i < table.colours.size(); ++i)
 					if (!(table.colours[i] == s_seen.colours[i])) {
-						textures.NoteViewChanged(colours[i].SRV);
-						textures.NoteViewChanged(colours[i].SRVCopy);
+						textures.NoteViewChanged(REX::W32::AsReal(colours[i].SRV));
+						textures.NoteViewChanged(REX::W32::AsReal(colours[i].SRVCopy));
 					}
 				auto& depths = renderer->GetDepthStencilData().depthStencils;
 				for (std::size_t i = 0; i < std::size(depths) && i < table.depths.size(); ++i)
 					if (!(table.depths[i] == s_seen.depths[i])) {
-						textures.NoteViewChanged(depths[i].depthSRV);
-						textures.NoteViewChanged(depths[i].stencilSRV);
+						textures.NoteViewChanged(REX::W32::AsReal(depths[i].depthSRV));
+						textures.NoteViewChanged(REX::W32::AsReal(depths[i].stencilSRV));
 					}
 			}
 			s_seen = table;

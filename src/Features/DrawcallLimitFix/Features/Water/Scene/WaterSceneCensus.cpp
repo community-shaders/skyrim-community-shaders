@@ -88,9 +88,10 @@ namespace DCLF::Features::Water::WaterScene
 			const auto* node = a_mirror.Node(a_geometry);
 			const auto* parent = node ? a_mirror.Node(node->parent) : nullptr;
 			const auto& c = a_entry.classification;
-			logger::info("[DCLF] water scene: '{}' under '{}' (reference '{}', geometry {}): {}, flags {:#x}, stencil bit {:#x}, surface {:#x} hint {}, "
-						 "stencil pass {:#x}, {}",
-				node && node->name ? node->name : "", parent && parent->name ? parent->name : "", a_reference ? a_reference : "", fmt::ptr(a_geometry),
+			logger::info(
+				"[DCLF] water scene: '{}' under '{}' (reference '{}', geometry {}): {}, flags {:#x}, stencil bit {:#x}, surface {:#x} hint {}, "
+				"stencil pass {:#x}, {}",
+				node && node->name ? node->name : "", parent && parent->name ? parent->name : "", a_reference ? a_reference : "", static_cast<const void*>(a_geometry),
 				kPlacementNames[static_cast<std::size_t>(a_entry.placement)], c.waterFlags, c.stencilBit, c.surfaceDescriptor, c.surfaceHint, c.stencilPass,
 				kRefusalNames[static_cast<std::size_t>(c.refusal)]);
 		}

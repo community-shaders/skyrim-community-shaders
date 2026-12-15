@@ -402,8 +402,8 @@ void CloudShadows::SetupResources()
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
 		D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
 
-		reflections.texture->GetDesc(&texDesc);
-		reflections.SRV->GetDesc(&srvDesc);
+		REX::W32::AsReal(reflections.texture)->GetDesc(&texDesc);
+		REX::W32::AsReal(reflections.SRV)->GetDesc(&srvDesc);
 
 		texDesc.Format = srvDesc.Format = DXGI_FORMAT_R8_UNORM;
 		cubemapMipLevels = texDesc.MipLevels;
@@ -419,7 +419,7 @@ void CloudShadows::SetupResources()
 			}
 
 			for (int face = 0; face < 6; ++face) {
-				reflections.cubeSideRTV[face]->GetDesc(&rtvDesc);
+				REX::W32::AsReal(reflections.cubeSideRTV[face])->GetDesc(&rtvDesc);
 				rtvDesc.Format = texDesc.Format;
 				DX::ThrowIfFailed(device->CreateRenderTargetView(texCloudShadowLayers[layer]->resource.get(), &rtvDesc, &cloudShadowLayerRTVs[layer][face]));
 				Util::SetResourceName(cloudShadowLayerRTVs[layer][face], "CloudShadows::Layer[%d] RTV[%d]", layer, face);

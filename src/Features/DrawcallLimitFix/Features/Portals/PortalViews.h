@@ -361,10 +361,10 @@ namespace DCLF
 		std::string RoomLabel(const void* a_room) const;
 		/** @brief Adds a line to the dump being taken. */
 		template <class... A>
-		void Note(fmt::format_string<A...> a_format, A&&... a_args)
+		void Note(std::format_string<A...> a_format, A&&... a_args)
 		{
 			if (dump.active)
-				dump.lines.push_back(fmt::format(a_format, std::forward<A>(a_args)...));
+				dump.lines.push_back(std::format(a_format, std::forward<A>(a_args)...));
 		}
 
 		/**

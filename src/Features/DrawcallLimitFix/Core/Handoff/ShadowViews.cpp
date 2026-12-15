@@ -273,7 +273,7 @@ namespace DCLF
 			view.focus = a_focus;
 			auto* accumulator = a_descriptor.shaderAccumulator.get();
 			view.accumulator = accumulator;
-			const auto* accumulatorData = accumulator ? accumulator->GetRuntimeData() : nullptr;
+			const auto* accumulatorData = accumulator ? &accumulator->GetRuntimeData() : nullptr;
 			// The selection made every focus descriptor's accumulator before the list is built (PrepareFocusAccumulators).
 			view.renderMode = accumulatorData ? static_cast<std::uint32_t>(accumulatorData->renderMode) : 0u;
 			view.renderTarget = static_cast<std::uint32_t>(a_descriptor.renderTarget);

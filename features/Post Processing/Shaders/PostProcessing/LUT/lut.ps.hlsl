@@ -12,7 +12,7 @@
 struct LUTConstants
 {
 	float3 InputMin;
-	float pad;
+	float Strength;
 	float3 InputMax;
 	int LutType;
 };
@@ -48,6 +48,7 @@ float4 main(FullscreenTriangleVSOutput input) : SV_Target
 	else TexLut.GetDimensions(dims.x, dims.y);
 
 	float3 color = TexColor[tid].rgb;
+	const float3 original = color;
 	[branch] if (Lut.LutType == 0)
 	{
 		float luma = Color::RGBToLuminance(color);
@@ -104,6 +105,8 @@ float4 main(FullscreenTriangleVSOutput input) : SV_Target
 
 		color = biLerp(lutSamples, lerpFactors);
 	}
+
+	color = lerp(original, color, saturate(Lut.Strength));
 
 	return float4(color, 1);
 }

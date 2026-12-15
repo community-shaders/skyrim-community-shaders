@@ -25,20 +25,20 @@ void ENBEffect::Execute()
 
 	// Engine target fields can be tripwire handles: effects and DXVK take the wrapped objects.
 	auto textureOriginal = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-	textureOriginal.SRV = RenderGraph::Engine::Tripwire::Unwrap(textureOriginal.SRV);
+	textureOriginal.SRV = REX::W32::AsW32(RenderGraph::Engine::Tripwire::Unwrap(textureOriginal.SRV));
 
 	if (!textureOriginal.SRV) {
 		return;
 	}
 
 	// Execute with: input (16bit HDR), output (10bit SDR), temp (10bit SDR)
-	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), textureOriginal.SRV, *textureSDRTemp, *textureSDRTemp2);
+	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), REX::W32::AsReal(textureOriginal.SRV), *textureSDRTemp, *textureSDRTemp2);
 
 	if (executed && !inOutput) {
 		textureManager.SwapTextures("TextureSDRTemp", "TextureSDRTemp2");
 	} else if (!executed) {
 		// Side-target-only sequences leave TextureSDRTemp holding an earlier frame, so fall back to this one
-		EffectManager::GetSingleton().CopyTexture(textureOriginal.SRV, textureSDRTemp->rtv.get(), false);
+		EffectManager::GetSingleton().CopyTexture(REX::W32::AsReal(textureOriginal.SRV), textureSDRTemp->rtv.get(), false);
 	}
 }
 

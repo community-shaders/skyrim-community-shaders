@@ -201,11 +201,22 @@ namespace RenderGraph::Engine::Tripwire
 	IUnknown* WrappedObject(IUnknown* a_object);
 
 	template <class T>
+		requires std::is_base_of_v<IUnknown, T>
 	T* Unwrap(T* a_object)
 	{
 		if (!a_object || !IsHandle(a_object))
 			return a_object;
 		return static_cast<T*>(UnwrapObject(const_cast<IUnknown*>(static_cast<const IUnknown*>(a_object))));
+	}
+
+	/** @brief The same for an engine field, which CommonLib types as its own REX::W32 twin of the D3D11 interface. */
+	template <class T>
+		requires(!std::is_base_of_v<IUnknown, T>)
+	auto* Unwrap(T* a_object)
+	{
+		auto* real = REX::W32::AsReal(const_cast<std::remove_const_t<T>*>(a_object));
+		using Real = std::remove_pointer_t<decltype(real)>;
+		return Unwrap(static_cast<std::conditional_t<std::is_const_v<T>, const Real, Real>*>(real));
 	}
 
 	/** @brief Makes a texture in place of a device handle's CreateTexture2D. False lets the call go on to the wrapped device. */

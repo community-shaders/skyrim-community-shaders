@@ -152,8 +152,7 @@ These mod checks are spread across CS today. The batch leads move the ones their
 - Left: `src/Features/Effects11/ENBExtender.cpp` (KiENBExtender and KiLoader). It needs their module handles to patch imports,
   and its KiLoader prompt hook must be in place before kPostLoad, when the registry is filled.
 
-Not candidates: checks for tools rather than mods (RenderDoc, usvfs, Steam, dxcompiler, NVPerf), and HorizonFix's check for
-its own companion DLL.
+Not candidates: checks for tools rather than mods (RenderDoc, usvfs, Steam, dxcompiler, NVPerf).
 
 ## Native input and motion interpolation
 

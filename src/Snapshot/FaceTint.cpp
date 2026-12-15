@@ -137,9 +137,7 @@ namespace Snapshot::FaceTint
 			}
 			if (const char* why = RenderGraph::Engine::ImageSpace::BuildTintRows(a_job + kJobParam, bake->rows))
 				RenderGraph::Fatal("face tint", fmt::format("a face tint job's rows: {}", why));
-			// The manager is the object at this address (CommonLib's GetSingleton reads it as a pointer).
-			static REL::Relocation<const RE::BSGraphics::RenderTargetManager*> managerAt{ REL::RelocationID(524970, 411451) };
-			const auto& properties = managerAt->renderTargetData[RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT];
+			const auto& properties = RE::BSGraphics::RenderTargetManager::GetSingleton()->GetRenderTargetProperties(RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT);
 			auto* renderer = globals::game::renderer;
 			auto* source = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT].texture;
 			if (!source)
