@@ -25,7 +25,8 @@ namespace TreeShapes
 		constexpr float kRetrySeconds = 5.0f;
 		// LOD8 and LOD16 shapes have a world scale of 8 and 16, LOD4 shapes 4
 		constexpr float kFarRingScale = 6.0f;
-		// Leaf pieces are grouped through a grid of the cells their boxes cover, cells this share of the crown radius
+		// Leaf pieces are grouped through a grid of the cells their boxes cover; a cell is as wide as most pieces
+		// (the 90th percentile), but at least this share of the crown radius
 		constexpr float kGroupCell = 0.16f;
 		// A group wider than this many crown radii spans several trees; its pieces then bend one by one
 		constexpr float kMaxTreeWidth = 2.5f;
@@ -710,7 +711,13 @@ namespace TreeShapes
 			const auto overlaps = [](const Piece& a_a, const Piece& a_b) {
 				return a_a.minX <= a_b.maxX && a_b.minX <= a_a.maxX && a_a.minY <= a_b.maxY && a_b.minY <= a_a.maxY;
 			};
-			const float groupCell = std::max(kGroupCell * crownRadius, 1.0f);
+			// Cells about as wide as most pieces: big pieces then cover a few cells, not dozens, and small leaves
+			// still get small cells
+			std::vector<float> widths(pieces.size());
+			std::ranges::transform(pieces, widths.begin(), [](const Piece& a_piece) { return std::max(a_piece.maxX - a_piece.minX, a_piece.maxY - a_piece.minY); });
+			const auto typicalWidth = widths.begin() + widths.size() * 9 / 10;
+			std::ranges::nth_element(widths, typicalWidth);
+			const float groupCell = std::max(std::clamp(widths.empty() ? 0.0f : *typicalWidth, kGroupCell * crownRadius, kMaxTreeWidth * crownRadius), 1.0f);
 			const auto groupCellOf = [groupCell](float a_value) { return static_cast<int>(std::floor(a_value / groupCell)); };
 			std::unordered_map<int64_t, std::vector<uint32_t>> cells;
 			std::vector<uint32_t> widePieces;
