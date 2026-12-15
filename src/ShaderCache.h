@@ -523,7 +523,7 @@ namespace SIE
 		enum class ClaimResult
 		{
 			CacheHit,  // Already compiled and its bytes kept; use the returned blob
-			Claimed,   // Claimed as Pending; caller must compile and call AddCompletedShader
+			Claimed,   // The caller must get it from the store, which compiles what it lacks, and call AddCompletedShader
 			Failed     // Previous attempt failed; skipped until invalidation drops the entry
 		};
 		std::pair<ClaimResult, winrt::com_ptr<ID3DBlob>> ClaimCompilation(const std::string& key);

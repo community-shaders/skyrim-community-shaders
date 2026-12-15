@@ -2356,7 +2356,9 @@ namespace SIE
 						logger::debug("Shader already compiled; using cache: {}", key);
 						return { ClaimResult::CacheHit, entry.blob };
 					}
-					break;  // Compiled, its bytes not kept: the store gives them back
+					// Compiled, its bytes not kept: the store gives them back. The entry stays Completed, since the task that compiled
+					// it may not be counted yet and would count as failed if it read Pending.
+					return { ClaimResult::Claimed, nullptr };
 				}
 				if (entry.status == ShaderCompilationTask::Status::Failed) {
 					return { ClaimResult::Failed, nullptr };
@@ -3651,6 +3653,8 @@ namespace SIE
 
 		bool shouldLogCompletion = false;
 		double completionTimeMs = 0.0;
+		uint64_t completedCount = 0;
+		uint64_t failedCount = 0;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		// Snapshot of the counters latched under the lock at the moment completion is
 		// detected, so the emitted event reflects that exact state — not whatever a
@@ -3672,7 +3676,6 @@ namespace SIE
 				logger::debug("Compiling Task succeeded: {}", key);
 				completedTasks++;
 			} else {
-				logger::debug("Compiling Task failed: {}", key);
 				failedTasks++;
 			}
 			completedPriorityWeight += static_cast<uint64_t>(task.GetPriority()) + 1;
@@ -3709,6 +3712,8 @@ namespace SIE
 				completionTime.store(now.QuadPart, std::memory_order_relaxed);
 				completionTimeMs = static_cast<double>(now.QuadPart - lastReset.QuadPart) * 1000.0 / frequency.QuadPart;
 				shouldLogCompletion = true;
+				completedCount = completedTasks.load(std::memory_order_relaxed);
+				failedCount = failedTasks.load(std::memory_order_relaxed);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 				completedSnapshot = completedTasks.load(std::memory_order_relaxed);
 				failedSnapshot = failedTasks.load(std::memory_order_relaxed);
@@ -3721,9 +3726,13 @@ namespace SIE
 			tasksInProgress.erase(task);
 		}
 
+		// Every failure the player sees counted has a line here, also one no compile error explains.
+		if (!compiled)
+			logger::error("Shader task counted as failed (its state is {}): {}", magic_enum::enum_name(cache.GetShaderStatus(key)), key);
+
 		// Log completion outside the lock
 		if (shouldLogCompletion) {
-			logger::info("Compilation completed in {} ms", GetHumanTime(completionTimeMs));
+			logger::info("Compilation completed in {}: {} built or loaded, {} failed", GetHumanTime(completionTimeMs), completedCount, failedCount);
 			Util::FinishShaderStoreBatch("shader compilation");
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
