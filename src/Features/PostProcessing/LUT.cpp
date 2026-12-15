@@ -242,7 +242,13 @@ LUT::LoadedLut LUT::LoadLutFile(const std::string& requestedPath)
 			.MostDetailedMip = 0,
 			.MipLevels = 1 }
 	};
-	loaded.tex2D->CreateSRV(srvDesc);
+	try {
+		loaded.tex2D->CreateSRV(srvDesc);
+	} catch (const std::exception& e) {
+		loaded.tex2D.reset();
+		fail(e.what());
+		return loaded;
+	}
 	loaded.type = loaded.tex2D->desc.Height == 1 ? 0 : 2;
 	return loaded;
 }
