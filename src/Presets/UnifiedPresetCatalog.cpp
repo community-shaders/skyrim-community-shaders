@@ -349,14 +349,21 @@ std::vector<std::string> UnifiedPresetCatalog::GetConflictingPacks(const std::st
 	const auto own = sceneFootprints.find(id);
 	if (own == sceneFootprints.end())
 		return result;
-	// A CS or Effects 11 pack replaces the active pack rather than conflicting with it.
-	const auto* pack = FindPack(id);
-	const auto& replaced = pack && !pack->IsPipelineNeutral() ? activePackId : id;
+	// A CS or Effects 11 pack replaces the active pack; a neutral one is refused instead (ConflictsWithActivePack).
 	for (const auto& other : enabledScenePackIds)
-		if (const auto found = sceneFootprints.find(other); other != id && other != replaced && found != sceneFootprints.end() &&
+		if (const auto found = sceneFootprints.find(other); other != id && other != activePackId && found != sceneFootprints.end() &&
 															PresetActivation::Conflicts(own->second, found->second))
 			result.push_back(other);
 	return result;
+}
+
+bool UnifiedPresetCatalog::ConflictsWithActivePack(const std::string& id) const
+{
+	const auto* pack = FindPack(id);
+	const auto own = sceneFootprints.find(id);
+	const auto active = sceneFootprints.find(activePackId);
+	return pack && pack->IsPipelineNeutral() && own != sceneFootprints.end() && active != sceneFootprints.end() &&
+	       PresetActivation::Conflicts(own->second, active->second);
 }
 
 std::string UnifiedPresetCatalog::DescribeConflicts(const std::vector<std::string>& ids) const
@@ -826,7 +833,7 @@ void UnifiedPresetCatalog::ReleaseAllArtwork()
 bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Current, bool replaceConflicts)
 {
 	auto* pack = FindPack(id);
-	if (!pack || !pack->valid)
+	if (!pack || !pack->valid || ConflictsWithActivePack(id))
 		return false;
 	const auto conflicts = GetConflictingPacks(id);
 	if (!conflicts.empty() && !replaceConflicts)

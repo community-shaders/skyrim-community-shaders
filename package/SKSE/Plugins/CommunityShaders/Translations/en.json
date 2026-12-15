@@ -5161,6 +5161,7 @@
     "menu.presets.compat_cs_minor_short": "Made for CS {required}",
     "menu.presets.compat_features_missing": "Missing required feature(s): {features}",
     "menu.presets.compat_plugins_missing": "Made with plugin(s) not in your load order: {plugins}",
+    "menu.presets.conflict_active": "Cannot be applied: it sets values the active preset sets differently.",
     "menu.presets.conflict_disabled": "Enabling this preset will disable:",
     "menu.presets.cs_layer_note": "Applying makes this pack's CS Presets the active scene layer, replacing the previous pack's.",
     "menu.presets.cs_stack_note": "Applying adds this pack's CS Presets to the scene layer alongside the active preset. Presets that set the same settings differently are disabled first.",

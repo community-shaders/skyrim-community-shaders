@@ -147,9 +147,12 @@ public:
 	std::vector<std::filesystem::path> GetActivePackRoots() const;
 	/** @brief Whether a pack's scene, form or Effects 11 payload is enabled. */
 	bool IsScenePackEnabled(const std::string& id) const;
-	/** @brief Enabled scene packs that set an address this pack sets differently. The active pack is left out
-	 *  for a CS or Effects 11 pack, which replaces it instead. */
+	/** @brief Enabled scene packs, other than the active one, that set an address this pack sets differently.
+	 *  A CS or Effects 11 pack replaces the active pack; a pipeline-neutral one is refused (ConflictsWithActivePack). */
 	std::vector<std::string> GetConflictingPacks(const std::string& id) const;
+	/** @brief Whether a pipeline-neutral pack sets an address the active pack sets differently. Applying it is
+	 *  refused, since it must never disable the pack that owns the pipeline. */
+	bool ConflictsWithActivePack(const std::string& id) const;
 	/** @brief "Applying this preset will disable ...:" followed by one line per pack name, for an apply confirmation. */
 	std::string DescribeConflicts(const std::vector<std::string>& ids) const;
 
@@ -174,7 +177,8 @@ public:
 	 *  A CS or Effects 11 pack replaces the active pack and drops the Baseline of every other such pack. A
 	 *  pipeline-neutral pack stacks its scene layer beside the active pack without changing the pipeline, and a
 	 *  Baseline-only pack leaves the scene packs untouched. Refused while it conflicts with an enabled pack unless
-	 *  replaceConflicts, which disables those packs once the pack is known to apply. */
+	 *  replaceConflicts, which disables those packs once the pack is known to apply. A pipeline-neutral pack that
+	 *  conflicts with the active pack is always refused. */
 	bool ApplyPack(const std::string& id, bool saveEffects11Current = true, bool replaceConflicts = false);
 
 	/** @brief Turns a scene pack off: removes its Baseline overwrites and reverts the boot toggles it set, switches an
