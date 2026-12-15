@@ -5115,7 +5115,6 @@
     "menu.presets.compat_plugins_missing": "Создано с плагинами, которых нет в вашем порядке загрузки: {plugins}",
     "menu.presets.cs_layer_note": "При применении пресеты CS этого пакета становятся активным слоем сцены, заменяя пресеты предыдущего пакета.",
     "menu.presets.disable": "Отключить пресет",
-    "menu.presets.disable_tooltip": "Выключает этот пресет. Настройки сцен и правки форм возвращаются к вашим собственным, а пресет Effects 11 переключается на Оригинальный.",
     "menu.presets.effects11_library_description": "Пресет библиотеки Effects11",
     "menu.presets.empty": "Пресеты не найдены. Положите пакеты в папку Presets, установите пресеты Effects 11 или экспортируйте из Менеджера сцен.",
     "menu.presets.filter_all": "Все",
