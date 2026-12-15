@@ -2525,7 +2525,8 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::OMSetBlendState(ID3D11BlendState* a_state, const FLOAT a_factor[4], UINT a_sampleMask)
 	{
-		TW_FOREIGN(OMSetBlendState, OMSetBlendState(ForeignDraws::Plain(a_state), a_factor, a_sampleMask));
+		if (auto* const twForeign = ForeignDraws::For(Detail::ThroughPatches(_ReturnAddress()), false))
+			return ForeignDraws::SetBlendState(twForeign, ForeignDraws::Plain(a_state), a_factor, a_sampleMask);
 		std::lock_guard guard(bindings.lock);
 		bindings.blend.copy_from(a_state);
 		for (int i = 0; i < 4; ++i)

@@ -74,6 +74,12 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	/** @brief A foreign OMSetRenderTargets on a_context: handle render targets become the overlay target, a handle depth view none. */
 	void SetRenderTargets(ID3D11DeviceContext* a_context, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth);
 
+	/**
+	 * @brief A foreign OMSetBlendState on a_context. While the overlay is the target, a blend that layers colour but leaves the
+	 * target's alpha alone also writes its coverage, since the overlay is laid over the frame by its alpha.
+	 */
+	void SetBlendState(ID3D11DeviceContext* a_context, ID3D11BlendState* a_state, const FLOAT a_factor[4], UINT a_sampleMask);
+
 	/** @brief A foreign ClearState on a_context: cleared, then the overlay target bound again. */
 	void ClearState(ID3D11DeviceContext* a_context);
 

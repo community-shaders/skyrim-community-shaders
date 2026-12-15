@@ -46,6 +46,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			bool poisoned = false; // the open list binds a null shader, input layout or geometry buffer (PoisonList)
 			std::vector<std::pair<ID3D11Resource*, UINT>> maps;  // maps open on the deferred context
 			std::string firstCaller;
+			winrt::com_ptr<ID3D11BlendState> blend;  // as the plugin bound it (ApplyBlend)
+			std::array<float, 4> blendFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
+			UINT sampleMask = 0xffffffffu;
+			bool onOverlay = true;  // render target 0 is the overlay
 
 			// Under lock: the owner sets them at its boundary, the presenting thread reads them.
 			std::mutex lock;
@@ -227,6 +231,67 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			a_context->RSSetViewports(1, &viewport);
 		}
 
+		/**
+		 * @brief a_blend as the overlay needs it. A back buffer's alpha is never read, so a plugin's blend may leave it alone, but the
+		 * overlay is laid over the frame by its alpha: colour blended by the source's alpha has to add its coverage too, or it is
+		 * transparent. Returns a_blend itself when it writes alpha or does not layer colour that way.
+		 */
+		winrt::com_ptr<ID3D11BlendState> WithCoverage(const winrt::com_ptr<ID3D11BlendState>& a_blend)
+		{
+			if (!a_blend)
+				return a_blend;
+			static std::mutex s_lock;
+			static std::vector<std::pair<winrt::com_ptr<ID3D11BlendState>, winrt::com_ptr<ID3D11BlendState>>> s_made;  // D3D11 shares equal states, so few
+			std::lock_guard guard(s_lock);
+			for (const auto& [given, made] : s_made)
+				if (given == a_blend)
+					return made;
+			D3D11_BLEND_DESC desc{};
+			a_blend->GetDesc(&desc);
+			auto& target = desc.RenderTarget[0];
+			const bool layers = target.BlendEnable && target.DestBlend == D3D11_BLEND_INV_SRC_ALPHA && target.BlendOp == D3D11_BLEND_OP_ADD;
+			const bool keepsAlpha = !(target.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_ALPHA) ||
+			                        (target.SrcBlendAlpha == D3D11_BLEND_ZERO && target.DestBlendAlpha == D3D11_BLEND_ONE);
+			auto made = a_blend;
+			if (layers && keepsAlpha) {
+				target.SrcBlendAlpha = D3D11_BLEND_ONE;
+				target.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+				target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+				target.RenderTargetWriteMask |= D3D11_COLOR_WRITE_ENABLE_ALPHA;
+				winrt::com_ptr<ID3D11BlendState> state;
+				if (SUCCEEDED(Device()->CreateBlendState(&desc, state.put())))
+					made = std::move(state);
+			}
+			s_made.emplace_back(a_blend, made);
+			return made;
+		}
+
+		/** @brief Binds the plugin's blend for the target bound now: plugins bind the two in either order. */
+		void ApplyBlend(ID3D11DeviceContext* a_context, const ThreadRecord& a_record)
+		{
+			a_context->OMSetBlendState((a_record.onOverlay ? WithCoverage(a_record.blend) : a_record.blend).get(), a_record.blendFactor.data(), a_record.sampleMask);
+		}
+
+		/** @brief The state a list starts with, after FinishCommandList or ClearState. */
+		void ResetBlend(ThreadRecord& a_record)
+		{
+			a_record.blend = nullptr;
+			a_record.blendFactor.fill(1.0f);
+			a_record.sampleMask = 0xffffffffu;
+			a_record.onOverlay = true;
+		}
+
+		bool IsOverlay(ID3D11RenderTargetView* a_view)
+		{
+			if (!a_view)
+				return false;
+			winrt::com_ptr<ID3D11Resource> resource;
+			a_view->GetResource(resource.put());
+			auto& overlay = GetState().overlay;
+			std::lock_guard guard(overlay.lock);
+			return resource && resource.get() == static_cast<ID3D11Resource*>(overlay.texture.get());
+		}
+
 		ThreadRecord* Record()
 		{
 			if (t_record)
@@ -401,12 +466,33 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 				views[i] = a_views[i];
 		}
 		a_context->OMSetRenderTargets(count, a_views ? views.data() : nullptr, a_depth && IsHandle(a_depth) ? nullptr : a_depth);
+		auto* const record = t_record.get();
+		if (!record)
+			return;
+		if (const bool onOverlay = IsOverlay(views[0]); std::exchange(record->onOverlay, onOverlay) != onOverlay && record->blend)
+			ApplyBlend(a_context, *record);
+	}
+
+	void SetBlendState(ID3D11DeviceContext* a_context, ID3D11BlendState* a_state, const FLOAT a_factor[4], UINT a_sampleMask)
+	{
+		auto* const record = t_record.get();
+		if (!record)
+			return a_context->OMSetBlendState(a_state, a_factor, a_sampleMask);
+		record->blend.copy_from(a_state);
+		if (a_factor)
+			std::copy_n(a_factor, 4, record->blendFactor.begin());
+		else
+			record->blendFactor.fill(1.0f);
+		record->sampleMask = a_sampleMask;
+		ApplyBlend(a_context, *record);
 	}
 
 	void ClearState(ID3D11DeviceContext* a_context)
 	{
 		a_context->ClearState();
 		BindOverlay(a_context);
+		if (auto* const record = t_record.get())
+			ResetBlend(*record);
 	}
 
 	bool Map(const void* a_caller, ID3D11Resource* a_resource, UINT a_subresource, D3D11_MAP a_type, UINT a_flags, D3D11_MAPPED_SUBRESOURCE* a_out,
@@ -454,6 +540,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			if (FAILED(record->context->FinishCommandList(FALSE, list.put())))
 				list = nullptr;
 			BindOverlay(record->context.get());
+			ResetBlend(*record);
 		}
 		bool drew = record->drew && list;
 		if (record->poisoned && drew) {
@@ -609,7 +696,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			std::array<NativeSlot, 3> slots;
 			int newest = -1;   // the texture shown, or none
 			int pending = -1;  // the texture the side device is writing
-			std::vector<ID3D11CommandList*> composed;  // the lists the newest or pending texture holds, for change detection only
+			std::vector<winrt::com_ptr<ID3D11CommandList>> composed;  // the lists newest or pending shows; held, as a freed list's address is reused
 			bool failed = false;                       // a ring texture could not be made: no overlay from then on
 		};
 
@@ -747,13 +834,9 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 					ring.newest = finished;
 			}
 		}
-		std::vector<ID3D11CommandList*> current;
-		current.reserve(lists.size());
-		for (const auto& list : lists)
-			current.push_back(list.get());
-		if (current == ring.composed)
+		if (lists == ring.composed)
 			return;
-		if (current.empty()) {
+		if (lists.empty()) {
 			// Nothing to show; a texture still being written is dropped when it finishes.
 			ring.newest = -1;
 			ring.composed.clear();
@@ -829,7 +912,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		ring.pending = target;
 		static std::once_flag s_firstCompose;
 		std::call_once(s_firstCompose, [&] { logger::info("[ORG] foreign draws: the first native overlay texture ({}x{}), drawn by CS's ImGui frame", width, height); });
-		ring.composed = std::move(current);
+		ring.composed = std::move(lists);
 	}
 
 	bool HasNativeOverlay()
