@@ -7,6 +7,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
 #include "Features/DrawcallLimitFix/Features/Grass/GrassLayout.h"
 #include "Features/DrawcallLimitFix/Features/Grass/Grass.h"
+#include "GrassShared/GrassFrame.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include <ORGModuleServices/GrowableBufferTypes.h>
@@ -78,6 +79,8 @@ namespace DCLF::Features::Grass
 		// the same render sends the same pair.
 		float timeBase = 0.0f, prevTimeBase = 0.0f;
 		std::uint32_t timeFrame = ~0u;
+		GrassShared::WindFrame wind;  // stepped with them
+		bool windy = false;           // wind is in use
 		bool owned = false;
 		bool smallStart = false;  // CS_DCLF_TABLE_START=small: the tables start and stay small (no floors in Require)
 		std::uint32_t bindingGeneration = ~0u;

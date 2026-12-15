@@ -14,6 +14,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "Features/GrassCollision.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Uploads.h"
@@ -133,6 +134,21 @@ namespace DCLF::Features::Grass
 			a_wind[3] = 0.0f;
 		}
 
+		void WriteWind(const GrassTables& a_tables, DrawRow& a_row)
+		{
+			if (!a_tables.windy)
+				return;
+			const auto& wind = a_tables.wind;
+			a_row.wind.constants = wind.constants;
+			std::copy_n(wind.stormTime, 2, a_row.wind.stormTime);
+			a_row.wind.enabled = 1;
+			a_row.windVector[2] *= wind.swayScale;
+			if (wind.followShared) {
+				std::copy_n(wind.direction, 2, a_row.windVector);
+				a_row.windVector[3] = 1.0f;
+			}
+		}
+
 		// The sun as SetupGeometry reads it, from ShadowSceneNode 0's sun light.
 		void SampleLight(DrawRow& a_row)
 		{
@@ -166,7 +182,7 @@ namespace DCLF::Features::Grass
 			for (std::uint32_t c = 0; c < 3; ++c)
 				a_row.eye[c] = Taken(kCameraPosition + c);
 			auto& cull = a_row.cull;
-			cull.minPixelSize = settings.MinPixelSize;
+			cull.edgeFadeFraction = settings.EnableEdgeFade ? std::clamp(settings.EdgeFadeFraction, 0.0f, 1.0f) : 0.0f;
 			cull.fullDetailPx = settings.FullDetailPixelSize;
 			cull.minKeep = std::clamp(settings.MinDensity, 0.0f, 1.0f);
 			cull.fadeBand = 0.15f;
@@ -176,9 +192,9 @@ namespace DCLF::Features::Grass
 			const float top = Taken(kCameraTop);
 			cull.projScale = top > 0.0f ? static_cast<float>(screenHeight) / (2.0f * top) : 0.0f;
 			cull.maxDistSq = maxDistance * maxDistance;
-			cull.edgeFadeStart = std::clamp(settings.EdgeFadeStart, 0.0f, 1.0f);
 			cull.alphaParam1 = Taken(kAlphaParams);
-			cull.alphaParam2 = Taken(kAlphaParams + 1);
+			// Grass Optimizations ends the engine's fade at its own render distance.
+			cull.alphaParam2 = settings.valid ? maxDistance : Taken(kAlphaParams + 1);
 			cull.invisibleFadeCull = settings.InvisibleFadeCull;
 			cull.simpleShadingPx = std::max(0.0f, settings.SimpleShadingPixelSize);
 			const float collision = std::max(0.0f, settings.CollisionDistance);
@@ -281,7 +297,12 @@ namespace DCLF::Features::Grass
 			}
 		}
 
-		const SetupPrograms::Compute kCullProgram{ "DCLF grass cull", [] { return ComputeProgram::Desc{ .source = kGrassCullShader, .constantWords = kGrassCullConstantWords }; } };
+		const SetupPrograms::Compute kCullProgram{ "DCLF grass cull", [] {
+			ComputeProgram::Desc desc{ .source = kGrassCullShader, .constantWords = kGrassCullConstantWords };
+			if (globals::features::grassCollision.loaded)
+				desc.defines.emplace_back(L"GRASS_WIND", L"");
+			return desc;
+		} };
 		const SetupPrograms::Compute kArgsProgram{ "DCLF grass arguments", [] { return ComputeProgram::Desc{ .source = kGrassArgsShader, .constantWords = kGrassArgsConstantWords }; } };
 
 		std::shared_ptr<void> Setup(const Api::SceneResourcesSetup& a_setup)
@@ -498,7 +519,12 @@ namespace DCLF::Features::Grass
 				const float now = WindTimeBase();
 				a_tables.prevTimeBase = last == ~0u ? now : a_tables.timeBase;
 				a_tables.timeBase = now;
+				// Grass Optimizations' cull applies the grass wind, so without it grass keeps the engine's.
+				const float eye[3]{ Taken(kCameraPosition), Taken(kCameraPosition + 1), Taken(kCameraPosition + 2) };
+				a_tables.wind = {};
+				a_tables.windy = GrassShared::Settings().valid && GrassShared::StepWind(eye, a_tables.timeBase - a_tables.prevTimeBase, a_tables.wind);
 			}
+			WriteWind(a_tables, row);
 			row.timeBase = a_tables.timeBase;
 			row.prevTimeBase = a_tables.prevTimeBase;
 			row.fadeNow = a_mirror.FadeClock();

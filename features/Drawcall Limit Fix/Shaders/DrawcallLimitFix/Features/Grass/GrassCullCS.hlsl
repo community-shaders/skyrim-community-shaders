@@ -8,6 +8,12 @@
 #include "DrawcallLimitFix/CullEye.hlsli"
 #include "ORGModuleServices/HzbTest.hlsli"
 
+// With Grass Collision only, which ships the include.
+#ifdef GRASS_WIND
+#	define GRASS_WIND_FROM_ROW
+#	include "GrassCollision/GrassWind.hlsli"
+#endif
+
 // Must match GrassCullConstants (Features/Grass/GrassTables.h).
 cbuffer GrassCullConstants : register(b0)
 {
@@ -57,6 +63,15 @@ static const uint kCountsOffset = 64;
 static const uint kRowInstanceSlots = 56;
 static const uint kRowTimeBase = 80;
 static const uint kRowCull = 256;
+static const uint kRowWind = 384;  // GrassInstances::WindRow
+
+#ifdef GRASS_WIND
+float GustSample(uint a_index)
+{
+	ByteAddressBuffer draw = ResourceDescriptorHeap[DrawIndex];
+	return asfloat(draw.Load(kRowWind + 32 + a_index * 4));
+}
+#endif
 
 static const float kPi = 3.1415926535897932;
 static const float kTau = 6.2831853071795864;
@@ -156,12 +171,38 @@ float2 Halfs(uint a_word)
 	return float2(f16tof32(a_word & 0xFFFF), f16tof32(a_word >> 16));
 }
 
+#ifdef GRASS_WIND
+// The storm waves repeat every 200 pi of their timer (kStormTimerWrap in GrassCollision.h). Wrapped to +/-100 pi, where sin is precise.
+float2 StormTimers(float2 a_timers)
+{
+	const float wrap = 200.0 * kPi;
+	return a_timers - wrap * round(a_timers / wrap);
+}
+
+// The wind's constants from the draw row. GustSample reads the gust table there when an instance needs it.
+void LoadGrassWind(ByteAddressBuffer a_draw)
+{
+	const float4 a = asfloat(a_draw.Load4(kRowWind));
+	const float4 b = asfloat(a_draw.Load4(kRowWind + 16));
+	const float3 c = asfloat(a_draw.Load3(kRowWind + 288));
+	Gust = a.x;
+	Flutter = a.y;
+	FlutterPhase = a.z;
+	FlutterPrevPhase = a.w;
+	FrontParams = b.xyz;
+	RippleScale = b.w;
+	StormWave = c.x;
+	StormVariation = c.y;
+	GustPrevSeconds = c.z;
+}
+#endif
+
 // The cull's frame values (GrassInstances::CullRow).
 struct Cull
 {
-	float MinPixelSize, FullDetailPx, MinKeep, FadeBand;
+	float EdgeFadeFraction, FullDetailPx, MinKeep, FadeBand;
 	float CostBias, CostBiasStart, ProjScale, MaxDistSq;
-	float EdgeFadeStart, AlphaParam1, AlphaParam2, InvisibleFadeCull;
+	float AlphaParam1, AlphaParam2, InvisibleFadeCull;
 	float SimpleShadingPx, CollisionDistSq, MidLodPx, FarLodPx;
 	float LodBandPx;
 	uint Flags;
@@ -177,7 +218,7 @@ Cull LoadCull(ByteAddressBuffer a_draw)
 	const float4 d = asfloat(a_draw.Load4(kRowCull + 48));
 	const uint4 e = a_draw.Load4(kRowCull + 64);
 	Cull cull;
-	cull.MinPixelSize = a.x;
+	cull.EdgeFadeFraction = a.x;
 	cull.FullDetailPx = a.y;
 	cull.MinKeep = a.z;
 	cull.FadeBand = a.w;
@@ -185,7 +226,6 @@ Cull LoadCull(ByteAddressBuffer a_draw)
 	cull.CostBiasStart = b.y;
 	cull.ProjScale = b.z;
 	cull.MaxDistSq = b.w;
-	cull.EdgeFadeStart = c.x;
 	cull.AlphaParam1 = c.y;
 	cull.AlphaParam2 = c.z;
 	cull.InvisibleFadeCull = c.w;
@@ -378,12 +418,13 @@ uint Tier(Cull a_cull, float a_projPx, float a_dither, uint a_bucketFlags)
 
 	// The density thinning. The fade band scales with the density, so fewer fading instances are kept.
 	const float pxScale = lerp(1.0, meshCost, effCostBias);
-	const float effMinPx = cull.MinPixelSize * pxScale;
 	float lodFade = 1.0;
 	const float effFullPx = cull.FullDetailPx * pxScale;
-	bool thinned = projPx < effMinPx;
-	if (!thinned && projPx < effFullPx) {
-		const float t = saturate((effFullPx - projPx) / max(effFullPx - effMinPx, 1e-4));
+	// The minimum density is reached at a two-pixel radius, before the mesh cost bias.
+	const float minDensityPx = 2.0 * pxScale;
+	bool thinned = false;
+	if (projPx < effFullPx) {
+		const float t = saturate((effFullPx - projPx) / max(effFullPx - minDensityPx, 1e-4));
 		const float keep = lerp(1.0, cull.MinKeep, t);
 		const float h = RandFloat(rand.x);
 		const float cutoff = keep * (1.0 + cull.FadeBand);
@@ -396,13 +437,15 @@ uint Tier(Cull a_cull, float a_projPx, float a_dither, uint a_bucketFlags)
 	}
 
 	// The edge of the cost-biased distance, the engine's distance fade, and the spawn fade-in.
-	const float maxDist = sqrt(effMaxDistSq);
-	const float edgeStart = maxDist * cull.EdgeFadeStart;
-	const float edgeFade = saturate((maxDist - dist) / max(maxDist - edgeStart, 1e-4));
-	const float distFade = 1.0 - saturate((length(clip.xyz) - cull.AlphaParam1) / cull.AlphaParam2);
+	float distFade = 1.0 - saturate((length(clip.xyz) - cull.AlphaParam1) / cull.AlphaParam2);
+	if (cull.EdgeFadeFraction > 0.0) {
+		const float edge = cull.AlphaParam2 * abs(dScale);
+		const float fadeRange = edge * cull.EdgeFadeFraction;
+		distFade = min(distFade, 1.0 - saturate((dist - (edge - fadeRange)) / max(fadeRange, 1e-4)));
+	}
 	const float4 times = asfloat(draw.Load4(kRowTimeBase));  // timeBase, prevTimeBase, fadeNow, fadeInTimeRcp
 	const float spawnFade = saturate((times.z - spawnStart) * times.w);
-	const float fade = distFade * spawnFade * lodFade * edgeFade;
+	const float fade = distFade * spawnFade * lodFade;
 	// Also a fade the alpha test discards everywhere, at the vertex stage's unorm16 precision.
 	const float storedFade = round(saturate(fade) * 65535.0) / 65535.0;
 	if (fade <= cull.InvisibleFadeCull || storedFade < asfloat(buckets.Load(bucketBase + 44)) - 1e-3) {
@@ -417,7 +460,15 @@ uint Tier(Cull a_cull, float a_projPx, float a_dither, uint a_bucketFlags)
 	flags |= distSq < cull.CollisionDistSq ? kFrameCollision : 0u;
 	flags |= cull.SimpleShadingPx > 0.0 && projPx < cull.SimpleShadingPx ? kFrameSimpleShading : 0u;
 	RWByteAddressBuffer frames = ResourceDescriptorHeap[FrameIndex];
-	const uint wind = f32tof16(WindScalar(basis, times.x * wavePeriod)) | (f32tof16(WindScalar(basis, times.y * wavePeriod)) << 16);
+	float2 wave = float2(WindScalar(basis, times.x * wavePeriod), WindScalar(basis, times.y * wavePeriod));
+#ifdef GRASS_WIND
+	if (draw.Load(kRowWind + 312) != 0) {
+		LoadGrassWind(draw);
+		const float2 stormTime = asfloat(draw.Load2(kRowWind + 304));
+		wave = ApplyGrassWind(wave, localXY, world.xy, dv.xy, StormTimers((times.xy + stormTime) * wavePeriod));
+	}
+#endif
+	const uint wind = f32tof16(wave.x) | (f32tof16(wave.y) << 16);
 	frames.Store2(index * kFrameBytes, uint2(wind, uint(saturate(fade) * 65535.0 + 0.5) | (flags << 16)));
 
 	draws.InterlockedAdd(kTested, 1u, scratch);

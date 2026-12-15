@@ -1,5 +1,7 @@
 #include "GrassFrame.h"
 
+#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+
 namespace GrassShared
 {
 	namespace
@@ -15,6 +17,8 @@ namespace GrassShared
 		// Written by the settings UI and the render thread, read by DCLF: each publish swaps in a whole snapshot.
 		std::atomic<std::shared_ptr<const CullSettings>> settings;
 		std::atomic<std::shared_ptr<const Collision>> collision;
+
+		std::atomic<WindSource> windSource{ nullptr };
 	}
 
 	bool DclfOwned()
@@ -59,6 +63,18 @@ namespace GrassShared
 		if (auto snapshot = settings.load(std::memory_order_acquire))
 			return *snapshot;
 		return {};
+	}
+
+	void SetWindSource(WindSource a_source)
+	{
+		windSource.store(a_source, std::memory_order_release);
+	}
+
+	bool StepWind(const float (&a_eye)[3], float a_waveStep, WindFrame& a_out)
+	{
+		DCLF_ZONE("CS.Grass.StepWind");
+		const auto source = windSource.load(std::memory_order_acquire);
+		return source && source(a_eye, a_waveStep, a_out);
 	}
 
 	void PublishCollision(const Collision& published)

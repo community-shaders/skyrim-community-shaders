@@ -22,6 +22,7 @@
 #include "Deferred.h"
 #include "Features/LightLimitFix.h"
 #include "Features/RainRefraction.h"
+#include "Features/WindFeature.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
@@ -122,7 +123,7 @@ namespace DCLF::Features::Precipitation
 			winrt::com_ptr<ID3D11ShaderResourceView> source;
 			// BSParticleShaderCubeEmitter's values, as Precipitation::Update left them.
 			std::array<float, 16> occlusionProjection{};
-			RE::NiPoint3 cameraOffset, compositeOffset, frameVelocity;
+			RE::NiPoint3 cameraOffset, compositeOffset, frameVelocity, windVelocity;
 			float rotation = 0.0f, cubeSize = 0.0f, density = 0.0f;
 			std::array<RE::NiPoint3, kMaxLayers> instanceOffsets{};
 			float radius = 0.0f;  // the geometry's world bound radius: CS's permutation block's EffectRadius
@@ -203,6 +204,7 @@ namespace DCLF::Features::Precipitation
 			a_out.cameraOffset = emitter->cameraOffsetVector;
 			a_out.compositeOffset = emitter->compositeOffsetVector;
 			a_out.frameVelocity = emitter->frameVelocityVector;
+			a_out.windVelocity = emitter->windVelocity;
 			a_out.rotation = emitter->rotation;
 			a_out.cubeSize = emitter->cubeSize;
 			a_out.density = emitter->density;
@@ -349,12 +351,12 @@ namespace DCLF::Features::Precipitation
 				if (found == kTargets.end())
 					return "a colour target its client does not import";
 				a_frame.colours[i] = static_cast<std::uint8_t>(found - kTargets.begin());
-				a_frame.colourFormats[i] = TargetFormatOf(engineTargets[targets[i]].RTV);
+				a_frame.colourFormats[i] = TargetFormatOf(REX::W32::AsReal(engineTargets[targets[i]].RTV));
 				if (!a_frame.colourFormats[i])
 					return "a colour target with no format";
 			}
 			const auto& depths = renderer->GetDepthStencilData().depthStencils;
-			a_frame.depthFormat = TargetFormatOf(depths[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
+			a_frame.depthFormat = TargetFormatOf(REX::W32::AsReal(depths[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]));
 			if (!a_frame.depthFormat)
 				return "no depth format";
 			a_frame.occlusionMap = Unwrap(depths[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP].depthSRV);
@@ -519,7 +521,11 @@ namespace DCLF::Features::Precipitation
 			return;
 		}
 		// GetRenderPasses' order: each geometry's layers, from the first.
-		for (const auto& fall : captured->falls)
+		for (const auto& taken : captured->falls) {
+			// The shared wind's gusts and shifts, as Hooks.cpp adds them to the engine's draws.
+			Fall fall = taken;
+			if (auto& wind = globals::features::wind; wind.DriftsPrecipitation())
+				wind.DriftPrecipitation(fall.technique == kRainTechnique, fall.windVelocity, fall.cubeSize, fall.compositeOffset, fall.frameVelocity);
 			for (std::uint32_t layer = 0; layer < fall.layers; ++layer) {
 				Draw draw{};
 				Family::Owners owners;
@@ -534,6 +540,7 @@ namespace DCLF::Features::Precipitation
 						run->owners.push_back(std::move(owner));
 				run->draws.push_back(std::move(draw));
 			}
+		}
 		if (run->draws.empty()) {
 			PrecipitationDraws::Keep(std::move(run->owners));
 			return;

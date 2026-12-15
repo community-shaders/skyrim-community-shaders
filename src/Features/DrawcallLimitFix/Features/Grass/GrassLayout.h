@@ -117,9 +117,9 @@ namespace DCLF::GrassInstances
 	/** @brief Mirrors Grass Optimizations' CullParams. */
 	struct CullRow
 	{
-		float minPixelSize = 0.0f, fullDetailPx = 0.0f, minKeep = 1.0f, fadeBand = 0.15f;
+		float edgeFadeFraction = 0.0f, fullDetailPx = 0.0f, minKeep = 1.0f, fadeBand = 0.15f;
 		float costBias = 0.0f, costBiasStart = 0.0f, projScale = 0.0f, maxDistSq = 0.0f;
-		float edgeFadeStart = 1.0f, alphaParam1 = 0.0f, alphaParam2 = 0.0f, invisibleFadeCull = 0.0f;
+		float reserved = 0.0f, alphaParam1 = 0.0f, alphaParam2 = 0.0f, invisibleFadeCull = 0.0f;
 		float simpleShadingPx = 0.0f, collisionDistSq = 0.0f, midLodPx = 0.0f, farLodPx = 0.0f;
 		float lodBandPx = 0.0f;
 		std::uint32_t flags = 0;
@@ -130,12 +130,22 @@ namespace DCLF::GrassInstances
 	static_assert(sizeof(CullRow) == 128 && offsetof(CullRow, alphaParam1) == 36 && offsetof(CullRow, alphaParam2) == 40 && offsetof(CullRow, flags) == 68 &&
 				  offsetof(CullRow, occlusionDepthBias) == 72 && offsetof(CullRow, occlusionTightness) == 76);
 
+	/** @brief Grass Collision's grass wind (GrassShared::WindFrame), which the cull applies to each instance's wave. */
+	struct WindRow
+	{
+		std::array<std::byte, 304> constants{};  // GrassWindParams in GrassWind.hlsli
+		float stormTime[2]{};                    // extra wave time, now and the previous frame's
+		std::uint32_t enabled = 0;
+		std::uint32_t pad = 0;
+	};
+	static_assert(sizeof(WindRow) == 320 && offsetof(WindRow, stormTime) == 304 && offsetof(WindRow, enabled) == 312);
+
 	/** @brief The single per-frame row, written by each depth commit. Holds the engine's grass constants from SetupGeometry's b2. */
 	struct DrawRow
 	{
 		RenderGraph::BufferRef instances, shapes, buckets, meshes, owners, frame, visible;
 		std::uint32_t instanceSlots = 0, shapeSlots = 0;  // 0 means grass draws nothing this frame
-		float windVector[4]{};  // z is the strength. xy come from each bucket.
+		float windVector[4]{};                            // z is the strength. xy come from each bucket unless w is 1.
 		float timeBase = 0.0f, prevTimeBase = 0.0f, fadeNow = 0.0f, fadeInTimeRcp = 0.0f;
 		float dirLightDirection[4]{};  // w: ShadowClampValue
 		float dirLightColor[4]{};      // w: FogNearColor.w
@@ -148,13 +158,14 @@ namespace DCLF::GrassInstances
 		float eye[4]{};
 		std::uint32_t reserved[4]{};
 		CullRow cull;
+		WindRow wind;
 	};
-	static_assert(sizeof(DrawRow) == 384);
+	static_assert(sizeof(DrawRow) == 704);
 	static_assert(offsetof(DrawRow, owners) == 32 && offsetof(DrawRow, frame) == 40 && offsetof(DrawRow, visible) == 48 && offsetof(DrawRow, instanceSlots) == 56 &&
 				  offsetof(DrawRow, windVector) == 64 && offsetof(DrawRow, timeBase) == 80 && offsetof(DrawRow, dirLightDirection) == 96 &&
 				  offsetof(DrawRow, dirLightColor) == 112 && offsetof(DrawRow, ambientColor) == 128 && offsetof(DrawRow, shadowMaskIndex) == 144 &&
 				  offsetof(DrawRow, collisionIndex) == 148 && offsetof(DrawRow, bucketSlots) == 152 && offsetof(DrawRow, flags) == 156 &&
-				  offsetof(DrawRow, collision) == 160 && offsetof(DrawRow, eye) == 224 && offsetof(DrawRow, cull) == 256);
+				  offsetof(DrawRow, collision) == 160 && offsetof(DrawRow, eye) == 224 && offsetof(DrawRow, cull) == 256 && offsetof(DrawRow, wind) == 384);
 
 	// The draws buffer is fixed size, not versioned. A draw slot is bucket * 3 + tier. After the header come two count arrays,
 	// then four DrawArgs arrays: phase 1 depth, phase 2 depth, and one per colour program.

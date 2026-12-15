@@ -37,14 +37,14 @@ namespace GrassShared
 	/** @brief Grass Optimizations' cull settings. The defaults are the vanilla-equivalent ones used without it. */
 	struct CullSettings
 	{
-		float MinPixelSize = 0.0f;
 		float FullDetailPixelSize = 16.0f;
 		float MinDensity = 1.0f;
 		float MeshCostBias = 0.0f;
 		float CostBiasStartDistance = 6000.0f;
 		float InvisibleFadeCull = 0.0f;
 		float RenderDistanceOverride = 0.0f;
-		float EdgeFadeStart = 1.0f;
+		bool EnableEdgeFade = false;
+		float EdgeFadeFraction = 0.0f;
 		bool EnableOcclusionCulling = true;
 		float SimpleShadingPixelSize = 0.0f;
 		float OcclusionDepthBias = 0.02f;
@@ -64,6 +64,25 @@ namespace GrassShared
 
 	/** @brief The latest published settings, or the vanilla-equivalent defaults (valid false). */
 	CullSettings Settings();
+
+	/** @brief Grass Collision's grass wind for one drawn frame. */
+	struct WindFrame
+	{
+		std::array<std::byte, 304> constants{};  // GrassCollision::GrassWindCB
+		float stormTime[2]{};                    // the storm waves' extra time, in the grass timer's units: this frame's and the previous frame's
+		float direction[2]{ 0.0f, 1.0f };        // the shared wind's, with followShared
+		bool followShared = false;               // false: each shape keeps the engine's direction
+		float swayScale = 1.0f;                  // multiplies the engine's wind strength
+	};
+
+	/** @brief Advances the grass wind by one drawn frame. False when it is not available. Render thread. */
+	using WindSource = bool (*)(const float (&a_eye)[3], float a_waveStep, WindFrame& a_out);
+
+	/** @brief Grass Collision registers its wind in PostPostLoad. */
+	void SetWindSource(WindSource a_source);
+
+	/** @brief The frame's grass wind, for the frames DCLF owns grass. Call once per drawn frame. False without a source. */
+	bool StepWind(const float (&a_eye)[3], float a_waveStep, WindFrame& a_out);
 
 	/**
 	 * @brief The id Grass Collision publishes its texture under on its render-graph path (RenderGraph/PublishedResources.h): DCLF's
