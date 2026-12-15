@@ -36,10 +36,14 @@ void Skylighting::RestoreDefaultSettings()
 	settings = {};
 }
 
-void Skylighting::EnsureProbeVolumes()
+bool Skylighting::EnsureProbeVolumes()
 {
 	if (texProbeArray)
-		return;
+		return true;
+	// Allocation runs inside the render hook: after a failure, wait before trying again rather than every frame.
+	const uint frame = globals::state->frameCount;
+	if (probeVolumesFailed && frame - probeVolumesFailFrame < kProbeVolumeRetryFrames)
+		return false;
 	D3D11_TEXTURE3D_DESC texDesc{
 		.Width = probeArrayDims[0],
 		.Height = probeArrayDims[1],
@@ -67,33 +71,42 @@ void Skylighting::EnsureProbeVolumes()
 			.WSize = texDesc.Depth }
 	};
 
-	texProbeArray = new Texture3D(texDesc, "Skylighting::ProbeArray");
-	texProbeArray->CreateSRV(srvDesc);
-	texProbeArray->CreateUAV(uavDesc);
+	auto create = [&](const char* a_name) {
+		auto volume = std::make_unique<Texture3D>(texDesc, a_name);
+		volume->CreateSRV(srvDesc);
+		volume->CreateUAV(uavDesc);
+		return volume;
+	};
 
-	texDesc.Format = srvDesc.Format = uavDesc.Format = DXGI_FORMAT_R8_UINT;
+	// Readers test texProbeArray alone, so the five volumes are published together or not at all.
+	std::unique_ptr<Texture3D> probeArray, accumFramesArray, probeCoverage, shadowBitmask, shadowVisibility;
+	try {
+		probeArray = create("Skylighting::ProbeArray");
 
-	texAccumFramesArray = new Texture3D(texDesc, "Skylighting::AccumFramesArray");
-	texAccumFramesArray->CreateSRV(srvDesc);
-	texAccumFramesArray->CreateUAV(uavDesc);
+		texDesc.Format = srvDesc.Format = uavDesc.Format = DXGI_FORMAT_R8_UINT;
+		accumFramesArray = create("Skylighting::AccumFramesArray");
+		probeCoverage = create("Skylighting::ProbeCoverage");
 
-	texProbeCoverage = new Texture3D(texDesc, "Skylighting::ProbeCoverage");
-	texProbeCoverage->CreateSRV(srvDesc);
-	texProbeCoverage->CreateUAV(uavDesc);
+		texDesc.Format = srvDesc.Format = uavDesc.Format = DXGI_FORMAT_R32_UINT;
+		shadowBitmask = create("Skylighting::ShadowBitmask");
 
-	texDesc.Format = srvDesc.Format = uavDesc.Format = DXGI_FORMAT_R32_UINT;
-
-	texShadowBitmask = new Texture3D(texDesc, "Skylighting::ShadowBitmask");
-	texShadowBitmask->CreateSRV(srvDesc);
-	texShadowBitmask->CreateUAV(uavDesc);
-
-	texDesc.Format = srvDesc.Format = uavDesc.Format = DXGI_FORMAT_R8_UNORM;
-
-	texShadowVisibility = new Texture3D(texDesc, "Skylighting::ShadowVisibility");
-	texShadowVisibility->CreateSRV(srvDesc);
-	texShadowVisibility->CreateUAV(uavDesc);
+		texDesc.Format = srvDesc.Format = uavDesc.Format = DXGI_FORMAT_R8_UNORM;
+		shadowVisibility = create("Skylighting::ShadowVisibility");
+	} catch (const std::exception& e) {
+		logger::error("[SKYLIGHTING] Failed to create the probe volumes ({}); retrying in {} frames", e.what(), kProbeVolumeRetryFrames);
+		probeVolumesFailed = true;
+		probeVolumesFailFrame = frame;
+		return false;
+	}
+	probeVolumesFailed = false;
+	texProbeArray = probeArray.release();
+	texAccumFramesArray = accumFramesArray.release();
+	texProbeCoverage = probeCoverage.release();
+	texShadowBitmask = shadowBitmask.release();
+	texShadowVisibility = shadowVisibility.release();
 	ResetSkylighting();
 	queuedResetSkylighting = true;
+	return true;
 }
 
 void Skylighting::ReleaseProbeVolumes()
@@ -113,7 +126,9 @@ void Skylighting::ReleaseProbeVolumes()
 
 void Skylighting::ResetSkylighting()
 {
-	EnsureProbeVolumes();
+	// Without volumes there is nothing to clear; queuedResetSkylighting stays set, so the reset runs once they exist.
+	if (!EnsureProbeVolumes())
+		return;
 	auto context = globals::d3d::context;
 	// Unit SH (fully unoccluded), matching Skylighting::UNIT_SH; probes the occlusion map does not reach would otherwise keep the previous location's values
 	const float unitSH[4] = { std::sqrt(4.0f * std::numbers::pi_v<float>), 0.0f, 0.0f, 0.0f };

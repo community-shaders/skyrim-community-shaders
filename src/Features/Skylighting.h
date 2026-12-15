@@ -113,6 +113,9 @@ public:
 	bool queuedResetSkylighting = true;
 	uint32_t interiorFrames = 0;
 	static constexpr uint32_t kReleaseInteriorFrames = 60;
+	bool probeVolumesFailed = false;
+	uint probeVolumesFailFrame = 0;
+	static constexpr uint kProbeVolumeRetryFrames = 300;
 	bool inOcclusion = false;
 	// World height of the probe grid's bottom layer, from the snapped grid origin.
 	float probeGridBottomZ = -FLT_MAX;
@@ -129,8 +132,11 @@ public:
 
 	/** @brief Clears the accumulation frames array to force a full rebuild of skylighting probes. */
 	void ResetSkylighting();
-	/// Creates the probe volumes when missing and queues a rebuild.
-	void EnsureProbeVolumes();
+	/**
+	 * @brief Creates the probe volumes when missing and queues a rebuild.
+	 * @return True when the volumes exist. A failed allocation leaves all five null and is retried after kProbeVolumeRetryFrames.
+	 */
+	bool EnsureProbeVolumes();
 	/// Frees the probe volumes; nothing samples them inside an interior cell.
 	void ReleaseProbeVolumes();
 	/// Binds the probe volumes and zenith map to the pixel shader slots.
