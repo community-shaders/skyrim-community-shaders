@@ -3,6 +3,7 @@
 
 #include "Globals.h"
 #include "State.h"
+#include "Utils/Format.h"
 #include "Utils/SharedShaderStore.h"
 
 #include <fstream>
@@ -115,7 +116,14 @@ namespace Util
 		{
 		public:
 			explicit FxcBuild(const FxcRequest& a_request) :
-				request(a_request), rootName(Util::WStringToString(a_request.root.generic_wstring())) {}
+				request(a_request)
+			{
+				// FXC completes a relative name in #line with the working directory as the launcher spelled it, and the key is made of
+				// that text: an absolute name in one case keeps the key the same between launches.
+				std::error_code ec;
+				const auto absolute = std::filesystem::absolute(a_request.root, ec);
+				rootName = Util::ToLower(Util::WStringToString((ec ? a_request.root : absolute).wstring()));
+			}
 
 			org::services::ShaderPreprocessOutput Preprocess(const std::string* a_root, org::services::ShaderIncludeTracker& a_includes) override
 			{
