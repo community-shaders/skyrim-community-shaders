@@ -34,6 +34,7 @@
 #include "RenderGraph/PublishedResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/RunGate.h"
+#include "RenderGraph/ScreenTaps.h"
 #include "RenderGraph/SharedConstants.h"
 #include "Snapshot/EngineReads.h"
 #include "RenderGraph/Testing/GraphFrames.h"
@@ -293,6 +294,15 @@ namespace FrameAnchors
 							.PreferQueue(org::QueueKind::Graphics)
 							.Epoch(a_epoch)));
 				}
+				// A diagnostic capture's pictures, right before or after the pass whose textures they show.
+				const auto tap = [&](std::string_view a_pass, bool a_before) {
+					if (auto made = RenderGraph::ScreenTaps::TapAt(a_graph, a_epoch, a_pass, a_before)) {
+						auto desc = org::ExternalPassDesc::Compute(fmt::format("cs.capture.tap.{}.{}", a_before ? "before" : "after", a_pass), std::move(made));
+						desc.PreferQueue(org::QueueKind::Graphics);
+						desc.RecordAtExecution();
+						a_out.push_back(std::move(desc.Epoch(a_epoch)));
+					}
+				};
 				for (std::uint32_t k = 0; k < info.stepCount; ++k) {
 					const auto& step = info.steps[k];
 					const auto emit = [&](const ScheduledPass& scheduled, std::uint32_t instance, bool instanced) {
@@ -324,6 +334,8 @@ namespace FrameAnchors
 						if (!live)
 							note(made);
 						std::string name = instanced ? fmt::format("{}.i{}", pass.name, instance) : pass.name;
+						const std::string tapped = name;
+						tap(tapped, true);
 						auto desc = pass.kind == PassKind::Compute ? org::ExternalPassDesc::Compute(std::move(name), std::move(made)) :
 						            pass.kind == PassKind::Copy    ? org::ExternalPassDesc::Copy(std::move(name), std::move(made)) :
 						                                             org::ExternalPassDesc::Render(std::move(name), std::move(made));
@@ -334,6 +346,7 @@ namespace FrameAnchors
 						if (live)
 							desc.RecordAtExecution();
 						a_out.push_back(std::move(desc.Epoch(a_epoch)));
+						tap(tapped, false);
 					};
 					std::vector<const ClientDesc*> major;  // instanceMajor clients already made at this step
 					for (const auto& scheduled : snapshot->passes) {
@@ -357,6 +370,7 @@ namespace FrameAnchors
 							emit(scheduled, instance, instanced);
 					}
 				}
+				tap(RenderGraph::ScreenTaps::kEnd, false);
 			}
 
 			// The passes and key a declared segment's build was made with.

@@ -91,6 +91,17 @@ namespace RenderGraph::Frame::Recipes
 	/** @brief Records an epoch's schedule as a build made it. The build manager calls it at attach. Any thread. */
 	void NoteTrace(std::uint32_t a_epoch, std::uint64_t a_generation, std::shared_ptr<const org::ScheduleTrace> a_trace);
 
+	/** @brief One epoch of the world recipe with its newest schedule, null before its build. */
+	struct StageTrace
+	{
+		std::uint32_t epoch = 0;
+		StageId stage = StageId::Count;
+		Owner owner = Owner::Cs;
+		std::shared_ptr<const org::ScheduleTrace> trace;
+	};
+	/** @brief Every epoch of the world recipe in frame order, with the schedule its graph runs. Any thread, after init. */
+	std::vector<StageTrace> StageTraces();
+
 	/** @brief At Renderer::Begin, rechecks and prints the recipe when an epoch runs a build not seen yet.
 	*  A read whose only producers come later in the frame is a mismatch. */
 	void Check(org::GraphHost& a_host);

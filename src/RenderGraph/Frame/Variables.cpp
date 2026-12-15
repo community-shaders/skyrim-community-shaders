@@ -1,6 +1,7 @@
 #include "RenderGraph/Frame/Variables.h"
 
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/Frame/SizeHistory.h"
 #include "Utils/Game.h"
 
 // The value types of kTable's rows. The generic functions are instantiated for each.
@@ -176,6 +177,11 @@ namespace RenderGraph::Frame::Vars
 		const T old = set.Get(variable);
 		if (old == a_value || !set.Set(variable, a_value))
 			return false;
+		if (SizeHistory::Tracks(a_variable.name)) {
+			if constexpr (std::is_same_v<T, Extent2D>)
+				SizeHistory::NoteSize(a_variable.index == DisplaySize().index, { a_value.width, a_value.height });
+			SizeHistory::Note(a_variable.name, std::format("{} -> {}", old, a_value), a_writer);
+		}
 		NoteVariableEvent(a_variable.name, [&] { return std::format("{} -> {}", old, a_value); }, a_writer);
 		return true;
 	}

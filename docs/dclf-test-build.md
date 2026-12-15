@@ -100,6 +100,10 @@ It also lists every pipeline and shader DCLF made this session. `pipelines.csv` 
 its shaders and depth state, and flags a pixel shader whose depth test runs after shading when it could run before.
 `stages.csv` has what compiles each shader again outside the game.
 
+When one part of the screen looks different from the rest along a straight line, take the capture in the same session, without
+changing the upscaling quality or the resolution first: that can make the problem go away. The zip's `screen` folder has small
+pictures of the game's internal screen buffers and the size each rendering step worked at.
+
 For a shadow problem, take the capture outdoors while the wrong shadow is on screen and keep looking at it until the capture
 ends. Shortly after it starts the sunlight looks wrong for under a second: that is the capture photographing the sun's shadow
 maps, not a new problem.

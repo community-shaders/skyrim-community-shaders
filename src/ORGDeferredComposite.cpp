@@ -30,12 +30,14 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/SharedConstants.h"
 #include "Utils/D3D.h"
+#include "Utils/Switches.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
 #include <vector>
@@ -417,6 +419,14 @@ struct ORGDeferredComposite::Impl
 				Fatal("the null descriptor could not be made");
 		}
 		const auto program = (frame.interior ? interior : exterior).Get();
+#if !defined(CS_RELEASE_PROFILE)
+		// What a capture's size check must find: the smallest size the composite ever had, kept for good.
+		if (static const bool pinned = Switches::On("CS_TEST_PIN_COMPOSITE_SIZE"); pinned) {
+			static std::uint32_t smallestX = UINT32_MAX, smallestY = UINT32_MAX;
+			frame.groupsX = smallestX = std::min(smallestX, frame.groupsX);
+			frame.groupsY = smallestY = std::min(smallestY, frame.groupsY);
+		}
+#endif
 		auto& cached = byNormals[normals];
 		if (cached && cached->program == program && cached->groupsX == frame.groupsX && cached->groupsY == frame.groupsY)
 			return cached;

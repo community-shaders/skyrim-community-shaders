@@ -681,6 +681,19 @@ namespace DCLF::Capture
 			s.portalHistory.reset();
 		} else
 			s.Note("portals/", "skipped: no portal history was recorded");
+		// The screen buffers' sizes and pictures, the findings in screen/summary.txt.
+		if (s.screen) {
+			std::error_code error;
+			for (const auto* sub : { "before", "used" })
+				std::filesystem::create_directories(s.dir / "screen" / sub, error);
+			try {
+				for (const auto& [name, bytes] : Screen::Files(*s.screen))
+					Write(s, s.dir / "screen" / name, bytes, "screen/" + name);
+			} catch (const std::exception& e) {
+				s.Note("screen/", fmt::format("failed: {}", e.what()));
+			}
+			s.screen.reset();
+		}
 
 		// The logs beside CommunityShaders.log, DXVK's with its device fault dump, and the switch files.
 		if (const auto logDir = logger::log_directory()) {

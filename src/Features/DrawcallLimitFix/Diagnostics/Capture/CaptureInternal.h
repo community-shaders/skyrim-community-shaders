@@ -5,6 +5,7 @@
 #include "Capture.h"
 
 #include "Features/DrawcallLimitFix/Core/Render/Main/PassStatsCapture.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Screen/ScreenCapture.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "GpuFrameTimer.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -132,6 +133,10 @@ namespace DCLF::Capture
 		std::string portals, portalsAbsent;
 		// The portals/ folder's rows, taken at the finish (Features/Portals/Diagnostics/PortalHistory.h). Null when none were recorded.
 		std::shared_ptr<Features::Portals::History::Recording> portalHistory;
+		// The screen/ folder's recording (Diagnostics/Screen/ScreenCapture.h), taken while Priming. Null when none was begun.
+		bool screenPending = false;
+		std::shared_ptr<Screen::Recording> screen;
+		bool screenshotAsked = false;
 		std::shared_future<MainThreadInfo> mainThread;
 
 		// The manifest's note per section, "ok", "skipped: <why>" or "failed: <why>".

@@ -203,6 +203,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_TEST_CRASH" },
 			{ .name = "CS_TEST_HANG" },
 			{ .name = "CS_TEST_LIST_SWITCHES", .description = "1: the game writes CommunityShaders-Switches.json (every switch) at kPostPostLoad and exits" },
+			{ .name = "CS_TEST_PIN_COMPOSITE_SIZE", .type = Bool, .kind = Test, .description = "1: the deferred composite keeps the smallest size it ever had, the fault the capture's screen/ folder must name (not in Release)" },
 			{ .name = "CS_TEST_UNFOCUSED", .type = Bool, .kind = Test, .description = "1: the game window counts as unfocused whatever has the foreground, as when the player tabbed out (the tabout config)" },
 			{ .name = "CS_TEX_CENSUS", .type = Bool },
 			{ .name = "CS_UPROF_STRICT", .type = Bool, .kind = Diagnostic, .description = "1: CS_UPROF_WINDOW's resume and pause wait until uProf has acted on them (slow)" },

@@ -1,0 +1,74 @@
+#pragma once
+
+#include "RenderGraph/Frame/SizeHistory.h"
+#include "RenderGraph/PassSizes.h"
+#include "RenderGraph/ScreenTaps.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace DCLF::Screen
+{
+	using Size = ::RenderGraph::Frame::SizeHistory::Size;
+
+	/** @brief One pass of the frame, from its stage's schedule. */
+	struct FramePass
+	{
+		std::string name, stage;
+		std::uint32_t epoch = 0;
+		bool cs = false;                         // a CS stage's, which taps can enter
+		bool stageRan = false;                   // its stage ran in the watched frames
+		std::vector<std::string> reads, writes;  // textures
+	};
+
+	/** @brief What a capture took, for the packaging worker. */
+	struct Recording
+	{
+		std::uint64_t firstFrame = 0, sizesFrame = 0;
+		double milliseconds = 0.0;  // from the request to the last picture
+		std::uint32_t presents = 0;
+		std::string mode;
+		std::uint32_t uiEpoch = 0;
+
+		::RenderGraph::Frame::SizeHistory::History history;
+		std::vector<FramePass> passes;  // in frame order
+		std::vector<::RenderGraph::PassSizes::Note> notes;
+		// The host-written blocks' bytes of the frame whose sizes were taken, by name: a block has one region per stage copy.
+		std::map<std::string, std::vector<std::vector<std::byte>>> blocks;
+
+		struct Texture
+		{
+			::RenderGraph::ScreenTaps::Shape shape;
+			bool known = false;         // the graphs have it under its name
+			bool acrossFrames = false;  // its contents outlive the frame
+		};
+		std::map<std::string, Texture> textures;  // every texture a pass uses
+
+		std::vector<::RenderGraph::ScreenTaps::Picture> before, used;
+		std::vector<std::string> left;  // what was not taken, and why
+	};
+
+	/** @brief The passes' names that had work in the watched frames: they ran, with a command whose counts were not zero. */
+	std::set<std::string, std::less<>> PassesWithWork(const Recording& a_recording);
+
+	/** @brief Whether the texture covers the screen: a fraction of the display size or of a render size of the session. */
+	bool IsScreenSized(const Recording& a_recording, const ::RenderGraph::ScreenTaps::Shape& a_shape);
+
+	/** @brief An earlier render size whose right or bottom edge shows in a picture. */
+	struct Edge
+	{
+		Size size;
+		bool right = false, bottom = false;
+		bool both = false;  // in one channel
+	};
+
+	/** @brief The earlier sizes inside the present render size that a picture shows an edge of. Taps cover the whole texture, a_display its full size. */
+	std::vector<Edge> FindEdges(const ::RenderGraph::ScreenTaps::Picture& a_picture, Size a_render, Size a_display, const std::vector<Size>& a_earlier);
+
+	/** @brief The picture as a JPEG, empty when it cannot be made. a_white: the value shown as white. Needs COM. */
+	std::string Jpeg(const ::RenderGraph::ScreenTaps::Picture& a_picture, float& a_white);
+}
