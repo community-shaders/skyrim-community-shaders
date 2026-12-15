@@ -285,12 +285,6 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     address. Last checkpoints: `command list end` and `copy Engine::kPLAYER_FACEGEN_TINT to Native::Texture2D`. **Next:**
     on a repeat, check the facegen tint copy's destination extent and lifetime. The fault report names the placed image or
     gap and any recently destroyed image.
--   **Native Vulkan device loss at `coc WhiterunDragonsreach` after a resolution change and back (RX 7800 XT).** 2 of 2
-    runs, base and changed build alike, 3440x1440: an FSR on and off switch, a window size of 1920x1080 and back to
-    3440x1440, then the interior load. Lost about 60 ms after the pre-main build that registers height fog again; the crash
-    markers show every list idle at `command list end` and the device fault report is empty. Native D3D12, guest, and
-    Vulkan's core validation run (which loads Dragonsreach without the size change) passed. **Next:** the same order
-    without the size change, then with sync validation.
 -   **Native Vulkan: frames after an upscaler switch still show the scene zoomed by the upscale ratio, or the render-size
     image top-left with grey around (RX 7800 XT, 3440x1440).** 120 frames after the switch, 3 or 4 of 4 shots per run
     (FSR on, FSR to TAA), on the unchanged base too; 300 frames after, the picture is right. It reads like the menu-close
