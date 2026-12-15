@@ -3,6 +3,20 @@
 How the plugin's incremental builds were made fast, what it costs, and the rules that keep them fast.
 The settings live in `cmake/BuildSpeed.cmake`.
 
+## Clang and MSVC
+
+Every preset compiles with Visual Studio's clang-cl and links with lld-link. The lab build
+(`tools/lab-build.cmd`, libraries optimized, no LTO) with each compiler, 10 jobs, Ryzen 7 9800X3D:
+
+| Scenario | MSVC 14.51 | Clang 22 |
+| --- | --- | --- |
+| everything from a clean folder | 727 s | 389 s |
+| touch two `.cpp` files | 22 s | 18 s |
+| touch `RenderGraph/FrameAnchors.h` | 238 s | 141 s |
+
+About 40 s of the first row is the module scan, which MSVC's build still ran for the libraries. The sections below were
+measured with MSVC: the proportions still hold, the absolute times are lower now.
+
 ## What was measured
 
 Machine: Ryzen 7 9800X3D (8 cores, 16 threads), Ninja, MSVC 14.51, preset `Perf-Fast` (`/O2 /Ob2 /Z7`, no LTO).
