@@ -898,10 +898,22 @@ void SceneSettingsManager::ResolveLocationSettings(ResolvedSettingMap& resolved,
 	const std::vector<LocationTarget>& locationTargets, bool collectTransitionDurations)
 {
 	auto* transitionDurations = collectTransitionDurations ? &pendingLocationTransitionDurations : nullptr;
+	const bool interior = Util::IsInterior();
+	const auto interiorScoped = [](const SettingEntry& entry) {
+		return IsInteriorScopedSetting(entry.featureShortName, entry.settingPath, entry.settingKey);
+	};
+	std::vector<SettingEntry> outdoorEntries;
 	for (const auto& target : locationTargets) {
-		if (const auto* config = FindLocationConfig(target.type, target.formKey))
-			ResolveLocationLink(config->entries, config->timeOfDayEnabled, resolved, periodValues,
-				transitionDurations);
+		const auto* config = FindLocationConfig(target.type, target.formKey);
+		if (!config)
+			continue;
+		const auto* entries = &config->entries;
+		if (!interior && std::ranges::any_of(*entries, interiorScoped)) {
+			outdoorEntries = *entries;
+			std::erase_if(outdoorEntries, interiorScoped);
+			entries = &outdoorEntries;
+		}
+		ResolveLocationLink(*entries, config->timeOfDayEnabled, resolved, periodValues, transitionDurations);
 	}
 }
 

@@ -97,6 +97,8 @@ class SceneSettingsPolicyTests(unittest.TestCase):
         cls.time_paths = extract_paths(
             cls.policy, "kTimeOfDayFeatureWhitelist")
         cls.time_features = {path[0] for path in cls.time_paths}
+        cls.interior_paths = extract_paths(
+            cls.policy, "kInteriorFeatureWhitelist")
 
     def test_policy_collections_are_nonempty_and_unique(self):
         # The blacklist may legitimately be empty when no shipped setting needs excluding.
@@ -158,7 +160,7 @@ class SceneSettingsPolicyTests(unittest.TestCase):
                                             for address in feature_addresses))
 
     def test_time_of_day_whitelist_prefixes_resolve(self):
-        for path in self.time_paths:
+        for path in [*self.time_paths, *self.interior_paths]:
             prefix = normalize_path(path)
             with self.subTest(path=path):
                 self.assertTrue(any(is_prefix(prefix, address)
@@ -318,6 +320,7 @@ class SceneSettingsPolicyTests(unittest.TestCase):
         for name in (
                 "kSettingBlacklist",
                 "kLocationFeatureWhitelist",
+                "kInteriorFeatureWhitelist",
                 "kTimeOfDayFeatureWhitelist"):
             self.assertIn(f"SceneSettingsPolicy::{name}", self.manager)
 
