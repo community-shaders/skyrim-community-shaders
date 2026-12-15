@@ -338,9 +338,11 @@ namespace
 					static_cast<int>(twin->Desc().Format), static_cast<int>(a_desc.Format)));
 			return twin;
 		}
-		// D3D11 writes and reads it too, so exported and never aliased. HDR Display makes its own views.
+		// D3D11 writes and reads it too, so exported and never aliased. HDR Display makes its own views. Every reader, the D3D11 ones
+		// included (frame generation's copies, the screenshot), runs only on HDR frames, so with HDR off it is one texel.
 		auto texture = RenderGraph::Frame::DeclareTexture2D(a_name, RenderGraph::Frame::DisplaySized(a_desc),
-			GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV });
+			GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV },
+			RenderGraph::Frame::ExistsWhen(RenderGraph::Frame::Vars::HdrEnabled()));
 		if (!texture->D3D11())
 			RenderGraph::Fatal(ORGHDRDisplay::kName, fmt::format("{} could not be declared on the render graph", a_name));
 		// The composite, Bink, Scaleform, Upscaling's hudless copy and the screenshot declare it in their graphs, by its slot.

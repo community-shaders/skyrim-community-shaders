@@ -48,6 +48,9 @@ Texture2D* Upscaling::SelectD3D11Hudless()
 		if (!hdr.outputTexture || !hdr.outputTexture->resource)
 			return nullptr;
 		hdr.outputTexture->resource->GetDesc(&texDesc);
+		// The one-texel version HDR Display keeps while HDR is off, until the revision that turns HDR on adopts the display size.
+		if (texDesc.Width <= 1 && texDesc.Height <= 1)
+			return nullptr;
 	} else {
 		auto& fb = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER];
 		if (!fb.SRV)
