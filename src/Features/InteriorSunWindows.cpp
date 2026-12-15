@@ -112,6 +112,7 @@ namespace
 		bool failed{}, shadowPhase{}, receiverBound{}, casterBound{};
 		UINT target{}, slice{};
 		Cascade* current{};
+		uint32_t idleFrames{};
 		winrt::com_ptr<ID3D11PixelShader> savedPS;
 		ID3D11PixelShader* overridePS{};
 	};
@@ -385,6 +386,26 @@ namespace
 			it->second.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(kUtilityShader, defines, "ps_5_0", opaque ? "ClipWindowCaster" : "main")));
 		}
 		return it->second.get();
+	}
+
+	// Frees the window entry maps once interior sun shadows have stopped drawing; SizeCascade recreates them.
+	void ReleaseCascades()
+	{
+		if (std::exchange(windows.receiverBound, false)) {
+			ID3D11ShaderResourceView* entries[kCascadeCount]{};
+			BindReceivers(entries);
+		}
+		auto release = [](Cascade& cascade) {
+			cascade.rtv = nullptr;
+			cascade.srv = nullptr;
+			cascade.width = cascade.height = 0;
+			cascade.written = false;
+		};
+		for (auto& cascade : windows.cascades)
+			release(cascade);
+		release(windows.volumetricCasterEntry);
+		release(windows.mergedEntry);
+		windows.current = nullptr;
 	}
 
 	void SizeCascade(Cascade& cascade, UINT width, UINT height)
@@ -776,8 +797,13 @@ void InteriorSun::PostShadowMaps()
 	if (preview)
 		for (auto& cascade : preview->cascades)
 			cascade.drawn = false;
-	if (!windows.shadowPhase)
+	if (!windows.shadowPhase) {
+		constexpr uint32_t kIdleReleaseFrames = 600;
+		if (++windows.idleFrames == kIdleReleaseFrames)
+			ReleaseCascades();
 		return;
+	}
+	windows.idleFrames = 0;
 	UnbindCaster();
 	windows.current = nullptr;
 	windows.shadowPhase = false;
