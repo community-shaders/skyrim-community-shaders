@@ -52,7 +52,13 @@ if(NOT DEFINED CACHE{CMAKE_INTERPROCEDURAL_OPTIMIZATION})
 endif()
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
 
-set(COMMONLIB_PREBUILT ON CACHE BOOL "Use prebuilt CommonLibSSE" FORCE)
+# The prebuilt CommonLib calls functions that standard libraries before 14.51 (Visual Studio 2022's too)
+# lack. CommonLib's own check compares the compilers only, and every preset has the same Clang.
+set(_commonlib_prebuilt ON)
+if(DEFINED ENV{VCToolsVersion} AND "$ENV{VCToolsVersion}" VERSION_LESS 14.51)
+    set(_commonlib_prebuilt OFF)
+endif()
+set(COMMONLIB_PREBUILT ${_commonlib_prebuilt} CACHE BOOL "Use prebuilt CommonLibSSE" FORCE)
 set(COMMONLIB_PREBUILT_MULTICONFIG
     ON
     CACHE BOOL
