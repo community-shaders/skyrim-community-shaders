@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <map>
 
 #include "Buffer.h"
@@ -66,6 +67,8 @@ public:
 	std::map<uint, winrt::com_ptr<ID3D11ComputeShader>> raymarchShaders;
 	std::map<uint, std::string> raymarchSampleCountText;  // never cleared: queued compiles hold its pointers
 	Util::AsyncShaderSet pendingRaymarchShaders;
+	std::atomic_bool raymarchInvalidateRequested{ false };  ///< Set by ClearShaderCache, which the file watcher calls off the render thread.
+	std::uint64_t raymarchFailureGeneration = 0;            ///< Compile failure generation at which failed variants were last retried.
 
 	Texture2D* screenSpaceShadowsTexture = nullptr;
 
@@ -75,9 +78,9 @@ public:
 	/** @brief Draws the ImGui settings UI for screen-space shadow configuration. */
 	virtual void DrawSettings() override;
 
-	/** @brief Releases the compiled raymarch compute shader for recompilation. */
+	/** @brief Requests that every raymarch variant be dropped and recompiled; the render thread acts on it in GetComputeRaymarch. */
 	virtual void ClearShaderCache() override;
-	/** @brief Drops every raymarch variant and cancels queued compiles. */
+	/** @brief Drops every raymarch variant and cancels queued compiles. Render thread only. */
 	void InvalidateRaymarchShaders();
 	/** @brief Calculates the resolution-scaled and quantized sample count for the raymarch shader. */
 	uint GetScaledSampleCount();

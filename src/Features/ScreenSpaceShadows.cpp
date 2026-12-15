@@ -53,7 +53,7 @@ void ScreenSpaceShadows::InvalidateRaymarchShaders()
 
 void ScreenSpaceShadows::ClearShaderCache()
 {
-	InvalidateRaymarchShaders();
+	raymarchInvalidateRequested = true;
 }
 
 uint ScreenSpaceShadows::GetScaledSampleCount()
@@ -76,7 +76,18 @@ uint ScreenSpaceShadows::GetScaledSampleCount()
 
 ID3D11ComputeShader* ScreenSpaceShadows::GetComputeRaymarch()
 {
+	if (raymarchInvalidateRequested.exchange(false))
+		InvalidateRaymarchShaders();
 	pendingRaymarchShaders.Publish();
+	// With nothing queued, a null variant is a failed compile. Retry those once the compile failure
+	// memo has been cleared, which the file watcher does on any shader or include edit.
+	if (!pendingRaymarchShaders.Pending()) {
+		const auto failureGeneration = Util::GetShaderCompileFailureGeneration();
+		if (failureGeneration != raymarchFailureGeneration) {
+			raymarchFailureGeneration = failureGeneration;
+			std::erase_if(raymarchShaders, [](const auto& entry) { return !entry.second; });
+		}
+	}
 	const uint scaledSampleCount = GetScaledSampleCount();
 	const auto [slot, inserted] = raymarchShaders.try_emplace(scaledSampleCount);
 	if (inserted) {
