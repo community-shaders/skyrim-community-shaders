@@ -21,7 +21,7 @@ Texture2D<float> WideCenters : register(t3);
 
 bool FitsOpeningWidth(int2 p, float entry)
 {
-	bool wide = MaximumSpan > 0 || (TraceRims && WindowShadow::Open(entry));
+	bool wide = MaximumSpan > 0 || WindowShadow::Open(entry);
 	[branch] if (!wide)
 	{
 		[unroll] for (int y = -1; y <= 1; ++y)

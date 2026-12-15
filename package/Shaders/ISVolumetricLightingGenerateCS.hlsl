@@ -92,8 +92,8 @@ cbuffer PerTechnique : register(b0)
 		}
 
 		// Interior Sun clips casters sunward of a window pane, so only air past the pane may be lit
-		if (SharedData::InInterior)
-			noShadow = noShadow & WindowShadow::Visibility(cascadeIndex, positionLS, false) > 0;
+		if (SharedData::InInterior && WindowShadow::AnyActive())
+			noShadow = noShadow & WindowShadow::ActiveVisibility(cascadeIndex, positionLS, false) > 0;
 	}
 
 	float3 noiseUv = 0.0125 * (InverseDensityScale * (positionWS.xyz + WindInput));

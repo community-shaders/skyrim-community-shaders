@@ -99,6 +99,8 @@ namespace
 		std::vector<Pane> panes;
 		std::unordered_map<RE::FormID, LoadedReference> references;
 		std::unordered_set<const RE::BSGeometry*> geometries;
+		// Panes drawn into the current camera's entries; a transmit-only pane keeps its native caster.
+		std::unordered_set<const RE::BSGeometry*> skippedCasters;
 		std::array<Cascade, kCascadeCount> cascades;
 		Cascade volumetricCasterEntry;
 		Cascade mergedEntry;
@@ -529,8 +531,13 @@ namespace
 		// Utility.hlsl reads AlphaTestRefRS from b11, the first float of the pane constants.
 		context->PSSetConstantBuffers(11, 1, &cb);
 		bool drew = false;
-		for (auto& pane : windows.panes)
-			drew |= DrawPane(pane, eye, adjust);
+		for (auto& pane : windows.panes) {
+			if (!DrawPane(pane, eye, adjust))
+				continue;
+			drew = true;
+			if (!pane.transmitOnly)
+				windows.skippedCasters.insert(pane.geometry.get());
+		}
 		// The volumetric pass intersects both depth maps, so only the main map should impose the pane's alpha.
 		if (cascade.detectOpenings || !drew || !dsv)
 			return drew || cascade.detectOpenings;
@@ -584,6 +591,7 @@ namespace
 	{
 		UnbindCaster();
 		windows.current = nullptr;
+		windows.skippedCasters.clear();
 		auto scene = globals::game::smState->shadowSceneNode[0];
 		auto sun = scene ? scene->GetRuntimeData().sunShadowDirLight : nullptr;
 		if (!sun)
@@ -716,7 +724,7 @@ void InteriorSun::PreShadowMaps()
 	auto cell = globals::game::tes ? globals::game::tes->interiorCell : nullptr;
 	if (IsInteriorWithSun(cell))
 		ApplyInteriorShadowDistance();
-	if (windows.masks.empty() || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() || !globals::state->ShaderEnabled(RE::BSShader::Type::Utility)) {
+	if ((windows.masks.empty() && !settings.DetectOpenings) || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() || !globals::state->ShaderEnabled(RE::BSShader::Type::Utility)) {
 		if (windows.cell)
 			OnSceneTransitionReset(true);
 		return;
@@ -788,7 +796,8 @@ void InteriorSun::OnDraw()
 
 bool InteriorSun::ShouldSkipRenderPass(const RE::BSRenderPass* pass)
 {
-	return renderThread && windows.shadowPhase && !windows.geometries.empty() && IsCurrentTarget() && windows.geometries.contains(pass->geometry);
+	return renderThread && windows.shadowPhase && !windows.failed && !windows.skippedCasters.empty() && IsCurrentTarget() &&
+	       windows.skippedCasters.contains(pass->geometry);
 }
 
 void InteriorSun::PostShadowMaps()
@@ -830,6 +839,10 @@ void InteriorSun::PostShadowMaps()
 					cascade.detectOpenings = false;
 					if (windows.panes.empty())
 						continue;
+					// Rasterize left the depth close to the detector, so close it with the authored panes alone.
+					Util::FullscreenPassScope scope(globals::d3d::context);
+					auto& pipeline = windows.pipeline;
+					windows.detector.CloseShadowDepth(cascade.openings, cascade.srv.get(), pipeline.fullscreenVS.get(), pipeline.raster.get(), pipeline.writeDepth.get());
 				}
 			}
 			if (preview && !cascade.detectOpenings)

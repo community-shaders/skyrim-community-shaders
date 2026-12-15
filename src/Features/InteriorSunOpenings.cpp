@@ -561,22 +561,35 @@ namespace InteriorSunOpenings
 			ctx->VSSetShaderResources(0, 1, &cells);
 			ctx->DrawInstancedIndirect(face.drawArgs->resource.get(), 0);
 		}
-		viewport = { 0, 0, float(desc.Width), float(desc.Height), 0, 1 };
-		ctx->RSSetViewports(1, &viewport);
-		ctx->RSSetState(raster);
-		ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		ctx->VSSetShader(fullscreen, nullptr, 0);
-		ctx->OMSetBlendState(nullptr, nullptr, UINT_MAX);
-
 		if (preview)
 			preview->Draw(cascadeIndex, projection, mergedEntries, fullscreen, raster);
+		CloseShadowDepth(projection, mergedEntries, fullscreen, raster, writeDepth);
+	}
 
-		ID3D11ShaderResourceView* none[4]{};
-		ctx->PSSetShaderResources(0, ARRAYSIZE(inputs), none);
+	void Detector::CloseShadowDepth(const Projection& projection, ID3D11ShaderResourceView* entries, ID3D11VertexShader* fullscreen, ID3D11RasterizerState* raster, ID3D11DepthStencilState* writeDepth)
+	{
+		assert(closeDepth);
+		auto ctx = globals::d3d::context;
+		auto& stencil = globals::game::renderer->GetDepthStencilData().depthStencils[projection.target];
+		D3D11_TEXTURE2D_DESC desc;
+		REX::W32::AsReal(stencil.texture)->GetDesc(&desc);
+		const D3D11_VIEWPORT viewport{ 0, 0, float(desc.Width), float(desc.Height), 0, 1 };
+		ctx->RSSetViewports(1, &viewport);
+		ctx->RSSetState(raster);
+		ctx->IASetInputLayout(nullptr);
+		ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		ctx->GSSetShader(nullptr, nullptr, 0);
+		ctx->HSSetShader(nullptr, nullptr, 0);
+		ctx->DSSetShader(nullptr, nullptr, 0);
+		ctx->VSSetShader(fullscreen, nullptr, 0);
+		ctx->OMSetBlendState(nullptr, nullptr, UINT_MAX);
+		// The native depth SRV must leave t0 before its DSV binds.
+		ID3D11ShaderResourceView* none[2]{};
+		ctx->PSSetShaderResources(0, ARRAYSIZE(none), none);
 		ctx->OMSetRenderTargets(0, nullptr, REX::W32::AsReal(stencil.views[projection.slice]));
 		ctx->OMSetDepthStencilState(writeDepth, 0);
 		ctx->PSSetShader(closeDepth.get(), nullptr, 0);
-		ctx->PSSetShaderResources(1, 1, &mergedEntries);
+		ctx->PSSetShaderResources(1, 1, &entries);
 		ctx->Draw(3, 0);
 		ctx->OMSetRenderTargets(0, nullptr, nullptr);
 	}

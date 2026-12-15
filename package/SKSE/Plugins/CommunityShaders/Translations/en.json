@@ -1613,7 +1613,7 @@
     "feature.interior_sun.global_directional_intensity": "Global Directional Light",
     "feature.interior_sun.global_volumetric_intensity": "Global Volumetric Light",
     "feature.interior_sun.interior_directional_intensity": "Directional Light",
-    "feature.interior_sun.interior_directional_intensity_tooltip": "Multiplies Global Directional Light. Set this in a scene preset to tune sunlight on surfaces in one interior.",
+    "feature.interior_sun.interior_directional_intensity_tooltip": "Multiplies Global Directional Light. Set this in a scene preset to tune sunlight on surfaces and in height fog in one interior. Volumetric Light further scales the fog's sunbeams.",
     "feature.interior_sun.interior_shadow_distance": "Interior Shadow Distance",
     "feature.interior_sun.interior_shadow_distance_tooltip": "Sets the distance shadows are rendered at in interiors. Lower values provide higher quality shadows and improved performance but may cause distant interior spaces to light up incorrectly. ",
     "feature.interior_sun.interior_volumetric_intensity": "Volumetric Light",

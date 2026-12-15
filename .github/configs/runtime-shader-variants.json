@@ -175,6 +175,33 @@
             { "entry": "CS_FarGather", "defines": ["GATHER_RING_COUNT=5"] },
             { "entry": "CS_NearGather", "defines": ["GATHER_RING_COUNT=4"] },
             { "entry": "CS_NearGather", "defines": ["GATHER_RING_COUNT=5"] }
+        ],
+        "InteriorSun/PhysicalOpenings.hlsl": [
+            { "profile": "cs_5_0", "entry": "ReduceDepth", "defines": [] },
+            { "profile": "cs_5_0", "entry": "FindRims", "defines": [] },
+            { "profile": "cs_5_0", "entry": "RefineRims", "defines": [] },
+            { "profile": "cs_5_0", "entry": "SeedRegions", "defines": ["OPENING_REGIONS"] },
+            { "profile": "cs_5_0", "entry": "JoinRegions", "defines": ["OPENING_REGIONS"] },
+            { "profile": "cs_5_0", "entry": "MeasureRims", "defines": ["OPENING_REGIONS"] },
+            { "profile": "cs_5_0", "entry": "ClassifyOpenings", "defines": [] },
+            { "profile": "cs_5_0", "entry": "FindWideCenters", "defines": [] },
+            { "profile": "cs_5_0", "entry": "ExtendOpeningRims", "defines": [] },
+            { "profile": "cs_5_0", "entry": "OpeningEntries", "defines": ["OPENING_CELLS"] },
+            { "profile": "vs_5_0", "entry": "ProjectOpening", "defines": ["OPENING_COMPOSITE"] },
+            { "profile": "ps_5_0", "entry": "MergeEntries", "defines": ["OPENING_COMPOSITE"] },
+            { "profile": "ps_5_0", "entry": "CloseShadowDepth", "defines": ["OPENING_COMPOSITE"] },
+            { "profile": "ps_5_0", "entry": "PreviewShadowMap", "defines": ["OPENING_COMPOSITE"] }
+        ],
+        "InteriorSun/OpeningShell.hlsl": [
+            { "profile": "vs_5_0", "entry": "ShellVS", "defines": [] },
+            { "profile": "ps_5_0", "entry": "ShellDepth", "defines": [] },
+            { "profile": "ps_5_0", "entry": "ShellCutoutDepth", "defines": [] }
+        ],
+        "InteriorSun/WindowShadow.hlsl": [
+            { "profile": "vs_5_0", "entry": "PaneVS", "defines": [] },
+            { "profile": "vs_5_0", "entry": "FullscreenVS", "defines": [] },
+            { "profile": "ps_5_0", "entry": "InitializeDepthPS", "defines": [] },
+            { "profile": "ps_5_0", "entry": "OpaqueCasterPS", "defines": [] }
         ]
     },
     "skip": {}
