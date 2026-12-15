@@ -202,6 +202,15 @@ namespace RenderGraph::Engine::Tripwire
 			return pristine;
 		}
 
+		bool Readable(const void* a_address, std::size_t a_bytes)
+		{
+			MEMORY_BASIC_INFORMATION info{};
+			if (!a_address || !::VirtualQuery(a_address, &info, sizeof(info)) || info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+				return false;
+			const auto end = reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
+			return end - reinterpret_cast<std::uintptr_t>(a_address) >= a_bytes;
+		}
+
 		/** @brief The target of the jump a_code starts with (jmp rel32, jmp [rip+disp32], mov rax, imm64; jmp rax), or null. */
 		const void* JumpTarget(const void* a_code)
 		{
@@ -760,6 +769,83 @@ namespace RenderGraph::Engine::Tripwire
 		if (module != self)
 			return fmt::format("{}+{:#x} (another plugin calls D3D11: see org-extension-api-notes.md)", name, offset);
 		return fmt::format("{}+{:#x}", name, offset);
+	}
+
+	std::string DescribeCode(const void* a_address)
+	{
+		if (!a_address)
+			return "null";
+		const void* const code = Readable(a_address, 16) ? PastStubs(a_address) : a_address;
+		const HMODULE module = ModuleAt(code);
+		if (!module)
+			return fmt::format("{} (no module)", fmt::ptr(code));
+		return fmt::format("{}+{:#x}", ModuleName(module), reinterpret_cast<std::uintptr_t>(code) - reinterpret_cast<std::uintptr_t>(module));
+	}
+
+	std::string DescribeObject(const void* a_object, Kind a_expected)
+	{
+		if (!a_object)
+			return "null";
+		if (!Readable(a_object, sizeof(void*)))
+			return fmt::format("{} (unreadable)", fmt::ptr(a_object));
+		const auto* const table = *static_cast<const void* const* const*>(a_object);
+		const auto index = static_cast<std::size_t>(a_expected);
+		const auto& pristine = GetPristine();
+		// Another object may implement only the base interface, so only its slots are read.
+		const std::size_t base = a_expected == Kind::Device ? 43 : a_expected == Kind::DeviceContext ? 115 :
+		                                                       a_expected == Kind::SwapChain         ? 18 :
+		                                                                                               3;
+		const std::size_t count = pristine.state[index].load(std::memory_order_acquire) == 2 ? (std::min)(pristine.counts[index], base) : 0;
+		if (!Readable(table, (std::max)(count, std::size_t{ 3 }) * sizeof(void*)))
+			return fmt::format("{} (its vtable {} is unreadable)", fmt::ptr(a_object), fmt::ptr(table));
+
+		const auto names = SlotNames(a_expected);
+		std::size_t own = 0;
+		std::string others;
+		for (std::size_t slot = 0; slot < count; ++slot) {
+			const void* const method = pristine.slots[index][slot];
+			const void* target = table[slot];
+			// An inline detour leaves the slot as it was and changes the method's code.
+			if (target == method) {
+				++own;
+				target = JumpTarget(method);
+				if (!target)
+					continue;
+				target = PastStubs(target);
+				if (IsOwnCode(target))
+					continue;
+			}
+			others += fmt::format("{}{} -> {}", others.empty() ? "" : ", ", slot < names.size() ? names[slot] : "?", DescribeCode(target));
+		}
+
+		if (IsHandle(a_object)) {
+			const auto info = Describe(a_object);
+			return fmt::format("{} (CS's {} handle \"{}\"; methods other plugins patched: {})", fmt::ptr(a_object), InterfaceName(info.kind), info.name,
+				others.empty() ? "none" : others);
+		}
+		const HMODULE owner = ModuleAt(table);
+		return fmt::format("{} (not CS's handle; its vtable is {}; {} of {} methods are CS's; the others: {})", fmt::ptr(a_object),
+			owner ? fmt::format("{}+{:#x}", ModuleName(owner), reinterpret_cast<std::uintptr_t>(table) - reinterpret_cast<std::uintptr_t>(owner)) :
+					fmt::format("{}, in no module", fmt::ptr(table)),
+			own, count, others.empty() ? "none" : others);
+	}
+
+	std::string ReplacingModule(const void* a_object)
+	{
+		if (IsHandle(a_object) || !Readable(a_object, sizeof(void*)))
+			return {};
+		const auto* const table = *static_cast<const void* const* const*>(a_object);
+		if (const HMODULE module = ModuleAt(table); module && !IsOwnCode(table))
+			return ModuleName(module);
+		// A copied vtable lives on the heap: the first method that is not CS's names its maker. Every swap chain has 18.
+		if (!Readable(table, 18 * sizeof(void*)))
+			return {};
+		for (std::size_t slot = 0; slot < 18; ++slot) {
+			const void* const method = Readable(table[slot], 16) ? PastStubs(table[slot]) : nullptr;
+			if (const HMODULE module = method ? ModuleAt(method) : nullptr; module && !IsOwnCode(method))
+				return ModuleName(module);
+		}
+		return {};
 	}
 
 	HandleCore::~HandleCore()

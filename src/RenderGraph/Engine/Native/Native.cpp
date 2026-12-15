@@ -4,16 +4,20 @@
 #include "DxvkLoader.h"
 #include "Features/RenderDoc.h"
 #include "Globals.h"
+#include "I18n/I18n.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Mode.h"
 #include "Utils/Switches.h"
+
+#include <Psapi.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <ranges>
 #include <string>
+#include <vector>
 
 namespace RenderGraph::Engine::Native
 {
@@ -33,6 +37,81 @@ namespace RenderGraph::Engine::Native
 		};
 
 		std::atomic<int> g_stage{ 0 };
+		bool g_replacedBefore = false;  // a field was already wrong before InitD3D; the engine's startup thread only
+
+		/** @brief The engine's copies of its device objects. */
+		struct EngineFields
+		{
+			const void* device = nullptr;
+			const void* deviceGlobal = nullptr;
+			const void* context = nullptr;
+			const void* contextGlobal = nullptr;
+			const void* swapChain = nullptr;
+			const void* renderView = nullptr;
+			const void* resourceView = nullptr;
+		};
+
+		EngineFields ReadFields()
+		{
+			auto* renderer = CS_ENGINE_READ(Renderer, Other, RE::BSGraphics::Renderer::GetSingleton());
+			if (!renderer)
+				Fail("the engine's renderer", "it does not exist at InitD3D");
+			auto& data = renderer->GetRuntimeData();
+			REL::Relocation<ID3D11Device**> deviceGlobal{ REL::RelocationID(524729, 411348) };
+			REL::Relocation<ID3D11DeviceContext**> contextGlobal{ REL::RelocationID(524771, 411391) };
+			return { data.forwarder, *deviceGlobal, data.context, *contextGlobal, data.renderWindows[0].swapChain, data.renderWindows[0].renderView,
+				data.renderWindows[0].resourceView };
+		}
+
+		/** @brief Names each field that does not hold a native handle and what it holds instead. Empty when all do. */
+		std::string FieldProblems()
+		{
+			const auto fields = ReadFields();
+			const auto given = Given();
+			std::string out;
+			const auto check = [&](const char* a_name, const void* a_held, const void* a_given, Tripwire::Kind a_kind) {
+				if (a_held == a_given && Tripwire::IsHandle(a_held))
+					return;
+				out += fmt::format("{}{} is {}", out.empty() ? "" : "; ", a_name, Tripwire::DescribeObject(a_held, a_kind));
+				out += a_held == a_given ? ", the object CS gave with its vtable replaced" : fmt::format(", CS gave {}", fmt::ptr(a_given));
+			};
+			check("the renderer's device", fields.device, given.device, Tripwire::Kind::Device);
+			check("the device global", fields.deviceGlobal, given.device, Tripwire::Kind::Device);
+			check("the renderer's context", fields.context, given.context, Tripwire::Kind::DeviceContext);
+			check("the context global", fields.contextGlobal, given.context, Tripwire::Kind::DeviceContext);
+			check("window 0's swap chain", fields.swapChain, given.swapChain, Tripwire::Kind::SwapChain);
+			return out;
+		}
+
+		/**
+		 * @brief Logs the loaded DLLs that are neither Windows' nor SKSE plugins: overlays, injectors and proxy DLLs in the game's
+		 * folder, which no plugin list shows.
+		 */
+		void LogOtherModules()
+		{
+			const auto lower = [](std::wstring a_text) {
+				::CharLowerBuffW(a_text.data(), static_cast<DWORD>(a_text.size()));
+				return a_text;
+			};
+			wchar_t windows[MAX_PATH]{};
+			const UINT length = ::GetSystemWindowsDirectoryW(windows, MAX_PATH);
+			const std::wstring system = lower(std::wstring(windows, (std::min)(length, static_cast<UINT>(MAX_PATH)))) + L"\\";
+			std::vector<HMODULE> modules(2048);
+			DWORD bytes = 0;
+			if (!::K32EnumProcessModules(::GetCurrentProcess(), modules.data(), static_cast<DWORD>(modules.size() * sizeof(HMODULE)), &bytes))
+				return;
+			modules.resize((std::min)(modules.size(), bytes / sizeof(HMODULE)));
+			std::string out;
+			for (const auto module : modules) {
+				wchar_t buffer[1024]{};
+				const std::wstring path(buffer, ::GetModuleFileNameW(module, buffer, static_cast<DWORD>(std::size(buffer))));
+				const auto key = lower(path);
+				if (path.empty() || key.starts_with(system) || key.contains(L"\\skse\\plugins\\"))
+					continue;
+				out += fmt::format("{}{}", out.empty() ? "" : "; ", stl::utf16_to_utf8(path).value_or("?"));
+			}
+			logger::info("[ORG native] loaded modules besides Windows' and SKSE plugins: {}", out);
+		}
 	}
 
 	bool Requested()
@@ -51,10 +130,8 @@ namespace RenderGraph::Engine::Native
 
 	void Fail(std::string_view a_dependency, std::string_view a_why)
 	{
-		RenderGraph::Fatal("native mode (CS_ORG_NATIVE=1)",
-			fmt::format("{} still needs DXVK ({}). Native mode has no DXVK and does not fall back to it. Fix the cause, or turn CS_ORG_NATIVE off "
-						"to run on DXVK.",
-				a_dependency, a_why));
+		RenderGraph::Fatal("native mode (CS_ORG_NATIVE=1)", fmt::format("{}: {}", a_dependency, a_why),
+			{ .what = T("ui.fatal.native_start", "The native graphics mode could not start on this setup."), .advice = RenderGraph::GeneralFatalAdvice() });
 	}
 
 	void RequireDclf(std::string_view a_cause)
@@ -64,7 +141,9 @@ namespace RenderGraph::Engine::Native
 		RenderGraph::Fatal(Requested() ? "native mode (CS_ORG_NATIVE=1)" : "guest mode (DXVK with the render graph)",
 			fmt::format("it cannot run without Drawcall Limit Fix: {}. This mode withholds the engine's draws and DCLF draws the world, so the "
 						"world would be empty. Turn DCLF on, or run without the render graph (CS_ORG=0).",
-				a_cause));
+				a_cause),
+			{ .what = T("ui.fatal.needs_dclf", "This graphics mode needs the Drawcall Limit Fix feature, which is turned off or could not start."),
+				.advice = T("ui.fatal.needs_dclf_advice", "Turn Drawcall Limit Fix on.") + ("\n\n" + RenderGraph::GeneralFatalAdvice()) });
 	}
 
 	void ApplySwitches()
@@ -105,28 +184,59 @@ namespace RenderGraph::Engine::Native
 		return DxvkLoader::GetRuntimeDir();
 	}
 
+	void NoteDeviceCreationCaller(const void* a_caller)
+	{
+		if (Requested())
+			logger::info("[ORG native] device creation: CS's hook was called by {}", Tripwire::DescribeCode(a_caller));
+	}
+
+	void BeforeInitD3D(const void* a_caller, const void* a_target)
+	{
+		if (!Requested())
+			return;
+		logger::info("[ORG native] InitD3D: CS's hook was called by {} and calls {}", Tripwire::DescribeCode(a_caller), Tripwire::DescribeCode(a_target));
+		LogOtherModules();
+		const auto problems = FieldProblems();
+		g_replacedBefore = !problems.empty();
+		if (g_replacedBefore)
+			logger::warn("[ORG native] before InitD3D, {}", problems);
+	}
+
 	void AfterInitD3D()
 	{
 		if (!Requested())
 			return;
-		auto* renderer = CS_ENGINE_READ(Renderer, Other, RE::BSGraphics::Renderer::GetSingleton());
-		if (!renderer)
-			Fail("the engine's renderer", "it does not exist after InitD3D");
-		auto& data = renderer->GetRuntimeData();
-		REL::Relocation<ID3D11Device**> deviceGlobal{ REL::RelocationID(524729, 411348) };
-		REL::Relocation<ID3D11DeviceContext**> contextGlobal{ REL::RelocationID(524771, 411391) };
-		auto* device = reinterpret_cast<ID3D11Device*>(data.forwarder);
-		auto* context = reinterpret_cast<ID3D11DeviceContext*>(data.context);
-		auto* swapChain = reinterpret_cast<IDXGISwapChain*>(data.renderWindows[0].swapChain);
-		const bool handles = Tripwire::IsHandle(device) && Tripwire::IsHandle(context) && Tripwire::IsHandle(swapChain) && *deviceGlobal == device &&
-		                     *contextGlobal == context;
-		if (!handles)
-			Fail("the engine's device fields",
-				fmt::format("RendererData +0x38/+0x40, window 0's swap chain or the device and context globals do not hold native mode's handles "
-							"(device {} / {}, context {} / {}, swap chain {})",
-					fmt::ptr(device), fmt::ptr(*deviceGlobal), fmt::ptr(context), fmt::ptr(*contextGlobal), fmt::ptr(swapChain)));
-		Stage("engine init", fmt::format("InitD3D ran on the handles (device {}, context {}, swap chain {}); window 0's views {} / {}", fmt::ptr(device),
-								 fmt::ptr(context), fmt::ptr(swapChain), fmt::ptr(data.renderWindows[0].renderView), fmt::ptr(data.renderWindows[0].resourceView)));
+		const auto fields = ReadFields();
+		if (const auto problems = FieldProblems(); !problems.empty()) {
+			std::string owner;
+			for (const void* object : { fields.swapChain, fields.device, fields.deviceGlobal, fields.context, fields.contextGlobal }) {
+				if (owner.empty())
+					owner = Tripwire::ReplacingModule(object);
+			}
+			::RenderGraph::Fatal("native mode (CS_ORG_NATIVE=1)",
+				fmt::format("the engine does not hold the objects CS gave it; replaced {} InitD3D: {}", g_replacedBefore ? "before" : "during", problems),
+				{ .what = owner.empty() ? std::string(T("ui.fatal.replaced", "Another mod or overlay changed how Skyrim draws to the screen, which the native graphics mode cannot work with.")) :
+				                          I18n::GetSingleton()->Format("ui.fatal.replaced_by", { { "file", owner } },
+											  "Another mod or overlay changed how Skyrim draws to the screen, which the native graphics mode cannot work with. "
+											  "It looks like this file did it: {file}"),
+					.advice = T("ui.fatal.replaced_advice",
+						"Turn off that mod or overlay. ReShade, frame rate counters and recording tools are common ones.") +
+						  ("\n\n" + ::RenderGraph::GeneralFatalAdvice()) });
+		}
+		Stage("engine init", fmt::format("InitD3D ran on the handles: device {}, context {}, swap chain {}; window 0's views {} / {}",
+								 Tripwire::DescribeObject(fields.device, Tripwire::Kind::Device), Tripwire::DescribeObject(fields.context, Tripwire::Kind::DeviceContext),
+								 Tripwire::DescribeObject(fields.swapChain, Tripwire::Kind::SwapChain), fmt::ptr(fields.renderView), fmt::ptr(fields.resourceView)));
+	}
+
+	void ReportEngineFields(std::string_view a_when)
+	{
+		if (!Active())
+			return;
+		if (const auto problems = FieldProblems(); !problems.empty())
+			logger::warn("[ORG native] {}: {}", a_when, problems);
+		else
+			logger::info("[ORG native] {}: the engine still holds the native handles; swap chain {}", a_when,
+				Tripwire::DescribeObject(ReadFields().swapChain, Tripwire::Kind::SwapChain));
 	}
 }
 

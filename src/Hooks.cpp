@@ -873,6 +873,7 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChain(
 	D3D_FEATURE_LEVEL* pFeatureLevel,
 	ID3D11DeviceContext** ppImmediateContext)
 {
+	RenderGraph::Engine::Native::NoteDeviceCreationCaller(_ReturnAddress());
 	DXGI_ADAPTER_DESC adapterDesc;
 	pAdapter->GetDesc(&adapterDesc);
 	globals::state->SetAdapterDescription(adapterDesc.Description);
@@ -1187,6 +1188,8 @@ namespace Hooks
 	{
 		static void thunk()
 		{
+			RenderGraph::Engine::Native::BeforeInitD3D(_ReturnAddress(), reinterpret_cast<const void*>(func.address()));
+
 			// Detour the pre-call Present so plugins hooking it during this call run before our HDR composite.
 			const auto swapChain = CS_ENGINE_READ(Renderer, CapturePoint, RE::BSGraphics::Renderer::GetSingleton())->GetRuntimeData().renderWindows->swapChain;
 			const auto originalPresent = (*reinterpret_cast<std::uintptr_t**>(swapChain))[8];

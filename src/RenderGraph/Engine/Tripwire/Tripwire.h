@@ -270,6 +270,18 @@ namespace RenderGraph::Engine::Tripwire
 	/** @brief Names a code address for logs, with the Address Library ID and offset for game code. */
 	std::string DescribeCaller(const void* a_address);
 
+	/** @brief The module and offset a code address leads to, past jump stubs: a hook library's trampoline names the hook's own DLL. */
+	std::string DescribeCode(const void* a_address);
+
+	/**
+	 * @brief Describes a device, context or swap chain for logs: CS's handle and the slots other plugins patched, or whose vtable
+	 * the object has and where its methods lead. Safe on a pointer that is not an object. Slow, for startup and errors.
+	 */
+	std::string DescribeObject(const void* a_object, Kind a_expected);
+
+	/** @brief The file name of the DLL that made or patched an object that is not CS's handle, or empty when it cannot be told. */
+	std::string ReplacingModule(const void* a_object);
+
 	/** @brief Whether a_address lies in CS's own image. */
 	bool IsOwnCode(const void* a_address);
 

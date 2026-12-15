@@ -23,6 +23,7 @@ namespace HangWatchdog
 		constexpr std::uint32_t kHelperTimeoutMs = 180000;  // a dump of a large process can take a while
 
 		std::atomic<bool> started{ false };   // Start ran
+		std::atomic<bool> ignored{ false };   // Ignore ran: the process is ending
 		std::atomic<bool> watching{ false };  // its settings are read: the beats count
 		std::atomic<std::uint64_t> lastBeat{ 0 };  // GetTickCount64 at the last Present; 0 before the first after Start
 		std::atomic<std::uint32_t> renderThread{ 0 };  // the thread of the last Present
@@ -238,7 +239,7 @@ namespace HangWatchdog
 					}
 					continue;
 				}
-				if (IsDebuggerPresent())
+				if (IsDebuggerPresent() || ignored.load(std::memory_order_relaxed))
 					continue;
 				if (stalled) {
 					// Still stuck: one line a minute, so the log shows how long.
@@ -290,6 +291,11 @@ namespace HangWatchdog
 #endif
 		std::thread(Watch).detach();
 		watching.store(true, std::memory_order_release);
+	}
+
+	void Ignore()
+	{
+		ignored.store(true, std::memory_order_relaxed);
 	}
 
 	void OnPresent()

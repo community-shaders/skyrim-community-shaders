@@ -14,20 +14,32 @@ namespace org
 
 namespace RenderGraph
 {
+	/** @brief What a fatal error's message box tells the player, in plain words and translated. */
+	struct FatalHelp
+	{
+		std::string what;    // what happened; empty for a general sentence
+		std::string advice;  // what to try; empty for the general advice, or for none when `what` is set
+	};
+
+	/** @brief The general advice: start again, then choose another graphics API, with the lines that do it. */
+	std::string GeneralFatalAdvice();
+
 	/**
 	 * @brief The one fatal call of the render graph and its ports. Graph mode has no D3D11 fallback, so a failure stops the game here.
 	 *
-	 * Logs "[ORG] fatal: <area>: <why>" as critical (tests match "fatal: <area>"), flushes the log, and fails through stl::report_and_fail, which shows
-	 * "Community Shaders: <area>: <why>". Release keeps a soft path only for tap errors (Frame::Driver::MismatchFatal).
+	 * Logs "[ORG] fatal: <area>: <why>" as critical (tests match "fatal: <area>"), flushes the log, shows a message box and ends the
+	 * process. The box says what happened and what to try, then where the log is, and "<area>: <why>" last, as the technical details.
+	 * Release keeps a soft path only for tap errors (Frame::Driver::MismatchFatal).
 	 * Any thread.
 	 * @param a_area What failed, as the logs name it, such as "Volumetric Shadows" or "frame revision".
-	 * @param a_why What went wrong.
+	 * @param a_why What went wrong, for the log and the details.
+	 * @param a_help What the player reads, where the cause is one they can act on.
 	 */
-	[[noreturn]] void Fatal(std::string_view a_area, std::string_view a_why);
+	[[noreturn]] void Fatal(std::string_view a_area, std::string_view a_why, const FatalHelp& a_help = {});
 
 	/**
-	 * @brief While it lives, every Fatal on its thread ends with a_hint: what the player can do about it, for code that installs
-	 * something the player chose. One at a time.
+	 * @brief While it lives, every Fatal on its thread gives a_hint as its advice: what the player can do about it, for code that
+	 * installs something the player chose. One at a time.
 	 */
 	class FatalHint
 	{

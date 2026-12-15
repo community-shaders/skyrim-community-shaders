@@ -504,6 +504,8 @@ namespace RenderGraph::Engine::Native
 			std::atomic<ULONG> refs{ 1 };
 		};
 
+		GivenHandles g_given;
+
 		HRESULT QueryDxgiDevice(REFIID a_riid, void** a_out)
 		{
 			return g_device->dxgiDevice->QueryInterface(a_riid, a_out);
@@ -513,6 +515,11 @@ namespace RenderGraph::Engine::Native
 	bool Active()
 	{
 		return g_device != nullptr;
+	}
+
+	GivenHandles Given()
+	{
+		return g_given;
 	}
 
 	std::shared_ptr<rhi::DevicePtr> Device()
@@ -665,12 +672,14 @@ namespace RenderGraph::Engine::Native
 		Tripwire::InstallNativeDevice(device.get(), context.get());
 		Tripwire::KeepEngineObject(swapChain.get());
 
+		g_given = { device.get(), context.get(), swapChain.get() };
 		*a_device = device.detach();
 		*a_context = context.detach();
 		*a_swapChain = swapChain.detach();
 		if (a_featureLevel)
 			*a_featureLevel = D3D_FEATURE_LEVEL_11_1;
-		Stage("handles", "the engine gets native device, context and swap chain handles");
+		Stage("handles", fmt::format("the engine gets native handles: device {}, context {}, swap chain {}", fmt::ptr(g_given.device), fmt::ptr(g_given.context),
+							 fmt::ptr(g_given.swapChain)));
 		return S_OK;
 	}
 

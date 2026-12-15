@@ -58,14 +58,16 @@ namespace RenderGraph
 		std::string list;
 		for (const auto& feature : missing)
 			list += fmt::format("\n- {}", feature);
-		Fatal("GPU features", I18n::GetSingleton()->Format("ui.gpu_features.missing", { { "mode", ModeLabel() }, { "gpu", gpu }, { "features", list }, { "advice", Advice() } },
-								  "{mode} needs GPU features that {gpu} or its driver does not offer:{features}\n\n{advice}"));
+		Fatal("GPU features", fmt::format("{} does not offer {} required feature(s)", gpu, missing.size()),
+			{ .what = I18n::GetSingleton()->Format("ui.gpu_features.missing", { { "mode", ModeLabel() }, { "gpu", gpu }, { "features", list }, { "advice", Advice() } },
+				  "{mode} needs GPU features that {gpu} or its driver does not offer:{features}\n\n{advice}") });
 	}
 
 	void DeviceCreationFailed(std::string_view a_gpu, std::string_view a_why)
 	{
-		Fatal("graphics device", I18n::GetSingleton()->Format("ui.gpu_features.device_failed",
-								  { { "mode", ModeLabel() }, { "gpu", std::string(a_gpu) }, { "why", std::string(a_why) }, { "advice", Advice() } },
-								  "{mode} could not create its device on {gpu}: {why}\n\n{advice}"));
+		Fatal("graphics device", fmt::format("no device on {}: {}", a_gpu, a_why),
+			{ .what = I18n::GetSingleton()->Format("ui.gpu_features.device_failed",
+				  { { "mode", ModeLabel() }, { "gpu", std::string(a_gpu) }, { "why", std::string(a_why) }, { "advice", Advice() } },
+				  "{mode} could not create its device on {gpu}: {why}\n\n{advice}") });
 	}
 }

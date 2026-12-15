@@ -283,7 +283,7 @@ void DrawcallLimitFix::SetupResources()
 	if (!unavailableReason.empty()) {
 		logger::error("[DCLF] {}", unavailableReason);
 		RenderGraph::Engine::Native::RequireDclf(unavailableReason);
-		stl::report_and_fail(fmt::format("Drawcall Limit Fix: {}", unavailableReason));
+		RenderGraph::Fatal("Drawcall Limit Fix", unavailableReason);
 	}
 	// The device's indirect-command features, read once at DrawPipelines' setup, decide plain draws on D3D12. No switch is set for it.
 	if (d3d12)
@@ -393,7 +393,7 @@ void DrawcallLimitFix::WatchScenePump()
 	const auto pump = DCLF::Scene::Coordinator::Get().DescribeScenePump();
 	logger::error("[DCLF] {}", pump.text);
 	HangWatchdog::WriteReport(fmt::format("DCLF: {}", reason), pump.passThread);
-	stl::report_and_fail(fmt::format("Drawcall Limit Fix: {}. Graph mode draws the world through DCLF, so it cannot switch off", reason));
+	RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}. Graph mode draws the world through DCLF, so it cannot switch off", reason));
 }
 
 void DrawcallLimitFix::BeforeShadowMaps()

@@ -17,6 +17,9 @@ namespace HangWatchdog
 	/** @brief kDataLoaded: starts the watchdog thread. It watches from the next Present on. */
 	void Start();
 
+	/** @brief Any thread: no more reports, for an error box that holds the render thread until the player closes the game. */
+	void Ignore();
+
 	/** @brief Render thread, every Present: the beat. */
 	void OnPresent();
 

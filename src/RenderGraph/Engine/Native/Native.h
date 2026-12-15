@@ -88,8 +88,26 @@ namespace RenderGraph::Engine::Native
 	HRESULT CreateDeviceAndSwapChain(IDXGIAdapter* a_adapter, DXGI_SWAP_CHAIN_DESC* a_desc, IDXGISwapChain** a_swapChain, ID3D11Device** a_device,
 		D3D_FEATURE_LEVEL* a_featureLevel, ID3D11DeviceContext** a_context);
 
+	/** @brief The handles stage 3 gave the game, as addresses to compare with. Null before it. */
+	struct GivenHandles
+	{
+		const void* device = nullptr;
+		const void* context = nullptr;
+		const void* swapChain = nullptr;
+	};
+	GivenHandles Given();
+
+	/** @brief Logs who called CS's device creation hook. A plugin there can replace the objects the hook returns. */
+	void NoteDeviceCreationCaller(const void* a_caller);
+
+	/** @brief Logs the engine's fields before its own InitD3D, who called CS's hook and where the hook's call leads. */
+	void BeforeInitD3D(const void* a_caller, const void* a_target);
+
 	/** @brief Checks that the engine's fields hold the native handles after its own InitD3D. */
 	void AfterInitD3D();
+
+	/** @brief Logs any engine field that stopped holding the handle it was given, for a plugin that replaces one after startup. */
+	void ReportEngineFields(std::string_view a_when);
 
 	/** @brief BasicRHI's device once stage 3 made it, else null. */
 	std::shared_ptr<rhi::DevicePtr> Device();
