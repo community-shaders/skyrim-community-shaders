@@ -13,5 +13,9 @@ namespace DCLF::Diagnostics
 	void InstallMirrorParity(bool a_switchable = false);
 
 	/** @brief The mirror parity's lines since the last call, newline-terminated, or empty. */
+#if defined(CS_NO_DCLF_DIAGNOSTICS)
+	inline std::string TakeMirrorParityLines() { return {}; }
+#else
 	std::string TakeMirrorParityLines();
+#endif
 }
