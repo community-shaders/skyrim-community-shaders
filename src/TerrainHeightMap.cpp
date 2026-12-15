@@ -114,8 +114,14 @@ void TerrainHeightMap::LoadForCurrentWorldspace()
 
 	if (!worldspace) {
 		lastWorldspace.clear();
+		if (texHeightMap && ++framesWithoutWorld > kReleaseFrames) {
+			texHeightMap = nullptr;
+			cachedHeightmap = nullptr;
+			++loadGeneration;
+		}
 		return;
 	}
+	framesWithoutWorld = 0;
 
 	std::string worldspace_name = worldspace->GetFormEditorID();
 	const bool enteredWorldspace = worldspace_name != lastWorldspace;
