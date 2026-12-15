@@ -141,6 +141,8 @@ target_compile_options(
         -Wno-unused-lambda-capture
         -Wno-nonportable-include-path
         -Wno-microsoft-exception-spec
+        # The release profile compiles the bodies of the diagnostic scopes out and leaves their fields.
+        "$<$<BOOL:${CS_RELEASE_PROFILE}>:-Wno-unused-private-field>"
         "$<$<CONFIG:DEBUG>:${SC_DEBUG_OPTS}>"
         "$<$<CONFIG:RELEASE>:${SC_RELEASE_OPTS}>"
 )
