@@ -4,8 +4,12 @@ param (
 
 Write-Host "Starting build..."
 
-# Setup
-& "C:\Program Files (x86)\Microsoft Visual Studio\2026\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" amd64
+# Setup: take Visual Studio's x64 environment over into this shell
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+    $name, $value = $_ -split '=', 2
+    if ($value -and $name -ne 'VCPKG_ROOT') { Set-Item -Path "env:$name" -Value $value }
+}
 
 if (-Not (Test-Path -Path "CMakeUserPresets.json")) {
     Copy-Item -Path "CMakeUserPresets.json.template" -Destination "CMakeUserPresets.json"
