@@ -143,8 +143,8 @@ namespace RenderGraph::Engine::Textures
 			return nullptr;
 		}
 
-		std::atomic<bool> g_loggedUnsupported{ false }, g_loggedFormat{ false }, g_loggedImage{ false }, g_loggedWrap{ false }, g_loggedLayout{ false },
-			g_loggedView{ false }, g_loggedInactive{ false };
+		std::atomic<bool> g_loggedUnsupported{ false }, g_loggedFormat{ false }, g_loggedImage{ false }, g_loggedView{ false },
+			g_loggedInactive{ false };
 	}
 
 	bool Active()
