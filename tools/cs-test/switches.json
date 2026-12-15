@@ -58,7 +58,8 @@
 		"VolumetricLighting",
 		"VolumetricShadows",
 		"WaterEffects",
-		"WetnessEffects"
+		"WetnessEffects",
+		"Wind"
 	],
 	"switches": [
 		{
