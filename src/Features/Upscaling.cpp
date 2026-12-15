@@ -458,15 +458,19 @@ struct FaceGen_CopyRenderTarget
 {
 	static RE::NiTexture::RendererData* thunk(RE::BSGraphics::Renderer* a_renderer, RE::RENDER_TARGET a_target, D3D11_USAGE a_usage)
 	{
-		auto source = a_renderer->GetRuntimeData().renderTargets[a_target].texture;
+		auto source = REX::W32::AsReal(a_renderer->GetRuntimeData().renderTargets[a_target].texture);
 		if (!source) {
 			logger::error("[Upscaling] FaceGen texture copy skipped: missing source render target");
 			return nullptr;
 		}
 
-		// CommonLib's GetSingleton() wrongly dereferences this global: the manager is stored inline, not behind a pointer
+		// The render target manager is stored inline at this relocation.
 		static REL::Relocation<RE::BSGraphics::RenderTargetManager*> renderTargetManager{ REL::RelocationID(524970, 411451) };
+#if defined(SKYRIM_CROSS_VR) || defined(ENABLE_SKYRIM_AE)
+		const auto& properties = renderTargetManager->GetRenderTargetProperties(a_target);
+#else
 		const auto& properties = renderTargetManager->renderTargetData[a_target];
+#endif
 		using CreateTexture = RE::NiTexture::RendererData*(RE::BSGraphics::Renderer*, uint32_t, uint32_t, const void*, D3D11_USAGE, DXGI_FORMAT, bool);
 		static REL::Relocation<CreateTexture> createTexture{ REL::RelocationID(75511, 77303) };
 		auto texture = createTexture(a_renderer, properties.width, properties.height, nullptr, a_usage, DXGI_FORMAT_R8G8B8A8_UNORM, false);
@@ -485,7 +489,7 @@ struct FaceGen_CopyRenderTarget
 			return nullptr;
 		}
 
-		globals::d3d::context->CopyResource(texture->texture, source);
+		globals::d3d::context->CopyResource(REX::W32::AsReal(texture->texture), source);
 		return texture;
 	}
 	static inline REL::Relocation<decltype(thunk)> func;
@@ -996,7 +1000,7 @@ void Upscaling::CreateUpscaledTexture()
 	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 
 	D3D11_TEXTURE2D_DESC texDesc{};
-	main.texture->GetDesc(&texDesc);
+	REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
 
 	texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
@@ -1055,7 +1059,7 @@ void Upscaling::CreateHudlessTexture()
 		if (!fb.SRV)
 			return;
 		winrt::com_ptr<ID3D11Resource> fbResource;
-		fb.SRV->GetResource(fbResource.put());
+		REX::W32::AsReal(fb.SRV)->GetResource(fbResource.put());
 		winrt::com_ptr<ID3D11Texture2D> fbTexture;
 		if (!fbResource || FAILED(fbResource->QueryInterface(IID_PPV_ARGS(fbTexture.put()))) || !fbTexture)
 			return;
@@ -1214,7 +1218,7 @@ ID3D11Resource* Upscaling::CaptureHudlessColor()
 	if (!fb.SRV)
 		return nullptr;
 
-	return CopyHudlessColor(fb.SRV) ? hudlessTexture->resource.get() : nullptr;
+	return CopyHudlessColor(REX::W32::AsReal(fb.SRV)) ? hudlessTexture->resource.get() : nullptr;
 }
 
 void Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
@@ -1429,9 +1433,9 @@ void Upscaling::SetupResources()
 	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 
-	main.texture->GetDesc(&texDesc);
-	main.SRV->GetDesc(&srvDesc);
-	main.UAV->GetDesc(&uavDesc);
+	REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
+	REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
+	REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
 
 	texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
@@ -1478,7 +1482,7 @@ void Upscaling::SetupResources()
 	if (dxvk->Initialize()) {
 		VkImage probeImage = VK_NULL_HANDLE;
 		VkImageCreateInfo probeInfo{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
-		if (dxvk->GetVkImage(main.texture, &probeImage, nullptr, &probeInfo) && probeImage != VK_NULL_HANDLE) {
+		if (dxvk->GetVkImage(REX::W32::AsReal(main.texture), &probeImage, nullptr, &probeInfo) && probeImage != VK_NULL_HANDLE) {
 			logger::info("[Upscaling] DXVK texture->VkImage probe OK: main RT VkImage={:#x} ({}x{}, vkFormat={})",
 				reinterpret_cast<uintptr_t>(probeImage), probeInfo.extent.width, probeInfo.extent.height, static_cast<int>(probeInfo.format));
 		} else {
@@ -1663,21 +1667,21 @@ void Upscaling::Upscale()
 			switch (method) {
 			case UpscaleMethod::kFSR:
 				result = Streamline::GetSingleton()->EvaluateFSR(
-					main.texture, upscaledTexture->resource.get(), depthTex.texture, motionVector.texture,
+					REX::W32::AsReal(main.texture), upscaledTexture->resource.get(), REX::W32::AsReal(depthTex.texture), REX::W32::AsReal(motionVector.texture),
 					(uint32_t)renderSize.x, (uint32_t)renderSize.y,
 					(uint32_t)displaySize.x, (uint32_t)displaySize.y,
 					settings.qualityMode, settings.sharpnessFSR, jitter.x, jitter.y);
 				break;
 			case UpscaleMethod::kDLSS:
 				result = Streamline::GetSingleton()->EvaluateDLSS(
-					main.texture, upscaledTexture->resource.get(), depthTex.texture, motionVector.texture,
+					REX::W32::AsReal(main.texture), upscaledTexture->resource.get(), REX::W32::AsReal(depthTex.texture), REX::W32::AsReal(motionVector.texture),
 					(uint32_t)renderSize.x, (uint32_t)renderSize.y,
 					(uint32_t)displaySize.x, (uint32_t)displaySize.y,
 					settings.qualityMode, jitter.x, jitter.y);
 				break;
 			case UpscaleMethod::kXeSS:
 				result = Streamline::GetSingleton()->EvaluateXeSS(
-					main.texture, upscaledTexture->resource.get(), depthTex.texture, motionVector.texture,
+					REX::W32::AsReal(main.texture), upscaledTexture->resource.get(), REX::W32::AsReal(depthTex.texture), REX::W32::AsReal(motionVector.texture),
 					(uint32_t)renderSize.x, (uint32_t)renderSize.y,
 					(uint32_t)displaySize.x, (uint32_t)displaySize.y,
 					settings.qualityMode, settings.sharpnessFSR, jitter.x, jitter.y);
@@ -1689,7 +1693,7 @@ void Upscaling::Upscale()
 		}
 
 		if (result == Streamline::EvaluationResult::kReady)
-			context->CopyResource(main.texture, upscaledTexture->resource.get());
+			context->CopyResource(REX::W32::AsReal(main.texture), upscaledTexture->resource.get());
 
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
@@ -1809,17 +1813,17 @@ void Upscaling::UpscaleDepth()
 	{
 		TracyD3D11Zone(globals::state->tracyCtx, "Upscaling - Depth Upscale");
 
-		copyIfNonAliased(depthCopy.texture, depth.texture);
+		copyIfNonAliased(REX::W32::AsReal(depthCopy.texture), REX::W32::AsReal(depth.texture));
 
 		context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
 
-		copyIfNonAliased(refractionNormals.textureCopy, refractionNormals.texture);
+		copyIfNonAliased(REX::W32::AsReal(refractionNormals.textureCopy), REX::W32::AsReal(refractionNormals.texture));
 
-		ID3D11ShaderResourceView* srvs[] = { refractionNormals.SRVCopy, depthCopy.depthSRV, depthCopy.stencilSRV };
+		ID3D11ShaderResourceView* srvs[] = { REX::W32::AsReal(refractionNormals.SRVCopy), REX::W32::AsReal(depthCopy.depthSRV), REX::W32::AsReal(depthCopy.stencilSRV) };
 		context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 
-		ID3D11RenderTargetView* rtvs[] = { refractionNormals.RTV, saoCameraZ.RTV };
-		context->OMSetRenderTargets(2, rtvs, depth.views[0]);
+		ID3D11RenderTargetView* rtvs[] = { REX::W32::AsReal(refractionNormals.RTV), REX::W32::AsReal(saoCameraZ.RTV) };
+		context->OMSetRenderTargets(2, rtvs, REX::W32::AsReal(depth.views[0]));
 
 		context->PSSetShader(depthUpscalePS, nullptr, 0);
 		globals::profiler->BeginPass("Upscaling::DepthUpscale");
@@ -1834,14 +1838,14 @@ void Upscaling::UpscaleDepth()
 		viewport.Height = screenSize.y * 0.5f;
 		context->RSSetViewports(1, &viewport);
 
-		copyIfNonAliased(underwaterMask.textureCopy, underwaterMask.texture);
+		copyIfNonAliased(REX::W32::AsReal(underwaterMask.textureCopy), REX::W32::AsReal(underwaterMask.texture));
 
 		context->OMSetDepthStencilState(nullptr, 0x00);
 
-		ID3D11ShaderResourceView* srvs[] = { underwaterMask.SRVCopy, depthCopy.depthSRV };
+		ID3D11ShaderResourceView* srvs[] = { REX::W32::AsReal(underwaterMask.SRVCopy), REX::W32::AsReal(depthCopy.depthSRV) };
 		context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 
-		ID3D11RenderTargetView* rtvs[] = { underwaterMask.RTV };
+		ID3D11RenderTargetView* rtvs[] = { REX::W32::AsReal(underwaterMask.RTV) };
 		context->OMSetRenderTargets(ARRAYSIZE(rtvs), rtvs, nullptr);
 
 		context->PSSetShader(underwaterMaskPS, nullptr, 0);
@@ -1879,14 +1883,14 @@ void Upscaling::PrepareFrameGeneration(ID3D11Resource* a_hudlessColor)
 			const auto renderSize = Util::ConvertToDynamic(displaySize, true);
 			auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 			auto& depthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_COPY];
-			ID3D11Resource* fgDepth = (IsUpscalingActive() && depthCopy.texture) ? depthCopy.texture : depth.texture;
+			ID3D11Resource* fgDepth = (IsUpscalingActive() && depthCopy.texture) ? REX::W32::AsReal(depthCopy.texture) : REX::W32::AsReal(depth.texture);
 
 			if (!IsUpscalingActive()) {
 				CreateUpscaledTexture();
 				auto& mainColor = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 				if (upscaledTexture && upscaledTexture->resource && mainColor.texture)
 					(void)Streamline::GetSingleton()->EvaluateFSR(
-						mainColor.texture, upscaledTexture->resource.get(), fgDepth, motionVector.texture,
+						REX::W32::AsReal(mainColor.texture), upscaledTexture->resource.get(), fgDepth, REX::W32::AsReal(motionVector.texture),
 						(uint32_t)displaySize.x, (uint32_t)displaySize.y, (uint32_t)displaySize.x, (uint32_t)displaySize.y,
 						0, 0.0f, jitter.x, jitter.y);
 			}
@@ -1896,7 +1900,7 @@ void Upscaling::PrepareFrameGeneration(ID3D11Resource* a_hudlessColor)
 			if (s_lastTagFrame != tagFrame) {
 				s_lastTagFrame = tagFrame;
 				Streamline::GetSingleton()->TagDLSSGResources(
-					fgDepth, motionVector.texture, a_hudlessColor,
+					fgDepth, REX::W32::AsReal(motionVector.texture), a_hudlessColor,
 					(uint32_t)renderSize.x, (uint32_t)renderSize.y,
 					(uint32_t)displaySize.x, (uint32_t)displaySize.y);
 			}
@@ -1906,9 +1910,9 @@ void Upscaling::PrepareFrameGeneration(ID3D11Resource* a_hudlessColor)
 		const auto renderSize = Util::ConvertToDynamic(displaySize, true);
 		auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 		auto& depthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_COPY];
-		ID3D11Resource* fgDepth = (IsUpscalingActive() && depthCopy.texture) ? depthCopy.texture : depth.texture;
+		ID3D11Resource* fgDepth = (IsUpscalingActive() && depthCopy.texture) ? REX::W32::AsReal(depthCopy.texture) : REX::W32::AsReal(depth.texture);
 		(void)Streamline::GetSingleton()->EvaluateFSRFrameGen(
-			fgDepth, motionVector.texture, a_hudlessColor,
+			fgDepth, REX::W32::AsReal(motionVector.texture), a_hudlessColor,
 			(uint32_t)renderSize.x, (uint32_t)renderSize.y,
 			(uint32_t)displaySize.x, (uint32_t)displaySize.y,
 			jitter.x, jitter.y);

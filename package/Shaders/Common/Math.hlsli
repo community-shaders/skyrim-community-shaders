@@ -30,6 +30,15 @@ namespace Math
 	static const float TAU = PI * 2.0f;                          // PI * 2
 	static const float INV_PI = 1.0f / PI;                       // 1 / PI
 
+	/** @brief Interpolates angles in radians along the shortest arc, wrapping to [0, TAU). */
+	float LerpAngle(float angle, float target, float weight)
+	{
+		float difference = target - angle;
+		difference -= TAU * round(difference * (1.0f / TAU));
+		float turned = angle + difference * weight;
+		return turned - TAU * floor(turned * (1.0f / TAU));
+	}
+
 	/** @brief The pixel's slot in its 2x2 quad, 0 or 1 per axis. @param pixelPos SV_Position.xy. */
 	float2 QuadPixel(float2 pixelPos)
 	{
@@ -51,6 +60,19 @@ namespace Math
 	{
 		v -= quadPixel.x * ddx_fine(v);
 		return v - quadPixel.y * ddy_fine(v);
+	}
+
+	/// @brief Rebuild blue for a two-channel (BC5 UNORM) tangent-space normal map sample
+	/// @param rawNormal Raw 0..1 normal map sample, before any layer blend or unpack
+	/// @return The sample with blue rebuilt from red and green when blue is exactly 0, otherwise unchanged
+	/// @note BC5 samples with blue = 0 at every mip and under any filter, and no outward tangent-space normal
+	/// encodes it (z >= 0 means blue >= 0.5). Not for model-space normals, which can legitimately encode
+	/// blue = 0. BC5 SNORM is not supported: its red and green are already signed.
+	float3 ReconstructTwoChannelNormal(float3 rawNormal)
+	{
+		float2 xy = rawNormal.xy * 2.0f - 1.0f;
+		float z = sqrt(saturate(1.0f - dot(xy, xy)));
+		return rawNormal.z == 0.0f ? float3(rawNormal.xy, z * 0.5f + 0.5f) : rawNormal;
 	}
 }
 

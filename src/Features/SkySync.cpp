@@ -13,6 +13,8 @@
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SkySync::Settings,
 	Enabled,
+	OverrideSkyNorth,
+	SkyNorthAngle,
 	UseAlternateSunPath,
 	MoonLightSource,
 	SunPath,
@@ -115,11 +117,17 @@ void SkySync::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("crescent_intensity"), "Crescent Intensity"), &settings.CrescentMoonIntensity, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
 	ImGui::SliderFloat(T(TKEY("full_moon_intensity"), "Full Moon Intensity"), &settings.FullMoonIntensity, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
 
+	ImGui::Checkbox(T(TKEY("override_sky_north"), "Override Sky North"), &settings.OverrideSkyNorth);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("override_sky_north_tooltip"), "Set the north heading for the sky and its lighting. The compass keeps the cell's original north."));
+	if (settings.OverrideSkyNorth)
+		ImGui::SliderFloat(T(TKEY("sky_north_angle"), "Sky North Angle"), &settings.SkyNorthAngle, 0.0f, 360.0f, "%.2f deg", ImGuiSliderFlags_AlwaysClamp);
+
 	if (ImGui::TreeNodeEx(T(TKEY("disabled_worldspaces"), "Disabled Worldspaces"), ImGuiTreeNodeFlags_None)) {
 		Util::TextUnformattedDisabled(T(TKEY("disabled_worldspaces_hint"), "Sky Sync leaves lighting to vanilla in these worldspaces."));
 
-		if (Util::WorldspaceListEditor(settings.DisabledWorldspaces))
-			UpdateWorldspaceDisabled();
+		if (Util::WorldspaceListEditor(settings.DisabledWorldspaces, worldspaceListMutex))
+			worldspaceListChanged = true;
 
 		ImGui::TreePop();
 	}
@@ -127,7 +135,11 @@ void SkySync::DrawSettings()
 
 void SkySync::LoadSettings(json& o_json)
 {
-	settings = o_json;
+	{
+		const std::scoped_lock lock(worldspaceListMutex);
+		settings = o_json;
+	}
+	settings.SkyNorthAngle = std::clamp(settings.SkyNorthAngle, 0.0f, 360.0f);
 	settings.MoonLightSource = std::clamp(settings.MoonLightSource, static_cast<int32_t>(MoonLightSource::Brightest), static_cast<int32_t>(MoonLightSource::Secunda));
 	settings.SunPath = std::clamp(settings.SunPath, static_cast<int32_t>(SunPath::Southern), static_cast<int32_t>(SunPath::Custom));
 	settings.CustomAngle = std::clamp(settings.CustomAngle, -90.0f, 90.0f);
@@ -136,19 +148,23 @@ void SkySync::LoadSettings(json& o_json)
 	settings.HorizonFadeElevation = std::clamp(settings.HorizonFadeElevation, 0.0f, MaxHorizonFadeElevation);
 	settings.HorizonElevation = std::clamp(settings.HorizonElevation, MinHorizonElevation, 0.0f);
 	SetSunAngle();
-	UpdateWorldspaceDisabled();
+	worldspaceListChanged = true;
 }
 
 void SkySync::SaveSettings(json& o_json)
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	o_json = settings;
 }
 
 void SkySync::RestoreDefaultSettings()
 {
-	settings = {};
+	{
+		const std::scoped_lock lock(worldspaceListMutex);
+		settings = {};
+	}
 	SetSunAngle();
-	UpdateWorldspaceDisabled();
+	worldspaceListChanged = true;
 }
 
 void SkySync::PostPostLoad()
@@ -212,7 +228,8 @@ void SkySync::OnSkyUpdateColors(RE::Sky* sky)
 	dirLight = (dirLight - flashLight) * GetLightFactor(settings.DimSunlightUnderHorizon) + flashLight;
 	directionalFlashActive = flashLight.red > 0.0f || flashLight.green > 0.0f || flashLight.blue > 0.0f;
 
-	if (gVolumetricLighting)
+	// Only dim VL when fade toggle is enabled.
+	if (gVolumetricLighting && settings.DimVolumetricLighting)
 		gVolumetricLighting->intensity *= GetLightFactor(settings.DimVolumetricLighting);
 }
 
@@ -365,30 +382,32 @@ bool SkySync::Update(const RE::Sky* sky)
 	const auto cell = player->GetParentCell();
 	bool resetTransition = false;
 
-	if (cell != currentCell) {
+	const bool cellChanged = cell != currentCell;
+	if (cellChanged) {
 		const auto prevCell = currentCell;
 		const bool resetFaderForCellChange = cell && prevCell &&
 		                                     (cell->IsInteriorCell() != currentCellInterior ||
 												 cell->GetRuntimeData().worldSpace != currentCellWorldspace);
 		// Crossing exterior cells must not cut a sun/moon fade short; only a new space or a first cell snaps it
 		resetTransition = !prevCell || resetFaderForCellChange;
-		if (cell)
-			SetSkyRotation(sky, cell);
-		else
+		if (!cell)
 			currentCell = nullptr;  // keep the cache in sync so a cell-less frame doesn't reset every frame
 		if (resetFaderForCellChange)
 			shadowFader.Reset();
-		UpdateWorldspaceDisabled();
 	}
+	if (cell)
+		SetSkyRotation(sky, cell);
+	if (cellChanged || worldspaceListChanged.exchange(false))
+		worldspaceDisabled = IsWorldspaceDisabled(currentCellWorldspace);
 
-	auto& physicalSky = globals::features::physicalSky;
-	bool physicalSkyInteriorOverride = physicalSky.IsActive() && physicalSky.settings.forceEnableAllInteriorCells;
 	// Exterior worldspaces run unless listed as disabled; interior cells require the sunlight-shadows flag.
-	if (worldspaceDisabled || (cell && cell->IsInteriorCell() && !cell->cellFlags.all(static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows)) && !physicalSkyInteriorOverride)) {
+	if (worldspaceDisabled) {
 		// Vanilla drives the sun in a disabled worldspace, so a pending transition has nothing to wait for
-		return worldspaceDisabled && std::exchange(immediateTransitionReady, false);
+		return std::exchange(immediateTransitionReady, false);
 	}
-	active = true;
+	active = !cell || !cell->IsInteriorCell() || cell->cellFlags.all(static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows));
+	if (!active && !interiorCelestialsRequested.load(std::memory_order_relaxed))
+		return false;
 
 	const float hour = sky->currentGameHour;
 
@@ -402,6 +421,8 @@ bool SkySync::Update(const RE::Sky* sky)
 	ProcessMoon(sky, Caster::Masser, directions, intensities);
 	ProcessMoon(sky, Caster::Secunda, directions, intensities);
 	std::copy(std::begin(directions), std::end(directions), std::begin(rawDirections));
+	if (!active)
+		return false;
 
 	sunBelowHorizon = sunHeight < 0.0f;
 	// A sun below the horizon never casts, so skip the search
@@ -589,14 +610,18 @@ void SkySync::SetSunAngle()
 
 void SkySync::SetSkyRotation(const RE::Sky* sky, RE::TESObjectCELL* cell)
 {
-	// If the interior cell isn't initialised it won't have the north rotation extra data ready, skip for a frame
-	if (cell->IsInteriorCell() && cell->cellState == static_cast<RE::TESObjectCELL::CellState>(0))
-		return;
+	if (cell != currentCell) {
+		// If the interior cell isn't initialised it won't have the north rotation extra data ready, skip for a frame
+		if (cell->IsInteriorCell() && cell->cellState == static_cast<RE::TESObjectCELL::CellState>(0))
+			return;
 
-	currentCell = cell;
-	currentCellInterior = cell->IsInteriorCell();
-	currentCellWorldspace = cell->GetRuntimeData().worldSpace;
-	const float rotation = cell->GetNorthRotation();
+		currentCell = cell;
+		currentCellInterior = cell->IsInteriorCell();
+		currentCellWorldspace = cell->GetRuntimeData().worldSpace;
+		cellNorthRotation = cell->GetNorthRotation();
+	}
+	// A north marker's Z angle has the opposite sign to the cell's north rotation.
+	const float rotation = settings.OverrideSkyNorth ? -DirectX::XMConvertToRadians(settings.SkyNorthAngle) : cellNorthRotation;
 	if (rotation == currentSkyRotation)
 		return;
 
@@ -623,6 +648,7 @@ void SkySync::ResetSkyRotation(const RE::Sky* sky)
 
 bool SkySync::IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	return Util::IsWorldspaceListed(settings.DisabledWorldspaces, worldspace);
 }
 
@@ -638,10 +664,11 @@ void SkySync::ProcessSun(const RE::Sky* sky, const RE::NiPoint3& sunDir, float s
 {
 	const auto sun = sky->sun;
 	// Vanilla's direction is replaced too: Sun::Update mirrors its night arc above the horizon, where a lowered effective horizon would reveal the disc
+	dirs[static_cast<int>(Caster::Sun)] = sunDir;
+	if (!sun->root || !sun->sunGlareNode || !sun->sunBase)
+		return;
 	SetSunPosition(sun, sunDir, GetSunDistance(sky));
 	FadeSunAtHorizon(sky, sunHeight);
-
-	dirs[static_cast<int>(Caster::Sun)] = sunDir;
 
 	if (const auto prop = skyrim_cast<RE::BSSkyShaderProperty*>(sun->sunBase->GetGeometryRuntimeData().shaderProperty.get()))
 		intensities[static_cast<int>(Caster::Sun)] = prop->kBlendColor.alpha;

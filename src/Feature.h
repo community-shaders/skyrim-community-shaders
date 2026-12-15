@@ -6,6 +6,7 @@
 #include "I18n/I18n.h"
 #include "Utils/RestartSettings.h"
 
+#include <filesystem>
 #include <span>
 #include <string_view>
 #ifdef TRACY_ENABLE
@@ -203,8 +204,52 @@ public:
 	/** @brief Per-frame work after every feature's Prepass, so it sees the depth they wrote. */
 	virtual void PostPrepass() {}
 
-	/** @brief Per-frame work executed before Prepass, earliest per-frame hook. */
+	/** @brief Per-frame work after shadow rendering and before Prepass. */
 	virtual void EarlyPrepass() {}
+
+	/** @brief Opt into preparation before the engine renders shadow maps. */
+	virtual bool WantsPreShadowMapsHook() const { return false; }
+
+	/** @brief Prepare shadow rendering while custom shaders are enabled. */
+	virtual void PreShadowMaps() {}
+
+	/** @brief Opt into shadow completion before EarlyPrepass. */
+	virtual bool WantsPostShadowMapsHook() const { return false; }
+
+	/** @brief Finish shadow rendering before lighting samples the maps. */
+	virtual void PostShadowMaps() {}
+
+	/**
+	 * @brief Opt-in flag checked once, when the draw hook's feature list is built: return true to
+	 * have OnDraw() visited for every draw the shader cache sets up.
+	 */
+	virtual bool WantsDrawHook() const { return false; }
+
+	/**
+	 * @brief Called on the render thread for every draw the shader cache sets up, after the
+	 * shaders and their constant buffers are bound, for every loaded feature that opted in via
+	 * WantsDrawHook(). Runs thousands of times a frame.
+	 * @note Runs only while the shader cache is enabled, and never for compute dispatches.
+	 */
+	virtual void OnDraw() {}
+
+	/**
+	 * @brief Opt-in flag checked once, when the skip hook's feature list is built: return true to
+	 * have ShouldSkipRenderPass() consulted before every batched render pass draws. Default false
+	 * keeps the per-pass hot path free of the call for features that never drop passes.
+	 * @note AE alpha groups require the optional persistent pass list hook.
+	 */
+	virtual bool WantsRenderPassSkipHook() const { return false; }
+
+	/**
+	 * @brief Visited in feature order until one skips the pass, only with CS enabled.
+	 * @param a_pass The render pass about to draw.
+	 * @return True to drop the pass.
+	 */
+	virtual bool ShouldSkipRenderPass(const RE::BSRenderPass* /*a_pass*/) { return false; }
+
+	/** @brief Receives loading menu edges in order on the render thread. */
+	virtual void OnSceneTransitionReset(bool /*opening*/) {}
 
 	/**
 	 * @brief Called during disk-cache shader loading to generate additional shader permutations.
@@ -309,7 +354,23 @@ public:
 	/** @brief Invalidates any cached compiled shaders owned by this feature. */
 	virtual void ClearShaderCache() {}
 
+	/**
+	 * @brief Receives a watched shader source edit on the file watcher thread. Queue graphics work for the render thread.
+	 * @param a_path The edited .hlsl or .hlsli file.
+	 */
+	virtual void OnShaderSourceChanged(const std::filesystem::path& /*a_path*/) {}
+
 	static const std::vector<Feature*>& GetFeatureList();
+
+	/** @brief Visits OnDraw() on every loaded feature that opted in via WantsDrawHook(); the list is cached once. */
+	static void ApplyDrawHooks();
+
+	/**
+	 * @brief Asks every loaded feature that opted in via WantsRenderPassSkipHook() whether to drop a render pass; the list is cached once.
+	 * @param a_pass The render pass about to draw.
+	 * @return True when any of them drops it.
+	 */
+	static bool ShouldSkipRenderPassForFeatures(const RE::BSRenderPass* a_pass);
 
 	/**
 	 * @brief Finds a loaded feature by its short name.
@@ -374,12 +435,14 @@ public:
 	 * @param methodName Label for the Tracy zone (e.g. "Reset", "Prepass").
 	 * @param callback Callable receiving a Feature* for each loaded feature.
 	 * @param emitGpuZone When true and Tracy is enabled, also emits a GPU timer zone.
+	 * @param filter Optional opt-in check before opening profiling zones.
 	 */
 	template <typename Func>
-	static inline void ForEachLoadedFeature(std::string_view methodName, Func&& callback, bool emitGpuZone = false)
+	static inline void ForEachLoadedFeature(std::string_view methodName, Func&& callback, bool emitGpuZone = false,
+		bool (Feature::*filter)() const = nullptr)
 	{
 		for (auto* feature : GetFeatureList()) {
-			if (feature->loaded) {
+			if (feature->loaded && (!filter || (feature->*filter)())) {
 #ifdef TRACY_ENABLE
 				// Zones are only worth their name lookup while a Tracy client is recording.
 				if (!TracyIsConnected) {

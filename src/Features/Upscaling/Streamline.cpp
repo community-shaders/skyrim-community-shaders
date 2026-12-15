@@ -1422,6 +1422,9 @@ Streamline::EvaluationResult Streamline::EvaluateDLSS(ID3D11Resource* a_colorIn,
 		return result;
 	if (!a_colorIn || !a_colorOut || !a_depth || !a_motionVectors)
 		return result;
+	// Minimizing the window shrinks the engine's targets to 8x8, which NGX rejects (eErrorNGXFailed)
+	if (a_renderWidth < 16 || a_renderHeight < 16 || a_outputWidth < 16 || a_outputHeight < 16)
+		return EvaluationResult::kSkipped;
 
 	auto* dxvk = DXVKInterop::GetSingleton();
 	if (!dxvk->CommandResourcesReady())

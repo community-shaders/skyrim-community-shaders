@@ -218,6 +218,7 @@ endif()
 
 set(CMAKE_MAP_IMPORTED_CONFIG_DEBUG Release)
 find_package(spdlog CONFIG REQUIRED)
+find_package(fmt CONFIG REQUIRED)
 
 target_include_directories(
     ${PROJECT_NAME}
@@ -225,8 +226,5 @@ target_include_directories(
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/cmake ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_link_libraries(
-	${PROJECT_NAME}
-	PUBLIC
-	CommonLibSSE::CommonLibSSE
-)
+target_link_libraries(${PROJECT_NAME} PUBLIC CommonLibSSE::CommonLibSSE)
+target_link_libraries(${PROJECT_NAME} PRIVATE fmt::fmt)

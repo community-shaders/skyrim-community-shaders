@@ -1,0 +1,36 @@
+name: "PR: CommonLib Prebuilt Check"
+
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths:
+            - "vcpkg.json"
+            - "extern/CommonLibSSE-NG"
+            - "tools/check-commonlib-prebuilt.py"
+
+permissions:
+    contents: read
+
+jobs:
+    commonlib-prebuilt:
+        name: Verify CommonLib prebuilt bundle stays usable
+        if: ${{ !github.event.pull_request.draft }}
+        runs-on: ubuntu-latest
+        steps:
+            # No `ref:`: check out the PR merge commit, the same tree the
+            # workflow file itself is read from. Pinning the PR head breaks
+            # branches cut before a test or script was added to `dev`: the
+            # job names it, but the head checkout does not have it.
+            - uses: actions/checkout@v6
+              with:
+                  persist-credentials: false
+
+            - name: Fetch CommonLib submodule
+              run: git submodule update --init extern/CommonLibSSE-NG
+
+            - uses: actions/setup-python@v6
+              with:
+                  python-version: "3.11"
+
+            - name: Check prebuilt prerequisites
+              run: python tools/check-commonlib-prebuilt.py

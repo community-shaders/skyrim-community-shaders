@@ -1,5 +1,8 @@
 #include "Common/GrassInstance.hlsli"
 #include "Common/Random.hlsli"
+#ifdef GRASS_WIND
+#	include "GrassCollision/GrassWind.hlsli"
+#endif
 
 cbuffer CullParams : register(b0)
 {
@@ -9,7 +12,7 @@ cbuffer CullParams : register(b0)
 	float4 CameraViewProj[4];
 	float4 CameraPos;
 
-	float MinPixelSize;
+	float _pad0;
 	float FullDetailPixelSize;
 	float LODMinKeep;
 	float LODFadeBand;
@@ -17,10 +20,10 @@ cbuffer CullParams : register(b0)
 	float MeshCostBias;
 	float ProjScale;
 	float MaxDistSq;
-	float EdgeFadeStart;
+	uint EdgeFadeEnabled;
 
 	float AlphaParam1;
-	float AlphaParam2;
+	float AlphaParam2;  // Base grass render distance.
 	float FadeNow;
 	float FadeInTimeRcp;
 
@@ -40,15 +43,14 @@ cbuffer CullParams : register(b0)
 	float CostBiasStartDist;
 
 	float FarLODPixelSize;
-	// Precomputed sqrt(MaxDistSq) for edge fading.
-	float MaxDist;
+	float EdgeFadeFraction;
 	// Values below 1 shrink the occlusion sphere for more aggressive culling.
 	float OcclusionTightness;
 	// Perspective depth is NDCDepthAtInfinity + NDCDepthNumerator / w.
 	float NDCDepthAtInfinity;
 
 	float NDCDepthNumerator;
-	float3 _pad0;
+	float3 _pad3;
 };
 
 // CullBucketCB fields followed by the dispatch range.
@@ -77,7 +79,9 @@ struct CullBucket
 	float3 CanopyHeights;
 	// Lowest alpha threshold among depth-writing draws.
 	float AlphaTestRef;
-	uint2 _entryPad0;
+	// Storm wave time now and last frame, wrapped on the CPU (kStormTimerWrap in GrassCollision.h).
+	float StormTimer;
+	float StormPrevTimer;
 	// Buckets are sorted by DispatchStart for lookup.
 	uint DispatchStart;
 	uint _entryPad1;
@@ -260,16 +264,13 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		return TierCulled;
 
 	const float pxScale = lerp(1.0, meshCost, effCostBias);
-	const float effMinPx = MinPixelSize * pxScale;
-
-	if (projPx < effMinPx)
-		return TierCulled;
-
 	float lodFade = 1.0;
 	const float effFullPx = FullDetailPixelSize * pxScale;
+	// Reach minimum density at a two-pixel radius before mesh cost bias.
+	const float minDensityPx = 2.0 * pxScale;
 
 	if (projPx < effFullPx) {
-		const float ratio = saturate((effFullPx - projPx) / max(effFullPx - effMinPx, 1e-4));
+		const float ratio = saturate((effFullPx - projPx) / max(effFullPx - minDensityPx, 1e-4));
 		const float keep = lerp(1.0, LODMinKeep, ratio);
 		const float densityRandom = RandFloat(rand.x);
 
@@ -281,16 +282,21 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		lodFade = saturate((cutoff - densityRandom) / max(keep * LODFadeBand, 1e-4));
 	}
 
-	const float maxDist = MaxDist * abs(dScale);
-	const float edgeStart = maxDist * EdgeFadeStart;
-	const float edgeFade = saturate((maxDist - dist) / max(maxDist - edgeStart, 1e-4));
-
 	const float4 clipOffset = float4(CameraViewProj[0].w, CameraViewProj[1].w, CameraViewProj[2].w, CameraViewProj[3].w);
 	const float4 clip = ProjectDirection(dv) + clipOffset;
-	const float distFade = 1.0 - saturate((length(clip.xyz) - AlphaParam1) / AlphaParam2);
+	float distFade = 1.0 - saturate((length(clip.xyz) - AlphaParam1) / AlphaParam2);
 	const float spawnFade = saturate((FadeNow - group.FadeStart) * FadeInTimeRcp);
 
-	fade = distFade * spawnFade * lodFade * edgeFade;
+	[branch] if (EdgeFadeEnabled != 0 && EdgeFadeFraction > 0.0)
+	{
+		const float cutoff = AlphaParam2 * abs(dScale);
+		const float fadeRange = cutoff * EdgeFadeFraction;
+		const float fadeStart = cutoff - fadeRange;
+		const float edgeFade = 1.0 - saturate((dist - fadeStart) / max(fadeRange, 1e-4));
+		distFade = min(distFade, edgeFade);
+	}
+
+	fade = distFade * spawnFade * lodFade;
 	if (fade <= InvisibleFadeCull)
 		return TierCulled;
 
@@ -320,6 +326,9 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		flags |= GrassInstance::FlagSimpleShading;
 
 	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
+#ifdef GRASS_WIND
+	wind = ApplyGrassWind(wind, data1.xy, world.xy, dv.xy, float2(Bucket.StormTimer, Bucket.StormPrevTimer));
+#endif
 
 	return tier;
 }

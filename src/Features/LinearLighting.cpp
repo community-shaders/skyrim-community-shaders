@@ -175,7 +175,7 @@ void LinearLighting::ClearShaderCache()
 	auto& reflections = globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
 	for (auto* rtv : reflections.cubeSideRTV)
 		if (rtv)
-			globals::d3d::context->ClearRenderTargetView(rtv, clear);
+			globals::d3d::context->ClearRenderTargetView(REX::W32::AsReal(rtv), clear);
 }
 
 std::vector<std::pair<std::string_view, std::string_view>> LinearLighting::GetCommonShaderDefines()
@@ -237,7 +237,7 @@ LinearLighting::PerFrameData LinearLighting::GetCommonBufferData()
 	if (globals::features::physicalSky.loaded && globals::features::skySync.loaded) {
 		auto& physicalSky = globals::features::physicalSky;
 		auto& skySync = globals::features::skySync;
-		physicalSkyEnabled = physicalSky.IsRendering() && physicalSky.settings.overrideDirLight && skySync.loaded && skySync.settings.Enabled;
+		physicalSkyEnabled = physicalSky.OwnsDirectionalLight() && physicalSky.settings.overrideDirLight && skySync.loaded && skySync.settings.Enabled;
 	}
 
 	// Legacy light colors represent the response of a white Lambert surface.
@@ -400,7 +400,7 @@ namespace
 				auto& descriptor = globals::state->permutationData.ExtraShaderDescriptor;
 				descriptor &= ~projectedTextureIsSRGB;
 				if (globals::state->currentPixelDescriptor & static_cast<uint>(SIE::ShaderCache::LightingShaderFlags::ProjectedUV)) {
-					if (auto* srv = globals::game::shadowState->GetRuntimeData().PSTexture[3]) {
+					if (auto* srv = REX::W32::AsReal(globals::game::shadowState->GetRuntimeData().PSTexture[3])) {
 						D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
 						srv->GetDesc(&desc);
 						if (DirectX::IsSRGB(desc.Format))

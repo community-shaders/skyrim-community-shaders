@@ -44,10 +44,10 @@ struct LightLimitFix : OverlayFeature
 	eastl::vector<ResolvedParticleLight> currentParticleLights;
 	std::shared_mutex particleLightsMutex;
 
-	bool CheckParticleLights(RE::BSRenderPass* a_pass, uint32_t a_technique);
-
-	/** @brief Queues or culls a candidate particle light pass. Kept out of line so other passes skip its vector register saves. */
-	[[msvc::noinline]] bool CheckParticleLightPass(RE::BSRenderPass* a_pass);
+	/** @brief Inspect particle lights before their geometry draws. */
+	bool WantsRenderPassSkipHook() const override { return true; }
+	/** @brief Queue particle lights and skip only their culled source passes. */
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* a_pass) override;
 
 public:
 	virtual inline std::string GetName() override { return "Light Limit Fix"; }
@@ -77,6 +77,7 @@ public:
 		ShadowCaster = (1 << 3), /**< Is a BSShadowLight, whether or not it has shadow data this frame. */
 		LocalShadow = (1 << 4),  /**< Has a cached local shadow slice (localShadowIndex). */
 		Lightning = (1 << 5),    /**< Current-frame source; excluded from fog's light history. */
+		NoWater = (1 << 6),      /**< BSLight::affectWater is off, so water skips it. */
 
 		Initialised = (1 << 8),
 		Disabled = (1 << 9),
@@ -147,6 +148,7 @@ public:
 	static constexpr float LOCAL_SHADOW_MOVED_SCORE = 100000.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_THRESHOLD = 12.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_RADIUS_FRACTION = 0.02f;
+	static constexpr float LOCAL_SHADOW_FLICKER_REACH = 1.5f;
 	static constexpr float LOCAL_SHADOW_STATIC_IMPORTANCE_BASE = 0.25f;
 	static constexpr float LOCAL_SHADOW_ACTOR_MAX_SPEED = 64.0f;
 	static constexpr float LOCAL_SHADOW_ACTOR_REST_SPEED = 0.5f;
@@ -208,6 +210,11 @@ public:
 		float actorImportance = 0.0f;
 		float actorSpeed = 0.0f;
 		float intervalEma = 1.0f;
+		/** @brief LIGH flicker/pulse movement amplitude; the shadow renders from the parent node the light jitters around. */
+		float flickerAmplitude = 0.0f;
+		/** @brief LIGH form flickerAmplitude was read from; 0 until the light is initialised. */
+		RE::FormID flickerLighFormId = 0;
+		bool pinned = false;
 		bool hidden = false;
 		bool dynamic = false;
 		float4x4 shadowProj{};
@@ -429,6 +436,10 @@ public:
 	 * @return The result the engine should see.
 	 */
 	bool FilterLocalShadowCaster(RE::BSShadowLight* a_light, const RE::NiCamera* a_camera, bool a_result);
+	/** @brief Moves a flickering caster's light to its rest position for UpdateCamera; returns the light to restore from a_saved, or nullptr. */
+	RE::NiLight* PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved);
+	/** @brief Movement amplitude of a light whose LIGH flickers or pulses, 0 otherwise. */
+	static float GetFlickerAmplitude(RE::NiLight* a_niLight);
 	/** @brief Copies this frame's engine shadow map slices into the cache and uploads the projection data. */
 	void CopyLocalShadowMaps();
 	/** @brief Binds the local shadow cache and projection buffer for pixel shaders. */
@@ -536,18 +547,6 @@ public:
 		using ValidLight2 = ValidLight<2>;
 		using ValidLight3 = ValidLight<3>;
 
-		template <int N>
-		struct BSBatchRenderer_RenderPassImmediately
-		{
-			static void thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		using RenderPass1 = BSBatchRenderer_RenderPassImmediately<1>;
-		using RenderPass2 = BSBatchRenderer_RenderPassImmediately<2>;
-		using RenderPass3 = BSBatchRenderer_RenderPassImmediately<3>;
-		using RenderPass4 = BSBatchRenderer_RenderPassImmediately<4>;
-
 		struct BSGeometry_Destroy
 		{
 			static void thunk(RE::BSGeometry* This);
@@ -640,40 +639,8 @@ private:
 
 	static inline float SmoothStep(float edge0, float edge1, float x);
 
-	VertexColorCacheEntry GetParticleLightConfig(RE::BSRenderPass* a_pass);
-	bool QueueParticleLight(RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
-};
-
-template <>
-struct fmt::formatter<LightLimitFix::LightData>
-{
-	// Presentation format: 'f' - fixed.
-	char presentation = 'f';
-
-	// Parses format specifications of the form ['f'].
-	constexpr auto parse(format_parse_context& ctx) -> format_parse_context::iterator
-	{
-		auto it = ctx.begin(), end = ctx.end();
-		if (it != end && (*it == 'f'))
-			presentation = *it++;
-
-		// Check if reached the end of the range:
-		if (it != end && *it != '}')
-			throw format_error("invalid format");
-
-		// Return an iterator past the end of the parsed range:
-		return it;
-	}
-
-	// Formats the point p using the parsed format specification (presentation)
-	// stored in this formatter.
-	auto format(const LightLimitFix::LightData& l, format_context& ctx) const -> format_context::iterator
-	{
-		// ctx.out() is an output iterator to write to.
-		return fmt::format_to(ctx.out(), "{{address {:x} color {} radius {} posWS {}}}",
-			reinterpret_cast<uintptr_t>(&l),
-			(Vector3)l.color,
-			l.radius,
-			(Vector3)l.positionWS.data);
-	}
+	// Keep vector register saves off the common non-particle path.
+	[[msvc::noinline]] bool ShouldCullParticleLight(const RE::BSRenderPass* a_pass);
+	VertexColorCacheEntry GetParticleLightConfig(const RE::BSRenderPass* a_pass);
+	bool QueueParticleLight(const RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
 };

@@ -233,6 +233,8 @@ public:
 
 	/// Every scene file the pack of this name currently owns, across every scene directory in Presets/<Name>/.
 	static std::vector<std::filesystem::path> FindPresetFiles(const std::string& packId);
+	/// same, under any pack root
+	static std::vector<std::filesystem::path> FindPresetFiles(const std::filesystem::path& packRoot, const std::string& packId);
 
 	using PresetType = UnifiedPresetCatalog::PresetType;
 

@@ -12,6 +12,8 @@ void* operator new[](size_t size, size_t alignment, size_t alignmentOffset, cons
 
 #include <detours/detours.h>
 
+#include <fmt/format.h>
+
 #ifdef NDEBUG
 #	include <spdlog/sinks/basic_file_sink.h>
 #else

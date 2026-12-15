@@ -94,7 +94,7 @@ public:
 	/** @brief Advances the wind clock and uploads the on and off buffers, once per frame. */
 	virtual void Reset() override;
 
-	/** @brief Binds the wind buffer, and the bend data for a tree LOD draw, for the current Lighting or Utility draw. Called from State::Draw. */
+	/** @brief Binds the wind buffer, and the bend data for a tree LOD draw, for the current Lighting, Utility or DistantTree draw when they differ from what is bound. Called from State::Draw for draws only. */
 	void SetShaderResources(ID3D11DeviceContext* a_context);
 
 	void ApplyPreset(Preset a_preset);
@@ -106,15 +106,16 @@ public:
 	struct Hooks;
 
 private:
-	/** @brief How stormy a weather is, 0 calm to 1 storm: the larger of its type and its own wind speed. */
-	float GetStorminess(const RE::TESWeather* a_weather) const;
-
 	std::unique_ptr<ConstantBuffer> windOnCB;
 	std::unique_ptr<ConstantBuffer> windOffCB;
 
 	TreeShapes::BendWeights bendWeights;
 	// Bend data of the tree LOD shape being drawn, nullptr for every other draw
 	ID3D11ShaderResourceView* drawBendWeights = nullptr;
+	// What Tree Wind last bound at VS b3 and t120 this frame: nothing else binds those slots, so a draw that
+	// needs the same buffer skips the call. Cleared every frame in Reset, so each frame binds afresh.
+	ID3D11Buffer* boundWindCB = nullptr;
+	ID3D11ShaderResourceView* boundBendWeights = nullptr;
 	bool swayActive = false;  // set once per frame in Reset: sway on and no map menu open
 
 	double phase = 0.0;

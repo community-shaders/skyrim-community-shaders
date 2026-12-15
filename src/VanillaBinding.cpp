@@ -41,7 +41,7 @@ namespace VanillaBinding
 		context->VSSetConstantBuffers(5, 1, &sharedBuffer);
 		// The glare's DSV is kMAIN in third person and the z-prepass copy in first person; D3D nulls an SRV of the bound DSV, so read the other
 		const bool mainIsTarget = globals::game::shadowState->GetRuntimeData().depthStencil == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
-		auto* depthSRV = globals::game::renderer->GetDepthStencilData().depthStencils[mainIsTarget ? RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY : RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV;
+		auto* depthSRV = REX::W32::AsReal(globals::game::renderer->GetDepthStencilData().depthStencils[mainIsTarget ? RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY : RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
 		context->VSSetShaderResources(17, 1, &depthSRV);
 	}
 
@@ -56,7 +56,7 @@ namespace VanillaBinding
 			return;
 
 		if (std::string_view(static_cast<const RE::BSImagespaceShader*>(shader)->name) == "BSImagespaceShaderReflectionsRayTracing") {
-			auto* reflections = globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV;
+			auto* reflections = REX::W32::AsReal(globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV);
 			globals::d3d::context->PSSetShaderResources(4, 1, &reflections);
 			globals::game::shadowState->GetRuntimeData().PSResourceModifiedBits |= (1u << 4);
 		}

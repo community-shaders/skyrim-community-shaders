@@ -17,7 +17,7 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	/** @brief Hook for BSBatchRenderer::RenderPassImmediately that intercepts individual render pass dispatch. */
+	/** @brief BSBatchRenderer::RenderPassImmediately itself, for every caller: prefetches the next pass of the batch. */
 	struct BSBatchRenderer_RenderPassImmediately1
 	{
 		static void thunk(RE::BSRenderPass* pass, uint32_t technique, bool alphaTest, uint32_t renderFlags);

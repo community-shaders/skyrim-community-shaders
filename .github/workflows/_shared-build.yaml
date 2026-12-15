@@ -195,6 +195,18 @@ jobs:
                     throw "AIO archive must be under 100 MB: $($oversized.Name -join ', ')"
                   }
 
+            - name: Warn when CommonLib was built from source
+              shell: pwsh
+              run: |
+                  $buildDir = "${{ matrix.compiler.build-dir }}"
+                  $generated = @(@("$buildDir/CommunityShaders.vcxproj", "$buildDir/build.ninja") | Where-Object { Test-Path $_ })
+                  $fromSource = $generated.Count -gt 0 -and [bool](Select-String -Path $generated -Pattern "CommonLibSSE\.vcxproj|CommonLibSSE\.dir" -Quiet)
+                  if ($fromSource) {
+                      $message = "CommonLibSSE was compiled from source (prebuilt bundle unused), adding about 20 minutes. Run tools/check-commonlib-prebuilt.py and see the CMake configure log for the rejection reason."
+                      Write-Host "::warning::$message"
+                      "- ${{ matrix.compiler.name }}: $message" >> $env:GITHUB_STEP_SUMMARY
+                  }
+
             - name: Extract version from CMake
               id: get_version
               shell: pwsh
@@ -309,6 +321,10 @@ jobs:
                     exit 1
                   fi
                   hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml --max-warnings 0 --suppress-warnings X1519
+                  # Runtime-compiled shaders (Util::CompileShader) are outside the hlslkit config. Report-only
+                  # until the sweep has passed on dev; then drop the fallback so a failure fails the job.
+                  python tools/validate-runtime-shaders.py --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders ||
+                    echo "::warning title=Runtime shader validation::tools/validate-runtime-shaders.py reported failures (report-only)"
 
             - name: Upload shader validation logs
               if: failure() && steps.check-hlsl.outputs.skip != 'true'

@@ -84,7 +84,7 @@ namespace LandscapeSeams
 			}                                                                                                                                                                              \
 			float landAlpha = landColor.a;                                                                                                                                                 \
 			float4 landNormal = SampleTerrain(NORM_TEX, SampColorSampler, uv, sharedOffset);                                                                                               \
-			float3 landNormalRGB = landNormal.rgb;                                                                                                                                         \
+			float3 landNormalRGB = Math::ReconstructTwoChannelNormal(landNormal.rgb);                                                                                                      \
 			float landNormalAlpha = landNormal.a;                                                                                                                                          \
 			float4 landRMAOS;                                                                                                                                                              \
 			[branch] if (LandscapeSeams::HasFlag(LandscapeSeams::FlagPbr, INDEX))                                                                                                          \
@@ -107,7 +107,7 @@ namespace LandscapeSeams
 		}
 #else
 #	define LANDSCAPE_SEAMS_BLEND_EXTRA(INDEX, COLOR_TEX, NORM_TEX, RMAOS_TEX, WEIGHT) \
-		LIGHTING_LANDSCAPE_BLEND_ONE_LAYER(INDEX, COLOR_TEX, SampColorSampler, NORM_TEX, SampColorSampler, WEIGHT, LandscapeSeams::Data.IsSnow[INDEX])
+		LIGHTING_LANDSCAPE_BLEND_ONE_LAYER(INDEX, COLOR_TEX, SampColorSampler, NORM_TEX, SampColorSampler, WEIGHT)
 #endif
 
 #define LANDSCAPE_SEAMS_BLEND_EXTRAS                                                                                                        \

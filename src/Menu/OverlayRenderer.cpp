@@ -271,11 +271,8 @@ void OverlayRenderer::RenderOverlay(
 
 	// Before the skip check so the editor's close edge is never missed.
 	auto* editorWindow = EditorWindow::GetSingleton();
-	if (editorWindow->open && !EditorWindow::CanBeOpen()) {
+	if (editorWindow->open && !EditorWindow::CanBeOpen())
 		editorWindow->open = false;
-		if (editorWindow->IsInPreviewMode())
-			editorWindow->ExitPreviewMode();
-	}
 	editorWindow->UpdateOpenState();
 	menu.UpdateOpenFade(io.DeltaTime);
 	TrackFeatureShaderBatch();

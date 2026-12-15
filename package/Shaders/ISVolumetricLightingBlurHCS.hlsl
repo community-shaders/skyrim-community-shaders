@@ -26,8 +26,12 @@ cbuffer VLData : register(b1)
 	int2 screenSizeMin1;
 }
 
-static const int TapOffsets[5] = { -12, -6, 0, 6, 12 };
-static const float TapWeights[5] = { 0.178400, 0.210431, 0.222338, 0.210431, 0.178400 };
+// The input carries ISApplyVolumetricLighting's 8x8 Bayer dither. Taps at even offsets all see
+// the same pixel parity, so its 2x2 checkerboard would pass through. These offsets land on
+// residues 0-3 mod 4 with equal total weight, which cancels the 2x2 and 4x4 Bayer levels in each
+// pass; only the faint 8x8 level remains. Five taps is the fewest a symmetric kernel can do it with.
+static const int TapOffsets[5] = { -10, -5, 0, 5, 10 };
+static const float TapWeights[5] = { 0.125, 0.25, 0.25, 0.25, 0.125 };
 // Relative linear-depth difference range over which a tap fades out, so rejection is the same near and far.
 static const float DepthRejectStart = 0.1;
 static const float DepthRejectEnd = 0.3;

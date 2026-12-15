@@ -290,8 +290,8 @@ void ScreenSpaceShadows::SetupResources()
 		D3D11_TEXTURE2D_DESC texDesc{};
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 
-		shadowMask.texture->GetDesc(&texDesc);
-		shadowMask.SRV->GetDesc(&srvDesc);
+		REX::W32::AsReal(shadowMask.texture)->GetDesc(&texDesc);
+		REX::W32::AsReal(shadowMask.SRV)->GetDesc(&srvDesc);
 
 		// Store normal front-facing visibility and the reversed depth-offset
 		// visibility used by back-facing SSS/transmission receivers.
