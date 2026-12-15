@@ -26,6 +26,11 @@ debug = "hang"               # DXVK's hang markers (DRED on D3D12); on for every
 [vk]
 loader_layers_disable = "*nsight*,*fossilize*,*RTSS*,*OBS_HOOK*"   # a stale Nsight implicit layer crashes Vulkan runs; Steam's fossilize layer crashes vkCreateDevice when DXVK enables its debug extensions (DXVK_DEBUG=hang with crash markers, the ISA dump); RTSS's and OBS's overlay layers can block vkCreateInstance while several lab games boot
 
+# Unset, the AMD capture panel follows the choice saved in the menu, and the lab has the user's saved settings: a run would start
+# AMD's developer tool on its own. A run that needs a capture sets this itself.
+[env]
+CS_AMD_GPU_CAPTURE = "off"
+
 # The lab mirrors MO2's overwrite, which holds the user's saved settings. The performance overlay covers shots, so runs turn it off.
 # A lab whose saved settings never closed CS's first-start dialog (the SE instance) would open the CS menu over every run,
 # which pauses the game and covers shots.
