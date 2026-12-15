@@ -5113,7 +5113,6 @@
     "menu.presets.compat_plugins_missing": "使用了不在你的加载顺序中的插件：{plugins}",
     "menu.presets.cs_layer_note": "应用后，此预设包的 CS 预设会成为活动场景层，替换之前的预设包。",
     "menu.presets.disable": "停用预设",
-    "menu.presets.disable_tooltip": "停用此预设。场景设置和表单修改恢复为你自己的设置；Effects 11 预设则回退到旧版安装。",
     "menu.presets.effects11_library_description": "Effects 11 预设库中的预设",
     "menu.presets.empty": "未找到预设。请将预设包放入 Presets 文件夹，安装 Effects 11 预设，或从场景管理器导出。",
     "menu.presets.filter_all": "全部",
