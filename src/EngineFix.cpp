@@ -4,6 +4,7 @@
 #include "EngineFixes/CellFreeDeferFix.h"
 #include "EngineFixes/EffectShaderNoDecalsFix.h"
 #include "EngineFixes/EmptyOverlayCullFix.h"
+#include "EngineFixes/GrassCacheReadFix.h"
 #include "EngineFixes/LODBlendRingFix.h"
 #include "EngineFixes/LandAttachLockFix.h"
 #include "EngineFixes/LandQuadBuildFix.h"
@@ -27,6 +28,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static CellFreeDeferFix cellFreeDeferFix;
 	static EffectShaderNoDecalsFix effectShaderNoDecalsFix;
 	static EmptyOverlayCullFix emptyOverlayCullFix;
+	static GrassCacheReadFix grassCacheReadFix;
 	static LandAttachLockFix landAttachLockFix;
 	static LandQuadBuildFix landQuadBuildFix;
 	static LightListSearchFix lightListSearchFix;
@@ -47,6 +49,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&cellFreeDeferFix,
 		&effectShaderNoDecalsFix,
 		&emptyOverlayCullFix,
+		&grassCacheReadFix,
 		&LandscapeSeamsFix::GetInstance(),
 		&LODBlendRingFix::GetInstance(),
 		&landAttachLockFix,

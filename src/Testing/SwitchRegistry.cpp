@@ -110,6 +110,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_GPU_LOAD" },
 			{ .name = "CS_GPU_OP_PROBE" },
 			{ .name = "CS_GPU_TIMERS" },
+			{ .name = "CS_GRASS_CACHE_READ", .key = "cs.grass_cache_read", .kind = Test, .description = "0: the engine reads a cached grass group into its fixed 256 KB buffer again, which a larger group overruns into the game's heap (Grass Cache Read Fix off)" },
 			{ .name = "CS_GRASS_COLLISION_STATS", .type = Bool },
 			{ .name = "CS_HANG_WATCHDOG", .key = "cs.hang_watchdog", .type = Int, .description = "seconds without progress before the hang watchdog writes its report (default 15)" },
 			{ .name = "CS_HAVOK_PROBES", .key = "cs.havok_probes", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: the Havok split's probes (the world lock's users, keyframed drives, setters, callbacks)" },

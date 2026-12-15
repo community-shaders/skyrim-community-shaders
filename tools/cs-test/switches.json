@@ -1155,6 +1155,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_GRASS_CACHE_READ",
+			"key": "cs.grass_cache_read",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "0: the engine reads a cached grass group into its fixed 256 KB buffer again, which a larger group overruns into the game's heap (Grass Cache Read Fix off)"
+		},
+		{
 			"name": "CS_GRASS_COLLISION_STATS",
 			"key": "",
 			"type": "bool",
