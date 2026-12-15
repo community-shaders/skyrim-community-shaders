@@ -1,6 +1,10 @@
 # Normalize all text files to LF
 * text=auto eol=lf
 
+# cmd loses labels in batch files with LF line endings
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
 # Ensure patch files always use LF line endings
 *.patch text eol=lf
 

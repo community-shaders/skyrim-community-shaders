@@ -9,6 +9,7 @@ repos:
             exclude: \.patch$
           - id: mixed-line-ending
             args: [--fix=lf]
+            exclude: \.(bat|cmd)$
           - id: check-yaml
           - id: check-json
 
