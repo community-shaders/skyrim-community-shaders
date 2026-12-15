@@ -274,8 +274,8 @@ namespace
 				globals::menu->SelectFeatureMenu(std::string(MenuPageIds::kPresets));
 			if (Action("##HomeDisablePreset", Icons::TI(ICON_TI_CIRCLE_X), T("menu.presets.disable", "Disable Preset"), false))
 				catalog.DisableActivePack();
-			Util::AddTooltip(T("menu.presets.disable_tooltip",
-				"Turns this preset off. Scene settings and form edits fall back to your own, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
+			Util::AddTooltip(T("menu.presets.disable_stacked_tooltip",
+				"Turns this preset off. Its scene settings and form edits are removed, leaving your own and those of the other enabled presets, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
 		}
 	}
 

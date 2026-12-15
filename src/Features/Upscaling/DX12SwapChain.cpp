@@ -3,6 +3,7 @@
 #include <FidelityFX/api/include/dx12/ffx_api_dx12.hpp>
 #include <dxgi1_6.h>
 
+#include "../../State.h"
 #include "../HDRDisplay.h"
 #include "../ScreenshotFeature.h"
 #include "../Upscaling.h"
@@ -218,6 +219,20 @@ HRESULT DX12SwapChain::ResizeBuffers(UINT bufferCount, UINT width, UINT height, 
 HRESULT DX12SwapChain::Present(UINT SyncInterval, UINT Flags)
 {
 	auto& upscaling = globals::features::upscaling;
+	auto* ui = globals::game::ui;
+	const bool presenting = !(Flags & DXGI_PRESENT_TEST);
+	const bool worldRendered = globals::state->worldRenderedThisFrame;
+	const bool loadingScreen = presenting && !worldRendered && ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+	if (presenting && lastPresentWasLoadingScreen && worldRendered && ui) {
+		const auto fader = ui->GetMenu<RE::FaderMenu>();
+		if (fader && fader->GetRuntimeData().isActive) {
+			// The departing world can reach the proxy before the destination's black fade is drawn,
+			// so clear that frame and keep frame generation from interpolating towards it.
+			constexpr float black[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+			d3d11Context->ClearRenderTargetView(swapChainBufferWrapped->rtv, black);
+			upscaling.frameGenerationPrepared = false;
+		}
+	}
 
 	// Scale UI brightness BEFORE fence sync so the D3D11 UIBrightnessCS dispatch
 	// is covered by the D3D11→D3D12 fence. Without this, FidelityFX may read
@@ -274,6 +289,8 @@ HRESULT DX12SwapChain::Present(UINT SyncInterval, UINT Flags)
 
 	// Present the frame
 	DX::ThrowIfFailed(swapChain->Present(SyncInterval, Flags));
+	if (presenting)
+		lastPresentWasLoadingScreen = loadingScreen;
 
 	// Wait for D3D12 to finish
 	fenceValue++;
