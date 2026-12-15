@@ -459,8 +459,15 @@ void State::WriteCsEngineState(float a_gameStep)
 	SunShadowMaskFix::Update();
 	// Reflections are applied to water only: the console's ToggleAR is the engine's only writer of ApplyReflections' flag.
 	if (auto* manager = CS_ENGINE_READ(ImageSpace, Other, RE::ImageSpaceManager::GetSingleton())) {
-		if (auto& applyReflections = manager->GetRuntimeData().BSImagespaceShaderApplyReflections; applyReflections)
-			applyReflections->active = false;
+		// CommonLib types the field as the effect itself, but the engine keeps a 16-byte struct there: the effect and its flag.
+		// Writing the effect's own `active` through it would land in the next heap block.
+		struct ApplyReflectionsParams
+		{
+			RE::ImageSpaceEffect* effect;  // 00
+			bool active;                   // 08
+		};
+		if (auto* const params = reinterpret_cast<ApplyReflectionsParams*>(manager->GetRuntimeData().BSImagespaceShaderApplyReflections.get()))
+			params->active = false;
 	}
 	// The "improved" snow shader is unsupported.
 	static RE::Setting* const improvedSnow = CS_ENGINE_READ(Ini, Other, RE::GetINISetting("bEnableImprovedSnow:Display"));
