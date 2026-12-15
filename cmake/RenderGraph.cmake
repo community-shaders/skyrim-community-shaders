@@ -82,9 +82,11 @@ if(ORG_MODULE_SERVICES_SHADER_DIR)
     set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_oms_pass_shaders})
 endif()
 # The Vulkan SDK's DXC: it has SPIR-V code generation (the Windows SDK's does not).
+# Forward slashes: the install script would read the variable's backslashes as escapes.
+file(TO_CMAKE_PATH "$ENV{VULKAN_SDK}" _vulkan_sdk)
 foreach(_dll IN ITEMS dxcompiler.dll dxil.dll)
-    if(EXISTS "$ENV{VULKAN_SDK}/Bin/${_dll}")
-        list(APPEND CS_DXC_RUNTIME_DLLS "$ENV{VULKAN_SDK}/Bin/${_dll}")
+    if(EXISTS "${_vulkan_sdk}/Bin/${_dll}")
+        list(APPEND CS_DXC_RUNTIME_DLLS "${_vulkan_sdk}/Bin/${_dll}")
     endif()
 endforeach()
 if(NOT CS_DXC_RUNTIME_DLLS)
