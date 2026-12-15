@@ -337,12 +337,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **Navmesh path build access violation, `SkyrimSE+0x119A670` (AE 90350 +0x20)**, on a pathing thread. Four times, the
     last with `CS_HAVOK_SPLIT=async` (8 later async runs were clean). **Next:** on a repeat with the split off and a dump,
     read what the path build dereferences.
--   **A stray zero byte in display driver heap blocks, at boot.** Full page heap stops the game at boot on "corrupted
-    infix/suffix pattern": one 0x00 byte at offset 0x18 of a Windows heap block, seen once in a block the AMD D3D11 driver
-    had allocated during `CreatePixelShader` (RX 7800 XT) and once in one the NVIDIA driver had already freed (RTX 5080). The
-    stop is raised by whoever frees a block next, so its stack does not name the writer. No crash is known to come from it, but
-    page heap cannot get past boot while it is there. **Next:** a data breakpoint on byte 0x18 of the block, or
-    page heap without our shader cache's parallel `CreatePixelShader` calls.
 -   **Main thread and background loader deadlock on engine locks during a flight.** Once: the main thread in
     `ProcessQueuedLevelChecks` (Main::Update +0x7BE, AE 41294) held the queued level checks lock and spun on the player's
     cell lock (AE 19032), while `BackgroundProcessThread` spun on that level checks lock (AE 41343). **Next:** on a

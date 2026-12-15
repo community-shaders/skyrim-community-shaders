@@ -480,7 +480,7 @@ def empty_folder(folder, wait_s=30):
             time.sleep(1)
 
 
-def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=print, plugins_on=(), autoload_save=""):
+def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=print, plugins_on=(), autoload_save="", game_ini=None):
     """The slot's Documents and local AppData for one run: INIs (kept running unfocused), the one save it loads, plugins.txt and
     the test file. The SKSE folder starts empty, so the run's logs are its own.
 
@@ -499,7 +499,12 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
     if not skyrim.exists():
         raise LabError(f"no {prefix}.ini in {source}")
     # Several games run at once and none has the focus.
-    skyrim.write_text(set_ini_values(skyrim.read_text(encoding="latin-1"), {"General": {"bAlwaysActive": True}}), encoding="latin-1", newline="\r\n")
+    values = {"General": {"bAlwaysActive": True}}
+    for section, keys in (game_ini or {}).items():
+        values.setdefault(section, {}).update(keys)
+    skyrim.write_text(set_ini_values(skyrim.read_text(encoding="latin-1"), values), encoding="latin-1", newline="\r\n")
+    if game_ini:
+        log(f"Game INI: {', '.join(f'{s}.{k}' for s, keys in game_ini.items() for k in keys)} written into the slot's {prefix}.ini")
     target = slot.documents / f"{prefix}Prefs.ini"
     if not target.exists():
         raise LabError(f"no {prefix}Prefs.ini in {source}")

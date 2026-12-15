@@ -17,6 +17,15 @@ step_wait = 1800
 [game]
 data_files = ["ef-crt"]
 
+# The game reads a Bethesda.net reply as text without an end mark, past the end of its buffer: page heap stops there.
+[game_ini."Bethesda.net"]
+bEnablePlatform = false
+
+[env]
+CS_PAGE_HEAP_READS = "log"   # bad reads by the game and other mods go on; bad writes, and bad reads by CS, still stop the game
+CS_HANG_WATCHDOG = "600"     # loads are slow enough to look like a hang
+CS_AMD_GPU_CAPTURE = "off"   # the menu's saved choice would start AMD's capture tool beside the game
+
 [[steps]]
 at = "world-ready"
 frames = 0

@@ -329,6 +329,13 @@ def test_saved_settings_unreadable_file_is_left_alone(fake, game):
     assert game.seen_test_file is None
 
 
+def test_game_ini_goes_into_the_slot(fake, game):
+    runner.run(fake, "guest+quick", ['game_ini."Bethesda.net"={bEnablePlatform=false}'], stage="p35", log=lambda *_: None)
+    text = (game.slot.documents / "Skyrim.ini").read_text(encoding="latin-1")
+    assert "[Bethesda.net]\nbEnablePlatform=0" in text and "bAlwaysActive=1" in text
+    assert (fake.game_documents / "Skyrim.ini").read_text() == "[General]\nsLanguage=ENGLISH\n"
+
+
 def test_prefs_ini_goes_into_the_slot(fake, game):
     result = runner.run(fake, "guest+quick", ["prefs_ini.Display={bSAO_CS_Enable=true}"], stage="p35", log=lambda *_: None)
     assert result["outcome"] == "passed", result["reason"]

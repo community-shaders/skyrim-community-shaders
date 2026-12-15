@@ -532,6 +532,7 @@ bSAO_CS_Enable = true
 - The slot's INIs are copies of the game's (the profile's own with LocalSettings=true, else Documents). Names match without case;
   a missing key or section is added.
 - Bools are written as 1 and 0, other values as they are.
+- `[game_ini]` does the same for `Skyrim.ini`, for settings that are not prefs (`bEnablePlatform:Bethesda.net`).
 
 ### Saved settings
 

@@ -233,6 +233,55 @@ Report what your change adds or saves in its own passes, hooks or jobs. A whole 
   unfixed build again at the end, to show that it still fails.
 - If the render graph itself is suspected, reproduce it in OpenRenderGraph's own tests, without the game.
 
+### Page heap
+
+Windows page heap puts every heap block at the end of its own page, so a write past a block's end, or to a freed block, stops the game
+at the instruction that does it. Use it for heap corruption that shows up far from its cause.
+
+1. Turn it on in PowerShell as administrator. It is limited to the two lab slots' copies of the game; the installed game is not
+   affected. Change `D:\CSLab` if your lab is elsewhere.
+
+   ```powershell
+   $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SkyrimSE.exe'
+   if (-not (Test-Path $k)) { New-Item $k | Out-Null }
+   Set-ItemProperty $k UseFilter 1 -Type DWord
+   foreach ($n in 0, 1) {
+       $s = New-Item "$k\CSLabSlot$n" -Force
+       Set-ItemProperty $s.PSPath FilterFullPath "D:\CSLab\slots\$n\game\SkyrimSE.exe" -Type String
+       Set-ItemProperty $s.PSPath GlobalFlag 0x02000000 -Type DWord
+       Set-ItemProperty $s.PSPath PageHeapFlags 3 -Type DWord
+   }
+   ```
+
+2. Run the `page-heap` config: `cs_test.py run native-vulkan+page-heap` stays in the world for a minute and exits. For another test's
+   steps, add its config after it and raise its time limit: `native-vulkan+page-heap+<config> --set run.timeout_s=3600`.
+3. Read the result. A bad write ends the run as `crashed`, and the crash logger's file in the run folder has the stack of the code that
+   did it. `[PAGEHEAP]` lines in `CommunityShaders.log` are bad reads by the game or another mod that were let through.
+4. Turn it off again. While it is on, every run in those slots is slow and large.
+
+   ```powershell
+   $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SkyrimSE.exe'
+   foreach ($n in 0, 1) { Remove-Item "$k\CSLabSlot$n" -ErrorAction SilentlyContinue }
+   Remove-ItemProperty $k UseFilter -ErrorAction SilentlyContinue
+   ```
+
+A start to the world takes about 4 minutes, and the game uses over 40 GB of memory, so run one at a time. Frame times mean nothing.
+
+The config changes four things, so a run differs from a normal one:
+
+- Engine Fixes uses the Windows heap (`data/ef-crt`). With its own allocator, page heap can't see the game's blocks. The copy of
+  `EngineFixes.toml` there has to follow the mod's when the mod is updated.
+- Bethesda.net is off: the game reads past the end of its reply at the main menu.
+- `CS_PAGE_HEAP_READS=log` lets bad reads by the game, other mods and the driver go on. Set it to nothing to stop at them too.
+- The hang watchdog waits 10 minutes.
+
+Not checked: what follows from a bad read that was let through, and later reads of the same page; overruns of under 16 bytes that stay
+in a block's alignment padding (noticed only when the block is freed); pools and arenas that the game, mods or we carve out of a
+larger block (only the whole block is guarded); and GPU memory. The game's main, scrap, Scaleform and Havok heaps are guarded, because
+Engine Fixes passes each of their blocks to the Windows heap.
+
+Don't attach a debugger in native mode: the game stops with `0x80000003` when the render graph is set up.
+
 ## Sharing one machine
 
 Several people or agents can use one lab. The locks and holds are described in

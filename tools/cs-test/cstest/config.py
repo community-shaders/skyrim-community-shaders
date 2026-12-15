@@ -74,8 +74,8 @@ SCOPE_ARG = re.compile(r"[A-Za-z0-9_-]+(:[a-z]+(=[A-Za-z0-9_.]+)?)*")
 WATCH_ARG = re.compile(r"[A-Za-z0-9_-]+(?::(?P<threshold>[0-9]+(?:\.[0-9]+)?))?(?::record)?")
 GRAPH_FRAMES_FIELDS = ("min",)
 # Tables taken as they are. saved_settings goes into the saved settings file for one run, prefs_ini into the profile's
-# SkyrimPrefs.ini (harness part, not the contract).
-RAW_TABLES = ("env", "dclf_ini", "saved_settings", "prefs_ini")
+# SkyrimPrefs.ini and game_ini into its Skyrim.ini (harness part, not the contract).
+RAW_TABLES = ("env", "dclf_ini", "saved_settings", "prefs_ini", "game_ini")
 
 
 def parse_value(text):
@@ -212,15 +212,16 @@ def check_fixed(merged):
     for section, value in saved.items():
         if not isinstance(value, dict):
             raise ConfigError(f"saved_settings.{section} must be a table (a section of the settings file), not {value!r}")
-    prefs = merged.get("prefs_ini", {})
-    if not isinstance(prefs, dict):
-        raise ConfigError("[prefs_ini] must be a table")
-    for section, value in prefs.items():
-        if not isinstance(value, dict):
-            raise ConfigError(f"prefs_ini.{section} must be a table (a section of SkyrimPrefs.ini), not {value!r}")
-        for key, setting in value.items():
-            if not isinstance(setting, (bool, int, float, str)):
-                raise ConfigError(f"prefs_ini.{section}.{key} takes a bool, number or string, not {setting!r}")
+    for table, file in (("prefs_ini", "SkyrimPrefs.ini"), ("game_ini", "Skyrim.ini")):
+        values = merged.get(table, {})
+        if not isinstance(values, dict):
+            raise ConfigError(f"[{table}] must be a table")
+        for section, value in values.items():
+            if not isinstance(value, dict):
+                raise ConfigError(f"{table}.{section} must be a table (a section of {file}), not {value!r}")
+            for key, setting in value.items():
+                if not isinstance(setting, (bool, int, float, str)):
+                    raise ConfigError(f"{table}.{section}.{key} takes a bool, number or string, not {setting!r}")
 
 
 def check_graph_frames(graph):
@@ -476,6 +477,7 @@ def flatten(merged, schema, name):
         "autoload_save": game.get("autoload_save", ""),
         "saved_settings": copy.deepcopy(merged.get("saved_settings", {})),
         "prefs_ini": copy.deepcopy(merged.get("prefs_ini", {})),
+        "game_ini": copy.deepcopy(merged.get("game_ini", {})),
         "timeout_s": run.get("timeout_s", 600),
         "stall_s": run.get("stall_s", 90),
         "interactive": bool(run.get("interactive", False)),
