@@ -418,7 +418,6 @@ void Deferred::DeferredPasses()
 			physSky.loaded ? physSky.sampSv.get() : nullptr,
 		};
 		context->CSSetSamplers(0, ARRAYSIZE(samplers), samplers);
-		context->CSSetSamplers(3, 1, samplers);
 		context->CSSetSamplers(3, 1, &shadowSampler);
 
 		context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);

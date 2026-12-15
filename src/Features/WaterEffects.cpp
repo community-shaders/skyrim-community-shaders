@@ -577,6 +577,11 @@ void WaterEffects::UpdatePointLightCB()
 	std::sort(candidates.begin(), candidates.begin() + candidateCount,
 		[](const Candidate& a, const Candidate& b) { return a.dist2 < b.dist2; });
 
+	// Snapshot before selection: the mask path never runs indoors or when settled,
+	// and the reach test below needs the surface heights.
+	if (candidateCount > 0)
+		SnapshotWaterSurfaces();
+
 	int lightCount = 0;
 	for (int i = 0; i < candidateCount && lightCount < PointLightSlots; ++i) {
 		auto* light = candidates[i].light;
@@ -590,6 +595,18 @@ void WaterEffects::UpdatePointLightCB()
 
 		const auto& translate = light->world.translate;
 		const float reach = std::min(light->GetLightRuntimeData().radius.x, kPointLightReachCapUnits);
+
+		// Keep only lights above a water surface within their capped reach. The shader drops the rest per surface.
+		bool reachesSurface = false;
+		for (const auto& surface : waterSurfaceSnapshot) {
+			if (surface.surfaceZ < translate.z && translate.z - surface.surfaceZ < reach) {
+				reachesSurface = true;
+				break;
+			}
+		}
+		if (!reachesSurface)
+			continue;
+
 		data.Lights[lightCount][0] = translate.x;
 		data.Lights[lightCount][1] = translate.y;
 		data.Lights[lightCount][2] = translate.z;
@@ -604,9 +621,6 @@ void WaterEffects::UpdatePointLightCB()
 		pointLightCB->Update(data);
 		return;
 	}
-
-	// Snapshot here: the mask path never runs indoors or when settled.
-	SnapshotWaterSurfaces();
 
 	std::vector<std::pair<float, size_t>> ranked;
 	ranked.reserve(waterSurfaceSnapshot.size());

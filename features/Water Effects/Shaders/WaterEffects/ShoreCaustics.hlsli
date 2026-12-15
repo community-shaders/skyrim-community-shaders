@@ -156,6 +156,8 @@ namespace WaterEffects
 		float3 direction;
 		float3 color;
 		float weight;
+		float blurMultiplier;
+		float dispersionMultiplier;
 	};
 
 	struct WaterSource
@@ -203,14 +205,14 @@ namespace WaterEffects
 		return CausticsValueNoise(p) * 0.6 + CausticsValueNoise(p * 2.17 + 5.1) * 0.4;
 	}
 
-	float3 GetWaterNormal(float2 waterPos, float2 flowDir, float flowSpeed, float time, float wobble)
+	float3 GetWaterNormal(float2 waterPos, float2 flowDir, float flowSpeed, float time)
 	{
 		float2 flowPerp = float2(-flowDir.y, flowDir.x);
 		float phaseA = dot(waterPos, flowDir) * 6.2831853 + time * 2.0;
 		float phaseB = dot(waterPos, flowPerp) * 4.7123890 + time * 2.6;
 
 		float2 slope = flowDir * (sin(phaseA) * 0.12) + flowPerp * (cos(phaseB) * 0.12);
-		slope *= max(flowSpeed, 0.25) * max(wobble, 0.0);
+		slope *= max(flowSpeed, 0.25) * SHORE_WOBBLE;
 
 		return float3(slope, 1.0) * rsqrt(dot(slope, slope) + 1.0);
 	}
@@ -247,43 +249,24 @@ namespace WaterEffects
 		const bool hasFlowmap = ShoreCausticsFlowMap.x > 0.0 && ShoreCausticsFlowMap.y > 0.0;
 
 		if (worldLocked) {
-			float2 absXY = waterPos.xy + FrameBuffer::CameraPosAdjust.xy;
+			// One lookup at the first projected point, then one re-trace on the loaded height.
+			// The loaded height is a real surface height, so on a flat surface the re-traced point lies on the same plane.
 			float surfaceZAbsolute;
-			if (!TryGetWaterAt(absXY, surfaceZAbsolute))
+			if (!TryGetWaterAt(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, surfaceZAbsolute))
 				return false;  // no water at this spot, or no data yet
 			waterZ = surfaceZAbsolute - FrameBuffer::CameraPosAdjust.z;
 
-			// Re-trace on the real height. Skipping this drew on dry geometry.
 			heightAbove = worldPosition.z - waterZ;
 			if (heightAbove < 0.0)
 				return false;
 			waterPos = worldPosition - reflectedDir * (heightAbove / reflectedDir.z);
 
-			float correctedZAbsolute;
-			if (!TryGetWaterAt(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, correctedZAbsolute))
-				return false;
-			if (abs(correctedZAbsolute - surfaceZAbsolute) > 1.0) {
-				waterZ = correctedZAbsolute - FrameBuffer::CameraPosAdjust.z;
-				heightAbove = worldPosition.z - waterZ;
-				if (heightAbove < 0.0)
-					return false;
-				waterPos = worldPosition - reflectedDir * (heightAbove / reflectedDir.z);
-
-				float finalZAbsolute;
-				if (!TryGetWaterAt(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, finalZAbsolute))
-					return false;
-				if (abs(finalZAbsolute - correctedZAbsolute) > 1.0)
-					return false;
-				waterZ = finalZAbsolute - FrameBuffer::CameraPosAdjust.z;
-			}
-
 			if (hasFlowmap)
 				flow = SampleFlowmap(waterPos.xy + FrameBuffer::CameraPosAdjust.xy);
 		} else if (hasFlowmap) {
-			// Pre-heightfield fallback: flowmap proves presence, grid gives height.
+			// Pre-heightfield fallback: flowmap proves presence, grid gives height. One presence check, one re-trace.
 			if (!HasExposedWater(waterPos.xy + FrameBuffer::CameraPosAdjust.xy))
 				return false;
-			flow = SampleFlowmap(waterPos.xy + FrameBuffer::CameraPosAdjust.xy);
 
 			float4 cellData = SharedData::GetWaterData(waterPos);
 			if (cellData.w <= NO_WATER_SENTINEL / 2.0)
@@ -294,24 +277,7 @@ namespace WaterEffects
 			if (heightAbove < 0.0)
 				return false;
 			waterPos = worldPosition - reflectedDir * (heightAbove / reflectedDir.z);
-			if (!HasExposedWater(waterPos.xy + FrameBuffer::CameraPosAdjust.xy))
-				return false;
 			flow = SampleFlowmap(waterPos.xy + FrameBuffer::CameraPosAdjust.xy);
-
-			float4 correctedData = SharedData::GetWaterData(waterPos);
-			if (correctedData.w <= NO_WATER_SENTINEL / 2.0)
-				return false;
-			if (abs(correctedData.w - waterZ) > 1.0) {
-				float correctedAbove = worldPosition.z - correctedData.w;
-				if (correctedAbove < 0.0)
-					return false;
-				float3 correctedPos = worldPosition - reflectedDir * (correctedAbove / reflectedDir.z);
-				if (!HasExposedWater(correctedPos.xy + FrameBuffer::CameraPosAdjust.xy))
-					return false;
-				flow = SampleFlowmap(correctedPos.xy + FrameBuffer::CameraPosAdjust.xy);
-				waterPos = correctedPos;
-				waterZ = correctedData.w;
-			}
 		}
 
 		if (hasFlowmap) {
@@ -324,78 +290,85 @@ namespace WaterEffects
 			}
 		}
 
-		if (waterZ <= NO_WATER_SENTINEL / 2.0) {
-			float4 cellData = SharedData::GetWaterData(waterPos);
-			waterZ = cellData.w;
-			if (waterZ <= NO_WATER_SENTINEL / 2.0)
-				return false;
-
-			heightAbove = worldPosition.z - waterZ;
-			if (heightAbove < 0.0)
-				return false;
-			waterPos = worldPosition - reflectedDir * (heightAbove / reflectedDir.z);
-
-			if (!HasExposedWater(waterPos.xy + FrameBuffer::CameraPosAdjust.xy))
-				return false;
-		}
+		if (waterZ <= NO_WATER_SENTINEL / 2.0)
+			return false;
 
 		src.waterPos = waterPos;
 		src.waterZ = waterZ;
 		return true;
 	}
 
-	// panOffset is frame-wide and already scaled by time.
-	float3 ComputeCausticsFromLight(
-		float3 worldPosition,
-		float3 worldNormal,
+	// Tilted water normal at one water point, with no texture loads. Callers run the acceptance test on it
+	// before paying for pattern samples.
+	float3 ComputeWaterNormalAt(
 		float2 waterPoint,
-		float heightAbove,
-		float reachUnits,
-		float blurMultiplier,
-		float dispersionMultiplier,
-		CausticsLight light,
 		float2 flowDir,
 		float flowSpeed,
-		float flowStrength,
 		bool flowIsExact,
-		float2 panOffset,
-		float time)
+		out float2 waterUV)
 	{
+		const float time = SharedData::Timer;
 		float2 absoluteWaterXY = waterPoint + FrameBuffer::CameraPosAdjust.xy;
-		float2 waterUV = absoluteWaterXY * 0.005;
+		waterUV = absoluteWaterXY * 0.005;
 		float2 localFlow = flowIsExact ? flowDir : LocalFlowDirection(absoluteWaterXY, flowDir, time);
-		float3 waterNormal = GetWaterNormal(waterUV, localFlow, flowSpeed, time, SHORE_WOBBLE);
-		float3 R = reflect(light.direction, waterNormal);
+		return GetWaterNormal(waterUV, localFlow, flowSpeed, time);
+	}
+
+	// Facing/cone acceptance and reach fade for one reflected ray. Zero when the receiver cannot be lit.
+	float CausticsAcceptance(
+		float3 R,
+		float3 worldNormal,
+		float heightAbove,
+		float reachUnits,
+		out float fade)
+	{
+		fade = 0.0;
 		if (R.z <= 0.05)
-			return 0.0.xxx;
+			return 0.0;
 
 		// Do not flip by a camera test: up normals turn down.
 		float facing = dot(worldNormal, -R);
 		float cone = saturate((-worldNormal.z - R.z) * 32.0 + 1.0);
 		float acceptance = saturate(facing * 2.0) * cone;
 		if (acceptance <= 0.0)
-			return 0.0.xxx;
+			return 0.0;
 
 		// Bound ray length, not height alone.
 		float rayLength = heightAbove / R.z;
 		if (rayLength >= reachUnits)
-			return 0.0.xxx;
+			return 0.0;
 		float reachT = saturate(rayLength / max(reachUnits, 1e-3));
 
 		float oneMinus = 1.0 - reachT;
-		float fade = oneMinus * oneMinus;
+		fade = oneMinus * oneMinus;
 		fade *= smoothstep(0.0, 1.0, saturate(oneMinus / SHORE_EDGE_SOFTNESS));
+		return acceptance;
+	}
+
+	// Pattern at one water point. Light-independent given the point, so callers sample once and reuse it per light.
+	// panOffset is frame-wide and already scaled by time. rayLength only sets the distance mip blur.
+	float3 SampleCausticsPattern(
+		float2 waterUV,
+		float3 waterNormal,
+		float rayLength,
+		float flowSpeed,
+		float flowStrength,
+		float2 panOffset,
+		float blurMultiplier,
+		float dispersionMultiplier)
+	{
+		const float time = SharedData::Timer;
 
 		float2 uv = waterUV;
 		float2 wobble = float2(
 			sin(uv.y * 3.1 + time * 1.7) + 0.5 * sin(uv.y * 6.7 - time * 2.9),
 			cos(uv.x * 2.7 - time * 1.3) + 0.5 * cos(uv.x * 5.9 + time * 3.1));
-		uv += wobble * (0.03 * max(SHORE_WOBBLE, 0.0));
+		uv += wobble * (0.03 * SHORE_WOBBLE);
 
 		// Shared panOffset: a per-pixel Timer offset shears the pattern.
 		float2 uvHigh = uv - panOffset;
 		float distanceMetres = rayLength * (1.0 / METRES_TO_UNITS);
-		float mip = min(distanceMetres * max(SHORE_DISTANCE_BLUR, 0.0) * blurMultiplier / BLUR_METRES_PER_MIP, MAX_BLUR_MIP);
+		float mip = min(distanceMetres * SHORE_DISTANCE_BLUR * blurMultiplier / BLUR_METRES_PER_MIP, MAX_BLUR_MIP);
 
 		float2 refractOffset = waterNormal.xy * (SHORE_REFRACTION * (0.5 + 0.5 * flowStrength) * 0.05);
 		float dispersionScale = SHORE_DISPERSION * dispersionMultiplier * (0.2 + distanceMetres / DISPERSION_METRES);
@@ -417,8 +390,23 @@ namespace WaterEffects
 		float3 caustics = highCol;
 		caustics = max(0.0.xxx, caustics * 4.0 - 1.0.xxx);  // neutral level is 0.25
 		caustics *= 0.35 + 1.3 * CausticsNoise(waterUV, time, flowSpeed);
+		return caustics;
+	}
 
-		return caustics * light.color * light.weight * fade * acceptance;
+	// One light's term for a sampled pattern.
+	float3 CausticsLightTerm(
+		float3 patternColor,
+		float3 waterNormal,
+		float3 worldNormal,
+		float heightAbove,
+		float reachUnits,
+		CausticsLight light)
+	{
+		float fade;
+		float acceptance = CausticsAcceptance(reflect(light.direction, waterNormal), worldNormal, heightAbove, reachUnits, fade);
+		if (acceptance <= 0.0)
+			return 0.0.xxx;
+		return patternColor * light.color * light.weight * fade * acceptance;
 	}
 
 	bool MakeCausticsLight(float3 toLight, float3 color, float noonFade, out CausticsLight light, out float score)
@@ -426,6 +414,8 @@ namespace WaterEffects
 		light.direction = 0.0.xxx;
 		light.color = 0.0.xxx;
 		light.weight = 0.0;
+		light.blurMultiplier = 1.0;
+		light.dispersionMultiplier = 1.0;
 		score = 0.0;
 
 		float len2 = dot(toLight, toLight);
@@ -448,20 +438,43 @@ namespace WaterEffects
 		return true;
 	}
 
-	bool LightLandsOnPlane(float2 waterXY, float planeZ)
+	// Flat-water facing pre-check with a tilt margin. The exact tilted test runs per light below.
+	bool LightPassesFacingPrecheck(CausticsLight light, bool hasLight, float3 worldNormal)
 	{
-		float surfaceZAbsolute;
-		if (!TryGetWaterAt(waterXY + FrameBuffer::CameraPosAdjust.xy, surfaceZAbsolute))
+		if (!hasLight || light.weight <= 0.0)
 			return false;
-		return abs(surfaceZAbsolute - (planeZ + FrameBuffer::CameraPosAdjust.z)) <= 1.0;
+		float3 flatR = reflect(light.direction, float3(0.0, 0.0, 1.0));
+		if (flatR.z <= 0.05)
+			return false;
+		float cone = saturate((-worldNormal.z - (flatR.z - 0.35)) * 32.0 + 1.0);
+		return cone > 0.0 && dot(worldNormal, -flatR) > -0.35;
+	}
+
+	bool LightAccepts(
+		CausticsLight light,
+		bool hasLight,
+		float3 waterNormal,
+		float3 worldNormal,
+		float heightAbove,
+		float reachUnits)
+	{
+		if (!hasLight || light.weight <= 0.0)
+			return false;
+		float acceptFade;
+		return CausticsAcceptance(reflect(light.direction, waterNormal), worldNormal, heightAbove, reachUnits, acceptFade) > 0.0;
 	}
 
 	float3 ComputeCausticsAboveWater(
 		float3 worldPosition,
 		float3 worldNormal,
-		float estimatedWaterZ,
 		out float3 outWaterPos)
 	{
+		// Reflected light travels upward, so up-facing receivers cannot receive it.
+		if (worldNormal.z > 0.1) {
+			outWaterPos = worldPosition;
+			return 0.0.xxx;
+		}
+
 		outWaterPos = worldPosition;
 
 		const float2 fallbackFlowDir = SHORE_FALLBACK_FLOW_DIR;
@@ -470,43 +483,74 @@ namespace WaterEffects
 		const float noonFade = SHORE_NOON_FADE;
 		const float moonStrength = SHORE_MOON_STRENGTH;
 
-		// DirLightColor, not SunColor (black most of the day). 0=sun, 1=Masser, 2=Secunda.
-		CausticsLight lights[3];
-		float scores[3];
-		bool has[3];
-		has[0] = MakeCausticsLight(SharedData::DirLightDirection.xyz, SharedData::DirLightColor.rgb, noonFade, lights[0], scores[0]);
-		has[1] = MakeCausticsLight(SharedData::MasserDirection.xyz, SharedData::MasserColor.rgb * moonStrength, noonFade, lights[1], scores[1]);
-		has[2] = MakeCausticsLight(SharedData::SecundaDirection.xyz, SharedData::SecundaColor.rgb * moonStrength, noonFade, lights[2], scores[2]);
+		// Scalar lights, in registers. Local arrays indexed dynamically cost more than the rest of the preamble.
+		// DirLightColor, not SunColor (black most of the day).
+		CausticsLight sunLight;
+		CausticsLight masserLight;
+		CausticsLight secundaLight;
+		float sunScore;
+		float masserScore;
+		float secundaScore;
+		bool hasSun = MakeCausticsLight(SharedData::DirLightDirection.xyz, SharedData::DirLightColor.rgb, noonFade, sunLight, sunScore);
+		bool hasMasser = MakeCausticsLight(SharedData::MasserDirection.xyz, SharedData::MasserColor.rgb * moonStrength, noonFade, masserLight, masserScore);
+		bool hasSecunda = MakeCausticsLight(SharedData::SecundaDirection.xyz, SharedData::SecundaColor.rgb * moonStrength, noonFade, secundaLight, secundaScore);
 
-		if (has[0]) {
-			if (has[1] && abs(dot(lights[0].direction, lights[1].direction)) > 0.995)
-				has[1] = false;
-			if (has[2] && abs(dot(lights[0].direction, lights[2].direction)) > 0.995)
-				has[2] = false;
+		sunLight.blurMultiplier = 1.0;
+		sunLight.dispersionMultiplier = 1.0;
+		masserLight.blurMultiplier = 1.6;
+		masserLight.dispersionMultiplier = 0.4;
+		secundaLight.blurMultiplier = 1.8;
+		secundaLight.dispersionMultiplier = 0.3;
+
+		if (hasSun) {
+			if (hasMasser && abs(dot(sunLight.direction, masserLight.direction)) > 0.995)
+				hasMasser = false;
+			if (hasSecunda && abs(dot(sunLight.direction, secundaLight.direction)) > 0.995)
+				hasSecunda = false;
 		}
 
 		// Strict > keeps the sun on a tie.
-		int primaryLight = -1;
+		CausticsLight primaryLight = sunLight;
 		float bestScore = 0.0;
-		for (int primaryIdx = 0; primaryIdx < 3; ++primaryIdx) {
-			if (has[primaryIdx] && (primaryLight < 0 || scores[primaryIdx] > bestScore)) {
-				primaryLight = primaryIdx;
-				bestScore = scores[primaryIdx];
-			}
+		bool hasPrimary = false;
+		if (hasSun && (!hasPrimary || sunScore > bestScore)) {
+			primaryLight = sunLight;
+			bestScore = sunScore;
+			hasPrimary = true;
 		}
-		if (primaryLight < 0)
+		if (hasMasser && (!hasPrimary || masserScore > bestScore)) {
+			primaryLight = masserLight;
+			bestScore = masserScore;
+			hasPrimary = true;
+		}
+		if (hasSecunda && (!hasPrimary || secundaScore > bestScore)) {
+			primaryLight = secundaLight;
+			bestScore = secundaScore;
+			hasPrimary = true;
+		}
+		if (!hasPrimary)
 			return 0.0.xxx;
 		// Tilted normal moves R.z by at most 4.5*s.
-		const float tiltMax = 0.12 * 1.4142136 * max(abs(fallbackFlowSpeed), 0.25) * max(SHORE_WOBBLE, 0.0);
+		const float tiltMax = 0.12 * 1.4142136 * fallbackFlowSpeed * SHORE_WOBBLE;
 		const float reachMargin = 1.0 / 32.0 + 4.5 * tiltMax;
 		const float receiverDown = -worldNormal.z;
-		bool anyLightReachable = false;
-		for (int reachIdx = 0; reachIdx < 3; ++reachIdx)
-			anyLightReachable = anyLightReachable || (has[reachIdx] && receiverDown >= -lights[reachIdx].direction.z - reachMargin);
+		bool anyLightReachable = (hasSun && receiverDown >= -sunLight.direction.z - reachMargin) ||
+		                         (hasMasser && receiverDown >= -masserLight.direction.z - reachMargin) ||
+		                         (hasSecunda && receiverDown >= -secundaLight.direction.z - reachMargin);
 		if (!anyLightReachable)
 			return 0.0.xxx;
 
-		float3 primaryReflected = reflect(lights[primaryLight].direction, float3(0.0, 0.0, 1.0));
+		float3 primaryReflected = reflect(primaryLight.direction, float3(0.0, 0.0, 1.0));
+
+		if (!LightPassesFacingPrecheck(sunLight, hasSun, worldNormal) &&
+			!LightPassesFacingPrecheck(masserLight, hasMasser, worldNormal) &&
+			!LightPassesFacingPrecheck(secundaLight, hasSecunda, worldNormal))
+			return 0.0.xxx;
+
+		// Estimated water height from the receiver cell. Read only for receivers that reach this point.
+		const float4 receiverWaterData = SharedData::GetWaterData(worldPosition);
+		const float estimatedWaterZ = (receiverWaterData.w > NO_WATER_SENTINEL / 2.0) ? receiverWaterData.w : (worldPosition.z - 70.0);
+
 		WaterSource src;
 		if (!ResolveWaterSource(worldPosition, primaryReflected, estimatedWaterZ, fallbackFlowDir, fallbackFlowSpeed, src))
 			return 0.0.xxx;
@@ -520,23 +564,33 @@ namespace WaterEffects
 		outWaterPos = src.waterPos;
 
 		float2 panOffset = fallbackFlowDir * (SharedData::Timer * fallbackFlowSpeed * 0.45);
-		float3 total = 0.0.xxx;
 
-		for (int lightIdx = 0; lightIdx < 3; ++lightIdx) {
-			if (!has[lightIdx] || lights[lightIdx].weight <= 0.0)
-				continue;
-			float3 R = reflect(lights[lightIdx].direction, float3(0.0, 0.0, 1.0));
-			if (R.z <= 0.05)
-				continue;
-			float2 wpos = worldPosition.xy - R.xy * (heightAbove / R.z);
-			if (lightIdx == primaryLight || LightLandsOnPlane(wpos, src.waterZ))
-				total += ComputeCausticsFromLight(worldPosition, worldNormal, wpos, heightAbove, reachUnits,
-					(lightIdx == 0) ? 1.0 : (lightIdx == 1) ? 1.6 :
-															  1.8,
-					(lightIdx == 0) ? 1.0 : (lightIdx == 1) ? 0.4 :
-															  0.3,
-					lights[lightIdx], src.flowDir, src.flowSpeed, src.flowStrength, src.flowIsExact, panOffset, SharedData::Timer);
-		}
+		// Acceptance first, on the tilted normal at the primary water point. Pattern loads run only for receivers some light can light.
+		float2 primaryWpos = worldPosition.xy - primaryReflected.xy * (heightAbove / primaryReflected.z);
+		float2 waterUV;
+		float3 waterNormal = ComputeWaterNormalAt(primaryWpos, src.flowDir, src.flowSpeed, src.flowIsExact, waterUV);
+
+		bool anyAccept = LightAccepts(sunLight, hasSun, waterNormal, worldNormal, heightAbove, reachUnits) ||
+		                 LightAccepts(masserLight, hasMasser, waterNormal, worldNormal, heightAbove, reachUnits) ||
+		                 LightAccepts(secundaLight, hasSecunda, waterNormal, worldNormal, heightAbove, reachUnits);
+		if (!anyAccept)
+			return 0.0.xxx;
+
+		// One pattern sample at the primary light's water point, reused for every light.
+		// Secondary lights keep their own colour, weight, fade, and acceptance.
+		float3 patternColor = SampleCausticsPattern(
+			waterUV, waterNormal,
+			heightAbove / primaryReflected.z,
+			src.flowSpeed, src.flowStrength, panOffset,
+			primaryLight.blurMultiplier, primaryLight.dispersionMultiplier);
+
+		float3 total = 0.0.xxx;
+		if (hasSun)
+			total += CausticsLightTerm(patternColor, waterNormal, worldNormal, heightAbove, reachUnits, sunLight);
+		if (hasMasser)
+			total += CausticsLightTerm(patternColor, waterNormal, worldNormal, heightAbove, reachUnits, masserLight);
+		if (hasSecunda)
+			total += CausticsLightTerm(patternColor, waterNormal, worldNormal, heightAbove, reachUnits, secundaLight);
 
 		return total * SHORE_STRENGTH;
 	}
@@ -544,6 +598,10 @@ namespace WaterEffects
 	// World-space only. The composite applies the sun shadow.
 	float3 ComputePointLightCaustics(float3 worldPosition, float3 worldNormal)
 	{
+		// Reflected light travels upward, so up-facing receivers cannot receive it.
+		if (worldNormal.z > 0.1)
+			return 0.0.xxx;
+
 		const int lightCount = (int)ShorePointCounts.x;
 		const int surfaceCount = (int)ShorePointCounts.y;
 		if (lightCount <= 0 || surfaceCount <= 0)
@@ -567,7 +625,7 @@ namespace WaterEffects
 
 			for (int j = 0; j < surfaceCount; ++j) {
 				const float surfaceZ = ShorePointSurfaceHeights[j];
-				if (L.z <= surfaceZ || P.z - surfaceZ < MIN_RECEIVER_HEIGHT)
+				if (L.z <= surfaceZ || surfaceZ < L.z - reach || P.z - surfaceZ < MIN_RECEIVER_HEIGHT)
 					continue;
 
 				const float3 mirror = float3(L.x, L.y, 2.0 * surfaceZ - L.z);
@@ -588,16 +646,22 @@ namespace WaterEffects
 				light.direction = toWater / legLength;
 				light.color = ShorePointLightColor[i].xyz * saturate(1.0 - ratio * ratio);
 				light.weight = 1.0;
+				light.blurMultiplier = 1.0;
+				light.dispersionMultiplier = 1.0;
 
-				total += ComputeCausticsFromLight(
-					worldPosition, worldNormal,
-					W.xy - FrameBuffer::CameraPosAdjust.xy,
-					P.z - surfaceZ,
-					reach * 2.0,
-					1.0, 1.0,
-					light,
-					flowDir, flowSpeed, 1.0, false,
-					panOffset, SharedData::Timer);
+				if (dot(light.color, float3(0.2126, 0.7152, 0.0722)) < 0.01)
+					continue;
+
+				// Acceptance on the tilted normal first. Pattern loads run only when this pair can light the receiver.
+				float2 waterUV;
+				float3 waterNormal = ComputeWaterNormalAt(W.xy - FrameBuffer::CameraPosAdjust.xy, flowDir, flowSpeed, false, waterUV);
+				float acceptFade;
+				if (CausticsAcceptance(reflect(light.direction, waterNormal), worldNormal, P.z - surfaceZ, reach * 2.0, acceptFade) <= 0.0)
+					continue;
+
+				const float flatRayLength = (P.z - surfaceZ) / max(-light.direction.z, 0.05);
+				float3 patternColor = SampleCausticsPattern(waterUV, waterNormal, flatRayLength, flowSpeed, 1.0, panOffset, 1.0, 1.0);
+				total += CausticsLightTerm(patternColor, waterNormal, worldNormal, P.z - surfaceZ, reach * 2.0, light);
 			}
 		}
 

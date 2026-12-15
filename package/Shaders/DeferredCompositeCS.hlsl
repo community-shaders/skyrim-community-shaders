@@ -389,32 +389,36 @@ float ShoreDirectionalShadow(float3 positionWS)
 
 #endif
 
-	color = ColorManagement::LinearToScene(color);
-
 #if defined(WATER_EFFECTS)
-	// Exterior only: interiors have no world water data and the flowmap
-	// fallback would read exterior water at interior coordinates.
+	// Added in linear space before LinearToScene and scaled by the linear
+	// albedo. The albedo conversion runs only for pixels with a non-zero term.
+	// Exterior only: interiors have no world water data and the
+	// flowmap fallback would read exterior water at interior coordinates.
 	if (depth < 1.0 && !SharedData::InInterior) {
-		const float4 receiverWaterData = SharedData::GetWaterData(positionWS.xyz);
-		const float estimatedWaterZ = (receiverWaterData.w > WaterEffects::NO_WATER_SENTINEL / 2.0) ? receiverWaterData.w : (positionWS.z - 70.0);
-
 		float3 shoreWaterPos;
 		float3 shoreCaustics = WaterEffects::ComputeCausticsAboveWater(
 			positionWS.xyz,
 			normalWS,
-			estimatedWaterZ,
 			shoreWaterPos);
 
-		if (any(shoreCaustics > 0.0))
-			shoreCaustics *= ShoreDirectionalShadow(shoreWaterPos);
-
-		color += shoreCaustics;
+		if (any(shoreCaustics > 0.0)) {
+			// A shadow sample cannot change a negligible term enough to see. Skip it below this luminance.
+			if (dot(shoreCaustics, float3(0.2126, 0.7152, 0.0722)) > 0.02)
+				shoreCaustics *= ShoreDirectionalShadow(shoreWaterPos);
+			color += shoreCaustics * ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
+		}
 	}
 
-	// After the sun shadow gate: the shadow map must not multiply this term.
-	if (depth < 1.0)
-		color += WaterEffects::ComputePointLightCaustics(positionWS.xyz, normalWS);
+	// After the sun shadow gate so the shadow map does not multiply this
+	// albedo-scaled linear term.
+	if (depth < 1.0) {
+		float3 pointCaustics = WaterEffects::ComputePointLightCaustics(positionWS.xyz, normalWS);
+		if (any(pointCaustics > 0.0))
+			color += pointCaustics * ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
+	}
 #endif
+
+	color = ColorManagement::LinearToScene(color);
 
 #if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled && depth < 1 - 1e-6) {
