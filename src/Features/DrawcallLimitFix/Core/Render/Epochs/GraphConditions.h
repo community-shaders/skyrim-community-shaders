@@ -30,6 +30,8 @@ namespace DCLF::Draws
 		// In guest those epochs are external and the sites run them in DXVK's command buffer. In native the graph submits them.
 		// The GPU-driven graph also draws the forward families, first person's included, on the CPU pipeline's forward sites.
 		bool cpuPipeline = false;
+		// A capture takes its object picture (Diagnostics::ObjectPicture): the depth epoch has its passes.
+		bool objectPicture = false;
 		bool operator==(const GraphConditions&) const = default;
 	};
 

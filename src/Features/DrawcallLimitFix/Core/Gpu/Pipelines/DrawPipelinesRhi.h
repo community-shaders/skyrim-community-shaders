@@ -3,9 +3,13 @@
 // BasicRHI view of DrawPipelines for the graph pass. Include after rhi_interop_vulkan.h.
 
 #include <array>
+#include <cstddef>
 #include <memory>
-#include <vector>
 #include <rhi.h>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "Features/DrawcallLimitFix/Api/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
@@ -68,6 +72,18 @@ namespace DCLF
 	bool IndirectStateValid(const PipelineCatalog& a_catalog);
 	/** @brief Whether a set index's Z-prepass group has a depth pipeline, without building the state. */
 	bool ZGroupPipelineReady(const PipelineCatalog& a_catalog, std::uint32_t a_setIndex);
+
+	/** @brief Variants of the Z-prepass pipelines that test EQUAL against the finished depth and write one colour target. */
+	struct PicturePipelines
+	{
+		std::vector<std::pair<rhi::PipelineHandle, rhi::PipelinePtr>> pipelines;  // the Z-prepass pipeline, its variant
+		std::shared_ptr<const void> version;                                      // keeps the Z-prepass pipelines
+		std::uint32_t failed = 0;
+		std::string error;             // the first failure
+		std::uint64_t stageBytes = 0;  // the vertex stages kept for this, each once
+	};
+	/** @brief Any thread, and it takes a while: builds every pipeline here. For the capture's object picture. */
+	PicturePipelines MakePicturePipelines(const PipelineCatalog& a_catalog, rhi::Device a_device, std::span<const std::byte> a_pixel, DXGI_FORMAT a_target);
 
 	/** @brief The shadow views' pipelines from a catalog's shadow set version. */
 	struct ShadowIndirectState

@@ -109,6 +109,10 @@ namespace DCLF
 
 		/** @brief The memory a lease keeps. a_owner must be a LeasedBuffer's. Any thread. */
 		static Buffer PlaceOf(const std::shared_ptr<const void>& a_owner);
+		/** @brief Static geometry: the pool's range a lease keeps. Null for any other buffer. a_owner must be a LeasedBuffer's. Any thread. */
+		static std::shared_ptr<const org::Range> RangeOf(const std::shared_ptr<const void>& a_owner);
+		/** @brief The lease's LeasedBuffer::contents. a_owner must be a LeasedBuffer's. Any thread. */
+		static std::uint64_t ContentsOf(const std::shared_ptr<const void>& a_owner);
 
 		/** @brief Any thread. The counters as the owner last wrote them. */
 		Stats GetStats() const;
@@ -123,6 +127,7 @@ namespace DCLF
 			winrt::com_ptr<ID3D11Buffer> reference;
 			Buffer place;
 			std::shared_ptr<const org::Range> range;  // static geometry's
+			std::uint64_t contents = 0;               // LeasedBuffer::contents
 			bool tracked = false;
 			std::shared_ptr<const void> refKeep;
 			std::shared_ptr<const void> registration;

@@ -17,6 +17,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCapture.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/FrameSummary.h"
@@ -537,7 +538,7 @@ namespace DCLF::Capture
 			}
 			s->dir = *logDir / ("DCLF-Capture-" + Stamp(s->startWall));
 			std::error_code error;
-			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look", "motion" })
+			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look", "motion", "mesh" })
 				std::filesystem::create_directories(s->dir / sub, error);
 			if (error) {
 				std::lock_guard lock(statusMutex);
@@ -566,6 +567,11 @@ namespace DCLF::Capture
 				s->Note("pass-stats.csv", "skipped: DCLF is not running its scene work this session");
 			session = s;
 			ReadClocks(s);
+			// Ahead of the window, so that its frames are timed without the picture's passes.
+			if (RenderGraphRuntime::Get().IsActive() && dclf.installed && dclf.unavailableReason.empty())
+				Diagnostics::MeshCapture::Begin(s->dir / "mesh");
+			else
+				s->Note("mesh/", "skipped: DCLF is not running its scene work on the render graph this session");
 			if (RenderGraphRuntime::Get().IsActive()) {
 				RenderGraphRuntime::Get().BeginCaptureTiming();
 				s->gpuTiming = true;
@@ -865,6 +871,7 @@ namespace DCLF::Capture
 		Features::Portals::History::Cancel();
 		(void)CameraLatency::LateLook::EndTrace();
 		(void)Snapshot::MotionTrace::End();
+		Diagnostics::MeshCapture::Cancel();
 		DetachTee(*session);
 		std::error_code error;
 		std::filesystem::remove_all(session->dir, error);
@@ -927,6 +934,13 @@ namespace DCLF::Capture
 				}
 				// Epochs from before the window are not the capture's.
 				(void)RenderGraphRuntime::Get().TakeCapturedEpochs();
+				if (!Diagnostics::MeshCapture::OnPresent()) {
+					// The timings' wait starts after it.
+					session->primingDeadline = std::chrono::steady_clock::now() + kPrimingTimeout;
+					break;
+				}
+				for (auto& [section, state] : Diagnostics::MeshCapture::TakeNotes())
+					session->Note(std::move(section), std::move(state));
 				auto& runtime = RenderGraphRuntime::Get();
 				const auto dclf = Dclf();
 				// DCLF's main opaque epoch when DCLF draws: its kept recording is the one the switch must have rebuilt.

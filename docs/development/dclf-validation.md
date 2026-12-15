@@ -87,6 +87,7 @@ Each compares a live path with a reference built from scratch and flags every mi
 | `CS_DCLF_SHADER_SOURCE_DIR` | Where `CS_DCLF_SHADER_DEBUG` copies the HLSL sources. |
 | `CS_DCLF_SHADOW_SKIN_AUDIT` | `1`: every shadow epoch checks each skinned caster input against the key slot table its latch holds, as the pulled vertex stage reads it. It logs `[DCLF] shadow skin audit` warnings for a slot whose technique lacks SKINNED (drawn unskinned), a slot past the table (decoded by the bucket's layout), a slot layout other than the geometry's, or an input geometry other than the object's, plus totals every 600 frames. |
 | `CS_DCLF_RELEASE_GUARD` | `1`: the engine objects' last releases on DCLF's threads (the scene lane, the pool), counted and named by class (`NiRefObject::DeleteThis` patched). |
+| `CS_DCLF_MESH_DAMAGE` | `index`\|`vertex` (`dclf.mesh_damage`): a capture first shuffles the index pool range or the vertices of the object LOD mesh with the most pixels, then takes its picture, to show that the [mesh check](#the-captures-mesh-folder) finds it. The damage stays until the mesh is loaded again. |
 | `CS_DCLF_TREE_LOD_TINT` | `1`: DCLF's tree LOD colour draws write solid magenta, so screen captures find its pixels. |
 | `CS_DCLF_TREE_LOD_STAGES` | `1`: each stage of the main tree LOD draws stamps the frame; frames a stage missed are logged. |
 | `CS_DCLF_PORTAL_DUMP` | `1`: every 300 walks of a graph with rooms, the main camera's walk as `[DCLF] portal dump` lines: the rooms holding the near point, each walk, each portal crossed or refused and why, each occluder's state (DCLF's and the engine's), every program against the engine's visibility map (guest and d3d11), and the stream, records and plane sets of program 1 and the start rooms. `2`: the same, plus an `every root:` line per root with its room, and a `[DCLF] room placement:` line per reference placed in the rooms of an interior (its 3D's world bound as the engine's room test read it, its parent before and after, and the caller). A [diagnostic capture](#the-diagnostic-capture) takes one dump with every root's line into its `portals.txt` whatever this is set to. |
@@ -318,6 +319,9 @@ Before the window starts, the capture turns on what it times:
   sub-ranges (decal depth, main, its draw families, decals and their groups) are timed with them, in Release too.
 - The main passes record pipeline statistics (`PassStatsCapture`), as under `CS_DCLF_PASS_STATS`.
 
+Before that it takes the `mesh/` folder, which stops the game once for the time it takes to read the drawn meshes back. Its extra passes are
+gone again before the window starts.
+
 Both re-record the kept recordings. So the window starts once an epoch timed per pass has completed (DCLF's main opaque epoch when
 DCLF draws). If none completes within 10 s the window starts anyway, and the manifest's `gpu timing` says so. Without the render
 graph (plain D3D11) the window starts at once and the GPU columns are empty.
@@ -345,6 +349,7 @@ The bundle:
 | `portals.txt` | In a cell with a portal graph with rooms (interiors). One `CS_DCLF_PORTAL_DUMP` dump, whatever the switch is set to, taken at the window's first walk: `[walk]` holds the walk's lines (start rooms, each portal crossed and why, the occluders, every program against the engine's visibility map, the reached programs' streams, records and plane sets, the shared-node programs, the scene lists by room). `[roots]` holds the next full judge's lines: the summary, an `every root:` line per root, then the sample with chains and the engine's cull path. Each part keeps its first 20,000 (walk) or 40,000 (roots) lines and says how many it left out. `[room placements]` lists the player's cell's room placements from a ring of the last 2,048 placements in interiors with rooms, kept while SceneWriterFramework grants `cell-placement-calls` (the same fields as `CS_DCLF_PORTAL_DUMP=2`'s `room placement` lines, without the callers); it says when the ring is off or has wrapped. With no dump and no placements for the cell (an exterior), the file is left out and the manifest says why. The lines do not go to the log. |
 | `portals/` | The portal history (`Features/Portals/Diagnostics/PortalHistory.h`), a row per frame of the window, whatever `CS_DCLF_PORTAL_DUMP` is set to; the folder's `README.txt` describes each file. `walks.csv`: every main walk (its camera, widening for late look and pad, the rooms it reached, its context's generation). `views.csv`: every render frame's drawn camera against the walk its programs came from (the look's angle past the walk, past its widening or not) and the dump's roots in the drawn view by their programs' answer. `roots.txt`: those roots tested against every frame's programs (PortalPrograms.hlsli's test on the CPU) while their bound is in the drawn view: the ones the walk's view planes culled, the ones that flipped between visible and culled, with frames and reasons, and the totals per room. `graph.txt`: the graph at the first walk and at each change (rooms with bound, multibound, cull mode, lights and children outside the bound; portals with their rooms and shared nodes; DCLF's indexes against the graph's lists), the rooms' bound changes in the window, and the session's graph timeline, kept whether or not a capture runs (the graph, its rooms and portals, and each shadow light's first selection with its engine rooms then). `lights.csv`: every shadow light candidate of every selection with its verdict, DCLF's walk, the engine's rooms before and after native places it again, the rooms holding it, slot and mask index, flagged `ENGINE-DIFFERS`, `STALE`, `PLACE-DIFFERS` or `NOT-HOLDING`. `strict-lights.txt`: each portal-strict light (Light Limit Fix's strict flag) when its engine rooms change. `shadow-picks.csv`: the render side's shadow lights per render frame, picked and why, mask, slices and whether DCLF drew their maps. With no walk of a graph with rooms in the window the files say so. |
 | `modules.txt` | Every loaded DLL with its file version. |
+| `mesh/` | When DCLF draws on the render graph, in every build. Which object drew each pixel of one frame, and whether its mesh's bytes are still the engine's: see [The capture's mesh folder](#the-captures-mesh-folder). |
 | `late-look.txt` | In `start/` and `end/`, when late look is installed (native, Camera Latency Fix loaded). The settings as adopted, whether True Directional Movement is loaded and third-person yaw unlocked; late look's counters (game updates Community Shaders turned the camera in, and those it left to the game; renders corrected, and the ones left uncorrected and why: each lock, no look block, no view, nothing to turn; how far the game's camera stood behind CS's angles); the early poll's counters; the input thread's and tap's; the game's look settings and the gains they give; and the last snapshot's look state, with every lock reason the capture found and the camera state. `end/` adds `[hooks]`: whether each of Camera Latency Fix's hooks still holds its site and where it calls on to, every slot another DLL replaced in the camera states', look handler's, player controls', movement agent's, mouse device's and PlayerCharacter's vtables, and every entry detour or call into another DLL inside the functions they reach. Its counters also go to `capture.log` at the window's end. |
 | `late-look/` | With `late-look.txt`, a row per event of the window. `applies.csv`: each game update's look application (whether Community Shaders turned the camera or left look input to the game, and why), the counts, the turn asked for and made (a pitch limit can hold it), and the angles after. `renders.csv`: each render's outcome (corrected, or why not), lock and its reasons, camera state, the counts applied against the counts read, the gains, how far the snapshot camera stood from CS's angles, the turn made, and whether the pitch limit held it. `updates.csv`: each new snapshot's look block (lock reasons, counts applied, CS's and the snapshot camera's angles, gains, the game's own turn). |
 | `motion/` | Builds with `CS_DCLF_DIAGNOSTICS` only. How even motion is (native), in ms since the window's start. `updates.csv`, a row per game update: the time since the one before, how much of it was the update-rate cap's wait and how much work (`work_ms`), the game time stepped, the simulation step carried (its number, game seconds and seal), and where the player and the camera stood. `renders.csv`, a row per render: the snapshot drawn and, for the main and the lane presentation clock, `shown_rate` (how fast shown motion ran since the last render: 1 is even, 0 stands still, over 1 catches up), the blend's alpha, how far presentation time is past the newest sample (`ahead_ms`, over 0 is a late update), period, margin and delay; then the drawn eye. Uneven `interval_ms` in `updates.csv` is the game thread's: look up its long zones in `telemetry/capture.stalls.csv` by time. Even updates with an uneven `shown_rate` are the clock's. |
@@ -389,6 +394,50 @@ Reading a capture:
   `lastWriter` (the path that last wrote its fade). `totals.refreshNoMirror` counts the fade refreshes dropped because the mirror
   had no record.
 
+
+#### The capture's mesh folder
+
+For a mesh drawn wrong: stretched triangles, or pieces of another mesh. Take the capture while it is on the screen and keep the view still
+until the capture records. Then give the reader a pixel inside a stretched triangle, as it is in `mesh/screenshot.png`:
+
+```
+python tools/read-mesh-capture.py <capture.zip> <x> <y>
+```
+
+It prints the object, its mesh's checks and the mesh's history. Without a pixel it lists the meshes that failed.
+
+For one frame the depth epoch draws the Z-prepass's draws once more into an object picture (`Diagnostics/MeshCapture/ObjectPicture.h`), with
+the arguments the GPU culled them to. The geometry pool moves nothing meanwhile. At that frame's Present the GPU is waited for, and
+every mesh drawn in it is read back and checked (`MeshCheck.h`). `step` in `meshes.tsv` says what broke:
+
+| `step` | What was found |
+|---|---|
+| `upload` | The vertices or indices in the geometry pool do not have the checksum of what the engine gave when it made the buffer, and the pool never moved them. The upload failed, or something wrote over them. |
+| `move` | The same, after the pool moved them. |
+| `index pool copy` | The mesh's range in the index pool, which the main view and the shadow views draw from, differs from its index buffer. |
+| `draw` | The GPU drew with an index range, vertex buffer or stride that is not the mesh's. |
+| `original` | The engine's own indices name vertices the mesh does not have. |
+
+A mesh all of whose checks are good and that `leaves its bound` is stretched in the engine's own data, or its object's bound is wrong. That
+is a hint and no failure, since some of the game's meshes do.
+
+| File | What it has |
+|---|---|
+| `frame.json` | The frame, the camera, the counts and times, and why there is no picture when there is none. |
+| `screenshot.png` | The picture's own frame. |
+| `object-picture.bin`, `draws.csv` | Per pixel the draw, the triangle and the depth; per draw its object, mesh and arguments. With upscaling the frame fills the top left part (`drawnWidth`, `drawnHeight` in `frame.json`); the reader scales the pixel. |
+| `objects.tsv` | Each object's name, parents, owner, bound, world matrix and drawn index ranges. |
+| `meshes.tsv` | Each mesh's checks, places, counts and layout. |
+| `history.txt` | Per mesh: when its buffers were made and moved, its index pool ranges, and when object LOD's drawn ranges changed. |
+| `pools.txt` | Both pools' counters, and what recording the history costs. |
+| `bytes/` | The bytes of suspect meshes and of drawn object LOD, up to 192 MB: the GPU's, and where they differ the index pool's and the engine's own copy. |
+
+The picture has what the GPU-driven Z-prepass draws. It leaves out grass and tree LOD, first person, decals, water, and blended and effect
+draws. Cells the CPU-driven pipeline draws (interiors) have no picture: there the meshes of every object in a draw set are checked, seen or
+not. Meshes the engine rewrites (faces) have no checksum.
+
+The history is always recorded (`RenderGraph/Engine/Buffers/GeometryHistory.h`, `Diagnostics/MeshCapture/MeshHistory.h`): the checksum is
+taken on the thread that makes the buffer, and the events go into rings of a fixed size. `pools.txt` has the times and the memory.
 
 #### The capture's shadows folder
 
