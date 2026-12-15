@@ -337,17 +337,12 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **Navmesh path build access violation, `SkyrimSE+0x119A670` (AE 90350 +0x20)**, on a pathing thread. Four times, the
     last with `CS_HAVOK_SPLIT=async` (8 later async runs were clean). **Next:** on a repeat with the split off and a dump,
     read what the path build dereferences.
--   **Corrupt heap in Engine Fixes' tbbmalloc** (large-object cache: `getFromLLOCache`, `putToLLOCache`), under Havok, the
-    Papyrus VM or a behaviour graph. A fast flight (`tcl` at 24 units a frame) crashed this way at the same rate with DCLF
-    on, with DCLF off and with texture streaming off, so that speed is no test of DCLF. Hunt DCLF crashes at walking or
-    riding speed. The corrupt links are floats (upper dword 0, a tiny float below), so something writes float data into
-    freed game heap. It reproduces with AI and time on: `native-vulkan` (or `d3d11`) with
-    `_notes/tbbcrash/work/tbbfly.toml` (a user save, a 3500 units/s flight over six points) crashed within 5-40 s in
-    every run with the simulation lane, EngineJobs and DCLF on, and in 4 of 6 runs with the lane off,
-    `CS_ENGINE_JOBS=0` and DCLF off (twice on system D3D11 with `CS_NATIVE_D3D11=1`), also with HDT-SMP off and at
-    1000 units/s, all on the RX 7800 XT. Lab flights with AI off and time stopped never crashed this way. Still present
-    in every crashing run: CS's always-on hooks (actor and object publish, snapshots), the mod list and the engine.
-    **Next:** the same flight without CS, and with Engine Fixes' memory manager off in the lab slot.
+-   **A stray zero byte in display driver heap blocks, at boot.** Full page heap stops the game at boot on "corrupted
+    infix/suffix pattern": one 0x00 byte at offset 0x18 of a Windows heap block, seen once in a block the AMD D3D11 driver
+    had allocated during `CreatePixelShader` (RX 7800 XT) and once in one the NVIDIA driver had already freed (RTX 5080). The
+    stop is raised by whoever frees a block next, so its stack does not name the writer. No crash is known to come from it, but
+    page heap cannot get past boot while it is there. **Next:** a data breakpoint on byte 0x18 of the block, or
+    page heap without our shader cache's parallel `CreatePixelShader` calls.
 -   **Main thread and background loader deadlock on engine locks during a flight.** Once: the main thread in
     `ProcessQueuedLevelChecks` (Main::Update +0x7BE, AE 41294) held the queued level checks lock and spun on the player's
     cell lock (AE 19032), while `BackgroundProcessThread` spun on that level checks lock (AE 41343). **Next:** on a
