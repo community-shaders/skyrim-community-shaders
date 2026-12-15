@@ -17,6 +17,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCapture.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/FrameSummary.h"
@@ -58,6 +59,7 @@
 #include <ctime>
 #include <optional>
 #include <thread>
+#include <utility>
 
 namespace DCLF::Capture
 {
@@ -462,6 +464,32 @@ namespace DCLF::Capture
 			return info;
 		}
 
+		/** @brief Once a capture. Render thread. */
+		void AskScreenshot(Session& a_session)
+		{
+			if (!std::exchange(a_session.screenshotAsked, true))
+				globals::features::screenshotFeature.RequestCapture(a_session.dir / "screenshot.png");
+		}
+
+		/** @brief Starts the mesh/ folder. Ahead of the window, so that its frames are timed without the picture's passes. Render thread. */
+		void StartMeshes(Session& a_session)
+		{
+			const auto dclf = Dclf();
+			if (RenderGraphRuntime::Get().IsActive() && dclf.installed && dclf.unavailableReason.empty())
+				Diagnostics::MeshCapture::Begin(a_session.dir / "mesh");
+			else
+				a_session.Note("mesh/", "skipped: DCLF is not running its scene work on the render graph this session");
+		}
+
+		/** @brief Times every pass of the render graph from now on. The window starts once an epoch timed that way has completed. Render thread. */
+		void StartTiming(Session& a_session)
+		{
+			RenderGraphRuntime::Get().BeginCaptureTiming();
+			a_session.gpuTiming = true;
+			a_session.primingDeadline = std::chrono::steady_clock::now() + kPrimingTimeout;
+			logger::info("[DCLF] capture {}: waiting for the GPU's first frame timed per pass", a_session.id);
+		}
+
 		/**
 		 * @brief Starts the window: flushes the reports, writes the start sections and asks for the screenshot. The GPU's passes
 		 * are timed by now when the graph runs. Render thread.
@@ -483,7 +511,7 @@ namespace DCLF::Capture
 			WalkAddressSpace(a_session, "start");
 			AskStreaming(a_session, "start");
 			AskLane(a_session, "start");
-			globals::features::screenshotFeature.RequestCapture(s.dir / "screenshot.png");
+			AskScreenshot(s);
 			// portals.txt: one portal dump, at the window's first walk of a portal graph with rooms.
 			Features::Portals::CaptureDump::Request(s.id);
 			// portals/: the walks, drawn views, shadow lights and graph, a row per frame of the window.
@@ -537,7 +565,7 @@ namespace DCLF::Capture
 			}
 			s->dir = *logDir / ("DCLF-Capture-" + Stamp(s->startWall));
 			std::error_code error;
-			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look", "motion" })
+			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look", "motion", "mesh" })
 				std::filesystem::create_directories(s->dir / sub, error);
 			if (error) {
 				std::lock_guard lock(statusMutex);
@@ -567,13 +595,22 @@ namespace DCLF::Capture
 			session = s;
 			ReadClocks(s);
 			if (RenderGraphRuntime::Get().IsActive()) {
-				RenderGraphRuntime::Get().BeginCaptureTiming();
-				s->gpuTiming = true;
-				s->primingDeadline = std::chrono::steady_clock::now() + kPrimingTimeout;
-				logger::info("[DCLF] capture {}: waiting for the GPU's first frame timed per pass", s->id);
+				// The screen buffers first, and the screenshot with them: the timings' switch records every pass again, which cures
+				// a pass that kept an old size. The meshes follow: their picture's passes are a build of their own.
+				if (const auto refused = Screen::Begin(); refused.empty()) {
+					s->screenPending = true;
+					AskScreenshot(*s);
+					logger::info("[DCLF] capture {}: taking the screen buffers", s->id);
+				} else {
+					s->Note("screen/", "skipped: " + refused);
+					StartMeshes(*s);
+					StartTiming(*s);
+				}
 				phase = Phase::Priming;
 				return;
 			}
+			StartMeshes(*s);
+			s->Note("screen/", "skipped: there is no render graph, so no pass tells its sizes");
 			if (const auto refused = GpuFrameTimer::Start(); !refused.empty()) {
 				s->Note("gpu timing", "skipped: " + refused);
 				StartWindow(s);
@@ -852,6 +889,7 @@ namespace DCLF::Capture
 		logger::info("[DCLF] capture {}: cancelled", session->id);
 		Reports::captureStatistics.store(false, std::memory_order_relaxed);
 		PassStatsCapture::active.store(false, std::memory_order_relaxed);
+		Screen::Cancel();
 		if (session->gpuTiming)
 			RenderGraphRuntime::Get().EndCaptureTiming();
 		if (session->d3d11Timing)
@@ -865,6 +903,7 @@ namespace DCLF::Capture
 		Features::Portals::History::Cancel();
 		(void)CameraLatency::LateLook::EndTrace();
 		(void)Snapshot::MotionTrace::End();
+		Diagnostics::MeshCapture::Cancel();
 		DetachTee(*session);
 		std::error_code error;
 		std::filesystem::remove_all(session->dir, error);
@@ -925,8 +964,24 @@ namespace DCLF::Capture
 					}
 					break;
 				}
+				if (session->screenPending) {
+					if (!Screen::Poll())
+						break;
+					session->screenPending = false;
+					session->screen = Screen::Take();
+					StartMeshes(*session);
+					StartTiming(*session);
+					break;
+				}
 				// Epochs from before the window are not the capture's.
 				(void)RenderGraphRuntime::Get().TakeCapturedEpochs();
+				if (!Diagnostics::MeshCapture::OnPresent()) {
+					// The timings' wait starts after it.
+					session->primingDeadline = std::chrono::steady_clock::now() + kPrimingTimeout;
+					break;
+				}
+				for (auto& [section, state] : Diagnostics::MeshCapture::TakeNotes())
+					session->Note(std::move(section), std::move(state));
 				auto& runtime = RenderGraphRuntime::Get();
 				const auto dclf = Dclf();
 				// DCLF's main opaque epoch when DCLF draws: its kept recording is the one the switch must have rebuilt.

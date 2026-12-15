@@ -428,6 +428,9 @@ public:
 	/** @brief Render thread. The epochs completed since the last call while capture timing is on, in completion order. */
 	std::vector<CapturedEpoch> TakeCapturedEpochs();
 
+	/** @brief Render thread. Whether an epoch of EpochOf a_epoch was submitted in render frame a_renderFrame or later, as far back as the last 2048 submissions. */
+	bool SubmittedSince(std::uint32_t a_epoch, std::uint64_t a_renderFrame) const;
+
 	/** @brief The name an epoch of a_segment goes by in GPU traces ("CS DCLF: main opaque"). Any thread. */
 	static std::string SegmentName(Segment a_segment);
 

@@ -358,6 +358,16 @@ bool RenderGraphRuntime::CaptureTimingReady() const
 	return impl && std::find(impl->captureReadySegments.begin(), impl->captureReadySegments.end(), true) != impl->captureReadySegments.end();
 }
 
+bool RenderGraphRuntime::SubmittedSince(std::uint32_t a_epoch, std::uint64_t a_renderFrame) const
+{
+	for (std::size_t i = 0; impl && i < Impl::kSegmentRing; ++i)
+		// Frame zero is a slot no submission used.
+		if (const auto frame = impl->frameRenderFrames[i].load(std::memory_order_acquire); frame && frame >= a_renderFrame &&
+																						   EpochOf(impl->frameSegments[i].load(std::memory_order_acquire)) == a_epoch)
+			return true;
+	return false;
+}
+
 std::vector<RenderGraphRuntime::CapturedEpoch> RenderGraphRuntime::TakeCapturedEpochs()
 {
 	if (!impl || !impl->captureTiming.load(std::memory_order_relaxed))

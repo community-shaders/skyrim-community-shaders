@@ -10,6 +10,7 @@
 #include <Render/FrameArena.h>
 
 #include "RenderGraph/Engine/Buffers/BufferBacking.h"
+#include "RenderGraph/Engine/Buffers/GeometryHistory.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
@@ -212,6 +213,7 @@ namespace RenderGraph::Engine::Buffers
 				if (!uploads)
 					RenderGraph::Fatal("engine buffers", "the graph has no upload service");
 				item = pool->Create(a_contents, a_desc.ByteWidth, KindName(a_creator, vertex), *uploads);
+				GeometryHistory::Created(item, a_contents);
 			} catch (const std::exception& e) {
 				RenderGraph::Fatal("engine buffers", fmt::format("a static buffer of {} bytes could not be made ({})", a_desc.ByteWidth, e.what()));
 			}
@@ -289,6 +291,7 @@ namespace RenderGraph::Engine::Buffers
 			return;
 		detail::ReleaseEndedFrames();
 		detail::CensusFrame();
+		GeometryHistory::EndFrame();
 	}
 
 	bool Owns(ID3D11Buffer* a_buffer)

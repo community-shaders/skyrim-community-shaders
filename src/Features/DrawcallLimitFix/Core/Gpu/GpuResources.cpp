@@ -224,6 +224,7 @@ namespace DCLF
 			held->registration = std::move(registration);
 		}
 		held->place = entry.buffer;
+		held->contents = entry.contents;
 		if (a_direct && a_direct->range) {
 			held->range = std::move(a_direct->range);
 			held->place.size = held->range->Size();
@@ -243,6 +244,16 @@ namespace DCLF
 	GpuResources::Buffer GpuResources::PlaceOf(const std::shared_ptr<const void>& a_owner)
 	{
 		return a_owner ? static_cast<const Held*>(a_owner.get())->place : Buffer{};
+	}
+
+	std::shared_ptr<const org::Range> GpuResources::RangeOf(const std::shared_ptr<const void>& a_owner)
+	{
+		return a_owner ? static_cast<const Held*>(a_owner.get())->range : nullptr;
+	}
+
+	std::uint64_t GpuResources::ContentsOf(const std::shared_ptr<const void>& a_owner)
+	{
+		return a_owner ? static_cast<const Held*>(a_owner.get())->contents : 0;
 	}
 
 	void GpuResources::Erase(Entries::iterator a_entry)

@@ -18,10 +18,15 @@
 // holds a shadows folder: the sun trace's rows (the cascades' fit and their maps' draws against what the mask reads), three
 // shots of the shadow mask that show both sun cascades' maps and name a caster flattened across one, the object slot table and
 // the frame's rows and palettes checked against the engine (Features/ShadowMask/SunWatch.cpp; tools/dclf-capture-shadows.py).
+// mesh/ holds an object picture of one frame (which draw and triangle made each pixel), the checks of every mesh it draws against
+// what the engine gave, and those meshes' histories (Diagnostics/MeshCapture/MeshCapture.h, tools/read-mesh-capture.py).
 // In a cell with a portal graph with rooms, portals.txt holds one portal dump of the main camera's walk with every root's line,
 // and the room placements of the player's cell (Features/Portals/Diagnostics/PortalCapture.h). portals/ holds the window's portal
 // history, a row per frame: the walks, the drawn views against them, the roots each frame's programs culled in the drawn view, the
 // graph and its timeline, and every shadow light candidate with its rooms (Features/Portals/Diagnostics/PortalHistory.h).
+// screen/ answers which screen buffer has the wrong size and which pass made it: the sizes every pass was given, pictures of the
+// screen-sized buffers and the session's size changes, the findings in screen/summary.txt (Diagnostics/Screen/ScreenCapture.h).
+// It and the screenshot are taken before the timings start, whose switch records every pass again.
 // In native it also holds a ui folder: the UI trace of the window's first presents, every menu and HUD draw with the textures
 // it read and what they resolved to, the CS UI texture census and dumps of those textures (RenderGraph/Engine/Scaleform/UiTrace.h;
 // ui/README.txt says how to read it).
@@ -37,7 +42,7 @@ namespace DCLF::Capture
 	{
 		Idle,       // nothing running
 		Armed,      // waiting for the menu to close
-		Priming,    // waiting for the GPU's first frame timed per pass, which starts the window
+		Priming,    // taking the screen buffers, then waiting for the GPU's first frame timed per pass, which starts the window
 		Recording,  // the window
 		Finishing,  // waiting for the reports and the scene lane's sections
 		Packaging,  // the worker writes the bundle and zips it
@@ -54,7 +59,7 @@ namespace DCLF::Capture
 
 	/**
 	 * @brief Starts a capture of a_seconds. From the menu it starts two seconds after the menu closes, so the menu is in neither
-	 * the screenshot nor the timings. With the render graph the window then waits for the GPU's first frame timed per pass
+	 * the screenshot nor the timings. With the render graph the window then waits for the screen buffers and the GPU's first frame timed per pass
 	 * (Phase::Priming). Does nothing while a capture runs. Render thread.
 	 */
 	void Request(float a_seconds, bool a_immediate);

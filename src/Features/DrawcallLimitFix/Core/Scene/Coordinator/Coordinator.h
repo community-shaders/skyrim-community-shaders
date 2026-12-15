@@ -716,6 +716,8 @@ namespace DCLF
 		std::uint32_t AllocatePipelineSlot();
 		std::uint32_t AllocateMaterialSlot();
 		void PrefetchGeometryBuffers(std::size_t a_first);
+		/** @brief Logs, once per shape, that a_source asks for more indices than its buffer holds. */
+		void NoteClampedIndices(const GeometrySource& a_source, std::uint32_t a_drawn, std::uint64_t a_indexBytes);
 		/** @brief Returns Tables::kSlotFree when the buffers cannot be made stable for the graph. */
 		std::uint32_t ResolveGeometrySource(const GeometrySource& a_source, PartTimer& a_timer);
 		std::uint32_t ResolveLayerGeometrySlot(const SceneCapture::GeometryRecord& a_geometry, PartTimer& a_timer);

@@ -781,6 +781,10 @@ namespace DCLF
 			rhi::PipelinePtr pulledDepth;
 			// pulledDepth's focus mark variant: depth test only, stencil set to the reference (IndirectState::zMarkPipelines).
 			rhi::PipelinePtr pulledMark;
+			// What MakePicturePipelines needs to build a variant of pulledDepth.
+			StageBinary pulledDepthStage;
+			rhi::SubobjRaster pulledDepthRaster{};
+			DXGI_FORMAT depthFormat = DXGI_FORMAT_UNKNOWN;
 			// Null when the pulled stages would not build. That range then draws device-generated.
 			rhi::PipelinePtr pulledColour;
 			rhi::PipelinePtr pulledDecalDepth;

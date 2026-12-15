@@ -30,13 +30,14 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/SharedConstants.h"
 #include "Utils/D3D.h"
+#include "Utils/Switches.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 
-#include <atomic>
+#include <algorithm>
 #include <cstring>
 #include <optional>
 #include <vector>
@@ -123,7 +124,6 @@ namespace
 	/** @brief Immutable once published. Recordings that read one keep it until their GPU work retires. */
 	struct Execution
 	{
-		std::uint64_t serial = 0;  // the pass's revision, new for every execution
 		std::shared_ptr<const ComputeProgram> program;
 		std::uint32_t groupsX = 0, groupsY = 0;
 		std::uint32_t normals = 0;  // which of kNormalsTargets the composite writes
@@ -135,7 +135,6 @@ namespace
 	struct Shared
 	{
 		Targets targets;
-		std::atomic<std::shared_ptr<const Execution>> execution;
 		// By run. The pass may record on the submission thread after the render thread chose the next frame's.
 		::RenderGraph::RunSlots<Execution> executions;
 		// Gated so the pass can run in a frame phase.
@@ -154,7 +153,6 @@ namespace
 
 	struct CompositeFrame
 	{
-		std::shared_ptr<const Execution> execution;  // null when recorded at execution, which reads shared's then
 		std::shared_ptr<const Shared> shared;
 		bool reflectance = false, depth = false;
 	};
@@ -195,17 +193,13 @@ namespace
 			return bindings;
 		}
 
-		// The deferred stage records it ahead, so the run's execution is part of the revision.
-		void Revision(std::vector<std::uint64_t>& a_out) const
-		{
-			const auto execution = shared->execution.load(std::memory_order_acquire);
-			a_out.push_back(execution ? execution->serial : 0);
-		}
+		// What changes between frames is the run's execution, which Record reads.
+		void Revision(std::vector<std::uint64_t>&) const {}
 
+		// The prepared frame outlives the frame it was made in, across changes of render size, so it holds no execution.
 		CompositeFrame Prepare(const CompositeBindings&, const org::PassPrepareContext&) const
 		{
-			return { shared->execution.load(std::memory_order_acquire), shared, static_cast<bool>(shared->targets.reflectance),
-				static_cast<bool>(shared->targets.depth) };
+			return { shared, static_cast<bool>(shared->targets.reflectance), static_cast<bool>(shared->targets.depth) };
 		}
 
 		// A run that chose no execution records only barriers.
@@ -216,9 +210,7 @@ namespace
 
 		static void Record(const CompositeBindings& a_bindings, const CompositeFrame& a_frame, org::PassRecordContext& a_recording)
 		{
-			const auto executionRef = a_frame.execution ? a_frame.execution :
-			                          a_frame.shared    ? a_frame.shared->executions.Find(a_recording.Run()) :
-			                                              nullptr;
+			const auto executionRef = a_frame.shared ? a_frame.shared->executions.Find(a_recording.Run()) : nullptr;
 			const auto* execution = executionRef.get();
 			if (!execution || !execution->program)
 				return;
@@ -290,7 +282,6 @@ struct ORGDeferredComposite::Impl
 	// The engine alternates normals targets, so each frame reuses one of these.
 	std::array<std::shared_ptr<const Execution>, 2> byNormals;
 	bool composited = false;
-	std::uint64_t executions = 0;
 	std::shared_ptr<RenderGraph::RunGate> gate;
 
 	void QueuePrograms()
@@ -383,9 +374,10 @@ struct ORGDeferredComposite::Impl
 					// Recordings that read the old executions keep them.
 					byNormals = {};
 				}
-				Commit();
+				auto execution = Commit();
+				composited = execution != nullptr;
 				if (auto* host = RenderGraphRuntime::Get().Host())
-					shared->executions.Store(org::host::CurrentRun(*host), composited ? shared->execution.load(std::memory_order_acquire) : nullptr);
+					shared->executions.Store(org::host::CurrentRun(*host), std::move(execution));
 				if (composited)
 					gate->OpenDispatch(0, 1);
 			},
@@ -409,12 +401,11 @@ struct ORGDeferredComposite::Impl
 			[this](const Targets& a_targets, FrameAnchors::ClientDesc& a_client) { return Make(a_targets, a_client); });
 	}
 
-	/** @brief Resolves a new execution only when the inputs changed. */
-	void Commit()
+	/** @brief This frame's execution, a new one only when the inputs changed. Null when the frame has no composite. */
+	std::shared_ptr<const Execution> Commit()
 	{
-		composited = false;
 		if (!frameReady || !shared)
-			return;
+			return nullptr;
 		// Made inside the first epoch, where the descriptor service exists.
 		if (!sampler) {
 			// Deferred::linearSampler's description.
@@ -433,14 +424,18 @@ struct ORGDeferredComposite::Impl
 				Fatal("the null descriptor could not be made");
 		}
 		const auto program = programs[frame.interior][frame.ssgiSpecular].Get();
-		auto& cached = byNormals[normals];
-		if (cached && cached->program == program && cached->groupsX == frame.groupsX && cached->groupsY == frame.groupsY) {
-			shared->execution.store(cached, std::memory_order_release);
-			composited = true;
-			return;
+#if !defined(CS_RELEASE_PROFILE)
+		// What a capture's size check must find: the smallest size the composite ever had, kept for good.
+		if (static const bool pinned = Switches::On("CS_TEST_PIN_COMPOSITE_SIZE"); pinned) {
+			static std::uint32_t smallestX = UINT32_MAX, smallestY = UINT32_MAX;
+			frame.groupsX = smallestX = std::min(smallestX, frame.groupsX);
+			frame.groupsY = smallestY = std::min(smallestY, frame.groupsY);
 		}
+#endif
+		auto& cached = byNormals[normals];
+		if (cached && cached->program == program && cached->groupsX == frame.groupsX && cached->groupsY == frame.groupsY)
+			return cached;
 		auto next = std::make_shared<Execution>();
-		next->serial = ++executions;
 		next->program = program;
 		next->groupsX = frame.groupsX;
 		next->groupsY = frame.groupsY;
@@ -448,10 +443,8 @@ struct ORGDeferredComposite::Impl
 		next->null = null.index;
 		next->sampler = sampler.Index();
 		next->nullOwner = null.owner;
-		std::shared_ptr<const Execution> published = std::move(next);
-		shared->execution.store(published, std::memory_order_release);
-		cached = published;
-		composited = true;
+		cached = std::move(next);
+		return cached;
 	}
 };
 

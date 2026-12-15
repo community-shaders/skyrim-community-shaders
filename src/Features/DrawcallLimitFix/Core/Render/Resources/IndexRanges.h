@@ -45,8 +45,23 @@ namespace DCLF::Draws
 			std::uint64_t indices = 0, firsts = 0, copies = 0;
 			bool filled = false;  // the indices version already holds every range
 		};
+		// What an update did with a slot's range, for the capture's mesh history.
+		struct Note
+		{
+			enum class What : std::uint8_t
+			{
+				Given,
+				Released,
+				Waiting
+			};
+			What what = What::Given;
+			std::uint32_t slot = 0, first = kNoRange, count = 0;
+			std::uint64_t contents = 0;
+		};
 		struct Update
 		{
+			std::vector<Note> notes;
+			bool relaidOut = false;                            // every held range was packed into a new place and copied again
 			std::vector<std::array<std::uint32_t, 4>> copies;  // a ref's two words, the first index, the words to copy
 			std::vector<std::uint32_t> changed;                // sorted, the slots whose first index may have changed
 			bool allFirsts = false;
@@ -131,6 +146,7 @@ namespace DCLF::Draws
 				range = {};
 				return;
 			}
+			a_update.notes.push_back({ Note::What::Released, a_slot, range.first, range.count, range.contents });
 			// Safe to free at once. The graph orders this frame's copies after every earlier read of the pool.
 			auto [at, inserted] = free.emplace(range.first, range.count);
 			if (auto next = std::next(at); next != free.end() && at->first + at->second == next->first) {
@@ -188,6 +204,7 @@ namespace DCLF::Draws
 				slotFirst[g] = slots[g].first;
 			a_update.allFirsts = true;
 			a_update.firstsMoved = true;
+			a_update.relaidOut = true;
 		}
 
 		// Ranges are never shared by buffer address. The device reuses a freed buffer's address during a cell load, while the
@@ -198,12 +215,14 @@ namespace DCLF::Draws
 				return;
 			if (a_slot >= a_room.firsts || a_update.copies.size() >= a_room.copies) {
 				waiting.push_back(a_slot);
+				a_update.notes.push_back({ Note::What::Waiting, a_slot, kNoRange, a_source.indices, a_source.contents });
 				return;
 			}
 			const std::uint32_t first = Allocate(a_source.indices, a_room.indices);
 			if (first == kNoRange) {
 				a_update.fragmented |= PoolSlack(indicesHeld + a_source.indices) <= a_room.indices;
 				waiting.push_back(a_slot);
+				a_update.notes.push_back({ Note::What::Waiting, a_slot, kNoRange, a_source.indices, a_source.contents });
 				return;
 			}
 			auto& range = slots[a_slot];
@@ -211,6 +230,7 @@ namespace DCLF::Draws
 			slotFirst[a_slot] = first;
 			a_update.firstsMoved = true;
 			indicesHeld += a_source.indices;
+			a_update.notes.push_back({ Note::What::Given, a_slot, first, a_source.indices, a_source.contents });
 			CopyOf(range, a_update);
 		}
 	};

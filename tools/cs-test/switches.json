@@ -555,6 +555,20 @@
 			"description": "1: each reference's 3D is captured when its loader thread finishes it, and compared field by field with the capture its attach takes: records, material bytes and views, bounds, shading inputs, portal gates and owners (Core/Engine/Capture/LoadedCheck.h). Each difference is named by the write hook that covers it. One below the root with no hook is an error, fatal with CS_DCLF_MIRROR_STRICT. A capture that an attach used is compared too. The report at exit has the counts. 2: also edits one field of each kind with no hook told, to show that the check names it. Not for timing"
 		},
 		{
+			"name": "CS_DCLF_MESH_DAMAGE",
+			"key": "dclf.mesh_damage",
+			"type": "enum",
+			"default": "off",
+			"choices": [
+				"off",
+				"index",
+				"vertex"
+			],
+			"kind": "test",
+			"family": "dclf",
+			"description": "index|vertex: a capture first damages the object LOD mesh that covers the most pixels, its range in the index pool or its vertices in the geometry pool, to show that the capture's mesh check finds it (Diagnostics/MeshCapture)"
+		},
+		{
 			"name": "CS_DCLF_MIRROR_STRICT",
 			"key": "dclf.mirror_strict",
 			"type": "bool",
@@ -2089,6 +2103,16 @@
 			"kind": "other",
 			"family": "cs",
 			"description": "1: the game writes CommunityShaders-Switches.json (every switch) at kPostPostLoad and exits"
+		},
+		{
+			"name": "CS_TEST_PIN_COMPOSITE_SIZE",
+			"key": "",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "1: the deferred composite keeps the smallest size it ever had, the fault the capture's screen/ folder must name (not in Release)"
 		},
 		{
 			"name": "CS_TEST_UNFOCUSED",

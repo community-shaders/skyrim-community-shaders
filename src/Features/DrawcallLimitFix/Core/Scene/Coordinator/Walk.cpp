@@ -772,6 +772,7 @@ namespace DCLF::Scene
 			return Tables::kSlotFree;
 		GeometrySource source;
 		source.key = static_cast<const RE::BSGraphics::TriShape*>(key);
+		source.shape = a_geometry.key;
 		source.vertexBuffer = a_partition ? a_partition->vertexBuffer : a_geometry.vertexBuffer;
 		source.indexBuffer = a_partition ? a_partition->indexBuffer : a_geometry.indexBuffer;
 		source.vertexDesc = a_partition ? a_partition->vertexDesc : a_geometry.vertexDesc;
@@ -789,6 +790,7 @@ namespace DCLF::Scene
 		for (const auto& range : a_ranges) {
 			GeometrySource source;
 			source.key = reinterpret_cast<const RE::BSGraphics::TriShape*>(range.key);
+			source.shape = a_geometry.key;
 			source.vertexBuffer = a_geometry.vertexBuffer;
 			source.indexBuffer = a_geometry.indexBuffer;
 			source.vertexDesc = a_geometry.vertexDesc;
@@ -823,6 +825,7 @@ namespace DCLF::Scene
 			return Tables::kSlotFree;
 		GeometrySource source;
 		source.key = static_cast<const RE::BSGraphics::TriShape*>(a_geometry.altIndexList);
+		source.shape = a_geometry.key;
 		source.vertexBuffer = a_geometry.vertexBuffer;
 		source.indexBuffer = a_geometry.altIndexBuffer;
 		source.vertexDesc = a_geometry.vertexDesc;
@@ -864,6 +867,18 @@ namespace DCLF::Scene
 		GpuResources::Scene().Prefetch(buffers);
 	}
 
+	void Coordinator::NoteClampedIndices(const GeometrySource& a_source, std::uint32_t a_drawn, std::uint64_t a_indexBytes)
+	{
+		const auto* shape = static_cast<const RE::BSGeometry*>(a_source.shape);
+		if (!shape || !clampedShapes.insert(shape).second)
+			return;
+		const auto nameOf = [](const RE::NiAVObject* a_object) { return a_object && a_object->name.c_str() ? a_object->name.c_str() : ""; };
+		const auto& bound = shape->worldBound;
+		logger::warn("[DCLF] '{}' under '{}' at {:.0f} {:.0f} {:.0f} (radius {:.0f}) asks for indices {}+{} of a buffer with {}: {} are drawn, the rest are not in its mesh",
+			nameOf(shape), nameOf(shape->parent), bound.center.x, bound.center.y, bound.center.z, bound.radius, a_source.firstIndex, a_source.indexCount,
+			a_indexBytes / sizeof(std::uint16_t), a_drawn);
+	}
+
 	std::uint32_t Coordinator::ResolveGeometrySource(const GeometrySource& a_source, PartTimer& a_timer)
 	{
 		auto& gpu = GpuResources::Scene();
@@ -874,7 +889,7 @@ namespace DCLF::Scene
 		const bool staleGeometry = !newGeometry &&
 		                           ((resolveBuffers && tables.geometries[geometryIt->second].vertexAddress == 0) ||
 		                               tables.geometries[geometryIt->second].firstIndex != a_source.firstIndex ||
-		                               tables.geometries[geometryIt->second].indexCount != a_source.indexCount ||
+		                               tables.geometries[geometryIt->second].indexCount != a_source.DrawnIndices(tables.geometries[geometryIt->second].indexBytes) ||
 		                               (resolveBuffers && (!tables.geometryImports[geometryIt->second].vertexOwner || !tables.geometryImports[geometryIt->second].indexOwner)) ||
 		                               tables.geometries[geometryIt->second].vertexBuffer != a_source.vertexBuffer ||
 		                               tables.geometries[geometryIt->second].indexBuffer != a_source.indexBuffer);
@@ -922,6 +937,9 @@ namespace DCLF::Scene
 				record.indexRef = indexLease->buffer.ref;
 				record.indexBytes = indexLease->buffer.size;
 				record.indexContents = indexLease->contents;
+				record.indexCount = a_source.DrawnIndices(record.indexBytes);
+				if (record.indexCount != a_source.indexCount)
+					NoteClampedIndices(a_source, record.indexCount, record.indexBytes);
 			}
 			const std::uint32_t slot = staleGeometry ? geometryIt->second : AllocateGeometrySlot();
 			// Other objects' draws copied the old record, so the delta walk re-evaluates the ones it kept.

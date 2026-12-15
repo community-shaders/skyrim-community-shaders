@@ -796,6 +796,9 @@ namespace DCLF
 			pulled.blend = desc.blend;
 			pulled.targets = desc.targets;
 			pulled.Create(a_device, built->pulledDepth, fmt::format("{} pulled depth", keyName));
+			built->pulledDepthStage = zVertex;
+			built->pulledDepthRaster = pulled.raster;
+			built->depthFormat = a_targets.depth;
 			// The focus marks redraw a focus target's members over the main depth and set the stencil to target index + 1, as
 			// Main::RenderDepth does for the shadow mask's focus test. A small bias toward the camera keeps every pixel of the
 			// member's own depth passing when another vertex build of it wrote that depth.
@@ -1110,6 +1113,46 @@ namespace DCLF
 			return false;
 		const auto& pulledDepth = static_cast<const DrawPipelines::Impl::Built*>(version.pipelines[version.zGroupFirst[group]].get())->pulledDepth;
 		return pulledDepth && pulledDepth->GetHandle().valid();
+	}
+
+	struct PicturePipelineAccess
+	{
+		using Impl = DrawPipelines::Impl;
+		static PicturePipelines Make(const PipelineCatalog& a_catalog, rhi::Device a_device, std::span<const std::byte> a_pixel, DXGI_FORMAT a_target)
+		{
+			PicturePipelines out;
+			if (!IndirectStateValid(a_catalog))
+				return out;
+			const auto version = std::static_pointer_cast<const Impl::SetVersion>(a_catalog.setVersion);
+			out.version = version;
+			ankerl::unordered_dense::set<const std::byte*> stages;
+			for (const auto first : version->zGroupFirst) {
+				const auto& built = *static_cast<const Impl::Built*>(version->pipelines[first].get());
+				if (!built.pulledDepth)
+					continue;
+				if (stages.insert(built.pulledDepthStage.data()).second)
+					out.stageBytes += built.pulledDepthStage.size();
+				try {
+					Impl::PipelineDesc desc(DrawPipelines::Get().impl->zLayout->GetHandle(), built.pulledDepthStage, a_pixel, built.depthFormat);
+					desc.raster = built.pulledDepthRaster;
+					desc.depth.ds.depthEnable = true;
+					desc.depth.ds.depthWrite = false;
+					desc.depth.ds.depthFunc = rhi::CompareOp::Equal;
+					desc.Colour(a_target);
+					desc.Create(a_device, out.pipelines.emplace_back(built.pulledDepth->GetHandle(), rhi::PipelinePtr{}).second, "object picture");
+				} catch (const std::exception& e) {
+					out.pipelines.pop_back();
+					if (!out.failed++)
+						out.error = e.what();
+				}
+			}
+			return out;
+		}
+	};
+
+	PicturePipelines MakePicturePipelines(const PipelineCatalog& a_catalog, rhi::Device a_device, std::span<const std::byte> a_pixel, DXGI_FORMAT a_target)
+	{
+		return PicturePipelineAccess::Make(a_catalog, a_device, a_pixel, a_target);
 	}
 
 	bool FrameIndirectStateValid()

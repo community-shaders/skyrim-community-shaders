@@ -262,6 +262,18 @@ namespace RenderGraph::Frame::Recipes
 		return out;
 	}
 
+	std::vector<StageTrace> StageTraces()
+	{
+		std::vector<StageTrace> out;
+		auto& state = Get();
+		const std::lock_guard lock(state.mutex);
+		for (const auto& epoch : PositionedEpochs()) {
+			const auto found = state.traces.find(epoch.epoch);
+			out.push_back({ epoch.epoch, epoch.stage, epoch.owner, found != state.traces.end() ? found->second.trace : nullptr });
+		}
+		return out;
+	}
+
 	std::shared_ptr<const org::ScheduleTrace> TraceEpochGraph(org::RenderGraph& a_graph, std::uint32_t a_epoch)
 	{
 		// Without a split, a host epoch's whole executable is the epoch's.
