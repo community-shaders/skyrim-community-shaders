@@ -133,6 +133,9 @@ struct VS_OUTPUT
 #if defined(DCLF_PULLED)
 	nointerpolation uint DCLFDrawInstance: TEXCOORD15;
 #endif
+#if defined(DCLF_BINDLESS)
+	nointerpolation float DCLFColorScale: TEXCOORD3;  // SetupGeometry's PS ColorScale, which only the vertex stage's block holds
+#endif
 };
 
 #ifdef VSHADER
@@ -173,7 +176,7 @@ static float2 ParticleProjectionScale = ParticleDraw.Projection.xy;
 static float2 ParticleDynamicResolution = ParticleDraw.Projection.zw;
 #	elif defined(DCLF_BINDLESS)
 // Drawcall Limit Fix's draws (Features/ParticleShader). The geometry's palette block holds what SetupGeometry and SetupTechnique write
-// (ParticleShaderRows.cpp): rows 0-10 fVars0-Wind, row 11 ScaleAdjust.xy and the quad count (asuint w), then the quads' vertices.
+// (ParticleShaderRows.cpp): rows 0-10 fVars0-Wind, row 11 ScaleAdjust.xy, the pixel stage's ColorScale and the quad count (asuint w), then the quads' vertices.
 // WorldViewProj is the frame's ViewProj times the placement's world made relative to the eye, as SetupGeometry builds it.
 #		if defined(__hlsl_dx_compiler) && !defined(__spirv__)
 // DXIL refuses two blocks at one register, and FrameBuffer's PerFrame is b12 too (Effect.hlsl's VS_PerFrame).
@@ -487,7 +490,9 @@ VS_OUTPUT DCLFParticleVertex(uint a_vertex)
 	input.TexCoord0 = float4(third.xyz, 1);
 	const int packed = asint(third.w);
 	input.TexCoord1 = int4((packed << 24) >> 24, (packed << 16) >> 24, (packed << 8) >> 24, packed >> 24);
-	return ParticleVertex(input);
+	VS_OUTPUT vsout = ParticleVertex(input);
+	vsout.DCLFColorScale = DCLFPalettes[ParticleBlock + 11].z;
+	return vsout;
 }
 
 #		if defined(DCLF_PULLED)
@@ -844,7 +849,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	propertyColor += ambientColor;
 	AddPointLighting(positionWS.xyz, unlit, propertyColor);
 #	else
+#		if defined(DCLF_BINDLESS)
+	float3 propertyColor = input.DCLFColorScale;
+#		else
 	float3 propertyColor = ColorScale;
+#		endif
 #	endif
 
 	psout.Color.xyz = propertyColor * baseColor.xyz;
