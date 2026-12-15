@@ -28,4 +28,5 @@ private:
 
 	ID3D11ShaderResourceView* apertureSRV = nullptr;
 	uint32_t apertureFrame = UINT32_MAX;
+	bool swapHistory = false;
 };
