@@ -9,7 +9,9 @@ static constexpr std::array<std::string_view, 3> FocusTechniques = { "Aperture",
 
 bool ENBDepthOfField::Apply()
 {
-	historyValid = false;
+	apertureValid = false;
+	focusValid = false;
+	apertureSRV = nullptr;
 	const bool applied = EffectBase::Apply();
 
 	// Lowest name keeps the fallback deterministic across unordered_map iteration
@@ -46,33 +48,30 @@ void ENBDepthOfField::Execute()
 	auto& textureFocusRead = effectTextureCache[swap ? "TextureFocusSwap" : "TextureFocus"];
 	auto& textureFocusWrite = effectTextureCache[swap ? "TextureFocus" : "TextureFocusSwap"];
 
-	if (!textureApertureRead.srv || !textureApertureWrite.rtv || !textureReadFocus.rtv ||
-		!textureFocusRead.srv || !textureFocusWrite.rtv)
+	if (!textureApertureRead.srv || !textureApertureRead.rtv || !textureApertureWrite.rtv || !textureReadFocus.rtv ||
+		!textureFocusRead.srv || !textureFocusRead.rtv || !textureFocusWrite.rtv)
 		return;
 
-	// Fresh textures hold undefined data; UpdateEffectVariables also skips history blending this frame
-	if (!historyValid) {
-		static constexpr float clearColor[4] = {};
+	// The two helpers can be omitted independently
+	static constexpr float clearColor[4] = {};
+	if (!apertureValid)
 		globals::d3d::context->ClearRenderTargetView(textureApertureRead.rtv.get(), clearColor);
+	if (!focusValid)
 		globals::d3d::context->ClearRenderTargetView(textureFocusRead.rtv.get(), clearColor);
-	}
 
 	SetShaderResourceVariable("TexturePrevious", textureApertureRead.srv.get());
-	// Publish the aperture only when the pass wrote it; an effect without a valid Aperture technique leaves it unwritten
-	if (ExecuteTechnique("Aperture", textureApertureWrite)) {
-		apertureSRV = textureApertureWrite.srv.get();
-		apertureFrame = globals::state->frameCount;
-	}
+	apertureValid = ExecuteTechnique("Aperture", textureApertureWrite);
+	apertureSRV = apertureValid ? textureApertureWrite.srv.get() : nullptr;
+	apertureFrame = globals::state->frameCount;
 
-	SetShaderResourceVariable("TextureAperture", textureApertureWrite.srv.get());
-	ExecuteTechnique("ReadFocus", textureReadFocus);
+	SetShaderResourceVariable("TextureAperture", apertureSRV);
+	const bool readFocus = ExecuteTechnique("ReadFocus", textureReadFocus);
 
 	SetShaderResourceVariable("TexturePrevious", textureFocusRead.srv.get());
-	SetShaderResourceVariable("TextureCurrent", textureReadFocus.srv.get());
-	ExecuteTechnique("Focus", textureFocusWrite);
-	historyValid = true;
+	SetShaderResourceVariable("TextureCurrent", readFocus ? textureReadFocus.srv.get() : nullptr);
+	focusValid = ExecuteTechnique("Focus", textureFocusWrite);
 
-	SetShaderResourceVariable("TextureFocus", textureFocusWrite.srv.get());
+	SetShaderResourceVariable("TextureFocus", focusValid ? textureFocusWrite.srv.get() : nullptr);
 	SetShaderResourceVariable("TextureOriginal", REX::W32::AsReal(textureMain.SRV));
 
 	const auto technique = selectedTechniqueIndex < uiTechniques.size() ? GetSelectedTechnique() : fallbackTechnique;
@@ -95,25 +94,22 @@ void ENBDepthOfField::UpdateEffectVariables()
 		idsCached = true;
 	}
 
-	// DOF runs before adaptation, so only last frame's result exists yet; a failed
-	// enbadaptation.fx never writes it
+	// DOF runs before adaptation and sees its last completed output
+	auto& adaptation = EffectManager::GetSingleton().enbAdaptation;
 	ID3D11ShaderResourceView* adaptationSRV = nullptr;
-	if (idEnableAdaptation != 0xFFFFFFFF && settingManager.GetValue<bool>(idEnableAdaptation) && EffectManager::GetSingleton().enbAdaptation.IsCompiled()) {
-		auto& textureManager = TextureManager::GetSingleton();
-		auto* texture = textureManager.FindCommonTexture((textureManager.GetTextureSwap() & 1) ? "TextureAdaptationSwap" : "TextureAdaptation");
-		adaptationSRV = texture ? texture->srv.get() : nullptr;
-	}
+	if (idEnableAdaptation != 0xFFFFFFFF && settingManager.GetValue<bool>(idEnableAdaptation) && adaptation.IsCompiled())
+		adaptationSRV = adaptation.GetOutputSRV();
 	SetShaderResourceVariable("TextureAdaptation", adaptationSRV);
 
 	const float deltaTime = globals::game::deltaTime ? (*globals::game::deltaTime) : 0.0f;
 	auto blendFactor = [&](uint32_t settingID) {
 		const float time = settingManager.GetValue<float>(settingID);
-		return historyValid ? std::clamp(time > 0.0f ? deltaTime / time : 1.0f, 0.0f, 1.0f) : 1.0f;
+		return std::clamp(time > 0.0f ? deltaTime / time : 1.0f, 0.0f, 1.0f);
 	};
 
 	float4 dofParameters{};
-	dofParameters.z = blendFactor(idApertureTime);
-	dofParameters.w = blendFactor(idFocusingTime);
+	dofParameters.z = apertureValid ? blendFactor(idApertureTime) : 1.0f;
+	dofParameters.w = focusValid ? blendFactor(idFocusingTime) : 1.0f;
 
 	SetVectorVariable("DofParameters", &dofParameters, sizeof(dofParameters));
 }

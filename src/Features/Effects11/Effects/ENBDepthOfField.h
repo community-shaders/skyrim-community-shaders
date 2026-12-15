@@ -23,7 +23,8 @@ private:
 	uint32_t idFocusingTime = 0xFFFFFFFF;
 	uint32_t idEnableAdaptation = 0xFFFFFFFF;
 	bool idsCached = false;
-	bool historyValid = false;
+	bool apertureValid = false;
+	bool focusValid = false;
 	std::string fallbackTechnique;
 
 	ID3D11ShaderResourceView* apertureSRV = nullptr;
