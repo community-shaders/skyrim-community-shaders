@@ -896,7 +896,7 @@ void LensFlare::Draw(TextureInfo& inout_tex)
 		const FLOAT clearColor[4]{};
 		context->ClearUnorderedAccessViewFloat(texGhostHalo->uav.get(), clearColor);
 	} else if ((mode == GhostMode::Quality || mode == GhostMode::Ultra) &&
-	           FFTShadersReady(NormaliseFFTResolution(settings.FFTResolution))) {
+			   FFTShadersReady(NormaliseFFTResolution(settings.FFTResolution))) {
 		DrawQuality(inout_tex, data);
 	} else {
 		DrawFast(inout_tex, data);
