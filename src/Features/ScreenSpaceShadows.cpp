@@ -47,10 +47,8 @@ void ScreenSpaceShadows::DrawSettings()
 
 void ScreenSpaceShadows::InvalidateRaymarchShaders()
 {
-	if (raymarchCS) {
-		raymarchCS->Release();
-		raymarchCS = nullptr;
-	}
+	pendingRaymarchShaders.Cancel();
+	raymarchShaders.clear();
 }
 
 void ScreenSpaceShadows::ClearShaderCache()
@@ -78,23 +76,31 @@ uint ScreenSpaceShadows::GetScaledSampleCount()
 
 ID3D11ComputeShader* ScreenSpaceShadows::GetComputeRaymarch()
 {
-	uint scaledSampleCount = GetScaledSampleCount();
-
-	if (scaledSampleCount != lastCompiledSampleCount) {
-		lastCompiledSampleCount = scaledSampleCount;
-		InvalidateRaymarchShaders();
-	}
-
-	if (!raymarchCS) {
-		auto sampleCount = std::format("{}", scaledSampleCount);
-		std::vector<std::pair<const char*, const char*>> defines{ { "SAMPLE_COUNT", sampleCount.c_str() } };
+	pendingRaymarchShaders.Publish();
+	const uint scaledSampleCount = GetScaledSampleCount();
+	const auto [slot, inserted] = raymarchShaders.try_emplace(scaledSampleCount);
+	if (inserted) {
+		const auto& sampleCount = raymarchSampleCountText.try_emplace(scaledSampleCount, std::format("{}", scaledSampleCount)).first->second;
+		Util::AsyncShaderSet::Defines defines{ { "SAMPLE_COUNT", sampleCount.c_str() } };
 		// TERRAIN_BLENDING flips DepthTexture's HLSL type from `Texture2D<unorm float>`
 		// (R24_UNORM_X8_TYPELESS game depth) to `Texture2D<float>` (R32_FLOAT blendedDepth).
 		if (globals::features::terrainBlending.loaded)
 			defines.push_back({ "TERRAIN_BLENDING", "" });
-		raymarchCS = (ID3D11ComputeShader*)Util::CompileShader(L"Data\\Shaders\\ScreenSpaceShadows\\RaymarchCS.hlsl", defines, "cs_5_0");
+		pendingRaymarchShaders.Add(slot->second, L"Data\\Shaders\\ScreenSpaceShadows\\RaymarchCS.hlsl", std::move(defines));
 	}
-	return raymarchCS;
+	if (slot->second)
+		return slot->second.get();
+
+	ID3D11ComputeShader* closest = nullptr;
+	uint distance = UINT_MAX;
+	for (const auto& [count, shader] : raymarchShaders) {
+		const uint delta = count > scaledSampleCount ? count - scaledSampleCount : scaledSampleCount - count;
+		if (shader && delta < distance) {
+			closest = shader.get();
+			distance = delta;
+		}
+	}
+	return closest;
 }
 
 void ScreenSpaceShadows::DrawShadows()
@@ -106,6 +112,10 @@ void ScreenSpaceShadows::DrawShadows()
 
 	auto accumulator = *globals::game::currentAccumulator.get();
 	auto dirLight = skyrim_cast<RE::NiDirectionalLight*>(accumulator->GetRuntimeData().activeShadowSceneNode->GetRuntimeData().sunLight->light.get());
+
+	auto* raymarch = GetComputeRaymarch();
+	if (!raymarch)
+		return;
 
 	auto& directionNi = dirLight->GetWorldDirection();
 	float3 light = { directionNi.x, directionNi.y, directionNi.z };
@@ -205,7 +215,7 @@ void ScreenSpaceShadows::DrawShadows()
 	float InvTexSizeX = 1.0f / (float)viewportSize[0];
 	float InvTexSizeY = 1.0f / (float)viewportSize[1];
 
-	Dispatch(GetComputeRaymarch(), lightProjectionF.data(), InvTexSizeX, InvTexSizeY);
+	Dispatch(raymarch, lightProjectionF.data(), InvTexSizeX, InvTexSizeY);
 
 	ID3D11ShaderResourceView* views[1]{ nullptr };
 	context->CSSetShaderResources(0, 1, views);
