@@ -66,9 +66,11 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		constexpr const char* kFilterPixelShader = "Scaleform/FilterPS.hlsl";
 		// One run gate entry per command. A longer segment is drawn in several runs.
 		constexpr std::uint32_t kGateEntries = 1024;
-		// The UI stage's fixed instances. Interface runs before a menu's scene use 8 to 15 and runs after it use 0 to 7.
-		// All are declared every frame and unused ones stay closed. More runs at one step than that is a mismatch.
-		constexpr std::uint32_t kInstances = 16;
+		// The UI stage's fixed instances. Interface runs before a menu's scene use 16 to 31 and runs after it use 0 to 15.
+		// All are declared every frame and unused ones stay closed. More runs at one step than that is a mismatch, and the
+		// segment is left out. Each open menu draws at least one segment, and UI mods add menus that stay open over the HUD
+		// and the main menu, so 8 a side is too few.
+		constexpr std::uint32_t kInstances = 32;
 		// Scratch images for GFx render targets. A blur needs its source and two intermediates, plus one for a nested target.
 		constexpr std::uint32_t kScratchTargets = 4;
 		// A kept staging region unused for this many frames is let go.
