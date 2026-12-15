@@ -125,7 +125,12 @@ No stencil.
   as it is, with no exposure or tonemapping, so Sky Sync's physical sun would turn the land white. The sun is the light's colour before
   Sky Sync's override, the ambient the one before Linear Lighting's conversion, and the land's and water's programs go without Linear
   Lighting. The objects are unlit. Menu models have lights of their own, which nothing puts in physical units, and keep Linear Lighting.
-- **A draw CS cannot compute is fatal**, since nothing else would draw it. One whose program still builds or whose texture still
+- **A menu's 3D scene can be drawn more than once a frame** (`kMenuScenePlaces`). The game draws it once, but plugins draw it again,
+  such as a character under the movie and the item over it. The UI stage alternates scenes and movies, and each render takes the next
+  place in call order. A later render clears its own depth and draws into the back buffer only. Loading screens' scenes and the HDR
+  effect have the first place alone. A render without a place is left out before any of its clears, and logged.
+- **A draw CS cannot compute is left out and logged once per reason**, since a plugin can put any of the world's objects in a menu. A
+  slot that holds a graph target the batch does not declare reads the null texture. One whose program still builds or whose texture still
   streams in is left out of that render. The local map's draws read whatever window of a streamed texture is loaded, so streaming leaves
   none of them out; the menu models pin the full one.
 - **After the colour batch**: the HDR effect for a scheme with an ImageSpace override (step 12), as an ImageSpace step.

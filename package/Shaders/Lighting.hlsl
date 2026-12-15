@@ -69,7 +69,7 @@ struct LightingOrgDraw
 	uint VertexStride;
 	uint FirstIndex;
 	uint NullTexture;  // a null 2D view: what a register CS binds past t15 reads in this build
-	uint Padding;
+	uint PositionsOffset;  // a dynamic shape's positions (float4 a vertex), from this draw's constants, modulo 2^32
 	uint4 Textures[4];  // t0-t15 heap indices
 	uint4 Samplers[4];  // s0-s15 sampler heap indices
 	uint2 VertexAddress;
@@ -841,7 +841,12 @@ VS_OUTPUT main(uint a_vertexID : SV_VertexID)
 	const uint index = (indexNumber & 1) ? (indexWord >> 16) : (indexWord & 0xFFFF);
 	DCLFStream first = { LightingDraw.VertexAddress, LightingDraw.VertexStride };
 	DCLFStream second = { DeviceRef(0, 0), 0u };
-	return DCLFShade(DCLFPulledInput(index, first, second));
+	VS_INPUT input = DCLFPulledInput(index, first, second);
+	// A dynamic shape, such as a face or hair, has no position in its vertex buffer (the layout flags it in the second stream, bit 54).
+	// Its draw latches them.
+	[branch] if (((DCLFDrawVertexLayout.y >> 12) & 1u) == 0)
+		input.Position = asfloat(OrgLatch_LightingDraw.Load4(OrgOffset_LightingDraw + LightingDraw.PositionsOffset + index * 16));
+	return DCLFShade(input);
 }
 #	endif  // DCLF_PULLED, DCLF_PULLED_VERTICES, LIGHTING_ORG
 #endif  // VSHADER

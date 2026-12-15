@@ -51,7 +51,7 @@ namespace SharedConstants
 	bool Ready();
 
 	/** @brief One upload point per step of a declared segment, each with its own latch block. A step past the last would read another's values. */
-	inline constexpr std::uint32_t kUploadPoints = 21;
+	inline constexpr std::uint32_t kUploadPoints = 26;
 
 	/** @brief The host tag of the passes of a segment's step (RenderGraphPass::SetHostTag): it names the buffers Declare declares. */
 	std::uint64_t TagOf(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_point);

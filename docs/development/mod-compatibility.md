@@ -490,6 +490,17 @@ Bugs, MCM Helper, SkyUI, KID, SPID, SkyPatcher and MergeMapper work in d3d11, gu
 sim_snapshot=read and havok_split=async; no CS change. Skyrim Souls RE 3.2.0 does not load on 1.6.1170 (its Main::Update hook
 is one byte off), so unpaused menus are untested."
 
+### Plugins that draw a menu's 3D scene
+
+Tested on AE 1.6.1170 with `compat-inventory-reforged` in native Vulkan, native D3D12 and guest, against D3D11.
+
+| Mod | Result | What it does | How CS follows it |
+|---|---|---|---|
+| Inventory Reforged 1.7.0 (with SkyUI) | works, without its item pictures | puts a copy of the player in the inventory's 3D scene and renders the scene once before the movie and again after it | the UI stage has several places for menu scenes, and menu draws take an actor's character light, face and hair (`docs/development/engine/menus.md`) |
+
+Its item pictures fail and its list shows SkyUI's icons instead. It draws an item into the bound target on a loading screen and reads
+the pixels back through D3D11 in the same frame. In graph mode the draw runs later in the frame, so there is nothing to read yet.
+
 ### HDT-SMP and hair plugins
 
 Tested on AE 1.6.1170 with `hdt-smp` in native Vulkan, native D3D12 and guest, against D3D11.

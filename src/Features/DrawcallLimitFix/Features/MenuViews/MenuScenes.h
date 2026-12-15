@@ -5,7 +5,7 @@
 // Menu scenes (docs/development/engine/menus.md): the local map (LocalMapRenderer::Render, SE 16094, AE 16335) with its fog of war, and
 // a menu model's shadow, depth and colour passes (UI3DSceneManager::Render, SE 51855, AE 52727). In graph mode CS computes every draw
 // from the scene graph, its lights and camera (MenuScenesNative.cpp). No engine render function runs, and a draw CS cannot compute is
-// fatal. An ORG pass at the EngineDraws anchor draws each batch in draw order (MenuScenesDraws.cpp). Programs are ORG builds of
+// left out and logged. An ORG pass at the EngineDraws anchor draws each batch in draw order (MenuScenesDraws.cpp). Programs are ORG builds of
 // Utility.hlsl, Lighting.hlsl, Effect.hlsl and Water.hlsl, with the world's CS features off.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
@@ -43,6 +43,12 @@ namespace DCLF::Features::MenuViews::Scenes
 		WorldMembrane,
 		Count
 	};
+
+	/**
+	 * @brief How many times a frame a menu's 3D scene can be drawn, in call order among the movies. The UI stage has a step for each
+	 * (RecipeTable.h). The game draws one; plugins draw more, such as a character under the movie and the item over it.
+	 */
+	inline constexpr std::uint32_t kMenuScenePlaces = 3;
 
 	/** @brief The view's name for logs and client ids. */
 	const char* NameOf(View a_view);
@@ -180,7 +186,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		std::uint32_t vertexStride;
 		std::uint32_t firstIndex;
 		std::uint32_t nullTexture;
-		std::uint32_t padding;
+		std::uint32_t positionsOffset;  // a dynamic shape's positions in the latch, from these constants (PlacePositions)
 		std::uint32_t textures[kLightingSlots];
 		std::uint32_t samplers[kLightingSlots];
 		RenderGraph::BufferRef vertexRef;  // the vertex buffer view ref the vertex stage pulls through
@@ -259,6 +265,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		std::uint32_t latchOffset = 0;  // its constants in the run's latch
 		std::uint32_t bonesOffset = 0;  // its palettes in the run's latch (a skinned draw's; 0 otherwise, never read)
 		std::uint32_t frameOffset = 0;  // its FrameBuffer rows in the run's latch
+		std::uint32_t positionsAt = ~0u;  // a dynamic shape's positions in the run's latch, ~0u for other shapes
 		std::uint32_t stencilRef = 0;
 		std::uint32_t indexCount = 0;
 		std::uint32_t depthSlice = 0;  // the slice of the view's depth target it draws into
@@ -451,7 +458,7 @@ namespace DCLF::Features::MenuViews::Scenes
 		bool LeftOut(const char* a_why);
 		/**
 		 * @brief A draw's refusal: one that only leaves it out of this render (LeftOut) is logged when a_leftOut counts its
-		 * first, any other is fatal. a_scene names the scene for the log, a_batch the draw's batch.
+		 * first, any other is a warning once per reason. a_scene names the scene for the log, a_batch the draw's batch.
 		 */
 		void Refuse(const char* a_scene, std::string_view a_batch, const RE::BSGeometry& a_geometry, const char* a_why, const std::string& a_detail,
 			std::uint64_t& a_leftOut);

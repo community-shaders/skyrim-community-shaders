@@ -863,11 +863,16 @@ namespace FrameAnchors
 			return true;
 		}
 
-		/** @brief Whether a step takes its anchor's taps now. An untilLater step does so until a later step of its stage taps. */
+		/** @brief Whether a step takes its anchor's taps now. An untilLater step does so until a later step of its stage taps, a nextWhenFull step until it is full. */
 		bool StepTakesTaps(const State& a_state, std::uint32_t a_declared, std::uint32_t a_step)
 		{
 			const auto& info = declaredInfo[a_declared];
-			if (!info.steps[a_step].untilLater || a_state.stagedFrame[a_declared] != RenderGraph::FrameClock::BeginFrame())
+			const auto& step = info.steps[a_step];
+			if (a_state.stagedFrame[a_declared] != RenderGraph::FrameClock::BeginFrame())
+				return true;
+			if (step.nextWhenFull && a_state.stepTaps[a_declared][a_step] >= step.instanceCount)
+				return false;
+			if (!step.untilLater)
 				return true;
 			for (std::uint32_t k = a_step + 1; k < info.stepCount; ++k)
 				if (a_state.stepTaps[a_declared][k])

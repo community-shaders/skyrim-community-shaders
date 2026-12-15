@@ -25,6 +25,7 @@
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialSources.h"
 #include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
 #include "Features/DrawcallLimitFix/Features/Effects/EffectDescriptors.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
@@ -46,6 +47,7 @@
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/FrameClock.h"
 #include "RenderGraph/PublishedResources.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "ShaderCache.h"
@@ -494,6 +496,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 						a_out.record.textureWritten |= 1u << slot;
 					}
 			}
+			// An actor's shape keeps its character light in a menu. Its t11 is the world's adapted luminance, which the lighting does not
+			// sample (only projected UV noise does), so the slot is null, as DCLF's main pass has it.
+			constexpr std::uint32_t kCharacterLightSlot = 11;
+			if (MaterialSources::FrameCharacterLight(a_out.pass))
+				a_out.record.textures[kCharacterLightSlot] = nullptr;
 			// A pass with shadow bits reads the shadow mask in t14 (SetupTechnique): clamped, with the technique's filter.
 			if (technique.shadowMask && technique.shadowMaskTexture) {
 				a_out.record.textures[kShadowMaskSlot] = technique.shadowMaskTexture;
@@ -838,8 +845,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			const std::uint32_t* triangles = nullptr;
 			std::uint32_t shapeCount = 0;
 			// The world pass's positions of a dynamic shape, which its vertex buffer does not hold. Its glow must lie on what that pass drew.
-			const Api::VertexStreamRow* positions = nullptr;
-			std::uint32_t positionsAt = ~0u;  // where the run's latch holds them
+			std::uint32_t positionsAt = ~0u;  // where the run's latch holds them, ~0u for none
 			bool AlphaTesting() const { return alpha && (alphaFlags & (1u << 9)); }
 			bool AlphaBlending() const { return alpha && (alphaFlags & 1u); }
 			RE::NiAlphaProperty::AlphaFunction Source() const { return static_cast<RE::NiAlphaProperty::AlphaFunction>((alphaFlags >> 1) & 0xF); }
@@ -1375,6 +1381,20 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 
 		/**
+		 * @brief Copies a dynamic shape's positions (a face's or hair's, which expressions move) into a_run's latch. ~0u while it has none.
+		 * Every partition of its skin reads the one copy, as each indexes the whole shape.
+		 */
+		std::uint32_t AppendPositions(const RE::BSGeometry& a_geometry, Run& a_run)
+		{
+			auto& shape = const_cast<RE::BSDynamicTriShape&>(static_cast<const RE::BSDynamicTriShape&>(a_geometry));
+			auto& dynamic = shape.GetDynamicTrishapeRuntimeData();
+			const RE::BSSpinLockGuard locker(dynamic.lock);
+			if (!dynamic.dynamicData || !dynamic.dataSize)
+				return ~0u;
+			return a_run.Append(std::span<const std::byte>(static_cast<const std::byte*>(dynamic.dynamicData), dynamic.dataSize));
+		}
+
+		/**
 		 * @brief The draw's geometry by device address, and its index count. A skinned shape without renderer data draws partition
 		 * a_partition (DrawnPartitions); ~0u takes its first drawn one. A skin whose palette update makes no matrices (a first-person hand
 		 * on a loading model) is left out. A world membrane (a_facts) reads only the game half's buffers and the drawn palettes. A menu scene's draw
@@ -1386,11 +1406,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			std::uint32_t a_partition = ~0u, const MembraneFacts* a_facts = nullptr)
 		{
 			const auto type = a_geometry.GetType().get();
-			const bool dynamic = type == RE::BSGeometry::Type::kDynamicTriShape && a_facts;
+			// Only the Lighting and Effect builds read latched positions.
+			const bool dynamic = type == RE::BSGeometry::Type::kDynamicTriShape && (a_draw.shader == Shader::Lighting || a_draw.shader == Shader::Effect);
 			if (type != RE::BSGeometry::Type::kTriShape && !dynamic)
 				return "not a BSTriShape";
-			if (dynamic && !a_facts->positions)
-				return kNoPositions;
+			if (dynamic && a_draw.positionsAt == ~0u) {
+				a_draw.positionsAt = a_facts ? a_facts->positionsAt : AppendPositions(a_geometry, a_run);
+				if (a_draw.positionsAt == ~0u)
+					return kNoPositions;
+			}
 			const auto* shape = reinterpret_cast<const Family::TriShape*>(a_geometry.GetGeometryRuntimeData().rendererData);
 			auto triangles = static_cast<std::uint32_t>(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
 			if (a_facts) {
@@ -1430,13 +1454,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return nullptr;
 		}
 
-		/** @brief Points constants about to be appended to a_run at the dynamic shape's positions it holds. */
+		/** @brief Points constants about to be appended to a_run at the positions of a_draw's dynamic shape, which it holds. */
 		template <class Constants>
-		void PlacePositions(const MembraneFacts* a_facts, const Run& a_run, Constants& a_constants)
+		void PlacePositions(const Draw& a_draw, const Run& a_run, Constants& a_constants)
 		{
 			if constexpr (requires { a_constants.positionsOffset; })
-				if (a_facts && a_facts->positions)
-					a_constants.positionsOffset = a_facts->positionsAt - static_cast<std::uint32_t>(a_run.NextOffset());
+				if (a_draw.positionsAt != ~0u)
+					a_constants.positionsOffset = a_draw.positionsAt - static_cast<std::uint32_t>(a_run.NextOffset());
 		}
 
 		/**
@@ -1458,7 +1482,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				Constants c = a_constants;
 				if (const char* why = AddGeometry(a_geometry, a_vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail, index, a_facts))
 					return why;
-				PlacePositions(a_facts, a_run, c);
+				PlacePositions(draw, a_run, c);
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const Constants, 1>(&c, 1)));
 				draws.push_back(std::move(draw));
 			}
@@ -1483,8 +1507,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				const auto id = PublishedResources::ExportedId(view);
 				const auto result = SceneDraws::ReadPublished(a_run.view, id, a_index);
 				if (result != Family::InputResult::Graph) {
-					a_detail = std::format("t{} holds '{}': {}", a_slot, id, Family::ReasonOf(result));
-					return "a slot holds a published texture its client does not read";
+					// A plugin can put any of the world's objects in a menu. A target the client cannot read is the null texture there.
+					static Util::ReasonLog s_unread("[DCLF] menu scenes: a slot reads the null texture", spdlog::level::warn);
+					s_unread.Report(std::format("t{} holds '{}': {}", a_slot, id, Family::ReasonOf(result)));
+					auto null = GpuTextures::Get().NullOf(a_kind);
+					if (null.index == GpuTextures::kInvalid)
+						return "no null view";
+					a_index = null.index;
+					if (null.owner)
+						a_run.owners.push_back(std::move(null.owner));
 				}
 			} else if (slot != Family::SlotResult::Ok) {
 				a_detail = GpuTextures::DescribeFailure(view, a_slot, failure);
@@ -1608,6 +1639,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				if (const char* why = AddBones(a_geometry, a_run, draw, a_detail))
 					return why;
 			draw.frameOffset = FrameOffset(a_in, a_run, a_frame);
+			PlacePositions(draw, a_run, c);
 			draw.latchOffset = a_run.Append(std::as_bytes(std::span<const LightingSceneConstants, 1>(&c, 1)));
 			draw.viewport = MenuViewport(a_targets[0], state);
 			return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
@@ -1727,7 +1759,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				std::memcpy(quads.data(), &c, sizeof(c));
 				draw.latchOffset = a_run.Append(quads);
 			} else {
-				PlacePositions(a_facts, a_run, c);
+				PlacePositions(draw, a_run, c);
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const EffectSceneConstants, 1>(&c, 1)));
 			}
 			// A world draw takes the world pass's viewport: the render size and the depth window it draws in. The driver's RenderWorld writes
@@ -1827,6 +1859,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			std::array<std::uint64_t, 8> schemeRenders{};
 			std::uint64_t building = 0;   // draws left out while their programs build
 			std::uint64_t streaming = 0;  // draws left out while a texture streams in
+			std::uint64_t placesFrame = ~0ull;  // the frame placesUsed counts
+			std::uint32_t placesUsed = 0;       // the menu scene places this frame's renders took (kMenuScenePlaces)
 		};
 
 		NativeState& GetNative()
@@ -1920,7 +1954,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				logger::info("[DCLF] {}: {} draw {} is left out of this render: {} ({})", a_scene, a_batch, name, a_why, a_detail);
 			return;
 		}
-		::RenderGraph::Fatal(a_scene, std::format("{} draw {}: {} ({})", a_batch, name, a_why, a_detail));
+		// A plugin can put anything in a menu's scene, so a draw CS cannot compute is no reason to stop the game.
+		static Util::ReasonLog s_refused("[DCLF] a menu scene's draw is left out, which CS cannot compute", spdlog::level::warn);
+		s_refused.Report(a_why, std::format("{}: {} draw {} ({})", a_scene, a_batch, name, a_detail));
 	}
 
 	void SceneGeometry(RE::NiAVObject* a_root, const RE::NiCamera& a_camera, bool a_closestPoint, std::vector<ScenePass>& a_out)
@@ -2250,6 +2286,22 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return 0;
 		}
 
+		// A plugin may render the scene again in a frame. A later render draws over the back buffer at the next place in the UI stage. What
+		// the stage has once, a loading screen's targets and shadows and the HDR effect, only the first can use. A render without a place
+		// returns here, before its clears could erase what an earlier one drew.
+		const auto* imageSpace = RE::ImageSpaceManager::GetSingleton();
+		const bool hdr = imageSpace && *reinterpret_cast<const std::uintptr_t*>(reinterpret_cast<const std::byte*>(imageSpace) + 0xB0);
+		if (const auto now = ::RenderGraph::FrameClock::BeginFrame(); std::exchange(native.placesFrame, now) != now)
+			native.placesUsed = 0;
+		const bool first = native.placesUsed == 0;
+		if (!first && (native.placesUsed >= kMenuScenePlaces || scheme == 4 || hdr)) {
+			static Util::ReasonLog s_further("[DCLF] menu scenes: a further render of a menu's 3D scene in one frame is left out", spdlog::level::warn);
+			s_further.Report(native.placesUsed >= kMenuScenePlaces ? "the UI stage has no place left for it" :
+							 scheme == 4                           ? "a loading screen's scene is drawn once a frame" :
+																	 "the menu's HDR effect runs once a frame");
+			return 0;
+		}
+
 		// The update half, as UI3DSceneManager::Render (AE 52727) runs it before it draws: the scheme's lights into the menu's
 		// scene node, the root's update, the camera, and the scene node's light update.
 		static const REL::Relocation<void (*)(RE::MenuLight*)> addLightChain{ RELOCATION_ID(51876, 52749) };
@@ -2288,7 +2340,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		const auto targets = ColourTargets(scheme);
 		// The frame's family resources start before the draws lease theirs, then kMAIN's depth and stencil clear, as at the render's start.
 		Family::BeginBatch();
-		if (!::RenderGraph::Engine::Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL))
+		// A later render's pass clears the depth itself, at its own place.
+		if (first && !::RenderGraph::Engine::Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL))
 			::RenderGraph::Fatal("menu scenes", "kMAIN's depth clear at a native menu scene render was not taken");
 		// Scheme 4 draws into kMAIN, which the render binds with a clear to black and zero alpha first (SetRenderTarget(0, kMAIN, clear)
 		// after the clear colour (0, 0, 0, 0)); kMAIN otherwise holds the last frame's image.
@@ -2340,17 +2393,19 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 					logger::info("[DCLF] menu scenes: scheme {} draw {} is left out while its program builds", scheme, geometry->name.c_str() ? geometry->name.c_str() : "?");
 				continue;
 			}
-			// No engine render runs here, so a draw CS cannot compute would be missing from the image.
-			if (why)
-				::RenderGraph::Fatal("menu scenes", std::format("scheme {} draw {}: {} ({})", scheme, geometry->name.c_str() ? geometry->name.c_str() : "?", why, detail));
+			if (why) {
+				leftOut = std::format("{}: {} ({})", geometry->name.c_str() ? geometry->name.c_str() : "?", why, detail);
+				Refuse("menu scenes", std::format("scheme {}", scheme), *geometry, why, detail, native.building);
+			}
 		}
 		const auto draws = run->draws.size();
-		const bool taken = SceneDraws::Hand(std::move(run));
+		// A render with nothing to draw takes no place from one that has.
+		const bool taken = (draws || scheme == 4) && SceneDraws::Hand(std::move(run));
+		if (taken)
+			++native.placesUsed;
 		// A light scheme with an ImageSpace override (manager +0xB0) runs the HDR effect from kMAIN into the back buffer, as the engine's
 		// RenderEndOfFrameEffects(1, 0) here does. Without one, and with the engine's TAA off (as CS keeps it while menus draw), nothing follows.
-		const auto* imageSpace = RE::ImageSpaceManager::GetSingleton();
-		if (imageSpace && *reinterpret_cast<const std::uintptr_t*>(reinterpret_cast<const std::byte*>(imageSpace) + 0xB0) &&
-			!::RenderGraph::Engine::ImageSpace::MenuSceneHdr(kMainTarget, kFramebufferTarget))
+		if (hdr && !::RenderGraph::Engine::ImageSpace::MenuSceneHdr(kMainTarget, kFramebufferTarget))
 			::RenderGraph::Fatal("menu scenes", std::format("scheme {}: the menu scene's HDR effect could not be staged", scheme));
 		native.previous = { true, { in.camera.viewProj, in.eye } };
 		++native.renders;
@@ -2646,7 +2701,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				if (stream >= tables.streamRows.size() || !tables.streamRows[stream].vertices)
 					return kNoPositions;
 				const auto& positions = tables.streamRows[stream];
-				a_facts.positions = &positions;
 				a_facts.positionsAt = a_run.Append(std::as_bytes(std::span<const float>(positions.vertices, std::size_t(positions.count) * 4)));
 			}
 			return nullptr;

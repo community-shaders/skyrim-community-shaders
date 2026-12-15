@@ -27,7 +27,7 @@ namespace RenderGraph::Frame::Recipes::Table
 
 	// Prepass holds eleven with Physical Sky's cloud clients (cs.physical-sky.cloud-maps and cs.physical-sky.clouds) and Light Limit Fix's culling.
 	inline constexpr std::size_t kMaxNames = 11;
-	inline constexpr std::size_t kMaxSteps = 21;
+	inline constexpr std::size_t kMaxSteps = 26;
 	inline constexpr std::size_t kMaxEpochs = 10;
 	inline constexpr std::size_t kMaxCommitBefore = 20;
 
@@ -51,6 +51,8 @@ namespace RenderGraph::Frame::Recipes::Table
 		bool point = false; // a CS point that is no anchor. It holds no passes and ends the stage
 		// Takes taps only until a later step of its stage has tapped this frame. Then its anchor's taps go to the next step there.
 		bool untilLater = false;
+		// Takes instanceCount taps in a frame. Its anchor's further taps go to the next step there.
+		bool nextWhenFull = false;
 		// The instance range this step makes and taps, from firstInstance. A count of 0 means every instance from there.
 		// Two steps at one anchor give the same client disjoint ranges.
 		std::uint8_t firstInstance = 0;
@@ -357,16 +359,24 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.frozen", "cs.engine.imagespace.book" } },
 				{ .anchor = Anchor::EngineFrameClear, .clients = { "cs.engine.skeleton.frame@menu-start", "cs.engine.skeleton.shadow@menu-start" } },
 				{ .anchor = Anchor::Interface, .clients = { "cs.scaleform" }, .whole = true, .untilLater = true, .firstInstance = 16, .instanceCount = 16 },
+				// The frame's first menu 3D scene, which may be a loading screen's with shadows, TAA and HDR.
 				{ .anchor = Anchor::EngineFrameClear, .clients = { "cs.engine.skeleton.frame@menu-scene", "cs.engine.skeleton.shadow@menu-scene" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.menu-shadow" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.menu-depth" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.shadow-mask.menu" } },
 				{ .anchor = Anchor::EngineDepthCopy, .clients = { "cs.engine.skeleton.depth-copy@ui" } },
 				{ .anchor = Anchor::EngineCopy, .clients = { "cs.engine.skeleton.main-copy" } },
-				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.menu-colour", "cs.menu-scenes.local-map", "cs.menu-scenes.local-map-fog" } },
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.local-map", "cs.menu-scenes.local-map-fog" } },
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.menu-colour" }, .nextWhenFull = true, .firstInstance = 0, .instanceCount = 1 },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.menu" } },
 				{ .anchor = Anchor::EngineFrameClear, .clients = { "cs.engine.skeleton.frame@menu-after", "cs.engine.skeleton.shadow@menu-after" } },
-				{ .anchor = Anchor::Interface, .clients = { "cs.scaleform" }, .whole = true, .firstInstance = 0, .instanceCount = 16 },
+				{ .anchor = Anchor::Interface, .clients = { "cs.scaleform" }, .whole = true, .untilLater = true, .firstInstance = 0, .instanceCount = 16 },
+				// The game draws one menu 3D scene a frame. A plugin may draw it again between or after the movies, so further scenes and
+				// the movies over them alternate here in call order (kMenuScenePlaces, MenuScenes.h).
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.menu-colour" }, .nextWhenFull = true, .firstInstance = 1, .instanceCount = 1 },
+				{ .anchor = Anchor::Interface, .clients = { "cs.scaleform" }, .whole = true, .untilLater = true, .firstInstance = 32, .instanceCount = 8 },
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.menu-colour" }, .nextWhenFull = true, .firstInstance = 2, .instanceCount = 1 },
+				{ .anchor = Anchor::Interface, .clients = { "cs.scaleform" }, .whole = true, .firstInstance = 40, .instanceCount = 8 },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.facetint" } },
 				{ .anchor = Anchor::Present, .clients = { "cs.bink", "cs.gpu-load" }, .whole = true },
 				{ .anchor = Anchor::Overlay, .clients = { "cs.imgui" }, .whole = true },

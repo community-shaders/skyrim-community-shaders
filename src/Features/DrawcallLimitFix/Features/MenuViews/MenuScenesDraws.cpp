@@ -77,7 +77,9 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			std::uint32_t depthSlices = 1;  // the slices its passes draw into
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
-			Family::RunDraws<Run> draws;
+			// One per instance, so that a later menu scene of the frame keeps what the earlier ones committed.
+			std::array<Family::RunDraws<Run>, kMenuScenePlaces> draws;
+			std::uint32_t instances = 1;
 			// A committed run drew into the back buffer. Its first execution is logged once.
 			std::atomic<bool> backBufferCommitted{ false };
 			std::atomic<bool> backBufferLogged{ false };
@@ -105,6 +107,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		struct Frame
 		{
 			std::shared_ptr<const Client> client;
+			std::uint32_t instance = 0;
 		};
 
 		const char* DebugName(View a_view)
@@ -129,8 +132,8 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		class ScenePass final : public org::TypedRenderGraphPass<ScenePass, Frame, Bindings>
 		{
 		public:
-			explicit ScenePass(std::shared_ptr<Client> a_client) :
-				client(std::move(a_client)) {}
+			ScenePass(std::shared_ptr<Client> a_client, std::uint32_t a_instance) :
+				client(std::move(a_client)), instance(a_instance) {}
 
 			Bindings Declare(org::PassBuilder& a_builder)
 			{
@@ -156,13 +159,13 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			Frame Prepare(const Bindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 			{
 				Extensions::CheckDeclaredReads(a_bindings.inputs, a_preparation, client->id);
-				return { client };
+				return { client, instance };
 			}
 
 			/** @brief A run whose commit opened no draw records only the pass's barriers. */
 			static bool SkipsAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
-				return !a_frame.client || a_frame.client->draws.Skips(a_recording.Run());
+				return !a_frame.client || a_frame.client->draws[a_frame.instance].Skips(a_recording.Run());
 			}
 
 			static void Record(const Bindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
@@ -170,18 +173,19 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				if (!a_frame.client)
 					return;
 				const org::RunRef latchRun = a_recording.Run();
-				const auto committed = a_frame.client->draws.Find(latchRun);
+				const auto committed = a_frame.client->draws[a_frame.instance].Find(latchRun);
 				if (!committed)
 					return;
 				const auto& run = *committed->run;
 				const auto& storage = *committed->storage;
 				const auto& c = *a_frame.client;
 				const auto shared = SharedConstants::Index(a_recording, a_bindings.shared);
+				// The first menu scene's depth is cleared by the skeleton's step before it. A later one clears its own.
+				bool clearDepth = a_frame.instance > 0;
 				for (std::uint32_t i = 0; i < run.draws.size(); ++i) {
 					const auto& draw = run.draws[i];
 					if (!draw.program || draw.depthSlice >= c.depthSlices)
 						continue;
-					const RasterProgram::Depth depth{ .view = &a_bindings.depth[draw.depthSlice], .readOnly = false };
 					const auto& program = *static_cast<const RasterProgram*>(draw.program.get());
 					std::array<RasterProgram::Colour, kMaxColours> colours{};
 					bool targetsOk = true;
@@ -192,6 +196,11 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 					}
 					if (!targetsOk)
 						continue;
+					const RasterProgram::Depth depth{ .view = &a_bindings.depth[draw.depthSlice],
+						.readOnly = false,
+						.load = clearDepth ? rhi::LoadOp::Clear : rhi::LoadOp::Load,
+						.clearStencil = clearDepth };
+					clearDepth = false;
 					const UtilityBlock block{ shared, ShaderBindings::LatchOf(*storage.latch, latchRun, draw.latchOffset), ShaderBindings::LatchOf(*storage.latch, latchRun, draw.bonesOffset),
 						ShaderBindings::LatchOf(*storage.latch, latchRun, draw.frameOffset) };
 					program.Draw(a_recording, { .colours = std::span<const RasterProgram::Colour>(colours.data(), draw.colourCount),
@@ -207,6 +216,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 
 		private:
 			std::shared_ptr<Client> client;
+			std::uint32_t instance = 0;
 		};
 
 		/** @brief The programs a Utility vertex descriptor can be drawn with. Programs are keyed by the vertex descriptor. */
@@ -318,6 +328,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 			auto client = std::make_shared<Client>();
 			client->view = a_view;
+			client->instances = a_view == View::MenuColour ? kMenuScenePlaces : 1;
 			client->id = std::string("cs.menu-scenes.") + NameOf(a_view);
 			for (const auto target : TargetsOf(a_view)) {
 				if (client->colourCount >= kMaxImports)
@@ -350,21 +361,32 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			a_desc.sharedConstants = true;
 			// The local map's two batches tap their UI step one after the other, each client once.
 			a_desc.repeats = a_client->view == View::LocalMap || a_client->view == View::LocalMapFog;
-			a_desc.passes.push_back({ .name = a_client->id + ".draws",
+			FrameAnchors::PassDesc pass{ .name = a_client->id + ".draws",
 				.anchor = FrameAnchors::Anchor::EngineDraws,
 				.order = 5 + static_cast<int>(a_client->view),
 				.kind = FrameAnchors::PassKind::Render,
-				.make = [client = a_client]() -> std::shared_ptr<org::RenderPass> {
-					return std::make_shared<ScenePass>(client);
-				},
-				.atExecution = true });
+				.atExecution = true };
+			if (a_client->instances > 1) {
+				pass.makeInstance = [client = a_client](std::uint32_t a_instance) -> std::shared_ptr<org::RenderPass> {
+					return a_instance < client->instances ? std::make_shared<ScenePass>(client, a_instance) : nullptr;
+				};
+				// All are declared, since how many scenes a frame draws is known only once its menus have drawn. Unused ones stay closed.
+				a_desc.maxInstances = a_client->instances;
+				a_desc.instances = [n = a_client->instances] { return n; };
+			} else {
+				pass.make = [client = a_client]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<ScenePass>(client, 0); };
+			}
+			a_desc.passes.push_back(std::move(pass));
 			a_desc.commit = [client = a_client](const FrameAnchors::Point&) {
 				const auto run = client->Current();
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host)
 					return;
 				const org::RunRef latchRun = org::host::CurrentRun(*host);
-				const auto storage = client->draws.Store(client->id, latchRun, run, run ? run->latch.size() : 0);
+				const std::uint32_t instance = client->instances > 1 ? FrameAnchors::TapInstance() : 0;
+				if (instance >= client->instances)
+					return;
+				const auto storage = client->draws[instance].Store(client->id, latchRun, run, run ? run->latch.size() : 0);
 				if (!storage)
 					return;
 				if (!run->latch.empty())
