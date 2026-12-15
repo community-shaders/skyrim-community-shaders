@@ -347,15 +347,11 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     `ProcessQueuedLevelChecks` (Main::Update +0x7BE, AE 41294) held the queued level checks lock and spun on the player's
     cell lock (AE 19032), while `BackgroundProcessThread` spun on that level checks lock (AE 41343). **Next:** on a
     repeat, check whether the loader holds the player's cell lock there without CS too.
--   **Boot can hang inside overlay Vulkan layers (RTSS, OBS)** (`Streamline.cpp`, `ProbeDLSSGHardware`). The probe's own
-    `vkCreateInstance` loads implicit layers; twice in the lab it waited forever in RTSS's layer (`RTSSVkLayer64`, under
-    OBS's `graphics-hook64`) while several games booted at once. A guest run hung in the same layer at a swapchain
-    rebuild: DXVK's `vkDestroySwapchainKHR` through RTSS's layer sat in the driver's allocation destroy while the
-    data-loaded thread's `vkAllocateDeviceMemory` waited on the driver's lock. Users running RTSS or OBS could see the
-    same start hang. The lab leaves both layers out (`base.toml`). **Fix:** run the probe without implicit layers
-    (`VK_LOADER_LAYERS_DISABLE` for the probe's instance, or `vkCreateInstance` through a loader that skips them), or
-    bound it with a timeout that falls back to no DLSS-G. The guest hang is not the probe's, so the probe fix alone does
-    not cover it. **Check:** boot native and guest with RTSS running, several times, and with two games starting together.
+-   **Guest can hang in the driver at a swap chain rebuild.** Once, at the main menu, with 2 CPUs and other games running: DXVK's
+    `vkDestroySwapchainKHR` sat in the NVIDIA driver's allocation destroy (`NtGdiDdDDIDestroyAllocation2`), while the data-loaded
+    thread's `vkAllocateDeviceMemory` waited on the driver's lock. RTSS's layer was on the stack but only passes the call on. It
+    holds its mutex meanwhile, so other Vulkan programs with the layer wait for this one: a game that starts then leaves the
+    layer out (`Util::VulkanLayers`), one that already runs waits at its next swap chain. **Next:** on a repeat, take all stacks.
 -   **Native exits silently at a load start.** Once with 2 CPUs, with no crash log, after the startup loading screen,
     while the run still loaded RTSS's layer; not in three repeats without it. A native D3D12 flight vanished the same way
     once. **Next:** a repeat with the layers left out is a defect of its own.

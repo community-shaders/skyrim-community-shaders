@@ -7,6 +7,7 @@
 #include "RenderGraph/Mode.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
+#include "Utils/VulkanLayers.h"
 #include "Vram/Debug.h"
 
 #include <bit>
@@ -209,6 +210,8 @@ namespace DxvkLoader
 			logger::error("[DXVK] Could not resolve plugin directory for DXVK DLLs");
 			return false;
 		}
+
+		Util::VulkanLayers::SkipBlockedRtssLayer();
 
 		const auto dxgiPath = (dir / L"dxvk_dxgi.dll").wstring();
 		const auto d3d11Path = (dir / L"dxvk_d3d11.dll").wstring();

@@ -3,6 +3,7 @@
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
+#include "Utils/VulkanLayers.h"
 
 #include <OpenRenderGraph/Host/HostOptions.h>
 
@@ -296,6 +297,8 @@ namespace RenderGraph::Engine::Native
 			static rhi::DeviceCreateInfo::StreamlineHost streamlineHost{};
 			if (DXGI_ADAPTER_DESC described{}; a_adapter && SUCCEEDED(a_adapter->GetDesc(&described)))
 				g_adapterLuid = (static_cast<uint64_t>(static_cast<uint32_t>(described.AdapterLuid.HighPart)) << 32) | described.AdapterLuid.LowPart;
+			// D3D12 too: Streamline's hardware check makes a Vulkan instance.
+			Util::VulkanLayers::SkipBlockedRtssLayer();
 			// After the adapter's LUID: DLSS-G loads only when this adapter has the hardware.
 			const bool streamline = NativeStreamline(streamlineHost, g_adapterLuid);
 			// D3D12 backend on the same adapter. Code after this is shared except where it checks OnD3D12().

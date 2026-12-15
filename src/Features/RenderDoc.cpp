@@ -18,6 +18,7 @@
 #endif
 #include "Utils/Switches.h"
 #include "Utils/UI.h"
+#include "Utils/VulkanLayers.h"
 
 #define I18N_KEY_PREFIX "feature.renderdoc."
 
@@ -600,33 +601,12 @@ std::filesystem::path RenderDoc::GetCapturesPath() const
 
 static std::filesystem::path FindRegisteredRenderDocLayerDll()
 {
-	constexpr const wchar_t* kLayerKey = L"SOFTWARE\\Khronos\\Vulkan\\ImplicitLayers";
-	for (HKEY hive : { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER }) {
-		HKEY key = nullptr;
-		if (RegOpenKeyExW(hive, kLayerKey, 0, KEY_READ, &key) != ERROR_SUCCESS) {
-			continue;
-		}
-		for (DWORD i = 0;; ++i) {
-			wchar_t valueName[MAX_PATH]{};
-			DWORD nameLen = MAX_PATH;
-			if (RegEnumValueW(key, i, valueName, &nameLen, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
-				break;
-			}
-			std::filesystem::path jsonPath(valueName);
-			auto filename = jsonPath.filename().wstring();
-			std::transform(filename.begin(), filename.end(), filename.begin(), ::towlower);
-			if (filename == L"renderdoc.json") {
-				auto dllPath = jsonPath.parent_path() / L"renderdoc.dll";
-				std::error_code ec;
-				if (std::filesystem::exists(dllPath, ec)) {
-					RegCloseKey(key);
-					return dllPath;
-				}
-			}
-		}
-		RegCloseKey(key);
-	}
-	return {};
+	const auto manifest = Util::VulkanLayers::FindImplicitManifest(L"renderdoc.json");
+	if (manifest.empty())
+		return {};
+	auto dllPath = manifest.parent_path() / L"renderdoc.dll";
+	std::error_code ec;
+	return std::filesystem::exists(dllPath, ec) ? dllPath : std::filesystem::path{};
 }
 
 std::filesystem::path RenderDoc::GetRenderDocDllPath() const
