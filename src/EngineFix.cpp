@@ -13,6 +13,7 @@
 #include "EngineFixes/LoadingActorMoveFix.h"
 #include "EngineFixes/RegionLightEmittanceFix.h"
 #include "EngineFixes/ScaleformTargetReleaseFix.h"
+#include "EngineFixes/ShaderTypeFlagFix.h"
 #include "EngineFixes/ShadowCasterFlagFix.h"
 #include "EngineFixes/ShadowmapCascadeCullingFix.h"
 #include "EngineFixes/ShadowmapCascadeRasterizerFix.h"
@@ -36,6 +37,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static LoadingActorMoveFix loadingActorMoveFix;
 	static RegionLightEmittanceFix regionLightEmittanceFix;
 	static ScaleformTargetReleaseFix scaleformTargetReleaseFix;
+	static ShaderTypeFlagFix shaderTypeFlagFix;
 	static ShadowCasterFlagFix shadowCasterFlagFix;
 	static ShadowmapCascadeCullingFix shadowmapCascadeCullingFix;
 	static ShadowmapRasterizerFix shadowmapRasterizerFix;
@@ -60,6 +62,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&loadingActorMoveFix,
 		&regionLightEmittanceFix,
 		&scaleformTargetReleaseFix,
+		&shaderTypeFlagFix,
 		&shadowCasterFlagFix,
 		&shadowmapCascadeCullingFix,
 		&shadowmapRasterizerFix,
