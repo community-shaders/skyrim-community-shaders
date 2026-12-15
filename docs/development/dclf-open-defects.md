@@ -263,6 +263,12 @@ Known gaps in the ORG ports of Community Shaders features.
     shadows reach them. **Next:** give first person's view the main
     colour view's volumes. They are laid out for the colour commit and first person's list is culled at the depth commit, so
     check that they are final by then.
+-   **Some glacier ice near Winterhold has another colour in native.** At Tamriel 112000,128000 it is blue-violet in System
+    D3D11 and teal in native Vulkan. Guest and native D3D12 were not looked at. **Next:** capture one ice shape in both and
+    compare its technique, textures and ambient light.
+-   **World map rivers are dark in native after snow.** When the map is opened after snow, System D3D11 draws the rivers blue
+    and native Vulkan draws them dark. In clear weather both draw them dark. **Next:** open the map in snow and compare the
+    water's colours and reflection inputs in the two modes.
 -   **The sky never knows the camera's room in guest and native.** `Sky::Update` (AE `0x14040ab40`, SE id 25682) asks
     `0x140649ee0` (AE id 36616) for the room the camera stands in, to light the place with that room's lighting template. The
     answer comes from the engine's portal walk, which the graph modes skip, so it stays null and a room with its own
