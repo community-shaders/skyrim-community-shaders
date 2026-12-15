@@ -28,7 +28,7 @@ on:
                 type: string
                 default: ""
             cmake-preset:
-                description: "CMake configure/build preset for the C++ build (ALL = full LTCG shipping flags; PR = mild optimization without LTCG or full debug info)"
+                description: "CMake configure/build preset for the C++ build (ALL = shipping flags; PR = no LTO or full debug info)"
                 type: string
                 default: "ALL"
         outputs:
@@ -199,8 +199,8 @@ jobs:
               shell: pwsh
               run: |
                   $buildDir = "${{ matrix.compiler.build-dir }}"
-                  $generated = @(@("$buildDir/CommunityShaders.vcxproj", "$buildDir/build.ninja") | Where-Object { Test-Path $_ })
-                  $fromSource = $generated.Count -gt 0 -and [bool](Select-String -Path $generated -Pattern "CommonLibSSE\.vcxproj|CommonLibSSE\.dir" -Quiet)
+                  $generated = @(Get-ChildItem "$buildDir/build.ninja", "$buildDir/CMakeFiles/impl-*.ninja" -ErrorAction SilentlyContinue)
+                  $fromSource = $generated.Count -gt 0 -and [bool](Select-String -Path $generated.FullName -Pattern "CommonLibSSE\.dir" -Quiet)
                   if ($fromSource) {
                       $message = "CommonLibSSE was compiled from source (prebuilt bundle unused), adding about 20 minutes. Run tools/check-commonlib-prebuilt.py and see the CMake configure log for the rejection reason."
                       Write-Host "::warning::$message"
