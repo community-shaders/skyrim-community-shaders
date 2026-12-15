@@ -88,6 +88,13 @@ Known gaps in the ORG ports of Community Shaders features.
     nothing to do with how those are lit. From an exterior it is drawn right (`map-local`). **Next:** look at what the main
     view draws when the map opens while the player is in an interior: the worldspace's LOD terrain and how it gets into
     DCLF's tables.
+-   **A menu scene's kMAIN copy tapped twice in one loading-screen frame** (guest, a user's capture on 696cd7684b, RTX 2070
+    SUPER, a large UI mod list). In an 87 s startup loading screen, frame 2464 logged "the EngineCopy step ran again in one
+    segment run"; the skeleton's kMAIN copy run then "did not execute" and the menu scenes' colour draws were not drawn in
+    that frame, which fell in a window with a 424 ms present. Later errors of the kind are counted, not logged, so whether it
+    repeated is unknown. Not reproduced: the lab reaches the main menu with a 2 s loading screen, and `guest+menu-main-load`
+    logs no tap error. **Next:** on a repeat, tell apart two menu scenes in one frame (a mod's 3D menu beside the loading
+    screen's model) from two engine scene renders with no `Renderer::Begin` between them.
 -   **A streamed texture's pin is never released.** `TextureStreaming::PinFull` keeps a texture at full size until the game
     unloads it, even after its last draw. An item shown in the inventory leaves its textures at full size in the world,
     however far away they are then. The pin is taken by whatever resolves through `GpuTextures::ResolveBinding`: grass, tree
