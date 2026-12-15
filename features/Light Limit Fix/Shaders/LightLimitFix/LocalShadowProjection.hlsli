@@ -23,6 +23,9 @@ struct LocalShadowLookup
 	float receiverDepth;  // compared against the map: lit where the map's depth is not less
 	float2 clampMin;      // the taps' window (an omni map's half)
 	float2 clampMax;
+	bool paraboloid;      // a hemisphere or omni map, whose taps stay inside the paraboloid's rim (ClampToParaboloidRim)
+	bool omni;            // two halves stacked
+	bool lowerHalf;
 	float scale;          // the sampled visibility's factor (a spot light's cone falloff)
 };
 
@@ -36,6 +39,9 @@ LocalShadowLookup GetLocalShadowLookup(LocalShadowData data, float3 shadowPositi
 	lookup.receiverDepth = 0.0;
 	lookup.clampMin = texel;
 	lookup.clampMax = 1.0 - texel;
+	lookup.paraboloid = false;
+	lookup.omni = false;
+	lookup.lowerHalf = false;
 	lookup.scale = 1.0;
 
 	float4 positionLS = mul(data.ShadowProj, float4(shadowPosition, 1.0));
@@ -75,6 +81,9 @@ LocalShadowLookup GetLocalShadowLookup(LocalShadowData data, float3 shadowPositi
 				lookup.clampMax.y = lowerHalf ? 1.0 - texel : 0.5 - texel;
 			}
 			lookup.sampled = true;
+			lookup.paraboloid = true;
+			lookup.omni = omni;
+			lookup.lowerHalf = lowerHalf;
 			lookup.receiverDepth = saturate(length(positionLS.xyz) / data.Params.y) - data.Params.z;
 		}
 	}

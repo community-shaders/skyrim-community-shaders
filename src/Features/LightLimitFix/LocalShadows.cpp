@@ -214,7 +214,8 @@ bool LightLimitFix::TrackLocalShadowCasters()
 			caster->light = light;
 		}
 
-		const RE::NiPoint3 position = blendInputs ? BlendedPosition(LightKey(light), entry.position) : entry.position;
+		// A pinned shadow stays at the light's rest position; the light's own key holds its flicker.
+		const RE::NiPoint3 position = blendInputs && !entry.pinned ? BlendedPosition(LightKey(light), entry.position) : entry.position;
 		const float teleportDistance = std::max(LOCAL_SHADOW_TELEPORT_DISTANCE, entry.radius * LOCAL_SHADOW_TELEPORT_RADIUS_FRACTION);
 		const bool teleported = caster->lastRenderedFrame != 0 &&
 		                        caster->renderedPosition.GetSquaredDistance(position) > teleportDistance * teleportDistance;
@@ -228,6 +229,7 @@ bool LightLimitFix::TrackLocalShadowCasters()
 
 		caster->lastSeenFrame = frame;
 		caster->position = position;
+		caster->pinned = entry.pinned;
 		caster->rotation = entry.rotation;
 		caster->radius = entry.radius;
 		caster->hidden = entry.hidden;
@@ -400,6 +402,19 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 		localShadowAllowed.push_back(localShadowCasters[order[i]].light);
 
 	localShadowSelecting = true;
+}
+
+RE::NiLight* LightLimitFix::PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved)
+{
+	if (!localShadowSelecting || !a_light)
+		return nullptr;
+	auto* caster = FindLocalShadowCaster(a_light);
+	auto* niLight = a_light->light.get();
+	if (!caster || !caster->pinned || !niLight || niLight != caster->niLight)
+		return nullptr;
+	a_saved = niLight->world.translate;
+	niLight->world.translate = caster->position;
+	return niLight;
 }
 
 bool LightLimitFix::FilterLocalShadowCaster(RE::BSShadowLight* a_light, const RE::NiCamera* a_camera, bool a_result)
@@ -675,7 +690,7 @@ void LightLimitFix::CopyLocalShadowMaps()
 		if (!localShadowCacheSlots)
 			return;
 	} else {
-		EnsureLocalShadowResources(depthStencil.texture);
+		EnsureLocalShadowResources(REX::W32::AsReal(depthStencil.texture));
 		if (!localShadowCache || !localShadowBuffer || (!localShadowDirectCopy && (!localShadowCopyCS || !localShadowCopyCB)))
 			return;
 	}
@@ -1000,12 +1015,22 @@ void LightLimitFix::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)
 
 bool LightLimitFix::Hooks::BSShadowParabolicLight_UpdateCamera::thunk(RE::BSShadowLight* This, const RE::NiCamera* a_camera)
 {
+	auto& lightLimitFix = globals::features::lightLimitFix;
+	RE::NiPoint3 saved;
+	auto* pinned = lightLimitFix.PinLocalShadowOrigin(This, saved);
 	const bool result = func(This, a_camera);
-	return globals::features::lightLimitFix.FilterLocalShadowCaster(This, a_camera, result);
+	if (pinned)
+		pinned->world.translate = saved;
+	return lightLimitFix.FilterLocalShadowCaster(This, a_camera, result);
 }
 
 bool LightLimitFix::Hooks::BSShadowFrustumLight_UpdateCamera::thunk(RE::BSShadowLight* This, const RE::NiCamera* a_camera)
 {
+	auto& lightLimitFix = globals::features::lightLimitFix;
+	RE::NiPoint3 saved;
+	auto* pinned = lightLimitFix.PinLocalShadowOrigin(This, saved);
 	const bool result = func(This, a_camera);
-	return globals::features::lightLimitFix.FilterLocalShadowCaster(This, a_camera, result);
+	if (pinned)
+		pinned->world.translate = saved;
+	return lightLimitFix.FilterLocalShadowCaster(This, a_camera, result);
 }

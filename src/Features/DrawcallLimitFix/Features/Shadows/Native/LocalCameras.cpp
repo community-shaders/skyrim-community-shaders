@@ -8,6 +8,8 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Features/LightLimitFix.h"
+#include "Globals.h"
 
 #include <algorithm>
 #include <array>
@@ -165,10 +167,19 @@ namespace DCLF::Features::Shadows::Native
 				a_node.Update(data);
 			}
 
-			/** @brief Puts a camera at the light: its world rotation and position become the camera's local ones. */
-			void PlaceAtLight(RE::NiCamera& a_camera, const RE::NiLight& a_light)
+			/** @brief Where the light's shadow is drawn from: a flickering light's rest position while Light Limit Fix caches local shadows (its PinLocalShadowOrigin), else the light. */
+			RE::NiPoint3 ShadowOrigin(const RE::NiLight& a_light)
 			{
-				a_camera.local.translate = a_light.world.translate;
+				RE::NiPoint3 origin = a_light.world.translate;
+				if (const auto& lightLimitFix = globals::features::lightLimitFix; lightLimitFix.loaded && lightLimitFix.IsLocalShadowCacheActive())
+					LightLimitFix::GetShadowRestPosition(const_cast<RE::NiLight&>(a_light), origin);
+				return origin;
+			}
+
+			/** @brief Puts a camera at the light: its world rotation and its shadow's origin become the camera's local ones. */
+			void PlaceAtLight(RE::NiCamera& a_camera, const RE::NiLight& a_light, const RE::NiPoint3& a_origin)
+			{
+				a_camera.local.translate = a_origin;
 				a_camera.local.rotate = a_light.world.rotate;
 			}
 
@@ -176,12 +187,12 @@ namespace DCLF::Features::Shadows::Native
 			 * @brief The lodDimmer both UpdateCameras leave: unchanged for a culled light, else 1, or 0 with the light culled when its lodFade
 			 * distance is past the cutoff. Each class sums the squared distance in its own order.
 			 */
-			void ApplyLodFade(RE::BSShadowLight& a_light, const RE::NiCamera& a_view, const RE::NiLight& a_niLight, bool a_frustumOrder)
+			void ApplyLodFade(RE::BSShadowLight& a_light, const RE::NiCamera& a_view, const RE::NiLight& a_niLight, const RE::NiPoint3& a_origin, bool a_frustumOrder)
 			{
 				if (a_light.frustrumCull == kCulled)
 					return;
 				float dimmer = 1.0f;
-				if (a_light.lodFade && DCLF::ShadowCameras::LodFaded(a_view, a_niLight.world.translate, LightRadius(a_niLight), a_frustumOrder)) {
+				if (a_light.lodFade && DCLF::ShadowCameras::LodFaded(a_view, a_origin, LightRadius(a_niLight), a_frustumOrder)) {
 					a_light.frustrumCull = kCulled;
 					dimmer = 0.0f;
 				}
@@ -225,10 +236,11 @@ namespace DCLF::Features::Shadows::Native
 				// The engine reads both without a check. A missing one would crash it; here the light stays culled.
 				if (!niLight || descriptors.empty() || (At<std::uint8_t>(niLight, kObjectFlags) & 1))
 					return false;
+				const auto origin = ShadowOrigin(*niLight);
 				auto& descriptor = descriptors[0];
 				if (a_light.dynamic && descriptor.camera) {
 					auto& camera = *descriptor.camera;
-					PlaceAtLight(camera, *niLight);
+					PlaceAtLight(camera, *niLight, origin);
 					const auto& spot = a_light.GetShadowFrustumLightRuntimeData();
 					RE::NiFrustum frustum = CameraData(camera).viewFrustum;
 					frustum.fNear = spot.nearDistance;
@@ -249,7 +261,7 @@ namespace DCLF::Features::Shadows::Native
 				if (a_inView)
 					*a_inView = inView;
 				a_light.frustrumCull = inView || a_inView ? kNotCulled : kCulled;
-				ApplyLodFade(a_light, a_viewCamera, *niLight, true);
+				ApplyLodFade(a_light, a_viewCamera, *niLight, origin, true);
 				return a_light.frustrumCull != kCulled;
 			}
 
@@ -261,16 +273,17 @@ namespace DCLF::Features::Shadows::Native
 				auto& descriptors = data.shadowmapDescriptors;
 				if (!niLight || descriptors.empty() || (At<std::uint8_t>(niLight, kObjectFlags) & 1))
 					return false;
+				const auto origin = ShadowOrigin(*niLight);
 				const bool twoSided = a_light.shadowMapCount == 2 && descriptors.size() >= 2;
 				if (a_light.dynamic) {
 					if (auto* front = descriptors[0].camera.get()) {
-						PlaceAtLight(*front, *niLight);
+						PlaceAtLight(*front, *niLight, origin);
 						UpdateNode(*front);
 					}
 					if (twoSided && descriptors[1].camera) {
 						// The back hemisphere looks the same way with its up axis (rotation column 1) flipped.
 						auto& back = *descriptors[1].camera;
-						back.local.translate = niLight->world.translate;
+						back.local.translate = origin;
 						const auto& m = niLight->world.rotate.entry;
 						auto& r = back.local.rotate.entry;
 						for (std::uint32_t row = 0; row < 3; ++row) {
@@ -290,13 +303,12 @@ namespace DCLF::Features::Shadows::Native
 				// A BSMultiBoundSphere at the light, tested against the planes NiCullingProcess::SetFrustum builds from the view camera.
 				DCLF::ShadowCameras::Planes planes;
 				DCLF::ShadowCameras::FrustumPlanes(CameraData(a_viewCamera).viewFrustum, a_viewCamera.world, planes);
-				const auto& position = niLight->world.translate;
-				const float centre[3] = { position.x, position.y, position.z };
+				const float centre[3] = { origin.x, origin.y, origin.z };
 				const bool inView = DCLF::ShadowCameras::SphereInside(centre, LightRadius(*niLight), planes);
 				if (a_inView)
 					*a_inView = inView;
 				a_light.frustrumCull = inView || a_inView ? kNotCulled : kCulled;
-				ApplyLodFade(a_light, a_viewCamera, *niLight, false);
+				ApplyLodFade(a_light, a_viewCamera, *niLight, origin, false);
 				return a_light.frustrumCull != kCulled;
 			}
 
