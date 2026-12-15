@@ -70,6 +70,8 @@ namespace RenderGraph::Engine::Targets
 			UnbackedColour{ RT::kSAO_TEMP_BLUR, "none: the SAO blur draws into ImageSpace::SAOBlurTemp" },
 			UnbackedColour{ RT::kTEMPORAL_AA_ACCUMULATION_1, "the engine's clear at a TAA reset only (dropped); TAA's history is ImageSpace::TAAHistory0/1" },
 			UnbackedColour{ RT::kTEMPORAL_AA_ACCUMULATION_2, "the engine's clear at a TAA reset only (dropped); TAA's history is ImageSpace::TAAHistory0/1" },
+			UnbackedColour{ RT::kTEMPORAL_AA_UI_ACCUMULATION_1, "the engine's clears only (dropped); TAA's UI form keeps its history in ImageSpace::TAAHistory0/1" },
+			UnbackedColour{ RT::kTEMPORAL_AA_UI_ACCUMULATION_2, "the engine's clears only (dropped); TAA's UI form keeps its history in ImageSpace::TAAHistory0/1" },
 			UnbackedColour{ RT::kIMAGESPACE_TEMP_COPY2, "none: the post chain works in place, with ImageSpace::LdrScratch for its copies" },
 			UnbackedColour{ RT::kGETHIT_BUFFER, "none: the get-hit step draws into ImageSpace::GetHitA/B" },
 			UnbackedColour{ RT::kGETHIT_BLURSWAP, "none: the get-hit step draws into ImageSpace::GetHitSwap" },

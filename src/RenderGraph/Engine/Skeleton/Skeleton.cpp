@@ -770,7 +770,8 @@ namespace RenderGraph::Engine::Skeleton
 				if (!Targets::Unbacked(Targets::Colour(index)))
 					targets.push_back({ Kind::Colour, index, 0 });
 			for (const auto index : kMoreColourTargets)
-				targets.push_back({ Kind::Colour, index, 0 });
+				if (!Targets::Unbacked(Targets::Colour(index)))
+					targets.push_back({ Kind::Colour, index, 0 });
 			const auto& depths = renderer->GetDepthStencilData().depthStencils;
 			for (const auto index : kDepthTargets) {
 				for (std::uint32_t slice = 0; slice < kDepthSlices; ++slice) {
