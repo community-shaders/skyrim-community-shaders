@@ -711,13 +711,19 @@ namespace TreeShapes
 			const auto overlaps = [](const Piece& a_a, const Piece& a_b) {
 				return a_a.minX <= a_b.maxX && a_b.minX <= a_a.maxX && a_a.minY <= a_b.maxY && a_b.minY <= a_a.maxY;
 			};
-			// Cells about as wide as most pieces: big pieces then cover a few cells, not dozens, and small leaves
-			// still get small cells
-			std::vector<float> widths(pieces.size());
-			std::ranges::transform(pieces, widths.begin(), [](const Piece& a_piece) { return std::max(a_piece.maxX - a_piece.minX, a_piece.maxY - a_piece.minY); });
+			// Cells about as wide as most gridded pieces: big pieces then cover a few cells, not dozens, and small
+			// leaves still get small cells. Pieces wider than a tree stay out of the grid, so they do not count.
+			const float maxPieceWidth = kMaxTreeWidth * crownRadius;
+			const auto widthOf = [](const Piece& a_piece) { return std::max(a_piece.maxX - a_piece.minX, a_piece.maxY - a_piece.minY); };
+			std::vector<float> widths;
+			widths.reserve(pieces.size());
+			for (const auto& piece : pieces) {
+				if (const float width = widthOf(piece); width <= maxPieceWidth)
+					widths.push_back(width);
+			}
 			const auto typicalWidth = widths.begin() + widths.size() * 9 / 10;
 			std::ranges::nth_element(widths, typicalWidth);
-			const float groupCell = std::max(std::clamp(widths.empty() ? 0.0f : *typicalWidth, kGroupCell * crownRadius, kMaxTreeWidth * crownRadius), 1.0f);
+			const float groupCell = std::max(std::clamp(widths.empty() ? 0.0f : *typicalWidth, kGroupCell * crownRadius, maxPieceWidth), 1.0f);
 			const auto groupCellOf = [groupCell](float a_value) { return static_cast<int>(std::floor(a_value / groupCell)); };
 			std::unordered_map<int64_t, std::vector<uint32_t>> cells;
 			std::vector<uint32_t> widePieces;
@@ -725,7 +731,7 @@ namespace TreeShapes
 			std::vector<uint32_t> seenBy(pieces.size(), UINT32_MAX);
 			for (uint32_t a = 0; a < pieces.size(); ++a) {
 				const auto& pa = pieces[a];
-				if (std::max(pa.maxX - pa.minX, pa.maxY - pa.minY) > kMaxTreeWidth * crownRadius) {
+				if (widthOf(pa) > maxPieceWidth) {
 					widePieces.push_back(a);
 					continue;
 				}
