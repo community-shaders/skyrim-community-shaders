@@ -42,9 +42,6 @@ namespace ORGPostChain
 			return *globals::features::postProcessing.GetPipelineFeature<LocalExposure>(PostProcessing::FeaturePipelineIndex::LocalExposure);
 		}
 
-		/** @brief Every level the pyramid can use. A small image uses fewer, and the rest go unused. */
-		constexpr UINT kLevels = LocalExposure::s_BlurMip + 1;
-
 		/** @brief The sizes one build was made for: kMAIN's, and the blurred level's. */
 		struct Sizes
 		{
@@ -64,20 +61,6 @@ namespace ORGPostChain
 				gridHeight = (height + LocalExposure::s_GridTileSize - 1) / LocalExposure::s_GridTileSize;
 			}
 		};
-
-		D3D11_TEXTURE2D_DESC LuminanceDesc(UINT a_width, UINT a_height)
-		{
-			D3D11_TEXTURE2D_DESC desc{};
-			desc.Width = (std::max)(1u, a_width);
-			desc.Height = (std::max)(1u, a_height);
-			desc.MipLevels = 1;
-			desc.ArraySize = 1;
-			desc.Format = kLuminanceFormat;
-			desc.SampleDesc = { 1, 0 };
-			desc.Usage = D3D11_USAGE_DEFAULT;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-			return desc;
-		}
 
 		D3D11_TEXTURE3D_DESC GridDesc(UINT a_width, UINT a_height, UINT a_depth)
 		{
@@ -111,8 +94,9 @@ namespace ORGPostChain
 
 		/**
 		* @brief LocalExposure::Draw on the graph. Each pyramid level is its own texture the size of that D3D11 mip, so every pass reads
-		* and writes whole textures. All are transient, declared on the display size, and one texel while the effect is off.
-		* Composite reads three of them by name.
+		* and writes whole textures. The levels and blurs are the build's transients, aliased with the chain's other images: each frame
+		* rebuilds them from its colour, and Composite reads them in the same build. The grid is declared on the display size, one
+		* texel while the effect is off. Composite reads three of them by name.
 		*/
 		class LocalExposureEffect final : public Effect
 		{
@@ -129,21 +113,6 @@ namespace ORGPostChain
 					const auto display = a_in.Get(Vars::DisplaySize());
 					return Sizes(display.width, display.height);
 				};
-				levels.clear();
-				for (UINT mip = 0; mip < kLevels; ++mip) {
-					levels.push_back(DeclareTexture2D(std::format("PostProcessing::LocalExposure::LogLuminance{}", mip), dependencies,
-						[sizesOf, mip](const Inputs& a_in) {
-							const auto sizes = sizesOf(a_in);
-							return LuminanceDesc((std::max)(sizes.width >> mip, 1u), (std::max)(sizes.height >> mip, 1u));
-						},
-						options, exists()));
-				}
-				const auto blurDesc = [sizesOf](const Inputs& a_in) {
-					const auto sizes = sizesOf(a_in);
-					return LuminanceDesc(sizes.blurWidth, sizes.blurHeight);
-				};
-				blurTemp = DeclareTexture2D("PostProcessing::LocalExposure::BlurTemp", dependencies, blurDesc, options, exists());
-				blurred = DeclareTexture2D("PostProcessing::LocalExposure::BlurredLuminance", dependencies, blurDesc, options, exists());
 				grid = DeclareTexture3D("PostProcessing::LocalExposure::LuminanceGrid", dependencies,
 					[sizesOf](const Inputs& a_in) {
 						const auto sizes = sizesOf(a_in);
@@ -173,18 +142,22 @@ namespace ORGPostChain
 						return nullptr;
 					}
 				}
-				const bool declared = levels.size() == kLevels && std::ranges::all_of(levels, [](const auto& a_level) { return a_level && *a_level; }) && blurTemp &&
-				                      *blurTemp && blurred && *blurred && grid && *grid;
-				if (!declared) {
+				if (!grid || !*grid) {
 					a_builder.Fail("its textures could not be made");
 					return nullptr;
 				}
 				// The sizes come from the build's shape, which the declared extents follow at the same revision.
 				const Sizes sizes(shape.width, shape.height);
+				std::vector<Image> levels;
 				for (UINT mip = 0; mip <= sizes.blurMip; ++mip)
-					a_builder.Register(*levels[mip]);
-				a_builder.Register(*blurTemp);
-				a_builder.Register(*blurred);
+					levels.push_back(a_builder.CreateImage(std::format("PostProcessing::LocalExposure::LogLuminance{}", mip), kLuminanceFormat,
+						D3D11_BIND_UNORDERED_ACCESS, (std::max)(sizes.width >> mip, 1u), (std::max)(sizes.height >> mip, 1u)));
+				const auto blurTemp = a_builder.CreateImage("PostProcessing::LocalExposure::BlurTemp", kLuminanceFormat, D3D11_BIND_UNORDERED_ACCESS,
+					sizes.blurWidth, sizes.blurHeight);
+				const auto blurred = a_builder.CreateImage("PostProcessing::LocalExposure::BlurredLuminance", kLuminanceFormat, D3D11_BIND_UNORDERED_ACCESS,
+					sizes.blurWidth, sizes.blurHeight);
+				if (a_builder.Failed())
+					return nullptr;
 				a_builder.Register(*grid);
 
 				auto programs = LoadPrograms(a_builder);
@@ -199,30 +172,30 @@ namespace ORGPostChain
 
 				a_builder.Dispatch({ .name = "setup",
 					.program = std::move(programs.setup),
-					.bindings = bindings(Bind::Srv(a_builder.Current()), Bind::Unused(), Bind::Uav(*levels[0]), Bind::Unused()),
+					.bindings = bindings(Bind::Srv(a_builder.Current()), Bind::Unused(), Bind::Uav(levels[0]), Bind::Unused()),
 					.groups = { Groups8(sizes.width), Groups8(sizes.height), 1 } });
 				for (std::uint32_t mip = 1; mip <= sizes.blurMip; ++mip) {
 					a_builder.Dispatch({ .name = std::format("pyramid{}", mip),
 						.program = programs.downsample,
-						.bindings = bindings(Bind::Unused(), Bind::Srv(*levels[mip - 1]), Bind::Uav(*levels[mip]), Bind::Unused()),
+						.bindings = bindings(Bind::Unused(), Bind::Srv(levels[mip - 1]), Bind::Uav(levels[mip]), Bind::Unused()),
 						.groups = { Groups8(DispatchSize(sizes.width, mip)), Groups8(DispatchSize(sizes.height, mip)), 1 } });
 				}
 				a_builder.Dispatch({ .name = "blur-horizontal",
 					.program = std::move(programs.blurHorizontal),
-					.bindings = bindings(Bind::Unused(), Bind::Srv(*levels[sizes.blurMip]), Bind::Uav(*blurTemp), Bind::Unused()),
+					.bindings = bindings(Bind::Unused(), Bind::Srv(levels[sizes.blurMip]), Bind::Uav(blurTemp), Bind::Unused()),
 					.groups = { Groups8(sizes.blurWidth), Groups8(sizes.blurHeight), 1 } });
 				a_builder.Dispatch({ .name = "blur-vertical",
 					.program = std::move(programs.blurVertical),
-					.bindings = bindings(Bind::Unused(), Bind::Srv(*blurTemp), Bind::Uav(*blurred), Bind::Unused()),
+					.bindings = bindings(Bind::Unused(), Bind::Srv(blurTemp), Bind::Uav(blurred), Bind::Unused()),
 					.groups = { Groups8(sizes.blurWidth), Groups8(sizes.blurHeight), 1 } });
 				a_builder.Dispatch({ .name = "grid",
 					.program = std::move(programs.grid),
-					.bindings = bindings(Bind::Unused(), Bind::Srv(*levels[0]), Bind::Unused(), Bind::Uav(*grid)),
+					.bindings = bindings(Bind::Unused(), Bind::Srv(levels[0]), Bind::Unused(), Bind::Uav(*grid)),
 					.groups = { sizes.gridWidth, sizes.gridHeight, 1 } });
 
-				a_builder.Publish(Published::kLogLuminance, ImageOf(*levels[0], kLuminanceFormat));
+				a_builder.Publish(Published::kLogLuminance, levels[0]);
 				a_builder.Publish(Published::kLuminanceGrid, ImageOf(*grid, kGridFormat));
-				a_builder.Publish(Published::kBlurredLuminance, ImageOf(*blurred, kLuminanceFormat));
+				a_builder.Publish(Published::kBlurredLuminance, blurred);
 				a_builder.PublishLatch(Published::kLocalExposureConstants, constants);
 				if (a_builder.Failed())
 					return nullptr;
@@ -246,9 +219,6 @@ namespace ORGPostChain
 					.grid = a_programs.Compute(kShader, words, {}, L"CSBuildLuminanceGrid") };
 			}
 
-			std::vector<RenderGraph::Frame::DeclaredTexture2D> levels;  // level 0 at the scene's size
-			RenderGraph::Frame::DeclaredTexture2D blurTemp;
-			RenderGraph::Frame::DeclaredTexture2D blurred;
 			RenderGraph::Frame::DeclaredTexture3D grid;
 			org::OwnedDescriptorBinding linearSampler, mirrorSampler;
 		};
