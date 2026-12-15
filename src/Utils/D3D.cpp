@@ -580,9 +580,10 @@ namespace Util
 		}
 
 		const std::wstring tmp = path.wstring().append(L".tmp");
+		std::error_code ignored;  // removing a leftover is best effort
 		if (const auto hr = SaveToDDSFile(image.GetImages(), image.GetImageCount(), image.GetMetadata(), DirectX::DDS_FLAGS_NONE, tmp.c_str()); FAILED(hr)) {
 			logger::error("SaveImageToFile: failed to save to file");
-			fs::remove(tmp);
+			fs::remove(tmp, ignored);
 			return hr;
 		}
 
@@ -591,15 +592,21 @@ namespace Util
 			fs::remove(path, ec);
 			if (ec) {
 				logger::error("SaveImageToFile: failed to remove existing file");
-				fs::remove(tmp);
+				fs::remove(tmp, ignored);
 				return HRESULT_FROM_WIN32(static_cast<DWORD>(ec.value()));
 			}
 			Util::RenameSerialized(tmp, path, ec);
 			if (ec) {
-				logger::error("SaveImageToFile: failed to rename {} onto {}: {} {} ({})", Util::WStringToString(tmp), Util::WStringToString(path.wstring()),
-					ec.value(), ec.message(), Util::UnderUsvfs() ? "under usvfs" : "no usvfs");
-				fs::remove(tmp);
-				return HRESULT_FROM_WIN32(static_cast<DWORD>(ec.value()));
+				logger::warn("SaveImageToFile: failed to rename {} onto {}: {} {} ({}); writing it in place", Util::WStringToString(tmp),
+					Util::WStringToString(path.wstring()), ec.value(), ec.message(), Util::UnderUsvfs() ? "under usvfs" : "no usvfs");
+				fs::remove(tmp, ignored);
+				// The temporary file could be written beside it, so the folder takes files: only the rename fails there.
+				if (const auto hr = SaveToDDSFile(image.GetImages(), image.GetImageCount(), image.GetMetadata(), DirectX::DDS_FLAGS_NONE, path.c_str()); FAILED(hr)) {
+					logger::error("SaveImageToFile: failed to write {}: {:08X}", Util::WStringToString(path.wstring()), static_cast<std::uint32_t>(hr));
+					// A partial file would be loaded at the next start.
+					fs::remove(path, ignored);
+					return hr;
+				}
 			}
 		}
 
