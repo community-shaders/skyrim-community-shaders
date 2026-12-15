@@ -106,7 +106,6 @@ public:
 
 	bool resetCapture[2] = { true, true };
 	bool cubemapValid[2] = {};
-	bool recompileFlag = false;
 	float previousHoursPassed = 0.0f;
 
 	enum class NextTask
@@ -175,8 +174,6 @@ public:
 				T("feature.dynamic_cubemaps.key_feature_3", "Enhanced water reflections with environmental details"),
 				T("feature.dynamic_cubemaps.key_feature_4", "Optimized cubemap inference and irradiance calculation") } };
 	};
-
-	virtual std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override;
 
 	/**
  * Indicates whether the feature applies shader defines to the given shader type.

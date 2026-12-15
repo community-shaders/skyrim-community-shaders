@@ -78,7 +78,8 @@ namespace SharedData
 	struct CubemapCreatorSettings
 	{
 		uint Enabled;
-		float3 pad0;
+		uint EnabledSSR;
+		uint2 pad0;
 
 		float4 CubemapColor;
 	};
