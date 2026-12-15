@@ -507,11 +507,12 @@ namespace RenderGraph::Engine::Native::RenderThread
 			payload->volumetricTarget = Global<const std::int32_t>(513720, 391674) == 0 ? 0x4D : 0x4F;
 		}
 		// The frame jobs, and the UI jobs' wait (SE 34551 / AE 35406, SE 68167 / AE 69516).
-		using FrameJobs = bool (*)(bool);
-		static REL::Relocation<FrameJobs> frameJobs{ REL::RelocationID(34551, 35406) };
+		// The first compares its whole argument with the serving thread's state (1: the frame jobs run).
+		using ServingStateIs = bool (*)(std::uint32_t);
+		static REL::Relocation<ServingStateIs> servingStateIs{ REL::RelocationID(34551, 35406) };
 		using WaitForJobTask = void (*)(std::uint32_t, std::uint32_t);
 		static REL::Relocation<WaitForJobTask> waitForJobTask{ REL::RelocationID(68167, 69516) };
-		if (frameJobs(true)) {
+		if (servingStateIs(1)) {
 			ZoneScopedN("CS.Native.GameFrame.JobWait");
 			const StallProbe::SlowScope slow("game frame: UI job wait");
 			const auto start = std::chrono::steady_clock::now();

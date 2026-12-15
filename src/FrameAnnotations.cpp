@@ -260,7 +260,7 @@ namespace FrameAnnotations
 
 	struct Main_RenderPlayerView
 	{
-		static void thunk(void* a1, bool a2, bool a3)
+		static void thunk(void* a1, std::uint32_t a2, bool a3)
 		{
 			globals::state->BeginPerfEvent("Player View");
 
