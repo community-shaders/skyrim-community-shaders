@@ -39,6 +39,7 @@
 #include "Features/WindFeature.h"
 #include "Wind.h"
 
+#include <optional>
 #include <unordered_map>
 
 namespace
@@ -815,12 +816,31 @@ struct BSInputDeviceManager_PollInputDevices
 
 namespace Hooks
 {
+	static bool ShouldSkipVRMapGrass(const RE::BSRenderPass* pass)
+	{
+		if (!pass || !pass->geometry || !pass->shader || pass->shader->shaderType != RE::BSShader::Type::Grass ||
+			!REL::Module::IsVR() || !globals::state)
+			return false;
+
+		// The map can open after Present. Share the first grass pass's
+		// decision across the render hooks and both eyes for this frame.
+		static thread_local std::optional<uint32_t> lastFrame;
+		static thread_local bool skip = false;
+		const auto frame = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
+		if (lastFrame != frame) {
+			const auto ui = globals::game::ui;
+			skip = ui && ui->IsMenuOpen(RE::MapMenu::MENU_NAME);
+			lastFrame = frame;
+		}
+		return skip;
+	}
+
 	template <int N>
 	struct BSBatchRenderer_RenderPassImmediately
 	{
 		static void thunk(RE::BSRenderPass* pass, uint32_t technique, bool alphaTest, uint32_t renderFlags)
 		{
-			if (globals::shaderCache->IsEnabled() && Feature::ShouldSkipRenderPassForFeatures(pass))
+			if (globals::shaderCache->IsEnabled() && (Feature::ShouldSkipRenderPassForFeatures(pass) || ShouldSkipVRMapGrass(pass)))
 				return;
 			func(pass, technique, alphaTest, renderFlags);
 		}
