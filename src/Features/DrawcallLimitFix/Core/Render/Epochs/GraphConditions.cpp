@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/ObjectPicture.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/BuildManager.h"
 #include "RenderGraph/Fatal.h"
@@ -103,6 +104,7 @@ namespace DCLF::Draws
 		// A pipeline change rebuilds DCLF's graphs. Frames keep the old ones until a Begin adopts a scene recorded on the new ones,
 		// with these conditions (its build state's). Entering or leaving an interior rebuilds the graph anyway.
 		next.cpuPipeline = CpuPipelineForCell(toggles, next.interior);
+		next.objectPicture = !next.cpuPipeline && Diagnostics::ObjectPicture::Wanted();
 		// The GPU-driven graph draws the forward families on the CPU pipeline's forward sites, recorded at execution after the commit.
 		if (!next.cpuPipeline) {
 			const auto& runtime = RenderGraphRuntime::Get();
@@ -113,8 +115,8 @@ namespace DCLF::Draws
 		}
 		if (next == *requested)
 			return;
-		logger::info("[DCLF] graph conditions: {} cell, {}, {} pipeline; the graph is rebuilt", next.interior ? "interior" : "exterior",
-				next.twoPassOcclusion ? "two-pass occlusion" : "no occlusion pass (portal and frustum culling)", next.cpuPipeline ? "CPU" : "GPU");
+		logger::info("[DCLF] graph conditions: {} cell, {}, {} pipeline{}; the graph is rebuilt", next.interior ? "interior" : "exterior",
+			next.twoPassOcclusion ? "two-pass occlusion" : "no occlusion pass (portal and frustum culling)", next.cpuPipeline ? "CPU" : "GPU", next.objectPicture ? ", with a capture's object picture" : "");
 		// Set the external epochs before the build the change requests. Running graphs keep the list they were built with.
 		// A native host submits the sites' epochs itself, so none is external there.
 		if (next.cpuPipeline != requested->cpuPipeline) {

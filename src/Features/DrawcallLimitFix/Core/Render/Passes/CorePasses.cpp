@@ -5,13 +5,14 @@
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesScatter.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/IndexPoolPass.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesScatter.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
+#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/ObjectPicture.h"
 
 namespace DCLF::Draws
 {
@@ -170,6 +171,7 @@ namespace DCLF::Draws
 			// The diagnostics' anchors.
 			{ .key = "diag.before-colour", .emit = &EmitDiagnostics<DiagPoint::kBeforeColour> },
 			{ .key = "diag.after-colour", .emit = &EmitDiagnostics<DiagPoint::kAfterColour> },
+			{ .key = "diag.object-picture", .emit = &Diagnostics::ObjectPicture::Emit },
 			{ .key = "diag.after-depth", .emit = &EmitDiagnostics<DiagPoint::kAfterDepth> },
 		};
 	}

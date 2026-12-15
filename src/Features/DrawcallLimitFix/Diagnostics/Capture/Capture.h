@@ -18,6 +18,8 @@
 // holds a shadows folder: the sun trace's rows (the cascades' fit and their maps' draws against what the mask reads), three
 // shots of the shadow mask that show both sun cascades' maps and name a caster flattened across one, the object slot table and
 // the frame's rows and palettes checked against the engine (Features/ShadowMask/SunWatch.cpp; tools/dclf-capture-shadows.py).
+// mesh/ holds an object picture of one frame (which draw and triangle made each pixel), the checks of every mesh it draws against
+// what the engine gave, and those meshes' histories (Diagnostics/MeshCapture/MeshCapture.h, tools/read-mesh-capture.py).
 // In a cell with a portal graph with rooms, portals.txt holds one portal dump of the main camera's walk with every root's line,
 // and the room placements of the player's cell (Features/Portals/Diagnostics/PortalCapture.h). portals/ holds the window's portal
 // history, a row per frame: the walks, the drawn views against them, the roots each frame's programs culled in the drawn view, the
