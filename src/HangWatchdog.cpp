@@ -25,7 +25,6 @@ namespace HangWatchdog
 		std::atomic<bool> started{ false };   // Start ran
 		std::atomic<bool> watching{ false };  // its settings are read: the beats count
 		std::atomic<std::uint64_t> lastBeat{ 0 };  // GetTickCount64 at the last Present; 0 before the first after Start
-		std::atomic<std::uint64_t> beats{ 0 };
 		std::atomic<std::uint32_t> renderThread{ 0 };  // the thread of the last Present
 		std::uint64_t thresholdMs = kDefaultSeconds * 1000;
 		std::atomic<std::uint64_t> progressEvents{ 0 };  // loading progress: cells attached, NoteProgress calls
@@ -65,13 +64,15 @@ namespace HangWatchdog
 			return text;
 		}
 
-		bool GameHasForeground()
+		/**
+		 * @brief Main::SetActive(false), which a lost foreground causes unless bAlwaysActive is on: the engine's message loop then
+		 * sleeps instead of updating and drawing. The foreground alone does not tell: the game draws without it under bAlwaysActive,
+		 * and a loading screen draws on the serving thread either way.
+		 */
+		bool EngineDeactivated()
 		{
-			const auto window = GetForegroundWindow();
-			DWORD process = 0;
-			if (window)
-				GetWindowThreadProcessId(window, &process);
-			return process == GetCurrentProcessId() && !IsIconic(window);
+			const auto* main = RE::Main::GetSingleton();
+			return main && !main->GetRuntimeData().gameActive;
 		}
 
 		/** @brief Deletes all but the newest kKeptReports hang reports beside the log. */
@@ -211,9 +212,8 @@ namespace HangWatchdog
 			SetThreadDescription(GetCurrentThread(), L"CS hang watchdog");
 			int reports = 0;
 			bool stalled = false;  // the current stall was reported (or found, past the report limit)
-			bool rendersUnfocused = false;
-			std::uint64_t lastBeats = 0, lastMinuteLogged = 0;
-			std::uint64_t lastProgress = Progress(), lastProgressTick = 0;
+			std::uint64_t lastMinuteLogged = 0;
+			std::uint64_t lastProgress = Progress(), lastProgressTick = 0, lastDeactivatedTick = 0;
 			for (;;) {
 				std::this_thread::sleep_for(std::chrono::seconds(1));
 				// Shader compiles and loading progress count as beats: a cold shader cache or a long load is not a hang. A load that
@@ -222,15 +222,13 @@ namespace HangWatchdog
 					lastProgress = progress;
 					lastProgressTick = GetTickCount64();
 				}
-				const auto beat = (std::max)(lastBeat.load(std::memory_order_acquire), lastProgressTick);
+				// A deactivated game is not expected to present, and its first frames back can be slow: the stall counts from when
+				// it is active again.
+				if (EngineDeactivated())
+					lastDeactivatedTick = GetTickCount64();
+				const auto beat = (std::max)({ lastBeat.load(std::memory_order_acquire), lastProgressTick, lastDeactivatedTick });
 				if (lastBeat.load(std::memory_order_acquire) == 0)
 					continue;
-				const auto count = beats.load(std::memory_order_relaxed);
-				const bool foreground = GameHasForeground();
-				// Presents while another window has the foreground: this game keeps rendering unfocused, so a stall then is a hang too.
-				if (!foreground && count != lastBeats)
-					rendersUnfocused = true;
-				lastBeats = count;
 				const auto now = GetTickCount64();
 				const auto stalledMs = now > beat ? now - beat : 0;
 				if (stalledMs < thresholdMs) {
@@ -240,7 +238,7 @@ namespace HangWatchdog
 					}
 					continue;
 				}
-				if ((!foreground && !rendersUnfocused) || IsDebuggerPresent())
+				if (IsDebuggerPresent())
 					continue;
 				if (stalled) {
 					// Still stuck: one line a minute, so the log shows how long.
@@ -305,7 +303,6 @@ namespace HangWatchdog
 #endif
 		// Every beat: a loading screen presents from one of the engine's job threads, the game from its main thread.
 		renderThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
-		beats.fetch_add(1, std::memory_order_relaxed);
 		lastBeat.store(now, std::memory_order_release);
 #if !defined(CS_RELEASE_PROFILE)
 		if (testHangAt && now >= testHangAt) {
