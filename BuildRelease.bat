@@ -15,14 +15,15 @@ if NOT "%~2" == "" (
 )
 
 echo Running build preset %preset% (configure preset %configpreset%)
-if "%preset%" == "ALL" echo TIP: use 'BuildDevFast.bat' for fast warm iteration (Ninja, no LTO, no packaging)
+if "%preset%" == "ALL" echo TIP: use 'BuildDevFast.bat' for fast warm iteration (no optimization, no packaging)
 
-rem Ninja presets need cl.exe on PATH; bootstrap the VS x64 environment via
-rem vswhere when invoked from a plain shell.
-if NOT "%configpreset%" == "Dev-Fast" goto :skipvsenv
+rem Clang and Ninja need Visual Studio's x64 environment (the Windows SDK and
+rem the standard library); set it up via vswhere when called from a plain shell.
 where cl >nul 2>&1
 if NOT ERRORLEVEL 1 goto :skipvsenv
-echo Locating Visual Studio for the Ninja toolchain...
+echo Locating Visual Studio...
+set "VSRANGE="
+if /I "%configpreset%" == "ALL-VS2022" set "VSRANGE=-version [17.0,18.0)"
 rem Read vswhere output via a temp file: a for /f backquote command mangles
 rem this quoted path (cmd /c quote-stripping; unquoted "(x86)" breaks parsing).
 set "VSINSTALL="
@@ -31,22 +32,24 @@ if not exist "%VSWHERE%" (
     echo ERROR: vswhere.exe not found; run from a VS x64 developer prompt instead
     exit /b 1
 )
-"%VSWHERE%" -latest -products * -property installationPath > "%TEMP%\cs_vsinstall.txt"
+"%VSWHERE%" -latest -products * %VSRANGE% -property installationPath > "%TEMP%\cs_vsinstall.txt"
 set /p VSINSTALL=<"%TEMP%\cs_vsinstall.txt"
 del "%TEMP%\cs_vsinstall.txt" >nul 2>&1
 if not defined VSINSTALL (
     echo ERROR: No Visual Studio installation found; run from a VS x64 developer prompt instead
     exit /b 1
 )
+rem vcvars64 points VCPKG_ROOT at Visual Studio's own vcpkg; yours comes first.
+set "USERVCPKG=%VCPKG_ROOT%"
 rem 2>&1: vcvars64 prints harmless stderr noise; failure is caught below.
 call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
 if %ERRORLEVEL% NEQ 0 (
     echo ERROR: failed to initialize VS x64 toolchain environment
     exit /b 1
 )
+if defined USERVCPKG set "VCPKG_ROOT=%USERVCPKG%"
 :skipvsenv
 
-rem Parallelize across projects too (MSBuild /m); Ninja is parallel by default.
 if not defined CMAKE_BUILD_PARALLEL_LEVEL set "CMAKE_BUILD_PARALLEL_LEVEL=%NUMBER_OF_PROCESSORS%"
 
 rem Complete builds require current Vulkan runtime outputs. Dev-Fast builds only
@@ -75,7 +78,7 @@ if not exist "build\%configpreset%\CMakeCache.txt" goto :configure
 rem A warm build configured before DXVK existed has no DLL staging rule. Refresh
 rem it once after build-dxvk.ps1 produces the runtime.
 if not exist "extern\dxvk\build\src\d3d11\dxvk_d3d11.dll" goto :build
-findstr /s /m /c:"stage-dxvk-dlls.ps1" "build\%configpreset%\*.vcxproj" "build\%configpreset%\build.ninja" "build\%configpreset%\cmake_install.cmake" >nul 2>&1
+findstr /s /m /c:"stage-dxvk-dlls.ps1" "build\%configpreset%\*.ninja" "build\%configpreset%\cmake_install.cmake" >nul 2>&1
 if errorlevel 1 (
     echo DXVK was built after the last configure; refreshing CMake staging rules
     goto :configure

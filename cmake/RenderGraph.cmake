@@ -115,7 +115,7 @@ set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/RenderGraph/Engine/T
 if(MSVC)
     foreach(_org_target IN ITEMS OpenRenderGraph BasicRHI)
         if(TARGET ${_org_target})
-            target_compile_options(${_org_target} PRIVATE /Z7)
+            target_compile_options(${_org_target} PRIVATE ${SC_DEBUG_INFO})
         endif()
     endforeach()
 endif()

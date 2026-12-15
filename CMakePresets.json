@@ -23,6 +23,7 @@
             "hidden": true,
             "cacheVariables": {
                 "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+                "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchains/clang-cl.cmake",
                 "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/ports/",
                 "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets/",
                 "VCPKG_TARGET_TRIPLET": "x64-windows-static-md-release",
@@ -30,53 +31,43 @@
             }
         },
         {
-            "name": "win64",
+            "name": "clang",
             "hidden": true,
-            "architecture": "x64",
-            "cacheVariables": {
-                "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL"
-            }
-        },
-        {
-            "name": "msvc",
-            "hidden": true,
-            "cacheVariables": {
-                "CMAKE_CXX_FLAGS": "/EHsc /MP $penv{CXXFLAGS}",
-                "CMAKE_CXX_FLAGS_RELEASE": "/O2 /Ob3 /DNDEBUG"
-            },
-            "generator": "Visual Studio 18 2026",
-            "vendor": {
-                "microsoft.com/VisualStudioSettings/CMake/1.0": {
-                    "intelliSenseMode": "windows-msvc-x64",
-                    "enableMicrosoftCodeAnalysis": true,
-                    "enableClangTidyCodeAnalysis": true
-                }
-            }
-        },
-        {
-            "name": "ninja",
-            "hidden": true,
-            "generator": "Ninja",
             "architecture": {
                 "value": "x64",
                 "strategy": "external"
             },
             "cacheVariables": {
                 "CMAKE_CXX_FLAGS": "/EHsc $penv{CXXFLAGS}",
-                "CMAKE_BUILD_TYPE": "Release",
-                "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
-                "CMAKE_EXE_LINKER_FLAGS": "/machine:x64"
+                "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL"
+            },
+            "vendor": {
+                "microsoft.com/VisualStudioSettings/CMake/1.0": {
+                    "intelliSenseMode": "windows-clang-x64",
+                    "enableClangTidyCodeAnalysis": true
+                }
             }
         },
         {
             "name": "skyrim",
             "hidden": true,
-            "inherits": ["common", "vcpkg", "win64", "msvc"]
+            "generator": "Ninja Multi-Config",
+            "cacheVariables": {
+                "CMAKE_CONFIGURATION_TYPES": "Release;Debug",
+                "CMAKE_CXX_FLAGS_RELEASE": "/O2 /Ob3 /DNDEBUG"
+            },
+            "inherits": ["common", "vcpkg", "clang"]
         },
         {
             "name": "skyrim-ninja",
             "hidden": true,
-            "inherits": ["common", "vcpkg", "ninja"]
+            "generator": "Ninja",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            },
+            "inherits": ["common", "vcpkg", "clang"]
         },
         {
             "name": "ALL",
@@ -92,16 +83,8 @@
         },
         {
             "name": "ALL-VS2022",
-            "generator": "Visual Studio 17 2022",
-            "cacheVariables": {
-                "ENABLE_SKYRIM_AE": "ON",
-                "ENABLE_SKYRIM_SE": "ON",
-                "ENABLE_SKYRIM_VR": "ON",
-                "AUTO_PLUGIN_DEPLOYMENT": "OFF",
-                "COMMONLIB_PREBUILT_MULTICONFIG": "ON",
-                "VCPKG_APPLOCAL_DEPS": "OFF"
-            },
-            "inherits": "skyrim"
+            "description": "ALL with Visual Studio 2022's libraries: BuildRelease.bat takes that version's environment. LLVM 22 comes from elsewhere, see cmake/toolchains/clang-cl.cmake.",
+            "inherits": "ALL"
         },
         {
             "name": "ALL-DEBUG",
@@ -113,7 +96,7 @@
         },
         {
             "name": "Dev-Fast",
-            "description": "Fast dev iteration: Ninja, no LTO, /Od, /Z7, incremental link, full PDB. Never ship these binaries.",
+            "description": "Fast dev iteration: Ninja, no LTO, /Od, full PDB. Never ship these binaries.",
             "cacheVariables": {
                 "ENABLE_SKYRIM_AE": "ON",
                 "ENABLE_SKYRIM_SE": "ON",
@@ -132,8 +115,18 @@
             "inherits": "skyrim-ninja"
         },
         {
+            "name": "csbuild",
+            "inherits": "Dev-Fast",
+            "description": "The build graph and generated files for csbuild's remote Linux builders, which compile it with the same Clang",
+            "cacheVariables": {
+                "CMAKE_DISABLE_PRECOMPILE_HEADERS": "ON",
+                "AFTERMATH": "OFF",
+                "SC_UNITY_BUILD": "OFF"
+            }
+        },
+        {
             "name": "PR",
-            "description": "CI builds for pull requests: mild optimization (/O2, no LTO), no compile-time debug info (public-symbols PDB only). Roughly halves CI build time vs the LTCG shipping path.",
+            "description": "CI builds for pull requests: /O2 without LTO, no compile-time debug info (public-symbols PDB only)",
             "inherits": "ALL",
             "cacheVariables": {
                 "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "OFF",
@@ -144,7 +137,7 @@
         },
         {
             "name": "Release",
-            "description": "The release profile: ALL's LTCG build with DCLF's extra diagnostics, DevBench, NvPerf and SPIR-V debug info off, Tracy on demand, and the test builds' crash diagnostics (Aftermath, DXVK_DEBUG=hang by default)",
+            "description": "The release profile: ALL's build with DCLF's extra diagnostics, DevBench, NvPerf and SPIR-V debug info off, Tracy on demand, and the test builds' crash diagnostics (Aftermath, DXVK_DEBUG=hang by default)",
             "inherits": "ALL",
             "cacheVariables": {
                 "CS_RELEASE_PROFILE": "ON",
@@ -180,7 +173,7 @@
         },
         {
             "name": "ALL-VS2022",
-            "description": "Same as ALL but using Visual Studio 17 2022 toolchain",
+            "description": "Same as ALL with Visual Studio 2022's libraries",
             "configurePreset": "ALL-VS2022",
             "configuration": "Release",
             "targets": ["Package-AIO-Manual"]
@@ -214,7 +207,7 @@
         },
         {
             "name": "PR",
-            "description": "CI build for pull requests: mildly optimized package without LTCG or full debug info",
+            "description": "CI build for pull requests: mildly optimized package without LTO or full debug info",
             "configurePreset": "PR",
             "configuration": "Release",
             "targets": ["Package-AIO-Manual"]

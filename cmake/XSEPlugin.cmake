@@ -52,12 +52,7 @@ if(NOT DEFINED CACHE{CMAKE_INTERPROCEDURAL_OPTIMIZATION})
 endif()
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
 
-# Published CommonLib archives contain MSVC LTCG objects, which LLD cannot link.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    set(COMMONLIB_PREBUILT OFF CACHE BOOL "Use prebuilt CommonLibSSE" FORCE)
-else()
-    set(COMMONLIB_PREBUILT ON CACHE BOOL "Use prebuilt CommonLibSSE" FORCE)
-endif()
+set(COMMONLIB_PREBUILT ON CACHE BOOL "Use prebuilt CommonLibSSE" FORCE)
 set(COMMONLIB_PREBUILT_MULTICONFIG
     ON
     CACHE BOOL
@@ -103,7 +98,10 @@ if(MSVC)
         ${PROJECT_NAME}
         PRIVATE "$<$<CONFIG:DEBUG>:DEBUG>"
     )
+endif()
 
+if(MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set(SC_DEBUG_INFO /Z7)
     set(SC_DEBUG_OPTS "/fp:strict;/ZI;/Od;/Gy")
 
     # Dev path uses /Od (the recompiled TU's optimizer time dominates the edit
@@ -205,6 +203,70 @@ if(MSVC)
     endif()
 endif()
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # The global type hashes let the linker merge debug types without comparing them.
+    set(SC_DEBUG_INFO "/Z7;-gcodeview-ghash")
+
+    set(SC_DEBUG_OPTS "/fp:strict;${SC_DEBUG_INFO};/Od;/Gy")
+
+    # Not /fp:fast: clang-cl's drops every NaN and infinity check. This is the strict order of operations without errno, which
+    # also keeps the copies of engine arithmetic exact.
+    set(SC_RELEASE_OPTS "/fp:precise;/clang:-fno-math-errno;/Gy;/Gw;/GS-")
+    if(SC_DEVFAST_OPTS)
+        list(APPEND SC_RELEASE_OPTS /Od)
+    else()
+        list(APPEND SC_RELEASE_OPTS /O2)
+    endif()
+    # PR/CI: no compile-time debug info; the linker's /DEBUG below still emits a public-symbols-only PDB.
+    if(SC_COMPILE_PDB)
+        list(APPEND SC_RELEASE_OPTS ${SC_DEBUG_INFO})
+    endif()
+
+    target_compile_options(
+        "${PROJECT_NAME}"
+        PRIVATE
+            /W4
+            /WX
+            /permissive-
+            /Zc:__cplusplus
+            # Unlike MSVC, Clang compiles an intrinsic only where its instruction set is on. The plugin uses SSE4.1 without a
+            # check, and 64-bit Windows itself requires the 16-byte compare-exchange. Anything newer needs a check at run time
+            # and its own function or file.
+            -msse4.1
+            -mcx16
+            # CommonLib's prebuilt target passes MSVC's /Zc:preprocessor on.
+            -Wno-unused-command-line-argument
+            # Fields left out of a braced list have their default, and flat lists for nested aggregates are the house style.
+            -Wno-missing-field-initializers
+            -Wno-missing-braces
+            # Engine classes have bases with fields of their own. The Windows ABI lays them out as offsetof assumes.
+            -Wno-invalid-offsetof
+            # T() returns the translated text of a printf format.
+            -Wno-format-security
+            # Upstream's code is written against MSVC's warnings, which leave these patterns out.
+            -Wno-sign-compare
+            -Wno-switch
+            -Wno-logical-op-parentheses
+            -Wno-unused-const-variable
+            -Wno-unused-but-set-variable
+            -Wno-unused-lambda-capture
+            -Wno-nonportable-include-path
+            -Wno-microsoft-exception-spec
+            "$<$<CONFIG:DEBUG>:${SC_DEBUG_OPTS}>"
+            "$<$<CONFIG:RELEASE>:${SC_RELEASE_OPTS}>"
+    )
+
+    # /DEBUG also in the PR builds: the $<TARGET_PDB_FILE> packaging rules need a PDB to exist.
+    target_link_options(
+        ${PROJECT_NAME}
+        PRIVATE
+            /WX
+            /INCREMENTAL:NO
+            /DEBUG:GHASH
+            "$<IF:$<OR:$<CONFIG:DEBUG>,$<BOOL:${SC_DEVFAST_OPTS}>>,/OPT:NOREF$<SEMICOLON>/OPT:NOICF,/OPT:REF$<SEMICOLON>/OPT:ICF>"
+    )
+endif()
+
 add_subdirectory(${CommonLibPath} ${CommonLibName} EXCLUDE_FROM_ALL)
 
 # Map Debug to Release imported location for the prebuilt CommonLibSSE target.
@@ -250,12 +312,3 @@ target_link_libraries(
 	CommonLibSSE::CommonLibSSE
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE fmt::fmt)
-
-if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    # clang-cl ignores some MSVC conformance flags and diagnoses Windows header casing.
-    target_compile_options(${PROJECT_NAME} PRIVATE
-        -Wno-unused-command-line-argument
-        -Wno-nonportable-include-path
-        -Wno-nonportable-system-include-path
-    )
-endif()
