@@ -139,6 +139,9 @@ float DiscMask(float2 screenPos)
 	{
 		// Chromatic aberration on input for ghosts
 		for (uint i = 0; i < (uint)NUM_GHOSTS; i++) {
+			if (!(ActiveGhostMask & (1u << i)))
+				continue;
+
 			float4 ghostColor = GhostColors[i];
 			float ghostScale = GetGhostScale(i);
 
