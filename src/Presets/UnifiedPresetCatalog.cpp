@@ -69,17 +69,22 @@ namespace
 		return std::ranges::contains(kDefaultPackIds, std::string_view(id));
 	}
 
+	/** @brief Whether every feature has its .ini on disk. Features are not loaded yet when packs are picked at boot. */
+	bool AreFeaturesInstalled(const std::vector<std::string>& shortNames)
+	{
+		std::error_code ec;
+		return std::ranges::all_of(shortNames, [&](const std::string& shortName) {
+			return std::filesystem::exists(Util::PathHelpers::GetFeatureIniPath(shortName), ec);
+		});
+	}
+
 	/** @brief A shipped default pack's manifest, or nullopt when the pack is absent or a required feature is not installed. */
 	std::optional<json> ReadAvailableDefaultPack(const std::string& packId)
 	{
 		auto manifest = UnifiedPresetCatalog::ReadPackManifest(Util::PathHelpers::GetUnifiedPackPath(packId));
-		if (manifest.empty())
+		if (manifest.empty() || !AreFeaturesInstalled(PackManifest::Read(manifest, packId).requiredFeatures))
 			return std::nullopt;
-		std::error_code ec;
-		const bool installed = std::ranges::all_of(PackManifest::Read(manifest, packId).requiredFeatures, [&](const std::string& shortName) {
-			return std::filesystem::exists(Util::PathHelpers::GetFeatureIniPath(shortName), ec);
-		});
-		return installed ? std::optional(std::move(manifest)) : std::nullopt;
+		return manifest;
 	}
 
 	/** @brief The Effects 11 preset id a pack switches to, read off the form of its id. */
@@ -971,7 +976,7 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::opt
 	std::vector<std::string> added;
 	bool seenChanged = false;
 	for (const auto& pack : packs) {
-		if (!pack.valid || !pack.hasBaseline || pack.HasReplaceablePayload() || !pack.compat.missingFeatures.empty() ||
+		if (!pack.valid || !pack.hasBaseline || pack.HasReplaceablePayload() || !AreFeaturesInstalled(pack.requiredFeatures) ||
 			pack.compat.versionGap == PresetCompatibility::VersionGap::Major || std::ranges::contains(defaultPacksSeen, pack.id))
 			continue;
 		defaultPacksSeen.push_back(pack.id);
@@ -1004,13 +1009,14 @@ void UnifiedPresetCatalog::AutoEnableNewBaselines(const json& defaults, std::opt
 				if (!feature->UsesMainSettings())
 					return false;
 				const auto shape = defaults.value(feature->GetName(), json::object());
-				const auto layered = [&](const std::string& first, const std::string& second) {
+				const auto layered = [&](std::span<const std::string> order) {
 					auto result = shape;
-					baselines->ApplyBaselines(feature->GetShortName(), result, first);
-					baselines->ApplyBaselines(feature->GetShortName(), result, second);
+					baselines->ApplyBaselines(feature->GetShortName(), result, order);
 					return result;
 				};
-				return layered(id, otherId) != layered(otherId, id);
+				const std::array idThenOther{ id, otherId };
+				const std::array otherThenId{ otherId, id };
+				return layered(idThenOther) != layered(otherThenId);
 			});
 		});
 	};
