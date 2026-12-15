@@ -88,11 +88,6 @@ option(
 
 add_compile_definitions(_UNICODE UNICODE)
 
-target_compile_definitions(
-    ${PROJECT_NAME}
-    PRIVATE "$<$<CONFIG:DEBUG>:DEBUG>"
-)
-
 # The global type hashes let the linker merge debug types without comparing them.
 set(SC_DEBUG_INFO "/Z7;-gcodeview-ghash")
 
