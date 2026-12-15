@@ -112,13 +112,9 @@ endif()
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/RenderGraph/Engine/Tripwire/ForeignDraws/SideDeviceD3D12.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # Debug info in the render-graph libraries, so hang and crash dumps name their frames and locals (they build without it).
-if(MSVC)
-    foreach(_org_target IN ITEMS OpenRenderGraph BasicRHI)
-        if(TARGET ${_org_target})
-            target_compile_options(${_org_target} PRIVATE ${SC_DEBUG_INFO})
-        endif()
-    endforeach()
-endif()
+foreach(_org_target IN ITEMS OpenRenderGraph BasicRHI)
+    target_compile_options(${_org_target} PRIVATE ${SC_DEBUG_INFO})
+endforeach()
 
 message(STATUS "Render graph: OpenRenderGraph from ${CS_ORG_ROOT}")
 
@@ -140,21 +136,12 @@ list(FILTER _cs_dclf_plugin_sources EXCLUDE REGEX "/SceneGraph\.cpp$")
 # The CPU cull's frustum kernels and CPU detection: ORGModuleServices' sphere cull. Its kernels get the plugin's floating-point and
 # optimisation options, so they build as they did inside the plugin.
 include("${CS_ORG_ROOT}/ORGModuleServices/cmake/SphereCull.cmake")
-if(MSVC)
-    target_compile_options(ORGSphereCull PRIVATE "$<$<CONFIG:DEBUG>:${SC_DEBUG_OPTS}>" "$<$<CONFIG:RELEASE>:${SC_RELEASE_OPTS}>")
-endif()
+target_compile_options(ORGSphereCull PRIVATE "$<$<CONFIG:DEBUG>:${SC_DEBUG_OPTS}>" "$<$<CONFIG:RELEASE>:${SC_RELEASE_OPTS}>")
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::SphereCull)
 # The CPU cull's paraboloid and portal kernels (Core/Render/Direct/CullSimd.h): each file built for its instruction set alone, without
 # the game's PCH (built for the baseline), and chosen at run time by what the CPU supports.
 set(_cs_dclf_simd ${CMAKE_SOURCE_DIR}/src/Features/DrawcallLimitFix/Core/Render/Direct)
-if(MSVC)
-    set(_cs_dclf_avx2 /arch:AVX2)
-    set(_cs_dclf_avx512 /arch:AVX512)
-else()
-    set(_cs_dclf_avx2 -mavx2)
-    set(_cs_dclf_avx512 -mavx512f -mavx512bw -mavx512vl)
-endif()
-set_source_files_properties(${_cs_dclf_simd}/CullAvx2.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "${_cs_dclf_avx2}")
-set_source_files_properties(${_cs_dclf_simd}/CullAvx512.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "${_cs_dclf_avx512}")
+set_source_files_properties(${_cs_dclf_simd}/CullAvx2.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS /arch:AVX2)
+set_source_files_properties(${_cs_dclf_simd}/CullAvx512.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS /arch:AVX512)
 message(STATUS "Drawcall Limit Fix: built")
 set_property(TARGET ${PROJECT_NAME} PROPERTY SOURCES ${_cs_dclf_plugin_sources})

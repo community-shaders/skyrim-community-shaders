@@ -79,15 +79,7 @@ if(SC_UNITY_BUILD)
     set_target_properties(${PROJECT_NAME} PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
 
     # A batch is one translation unit, so each file's file-local names are visible to the files
-    # after it. Two settings keep that harmless:
-    # - /bigobj: a batch holds more sections than one object allows by default.
-    # - C4459 off: a local that shares its name with another file's file-local global is not a
-    #   problem in a batch (the local wins, as it does when the file compiles alone). Single-file
-    #   builds keep the warning.
-    # File-local names that clash outright (two definitions in one namespace) must be renamed.
-    if(MSVC)
-        target_compile_options(${PROJECT_NAME} PRIVATE /bigobj /wd4459)
-    endif()
+    # after it. Names that clash outright (two definitions in one namespace) must be renamed.
 
     # volk must come before any other Vulkan header in a translation unit (volk.h stops the build
     # otherwise). Alone, every file that uses volk includes it first; in a batch, an earlier file

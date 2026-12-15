@@ -282,15 +282,6 @@ target_compile_definitions(
     PRIVATE "$<$<BOOL:${ENABLE_ENB_EXTENDER}>:ENABLE_ENB_EXTENDER>"
 )
 
-if(MSVC)
-    # With IPO on, the libraries (ORGModuleServices among them) carry /GL objects in this configuration: select LTCG up front
-    # so MSVC does not emit LNK4075 (the plugin treats linker warnings as errors). With IPO off nothing carries /GL.
-    if(CMAKE_INTERPROCEDURAL_OPTIMIZATION)
-        target_link_options(${PROJECT_NAME} PRIVATE "$<$<CONFIG:RelWithDebInfo>:/LTCG>")
-    endif()
-    target_link_options(${PROJECT_NAME} PRIVATE "$<$<CONFIG:RelWithDebInfo>:/INCREMENTAL:NO>")
-endif()
-
 file(
     GLOB FEATURE_SHADER_DIRS
     RELATIVE "${CMAKE_SOURCE_DIR}"
@@ -440,31 +431,6 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::ShaderStore)
 # tree-sitter and its HLSL grammar, for Effects11's DXC rewrites of preset text (src/Features/Effects11/ORG/FxRewrite.cpp).
 include(cmake/TreeSitterHlsl.cmake)
 target_link_libraries(${PROJECT_NAME} PRIVATE cs_tree_sitter_hlsl)
-# https://gitlab.kitware.com/cmake/cmake/-/issues/24922#note_1371990
-if(MSVC_VERSION GREATER_EQUAL 1936 AND MSVC_IDE) # 17.6+
-    # When using /std:c++latest, "Build ISO C++23 Standard Library Modules" defaults to "Yes".
-    # Default to "No" instead.
-    #
-    # As of CMake 3.26.4, there isn't a way to control this property
-    # (https://gitlab.kitware.com/cmake/cmake/-/issues/24922),
-    # We'll use the MSBuild project system instead
-    # (https://learn.microsoft.com/en-us/cpp/build/reference/vcxproj-file-structure)
-    file(
-        CONFIGURE
-        OUTPUT "${CMAKE_BINARY_DIR}/Directory.Build.props"
-        CONTENT
-            [==[
-<Project>
-  <ItemDefinitionGroup>
-    <ClCompile>
-      <BuildStlModules>false</BuildStlModules>
-    </ClCompile>
-  </ItemDefinitionGroup>
-</Project>
-]==]
-        @ONLY
-    )
-endif()
 
 # #######################################################################################################################
 # # Feature version detection
