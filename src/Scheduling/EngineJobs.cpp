@@ -8,6 +8,7 @@
 #include "Utils/Hash.h"
 #include "Utils/Align.h"
 #include "Utils/Runtime.h"
+#include "Utils/Switches.h"
 #include "RenderGraph/Engine/CodeCheck.h"
 
 // Addresses and layouts are from Ghidra (AE 1.6.1170 and SE 1.5.97).
@@ -159,6 +160,13 @@ namespace Scheduling::EngineJobs
 		* over there. AE 1.7.104's job functions, sites and checked bytes are AE 1.6.1170's.
 		*/
 		bool Supported() { return Util::Runtime::In(Util::Runtime::kAll); }
+
+		/** @brief CS_ENGINE_JOBS=0: Skyrim's JobThreads run its job lists, to tell a fault of the takeover from the engine's own. */
+		bool TurnedOff()
+		{
+			static const bool off = Switches::Off("CS_ENGINE_JOBS");
+			return off;
+		}
 
 		// The render-safe barrier. The serving lists are resolved once at kDataLoaded: list 1 counts the frame-job updates, list 4's
 		// entries before "Wait For Shadow Culling" make the barrier. Only the serving thread begins them.
@@ -867,6 +875,13 @@ namespace Scheduling::EngineJobs
 
 	void Install()
 	{
+		if (Supported() && TurnedOff()) {
+			// The lane's hooks expect the lists on the host threads.
+			if (Switches::Value("CS_SIM_LANE") != "off")
+				Fail("CS_ENGINE_JOBS=0 needs CS_SIM_LANE=off");
+			logger::info("[EngineJobs] CS_ENGINE_JOBS=0: Skyrim's JobThreads run its job lists");
+			return;
+		}
 		if (!Supported()) {
 			if (!REL::Module::IsVR())
 				logger::info("[EngineJobs] the job sites are checked for {} only; this runtime is {}, so Skyrim's JobThreads run its job lists",
@@ -993,7 +1008,7 @@ namespace Scheduling::EngineJobs
 		// workers. At 6 CPUs a third makes no difference. By the runtime, not by whether Install ran yet: the scheduler can be made
 		// before it (a feature's load starting the shader compiles), and a scheduler made without host threads runs no list, so the
 		// first load's waits never return.
-		if (!Supported())
+		if (!Supported() || TurnedOff())
 			return 0u;
 		return a_workers == 2 ? 3u : std::clamp(a_workers / 2, 2u, kListThreads);
 	}
