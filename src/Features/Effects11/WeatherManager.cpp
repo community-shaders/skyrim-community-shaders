@@ -73,17 +73,23 @@ void WeatherManager::LoadWeatherList()
 		entry.fileName = fileName;
 		ParseWeatherIDs(weatherIDsStr, entry.weatherIDs);
 
-		// Load the weather file through SettingManager once for all associated IDs
+		weatherEntries[sectionName] = std::move(entry);
+		for (uint32_t weatherID : weatherEntries[sectionName].weatherIDs) {
+			weatherIDMap[weatherID] = sectionName;
+		}
+	}
+
+	// Keep the last section for each ID in the lists used by settings, effects and saves.
+	for (auto& [sectionName, entry] : weatherEntries) {
+		std::erase_if(entry.weatherIDs, [&](uint32_t id) { return weatherIDMap.at(id) != sectionName; });
+		if (entry.weatherIDs.empty())
+			continue;
+
 		std::filesystem::path weatherFilePath = PresetManager::GetSingleton().GetENBSeriesPath() / entry.fileName;
 		if (std::filesystem::exists(weatherFilePath)) {
 			SettingManager::GetSingleton().LoadWeatherSettings(entry.weatherIDs, weatherFilePath.string());
 		} else {
 			logger::warn("[WeatherManager] Weather file not found: {}", weatherFilePath.string());
-		}
-
-		weatherEntries[sectionName] = std::move(entry);
-		for (uint32_t weatherID : weatherEntries[sectionName].weatherIDs) {
-			weatherIDMap[weatherID] = sectionName;
 		}
 	}
 }
