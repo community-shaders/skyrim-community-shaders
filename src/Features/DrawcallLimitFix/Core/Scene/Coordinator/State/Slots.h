@@ -54,6 +54,7 @@ namespace DCLF::Scene
 		struct GeometrySource
 		{
 			const RE::BSGraphics::TriShape* key = nullptr;
+			const void* shape = nullptr;  // the BSGeometry it is drawn for, named when its indices do not fit
 			ID3D11Buffer* vertexBuffer = nullptr;
 			ID3D11Buffer* indexBuffer = nullptr;
 			std::uint64_t vertexDesc = 0;
@@ -61,6 +62,21 @@ namespace DCLF::Scene
 			std::uint32_t indexCount = 0;
 			std::uint32_t firstIndex = 0;  // an index range (object LOD's visible ranges); 0: the whole
 			bool layer = false;            // a non-TriShape key (Tables::geometryLayerKey): a layer's second index list, particle quads
+
+			/**
+			 * @brief The index count to draw from an index buffer of a_indexBytes (0: not known yet): whole triangles inside it.
+			 * An object LOD shape's segments can count more triangles than its 16-bit triangle count, which sizes the buffer. D3D11 reads
+			 * the missing indices as 0 and draws nothing for them. Here they would be the next mesh's indices in the shared index pool.
+			 */
+			std::uint32_t DrawnIndices(std::uint64_t a_indexBytes) const
+			{
+				if (!a_indexBytes)
+					return indexCount;
+				const std::uint64_t held = a_indexBytes / sizeof(std::uint16_t);
+				const std::uint64_t left = held > firstIndex ? held - firstIndex : 0;
+				return indexCount <= left ? indexCount : static_cast<std::uint32_t>(left / 3 * 3);
+			}
 		};
+		ankerl::unordered_dense::set<const void*> clampedShapes;  // the shapes NoteClampedIndices has logged
 	};
 }
