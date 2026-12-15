@@ -395,7 +395,10 @@ if(NVPERF_SUPPORT)
     target_link_libraries(${PROJECT_NAME} PRIVATE NVPerf::Host delayimp)
     target_link_options(
         ${PROJECT_NAME}
-        PRIVATE "/DELAYLOAD:nvperf_grfx_host.dll"
+        PRIVATE
+            "/DELAYLOAD:nvperf_grfx_host.dll"
+            # The SDK's import library exports a DllMain, which lld-link skips with a warning that /WX would make an error.
+            "/IGNORE:importeddllmain"
     )
     target_compile_definitions(${PROJECT_NAME} PRIVATE NVPERF_ENABLED)
     set(CS_NVPERF_DLL "${NVPERF_DLL}")
