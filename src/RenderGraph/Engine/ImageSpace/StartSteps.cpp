@@ -92,7 +92,9 @@ namespace RenderGraph::Engine::ImageSpace
 			a_build.heightmapInstances = static_cast<std::uint16_t>(a_key.heightmaps);
 			// The water draws are ordered after the copies by the published id, which names the map made at setup.
 			if (a_key.flowCopySize && a_key.flowMap != reinterpret_cast<std::uint64_t>(state.publishedFlowMap))
-				RenderGraph::Fatal("ImageSpace", "another texture with a UAV took the flow map's slot after setup");
+				RenderGraph::Fatal("ImageSpace",
+					state.publishedFlowMap ? "another texture with a UAV took the flow map's slot after it was published" :
+											 "the flow map's slot holds a texture with a UAV, but no flow map was published");
 			const auto engine = [](std::int32_t a_target) { return StepTexture::Engine(a_target); };
 			constexpr StepSampler kPoint{ 0, 0 }, kLinear{ 0, 1 };
 			struct Pending

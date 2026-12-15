@@ -12,7 +12,6 @@
 #include "RenderGraph/Engine/ImageSpace/StartSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
-#include "Features/UnifiedWater.h"
 #include "Features/ViewAtmosphere.h"
 #include "Features/VolumetricLighting/ORGVolumetricLighting.h"
 #include "Globals.h"
@@ -79,8 +78,9 @@ namespace RenderGraph::Engine::ImageSpace
 		logger::info("[ORG] ImageSpace: on; every covered effect; every ImageSpace draw is a CS step's pass");
 		// Make the flow map now if the engine has not, so the flow copies' pass can name it at registration.
 		// Unified Water puts its own flow map in the slot at DataLoaded. No pass writes that one, so it is never published and the
-		// water draws read it by its view, as any file texture.
-		if (EffectNamed("ISCopySubRegionCS") >= 0 && !globals::features::unifiedWater.loaded) {
+		// water draws read it by its view, as any file texture. It can fail to get one, and publishing ends with the first graph
+		// build, so this map is made for it too: with the slot empty the engine would make one that no graph knows.
+		if (EffectNamed("ISCopySubRegionCS") >= 0) {
 			MakeFlowMap();
 			PublishFlowMap();
 			RaiseShape("ImageSpace::Setup, the flow map");

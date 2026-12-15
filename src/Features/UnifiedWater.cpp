@@ -1,6 +1,7 @@
 #include "UnifiedWater.h"
 #include "Features/DrawcallLimitFix.h"
 #include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
@@ -284,6 +285,8 @@ bool UnifiedWater::IsOverlayVisible() const
 
 void UnifiedWater::DataLoaded()
 {
+	const SKSE::stl::scope_exit settleFlowmap([this]() noexcept { flowmapSettled = true; });
+
 	auto args = RE::BSModelDB::DBTraits::ArgsType();
 	args.unk8 = false;
 	args.unkA = false;
@@ -326,11 +329,15 @@ void UnifiedWater::DataLoaded()
 
 		if (flowmap->RegenerateAndLoadFlowmap())
 			SetFlowmapTex();
+		else
+			logger::warn("[Unified Water] [Flowmap] No flowmap to use; flowing water may look still this session");
 
 		waterCache->RegenerateCaches();
 	} else {
 		if (flowmap->LoadOrGenerateFlowmap())
 			SetFlowmapTex();
+		else
+			logger::warn("[Unified Water] [Flowmap] No flowmap to use; flowing water may look still this session");
 
 		waterCache->LoadOrGenerateCaches();
 	}
@@ -523,7 +530,9 @@ void UnifiedWater::SetFlowmapTex() const
 	}
 
 	// Draws of earlier frames may still read the one in use. A regenerated flowmap is saved and loads at the next start.
-	if (*gFlowMapSourceTex && *gFlowMapSourceTex != tex) {
+	// ImageSpace's, made at setup, gives way until the game's data is loaded, before any water is drawn.
+	const bool setupMap = !flowmapSettled && RenderGraph::Engine::ImageSpace::IsSetupFlowMap(gFlowMapSourceTex->get());
+	if (*gFlowMapSourceTex && *gFlowMapSourceTex != tex && !setupMap) {
 		logger::warn("[Unified Water] [Flowmap] A flowmap is already in use; the new one loads at the next start");
 		return;
 	}

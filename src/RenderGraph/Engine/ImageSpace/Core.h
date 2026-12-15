@@ -405,6 +405,7 @@ namespace RenderGraph::Engine::ImageSpace
 		std::map<std::uint32_t, D3D11_BLEND_DESC> blendDescs;
 		std::map<std::uint32_t, D3D11_DEPTH_STENCIL_DESC> depthDescs;
 		const ID3D11Texture2D* publishedFlowMap = nullptr;
+		const RE::NiSourceTexture* setupFlowMap = nullptr;  // MakeFlowMap's, with a reference of its own
 		std::uint32_t scope = 0;
 		std::uint32_t frame = UINT32_MAX;
 		std::uint32_t scopeDepth = 0;

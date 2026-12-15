@@ -642,7 +642,15 @@ namespace RenderGraph::Engine::ImageSpace
 		source->IncRefCount();
 		source->rendererTexture = texture;
 		FlowMapSlot() = source;
+		// The graph's import names this texture for the whole session, also after Unified Water's takes the slot.
+		source->IncRefCount();
+		IS().setupFlowMap = source;
 		logger::info("[ORG] ImageSpace: made the water's flow map ({0}x{0}) for the flow copies' pass", size);
+	}
+
+	bool IsSetupFlowMap(const RE::NiSourceTexture* a_source)
+	{
+		return a_source && a_source == IS().setupFlowMap;
 	}
 
 	ID3D11Texture2D* FlowMapTexture()

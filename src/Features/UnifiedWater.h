@@ -168,6 +168,7 @@ private:
 
 	std::atomic_bool exteriorWorldspaceActive{ false };
 	std::atomic_bool mapMenuOpen{ false };
+	bool flowmapSettled = false;  // DataLoaded is over: frames may read the flowmap in the slot. Main thread.
 
 	void SetFlowmapTex() const;
 	/** @brief Returns whether the water mesh and cache built in DataLoaded are available; hooks installed in PostPostLoad run before it and survive its failure paths. */

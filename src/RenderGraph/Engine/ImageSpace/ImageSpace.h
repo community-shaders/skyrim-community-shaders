@@ -78,6 +78,9 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief Published at Setup so the water draws read the texture the flow copies write. Not published without the flow copy port. */
 	inline constexpr std::string_view kFlowMapId = "cs.d3d11.engine.flow-map";
 
+	/** @brief Whether a_source is the flow map CS made at setup. It lives as long as the process, so the slot may take another. */
+	bool IsSetupFlowMap(const RE::NiSourceTexture* a_source);
+
 	/** @brief Call with the other engine hooks. Installs nothing unless requested. */
 	void Install();
 
