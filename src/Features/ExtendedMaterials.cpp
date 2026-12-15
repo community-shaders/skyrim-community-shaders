@@ -197,8 +197,12 @@ void ExtendedMaterials::PrepareHeightPyramids(ID3D11DeviceContext* context)
 
 	// Bound for every Lighting draw so no permutation can read an unbound t104.
 	heightPyramids.Bind(context);
-	if (technique == Technique::MTLand || technique == Technique::MTLandLODBlend || technique == Technique::LODLand || technique == Technique::LODLandNoise) {
+	if (technique == Technique::MTLand || technique == Technique::MTLandLODBlend) {
 		terrainVT.Bind(context);
+	} else if (technique == Technique::LODLand || technique == Technique::LODLandNoise) {
+		terrainVT.Bind(context);
+		// LOD land's vertex shader snaps its vertices to the LAND heights, so its edge meets the loaded land.
+		lodTerrain.BindForLodLand(context);
 	} else if (globals::features::terrainBlending.useTerrainVT) {
 		// Objects fade into the ground through the virtual texture, at the height LodTerrain's LAND data gives.
 		terrainVT.Bind(context);

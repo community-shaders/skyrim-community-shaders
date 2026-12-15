@@ -241,9 +241,12 @@ void LodTerrain::SetupResources()
 		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 		srvDesc.Texture2D.MipLevels = 1;
 		data->CreateSRV(srvDesc);
-		// Zero weights everywhere: an unfilled slot blends nothing and keeps the LOD diffuse.
-		const std::vector<uint32_t> zeros(static_cast<size_t>(desc.Width) * desc.Height * 4, 0u);
-		globals::d3d::context->UpdateSubresource(data->resource.get(), 0, nullptr, zeros.data(), desc.Width * 16, 0);
+		// Zero weights everywhere: an unfilled slot blends nothing and keeps the LOD diffuse. Its elevation is the
+		// no-heights sentinel: cell (0, 0) matches the zero key before its upload, and must not read as ground at z 0.
+		std::vector<uint32_t> initial(static_cast<size_t>(desc.Width) * desc.Height * 4, 0u);
+		for (size_t i = 2; i < initial.size(); i += 4)
+			initial[i] = std::bit_cast<uint32_t>(-std::numeric_limits<float>::max());
+		globals::d3d::context->UpdateSubresource(data->resource.get(), 0, nullptr, initial.data(), desc.Width * 16, 0);
 
 		D3D11_TEXTURE2D_DESC paletteDesc = desc;
 		paletteDesc.Width = kPaletteResolution;
@@ -426,8 +429,21 @@ void LodTerrain::Bind(ID3D11DeviceContext* context, bool vertex)
 	context->PSSetShaderResources(kDataSlot, 2, srvs);
 	ID3D11Buffer* constants = cb ? cb->CB() : nullptr;
 	context->PSSetConstantBuffers(kConstantSlot, 1, &constants);
-	if (vertex)
+	if (vertex) {
+		context->VSSetShaderResources(kDataSlot, 1, srvs);
 		context->VSSetConstantBuffers(kConstantSlot, 1, &constants);
+	}
+}
+
+void LodTerrain::BindForLodLand(ID3D11DeviceContext* context)
+{
+	// Rewritten only when the camera offset changes: once a frame, plus reflection cameras.
+	const auto& eye = globals::game::frameBufferCached.GetCameraPosAdjust();
+	if (cb && (cbData.CameraPosAdjust.x != eye.x || cbData.CameraPosAdjust.y != eye.y || cbData.CameraPosAdjust.z != eye.z)) {
+		cbData.CameraPosAdjust = eye;
+		cb->Update(cbData);
+	}
+	Bind(context);
 }
 
 void LodTerrain::BindForBake(ID3D11DeviceContext* context, float2 minimum, float2 minimumFromEye, float side)

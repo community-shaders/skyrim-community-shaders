@@ -88,8 +88,9 @@ namespace ExtendedMaterials
 	// Penumbra cone: half-shadow width per unit of ray rise. Sharp at contact, softer with
 	// distance from the occluder.
 	static const float ParallaxShadowPenumbra = 0.35;
-	// Cap on the footprint widening, in normalized height.
-	static const float ParallaxShadowMaxFootprint = 0.25;
+	// Cap on the footprint widening, in normalized height. The footprint grows with the mip, so a high cap would
+	// soften distant shadows to nothing.
+	static const float ParallaxShadowMaxFootprint = 0.1;
 
 	struct ParallaxShadowRay
 	{

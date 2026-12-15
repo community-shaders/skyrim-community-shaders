@@ -446,11 +446,14 @@ inline float TerrainMaxWeightedHeightScale(PS_INPUT input, DisplacementParams pa
 	return TerrainMaxWeightedHeightScaleW(input.LandBlendWeights1, input.LandBlendWeights2.xy, params);
 }
 
-/// Raw blended height at coords that the landscape shadows start from: the view trace's crossing
-/// when it hit there, else the height layer. False, and no parallax shadow, without one.
+/// Raw blended height at coords that the landscape shadows start from: the height layer there, or the view
+/// trace's crossing when that is higher. The crossing lies on a chord between trace samples, below a convex
+/// surface, so starting from it alone would shade the tops of bumps. False, and no parallax shadow, without one.
 bool ComputeTerrainParallaxShadowBaseHeight(PS_INPUT input, float2 coords, float mipLevels[6], float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, out float sh0)
 {
-	sh0 = terrainParallax.viewHit ? terrainParallax.viewHitRaw : TerrainParallaxRaw(TerrainParallaxWorld(coords));
+	sh0 = TerrainParallaxRaw(TerrainParallaxWorld(coords));
+	[flatten] if (terrainParallax.viewHit)
+		sh0 = max(sh0, terrainParallax.viewHitRaw);
 	return terrainParallax.valid && TerrainHasAnyDisplacement();
 }
 

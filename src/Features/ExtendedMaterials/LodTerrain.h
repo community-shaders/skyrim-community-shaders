@@ -49,8 +49,8 @@ public:
 	void Update();
 
 	/**
-	 * @brief Binds the data, the palette and the window to the pixel shader, and with `vertex` the window to the
-	 * vertex shader (the bake's), whose b13 other shaders (RunGrass) also use.
+	 * @brief Binds the data, the palette and the window to the pixel shader, and with `vertex` the data and the window
+	 * to the vertex shader (the bake's, and LOD land's), whose b13 other shaders (RunGrass) also use.
 	 */
 	void Bind(ID3D11DeviceContext* context, bool vertex = true);
 
@@ -59,6 +59,12 @@ public:
 	 * TerrainVTLodBake.ps.hlsl, and the replayed passes, whose vertex shader takes the minimum minus the camera.
 	 */
 	void BindForBake(ID3D11DeviceContext* context, float2 minimum, float2 minimumFromEye, float side);
+
+	/**
+	 * @brief Binds the data for a LOD land draw, whose vertex shader snaps to the LAND heights: with the current
+	 * camera offset, which the Lighting vertex shader has no buffer for.
+	 */
+	void BindForLodLand(ID3D11DeviceContext* context);
 
 	/** @brief True when the resources could not be created; page bakes need the window constants. */
 	bool Failed() const { return !cb; }
@@ -73,6 +79,7 @@ private:
 		int32_t Cell[4];
 		float4 VTBakeRect;                   // terrain virtual texture bake: xy world minimum of the tile (border included), zw its size
 		float4 VTBakeEyeRect;                // VTBakeRect with xy minus the camera
+		float4 CameraPosAdjust;              // the draws' camera offset, for LOD land's vertex shader
 		float4 SpecPower[kPaletteSize / 4];  // specular power of palette slice s in [s / 4][s % 4]
 	};
 	STATIC_ASSERT_ALIGNAS_16(WindowCB);

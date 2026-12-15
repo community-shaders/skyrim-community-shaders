@@ -20,6 +20,7 @@ cbuffer LodTerrain : register(b13)
 	int4 LodTerrainCell;             // xy: absolute cell of the window corner
 	float4 LodBakeRect;              // xy: world min of the tile (border included), zw: world size
 	float4 VTBakeRect;               // LodBakeRect with xy minus the camera, for the replayed passes' vertex shader
+	float4 LodTerrainEye;            // xyz: the draws' camera offset (FrameBuffer::CameraPosAdjust), for LOD land's vertex shader
 	float4 LodTerrainSpecPower[32];  // specular power of palette slice p in [p / 4][p % 4]
 };
 

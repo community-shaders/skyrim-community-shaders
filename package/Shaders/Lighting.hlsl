@@ -159,6 +159,11 @@ float2 GetTreeShiftVector(float4 position, float4 color)
 #		include "TreeWind/TreeWind.hlsli"
 #	endif
 
+#	if defined(EXTENDED_MATERIALS) && defined(EM_TERRAIN_VT) && (defined(LODLANDSCAPE) || defined(LODLANDNOISE)) && !defined(WORLD_MAP)
+#		define EM_LOD_TERRAIN_VS
+#		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
+#	endif
+
 #	if defined(TREE_WIND_VS)
 VS_OUTPUT main(VS_INPUT input, uint vertexID : SV_VertexID)
 #	else
@@ -169,6 +174,21 @@ VS_OUTPUT main(VS_INPUT input)
 
 	precise float4 inputPosition = float4(input.Position.xyz, 1.0);
 
+#	if defined(EM_LOD_TERRAIN_VS)
+	{
+		// LOD meshes carry simplified, rounded heights, so where they meet the loaded cells their edge steps away from
+		// the loaded land's. A vertex over a cell with LAND data takes its height from it, so a boundary vertex on the
+		// 128-unit LAND grid lands on the loaded land's edge. The vanilla drop below still sinks the vertices inside
+		// the loaded cells.
+		// shortcut: between LOD edge vertices coarser than the grid the LOD edge stays a chord of the loaded land's;
+		// add a skirt if those slivers show.
+		const float3 lodWorld = mul(World, inputPosition).xyz;
+		float landZ;
+		float3 unusedNormal;
+		[branch] if (LodTerrainElevation(lodWorld.xy + LodTerrainEye.xy, landZ, unusedNormal))
+			inputPosition.z += (landZ - LodTerrainEye.z - lodWorld.z) * rcp(World[2][2]);
+	}
+#	endif
 #	if defined(LODLANDNOISE) || defined(LODLANDSCAPE)
 	inputPosition = LodLandscape::AdjustLodLandscapeVertexPositionMS(inputPosition, float4x4(World, float4(0, 0, 0, 1)), HighDetailRange);
 #	endif  // defined(LODLANDNOISE) || defined(LODLANDSCAPE)                                                                   \
@@ -1849,6 +1869,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	glossiness = normal.w;
 #	endif  // MODELSPACENORMALS
 
+#	if defined(EM_LOD_TERRAIN) && !defined(TRUE_PBR)
+	// LOD land never runs the TruePBR permutation; where its page was baked from TruePBR land, it shades its
+	// specular as PBR from the page's RMAOS (weight: that page's coverage) so it matches the loaded land.
+	float4 lodPbrRmaos = 0;
+	float lodPbrWeight = 0;
+#	endif
 #	if defined(EM_LOD_TERRAIN)
 	{
 		// Pages baked from the real landscape layers replace the LOD diffuse (and its noise) where resident.
@@ -1873,6 +1899,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			TerrainVT::LegacySpecular(lodTerrain, pageShininess, pageGloss);
 			shininess = lerp(shininess, pageShininess, coverage);
 			glossiness = lerp(glossiness, pageGloss, coverage);
+			// A legacy page stores its specular power in normalGloss.z; a TruePBR page leaves it 0 (TerrainVT::PbrRmaos).
+			lodPbrRmaos = lodTerrain.rmaos;
+			lodPbrWeight = lodTerrain.normalGloss.z <= 0.0 ? coverage : 0.0;
 #		endif
 		}
 	}
@@ -2177,10 +2206,18 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float3 localShadowPosition = input.WorldPosition.xyz;
 #	if defined(EM_TERRAIN_VT_OBJECTS)
-	// The last EM_TERRAIN_OBJECT_BLEND units above the ground (LAND heights) take the ground's material from the terrain
-	// virtual texture, so the contact shows no seam; noise makes the edge wander rather than trace a contour line.
-	const float2 groundDX = ddx(input.WorldPosition.xy);
-	const float2 groundDY = ddy(input.WorldPosition.xy);
+	// The last units above the ground (LAND heights) take the ground's material from the terrain virtual texture, so
+	// the contact shows no seam; noise makes the edge wander rather than trace a contour line.
+#		if defined(MODELSPACENORMALS)
+	const float3 surfaceNormal = worldNormal;
+#		else
+	const float3 surfaceNormal = tbnTr[2];
+#		endif
+	// Steep faces sample the ground unfolded about the contact line: a point h above the ground reads the ground
+	// h * tan(slope / 2) further in (h along the face from the contact), so the texture climbs the face unstretched.
+	const float2 groundFold = -surfaceNormal.xy / (1.0 + saturate(surfaceNormal.z));
+	const float2 groundDX = ddx(input.WorldPosition.xy) + groundFold * ddx(input.WorldPosition.z);
+	const float2 groundDY = ddy(input.WorldPosition.xy) + groundFold * ddy(input.WorldPosition.z);
 	[branch] if (SharedData::terrainBlendingSettings.Enabled && (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::TerrainNoBlend) == 0)
 	{
 		const float3 absolutePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
@@ -2188,12 +2225,20 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 groundNormal;
 		[branch] if (LodTerrainElevation(absolutePosition.xy, groundZ, groundNormal))
 		{
+			// A face parallel to the ground meets it along its edges, not across its area: measured by height, a full
+			// band would cover a flat rock lying on the ground, so such faces get a quarter of it.
+			const float band = EM_TERRAIN_OBJECT_BLEND * lerp(1.0, 0.25, smoothstep(0.7, 0.95, dot(surfaceNormal, groundNormal)));
+			const float height = absolutePosition.z - groundZ;
 			const float edgeNoise = Random::ValueNoise2D(absolutePosition.xy * (1.0 / 24.0)) * 0.67 + Random::ValueNoise2D(absolutePosition.xy * (1.0 / 6.0)) * 0.33;
-			const float aboveGround = absolutePosition.z - groundZ - (edgeNoise - 0.5) * EM_TERRAIN_OBJECT_BLEND;
-			[branch] if (aboveGround < EM_TERRAIN_OBJECT_BLEND)
+			const float aboveGround = height - (edgeNoise - 0.5) * band;
+			[branch] if (aboveGround < band)
 			{
-				const TerrainVT::Result ground = TerrainVT::Sample(absolutePosition.xy, groundDX, groundDY);
-				const float blend = (1.0 - smoothstep(0.0, EM_TERRAIN_OBJECT_BLEND, aboveGround)) * (ground.hit ? ground.albedo.a : 0.0);
+				const TerrainVT::Result ground = TerrainVT::Sample(absolutePosition.xy + groundFold * clamp(height, 0.0, band), groundDX, groundDY);
+				// Height blend with the object's luminance against its local mean (a coarse mip) as height: bright relief
+				// stands above the ground and dark crevices fill first, so high-contrast surfaces keep their shapes.
+				const float localMean = Color::RGBToLuminance(TexColorSampler.SampleBias(SampColorSampler, diffuseUv, 6.0).rgb);
+				const float relief = clamp(Color::RGBToLuminance(sampledBaseColor.rgb) / max(localMean, 1e-3) - 1.0, -1.0, 1.0);
+				const float blend = (1.0 - smoothstep(0.0, band, aboveGround + relief * band * 0.5)) * (ground.hit ? ground.albedo.a : 0.0);
 				[branch] if (blend > 0.0)
 				{
 					baseColor.rgb = lerp(baseColor.rgb, Color::Albedo(TerrainVT::DecodeAlbedo(ground.albedo.rgb / ground.albedo.a)), blend);
@@ -2389,6 +2434,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(EM_LOD_TERRAIN)
 	// shortcut: loaded land's specular colour is taken as white (the landscape material's); bake it if a land material differs.
 	material.SpecularColor = 1.0;
+	// PBR pages: GetIndirectLobeWeights runs EnvBRDF where F0 > 0, and the G-buffer gloss is 1 - roughness, so
+	// image-based and deferred reflections follow the page like TruePBR land (min roughness: PBR::Constants).
+	material.F0 = lerp(lodPbrRmaos.w, baseColor.xyz, lodPbrRmaos.y) * lodPbrWeight;
+	material.Roughness = lerp(1.0, clamp(lodPbrRmaos.x, 0.04, 1.0), lodPbrWeight);
 #		else
 	material.SpecularColor = hasSpecular ? SpecularColor.xyz : 0;
 #		endif
@@ -2715,10 +2764,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// point-light shadows (hasTerrainParallaxShadow), so it is sampled here, once the directional light's
 	// visibility is known: back-facing, already shadowed and reflection pixels skip the directional march.
 	bool hasTerrainShadowBase = false;
-	// Fades out with the view trace (GetParallaxCoords): beyond it the coarse height mips turn small differences
-	// between page bakes into page-shaped lighting changes, at a cost that buys no visible detail.
-	const float terrainShadowFade = smoothstep(1024.0 * 1024.0, 2048.0 * 2048.0, viewPosition.z * viewPosition.z);
-	const bool needsTerrainDirectionalShadow = inWorld && LANDSCAPE_PARALLAX_ENABLED && dirLightAngle > 0.0 && dirDetailedShadow > 0.0 && terrainShadowFade < 1.0;
+	// No distance fade: the height mip follows the pixel footprint, so distant shadows coarsen with the resolution.
+	const bool needsTerrainDirectionalShadow = inWorld && LANDSCAPE_PARALLAX_ENABLED && dirLightAngle > 0.0 && dirDetailedShadow > 0.0;
 	[branch] if (LANDSCAPE_PARALLAX_ENABLED && SharedData::extendedMaterialSettings.EnableShadows && terrainDirectionalShadowQuality > 0.0 && (needsTerrainDirectionalShadow || hasTerrainParallaxShadow))
 	{
 		hasTerrainShadowBase = COMPUTE_TERRAIN_SHADOW_BASE(sh0);
@@ -2731,7 +2778,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 dirLightDirectionTS = mul(refractedDirLightDirection, tbn).xyz;
 #		if defined(LANDSCAPE)
 		[branch] if (needsTerrainDirectionalShadow && hasTerrainShadowBase)
-			dirDetailedShadow *= lerp(EVAL_TERRAIN_DIR_SHADOW(sh0, dirLightDirectionTS), 1.0, terrainShadowFade);
+			dirDetailedShadow *= EVAL_TERRAIN_DIR_SHADOW(sh0, dirLightDirectionTS);
 #		elif defined(PARALLAX)
 		[branch] if (SharedData::extendedMaterialSettings.EnableParallax)
 			dirDetailedShadow *= ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, ExtendedMaterials::HeightSourceMeshParallax, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset);
@@ -2816,6 +2863,30 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float2 uvOriginal_ddy = ddy(uvOriginal);
 	EvaluateLighting(dirLightContext, material,
 		tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, dirLightOutput);
+#	if defined(EM_LOD_TERRAIN) && !defined(TRUE_PBR)
+	{
+		const float3 N = dirLightContext.worldNormal;
+		const float3 V = dirLightContext.viewDir;
+		// Vanilla Blinn-Phong has no N.L: on LOD land's broad normals a low sun lights wide areas of half-vector-aligned
+		// texels it barely reaches, a fresnel-like glare that grows as the view steepens toward the sun.
+		dirLightOutput.specular *= saturate(dot(N, dirLightContext.lightDir));
+		[branch] if (lodPbrWeight > 0.0)
+		{
+			// TruePBR land's sun specular (PBR::GetDirectLightInput without glints, fuzz or thin surfaces).
+			const float roughness = material.Roughness;
+			const float3 L = LightDisk::SpecularDirection(N, V, dirLightContext.lightDir, dirLightContext.lightDisk);
+			const float3 H = normalize(V + L);
+			const float NdotL = saturate(dot(N, L));
+			const float NdotV = clamp(dot(N, V), EPSILON_DOT_CLAMP, 1.0);
+			const float D = BRDF::D_GGX(roughness, saturate(dot(N, H))) * LightDisk::GGXNormalization(roughness, dirLightContext.lightDisk);
+			const float visibility = BRDF::Vis_SmithJoint(roughness, NdotV, max(NdotL, EPSILON_DOT_CLAMP));
+			const float3 F = BRDF::F_Schlick(material.F0 / lodPbrWeight, saturate(dot(V, H)));
+			// Legacy light units, scaled as EvaluateWetnessLighting scales its PBR lobe in legacy shaders.
+			const float3 pbrSpecular = D * visibility * F * dirLightContext.lightColor * dirLightContext.detailedShadow * NdotL * Color::PBRLightingCompensation * Color::PBRLightingScale;
+			dirLightOutput.specular = lerp(dirLightOutput.specular, pbrSpecular, lodPbrWeight);
+		}
+	}
+#	endif
 	dirLightOutput.transmission *= dirTransmissionContactShadow;
 #	if defined(WETNESS_EFFECTS)
 	if (waterRoughnessSpecular < 1)
