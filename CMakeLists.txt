@@ -22,6 +22,14 @@ project(
     LANGUAGES CXX
 )
 
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(
+        FATAL_ERROR
+        "Community Shaders builds with Clang, but this build folder uses ${CMAKE_CXX_COMPILER}. Configure it with one of the "
+        "presets. A folder made before the move to Clang needs `cmake --fresh --preset <name>`."
+    )
+endif()
+
 # default install path
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set_property(

@@ -72,8 +72,16 @@ rem Dev wrappers set SKIP_CONFIGURE=1 to avoid re-running cmake on warm builds.
 rem Shipping and CI builds always reconfigure so file globs (shader lists,
 rem feature paths) are never stale -- without this, new or deleted files are
 rem missed and the AIO package is incomplete.
-if NOT "%SKIP_CONFIGURE%" == "1" goto :configure
+set "FRESH="
 if not exist "build\%configpreset%\CMakeCache.txt" goto :configure
+rem A build folder made with another compiler keeps it until CMake starts over.
+findstr /b /c:"CMAKE_CXX_COMPILER:" "build\%configpreset%\CMakeCache.txt" | findstr /i "clang-cl" >nul 2>&1
+if errorlevel 1 (
+    echo This build folder was made with another compiler; configuring it afresh
+    set "FRESH=--fresh"
+    goto :configure
+)
+if NOT "%SKIP_CONFIGURE%" == "1" goto :configure
 
 rem A warm build configured before DXVK existed has no DLL staging rule. Refresh
 rem it once after build-dxvk.ps1 produces the runtime.
@@ -88,7 +96,7 @@ echo Build folder warm, skipping configure
 goto :build
 
 :configure
-cmake -S . --preset=%configpreset%
+cmake -S . --preset=%configpreset% %FRESH%
 if errorlevel 1 exit /b 1
 
 :build

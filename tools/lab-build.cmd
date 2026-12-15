@@ -96,7 +96,8 @@ if errorlevel 1 (
 
 if defined CONFIGURE (
     echo lab-build: configuring %BUILDDIR%
-    start "" /belownormal /wait /b python "%SCRIPTDIR%build-root.py" "%WORKTREE%" cmake --preset=Dev-Fast -B "%BUILDDIR%" -DSC_DEVFAST_OPTS=OFF "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob3 /DNDEBUG" -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF
+    rem --fresh: a build dir made with another compiler keeps it otherwise.
+    start "" /belownormal /wait /b python "%SCRIPTDIR%build-root.py" "%WORKTREE%" cmake --fresh --preset=Dev-Fast -B "%BUILDDIR%" -DSC_DEVFAST_OPTS=OFF "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob3 /DNDEBUG" -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF
     if errorlevel 1 (
         echo lab-build: configure failed
         popd
