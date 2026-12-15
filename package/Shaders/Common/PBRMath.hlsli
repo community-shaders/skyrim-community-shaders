@@ -275,7 +275,8 @@ namespace PBR
 	float3 GetThinSurfaceBackAmbient(float3 frontAmbient, float3 backAmbient)
 	{
 		return max(0.0f, ColorManagement::LinearToScene(
-			ColorManagement::SceneToLinear(frontAmbient) + ColorManagement::SceneToLinear(backAmbient)) - frontAmbient);
+							 ColorManagement::SceneToLinear(frontAmbient) + ColorManagement::SceneToLinear(backAmbient)) -
+							 frontAmbient);
 	}
 
 	/**
