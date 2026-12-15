@@ -263,11 +263,10 @@ namespace PBR
 		return lerp(1.0f, saturate(visibility), saturate(opacity));
 	}
 
-	/// @brief Applies capped canopy transmission to a scene-encoded direct shadow factor.
-	/// @param leakCap Upper bound on the light admitted through the canopy.
+	/// @brief Allows extra light through the canopy up to the probe sunlight visibility.
 	float GetFoliageShadowVisibility(float shadow, float opacity, float leakCap)
 	{
-		float canopyTransmission = ColorManagement::SceneColor::ScaleByLinear(1.0f, 1.0f - saturate(opacity));
+		float canopyTransmission = 1.0f - saturate(opacity);
 		return min(lerp(canopyTransmission, 1.0f, saturate(shadow)), max(shadow, leakCap));
 	}
 
