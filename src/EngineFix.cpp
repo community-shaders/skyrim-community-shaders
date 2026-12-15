@@ -16,6 +16,7 @@
 #include "EngineFixes/ShadowCasterFlagFix.h"
 #include "EngineFixes/ShadowmapCascadeCullingFix.h"
 #include "EngineFixes/ShadowmapCascadeRasterizerFix.h"
+#include "EngineFixes/StreamReleaseFix.h"
 #include "EngineFixes/SunOcclusionPollFix.h"
 #include "EngineFixes/SunShadowMaskFix.h"
 #include "EngineFixes/TextureDoubleReleaseFix.h"
@@ -38,6 +39,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static ShadowCasterFlagFix shadowCasterFlagFix;
 	static ShadowmapCascadeCullingFix shadowmapCascadeCullingFix;
 	static ShadowmapRasterizerFix shadowmapRasterizerFix;
+	static StreamReleaseFix streamReleaseFix;
 	static SunShadowMaskFix sunShadowMaskFix;
 	static SunOcclusionPollFix sunOcclusionPollFix;
 	static TextureDoubleReleaseFix textureDoubleReleaseFix;
@@ -61,6 +63,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&shadowCasterFlagFix,
 		&shadowmapCascadeCullingFix,
 		&shadowmapRasterizerFix,
+		&streamReleaseFix,
 		&sunShadowMaskFix,
 		&sunOcclusionPollFix,
 		&textureDoubleReleaseFix,
