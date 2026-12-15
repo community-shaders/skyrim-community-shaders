@@ -273,7 +273,7 @@ namespace RenderGraph::Engine::ImageSpace
 		Frame::Held<Build> Held(std::size_t a_part, Anchor a_anchor = Anchor::Count) const { return clients[a_part].Held(a_anchor); }
 
 		/** @brief The newest build, or null. For what is not drawn by a held build, such as the hooks' scopes. Render thread. */
-		std::shared_ptr<const Build> Newest() const { return builds.empty() ? nullptr : builds.back(); }
+		std::shared_ptr<const Build> Newest() const { return builds.empty() ? nullptr : builds.back().build; }
 
 		/**
 		* @brief Whether the newest written variables give another key than a_key (null: any key). The engine then draws for values
@@ -286,7 +286,7 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 
 		/** @brief Ahead of the newest build: a draw no build has a pass for is lag while the newest variables give a newer key. */
-		bool AheadOfNewest() const { return Ahead(builds.empty() ? nullptr : &builds.back()->key); }
+		bool AheadOfNewest() const { return Ahead(builds.empty() ? nullptr : &builds.back().build->key); }
 
 		/**
 		* @brief Render owner. The pass for a_key in the build the frame runs for its client. The part comes from the builds that have
@@ -297,7 +297,7 @@ namespace RenderGraph::Engine::ImageSpace
 			StepFind<Build> out;
 			std::optional<std::uint8_t> part;
 			for (auto it = builds.rbegin(); it != builds.rend() && !part; ++it)
-				if (const auto found = (*it)->table->entries.find(a_key); found != (*it)->table->entries.end())
+				if (const auto found = it->build->table->entries.find(a_key); found != it->build->table->entries.end())
 					part = found->second.part;
 			if (!part) {
 				out.found = AheadOfNewest() ? StepFound::Behind : StepFound::NoPass;
@@ -352,8 +352,8 @@ namespace RenderGraph::Engine::ImageSpace
 		std::shared_ptr<Build> Kept(const Key& a_key) const
 		{
 			for (const auto& kept : builds)
-				if (kept->key == a_key)
-					return kept;
+				if (kept.build->key == a_key)
+					return kept.build;
 			return nullptr;
 		}
 
@@ -363,9 +363,12 @@ namespace RenderGraph::Engine::ImageSpace
 		*/
 		std::shared_ptr<Build> For(const Key& a_key, const Frame::Inputs& a_in)
 		{
-			if (auto kept = Kept(a_key)) {
-				ImportEngineOwned(*kept);
-				return kept;
+			if (const auto kept = std::ranges::find_if(builds, [&](const KeptBuild& a_kept) { return a_kept.build->key == a_key; }); kept != builds.end()) {
+				if (ImportEngineOwned(*kept->build) == kept->imports)
+					return kept->build;
+				// An import took a texture of another shape class (a mip count that changed with the display size), which is a new
+				// slot. The kept build's passes name the old one, whose image the engine has let go.
+				builds.erase(kept);
 			}
 			auto made = std::make_shared<Build>();
 			made->key = a_key;
@@ -375,22 +378,24 @@ namespace RenderGraph::Engine::ImageSpace
 			ProgramInputs() = nullptr;
 			if (std::exchange(SpecProgramsMissing(), false))
 				return nullptr;
-			builds.push_back(made);
+			builds.push_back({ made, ImportEngineOwned(*made) });
 			if (builds.size() > kKeptBuilds)
 				builds.erase(builds.begin());
 			return made;
 		}
 
 		/**
-		* @brief Imports again the engine targets a kept build's steps name. The engine's own (mip-generating) targets are imports, and an
-		* import takes the engine's new texture only when it is imported inside the adoption point. A new build imports them as it makes
-		* its specs; a kept one made none, so after a new display size its passes would keep the old texture.
+		* @brief Imports again the engine targets a_build's steps name, and returns them in step order. The engine's own (mip-generating)
+		* targets are imports, and an import takes the engine's new texture only when it is imported inside the adoption point. A new
+		* build imports them as it makes its specs; a kept one made none, so after a new display size its passes would keep the old
+		* texture.
 		*/
-		static void ImportEngineOwned(const Build& a_build)
+		static std::vector<FrameAnchors::Texture> ImportEngineOwned(const Build& a_build)
 		{
-			const auto import = [](std::int32_t a_name) {
+			std::vector<FrameAnchors::Texture> imports;
+			const auto import = [&](std::int32_t a_name) {
 				if (a_name >= 0 && !(a_name & kKindBits))
-					(void)ImportOf(ImportOfName(a_name));
+					imports.push_back(ImportOf(ImportOfName(a_name)));
 			};
 			for (const auto& part : a_build.table->parts)
 				for (std::uint32_t entry = 0; entry < part.count; ++entry)
@@ -401,14 +406,22 @@ namespace RenderGraph::Engine::ImageSpace
 						for (const auto input : spec->key.inputs)
 							import(input);
 					}
+			return imports;
 		}
+
+		/** @brief A kept build and the engine targets it was made with, compared when its key comes back. */
+		struct KeptBuild
+		{
+			std::shared_ptr<Build> build;
+			std::vector<FrameAnchors::Texture> imports;
+		};
 
 		std::array<PostPart, kParts> parts{};
 		std::array<Frame::DeclaredClientOf<Build>, kParts> clients;
 		std::array<std::optional<Key>, kParts> registered;  // each part's registered key, set by its make
 		KeyFn keyOf;
 		BuildFn build;
-		std::vector<std::shared_ptr<Build>> builds;  // oldest first
+		std::vector<KeptBuild> builds;  // oldest first
 	};
 
 	/** @brief Adds a step's pass to a_table's part at its next entry. The entry, or kGateEntries when the part is full. */
