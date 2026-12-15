@@ -174,6 +174,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_VK_RESOURCE_HEAP", .key = "org.vk_resource_heap", .type = Int, .defaultValue = "0", .description = "<n>: native Vulkan: the shader-visible resource heap holds at most n descriptors (at least 65535), as on Intel Arc under Mesa" },
 			{ .name = "CS_ORG_VRAM_SOURCE", .key = "org.vram_source", .description = "org: ORG's allocator counts beside DXVK's memory, for the VRAM heaps and texture streaming's budget" },
 			{ .name = "CS_ORG_WINDOW_MOVES", .key = "org.window_moves", .type = Bool, .defaultValue = "1", .description = "graph modes (0 turns it off): the relocation mover empties the texture streaming pool's sparse blocks, copying each shown window to a block that stays on the GPU (org::relocation::Mover)" },
+			{ .name = "CS_PAGE_HEAP_READS", .key = "cs.page_heap_reads", .kind = Test, .description = "log: a read of freed or past-the-end heap memory outside this DLL is logged and let through, so a run under Windows page heap goes on (PageHeapReads.h)" },
 			{ .name = "CS_PASS_ROUNDS", .type = Int },
 			{ .name = "CS_PASS_SAMPLE", .type = Bool },
 			{ .name = "CS_PASS_SKIP" },

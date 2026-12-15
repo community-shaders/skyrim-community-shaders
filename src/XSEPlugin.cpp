@@ -39,6 +39,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Capture/RadeonPanel.h"
 #include "Scheduling/EngineThreads.h"
+#include "Testing/PageHeapReads.h"
 #include "Testing/Testing.h"
 #include "Utils/Switches.h"
 #include "Utils/UProfWindow.h"
@@ -90,6 +91,7 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	// CommunityShaders.env, then the test configuration, before anything reads a switch.
 	Switches::ApplyEnvironmentFile();
 	Testing::LoadConfig();
+	Testing::InstallPageHeapReads();
 #ifdef CS_RELEASE_PROFILE
 	// Test builds turn crash diagnostics on unless something already set DXVK_DEBUG: device faults, GPU checkpoints and CS's
 	// crash markers name the GPU work that was running when a device is lost.

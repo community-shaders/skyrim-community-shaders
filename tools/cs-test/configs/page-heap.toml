@@ -1,0 +1,41 @@
+# The game under Windows page heap (docs/development/debugging.md, "Page heap"): a minute in the world, then a clean exit.
+# Page heap itself is a registry setting that needs an administrator; this config only makes the game fit for it. ef-crt puts
+# Engine Fixes on the Windows heap (bDisableTBB), since page heap can't see inside its own allocator. Compose it:
+# native-vulkan+page-heap, or native-vulkan+page-heap+<config> for that config's steps.
+extends = ["base"]
+
+[run]
+timeout_s = 3600
+stall_s = 900
+
+[timeouts]
+launch = 300
+compile = 1800
+load = 1800
+step_wait = 1800
+
+[game]
+data_files = ["ef-crt"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "mark"
+arg = "world"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "shot"
+arg = "minute"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

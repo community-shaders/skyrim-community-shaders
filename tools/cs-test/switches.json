@@ -1798,6 +1798,16 @@
 			"description": "graph modes (0 turns it off): the relocation mover empties the texture streaming pool's sparse blocks, copying each shown window to a block that stays on the GPU (org::relocation::Mover)"
 		},
 		{
+			"name": "CS_PAGE_HEAP_READS",
+			"key": "cs.page_heap_reads",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "log: a read of freed or past-the-end heap memory outside this DLL is logged and let through, so a run under Windows page heap goes on (PageHeapReads.h)"
+		},
+		{
 			"name": "CS_PASS_ROUNDS",
 			"key": "",
 			"type": "int",
