@@ -4,6 +4,8 @@
 
 #include <DirectXTex.h>
 #include <cmath>
+#include <execution>
+#include <ranges>
 
 namespace SkinEditor
 {
@@ -41,17 +43,45 @@ namespace SkinEditor
 				Check(Convert(*image.GetImage(0, 0, 0), DXGI_FORMAT_R8G8B8A8_UNORM, TEX_FILTER_DEFAULT, 0.5f, pixels));
 			return pixels;
 		}
+		/**
+		 * @brief BC7 blocks of every mip, encoded in strips on all cores. TEX_COMPRESS_PARALLEL needs an OpenMP build of DirectXTex,
+		 * whose runtime players don't have.
+		 */
+		DirectX::ScratchImage CompressBC7(const DirectX::ScratchImage& a_mips)
+		{
+			using namespace DirectX;
+			constexpr size_t kStripRows = 16;  // whole blocks, so the result is the same as for the image in one piece
+			auto metadata = a_mips.GetMetadata();
+			metadata.format = DXGI_FORMAT_BC7_UNORM;
+			ScratchImage encoded;
+			Check(encoded.Initialize(metadata));
+			for (size_t mip = 0; mip < metadata.mipLevels; ++mip) {
+				const Image& source = *a_mips.GetImage(mip, 0, 0);
+				const Image& target = *encoded.GetImage(mip, 0, 0);
+				const auto strips = std::views::iota(size_t(0), (source.height + kStripRows - 1) / kStripRows);
+				std::atomic<HRESULT> result = S_OK;
+				std::for_each(std::execution::par, strips.begin(), strips.end(), [&](size_t a_strip) {
+					Image strip = source;
+					strip.pixels += a_strip * kStripRows * source.rowPitch;
+					strip.height = std::min(kStripRows, source.height - a_strip * kStripRows);
+					strip.slicePitch = strip.height * strip.rowPitch;
+					ScratchImage blocks;
+					if (const HRESULT error = Compress(strip, DXGI_FORMAT_BC7_UNORM, TEX_COMPRESS_DEFAULT, 1.0f, blocks); FAILED(error))
+						result = error;
+					else
+						std::memcpy(target.pixels + a_strip * (kStripRows / 4) * target.rowPitch, blocks.GetPixels(), blocks.GetPixelsSize());
+				});
+				Check(result);
+			}
+			return encoded;
+		}
 		Bytes Encode(DirectX::ScratchImage& a_pixels, bool a_compress)
 		{
 			using namespace DirectX;
 			ScratchImage mips;
 			Check(GenerateMipMaps(*a_pixels.GetImage(0, 0, 0), TEX_FILTER_FANT | TEX_FILTER_SEPARATE_ALPHA, 0, mips));
-			if (a_compress) {
-				ScratchImage encoded;
-				Check(Compress(mips.GetImages(), mips.GetImageCount(), mips.GetMetadata(), DXGI_FORMAT_BC7_UNORM,
-					TEX_COMPRESS_PARALLEL, 1.0f, encoded));
-				mips = std::move(encoded);
-			}
+			if (a_compress)
+				mips = CompressBC7(mips);
 			Blob blob;
 			Check(SaveToDDSMemory(mips.GetImages(), mips.GetImageCount(), mips.GetMetadata(), DDS_FLAGS_FORCE_DX10_EXT, blob));
 			const auto* data = static_cast<const uint8_t*>(blob.GetBufferPointer());
