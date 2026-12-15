@@ -84,7 +84,7 @@ def test_mirrors_only_for_another_volume(fake, monkeypatch):
 def test_home_holds_the_runs_files(fake):
     lab = lab_mod.Lab(fake)
     slot = lab.slot(0)
-    contract = {"game": {"save": "autoload"}, "run_id": "R"}
+    contract = {"game": {"save": "Newest"}, "run_id": "R"}
     slot.skse.mkdir(parents=True)
     (slot.skse / "CommunityShaders.log").write_text("an old run's log")
     save = lab_mod.write_home(fake, slot, contract, {"Display": {"iSize W": 1280}}, ["StartOnSave.esp"], runner.set_ini_values, log=lambda *_: None)
@@ -123,7 +123,7 @@ def test_local_settings_and_saves_come_from_the_profile(fake):
     (fake.profile_dir / "saves").mkdir()
     (fake.profile_dir / "saves" / "P.ess").write_text("p")
     slot = lab_mod.Lab(fake).slot(1)
-    save = lab_mod.write_home(fake, slot, {"game": {"save": "autoload"}}, {}, [], runner.set_ini_values, log=lambda *_: None)
+    save = lab_mod.write_home(fake, slot, {"game": {"save": "P"}}, {}, [], runner.set_ini_values, log=lambda *_: None)
     assert save == "P" and "sLocal=1" in (slot.documents / "Skyrim.ini").read_text(encoding="latin-1")
 
 

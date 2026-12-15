@@ -443,7 +443,7 @@ def save_character(path):
     return parts[1] if len(parts) > 2 else ""
 
 
-def pick_save(paths, save, autoload_save=""):
+def pick_save(paths, save, autoload_save="", log=print):
     """The save a run loads: for "autoload" the pinned autoload_save (game.autoload_save) when it names one, else the newest save
     of the lab character (LAB_CHARACTER); else the named one. Only the picked save is copied into the slot, so the autoload mod
     there loads it whatever else is newer."""
@@ -518,7 +518,7 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
         log(f"Prefs INI: {', '.join(f'{s}.{k}' for s, keys in prefs.items() for k in keys)} written into the slot's SkyrimPrefs.ini")
     save = None
     if contract["game"]["save"]:  # empty: game.save = "none"
-        save = pick_save(paths, contract["game"]["save"], autoload_save)
+        save = pick_save(paths, contract["game"]["save"], autoload_save, log=log)
         shutil.copy2(save, slot.saves / save.name)
         if save.with_suffix(".skse").exists():
             shutil.copy2(save.with_suffix(".skse"), slot.saves / save.with_suffix(".skse").name)

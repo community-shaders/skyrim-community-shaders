@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cstest.config import CONFIG_DIR, load_file  # noqa: E402
 from cstest.paths import Paths  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -79,5 +80,9 @@ def fake(tmp_path):
     write(paths.game_documents / "Saves" / "Newest.skse", "co-save")
     old = time.time() - 100
     os.utime(paths.game_documents / "Saves" / "Old.ess", (old, old))
+    # The save configs/base.toml pins: a run refuses to start without it. Older than Newest, which an unpinned autoload picks.
+    pinned = paths.game_documents / "Saves" / f"{load_file(CONFIG_DIR / 'base.toml')['game']['autoload_save']}.ess"
+    write(pinned, "pinned")
+    os.utime(pinned, (old, old))
     write(paths.helper, "helper dll")
     return paths

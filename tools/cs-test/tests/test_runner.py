@@ -115,7 +115,8 @@ def test_run_passed_in_a_slot(fake, game):
     assert "SKSE/Plugins/ImprovedCameraSE.dll" in game.seen_data and "SKSE/Plugins/Telemetry.dll" not in game.seen_data
     assert "SKSE/Plugins/!CSTestLab.dll" in game.seen_data and "TerrainHelper.esp" in game.seen_data
     assert "bAlwaysActive=1" in game.seen_ini
-    assert game.seen_saves == ["Newest.ess", "Newest.skse"]
+    # The save base.toml pins, not the newest.
+    assert len(game.seen_saves) == 1 and game.seen_saves[0].startswith("Save95_")
     assert "*StartOnSave.esp" in game.seen_plugins  # autoload: Start On Save stays on
     # MO2 and Documents unchanged; the slot is free again.
     assert fake.modlist.read_text() == before
@@ -330,7 +331,7 @@ def test_saved_settings_unreadable_file_is_left_alone(fake, game):
 
 
 def test_game_ini_goes_into_the_slot(fake, game):
-    runner.run(fake, "guest+quick", ['game_ini."Bethesda.net"={bEnablePlatform=false}'], stage="p35", log=lambda *_: None)
+    runner.run(fake, "guest+quick", ['game_ini.Bethesda.net={bEnablePlatform=false}'], stage="p35", log=lambda *_: None)
     text = (game.slot.documents / "Skyrim.ini").read_text(encoding="latin-1")
     assert "[Bethesda.net]\nbEnablePlatform=0" in text and "bAlwaysActive=1" in text
     assert (fake.game_documents / "Skyrim.ini").read_text() == "[General]\nsLanguage=ENGLISH\n"
