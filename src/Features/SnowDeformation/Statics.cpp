@@ -2232,11 +2232,34 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 							indexing == 2 ? "GLOBAL (whole-skin palette)" : "local", audit);
 				}
 				bool globalUploaded = false;
-				// The game refreshes a skin's matrices only when it draws that mesh. It does not draw the
-				// player's third-person body in first person, so those matrices hold the last third-person
-				// frame: read there, a node-less slot (hands, toes, skirt bones) stays where the player left
-				// third person and stretches its triangles from the body to that spot.
-				const bool staleGameMatrices = firstPersonPlayer;
+				// The game refreshes a skin's matrices only when it draws that mesh, so they are trusted only
+				// while they match the skeleton as it stands now: the first bone with a node is composed here
+				// and compared with the game's rows for it. In first person the game never draws the player's
+				// third-person body, and an actor it culls keeps the matrices of the frame it was last drawn
+				// in; read then, a node-less slot (toes, fingers, skirt bones) stays behind and stretches its
+				// triangles from the body to that spot. A skin with no bone to compare keeps the game's rows.
+				// The allowance is the rounding of the two float products, in steps of the largest term.
+				static constexpr float kGameMatrixMatchSteps = 16.0f;
+				bool staleGameMatrices = firstPersonPlayer;
+				float gameMatrixOffset = 0.0f;
+				if (!staleGameMatrices && skin->boneMatrices) {
+					for (uint32_t b = 0; b < boneCount && b < skin->numMatrices; ++b) {
+						if (!skin->bones[b])
+							continue;
+						const RE::NiTransform live = skin->bones[b]->world * skinData->GetBoneDataSkinToBone(b);
+						const float* m = reinterpret_cast<const float*>(skin->boneMatrices) + size_t(b) * 12;
+						float turnOffset = 0.0f, reach = 1.0f;
+						for (int r = 0; r < 3; ++r) {
+							for (int c = 0; c < 3; ++c)
+								turnOffset = std::max(turnOffset, std::abs(m[r * 4 + c] - live.rotate.entry[r][c] * live.scale));
+							gameMatrixOffset = std::max(gameMatrixOffset, std::abs(m[r * 4 + 3] - live.translate[r]));
+							reach = std::max(reach, std::abs(live.translate[r]));
+						}
+						const float step = kGameMatrixMatchSteps * std::numeric_limits<float>::epsilon();
+						staleGameMatrices = turnOffset > step * std::max(1.0f, live.scale) || gameMatrixOffset > step * reach;
+						break;
+					}
+				}
 				bool restBuilt = false;
 				// The bone with a node whose rest position is nearest to a_bone's, or boneCount when the skin
 				// has none. A node-less slot rides it rigidly: toes with the foot, fingers with the forearm.
@@ -2265,8 +2288,9 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 						return false;
 					if (skin->bones[a_bone])
 						return true;
-					if (staleGameMatrices)
+					if (firstPersonPlayer)
 						return nodedNeighbour(a_bone) < boneCount;
+					// Elsewhere a slot the game has never written belongs to a part it does not draw.
 					if (!skin->boneMatrices || a_bone >= skin->numMatrices)
 						return false;
 					const float* m = reinterpret_cast<const float*>(skin->boneMatrices) + size_t(a_bone) * 12;
@@ -2291,8 +2315,10 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 								contactPaletteScratch[a_bone] = skin->bones[neighbour]->world * skinData->GetBoneDataSkinToBone(neighbour);
 								contactPaletteBuilt[a_bone] = 1;
 								if (contactSkinMissingLogged.size() < 32 && contactSkinMissingLogged.insert(skin).second)
-									logger::info("[SNOW DEFORMATION] contact skin '{}' on '{}' in first person: partition {} slot {} names bone {} of {} which has no node; it rides bone {} ('{}')",
-										a_geometry->name.c_str() ? a_geometry->name.c_str() : "", ref->GetDisplayFullName(), a_partition, a_slot, a_bone, boneCount,
+									logger::info("[SNOW DEFORMATION] contact skin '{}' on '{}'{}: partition {} slot {} names bone {} of {} which has no node; it rides bone {} ('{}')",
+										a_geometry->name.c_str() ? a_geometry->name.c_str() : "", ref->GetDisplayFullName(),
+										firstPersonPlayer ? std::string(" in first person") : std::format(", whose game matrices sit {:.1f} units off the live skeleton", gameMatrixOffset),
+										a_partition, a_slot, a_bone, boneCount,
 										neighbour, skin->bones[neighbour]->name.c_str() ? skin->bones[neighbour]->name.c_str() : "");
 							}
 						}
