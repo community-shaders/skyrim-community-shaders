@@ -955,7 +955,8 @@ void Effects11::OverrideWeather(RE::Sky* a_sky)
 		}
 	}
 
-	{
+	// [GAMEVOLUMETRICRAYS] is exterior-only: ENB presets zero its interior values since vanilla interiors have no sun VL
+	if (!Util::IsInterior()) {
 		auto& volumetricLighting = GetGameVolumetricLighting();
 		volumetricLighting.intensity *= settingManager.GetInterpolatedTimeOfDayValue("Intensity", "GAMEVOLUMETRICRAYS");
 		volumetricLighting.samplingRepartition.rangeFactor *= settingManager.GetInterpolatedTimeOfDayValue("RangeFactor", "GAMEVOLUMETRICRAYS");
