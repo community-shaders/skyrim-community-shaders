@@ -186,7 +186,7 @@ namespace WidgetFactory
 		if (!dataHandler)
 			return;
 
-		auto& formArray = dataHandler->GetFormArray<FormType>();
+		auto& formArray = dataHandler->template GetFormArray<FormType>();
 		widgets.reserve(widgets.size() + formArray.size());
 
 		for (auto form : formArray) {
@@ -211,7 +211,7 @@ namespace WidgetFactory
 		if (!dataHandler)
 			return;
 
-		auto& formArray = dataHandler->GetFormArray<FormType>();
+		auto& formArray = dataHandler->template GetFormArray<FormType>();
 		widgets.reserve(widgets.size() + formArray.size());
 
 		for (auto form : formArray) {

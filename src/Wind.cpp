@@ -301,7 +301,7 @@ namespace Wind
 		Ambient next{};
 		if (const auto* sky = Snapshot::CurrentBlock<Block>()) {
 			next.baseAngle = sky->windAngle;
-			next.baseDirection = { std::cos(sky->windAngle), std::sin(sky->windAngle) };
+			next.baseDirection = float2{ std::cos(sky->windAngle), std::sin(sky->windAngle) };
 			next.baseSpeed = sky->windSpeed;
 			const auto blend = [&](float a_current, float a_last) {
 				return sky->last.present ? a_current * sky->weatherPct + a_last * (1.0f - sky->weatherPct) : a_current;
@@ -321,7 +321,7 @@ namespace Wind
 		next.rawSpeedScale = shift.speedScale;
 		next.turn = shift.turn;
 		const float rawAngle = next.baseAngle + shift.angle;
-		next.rawDirection = { std::cos(rawAngle), std::sin(rawAngle) };
+		next.rawDirection = float2{ std::cos(rawAngle), std::sin(rawAngle) };
 
 		// Grass and trees follow the shift smoothed, so they lean after the snow instead of popping. The step is the
 		// pause-aware time since the last update (0 for a second call in the same frame).
@@ -345,9 +345,9 @@ namespace Wind
 			smoothAngle += std::remainder(next.baseAngle - smoothAngle, 6.2831853f) * (1.0f - std::exp(-static_cast<float>(turnStep) / kTurnSeconds));
 		angleSeconds = seconds;
 		next.baseAngle = smoothAngle;
-		next.baseDirection = { std::cos(smoothAngle), std::sin(smoothAngle) };
+		next.baseDirection = float2{ std::cos(smoothAngle), std::sin(smoothAngle) };
 		next.angle = next.baseAngle + smoothAngleOffset;
-		next.direction = { std::cos(next.angle), std::sin(next.angle) };
+		next.direction = float2{ std::cos(next.angle), std::sin(next.angle) };
 		next.speed = std::clamp(next.baseSpeed * smoothSpeedScale, 0.0f, 1.0f);
 		current = next;
 	}

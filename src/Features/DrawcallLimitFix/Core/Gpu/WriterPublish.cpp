@@ -484,7 +484,7 @@ namespace DCLF::WriterPublish
 			}
 
 #pragma float_control(precise, on, push)
-#pragma fp_contract(off)
+#pragma STDC FP_CONTRACT OFF
 			/**
 			* @brief One bone's palette rows: a_world * a_skinToBone summed as the engine's NiTransform multiply (AE 0x1402ff370) does, then
 			* stored as UpdateSkinInstance (AE 0x140e4ff90) stores them: rotation times scale, translation in w. Precise, so the bits match.

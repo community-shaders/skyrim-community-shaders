@@ -94,7 +94,7 @@ namespace DCLF::DxilStages
 		{
 		public:
 			StoreIncludeHandler(IDxcUtils& a_utils, org::services::ShaderIncludeTracker& a_includes) : utils(a_utils), includes(a_includes) {}
-			virtual ~StoreIncludeHandler() = default;
+			~StoreIncludeHandler() = default;
 			// Lives on the stack for one DXC call.
 			ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
 			ULONG STDMETHODCALLTYPE Release() override { return 1; }

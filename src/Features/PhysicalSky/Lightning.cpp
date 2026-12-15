@@ -148,7 +148,7 @@ void SkyLightning::Cancel()
 	thunder.clear();
 	phase = Phase::Idle;
 	pendingPhase = Phase::Idle;
-	pendingPositionRadius = {};
+	pendingPositionRadius = float4{};
 	pendingFrames = 0;
 	lastPulse = 0;
 	preparedFrames = 0;
@@ -324,7 +324,7 @@ bool SkyLightning::GroundPickReady() const
 
 void SkyLightning::PromoteSource(PhysicalSky& sky)
 {
-	source = { pendingPositionRadius.x, pendingPositionRadius.y, pendingPositionRadius.z };
+	source = float3{ pendingPositionRadius.x, pendingPositionRadius.y, pendingPositionRadius.z };
 	radius = pendingPositionRadius.w;
 	sourceHeight = pendingHeight;
 	channelRadius = pendingChannelRadius;
@@ -345,7 +345,7 @@ void SkyLightning::PromoteSource(PhysicalSky& sky)
 	activeLane ^= 1u;
 	preparedFrames = pendingFrames;
 	pendingPhase = Phase::Idle;
-	pendingPositionRadius = {};
+	pendingPositionRadius = float4{};
 	pendingFrames = 0;
 	phase = Phase::Preparing;
 }
@@ -417,7 +417,7 @@ void SkyLightning::BuildChannel(float bottomZ)
 		previous = position;
 	}
 	const auto center = projectedArea > 0.f ? emitterCenter / projectedArea : source;
-	channelEmitter = { center.x, center.y, center.z, std::sqrt(projectedArea / std::numbers::pi_v<float>) * units };
+	channelEmitter = float4{ center.x, center.y, center.z, std::sqrt(projectedArea / std::numbers::pi_v<float>) * units };
 }
 
 void SkyLightning::StartFlash(const PhysicalSky& physicalSky)
@@ -469,15 +469,15 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 	}
 	ownsWeather.store(overrideWeather, std::memory_order_relaxed);
 	auto& data = physicalSky.cbData;
-	data.lightningPositionRadius = {};
-	data.lightningEndPosition = {};
-	data.lightningColorIntensity = {};
-	data.lightningChannelEmitter = {};
-	data.lightningPreparationPositionRadius = {};
-	data.lightningPreparationControl = { 0.f, 0.f, static_cast<float>(activeLane), 0.f };
-	data.lightningPhotometry = { settings.lightning.cloudLuminance, settings.lightning.channelLuminance, channelRadius, cloudBase ? 1.f : 0.f };
-	data.lightningPlacement = { pendingDistanceRange.x, pendingDistanceRange.y, static_cast<float>(generation), pendingCloudBase ? 1.f : 0.f };
-	data.lightningControl = { static_cast<float>(generation), 0.f, 0.f, overrideWeather ? 1.f : 0.f };
+	data.lightningPositionRadius = float4{};
+	data.lightningEndPosition = float4{};
+	data.lightningColorIntensity = float4{};
+	data.lightningChannelEmitter = float4{};
+	data.lightningPreparationPositionRadius = float4{};
+	data.lightningPreparationControl = float4{ 0.f, 0.f, static_cast<float>(activeLane), 0.f };
+	data.lightningPhotometry = float4{ settings.lightning.cloudLuminance, settings.lightning.channelLuminance, channelRadius, cloudBase ? 1.f : 0.f };
+	data.lightningPlacement = float4{ pendingDistanceRange.x, pendingDistanceRange.y, static_cast<float>(generation), pendingCloudBase ? 1.f : 0.f };
+	data.lightningControl = float4{ static_cast<float>(generation), 0.f, 0.f, overrideWeather ? 1.f : 0.f };
 	if (!available)
 		return;
 	// A seeded trigger draws the same source kind and channel in every run.
@@ -508,7 +508,7 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 	const bool automatic = settings.lightning.rate > 0.f;
 	if (!automatic && !replay) {
 		pendingPhase = Phase::Idle;
-		pendingPositionRadius = {};
+		pendingPositionRadius = float4{};
 		pendingFrames = 0;
 	}
 	if (time > previousTime && pendingPhase == Phase::Idle && time >= nextEvent &&
@@ -524,7 +524,7 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 		const float kind = Random() * 100.f;
 		pendingGrounded = kind < settings.lightning.groundChance;
 		pendingCloudBase = kind < settings.lightning.groundChance + settings.lightning.cloudBaseChance;
-		pendingPositionRadius = { 0.f, 0.f, 0.f, settings.lightning.radius / Util::Units::GAME_UNIT_TO_M };
+		pendingPositionRadius = float4{ 0.f, 0.f, 0.f, settings.lightning.radius / Util::Units::GAME_UNIT_TO_M };
 		pendingChannelRadius = settings.lightning.channelRadius;
 		pendingDistanceRange = settings.lightning.distanceRange / Util::Units::GAME_UNIT_TO_KM;
 		pendingSeed = randomState;
@@ -558,16 +558,16 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 		}
 	}
 	std::erase_if(thunder, [](const auto& sound) { return sound.played; });
-	data.lightningControl = { static_cast<float>(generation), preparedFrames > 0u ? 1.f : 0.f, HasSource() ? static_cast<float>(channel.size()) : 0.f, 1.f };
+	data.lightningControl = float4{ static_cast<float>(generation), preparedFrames > 0u ? 1.f : 0.f, HasSource() ? static_cast<float>(channel.size()) : 0.f, 1.f };
 	const bool preparing = pendingPhase == Phase::Preparing;
 	data.lightningPreparationPositionRadius = preparing ? pendingPositionRadius : float4{};
-	data.lightningPreparationControl = { pendingCloudBase ? 1.f : 0.f, pendingFrames > 0u ? 1.f : 0.f, static_cast<float>(activeLane), preparing ? 1.f : 0.f };
-	data.lightningPhotometry = { settings.lightning.cloudLuminance, settings.lightning.channelLuminance, channelRadius, cloudBase ? 1.f : 0.f };
-	data.lightningPlacement = { pendingDistanceRange.x, pendingDistanceRange.y, static_cast<float>(generation), pendingCloudBase ? 1.f : 0.f };
+	data.lightningPreparationControl = float4{ pendingCloudBase ? 1.f : 0.f, pendingFrames > 0u ? 1.f : 0.f, static_cast<float>(activeLane), preparing ? 1.f : 0.f };
+	data.lightningPhotometry = float4{ settings.lightning.cloudLuminance, settings.lightning.channelLuminance, channelRadius, cloudBase ? 1.f : 0.f };
+	data.lightningPlacement = float4{ pendingDistanceRange.x, pendingDistanceRange.y, static_cast<float>(generation), pendingCloudBase ? 1.f : 0.f };
 	if (HasSource()) {
-		data.lightningPositionRadius = { source.x, source.y, source.z, radius };
-		data.lightningEndPosition = { ground.x, ground.y, ground.z, 0.f };
+		data.lightningPositionRadius = float4{ source.x, source.y, source.z, radius };
+		data.lightningEndPosition = float4{ ground.x, ground.y, ground.z, 0.f };
 		data.lightningChannelEmitter = channelEmitter;
 	}
-	data.lightningColorIntensity = { color.x, color.y, color.z, pulse };
+	data.lightningColorIntensity = float4{ color.x, color.y, color.z, pulse };
 }

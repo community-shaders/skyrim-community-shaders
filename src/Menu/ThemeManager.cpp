@@ -58,7 +58,7 @@ namespace
 		}
 	}
 
-	bool IsSimplifiedChineseLocale(const std::string& locale)
+	[[maybe_unused]] bool IsSimplifiedChineseLocale(const std::string& locale)
 	{
 		return locale == "zh" ||
 		       locale == "zh_CN" ||

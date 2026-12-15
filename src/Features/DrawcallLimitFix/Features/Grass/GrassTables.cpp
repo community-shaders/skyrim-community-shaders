@@ -338,7 +338,7 @@ namespace DCLF::Features::Grass
 				logger::warn("[DCLF] Grass's tables have no buffer view ref; grass stays native");
 				return nullptr;
 			}
-			if (auto* host = RenderGraphRuntime::Get().Host()) {
+			if (RenderGraphRuntime::Get().Host()) {
 				auto counts = std::make_shared<GrassCounts>();
 				counts->readback = org::RunReadback::CreateRegions("cs.dclf.grass-counts-readback", sizeof(DrawsHeader), Draws::kReadbackRanges,
 					RenderGraph::FatalHandler("Drawcall Limit Fix"));

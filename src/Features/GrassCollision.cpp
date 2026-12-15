@@ -587,8 +587,8 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 		});
 
 		BoundingBoxPacked boundingBox;
-		boundingBox.MinExtent = { FLT_MAX, FLT_MAX };
-		boundingBox.MaxExtent = { -FLT_MAX, -FLT_MAX };
+		boundingBox.MinExtent = float2{ FLT_MAX, FLT_MAX };
+		boundingBox.MaxExtent = float2{ -FLT_MAX, -FLT_MAX };
 
 		boundingBox.IndexStart = collisionIndexExtent;
 		boundingBox.IndexEnd = collisionIndexExtent;
@@ -664,8 +664,8 @@ const GrassCollision::Block& GrassCollision::PresentedBlock(const Block& a_block
 			shape.z += shift.z;
 		}
 		for (auto& box : rebased.boxes) {
-			box.MinExtent = { box.MinExtent.x + shift.x, box.MinExtent.y + shift.y };
-			box.MaxExtent = { box.MaxExtent.x + shift.x, box.MaxExtent.y + shift.y };
+			box.MinExtent = float2{ box.MinExtent.x + shift.x, box.MinExtent.y + shift.y };
+			box.MaxExtent = float2{ box.MaxExtent.x + shift.x, box.MaxExtent.y + shift.y };
 		}
 		return rebased;
 	};
@@ -732,12 +732,12 @@ const GrassCollision::Block& GrassCollision::PresentedBlock(const Block& a_block
 			any = true;
 		}
 		auto& box = presented.boxes[b];
-		box.MinExtent = { FLT_MAX, FLT_MAX };
-		box.MaxExtent = { -FLT_MAX, -FLT_MAX };
+		box.MinExtent = float2{ FLT_MAX, FLT_MAX };
+		box.MaxExtent = float2{ -FLT_MAX, -FLT_MAX };
 		for (std::size_t k = first; k < end; ++k) {
 			const float* v = values.data() + (k - first) * 4;
 			auto& shape = presented.collisions[k];
-			shape = { v[0] - eye.x, v[1] - eye.y, v[2] - eye.z, v[3] };
+			shape = float4{ v[0] - eye.x, v[1] - eye.y, v[2] - eye.z, v[3] };
 			box.MinExtent.x = std::min(box.MinExtent.x, shape.x - shape.w);
 			box.MinExtent.y = std::min(box.MinExtent.y, shape.y - shape.w);
 			box.MaxExtent.x = std::max(box.MaxExtent.x, shape.x + shape.w);
@@ -763,7 +763,7 @@ GrassCollision::PerFrame GrassCollision::NextPerFrame(const RE::NiPoint3& a_eye,
 	float cellSize = worldSize / textureArrayDims;
 
 	auto cellID = eyePos / cellSize;
-	cellID = { round(cellID.x), round(cellID.y) };
+	cellID = float2{ round(cellID.x), round(cellID.y) };
 	auto cellOrigin = cellID * cellSize;
 
 	float2 cellIDDiff = prevCellID - cellID;

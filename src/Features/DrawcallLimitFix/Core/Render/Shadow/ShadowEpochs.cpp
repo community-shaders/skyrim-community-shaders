@@ -205,7 +205,8 @@ namespace DCLF
 			if (const auto& fragment = active->Fragment(Impl::SceneRevisions::kShapeSlot + epoch))
 				if (const auto variants = fragment->Value<ShadowVariants>(); variants && !variants->shapes.empty() && variants->shapes.front()) {
 					const auto layouts = LayoutOf(*variants->shapes.front());
-					if (std::ranges::find(layouts, layout) != layouts.end())
+					// Not ranges::find: the STL's vectorized search rejects an element this size under Clang.
+					if (std::ranges::any_of(layouts, [&](const ShadowViewLayout& a_known) { return a_known == layout; }))
 						return true;
 				}
 		a_missing = "the installed revision's shadow shape has no view of it";

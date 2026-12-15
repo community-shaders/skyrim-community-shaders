@@ -1296,7 +1296,6 @@ void PerformanceOverlay::DrawABTestSection(const std::vector<DrawCallRow>& allRo
 	auto* menu = Menu::GetSingleton();
 	auto* abTestingManager = ABTestingManager::GetSingleton();
 	bool abTestingEnabled = abTestingManager && abTestingManager->IsEnabled();
-	static ABVariant lastVariant = ABVariant::A;
 	static bool lastUsingTestConfig = false;
 	static bool wasAbTestActive = false;
 	bool currentUsingTestConfig = abTestingManager && abTestingManager->IsUsingTestConfig();

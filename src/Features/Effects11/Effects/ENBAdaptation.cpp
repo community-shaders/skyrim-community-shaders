@@ -121,10 +121,10 @@ bool ENBAdaptation::SunMaskConstants(SunMaskCB& a_out) const
 	const auto& frame = Snapshot::FrameCamera::Post();
 	a_out.CameraViewProj = frame.GetCameraViewProj();
 	a_out.CameraViewProjInverse = frame.GetCameraViewProjInverse();
-	a_out.DynamicResolution = { frame.GetDynamicResolutionParams1().x, frame.GetDynamicResolutionParams1().y, frame.GetDynamicResolutionParams2().x, frame.GetDynamicResolutionParams2().y };
+	a_out.DynamicResolution = float4{ frame.GetDynamicResolutionParams1().x, frame.GetDynamicResolutionParams1().y, frame.GetDynamicResolutionParams2().x, frame.GetDynamicResolutionParams2().y };
 	// No pixel is nearer the sun than a cosine above 1: the shader returns every pixel as it is.
-	a_out.SunDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
-	a_out.MaskParams = { 2.0f, 0.0f, 0.0f, 0.0f };
+	a_out.SunDirection = float4{ 0.0f, 0.0f, 1.0f, 0.0f };
+	a_out.MaskParams = float4{ 2.0f, 0.0f, 0.0f, 0.0f };
 
 	auto& settingManager = SettingManager::GetSingleton();
 	const auto& effects11 = globals::features::effects11;
@@ -141,8 +141,8 @@ bool ENBAdaptation::SunMaskConstants(SunMaskCB& a_out) const
 	const auto sunDirection = game.sunDirection;
 	const float maskAngle = effects11.proceduralSunAngularRadius + kSunMaskMarginRadians;
 	const float sampleAngle = maskAngle + kSunMaskMarginRadians;
-	a_out.SunDirection = { sunDirection.x, sunDirection.y, sunDirection.z, 0.0f };
-	a_out.MaskParams = { std::cos(maskAngle), std::cos(sampleAngle), std::sin(sampleAngle), 0.0f };
+	a_out.SunDirection = float4{ sunDirection.x, sunDirection.y, sunDirection.z, 0.0f };
+	a_out.MaskParams = float4{ std::cos(maskAngle), std::cos(sampleAngle), std::sin(sampleAngle), 0.0f };
 	return true;
 }
 

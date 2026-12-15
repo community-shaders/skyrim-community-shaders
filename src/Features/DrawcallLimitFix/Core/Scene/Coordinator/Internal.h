@@ -293,8 +293,8 @@ namespace DCLF
 	 */
 	struct Scene::Coordinator::BatchUnwindGuard
 	{
-		BatchUnwindGuard(Coordinator& a_store, std::shared_ptr<EventBatch>& a_batch) :
-			store(a_store), batch(a_batch) {}
+		explicit BatchUnwindGuard(std::shared_ptr<EventBatch>& a_batch) :
+			batch(a_batch) {}
 		~BatchUnwindGuard()
 		{
 			if (batch && std::uncaught_exceptions() > exceptions)
@@ -304,7 +304,6 @@ namespace DCLF
 		BatchUnwindGuard& operator=(const BatchUnwindGuard&) = delete;
 
 	private:
-		Coordinator& store;
 		std::shared_ptr<EventBatch>& batch;
 		int exceptions = std::uncaught_exceptions();
 	};

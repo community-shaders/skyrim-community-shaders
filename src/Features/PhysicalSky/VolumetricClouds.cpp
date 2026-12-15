@@ -159,7 +159,7 @@ namespace VolumetricCloudsDetail
 				}
 				row[j] = static_cast<float>(amplitude * integral.densityScale);
 			}
-			coefficients[i] = { row[0], row[1], row[2], row[3] };
+			coefficients[i] = float4{ row[0], row[1], row[2], row[3] };
 		}
 		return coefficients;
 	}

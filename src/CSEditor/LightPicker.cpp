@@ -54,7 +54,7 @@ std::string LightPicker::FormatRefFormEntry(RE::TESObjectREFR* refr)
 	if (!refr)
 		return {};
 	const auto* ownerFile = refr->GetDescriptionOwnerFile();
-	if (!ownerFile || !ownerFile->fileName)
+	if (!ownerFile)
 		return {};
 	return FormatFormEntry(refr->formID, ownerFile->fileName);
 }

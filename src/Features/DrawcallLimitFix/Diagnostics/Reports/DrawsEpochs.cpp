@@ -41,7 +41,6 @@ namespace DCLF
 
 	std::string IndirectDraws::VisibilityReport()
 	{
-		using Readback = VisibilityReadback;
 		if (!impl->scene || !impl->scene->visibilityReadback)
 			return {};
 		auto& r = *impl->scene->visibilityReadback;

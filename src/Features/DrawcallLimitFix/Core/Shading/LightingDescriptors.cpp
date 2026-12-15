@@ -56,20 +56,6 @@ namespace DCLF
 			}
 		}
 
-		// FUN_14147c470: false when the feature has faded out, else the fade factor. a_metric is the fade node's current LOD metric at +0x144.
-		// The previous one at +0x148 only feeds the engine's render-pass cache invalidation.
-		bool LodFadeVisible(float a_metric, float a_start, float a_end, float& a_fade)
-		{
-			if (a_end < a_metric)
-				return false;
-			if (a_metric <= a_start) {
-				a_fade = 1.0f;
-			} else {
-				a_fade = std::clamp((a_metric - a_end) / (a_start - a_end), 0.0f, 1.0f);
-			}
-			return true;
-		}
-
 		// BSLightingShader::SetupTechnique splits the pass descriptor.
 		constexpr std::uint32_t VertexDescriptorFromPass(std::uint32_t d)
 		{

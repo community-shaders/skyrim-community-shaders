@@ -333,7 +333,7 @@ TerrainShadows::PerFrame TerrainShadows::GetCommonBufferData()
 		data.Scale = heightMap->GetScale();
 		data.Offset = heightMap->GetOffset();
 		// Both paths make the shadow height map at the heightmap's size.
-		data.UVMax = { 1.f, 1.f };
+		data.UVMax = float2{ 1.f, 1.f };
 		data.ZRange = heightMap->GetZRange();
 		const float stepDescent = -0.5f * (shadowUpdateCBData.LightDeltaZ.x + shadowUpdateCBData.LightDeltaZ.y) * (data.ZRange.y - data.ZRange.x);
 		data.ZBlur = stepDescent * zBlurSteps;
@@ -463,8 +463,8 @@ bool TerrainShadows::UpdateShadow(bool a_refreshImmediately)
 		shadowUpdateCBData.LightDeltaZ = -(stepLength / invScale.z) * float2{ std::tan(upperAngle), std::tan(lowerAngle) };
 	}
 
-	shadowUpdateCBData.PxSize = { 1.f / width, 1.f / height };
-	shadowUpdateCBData.PosRange = { cachedHeightmap->pos0.z, cachedHeightmap->pos1.z };
+	shadowUpdateCBData.PxSize = float2{ 1.f / width, 1.f / height };
+	shadowUpdateCBData.PosRange = float2{ cachedHeightmap->pos0.z, cachedHeightmap->pos1.z };
 	shadowUpdateCBData.ZRange = cachedHeightmap->zRange;
 	shadowUpdateCBData.BlendWeight = a_refreshImmediately ? 1.0f : 0.5f;
 

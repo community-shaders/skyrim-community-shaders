@@ -886,7 +886,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 		a_jitter[0] = -2.0f * jitter.x / renderWidth;
 		a_jitter[1] = 2.0f * jitter.y / renderHeight;
 	} else {
-		resolutionScale = { 1.0f, 1.0f };
+		resolutionScale = float2{ 1.0f, 1.0f };
 
 		jitter.x = -a_jitter[0] * screenWidth / 2.0f;
 

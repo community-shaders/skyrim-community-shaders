@@ -22,7 +22,7 @@ namespace VolumetricCloudsDetail
 		{
 			const float d = std::isfinite(diameter) ? std::clamp(diameter, 5.f, 50.f) : 20.f;
 			// Jendersie and d'Eon (2023), mean water-droplet diameter in micrometers.
-			coefficients = {
+			coefficients = float4{
 				std::exp(-0.0990567f / (d - 1.67154f)),
 				std::exp(-2.20679f / (d + 3.91029f) - 0.428934f),
 				std::exp(3.62489f - 8.29288f / (d + 5.52825f)),

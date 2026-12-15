@@ -17,7 +17,7 @@
 #include <cstring>
 
 #pragma float_control(precise, on, push)
-#pragma fp_contract(off)
+#pragma STDC FP_CONTRACT OFF
 
 namespace DCLF::Features::Water::Port
 {

@@ -50,9 +50,6 @@ namespace ORGPostChain
 			return desc;
 		}
 
-		/** @brief The pipeline's instance now, since SyncPipelineResources may replace it. */
-		MotionBlur& Live() { return *globals::features::postProcessing.GetPipelineFeature<MotionBlur>(PostProcessing::FeaturePipelineIndex::MotionBlur); }
-
 		/** @brief One build's latch regions and the size its constants take. */
 		class MotionBlurRun final : public Run
 		{

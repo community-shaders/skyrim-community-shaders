@@ -346,7 +346,7 @@ namespace DCLF
 			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a_start).count();
 		};
 		const auto stagesStart = std::chrono::steady_clock::now();
-		Draws::MainBuildStages mainBuild(segmentIn, *a_tables, Scene::FrameView::Get().GetFrameTables(), a_lookups, segmentOut, mainRows, &mainCache);
+		Draws::MainBuildStages mainBuild(segmentIn, *a_tables, a_lookups, segmentOut, mainRows, &mainCache);
 		static constexpr PayloadFloors kPayloadFloors{};
 		const AheadBuild build{ *out, c, *a_tables, a_lookups, a_generation, a_frame, oldestTables, kPayloadFloors, mainCache.region,
 			pairStats };

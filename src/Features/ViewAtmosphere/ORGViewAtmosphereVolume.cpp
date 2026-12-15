@@ -406,7 +406,7 @@ ViewAtmosphere::Parameters ORGViewAtmosphereVolume::Stage()
 	// Fast travel from the map: the history describes the old location.
 	const bool travelled = !staged.map && std::exchange(state.heldAcrossMap, false) && globals::state->IsMainOrLoadingMenuOpen();
 	if (staged.map)
-		parameters.history = {};
+		parameters.history = float4{};
 	else
 		parameters.history = atmosphere.ParametersFor(layout, useFog, consecutive && !changed && !travelled).history;
 

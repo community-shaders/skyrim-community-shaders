@@ -830,7 +830,7 @@ namespace FeatureIssues
 		return feature ? feature->loaded : false;
 	}
 
-	std::string FeatureIssues::GetFeatureModLink(const std::string& featureName)
+	std::string GetFeatureModLink(const std::string& featureName)
 	{
 		Feature* feature = s_featureLookupCache.FindFeature(featureName);
 		if (feature && !feature->IsCore()) {

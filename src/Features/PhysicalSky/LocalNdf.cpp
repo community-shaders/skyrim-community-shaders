@@ -98,7 +98,7 @@ void LocalNdfManager::SetupResources()
 void LocalNdfManager::CompileShaders(Util::AsyncShaderSet& a_shaders)
 {
 	key.clear();
-	altitude = {};
+	altitude = float4{};
 	a_shaders.Add(program, L"Data\\Shaders\\PhysicalSky\\LocalNdf.cs.hlsl");
 }
 
@@ -168,11 +168,11 @@ bool LocalNdfManager::Update(const NdfSettings& settings, NdfTextureManager& tex
 			continue;
 		}
 		Parameters data{};
-		data.centerSize = { ClampFinite(instance.center.x, -1e7f, 1e7f, 0.f), ClampFinite(instance.center.y, -1e7f, 1e7f, 0.f),
+		data.centerSize = float4{ ClampFinite(instance.center.x, -1e7f, 1e7f, 0.f), ClampFinite(instance.center.y, -1e7f, 1e7f, 0.f),
 			ClampFinite(instance.size.x, 1.f, 128000.f, 16384.f), ClampFinite(instance.size.y, 1.f, 128000.f, 16384.f) };
 		const float angle = ClampFinite(instance.rotation, -36000.f, 36000.f, 0.f) * 0.01745329252f;
-		data.rotationWeights = { std::cos(angle), std::sin(angle), modelWeight, heightWeight };
-		data.heightFeather = { ClampFinite(instance.altitude, -24000.f, 48000.f, 256.f), ClampFinite(instance.heightSpan, 1.f, 24000.f, 1792.f),
+		data.rotationWeights = float4{ std::cos(angle), std::sin(angle), modelWeight, heightWeight };
+		data.heightFeather = float4{ ClampFinite(instance.altitude, -24000.f, 48000.f, 256.f), ClampFinite(instance.heightSpan, 1.f, 24000.f, 1792.f),
 			ClampFinite(instance.feather, 0.f, std::min(data.centerSize.z, data.centerSize.w) * 0.5f, 200.f), 0.f };
 		data.hasMask = hasMask ? 1u : 0u;
 		data.modelingAlpha = instance.modelingAlpha ? 1u : 0u;
@@ -218,7 +218,7 @@ bool LocalNdfManager::Update(const NdfSettings& settings, NdfTextureManager& tex
 	if (key == nextKey && textureRevision == textures.revision)
 		return false;
 	activeAssets.clear();
-	rect = altitude = {};
+	rect = altitude = float4{};
 	uint32_t dimension = 1;
 	effectiveTexelSize = 0.f;
 	if (!layers.empty()) {
@@ -228,8 +228,8 @@ bool LocalNdfManager::Update(const NdfSettings& settings, NdfTextureManager& tex
 		minimum.y = std::floor(minimum.y / effectiveTexelSize) * effectiveTexelSize - effectiveTexelSize;
 		dimension = std::clamp(static_cast<uint32_t>(std::ceil(std::max(maximumPosition.x - minimum.x, maximumPosition.y - minimum.y) / effectiveTexelSize)) + 1u, 1u, 2048u);
 		const float side = dimension * effectiveTexelSize;
-		rect = { minimum.x, minimum.y, 1.f / side, 1.f / side };
-		altitude = { minAltitude <= maxAltitude ? minAltitude : 0.f, minAltitude <= maxAltitude ? maxAltitude - minAltitude : 0.f, 1.f, static_cast<float>(layers.size()) };
+		rect = float4{ minimum.x, minimum.y, 1.f / side, 1.f / side };
+		altitude = float4{ minAltitude <= maxAltitude ? minAltitude : 0.f, minAltitude <= maxAltitude ? maxAltitude - minAltitude : 0.f, 1.f, static_cast<float>(layers.size()) };
 	}
 	const auto count = static_cast<uint32_t>(std::max<size_t>(layers.size(), 1));
 	if (!height || height->desc.Width != dimension || height->desc.ArraySize != count || targets.empty()) {
@@ -430,8 +430,8 @@ void LocalNdfManager::DrawSettings(NdfSettings& settings, const std::string& wor
 		changed = true;
 	}
 	if (ImGui::Button(T(TKEY("local_ndf_stationary_maximum"), "Stationary maximum overlay preset"))) {
-		state.center = {};
-		state.size = { 16384.f, 16384.f };
+		state.center = float2{};
+		state.size = float2{ 16384.f, 16384.f };
 		state.rotation = 0.f;
 		state.strength = state.modelingWeight = 1.f;
 		state.heightWeight = state.feather = 0.f;

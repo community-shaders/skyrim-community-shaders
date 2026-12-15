@@ -199,9 +199,9 @@ namespace DCLF::Draws
 		class MainBuild final
 		{
 		public:
-			MainBuild(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const FrameTables& a_frame, const Lookups& a_lookups,
+			MainBuild(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const Lookups& a_lookups,
 				const std::array<MainPayload*, 2>& a_out, MainRows& a_rows, BuildCache* a_cache) :
-				segmentIn(a_in), segmentOut(a_out), primary(PrimarySegment(a_in)), in(*a_in[primary]), tables(a_tables), frame(a_frame), lookups(a_lookups),
+				segmentIn(a_in), segmentOut(a_out), primary(PrimarySegment(a_in)), in(*a_in[primary]), tables(a_tables), lookups(a_lookups),
 				out(*a_out[primary]), rows(a_rows), cache(a_cache), heldBody(AcquireBody(a_cache)), body(*heldBody)
 			{}
 
@@ -217,7 +217,6 @@ namespace DCLF::Draws
 			const MainInputs& in;  // the primary segment's
 			const SceneTables& tables;
 			const std::span<const std::uint32_t> objectRoots = ObjectRootsOf(tables);
-			const FrameTables& frame;  // the frame's PerGeometry blocks
 			const Lookups& lookups;
 			MainPayload& out;  // the primary segment's
 			MainRows& rows;
@@ -1864,12 +1863,12 @@ namespace DCLF::Draws
 		TracyCZoneEnd(zCopyZone);
 	}
 
-	void BuildMainPayloads(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const FrameTables& a_frame, const Lookups& a_lookups,
+	void BuildMainPayloads(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const Lookups& a_lookups,
 		const std::array<MainPayload*, 2>& a_out, MainRows& a_rows, BuildCache* a_cache, std::shared_ptr<const StreamViews> a_streams)
 	{
 		if (!a_in[kAsyncColour] && !a_in[kAsyncZPrepass])
 			return;
-		MainBuild build(a_in, a_tables, a_frame, a_lookups, a_out, a_rows, a_cache);
+		MainBuild build(a_in, a_tables, a_lookups, a_out, a_rows, a_cache);
 		build.Run();
 		build.Finish(std::move(a_streams));
 	}
@@ -1879,11 +1878,11 @@ namespace DCLF::Draws
 		MainBuild build;
 	};
 
-	MainBuildStages::MainBuildStages(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const FrameTables& a_frame, const Lookups& a_lookups,
+	MainBuildStages::MainBuildStages(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const Lookups& a_lookups,
 		const std::array<MainPayload*, 2>& a_out, MainRows& a_rows, BuildCache* a_cache)
 	{
 		if (a_in[kAsyncColour] || a_in[kAsyncZPrepass])
-			state.reset(new State{ MainBuild(a_in, a_tables, a_frame, a_lookups, a_out, a_rows, a_cache) });
+			state.reset(new State{ MainBuild(a_in, a_tables, a_lookups, a_out, a_rows, a_cache) });
 	}
 
 	MainBuildStages::~MainBuildStages() = default;
@@ -1918,7 +1917,7 @@ namespace DCLF::Draws
 		return text;
 	}
 
-	void BuildMainPayload(const MainInputs& a_in, const SceneTables& a_tables, const FrameTables& a_frame, const Lookups& a_lookups, MainPayload& a_out,
+	void BuildMainPayload(const MainInputs& a_in, const SceneTables& a_tables, const Lookups& a_lookups, MainPayload& a_out,
 		MainRows& a_rows, BuildCache* a_cache, std::shared_ptr<const StreamViews> a_streams)
 	{
 		const std::size_t j = a_in.depthOnly ? kAsyncZPrepass : kAsyncColour;
@@ -1926,6 +1925,6 @@ namespace DCLF::Draws
 		std::array<MainPayload*, 2> out{};
 		in[j] = &a_in;
 		out[j] = &a_out;
-		BuildMainPayloads(in, a_tables, a_frame, a_lookups, out, a_rows, a_cache, std::move(a_streams));
+		BuildMainPayloads(in, a_tables, a_lookups, out, a_rows, a_cache, std::move(a_streams));
 	}
 }

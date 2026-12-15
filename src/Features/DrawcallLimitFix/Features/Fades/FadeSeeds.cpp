@@ -78,7 +78,7 @@ namespace DCLF::Features::Fades
 				if (const auto* reference = DCLF::Engine::Lifetime::ReferenceOf(*seed.node); reference && reference->IsActor())
 					RecheckFadeAmount(seed.node.get());
 				auto& copy = unsentSeeds.emplace_back();
-				std::memcpy(copy.bytes.data(), seed.node.get(), FadeState::NodeBytes(FadeState::PlanOf(*seed.node)));
+				std::memcpy(copy.bytes.data(), static_cast<const void*>(seed.node.get()), FadeState::NodeBytes(FadeState::PlanOf(*seed.node)));
 				copy.treeLod = FadeState::TreeLodSelected(*seed.node);
 				{
 					FadeNodeState state = FadeState::ReadNode(*seed.node);

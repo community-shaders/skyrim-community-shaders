@@ -74,15 +74,6 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			std::array<float, 4> port{};  // NiRect<float>: left, right, top, bottom
 		};
 
-		CubeView ViewOf(const RE::NiCamera& a_camera)
-		{
-			auto& data = const_cast<RE::NiCamera&>(a_camera).GetRuntimeData2();
-			CubeView view{ .translate = a_camera.local.translate, .scale = a_camera.local.scale, .frustum = data.viewFrustum };
-			// NiRect<float> members are protected.
-			std::memcpy(view.port.data(), &data.port, sizeof(view.port));
-			return view;
-		}
-
 		/** @brief The reflection cube's face size, read again only when the engine's cube texture changes. */
 		std::array<std::uint32_t, 2> CubeSize()
 		{

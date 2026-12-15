@@ -258,13 +258,13 @@ ViewAtmosphere::Parameters ViewAtmosphere::ParametersFor(const AtlasLayout& a_la
 		grid.size = a_layout.size[i];
 		grid.offset = a_layout.offset[i];
 		const float scale = i == 0 ? 10.0f / Util::Units::GAME_UNIT_TO_M : ends[i];
-		grid.depth = { ends[i], ends[i + 1], scale, std::log2(1.0f + (ends[i + 1] - ends[i]) / scale) };
+		grid.depth = float4{ ends[i], ends[i + 1], scale, std::log2(1.0f + (ends[i + 1] - ends[i]) / scale) };
 	}
 	next.atlas = a_layout.atlas;
 	next.flags = { 1u, uint32_t(a_useFog), 0u, 0u };
 	const bool temporal = Util::GetTemporal();
 	const float historyWeight = std::clamp(settings.historyWeight, 0.0f, 0.99f);
-	next.history = { a_continuous && temporal ? historyWeight : 0.0f,
+	next.history = float4{ a_continuous && temporal ? historyWeight : 0.0f,
 		temporal && historyWeight > 0.0f ? 1.0f : 0.0f,
 		temporal && historyWeight > 0.0f ? std::clamp(settings.sampleJitter, 0.0f, 1.0f) : 0.0f, 0 };
 	next.clipToWorld = Snapshot::FrameCamera::Main().GetCameraViewProjUnjittered().Invert();
@@ -515,7 +515,7 @@ std::array<std::uint32_t, 64> ViewAtmosphere::ReflectionParameters(const Reflect
 	reflection.grids[0].size = { 32, 32, 32, 0 };
 	const float offset = 10.0f / Util::Units::GAME_UNIT_TO_M;
 	const float distance = 40000.0f / Util::Units::GAME_UNIT_TO_M;
-	reflection.grids[0].depth = { 0, distance, offset, std::log2(1.0f + distance / offset) };
+	reflection.grids[0].depth = float4{ 0, distance, offset, std::log2(1.0f + distance / offset) };
 	reflection.atlas = { 32, 32, 32, 0 };
 	reflection.flags = { 1u, uint32_t(a_flags.fog),
 		(a_flags.ibl ? 4u : 0u) | (a_flags.probes ? 8u : 0u) | (a_flags.terrain ? 256u : 0u) | (a_flags.cloudLayer ? 512u : 0u), 1u };
@@ -627,7 +627,7 @@ void ViewAtmosphere::RenderReflection()
 	const uint32_t frameCount = globals::state->frameCount;
 	const bool historyValid = reflectionFrame != UINT32_MAX && frameCount - reflectionFrame <= 1u && !globals::state->ShouldResetHistory() &&
 	                          std::memcmp(&reflectionFlags, &reflection.flags, sizeof(reflection.flags)) == 0;
-	reflection.history = { historyValid ? std::clamp(settings.historyWeight, 0.0f, 0.99f) : 0.0f, 0.0f, 0.0f, 0.0f };
+	reflection.history = float4{ historyValid ? std::clamp(settings.historyWeight, 0.0f, 0.99f) : 0.0f, 0.0f, 0.0f, 0.0f };
 	reflectionFrame = frameCount;
 	reflectionFlags = reflection.flags;
 	reflectionParameters->Update(&reflection, sizeof(reflection));

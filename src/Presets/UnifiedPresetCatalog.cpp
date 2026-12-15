@@ -44,7 +44,6 @@ namespace
 	constexpr const char* kBaselinePackIdsKey = "baselinePackIds";
 	constexpr const char* kEnabledScenePackIdsKey = "enabledScenePackIds";
 	constexpr const char* kLegacyMetaFileName = "preset.json";
-	constexpr const char* kEffects11PackSubdir = UnifiedPresetCatalog::kEffects11PackSubdir;
 	// The colon keeps it out of the pack folder namespace, like orphan "e11:" ids.
 	constexpr const char* kEffects11LegacyPackId = "legacy:effects11";
 	constexpr std::string_view kEffects11OrphanPrefix = "e11:";

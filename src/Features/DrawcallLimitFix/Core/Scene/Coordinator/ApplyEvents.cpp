@@ -64,7 +64,7 @@ namespace DCLF::Scene
 		Diagnostics::Notify(Diagnostics::EventsCollecting{ *this });
 		auto batch = std::make_shared<EventBatch>();
 		// A throw hands the batch and its engine references to the render thread, never destroys it here.
-		BatchUnwindGuard unwindGuard(*this, batch);
+		BatchUnwindGuard unwindGuard(batch);
 		batch->floor = SceneCapture::SequenceFloor();
 		batch->heldDetachRounds = SceneTracker::HeldDetachRounds();
 		// Only pointer moves here, each queue in push order.
@@ -228,7 +228,7 @@ namespace DCLF::Scene
 			DrainMaterialCaptures();
 		}
 		auto batch = std::move(a_batch);
-		BatchUnwindGuard unwindGuard(*this, batch);
+		BatchUnwindGuard unwindGuard(batch);
 
 		BatchIndex index;
 		ApplyMirrorEvents(*batch, index);

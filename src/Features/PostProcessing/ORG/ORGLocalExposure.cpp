@@ -36,12 +36,6 @@ namespace ORGPostChain
 		/** @brief Rounded up, where the level's texture is rounded down. */
 		std::uint32_t DispatchSize(std::uint32_t a_size, std::uint32_t a_mip) { return (std::max)(1u, (a_size + ((1u << a_mip) - 1u)) >> a_mip); }
 
-		/** @brief The pipeline's instance now, since SyncPipelineResources may replace it. */
-		LocalExposure& Live()
-		{
-			return *globals::features::postProcessing.GetPipelineFeature<LocalExposure>(PostProcessing::FeaturePipelineIndex::LocalExposure);
-		}
-
 		/** @brief The sizes one build was made for: kMAIN's, and the blurred level's. */
 		struct Sizes
 		{

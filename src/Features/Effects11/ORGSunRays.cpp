@@ -695,9 +695,9 @@ struct ORGSunRays::Impl
 			static_cast<std::int32_t>(sizes.halfHeight) - 1 };
 		// The passes draw these areas, which can be a revision behind the frame's.
 		for (auto& pass : data.sun) {
-			pass.uvScale = { static_cast<float>(sizes.halfWidth) / static_cast<float>(sizes.halfTexWidth),
+			pass.uvScale = float2{ static_cast<float>(sizes.halfWidth) / static_cast<float>(sizes.halfTexWidth),
 				static_cast<float>(sizes.halfHeight) / static_cast<float>(sizes.halfTexHeight) };
-			pass.uvMax = { (static_cast<float>(sizes.halfWidth) - 0.5f) / static_cast<float>(sizes.halfTexWidth),
+			pass.uvMax = float2{ (static_cast<float>(sizes.halfWidth) - 0.5f) / static_cast<float>(sizes.halfTexWidth),
 				(static_cast<float>(sizes.halfHeight) - 0.5f) / static_cast<float>(sizes.halfTexHeight) };
 			pass.invScreenWidth = 1.0f / (std::max)(static_cast<float>(sizes.width), 1.0f);
 		}

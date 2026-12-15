@@ -240,7 +240,7 @@ namespace DCLF::Scene
 			if (slot == kNoObjectSlot)
 				continue;
 			auto& owners = plannedSlots[slot];
-			if (std::find(owners.begin(), owners.end(), a_owner) == owners.end())
+			if (std::find_if(owners.begin(), owners.end(), [&](const auto& candidate) { return candidate == a_owner; }) == owners.end())
 				owners.push_back(a_owner);
 		}
 	}
@@ -252,7 +252,7 @@ namespace DCLF::Scene
 			if (it == plannedSlots.end())
 				continue;
 			auto& owners = it->second;
-			if (const auto at = std::find(owners.begin(), owners.end(), a_owner); at != owners.end()) {
+			if (const auto at = std::find_if(owners.begin(), owners.end(), [&](const auto& candidate) { return candidate == a_owner; }); at != owners.end()) {
 				*at = owners.back();
 				owners.pop_back();
 			}

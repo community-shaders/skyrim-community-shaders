@@ -59,8 +59,6 @@ namespace Simulation::Lane
 				}();
 				return windows;
 			}
-
-			bool WindowOpen() { return (g_gate.load(std::memory_order_acquire) & kOpen) != 0; }
 		}
 	}
 

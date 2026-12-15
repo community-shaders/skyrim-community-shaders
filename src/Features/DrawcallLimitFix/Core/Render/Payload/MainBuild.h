@@ -291,10 +291,10 @@ namespace DCLF::Draws
 	 * @brief Builds the main-pass epoch's draws from the tables and lookups. Pure.
 	 * An entry the render thread has not resolved yet defers the draw. The frame's own textures are left for the commit to patch.
 	 */
-	void BuildMainPayload(const MainInputs& a_in, const SceneTables& a_tables, const FrameTables& a_frame, const Lookups& a_lookups, MainPayload& a_out, MainRows& a_rows,
+	void BuildMainPayload(const MainInputs& a_in, const SceneTables& a_tables, const Lookups& a_lookups, MainPayload& a_out, MainRows& a_rows,
 		BuildCache* a_cache = nullptr, std::shared_ptr<const StreamViews> a_streams = nullptr);
 	/** @brief Builds both main segments from one list, so a member draws in both or neither. A segment with no inputs is skipped. */
-	void BuildMainPayloads(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const FrameTables& a_frame, const Lookups& a_lookups,
+	void BuildMainPayloads(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const Lookups& a_lookups,
 		const std::array<MainPayload*, 2>& a_out, MainRows& a_rows, BuildCache* a_cache, std::shared_ptr<const StreamViews> a_streams);
 	/**
 	 * @brief BuildMainPayloads split in two, so the stream views can be made alongside it. Finish is the part that reads them.
@@ -303,7 +303,7 @@ namespace DCLF::Draws
 	class MainBuildStages
 	{
 	public:
-		MainBuildStages(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const FrameTables& a_frame, const Lookups& a_lookups,
+		MainBuildStages(const std::array<const MainInputs*, 2>& a_in, const SceneTables& a_tables, const Lookups& a_lookups,
 			const std::array<MainPayload*, 2>& a_out, MainRows& a_rows, BuildCache* a_cache);
 		~MainBuildStages();
 		MainBuildStages(const MainBuildStages&) = delete;

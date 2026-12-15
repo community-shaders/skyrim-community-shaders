@@ -1008,9 +1008,9 @@ namespace RenderGraph::Engine::Skeleton
 					std::array<std::uint32_t, kGroups> built{};
 					for (std::size_t g = 0; g < kGroups; ++g) {
 						for (const auto& spec : set->specs[g][h])
-							a_out.push_back(std::move(org::ExternalPassDesc::Render(spec->name, std::make_shared<ClearPass>(spec))
+							a_out.push_back(org::ExternalPassDesc::Render(spec->name, std::make_shared<ClearPass>(spec))
 									.At(org::ExternalInsertPoint::Begin())
-									.Epoch(epoch)));
+									.Epoch(epoch));
 						built[g] = set->specs[g][h].empty() ? 0 : set->generation[g];
 					}
 					const auto attached = [h, built] {

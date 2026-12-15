@@ -128,7 +128,7 @@ void PhysicalSky::ResolveVolumetricCloudFrame(VolumetricCloudRenderState& f)
 	// The scene's directional light, as the capture found it (PhysicalSky::Block).
 	if (const Block* frameBlock = Snapshot::CurrentBlock<Block>(); frameBlock && frameBlock->sunLight) {
 		const auto& direction = frameBlock->sunLightDirection;
-		cloudLightDir = { -direction.x, -direction.y, -direction.z };
+		cloudLightDir = float3{ -direction.x, -direction.y, -direction.z };
 		const float lengthSq = cloudLightDir.x * cloudLightDir.x + cloudLightDir.y * cloudLightDir.y + cloudLightDir.z * cloudLightDir.z;
 		if (lengthSq > 1e-6f) {
 			const float invLength = 1.0f / std::sqrt(lengthSq);
@@ -1235,7 +1235,7 @@ void PhysicalSky::CommitVolumetricCloudHistory(VolumetricCloudRenderState& f)
 	volHistoryWind = volWind;
 	cloudStormManager.CommitMotion();
 	volHistoryViewProj = Snapshot::FrameCamera::Main().GetCameraViewProj();
-	volHistoryCamera = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
+	volHistoryCamera = float3{ cameraPosition.x, cameraPosition.y, cameraPosition.z };
 	volHistoryCurvatureRadius = cloudCurvatureRadius;
 	volHistoryFrameDim = state->isMapMenuOpen ? float2{} : frameDim;
 	++volFrameIndex;

@@ -323,7 +323,7 @@ namespace DCLF::Features::Landscape
 				if (!TracyIsConnected)
 					return;
 				char text[320];
-				const auto written = fmt::format_to_n(text, sizeof(text),
+				[[maybe_unused]] const auto written = fmt::format_to_n(text, sizeof(text),
 					"{}: quads {} dirty {} changed {}; recaptured new {} device {} source {} views {} forced {} invalid {} superseded {}; held {}; invalid by slot {}",
 					pass, candidates.size(), dirtyCount, a_capture.changedObjects.size(), reasons[0], reasons[1], reasons[2], reasons[3], reasons[4], reasons[5], reasons[6],
 					heldSources, fmt::join(invalidSlots, "/"));

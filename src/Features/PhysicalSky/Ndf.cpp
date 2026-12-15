@@ -502,7 +502,7 @@ bool NdfManager::UpdateNdf(const NdfSettings& settings, NdfTextureManager& textu
 		data.contrast = FiniteClamp(data.contrast, 0.1f, 8.f, 1.f);
 		data.bias = FiniteClamp(data.bias, -1.f, 1.f, 0.f);
 		data.responseExponent = FiniteClamp(data.responseExponent, 0.1f, 8.f, 1.f);
-		data.padding = {};
+		data.padding = float2{};
 		if ((!noiseValid[i] || std::memcmp(&generatedNoise[i], &data, sizeof(data)) != 0) && graph) {
 			auto* texture = noiseTextures[i]->resource.get();
 			ORGCloudMaps::Dispatch noise{ .step = std::format("ndf.noise{}", i),
@@ -581,7 +581,7 @@ bool NdfManager::UpdateNdf(const NdfSettings& settings, NdfTextureManager& textu
 		layer->offset.x = FiniteClamp(layer->offset.x, -10000.f, 10000.f, 0.f);
 		layer->offset.y = FiniteClamp(layer->offset.y, -10000.f, 10000.f, 0.f);
 		layer->padding0 = 0.f;
-		layer->padding1 = {};
+		layer->padding1 = float2{};
 		SanitizeRange(layer->range);
 	}
 	SanitizeRange(data.bottomTypeRange);
@@ -597,7 +597,7 @@ bool NdfManager::UpdateNdf(const NdfSettings& settings, NdfTextureManager& textu
 	data.windOffset.x = FiniteClamp(data.windOffset.x, -1e7f, 1e7f, 0.f);
 	data.windOffset.y = FiniteClamp(data.windOffset.y, -1e7f, 1e7f, 0.f);
 	data.hasLocalMask = sources[6] ? 1u : 0u;
-	data.padding = {};
+	data.padding = float3{};
 	auto previousData = generatedData;
 	previousData.preview = data.preview;
 	// A regenerated noise input changes the maps, as D3D11's generatedValid = false does.

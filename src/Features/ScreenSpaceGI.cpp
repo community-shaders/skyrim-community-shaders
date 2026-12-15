@@ -776,7 +776,7 @@ ScreenSpaceGI::SSGICB ScreenSpaceGI::BuildConstants(float2 a_texDim)
 {
 	float2 res = a_texDim;
 	float2 dynres = Util::ConvertToDynamic(res);
-	dynres = { floor(dynres.x), floor(dynres.y) };
+	dynres = float2{ floor(dynres.x), floor(dynres.y) };
 
 	SSGICB data;
 	{
@@ -794,8 +794,8 @@ ScreenSpaceGI::SSGICB ScreenSpaceGI::BuildConstants(float2 a_texDim)
 			}
 
 			data.PrevInvViewMat = prevInvView;
-			data.NDCToViewMul = { 2.0f / proj(0, 0), -2.0f / proj(1, 1), 0.0f, 0.0f };
-			data.NDCToViewAdd = { -1.0f / proj(0, 0), 1.0f / proj(1, 1), 0.0f, 0.0f };
+			data.NDCToViewMul = float4{ 2.0f / proj(0, 0), -2.0f / proj(1, 1), 0.0f, 0.0f };
+			data.NDCToViewAdd = float4{ -1.0f / proj(0, 0), 1.0f / proj(1, 1), 0.0f, 0.0f };
 
 			prevInvView = view.Invert();
 		}

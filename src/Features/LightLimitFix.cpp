@@ -672,7 +672,7 @@ LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::N
 	LightData light{};
 	light.lightFlags = runtimeData->flags;
 	const auto workingColor = globals::features::linearLighting.LightColorToWorking(niLight, false, a_published ? &a_published->diffuse : nullptr);
-	light.color = { workingColor.red, workingColor.green, workingColor.blue };
+	light.color = float3{ workingColor.red, workingColor.green, workingColor.blue };
 	light.radius = a_published ? a_published->radius : runtimeData->radius;
 	light.fade = a_published ? a_published->fade : runtimeData->fade;
 
@@ -943,7 +943,7 @@ void LightLimitFix::UpdateLights()
 		auto eyePosition = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
 		eyePositionCached = { eyePosition.x, eyePosition.y, eyePosition.z };
 		if (IsLocalShadowsEnabled())
-			strictLightDataTemp.WorldEyePosition = { eyePosition.x, eyePosition.y, eyePosition.z, 0.0f };
+			strictLightDataTemp.WorldEyePosition = float4{ eyePosition.x, eyePosition.y, eyePosition.z, 0.0f };
 	}
 
 	// Under CS_DCLF_STATS: the plain lights in the drawn view whose engine dimmer is not the drawn eye's.
@@ -1129,7 +1129,7 @@ void LightLimitFix::UpdateLights()
 			light.color = float3(flash.lightningColorIntensity.x, flash.lightningColorIntensity.y, flash.lightningColorIntensity.z) *
 			              luminance;
 			if (!globals::features::linearLighting.IsLinearLightingActive())
-				light.color = { Util::ColorSpace::LinearToGameGamma(light.color.x), Util::ColorSpace::LinearToGameGamma(light.color.y), Util::ColorSpace::LinearToGameGamma(light.color.z) };
+				light.color = float3{ Util::ColorSpace::LinearToGameGamma(light.color.x), Util::ColorSpace::LinearToGameGamma(light.color.y), Util::ColorSpace::LinearToGameGamma(light.color.z) };
 			light.sizeBias = source.w * source.w;  // equivalent emitter radius squared, game units
 			// Cull only below 0.1 lux; attenuation itself stays photometric.
 			light.radius = source.w * std::sqrt(std::max(std::numbers::pi_v<float> * luminance / 0.1f - 1.f, 1.f));

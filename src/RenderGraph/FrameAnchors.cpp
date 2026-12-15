@@ -290,9 +290,9 @@ namespace FrameAnchors
 				if (uploads) {
 					auto upload = SharedConstants::MakeUploadPass(segment, uploads);
 					note(upload);
-					a_out.push_back(std::move(org::ExternalPassDesc::Copy("cs.shared.upload", std::move(upload))
+					a_out.push_back(org::ExternalPassDesc::Copy("cs.shared.upload", std::move(upload))
 							.PreferQueue(org::QueueKind::Graphics)
-							.Epoch(a_epoch)));
+							.Epoch(a_epoch));
 				}
 				// A diagnostic capture's pictures, right before or after the pass whose textures they show.
 				const auto tap = [&](std::string_view a_pass, bool a_before) {

@@ -220,7 +220,7 @@ void Effects11::UpdateSkyScattering(PerFrame& a_data)
 		auto direction = frame.sunDirection;
 		if (frame.sunVisibility <= 0.0f && direction.z > 0.0f)
 			direction.z = -direction.z;
-		scatteringSunDirection = { direction.x, direction.y, direction.z };
+		scatteringSunDirection = float3{ direction.x, direction.y, direction.z };
 	}
 
 	const float sunHeight = scatteringSunDirection.z;
@@ -239,7 +239,7 @@ void Effects11::UpdateSkyScattering(PerFrame& a_data)
 	const float colorPeak = std::max({ color.x, color.y, color.z, 1e-6f });
 	const float dustDensity = timeOfDay("DustDensity");
 	const float dustTint = 2.0f * dustDensity * dustDensity;
-	a_data.SkyScatteringDustTint = {
+	a_data.SkyScatteringDustTint = float3{
 		std::max(0.0f, 1.0f - color.x / colorPeak) * dustTint,
 		std::max(0.0f, 1.0f - color.y / colorPeak) * dustTint,
 		std::max(0.0f, 1.0f - color.z / colorPeak) * dustTint
@@ -273,7 +273,7 @@ void Effects11::UpdateSkyScattering(PerFrame& a_data)
 	const float cloudsIntensity = timeOfDay("CloudsIntensity", "SKY");
 	const auto cloudsColorFilter = settingManager.GetInterpolatedColorTimeOfDayValue("CloudsColorFilter", "SKY");
 	a_data.CloudsIntensity = cloudsIntensity;
-	a_data.CloudsColorFilter = { cloudsColorFilter.x, cloudsColorFilter.y, cloudsColorFilter.z };
+	a_data.CloudsColorFilter = float3{ cloudsColorFilter.x, cloudsColorFilter.y, cloudsColorFilter.z };
 	a_data.CloudsVertexAlphaBoost = timeOfDay("CloudsVertexAlphaBoost", "SKY");
 	a_data.CloudsEdgeClamp = settingManager.GetValue<float>("CloudsEdgeClamp", "SKY");
 	a_data.CloudsEdgeFadePower = 64.0f - 60.0f * settingManager.GetValue<float>("CloudsEdgeFadeRange", "SKY");
@@ -334,7 +334,7 @@ Effects11::PerFrame Effects11::GetCommonBufferData()
 
 	data.VolumetricRaysDesaturation = settingManager.GetInterpolatedTimeOfDayValue("Desaturation", "GAMEVOLUMETRICRAYS");
 	auto colorFilter = settingManager.GetInterpolatedColorTimeOfDayValue("ColorFilter", "GAMEVOLUMETRICRAYS");
-	data.VolumetricRaysColorFilter = { colorFilter.x, colorFilter.y, colorFilter.z };
+	data.VolumetricRaysColorFilter = float3{ colorFilter.x, colorFilter.y, colorFilter.z };
 
 	data.UseProceduralGradientWeights = enableEffect && settingManager.GetValue<bool>("UseProceduralGradientWeights", "SKY");
 	data.ProceduralGradientWeightCurve = settingManager.GetInterpolatedTimeOfDayValue("ProceduralGradientWeightCurve", "SKY");
@@ -343,7 +343,7 @@ Effects11::PerFrame Effects11::GetCommonBufferData()
 	data.LightSpriteCurve = settingManager.GetInterpolatedTimeOfDayValue("Curve", "LIGHTSPRITE");
 
 	const auto fogColorFilter = settingManager.GetInterpolatedColorTimeOfDayValue("ColorFilter", "VOLUMETRICFOG");
-	data.VolumetricFogColorFilter = { fogColorFilter.x, fogColorFilter.y, fogColorFilter.z };
+	data.VolumetricFogColorFilter = float3{ fogColorFilter.x, fogColorFilter.y, fogColorFilter.z };
 	data.VolumetricFogIntensity = settingManager.GetInterpolatedTimeOfDayValue("Intensity", "VOLUMETRICFOG");
 	data.VolumetricFogCurve = settingManager.GetInterpolatedTimeOfDayValue("Curve", "VOLUMETRICFOG");
 	data.VolumetricFogOpacity = settingManager.GetInterpolatedTimeOfDayValue("Opacity", "VOLUMETRICFOG");
@@ -356,7 +356,7 @@ Effects11::PerFrame Effects11::GetCommonBufferData()
 	// Interiors light VL from the lighting template, which the sunlight grade never touched
 	data.GameVolumetricRaysLightScale = Util::IsInterior() ? float3{ 1.0f, 1.0f, 1.0f } : directLightingUngradeScale;
 	data.GameVolumetricRaysCustomContribution = gameVolumetricLighting.customColor.contribution;
-	data.GameVolumetricRaysCustomColor = { gameVolumetricLighting.color.red, gameVolumetricLighting.color.green, gameVolumetricLighting.color.blue };
+	data.GameVolumetricRaysCustomColor = float3{ gameVolumetricLighting.color.red, gameVolumetricLighting.color.green, gameVolumetricLighting.color.blue };
 
 	data.ParticleIntensity = settingManager.GetInterpolatedTimeOfDayValue("Intensity", "PARTICLE");
 	data.ParticleLightingInfluence = settingManager.GetInterpolatedTimeOfDayValue("LightingInfluence", "PARTICLE");
@@ -508,7 +508,7 @@ void Effects11::Capture(Snapshot::Builder& a_builder)
 		block.weatherPct = sky->currentWeatherPct;
 		block.gameHour = sky->currentGameHour;
 		const auto& horizon = sky->skyColor[(uint)RE::TESWeather::ColorTypes::kHorizon];
-		block.horizonColor = { horizon.red, horizon.green, horizon.blue };
+		block.horizonColor = float3{ horizon.red, horizon.green, horizon.blue };
 
 		// The outgoing weather is held past the transition, as the effects always blended from it.
 		static RE::TESWeather* heldLastWeather = nullptr;
@@ -532,7 +532,7 @@ void Effects11::Capture(Snapshot::Builder& a_builder)
 				if (const auto* property = skyrim_cast<RE::BSSkyShaderProperty*>(sun->sunBase->GetGeometryRuntimeData().shaderProperty.get())) {
 					const auto& blend = property->kBlendColor;
 					block.sunBlendValid = true;
-					block.sunBlend = { blend.red, blend.green, blend.blue, blend.alpha };
+					block.sunBlend = float4{ blend.red, blend.green, blend.blue, blend.alpha };
 				}
 		}
 		if (sky->root) {
@@ -1023,7 +1023,7 @@ void Effects11::OverrideWeather(RE::Sky* a_sky)
 		const float3 gradedDirLightColor = NiToF3(colors[(uint)RE::TESWeather::ColorTypes::kSunlight]);
 		static constexpr float minGradedChannel = 1e-6f;
 		auto ungradeScale = [](float a_ungraded, float a_graded) { return a_graded > minGradedChannel ? a_ungraded / a_graded : 1.0f; };
-		directLightingUngradeScale = { ungradeScale(ungradedDirLightColor.x, gradedDirLightColor.x), ungradeScale(ungradedDirLightColor.y, gradedDirLightColor.y),
+		directLightingUngradeScale = float3{ ungradeScale(ungradedDirLightColor.x, gradedDirLightColor.x), ungradeScale(ungradedDirLightColor.y, gradedDirLightColor.y),
 			ungradeScale(ungradedDirLightColor.z, gradedDirLightColor.z) };
 	}
 	scatteringSunColor = sunTint;
@@ -1606,10 +1606,10 @@ void Effects11::DrawSunRays()
 	// Each pass's constants, in order: the mask, three blurs and the composite
 	std::array<SunRaysData, ORGSunRays::kSunRaysPasses> passes{};
 	SunRaysData data{};
-	data.lightUV = { lightNdc.x * 0.5f + 0.5f, 0.5f - lightNdc.y * 0.5f };
-	data.uvScale = { static_cast<float>(halfDynWidth) / halfTexWidth, static_cast<float>(halfDynHeight) / halfTexHeight };
-	data.uvMax = { (halfDynWidth - 0.5f) / halfTexWidth, (halfDynHeight - 0.5f) / halfTexHeight };
-	data.lightDirection = { light.direction.x, light.direction.y, light.direction.z };
+	data.lightUV = float2{ lightNdc.x * 0.5f + 0.5f, 0.5f - lightNdc.y * 0.5f };
+	data.uvScale = float2{ static_cast<float>(halfDynWidth) / halfTexWidth, static_cast<float>(halfDynHeight) / halfTexHeight };
+	data.uvMax = float2{ (halfDynWidth - 0.5f) / halfTexWidth, (halfDynHeight - 0.5f) / halfTexHeight };
+	data.lightDirection = float3{ light.direction.x, light.direction.y, light.direction.z };
 	data.lightBillboardTan = light.billboardTan;
 	data.raysColor = GetSunRaysColor(light, lightPeak, perFrame.VolumetricRaysSkyColor);
 	data.maskBrightness = lightPeak;

@@ -335,7 +335,7 @@ DynamicCubemaps::UpdateCubemapCB DynamicCubemaps::NextCaptureConstants(bool a_re
 
 	auto eyePosition = Util::GetEyePosition();
 
-	cameraPreviousPosAdjust[index] = { eyePosition.x, eyePosition.y, eyePosition.z };
+	cameraPreviousPosAdjust[index] = float3{ eyePosition.x, eyePosition.y, eyePosition.z };
 	return updateData;
 }
 

@@ -805,8 +805,8 @@ void LightLimitFix::CopyLocalShadowMaps()
 		}
 
 		const float biasTexelScale = static_cast<float>(scale);
-		caster->shadowParams = { static_cast<float>(type), caster->radius, info.biasScale * LOCAL_SHADOW_DEPTH_BIAS * biasTexelScale, 1.0f };
-		caster->shadowParams2 = { spotFalloff, 0.0f, 0.0f, 0.0f };
+		caster->shadowParams = float4{ static_cast<float>(type), caster->radius, info.biasScale * LOCAL_SHADOW_DEPTH_BIAS * biasTexelScale, 1.0f };
+		caster->shadowParams2 = float4{ spotFalloff, 0.0f, 0.0f, 0.0f };
 		if (caster->lastRenderedFrame != 0)
 			caster->intervalEma += LOCAL_SHADOW_INTERVAL_EMA_WEIGHT * (std::min(static_cast<float>(frame - caster->lastRenderedFrame), LOCAL_SHADOW_INTERVAL_EMA_MAX) - caster->intervalEma);
 		else
@@ -852,7 +852,7 @@ void LightLimitFix::CopyLocalShadowMaps()
 			const float expectedInterval = std::max(caster.intervalEma, static_cast<float>(frame - caster.lastRenderedFrame) + 1.0f);
 			data.Params2.y = std::min((expectedInterval - 1.0f) * (caster.actorSpeed + LOCAL_SHADOW_ANIMATION_SPEED * frameTime), LOCAL_SHADOW_MAX_SLACK);
 		}
-		data.Origin = { eye.x, eye.y, eye.z, 0.0f };
+		data.Origin = float4{ eye.x, eye.y, eye.z, 0.0f };
 		localShadowFrameData[caster.slice] = data;
 		localShadowStatCached++;
 	}

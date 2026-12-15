@@ -1016,7 +1016,6 @@ namespace DCLF
 		ShapesKeyMixer mixer{ key };
 		auto& group = mixer.group;
 		auto mix = [&mixer](std::uint64_t a_value) { mixer.Mix(a_value); };
-		auto ptr = [&mixer](const void* a_pointer) { mixer.Ptr(a_pointer); };
 		auto raw = [&mixer]<class T>(const T& a_value) { mixer.Raw(a_value); };
 		// Everything a shape reads must be mixed in here, or a stale shape will be kept.
 		const auto& inputs = producer.inputs;

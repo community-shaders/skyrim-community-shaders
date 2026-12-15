@@ -312,7 +312,7 @@ namespace DCLF::Direct::detail
 	void CullJob(FrameSlot& a_slot, SiteRun& a_run, SiteView& a_view, const CullFrame& a_frame, std::size_t a_first, std::size_t a_end)
 	{
 		DCLF_ZONE("CS.DCLF.Cpu.Cull");
-		const auto viewName = CpuViewName(static_cast<std::size_t>(a_view.type));
+		[[maybe_unused]] const auto viewName = CpuViewName(static_cast<std::size_t>(a_view.type));
 		ZoneText(viewName.data(), viewName.size());
 		const auto start = Clock::now();
 		auto& arena = WorkerOf(a_slot);
@@ -922,7 +922,7 @@ namespace DCLF::Direct::detail
 		const std::size_t site = static_cast<std::size_t>(run.site);
 		static constexpr std::string_view kSiteNames[kSites] = { "shadow", "depth", "colour", "forward", "first person", "water mask", "water surface" };
 		DCLF_ZONE("CS.DCLF.Cpu.Site");
-		const auto siteName = kSiteNames[site];
+		[[maybe_unused]] const auto siteName = kSiteNames[site];
 		ZoneText(siteName.data(), siteName.size());
 		// One call per segment, in order. Draws are counted from the first and the views drained after the last.
 		const std::size_t segment = run.execution ? run.execution->ExecutedSegments() : 0;

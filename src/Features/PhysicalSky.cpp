@@ -873,7 +873,7 @@ void PhysicalSky::Reset()
 	// resolution
 	float2 res{ static_cast<float>(frame->screenWidth), static_cast<float>(frame->screenHeight) };
 	float2 dynres = Util::ConvertToDynamic(res);
-	dynres = { floor(dynres.x), floor(dynres.y) };
+	dynres = float2{ floor(dynres.x), floor(dynres.y) };
 
 	const auto masserDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Masser)];
 	const auto secundaDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Secunda)];
@@ -997,7 +997,7 @@ void PhysicalSky::Reset()
 	const auto radius = [](float value, float fallback, float maximum) {
 		return std::isfinite(value) ? std::clamp(value, 0.f, maximum) : fallback;
 	};
-	cbData.diskAngularRadius = {
+	cbData.diskAngularRadius = float4{
 		radius(settings.sunDiskRad, DirectX::XMConvertToRadians(0.53f), DirectX::XMConvertToRadians(10.f)),
 		radius(settings.masserDiskRad, DirectX::XMConvertToRadians(8.f), DirectX::XMConvertToRadians(30.f)),
 		radius(settings.secundaDiskRad, DirectX::XMConvertToRadians(4.f), DirectX::XMConvertToRadians(30.f)),
@@ -1043,10 +1043,10 @@ void PhysicalSky::Reset()
 	const auto blend = skyBlock.blend;
 	const std::array bodyRadii{ cbData.diskAngularRadius.x, cbData.diskAngularRadius.y, cbData.diskAngularRadius.z };
 	cbData.diskAngularRadius.w = std::lerp(bodyRadii[static_cast<size_t>(blend.source)], bodyRadii[static_cast<size_t>(blend.target)], blend.targetWeight);
-	cbData.dirLightBodyDir = { blend.direction.x, blend.direction.y, blend.direction.z };
+	cbData.dirLightBodyDir = float3{ blend.direction.x, blend.direction.y, blend.direction.z };
 	cbData.dirLightDiskIndex = static_cast<uint>(blend.discBody);
 	const auto discDir = skyFrame ? skyBlock.directions[static_cast<std::size_t>(blend.discBody)] : RE::NiPoint3{ 0.f, 0.f, 1.f };
-	cbData.dirLightDisc = { discDir.x, discDir.y, discDir.z, blend.discWeight };
+	cbData.dirLightDisc = float4{ discDir.x, discDir.y, discDir.z, blend.discWeight };
 	const float solarLimit = std::min(horizonDip + localUpRange + cbData.diskAngularRadius.x, RE::NI_PI * 0.5f);
 	cbData.volCloudUseSun = sunDir.z > -std::sin(solarLimit) ? 1u : 0u;
 }
@@ -1222,7 +1222,7 @@ void PhysicalSky::Prepass()
 			if (!volumetricNeutralCleared)
 				ClearVolumetricToNeutral();
 			volMainHistoryValid = false;
-			volHistoryFrameDim = {};
+			volHistoryFrameDim = float2{};
 			cloudAmbientValid = false;
 		}
 

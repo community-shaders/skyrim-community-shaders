@@ -93,7 +93,7 @@ namespace DCLF::Features::TreeLod
 				// CS_DCLF_TREE_LOD_STAGES only. No pass declares this debug ring, so its ref stays raw.
 				tables->stagesRef = RenderGraph::BufferRefOf(device, tables->stages->GetAPIResource().GetHandle());
 			}
-			if (auto* host = RenderGraphRuntime::Get().Host()) {
+			if (RenderGraphRuntime::Get().Host()) {
 				auto counts = std::make_shared<TreeLodCounts>();
 				counts->readback = org::RunReadback::CreateRegions("cs.dclf.tree-lod-counts-readback", sizeof(VisibleHeader) + kStageSlots * kStageWords * 4,
 					Draws::kReadbackRanges, RenderGraph::FatalHandler("Drawcall Limit Fix"));

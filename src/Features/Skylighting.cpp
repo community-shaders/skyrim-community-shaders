@@ -542,7 +542,7 @@ std::uint32_t Skylighting::OcclusionTechnique(const RE::BSLightingShaderProperty
 		if (a_geometry->worldBound.center.z + a_geometry->worldBound.radius < skylighting.probeGridBottomZ - OCCLUSION_BELOW_GRID_MARGIN)
 			return 0;
 
-		if (auto userData = a_geometry->GetUserData()) {
+		if (a_geometry->GetUserData()) {
 			RE::BSFadeNode* fadeNode = nullptr;
 
 			RE::NiNode* parent = a_geometry->parent;

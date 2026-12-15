@@ -217,7 +217,7 @@ void State::Draw(bool a_isCompute)
 	ZoneScoped;
 	// The draw's shader and pixel descriptor, so a capture tells the engine's draws apart.
 	if (TracyIsConnected && currentShader) {
-		const auto type = magic_enum::enum_name(currentShader->shaderType.get());
+		[[maybe_unused]] const auto type = magic_enum::enum_name(currentShader->shaderType.get());
 		ZoneText(type.data(), type.size());
 		ZoneValue(currentPixelDescriptor);
 	}
@@ -1875,14 +1875,14 @@ void State::UpdateSharedData(bool a_inWorld)
 
 		// Menu frames reach this while a load has the sun light torn down; a zero direction would normalize to NaN in shaders.
 		if (core.dirLightDirection.SqrLength() == 0.0f)
-			data.DirLightDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
+			data.DirLightDirection = float4{ 0.0f, 0.0f, 1.0f, 0.0f };
 		else
-			data.DirLightDirection = { -core.dirLightDirection.x, -core.dirLightDirection.y, -core.dirLightDirection.z, 0.0f };
+			data.DirLightDirection = float4{ -core.dirLightDirection.x, -core.dirLightDirection.y, -core.dirLightDirection.z, 0.0f };
 		data.DirLightDirection.Normalize();
 
 		data.CameraData = Util::GetCameraData();
 		const auto display = Util::DisplaySize();
-		data.BufferDim = { display.x, display.y, 1.0f / display.x, 1.0f / display.y };
+		data.BufferDim = float4{ display.x, display.y, 1.0f / display.x, 1.0f / display.y };
 		data.Timer = Timer();
 
 		auto temporal = Util::GetTemporal();
@@ -1953,9 +1953,9 @@ void State::UpdateSharedData(bool a_inWorld)
 		dalcColors[5] = float3{ -m(0, 2) + t.x, -m(1, 2) + t.y, -m(2, 2) + t.z };  // -Z
 
 		SphericalHarmonics::SH2Color dalcSH = SphericalHarmonics::DALCToSH(dalcColors);
-		data.AmbientSHR = { dalcSH.r.c0, dalcSH.r.c1[0], dalcSH.r.c1[1], dalcSH.r.c1[2] };
-		data.AmbientSHG = { dalcSH.g.c0, dalcSH.g.c1[0], dalcSH.g.c1[1], dalcSH.g.c1[2] };
-		data.AmbientSHB = { dalcSH.b.c0, dalcSH.b.c1[0], dalcSH.b.c1[1], dalcSH.b.c1[2] };
+		data.AmbientSHR = float4{ dalcSH.r.c0, dalcSH.r.c1[0], dalcSH.r.c1[1], dalcSH.r.c1[2] };
+		data.AmbientSHG = float4{ dalcSH.g.c0, dalcSH.g.c1[0], dalcSH.g.c1[1], dalcSH.g.c1[2] };
+		data.AmbientSHB = float4{ dalcSH.b.c0, dalcSH.b.c1[0], dalcSH.b.c1[1], dalcSH.b.c1[2] };
 
 		data.HDRData = globals::features::hdrDisplay.GetSharedDataHDR();
 

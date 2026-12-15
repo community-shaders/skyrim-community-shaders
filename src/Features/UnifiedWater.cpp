@@ -471,7 +471,7 @@ bool UnifiedWater::LoadOrderChanged()
 	};
 
 	auto addToHash = [&](const RE::TESFile* file) {
-		if (!file || !file->fileName)
+		if (!file)
 			return;
 		addBytes(reinterpret_cast<const unsigned char*>(file->fileName));
 	};

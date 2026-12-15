@@ -22,7 +22,7 @@ BSLightingShaderMaterialPBRLandscape* BSLightingShaderMaterialPBRLandscape::Make
 	auto* scrapHeap = globals::game::memoryManager->GetThreadScrapHeap();
 	auto* material = static_cast<BSLightingShaderMaterialPBRLandscape*>(scrapHeap->Allocate(sizeof(BSLightingShaderMaterialPBRLandscape), 8));
 	if (material) {
-		std::memset(material, 0, sizeof(BSLightingShaderMaterialPBRLandscape));
+		std::memset(static_cast<void*>(material), 0, sizeof(BSLightingShaderMaterialPBRLandscape));
 		std::construct_at(material);
 	}
 	return material;

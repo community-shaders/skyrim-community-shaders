@@ -393,7 +393,7 @@ void ORGVolumetricClouds::FollowVersions(PhysicalSky& a_feature)
 	if (changed) {
 		// New targets are born neutral, as D3D11 clears new ones (EnsureVolumetricScreenResources). The history restarts.
 		a_feature.volMainHistoryValid = false;
-		a_feature.volHistoryFrameDim = {};
+		a_feature.volHistoryFrameDim = float2{};
 	}
 }
 

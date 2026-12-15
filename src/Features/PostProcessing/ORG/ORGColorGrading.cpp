@@ -30,8 +30,6 @@ namespace ORGPostChain
 			ShaderBindings::Latch colorGradingFrame;
 		};
 
-		ColorGrading& Live() { return *globals::features::postProcessing.GetPipelineFeature<ColorGrading>(PostProcessing::FeaturePipelineIndex::ColorGrading); }
-
 		// The curve preview's ramp: one row of CurveSamples RGBA16F texels, read back whole.
 		constexpr std::uint32_t kCurveBytes = ColorGrading::CurveSamples * 4 * sizeof(std::uint16_t);
 		// A texture readback reserves 16 bytes a texel in its part.

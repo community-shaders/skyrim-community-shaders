@@ -46,13 +46,6 @@ namespace
 			vkDestroyCommandPool(a_device, a_commandPool, nullptr);
 	}
 
-	void FreeCommandBuffers(VkDevice a_device, VkCommandPool a_commandPool,
-		uint32_t a_count, const VkCommandBuffer* a_commandBuffers) noexcept
-	{
-		if (a_count)
-			vkFreeCommandBuffers(a_device, a_commandPool, a_count, a_commandBuffers);
-	}
-
 	/// Waits until DXVK has handed every enqueued ring submission to the queue (DXVKInterop::streamPending).
 	void WaitForStreamPending(std::atomic<uint32_t>& a_pending) noexcept
 	{

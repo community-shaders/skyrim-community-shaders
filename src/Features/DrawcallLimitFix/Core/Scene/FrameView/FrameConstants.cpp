@@ -51,7 +51,7 @@ namespace DCLF::Scene
 		}
 		frameTables.SyncPipelines(view.pipelines, view.pipelineBindingVersion, frameTablesGeneration, view.pipelinesStamp);
 		TracyCZoneN(pipelinesZone, "CS.DCLF.FrameConstants.Pipelines", true);
-		std::int64_t pipelinesVisited = 0;
+		[[maybe_unused]] std::int64_t pipelinesVisited = 0;  // read by Tracy alone
 		for (std::size_t word = 0; word < view.usedPipelineBits.size(); ++word) {
 			for (std::uint64_t remaining = view.usedPipelineBits[word]; remaining; remaining &= remaining - 1) {
 				const std::uint32_t i = static_cast<std::uint32_t>(word * 64 + std::countr_zero(remaining));

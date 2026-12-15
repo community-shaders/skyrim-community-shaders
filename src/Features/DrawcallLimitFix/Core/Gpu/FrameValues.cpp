@@ -4748,7 +4748,7 @@ namespace DCLF
 			auto& copy = copies[fadeNode];
 			if (!copy) {
 				auto bytes = std::make_shared<std::array<std::byte, kDeriveNodeBytes>>();
-				std::memcpy(bytes->data(), fadeNode, kDeriveNodeBytes);
+				std::memcpy(bytes->data(), static_cast<const void*>(fadeNode), kDeriveNodeBytes);
 				copy = std::move(bytes);
 			}
 			item.fadeNodeCopy = copy;

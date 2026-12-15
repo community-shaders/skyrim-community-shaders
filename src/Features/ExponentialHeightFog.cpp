@@ -677,9 +677,9 @@ ID3D11ShaderResourceView* ExponentialHeightFog::BuildEngineLocalShadowData(Engin
 		std::memcpy(&data.ShadowProj, &descriptor.lightTransform, sizeof(data.ShadowProj));
 		for (int column = 0; column < 4; column++)
 			data.ShadowProj.m[3][column] = static_cast<float>(static_cast<double>(eye.x) * data.ShadowProj.m[0][column] + static_cast<double>(eye.y) * data.ShadowProj.m[1][column] + static_cast<double>(eye.z) * data.ShadowProj.m[2][column] + static_cast<double>(data.ShadowProj.m[3][column]));
-		data.Params = { static_cast<float>(type), light->light->GetLightRuntimeData().radius.x, lightData.shadowBiasScale * LightLimitFix::LOCAL_SHADOW_DEPTH_BIAS, 1.0f };
-		data.Params2 = { falloff, 0.0f, static_cast<float>(descriptor.shadowmapIndex - firstSlice), texel };
-		data.Origin = { eye.x, eye.y, eye.z, 0.0f };
+		data.Params = float4{ static_cast<float>(type), light->light->GetLightRuntimeData().radius.x, lightData.shadowBiasScale * LightLimitFix::LOCAL_SHADOW_DEPTH_BIAS, 1.0f };
+		data.Params2 = float4{ falloff, 0.0f, static_cast<float>(descriptor.shadowmapIndex - firstSlice), texel };
+		data.Origin = float4{ eye.x, eye.y, eye.z, 0.0f };
 	}
 	return REX::W32::AsReal(depthStencil.depthSRV);
 }
@@ -834,7 +834,7 @@ ExponentialHeightFog::VolumetricFogCB ExponentialHeightFog::BuildConstants(const
 			(a_inputs.localShadows ? 64u : 0u) |
 			(a_inputs.engineLocalShadows ? 128u : 0u)
 	};
-	cb.invGridSizeAndNearFade = {
+	cb.invGridSizeAndNearFade = float4{
 		1.0f / static_cast<float>(gridSize.x),
 		1.0f / static_cast<float>(gridSize.y),
 		1.0f / static_cast<float>(gridSize.z),
@@ -849,33 +849,33 @@ ExponentialHeightFog::VolumetricFogCB ExponentialHeightFog::BuildConstants(const
 		sharedFlags |
 			(a_inputs.depth && a_inputs.historyValidFar && a_inputs.depthHistoryFar ? 16u : 0u)
 	};
-	cb.farInvGridSizeAndNearFade = {
+	cb.farInvGridSizeAndNearFade = float4{
 		1.0f / static_cast<float>(farGridSize.x),
 		1.0f / static_cast<float>(farGridSize.y),
 		1.0f / static_cast<float>(farGridSize.z),
 		settings.volumetricFogNearFadeInDistance > 0.0f ? 1.0f / settings.volumetricFogNearFadeInDistance : 100000000.0f
 	};
 	cb.farGridZParams = computeGridZParams(nearEndDepth, totalFarPlane, farGridSize.z, quality.depthDistribution);
-	cb.farRange = { static_cast<float>(nearEndDepth), static_cast<float>(totalFarPlane), 0.0f, 0.0f };
+	cb.farRange = float4{ static_cast<float>(nearEndDepth), static_cast<float>(totalFarPlane), 0.0f, 0.0f };
 
 	cb.clipToWorld = Snapshot::FrameCamera::Main().GetCameraViewProjUnjittered().Invert();
 
 	for (uint32_t i = 0; i < std::size(cb.frameJitterOffsets); i++) {
 		const uint32_t temporalFrame = (globals::state->frameCount - i) & 1023u;
-		cb.frameJitterOffsets[i] = {
+		cb.frameJitterOffsets[i] = float4{
 			a_inputs.temporal ? Halton(temporalFrame, 2) : 0.5f,
 			a_inputs.temporal ? Halton(temporalFrame, 3) : 0.5f,
 			a_inputs.temporal ? Halton(temporalFrame, 5) : 0.5f,
 			0.0f
 		};
 	}
-	cb.historyParameters = {
+	cb.historyParameters = float4{
 		a_inputs.historyValid ? std::clamp(quality.historyWeight, 0.0f, 0.99f) : 0.0f,
 		static_cast<float>(std::clamp(quality.historyMissSamples, 1u, 16u)),
 		a_inputs.historyValidFar ? std::clamp(quality.historyWeight, 0.0f, 0.99f) : 0.0f,
 		0.0f
 	};
-	cb.jitterParameters = {
+	cb.jitterParameters = float4{
 		a_inputs.temporal ? std::max(quality.sampleJitter, 0.0f) : 0.0f,
 		static_cast<float>(globals::state->frameCount % 8u),
 		0.0f,

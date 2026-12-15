@@ -60,7 +60,7 @@ namespace DCLF::Features::Fades
 			scene->fadeFrameBuffer = a_setup.StructuredBuffer(1, sizeof(FadeFrame), "cs.dclf.fade-frame");
 			scene->fadeRootPrograms = Draws::MakeVersioned(a_setup.StructuredBuffer(roots, sizeof(std::uint32_t), "cs.dclf.fade-root-programs"), { .extent = { 0, 4, 4 } });
 			scene->fadeAnimated = Draws::MakeVersioned(a_setup.StructuredBuffer(roots, sizeof(std::uint32_t), "cs.dclf.fade-animated"), { .extent = { 0, 4, 4 } });
-			if (auto* host = RenderGraphRuntime::Get().Host()) {
+			if (RenderGraphRuntime::Get().Host()) {
 				const std::uint32_t events = a_setup.smallStart ? 4u : kInitialFadeEvents;
 				scene->fadeEvents = Draws::MakeVersioned(Draws::CreateWords(FadeWriteBack::BytesFor(events) / 4, true, "cs.dclf.fade-events"),
 					{ .extent = { kFadeEventHeaderWords * 4, kFadeEventWords * 4, 4 } });

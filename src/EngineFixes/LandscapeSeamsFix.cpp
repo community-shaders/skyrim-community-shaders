@@ -612,7 +612,7 @@ void LandscapeSeamsFix::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* a_land)
 					if (dx == 0 && dy == 0)
 						continue;
 					const QuadKey neighbourKey{ entry.key.worldSpace, entry.key.x + dx, entry.key.y + dy };
-					if (std::find(keys.begin(), keys.end(), neighbourKey) != keys.end())
+					if (std::find_if(keys.begin(), keys.end(), [&](const QuadKey& candidate) { return candidate == neighbourKey; }) != keys.end())
 						continue;
 					const auto it = quads.find(neighbourKey);
 					if (it != quads.end() && it->second.grid && it->second.geometry)
@@ -633,7 +633,7 @@ void LandscapeSeamsFix::QueueRebuild(const std::vector<QuadKey>& a_keys, std::ve
 	{
 		const std::scoped_lock lock(queueMutex);
 		for (const auto& key : a_keys) {
-			if (std::find(queuedKeys.begin(), queuedKeys.end(), key) == queuedKeys.end())
+			if (std::find_if(queuedKeys.begin(), queuedKeys.end(), [&](const QuadKey& candidate) { return candidate == key; }) == queuedKeys.end())
 				queuedKeys.push_back(key);
 		}
 		for (auto& resources : a_release) {

@@ -488,7 +488,7 @@ namespace Snapshot::FrameCamera
 			WriteCamera(view, a_drawn.proj, viewProj, eye, a_jitter, a_haveLast ? &a_last : &self, out);
 			WriteRatios(a_ratios, Core().drClampOffset, out);
 			// FrameParams (c42): the inverse of fGamma in x, 1 in y for the world view (0 in first person), z and w zero.
-			a_out.data.FrameParams = { Core().inverseGamma, 1.0f, 0.0f, 0.0f };
+			a_out.data.FrameParams = float4{ Core().inverseGamma, 1.0f, 0.0f, 0.0f };
 			return true;
 		}
 

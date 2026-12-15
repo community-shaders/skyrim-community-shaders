@@ -237,7 +237,7 @@ namespace DCLF::ScenePublish
 		static constexpr std::size_t kAlign = sizeof(Head);
 		static constexpr std::size_t Rounded(std::size_t a_size) { return (a_size + kAlign - 1) & ~(kAlign - 1); }
 		template <class W>
-		static constexpr std::size_t SizeOf = sizeof(Head) + Rounded(sizeof(ObjectWrite<W>));
+		static constexpr std::size_t SizeOf = sizeof(Head) + ((sizeof(ObjectWrite<W>) + kAlign - 1) & ~(kAlign - 1));
 		template <class W, class Visit>
 		std::size_t Visited(std::size_t a_at, std::uint32_t a_bytes, Visit& a_visit) const
 		{

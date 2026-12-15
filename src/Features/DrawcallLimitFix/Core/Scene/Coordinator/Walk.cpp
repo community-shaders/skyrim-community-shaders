@@ -587,7 +587,7 @@ namespace DCLF::Scene
 			const ShadowPipelineKey key{ a_technique,
 				(shadowProperty->flags & static_cast<std::uint64_t>(PropertyFlag::kTwoSided)) ? kRasterTwoSided : 0u,
 				VertexLayoutOf(tables.geometries[geometrySlot].vertexDesc) };
-			if (std::find(a_used.begin(), a_used.end(), key) == a_used.end())
+			if (std::find_if(a_used.begin(), a_used.end(), [&](const auto& candidate) { return candidate == key; }) == a_used.end())
 				a_used.push_back(key);
 		};
 		const bool volumetricOnly = shadowReject == ShadowReject::VolumetricOnly;
