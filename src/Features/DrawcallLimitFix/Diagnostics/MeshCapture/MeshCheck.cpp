@@ -158,14 +158,14 @@ namespace DCLF::Diagnostics::MeshCapture
 		std::string Difference(ByteSpan a_a, ByteSpan a_b)
 		{
 			const std::size_t size = std::min(a_a.size(), a_b.size());
-			std::size_t first = size, last = 0, count = 0;
+			std::size_t firstByte = size, lastByte = 0, count = 0;
 			for (std::size_t i = 0; i < size; ++i)
 				if (a_a[i] != a_b[i]) {
-					first = std::min(first, i);
-					last = i;
+					firstByte = std::min(firstByte, i);
+					lastByte = i;
 					++count;
 				}
-			return count ? fmt::format("{} of {} bytes differ, between bytes {} and {}", count, size, first, last) : std::string("no byte differs");
+			return count ? fmt::format("{} of {} bytes differ, between bytes {} and {}", count, size, firstByte, lastByte) : std::string("no byte differs");
 		}
 
 		/** @brief The engine's own copy of the mesh, where one of its objects' shapes keeps one for these buffers. */
