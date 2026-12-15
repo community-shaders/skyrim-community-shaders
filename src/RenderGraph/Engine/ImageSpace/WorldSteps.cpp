@@ -143,7 +143,7 @@ namespace RenderGraph::Engine::ImageSpace
 					a_rows[row / 64] |= 1ull << (row % 64);
 		}
 
-		/** @brief Both history parities. The engine's frame counter picks one and the hook opens it. */
+		/** @brief Both history parities. The render frame's parity picks one and the hook opens it. */
 		void WorldWaterRows(const StepPart& a_part, std::array<std::uint64_t, 4>& a_rows)
 		{
 			for (std::uint32_t entry = 0; entry < a_part.count; ++entry)
@@ -294,10 +294,10 @@ namespace RenderGraph::Engine::ImageSpace
 			/** @brief The water blend of each history parity and normals parity, the water client's. */
 			void AddWaterBlend()
 			{
-				// The engine alternates kWATER_1 and kWATER_2 by frame counter. Odd parity writes kWATER_2 and reads kWATER_1.
+				// kWATER_1 and kWATER_2 alternate by render frame. Odd parity writes kWATER_2 and reads kWATER_1.
 				// These stay engine targets because the skeleton's clears and the deferred path name them.
-				// The normals are the swap target's (GetImageSpaceRenderTarget_TAAMASK_SSRMASK_SWAP), which alternate with the frame
-				// counter only while SSR runs. Without SSR they stay kNORMAL_TAAMASK_SSRMASK, so the history alone cannot name them.
+				// The normals are the swap target's (GetImageSpaceRenderTarget_TAAMASK_SSRMASK_SWAP), which alternate with the
+				// snapshot's frame counter, and only while SSR runs. Without SSR they stay kNORMAL_TAAMASK_SSRMASK, so the history alone cannot name them.
 				for (std::uint16_t h = 0; h < 2; ++h)
 					for (std::uint16_t n = 0; n < 2; ++n) {
 						StepDesc d{ .name = fmt::format("water.blend.h{}.n{}", h, n), .output = Engine(T::kMAIN), .output1 = Engine(h ? T::kWATER_2 : T::kWATER_1),
@@ -442,14 +442,6 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		static WorldSteps world;
 		return world;
-	}
-
-	std::uint32_t EngineFrameCounter()
-	{
-		if (const auto* inputs = SnapshotInputs(); inputs && inputs->read)
-			return inputs->frameCounter;
-		static REL::Relocation<const std::uint32_t*> counter{ REL::RelocationID(525008, 411489) };
-		return *counter.get();
 	}
 
 	std::uint16_t EngineNormalsParity()

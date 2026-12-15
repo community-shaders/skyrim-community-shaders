@@ -60,8 +60,9 @@ These fixes are merged. Each still needs the check named.
     movement tests (interp-walk, interp-light and similar) show no sky or cloud flicker.
 -   **Water reflections slide and snap back while the camera pitches** (user report, the river at Honningbrew). The SSR
     ray march now takes its water normal and its depth from the same camera, and late look follows slow pitch input from
-    the first count. The lab never reproduced the user's slide. **Check (user):** the river at distance with a pitch,
-    third person, DLSS at about 2x the update rate. If it still slides, a short screen recording tells which layer moves.
+    the first count, and the water blend's history alternates by render, not by snapshot, so skipped and repeated snapshots
+    read the last render's water (`water-tilt` shows it). **Check (user):** tilting by the river, with the frame rate
+    below the update rate and at about 2x it. If it still slides, a short screen recording tells which layer moves.
 -   **Stood-in BSTreeNode trees on the tree manager's list** (`TreeAnimation`, `skyrim-engine-notes.md`, "Tree manager
     list (T7b5)"). DCLF writes each stood-in tree's multibound result around the list's loop. **Check:** the `tree
     animation list` line's "loops given DCLF's verdicts" above 0. **Blocked:** the test load order has no `BSTreeNode`:

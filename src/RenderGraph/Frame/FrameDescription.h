@@ -96,7 +96,6 @@ namespace RenderGraph::Frame
 		std::uint8_t ssrDownsample = 0;  // 0 none, 1 raster, 2 compute
 		bool ssrBlur = false;
 		std::uint8_t normals = 4;      // GetImageSpaceRenderTarget_TAAMASK_SSRMASK_SWAP
-		std::uint8_t waterHistory = 0;
 
 		friend bool operator==(const WorldFields&, const WorldFields&) = default;
 	};

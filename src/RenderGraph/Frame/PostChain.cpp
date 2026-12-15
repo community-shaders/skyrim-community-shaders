@@ -338,9 +338,6 @@ namespace RenderGraph::Frame::PostChain
 					a_fields.saoComposite = Engine::ImageSpace::WorldCompositeDraws(a_world);
 					break;
 				}
-			case Scope::WaterBlend:
-				a_fields.waterHistory = static_cast<std::uint8_t>(a_frameCounter & 1u);
-				break;
 			default:
 				break;
 			}
@@ -390,11 +387,6 @@ namespace RenderGraph::Frame::PostChain
 				static REL::Relocation<std::uintptr_t (*)(std::int32_t)> portalGraph{ kGetPortalGraph };
 				const bool fog = Global<bool>(kSaoFog) && portalGraph(Global<std::int32_t>(kPortalIndex)) != 0;
 				fields.saoForm = static_cast<std::uint8_t>(form ? (fog ? 1 : 0) : (fog ? 2 : 3));
-				break;
-			}
-		case Scope::WaterBlend:
-			{
-				fields.waterHistory = static_cast<std::uint8_t>(Global<std::uint32_t>(kFrameCounter) & 1u);
 				break;
 			}
 		default:

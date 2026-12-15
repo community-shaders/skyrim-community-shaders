@@ -1,0 +1,105 @@
+# Water reflections while the camera tilts, on the lake shore of a user's save (Save110), with the frame rate limited to a quarter of
+# the display's (36 on a 144 Hz screen) and 60 updates a second. Native then skips snapshots, so a render-side history that alternates
+# by snapshot reads an old target. The save's own view is pitched by the input thread ("mouse rate") with a burst of every render in
+# each sweep, all PNGs kept. Look for reflections that trail the shore. burst.json's snapshot
+# ids must step by 1 and 2. Native only (the mouse step): native-vulkan+water-tilt, native-d3d12+water-tilt.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[game]
+save = "Save110_00000000_0_507269736F6E6572_Tamriel_000113_20261215221810_1_1"
+
+[saved_settings.Advanced]
+"Update Rate Cap" = 60
+
+[saved_settings.Upscaling]
+frameRateLimitDivisor = 4
+
+[expect]
+reach = "world-ready"
+shots = ["still", "end"]
+
+[expect.flicker]
+keep_pngs = true
+max_spike = 255
+max_tiles = 100000
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 250
+do = "shot"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mouse"
+arg = "rate:0,250"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "burst"
+arg = "tilt-down:30"
+
+# The camera keeps turning while a burst's files are written: down to its limit, then up until the river is in view again.
+[[steps]]
+at = "previous"
+frames = 0
+do = "mouse"
+arg = "rate:0,500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0,-500"
+
+[[steps]]
+at = "previous"
+frames = 72
+do = "burst"
+arg = "tilt-up:30"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mouse"
+arg = "rate:0,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"

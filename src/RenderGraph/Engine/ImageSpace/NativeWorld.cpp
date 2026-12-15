@@ -430,7 +430,10 @@ namespace RenderGraph::Engine::ImageSpace
 				const float moved = (std::max)(1.0f - std::sqrt(dy * dy + dx * dx + dz * dz) * kWaterMoveScale, 0.0f);
 				const auto* block = NativeBlock();
 				const bool menu = block && block->inputs.menu;
-				auto step = WorldStep(WorldScope::WaterBlend, Effects::ISWaterBlend, Variant::WaterBlend(EngineFrameCounter() & 1u, EngineNormalsParity()), 1);
+				// The history alternates every render, as TAA's and SAO's: the motion vectors go back one render, so the blend must read what
+				// the last render wrote. The snapshot's frame counter stands still while a snapshot repeats.
+				const auto history = Frame::Driver::Current().parity;
+				auto step = WorldStep(WorldScope::WaterBlend, Effects::ISWaterBlend, Variant::WaterBlend(history, EngineNormalsParity()), 1);
 				SetId(step.rows, 0, nearPlane, farPlane, menu ? 1.0f : 0.0f, moved);
 				return step;
 			}

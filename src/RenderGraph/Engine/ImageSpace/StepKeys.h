@@ -62,8 +62,8 @@ namespace RenderGraph::Engine::ImageSpace
 		inline constexpr std::uint16_t kRayMarchMask = 2;
 
 		/**
-		* @brief The water blend: the history it writes (the frame counter's parity) in bit 0, the normals parity in bit 1. The two
-		* differ: the normals swap only while SSR runs (GetImageSpaceRenderTarget_TAAMASK_SSRMASK_SWAP), the history every frame.
+		* @brief The water blend: the history it writes (the render frame's parity) in bit 0, the normals parity in bit 1. The two
+		* differ: the normals swap only while SSR runs (GetImageSpaceRenderTarget_TAAMASK_SSRMASK_SWAP) and by snapshot, the history every render.
 		*/
 		constexpr std::uint16_t WaterBlend(std::uint32_t a_history, std::uint32_t a_normals)
 		{
