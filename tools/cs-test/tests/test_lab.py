@@ -346,7 +346,7 @@ def plugin(path, masters=(), flags=0):
 
 def test_plugin_header_reads_masters_and_flags(tmp_path):
     assert lab_mod.plugin_header(plugin(tmp_path / "A.esp", ["Skyrim.esm", "Update.esm"])) == (["Skyrim.esm", "Update.esm"], False)
-    assert lab_mod.plugin_header(plugin(tmp_path / "B.esp", flags=lab_mod.LIGHT_FLAG)) == ([], True)
+    assert lab_mod.plugin_header(plugin(tmp_path / "B.esp", flags=0x200)) == ([], False)
     assert lab_mod.plugin_header(plugin(tmp_path / "C.esl")) == ([], True)
     (tmp_path / "D.esp").write_text("not a plugin")
     assert lab_mod.plugin_header(tmp_path / "D.esp") == ([], False)

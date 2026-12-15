@@ -1922,6 +1922,29 @@ namespace Testing
 				});
 				return true;
 			});
+			// "head-part": <plugin>|<local id>, a head part such as a hair put on the player, as RaceMenu does: the base's part of that type is
+			// replaced and the player's 3D is made again. The form is looked up as for "equip".
+			RegisterCommand("head-part", [](const std::string& a_arg, std::string& a_error) {
+				const auto bar = a_arg.find('|');
+				if (bar == std::string::npos) {
+					a_error = fmt::format("'{}' is not <plugin>|<local id>", a_arg);
+					return false;
+				}
+				AddTask([plugin = a_arg.substr(0, bar), id = static_cast<RE::FormID>(std::strtoul(a_arg.c_str() + bar + 1, nullptr, 16))] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* base = player ? player->GetActorBase() : nullptr;
+					auto* handler = RE::TESDataHandler::GetSingleton();
+					auto* part = handler ? handler->LookupForm<RE::BGSHeadPart>(id, plugin) : nullptr;
+					if (!base || !part) {
+						logger::info("[TEST] head-part: no head part {:X} in {}", id, plugin);
+						return;
+					}
+					base->ChangeHeadPart(part);
+					player->DoReset3D(true);
+					logger::info("[TEST] head-part: {} ({:08X})", part->GetFormEditorID(), part->GetFormID());
+				});
+				return true;
+			});
 			// "morph-player": <morph>[,<value>], a RaceMenu body morph on the player, through skee's Papyrus functions, as morph-female.
 			RegisterCommand("morph-player", [](const std::string& a_arg, std::string& a_error) {
 				char morph[64]{};

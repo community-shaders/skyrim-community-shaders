@@ -490,6 +490,20 @@ Bugs, MCM Helper, SkyUI, KID, SPID, SkyPatcher and MergeMapper work in d3d11, gu
 sim_snapshot=read and havok_split=async; no CS change. Skyrim Souls RE 3.2.0 does not load on 1.6.1170 (its Main::Update hook
 is one byte off), so unpaused menus are untested."
 
+### HDT-SMP and hair plugins
+
+Tested on AE 1.6.1170 with `hdt-smp` in native Vulkan, native D3D12 and guest, against D3D11.
+
+| Mod | Result | What it does | How CS follows it |
+|---|---|---|---|
+| Faster HDT-SMP 4.1.1 (KS Hairdos SMP, KS Wigs SMP, Cloaks of Skyrim's HDT-SMP patch) | works | writes its bones' world transforms on the main thread after the actors' world pass | the capture compares every actor's bones with their record and publishes the changed actors again (`WriterPublish.cpp`, `PublishPhysicsActors`) |
+| RaceMenu's hair slot tint (`bEnableTintHairSlot`) | works | stores the hair colour in a worn wig's material, with no engine writer | each actor record keeps its hair and skin tints; a changed one captures the material again (`TintWritten`) |
+| Hair Suppression Fix 1.3.0 | works | replaces the hidden-bit stores in the engine's hair visibility function | the function is wrapped and the changed parts are reported (`HiddenStores.cpp`) |
+
+- **Cloth lifts further at 60 updates a second.** HDT-SMP's wind depends on its step length, so a cloak can blow aside and clip at
+  60 where it hangs at 100 or more. Plain D3D11 limited to 60 does the same. Native mode runs the game at 60 updates a second by
+  default (Update Rate Cap), whatever the frame rate.
+
 ### Render hooks in the graph modes
 
 In guest and native CS runs the frame itself: it does the work of `Main::RenderPlayerView`, `RenderDepth`, `RenderShadowMasks`,

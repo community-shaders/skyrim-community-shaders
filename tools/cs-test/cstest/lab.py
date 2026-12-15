@@ -352,11 +352,11 @@ def plugins_of(folder):
 
 
 ESM_FLAG = 0x1
-LIGHT_FLAG = 0x200
 
 
 def plugin_header(path):
-    """A plugin's masters, and whether it loads among the masters (ESM or light flag, or an .esm or .esl file).
+    """A plugin's masters, and whether it loads among the masters (ESM flag, or an .esm or .esl file). An .esp with only the light
+    flag keeps its place among the plain plugins.
 
     Reads the TES4 record's MAST subrecords. A file that is not a TES4 plugin has no masters."""
     path = Path(path)
@@ -375,7 +375,7 @@ def plugin_header(path):
         if kind == b"MAST":
             masters.append(data[at + 6:at + 6 + length].split(b"\0", 1)[0].decode("latin-1"))
         at += 6 + length
-    return masters, is_master or bool(flags & (ESM_FLAG | LIGHT_FLAG))
+    return masters, is_master or bool(flags & ESM_FLAG)
 
 
 def order_plugins(plugins, available):
