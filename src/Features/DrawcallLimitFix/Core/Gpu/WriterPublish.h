@@ -180,6 +180,8 @@ namespace DCLF::WriterPublish
 		bool bonesStale = false;                   // no palette: a skin kept from the actor's earlier 3D (its bones may be freed), or one with an unbound bone
 		std::shared_ptr<const void> surface;       // the surface sampler's value (Advanced Skin's material inputs), or null
 		bool rows = true;                          // false: no transform or palette was sampled (a surface only)
+		const void* tintMaterial = nullptr;        // the hair or skin tint material when sampled, a key, or null
+		std::array<float, 3> tint{};               // its tint colour
 	};
 
 	/** @brief An actor's published values. Immutable once published. */
