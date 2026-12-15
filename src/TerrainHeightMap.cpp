@@ -114,7 +114,7 @@ void TerrainHeightMap::LoadForCurrentWorldspace()
 
 	if (!worldspace) {
 		lastWorldspace.clear();
-		if (texHeightMap && ++framesWithoutWorld > kReleaseFrames) {
+		if (texHeightMap && ++framesWithoutWorld >= kReleaseFrames) {
 			texHeightMap = nullptr;
 			cachedHeightmap = nullptr;
 			++loadGeneration;
