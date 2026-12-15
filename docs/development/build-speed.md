@@ -132,9 +132,11 @@ build: `build-root.py` stops when the PC already has a drive `W:`.
 
 ## For shipping builds
 
-The shipping (`ALL`, `Release`), PR and CI presets do not use unity builds; their optimization, LTO
-and PDB settings are unchanged. They do get module scanning off and the larger PCH, so they compile
-somewhat faster too.
+The shipping (`ALL`, `Release`), PR and CI presets do not use unity builds. They do get module scanning
+off and the larger PCH.
+
+`ALL` and `Release` link with ThinLTO. With every library optimized it saves 1 to 4% of the plugin's own CPU
+time per frame and adds one to two minutes to each link, so the presets for iteration leave it out.
 
 After pulling the PCH change, CMake may leave `cmake_pch.hxx` with its old timestamp, so the PCH is
 not rebuilt with the new header until something in it changes. Builds still work (each file includes

@@ -22,7 +22,8 @@ One-click wrappers (configure CMake automatically on first run):
 Every preset compiles with clang-cl and links with lld-link from LLVM 22, with Ninja; `cmake/toolchains/clang-cl.cmake` finds it and
 says what to install. The vcpkg triplet builds the static dependencies with the same compiler: MSVC objects can't share the standard
 library's inline comparisons with Clang's. Two habits from MSVC don't carry over: `__try` catches only faults inside calls, so put a
-guarded read in a `__declspec(noinline)` function of its own, and intrinsics past SSE4.1 need their own file or a target attribute.
+guarded read in a `__declspec(noinline)` function of its own, and intrinsics past SSE4.1 need their own file or a target attribute. Declare an engine function's arguments as
+wide as the engine reads them: a `bool` passed to one that compares 32 bits leaves the rest of the register undefined.
 
 Generic form: `./BuildRelease.bat [BUILD_PRESET] [CONFIGURE_PRESET]` (configure preset defaults to the build preset). Presets are in `CMakePresets.json`; local overrides go in `CMakeUserPresets.json` (copy from `CMakeUserPresets.json.template`).
 
