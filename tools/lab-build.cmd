@@ -5,7 +5,7 @@ rem
 rem   tools\lab-build.cmd [--configure] <worktree> [build dir] [-j N]
 rem
 rem The build dir defaults to build\Opt and N to 4 (three leads share 16 cores with the game). --configure first runs the Dev-Fast preset into the build dir
-rem (optimized, no Aftermath, no Tracy). From bash: cmd //c "tools\lab-build.cmd C:\path\to\worktree".
+rem (optimized, the libraries in extern\ too, no Aftermath, no Tracy). From bash: cmd //c "tools\lab-build.cmd C:\path\to\worktree".
 rem A build dir configured here sees its worktree as W:\ (build-root.py), so seed-build.py can copy it to another worktree.
 rem Run it from the main checkout (cs-org-dxvk\tools\lab-build.cmd) for any worktree: the hold is read by the cs-test beside
 rem this script, and the hold file is the lab's (<CS-AB root>\lab\hold.json), the same from every worktree.
@@ -64,7 +64,7 @@ if not exist "%CSTEST%" (
     exit /b 2
 )
 
-rem The Visual Studio x64 tools, unless they are already on PATH.
+rem Visual Studio's x64 environment, unless it is already set up.
 where cl >nul 2>&1
 if not errorlevel 1 goto :haveenv
 set "VSINSTALL="
@@ -79,7 +79,7 @@ del "%TEMP%\lab_build_vs_%WAITER%.txt" >nul 2>&1
 call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
 where cl >nul 2>&1
 if errorlevel 1 (
-    echo lab-build: vcvars64 did not set up the compiler
+    echo lab-build: vcvars64 did not set up the environment
     exit /b 2
 )
 :haveenv
@@ -96,7 +96,7 @@ if errorlevel 1 (
 
 if defined CONFIGURE (
     echo lab-build: configuring %BUILDDIR%
-    start "" /belownormal /wait /b python "%SCRIPTDIR%build-root.py" "%WORKTREE%" cmake --preset=Dev-Fast -B "%BUILDDIR%" -DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF
+    start "" /belownormal /wait /b python "%SCRIPTDIR%build-root.py" "%WORKTREE%" cmake --preset=Dev-Fast -B "%BUILDDIR%" -DSC_DEVFAST_OPTS=OFF "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob3 /DNDEBUG" -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF
     if errorlevel 1 (
         echo lab-build: configure failed
         popd
