@@ -198,8 +198,9 @@ namespace PBR
 		float3 irradiance = context.lightColor * BRDF::Diffuse_Lambert() * scatteringThroughput;
 		float3 shineThroughAlbedo = (PBRFlags & Flags::Subsurface) != 0 ? material.BaseColor : 0.0f;
 
+		float2 transmissionShadows = context.softShadow * float2(context.frontTransmissionVisibility, context.backTransmissionVisibility);
 		GetThinSurfaceDirectScattering(surface.reflectionAlbedo, surface.frontTransmissionAlbedo, surface.backTransmissionAlbedo, shineThroughAlbedo,
-			material.Thickness, irradiance, NdotL, wrap, context.detailedShadow, float2(context.softShadow, context.softShadow * context.backTransmissionVisibility),
+			material.Thickness, irradiance, NdotL, wrap, context.detailedShadow, transmissionShadows,
 			lightingOutput.diffuse, lightingOutput.transmission, context.lightDisk);
 
 		[branch] if (doSpecular)
