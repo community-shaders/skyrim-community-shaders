@@ -151,8 +151,9 @@ namespace DCLF::Draws
 		// Latched copies. Unwritten copies are zeroed apart from the faces' values.
 		static constexpr std::size_t kFrameList = 2;
 		std::array<LatchedList, 3> latched;
-		// Not compared, because the latch block and the buckets imply them.
+		// Not compared, because the latch implies it.
 		ViewLatchLayout latchLayout;
+		// Each pipeline slot's bucket. Part of the shape, as PassFrame::zPlan is.
 		std::shared_ptr<const std::vector<std::uint32_t>> map;
 
 		bool SameShape(const ViewFrame& o) const
@@ -160,7 +161,7 @@ namespace DCLF::Draws
 			return latch == o.latch && latched == o.latched && SameHandle(resourceHeap, o.resourceHeap) && SameHandle(samplerHeap, o.samplerHeap) &&
 			       SameIndirect(indirect, o.indirect) && width == o.width && height == o.height && depthRange == o.depthRange &&
 			       sequenceDraws == o.sequenceDraws && buckets == o.buckets && push == o.push && forwardRanges == o.forwardRanges &&
-			       forwardEntry == o.forwardEntry && faces == o.faces;
+			       forwardEntry == o.forwardEntry && faces == o.faces && (map == o.map || (map && o.map && *map == *o.map));
 		}
 	};
 

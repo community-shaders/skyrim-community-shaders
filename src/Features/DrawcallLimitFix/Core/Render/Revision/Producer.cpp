@@ -365,6 +365,20 @@ namespace DCLF
 					std::ranges::count_if(mainSets, [](std::uint32_t a_capacity) { return a_capacity != 0; }));
 		}
 
+		bool PassFrame::SameShape(const PassFrame& o) const
+		{
+			// The tables by value: a revision makes them anew each time, mostly with the same contents.
+			const auto same = [](const auto& a_a, const auto& a_b) { return a_a == a_b || (a_a && a_b && *a_a == *a_b); };
+			return zCalls == o.zCalls && latched == o.latched && classes == o.classes &&
+			       terrainCapacity == o.terrainCapacity && forwardCapacity == o.forwardCapacity && refractionCapacity == o.refractionCapacity &&
+			       deferred == o.deferred && sequenceDraws == o.sequenceDraws &&
+			       sequenceDecals == o.sequenceDecals && cullMode == o.cullMode &&
+			       width == o.width && height == o.height &&
+			       minDepth == o.minDepth && maxDepth == o.maxDepth && SameHandle(resourceHeap, o.resourceHeap) &&
+			       SameHandle(samplerHeap, o.samplerHeap) && SameIndirect(indirect, o.indirect) && latch == o.latch &&
+			       same(zPlan, o.zPlan) && same(classPlan, o.classPlan);
+		}
+
 		std::vector<LatchedCopy> MainLatchedLayout(const Resources& a_resources, bool a_depthOnly, const FrameBlockSizes& a_blocks, std::uint32_t a_buckets,
 			std::uint32_t a_classWords)
 		{

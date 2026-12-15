@@ -201,6 +201,7 @@ namespace DCLF::Draws
 		std::vector<std::uint32_t> table;  // phase 1's (first, capacity) per bucket, then phase 2's
 		std::vector<PassFrame::ZCall> calls;
 		std::uint32_t Buckets() const { return static_cast<std::uint32_t>(calls.size()); }
+		bool operator==(const ZBucketPlan&) const = default;
 	};
 	void PlanZBuckets(const MainLayout& a_layout, const Lookups& a_lookups, const SceneTables& a_tables, const IndirectState& a_indirect, ZBucketPlan& a_out);
 
@@ -221,6 +222,7 @@ namespace DCLF::Draws
 		{
 			std::uint32_t set = 0, first = 0, capacity = 0;
 			std::uint32_t group = 0;  // a terrain bucket's group (1 or 2), 0 otherwise
+			bool operator==(const PlainBucket&) const = default;
 		};
 		/**
 		 * The main range's plain draws, drawn in any order since they test EQUAL against the Z-prepass.
@@ -242,6 +244,7 @@ namespace DCLF::Draws
 		 * (header words 5 and 6) and their count words follow the decal buckets'. Empty without a deferred family's key.
 		 */
 		std::array<std::vector<DeferredCall>, kDeferredRanges> deferred;
+		bool operator==(const SetClassPlan&) const = default;
 		std::uint32_t DeferredBuckets() const
 		{
 			std::size_t buckets = 0;

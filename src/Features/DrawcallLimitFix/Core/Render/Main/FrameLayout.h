@@ -108,21 +108,16 @@ namespace DCLF::Draws
 		};
 		std::vector<ZCall> zCalls;
 		LatchedList latched;
-		// Not compared. What a commit writes its values against, which is a revision's shape that this commit did not make.
+		// Not compared, because the latch implies it.
 		MainLatchLayout latchLayout;
+		// The tables BuildDraws finds each draw's bucket in, and the plain buckets the passes record. Both are part of the shape: a
+		// pipeline that starts to draw can change them alone (a decal's, in a state class that already has decals), and the latch's
+		// copies are written once per shape. A draw whose pipeline has no bucket there is dropped.
 		std::shared_ptr<const ZBucketPlan> zPlan;
 		std::shared_ptr<const SetClassPlan> classPlan;
 
-		bool SameShape(const PassFrame& o) const
-		{
-			return zCalls == o.zCalls && latched == o.latched && classes == o.classes &&
-			       terrainCapacity == o.terrainCapacity && forwardCapacity == o.forwardCapacity && refractionCapacity == o.refractionCapacity &&
-			       deferred == o.deferred && sequenceDraws == o.sequenceDraws &&
-			       sequenceDecals == o.sequenceDecals && cullMode == o.cullMode &&
-			       width == o.width && height == o.height &&
-			       minDepth == o.minDepth && maxDepth == o.maxDepth && SameHandle(resourceHeap, o.resourceHeap) &&
-			       SameHandle(samplerHeap, o.samplerHeap) && SameIndirect(indirect, o.indirect) && latch == o.latch;
-		}
+		/** @brief Whether a recording and latch tables made for o serve this frame (Producer.cpp). */
+		bool SameShape(const PassFrame& o) const;
 	};
 
 
