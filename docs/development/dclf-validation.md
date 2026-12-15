@@ -430,7 +430,7 @@ is a hint and no failure, since some of the game's meshes do.
 | `meshes.tsv` | Each mesh's checks, places, counts and layout. |
 | `history.txt` | Per mesh: when its buffers were made and moved, its index pool ranges, and when object LOD's drawn ranges changed. |
 | `pools.txt` | Both pools' counters, and what recording the history costs. |
-| `bytes/` | The bytes of suspect meshes and of drawn object LOD, up to 192 MB: the GPU's, and where they differ the index pool's and the engine's own copy. |
+| `bytes/` | The bytes of suspect meshes, up to 192 MB, and of the most visible object LOD, up to 24 MB: the GPU's, and where they differ the index pool's and the engine's own copy. |
 
 The picture has what the GPU-driven Z-prepass draws. It leaves out grass and tree LOD, first person, decals, water, and blended and effect
 draws. Cells the CPU-driven pipeline draws (interiors) have no picture: there the meshes of every object in a draw set are checked, seen or

@@ -33,7 +33,7 @@ namespace DCLF::Diagnostics::MeshCapture
 		constexpr const char* kSame = "same";
 		constexpr std::uint64_t kBatchBytes = 64ull << 20;
 		// The kept bytes: at most the first of drawn object LOD that passes, at most the second in all.
-		constexpr std::uint64_t kLodBytes = 64ull << 20, kKeptBytes = 192ull << 20;
+		constexpr std::uint64_t kLodBytes = 24ull << 20, kKeptBytes = 192ull << 20;
 		// A corner this far from its object's bound, in radii and in units past it, is noted.
 		constexpr float kFarRadii = 1.5f, kFarUnits = 64.0f;
 
