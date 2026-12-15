@@ -38,7 +38,8 @@ void ENBDepthOfField::Execute()
 	if (!textureHDRTemp || !textureHDRTemp2)
 		return;
 
-	const bool swap = (textureManager.GetTextureSwap() & 1) != 0;
+	// Only advance the history pair on frames that run DOF
+	const bool swap = swapHistory;
 
 	auto& textureApertureRead = effectTextureCache[swap ? "TextureApertureSwap" : "TextureAperture"];
 	auto& textureApertureWrite = effectTextureCache[swap ? "TextureAperture" : "TextureApertureSwap"];
@@ -82,6 +83,8 @@ void ENBDepthOfField::Execute()
 		auto* result = inOutput ? textureHDRTemp : textureHDRTemp2;
 		EffectManager::GetSingleton().CopyToTarget(result->texture.get(), result->srv.get(), REX::W32::AsReal(textureMain.texture), REX::W32::AsReal(textureMain.RTV));
 	}
+
+	swapHistory = !swapHistory;
 }
 
 void ENBDepthOfField::UpdateEffectVariables()
