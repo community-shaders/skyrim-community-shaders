@@ -1,9 +1,10 @@
 // The segment events' channel and component. The component copies each named shape's drawn ranges from the mirror
 // into Core's kept ranges, which the walk reads as one geometry slot per range.
 
+#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
+#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshHistory.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegmentEvents.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegments.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 
 #include <memory>
 #include <span>
@@ -34,8 +35,10 @@ namespace DCLF::Features::Lod
 				const auto* mirrored = a_context.MirroredRanges(key);
 				std::vector<Api::EntryRange> next = mirrored ? *mirrored : std::vector<Api::EntryRange>{};
 				const bool changed = next != *kept;
-				if (changed)
+				if (changed) {
 					++stats.changed;
+					Diagnostics::MeshHistory::NoteEntryRanges(key, next);
+				}
 				a_context.SetEntryRanges(key, std::move(next), changed);
 			}
 		}

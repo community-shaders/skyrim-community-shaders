@@ -1,9 +1,10 @@
 // The index pool that every plain indexed draw binds. It is a copy of the scene's index buffers in one buffer.
 // Covers creation, the update at each commit, and the capacity the producer requires.
 
+#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
+#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshHistory.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF
@@ -122,6 +123,7 @@ namespace DCLF
 				p.firstsSerial = ++s_firstsSerials;
 			p.cursor.Advance(a_tables.geometryLog);
 			p.indicesFilled.Filled(indices);
+			Diagnostics::MeshHistory::NotePool(update, p);
 
 			UploadFirsts(p, update, firsts, count, a_uploads);
 			return UploadCopies(p, update, copiesCapacity, a_latch, a_latchRun, a_poolOffset, a_uploads);
