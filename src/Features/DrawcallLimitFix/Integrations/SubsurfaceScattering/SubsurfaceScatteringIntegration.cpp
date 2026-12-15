@@ -52,10 +52,11 @@ namespace DCLF::Integrations::SubsurfaceScattering
 				const auto descriptor = a_commit.tables.pipelines[slot].pixelDescriptor;
 				const auto technique = static_cast<Technique>((descriptor >> 24) & 0x3fu);
 				if ((descriptor & static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::Deferred)) &&
-					(technique == Technique::Facegen || technique == Technique::FacegenRGBTint))
+					(technique == Technique::Facegen || technique == Technique::FacegenRGBTint)) {
 					sss.validMaterials = true;
 					// No bounds for these draws, so the D3D11 dispatch covers the whole render area.
 					sss.skinBounds.fullScreen = true;
+				}
 			});
 		}
 
