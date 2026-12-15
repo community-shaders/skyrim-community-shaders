@@ -44,12 +44,13 @@ namespace DCLF::Screen
 			"before/           Pictures of the buffers that outlive the frame, at its end. Every other stage ran the recordings it had when\n"
 			"                  the capture was asked for, so a value kept in a recording still shows here.\n"
 			"used/             Pictures of every buffer after its last write, and of the deferred composite's inputs and targets right\n"
-			"                  before it (@cs.deferred.composite). Taken where the buffer is used, since short-lived buffers share memory.\n"
+			"                  before it (@cs.deferred.composite) and after it (@after-...). Taken where the buffer is used, since short-lived buffers share memory.\n"
 			"                  The stages were built again for them, which cures a value kept in a recording.\n"
 			"\n"
 			"The edge check looks at the right and the bottom edge of every earlier render size inside the present one, for a step that\n"
 			"runs the whole edge, stops at its corner and stands out from the picture around it. Both edges are a finding. One is only\n"
-			"listed in buffers.csv, since a wall or the horizon can do that.\n"
+			"listed in buffers.csv, since a wall or the horizon can do that. The water buffers keep old pixels where the frame draws no water, so an old edge in\n"
+			"them need not be on the screen.\n"
 			"\n"
 			"Not covered: buffers inside DLSS, FSR and the driver; what Drawcall Limit Fix records in secondary lists; pictures of\n"
 			"integer, multisampled, array and volume textures; a kept size in any other form than a size, its inverse or its ratio to the\n"
@@ -345,6 +346,15 @@ namespace DCLF::Screen
 			return out;
 		}
 
+		/** @brief Where in the frame a picture is from, empty after the texture's last write: passes also write what a later one finishes. */
+		std::string At(const Recording& a_r, const Taps::Picture& a_picture)
+		{
+			if (a_picture.before)
+				return "@" + a_picture.pass;
+			const bool again = std::ranges::any_of(a_r.used, [&](const Taps::Picture& a_other) { return &a_other != &a_picture && !a_other.before && a_other.texture == a_picture.texture; });
+			return again && a_picture.pass == kComposite ? fmt::format("@after-{}", a_picture.pass) : std::string{};
+		}
+
 		/** @brief One picture, read. */
 		struct Shown
 		{
@@ -418,7 +428,7 @@ namespace DCLF::Screen
 				for (const bool before : { true, false })
 					for (const auto& picture : before ? r.before : r.used) {
 						Shown entry{ .picture = &picture, .before = before };
-						entry.file = fmt::format("{}/{}.jpg", before ? "before" : "used", FileName(picture.texture + (picture.before ? "@" + picture.pass : std::string{})));
+						entry.file = fmt::format("{}/{}.jpg", before ? "before" : "used", FileName(picture.texture + At(r, picture)));
 						entry.edges = FindEdges(picture, sizes.render, sizes.display, sizes.earlier);
 						if (auto bytes = Jpeg(picture, entry.white); !bytes.empty())
 							a_files.emplace_back(entry.file, std::move(bytes));

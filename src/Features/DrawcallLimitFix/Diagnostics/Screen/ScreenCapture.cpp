@@ -28,7 +28,6 @@ namespace DCLF::Screen
 		// Enough frames for every frame slot and both of the engine's alternating targets.
 		constexpr std::uint32_t kWatchedPresents = 8;
 		constexpr std::size_t kMaxBlockBytes = 64 * 1024;
-		constexpr std::string_view kComposite = "cs.deferred.composite";
 
 		enum class Step : std::uint8_t
 		{
@@ -110,7 +109,7 @@ namespace DCLF::Screen
 			return { std::move(want) };
 		}
 
-		/** @brief Every texture after its last write in the frame, and what the deferred composite reads and lights right before it. */
+		/** @brief Every texture after its last write in the frame, and what the deferred composite reads and lights right before it and lit right after. */
 		std::vector<Taps::Want> UsedWants(const Recording& a_r)
 		{
 			std::map<std::tuple<std::uint32_t, std::string, bool>, std::set<std::string>> wants;
@@ -122,11 +121,15 @@ namespace DCLF::Screen
 					continue;
 				for (const auto& name : pass.writes)
 					lastWrite[name] = i;
-				if (pass.cs && pass.name == kComposite)
+				if (pass.cs && pass.name == kComposite) {
 					for (const auto* list : { &pass.reads, &pass.writes })
 						for (const auto& name : *list)
 							if (Readable(a_r, name))
 								wants[{ pass.epoch, pass.name, true }].insert(name);
+					for (const auto& name : pass.writes)
+						if (Readable(a_r, name))
+							wants[{ pass.epoch, pass.name, false }].insert(name);
+				}
 			}
 			for (const auto& [name, index] : lastWrite) {
 				if (!Readable(a_r, name))

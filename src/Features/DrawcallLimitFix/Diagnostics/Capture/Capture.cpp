@@ -471,6 +471,16 @@ namespace DCLF::Capture
 				globals::features::screenshotFeature.RequestCapture(a_session.dir / "screenshot.png");
 		}
 
+		/** @brief Starts the mesh/ folder. Ahead of the window, so that its frames are timed without the picture's passes. Render thread. */
+		void StartMeshes(Session& a_session)
+		{
+			const auto dclf = Dclf();
+			if (RenderGraphRuntime::Get().IsActive() && dclf.installed && dclf.unavailableReason.empty())
+				Diagnostics::MeshCapture::Begin(a_session.dir / "mesh");
+			else
+				a_session.Note("mesh/", "skipped: DCLF is not running its scene work on the render graph this session");
+		}
+
 		/** @brief Times every pass of the render graph from now on. The window starts once an epoch timed that way has completed. Render thread. */
 		void StartTiming(Session& a_session)
 		{
@@ -584,25 +594,22 @@ namespace DCLF::Capture
 				s->Note("pass-stats.csv", "skipped: DCLF is not running its scene work this session");
 			session = s;
 			ReadClocks(s);
-			// Ahead of the window, so that its frames are timed without the picture's passes.
-			if (RenderGraphRuntime::Get().IsActive() && dclf.installed && dclf.unavailableReason.empty())
-				Diagnostics::MeshCapture::Begin(s->dir / "mesh");
-			else
-				s->Note("mesh/", "skipped: DCLF is not running its scene work on the render graph this session");
 			if (RenderGraphRuntime::Get().IsActive()) {
 				// The screen buffers first, and the screenshot with them: the timings' switch records every pass again, which cures
-				// a pass that kept an old size.
+				// a pass that kept an old size. The meshes follow: their picture's passes are a build of their own.
 				if (const auto refused = Screen::Begin(); refused.empty()) {
 					s->screenPending = true;
 					AskScreenshot(*s);
 					logger::info("[DCLF] capture {}: taking the screen buffers", s->id);
 				} else {
 					s->Note("screen/", "skipped: " + refused);
+					StartMeshes(*s);
 					StartTiming(*s);
 				}
 				phase = Phase::Priming;
 				return;
 			}
+			StartMeshes(*s);
 			s->Note("screen/", "skipped: there is no render graph, so no pass tells its sizes");
 			if (const auto refused = GpuFrameTimer::Start(); !refused.empty()) {
 				s->Note("gpu timing", "skipped: " + refused);
@@ -962,6 +969,7 @@ namespace DCLF::Capture
 						break;
 					session->screenPending = false;
 					session->screen = Screen::Take();
+					StartMeshes(*session);
 					StartTiming(*session);
 					break;
 				}

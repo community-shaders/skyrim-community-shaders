@@ -9,10 +9,14 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace DCLF::Screen
 {
+	/** @brief The pass whose inputs and targets get pictures of their own. */
+	inline constexpr std::string_view kComposite = "cs.deferred.composite";
+
 	using Size = ::RenderGraph::Frame::SizeHistory::Size;
 
 	/** @brief One pass of the frame, from its stage's schedule. */

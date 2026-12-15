@@ -49,7 +49,7 @@ namespace RenderGraph::ScreenTaps
 	{
 		constexpr std::uint32_t kWordsEach = kWidth * kHeight * 2;
 		// The stages' builds, then a frame that runs them. A stage the frames do not reach (under water) is given up on.
-		constexpr std::chrono::milliseconds kBuildPatience{ 4000 }, kFramePatience{ 500 }, kSettled{ 750 };
+		constexpr std::chrono::milliseconds kBuildPatience{ 4000 }, kFramePatience{ 500 }, kSettled{ 1500 };
 		// In guest mode a list is recorded in DXVK's stream, ahead of its submission. A few presents later it was submitted.
 		constexpr std::uint32_t kPresentsToSubmit = 4;
 
