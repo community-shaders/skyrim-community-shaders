@@ -2232,11 +2232,41 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 							indexing == 2 ? "GLOBAL (whole-skin palette)" : "local", audit);
 				}
 				bool globalUploaded = false;
+				// The game refreshes a skin's matrices only when it draws that mesh. It does not draw the
+				// player's third-person body in first person, so those matrices hold the last third-person
+				// frame: read there, a node-less slot (hands, toes, skirt bones) stays where the player left
+				// third person and stretches its triangles from the body to that spot.
+				const bool staleGameMatrices = firstPersonPlayer;
+				bool restBuilt = false;
+				// The bone with a node whose rest position is nearest to a_bone's, or boneCount when the skin
+				// has none. A node-less slot rides it rigidly: toes with the foot, fingers with the forearm.
+				auto nodedNeighbour = [&](uint16_t a_bone) -> uint32_t {
+					if (!restBuilt) {
+						contactBoneRest.resize(boneCount);
+						for (uint32_t b = 0; b < boneCount; ++b)
+							contactBoneRest[b] = skinData->GetBoneDataSkinToBone(b).Invert().translate;
+						restBuilt = true;
+					}
+					uint32_t nearest = boneCount;
+					float nearestDistance = std::numeric_limits<float>::max();
+					for (uint32_t b = 0; b < boneCount; ++b) {
+						if (!skin->bones[b])
+							continue;
+						const float distance = contactBoneRest[b].GetSquaredDistance(contactBoneRest[a_bone]);
+						if (distance < nearestDistance) {
+							nearestDistance = distance;
+							nearest = b;
+						}
+					}
+					return nearest;
+				};
 				auto boneResolves = [&](uint16_t a_bone) -> bool {
 					if (a_bone >= boneCount)
 						return false;
 					if (skin->bones[a_bone])
 						return true;
+					if (staleGameMatrices)
+						return nodedNeighbour(a_bone) < boneCount;
 					if (!skin->boneMatrices || a_bone >= skin->numMatrices)
 						return false;
 					const float* m = reinterpret_cast<const float*>(skin->boneMatrices) + size_t(a_bone) * 12;
@@ -2254,7 +2284,22 @@ void SnowDeformation::DrawContactCapture(ID3D11DeviceContext* a_context, bool a_
 					static RE::NiTransform standIn;
 					auto* boneNode = a_bone < boneCount ? skin->bones[a_bone] : nullptr;
 					const RE::NiTransform* boneWorld = boneNode ? &boneNode->world : nullptr;
-					if (!boneWorld && a_bone < skin->numMatrices && skin->boneMatrices) {
+					if (!boneWorld && staleGameMatrices && a_bone < boneCount) {
+						if (!contactPaletteBuilt[a_bone]) {
+							const uint32_t neighbour = nodedNeighbour(a_bone);
+							if (neighbour < boneCount) {
+								contactPaletteScratch[a_bone] = skin->bones[neighbour]->world * skinData->GetBoneDataSkinToBone(neighbour);
+								contactPaletteBuilt[a_bone] = 1;
+								if (contactSkinMissingLogged.size() < 32 && contactSkinMissingLogged.insert(skin).second)
+									logger::info("[SNOW DEFORMATION] contact skin '{}' on '{}' in first person: partition {} slot {} names bone {} of {} which has no node; it rides bone {} ('{}')",
+										a_geometry->name.c_str() ? a_geometry->name.c_str() : "", ref->GetDisplayFullName(), a_partition, a_slot, a_bone, boneCount,
+										neighbour, skin->bones[neighbour]->name.c_str() ? skin->bones[neighbour]->name.c_str() : "");
+							}
+						}
+						if (contactPaletteBuilt[a_bone])
+							return contactPaletteScratch[a_bone];
+					}
+					if (!boneWorld && !staleGameMatrices && a_bone < skin->numMatrices && skin->boneMatrices) {
 						if (!contactPaletteBuilt[a_bone]) {
 							const float* m = reinterpret_cast<const float*>(skin->boneMatrices) + size_t(a_bone) * 12;
 							RE::NiTransform& t = contactPaletteScratch[a_bone];

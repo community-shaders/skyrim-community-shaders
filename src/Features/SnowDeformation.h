@@ -1341,6 +1341,8 @@ public:
 	std::vector<uint32_t> contactPriority;
 	std::vector<RE::NiTransform> contactPaletteScratch;
 	std::vector<uint8_t> contactPaletteBuilt;
+	/** @brief Each skin bone's rest position in skin space, built when a node-less slot looks for the nearest bone with a node. */
+	std::vector<RE::NiPoint3> contactBoneRest;
 	uint contactSkinDrawsLast = 0;
 	uint contactCarriedLast = 0;
 	/** @brief World units a contact probe point may drift from the last capture before the contact map redraws. */
