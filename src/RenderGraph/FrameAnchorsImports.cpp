@@ -412,6 +412,22 @@ namespace FrameAnchors
 		}
 
 		/**
+		* @brief An owner for a slot version over the anchors' own import, which does not own its image: the D3D11 texture does. The
+		* version holds it, so a graph or a kept build still naming the slot after the id moved on never names a released image.
+		* Null for native's graph-owned texture, which owns its image.
+		*/
+		std::shared_ptr<const void> HeldTexture(ID3D11Texture2D* a_texture, bool a_imported, std::shared_ptr<const void> a_also = {})
+		{
+			if (!a_imported)
+				return a_also;
+			auto held = std::make_shared<EngineImport>();
+			held->texture.copy_from(a_texture);
+			if (!a_also)
+				return held;
+			return std::make_shared<const std::pair<std::shared_ptr<const void>, std::shared_ptr<const void>>>(std::move(held), std::move(a_also));
+		}
+
+		/**
 		* @brief Makes a_import's slot serve a_want's views too. The first import declared every view the bind flags allow, so this
 		* is only for a view in another format or one the flags do not give. Inside the adoption point the image is imported again
 		* with the views as a pending version. Outside it is a tap error. Passes keep declaring the slot, so nothing is rebuilt.
@@ -455,6 +471,8 @@ namespace FrameAnchors
 			std::shared_ptr<const void> owner;
 			if (!a_import->slot)
 				owner = a_import;
+			else
+				owner = HeldTexture(a_import->texture.get(), true);
 			if (!next || JoinSlot(slot, next, a_import->info, a_import->info, std::move(owner), a_import->id, "", a_caller) != Joined::Version) {
 				// The current version stays the image's graph resource.
 				if (next)
@@ -596,7 +614,8 @@ namespace FrameAnchors
 				// The entry's destructor sends the texture to the render thread.
 				auto replaced = std::make_shared<EngineImport>();
 				replaced->texture = std::move(previous->texture);
-				const auto joined = JoinSlot(previous->slot, backing, previous->info, info.image, std::move(replaced), a_id, "took a new texture", a_caller);
+				const auto joined = JoinSlot(previous->slot, backing, previous->info, info.image, HeldTexture(a_texture, imported, std::move(replaced)), a_id,
+					"took a new texture", a_caller);
 				if (joined == Joined::Version || joined == Joined::Resized) {
 					// The old image's backing leaves ImageRegistry, and the new one carries the slot.
 					LetGoOfBacking(*previous);
@@ -612,7 +631,7 @@ namespace FrameAnchors
 			}
 			auto import = std::make_shared<EngineImport>();
 			import->texture.copy_from(a_texture);
-			import->slot = org::VersionedTexture::CreateImage(backing);
+			import->slot = org::VersionedTexture::CreateImage(backing, HeldTexture(a_texture, imported));
 			import->id = a_id;
 			import->image = image;
 			import->info = info.image;
