@@ -675,6 +675,7 @@ namespace RenderGraph::Engine::Tripwire
 	public:
 		explicit SwapChainHandle(const DXGI_SWAP_CHAIN_DESC& a_desc) :
 			desc(a_desc) {}
+		HRESULT STDMETHODCALLTYPE GetDevice(REFIID a_riid, void** a_out) override;
 		HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* a_out) override;
 		HRESULT STDMETHODCALLTYPE Present(UINT a_syncInterval, UINT a_flags) override;
 		HRESULT STDMETHODCALLTYPE GetBuffer(UINT a_buffer, REFIID a_riid, void** a_out) override;

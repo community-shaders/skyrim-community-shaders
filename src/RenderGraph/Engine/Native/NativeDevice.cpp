@@ -663,6 +663,7 @@ namespace RenderGraph::Engine::Native
 		auto swapChain = Tripwire::CreateSwapChain(handleDesc, { .name = "Engine::SwapChain (native)" });
 		state->deviceHandle = device.get();
 		Tripwire::InstallNativeDevice(device.get(), context.get());
+		Tripwire::KeepEngineObject(swapChain.get());
 
 		*a_device = device.detach();
 		*a_context = context.detach();

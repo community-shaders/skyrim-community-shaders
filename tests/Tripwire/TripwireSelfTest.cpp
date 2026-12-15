@@ -338,6 +338,15 @@ namespace RenderGraph::Engine::Tripwire::SelfTest
 				return swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), &surface) == E_FAIL && surface == nullptr;
 			});
 			CheckFinalRelease(a_check, swapChain, Kind::SwapChain);
+
+			// An overlay's hook: the object's vtable pointer leads to the overlay's own copy. Kept handles are never freed.
+			auto hooked = CreateSwapChain(swapDesc, { .name = "SelfTest::HookedSwapChain" });
+			KeepEngineObject(hooked.get());
+			auto& table = *reinterpret_cast<void***>(hooked.get());
+			std::vector<void*> copy(table, table + 18);
+			void** const own = std::exchange(table, copy.data());
+			a_check(IsHandle(hooked.get()) && Describe(hooked.get()).name == "SelfTest::HookedSwapChain", "a kept handle is recognised with a copied vtable");
+			table = own;
 			CheckFinalRelease(a_check, context, Kind::DeviceContext);
 			CheckFinalRelease(a_check, device, Kind::Device);
 		}

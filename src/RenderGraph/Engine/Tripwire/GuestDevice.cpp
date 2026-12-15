@@ -60,8 +60,8 @@ namespace RenderGraph::Engine::Tripwire
 		auto guestDevice = CreateDevice({ .name = "Engine::Device" }, device);
 		auto guestContext = CreateDeviceContext({ .name = "Engine::ImmediateContext" }, context);
 		PairDeviceAndContext(guestDevice.get(), guestContext.get());
-		guestDevice->AddRef();
-		guestContext->AddRef();
+		KeepEngineObject(guestDevice.get());
+		KeepEngineObject(guestContext.get());
 
 		*deviceGlobal = guestDevice.get();
 		*contextGlobal = guestContext.get();
@@ -82,8 +82,8 @@ namespace RenderGraph::Engine::Tripwire
 		if (!a_device || !a_context || guest.context.load(std::memory_order_acquire))
 			return;
 		// The reference taken here is never dropped, as with the guest's.
-		a_device->AddRef();
-		a_context->AddRef();
+		KeepEngineObject(a_device);
+		KeepEngineObject(a_context);
 		guest.device.store(a_device, std::memory_order_release);
 		guest.context.store(a_context, std::memory_order_release);
 		logger::info("[ORG] tripwire: the engine's device and immediate context are native handles ({} / {})", static_cast<const void*>(a_device), static_cast<const void*>(a_context));
@@ -92,6 +92,11 @@ namespace RenderGraph::Engine::Tripwire
 	bool GuestContextInstalled()
 	{
 		return GetGuest().context.load(std::memory_order_acquire) != nullptr;
+	}
+
+	ID3D11Device* EngineDevice()
+	{
+		return GetGuest().device.load(std::memory_order_acquire);
 	}
 
 	ID3D11DeviceContext* EngineContext()

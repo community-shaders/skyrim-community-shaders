@@ -22,6 +22,9 @@ namespace RenderGraph::Engine::Tripwire
 	/** @brief Whether the engine's device and context pointers hold guest or native handles. Ports gate their installs on it. */
 	bool GuestContextInstalled();
 
+	/** @brief The engine's device: its guest or native handle, or null before it is installed. Any thread. */
+	ID3D11Device* EngineDevice();
+
 	/**
 	 * @brief The engine's immediate context: its guest or native handle once installed, else D3D11's own (globals::d3d::context).
 	 * The handle keeps what the engine binds, so CS code that reads the engine's state asks it. In guest mode CS's own binds are on

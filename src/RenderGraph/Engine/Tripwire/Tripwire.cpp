@@ -1,3 +1,4 @@
+#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/TripwireHandles.h"
 #include "Snapshot/EngineReads.h"
 
@@ -163,6 +164,24 @@ namespace RenderGraph::Engine::Tripwire
 			std::array<std::atomic<const void*>, kKinds> vtables{};
 			std::array<std::atomic<HandleCore* (*)(void*)>, kKinds> cores{};
 		};
+
+		/** @brief The handles KeepEngineObject was given. They are never freed, so an address here is always that handle. */
+		struct EngineObjects
+		{
+			struct Entry
+			{
+				std::atomic<const void*> object{ nullptr };
+				HandleCore* core = nullptr;  // written before object
+			};
+			std::array<Entry, 8> entries;
+			std::mutex lock;  // writers only
+		};
+		EngineObjects& GetEngineObjects()
+		{
+			static EngineObjects objects;
+			return objects;
+		}
+
 		Classes& GetClasses()
 		{
 			static Classes classes;
@@ -919,8 +938,17 @@ namespace RenderGraph::Engine::Tripwire
 			// Every handle's vtable is in CS's image, unlike DXVK's or the engine's objects.
 			const auto& image = OwnImage();
 			const auto address = reinterpret_cast<std::uintptr_t>(vtable);
-			if (address < image.begin || address >= image.end)
+			if (address < image.begin || address >= image.end) {
+				// Unless another plugin gave one of the engine's own objects a vtable of its own.
+				for (const auto& entry : GetEngineObjects().entries) {
+					const void* const object = entry.object.load(std::memory_order_acquire);
+					if (!object)
+						break;
+					if (object == a_object)
+						return entry.core;
+				}
 				return nullptr;
+			}
 			auto& classes = GetClasses();
 			for (std::size_t i = 0; i < kKinds; ++i) {
 				if (classes.vtables[i].load(std::memory_order_acquire) == vtable)
@@ -1123,6 +1151,27 @@ namespace RenderGraph::Engine::Tripwire
 	bool IsHandle(const void* a_object)
 	{
 		return Detail::CoreOf(a_object) != nullptr;
+	}
+
+	void KeepEngineObject(IUnknown* a_handle)
+	{
+		auto& objects = GetEngineObjects();
+		std::lock_guard guard(objects.lock);
+		auto* const core = Detail::CoreOf(a_handle);
+		if (!core)
+			return;
+		for (auto& entry : objects.entries) {
+			const void* const object = entry.object.load(std::memory_order_relaxed);
+			if (object == a_handle)
+				return;
+			if (object)
+				continue;
+			a_handle->AddRef();
+			entry.core = core;
+			entry.object.store(a_handle, std::memory_order_release);
+			return;
+		}
+		logger::error("[ORG] tripwire: no room to keep the engine object \"{}\"", core->Name());
 	}
 
 	Info Describe(const void* a_object)
@@ -1839,6 +1888,19 @@ namespace RenderGraph::Engine::Tripwire
 	void* const twCaller = _ReturnAddress();           \
 	const NativeServices* const twNative = NativeOf(core); \
 	constexpr auto twSlot = static_cast<std::uint16_t>(Slot::Name)
+
+	HRESULT STDMETHODCALLTYPE SwapChainHandle::GetDevice(REFIID a_riid, void** a_out)
+	{
+		TW_SWAP_CHAIN_SITE(GetDevice);
+		// Overlays take the device to draw with from the swap chain they present on.
+		if (twNative)
+			if (auto* const device = EngineDevice())
+				return device->QueryInterface(a_riid, a_out);
+		if (core.Enter(twSlot, "GetDevice", twCaller))
+			return static_cast<IDXGISwapChain*>(core.Wrapped())->GetDevice(a_riid, a_out);
+		Detail::Zero(a_out);
+		return E_FAIL;
+	}
 
 	HRESULT STDMETHODCALLTYPE SwapChainHandle::GetDesc(DXGI_SWAP_CHAIN_DESC* a_out)
 	{

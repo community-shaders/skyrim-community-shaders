@@ -169,6 +169,13 @@ namespace RenderGraph::Engine::Tripwire
 	/** @brief Whether a_object is a tripwire handle. Safe on any COM object. */
 	bool IsHandle(const void* a_object);
 
+	/**
+	 * @brief Keeps the engine's device, context or swap chain handle alive until the process ends, and recognises it by its address
+	 * from then on. Overlays hook these objects by pointing them at a changed copy of their vtable, which IsHandle would otherwise
+	 * take for a foreign object. Call before the engine or another plugin can reach the handle.
+	 */
+	void KeepEngineObject(IUnknown* a_handle);
+
 	/** @brief a_object's handle data. kind is Count when it is not a handle. */
 	Info Describe(const void* a_object);
 
