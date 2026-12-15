@@ -120,8 +120,9 @@ void LUT::LoadSettings(json& o_json)
 
 void LUT::UpdateTexture()
 {
-	// Scene blends reload every frame, so only hit the disk when the path or the pack it resolves against changes.
-	if (settings.LutPath == attemptedPath && UnifiedPresetCatalog::GetSingleton().GetActivePackId() == attemptedPackId)
+	// Scene blends reload every frame, so only hit the disk when the path or the packs it resolves against change.
+	const auto& catalog = UnifiedPresetCatalog::GetSingleton();
+	if (settings.LutPath == attemptedPath && catalog.GetActivePackId() == attemptedPackId && catalog.GetEnabledScenePackIds() == attemptedScenePackIds)
 		return;
 	try {
 		if (settings.LutPath.empty())
@@ -254,6 +255,7 @@ void LUT::ReadTexture(std::string requestedPath)
 	// Kept even when loading fails, so a scene entry's path still matches what the feature reports.
 	settings.LutPath = attemptedPath = requestedPath;
 	attemptedPackId = catalog.GetActivePackId();
+	attemptedScenePackIds = catalog.GetEnabledScenePackIds();
 
 	auto loaded = LoadLutFile(requestedPath);
 	errMsg = std::move(loaded.error);
@@ -264,10 +266,11 @@ void LUT::ReadTexture(std::string requestedPath)
 
 std::vector<LUT::BlendSlot> LUT::ResolveBlendSlots()
 {
-	const auto packId = UnifiedPresetCatalog::GetSingleton().GetActivePackId();
-	if (packId != blendCachePackId) {
+	const auto& catalog = UnifiedPresetCatalog::GetSingleton();
+	if (catalog.GetActivePackId() != blendCachePackId || catalog.GetEnabledScenePackIds() != blendCacheScenePackIds) {
 		blendCache.clear();
-		blendCachePackId = packId;
+		blendCachePackId = catalog.GetActivePackId();
+		blendCacheScenePackIds = catalog.GetEnabledScenePackIds();
 	}
 
 	std::vector<std::pair<std::string, float>> states;

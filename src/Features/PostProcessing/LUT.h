@@ -24,9 +24,10 @@ struct LUT : PostProcessFeature
 		std::string typed;
 	};
 	std::unordered_map<std::string, PagePath> pagePaths;
-	/// Source of the last disk read, so scene applies reload only when the path or active pack changes.
+	/// Source of the last disk read, so scene applies reload only when the path or the packs it resolves against change.
 	std::string attemptedPath;
 	std::string attemptedPackId;
+	std::vector<std::string> attemptedScenePackIds;
 
 	struct Settings
 	{
@@ -66,6 +67,7 @@ struct LUT : PostProcessFeature
 	};
 	std::unordered_map<std::string, LoadedLut> blendCache;
 	std::string blendCachePackId;
+	std::vector<std::string> blendCacheScenePackIds;
 
 	struct BlendSlot
 	{
@@ -74,7 +76,7 @@ struct LUT : PostProcessFeature
 	};
 	/** @brief The heaviest loaded scene LUTs, at most kBlendSlots, keeping the blend's total weight. */
 	std::vector<BlendSlot> ResolveBlendSlots();
-	/** @brief Loads one LUT file, resolved against the active pack. On failure only error is set. */
+	/** @brief Loads one LUT file, resolved against the enabled packs. On failure only error is set. */
 	static LoadedLut LoadLutFile(const std::string& requestedPath);
 
 	winrt::com_ptr<ID3D11PixelShader> lutPS = nullptr;

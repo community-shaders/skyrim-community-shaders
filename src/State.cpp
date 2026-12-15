@@ -220,7 +220,8 @@ void State::Draw(bool a_isCompute)
 			truePBR.SetShaderResources(context);
 		}
 
-		if (globals::features::treeWind.loaded) {
+		// Dispatches keep the last graphics shader in currentShader, and their compute shaders read no wind
+		if (globals::features::treeWind.loaded && !a_isCompute) {
 			ZoneScopedN("TreeWind::SetShaderResources");
 			globals::features::treeWind.SetShaderResources(context);
 		}
@@ -411,6 +412,8 @@ void State::Reset()
 	LandscapeSeamsFix::GetInstance().Reset();
 	LODBlendRingFix::GetInstance().Update();
 	SunShadowMaskFix::Update();
+
+	worldRenderedThisFrame = false;
 
 	lastModifiedPixelDescriptor = 0;
 	lastModifiedVertexDescriptor = 0;
