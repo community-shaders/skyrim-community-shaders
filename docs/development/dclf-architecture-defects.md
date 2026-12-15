@@ -75,3 +75,23 @@ The read detector exempts Renderer, GraphicsState, ShadowState, Shaders, the acc
 renderer). `FrameConstants.cpp`'s read of the projected-UV textures at the start of `BSGraphics::State` is the first to check.
 **Next:** wrap the unwrapped reads, list the fields of these objects the game thread writes and move them to the snapshot, and
 add a debug switch with hardware write watchpoints on chosen fields for the game thread.
+
+## Screen-sized textures outlive their use
+
+**What.** Most screen-sized textures in native mode have memory for the whole session. Of 2,247 MiB counted at 3440x1440,
+372 MiB are aliased transients and 712 MiB are history the next frame reads. Most of the rest, about 1,160 MiB, is kept
+although each frame writes and reads it within the frame, or although nothing reads it while a setting is off. The list,
+with each candidate's reason and what to find out, is [screen-textures.md](./screen-textures.md).
+
+**Why it exists.** A graph aliases only its own transients. Engine targets and CS textures that several epochs share, or that
+D3D11 reads through an export, have memory of their own until ORG's frame placement can place them over the whole frame,
+and placement is off because a placement change corrupts the image ([dclf-open-defects.md](./dclf-open-defects.md)).
+Features also declare textures History or Persistent by default (`MakeTexture2D`), and few say when a texture need not
+exist.
+
+**What it costs.** Video memory on every card, most felt on small ones: about 190-250 MiB that placement would alias, and
+about 470 MiB that per-setting existence rules would free, at 3440x1440 (0.42 times that at 1080p, 1.67 times at 4K).
+
+**What would remove it.** Frame placement adopted whole at a frame revision, so shared transients alias safely; a lifetime
+and an existence condition stated for every texture a feature declares, with transient the default; and each candidate in
+screen-textures.md checked and changed on its own.
