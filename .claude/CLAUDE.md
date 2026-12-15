@@ -2,7 +2,7 @@
 
 ## Build
 
-Windows-only (Visual Studio + Windows SDK). From WSL, run build commands through PowerShell:
+Windows-only (Visual Studio with its Clang component + Windows SDK). From WSL, run build commands through PowerShell:
 
 ```bash
 powershell.exe -Command "./BuildRelease.bat [BUILD_PRESET]"
@@ -11,13 +11,18 @@ powershell.exe -Command "./BuildRelease.bat [BUILD_PRESET]"
 One-click wrappers (configure CMake automatically on first run):
 
 ```bash
-./BuildRelease.bat   # Shipping: ALL preset, /O2 /GL /LTCG, full PDB, AIO package in dist/
+./BuildRelease.bat   # Shipping: ALL preset, /O2, full PDB, AIO package in dist/
 ./BuildDev.bat       # Optimized DLL + AIO folder in build/ALL/aio
-./BuildDevFast.bat   # Fastest iteration: Ninja, /Od, incremental link, DLL only
+./BuildDevFast.bat   # Fastest iteration: /Od, DLL only
 ./BuildPR.bat        # CI parity: /O2 no LTO, public-symbols PDB, AIO package
 ./BuildDebug.bat     # Debug-config DLL + AIO folder (ALL-DEBUG preset)
 ./BuildReleaseProfile.bat  # Release candidates: as BuildRelease, with DCLF's extra diagnostics, DevBench, NvPerf and SPIR-V debug info off, and Tracy on demand
 ```
+
+Every preset compiles with clang-cl and links with lld-link from LLVM 22, with Ninja; `cmake/toolchains/clang-cl.cmake` finds it and
+says what to install. The vcpkg triplet builds the static dependencies with the same compiler: MSVC objects can't share the standard
+library's inline comparisons with Clang's. Two habits from MSVC don't carry over: `__try` catches only faults inside calls, so put a
+guarded read in a `__declspec(noinline)` function of its own, and intrinsics past SSE4.1 need their own file or a target attribute.
 
 Generic form: `./BuildRelease.bat [BUILD_PRESET] [CONFIGURE_PRESET]` (configure preset defaults to the build preset). Presets are in `CMakePresets.json`; local overrides go in `CMakeUserPresets.json` (copy from `CMakeUserPresets.json.template`).
 

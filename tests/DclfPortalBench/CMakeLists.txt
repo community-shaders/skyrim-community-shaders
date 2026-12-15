@@ -1,7 +1,7 @@
 # The portal culling bench: the production portal shaders (PortalBatchCS) and the experimental evaluators (PortalEvaluators.hlsli),
 # run outside the game on a BasicRHI Vulkan device of their own, against real (.dclfportal captures) and synthetic portal graphs.
 #
-#   cmake -S tests/DclfPortalBench -B build/dclf-portal-bench -DCMAKE_PREFIX_PATH=<vcpkg_installed>/x64-windows-static-md-release
+#   cmake -S tests/DclfPortalBench -B build/dclf-portal-bench -G "Ninja Multi-Config" -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/toolchains/clang-cl.cmake -DCMAKE_PREFIX_PATH=<vcpkg_installed>/x64-windows-static-md-release
 #   cmake --build build/dclf-portal-bench --config Release
 #   build/dclf-portal-bench/Release/DclfPortalBench.exe --synthetic --csv portal-bench.csv [--corpus <file or directory>]...
 #

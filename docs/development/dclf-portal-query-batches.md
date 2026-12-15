@@ -244,7 +244,7 @@ builders, `Finalize`, the encoding and `PortalTestAt` on the CPU); a mismatch fa
 repetitions, a timestamp pair and full barriers around each.
 
 ```powershell
-cmake -S tests/DclfPortalBench -B build/dclf-portal-bench -DCMAKE_PREFIX_PATH=<build/ALL/vcpkg_installed/x64-windows-static-md-release>
+cmake -S tests/DclfPortalBench -B build/dclf-portal-bench -G "Ninja Multi-Config" -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/toolchains/clang-cl.cmake -DCMAKE_PREFIX_PATH=<build/ALL/vcpkg_installed/x64-windows-static-md-release>
 cmake --build build/dclf-portal-bench --config Release
 build/dclf-portal-bench/Release/DclfPortalBench.exe --synthetic --corpus <captures> --csv bench.csv [--programs-only] [--variants V1,V3]
 ```

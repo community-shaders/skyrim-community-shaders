@@ -26,6 +26,7 @@
 -   Any terminal of your choice (e.g., PowerShell)
 -   [Visual Studio Community 2026](https://visualstudio.microsoft.com/)
     -   Desktop development with C++
+    -   C++ Clang tools for Windows (an individual component). The build needs LLVM 22: if yours is another version, install LLVM 22 from [its releases](https://github.com/llvm/llvm-project/releases) and set `CS_LLVM_DIR` to its folder
     -   CMake Tools for Windows
     -   HLSL Tools
 -   [Git](https://git-scm.com/downloads)
@@ -75,6 +76,8 @@ git -C extern/Streamline lfs pull
 ### Visual Studio build
 
 Open `./skyrim-community-shaders` with Visual Studio's "Open Folder" feature for editing and CMake integration. Use `BuildRelease.bat` from the repository root for a complete build; it builds the pinned DXVK and Streamline dependencies before configuring CMake. The AIO folder is written to `./build/ALL/aio`, and the distributable archive is written to `./dist/`.
+
+Every preset builds with Clang and Ninja, so there is no Visual Studio solution file. The `ALL-VS2022` preset uses Visual Studio 2022's libraries, and needs LLVM 22 installed as above.
 
 #### Feature package targets
 

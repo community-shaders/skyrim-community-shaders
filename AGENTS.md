@@ -32,6 +32,7 @@ SKSE plugin providing advanced DirectX 11 graphics modifications for Skyrim SE/A
 
 ### Build Options
 
+**Compiler**: Clang (LLVM 22, `cmake/toolchains/clang-cl.cmake`) with Ninja, for the plugin and its vcpkg dependencies
 **Presets**: `ALL` (universal SE/AE, default), `ALL-VS2022`, `ALL-DEBUG`, `Dev-Fast`, `PR` (see `CMakePresets.json`)
 
 **CMake Options** (set in user preset):

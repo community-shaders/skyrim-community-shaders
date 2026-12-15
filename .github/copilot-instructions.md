@@ -19,7 +19,7 @@ SKSE64 plugin providing modular DirectX 11 graphics enhancements for Skyrim SE/A
 
 ### Windows-Only Requirements
 
-- Visual Studio Community 2026 with "Desktop development with C++" workload (VS 2022 via the `ALL-VS2022` preset)
+- Visual Studio Community 2026 with "Desktop development with C++" workload and its "C++ Clang tools for Windows" component (VS 2022 via the `ALL-VS2022` preset, with LLVM 22 installed separately)
 - CMake 4.2+, Git, vcpkg with VCPKG_ROOT environment variable, Windows SDK
 - **NEVER CANCEL BUILDS**: 45-60 minutes build time, 15-30 minutes shader validation
 

@@ -52,7 +52,7 @@
 - `ALL` - Standard build (no auto-deployment)
 - `ALL-WITH-AUTO-DEPLOYMENT` - Build + deploy to game directory
 - `Dev` - Optimized DLL + AIO folder (`BuildDev.bat`)
-- `Dev-Fast` - Fastest iteration: Ninja, /Od, DLL only (`BuildDevFast.bat`)
+- `Dev-Fast` - Fastest iteration: /Od, DLL only (`BuildDevFast.bat`)
 
 See `CMakePresets.json` for all available presets.
 
