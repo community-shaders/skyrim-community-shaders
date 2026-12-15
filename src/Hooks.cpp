@@ -1073,6 +1073,7 @@ struct BSInputDeviceManager_PollInputDevices
 		CameraLatency::LateLook::OnPollLookOwner(false);
 		CameraLatency::LateLook::OnPollDispatched(a_events);
 		Testing::ApplyLook(look);
+		Testing::DispatchHeldKeys(reinterpret_cast<Testing::InputDispatch>(func.address()), a_dispatcher);
 		if (StallProbe::On())
 			if (const auto* controls = RE::PlayerControls::GetSingleton())
 				StallProbe::OnLookHop(StallProbe::LookHop::Poll, controls->data.lookInputVec.x);

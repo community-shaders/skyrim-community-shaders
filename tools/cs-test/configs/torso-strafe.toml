@@ -1,0 +1,124 @@
+# Skins of one body drawn from different updates while it runs sideways fast (the user's Save109, a mountain top in third person):
+# no clip, lifted into the air, speedmult 2000, then Strafe Left held through the control map (`dikey <code>,mapped`) with a burst
+# of the running body, then Sprint held on top with another. With a skin a sample ahead, the robe leaves the head, hands and legs
+# behind in the burst frames. Compose it with a mode: native-vulkan+torso-strafe, guest+torso-strafe, d3d11+torso-strafe.
+extends = ["base"]
+
+[game]
+save = "Save109_00000000_0_507269736F6E6572_Tamriel_000111_20261215020646_1_1"
+
+[env]
+CS_AMD_GPU_CAPTURE = "off"
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+# Up into the air above the summit (no clip holds the height), so the body runs against the sky.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 36450"
+
+# The user's speed: limbs swing fast enough to turn some bones past 75 degrees in one update.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setav speedmult 2000"
+
+# The movement speed is recomputed only when the carry weight changes.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.modav carryweight 1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "still"
+
+# Strafe Left (A).
+[[steps]]
+at = "previous"
+frames = 1
+do = "dikey"
+arg = "30,mapped"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "strafe"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "strafe:30"
+
+# Sprint (left Alt) held on top.
+[[steps]]
+at = "previous"
+frames = 1
+do = "dikey"
+arg = "56,mapped"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "sprint"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "sprint:30"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dikey"
+arg = "56,up,mapped"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dikey"
+arg = "30,up,mapped"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+
+# Running moves every tile.
+[expect.flicker]
+max_spike = 1000
+max_tiles = 10000
+keep_pngs = true

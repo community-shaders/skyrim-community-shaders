@@ -2349,32 +2349,43 @@ namespace Testing
 			// BSInputDeviceManager::PollInputDevices (SE 67315 / AE 68617 +0x7B). Plugins that read their keys there (ImGui menus such as
 			// Open Animation Replacer, PGLite and dMenu, and CS's own hook) see it, which "key" does not reach. The call is made through
 			// whatever the call site holds now, so every hook on it runs once more this frame.
+			// With ",mapped" the event carries the key's gameplay user event from the control map, so the engine's own handlers
+			// (movement, sprint) act on it as on a held key, sent again every input poll until ",up"; ",once" sends the press alone.
+			// Without it only plugins that read scan codes see the key.
 			RegisterCommand("dikey", [](const std::string& a_arg, std::string& a_error) {
 				unsigned code = 0;
-				char up[4]{};
-				const int read = std::sscanf(a_arg.c_str(), "%u,%3s", &code, up);
-				if (read < 1 || code == 0 || code > 0xFF || (read == 2 && std::string_view(up) != "up")) {
-					a_error = fmt::format("'{}' is not <scan code>[,up] with a scan code 1-255", a_arg);
+				bool release = false, mapped = false, once = false, flagsGood = true;
+				const int read = std::sscanf(a_arg.c_str(), "%u", &code);
+				for (std::size_t comma = a_arg.find(','); comma != std::string::npos;) {
+					const std::size_t next = a_arg.find(',', comma + 1);
+					const std::string_view flag = std::string_view(a_arg).substr(comma + 1, next == std::string::npos ? std::string::npos : next - comma - 1);
+					if (flag == "up")
+						release = true;
+					else if (flag == "mapped")
+						mapped = true;
+					else if (flag == "once")
+						once = true;
+					else
+						flagsGood = false;
+					comma = next;
+				}
+				if (read < 1 || code == 0 || code > 0xFF || !flagsGood) {
+					a_error = fmt::format("'{}' is not <scan code>[,up][,mapped][,once] with a scan code 1-255", a_arg);
 					return false;
 				}
-				AddTask([code, release = read == 2] {
-					auto* devices = RE::BSInputDeviceManager::GetSingleton();
-					if (!devices)
-						return;
-					const auto site = REL::RelocationID(67315, 68617).address() + 0x7B;
-					const auto* bytes = reinterpret_cast<const std::uint8_t*>(site);
-					if (bytes[0] != 0xE8) {
-						logger::warn("[TEST] dikey: the input dispatch call site holds {:#x}, not a call", bytes[0]);
+				AddTask([code, release, mapped, once] {
+					std::string userEvent;
+					if (mapped)
+						if (const auto* map = RE::ControlMap::GetSingleton())
+							userEvent = map->GetUserEventName(code, RE::INPUT_DEVICE::kKeyboard);
+					if (!mapped) {
+						SendDiKey(code, userEvent, release ? 0.0f : 1.0f, release ? 0.1f : 0.0f);
 						return;
 					}
-					using Dispatch = void (*)(RE::BSTEventSource<RE::InputEvent*>*, RE::InputEvent* const*);
-					const auto target = reinterpret_cast<Dispatch>(site + 5 + *reinterpret_cast<const std::int32_t*>(bytes + 1));
-					// Left to the heap, as "key" leaves its events. A release carries a held time, as the engine's own does.
-					RE::InputEvent* event = RE::ButtonEvent::Create(RE::INPUT_DEVICE::kKeyboard, RE::BSFixedString(""), code, release ? 0.0f : 1.0f, release ? 0.1f : 0.0f);
-					if (!event)
-						return;
-					target(devices, &event);
-					logger::info("[TEST] dikey: scan code {:#x} {} sent through {:#x}", code, release ? "released" : "pressed", reinterpret_cast<std::uintptr_t>(target));
+					// A mapped key goes out in the next input poll, where the engine's handlers take input, and stays held there.
+					auto& keys = HeldKeys();
+					std::erase_if(keys, [&](const HeldKey& a_key) { return a_key.code == code; });
+					keys.push_back({ code, userEvent, release ? 0.1f : 0.0f, !release, !release && !once });
 				});
 				return true;
 			});
@@ -2728,6 +2739,34 @@ namespace Testing
 		});
 	}
 
+	std::vector<HeldKey>& HeldKeys()
+	{
+		static std::vector<HeldKey> keys;
+		return keys;
+	}
+
+	void SendDiKey(std::uint32_t a_code, const std::string& a_userEvent, float a_value, float a_held)
+	{
+		auto* devices = RE::BSInputDeviceManager::GetSingleton();
+		if (!devices)
+			return;
+		const auto site = REL::RelocationID(67315, 68617).address() + 0x7B;
+		const auto* bytes = reinterpret_cast<const std::uint8_t*>(site);
+		if (bytes[0] != 0xE8) {
+			logger::warn("[TEST] dikey: the input dispatch call site holds {:#x}, not a call", bytes[0]);
+			return;
+		}
+		using Dispatch = void (*)(RE::BSTEventSource<RE::InputEvent*>*, RE::InputEvent* const*);
+		const auto target = reinterpret_cast<Dispatch>(site + 5 + *reinterpret_cast<const std::int32_t*>(bytes + 1));
+		// Left to the heap, as "key" leaves its events. A release carries a held time, as the engine's own does.
+		RE::InputEvent* event = RE::ButtonEvent::Create(RE::INPUT_DEVICE::kKeyboard, RE::BSFixedString(a_userEvent.c_str()), a_code, a_value, a_held);
+		if (!event)
+			return;
+		target(devices, &event);
+		if (a_held == 0.0f || a_value == 0.0f)
+			logger::info("[TEST] dikey: scan code {:#x} '{}' {} sent through {:#x}", a_code, a_userEvent, a_value == 0.0f ? "released" : "pressed", reinterpret_cast<std::uintptr_t>(target));
+	}
+
 	void MovePlayer(float a_units)
 	{
 		AddTask([a_units] {
@@ -2948,6 +2987,36 @@ namespace Testing
 		logger::info("[Testing] hooked PlayerCharacter::Update for the fly command");
 	}
 
+	void DispatchHeldKeys(InputDispatch a_dispatch, RE::BSTEventSource<RE::InputEvent*>* a_dispatcher)
+	{
+		auto& keys = HeldKeys();
+		if (keys.empty())
+			return;
+		static auto last = std::chrono::steady_clock::now();
+		const auto now = std::chrono::steady_clock::now();
+		const float step = std::chrono::duration<float>(now - last).count();
+		last = now;
+		// One chain, as a poll sends its events: the player's controls take their movement vector from each dispatch's events anew.
+		RE::InputEvent* first = nullptr;
+		RE::InputEvent** link = &first;
+		for (auto& key : keys) {
+			// The first event is the press (no held time) or the release; a held key's later ones carry the time since the press.
+			if (key.sent && key.down)
+				key.held += step;
+			// Left to the heap, as "key" leaves its events.
+			if (RE::InputEvent* event = RE::ButtonEvent::Create(RE::INPUT_DEVICE::kKeyboard, RE::BSFixedString(key.userEvent.c_str()), key.code, key.down ? 1.0f : 0.0f, key.held)) {
+				*link = event;
+				link = &event->next;
+			}
+			if (!key.sent)
+				logger::info("[TEST] dikey: scan code {:#x} '{}' {} in the input poll", key.code, key.userEvent, key.down ? "pressed" : "released");
+			key.sent = true;
+		}
+		if (first)
+			a_dispatch(a_dispatcher, &first);
+		std::erase_if(keys, [](const HeldKey& a_key) { return !a_key.hold; });
+	}
+
 	LookCounts TakeLookCounts()
 	{
 		const auto step = g_lookStep.exchange(0, std::memory_order_acq_rel);
@@ -3003,6 +3072,7 @@ namespace Testing
 	LookCounts TakeLookCounts() { return {}; }
 	std::int32_t TakeLookAngle() { return 0; }
 	void ApplyLook(LookCounts) {}
+	void DispatchHeldKeys(InputDispatch, RE::BSTEventSource<RE::InputEvent*>*) {}
 	void RegisterExitReport(std::function<void()>) {}
 	bool RunCommandLine(const std::string&, std::string& a_error)
 	{

@@ -71,6 +71,15 @@ namespace Testing
 	*/
 	void ApplyLook(LookCounts a_counts);
 
+	/** @brief The input dispatch's signature (Hooks.cpp's poll thunk passes the engine's own). */
+	using InputDispatch = void (*)(RE::BSTEventSource<RE::InputEvent*>*, RE::InputEvent* const*);
+
+	/**
+	* @brief The same, after the dispatch: the keys "dikey <code>,mapped" holds, sent through a_dispatch as the keyboard sends a held key
+	* every poll. Main thread.
+	*/
+	void DispatchHeldKeys(InputDispatch a_dispatch, RE::BSTEventSource<RE::InputEvent*>* a_dispatcher);
+
 	/** @brief PlayerCharacter::Update's start (the stall probe's look hops): the "look angle:<counts>" step, taken once. */
 	std::int32_t TakeLookAngle();
 

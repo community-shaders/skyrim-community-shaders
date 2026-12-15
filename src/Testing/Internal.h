@@ -152,6 +152,23 @@ namespace Testing
 	/** @brief Carries the player a_units forward along its heading, on the main thread. */
 	void MovePlayer(float a_units);
 
+	/** @brief A mapped key event of the "dikey" command, sent in the next input poll; a held one again every poll until released. */
+	struct HeldKey
+	{
+		std::uint32_t code = 0;
+		std::string userEvent;
+		float held = 0.0f;  // seconds, as the engine's held events carry
+		bool down = true;   // a press, else a release
+		bool hold = true;   // sent again every poll
+		bool sent = false;
+	};
+
+	/** @brief The mapped keys to send or keep sending. Main thread. */
+	std::vector<HeldKey>& HeldKeys();
+
+	/** @brief Sends a keyboard button event through the engine's input dispatch, as the device poll does. Main thread. */
+	void SendDiKey(std::uint32_t a_code, const std::string& a_userEvent, float a_value, float a_held);
+
 	/** @brief The running route's steering: the heading at its next point, on the main thread (the "route" command). */
 	void SteerRoute();
 
