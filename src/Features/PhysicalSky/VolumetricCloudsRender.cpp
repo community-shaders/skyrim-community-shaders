@@ -420,18 +420,18 @@ bool PhysicalSky::BindVolumetricCloudInputs(VolumetricCloudPass a_pass, Volumetr
 	if (ndfVoxelNoise)
 		context->CSSetShaderResources(76, 1, &ndfVoxelNoise);
 	std::array<ID3D11ShaderResourceView*, 12> srvs = {
-		texTrLut->srv.get(),                                                  // t1
-		texApLut->srv.get(),                                                  // t2
-		renderer->GetDepthStencilData().depthStencils[depthTarget].depthSRV,  // t3
-		baseShapeNoiseSrv.get(),                                              // t4 cloud shape noise
-		ndfTextures.height,                                                   // t5 NDF height
-		ndfTextures.modeling,                                                 // t6 NDF modeling
-		globals::deferred->GetDirectionalShadowMap(),                         // t7
-		texMsLut->srv.get(),                                                  // t8
-		renderCirrus ? cirrusTextures.weather : nullptr,                      // t9
-		renderCirrus ? cirrusTextures.patterns : nullptr,                     // t10
-		cloudProfileLutSrv.get(),                                             // t11 vertical profile
-		cloudAdjustmentLutSrv.get(),                                          // t12 profile expansion and noise warp
+		texTrLut->srv.get(),                                                                    // t1
+		texApLut->srv.get(),                                                                    // t2
+		REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[depthTarget].depthSRV),  // t3
+		baseShapeNoiseSrv.get(),                                                                // t4 cloud shape noise
+		ndfTextures.height,                                                                     // t5 NDF height
+		ndfTextures.modeling,                                                                   // t6 NDF modeling
+		globals::deferred->GetDirectionalShadowMap(),                                           // t7
+		texMsLut->srv.get(),                                                                    // t8
+		renderCirrus ? cirrusTextures.weather : nullptr,                                        // t9
+		renderCirrus ? cirrusTextures.patterns : nullptr,                                       // t10
+		cloudProfileLutSrv.get(),                                                               // t11 vertical profile
+		cloudAdjustmentLutSrv.get(),                                                            // t12 profile expansion and noise warp
 	};
 	ID3D11ShaderResourceView* ambientShSrv = texVolCloudAmbientSH ? texVolCloudAmbientSH->srv.get() : nullptr;
 	std::array<ID3D11SamplerState*, 3> samplers = { sampTileable.get(), sampTr.get(), sampSv.get() };
@@ -460,7 +460,7 @@ void PhysicalSky::RenderVolumetricCloudAmbientSH(VolumetricCloudPass a_pass, Vol
 		state->BeginPerfEvent("Volumetric Clouds: Ambient SH");
 		ID3D11ShaderResourceView* nullAmbientSrv = nullptr;
 		context->CSSetShaderResources(13, 1, &nullAmbientSrv);
-		auto* groundReflection = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV;
+		auto* groundReflection = REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV);
 		context->CSSetShaderResources(39, 1, &groundReflection);
 		auto* partialOutput = texCloudAmbientPartial->uav.get();
 		context->CSSetShaderResources(1, (uint)srvs.size(), srvs.data());
@@ -565,7 +565,10 @@ void PhysicalSky::RenderVolumetricCloudShadowVolume(VolumetricCloudRenderState& 
 		.range = shadowRangeGu,
 		.shader = shadowShader,
 	};
-	const bool rebuild = !volMainHistoryValid || key != shadowVolumeKey;
+	const float3 increment = ray_px_dir / dir_max_component;
+	const float3 drift = increment - shadowVolumeMarchIncrement;
+	const float maxDrift = std::max({ std::abs(drift.x), std::abs(drift.y), std::abs(drift.z) }) * kShadowVolW;
+	const bool rebuild = !volMainHistoryValid || key != shadowVolumeKey || maxDrift > kShadowVolumeMaxDriftVoxels;
 	const bool march = rebuild || !shadowVolumeMarchedLastFrame;
 	shadowVolumeMarchedLastFrame = march;
 
@@ -582,6 +585,7 @@ void PhysicalSky::RenderVolumetricCloudShadowVolume(VolumetricCloudRenderState& 
 			context->Dispatch(kShadowVolW / columnsPerGroup, kShadowVolH, 1);
 		}
 		shadowVolumeKey = key;
+		shadowVolumeMarchIncrement = increment;
 	}
 	ID3D11UnorderedAccessView* nullUav = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);

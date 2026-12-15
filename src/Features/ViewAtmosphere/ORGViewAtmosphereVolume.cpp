@@ -122,6 +122,8 @@ namespace
 		ViewAtmosphere::Parameters parameters{};
 		LatchData latch{};
 		std::uint32_t history = 0;  // the texture of the pair the run reads
+		bool map = false;           // a world map frame, whose result is not the next frame's history
+		bool consecutive = false;   // the last run was the last frame's
 	};
 }
 
@@ -159,6 +161,7 @@ struct ORGViewAtmosphereVolume::Impl
 	const void* committedVersion = nullptr;
 	std::optional<std::uint32_t> committedWritten;
 	std::uint64_t lastFrame = UINT64_MAX;  // the render frame (FrameClock) of the last run
+	bool heldAcrossMap = false;            // the last run was the world map's and kept the world's history
 	ViewAtmosphere::Parameters last{};
 	std::uint32_t lastShadowBits = 0;
 	bool reported = false;
@@ -395,8 +398,17 @@ ViewAtmosphere::Parameters ORGViewAtmosphereVolume::Stage()
 	const bool changed = std::memcmp(state.last.grids, parameters.grids, sizeof(parameters.grids)) != 0 ||
 	                     std::memcmp(&state.last.atlas, &parameters.atlas, sizeof(parameters.atlas)) != 0 || state.last.flags.y != parameters.flags.y;
 	const auto frame = RenderGraph::FrameClock::BeginFrame();
-	const bool continuous = !changed && state.lastFrame != UINT64_MAX && state.lastFrame + 1u == frame && adopted.Written(state.pair[staged.history]);
-	parameters.history = atmosphere.ParametersFor(layout, useFog, continuous).history;
+	const bool consecutive = state.lastFrame != UINT64_MAX && state.lastFrame + 1u == frame && adopted.Written(state.pair[staged.history]);
+	// The world map's frames run from no history and unjittered, and leave the world's history in its texture (Commit), so the
+	// medium is converged when the map closes.
+	staged.map = globals::state->isMapMenuOpen;
+	staged.consecutive = consecutive;
+	// Fast travel from the map: the history describes the old location.
+	const bool travelled = !staged.map && std::exchange(state.heldAcrossMap, false) && globals::state->IsMainOrLoadingMenuOpen();
+	if (staged.map)
+		parameters.history = {};
+	else
+		parameters.history = atmosphere.ParametersFor(layout, useFog, consecutive && !changed && !travelled).history;
 
 	// flags.z as Render finds them. The commit clears what the registration it runs does not bind.
 	auto& lights = globals::features::lightLimitFix;
@@ -435,7 +447,8 @@ void ORGViewAtmosphereVolume::Commit(const Inputs* a_held, ViewAtmosphere::Param
 	const auto shadowBits = a_parameters.flags.z & ViewAtmosphere::kShadowInputBits;
 	if (shadowBits != state.lastShadowBits)
 		a_parameters.history.x = 0.0f;
-	state.lastShadowBits = shadowBits;
+	if (!staged->map)
+		state.lastShadowBits = shadowBits;
 	auto* host = RenderGraphRuntime::Get().Host();
 	if (!host)
 		return;
@@ -449,9 +462,14 @@ void ORGViewAtmosphereVolume::Commit(const Inputs* a_held, ViewAtmosphere::Param
 	const auto source = 1u - staged->history;
 	state.committedWritten = source;
 	state.committedVersion = RenderGraph::Frame::Revision::Adopted().Version(state.pair[source]);
-	state.written = source;
-	state.lastFrame = RenderGraph::FrameClock::BeginFrame();
-	state.last = a_parameters;
+	if (staged->map) {
+		state.heldAcrossMap = staged->consecutive;
+		state.lastFrame = staged->consecutive ? RenderGraph::FrameClock::BeginFrame() : UINT64_MAX;
+	} else {
+		state.written = source;
+		state.lastFrame = RenderGraph::FrameClock::BeginFrame();
+		state.last = a_parameters;
+	}
 	if (!std::exchange(state.reported, true)) {
 		const auto& g = a_parameters.grids;
 		logger::info("[ORG] Atmosphere and Fog: the first shared volume run: atlas {}x{}x{}, grids {}x{}x{}, {}x{}x{}, {}x{}x{}; flags z {:#x} (bound {:#x}), fog {}",

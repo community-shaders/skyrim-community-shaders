@@ -425,6 +425,7 @@ struct ORGVolumetricClouds::Impl
 		// The shadow volume march. Commit opens it every other run, or whenever the key changed or the history restarted.
 		std::optional<std::pair<std::uint32_t, std::array<std::uint32_t, 3>>> shadowMarch;
 		ShadowVolumeKey shadowKey;
+		float3 shadowIncrement{};  // the march's step in voxels
 		bool shadowRebuild = false;
 	};
 	std::optional<Pending> pending;
@@ -444,6 +445,7 @@ struct ORGVolumetricClouds::Impl
 	std::uint64_t ndfCommits = 0;             // the same for the NDF maps and the noise LUTs the height bounds read
 	FrameAnchors::Texture voxelLightingTarget;  // the voxel lighting cache the adopted registration binds, when PlanLighting last ran
 	ShadowVolumeKey shadowKey;                  // what the raw shadow volume was last marched from
+	float3 shadowIncrement{};                   // and the step it marched with, from which the resample takes its sub-voxel offsets
 	bool shadowMarchedLastRun = false;
 
 	void Open(Pending& a_pending, std::uint32_t a_entry, std::uint32_t a_x, std::uint32_t a_y = 1, std::uint32_t a_z = 1)
@@ -477,12 +479,16 @@ struct ORGVolumetricClouds::Impl
 		}
 		// Half-rate march. The resample blends the kept raw volume in slowly, so reusing it for one run is invisible.
 		if (frame.shadowMarch) {
-			const bool march = neutral || frame.shadowRebuild || frame.shadowKey != shadowKey || !shadowMarchedLastRun;
+			const float3 drift = frame.shadowIncrement - shadowIncrement;
+			const float maxDrift = std::max({ std::abs(drift.x), std::abs(drift.y), std::abs(drift.z) }) * PhysicalSky::kShadowVolW;
+			const bool march = neutral || frame.shadowRebuild || frame.shadowKey != shadowKey || maxDrift > PhysicalSky::kShadowVolumeMaxDriftVoxels ||
+			                   !shadowMarchedLastRun;
 			shadowMarchedLastRun = march;
 			if (march) {
 				const auto& [entry, groups] = *frame.shadowMarch;
 				gate->OpenDispatch(entry, groups[0], groups[1], groups[2]);
 				shadowKey = frame.shadowKey;
+				shadowIncrement = frame.shadowIncrement;
 			}
 		}
 		// The bound screen versions this run writes. OutputsWritten reads them once it was submitted.

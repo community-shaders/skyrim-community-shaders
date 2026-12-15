@@ -579,6 +579,7 @@ void CloudFrameStager::StageShadowVolume()
 			.range = shadowRangeGu,
 			.entry = entry,
 		};
+		frame.shadowIncrement = ray / largest;
 		frame.shadowRebuild = !f.volMainHistoryValid;
 		state.Open(frame, kShadowHistoryCopy, 1);
 		state.Open(frame, kShadowResample, (W + 7u) / 8u, (H + 7u) / 8u, (D + 3u) / 4u);
