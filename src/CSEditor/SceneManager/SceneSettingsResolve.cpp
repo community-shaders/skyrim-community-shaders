@@ -907,13 +907,13 @@ void SceneSettingsManager::ResolveLocationSettings(ResolvedSettingMap& resolved,
 		const auto* config = FindLocationConfig(target.type, target.formKey);
 		if (!config)
 			continue;
-		const auto* entries = &config->entries;
-		if (!interior && std::ranges::any_of(*entries, interiorScoped)) {
-			outdoorEntries = *entries;
+		const auto* linkEntries = &config->entries;
+		if (!interior && std::ranges::any_of(*linkEntries, interiorScoped)) {
+			outdoorEntries = *linkEntries;
 			std::erase_if(outdoorEntries, interiorScoped);
-			entries = &outdoorEntries;
+			linkEntries = &outdoorEntries;
 		}
-		ResolveLocationLink(*entries, config->timeOfDayEnabled, resolved, periodValues, transitionDurations);
+		ResolveLocationLink(*linkEntries, config->timeOfDayEnabled, resolved, periodValues, transitionDurations);
 	}
 }
 
