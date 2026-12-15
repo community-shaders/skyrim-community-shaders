@@ -17,6 +17,8 @@ namespace
 
 void ENBAdaptation::Execute()
 {
+	const auto [texturePreviousName, textureAdaptationName] = GetTextureNames();
+	const bool hasHistory = outputTextureName != nullptr;
 	outputTextureName = nullptr;
 
 	auto& textureManager = TextureManager::GetSingleton();
@@ -31,19 +33,18 @@ void ENBAdaptation::Execute()
 
 	SetShaderResourceVariable("TextureCurrent", currentSRV);
 
-	if (!textureCurrent.texture)
-		return;
-
-	ExecuteTechnique("Downsample", textureCurrent);
-
-	SetShaderResourceVariable("TextureCurrent", textureCurrent.srv.get());
-
-	const auto [texturePreviousName, textureAdaptationName] = GetTextureNames();
+	// Without Downsample, Draw can still sample the masked scene directly
+	if (textureCurrent.texture && ExecuteTechnique("Downsample", textureCurrent))
+		SetShaderResourceVariable("TextureCurrent", textureCurrent.srv.get());
 
 	// Set input texture (previous frame's adaptation value)
 	auto* texturePrevious = textureManager.GetCommonTexture(texturePreviousName);
-	if (!texturePrevious) {
+	if (!texturePrevious || !texturePrevious->rtv) {
 		return;
+	}
+	if (!hasHistory) {
+		static constexpr float neutral[4] = { 1.0f };
+		globals::d3d::context->ClearRenderTargetView(texturePrevious->rtv.get(), neutral);
 	}
 	SetShaderResourceVariable("TexturePrevious", texturePrevious->srv.get());
 
@@ -56,9 +57,9 @@ void ENBAdaptation::Execute()
 		outputTextureName = textureAdaptationName;
 }
 
-std::pair<const char*, const char*> ENBAdaptation::GetTextureNames()
+std::pair<const char*, const char*> ENBAdaptation::GetTextureNames() const
 {
-	const bool swap = (TextureManager::GetSingleton().GetTextureSwap() & 1) != 0;
+	const bool swap = outputTextureName && std::string_view(outputTextureName) == "TextureAdaptationSwap";
 	return swap ? std::pair{ "TextureAdaptationSwap", "TextureAdaptation" } : std::pair{ "TextureAdaptation", "TextureAdaptationSwap" };
 }
 
@@ -222,13 +223,14 @@ void ENBAdaptation::UpdateEffectVariables()
 	adaptationParameters.x = !forceMinMaxValues ? 0.0f : settingManager.GetValue<float>(idAdaptMin);
 	adaptationParameters.y = !forceMinMaxValues ? 65535.0f : settingManager.GetValue<float>(idAdaptMax);
 	adaptationParameters.z = settingManager.GetValue<float>(idAdaptSens);
-	adaptationParameters.w = std::clamp((adaptationTime > 0.0f) ? (deltaTime / adaptationTime) : 1.0f, 0.0f, 1.0f);
+	adaptationParameters.w = outputTextureName && adaptationTime > 0.0f ? std::clamp(deltaTime / adaptationTime, 0.0f, 1.0f) : 1.0f;
 
 	SetVectorVariable("AdaptationParameters", &adaptationParameters, sizeof(adaptationParameters));
 }
 
 void ENBAdaptation::CreateEffectTextures()
 {
+	outputTextureName = nullptr;
 	textureCurrent = CreateTexture(16, 16, DXGI_FORMAT_R32_FLOAT, "ENBAdaptation::TextureCurrent");
 	textureSunMasked = CreateTexture(kSunMaskSize, kSunMaskSize, DXGI_FORMAT_R11G11B10_FLOAT, "ENBAdaptation::TextureSunMasked");
 }
