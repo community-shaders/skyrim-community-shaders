@@ -47,8 +47,10 @@ namespace CrashDump
 		}
 
 		/**
-		 * @brief Whether a fault at this address is dumped at first chance: one in DXVK's DLLs or in ntdll. Neither has a __try that
-		 * expects it, and a fault in ntdll is almost always a corrupt heap, which ends the process by fail-fast with no unhandled filter.
+		 * @brief Whether a fault at this address is dumped at first chance: one in DXVK's DLLs, in ntdll or in Engine Fixes. None has a
+		 * __try that expects it. A fault in ntdll is almost always a corrupt heap, which ends the process by fail-fast with no unhandled
+		 * filter. Engine Fixes routes the game's heap to its tbbmalloc, so a fault there is a corrupt game heap; a crash logger's filter
+		 * that runs first then often faults or hangs on that heap while it symbolizes, and the unhandled filter never comes.
 		 */
 		bool DumpsAtFirstChance(const void* a_address)
 		{
@@ -56,7 +58,8 @@ namespace CrashDump
 			if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(a_address), &module) ||
 				!module)
 				return false;
-			return module == GetModuleHandleA("dxvk_d3d11.dll") || module == GetModuleHandleA("dxvk_dxgi.dll") || module == GetModuleHandleA("ntdll.dll");
+			return module == GetModuleHandleA("dxvk_d3d11.dll") || module == GetModuleHandleA("dxvk_dxgi.dll") || module == GetModuleHandleA("ntdll.dll") ||
+			       module == GetModuleHandleA("EngineFixes.dll");
 		}
 
 		/** @brief The faulting code as module+offset, and an access violation's kind and address, for the log. */
@@ -115,7 +118,7 @@ namespace CrashDump
 			spdlog::default_logger()->flush();
 			// The process can end by fail-fast after such a fault, which skips the unhandled filter, so the dump is written now.
 			if (helper.shared && DumpsAtFirstChance(a_exception->ExceptionRecord->ExceptionAddress) && !crashDumpWritten.exchange(true)) {
-				logger::critical("[CRASH] a fault in DXVK or ntdll. Writing CommunityShaders.dmp");
+				logger::critical("[CRASH] a fault in DXVK, ntdll or Engine Fixes. Writing CommunityShaders.dmp");
 				spdlog::default_logger()->flush();
 				WriteCrashDump(a_exception);
 			}
