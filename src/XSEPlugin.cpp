@@ -8,6 +8,7 @@
 #include "Menu/AdvancedSettingsRenderer.h"
 #include "Menu/ThemeManager.h"
 #include "NativeMenu/NativeMenu.h"
+#include "Presets/UnifiedPresetCatalog.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/EditorIDCache.h"
@@ -126,6 +127,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 			if (errors.empty()) {
 				globals::OnDataLoaded();
 				State::RegisterSceneTransitions();
+				UnifiedPresetCatalog::GetSingleton().ShowBaselineConflicts();
 				EngineFix::InstallOnDataLoadedFixes();
 				FrameAnnotations::OnDataLoaded();
 
@@ -202,6 +204,7 @@ bool Load()
 		L"Data/SKSE/Plugins/NVIDIA_Reflex.dll",
 		L"Data/SKSE/Plugins/MARA.dll",
 		L"Data/SKSE/Plugins/NativeWaterLightStabilizer.dll",
+		L"Data/SKSE/Plugins/HorizonFix.dll",
 		L"Data/SKSE/Plugins/DynamicWetness.dll",
 		L"Data/SKSE/Plugins/NMN_DeformableTerrain.dll",
 		L"Data/SKSE/Plugins/NativeMeshLightFlickerFix.dll",
