@@ -118,8 +118,8 @@ void CalculateGI(
 	const float3 pixCenterPos = ScreenToViewPosition(normalizedScreenPos, viewspaceZ);
 	const float3 viewVec = normalize(-pixCenterPos);
 
-	// flip foliage normal
-	if (dot(viewVec, pixCenterPos) > 0)
+	// Face the receiver towards the camera, as for radiance samples
+	if (dot(viewspaceNormal, pixCenterPos) > 0)
 		viewspaceNormal = -viewspaceNormal;
 
 	float visibility = 0;
