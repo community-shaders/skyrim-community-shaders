@@ -163,7 +163,8 @@ namespace DCLF::HookSites
 			return names;
 		}
 
-		void CountNames(const std::uint8_t* a_bytes, std::size_t a_size, const SiteNames& a_names, NameHits& a_hits)
+		// Not inlined: Clang's __try in CountNamesGuarded catches only faults inside a call.
+		__declspec(noinline) void CountNames(const std::uint8_t* a_bytes, std::size_t a_size, const SiteNames& a_names, NameHits& a_hits)
 		{
 			if (a_size < sizeof(std::uint64_t))
 				return;

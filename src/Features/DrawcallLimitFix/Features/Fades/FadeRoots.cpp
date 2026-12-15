@@ -520,24 +520,30 @@ namespace DCLF::Scene
 			bool read = false;   // false if the node is detached or the read faulted
 		};
 
+		__declspec(noinline) void ReadReferenceIdentity(const RE::NiAVObject* a_node, ReferenceIdentity& a_identity)
+		{
+			if (a_node->parent) {
+				if (const auto* reference = a_node->GetUserData()) {
+					a_identity.formId = reference->GetFormID();
+					if (const auto* base = reference->GetBaseObject())
+						a_identity.name = base->GetName();
+					a_identity.actor = reference->IsActor();
+					a_identity.has3D = reference->Get3D() == a_node;
+					a_identity.read = true;
+				}
+			}
+		}
+
 		/**
 		 * @brief Reads the node's reference only while attached. A detached node can outlive its reference because fade roots own nodes.
 		 * Diagnostics only. A fault leaves read false.
 		 */
-		ReferenceIdentity ReadReferenceIdentity(const RE::NiAVObject* a_node)
+		ReferenceIdentity ReadReferenceIdentityGuarded(const RE::NiAVObject* a_node)
 		{
 			ReferenceIdentity identity;
+			// Clang's __try catches only faults inside a call, so the reads stay in a function of their own.
 			__try {
-				if (a_node->parent) {
-					if (const auto* reference = a_node->GetUserData()) {
-						identity.formId = reference->GetFormID();
-						if (const auto* base = reference->GetBaseObject())
-							identity.name = base->GetName();
-						identity.actor = reference->IsActor();
-						identity.has3D = reference->Get3D() == a_node;
-						identity.read = true;
-					}
-				}
+				ReadReferenceIdentity(a_node, identity);
 			} __except (EXCEPTION_EXECUTE_HANDLER) {
 				identity.read = false;
 				identity.name = nullptr;
@@ -612,7 +618,7 @@ namespace DCLF::Scene
 			if (!(nodeAmount < 1.0f || current < 1.0f || differs))
 				continue;
 			const float distance = havePlayer ? node->world.translate.GetDistance(player) : -1.0f;
-			candidates.push_back({ r, distance, ReadReferenceIdentity(node) });
+			candidates.push_back({ r, distance, ReadReferenceIdentityGuarded(node) });
 		}
 		std::ranges::sort(candidates, [](const Candidate& a, const Candidate& b) {
 			if (a.identity.actor != b.identity.actor)

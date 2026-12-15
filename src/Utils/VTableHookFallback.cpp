@@ -16,6 +16,12 @@ namespace
 	std::mutex clonedVTableMutex;
 	auto& clonedVTables = *new std::unordered_map<void*, std::unique_ptr<std::uintptr_t[]>>();
 
+	// Clang's __try catches only faults inside a call, so the read stays in a function of its own.
+	__declspec(noinline) void CopySlots(std::uintptr_t* a_dst, const std::uintptr_t* a_src, std::size_t a_count)
+	{
+		std::memcpy(a_dst, a_src, a_count * sizeof(std::uintptr_t));
+	}
+
 	// Copies vtable slots one page at a time and stops at the first page that faults,
 	// because VirtualQuery cannot always report how far the vtable stays readable.
 	// Returns the number of slots copied.
@@ -27,7 +33,7 @@ namespace
 				const auto cursor = reinterpret_cast<std::uintptr_t>(a_src + copied);
 				const auto pageEnd = (cursor & ~static_cast<std::uintptr_t>(0xFFF)) + 0x1000;
 				const auto chunk = std::min(a_count - copied, (pageEnd - cursor) / sizeof(std::uintptr_t));
-				std::memcpy(a_dst + copied, a_src + copied, chunk * sizeof(std::uintptr_t));
+				CopySlots(a_dst + copied, a_src + copied, chunk);
 				copied += chunk;
 			}
 		} __except (EXCEPTION_EXECUTE_HANDLER) {
