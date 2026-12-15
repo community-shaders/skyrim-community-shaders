@@ -112,7 +112,8 @@ namespace
 		rhi::Format mainFormat = rhi::Format::Unknown;  // the copy's target format
 		FrameAnchors::Texture mainDepth, motion;        // read by the evaluate where it is a stage's pass
 		FrameAnchors::Texture depth, depthCopy;
-		FrameAnchors::Texture refraction, refractionCopy, saoCameraZ;
+		FrameAnchors::Texture refraction, refractionCopy;
+		FrameAnchors::Texture saoCameraZ;  // set per key (UpscaleKey)
 		FrameAnchors::Texture underwater, underwaterCopy;
 		std::uint32_t width = 0, height = 0;  // the depth upscale's render area, set per key
 
@@ -120,15 +121,16 @@ namespace
 
 		bool DepthComplete() const
 		{
-			return depth && depthCopy && refraction && refractionCopy && saoCameraZ && underwater && underwaterCopy;
+			return depth && depthCopy && refraction && refractionCopy && underwater && underwaterCopy;
 		}
 
-		/** @brief A copy with the depth upscale's render area: the key's display. */
-		DepthInputs SizedFor(std::uint32_t a_width, std::uint32_t a_height) const
+		/** @brief A copy with the depth upscale's render area, the key's display, and the key's kSAO_CAMERAZ. */
+		DepthInputs SizedFor(std::uint32_t a_width, std::uint32_t a_height, FrameAnchors::Texture a_saoCameraZ) const
 		{
 			auto sized = *this;
 			sized.width = a_width;
 			sized.height = a_height;
+			sized.saoCameraZ = std::move(a_saoCameraZ);
 			return sized;
 		}
 	};
@@ -172,7 +174,8 @@ namespace
 
 	/**
 	* @brief The depth upscale's engine targets and their formats. Once, at setup, as CurrentMain. The copies are the declared copy
-	* targets (Engine::<name> Copy). The copies follow each frame's versions; the render area is set per key (DepthInputs::SizedFor). Empty fields when one is not backed.
+	* targets (Engine::<name> Copy). The copies follow each frame's versions; the render area and kSAO_CAMERAZ are set per key
+	* (DepthInputs::SizedFor). Empty fields when one is not backed.
 	*/
 	void CurrentDepthInputs(DepthInputs& a_inputs, DepthFormats& a_formats)
 	{
@@ -185,7 +188,6 @@ namespace
 		a_inputs.depthCopy = FrameAnchors::EngineTexture(FrameAnchors::Depth(kDepthCopy));
 		a_inputs.refraction = FrameAnchors::EngineTexture(FrameAnchors::Colour(kRefraction));
 		a_inputs.refractionCopy = Targets::Slot(Targets::ColourCopy(kRefraction));
-		a_inputs.saoCameraZ = FrameAnchors::EngineTexture(FrameAnchors::Colour(kSaoCameraZ));
 		a_inputs.underwater = FrameAnchors::EngineTexture(FrameAnchors::Colour(kUnderwater));
 		a_inputs.underwaterCopy = Targets::Slot(Targets::ColourCopy(kUnderwater));
 		a_formats = { FormatOf(Targets::Colour(kRefraction, Targets::View::Rtv)), FormatOf(Targets::Colour(kSaoCameraZ, Targets::View::Rtv)),
@@ -559,6 +561,9 @@ namespace
 	{
 		Vars::Extent2D display{};  // kMAIN's, the copy's render area
 		bool depth = false;        // the depth upscale is in the registration: an SDK upscaler. The frame opens it below native.
+		// The depth upscale's kSAO_CAMERAZ, imported by the key. It is one of the engine's own targets, whose import is a new slot when
+		// a display size changes its mip count, so a registration made with an earlier import would write an image the engine let go.
+		FrameAnchors::Texture saoCameraZ;
 		bool operator==(const UpscaleKey&) const = default;
 	};
 
@@ -636,7 +641,7 @@ namespace
 	{
 		auto& impl = *a_impl;
 		RenderGraph::AnchorPasses::Builder builder(FrameAnchors::Anchor::Upscale, kClientId, kOrderBase, impl.latch, impl.upscaleGate);
-		const auto sized = impl.inputs.SizedFor(a_key.display.width, a_key.display.height);
+		const auto sized = impl.inputs.SizedFor(a_key.display.width, a_key.display.height, a_key.saoCameraZ);
 		if (impl.upscaled && impl.inputs.main) {
 			builder.Add(RenderGraph::AnchorPasses::Draw{ .name = "copy-to-main",
 				.program = CopyProgram(impl, impl.inputs.mainFormat),
@@ -646,7 +651,7 @@ namespace
 				// revision, so the two always have one size.
 				.gate = kCopyEntry });
 		}
-		const bool depth = a_key.depth && impl.inputs.DepthComplete();
+		const bool depth = a_key.depth && a_key.saoCameraZ && impl.inputs.DepthComplete();
 		if (depth) {
 			const auto& inputs = sized;
 			// The copies run with the depth upscale, so a frame at native quality skips them, as D3D11 does.
@@ -846,7 +851,13 @@ namespace
 				// The quality mode is no dependency: the depth upscale is gated, and the frame opens it below native
 				// only, as Upscaling::IsUpscalingActive says. So a quality change builds nothing.
 				const bool depth = SdkMethod(a_in.Get(Vars::UpscaleMethod()));
-				return UpscaleKey{ a_in.Get(Vars::DisplaySize()), depth };
+				UpscaleKey key{ a_in.Get(Vars::DisplaySize()), depth };
+				if (depth) {
+					key.saoCameraZ = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGET::kSAO_CAMERAZ)));
+					if (!key.saoCameraZ)
+						logger::error("[ORG] Upscaling: kSAO_CAMERAZ cannot be imported; the depth upscale does not run");
+				}
+				return key;
 			},
 			[weak](const UpscaleKey& a_key, FrameAnchors::ClientDesc& a_client) {
 				const auto impl = weak.lock();
