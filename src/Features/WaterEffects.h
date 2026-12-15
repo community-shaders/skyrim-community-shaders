@@ -42,6 +42,7 @@ public:
 	std::array<std::int64_t, MaskSlots * MaskSlots> waterMaskSlotCell{};
 	int waterMaskSlotCursor = 0;
 	bool waterMaskReady = false;
+	RE::TESWorldSpace* maskWorldSpace = nullptr;
 
 	struct WaterSurfaceSnapshot
 	{

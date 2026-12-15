@@ -521,7 +521,8 @@ void UnifiedWater::SetFlowmapTex() const
 bool UnifiedWater::TryGetFlowmapShaderData(ID3D11ShaderResourceView*& outSRV, float4& outParams) const
 {
 	outSRV = nullptr;
-	if (!flowmap || !IsExteriorWorldspaceActive())
+	static const RE::TESWorldSpace* tamriel = RE::TESForm::LookupByEditorID<RE::TESWorldSpace>("Tamriel");
+	if (!flowmap || !IsExteriorWorldspaceActive() || flowmap->GetWidth() <= 0 || flowmap->GetHeight() <= 0 || activeWorldSpace.load(std::memory_order_acquire) != tamriel)
 		return false;
 
 	RE::NiPointer<RE::NiSourceTexture> tex;
@@ -641,6 +642,7 @@ void UnifiedWater::TES_SetWorldSpace::thunk(RE::TES* tes, RE::TESWorldSpace* wor
 
 	auto& singleton = globals::features::unifiedWater;
 	singleton.exteriorWorldspaceActive.store(worldSpace && isExterior, std::memory_order_release);
+	singleton.activeWorldSpace.store(worldSpace, std::memory_order_release);
 	if (singleton.IsWaterDataReady())
 		singleton.waterCache->SetCurrentWorldSpace(worldSpace);
 	singleton.UpdateWaterLODCull();
@@ -652,6 +654,7 @@ void UnifiedWater::TES_DestroySkyCell::thunk(RE::TES* tes)
 
 	auto& singleton = globals::features::unifiedWater;
 	singleton.exteriorWorldspaceActive.store(false, std::memory_order_release);
+	singleton.activeWorldSpace.store(nullptr, std::memory_order_release);
 	if (singleton.IsWaterDataReady())
 		singleton.waterCache->SetCurrentWorldSpace(nullptr);
 	singleton.UpdateWaterLODCull();

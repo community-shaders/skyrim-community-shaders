@@ -414,6 +414,18 @@ void WaterEffects::UpdateWaterMask()
 		return;
 	}
 
+	{
+		const auto& camPos = globals::game::frameBufferCached.GetCameraPosAdjust();
+		auto* cell = tes->GetCell(RE::NiPoint3{ camPos.x, camPos.y, camPos.z });
+		if (cell) {
+			auto* worldSpace = cell->GetRuntimeData().worldSpace;
+			if (worldSpace && worldSpace != maskWorldSpace) {
+				maskWorldSpace = worldSpace;
+				waterMaskReady = false;
+			}
+		}
+	}
+
 	if (!waterMaskReady) {
 		waterMaskData.fill(kHeightNone);
 		waterMaskSlotCell.fill(kMaskSlotEmpty);
@@ -476,6 +488,16 @@ void WaterEffects::UpdateWaterMask()
 				waterMaskSlotCell[static_cast<size_t>(index)] == key);
 			waterCellHeightSlotCell[static_cast<size_t>(index)] = key;
 			heightDirty = true;
+		} else if (hasHeight && heightsFilled >= kHeightCellsPerFrame &&
+				   waterCellHeightSlotCell[static_cast<size_t>(index)] != key) {
+			// Budget deferred the fill: the shader must not see the previous cell's height.
+			auto& height = waterCellHeightData[static_cast<size_t>(index) * 2];
+			auto& valid = waterCellHeightData[static_cast<size_t>(index) * 2 + 1];
+			if (height != kHeightNone || valid != 0.0f) {
+				height = kHeightNone;
+				valid = 0.0f;
+				heightDirty = true;
+			}
 		}
 
 		if (waterMaskSlotCell[static_cast<size_t>(index)] == key)
@@ -629,8 +651,8 @@ void WaterEffects::UpdatePointLightCB()
 		if (surface.rects.empty())
 			continue;  // sphere-only surfaces have no box to test against
 		const auto& rect = surface.rects.front();
-		const float dx = rect.centerX - camPos.x;
-		const float dy = rect.centerY - camPos.y;
+		const float dx = std::max(std::abs(rect.centerX - camPos.x) - rect.halfX, 0.0f);
+		const float dy = std::max(std::abs(rect.centerY - camPos.y) - rect.halfY, 0.0f);
 		ranked.emplace_back(dx * dx + dy * dy, i);
 	}
 	std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -654,8 +676,35 @@ void WaterEffects::UpdatePointLightCB()
 
 void WaterEffects::BindCompute()
 {
-	if (!loaded || causticsView == nullptr || causticsSampler == nullptr)
+	if (!loaded || causticsView == nullptr || causticsSampler == nullptr) {
+		auto context = globals::d3d::context;
+
+		if (frameCB) {
+			FrameCB data{};
+			data.Frame[0] = 0.0f;
+			data.Frame[1] = 0.0f;
+			frameCB->Update(data);
+
+			auto buffer = frameCB->CB();
+			context->CSSetConstantBuffers(1, 1, &buffer);
+		}
+
+		if (pointLightCB) {
+			PointLightCB data{};
+			pointLightCB->Update(data);
+
+			auto buffer = pointLightCB->CB();
+			context->CSSetConstantBuffers(7, 1, &buffer);
+		}
+
+		ID3D11ShaderResourceView* nullSrvs[] = { nullptr };
+		context->CSSetShaderResources(65, 1, nullSrvs);
+		context->CSSetShaderResources(66, 1, nullSrvs);
+		context->CSSetShaderResources(75, 1, nullSrvs);
+		context->CSSetShaderResources(76, 1, nullSrvs);
+
 		return;
+	}
 	auto context = globals::d3d::context;
 	auto srv = causticsView.get();
 	context->CSSetShaderResources(65, 1, &srv);

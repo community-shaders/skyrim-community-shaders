@@ -141,6 +141,7 @@ private:
 	RE::NiPoint2* gDisplacementMeshFlowCellOffset = nullptr;
 
 	std::atomic_bool exteriorWorldspaceActive{ false };
+	std::atomic<RE::TESWorldSpace*> activeWorldSpace{ nullptr };
 	std::atomic_bool mapMenuOpen{ false };
 
 	void SetFlowmapTex() const;

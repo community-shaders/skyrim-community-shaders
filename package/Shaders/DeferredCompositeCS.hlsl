@@ -395,17 +395,19 @@ float ShoreDirectionalShadow(float3 positionWS)
 	// Exterior only: interiors have no world water data and the
 	// flowmap fallback would read exterior water at interior coordinates.
 	if (depth < 1.0 && !SharedData::InInterior) {
-		float3 shoreWaterPos;
+		float3 sunTerm;
+		float3 sunWaterPos;
 		float3 shoreCaustics = WaterEffects::ComputeCausticsAboveWater(
 			positionWS.xyz,
 			normalWS,
-			shoreWaterPos);
+			sunTerm,
+			sunWaterPos);
 
-		if (any(shoreCaustics > 0.0)) {
+		if (any(shoreCaustics > 0.0) || any(sunTerm > 0.0)) {
 			// A shadow sample cannot change a negligible term enough to see. Skip it below this luminance.
-			if (dot(shoreCaustics, float3(0.2126, 0.7152, 0.0722)) > 0.02)
-				shoreCaustics *= ShoreDirectionalShadow(shoreWaterPos);
-			color += shoreCaustics * ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
+			if (dot(sunTerm, float3(0.2126, 0.7152, 0.0722)) > 0.02)
+				sunTerm *= ShoreDirectionalShadow(sunWaterPos);
+			color += (shoreCaustics + sunTerm) * ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
 		}
 	}
 
