@@ -81,9 +81,13 @@ namespace DCLF::Draws
 	constexpr std::uint32_t kFrameSlotCount = kFrameSlotRecord + 1;
 	constexpr std::uint64_t kFrameConstantBytes = std::uint64_t(kFrameSlotCount) * kFrameSlotBytes;
 
+	// CS's shared and feature data are the same for both stages, so the vertex stage reads the pixel stage's slots.
+	constexpr std::uint32_t kStageSharedBlocks = (1u << kSharedDataRegister) | (1u << kFeatureDataRegister);
+
 	constexpr std::uint64_t FrameSlotOffset(bool a_pixelStage, std::uint32_t a_register)
 	{
-		return (std::uint64_t(a_pixelStage ? kConstantBufferRegisters : 0u) + a_register) * kFrameSlotBytes;
+		const bool pixelSlot = a_pixelStage || ((kStageSharedBlocks >> a_register) & 1);
+		return (std::uint64_t(pixelSlot ? kConstantBufferRegisters : 0u) + a_register) * kFrameSlotBytes;
 	}
 	// The lighting slot's rows (PS b13): frame lighting c0-c5, LOD fades c6-c13, the view's bits c14 (kViewBitsPixelFrameOffset),
 	// c15 unused, extras c16.

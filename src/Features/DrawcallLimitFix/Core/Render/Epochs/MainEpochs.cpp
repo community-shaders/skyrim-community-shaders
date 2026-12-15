@@ -330,6 +330,7 @@ namespace DCLF
 			if (!a_out.ps[slot].empty())
 				a_out.psMask |= 1u << slot;
 		}
+		a_out.vsMask |= a_out.psMask & kStageSharedBlocks;
 	}
 
 	MainInputs IndirectDraws::Impl::PrepareMainInputs(bool a_depthOnly, const Resources& a_resources, std::uint32_t a_vsMask, std::uint32_t a_psMask)
