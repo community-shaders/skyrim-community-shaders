@@ -817,6 +817,7 @@ void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 	state->DispatchSceneTransitions();
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	state->inWorld = true;
+	state->worldRenderedThisFrame = true;
 	func(a1);
 
 	state->inWorld = false;
