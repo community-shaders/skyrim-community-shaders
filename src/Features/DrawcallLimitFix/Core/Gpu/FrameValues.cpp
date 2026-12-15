@@ -3755,29 +3755,131 @@ namespace DCLF
 
 	namespace
 	{
-		// The blend's discontinuity thresholds, between two consecutive samples of one row or block: a step longer than this (a teleport,
-		// a SetPosition) or a rotation element changing by more (a snap turn) draws the newest sample unblended. Elements of a unit
-		// rotation; 1.2 is about 75 degrees. A change of scale is no break: a plugin that hides a bone shrinks it to almost nothing and
-		// back, and a break there would draw the whole skin up to a sample ahead of its bound and of the camera, which still blend.
-		constexpr float kBlendJump = 1024.0f, kBlendTurn = 1.2f;
+		// A step between two consecutive samples of one row or block longer than this (a teleport, a SetPosition) draws the newest
+		// sample unblended. Rotation never breaks: the parts of one body turn by different amounts in one update (a robe's skirt bones
+		// swing past 75 degrees in one update at high speed), and a break in one skin would draw it a sample ahead of the skins beside it. A change of
+		// scale is no break either: a plugin that hides a bone shrinks it to almost nothing and back.
+		constexpr float kBlendJump = 1024.0f;
+		// Above this change of a unit rotation's element (about 75 degrees) an element-wise blend bends the part visibly, so the
+		// rotation is slerped instead.
+		constexpr float kSlerpTurn = 1.2f;
+
+		/** @brief The unit quaternion (x, y, z, w) of a rotation matrix (row-major, rows of unit length). */
+		void QuaternionOf(const float (&a_m)[9], float (&a_q)[4])
+		{
+			const float trace = a_m[0] + a_m[4] + a_m[8];
+			if (trace > 0.0f) {
+				const float s = std::sqrt(trace + 1.0f) * 2.0f;
+				a_q[3] = 0.25f * s;
+				a_q[0] = (a_m[7] - a_m[5]) / s;
+				a_q[1] = (a_m[2] - a_m[6]) / s;
+				a_q[2] = (a_m[3] - a_m[1]) / s;
+			} else if (a_m[0] > a_m[4] && a_m[0] > a_m[8]) {
+				const float s = std::sqrt(1.0f + a_m[0] - a_m[4] - a_m[8]) * 2.0f;
+				a_q[3] = (a_m[7] - a_m[5]) / s;
+				a_q[0] = 0.25f * s;
+				a_q[1] = (a_m[1] + a_m[3]) / s;
+				a_q[2] = (a_m[2] + a_m[6]) / s;
+			} else if (a_m[4] > a_m[8]) {
+				const float s = std::sqrt(1.0f + a_m[4] - a_m[0] - a_m[8]) * 2.0f;
+				a_q[3] = (a_m[2] - a_m[6]) / s;
+				a_q[0] = (a_m[1] + a_m[3]) / s;
+				a_q[1] = 0.25f * s;
+				a_q[2] = (a_m[5] + a_m[7]) / s;
+			} else {
+				const float s = std::sqrt(1.0f + a_m[8] - a_m[0] - a_m[4]) * 2.0f;
+				a_q[3] = (a_m[3] - a_m[1]) / s;
+				a_q[0] = (a_m[2] + a_m[6]) / s;
+				a_q[1] = (a_m[5] + a_m[7]) / s;
+				a_q[2] = 0.25f * s;
+			}
+		}
+
+		/** @brief The rotation matrix (row-major) of a unit quaternion (x, y, z, w). */
+		void RotationOf(const float (&a_q)[4], float (&a_m)[9])
+		{
+			const float x = a_q[0], y = a_q[1], z = a_q[2], w = a_q[3];
+			a_m[0] = 1.0f - 2.0f * (y * y + z * z);
+			a_m[1] = 2.0f * (x * y - z * w);
+			a_m[2] = 2.0f * (x * z + y * w);
+			a_m[3] = 2.0f * (x * y + z * w);
+			a_m[4] = 1.0f - 2.0f * (x * x + z * z);
+			a_m[5] = 2.0f * (y * z - x * w);
+			a_m[6] = 2.0f * (x * z - y * w);
+			a_m[7] = 2.0f * (y * z + x * w);
+			a_m[8] = 1.0f - 2.0f * (x * x + y * y);
+		}
 
 		/**
 		 * @brief Lerps two 3x4 matrices (row-major, translation in w) element-wise, then gives each rotation row the lerp of the two rows'
 		 * lengths, so a turn between the samples does not shrink the part (a 60-degree step would shrink it by an eighth at the middle).
+		 * A turn past kSlerpTurn slerps the rotation instead.
 		 */
 		void LerpMatrix(const float* a_a, const float* a_b, float a_alpha, float* a_out)
 		{
-			for (int k = 0; k < 12; ++k)
-				a_out[k] = a_a[k] + (a_b[k] - a_a[k]) * a_alpha;
+			float la[3], lb[3], ua[9], ub[9];
+			float turn = 0.0f;
+			bool unit = true;
 			for (int row = 0; row < 3; ++row) {
 				const float* ra = a_a + row * 4;
 				const float* rb = a_b + row * 4;
+				la[row] = std::sqrt(ra[0] * ra[0] + ra[1] * ra[1] + ra[2] * ra[2]);
+				lb[row] = std::sqrt(rb[0] * rb[0] + rb[1] * rb[1] + rb[2] * rb[2]);
+				if (la[row] <= 1e-6f || lb[row] <= 1e-6f) {
+					unit = false;
+					continue;
+				}
+				for (int k = 0; k < 3; ++k) {
+					ua[row * 3 + k] = ra[k] / la[row];
+					ub[row * 3 + k] = rb[k] / lb[row];
+					turn = (std::max)(turn, std::abs(ub[row * 3 + k] - ua[row * 3 + k]));
+				}
+			}
+			const auto det = [](const float (&m)[9]) {
+				return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+			};
+			// A matrix scaled to nothing or mirrored has no rotation to slerp.
+			if (unit && turn > kSlerpTurn && det(ua) > 0.0f && det(ub) > 0.0f) {
+				float qa[4], qb[4], q[4], rotation[9];
+				QuaternionOf(ua, qa);
+				QuaternionOf(ub, qb);
+				float cosine = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+				if (cosine < 0.0f) {
+					cosine = -cosine;
+					for (auto& v : qb)
+						v = -v;
+				}
+				float wa = 1.0f - a_alpha, wb = a_alpha;
+				if (cosine < 0.9995f) {
+					const float angle = std::acos((std::min)(cosine, 1.0f));
+					const float sine = std::sin(angle);
+					wa = std::sin((1.0f - a_alpha) * angle) / sine;
+					wb = std::sin(a_alpha * angle) / sine;
+				}
+				float length = 0.0f;
+				for (int k = 0; k < 4; ++k) {
+					q[k] = wa * qa[k] + wb * qb[k];
+					length += q[k] * q[k];
+				}
+				length = std::sqrt(length);
+				for (auto& v : q)
+					v /= length;
+				RotationOf(q, rotation);
+				for (int row = 0; row < 3; ++row) {
+					const float l = la[row] + (lb[row] - la[row]) * a_alpha;
+					for (int k = 0; k < 3; ++k)
+						a_out[row * 4 + k] = rotation[row * 3 + k] * l;
+					a_out[row * 4 + 3] = a_a[row * 4 + 3] + (a_b[row * 4 + 3] - a_a[row * 4 + 3]) * a_alpha;
+				}
+				return;
+			}
+			for (int k = 0; k < 12; ++k)
+				a_out[k] = a_a[k] + (a_b[k] - a_a[k]) * a_alpha;
+			for (int row = 0; row < 3; ++row) {
 				float* r = a_out + row * 4;
-				const float la = std::sqrt(ra[0] * ra[0] + ra[1] * ra[1] + ra[2] * ra[2]);
-				const float lb = std::sqrt(rb[0] * rb[0] + rb[1] * rb[1] + rb[2] * rb[2]);
 				const float l = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
 				if (l > 1e-6f) {
-					const float scale = (la + (lb - la) * a_alpha) / l;
+					const float scale = (la[row] + (lb[row] - la[row]) * a_alpha) / l;
 					r[0] *= scale;
 					r[1] *= scale;
 					r[2] *= scale;
@@ -3850,25 +3952,11 @@ namespace DCLF
 			}
 		};
 
-		/** @brief Whether two 3x4 matrices are too far apart to blend: a translation jump or a large rotation change. */
+		/** @brief Whether two 3x4 matrices are too far apart to blend: a translation jump. */
 		bool Discontinuous(const float* a_a, const float* a_b)
 		{
 			const float dx = a_b[3] - a_a[3], dy = a_b[7] - a_a[7], dz = a_b[11] - a_a[11];
-			if (dx * dx + dy * dy + dz * dz > kBlendJump * kBlendJump)
-				return true;
-			// Each rotation without its matrix's own scale. A matrix scaled to nothing has no rotation to compare.
-			const auto unit = [](const float* a_m) {
-				const float scale = std::sqrt(a_m[0] * a_m[0] + a_m[1] * a_m[1] + a_m[2] * a_m[2]);
-				return scale > 1e-6f ? 1.0f / scale : 0.0f;
-			};
-			const float ua = unit(a_a), ub = unit(a_b);
-			if (ua == 0.0f || ub == 0.0f)
-				return false;
-			for (int i = 0; i < 3; ++i)
-				for (int j = 0; j < 3; ++j)
-					if (std::abs(a_b[i * 4 + j] * ub - a_a[i * 4 + j] * ua) > kBlendTurn)
-						return true;
-			return false;
+			return dx * dx + dy * dy + dz * dz > kBlendJump * kBlendJump;
 		}
 	}
 
