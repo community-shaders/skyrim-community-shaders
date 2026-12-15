@@ -545,6 +545,12 @@ public:
 
 	/// Targets the user has taken on, for the editor's location list.
 	std::vector<LocationTarget> GetAuthoredLocationTargets() const;
+	/** @brief Targets only a preset's overwrites give settings, which the user has not taken on. */
+	std::vector<LocationTarget> GetPresetLocationTargets() const;
+	/** @brief How many targets GetPresetLocationTargets would return, without building them. */
+	size_t GetPresetLocationCount() const;
+	/** @brief Whether the target is on the user's list or a preset gives it settings. */
+	bool IsLocationTargetListed(LocationTargetType type, std::string_view formKey) const;
 
 	/** @brief Every target the game defines, for the editor's picker. Built once: forms are fixed after data load. */
 	const std::vector<LocationTarget>& GetLocationCatalog() const;
@@ -1404,6 +1410,8 @@ private:
 	/** @brief The target's config, or null when it has none. */
 	const LocationSceneConfig* FindLocationConfig(LocationTargetType type, std::string_view formKey) const;
 	LocationSceneConfig* FindLocationConfig(LocationTargetType type, std::string_view formKey);
+	/** @brief The user's targets, or only the preset-supplied ones, sorted by name. */
+	std::vector<LocationTarget> CollectLocationTargets(bool authored) const;
 	/** @brief Removes one user entry. */
 	void RemoveLocationSetting(LocationTargetType type, const std::string& formKey, size_t index);
 	/** @brief Whether the target holds an entry for this setting and period, optionally of one source. */

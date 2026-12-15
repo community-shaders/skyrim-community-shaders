@@ -127,9 +127,29 @@ const std::vector<SceneSettingsManager::LocationTarget>& SceneSettingsManager::G
 
 std::vector<SceneSettingsManager::LocationTarget> SceneSettingsManager::GetAuthoredLocationTargets() const
 {
+	return CollectLocationTargets(true);
+}
+
+std::vector<SceneSettingsManager::LocationTarget> SceneSettingsManager::GetPresetLocationTargets() const
+{
+	return CollectLocationTargets(false);
+}
+
+size_t SceneSettingsManager::GetPresetLocationCount() const
+{
+	return static_cast<size_t>(std::ranges::count_if(locationSceneConfigs, [](const auto& item) { return !item.second.userAuthored; }));
+}
+
+bool SceneSettingsManager::IsLocationTargetListed(LocationTargetType type, std::string_view formKey) const
+{
+	return FindLocationConfig(type, formKey) != nullptr;
+}
+
+std::vector<SceneSettingsManager::LocationTarget> SceneSettingsManager::CollectLocationTargets(bool authored) const
+{
 	std::vector<LocationTarget> targets;
 	for (const auto& [configKey, config] : locationSceneConfigs) {
-		if (!config.userAuthored)
+		if (config.userAuthored != authored)
 			continue;
 		// formId is left unresolved: an authored target may name content that is not loaded, and
 		// SpidToFormId warns on every miss. Callers that need the live form resolve it themselves.
