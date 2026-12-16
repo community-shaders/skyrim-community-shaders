@@ -4,6 +4,7 @@
 
 #include "EngineFixes/WaterReflectionCubemapFix.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
+#include "Features/DrawcallLimitFix/Features/Water/Diagnostics/WaterTrace.h"
 #include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
@@ -570,16 +571,22 @@ namespace RenderGraph::Engine::Native::WaterEffects
 	{
 		if (!installed || a_snapshot.kind != Snapshot::FrameKind::World)
 			return;
+		namespace Trace = DCLF::Features::Water::Trace;
+		const auto trace = [&](Trace::Outcome a_outcome, std::size_t a_steps = 0) { Trace::AfterUpdate(a_snapshot.id, a_snapshot.gameTime, a_outcome, a_steps); };
+		Trace::BeforeUpdate();
 		auto* system = RE::TESWaterSystem::GetSingleton();
 		auto* culler = *reinterpret_cast<std::byte**>(REL::RelocationID(528002, 414947).address());
-		if (!system || !culler || !Field<void*>(culler, 0x18))
+		if (!system || !culler || !Field<void*>(culler, 0x18)) {
+			trace(Trace::Outcome::NoSystem);
 			return;
+		}
 		Work work;
 		work.snapshot = a_snapshot.id;
 		work.clearCube = WaterReflectionCubemapFix::SceneChanged();
 		Counts().updates.fetch_add(1, std::memory_order_relaxed);
 		// The early-out: the map menu is closed and the water is off (flag bit 11) or the interior has no water.
 		if (!Global<bool>(508354, 379982)) {
+			trace(Trace::Outcome::EffectsOff);
 			UpdateExterior(work, a_snapshot);
 			Push(std::move(work));
 			return;
@@ -600,6 +607,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			hideShapes(system);
 			underwaterOff(system);
 			Counts().early.fetch_add(1, std::memory_order_relaxed);
+			trace(Trace::Outcome::WaterOff);
 		} else {
 			// The game camera's eye and far distance for the water test: the game thread's water update, as the engine runs it,
 			// selects the shapes it updates (absolute work, not placed by the eye).
@@ -614,6 +622,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			update(system, culler);
 			building = nullptr;
 			state[0x219] = previous;
+			trace(Trace::Outcome::Updated, work.displacement.steps.size());
 			DrainFlowRing(work);
 		}
 		UpdateExterior(work, a_snapshot);

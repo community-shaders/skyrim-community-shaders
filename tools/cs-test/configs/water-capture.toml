@@ -1,0 +1,87 @@
+# The diagnostic capture's water/ folder at Riverwood's river: a capture with the water moving, whose water/summary.txt must have no
+# finding about the clock, the timer or the rows, then one with the water system toggled off (tws), which must say that the water
+# clock stood. The zips are DCLF-Capture-*.zip in the log folder. Compose it: native-vulkan+water-capture, native-d3d12+water-capture.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "console"
+arg = "tws"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "exit"
+
+[expect]
+reach = "world-ready"

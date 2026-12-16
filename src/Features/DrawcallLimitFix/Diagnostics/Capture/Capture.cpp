@@ -27,6 +27,7 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeCensus.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
+#include "Features/DrawcallLimitFix/Features/Water/Diagnostics/WaterTrace.h"
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/AdvancedSkin.h"
 #include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
 
@@ -169,6 +170,18 @@ namespace DCLF::Capture
 			};
 			write("updates.csv", trace.updates, trace.updatesDropped);
 			write("renders.csv", trace.renders, trace.rendersDropped);
+		}
+
+		/** @brief water/: what moves the water's surface, over the window, with the findings first in summary.txt. Render thread. */
+		void WriteWater(Session& a_session)
+		{
+			const auto files = Features::Water::Trace::End();
+			if (!Dclf().installed) {
+				a_session.Note("water/", "skipped: DCLF is not installed");
+				return;
+			}
+			for (const auto& [name, text] : files)
+				WriteText(a_session, a_session.dir / "water" / name, text, "water/" + name);
 		}
 
 		/** @brief Writes vram.json under the waiting label. a_stale: DXVK's snapshot did not come in time, so its rows are older. Render thread. */
@@ -506,6 +519,7 @@ namespace DCLF::Capture
 			Reports::Flush();
 			Diagnostics::TelemetryPhase("capture", s.dir / "telemetry");
 			Snapshot::MotionTrace::Begin();
+			Features::Water::Trace::Begin();
 			WriteRenderSnapshot(s, "start");
 			WriteLateLook(s, "start", false);
 			WalkAddressSpace(a_session, "start");
@@ -565,7 +579,7 @@ namespace DCLF::Capture
 			}
 			s->dir = *logDir / ("DCLF-Capture-" + Stamp(s->startWall));
 			std::error_code error;
-			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look", "motion", "mesh" })
+			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look", "motion", "water", "mesh" })
 				std::filesystem::create_directories(s->dir / sub, error);
 			if (error) {
 				std::lock_guard lock(statusMutex);
@@ -738,6 +752,7 @@ namespace DCLF::Capture
 			WriteRenderSnapshot(s, "end");
 			WriteLateLook(s, "end", true);
 			WriteMotion(s);
+			WriteWater(s);
 			WalkAddressSpace(a_session, "end");
 			AskStreaming(a_session, "end");
 			WriteDriverFiles(s, s.dir / "end");
@@ -903,6 +918,7 @@ namespace DCLF::Capture
 		Features::Portals::History::Cancel();
 		(void)CameraLatency::LateLook::EndTrace();
 		(void)Snapshot::MotionTrace::End();
+		(void)Features::Water::Trace::End();
 		Diagnostics::MeshCapture::Cancel();
 		DetachTee(*session);
 		std::error_code error;

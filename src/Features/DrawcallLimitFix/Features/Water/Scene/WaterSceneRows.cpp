@@ -31,6 +31,7 @@
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "Features/DrawcallLimitFix/Features/Water/Diagnostics/WaterTrace.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
@@ -463,6 +464,33 @@ namespace DCLF::Features::Water::WaterScene
 			a_entry.haveScroll = true;
 		}
 
+		/** @brief Game half, in the kick: the pool's materials as it read them, for the diagnostic capture's water record. */
+		void TraceKick(const PoolState& a_state, const MaterialTableInput& a_input)
+		{
+			std::vector<std::uint32_t> flowing(a_state.rows.size()), tiles(a_state.rows.size());
+			const auto* lodRoot = a_state.frame.waterLodRoot;
+			for (const auto slot : a_state.members) {
+				const auto& member = a_state.slots[slot];
+				if (static_cast<const RE::BSWaterShaderProperty*>(member.property)->waterFlags.any(RE::BSWaterShaderProperty::WaterFlag::kEnableFlowmap))
+					++flowing[member.row];
+				for (const RE::NiAVObject* at = member.geometry; at && lodRoot; at = at->parent)
+					if (at == lodRoot) {
+						++tiles[member.row];
+						break;
+					}
+			}
+			std::vector<Trace::KickMaterial> materials;
+			materials.reserve(a_input.rows.size());
+			for (const auto& [at, row] : a_input.rows)
+				materials.push_back({ .row = at,
+					.material = static_cast<const RE::BSWaterShaderMaterial*>(a_state.rows[at].material),
+					.members = a_state.rows[at].users,
+					.flowMembers = flowing[at],
+					.tileMembers = tiles[at],
+					.scroll = { row.vs[3], row.vs[4] } });
+			Trace::OnKick(a_state.gameTime, a_state.frame.timer, materials);
+		}
+
 		/**
 		 * @brief Game half, right after this frame's capture: every live row, evaluated with this frame. The material's writer is
 		 * TESWaterSystem::Update (SWF_HOOK_WATER_NORMALS_UPDATE), on the main thread, which runs the kick too: the kick is the
@@ -486,6 +514,8 @@ namespace DCLF::Features::Water::WaterScene
 						auto& [at, row] = input->rows.emplace_back(r, GpuRowOf(rows));
 						ScrollRate(state.rows[r], state.gameTime, rows, row);
 					}
+			if (state.haveFrame && Trace::Active())
+				TraceKick(state, *input);
 			return { std::move(input) };
 		}
 
@@ -502,6 +532,7 @@ namespace DCLF::Features::Water::WaterScene
 			}
 			if (input)
 				for (const auto& [at, row] : input->rows) {
+					Trace::OnProduced(at, { row.vs[3], row.vs[4] });
 					if (at >= rows.size() || std::memcmp(&rows[at], &row, sizeof(row)) == 0)
 						continue;
 					rows[at] = row;
@@ -571,7 +602,10 @@ namespace DCLF::Features::Water::WaterScene
 		WaterFrameRow CurrentFrameRow()
 		{
 			const double toPresent = Snapshot::PresentationClock::Current().gameTime - FrameGlobals::Current().gameTime;
-			return FrameRowOf(Port::CaptureFrame(), static_cast<float>(std::clamp(toPresent, -kMaxScrollGap, 0.0)));
+			const auto seconds = static_cast<float>(std::clamp(toPresent, -kMaxScrollGap, 0.0));
+			const auto frame = Port::CaptureFrame();
+			Trace::OnRender(frame.timer, seconds);
+			return FrameRowOf(frame, seconds);
 		}
 
 		void SelectFrame(Api::FrameBindingSelect& a_select)
