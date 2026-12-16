@@ -5,6 +5,8 @@ A runtime compile failure only disables its feature and logs an error, so this r
 each shader with no global defines, with Linear Lighting, and with Linear Lighting plus ACEScg, the
 global defines Util::CompileShader can add (LinearLighting::GetCommonShaderDefines).
 Variants whose defines C++ builds dynamically come from .github/configs/runtime-shader-variants.json.
+A shader that C++ names but no job compiles (a path built from a constant, a lazy wrapper) is reported
+as UNSWEPT and fails the run until its entries are added there.
 
 Usage:
   python tools/validate-runtime-shaders.py [--shader-dir build/ALL/aio/Shaders | --from-source] [--fxc PATH] [--jobs N]
@@ -49,7 +51,7 @@ QUEUE_LIST_RE = re.compile(
 )
 QUEUE_ENTRY_RE = re.compile(
     r'(?:(Compute|Vertex|Pixel)ShaderCompileInfo\s*)?'
-    r'\{\s*&[^,{}]+,\s*"([^"]+\.hlsl)"\s*(?:,\s*(\{(?:\s*\{[^{}]*\}\s*,?)*\s*\}))?\s*(?:,\s*"(\w+)")?\s*\}'
+    r'\{\s*&[^,{}]+,\s*"([^"]+\.hlsl)"\s*(?:,\s*(\{(?:\s*\{[^{}]*\}(?:\s*,)?)*\s*\}))?\s*(?:,\s*"(\w+)")?\s*\}'
 )
 QUEUE_CALL_RE = re.compile(r'Compile(Compute|Raster)ShadersAsync\(\s*L"Data\\\\Shaders\\\\([^"]+)"\s*,([^;]*)\);')
 QUEUE_PROFILES = {"Compute": "cs_5_0", "Vertex": "vs_5_0", "Pixel": "ps_5_0"}
@@ -112,13 +114,17 @@ def collect_queued(text, calls):
                     calls.setdefault((f"{directory}/{filename}", QUEUE_PROFILES[kind], entry or "main"), set()).add(tuple(d))
 
 
+def source_texts():
+    """Yields the text of every C++ source and header under src/."""
+    for path in (ROOT / "src").rglob("*"):
+        if path.suffix in (".cpp", ".h"):
+            yield path.read_text(encoding="utf-8", errors="ignore")
+
+
 def collect_calls():
     """Returns (direct, queued): Util::CompileShader jobs and PostProcessFeature queue jobs."""
     calls, queued = {}, {}
-    for path in (ROOT / "src").rglob("*"):
-        if path.suffix not in (".cpp", ".h"):
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+    for text in source_texts():
         for m in CALL_RE.finditer(text):
             shader, defines, profile, entry = m.group(1).replace("\\\\", "/"), m.group(2), m.group(3), m.group(4) or "main"
             literal = parse_literal_defines(defines) if defines.startswith("{") else [[]]
@@ -175,6 +181,22 @@ def build_jobs(shader_dir, config):
     return {k: v for k, v in jobs.items() if k[0] not in skip}, skip
 
 
+def find_unswept(shader_dir, jobs, skip):
+    """Returns shaders that C++ names but no job compiles, such as ones compiled through a path constant.
+
+    A file name only counts as named when no identifier character touches it, so aces.hlsl is not matched
+    inside a mention of ColorSpaces.hlsli.
+    """
+    sources = "\n".join(source_texts())
+    swept = {shader.lower() for shader, _, _ in jobs} | {shader.lower() for shader in skip}
+    found = (path.relative_to(shader_dir).as_posix() for path in shader_dir.rglob("*.hlsl"))
+
+    def named(rel):
+        return re.search(rf"(?<!\w){re.escape(rel.rsplit('/', 1)[1])}(?!\w)", sources) is not None
+
+    return sorted(r for r in found if "/" in r and r.lower() not in swept and named(r))
+
+
 def compile_one(fxc, shader_dir, job):
     (shader, profile, entry), defines, variant = job
     source = shader_dir / shader
@@ -208,6 +230,7 @@ def main():
 
         jobs, skip = build_jobs(shader_dir, config)
         tasks = [(key, d, v) for key, sets in sorted(jobs.items()) for d in sorted(sets) for v in GLOBAL_VARIANTS]
+        unswept = find_unswept(shader_dir, jobs, skip)
         with ThreadPoolExecutor(args.jobs) as pool:
             results = list(pool.map(lambda t: compile_one(fxc, shader_dir, t), tasks))
 
@@ -216,8 +239,10 @@ def main():
         print(f"FAIL {shader} [{profile} {entry}] defines={list(defines)} globals={variant}\n  {err}")
     for shader, reason in skip.items():
         print(f"SKIP {shader}: {reason}")
+    for shader in unswept:
+        print(f"UNSWEPT {shader}: add its entries to {VARIANTS_FILE.name}")
     print(f"{len(results)} compiles across {len(jobs)} shader entries, {len(failures)} failed")
-    return 1 if failures else 0
+    return 1 if failures or unswept else 0
 
 
 if __name__ == "__main__":

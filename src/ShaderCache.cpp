@@ -4247,6 +4247,8 @@ namespace SIE
 		while (cache->UseFileWatcher()) {
 			lock.lock();
 			if (!queue.empty()) {
+				// A feature may retry on the render thread as soon as we notify it.
+				Util::ClearShaderCompileFailures();
 				bool clearCache = false;
 				for (fileAction fAction : queue) {
 					const std::filesystem::path filePath = std::filesystem::path(std::format("{}\\{}", fAction.dir, fAction.filename));
@@ -4274,8 +4276,6 @@ namespace SIE
 					if (fileDone)
 						continue;
 				}
-				// Feature shaders are not dependency-tracked, so any edit may fix a failed compile.
-				Util::ClearShaderCompileFailures();
 				if (clearCache) {
 					cache->DeleteDiskCache(true);
 					cache->Clear();

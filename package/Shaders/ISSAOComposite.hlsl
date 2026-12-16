@@ -106,12 +106,11 @@ PS_OUTPUT main(PS_INPUT input)
 		bool exponentialHeightFogEnabled = SharedData::exponentialHeightFogSettings.enabled;
 		float4 exponentialHeightFog = (float4)0;
 		if (exponentialHeightFogEnabled) {
-#			if defined(HORIZON_FIX)
-			// The HorizonFix plugin's far water meets the sky at its own horizon, far beyond the far
-			// plane, so the sky is fogged out to that distance to match the water it sits on.
-			if (!isGeometryDepth) {
+#			if defined(EXTENDED_HORIZON)
+			// Fog the sky out to the same horizon as the distant water.
+			if (!isGeometryDepth && SharedData::extendedHorizonSettings.farWaterDistance > 0.0) {
 				float skyRayLength = length(positionWS.xyz);
-				positionWS.xyz *= max(skyRayLength, SharedData::horizonFixSettings.farWaterDistance) / max(skyRayLength, 1e-4);
+				positionWS.xyz *= max(skyRayLength, SharedData::extendedHorizonSettings.farWaterDistance) / max(skyRayLength, 1e-4);
 			}
 #			endif
 			float4 fogScreenPosition = float4(monoUV * SharedData::BufferDim.xy, depth, 1.0f);

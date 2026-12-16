@@ -189,28 +189,28 @@ namespace PBR
 		return GetThinSurfaceNormal(faceNormal, V);
 	}
 
+	/// @brief Splits albedo into reflection and front- and back-face transmission.
 	void GetThinSurfaceSubsurfaceAlbedos(float3 baseColor, float3 scatteringColor, float opacity, float balance,
 		out float reflectionWeight, out float3 frontTransmissionAlbedo, out float3 backTransmissionAlbedo)
 	{
-		float subsurfaceShare = 1.0f - saturate(opacity);
-		float backShare = saturate(balance);
-		// Light scattered inside the sheet is no longer available for surface reflection.
-		float3 weights = float3(subsurfaceShare * (1.0f - backShare), subsurfaceShare * backShare, 1.0f - subsurfaceShare);
-		float3 litFaceAlbedo = weights.z * baseColor + weights.x * scatteringColor;
-#if defined(TRUE_PBR) && (defined(TREE_ANIM) || defined(LIGHTING) || defined(GRASS_LIGHTING))
-		// Subsurface share and balance are linear energy shares, not gamma-encoded material colors.
-#	if !defined(GRASS_LIGHTING)
-		if (IsThinSurfaceMaterial(PBRFlags))
-#	endif
-		{
-			// Both lit-face lobes leave the same side, so they must sum before encoding.
-			litFaceAlbedo = Color::LinearToPBRMaterial(weights.z * Color::PBRMaterialToLinear(baseColor) + weights.x * Color::PBRMaterialToLinear(scatteringColor));
-			weights = Color::LinearToPBRMaterial(weights);
-		}
+		float reflectionShare = saturate(opacity);
+		float backShare = (1.0f - reflectionShare) * saturate(balance);
+		float frontShare = 1.0f - reflectionShare - backShare;
+
+#if defined(TRUE_PBR)
+		// Sum the two lit-face lobes in linear space before encoding.
+		reflectionWeight = Color::LinearToPBRMaterial(reflectionShare).x;
+		float3 litFaceAlbedo = Color::LinearToPBRMaterial(
+			reflectionShare * Color::PBRMaterialToLinear(baseColor) +
+			frontShare * Color::PBRMaterialToLinear(scatteringColor));
+		float3 backWeight = Color::LinearToPBRMaterial(backShare);
+#else
+		reflectionWeight = reflectionShare;
+		float3 litFaceAlbedo = reflectionShare * baseColor + frontShare * scatteringColor;
+		float3 backWeight = backShare;
 #endif
-		reflectionWeight = weights.z;
-		frontTransmissionAlbedo = saturate(litFaceAlbedo - baseColor * weights.z);
-		backTransmissionAlbedo = saturate(scatteringColor * weights.y);
+		frontTransmissionAlbedo = saturate(litFaceAlbedo - baseColor * reflectionWeight);
+		backTransmissionAlbedo = saturate(scatteringColor * backWeight);
 	}
 
 	// Light crossing a sheet exits away from a face turned toward the light, whatever its bent normal says.
@@ -240,12 +240,9 @@ namespace PBR
 		float3 shineThroughAlbedo, float opacity, float3 irradiance, float NdotL, float wrap, float reflectionShadow, float2 transmissionShadows,
 		out float3 reflection, out float3 transmission, float2 lightDisk = float2(0.0, 1.0))
 	{
-		float3 transmittance = (1.0f - saturate(opacity)).xxx;
-#if defined(TRUE_PBR) && (defined(TREE_ANIM) || defined(LIGHTING) || defined(GRASS_LIGHTING))
-#	if !defined(GRASS_LIGHTING)
-		if (IsThinSurfaceMaterial(PBRFlags))
-#	endif
-			transmittance = Color::LinearToPBRMaterial(transmittance);
+		float3 transmittance = 1.0f - saturate(opacity);
+#if defined(TRUE_PBR)
+		transmittance = Color::LinearToPBRMaterial(transmittance);
 #endif
 		// Share the wrapped shading response so flat sheet boundaries do not split the transmission lobe.
 		float3 transmissionAlbedo = saturate(shineThroughAlbedo * transmittance + backTransmissionAlbedo);
@@ -260,10 +257,25 @@ namespace PBR
 		return AddRoughnessVariance(roughness, SpecularAntiAliasingVariance(normalDx, normalDy, 0.25f, 0.18f));
 	}
 
-	// Approximate canopy transmission using receiver opacity when occluder material is unavailable.
-	float GetFoliageShadowVisibility(float shadow, float opacity)
+	/// @brief Estimates linear sky visibility using the receiving leaf's opacity as a proxy for the canopy.
+	float GetFoliageSkyVisibility(float visibility, float opacity)
 	{
-		return lerp(1.0f - saturate(opacity), 1.0f, saturate(shadow));
+		return lerp(1.0f, saturate(visibility), saturate(opacity));
+	}
+
+	/// @brief Allows extra light through the canopy up to the probe sunlight visibility.
+	float GetFoliageShadowVisibility(float shadow, float opacity, float leakCap)
+	{
+		float canopyTransmission = 1.0f - saturate(opacity);
+		return min(lerp(canopyTransmission, 1.0f, saturate(shadow)), max(shadow, leakCap));
+	}
+
+	/// @brief Returns the additive back-face ambient after combining the two sides in linear space.
+	float3 GetThinSurfaceBackAmbient(float3 frontAmbient, float3 backAmbient)
+	{
+		return max(0.0f, ColorManagement::LinearToScene(
+							 ColorManagement::SceneToLinear(frontAmbient) + ColorManagement::SceneToLinear(backAmbient)) -
+							 frontAmbient);
 	}
 
 	/**
