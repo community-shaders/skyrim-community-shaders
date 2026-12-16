@@ -106,6 +106,12 @@ namespace RenderGraph::Engine::Native::RenderThread
 	bool OnRenderThread();
 
 	/**
+	 * @brief The Present hook's entry, after CS's own wait there: the time since the render thread entered Renderer::End is what other
+	 * plugins waited before the Present, and moves to before the next frame (EndWaitMover). Nothing on other threads.
+	 */
+	void NotePresentEntered();
+
+	/**
 	* @brief Game thread, the engine's WindowProc asking for a resize (Hooks.cpp). Native never runs the engine's resize. This takes the
 	* window's client size, writes what game code reads of it (the render target manager's screen size) and puts the size in the next
 	* snapshot (Events::windowSize). A minimized window (an empty client area) keeps its size.

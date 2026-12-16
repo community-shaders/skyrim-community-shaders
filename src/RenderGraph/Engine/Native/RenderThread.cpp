@@ -6,7 +6,7 @@
 
 #include "Features/DrawcallLimitFix.h"
 #include "Features/Upscaling/Streamline.h"
-#include "RenderGraph/Engine/CodeCheck.h"
+#include "RenderGraph/Engine/Native/EndWaitMover.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -257,47 +257,47 @@ namespace RenderGraph::Engine::Native::RenderThread
 			}
 		}
 
-		/**
-		* @brief Renderer::End's body (SE 75461 / AE 77246) without its waits, while Reflex paces renders: the frame timer's start, the
-		* Present through the swap chain (CS's Present hook), the frame flag Begin set, the frame timer's end. Left out: bLockFramerate's
-		* busy-wait and the Present call site, which SSE Display Tweaks replaces with its own busy-waiting limiter. Both would wait after
-		* the record, on top of Reflex's sleep before the frame, which holds their limit instead (ExternalLimits). The timer functions
-		* (SE 101780 / 101779, AE 109135 / 109134) and the frame flag (Bodies::InFrame's global) are taken by Address Library id. Another
-		* plugin's hook on End's entry or inside its body does not run then, which is logged at the first call. False (End runs as it
-		* is) without Reflex. Render thread.
-		*/
-		bool EndWithoutWaits(RE::BSGraphics::Renderer* a_renderer)
+		/** @brief The render thread's frame-rate waits inside End, moved to before its next frame (EndWaitMover). Render thread. */
+		namespace EndWait
 		{
-			struct Body
+			using Clock = std::chrono::steady_clock;
+			EndWaitMover g_mover;
+			Clock::time_point g_entered{};  // End's entry, until the Present hook is reached
+
+			bool On()
 			{
-				std::uintptr_t timerCall = 0;  // End's call of the timer's start: CS's (PresentHooks) once the render owner adopted it
-				void (*timerEnd)(std::int32_t) = nullptr;
-				std::uint8_t* frameFlag = nullptr;
-			};
-			static const Body s_body = [] {
-				Body body;
-				const auto end = REL::RelocationID(75461, 77246).address();
-				constexpr std::string_view kWhen = "while Reflex paces renders";
-				CodeCheck::NoteSkippedEntry("native pacing", "Renderer::End", end, kWhen);
-				// The body ends with its tail jump to the timer's end: SE +0x66, AE +0xD1.
-				CodeCheck::NoteSkippedBranchesIn("native pacing", "Renderer::End's body", end, end + REL::Relocate(0x6B, 0xD6), kWhen);
-				// The timer's start is End's first call (+0x9 in both runtimes), called through whatever the site holds (PresentHooks).
-				const auto* site = reinterpret_cast<const std::uint8_t*>(end + 0x9);
-				if (site[0] == 0xE8)
-					body.timerCall = end + 0x9;
-				else
-					logger::warn("[ORG native] Renderer::End+0x9 holds {:#x}, not the timer's call; End runs whole while Reflex paces", site[0]);
-				body.timerEnd = reinterpret_cast<void (*)(std::int32_t)>(REL::RelocationID(101779, 109134).address());
-				body.frameFlag = &Global<std::uint8_t>(525009, 411490);
-				return body;
-			}();
-			if (!s_body.timerCall || !Streamline::GetSingleton()->IsReflexSupported() || !globals::d3d::swapChain)
-				return false;
-			reinterpret_cast<void (*)(std::int32_t)>(Util::VersionedRelocation::GetCallTarget(s_body.timerCall))(1);
-			globals::d3d::swapChain->Present(a_renderer->GetRuntimeData().presentInterval, 0);
-			*s_body.frameFlag = 0;
-			s_body.timerEnd(1);
-			return true;
+				static const bool s_on = !Switches::Off("CS_NATIVE_MOVE_END_WAIT");
+				return s_on;
+			}
+
+			void Sleep()
+			{
+				const double sleepMs = On() ? g_mover.SleepMs() : 0.0;
+				TracyPlot("CS.Native.MovedEndWaitMs", sleepMs);
+				if (sleepMs <= 0.0)
+					return;
+				ZoneScopedN("CS.Native.MovedEndWait");
+				const auto start = Clock::now();
+				const auto until = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(sleepMs));
+				// The timer may wake late by up to about a millisecond: the rest is spun.
+				constexpr auto kSpin = std::chrono::milliseconds(1);
+				if (until - start > kSpin) {
+					static const HANDLE timer = ::CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+					LARGE_INTEGER due{};  // relative, in 100 ns units
+					due.QuadPart = -std::chrono::duration_cast<std::chrono::nanoseconds>(until - kSpin - start).count() / 100;
+					if (timer && ::SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+						::WaitForSingleObject(timer, INFINITE);
+				}
+				while (Clock::now() < until)
+					YieldProcessor();
+				FrameTiming::AddWaitMs(sleepMs);
+			}
+
+			void Entered()
+			{
+				if (t_renderThread)
+					g_entered = Clock::now();
+			}
 		}
 
 		// Main::SetActive's flag (Main +0x13), published by its writer for the render thread.
@@ -586,9 +586,10 @@ namespace RenderGraph::Engine::Native::RenderThread
 			FrameTiming::AddWaitMs(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paceStart).count());
 		}
 		// Reflex's sleep paces renders (the frame limit, low-latency mode) and comes before the adoption, so the render takes the newest
-		// snapshot when it wakes.
+		// snapshot when it wakes. Other limiters' waits, moved here from End, come first: Reflex marks the frame's start after its sleep.
 		if (t_renderThread) {
 			const StallProbe::RenderScope probe(StallProbe::RenderPart::Reflex);
+			EndWait::Sleep();
 			Streamline::GetSingleton()->ReflexSleepRender();
 		}
 		// A deactivated game (Main::SetActive(false), which bAlwaysActive prevents) draws nothing: the engine's message loop skips
@@ -663,6 +664,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 				Scaleform::ReplaySnapshotUi(*snapshot);
 			part.emplace(StallProbe::RenderPart::End);
 			PresentHooks::Adopt();
+			EndWait::Entered();
 			end(renderer);
 			release(renderer);
 		} else {
@@ -671,9 +673,9 @@ namespace RenderGraph::Engine::Native::RenderThread
 			PresentHooks::Adopt();
 			// Renderer::End without the lock. Its body touches only render-owned memory: its frame timer, bLockFramerate's wait, the
 			// present through CS's Present hook and the frame flag Begin set. The frame counter's increment is removed (SideEffects).
-			// While Reflex paces, EndWithoutWaits runs the body without the waits after the record.
-			if (!EndWithoutWaits(renderer))
-				end(renderer);
+			// It is always the engine's own, so other plugins' hooks anywhere in it run. EndWait moves what they wait there.
+			EndWait::Entered();
+			end(renderer);
 		}
 		part.reset();
 		const auto ended = std::chrono::steady_clock::now();
@@ -801,6 +803,17 @@ namespace RenderGraph::Engine::Native::RenderThread
 	bool OnRenderThread()
 	{
 		return t_renderThread;
+	}
+
+	void NotePresentEntered()
+	{
+		if (!t_renderThread || EndWait::g_entered == EndWait::Clock::time_point{})
+			return;
+		const auto entered = std::exchange(EndWait::g_entered, {});
+		const double waitMs = std::chrono::duration<double, std::milli>(EndWait::Clock::now() - entered).count();
+		TracyPlot("CS.Native.EndWaitMs", waitMs);
+		if (EndWait::On())
+			EndWait::g_mover.OnFrame(waitMs);
 	}
 
 	bool InRoutedRender()

@@ -21,7 +21,8 @@
  * the engine's context (ImGui menus through imgui_impl_dx11: Open Animation Replacer, PGLite, dMenu, Detection Meter) would draw
  * nothing. A call from code outside CS and the game goes to a DXVK deferred context of the calling thread instead, with handle
  * arguments unwrapped, and stays out of the engine's binds. Each list starts with CS's overlay target bound, and a handle render
- * target (the engine's) is replaced by it, so a plugin that draws on whatever is bound draws on the overlay. Plugins that take the
+ * target (the engine's) is replaced by it, so a plugin that draws on whatever is bound draws on the overlay. The render targets and
+ * viewports a plugin asks for are its list's too: the engine may have none bound, or a smaller viewport. Plugins that take the
  * device and context in a hook on device creation get the handles too: guest mode wraps them inside device creation (Hooks.cpp).
  *
  * A thread's list ends at its frame boundary: its present (the render thread, a loading screen's thread) or the game update's end

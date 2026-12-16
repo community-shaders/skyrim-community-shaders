@@ -22,6 +22,13 @@ namespace RenderGraph::Engine::Tripwire
 	/** @brief Whether the engine's device and context pointers hold guest or native handles. Ports gate their installs on it. */
 	bool GuestContextInstalled();
 
+	/**
+	 * @brief Guest mode, after InstallGuestDevice: an SKSE plugin that asks DXVK's swap chain for its device gets the engine's handle,
+	 * so its draws reach ForeignDraws. On DXVK's own device they would go under the frame copy. CS, Streamline and overlays injected
+	 * from elsewhere, which draw in the present after that copy, keep DXVK's. Nothing in other modes.
+	 */
+	void InstallGuestSwapChain(IDXGISwapChain* a_swapChain);
+
 	/** @brief The engine's device: its guest or native handle, or null before it is installed. Any thread. */
 	ID3D11Device* EngineDevice();
 

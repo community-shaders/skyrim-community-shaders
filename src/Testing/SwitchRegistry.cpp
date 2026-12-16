@@ -122,6 +122,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_MOTION_INTERP", .key = "cs.motion_interp", .type = Bool, .defaultValue = "1", .kind = Feature, .description = "Overrides the Motion Interpolation setting (Advanced, Simulation Lane) when set: 0 draws every source at its newest sample, 1 blends the camera, bodies, lights, grass bodies and texture transforms to presentation time (Snapshot/PresentationClock.h). Unset: the setting decides (on by default). Native only" },
 			{ .name = "CS_NATIVE_D3D11" },
 			{ .name = "CS_NATIVE_INACTIVE_PACE", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: native's render thread keeps rendering at full rate while the game is deactivated (Main::SetActive(false)) instead of once every 50 ms, as the engine's loop passes" },
+			{ .name = "CS_NATIVE_MOVE_END_WAIT", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: a frame-rate limiter another plugin runs inside Renderer::End (SSE Display Tweaks) holds native's recorded frames there, instead of the render thread sleeping that long before the next frame" },
 			{ .name = "CS_NVPERF_BASELINE" },
 			{ .name = "CS_NVPERF_HALF_WIDTH" },
 			{ .name = "CS_NVPERF_LABEL" },

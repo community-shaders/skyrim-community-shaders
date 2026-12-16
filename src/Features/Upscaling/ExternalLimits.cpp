@@ -4,6 +4,7 @@
 #include "Features/Upscaling/Streamline.h"
 #include "Utils/Switches.h"
 #include "Snapshot/EngineReads.h"
+#include "RenderGraph/Engine/Native/RenderThread.h"
 
 #include <charconv>
 #include <filesystem>
@@ -51,6 +52,7 @@ namespace ExternalLimits
 		struct Limits
 		{
 			double rendered = 0.0;
+			bool displayTweaks = false;   // the limit is Display Tweaks' own
 			RE::Setting* lock = nullptr;  // bLockFramerate, while CS still has to turn it off
 		};
 
@@ -60,7 +62,8 @@ namespace ExternalLimits
 			if (Compat::IsLoaded(Compat::Mod::DisplayTweaks)) {
 				// Display Tweaks turns bLockFramerate off itself and limits in its Present replacement.
 				limits.rendered = DisplayTweaksLimit();
-				logger::info("[Pacing] SSE Display Tweaks' FramerateLimit: {:.1f} fps; Reflex takes it as a limit where it paces", limits.rendered);
+				limits.displayTweaks = true;
+				logger::info("[Pacing] SSE Display Tweaks' FramerateLimit: {:.1f} fps; Reflex takes it as a limit where the main thread renders", limits.rendered);
 			} else if (auto* lock = CS_ENGINE_READ(Ini, Other, RE::GetINISetting("bLockFramerate:Display")); lock && lock->GetBool()) {
 				limits.rendered = kEngineLockFps;
 				limits.lock = lock;
@@ -90,6 +93,10 @@ namespace ExternalLimits
 			g_csHoldsLock.store(false, std::memory_order_release);
 			logger::info("[Pacing] Reflex holds the engine lock's {:.1f} fps from here on", s_limits.rendered);
 		}
+		// Native's render thread moves Display Tweaks' wait ahead of the frame itself. A second limiter at the same rate would drift
+		// against it.
+		if (s_limits.displayTweaks && RenderGraph::Engine::Native::RenderThread::Running())
+			return 0.0;
 		return s_limits.rendered;
 	}
 

@@ -2600,6 +2600,8 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::OMGetRenderTargets(UINT a_count, ID3D11RenderTargetView** a_views, ID3D11DepthStencilView** a_depth)
 	{
+		// Another plugin's draws go to its thread's deferred context, so the target it would save or draw on is the one bound there.
+		TW_FOREIGN(OMGetRenderTargets, OMGetRenderTargets(a_count, a_views, a_depth));
 		Load(bindings.rtvs, 0, a_count, a_views);
 		std::lock_guard guard(bindings.lock);
 		if (a_depth) {
@@ -2683,6 +2685,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::RSGetViewports(UINT* a_count, D3D11_VIEWPORT* a_viewports)
 	{
+		TW_FOREIGN(RSGetViewports, RSGetViewports(a_count, a_viewports));
 		std::lock_guard guard(bindings.lock);
 		if (!a_count)
 			return;

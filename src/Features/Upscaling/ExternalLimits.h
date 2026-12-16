@@ -7,10 +7,13 @@
  * one that busy-waits to its FramerateLimit first. Both wait after the frame is recorded,
  * on CS's render thread in native mode and on the main thread otherwise, on top of Reflex's sleep before the frame. When Reflex
  * paces, CS takes their limit as its own: bLockFramerate goes off, and Display Tweaks' limit joins Reflex's, so its own wait finds
- * the frame already late and returns at once. Without Reflex, Display Tweaks' wait stays the limiter: it measures from its own
- * last wait, so CS's present work counts toward its interval. The engine's lock does not: it measures from the moment the last
- * Present returned, so CS's work inside the Present hook adds to every frame (16.4 ms of lock plus ~3.5 ms of present work held
- * 50 fps, not 61). Without Reflex, CS therefore turns bLockFramerate off as well and holds the same interval itself at the Present
+ * the frame already late and returns at once. With native's render thread, Reflex does not take Display Tweaks' limit: the wait is
+ * measured and moved to before the frame, with or without Reflex (EndWaitMover).
+ *
+ * Without either, Display Tweaks' wait stays the limiter: it measures from its own last wait, so CS's present work counts toward
+ * its interval. The engine's lock does not: it measures from the moment the last Present returned, so CS's work inside the Present
+ * hook adds to every frame (16.4 ms of lock plus ~3.5 ms of present work held 50 fps, not 61). Without Reflex, CS therefore turns
+ * bLockFramerate off as well and holds the same interval itself at the Present
  * hook's entry, where the engine's wait ended, measured from one Present call to the next (WaitAtPresent).
  */
 namespace ExternalLimits

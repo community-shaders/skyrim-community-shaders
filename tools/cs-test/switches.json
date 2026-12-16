@@ -1280,6 +1280,16 @@
 			"description": "0: native's render thread keeps rendering at full rate while the game is deactivated (Main::SetActive(false)) instead of once every 50 ms, as the engine's loop passes"
 		},
 		{
+			"name": "CS_NATIVE_MOVE_END_WAIT",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: a frame-rate limiter another plugin runs inside Renderer::End (SSE Display Tweaks) holds native's recorded frames there, instead of the render thread sleeping that long before the next frame"
+		},
+		{
 			"name": "CS_NVPERF_BASELINE",
 			"key": "",
 			"type": "string",

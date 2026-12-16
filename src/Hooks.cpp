@@ -597,6 +597,7 @@ struct IDXGISwapChain_Present
 		// work below counts toward the interval. The engine's own wait ended where this one sits.
 		if (const auto waited = ExternalLimits::WaitAtPresent(); waited.count() > 0)
 			FrameTiming::AddWaitMs(std::chrono::duration<double, std::milli>(waited).count());
+		RenderGraph::Engine::Native::RenderThread::NotePresentEntered();
 		// Nsight Perf passes span one frame's rendering: ended before the overlay and Present, begun after.
 		GpuCounters::OnPresentBegin();
 		// A feature or the engine writing a target field is fatal in graph modes.
@@ -1222,6 +1223,7 @@ namespace Hooks
 			// IDXGISwapChain_Present is installed last so it sits above SwapChainPresentBottom and fires first of the two.
 			HDRDisplay::InstallSwapChainPresentHooks(globals::d3d::swapChain, originalPresent);
 			stl::detour_vfunc<8, IDXGISwapChain_Present>(globals::d3d::swapChain, originalPresent);
+			RenderGraph::Engine::Tripwire::InstallGuestSwapChain(globals::d3d::swapChain);
 
 			auto shaderCache = globals::shaderCache;
 			if (shaderCache->IsDump()) {

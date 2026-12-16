@@ -72,6 +72,7 @@ Load check: with CS off, the 2026-12-02 runs (`C:\Modding\CS-AB\runs\1202-0528*-
 | SKSE Menu Framework | 3.24 | SKSE Menu Framework 120352 3.24 | Compat - SKSE Menu Framework | - | not run with CS off | imgui |
 | OBody NG | 5.3.1 | OBody NG 77016 5.3.1 | Compat - OBody NG | OBody.esp | not run with CS off | imgui |
 | Wheeler | 1.2 | Wheeler-97345-1-2 | Compat - Wheeler | - | not run with CS off | imgui |
+| Improved Alternate Conversation Camera | 1.2.0 (AE) | Improved Alternate Conversation Camera AE 68210 1.2.0 | Compat - Improved Alternate Conversation Camera | ImprovedAlternateConversationCamera.esp | not run with CS off | conversation-camera |
 | Simple Wearable Lanterns | Remastered v1 | Simple Wearable Lanterns - Remastered-132196 | Compat - Simple Wearable Lanterns | QwibNewLanterns.esp | plugin loads | render |
 | DynDOLOD DLL | 2.45 (SKSE plugin for 1.6.1170) + scripts 2.82 | DynDOLOD DLL SE - SKSE64 Plugin - SSE 1.6.1170, DynDOLOD DLL SE - Scripts | Compat - DynDOLOD DLL | - | loads (idle: no DynDOLOD output installed) | render |
 | SkyLine | 1.5.1 | SkyLine 197611 1.5.1 | SkyLine (disabled; turned on by hand) | - | not run | render |
@@ -267,6 +268,20 @@ missing from guest's shot in the render batch, before ForeignDraws. Where each d
 - All of them read keys at the device poll's input dispatch (67315 / 68617 +0x7B), and take the device, context and swap chain
   from the renderer after the engine's D3D init (75595 / 77226).
 - Detection Meter and SmoothCam's Present-hook draws were not rerun after ForeignDraws.
+
+Config `compat-conversation-camera` (Improved Alternate Conversation Camera, a conversation with Belethor). The mod draws two black
+letterbox bars from a hook inside Renderer::End, just before the Present call (77246 +0x95), with the device it asks the swap chain
+for and the render target and viewport it asks the context for on its first frame. It shows a message box every frame when
+`GetDevice` fails; `bLetterBox=0` in its INI turns the drawing off. The bars and the camera work in native Vulkan with and without
+Reflex (2026-12-15: `1215-232416-*-reflex4`, `1215-232711-*-a-noreflex`). Native D3D12 and guest were not run.
+
+- A plugin's `OMGetRenderTargets` and `RSGetViewports` answer from its thread's deferred context: the overlay target and its size,
+  unless it bound others. The engine's own binds may be empty in native.
+- Native always runs the engine's Renderer::End, so a plugin's hook anywhere inside it runs.
+  A frame-rate limiter another plugin runs there (SSE Display Tweaks) would hold a frame that is already recorded. The render
+  thread measures the time from End's entry to CS's Present hook and sleeps that long before the next frame instead
+  (`EndWaitMover`; `CS_NATIVE_MOVE_END_WAIT=0` turns it off). It does not look for the limiter or read its rate.
+- In guest, an SKSE plugin that asks DXVK's swap chain for its device gets the engine's handle (`InstallGuestSwapChain`).
 
 ## Findings
 

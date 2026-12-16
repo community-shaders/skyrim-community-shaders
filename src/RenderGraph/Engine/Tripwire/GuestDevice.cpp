@@ -5,10 +5,13 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Mode.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "Utils/Switches.h"
 
 #include <atomic>
+#include <filesystem>
+#include <intrin.h>
 
 namespace RenderGraph::Engine::Tripwire
 {
@@ -34,6 +37,33 @@ namespace RenderGraph::Engine::Tripwire
 							"cannot run without them. Set CS_ORG=0 to play without the render graph.",
 					a_why));
 		}
+
+		/** @brief Whether a_address is in a DLL directly in SKSE/Plugins. CS's Streamline and DXVK are in folders below it. */
+		bool InSksePlugin(const void* a_address)
+		{
+			HMODULE module = nullptr;
+			wchar_t path[MAX_PATH]{};
+			if (!::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+					static_cast<LPCWSTR>(a_address), &module))
+				return false;
+			const auto length = ::GetModuleFileNameW(module, path, MAX_PATH);
+			if (!length || length == MAX_PATH)
+				return false;
+			const auto folder = std::filesystem::path(path).parent_path();
+			return _wcsicmp(folder.filename().c_str(), L"Plugins") == 0 && _wcsicmp(folder.parent_path().filename().c_str(), L"SKSE") == 0;
+		}
+
+		struct SwapChainGetDevice
+		{
+			static HRESULT STDMETHODCALLTYPE thunk(IDXGISwapChain* a_this, REFIID a_riid, void** a_out)
+			{
+				const void* const caller = _ReturnAddress();
+				if (auto* const device = EngineDevice(); device && a_this == globals::d3d::swapChain && InSksePlugin(caller) && ForeignDraws::IsForeign(caller))
+					return device->QueryInterface(a_riid, a_out);
+				return func(a_this, a_riid, a_out);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 	}
 
 	void InstallGuestDevice()
@@ -74,6 +104,12 @@ namespace RenderGraph::Engine::Tripwire
 			"[ORG] tripwire guest: the engine's device and immediate context are wrapping handles (device global, context global, "
 			"RendererData +0x38/+0x40); CS keeps DXVK's own ({} / {})",
 			static_cast<const void*>(device), static_cast<const void*>(context));
+	}
+
+	void InstallGuestSwapChain(IDXGISwapChain* a_swapChain)
+	{
+		if (::RenderGraph::Mode::Guest() && a_swapChain && EngineDevice())
+			stl::detour_vfunc<7, SwapChainGetDevice>(a_swapChain);
 	}
 
 	void InstallNativeDevice(ID3D11Device* a_device, ID3D11DeviceContext* a_context)

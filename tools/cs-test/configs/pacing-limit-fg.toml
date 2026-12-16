@@ -1,0 +1,120 @@
+# pacing-limit with DLSS-G at 2x and SSE Display Tweaks' limit at 60 rendered fps: the limiter holds rendered frames, and DLSS-G
+# presents two for each. NVIDIA RTX 40 and later, with the window in the foreground. Read stall-renders.csv (r.reflex holds the wait
+# moved ahead of the frame, r.end what is left of it) and the "[Streamline] DLSS-G status" line.
+# Compose it with a mode: native-vulkan+pacing-limit-fg, native-d3d12+pacing-limit-fg.
+extends = ["base"]
+
+[run]
+timing = true
+timeout_s = 300
+exclusive = true
+presents = true
+
+[cs]
+stall_probe = true
+
+[env]
+CS_REFLEX_REPORT = "1"
+CS_UPSCALE_UNFOCUSED = "1"     # the game may be refused the focus; minimized still suspends frame generation
+
+# The graph modes' hudless breaks with the fog's volumetric fog on.
+[features]
+ExponentialHeightFog = false
+
+[game]
+uncapped = true
+data_files = ["dt-limit60"]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "fg"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 15
+do = "mark"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "turn"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "look"
+arg = "15"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "look"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["end"]

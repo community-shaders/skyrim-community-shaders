@@ -1,0 +1,92 @@
+# Improved Alternate Conversation Camera: its letterbox during a conversation, two black bars drawn in its hook just before
+# Renderer::End's Present call, with the render target and viewport it saved from the context on its first frame. "talk" must show
+# the bars at the top and bottom, and "after" neither. The presented shot is of the window in guest, where the ordinary shot is
+# taken before the overlays. In native it is of the plugins' overlay alone, and is not written (the run fails) when none drew.
+# Compose it with a mode: native-vulkan, native-d3d12, guest or d3d11 +compat-conversation-camera.
+extends = ["base"]
+
+[run]
+timeout_s = 360
+
+[game]
+mods_on = ["Compat - Improved Alternate Conversation Camera"]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The save's guards are fighting the player and would follow through the coc: nobody talks to a player in combat.
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.paycrimegold 0 0 267ea"
+
+# A merchant always has a dialogue menu; most people only say a line.
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "console"
+arg = "coc WhiterunBelethorsGeneralGoods"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 12
+do = "shot"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "talk"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "shot"
+arg = "talk"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "talk-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Dialogue Menu=hide"
+
+# The bars slide out, and the person's line ends.
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 6
+do = "shot"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["before", "talk", "talk-presented", "after"]
