@@ -124,7 +124,8 @@ namespace DCLF::Scene
 				bool named = false;
 				for (std::uint32_t i = 0; i < held.snapshot.textureCount; ++i) {
 					auto& field = held.snapshot.textures[i];
-					if (field.view || held.snapshot.At<const void*>(field.offset) != a_loaded.texture)
+					const bool stale = a_loaded.replaced && held.sequence < a_loaded.sequence;
+					if ((field.view && !stale) || held.snapshot.At<const void*>(field.offset) != a_loaded.texture)
 						continue;
 					field.view = a_loaded.view.get();
 					held.views[i] = a_loaded.view;

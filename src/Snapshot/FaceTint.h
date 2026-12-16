@@ -27,6 +27,8 @@ struct ID3D11Texture2D;
 *   done. UpdatePending gave the head a new texture; a bake fills the one the head has, because Drawcall Limit Fix keeps the
 *   view a face material named when it was captured. A head without a usable texture (one another plugin made, say) is given a
 *   new one from CreateRenderTexture with a warning, and Drawcall Limit Fix captures again the player's materials that name it.
+*   The race menu's jobs have no head: the engine's face then reads kPLAYER_FACEGEN_TINT itself. Here the player's face material gets
+*   one texture of its own, and is captured again once its bake is done.
 * - Render half, at each world frame's start. The head's texture starts as zeros (the native device zeroes a texture made without
 *   contents, as D3D11 drivers and DXVK do). One bake at a time is drawn as the face tint step (ImageSpace::StageFaceTint). The next world frame copies
 *   kPLAYER_FACEGEN_TINT into the head's texture, once the step's stage has been submitted, and reports it done. No engine call.
@@ -36,6 +38,9 @@ struct ID3D11Texture2D;
 */
 namespace Snapshot::FaceTint
 {
+	/** @brief The engine's name (SE and AE) for the texture it points the player's face material at on a race menu tint change. */
+	inline constexpr const char* kPlayerFaceTint = "Player face tint";
+
 	/** @brief One queued job's bake. Made and let go on the main thread; the render side reads it through the adopted snapshot. */
 	struct Bake
 	{
@@ -49,6 +54,8 @@ namespace Snapshot::FaceTint
 		std::array<ID3D11ShaderResourceView*, 16> views{};     // their views (unwrapped), null for an unset or depth slot
 		RenderGraph::Engine::ImageSpace::TintRows rows;        // ISAlphaBlend's pixel rows from the job's param
 		EngineRef head;                                        // the head's NiSourceTexture, which keeps its texture alive
+		// The same texture when the job had no head: the race menu's bake of the player's face, whose material is captured again when done.
+		RE::NiPointer<RE::NiSourceTexture> playerFace;
 		// The head's texture (unwrapped), the result, and kPLAYER_FACEGEN_TINT's texture (unwrapped). Each holds a reference: the
 		// render side copies between them a frame or more after the capture, and a released handle can name another texture by then.
 		winrt::com_ptr<ID3D11Texture2D> destination;
@@ -76,7 +83,7 @@ namespace Snapshot::FaceTint
 
 	/**
 	* @brief The heads (NiSourceTextures) of the engine's queued tint jobs, read under the queue's lock. Any mode. Guest's Drawcall Limit
-	* Fix reads them before UpdatePending gives those heads new textures.
+	* Fix reads them before UpdatePending gives those heads new textures. A job with no head, as the race menu queues, gives a null.
 	*/
 	std::vector<RE::NiPointer<RE::NiSourceTexture>> QueuedHeads();
 }

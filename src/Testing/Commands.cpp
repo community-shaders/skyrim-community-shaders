@@ -1970,6 +1970,241 @@ namespace Testing
 				});
 				return true;
 			});
+			// "player-tint": hair=<rrggbb>, skin=<aarrggbb> or update. The colours as RaceMenu's sliders set them (racemenu.psc): hair through
+			// its own colour form and Game.UpdateHairColor, skin through the skin tone mask (type 6) and Game.UpdateTintMaskColors. "update" is
+			// what it does after a preset load: both calls, then the player's 3D is made again.
+			RegisterCommand("player-tint", [](const std::string& a_arg, std::string& a_error) {
+				const bool hair = a_arg.starts_with("hair="), skin = a_arg.starts_with("skin=");
+				if (!hair && !skin && a_arg != "update") {
+					a_error = fmt::format("'{}' is not hair=<rrggbb>, skin=<aarrggbb> or update", a_arg);
+					return false;
+				}
+				const auto argb = hair || skin ? static_cast<std::uint32_t>(std::strtoul(a_arg.c_str() + 5, nullptr, 16)) : 0u;
+				AddTask([hair, skin, argb] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* base = player ? player->GetActorBase() : nullptr;
+					auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+					if (!base || !vm)
+						return;
+					RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+					if (hair) {
+						auto* handler = RE::TESDataHandler::GetSingleton();
+						auto* form = handler ? handler->LookupForm<RE::BGSColorForm>(0x801, "RaceMenu.esp") : nullptr;
+						if (!form) {
+							logger::info("[TEST] player-tint: no colour form 801 in RaceMenu.esp");
+							return;
+						}
+						form->color = RE::Color(static_cast<std::uint8_t>(argb >> 16), static_cast<std::uint8_t>(argb >> 8), static_cast<std::uint8_t>(argb), 0);
+						base->SetHairColor(form);
+					} else if (skin) {
+						vm->DispatchStaticCall("Game", "SetTintMaskColor", RE::MakeFunctionArguments(static_cast<std::int32_t>(argb), std::int32_t(6), std::int32_t(0)), none);
+					}
+					if (!skin)
+						vm->DispatchStaticCall("Game", "UpdateHairColor", RE::MakeFunctionArguments(), none);
+					if (!hair)
+						vm->DispatchStaticCall("Game", "UpdateTintMaskColors", RE::MakeFunctionArguments(), none);
+					if (!hair && !skin)
+						player->DoReset3D(true);
+					logger::info("[TEST] player-tint: {} {:08X}", hair ? "hair" : skin ? "skin" : "update", argb);
+				});
+				return true;
+			});
+			// "overlay-player": <node>,<texture>[,<alpha>], a RaceMenu overlay painted on the player through skee's node overrides: the
+			// diffuse (key 9, index 0), white tint (key 7) and alpha (key 8) of an overlay shape such as "Body [Ovl0]", as the menu sets them.
+			RegisterCommand("overlay-player", [](const std::string& a_arg, std::string& a_error) {
+				char node[64]{};
+				char texture[260]{};
+				float alpha = 1.0f;
+				if (std::sscanf(a_arg.c_str(), "%63[^,],%259[^,],%f", node, texture, &alpha) < 2) {
+					a_error = fmt::format("'{}' is not <node>,<texture>[,<alpha>]", a_arg);
+					return false;
+				}
+				AddTask([nodeName = std::string(node), texturePath = std::string(texture), alpha] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+					auto* base = player ? player->GetActorBase() : nullptr;
+					if (!player || !vm || !base)
+						return;
+					const bool female = base->GetSex() == RE::SEX::kFemale;
+					RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+					RE::TESObjectREFR* reference = player;
+					const bool tex = vm->DispatchStaticCall("NiOverride", "AddNodeOverrideString",
+						RE::MakeFunctionArguments(std::move(reference), bool(female), RE::BSFixedString(nodeName), std::int32_t(9), std::int32_t(0),
+							RE::BSFixedString(texturePath), true),
+						none);
+					reference = player;
+					vm->DispatchStaticCall("NiOverride", "AddNodeOverrideInt",
+						RE::MakeFunctionArguments(std::move(reference), bool(female), RE::BSFixedString(nodeName), std::int32_t(7), std::int32_t(-1), std::int32_t(0xFFFFFF), true),
+						none);
+					reference = player;
+					vm->DispatchStaticCall("NiOverride", "AddNodeOverrideFloat",
+						RE::MakeFunctionArguments(std::move(reference), bool(female), RE::BSFixedString(nodeName), std::int32_t(8), std::int32_t(-1), float(alpha), true),
+						none);
+					logger::info("[TEST] overlay-player: {} = {} (alpha {}): AddNodeOverrideString {}", nodeName, texturePath, alpha, tex ? "queued" : "not found");
+				});
+				return true;
+			});
+			// "npc-alpha": <n>,<alpha>, Actor::SetAlpha on the n-th nearest actor in the player's cell.
+			RegisterCommand("npc-alpha", [](const std::string& a_arg, std::string&) {
+				const auto index = static_cast<std::size_t>(std::strtoul(a_arg.c_str(), nullptr, 10));
+				const auto comma = a_arg.find(',');
+				const float alpha = comma == std::string::npos ? 1.0f : std::strtof(a_arg.c_str() + comma + 1, nullptr);
+				AddTask([index, alpha] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* actor = NearestActor(index, [&](RE::Actor& a_actor) { return player && a_actor.GetParentCell() == player->GetParentCell(); }).first;
+					if (actor) {
+						actor->SetAlpha(alpha);
+						logger::info("[TEST] npc-alpha: {} ({:08X}) set to {}", actor->GetDisplayFullName(), actor->GetFormID(), alpha);
+					}
+				});
+				return true;
+			});
+			// "shot-ui": a capture as the menu's button takes it, of the next frame's clean scene, into the user's screenshot folder.
+			RegisterCommand("shot-ui", [](const std::string&, std::string&) {
+				globals::features::screenshotFeature.captureRequested = true;
+				return true;
+			});
+			// "cs-menu": open|close, Community Shaders' own menu. font=<px> sets a fixed font size (a font reload) and font=saved puts the
+			// saved size back, so closing the menu saves the user's settings unchanged. Each acts at the next ImGui frame's start, as
+			// the menu's own input does.
+			RegisterCommand("cs-menu", [](const std::string& a_arg, std::string& a_error) {
+				static std::optional<std::pair<bool, float>> savedFont;
+				auto* menu = Menu::GetSingleton();
+				if (a_arg == "open" || a_arg == "close") {
+					menu->RequestOpen(a_arg == "open");
+				} else if (a_arg == "font=saved") {
+					menu->PostUiTask([menu] {
+						if (savedFont)
+							std::tie(menu->GetSettings().UseResolutionFont, menu->GetSettings().Theme.FontSize) = *std::exchange(savedFont, std::nullopt);
+					});
+				} else if (a_arg.starts_with("font=")) {
+					menu->PostUiTask([menu, size = std::strtof(a_arg.c_str() + 5, nullptr)] {
+						auto& settings = menu->GetSettings();
+						if (!savedFont)
+							savedFont = std::pair{ settings.UseResolutionFont, settings.Theme.FontSize };
+						settings.UseResolutionFont = false;
+						settings.Theme.FontSize = size;
+					});
+				} else {
+					a_error = "cs-menu takes open, close, font=<px> or font=saved";
+					return false;
+				}
+				return true;
+			});
+			// "cs-editor": open|close, the CS Editor with its viewport window shown. It acts in the next ImGui frame, as the hotkey does.
+			RegisterCommand("cs-editor", [](const std::string& a_arg, std::string& a_error) {
+				if (a_arg != "open" && a_arg != "close") {
+					a_error = "cs-editor takes open or close";
+					return false;
+				}
+				Menu::GetSingleton()->PostUiTask([open = a_arg == "open"] {
+					auto* editor = EditorWindow::GetSingleton();
+					if (open)
+						editor->settings.showViewport = true;
+					if (editor->open != open)
+						globals::features::csEditor.ToggleEditorWindow();
+					if (editor->open != open)
+						logger::error("[TEST] cs-editor: the editor did not {}", open ? "open" : "close");
+				});
+				return true;
+			});
+			// "cs-ui": an action taken as the CS menu's and editor's widgets take it, inside the next ImGui frame, so its engine writes
+			// go through the game-thread queue: setting <ShortName>.<key>=<JSON>, hour=<h>, timescale=<x>, pause, resume,
+			// lock=<weather editor id or hex form id>, unlock. Check the result with "cs-ui-expect" a few frames later.
+			RegisterCommand("cs-ui", [](const std::string& a_arg, std::string& a_error) {
+				auto* menu = Menu::GetSingleton();
+				auto* editor = EditorWindow::GetSingleton();
+				float value = 0.0f;
+				if (a_arg.starts_with("setting ")) {
+					menu->PostUiTask([line = a_arg.substr(8)] {
+						std::string error;
+						if (!SetSetting(line, error))
+							logger::error("[TEST] cs-ui setting {}: {}", line, error);
+					});
+				} else if (std::sscanf(a_arg.c_str(), "hour=%f", &value) == 1) {
+					menu->PostUiTask([editor, value] { editor->SetGameHour(value); });
+				} else if (std::sscanf(a_arg.c_str(), "timescale=%f", &value) == 1) {
+					menu->PostUiTask([editor, value] { editor->SetTimeScale(value); });
+				} else if (a_arg == "pause" || a_arg == "resume") {
+					menu->PostUiTask([editor, pause = a_arg == "pause"] { pause ? editor->PauseTime() : editor->ResumeTime(); });
+				} else if (a_arg.starts_with("lock=")) {
+					auto* weather = FindWeather(a_arg.substr(5), a_error);
+					if (!weather)
+						return false;
+					menu->PostUiTask([editor, weather] { editor->LockWeatherForUser(weather); });
+				} else if (a_arg == "unlock") {
+					menu->PostUiTask([editor] { editor->ReleaseUserWeatherLock(); });
+				} else {
+					a_error = "cs-ui takes setting <ShortName>.<key>=<JSON>, hour=<h>, timescale=<x>, pause, resume, lock=<weather> or unlock";
+					return false;
+				}
+				logger::info("[TEST] cs-ui {}: queued for the ImGui frame", a_arg);
+				return true;
+			});
+			// "cs-ui-expect": fails unless the game state is as a "cs-ui" action left it: hour=<h> (within 0.05), timescale=<x>,
+			// paused, running, lock=<weather>, unlocked, setting <ShortName>.<key>=<JSON> (the feature's saved value), ui-writes=0
+			// (no engine write from the ImGui frame went around the game-thread queue).
+			RegisterCommand("cs-ui-expect", [](const std::string& a_arg, std::string& a_error) {
+				auto* editor = EditorWindow::GetSingleton();
+				auto calendar = Util::Climate::GetCalendar();
+				auto* sky = CS_ENGINE_READ(Sky, Other, globals::game::sky);
+				float value = 0.0f;
+				std::string seen;
+				bool holds = false;
+				if (std::sscanf(a_arg.c_str(), "hour=%f", &value) == 1) {
+					const float hour = calendar && calendar->gameHour ? calendar->gameHour->value : -1.0f;
+					holds = std::abs(hour - value) < 0.05f;
+					seen = fmt::format("the game hour is {:.3f}", hour);
+				} else if (std::sscanf(a_arg.c_str(), "timescale=%f", &value) == 1) {
+					const float scale = calendar && calendar->timeScale ? calendar->timeScale->value : -1.0f;
+					holds = std::abs(scale - value) < 0.001f;
+					seen = fmt::format("the timescale is {:.3f}", scale);
+				} else if (a_arg == "paused" || a_arg == "running") {
+					const float scale = calendar && calendar->timeScale ? calendar->timeScale->value : -1.0f;
+					holds = (a_arg == "paused") == (editor->IsTimePaused() && scale == 0.0f);
+					seen = fmt::format("time is {} with timescale {:.3f}", editor->IsTimePaused() ? "paused" : "running", scale);
+				} else if (a_arg.starts_with("lock=")) {
+					auto* weather = FindWeather(a_arg.substr(5), a_error);
+					if (!weather)
+						return false;
+					auto* locked = editor->GetLockedWeather();
+					holds = editor->IsWeatherLockedByUser(weather) && sky && sky->currentWeather == weather;
+					seen = fmt::format("the lock holds {:08X}, the sky shows {:08X}", locked ? locked->GetFormID() : 0, sky && sky->currentWeather ? sky->currentWeather->GetFormID() : 0);
+				} else if (a_arg == "unlocked") {
+					holds = !editor->IsWeatherLocked();
+					seen = holds ? "no lock" : "a weather is locked";
+				} else if (a_arg.starts_with("setting ")) {
+					const auto line = a_arg.substr(8);
+					const auto dot = line.find('.');
+					const auto equals = line.find('=');
+					const auto& list = Feature::GetFeatureList();
+					const auto found = dot == std::string::npos || equals == std::string::npos || equals < dot ?
+					                       list.end() :
+					                       std::ranges::find_if(list, [&](Feature* a_feature) { return a_feature && a_feature->GetShortName() == line.substr(0, dot); });
+					if (found == list.end()) {
+						a_error = fmt::format("'{}' is not setting <ShortName>.<key>=<JSON> of a loaded feature", a_arg);
+						return false;
+					}
+					json settings;
+					(*found)->SaveSettings(settings);
+					std::string path;
+					const json* current = FindSettingByKey(settings, line.substr(dot + 1, equals - dot - 1), path);
+					const auto expected = json::parse(line.substr(equals + 1), nullptr, false);
+					holds = current && !expected.is_discarded() && *current == expected;
+					seen = current ? fmt::format("{} is {}", path, current->dump()) : std::string("no such setting");
+				} else if (a_arg == "ui-writes=0") {
+					const auto missed = GameThread::UnsafeWrites();
+					holds = missed == 0;
+					seen = fmt::format("{} engine writes from the ImGui frame or the render side went around GameThread::Write", missed);
+				} else {
+					a_error = "cs-ui-expect takes hour=<h>, timescale=<x>, paused, running, lock=<weather>, unlocked, setting <ShortName>.<key>=<JSON> or ui-writes=0";
+					return false;
+				}
+				logger::info("[TEST] cs-ui-expect {}: {} ({})", a_arg, holds ? "holds" : "does not hold", seen);
+				if (!holds)
+					a_error = fmt::format("cs-ui-expect {}: {}", a_arg, seen);
+				return holds;
+			});
 			// "input-state": <label>, logs what decides who gets the player's input: the camera's state, position and forward
 			// direction, the input context stack (13 is the free camera's), the menus open, and how many of PlayerControls' handlers take events. For plugins that change them.
 			RegisterCommand("input-state", [](const std::string& a_arg, std::string&) {

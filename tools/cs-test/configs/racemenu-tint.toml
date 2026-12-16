@@ -1,0 +1,97 @@
+# The player's hair and skin colours changed in the race menu as RaceMenu's sliders do (the "player-tint" step), then its update
+# after a preset load, a shot after each. RaceMenu stores the colours straight into the materials. The hair must turn red, then
+# blue, then green, the head and the body must have one skin colour in every shot, and the shots must match d3d11's.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.removeallitems"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "player-tint"
+arg = "skin=FFC08060"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "showracemenu"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "open"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "player-tint"
+arg = "hair=A01010"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "hair-red"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "player-tint"
+arg = "hair=1010A0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "hair-blue"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "player-tint"
+arg = "skin=FF406080"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "skin"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "player-tint"
+arg = "hair=10A010"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "player-tint"
+arg = "update"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "preset"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["open", "hair-red", "hair-blue", "skin", "preset"]

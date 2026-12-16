@@ -19,8 +19,10 @@ namespace DCLF::MaterialWrites
 	void NoteWritten(const RE::BSShaderMaterial* a_material);
 
 	/**
-	 * @brief Any thread. Each head (a face tint's NiSourceTexture) was given a new renderer texture. A main-thread task captures again
-	 * the player's materials that name one, since their captured views still name the old texture. Does nothing before Install.
+	 * @brief Any thread. Each head (a face tint's NiSourceTexture) was given a new renderer texture. The held captures that name
+	 * one take its new view, and a main-thread task captures again the player's materials that name one, since the material may have
+	 * been pointed at it without a write hook. A null head stands for the player's face in the race menu, whose material names a texture
+	 * called FaceTint::kPlayerFaceTint. Does nothing before Install.
 	 */
 	void NoteFaceTintsReplaced(std::vector<RE::NiPointer<RE::NiSourceTexture>> a_heads);
 
@@ -30,6 +32,7 @@ namespace DCLF::MaterialWrites
 		const void* texture = nullptr;  // the NiSourceTexture, an identity
 		winrt::com_ptr<ID3D11ShaderResourceView> view;
 		std::uint64_t sequence = 0;  // SceneCapture::NextSequence after the store: a capture that missed the view has a lower number
+		bool replaced = false;       // the texture had a view before: a capture with a lower sequence holds the old one
 	};
 	using TextureLoads = RenderGraph::Frame::EventQueue<TextureLoaded, 1024>;
 	/** @brief The watched textures' loads, for the scene work, which gives each held capture that names one its view. */

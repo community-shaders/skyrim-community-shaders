@@ -249,7 +249,8 @@ namespace DCLF::MaterialWrites
 
 		/**
 		 * @brief Captures again every material under a_root that names one of a_textures, whose renderer texture the engine replaced.
-		 * The material's bytes did not change, but the view its texture field resolves to did. Returns how many it found.
+		 * The material's bytes did not change, but the view its texture field resolves to did. A null in a_textures stands for any
+		 * texture named FaceTint::kPlayerFaceTint. Returns how many it found.
 		 */
 		std::uint32_t NoteTexturesReplaced(RE::NiAVObject* a_root, std::span<const RE::NiPointer<RE::NiSourceTexture>> a_textures)
 		{
@@ -263,8 +264,10 @@ namespace DCLF::MaterialWrites
 				if (!material || !MaterialPort::Capture(*material, *snapshot))
 					return RE::BSVisit::BSVisitControl::kContinue;
 				for (std::uint32_t i = 0; i < snapshot->textureCount; ++i) {
-					const void* texture = snapshot->At<const void*>(snapshot->textures[i].offset);
-					if (std::ranges::any_of(a_textures, [&](const auto& a_texture) { return a_texture.get() == texture; })) {
+					const auto* texture = snapshot->At<const RE::NiSourceTexture*>(snapshot->textures[i].offset);
+					if (texture && std::ranges::any_of(a_textures, [&](const auto& a_texture) {
+							return a_texture ? a_texture.get() == texture : texture->name == Snapshot::FaceTint::kPlayerFaceTint;
+						})) {
 						NoteWritten(material);
 						++found;
 						break;
@@ -378,6 +381,17 @@ namespace DCLF::MaterialWrites
 	{
 		if (!installed || a_heads.empty())
 			return;
+		// A head whose 3D is not attached yet is not under the player for the task below, but its material may be captured already.
+		for (const auto& head : a_heads) {
+			if (!head)
+				continue;
+			TextureLoaded loaded;
+			loaded.texture = head.get();
+			loaded.view.copy_from(MaterialPort::ViewOf(head.get()));
+			loaded.sequence = SceneCapture::NextSequence();
+			loaded.replaced = true;
+			textureLoads.Push(std::move(loaded));
+		}
 		auto* tasks = SKSE::GetTaskInterface();
 		if (!tasks)
 			return;

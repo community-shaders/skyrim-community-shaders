@@ -7,6 +7,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameClock.h"
+#include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 #include "RenderGraph/Engine/CodeCheck.h"
 #include "Utils/Runtime.h"
@@ -108,6 +109,42 @@ namespace Snapshot::FaceTint
 		}
 
 		/**
+		* @brief The texture a job with no head draws for, or null. The race menu's tint changes (SE 51521, AE 52396) queue such a job and
+		* point the player's face material at a new NiSourceTexture named kPlayerFaceTint, whose only view is kPLAYER_FACEGEN_TINT's: the
+		* engine's face reads the shared target. In native that target only holds a bake until the next one, so the face gets one texture
+		* of its own, which stays the material's through every later change.
+		*/
+		RE::NiSourceTexture* PlayerFaceTint(std::uint32_t a_width, std::uint32_t a_height)
+		{
+			static RE::NiPointer<RE::NiSourceTexture> kept;
+			auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
+			auto* root = player ? player->Get3D1(false) : nullptr;
+			if (!root)
+				return nullptr;
+			bool found = false;
+			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) {
+				auto* property = a_geometry->GetGeometryRuntimeData().shaderProperty.get();
+				auto* base = property ? property->material : nullptr;
+				if (!base || base->GetFeature() != RE::BSShaderMaterial::Feature::kFaceGen)
+					return RE::BSVisit::BSVisitControl::kContinue;
+				auto* material = static_cast<RE::BSLightingShaderMaterialFacegen*>(base);
+				if (!material->tintTexture || material->tintTexture->name != kPlayerFaceTint)
+					return RE::BSVisit::BSVisitControl::kContinue;
+				if (!kept) {
+					auto* made = reinterpret_cast<RE::BSGraphics::Texture*>(globals::game::renderer->CreateRenderTexture(a_width, a_height));
+					if (!made)
+						RenderGraph::Fatal("face tint", "CreateRenderTexture made no texture for the player's face in the race menu");
+					material->tintTexture->rendererTexture = made;
+					kept = material->tintTexture;
+				} else if (material->tintTexture != kept)
+					material->tintTexture = kept;
+				found = true;
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			return found ? kept.get() : nullptr;
+		}
+
+		/**
 		* @brief A job's bake: its masks, its rows, and the head's own texture as the result. UpdatePending gave the head a new
 		* texture instead, but Drawcall Limit Fix keeps the view a material named when it was captured, so a new texture would
 		* never be drawn and the face would read the empty texture the head was made with.
@@ -119,12 +156,18 @@ namespace Snapshot::FaceTint
 		std::shared_ptr<Bake> MakeBake(std::byte* a_job, std::vector<RE::NiPointer<RE::NiSourceTexture>>& a_replaced)
 		{
 			auto* head = reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(a_job + kJobHead)->get();
-			// UpdatePending draws a job with no head and keeps nothing of it.
+			const auto& properties = RE::BSGraphics::RenderTargetManager::GetSingleton()->GetRenderTargetProperties(RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT);
+			const bool playerFace = !head;
+			if (playerFace)
+				head = PlayerFaceTint(properties.width, properties.height);
+			// Nothing reads the result of a job with no head outside the race menu.
 			if (!head)
 				return nullptr;
 			auto bake = std::make_shared<Bake>();
 			bake->serial = ++GameSide().serial;
 			bake->head = EngineRef(head);
+			if (playerFace)
+				bake->playerFace.reset(head);
 			const auto* masks = reinterpret_cast<const RE::ImageSpaceTexture*>(a_job);
 			for (std::size_t i = 0; i < kJobMasks; ++i) {
 				const auto& mask = masks[i];
@@ -137,7 +180,6 @@ namespace Snapshot::FaceTint
 			}
 			if (const char* why = RenderGraph::Engine::ImageSpace::BuildTintRows(a_job + kJobParam, bake->rows))
 				RenderGraph::Fatal("face tint", fmt::format("a face tint job's rows: {}", why));
-			const auto& properties = RE::BSGraphics::RenderTargetManager::GetSingleton()->GetRenderTargetProperties(RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT);
 			auto* renderer = globals::game::renderer;
 			auto* source = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT].texture;
 			if (!source)
@@ -168,14 +210,18 @@ namespace Snapshot::FaceTint
 			auto& game = GameSide();
 			const auto done = g_done.load(std::memory_order_acquire);
 			std::size_t finished = 0;
-			for (; finished < game.pending.size() && game.pending[finished]->serial <= done; ++finished)
+			std::vector<RE::NiPointer<RE::NiSourceTexture>> replaced;
+			for (; finished < game.pending.size() && game.pending[finished]->serial <= done; ++finished) {
 				logger::info("[Snapshot] face tint bake {} done", game.pending[finished]->serial);
+				// Only now, so the face keeps its last colours until its own texture holds the new ones.
+				if (game.pending[finished]->playerFace)
+					replaced.push_back(game.pending[finished]->playerFace);
+			}
 			game.pending.erase(game.pending.begin(), game.pending.begin() + static_cast<std::ptrdiff_t>(finished));
 
 			// The queue's lock is the one AE 27040 and UpdatePending take; the queue may be filled from loader threads.
 			static REL::Relocation<RE::BSSpinLock*> lock{ REL::RelocationID(515577, 401752) };
 			static REL::Relocation<RE::BSTArray<std::byte*>*> queue{ REL::RelocationID(515574, 401749) };
-			std::vector<RE::NiPointer<RE::NiSourceTexture>> replaced;
 			lock->Lock();
 			for (auto* job : *queue) {
 				if (!job)
@@ -292,8 +338,8 @@ namespace Snapshot::FaceTint
 		std::vector<RE::NiPointer<RE::NiSourceTexture>> heads;
 		lock->Lock();
 		for (auto* job : *queue)
-			if (auto* head = job ? reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(job + kJobHead)->get() : nullptr)
-				heads.emplace_back(head);
+			if (job)
+				heads.emplace_back(reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(job + kJobHead)->get());
 		lock->Unlock();
 		return heads;
 	}
