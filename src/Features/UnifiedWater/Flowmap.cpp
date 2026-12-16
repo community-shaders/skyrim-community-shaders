@@ -85,6 +85,53 @@ bool Flowmap::RegenerateAndLoadFlowmap(bool useMips)
 	return true;
 }
 
+namespace
+{
+	/**
+	 * @brief Whether a DDS file has a readable header and all the pixel data that header promises.
+	 * The engine's loader must only get such a file: when a load fails, CreateTextureFromDDS (SE 75509, AE 77301) still sets the
+	 * reference count of the texture it did not get, and the game crashes.
+	 * @param path The DDS file.
+	 * @return True if the file holds a complete 2D texture.
+	 */
+	bool IsCompleteDDS(const std::filesystem::path& path)
+	{
+		DirectX::TexMetadata meta{};
+		DirectX::DDSMetaData header{};
+		if (const auto hr = DirectX::GetMetadataFromDDSFileEx(path.c_str(), DirectX::DDS_FLAGS_NONE, meta, &header); FAILED(hr)) {
+			logger::warn("[Unified Water] [Flowmap] Can't read the header of {}: hr={:08X}", path.string(), static_cast<uint32_t>(hr));
+			return false;
+		}
+		if (meta.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || meta.arraySize != 1 || !meta.width || !meta.height || !meta.mipLevels) {
+			logger::warn("[Unified Water] [Flowmap] {} is not a single 2D texture", path.string());
+			return false;
+		}
+
+		// "DDS " and its header, then the extended header of a DX10 file.
+		uintmax_t expected = 4 + 124 + (header.IsDX10() ? 20 : 0);
+		for (size_t mip = 0; mip < meta.mipLevels; ++mip) {
+			size_t rowPitch = 0, slicePitch = 0;
+			if (FAILED(DirectX::ComputePitch(meta.format, std::max<size_t>(1, meta.width >> mip), std::max<size_t>(1, meta.height >> mip), rowPitch, slicePitch))) {
+				logger::warn("[Unified Water] [Flowmap] {} has an unsupported format", path.string());
+				return false;
+			}
+			expected += slicePitch;
+		}
+
+		std::error_code ec;
+		const auto size = std::filesystem::file_size(path, ec);
+		if (ec) {
+			logger::warn("[Unified Water] [Flowmap] Can't read the size of {}: {}", path.string(), ec.message());
+			return false;
+		}
+		if (size < expected) {
+			logger::warn("[Unified Water] [Flowmap] {} is incomplete: {} of {} bytes", path.string(), size, expected);
+			return false;
+		}
+		return true;
+	}
+}
+
 bool Flowmap::LoadFlowmap()
 {
 	namespace fs = std::filesystem;
@@ -124,6 +171,10 @@ bool Flowmap::LoadFlowmap()
 		logger::error("[Unified Water] [Flowmap] Invalid file name");
 		return false;
 	}
+
+	LoadWatchdog::SetStep("checking the flowmap file", "file access to Data\\textures\\water\\flowmaps is blocked (mod manager virtual file system or antivirus)");
+	if (!IsCompleteDDS(file.path()))
+		return false;
 
 	auto path = std::format(R"(textures\water\flowmaps\{})", file.path().filename().string().c_str());
 	LoadWatchdog::SetStep("loading the flowmap texture", "the game's texture loader is blocked or the flowmap file is unreadable");
