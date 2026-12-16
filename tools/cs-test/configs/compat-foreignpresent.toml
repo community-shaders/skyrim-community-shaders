@@ -1,0 +1,35 @@
+# Another plugin presenting its own frames from the main thread, as PGLite's Apply does for its progress: the "foreignpresent"
+# command calls the swap chain's Present in a loop there. In native the render thread draws beside the loop, and a present that
+# ended its frame crashed it in the shadow epoch. The run passes when the game is still drawing afterwards.
+# Compose it with a native mode: native-vulkan+compat-foreignpresent, native-d3d12+compat-foreignpresent.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "foreignpresent"
+arg = "1000"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "foreignpresent"
+arg = "1000"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["after"]

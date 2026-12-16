@@ -2444,6 +2444,30 @@ namespace Testing
 				RenderGraph::Engine::Tripwire::ForeignDraws::RequestPresentedShot(directory / (a_arg + ".png"));
 				return true;
 			});
+			// "foreignpresent": <count>, that many direct swap chain presents in a row from the main thread, as a plugin makes that shows
+			// its own progress frames (PGLite's Apply). In native the render thread draws beside them, and none may end its frame.
+			RegisterCommand("foreignpresent", [](const std::string& a_arg, std::string& a_error) {
+				std::uint32_t count = 0;
+				const auto parsed = std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), count);
+				if (parsed.ec != std::errc{} || parsed.ptr != a_arg.data() + a_arg.size() || !count || count > 10000) {
+					a_error = fmt::format("'{}' is not a count from 1 to 10000", a_arg);
+					return false;
+				}
+				AddTask([count] {
+					auto* swapChain = globals::d3d::swapChain;
+					if (!swapChain) {
+						logger::error("[TEST] foreignpresent: no swap chain");
+						return;
+					}
+					const auto start = std::chrono::steady_clock::now();
+					std::uint32_t failed = 0;
+					for (std::uint32_t i = 0; i < count; ++i)
+						failed += FAILED(swapChain->Present(0, 0));
+					logger::info("[TEST] foreignpresent: {} presents from the main thread in {:.0f} ms, {} failed", count,
+						std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), failed);
+				});
+				return true;
+			});
 			// "cursor": <x>,<y>, the menu cursor moved to that fraction of its bounds (MenuCursor::SetPosition, SE 80430 / AE 82542, which
 			// sends the movies a mouse move), with its bounds and the engine's screen size logged. A shot then shows where the cursor
 			// is drawn and what the open menu takes as hovered.

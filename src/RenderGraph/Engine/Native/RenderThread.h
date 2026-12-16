@@ -106,10 +106,26 @@ namespace RenderGraph::Engine::Native::RenderThread
 	bool OnRenderThread();
 
 	/**
+	* @brief Native, at a Present: whether another plugin made it beside the frame the render owner draws. PGLite's Apply does, once per
+	* progress frame, from its redirect of DrawFrame's interface call. It ends no frame: a frame end there would reset the state the
+	* render thread is drawing with. Any thread.
+	*/
+	bool IsForeignPresent();
+
+	/**
+	* @brief A foreign Present in place of the frame end: the calling thread's D3D11 draws go to the next real present, which this waits
+	* for, so a plugin's loop runs at the render thread's pace. The wait is bounded, as a parked render thread presents nothing.
+	*/
+	void ServeForeignPresent();
+
+	/**
 	 * @brief The Present hook's entry, after CS's own wait there: the time since the render thread entered Renderer::End is what other
 	 * plugins waited before the Present, and moves to before the next frame (EndWaitMover). Nothing on other threads.
 	 */
 	void NotePresentEntered();
+
+	/** @brief The Present hook, after a frame's real present: releases the threads in ServeForeignPresent. */
+	void NotePresented();
 
 	/**
 	* @brief Game thread, the engine's WindowProc asking for a resize (Hooks.cpp). Native never runs the engine's resize. This takes the

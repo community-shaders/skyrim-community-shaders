@@ -9,11 +9,13 @@
 #include "RenderGraph/Engine/Native/EndWaitMover.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "RenderGraph/Engine/Targets/EngineTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "Utils/Switches.h"
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/FrameSnapshot.h"
@@ -84,6 +86,15 @@ namespace RenderGraph::Engine::Native::RenderThread
 			std::array<std::uint64_t, static_cast<std::size_t>(ParkReason::Count)> parksBy{};
 			double parkWaitMs = 0.0, parkWaitMaxMs = 0.0;
 		};
+
+		/** @brief The real presents, for the threads in ServeForeignPresent. */
+		struct Presents
+		{
+			std::mutex mutex;
+			std::condition_variable changed;
+			std::uint64_t count = 0;
+		};
+		Presents& g_presents = *new Presents;  // never destroyed: the render thread runs until the process ends
 
 		Thread& Get()
 		{
@@ -805,6 +816,30 @@ namespace RenderGraph::Engine::Native::RenderThread
 		return t_renderThread;
 	}
 
+	bool IsForeignPresent()
+	{
+		if (!Native::Active() || t_renderThread || t_routedRender)
+			return false;
+		// GameFrame's redirect call is never inside a frame of this thread, even while the render thread is parked. Elsewhere a producer
+		// that presents its own frame has parked the render thread and owns rendering.
+		return t_interfaceRedirect || (Running() && !FrameAnchors::IsRenderOwner());
+	}
+
+	void ServeForeignPresent()
+	{
+		ZoneScopedN("CS.Native.ForeignPresent");
+		static std::once_flag s_logged;
+		std::call_once(s_logged, [] {
+			logger::info("[ORG native] another plugin presents from thread {} beside the render thread: its draws go to the next frame, and the present ends none",
+				::GetCurrentThreadId());
+		});
+		Tripwire::ForeignDraws::EndThreadFrame();
+		auto& presents = g_presents;
+		std::unique_lock lock(presents.mutex);
+		const auto seen = presents.count;
+		presents.changed.wait_for(lock, std::chrono::milliseconds(100), [&] { return presents.count != seen; });
+	}
+
 	void NotePresentEntered()
 	{
 		if (!t_renderThread || EndWait::g_entered == EndWait::Clock::time_point{})
@@ -814,6 +849,17 @@ namespace RenderGraph::Engine::Native::RenderThread
 		TracyPlot("CS.Native.EndWaitMs", waitMs);
 		if (EndWait::On())
 			EndWait::g_mover.OnFrame(waitMs);
+	}
+
+	void NotePresented()
+	{
+		if (!Native::Active())
+			return;
+		{
+			std::lock_guard lock(g_presents.mutex);
+			++g_presents.count;
+		}
+		g_presents.changed.notify_all();
 	}
 
 	bool InRoutedRender()

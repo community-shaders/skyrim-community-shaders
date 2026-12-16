@@ -244,6 +244,9 @@ ImGui frame draws them) and `presentshot` saves the overlay texture alone.
   - A routed native frame runs no Main::DrawFrame, so PGLite's redirect of its interface call never ran. Native's GameFrame
     calls that redirect after the interface's record; Scaleform's DrawInterface hook returns at once inside it
     (`RenderThread::InInterfaceRedirect`). Frames that draw the interface inline call it through the redirect too.
+  - PGLite's Apply shows its progress by calling the swap chain's Present in a loop from inside that redirect, on the main thread,
+    while the render thread draws. Such a present ends no frame (`RenderThread::IsForeignPresent`): the thread's draws go to the
+    render thread's next present, which the call waits for. Config `compat-foreignpresent` makes the same loop without PGLite.
   - A plugin that draws in a Present hook asks the swap chain for its back buffer and makes its own render target view. In
     native, a foreign caller's `GetBuffer` gets the overlay target (`ForeignDraws::NativeBackBuffer`), so its view is one the
     side device can bind. Before, FLICK passed native's back buffer to DXVK and crashed in `CreateRenderTargetView`.
