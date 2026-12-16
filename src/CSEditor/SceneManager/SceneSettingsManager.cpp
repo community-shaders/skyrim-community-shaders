@@ -1101,6 +1101,8 @@ void SceneSettingsManager::ReloadOverwrites()
 		DiscoverWeatherOverwrites();
 	if (locationDataLoaded)
 		DiscoverLocationOverwrites();
+	// A target no active pack supplies anymore has nothing left unless the user authored it.
+	std::erase_if(locationSceneConfigs, [](const auto& item) { return !item.second.userAuthored && item.second.entries.empty(); });
 	RefreshTimeOfDayModes();
 
 	BumpEntryPresentationRevision();

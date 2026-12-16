@@ -4,7 +4,7 @@
 
 void ENBBloom::Execute()
 {
-	// Get common textures for input/output
+	hasOutput = false;
 	auto& textureManager = TextureManager::GetSingleton();
 
 	auto textureHDRTemp = textureManager.GetCommonTexture("TextureBloomTemp");
@@ -23,6 +23,7 @@ void ENBBloom::Execute()
 
 	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), downsampledInputSRV, *textureBloom, *textureHDRTemp);
 
+	hasOutput = executed;
 	if (executed && !inOutput) {
 		textureManager.SwapTextures("TextureBloom", "TextureBloomTemp");
 	}

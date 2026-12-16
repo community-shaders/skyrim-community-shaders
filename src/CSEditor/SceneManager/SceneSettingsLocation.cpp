@@ -127,9 +127,29 @@ const std::vector<SceneSettingsManager::LocationTarget>& SceneSettingsManager::G
 
 std::vector<SceneSettingsManager::LocationTarget> SceneSettingsManager::GetAuthoredLocationTargets() const
 {
+	return CollectLocationTargets(true);
+}
+
+std::vector<SceneSettingsManager::LocationTarget> SceneSettingsManager::GetPresetLocationTargets() const
+{
+	return CollectLocationTargets(false);
+}
+
+size_t SceneSettingsManager::GetPresetLocationCount() const
+{
+	return static_cast<size_t>(std::ranges::count_if(locationSceneConfigs, [](const auto& item) { return !item.second.userAuthored; }));
+}
+
+bool SceneSettingsManager::IsLocationTargetListed(LocationTargetType type, std::string_view formKey) const
+{
+	return FindLocationConfig(type, formKey) != nullptr;
+}
+
+std::vector<SceneSettingsManager::LocationTarget> SceneSettingsManager::CollectLocationTargets(bool authored) const
+{
 	std::vector<LocationTarget> targets;
 	for (const auto& [configKey, config] : locationSceneConfigs) {
-		if (!config.userAuthored)
+		if (config.userAuthored != authored)
 			continue;
 		// formId is left unresolved: an authored target may name content that is not loaded, and
 		// SpidToFormId warns on every miss. Callers that need the live form resolve it themselves.
@@ -226,6 +246,29 @@ SceneSettingsManager::LocationSceneConfig& SceneSettingsManager::EnsureAuthoredL
 		config.editorId = editorId;
 	config.userAuthored = true;
 	return config;
+}
+
+SceneSettingsManager::LocationSceneConfig& SceneSettingsManager::EnsureAuthoredLocationConfig(
+	LocationTargetType type, const std::string& formKey)
+{
+	if (auto* config = FindLocationConfig(type, formKey); config && config->userAuthored)
+		return *config;
+
+	// A preset-only config is dropped when its pack is disabled, leaving the live form as the only identity.
+	const auto& existing = GetLocationConfig(type, formKey);
+	LocationTarget identity{ .name = existing.name, .editorId = existing.editorId, .cocCode = existing.cocCode };
+	if (identity.name.empty() || identity.editorId.empty() || identity.cocCode.empty()) {
+		if (const auto live = ResolveLocationTarget(type, formKey)) {
+			const auto fill = [](std::string& field, const std::string& liveValue) {
+				if (field.empty())
+					field = liveValue;
+			};
+			fill(identity.name, live->name);
+			fill(identity.editorId, live->editorId);
+			fill(identity.cocCode, live->cocCode);
+		}
+	}
+	return EnsureAuthoredLocationConfig(type, formKey, identity.name, identity.cocCode, identity.editorId);
 }
 
 const SceneSettingsManager::LocationSceneConfig& SceneSettingsManager::GetLocationConfig(

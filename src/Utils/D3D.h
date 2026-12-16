@@ -153,6 +153,9 @@ namespace Util
 	 */
 	void ClearShaderCompileFailures();
 
+	/** @brief Counts ClearShaderCompileFailures calls; a change means failed compiles may now succeed. */
+	std::uint64_t GetShaderCompileFailureGeneration();
+
 	/** @brief True for supported float-sampled material formats with continuous alpha, including sRGB aliases; excludes BC1, integer and typeless formats. */
 	bool SupportsMaterialAlpha(DXGI_FORMAT format);
 
