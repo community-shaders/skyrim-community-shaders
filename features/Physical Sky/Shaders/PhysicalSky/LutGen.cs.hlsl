@@ -191,7 +191,7 @@ void rayMarch(
 #	ifdef SKY_TAIL
 		const float3 cloudPosition = curr_pos - float3(0, 0, max(data.zCameraPlanet, data.rPlanet)) +
 		                             FrameBuffer::CameraPosAdjust.xyz;
-		inscatter *= GetDirlightTransmittance(cloudPosition, SampTr, true);
+		inscatter *= SampleCloudTransmittance(cloudPosition, SampTr, true);
 		inscatter += scatterNoPhase * psiMs * GetCloudDiffuseTransmittance(cloudPosition);
 #	elif LUTGEN != 1
 		inscatter += scatterNoPhase * psiMs;

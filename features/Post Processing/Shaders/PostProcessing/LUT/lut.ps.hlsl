@@ -12,7 +12,7 @@ Texture3D<float3> TexLut3D : register(t2);
 cbuffer LUTCB : register(b1)
 {
 	float3 InputMin : packoffset(c0.x);
-	float pad : packoffset(c0.w);
+	float Strength : packoffset(c0.w);
 	float3 InputMax : packoffset(c1.x);
 	int LutType : packoffset(c1.w);
 };
@@ -40,6 +40,7 @@ float4 main(FullscreenTriangleVSOutput input) : SV_Target
 	else TexLut.GetDimensions(dims.x, dims.y);
 
 	float3 color = TexColor[tid].rgb;
+	const float3 original = color;
 	[branch] if (LutType == 0)
 	{
 		float luma = Color::RGBToLuminance(color);
@@ -96,6 +97,8 @@ float4 main(FullscreenTriangleVSOutput input) : SV_Target
 
 		color = biLerp(lutSamples, lerpFactors);
 	}
+
+	color = lerp(original, color, saturate(Strength));
 
 	return float4(color, 1);
 }

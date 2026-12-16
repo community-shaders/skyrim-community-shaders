@@ -15,21 +15,23 @@ struct LUT : PostProcessFeature
 
 	std::string errMsg = "";
 	std::string tempPath = "";
-	/// Source of the last disk read, so scene applies reload only when the path or active pack changes.
+	/// Source of the last disk read, so scene applies reload only when the path or the packs it resolves against change.
 	std::string attemptedPath;
 	std::string attemptedPackId;
+	std::vector<std::string> attemptedScenePackIds;
 
 	struct Settings
 	{
 		std::string LutPath = "";
 		float3 InputMin{ 0.f };
 		float3 InputMax{ 1.f };
+		float Strength = 1.f;
 	} settings;
 
 	struct alignas(16) LUTCB
 	{
 		float3 InputMin;
-		float pad;
+		float Strength;
 		float3 InputMax;
 		int LutType;
 	};
