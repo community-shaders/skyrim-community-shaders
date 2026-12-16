@@ -161,17 +161,16 @@ Known gaps in the ORG ports of Community Shaders features.
     water reflects the mill: guest's Skylighting specular visibility there is higher, so the reflection takes more of the
     sky cube. **Next:** compare the sky-direction occlusion map (not the zenith capture) and the probe SH at the mill,
     guest against native. With upscaling off guest water still has about 8% more fine detail.
--   **`ORG_FRAME_PLACEMENT=1`: the image goes wrong after a frame placement change, so placement stays off.** In
-    `native-vulkan+resize` the `grid` shot came out dark (mean 45 against 94) or green with lens-flare sparkles after a
-    version change. Placement versions are published from any thread and taken per graph at its next recording, and the
-    re-placement moves resources in place. So a frame can mix recordings of several versions: a resource several epochs
-    share (frame-placed engine targets, declared transients) is written at its old backing and read at its new one, which
-    enters from Undefined, and old recordings write offsets the new layout gave to other resources. Native D3D11 handles
-    follow only at the seal. Moves now come only at heap growth, so it is rare. **Next (user decision):** a placement
-    change becomes an input of a frame revision, adopted whole at one Begin. Nothing moves in place: a moved resource gets
-    a new version, the planner keeps unchanged entries where they are, and only a build changes what a graph places. Open
-    questions: one timeline wait per queue at a layout change, or disjoint bytes for a few frames; and whether a layout
-    change may wait for every member's recordings.
+-   **`ORG_FRAME_PLACEMENT=1`: an epoch's first use of a placed texture can mix one to four submissions.** When an epoch starts to use a
+    texture that the layout in use places for other epochs, the texture leaves its place at once, while the others still run
+    (`moves '...' out of frame placement`, and "Frame placement check" with `org.frame_placement_log`). Layouts keep uses that an
+    epoch had before, so this takes a use not seen earlier in the session, for example a feature turned on for the first time.
+    **Next:** find the new use when the graph is built and hold its attach for the layout that knows it.
+-   **A new plain transient that two epochs use loses its contents for one frame**, with or without frame placement. The first
+    epoch's graph places it, and the second one's first plan gives it memory of its own (ORG test `staged`, the `relay` buffer).
+    **Next:** know at the build that another epoch uses it.
+-   **`native-vulkan+placement-resize` fails with "declared view mismatch: cs.dclf.z.texture-transforms reads 'frame value pool 2'"**,
+    with frame placement on and off.
 -   **Subsurface Scattering has no face rect on the graph: its passes run over the whole render area.** Upstream #3276
     runs the SSS passes only over a padded screen rect around the faces drawn this frame. D3D11 builds the rect in the
     `BSLightingShader_SetupSkin` hook: each facegen pass adds its geometry's world bound to

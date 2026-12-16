@@ -222,6 +222,38 @@ namespace RenderGraph::Frame::Revision
 			return changed;
 		}
 
+		/**
+		* @brief Makes a_job the revision that adopts a frame placement: a new version of every texture the layout moves, and builds of
+		* every epoch it changes. Render thread.
+		*/
+		void PlanLayout(PreparedRevision& a_job, org::GraphHost& a_host, std::shared_ptr<const org::FramePlacementVersion> a_layout)
+		{
+			std::size_t unknown = 0;
+			for (const auto& changed : a_layout->ChangedVersions(a_host.AdoptedFramePlacement().get())) {
+				auto* twin = GraphResources::FindBySlot(changed.slotID);
+				const auto extent = twin ? twin->CurrentExtent() : Extent{};
+				auto plan = twin ? twin->PlanPrepare(extent, a_layout) : nullptr;
+				if (!plan) {
+					// Its versions stay in memory of their own, so the place is left empty.
+					if (changed.placed && unknown++ == 0)
+						logger::info("[ORG] frame placement {}: {} has no twin that could make its version at its place", a_layout->Id(), changed.name);
+					continue;
+				}
+				a_job.plans.push_back(std::move(plan));
+				a_job.twins.push_back(twin);
+				a_job.alive.push_back(twin->Alive());
+				a_job.names.push_back(twin->Name());
+				a_job.from.push_back(extent);
+				a_job.to.push_back(extent);
+				a_job.renews.push_back(0);
+			}
+			a_job.reshapeEpochs = a_host.BuildForPlacement(a_layout, fmt::format("frame placement {}", a_layout->Id()));
+			logger::info("[ORG] frame placement {}: a frame revision makes {} textures at their new places and builds the graphs of epochs [{}] for it{}",
+				a_layout->Id(), a_job.plans.size(), fmt::format("{}", fmt::join(a_job.reshapeEpochs, ", ")),
+				unknown ? fmt::format("; {} others stay in memory of their own", unknown) : std::string());
+			a_job.layout = std::move(a_layout);
+		}
+
 		/** @brief Starts the work outside the frame that the revision's variable changes need. Render thread. */
 		void ProduceInputs(Coordinator& a_coordinator, PreparedRevision& a_job, const org::services::VariableSnapshot& a_values,
 			const org::services::VariableSnapshot* a_started)
@@ -252,6 +284,28 @@ namespace RenderGraph::Frame::Revision
 
 	namespace detail
 	{
+		/**
+		* @brief The layout to adopt next, or null. The menu and the first loading screen run a few stages only, and a layout made from them
+		* would be wrong for the world's passes. So the first one has to be computed after the world has drawn, with the two seconds
+		* its graphs take to report what they use. Render thread.
+		*/
+		std::shared_ptr<const org::FramePlacementVersion> LayoutToAdopt(org::GraphHost& a_host)
+		{
+			static std::optional<std::chrono::steady_clock::time_point> s_firstWorld;
+			static std::uint64_t s_beforeWorld = 0;
+			if (!s_firstWorld) {
+				if (!Driver::Current().sceneDraws)
+					return nullptr;
+				s_firstWorld = std::chrono::steady_clock::now();
+				const auto latest = a_host.LatestFramePlacement();
+				s_beforeWorld = latest ? latest->Id() : 0;
+			}
+			if (std::chrono::steady_clock::now() - *s_firstWorld < std::chrono::seconds(2))
+				return nullptr;
+			auto proposed = a_host.ProposedFramePlacement();
+			return proposed && proposed->Id() > s_beforeWorld ? proposed : nullptr;
+		}
+
 		/**
 		* @brief Hands the standing inputs to the lane as the next revision: declared extents and buffer contents. With none of those, a
 		* staged stage build makes a revision of its own. Only one is prepared at a time.
@@ -296,7 +350,7 @@ namespace RenderGraph::Frame::Revision
 					}
 					if (array2D && slot && (reshapePending || twin->CurrentExtent()[2] != input.extent[2]))
 						job->reshapes.emplace_back(slot, input.extent[2]);
-					auto plan = twin->PlanPrepare(input.extent);
+					auto plan = twin->PlanPrepare(input.extent, host->AdoptedFramePlacement());
 					if (!plan)
 						RenderGraph::Fatal("frame revision", fmt::format("{} has no version at {}: {}", twin->Name(), ExtentText(input.extent),
 							twin->WhyNotPreparable(input.extent).value_or("the plan could not be made")));
@@ -330,8 +384,12 @@ namespace RenderGraph::Frame::Revision
 			const bool variablesChanged = a_coordinator.variables && a_coordinator.variables != a_coordinator.startedVariables;
 			if (variablesChanged)
 				job->firstInput = (std::min)(job->firstInput, a_coordinator.variablesFirstChange);
+			// A new frame placement, when nothing else waits: it is never urgent.
+			if (host && !variablesChanged && job->needs.empty() && job->plans.empty() && job->bufferRequests.empty() && job->textureRequests.empty())
+				if (auto layout = LayoutToAdopt(*host))
+					PlanLayout(*job, *host, std::move(layout));
 			const bool lane = !job->plans.empty() || !job->bufferRequests.empty() || !job->textureRequests.empty();
-			if (!lane && !(host && FrameAnchors::StagedStages()) && !variablesChanged && job->needs.empty())
+			if (!lane && !(host && FrameAnchors::StagedStages()) && !variablesChanged && job->needs.empty() && !job->layout)
 				return;
 			if (job->firstInput == UINT64_MAX)
 				job->firstInput = a_frame;

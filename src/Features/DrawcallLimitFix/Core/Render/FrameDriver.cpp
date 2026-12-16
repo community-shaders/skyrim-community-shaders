@@ -8,6 +8,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
+#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 #include "StallProbe.h"
 
 #include "Deferred.h"
@@ -133,21 +134,32 @@ namespace DCLF
 		void FollowEngineTargetVersions()
 		{
 			namespace Vars = RenderGraph::Frame::Vars;
-			static RenderGraph::Engine::Targets::ShapeTable s_seen{};
+			namespace Targets = RenderGraph::Engine::Targets;
+			static Targets::ShapeTable s_seen{};
 			const auto table = Vars::Adopted(Vars::EngineTargetShapes());
-			if (table == s_seen)
-				return;
+			// A frame placement's layout replaces a target at the same shape, so each target's current texture counts too.
+			static std::array<std::uint64_t, Targets::kColourSlots> s_colours{}, s_copies{};
+			static std::array<std::uint64_t, Targets::kDepthSlots> s_depths{};
+			const auto changed = [](std::uint64_t& a_seen, const Targets::TargetRef& a_ref) {
+				const auto texture = Targets::Unbacked(a_ref) ? FrameAnchors::Texture() : Targets::Slot(a_ref);
+				const auto current = texture ? texture.Current() : nullptr;
+				const auto id = current ? current->GetGlobalResourceID() : 0;
+				return std::exchange(a_seen, id) != id;
+			};
 			if (auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)) {
 				auto& textures = GpuTextures::Get();
 				auto& colours = renderer->GetRuntimeData().renderTargets;
-				for (std::size_t i = 0; i < std::size(colours) && i < table.colours.size(); ++i)
-					if (!(table.colours[i] == s_seen.colours[i])) {
+				for (std::size_t i = 0; i < std::size(colours) && i < table.colours.size(); ++i) {
+					const bool shape = !(table.colours[i] == s_seen.colours[i]);
+					const auto index = static_cast<std::uint32_t>(i);
+					if (changed(s_colours[i], Targets::Colour(index)) || shape)
 						textures.NoteViewChanged(REX::W32::AsReal(colours[i].SRV));
+					if (changed(s_copies[i], Targets::ColourCopy(index)) || shape)
 						textures.NoteViewChanged(REX::W32::AsReal(colours[i].SRVCopy));
-					}
+				}
 				auto& depths = renderer->GetDepthStencilData().depthStencils;
 				for (std::size_t i = 0; i < std::size(depths) && i < table.depths.size(); ++i)
-					if (!(table.depths[i] == s_seen.depths[i])) {
+					if (changed(s_depths[i], Targets::Depth(static_cast<std::uint32_t>(i))) || !(table.depths[i] == s_seen.depths[i])) {
 						textures.NoteViewChanged(REX::W32::AsReal(depths[i].depthSRV));
 						textures.NoteViewChanged(REX::W32::AsReal(depths[i].stencilSRV));
 					}

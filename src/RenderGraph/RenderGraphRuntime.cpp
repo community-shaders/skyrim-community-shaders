@@ -686,9 +686,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			org::FramePlacementSettings placement{};
 			placement.enabled = Switches::On("ORG_FRAME_PLACEMENT");
 			placement.logLifetimes = Switches::On("ORG_FRAME_PLACEMENT_LOG");
-			// Heaps exactly their need: a version that needs more grows one rarely (twice in a vram-loads run), and headroom cost
-			// ~34 MB.
-			placement.heapHeadroom = 1.0;
+			placement.checkUses = placement.logLifetimes;
 			// Fragment epochs (DCLF's) can run more than once a frame.
 			// A resource that crosses their runs must span the whole epoch.
 			for (const auto& entry : RenderGraph::Frame::Recipes::PositionedEpochs())

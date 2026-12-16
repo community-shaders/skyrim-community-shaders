@@ -177,18 +177,19 @@ namespace RenderGraph::Frame::Revision
 	namespace
 	{
 		/**
-		* @brief Whether a_fragment would attach a staged build of an epoch that declares a slot a_revision reshapes. Such a build may
-		* be lowered for the new slice count, so it attaches only with that revision. Render thread.
+		* @brief Whether a_fragment would attach a staged build of an epoch that declares a slot a_revision reshapes, or that its frame
+		* placement changes. Such a build may be for the new slice count or the new layout, so it attaches only with that revision.
+		* Render thread.
 		*/
 		bool TouchesReshape(const PreparedRevision& a_revision, const Fragment& a_fragment)
 		{
-			if (a_revision.reshapes.empty())
+			if (a_revision.reshapes.empty() && !a_revision.layout)
 				return false;
 			std::vector<std::uint32_t> staged;
 			std::string why;
 			if (!FragmentBuildsReady(a_fragment, staged, why) || staged.empty())
 				return false;
-			const auto closure = ReshapeClosure(a_revision);
+			const auto closure = a_revision.layout ? a_revision.reshapeEpochs : ReshapeClosure(a_revision);
 			return std::ranges::any_of(staged, [&](std::uint32_t a_epoch) { return std::ranges::find(closure, a_epoch) != closure.end(); });
 		}
 	}
@@ -197,7 +198,7 @@ namespace RenderGraph::Frame::Revision
 	{
 		/**
 		* @brief Whether a_fragment's recordings are on the staged builds of a_revision's reshape epochs, where one is staged. Those
-		* builds are lowered for the new slice counts. Render thread.
+		* builds are lowered for the new slice counts, or place from the new layout. Render thread.
 		*/
 		bool FragmentOnReshapeBuilds(const PreparedRevision& a_revision, const Fragment& a_fragment)
 		{
@@ -212,6 +213,36 @@ namespace RenderGraph::Frame::Revision
 					return false;
 			}
 			return true;
+		}
+
+		/**
+		* @brief Attaches every staged build of a revision that adopts a frame placement, as one set: the layout's, its stages' and those
+		* its held fragments were recorded on. The host switches to the layout in the same step. False when the set isn't whole or the
+		* host refused it, with nothing attached. Render thread, inside the adoption point.
+		*/
+		bool AttachLayoutBuilds(Coordinator& a_coordinator, PreparedRevision& a_revision, std::string& a_why)
+		{
+			auto& host = RequireHost("a frame placement's staged builds");
+			std::vector<std::uint32_t> epochs;
+			const auto add = [&](std::span<const std::uint32_t> a_epochs) {
+				for (const auto epoch : a_epochs)
+					if (host.StagedGeneration(epoch) && std::ranges::find(epochs, epoch) == epochs.end())
+						epochs.push_back(epoch);
+			};
+			add(a_revision.reshapeEpochs);
+			if (a_revision.recordings)
+				add(FrameAnchors::RevisionStagedEpochs(*a_revision.recordings));
+			for (std::uint32_t s = 0; s < a_coordinator.sourceCount; ++s)
+				if (const auto& held = a_coordinator.sources[s]->held; held && HasSourceMember(&a_revision, s)) {
+					std::vector<std::uint32_t> staged;
+					if (!FragmentBuildsReady(*held, staged, a_why))
+						return false;
+					add(staged);
+				}
+			const Boundary::Caller caller("revision");
+			a_why = RequireBuilds("a frame placement's staged builds").AttachStaged(epochs);
+			a_revision.buildsAttached = a_why.empty();
+			return a_revision.buildsAttached;
 		}
 
 		/**

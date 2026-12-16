@@ -46,6 +46,9 @@ namespace RenderGraph::Frame::Revision
 			logger::info("[ORG] frame revision {}: superseded before adoption ({}); its inputs are prepared again", revision->serial, a_why);
 			// A fragment recorded for it can run no other. Its source records the next one against the adopted versions.
 			DropHeldFragments(a_coordinator, "its frame revision was superseded");
+			// The graphs built for its layout place from it, so the epochs are built again for the one in use.
+			if (revision->layout && revision->host)
+				(void)revision->host->BuildForPlacement(nullptr, "a new frame placement was given up");
 			NoteNewInput(a_coordinator);
 			for (auto& need : revision->needs)
 				a_coordinator.carriedNeeds.push_back(std::move(need));
@@ -180,7 +183,7 @@ namespace RenderGraph::Frame::Revision
 					listener();
 			}
 			// The staged builds attach as one. A refusal is fatal: no frame may run a half-adopted revision.
-			if (attaching) {
+			if (attaching && !revision->buildsAttached) {
 				const Boundary::Caller caller("revision");
 				if (const auto refused = RequireBuilds("a revision's staged builds").AttachStaged(attaching->epochs); !refused.empty()) {
 					std::string epochs;
@@ -236,6 +239,8 @@ namespace RenderGraph::Frame::Revision
 				std::string twins;
 				for (std::size_t i = 0; i < revision->twins.size(); ++i)
 					twins += fmt::format("{}{} {} -> {}", twins.empty() ? "" : ", ", revision->names[i], ExtentText(revision->from[i]), ExtentText(revision->to[i]));
+				if (revision->layout)
+					twins += fmt::format("{}frame placement {}", twins.empty() ? "" : ", ", revision->layout->Id());
 				for (const auto& name : revision->publishedNames)
 					twins += fmt::format("{}{} (published)", twins.empty() ? "" : ", ", name);
 				std::string bufferNames;
@@ -312,6 +317,30 @@ namespace RenderGraph::Frame::Revision
 				return true;
 			static Util::ReasonLog s_awaiting("[ORG] frame revision: a new slice count waits for graphs built for it");
 			s_awaiting.Report(fmt::format("epochs [{}]", fmt::join(awaiting, ", ")), fmt::format("revision {}", a_revision.serial));
+			return false;
+		}
+
+		/**
+		* @brief For a revision that adopts a frame placement: whether every graph the layout changes is built for it. Until the
+		* recordings on them start, the revision gives way to a new texture extent or a newer layout, and is gone then. Render thread.
+		*/
+		bool LayoutBuildsReady(Coordinator& a_coordinator, PreparedRevision& a_revision)
+		{
+			if (!a_revision.layout)
+				return true;
+			if (!a_revision.recordings) {
+				const auto proposed = a_revision.host->ProposedFramePlacement();
+				const bool newer = !proposed || proposed->PlacementHash() != a_revision.layout->PlacementHash();
+				const bool extents = !a_coordinator.extents.empty() && a_coordinator.plannedSerial != a_coordinator.extentSerial;
+				if (newer || extents) {
+					Supersede(a_coordinator, extents ? "a texture has a new extent" : "the frame placement changed again");
+					return false;
+				}
+			}
+			const auto awaiting = a_revision.host->EpochsAwaitingPlacement();
+			if (awaiting.empty())
+				return true;
+			a_revision.blocked = fmt::format("graphs of epochs [{}] for frame placement {}", fmt::join(awaiting, ", "), a_revision.layout->Id());
 			return false;
 		}
 
@@ -393,8 +422,15 @@ namespace RenderGraph::Frame::Revision
 				revision.blocked = "graphs for a new slice count";
 				return;
 			}
+			// So does a new frame placement.
+			if (!LayoutBuildsReady(a_coordinator, revision))
+				return;
 			std::vector<std::shared_ptr<org::VersionedBuffer>> held;
 			if (!revision.recordings) {
+				if (revision.layout)
+					for (const auto epoch : revision.reshapeEpochs)
+						if (std::ranges::find(revision.closure, epoch) == revision.closure.end())
+							revision.closure.push_back(epoch);
 				std::shared_ptr<const org::IResourceVersions> textures = revision.made ? revision.made->named : nullptr;
 				if (textures || revision.buffers)
 					revision.versionSet = std::make_shared<const org::services::ComposedVersions>(
@@ -478,6 +514,11 @@ namespace RenderGraph::Frame::Revision
 					revision.blocked = fmt::format("a fragment of source {} on the rebuilt graphs", s);
 					return;
 				}
+			}
+			// A layout's graphs attach as one set, before anything else of the revision is adopted.
+			if (std::string refused; revision.layout && !AttachLayoutBuilds(a_coordinator, revision, refused)) {
+				Supersede(a_coordinator, fmt::format("its frame placement's graphs could not attach: {}", refused));
+				return;
 			}
 			std::array<std::optional<Fragment>, kMaxFragmentSources> fragments;
 			for (std::uint32_t s = 0; s < a_coordinator.sourceCount; ++s) {

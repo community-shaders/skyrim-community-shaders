@@ -25,6 +25,7 @@
 #include <ORGModuleServices/TexelEncoding.h>
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/FramePlacement.h>
 #include <Render/RenderGraph/RenderGraph.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/PassBuilders.h>
@@ -149,12 +150,21 @@ namespace GraphResources
 			return views;
 		}
 
+		/** @brief Where CreateGraphTexture puts a frame placement candidate, when the placement has room planned for it. */
+		struct Place
+		{
+			std::shared_ptr<const org::FramePlacementVersion> placement;
+			std::uint64_t slot = 0;  // IVersionedResource::SlotID
+			bool placed = false;     // set by CreateGraphTexture: in the placement's memory, so nothing may write it outside the graphs
+		};
+
 		/**
 		* @brief A graph-only texture. Transient ones are placed by the graph, others are made now. a_ownMemory makes an aliasable
 		* texture now too: a version of a declared Transient texture, which only ORG's frame placement moves into shared memory.
 		*/
 		std::shared_ptr<org::Resource> CreateGraphTexture(Lifetime a_lifetime, const TextureShape& a_shape, const std::string& a_name, bool a_aliasable,
-			std::optional<std::uint64_t> a_pool = std::nullopt, bool a_concurrent = false, bool a_ownMemory = false, bool a_acrossRuns = false)
+			std::optional<std::uint64_t> a_pool = std::nullopt, bool a_concurrent = false, bool a_ownMemory = false, bool a_acrossRuns = false,
+			Place* a_place = nullptr)
 		{
 			auto desc = RenderGraph::DescribeTexture(ContentLifetimeOf(a_lifetime), a_shape, ViewsOf(a_shape), RenderGraph::ImageEntries::PerSliceAndMip);
 			desc.allowAlias = a_aliasable;
@@ -163,6 +173,22 @@ namespace GraphResources
 				desc.queueSharing = rhi::QueueSharing::Concurrent;
 			if (a_aliasable && !a_ownMemory)
 				desc.aliasingPoolID = a_pool;
+			if (a_place && a_place->placement && a_aliasable && a_ownMemory) {
+				// The layout was planned for a version that the uploader may have written, and sharing a texture between queues can
+				// change its size. So the place takes either kind.
+				for (const bool concurrent : { false, true }) {
+					auto placedDesc = desc;
+					placedDesc.queueSharing = concurrent ? rhi::QueueSharing::Concurrent : rhi::QueueSharing::Exclusive;
+					auto texture = org::PixelBuffer::CreateSharedUnmaterialized(placedDesc);
+					texture->SetName(a_name);
+					if (a_acrossRuns)
+						texture->SetContentAcrossRuns(true);
+					if (org::MaterializeAtPlacement(*a_place->placement, a_place->slot, *texture)) {
+						a_place->placed = true;
+						return texture;
+					}
+				}
+			}
 			auto texture = a_aliasable && !a_ownMemory ? org::PixelBuffer::CreateSharedUnmaterialized(desc) : org::PixelBuffer::CreateShared(desc);
 			texture->SetName(a_name);
 			// Set before any graph plans with it, since frame placement reads it when it places the version.
@@ -422,6 +448,7 @@ namespace GraphResources
 			Lifetime lifetime{};                  // the twin's contents (Options::lifetime)
 			bool nativeOwned = false;             // an ORG texture under a native handle (Resource::NativeOwned)
 			bool framePlaced = false;             // a native-owned frame placement candidate (Resource::FramePlacedExport)
+			Place* place = nullptr;               // native-owned: where the frame placement has it
 			bool uploaderWrites = false;          // the uploader writes its first contents on its copy queue, so the image is concurrent
 			bool deferInitialize = false;         // native: the wrap does no GPU work (WrapFlags::DeferInitialize) and the image starts Undefined
 			std::optional<std::uint32_t> layout;  // the twin's resting layout, which a later version must match; unset for its first
@@ -454,7 +481,7 @@ namespace GraphResources
 			if (a_recipe.nativeOwned) {
 				// Memory of its own. A frame placement candidate is marked aliasable, and only the frame placement moves it.
 				auto texture = std::dynamic_pointer_cast<org::PixelBuffer>(
-					CreateGraphTexture(a_recipe.lifetime, a_shape, a_name, a_recipe.framePlaced, std::nullopt, a_recipe.uploaderWrites, true));
+					CreateGraphTexture(a_recipe.lifetime, a_shape, a_name, a_recipe.framePlaced, std::nullopt, a_recipe.uploaderWrites, true, false, a_recipe.place));
 				if (!texture)
 					throw std::runtime_error("its ORG texture could not be made");
 				// A defrag move would leave graph recordings the frame keeps naming the old image's state: on native Vulkan the
@@ -571,6 +598,46 @@ namespace GraphResources
 		return transients.names.contains(a_name);
 	}
 
+	namespace
+	{
+		/** @brief The twins by their slots' ids. Twins come and go on the render thread; the mutex covers those made elsewhere. */
+		struct TwinsBySlot
+		{
+			std::mutex mutex;
+			std::unordered_map<std::uint64_t, Resource*> twins;
+		};
+
+		TwinsBySlot& Twins()
+		{
+			// Never destroyed, since twins are destroyed during static destruction too.
+			static auto* twins = new TwinsBySlot;
+			return *twins;
+		}
+
+		void NoteSlot(Resource& a_twin, std::uint64_t a_slotID)
+		{
+			auto& bySlot = Twins();
+			const std::lock_guard lock(bySlot.mutex);
+			bySlot.twins[a_slotID] = &a_twin;
+		}
+
+		void ForgetSlot(const Resource& a_twin, std::uint64_t a_slotID)
+		{
+			auto& bySlot = Twins();
+			const std::lock_guard lock(bySlot.mutex);
+			if (const auto found = bySlot.twins.find(a_slotID); found != bySlot.twins.end() && found->second == &a_twin)
+				bySlot.twins.erase(found);
+		}
+	}
+
+	Resource* FindBySlot(std::uint64_t a_slotID)
+	{
+		auto& bySlot = Twins();
+		const std::lock_guard lock(bySlot.mutex);
+		const auto found = bySlot.twins.find(a_slotID);
+		return found != bySlot.twins.end() ? found->second : nullptr;
+	}
+
 	void Resource::AdoptSlot(std::shared_ptr<org::VersionedTexture> a_join)
 	{
 		JoinSlot(std::move(a_join));
@@ -581,6 +648,8 @@ namespace GraphResources
 
 	void Resource::JoinSlot(std::shared_ptr<org::VersionedTexture> a_join)
 	{
+		if (slot)
+			ForgetSlot(*this, slot->SlotID());
 		slot.reset();
 		auto image = std::dynamic_pointer_cast<org::GloballyIndexedResource>(graph);
 		if (!options.versioned || Aliasable() || !image)
@@ -591,6 +660,7 @@ namespace GraphResources
 		try {
 			if (!a_join) {
 				slot = org::VersionedTexture::CreateImage(std::move(image));
+				NoteSlot(*this, slot->SlotID());
 				return;
 			}
 			// A version may change the slice count only through a revision that switches in graphs built for it (ORG array-size
@@ -601,6 +671,7 @@ namespace GraphResources
 			const RenderGraph::Frame::Boundary::Caller caller("twin");
 			a_join->PublishImage(std::move(image));
 			slot = std::move(a_join);
+			NoteSlot(*this, slot->SlotID());
 		} catch (const std::exception& e) {
 			fail(e.what());
 		}
@@ -653,6 +724,8 @@ namespace GraphResources
 			RenderGraphRuntime::Get().ReleaseAfterD3D11(std::move(graph));
 		graph.reset();
 		// The slot's versions keep their textures while a frame or a recording holds them.
+		if (slot)
+			ForgetSlot(*this, slot->SlotID());
 		slot.reset();
 		bufferSlot.reset();
 	}
@@ -704,6 +777,7 @@ namespace GraphResources
 		bool nativeOwned = false;  // Resource::NativeOwned
 		bool framePlaced = false;  // Resource::FramePlacedExport
 		bool acrossRuns = false;   // Resource::ContentAcrossRuns
+		std::shared_ptr<const org::FramePlacementVersion> placement;  // where to make the version, when it has the twin
 	};
 
 	namespace
@@ -803,6 +877,11 @@ namespace GraphResources
 
 	std::shared_ptr<const PreparePlan> Resource::PlanPrepare(const Extent& a_next) const
 	{
+		return PlanPrepare(a_next, nullptr);
+	}
+
+	std::shared_ptr<const PreparePlan> Resource::PlanPrepare(const Extent& a_next, std::shared_ptr<const org::FramePlacementVersion> a_placement) const
+	{
 		auto plan = std::make_shared<PreparePlan>();
 		// Only a twin's own adoption changes what is read here, so the lock is held briefly and never while memory is made.
 		std::shared_lock lock(RegisterMutex());
@@ -820,6 +899,7 @@ namespace GraphResources
 		plan->nativeOwned = nativeOwned;
 		plan->framePlaced = FramePlacedExport();
 		plan->acrossRuns = ContentAcrossRuns();
+		plan->placement = std::move(a_placement);
 		return plan;
 	}
 
@@ -872,11 +952,20 @@ namespace GraphResources
 		}
 		if (prepared.contents == Contents::Fill)
 			prepared.fill = writer;
+		Place place{ a_plan.placement, a_plan.slot ? a_plan.slot->SlotID() : 0 };
+		// A version at a place shares its memory with what runs now, so it is born undefined: its first write in the frame comes before
+		// any read, or the frame placement would not have placed it.
+		const auto notePlaced = [&] {
+			prepared.placed = place.placed;
+			if (place.placed)
+				prepared.contents = Contents::Undefined;
+		};
 		if (!a_plan.exported) {
 			try {
 				prepared.resource = std::dynamic_pointer_cast<org::GloballyIndexedResource>(
 					CreateGraphTexture(a_plan.lifetime, next, name, a_plan.lifetime == Lifetime::Transient, std::nullopt, prepared.contents != Contents::Undefined, true,
-						a_plan.acrossRuns));
+						a_plan.acrossRuns, &place));
+				notePlaced();
 			} catch (const std::exception& e) {
 				throw failure(e.what());
 			}
@@ -894,6 +983,7 @@ namespace GraphResources
 		recipe.lifetime = a_plan.lifetime;
 		recipe.nativeOwned = a_plan.nativeOwned;
 		recipe.framePlaced = a_plan.framePlaced;
+		recipe.place = a_plan.nativeOwned ? &place : nullptr;
 		recipe.uploaderWrites = nativeWrites;
 		recipe.deferInitialize = native;
 		recipe.layout = a_plan.layout;
@@ -901,13 +991,14 @@ namespace GraphResources
 		MadeExport made;
 		try {
 			made = MakeExport(next, name, a_plan.d3d11, recipe);
+			notePlaced();
 		} catch (const std::exception& e) {
 			throw failure(e.what());
 		}
 		const double wrapMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wrapStart).count();
 		logger::info("[ORG] {}: prepared its version at {}x{}x{}{} on the revision lane ({:.3f} ms, {}{})", name, a_next[0], a_next[1], a_next[2],
 			a_plan.nativeOwned ? " as an ORG texture with a native handle" : " with its D3D11 wrap and views", wrapMs,
-			nativeWrites ? (filled ? "filled by the uploader" : "zeroed by the uploader") :
+			place.placed ? "born undefined at its place" : nativeWrites ? (filled ? "filled by the uploader" : "zeroed by the uploader") :
 						   (native ? "born undefined" : (filled ? "filled by DXVK" : "zeroed by DXVK")),
 			a_plan.framePlaced ? ", a frame placement candidate" : "");
 		prepared.resource = std::move(made.graph);

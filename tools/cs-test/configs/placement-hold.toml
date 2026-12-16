@@ -1,0 +1,122 @@
+# Frame placement with a held scene: the fight stopped and time held, volumetric fog on, then a shot every 60 frames, so a picture that
+# is wrong for seconds (a graph left on an older layout) shows apart from one wrong frame. Then one grid change and three more shots.
+# Compare a run with org.frame_placement on against one with it off. Compose it: native-vulkan+placement-hold.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[features]
+ExponentialHeightFog = true
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "ExponentialHeightFog.enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "ExponentialHeightFog.volumetricFogEnabled=1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hold1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hold2"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hold3"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hold4"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hold5"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hold6"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hold7"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hold8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "ViewAtmosphere.nearPixelSize=12"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "change1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "change2"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "change3"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["hold1", "hold2", "hold3", "hold4", "hold5", "hold6", "hold7", "hold8", "change1", "change2", "change3"]
+no_log = ["frame tap error"]

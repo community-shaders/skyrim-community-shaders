@@ -1,0 +1,162 @@
+# Frame placement closing its gaps: the fight stopped and time held, then the window goes to 1280x720 and stays there. The layout leaves
+# most of its memory unused, so it empties a block once quiet for some seconds. Shots before, during and after show a wrong frame or a
+# picture that stays wrong. Then 1920x1080 again, which adds a block. Compose it:
+# native-vulkan+placement-compact --set org.frame_placement=true.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small2"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small3"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small4"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small5"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small6"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small7"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small8"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small9"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small10"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small11"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "small12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "large1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "large2"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "large3"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "large4"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "large5"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "large6"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "small1", "small2", "small3", "small4", "small5", "small6", "small7", "small8", "small9", "small10", "small11", "small12", "large1", "large2", "large3", "large4", "large5", "large6"]
+no_log = ["frame tap error"]

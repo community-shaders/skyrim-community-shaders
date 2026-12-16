@@ -34,6 +34,7 @@
 #include <ORGModuleServices/TexelEncoding.h>
 #include <ORGModuleServices/Variables.h>
 #include <ORGModuleServices/VersionedTextureGrowth.h>
+#include <Render/RenderGraph/FramePlacement.h>
 #include <Render/Runtime/IUploadService.h>
 #include <Resources/Buffers/VersionedBuffer.h>
 #include <Resources/VersionedTexture.h>
@@ -252,6 +253,10 @@ namespace RenderGraph::Frame::Revision
 			// Render thread: whether the builds for its reshapes were asked for, and the epochs asked.
 			bool reshapeBuildsAsked = false;
 			std::vector<std::uint32_t> reshapeEpochs;
+			// The frame placement it adopts, or null. Then reshapeEpochs are the epochs it changes, whose graphs are built for it, and
+			// twins are the textures it moves. buildsAttached: every staged build attached, as one set with the layout.
+			std::shared_ptr<const org::FramePlacementVersion> layout;
+			bool buildsAttached = false;
 			// Render thread: the step Advance stopped at last, and whether a long wait was logged.
 			std::string blocked;
 			bool stuckLogged = false;
@@ -367,6 +372,7 @@ namespace RenderGraph::Frame::Revision
 		std::optional<Fragment> TakePosted(Coordinator& a_coordinator, FragmentSourceId a_source, std::optional<Fragment> a_fragment);
 		std::vector<std::uint32_t> ReshapeClosure(const PreparedRevision& a_revision);
 		bool FragmentOnReshapeBuilds(const PreparedRevision& a_revision, const Fragment& a_fragment);
+		bool AttachLayoutBuilds(Coordinator& a_coordinator, PreparedRevision& a_revision, std::string& a_why);
 		bool AttachFragmentBuilds(Coordinator& a_coordinator, SourceState& a_state, Fragment& a_fragment);
 		void SetFragment(org::async::RevisionAssembler::Draft& a_draft, FragmentSourceId a_source, const Fragment& a_fragment);
 		void InstallFragment(SourceState& a_state, const Fragment& a_fragment);

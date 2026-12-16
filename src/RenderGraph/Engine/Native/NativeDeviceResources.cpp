@@ -1113,8 +1113,11 @@ namespace RenderGraph::Engine::Native
 
 	namespace
 	{
-		/** @brief Points every live WrapGraphTexture record at its texture's current image. Render thread. */
-		void FollowGraphTextures(std::vector<std::pair<std::uint64_t, std::uint64_t>>& a_rekeys)
+		/**
+		 * @brief Points the live WrapGraphTexture records of the moved textures (all of them when a_moved is null) at their textures'
+		 * current images. Render thread.
+		 */
+		void FollowGraphTextures(const std::unordered_set<std::uint64_t>* a_moved, std::vector<std::pair<std::uint64_t, std::uint64_t>>& a_rekeys)
 		{
 			std::vector<std::shared_ptr<NativeResource>> live;
 			{
@@ -1125,7 +1128,8 @@ namespace RenderGraph::Engine::Native
 					auto record = a_weak.lock();
 					if (!record)
 						return true;
-					live.push_back(std::move(record));
+					if (!a_moved || (record->graphOwned && a_moved->contains(record->graphOwned->GetGlobalResourceID())))
+						live.push_back(std::move(record));
 					return false;
 				});
 			}
@@ -1147,22 +1151,20 @@ namespace RenderGraph::Engine::Native
 	{
 		if (!g_device)
 			return;
-		// Before the journal, since a frame placement changes images without an entry. Both rekey as one batch.
-		std::vector<std::pair<std::uint64_t, std::uint64_t>> rekeys;
-		FollowGraphTextures(rekeys);
 		const auto& journal = org::relocation::Service::Get().Journal();
 		// From 0, so the first read covers every move before it.
 		static std::uint64_t cursor = 0;
-		if (!journal.MovedInPlace(cursor)) {
-			::RenderGraph::ImageRegistry::RekeyAll(rekeys);
+		if (!journal.MovedInPlace(cursor))
 			return;
-		}
 		std::vector<org::relocation::JournalEntry> entries;
 		const bool complete = journal.Read(cursor, entries);
 		std::unordered_set<std::uint64_t> moved;
 		for (const auto& entry : entries)
 			if (!entry.replacementID)  // a replaced texture keeps its image
 				moved.insert(entry.resourceID);
+		// Every record rekeys in one batch.
+		std::vector<std::pair<std::uint64_t, std::uint64_t>> rekeys;
+		FollowGraphTextures(complete ? &moved : nullptr, rekeys);
 		// The tracked records whose texture moved. Without a complete journal, every tracked record is checked.
 		std::vector<std::shared_ptr<NativeResource>> records;
 		{

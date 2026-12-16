@@ -473,19 +473,25 @@ namespace RenderGraph::Engine::Targets
 
 		// --- Adoption ---
 
-		/** @brief After each revision's versions are adopted: points the handles of every changed target at its new version. */
+		/**
+		 * @brief After each revision's versions are adopted: points the handles of every target with a new version at it. A
+		 * frame placement's layout replaces a texture at the same shape, so the twins' objects are compared, not only the shapes.
+		 */
 		void OnVersionsAdopted()
 		{
 			auto& state = Set();
 			if (!g_handles.load(std::memory_order_acquire))
 				return;
 			const auto table = Frame::Vars::Adopted(Frame::Vars::EngineTargetShapes());
-			if (table == state.adopted)
-				return;
+			const bool shapes = table != state.adopted;
+			const auto replaced = [](const auto& a_field, const auto& a_twin) { return a_twin && a_field.object.get() != a_twin->D3D11(); };
 			std::uint32_t retargeted = 0;
+			std::array<bool, kColourSlots> colours{};
 			for (std::uint32_t i = 0; i < kColourSlots; ++i) {
 				auto& record = state.colours[i];
-				if (table.colours[i] != state.adopted.colours[i] && (record.mode == Mode::Backed || record.mode == Mode::Unbacked)) {
+				colours[i] = table.colours[i] != state.adopted.colours[i] ||
+				             (record.mode == Mode::Backed && (replaced(record.texture, record.main) || replaced(record.textureCopy, record.copy)));
+				if (colours[i] && (record.mode == Mode::Backed || record.mode == Mode::Unbacked)) {
 					BuildColour(i, table.colours[i]);
 					++retargeted;
 				}
@@ -493,26 +499,33 @@ namespace RenderGraph::Engine::Targets
 			// Mip views after their sources, since they read the source's new object.
 			for (std::uint32_t i = 0; i < kColourSlots; ++i) {
 				auto& record = state.colours[i];
-				const bool changed = table.colours[i] != state.adopted.colours[i];
-				const bool sourceChanged = record.mode == Mode::MipView && table.colours[record.props.textureTarget] != state.adopted.colours[record.props.textureTarget];
+				const bool changed = colours[i];
+				const bool sourceChanged = record.mode == Mode::MipView && colours[record.props.textureTarget];
 				if ((changed || sourceChanged) && record.mode == Mode::MipView)
 					BuildColour(i, table.colours[i]);
 				if ((changed || sourceChanged) && (record.mode == Mode::Backed || record.mode == Mode::Unbacked || record.mode == Mode::MipView))
 					RetargetColour(i);
 			}
 			for (std::uint32_t i = 0; i < kDepthSlots; ++i) {
-				if (table.depths[i] == state.adopted.depths[i] || !state.depths[i].main)
+				if (!state.depths[i].main || (table.depths[i] == state.adopted.depths[i] && !replaced(state.depths[i].texture, state.depths[i].main)))
 					continue;
 				BuildDepth(i);
 				RetargetDepth(i);
 				++retargeted;
 			}
 			for (std::uint32_t i = 0; i < kCubeSlots; ++i) {
-				if (table.cubes[i] == state.adopted.cubes[i] || !state.cubes[i].main)
+				if (!state.cubes[i].main || (table.cubes[i] == state.adopted.cubes[i] && !replaced(state.cubes[i].texture, state.cubes[i].main)))
 					continue;
 				BuildCube(i);
 				RetargetCube(i);
 				++retargeted;
+			}
+			if (!shapes) {
+				if (!retargeted)
+					return;
+				Tripwire::MarkEngineBindingsDirty();
+				logger::info("[ORG] engine target set: {} targets pointed at new versions of the same shape", retargeted);
+				return;
 			}
 			state.adopted = table;
 			// The engine draws at the size of the targets it has from now on.

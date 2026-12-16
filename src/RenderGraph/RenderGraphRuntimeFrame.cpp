@@ -234,6 +234,8 @@ void RenderGraphRuntime::SealPresented()
 			org::relocation::Service::Get().SetStress(0);
 		}
 		StartMover(impl->native);
+		// Short of memory, the frame placement closes its gaps without waiting for quiet.
+		impl->host->SetFramePlacementMemoryShort(Vram::Target::Over());
 		RenderGraph::Relocation::MoveLoadFrame();
 	}
 	// Empty allocator blocks go back to the driver over the video memory target.

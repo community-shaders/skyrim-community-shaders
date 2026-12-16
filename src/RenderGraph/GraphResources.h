@@ -28,6 +28,7 @@ namespace org
 	class Resource;
 	class VersionedBuffer;
 	class VersionedTexture;
+	class FramePlacementVersion;
 	struct BufferVersion;
 }
 
@@ -163,8 +164,13 @@ namespace GraphResources
 		Extent extent{};
 		const void* twin = nullptr;                      // the Resource it was prepared for
 		std::shared_ptr<const PreparedExport> exported;  // null for a graph-only twin
+		bool placed = false;                             // made at its place in a frame placement, in memory it shares
 		explicit operator bool() const { return resource != nullptr; }
 	};
+
+	class Resource;
+	/** @brief The twin whose versions a slot has (org::IVersionedResource::SlotID), or null. Render thread. */
+	Resource* FindBySlot(std::uint64_t a_slotID);
 
 	/** @brief What every twin shares: the graph resource, its name and its exported views. */
 	class Resource
@@ -261,6 +267,8 @@ namespace GraphResources
 		* Prepare(plan) then never touches the twin, so a twin destroyed meanwhile is no hazard.
 		*/
 		std::shared_ptr<const PreparePlan> PlanPrepare(const Extent& a_next) const;
+		/** @brief As above. The version is made where a_placement has the twin, when it does (ORG's frame placement). */
+		std::shared_ptr<const PreparePlan> PlanPrepare(const Extent& a_next, std::shared_ptr<const org::FramePlacementVersion> a_placement) const;
 
 		/** @brief Prepare from a plan, on any thread, without the twin. Throws as Prepare does. */
 		static PreparedVersion Prepare(const PreparePlan& a_plan);

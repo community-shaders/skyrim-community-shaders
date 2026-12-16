@@ -284,8 +284,8 @@ namespace RenderGraph::Engine::Native
 
 	/**
 	 * @brief A native texture handle over an ORG texture: a tracked record whose graph resource is a_texture, so ORG's placement and
-	 * moves reach the memory D3D11 users see. The record and every view made over the handle follow a_texture's image: journal moves
-	 * at FollowRelocations, and image changes with no journal entry (a frame placement) every frame there too. Without
+	 * moves reach the memory D3D11 users see. The record and every view made over the handle follow a_texture's image at
+	 * FollowRelocations, from the relocation journal, which also names the images a frame placement changed. Without
 	 * DeferInitialize it gives the texture its first layout through the ledger and zeroes it when it can be cleared; the caller then
 	 * registers it in ImageRegistry, replacing the owned entry made here. With DeferInitialize it is CPU-only (any thread), registers
 	 * nothing, and the texture stays Undefined for its graph birth. Null on failure.
