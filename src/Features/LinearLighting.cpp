@@ -285,6 +285,15 @@ RE::NiColor LinearLighting::SRGBToWorking(RE::NiColor color) const
 	return color;
 }
 
+RE::NiColor LinearLighting::EmissiveToWorking(const RE::BSLightingShaderProperty& property) const
+{
+	if (!property.emissiveColor)
+		return {};
+	const auto& color = *property.emissiveColor;
+	const float intensity = std::max({ 1.0f, color.red, color.green, color.blue });
+	return SRGBToWorking(color / intensity) * (intensity * property.emissiveMult * settings.emitColorMult);
+}
+
 RE::NiColor LinearLighting::LightColorToWorking(const RE::NiLight* light, bool effect) const
 {
 	if (!light)
@@ -484,7 +493,7 @@ namespace
 			if (pass && ll.IsLinearLightingActive()) {
 				const auto* property = static_cast<const RE::BSLightingShaderProperty*>(pass->shaderProperty);
 				if (property && property->emissiveColor)
-					WriteRGB(Group::PerGeometry, 8, ll.SRGBToWorking(*property->emissiveColor) * (property->emissiveMult * ll.settings.emitColorMult));
+					WriteRGB(Group::PerGeometry, 8, ll.EmissiveToWorking(*property));
 				if (pass->sceneLights && !globals::features::lightLimitFix.loaded) {
 					for (uint i = 1; i < std::min<uint>(pass->numLights, 8); ++i) {
 						const auto* bsLight = pass->sceneLights[i];
