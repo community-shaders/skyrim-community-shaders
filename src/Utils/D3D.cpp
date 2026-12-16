@@ -138,6 +138,17 @@ namespace Util
 		return "NONE";
 	}
 
+	std::string FormatName(DXGI_FORMAT a_format)
+	{
+		constexpr std::string_view prefix = "DXGI_FORMAT_";
+		auto name = magic_enum::enum_name(a_format);
+		if (name.empty())
+			return std::format("format {}", static_cast<std::uint32_t>(a_format));
+		if (name.starts_with(prefix))
+			name.remove_prefix(prefix.size());
+		return std::string(name);
+	}
+
 	GUID WKPDID_D3DDebugObjectNameT = { 0x429b8c22, 0x9188, 0x4b0c, 0x87, 0x42, 0xac, 0xb0, 0xbf, 0x85, 0xc2, 0x00 };
 
 	void SetResourceName(ID3D11DeviceChild* Resource, const char* Format, ...)

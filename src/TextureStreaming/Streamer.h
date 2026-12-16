@@ -164,6 +164,9 @@ namespace TextureStreaming
 	/** @brief For a report: a streamed view's file, and its resident and wanted tops. False if a_view is not a shell. Any thread. */
 	bool Describe(const ID3D11ShaderResourceView* a_view, std::string& a_path, std::uint32_t& a_residentTop, std::uint32_t& a_wantedTop);
 
+	/** @brief For a report: why a streamed view's last failed load failed. Empty if none did, or a_view is not a shell. Any thread. */
+	std::string LoadFailure(const ID3D11ShaderResourceView* a_view);
+
 	/**
 	 * @brief For a report: the worker writes every streamed texture's state to a_path on its next tick, one tab-separated line each, then
 	 * calls a_done with their count on its thread. Any thread. False when nothing streams this session: nothing is written or called.

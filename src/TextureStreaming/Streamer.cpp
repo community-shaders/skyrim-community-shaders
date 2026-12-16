@@ -146,6 +146,7 @@ namespace TextureStreaming
 			std::mutex stateMutex;
 			ID3D11ShaderResourceView* shell = nullptr;  // not held: the record goes when the view does
 			std::uint64_t residentBytes = 0;
+			std::string failure;  // why the last failed load failed
 			std::shared_ptr<ORG::Window> graphWindow;  // the shell's current window, when the render graph owns it
 
 			std::mutex buildMutex;  // one build of a texture at a time
@@ -351,10 +352,14 @@ namespace TextureStreaming
 			}
 		}
 
-		void Fail(Texture& a_texture, const char* a_why)
+		void Fail(Texture& a_texture, std::string a_why)
 		{
 			g_loadFailures.fetch_add(1, std::memory_order_relaxed);
 			logger::warn("[TextureStreaming] {}: {}", a_texture.path, a_why);
+			{
+				std::scoped_lock state(a_texture.stateMutex);
+				a_texture.failure = std::move(a_why);
+			}
 			// A base window that cannot come opens the gate: its objects read zero rather than wait for ever.
 			a_texture.failed.store(true, std::memory_order_relaxed);
 			a_texture.baseReady.store(true, std::memory_order_release);
@@ -393,7 +398,8 @@ namespace TextureStreaming
 			a_read.bytes = BytesFrom(a_texture.desc, a_read.top);
 			a_read.started = std::chrono::steady_clock::now();
 			if (!ReadFile(a_texture.path, WindowOffset(a_texture, a_read.top), a_read.bytes, a_read.contents)) {
-				Fail(a_texture, "could not read the file");
+				Fail(a_texture, std::format("could not read {} bytes at offset {} of the file (missing, shorter than its header says, or unreadable)", a_read.bytes,
+									WindowOffset(a_texture, a_read.top)));
 				return ReadResult::Failed;
 			}
 			a_read.readDone = std::chrono::steady_clock::now();
@@ -481,9 +487,12 @@ namespace TextureStreaming
 		{
 			winrt::com_ptr<ID3D11Texture2D> window;
 			winrt::com_ptr<ID3D11ShaderResourceView> view;
-			if (FAILED(a_texture.device->CreateTexture2D(&a_read.desc, a_read.data.data(), window.put())) ||
-				FAILED(a_texture.device->CreateShaderResourceView(window.get(), nullptr, view.put())))
-				return Fail(a_texture, "could not create the window");
+			HRESULT result = a_texture.device->CreateTexture2D(&a_read.desc, a_read.data.data(), window.put());
+			if (SUCCEEDED(result))
+				result = a_texture.device->CreateShaderResourceView(window.get(), nullptr, view.put());
+			if (FAILED(result))
+				return Fail(a_texture, std::format("could not create a {}x{} {} texture with {} mips (error {:#010x})", a_read.desc.Width, a_read.desc.Height,
+										   Util::FormatName(a_read.desc.Format), a_read.desc.MipLevels, static_cast<std::uint32_t>(result)));
 			Vram::Debug::TagGameTexture(window.get(), a_texture.path);
 			Util::SetResourceName(view.get(), "TextureStreaming::Window %s SRV", a_texture.path.c_str());
 			CountBuild(a_read);
@@ -1460,6 +1469,15 @@ namespace TextureStreaming
 		a_residentTop = texture->residentTop.load(std::memory_order_acquire);
 		a_wantedTop = texture->wantedTop;
 		return true;
+	}
+
+	std::string LoadFailure(const ID3D11ShaderResourceView* a_view)
+	{
+		const auto texture = a_view ? FindShell(a_view) : nullptr;
+		if (!texture)
+			return {};
+		std::scoped_lock state(texture->stateMutex);
+		return texture->failure;
 	}
 
 	bool RequestDump(std::filesystem::path a_path, std::function<void(std::size_t)> a_done)

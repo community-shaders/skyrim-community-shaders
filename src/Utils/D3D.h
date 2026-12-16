@@ -100,6 +100,9 @@ namespace Util
 	 */
 	std::string GetNameFromRTV(ID3D11RenderTargetView* a_rtv);
 
+	/** @brief A format in words for logs: "BC1_UNORM_SRGB", or "format <n>" for one without a name. */
+	std::string FormatName(DXGI_FORMAT a_format);
+
 	/** @brief WKPDID_D3DDebugObjectName, the private-data GUID SetResourceName names objects with. */
 	extern GUID WKPDID_D3DDebugObjectNameT;
 

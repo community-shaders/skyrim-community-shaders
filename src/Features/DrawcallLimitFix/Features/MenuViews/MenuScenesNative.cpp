@@ -1522,7 +1522,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			} else if (slot != Family::SlotResult::Ok) {
 				a_detail = GpuTextures::DescribeFailure(view, a_slot, failure);
 				const bool streaming = failure == GpuTextures::ResolveFailure::Pending || failure == GpuTextures::ResolveFailure::StreamedWindow;
-				return streaming ? kStreaming : "a texture it samples could not be imported";
+				return streaming ? kStreaming : "one of its textures could not be used";
 			}
 			a_sampler = Family::SlotSampler(a_address, a_filter, a_run.owners);
 			return a_sampler == GpuTextures::kInvalid ? "its sampler modes have no graph sampler" : nullptr;
@@ -1957,8 +1957,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return;
 		}
 		// A plugin can put anything in a menu's scene, so a draw CS cannot compute is no reason to stop the game.
-		static Util::ReasonLog s_refused("[DCLF] a menu scene's draw is left out, which CS cannot compute", spdlog::level::warn);
-		s_refused.Report(a_why, std::format("{}: {} draw {} ({})", a_scene, a_batch, name, a_detail));
+		// Once per object and reason, so one bad object does not hide the next.
+		static Util::ReasonLog s_refused("[DCLF] An object in a menu is not drawn", spdlog::level::warn);
+		s_refused.Report(std::format("'{}' ({}, {}): {}", name, a_scene, a_batch, a_why), a_detail);
 	}
 
 	void SceneGeometry(RE::NiAVObject* a_root, const RE::NiCamera& a_camera, bool a_closestPoint, std::vector<ScenePass>& a_out)
@@ -2403,7 +2404,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			}
 			if (why) {
 				leftOut = std::format("{}: {} ({})", geometry->name.c_str() ? geometry->name.c_str() : "?", why, detail);
-				Refuse("menu scenes", std::format("scheme {}", scheme), *geometry, why, detail, native.building);
+				Refuse("menu scenes", std::format("scheme {} {}", scheme, magic_enum::enum_name(static_cast<RE::INTERFACE_LIGHT_SCHEME>(scheme))), *geometry, why, detail, native.building);
 			}
 		}
 		const auto draws = run->draws.size();

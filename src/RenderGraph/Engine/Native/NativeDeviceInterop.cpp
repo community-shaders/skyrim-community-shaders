@@ -2,6 +2,7 @@
 // as graph resources, native handles over a port's BasicRHI resources and over ORG textures, texture streaming shells, and
 // native images for vendor SDK commands.
 
+#include "Utils/D3D.h"
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
 
 #include "RenderGraph/Engine/CodeCheck.h"
@@ -466,12 +467,12 @@ namespace RenderGraph::Engine::Native
 		const rhi::Format format = rhi::helpers::ToRHI(ResolveTypeless(a_format, a_bindFlags));
 		rhi::FormatSupport support{};
 		if (format == rhi::Format::Unknown || g_device->Rhi().QueryFormatSupport(format, support) != rhi::Result::Ok) {
-			a_why = fmt::format("DXGI format {} has no BasicRHI format", static_cast<int>(a_format));
+			a_why = fmt::format("BasicRHI has no format for {}", Util::FormatName(a_format));
 			return false;
 		}
 		// The record's views would need a swizzle the ORG texture's views do not have (as MakeGraphOwned keeps such textures host-made).
 		if (support.srvSwizzle) {
-			a_why = fmt::format("BasicRHI stores DXGI format {} as another, read through a swizzle", static_cast<int>(a_format));
+			a_why = fmt::format("{} needs a channel swizzle, which render graph textures do not support here", Util::FormatName(a_format));
 			return false;
 		}
 		return true;

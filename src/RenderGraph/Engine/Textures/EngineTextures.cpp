@@ -17,6 +17,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
 #include "Utils/D3D.h"
+#include "Utils/Logging.h"
 #include "Vram/Debug.h"
 #include "Vram/OwnImages.h"
 
@@ -189,9 +190,6 @@ namespace RenderGraph::Engine::Textures
 		const char* MakeNative(const CreateInfo& a_info, rhi::Format a_format, const DxvkOrgInteropTextureWrap& a_wrap, DxvkOrgInteropResourceInfo& a_out,
 			Record& a_record, winrt::com_ptr<ID3D11Resource>& a_texture)
 		{
-			std::string why;
-			if (!Native::CanWrapGraphTexture(a_info.format, a_info.bindFlags, why))
-				return "native mode cannot wrap an ORG texture of its format";
 			const UINT layers = a_info.Slices();
 			auto desc = RenderGraph::DescribeTexture(rhi::ContentLifetime::Persistent, a_info, ViewsOf(a_info, a_format, 4), RenderGraph::ImageEntries::PerSliceAndMip);
 			const bool writtenOnce = a_info.writtenOnce && a_info.initialData && a_info.bindFlags == D3D11_BIND_SHADER_RESOURCE;
@@ -255,7 +253,8 @@ namespace RenderGraph::Engine::Textures
 		const auto fail = [&](std::atomic<bool>& a_logged, std::string_view a_why) {
 			g_failed.fetch_add(1, std::memory_order_relaxed);
 			if (!a_logged.exchange(true, std::memory_order_relaxed))
-				logger::error("[ORG] engine textures: {}: {}; it and others like it are the engine's (logged once)", a_info.name, a_why);
+				logger::error("[ORG] engine textures: {} ({}, {}x{}, {} mips) could not be made on the render graph: {}. The engine makes it instead (logged once)",
+					a_info.name, Util::FormatName(a_info.format), a_info.width, a_info.height, a_info.MipCount(), a_why);
 			return false;
 		};
 
@@ -267,6 +266,13 @@ namespace RenderGraph::Engine::Textures
 		if (org::host::Device(*host).QueryFormatSupport(format, support) != rhi::Result::Ok || (support.usage & needed) != needed) {
 			g_left.fetch_add(1, std::memory_order_relaxed);
 			LogOnce(g_loggedFormat, a_info.name, "the device cannot sample (or store to) its format");
+			return false;
+		}
+		if (std::string why; Native::Active() && !Native::CanWrapGraphTexture(a_info.format, a_info.bindFlags, why)) {
+			g_left.fetch_add(1, std::memory_order_relaxed);
+			// Once per format: one format's texture says nothing about another's.
+			static Util::ReasonLog s_formats("[ORG] engine textures: textures of this format stay on the engine's own path, which is not an error", spdlog::level::info);
+			s_formats.Report(why, std::format("first seen in {} ({}x{}, {} mips)", a_info.name, a_info.width, a_info.height, a_info.MipCount()));
 			return false;
 		}
 		const auto wrap = RenderGraph::WrapOf(a_info);
