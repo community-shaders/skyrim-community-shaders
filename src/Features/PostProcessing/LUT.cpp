@@ -23,7 +23,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	LutPath,
 	InputMin,
 	InputMax,
-	Strength)
+	Strength,
+	Mapping)
 
 namespace
 {
@@ -65,7 +66,8 @@ void LUT::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextUnformatted(T("feature.post_processing.lut.relative_path_starts_from_game_executable_directory_supports", "Relative path starts from game executable directory. Supports dds/bmp/png format."));
 
-	if (!CustomSceneControls::DrawLutSceneControls(*this))
+	const bool editingScene = CustomSceneControls::DrawLutSceneControls(*this);
+	if (!editingScene)
 		DrawBaseLutControls(*this);
 
 	{
@@ -79,14 +81,16 @@ void LUT::DrawSettings()
 	}
 
 	ImGui::SeparatorText(T("feature.post_processing.lut.section_mapping", "Mapping"));
-	if (LutType == 0 || LutType == 1)
-		if (ImGui::BeginTable("##1d", 2)) {
-			ImGui::TableNextColumn();
-			ImGui::RadioButton(T("feature.post_processing.lut.map_luma", "Map Luma"), &LutType, 0);
-			ImGui::TableNextColumn();
-			ImGui::RadioButton(T("feature.post_processing.lut.map_per_channel", "Map Per Channel"), &LutType, 1);
-			ImGui::EndTable();
-		}
+	// An inactive scene can use a 1D LUT even when the live texture is a strip or volume.
+	if (editingScene)
+		ImGui::TextDisabled("%s", T("feature.post_processing.lut.1d_lut_n_x_1_sized_images", "1D LUT: N x 1 sized images."));
+	if ((editingScene || LutType == 0) && ImGui::BeginTable("##1d", 2)) {
+		ImGui::TableNextColumn();
+		ImGui::RadioButton(T("feature.post_processing.lut.map_luma", "Map Luma"), &settings.Mapping, 0);
+		ImGui::TableNextColumn();
+		ImGui::RadioButton(T("feature.post_processing.lut.map_per_channel", "Map Per Channel"), &settings.Mapping, 1);
+		ImGui::EndTable();
+	}
 	ImGui::InputFloat3(T("feature.post_processing.lut.input_min", "Input Min"), &settings.InputMin.x);
 	ImGui::InputFloat3(T("feature.post_processing.lut.input_max", "Input Max"), &settings.InputMax.x);
 	ImGui::SliderFloat(T("feature.post_processing.lut.strength", "Strength"), &settings.Strength, 0.f, 1.f, "%.2f");
@@ -105,6 +109,7 @@ void LUT::LoadSettings(json& o_json)
 {
 	const auto previousPath = settings.LutPath;
 	settings = o_json;
+	settings.Mapping = std::clamp(settings.Mapping, 0, 1);
 	if (settings.LutPath != previousPath)
 		tempPath = settings.LutPath;
 }
@@ -302,7 +307,7 @@ void LUT::Draw(TextureInfo& inout_tex)
 		.InputMin = settings.InputMin,
 		.Strength = settings.Strength,
 		.InputMax = settings.InputMax,
-		.LutType = LutType
+		.LutType = LutType == 0 ? settings.Mapping : LutType
 	};
 	lutCB->Update(data);
 
