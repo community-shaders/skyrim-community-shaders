@@ -318,7 +318,9 @@ private:
 
 	void LoadTechniques();
 	void LoadUITechniques();
-	ID3D11RenderTargetView* GetRenderTargetView(const std::string& renderTargetName, ID3D11RenderTargetView* fallback);
+	TextureManager::Texture* GetRenderTarget(const std::string& renderTargetName, TextureManager::Texture* fallback);
+	ID3D11ShaderResourceView* CopyPassInput(const TextureManager::Texture& input);
+	TextureManager::Texture passInputCopy;
 
 	void LoadUIVariableValue(UIVariable& uiVar);
 	void LoadVariableFromString(UIVariable& uiVar, const std::string& value);

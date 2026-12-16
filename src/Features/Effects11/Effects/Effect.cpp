@@ -311,6 +311,7 @@ void Effect::Unload()
 	separators.clear();
 	externBindings.clear();
 	effectTextureCache.clear();
+	passInputCopy = {};
 	uiTechniques.clear();
 	selectedTechniqueIndex = 0;
 	groupMeta.clear();
@@ -535,24 +536,28 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 		if (!IsTechniqueEnabled(techniqueInfo))
 			continue;
 
-		auto* outputRTV = targetInOutput ? a_temp.rtv.get() : a_output.rtv.get();
+		auto* target = targetInOutput ? &a_temp : &a_output;
 		if (!techniqueInfo.renderTargetName.empty())
-			outputRTV = GetRenderTargetView(techniqueInfo.renderTargetName, outputRTV);
+			target = GetRenderTarget(techniqueInfo.renderTargetName, target);
 
-		if (sourceTexture && sourceTexture->IsValid())
-			sourceTexture->AsShaderResource()->SetResource(inputSRV);
+		if (sourceTexture && sourceTexture->IsValid()) {
+			// A named target can select the previous pass's output again. D3D11 unbinds overlapping inputs.
+			if (inputSRV && inputSRV == target->srv.get())
+				inputSRV = CopyPassInput(*target);
+			sourceTexture->SetResource(inputSRV);
+		}
 
-		const bool rendered = RenderPasses(techniqueInfo.technique.get(), outputRTV, passOffset);
+		const bool rendered = RenderPasses(techniqueInfo.technique.get(), target->rtv.get(), passOffset);
 		passOffset += techniqueInfo.passCount;
 		if (!rendered)
 			continue;
 
 		// An unresolved RenderTarget falls back to the regular output.
-		if (outputRTV == a_output.rtv.get() || outputRTV == a_temp.rtv.get()) {
+		if (target == &a_output || target == &a_temp) {
 			wroteChain = true;
-			targetInOutput = (outputRTV == a_output.rtv.get());
+			targetInOutput = (target == &a_output);
 			targetInTemp = !targetInOutput;
-			inputSRV = targetInOutput ? a_output.srv.get() : a_temp.srv.get();
+			inputSRV = target->srv.get();
 		}
 	}
 
@@ -746,20 +751,28 @@ void Effect::LoadUITechniques()
 		selectedTechniqueIndex = defaultIndex;
 }
 
-ID3D11RenderTargetView* Effect::GetRenderTargetView(const std::string& renderTargetName, ID3D11RenderTargetView* fallback)
+TextureManager::Texture* Effect::GetRenderTarget(const std::string& renderTargetName, TextureManager::Texture* fallback)
 {
-	if (renderTargetName.empty())
-		return fallback;
-
 	auto it = effectTextureCache.find(renderTargetName);
 	if (it != effectTextureCache.end() && it->second.rtv)
-		return it->second.rtv.get();
+		return &it->second;
 
 	auto* texture = GetCachedCommonTexture(renderTargetName);
-	if (texture && texture->rtv)
-		return texture->rtv.get();
+	return texture && texture->rtv ? texture : fallback;
+}
 
-	return fallback;
+ID3D11ShaderResourceView* Effect::CopyPassInput(const TextureManager::Texture& input)
+{
+	// Keep both named targets intact. Other passes can sample either one explicitly.
+	D3D11_TEXTURE2D_DESC src{}, dst{};
+	input.texture->GetDesc(&src);
+	if (passInputCopy.texture)
+		passInputCopy.texture->GetDesc(&dst);
+	if (src.Width != dst.Width || src.Height != dst.Height || src.Format != dst.Format)
+		passInputCopy = TextureManager::CreateTexture(src.Width, src.Height, src.Format, "Effects11::PassInput");
+
+	globals::d3d::context->CopyResource(passInputCopy.texture.get(), input.texture.get());
+	return passInputCopy.srv.get();
 }
 
 void Effect::LoadUIVariables()
