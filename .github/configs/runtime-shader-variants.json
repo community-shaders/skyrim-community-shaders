@@ -1,5 +1,10 @@
 {
     "variants": {
+        "ScreenSpaceGI/prefilterDepths.cs.hlsl": [
+            { "defines": ["LINEAR_FILTER"] },
+            { "defines": ["LINEAR_FILTER", "HALF_RES"] },
+            { "defines": ["LINEAR_FILTER", "QUARTER_RES"] }
+        ],
         "ScreenSpaceShadows/RaymarchCS.hlsl": [
             { "defines": ["SAMPLE_COUNT=64"] },
             { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },

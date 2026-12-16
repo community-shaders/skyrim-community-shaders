@@ -69,7 +69,8 @@ cbuffer LensFlareConstants : register(b1)
 
 	uint ActiveGhostMask;
 	float ApertureSize;
-	float2 _pad0;
+	uint DisableThreshold;
+	float _pad0;
 
 	float4 GhostColors[NUM_GHOSTS];
 	float4 GhostScalesPacked[2];

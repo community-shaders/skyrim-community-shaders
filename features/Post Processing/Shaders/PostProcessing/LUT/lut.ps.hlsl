@@ -47,7 +47,7 @@ float3 ApplyLut1D(float3 color, bool perChannel, Texture2D<float3> lut, uint wid
 	[branch] if (!perChannel)
 	{
 		float luma = Color::RGBToLuminance(color);
-		float pxCoord = (luma - InputMin.x) / (InputMax.x - InputMin.x) * (width - 1);
+		float pxCoord = saturate((luma - InputMin.x) / (InputMax.x - InputMin.x)) * (width - 1);
 		int px0 = clamp(int(pxCoord), 0, width - 1);
 		int px1 = min(px0 + 1, width - 1);
 		float targetLuma = lerp(lut[int2(px0, 0)].x, lut[int2(px1, 0)].x, saturate(pxCoord - px0));
@@ -55,7 +55,7 @@ float3 ApplyLut1D(float3 color, bool perChannel, Texture2D<float3> lut, uint wid
 	}
 	else
 	{
-		float3 pxCoord = (color - InputMin) / (InputMax - InputMin) * (width - 1);
+		float3 pxCoord = saturate((color - InputMin) / (InputMax - InputMin)) * (width - 1);
 		int3 px0 = clamp(int3(pxCoord), 0, width - 1);
 		int3 px1 = min(px0 + 1, width - 1);
 		float3 lerpFactors = saturate(pxCoord - px0);
@@ -70,7 +70,7 @@ float3 ApplyLut3D(float3 color, bool strip, Texture2D<float3> lut, Texture3D<flo
 {
 	dims = strip ? uint3(dims.y, dims.y, dims.x / dims.y) : dims;
 
-	float3 pxCoord = (color - InputMin) / (InputMax - InputMin) * (dims - 1);
+	float3 pxCoord = saturate((color - InputMin) / (InputMax - InputMin)) * (dims - 1);
 	int3 px0 = clamp(int3(pxCoord), 0, dims - 1);
 	int3 px1 = min(px0 + 1, dims - 1);
 	float3 lerpFactors = saturate(pxCoord - px0);
@@ -105,7 +105,7 @@ float3 ApplyLut3D(float3 color, bool strip, Texture2D<float3> lut, Texture3D<flo
 // type: 0 - 1d luma, 1 - 1d per channel, 2 - 3d in 2d, 3 - 3d
 float3 ApplyLut(float3 color, int type, Texture2D<float3> lut, Texture3D<float3> lut3D)
 {
-	uint3 dims = 0;
+	uint3 dims = 1;
 	[branch] if (type == 3)
 		lut3D.GetDimensions(dims.x, dims.y, dims.z);
 	else lut.GetDimensions(dims.x, dims.y);

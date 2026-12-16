@@ -5173,6 +5173,7 @@
     "menu.presets.apply_theme": "Apply Theme",
     "menu.presets.baseline_boot": "Disable at boot",
     "menu.presets.baseline_boot_note": "Applied when this Baseline pack is enabled. A game restart is still required for load/unload.",
+    "menu.presets.baseline_conflict": "Baseline presets not enabled because their settings conflict: {packs}. Enable the one you want on the Presets page.",
     "menu.presets.baseline_enabled": "This pack's baseline settings are enabled.",
     "menu.presets.baseline_feature_unavailable": "(not available)",
     "menu.presets.baseline_features": "Baseline feature settings",
