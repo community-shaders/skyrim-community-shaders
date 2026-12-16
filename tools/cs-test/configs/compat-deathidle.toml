@@ -1,0 +1,57 @@
+# Mod compatibility: Death Idle Fix (Nexus 152344), which waits for the game after each loading screen. A reported hang had the
+# main thread asleep in its wait. The save's load, then interior and exterior loads and a save's reload, so its wait runs after each
+# kind of loading screen. A run that ends "hung" reproduces it. Compose it with a mode: native-vulkan+compat-deathidle. With
+# --set build.cs_off=true it is the load check without CS.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+stall_s = 60
+
+[game]
+mods_on = ["Compat - Death Idle Fix"]
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "console"
+arg = "coc WhiterunOrigin"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "save"
+arg = "DeathIdle"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "load"
+arg = "DeathIdle"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "console"
+arg = "coc RiverwoodSleepingGiantInn"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["end"]

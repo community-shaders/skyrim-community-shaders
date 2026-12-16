@@ -169,6 +169,8 @@ namespace Simulation::Lane
 				std::atomic<std::uint64_t> faceGenDeferred{ 0 }, faceGenAtJoin{ 0 };
 				// Main::Update's entry batch end put off beside a tail, and the joins that ended the batches.
 				std::atomic<std::uint64_t> batchEndsDeferred{ 0 }, batchEndsAtJoin{ 0 };
+				// Constraints and actions waiting to be added that a remove flush left queued, and those removed before they were added.
+				std::atomic<std::uint64_t> queuedAddsKept{ 0 }, queuedAddsCancelled{ 0 };
 				// The water collision update the tail left to the join, and the joins that ran it.
 				std::atomic<std::uint64_t> waterDeferred{ 0 }, waterAtJoin{ 0 };
 			};
@@ -176,6 +178,8 @@ namespace Simulation::Lane
 			extern std::atomic<std::uint64_t> g_releaseNs, g_lastWriterEndNs;
 
 			bool OnMainThread();
+			/** @brief Keeps the world's remove flushes from dropping queued adds (LaneBatchQueues.cpp). False if a function could not be detoured. */
+			bool InstallBatchQueues();
 			bool Finished();
 
 			/** @brief A tail writer's span: it waits while a read window is open, and the window waits for it. Host threads. */

@@ -210,7 +210,7 @@ namespace Simulation::Lane
 						   s.headDelayNs.load() / 1e6 / (std::max<std::uint64_t>)(s.headsAtTick.load() + s.headsAtJoin.load(), 1), s.headDelayMaxNs.load() / 1e6,
 						   s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
 						   s.playerRagdolls.load(), s.flipsAtJoin.load()) +
-				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}; world batch ends put off {}, ended at a join {}; water collision updates put off {}, run at a join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load(), s.batchEndsDeferred.load(), s.batchEndsAtJoin.load(), s.waterDeferred.load(), s.waterAtJoin.load()) + SiteWindows() + WriteCallers();
+				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}; world batch ends put off {}, ended at a join {}; queued constraint and action adds kept over a remove flush {}, cancelled {}; water collision updates put off {}, run at a join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load(), s.batchEndsDeferred.load(), s.batchEndsAtJoin.load(), s.queuedAddsKept.load(), s.queuedAddsCancelled.load(), s.waterDeferred.load(), s.waterAtJoin.load()) + SiteWindows() + WriteCallers();
 			}
 		}
 	}

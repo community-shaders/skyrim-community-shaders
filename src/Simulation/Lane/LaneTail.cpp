@@ -656,7 +656,8 @@ namespace Simulation::Lane
 			* Cell animations reads bodies and the water phantoms' overlap lists outside that lock (the water collision update, AE 32089),
 			* and vanilla never flushes beside it: the flush follows the frame-job wait. So a pass beside the tail leaves the batch open
 			* and the join ends it, after the frame jobs. Meanwhile the main thread's adds and removes queue, and the tail's step flushes
-			* the queued removes at its own start (AE 77851 +0x97), on its thread, before Cell animations goes on.
+			* the queued removes at its own start (AE 77851 +0x97), on its thread, before Cell animations goes on. InstallBatchQueues keeps
+			* the remove flushes from dropping the constraints and actions that wait for the join.
 			*/
 			struct EntryBatchEnd
 			{
@@ -834,6 +835,7 @@ namespace Simulation::Lane
 				detour(static_cast<JobStub<kVmRenderSafe>*>(nullptr), REL::RelocationID(38117, 39073));
 				detour(static_cast<JobStub<kIo>*>(nullptr), REL::RelocationID(38128, 39084));
 				detour(static_cast<WaterCollisions*>(nullptr), REL::RelocationID(31305, 32089));
+				ok = ok && InstallBatchQueues();
 				if (!ok)
 					RenderGraph::Fatal("simulation lane", "a job of the overlapped tail could not be detoured after its call sites were patched");
 				static constexpr std::uint8_t kNops[7] = { 0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00 };
