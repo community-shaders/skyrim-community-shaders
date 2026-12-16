@@ -199,6 +199,7 @@ namespace DCLF
 			{
 				std::weak_ptr<Entry> live;
 				bool rejected = false;
+				const char* why = nullptr;  // a rejection's, a literal
 				std::uint64_t serial = 0;
 			};
 			std::mutex mutex;
@@ -251,6 +252,7 @@ namespace DCLF
 			org::OwnedDescriptorBinding binding;
 			std::uint32_t index = kInvalid;
 			Reject reject = Reject::None;
+			const char* why = nullptr;  // the step that rejected it, a literal
 			std::weak_ptr<Registry> registry;
 			ID3D11ShaderResourceView* key = nullptr;
 			std::uint64_t serial = 0;
@@ -461,6 +463,7 @@ namespace DCLF
 			if (a_slot.rejected)
 				return;
 			a_slot.rejected = true;
+			a_slot.why = a_entry.why;
 			if (a_entry.view)
 				a_entry.view->SetPrivateData(kRejectedTag, sizeof(a_slot.serial), &a_slot.serial);
 		}
@@ -616,6 +619,13 @@ namespace DCLF
 			TracyPlot("CS.DCLF.Texture.ImportSource", static_cast<std::int64_t>(a_sourceTag));
 		}
 
+		/** @brief Records which step rejected the import, for DescribeFailure. a_why is a literal. */
+		static Reject Refused(Entry& a_entry, Reject a_reject, const char* a_why)
+		{
+			a_entry.why = a_why;
+			return a_reject;
+		}
+
 		/** @brief An engine texture ORG owns. It needs no tracking by DXVK. ORG may move one written once (FollowMovedTextures). */
 		static Reject ImportEngineTexture(Entry& a_entry, std::shared_ptr<const RenderGraph::Engine::Textures::Texture> a_texture,
 			const ImportContext& a_context, std::uint32_t a_sourceTag)
@@ -624,11 +634,11 @@ namespace DCLF
 			a_entry.view->GetDesc(&viewDesc);
 			rhi::SrvDesc srv{};
 			if (!DescribeView(viewDesc, srv) || !a_texture->graph)
-				return Reject::View;
+				return Refused(a_entry, Reject::View, "its view is not supported, or its graph texture is gone");
 			const VkComponentMapping components{ static_cast<VkComponentSwizzle>(a_texture->components[0]), static_cast<VkComponentSwizzle>(a_texture->components[1]),
 				static_cast<VkComponentSwizzle>(a_texture->components[2]), static_cast<VkComponentSwizzle>(a_texture->components[3]) };
 			if (!ViewMappingOf(a_context.device, srv.formatOverride, components, VK_FORMAT_UNDEFINED, srv.componentMapping))
-				return Reject::View;
+				return Refused(a_entry, Reject::View, "its format or swizzle does not match BasicRHI's");
 			// The image and what keeps it, from one capture: a commit may move the texture on another thread at any point here.
 			auto memory = org::CaptureBackingVersion(*a_texture->graph);
 			const auto image = memory ? memory->allocation.resource : a_texture->graph->GetAPIResource();
@@ -644,7 +654,7 @@ namespace DCLF
 				a_entry.binding = a_context.service->CreateOwnedShaderResourceView(a_context.deviceOwner, image, backing, srv);
 			}
 			if (!a_entry.binding)
-				return Reject::View;
+				return Refused(a_entry, Reject::View, "its descriptor could not be created");
 			a_entry.index = a_entry.binding.Index();
 			NoteImported(a_entry.view.get(), a_sourceTag, nullptr);
 			return Reject::None;
@@ -661,7 +671,7 @@ namespace DCLF
 			{
 				StepTimer timer{ t_importSteps.window };
 				if (!StreamedWindow(a_entry, window))
-					return Reject::NotImage;
+					return Refused(a_entry, Reject::NotImage, "its streamed file has no window, so loading it failed");
 			}
 			if (TextureStreaming::GraphWindow graph; window && TextureStreaming::GraphWindowOf(a_entry.view.get(), window.get(), graph)) {
 				a_entry.graphWindow = std::move(graph.owner);
@@ -681,10 +691,10 @@ namespace DCLF
 				auto buffer = bufferResource.try_as<ID3D11Buffer>();
 				D3D11_BUFFER_DESC desc{};
 				if (!buffer)
-					return Reject::View;
+					return Refused(a_entry, Reject::View, "a structured view without a buffer");
 				buffer->GetDesc(&desc);
 				if (!desc.StructureByteStride || desc.StructureByteStride % 4)
-					return Reject::View;
+					return Refused(a_entry, Reject::View, "a structure stride that is not a multiple of 4");
 				// Vulkan structured and raw SRVs both use storage-buffer descriptors. The range is in words so DXVK's suballocation offset
 				// need not be a multiple of the structure stride.
 				srv.dimension = rhi::SrvDim::Buffer;
@@ -694,7 +704,7 @@ namespace DCLF
 			} else if (!DescribeView(viewDesc, srv)) {
 				if (a_counters.rejected[static_cast<std::size_t>(Reject::View)].load(std::memory_order_relaxed) < 8)
 					logger::info("[DCLF] Game texture view not supported: format {}, dimension {}", static_cast<int>(viewDesc.Format), static_cast<int>(viewDesc.ViewDimension));
-				return Reject::View;
+				return Refused(a_entry, Reject::View, "its view format or dimension is not supported");
 			}
 
 			DxvkOrgInteropResourceInfo info{};
@@ -721,38 +731,38 @@ namespace DCLF
 					DxvkOrgInteropTrackedResource tracked{};
 					HRESULT result = E_FAIL;
 					if (!runtime.TrackResources({ &object, 1 }, { &tracked, 1 }, { &result, 1 }) || FAILED(result))
-						return Reject::NotImage;
+						return Refused(a_entry, Reject::NotImage, "DXVK could not track its resource");
 					tracking.object = object;
 					info = tracked.info;
 					a_entry.cookie = tracked.cookie;
 					a_entry.storageSerial = tracked.storageSerial;
 					a_entry.pinned = (tracked.flags & DXVK_ORG_TRACKED_PINNED) != 0;
 				} else if (!runtime.DescribeResource(object, info)) {
-					return Reject::NotImage;
+					return Refused(a_entry, Reject::NotImage, "DXVK could not describe its resource");
 				}
 				if (info.kind != (structured ? DXVK_ORG_INTEROP_RESOURCE_BUFFER : DXVK_ORG_INTEROP_RESOURCE_IMAGE))
-					return Reject::NotImage;
+					return Refused(a_entry, Reject::NotImage, "DXVK describes another kind of resource");
 			}
 			if (structured && ::RenderGraph::Backend::IsD3D12()) {
 				// On D3D12 the description carries the ID3D12Resource in the VkBuffer's place.
 				const auto& buffer = info.buffer;
 				if (buffer.offset % 4)
-					return Reject::Import;
+					return Refused(a_entry, Reject::Import, "its buffer offset is not a multiple of 4");
 				a_entry.image = RenderGraph::ImportD3D12Resource(a_context.device, reinterpret_cast<void*>(buffer.buffer), "DCLF imported structured buffer");
 				if (!a_entry.image)
-					return Reject::Import;
+					return Refused(a_entry, Reject::Import, "its D3D12 buffer could not be imported");
 				srv.buffer.firstElement += buffer.offset / 4;
 			} else if (structured) {
 				const auto& buffer = info.buffer;
 				if (buffer.offset % 4 || !(buffer.usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT))
-					return Reject::Import;
+					return Refused(a_entry, Reject::Import, "its buffer has a bad offset or no device address");
 				rhi::vulkan::ImportedBufferDesc import{};
 				import.buffer = buffer.buffer;
 				import.size = buffer.offset + buffer.size;
 				import.usage = buffer.usage;
 				import.debugName = "DCLF imported structured buffer";
 				if (rhi::vulkan::import_buffer(a_context.device, import, a_entry.image) != rhi::Result::Ok || !a_entry.image)
-					return Reject::Import;
+					return Refused(a_entry, Reject::Import, "its Vulkan buffer could not be imported");
 				srv.buffer.firstElement += buffer.offset / 4;
 			} else {
 				const auto& image = info.image;
@@ -761,7 +771,7 @@ namespace DCLF
 					if (a_counters.unsupportedLayouts.fetch_add(1, std::memory_order_relaxed) == 0)
 						logger::warn("[DCLF] A game texture is in Vulkan layout {}, which BasicRHI cannot import; such textures stay native",
 							static_cast<int>(image.layout));
-					return Reject::Import;
+					return Refused(a_entry, Reject::Import, "its image is in a layout BasicRHI cannot import");
 				}
 
 				// Aftermath reports Vulkan object names at a fault, so name imports by DXVK image and game SRV.
@@ -791,11 +801,11 @@ namespace DCLF
 					StepTimer timer{ t_importSteps.wrap };
 					a_entry.image = RenderGraph::ImportDxvkImage(a_context.device, image, importName.c_str());
 					if (!a_entry.image)
-						return Reject::Import;
+						return Refused(a_entry, Reject::Import, "its image could not be imported");
 				}
 
 				if (!ViewMappingOf(a_context.device, srv.formatOverride, image.components, image.viewFormat, srv.componentMapping))
-					return Reject::View;
+					return Refused(a_entry, Reject::View, "its format or swizzle does not match DXVK's");
 			}
 			auto backing = a_context.cleanup->Make<ImportedBacking>();
 			backing->view.copy_from(view);
@@ -810,7 +820,7 @@ namespace DCLF
 				a_entry.binding = a_context.service->CreateOwnedShaderResourceView(a_context.deviceOwner, viewed, backing, srv);
 			}
 			if (!a_entry.binding)
-				return Reject::View;
+				return Refused(a_entry, Reject::View, "its descriptor could not be created");
 			a_entry.index = a_entry.binding.Index();
 			NoteImported(view, a_sourceTag, structured ? nullptr : reinterpret_cast<const void*>(info.image.image));
 			return Reject::None;
@@ -911,6 +921,7 @@ namespace DCLF
 				try {
 					reject = Import(*entry, a_published.context, *a_published.counters, a_work.sourceTag);
 				} catch (const std::exception& e) {
+					entry->why = "its import threw an exception (logged)";
 					logger::error("[DCLF] A game texture could not be imported; its draws stay native: {}", e.what());
 				}
 				if (reject == Reject::None)
@@ -1244,10 +1255,28 @@ namespace DCLF
 			volume->GetDesc(&desc);
 			width = desc.Width, height = desc.Height, depth = desc.Depth, mips = desc.MipLevels;
 		}
-		const char* why = "no reason recorded";
+		// The file of a streamed or engine texture, else the debug name.
+		std::string name;
+		std::uint32_t residentTop = 0, wantedTop = 0;
+		if (!TextureStreaming::Describe(a_view, name, residentTop, wantedTop)) {
+			if (const auto engine = RenderGraph::Engine::Textures::Find(a_view)) {
+				name = engine->name;
+			} else if (resource) {
+				char text[512];
+				UINT size = sizeof(text);
+				if (resource->GetPrivateData(Util::WKPDID_D3DDebugObjectNameT, &size, text) == S_OK)
+					name.assign(text, strnlen(text, (std::min<std::size_t>)(size, sizeof(text))));
+			}
+		}
+		std::string why = "no reason recorded";
 		switch (a_failure) {
 		case ResolveFailure::Rejected:
-			why = "GpuTextures rejected it (see its reject counts in the status)";
+			why = "GpuTextures rejected it";
+			if (const auto registry = Get().impl->registry.load(std::memory_order_acquire)) {
+				std::scoped_lock lock(registry->mutex);
+				if (const auto found = registry->entries.find(a_view); found != registry->entries.end() && found->second.rejected && found->second.why)
+					why = std::format("GpuTextures rejected it: {}", found->second.why);
+			}
 			break;
 		case ResolveFailure::Pending:
 			why = "the import lane is importing it (a later batch takes it)";
@@ -1261,8 +1290,8 @@ namespace DCLF
 		default:
 			break;
 		}
-		return std::format("t{}: format {}, dimension {}, {}x{}x{}, {} mips: {}", a_slot, static_cast<std::uint32_t>(view.Format),
-			static_cast<std::uint32_t>(view.ViewDimension), width, height, depth, mips, why);
+		return std::format("t{} '{}': format {}, dimension {}, {}x{}x{}, {} mips: {}", a_slot, name.empty() ? "unnamed" : name,
+			static_cast<std::uint32_t>(view.Format), static_cast<std::uint32_t>(view.ViewDimension), width, height, depth, mips, why);
 	}
 
 	void GpuTextures::Request(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, Replies& a_replies, std::uint64_t a_cookie)

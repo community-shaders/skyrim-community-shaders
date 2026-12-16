@@ -129,7 +129,7 @@ namespace DCLF
 		enum class ResolveFailure : std::uint8_t
 		{
 			None,
-			Rejected,  // the status counts why
+			Rejected,  // DescribeFailure says why
 			Pending,  // a later call takes it
 			StreamedWindow,  // full window not loaded yet, a later call takes it
 			NoContext,
@@ -161,7 +161,7 @@ namespace DCLF
 		/** @brief The words DescribeFailure ends with for a texture still on its way (importing, or streaming its window in). */
 		static constexpr std::string_view kLaterBatch = "a later batch takes it";
 
-		/** @brief One log line describing a refusal. */
+		/** @brief One log line describing a refusal: the texture's file or name, its shape and what refused it. Takes the registry lock. */
 		static std::string DescribeFailure(ID3D11ShaderResourceView* a_view, std::uint32_t a_slot, ResolveFailure a_failure);
 
 		/** @brief A source tag in words, for logs. */
