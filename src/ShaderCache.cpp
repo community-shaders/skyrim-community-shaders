@@ -1446,16 +1446,24 @@ namespace SIE
 			return SUCCEEDED(D3DGetBlobPart(a_blob->GetBufferPointer(), a_blob->GetBufferSize(), D3D_BLOB_PDB, 0, pdb.put()));
 		}
 
-		std::wstring GetDiskPath(const RE::BSShader& shader, uint32_t descriptor, ShaderClass shaderClass)
+		/** @param featureDefines GetShaderDefines output for `descriptor`, to name the file from the same define
+		 *  snapshot as the caller's shader map key; null reads the defines afresh. */
+		std::wstring GetDiskPath(const RE::BSShader& shader, uint32_t descriptor, ShaderClass shaderClass,
+			const std::array<D3D_SHADER_MACRO, kMaxShaderDefines>* featureDefines = nullptr)
 		{
 			const std::string_view name = shader.fxpFilename;
+			std::array<D3D_SHADER_MACRO, kMaxShaderDefines> defines{};
 			if (name == "RunGrass" &&
 				(descriptor & 0b1111) == static_cast<uint32_t>(ShaderCache::GrassShaderTechniques::RenderDepthStencil)) {
+				// Shares the RenderDepth file, so its defines are that descriptor's, not the caller's.
 				descriptor = (descriptor & ~0b1111u) | static_cast<uint32_t>(ShaderCache::GrassShaderTechniques::RenderDepth);
+				featureDefines = nullptr;
 			}
 
-			std::array<D3D_SHADER_MACRO, kMaxShaderDefines> defines{};
-			GetShaderDefines(shader, descriptor, std::span{ defines });
+			if (featureDefines)
+				defines = *featureDefines;
+			else
+				GetShaderDefines(shader, descriptor, std::span{ defines });
 			const auto suffixNarrow = Util::GetShaderDefinesSuffix(globals::state->GetDefinesString() + ";" + MergeDefinesString(defines, true));
 			const std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
 
@@ -1727,7 +1735,10 @@ namespace SIE
 			}
 
 			auto& cache = ShaderCache::Instance();
-			auto key = SShaderCache::GetShaderString(shaderClass, shader, descriptor, true);
+			// One define snapshot for the key and the disk cache file: feature defines can change at runtime.
+			std::array<D3D_SHADER_MACRO, kMaxShaderDefines> keyDefines{};
+			GetShaderDefines(shader, descriptor, std::span{ keyDefines });
+			auto key = MakeShaderKey(shaderClass, shader, keyDefines);
 
 			// Atomically check the shaderMap and either:
 			//  - return the blob if already Completed (cache hit),
@@ -1749,7 +1760,7 @@ namespace SIE
 			const bool debugCompile = ShaderCache::IsDebugCompile();
 
 			// check diskcache
-			auto diskPath = GetDiskPath(shader, descriptor, shaderClass);
+			auto diskPath = GetDiskPath(shader, descriptor, shaderClass, &keyDefines);
 			winrt::com_ptr<ID3DBlob> shaderBlob;
 
 			// A failed filesystem probe is a cache miss, not a failed compilation task.
