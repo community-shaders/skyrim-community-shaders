@@ -88,6 +88,7 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChainUpscaling(
 	DXGI_ADAPTER_DESC adapterDesc;
 	pAdapter->GetDesc(&adapterDesc);
 	globals::state->SetAdapterDescription(adapterDesc.Description);
+	logger::info("[Display] The game creates its device on {}", Util::WStringToString(adapterDesc.Description));
 
 	auto& upscaling = globals::features::upscaling;
 
@@ -132,6 +133,7 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChainUpscaling(
 		ppDevice,
 		pFeatureLevel,
 		ppImmediateContext);
+	Hooks::RequireDevice(hr, adapterDesc.Description);
 	return hr;
 }
 

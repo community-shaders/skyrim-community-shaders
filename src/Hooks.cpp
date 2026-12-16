@@ -7,6 +7,7 @@
 #include "CSEditor/EditorWindow.h"
 #include "GpuEventTimers.h"
 #include "HangWatchdog.h"
+#include "I18n/I18n.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Flush/Flush.h"
@@ -18,6 +19,7 @@
 #include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/GpuTimingSource.h"
 #include "RenderGraph/Mode.h"
 #include "ShaderTools/BSShaderHooks.h"
@@ -905,13 +907,38 @@ static void LeaveFullscreenWithoutOutput(IDXGIFactory* a_factory)
 		SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
+/** @brief Logs the GPUs in the order the game numbers them, so a log shows which one its adapter setting names. */
+static void LogAdapters(IDXGIFactory* a_factory)
+{
+	winrt::com_ptr<IDXGIAdapter> adapter;
+	for (UINT i = 0; SUCCEEDED(a_factory->EnumAdapters(i, adapter.put())) && adapter; ++i) {
+		DXGI_ADAPTER_DESC desc{};
+		adapter->GetDesc(&desc);
+		logger::info("[Display] GPU {}: {} ({} MB)", i, Util::WStringToString(desc.Description), desc.DedicatedVideoMemory >> 20);
+		adapter = nullptr;
+	}
+}
+
 /** @brief The game's only call is in its device creation, which reads the fullscreen setting after it. */
 HRESULT WINAPI hk_CreateDXGIFactory(REFIID, void** ppFactory)
 {
 	const HRESULT hr = ptrCreateDXGIFactory(__uuidof(IDXGIFactory4), ppFactory);
-	if (SUCCEEDED(hr) && ppFactory && *ppFactory)
-		LeaveFullscreenWithoutOutput(static_cast<IDXGIFactory4*>(*ppFactory));
+	if (SUCCEEDED(hr) && ppFactory && *ppFactory) {
+		auto* factory = static_cast<IDXGIFactory4*>(*ppFactory);
+		LogAdapters(factory);
+		LeaveFullscreenWithoutOutput(factory);
+	}
 	return hr;
+}
+
+void Hooks::RequireDevice(HRESULT a_result, const wchar_t* a_adapter)
+{
+	if (SUCCEEDED(a_result))
+		return;
+	RenderGraph::Fatal("the game's device creation",
+		fmt::format("D3D11CreateDeviceAndSwapChain failed on {} (0x{:08X})", Util::WStringToString(a_adapter), static_cast<std::uint32_t>(a_result)),
+		{ .what = I18n::GetSingleton()->Format("ui.fatal.device", { { "gpu", Util::WStringToString(a_adapter) } }, "Skyrim could not start drawing on this graphics card: {gpu}"),
+			.advice = T("ui.fatal.device_advice", "Update the graphics driver. If the PC has more than one graphics card, try turning the others off in Device Manager.") });
 }
 
 decltype(&D3D11CreateDeviceAndSwapChain) ptrD3D11CreateDeviceAndSwapChain;
@@ -935,6 +962,7 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChain(
 	pAdapter->GetDesc(&adapterDesc);
 	globals::state->SetAdapterDescription(adapterDesc.Description);
 
+	logger::info("[Display] The game creates its device on {}", Util::WStringToString(adapterDesc.Description));
 	logger::info("D3D11CreateDeviceAndSwapChain intercepted (forcing D3D_FEATURE_LEVEL_11_1)");
 
 	const D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_11_1;
@@ -968,6 +996,7 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChain(
 		ppDevice,
 		pFeatureLevel,
 		ppImmediateContext);
+	Hooks::RequireDevice(ret, adapterDesc.Description);
 
 	return ret;
 }

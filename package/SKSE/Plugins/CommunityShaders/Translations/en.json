@@ -5959,6 +5959,8 @@
     "ui.dll_table.version": "Version",
     "ui.dont_ask_again": "Don't ask me again",
     "ui.fatal.advice": "Start the game again. If it keeps happening, choose another graphics API in the Community Shaders menu (Graphics API), or with these lines in {ini}:\n\n[Override]\nMode = dxvk\n\nIf it already uses dxvk, try d3d11.",
+    "ui.fatal.device": "Skyrim could not start drawing on this graphics card: {gpu}",
+    "ui.fatal.device_advice": "Update the graphics driver. If the PC has more than one graphics card, try turning the others off in Device Manager.",
     "ui.fatal.general": "Something went wrong while it was drawing the game.",
     "ui.fatal.intro": "Community Shaders ran into a problem and Skyrim has to close.",
     "ui.fatal.native_start": "The native graphics mode could not start on this setup.",

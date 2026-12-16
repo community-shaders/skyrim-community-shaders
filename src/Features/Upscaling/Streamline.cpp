@@ -318,8 +318,8 @@ bool Streamline::Initialize()
 	// a 16 GB card). They do make the interposer enable VK_NV_low_latency on DXVK's device, which Nsight Graphics refuses to capture,
 	// so CS_STREAMLINE_REFLEX=0 leaves them out for a capture.
 	const bool reflexRequested = ::Switches::Value("CS_STREAMLINE_REFLEX") != "0";
-	// CS_STREAMLINE_DLSS=0 leaves DLSS and DLSS-G out. On a machine with an NVIDIA GPU, DLSS-G's plugin adds VK_NV_optical_flow to
-	// the device even when DXVK runs on another vendor's GPU (DXVK_FILTER_DEVICE_NAME), and that device then fails to create.
+	// CS_STREAMLINE_DLSS=0 leaves DLSS and DLSS-G out. The probe above passes when any GPU has optical flow, and DXVK may run on
+	// another one; the interposer then unloads the plugins whose extensions DXVK's device lacks.
 	const bool dlssRequested = ::Switches::Value("CS_STREAMLINE_DLSS") != "0";
 	// Native mode loads both frame generation plugins as guest does. Native unloads DLSS-G again before its first swap chain
 	// (UnloadDLSSGBeforeFirstSwapchain), but slInit must load it so the device takes its extensions and queues.
