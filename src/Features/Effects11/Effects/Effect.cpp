@@ -38,21 +38,25 @@ bool Effect::Load()
 
 	// Build a normalized lookup from INI keys to handle whitespace differences
 	// around dots (D3DPreprocess vs ENB's #x produce different spacing).
-	std::unordered_map<std::string, std::string> normalizedIniKeys;
+	std::unordered_multimap<std::string, std::string> normalizedIniKeys;
 	{
 		std::vector<char> keysBuf(65536);
 		DWORD keysLen = GetPrivateProfileStringA(section.c_str(), nullptr, "", keysBuf.data(), static_cast<DWORD>(keysBuf.size()), iniPath.string().c_str());
 		const char* p = keysBuf.data();
 		while (p < keysBuf.data() + keysLen && *p) {
 			std::string iniKey(p);
-			normalizedIniKeys[NormalizeIniKey(iniKey)] = iniKey;
+			normalizedIniKeys.emplace(NormalizeIniKey(iniKey), iniKey);
 			p += iniKey.size() + 1;
 		}
 	}
 
-	auto findIniKey = [&](const std::string& key) -> const std::string* {
-		auto it = normalizedIniKeys.find(key);
-		return (it != normalizedIniKeys.end()) ? &it->second : nullptr;
+	auto findIniKey = [&](const std::string& key) -> const std::string& {
+		// Save writes the literal key. Only fall back to a different dot spacing when that key is absent.
+		auto [first, last] = normalizedIniKeys.equal_range(NormalizeIniKey(key));
+		for (auto it = first; it != last; ++it)
+			if (_stricmp(it->second.c_str(), key.c_str()) == 0)
+				return key;
+		return first != last ? first->second : key;
 	};
 
 	for (auto& uiVar : uiVariables) {
@@ -70,11 +74,9 @@ bool Effect::Load()
 			                                                                                                          4;
 			for (int i = 0; i < numComponents; ++i) {
 				std::string compKey = iniKey + kComponentSuffixes[i];
-				auto* realKey = findIniKey(compKey);
-				if (!realKey)
-					realKey = &compKey;
+				const auto& realKey = findIniKey(compKey);
 				std::vector<char> valueBuffer(1024);
-				DWORD result = GetPrivateProfileStringA(section.c_str(), realKey->c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
+				DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
 				if (result > 0) {
 					try {
 						uiVar.vectorValue[i] = std::stof(std::string(valueBuffer.data()));
@@ -84,11 +86,9 @@ bool Effect::Load()
 			if (uiVar.effectVariable)
 				uiVar.effectVariable->AsVector()->SetFloatVector(uiVar.vectorValue);
 		} else {
-			auto* realKey = findIniKey(iniKey);
-			if (!realKey)
-				realKey = &iniKey;
+			const auto& realKey = findIniKey(iniKey);
 			std::vector<char> valueBuffer(1024);
-			DWORD result = GetPrivateProfileStringA(section.c_str(), realKey->c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
+			DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
 			if (result > 0) {
 				std::string value(valueBuffer.data());
 				LoadVariableFromString(uiVar, value);
@@ -952,7 +952,7 @@ std::string Effect::NormalizeIniKey(std::string_view key)
 			++i;
 			continue;
 		}
-		normalized += key[i];
+		normalized += static_cast<char>(std::toupper(static_cast<unsigned char>(key[i])));
 	}
 	return normalized;
 }
