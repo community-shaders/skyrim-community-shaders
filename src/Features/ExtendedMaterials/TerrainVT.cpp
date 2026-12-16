@@ -1,4 +1,5 @@
 #include "TerrainVT.h"
+#include "LodTerrain.h"
 
 #include <algorithm>
 #include <bit>
@@ -183,16 +184,7 @@ void TerrainVT::Update()
 	if (!enabled)
 		return;
 
-	// The worldspace that owns the land, as LodTerrain::Update resolves it.
-	RE::TESWorldSpace* worldSpace = nullptr;
-	auto* player = RE::PlayerCharacter::GetSingleton();
-	auto* parentCell = player ? player->GetParentCell() : nullptr;
-	if (parentCell && !parentCell->IsInteriorCell()) {
-		if (auto* tes = RE::TES::GetSingleton())
-			worldSpace = tes->GetRuntimeData2().worldSpace;
-		while (worldSpace && worldSpace->parentWorld && worldSpace->parentUseFlags.any(RE::TESWorldSpace::ParentUseFlag::kUseLandData))
-			worldSpace = worldSpace->parentWorld;
-	}
+	RE::TESWorldSpace* worldSpace = LodTerrain::CurrentLandWorldSpace();
 	if (worldSpace != lastWorldSpace) {
 		lastWorldSpace = worldSpace;
 		InvalidateAll();

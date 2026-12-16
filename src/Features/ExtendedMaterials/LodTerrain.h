@@ -48,6 +48,9 @@ public:
 	/** @brief Moves the window with the camera, queues the cells it gains, uploads finished work. Render thread, once a frame. */
 	void Update();
 
+	/** @brief The worldspace whose LAND the player's exterior cell uses (parents that share land data), or null indoors. */
+	static RE::TESWorldSpace* CurrentLandWorldSpace();
+
 	/**
 	 * @brief Binds the data, the palette and the window to the pixel shader, and with `vertex` the data and the window
 	 * to the vertex shader (the bake's, and LOD land's), whose b13 other shaders (RunGrass) also use.

@@ -293,20 +293,22 @@ void LodTerrain::Post(Request request)
 	wake.notify_one();
 }
 
+RE::TESWorldSpace* LodTerrain::CurrentLandWorldSpace()
+{
+	auto* player = RE::PlayerCharacter::GetSingleton();
+	auto* parentCell = player ? player->GetParentCell() : nullptr;
+	if (!parentCell || parentCell->IsInteriorCell())
+		return nullptr;
+	auto* tes = RE::TES::GetSingleton();
+	return tes ? Util::GetLandDataWorldspace(tes->GetRuntimeData2().worldSpace) : nullptr;
+}
+
 void LodTerrain::Update()
 {
 	if (!data)
 		return;
 
-	RE::TESWorldSpace* current = nullptr;
-	auto* player = RE::PlayerCharacter::GetSingleton();
-	auto* parentCell = player ? player->GetParentCell() : nullptr;
-	if (parentCell && !parentCell->IsInteriorCell()) {
-		if (auto* tes = RE::TES::GetSingleton())
-			current = tes->GetRuntimeData2().worldSpace;
-		while (current && current->parentWorld && current->parentUseFlags.any(RE::TESWorldSpace::ParentUseFlag::kUseLandData))
-			current = current->parentWorld;
-	}
+	RE::TESWorldSpace* current = CurrentLandWorldSpace();
 	if (current != worldSpace) {
 		worldSpace = current;
 		placed = false;
