@@ -1,5 +1,10 @@
 {
     "variants": {
+        "ScreenSpaceGI/prefilterDepths.cs.hlsl": [
+            { "defines": ["LINEAR_FILTER"] },
+            { "defines": ["LINEAR_FILTER", "HALF_RES"] },
+            { "defines": ["LINEAR_FILTER", "QUARTER_RES"] }
+        ],
         "ScreenSpaceShadows/RaymarchCS.hlsl": [
             { "defines": ["SAMPLE_COUNT=64"] },
             { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },
@@ -112,6 +117,46 @@
             { "defines": ["BLUR"] },
             { "defines": ["COMPOSITE"] }
         ],
+        "ViewAtmosphere/LightScattering.cs.hlsl": [
+            { "defines": ["PHYSICAL_SKY"] },
+            {
+                "defines": [
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "LIGHT_LIMIT_FIX",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS"
+                ]
+            }
+        ],
+        "ViewAtmosphere/Reflection.cs.hlsl": [
+            { "defines": ["PHYSICAL_SKY"] },
+            { "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG", "TERRAIN_SHADOWS", "CLOUD_SHADOWS"] },
+            {
+                "defines": [
+                    "PHYSICAL_SKY",
+                    "EXP_HEIGHT_FOG",
+                    "TERRAIN_SHADOWS",
+                    "CLOUD_SHADOWS",
+                    "REFLECTION_SKY_SH"
+                ]
+            }
+        ],
+        "Menu/BackgroundBlurHorizontal.hlsl": [
+            { "profile": "vs_5_0", "entry": "VS_Main", "defines": [] },
+            { "profile": "ps_5_0", "entry": "PS_Main", "defines": [] }
+        ],
+        "Menu/BackgroundBlurVertical.hlsl": [
+            { "profile": "ps_5_0", "entry": "PS_Main", "defines": [] }
+        ],
+        "Menu/BackgroundBlurComposite.hlsl": [
+            { "profile": "ps_5_0", "entry": "PS_Main", "defines": [] },
+            { "profile": "ps_5_0", "entry": "PS_Clear", "defines": [] }
+        ],
+        "PhysicalSky/CloudBoundary.hlsl": [
+            { "profile": "vs_5_0", "entry": "vertexMain", "defines": [] },
+            { "profile": "ps_5_0", "entry": "pixelMain", "defines": [] }
+        ],
         "ViewAtmosphere/Composite.cs.hlsl": [
             { "defines": ["PHYSICAL_SKY"] },
             { "defines": ["EXP_HEIGHT_FOG"] },
@@ -121,7 +166,7 @@
                     "EXP_HEIGHT_FOG",
                     "IBL",
                     "DYNAMIC_CUBEMAPS",
-                    "HORIZON_FIX"
+                    "EXTENDED_HORIZON"
                 ]
             }
         ],

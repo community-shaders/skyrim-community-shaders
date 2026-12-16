@@ -43,7 +43,7 @@ Presets/MyPack/
   logo.png / cover.png / gallery/
 ```
 
-Only the **active** pack's scene files load. Applying another pack swaps the Scene Manager layer to it; a pack without scene files clears it. Your own Scene Manager edits stay in `SceneSettings/SceneManager.json` and always apply on top.
+Scene files load from the **active** pack and every enabled pipeline-neutral pack (see [Stacking scene packs](#stacking-scene-packs)). Your own Scene Manager edits stay in `SceneSettings/SceneManager.json` and always apply on top.
 
 Export writes `version` (`MAJOR.MINOR.PATCH`), `type` (`CS` or `E11`, the pipeline the preset targets) and the transition controls `periodTransitionHours`, `locationTransitionSeconds`, `weatherTransitionScale` and `transitionEase` into the metadata alongside the display fields below. Each applies while the pack is active, unless the user has set their own on the Scene Manager page. Choosing **E11 Preset** also saves the active Effects 11 layout into `effects11/` (`enbseries.ini` + `enbseries/`) and records `effects11.path` in the manifest.
 
@@ -63,7 +63,17 @@ Presets/MyModpack/
 - Enabled Baseline packs are remembered in the `Presets` section of `SettingsUser.json` and re-applied every launch, so the values win over saved settings until the user changes a setting themselves (their change is kept as a delta; a change back to the pack's own value is not, so removing the pack later takes that setting with it). **Remove Baseline** stops applying the pack right away: the settings it set fall back to the layers beneath, and the user's own changes stay.
 - Per-file `_metadata` holds `version` and `description`; `"enabled": false` keeps the file from loading.
 - Files left in `CommunityShaders/Overrides/` by older versions are no longer read; move them into a pack's `Baseline/` folder.
+- A newly installed Baseline-only pack is enabled at startup, above older Baseline packs and below CS and E11 packs. If it sets a setting differently from another Baseline-only pack it stays off and a toast asks the user to pick one. Each pack is auto-enabled at most once.
 - Author one from **Export Overwrite** (feature header or Scene Manager): tick _Save as Baseline preset pack_ and the selected settings are written to `Presets/<Mod Name>/Baseline/<Feature>.json` with a starter manifest.
+
+## Stacking scene packs
+
+At most one CS or Effects 11 pack is applied at a time: the **active** pack. Applying another replaces it. The active pack owns the post-processing pipeline, its `sceneControl` and its metadata, and it wins pack-relative file paths.
+
+A pack declared `"type": "Baseline"` without an Effects 11 payload is pipeline-neutral: its CS Presets and form edits stack beside the active pack under any pipeline, but it never becomes the active pack or switches the pipeline. The active pack and the enabled pipeline-neutral packs are kept as `enabledScenePackIds` in the `Presets` section of `SettingsUser.json`, and the Scene Manager, weather and location overwrites, form edits and pack-relative file paths read from all of them.
+
+- Two of these packs conflict when they set the same scene setting, form record, transition control or `sceneControl` entry to different values. Baseline values never cause a conflict; their usual last-applied-wins order applies. Applying a conflicting pack asks first, then disables the packs it conflicts with.
+- **Disable Preset** turns off one pack. Disabling the active pack leaves the pipeline-neutral packs enabled.
 
 ## Default packs
 
