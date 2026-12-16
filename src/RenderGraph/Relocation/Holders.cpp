@@ -23,15 +23,16 @@ namespace RenderGraph::Relocation
 			return dynamic_cast<org::BackedResource*>(const_cast<org::Resource*>(&a_resource));
 		}
 
-		struct BufferMovesListeners
+		struct MovesListeners
 		{
 			std::mutex mutex;
-			std::vector<std::function<void()>> listeners;
+			std::vector<std::function<void()>> buffers;
+			std::vector<std::function<void(std::span<const std::uint64_t>, bool)>> textures;
 		};
 
-		BufferMovesListeners& Listeners()
+		MovesListeners& Listeners()
 		{
-			static BufferMovesListeners listeners;
+			static MovesListeners listeners;
 			return listeners;
 		}
 	}
@@ -103,13 +104,34 @@ namespace RenderGraph::Relocation
 		backed->SetRelocationClass(org::relocation::Class::ReadOnly);
 	}
 
+	void Unseal(org::Resource& a_resource)
+	{
+		auto* backed = BackedOf(a_resource);
+		if (!backed || backed->GetRelocationClass() != org::relocation::Class::ReadOnly)
+			return;
+		backed->SetRelocationClass(org::relocation::Class::Written);
+		a_resource.SetContentLifetime(rhi::ContentLifetime::Persistent);
+		static std::atomic<std::uint32_t> logged{ 0 };
+		if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+			logger::info("[ORG] relocation: '{}' is written after it was sealed, so it stays where it is from now on", a_resource.GetName());
+	}
+
 	void AddBufferMovesListener(std::function<void()> a_listener)
 	{
 		if (!a_listener)
 			return;
 		auto& listeners = Listeners();
 		std::scoped_lock lock(listeners.mutex);
-		listeners.listeners.push_back(std::move(a_listener));
+		listeners.buffers.push_back(std::move(a_listener));
+	}
+
+	void AddTextureMovesListener(std::function<void(std::span<const std::uint64_t> a_resourceIDs, bool a_complete)> a_listener)
+	{
+		if (!a_listener)
+			return;
+		auto& listeners = Listeners();
+		std::scoped_lock lock(listeners.mutex);
+		listeners.textures.push_back(std::move(a_listener));
 	}
 
 	void FollowBufferMoves()
@@ -121,7 +143,22 @@ namespace RenderGraph::Relocation
 		static std::vector<org::relocation::JournalEntry> entries;
 		entries.clear();
 		const bool complete = journal.Read(cursor, entries);
+		static std::vector<std::uint64_t> textures;
+		textures.clear();
 		// A texture has no address, so its entry carries 0 for both. A replaced buffer keeps its own.
+		for (const auto& entry : entries)
+			if (!entry.replacementID && !entry.oldAddress && !entry.newAddress)
+				textures.push_back(entry.resourceID);
+		if (!textures.empty() || !complete) {
+			std::vector<std::function<void(std::span<const std::uint64_t>, bool)>> listeners;
+			{
+				auto& registry = Listeners();
+				std::scoped_lock lock(registry.mutex);
+				listeners = registry.textures;
+			}
+			for (const auto& listener : listeners)
+				listener(textures, complete);
+		}
 		const auto buffers = std::ranges::count_if(entries, [](const auto& a_entry) { return !a_entry.replacementID && a_entry.oldAddress != a_entry.newAddress; });
 		if (complete && buffers == 0)
 			return;
@@ -129,7 +166,7 @@ namespace RenderGraph::Relocation
 		{
 			auto& registry = Listeners();
 			std::scoped_lock lock(registry.mutex);
-			listeners = registry.listeners;
+			listeners = registry.buffers;
 		}
 		if (complete)
 			logger::info("[ORG] relocation: {} buffers with device addresses moved; {} followers refresh them", buffers, listeners.size());

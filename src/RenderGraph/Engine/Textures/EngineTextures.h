@@ -42,7 +42,7 @@ namespace RenderGraph::Engine::Textures
 
 		/** @brief "Engine::<file>" for a file texture, "Engine::Texture2D <w>x<h>" for the others. */
 		std::string name;
-		/** @brief In the layout DXVK rests the image in. Its GetAPIResource is the image. */
+		/** @brief In the layout DXVK rests the image in. Its GetAPIResource is the image, which may move (CreateInfo::writtenOnce). */
 		std::shared_ptr<org::Resource> graph;
 		/** @brief A 3D texture keeps its depth in ArraySize. */
 		D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
@@ -64,6 +64,11 @@ namespace RenderGraph::Engine::Textures
 		const D3D11_SUBRESOURCE_DATA* initialData = nullptr;
 		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
 		std::string name;
+		/**
+		 * @brief The engine fills it here and only reads it after: a texture loaded from a file. In native mode ORG may then move it to
+		 * empty its block (org::MemoryGroup::StaticTextures), so whoever keeps its image or its index follows the moves.
+		 */
+		bool writtenOnce = false;
 	};
 
 	/** @brief Each field carries one reference for the engine. */

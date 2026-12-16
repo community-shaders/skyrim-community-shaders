@@ -142,8 +142,8 @@ namespace
 	/**
 	* @brief The relocation mover (org::relocation::Mover). Its worker prepares moves out of the sparsest blocks, and each frame's
 	* relocation commit queues the copies of up to 32 MB and 64 of them, which a later commit switches. Render owner.
-	* - The shared blocks, native mode: textures that are only read, while video memory use is over the shared target
-	*   (Vram/Target.h). A shared block with a buffer or a written texture in it never empties, so there is little to gain from
+	* - The shared blocks and those of the textures loaded from files (org::MemoryGroup::StaticTextures), native mode: textures that are
+	*   only read, while video memory use is over the shared target (Vram/Target.h). A shared block with a buffer or a written texture in it never empties, so there is little to gain from
 	*   moving textures while there is room. CS_ORG_DEFRAG=1 compacts them always, 0 never.
 	* - CS_ORG_WINDOW_MOVES, on unless 0, any graph mode: the spill pool, whose texture streaming windows move by re-version. It is
 	*   the pool's only compaction.

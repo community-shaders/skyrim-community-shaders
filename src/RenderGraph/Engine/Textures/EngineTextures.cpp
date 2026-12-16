@@ -13,6 +13,7 @@
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/ImageRegistry.h"
+#include "RenderGraph/Relocation/Holders.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
 #include "Utils/D3D.h"
@@ -192,7 +193,10 @@ namespace RenderGraph::Engine::Textures
 			if (!Native::CanWrapGraphTexture(a_info.format, a_info.bindFlags, why))
 				return "native mode cannot wrap an ORG texture of its format";
 			const UINT layers = a_info.Slices();
-			const auto desc = RenderGraph::DescribeTexture(rhi::ContentLifetime::Persistent, a_info, ViewsOf(a_info, a_format, 4), RenderGraph::ImageEntries::PerSliceAndMip);
+			auto desc = RenderGraph::DescribeTexture(rhi::ContentLifetime::Persistent, a_info, ViewsOf(a_info, a_format, 4), RenderGraph::ImageEntries::PerSliceAndMip);
+			const bool writtenOnce = a_info.writtenOnce && a_info.initialData && a_info.bindFlags == D3D11_BIND_SHADER_RESOURCE;
+			if (writtenOnce)
+				desc.memoryGroup = org::MemoryGroup::StaticTextures;
 			std::shared_ptr<org::PixelBuffer> graph;
 			try {
 				graph = org::PixelBuffer::CreateShared(desc);
@@ -221,6 +225,9 @@ namespace RenderGraph::Engine::Textures
 				}
 				uploads->UploadTextureSubresources(org::runtime::UploadTarget::FromShared(graph), a_format, a_info.width, a_info.height,
 					a_info.Depth(), a_info.MipCount(), layers, sources.data(), subresources, __FILE__, __LINE__);
+				// The queued upload holds the texture, so no move starts before its contents are there.
+				if (writtenOnce)
+					RenderGraph::Relocation::Seal(graph);
 			}
 			a_record.graph = std::move(graph);
 			return nullptr;

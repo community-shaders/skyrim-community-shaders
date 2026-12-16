@@ -771,9 +771,9 @@ namespace Vram
 			for (std::size_t i = 0; i < stats.records.size(); ++i)
 				json["records"][ClassName(static_cast<Class>(i))] = { { "count", stats.records[i] }, { "bytes", stats.recordBytes[i] } };
 			json["poison"] = { { "kept", stats.poisonKept }, { "keptBytes", stats.poisonKeptBytes } };
-			// The memory groups with pools of their own: their blocks never hold a relocation source or target.
+			// The memory groups with pools of their own. Only StaticTextures' blocks hold relocation sources and targets.
 			json["memoryGroups"] = nlohmann::json::object();
-			for (const auto group : { org::MemoryGroup::PerFrame, org::MemoryGroup::Mapped, org::MemoryGroup::MappedLarge }) {
+			for (const auto group : { org::MemoryGroup::PerFrame, org::MemoryGroup::Mapped, org::MemoryGroup::MappedLarge, org::MemoryGroup::StaticTextures }) {
 				rhi::ma::Statistics groupStats{};
 				if (org::memory::MemoryGroupStatistics(group, groupStats))
 					json["memoryGroups"][org::MemoryGroupName(group)] = { { "blocks", groupStats.blockCount }, { "blockBytes", groupStats.blockBytes },

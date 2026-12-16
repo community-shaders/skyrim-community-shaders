@@ -88,10 +88,13 @@ namespace RenderGraph::Engine::Native
 
 		// ---- The immediate context -------------------------------------------------------------------------------------------
 
-		/** @brief Marks a_record written since it was made, for the undeclared-access check's exemptions. Any thread. */
+		/** @brief Marks a_record written since it was made, for the undeclared-access check's exemptions and the mover. Any thread. */
 		void MarkWritten(NativeResource& a_record)
 		{
 			a_record.written.store(true, std::memory_order_relaxed);
+			// graphOwned holds its final value once the record is tracked.
+			if (a_record.ownership == NativeResource::Ownership::Tracked && a_record.graphOwned)
+				::RenderGraph::Relocation::Unseal(*a_record.graphOwned);
 		}
 
 		/**
@@ -844,9 +847,6 @@ namespace RenderGraph::Engine::Native
 			return cpu && cpu->hostVisible ? cpu : nullptr;
 		}
 
-		struct GraphWaits
-		{
-			std::atomic<uint64_t> count{ 0 };
 		/** @brief Whether Map keeps a_record mapped for its whole life. Staging, readback and image memory is mapped per call. */
 		bool MappedForLife(const NativeResource& a_record)
 		{
@@ -874,6 +874,9 @@ namespace RenderGraph::Engine::Native
 			return first;
 		}
 
+		struct GraphWaits
+		{
+			std::atomic<uint64_t> count{ 0 };
 			std::atomic<uint64_t> microseconds{ 0 };
 		};
 

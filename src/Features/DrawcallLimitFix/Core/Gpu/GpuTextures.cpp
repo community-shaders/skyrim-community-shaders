@@ -22,6 +22,7 @@
 #include "RenderGraph/Engine/Textures/EngineTextures.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Relocation/DxvkSource.h"
+#include "RenderGraph/Relocation/Holders.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/UndeclaredAccess.h"
@@ -38,6 +39,7 @@
 #include <Render/BindingTable.h>
 #include <Render/Runtime/DescriptorServiceAccess.h>
 #include <Render/Runtime/IDescriptorService.h>
+#include <Resources/BackedResource.h>
 #include <Resources/Resource.h>
 #include <rhi_helpers.h>
 #include <Tracy/Tracy.hpp>
@@ -50,6 +52,7 @@
 #include <format>
 #include <map>
 #include <set>
+#include <span>
 #include <vector>
 
 namespace DCLF
@@ -204,6 +207,8 @@ namespace DCLF
 			std::uint64_t nextSerial = 0;
 			// Pinless imports by resource. DXVK's moves reach each entry through its registration with Relocation::DxvkSource.
 			ankerl::unordered_dense::map<std::uint64_t, std::vector<std::weak_ptr<Entry>>> byCookie;
+			// Imports of engine textures by the graph texture's ID. ORG's moves reach them through FollowMovedTextures.
+			ankerl::unordered_dense::map<std::uint64_t, std::vector<std::weak_ptr<Entry>>> byTexture;
 			// Superseded views, oldest first, covering [logEnd - log.size(), logEnd).
 			std::deque<ID3D11ShaderResourceView*> log;
 			std::uint64_t logEnd = 0;
@@ -225,6 +230,8 @@ namespace DCLF
 			// which its image still reads.
 			std::shared_ptr<const void> registration;
 			std::shared_ptr<const RenderGraph::Engine::Textures::Texture> engineTexture;
+			// The memory of engineTexture the descriptor reads. Held, it stays after a move until the import's owners let go.
+			std::shared_ptr<const org::BackingVersion> engineMemory;
 			// Set when the graph moves the image between layouts, so the descriptor must read the graph's own image.
 			std::shared_ptr<org::Resource> graphResource;
 			~ImportedBacking()
@@ -248,6 +255,7 @@ namespace DCLF
 			ID3D11ShaderResourceView* key = nullptr;
 			std::uint64_t serial = 0;
 			std::uint64_t cookie = 0, storageSerial = 0;
+			std::uint64_t textureId = 0;  // an engine texture's: its graph texture's ID
 			bool pinned = false;
 			// Begun before a pinless import's description, ended once the import registered or failed.
 			RenderGraph::Relocation::DxvkSource::Ticket ticket;
@@ -270,6 +278,11 @@ namespace DCLF
 						std::erase_if(byCookie->second, [](const auto& a_entry) { return a_entry.expired(); });
 						if (byCookie->second.empty())
 							owner->byCookie.erase(byCookie);
+					}
+					if (const auto byTexture = owner->byTexture.find(textureId); textureId && byTexture != owner->byTexture.end()) {
+						std::erase_if(byTexture->second, [](const auto& a_entry) { return a_entry.expired(); });
+						if (byTexture->second.empty())
+							owner->byTexture.erase(byTexture);
 					}
 				}
 			}
@@ -477,12 +490,50 @@ namespace DCLF
 				a_registry.log.pop_front();
 		}
 
+		/** @brief Whether ORG moved the engine texture the entry reads since it was imported. */
+		static bool EngineTextureMoved(const Entry& a_entry)
+		{
+			const auto backing = a_entry.backing.lock();
+			return backing && backing->engineMemory && backing->engineMemory->MovedAway();
+		}
+
+		/** @brief After a relocation commit: the imports of the engine textures it moved are superseded. Not complete: every import is checked. */
+		static void FollowMovedTextures(Registry& a_registry, std::span<const std::uint64_t> a_ids, bool a_complete)
+		{
+			// Entries locked here may be the last references, and an Entry's end takes the registry's lock.
+			std::vector<std::shared_ptr<Entry>> held;
+			std::scoped_lock lock(a_registry.mutex);
+			const auto follow = [&](const std::vector<std::weak_ptr<Entry>>& a_entries) {
+				for (const auto& weak : a_entries)
+					if (auto entry = weak.lock()) {
+						if (EngineTextureMoved(*entry))
+							Supersede(a_registry, *entry);
+						held.push_back(std::move(entry));
+					}
+			};
+			if (!a_complete) {
+				for (const auto& [id, entries] : a_registry.byTexture)
+					follow(entries);
+				return;
+			}
+			for (const auto id : a_ids)
+				if (const auto found = a_registry.byTexture.find(id); found != a_registry.byTexture.end())
+					follow(found->second);
+		}
+
 		/**
-		 * @brief Register a settled import with Relocation::DxvkSource. A move after its description supersedes it, now if the move
+		 * @brief Register a settled import with Relocation::DxvkSource, or an engine texture's for FollowMovedTextures. A move after its description supersedes it, now if the move
 		 * came before this. Call under the registry lock, before the entry's ticket ends.
 		 */
 		static void Register(Registry& a_registry, const std::shared_ptr<Entry>& a_entry)
 		{
+			if (a_entry->textureId) {
+				// Listed first: a move before this is seen here, and a later one finds the entry.
+				a_registry.byTexture[a_entry->textureId].push_back(a_entry);
+				if (EngineTextureMoved(*a_entry))
+					Supersede(a_registry, *a_entry);
+				return;
+			}
 			if (!a_entry->cookie)
 				return;
 			if (a_entry->pinned) {
@@ -565,7 +616,7 @@ namespace DCLF
 			TracyPlot("CS.DCLF.Texture.ImportSource", static_cast<std::int64_t>(a_sourceTag));
 		}
 
-		/** @brief An engine texture ORG owns. The image is ORG's, so it never moves and needs no tracking or pin. */
+		/** @brief An engine texture ORG owns. It needs no tracking by DXVK. ORG may move one written once (FollowMovedTextures). */
 		static Reject ImportEngineTexture(Entry& a_entry, std::shared_ptr<const RenderGraph::Engine::Textures::Texture> a_texture,
 			const ImportContext& a_context, std::uint32_t a_sourceTag)
 		{
@@ -578,9 +629,14 @@ namespace DCLF
 				static_cast<VkComponentSwizzle>(a_texture->components[2]), static_cast<VkComponentSwizzle>(a_texture->components[3]) };
 			if (!ViewMappingOf(a_context.device, srv.formatOverride, components, VK_FORMAT_UNDEFINED, srv.componentMapping))
 				return Reject::View;
-			const auto image = a_texture->graph->GetAPIResource();
+			// The image and what keeps it, from one capture: a commit may move the texture on another thread at any point here.
+			auto memory = org::CaptureBackingVersion(*a_texture->graph);
+			const auto image = memory ? memory->allocation.resource : a_texture->graph->GetAPIResource();
 			auto backing = a_context.cleanup->Make<ImportedBacking>();
 			backing->view.copy_from(a_entry.view.get());
+			if (memory)
+				a_entry.textureId = a_texture->graph->GetGlobalResourceID();
+			backing->engineMemory = std::move(memory);
 			backing->engineTexture = std::move(a_texture);
 			a_entry.backing = backing;
 			{
@@ -919,6 +975,10 @@ namespace DCLF
 		impl->importer = std::make_shared<Impl::Importer>();
 		impl->importer->lane = &RenderGraph::Frame::MakeLane({ "DCLF texture import", RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu },
 			[state = impl->importer] { Impl::DrainImports(*state); });
+		RenderGraph::Relocation::AddTextureMovesListener([this](std::span<const std::uint64_t> a_ids, bool a_complete) {
+			if (const auto registry = impl->registry.load(std::memory_order_acquire))
+				Impl::FollowMovedTextures(*registry, a_ids, a_complete);
+		});
 	}
 
 	GpuTextures::~GpuTextures() = default;

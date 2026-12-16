@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -52,6 +53,12 @@ namespace RenderGraph::Relocation
 	void Seal(const std::shared_ptr<org::Resource>& a_resource);
 
 	/**
+	 * @brief Marks a sealed resource Written again, before work that writes it is recorded: ORG leaves it where it is from then on, and
+	 * drops a move whose copy was already made. Nothing changes for a resource that is not sealed. Any thread.
+	 */
+	void Unseal(org::Resource& a_resource);
+
+	/**
 	 * @brief Adds a_listener, called by FollowBufferMoves after a commit that moved buffers with device addresses (or when
 	 * journal entries were lost, so buffers may have moved). A listener refreshes the addresses it caches and keeps work made
 	 * with the old ones from the GPU. It runs on FollowBufferMoves' thread and must not throw. Any thread.
@@ -59,7 +66,14 @@ namespace RenderGraph::Relocation
 	void AddBufferMovesListener(std::function<void()> a_listener);
 
 	/**
-	 * @brief Reads the relocation journal and tells the listeners when buffers moved. Call it once a frame on the thread that
+	 * @brief Adds a_listener, called by FollowBufferMoves after a commit that moved textures in place, with their resource IDs. a_complete
+	 * is false when journal entries were lost, so any texture may have moved. For whoever keeps a view of a texture's image that ORG
+	 * does not make again itself. It runs on FollowBufferMoves' thread and must not throw. Any thread.
+	 */
+	void AddTextureMovesListener(std::function<void(std::span<const std::uint64_t> a_resourceIDs, bool a_complete)> a_listener);
+
+	/**
+	 * @brief Reads the relocation journal and tells the listeners when buffers or textures moved. Call it once a frame on the thread that
 	 * seals the frame, right after the host's relocation commit (GraphHost::SealSubmitted). Not for concurrent use.
 	 */
 	void FollowBufferMoves();
