@@ -15,8 +15,8 @@
 * the mouse. If another registrant keeps taking the mouse, or the registration fails, the thread reads the DirectInput mouse
 * itself at 1 kHz instead.
 *
-* While the game's window is in the foreground with its cursor hidden and the game not paused, the thread confines the cursor to the
-* window, as DirectInput's exclusive mode did.
+* While the game's window is in the foreground with its cursor hidden (or CS's menu showing one) and the game not paused, the thread
+* confines the cursor to the window, as DirectInput's exclusive mode did.
 *
 * Camera Latency Fix's "Read the Mouse With Raw Input" setting picks the source: off, the thread reads the DirectInput mouse at 1 kHz
 * from the start, as in the fallback. Turning it back on takes the Raw Input registration again.
@@ -71,6 +71,9 @@ namespace Input::Thread
 	* paused or uses the OS cursor in the background (bBackgroundMouse). Game poll.
 	*/
 	void SetGameState(void* a_window, bool a_clipAllowed);
+
+	/** @brief CS's menu shows the Windows cursor: it stays confined to the window as the game's hidden cursor is. Any thread. */
+	void SetMenuCursor(bool a_shown);
 
 	/** @brief Test counts added to the totals at the thread's next wake, whether or not the game is in the foreground. Any thread. */
 	void Inject(std::int32_t a_x, std::int32_t a_y);

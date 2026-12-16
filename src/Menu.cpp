@@ -209,6 +209,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FeatureListSort,
 	SkipConstraintWarning,
 	RequireShiftToDock,
+	UseHardwareCursor,
 	UseResolutionFont,
 	Theme,
 	SelectedThemePreset)
@@ -744,8 +745,8 @@ void Menu::Init()
 	}
 
 	auto& imgui_io = ImGui::GetIO();
-	// The menu draws its own cursor (MouseDrawCursor), so the Win32 backend never calls SetCursor: that call acts only on the calling
-	// thread's input queue, and the ImGui frame need not run on the window's thread.
+	// The Win32 backend must not call SetCursor: that call acts only on the calling thread's input queue, and the ImGui frame need not
+	// run on the window's thread. HardwareCursor sets the cursor there, or the menu draws it (MouseDrawCursor).
 	imgui_io.ConfigFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_DockingEnable |
 	                       ImGuiConfigFlags_NoMouseCursorChange;
 	// Skyrim delivers input as a frame-sized batch. ImGui's default trickle mode may consume only

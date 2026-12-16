@@ -38,6 +38,7 @@
 #include "Feature.h"
 #include "Globals.h"
 #include "Menu.h"
+#include "Menu/HardwareCursor.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
 #include "ShaderCache.h"
@@ -576,15 +577,15 @@ struct IDXGISwapChain_Present
 {
 	static HRESULT WINAPI thunk(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 	{
-		// A Present on the main thread is in Main::Update's render half, with the frame's jobs beside it: game writes post.
 		if (RenderGraph::Engine::Native::RenderThread::IsForeignPresent()) {
 			RenderGraph::Engine::Native::RenderThread::ServeForeignPresent();
 			return S_OK;
 		}
+		// A Present on the main thread is in Main::Update's render half, with the frame's jobs beside it: game writes post.
 		const GameThread::BesideJobsScope besideJobs;
 		const HRESULT retval = RenderFrameEnd(This, SyncInterval, Flags);
-		// The game side of the Present point: the test runner's milestones and steps read and queue game work. A routed update runs it at
 		RenderGraph::Engine::Native::RenderThread::NotePresented();
+		// The game side of the Present point: the test runner's milestones and steps read and queue game work. A routed update runs it at
 		// its publish, so a routed render's Present has none.
 		if (!RenderGraph::Engine::Native::RenderThread::InRoutedRender())
 			Testing::OnGamePresent();
@@ -1274,6 +1275,8 @@ namespace Hooks
 	{
 		static LRESULT thunk(HWND a_hwnd, UINT a_msg, WPARAM a_wParam, LPARAM a_lParam)
 		{
+			if (HardwareCursor::HandleMessage(a_hwnd, a_msg, a_wParam, a_lParam))
+				return TRUE;
 			auto menu = globals::menu;
 			// A monitor that turns off or is removed makes Windows shrink the window to what is left of the desktop, and the engine
 			// answers by creating its render targets again. CS's resources are not made for that: State::Setup runs a second time

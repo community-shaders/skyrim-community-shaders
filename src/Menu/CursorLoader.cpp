@@ -1,8 +1,14 @@
 #include "PCH.h"
 
 #include "CursorLoader.h"
+#include "HardwareCursor.h"
 #include "Menu.h"
 #include "Utils/Logging.h"
+
+#include <fstream>
+#include <iterator>
+
+#include <stb_image.h>
 
 namespace Util::CursorLoader
 {
@@ -47,6 +53,21 @@ namespace Util::CursorLoader
 			for (const auto& slot : kSlots) {
 				fn(slot.cursor, slot.defaultFile, theme.Cursor.Types[static_cast<size_t>(slot.cursor)]);
 			}
+		}
+
+		/** @brief The cursor file's pixels, for the Windows cursor. Empty when it can't be read or decoded. */
+		HardwareCursor::Image LoadImage(const std::filesystem::path& path, const ImVec2& hotspot)
+		{
+			HardwareCursor::Image image;
+			std::ifstream file(path, std::ios::binary);
+			const std::vector<char> bytes{ std::istreambuf_iterator<char>(file), {} };
+			auto* pixels = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()), static_cast<int>(bytes.size()), &image.width, &image.height, nullptr, 4);
+			if (!pixels)
+				return {};
+			image.pixels.assign(pixels, pixels + static_cast<size_t>(image.width) * image.height * 4);
+			image.hotspot = hotspot;
+			stbi_image_free(pixels);
+			return image;
 		}
 
 		std::string EffectiveFile(const Menu::ThemeSettings::CursorImageSettings& settings, const char* defaultFile)
@@ -104,6 +125,7 @@ namespace Util::CursorLoader
 		for (auto& cursor : g_cursors) {
 			cursor.Release();
 		}
+		HardwareCursor::SetImages({});
 	}
 
 	bool Reload(Menu* menu)
@@ -132,6 +154,7 @@ namespace Util::CursorLoader
 
 		int loadedCount = 0;
 		int failedCount = 0;
+		HardwareCursor::Images images;
 		ForEachSlot(theme, [&](ImGuiMouseCursor cursor, const char* defaultFile, const Menu::ThemeSettings::CursorImageSettings& settings) {
 			const auto fileName = EffectiveFile(settings, defaultFile);
 			const auto path = ResolvePath(*menu, fileName);
@@ -150,8 +173,10 @@ namespace Util::CursorLoader
 			loaded.texture = srv;
 			loaded.size = size;
 			loaded.hotspot = ImVec2(settings.HotspotX, settings.HotspotY);
+			images[static_cast<size_t>(cursor)] = LoadImage(path, loaded.hotspot);
 			++loadedCount;
 		});
+		HardwareCursor::SetImages(std::move(images));
 
 		if (loadedCount == 0) {
 			logger::warn("CursorLoader::Reload: No cursor images found under Themes/<preset>/ or Interface/CommunityShaders/Cursors/");

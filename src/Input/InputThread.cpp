@@ -40,6 +40,7 @@ namespace Input::Thread
 			std::atomic<void*> mouseDevice{ nullptr };
 			std::atomic<void*> gameWindow{ nullptr };
 			std::atomic<bool> clipAllowed{ false };
+			std::atomic<bool> menuCursor{ false };  // CS's menu shows the Windows cursor
 			std::atomic<bool> clipped{ false };
 			std::atomic<std::int64_t> injectX{ 0 }, injectY{ 0 };
 			std::atomic<double> rateX{ 0.0 }, rateY{ 0.0 };
@@ -333,7 +334,7 @@ namespace Input::Thread
 			}
 		}
 
-		/** @brief Confines the hidden cursor to the game's window while it has the foreground and is not paused; releases it otherwise. */
+		/** @brief Confines the cursor, hidden or shown by CS's menu, to the game's window while it has the foreground and is not paused; releases it otherwise. */
 		void UpdateClip(HWND a_foreground)
 		{
 			auto& state = Get();
@@ -341,7 +342,8 @@ namespace Input::Thread
 			CURSORINFO cursor{ sizeof(CURSORINFO) };
 			const bool hidden = GetCursorInfo(&cursor) && !(cursor.flags & CURSOR_SHOWING);
 			RECT rect{};
-			bool want = game && a_foreground == game && hidden && state.clipAllowed.load(std::memory_order_acquire) && !IsIconic(game) && GetClientRect(game, &rect);
+			const bool confinable = hidden || state.menuCursor.load(std::memory_order_acquire);
+			bool want = game && a_foreground == game && confinable && state.clipAllowed.load(std::memory_order_acquire) && !IsIconic(game) && GetClientRect(game, &rect);
 			if (want) {
 				POINT topLeft{ rect.left, rect.top }, bottomRight{ rect.right, rect.bottom };
 				want = ClientToScreen(game, &topLeft) && ClientToScreen(game, &bottomRight);
@@ -540,6 +542,11 @@ namespace Input::Thread
 		auto& state = Get();
 		state.gameWindow.store(a_window, std::memory_order_release);
 		state.clipAllowed.store(a_clipAllowed, std::memory_order_release);
+	}
+
+	void SetMenuCursor(bool a_shown)
+	{
+		Get().menuCursor.store(a_shown, std::memory_order_release);
 	}
 
 	void Inject(std::int32_t a_x, std::int32_t a_y)

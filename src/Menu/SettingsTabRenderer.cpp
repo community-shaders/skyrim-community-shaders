@@ -909,6 +909,10 @@ void SettingsTabRenderer::RenderHeaderEffectsSection()
 
 	Util::CheckboxTip(T("menu.settings.menu_fade", "Menu Fade"), &themeSettings.MenuFadeEnabled, T("menu.settings.menu_fade_tooltip", "Fades the menu and its background blur in and out when it is opened or closed."));
 
+	Util::CheckboxTip(T("menu.settings.use_hardware_cursor", "Use Hardware Cursor"), &globals::menu->GetSettings().UseHardwareCursor, T("menu.settings.use_hardware_cursor_tooltip",
+																																		 "Lets Windows show the menu's cursor, so it follows the mouse without waiting for the game's frames.\n"
+																																		 "Turn it off to draw the cursor into the frame instead, for example to have it in recordings."));
+
 	if (Util::CheckboxTip(T("menu.settings.use_custom_cursor", "Use Custom Theme Cursor"), &themeSettings.UseCustomCursor, T("menu.settings.use_custom_cursor_tooltip",
 																															   "Loads cursor PNGs from the active theme folder (Themes/<preset>/).\n"
 																															   "Supported files include cursor.png (arrow), cursor_text.png (typing), cursor_resize_ew.png, cursor_resize_ns.png, and more.\n"

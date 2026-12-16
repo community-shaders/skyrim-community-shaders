@@ -59,6 +59,9 @@ namespace Util
 
 	/** @brief Feeds ImGui the display size and the mouse position, mapped from window to render-target pixels, and drops stick values short of a press. */
 	void UpdateImGuiInput(HWND hwnd, float bufferWidth, float bufferHeight);
+
+	/** @brief Render-target pixels in a window pixel, as of the last UpdateImGuiInput. */
+	ImVec2 GetScreenScaleRatio();
 	/**
 	 * Represents a single line and its color for any colored text rendering (tooltips, legends, etc.).
 	 */

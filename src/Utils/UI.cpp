@@ -105,6 +105,11 @@ namespace Util
 		g_lastWindowHeight = rect.bottom;
 	}
 
+	ImVec2 GetScreenScaleRatio()
+	{
+		return g_screenScaleRatio;
+	}
+
 	void UpdateImGuiInput(HWND hwnd, float bufferWidth, float bufferHeight)
 	{
 		RefreshScreenScale(hwnd, bufferWidth, bufferHeight);

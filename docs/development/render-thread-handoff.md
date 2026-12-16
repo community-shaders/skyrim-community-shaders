@@ -63,8 +63,8 @@ window of the process is in the foreground. The game's mouse read (`BSWin32Mouse
 thread's totals with no device call (`CameraLatencyFix/InputTap`), so the engine never acquires the mouse and DirectInput never
 takes the registration. The thread retakes a lost registration, and after 3 losses a minute (or a failed register) reads the
 game's DirectInput mouse itself at 1 kHz. Camera Latency Fix's "Read the Mouse With Raw Input" setting (on by default) picks that
-DirectInput read from the start. While the game window is in the foreground with the cursor hidden and the game not paused, the
-thread confines the cursor with `ClipCursor`, as exclusive mode did. XInput is polled every 1 ms; gamepad look between polls is
+DirectInput read from the start. While the game window is in the foreground with the cursor hidden (or CS's menu showing it) and the
+game not paused, the thread confines the cursor with `ClipCursor`, as exclusive mode did. XInput is polled every 1 ms; gamepad look between polls is
 the last poll's gain times the stick's integral. Keyboard stays on DirectInput. The source, losses, gamepad and confinement show in
 Camera Latency Fix's Debug section.
 
