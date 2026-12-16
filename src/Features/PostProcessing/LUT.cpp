@@ -296,21 +296,22 @@ std::vector<LUT::BlendSlot> LUT::ResolveBlendSlots()
 		return {};
 
 	std::ranges::sort(states, std::greater{}, &std::pair<std::string, float>::second);
-	if (states.size() > kBlendSlots)
-		states.resize(kBlendSlots);
-	float kept = 0.f;
-	for (const auto& [path, weight] : states)
-		kept += weight;
-	const float scale = std::min(total, 1.f) / kept;
 
+	// A LUT that fails to load gives up its slot, and the base LUT takes its weight.
 	std::vector<BlendSlot> slots;
+	float kept = 0.f;
 	for (const auto& [path, weight] : states) {
+		if (slots.size() == kBlendSlots)
+			break;
 		auto it = blendCache.find(path);
 		if (it == blendCache.end())
 			it = blendCache.emplace(path, LoadLutFile(path)).first;
+		kept += weight;
 		if (it->second.type >= 0)
-			slots.push_back({ &it->second, weight * scale });
+			slots.push_back({ &it->second, weight });
 	}
+	for (auto& slot : slots)
+		slot.weight *= std::min(total, 1.f) / kept;
 	return slots;
 }
 

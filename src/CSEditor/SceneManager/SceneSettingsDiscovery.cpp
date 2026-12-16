@@ -254,19 +254,30 @@ try {
 	};
 
 	if (exportScene) {
-		const auto resolveEntryFileSource = [](const SettingEntry* entry) -> std::optional<std::filesystem::path> {
-			if (entry->deleted || !entry->value.is_string() || entry->value.get_ref<const std::string&>().empty())
+		const auto resolveFileSource = [](const json& value) -> std::optional<std::filesystem::path> {
+			if (!value.is_string() || value.get_ref<const std::string&>().empty())
 				return std::nullopt;
-			auto source = UnifiedPresetCatalog::GetSingleton().ResolveActivePackPath(entry->value.get<std::string>());
+			auto source = UnifiedPresetCatalog::GetSingleton().ResolveActivePackPath(value.get<std::string>());
 			std::error_code ec;
 			if (!std::filesystem::is_regular_file(source, ec))
 				return std::nullopt;
 			return source;
 		};
-		const auto packFile = [&](const SettingEntry* entry) -> const SettingEntry* {
-			const auto source = resolveEntryFileSource(entry);
+		/// Calls back with each value of an entry that may name a file: the value itself, or the "Path" of each
+		/// blended state.
+		const auto forEachFileValue = [](auto& value, const auto& callback) {
+			if (!SceneBlend::IsValid(value)) {
+				callback(value);
+				return;
+			}
+			for (auto& state : value["states"])
+				if (state["value"].contains("Path"))
+					callback(state["value"]["Path"]);
+		};
+		const auto packValue = [&](json& value) {
+			const auto source = resolveFileSource(value);
 			if (!source)
-				return entry;
+				return;
 			auto [it, inserted] = packedFileBySource.try_emplace(*source);
 			if (inserted) {
 				auto dest = std::filesystem::path(kPackFileDir) / source->filename();
@@ -278,16 +289,24 @@ try {
 				it->second = copyPackFile(*source, dest);
 				fileCopyFailed |= !it->second;
 			}
-			if (!it->second)
+			if (it->second)
+				value = *it->second;
+		};
+		const auto packFile = [&](const SettingEntry* entry) -> const SettingEntry* {
+			if (entry->deleted)
+				return entry;
+			auto value = entry->value;
+			forEachFileValue(value, packValue);
+			if (value == entry->value)
 				return entry;
 			auto& packed = packedFileEntries.emplace_back(*entry);
-			packed.value = *it->second;
+			packed.value = std::move(value);
 			return &packed;
 		};
 
 		// A file the pack already ships keeps its path, so no other source may be copied over it.
-		const auto reserveInPackSource = [&](const SettingEntry* entry) {
-			const auto source = resolveEntryFileSource(entry);
+		const auto reserveInPackValue = [&](const json& value) {
+			const auto source = resolveFileSource(value);
 			if (!source)
 				return;
 			std::error_code sourceError, rootError;
@@ -297,6 +316,10 @@ try {
 				return;
 			usedFileDests.insert(Util::FileSystemPathKey(relative));
 			packedFileBySource.try_emplace(*source, relativeString);
+		};
+		const auto reserveInPackSource = [&](const SettingEntry* entry) {
+			if (!entry->deleted)
+				forEachFileValue(entry->value, reserveInPackValue);
 		};
 
 		/// One output file: the root it must stay inside, the type description its metadata carries, and the
