@@ -31,6 +31,7 @@
 #include "Features/RainRefraction.h"
 #include "Features/RemoteControl.h"
 #include "Features/RenderDoc.h"
+#include "Features/RuntimeDynamicLOD.h"
 #include "Features/ScreenSpaceGI.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenshotFeature.h"
@@ -120,6 +121,7 @@ namespace globals
 		PostProcessing postProcessing{};
 		ProceduralAurora proceduralAurora{};
 		AtmosphericOptics atmosphericOptics{};
+		RuntimeDynamicLOD runtimeDynamicLOD{};
 
 		namespace llf
 		{
