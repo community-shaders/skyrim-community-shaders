@@ -892,6 +892,14 @@ namespace DCLF::Capture
 		logger::info("[DCLF] capture: armed for {:.0f} s{}", armedSeconds, a_immediate ? "" : "; it starts once the menu is closed");
 	}
 
+	void RequestNow()
+	{
+		if (phase.load() == Phase::Armed)
+			armedImmediate = true;
+		else
+			Request(static_cast<float>(menuSeconds), true);
+	}
+
 	void Cancel()
 	{
 		const auto now = phase.load();

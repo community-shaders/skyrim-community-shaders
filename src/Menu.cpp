@@ -27,6 +27,7 @@
 #include "FeatureIssues.h"
 #include "FeatureVersions.h"
 #include "Features/DrawcallLimitFix.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Capture/Capture.h"
 #include "Features/RenderDoc.h"
 #include "Features/Upscaling.h"
 #include "I18n/I18n.h"
@@ -465,6 +466,7 @@ void Menu::Load(json& o_json)
 	migrateKey(o_json, "ScreenshotKey", settings.ScreenshotKey);
 	migrateKey(o_json, "Effects11ToggleKey", settings.Effects11ToggleKey);
 	migrateKey(o_json, "Effects11EditorKey", settings.Effects11EditorKey);
+	migrateKey(o_json, "DclfCaptureKey", settings.DclfCaptureKey);
 
 	// Helper for new smart serialization with error handling
 	auto loadComboList = [](const json& j, const char* keyName, std::vector<InputCombo>& target) {
@@ -488,6 +490,7 @@ void Menu::Load(json& o_json)
 	loadComboList(o_json, "ScreenshotKey", settings.ScreenshotKey);
 	loadComboList(o_json, "Effects11ToggleKey", settings.Effects11ToggleKey);
 	loadComboList(o_json, "Effects11EditorKey", settings.Effects11EditorKey);
+	loadComboList(o_json, "DclfCaptureKey", settings.DclfCaptureKey);
 
 	// Unknown or malformed values (hand-edited config, a section that no longer exists) open the first section
 	settings.LastSettingsSection = std::string(SettingsPageRenderer::GetFirstSection());
@@ -585,6 +588,7 @@ void Menu::Save(json& o_json)
 	InputCombo::ComboList::to_json(o_json["ScreenshotKey"], settings.ScreenshotKey);
 	InputCombo::ComboList::to_json(o_json["Effects11ToggleKey"], settings.Effects11ToggleKey);
 	InputCombo::ComboList::to_json(o_json["Effects11EditorKey"], settings.Effects11EditorKey);
+	InputCombo::ComboList::to_json(o_json["DclfCaptureKey"], settings.DclfCaptureKey);
 
 	o_json["LastSettingsSection"] = settings.LastSettingsSection;
 	o_json["FeatureListFilter"] = settings.FeatureListFilter;
@@ -1004,7 +1008,8 @@ void Menu::DrawSettingsPage(bool navOnly)
 			.settingCSEditorToggleKey = settingCSEditorToggleKey,
 			.settingScreenshotKey = settingScreenshotKey,
 			.settingEffects11ToggleKey = settingEffects11ToggleKey,
-			.settingEffects11EditorKey = settingEffects11EditorKey },
+			.settingEffects11EditorKey = settingEffects11EditorKey,
+			.settingDclfCaptureKey = settingDclfCaptureKey },
 		.drawDisableAtBoot = [this]() { DrawDisableAtBootSettings(); }
 	};
 
@@ -1213,13 +1218,14 @@ void Menu::ProcessInputEventQueue()
 			const bool wasCapturingHotkey = IsCapturingHotkeyInput();
 
 			// Dispatch bound hotkey actions for `key`. Combo bindings (modifier + key)
-			// fire on key-down for responsiveness; single-key bindings fire on key-up.
+			// and actions marked onPress fire on key-down for responsiveness; other single-key bindings fire on key-up.
 			bool effects11EditorToggled = false;
-			auto dispatchHotkeyActions = [this, key, &effects11EditorToggled](bool combosOnly) {
+			auto dispatchHotkeyActions = [this, key, &effects11EditorToggled](bool keyDown) {
 				struct KeyAction
 				{
 					std::vector<InputCombo>& settingKey;
 					std::function<void()> action;
+					bool onPress = false;
 				};
 				auto shaderCache = globals::shaderCache;
 				KeyAction keyActions[] = {
@@ -1270,13 +1276,15 @@ void Menu::ProcessInputEventQueue()
 							 effects11EditorToggled = true;
 						 }
 					 } },
+					// On press: the problem to record may be gone by the time the key is released.
+					{ settings.DclfCaptureKey, []() { DCLF::Capture::RequestNow(); }, true },
 				};
 				// RenderDoc's capture key is a single, unmodified key; only consider it on key-up.
-				if (!combosOnly && globals::features::renderDoc.HandleCaptureHotkey(key))
+				if (!keyDown && globals::features::renderDoc.HandleCaptureHotkey(key))
 					return true;
 				for (const auto& ka : keyActions) {
-					const bool isCombo = ka.settingKey.size() > 1;
-					if (isCombo == combosOnly && InputCombo::MatchesKeyboardCombo(ka.settingKey, key)) {
+					const bool firesOnPress = ka.onPress || ka.settingKey.size() > 1;
+					if (firesOnPress == keyDown && InputCombo::MatchesKeyboardCombo(ka.settingKey, key)) {
 						ka.action();
 						return true;
 					}
@@ -1311,6 +1319,7 @@ void Menu::ProcessInputEventQueue()
 					{ &settings.ScreenshotKey, &settingScreenshotKey, [this](std::vector<InputCombo> keys) { settings.ScreenshotKey = keys; settingScreenshotKey = false; } },
 					{ &settings.Effects11ToggleKey, &settingEffects11ToggleKey, [this](std::vector<InputCombo> keys) { settings.Effects11ToggleKey = keys; settingEffects11ToggleKey = false; } },
 					{ &settings.Effects11EditorKey, &settingEffects11EditorKey, [this](std::vector<InputCombo> keys) { settings.Effects11EditorKey = keys; settingEffects11EditorKey = false; } },
+					{ &settings.DclfCaptureKey, &settingDclfCaptureKey, [this](std::vector<InputCombo> keys) { settings.DclfCaptureKey = keys; settingDclfCaptureKey = false; } },
 				};
 				// Single-key hotkeys fire on key-up; skip them if this key's key-down was already consumed,
 				// even if that press closed the popup that owned it. Every release clears the record.
@@ -1385,7 +1394,7 @@ void Menu::ProcessInputEventQueue()
 					}
 				}
 			} else if (event.IsDown() && !wasCapturingHotkey) {
-				// Fire combo hotkeys on the key-down transition so they respond on
+				// Fire combo and onPress hotkeys on the key-down transition so they respond on
 				// press rather than release. IsDown() (not IsPressed()) ensures we
 				// trigger only once instead of every frame the key is held.
 				if (dispatchHotkeyActions(true) || setupPopupOwnsKey)
@@ -1402,7 +1411,8 @@ void Menu::ProcessInputEventQueue()
 				&settings.CSEditorToggleKey,
 				&settings.ScreenshotKey,
 				&settings.Effects11ToggleKey,
-				&settings.Effects11EditorKey
+				&settings.Effects11EditorKey,
+				&settings.DclfCaptureKey
 			};
 			bool isHotkey = ShouldSwallowInput() && std::any_of(std::begin(hotkeys), std::end(hotkeys),
 														[key](const auto* combo) { return InputCombo::MatchesKeyboardCombo(*combo, key); });
@@ -1443,7 +1453,7 @@ bool Menu::IsCapturingHotkeyInput() const
 {
 	return settingToggleKey || settingSkipCompilationKey || settingsEffectsToggle ||
 	       settingOverlayToggleKey || settingShaderBlockPrevKey || settingShaderBlockNextKey || settingCSEditorToggleKey || settingScreenshotKey || settingEffects11ToggleKey ||
-	       settingEffects11EditorKey;
+	       settingEffects11EditorKey || settingDclfCaptureKey;
 }
 
 void Menu::addToEventQueue(KeyEvent e)

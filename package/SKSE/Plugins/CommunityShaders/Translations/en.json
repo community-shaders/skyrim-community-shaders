@@ -5618,6 +5618,8 @@
     "menu.settings.create_theme": "Create Theme",
     "menu.settings.cs_editor_toggle_key": "CS Editor Toggle Key:",
     "menu.settings.custom_cursor_status": "Custom cursor images loaded",
+    "menu.settings.dclf_capture_key": "DCLF Capture Key:",
+    "menu.settings.dclf_capture_key_hint": "Starts a diagnostic capture at once and writes one zip to send to the developer.",
     "menu.settings.delete_button": "Delete",
     "menu.settings.delete_theme": "Delete",
     "menu.settings.delete_theme_confirm_part1": "Are you sure you want to delete the theme '",

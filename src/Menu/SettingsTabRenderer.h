@@ -33,6 +33,7 @@ public:
 		bool& settingScreenshotKey;      /**< @brief True while capturing a new screenshot key. */
 		bool& settingEffects11ToggleKey; /**< @brief True while capturing a new Effects 11 toggle key. */
 		bool& settingEffects11EditorKey; /**< @brief True while capturing a new Effects 11 editor key. */
+		bool& settingDclfCaptureKey;     /**< @brief True while capturing a new DCLF capture key. */
 	};
 
 	/** @brief Searchable setting labels of the sections drawn here. */

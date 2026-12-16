@@ -64,6 +64,12 @@ namespace DCLF::Capture
 	 */
 	void Request(float a_seconds, bool a_immediate);
 
+	/**
+	 * @brief The capture hotkey: starts a capture at once, of the length set in the menu and with the menu open or not. A capture
+	 * still waiting for the menu to close starts too. Does nothing while one runs. Render thread.
+	 */
+	void RequestNow();
+
 	/** @brief Stops an armed or recording capture and deletes its folder. Render thread. */
 	void Cancel();
 

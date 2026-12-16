@@ -51,6 +51,7 @@ namespace
 		{ Ids::kKeybindings, "menu.settings.effects11_editor_key", "Effects 11 Editor Key:" },
 		{ Ids::kKeybindings, "menu.settings.overlay_toggle_key", "Overlay Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.screenshot_key", "Screenshot Key:" },
+		{ Ids::kKeybindings, "menu.settings.dclf_capture_key", "DCLF Capture Key:" },
 		{ Ids::kKeybindings, "menu.settings.effect_toggle_key", "Effect Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.effects11_toggle_key", "Effects 11 Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.skip_compilation_key", "Skip Compilation Key:" },
@@ -773,6 +774,8 @@ void SettingsTabRenderer::RenderKeybindingsSection(SettingsState& state)
 		Util::SectionCard card("##KeysOverlaysCapture", MenuIcons::kProfiling, T("menu.settings.keys_overlays_capture", "Overlays & Capture"));
 		KeybindingRow(T("menu.settings.overlay_toggle_key", "Overlay Toggle Key:"), settings.OverlayToggleKey, defaults.OverlayToggleKey, state.settingOverlayToggleKey, "Change##OverlayToggle");
 		KeybindingRow(T("menu.settings.screenshot_key", "Screenshot Key:"), settings.ScreenshotKey, defaults.ScreenshotKey, state.settingScreenshotKey, "Change##Screenshot");
+		KeybindingRow(T("menu.settings.dclf_capture_key", "DCLF Capture Key:"), settings.DclfCaptureKey, defaults.DclfCaptureKey, state.settingDclfCaptureKey, "Change##DclfCapture");
+		Util::SettingHint(T("menu.settings.dclf_capture_key_hint", "Starts a diagnostic capture at once and writes one zip to send to the developer."), false);
 	}
 
 	Util::SectionCard card("##KeysDebug", Util::GetCategoryIcon("Utility"), T("menu.settings.keys_debug", "Debug"));
