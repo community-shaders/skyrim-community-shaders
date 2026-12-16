@@ -302,15 +302,37 @@ RE::TESWorldSpace* LodTerrain::CurrentLandWorldSpace()
 	return tes ? Util::GetLandDataWorldspace(tes->GetRuntimeData2().worldSpace) : nullptr;
 }
 
+namespace
+{
+	/// `texels` unloaded data texels. Zero weights: an unfilled slot blends nothing and keeps the LOD diffuse. Its
+	/// elevation is the no-heights sentinel: cell (0, 0) matches the zero key before its upload, and must not read as
+	/// ground at z 0.
+	std::vector<uint32_t> UnloadedTexels(size_t texels)
+	{
+		std::vector<uint32_t> out(texels * 4, 0u);
+		for (size_t i = 2; i < out.size(); i += 4)
+			out[i] = std::bit_cast<uint32_t>(-std::numeric_limits<float>::max());
+		return out;
+	}
+}
+
 void LodTerrain::ClearData()
 {
 	const auto& desc = data->desc;
-	// Zero weights everywhere: an unfilled slot blends nothing and keeps the LOD diffuse. Its elevation is the
-	// no-heights sentinel: cell (0, 0) matches the zero key before its upload, and must not read as ground at z 0.
-	std::vector<uint32_t> initial(static_cast<size_t>(desc.Width) * desc.Height * 4, 0u);
-	for (size_t i = 2; i < initial.size(); i += 4)
-		initial[i] = std::bit_cast<uint32_t>(-std::numeric_limits<float>::max());
-	globals::d3d::context->UpdateSubresource(data->resource.get(), 0, nullptr, initial.data(), desc.Width * 16, 0);
+	const auto texels = UnloadedTexels(static_cast<size_t>(desc.Width) * desc.Height);
+	globals::d3d::context->UpdateSubresource(data->resource.get(), 0, nullptr, texels.data(), desc.Width * 16, 0);
+}
+
+void LodTerrain::ClearSlot(int32_t x, int32_t y)
+{
+	auto* context = globals::d3d::context;
+	const uint32_t slot[2] = { static_cast<uint32_t>(x & (kCells - 1)), static_cast<uint32_t>(y & (kCells - 1)) };
+	const auto texels = UnloadedTexels(static_cast<size_t>(kSlotTexels) * kSlotTexels);
+	const D3D11_BOX vertexBox{ slot[0] * kSlotTexels, slot[1] * kSlotTexels, 0, (slot[0] + 1) * kSlotTexels, (slot[1] + 1) * kSlotTexels, 1 };
+	context->UpdateSubresource(data->resource.get(), 0, &vertexBox, texels.data(), kSlotTexels * 16, 0);
+	const uint32_t quadRow = kCells * kSlotTexels + slot[1] * 2;
+	const D3D11_BOX quadBox{ slot[0] * 4, quadRow, 0, slot[0] * 4 + 4, quadRow + 2, 1 };
+	context->UpdateSubresource(data->resource.get(), 0, &quadBox, texels.data(), 4 * 16, 0);
 }
 
 void LodTerrain::Update()
@@ -343,8 +365,11 @@ void LodTerrain::Update()
 					++it;
 					continue;
 				}
-				if (it->second.state == CellState::Loaded)
+				if (it->second.state == CellState::Loaded) {
+					// Its key would stay readable after the worker reuses its palette slices for another cell.
+					ClearSlot(x, y);
 					Post(ReleaseRequest{ it->second.id });
+				}
 				it = cells.erase(it);
 			}
 

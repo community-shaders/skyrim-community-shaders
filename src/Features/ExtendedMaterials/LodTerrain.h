@@ -168,6 +168,8 @@ private:
 	void Upload(CellJob& job);
 	/** @brief Resets every data slot to unloaded: zero layer weights and the no-heights sentinel. */
 	void ClearData();
+	/** @brief Resets cell (x, y)'s data slot to unloaded. */
+	void ClearSlot(int32_t x, int32_t y);
 	static uint32_t Key(int32_t x, int32_t y) { return (static_cast<uint32_t>(x) & 0xFFFF) | (static_cast<uint32_t>(y) << 16); }
 
 	std::unique_ptr<Texture2D> data;
