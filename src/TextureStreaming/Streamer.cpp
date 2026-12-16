@@ -9,6 +9,7 @@
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "TextureStreaming/ORGWindows.h"
+#include "Utils/Logging.h"
 #include "Utils/Switches.h"
 #include "Vram/Debug.h"
 #include "Vram/DxvkMemory.h"
@@ -131,6 +132,18 @@ namespace TextureStreaming
 			return size;
 		}
 
+		/** @brief How a texture's last window build ended, for reports. */
+		enum class BuildStep : std::uint8_t
+		{
+			None,
+			Skipped,
+			Failed,
+			Queued,
+			ShellGone,
+			WouldCoarsen,
+			Shown
+		};
+
 		struct Texture
 		{
 			TextureId id = 0;
@@ -147,6 +160,9 @@ namespace TextureStreaming
 			ID3D11ShaderResourceView* shell = nullptr;  // not held: the record goes when the view does
 			std::uint64_t residentBytes = 0;
 			std::string failure;  // why the last failed load failed
+			BuildStep lastStep = BuildStep::None;
+			std::uint32_t lastTop = 0;  // the mip that build asked for
+			std::chrono::steady_clock::time_point lastStepAt;
 			std::shared_ptr<ORG::Window> graphWindow;  // the shell's current window, when the render graph owns it
 
 			std::mutex buildMutex;  // one build of a texture at a time
@@ -352,13 +368,22 @@ namespace TextureStreaming
 			}
 		}
 
-		void Fail(Texture& a_texture, std::string a_why)
+		/** @brief Records a build's end for DescribeState. Call under the texture's stateMutex. */
+		void NoteStep(Texture& a_texture, BuildStep a_step, std::uint32_t a_top)
+		{
+			a_texture.lastStep = a_step;
+			a_texture.lastTop = a_top;
+			a_texture.lastStepAt = std::chrono::steady_clock::now();
+		}
+
+		void Fail(Texture& a_texture, std::uint32_t a_top, std::string a_why)
 		{
 			g_loadFailures.fetch_add(1, std::memory_order_relaxed);
 			logger::warn("[TextureStreaming] {}: {}", a_texture.path, a_why);
 			{
 				std::scoped_lock state(a_texture.stateMutex);
 				a_texture.failure = std::move(a_why);
+				NoteStep(a_texture, BuildStep::Failed, a_top);
 			}
 			// A base window that cannot come opens the gate: its objects read zero rather than wait for ever.
 			a_texture.failed.store(true, std::memory_order_relaxed);
@@ -387,18 +412,23 @@ namespace TextureStreaming
 		// The build's first half: what to build, and its bytes from the file. The caller holds the texture's build lock.
 		ReadResult ReadWindow(Texture& a_texture, std::uint32_t a_top, WindowRead& a_read)
 		{
+			const auto skip = [&](std::uint32_t a_asked) {
+				std::scoped_lock state(a_texture.stateMutex);
+				NoteStep(a_texture, BuildStep::Skipped, a_asked);
+				return ReadResult::Skip;
+			};
 			a_read.resident = a_texture.residentTop.load(std::memory_order_relaxed);
 			// A late base request does not coarsen what is there.
 			if (a_top == kBaseTop && a_read.resident != Policy::kNoWindow)
-				return ReadResult::Skip;
+				return skip(a_texture.baseTop);
 			a_read.top = LimitTop(a_texture, a_top);
 			// The window asked for is there.
 			if (a_read.resident == a_read.top || !Policy::Shows(a_texture.pinned.load(std::memory_order_acquire), a_read.resident, a_read.top))
-				return ReadResult::Skip;
+				return skip(a_read.top);
 			a_read.bytes = BytesFrom(a_texture.desc, a_read.top);
 			a_read.started = std::chrono::steady_clock::now();
 			if (!ReadFile(a_texture.path, WindowOffset(a_texture, a_read.top), a_read.bytes, a_read.contents)) {
-				Fail(a_texture, std::format("could not read {} bytes at offset {} of the file (missing, shorter than its header says, or unreadable)", a_read.bytes,
+				Fail(a_texture, a_read.top, std::format("could not read {} bytes at offset {} of the file (missing, shorter than its header says, or unreadable)", a_read.bytes,
 									WindowOffset(a_texture, a_read.top)));
 				return ReadResult::Failed;
 			}
@@ -431,8 +461,10 @@ namespace TextureStreaming
 			std::shared_ptr<ORG::Window> replaced;  // let go outside the texture's lock
 			{
 				std::scoped_lock state(a_texture.stateMutex);
-				if (!a_texture.shell || !Policy::Shows(a_texture.pinned.load(std::memory_order_relaxed), a_texture.residentTop.load(std::memory_order_relaxed), a_top))
+				if (!a_texture.shell || !Policy::Shows(a_texture.pinned.load(std::memory_order_relaxed), a_texture.residentTop.load(std::memory_order_relaxed), a_top)) {
+					NoteStep(a_texture, a_texture.shell ? BuildStep::WouldCoarsen : BuildStep::ShellGone, a_top);
 					return;
+				}
 				shell = a_texture.shell;
 				Dxvk().setWindow(a_texture.shell, a_view);
 				g_residentBytes.fetch_add(a_bytes, std::memory_order_relaxed);
@@ -441,6 +473,7 @@ namespace TextureStreaming
 				// A replaced graph window goes once its imports let go of it too, and then after D3D11's last use of it.
 				replaced = std::exchange(a_texture.graphWindow, std::move(a_owner));
 				resident = a_texture.residentTop.exchange(a_top, std::memory_order_acq_rel);
+				NoteStep(a_texture, BuildStep::Shown, a_top);
 			}
 			if (resident == Policy::kNoWindow)
 				g_withWindow.fetch_add(1, std::memory_order_relaxed);
@@ -491,7 +524,7 @@ namespace TextureStreaming
 			if (SUCCEEDED(result))
 				result = a_texture.device->CreateShaderResourceView(window.get(), nullptr, view.put());
 			if (FAILED(result))
-				return Fail(a_texture, std::format("could not create a {}x{} {} texture with {} mips (error {:#010x})", a_read.desc.Width, a_read.desc.Height,
+				return Fail(a_texture, a_read.top, std::format("could not create a {}x{} {} texture with {} mips (error {:#010x})", a_read.desc.Width, a_read.desc.Height,
 										   Util::FormatName(a_read.desc.Format), a_read.desc.MipLevels, static_cast<std::uint32_t>(result)));
 			Vram::Debug::TagGameTexture(window.get(), a_texture.path);
 			Util::SetResourceName(view.get(), "TextureStreaming::Window %s SRV", a_texture.path.c_str());
@@ -540,6 +573,11 @@ namespace TextureStreaming
 				const auto locked = texture.lock();
 				return locked && ReplaceGraphWindow(*locked, a_from, a_to);
 			};
+			{
+				// Before the queue has it, so that its install's own note comes after.
+				std::scoped_lock state(a_texture->stateMutex);
+				NoteStep(*a_texture, BuildStep::Queued, read.top);
+			}
 			auto pending = ORG::Queue(std::move(upload));
 			CountBuild(read);
 			return pending;
@@ -704,6 +742,12 @@ namespace TextureStreaming
 		// The block the engine's loader allocates (BSGraphics::Texture), holding the shell. Null: the engine's load goes ahead.
 		RE::BSGraphics::Texture* MakeShell(ID3D11Device* a_device, RE::NiBinaryStream* a_stream, void* a_header)
 		{
+			// Only for a file that should have streamed. Most that stay the engine's are of a kind never streamed.
+			const auto refuse = [](std::string_view a_why, const std::string& a_path) -> RE::BSGraphics::Texture* {
+				static Util::ReasonLog s_refused("[TextureStreaming] a texture is left to the engine's loader", spdlog::level::warn);
+				s_refused.Report(std::format("{}: {}", a_path, a_why));
+				return nullptr;
+			};
 			auto path = OpenablePath(StreamName(a_stream));
 			if (path.empty() || DeniedPath(path))
 				return nullptr;
@@ -716,30 +760,30 @@ namespace TextureStreaming
 			// a stream already read did not give that back, so whatever was left to the engine failed to load.
 			RE::BSResourceNiBinaryStream header(path.c_str());
 			if (!header.good() || !header.read(reinterpret_cast<char*>(file.data()), static_cast<std::uint32_t>(file.size())))
-				return nullptr;
+				return refuse("its header could not be read", path);
 
 			auto entry = std::make_shared<Texture>();
 			if (!Describe(file.data(), static_cast<std::uint32_t>(file.size()), entry->desc, entry->headerBytes))
 				return nullptr;
 			const auto bytes = BytesFrom(entry->desc, 0);
 			if (!bytes || info.totalSize < entry->headerBytes + bytes)
-				return nullptr;
+				return refuse("its file is shorter than its header says", path);
 
 			winrt::com_ptr<ID3D11Texture2D> texture;
 			winrt::com_ptr<ID3D11ShaderResourceView> view;
 			// Native mode makes the shell without storage itself; DXVK defers a texture's storage until a bind needs it.
 			if (RenderGraph::Engine::Native::Active()) {
 				if (!RenderGraph::Engine::Native::CreateStreamShell(entry->desc, texture.put(), view.put()))
-					return nullptr;
+					return refuse("native mode could not make its shell", path);
 			} else {
 				if (FAILED(a_device->CreateTexture2D(&entry->desc, nullptr, texture.put())) || FAILED(a_device->CreateShaderResourceView(texture.get(), nullptr, view.put())))
-					return nullptr;
+					return refuse("the D3D11 device could not make its shell", path);
 				Util::SetResourceName(texture.get(), "TextureStreaming::Shell %s", path.c_str());
 				Util::SetResourceName(view.get(), "TextureStreaming::Shell %s SRV", path.c_str());
 			}
 			entry->id = g_nextId.fetch_add(1, std::memory_order_relaxed);
 			if (FAILED(Dxvk().enable(view.get(), OnMissing, OnGone, OnFill, entry->id)))
-				return nullptr;  // DXVK committed storage after all (d3d11.deferTextureAllocation off)
+				return refuse("the device would not stream its shell", path);  // DXVK committed storage after all (d3d11.deferTextureAllocation off)
 			entry->path = std::move(path);
 			entry->shell = view.get();
 			entry->device.copy_from(a_device);
@@ -1266,6 +1310,9 @@ namespace TextureStreaming
 				if (FAILED(result)) {
 					g_engineFailures.fetch_add(1, std::memory_order_relaxed);
 					logger::warn("[TextureStreaming] the engine's load of {} failed: {:#x}", name, static_cast<std::uint32_t>(result));
+				} else if (RenderGraph::Engine::Native::Active() && a_out && *a_out && (*a_out)->texture) {
+					// A report names a texture by this. No other thread has the texture yet.
+					Util::SetResourceName(reinterpret_cast<ID3D11Resource*>((*a_out)->texture), "%s", name.c_str());
 				}
 				return result;
 			}
@@ -1471,13 +1518,28 @@ namespace TextureStreaming
 		return true;
 	}
 
-	std::string LoadFailure(const ID3D11ShaderResourceView* a_view)
+	std::string DescribeState(ID3D11ShaderResourceView* a_view)
 	{
 		const auto texture = a_view ? FindShell(a_view) : nullptr;
 		if (!texture)
 			return {};
 		std::scoped_lock state(texture->stateMutex);
-		return texture->failure;
+		winrt::com_ptr<ID3D11ShaderResourceView> window;
+		window.attach(Dxvk().getWindow(a_view));
+		const auto resident = texture->residentTop.load(std::memory_order_acquire);
+		auto text = resident == Policy::kNoWindow ? std::string("streamed, nothing loaded") :
+		                                            std::format("streamed, loaded from mip {} of {}", resident, texture->desc.MipLevels);
+		text += !window                                                              ? ", the device has no window for it" :
+		        texture->graphWindow && ORG::ViewOf(*texture->graphWindow) == window.get() ? ", its window is the render graph's" :
+		                                                                               ", its window is a D3D11 texture";
+		if (texture->pinned.load(std::memory_order_relaxed))
+			text += ", pinned to full size";
+		if (texture->lastStep != BuildStep::None)
+			text += std::format(", last build: {} from mip {}, {} ms ago", magic_enum::enum_name(texture->lastStep), texture->lastTop,
+				std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - texture->lastStepAt).count());
+		if (!texture->failure.empty())
+			text += std::format(", last failure: {}", texture->failure);
+		return text;
 	}
 
 	bool RequestDump(std::filesystem::path a_path, std::function<void(std::size_t)> a_done)

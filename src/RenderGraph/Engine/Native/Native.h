@@ -154,6 +154,9 @@ namespace RenderGraph::Engine::Native
 	/** @brief The native equivalent of dxvkGetInteropResourceInfo, for textures native mode made. */
 	bool DescribeResource(const IUnknown* a_object, DxvkOrgInteropResourceInfo& a_info);
 
+	/** @brief For a report: why DescribeResource refused a_object, as it looks now. Any thread. */
+	std::string WhyNotDescribed(const IUnknown* a_object);
+
 	/**
 	 * @name Graph-owned textures. Shader-only textures made with contents are "exempt" and rest in the shader-read state untracked,
 	 * until a context write promotes them. Every other texture is tracked as a persistent ORG texture once the graph is up.

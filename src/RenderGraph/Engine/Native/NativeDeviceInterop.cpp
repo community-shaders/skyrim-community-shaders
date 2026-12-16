@@ -416,6 +416,39 @@ namespace RenderGraph::Engine::Native
 		return true;
 	}
 
+	std::string WhyNotDescribed(const IUnknown* a_object)
+	{
+		if (!a_object)
+			return "there is no object";
+		if (Tripwire::IsUnbacked(a_object))
+			return "it is an engine target kept without memory";
+		const auto record = Resolve(a_object);
+		if (!record) {
+			if (!Tripwire::IsHandle(a_object))
+				return "native mode did not make it";
+			return fmt::format("its handle \"{}\" {}", Tripwire::Describe(a_object).name,
+				Tripwire::OwnerOf(a_object) ? "has an owner that is not a live native resource" : "has no native resource behind it");
+		}
+		switch (record->kind) {
+		case NativeResource::Kind::Shell:
+			{
+				winrt::com_ptr<ID3D11ShaderResourceView> window;
+				{
+					std::lock_guard guard(record->windowLock);
+					window = record->window;
+				}
+				return window ? "it is a streamed texture's shell, and of its window: " + WhyNotDescribed(window.get()) :
+				                "it is a streamed texture's shell with no window set";
+			}
+		case NativeResource::Kind::Staging:
+			return fmt::format("\"{}\" is a staging resource, which shaders cannot read", record->name);
+		case NativeResource::Kind::Buffer:
+			return fmt::format("\"{}\" is a buffer whose memory could not be described", record->name);
+		default:
+			return fmt::format("\"{}\" can be described now, so its state changed since", record->name);
+		}
+	}
+
 	winrt::com_ptr<ID3D11Resource> WrapTexture(const rhi::Resource& a_image, const DxvkOrgInteropTextureWrap& a_wrap, DxvkOrgInteropResourceInfo& a_info,
 		const char* a_name, const D3D11_SUBRESOURCE_DATA* a_data, WrapFlags a_flags)
 	{

@@ -19,6 +19,7 @@
 
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Textures/EngineTextures.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Relocation/DxvkSource.h"
@@ -621,21 +622,114 @@ namespace DCLF
 			TracyPlot("CS.DCLF.Texture.ImportSource", static_cast<std::int64_t>(a_sourceTag));
 		}
 
+		/** @brief A texture for a log line: its file or name, and its shape. */
+		struct TextureText
+		{
+			std::string name, shape;
+		};
+		static TextureText Describe(ID3D11ShaderResourceView* a_view)
+		{
+			D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+			a_view->GetDesc(&view);
+			DXGI_FORMAT stored = view.Format;
+			std::uint32_t width = 0, height = 0, depth = 0, mips = 0;
+			winrt::com_ptr<ID3D11Resource> resource;
+			a_view->GetResource(resource.put());
+			if (const auto texture = resource.try_as<ID3D11Texture2D>()) {
+				D3D11_TEXTURE2D_DESC desc{};
+				texture->GetDesc(&desc);
+				stored = desc.Format;
+				width = desc.Width, height = desc.Height, depth = desc.ArraySize, mips = desc.MipLevels;
+			} else if (const auto volume = resource.try_as<ID3D11Texture3D>()) {
+				D3D11_TEXTURE3D_DESC desc{};
+				volume->GetDesc(&desc);
+				stored = desc.Format;
+				width = desc.Width, height = desc.Height, depth = desc.Depth, mips = desc.MipLevels;
+			}
+			// The file of a streamed or engine texture, else the debug name.
+			std::string name;
+			std::uint32_t residentTop = 0, wantedTop = 0;
+			if (!TextureStreaming::Describe(a_view, name, residentTop, wantedTop)) {
+				if (const auto engine = RenderGraph::Engine::Textures::Find(a_view)) {
+					name = engine->name;
+				} else if (resource) {
+					char text[512];
+					UINT size = sizeof(text);
+					if (resource->GetPrivateData(Util::WKPDID_D3DDebugObjectNameT, &size, text) == S_OK)
+						name.assign(text, strnlen(text, (std::min<std::size_t>)(size, sizeof(text))));
+				}
+			}
+			const auto kind = [&]() -> std::string_view {
+				switch (view.ViewDimension) {
+				case D3D11_SRV_DIMENSION_TEXTURE2D:
+					return "2D";
+				case D3D11_SRV_DIMENSION_TEXTURE2DARRAY:
+					return "2D array";
+				case D3D11_SRV_DIMENSION_TEXTURECUBE:
+				case D3D11_SRV_DIMENSION_TEXTURECUBEARRAY:
+					return "cube";
+				case D3D11_SRV_DIMENSION_TEXTURE3D:
+					return "3D";
+				case D3D11_SRV_DIMENSION_BUFFER:
+				case D3D11_SRV_DIMENSION_BUFFEREX:
+					return "buffer";
+				default:
+					return "unusual view";
+				}
+			}();
+			auto shape = std::format("{} {}", kind, Util::FormatName(view.Format));
+			if (stored != view.Format)
+				shape += std::format(" view of {}", Util::FormatName(stored));
+			if (width)
+				shape += std::format(", {}x{}{}, {} mips", width, height, depth > 1 ? std::format("x{}", depth) : "", mips);
+			return { name.empty() ? "unnamed texture" : std::move(name), std::move(shape) };
+		}
+
+		/** @brief The Vulkan image of a D3D11 texture, for a log line. */
+		static std::string Describe(const DxvkOrgInteropImageInfo& a_image)
+		{
+			return std::format("image {:#x}, Vulkan format {} viewed as {}, {}x{}x{}, {} mips, {} layers, usage {:#x}, flags {:#x}, layout {}",
+				reinterpret_cast<std::uintptr_t>(a_image.image), static_cast<int>(a_image.format), static_cast<int>(a_image.viewFormat), a_image.extent.width,
+				a_image.extent.height, a_image.extent.depth, a_image.mipLevels, a_image.arrayLayers, static_cast<std::uint32_t>(a_image.usage),
+				static_cast<std::uint32_t>(a_image.flags), static_cast<int>(a_image.layout));
+		}
+
+		/**
+		 * @brief Why a_image got no descriptor. The descriptor service does not return the error, so the same view is tried again in a slot of
+		 * its own, which nothing reads.
+		 */
+		static std::string DescriptorError(const ImportContext& a_context, const rhi::Resource& a_image, const rhi::SrvDesc& a_srv)
+		{
+			const auto slot = a_context.service->AllocateDescriptorSlot(rhi::DescriptorHeapType::CbvSrvUav, true);
+			auto device = a_context.device;
+			const auto result = device.CreateShaderResourceView(slot, a_image.GetHandle(), a_srv);
+			a_context.service->RetireDescriptorSlot(slot);
+			return std::format("{}; the view: format {}, dimension {}, from mip {}, {} mips, swizzle {:#x}",
+				result == rhi::Result::Ok ? std::string("a second try succeeded") : std::format("error {} ({})", magic_enum::enum_name(result), static_cast<std::uint32_t>(result)),
+				static_cast<int>(a_srv.formatOverride), magic_enum::enum_name(a_srv.dimension), a_srv.dimension == rhi::SrvDim::Texture2D ? a_srv.tex2D.mostDetailedMip : 0,
+				a_srv.dimension == rhi::SrvDim::Texture2D ? a_srv.tex2D.mipLevels : 0, static_cast<std::uint32_t>(a_srv.componentMapping));
+		}
+
 		/**
 		 * @brief Records why the import was rejected, for DescribeFailure, with the streaming and video memory state at that moment: a
-		 * rejection is permanent, so a later report would show a state that had no part in it.
+		 * rejection is permanent, so a later report would show a state that had no part in it. Also logged here, since the draw that
+		 * reports it may come much later, or never.
 		 */
 		static Reject Refused(Entry& a_entry, Reject a_reject, std::string a_why)
 		{
-			std::string path;
-			std::uint32_t residentTop = 0, wantedTop = 0;
-			if (TextureStreaming::Describe(a_entry.view.get(), path, residentTop, wantedTop)) {
-				a_why += residentTop == TextureStreaming::Policy::kNoWindow ? "; streamed, nothing loaded" : std::format("; streamed, loaded from mip {}", residentTop);
-				if (const auto failure = TextureStreaming::LoadFailure(a_entry.view.get()); !failure.empty())
-					a_why += std::format(", last load failed: {}", failure);
-			}
+			if (const auto streamed = TextureStreaming::DescribeState(a_entry.view.get()); !streamed.empty())
+				a_why += std::format("; {}", streamed);
+			else
+				a_why += "; not streamed";
 			if (const auto memory = Vram::Org::ReadHeaps().local; memory.valid)
 				a_why += std::format("; video memory {} of {} MB", memory.usage >> 20, memory.budget >> 20);
+			static constexpr std::uint32_t kLogged = 64;
+			static std::atomic<std::uint32_t> s_logged{ 0 };
+			if (const auto count = s_logged.fetch_add(1, std::memory_order_relaxed); count < kLogged) {
+				const auto texture = Describe(a_entry.view.get());
+				logger::warn("[DCLF] Game texture '{}' ({}) was rejected ({}) and is not tried again, asked for by {}: {}{}", texture.name, texture.shape,
+					magic_enum::enum_name(a_reject), SourceName(a_entry.sourceTag), a_why, count + 1 == kLogged ? " (further rejections are not logged)" : "");
+			}
 			a_entry.why = std::move(a_why);
 			return a_reject;
 		}
@@ -668,7 +762,7 @@ namespace DCLF
 				a_entry.binding = a_context.service->CreateOwnedShaderResourceView(a_context.deviceOwner, image, backing, srv);
 			}
 			if (!a_entry.binding)
-				return Refused(a_entry, Reject::View, "its descriptor could not be created");
+				return Refused(a_entry, Reject::View, std::format("the descriptor of its render graph texture could not be created: {}", DescriptorError(a_context, image, srv)));
 			a_entry.index = a_entry.binding.Index();
 			NoteImported(a_entry.view.get(), a_sourceTag, nullptr);
 			return Reject::None;
@@ -685,7 +779,7 @@ namespace DCLF
 			{
 				StepTimer timer{ t_importSteps.window };
 				if (!StreamedWindow(a_entry, window))
-					return Refused(a_entry, Reject::NotImage, "its file could not be loaded");
+					return Refused(a_entry, Reject::NotImage, "no part of its file is loaded, and building its smallest window gave none");
 			}
 			if (TextureStreaming::GraphWindow graph; window && TextureStreaming::GraphWindowOf(a_entry.view.get(), window.get(), graph)) {
 				a_entry.graphWindow = std::move(graph.owner);
@@ -745,17 +839,20 @@ namespace DCLF
 					DxvkOrgInteropTrackedResource tracked{};
 					HRESULT result = E_FAIL;
 					if (!runtime.TrackResources({ &object, 1 }, { &tracked, 1 }, { &result, 1 }) || FAILED(result))
-						return Refused(a_entry, Reject::NotImage, "the D3D11 device gave no GPU resource for it");
+						return Refused(a_entry, Reject::NotImage, std::format("the D3D11 device gave no GPU resource for it (error {:#010x})", static_cast<std::uint32_t>(result)));
 					tracking.object = object;
 					info = tracked.info;
 					a_entry.cookie = tracked.cookie;
 					a_entry.storageSerial = tracked.storageSerial;
 					a_entry.pinned = (tracked.flags & DXVK_ORG_TRACKED_PINNED) != 0;
 				} else if (!runtime.DescribeResource(object, info)) {
-					return Refused(a_entry, Reject::NotImage, "the D3D11 device could not describe its GPU resource");
+					return Refused(a_entry, Reject::NotImage,
+						RenderGraph::Engine::Native::Active() ?
+							std::format("native mode could not describe its {}: {}", window ? "window" : "view", RenderGraph::Engine::Native::WhyNotDescribed(object)) :
+							std::string("the D3D11 device could not describe its GPU resource"));
 				}
 				if (info.kind != (structured ? DXVK_ORG_INTEROP_RESOURCE_BUFFER : DXVK_ORG_INTEROP_RESOURCE_IMAGE))
-					return Refused(a_entry, Reject::NotImage, "the view and its GPU resource are of different kinds");
+					return Refused(a_entry, Reject::NotImage, std::format("its view is {} but its GPU resource is kind {}", structured ? "a buffer's" : "an image's", static_cast<int>(info.kind)));
 			}
 			if (structured && ::RenderGraph::Backend::IsD3D12()) {
 				// On D3D12 the description carries the ID3D12Resource in the VkBuffer's place.
@@ -815,11 +912,11 @@ namespace DCLF
 					StepTimer timer{ t_importSteps.wrap };
 					a_entry.image = RenderGraph::ImportDxvkImage(a_context.device, image, importName.c_str());
 					if (!a_entry.image)
-						return Refused(a_entry, Reject::Import, "its image could not be imported");
+						return Refused(a_entry, Reject::Import, std::format("BasicRHI could not import its image ({})", Describe(image)));
 				}
 
 				if (!ViewMappingOf(a_context.device, srv.formatOverride, image.components, image.viewFormat, srv.componentMapping))
-					return Refused(a_entry, Reject::View, "BasicRHI and the D3D11 device store its format differently");
+					return Refused(a_entry, Reject::View, std::format("BasicRHI and the D3D11 device store its format differently ({})", Describe(image)));
 			}
 			auto backing = a_context.cleanup->Make<ImportedBacking>();
 			backing->view.copy_from(view);
@@ -834,7 +931,9 @@ namespace DCLF
 				a_entry.binding = a_context.service->CreateOwnedShaderResourceView(a_context.deviceOwner, viewed, backing, srv);
 			}
 			if (!a_entry.binding)
-				return Refused(a_entry, Reject::View, "its descriptor could not be created");
+				return Refused(a_entry, Reject::View, std::format("its descriptor could not be created: {}; {}",
+					DescriptorError(a_context, backing->graphResource ? backing->graphResource->GetAPIResource() : backing->image.Get(), srv),
+					structured ? std::string("a structured buffer") : Describe(info.image)));
 			a_entry.index = a_entry.binding.Index();
 			NoteImported(view, a_sourceTag, structured ? nullptr : reinterpret_cast<const void*>(info.image.image));
 			return Reject::None;
@@ -1255,36 +1354,7 @@ namespace DCLF
 	{
 		if (!a_view)
 			return std::format("texture slot t{} is empty", a_slot);
-		D3D11_SHADER_RESOURCE_VIEW_DESC view{};
-		a_view->GetDesc(&view);
-		DXGI_FORMAT stored = view.Format;
-		std::uint32_t width = 0, height = 0, depth = 0, mips = 0;
-		winrt::com_ptr<ID3D11Resource> resource;
-		a_view->GetResource(resource.put());
-		if (const auto texture = resource.try_as<ID3D11Texture2D>()) {
-			D3D11_TEXTURE2D_DESC desc{};
-			texture->GetDesc(&desc);
-			stored = desc.Format;
-			width = desc.Width, height = desc.Height, depth = desc.ArraySize, mips = desc.MipLevels;
-		} else if (const auto volume = resource.try_as<ID3D11Texture3D>()) {
-			D3D11_TEXTURE3D_DESC desc{};
-			volume->GetDesc(&desc);
-			stored = desc.Format;
-			width = desc.Width, height = desc.Height, depth = desc.Depth, mips = desc.MipLevels;
-		}
-		// The file of a streamed or engine texture, else the debug name.
-		std::string name;
-		std::uint32_t residentTop = 0, wantedTop = 0;
-		if (!TextureStreaming::Describe(a_view, name, residentTop, wantedTop)) {
-			if (const auto engine = RenderGraph::Engine::Textures::Find(a_view)) {
-				name = engine->name;
-			} else if (resource) {
-				char text[512];
-				UINT size = sizeof(text);
-				if (resource->GetPrivateData(Util::WKPDID_D3DDebugObjectNameT, &size, text) == S_OK)
-					name.assign(text, strnlen(text, (std::min<std::size_t>)(size, sizeof(text))));
-			}
-		}
+		const auto texture = Impl::Describe(a_view);
 		std::string why = "no reason recorded";
 		switch (a_failure) {
 		case ResolveFailure::Rejected:
@@ -1305,32 +1375,10 @@ namespace DCLF
 			why = "it was asked for outside a frame's recording, where nothing can be imported";
 			break;
 		default:
+			why = "its import succeeded but gave no descriptor index";
 			break;
 		}
-		const auto kind = [&]() -> std::string_view {
-			switch (view.ViewDimension) {
-			case D3D11_SRV_DIMENSION_TEXTURE2D:
-				return "2D";
-			case D3D11_SRV_DIMENSION_TEXTURE2DARRAY:
-				return "2D array";
-			case D3D11_SRV_DIMENSION_TEXTURECUBE:
-			case D3D11_SRV_DIMENSION_TEXTURECUBEARRAY:
-				return "cube";
-			case D3D11_SRV_DIMENSION_TEXTURE3D:
-				return "3D";
-			case D3D11_SRV_DIMENSION_BUFFER:
-			case D3D11_SRV_DIMENSION_BUFFEREX:
-				return "buffer";
-			default:
-				return "unusual view";
-			}
-		}();
-		auto shape = std::format("{} {}", kind, Util::FormatName(view.Format));
-		if (stored != view.Format)
-			shape += std::format(" view of {}", Util::FormatName(stored));
-		if (width)
-			shape += std::format(", {}x{}{}, {} mips", width, height, depth > 1 ? std::format("x{}", depth) : "", mips);
-		return std::format("'{}' in slot t{} ({}): {}", name.empty() ? "unnamed texture" : name, a_slot, shape, why);
+		return std::format("'{}' in slot t{} ({}): {}", texture.name, a_slot, texture.shape, why);
 	}
 
 	void GpuTextures::Request(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, Replies& a_replies, std::uint64_t a_cookie)
