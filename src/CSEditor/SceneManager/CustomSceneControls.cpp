@@ -68,8 +68,8 @@ namespace
 				if (index) {
 					json value = lut.tempPath;
 					if (blended) {
-						// Load re-reads the file, so an edited LUT or an earlier failed load is picked up.
-						lut.blendCache.erase(lut.tempPath);
+						// Load re-reads the file now, so an edited LUT is picked up and a bad one reports its error below.
+						lut.blendCache.insert_or_assign(lut.tempPath, LUT::LoadLutFile(lut.tempPath));
 						SceneBlend blend;
 						blend.states.push_back({ { "value", { { "Path", lut.tempPath } } }, { "weight", 1.f } });
 						value = blend;
@@ -102,9 +102,11 @@ namespace
 		const auto entries = manager->GetContextEntries(context);
 		const auto* entry = entryIndex && *entryIndex < entries.size() ? &entries[*entryIndex] : nullptr;
 		const auto entryPath = entry && !entry->deleted ? EntryLutPath(entry->value) : std::string{};
-		if (!entryPath.empty())
+		if (!entryPath.empty()) {
 			ImGui::Text(T("feature.post_processing.lut.scene_texture", "Scene Texture: %s"), entryPath.c_str());
-		else
+			if (const auto cached = lut.blendCache.find(entryPath); cached != lut.blendCache.end() && !cached->second.error.empty())
+				Util::Text::Error("%s", cached->second.error.c_str());
+		} else
 			ImGui::TextDisabled("%s", T("feature.post_processing.lut.scene_texture_inherited", "Scene Texture: inherited"));
 	}
 }
