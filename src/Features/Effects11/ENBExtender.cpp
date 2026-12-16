@@ -1577,6 +1577,32 @@ namespace ENBExtender
 			scope = from[var * scopeCount + scope];
 		}
 
+		// Weather files and overlays can still use a compiled variable's ungrouped name.
+		// Reserve every current address, including component keys, before accepting any aliases.
+		std::unordered_map<std::string, size_t> owners;
+		auto visitKeys = [](const Effect::UIVariable& field, const std::string& key, auto visit) {
+			visit(key);
+			if (Effect::IsPerComponentVector(field))
+				for (int c = 0; c < Effect::GetComponentCount(field.type); ++c)
+					visit(key + Effect::kComponentSuffixes[c]);
+		};
+		auto reserveKey = [&](const std::string& key) { ++owners[key]; };
+		for (const auto& field : effect.uiVariables)
+			if (!field.isLabel && (field.effectVariable || field.isDefine))
+				visitKeys(field, Effect::NormalizeIniKey(Effect::GetVariableIniKey(field)), reserveKey);
+		for (const auto* field : vars)
+			if (!field->group.empty())
+				visitKeys(*field, Effect::NormalizeIniKey(field->displayName), reserveKey);
+		for (auto* field : vars) {
+			if (field->group.empty())
+				continue;
+			field->hasRootAlias = true;
+			visitKeys(*field, Effect::NormalizeIniKey(field->displayName), [&](const std::string& key) {
+				if (owners.at(key) != 1)
+					field->hasRootAlias = false;
+			});
+		}
+
 		logger::info("[ENBEXTENDER] Recovered groups for encrypted '{}': {}/{} parameters matched '{}'", effect.GetName(), matched, varCount, iniPath.filename().string());
 	}
 }

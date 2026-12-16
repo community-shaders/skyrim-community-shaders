@@ -149,6 +149,7 @@ public:
 		bool isDefine = false;
 		bool isHidden = false;
 		bool isTopLevel = false;
+		bool hasRootAlias = false;  ///< Unambiguous ungrouped address for weather files and overlays after group recovery.
 		std::string uniqueName;
 		std::vector<UIBindingInfo> uiBindings;
 		bool ignorePerfMode = false;
