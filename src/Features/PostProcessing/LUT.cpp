@@ -195,6 +195,8 @@ void LUT::ReadTexture(std::string requestedPath)
 			texLUT3D->srv.attach(pSrv);
 			LutType = 3;
 		} else {
+			pSrv->Release();
+			pRsrc->Release();
 			errMsg = I18n::GetSingleton()->Format(
 				"feature.post_processing.lut.invalid_texture_dimension",
 				{ { "dimension", std::string(magic_enum::enum_name(texType)) } },
