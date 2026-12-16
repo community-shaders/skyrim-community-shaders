@@ -15,8 +15,14 @@ namespace Input::Thread
 {
 	namespace
 	{
-		// IDirectInputDevice8's methods by vtable slot, as BSDirectInputManager::GetDeviceState calls them (fallback only).
-		constexpr std::size_t kAcquire = 7, kUnacquire = 8, kGetDeviceState = 9, kPoll = 25;
+		// IDirectInputDevice8's methods by vtable slot, as BSDirectInputManager calls them.
+		constexpr std::size_t kAddRef = 1, kRelease = 2, kAcquire = 7, kUnacquire = 8, kGetDeviceState = 9, kPoll = 25;
+
+		// AddRef, Release, Acquire, Unacquire and Poll: no arguments and a 32-bit result.
+		unsigned long CallDevice(void* a_device, std::size_t a_slot)
+		{
+			return reinterpret_cast<unsigned long (*)(void*)>((*static_cast<void***>(a_device))[a_slot])(a_device);
+		}
 
 		// DIMOUSESTATE2.
 		struct MouseState
@@ -37,7 +43,10 @@ namespace Input::Thread
 			Seqlock<Sample> published;
 			std::atomic<bool> running{ false };
 			std::atomic<Source> source{ Source::None };
-			std::atomic<void*> mouseDevice{ nullptr };
+			std::atomic<void*> newDevice{ nullptr };  // the game's new mouse and a reference to it, until the thread takes both
+			std::atomic<void*> oldDevice{ nullptr };  // the mouse the thread had before and its reference, for the poll to release
+			void* givenDevice = nullptr;              // the last mouse the game's poll gave. The poll only
+			bool acquired = false;                    // the poll acquired it. The poll only
 			std::atomic<void*> gameWindow{ nullptr };
 			std::atomic<bool> clipAllowed{ false };
 			std::atomic<bool> menuCursor{ false };  // CS's menu shows the Windows cursor
@@ -48,6 +57,7 @@ namespace Input::Thread
 			std::atomic<std::uint64_t> reports{ 0 }, registrationLost{ 0 }, fallbackReads{ 0 }, padPolls{ 0 }, clips{ 0 }, clipReleases{ 0 };
 			std::atomic<bool> padConnected{ false };
 			std::atomic<bool> wantRaw{ true };     // the setting
+			std::atomic<bool> appliedRaw{ true };  // the setting the thread last applied
 			std::atomic<bool> bySetting{ false };  // DirectInput because of the setting
 		};
 
@@ -109,8 +119,7 @@ namespace Input::Thread
 			std::deque<std::int64_t> losses;
 			bool loggedFallback = false;
 			std::vector<std::string> loggedTakers;
-			bool wantRaw = true;    // the setting the thread last applied
-			bool acquired = false;  // the thread acquired the game's DirectInput mouse
+			void* device = nullptr;  // the game's DirectInput mouse, with the thread's own reference
 		};
 
 		void Fallback(Worker& a_worker, const char* a_why)
@@ -222,26 +231,33 @@ namespace Input::Thread
 			sample.stickY = std::clamp(state.Gamepad.sThumbRY / 32767.0, -1.0, 1.0);
 		}
 
+		/** @brief Takes the mouse the game's poll gave, if it is a new one, and hands back the one before it. */
+		void TakeDevice(Worker& a_worker)
+		{
+			auto& state = Get();
+			// The poll has not released the last old one yet.
+			if (state.oldDevice.load(std::memory_order_acquire))
+				return;
+			auto* device = state.newDevice.exchange(nullptr, std::memory_order_acq_rel);
+			if (!device)
+				return;
+			state.oldDevice.store(std::exchange(a_worker.device, device), std::memory_order_release);
+		}
+
 		void ReadFallback(Worker& a_worker)
 		{
 			auto& state = Get();
-			auto* device = state.mouseDevice.load(std::memory_order_acquire);
+			auto* device = a_worker.device;
 			auto& sample = a_worker.sample;
 			if (!device || !sample.foreground) {
 				sample.buttons = 0;
 				return;
 			}
 			auto** vtable = *static_cast<void***>(device);
-			using Call = long (*)(void*);
 			using GetDeviceState = long (*)(void*, std::uint32_t, void*);
 			MouseState read;
-			// The engine takes DI_OK (0) and S_FALSE (1, already acquired) as success.
-			if (static_cast<unsigned long>(reinterpret_cast<Call>(vtable[kAcquire])(device)) > 1) {
-				sample.buttons = 0;
-				return;
-			}
-			a_worker.acquired = true;
-			reinterpret_cast<Call>(vtable[kPoll])(device);
+			CallDevice(device, kPoll);
+			// Fails while the device is not acquired: after a focus change, until the game's next poll.
 			if (reinterpret_cast<GetDeviceState>(vtable[kGetDeviceState])(device, sizeof(read), &read) < 0) {
 				sample.buttons = 0;
 				return;
@@ -302,17 +318,13 @@ namespace Input::Thread
 		}
 
 		/**
-		* @brief The setting asks for Raw Input: the thread releases the DirectInput mouse it acquired (its Unacquire removes the mouse's
-		* registration, so it goes first) and registers again. A failure falls back as at the start.
+		* @brief The setting asks for Raw Input: the thread registers again. The game's poll has unacquired the DirectInput mouse, which
+		* removed the mouse's registration. A failure falls back as at the start.
 		*/
 		void UseRawInput(Worker& a_worker, std::int64_t a_now)
 		{
 			auto& state = Get();
 			state.bySetting.store(false, std::memory_order_relaxed);
-			if (auto* device = state.mouseDevice.load(std::memory_order_acquire); device && std::exchange(a_worker.acquired, false)) {
-				auto** vtable = *static_cast<void***>(device);
-				reinterpret_cast<long (*)(void*)>(vtable[kUnacquire])(device);
-			}
 			a_worker.losses.clear();
 			a_worker.loggedFallback = false;
 			a_worker.lastCheck = a_now;
@@ -406,12 +418,13 @@ namespace Input::Thread
 				sample.y += iy;
 			}
 
-			if (const bool want = state.wantRaw.load(std::memory_order_acquire); want != a_worker.wantRaw) {
-				a_worker.wantRaw = want;
+			TakeDevice(a_worker);
+			if (const bool want = state.wantRaw.load(std::memory_order_acquire); want != state.appliedRaw.load(std::memory_order_relaxed)) {
 				if (want)
 					UseRawInput(a_worker, now);
 				else
 					UseDirectInput(a_worker);
+				state.appliedRaw.store(want, std::memory_order_release);
 			}
 			if (sample.source == Source::DirectInput)
 				ReadFallback(a_worker);
@@ -528,13 +541,37 @@ namespace Input::Thread
 	void SetRawInput(bool a_rawInput)
 	{
 		auto& state = Get();
-		if (state.wantRaw.exchange(a_rawInput, std::memory_order_acq_rel) != a_rawInput && state.wake)
+		if (state.wantRaw.load(std::memory_order_relaxed) == a_rawInput)
+			return;
+		// Unacquire removes the mouse's Raw Input registration, so it goes before the thread registers.
+		if (a_rawInput && std::exchange(state.acquired, false))
+			CallDevice(state.givenDevice, kUnacquire);
+		state.wantRaw.store(a_rawInput, std::memory_order_release);
+		if (state.wake)
 			SetEvent(state.wake);
 	}
 
-	void SetMouseDevice(void* a_device)
+	void ServeMouseDevice(void* a_device)
 	{
-		Get().mouseDevice.store(a_device, std::memory_order_release);
+		auto& state = Get();
+		if (auto* old = state.oldDevice.exchange(nullptr, std::memory_order_acq_rel))
+			CallDevice(old, kRelease);
+		if (!a_device)
+			return;
+		// The last one given is still referenced here or by the thread, so a new device cannot have its address.
+		if (a_device != state.givenDevice) {
+			CallDevice(a_device, kAddRef);
+			state.givenDevice = a_device;
+			state.acquired = false;
+			// One the thread never took.
+			if (auto* unused = state.newDevice.exchange(a_device, std::memory_order_acq_rel))
+				CallDevice(unused, kRelease);
+		}
+		// Not while the thread is still switching: it removes or makes its Raw Input registration then.
+		const bool switching = state.appliedRaw.load(std::memory_order_acquire) != state.wantRaw.load(std::memory_order_relaxed);
+		// DI_OK (0) and S_FALSE (1, already acquired) are success, as the engine takes them.
+		if (!switching && state.source.load(std::memory_order_acquire) == Source::DirectInput)
+			state.acquired = CallDevice(a_device, kAcquire) <= 1;
 	}
 
 	void SetGameState(void* a_window, bool a_clipAllowed)

@@ -58,13 +58,20 @@ namespace Input::Thread
 	void StickIntegralAt(const Sample& a_sample, std::int64_t a_time, double& a_x, double& a_y);
 
 	/**
-	* @brief The mouse source the user picked: Raw Input (true, the default) or DirectInput read by the thread. Any thread; the thread
-	* switches at its next wake.
+	* @brief The mouse source the user picked: Raw Input (true, the default) or DirectInput read by the thread. The game's poll, after
+	* ServeMouseDevice; the thread switches at its next wake.
 	*/
 	void SetRawInput(bool a_rawInput);
 
-	/** @brief The game's DirectInput mouse, for the fallback. The game's poll, each read. */
-	void SetMouseDevice(void* a_device);
+	/**
+	* @brief The game's DirectInput mouse, for the fallback. The game's poll, each read. Acquires it for the thread while the thread
+	* reads with DirectInput.
+	*
+	* The poll makes every Acquire, Unacquire and Release, and the thread only reads: DirectInput hands the acquires of all devices to
+	* one hook thread and can lose the answer when two threads acquire at once, and the engine's keyboard is acquired from the poll.
+	* The thread has its own reference to the device, because the engine releases it and makes another each time the window is activated.
+	*/
+	void ServeMouseDevice(void* a_device);
 
 	/**
 	* @brief What the game allows for the cursor, from its poll: a_window is the game's window, a_allowed is false while the game is

@@ -97,7 +97,7 @@ namespace CameraLatency::InputTap
 					func(a_manager, a_device, a_size, a_state);
 					return;
 				}
-				Input::Thread::SetMouseDevice(a_device);
+				Input::Thread::ServeMouseDevice(a_device);
 				PublishGameState();
 				const auto sample = Input::Thread::Read();
 				auto& game = tap.writer;
