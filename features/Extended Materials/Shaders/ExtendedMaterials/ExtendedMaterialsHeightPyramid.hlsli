@@ -135,7 +135,8 @@ namespace ExtendedMaterials
 		const float2 cell = floor(p);
 		const float2 dist = float2(cellsPerParam.x > 0.0 ? cell.x + 1.0 - p.x : p.x - cell.x,
 			cellsPerParam.y > 0.0 ? cell.y + 1.0 - p.y : p.y - cell.y);
-		const float2 param = dist * rcp(max(abs(cellsPerParam), 1e-7));
+		// An axis the ray does not move along never exits: on a boundary its dist is 0 and would stall the trace.
+		const float2 param = abs(cellsPerParam) > 1e-7 ? dist * rcp(abs(cellsPerParam)) : 1e30;
 		return min(param.x, param.y);
 	}
 

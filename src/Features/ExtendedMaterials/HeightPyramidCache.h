@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "Buffer.h"
 
 /**
@@ -27,7 +29,8 @@ public:
 	/** @brief Creates the array, the build scratch and the build constant buffer, and fills slice 0. */
 	void SetupResources();
 
-	/** @brief Drops the compiled build shaders so they recompile on the next build. Built pyramids stay valid. */
+	/** @brief Drops the compiled build shaders so they recompile on the next build. Built pyramids stay valid.
+	 *  @note Any thread: the render thread applies it at its next Acquire. */
 	void ClearShaderCache();
 
 	/**
@@ -71,4 +74,5 @@ private:
 	std::unique_ptr<ConstantBuffer> buildCB;
 	winrt::com_ptr<ID3D11ComputeShader> passCS[3];
 	bool shadersFailed = false;
+	std::atomic<bool> clearRequested = false;
 };

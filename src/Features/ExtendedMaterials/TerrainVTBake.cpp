@@ -196,7 +196,8 @@ void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT)
 
 bool TerrainVTBake::PassesCoverPage(const TerrainVT::Page& page, const std::unordered_set<uint32_t>& drawnQuads) const
 {
-	const auto rect = page.Rect();
+	// The border too: filter taps at the page edge read it, and the bake draws into it.
+	const auto rect = page.RectWithBorder();
 	for (const uint32_t cell : loadedCells) {
 		const int32_t cx = static_cast<int16_t>(cell & 0xFFFF);
 		const int32_t cy = static_cast<int16_t>(cell >> 16);
@@ -319,21 +320,27 @@ void TerrainVTBake::Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std
 	vt = &terrainVT;
 	lod = &lodTerrain;
 	BeginBake();
-	for (const auto& page : pages) {
-		const bool covered = PassesCoverPage(page, drawnQuads);
+	// EndBake restores the engine's state even when a draw throws (a failed constant buffer Map); the page that
+	// threw is not finished, so it stays unpublished and bakes again later.
+	try {
+		for (const auto& page : pages) {
+			const bool covered = PassesCoverPage(page, drawnQuads);
 
-		currentPage = page;
-		const auto rect = terrainVT.BeginPage(page);
-		DrawLodBackground(lodTerrain, rect);
+			currentPage = page;
+			const auto rect = terrainVT.BeginPage(page);
+			DrawLodBackground(lodTerrain, rect);
 
-		bakeIncomplete = false;
-		for (size_t i = 0; i < passes.size() && !bakeIncomplete; ++i) {
-			const auto& pass = passes[i];
-			if (pass.minX < rect.maxX && pass.maxX > rect.minX && pass.minY < rect.maxY && pass.maxY > rect.minY)
-				draw(i);
+			bakeIncomplete = false;
+			for (size_t i = 0; i < passes.size() && !bakeIncomplete; ++i) {
+				const auto& pass = passes[i];
+				if (pass.minX < rect.maxX && pass.maxX > rect.minX && pass.minY < rect.maxY && pass.maxY > rect.minY)
+					draw(i);
+			}
+			if (!bakeIncomplete)
+				terrainVT.FinishPage(page, covered);
 		}
-		if (!bakeIncomplete)
-			terrainVT.FinishPage(page, covered);
+	} catch (const std::exception& e) {
+		logger::error("[Extended Materials] Terrain virtual texture page bake failed: {}", e.what());
 	}
 	EndBake();
 }

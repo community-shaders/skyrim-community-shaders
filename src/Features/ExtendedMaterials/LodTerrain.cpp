@@ -72,13 +72,17 @@ namespace
 		// Never WIC: it needs COM, which this worker thread does not initialise.
 		constexpr auto kFilter = DirectX::TEX_FILTER_DEFAULT | DirectX::TEX_FILTER_FORCE_NON_WIC;
 		DirectX::ScratchImage decoded;
-		const HRESULT decodeResult = DirectX::IsCompressed(image.format) ? DirectX::Decompress(image, format, decoded) :
-		                                                                   DirectX::Convert(image, format, kFilter, 0.5f, decoded);
-		if (FAILED(decodeResult))
-			return fail("decode");
+		const DirectX::Image* top = &image;
+		// Convert rejects a source already in the target format.
+		if (image.format != format) {
+			const HRESULT decodeResult = DirectX::IsCompressed(image.format) ? DirectX::Decompress(image, format, decoded) :
+			                                                                   DirectX::Convert(image, format, kFilter, 0.5f, decoded);
+			if (FAILED(decodeResult))
+				return fail("decode");
+			top = decoded.GetImage(0, 0, 0);
+		}
 
 		DirectX::ScratchImage resized;
-		const DirectX::Image* top = decoded.GetImage(0, 0, 0);
 		if (top->width != LodTerrain::kPaletteResolution || top->height != LodTerrain::kPaletteResolution) {
 			if (FAILED(DirectX::Resize(*top, LodTerrain::kPaletteResolution, LodTerrain::kPaletteResolution, kFilter, resized)))
 				return fail("resize");
@@ -250,12 +254,7 @@ void LodTerrain::SetupResources()
 		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 		srvDesc.Texture2D.MipLevels = 1;
 		data->CreateSRV(srvDesc);
-		// Zero weights everywhere: an unfilled slot blends nothing and keeps the LOD diffuse. Its elevation is the
-		// no-heights sentinel: cell (0, 0) matches the zero key before its upload, and must not read as ground at z 0.
-		std::vector<uint32_t> initial(static_cast<size_t>(desc.Width) * desc.Height * 4, 0u);
-		for (size_t i = 2; i < initial.size(); i += 4)
-			initial[i] = std::bit_cast<uint32_t>(-std::numeric_limits<float>::max());
-		globals::d3d::context->UpdateSubresource(data->resource.get(), 0, nullptr, initial.data(), desc.Width * 16, 0);
+		ClearData();
 
 		D3D11_TEXTURE2D_DESC paletteDesc = desc;
 		paletteDesc.Width = kPaletteResolution;
@@ -303,6 +302,17 @@ RE::TESWorldSpace* LodTerrain::CurrentLandWorldSpace()
 	return tes ? Util::GetLandDataWorldspace(tes->GetRuntimeData2().worldSpace) : nullptr;
 }
 
+void LodTerrain::ClearData()
+{
+	const auto& desc = data->desc;
+	// Zero weights everywhere: an unfilled slot blends nothing and keeps the LOD diffuse. Its elevation is the
+	// no-heights sentinel: cell (0, 0) matches the zero key before its upload, and must not read as ground at z 0.
+	std::vector<uint32_t> initial(static_cast<size_t>(desc.Width) * desc.Height * 4, 0u);
+	for (size_t i = 2; i < initial.size(); i += 4)
+		initial[i] = std::bit_cast<uint32_t>(-std::numeric_limits<float>::max());
+	globals::d3d::context->UpdateSubresource(data->resource.get(), 0, nullptr, initial.data(), desc.Width * 16, 0);
+}
+
 void LodTerrain::Update()
 {
 	if (!data)
@@ -313,6 +323,9 @@ void LodTerrain::Update()
 		worldSpace = current;
 		placed = false;
 		cells.clear();
+		// Slots are keyed by cell coordinates only, so the previous world's cells would read as this world's
+		// until replaced, and a cell with no LAND here never replaces its slot.
+		ClearData();
 		Post(ResetRequest{ current });
 	}
 

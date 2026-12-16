@@ -1,6 +1,7 @@
 #include "ExtendedMaterials.h"
 #include "../I18n/I18n.h"
 
+#include "Features/LODBlending.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "ShaderCache.h"
@@ -153,13 +154,15 @@ std::vector<std::pair<std::string_view, std::string_view>> ExtendedMaterials::Ge
 
 bool ExtendedMaterials::TerrainVTActive() const
 {
-	return terrainVT.Enabled() && !lodTerrain.Failed() && TerrainBlending::Hooks::installed;
+	return terrainVT.Enabled() && !lodTerrain.Failed() && !terrainVTBake.Failed() && TerrainBlending::Hooks::installed;
 }
 
 void ExtendedMaterials::BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw)
 {
-	// What a page holds depends on these: the blend, the parallax gate of the height blend and the TruePBR encoding.
-	const uint64_t contentKey = (settings.EnableHeightBlending ? 1ull : 0ull) | (settings.EnableParallax ? 2ull : 0ull) | (settings.EnableTerrain ? 4ull : 0ull);
+	// What a page holds depends on these: the blend, the parallax gate of the height blend, the TruePBR encoding and
+	// whether the land's vertex colours tint it (LOD Blending).
+	const uint64_t contentKey = (settings.EnableHeightBlending ? 1ull : 0ull) | (settings.EnableParallax ? 2ull : 0ull) | (settings.EnableTerrain ? 4ull : 0ull) |
+	                            (globals::features::lodBlending.settings.DisableTerrainVertexColors ? 8ull : 0ull);
 	terrainVTBake.Bake(terrainVT, lodTerrain, passes, contentKey, draw);
 }
 
@@ -168,8 +171,9 @@ void ExtendedMaterials::PrepareHeightPyramids(ID3D11DeviceContext* context)
 	auto* state = globals::state;
 	auto* shader = state->currentShader;
 	if (shader && shader->shaderType.get() == RE::BSShader::Type::Utility) {
-		// LOD land's depth pass snaps its vertices as the Lighting pass does (Utility.hlsl).
-		if ((state->currentVertexDescriptor & static_cast<uint32_t>(SIE::ShaderCache::UtilityShaderFlags::LodLandscape)) && TerrainVTActive())
+		// LOD land's depth pass snaps its vertices as the Lighting pass does (Utility.hlsl). Bound whenever the
+		// Lighting pass binds it, so a snapping variant compiled while the RVT was active reads the same heights.
+		if (state->currentVertexDescriptor & static_cast<uint32_t>(SIE::ShaderCache::UtilityShaderFlags::LodLandscape))
 			lodTerrain.BindForLodLand(context);
 		return;
 	}

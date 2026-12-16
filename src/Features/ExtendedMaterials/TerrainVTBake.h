@@ -43,6 +43,10 @@ public:
 	/** @brief True while pages bake; State::Draw then calls ShaderHacks. */
 	bool IsBaking() const { return baking; }
 
+	/** @brief True when pages cannot bake: the bake states could not be created or a LOD bake shader failed to
+	 *  compile. Shaders still compiling are not a failure. ClearShaderCache clears a compile failure. */
+	bool Failed() const { return lodFailed; }
+
 	/**
 	 * @brief Redirects the draw being replayed into the page being baked, with the bake shaders of
 	 * the draw's permutation. A draw whose shaders are not compiled yet draws nothing and marks the page incomplete.

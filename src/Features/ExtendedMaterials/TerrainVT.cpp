@@ -188,6 +188,9 @@ void TerrainVT::Update()
 	if (worldSpace != lastWorldSpace) {
 		lastWorldSpace = worldSpace;
 		InvalidateAll();
+		// Feedback still in flight names the previous world's pages.
+		for (auto& slot : slots)
+			slot.submitted = false;
 	}
 
 	ReadbackFeedback();

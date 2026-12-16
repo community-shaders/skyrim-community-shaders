@@ -240,9 +240,9 @@ void HeightPyramidCache::SetupResources()
 
 void HeightPyramidCache::ClearShaderCache()
 {
-	for (auto& shader : passCS)
-		shader = nullptr;
-	shadersFailed = false;
+	// Hot reload calls this from the file watcher thread while the render thread may be building: Acquire drops the
+	// shaders before its next build instead.
+	clearRequested = true;
 }
 
 bool HeightPyramidCache::CanBuild() const
@@ -302,6 +302,11 @@ uint16_t HeightPyramidCache::Acquire(ID3D11ShaderResourceView* source, uint32_t 
 		}
 	}
 
+	if (clearRequested.exchange(false)) {
+		for (auto& shader : passCS)
+			shader = nullptr;
+		shadersFailed = false;
+	}
 	if (!CanBuild() || !EnsureShaders())
 		return kFullRangeSlice;
 

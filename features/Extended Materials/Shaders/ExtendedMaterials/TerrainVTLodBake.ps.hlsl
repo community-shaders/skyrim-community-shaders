@@ -162,7 +162,8 @@ PSOut TerrainVTLodBakePS(VSOut input)
 		float total = 0;
 		[unroll] for (uint k = 0; k < 6; k++)
 		{
-			const float w = heightBlend ? exp2(weights[k] - logMax) : weights[k];
+			// A rejected layer (-1e30) stays out even when every layer is rejected and logMax is -1e30 too.
+			const float w = heightBlend ? (weights[k] > -1e29 ? exp2(weights[k] - logMax) : 0.0) : weights[k];
 			blended += diffuse[k].rgb * w;
 			normalGloss += normals[k] * w;
 			specPower += specPowers[k] * w;

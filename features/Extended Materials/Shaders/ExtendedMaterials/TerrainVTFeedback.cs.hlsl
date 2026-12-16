@@ -28,7 +28,13 @@ float3 ReconstructWorld(uint2 pixel, uint2 size, float depth)
 
 void Request(float2 worldXY, uint mip)
 {
-	const int2 page = (int2)floor(worldXY / (EM_VT_PAGE_TEXELS * EM_VT_TEXEL0 * (float)(1u << mip)));
+	const float pageUnits = EM_VT_PAGE_TEXELS * EM_VT_TEXEL0 * (float)(1u << mip);
+	const int2 page = (int2)floor(worldXY / pageUnits);
+	// The CPU decodes the wrapped bit against this mip's 64-page window (REQUEST_ORIGINS): a page outside it would
+	// decode as the page 64 over, on the other side of the camera.
+	const int2 origin = (int2)floor(FrameBuffer::CameraPosAdjust.xy / pageUnits) - 32;
+	if (any(page < origin) || any(page >= origin + 64))
+		return;
 	const uint bit = (uint)(page.y & 63) * 64 + (uint)(page.x & 63);
 	Requests.InterlockedOr(REQUEST_BITMAPS + mip * 512 + (bit >> 5) * 4, 1u << (bit & 31));
 }

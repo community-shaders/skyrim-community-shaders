@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <d3d11_1.h>
 #include <functional>
@@ -197,7 +198,8 @@ private:
 	winrt::com_ptr<ID3D11DeviceContext1> context1;
 	ShaderFuture feedbackCS;
 	bool enabled = false;
-	bool shaderFailed = false;
+	/** Written on the render thread, read by shader compile workers through Enabled(). */
+	std::atomic<bool> shaderFailed = false;
 
 	std::array<uint32_t, kTableSize * kTableSize * kMips> cpuTable{};
 	uint32_t dirtyMips = 0;
