@@ -1,0 +1,90 @@
+# The CS Editor's viewport window, which shows a copy of the finished frame: the world without the editor, the editor over it, the
+# editor after the camera turned (a viewport that keeps an old picture still shows the first view), and the world again. Look at
+# the pictures: nothing here checks the viewport's contents. Compose it: d3d11+cs-editor, guest+cs-editor, native-vulkan+cs-editor.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "start"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "cs-editor"
+arg = "open"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "editor"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "editor-turned"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "cs-editor"
+arg = "close"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "closed"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "editor", "editor-turned", "closed"]

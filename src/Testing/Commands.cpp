@@ -11,6 +11,7 @@
 #	include "Testing/Internal.h"
 
 #	include "CSEditor/EditorWindow.h"
+#	include "Features/CSEditor.h"
 #	include "Feature.h"
 #	include "Features/Effects11.h"
 #	include "Features/Effects11/SettingManager.h"
@@ -2049,6 +2050,23 @@ namespace Testing
 					a_error = "cs-menu takes open, close, font=<px> or font=saved";
 					return false;
 				}
+				return true;
+			});
+			// "cs-editor": open|close, the CS Editor with its viewport window shown. It acts in the next ImGui frame, as the hotkey does.
+			RegisterCommand("cs-editor", [](const std::string& a_arg, std::string& a_error) {
+				if (a_arg != "open" && a_arg != "close") {
+					a_error = "cs-editor takes open or close";
+					return false;
+				}
+				Menu::GetSingleton()->PostUiTask([open = a_arg == "open"] {
+					auto* editor = EditorWindow::GetSingleton();
+					if (open)
+						editor->settings.showViewport = true;
+					if (editor->open != open)
+						globals::features::csEditor.ToggleEditorWindow();
+					if (editor->open != open)
+						logger::error("[TEST] cs-editor: the editor did not {}", open ? "open" : "close");
+				});
 				return true;
 			});
 			// "cs-ui": an action taken as the CS menu's and editor's widgets take it, inside the next ImGui frame, so its engine writes
